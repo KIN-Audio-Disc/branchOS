@@ -44,3 +44,8 @@ This project follows Semantic Versioning and records user-visible changes here.
   builds Debug and Release presets, and publishes coverage and an SBOM.
 - Reorganized the root README as a concise project front door with detailed
   workflows moved into focused guides.
+
+### Fixed
+
+- NeuralSPOT-X version validation now handles pipx-generated shebangs that pass
+  interpreter flags, including the Ubuntu CI installation layout.

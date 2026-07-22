@@ -5,6 +5,7 @@ import argparse
 import json
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -29,16 +30,24 @@ def command_output(command, check=True):
     return result.stdout
 
 
+def shebang_command(first_line):
+    """Return an executable plus optional arguments from a script shebang."""
+    if not first_line.startswith("#!"):
+        raise RuntimeError("script has no interpreter shebang")
+    command = shlex.split(first_line[2:])
+    if not command:
+        raise RuntimeError("script has an empty interpreter shebang")
+    return command
+
+
 def nsx_version():
     executable = pathlib.Path(shutil.which("nsx") or "")
     if not executable.is_file():
         raise RuntimeError("nsx is not installed")
     first_line = executable.read_text(encoding="utf-8").splitlines()[0]
-    if not first_line.startswith("#!"):
-        raise RuntimeError(f"cannot determine interpreter for {executable}")
-    interpreter = first_line[2:]
+    interpreter = shebang_command(first_line)
     code = "import importlib.metadata as m; print(m.version('neuralspotx'))"
-    return command_output([interpreter, "-c", code]).strip()
+    return command_output([*interpreter, "-c", code]).strip()
 
 
 def exact(label, actual, expected):

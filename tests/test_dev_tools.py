@@ -21,6 +21,18 @@ class VersionTests(unittest.TestCase):
     def test_version_tuple_ignores_release_labels(self):
         self.assertEqual(check_versions.version_tuple("15.2.Rel1"), (15, 2, 1))
 
+    def test_shebang_command_preserves_interpreter_arguments(self):
+        self.assertEqual(
+            check_versions.shebang_command("#!/opt/pipx/venvs/neuralspotx/bin/python -E"),
+            ["/opt/pipx/venvs/neuralspotx/bin/python", "-E"],
+        )
+
+    def test_shebang_command_supports_env_launcher(self):
+        self.assertEqual(
+            check_versions.shebang_command("#!/usr/bin/env python3"),
+            ["/usr/bin/env", "python3"],
+        )
+
     def test_loads_version_manifest_from_explicit_root(self):
         with tempfile.TemporaryDirectory() as directory:
             config = pathlib.Path(directory) / "config"
