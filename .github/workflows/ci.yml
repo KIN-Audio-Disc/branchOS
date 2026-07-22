@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: firmware-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-24.04
@@ -14,12 +18,12 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Install host build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build clang-format pipx
+          sudo apt-get install --yes cmake gcc ninja-build pipx python3-venv
           pipx install neuralspotx==0.7.8
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -28,42 +32,46 @@ jobs:
           archive=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
           base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
           curl --fail --location --output "/tmp/$archive" "$base/$archive"
-          curl --fail --location --output "/tmp/$archive.sha256asc" "$base/$archive.sha256asc"
-          expected=$(grep -Eo '^[0-9a-f]{64}' "/tmp/$archive.sha256asc" | head -n 1)
-          test -n "$expected"
+          expected=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
           echo "$expected  /tmp/$archive" | sha256sum --check
           sudo tar -xJf "/tmp/$archive" -C /opt
           echo "/opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
 
-      - name: Install pinned Python tools
-        run: make flash-tools
+      - name: Install hash-locked developer tools
+        run: make dev-tools
 
       - name: Validate host tools
-        run: python3 tools/check_versions.py
+        run: python3 tools/check_versions.py --dev-tools
 
-      - name: Run formatting, analysis, and host tests
-        run: |
-          make format-check
-          make static-analysis
-          make test
-
-      - name: Resolve the locked module graph
+      - name: Synchronize the locked module graph
         env:
           NSX_SKIP_COMPAT_CHECK: "1"
         run: |
-          nsx configure --app-dir . --build-dir build/apollo510dL_evb
-          nsx configure --app-dir . --build-dir build/apollo510dL_evb --frozen
+          make sync configure
+          git diff --exit-code -- nsx.yml nsx.lock
 
-      - name: Build firmware and enforce memory budgets
+      - name: Run the complete quality gate
+        run: make ci
+
+      - name: Validate Debug and Release presets
         run: |
-          make build
-          make size
+          make build-debug
+          make build-release
+
+      - name: Generate coverage and SBOM
+        env:
+          HOST_CC: gcc
+        run: |
+          make coverage
+          make sbom
 
       - name: Upload firmware artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ap510dl-template
           path: |
             build/apollo510dL_evb/ap510dl_template
             build/apollo510dL_evb/ap510dl_template.bin
             build/apollo510dL_evb/ap510dl_template.map
+            build/coverage/coverage.xml
+            build/artifacts/nsx.spdx.json

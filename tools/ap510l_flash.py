@@ -3,13 +3,14 @@
 
 import argparse
 import glob
+import hashlib
 import math
-import os
 import pathlib
 import struct
 import time
 
 import pylink
+from devtools import arm_pack_root, file_sha256, find_jlink_library, tool_versions
 from elftools.elf.elffile import ELFFile
 
 LOAD_BASE = 0x20000000
@@ -22,6 +23,7 @@ FLASH_END = 0x00600000
 APP_MAX_SIZE = FLASH_END - FLASH_BASE
 SECTOR_SIZE = 0x2000
 PROGRAM_CHUNK = 0x400
+VERIFY_CHUNK = 0x1000
 MCUCTRL_BASE = 0x4000A800
 MCUCTRL_CHIPPN = MCUCTRL_BASE
 MCUCTRL_VENDORID = MCUCTRL_BASE + 0x10
@@ -32,7 +34,11 @@ APOLLO510L_DEVTYPE = 0
 APOLLO510L_MRAM_2MB = 1
 DTCM_BASE = 0x20000000
 DTCM_END = 0x2003C000
-SUPPORTED_DFP_VERSION = "1.5.4"
+VERSIONS = tool_versions()
+SUPPORTED_DFP_VERSION = VERSIONS["apollo_dfp"]
+SUPPORTED_FLM_SHA256 = VERSIONS["apollo_dfp_flm_sha256"]
+PROGRAM_RESULT_OFFSET = 0x1C0
+PROGRAM_RESULT_OPCODE = b"\x00\x28"  # cmp r0, #0
 PWRCTRL_MEMPWREN = 0x4000C014
 PWRCTRL_MEMPWRSTATUS = 0x4000C018
 ROM_POWER_ENABLE = 0x20
@@ -44,6 +50,19 @@ def find_latest(pattern, description):
     if not candidates:
         raise RuntimeError(f"{description} not found; pass its command-line option")
     return pathlib.Path(candidates[-1])
+
+
+def validate_flm(path, allow_unverified=False):
+    digest = file_sha256(path)
+    if digest != SUPPORTED_FLM_SHA256:
+        message = (
+            f"unverified flash algorithm {path}: SHA-256 {digest}; expected {SUPPORTED_FLM_SHA256}"
+        )
+        if not allow_unverified:
+            raise RuntimeError(message)
+        print(f"WARNING: {message}; continuing by explicit request")
+    else:
+        print(f"Flash algorithm SHA-256 OK ({digest})")
 
 
 def validate_payload(payload):
@@ -62,9 +81,7 @@ def validate_payload(payload):
         raise ValueError(f"reset handler 0x{reset_handler:08x} is not Thumb code")
     reset_address = reset_handler & ~1
     if not FLASH_BASE <= reset_address < FLASH_BASE + len(payload):
-        raise ValueError(
-            f"reset handler 0x{reset_handler:08x} is outside the binary image"
-        )
+        raise ValueError(f"reset handler 0x{reset_handler:08x} is outside the binary image")
 
 
 def erase_sector_addresses(payload_size):
@@ -96,10 +113,7 @@ def validate_target(jlink, allow_unsupported=False):
             raise RuntimeError(message)
         print(f"WARNING: {message}; continuing by explicit request")
     else:
-        print(
-            "Target identity OK "
-            f"(CHIPPN=0x{chippn:08x}, SKU=0x{sku:08x})"
-        )
+        print(f"Target identity OK (CHIPPN=0x{chippn:08x}, SKU=0x{sku:08x})")
 
 
 def load_flm(path):
@@ -113,33 +127,65 @@ def load_flm(path):
             offset = int(section["sh_addr"])
             data = section.data()
             needed = offset + len(data)
+            if offset < 0 or needed > RETURN_TRAP - LOAD_BASE:
+                raise RuntimeError(
+                    f"{section_name} range 0x{offset:x}..0x{needed:x} overlaps reserved loader RAM"
+                )
             if len(image) < needed:
                 image.extend(b"\0" * (needed - len(image)))
             image[offset:needed] = data
 
         symbols = {}
         symtab = elf.get_section_by_name(".symtab")
-        for name in ("Init", "EraseSector", "ProgramPage"):
+        for name in ("Init", "UnInit", "EraseSector", "ProgramPage"):
             matches = symtab.get_symbol_by_name(name) if symtab else None
             if not matches:
                 raise RuntimeError(f"missing {name} symbol in {path}")
             symbols[name] = int(matches[0]["st_value"]) & ~1
+            if not 0 <= symbols[name] < len(image):
+                raise RuntimeError(f"{name} symbol is outside the loaded FLM image")
+
+        if image[PROGRAM_RESULT_OFFSET : PROGRAM_RESULT_OFFSET + 2] != PROGRAM_RESULT_OPCODE:
+            raise RuntimeError(
+                "FLM ProgramPage result breakpoint does not match the validated layout"
+            )
     return image, symbols
 
 
+def select_probe(jlink, requested_serial):
+    serials = sorted(int(info.SerialNumber) for info in jlink.connected_emulators())
+    if requested_serial is not None:
+        if requested_serial not in serials:
+            available = ", ".join(str(serial) for serial in serials) or "none"
+            raise RuntimeError(
+                f"J-Link probe {requested_serial} is not connected; available: {available}"
+            )
+        return requested_serial
+    if not serials:
+        raise RuntimeError("no USB J-Link probe is connected")
+    if len(serials) > 1:
+        available = ", ".join(str(serial) for serial in serials)
+        raise RuntimeError(
+            f"multiple J-Link probes are connected ({available}); select one with --serial"
+        )
+    return serials[0]
+
+
 def connect(jlink, serial):
-    jlink.open(serial)
+    selected_serial = select_probe(jlink, serial)
+    jlink.open(selected_serial)
     jlink.set_tif(pylink.enums.JLinkInterfaces.SWD)
     jlink.connect("Cortex-M55", speed=1000)
+    print(f"Connected to J-Link {selected_serial} over SWD")
 
 
 def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
     jlink.halt()
     # Establish a clean Armv8-M context independent of the running firmware.
-    jlink.register_write(24, 1)          # PRIMASK
-    jlink.register_write(27, 0)          # CONTROL: privileged, MSP
-    jlink.register_write(70, 0)          # MSPLIM_S
-    jlink.register_write(86, 0)          # current MSPLIM alias
+    jlink.register_write(24, 1)  # PRIMASK
+    jlink.register_write(27, 0)  # CONTROL: privileged, MSP
+    jlink.register_write(70, 0)  # MSPLIM_S
+    jlink.register_write(86, 0)  # current MSPLIM alias
     jlink.register_write(17, STACK_TOP)  # MSP
     for index, value in enumerate(arguments):
         jlink.register_write(index, value)
@@ -150,27 +196,29 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
     jlink.register_write(16, 0x01000000)
 
     breakpoint = None
-    if stop_address is not None:
-        breakpoint = jlink.hardware_breakpoint_set(stop_address, thumb=True)
-    jlink.restart()
+    try:
+        if stop_address is not None:
+            breakpoint = jlink.hardware_breakpoint_set(stop_address, thumb=True)
+        jlink.restart()
 
-    deadline = time.monotonic() + timeout
-    while not jlink.halted():
-        if time.monotonic() >= deadline:
-            jlink.halt()
-            pc = jlink.register_read(15) & 0xFFFFFFFF
-            raise TimeoutError(f"flash loader timed out at PC=0x{pc:08x}")
-        time.sleep(0.005)
+        deadline = time.monotonic() + timeout
+        while not jlink.halted():
+            if time.monotonic() >= deadline:
+                jlink.halt()
+                pc = jlink.register_read(15) & 0xFFFFFFFF
+                raise TimeoutError(f"flash loader timed out at PC=0x{pc:08x}")
+            time.sleep(0.005)
 
-    pc = jlink.register_read(15) & 0xFFFFFFFF
-    result = jlink.register_read(0) & 0xFFFFFFFF
-    if breakpoint is not None:
-        jlink.breakpoint_clear(breakpoint)
-        if (pc & ~1) not in (stop_address, stop_address + 2):
+        pc = jlink.register_read(15) & 0xFFFFFFFF
+        result = jlink.register_read(0) & 0xFFFFFFFF
+        if breakpoint is not None and (pc & ~1) not in (stop_address, stop_address + 2):
             raise RuntimeError(f"flash loader halted unexpectedly at PC=0x{pc:08x}")
-    elif (pc & ~1) not in (RETURN_TRAP, RETURN_TRAP + 2):
-        raise RuntimeError(f"flash loader halted unexpectedly at PC=0x{pc:08x}")
-    return result
+        if breakpoint is None and (pc & ~1) not in (RETURN_TRAP, RETURN_TRAP + 2):
+            raise RuntimeError(f"flash loader halted unexpectedly at PC=0x{pc:08x}")
+        return result
+    finally:
+        if breakpoint is not None:
+            jlink.breakpoint_clear(breakpoint)
 
 
 def enable_bootrom(jlink):
@@ -187,26 +235,42 @@ def enable_bootrom(jlink):
     raise RuntimeError("BootROM memory power domain did not become ready")
 
 
-def verify_payload(jlink, payload):
-    for offset in range(0, len(payload), PROGRAM_CHUNK):
-        expected = payload[offset:offset + PROGRAM_CHUNK]
-        actual = bytes(
-            jlink.memory_read(FLASH_BASE + offset, len(expected), nbits=8)
+def read_exact(jlink, address, size):
+    data = bytes(jlink.memory_read(address, size, nbits=8))
+    if len(data) != size:
+        raise RuntimeError(
+            f"short read at 0x{address:08x}: expected {size} bytes, received {len(data)}"
         )
-        if len(actual) != len(expected):
-            raise RuntimeError(
-                f"short verification read at 0x{FLASH_BASE + offset:08x}: "
-                f"expected {len(expected)} bytes, received {len(actual)}"
-            )
+    return data
+
+
+def dirty_tail_sector_addresses(jlink, payload_size):
+    first_tail = FLASH_BASE + math.ceil(payload_size / SECTOR_SIZE) * SECTOR_SIZE
+    dirty = []
+    for address in range(first_tail, FLASH_END, SECTOR_SIZE):
+        for offset in range(0, SECTOR_SIZE, VERIFY_CHUNK):
+            block = read_exact(jlink, address + offset, VERIFY_CHUNK)
+            if block != b"\xff" * len(block):
+                dirty.append(address)
+                break
+    return dirty
+
+
+def verify_partition(jlink, payload):
+    for offset in range(0, APP_MAX_SIZE, VERIFY_CHUNK):
+        address = FLASH_BASE + offset
+        size = min(VERIFY_CHUNK, APP_MAX_SIZE - offset)
+        actual = read_exact(jlink, address, size)
+        payload_block = payload[offset : offset + size]
+        expected = payload_block + b"\xff" * (size - len(payload_block))
         if actual != expected:
             mismatch = next(
                 index
-                for index, (left, right) in enumerate(zip(actual, expected))
+                for index, (left, right) in enumerate(zip(actual, expected, strict=True))
                 if left != right
             )
-            address = FLASH_BASE + offset + mismatch
-            raise RuntimeError(f"verification failed at 0x{address:08x}")
-    print(f"Verified {len(payload)} bytes")
+            raise RuntimeError(f"partition verification failed at 0x{address + mismatch:08x}")
+    print(f"Verified complete {APP_MAX_SIZE}-byte application partition")
 
 
 def start_application(jlink):
@@ -217,13 +281,77 @@ def start_application(jlink):
     jlink.memory_write32(0xE000ED28, [0xFFFFFFFF])
     jlink.memory_write32(0xE000ED2C, [0xFFFFFFFF])
     for register, value in (
-        (24, 1), (27, 0), (70, 0), (86, 0),
-        (17, stack_pointer), (13, stack_pointer),
-        (14, 0xFFFFFFFF), (15, reset_handler), (16, 0x01000000),
+        (24, 1),
+        (27, 0),
+        (70, 0),
+        (86, 0),
+        (17, stack_pointer),
+        (13, stack_pointer),
+        (14, 0xFFFFFFFF),
+        (15, reset_handler),
+        (16, 0x01000000),
     ):
         jlink.register_write(register, value)
     jlink.restart()
     print(f"Started reset handler 0x{reset_handler:08x} (MSP=0x{stack_pointer:08x})")
+
+
+def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False):
+    jlink.halt()
+    validate_target(jlink, allow_unsupported_target)
+
+    dirty_tail = dirty_tail_sector_addresses(jlink, len(payload))
+    erase_addresses = erase_sector_addresses(len(payload)) + dirty_tail
+    print(
+        f"Flash plan: {len(payload)} payload bytes, {len(erase_addresses)} sectors to erase, "
+        f"{len(dirty_tail)} stale tail sectors to clean"
+    )
+
+    jlink.memory_write(LOAD_BASE, list(image), nbits=8)
+    jlink.memory_write(RETURN_TRAP, [0x00, 0xBE, 0xFE, 0xE7], nbits=8)
+    result = invoke(jlink, LOAD_BASE + symbols["Init"], [FLASH_BASE, 0, 2])
+    if result != 0:
+        raise RuntimeError(f"Init returned {result}")
+    enable_bootrom(jlink)
+
+    destructive_started = False
+    try:
+        for address in erase_addresses:
+            destructive_started = True
+            result = invoke(jlink, LOAD_BASE + symbols["EraseSector"], [address])
+            if result != 0:
+                raise RuntimeError(f"EraseSector(0x{address:08x}) returned {result}")
+            print(f"Erased 0x{address:08x}")
+
+        for offset in range(0, len(payload), PROGRAM_CHUNK):
+            block = payload[offset : offset + PROGRAM_CHUNK]
+            padded = block + b"\xff" * ((-len(block)) & 3)
+            jlink.memory_write(PROGRAM_BUFFER, list(padded), nbits=8)
+            address = FLASH_BASE + offset
+            result = invoke(
+                jlink,
+                LOAD_BASE + symbols["ProgramPage"],
+                [address, len(padded), PROGRAM_BUFFER],
+                timeout=5.0,
+                stop_address=LOAD_BASE + PROGRAM_RESULT_OFFSET,
+            )
+            if result != 0:
+                raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
+            print(f"Programmed {len(padded):4d} bytes at 0x{address:08x}")
+
+        verify_partition(jlink, payload)
+        result = invoke(jlink, LOAD_BASE + symbols["UnInit"], [2])
+        if result != 0:
+            raise RuntimeError(f"UnInit returned {result}")
+        start_application(jlink)
+    except Exception:
+        if destructive_started:
+            try:
+                jlink.halt()
+            except Exception:
+                pass
+            print("FLASH FAILED after erase began; target left halted for recovery")
+        raise
 
 
 def main():
@@ -233,6 +361,11 @@ def main():
     parser.add_argument("--flm", type=pathlib.Path)
     parser.add_argument("--jlink-lib", type=pathlib.Path)
     parser.add_argument(
+        "--allow-unverified-flm",
+        action="store_true",
+        help="override the pinned Apollo DFP 1.5.4 FLM checksum",
+    )
+    parser.add_argument(
         "--allow-unsupported-target",
         action="store_true",
         help="override the Apollo510D Lite identity check",
@@ -240,87 +373,32 @@ def main():
     args = parser.parse_args()
 
     if args.jlink_lib is None:
-        patterns = (
-            "/Applications/SEGGER/JLink_V962/libjlinkarm.*.dylib",
-            "/opt/SEGGER/JLink_V962*/libjlinkarm.so*",
-            "/usr/local/lib/libjlinkarm.so*",
-        )
-        env_library = os.environ.get("JLINK_LIB")
-        if env_library:
-            args.jlink_lib = pathlib.Path(env_library)
-        else:
-            for pattern in patterns:
-                candidates = sorted(glob.glob(pattern))
-                if candidates:
-                    args.jlink_lib = pathlib.Path(candidates[-1])
-                    break
-            if args.jlink_lib is None:
-                raise RuntimeError(
-                    "SEGGER J-Link 9.62 library not found; pass --jlink-lib "
-                    "or set JLINK_LIB"
-                )
+        args.jlink_lib = find_jlink_library()
 
     payload = args.binary.read_bytes()
     validate_payload(payload)
+    print(f"Payload SHA-256 {hashlib.sha256(payload).hexdigest()} ({len(payload)} bytes)")
     library = pylink.library.Library(str(args.jlink_lib))
     jlink = pylink.JLink(lib=library)
 
     if args.flm is None:
         args.flm = find_latest(
             str(
-                pathlib.Path.home()
-                / ".cache/arm/packs/AmbiqMicro/Apollo_DFP"
+                arm_pack_root()
+                / "AmbiqMicro/Apollo_DFP"
                 / SUPPORTED_DFP_VERSION
                 / "Flash/Apollo330P_510L.FLM"
             ),
             f"Apollo DFP {SUPPORTED_DFP_VERSION} Apollo510L flash loader",
         )
-    elif SUPPORTED_DFP_VERSION not in args.flm.parts:
-        print(
-            f"WARNING: explicitly selected FLM is not from Apollo DFP "
-            f"{SUPPORTED_DFP_VERSION}: {args.flm}"
-        )
+    validate_flm(args.flm, args.allow_unverified_flm)
     image, symbols = load_flm(args.flm)
 
     try:
         connect(jlink, args.serial)
-        jlink.halt()
-        validate_target(jlink, args.allow_unsupported_target)
-        jlink.memory_write(LOAD_BASE, list(image), nbits=8)
-        jlink.memory_write(RETURN_TRAP, [0x00, 0xBE, 0xFE, 0xE7], nbits=8)
-        result = invoke(jlink, LOAD_BASE + symbols["Init"], [FLASH_BASE, 0, 2])
-        if result != 0:
-            raise RuntimeError(f"Init returned {result}")
-        enable_bootrom(jlink)
-
-        for address in erase_sector_addresses(len(payload)):
-            result = invoke(jlink, LOAD_BASE + symbols["EraseSector"], [address])
-            if result != 0:
-                raise RuntimeError(f"EraseSector(0x{address:08x}) returned {result}")
-            print(f"Erased 0x{address:08x}")
-
-        for offset in range(0, len(payload), PROGRAM_CHUNK):
-            block = payload[offset:offset + PROGRAM_CHUNK]
-            padded = block + b"\xff" * ((-len(block)) & 3)
-            jlink.memory_write(PROGRAM_BUFFER, list(padded), nbits=8)
-            address = FLASH_BASE + offset
-            result = invoke(
-                jlink,
-                LOAD_BASE + symbols["ProgramPage"],
-                [address, len(padded), PROGRAM_BUFFER],
-                timeout=5.0,
-                stop_address=LOAD_BASE + 0x1C0,
-            )
-            if result != 0:
-                raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
-            print(f"Programmed {len(padded):4d} bytes at 0x{address:08x}")
-
-        verify_payload(jlink, payload)
-        start_application(jlink)
+        flash_target(jlink, payload, image, symbols, args.allow_unsupported_target)
     finally:
         if jlink.opened():
-            if jlink.halted():
-                jlink.restart()
             jlink.close()
 
 

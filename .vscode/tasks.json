@@ -1,0 +1,39 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "firmware: build",
+      "type": "shell",
+      "command": "make build",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "firmware: test",
+      "type": "shell",
+      "command": "make test",
+      "group": "test"
+    },
+    {
+      "label": "firmware: build debug",
+      "type": "shell",
+      "command": "make build-debug",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "firmware: quality gate",
+      "type": "shell",
+      "command": "make ci",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "firmware: flash",
+      "type": "shell",
+      "command": "make flash",
+      "problemMatcher": ["$gcc"]
+    }
+  ]
+}

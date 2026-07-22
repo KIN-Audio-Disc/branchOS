@@ -1,18 +1,52 @@
-# NSX/Ninja outputs
+# Build systems and generated firmware
 /build*/
+out/
+CMakeUserPresets.json
+compile_commands.json
+*.elf
+*.axf
+*.bin
+*.hex
+*.map
+*.lst
+*.su
+
+# Dependency managers and local tool installations
 /.nsx/
 /.venv/
+/.toolchains/
+
+# Test, analysis, and Python caches
+/.cache/
+/.pytest_cache/
+/.ruff_cache/
+/.coverage
+coverage.xml
+htmlcov/
+__pycache__/
+*.py[cod]
 
 # Editors and host files
 .DS_Store
+Thumbs.db
 .idea/
-.vscode/
+*.code-workspace
 *.swp
-__pycache__/
-*.py[cod]
+*.swo
+*~
+
+# Logs, temporary files, and local environment overrides
+*.log
+*.tmp
+*.temp
+.env
+.env.*
+!.env.example
 
 # Local reference copy; download it from Ambiq when needed.
 /Apollo510-Lite-EVB-Quick-Start-Guide-v2.0.pdf
 
 # Generated module sources are reproducible from nsx.lock.
 /modules/ns-cmsis-nn/
+/modules/nsx-ambiq-sdk/
+/modules/nsx-pmu-armv8m/

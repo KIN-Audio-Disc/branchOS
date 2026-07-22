@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "AP510D Lite (J-Link)",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "jlink",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/build/gcc-debug/ap510dl_template",
+      "device": "Cortex-M55",
+      "interface": "swd",
+      "runToEntryPoint": "main",
+      "preLaunchTask": "firmware: build debug"
+    }
+  ]
+}

@@ -7,10 +7,16 @@ import subprocess
 import sys
 import time
 
+from devtools import find_jlink_executable
+
+
+def heartbeat_passed(line):
+    return "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line
+
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--viewer", required=True)
+    parser.add_argument("--viewer")
     parser.add_argument("--device", default="Cortex-M55")
     parser.add_argument("--cpu-frequency", default="48000000")
     parser.add_argument("--swo-frequency", default="1000000")
@@ -18,8 +24,10 @@ def main():
     parser.add_argument("--timeout", type=float, default=20.0)
     args = parser.parse_args()
 
+    viewer = args.viewer or str(find_jlink_executable("swo"))
+
     command = [
-        args.viewer,
+        viewer,
         "-device",
         args.device,
         "-cpufreq",
@@ -49,7 +57,7 @@ def main():
             line = process.stdout.readline() if events else ""
             if line:
                 sys.stdout.write(line)
-                if "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line:
+                if heartbeat_passed(line):
                     print("Hardware smoke test: PASS")
                     return
             elif process.poll() is not None:
@@ -67,6 +75,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, TimeoutError) as error:
+    except (FileNotFoundError, RuntimeError, TimeoutError) as error:
         print(f"Hardware smoke test: FAIL: {error}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from error

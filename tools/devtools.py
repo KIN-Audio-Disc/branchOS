@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Shared developer-tool discovery helpers."""
+
+import glob
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+
+JLINK_EXECUTABLES = {
+    "commander": ("JLinkExe",),
+    "swo": ("JLinkSWOViewerCLExe", "JLinkSWOViewerCL"),
+    "gdbserver": (
+        "JLinkGDBServerCLExe",
+        "JLinkGDBServerCL",
+        "JLinkGDBServer",
+    ),
+}
+
+
+def tool_versions(root=None):
+    """Load the checked-in host and hardware version manifest."""
+    project_root = pathlib.Path(root) if root is not None else pathlib.Path(__file__).parents[1]
+    path = project_root / "config/tool-versions.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def file_sha256(path):
+    """Return the SHA-256 of a file without loading it all into memory."""
+    digest = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def find_jlink_executable(tool, root=None, which=shutil.which):
+    """Return a usable J-Link executable across SEGGER's macOS/Linux names."""
+    try:
+        names = JLINK_EXECUTABLES[tool]
+    except KeyError as error:
+        raise ValueError(f"unknown J-Link tool: {tool}") from error
+
+    root_value = root if root is not None else os.environ.get("JLINK_ROOT")
+    if root_value:
+        root_path = pathlib.Path(root_value).expanduser()
+        for name in names:
+            candidate = root_path / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+
+    for name in names:
+        executable = which(name)
+        if executable:
+            return pathlib.Path(executable)
+
+    searched = ", ".join(names)
+    location = f" under {root_value}" if root_value else " on PATH"
+    raise FileNotFoundError(f"J-Link {tool} not found{location}; tried {searched}")
+
+
+def arm_pack_root(value=None):
+    """Return the configured CMSIS pack root."""
+    configured = value if value is not None else os.environ.get("ARM_PACK_ROOT")
+    if configured:
+        return pathlib.Path(configured).expanduser()
+    return pathlib.Path.home() / ".cache/arm/packs"
+
+
+def find_jlink_library(root=None, override=None):
+    """Return the J-Link shared library used by pylink."""
+    explicit = override if override is not None else os.environ.get("JLINK_LIB")
+    if explicit:
+        path = pathlib.Path(explicit).expanduser()
+        if path.is_file():
+            return path
+        raise FileNotFoundError(f"J-Link library does not exist: {path}")
+
+    patterns = []
+    root_value = root if root is not None else os.environ.get("JLINK_ROOT")
+    if root_value:
+        root_path = pathlib.Path(root_value).expanduser()
+        patterns.extend(
+            (
+                str(root_path / "libjlinkarm.*.dylib"),
+                str(root_path / "libjlinkarm.so*"),
+            )
+        )
+    patterns.extend(
+        (
+            "/Applications/SEGGER/JLink_V962/libjlinkarm.*.dylib",
+            "/opt/SEGGER/JLink_V962*/libjlinkarm.so*",
+            "/usr/local/lib/libjlinkarm.so*",
+        )
+    )
+    for pattern in patterns:
+        candidates = sorted(glob.glob(pattern))
+        if candidates:
+            return pathlib.Path(candidates[-1])
+    raise FileNotFoundError("J-Link runtime library not found; set JLINK_LIB or JLINK_ROOT")

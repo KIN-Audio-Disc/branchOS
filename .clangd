@@ -1,0 +1,7 @@
+CompileFlags:
+  CompilationDatabase: build/apollo510dL_evb
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: Strict
+Index:
+  Background: Build

@@ -1,0 +1,12 @@
+# Direct developer-tool dependencies. Regenerate requirements-dev.txt with
+# `make update-python-lock` after intentionally changing a version.
+clang-format==21.1.8
+clang-tidy==21.1.6
+gcovr==8.6
+pip==26.1.2
+pip-tools==7.6.0
+pre-commit==4.6.1
+pyelftools==0.32
+pylink-square==1.7.0
+ruff==0.15.22
+uv==0.11.31

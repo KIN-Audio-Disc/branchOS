@@ -1,9 +1,17 @@
 {
   "python_min": "3.10",
+  "git_min": "2.30.0",
   "neuralspotx": "0.7.8",
   "arm_gcc": "15.2.1",
   "cmake_min": "3.24.0",
   "ninja_min": "1.11.0",
+  "clang_format": "21.1.8",
+  "clang_tidy": "21.1.6",
+  "ruff": "0.15.22",
+  "gcovr": "8.6",
+  "pre_commit": "4.6.1",
+  "uv": "0.11.31",
   "jlink": "9.62",
-  "apollo_dfp": "1.5.4"
+  "apollo_dfp": "1.5.4",
+  "apollo_dfp_flm_sha256": "9ee503cd306a9681962e9540316512f0f385c6ecc616f717f0898e39aa0f0430"
 }

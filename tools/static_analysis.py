@@ -1,52 +1,81 @@
 #!/usr/bin/env python3
-"""Run the strongest available checked-in C static-analysis profile."""
+"""Run pinned clang-tidy over every application translation unit."""
 
+import argparse
+import json
 import os
 import pathlib
-import shutil
+import shlex
 import subprocess
 import sys
 
 
-def main():
-    root = pathlib.Path(__file__).resolve().parents[1]
-    cppcheck = os.environ.get("CPPCHECK", "cppcheck")
-    if shutil.which(cppcheck):
-        command = [
-            cppcheck,
-            "--enable=warning,style,performance,portability",
-            "--error-exitcode=1",
-            "--std=c11",
-            "--suppress=missingIncludeSystem",
-            "-Isrc",
-            "src",
-            "tests/test_cmsis_nn_result.c",
-        ]
-        print(f"Static analysis: {cppcheck}")
-    elif shutil.which("arm-none-eabi-gcc"):
-        command = [
-            "arm-none-eabi-gcc",
-            "-std=c11",
-            "-Wall",
-            "-Wextra",
-            "-Wpedantic",
-            "-Werror",
-            "-fanalyzer",
-            "-fsyntax-only",
-            "-Isrc",
-            "src/cmsis_nn_result.c",
-            "tests/test_cmsis_nn_result.c",
-        ]
-        print("Static analysis: Arm GCC -fanalyzer fallback")
-    else:
-        raise RuntimeError("install cppcheck or Arm GCC for static analysis")
+def compiler_system_includes(compiler):
+    queries = ("include", "include-fixed", "../../../../arm-none-eabi/include")
+    paths = []
+    for query in queries:
+        output = subprocess.check_output([compiler, f"-print-file-name={query}"], text=True).strip()
+        path = pathlib.Path(output).resolve()
+        if path.is_dir() and path not in paths:
+            paths.append(path)
+    if not paths:
+        raise RuntimeError(f"could not discover system headers from {compiler}")
+    return paths
 
-    subprocess.run(command, cwd=root, check=True)
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--compile-commands", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    database = args.compile_commands / "compile_commands.json"
+    if not database.is_file():
+        raise RuntimeError(f"compilation database missing: {database}; run make build")
+
+    entries = json.loads(database.read_text(encoding="utf-8"))
+    sources = sorted(
+        {
+            pathlib.Path(entry["file"]).resolve()
+            for entry in entries
+            if pathlib.Path(entry["file"]).resolve().is_relative_to(root / "src")
+        }
+    )
+    expected = sorted((root / "src").glob("*.c"))
+    missing = sorted(set(expected) - set(sources))
+    if missing:
+        names = ", ".join(path.name for path in missing)
+        raise RuntimeError(f"application sources missing from compile_commands.json: {names}")
+
+    first_command = entries[0].get("command")
+    if first_command:
+        compiler = shlex.split(first_command)[0]
+    else:
+        compiler = entries[0]["arguments"][0]
+    system_arguments = [
+        f"--extra-arg=-isystem{path}" for path in compiler_system_includes(compiler)
+    ]
+
+    clang_tidy = os.environ.get("CLANG_TIDY", ".venv/bin/clang-tidy")
+    for source in sources:
+        print(f"clang-tidy: {source.relative_to(root)}", flush=True)
+        subprocess.run(
+            [
+                clang_tidy,
+                "-p",
+                str(args.compile_commands),
+                "--warnings-as-errors=*",
+                *system_arguments,
+                str(source),
+            ],
+            cwd=root,
+            check=True,
+        )
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, subprocess.CalledProcessError) as error:
+    except (FileNotFoundError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from error

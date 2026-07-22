@@ -62,6 +62,7 @@ target_compile_options(ap510dl_template PRIVATE
     -Wextra
     -Wpedantic
     -Werror
+    -fstack-usage
     -fno-builtin-printf
 )
 

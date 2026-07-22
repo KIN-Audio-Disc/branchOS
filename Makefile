@@ -4,19 +4,27 @@ PROBE ?=
 PYTHON ?= python3
 HOST_CC ?= cc
 CLANG_FORMAT ?= .venv/bin/clang-format
-CPPCHECK ?= cppcheck
+CLANG_TIDY ?= .venv/bin/clang-tidy
+RUFF ?= .venv/bin/ruff
+GCOVR ?= .venv/bin/gcovr
+PRE_COMMIT ?= .venv/bin/pre-commit
 JLINK_ROOT ?=
-JLINK_EXE ?= $(if $(strip $(JLINK_ROOT)),$(JLINK_ROOT)/JLinkExe,JLinkExe)
-JLINK_SWO ?= $(if $(strip $(JLINK_ROOT)),$(JLINK_ROOT)/JLinkSWOViewerCLExe,JLinkSWOViewerCLExe)
-JLINK_GDB_SERVER ?= $(if $(strip $(JLINK_ROOT)),$(JLINK_ROOT)/JLinkGDBServerCLExe,JLinkGDBServerCLExe)
+ARM_PACK_ROOT ?=
 TPIU_FREQ ?= 48000000
 BUILD_DIR ?= build/apollo510dL_evb
+HOST_BUILD_DIR ?= build/host-tests
+COVERAGE_BUILD_DIR ?= build/coverage
+
+export PATH := $(abspath .venv/bin):$(PATH)
+LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-15.2.rel1-*-arm-none-eabi/bin)
+ifneq ($(strip $(LOCAL_TOOLCHAIN)),)
+export PATH := $(abspath $(firstword $(LOCAL_TOOLCHAIN))):$(PATH)
+endif
 
 FLASH_PYTHON := .venv/bin/python
-FLASH_STAMP := .venv/.ap510l-flash-tools
+DEV_TOOLS_STAMP := .venv/.dev-tools
 FLASH_BINARY := $(BUILD_DIR)/ap510dl_template.bin
 FLASH_ELF := $(BUILD_DIR)/ap510dl_template
-HOST_TEST_BINARY := build/host-tests/test_cmsis_nn_result
 
 NSX_ENV := NSX_SKIP_COMPAT_CHECK=1
 APP_ARGS := --app-dir .
@@ -34,16 +42,23 @@ endif
 
 .DEFAULT_GOAL := build
 
-.PHONY: help doctor check-versions check-hardware setup flash-tools configure \
-	configure-debug configure-release build compile build-debug build-release \
-	flash view logs run hil-test probes commands size test test-c test-python \
-	format format-check static-analysis lint ci gdbserver gdb clean distclean
+.NOTPARALLEL: setup setup-hardware update-lock
+
+.PHONY: help doctor check-versions check-dev-tools check-hardware setup \
+	setup-hardware bootstrap-macos dev-tools flash-tools sync lock-check update-lock \
+	update-python-lock \
+	configure configure-debug configure-release build compile build-debug \
+	build-release flash view logs run hil-test probes commands size stack-usage \
+	test test-c test-python coverage sbom format format-check python-lint \
+	static-analysis lint hooks ci gdbserver gdb clean distclean
 
 help:
 	@printf '%s\n' \
 		'AP510D Lite development commands' \
 		'' \
-		'  make setup       Install flash tools, resolve modules, configure Ninja' \
+		'  make setup       Install dev tools, sync locked modules, configure Ninja' \
+		'  make setup-hardware  Also validate J-Link, GDB, SWO, and Apollo DFP' \
+		'  make bootstrap-macos Install open-source prerequisites, then run setup' \
 		'  make             Incremental compile/link (same as make build)' \
 		'  make flash       Build and program through J-Link' \
 		'  make view        Open the SWO/ITM console' \
@@ -56,32 +71,58 @@ help:
 		'  make hil-test    Flash and require a passing SWO heartbeat' \
 		'  make probes      List connected J-Link probes' \
 		'  make size        Report and enforce firmware memory budgets' \
+		'  make stack-usage Report and enforce static stack-frame budgets' \
+		'  make coverage    Run host tests with line/branch coverage' \
+		'  make hooks       Install the checked-in pre-commit/pre-push hooks' \
 		'  make clean       Clean compiled objects' \
 		'  make distclean   Remove the board build directory' \
 		'' \
 		'Optional: JOBS=8 PROBE=<serial>'
 
 doctor:
-	$(NSX_ENV) $(NSX) doctor
 	$(PYTHON) tools/check_versions.py
 
 check-versions:
 	$(PYTHON) tools/check_versions.py
 
+check-dev-tools: dev-tools
+	$(PYTHON) tools/check_versions.py --dev-tools
+
 check-hardware:
-	$(PYTHON) tools/check_versions.py --hardware
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(PYTHON) tools/check_versions.py --hardware
 
-setup: doctor check-hardware flash-tools configure
+setup: doctor check-dev-tools sync configure
 
-flash-tools: $(FLASH_STAMP)
+setup-hardware: setup check-hardware
 
-$(FLASH_STAMP): requirements-dev.txt
+bootstrap-macos:
+	tools/bootstrap_macos.sh
+
+dev-tools flash-tools: $(DEV_TOOLS_STAMP)
+
+$(DEV_TOOLS_STAMP): requirements-dev.txt
 	$(PYTHON) -m venv .venv
-	$(FLASH_PYTHON) -m pip install -r requirements-dev.txt
+	$(FLASH_PYTHON) -m pip install --require-hashes -r requirements-dev.txt
 	@touch $@
 
+lock-check:
+	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --check
+
+sync: lock-check
+	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
+
+update-lock:
+	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --update
+	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
+	$(NSX_ENV) $(NSX) configure $(APP_ARGS) --build-dir $(BUILD_DIR) $(PROBE_ARGS) --frozen
+
+update-python-lock: dev-tools
+	$(FLASH_PYTHON) -m piptools compile --generate-hashes --allow-unsafe --strip-extras \
+		--output-file requirements-dev.txt requirements-dev.in
+
 configure:
-	$(NSX_ENV) $(NSX) configure $(APP_ARGS) --build-dir $(BUILD_DIR) $(PROBE_ARGS)
+	$(NSX_ENV) $(NSX) configure $(APP_ARGS) --build-dir $(BUILD_DIR) $(PROBE_ARGS) --frozen
 
 configure-debug:
 	cmake --preset gcc-debug
@@ -90,7 +131,7 @@ configure-release:
 	cmake --preset gcc-release
 
 build compile:
-	$(NSX_ENV) $(NSX) build $(APP_ARGS) --build-dir $(BUILD_DIR) $(JOB_ARGS)
+	$(NSX_ENV) $(NSX) build $(APP_ARGS) --build-dir $(BUILD_DIR) $(JOB_ARGS) --frozen
 
 build-debug: configure-debug
 	cmake --build --preset gcc-debug $(if $(strip $(JOBS)),--parallel $(JOBS),)
@@ -98,19 +139,23 @@ build-debug: configure-debug
 build-release: configure-release
 	cmake --build --preset gcc-release $(if $(strip $(JOBS)),--parallel $(JOBS),)
 
-flash: build $(FLASH_STAMP)
-	$(FLASH_PYTHON) -u tools/ap510l_flash.py $(FLASH_PROBE_ARGS) $(FLASH_BINARY)
+flash: build dev-tools
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(FLASH_PYTHON) -u tools/ap510l_flash.py \
+		$(FLASH_PROBE_ARGS) $(FLASH_BINARY)
 
 view logs:
-	$(JLINK_SWO) -device Cortex-M55 -cpufreq $(TPIU_FREQ) \
-		-swofreq 1000000 -itmport 0
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py swo -- \
+		-device Cortex-M55 -cpufreq $(TPIU_FREQ) \
+		-swofreq 1000000 -itmport 0 $(JLINK_PROBE_ARGS)
 
 run: flash
-	$(JLINK_SWO) -device Cortex-M55 -cpufreq $(TPIU_FREQ) \
-		-swofreq 1000000 -itmport 0
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py swo -- \
+		-device Cortex-M55 -cpufreq $(TPIU_FREQ) \
+		-swofreq 1000000 -itmport 0 $(JLINK_PROBE_ARGS)
 
 hil-test: flash
-	$(PYTHON) tools/hil_swo_test.py --viewer $(JLINK_SWO) \
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
 		--cpu-frequency $(TPIU_FREQ) $(HIL_PROBE_ARGS)
 
 probes:
@@ -122,33 +167,62 @@ commands:
 size: build
 	$(PYTHON) tools/check_memory.py $(FLASH_ELF) $(FLASH_BINARY)
 
+stack-usage: build
+	$(PYTHON) tools/check_stack_usage.py $(BUILD_DIR) \
+		--budgets config/memory-budgets.json
+
+sbom:
+	mkdir -p build/artifacts
+	$(NSX_ENV) $(NSX) sbom $(APP_ARGS) --format spdx \
+		--output build/artifacts/nsx.spdx.json
+
 test: test-c test-python
 
-test-c:
-	mkdir -p build/host-tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -Isrc \
-		src/cmsis_nn_result.c tests/test_cmsis_nn_result.c -o $(HOST_TEST_BINARY)
-	$(HOST_TEST_BINARY)
+test-c: dev-tools
+	cmake -S tests/host -B $(HOST_BUILD_DIR) -G Ninja \
+		-DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON \
+		-DCMAKE_C_COMPILER=$(HOST_CC)
+	cmake --build $(HOST_BUILD_DIR)
+	ctest --test-dir $(HOST_BUILD_DIR) --output-on-failure
 
-test-python: $(FLASH_STAMP)
+test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
-format: $(FLASH_STAMP)
-	$(CLANG_FORMAT) -i src/*.c src/*.h tests/*.c
+coverage: dev-tools
+	cmake -S tests/host -B $(COVERAGE_BUILD_DIR) -G Ninja \
+		-DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=ON -DCMAKE_C_COMPILER=$(HOST_CC)
+	cmake --build $(COVERAGE_BUILD_DIR)
+	ctest --test-dir $(COVERAGE_BUILD_DIR) --output-on-failure
+	$(GCOVR) --root . --filter src --exclude-unreachable-branches \
+		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 100
 
-format-check: $(FLASH_STAMP)
+format: dev-tools
+	$(CLANG_FORMAT) -i src/*.c src/*.h tests/*.c
+	$(RUFF) check --fix tools tests
+	$(RUFF) format tools tests
+
+format-check: dev-tools
 	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h tests/*.c
 
-static-analysis:
-	CPPCHECK=$(CPPCHECK) $(PYTHON) tools/static_analysis.py
+python-lint: dev-tools
+	$(RUFF) check tools tests
+	$(RUFF) format --check tools tests
 
-lint: format-check static-analysis
+static-analysis: build dev-tools
+	CLANG_TIDY=$(CLANG_TIDY) $(PYTHON) tools/static_analysis.py \
+		--compile-commands $(BUILD_DIR)
+
+lint: format-check python-lint static-analysis
 	$(FLASH_PYTHON) -m compileall -q tools tests
 
-ci: check-versions lint test build size
+hooks: dev-tools
+	$(PRE_COMMIT) install --install-hooks
+
+ci: check-versions check-dev-tools lock-check lint test build size stack-usage
 
 gdbserver: build
-	$(JLINK_GDB_SERVER) -device Cortex-M55 -if SWD -speed 1000 \
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \
+		-device Cortex-M55 -if SWD -speed 1000 \
 		$(JLINK_PROBE_ARGS) -port 2331
 
 gdb: build

@@ -7,16 +7,18 @@ import pathlib
 import subprocess
 
 
-def section_sizes(size_tool, elf):
-    output = subprocess.check_output(
-        [size_tool, "-A", str(elf)], text=True
-    )
+def parse_section_sizes(output):
     sizes = {}
     for line in output.splitlines():
         fields = line.split()
         if len(fields) == 3 and fields[1].isdigit():
             sizes[fields[0]] = sizes.get(fields[0], 0) + int(fields[1])
     return sizes
+
+
+def section_sizes(size_tool, elf):
+    output = subprocess.check_output([size_tool, "-A", str(elf)], text=True)
+    return parse_section_sizes(output)
 
 
 def check(name, used, limit):
@@ -41,16 +43,14 @@ def main():
     budgets = json.loads(args.budgets.read_text(encoding="utf-8"))
     sections = section_sizes(args.size_tool, args.elf)
     binary_size = args.binary.stat().st_size
-    dtcm_static = sum(
-        sections.get(name, 0) for name in (".dtcm_text", ".stack", ".data", ".bss")
-    )
+    dtcm_static = sum(sections.get(name, 0) for name in (".dtcm_text", ".stack", ".data", ".bss"))
 
     check("MRAM image", binary_size, budgets["binary_bytes"])
     check("DTCM static", dtcm_static, budgets["dtcm_static_bytes"])
     check(
-        "C runtime stack",
+        "Stack allocation",
         sections.get(".stack", 0),
-        budgets["stack_section_bytes"],
+        budgets["stack_allocation_bytes"],
     )
     print(f"Linker-managed heap  {sections.get('.heap', 0):8d} bytes available")
 

@@ -1,0 +1,70 @@
+name: Bug report
+description: Report a reproducible setup, build, flash, or runtime problem
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve the template. Do not include secrets, private keys, or proprietary vendor files.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Setup or dependency synchronization
+        - Build or link
+        - Tests, formatting, or static analysis
+        - Flashing or target detection
+        - SWO or GDB debugging
+        - Firmware runtime
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Repository revision
+      description: Commit SHA or branch name
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, tool versions, board revision, J-Link version, and DFP version as applicable
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Connect ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and logs
+      description: Paste text logs; remove serial numbers or paths if they are sensitive.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission checks
+      options:
+        - label: I searched existing issues and documentation.
+          required: true
+        - label: I did not include credentials, private keys, or proprietary vendor files.
+          required: true

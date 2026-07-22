@@ -1,0 +1,81 @@
+"""Host-side tests for developer-environment helpers."""
+
+import hashlib
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import check_memory  # noqa: E402
+import check_stack_usage  # noqa: E402
+import check_versions  # noqa: E402
+import devtools  # noqa: E402
+import hil_swo_test  # noqa: E402
+
+
+class VersionTests(unittest.TestCase):
+    def test_version_tuple_ignores_release_labels(self):
+        self.assertEqual(check_versions.version_tuple("15.2.Rel1"), (15, 2, 1))
+
+    def test_loads_version_manifest_from_explicit_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = pathlib.Path(directory) / "config"
+            config.mkdir()
+            (config / "tool-versions.json").write_text(
+                json.dumps({"apollo_dfp": "test"}), encoding="utf-8"
+            )
+            self.assertEqual(devtools.tool_versions(directory)["apollo_dfp"], "test")
+
+    def test_streams_file_sha256(self):
+        contents = b"flash loader" * 1000
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "loader.flm"
+            path.write_bytes(contents)
+            self.assertEqual(devtools.file_sha256(path), hashlib.sha256(contents).hexdigest())
+
+
+class MemoryTests(unittest.TestCase):
+    def test_section_parser_accumulates_duplicate_sections(self):
+        output = "header\n.stack 100 0\n.stack 20 100\n.bss 30 120\n"
+        self.assertEqual(check_memory.parse_section_sizes(output), {".stack": 120, ".bss": 30})
+
+
+class StackUsageTests(unittest.TestCase):
+    def test_parses_gcc_stack_usage_record(self):
+        record = "src/main.c:18:5:main\t48\tstatic\n"
+        self.assertEqual(check_stack_usage.parse_record(record), ("main", 48, "static"))
+
+
+class JLinkDiscoveryTests(unittest.TestCase):
+    def test_accepts_macos_gdb_server_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = pathlib.Path(directory) / "JLinkGDBServerCL"
+            executable.touch(mode=0o755)
+            self.assertEqual(
+                devtools.find_jlink_executable("gdbserver", root=directory), executable
+            )
+
+    def test_reports_all_attempted_names(self):
+        with self.assertRaisesRegex(FileNotFoundError, "JLinkSWOViewerCL"):
+            devtools.find_jlink_executable("swo", root="", which=lambda _: None)
+
+    def test_accepts_explicit_runtime_library(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = pathlib.Path(directory) / "libjlinkarm.dylib"
+            library.touch()
+            self.assertEqual(devtools.find_jlink_library(override=library), library)
+
+
+class HilTests(unittest.TestCase):
+    def test_recognizes_both_passing_messages(self):
+        self.assertTrue(hil_swo_test.heartbeat_passed("CMSIS-NN=PASS"))
+        self.assertTrue(hil_swo_test.heartbeat_passed("CMSIS-NN smoke test: PASS"))
+        self.assertFalse(hil_swo_test.heartbeat_passed("CMSIS-NN smoke test: FAIL"))
+
+
+if __name__ == "__main__":
+    unittest.main()
