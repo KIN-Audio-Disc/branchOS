@@ -1,0 +1,20 @@
+schema_version: 2
+project:
+  name: ap510dl_template
+target:
+  board: apollo510dL_evb
+  soc: apollo510L
+toolchain: arm-none-eabi-gcc
+channel: preview
+profile: apollo510dL_evb_minimal
+profile_status: active
+modules:
+- name: nsx-cmsis-nn
+features: {}
+tooling:
+  nsx:
+    version: 0.7.8
+    major: 0
+module_registry:
+  projects: {}
+  modules: {}

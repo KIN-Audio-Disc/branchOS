@@ -1,0 +1,5 @@
+clang-format==21.1.8
+pylink-square==1.7.0
+pyelftools==0.32
+psutil==7.2.2
+six==1.17.0

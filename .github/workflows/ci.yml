@@ -1,0 +1,69 @@
+name: firmware-ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build clang-format pipx
+          pipx install neuralspotx==0.7.8
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install verified Arm GNU Toolchain 15.2.Rel1
+        run: |
+          archive=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
+          base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
+          curl --fail --location --output "/tmp/$archive" "$base/$archive"
+          curl --fail --location --output "/tmp/$archive.sha256asc" "$base/$archive.sha256asc"
+          expected=$(grep -Eo '^[0-9a-f]{64}' "/tmp/$archive.sha256asc" | head -n 1)
+          test -n "$expected"
+          echo "$expected  /tmp/$archive" | sha256sum --check
+          sudo tar -xJf "/tmp/$archive" -C /opt
+          echo "/opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Python tools
+        run: make flash-tools
+
+      - name: Validate host tools
+        run: python3 tools/check_versions.py
+
+      - name: Run formatting, analysis, and host tests
+        run: |
+          make format-check
+          make static-analysis
+          make test
+
+      - name: Resolve the locked module graph
+        env:
+          NSX_SKIP_COMPAT_CHECK: "1"
+        run: |
+          nsx configure --app-dir . --build-dir build/apollo510dL_evb
+          nsx configure --app-dir . --build-dir build/apollo510dL_evb --frozen
+
+      - name: Build firmware and enforce memory budgets
+        run: |
+          make build
+          make size
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ap510dl-template
+          path: |
+            build/apollo510dL_evb/ap510dl_template
+            build/apollo510dL_evb/ap510dl_template.bin
+            build/apollo510dL_evb/ap510dl_template.map

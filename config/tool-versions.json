@@ -1,0 +1,9 @@
+{
+  "python_min": "3.10",
+  "neuralspotx": "0.7.8",
+  "arm_gcc": "15.2.1",
+  "cmake_min": "3.24.0",
+  "ninja_min": "1.11.0",
+  "jlink": "9.62",
+  "apollo_dfp": "1.5.4"
+}
