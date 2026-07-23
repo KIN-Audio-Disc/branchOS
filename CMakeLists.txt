@@ -108,6 +108,8 @@ target_compile_options(ap510dl_template PRIVATE
     -Werror
     -fstack-usage
     -fno-builtin-printf
+    -include
+    "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
 )
 
 nsx_finalize_app(ap510dl_template)
