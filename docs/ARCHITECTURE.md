@@ -58,13 +58,22 @@ The firmware uses Ambiq's secondary-bootloader linker layout:
 0x00410000  +------------------------------+
             | Application image            |
             |                              |
+0x00530000  +------------------------------+
+            | BLE OTA staging / metadata   |
+0x005B7800  +------------------------------+
+            | dual-slot bond journal       |
+0x005B8000  +------------------------------+
+            | CM4 BLE controller image     |
 0x00600000  +------------------------------+ end of 2 MiB MRAM
 ```
 
-The flash utility accepts payloads only inside `0x00410000..0x005fffff`. It
+The flash utility accepts payloads only inside `0x00410000..0x0052ffff`. It
 validates the vector table before erasing, cleans stale application sectors,
 verifies the programmed payload and erased tail, and never erases the
-bootloader region.
+bootloader or BLE-controller regions. The linker enforces the same boundary.
+The two 1 KiB bond slots below the controller use CRC-checked, commit-last
+snapshots so one complete generation survives an interrupted application-side
+update.
 
 Memory budgets live in [`config/memory-budgets.json`](../config/memory-budgets.json).
 `make size` checks linked regions and `make stack-usage` checks compiler-emitted

@@ -9,6 +9,7 @@ you are performing a specific task or need implementation detail.
 | [Architecture](ARCHITECTURE.md) | You need to understand software layers, startup, memory, or dependencies |
 | [Toolchain](TOOLCHAIN.md) | You are updating tools, lockfiles, build variants, or CI |
 | [Hardware and flashing](HARDWARE.md) | You are connecting an EVB, configuring J-Link/DFP, or programming MRAM |
+| [Bluetooth LE](BLUETOOTH.md) | You are syncing, provisioning, using, or validating the bare-metal BLE stack |
 | [Debugging](DEBUGGING.md) | You need SWO logs, GDB, editor support, or fault investigation |
 | [Troubleshooting](TROUBLESHOOTING.md) | A setup, build, flash, or runtime step is failing |
 

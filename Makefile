@@ -8,12 +8,14 @@ CLANG_TIDY ?= .venv/bin/clang-tidy
 RUFF ?= .venv/bin/ruff
 GCOVR ?= .venv/bin/gcovr
 PRE_COMMIT ?= .venv/bin/pre-commit
+UV ?= .venv/bin/uv
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 TPIU_FREQ ?= 48000000
 BUILD_DIR ?= build/apollo510dL_evb
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
+BLE_CONTROLLER_OTA ?=
 
 export PATH := $(abspath .venv/bin):$(PATH)
 LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-15.2.rel1-*-arm-none-eabi/bin)
@@ -46,9 +48,10 @@ endif
 
 .PHONY: help doctor check-versions check-dev-tools check-hardware setup \
 	setup-hardware bootstrap-macos dev-tools flash-tools sync lock-check update-lock \
+	ble-sync ble-controller-check ble-controller-install \
 	update-python-lock \
 	configure configure-debug configure-release build compile build-debug \
-	build-release flash view logs run hil-test probes commands size stack-usage \
+	build-release flash view logs run hil-test ble-hil-test probes commands size stack-usage \
 	test test-c test-python coverage sbom format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
@@ -61,6 +64,8 @@ help:
 		'  make bootstrap-macos Install open-source prerequisites, then run setup' \
 		'  make             Incremental compile/link (same as make build)' \
 		'  make flash       Build and program through J-Link' \
+		'  make ble-controller-check  Validate installed CM4 BLE firmware' \
+		'  make BLE_CONTROLLER_OTA=... ble-controller-install  Install signed BLE OTA' \
 		'  make view        Open the SWO/ITM console' \
 		'  make run         Flash, reset, and open the console' \
 		'  make test        Run host-side C and Python unit tests' \
@@ -69,6 +74,7 @@ help:
 		'  make gdbserver   Start the J-Link GDB server' \
 		'  make gdb         Attach arm-none-eabi-gdb in another terminal' \
 		'  make hil-test    Flash and require a passing SWO heartbeat' \
+		'  make ble-hil-test Flash, prove advertising startup, and exercise encrypted GATT' \
 		'  make probes      List connected J-Link probes' \
 		'  make size        Report and enforce firmware memory budgets' \
 		'  make stack-usage Report and enforce static stack-frame budgets' \
@@ -109,8 +115,11 @@ $(DEV_TOOLS_STAMP): requirements-dev.txt
 lock-check:
 	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --check
 
-sync: lock-check
+sync: lock-check ble-sync
 	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
+
+ble-sync:
+	$(PYTHON) tools/sync_ble_deps.py
 
 update-lock:
 	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --update
@@ -158,8 +167,23 @@ hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
 		--cpu-frequency $(TPIU_FREQ) $(HIL_PROBE_ARGS)
 
+ble-hil-test: hil-test
+	UV_CACHE_DIR='$(abspath build/uv-cache)' \
+		$(UV) run --no-project --with bleak==3.0.2 python tools/ble_gatt_test.py
+
 probes:
 	$(NSX) probes
+
+ble-controller-check: flash-tools
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) check
+
+ble-controller-install: flash-tools
+	@test -n '$(BLE_CONTROLLER_OTA)' || \
+		{ echo 'Set BLE_CONTROLLER_OTA=/path/to/cm4_ble_v1p2_ota.bin'; exit 2; }
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) install \
+		--confirm-radio-update '$(BLE_CONTROLLER_OTA)'
 
 commands:
 	$(NSX_ENV) $(NSX) commands
@@ -197,12 +221,12 @@ coverage: dev-tools
 		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 100
 
 format: dev-tools
-	$(CLANG_FORMAT) -i src/*.c src/*.h tests/*.c
+	$(CLANG_FORMAT) -i src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
 	$(RUFF) check --fix tools tests
 	$(RUFF) format tools tests
 
 format-check: dev-tools
-	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h tests/*.c
+	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
 
 python-lint: dev-tools
 	$(RUFF) check tools tests

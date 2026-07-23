@@ -1,0 +1,37 @@
+diff --git a/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c b/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
+--- a/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
++++ b/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
+@@ -273,20 +273,20 @@ static void ipc_ept_recv(const void *data, size_t size, void *priv)
+ //*****************************************************************************
+ void am_devices_510L_radio_poll(void)
+ {
+-    if (g_bIpcMboxPending)
++    while (__atomic_exchange_n(&g_bIpcMboxPending, false, __ATOMIC_ACQ_REL))
+     {
+-        g_bIpcMboxPending = false;
+         ipc_receive(ipcCb.instance);
+     }
+
+-    while (g_bIpcRxPending && !am_hal_queue_empty(&g_sIpcRxQueue))
++    while (!am_hal_queue_empty(&g_sIpcRxQueue))
+     {
+         struct ipcRxBuf_t *buf = am_hal_queue_peek(&g_sIpcRxQueue);
++        uint8_t *rx_data = buf->data;
+         uint8_t packet_type;
+         bool release = true;
+
+         g_bIpcRxPending = false;
+-        packet_type = *buf->data;
++        packet_type = *rx_data;
+         if (packet_type <= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_RADIO_END)
+         {
+             if (g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO])
+@@ -326,7 +326,7 @@ void am_devices_510L_radio_poll(void)
+         }
+         if (release)
+         {
+-            ipc_service_release_rx_buffer(&ipcCb.ept, buf->data);
++            ipc_service_release_rx_buffer(&ipcCb.ept, rx_data);
+         }
+     }
+ }

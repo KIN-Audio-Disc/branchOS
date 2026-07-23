@@ -65,6 +65,10 @@ Then run:
 make setup
 ```
 
+Setup also fetches and applies the pinned public Apollo510L BLE transport. It
+does not download the proprietary/signed CM4 controller binary; see
+[Bluetooth LE](BLUETOOTH.md) for controller validation and provisioning.
+
 Use `make check-versions` to see any version mismatch. The source of truth is
 [`config/tool-versions.json`](../config/tool-versions.json).
 

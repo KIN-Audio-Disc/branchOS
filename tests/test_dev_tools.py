@@ -83,10 +83,23 @@ class JLinkDiscoveryTests(unittest.TestCase):
 
 
 class HilTests(unittest.TestCase):
-    def test_recognizes_both_passing_messages(self):
-        self.assertTrue(hil_swo_test.heartbeat_passed("CMSIS-NN=PASS"))
-        self.assertTrue(hil_swo_test.heartbeat_passed("CMSIS-NN smoke test: PASS"))
-        self.assertFalse(hil_swo_test.heartbeat_passed("CMSIS-NN smoke test: FAIL"))
+    def test_requires_application_and_bluetooth_markers(self):
+        seen = set()
+        self.assertFalse(hil_swo_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
+        self.assertTrue(
+            hil_swo_test.update_pass_markers(
+                "BLE advertising started as AP510DL-BLE (bare metal)", seen
+            )
+        )
+
+    def test_rejects_failure_and_partial_success(self):
+        seen = set()
+        self.assertFalse(hil_swo_test.update_pass_markers("CMSIS-NN smoke test: FAIL", seen))
+        self.assertFalse(
+            hil_swo_test.update_pass_markers(
+                "BLE advertising started as AP510DL-BLE (bare metal)", seen
+            )
+        )
 
 
 if __name__ == "__main__":
