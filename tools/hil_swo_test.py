@@ -9,9 +9,15 @@ import time
 
 from devtools import find_jlink_executable
 
+REQUIRED_MARKERS = frozenset(("application", "bluetooth"))
 
-def heartbeat_passed(line):
-    return "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line
+
+def update_pass_markers(line, seen):
+    if "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line:
+        seen.add("application")
+    if "BLE advertising started as AP510DL-BLE (bare metal)" in line:
+        seen.add("bluetooth")
+    return REQUIRED_MARKERS.issubset(seen)
 
 
 def main():
@@ -50,6 +56,7 @@ def main():
     deadline = time.monotonic() + args.timeout
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
+    seen_markers = set()
     try:
         while time.monotonic() < deadline:
             remaining = max(0.0, deadline - time.monotonic())
@@ -57,12 +64,13 @@ def main():
             line = process.stdout.readline() if events else ""
             if line:
                 sys.stdout.write(line)
-                if heartbeat_passed(line):
-                    print("Hardware smoke test: PASS")
+                if update_pass_markers(line, seen_markers):
+                    print("Hardware smoke test: PASS (application and Bluetooth initialized)")
                     return
             elif process.poll() is not None:
                 raise RuntimeError(f"SWO viewer exited with {process.returncode}")
-        raise TimeoutError("no passing firmware heartbeat received over SWO")
+        missing = ", ".join(sorted(REQUIRED_MARKERS - seen_markers))
+        raise TimeoutError(f"missing SWO success markers: {missing}")
     finally:
         selector.close()
         process.terminate()

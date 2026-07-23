@@ -48,5 +48,6 @@ Thumbs.db
 
 # Generated module sources are reproducible from nsx.lock.
 /modules/ns-cmsis-nn/
+/modules/neuralspot-ble-sdk/
 /modules/nsx-ambiq-sdk/
 /modules/nsx-pmu-armv8m/

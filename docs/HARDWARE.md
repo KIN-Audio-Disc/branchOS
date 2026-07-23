@@ -12,6 +12,9 @@
 | Device-family flash algorithm | `Apollo330P_510L.FLM` |
 | MRAM | 2 MiB |
 | Application base | `0x00410000` |
+| Application end | `0x0052ffff` |
+| BLE OTA staging | `0x00530000..0x005b77ff` |
+| BLE controller | `0x005b8000..0x005fffff` |
 | ITM/SWO TPIU clock | 48 MHz |
 
 The public J-Link device database may not contain an AP510L/AP510DLA-CBR entry.
@@ -52,8 +55,15 @@ application sectors, programs the image, reads back the entire application
 partition, and starts from the image vectors. A failure leaves the core halted
 instead of attempting to execute a partial image.
 
-The bootloader region is never erased. The application partition is cleaned
-after the payload, so it must not contain calibration or persistent user data.
+The bootloader and BLE-reserved regions are never erased by normal application
+flashing. The application partition is cleaned after the payload, so it must
+not contain calibration or persistent user data.
+
+Bluetooth bonds are kept outside that application partition in two atomic
+1 KiB journal slots at `0x005b7800..0x005b7fff`. The controller provisioning
+tool preserves and verifies those bytes when its final staging-sector erase
+overlaps them. Production units should enable Ambiq debug/readout protection
+because the journal contains peer key material.
 
 ## Board selection
 
@@ -72,9 +82,11 @@ The tooling deliberately fails on ambiguous probe selection.
 ## Hardware validation
 
 `make flash` proves that the target was identified and storage matches the
-expected payload. `make hil-test` additionally attaches SWO and waits for the
-firmware's passing heartbeat. Use the latter after changes to startup, clocks,
-logging, linker configuration, or board-facing behavior.
+expected payload. `make hil-test` additionally attaches SWO and requires both
+the application self-test and Cordio's actual advertising-start event.
+`make ble-hil-test` then uses the host BLE adapter to pair, subscribe, and
+exercise the encrypted example GATT command. Use the latter after changes to
+the stack, transport, security, or bond persistence.
 
 ## DFP clarification
 
