@@ -23,8 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DESTINATION = ROOT / "modules" / "neuralspot-ble-sdk"
 PATCHES = (
     ROOT / "patches" / "ble" / "neuralspot-ap510l-baremetal.patch",
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-race-fixes.patch",
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-idle.patch",
 )
 
 

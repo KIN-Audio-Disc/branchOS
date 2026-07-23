@@ -1,44 +1,47 @@
 diff --git a/extern/AmbiqSuite/test3/devices/am_devices_510L_radio.h b/extern/AmbiqSuite/test3/devices/am_devices_510L_radio.h
-index 9de1bdde..ba24e2ab 100644
+index 9de1bdde..f31f8bfb 100644
 --- a/extern/AmbiqSuite/test3/devices/am_devices_510L_radio.h
 +++ b/extern/AmbiqSuite/test3/devices/am_devices_510L_radio.h
-@@ -627,6 +627,9 @@ enum PARAM_ID
+@@ -627,6 +627,12 @@ enum PARAM_ID
  //*****************************************************************************
  uint32_t am_devices_510L_radio_init(void);
-
+ 
 +//! @brief Process pending mailbox and receive work from the cooperative loop.
 +void am_devices_510L_radio_poll(void);
++
++//! @brief Return true when cooperative radio work must run before sleeping.
++bool am_devices_510L_radio_work_pending(void);
 +
  //*****************************************************************************
  //
  //! @brief De-Initialize the radio controller driver.
-@@ -803,4 +806,3 @@ uint32_t am_devices_510L_radio_ipc_shm_init(am_devices_510L_radio_ipc_shm_t *psI
+@@ -803,4 +809,3 @@ uint32_t am_devices_510L_radio_ipc_shm_init(am_devices_510L_radio_ipc_shm_t *psI
  //! @}
  //
  //*****************************************************************************
 -
 diff --git a/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c b/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
-index 36d0a2df..c0452060 100644
+index 36d0a2df..59c5189d 100644
 --- a/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
 +++ b/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
 @@ -102,11 +102,6 @@
  #include <stdbool.h>
  #include <string.h>
-
+ 
 -#include "FreeRTOS.h"
 -#include "task.h"
 -#include "semphr.h"
 -#include "event_groups.h"
 -
  #include "libmetal/lib/errno.h"
-
+ 
  #include "rpmsg_internal.h"
 @@ -115,7 +110,6 @@
  #include "am_bsp.h"
  #include "am_util.h"
  #include "am_devices_510L_radio.h"
 -#include "ns_ambiqsuite_harness.h"
-
+ 
  //*****************************************************************************
  //
 @@ -146,11 +140,14 @@ static void ipc_mbox_handler(void *pArg);
@@ -56,7 +59,7 @@ index 36d0a2df..c0452060 100644
 +static volatile bool g_bSyncResponse;
 +static bool g_bSyncTxBusy;
  static uint32_t g_ui32WrRadioAddr;
-
+ 
  struct ipcRxBuf_t
 @@ -165,10 +162,6 @@ struct ipcCb_t
    struct ipc_ept_cfg *eptCfg;
@@ -67,7 +70,7 @@ index 36d0a2df..c0452060 100644
 -  EventBits_t evtMsk;
 -  TaskHandle_t rxTaskHandle;
  };
-
+ 
  static struct backend_config g_sIpcBackend =
 @@ -212,7 +205,8 @@ static struct ipcCb_t ipcCb =
  //*****************************************************************************
@@ -77,18 +80,18 @@ index 36d0a2df..c0452060 100644
 +    (void)priv;
 +    g_bIpcBound = true;
  }
-
+ 
  //*****************************************************************************
 @@ -269,7 +263,7 @@ static void ipc_ept_recv(const void *data, size_t size, void *priv)
      //
      am_hal_queue_item_add(&g_sIpcRxQueue, NULL, 1);
-
+ 
 -    xEventGroupSetBits(ipcCb.rxEvt, IPC_DATA_RX_PROC);
 +    g_bIpcRxPending = true;
  }
-
+ 
  //*****************************************************************************
-@@ -277,83 +271,62 @@ static void ipc_ept_recv(const void *data, size_t size, void *priv)
+@@ -277,87 +271,71 @@ static void ipc_ept_recv(const void *data, size_t size, void *priv)
  // IPC RX processing task
  //
  //*****************************************************************************
@@ -96,32 +99,38 @@ index 36d0a2df..c0452060 100644
 +void am_devices_510L_radio_poll(void)
  {
 -    while (1)
-+    if (g_bIpcMboxPending)
++    while (__atomic_exchange_n(&g_bIpcMboxPending, false, __ATOMIC_ACQ_REL))
      {
 -        ipcCb.evtMsk = xEventGroupWaitBits(ipcCb.rxEvt, IPC_RX_EVENTS, pdTRUE,
 -                                           pdFALSE, portMAX_DELAY);
-+        g_bIpcMboxPending = false;
 +        ipc_receive(ipcCb.instance);
 +    }
-
+ 
 -        if (ipcCb.evtMsk & IPC_MBOX_ISR_KICK)
--        {
++    while (!am_hal_queue_empty(&g_sIpcRxQueue))
++    {
++        struct ipcRxBuf_t *buf = am_hal_queue_peek(&g_sIpcRxQueue);
++        uint8_t *rx_data = buf->data;
++        uint8_t packet_type;
++        bool release = true;
++
++        g_bIpcRxPending = false;
++        packet_type = *rx_data;
++        if (packet_type <= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_RADIO_END)
+         {
 -            //
 -            // Received the mailbox IRQ, executes the IPC receiving. In normal, the
 -            // ipc_ept_bound() or ipc_ept_recv() should be executed.
 -            //
 -            ipc_receive(ipcCb.instance);
--        }
-+    while (g_bIpcRxPending && !am_hal_queue_empty(&g_sIpcRxQueue))
-+    {
-+        struct ipcRxBuf_t *buf = am_hal_queue_peek(&g_sIpcRxQueue);
-+        uint8_t packet_type;
-+        bool release = true;
-
++            if (g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO])
++            {
++                release = g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO](buf->data, buf->len);
++            }
+         }
+-
 -        if (ipcCb.evtMsk & IPC_DATA_RX_PROC)
-+        g_bIpcRxPending = false;
-+        packet_type = *buf->data;
-+        if (packet_type <= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_RADIO_END)
++        else if (packet_type >= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_SYS_START)
          {
 -            //
 -            // Get the IPC queued RX data
@@ -129,17 +138,18 @@ index 36d0a2df..c0452060 100644
 -            struct ipcRxBuf_t *buf = am_hal_queue_peek(&g_sIpcRxQueue);
 -            uint8_t packet_type;
 -            bool release = true;
--
++            struct am_devices_510L_radio_ipc_sys_hdr *hdr =
++                (struct am_devices_510L_radio_ipc_sys_hdr *)buf->data;
+ 
 -            packet_type = *buf->data;
 -            if (packet_type <= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_RADIO_END)
-+            if (g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO])
++            if (hdr->opcode == g_ui8TxPendOpcode)
              {
 -                if (g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO])
 -                {
 -                    release = g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO](buf->data, buf->len);
 -                }
-+                release = g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO](buf->data, buf->len);
-             }
+-            }
 -            else if (packet_type >= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_SYS_START)
 -            {
 -                struct am_devices_510L_radio_ipc_sys_hdr *hdr =
@@ -154,18 +164,11 @@ index 36d0a2df..c0452060 100644
 -                    am_util_stdio_printf("Invalid system response, expected 0x%02x "
 -                        "but received 0x%02x\n", g_ui8TxPendOpcode, hdr->opcode);
 -                }
-+        }
-+        else if (packet_type >= AM_DEVICES_510L_RADIO_IPC_PACKET_TYPE_SYS_START)
-+        {
-+            struct am_devices_510L_radio_ipc_sys_hdr *hdr =
-+                (struct am_devices_510L_radio_ipc_sys_hdr *)buf->data;
-
+-
 -                if (g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_SYS])
 -                {
 -                    release = g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_SYS](buf->data, buf->len);
 -                }
-+            if (hdr->opcode == g_ui8TxPendOpcode)
-+            {
 +                g_bSyncResponse = true;
              }
              else
@@ -174,7 +177,7 @@ index 36d0a2df..c0452060 100644
 +                am_util_stdio_printf("Invalid system response, expected 0x%02x "
 +                    "but received 0x%02x\n", g_ui8TxPendOpcode, hdr->opcode);
              }
-
+ 
 -            //
 -            // Free the IPC buffer pointer and length in the queue
 -            //
@@ -193,7 +196,7 @@ index 36d0a2df..c0452060 100644
 +        {
 +            am_util_stdio_printf("Unknown IPC packet type!\n");
 +        }
-
+ 
 -            if (release)
 -            {
 -                //
@@ -208,11 +211,20 @@ index 36d0a2df..c0452060 100644
 +        }
 +        if (release)
 +        {
-+            ipc_service_release_rx_buffer(&ipcCb.ept, buf->data);
++            ipc_service_release_rx_buffer(&ipcCb.ept, rx_data);
          }
      }
  }
-@@ -365,26 +338,8 @@ static void ipc_rx_task(void *pArg)
+ 
++bool am_devices_510L_radio_work_pending(void)
++{
++    return g_bIpcMboxPending || g_bIpcRxPending || !am_hal_queue_empty(&g_sIpcRxQueue);
++}
++
+ //*****************************************************************************
+ //
+ // IPC Mailbox Data Interrupt handler
+@@ -365,26 +343,8 @@ static void ipc_rx_task(void *pArg)
  //*****************************************************************************
  static void ipc_mbox_handler(void *pArg)
  {
@@ -239,18 +251,18 @@ index 36d0a2df..c0452060 100644
 +    (void)pArg;
 +    g_bIpcMboxPending = true;
  }
-
+ 
  //*****************************************************************************
-@@ -443,7 +398,7 @@ static uint32_t ipc_shm_config_req(void)
+@@ -443,7 +403,7 @@ static uint32_t ipc_shm_config_req(void)
                                                    NULL);
      if (ui32Status != AM_HAL_STATUS_SUCCESS)
-     {
+     {   
 -        ns_lp_printf("am_hal_ipc_mbox_handler_register failed\n");
 +        am_util_stdio_printf("am_hal_ipc_mbox_handler_register failed\n");
          return AM_DEVICES_510L_RADIO_STATUS_ERROR;
      }
-
-@@ -455,7 +410,7 @@ static uint32_t ipc_shm_config_req(void)
+ 
+@@ -455,7 +415,7 @@ static uint32_t ipc_shm_config_req(void)
      ui32Status = am_hal_ipc_mbox_data_write(&ipcShmCfg[0], sizeof(ipcShmCfg) / sizeof(uint32_t));
      if (ui32Status != AM_HAL_STATUS_SUCCESS)
      {
@@ -258,20 +270,20 @@ index 36d0a2df..c0452060 100644
 +        am_util_stdio_printf("am_hal_ipc_mbox_data_write failed\n");
          return AM_DEVICES_510L_RADIO_STATUS_ERROR;
      }
-
-@@ -473,7 +428,7 @@ static uint32_t ipc_shm_config_req(void)
-
+ 
+@@ -473,7 +433,7 @@ static uint32_t ipc_shm_config_req(void)
+ 
      if (!g_bIpcShmCfgCmp)
      {
 -        ns_lp_printf("IPC Share memory configuration timeout\n");
 +        am_util_stdio_printf("IPC Share memory configuration timeout\n");
          return AM_DEVICES_510L_RADIO_STATUS_TIMEOUT;
      }
-
-@@ -510,21 +465,9 @@ static uint32_t ipc_init(void)
-
+ 
+@@ -510,21 +470,9 @@ static uint32_t ipc_init(void)
+ 
      am_hal_queue_from_array(&g_sIpcRxQueue, ipcCb.rxBuf);
-
+ 
 -    ipcCb.boundSem = xSemaphoreCreateBinary();
 -    if (ipcCb.boundSem == NULL)
 -    {
@@ -290,13 +302,13 @@ index 36d0a2df..c0452060 100644
 +    g_bIpcBound = false;
 +    g_bIpcRxPending = false;
 +    g_bIpcMboxPending = false;
-
+ 
      ui32Status = ipc_shm_config_req();
      if (ui32Status != AM_DEVICES_510L_RADIO_STATUS_SUCCESS)
-@@ -548,7 +491,15 @@ static uint32_t ipc_init(void)
+@@ -548,7 +496,15 @@ static uint32_t ipc_init(void)
          return AM_DEVICES_510L_RADIO_STATUS_ERROR;
      }
-
+ 
 -    xSemaphoreTake(ipcCb.boundSem, portMAX_DELAY);
 +    for (uint32_t timeout = 100000; !g_bIpcBound && timeout > 0; --timeout)
 +    {
@@ -307,13 +319,13 @@ index 36d0a2df..c0452060 100644
 +    {
 +        return AM_DEVICES_510L_RADIO_STATUS_TIMEOUT;
 +    }
-
+ 
      return AM_DEVICES_510L_RADIO_STATUS_SUCCESS;
  }
-@@ -615,7 +566,16 @@ static uint32_t ipc_reinit(void)
+@@ -615,7 +571,16 @@ static uint32_t ipc_reinit(void)
          return AM_DEVICES_510L_RADIO_STATUS_ERROR;
      }
-
+ 
 -    xSemaphoreTake(ipcCb.boundSem, portMAX_DELAY);
 +    g_bIpcBound = false;
 +    for (uint32_t timeout = 100000; !g_bIpcBound && timeout > 0; --timeout)
@@ -325,13 +337,13 @@ index 36d0a2df..c0452060 100644
 +    {
 +        return AM_DEVICES_510L_RADIO_STATUS_TIMEOUT;
 +    }
-
+ 
      return AM_DEVICES_510L_RADIO_STATUS_SUCCESS;
  }
-@@ -751,20 +711,8 @@ uint32_t am_devices_510L_radio_init(void)
-
+@@ -751,20 +716,8 @@ uint32_t am_devices_510L_radio_init(void)
+ 
      am_hal_interrupt_master_enable();
-
+ 
 -    g_sTxSem = xSemaphoreCreateBinary();
 -    if (g_sTxSem == NULL)
 -    {
@@ -348,13 +360,13 @@ index 36d0a2df..c0452060 100644
 -    }
 +    g_bSyncTxBusy = false;
 +    g_bSyncResponse = false;
-
+ 
      //
      // Register the IPC system control RX callback
-@@ -863,12 +811,6 @@ uint32_t am_devices_510L_radio_deinit(void)
+@@ -863,12 +816,6 @@ uint32_t am_devices_510L_radio_deinit(void)
          return AM_DEVICES_510L_RADIO_STATUS_ERROR;
      }
-
+ 
 -    vSemaphoreDelete(g_sTxSem);
 -    vSemaphoreDelete(g_sTxSyncSem);
 -    vSemaphoreDelete(ipcCb.boundSem);
@@ -363,20 +375,20 @@ index 36d0a2df..c0452060 100644
 -
      return AM_DEVICES_510L_RADIO_STATUS_SUCCESS;
  }
-
-@@ -907,7 +849,7 @@ uint32_t am_devices_510L_radio_write(uint8_t* pui8Data, uint32_t ui32NumBytes)
+ 
+@@ -907,7 +854,7 @@ uint32_t am_devices_510L_radio_write(uint8_t* pui8Data, uint32_t ui32NumBytes)
          return AM_DEVICES_510L_RADIO_STATUS_INVALID_ARG;
      }
-
+ 
 -    ret = ipc_service_get_tx_buffer(&ipcCb.ept, &tx_data, &tx_len, portMAX_DELAY);
 +    ret = ipc_service_get_tx_buffer(&ipcCb.ept, &tx_data, &tx_len, 0);
      if (ret < 0)
      {
          am_util_stdio_printf("ipc_service_get_tx_buffer failed with ret %d", ret);
-@@ -948,26 +890,31 @@ uint32_t am_devices_510L_radio_write_sync(uint8_t* pui8Data, uint32_t ui32NumByt
+@@ -948,26 +895,31 @@ uint32_t am_devices_510L_radio_write_sync(uint8_t* pui8Data, uint32_t ui32NumByt
          return AM_DEVICES_510L_RADIO_STATUS_INVALID_OPERATION;
      }
-
+ 
 -    if (xSemaphoreTake(g_sTxSem, (TickType_t)0) != pdPASS)
 +    if (g_bSyncTxBusy)
      {
@@ -385,7 +397,7 @@ index 36d0a2df..c0452060 100644
 +    g_bSyncTxBusy = true;
 +    g_bSyncResponse = false;
 +    g_ui8TxPendOpcode = hdr->opcode;
-
+ 
      ui32Status = am_devices_510L_radio_write(pui8Data, ui32NumBytes);
      if (ui32Status == AM_DEVICES_510L_RADIO_STATUS_SUCCESS)
      {
@@ -406,13 +418,13 @@ index 36d0a2df..c0452060 100644
              ui32Status = AM_DEVICES_510L_RADIO_STATUS_TIMEOUT;
          }
      }
-
+ 
 -    xSemaphoreGive(g_sTxSem);
 +    g_bSyncTxBusy = false;
-
+ 
      return ui32Status;
  }
-@@ -1232,4 +1179,3 @@ uint32_t am_devices_510L_radio_ipc_shm_init(am_devices_510L_radio_ipc_shm_t *psI
+@@ -1232,4 +1184,3 @@ uint32_t am_devices_510L_radio_ipc_shm_init(am_devices_510L_radio_ipc_shm_t *psI
  //! @}
  //
  //*****************************************************************************
@@ -424,25 +436,25 @@ index db7b3d40..2f0b4e50 100644
 @@ -20,19 +20,16 @@
  extern "C" {
  #endif
-
+ 
 -// Do not include the full FreeRTOS header to avoid compilation dependencies:
 -#include <stddef.h>
 -void* pvPortMalloc(size_t size);
 -void  vPortFree(void*);
 +#include <stdlib.h>
-
+ 
  static inline void *metal_allocate_memory(unsigned int size)
  {
 -	return pvPortMalloc(size);
 +	return malloc(size);
  }
-
+ 
  static inline void metal_free_memory(void *ptr)
  {
 -	vPortFree(ptr);
 +	free(ptr);
  }
-
+ 
  #ifdef __cplusplus
 diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/apollo510L/sys.c b/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/apollo510L/sys.c
 index 057dafa6..dbcfb50e 100644
@@ -453,7 +465,7 @@ index 057dafa6..dbcfb50e 100644
  #include "libmetal/lib/utilities.h"
  #include <stdint.h>
 +#include "am_mcu_apollo.h"
-
+ 
  void sys_irq_restore_enable(unsigned int flags)
  {
 -    metal_unused(flags);
@@ -463,7 +475,7 @@ index 057dafa6..dbcfb50e 100644
 +        __enable_irq();
 +    }
  }
-
+ 
  unsigned int sys_irq_save_disable(void)
  {
 -    return 0;
@@ -472,7 +484,7 @@ index 057dafa6..dbcfb50e 100644
 +    __disable_irq();
 +    return flags;
  }
-
+ 
  void sys_irq_enable(unsigned int vector)
 diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/metal_freertos_assert.h b/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/metal_freertos_assert.h
 index 07ecfd8c..442d21ac 100644
@@ -481,18 +493,18 @@ index 07ecfd8c..442d21ac 100644
 @@ -15,14 +15,12 @@
  #ifndef __METAL_FREERTOS_ASSERT__H__
  #define __METAL_FREERTOS_ASSERT__H__
-
+ 
 -#include <FreeRTOS.h>
 -#include "queue.h"
 +#include "am_mcu_apollo.h"
-
+ 
  /**
   * @brief Assertion macro for FreeRTOS applications.
   * @param cond Condition to evaluate.
   */
 -#define metal_sys_assert(cond) configASSERT(cond)
 +#define metal_sys_assert(cond) do { if (!(cond)) { __BKPT(0); for (;;) {} } } while (0)
-
+ 
  #endif /* __METAL_FREERTOS_ASSERT__H__ */
 -
 diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/mutex.h b/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/mutex.h
@@ -501,24 +513,24 @@ index 58f1d32a..30b79c4b 100644
 +++ b/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/mutex.h
 @@ -17,8 +17,8 @@
  #define __METAL_FREERTOS_MUTEX__H__
-
+ 
  #include "libmetal/lib/metal_assert.h"
 -#include "FreeRTOS.h"
 -#include "semphr.h"
 +#include <stdint.h>
 +#include "am_mcu_apollo.h"
-
-
+ 
+ 
  #ifdef __cplusplus
 @@ -26,7 +26,8 @@ extern "C" {
  #endif
-
+ 
  typedef struct {
 -	SemaphoreHandle_t m;
 +	uint32_t nesting;
 +	uint32_t primask;
  } metal_mutex_t;
-
+ 
  /*
 @@ -34,14 +35,14 @@ typedef struct {
   * or global
@@ -536,7 +548,7 @@ index 58f1d32a..30b79c4b 100644
 -#define METAL_MUTEX_INIT(m) { NULL }
 +#define METAL_MUTEX_INIT(m) { 0, 0 }
  #endif
-
+ 
  /*
 @@ -53,39 +54,45 @@ DO_PRAGMA(message("Warning: static initialisation of the mutex is deprecated"))
  static inline void __metal_mutex_init(metal_mutex_t *mutex)
@@ -547,7 +559,7 @@ index 58f1d32a..30b79c4b 100644
 +	mutex->nesting = 0;
 +	mutex->primask = 0;
  }
-
+ 
  static inline void __metal_mutex_deinit(metal_mutex_t *mutex)
  {
 -	metal_assert(mutex && mutex->m);
@@ -556,7 +568,7 @@ index 58f1d32a..30b79c4b 100644
 +	metal_assert(mutex);
 +	metal_assert(mutex->nesting == 0);
  }
-
+ 
 +static inline void __metal_mutex_acquire(metal_mutex_t *mutex);
 +
  static inline int __metal_mutex_try_acquire(metal_mutex_t *mutex)
@@ -567,7 +579,7 @@ index 58f1d32a..30b79c4b 100644
 +	__metal_mutex_acquire(mutex);
 +	return 1;
  }
-
+ 
  static inline void __metal_mutex_acquire(metal_mutex_t *mutex)
  {
 -	metal_assert(mutex && mutex->m);
@@ -578,7 +590,7 @@ index 58f1d32a..30b79c4b 100644
 +	if (mutex->nesting++ == 0)
 +		mutex->primask = primask;
  }
-
+ 
  static inline void __metal_mutex_release(metal_mutex_t *mutex)
  {
 -	metal_assert(mutex && mutex->m);
@@ -587,7 +599,7 @@ index 58f1d32a..30b79c4b 100644
 +	if (--mutex->nesting == 0 && mutex->primask == 0)
 +		__enable_irq();
  }
-
+ 
  static inline int __metal_mutex_is_acquired(metal_mutex_t *mutex)
  {
 -	metal_assert(mutex && mutex->m);
@@ -595,7 +607,7 @@ index 58f1d32a..30b79c4b 100644
 +	metal_assert(mutex);
 +	return mutex->nesting != 0;
  }
-
+ 
  #ifdef __cplusplus
 diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/sleep.h b/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/sleep.h
 index 7646dc9f..0d4c0813 100644
@@ -604,15 +616,15 @@ index 7646dc9f..0d4c0813 100644
 @@ -16,8 +16,7 @@
  #ifndef __METAL_FREERTOS_SLEEP__H__
  #define __METAL_FREERTOS_SLEEP__H__
-
+ 
 -#include <FreeRTOS.h>
 -#include <task.h>
 +#include "am_mcu_apollo.h"
-
+ 
  #ifdef __cplusplus
  extern "C" {
 @@ -25,9 +24,7 @@ extern "C" {
-
+ 
  static inline int __metal_sleep_usec(unsigned int usec)
  {
 -	const TickType_t xDelay = pdMS_TO_TICKS(usec/1000);
@@ -621,3 +633,4 @@ index 7646dc9f..0d4c0813 100644
 +	am_hal_delay_us(usec);
  	return 0;
  }
+ 
