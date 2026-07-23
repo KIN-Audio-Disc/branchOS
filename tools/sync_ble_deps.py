@@ -21,9 +21,7 @@ SPARSE_PATHS = (
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DESTINATION = ROOT / "modules" / "neuralspot-ble-sdk"
-PATCHES = (
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-baremetal.patch",
-)
+PATCHES = (ROOT / "patches" / "ble" / "neuralspot-ap510l-baremetal.patch",)
 
 
 def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
