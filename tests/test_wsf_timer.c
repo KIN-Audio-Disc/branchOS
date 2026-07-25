@@ -9,16 +9,26 @@
 #include "wsf_timer.h"
 // clang-format on
 
-void SysTick_Handler(void);
+#include "wsf_platform.h"
 
-uint32_t SystemCoreClock = 96000000U;
 static unsigned int s_lock_depth;
 static unsigned int s_ready_count;
 static wsfTaskEvent_t s_ready_events;
 
-uint32_t SysTick_Config(uint32_t ticks) {
-    assert(ticks == 96000U);
-    return 0U;
+/*
+ * The port asks the platform for the time, so the test simply owns the clock.
+ * This is both simpler and stronger than the previous approach of calling
+ * SysTick_Handler() by hand: time can be jumped arbitrarily, including across
+ * the 32-bit wrap.
+ */
+static uint32_t s_now_ms;
+
+uint32_t wsf_platform_now_ms(void) {
+    return s_now_ms;
+}
+
+static void advance_ms(uint32_t milliseconds) {
+    s_now_ms += milliseconds;
 }
 
 void WsfCsEnter(void) {
@@ -105,18 +115,53 @@ static void test_restart_and_stop(void) {
     assert(running == FALSE);
 }
 
-static void test_systick_accumulation(void) {
+static void test_tick_accumulation(void) {
     wsfTimer_t timer;
     memset(&timer, 0, sizeof(timer));
     reset_fixture();
     WsfTimerStartMs(&timer, 10U);
 
-    for (unsigned int tick = 0U; tick < 9U; ++tick) {
-        SysTick_Handler();
-    }
+    advance_ms(9U);
     WsfTimerUpdateTicks();
     assert(s_ready_count == 0U);
-    SysTick_Handler();
+    advance_ms(1U);
+    WsfTimerUpdateTicks();
+    assert(s_ready_count == 1U);
+    assert(WsfTimerServiceExpired(0U) == &timer);
+}
+
+/*
+ * WsfTimerInit() must anchor to the current platform time, not to zero. If it
+ * did not, the first update after a late init would see the whole uptime as
+ * elapsed and fire every pending timer at once - which is exactly what happens
+ * when BLE starts after the kernel has been running for a while.
+ */
+static void test_init_anchors_to_current_time(void) {
+    wsfTimer_t timer;
+    memset(&timer, 0, sizeof(timer));
+
+    s_now_ms = 5000U;
+    reset_fixture();
+    WsfTimerStartMs(&timer, 10U);
+
+    WsfTimerUpdateTicks();
+    assert(s_ready_count == 0U);
+
+    advance_ms(10U);
+    WsfTimerUpdateTicks();
+    assert(s_ready_count == 1U);
+}
+
+/* The platform clock is free to wrap; unsigned differences must still hold. */
+static void test_clock_wrap(void) {
+    wsfTimer_t timer;
+    memset(&timer, 0, sizeof(timer));
+
+    s_now_ms = UINT32_MAX - 4U;
+    reset_fixture();
+    WsfTimerStartMs(&timer, 10U);
+
+    advance_ms(10U); /* wraps past zero */
     WsfTimerUpdateTicks();
     assert(s_ready_count == 1U);
     assert(WsfTimerServiceExpired(0U) == &timer);
@@ -126,7 +171,9 @@ int main(void) {
     test_empty_queue();
     test_ordering_rounding_and_expiration();
     test_restart_and_stop();
-    test_systick_accumulation();
+    test_tick_accumulation();
+    test_init_anchors_to_current_time();
+    test_clock_wrap();
     assert(s_lock_depth == 0U);
     return 0;
 }

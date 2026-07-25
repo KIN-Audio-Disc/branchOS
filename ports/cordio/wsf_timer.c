@@ -12,11 +12,12 @@
 #include "wsf_timer.h"
 // clang-format on
 
+#include "wsf_platform.h"
+
 #define AP510_MS_TO_WSF_TICKS(ms) (((ms) + WSF_MS_PER_TICK - 1U) / WSF_MS_PER_TICK)
 #define AP510_SEC_TO_WSF_TICKS(sec) ((1000U / WSF_MS_PER_TICK) * (sec))
 
 wsfQueue_t wsfTimerTimerQueue;
-static volatile uint32_t s_milliseconds;
 static uint32_t s_last_update_ms;
 
 static void remove_timer(wsfTimer_t *timer) {
@@ -50,21 +51,15 @@ static void insert_timer(wsfTimer_t *timer, wsfTimerTicks_t ticks) {
     WsfTaskUnlock();
 }
 
-void SysTick_Handler(void) {
-    s_milliseconds++;
-}
-
 void WsfTimerInit(void) {
     WSF_QUEUE_INIT(&wsfTimerTimerQueue);
-    s_milliseconds = 0U;
-    s_last_update_ms = 0U;
-    /* Keep the SysTick_Config() call out of WSF_ASSERT(): the macro expands to
-     * nothing whenever WSF_ASSERT_ENABLED is FALSE, which is every non-debug
-     * build, and it would take the call with it. SysTick would then never
-     * start and no WSF timer would ever expire. */
-    const uint32_t systick_status = SysTick_Config(SystemCoreClock / 1000U);
-    WSF_ASSERT(systick_status == 0U);
-    (void)systick_status;
+    /*
+     * Anchor to the current time rather than zero. The kernel tick is already
+     * running by the time BLE initialises, so starting from zero would make the
+     * first WsfTimerUpdateTicks() believe the entire uptime had elapsed and
+     * expire every pending timer at once.
+     */
+    s_last_update_ms = wsf_platform_now_ms();
 }
 
 void WsfTimerStartSec(wsfTimer_t *timer, wsfTimerTicks_t seconds) {
@@ -124,7 +119,9 @@ wsfTimer_t *WsfTimerServiceExpired(wsfTaskId_t task_id) {
 }
 
 void WsfTimerUpdateTicks(void) {
-    const uint32_t now = s_milliseconds;
+    const uint32_t now = wsf_platform_now_ms();
+    /* Unsigned subtraction, so a wrap of the platform clock is handled without
+     * a special case. */
     const uint32_t elapsed_ms = now - s_last_update_ms;
     const wsfTimerTicks_t elapsed_ticks = elapsed_ms / WSF_MS_PER_TICK;
     if (elapsed_ticks != 0U) {

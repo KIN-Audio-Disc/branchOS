@@ -73,6 +73,9 @@ set(AP510_BLE_OPENAMP_SOURCES
 set(AP510_BLE_LOCAL_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/wsf_os.c"
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/wsf_timer.c"
+    # Supplies wsf_platform_now_ms() from the FreeRTOS tick. WSF no longer owns
+    # SysTick; the kernel does, and two SysTick_Handler definitions will not link.
+    "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/wsf_platform_freertos.c"
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/ap510_ble_compat.c"
 )
 set(AP510_BLE_VENDOR_SOURCES
@@ -133,6 +136,9 @@ target_link_libraries(ap510_ble_stack PUBLIC
     nsx::ambiq_hal
     nsx::ambiq_bsp
     nsx::runtime_core
+    # The WSF port reads the FreeRTOS tick for its millisecond clock, so it
+    # needs the kernel headers. FreeRTOS owns SysTick; WSF derives from it.
+    nsx::freertos
 )
 target_compile_definitions(ap510_ble_stack PUBLIC NSX_BLE NSX_CORDIO)
 target_compile_definitions(ap510_ble_stack PRIVATE

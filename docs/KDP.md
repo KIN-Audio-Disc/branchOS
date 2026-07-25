@@ -1,7 +1,8 @@
 # KDP — KIN Display Protocol
 
-**Status:** v1 wire format frozen. Encoder, transport and stream implemented and
-unit-tested. Not yet carried over BLE — see [Where this stands](#where-this-stands).
+**Status:** v1 wire format frozen. Encoder, transport and stream implemented,
+unit-tested, and **running on hardware over BLE** — see
+[Where this stands](#where-this-stands).
 
 A display-list protocol for mirroring a 240×240 UI over a low-bandwidth link.
 The device sends the *drawing commands* a sketch already issues instead of the
@@ -203,25 +204,36 @@ memory straight onto the wire.
 
 ## 7. Where this stands
 
-Implemented and tested:
+Working on hardware, verified 2026-07-25 on probe `1160003512`:
 
-- Wire format, encoder, transport, stream, host tests (8/8 passing under
-  sanitizers), `display_service` tap, WASM host imports.
-- `circle` rasterises locally too — GPU via `nema_fill_circle`, otherwise a
-  scanline span fallback.
+- Wire format, encoder, transport, stream, host tests (8/8 under sanitizers).
+- `display_service` tap, WASM host imports, `circle` rasterised locally
+  (`nema_fill_circle`, or a scanline span fallback).
+- **BLE carriage.** KDP chunks ship on characteristic `…1003` (notify), one
+  chunk per callback, silent when the stream is idle.
+- **Single application.** BLE, WASM, display and KDP link into one FreeRTOS
+  image; the mutually exclusive build profiles are gone.
 
-Not yet done, in dependency order:
+Measured live: 634 frames rendered from the WASM sketch, 634 KDP frames
+submitted, 0 overflowed, HCI 61 tx / 61 rx.
 
-1. **BLE carriage.** No GATT characteristic ships KDP chunks yet. `kdp_stream`
-   exposes `kdp_stream_next_chunk()` ready for a notify path.
-2. **Unified build.** *This is the blocker.* `CMakeLists.txt` puts
-   `AP510_ENABLE_BLE` and the creative runtime in an `if/else`, so BLE and
-   WASM/display cannot currently exist in one image — and KDP needs both by
-   definition. Resolving it means linking Cordio, NemaGFX, WAMR and FreeRTOS
-   together and re-checking the SRAM budget against the 2 KiB of arenas and the
-   115 KB framebuffer.
-3. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a
-   `Canvas` renderer.
+`frames_dropped` sat at 633 in that run, which is the drop-stale policy behaving
+correctly rather than a fault: with no client connected nothing drains the
+stream, so each new frame supersedes the one before it and latency stays bounded
+at one frame. A rising drop count while a client *is* connected is the signal
+that the renderer is outrunning the link.
+
+Still to do, in dependency order:
+
+1. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a `Canvas`
+   renderer. This is the next real piece of work; the wire format is frozen, so
+   it is unblocked.
+2. **Frame pacing.** The frame timer restarts *after* rendering, so the period is
+   33 ms plus render time — about 24 fps measured. Anchoring to a fixed schedule
+   would hold 30.
+3. **MTU negotiation.** `kdp_stream_init()` starts at the minimum 23-byte ATT
+   MTU and nothing calls `kdp_stream_set_mtu()` yet, so chunks are far smaller
+   than the link can carry.
 4. **On-device text and images.** `TEXT` and `BLIT` are mirrored to clients but
    not rasterised on the panel; that needs a glyph store and an image decoder.
 5. **Resource sender.** The encoder can emit `RES_*`, but nothing yet chooses

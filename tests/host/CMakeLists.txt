@@ -47,6 +47,7 @@ add_executable(test_wsf_timer
 )
 target_include_directories(test_wsf_timer PRIVATE
     "${PROJECT_ROOT}/tests/host/stubs"
+    "${PROJECT_ROOT}/ports/cordio"
     "${CORDIO_WSF_ROOT}/include"
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
