@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "display_service.h"
+#include "kdp_stream.h"
 #include "nsx_mem.h"
 
 #if defined(AP510_ENABLE_WASM)
@@ -63,6 +64,56 @@ static void player_fill_rect(wasm_exec_env_t execution_environment, int32_t x, i
     display_service_fill_rect(x, y, width, height, (uint32_t)rgba);
 }
 
+static void player_circle(wasm_exec_env_t execution_environment, int32_t centre_x, int32_t centre_y,
+                          int32_t radius, int32_t rgba) {
+    (void)execution_environment;
+    display_service_circle(centre_x, centre_y, radius, (uint32_t)rgba);
+}
+
+/*
+ * Primitives below are mirrored to the KDP stream but are not yet rasterised on
+ * the device panel: text needs a glyph store and blit needs an image decoder,
+ * both of which are their own projects. A sketch using them renders correctly
+ * on a connected client and simply omits them locally, which is why they go
+ * straight to the encoder rather than through display_service.
+ */
+static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t font_id,
+                        int32_t size_px, int32_t rgba, uint32_t utf8_offset, int32_t bytes) {
+    wasm_module_inst_t instance = wasm_runtime_get_module_inst(execution_environment);
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    const char *text;
+
+    if (stream == NULL || bytes <= 0) {
+        return;
+    }
+    /*
+     * The offset comes from untrusted guest code, so it must be bounds-checked
+     * against the sandbox before it is turned into a native pointer. Without
+     * this a sketch could read arbitrary firmware memory straight onto the wire.
+     */
+    if (!wasm_runtime_validate_app_addr(instance, utf8_offset, (uint32_t)bytes)) {
+        return;
+    }
+    text = (const char *)wasm_runtime_addr_app_to_native(instance, utf8_offset);
+    if (text == NULL) {
+        return;
+    }
+
+    (void)kdp_encode_text(stream, (int16_t)x, (int16_t)y, (uint8_t)font_id, (uint8_t)size_px,
+                          kdp_rgb565_from_rgba8888((uint32_t)rgba), text, (size_t)bytes);
+}
+
+static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t width,
+                        int32_t height, int32_t resource_id, int32_t alpha) {
+    (void)execution_environment;
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    if (stream == NULL || width <= 0 || height <= 0) {
+        return;
+    }
+    (void)kdp_encode_blit(stream, (int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
+                          (uint16_t)resource_id, (uint8_t)alpha);
+}
+
 static void player_log_i32(wasm_exec_env_t execution_environment, int32_t value) {
     (void)execution_environment;
     printf("[WASM] %ld\r\n", (long)value);
@@ -75,6 +126,9 @@ static void player_log_i32(wasm_exec_env_t execution_environment, int32_t value)
 static NativeSymbol g_player_symbols[] = {
     {"clear", (void *)player_clear, "(i)", NULL},
     {"fill_rect", (void *)player_fill_rect, "(iiiii)", NULL},
+    {"circle", (void *)player_circle, "(iiii)", NULL},
+    {"text", (void *)player_text, "(iiiii*~)", NULL},
+    {"blit", (void *)player_blit, "(iiiiii)", NULL},
     {"log_i32", (void *)player_log_i32, "(i)", NULL},
 };
 #if defined(__GNUC__)

@@ -1,6 +1,14 @@
+# bugprone-easily-swappable-parameters is disabled deliberately. It fires on
+# every drawing primitive in the KDP encoder, because (x, y, width, height) is
+# four adjacent integers by nature. Wrapping them in structs would be worse
+# here: these signatures are mirrored one-for-one as WASM host imports, and the
+# WASM ABI passes scalars, so the struct would only be unpacked again at the
+# boundary. The wire format in kdp_protocol.h is the real guard against field
+# transposition, and the encoder tests assert byte offsets directly.
 Checks: >
   -*,
   bugprone-*,
+  -bugprone-easily-swappable-parameters,
   clang-analyzer-*,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
   misc-confusable-identifiers,

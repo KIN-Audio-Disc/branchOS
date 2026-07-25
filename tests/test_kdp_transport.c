@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * Transport tests.
+ *
+ * The behaviour worth pinning down is what happens under pressure: that a slow
+ * link costs frames rather than latency, that an abandoned frame cannot bleed
+ * into the next one, and that a malformed frame cannot disturb a good one.
+ */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "kdp_transport.h"
+
+#define CHUNK_BUFFER 64U
+
+static void fill(uint8_t *buffer, size_t length, uint8_t seed) {
+    for (size_t i = 0U; i < length; ++i) {
+        buffer[i] = (uint8_t)(seed + (uint8_t)i);
+    }
+}
+
+static void test_single_chunk_frame_is_final_immediately(void) {
+    kdp_transport_t transport;
+    uint8_t frame[8];
+    uint8_t chunk[CHUNK_BUFFER];
+    size_t length = 0U;
+
+    fill(frame, sizeof frame, 1U);
+    kdp_transport_init(&transport, 32U);
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+    assert(kdp_transport_busy(&transport));
+
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
+    assert(chunk[1] == 0U);                       /* chunk_index */
+    assert(chunk[2] == 1U);                       /* chunk_count */
+    assert(chunk[3] == KDP_CHUNK_FLAG_FINAL);
+    assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], frame, sizeof frame) == 0);
+
+    assert(!kdp_transport_busy(&transport));
+    assert(!kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(transport.frames_completed == 1U);
+    assert(transport.frames_dropped == 0U);
+}
+
+static void test_multi_chunk_frame_reassembles_in_order(void) {
+    kdp_transport_t transport;
+    uint8_t frame[100];
+    uint8_t chunk[CHUNK_BUFFER];
+    uint8_t rebuilt[sizeof frame];
+    size_t rebuilt_length = 0U;
+    size_t length = 0U;
+    uint8_t expected_index = 0U;
+    uint8_t seq = 0U;
+    bool seen_final = false;
+
+    fill(frame, sizeof frame, 7U);
+    kdp_transport_init(&transport, 30U); /* -> 4 chunks */
+    assert(kdp_transport_chunks_required(&transport, sizeof frame) == 4U);
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+
+    while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
+        if (expected_index == 0U) {
+            seq = chunk[0];
+        }
+        assert(chunk[0] == seq); /* one frame, one seq */
+        assert(chunk[1] == expected_index);
+        assert(chunk[2] == 4U);
+        memcpy(&rebuilt[rebuilt_length], &chunk[KDP_CHUNK_HEADER_SIZE],
+               length - KDP_CHUNK_HEADER_SIZE);
+        rebuilt_length += length - KDP_CHUNK_HEADER_SIZE;
+        expected_index++;
+        seen_final = (chunk[3] & KDP_CHUNK_FLAG_FINAL) != 0U;
+    }
+
+    assert(seen_final);
+    assert(expected_index == 4U);
+    assert(rebuilt_length == sizeof frame);
+    assert(memcmp(rebuilt, frame, sizeof frame) == 0);
+}
+
+/*
+ * The core latency property: submitting while busy abandons the older frame
+ * instead of queueing it, and the new frame starts at chunk 0 under a fresh
+ * sequence number so a client can tell the two apart.
+ */
+static void test_submit_while_busy_drops_the_stale_frame(void) {
+    kdp_transport_t transport;
+    uint8_t old_frame[100];
+    uint8_t new_frame[40];
+    uint8_t chunk[CHUNK_BUFFER];
+    size_t length = 0U;
+    uint8_t old_seq;
+
+    fill(old_frame, sizeof old_frame, 0x10U);
+    fill(new_frame, sizeof new_frame, 0x80U);
+
+    kdp_transport_init(&transport, 30U);
+    assert(kdp_transport_submit(&transport, old_frame, sizeof old_frame));
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    old_seq = chunk[0];
+    assert(kdp_transport_busy(&transport));
+
+    assert(kdp_transport_submit(&transport, new_frame, sizeof new_frame));
+    assert(transport.frames_dropped == 1U);
+
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(chunk[0] != old_seq); /* new frame, new seq -> client discards partial */
+    assert(chunk[1] == 0U);      /* restarts at chunk 0, no bleed-through */
+    assert(chunk[2] == 2U);
+    assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], new_frame, 30U) == 0);
+
+    /* The abandoned frame's remaining chunks are never emitted. */
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(chunk[3] == KDP_CHUNK_FLAG_FINAL);
+    assert(!kdp_transport_busy(&transport));
+    assert(transport.frames_completed == 1U);
+}
+
+static void test_bounded_latency_under_a_slow_link(void) {
+    kdp_transport_t transport;
+    uint8_t frames[8][60];
+    uint8_t chunk[CHUNK_BUFFER];
+    size_t length = 0U;
+
+    kdp_transport_init(&transport, 20U); /* 3 chunks per frame */
+    for (unsigned int i = 0U; i < 8U; ++i) {
+        fill(frames[i], sizeof frames[i], (uint8_t)(i * 16U));
+    }
+
+    /* Renderer produces 8 frames; link drains one chunk per frame time. */
+    for (unsigned int i = 0U; i < 8U; ++i) {
+        (void)kdp_transport_submit(&transport, frames[i], sizeof frames[i]);
+        (void)kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length);
+    }
+
+    /* Whatever is in flight must be the newest frame, never an older one. */
+    assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], frames[7], 20U) == 0);
+    assert(transport.frames_submitted == 8U);
+    assert(transport.frames_dropped == 7U);
+}
+
+static void test_malformed_frames_cannot_disturb_one_in_flight(void) {
+    kdp_transport_t transport;
+    uint8_t frame[40];
+    uint8_t chunk[CHUNK_BUFFER];
+    size_t length = 0U;
+
+    fill(frame, sizeof frame, 3U);
+    kdp_transport_init(&transport, 20U);
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+
+    /* Empty, NULL and oversized submissions are all rejected outright. */
+    assert(!kdp_transport_submit(&transport, frame, 0U));
+    assert(!kdp_transport_submit(&transport, NULL, 10U));
+    assert(!kdp_transport_submit(&transport, frame, (size_t)KDP_MAX_CHUNKS_PER_FRAME * 20U + 1U));
+    assert(transport.frames_rejected == 3U);
+    assert(transport.frames_dropped == 0U);
+
+    /* The good frame is still going out untouched. */
+    assert(kdp_transport_busy(&transport));
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(chunk[3] == KDP_CHUNK_FLAG_FINAL);
+    assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], &frame[20], 20U) == 0);
+}
+
+static void test_output_buffer_smaller_than_mtu_is_respected(void) {
+    kdp_transport_t transport;
+    uint8_t frame[64];
+    uint8_t chunk[16];
+    size_t length = 0U;
+
+    fill(frame, sizeof frame, 1U);
+    kdp_transport_init(&transport, 200U); /* claims one chunk... */
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+
+    /* ...but the caller offers only 16 bytes, so the payload must be clipped
+     * to 12 and the frame must not be marked final. */
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(length == sizeof chunk);
+    assert((chunk[3] & KDP_CHUNK_FLAG_FINAL) == 0U);
+    assert(kdp_transport_busy(&transport));
+
+    /* Too small to hold a header plus a byte is refused rather than truncated. */
+    assert(!kdp_transport_next_chunk(&transport, chunk, KDP_CHUNK_HEADER_SIZE, &length));
+}
+
+static void test_abort_counts_a_drop_and_clears_the_frame(void) {
+    kdp_transport_t transport;
+    uint8_t frame[40];
+    uint8_t chunk[CHUNK_BUFFER];
+    size_t length = 0U;
+
+    fill(frame, sizeof frame, 5U);
+    kdp_transport_init(&transport, 20U);
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+
+    kdp_transport_abort(&transport);
+    assert(!kdp_transport_busy(&transport));
+    assert(transport.frames_dropped == 1U);
+    assert(!kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+
+    kdp_transport_abort(&transport); /* idempotent when idle */
+    assert(transport.frames_dropped == 1U);
+}
+
+int main(void) {
+    test_single_chunk_frame_is_final_immediately();
+    test_multi_chunk_frame_reassembles_in_order();
+    test_submit_while_busy_drops_the_stale_frame();
+    test_bounded_latency_under_a_slow_link();
+    test_malformed_frames_cannot_disturb_one_in_flight();
+    test_output_buffer_smaller_than_mtu_is_respected();
+    test_abort_counts_a_drop_and_clears_the_frame();
+    printf("kdp_transport: all tests passed\n");
+    return 0;
+}

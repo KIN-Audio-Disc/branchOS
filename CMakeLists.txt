@@ -144,6 +144,9 @@ else()
         src/creative_runtime.c
         src/default_sketch.c
         src/display_service.c
+        src/kdp_encoder.c
+        src/kdp_stream.c
+        src/kdp_transport.c
         src/library_manager.c
         src/native_mailbox.c
         src/wasm_engine.c

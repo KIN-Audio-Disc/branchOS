@@ -1,0 +1,304 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#include "kdp_encoder.h"
+
+#include <string.h>
+
+/*
+ * Every field is written byte-wise. That costs a handful of instructions
+ * against a packed struct cast, and buys freedom from alignment traps and from
+ * the compiler's idea of struct layout - the wire format is defined by this
+ * file alone, not by an ABI.
+ */
+
+static bool reserve(kdp_encoder_t *encoder, size_t bytes) {
+    if (encoder->overflow) {
+        return false;
+    }
+    if (bytes > encoder->capacity - encoder->length) {
+        encoder->overflow = true;
+        return false;
+    }
+    return true;
+}
+
+static void put_u8(kdp_encoder_t *encoder, uint8_t value) {
+    encoder->buffer[encoder->length++] = value;
+}
+
+static void put_u16(kdp_encoder_t *encoder, uint16_t value) {
+    put_u8(encoder, (uint8_t)(value & 0xFFU));
+    put_u8(encoder, (uint8_t)((value >> 8) & 0xFFU));
+}
+
+static void put_i16(kdp_encoder_t *encoder, int16_t value) {
+    put_u16(encoder, (uint16_t)value);
+}
+
+static void put_u32(kdp_encoder_t *encoder, uint32_t value) {
+    put_u16(encoder, (uint16_t)(value & 0xFFFFU));
+    put_u16(encoder, (uint16_t)((value >> 16) & 0xFFFFU));
+}
+
+static void put_bytes(kdp_encoder_t *encoder, const void *data, size_t length) {
+    if (length != 0U) {
+        memcpy(&encoder->buffer[encoder->length], data, length);
+        encoder->length += length;
+    }
+}
+
+void kdp_encoder_init(kdp_encoder_t *encoder, uint8_t *buffer, size_t capacity) {
+    if (encoder == NULL) {
+        return;
+    }
+    encoder->buffer = buffer;
+    encoder->capacity = (buffer == NULL) ? 0U : capacity;
+    encoder->length = 0U;
+    /* No usable buffer is reported the same way as a frame that got too big. */
+    encoder->overflow = (encoder->capacity == 0U);
+}
+
+void kdp_encoder_reset(kdp_encoder_t *encoder) {
+    if (encoder == NULL) {
+        return;
+    }
+    encoder->length = 0U;
+    encoder->overflow = (encoder->capacity == 0U);
+}
+
+bool kdp_encoder_ok(const kdp_encoder_t *encoder) {
+    return (encoder != NULL) && !encoder->overflow;
+}
+
+size_t kdp_encoder_length(const kdp_encoder_t *encoder) {
+    return (encoder == NULL) ? 0U : encoder->length;
+}
+
+bool kdp_encode_clear(kdp_encoder_t *encoder, uint16_t colour) {
+    if (!reserve(encoder, 3U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_CLEAR);
+    put_u16(encoder, colour);
+    return true;
+}
+
+bool kdp_encode_rect(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height,
+                     uint16_t colour) {
+    if (!reserve(encoder, 11U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_RECT);
+    put_i16(encoder, x);
+    put_i16(encoder, y);
+    put_u16(encoder, width);
+    put_u16(encoder, height);
+    put_u16(encoder, colour);
+    return true;
+}
+
+bool kdp_encode_rect_round(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width,
+                           uint16_t height, uint16_t colour, uint8_t radius) {
+    if (!reserve(encoder, 12U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_RECT_ROUND);
+    put_i16(encoder, x);
+    put_i16(encoder, y);
+    put_u16(encoder, width);
+    put_u16(encoder, height);
+    put_u16(encoder, colour);
+    put_u8(encoder, radius);
+    return true;
+}
+
+bool kdp_encode_circle(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
+                       uint16_t colour) {
+    if (!reserve(encoder, 9U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_CIRCLE);
+    put_i16(encoder, centre_x);
+    put_i16(encoder, centre_y);
+    put_u16(encoder, radius);
+    put_u16(encoder, colour);
+    return true;
+}
+
+bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                     uint8_t width, uint16_t colour) {
+    if (!reserve(encoder, 12U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_LINE);
+    put_i16(encoder, x0);
+    put_i16(encoder, y0);
+    put_i16(encoder, x1);
+    put_i16(encoder, y1);
+    put_u8(encoder, width);
+    put_u16(encoder, colour);
+    return true;
+}
+
+bool kdp_encode_text(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id, uint8_t size_px,
+                     uint16_t colour, const char *utf8, size_t bytes) {
+    uint8_t length;
+
+    if (utf8 == NULL) {
+        bytes = 0U;
+    }
+    length = (bytes > KDP_TEXT_MAX_BYTES) ? (uint8_t)KDP_TEXT_MAX_BYTES : (uint8_t)bytes;
+
+    if (!reserve(encoder, 10U + (size_t)length)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_TEXT);
+    put_i16(encoder, x);
+    put_i16(encoder, y);
+    put_u8(encoder, font_id);
+    put_u8(encoder, size_px);
+    put_u16(encoder, colour);
+    put_u8(encoder, length);
+    put_bytes(encoder, utf8, length);
+    return true;
+}
+
+bool kdp_encode_blit(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height,
+                     uint16_t resource_id, uint8_t alpha) {
+    if (!reserve(encoder, 12U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_BLIT);
+    put_i16(encoder, x);
+    put_i16(encoder, y);
+    put_u16(encoder, width);
+    put_u16(encoder, height);
+    put_u16(encoder, resource_id);
+    put_u8(encoder, alpha);
+    return true;
+}
+
+bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height) {
+    if (!reserve(encoder, 9U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_CLIP);
+    put_i16(encoder, x);
+    put_i16(encoder, y);
+    put_u16(encoder, width);
+    put_u16(encoder, height);
+    return true;
+}
+
+bool kdp_encode_clip_reset(kdp_encoder_t *encoder) {
+    if (!reserve(encoder, 1U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_CLIP_RESET);
+    return true;
+}
+
+bool kdp_encode_res_declare(kdp_encoder_t *encoder, uint16_t resource_id, uint8_t kind, uint8_t lod,
+                            uint16_t width, uint16_t height, uint8_t format, uint32_t byte_length) {
+    if (!reserve(encoder, 14U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_RES_DECLARE);
+    put_u16(encoder, resource_id);
+    put_u8(encoder, kind);
+    put_u8(encoder, lod);
+    put_u16(encoder, width);
+    put_u16(encoder, height);
+    put_u8(encoder, format);
+    put_u32(encoder, byte_length);
+    return true;
+}
+
+bool kdp_encode_res_chunk(kdp_encoder_t *encoder, uint16_t resource_id, uint32_t offset,
+                          const uint8_t *data, uint16_t length) {
+    if (data == NULL) {
+        length = 0U;
+    }
+    if (!reserve(encoder, 9U + (size_t)length)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_RES_CHUNK);
+    put_u16(encoder, resource_id);
+    put_u32(encoder, offset);
+    put_u16(encoder, length);
+    put_bytes(encoder, data, length);
+    return true;
+}
+
+bool kdp_encode_res_commit(kdp_encoder_t *encoder, uint16_t resource_id, uint32_t crc32) {
+    if (!reserve(encoder, 7U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_RES_COMMIT);
+    put_u16(encoder, resource_id);
+    put_u32(encoder, crc32);
+    return true;
+}
+
+bool kdp_encode_res_evict(kdp_encoder_t *encoder, uint16_t resource_id) {
+    if (!reserve(encoder, 3U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_RES_EVICT);
+    put_u16(encoder, resource_id);
+    return true;
+}
+
+bool kdp_encode_font_face(kdp_encoder_t *encoder, uint8_t font_id, uint8_t flags, uint16_t weight,
+                          uint8_t fallback_font_id, const char *family, size_t family_bytes) {
+    uint8_t length;
+
+    if (family == NULL) {
+        family_bytes = 0U;
+    }
+    length = (family_bytes > 255U) ? 255U : (uint8_t)family_bytes;
+
+    if (!reserve(encoder, 7U + (size_t)length)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_FONT_FACE);
+    put_u8(encoder, font_id);
+    put_u8(encoder, flags);
+    put_u16(encoder, weight);
+    put_u8(encoder, fallback_font_id);
+    put_u8(encoder, length);
+    put_bytes(encoder, family, length);
+    return true;
+}
+
+bool kdp_encode_end_frame(kdp_encoder_t *encoder) {
+    if (!reserve(encoder, 1U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_END_FRAME);
+    return true;
+}
+
+bool kdp_encode_extension(kdp_encoder_t *encoder, uint8_t opcode, const uint8_t *payload,
+                          size_t length) {
+    if (opcode < (uint8_t)KDP_OP_EXTENSION_FIRST || length > 255U) {
+        /*
+         * Refusing here rather than truncating is deliberate: an extension that
+         * silently lost its tail would be undetectable at the far end, because
+         * the length byte is exactly what a skipping decoder trusts.
+         */
+        if (encoder != NULL) {
+            encoder->overflow = true;
+        }
+        return false;
+    }
+    if (payload == NULL) {
+        length = 0U;
+    }
+    if (!reserve(encoder, 2U + length)) {
+        return false;
+    }
+    put_u8(encoder, opcode);
+    put_u8(encoder, (uint8_t)length);
+    put_bytes(encoder, payload, length);
+    return true;
+}

@@ -28,6 +28,16 @@ add_executable(test_library_manager
     "${PROJECT_ROOT}/tests/test_library_manager.c"
 )
 target_include_directories(test_library_manager PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_kdp_encoder
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_encoder.c"
+)
+target_include_directories(test_kdp_encoder PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_kdp_transport
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/tests/test_kdp_transport.c"
+)
+target_include_directories(test_kdp_transport PRIVATE "${PROJECT_ROOT}/src")
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
 add_executable(test_wsf_timer
@@ -56,6 +66,8 @@ set(HOST_TEST_TARGETS
     test_bond_store_format
     test_native_mailbox
     test_library_manager
+    test_kdp_encoder
+    test_kdp_transport
     test_wsf_timer
     test_wsf_os
 )
@@ -98,5 +110,7 @@ add_test(NAME cmsis_nn_result COMMAND test_cmsis_nn_result)
 add_test(NAME bond_store_format COMMAND test_bond_store_format)
 add_test(NAME native_mailbox COMMAND test_native_mailbox)
 add_test(NAME library_manager COMMAND test_library_manager)
+add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
+add_test(NAME kdp_transport COMMAND test_kdp_transport)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)

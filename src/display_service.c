@@ -9,7 +9,22 @@
 #include "nema_graphics.h"
 #include "nema_hal.h"
 #endif
+#include "kdp_stream.h"
 #include "nsx_mem.h"
+
+/*
+ * KDP tap.
+ *
+ * Every primitive is recorded to the wire stream as well as rasterised, so the
+ * panel and any wireless mirror are driven by the same draw calls. Recording is
+ * best-effort by design: if the stream is not connected, or the frame overflows
+ * its arena, the local render is unaffected. Mirroring must never be able to
+ * break the device's own display.
+ *
+ * Colours are converted with rgba_to_rgb565() rather than the protocol header's
+ * helper so there is exactly one conversion in the system and the mirror cannot
+ * disagree with the panel.
+ */
 
 typedef struct {
     uint16_t *pixels;
@@ -66,6 +81,8 @@ bool display_service_init(void) {
 }
 
 void display_service_begin_frame(uint32_t rgba) {
+    (void)kdp_stream_begin_frame(rgba_to_rgb565(rgba));
+
 #if defined(AP510_ENABLE_NEMAGFX)
     if (g_display.gpu_enabled) {
         nema_cl_rewind(&g_display.command_list);
@@ -87,6 +104,12 @@ void display_service_begin_frame(uint32_t rgba) {
 void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgba) {
     if (width <= 0 || height <= 0) {
         return;
+    }
+
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    if (stream != NULL) {
+        (void)kdp_encode_rect(stream, (int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
+                              rgba_to_rgb565(rgba));
     }
 
 #if defined(AP510_ENABLE_NEMAGFX)
@@ -113,7 +136,56 @@ void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t heig
     }
 }
 
+void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, uint32_t rgba) {
+    if (radius <= 0) {
+        return;
+    }
+
+    const uint16_t pixel = rgba_to_rgb565(rgba);
+
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    if (stream != NULL) {
+        (void)kdp_encode_circle(stream, (int16_t)centre_x, (int16_t)centre_y, (uint16_t)radius,
+                                pixel);
+    }
+
+#if defined(AP510_ENABLE_NEMAGFX)
+    if (g_display.gpu_enabled) {
+        nema_fill_circle(centre_x, centre_y, radius, rgba);
+        return;
+    }
+#endif
+
+    /* Software fallback: scanline span per row, using the circle equation so no
+     * per-pixel sqrt is needed. Clipped against the panel, matching the GPU. */
+    const int32_t radius_squared = radius * radius;
+    for (int32_t dy = -radius; dy <= radius; ++dy) {
+        const int32_t row = centre_y + dy;
+        if (row < 0 || row >= (int32_t)DISPLAY_HEIGHT) {
+            continue;
+        }
+
+        int32_t half_span = 0;
+        while ((half_span + 1) * (half_span + 1) + dy * dy <= radius_squared) {
+            ++half_span;
+        }
+
+        int32_t left = centre_x - half_span;
+        int32_t right = centre_x + half_span;
+        left = left < 0 ? 0 : left;
+        right = right >= (int32_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH - 1 : right;
+
+        for (int32_t column = left; column <= right; ++column) {
+            g_display.pixels[(size_t)row * DISPLAY_WIDTH + (size_t)column] = pixel;
+        }
+    }
+}
+
 void display_service_present(void) {
+    /* Close the wire frame before the local present, so the mirror is handed to
+     * the radio at the same instant the panel is updated. */
+    (void)kdp_stream_end_frame();
+
 #if defined(AP510_ENABLE_NEMAGFX)
     if (g_display.gpu_enabled) {
         nema_cl_submit(&g_display.command_list);

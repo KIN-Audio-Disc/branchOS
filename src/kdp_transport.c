@@ -1,0 +1,128 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#include "kdp_transport.h"
+
+#include <string.h>
+
+static void begin_frame(kdp_transport_t *transport, const uint8_t *frame, size_t length,
+                        uint16_t chunks) {
+    transport->frame = frame;
+    transport->frame_length = length;
+    transport->offset = 0U;
+    transport->chunk_index = 0U;
+    transport->chunk_count = (uint8_t)chunks;
+    transport->active = true;
+    transport->frame_seq++;
+}
+
+void kdp_transport_init(kdp_transport_t *transport, uint16_t payload_capacity) {
+    if (transport == NULL) {
+        return;
+    }
+    memset(transport, 0, sizeof(*transport));
+    transport->payload_capacity = (payload_capacity == 0U) ? 1U : payload_capacity;
+}
+
+uint16_t kdp_transport_chunks_required(const kdp_transport_t *transport, size_t length) {
+    size_t capacity;
+    size_t chunks;
+
+    if (transport == NULL || length == 0U) {
+        return 0U;
+    }
+    capacity = transport->payload_capacity;
+    if (capacity == 0U) {
+        return 0U;
+    }
+    chunks = (length + capacity - 1U) / capacity;
+    if (chunks > KDP_MAX_CHUNKS_PER_FRAME) {
+        return 0U;
+    }
+    return (uint16_t)chunks;
+}
+
+bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size_t length) {
+    uint16_t chunks;
+
+    if (transport == NULL) {
+        return false;
+    }
+
+    chunks = (frame == NULL) ? 0U : kdp_transport_chunks_required(transport, length);
+    if (chunks == 0U) {
+        /*
+         * NULL, empty or oversized. Reject without touching the frame in
+         * flight - a malformed frame must not be able to cancel a good one.
+         * A caller bug is counted here too rather than failing silently, so it
+         * shows up in telemetry instead of looking like a healthy link.
+         */
+        transport->frames_rejected++;
+        return false;
+    }
+
+    if (transport->active) {
+        transport->frames_dropped++;
+    }
+
+    transport->frames_submitted++;
+    begin_frame(transport, frame, length, chunks);
+    return true;
+}
+
+bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t out_capacity,
+                              size_t *out_length) {
+    size_t remaining;
+    size_t payload;
+    bool final_chunk;
+
+    if (transport == NULL || out == NULL || out_length == NULL || !transport->active) {
+        return false;
+    }
+    if (out_capacity < (size_t)KDP_CHUNK_HEADER_SIZE + 1U) {
+        return false;
+    }
+
+    remaining = transport->frame_length - transport->offset;
+    payload = transport->payload_capacity;
+    if (payload > remaining) {
+        payload = remaining;
+    }
+    /* Never write past the caller's buffer even if it is smaller than the MTU. */
+    if (payload > out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE) {
+        payload = out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE;
+    }
+
+    final_chunk = (payload == remaining);
+
+    out[0] = transport->frame_seq;
+    out[1] = transport->chunk_index;
+    out[2] = transport->chunk_count;
+    out[3] = final_chunk ? (uint8_t)KDP_CHUNK_FLAG_FINAL : 0U;
+    memcpy(&out[KDP_CHUNK_HEADER_SIZE], &transport->frame[transport->offset], payload);
+
+    transport->offset += payload;
+    if (transport->chunk_index < 0xFFU) {
+        transport->chunk_index++;
+    }
+
+    if (final_chunk) {
+        transport->active = false;
+        transport->frame = NULL;
+        transport->frames_completed++;
+    }
+
+    *out_length = (size_t)KDP_CHUNK_HEADER_SIZE + payload;
+    return true;
+}
+
+bool kdp_transport_busy(const kdp_transport_t *transport) {
+    return (transport != NULL) && transport->active;
+}
+
+void kdp_transport_abort(kdp_transport_t *transport) {
+    if (transport == NULL || !transport->active) {
+        return;
+    }
+    transport->active = false;
+    transport->frame = NULL;
+    transport->frames_dropped++;
+}
