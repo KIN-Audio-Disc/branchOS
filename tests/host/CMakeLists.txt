@@ -45,6 +45,12 @@ add_executable(test_kin_input
 target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
+add_executable(test_id3
+    "${PROJECT_ROOT}/src/id3.c"
+    "${PROJECT_ROOT}/tests/test_id3.c"
+)
+target_include_directories(test_id3 PRIVATE "${PROJECT_ROOT}/src")
+
 add_executable(test_wsf_timer
     "${PROJECT_ROOT}/ports/cordio/wsf_timer.c"
     "${PROJECT_ROOT}/tests/test_wsf_timer.c"
@@ -75,6 +81,7 @@ set(HOST_TEST_TARGETS
     test_kdp_encoder
     test_kdp_transport
     test_kin_input
+    test_id3
     test_wsf_timer
     test_wsf_os
 )
@@ -120,5 +127,6 @@ add_test(NAME library_manager COMMAND test_library_manager)
 add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
 add_test(NAME kdp_transport COMMAND test_kdp_transport)
 add_test(NAME kin_input COMMAND test_kin_input)
+add_test(NAME id3 COMMAND test_id3)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
