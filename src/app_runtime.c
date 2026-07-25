@@ -11,6 +11,7 @@
 #include "default_sketch.h"
 #include "display_service.h"
 #include "kdp_stream.h"
+#include "kin_input.h"
 #include "library_manager.h"
 #include "nsx_mem.h"
 #include "task.h"
@@ -64,12 +65,89 @@ static void native_service_task(void *context) {
     }
 }
 
-static void draw_fallback(uint32_t frame_number) {
-    const int32_t x = (int32_t)(frame_number % (DISPLAY_WIDTH - 48U));
-    const int32_t y = (int32_t)((frame_number * 2U) % (DISPLAY_HEIGHT - 48U));
-    display_service_fill_rect(x, y, 48, 48, 0x36D6FFFFU);
-    display_service_fill_rect((int32_t)DISPLAY_WIDTH - x - 24, (int32_t)DISPLAY_HEIGHT - y - 24, 24,
-                              24, 0xFF4F8BFFU);
+/*
+ * The KIN scene: a cover-flow strip and a ring position indicator, driven by
+ * the encoder the client sends over kin_input.
+ *
+ * This is drawn by the device, not the client. The client only receives KDP
+ * primitives and renders them, so what you see on the phone is genuinely the
+ * device's UI - which is the whole point of the mirror, and makes the round
+ * trip obvious: turn the ring, and the strip you see moved because the device
+ * moved it.
+ *
+ * Deliberately built from rects and circles only. Those are the primitives that
+ * rasterise both on the panel and on a client, so the two always agree.
+ */
+static void draw_kin_scene(void) {
+    const uint16_t count = kin_input_item_count();
+    const uint16_t selection = kin_input_selection();
+    const bool pressed = kin_input_pressed();
+
+    const int32_t centre_x = (int32_t)DISPLAY_WIDTH / 2;
+    const int32_t strip_y = 96;
+    const int32_t tile = 44;
+    const int32_t gap = 12;
+
+    /* Cover-flow strip: the selected tile is centred and larger, neighbours
+     * fall away either side. Three each way is all that fits at 240 px. */
+    for (int32_t offset = -3; offset <= 3; ++offset) {
+        const int32_t distance = (offset < 0) ? -offset : offset;
+        const int32_t size = tile - (distance * 8);
+        if (size <= 0) {
+            continue;
+        }
+
+        const int32_t x = centre_x + offset * (tile + gap) - size / 2;
+        const int32_t y = strip_y - size / 2;
+
+        /* Neighbours dim with distance so the selection reads at a glance. */
+        static const uint32_t shades[4] = {
+            0xF5F7FAFFU, 0x9AA6B2FFU, 0x5A6672FFU, 0x333C45FFU};
+        display_service_fill_rect(x, y, size, size, shades[distance]);
+    }
+
+    /* Selection underline, fixed at the centre because the strip moves, not it. */
+    display_service_fill_rect(centre_x - tile / 2, strip_y + tile, tile, 3, 0x36D6FFFFU);
+
+    /*
+     * Ring position. The dot orbits with the raw encoder position rather than
+     * the selection, so it keeps turning smoothly through a wrap instead of
+     * snapping back to the start.
+     */
+    const int32_t ring_y = 176;
+    const int32_t ring_radius = 34;
+    display_service_circle(centre_x, ring_y, ring_radius, 0x1B2027FFU);
+    display_service_circle(centre_x, ring_y, ring_radius - 6, 0x10141CFFU);
+
+    /*
+     * Integer sine/cosine by quadrant lookup. A float sinf() here would pull in
+     * libm and cost more than this whole scene; 16 positions round the ring is
+     * finer than the display can show at r=28.
+     */
+    static const int32_t kSin16[16] = {0,   98,  181, 236, 256, 236, 181, 98,
+                                       0,   -98, -181, -236, -256, -236, -181, -98};
+    const int32_t steps = 16;
+    const int32_t position = kin_input_encoder_position();
+    int32_t index = position % steps;
+    if (index < 0) {
+        index += steps;
+    }
+    const int32_t sin_q8 = kSin16[index];
+    const int32_t cos_q8 = kSin16[(index + 4) % steps];
+    const int32_t orbit = ring_radius - 3;
+    const int32_t dot_x = centre_x + (cos_q8 * orbit) / 256;
+    const int32_t dot_y = ring_y + (sin_q8 * orbit) / 256;
+
+    display_service_circle(dot_x, dot_y, pressed ? 8 : 5, pressed ? 0xFFFFFFFFU : 0x36D6FFFFU);
+
+    /* Progress bar: how far through the list the selection sits. */
+    const int32_t bar_width = 160;
+    const int32_t bar_x = centre_x - bar_width / 2;
+    display_service_fill_rect(bar_x, 220, bar_width, 2, 0x2A313AFFU);
+    if (count > 1U) {
+        const int32_t filled = (bar_width * (int32_t)selection) / (int32_t)(count - 1U);
+        display_service_fill_rect(bar_x, 220, filled, 2, 0x36D6FFFFU);
+    }
 }
 
 /*
@@ -96,7 +174,7 @@ static void render_frame(void) {
             g_have_sketch = false;
         }
     } else {
-        draw_fallback(g_frame_count);
+        draw_kin_scene();
     }
 
     display_service_present();
@@ -163,6 +241,7 @@ static void library_task(void *context) {
 }
 
 bool app_runtime_start(void) {
+    kin_input_init();
     native_mailbox_init(&g_native_mailbox);
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
@@ -176,15 +255,19 @@ bool app_runtime_start(void) {
      * A missing or broken sketch is not fatal: the fallback frame still drives
      * the panel and the KDP mirror, so the device is debuggable either way.
      */
+    /*
+     * The KIN scene is the product UI and is drawn natively. WAMR still comes
+     * up so a sketch can be hot-reloaded over the debug mailbox and take over
+     * rendering, but nothing is auto-loaded - otherwise the demo sketch would
+     * mask the real interface on every boot.
+     *
+     * Native or WASM makes no difference to the mirror: both go through
+     * display_service, so both are recorded into KDP identically.
+     */
     if (!wasm_engine_init()) {
-        printf("[WARN] WAMR init failed: %s; using fallback frame\r\n", wasm_engine_last_error());
-    } else if (wasm_engine_load(g_default_sketch_wasm, g_default_sketch_wasm_size) !=
-               WASM_ENGINE_OK) {
-        printf("[WARN] default sketch failed: %s; using fallback frame\r\n",
-               wasm_engine_last_error());
-    } else {
-        g_have_sketch = wasm_engine_has_module();
+        printf("[WARN] WAMR init failed: %s; sketches unavailable\r\n", wasm_engine_last_error());
     }
+    g_have_sketch = false;
 
     printf("[INFO] graphics: %s, %ux%u @ %u Hz\r\n",
            display_service_gpu_enabled() ? "NemaGFX" : "software", (unsigned int)DISPLAY_WIDTH,

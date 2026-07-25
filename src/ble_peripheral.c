@@ -8,6 +8,7 @@
 
 #include "am_mcu_apollo.h"
 #include "bond_store.h"
+#include "kin_input.h"
 #if defined(AP510_ENABLE_KDP)
 #include "kdp_stream.h"
 #endif
@@ -106,6 +107,16 @@ static int write_command(ns_ble_service_t *service, ns_ble_characteristic_t *cha
     (void)service;
     memcpy(characteristic->applicationValue, source, characteristic->valueLen);
     s_status_value++;
+
+    /*
+     * Control input from the client rides this characteristic so it inherits
+     * the pairing and encryption already required here, rather than opening a
+     * second unauthenticated surface. An unrecognised message is counted and
+     * dropped inside kin_input, never rejected at the ATT layer - a newer
+     * client must not be able to make writes start failing.
+     */
+    (void)kin_input_handle_message((const uint8_t *)characteristic->applicationValue,
+                                   characteristic->valueLen);
     return NS_STATUS_SUCCESS;
 }
 

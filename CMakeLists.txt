@@ -134,6 +134,7 @@ target_sources(ap510dl_template PRIVATE
     src/kdp_encoder.c
     src/kdp_stream.c
     src/kdp_transport.c
+    src/kin_input.c
     src/library_manager.c
     src/native_mailbox.c
     src/wasm_engine.c
