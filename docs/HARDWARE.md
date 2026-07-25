@@ -22,6 +22,43 @@ The flash utility therefore connects as Cortex-M55, reads Ambiq identification
 registers, and accepts only the expected vendor, family, Lite device type, and
 2 MiB MRAM SKU unless an explicit bring-up override is supplied.
 
+## Storage
+
+| Part | Interface | Capacity | Role |
+| --- | --- | --- | --- |
+| ISSI `IS21EF08G-JCLI` | eMMC on SDIO0, 8-bit | 15307776 × 512 B = **7.84 GB** | Music, metadata, cover art |
+| AP Memory `APS51216N` | PSRAM on MSPI0, x16 | 512 Mbit | Volatile scratch |
+| MRAM (internal) | — | app partition `0x410000`–`0x530000` | Firmware, bond store |
+
+Part numbers are from `AP510DL/Design` (Altium) — `SDIO_IF.SchDoc` and
+`MSPI0 - x16 - PSRAM.SchDoc`. Note the eMMC is **8 GB, not 8 Gbit**: the `08G`
+in the part number is gigabytes, and the card reports 15307776 blocks of 512.
+
+Bring-up lives in [`src/emmc_store.c`](../src/emmc_store.c). The BSP already
+knows the wiring (`AM_BSP_SDIO_INSTANCE`, `AM_BSP_SDIO_BUS_WIDTH`), so nothing
+restates the pin map.
+
+**The sync transfer calls return a packed value, not a status.**
+`am_hal_card_block_read_sync()` and `..._write_sync()` return
+
+```
+bits 31:16  blocks actually transferred
+bits 15:0   AM_HAL_STATUS_*
+```
+
+so a successful single-block read returns `0x00010000`, not `0`. The header
+documents this only as "generic or interface specific status", and the packing
+is visible solely in `am_hal_sdhc_xfer_data()`, which ends with
+`return (ui32BlkNum - ui32BlkCnt) << 16 | AM_HAL_STATUS_SUCCESS;`. Comparing the
+whole word against `AM_HAL_STATUS_SUCCESS` rejects every successful transfer.
+Check both halves — the status alone would let a short transfer through.
+
+`emmc_store_selftest()` proves the data path at boot: it reads block 0, writes a
+signature to the last block, and reads it back. The last block is reserved for
+that, so a filesystem is created below it. This matters more than it sounds —
+with `--gc-sections`, nothing else calls the transfer path, so without the
+selftest it is not merely untested but not linked into the image at all.
+
 ## Required host-side software
 
 - SEGGER J-Link 9.62: Commander, SWO viewer, and GDB server
