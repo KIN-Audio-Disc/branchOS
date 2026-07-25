@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "am_hal_puf.h"
@@ -12,8 +13,21 @@
 #include "bond_store_format.h"
 #include "dm_api.h"
 
-#define AP510_BOND_SLOT0_ADDRESS 0x00593800UL
-#define AP510_BOND_SLOT1_ADDRESS 0x00593C00UL
+/*
+ * One slot per 8 KB MRAM erase sector, both inside writable MRAM.
+ *
+ * These used to sit 1 KB apart at 0x593800 and 0x593C00 - adjacent, and both
+ * inside the same sector. That defeats the whole point of having two: the A/B
+ * scheme relies on one slot staying intact while the other is rewritten, which
+ * cannot hold when erasing either one takes out both.
+ *
+ * The ceiling is real and unforgiving: am_hal_mram_main_fill() returns
+ * 0x0800010B for any address from 0x594000 up, so usable MRAM ends there and a
+ * slot placed at the boundary silently never persists. The application
+ * partition ends at 0x530000, so this pair sits in free space below the limit.
+ */
+#define AP510_BOND_SLOT0_ADDRESS 0x00590000UL
+#define AP510_BOND_SLOT1_ADDRESS 0x00592000UL
 #define AP510_BOND_DB_MAGIC 0x31444241UL
 #define AP510_BOND_DB_VERSION 1U
 #define AP510_BOND_KEY_MASK (DM_KEY_LOCAL_LTK | DM_KEY_PEER_LTK | DM_KEY_IRK | DM_KEY_CSRK)
@@ -116,6 +130,37 @@ static void restore_record(const ap510_bond_record_t *record) {
     AppDbSetPeerSignCounter(handle, record->peer_sign_counter);
 }
 
+/*
+ * Where the last persist failed, and what the HAL said.
+ *
+ * A bond that does not reach MRAM is invisible until the next power cycle, when
+ * the device serves a stale key, the peer's encryption fails, and every write to
+ * an encrypted characteristic comes back as insufficient authentication. That is
+ * a long way from the cause, so record the cause.
+ */
+typedef enum {
+    AP510_BOND_STEP_NONE = 0,
+    AP510_BOND_STEP_BUILD,
+    AP510_BOND_STEP_ERASE,
+    AP510_BOND_STEP_PROGRAM,
+    AP510_BOND_STEP_COMMIT,
+    AP510_BOND_STEP_VERIFY,
+} ap510_bond_step_t;
+
+static ap510_bond_step_t s_failed_step;
+static uint32_t s_failed_hal_status;
+static uint32_t s_persist_failures;
+
+static ap510_bond_store_status_t persist_failed(ap510_bond_step_t step, uint32_t hal_status,
+                                                ap510_bond_store_status_t result) {
+    s_failed_step = step;
+    s_failed_hal_status = hal_status;
+    s_persist_failures++;
+    printf("[ERROR] bond persist failed: step=%d hal=0x%08lx failures=%lu\r\n", (int)step,
+           (unsigned long)hal_status, (unsigned long)s_persist_failures);
+    return result;
+}
+
 static ap510_bond_store_status_t persist_database(void) {
     const int destination_slot = (s_active_slot == 0) ? 1 : 0;
     const uintptr_t destination_address =
@@ -124,26 +169,57 @@ static ap510_bond_store_status_t persist_database(void) {
     uint8_t *slot = (uint8_t *)s_write_words;
 
     if (!ap510_bond_slot_build(slot, next_generation, &s_database, sizeof(s_database))) {
-        return AP510_BOND_STORE_ERR_FORMAT;
+        return persist_failed(AP510_BOND_STEP_BUILD, 0U, AP510_BOND_STORE_ERR_FORMAT);
     }
 
     const uint32_t commit = s_write_words[AP510_BOND_COMMIT_OFFSET / sizeof(uint32_t)];
     s_write_words[AP510_BOND_COMMIT_OFFSET / sizeof(uint32_t)] = UINT32_MAX;
 
     const uint32_t interrupt_state = am_hal_interrupt_master_disable();
-    uint32_t status = am_hal_mram_main_program(AM_HAL_MRAM_PROGRAM_KEY, s_write_words,
-                                               // NOLINTNEXTLINE(performance-no-int-to-ptr)
-                                               (uint32_t *)destination_address,
-                                               AP510_BOND_SLOT_SIZE / sizeof(uint32_t));
-    if (status == AM_HAL_STATUS_SUCCESS) {
+    /*
+     * Erase before programming.
+     *
+     * This MRAM accepts a program into an erased slot and then silently refuses
+     * to change it again: the program call still reports success, but the
+     * readback does not match what was written. That is exactly how bonding
+     * broke - every persist after the first failed verification, so the newest
+     * keys never reached MRAM, and after a power cycle the device restored an
+     * older bond. The peer then encrypted with a key the device no longer had,
+     * the link failed authentication, and every write to an encrypted
+     * characteristic came back as insufficient authentication.
+     */
+    ap510_bond_step_t failed_step = AP510_BOND_STEP_NONE;
+    uint32_t status = am_hal_mram_main_fill(AM_HAL_MRAM_PROGRAM_KEY, UINT32_MAX,
+                                            // NOLINTNEXTLINE(performance-no-int-to-ptr)
+                                            (uint32_t *)destination_address,
+                                            AP510_BOND_SLOT_SIZE / sizeof(uint32_t));
+    if (status != AM_HAL_STATUS_SUCCESS) {
+        failed_step = AP510_BOND_STEP_ERASE;
+    }
+
+    if (failed_step == AP510_BOND_STEP_NONE) {
+        status = am_hal_mram_main_program(AM_HAL_MRAM_PROGRAM_KEY, s_write_words,
+                                          // NOLINTNEXTLINE(performance-no-int-to-ptr)
+                                          (uint32_t *)destination_address,
+                                          AP510_BOND_SLOT_SIZE / sizeof(uint32_t));
+        if (status != AM_HAL_STATUS_SUCCESS) {
+            failed_step = AP510_BOND_STEP_PROGRAM;
+        }
+    }
+
+    if (failed_step == AP510_BOND_STEP_NONE) {
         status = am_hal_mram_main_words_program(
             AM_HAL_MRAM_PROGRAM_KEY, (uint32_t *)&commit,
             // NOLINTNEXTLINE(performance-no-int-to-ptr)
             (uint32_t *)(destination_address + AP510_BOND_COMMIT_OFFSET), 1U);
+        if (status != AM_HAL_STATUS_SUCCESS) {
+            failed_step = AP510_BOND_STEP_COMMIT;
+        }
     }
+
     am_hal_interrupt_master_set(interrupt_state);
-    if (status != AM_HAL_STATUS_SUCCESS) {
-        return AP510_BOND_STORE_ERR_MRAM;
+    if (failed_step != AP510_BOND_STEP_NONE) {
+        return persist_failed(failed_step, status, AP510_BOND_STORE_ERR_MRAM);
     }
 
     am_hal_cachectrl_range_t range = {
@@ -158,7 +234,8 @@ static ap510_bond_store_status_t persist_database(void) {
         (verification.generation != next_generation) ||
         (verification.payload_length != sizeof(s_database)) ||
         (memcmp(verification.payload, slot + AP510_BOND_HEADER_SIZE, sizeof(s_database)) != 0)) {
-        return AP510_BOND_STORE_ERR_MRAM;
+        return persist_failed(AP510_BOND_STEP_VERIFY, verification.generation,
+                              AP510_BOND_STORE_ERR_MRAM);
     }
 
     s_active_slot = destination_slot;
