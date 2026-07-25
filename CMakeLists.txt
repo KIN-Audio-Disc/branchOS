@@ -10,6 +10,7 @@ option(AP510_ENABLE_BLE "Build the Cordio BLE stack and the KDP mirror" ON)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
+option(AP510_ENABLE_USB_MSC "Expose the eMMC as a USB mass-storage drive" ON)
 option(AP510_PRESERVE_BLE_FLASH
     "Keep the existing BLE controller/storage region outside the application image" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
@@ -96,6 +97,11 @@ if(AP510_ENABLE_WASM)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/WAMR.cmake)
 endif()
 if(AP510_ENABLE_USB_AUDIO)
+    message(FATAL_ERROR
+        "AP510_ENABLE_USB_AUDIO is not hardware-ready yet. The UAC2 descriptors "
+        "and isochronous PHY validation are still outstanding.")
+endif()
+if(AP510_ENABLE_USB_MSC)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
 endif()
 
@@ -131,6 +137,11 @@ target_sources(ap510dl_template PRIVATE
     src/audio_service.c
     src/default_sketch.c
     src/display_service.c
+    src/emmc_store.c
+    src/fs_storage.c
+    third_party/fatfs/ff.c
+    third_party/fatfs/ffsystem.c
+    third_party/fatfs/ffunicode.c
     src/kdp_encoder.c
     src/kdp_stream.c
     src/kdp_transport.c
@@ -159,7 +170,7 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
-target_include_directories(ap510dl_template PRIVATE src)
+target_include_directories(ap510dl_template PRIVATE src third_party/fatfs)
 
 target_link_libraries(ap510dl_template PRIVATE
     nsx::board_apollo510dL_evb
@@ -195,9 +206,13 @@ if(AP510_ENABLE_WASM)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_WASM=1)
 endif()
 
-if(AP510_ENABLE_USB_AUDIO)
+if(AP510_ENABLE_USB_MSC)
+    target_sources(ap510dl_template PRIVATE
+        src/usb_msc.c
+        src/usb/usb_descriptors.c
+    )
     target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_AUDIO=1)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_MSC=1)
 endif()
 
 target_compile_options(ap510dl_template PRIVATE

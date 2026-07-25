@@ -10,7 +10,12 @@
 #include "ble_peripheral.h"
 #include "default_sketch.h"
 #include "display_service.h"
+#include "emmc_store.h"
+#include "fs_storage.h"
 #include "kdp_stream.h"
+#if defined(AP510_ENABLE_USB_MSC)
+#include "usb_msc.h"
+#endif
 #include "kin_input.h"
 #include "library_manager.h"
 #include "nsx_mem.h"
@@ -26,7 +31,15 @@
 
 #define NATIVE_TASK_STACK_WORDS 1024U
 #define BLE_TASK_STACK_WORDS 2048U
-#define LIBRARY_TASK_STACK_WORDS 768U
+/* FatFs needs real stack: f_mkfs walks a FAT32 allocation table, and a FIL
+   carries a 512-byte sector buffer. 768 words was sized for an idle loop. */
+#define LIBRARY_TASK_STACK_WORDS 4096U
+#define USB_TASK_STACK_WORDS 1024U
+/* Library task polls at 250 ms, so eight quiet polls is about two seconds of
+   host silence before the device takes its storage back. Long enough not to
+   race a host that is merely between commands, short enough to feel immediate
+   after unplugging or ejecting. */
+#define USB_IDLE_POLLS_TO_RELEASE 8U
 #define UI_FRAME_PERIOD_MS (1000U / DISPLAY_TARGET_FPS)
 
 /* WSF event id for the frame tick. Distinct from ble_peripheral's heartbeat. */
@@ -65,6 +78,35 @@ static void native_service_task(void *context) {
     }
 }
 
+/* Positive modulo, so the strip wraps exactly the way kin_input's selection does. */
+static int32_t wrap_index(int32_t value, uint16_t count) {
+    const int32_t span = (count == 0U) ? 1 : (int32_t)count;
+    int32_t wrapped = value % span;
+    if (wrapped < 0) {
+        wrapped += span;
+    }
+    return wrapped;
+}
+
+/*
+ * Stable colour for an item, dimmed by how far it sits from the selection.
+ *
+ * Six entries is enough that no visible tile matches its neighbour, which is
+ * all it takes to read the strip as moving. Dimming is integer sixteenths to
+ * keep this off the FPU.
+ */
+static uint32_t tile_colour(int32_t item, int32_t distance) {
+    static const uint32_t kPalette[6] = {0xF5F7FAFFU, 0x36D6FFFFU, 0xFF6B8AFFU,
+                                         0xFFD166FFU, 0x7CE8B0FFU, 0xB79BFFFFU};
+    static const uint32_t kDim[4] = {16U, 10U, 6U, 3U};
+    const uint32_t rgba = kPalette[(uint32_t)item % 6U];
+    const uint32_t scale = kDim[distance];
+    const uint32_t r = (((rgba >> 24) & 0xFFU) * scale) / 16U;
+    const uint32_t g = (((rgba >> 16) & 0xFFU) * scale) / 16U;
+    const uint32_t b = (((rgba >> 8) & 0xFFU) * scale) / 16U;
+    return (r << 24) | (g << 16) | (b << 8) | (rgba & 0xFFU);
+}
+
 /*
  * The KIN scene: a cover-flow strip and a ring position indicator, driven by
  * the encoder the client sends over kin_input.
@@ -100,10 +142,15 @@ static void draw_kin_scene(void) {
         const int32_t x = centre_x + offset * (tile + gap) - size / 2;
         const int32_t y = strip_y - size / 2;
 
-        /* Neighbours dim with distance so the selection reads at a glance. */
-        static const uint32_t shades[4] = {
-            0xF5F7FAFFU, 0x9AA6B2FFU, 0x5A6672FFU, 0x333C45FFU};
-        display_service_fill_rect(x, y, size, size, shades[distance]);
+        /*
+         * Colour comes from the item this slot is showing, not from the slot.
+         * Keying it to the slot drew an identical strip at every selection: the
+         * geometry was already right, but nothing about the picture depended on
+         * the selection, so the cover flow sat frozen while the ring and the
+         * progress bar moved. Now turning the ring slides colours through it.
+         */
+        const int32_t item = wrap_index((int32_t)selection + offset, count);
+        display_service_fill_rect(x, y, size, size, tile_colour(item, distance));
     }
 
     /* Selection underline, fixed at the centre because the strip moves, not it. */
@@ -124,8 +171,8 @@ static void draw_kin_scene(void) {
      * libm and cost more than this whole scene; 16 positions round the ring is
      * finer than the display can show at r=28.
      */
-    static const int32_t kSin16[16] = {0,   98,  181, 236, 256, 236, 181, 98,
-                                       0,   -98, -181, -236, -256, -236, -181, -98};
+    static const int32_t kSin16[16] = {0, 98,  181,  236,  256,  236,  181,  98,
+                                       0, -98, -181, -236, -256, -236, -181, -98};
     const int32_t steps = 16;
     const int32_t position = kin_input_encoder_position();
     int32_t index = position % steps;
@@ -186,8 +233,15 @@ static void frame_timer_handler(wsfEventMask_t event, wsfMsgHdr_t *message) {
     if ((message == NULL) || (message->event != APP_FRAME_EVENT)) {
         return;
     }
-    render_frame();
+    /*
+     * Re-arm before rendering, not after. WsfTimerStartMs is relative to now,
+     * so restarting afterwards made the real period 33 ms *plus* render time -
+     * about 24 fps measured - and let render cost leak straight into the
+     * cadence as jitter. Arming first makes the period max(33 ms, render), so
+     * the schedule holds unless a frame genuinely overruns it.
+     */
     WsfTimerStartMs(&g_frame_timer, UI_FRAME_PERIOD_MS);
+    render_frame();
 }
 
 /*
@@ -228,23 +282,117 @@ static void ble_task(void *context) {
     }
 }
 
+/*
+ * Storage bring-up and, later, tag scanning.
+ *
+ * This runs here rather than in app_runtime_start() for two reasons. The first
+ * is stack: f_mkfs() walks a FAT32 allocation table and needs far more than the
+ * 4 KB main stack available before the scheduler starts - overflowing it
+ * corrupted memory that only faulted much later, once tasks were running, which
+ * is about the least debuggable failure available.
+ *
+ * The second is behaviour. Formatting a blank 7.8 GB card is not instant, and
+ * doing it before vTaskStartScheduler() would hold the display and the radio
+ * down for the duration. Here the UI and BLE come up immediately and storage
+ * arrives when it is ready.
+ */
 static void library_task(void *context) {
     (void)context;
+
+    /*
+     * Not fatal. A device whose card did not enumerate still runs its UI and
+     * its link, which keeps "the card is not talking" separable from "the
+     * firmware is broken" - the same reasoning the BLE failure path uses.
+     */
+    if (emmc_store_init() != EMMC_STORE_OK) {
+        printf("[ERROR] eMMC unavailable; continuing without storage\r\n");
+    } else if (emmc_store_selftest() != EMMC_STORE_OK) {
+        printf("[ERROR] eMMC enumerated but failed its data-path selftest\r\n");
+    } else if (fs_storage_mount() != FS_STORAGE_OK) {
+        printf("[ERROR] eMMC is healthy but the filesystem did not mount\r\n");
+    } else if (fs_storage_selftest() != FS_STORAGE_OK) {
+        printf("[ERROR] filesystem mounted but failed its file round trip\r\n");
+    }
+
+#if defined(AP510_ENABLE_USB_MSC)
+    /*
+     * USB comes up after the filesystem so the drive is never offered to a host
+     * before the medium behind it is known good.
+     */
+    (void)usb_msc_init();
+#endif
+
+#if defined(AP510_ENABLE_USB_MSC)
+    uint32_t last_access_counter = 0U;
+    uint32_t idle_polls = 0U;
+#endif
+
     for (;;) {
+#if defined(AP510_ENABLE_USB_MSC)
         /*
-         * Storage scanning and tag parsing belong here. The in-memory index is
-         * already usable; a filesystem adapter will feed it without blocking
-         * audio or UI tasks.
+         * Decide whether the host has let go.
+         *
+         * A mounted host polls TEST UNIT READY continuously, so a still access
+         * counter means it is gone. Waiting for an explicit eject is not enough:
+         * macOS unmounts without sending a START STOP UNIT the class forwards,
+         * which left the device permanently locked out of its own filesystem.
+         */
+        const uint32_t accesses = usb_msc_access_counter();
+        if (accesses != last_access_counter) {
+            last_access_counter = accesses;
+            idle_polls = 0U;
+        } else if (idle_polls < USB_IDLE_POLLS_TO_RELEASE) {
+            idle_polls++;
+        }
+
+        if (usb_msc_host_owns_medium() && (idle_polls >= USB_IDLE_POLLS_TO_RELEASE)) {
+            usb_msc_release_medium();
+        }
+
+        /*
+         * Remount once the host lets go of a volume it wrote to. Until then the
+         * device's view of the FAT is stale, and rescanning would build a
+         * catalog from directory data the host has already replaced.
+         */
+        if (usb_msc_medium_dirty() && !usb_msc_host_owns_medium()) {
+            usb_msc_clear_dirty();
+            if (fs_storage_mount() == FS_STORAGE_OK) {
+                printf("[INFO] fs: remounted after host writes\r\n");
+            }
+        }
+#endif
+        /*
+         * Tag parsing and catalog population belong here next: the in-memory
+         * index is already usable, and now there is a filesystem to feed it
+         * without blocking audio or UI.
          */
         vTaskDelay(pdMS_TO_TICKS(250U));
     }
 }
+
+#if defined(AP510_ENABLE_USB_MSC)
+/*
+ * TinyUSB is built with CFG_TUSB_OS = OPT_OS_NONE, so nothing services the
+ * stack unless someone calls tud_task(). It gets its own task because mass
+ * storage transfers should not wait behind the 33 ms UI frame tick, and because
+ * a host enumerating is latency-sensitive in a way rendering is not.
+ */
+static void usb_task(void *context) {
+    (void)context;
+    for (;;) {
+        usb_msc_task();
+        vTaskDelay(1U);
+    }
+}
+#endif
 
 bool app_runtime_start(void) {
     kin_input_init();
     native_mailbox_init(&g_native_mailbox);
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
+
+    /* Storage is brought up on the library task; see the comment there. */
 
     if (!display_service_init()) {
         printf("[ERROR] display/GPU initialization failed\r\n");
@@ -278,7 +426,11 @@ bool app_runtime_start(void) {
     if (xTaskCreate(native_service_task, "native", NATIVE_TASK_STACK_WORDS, &g_native_mailbox, 6U,
                     NULL) != pdPASS ||
         xTaskCreate(ble_task, "ble", BLE_TASK_STACK_WORDS, NULL, 4U, NULL) != pdPASS ||
-        xTaskCreate(library_task, "library", LIBRARY_TASK_STACK_WORDS, NULL, 1U, NULL) != pdPASS) {
+        xTaskCreate(library_task, "library", LIBRARY_TASK_STACK_WORDS, NULL, 1U, NULL) != pdPASS
+#if defined(AP510_ENABLE_USB_MSC)
+        || xTaskCreate(usb_task, "usb", USB_TASK_STACK_WORDS, NULL, 5U, NULL) != pdPASS
+#endif
+    ) {
         printf("[ERROR] RTOS task creation failed\r\n");
         return false;
     }
