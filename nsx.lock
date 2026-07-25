@@ -3,7 +3,7 @@
 schema_version: 4
 targets:
   apollo510dL_evb:
-    generated_at: '2026-07-24T15:58:23+00:00'
+    generated_at: '2026-07-25T16:32:42+00:00'
     nsx_tool:
       version: 0.7.8
     manifest:
@@ -23,7 +23,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-cmsis-core:
         project: nsx-ambiq-sdk
         kind: git
@@ -33,7 +33,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-ambiq-hal:
         project: nsx-ambiq-sdk
         kind: git
@@ -43,7 +43,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-ambiq-bsp:
         project: nsx-ambiq-sdk
         kind: git
@@ -53,7 +53,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-soc-hal:
         project: nsx-ambiq-sdk
         kind: git
@@ -63,7 +63,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-cmsis-startup:
         project: nsx-ambiq-sdk
         kind: git
@@ -73,7 +73,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-board-apollo510dl-evb:
         project: neuralspotx
         kind: packaged
@@ -82,7 +82,7 @@ targets:
           tool_version: 0.7.8
           vendored_at: boards/apollo510dL_evb
           content_hash: sha256:c28778fe11e2f70955e752038133a5ae2639ea9acf8bb1e2c5f029dc3bcc0e3f
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-core:
         project: nsx-ambiq-sdk
         kind: git
@@ -92,7 +92,7 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-pmu-armv8m:
         project: nsx-pmu-armv8m
         kind: git
@@ -102,7 +102,7 @@ targets:
           commit: b311be1960eb7426ff37641c6c813a7a6d84d2d0
           vendored_at: modules/nsx-pmu-armv8m
           content_hash: sha256:cdb095c001c3457b9c6add483958fdb63413a7efba86477a342f5bf1e8935184
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-tooling:
         project: neuralspotx
         kind: packaged
@@ -111,7 +111,7 @@ targets:
           tool_version: 0.7.8
           vendored_at: cmake/nsx
           content_hash: sha256:52286e8f1581ac2719640916c6a36efc864be54afa5bddcbae3258d68b395c85
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-cmsis-nn:
         project: ns-cmsis-nn
         kind: git
@@ -122,7 +122,7 @@ targets:
           commit: 2bb81953a20518cf65613bd612352cc462dd7a5e
           vendored_at: modules/ns-cmsis-nn
           content_hash: sha256:9e99a00415678aaed59dde525eb51fc4f0e8f978139d72a876f93db38e238368
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'
       nsx-freertos:
         project: nsx-ambiq-sdk
         kind: git
@@ -132,4 +132,4 @@ targets:
           commit: 01cf06e3fd589daacb6c56a301323a4cc6d09256
           vendored_at: modules/nsx-ambiq-sdk
           content_hash: sha256:593fa58c86e28fcabde24cc7d557b2cdd704415edd344d83d500182effed8ad6
-          acquired_at: '2026-07-22T16:27:05+00:00'
+          acquired_at: '2026-07-25T16:32:43+00:00'

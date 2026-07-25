@@ -48,13 +48,8 @@ PWRCTRL_MEMPWRSTATUS = 0x4000C018
 ROM_POWER_ENABLE = 0x20
 ROM_POWER_READY = 0x80
 SCB_AIRCR = 0xE000ED0C
-SCB_ICSR = 0xE000ED04
-SYSTICK_CTRL = 0xE000E010
-NVIC_ICER_BASE = 0xE000E180
-NVIC_ICPR_BASE = 0xE000E280
-AIRCR_VECTKEY_VECTCLRACTIVE = 0x05FA0002
-ICSR_PENDSVCLR_PENDSTCLR = (1 << 27) | (1 << 25)
-NVIC_REGISTER_WORDS = 16
+AIRCR_VECTKEY_SYSRESETREQ = 0x05FA0004
+RESET_SETTLE_SECONDS = 0.5
 
 
 def find_latest(pattern, description):
@@ -298,34 +293,25 @@ def verify_partition(jlink, payload):
 
 
 def start_application(jlink):
-    # Generic Cortex-M55 mode cannot reset this EVB reliably. Start from the
-    # image vectors after clearing debugger-visible exception/interrupt state.
-    # Register writes alone cannot leave an active HardFault handler, so without
-    # VECTCLRACTIVE a freshly programmed image can start with all IRQs blocked.
+    # Restart with SYSRESETREQ rather than by jumping to the reset vector.
+    #
+    # Generic Cortex-M55 mode cannot drive this EVB's reset pin reliably, which
+    # is why this used to set MSP/PC by hand and restart. That starts the CM55
+    # cleanly but leaves the radio subsystem untouched: NETAOL is a second core
+    # holding an IPC mailbox and virtio rings in shared SRAM, and it keeps all
+    # of it across a host-side jump. The rebuilt host rings then disagree with
+    # the controller's, and the first HCI traffic takes an imprecise bus fault
+    # inside virtqueue_add_buffer. The mailbox handshake is just as exposed:
+    # am_hal_pwrctrl_rss_mbox_init_wait() polls an NVIC pending bit that a
+    # previous session already left enabled, so it times out and the IPC
+    # message line then re-asserts forever.
+    #
+    # SYSRESETREQ is honoured here and restarts both sides together, so the
+    # application always sees the same state the hardware powers up in.
     jlink.halt()
-    jlink.memory_write32(SCB_AIRCR, [AIRCR_VECTKEY_VECTCLRACTIVE])
-    jlink.memory_write32(SYSTICK_CTRL, [0])
-    jlink.memory_write32(SCB_ICSR, [ICSR_PENDSVCLR_PENDSTCLR])
-    jlink.memory_write32(NVIC_ICER_BASE, [0xFFFFFFFF] * NVIC_REGISTER_WORDS)
-    jlink.memory_write32(NVIC_ICPR_BASE, [0xFFFFFFFF] * NVIC_REGISTER_WORDS)
-    stack_pointer, reset_handler = jlink.memory_read32(FLASH_BASE, 2)
-    jlink.memory_write32(0xE000ED08, [FLASH_BASE])
-    jlink.memory_write32(0xE000ED28, [0xFFFFFFFF])
-    jlink.memory_write32(0xE000ED2C, [0xFFFFFFFF])
-    for register, value in (
-        (24, 1),
-        (27, 0),
-        (70, 0),
-        (86, 0),
-        (17, stack_pointer),
-        (13, stack_pointer),
-        (14, 0xFFFFFFFF),
-        (15, reset_handler),
-        (16, 0x01000000),
-    ):
-        jlink.register_write(register, value)
-    jlink.restart()
-    print(f"Started reset handler 0x{reset_handler:08x} (MSP=0x{stack_pointer:08x})")
+    jlink.memory_write32(SCB_AIRCR, [AIRCR_VECTKEY_SYSRESETREQ])
+    time.sleep(RESET_SETTLE_SECONDS)
+    print("Issued SYSRESETREQ; application restarted from the flash vectors")
 
 
 def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False):
