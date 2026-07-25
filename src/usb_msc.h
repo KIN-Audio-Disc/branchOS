@@ -52,25 +52,8 @@ bool usb_msc_medium_dirty(void);
 /* Clear the dirty flag after the device has remounted and rescanned. */
 void usb_msc_clear_dirty(void);
 
-/*
- * Monotonic count of host accesses to the LUN.
- *
- * A host that has the volume mounted polls TEST UNIT READY continuously, so
- * this keeps climbing; once it stops climbing the host has let go. That is the
- * only reliable signal available - macOS unmounts without sending a
- * START STOP UNIT the class forwards, so waiting for an explicit eject leaves
- * the device permanently locked out of its own filesystem.
- */
+/* Monotonic count of host accesses to the LUN, for reporting. */
 uint32_t usb_msc_access_counter(void);
-
-/*
- * Give the medium back to the device.
- *
- * Called once the host has been quiet long enough to be considered gone. Kept
- * separate from the counter so the timing policy lives with the task that owns
- * the remount decision rather than in the USB callbacks.
- */
-void usb_msc_release_medium(void);
 
 /* Counters, for HIL assertions and reporting. */
 uint32_t usb_msc_read_blocks(void);

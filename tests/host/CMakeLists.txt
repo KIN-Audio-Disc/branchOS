@@ -51,6 +51,12 @@ add_executable(test_id3
 )
 target_include_directories(test_id3 PRIVATE "${PROJECT_ROOT}/src")
 
+add_executable(test_kin_catalog_format
+    "${PROJECT_ROOT}/src/kin_catalog_format.c"
+    "${PROJECT_ROOT}/tests/test_kin_catalog_format.c"
+)
+target_include_directories(test_kin_catalog_format PRIVATE "${PROJECT_ROOT}/src")
+
 add_executable(test_wsf_timer
     "${PROJECT_ROOT}/ports/cordio/wsf_timer.c"
     "${PROJECT_ROOT}/tests/test_wsf_timer.c"
@@ -82,6 +88,7 @@ set(HOST_TEST_TARGETS
     test_kdp_transport
     test_kin_input
     test_id3
+    test_kin_catalog_format
     test_wsf_timer
     test_wsf_os
 )
@@ -128,5 +135,6 @@ add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
 add_test(NAME kdp_transport COMMAND test_kdp_transport)
 add_test(NAME kin_input COMMAND test_kin_input)
 add_test(NAME id3 COMMAND test_id3)
+add_test(NAME kin_catalog_format COMMAND test_kin_catalog_format)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
