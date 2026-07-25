@@ -14,10 +14,10 @@ import ap510l_radio as radio  # noqa: E402
 class RadioInfoTests(unittest.TestCase):
     def valid_info(self):
         return [
-            radio.BLE_IMAGE_TYPE << 8,
+            3 << 8,
             radio.BLE_MIN_VERSION,
-            radio.BLE_IMAGE_START,
-            radio.BLE_IMAGE_END,
+            0x00594000,
+            0x005FFFFF,
         ]
 
     def test_accepts_ble_controller(self):
@@ -44,6 +44,12 @@ class RadioInfoTests(unittest.TestCase):
 
 
 class OtaTests(unittest.TestCase):
+    def test_staging_bonds_and_controller_do_not_overlap(self):
+        self.assertLess(radio.OTA_STAGE_BASE, radio.OTA_STAGE_END)
+        self.assertEqual(radio.OTA_STAGE_END, radio.BOND_STORE_BASE)
+        self.assertEqual(radio.BOND_STORE_END, radio.BLE_IMAGE_START)
+        self.assertEqual(radio.BOND_STORE_END - radio.BOND_STORE_BASE, 0x800)
+
     def test_accepts_nonempty_image_within_staging(self):
         radio.validate_ota(b"ota")
 
@@ -70,8 +76,8 @@ class OtaTests(unittest.TestCase):
         with mock.patch.object(radio.flash, "invoke", return_value=0) as invoke:
             radio.program_payload(jlink, payload, 0x1000, 0x2000, symbols)
 
-        self.assertEqual(jlink.memory_write.call_count, 2)
-        self.assertEqual(jlink.memory_write.call_args_list[-1].args[1], [0x42, 0xFF, 0xFF, 0xFF])
+        self.assertEqual(jlink.memory_write32.call_count, 2)
+        self.assertEqual(jlink.memory_write32.call_args_list[-1].args[1], [0xFFFFFF42])
         self.assertEqual(invoke.call_count, 2)
         self.assertEqual(invoke.call_args_list[-1].args[2][0], 0x1000 + radio.flash.PROGRAM_CHUNK)
         self.assertEqual(invoke.call_args_list[-1].args[2][1], 4)
@@ -116,6 +122,38 @@ class OtaTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "bond-store restoration"),
         ):
             radio.program_staging(jlink, payload, b"loader", symbols)
+
+
+class ExtractTests(unittest.TestCase):
+    def test_extracts_installed_partition_in_chunks(self):
+        jlink = mock.Mock()
+        info = {
+            "type": radio.BLE_IMAGE_TYPE,
+            "version": 0x01030000,
+            "start": radio.BLE_IMAGE_START,
+            "end": radio.BLE_IMAGE_START + 9,
+        }
+        output = mock.Mock()
+        output.parent = mock.Mock()
+        with (
+            mock.patch.object(radio, "read_radio_info", return_value=info),
+            mock.patch.object(radio.flash, "read_exact", side_effect=[b"abcd", b"efgh", b"ij"])
+            as read_exact,
+        ):
+            result = radio.extract_controller(jlink, output, chunk_size=4)
+
+        output.parent.mkdir.assert_called_once_with(parents=True, exist_ok=True)
+        output.write_bytes.assert_called_once_with(b"abcdefghij")
+        self.assertEqual(
+            [call.args[1:] for call in read_exact.call_args_list],
+            [
+                (radio.BLE_IMAGE_START, 4),
+                (radio.BLE_IMAGE_START + 4, 4),
+                (radio.BLE_IMAGE_START + 8, 2),
+            ],
+        )
+        self.assertEqual(result["size"], 10)
+        self.assertEqual(result["sha256"], "72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0")
 
 
 if __name__ == "__main__":

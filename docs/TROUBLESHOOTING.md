@@ -91,6 +91,28 @@ No. The vendored Cordio integration intentionally rejects Apollo510L because
 its IPC radio transport is not wired. Adding `nsx-cordio` or bypassing the
 compatibility gate will not produce a valid BLE firmware.
 
+## `radio_boot_status=2` with a type-3 v1.3 controller
+
+The public Apollo510L transport maps RPMsg memory as write-back cacheable.
+OpenAMP must therefore be compiled with `VIRTIO_USE_DCACHE`; otherwise endpoint
+discovery can succeed immediately after the initial whole-cache invalidation,
+but the subsequent `SET_RSS_OPMODE` response is not visible to the M55 and the
+synchronous request times out with status 2.
+
+The project enables OpenAMP cache maintenance for both vrings and RPMsg
+payloads. It does not bypass the mode request or suppress HCI failures:
+`make ble-hil-test` still requires Cordio to complete reset and start real
+advertising.
+
+If the same status remains after rebuilding, confirm the controller metadata:
+
+```sh
+make ble-controller-check
+```
+
+The installed type-3 v1.3 controller uses the `0x00594000..0x005fffff` layout
+and retains the public system-request packet format.
+
 ## Clean rebuild
 
 `make clean` preserves configuration and removes compiled outputs. Use

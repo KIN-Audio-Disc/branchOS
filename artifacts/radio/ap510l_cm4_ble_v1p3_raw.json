@@ -1,0 +1,11 @@
+{
+  "artifact": "ap510l_cm4_ble_v1p3_raw.bin",
+  "description": "Raw installed CM4 BLE controller partition extracted read-only from EVB J-Link probe 1160003512",
+  "image_type": 3,
+  "version": "0x01030000",
+  "start_address": "0x00594000",
+  "end_address": "0x005fffff",
+  "size_bytes": 442368,
+  "sha256": "99eb5ce014e0a4dcfb7ffd766b731421177cb9052aa2a69b382f15b70e97fc2a",
+  "format_note": "Installed raw runtime image; not the original signed OTA container"
+}

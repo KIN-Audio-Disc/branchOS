@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ghidra": {
+      "type": "stdio",
+      "command": "/Users/andreasabbaszadeh/Documents/GhidraMCP/ghidra-mcp/.venv/bin/bridge-mcp-ghidra",
+      "args": [
+        "--transport",
+        "stdio"
+      ],
+      "env": {}
+    }
+  }
+}

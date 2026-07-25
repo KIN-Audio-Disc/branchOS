@@ -18,6 +18,16 @@ add_executable(test_bond_store_format
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
 )
 target_include_directories(test_bond_store_format PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_native_mailbox
+    "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/tests/test_native_mailbox.c"
+)
+target_include_directories(test_native_mailbox PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_library_manager
+    "${PROJECT_ROOT}/src/library_manager.c"
+    "${PROJECT_ROOT}/tests/test_library_manager.c"
+)
+target_include_directories(test_library_manager PRIVATE "${PROJECT_ROOT}/src")
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
 add_executable(test_wsf_timer
@@ -41,7 +51,14 @@ target_include_directories(test_wsf_os PRIVATE
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
 
-set(HOST_TEST_TARGETS test_cmsis_nn_result test_bond_store_format test_wsf_timer test_wsf_os)
+set(HOST_TEST_TARGETS
+    test_cmsis_nn_result
+    test_bond_store_format
+    test_native_mailbox
+    test_library_manager
+    test_wsf_timer
+    test_wsf_os
+)
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
     target_compile_options(${_target} PRIVATE
@@ -79,5 +96,7 @@ endif()
 
 add_test(NAME cmsis_nn_result COMMAND test_cmsis_nn_result)
 add_test(NAME bond_store_format COMMAND test_bond_store_format)
+add_test(NAME native_mailbox COMMAND test_native_mailbox)
+add_test(NAME library_manager COMMAND test_library_manager)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)

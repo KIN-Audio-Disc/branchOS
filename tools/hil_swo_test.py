@@ -2,6 +2,7 @@
 """Require a passing firmware heartbeat from a connected board over SWO."""
 
 import argparse
+import os
 import selectors
 import subprocess
 import sys
@@ -10,6 +11,26 @@ import time
 from devtools import find_jlink_executable
 
 REQUIRED_MARKERS = frozenset(("application", "bluetooth"))
+FAILURE_PREFIX = "[HIL] FAIL:"
+
+
+def viewer_command(viewer, device, cpu_frequency, swo_frequency, probe_serial=None):
+    command = [
+        viewer,
+        "-device",
+        device,
+        "-cpufreq",
+        cpu_frequency,
+        "-swofreq",
+        swo_frequency,
+        "-swoattach",
+        "1",
+        "-itmport",
+        "0",
+    ]
+    if probe_serial:
+        command.extend(["-SelectEmuBySN", probe_serial])
+    return command
 
 
 def update_pass_markers(line, seen):
@@ -18,6 +39,22 @@ def update_pass_markers(line, seen):
     if "BLE advertising started as AP510DL-BLE (bare metal)" in line:
         seen.add("bluetooth")
     return REQUIRED_MARKERS.issubset(seen)
+
+
+def failure_from_line(line):
+    marker = line.find(FAILURE_PREFIX)
+    if marker < 0:
+        return None
+    return line[marker + len(FAILURE_PREFIX) :].strip() or "firmware reported failure"
+
+
+def process_output_line(line, seen_markers):
+    sys.stdout.write(line)
+    sys.stdout.flush()
+    failure = failure_from_line(line)
+    if failure is not None:
+        raise RuntimeError(f"firmware reported: {failure}")
+    return update_pass_markers(line, seen_markers)
 
 
 def main():
@@ -32,43 +69,44 @@ def main():
 
     viewer = args.viewer or str(find_jlink_executable("swo"))
 
-    command = [
+    command = viewer_command(
         viewer,
-        "-device",
         args.device,
-        "-cpufreq",
         args.cpu_frequency,
-        "-swofreq",
         args.swo_frequency,
-        "-itmport",
-        "0",
-    ]
-    if args.probe_serial:
-        command.extend(["-SelectEmuBySN", args.probe_serial])
+        args.probe_serial,
+    )
 
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
+        bufsize=0,
     )
     deadline = time.monotonic() + args.timeout
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
     seen_markers = set()
+    pending = ""
     try:
         while time.monotonic() < deadline:
             remaining = max(0.0, deadline - time.monotonic())
             events = selector.select(timeout=min(0.5, remaining))
-            line = process.stdout.readline() if events else ""
-            if line:
-                sys.stdout.write(line)
-                if update_pass_markers(line, seen_markers):
+            chunk = os.read(process.stdout.fileno(), 4096) if events else b""
+            if chunk:
+                pending += chunk.decode(errors="replace")
+                while "\n" in pending:
+                    line, pending = pending.split("\n", 1)
+                    if process_output_line(line + "\n", seen_markers):
+                        print("Hardware smoke test: PASS (application and Bluetooth initialized)")
+                        return
+            elif process.poll() is not None:
+                if pending and process_output_line(pending, seen_markers):
                     print("Hardware smoke test: PASS (application and Bluetooth initialized)")
                     return
-            elif process.poll() is not None:
                 raise RuntimeError(f"SWO viewer exited with {process.returncode}")
+        if pending:
+            process_output_line(pending, seen_markers)
         missing = ", ".join(sorted(REQUIRED_MARKERS - seen_markers))
         raise TimeoutError(f"missing SWO success markers: {missing}")
     finally:

@@ -58,7 +58,13 @@ void WsfTimerInit(void) {
     WSF_QUEUE_INIT(&wsfTimerTimerQueue);
     s_milliseconds = 0U;
     s_last_update_ms = 0U;
-    WSF_ASSERT(SysTick_Config(SystemCoreClock / 1000U) == 0U);
+    /* Keep the SysTick_Config() call out of WSF_ASSERT(): the macro expands to
+     * nothing whenever WSF_ASSERT_ENABLED is FALSE, which is every non-debug
+     * build, and it would take the call with it. SysTick would then never
+     * start and no WSF timer would ever expire. */
+    const uint32_t systick_status = SysTick_Config(SystemCoreClock / 1000U);
+    WSF_ASSERT(systick_status == 0U);
+    (void)systick_status;
 }
 
 void WsfTimerStartSec(wsfTimer_t *timer, wsfTimerTicks_t seconds) {

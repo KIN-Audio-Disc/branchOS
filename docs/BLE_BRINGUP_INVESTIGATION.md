@@ -1,0 +1,636 @@
+# AP510DL BLE Bring-Up — Investigation Handoff
+
+**Status: RESOLVED (2026-07-25). BLE advertises; HCI is fully bidirectional.**
+The firmware never called `am_bsp_low_power_init()`. That one omission accounts for the
+unregistered RFXTAL mailbox handlers, the silently-skipped RFXTAL config, *and* the fact
+that every hand-run crystal experiment used the wrong trim values. Two further defects sat
+behind it: the skipped `SET_RSS_OPMODE` request, and a `SysTick_Config()` call hidden
+inside a `WSF_ASSERT()` that compiles away in release builds.
+
+Section 0 is the root cause; **section 0b is the hardware verification** and the two
+follow-on fixes. Sections 1 and 8–10 are the pre-resolution record, annotated in place —
+they contain correct measurements attached to wrong conclusions, so read them only with
+section 0/0b in hand.
+
+The 48 MHz crystal was never faulty.
+
+---
+
+## 0. ROOT CAUSE — `am_bsp_low_power_init()` was never called
+
+All of the following was verified by disassembling the **prebuilt HAL and BSP objects**
+(`libam_hal.a`, `libam_bsp.a` for `apollo510dL_evb`) with relocations intact — not the
+linked ELF. That distinction matters; see "why this stayed hidden" below.
+
+### What the call does
+
+`am_bsp_low_power_init()` (in `libam_bsp.a`, board `apollo510dL_evb`), in order:
+
+```
+am_util_delay_ms(2000)
+am_hal_pwrctrl_low_power_init()          -> am_hal_pwrctrl_mcu_and_spotmgr_init()
+                                         -> am_hal_pwrctrl_mcu_memory_config()
+                                         -> am_hal_pwrctrl_sram_config()
+                                         -> am_hal_crm_initialize()
+                                         -> am_hal_clkmgr_initialize()
+am_hal_cachectrl_icache_enable()
+am_hal_cachectrl_dcache_enable(true)
+am_hal_pwrctrl_control(0, 0)
+am_hal_pwrctrl_temp_update(25.0f, &s)
+am_hal_rtc_osc_disable()
+am_hal_clkmgr_board_info_set(&sClkmgrBoardInfo)
+am_hal_clkmgr_clock_config(4, 0, NULL)
+am_hal_clkmgr_clock_config(5, 250000000, NULL)
+am_hal_clkmgr_control(AM_HAL_CLKMGR_CONFIGURE_RFXTAL, &g_sRfxtalCfg)
+```
+
+### Consequence 1 — the RFXTAL response handlers were never registered
+
+`am_hal_clkmgr_initialize()` is the **only** registrant of the three handlers, and it does
+nothing else:
+
+```
+am_hal_ipc_mbox_handler_register(0xA86B, am_hal_clkmgr_mbox_rfxtal_enable_resp_handler,  0)
+am_hal_ipc_mbox_handler_register(0xA86D, am_hal_clkmgr_mbox_rfxtal_disable_resp_handler, 0)
+am_hal_ipc_mbox_handler_register(0xA86F, am_hal_clkmgr_mbox_rfxtal_config_resp_handler,  0)
+```
+
+Each handler sets its success flag (`g_bClkOnReqSuccess_XTAL_HS`,
+`g_bClkConfigSuccess_XTAL_HS`) and clears the matching `…Waiting…` flag. With no
+registration, `am_hal_clkmgr_wait_XTAL_HS_response()` can never be satisfied and always
+runs its 900-tick timeout. **This is hypothesis 9's return code 4, and hypothesis 10's
+"CONFIGURE_RFXTAL itself times out."** Neither was evidence about the crystal.
+
+### Consequence 2 — RFXTAL_CONFIG_REQ was never sent
+
+`am_hal_clkmgr_control(AM_HAL_CLKMGR_CONFIGURE_RFXTAL, …)` is the **only** writer of
+`g_bClkMgrClkCfgValid_RFXTAL`. Never called → flag stays 0 → and
+`am_hal_clkmgr_private_rfxtal_config_send()` opens with:
+
+```c
+if (g_bClkMgrClkCfgValid_RFXTAL != 1) return AM_HAL_STATUS_SUCCESS;   // sends nothing
+```
+
+`am_hal_pwrctrl_rss_bootup()` **tail-calls** that function (`b.w`, not `bl` — easy to miss
+when scanning for call sites) at the end of its success path. So mailbox message `0xA86E`
+was never transmitted, and the radio ran on its built-in defaults.
+
+### Consequence 3 — the trims we applied by hand were the wrong ones
+
+This is the part that invalidates section 9's experiments. When `psConfig != NULL`,
+`am_hal_clkmgr_control` **discards the OTP words it just read** and stores the caller's
+three words verbatim. The BSP passes `g_sRfxtalCfg`, a board constant:
+
+| Field | OTP INFO1 @ `0x25c` (what every experiment used) | Board `g_sRfxtalCfg` (what the BSP uses) |
+|---|---|---|
+| `XOFreqTrim` | `0x6c` | **`0xa0`** |
+| `XOConfig` | `0x45400` | **`0x47c00`** |
+| `RadioTune` | `0x54150` | `0x54150` |
+
+`XOConfig` differs by `0x02800` — bits 11 and 13. Section 6 established Y1 is a passive
+**parallel-fundamental** 48 MHz part, and section 10 step 2 guessed the failure was a
+load-capacitor / drive mismatch against what `XOConfig = 0x45400` expects. That guess was
+right; this is that mismatch expressed in firmware. The OTP read itself was correct — the
+doc's extraction at infospace `OTP_INFO1`, word offset `0x25c` matches the HAL exactly —
+but OTP is only the *fallback* path, used when the caller passes NULL.
+
+### Independent corroboration, already in this document
+
+`am_hal_clkmgr_board_info_set()` was never called either, so the live `g_sClkMgrBoardInfo`
+was the HAL's compiled-in default rather than the board's. The BSP constant has
+`eXtalLsMode = 0 (XTAL)`; the HAL default has `1 (EXT)`. Section 6 recorded the live value
+as `XtalLsMode=1` — the fingerprint of the missing BSP init, sitting in the evidence the
+whole time and read as agreement.
+
+### Why this stayed hidden
+
+The build uses `-ffunction-sections` / `--gc-sections`. Because nothing referenced them,
+`am_hal_clkmgr_initialize`, `am_hal_clkmgr_control`, `am_hal_clkmgr_board_info_set`,
+`am_hal_pwrctrl_low_power_init` and `am_hal_crm_initialize` were all **garbage-collected
+out of the linked image**. Static analysis of the ELF therefore reads as "the SDK
+integration layer is missing / incomplete" rather than "the SDK provides it and the app
+never calls it." Analysing the archives instead of the link output is what resolved it.
+
+### Fix
+
+[`src/main.c`](../src/main.c) now calls `am_bsp_low_power_init()` as the first statement of
+`main()`, before `nsx_core_init()` and well before `ap510_ble_init()`. Post-fix the image
+contains what it should:
+
+```
+004118ac T am_bsp_low_power_init
+00414d34 T am_hal_pwrctrl_low_power_init
+00412a38 T am_hal_clkmgr_initialize
+00411d70 t am_hal_clkmgr_mbox_rfxtal_enable_resp_handler
+00411d88 t am_hal_clkmgr_mbox_rfxtal_disable_resp_handler
+00411da0 t am_hal_clkmgr_mbox_rfxtal_config_resp_handler
+00413754 T am_hal_clkmgr_control
+00413634 T am_hal_clkmgr_board_info_set
+00417958 T am_hal_crm_initialize
+0043021c T g_sRfxtalCfg           = { 0xa0, 0x47c00, 0x54150 }
+20004268 b g_bClkMgrClkCfgValid_RFXTAL
+```
+
+### What to check on target
+
+1. `g_bClkMgrClkCfgValid_RFXTAL` (`0x20004268`) reads **1** before `HciDrvRadioBoot`.
+2. `am_hal_pwrctrl_rss_bootup()` now actually transmits `0xA86E`, and the `0xA86F`
+   response lands — i.e. it returns `0`, not `4`.
+3. On the CM4 side (via the READ_MEM channel of section 3): `0x40030004` should read back
+   `XOConfig = 0x47c00`, and `0x40030014` **bit 5** should finally assert.
+
+### Caveats
+
+- `am_bsp_low_power_init()` opens with `am_util_delay_ms(2000)`, so boot is 2 s slower.
+  This is convenient for the SWO harness (section 11) but affects the non-BLE creative
+  build too.
+- It enables I-cache and D-cache for the first time in this firmware, and applies clkmgr
+  clock configs. Watch the creative-platform build for fallout.
+
+---
+
+## 0b. HARDWARE VERIFICATION — the radio works
+
+Flashed and measured on probe `1160003512`, 2026-07-25. Two further defects surfaced
+behind the clock fix; both are fixed and the result is a working BLE peripheral.
+
+### Fix 2 — `SET_RSS_OPMODE` had to be restored
+
+With the crystal running, the skipped opmode request (section 2) became the blocker: the
+controller stays in co-processor mode and never registers its HCI handler, so commands go
+out and nothing answers (`hci_tx=2, hci_rx=0`). Restored in
+`am_devices_510L_radio_init()`:
+
+```c
+ui32Status = am_devices_510L_radio_set_rss_opmode(AM_DEVICES_510L_RADIO_RSS_OPMODE_NP);
+g_ui32RssOpmodeReqStatus = ui32Status;
+```
+
+Hypotheses 5–7 rejected this because mode NP *killed the core*. That was the dead crystal:
+the controller was wedging in its crystal-ready spin. With the RFXTAL up, mode NP is
+acknowledged normally (`g_ui32RssOpmodeReqStatus = 0`).
+
+### Fix 3 — SysTick was never started (WSF timers never ticked)
+
+[`ports/cordio/wsf_timer.c`](../ports/cordio/wsf_timer.c) had:
+
+```c
+WSF_ASSERT(SysTick_Config(SystemCoreClock / 1000U) == 0U);
+```
+
+`WSF_ASSERT_ENABLED` is `FALSE`, so `WSF_ASSERT(expr)` expands to **nothing** and takes the
+`SysTick_Config()` call with it. In every non-debug build SysTick was left at
+`CTRL=0, LOAD=0, VAL=0` and no WSF timer ever expired. Confirmed live before the fix, with
+the stack otherwise healthy and advertising. The call is now made outside the assert.
+
+This is independent of the clock work — it would have bitten any timer-dependent BLE
+behaviour.
+
+### Measured end state
+
+```
+ClkConfigSuccess_XTAL_HS = 1     0xA86F RFXTAL_CONFIG_RSP received
+ClkOnReqSuccess_XTAL_HS   = 1     0xA86B RFXTAL_ON_RSP  received   <- hypotheses 8 & 9 dead
+g_bClkMgrClkCfgValid_RFXTAL = 1
+RFXTAL cfg in RAM        = XOFreqTrim 0xa0, XOConfig 0x47c00, RadioTune 0x54150
+g_ui32RssOpmodeReqStatus = 0     SET_RSS_OPMODE acknowledged
+hci_tx = 59, hci_rx = 59         full bidirectional HCI
+IpcRxPackets = 60                (was 0 for the entire investigation)
+s_advertising = 1
+```
+
+SWO:
+
+```
+Radio core boots successfully and IPC is bound
+[INFO] BLE stack initialized (bare metal)
+DM_RESET_CMPL_IND
+[INFO] BLE advertising started as AP510DL-BLE (bare metal)
+[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)
+Hardware smoke test: PASS (application and Bluetooth initialized)
+```
+
+**The 48 MHz crystal was always fine.** It was never given the board's trims, and the host
+could not hear the controller's replies.
+
+### Still open
+
+- `make ble-hil-test` passes the SWO stage and then fails in the host-side Bleak GATT step
+  with `Error 134`. That is macOS TCC, not firmware: the crash report gives
+  `"namespace": "TCC"` — the `uv`-provisioned CPython has no
+  `NSBluetoothAlwaysUsageDescription` in its `Info.plist`, so CoreBluetooth aborts it on
+  first access. Neither Homebrew's nor Xcode's python3 carries the key either. Needs an
+  interpreter whose bundle declares it (the python.org framework build's `Python.app`) or a
+  different GATT client host.
+- The `am_devices_510L_radio.c` opmode fix is still **not captured as a patch** — see the
+  warning in section 2, which now applies to this change too.
+
+---
+
+## 1. One-paragraph summary (as written before the root cause was found)
+
+`make ble-hil-test` was silently flashing a **non-BLE** firmware image (fixed — section 2).
+With the real BLE image, the Cordio host stack, the RPMsg/IPC transport, and the CM4
+radio controller all initialise correctly. We reverse-engineered the controller, built an
+arbitrary read/write channel into it over its own IPC protocol, and used that to drive its
+radio bring-up by hand. We got the controller to complete `radio_hw_init_and_register`
+and register its HCI handler — the thing that was missing all along. HCI still gets no
+reply, because the radio's 48 MHz crystal reference never starts: `0x40030014` bit 5
+(XO ready) never asserts, despite every enable, trim, power state and clock/domain
+handshake being satisfied and verified.
+
+---
+
+## 2. Repository changes made (KEEP THESE)
+
+### `Makefile` — real bug fix, independent of the radio issue
+
+`ble-hil-test` chained to `hil-test → flash → build`, which builds `build/apollo510dL_evb`
+where `AP510_ENABLE_BLE:BOOL=OFF`. It was programming the creative-platform image
+(NemaGFX + WASM + FreeRTOS) and then asserting on BLE SWO markers that could never appear.
+
+Added:
+- `BLE_BUILD_DIR ?= build/gcc-release-ble`
+- `configure-ble` / `build-ble` / `flash-ble` targets
+- `ble-hil-test` now depends on `flash-ble` and runs the SWO + Bleak tests itself
+
+`AP510_ENABLE_BLE=ON` is mutually exclusive with the creative runtime in `CMakeLists.txt`,
+hence the separate build tree. The default `build/` tree is untouched.
+
+### `src/main.c`
+
+Added `g_ui32RssOpmodeReqStatus` to the `[HIL] FAIL:` diagnostic line.
+**Now also calls `am_bsp_low_power_init()` as the first statement of `main()`** — this is
+the root-cause fix (section 0).
+
+### `ports/cordio/wsf_timer.c`
+
+`SysTick_Config()` moved out of `WSF_ASSERT()`, which compiles to nothing in release
+builds and was discarding the call (section 0b, fix 3).
+
+### ⚠️ `modules/neuralspot-ble-sdk/.../src/am_devices_510L_radio.c` — NOT CAPTURED AS A PATCH
+
+This file lives in a **git-ignored synced checkout**. `tools/sync_ble_deps.py` does a hard
+`git checkout --detach` *before* it applies patches, so running it — or `make ble-sync` —
+**will discard the working `SET_RSS_OPMODE` fix**. Back it up before you sync.
+
+It now contains the restored `am_devices_510L_radio_set_rss_opmode(…_NP)` call in
+`am_devices_510L_radio_init()` (section 0b). The commented-out RF-crystal block that used
+to sit there is gone; its conclusion ("the crystal will not lock, that is a board/hardware
+fact") was wrong.
+
+**This should become `patches/ble/neuralspot-ap510l-v1p3-opmode.patch`** registered in
+`tools/sync_ble_deps.py` (`PATCHES` tuple + `patches_applied()` check). It was not written
+here because the pristine blob could not be read to diff against — this checkout's
+`.git` has an `objects/info/alternates` pointing at a deleted `/private/tmp` path, so
+`git show <REVISION>:…` fails with exit 128. Repair the checkout first, then diff.
+It is possible upstream+patches already contains the call and only the manual edit removed
+it, in which case a fresh sync restores it and no new patch is needed — verify, don't
+assume.
+
+---
+
+## 3. The reusable asset: arbitrary R/W into the live controller
+
+This is the most valuable thing built here. The controller's system-request protocol
+(frame class `0xe0`) is fully functional, and two of its opcodes are unvalidated:
+
+**Opcode 0x03 — READ_MEM** (`ipc_send_type_8a_payload` @ `0x4defc`)
+```
+size = req[12];  addr = *(uint32_t*)(req+8);
+if (size <= 0x80) { status = 0; memcpy(resp+10, (void*)addr, size); }
+send 138-byte reply
+```
+Request wire format (13 bytes):
+`e0 03 09 00 | <magic:4 ignored> | <addr:4 LE> | <size:1>`
+Reply: `[0]=e1 [1]=03 [2..3]=len [4]=status [5..8]=addr [9]=size [10..]=data`
+
+**Opcode 0x02 — WRITE_REG** (`sys_req_write_reg` @ `0x4ded8`)
+```
+*(uint32_t*)(req+8) = *(uint32_t*)(req+12);   // arbitrary 32-bit store
+```
+Request wire format (16 bytes):
+`e0 02 0c 00 | <magic:4 ignored> | <addr:4 LE> | <data:4 LE>`
+
+No magic check, no address validation. **These execute ON THE CM4**, so they reach
+CM4-private address space the M55 cannot touch.
+
+**Caveat:** READ_MEM uses `memcpy` → byte/unaligned accesses. 32-bit-only peripheral
+registers fault under it. WRITE_REG does a true 32-bit store.
+
+### Working GDB recipe
+
+```gdb
+# soft-start the app and stop at end of radio init (IPC bound, controller alive)
+target remote localhost:2331
+monitor halt
+set $sp = *(unsigned int *)0x00410000
+set $pc = (*(unsigned int *)0x00410004) & ~1
+break HciDrvRadioBoot
+commands
+silent
+delete breakpoints 1
+break am_hal_gpio_pinconfig     # next hit is the TXEN/RXEN pair at end of radio init
+continue
+end
+continue
+delete breakpoints
+
+# WRITE_REG example: 0x40030000 = 0x00010000
+set *(unsigned int *)0x20090000 = 0x000c02e0
+set *(unsigned int *)0x20090004 = 0x00000000
+set *(unsigned int *)0x20090008 = 0x40030000
+set *(unsigned int *)0x2009000c = 0x00010000
+set $r = (unsigned int) am_devices_510L_radio_write((unsigned char*)0x20090000, 16)
+
+# chain further requests from a `break ipc_ept_recv` + step counter
+```
+
+**Liveness probe (use this, not the mailbox flood):**
+```gdb
+set $b = g_ui32IpcRxPackets
+# ... issue a READ_MEM ...
+set $n=0
+while $n<150
+  call (void) am_devices_510L_radio_poll()
+  set $n=$n+1
+end
+printf "delta=%d (1 = controller alive)\n", g_ui32IpcRxPackets-$b
+```
+The old flood probe (writing 40x `0xA868` to the mailbox) **desyncs the RPMsg vring** —
+those are real M2D kicks. It gives liveness but corrupts subsequent transfers. Avoid.
+
+`monitor reset` does **not** reset this target. Use the soft-start above
+(the flash tool does the same: sets MSP/PC from the vector table).
+
+---
+
+## 4. Ghidra project state
+
+`ghidra/ap510l_cm4/ap510l_cm4_ble_v1p3_raw.bin`
+
+**Rebased to `0x00000000`** (was `0x00594000`). Done via `setImageBase(0)` then
+`Memory.moveBlock(blk, 0)` in an inline script. Requires `GHIDRA_MCP_ALLOW_SCRIPTS=1`
+in Ghidra's environment (`GHIDRA_MCP_ALLOW_SCRIPTS=1 ghidraRun`).
+Block now `00000000 - 0006bfff`, image base `0`, ~1672 functions, all annotations intact.
+
+**Addresses now equal file offsets and equal the CM4's real execution addresses.**
+Every pointer stored in the binary is base-0. (Two wrong conclusions in this
+investigation came from forgetting that — see section 7.)
+
+### Key annotated symbols (base-0)
+
+| Addr | Symbol | Notes |
+|---|---|---|
+| `0x00454` | `radio_ctrl_thread` | idles until wake byte `0x3c6bf6` ∈ {1,2}, then runs radio init |
+| `0x004cc` | `cm4_console_char_out` | indirect via `*0x3c0000` |
+| `0x506c2` | `cm4_console_sink` | **`movs r0,#0; bx lr`** — printk is a NO-OP, all fault output discarded |
+| `0x019c0` | radio clock/osc accessor bank | all on base `0x40030000` |
+| `0x01a68` | `radio_set_transition_state` | `0x40030000` bits 1:0 |
+| `0x01a78` | `radio_set_power_state` | `0x40030000` bits 17:16 |
+| `0x01a88` | `radio_get_power_state` | |
+| `0x01aa8` | `radio_xo_apply_trims(XOConfig, XOFreqTrim)` | `+04` bits 25:0, `+08` bits 7:0 |
+| `0x01ac4` | XO enable bit setter | `+04` **bit 26** |
+| `0x01b2c` | `radio_clk_enable` | base `0x4000E000`; waits `+04` bit 4 |
+| `0x01ba0` | `radio_power_domain_enable` | base `0x4000E000`; sets `+00` **bit 0**, waits `(+04 & 3)==2` |
+| `0x4d0d4` | `mbox_signal_dispatch` | signal→channel table at `0x5f0df8`… see below |
+| `0x4d354` | `ipc_rpmsg_rx_callback` | |
+| `0x4d470` | `ipc_rx_worker` | dispatches by frame class |
+| `0x4d5f8` | `ipc_platform_event_callback` | channel-2 events |
+| `0x4d69c` | `ipc_platform_drain_events` | `0xa86a/6c/6e/70` handlers; unbounded FIFO spins |
+| `0x4d784` | `radio_send_mode_response` | |
+| `0x4d8d4` | `radio_hw_init_and_register` | registers HCI slot 0; touches `0x48000xxx` PHY |
+| `0x4dd68` | `radio_system_protocol_init` | **IS called** via Zephyr init table |
+| `0x4dda0` | `radio_set_rss_opmode` | mode 1 kills the core; mode 2 survives, silent |
+| `0x4ded8` | `sys_req_write_reg` | opcode 0x02 |
+| `0x4defc` | `ipc_send_type_8a_payload` | opcode 0x03 READ_MEM |
+| `0x50962` | `rpmsg_mbox_rx_callback` | submits vring work |
+| `0x5096e` | `rpmsg_vring_work_handler` | |
+| `0x57fc2` | `radio_system_request_handler` | opcodes 0x00–0x05 |
+| `0x28ac`* | `z_sys_init_run_level` | *(pre-rebase `0x5e28ac`; verify)* |
+
+### Key controller RAM
+
+| Addr | Contents |
+|---|---|
+| `0x3c0000` | console char-out hook (init value `0x506c3` = no-op stub) |
+| `0x3c5cbc` | mailbox cb table: `+4`=ch0 cb (`0x50963`), `+8`=ch1, `+0xc`=ch2/default, args at `+0x14/18/1c` |
+| `0x3c5d3c` | **protocol handler table**: `[0]`=HCI (`0x4dc99` once registered), `[1]`=system (`0x57fc3`) |
+| `0x3c6bf6` | `radio_ctrl_thread` wake byte (1=NP, 2=NP_XO) |
+
+---
+
+## 5. Register map (CM4 view — reached via WRITE_REG/READ_MEM)
+
+### `0x40030000` — radio clock / XO block
+
+⚠️ **On the M55 map, `0x40030000` is `TIMER_BASE`** (`CMSIS/AmbiqMicro/Include/apollo510L.h`).
+Different peripheral entirely. Only access this block from the CM4 side.
+
+| Offset | Meaning |
+|---|---|
+| `+0x00` | power state bits 17:16 · transition state bits 1:0 |
+| `+0x04` | XOConfig bits 25:0 · **bit 26 = XO enable** |
+| `+0x08` | XOFreqTrim bits 7:0 |
+| `+0x14` | **status — bit 5 = XO READY** ← the bit that never asserts |
+| `+0x1c` | RadioTune |
+| `+0x38` | config (2-bit fields at bits 1:0 and 7:6) |
+| `+0x40` | channel ENABLES (bit 0, bit 3) |
+| `+0x44` | channel STATUS (bit 0, bit 3) |
+| `+0x48` | channel TRIGGER (write-1-to-pulse, **self-clearing** — confirmed real HW) |
+
+Initial values at radio-boot: `+04 = 0x00162800`, `+1c = 0x00050120`, rest 0.
+
+### `0x4000E000` — CM4 clock + power domain controller
+
+| Offset | Meaning |
+|---|---|
+| `+0x00` | bit 0 = **domain enable** · bits 2,3,4 = clock enables/trigger |
+| `+0x04` | bits 1:0 = **domain state (want 2)** · bit 4 = **clock ready** |
+
+Initial: `+00 = 0x00000040`, `+04 = 0`.
+Writing `+00 = 0x5D` yields `+04 = 0x12` → **both handshakes satisfied**.
+
+### `0x48000xxx` — radio PHY
+
+`_DAT_48000450/550/850/950`. **Faults the controller on any access** from the IPC RX
+worker thread — both READ_MEM and true 32-bit WRITE_REG, even with clock+domain up.
+Almost certainly an MPU/context issue: mapped in `radio_ctrl_thread`'s view, not the
+system-request handler's.
+
+### OTP RF trims
+
+`am_hal_info1_read(AM_HAL_INFO_INFOSPACE_OTP_INFO1, 0x25c, 4, dst)`
+→ `{0x00000001, 0x00045400, 0x0000006c, 0x00054150}`
+
+Extraction (matches `am_hal_clkmgr_control(CONFIGURE_RFXTAL, NULL)`):
+- `XOFreqTrim = word[2] & 0xFF   = 0x6c`
+- `XOConfig   = word[1] & 0x3FFFFFF = 0x45400`
+- `RadioTune  = word[3] & 0xFFFFF   = 0x54150`
+
+These **match the controller's own built-in defaults** (`0x45400` / `0x54150`).
+Identical values in OTP_INFO1, MRAM_INFO1 and CURRENT_INFO1.
+
+---
+
+## 6. Board facts (from `AP510DL/Design`, Altium)
+
+- **Y1 = `ABM12W-48.0000MHZ-6-D1X-T3`** — passive parallel-fundamental quartz,
+  **48 MHz**, on nets `XTALHS_P` / `XTALHS_M` → **XTAL mode, not EXT**
+- `9HT12-32.768KDZY-T` (32.768 kHz) on `XTAL_P`/`XTAL_M` — low-speed crystal
+- User confirms Y1 **is populated**
+- Firmware agrees: live `g_sClkMgrBoardInfo` = `XtalHsMode=0 (XTAL)`,
+  `XtalHsFreq=48000000`, `XtalLsMode=1`, `32768`
+
+Datasheet (Apollo510 DS-A510-0p9p2):
+- Fig 11: HF XTAL OSC is **"source from radio IC"** — the XO lives in the radio subsystem
+- Table 8: **XTALHS startup `< 1 ms max`, `< 0.5 ms ideal`** → our 100–300 ms waits were
+  100–300× spec; timing is definitively not a factor
+- §7.2.1.2: an XO32M bypass exists accepting 0.9 Vpp clipped sine (TCXO) — not used here
+
+---
+
+## 7. Errors made during this investigation (so you don't inherit them)
+
+1. **Arithmetic error** — computed `radio_system_protocol_init`'s base-0 address as
+   `0x4d768` instead of `0x4dd68`. Produced a confident but **wrong "dead code, never
+   called" conclusion** that shaped two turns. It *is* called, via the Zephyr init table.
+   Retraction is recorded in the Ghidra plate comments.
+2. **A pre-existing annotation had the same bug** — claimed `ipc_rx_workqueue_init`'s
+   handler `0x4d471` was "outside this image / external". It's `ipc_rx_worker` at
+   `0x4d470`. Corrected.
+3. **Assumed a 32 MHz crystal.** It's 48 MHz.
+4. **Concluded "M55 cannot write the radio registers, they're CM4-private."** The M55 was
+   writing `TIMER_BASE`. The conclusion happened to be harmless (we'd already moved to
+   CM4-side access) but the reasoning was wrong.
+5. **Early hand-run GDB tests used wrong trim values** (`[3, 0, 0x6c, 0x45400]` — a
+   misremembered layout). Any XO result from before the OTP read is invalid.
+6. **The mailbox flood liveness probe corrupts the vring.** Use the `IpcRxPackets` delta.
+
+---
+
+## 8. Hypotheses tested and ELIMINATED (with evidence)
+
+> **Historical — read with section 0/0b in hand.** Every "❌" below was measured on a board
+> whose RF crystal had never been given its trims and whose host could not receive the
+> controller's mailbox replies. The measurements were real; the inferences drawn from them
+> were not. In particular rows 5–9 and 17–20 were all downstream of the same missing
+> `am_bsp_low_power_init()`, and rows 6/7 (`SET_RSS_OPMODE` kills the core) now behave
+> correctly.
+
+| # | Hypothesis | Verdict |
+|---|---|---|
+| 1 | `ble-hil-test` flashes the wrong image | ✅ **TRUE — fixed** |
+| 2 | Controller's 0xE0 system protocol is dead code | ❌ Wrong (my arithmetic error); it's registered |
+| 3 | HCI handler slot 0 never registered | ✅ **TRUE** — was NULL; now registerable (§9) |
+| 4 | Controller stops servicing the vring after bind | ✅ True, but a *symptom* of the core wedging |
+| 5 | Skip `SET_RSS_OPMODE` → HCI works | ❌ Controller alive, HCI still silent |
+| 6 | `SET_RSS_OPMODE` mode 1 (NP) | ❌ **Kills the core** (mailbox FIFO stops draining) |
+| 7 | `SET_RSS_OPMODE` mode 2 (NP_XO) | ❌ Core survives, no reply, no radio |
+| 8 | Raw `RFXTAL_ON_REQ` (`0xa86a`) mailbox injection | ❌ No reply |
+| 9 | `am_hal_clkmgr_clock_request(XTAL_HS)` | ❌ Returns 4 (TIMEOUT) |
+| 10 | RFXTAL config never loaded (valid flag = 0) | Partly true — `am_hal_clkmgr_control(CONFIGURE_RFXTAL,NULL)` loads OTP trims, but itself times out |
+| 11 | Burst vs **paced** `0xa86e` delivery | ✅ Paced avoids the stall — controller stays alive. Real finding, still no XO |
+| 12 | Hand-register HCI slot 0 via WRITE_REG | Sticks, but HCI still silent (radio not up) |
+| 13 | Wake `radio_ctrl_thread` (no prerequisites) | ❌ Core dies in `radio_hw_init_and_register` |
+| 14 | NETAOL analog domain not powered | ❌ Already `enabled=1` (`rss_bootup` does it) |
+| 15 | M55 owns the XO enable | ❌ `XTALHS` appears only in `am_hal_clkmgr.h`; delegates to radio |
+| 16 | The `0x40030000` block is RAM, not HW | ❌ `+14` rejects `0xFFFFFFFF`; `+48` self-clears |
+| 17 | Crystal needs longer settling | ❌ Datasheet says `<1 ms`; waited 300 ms |
+| 18 | Board is EXT-mode / crystal unpopulated | ❌ Y1 populated, XTAL mode, board info matches |
+| 19 | Missing clock-source select (`+0x40/44/48` group) | ❌ Enables held, trigger fired (self-cleared), status never asserts |
+| 20 | Missing transition state | ❌ Tried power 1/2/3 × transition 3 — all held, XO ready 0 |
+| 21 | `0x48000xxx` faults due to memcpy byte access | ❌ True 32-bit WRITE_REG also faults → context/MPU |
+| 22 | Official SDK has a hidden XTALHS enable step | ❌ `AmbiqSuite_R5.2.alpha.1_1/src/am_devices_510L_radio.c` is **identical** to ours |
+
+### Positive / negative controls (these validate the method)
+
+- **Positive:** `0x4000E000 = 0x5C` → `0x4000E004` **bit 4 asserts** (clock ready).
+  `0x4000E000 = 0x5D` → `0x4000E004 = 0x12` (**bit 4 + domain state 2**).
+  Ready bits *can* be made to assert on this silicon, via this exact access path.
+- **Negative:** `0x40030014` rejects `0xFFFFFFFF` (reads back 0) while control regs hold
+  → these are genuine hardware registers, and the writes are landing.
+
+---
+
+## 9. THE FURTHEST STATE REACHED — ~~reproduce this first~~ (superseded)
+
+> **Superseded by section 0b.** Do not reproduce this. The hand-applied register sequence
+> below used the OTP trims (`XOConfig = 0x45400`, `XOFreqTrim = 0x6c`) rather than this
+> board's (`0x47c00` / `0xa0`), which is why the XO never started. The supported path —
+> `am_bsp_low_power_init()` at the top of `main()` — makes all of it unnecessary.
+
+Applying the full prerequisite set **before** waking the radio thread made
+`radio_hw_init_and_register` **complete without killing the core** for the first time,
+and it **registered the HCI handler**:
+
+```
+1. 0x4000E000 = 0x5D        → 0x4000E004 = 0x12   (clk ready + domain state 2)
+2. 0x40030004 = 0x00045400  XOConfig
+3. 0x40030008 = 0x0000006c  XOFreqTrim  (OTP)
+4. 0x4003001c = 0x00054150  RadioTune   (OTP)
+5. 0x40030000 = 0x00010000  power state 1
+6. 0x003c6bf4 = 0x01010000  → wake byte 0x3c6bf6 = 1
+```
+
+Result:
+```
+controller liveness      : ALIVE (survived radio_hw_init_and_register)
+0x003c5d3c slot0 (HCI)   : 0x0004dc99   ← REGISTERED (was NULL all session)
+0x003c5d40 slot1 (sys)   : 0x00057fc3
+0x40030014 bit 5 (XO)    : 0            ← still never asserts
+fresh HCI_RESET (01 03 0c 00) : no response, hci_rx = 0
+```
+
+**This is the launch point.** The dispatch path is complete; only the XO reference is missing.
+
+---
+
+## 10. Ranked next steps (resolved — kept for the record)
+
+> **Step 1 was the right instinct and it was the answer.** "Look for an `apollo510L_*` BSP
+> with a radio/BLE example — its `am_bsp.c` / board clock init is the one reference we
+> never located. Five-minute check, do this first." The BSP is
+> `sdk/lib/*/apollo510L/apollo510dL_evb/libam_bsp.a`; it ships as a prebuilt archive with no
+> `.c` alongside it, which is why grepping the source tree never found it. Disassembling
+> the archive is what closed the investigation.
+>
+> Step 2 (load-capacitor / `XOConfig` mismatch against Y1) was also correct in substance —
+> the mismatch was between the OTP trims and the board's, not between the board and the
+> silicon. Steps 3–5 are unnecessary; nothing is wrong with the hardware.
+
+1. **`AmbiqSuite_R5.2.alpha.1_1/boards/`** — look for an `apollo510L_*` BSP with a
+   radio/BLE example. Its `am_bsp.c` / board clock init is the one reference we never
+   located. If any board file enables XTALHS, that's the answer. **Five-minute check,
+   do this first.**
+2. **`Ambiq-Hardware-Design-Guidelines-Users-Guide-v4.0.pdf`, XTALHS section** —
+   load-capacitor values and layout for a 48 MHz XTAL. If Y1's caps don't match what
+   `XOConfig = 0x45400` expects, the oscillator won't start regardless of firmware, and
+   that reconciles every observation.
+3. **Reach the `0x48000xxx` PHY block from inside `radio_ctrl_thread`'s context.** Requires
+   patching a code stub into controller RAM and vectoring the thread through it.
+   ⚠️ Higher risk: hand-assembled code into a live radio core; a mistake may need more
+   than a reflash to recover. Get explicit sign-off before doing this.
+4. **A second AP510L board.** Replay section 9. If XO ready asserts there, it's this unit.
+5. **Ask Ambiq**, quoting exact state:
+   > On AP510L with the type-3 v1.3 controller: `0x4000E004` reports clock-ready and
+   > domain state 2, OTP RFXTAL trims applied (`XOConfig=0x45400`, `RadioTune=0x54150`,
+   > `XOFreqTrim=0x6c`), radio power state 1 set, `radio_hw_init_and_register` completes
+   > and registers the HCI handler — but `0x40030014` bit 5 (XTALHS ready) never asserts
+   > and HCI commands get no response. Which supply/bias enable gates the XTALHS analog
+   > block, and is it expected to be driven by the host or the radio core?
+
+---
+
+## 11. Environment notes
+
+- Probe: J-Link `1160003512`. `make probes` to list.
+- GDB server: `JLINK_ROOT='' python3 tools/run_jlink.py gdbserver -- -device Cortex-M55 -if SWD -speed 1000 -port 2331`
+- Always `pkill -f JLinkGDBServer` before flashing (the probe is single-client).
+- The SWO HIL harness attaches **after** boot, so the boot banner is always missed —
+  absence of markers alone tells you nothing. Read the counters over GDB instead.
+- The controller's console is a **no-op stub**: it produces no output ever, including
+  fault dumps. Don't hunt for a CM4 log.
+- Ghidra scripting needs `GHIDRA_MCP_ALLOW_SCRIPTS=1` in Ghidra's environment.
+  A benign `BundleStatus` NPE dialog appears when running inline scripts; add
+  `$USER_HOME/ghidra_scripts` in Window → Bundle Manager to silence it.

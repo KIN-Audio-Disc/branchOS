@@ -4,6 +4,12 @@ cmake_minimum_required(VERSION 3.24)
 project(ap510dl_template LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
+option(AP510_ENABLE_BLE "Build the preserved Cordio BLE application path" OFF)
+option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
+option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
+option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
+option(AP510_PRESERVE_BLE_FLASH
+    "Keep the existing BLE controller/storage region outside the application image" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
 
@@ -15,10 +21,31 @@ set(NSX_CMSIS_NN_GROUPS "activation" CACHE STRING
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
 
-# Apollo510L reserves 0x00530000..0x005fffff for radio OTA staging,
-# descriptors, bond storage, and the CM4 BLE controller image. Generate a
-# constrained copy of the NSX linker script so an oversized application can
-# never overlap or erase radio firmware.
+# The preserved Cordio application is a bare-metal build and owns SysTick.
+# Keep FreeRTOS and the creative runtime out of that compatibility path so
+# neither scheduler changes the timing assumptions of the existing BLE work.
+if(AP510_ENABLE_BLE)
+    list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
+else()
+    # FreeRTOS is the scheduling substrate for native services and WASM. The
+    # application owns priorities, heap, and isolation through FreeRTOSConfig.h.
+    add_library(nsx_freertos_config INTERFACE)
+    add_library(nsx::freertos_config ALIAS nsx_freertos_config)
+    target_include_directories(nsx_freertos_config INTERFACE
+        "${CMAKE_CURRENT_LIST_DIR}/config"
+    )
+    if(NOT nsx-freertos IN_LIST NSX_APP_MODULES)
+        list(APPEND NSX_APP_MODULES nsx-freertos)
+    endif()
+endif()
+set(NSX_APP_MODULE_DIR_nsx_freertos
+    "modules/nsx-ambiq-sdk/modules/nsx-freertos")
+
+# Apollo510L may already contain valuable radio work in
+# 0x00530000..0x005fffff. Preserve it independently of whether BLE is part of
+# this build. AP510_PRESERVE_BLE_FLASH=OFF is an explicit reclaim operation;
+# the flashing tool remains conservative until it is changed separately.
+if(AP510_PRESERVE_BLE_FLASH)
 if(CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     set(_ap510_vendor_linker
         "${CMAKE_CURRENT_LIST_DIR}/modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/armclang/linker_script_sbl.sct")
@@ -49,6 +76,7 @@ unset(_ap510_linker_replacement)
 unset(_ap510_linker_offset)
 unset(_ap510_linker_name)
 unset(_ap510_vendor_linker)
+endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/nsx_app_bootstrap.cmake)
 
@@ -58,7 +86,24 @@ nsx_bootstrap_app(
     MODULES ${NSX_APP_MODULES}
 )
 
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
+if(AP510_ENABLE_BLE)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
+    message(STATUS
+        "AP510_ENABLE_BLE=ON selects the preserved bare-metal BLE application; "
+        "creative-runtime feature options are not linked")
+else()
+    if(AP510_ENABLE_NEMAGFX)
+        include(${CMAKE_CURRENT_LIST_DIR}/cmake/NemaGFX.cmake)
+    endif()
+
+    if(AP510_ENABLE_WASM)
+        include(${CMAKE_CURRENT_LIST_DIR}/cmake/WAMR.cmake)
+    endif()
+
+    if(AP510_ENABLE_USB_AUDIO)
+        include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
+    endif()
+endif()
 
 # NSX 0.7.8's packaged Lite board describes STACK_SIZE as bytes, while its
 # startup source uses it as a uint32_t element count. Replace the generated
@@ -81,25 +126,76 @@ target_compile_options(nsx_board_apollo510dL_evb_flags INTERFACE
 )
 
 add_executable(ap510dl_template
-    src/ble_peripheral.c
-    src/bond_store.c
-    src/bond_store_format.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
     src/main.c
     src/stdio_itm.c
 )
 
+if(AP510_ENABLE_BLE)
+    target_sources(ap510dl_template PRIVATE
+        src/ble_peripheral.c
+        src/bond_store.c
+        src/bond_store_format.c
+    )
+else()
+    target_sources(ap510dl_template PRIVATE
+        src/audio_service.c
+        src/creative_runtime.c
+        src/default_sketch.c
+        src/display_service.c
+        src/library_manager.c
+        src/native_mailbox.c
+        src/wasm_engine.c
+    )
+endif()
+
+# Ambiq's prebuilt HAL archive contains a weak _sbrk stub that returns ENOSYS
+# as a pointer. Since the HAL precedes nsx::system in this application's link
+# order, it can satisfy newlib before the bounded NSX implementation is
+# extracted from its archive. Compile that implementation directly into the
+# executable so dynamic BLE attribute allocation always uses the real TCM heap.
+if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
+    target_sources(ap510dl_template PRIVATE
+        modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c
+    )
+endif()
+
 target_include_directories(ap510dl_template PRIVATE src)
 
 target_link_libraries(ap510dl_template PRIVATE
-    ap510_ble_stack
     nsx::board_apollo510dL_evb
     nsx::runtime_core
     nsx::cmsis_nn
     "${NSX_BSP_LIB}"
     "${NSX_HAL_LIB}"
 )
+
+if(AP510_ENABLE_BLE)
+    target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1)
+    target_compile_options(ap510dl_template PRIVATE
+        -include
+        "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
+    )
+else()
+    target_link_libraries(ap510dl_template PRIVATE nsx::freertos)
+endif()
+
+if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_NEMAGFX)
+    target_link_libraries(ap510dl_template PRIVATE ap510_nemagfx)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_NEMAGFX=1)
+endif()
+
+if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_WASM)
+    target_link_libraries(ap510dl_template PRIVATE ap510_wamr)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_WASM=1)
+endif()
+
+if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_AUDIO)
+    target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_AUDIO=1)
+endif()
 
 target_compile_options(ap510dl_template PRIVATE
     -Wall
@@ -108,8 +204,6 @@ target_compile_options(ap510dl_template PRIVATE
     -Werror
     -fstack-usage
     -fno-builtin-printf
-    -include
-    "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
 )
 
 nsx_finalize_app(ap510dl_template)

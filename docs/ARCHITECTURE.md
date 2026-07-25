@@ -2,14 +2,21 @@
 
 ## Design goals
 
-This template favors a short edit/build/flash loop, reproducible inputs, visible
-memory use, and explicit hardware assumptions. It is not an operating system or
-an all-inclusive BSP distribution.
+This template favors a short edit/build/hot-reload loop, reproducible inputs,
+visible memory use, and explicit hardware assumptions. FreeRTOS supplies the
+kernel; the project-specific creative runtime owns task topology, native/WASM
+isolation, and service contracts.
 
 ## Software layers
 
 ```text
-Application (`src/`)
+WASM sketch (`sketches/`)
+  └─ bounded player drawing/control API
+Application runtime (`src/`)
+  ├─ FreeRTOS tasks and native IRQ/DMA mailbox
+  ├─ WAMR fast interpreter and transactional module swap
+  ├─ NemaGFX 240x240 RGB565 renderer
+  ├─ audio and library service boundaries
   ├─ NSX runtime API (`nsx_core_*`, delay, logging selection)
   ├─ CMSIS-NN / heliaCORE operator library
   ├─ optional NSX modules (GPIO, I²C, SPI, FreeRTOS, USB, audio, ...)
@@ -20,9 +27,8 @@ Application (`src/`)
        └─ Apollo510L peripheral registers
 ```
 
-The current executable links `nsx::board_apollo510dL_evb`,
-`nsx::runtime_core`, and `nsx::cmsis_nn`. Static archives are demand-linked:
-having the HAL available does not copy every HAL driver into flash.
+The current executable additionally links `nsx::freertos`, WAMR 2.4.5, and the
+Apollo510 NemaGFX port. Static archives are demand-linked.
 
 ## Startup sequence
 
@@ -31,7 +37,8 @@ having the HAL available does not copy every HAL driver into flash.
 3. C/C++ runtime initialization completes.
 4. `main()` calls `nsx_core_init()` to initialize the board/runtime substrate.
 5. The application selects ITM output and performs its CMSIS-NN smoke test.
-6. The main loop prints a one-second heartbeat.
+6. NemaGFX, WAMR, the built-in validation sketch, and native services initialize.
+7. FreeRTOS starts native, UI, and library tasks.
 
 Initialization failure enables ITM, emits an error, and enters
 `nsx_core_fail_loop()` instead of continuing with partially initialized state.
@@ -41,6 +48,12 @@ Initialization failure enables ITM, emits an error, and enters
 | File | Responsibility |
 | --- | --- |
 | `src/main.c` | Runtime initialization, diagnostic output, and main loop |
+| `src/creative_runtime.c` | FreeRTOS task ownership and service startup |
+| `src/wasm_engine.c` | Fixed-arena WAMR integration and rollback-safe hot reload |
+| `src/display_service.c` | NemaGFX/software rendering and mirror seam |
+| `src/native_mailbox.c` | Bounded ISR-to-task event transport |
+| `src/audio_service.c` | AUDA1777, PDM, MP3, and USB backend contracts |
+| `src/library_manager.c` | Fixed-size song metadata index |
 | `src/cmsis_nn_smoke.c` | Small real CMSIS-NN operation used for device validation |
 | `src/cmsis_nn_result.c` | Pure result comparison logic suitable for host testing |
 | `src/stdio_itm.c` | Routes standard `printf()` through Ambiq's existing formatter |
@@ -60,9 +73,9 @@ The firmware uses Ambiq's secondary-bootloader linker layout:
             |                              |
 0x00530000  +------------------------------+
             | BLE OTA staging / metadata   |
-0x005B7800  +------------------------------+
+0x00593800  +------------------------------+
             | dual-slot bond journal       |
-0x005B8000  +------------------------------+
+0x00594000  +------------------------------+
             | CM4 BLE controller image     |
 0x00600000  +------------------------------+ end of 2 MiB MRAM
 ```
@@ -105,9 +118,10 @@ peripheral state, clock, interrupt, or power domain.
 
 ## Optional functionality
 
-Apollo510L-compatible NSX modules in the vendored SDK include FreeRTOS, GPIO,
-interrupt dispatch, I²C, SPI, UART, timers, power, performance measurement,
-USB, and PDM audio. They are not part of the current lock or executable.
+Apollo510L-compatible NSX modules in the vendored SDK include GPIO, interrupt
+dispatch, I²C, SPI, UART, timers, power, performance measurement, USB, and PDM
+audio. FreeRTOS is now part of the lock and executable; the hardware-specific
+audio/USB modules remain staged work.
 
 PSRAM exists but has no validated AP510DL driver choice. Cordio and `nsx-ble`
 do not support Apollo510L because its IPC radio transport is not wired in the

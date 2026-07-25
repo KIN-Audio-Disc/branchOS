@@ -10,6 +10,7 @@ profile: apollo510dL_evb_minimal
 profile_status: active
 modules:
 - name: nsx-cmsis-nn
+- name: nsx-freertos
 features: {}
 tooling:
   nsx:

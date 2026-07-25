@@ -24,7 +24,7 @@ diff --git a/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c b/extern/AmbiqS
 index 36d0a2df..59c5189d 100644
 --- a/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
 +++ b/extern/AmbiqSuite/test3/src/am_devices_510L_radio.c
-@@ -102,11 +102,6 @@
+@@ -102,20 +102,15 @@
  #include <stdbool.h>
  #include <string.h>
  
@@ -36,7 +36,9 @@ index 36d0a2df..59c5189d 100644
  #include "libmetal/lib/errno.h"
  
  #include "rpmsg_internal.h"
-@@ -115,7 +110,6 @@
+ #include "ipc_service.h"
++#include "ipc_rpmsg_static_vrings.h"
+ #include "am_mcu_apollo.h"
  #include "am_bsp.h"
  #include "am_util.h"
  #include "am_devices_510L_radio.h"
@@ -44,7 +46,7 @@ index 36d0a2df..59c5189d 100644
  
  //*****************************************************************************
  //
-@@ -146,11 +140,14 @@ static void ipc_mbox_handler(void *pArg);
+@@ -146,11 +140,18 @@ static void ipc_mbox_handler(void *pArg);
  //*****************************************************************************
  static am_devices_510L_radio_t g_sAm510LRadio;
  static am_hal_queue_t g_sIpcRxQueue;
@@ -59,6 +61,13 @@ index 36d0a2df..59c5189d 100644
 +static volatile bool g_bSyncResponse;
 +static bool g_bSyncTxBusy;
  static uint32_t g_ui32WrRadioAddr;
++volatile uint32_t g_ui32IpcNotifyCalls;
++volatile uint32_t g_ui32IpcNotifyRetries;
++volatile uint32_t g_ui32IpcNotifyFailures;
++volatile uint32_t g_ui32IpcNotifyLastStatus;
++volatile uint32_t g_ui32IpcMboxIrqCalls;
++volatile uint32_t g_ui32IpcRxPackets;
++volatile uint32_t g_ui32IpcSyncResponses;
  
  struct ipcRxBuf_t
 @@ -165,10 +162,6 @@ struct ipcCb_t
@@ -87,6 +96,7 @@ index 36d0a2df..59c5189d 100644
      am_hal_queue_item_add(&g_sIpcRxQueue, NULL, 1);
  
 -    xEventGroupSetBits(ipcCb.rxEvt, IPC_DATA_RX_PROC);
++    ++g_ui32IpcRxPackets;
 +    g_bIpcRxPending = true;
  }
  
@@ -169,6 +179,7 @@ index 36d0a2df..59c5189d 100644
 -                {
 -                    release = g_sAm510LRadio.rxCb[AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_SYS](buf->data, buf->len);
 -                }
++                ++g_ui32IpcSyncResponses;
 +                g_bSyncResponse = true;
              }
              else
@@ -249,11 +260,45 @@ index 36d0a2df..59c5189d 100644
 -        }
 -    }
 +    (void)pArg;
++    ++g_ui32IpcMboxIrqCalls;
 +    g_bIpcMboxPending = true;
  }
  
  //*****************************************************************************
-@@ -443,7 +403,7 @@ static uint32_t ipc_shm_config_req(void)
+@@ -395,6 +359,31 @@ static void ipc_mbox_handler(void *pArg)
+ static void ipc_mbox_send(uint32_t data)
+ {
+     uint32_t wr_len = 1;
+     uint32_t data_buf = data;
+-    am_hal_ipc_mbox_data_write(&data_buf, wr_len);
++    uint32_t status;
++
++    ++g_ui32IpcNotifyCalls;
++
++    //
++    // A vring notification must not be dropped. The mailbox HAL reports
++    // INVALID_OPERATION while the previous outbound message is pending or
++    // there is not enough FIFO space. This is normally hidden by RTOS task
++    // scheduling, but the cooperative bare-metal path can notify again before
++    // the radio core has drained the preceding message.
++    //
++    for (uint32_t retry = 0; retry < 10000; ++retry)
++    {
++        status = am_hal_ipc_mbox_data_write(&data_buf, wr_len);
++        g_ui32IpcNotifyLastStatus = status;
++        if (status == AM_HAL_STATUS_SUCCESS)
++        {
++            return;
++        }
++        ++g_ui32IpcNotifyRetries;
++        am_hal_delay_us(10);
++    }
++
++    ++g_ui32IpcNotifyFailures;
++    am_util_stdio_printf("IPC mailbox notify failed, status %lu\n",
++                         (unsigned long)status);
+ }
+@@ -443,7 +423,7 @@ static uint32_t ipc_shm_config_req(void)
                                                    NULL);
      if (ui32Status != AM_HAL_STATUS_SUCCESS)
      {   
@@ -322,7 +367,7 @@ index 36d0a2df..59c5189d 100644
  
      return AM_DEVICES_510L_RADIO_STATUS_SUCCESS;
  }
-@@ -615,7 +571,16 @@ static uint32_t ipc_reinit(void)
+@@ -615,7 +556,16 @@ static uint32_t ipc_reinit(void)
          return AM_DEVICES_510L_RADIO_STATUS_ERROR;
      }
  
@@ -424,11 +469,48 @@ index 36d0a2df..59c5189d 100644
  
      return ui32Status;
  }
-@@ -1232,4 +1184,3 @@ uint32_t am_devices_510L_radio_ipc_shm_init(am_devices_510L_radio_ipc_shm_t *psI
+@@ -1232,4 +1187,3 @@ uint32_t am_devices_510L_radio_ipc_shm_init(am_devices_510L_radio_ipc_shm_t *psI
  //! @}
  //
  //*****************************************************************************
 -
+diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/backends/ipc_rpmsg_static_vrings.c b/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/backends/ipc_rpmsg_static_vrings.c
+--- a/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/backends/ipc_rpmsg_static_vrings.c
++++ b/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/backends/ipc_rpmsg_static_vrings.c
+@@ -189,6 +189,8 @@
+ static void bound_cb(struct ipc_rpmsg_ept *ept)
+ {
+-
++    struct rpmsg_virtio_device *rvdev =
++        CONTAINER_OF(ept->ep.rdev, struct rpmsg_virtio_device, rdev);
++
+     rpmsg_send(&ept->ep, (uint8_t *)"", 0);
+-
++
+-    if (ept->cb->bound)
++    if (VIRTIO_ROLE_IS_DEVICE(rvdev->vdev) && ept->cb->bound)
+@@ -223,0 +225,14 @@
++        else if (!ept->peer_bound)
++        {
++            struct rpmsg_virtio_device *rvdev =
++                CONTAINER_OF(ep->rdev, struct rpmsg_virtio_device, rdev);
++
++            if (VIRTIO_ROLE_IS_DRIVER(rvdev->vdev))
++            {
++                ept->peer_bound = true;
++                if (ept->cb->bound)
++                {
++                    ept->cb->bound(ept->priv);
++                }
++            }
++        }
+diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/include/ipc/ipc_rpmsg.h b/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/include/ipc/ipc_rpmsg.h
+--- a/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/include/ipc/ipc_rpmsg.h
++++ b/extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/include/ipc/ipc_rpmsg.h
+@@ -58,0 +59,3 @@
++        /** Peer endpoint acknowledgement received. */
++        volatile bool peer_bound;
++
 diff --git a/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/alloc.h b/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/alloc.h
 index db7b3d40..2f0b4e50 100644
 --- a/extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/alloc.h

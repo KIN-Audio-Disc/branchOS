@@ -51,3 +51,8 @@ Thumbs.db
 /modules/neuralspot-ble-sdk/
 /modules/nsx-ambiq-sdk/
 /modules/nsx-pmu-armv8m/
+
+# Ghidra project transients (session locks / decompiler temp files)
+/ghidra/*.lock
+/ghidra/*.lock~
+/ghidra/**/tmp*.ps

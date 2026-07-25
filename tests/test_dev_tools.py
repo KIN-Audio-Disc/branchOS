@@ -83,6 +83,27 @@ class JLinkDiscoveryTests(unittest.TestCase):
 
 
 class HilTests(unittest.TestCase):
+    def test_viewer_attaches_to_firmware_configured_swo(self):
+        command = hil_swo_test.viewer_command(
+            "JLinkSWOViewerCL",
+            "Cortex-M55",
+            "48000000",
+            "1000000",
+            "1160003512",
+        )
+        command_pairs = [command[index : index + 2] for index in range(len(command))]
+        self.assertIn(["-swoattach", "1"], command_pairs)
+        self.assertEqual(command[-2:], ["-SelectEmuBySN", "1160003512"])
+
+    def test_combined_heartbeat_satisfies_both_markers(self):
+        seen = set()
+        self.assertTrue(
+            hil_swo_test.update_pass_markers(
+                "[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)",
+                seen,
+            )
+        )
+
     def test_requires_application_and_bluetooth_markers(self):
         seen = set()
         self.assertFalse(hil_swo_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
@@ -98,6 +119,26 @@ class HilTests(unittest.TestCase):
         self.assertFalse(
             hil_swo_test.update_pass_markers(
                 "BLE advertising started as AP510DL-BLE (bare metal)", seen
+            )
+        )
+
+    def test_reports_explicit_firmware_failure(self):
+        self.assertEqual(
+            hil_swo_test.failure_from_line(
+                "[HIL] FAIL: BLE initialization status=1 radio_boot_status=2\r\n"
+            ),
+            "BLE initialization status=1 radio_boot_status=2",
+        )
+        self.assertIsNone(hil_swo_test.failure_from_line("[INFO] BLE initialized"))
+
+    def test_processes_complete_output_lines(self):
+        seen = set()
+        self.assertFalse(
+            hil_swo_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen)
+        )
+        self.assertTrue(
+            hil_swo_test.process_output_line(
+                "[INFO] BLE advertising started as AP510DL-BLE (bare metal)\n", seen
             )
         )
 

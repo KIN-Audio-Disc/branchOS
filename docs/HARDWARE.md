@@ -13,8 +13,8 @@
 | MRAM | 2 MiB |
 | Application base | `0x00410000` |
 | Application end | `0x0052ffff` |
-| BLE OTA staging | `0x00530000..0x005b77ff` |
-| BLE controller | `0x005b8000..0x005fffff` |
+| BLE OTA staging | `0x00530000..0x005937ff` |
+| BLE controller | `0x00594000..0x005fffff` |
 | ITM/SWO TPIU clock | 48 MHz |
 
 The public J-Link device database may not contain an AP510L/AP510DLA-CBR entry.
@@ -60,7 +60,7 @@ flashing. The application partition is cleaned after the payload, so it must
 not contain calibration or persistent user data.
 
 Bluetooth bonds are kept outside that application partition in two atomic
-1 KiB journal slots at `0x005b7800..0x005b7fff`. The controller provisioning
+1 KiB journal slots at `0x00593800..0x00593fff`. The controller provisioning
 tool preserves and verifies those bytes when its final staging-sector erase
 overlaps them. Production units should enable Ambiq debug/readout protection
 because the journal contains peer key material.

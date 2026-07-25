@@ -136,6 +136,7 @@ target_link_libraries(ap510_ble_stack PUBLIC
 )
 target_compile_definitions(ap510_ble_stack PUBLIC NSX_BLE NSX_CORDIO)
 target_compile_definitions(ap510_ble_stack PRIVATE
+    VIRTIO_USE_DCACHE
     SEC_ECC_CFG=SEC_ECC_CFG_UECC
     WSF_MAX_HANDLERS=12
 )

@@ -64,9 +64,9 @@ never substitutes an unsigned controller.
 
 The application linker and flash utility reserve `0x00530000..0x005fffff`, so
 normal `make flash` cannot overwrite staging, metadata, bond-storage reserve,
-or the installed controller at `0x005b8000..0x005fffff`.
+or the installed controller at `0x00594000..0x005fffff`.
 
-`0x005b7800..0x005b7fff` contains the application-owned persistent bond
+`0x00593800..0x00593fff` contains the application-owned persistent bond
 journal. Two alternating 1 KiB slots carry a generation, payload length, CRC32,
 and commit marker. Updates write and verify the inactive slot, with its commit
 word programmed last, so an interrupted write leaves the previous generation
@@ -109,8 +109,17 @@ malformed; Bluetooth initialization reports an error instead.
 - The Apollo510L radio/HCI transport is reconstructed from the exact public
   neuralSPOT revision recorded in `tools/sync_ble_deps.py`; the applied local
   patches remain visible under `patches/ble`.
+- The M55 maps the dedicated RPMsg shared-memory window as normal
+  non-cacheable memory. The wrapper temporarily disables the MPU before
+  installing that region because Apollo510L can enter the application with
+  the MPU already active; Ambiq's MPU configuration calls otherwise reject
+  the update and leave the vrings cacheable.
+- The installed type-3 v1.3 controller retains the public system-request
+  framing and `SET_RSS_OPMODE` operation. The application keeps that
+  fail-closed mode transition and still requires Cordio to complete its real
+  HCI reset sequence and report advertising before the hardware test passes.
 - The RPMsg/OpenAMP layer in that snapshot retains its upstream license
-  notices. The local WSF scheduler, timer, and compatibility port are
+  notices. The local WSF scheduler, timer, and compatibility shims are
   project-owned BSD-3-Clause code.
 
 Run `make sbom` after a build to inventory the linked application inputs. The

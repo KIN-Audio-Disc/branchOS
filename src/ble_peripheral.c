@@ -10,8 +10,12 @@
 #include "bond_store.h"
 #include "ns_ble.h"
 #include "wsf_os.h"
+#include "wsf_timer.h"
 
 #define AP510_BLE_POOL_COUNT 4U
+#define AP510_HIL_HEARTBEAT_EVENT 0xA5U
+#define AP510_HIL_HEARTBEAT_PERIOD_MS 1000U
+#define AP510_HIL_HEARTBEAT_COUNT 10U
 #define AP510_BLE_POOL_WORDS                                                                       \
     ((AP510_BLE_POOL_COUNT * 16U + 16U * 8U + 32U * 4U + 64U * 6U + 512U * 14U) / sizeof(uint32_t))
 #define AP510_UUID(uuid) "19b10000" uuid "537e4f6cd104768a1214"
@@ -36,6 +40,12 @@ static ns_ble_characteristic_t s_command_characteristic;
 static uint32_t s_status_value;
 static uint8_t s_command_value[20];
 static uint32_t s_connections;
+static bool s_advertising;
+static uint8_t s_hil_heartbeats_remaining;
+static wsfTimer_t s_hil_heartbeat_timer;
+
+extern volatile uint32_t g_ap510_hci_tx_count;
+extern volatile uint32_t g_ap510_hci_rx_count;
 
 static const ns_ble_device_info_t s_device_info = {
     .manufacturerName = "Ambiq",
@@ -82,6 +92,22 @@ static int update_status(ns_ble_service_t *service, ns_ble_characteristic_t *cha
     return NS_STATUS_SUCCESS;
 }
 
+static void hil_heartbeat(wsfEventMask_t event, wsfMsgHdr_t *message) {
+    (void)event;
+    if ((message == NULL) || (message->event != AP510_HIL_HEARTBEAT_EVENT)) {
+        return;
+    }
+    if (s_advertising) {
+        printf("[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)\r\n");
+    }
+    if (--s_hil_heartbeats_remaining != 0U) {
+        WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
+    } else if (!s_advertising) {
+        printf("[HIL] FAIL: BLE advertising timeout hci_tx=%lu hci_rx=%lu\r\n",
+               (unsigned long)g_ap510_hci_tx_count, (unsigned long)g_ap510_hci_rx_count);
+    }
+}
+
 static void ble_event(const ns_ble_event_t *event, void *context) {
     (void)context;
     if (event->type == NS_BLE_EVENT_CONNECTED) {
@@ -89,7 +115,10 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
     } else if ((event->type == NS_BLE_EVENT_DISCONNECTED) && (s_connections != 0U)) {
         s_connections--;
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
+        s_advertising = true;
         printf("[INFO] BLE advertising started as AP510DL-BLE (bare metal)\r\n");
+    } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
+        s_advertising = false;
     }
     ap510_bond_store_handle_event(event);
 }
@@ -162,6 +191,12 @@ ap510_ble_status_t ap510_ble_init(void) {
     if (ns_ble_start_service(&s_service) != NS_STATUS_SUCCESS) {
         return AP510_BLE_ERR_RADIO;
     }
+
+    memset(&s_hil_heartbeat_timer, 0, sizeof(s_hil_heartbeat_timer));
+    s_hil_heartbeat_timer.handlerId = WsfOsSetNextHandler(hil_heartbeat);
+    s_hil_heartbeat_timer.msg.event = AP510_HIL_HEARTBEAT_EVENT;
+    s_hil_heartbeats_remaining = AP510_HIL_HEARTBEAT_COUNT;
+    WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
     return AP510_BLE_OK;
 }
 

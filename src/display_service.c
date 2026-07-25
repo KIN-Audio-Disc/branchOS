@@ -1,0 +1,145 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#include "display_service.h"
+
+#include <string.h>
+
+#if defined(AP510_ENABLE_NEMAGFX)
+#include "am_mcu_apollo.h"
+#include "nema_cmdlist.h"
+#include "nema_graphics.h"
+#include "nema_hal.h"
+#endif
+#include "nsx_mem.h"
+
+typedef struct {
+    uint16_t *pixels;
+    display_mirror_sink_t mirror_sink;
+    void *mirror_context;
+    uint32_t frame_number;
+    bool gpu_enabled;
+#if defined(AP510_ENABLE_NEMAGFX)
+    nema_buffer_t buffer;
+    nema_cmdlist_t command_list;
+#endif
+} display_state_t;
+
+static display_state_t g_display;
+volatile uintptr_t g_display_framebuffer_address;
+volatile uint32_t g_display_frame_number;
+#if !defined(AP510_ENABLE_NEMAGFX)
+static NSX_MEM_SRAM_BSS uint16_t g_software_framebuffer[DISPLAY_WIDTH * DISPLAY_HEIGHT];
+#endif
+
+static uint16_t rgba_to_rgb565(uint32_t rgba) {
+    const uint16_t red = (uint16_t)((rgba >> 27U) & 0x1FU);
+    const uint16_t green = (uint16_t)((rgba >> 18U) & 0x3FU);
+    const uint16_t blue = (uint16_t)((rgba >> 11U) & 0x1FU);
+    return (uint16_t)((red << 11U) | (green << 5U) | blue);
+}
+
+bool display_service_init(void) {
+    memset(&g_display, 0, sizeof(g_display));
+
+#if defined(AP510_ENABLE_NEMAGFX)
+    if (am_hal_pwrctrl_periph_enable(AM_HAL_PWRCTRL_PERIPH_GFX) != AM_HAL_STATUS_SUCCESS) {
+        return false;
+    }
+    am_hal_interrupt_master_enable();
+    if (nema_init() != 0) {
+        return false;
+    }
+
+    const int framebuffer_size = (int)(DISPLAY_WIDTH * DISPLAY_HEIGHT * DISPLAY_BYTES_PER_PIXEL);
+    g_display.buffer = nema_buffer_create_pool(NEMA_MEM_POOL_FB, framebuffer_size);
+    if (g_display.buffer.base_virt == NULL) {
+        return false;
+    }
+    g_display.pixels = (uint16_t *)nema_buffer_map(&g_display.buffer);
+    g_display.command_list = nema_cl_create();
+    nema_cl_bind(&g_display.command_list);
+    g_display.gpu_enabled = true;
+#else
+    g_display.pixels = g_software_framebuffer;
+#endif
+    g_display_framebuffer_address = (uintptr_t)g_display.pixels;
+    return true;
+}
+
+void display_service_begin_frame(uint32_t rgba) {
+#if defined(AP510_ENABLE_NEMAGFX)
+    if (g_display.gpu_enabled) {
+        nema_cl_rewind(&g_display.command_list);
+        nema_cl_bind(&g_display.command_list);
+        nema_bind_dst_tex(g_display.buffer.base_phys, (int)DISPLAY_WIDTH, (int)DISPLAY_HEIGHT,
+                          NEMA_RGB565, (int)(DISPLAY_WIDTH * DISPLAY_BYTES_PER_PIXEL));
+        nema_set_clip(0, 0, (int)DISPLAY_WIDTH, (int)DISPLAY_HEIGHT);
+        nema_clear(rgba);
+        return;
+    }
+#endif
+
+    const uint16_t pixel = rgba_to_rgb565(rgba);
+    for (size_t i = 0; i < DISPLAY_WIDTH * DISPLAY_HEIGHT; ++i) {
+        g_display.pixels[i] = pixel;
+    }
+}
+
+void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgba) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+#if defined(AP510_ENABLE_NEMAGFX)
+    if (g_display.gpu_enabled) {
+        nema_fill_rect(x, y, width, height, rgba);
+        return;
+    }
+#endif
+
+    const int32_t left = x < 0 ? 0 : x;
+    const int32_t top = y < 0 ? 0 : y;
+    const int32_t right = (x + width) > (int32_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : x + width;
+    const int32_t bottom =
+        (y + height) > (int32_t)DISPLAY_HEIGHT ? (int32_t)DISPLAY_HEIGHT : y + height;
+    if (left >= right || top >= bottom) {
+        return;
+    }
+
+    const uint16_t pixel = rgba_to_rgb565(rgba);
+    for (int32_t row = top; row < bottom; ++row) {
+        for (int32_t column = left; column < right; ++column) {
+            g_display.pixels[(size_t)row * DISPLAY_WIDTH + (size_t)column] = pixel;
+        }
+    }
+}
+
+void display_service_present(void) {
+#if defined(AP510_ENABLE_NEMAGFX)
+    if (g_display.gpu_enabled) {
+        nema_cl_submit(&g_display.command_list);
+        nema_cl_wait(&g_display.command_list);
+        nema_buffer_flush(&g_display.buffer);
+    }
+#endif
+
+    ++g_display.frame_number;
+    g_display_frame_number = g_display.frame_number;
+    if (g_display.mirror_sink != NULL) {
+        g_display.mirror_sink((const uint8_t *)g_display.pixels,
+                              DISPLAY_WIDTH * DISPLAY_HEIGHT * DISPLAY_BYTES_PER_PIXEL,
+                              g_display.frame_number, g_display.mirror_context);
+    }
+}
+
+const uint16_t *display_service_framebuffer(void) {
+    return g_display.pixels;
+}
+
+void display_service_set_mirror_sink(display_mirror_sink_t sink, void *context) {
+    g_display.mirror_sink = sink;
+    g_display.mirror_context = context;
+}
+
+bool display_service_gpu_enabled(void) {
+    return g_display.gpu_enabled;
+}

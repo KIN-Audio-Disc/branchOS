@@ -12,12 +12,12 @@ from devtools import arm_pack_root, find_jlink_library
 
 INFO1_EXTIMG_ADDR = 0x42003400
 INFO1_WORD_COUNT = 4
-BLE_IMAGE_TYPE = 2
+BLE_IMAGE_TYPE = 3
 BLE_MIN_VERSION = 0x01010000
-BLE_IMAGE_START = 0x005B8000
+BLE_IMAGE_START = 0x00594000
 BLE_IMAGE_END = 0x005FFFFF
 OTA_STAGE_BASE = 0x00530000
-OTA_STAGE_END = 0x005B7800
+OTA_STAGE_END = 0x00593800
 BOND_STORE_BASE = OTA_STAGE_END
 BOND_STORE_END = BLE_IMAGE_START
 OTA_DESCRIPTOR = 0x0043C000
@@ -66,6 +66,24 @@ def read_radio_info(jlink):
     return info
 
 
+def extract_controller(jlink, output, chunk_size=4096):
+    info = read_radio_info(jlink)
+    size = info["end"] - info["start"] + 1
+    digest = hashlib.sha256()
+    payload = bytearray()
+
+    for offset in range(0, size, chunk_size):
+        block = flash.read_exact(jlink, info["start"] + offset, min(chunk_size, size - offset))
+        payload.extend(block)
+        digest.update(block)
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(payload)
+    print(f"Extracted raw CM4 image to {output}")
+    print(f"Raw CM4 SHA-256 {digest.hexdigest()} ({size} bytes)")
+    return {"info": info, "size": size, "sha256": digest.hexdigest()}
+
+
 def validate_ota(payload):
     capacity = OTA_STAGE_END - OTA_STAGE_BASE
     if not payload:
@@ -84,7 +102,7 @@ def program_payload(jlink, payload, destination, loader_base, symbols):
     for offset in range(0, len(payload), flash.PROGRAM_CHUNK):
         block = payload[offset : offset + flash.PROGRAM_CHUNK]
         padded = block + b"\xff" * ((-len(block)) & 3)
-        jlink.memory_write(flash.PROGRAM_BUFFER, list(padded), nbits=8)
+        flash.write_exact(jlink, flash.PROGRAM_BUFFER, padded)
         result = flash.invoke(
             jlink,
             loader_base + symbols["ProgramPage"],
@@ -98,8 +116,8 @@ def program_payload(jlink, payload, destination, loader_base, symbols):
 
 def program_staging(jlink, payload, image, symbols):
     jlink.halt()
-    jlink.memory_write(flash.LOAD_BASE, list(image), nbits=8)
-    jlink.memory_write(flash.RETURN_TRAP, [0x00, 0xBE, 0xFE, 0xE7], nbits=8)
+    flash.write_exact(jlink, flash.LOAD_BASE, image)
+    flash.write_exact(jlink, flash.RETURN_TRAP, b"\x00\xbe\xfe\xe7")
     result = flash.invoke(jlink, flash.LOAD_BASE + symbols["Init"], [OTA_STAGE_BASE, 0, 2])
     if result != 0:
         raise RuntimeError(f"flash-loader Init returned {result}")
@@ -141,7 +159,7 @@ def trigger_ota_install(jlink):
     jlink.memory_write32(OTA_POINTER_REGISTER, [OTA_DESCRIPTOR | 0x1])
     jlink.memory_write32(RESET_REGISTER, [RESET_POI_VALUE])
     time.sleep(3.0)
-    jlink.connect("Cortex-M55", speed=1000)
+    jlink.connect("Cortex-M55", speed=flash.SWD_SPEED_KHZ)
 
 
 def resolve_flm(path):
@@ -164,6 +182,10 @@ def main():
     parser.add_argument("--jlink-lib", type=pathlib.Path)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("check", help="read and validate the installed controller")
+    extract = subparsers.add_parser(
+        "extract", help="read the installed raw controller partition into a file"
+    )
+    extract.add_argument("output", type=pathlib.Path)
     install = subparsers.add_parser("install", help="install a vendor-supplied signed OTA image")
     install.add_argument("image", type=pathlib.Path)
     install.add_argument("--flm", type=pathlib.Path)
@@ -186,7 +208,9 @@ def main():
         if args.command == "check":
             read_radio_info(jlink)
             return
-
+        if args.command == "extract":
+            extract_controller(jlink, args.output)
+            return
         payload = args.image.read_bytes()
         validate_ota(payload)
         print(f"BLE OTA SHA-256 {hashlib.sha256(payload).hexdigest()} ({len(payload)} bytes)")
