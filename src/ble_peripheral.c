@@ -8,6 +8,9 @@
 
 #include "am_mcu_apollo.h"
 #include "bond_store.h"
+#if defined(AP510_ENABLE_KDP)
+#include "kdp_stream.h"
+#endif
 #include "ns_ble.h"
 #include "wsf_os.h"
 #include "wsf_timer.h"
@@ -39,6 +42,27 @@ static ns_ble_characteristic_t s_status_characteristic;
 static ns_ble_characteristic_t s_command_characteristic;
 static uint32_t s_status_value;
 static uint8_t s_command_value[20];
+
+#if defined(AP510_ENABLE_KDP)
+/*
+ * KDP display stream.
+ *
+ * One chunk per notify. ns-ble drives notifyHandlerCb from a WSF timer and only
+ * transmits when the callback returns NS_STATUS_SUCCESS, so returning failure
+ * when the stream is idle costs nothing and keeps the radio quiet between
+ * frames.
+ *
+ * The buffer is sized for the largest chunk the negotiated MTU can carry. It is
+ * deliberately a plain static array rather than something tied to the stream:
+ * the notify path must never block on, or share state with, the render path.
+ */
+#define AP510_KDP_CHUNK_BYTES 244U
+#define AP510_KDP_NOTIFY_PERIOD_MS 10U
+
+static ns_ble_characteristic_t s_kdp_characteristic;
+static uint8_t s_kdp_chunk[AP510_KDP_CHUNK_BYTES];
+static uint32_t s_kdp_chunks_sent;
+#endif
 static uint32_t s_connections;
 static bool s_advertising;
 static uint8_t s_hil_heartbeats_remaining;
@@ -108,6 +132,27 @@ static void hil_heartbeat(wsfEventMask_t event, wsfMsgHdr_t *message) {
     }
 }
 
+#if defined(AP510_ENABLE_KDP)
+/*
+ * Pull one KDP chunk into the characteristic value.
+ *
+ * Returning NS_STATUS_FAILURE means "nothing to send this tick"; ns-ble skips
+ * the transmit and restarts the timer, so an idle renderer produces no traffic.
+ */
+static int kdp_notify(ns_ble_service_t *service, ns_ble_characteristic_t *characteristic) {
+    (void)service;
+    size_t length = 0U;
+
+    if (!kdp_stream_next_chunk(s_kdp_chunk, sizeof(s_kdp_chunk), &length)) {
+        return NS_STATUS_FAILURE;
+    }
+
+    characteristic->valueLen = (uint16_t)length;
+    ++s_kdp_chunks_sent;
+    return NS_STATUS_SUCCESS;
+}
+#endif
+
 static void ble_event(const ns_ble_event_t *event, void *context) {
     (void)context;
     if (event->type == NS_BLE_EVENT_CONNECTED) {
@@ -164,12 +209,29 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_command_characteristic.value.permissions |= ATTS_PERMIT_READ_ENC | ATTS_PERMIT_WRITE_ENC;
     s_command_characteristic.value.settings &= (uint8_t)~ATTS_SET_VARIABLE_LEN;
 
+#if defined(AP510_ENABLE_KDP)
+    status = ns_ble_create_characteristic(
+        &s_kdp_characteristic, AP510_UUID("1003"), s_kdp_chunk, sizeof(s_kdp_chunk),
+        NS_BLE_NOTIFY, NULL, NULL, kdp_notify, AP510_KDP_NOTIFY_PERIOD_MS, false,
+        &s_service.numAttributes);
+    if (status != NS_STATUS_SUCCESS) {
+        return AP510_BLE_ERR_SERVICE;
+    }
+    s_service.numCharacteristics = 3;
+#else
     s_service.numCharacteristics = 2;
+#endif
+
     if ((ns_ble_create_service(&s_service) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_status_characteristic) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_command_characteristic) != NS_STATUS_SUCCESS)) {
         return AP510_BLE_ERR_SERVICE;
     }
+#if defined(AP510_ENABLE_KDP)
+    if (ns_ble_add_characteristic(&s_service, &s_kdp_characteristic) != NS_STATUS_SUCCESS) {
+        return AP510_BLE_ERR_SERVICE;
+    }
+#endif
 
     /* Require LE Secure Connections encryption for command access. The EVB has
      * no trusted display/keypad path, so pairing intentionally uses Just Works

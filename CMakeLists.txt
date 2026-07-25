@@ -5,6 +5,13 @@ project(ap510dl_template LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
 option(AP510_ENABLE_BLE "Build the preserved Cordio BLE application path" OFF)
+option(AP510_ENABLE_KIN "Build the unified BLE + WASM + display + KDP application" OFF)
+# KIN implies BLE. Set it as a plain variable, not a cache entry: forcing the
+# cache would make the next configure of the same directory take the BLE-only
+# branch below before this line is reached.
+if(AP510_ENABLE_KIN)
+    set(AP510_ENABLE_BLE ON)
+endif()
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
@@ -24,7 +31,11 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
 # The preserved Cordio application is a bare-metal build and owns SysTick.
 # Keep FreeRTOS and the creative runtime out of that compatibility path so
 # neither scheduler changes the timing assumptions of the existing BLE work.
-if(AP510_ENABLE_BLE)
+#
+# KIN is the exception: it is also bare metal and never starts the scheduler,
+# but NemaGFX and WAMR need FreeRTOS's heap and mutexes, so the module has to
+# be present. See src/kin_runtime.c.
+if(AP510_ENABLE_BLE AND NOT AP510_ENABLE_KIN)
     list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
 else()
     # FreeRTOS is the scheduling substrate for native services and WASM. The
@@ -86,12 +97,32 @@ nsx_bootstrap_app(
     MODULES ${NSX_APP_MODULES}
 )
 
+# Three application profiles, selected by options rather than by editing lists:
+#
+#   AP510_ENABLE_KIN=ON   unified BLE + WASM + display + KDP (src/kin_runtime.c).
+#                         One bare-metal superloop; this is the KIN product path.
+#   AP510_ENABLE_BLE=ON   preserved BLE-only application (src/ble_peripheral.c).
+#   neither               FreeRTOS creative runtime (src/creative_runtime.c).
+#
+# KIN implies BLE. It deliberately does NOT pull in the FreeRTOS creative
+# runtime: mixing the RTOS scheduler with Cordio's cooperative WSF port would
+# mean two schedulers and a set of reentrancy questions that buy nothing here.
+if(AP510_ENABLE_KIN)
+    message(STATUS "AP510_ENABLE_KIN=ON: unified BLE + WASM + display + KDP application")
+endif()
+
 if(AP510_ENABLE_BLE)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
-    message(STATUS
-        "AP510_ENABLE_BLE=ON selects the preserved bare-metal BLE application; "
-        "creative-runtime feature options are not linked")
-else()
+    if(NOT AP510_ENABLE_KIN)
+        message(STATUS
+            "AP510_ENABLE_BLE=ON selects the preserved bare-metal BLE application; "
+            "creative-runtime feature options are not linked")
+    endif()
+endif()
+
+# Rendering features link for the creative runtime and for KIN, but not for the
+# BLE-only profile, which has no display path at all.
+if(AP510_ENABLE_KIN OR NOT AP510_ENABLE_BLE)
     if(AP510_ENABLE_NEMAGFX)
         include(${CMAKE_CURRENT_LIST_DIR}/cmake/NemaGFX.cmake)
     endif()
@@ -99,10 +130,11 @@ else()
     if(AP510_ENABLE_WASM)
         include(${CMAKE_CURRENT_LIST_DIR}/cmake/WAMR.cmake)
     endif()
+endif()
 
-    if(AP510_ENABLE_USB_AUDIO)
-        include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
-    endif()
+# USB audio belongs to the creative runtime only; KIN has no audio path yet.
+if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_AUDIO)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
 endif()
 
 # NSX 0.7.8's packaged Lite board describes STACK_SIZE as bytes, while its
@@ -138,7 +170,21 @@ if(AP510_ENABLE_BLE)
         src/bond_store.c
         src/bond_store_format.c
     )
-else()
+endif()
+
+if(AP510_ENABLE_KIN)
+    # Unified path: rendering plus the KDP mirror, driven by kin_runtime's
+    # superloop. No creative_runtime.c, so no FreeRTOS.
+    target_sources(ap510dl_template PRIVATE
+        src/default_sketch.c
+        src/display_service.c
+        src/kdp_encoder.c
+        src/kdp_stream.c
+        src/kdp_transport.c
+        src/kin_runtime.c
+        src/wasm_engine.c
+    )
+elseif(NOT AP510_ENABLE_BLE)
     target_sources(ap510dl_template PRIVATE
         src/audio_service.c
         src/creative_runtime.c
@@ -181,16 +227,30 @@ if(AP510_ENABLE_BLE)
         -include
         "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
     )
-else()
+endif()
+
+# FreeRTOS links for the creative runtime, which uses its scheduler, and for
+# KIN, which does NOT. NemaGFX's HAL and WAMR's platform port both depend on
+# FreeRTOS primitives (heap_4 and mutexes), so the library has to be present
+# even though kin_runtime never calls vTaskStartScheduler(). See the note in
+# src/kin_runtime.c on why that is safe here.
+if(AP510_ENABLE_KIN OR NOT AP510_ENABLE_BLE)
     target_link_libraries(ap510dl_template PRIVATE nsx::freertos)
 endif()
 
-if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_NEMAGFX)
+if(AP510_ENABLE_KIN)
+    # Turns on the KDP characteristic in ble_peripheral.c and kin_runtime.c
+    # in main.c. KDP itself has no compile-time switch; the encoder and
+    # transport are plain C and always built when rendering is present.
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_KIN=1 AP510_ENABLE_KDP=1)
+endif()
+
+if((AP510_ENABLE_KIN OR NOT AP510_ENABLE_BLE) AND AP510_ENABLE_NEMAGFX)
     target_link_libraries(ap510dl_template PRIVATE ap510_nemagfx)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_NEMAGFX=1)
 endif()
 
-if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_WASM)
+if((AP510_ENABLE_KIN OR NOT AP510_ENABLE_BLE) AND AP510_ENABLE_WASM)
     target_link_libraries(ap510dl_template PRIVATE ap510_wamr)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_WASM=1)
 endif()

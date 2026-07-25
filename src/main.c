@@ -4,6 +4,9 @@
 
 #include "am_bsp.h"
 #include "am_mcu_apollo.h"
+#if defined(AP510_ENABLE_KIN)
+#include "kin_runtime.h"
+#endif
 #include "arm_nn_types.h"
 #include "cmsis_nn_smoke.h"
 #include "creative_runtime.h"
@@ -71,7 +74,27 @@ int main(void) {
 
     printf("[INFO] CMSIS-NN smoke test: PASS\r\n");
 
-#if defined(AP510_ENABLE_BLE)
+#if defined(AP510_ENABLE_KIN)
+    /*
+     * Unified profile: kin_runtime brings up display, KDP and WASM before BLE,
+     * so the first frame a client sees is already real content. It owns the
+     * superloop from here.
+     */
+    const kin_runtime_status_t kin_status = kin_runtime_init();
+    if (kin_status != KIN_RUNTIME_OK) {
+        printf("[ERROR] KIN runtime init failed: %u\r\n", (unsigned int)kin_status);
+        for (uint32_t report = 0; report < HIL_FAILURE_REPORT_COUNT; ++report) {
+            printf("[HIL] FAIL: KIN runtime status=%u radio_boot_status=%lu "
+                   "ipc_rx_packets=%lu rss_opmode_req_status=%lu\r\n",
+                   (unsigned int)kin_status, (unsigned long)g_ns_ble_radio_boot_status,
+                   (unsigned long)g_ui32IpcRxPackets, (unsigned long)g_ui32RssOpmodeReqStatus);
+            nsx_delay_us(HIL_FAILURE_REPORT_PERIOD_US);
+        }
+        nsx_core_fail_loop();
+    }
+    printf("[INFO] KIN runtime initialized (BLE + WASM + KDP)\r\n");
+    kin_runtime_run();
+#elif defined(AP510_ENABLE_BLE)
     const ap510_ble_status_t ble_status = ap510_ble_init();
     if (ble_status != AP510_BLE_OK) {
         printf("[ERROR] BLE initialization failed: %u\r\n", (unsigned int)ble_status);

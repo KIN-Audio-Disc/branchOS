@@ -81,7 +81,21 @@ bool display_service_init(void) {
 }
 
 void display_service_begin_frame(uint32_t rgba) {
-    (void)kdp_stream_begin_frame(rgba_to_rgb565(rgba));
+    const uint16_t clear_colour = rgba_to_rgb565(rgba);
+
+    /*
+     * The runtime opens a frame, then a sketch's own clear() lands here a
+     * second time. Starting a second wire frame would discard the first, so a
+     * re-entrant call records a plain CLEAR into the frame already in progress.
+     * The sketch's clear colour is then what reaches the mirror, matching the
+     * panel.
+     */
+    if (!kdp_stream_begin_frame(clear_colour)) {
+        kdp_encoder_t *stream = kdp_stream_encoder();
+        if (stream != NULL) {
+            (void)kdp_encode_clear(stream, clear_colour);
+        }
+    }
 
 #if defined(AP510_ENABLE_NEMAGFX)
     if (g_display.gpu_enabled) {
