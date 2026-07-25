@@ -378,6 +378,28 @@ Block now `00000000 - 0006bfff`, image base `0`, ~1672 functions, all annotation
 Every pointer stored in the binary is base-0. (Two wrong conclusions in this
 investigation came from forgetting that — see section 7.)
 
+### RF exploration annotations (added 2026-07-25, 44 → 59 named functions)
+
+Aimed at a future ESP-NOW-style low-latency inter-IC protocol. Start at
+`radio_hw_init_and_register` (`0x4d8d4`) — its plate comment is the full ordered
+RF bring-up recipe.
+
+| Addr | Symbol | Why it matters |
+|---|---|---|
+| `0x014ec` | `nvic_enable_irq` | CMSIS `NVIC_EnableIRQ`. Its comment lists **the radio event map** — the ~21 IRQs `radio_hw_init_and_register` enables. These are the packet-level TX/RX hooks *below* Cordio/HCI, and the highest-value next step |
+| `0x01530` | `nvic_set_priority` | `NVIC->IPR` writes; all radio IRQs go in at priority 32 |
+| `0x019c0`… | `radio_clkch{0,1,3}_{trigger,src_select,enable_set}` | The 4-channel radio clock bank at `0x40030000` (+0x38 select, +0x40 enable, +0x44 status, +0x48 trigger). Per-channel order is trigger → select → enable |
+| `0x01aa8` | `radio_xo_apply_trims` | Comment carries the OTP-vs-BSP trim table — the thing that broke the investigation |
+| `0x01ac4` | `radio_xo_enable_set` | XO enable, bit 26 of `0x40030004` |
+| `0x01b2c` | `radio_clk_enable` | Gate 1 for the PHY window |
+| `0x01ba0` | `radio_power_domain_enable` | Gate 2 for the PHY window |
+| `0x4d55c` | `ipc_register_protocol_handler` | **The extension point** — register a third frame class at `0x3c5d3c[2]` to bypass the whole BLE stack |
+| `0x00454` | `radio_ctrl_thread` | **The privileged context** — the only one whose MPU view maps the `0x48000000` PHY window |
+
+Four plate comments carrying the old "the crystal will not lock / scope
+XTALHS_P/M" conclusion (`0x19c0`, `0x1aa8`, `0x1b2c`, `0x1ba0`) now carry explicit
+retractions, so the Ghidra DB no longer contradicts section 0.
+
 ### Key annotated symbols (base-0)
 
 | Addr | Symbol | Notes |
