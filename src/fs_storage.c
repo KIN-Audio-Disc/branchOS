@@ -23,6 +23,13 @@
  */
 #define FS_WORK_BYTES 4096U
 
+/*
+ * Volume name. FAT32 labels are 11 characters of OEM charset, upper case by
+ * convention - anything longer or lower case is silently mangled by some
+ * hosts, so keep it short and shouty.
+ */
+#define FS_VOLUME_LABEL "KIN MEDIA"
+
 static FATFS s_fatfs;
 static bool s_ready;
 static bool s_formatted;
@@ -108,6 +115,35 @@ static fs_storage_status_t fail(fs_storage_status_t status, const char *what, FR
     return status;
 }
 
+/*
+ * Name the volume, but only if it does not have a name already.
+ *
+ * A freshly formatted FAT volume has an empty label, which every host renders
+ * as some flavour of "NO NAME". Naming it here means the drive introduces
+ * itself the moment it appears in Finder.
+ *
+ * Deliberately not unconditional: renaming a volume is the user's call, and
+ * silently reverting their choice on every boot would be obnoxious. This only
+ * fills in a blank, so it also repairs a volume formatted before labels were
+ * enabled without ever fighting a deliberate rename.
+ */
+static void apply_volume_label(void) {
+    char label[FF_MAX_LFN + 1];
+
+    label[0] = '\0';
+    if (f_getlabel("", label, NULL) != FR_OK) {
+        return;
+    }
+    if (label[0] != '\0') {
+        return;
+    }
+    if (f_setlabel(FS_VOLUME_LABEL) != FR_OK) {
+        printf("[WARN] fs: could not set the volume label\r\n");
+        return;
+    }
+    printf("[INFO] fs: volume labelled %s\r\n", FS_VOLUME_LABEL);
+}
+
 fs_storage_status_t fs_storage_mount(void) {
     s_ready = false;
     s_formatted = false;
@@ -152,6 +188,7 @@ fs_storage_status_t fs_storage_mount(void) {
 
     s_ready = true;
     s_last_status = FS_STORAGE_OK;
+    apply_volume_label();
     printf("[INFO] fs: mounted%s, %lu MB free of %lu MB\r\n",
            s_formatted ? " (newly formatted)" : "",
            (unsigned long)(fs_storage_free_bytes() / (1024U * 1024U)),
