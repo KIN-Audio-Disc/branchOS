@@ -39,7 +39,21 @@ bool usb_msc_connected(void) {
 }
 
 bool usb_msc_host_owns_medium(void) {
-    return s_host_owns_medium;
+    /*
+     * A configured host owns the medium, full stop.
+     *
+     * This used to also release on an inactivity timeout, on the theory that a
+     * mounted host polls TEST UNIT READY continuously. It does not: a host can
+     * sit mounted and idle, and releasing then let the device rebuild the
+     * catalog underneath a live FAT cache. The host's next read returned an I/O
+     * error, which is the corruption this whole handoff exists to prevent.
+     *
+     * tud_mounted() is the honest signal - it is true from configuration until
+     * the cable is pulled or the host suspends. An explicit SCSI eject still
+     * hands the medium back early, because a host that ejects has flushed and
+     * genuinely let go.
+     */
+    return s_host_owns_medium && tud_mounted();
 }
 
 bool usb_msc_medium_dirty(void) {
@@ -52,10 +66,6 @@ void usb_msc_clear_dirty(void) {
 
 uint32_t usb_msc_access_counter(void) {
     return s_access_counter;
-}
-
-void usb_msc_release_medium(void) {
-    s_host_owns_medium = false;
 }
 
 uint32_t usb_msc_read_blocks(void) {

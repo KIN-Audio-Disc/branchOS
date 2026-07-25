@@ -13,6 +13,7 @@
 #include "emmc_store.h"
 #include "fs_storage.h"
 #include "kdp_stream.h"
+#include "kin_catalog.h"
 #if defined(AP510_ENABLE_USB_MSC)
 #include "usb_msc.h"
 #endif
@@ -35,11 +36,6 @@
    carries a 512-byte sector buffer. 768 words was sized for an idle loop. */
 #define LIBRARY_TASK_STACK_WORDS 4096U
 #define USB_TASK_STACK_WORDS 1024U
-/* Library task polls at 250 ms, so eight quiet polls is about two seconds of
-   host silence before the device takes its storage back. Long enough not to
-   race a host that is merely between commands, short enough to feel immediate
-   after unplugging or ejecting. */
-#define USB_IDLE_POLLS_TO_RELEASE 8U
 #define UI_FRAME_PERIOD_MS (1000U / DISPLAY_TARGET_FPS)
 
 /* WSF event id for the frame tick. Distinct from ble_peripheral's heartbeat. */
@@ -312,6 +308,13 @@ static void library_task(void *context) {
         printf("[ERROR] eMMC is healthy but the filesystem did not mount\r\n");
     } else if (fs_storage_selftest() != FS_STORAGE_OK) {
         printf("[ERROR] filesystem mounted but failed its file round trip\r\n");
+    } else if (kin_catalog_open() != KIN_CATALOG_OK) {
+        /*
+         * No catalog yet, or one this build cannot read. Build it now rather
+         * than starting with an empty library: the first boot after flashing
+         * should still show whatever is already on the card.
+         */
+        (void)kin_catalog_rebuild(NULL);
     }
 
 #if defined(AP510_ENABLE_USB_MSC)
@@ -320,11 +323,6 @@ static void library_task(void *context) {
      * before the medium behind it is known good.
      */
     (void)usb_msc_init();
-#endif
-
-#if defined(AP510_ENABLE_USB_MSC)
-    uint32_t last_access_counter = 0U;
-    uint32_t idle_polls = 0U;
 #endif
 
     for (;;) {
@@ -337,18 +335,6 @@ static void library_task(void *context) {
          * macOS unmounts without sending a START STOP UNIT the class forwards,
          * which left the device permanently locked out of its own filesystem.
          */
-        const uint32_t accesses = usb_msc_access_counter();
-        if (accesses != last_access_counter) {
-            last_access_counter = accesses;
-            idle_polls = 0U;
-        } else if (idle_polls < USB_IDLE_POLLS_TO_RELEASE) {
-            idle_polls++;
-        }
-
-        if (usb_msc_host_owns_medium() && (idle_polls >= USB_IDLE_POLLS_TO_RELEASE)) {
-            usb_msc_release_medium();
-        }
-
         /*
          * Remount once the host lets go of a volume it wrote to. Until then the
          * device's view of the FAT is stale, and rescanning would build a
@@ -358,6 +344,14 @@ static void library_task(void *context) {
             usb_msc_clear_dirty();
             if (fs_storage_mount() == FS_STORAGE_OK) {
                 printf("[INFO] fs: remounted after host writes\r\n");
+                /*
+                 * This is step three of the workflow: the host has finished
+                 * dropping files, so the catalog is rebuilt from what is
+                 * actually there now. Doing it here rather than continuously
+                 * is the point - while the host held the volume, its directory
+                 * data was the truth and ours was stale.
+                 */
+                (void)kin_catalog_rebuild(NULL);
             }
         }
 #endif

@@ -139,6 +139,9 @@ target_sources(ap510dl_template PRIVATE
     src/display_service.c
     src/emmc_store.c
     src/fs_storage.c
+    src/id3.c
+    src/kin_catalog.c
+    src/kin_catalog_format.c
     third_party/fatfs/ff.c
     third_party/fatfs/ffsystem.c
     third_party/fatfs/ffunicode.c
