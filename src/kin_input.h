@@ -19,10 +19,52 @@
  *   0x02 ENCODER_PRESS   u8  pressed   1 = down, 0 = up
  *   0x03 SELECT_INDEX    u16 index     absolute, clamped to the item count
  *   0x04 SET_ITEM_COUNT  u16 count     how many items the client is showing
+ *   0x05 STATE           see below     the client's whole input state, absolute
  *
  * A malformed or unknown message is ignored rather than reset - a client from a
  * future version must not be able to wedge the device by sending an opcode this
  * build has never heard of.
+ *
+ *
+ * Why 0x05 exists, and why clients should send only that
+ * -----------------------------------------------------
+ *
+ * 0x01-0x04 are relative or partial, and that cannot be made reliable. A write
+ * that is dropped, refused, or reordered silently removes detents that no later
+ * message can restore, so the phone and the device disagree permanently with
+ * nothing to detect it. Worse, the two ends wrapped independently - the client
+ * against its track count, the device against whatever SET_ITEM_COUNT last
+ * arrived - so a single lost count message desynchronised every subsequent
+ * wrap. Both defects present as "the ring loses steps".
+ *
+ * 0x05 carries absolute state instead:
+ *
+ *   0x05 STATE
+ *     u8  seq          per-connection, newest-wins
+ *     i32 position     free-running detents, absolute
+ *     u16 item_count   authoritative
+ *     u8  buttons      bit0 = pressed
+ *
+ * The properties that matter, none of which 0x01-0x04 can offer:
+ *
+ *   - Idempotent. Applying a message twice equals applying it once, so a
+ *     retransmit costs nothing and needs no de-duplication.
+ *   - Self-healing. A lost write loses nothing, because the next one carries
+ *     the whole truth rather than a difference against a state the sender can
+ *     no longer be sure of.
+ *   - Coalescable. Superseding an unsent update is just overwriting it, so a
+ *     fast spin sends one small message rather than a queue the device drains
+ *     long after the finger stopped. That queue was the visible rubber-banding.
+ *   - Single authority for the wrap. Selection is *derived* from position here
+ *     and never accumulated, so the two ends cannot drift apart.
+ *
+ * `seq` is scoped to a connection and compared as a wrapping signed difference,
+ * so a stale write that arrives late is discarded rather than rewinding the
+ * position. Call kin_input_reset_link() on connect to start that scope.
+ *
+ * The device echoes what it applied - see kin_input_write_report() - so a client
+ * can confirm convergence and resend if it ever diverges. Because the state is
+ * absolute, that resend is always safe.
  */
 #ifndef AP510_KIN_INPUT_H
 #define AP510_KIN_INPUT_H
@@ -36,7 +78,12 @@ typedef enum {
     KIN_INPUT_ENCODER_PRESS = 0x02,
     KIN_INPUT_SELECT_INDEX = 0x03,
     KIN_INPUT_SET_ITEM_COUNT = 0x04,
+    KIN_INPUT_STATE = 0x05,
 } kin_input_opcode_t;
+
+/* Wire size of a 0x05 STATE message, and of the report echoed back. */
+#define KIN_INPUT_STATE_BYTES 9U
+#define KIN_INPUT_REPORT_BYTES 8U
 
 /* Items the client says it has. Selection wraps within this. */
 #define KIN_INPUT_DEFAULT_ITEM_COUNT 1U
@@ -81,5 +128,26 @@ bool kin_input_take_press_event(void);
 /* Messages accepted and rejected, for status reporting and HIL assertions. */
 uint32_t kin_input_messages_accepted(void);
 uint32_t kin_input_messages_rejected(void);
+
+/*
+ * Begin a new sequence scope. Call on connect.
+ *
+ * `seq` only orders messages within one connection. Without this, a client that
+ * reconnects and restarts its counter at 0 would have every message discarded
+ * as stale until it climbed back past the previous connection's last value.
+ */
+void kin_input_reset_link(void);
+
+/*
+ * Serialise what the device actually applied, for the client to check against.
+ *
+ *   u8  seq        last accepted sequence number
+ *   i32 position   applied encoder position
+ *   u16 selection  derived selection
+ *   u8  flags      bit0 = pressed
+ *
+ * Returns bytes written, or 0 if `capacity` is short of KIN_INPUT_REPORT_BYTES.
+ */
+size_t kin_input_write_report(uint8_t *out, size_t capacity);
 
 #endif

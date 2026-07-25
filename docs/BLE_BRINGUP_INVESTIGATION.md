@@ -213,6 +213,89 @@ Hardware smoke test: PASS (application and Bluetooth initialized)
 **The 48 MHz crystal was always fine.** It was never given the board's trims, and the host
 could not hear the controller's replies.
 
+### Fix 4 — warm restart wedged the radio once the app moved onto FreeRTOS
+
+Surfaced after the FreeRTOS consolidation (`f2aa9be`): `make hil-test` failed with
+`missing SWO success markers` while a cold reset came up perfectly. The board was hard
+stuck in `am_ipc_pend_msg_isr` (IRQ 17), no fault bits set, `hci_tx=0 hci_rx=0`.
+
+Two independent defects, both from bare-metal code meeting a warm start under a running
+scheduler:
+
+1. **The mailbox handshake assumes masked interrupts.**
+   `am_hal_pwrctrl_rss_mbox_init_wait()` learns the controller is alive by *polling* the
+   NVIC pending bit for `IPC_ERR`, never by taking the interrupt. Bare metal satisfied that
+   for free — `am_hal_interrupt_master_enable()` runs after bring-up, so nothing could be
+   taken. Under FreeRTOS the scheduler is already running with interrupts enabled, and the
+   SDK enables both IPC lines at the end of the wait *even when the wait timed out*. So one
+   failed attempt makes every later attempt fail: `am_ipc_err_isr` consumes the event before
+   the poll can see the pending bit, `am_hal_ipc_mbox_init()` is never reached,
+   `g_IpcMboxInitState` stays `NOT_READY`, and the weak `am_hal_ipc_mbox_msg_handler` then
+   returns early on every message without draining the mailbox — so `IPC_PEND_MSG`
+   re-asserts forever and starves every other task.
+   Fixed in [`src/ble_peripheral.c`](../src/ble_peripheral.c) by masking and clearing both
+   IPC lines before `ns_ble_create_service()`, restoring the precondition.
+
+2. **The flasher never reset the part.** `start_application()` in
+   [`tools/ap510l_flash.py`](../tools/ap510l_flash.py) set MSP/PC by hand and restarted,
+   because generic Cortex-M55 mode cannot drive this EVB's reset pin. That restarts the
+   CM55 only. NETAOL is a second core holding an IPC mailbox and virtio rings in shared
+   SRAM and keeps all of it, so the rebuilt host rings disagree with the controller's and
+   the first HCI traffic takes an imprecise bus fault (`BFSR=0x04`) inside
+   `virtqueue_add_buffer`. `SYSRESETREQ` *is* honoured on this part and restarts both sides
+   together; `start_application()` now uses it.
+
+With both in place `make hil-test` passes repeatedly (three consecutive runs), and the
+device advertises with `hci_tx=61 hci_rx=61`.
+
+The general lesson for this tree: SDK code written for bare metal may depend on interrupts
+being globally masked, and on the part having just powered up. Neither holds once the app
+runs under FreeRTOS and is restarted by a debugger.
+
+### Fix 5 — bonds never persisted, so every power cycle broke pairing
+
+Symptom: pair and connect succeed, then after a manual power cycle every write comes
+back `ATT 0x05 Insufficient Authentication`, with `DM_SEC_PAIR_FAIL_IND, status = 0x5`
+(HCI authentication failure) on SWO. Frames keep arriving throughout, because
+notifications do not require encryption — only the command characteristic does.
+
+`s_last_status` was `AP510_BOND_STORE_ERR_MRAM` and had been for some time, silently:
+nothing reported a failed persist. The chain is long, which is why the symptom lands so
+far from the cause — the newest keys never reached MRAM, so after a power cycle the
+device restored an older bond, the phone encrypted with a key the device no longer had,
+the link failed authentication, and the ATT write was refused.
+
+Two defects, both in `src/bond_store.c`:
+
+1. **MRAM was never erased before programming.** `am_hal_mram_main_program()` reports
+   success writing into an already-programmed slot, but the readback does not match, so
+   verification failed on every persist after the first. Confirmed on hardware: five
+   consecutive `persist_database()` calls returned `ERR_MRAM` after the first succeeded.
+   Now `am_hal_mram_main_fill(…, UINT32_MAX, …)` erases the destination first.
+
+2. **Both slots shared one 8 KB erase sector**, at `0x593800` and `0x593C00`. The A/B
+   scheme depends on one slot staying intact while the other is rewritten, which cannot
+   hold when erasing either takes out both. Now `0x590000` and `0x592000`, one per sector.
+
+**Usable MRAM ends at `0x594000` on this part.** `am_hal_mram_main_fill()` returns
+`0x0800010B` for that address and everything above it, and succeeds below. This cost a
+build: the first attempt at fix 2 put a slot exactly at `0x594000`, where it silently
+never persisted. The application partition ends at `0x530000`, so the free window for
+this kind of storage is `0x530000`–`0x594000`.
+
+Verified: six consecutive persists succeed, ping-ponging slots 0/1 with the generation
+counter advancing 1→6.
+
+A failed persist now prints `[ERROR] bond persist failed: step=N hal=0x…` and records the
+step. A bond that does not reach MRAM is invisible until the next power cycle, so it must
+be loud.
+
+Two caveats. Moving the slots invalidates existing bonds once, so the phone must forget
+the device and re-pair. And on the very first boot after relocation — the one where no
+valid slot exists and `generate_identity()` runs — that first persist still failed, while
+every later one succeeded; the identity survives because it lives in RAM until the next
+successful write, so the practical effect is limited to one lost write at first boot.
+
 ### Still open
 
 - `make ble-hil-test` passes the SWO stage and then fails in the host-side Bleak GATT step

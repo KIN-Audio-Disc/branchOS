@@ -13,22 +13,25 @@ The mirror lagging the cover flow by a frame is the round trip being visible.
 
 ```bash
 cd ~/Desktop/FIRMWARE/KIN_Apollo510D_Lite_Template
-make flash
-```
-
-Or explicitly:
-
-```bash
-JLINK_ROOT='' ARM_PACK_ROOT='' .venv/bin/python tools/ap510l_flash.py build/app/ap510dl_template.bin
-```
-
-Confirm it came up:
-
-```bash
-JLINK_ROOT='' .venv/bin/python tools/hil_swo_test.py --cpu-frequency 48000000
+make hil-test
 ```
 
 Expected: `Hardware smoke test: PASS (application and Bluetooth initialized)`.
+
+Flash and check must be one command. The marker the check greps for comes from
+`hil_heartbeat` in `src/ble_peripheral.c`, which prints once a second for
+`AP510_HIL_HEARTBEAT_COUNT` (10) ticks after `ap510_ble_init()` and then stops
+rearming its timer. The boot banners from `main.c` are one-shot and long gone by
+the time the viewer attaches. So there is a ten-second window from reset, and
+running `make flash` and then typing the SWO command by hand can miss it
+entirely — that reports `FAIL: missing SWO success markers` from a board that is
+running perfectly. Let `make hil-test` do both.
+
+Flashing on its own, when you do not need the check:
+
+```bash
+make flash
+```
 
 The SWO harness attaches after boot, so the banner is often missed — that alone
 means nothing. `PASS` is the signal.
@@ -61,8 +64,23 @@ connect specifically to get pairing done before you touch anything.
 
 ## 4. If something is wrong
 
-**Stuck on `SEARCHING`.** The device is not advertising. Re-run the smoke test.
-Most often a debugger is still attached and holding the core halted.
+**It never appears in the iOS or macOS Bluetooth settings pane.** Expected, and
+not a fault. Those panes list classic Bluetooth devices and BLE peripherals
+carrying standard profiles (HID, audio) or already paired; a peripheral whose
+only service is a vendor 128-bit UUID is not shown. `AP510DL-BLE` is reachable
+from CoreBluetooth the whole time it is missing from Settings. Use the thirst
+app, or a scanner such as LightBlue or nRF Connect, to see it. This is also why
+pairing happens on the app's first write rather than from Settings — there is
+nothing in Settings to tap.
+
+**Stuck on `SEARCHING`.** The device is not advertising. Re-run `make hil-test`
+— not the SWO command alone, which cannot pass outside the ten-second window
+after reset. Most often a debugger is still attached and holding the core
+halted.
+
+A real advertising failure looks different from a missed window: the tenth
+heartbeat tick prints `[HIL] FAIL: BLE advertising timeout hci_tx=... hci_rx=...`
+and the harness reports that text back to you. Silence means you attached late.
 
 **`NO PERMISSION`.** Settings → Privacy & Security → Bluetooth → enable for
 thirst.
@@ -138,9 +156,14 @@ GDB cannot call the `bool`-returning helpers (`kin_input_pressed`,
 ## 7. Host tests
 
 ```bash
-cmake -S tests/host -B build/host-tests -DENABLE_SANITIZERS=ON
-cmake --build build/host-tests && ctest --test-dir build/host-tests
+make test-c
 ```
+
+Use the make target rather than driving CMake by hand. `make test-c` configures
+`build/host-tests` with `-G Ninja`, so a manual `cmake -S tests/host -B
+build/host-tests` — which picks the default Unix Makefiles generator — poisons
+that directory, and the next `make test-c` fails with *"Does not match the
+generator used previously"*. If you hit that, `rm -rf build/host-tests`.
 
 9/9 under ASan/UBSan. `kdp_encoder` and `kin_input` are the two that guard the
 wire formats both ends depend on.
