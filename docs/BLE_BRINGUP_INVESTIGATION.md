@@ -279,14 +279,24 @@ It now contains the restored `am_devices_510L_radio_set_rss_opmode(…_NP)` call
 to sit there is gone; its conclusion ("the crystal will not lock, that is a board/hardware
 fact") was wrong.
 
-**This should become `patches/ble/neuralspot-ap510l-v1p3-opmode.patch`** registered in
-`tools/sync_ble_deps.py` (`PATCHES` tuple + `patches_applied()` check). It was not written
-here because the pristine blob could not be read to diff against — this checkout's
-`.git` has an `objects/info/alternates` pointing at a deleted `/private/tmp` path, so
-`git show <REVISION>:…` fails with exit 128. Repair the checkout first, then diff.
-It is possible upstream+patches already contains the call and only the manual edit removed
-it, in which case a fresh sync restores it and no new patch is needed — verify, don't
-assume.
+**Resolved — no opmode patch is needed.** The checkout's git was repaired (it had an
+`objects/info/alternates` pointing at a deleted `/private/tmp` clone, and `origin` pointed
+at the same dead path; both now point at `https://github.com/AmbiqAI/neuralSPOT.git` with
+the pinned revision fetched, so `git show <REVISION>:…` works again). With the pristine
+blob readable it is now confirmed that:
+
+- upstream **does** contain the `SET_RSS_OPMODE` call, as a conditional picking `NP_XO`
+  when `am_hal_clkmgr_clock_status_get(XTAL_HS)` reports users and `NP` otherwise;
+- **no** patch in `PATCHES` touches that region.
+
+So a fresh sync restores it on its own. The working copy has been put back to upstream's
+exact conditional rather than the hardcoded `NP` first used, and re-verified on hardware.
+
+⚠️ **One genuine hazard remains.** `g_ui32RssOpmodeReqStatus` is defined *only* in this
+synced file (line ~160) and is `extern`-referenced by the tracked
+[`src/main.c`](../src/main.c). It is not in any patch. A fresh sync therefore restores the
+opmode call but **drops that symbol, and the BLE build fails to link.** Either capture it
+as a patch or move the definition into tracked application code.
 
 ---
 
