@@ -11,6 +11,8 @@ static struct {
     bool press_latched;
     uint32_t accepted;
     uint32_t rejected;
+    uint8_t last_seq;
+    bool have_seq;
 } g_input;
 
 static uint16_t read_u16(const uint8_t *data) {
@@ -19,6 +21,37 @@ static uint16_t read_u16(const uint8_t *data) {
 
 static int16_t read_i16(const uint8_t *data) {
     return (int16_t)read_u16(data);
+}
+
+static int32_t read_i32(const uint8_t *data) {
+    return (int32_t)((uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) |
+                     ((uint32_t)data[3] << 24));
+}
+
+static void write_u16(uint8_t *out, uint16_t value) {
+    out[0] = (uint8_t)(value & 0xFFU);
+    out[1] = (uint8_t)((value >> 8) & 0xFFU);
+}
+
+static void write_i32(uint8_t *out, int32_t value) {
+    const uint32_t raw = (uint32_t)value;
+    out[0] = (uint8_t)(raw & 0xFFU);
+    out[1] = (uint8_t)((raw >> 8) & 0xFFU);
+    out[2] = (uint8_t)((raw >> 16) & 0xFFU);
+    out[3] = (uint8_t)((raw >> 24) & 0xFFU);
+}
+
+/*
+ * True if `seq` is newer than the last one applied, as a wrapping comparison.
+ *
+ * Casting the difference to int8_t is what makes 0 newer than 255 rather than
+ * 255 steps older, so the counter can wrap forever without a special case.
+ */
+static bool sequence_is_newer(uint8_t seq) {
+    if (!g_input.have_seq) {
+        return true;
+    }
+    return (int8_t)(seq - g_input.last_seq) > 0;
 }
 
 /*
@@ -58,8 +91,8 @@ bool kin_input_handle_message(const uint8_t *data, size_t length) {
         }
         const int16_t delta = read_i16(&data[1]);
         g_input.encoder_position += (int32_t)delta;
-        g_input.selection = wrap_selection((int32_t)g_input.selection + (int32_t)delta,
-                                           g_input.item_count);
+        g_input.selection =
+            wrap_selection((int32_t)g_input.selection + (int32_t)delta, g_input.item_count);
         g_input.accepted++;
         return true;
     }
@@ -102,12 +135,70 @@ bool kin_input_handle_message(const uint8_t *data, size_t length) {
         return true;
     }
 
+    case KIN_INPUT_STATE: {
+        if (length < KIN_INPUT_STATE_BYTES) {
+            break;
+        }
+
+        const uint8_t seq = data[1];
+        if (!sequence_is_newer(seq)) {
+            /*
+             * Superseded or duplicated. Counted as accepted on purpose: it is
+             * the protocol working, not a fault, and folding it into `rejected`
+             * would leave that counter useless for spotting real corruption.
+             */
+            g_input.accepted++;
+            return true;
+        }
+
+        const uint16_t count = read_u16(&data[6]);
+        if (count == 0U || count > KIN_INPUT_MAX_ITEM_COUNT) {
+            break;
+        }
+
+        const int32_t position = read_i32(&data[2]);
+        const bool pressed = (data[8] & 0x01U) != 0U;
+
+        g_input.last_seq = seq;
+        g_input.have_seq = true;
+        g_input.item_count = count;
+        g_input.encoder_position = position;
+        /*
+         * Derived, never accumulated. This is the whole point of the message:
+         * position is the single authority, so a lost or duplicated write
+         * cannot leave the selection somewhere the position disagrees with.
+         */
+        g_input.selection = wrap_selection(position, count);
+        if (pressed && !g_input.pressed) {
+            g_input.press_latched = true;
+        }
+        g_input.pressed = pressed;
+        g_input.accepted++;
+        return true;
+    }
+
     default:
         break;
     }
 
     g_input.rejected++;
     return false;
+}
+
+void kin_input_reset_link(void) {
+    g_input.have_seq = false;
+    g_input.last_seq = 0U;
+}
+
+size_t kin_input_write_report(uint8_t *out, size_t capacity) {
+    if (out == NULL || capacity < KIN_INPUT_REPORT_BYTES) {
+        return 0U;
+    }
+    out[0] = g_input.last_seq;
+    write_i32(&out[1], g_input.encoder_position);
+    write_u16(&out[5], g_input.selection);
+    out[7] = (uint8_t)(g_input.pressed ? 0x01U : 0x00U);
+    return KIN_INPUT_REPORT_BYTES;
 }
 
 uint16_t kin_input_selection(void) {

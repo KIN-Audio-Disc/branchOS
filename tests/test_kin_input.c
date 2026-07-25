@@ -158,6 +158,135 @@ static void test_trailing_padding_is_ignored(void) {
     assert(kin_input_selection() == 2U);
 }
 
+static void fill_state(uint8_t *out, uint8_t seq, int32_t position, uint16_t count, bool pressed) {
+    const uint32_t raw = (uint32_t)position;
+    out[0] = KIN_INPUT_STATE;
+    out[1] = seq;
+    out[2] = (uint8_t)(raw & 0xFFU);
+    out[3] = (uint8_t)((raw >> 8) & 0xFFU);
+    out[4] = (uint8_t)((raw >> 16) & 0xFFU);
+    out[5] = (uint8_t)((raw >> 24) & 0xFFU);
+    out[6] = (uint8_t)(count & 0xFFU);
+    out[7] = (uint8_t)((count >> 8) & 0xFFU);
+    out[8] = pressed ? 1U : 0U;
+}
+
+/* Absolute state is the whole point: applying it twice must change nothing. */
+static void test_state_is_idempotent(void) {
+    uint8_t message[KIN_INPUT_STATE_BYTES];
+
+    kin_input_init();
+    kin_input_reset_link();
+
+    fill_state(message, 1U, 7, 5U, false);
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_encoder_position() == 7);
+    assert(kin_input_selection() == 7U % 5U);
+
+    /* Same sequence number again - a retransmit, not a second turn. */
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_encoder_position() == 7);
+    assert(kin_input_selection() == 7U % 5U);
+}
+
+/* A stale write arriving late must not rewind the position. */
+static void test_state_discards_superseded_sequences(void) {
+    uint8_t newer[KIN_INPUT_STATE_BYTES];
+    uint8_t older[KIN_INPUT_STATE_BYTES];
+
+    kin_input_init();
+    kin_input_reset_link();
+
+    fill_state(newer, 10U, 100, 8U, false);
+    fill_state(older, 9U, -50, 8U, false);
+
+    assert(kin_input_handle_message(newer, sizeof newer));
+    assert(kin_input_encoder_position() == 100);
+
+    assert(kin_input_handle_message(older, sizeof older));
+    assert(kin_input_encoder_position() == 100);
+}
+
+/* The counter wraps at 256 and must keep ordering across the seam. */
+static void test_state_sequence_wraps(void) {
+    uint8_t message[KIN_INPUT_STATE_BYTES];
+
+    kin_input_init();
+    kin_input_reset_link();
+
+    fill_state(message, 255U, 11, 4U, false);
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_encoder_position() == 11);
+
+    /* 0 is one past 255, not 255 behind it. */
+    fill_state(message, 0U, 22, 4U, false);
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_encoder_position() == 22);
+}
+
+/*
+ * A client that reconnects restarts its counter, so the device must too -
+ * otherwise every message is discarded as stale until it climbs past the
+ * previous connection's last value.
+ */
+static void test_reset_link_accepts_a_restarted_sequence(void) {
+    uint8_t message[KIN_INPUT_STATE_BYTES];
+
+    kin_input_init();
+    kin_input_reset_link();
+
+    fill_state(message, 200U, 5, 4U, false);
+    assert(kin_input_handle_message(message, sizeof message));
+
+    kin_input_reset_link();
+
+    fill_state(message, 1U, 9, 4U, false);
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_encoder_position() == 9);
+}
+
+/* Selection is derived from position, so negatives wrap like the ring does. */
+static void test_state_derives_selection_from_position(void) {
+    uint8_t message[KIN_INPUT_STATE_BYTES];
+
+    kin_input_init();
+    kin_input_reset_link();
+
+    fill_state(message, 1U, -1, 6U, false);
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_selection() == 5U);
+
+    fill_state(message, 2U, 13, 6U, true);
+    assert(kin_input_handle_message(message, sizeof message));
+    assert(kin_input_selection() == 1U);
+    assert(kin_input_pressed());
+    assert(kin_input_take_press_event());
+}
+
+/* The echo is the client's only evidence the two ends agree. */
+static void test_report_round_trips_applied_state(void) {
+    uint8_t message[KIN_INPUT_STATE_BYTES];
+    uint8_t report[KIN_INPUT_REPORT_BYTES];
+
+    kin_input_init();
+    kin_input_reset_link();
+
+    fill_state(message, 42U, -300, 7U, true);
+    assert(kin_input_handle_message(message, sizeof message));
+
+    assert(kin_input_write_report(report, sizeof report) == KIN_INPUT_REPORT_BYTES);
+    assert(report[0] == 42U);
+    const int32_t position = (int32_t)((uint32_t)report[1] | ((uint32_t)report[2] << 8) |
+                                       ((uint32_t)report[3] << 16) | ((uint32_t)report[4] << 24));
+    assert(position == -300);
+    const uint16_t selection = (uint16_t)((uint16_t)report[5] | ((uint16_t)report[6] << 8));
+    assert(selection == kin_input_selection());
+    assert(report[7] == 1U);
+
+    /* Too small a buffer reports nothing rather than writing past the end. */
+    assert(kin_input_write_report(report, KIN_INPUT_REPORT_BYTES - 1U) == 0U);
+}
+
 int main(void) {
     test_selection_wraps_both_ways();
     test_position_is_free_running();
@@ -166,6 +295,12 @@ int main(void) {
     test_malformed_messages_are_rejected_not_fatal();
     test_absolute_select_is_wrapped_too();
     test_trailing_padding_is_ignored();
+    test_state_is_idempotent();
+    test_state_discards_superseded_sequences();
+    test_state_sequence_wraps();
+    test_reset_link_accepts_a_restarted_sequence();
+    test_state_derives_selection_from_position();
+    test_report_round_trips_applied_state();
     printf("kin_input: all tests passed\n");
     return 0;
 }

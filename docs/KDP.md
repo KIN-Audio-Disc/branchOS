@@ -228,12 +228,20 @@ Still to do, in dependency order:
 1. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a `Canvas`
    renderer. This is the next real piece of work; the wire format is frozen, so
    it is unblocked.
-2. **Frame pacing.** The frame timer restarts *after* rendering, so the period is
-   33 ms plus render time — about 24 fps measured. Anchoring to a fixed schedule
-   would hold 30.
-3. **MTU negotiation.** `kdp_stream_init()` starts at the minimum 23-byte ATT
-   MTU and nothing calls `kdp_stream_set_mtu()` yet, so chunks are far smaller
-   than the link can carry.
+2. ~~**Frame pacing.**~~ Done. `frame_timer_handler()` re-arms the timer *before*
+   rendering rather than after, so the period is `max(33 ms, render)` instead of
+   33 ms plus render time, and render cost no longer leaks into the cadence as
+   jitter. The connection interval moved with it: 30–50 ms sat above the frame
+   period and beat against it, and is now 15–30 ms.
+3. ~~**MTU negotiation.**~~ Done. `ble_event()` now resets the stream to the
+   23-byte minimum on `NS_BLE_EVENT_CONNECTED` and raises it on
+   `NS_BLE_EVENT_MTU_UPDATED`, which iOS drives to 247. Payload capacity goes
+   from 16 bytes to 240, so a typical frame ships in one notification instead
+   of nine. Measured with a phone attached: 518 frames submitted, 505
+   completed, 13 dropped — the drops are the brief window before the client
+   negotiates. Before this, `frames_completed` was stuck at 0 and every frame
+   was superseded mid-send, which presented on the client as a permanent
+   `WAITING`.
 4. **On-device text and images.** `TEXT` and `BLIT` are mirrored to clients but
    not rasterised on the panel; that needs a glyph store and an image decoder.
 5. **Resource sender.** The encoder can emit `RES_*`, but nothing yet chooses

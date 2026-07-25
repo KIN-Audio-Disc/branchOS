@@ -41,7 +41,8 @@ static ns_ble_pool_config_t s_pool_config = {
 static ns_ble_service_t s_service;
 static ns_ble_characteristic_t s_status_characteristic;
 static ns_ble_characteristic_t s_command_characteristic;
-static uint32_t s_status_value;
+/* Carries the kin_input echo rather than a bare counter; see update_status(). */
+static uint8_t s_status_value[KIN_INPUT_REPORT_BYTES];
 static uint8_t s_command_value[20];
 
 #if defined(AP510_ENABLE_KDP)
@@ -58,6 +59,14 @@ static uint8_t s_command_value[20];
  * the notify path must never block on, or share state with, the render path.
  */
 #define AP510_KDP_CHUNK_BYTES 244U
+/* Mandatory ATT minimum; every link starts here until the client asks for more. */
+#define AP510_KDP_MIN_ATT_MTU 23U
+/*
+ * Cadence of the applied-state echo. Fast enough that a client notices a
+ * divergence within a couple of frames, slow enough that it costs the link
+ * almost nothing next to the KDP stream sharing it.
+ */
+#define AP510_STATUS_NOTIFY_PERIOD_MS 100U
 #define AP510_KDP_NOTIFY_PERIOD_MS 10U
 
 static ns_ble_characteristic_t s_kdp_characteristic;
@@ -89,8 +98,15 @@ static const ns_ble_connection_config_t s_connection_config = {
     .preferredMtu = 247,
     .dataLenTxOctets = 251,
     .dataLenTxTime = 0x0848,
-    .connIntervalMin = 24,
-    .connIntervalMax = 40,
+    /*
+     * 15-30 ms. Every uplink write and every KDP notification costs at least
+     * one connection event, so this interval is the floor on round-trip
+     * latency; the previous 30-50 ms put it above the 33 ms frame period and
+     * the two beat against each other visibly. Still inside Apple's accessory
+     * rules: min >= 15 ms, and max >= min + 15 ms.
+     */
+    .connIntervalMin = 12,
+    .connIntervalMax = 24,
     .connLatency = 0,
     .supervisionTimeout = 600,
 };
@@ -106,7 +122,6 @@ static int write_command(ns_ble_service_t *service, ns_ble_characteristic_t *cha
                          void *source) {
     (void)service;
     memcpy(characteristic->applicationValue, source, characteristic->valueLen);
-    s_status_value++;
 
     /*
      * Control input from the client rides this characteristic so it inherits
@@ -120,10 +135,24 @@ static int write_command(ns_ble_service_t *service, ns_ble_characteristic_t *cha
     return NS_STATUS_SUCCESS;
 }
 
+/*
+ * Echo back what kin_input actually applied.
+ *
+ * This is the half of the sync contract the device owns: the client sends
+ * absolute state, and this says which sequence number reached us and where the
+ * position and selection ended up. A client that sees its latest seq echoed
+ * knows the two ends agree; one that does not can simply resend, because the
+ * state it sends is absolute and applying it twice changes nothing.
+ *
+ * Without it the client is sending into the dark and can only assume it worked.
+ */
 static int update_status(ns_ble_service_t *service, ns_ble_characteristic_t *characteristic) {
     (void)service;
-    (void)characteristic;
-    s_status_value++;
+    const size_t written = kin_input_write_report(s_status_value, sizeof(s_status_value));
+    if (written == 0U) {
+        return NS_STATUS_FAILURE;
+    }
+    characteristic->valueLen = (uint16_t)written;
     return NS_STATUS_SUCCESS;
 }
 
@@ -168,6 +197,8 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
     (void)context;
     if (event->type == NS_BLE_EVENT_CONNECTED) {
         s_connections++;
+        /* Sequence numbers are scoped to a connection; see kin_input.h. */
+        kin_input_reset_link();
     } else if ((event->type == NS_BLE_EVENT_DISCONNECTED) && (s_connections != 0U)) {
         s_connections--;
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
@@ -176,6 +207,32 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
     }
+
+#if defined(AP510_ENABLE_KDP)
+    /*
+     * Size KDP chunks to the link once the client has negotiated an MTU.
+     *
+     * kdp_stream_init() has to assume the mandatory 23-byte minimum, because
+     * it runs before any client exists. That leaves 16 usable payload bytes,
+     * so a typical 141-byte frame needs nine notifications; at one chunk per
+     * notify callback the renderer laps the link and every frame is superseded
+     * before it completes. The symptom is a client that stays on WAITING with
+     * frames_dropped tracking frames_submitted while the device itself is
+     * perfectly healthy.
+     *
+     * s_connection_config.preferredMtu already asks for 247, and
+     * AP510_KDP_CHUNK_BYTES is sized for it - only this last hop was missing.
+     * Resetting on connect matters as much as raising on update: MTU is
+     * per-connection, so a client that never negotiates must not inherit the
+     * previous one's chunk size and emit notifications it cannot receive.
+     */
+    if (event->type == NS_BLE_EVENT_CONNECTED) {
+        kdp_stream_set_mtu(AP510_KDP_MIN_ATT_MTU);
+    } else if (event->type == NS_BLE_EVENT_MTU_UPDATED) {
+        kdp_stream_set_mtu(event->value0);
+    }
+#endif
+
     ap510_bond_store_handle_event(event);
 }
 
@@ -201,10 +258,10 @@ ap510_ble_status_t ap510_ble_init(void) {
     }
     ns_ble_service_set_event_handler(&s_service, ble_event, NULL);
 
-    status = ns_ble_create_characteristic(&s_status_characteristic, AP510_UUID("1001"),
-                                          &s_status_value, sizeof(s_status_value),
-                                          NS_BLE_READ | NS_BLE_NOTIFY, read_value, NULL,
-                                          update_status, 1000, false, &s_service.numAttributes);
+    status = ns_ble_create_characteristic(
+        &s_status_characteristic, AP510_UUID("1001"), s_status_value, sizeof(s_status_value),
+        NS_BLE_READ | NS_BLE_NOTIFY, read_value, NULL, update_status, AP510_STATUS_NOTIFY_PERIOD_MS,
+        false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
         return AP510_BLE_ERR_SERVICE;
     }
@@ -222,9 +279,8 @@ ap510_ble_status_t ap510_ble_init(void) {
 
 #if defined(AP510_ENABLE_KDP)
     status = ns_ble_create_characteristic(
-        &s_kdp_characteristic, AP510_UUID("1003"), s_kdp_chunk, sizeof(s_kdp_chunk),
-        NS_BLE_NOTIFY, NULL, NULL, kdp_notify, AP510_KDP_NOTIFY_PERIOD_MS, false,
-        &s_service.numAttributes);
+        &s_kdp_characteristic, AP510_UUID("1003"), s_kdp_chunk, sizeof(s_kdp_chunk), NS_BLE_NOTIFY,
+        NULL, NULL, kdp_notify, AP510_KDP_NOTIFY_PERIOD_MS, false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
         return AP510_BLE_ERR_SERVICE;
     }
@@ -232,6 +288,36 @@ ap510_ble_status_t ap510_ble_init(void) {
 #else
     s_service.numCharacteristics = 2;
 #endif
+
+    /*
+     * Restore the precondition the SDK's radio bring-up silently depends on.
+     *
+     * ns_ble_create_service() reaches am_hal_pwrctrl_rss_mbox_init_wait(),
+     * which learns that the radio subsystem is alive by *polling* the NVIC
+     * pending bit for IPC_ERR rather than by taking the interrupt. That only
+     * works while both IPC lines are masked in the NVIC: an enabled line is
+     * serviced by am_ipc_err_isr the instant the CM4 raises it, and the
+     * pending bit the loop is watching is cleared by the hardware before the
+     * loop can ever observe it.
+     *
+     * Bare metal satisfied that for free - am_hal_interrupt_master_enable()
+     * does not run until after bring-up, so nothing could be taken. Here the
+     * FreeRTOS scheduler is already running with interrupts enabled, and the
+     * SDK enables both IPC lines at the end of the wait even when the wait
+     * timed out, so any earlier attempt leaves them on. That makes the failure
+     * sticky rather than transient: the wait times out, am_hal_ipc_mbox_init()
+     * is never reached, and the weak am_hal_ipc_mbox_msg_handler then returns
+     * early on every message without draining the mailbox - so IPC_PEND_MSG
+     * re-asserts forever and starves every other task in the system.
+     *
+     * Masking and clearing both lines makes bring-up idempotent regardless of
+     * what an earlier attempt left behind; the SDK re-enables them itself once
+     * the mailbox is up.
+     */
+    NVIC_DisableIRQ(IPC_PEND_MSG_IRQn);
+    NVIC_DisableIRQ(IPC_ERR_IRQn);
+    NVIC_ClearPendingIRQ(IPC_PEND_MSG_IRQn);
+    NVIC_ClearPendingIRQ(IPC_ERR_IRQn);
 
     if ((ns_ble_create_service(&s_service) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_status_characteristic) != NS_STATUS_SUCCESS) ||
