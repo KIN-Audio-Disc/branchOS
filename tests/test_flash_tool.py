@@ -156,6 +156,10 @@ class ProbeTests(unittest.TestCase):
 
 
 class FlmTests(unittest.TestCase):
+    def test_program_chunk_matches_pinned_flm_page_size(self):
+        self.assertEqual(flash.PROGRAM_CHUNK, flash.SECTOR_SIZE)
+        self.assertEqual(flash.PROGRAM_CHUNK, 0x2000)
+
     def test_accepts_pinned_hash(self):
         contents = b"known FLM"
         with tempfile.TemporaryDirectory() as directory:
@@ -200,6 +204,29 @@ class InvokeTests(unittest.TestCase):
         target.breakpoint_clear.assert_called_once_with(7)
 
 
+class StartApplicationTests(unittest.TestCase):
+    def test_clears_stale_exception_and_interrupt_state(self):
+        target = mock.Mock()
+        target.memory_read32.return_value = [
+            flash.DTCM_BASE + 0x1000,
+            flash.FLASH_BASE + 0x21,
+        ]
+
+        flash.start_application(target)
+
+        target.halt.assert_called_once_with()
+        target.memory_write32.assert_any_call(flash.SCB_AIRCR, [flash.AIRCR_VECTKEY_VECTCLRACTIVE])
+        target.memory_write32.assert_any_call(flash.SYSTICK_CTRL, [0])
+        target.memory_write32.assert_any_call(flash.SCB_ICSR, [flash.ICSR_PENDSVCLR_PENDSTCLR])
+        target.memory_write32.assert_any_call(
+            flash.NVIC_ICER_BASE, [0xFFFFFFFF] * flash.NVIC_REGISTER_WORDS
+        )
+        target.memory_write32.assert_any_call(
+            flash.NVIC_ICPR_BASE, [0xFFFFFFFF] * flash.NVIC_REGISTER_WORDS
+        )
+        target.restart.assert_called_once_with()
+
+
 class PartitionTests(unittest.TestCase):
     class Memory:
         def __init__(self, contents):
@@ -210,6 +237,13 @@ class PartitionTests(unittest.TestCase):
                 raise AssertionError(f"unexpected width {nbits}")
             offset = address - flash.FLASH_BASE
             return list(self.contents[offset : offset + count])
+
+        def memory_read32(self, address, count):
+            offset = address - flash.FLASH_BASE
+            size = count * 4
+            block = self.contents[offset : offset + size]
+            word_bytes = len(block) & ~3
+            return list(struct.unpack(f"<{word_bytes // 4}I", block[:word_bytes]))
 
     def test_finds_only_dirty_tail_sectors(self):
         contents = bytearray(b"\xff" * flash.APP_MAX_SIZE)
@@ -255,6 +289,10 @@ class FlashSequenceTests(unittest.TestCase):
         def memory_write(self, address, values, nbits):
             self.writes.append((address, bytes(values), nbits))
 
+        def memory_write32(self, address, values):
+            data = struct.pack(f"<{len(values)}I", *values)
+            self.writes.append((address, data, 32))
+
     @staticmethod
     def symbols():
         return {"Init": 0, "UnInit": 4, "EraseSector": 0x120, "ProgramPage": 0x180}
@@ -277,6 +315,30 @@ class FlashSequenceTests(unittest.TestCase):
             if call.args[0] is target and call.args[1] == flash.LOAD_BASE + 0x120
         ]
         self.assertEqual([call.args[2][0] for call in erase_calls], [0x00410000, 0x00414000])
+        program_calls = [
+            call
+            for call in invoke.call_args_list
+            if call.args[0] is target and call.args[1] == flash.LOAD_BASE + 0x180
+        ]
+        self.assertEqual(
+            [(call.args[2][0], call.args[2][1]) for call in program_calls],
+            [
+                (0x00414000, flash.SECTOR_SIZE),
+                (flash.FLASH_BASE, flash.SECTOR_SIZE),
+            ],
+        )
+        self.assertIn(
+            (
+                flash.PROGRAM_BUFFER,
+                payload + b"\xff" * (flash.SECTOR_SIZE - len(payload)),
+                32,
+            ),
+            target.writes,
+        )
+        self.assertIn(
+            (flash.PROGRAM_BUFFER, b"\xff" * flash.SECTOR_SIZE, 32),
+            target.writes,
+        )
         enable_bootrom.assert_called_once_with(target)
         verify_partition.assert_called_once_with(target, payload)
         start_application.assert_called_once_with(target)

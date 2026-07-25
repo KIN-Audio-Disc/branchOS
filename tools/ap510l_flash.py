@@ -19,11 +19,15 @@ RETURN_TRAP = LOAD_BASE + 0x300
 STACK_TOP = LOAD_BASE + 0x4000
 PROGRAM_BUFFER = 0x20080000
 FLASH_BASE = 0x00410000
-FLASH_END = 0x00600000
+FLASH_END = 0x00530000
 APP_MAX_SIZE = FLASH_END - FLASH_BASE
 SECTOR_SIZE = 0x2000
-PROGRAM_CHUNK = 0x400
+# Apollo330P_510L.FLM advertises an 8 KiB page and its ProgramPage entry
+# accepts that size.  Using the full page avoids a complete halt/register/
+# breakpoint round trip for every 1 KiB of payload.
+PROGRAM_CHUNK = 0x2000
 VERIFY_CHUNK = 0x1000
+SWD_SPEED_KHZ = 4000
 MCUCTRL_BASE = 0x4000A800
 MCUCTRL_CHIPPN = MCUCTRL_BASE
 MCUCTRL_VENDORID = MCUCTRL_BASE + 0x10
@@ -43,6 +47,14 @@ PWRCTRL_MEMPWREN = 0x4000C014
 PWRCTRL_MEMPWRSTATUS = 0x4000C018
 ROM_POWER_ENABLE = 0x20
 ROM_POWER_READY = 0x80
+SCB_AIRCR = 0xE000ED0C
+SCB_ICSR = 0xE000ED04
+SYSTICK_CTRL = 0xE000E010
+NVIC_ICER_BASE = 0xE000E180
+NVIC_ICPR_BASE = 0xE000E280
+AIRCR_VECTKEY_VECTCLRACTIVE = 0x05FA0002
+ICSR_PENDSVCLR_PENDSTCLR = (1 << 27) | (1 << 25)
+NVIC_REGISTER_WORDS = 16
 
 
 def find_latest(pattern, description):
@@ -175,8 +187,8 @@ def connect(jlink, serial):
     selected_serial = select_probe(jlink, serial)
     jlink.open(selected_serial)
     jlink.set_tif(pylink.enums.JLinkInterfaces.SWD)
-    jlink.connect("Cortex-M55", speed=1000)
-    print(f"Connected to J-Link {selected_serial} over SWD")
+    jlink.connect("Cortex-M55", speed=SWD_SPEED_KHZ)
+    print(f"Connected to J-Link {selected_serial} over SWD at {SWD_SPEED_KHZ} kHz")
 
 
 def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
@@ -236,12 +248,24 @@ def enable_bootrom(jlink):
 
 
 def read_exact(jlink, address, size):
-    data = bytes(jlink.memory_read(address, size, nbits=8))
+    if address & 3 == 0 and size & 3 == 0:
+        words = jlink.memory_read32(address, size // 4)
+        data = struct.pack(f"<{len(words)}I", *words)
+    else:
+        data = bytes(jlink.memory_read(address, size, nbits=8))
     if len(data) != size:
         raise RuntimeError(
             f"short read at 0x{address:08x}: expected {size} bytes, received {len(data)}"
         )
     return data
+
+
+def write_exact(jlink, address, data):
+    if address & 3 == 0 and len(data) & 3 == 0:
+        words = struct.unpack(f"<{len(data) // 4}I", data)
+        jlink.memory_write32(address, list(words))
+    else:
+        jlink.memory_write(address, list(data), nbits=8)
 
 
 def dirty_tail_sector_addresses(jlink, payload_size):
@@ -275,7 +299,15 @@ def verify_partition(jlink, payload):
 
 def start_application(jlink):
     # Generic Cortex-M55 mode cannot reset this EVB reliably. Start from the
-    # image vectors, which is equivalent to the CPU state after vector fetch.
+    # image vectors after clearing debugger-visible exception/interrupt state.
+    # Register writes alone cannot leave an active HardFault handler, so without
+    # VECTCLRACTIVE a freshly programmed image can start with all IRQs blocked.
+    jlink.halt()
+    jlink.memory_write32(SCB_AIRCR, [AIRCR_VECTKEY_VECTCLRACTIVE])
+    jlink.memory_write32(SYSTICK_CTRL, [0])
+    jlink.memory_write32(SCB_ICSR, [ICSR_PENDSVCLR_PENDSTCLR])
+    jlink.memory_write32(NVIC_ICER_BASE, [0xFFFFFFFF] * NVIC_REGISTER_WORDS)
+    jlink.memory_write32(NVIC_ICPR_BASE, [0xFFFFFFFF] * NVIC_REGISTER_WORDS)
     stack_pointer, reset_handler = jlink.memory_read32(FLASH_BASE, 2)
     jlink.memory_write32(0xE000ED08, [FLASH_BASE])
     jlink.memory_write32(0xE000ED28, [0xFFFFFFFF])
@@ -307,8 +339,8 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
         f"{len(dirty_tail)} stale tail sectors to clean"
     )
 
-    jlink.memory_write(LOAD_BASE, list(image), nbits=8)
-    jlink.memory_write(RETURN_TRAP, [0x00, 0xBE, 0xFE, 0xE7], nbits=8)
+    write_exact(jlink, LOAD_BASE, image)
+    write_exact(jlink, RETURN_TRAP, b"\x00\xbe\xfe\xe7")
     result = invoke(jlink, LOAD_BASE + symbols["Init"], [FLASH_BASE, 0, 2])
     if result != 0:
         raise RuntimeError(f"Init returned {result}")
@@ -323,10 +355,32 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
                 raise RuntimeError(f"EraseSector(0x{address:08x}) returned {result}")
             print(f"Erased 0x{address:08x}")
 
+        # The FLM's EraseSector entry intentionally returns success without
+        # changing MRAM sectors that do not require a physical erase.  Make
+        # stale application tail cleanup explicit so a shorter replacement
+        # image cannot leave old code or OTA descriptor data behind.
+        for address in dirty_tail:
+            erased = b"\xff" * SECTOR_SIZE
+            write_exact(jlink, PROGRAM_BUFFER, erased)
+            result = invoke(
+                jlink,
+                LOAD_BASE + symbols["ProgramPage"],
+                [address, len(erased), PROGRAM_BUFFER],
+                timeout=5.0,
+                stop_address=LOAD_BASE + PROGRAM_RESULT_OFFSET,
+            )
+            if result != 0:
+                raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
+            print(f"Cleared stale MRAM page at 0x{address:08x}")
+
         for offset in range(0, len(payload), PROGRAM_CHUNK):
             block = payload[offset : offset + PROGRAM_CHUNK]
-            padded = block + b"\xff" * ((-len(block)) & 3)
-            jlink.memory_write(PROGRAM_BUFFER, list(padded), nbits=8)
+            # The Apollo510L FLM programs a complete 8 KiB MRAM page even when
+            # its byte-count argument describes a shorter final block.  Fill
+            # the entire staging page so bytes beyond the payload cannot come
+            # from the previous chunk.
+            padded = block + b"\xff" * (PROGRAM_CHUNK - len(block))
+            write_exact(jlink, PROGRAM_BUFFER, padded)
             address = FLASH_BASE + offset
             result = invoke(
                 jlink,
@@ -337,7 +391,7 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
             )
             if result != 0:
                 raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
-            print(f"Programmed {len(padded):4d} bytes at 0x{address:08x}")
+            print(f"Programmed {len(block):4d} payload bytes at 0x{address:08x}")
 
         verify_partition(jlink, payload)
         result = invoke(jlink, LOAD_BASE + symbols["UnInit"], [2])

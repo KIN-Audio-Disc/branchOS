@@ -22,6 +22,17 @@ This project follows Semantic Versioning and records user-visible changes here.
   troubleshooting, support, and security documentation.
 - GitHub issue forms, pull-request checklist, repository attributes, and a
   capability/limitations matrix for new users.
+- Complete no-RTOS Bluetooth LE peripheral integration: Cordio host and SMP,
+  cooperative WSF scheduler/timers, OpenAMP/RPMsg Apollo510L transport, custom
+  GATT service, notifications, encrypted commands, LE Secure Connections, and
+  persistent bonding with PUF-seeded identity keys and atomic dual-slot MRAM
+  snapshots.
+- Reproducible pinned BLE dependency synchronization and an explicit signed
+  CM4 controller validation/provisioning tool with host-side tests and bond
+  journal preservation across overlapping staging-sector erases.
+- Sanitized host tests for the cooperative WSF scheduler/timers and a pinned,
+  cross-platform BLE GATT hardware test covering discovery, pairing,
+  notifications, and encrypted command read/write.
 
 ### Changed
 
@@ -44,6 +55,8 @@ This project follows Semantic Versioning and records user-visible changes here.
   builds Debug and Release presets, and publishes coverage and an SBOM.
 - Reorganized the root README as a concise project front door with detailed
   workflows moved into focused guides.
+- Application linking and flashing now stop at `0x00530000`, protecting BLE
+  OTA staging, controller metadata, and the installed controller image.
 
 ### Fixed
 

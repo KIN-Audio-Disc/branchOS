@@ -8,12 +8,18 @@ CLANG_TIDY ?= .venv/bin/clang-tidy
 RUFF ?= .venv/bin/ruff
 GCOVR ?= .venv/bin/gcovr
 PRE_COMMIT ?= .venv/bin/pre-commit
+UV ?= .venv/bin/uv
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 TPIU_FREQ ?= 48000000
 BUILD_DIR ?= build/apollo510dL_evb
+BLE_BUILD_DIR ?= build/gcc-release-ble
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
+BLE_CONTROLLER_OTA ?=
+WASI_SDK_PATH ?=
+WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,clang)
+WASM ?= sketches/starter/sketch.wasm
 
 export PATH := $(abspath .venv/bin):$(PATH)
 LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-15.2.rel1-*-arm-none-eabi/bin)
@@ -25,6 +31,9 @@ FLASH_PYTHON := .venv/bin/python
 DEV_TOOLS_STAMP := .venv/.dev-tools
 FLASH_BINARY := $(BUILD_DIR)/ap510dl_template.bin
 FLASH_ELF := $(BUILD_DIR)/ap510dl_template
+BLE_FLASH_BINARY := $(BLE_BUILD_DIR)/ap510dl_template.bin
+BLE_FLASH_ELF := $(BLE_BUILD_DIR)/ap510dl_template
+BLE_TOOLCHAIN_FILE := $(abspath cmake/nsx/toolchains/arm-none-eabi-gcc.cmake)
 
 NSX_ENV := NSX_SKIP_COMPAT_CHECK=1
 APP_ARGS := --app-dir .
@@ -46,9 +55,12 @@ endif
 
 .PHONY: help doctor check-versions check-dev-tools check-hardware setup \
 	setup-hardware bootstrap-macos dev-tools flash-tools sync lock-check update-lock \
+	ble-sync ble-controller-check ble-controller-install \
+	sketch wasm-reload ui-preview \
 	update-python-lock \
 	configure configure-debug configure-release build compile build-debug \
-	build-release flash view logs run hil-test probes commands size stack-usage \
+	build-release configure-ble build-ble flash-ble \
+	flash view logs run hil-test ble-hil-test probes commands size stack-usage \
 	test test-c test-python coverage sbom format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
@@ -61,14 +73,22 @@ help:
 		'  make bootstrap-macos Install open-source prerequisites, then run setup' \
 		'  make             Incremental compile/link (same as make build)' \
 		'  make flash       Build and program through J-Link' \
+		'  make ble-controller-check  Validate installed CM4 BLE firmware' \
+		'  make BLE_CONTROLLER_OTA=... ble-controller-install  Install signed BLE OTA' \
 		'  make view        Open the SWO/ITM console' \
 		'  make run         Flash, reset, and open the console' \
+		'  make sketch      Compile the editable C UI sketch to WebAssembly' \
+		'  make wasm-reload Hot-reload WASM=<file> over the attached J-Link' \
+		'  make ui-preview  Mirror the live 240x240 framebuffer to a browser' \
 		'  make test        Run host-side C and Python unit tests' \
 		'  make ci          Run the local CI quality gate' \
 		'  make build-debug Configure/build an inspectable Debug image' \
+		'  make build-ble   Configure/build the bare-metal Bluetooth image' \
+		'  make flash-ble   Program the Bluetooth image through J-Link' \
 		'  make gdbserver   Start the J-Link GDB server' \
 		'  make gdb         Attach arm-none-eabi-gdb in another terminal' \
 		'  make hil-test    Flash and require a passing SWO heartbeat' \
+		'  make ble-hil-test Flash, prove advertising startup, and exercise encrypted GATT' \
 		'  make probes      List connected J-Link probes' \
 		'  make size        Report and enforce firmware memory budgets' \
 		'  make stack-usage Report and enforce static stack-frame budgets' \
@@ -112,6 +132,24 @@ lock-check:
 sync: lock-check
 	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
 
+ble-sync:
+	$(PYTHON) tools/sync_ble_deps.py
+
+sketch: $(WASM)
+
+sketches/starter/sketch.wasm: sketches/starter/sketch.c platform/wasm/player_api.h
+	$(WASM_CC) --target=wasm32 -Oz -nostdlib \
+		-Wl,--no-entry -Wl,--allow-undefined \
+		-Iplatform/wasm $< -o $@
+
+wasm-reload: $(WASM) build dev-tools
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/wasm_hot_reload.py \
+		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),) $(WASM)
+
+ui-preview: build dev-tools
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/ui_preview.py \
+		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),)
+
 update-lock:
 	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --update
 	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
@@ -147,19 +185,54 @@ flash: build dev-tools
 view logs:
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py swo -- \
 		-device Cortex-M55 -cpufreq $(TPIU_FREQ) \
-		-swofreq 1000000 -itmport 0 $(JLINK_PROBE_ARGS)
+		-swofreq 1000000 -swoattach 1 -itmport 0 $(JLINK_PROBE_ARGS)
 
 run: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py swo -- \
 		-device Cortex-M55 -cpufreq $(TPIU_FREQ) \
-		-swofreq 1000000 -itmport 0 $(JLINK_PROBE_ARGS)
+		-swofreq 1000000 -swoattach 1 -itmport 0 $(JLINK_PROBE_ARGS)
 
 hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
 		--cpu-frequency $(TPIU_FREQ) $(HIL_PROBE_ARGS)
 
+# AP510_ENABLE_BLE selects the bare-metal Cordio application and excludes the
+# creative runtime, so the Bluetooth image needs its own configured tree. The
+# default build/ tree stays on the creative-platform configuration.
+configure-ble:
+	cmake -S . -B $(BLE_BUILD_DIR) -G Ninja \
+		-DCMAKE_TOOLCHAIN_FILE='$(BLE_TOOLCHAIN_FILE)' \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+		-DAP510_ENABLE_BLE=ON
+
+build-ble: configure-ble
+	cmake --build $(BLE_BUILD_DIR) $(if $(strip $(JOBS)),--parallel $(JOBS),)
+
+flash-ble: build-ble dev-tools
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(FLASH_PYTHON) -u tools/ap510l_flash.py \
+		$(FLASH_PROBE_ARGS) $(BLE_FLASH_BINARY)
+
+ble-hil-test: flash-ble
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
+		--cpu-frequency $(TPIU_FREQ) $(HIL_PROBE_ARGS)
+	UV_CACHE_DIR='$(abspath build/uv-cache)' \
+		$(UV) run --no-project --with bleak==3.0.2 python tools/ble_gatt_test.py
+
 probes:
 	$(NSX) probes
+
+ble-controller-check: flash-tools
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) check
+
+ble-controller-install: flash-tools
+	@test -n '$(BLE_CONTROLLER_OTA)' || \
+		{ echo 'Set BLE_CONTROLLER_OTA=/path/to/cm4_ble_v1p2_ota.bin'; exit 2; }
+	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
+		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) install \
+		--confirm-radio-update '$(BLE_CONTROLLER_OTA)'
 
 commands:
 	$(NSX_ENV) $(NSX) commands
@@ -197,12 +270,12 @@ coverage: dev-tools
 		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 100
 
 format: dev-tools
-	$(CLANG_FORMAT) -i src/*.c src/*.h tests/*.c
+	$(CLANG_FORMAT) -i src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
 	$(RUFF) check --fix tools tests
 	$(RUFF) format tools tests
 
 format-check: dev-tools
-	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h tests/*.c
+	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
 
 python-lint: dev-tools
 	$(RUFF) check tools tests

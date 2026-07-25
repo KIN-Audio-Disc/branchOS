@@ -48,5 +48,11 @@ Thumbs.db
 
 # Generated module sources are reproducible from nsx.lock.
 /modules/ns-cmsis-nn/
+/modules/neuralspot-ble-sdk/
 /modules/nsx-ambiq-sdk/
 /modules/nsx-pmu-armv8m/
+
+# Ghidra project transients (session locks / decompiler temp files)
+/ghidra/*.lock
+/ghidra/*.lock~
+/ghidra/**/tmp*.ps
