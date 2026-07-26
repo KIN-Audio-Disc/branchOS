@@ -1,0 +1,42 @@
+{
+  "config": "MicroZip-SVDF-600K",
+  "generated_by": "microzip/python/export/build.py",
+  "neural_weight_bytes": 562368,
+  "aux_bytes": 44108,
+  "sections_bytes": {
+    "stem": 21760,
+    "a0": 14480,
+    "a1": 14480,
+    "b0": 34944,
+    "b1": 35456,
+    "b2": 35968,
+    "b3": 36480,
+    "c0": 59360,
+    "c1": 61920,
+    "c2": 97760,
+    "bridge": 102400,
+    "ds_ab": 5520,
+    "ds_bc": 10880,
+    "ctc": 30720,
+    "endpoint": 240
+  },
+  "svdf_state_bytes": 75776,
+  "spec_estimate_bytes": 563200,
+  "spec_range_bytes": [
+    512000,
+    614400
+  ],
+  "within_spec_range": true,
+  "deviation_pct": -0.15,
+  "nvm_budget": {
+    "neural_weights_target": 819200,
+    "neural_weights_hard_limit": 921600,
+    "aux_hard_limit": 112640,
+    "within_budget": true
+  },
+  "sram": {
+    "activation_buffer_bytes": 3072,
+    "conv_history_bytes": 5840,
+    "svdf_state": 75776
+  }
+}

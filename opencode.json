@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "mlx": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local MLX",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "apiKey": "local"
+      },
+      "models": {
+        "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit": {
+          "name": "Qwen3 Coder 30B A3B MLX 4-bit"
+        }
+      }
+    }
+  },
+  "model": "mlx/mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit"
+}
