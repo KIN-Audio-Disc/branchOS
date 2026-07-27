@@ -32,6 +32,11 @@ typedef enum
 
 void mz_rtt_init(void);
 
+/* Address of the RTT control block. The host resolves the `_mz_rtt_cb` symbol
+ * from the ELF and hands the same address to J-Link, which is more reliable
+ * than letting J-Link scan RAM for the ID string. */
+const void *mz_rtt_control_block(void);
+
 /* Bytes available from the host on the PCM channel. */
 uint32_t mz_rtt_pcm_available(void);
 

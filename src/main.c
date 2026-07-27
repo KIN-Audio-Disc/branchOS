@@ -8,6 +8,8 @@
 #include "arm_nn_types.h"
 #include "cmsis_nn_smoke.h"
 #include "nsx_core.h"
+#include "mz_bridge.h"
+#include "phase0.h"
 
 #if !defined(NS_CMSIS_NN)
 #error "This template requires AmbiqAI/ns-cmsis-nn (heliaCORE)"
@@ -54,6 +56,29 @@ int main(void) {
     }
 
     printf("[INFO] CMSIS-NN smoke test: PASS\r\n");
+
+#if defined(MZ_RUN_PHASE0)
+    //
+    // Phase 0 takes ~13 minutes (a 10-minute turboSPOT endurance run plus the
+    // kernel sweep at both perf modes), so it is opt-in: the results are
+    // recorded in microzip/reports/ and only need re-measuring when the clock
+    // configuration, the toolchain flags or the kernel revision change.
+    //
+    printf("[INFO] Starting Phase 0 feasibility measurements...\r\n");
+    phase0_run_all();
+    printf("\r\n[INFO] Phase 0 complete.\r\n");
+#endif
+
+#if defined(MZ_ASR_BRIDGE)
+    //
+    // ASR bridge build: the microphone test owns the device. app_runtime_start()
+    // is deliberately not called, which lets --gc-sections drop the display,
+    // WASM and BLE statics -- without that the model state does not fit in SRAM.
+    //
+    printf("[INFO] MicroZip ASR bridge build; creative runtime not started\r\n");
+    mz_bridge_run();
+    nsx_core_fail_loop();
+#endif
 
     if (!app_runtime_start()) {
         printf("[FATAL] application runtime stopped\r\n");

@@ -3,9 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "am_mcu_apollo.h"
 #include "arm_nnfunctions.h"
 #include "arm_nn_types.h"
+#include "core_cm55.h"
 
 #include "nsx_system.h"
 
@@ -17,14 +17,13 @@
 #define ENDURANCE_MINUTES 10
 #define ENDURANCE_LOG_INTERVAL_SEC 5
 
-static uint32_t g_cycle_overflow;
+#define SRAM_BSS __attribute__((section(".sram_bss")))
 
 static void cycle_init(void)
 {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     DWT->CYCCNT = 0;
-    g_cycle_overflow = 0;
 }
 
 static uint32_t cycle_now(void)
@@ -40,15 +39,6 @@ static uint64_t cycle_since(uint32_t start)
         return (uint64_t)(UINT32_MAX - start + now + 1);
     }
     return (uint64_t)(now - start);
-}
-
-static void cycle_sync(void)
-{
-    uint32_t now = DWT->CYCCNT;
-    if (now < cycle_now())
-    {
-        g_cycle_overflow++;
-    }
 }
 
 static float cycles_to_us(uint64_t cycles, uint32_t freq_hz)
@@ -126,14 +116,14 @@ static void bench_header(const char *name)
 static int64_t bench_run_svdf_s8(int32_t in_ch, int32_t units, int32_t rank,
                                   int32_t memory, int32_t iterations)
 {
-    alignas(16) static int8_t input[256];
-    alignas(16) static int8_t state[65536];
-    alignas(16) static int8_t wf[65536];
-    alignas(16) static int8_t wt[65536];
-    alignas(16) static int32_t bias[256];
-    alignas(16) static int8_t output[256];
-    alignas(16) static int32_t buf_a[256 * 2];
-    alignas(16) static int32_t buf_b[256];
+    alignas(16) static SRAM_BSS int8_t input[256];
+    alignas(16) static SRAM_BSS int8_t state[65536];
+    alignas(16) static SRAM_BSS int8_t wf[65536];
+    alignas(16) static SRAM_BSS int8_t wt[65536];
+    alignas(16) static SRAM_BSS int32_t bias[256];
+    alignas(16) static SRAM_BSS int8_t output[256];
+    alignas(16) static SRAM_BSS int32_t buf_a[256 * 2];
+    alignas(16) static SRAM_BSS int32_t buf_b[256];
 
     int32_t feature_batches = units * rank;
     int32_t state_elems = feature_batches * memory;
@@ -142,7 +132,7 @@ static int64_t bench_run_svdf_s8(int32_t in_ch, int32_t units, int32_t rank,
         units > 256 || memory > 64)
     {
         printf("[PHASE0] SKIP svdf_s8 %dx%dx%dx%d: buffer too large\r\n",
-               in_ch, units, rank, memory);
+               (int)in_ch, (int)units, (int)rank, (int)memory);
         return -1;
     }
 
@@ -175,13 +165,13 @@ static int64_t bench_run_svdf_s8(int32_t in_ch, int32_t units, int32_t rank,
     cmsis_nn_context out_ctx = {buf_b, (int32_t)sizeof(buf_b)};
 
     int32_t scratch_needed = arm_svdf_s8_get_buffer_size(&wf_dims);
-    alignas(16) static uint8_t scratch[16384];
+    alignas(16) static SRAM_BSS uint8_t scratch[16384];
     cmsis_nn_context ctx = {scratch, scratch_needed};
 
     if (scratch_needed > (int32_t)sizeof(scratch))
     {
         printf("[PHASE0] SKIP svdf_s8 %dx%dx%dx%d: scratch %d > 16384\r\n",
-               in_ch, units, rank, memory, scratch_needed);
+               (int)in_ch, (int)units, (int)rank, (int)memory, (int)scratch_needed);
         return -1;
     }
 
@@ -204,14 +194,14 @@ static int64_t bench_run_svdf_s8(int32_t in_ch, int32_t units, int32_t rank,
 static int64_t bench_run_svdf_s16(int32_t in_ch, int32_t units, int32_t rank,
                                    int32_t memory, int32_t iterations)
 {
-    alignas(16) static int8_t input[256];
-    alignas(16) static int16_t state[65536];
-    alignas(16) static int8_t wf[65536];
-    alignas(16) static int16_t wt[65536];
-    alignas(16) static int32_t bias[256];
-    alignas(16) static int8_t output[256];
-    alignas(16) static int32_t buf_a[256 * 2];
-    alignas(16) static int32_t buf_b[256];
+    alignas(16) static SRAM_BSS int8_t input[256];
+    alignas(16) static SRAM_BSS int16_t state[65536];
+    alignas(16) static SRAM_BSS int8_t wf[65536];
+    alignas(16) static SRAM_BSS int16_t wt[65536];
+    alignas(16) static SRAM_BSS int32_t bias[256];
+    alignas(16) static SRAM_BSS int8_t output[256];
+    alignas(16) static SRAM_BSS int32_t buf_a[256 * 2];
+    alignas(16) static SRAM_BSS int32_t buf_b[256];
 
     int32_t feature_batches = units * rank;
     int32_t state_elems = feature_batches * memory;
@@ -263,11 +253,11 @@ static int64_t bench_run_svdf_s16(int32_t in_ch, int32_t units, int32_t rank,
 static int64_t bench_run_fc_s4(int32_t in_len, int32_t out_len,
                                 int32_t iterations)
 {
-    alignas(16) static int8_t input[256];
-    alignas(16) static int8_t weights[256 * 517 / 2];
-    alignas(16) static int32_t bias[517];
-    alignas(16) static int8_t output[517];
-    alignas(16) static uint8_t scratch[4096];
+    alignas(16) static SRAM_BSS int8_t input[256];
+    alignas(16) static SRAM_BSS int8_t weights[256 * 517 / 2];
+    alignas(16) static SRAM_BSS int32_t bias[517];
+    alignas(16) static SRAM_BSS int8_t output[517];
+    alignas(16) static SRAM_BSS uint8_t scratch[4096];
 
     fill_s8(input, in_len, 1);
     fill_s8(weights, (in_len * out_len + 1) / 2, 2);
@@ -304,11 +294,11 @@ static int64_t bench_run_fc_s4(int32_t in_len, int32_t out_len,
 static int64_t bench_run_fc_s8(int32_t in_len, int32_t out_len,
                                 int32_t iterations)
 {
-    alignas(16) static int8_t input[256];
-    alignas(16) static int8_t weights[256 * 256];
-    alignas(16) static int32_t bias[256];
-    alignas(16) static int8_t output[256];
-    alignas(16) static uint8_t scratch[4096];
+    alignas(16) static SRAM_BSS int8_t input[256];
+    alignas(16) static SRAM_BSS int8_t weights[256 * 256];
+    alignas(16) static SRAM_BSS int32_t bias[256];
+    alignas(16) static SRAM_BSS int8_t output[256];
+    alignas(16) static SRAM_BSS uint8_t scratch[4096];
 
     fill_s8(input, in_len, 1);
     fill_s8(weights, in_len * out_len, 2);
@@ -345,14 +335,14 @@ static int64_t bench_run_fc_s8(int32_t in_len, int32_t out_len,
 static int64_t bench_run_dw_conv(int32_t ch, int32_t kernel,
                                   int32_t iterations)
 {
-    alignas(16) static int8_t input[160 * 5];
-    alignas(16) static int8_t weights[160 * 5];
-    alignas(16) static int32_t bias[160];
-    alignas(16) static int32_t mult[160];
-    alignas(16) static int32_t shift[160];
-    alignas(16) static int8_t output[160];
-    alignas(16) static uint8_t scratch[8192];
-    alignas(16) static int32_t weight_sum[160];
+    alignas(16) static SRAM_BSS int8_t input[160 * 5];
+    alignas(16) static SRAM_BSS int8_t weights[160 * 5];
+    alignas(16) static SRAM_BSS int32_t bias[160];
+    alignas(16) static SRAM_BSS int32_t mult[160];
+    alignas(16) static SRAM_BSS int32_t shift[160];
+    alignas(16) static SRAM_BSS int8_t output[160];
+    alignas(16) static SRAM_BSS uint8_t scratch[8192];
+    alignas(16) static SRAM_BSS int32_t weight_sum[160];
 
     fill_s8(input, ch * kernel, 1);
     fill_s8(weights, ch * kernel, 2);
@@ -384,7 +374,7 @@ static int64_t bench_run_dw_conv(int32_t ch, int32_t kernel,
     if (need > (int32_t)sizeof(scratch))
     {
         printf("[PHASE0] SKIP dw_conv %dch k%d: scratch %d > %zu\r\n",
-               ch, kernel, need, sizeof(scratch));
+               (int)ch, (int)kernel, (int)need, sizeof(scratch));
         return -1;
     }
 
@@ -410,14 +400,14 @@ static int64_t bench_run_conv2d(int32_t in_h, int32_t in_w, int32_t in_ch,
                                  int32_t stride_h, int32_t stride_w,
                                  int32_t iterations)
 {
-    alignas(16) static int8_t input[64 * 5];
-    alignas(16) static int8_t weights[32 * 5 * 5];
-    alignas(16) static int32_t bias[32];
-    alignas(16) static int32_t mult[32];
-    alignas(16) static int32_t shift[32];
-    alignas(16) static int8_t output[32 * 3 * 32];
-    alignas(16) static uint8_t scratch[16384];
-    alignas(16) static int32_t weight_sum_scratch[256];
+    alignas(16) static SRAM_BSS int8_t input[64 * 5];
+    alignas(16) static SRAM_BSS int8_t weights[32 * 5 * 5];
+    alignas(16) static SRAM_BSS int32_t bias[32];
+    alignas(16) static SRAM_BSS int32_t mult[32];
+    alignas(16) static SRAM_BSS int32_t shift[32];
+    alignas(16) static SRAM_BSS int8_t output[32 * 3 * 32];
+    alignas(16) static SRAM_BSS uint8_t scratch[16384];
+    alignas(16) static SRAM_BSS int32_t weight_sum_scratch[256];
 
     fill_s8(input, in_h * in_w * in_ch, 1);
     fill_s8(weights, out_ch * kh * kw * in_ch, 2);
@@ -441,7 +431,6 @@ static int64_t bench_run_conv2d(int32_t in_h, int32_t in_w, int32_t in_ch,
 
     int32_t out_h = (in_h + 2 * p.padding.h - kh) / stride_h + 1;
     int32_t out_w = (in_w + 2 * p.padding.w - kw) / stride_w + 1;
-    int32_t out_size = out_h * out_w * out_ch;
 
     cmsis_nn_dims in_dims = d4(1, in_h, in_w, in_ch);
     cmsis_nn_dims filt_dims = d4(out_ch, kh, kw, in_ch);
@@ -453,7 +442,7 @@ static int64_t bench_run_conv2d(int32_t in_h, int32_t in_w, int32_t in_ch,
     if (need > (int32_t)sizeof(scratch))
     {
         printf("[PHASE0] SKIP conv2d %dx%dx%d->%d: scratch %d > %zu\r\n",
-               in_h, in_w, in_ch, out_ch, need, sizeof(scratch));
+               (int)in_h, (int)in_w, (int)in_ch, (int)out_ch, (int)need, sizeof(scratch));
         return -1;
     }
 
@@ -486,9 +475,9 @@ static void bench_report(const char *name, int64_t total_cycles,
     float us_per = cycles_to_us((uint64_t)total_cycles / (uint64_t)iterations, freq_hz);
     float mmacs = (float)macs_per_call * (float)iterations /
                   (cycles_to_ms((uint64_t)total_cycles, freq_hz) * 1e3f);
-    printf("[PHASE0]   %s: %lld cyc/%d iter = %.0f cyc/call, "
+    printf("[PHASE0]   %s: %lld cyc/%ld iter = %.0f cyc/call, "
            "%.1f us/call, %.1f MMAC/s  (%lld MACs/call)\r\n",
-           name, (long long)total_cycles, iterations,
+           name, (long long)total_cycles, (long)iterations,
            (double)cycles_per, (double)us_per, (double)mmacs,
            (long long)macs_per_call);
 }
@@ -589,11 +578,11 @@ static bool phase0_turbospot(void)
     printf("[PHASE0] Running MVE int8 matmul (FC_s8 144x144) for %d min at %lu Hz\r\n",
            ENDURANCE_MINUTES, freq);
 
-    alignas(16) static int8_t input[144];
-    alignas(16) static int8_t weights[144 * 144];
-    alignas(16) static int32_t bias[144];
-    alignas(16) static int8_t output[144];
-    alignas(16) static uint8_t scratch[4096];
+    alignas(16) static SRAM_BSS int8_t input[144];
+    alignas(16) static SRAM_BSS int8_t weights[144 * 144];
+    alignas(16) static SRAM_BSS int32_t bias[144];
+    alignas(16) static SRAM_BSS int8_t output[144];
+    alignas(16) static SRAM_BSS uint8_t scratch[4096];
 
     fill_s8(input, 144, 1);
     fill_s8(weights, 144 * 144, 2);
@@ -621,19 +610,19 @@ static bool phase0_turbospot(void)
                                &out_dims, output);
     }
 
-    uint64_t total_cycles = 0;
     uint64_t total_macs = 0;
     uint32_t start_cycle = cycle_now();
     uint32_t last_log_cycle = start_cycle;
-    uint32_t start_tick = nsx_time_ms();
-    uint32_t last_log_ms = 0;
+    uint64_t last_log_cycles_total = 0;
+    uint64_t last_log_macs = 0;
     uint64_t iter_count = 0;
     uint32_t max_clock = freq;
     uint32_t min_clock = freq;
     bool throttled = false;
-    uint32_t throttle_time_ms = 0;
+    uint32_t throttle_cycles = 0;
+    bool done = false;
 
-    while (true)
+    while (!done)
     {
         arm_fully_connected_s8(&ctx, &p, &qp, &in_dims, input,
                                &filt_dims, weights, &bias_dims, bias,
@@ -642,53 +631,52 @@ static bool phase0_turbospot(void)
         total_macs += 144 * 144;
 
         uint32_t elapsed_cycles = (uint32_t)cycle_since(last_log_cycle);
-        uint32_t elapsed_ms = nsx_time_ms() - start_tick;
 
         if (elapsed_cycles > freq * ENDURANCE_LOG_INTERVAL_SEC)
         {
-            uint32_t now_cycle = cycle_now();
             uint64_t delta = cycle_since(last_log_cycle);
-            total_cycles += delta;
-            last_log_cycle = now_cycle;
+            last_log_cycle = cycle_now();
+            last_log_cycles_total += delta;
 
             uint32_t clk = get_clock();
             if (clk > max_clock) max_clock = clk;
             if (clk < min_clock) min_clock = clk;
 
-            float dt_s = (float)(elapsed_ms - last_log_ms) / 1000.0f;
-            float mmacs = (float)(144 * 144) * (float)iter_count /
-                          ((float)elapsed_ms / 1000.0f * 1e6f);
-            uint32_t it_per_s = (uint32_t)((float)iter_count / ((float)elapsed_ms / 1000.0f));
+            uint64_t macs_this_interval = total_macs - last_log_macs;
+            float interval_s = (float)delta / (float)freq;
+            float mmacs = (float)macs_this_interval / (interval_s * 1e6f);
+            uint32_t it_per_s = (uint32_t)((float)iter_count / interval_s);
 
-            printf("[PHASE0] t=%lu s  clock=%lu Hz  iter=%llu  "
+            uint64_t total_s = last_log_cycles_total / freq;
+
+            printf("[PHASE0] t=%llu s  clock=%lu Hz  iter=%llu  "
                    "it/s=%lu  MMAC/s=%.1f\r\n",
-                   (unsigned long)(elapsed_ms / 1000),
+                   (unsigned long long)total_s,
                    (unsigned long)clk,
                    (unsigned long long)iter_count,
                    (unsigned long)it_per_s,
                    (double)mmacs);
 
-            last_log_ms = elapsed_ms;
+            last_log_macs = total_macs;
             iter_count = 0;
 
             if (clk < freq && !throttled)
             {
                 throttled = true;
-                throttle_time_ms = elapsed_ms;
-                printf("[PHASE0] *** THROTTLED at t=%lu s (clock dropped to %lu Hz)\r\n",
-                       (unsigned long)(elapsed_ms / 1000), (unsigned long)clk);
+                throttle_cycles = (uint32_t)(last_log_cycles_total - delta);
+                printf("[PHASE0] *** THROTTLED at t=%llu s (clock dropped to %lu Hz)\r\n",
+                       (unsigned long long)(throttle_cycles / freq), (unsigned long)clk);
             }
 
-            if (elapsed_ms >= (uint32_t)ENDURANCE_MINUTES * 60 * 1000)
+            if (total_s >= (uint32_t)ENDURANCE_MINUTES * 60)
             {
-                break;
+                done = true;
             }
         }
     }
 
-    uint32_t final_ms = nsx_time_ms() - start_tick;
     uint64_t final_cycles = cycle_since(start_cycle);
-    float final_seconds = (float)final_ms / 1000.0f;
+    float final_seconds = (float)final_cycles / (float)freq;
 
     printf("\r\n[PHASE0] === 0.1 turboSPOT endurance -- RESULTS ===\r\n");
     printf("[PHASE0] Duration: %.1f s\r\n", (double)final_seconds);
@@ -699,14 +687,14 @@ static bool phase0_turbospot(void)
     printf("[PHASE0] Throttled: %s", throttled ? "YES" : "NO");
     if (throttled)
     {
-        printf(" at t=%lu s", (unsigned long)(throttle_time_ms / 1000));
+        printf(" at t=%llu s", (unsigned long long)((uint64_t)throttle_cycles / freq));
     }
     printf("\r\n");
     printf("[PHASE0] Total MACs: %llu\r\n", (unsigned long long)total_macs);
     printf("[PHASE0] Sustained MMAC/s: %.1f\r\n",
-           (double)(total_macs / (uint64_t)(final_seconds * 1e6f)));
+           (double)((double)total_macs / (final_seconds * 1e6)));
 
-    uint32_t mmac_class = (uint32_t)(total_macs / (uint64_t)(final_seconds * 1e6f));
+    uint32_t mmac_class = (uint32_t)((double)total_macs / (final_seconds * 1e6));
     if (mmac_class > 150)
     {
         printf("[PHASE0] GATE: > 150 MMAC/s -- full model IN SCOPE\r\n");
@@ -722,9 +710,9 @@ static bool phase0_turbospot(void)
 
     if (throttled)
     {
-        printf("\r\n[PHASE0] *** turboSPOT throttled at %lu s. "
+        printf("\r\n[PHASE0] *** turboSPOT throttled at %llu s. "
                "Sustained 96 MHz is the design baseline. ***\r\n",
-               (unsigned long)(throttle_time_ms / 1000));
+               (unsigned long long)((uint64_t)throttle_cycles / freq));
     }
 
     set_perf("LOW (96 MHz baseline)", NSX_PERF_LOW);

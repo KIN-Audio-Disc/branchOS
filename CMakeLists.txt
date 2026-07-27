@@ -9,6 +9,13 @@ set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
 option(AP510_ENABLE_BLE "Build the Cordio BLE stack and the KDP mirror" ON)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
+# The ASR bridge replaces the creative runtime rather than joining it: the
+# model needs the SRAM that display/WASM/BLE statics occupy, and --gc-sections
+# only reclaims it if main() never reaches app_runtime_start().
+option(AP510_ENABLE_MICROZIP_BRIDGE
+    "Boot straight into the MicroZip ASR RTT bridge instead of the creative runtime" OFF)
+# Phase 0 is a ~13-minute measurement, not something to run on every boot.
+option(AP510_RUN_PHASE0 "Run the MicroZip Phase 0 feasibility suite at startup" OFF)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
 option(AP510_ENABLE_USB_MSC "Expose the eMMC as a USB mass-storage drive" ON)
 option(AP510_PRESERVE_BLE_FLASH
@@ -19,7 +26,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
 # Keep the edit/build cycle short. Change this cache value to a semicolon-
 # separated list (for example "activation;convolution;nnsupport") or to ALL
 # once the application needs more heliaCORE/CMSIS-NN operators.
-set(NSX_CMSIS_NN_GROUPS "activation" CACHE STRING
+set(NSX_CMSIS_NN_GROUPS "activation;basicmath;convolution;fullyconnected;svd;nnsupport;transpose" CACHE STRING
     "ns-cmsis-nn operator groups compiled into the firmware")
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
@@ -125,11 +132,14 @@ target_compile_options(nsx_board_apollo510dL_evb_flags INTERFACE
     $<$<CONFIG:Debug>:-fno-fast-math>
 )
 
+add_subdirectory(microzip)
+
 add_executable(ap510dl_template
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
     src/main.c
     src/stdio_itm.c
+    microzip/src/phase0/phase0.c
 )
 
 target_sources(ap510dl_template PRIVATE
@@ -173,9 +183,30 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
-target_include_directories(ap510dl_template PRIVATE src third_party/fatfs)
+target_include_directories(ap510dl_template PRIVATE
+    src
+    third_party/fatfs
+    microzip/src
+    microzip/src/executor
+    microzip/src/model
+    microzip/src/frontend
+    microzip/src/decoder
+    microzip/src/app
+    microzip/src/bridge
+    microzip/src/phase0
+)
+
+if(AP510_ENABLE_MICROZIP_BRIDGE)
+    target_compile_definitions(ap510dl_template PRIVATE MZ_ASR_BRIDGE=1)
+endif()
+
+if(AP510_RUN_PHASE0)
+    target_compile_definitions(ap510dl_template PRIVATE MZ_RUN_PHASE0=1)
+endif()
+target_compile_definitions(ap510dl_template PRIVATE MZ_HOST_BUILD=0)
 
 target_link_libraries(ap510dl_template PRIVATE
+    microzip
     nsx::board_apollo510dL_evb
     nsx::runtime_core
     nsx::cmsis_nn

@@ -12,6 +12,8 @@ set(MZ_NS_CMSIS_NN "${CMAKE_CURRENT_SOURCE_DIR}/../modules/ns-cmsis-nn"
     CACHE PATH "Vendored Ambiq ns-cmsis-nn / heliaCORE tree")
 
 add_library(microzip STATIC
+    src/bridge/rtt_bridge.c
+    src/bridge/mz_bridge.c
     src/frontend/frontend.c
     src/frontend/frontend_tables.c
     src/executor/executor.c
@@ -26,6 +28,15 @@ target_include_directories(microzip PUBLIC
     src/app src/executor src/model src/frontend src/decoder
     "${MZ_NS_CMSIS_NN}/Include"
 )
+
+# The bridge touches CMSIS core registers (DWT) and the nsx perf-mode API, so
+# it needs the board and runtime interface targets for their include paths.
+# Guarded by TARGET checks so the library still configures standalone.
+foreach(_mz_dep nsx::board_${NSX_BOARD} nsx::runtime_core nsx::cmsis_nn)
+    if(TARGET ${_mz_dep})
+        target_link_libraries(microzip PUBLIC ${_mz_dep})
+    endif()
+endforeach()
 
 # §11 build configuration. ARM_NN_ENABLE_F32/F16 stay off: the model is integer
 # only, and the float kernels are pure image size.

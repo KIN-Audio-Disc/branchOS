@@ -15,6 +15,27 @@ make -C tests/host check               # bit-exactness, decoder, stream, 30-min 
 ../microzip/tools/ci_no_alloc.sh       # §0 rule 2 gate
 ```
 
+## On target
+
+```bash
+# build the ASR bridge image (boots straight into the mic test, no creative runtime)
+nsx configure --app-dir . --build-dir build/mzasr --frozen
+cmake -B build/mzasr -DAP510_ENABLE_MICROZIP_BRIDGE=ON
+nsx build --app-dir . --build-dir build/mzasr --frozen
+
+# flash (~4 min for a full 1 MB image; add --full to force every sector)
+.venv/bin/python tools/ap510l_flash.py build/mzasr/ap510dl_template.bin
+
+# talk to it
+microzip/tools/mic_bridge.py --list-mics
+microzip/tools/mic_bridge.py --mic 1 --seconds 15
+microzip/tools/mic_bridge.py --wav note.wav        # deterministic replay
+microzip/tools/mic_bridge.py --self-test           # host checks, no probe needed
+```
+
+Add `-DAP510_RUN_PHASE0=ON` to re-run the ~13-minute feasibility suite; read it
+with `make view`.
+
 ## State
 
 | | |
@@ -24,7 +45,9 @@ make -C tests/host check               # bit-exactness, decoder, stream, 30-min 
 | SVDF streaming state | 74.0 KiB |
 | Bit-exact vs Python reference | 9/9 kernels, 6/6 end-to-end steps |
 | 30-minute soak | 22 500 encoder steps, no state at the rails |
-| Phase 0 (on-target feasibility) | **not run — no hardware** |
+| Phase 0 gate | **358.3 MMAC/s sustained @ 96 MHz** — full model in scope |
+| Low-rate interval (§8.3, < 64 ms) | **47.4 ms** on target |
+| Live-microphone real-time factor | **0.597**, 0 dropped hops |
 | Training | not started; weights are deterministic placeholders |
 
 Read `reports/build_status.md` before trusting any of the above — it lists

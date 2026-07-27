@@ -17,8 +17,7 @@
 #include <string.h>
 
 #if defined(__ARM_ARCH) && !defined(MZ_HOST_BUILD)
-#include "am_mcu_apollo.h"
-#define MZ_BARRIER() __DMB()
+#define MZ_BARRIER() __asm volatile("dmb" ::: "memory")
 #else
 #define MZ_BARRIER() ((void)0)
 #endif
@@ -64,6 +63,8 @@ static char ctl_buf[MZ_RTT_CTL_BYTES];
 mz_rtt_cb_t _mz_rtt_cb;
 
 static uint32_t g_dropped;
+
+const void *mz_rtt_control_block(void) { return &_mz_rtt_cb; }
 
 void mz_rtt_init(void)
 {

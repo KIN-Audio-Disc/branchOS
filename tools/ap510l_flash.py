@@ -275,6 +275,28 @@ def dirty_tail_sector_addresses(jlink, payload_size):
     return dirty
 
 
+def matching_sector_addresses(jlink, payload):
+    """Sectors whose current contents already equal what we are about to write.
+
+    Erasing an 8 KiB MRAM sector costs ~1.5 s on this part, and programming is
+    comparatively cheap, so a full 1 MiB image spends minutes erasing bytes
+    that did not change between builds. Reading the partition back first and
+    skipping the sectors that already match turns an incremental reflash into
+    seconds. verify_partition() still checks the whole partition afterwards,
+    so a wrongly skipped sector is caught before the target is restarted.
+    """
+    matching = set()
+    sector_count = math.ceil(len(payload) / SECTOR_SIZE)
+    for sector in range(sector_count):
+        offset = sector * SECTOR_SIZE
+        address = FLASH_BASE + offset
+        block = payload[offset : offset + SECTOR_SIZE]
+        expected = block + b"\xff" * (SECTOR_SIZE - len(block))
+        if read_exact(jlink, address, SECTOR_SIZE) == expected:
+            matching.add(address)
+    return matching
+
+
 def verify_partition(jlink, payload):
     for offset in range(0, APP_MAX_SIZE, VERIFY_CHUNK):
         address = FLASH_BASE + offset
@@ -314,14 +336,18 @@ def start_application(jlink):
     print("Issued SYSRESETREQ; application restarted from the flash vectors")
 
 
-def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False):
+def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False, full=False):
     jlink.halt()
     validate_target(jlink, allow_unsupported_target)
 
+    unchanged = set() if full else matching_sector_addresses(jlink, payload)
     dirty_tail = dirty_tail_sector_addresses(jlink, len(payload))
-    erase_addresses = erase_sector_addresses(len(payload)) + dirty_tail
+    erase_addresses = [
+        address for address in erase_sector_addresses(len(payload)) if address not in unchanged
+    ] + dirty_tail
     print(
         f"Flash plan: {len(payload)} payload bytes, {len(erase_addresses)} sectors to erase, "
+        f"{len(unchanged)} sectors already current (skipped), "
         f"{len(dirty_tail)} stale tail sectors to clean"
     )
 
@@ -360,6 +386,8 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
             print(f"Cleared stale MRAM page at 0x{address:08x}")
 
         for offset in range(0, len(payload), PROGRAM_CHUNK):
+            if FLASH_BASE + offset in unchanged:
+                continue
             block = payload[offset : offset + PROGRAM_CHUNK]
             # The Apollo510L FLM programs a complete 8 KiB MRAM page even when
             # its byte-count argument describes a shorter final block.  Fill
@@ -406,6 +434,11 @@ def main():
         help="override the pinned Apollo DFP 1.5.4 FLM checksum",
     )
     parser.add_argument(
+        "--full",
+        action="store_true",
+        help="erase and reprogram every sector instead of only the changed ones",
+    )
+    parser.add_argument(
         "--allow-unsupported-target",
         action="store_true",
         help="override the Apollo510D Lite identity check",
@@ -436,7 +469,9 @@ def main():
 
     try:
         connect(jlink, args.serial)
-        flash_target(jlink, payload, image, symbols, args.allow_unsupported_target)
+        flash_target(
+            jlink, payload, image, symbols, args.allow_unsupported_target, full=args.full
+        )
     finally:
         if jlink.opened():
             jlink.close()

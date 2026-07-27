@@ -19,8 +19,9 @@ cd microzip/python && python3 -m export.build && make -C ../tests/host check
 | No external storage access on the inference path | **PASS** | by construction; all weights are `const` in NVM |
 | Neural weights + constants ≤ 1 010 KiB | **PASS** | 549.2 KiB weights + 43.1 KiB aux = 592.3 KiB |
 | ASR working set ≤ 512 KiB SRAM | **PASS (partial)** | 74 KiB SVDF state + 5.7 KiB conv history + 3 KiB activations + 32 KiB scratch cap; audio rings and decoder buffers included, frontend workspace measured on target |
-| Total image ≤ 2 048 KiB | **not measured** | needs a target link |
-| Worst-case low-rate interval < 64 ms at sustained clock | **not measured** | Phase 0 |
+| Total image ≤ 2 048 KiB | **PASS** | 1 023 824 B text+data linked into the 1 179 648 B app partition |
+| Worst-case low-rate interval < 64 ms at sustained clock | **PASS** | 47.4 ms/interval measured on target at 96 MHz (`phase0_kernels.md`) |
+| Real-time on target with a live microphone | **PASS** | RTF 0.597, 0 dropped hops, 4.44 s of MacBook mic audio over the RTT bridge |
 | Beam beats greedy by ≥ 10% relative | **not measured** | needs a trained model and a test set |
 | Committed prefixes never retracted | **PASS** | `tests/host/test_decoder.c` |
 | WER targets | **not measured** | needs training (§9) |
@@ -36,8 +37,13 @@ cd microzip/python && python3 -m export.build && make -C ../tests/host check
    `python3 -m export.build --config MicroZip-SVDF-v1.1` to regenerate the full
    figure.
 
-2. **Phase 0 was not run** — no hardware in this session. See
-   `phase0_status.md` for what that invalidates and what it does not.
+2. **Phase 0 has now been run on hardware.** `phase0_clock.md` and
+   `phase0_kernels.md` carry the measurements; `phase0_status.md` is superseded
+   except for §0.3, the int4 disassembly check, which is still open. The gate
+   came back at **358.3 MMAC/s sustained**, above the 150 MMAC/s threshold, so
+   the full model is in scope on compute grounds. turboSPOT never engaged —
+   `SystemCoreClock` reads 96 MHz in both perf modes — so every timing figure is
+   at the sustained clock, which is what §1 asks for anyway.
 
 3. **Weights are generated, not trained.** §9 training does not exist yet. The
    weights are deterministic from a fixed seed so that every system-level
@@ -51,6 +57,22 @@ cd microzip/python && python3 -m export.build && make -C ../tests/host check
 
 5. **PCEN is kept** (§5 permits a log-mel + CMN fallback). It is numerically
    stable in the host test; the §15 question 5 decision needs real audio.
+
+## On-target status
+
+The firmware boots straight into `mz_bridge_run()` when built with
+`-DAP510_ENABLE_MICROZIP_BRIDGE=ON`, streaming microphone audio in over a
+J-Link RTT down-channel and returning transcript, endpoints and timing. The
+creative runtime is deliberately not started in that build: `--gc-sections`
+then drops the display/WASM/BLE statics, which is what makes the model state
+fit (bss 1 964 868 → 1 210 484 bytes).
+
+**The transcript is not English.** The weights are still the deterministic
+placeholders from `python/export/weights.py`, so the decoder emits well-formed
+wordpiece sequences that mean nothing. What the on-target run demonstrates is
+that the frontend, executor, all 9 kernels, the scheduler, the decoder and the
+endpointer run in real time on the target against live audio without dropping a
+hop. Accuracy needs §9 training and is not claimed.
 
 ## Two bugs the bit-exactness harness caught
 
