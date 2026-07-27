@@ -63,7 +63,17 @@ STAT samples=71040 frames=442 steps=56 notes=1 drops=0 msgdrop=0
 | Host write stalls | — | 0 (no back-pressure) | — |
 
 4 549 950 cycles per 12.5 Hz encoder step at 96 MHz = 47.4 ms against an 80 ms
-budget. This includes the frontend (DC block, integer FFT, mel, PCEN), which the
+budget. It is self-consistent with the independently computed RTF: 0.597 x 80 ms
+= 47.8 ms.
+
+Read `cyc_step` only from the first run after a power-on. Until the fix in
+`mz_bridge.c`, `MZ_CMD_RESET` zeroed the cycle accumulator but not the step
+counter, so every later run divided a fresh numerator by a cumulative
+denominator and reported a `cyc_step` several times too low. `rtf` was never
+affected -- both of its terms reset together -- which is why the two agreeing
+is the check that matters.
+
+The 47.4 ms includes the frontend (DC block, integer FFT, mel, PCEN), which the
 kernel table above does not cover — the encoder kernels alone account for
 roughly 20 ms of it.
 

@@ -29,3 +29,8 @@ bool mz_app_note_complete(void);
 int32_t mz_app_note_text(char *out, int32_t cap);
 void mz_app_begin_note(void);
 const mz_app_stats_t *mz_app_stats(void);
+
+/* Zero the counters. Must be paired with whatever resets the caller's own
+ * cycle accounting: a cycle total divided by a step count that survived the
+ * reset is silently meaningless. */
+void mz_app_reset_stats(void);

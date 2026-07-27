@@ -111,3 +111,5 @@ void mz_app_begin_note(void)
 }
 
 const mz_app_stats_t *mz_app_stats(void) { return &stats; }
+
+void mz_app_reset_stats(void) { memset(&stats, 0, sizeof(stats)); }

@@ -136,8 +136,13 @@ void mz_bridge_run(void)
             {
             case MZ_CMD_RESET:
                 mz_app_begin_note();
+                /* Reset the frame/step counters with the cycle counter:
+                 * cyc_step divides one by the other, so resetting only the
+                 * numerator understates it on every run after the first. */
+                mz_app_reset_stats();
                 g_busy_cycles = 0;
                 g_samples = 0;
+                g_notes = 0;
                 emit("RDY reset\n");
                 break;
             case MZ_CMD_STATS:
