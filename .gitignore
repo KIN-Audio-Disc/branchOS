@@ -56,3 +56,4 @@ Thumbs.db
 /ghidra/*.lock
 /ghidra/*.lock~
 /ghidra/**/tmp*.ps
+desktop/build/
