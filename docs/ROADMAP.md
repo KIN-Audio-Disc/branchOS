@@ -9,18 +9,31 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 
 ## Phase 1 — Music player MVP
 
-**Composite USB** (MSC + CDC ACM on the native USB-C port)
-- MSC: drag-and-drop file transfer, replaces the old metadata-on-disconnect mechanism
+**Composite USB** (MSC + CDC ACM on the native USB-C port)  ✅ DONE
+- MSC: drag-and-drop file transfer
 - CDC: data/sync endpoint for the desktop companion app
 
-**Desktop sync app** (raylib, C)
-- Communicates over USB CDC
-- Catalog management: add tracks, edit metadata + cover art
-- No on-device ID3 scanning — metadata lives in the catalog
+**CDC protocol handler** (firmware) ✅ DONE
+- Line-based text protocol over USB CDC
+- PUT, DEL, LIST, GET, COUNT, PING commands
+- Wired into USB task loop via RX callback
 
-**Catalog manager** (firmware)
-- Simple catalog: add, edit, delete entries with image + metadata
-- Store catalog alongside audio files on the FAT32 / eMMC volume
+**Catalog manager** (firmware) ✅ DONE
+- Catalog records written by desktop app over CDC
+- Store catalog file on the FAT32 / eMMC volume
+- Add, edit, delete operations with image + metadata
+
+**Desktop sync app** (raylib, C) ✅ DONE
+- Communicates over USB CDC
+- Three-tab UI: Devices, Library, Catalog
+- Device scanning, connection, ping verification
+- Apple-like clean design
+
+**MP3 playback** — dr_mp3 decoder, I2S DMA output, smooth volume
+- [ ] Integrate dr_mp3 single-file decoder
+- [ ] Wire I2S output via HAL
+- [ ] Volume control (smooth, zipper-free)
+- [ ] Play from catalog: seek, stop, next/previous
 
 **Ring tower navigation** (UI/UX)
 - Not a flat list or playlist — a vertical ring tower (like sunglass stands)
