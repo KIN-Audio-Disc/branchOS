@@ -326,19 +326,6 @@ static void library_task(void *context) {
 
     for (;;) {
 #if defined(AP510_ENABLE_USB_MSC)
-        /*
-         * Decide whether the host has let go.
-         *
-         * A mounted host polls TEST UNIT READY continuously, so a still access
-         * counter means it is gone. Waiting for an explicit eject is not enough:
-         * macOS unmounts without sending a START STOP UNIT the class forwards,
-         * which left the device permanently locked out of its own filesystem.
-         */
-        /*
-         * Remount once the host lets go of a volume it wrote to. Until then the
-         * device's view of the FAT is stale, and rescanning would build a
-         * catalog from directory data the host has already replaced.
-         */
         if (usb_msc_medium_dirty() && !usb_msc_host_owns_medium()) {
             usb_msc_clear_dirty();
             if (fs_storage_mount() == FS_STORAGE_OK) {
@@ -346,11 +333,6 @@ static void library_task(void *context) {
             }
         }
 #endif
-        /*
-         * Tag parsing and catalog population belong here next: the in-memory
-         * index is already usable, and now there is a filesystem to feed it
-         * without blocking audio or UI.
-         */
         vTaskDelay(pdMS_TO_TICKS(250U));
     }
 }
