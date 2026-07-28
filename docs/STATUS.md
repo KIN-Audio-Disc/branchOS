@@ -40,18 +40,12 @@ Last updated: 2026-07-28
 | **DONE** | Library integrated | 8 groups (activation, basicmath, convolution, fullyconnected, svd, nnsupport, transpose, softmax) | `nsx::cmsis_nn` linked |
 | **DONE** | MVE acceleration | `ARM_MATH_AUTOVECTORIZE` enables Helium C paths | Inline DSP asm disabled to avoid register conflict with MVE |
 
-### MicroZip ASR [`microzip/`]
+### MicroZip ASR — on `microzip-svdf-v1.1` branch only
 
-| Status | Component | Notes |
-|---|---|---|
-| **DONE** | Frontend | DC block, integer radix-2 FFT, mel, PCEN. Self-contained C, host-buildable |
-| **DONE** | Executor | Static schedule, 9 kernels, buffers |
-| **DONE** | Decoder | CTC prefix beam, bigram, endpointer, formatting |
-| DONE | Phase 0 feasibility | 358.3 MMAC/s sustained at 96 MHz (>150 target) |
-| DONE | Bridge (RTT) | Live mic → J-Link → transcript (host-side RTT) |
-| **PENDING** | Trained weights | Current weights are deterministic placeholders from fixed seed |
-| **PENDING** | Streaming on target with live audio | Bridge runs, but output is meaningless without trained weights |
-| **PENDING** | WER measurement | Requires trained model and test set |
+This branch contains the KIN foundation only. The ASR pipeline lives at
+`origin/microzip-svdf-v1.1`: frontend, executor, decoder, RTT bridge,
+Phase 0 validated at 358.3 MMAC/s, training code, keyword spotting.
+Trained weights and WER baseline are pending.
 
 ### Audio pipeline [`src/audio_service.c`]
 
@@ -75,19 +69,10 @@ Last updated: 2026-07-28
 
 ## Training Status
 
-| Milestone | Status | Notes |
-|---|---|---|
-| MicroZip architecture frozen | DONE | MicroZip-SVDF-600K per spec v1.1 |
-| Python integer reference (NumPy) | DONE | Bit-exact against C executor |
-| Weight export pipeline | DONE | `python/export/weights.py` |
-| §9 training dataset | **PENDING** | Not started |
-| §9 training loop | **PENDING** | Not started |
-| Trained tensor substitution | **PENDING** | Confined to `python/export/weights.py` once available |
-| WER targets defined | **PENDING** | Needs training and test set |
-| Quantization-aware training | **PENDING** | Current ops expect int8 weights |
+All ASR training work lives on `origin/microzip-svdf-v1.1`. This branch
+is focused on the KIN music player and audio DSP pipeline.
 
 ## Known Issues
 
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
-2. MicroZip frontend uses its own integer radix-2 FFT (not CMSIS-DSP) to remain host-buildable. A CMSIS-DSP FFT variant could be added under a compile-time switch.
-3. Training does not exist yet — all system-level tests pass with deterministic placeholder weights, but accuracy is unmeasured.
+2. Audio pipeline (`audio_service.c`) has no DSP processing — it is pure I/O passthrough between PDM capture and I2S playback. This is the P0 blocker.
