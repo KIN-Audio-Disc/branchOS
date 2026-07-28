@@ -13,5 +13,14 @@ the sandbox with elevated hardware access. This includes:
 Never interpret a sandboxed J-Link connection failure as a probe or target
 failure.
 
+## J-Link paths (macOS)
+
+J-Link is installed at `/Applications/SEGGER/JLink_V962/`.  Set
+`JLINK_ROOT` when invoking flash/debug targets:
+
+    make flash JLINK_ROOT=/Applications/SEGGER/JLink_V962
+
+On-board probe: AP510DLA-CBR, SWD, 4000 kHz.
+
 Read-only source inspection and USB/probe enumeration that do not open the
 J-Link interface may remain sandboxed.
