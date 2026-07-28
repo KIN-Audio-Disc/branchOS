@@ -1,0 +1,44 @@
+# Build outputs
+build/
+_build/
+artifacts/
+
+# Test patterns (thousands of tiny txt files, not needed for firmware)
+Testing/
+
+# Documentation (Doxygen output)
+Documentation/
+
+# Python wrapper
+cmsisdsp/
+PythonWrapper/
+pyproject.toml
+setup.py
+MANIFEST.in
+
+# C++ DSP library (dsppp) — not used in firmware
+dsppp/
+
+# Examples — not firmware
+Examples/
+
+# Scripts and tools
+Scripts/
+tools/
+gen_pack.sh
+check_pdsc.sh
+check_version_and_date.sh
+
+# Zephyr support
+zephyr/
+
+# ARM Ne10 (Neon fallback, unused on Cortex-M)
+Ne10/
+
+# CI/Platform configs
+vcpkg-configuration.json
+vcpkg-neon-configuration.json
+ARM.CMSIS-DSP.pdsc
+
+# Overivew/README only
+overview/
