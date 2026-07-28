@@ -20,6 +20,7 @@ add_library(ap510_tinyusb STATIC
     "${_ap510_tusb}/source/src/device/usbd.c"
     "${_ap510_tusb}/source/src/device/usbd_control.c"
     "${_ap510_tusb}/source/src/class/msc/msc_device.c"
+    "${_ap510_tusb}/source/src/class/cdc/cdc_device.c"
     "${_ap510_tusb}/ambiq_port/apollo5/dcd_apollo5.c"
 )
 
