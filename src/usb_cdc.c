@@ -15,9 +15,9 @@ bool usb_cdc_init(void) {
 }
 
 void usb_cdc_task(void) {
-    if (!tud_cdc_connected()) {
-        return;
-    }
+    /* Try to read regardless of tud_cdc_connected(). On macOS the DTR
+     * line state is not always asserted when /dev/cu.usbmodem is opened,
+     * so the connected check can filter out valid data. */
     if (s_rx_callback != NULL) {
         while (tud_cdc_available() > 0) {
             s_rx_length = tud_cdc_read(s_rx_buffer, sizeof(s_rx_buffer));
@@ -33,18 +33,12 @@ bool usb_cdc_connected(void) {
 }
 
 size_t usb_cdc_write(const void *data, size_t length) {
-    if (!tud_cdc_connected()) {
-        return 0;
-    }
     size_t written = tud_cdc_write(data, length);
     tud_cdc_write_flush();
     return written;
 }
 
 size_t usb_cdc_read(void *buffer, size_t max_length) {
-    if (!tud_cdc_connected()) {
-        return 0;
-    }
     return tud_cdc_read(buffer, max_length);
 }
 
