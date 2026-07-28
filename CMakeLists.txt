@@ -148,6 +148,7 @@ add_executable(ap510dl_template
 
 target_sources(ap510dl_template PRIVATE
     src/app_runtime.c
+    src/audio_player.c
     src/audio_service.c
     src/default_sketch.c
     src/display_service.c
@@ -187,7 +188,10 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
-target_include_directories(ap510dl_template PRIVATE src third_party/fatfs)
+target_include_directories(ap510dl_template PRIVATE
+    src
+    third_party/fatfs
+    third_party/dr_libs)
 
 target_link_libraries(ap510dl_template PRIVATE
     nsx::board_apollo510dL_evb
