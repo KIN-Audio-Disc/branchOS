@@ -40,6 +40,14 @@ endif()
 set(NSX_APP_MODULE_DIR_nsx_freertos
     "modules/nsx-ambiq-sdk/modules/nsx-freertos")
 
+# nsx-cmsis-dsp is a local module (not fetched by NSX) that provides
+# CMSIS-DSP v1.17.1 with Helium/MVE acceleration for audio processing.
+if(NOT nsx-cmsis-dsp IN_LIST NSX_APP_MODULES)
+    list(APPEND NSX_APP_MODULES nsx-cmsis-dsp)
+endif()
+set(NSX_APP_MODULE_DIR_nsx_cmsis_dsp
+    "modules/ns-cmsis-dsp/nsx")
+
 # Apollo510L may already contain valuable radio work in
 # 0x00530000..0x005fffff. Preserve it independently of whether BLE is part of
 # this build. AP510_PRESERVE_BLE_FLASH=OFF is an explicit reclaim operation;
@@ -84,6 +92,12 @@ nsx_bootstrap_app(
     BOARD "${NSX_BOARD}"
     MODULES ${NSX_APP_MODULES}
 )
+
+# When MVE is active, CMSIS-NN's hand-tuned DSP inline asm register
+# constraints become unsatisfiable. Prefer the auto-vectorizable C path.
+if(TARGET nsx_cmsis_nn)
+    target_compile_definitions(nsx_cmsis_nn PUBLIC ARM_MATH_AUTOVECTORIZE)
+endif()
 
 # One application. Each option adds a feature to it; none of them selects a
 # different runtime, and every combination links.
@@ -179,6 +193,7 @@ target_link_libraries(ap510dl_template PRIVATE
     nsx::board_apollo510dL_evb
     nsx::runtime_core
     nsx::cmsis_nn
+    nsx::cmsis_dsp
     "${NSX_BSP_LIB}"
     "${NSX_HAL_LIB}"
 )
