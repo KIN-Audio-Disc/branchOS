@@ -36,7 +36,9 @@ size_t usb_cdc_write(const void *data, size_t length) {
     if (!tud_cdc_connected()) {
         return 0;
     }
-    return tud_cdc_write(data, length);
+    size_t written = tud_cdc_write(data, length);
+    tud_cdc_write_flush();
+    return written;
 }
 
 size_t usb_cdc_read(void *buffer, size_t max_length) {
