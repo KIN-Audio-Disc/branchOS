@@ -15,6 +15,7 @@
 #include "kdp_stream.h"
 #include "kin_catalog.h"
 #if defined(AP510_ENABLE_USB_MSC)
+#include "usb_cdc.h"
 #include "usb_msc.h"
 #endif
 #include "kin_input.h"
@@ -309,12 +310,7 @@ static void library_task(void *context) {
     } else if (fs_storage_selftest() != FS_STORAGE_OK) {
         printf("[ERROR] filesystem mounted but failed its file round trip\r\n");
     } else if (kin_catalog_open() != KIN_CATALOG_OK) {
-        /*
-         * No catalog yet, or one this build cannot read. Build it now rather
-         * than starting with an empty library: the first boot after flashing
-         * should still show whatever is already on the card.
-         */
-        (void)kin_catalog_rebuild(NULL);
+        (void)kin_catalog_create();
     }
 
 #if defined(AP510_ENABLE_USB_MSC)
@@ -323,6 +319,7 @@ static void library_task(void *context) {
      * before the medium behind it is known good.
      */
     (void)usb_msc_init();
+    usb_cdc_init();
 #endif
 
     for (;;) {
@@ -344,14 +341,6 @@ static void library_task(void *context) {
             usb_msc_clear_dirty();
             if (fs_storage_mount() == FS_STORAGE_OK) {
                 printf("[INFO] fs: remounted after host writes\r\n");
-                /*
-                 * This is step three of the workflow: the host has finished
-                 * dropping files, so the catalog is rebuilt from what is
-                 * actually there now. Doing it here rather than continuously
-                 * is the point - while the host held the volume, its directory
-                 * data was the truth and ours was stale.
-                 */
-                (void)kin_catalog_rebuild(NULL);
             }
         }
 #endif
@@ -375,6 +364,7 @@ static void usb_task(void *context) {
     (void)context;
     for (;;) {
         usb_msc_task();
+        usb_cdc_task();
         vTaskDelay(1U);
     }
 }
