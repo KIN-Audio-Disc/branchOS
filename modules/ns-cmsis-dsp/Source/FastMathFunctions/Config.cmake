@@ -45,7 +45,8 @@ target_sources(CMSISDSP PRIVATE FastMathFunctions/arm_divide_q15.c)
 target_sources(CMSISDSP PRIVATE FastMathFunctions/arm_divide_q31.c)
 
 target_sources(CMSISDSP PRIVATE FastMathFunctions/arm_atan2_f32.c)
-target_sources(CMSISDSP PRIVATE FastMathFunctions/arm_atan2_q31.c)
+# GCC 15.2 ICE: arm_atan2_q31.c crashes at -O3 with MVE. Unused (f32 path).
+# target_sources(CMSISDSP PRIVATE FastMathFunctions/arm_atan2_q31.c)
 target_sources(CMSISDSP PRIVATE FastMathFunctions/arm_atan2_q15.c)
 
 

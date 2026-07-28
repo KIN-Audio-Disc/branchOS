@@ -46,6 +46,8 @@ endif()
 add_subdirectory("${NS_CMSIS_DSP_ROOT}/Source"
     "${CMAKE_CURRENT_BINARY_DIR}/cmsis-dsp-source")
 
+
+
 # --- Alias to NSX conventions ---
 set_target_properties(CMSISDSP PROPERTIES EXPORT_NAME cmsis_dsp)
 add_library(nsx::cmsis_dsp ALIAS CMSISDSP)

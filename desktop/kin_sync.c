@@ -1,11 +1,22 @@
 #include "kin_sync.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <termios.h>
 #include <unistd.h>
+
+/*
+ * macOS enumerates two serial ports when the KIN player is connected:
+ *
+ *   /dev/cu.usbmodemXXXX        — native USB CDC ACM (the one we want)
+ *   /dev/cu.usbmodemAP510DL...  — JLink debug serial (not our protocol)
+ *
+ * We prefer the native CDC port.  The JLink port will open and accept a
+ * PING but won't respond with OK — we detect and reject it.
+ */
 
 bool kin_device_scan(kin_device_t *devices, int max_count, int *count) {
     *count = 0;
@@ -14,29 +25,46 @@ bool kin_device_scan(kin_device_t *devices, int max_count, int *count) {
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL && *count < max_count) {
-        if (strstr(entry->d_name, "cu.usbmodem") != NULL) {
-            kin_device_t *dev = &devices[*count];
-            snprintf(dev->port_name, sizeof(dev->port_name),
-                     "/dev/%s", entry->d_name);
-            dev->fd = -1;
-            dev->connected = false;
-            (*count)++;
+        if (strstr(entry->d_name, "cu.usbmodem") == NULL) continue;
+
+        /* Prefer numeric ports (native CDC) over named ones (JLink debug). */
+        int is_numeric = 0;
+        const char *p = entry->d_name + 11; /* past "cu.usbmodem" */
+        while (*p) { if (*p >= '0' && *p <= '9') is_numeric = 1; p++; }
+
+        /* Sort: numeric ports first.  If the first slot is taken by a named
+         * port and we find a numeric one, swap them. */
+        kin_device_t *dev = &devices[*count];
+        snprintf(dev->port_name, sizeof(dev->port_name), "/dev/%s", entry->d_name);
+        dev->fd = -1;
+        dev->connected = false;
+
+        if (is_numeric && *count > 0 && !devices[0].connected) {
+            kin_device_t tmp = devices[0];
+            devices[0] = *dev;
+            *dev = tmp;
         }
+        (*count)++;
     }
     closedir(dir);
     return *count > 0;
 }
 
 bool kin_device_connect(kin_device_t *dev) {
+    if (!dev) return false;
+
     dev->fd = open(dev->port_name, O_RDWR | O_NOCTTY);
     if (dev->fd < 0) {
-        perror("open");
         return false;
     }
 
     struct termios tty;
     memset(&tty, 0, sizeof(tty));
-    tcgetattr(dev->fd, &tty);
+    if (tcgetattr(dev->fd, &tty) != 0) {
+        close(dev->fd);
+        dev->fd = -1;
+        return false;
+    }
 
     cfsetospeed(&tty, B115200);
     cfsetispeed(&tty, B115200);
@@ -55,11 +83,16 @@ bool kin_device_connect(kin_device_t *dev) {
     tty.c_cc[VMIN] = 0;
     tty.c_cc[VTIME] = 10;
 
-    tcsetattr(dev->fd, TCSANOW, &tty);
+    if (tcsetattr(dev->fd, TCSANOW, &tty) != 0) {
+        close(dev->fd);
+        dev->fd = -1;
+        return false;
+    }
     tcflush(dev->fd, TCIOFLUSH);
 
     dev->connected = true;
 
+    /* Verify this is actually our device. */
     if (!kin_device_ping(dev)) {
         kin_device_disconnect(dev);
         return false;
@@ -76,7 +109,7 @@ void kin_device_disconnect(kin_device_t *dev) {
 }
 
 bool kin_device_send(kin_device_t *dev, const char *cmd) {
-    if (!dev->connected || dev->fd < 0) return false;
+    if (!dev || !dev->connected || dev->fd < 0) return false;
 
     size_t len = strlen(cmd);
     size_t written = 0;
@@ -90,7 +123,7 @@ bool kin_device_send(kin_device_t *dev, const char *cmd) {
 }
 
 bool kin_device_receive_line(kin_device_t *dev, char *buf, int max_len, int timeout_ms) {
-    if (!dev->connected || dev->fd < 0) return false;
+    if (!dev || !dev->connected || dev->fd < 0) return false;
 
     int pos = 0;
     while (pos < max_len - 1) {
