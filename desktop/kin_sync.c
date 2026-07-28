@@ -9,13 +9,11 @@
 #include <unistd.h>
 
 /*
- * macOS enumerates two serial ports when the KIN player is connected:
+ * Only the JLink debug serial port is used for communication.
+ * The native USB CDC ACM port (cu.usbmodem0011600035...) exposes
+ * MSC + CDC, but our protocol runs over the debug serial instead.
  *
- *   /dev/cu.usbmodemXXXX        — native USB CDC ACM (the one we want)
- *   /dev/cu.usbmodemAP510DL...  — JLink debug serial (not our protocol)
- *
- * We prefer the native CDC port, detect the JLink port via failed PING,
- * and return detailed errors for every failure mode.
+ * We match "AP510DL" in the port name to identify it.
  */
 
 const char *kin_device_error_string(kin_error_t err) {
@@ -37,22 +35,12 @@ bool kin_device_scan(kin_device_t *devices, int max_count, int *count) {
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL && *count < max_count) {
-        if (strstr(entry->d_name, "cu.usbmodem") == NULL) continue;
-
-        int is_numeric = 0;
-        const char *p = entry->d_name + 11;
-        while (*p) { if (*p >= '0' && *p <= '9') is_numeric = 1; p++; }
+        if (strstr(entry->d_name, "AP510DL") == NULL) continue;
 
         kin_device_t *dev = &devices[*count];
         snprintf(dev->port_name, sizeof(dev->port_name), "/dev/%s", entry->d_name);
         dev->fd = -1;
         dev->connected = false;
-
-        if (is_numeric && *count > 0 && !devices[0].connected) {
-            kin_device_t tmp = devices[0];
-            devices[0] = *dev;
-            *dev = tmp;
-        }
         (*count)++;
     }
     closedir(dir);
