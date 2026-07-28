@@ -226,7 +226,8 @@ endif()
 
 if(AP510_ENABLE_USB_MSC)
     target_sources(ap510dl_template PRIVATE
-        src/usb_cdc.c
+        src/cdc_protocol.c
+    src/usb_cdc.c
     src/usb_msc.c
         src/usb/usb_descriptors.c
     )

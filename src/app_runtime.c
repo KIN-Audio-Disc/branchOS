@@ -15,6 +15,7 @@
 #include "kdp_stream.h"
 #include "kin_catalog.h"
 #if defined(AP510_ENABLE_USB_MSC)
+#include "cdc_protocol.h"
 #include "usb_cdc.h"
 #include "usb_msc.h"
 #endif
@@ -320,6 +321,7 @@ static void library_task(void *context) {
      */
     (void)usb_msc_init();
     usb_cdc_init();
+    cdc_protocol_init();
 #endif
 
     for (;;) {
