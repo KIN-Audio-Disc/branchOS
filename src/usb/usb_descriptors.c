@@ -8,9 +8,13 @@ static const tusb_desc_device_t s_device_descriptor = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
     .bcdUSB = 0x0200,
-    .bDeviceClass = 0xEF,
-    .bDeviceSubClass = 0x02,
-    .bDeviceProtocol = 0x01,
+    /* Per-interface (0x00) rather than IAD (0xEF). macOS chokes on CDC
+     * ACM in an IAD-headed composite — it never loads AppleUSBCDC for
+     * the CDC interface, so no /dev/cu.usbmodem appears for our device.
+     * The MSC and CDC each carry their own IAD inside the config. */
+    .bDeviceClass = 0x00,
+    .bDeviceSubClass = 0x00,
+    .bDeviceProtocol = 0x00,
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = KIN_USB_VID,
     .idProduct = KIN_USB_PID,
