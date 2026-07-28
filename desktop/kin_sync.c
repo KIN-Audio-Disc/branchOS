@@ -53,7 +53,7 @@ bool kin_device_scan(kin_device_t *devices, int max_count, int *count) {
 bool kin_device_connect(kin_device_t *dev) {
     if (!dev) return false;
 
-    dev->fd = open(dev->port_name, O_RDWR | O_NOCTTY);
+    dev->fd = open(dev->port_name, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (dev->fd < 0) {
         return false;
     }
@@ -129,7 +129,14 @@ bool kin_device_receive_line(kin_device_t *dev, char *buf, int max_len, int time
     while (pos < max_len - 1) {
         char c;
         ssize_t n = read(dev->fd, &c, 1);
-        if (n < 0) return false;
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                usleep(1000);
+                if (--timeout_ms <= 0) return false;
+                continue;
+            }
+            return false;
+        }
         if (n == 0) {
             if (pos > 0) break;
             usleep(1000);
