@@ -5,7 +5,7 @@
 #include <stdalign.h>
 #include <stdint.h>
 
-#define MZ_TOKEN_COUNT (384)
+#define MZ_TOKEN_COUNT (36)
 #define MZ_TOKEN_BLANK (0)
 #define MZ_TOKEN_BON (1)
 #define MZ_TOKEN_EON (2)
@@ -14,9 +14,9 @@
 #define MZ_BIGRAM_BACKOFF (-6)
 
 extern const char mz_token_blob[];
-extern const int32_t mz_token_offset[384];
-extern const int32_t mz_bigram_index[2304];
-extern const int8_t mz_bigram_score[2304];
+extern const int32_t mz_token_offset[36];
+extern const int32_t mz_bigram_index[216];
+extern const int8_t mz_bigram_score[216];
 
 static inline const char *mz_token_text(int32_t t)
 {

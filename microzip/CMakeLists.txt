@@ -20,6 +20,7 @@ add_library(microzip STATIC
     src/model/model_weights.c
     src/model/model_graph.c
     src/decoder/prefix_beam.c
+    src/decoder/kws.c
     src/decoder/tokenizer.c
     src/app/microzip_app.c
 )

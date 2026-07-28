@@ -210,6 +210,7 @@ target_link_libraries(ap510dl_template PRIVATE
     nsx::board_apollo510dL_evb
     nsx::runtime_core
     nsx::cmsis_nn
+    nsx::cmsis_dsp
     "${NSX_BSP_LIB}"
     "${NSX_HAL_LIB}"
 )

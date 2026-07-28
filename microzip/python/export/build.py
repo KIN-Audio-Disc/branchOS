@@ -119,6 +119,7 @@ def emit_graph(cfg, bag):
             f'{1 if b.state_dtype == "int16" else 0},\n'
             f"    {dw},\n"
             f"    {n}_svdf_feature_w, (const void *){n}_svdf_time_w, {n}_svdf_bias,\n"
+            f'    {n + "_svdf_kernel_sums" if b.state_dtype == "int8" else "NULL"},\n'
             f'    {_q(p[n + "_svdf_in"])}, {_q(p[n + "_svdf_out"])},\n'
             f'    {n}_gate_w, {n}_gate_bias, {_q(p[n + "_gate"])}, {_hsig(p[n + "_hsigmoid"])},'
             f' {_q(p[n + "_gate_mul"])},\n'
@@ -142,7 +143,7 @@ def emit_graph(cfg, bag):
         "const mz_stem_t mz_stem = {\n"
         f"  {st.s0_out_ch}, {st.s0_kernel[0]}, {st.s0_kernel[1]}, "
         f"{st.s1_kernel[0]}, {st.s1_kernel[1]}, {st.s2_in}, {st.d_out},\n"
-        "  stem_s0_w, stem_s0_bias, stem_s0_mult, stem_s0_shift,\n"
+        "  stem_s0_w, stem_s0_bias, stem_s0_mult, stem_s0_shift, stem_s0_weight_sums,\n"
         "  stem_s1_w, stem_s1_bias, stem_s1_mult, stem_s1_shift, stem_s1_weight_sums,\n"
         f'  stem_s2_w, stem_s2_bias, {_q(p["stem_s2"])},\n'
         "  stem_feat_hist, stem_s0_hist\n};\n\n"
@@ -170,6 +171,7 @@ def emit_graph(cfg, bag):
         emit.define("MZ_MEL_BINS", MEL_BINS),
         emit.define("MZ_STEM_D_OUT", cfg.stem.d_out),
         emit.define("MZ_STEM_S2_IN", cfg.stem.s2_in),
+        emit.define("MZ_IS_KWS", 1 if "KWS" in cfg.name else 0),
         "\n",
         """
 typedef struct { int32_t multiplier; int32_t shift; } mz_qparam_t;
@@ -193,6 +195,11 @@ typedef struct {
     const int8_t  *svdf_feature;
     const void    *svdf_time;      /* int8_t* or int16_t*, per state_is_s16 */
     const int32_t *svdf_bias;
+    /* arm_svdf_s8's ctx->buf (§4.2). The Helium vec_mat_mult adds it per
+     * output row and the C path ignores it, so it must be real data in NVM,
+     * never shared scratch. NULL for int16-state blocks, which use
+     * arm_svdf_state_s16_s8 and have no kernel-sum context. */
+    const int32_t *svdf_kernel_sums;
     mz_qparam_t    svdf_in, svdf_out;
 
     const int8_t  *gate_w;
@@ -224,7 +231,7 @@ typedef struct {
 typedef struct {
     int32_t s0_out_ch, s0_kh, s0_kw, s1_kh, s1_kw, s2_in, d_out;
     const int8_t  *s0_w;
-    const int32_t *s0_bias, *s0_mult, *s0_shift;
+    const int32_t *s0_bias, *s0_mult, *s0_shift, *s0_weight_sums;
     const int8_t  *s1_w;
     const int32_t *s1_bias, *s1_mult, *s1_shift, *s1_weight_sums;
     const int8_t  *s2_w;
@@ -269,8 +276,10 @@ def emit_frontend_tables():
     lens = np.array([b[1].size for b in bands], dtype=np.int32)
     flat = np.concatenate([b[1] for b in bands]).astype(np.int32)
     offsets = np.concatenate([[0], np.cumsum(lens)[:-1]]).astype(np.int32)
-    lut = FE.pow_lut(FE.PCEN_ALPHA_Q15 / 32768.0)
-    lut_r = FE.pow_lut(FE.PCEN_R_Q15 / 32768.0)
+    # PCEN's pow LUTs are gone with PCEN itself (reports/frontend_decision.md);
+    # the log-mel path needs one 65-entry Q8 log2 mantissa table.
+    log_lut = FE.log2_lut()
+    tw_cos, tw_sin = FE.twiddles_q15()
     c = [emit.HEADER, '#include "frontend_tables.h"\n\n']
     for n, a in (
         ("mz_hann_q15", fe.window.astype(np.int32)),
@@ -278,8 +287,9 @@ def emit_frontend_tables():
         ("mz_mel_len", lens),
         ("mz_mel_offset", offsets),
         ("mz_mel_weight_q15", flat),
-        ("mz_pow_alpha_lut", lut),
-        ("mz_pow_r_lut", lut_r),
+        ("mz_log2_q8_lut", log_lut),
+        ("mz_tw_cos_q15", tw_cos.astype(np.int32)),
+        ("mz_tw_sin_q15", tw_sin.astype(np.int32)),
     ):
         c.append(emit.array_def(n, a))
     _w(os.path.join(SRC, "frontend", "frontend_tables.c"), "".join(c))
@@ -292,10 +302,14 @@ def emit_frontend_tables():
         emit.define("MZ_FRAME_HOP", FE.FRAME_HOP),
         emit.define("MZ_FFT_SIZE", FE.FFT_SIZE),
         emit.define("MZ_MEL_BINS", FE.MEL_BINS),
-        emit.define("MZ_PCEN_S_Q15", FE.PCEN_S_Q15),
-        emit.define("MZ_PCEN_EPS", FE.PCEN_EPS),
-        emit.define("MZ_PCEN_DELTA_Q15", FE.PCEN_DELTA_Q15),
-        emit.define("MZ_POW_LUT_BITS", FE.POW_LUT_BITS),
+        emit.define("MZ_LOG_LUT_BITS", FE.LOG_LUT_BITS),
+        emit.define("MZ_FFT_PRESCALE", FE.FFT_PRESCALE),
+        emit.define("MZ_CMN_SHIFT", FE.CMN_SHIFT),
+        emit.define("MZ_PCEN_ALPHA_Q8", FE.PCEN_ALPHA_Q8),
+        emit.define("MZ_PCEN_KNEE", FE.PCEN_KNEE),
+        emit.define("MZ_PCEN_COMPRESS_SHIFT", FE.PCEN_COMPRESS_SHIFT),
+        emit.define("MZ_FEATURE_GAIN", FE.FEATURE_GAIN),
+        emit.define("MZ_FEATURE_SHIFT", FE.FEATURE_SHIFT),
         emit.define("MZ_MEL_WEIGHT_COUNT", int(flat.size)),
         "\n",
     ]
@@ -305,8 +319,9 @@ def emit_frontend_tables():
         ("mz_mel_len", lens),
         ("mz_mel_offset", offsets),
         ("mz_mel_weight_q15", flat),
-        ("mz_pow_alpha_lut", lut),
-        ("mz_pow_r_lut", lut_r),
+        ("mz_log2_q8_lut", log_lut),
+        ("mz_tw_cos_q15", tw_cos.astype(np.int32)),
+        ("mz_tw_sin_q15", tw_sin.astype(np.int32)),
     ):
         h.append(emit.array_decl(n, a))
     _w(os.path.join(SRC, "frontend", "frontend_tables.h"), "".join(h))
@@ -428,7 +443,35 @@ def _block_index(cfg, name):
     return -1
 
 
-def emit_stream_vectors(cfg, bag, frames=48):
+def emit_frontend_vectors(frames=40):
+    """PCM in, int8 features out, straight from the Python frontend.
+
+    Without this the host suite only ever feeds *features* to the executor, so
+    the frontend is the one stage with no parity coverage -- which is exactly
+    how a C frontend still computing PCEN shipped against a model trained on
+    log-mel + CMN. Everything downstream was bit-exact and the device still
+    heard noise.
+    """
+    rng = np.random.default_rng(71)
+    n = FE.FRAME_LEN + FE.FRAME_HOP * (frames - 1)
+    t = np.arange(n) / FE.SAMPLE_RATE
+    # A chirp plus noise: broadband enough to light up every mel band, and
+    # non-stationary enough that the running mean actually has to track.
+    pcm = (9000 * np.sin(2 * np.pi * (200 + 1400 * t) * t)
+           + 1500 * rng.standard_normal(n))
+    pcm = np.clip(pcm, -32768, 32767).astype(np.int16)
+    feats = FE.Frontend().stream(pcm)
+
+    h = [emit.HEADER, "#pragma once\n#include <stdalign.h>\n#include <stdint.h>\n\n",
+         emit.define("MZ_FE_SAMPLES", int(pcm.size)),
+         emit.define("MZ_FE_FRAMES", int(feats.shape[0])), "\n",
+         emit.array_def("mz_fe_pcm", pcm.astype(np.int32)),
+         emit.array_def("mz_fe_features", feats.reshape(-1))]
+    _w(os.path.join(VECTORS, "golden_frontend.h"), "".join(h))
+    return int(feats.shape[0])
+
+
+def emit_stream_vectors(cfg, bag, frames=384):
     """End-to-end golden stream: deterministic 100 Hz features in, 12.5 Hz CTC
     logits out, straight from the Python reference (§2 Phase 2 acceptance)."""
     rng = np.random.default_rng(23)
@@ -456,7 +499,14 @@ def emit_reports(cfg, bag, extra_sizes):
     neural, aux = cfg.neural_bytes(), cfg.aux_bytes()
     # §12 states a range for the 600K milestone; §6.1 a point estimate for the
     # full model. Compare against whichever the spec actually gives.
-    spec_lo, spec_hi = (500 * 1024, 600 * 1024) if "600K" in cfg.name else (796 * 1024,) * 2
+    if "600K" in cfg.name:
+        spec_lo, spec_hi = 500 * 1024, 600 * 1024
+    elif "KWS" in cfg.name:
+        # The keyword variant has no §6 table to reconcile against; it is
+        # sized by what the task needs, not by the dictation budget.
+        spec_lo, spec_hi = 0, 900 * 1024
+    else:
+        spec_lo, spec_hi = 796 * 1024, 796 * 1024
     spec_estimate = (spec_lo + spec_hi) // 2
     mem = {
         "config": cfg.name,
@@ -555,15 +605,49 @@ def _op(layer, symbol, quant, in_dims, filt_dims, state=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="MicroZip-SVDF-600K", choices=list(CONFIGS))
+    ap.add_argument("--from-checkpoint", default=None,
+                    help="quantize a trained student instead of emitting placeholder weights")
     args = ap.parse_args()
     cfg: ModelConfig = CONFIGS[args.config]
 
-    bag = build_weights(cfg)
+    if args.from_checkpoint:
+        # Trained path: the bag comes from post-training quantization of a
+        # distilled student. Everything downstream is identical -- same emit
+        # code, same golden vectors, same bit-exactness harness.
+        import torch
+
+        from train.quantize import build_bag, calibrate
+        from train.student import Student
+
+        model = Student(cfg)
+        ckpt = torch.load(args.from_checkpoint, map_location="cpu", weights_only=False)
+        model.load_state_dict(ckpt["model"])
+        model.eval()
+        # Calibrate on the same regime the model runs in: the CTC models use
+        # streaming windows with real context, the KWS model isolated clips.
+        candidates = [
+            os.path.expanduser("~/.cache/microzip_data/asr/cal_feats.npy"),
+            os.path.expanduser("~/.cache/microzip_data/cache/val_feats.npy"),
+        ]
+        if "KWS" in cfg.name:
+            candidates.reverse()
+        cal_path = next((p for p in candidates if os.path.exists(p)), None)
+        if cal_path is None:
+            raise SystemExit("no calibration features found -- run train.asr_prepare")
+        print(f"[export] calibrating on {cal_path}")
+        feats = np.load(cal_path)
+        cal = calibrate(model, feats, "cpu")
+        bag, _ = build_bag(model, cal)
+        print(f"[export] quantized {args.from_checkpoint} "
+              f"(float val {ckpt.get('val_acc', 0)*100:.2f}%)")
+    else:
+        bag = build_weights(cfg)
     emit_weights(cfg, bag)
     emit_graph(cfg, bag)
     emit_frontend_tables()
     n_cases = emit_test_vectors(cfg, bag)
     n_steps = emit_stream_vectors(cfg, bag)
+    n_fe = emit_frontend_vectors()
     build_tokenizer(cfg, SRC)
 
     # Activation arena: two ping-pong buffers wide enough for any layer (§8.2).
@@ -588,7 +672,10 @@ def main():
         emit.define("MZ_ACT_BYTES", act),
         # Worst case scratch is asserted against arm_*_get_buffer_size() at init.
         emit.define("MZ_MAX_NN_SCRATCH_BYTES", 32 * 1024),
-        emit.define("MZ_MAX_WEIGHT_SUM_BYTES", 4 * 1024),
+        # No weight-sum scratch: those buffers are real per-channel data the
+        # Helium kernels add in place of the bias (§4.1), generated into NVM
+        # alongside the weights. A scratch constant here is an invitation to
+        # hand a kernel an arena instead.
     ]
     _w(os.path.join(SRC, "model", "model_dims.h"), "".join(dims))
 
@@ -602,7 +689,8 @@ def main():
         f"{mem['deviation_pct']:+.1f}%), aux {mem['aux_bytes']/1024:.1f} KiB, "
         f"state {mem['svdf_state_bytes']/1024:.1f} KiB"
     )
-    print(f"[export] golden cases: {n_cases}; stream vectors: {n_steps} 12.5 Hz steps; "
+    print(f"[export] golden cases: {n_cases}; frontend vectors: {n_fe} frames; "
+          f"stream vectors: {n_steps} 12.5 Hz steps; "
           f"reference smoke emitted {len(outs)} steps")
     if not mem["within_spec_range"]:
         print(

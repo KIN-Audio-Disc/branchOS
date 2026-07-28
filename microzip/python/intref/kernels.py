@@ -84,7 +84,7 @@ def svdf_s8(
     in_shift,
     out_mult,
     out_shift,
-    in_act=(INT8_MIN, INT8_MAX),
+    in_act=None,
     out_act=(INT8_MIN, INT8_MAX),
     state_dtype=np.int8,
 ):
@@ -101,6 +101,13 @@ def svdf_s8(
     state_min, state_max = (
         (INT16_MIN, INT16_MAX) if state_dtype == np.int16 else (INT8_MIN, INT8_MAX)
     )
+    # `input_activation` bounds the value written into the state, so it
+    # defaults to the state's own range -- the executor sets exactly this.
+    # Defaulting it to the int8 range instead clips an int16 state to +/-127
+    # while the output multiplier still assumes a full int16 swing, which
+    # collapses the block's output by more than an order of magnitude.
+    if in_act is None:
+        in_act = (state_min, state_max)
     in_act = (max(in_act[0], state_min), min(in_act[1], state_max))
 
     # Left-shift the whole state buffer by one element (kernel does a single

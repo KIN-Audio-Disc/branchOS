@@ -4,4 +4,3 @@
 #pragma once
 #define MZ_ACT_BYTES (3072)
 #define MZ_MAX_NN_SCRATCH_BYTES (32768)
-#define MZ_MAX_WEIGHT_SUM_BYTES (4096)

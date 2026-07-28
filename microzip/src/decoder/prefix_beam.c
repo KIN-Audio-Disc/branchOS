@@ -9,6 +9,11 @@
 
 #include <string.h>
 
+/* Fallback for builds against a tokenizer.h that predates MZ_TOKEN_HES. */
+#ifndef MZ_TOKEN_HES
+#define MZ_TOKEN_HES (-1)
+#endif
+
 #define Q 256 /* log-domain fixed point: 1.0 nat == 256 */
 
 /* log(1 + exp(-x)) for x >= 0, Q8, 32 entries covering [0, 8) nats. */
@@ -288,7 +293,7 @@ static int32_t render(const int16_t *tokens, int32_t len, char *out, int32_t cap
     for (int32_t i = 0; i < len && w < cap - 2; ++i)
     {
         const int32_t t = tokens[i];
-        if (t == MZ_TOKEN_BLANK || t == MZ_TOKEN_BON || t == MZ_TOKEN_EON)
+        if (t == MZ_TOKEN_BLANK || t == MZ_TOKEN_BON || t == MZ_TOKEN_EON || t == MZ_TOKEN_HES)
         {
             continue;
         }
@@ -371,7 +376,7 @@ int32_t mz_decoder_greedy(const int8_t *logits_seq, int32_t frames, char *out, i
                 argmax = v;
             }
         }
-        if (argmax != MZ_TOKEN_BLANK && argmax != prev)
+        if (argmax != MZ_TOKEN_BLANK && argmax != MZ_TOKEN_HES && argmax != prev)
         {
             tokens[len++] = (int16_t)argmax;
         }

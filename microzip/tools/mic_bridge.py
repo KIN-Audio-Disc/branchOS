@@ -40,6 +40,11 @@ CHANNEL_CTL = 1
 # Commands understood by the target (mz_rtt_cmd_t in rtt_bridge.h).
 CMD_RESET, CMD_STATS, CMD_FLUSH, CMD_CALIB = b"R", b"S", b"F", b"C"
 
+# Real back-pressure is momentary. Anything past this is a target that is not
+# reading the channel at all -- wrong image, or a firmware stuck before its
+# main loop.
+STALL_TIMEOUT = 5.0
+
 
 def die(msg, hint=None):
     print(f"error: {msg}", file=sys.stderr)
@@ -166,15 +171,29 @@ class Bridge:
         rtt_write returns how many bytes actually fit. When the target falls
         behind, the ring fills and the write short-returns -- that back-pressure
         *is* the real-time measurement, so it is surfaced rather than hidden.
+
+        A target that never drains is a different thing entirely: it means the
+        firmware on the board is not reading the PCM channel. Waiting on that
+        forever looks exactly like a hung script, so it is called out instead.
         """
         sent = 0
         stalls = 0
+        blocked_since = None
         while sent < len(data):
             n = self.jlink.rtt_write(CHANNEL_PCM, list(data[sent:sent + 1024]))
             if n == 0:
                 stalls += 1
+                if blocked_since is None:
+                    blocked_since = time.time()
+                elif time.time() - blocked_since > STALL_TIMEOUT:
+                    die(f"target accepted no PCM for {STALL_TIMEOUT:.0f} s -- it is not "
+                        "draining the RTT channel",
+                        "flash the MicroZip image, not the default app: "
+                        ".venv/bin/python -u tools/ap510l_flash.py "
+                        "build/mzasr/ap510dl_template.bin")
                 time.sleep(0.002)
                 continue
+            blocked_since = None
             sent += n
         return stalls
 

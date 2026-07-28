@@ -27,7 +27,7 @@ SECTOR_SIZE = 0x2000
 # breakpoint round trip for every 1 KiB of payload.
 PROGRAM_CHUNK = 0x2000
 VERIFY_CHUNK = 0x1000
-SWD_SPEED_KHZ = 4000
+SWD_SPEED_KHZ = 12000
 MCUCTRL_BASE = 0x4000A800
 MCUCTRL_CHIPPN = MCUCTRL_BASE
 MCUCTRL_VENDORID = MCUCTRL_BASE + 0x10
@@ -186,7 +186,14 @@ def connect(jlink, serial):
     print(f"Connected to J-Link {selected_serial} over SWD at {SWD_SPEED_KHZ} kHz")
 
 
-def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
+def invoke(jlink, address, arguments, timeout=3.0, stop_address=None, held_breakpoint=None):
+    """Run one FLM entry point.
+
+    ``held_breakpoint`` lets a caller that issues the same call thousands of
+    times keep a single hardware breakpoint installed across the whole loop
+    instead of paying a set/clear pair of USB round trips per page.  The
+    register context this establishes is identical either way.
+    """
     jlink.halt()
     # Establish a clean Armv8-M context independent of the running firmware.
     jlink.register_write(24, 1)  # PRIMASK
@@ -204,17 +211,22 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
 
     breakpoint = None
     try:
-        if stop_address is not None:
+        if held_breakpoint is not None:
+            breakpoint = held_breakpoint
+        elif stop_address is not None:
             breakpoint = jlink.hardware_breakpoint_set(stop_address, thumb=True)
         jlink.restart()
 
         deadline = time.monotonic() + timeout
+        poll = 0.0
         while not jlink.halted():
             if time.monotonic() >= deadline:
                 jlink.halt()
                 pc = jlink.register_read(15) & 0xFFFFFFFF
                 raise TimeoutError(f"flash loader timed out at PC=0x{pc:08x}")
-            time.sleep(0.005)
+            if poll:
+                time.sleep(poll)
+            poll = min(0.005, poll + 0.0005)
 
         pc = jlink.register_read(15) & 0xFFFFFFFF
         result = jlink.register_read(0) & 0xFFFFFFFF
@@ -224,7 +236,7 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
             raise RuntimeError(f"flash loader halted unexpectedly at PC=0x{pc:08x}")
         return result
     finally:
-        if breakpoint is not None:
+        if breakpoint is not None and held_breakpoint is None:
             jlink.breakpoint_clear(breakpoint)
 
 
@@ -263,38 +275,49 @@ def write_exact(jlink, address, data):
         jlink.memory_write(address, list(data), nbits=8)
 
 
-def dirty_tail_sector_addresses(jlink, payload_size):
-    first_tail = FLASH_BASE + math.ceil(payload_size / SECTOR_SIZE) * SECTOR_SIZE
-    dirty = []
-    for address in range(first_tail, FLASH_END, SECTOR_SIZE):
-        for offset in range(0, SECTOR_SIZE, VERIFY_CHUNK):
-            block = read_exact(jlink, address + offset, VERIFY_CHUNK)
-            if block != b"\xff" * len(block):
-                dirty.append(address)
-                break
-    return dirty
+def read_partition(jlink):
+    """One pass over the application partition, reused by every planning step.
+
+    The plan needs to know which payload sectors already match and which tail
+    sectors still hold stale bytes.  Both used to walk the partition over SWD
+    separately, and verify_partition() then walked it a third time, so a
+    no-op reflash still moved several megabytes through the debug port.
+    """
+    return b"".join(
+        read_exact(jlink, FLASH_BASE + offset, min(VERIFY_CHUNK, APP_MAX_SIZE - offset))
+        for offset in range(0, APP_MAX_SIZE, VERIFY_CHUNK)
+    )
 
 
-def matching_sector_addresses(jlink, payload):
+def expected_sector(payload, offset):
+    block = payload[offset : offset + SECTOR_SIZE]
+    return block + b"\xff" * (SECTOR_SIZE - len(block))
+
+
+def dirty_tail_sector_addresses(current, payload_size):
+    first_tail = math.ceil(payload_size / SECTOR_SIZE) * SECTOR_SIZE
+    erased = b"\xff" * SECTOR_SIZE
+    return [
+        FLASH_BASE + offset
+        for offset in range(first_tail, APP_MAX_SIZE, SECTOR_SIZE)
+        if current[offset : offset + SECTOR_SIZE] != erased
+    ]
+
+
+def matching_sector_addresses(current, payload):
     """Sectors whose current contents already equal what we are about to write.
 
-    Erasing an 8 KiB MRAM sector costs ~1.5 s on this part, and programming is
-    comparatively cheap, so a full 1 MiB image spends minutes erasing bytes
-    that did not change between builds. Reading the partition back first and
-    skipping the sectors that already match turns an incremental reflash into
-    seconds. verify_partition() still checks the whole partition afterwards,
-    so a wrongly skipped sector is caught before the target is restarted.
+    Programming an 8 KiB MRAM page is comparatively cheap, but every page still
+    costs a halt/resume round trip, so skipping the sectors that did not change
+    between builds turns an incremental reflash into seconds. verify_partition()
+    still checks the whole partition afterwards, so a wrongly skipped sector is
+    caught before the target is restarted.
     """
-    matching = set()
-    sector_count = math.ceil(len(payload) / SECTOR_SIZE)
-    for sector in range(sector_count):
-        offset = sector * SECTOR_SIZE
-        address = FLASH_BASE + offset
-        block = payload[offset : offset + SECTOR_SIZE]
-        expected = block + b"\xff" * (SECTOR_SIZE - len(block))
-        if read_exact(jlink, address, SECTOR_SIZE) == expected:
-            matching.add(address)
-    return matching
+    return {
+        FLASH_BASE + offset
+        for offset in range(0, math.ceil(len(payload) / SECTOR_SIZE) * SECTOR_SIZE, SECTOR_SIZE)
+        if current[offset : offset + SECTOR_SIZE] == expected_sector(payload, offset)
+    }
 
 
 def verify_partition(jlink, payload):
@@ -336,17 +359,37 @@ def start_application(jlink):
     print("Issued SYSRESETREQ; application restarted from the flash vectors")
 
 
-def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False, full=False):
+def flash_target(
+    jlink, payload, image, symbols, allow_unsupported_target=False, full=False, erase=False
+):
     jlink.halt()
     validate_target(jlink, allow_unsupported_target)
 
-    unchanged = set() if full else matching_sector_addresses(jlink, payload)
-    dirty_tail = dirty_tail_sector_addresses(jlink, len(payload))
-    erase_addresses = [
-        address for address in erase_sector_addresses(len(payload)) if address not in unchanged
+    current = read_partition(jlink)
+    unchanged = set() if full else matching_sector_addresses(current, payload)
+    dirty_tail = dirty_tail_sector_addresses(current, len(payload))
+    # Every page below is written full and padded, and MRAM programming
+    # overwrites in place rather than requiring a preceding erase -- which is
+    # exactly how the stale-tail cleanup has always cleared sectors.  The
+    # ~1.5 s per-sector EraseSector call is therefore redundant work, kept
+    # behind --erase for the case where a sector needs a physical erase.
+    erase_addresses = (
+        [address for address in erase_sector_addresses(len(payload)) if address not in unchanged]
+        + dirty_tail
+        if erase
+        else []
+    )
+    # A stale tail sector is cleared by programming an all-0xFF page, so a
+    # shorter replacement image cannot leave old code or OTA descriptor data
+    # behind.
+    program_addresses = [
+        FLASH_BASE + offset
+        for offset in range(0, len(payload), PROGRAM_CHUNK)
+        if FLASH_BASE + offset not in unchanged
     ] + dirty_tail
     print(
         f"Flash plan: {len(payload)} payload bytes, {len(erase_addresses)} sectors to erase, "
+        f"{len(program_addresses)} pages to program, "
         f"{len(unchanged)} sectors already current (skipped), "
         f"{len(dirty_tail)} stale tail sectors to clean"
     )
@@ -359,6 +402,8 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False,
     enable_bootrom(jlink)
 
     destructive_started = False
+    program_stop = LOAD_BASE + PROGRAM_RESULT_OFFSET
+    program_breakpoint = None
     try:
         for address in erase_addresses:
             destructive_started = True
@@ -367,45 +412,31 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False,
                 raise RuntimeError(f"EraseSector(0x{address:08x}) returned {result}")
             print(f"Erased 0x{address:08x}")
 
-        # The FLM's EraseSector entry intentionally returns success without
-        # changing MRAM sectors that do not require a physical erase.  Make
-        # stale application tail cleanup explicit so a shorter replacement
-        # image cannot leave old code or OTA descriptor data behind.
-        for address in dirty_tail:
-            erased = b"\xff" * SECTOR_SIZE
-            write_exact(jlink, PROGRAM_BUFFER, erased)
-            result = invoke(
-                jlink,
-                LOAD_BASE + symbols["ProgramPage"],
-                [address, len(erased), PROGRAM_BUFFER],
-                timeout=5.0,
-                stop_address=LOAD_BASE + PROGRAM_RESULT_OFFSET,
-            )
-            if result != 0:
-                raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
-            print(f"Cleared stale MRAM page at 0x{address:08x}")
-
-        for offset in range(0, len(payload), PROGRAM_CHUNK):
-            if FLASH_BASE + offset in unchanged:
-                continue
-            block = payload[offset : offset + PROGRAM_CHUNK]
+        if program_addresses:
+            program_breakpoint = jlink.hardware_breakpoint_set(program_stop, thumb=True)
+        for address in program_addresses:
+            offset = address - FLASH_BASE
             # The Apollo510L FLM programs a complete 8 KiB MRAM page even when
             # its byte-count argument describes a shorter final block.  Fill
             # the entire staging page so bytes beyond the payload cannot come
             # from the previous chunk.
-            padded = block + b"\xff" * (PROGRAM_CHUNK - len(block))
+            padded = expected_sector(payload, offset) if offset < len(payload) else b"\xff" * SECTOR_SIZE
+            destructive_started = True
             write_exact(jlink, PROGRAM_BUFFER, padded)
-            address = FLASH_BASE + offset
             result = invoke(
                 jlink,
                 LOAD_BASE + symbols["ProgramPage"],
                 [address, len(padded), PROGRAM_BUFFER],
                 timeout=5.0,
-                stop_address=LOAD_BASE + PROGRAM_RESULT_OFFSET,
+                stop_address=program_stop,
+                held_breakpoint=program_breakpoint,
             )
             if result != 0:
                 raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
-            print(f"Programmed {len(block):4d} payload bytes at 0x{address:08x}")
+            print(f"Programmed page at 0x{address:08x}")
+        if program_breakpoint is not None:
+            jlink.breakpoint_clear(program_breakpoint)
+            program_breakpoint = None
 
         verify_partition(jlink, payload)
         result = invoke(jlink, LOAD_BASE + symbols["UnInit"], [2])
@@ -413,6 +444,11 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False,
             raise RuntimeError(f"UnInit returned {result}")
         start_application(jlink)
     except Exception:
+        if program_breakpoint is not None:
+            try:
+                jlink.breakpoint_clear(program_breakpoint)
+            except Exception:
+                pass
         if destructive_started:
             try:
                 jlink.halt()
@@ -437,6 +473,11 @@ def main():
         "--full",
         action="store_true",
         help="erase and reprogram every sector instead of only the changed ones",
+    )
+    parser.add_argument(
+        "--erase",
+        action="store_true",
+        help="run the FLM EraseSector pass (~1.5 s per sector) before programming",
     )
     parser.add_argument(
         "--allow-unsupported-target",
@@ -470,7 +511,13 @@ def main():
     try:
         connect(jlink, args.serial)
         flash_target(
-            jlink, payload, image, symbols, args.allow_unsupported_target, full=args.full
+            jlink,
+            payload,
+            image,
+            symbols,
+            args.allow_unsupported_target,
+            full=args.full,
+            erase=args.erase,
         )
     finally:
         if jlink.opened():

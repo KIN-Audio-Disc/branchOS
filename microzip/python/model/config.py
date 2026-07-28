@@ -134,10 +134,13 @@ class ModelConfig:
             total += 4 * (b.d_model + b.units + b.units + b.d_model)
             total += 8 * b.d_model  # dw per-channel multiplier + shift
             total += 4 * b.d_model  # dw weight sums, precomputed offline
+            if b.state_dtype == "int8":
+                total += 4 * b.units * b.rank  # arm_svdf_s8 kernel sums (§4.2)
         for d in self.downsamplers:
             total += 4 * (d.in_ch + d.out_ch) + 8 * d.in_ch + 4 * d.in_ch
         total += 4 * (self.stem.s0_out_ch * 2 + self.stem.s0_out_ch * 2 + self.stem.d_out)
         total += 8 * self.stem.s0_out_ch * 2
+        total += 4 * self.stem.s0_out_ch  # S0 conv weight sums
         total += 4 * (self.vocab_size + self.endpoint_classes)
         return total
 
@@ -183,7 +186,30 @@ SVDF_FULL = ModelConfig(
     beam_width=6,
 )
 
-CONFIGS = {c.name: c for c in (SVDF_600K, SVDF_FULL)}
+# ------------------------------------------------- keyword-spotting variant --
+#
+# Same block structure, same kernels, same executor -- only the widths and the
+# head differ. It exists because a closed vocabulary is trainable in hours by
+# distilling an existing Speech Commands teacher, where open-vocabulary
+# dictation needs the full §9 program. The head is a classifier over the
+# teacher's own label set rather than a CTC vocabulary, so `vocab_size` here
+# counts keywords, not wordpieces.
+
+SVDF_KWS = ModelConfig(
+    name="MicroZip-SVDF-KWS",
+    stem=Stem(s0_out_ch=32, d_out=64),
+    blocks=(
+        _stage("a", 2, 64, [16, 16], [1, 1], 5, "int8")
+        + _stage("b", 3, 96, [12, 16, 20], [1, 1, 1], 5, "int8")
+        + _stage("c", 2, 128, [24, 32], [1, 1], 3, "int16")
+        + [Block("bridge", 128, 128, 2, 32, 0, "int16")]
+    ),
+    downsamplers=[Downsampler("ds_ab", 64, 96), Downsampler("ds_bc", 96, 128)],
+    vocab_size=36,  # 35 Speech Commands v2 keywords + silence
+    beam_width=1,   # argmax + smoothing; no beam search for a classifier
+)
+
+CONFIGS = {c.name: c for c in (SVDF_600K, SVDF_FULL, SVDF_KWS)}
 
 
 def stage_of(cfg: ModelConfig, block: Block) -> str:

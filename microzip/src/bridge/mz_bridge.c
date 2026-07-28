@@ -32,6 +32,11 @@
 #include "nsx_system.h"
 #include "rtt_bridge.h"
 
+#if MZ_IS_KWS
+#include "kws.h"
+static mz_kws_t g_kws;
+#endif
+
 #define PCM_CHUNK_SAMPLES 160 /* one 10 ms hop */
 #define TEXT_CAP 512
 
@@ -121,6 +126,10 @@ void mz_bridge_run(void)
         }
     }
 
+#if MZ_IS_KWS
+    mz_kws_init(&g_kws);
+#endif
+
     printf("[MZ] ASR bridge up: %s, vocab %u, RTT control block at %p\r\n", MZ_MODEL_NAME,
            (unsigned int)MZ_VOCAB_SIZE, (void *)mz_rtt_control_block());
 
@@ -140,6 +149,12 @@ void mz_bridge_run(void)
                  * cyc_step divides one by the other, so resetting only the
                  * numerator understates it on every run after the first. */
                 mz_app_reset_stats();
+#if MZ_IS_KWS
+                /* The smoothing window and refractory counter are run state.
+                 * Carrying them over means a run starts mid-decision with
+                 * eight steps of the previous run's audio still in the sum. */
+                mz_kws_init(&g_kws);
+#endif
                 g_busy_cycles = 0;
                 g_samples = 0;
                 g_notes = 0;
@@ -172,6 +187,21 @@ void mz_bridge_run(void)
         const int32_t written = mz_app_service(text_buf, TEXT_CAP);
         g_busy_cycles += cycle_since(t0);
 
+#if MZ_IS_KWS
+        /* Keyword mode: the app's CTC path is bypassed entirely -- the encoder
+         * output goes straight to the keyword decision layer. */
+        (void)written;
+        mz_app_encoder_out_t enc;
+        while (mz_app_take_encoder(&enc))
+        {
+            mz_kws_result_t hit;
+            if (mz_kws_step(&g_kws, enc.logits, &hit))
+            {
+                emit("KEY %s score=%ld margin=%ld\n", hit.label,
+                     (long)hit.score, (long)hit.margin);
+            }
+        }
+#else
         if (written > 0)
         {
             emit("TXT %s\n", text_buf);
@@ -180,5 +210,6 @@ void mz_bridge_run(void)
         {
             finish_note();
         }
+#endif
     }
 }

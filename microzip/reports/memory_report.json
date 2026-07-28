@@ -2,7 +2,7 @@
   "config": "MicroZip-SVDF-600K",
   "generated_by": "microzip/python/export/build.py",
   "neural_weight_bytes": 562368,
-  "aux_bytes": 44108,
+  "aux_bytes": 46924,
   "sections_bytes": {
     "stem": 21760,
     "a0": 14480,

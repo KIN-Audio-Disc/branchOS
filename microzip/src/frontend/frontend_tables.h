@@ -10,10 +10,14 @@
 #define MZ_FRAME_HOP (160)
 #define MZ_FFT_SIZE (512)
 #define MZ_MEL_BINS (64)
-#define MZ_PCEN_S_Q15 (1311)
-#define MZ_PCEN_EPS (4096)
-#define MZ_PCEN_DELTA_Q15 (65536)
-#define MZ_POW_LUT_BITS (7)
+#define MZ_LOG_LUT_BITS (6)
+#define MZ_FFT_PRESCALE (8)
+#define MZ_CMN_SHIFT (5)
+#define MZ_PCEN_ALPHA_Q8 (256)
+#define MZ_PCEN_KNEE (32)
+#define MZ_PCEN_COMPRESS_SHIFT (1)
+#define MZ_FEATURE_GAIN (1)
+#define MZ_FEATURE_SHIFT (5)
 #define MZ_MEL_WEIGHT_COUNT (539)
 
 extern const int32_t mz_hann_q15[400];
@@ -21,5 +25,6 @@ extern const int32_t mz_mel_start[64];
 extern const int32_t mz_mel_len[64];
 extern const int32_t mz_mel_offset[64];
 extern const int32_t mz_mel_weight_q15[539];
-extern const int32_t mz_pow_alpha_lut[129];
-extern const int32_t mz_pow_r_lut[129];
+extern const int32_t mz_log2_q8_lut[65];
+extern const int32_t mz_tw_cos_q15[256];
+extern const int32_t mz_tw_sin_q15[256];

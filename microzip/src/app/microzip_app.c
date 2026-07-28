@@ -26,10 +26,44 @@ static mz_frontend_t fe;
 static mz_decoder_t dec;
 static mz_app_stats_t stats;
 
+/* Small ring of encoder outputs, drained by the keyword decoder. Four is
+ * enough: one mz_app_service() call consumes at most a few hops of audio. */
+#define ENCODER_RING 4
+static mz_app_encoder_out_t encoder_ring[ENCODER_RING];
+static int32_t encoder_write;
+static int32_t encoder_read;
+
+static void push_encoder(const mz_encoder_out_t *enc)
+{
+    mz_app_encoder_out_t *slot = &encoder_ring[encoder_write % ENCODER_RING];
+    slot->classes = MZ_VOCAB_SIZE;
+    memcpy(slot->logits, enc->logits, (size_t)MZ_VOCAB_SIZE);
+    memcpy(slot->endpoint, enc->endpoint,
+           (size_t)(MZ_ENDPOINT_CLASSES < 8 ? MZ_ENDPOINT_CLASSES : 8));
+    ++encoder_write;
+    if (encoder_write - encoder_read > ENCODER_RING)
+    {
+        encoder_read = encoder_write - ENCODER_RING; /* drop oldest */
+    }
+}
+
+bool mz_app_take_encoder(mz_app_encoder_out_t *out)
+{
+    if (encoder_read == encoder_write)
+    {
+        return false;
+    }
+    *out = encoder_ring[encoder_read % ENCODER_RING];
+    ++encoder_read;
+    return true;
+}
+
 bool mz_app_init(void)
 {
     memset(pcm_ring, 0, sizeof(pcm_ring));
     memset(&stats, 0, sizeof(stats));
+    encoder_write = 0;
+    encoder_read = 0;
     pcm_write = 0;
     pcm_filled = 0;
     mz_frontend_init(&fe);
@@ -84,9 +118,13 @@ int32_t mz_app_service(char *emitted, int32_t cap)
             continue;
         }
         ++stats.encoder_steps;
+        push_encoder(&enc);
 
+#if !MZ_IS_KWS
         mz_decoder_step(&dec, enc.logits, enc.endpoint);
+#endif
 
+#if !MZ_IS_KWS
         if (emitted != NULL && written < cap - 1)
         {
             written += mz_decoder_commit(&dec, emitted + written, cap - written);
@@ -95,6 +133,7 @@ int32_t mz_app_service(char *emitted, int32_t cap)
         {
             ++stats.endpoints;
         }
+#endif
     }
     return written;
 }
@@ -112,4 +151,11 @@ void mz_app_begin_note(void)
 
 const mz_app_stats_t *mz_app_stats(void) { return &stats; }
 
-void mz_app_reset_stats(void) { memset(&stats, 0, sizeof(stats)); }
+void mz_app_reset_stats(void)
+{
+    memset(&stats, 0, sizeof(stats));
+    /* The encoder ring is per-run state too: leaving slots queued from the
+     * previous run feeds the decoder logits computed from other audio. */
+    encoder_write = 0;
+    encoder_read = 0;
+}

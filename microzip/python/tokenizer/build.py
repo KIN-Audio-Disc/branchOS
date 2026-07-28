@@ -19,7 +19,7 @@ import os
 
 import numpy as np
 
-SPECIALS = ["<blank>", "<bon>", "<eon>", "<unk>"]
+from tokenizer.wordpiece import SPECIALS, BLANK, BON, EON, UNK, HES
 
 _COMMON = (
     "the be to of and a in that have i it for not on with he as you do at this but his by from "
@@ -79,17 +79,53 @@ def build_bigram(pieces, successors=6, seed=11):
     return idx, score
 
 
+KWS_WORDS = [
+    "backward", "bed", "bird", "cat", "dog", "down", "eight", "five", "follow",
+    "forward", "four", "go", "happy", "house", "learn", "left", "marvin", "nine",
+    "no", "off", "on", "one", "right", "seven", "sheila", "six", "stop", "three",
+    "tree", "two", "up", "visual", "wow", "yes", "zero", "_silence_",
+]
+
+
 def build_tokenizer(cfg, src_dir, successors=6):
     from export import emit
 
-    pieces = _pieces(cfg.vocab_size)
+    trained = None
+    if "KWS" not in cfg.name:
+        from tokenizer import wordpiece as WP
+
+        trained = WP.load()
+        if trained is not None and len(trained["pieces"]) != cfg.vocab_size:
+            raise SystemExit(
+                f"trained vocabulary has {len(trained['pieces'])} pieces but "
+                f"{cfg.name} wants {cfg.vocab_size} -- re-run train.asr_prepare "
+                f"with --vocab {cfg.vocab_size}")
+
+    if trained is not None:
+        # Real wordpieces and a real bigram, trained on the corpus the acoustic
+        # model was trained on (§7.1, §7.3). Piece text is literal, with a
+        # leading space marking a word start, so the decoder concatenates.
+        pieces = trained["pieces"]
+    elif "KWS" in cfg.name:
+        # A keyword spotter's classes are words, not wordpieces: emit the label
+        # strings so the device can name what it heard without a host lookup.
+        pieces = KWS_WORDS[: cfg.vocab_size]
+        if len(pieces) < cfg.vocab_size:
+            pieces = pieces + [f"<reserved{i}>" for i in range(len(pieces), cfg.vocab_size)]
+    else:
+        pieces = _pieces(cfg.vocab_size)
     blob = "\\0".join(p.replace("\\", "\\\\").replace('"', '\\"') for p in pieces)
     offsets, off = [], 0
     for p in pieces:
         offsets.append(off)
         off += len(p) + 1
 
-    idx, score = build_bigram(pieces, successors)
+    if trained is not None:
+        idx = np.array(trained["bigram_index"], dtype=np.uint16)
+        score = np.array(trained["bigram_score"], dtype=np.int8)
+        successors = idx.shape[1]
+    else:
+        idx, score = build_bigram(pieces, successors)
 
     c = [emit.HEADER, '#include "tokenizer.h"\n\n',
          f'const char mz_token_blob[] = "{blob}";\n']
@@ -105,10 +141,11 @@ def build_tokenizer(cfg, src_dir, successors=6):
         emit.HEADER,
         "#pragma once\n#include <stdalign.h>\n#include <stdint.h>\n\n",
         emit.define("MZ_TOKEN_COUNT", len(pieces)),
-        emit.define("MZ_TOKEN_BLANK", 0),
-        emit.define("MZ_TOKEN_BON", 1),
-        emit.define("MZ_TOKEN_EON", 2),
-        emit.define("MZ_TOKEN_UNK", 3),
+        emit.define("MZ_TOKEN_BLANK", BLANK),
+        emit.define("MZ_TOKEN_BON", BON),
+        emit.define("MZ_TOKEN_EON", EON),
+        emit.define("MZ_TOKEN_UNK", UNK),
+        emit.define("MZ_TOKEN_HES", HES),
         emit.define("MZ_BIGRAM_SUCCESSORS", successors),
         emit.define("MZ_BIGRAM_BACKOFF", -6),
         "\nextern const char mz_token_blob[];\n",

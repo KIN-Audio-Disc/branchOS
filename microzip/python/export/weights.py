@@ -79,11 +79,38 @@ class WeightBag:
         self.params[name] = dict(multiplier=int(m), shift=int(s), **extra)
         return m, s
 
-    def weight_sums(self, name, w, axis):
-        """Precomputed depthwise weight sums (§4.1) -- NVM, not runtime."""
-        s = w.astype(np.int32).sum(axis=axis).astype(np.int32)
-        self.tensors[name] = s
-        return s
+    def weight_sums(self, name, w, bias, axis, input_offset=0):
+        """The per-channel int32 buffer the Helium conv kernels add *instead
+        of* the bias (§4.1) -- NVM, not runtime.
+
+        Under `ARM_MATH_MVEI`, `arm_convolve_s8` and `arm_depthwise_conv_s8_opt`
+        do `(void)bias` and add `weight_sum_ctx->buf` to the accumulator; the
+        plain-C and DSP paths do the exact opposite. The two agree only when
+        the buffer holds `bias + input_offset * sum(w)`, which is what the
+        vendored `arm_convolve_weight_sum()` and
+        `arm_depthwise_convolve_weight_sum()` compute. A bare `sum(w)` here
+        compiles, passes every host test (they build the C path) and drops the
+        bias out of every convolution on target.
+        """
+        s = np.asarray(w).astype(np.int32).sum(axis=axis)
+        buf = (np.asarray(bias, dtype=np.int32) + input_offset * s).astype(np.int32)
+        self.tensors[name] = buf
+        return buf
+
+    def kernel_sums(self, name, w, input_offset=0):
+        """`arm_svdf_s8`'s `ctx->buf`: the feature matmul's kernel sums.
+
+        The same divergence one level down. `arm_svdf_s8` hands `ctx->buf` to
+        `arm_nn_vec_mat_mult_t_s8` as `kernel_sum` with `bias = NULL`; the
+        Helium path adds it per output row, the C path ignores it. With
+        symmetric activations (§9.3) every entry is zero -- but it must be a
+        real zeroed buffer in NVM, not the shared scratch arena, which by then
+        holds the depthwise im2col of the same step.
+        """
+        s = np.asarray(w).astype(np.int32).sum(axis=1)
+        buf = (input_offset * s).astype(np.int32)
+        self.tensors[name] = buf
+        return buf
 
 
 def build(cfg: ModelConfig) -> WeightBag:
@@ -92,13 +119,14 @@ def build(cfg: ModelConfig) -> WeightBag:
 
     # ---- stem (§6.3) ------------------------------------------------------
     s0 = bag.int8("stem_s0_w", (st.s0_out_ch, st.s0_kernel[0], st.s0_kernel[1], 1))
-    bag.bias("stem_s0_bias", st.s0_out_ch)
+    s0_bias = bag.bias("stem_s0_bias", st.s0_out_ch)
     bag.per_channel("stem_s0", st.s0_kernel[0] * st.s0_kernel[1], s0.std(), st.s0_out_ch)
+    bag.weight_sums("stem_s0_weight_sums", s0, s0_bias, axis=(1, 2, 3))
 
     s1 = bag.int8("stem_s1_w", (st.s1_kernel[0], st.s1_kernel[1], st.s0_out_ch))
-    bag.bias("stem_s1_bias", st.s0_out_ch)
+    s1_bias = bag.bias("stem_s1_bias", st.s0_out_ch)
     bag.per_channel("stem_s1", st.s1_kernel[0] * st.s1_kernel[1], s1.std(), st.s0_out_ch)
-    bag.weight_sums("stem_s1_weight_sums", s1, axis=(0, 1))
+    bag.weight_sums("stem_s1_weight_sums", s1, s1_bias, axis=(0, 1))
 
     s2 = bag.s4("stem_s2_w", (st.d_out, st.s2_in))
     bag.bias("stem_s2_bias", st.d_out)
@@ -109,13 +137,17 @@ def build(cfg: ModelConfig) -> WeightBag:
         p = b.name
         if b.dw_kernel:
             dw = bag.int8(f"{p}_dw_w", (b.dw_kernel, b.d_model))
-            bag.bias(f"{p}_dw_bias", b.d_model)
+            dw_bias = bag.bias(f"{p}_dw_bias", b.d_model)
             bag.per_channel(f"{p}_dw", b.dw_kernel, dw.std(), b.d_model)
-            bag.weight_sums(f"{p}_dw_weight_sums", dw, axis=0)
+            bag.weight_sums(f"{p}_dw_weight_sums", dw, dw_bias, axis=0)
             # Hard-Swish immediately after the depthwise (§6.2).
             bag.params[f"{p}_hswish"] = _hard_swish_params()
 
         feat = bag.int8(f"{p}_svdf_feature_w", (b.units * b.rank, b.d_model))
+        if b.state_dtype == "int8":
+            # arm_svdf_state_s16_s8 has no kernel-sum context; only the int8
+            # state variant needs one.
+            bag.kernel_sums(f"{p}_svdf_kernel_sums", feat)
         if b.state_dtype == "int16":
             time = bag.int16(f"{p}_svdf_time_w", (b.units * b.rank, b.memory))
         else:
@@ -156,9 +188,9 @@ def build(cfg: ModelConfig) -> WeightBag:
     # ---- downsamplers (§6.4) ---------------------------------------------
     for d in cfg.downsamplers:
         dw = bag.int8(f"{d.name}_dw_w", (d.kernel, d.in_ch))
-        bag.bias(f"{d.name}_dw_bias", d.in_ch)
+        dw_bias = bag.bias(f"{d.name}_dw_bias", d.in_ch)
         bag.per_channel(f"{d.name}_dw", d.kernel, dw.std(), d.in_ch)
-        bag.weight_sums(f"{d.name}_dw_weight_sums", dw, axis=0)
+        bag.weight_sums(f"{d.name}_dw_weight_sums", dw, dw_bias, axis=0)
         pw = bag.s4(f"{d.name}_pw_w", (d.out_ch, d.in_ch))
         bag.bias(f"{d.name}_pw_bias", d.out_ch)
         bag.per_tensor(f"{d.name}_pw", d.in_ch, pw.std())

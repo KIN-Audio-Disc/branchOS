@@ -142,7 +142,12 @@ class ReferenceModel:
     def _stem(self, feats):
         """§6.3, one 50 Hz output from a 5-frame feature history."""
         st = self.cfg.stem
-        # S0: Conv2D 5x5, stride (freq 2, time 2), SAME padding.
+        # S0: Conv2D 5x5, stride (freq 2, time 2), SAME in frequency and
+        # VALID in time. The history is exactly the 5 frames the kernel needs,
+        # so a single output column falls out and every tap lands on a real
+        # frame. Padding time as well would put two zeros under the newest
+        # column and throw away the two oldest taps -- the kernel would train
+        # on five frames of context and run on three.
         x = feats.T[:, :, None]  # [freq=64, time=5, 1]
         s0 = K.conv2d_s8(
             x,
@@ -150,9 +155,9 @@ class ReferenceModel:
             self.w["stem_s0_bias"],
             0, 0,
             self.w["stem_s0_mult"], self.w["stem_s0_shift"],
-            stride=(2, 2), pad=(2, 2),
-        )  # [32, 3, 32]
-        s0 = s0[:, -1, :]  # newest time column -> [32 freq, 32 ch]
+            stride=(2, 2), pad=(2, 0),
+        )  # [32, 1, 32]
+        s0 = s0[:, 0, :]  # -> [32 freq, 32 ch]
         flat = self.s0_hist.push(s0.reshape(-1))  # 3 time steps
         # S1: DepthwiseConv2D 5x3, stride (freq 2, time 1).
         s1_in = flat.reshape(self.s0_hist.depth, 32, self.cfg.stem.s0_out_ch).transpose(1, 0, 2)
@@ -175,7 +180,9 @@ class ReferenceModel:
         cfg = self.cfg
         hist = self.feat_hist.push(feature_frame)
         self.frame_idx += 1
-        if self.frame_idx % 2:
+        # Emit when the newest frame sits on an even index, so the 50 Hz grid
+        # is 0, 2, 4, ... -- the phase the strided training graph produces.
+        if self.frame_idx % 2 == 0:
             return None  # stem stride 2 in time -> 50 Hz
 
         x = self._stem(hist[-5:])

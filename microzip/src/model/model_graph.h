@@ -5,18 +5,19 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MZ_MODEL_NAME ("MicroZip-SVDF-600K")
-#define MZ_NUM_BLOCKS (10)
+#define MZ_MODEL_NAME ("MicroZip-SVDF-KWS")
+#define MZ_NUM_BLOCKS (8)
 #define MZ_NUM_DOWNSAMPLERS (2)
-#define MZ_D_MODEL_MAX (160)
-#define MZ_D_OUT (160)
-#define MZ_VOCAB_SIZE (384)
-#define MZ_BEAM_WIDTH (4)
+#define MZ_D_MODEL_MAX (128)
+#define MZ_D_OUT (128)
+#define MZ_VOCAB_SIZE (36)
+#define MZ_BEAM_WIDTH (1)
 #define MZ_TOP_TOKENS (8)
 #define MZ_ENDPOINT_CLASSES (3)
 #define MZ_MEL_BINS (64)
-#define MZ_STEM_D_OUT (80)
+#define MZ_STEM_D_OUT (64)
 #define MZ_STEM_S2_IN (512)
+#define MZ_IS_KWS (1)
 
 
 typedef struct { int32_t multiplier; int32_t shift; } mz_qparam_t;
@@ -40,6 +41,11 @@ typedef struct {
     const int8_t  *svdf_feature;
     const void    *svdf_time;      /* int8_t* or int16_t*, per state_is_s16 */
     const int32_t *svdf_bias;
+    /* arm_svdf_s8's ctx->buf (§4.2). The Helium vec_mat_mult adds it per
+     * output row and the C path ignores it, so it must be real data in NVM,
+     * never shared scratch. NULL for int16-state blocks, which use
+     * arm_svdf_state_s16_s8 and have no kernel-sum context. */
+    const int32_t *svdf_kernel_sums;
     mz_qparam_t    svdf_in, svdf_out;
 
     const int8_t  *gate_w;
@@ -71,7 +77,7 @@ typedef struct {
 typedef struct {
     int32_t s0_out_ch, s0_kh, s0_kw, s1_kh, s1_kw, s2_in, d_out;
     const int8_t  *s0_w;
-    const int32_t *s0_bias, *s0_mult, *s0_shift;
+    const int32_t *s0_bias, *s0_mult, *s0_shift, *s0_weight_sums;
     const int8_t  *s1_w;
     const int32_t *s1_bias, *s1_mult, *s1_shift, *s1_weight_sums;
     const int8_t  *s2_w;
@@ -98,8 +104,8 @@ extern const mz_head_t        mz_endpoint_head;
 #define MZ_STAGE_A_BEGIN (0)
 #define MZ_STAGE_A_END (2)
 #define MZ_STAGE_B_BEGIN (2)
-#define MZ_STAGE_B_END (6)
-#define MZ_STAGE_C_BEGIN (6)
-#define MZ_STAGE_C_END (9)
-#define MZ_STAGE_BRIDGE_BEGIN (9)
-#define MZ_STAGE_BRIDGE_END (10)
+#define MZ_STAGE_B_END (5)
+#define MZ_STAGE_C_BEGIN (5)
+#define MZ_STAGE_C_END (7)
+#define MZ_STAGE_BRIDGE_BEGIN (7)
+#define MZ_STAGE_BRIDGE_END (8)

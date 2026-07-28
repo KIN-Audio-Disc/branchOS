@@ -249,10 +249,22 @@ class PartitionTests(unittest.TestCase):
         contents = bytearray(b"\xff" * flash.APP_MAX_SIZE)
         dirty_address = flash.FLASH_BASE + 3 * flash.SECTOR_SIZE
         contents[dirty_address - flash.FLASH_BASE + 17] = 0
-        reader = self.Memory(contents)
         self.assertEqual(
-            flash.dirty_tail_sector_addresses(reader, flash.SECTOR_SIZE),
+            flash.dirty_tail_sector_addresses(bytes(contents), flash.SECTOR_SIZE),
             [dirty_address],
+        )
+
+    def test_reads_the_partition_in_a_single_pass(self):
+        contents = bytes(range(256)) * (flash.APP_MAX_SIZE // 256)
+        self.assertEqual(flash.read_partition(self.Memory(contents)), contents)
+
+    def test_matches_only_sectors_that_already_hold_the_payload(self):
+        payload = valid_payload(flash.SECTOR_SIZE + 17)
+        contents = bytearray(payload + b"\xff" * (flash.APP_MAX_SIZE - len(payload)))
+        contents[flash.SECTOR_SIZE] ^= 0xFF
+        self.assertEqual(
+            flash.matching_sector_addresses(bytes(contents), payload),
+            {flash.FLASH_BASE},
         )
 
     def test_verifies_payload_and_erased_tail(self):
@@ -282,9 +294,26 @@ class FlashSequenceTests(unittest.TestCase):
             super().__init__(chippn, flash.AMBIQ_VENDOR_ID, sku)
             self.halt_count = 0
             self.writes = []
+            self.partition = b"\x00" * flash.APP_MAX_SIZE
+            self.breakpoints = []
+            self.cleared = []
+
+        def memory_read32(self, address, count):
+            if flash.FLASH_BASE <= address < flash.FLASH_END:
+                offset = address - flash.FLASH_BASE
+                block = self.partition[offset : offset + count * 4]
+                return list(struct.unpack(f"<{len(block) // 4}I", block))
+            return super().memory_read32(address, count)
 
         def halt(self):
             self.halt_count += 1
+
+        def hardware_breakpoint_set(self, address, thumb):
+            self.breakpoints.append(address)
+            return 11
+
+        def breakpoint_clear(self, handle):
+            self.cleared.append(handle)
 
         def memory_write(self, address, values, nbits):
             self.writes.append((address, bytes(values), nbits))
@@ -297,6 +326,21 @@ class FlashSequenceTests(unittest.TestCase):
     def symbols():
         return {"Init": 0, "UnInit": 4, "EraseSector": 0x120, "ProgramPage": 0x180}
 
+    def test_skips_the_erase_pass_by_default(self):
+        target = self.Target()
+        with (
+            mock.patch.object(flash, "dirty_tail_sector_addresses", return_value=[]),
+            mock.patch.object(flash, "invoke", return_value=0) as invoke,
+            mock.patch.object(flash, "enable_bootrom"),
+            mock.patch.object(flash, "verify_partition"),
+            mock.patch.object(flash, "start_application"),
+        ):
+            flash.flash_target(target, valid_payload(17), b"loader", self.symbols())
+        self.assertEqual(
+            [call for call in invoke.call_args_list if call.args[1] == flash.LOAD_BASE + 0x120],
+            [],
+        )
+
     def test_runs_validated_erase_program_verify_start_sequence(self):
         target = self.Target()
         payload = valid_payload(17)
@@ -307,7 +351,7 @@ class FlashSequenceTests(unittest.TestCase):
             mock.patch.object(flash, "verify_partition") as verify_partition,
             mock.patch.object(flash, "start_application") as start_application,
         ):
-            flash.flash_target(target, payload, b"loader", self.symbols())
+            flash.flash_target(target, payload, b"loader", self.symbols(), erase=True)
 
         erase_calls = [
             call
@@ -323,8 +367,8 @@ class FlashSequenceTests(unittest.TestCase):
         self.assertEqual(
             [(call.args[2][0], call.args[2][1]) for call in program_calls],
             [
-                (0x00414000, flash.SECTOR_SIZE),
                 (flash.FLASH_BASE, flash.SECTOR_SIZE),
+                (0x00414000, flash.SECTOR_SIZE),
             ],
         )
         self.assertIn(
@@ -351,7 +395,9 @@ class FlashSequenceTests(unittest.TestCase):
             mock.patch.object(flash, "enable_bootrom"),
         ):
             with self.assertRaisesRegex(RuntimeError, "EraseSector"):
-                flash.flash_target(target, valid_payload(), b"loader", self.symbols())
+                flash.flash_target(
+                    target, valid_payload(), b"loader", self.symbols(), erase=True
+                )
         self.assertGreaterEqual(target.halt_count, 2)
 
 

@@ -49,6 +49,16 @@ exporter — never editing a generated header to match.
 
 ## Where the sharp edges are
 
+- **The host tests build the C kernels; the target builds Helium.** Where the
+  two paths disagree, no amount of host bit-exactness proves anything. The
+  known case is the weight-sum / kernel-sum buffers: under `ARM_MATH_MVEI`,
+  `arm_convolve_s8`, `arm_depthwise_conv_s8_opt` and `arm_svdf_s8` add a
+  caller-supplied int32 buffer *instead of* the bias, while the C path adds the
+  bias and ignores the buffer. Those buffers are generated, live in NVM, and
+  must never be scratch — `tests/host/test_weight_sums.c` checks the convention
+  and `mz_executor_init()` refuses to start without them. Before adding any
+  kernel call, grep its source for `ARM_MATH_MVEI` and check what the two paths
+  do differently.
 - Requantization rounding and `hard_swish`'s `prescale` semantics differ from
   what the header suggests. See `reports/build_status.md`.
 - Tensor layout for the stem is NHWC with **H = frequency, W = time**. A
