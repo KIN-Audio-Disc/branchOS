@@ -25,8 +25,8 @@ static Color C_RED     = {255, 59, 48, 255};
 static Color C_ALT     = {242, 242, 247, 255};
 static Color C_OVERLAY = {0, 0, 0, 160};
 
-typedef enum { TAB_LIBRARY, TAB_CATALOG } tab_t;
-static tab_t s_tab = TAB_LIBRARY;
+typedef enum { TAB_DEVICES, TAB_LIBRARY, TAB_CATALOG } tab_t;
+static tab_t s_tab = TAB_DEVICES;
 
 /* ---- Popup ------------------------------------------------------------- */
 
@@ -53,7 +53,6 @@ static void draw_popup(void) {
     DrawText(TextFormat("%s%s", ic, s_ptitle), px + 20, py + 14, 16, tc);
     DrawLine((float)px, (float)(py + 45), (float)(px + 420), (float)(py + 45), C_LINE);
     DrawText(s_pbody, px + 20, py + 56, 14, C_MAIN);
-
     Rectangle d = {(float)(px + 420 - 110), (float)(py + 220 - 42), 90, 28};
     DrawRectangleRounded(d, 0.4f, 4, C_BLUE);
     DrawText("Dismiss", (int)d.x + 16, (int)d.y + 6, 14, WHITE);
@@ -64,9 +63,10 @@ static void draw_popup(void) {
 /* ---- Device state ------------------------------------------------------ */
 
 static kin_device_t s_device;
-static kin_device_t s_ports[4];
+static kin_device_t s_ports[8];
 static int s_nports;
-static int s_connecting; /* -1 = idle, 0..nports-1 = trying */
+static int s_connecting; /* -1 = idle, else index being tried */
+static int s_refresh_timer;
 
 /* ---- Track model ------------------------------------------------------- */
 
@@ -77,59 +77,57 @@ static int s_track_count, s_scroll;
 static void clear_tracks(void) { s_track_count = 0; s_scroll = 0; }
 
 static int recv_line(char *b, int m) { return kin_device_receive_line(&s_device, b, m, 3000); }
-static int send_cmd(const char *c) {
-    if (!s_device.connected) return 0;
-    if (!kin_device_send(&s_device, c)) {
-        popup(PERR, "Connection lost", "Device disconnected during command.");
-        return 0;
-    }
-    return 1;
-}
 
 static void pull_catalog(void) {
     clear_tracks();
-    if (!send_cmd("LIST")) return;
+    if (!s_device.connected) return;
+    if (!kin_device_send(&s_device, "LIST")) { popup(PERR, "Comm error", "LIST command failed."); return; }
     char buf[64];
     if (!recv_line(buf, 64)) return;
     int n = atoi(buf); if (n > 512) n = 512;
     for (int i = 0; i < n; i++) {
         if (!recv_line(buf, 64)) break;
         char cmd[32]; snprintf(cmd, 32, "GET %d", atoi(buf));
-        if (!send_cmd(cmd) || !recv_line(buf, 64)) break;
+        if (!kin_device_send(&s_device, cmd) || !recv_line(buf, 64)) break;
         track_t *t = &s_tracks[s_track_count++];
         sscanf(buf, "%u|%99[^|]|%99[^|]|%99[^|]|%99[^|]|%u",
                &t->id, t->path, t->title, t->artist, t->album, &t->dur);
     }
 }
 
-static void start_connect(void) {
-    s_nports = 0; kin_device_scan(s_ports, 4, &s_nports);
-    if (s_nports == 0) {
-        popup(PWARN, "No device found", "Check USB cable and power.");
-        return;
-    }
-    s_connecting = 0;
+static void try_connect(int idx) {
+    if (s_connecting >= 0 || s_device.connected) return;
+    s_connecting = idx;
 }
 
 static void poll_connect(void) {
     if (s_connecting < 0 || s_connecting >= s_nports) {
-        s_connecting = -1;
-        if (!s_device.connected && s_nports > 0)
+        if (s_connecting >= 0) {
             popup(PERR, "Connection failed",
-                  "Tried %d port(s).\nVerify firmware is running.", s_nports);
+                  "Tried %d port(s).\n"
+                  "The device did not respond to PING.\n\n"
+                  "Possible causes:\n"
+                  "- Firmware not flashed or not running\n"
+                  "- Wrong firmware version (missing CDC protocol)\n"
+                  "- USB cable is charge-only (no data lines)",
+                  s_nports);
+        }
+        s_connecting = -1;
         return;
     }
     if (s_device.connected) { s_connecting = -1; return; }
 
-    kin_device_t *p = &s_ports[s_connecting];
-    kin_error_t e = kin_device_connect(p);
+    kin_error_t e = kin_device_connect(&s_ports[s_connecting]);
     if (e == KIN_OK) {
-        s_device = *p;
+        s_device = s_ports[s_connecting];
         s_connecting = -1;
+        s_refresh_timer = 0;
         pull_catalog();
-        return;
+        popup(PINFO, "Connected", "Connected to %s\nCatalog: %d tracks",
+              s_device.port_name, s_track_count);
+    } else {
+        s_connecting++;
     }
-    s_connecting++;
 }
 
 /* ---- Sidebar ----------------------------------------------------------- */
@@ -139,14 +137,15 @@ static void draw_sidebar(void) {
     DrawLine((float)SIDE, 0, (float)SIDE, (float)H, C_LINE);
     DrawText("KIN Sync", 20, 32, 22, C_MAIN);
     int y = 76;
-    const char *labs[] = {"Library", "Catalog"};
-    tab_t tabs[] = {TAB_LIBRARY, TAB_CATALOG};
-    for (int i = 0; i < 2; i++) {
+
+    struct { const char *l; tab_t t; } items[] = {
+        {"Devices", TAB_DEVICES}, {"Library", TAB_LIBRARY}, {"Catalog", TAB_CATALOG}};
+    for (int i = 0; i < 3; i++) {
         Rectangle r = {12, (float)y, SIDE - 24, 40};
-        DrawRectangleRounded(r, 0.3f, 4, (s_tab == tabs[i]) ? C_CARD : (Color){0,0,0,0});
-        DrawText(labs[i], 24, y + 10, 15, (s_tab == tabs[i]) ? C_MAIN : C_DIM);
+        DrawRectangleRounded(r, 0.3f, 4, s_tab == items[i].t ? C_CARD : (Color){0,0,0,0});
+        DrawText(items[i].l, 24, y + 10, 15, s_tab == items[i].t ? C_MAIN : C_DIM);
         if (CheckCollisionPointRec(GetMousePosition(), r) && IsMouseButtonPressed(0))
-            s_tab = tabs[i];
+            s_tab = items[i].t;
         y += 48;
     }
 
@@ -154,29 +153,72 @@ static void draw_sidebar(void) {
     if (s_connecting >= 0) {
         DrawCircle(24, y + 4, 5, C_ORANGE);
         DrawText("Connecting...", 36, y, 13, C_DIM);
-        DrawText(s_ports[s_connecting].port_name, 36, y + 18, 11, C_DIM);
     } else if (s_device.connected) {
         DrawCircle(24, y + 4, 5, C_GREEN);
         DrawText("Connected", 36, y, 13, C_DIM);
+        DrawText(s_device.port_name, 36, y + 18, 11, C_DIM);
     } else {
         DrawCircle(24, y + 4, 5, C_RED);
         DrawText("Disconnected", 36, y, 13, C_DIM);
     }
 }
 
-/* ---- Tabs -------------------------------------------------------------- */
+/* ---- Devices tab ------------------------------------------------------- */
+
+static void draw_devices(void) {
+    int x = SIDE + 32, y = 32;
+    DrawText("Devices", x, y, 28, C_MAIN); y += 50;
+
+    s_nports = 0;
+    kin_device_scan(s_ports, 8, &s_nports);
+
+    if (s_nports == 0) {
+        DrawText("No KIN devices found", x + 4, y, 16, C_DIM); y += 24;
+        DrawText("Plug in your KIN player via USB", x + 4, y, 14, C_DIM); y += 20;
+        DrawText("Both USB-C ports: power+debug and data", x + 4, y, 14, C_DIM);
+        return;
+    }
+
+    for (int i = 0; i < s_nports; i++) {
+        int bw = 100;
+        Rectangle card = {(float)x, (float)y, W - SIDE - 96, 64};
+        DrawRectangleRounded(card, 0.3f, 4, C_CARD);
+        DrawRectangleRoundedLines(card, 0.3f, 4, 1, C_LINE);
+
+        /* Friendly label: differentiate the two JLink ports */
+        const char *label = (i == 0) ? "KIN Music Player (CDC)" : "KIN Music Player (Debug)";
+        DrawText(label, x + 16, y + 8, 16, C_MAIN);
+        DrawText(s_ports[i].port_name, x + 16, y + 30, 13, C_DIM);
+
+        int active = s_device.connected && strcmp(s_device.port_name, s_ports[i].port_name) == 0;
+        int trying = s_connecting == i;
+        Color bc = active ? (Color){142,142,147,255} : (trying ? C_ORANGE : C_BLUE);
+        Rectangle btn = {(float)x + card.width - bw - 16, (float)y + 16, (float)bw, 32};
+        DrawRectangleRounded(btn, 0.4f, 4, bc);
+        const char *lb = active ? "Connected" : (trying ? "..." : "Connect");
+        int tw = MeasureText(lb, 14);
+        DrawText(lb, (int)btn.x + (bw - tw) / 2, (int)btn.y + 8, 14, WHITE);
+
+        if (!active && !trying && s_connecting < 0 &&
+            CheckCollisionPointRec(GetMousePosition(), btn) && IsMouseButtonPressed(0))
+            try_connect(i);
+
+        y += 74;
+    }
+}
+
+/* ---- Library & Catalog tabs -------------------------------------------- */
 
 static void draw_library(void) {
     int x = SIDE + 32, y = 32;
     DrawText("Library", x, y, 28, C_MAIN); y += 50;
     if (!s_device.connected) {
-        DrawText("Waiting for device...", x + 4, y, 16, C_DIM);
+        DrawText("Connect to a device to browse", x + 4, y, 16, C_DIM);
         return;
     }
     if (s_track_count == 0) {
         DrawText("No tracks in catalog.", x + 4, y, 14, C_DIM); y += 20;
-        DrawText("Drop MP3s onto the KIN drive in Finder,", x + 4, y, 14, C_DIM); y += 20;
-        DrawText("then refresh in Catalog.", x + 4, y, 14, C_DIM);
+        DrawText("Drop MP3s onto the KIN drive and refresh in Catalog.", x + 4, y, 14, C_DIM);
         return;
     }
     int vh = H - 100, ih = 52, th = s_track_count * ih;
@@ -199,7 +241,7 @@ static void draw_catalog(void) {
     int x = SIDE + 32, y = 32;
     DrawText("Catalog", x, y, 28, C_MAIN); y += 50;
     if (!s_device.connected) {
-        DrawText("Waiting for device...", x + 4, y, 16, C_DIM);
+        DrawText("Connect to a device to manage the catalog", x + 4, y, 16, C_DIM);
         return;
     }
     char buf[64]; snprintf(buf, 64, "%d tracks", s_track_count);
@@ -210,7 +252,6 @@ static void draw_catalog(void) {
     if (CheckCollisionPointRec(GetMousePosition(), rb) && IsMouseButtonPressed(0))
         pull_catalog();
     y += 50;
-
     int vh = H - y - 20, ih = 48, th = s_track_count * ih;
     float w = GetMouseWheelMove(); s_scroll -= (int)w * ih;
     if (s_scroll < 0) s_scroll = 0;
@@ -231,8 +272,6 @@ int main(void) {
 
     memset(&s_device, 0, sizeof(s_device));
     s_device.fd = -1;
-    s_connecting = -1;
-    start_connect();
 
     while (!WindowShouldClose()) {
         poll_connect();
@@ -241,6 +280,7 @@ int main(void) {
         ClearBackground(C_BG);
         draw_sidebar();
         switch (s_tab) {
+        case TAB_DEVICES: draw_devices(); break;
         case TAB_LIBRARY: draw_library(); break;
         case TAB_CATALOG: draw_catalog(); break;
         }
