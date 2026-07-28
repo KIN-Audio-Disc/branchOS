@@ -59,7 +59,7 @@ endif
 	sketch wasm-reload ui-preview \
 	update-python-lock \
 	configure configure-debug configure-release build compile build-debug \
-	build-release configure-ble build-ble flash-ble \
+	build-release configure-ble build-ble flash-ble desktop \
 	flash view logs run hil-test ble-hil-test probes commands size stack-usage \
 	test test-c test-python coverage sbom format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
@@ -173,6 +173,15 @@ build compile:
 
 build-debug: configure-debug
 	cmake --build --preset gcc-debug $(if $(strip $(JOBS)),--parallel $(JOBS),)
+
+DESKTOP_BUILD_DIR ?= build/desktop
+desktop/build/AppIcon.icns: desktop/make_icon.py
+	$(PYTHON) desktop/make_icon.py
+
+desktop: desktop/build/AppIcon.icns
+	cmake -S desktop -B $(DESKTOP_BUILD_DIR) -G Ninja
+	cmake --build $(DESKTOP_BUILD_DIR)
+	cmake --build $(DESKTOP_BUILD_DIR) --target install-app
 
 build-release: configure-release
 	cmake --build --preset gcc-release $(if $(strip $(JOBS)),--parallel $(JOBS),)

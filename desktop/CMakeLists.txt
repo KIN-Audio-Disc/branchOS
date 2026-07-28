@@ -4,11 +4,44 @@ project(kin-sync VERSION 1.0 LANGUAGES C)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(RAYLIB REQUIRED raylib)
 
-add_executable(kin-sync
+set(APP_NAME "KIN Sync")
+set(APP_BUNDLE_ID "com.kin.music.sync")
+
+add_executable(kin-sync MACOSX_BUNDLE
     main.c
     kin_sync.c
+)
+
+set_target_properties(kin-sync PROPERTIES
+    MACOSX_BUNDLE_GUI_IDENTIFIER "${APP_BUNDLE_ID}"
+    MACOSX_BUNDLE_BUNDLE_NAME "${APP_NAME}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_INFO_STRING "${APP_NAME} ${PROJECT_VERSION}"
+    MACOSX_BUNDLE_ICON_FILE "AppIcon"
+    OUTPUT_NAME "KIN Sync"
 )
 
 target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS})
 target_link_directories(kin-sync PRIVATE ${RAYLIB_LIBRARY_DIRS})
 target_link_libraries(kin-sync PRIVATE ${RAYLIB_LIBRARIES})
+
+set(ICON_SRC "${CMAKE_CURRENT_SOURCE_DIR}/build/AppIcon.icns")
+set(ICON_DST "${CMAKE_CURRENT_BINARY_DIR}/${APP_NAME}.app/Contents/Resources/AppIcon.icns")
+
+add_custom_command(TARGET kin-sync POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${CMAKE_CURRENT_BINARY_DIR}/${APP_NAME}.app/Contents/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ICON_SRC}" "${ICON_DST}"
+    COMMENT "Copying AppIcon.icns into .app bundle"
+)
+
+# Copy to /Applications after build
+add_custom_target(install-app
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_BINARY_DIR}/${APP_NAME}.app"
+        "/Applications/${APP_NAME}.app"
+    COMMAND echo "✅ Installed ${APP_NAME}.app to /Applications"
+    DEPENDS kin-sync
+)
