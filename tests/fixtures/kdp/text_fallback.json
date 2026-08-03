@@ -1,9 +1,46 @@
 {
   "scenario": "text_fallback",
+  "decoded_payload_bytes": [
+    132,
+    0,
+    4,
+    188,
+    2,
+    255,
+    8,
+    75,
+    73,
+    78,
+    32,
+    83,
+    97,
+    110,
+    115,
+    6,
+    12,
+    0,
+    200,
+    0,
+    0,
+    24,
+    255,
+    255,
+    7,
+    75,
+    73,
+    78,
+    32,
+    226,
+    153,
+    171,
+    0
+  ],
+  "decoded_payload_length": 33,
   "ops": [
     {
       "op": "FONT_FACE",
       "name": "0x84",
+      "opcode": 132,
       "fields": {
         "font": 0,
         "flags": 4,
@@ -15,6 +52,7 @@
     {
       "op": "TEXT",
       "name": "0x06",
+      "opcode": 6,
       "fields": {
         "x": 12,
         "y": 200,
@@ -28,10 +66,10 @@
     {
       "op": "END_FRAME",
       "name": "0x00",
+      "opcode": 0,
       "fields": {}
     }
   ],
-  "decoded_payload_bytes": 33,
   "frames": [
     {
       "seq": 1,

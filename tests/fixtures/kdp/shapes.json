@@ -1,9 +1,71 @@
 {
   "scenario": "shapes",
+  "decoded_payload_bytes": [
+    1,
+    0,
+    0,
+    64,
+    4,
+    0,
+    4,
+    0,
+    232,
+    0,
+    232,
+    0,
+    2,
+    10,
+    0,
+    10,
+    0,
+    80,
+    0,
+    40,
+    0,
+    0,
+    250,
+    3,
+    100,
+    0,
+    10,
+    0,
+    80,
+    0,
+    40,
+    0,
+    72,
+    5,
+    8,
+    4,
+    60,
+    0,
+    140,
+    0,
+    36,
+    0,
+    31,
+    3,
+    5,
+    0,
+    0,
+    0,
+    0,
+    239,
+    0,
+    239,
+    0,
+    3,
+    255,
+    255,
+    65,
+    0
+  ],
+  "decoded_payload_length": 58,
   "ops": [
     {
       "op": "CLEAR",
       "name": "0x01",
+      "opcode": 1,
       "fields": {
         "colour": 0
       }
@@ -11,6 +73,7 @@
     {
       "op": "CLIP",
       "name": "0x40",
+      "opcode": 64,
       "fields": {
         "x": 4,
         "y": 4,
@@ -21,6 +84,7 @@
     {
       "op": "RECT",
       "name": "0x02",
+      "opcode": 2,
       "fields": {
         "x": 10,
         "y": 10,
@@ -32,6 +96,7 @@
     {
       "op": "RECT_ROUND",
       "name": "0x03",
+      "opcode": 3,
       "fields": {
         "x": 100,
         "y": 10,
@@ -44,6 +109,7 @@
     {
       "op": "CIRCLE",
       "name": "0x04",
+      "opcode": 4,
       "fields": {
         "cx": 60,
         "cy": 140,
@@ -54,6 +120,7 @@
     {
       "op": "LINE",
       "name": "0x05",
+      "opcode": 5,
       "fields": {
         "x0": 0,
         "y0": 0,
@@ -66,15 +133,16 @@
     {
       "op": "CLIP_RESET",
       "name": "0x41",
+      "opcode": 65,
       "fields": {}
     },
     {
       "op": "END_FRAME",
       "name": "0x00",
+      "opcode": 0,
       "fields": {}
     }
   ],
-  "decoded_payload_bytes": 58,
   "frames": [
     {
       "seq": 1,

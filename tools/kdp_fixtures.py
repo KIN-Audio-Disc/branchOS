@@ -66,18 +66,20 @@ def dump_line_to_op(line: str) -> dict:
     name_hex = parts[0]
     op_name = parts[1] if len(parts) > 1 else "?"
     fields = field_line(line) if len(parts) > 2 else {}
-    return {"op": op_name, "name": f"0x{name_hex}", "fields": fields}
+    return {
+        "op": op_name,
+        "name": f"0x{name_hex}",
+        "opcode": int(name_hex, 16),
+        "fields": fields,
+    }
 
 
-def dump_to_json(dump_text: str, scenario: str) -> dict:
+def dump_to_json(dump_text: str, scenario: str, frame_bytes: bytes) -> dict:
     ops = []
-    decoded_payload_bytes = 0
     frames = []
     for line in dump_text.splitlines():
         line = line.strip()
-        if line.startswith("# frame_bytes="):
-            decoded_payload_bytes = int(line.split("=", 1)[1])
-        elif line.startswith("# stream "):
+        if line.startswith("# stream "):
             meta = dict(
                 part.split("=", 1) for part in line[len("# stream ") :].split() if "=" in part
             )
@@ -94,8 +96,11 @@ def dump_to_json(dump_text: str, scenario: str) -> dict:
             ops.append(dump_line_to_op(line))
     return {
         "scenario": scenario,
+        # Byte-exact raw display list (the completed frame); every client
+        # decoder must reproduce exactly this byte sequence.
+        "decoded_payload_bytes": list(frame_bytes),
+        "decoded_payload_length": len(frame_bytes),
         "ops": ops,
-        "decoded_payload_bytes": decoded_payload_bytes,
         "frames": frames,
     }
 
@@ -133,7 +138,14 @@ def main() -> int:
         if not dump_path.exists():
             print(f"missing dump for {scenario}")
             return 1
-        oracle = dump_to_json(dump_path.read_text(encoding="utf-8"), scenario)
+        # The oracle's byte-exact payload is the COMPLETED frame: for
+        # drop_stale that is the extension_skip frame (seq 2).
+        if scenario == "drop_stale":
+            frame_path = FIXTURES / "frames" / "extension_skip.kdp"
+        else:
+            frame_path = FIXTURES / "frames" / f"{scenario}.kdp"
+        frame_bytes = frame_path.read_bytes()
+        oracle = dump_to_json(dump_path.read_text(encoding="utf-8"), scenario, frame_bytes)
         json_path = FIXTURES / f"{scenario}.json"
         json_path.write_text(json.dumps(oracle, indent=2) + "\n", encoding="utf-8")
         print(f"{scenario}: {len(oracle['ops'])} ops -> {json_path.name}")

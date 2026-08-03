@@ -145,6 +145,18 @@ Client rules:
 4. `RES_EVICT` frees a resource. Clients may also evict under memory pressure;
    the device will re-send on the next `BLIT` that misses.
 
+Two conventions (frozen for v1):
+
+- **`RES_COMMIT` commits the most recently declared LOD of that resource.**
+  The wire carries only `res + crc32`; the commit applies to the LOD being
+  streamed. A device that commits LODs out of declaration order is a
+  protocol violation.
+- **A glyph atlas is a resource whose id equals its `font_id`.** A
+  `FONT_FACE` with `KDP_FONT_FLAG_HAS_ATLAS` refers to the atlas resource
+  `res == font_id` (kind `GLYPH_ATLAS`); the atlas flows through the same
+  DECLARE/CHUNK/COMMIT pipeline as images. This keeps the binding off the
+  wire — there is no field for it.
+
 This is deliberately how a web page loads: something correct and legible
 immediately, sharpening as bandwidth allows.
 
@@ -152,7 +164,9 @@ immediately, sharpening as bandwidth allows.
 
 `FONT_FACE` declares a face and its fallback. `fallback_font_id` chains to
 another declared face, or `KDP_FONT_FALLBACK_SYSTEM` (`0xFF`) to stop at the
-client's own system font. Resolution order for a `TEXT` op:
+client's own system font. **`TEXT`'s `(x, y)` is the top-left of the text
+run** (not the baseline) — all renderers, on-device and client, anchor the
+same way so positions agree. Resolution order for a `TEXT` op:
 
 1. A committed glyph atlas for that `font_id`, if the face set
    `KDP_FONT_FLAG_HAS_ATLAS` and the atlas has arrived.
