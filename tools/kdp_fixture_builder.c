@@ -1,0 +1,318 @@
+/*
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * KDP fixture builder.
+ *
+ * Generates the conformance corpus under tests/fixtures/kdp/ from the REAL
+ * encoder (src/kdp_encoder.c) and the REAL length table (src/kdp_protocol.h).
+ *
+ * For every scenario it:
+ *   1. encodes one display list with kdp_encode_* into a raw frame
+ *      (tests/fixtures/kdp/frames/<name>.kdp),
+ *   2. chunks the frame with kdp_transport (payload_capacity = 240, the
+ *      post-MTU-negotiation capacity) into a stream
+ *      (tests/fixtures/kdp/streams/<name>.kdp),
+ *   3. walks the frame with kdp_op_payload_length() and writes a canonical
+ *      text dump (tests/fixtures/kdp/<name>.dump). tools/kdp_fixtures.py
+ *      turns the dump into the <name>.json oracle for non-C clients, and
+ *      tests/test_kdp_fixtures.c compares its own walk against the dump.
+ *
+ * The dump is the single source of truth: C test and JSON oracle both
+ * derive from it, so the C reference decoder is what every client must
+ * match byte-for-byte.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "kdp_encoder.h"
+#include "kdp_transport.h"
+#include "kdp_fixture_dump.h"
+
+#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+static const char *out_root = "tests/fixtures/kdp";
+
+static int write_file(const char *name, const uint8_t *data, size_t length) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", out_root, name);
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) {
+        fprintf(stderr, "cannot open %s\n", path);
+        return 1;
+    }
+    if (length > 0 && fwrite(data, 1, length, f) != length) {
+        fclose(f);
+        return 1;
+    }
+    fclose(f);
+    return 0;
+}
+
+/* ── canonical dump emitter ────────────────────────────────────────
+ * Provided by kdp_fixture_dump.h (single source of truth).
+ */
+
+/* ── scenario table ─────────────────────────────────────────────────────── */
+
+typedef struct {
+    const char *name;
+    size_t frame_capacity;
+    uint8_t frame[1536];
+    size_t frame_length;
+} scenario_t;
+
+static int build_shapes(scenario_t *s) {
+    kdp_encoder_t enc;
+    kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    kdp_encode_clear(&enc, kdp_rgb565(0x00, 0x00, 0x00));
+    kdp_encode_clip(&enc, 4, 4, 232, 232);
+    kdp_encode_rect(&enc, 10, 10, 80, 40, kdp_rgb565(0xFF, 0x40, 0x00));
+    kdp_encode_rect_round(&enc, 100, 10, 80, 40, kdp_rgb565(0x00, 0xAA, 0x40), 8);
+    kdp_encode_circle(&enc, 60, 140, 36, kdp_rgb565(0x00, 0x60, 0xFF));
+    kdp_encode_line(&enc, 0, 0, 239, 239, 3, kdp_rgb565(0xFF, 0xFF, 0xFF));
+    kdp_encode_clip_reset(&enc);
+    kdp_encode_end_frame(&enc);
+    if (!kdp_encoder_ok(&enc)) {
+        return 1;
+    }
+    s->frame_length = kdp_encoder_length(&enc);
+    return 0;
+}
+
+static int build_text_fallback(scenario_t *s) {
+    kdp_encoder_t enc;
+    static const char family[] = "KIN Sans";
+    static const char label[] = "KIN \xe2\x99\xab"; /* "KIN ♫" */
+    kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    kdp_encode_font_face(&enc, 0, KDP_FONT_FLAG_HAS_ATLAS, 700, KDP_FONT_FALLBACK_SYSTEM, family,
+                         sizeof(family) - 1);
+    kdp_encode_text(&enc, 12, 200, 0, 24, kdp_rgb565(0xFF, 0xFF, 0xFF), label, sizeof(label) - 1);
+    kdp_encode_end_frame(&enc);
+    if (!kdp_encoder_ok(&enc)) {
+        return 1;
+    }
+    s->frame_length = kdp_encoder_length(&enc);
+    return 0;
+}
+
+static int build_multi_chunk(scenario_t *s) {
+    /* 25 rects ≈ 25*11 + 2 + 1 = 278 bytes > 240-byte payload capacity. */
+    kdp_encoder_t enc;
+    kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    kdp_encode_clear(&enc, kdp_rgb565(0x11, 0x22, 0x33));
+    for (unsigned i = 0; i < 25; i++) {
+        kdp_encode_rect(&enc, (int16_t)(i * 9), (int16_t)(i * 7), 60, 40,
+                        kdp_rgb565((uint8_t)(i * 9), 0x40, 0x80));
+    }
+    kdp_encode_end_frame(&enc);
+    if (!kdp_encoder_ok(&enc)) {
+        return 1;
+    }
+    s->frame_length = kdp_encoder_length(&enc);
+    return 0;
+}
+
+static int build_progressive(scenario_t *s) {
+    kdp_encoder_t enc;
+    static const uint8_t lod0_pixels[] = {0x00, 0xF0, 0x0F, 0xFF, 0xAA, 0x55, 0x11, 0xEE};
+    static const uint8_t lod1_pixels[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+    kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    kdp_encode_clear(&enc, kdp_rgb565(0x00, 0x00, 0x00));
+    kdp_encode_res_declare(&enc, 7, KDP_RES_KIND_IMAGE, 0, 32, 32, KDP_RES_FMT_RGB565,
+                           (uint32_t)sizeof(lod0_pixels));
+    kdp_encode_res_chunk(&enc, 7, 0, lod0_pixels, (uint16_t)sizeof(lod0_pixels));
+    kdp_encode_res_commit(&enc, 7, 0x12345678U);
+    kdp_encode_blit(&enc, 8, 8, 32, 32, 7, 255);
+    /* LOD 1 declared and partially streamed, never committed. */
+    kdp_encode_res_declare(&enc, 7, KDP_RES_KIND_IMAGE, 1, 240, 240, KDP_RES_FMT_JPEG, 18000U);
+    kdp_encode_res_chunk(&enc, 7, 0, lod1_pixels, (uint16_t)sizeof(lod1_pixels));
+    kdp_encode_blit(&enc, 8, 8, 32, 32, 7, 255);
+    kdp_encode_end_frame(&enc);
+    if (!kdp_encoder_ok(&enc)) {
+        return 1;
+    }
+    s->frame_length = kdp_encoder_length(&enc);
+    return 0;
+}
+
+static int build_extension_skip(scenario_t *s) {
+    kdp_encoder_t enc;
+    static const uint8_t ext_payload[] = {0xDE, 0xAD, 0xBE, 0xEF};
+    kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    kdp_encode_clear(&enc, kdp_rgb565(0x00, 0x00, 0x00));
+    kdp_encode_extension(&enc, 0xC0, ext_payload, sizeof(ext_payload));
+    kdp_encode_rect(&enc, 20, 20, 60, 60, kdp_rgb565(0xFF, 0x00, 0x00));
+    kdp_encode_extension(&enc, 0xE7, NULL, 0);
+    kdp_encode_end_frame(&enc);
+    if (!kdp_encoder_ok(&enc)) {
+        return 1;
+    }
+    s->frame_length = kdp_encoder_length(&enc);
+    return 0;
+}
+
+/* ── stream emission ────────────────────────────────────────────────────── */
+
+typedef struct {
+    const char *name;
+    uint8_t chunk[512];
+    size_t chunk_length;
+    uint8_t seq;
+    uint8_t index;
+    uint8_t count;
+    uint8_t flags;
+} stream_chunk_t;
+
+static int drain_transport(kdp_transport_t *transport, stream_chunk_t *out, size_t *out_count) {
+    size_t n = 0;
+    while (kdp_transport_busy(transport)) {
+        size_t got = 0;
+        if (!kdp_transport_next_chunk(transport, out[n].chunk, sizeof(out[n].chunk), &got)) {
+            return 1;
+        }
+        if (n + 1 > 8) {
+            return 1; /* scenarios never need more than 8 chunks */
+        }
+        out[n].chunk_length = got;
+        out[n].seq = out[n].chunk[0];
+        out[n].index = out[n].chunk[1];
+        out[n].count = out[n].chunk[2];
+        out[n].flags = out[n].chunk[3];
+        n++;
+    }
+    *out_count = n;
+    return 0;
+}
+
+static int chunk_frame(const uint8_t *frame, size_t length, uint8_t seq, stream_chunk_t *out,
+                       size_t *out_count) {
+    kdp_transport_t tx;
+    kdp_transport_init(&tx, 240);
+    if (!kdp_transport_submit(&tx, frame, length)) {
+        return 1;
+    }
+    (void)seq;
+    return drain_transport(&tx, out, out_count);
+}
+
+static int write_stream(const char *name, const stream_chunk_t *chunks, size_t count) {
+    uint8_t stream[4096];
+    size_t used = 0;
+    for (size_t i = 0; i < count; i++) {
+        /* Container framing only: u16 LE payload length, then the chunk's
+         * wire bytes (4-byte header + payload) untouched. */
+        stream[used++] = (uint8_t)(chunks[i].chunk_length & 0xFFU);
+        stream[used++] = (uint8_t)(chunks[i].chunk_length >> 8);
+        memcpy(stream + used, chunks[i].chunk, chunks[i].chunk_length);
+        used += chunks[i].chunk_length;
+    }
+    return write_file(name, stream, used);
+}
+
+/* ── main ───────────────────────────────────────────────────────────────── */
+
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        out_root = argv[1];
+    }
+
+    static scenario_t scenarios[5];
+    size_t scenario_count = 0;
+
+    if (build_shapes(&scenarios[0]) || build_text_fallback(&scenarios[1]) ||
+        build_multi_chunk(&scenarios[2]) || build_progressive(&scenarios[3]) ||
+        build_extension_skip(&scenarios[4])) {
+        fprintf(stderr, "scenario encode failed\n");
+        return 1;
+    }
+    scenario_count = 5;
+    static const char *scenario_names[5] = {"shapes", "text_fallback", "multi_chunk",
+                                            "progressive", "extension_skip"};
+    for (size_t i = 0; i < scenario_count; i++) {
+        scenarios[i].name = scenario_names[i];
+    }
+
+    for (size_t i = 0; i < scenario_count; i++) {
+        scenario_t *s = &scenarios[i];
+        char frame_path[512];
+        char dump_path[512];
+
+        snprintf(frame_path, sizeof(frame_path), "frames/%s.kdp", s->name);
+        snprintf(dump_path, sizeof(dump_path), "%s.dump", s->name);
+        if (write_file(frame_path, s->frame, s->frame_length)) {
+            return 1;
+        }
+
+        char dump[16384];
+        size_t dump_used = kdp_dump_full(dump, sizeof(dump), s->frame, s->frame_length, s->name);
+
+        stream_chunk_t chunks[8];
+        size_t chunk_count = 0;
+        if (chunk_frame(s->frame, s->frame_length, (uint8_t)i, chunks, &chunk_count)) {
+            fprintf(stderr, "chunking failed for %s\n", s->name);
+            return 1;
+        }
+        /* Stream meta from the wire bytes themselves: seq/count from the
+         * first chunk header, completeness from the last chunk's FINAL. */
+        dump_used = kdp_dump_append(dump, sizeof(dump), dump_used, "# stream seq=%u chunks=%u complete=%u\n",
+                                    chunks[0].chunk[0], chunks[0].chunk[2],
+                                    chunks[chunk_count - 1].chunk[3] & KDP_CHUNK_FLAG_FINAL ? 1 : 0);
+        if (write_file(dump_path, (const uint8_t *)dump, dump_used)) {
+            return 1;
+        }
+        char stream_path[512];
+        snprintf(stream_path, sizeof(stream_path), "streams/%s.kdp", s->name);
+        if (write_stream(stream_path, chunks, chunk_count)) {
+            return 1;
+        }
+    }
+
+    /* drop_stale: both frames come from ONE transport so the wire seqs
+     * differ (submit increments frame_seq): A -> seq 1, B -> seq 2. The
+     * interleave A0(1) B0(2) B1(2,FINAL) A1(1) exercises the reassembly
+     * rule "seq mismatch discards the partial frame": only B completes. */
+    {
+        scenario_t *a = &scenarios[2]; /* multi_chunk, 2+ chunks */
+        scenario_t *b = &scenarios[4]; /* extension_skip, 1 chunk */
+        stream_chunk_t ca[8], cb[8];
+        size_t na = 0, nb = 0;
+        kdp_transport_t tx;
+        kdp_transport_init(&tx, 240);
+        if (!kdp_transport_submit(&tx, a->frame, a->frame_length) ||
+            drain_transport(&tx, ca, &na) || na < 2 ||
+            !kdp_transport_submit(&tx, b->frame, b->frame_length) ||
+            drain_transport(&tx, cb, &nb) || nb < 1) {
+            fprintf(stderr, "drop_stale chunking failed\n");
+            return 1;
+        }
+        stream_chunk_t mix[16];
+        size_t n = 0;
+        mix[n++] = ca[0];
+        for (size_t i = 0; i < nb; i++) {
+            mix[n++] = cb[i];
+        }
+        mix[n++] = ca[1];
+        if (write_stream("streams/drop_stale.kdp", mix, n)) {
+            return 1;
+        }
+        /* Canonical dump documents the completed frame and BOTH streams:
+         * seq 1 (two chunks, A0+A1) never completes, seq 2 completes. */
+        char dump[16384];
+        size_t dump_used =
+            kdp_dump_full(dump, sizeof(dump), b->frame, b->frame_length, "drop_stale (completed frame)");
+        dump_used = kdp_dump_append(dump, sizeof(dump), dump_used, "# stream seq=%u chunks=%u complete=0\n",
+                                    ca[0].chunk[0], ca[0].chunk[2]);
+        dump_used = kdp_dump_append(dump, sizeof(dump), dump_used, "# stream seq=%u chunks=%u complete=1\n",
+                                    cb[0].chunk[0], cb[0].chunk[2]);
+        dump_used = kdp_dump_append(dump, sizeof(dump), dump_used,
+                                    "# drop_stale: A0 (seq 1, partial) arrives, B0 (seq 2) discards it, "
+                                    "B1 FINAL completes, trailing A1 (seq 1) is stale\n");
+        if (write_file("drop_stale.dump", (const uint8_t *)dump, dump_used)) {
+            return 1;
+        }
+    }
+
+    printf("kdp fixtures: %zu scenarios written under %s\n", scenario_count, out_root);
+    return 0;
+}

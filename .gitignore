@@ -1,5 +1,6 @@
 # Build systems and generated firmware
 /build*/
+ios/KDPKit/.build/
 out/
 CMakeUserPresets.json
 compile_commands.json

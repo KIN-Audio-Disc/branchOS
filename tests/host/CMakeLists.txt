@@ -23,6 +23,10 @@ target_include_directories(test_cmsis_dsp_smoke PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Include"
     "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/../PrivateInclude"
+    # arm_math_types.h includes cmsis_compiler.h on non-Apple compilers
+    # (Linux CI gcc); macOS clang takes the __APPLE_CC__ branch and never
+    # needs it. Without this include the Linux host build fails.
+    "${PROJECT_ROOT}/vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
 )
 target_compile_definitions(test_cmsis_dsp_smoke PRIVATE ARM_MATH_LOOPUNROLL)
 set_source_files_properties(
@@ -141,6 +145,19 @@ target_compile_options(test_audio_cmd_aot PRIVATE
     -include "${PROJECT_ROOT}/config/aot_platform_override.h"
 )
 
+# KDP conformance corpus: replay the checked-in streams and compare the
+# decoded ops byte-for-byte against the canonical dumps.
+add_executable(test_kdp_fixtures
+    "${PROJECT_ROOT}/tests/test_kdp_fixtures.c"
+)
+target_include_directories(test_kdp_fixtures PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tools"
+)
+target_compile_definitions(test_kdp_fixtures PRIVATE
+    KDP_FIXTURES_DIR="${PROJECT_ROOT}/tests/fixtures/kdp"
+)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -156,6 +173,7 @@ set(HOST_TEST_TARGETS
     test_wsf_os
     test_miniBLE
     test_audio_cmd_aot
+    test_kdp_fixtures
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -220,3 +238,4 @@ add_test(NAME kin_catalog_format COMMAND test_kin_catalog_format)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
 add_test(NAME audio_cmd_aot COMMAND test_audio_cmd_aot)
+add_test(NAME kdp_fixtures COMMAND test_kdp_fixtures)

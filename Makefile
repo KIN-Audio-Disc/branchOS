@@ -55,7 +55,7 @@ endif
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
-	model-aot \
+	model-aot kdp-fixtures \
 	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
@@ -158,6 +158,11 @@ model-aot: dev-tools
 ui-preview: build dev-tools
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/ui_preview.py \
 		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),)
+
+# KDP conformance corpus: re-encode with the real C encoder/transport and
+# regenerate tests/fixtures/kdp/ (frames, streams, dumps, JSON oracles).
+kdp-fixtures: dev-tools
+	$(FLASH_PYTHON) tools/kdp_fixtures.py
 
 # --upgrade refreshes unpinned transitive deps; direct tool pins (==) are
 # fixed by requirements-dev.in and never move.

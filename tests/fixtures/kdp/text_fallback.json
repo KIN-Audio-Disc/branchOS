@@ -1,0 +1,42 @@
+{
+  "scenario": "text_fallback",
+  "ops": [
+    {
+      "op": "FONT_FACE",
+      "name": "0x84",
+      "fields": {
+        "font": 0,
+        "flags": 4,
+        "weight": 700,
+        "fallback": 255,
+        "family": "KIN Sans"
+      }
+    },
+    {
+      "op": "TEXT",
+      "name": "0x06",
+      "fields": {
+        "x": 12,
+        "y": 200,
+        "font": 0,
+        "size": 24,
+        "colour": 65535,
+        "bytes": 7,
+        "text": "KIN \\xe2\\x99\\xab"
+      }
+    },
+    {
+      "op": "END_FRAME",
+      "name": "0x00",
+      "fields": {}
+    }
+  ],
+  "decoded_payload_bytes": 33,
+  "frames": [
+    {
+      "seq": 1,
+      "chunks": 1,
+      "complete": 1
+    }
+  ]
+}

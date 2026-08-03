@@ -1,0 +1,8 @@
+# extension_skip
+# frame_bytes=23
+    01 CLEAR colour=0
+    c0 EXT opcode=192 length=4 data=deadbeef
+    02 RECT x=20 y=20 w=60 h=60 colour=63488
+    e7 EXT opcode=231 length=0 data=
+    00 END_FRAME
+# stream seq=1 chunks=1 complete=1

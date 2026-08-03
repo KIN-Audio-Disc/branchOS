@@ -1,0 +1,85 @@
+{
+  "scenario": "shapes",
+  "ops": [
+    {
+      "op": "CLEAR",
+      "name": "0x01",
+      "fields": {
+        "colour": 0
+      }
+    },
+    {
+      "op": "CLIP",
+      "name": "0x40",
+      "fields": {
+        "x": 4,
+        "y": 4,
+        "w": 232,
+        "h": 232
+      }
+    },
+    {
+      "op": "RECT",
+      "name": "0x02",
+      "fields": {
+        "x": 10,
+        "y": 10,
+        "w": 80,
+        "h": 40,
+        "colour": 64000
+      }
+    },
+    {
+      "op": "RECT_ROUND",
+      "name": "0x03",
+      "fields": {
+        "x": 100,
+        "y": 10,
+        "w": 80,
+        "h": 40,
+        "colour": 1352,
+        "radius": 8
+      }
+    },
+    {
+      "op": "CIRCLE",
+      "name": "0x04",
+      "fields": {
+        "cx": 60,
+        "cy": 140,
+        "r": 36,
+        "colour": 799
+      }
+    },
+    {
+      "op": "LINE",
+      "name": "0x05",
+      "fields": {
+        "x0": 0,
+        "y0": 0,
+        "x1": 239,
+        "y1": 239,
+        "width": 3,
+        "colour": 65535
+      }
+    },
+    {
+      "op": "CLIP_RESET",
+      "name": "0x41",
+      "fields": {}
+    },
+    {
+      "op": "END_FRAME",
+      "name": "0x00",
+      "fields": {}
+    }
+  ],
+  "decoded_payload_bytes": 58,
+  "frames": [
+    {
+      "seq": 1,
+      "chunks": 1,
+      "complete": 1
+    }
+  ]
+}

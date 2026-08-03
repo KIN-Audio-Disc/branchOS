@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Regenerate the KDP conformance fixture corpus.
+
+Builds tools/kdp_fixture_builder.c against the real encoder and length
+table (src/kdp_encoder.c, src/kdp_transport.c, src/kdp_protocol.h), runs
+it, and derives the JSON oracles that non-C KDP clients (Swift, desktop)
+must reproduce. Run from the repo root:
+
+    python3 tools/kdp_fixtures.py
+
+Output (all under tests/fixtures/kdp/):
+  frames/<name>.kdp     raw display list (opcodes incl. END_FRAME)
+  streams/<name>.kdp    the frame re-chunked per KDP §3.3 (240-byte capacity)
+  <name>.dump           canonical text dump from the C reference walk
+  <name>.json           the same dump as a machine-readable oracle
+
+The .dump files are the single source of truth; tests/test_kdp_fixtures.c
+compares its own walk against them, and the .json files are derived from
+them so every client shares one oracle.
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BUILD_DIR = ROOT / "build" / "kdp-fixtures"
+BUILDER = BUILD_DIR / "kdp_fixture_builder"
+FIXTURES = ROOT / "tests" / "fixtures" / "kdp"
+
+SCENARIOS = (
+    "shapes",
+    "text_fallback",
+    "multi_chunk",
+    "progressive",
+    "extension_skip",
+    "drop_stale",
+)
+
+
+def field_line(line: str) -> dict:
+    """Parse 'name=value' tokens from a dump line into JSON values.
+
+    The final field of TEXT/FONT_FACE carries the payload (may contain
+    spaces in the escaped dump), so tokens without '=' continue the
+    previous field's value.
+    """
+    fields = {}
+    current_key = None
+    for token in line.split():
+        if "=" in token:
+            key, value = token.split("=", 1)
+            current_key = key
+            try:
+                fields[key] = int(value, 0)
+            except ValueError:
+                fields[key] = value
+        elif current_key is not None:
+            fields[current_key] += " " + token
+    return fields
+
+
+def dump_line_to_op(line: str) -> dict:
+    parts = line.split(None, 2)
+    name_hex = parts[0]
+    op_name = parts[1] if len(parts) > 1 else "?"
+    fields = field_line(line) if len(parts) > 2 else {}
+    return {"op": op_name, "name": f"0x{name_hex}", "fields": fields}
+
+
+def dump_to_json(dump_text: str, scenario: str) -> dict:
+    ops = []
+    decoded_payload_bytes = 0
+    frames = []
+    for line in dump_text.splitlines():
+        line = line.strip()
+        if line.startswith("# frame_bytes="):
+            decoded_payload_bytes = int(line.split("=", 1)[1])
+        elif line.startswith("# stream "):
+            meta = dict(
+                part.split("=", 1) for part in line[len("# stream ") :].split() if "=" in part
+            )
+            frames.append(
+                {
+                    "seq": int(meta["seq"]),
+                    "chunks": int(meta["chunks"]),
+                    "complete": int(meta["complete"]),
+                }
+            )
+        elif line.startswith("#"):
+            continue
+        elif line:
+            ops.append(dump_line_to_op(line))
+    return {
+        "scenario": scenario,
+        "ops": ops,
+        "decoded_payload_bytes": decoded_payload_bytes,
+        "frames": frames,
+    }
+
+
+def build_builder() -> None:
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    sources = [
+        ROOT / "tools" / "kdp_fixture_builder.c",
+        ROOT / "src" / "kdp_encoder.c",
+        ROOT / "src" / "kdp_transport.c",
+    ]
+    cmd = [
+        "cc",
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Werror",
+        "-Isrc",
+        "-o",
+        str(BUILDER),
+        *map(str, sources),
+    ]
+    subprocess.run(cmd, check=True, cwd=ROOT)
+
+
+def main() -> int:
+    build_builder()
+    for d in (FIXTURES / "frames", FIXTURES / "streams"):
+        d.mkdir(parents=True, exist_ok=True)
+    subprocess.run([str(BUILDER), str(FIXTURES)], check=True, cwd=ROOT)
+
+    for scenario in SCENARIOS:
+        dump_path = FIXTURES / f"{scenario}.dump"
+        if not dump_path.exists():
+            print(f"missing dump for {scenario}")
+            return 1
+        oracle = dump_to_json(dump_path.read_text(encoding="utf-8"), scenario)
+        json_path = FIXTURES / f"{scenario}.json"
+        json_path.write_text(json.dumps(oracle, indent=2) + "\n", encoding="utf-8")
+        print(f"{scenario}: {len(oracle['ops'])} ops -> {json_path.name}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
