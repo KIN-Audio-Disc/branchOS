@@ -8,6 +8,7 @@ RUFF ?= .venv/bin/ruff
 GCOVR ?= .venv/bin/gcovr
 PRE_COMMIT ?= .venv/bin/pre-commit
 UV ?= .venv/bin/uv
+UVX ?= .venv/bin/uvx
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 TPIU_FREQ ?= 48000000
@@ -19,6 +20,11 @@ BLE_CONTROLLER_OTA ?=
 WASI_SDK_PATH ?=
 WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,clang)
 WASM ?= sketches/starter/sketch.wasm
+AOT_MODEL ?= models/audio_cmd_int8.tflite
+AOT_GOLDEN ?= models/audio_cmd_golden.npz
+AOT_MODULE_NAME ?= audio_cmd_aot
+AOT_PLATFORM ?= apollo510_evb
+HELIA_AOT_VERSION ?= 0.18.0
 
 export PATH := $(abspath .venv/bin):$(PATH)
 LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-15.2.rel1-*-arm-none-eabi/bin)
@@ -49,7 +55,8 @@ endif
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
-	update-python-lock \
+	model-aot \
+	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
 	flash view logs run hil-test ble-hil-test probes commands size stack-usage \
@@ -71,6 +78,7 @@ help:
 		'  make run         Flash, reset, and open the console' \
 		'  make sketch      Compile the editable C UI sketch to WebAssembly' \
 		'  make wasm-reload Hot-reload WASM=<file> over the attached J-Link' \
+		'  make model-aot   Regenerate models/audio_cmd_int8.tflite and compile it to modules/audio_cmd_aot via heliaAOT' \
 		'  make ui-preview  Mirror the live 240x240 framebuffer to a browser' \
 		'  make test        Run host-side C and Python unit tests' \
 		'  make ci          Run the local CI quality gate' \
@@ -128,13 +136,52 @@ wasm-reload: $(WASM) build dev-tools
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/wasm_hot_reload.py \
 		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),) $(WASM)
 
+# heliaAOT: compile the .tflite fixture to deterministic static C
+# (modules/audio_cmd_aot). Runs on the host; the generated module is what
+# the firmware links, so this only needs to happen when the model changes.
+# Pin the compiler version so generated code stays byte-reproducible.
+model-aot: dev-tools
+	cd models && \
+		$(abspath $(UV)) run --no-project --python 3.12 --with 'helia-aot==$(HELIA_AOT_VERSION)' \
+			python generate_audio_cmd_model.py
+	$(abspath $(UVX)) --from 'helia-aot==$(HELIA_AOT_VERSION)' helia-aot convert \
+		--model.path $(AOT_MODEL) \
+		--module.path modules \
+		--module.name $(AOT_MODULE_NAME) \
+		--module.type nsx \
+		--module.prefix aot \
+		--platform.name $(AOT_PLATFORM) \
+		--test.enabled \
+		--test.golden-data $(AOT_GOLDEN) \
+		--force
+
 ui-preview: build dev-tools
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/ui_preview.py \
 		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),)
 
+# --upgrade refreshes unpinned transitive deps; direct tool pins (==) are
+# fixed by requirements-dev.in and never move.
 update-python-lock: dev-tools
 	$(FLASH_PYTHON) -m piptools compile --generate-hashes --allow-unsafe --strip-extras \
-		--output-file requirements-dev.txt requirements-dev.in
+		--upgrade --output-file requirements-dev.txt requirements-dev.in
+
+LOCK_CHECK_OUT ?= build/lock-check-requirements.txt
+
+# Verify requirements-dev.txt is still the output of pip-compile against
+# requirements-dev.in. Transitive pins drift (colorlog, filelock, ...), so
+# the lock must be refreshed deliberately with `make update-python-lock`.
+lock-check: dev-tools
+	$(FLASH_PYTHON) -m piptools compile --generate-hashes --allow-unsafe --strip-extras \
+		--output-file $(LOCK_CHECK_OUT) requirements-dev.in >/dev/null
+	@sed 's|$(LOCK_CHECK_OUT)|requirements-dev.txt|' $(LOCK_CHECK_OUT) \
+		> $(LOCK_CHECK_OUT).norm
+	@if ! diff -q $(LOCK_CHECK_OUT).norm requirements-dev.txt >/dev/null; then \
+		echo "ERROR: requirements-dev.txt is out of sync with requirements-dev.in"; \
+		echo "Run 'make update-python-lock' and commit the refreshed lock."; \
+		diff $(LOCK_CHECK_OUT).norm requirements-dev.txt | head -40; \
+		exit 1; \
+	fi
+	@echo "lock-check: requirements-dev.txt is in sync"
 
 configure: configure-debug
 
@@ -256,15 +303,15 @@ coverage: dev-tools
 
 format: dev-tools
 	$(CLANG_FORMAT) -i src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
-	$(RUFF) check --fix tools tests
-	$(RUFF) format tools tests
+	$(RUFF) check --fix tools tests models
+	$(RUFF) format tools tests models
 
 format-check: dev-tools
 	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
 
 python-lint: dev-tools
-	$(RUFF) check tools tests
-	$(RUFF) format --check tools tests
+	$(RUFF) check tools tests models
+	$(RUFF) format --check tools tests models
 
 static-analysis: build dev-tools
 	CLANG_TIDY=$(CLANG_TIDY) $(PYTHON) tools/static_analysis.py \

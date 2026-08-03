@@ -22,7 +22,8 @@
 #define AP510_HIL_HEARTBEAT_COUNT 10U
 #define AP510_BLE_POOL_WORDS                                                                       \
     ((AP510_BLE_POOL_COUNT * 16U + 16U * 8U + 32U * 4U + 64U * 6U + 512U * 14U) / sizeof(uint32_t))
-#define AP510_UUID(uuid) "19b10000" uuid "537e4f6cd104768a1214"
+/* 128-bit service UUID base (public identifier, not a secret). */
+#define AP510_UUID(uuid) "19b10000" uuid "537e4f6cd104768a1214" /* pragma: allowlist secret */
 
 static uint32_t s_wsf_pool[AP510_BLE_POOL_WORDS];
 static wsfBufPoolDesc_t s_wsf_descriptors[AP510_BLE_POOL_COUNT] = {

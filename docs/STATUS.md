@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-03
+Last updated: 2026-08-04
 
 ## Platform
 
@@ -12,7 +12,7 @@ Last updated: 2026-08-03
 | SIMD width | 128-bit (MVE), 4×f32 / 8×i16 / 16×i8 |
 | FP16 | Hardware half-float via MVE |
 | SRAM | 1210 KiB BSS budget (creative runtime build), 1210 KiB (bridge build) |
-| Flash | 395 KiB text, 6 KiB data (current BLE build) |
+| Flash | 398 KiB text, 6 KiB data (current BLE build, incl. heliaAOT module) |
 | App partition | 1 122 304 B (with BLE flash reservation) |
 | BLE controller | BTDM v1.4.0 (type-3) installed; raw image under RE in Ghidra |
 
@@ -39,8 +39,18 @@ Last updated: 2026-08-03
 
 | Status | Component | Groups compiled | Notes |
 |---|---|---|---|
-| **DONE** | Library integrated | `activation` group (default; CMake cache `NSX_CMSIS_NN_GROUPS`) | `nsx_cmsis_nn` linked; unused functions discarded by `--gc-sections` |
+| **DONE** | Library integrated | `activation;fullyconnected;softmax;nnsupport` (default; CMake cache `NSX_CMSIS_NN_GROUPS`) | `nsx_cmsis_nn` linked; unused functions discarded by `--gc-sections` |
 | **DONE** | MVE acceleration | `ARM_MATH_AUTOVECTORIZE` enables Helium C paths | Inline DSP asm disabled to avoid register conflict with MVE |
+
+### AOT inference — heliaAOT v0.18.0 [`models/` + `modules/audio_cmd_aot/`] (linked via `nsx::audio_cmd_aot`)
+
+| Status | Component | Notes |
+|---|---|---|
+| **DONE** | Pipeline wired | `make model-aot` compiles `models/audio_cmd_int8.tflite` (tiny int8 audio-feature classifier, schema-built fixture) to deterministic static C in `modules/audio_cmd_aot/`; pinned compiler version, generated module checked in |
+| **DONE** | Kernel reuse | Generated module links the vendored `nsx::cmsis_nn` (fully connected + softmax + nnsupport groups) — no interpreter, no runtime model payload, static arenas only (no malloc) |
+| **DONE** | Golden-data boot check | `audio_cmd_aot_smoke_test()` runs the compiler-embedded stimulus/expected-output test case at boot after the CMSIS-NN smoke test |
+| **DONE** | Host verification | `test_audio_cmd_aot` runs the same generated test case on the host (ASan/UBSan) plus a two-run determinism check |
+| PENDING | Real audio-NN models | KWS/sound-classification models through the same pipeline into the audio service |
 
 ### MicroZip ASR — on `microzip-svdf-v1.1` branch only
 

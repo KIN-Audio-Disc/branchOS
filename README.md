@@ -62,7 +62,8 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | Apollo510L startup and linker script | Yes | Uses the secondary-bootloader application layout |
 | Ambiq HAL and board support package | Yes | Vendored Ambiq SDK 5.2.0; raw `am_hal_*` APIs |
 | CMSIS-Core | Yes | Cortex-M55 / Armv8.1-M target support |
-| CMSIS-NN / heliaCORE | Yes | Version 7.26.0; vendored under `vendor/ns-cmsis-nn/`, activation group by default |
+| CMSIS-NN / heliaCORE | Yes | Version 7.26.0; vendored under `vendor/ns-cmsis-nn/`, activation + FC/softmax/nnsupport groups by default |
+| heliaAOT | Yes | `.tflite` -> deterministic static C at build time (`make model-aot`); `models/audio_cmd_int8.tflite` compiled to `modules/audio_cmd_aot/` (NSX module `nsx::audio_cmd_aot`), golden-data boot + host tests |
 | CMSIS-DSP | Yes | v1.17.1; all 16 groups linked via `nsx::cmsis_dsp`, MVE-accelerated, boot smoke test |
 | GCC, CMake, and Ninja workflow | Yes | Version-pinned and reproducible |
 | J-Link flash, GDB, and SWO tools | Yes | Hardware-side proprietary tools must be installed separately |

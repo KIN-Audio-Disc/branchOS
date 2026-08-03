@@ -4,8 +4,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
+      # Generated heliaAOT module: leave byte-identical to helia-aot output
+      # (files legitimately lack trailing newlines).
       - id: trailing-whitespace
+        exclude: ^modules/audio_cmd_aot/
       - id: end-of-file-fixer
+        exclude: ^modules/audio_cmd_aot/
       - id: check-yaml
       - id: check-json
       - id: detect-private-key

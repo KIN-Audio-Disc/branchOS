@@ -6,6 +6,36 @@ This project follows Semantic Versioning and records user-visible changes here.
 
 ### Added
 
+- heliaAOT ahead-of-time model compilation: `models/audio_cmd_int8.tflite`
+  (tiny int8 audio-feature classifier fixture) compiles to deterministic
+  static C in `modules/audio_cmd_aot/` via `make model-aot` — no
+  interpreter, no runtime model payload, static arenas only. The generated
+  module links the vendored ns-cmsis-nn kernels (`nsx::cmsis_nn`) and runs
+  its compiler-embedded golden-data test case at boot and in the sanitized
+  host suite (`test_audio_cmd_aot`, incl. a two-run determinism check).
+- `lock-check` quality gate: verifies `requirements-dev.txt` still matches
+  a fresh pip-compile resolve of `requirements-dev.in`.
+
+### Changed
+
+- CMSIS-NN default groups now include `fullyconnected`, `softmax`, and
+  `nnsupport` (heliaAOT model kernels) alongside `activation`.
+- `update-python-lock` refreshes unpinned transitive dependencies
+  (`--upgrade`); refreshed the lock (colorlog, filelock, python-discovery,
+  virtualenv).
+- Ruff lint/format scope now covers `models/`.
+- Pre-commit hooks exclude the generated `modules/audio_cmd_aot/` from
+  whitespace fixups so it stays byte-identical to heliaAOT output.
+
+### Fixed
+
+- Pre-commit gate: `lock-check` hook referenced a missing Makefile target;
+  implemented the target so the hook passes.
+- detect-secrets false positive on the BLE 128-bit service UUID base
+  (marked with an allowlist pragma).
+
+### Added
+
 - Host C and Python unit tests plus a hardware-in-the-loop SWO smoke target.
 - CI checks for formatting, static analysis, clean firmware builds, tests, and
   memory budgets.

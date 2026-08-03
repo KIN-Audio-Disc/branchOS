@@ -7,6 +7,7 @@
 #include "am_util_delay.h"
 #include "app_runtime.h"
 #include "arm_nn_types.h"
+#include "audio_cmd_aot_smoke.h"
 #include "cmsis_dsp_smoke.h"
 #include "cmsis_nn_smoke.h"
 
@@ -42,6 +43,15 @@ int main(void) {
     }
 
     printf("[INFO] CMSIS-DSP smoke test: PASS\r\n");
+
+    if (!audio_cmd_aot_smoke_test()) {
+        printf("[ERROR] heliaAOT audio_cmd smoke test: FAIL\r\n");
+        while (1) {
+            am_util_delay_us(1000000);
+        }
+    }
+
+    printf("[INFO] heliaAOT audio_cmd smoke test: PASS\r\n");
 
     if (!app_runtime_start()) {
         printf("[FATAL] application runtime stopped\r\n");

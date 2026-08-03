@@ -20,6 +20,8 @@ Application runtime (`src/`)
   ├─ Cordio BLE peripheral (GATT, SMP, KDP mirror) on a FreeRTOS task
   ├─ USB composite (MSC + CDC) via TinyUSB
   ├─ CMSIS-NN / heliaCORE operator library
+  └─ heliaAOT model module (audio_cmd_aot: static C compiled from a .tflite,
+       links the same ns-cmsis-nn kernels, no interpreter)
   └─ raw Ambiq API when needed (`am_hal_*`, `am_bsp_*`)
        ├─ Ambiq board support package (vendored)
        ├─ Ambiq Apollo510L hardware abstraction layer
@@ -38,9 +40,11 @@ demand-linked.
 3. C/C++ runtime initialization completes.
 4. `main()` calls `am_bsp_low_power_init()` and selects ITM output.
 5. The CMSIS-NN smoke test runs and is validated.
-6. `app_runtime_start()` brings up FreeRTOS tasks: UI/display, WAMR, USB,
+6. The heliaAOT audio_cmd smoke test runs its generated golden-data test case
+   (stimulus and expected outputs embedded by the compiler at generation time).
+7. `app_runtime_start()` brings up FreeRTOS tasks: UI/display, WAMR, USB,
    BLE, and library services.
-7. FreeRTOS starts the native, UI, BLE, and library tasks.
+8. FreeRTOS starts the native, UI, BLE, and library tasks.
 
 Initialization failure enables ITM, emits an error, and enters
 `app_runtime_stop()`/fail handling instead of continuing with partially
@@ -51,6 +55,7 @@ initialized state.
 | File | Responsibility |
 | --- | --- |
 | `src/main.c` | Runtime initialization, diagnostic output, and main loop |
+| `src/audio_cmd_aot_smoke.c` | heliaAOT audio_cmd golden-data boot check |
 | `src/app_runtime.c` | FreeRTOS task ownership and service startup |
 | `src/wasm_engine.c` | Fixed-arena WAMR integration and rollback-safe hot reload |
 | `src/display_service.c` | NemaGFX/software rendering and mirror seam |

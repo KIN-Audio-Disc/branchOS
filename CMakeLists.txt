@@ -13,8 +13,8 @@ option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experime
 option(AP510_ENABLE_USB_MSC "Expose the eMMC as a USB mass-storage drive" ON)
 option(AP510_PRESERVE_BLE_FLASH
     "Use the reduced (1.07 MiB) linker script to reserve space for the BLE controller" ON)
-set(NSX_CMSIS_NN_GROUPS "activation" CACHE STRING
-    "ns-cmsis-nn operator groups compiled into the firmware")
+set(NSX_CMSIS_NN_GROUPS "activation;fullyconnected;softmax;nnsupport" CACHE STRING
+    "ns-cmsis-nn operator groups compiled into the firmware (activation: smoke test; fullyconnected/softmax/nnsupport: heliaAOT audio_cmd model)")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
 
@@ -211,6 +211,7 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/cmsis_dsp_smoke.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
+    src/audio_cmd_aot_smoke.c
     src/main.c
     src/stdio_itm.c
     src/app_runtime.c
@@ -309,6 +310,27 @@ add_subdirectory(
     "${CMAKE_CURRENT_BINARY_DIR}/_nsx/nsx_cmsis_nn")
 target_link_libraries(ap510dl_template PRIVATE nsx_cmsis_nn)
 target_compile_definitions(nsx_cmsis_nn PUBLIC ARM_MATH_AUTOVECTORIZE)
+
+# heliaAOT-generated model module (deterministic C compiled from
+# models/audio_cmd_int8.tflite; regenerate with `make model-aot`).
+# The generated CMakeLists.txt links ${NSX_BOARD_FLAGS_TARGET} and
+# nsx::cmsis_nn itself; we only inject the platform override header
+# (AOT_PRINTF -> printf) and tame generated-code warnings.
+set(NSX_BOARD_FLAGS_TARGET ap510_board_flags)
+set(AUDIO_CMD_AOT_ATTRIBUTES_HEADER
+    "${CMAKE_CURRENT_LIST_DIR}/config/aot_platform_override.h")
+add_subdirectory(
+    "${CMAKE_CURRENT_LIST_DIR}/modules/audio_cmd_aot"
+    "${CMAKE_CURRENT_BINARY_DIR}/_nsx/audio_cmd_aot")
+target_link_libraries(ap510dl_template PRIVATE nsx::audio_cmd_aot)
+target_compile_features(audio_cmd_aot PRIVATE c_std_11)
+# Generated code (and headers) legitimately lack trailing newlines and use
+# unused callback parameters. PUBLIC so consumers compiling against the
+# module's headers stay warning-clean.
+target_compile_options(audio_cmd_aot PUBLIC
+    -Wno-newline-eof
+    -Wno-unused-parameter
+)
 
 # CMSIS-DSP (vendored ns-cmsis-dsp module; every function group is compiled
 # and unused functions are dropped by --gc-sections).

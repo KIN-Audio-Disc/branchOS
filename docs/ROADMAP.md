@@ -1,6 +1,6 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-08-03
+Last updated: 2026-08-04
 Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
@@ -73,6 +73,17 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - Write UI in AssemblyScript (TypeScript-like)
 - Push .wasm over USB CDC — no reflashing
 - Fast front-end iteration loop
+
+**heliaAOT NN deployment** ✅ DONE (path proven; real audio-NN models pending)
+- Ambiq's AOT compiler turns `.tflite` into deterministic static C tuned for
+  the M55 Helium — no interpreter, no arena guessing
+- Wired to the same ns-cmsis-nn kernels already vendored (`nsx::cmsis_nn`);
+  `make model-aot` regenerates `modules/audio_cmd_aot/` from
+  `models/audio_cmd_int8.tflite`
+- Golden-data test case (embedded stimulus + expected outputs) runs at boot
+  and on the host test suite — every layer's arithmetic is reviewable source
+- Next: real audio-NN models (e.g. KWS/sound classification) through the same
+  pipeline into the audio service
 
 **Tiles UI system**
 - Interactive rounded tiles, separate from raw canvas drawing

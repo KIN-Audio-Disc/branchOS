@@ -110,6 +110,35 @@ target_include_directories(test_miniBLE PRIVATE
 )
 target_compile_definitions(test_miniBLE PRIVATE MINI_BLE_HOST_TEST=1)
 
+set(AOT_MODULE_DIR "${PROJECT_ROOT}/modules/audio_cmd_aot")
+set(CMSIS_NN_DIR "${PROJECT_ROOT}/vendor/ns-cmsis-nn")
+add_executable(test_audio_cmd_aot
+    "${PROJECT_ROOT}/tests/test_audio_cmd_aot.c"
+    "${AOT_MODULE_DIR}/src/aot_constants.c"
+    "${AOT_MODULE_DIR}/src/aot_context.c"
+    "${AOT_MODULE_DIR}/src/aot_fully_connected_0.c"
+    "${AOT_MODULE_DIR}/src/aot_fully_connected_1.c"
+    "${AOT_MODULE_DIR}/src/aot_model.c"
+    "${AOT_MODULE_DIR}/src/aot_softmax_2.c"
+    "${AOT_MODULE_DIR}/src/aot_tensors.c"
+    "${AOT_MODULE_DIR}/src/aot_test_case.c"
+    "${CMSIS_NN_DIR}/Source/FullyConnectedFunctions/arm_fully_connected_s8.c"
+    "${CMSIS_NN_DIR}/Source/NNSupportFunctions/arm_nn_vec_mat_mult_t_s8.c"
+    "${CMSIS_NN_DIR}/Source/NNSupportFunctions/arm_nntables.c"
+    "${CMSIS_NN_DIR}/Source/SoftmaxFunctions/arm_softmax_s8.c"
+    "${CMSIS_NN_DIR}/Source/SoftmaxFunctions/arm_nn_softmax_common_s8.c"
+)
+target_include_directories(test_audio_cmd_aot PRIVATE
+    "${AOT_MODULE_DIR}/includes-api"
+    "${CMSIS_NN_DIR}/Include"
+)
+# Generated module sources do not include stdio.h themselves; the
+# preincluded override header (same one the firmware uses via the
+# AUDIO_CMD_AOT_ATTRIBUTES_HEADER hook) provides AOT_PRINTF -> printf.
+target_compile_options(test_audio_cmd_aot PRIVATE
+    -include "${PROJECT_ROOT}/config/aot_platform_override.h"
+)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -124,6 +153,7 @@ set(HOST_TEST_TARGETS
     test_wsf_timer
     test_wsf_os
     test_miniBLE
+    test_audio_cmd_aot
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -134,6 +164,21 @@ foreach(_target IN LISTS HOST_TEST_TARGETS)
         -Werror
     )
 endforeach()
+
+# heliaAOT-generated code legitimately lacks trailing newlines and uses
+# unused callback parameters. Applied after the -Wall/-Werror loop above:
+# clang re-enables -Wnewline-eof when -Wall/-Wpedantic follow the
+# suppression, so this must be the last -W flag on the command line.
+target_compile_options(test_audio_cmd_aot PRIVATE
+    -Wno-newline-eof
+    -Wno-unused-parameter
+)
+# On the host the cycle-counter probe code compiles out entirely
+# (no DWT/PMU/SysTick), leaving the probe helpers unused.
+set_source_files_properties(
+    "${AOT_MODULE_DIR}/src/aot_test_case.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-unused-function"
+)
 
 if(ENABLE_SANITIZERS)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
@@ -172,3 +217,4 @@ add_test(NAME id3 COMMAND test_id3)
 add_test(NAME kin_catalog_format COMMAND test_kin_catalog_format)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
+add_test(NAME audio_cmd_aot COMMAND test_audio_cmd_aot)
