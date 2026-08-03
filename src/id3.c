@@ -196,6 +196,12 @@ static void decode_text(const uint8_t *payload, size_t length, char *out, size_t
                 }
             }
 
+            /* A surrogate that did not combine (lone low, or high without
+             * its pair) is not a valid code point; substitute U+FFFD. */
+            if ((unit >= 0xD800U) && (unit <= 0xDFFFU)) {
+                unit = 0xFFFDU;
+            }
+
             if (!utf8_append(out, capacity, &used, unit)) {
                 break;
             }
@@ -205,8 +211,10 @@ static void decode_text(const uint8_t *payload, size_t length, char *out, size_t
     out[used] = '\0';
 }
 
-/* Leading digits only; "3/12" is a track number, not a fraction. */
-static uint16_t parse_number(const char *text) {
+/* Leading digits only; "3/12" is a track number, not a fraction.
+ * Values above `max_value` yield 0 (treated as "absent") rather than a
+ * wrapped number. */
+static uint32_t parse_number(const char *text, uint32_t max_value) {
     uint32_t value = 0U;
 
     for (size_t i = 0U; text[i] != '\0'; ++i) {
@@ -214,11 +222,11 @@ static uint16_t parse_number(const char *text) {
             break;
         }
         value = (value * 10U) + (uint32_t)(text[i] - '0');
-        if (value > 0xFFFFU) {
+        if (value > max_value) {
             return 0U;
         }
     }
-    return (uint16_t)value;
+    return value;
 }
 
 /* ---- Cover art ---------------------------------------------------------- */
@@ -264,9 +272,6 @@ static void locate_art(const id3_reader_t *reader, uint32_t frame_offset, uint32
 
     if (version_2_2) {
         /* Exactly three characters, no terminator. */
-        if (got < 4U) {
-            return;
-        }
         for (size_t i = 0U; (i < 3U) && (mime_used + 1U < sizeof(mime)); ++i) {
             mime[mime_used++] = (char)header[cursor + i];
         }
@@ -348,12 +353,14 @@ static void store_text_frame(const id3_reader_t *reader, const char *id, uint32_
     } else if ((memcmp(id, "TAL", 3) == 0) || (memcmp(id, "TALB", 4) == 0)) {
         memcpy(out->album, text, sizeof(text));
     } else if ((memcmp(id, "TRK", 3) == 0) || (memcmp(id, "TRCK", 4) == 0)) {
-        out->track_number = parse_number(text);
+        out->track_number = (uint16_t)parse_number(text, 0xFFFFU);
     } else if ((memcmp(id, "TYE", 3) == 0) || (memcmp(id, "TDRC", 4) == 0) ||
                (memcmp(id, "TYER", 4) == 0)) {
-        out->year = parse_number(text);
+        out->year = (uint16_t)parse_number(text, 0xFFFFU);
     } else if ((memcmp(id, "TLE", 3) == 0) || (memcmp(id, "TLEN", 4) == 0)) {
-        out->duration_ms = parse_number(text);
+        /* Durations routinely exceed 16 bits (3:20 = 200000 ms); TLEN is
+         * parsed at full 32-bit width, capped only by the wire limits. */
+        out->duration_ms = parse_number(text, UINT32_MAX);
     }
 }
 

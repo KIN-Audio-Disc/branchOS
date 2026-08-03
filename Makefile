@@ -299,6 +299,7 @@ test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
 coverage: dev-tools
+	rm -rf $(COVERAGE_BUILD_DIR)
 	cmake -S tests/host -B $(COVERAGE_BUILD_DIR) -G Ninja \
 		-DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=ON -DCMAKE_C_COMPILER=$(HOST_CC)
 	cmake --build $(COVERAGE_BUILD_DIR)
