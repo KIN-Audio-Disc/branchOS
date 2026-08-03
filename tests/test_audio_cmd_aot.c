@@ -12,18 +12,15 @@
 #include <stdio.h>
 
 #include "aot_model.h"
-#include "aot_test_case.h"
+#include "audio_cmd_aot_smoke.h"
 
 int main(void) {
     static aot_model_context_t ctx;
     const int8_t *first_run;
 
-    if (aot_test_case_init() != 0) {
-        printf("aot_test_case_init failed\n");
-        return 1;
-    }
-    if (aot_test_case_run() != 0) {
-        printf("aot_test_case_run failed (golden mismatch)\n");
+    /* Exercise the exact firmware entry point (main.c calls this at boot). */
+    if (!audio_cmd_aot_smoke_test()) {
+        printf("audio_cmd_aot_smoke_test failed (golden mismatch)\n");
         return 1;
     }
 

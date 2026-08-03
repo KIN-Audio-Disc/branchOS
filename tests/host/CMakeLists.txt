@@ -114,6 +114,7 @@ set(AOT_MODULE_DIR "${PROJECT_ROOT}/modules/audio_cmd_aot")
 set(CMSIS_NN_DIR "${PROJECT_ROOT}/vendor/ns-cmsis-nn")
 add_executable(test_audio_cmd_aot
     "${PROJECT_ROOT}/tests/test_audio_cmd_aot.c"
+    "${PROJECT_ROOT}/src/audio_cmd_aot_smoke.c"
     "${AOT_MODULE_DIR}/src/aot_constants.c"
     "${AOT_MODULE_DIR}/src/aot_context.c"
     "${AOT_MODULE_DIR}/src/aot_fully_connected_0.c"
@@ -129,6 +130,7 @@ add_executable(test_audio_cmd_aot
     "${CMSIS_NN_DIR}/Source/SoftmaxFunctions/arm_nn_softmax_common_s8.c"
 )
 target_include_directories(test_audio_cmd_aot PRIVATE
+    "${PROJECT_ROOT}/src"
     "${AOT_MODULE_DIR}/includes-api"
     "${CMSIS_NN_DIR}/Include"
 )

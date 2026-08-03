@@ -1,3 +1,6 @@
 # cmake/nsx/ holds vendored NSX build glue (toolchains, board flags).
-# It is committed; only the generated nsx-cmake sub-tree is excluded.
-/nsx/
+# The toolchain files ARE committed — CMakePresets.json references
+# cmake/nsx/toolchains/arm-none-eabi-gcc.cmake, so ignoring the directory
+# broke every CI checkout. Only the generated nsx-cmake sub-tree is
+# excluded (created by nsx build tools, not checked in).
+/nsx/nsx-cmake/
