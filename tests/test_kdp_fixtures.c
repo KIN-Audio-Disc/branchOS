@@ -31,7 +31,7 @@
 #define MAX_FRAME_BYTES 1536U
 #define MAX_DUMP_BYTES 16384U
 
-static const char *kScenarioNames[] = {"shapes", "text_fallback", "multi_chunk",
+static const char *kScenarioNames[] = {"shapes",      "text_fallback",  "multi_chunk",
                                        "progressive", "extension_skip", "drop_stale"};
 
 /* ── dump file parsing ──────────────────────────────────────────────────── */
@@ -171,8 +171,8 @@ static int replay_stream(const char *scenario, const expected_t *expected) {
                 memcmp(walked, expected->ops, walked_length) != 0) {
                 fprintf(stderr, "%s: reassembled frame decodes differently than the dump\n",
                         scenario);
-                fprintf(stderr, "--- walked ---\n%.*s--- expected ---\n%.*s",
-                        (int)walked_length, walked, (int)expected->ops_length, expected->ops);
+                fprintf(stderr, "--- walked ---\n%.*s--- expected ---\n%.*s", (int)walked_length,
+                        walked, (int)expected->ops_length, expected->ops);
                 free(stream);
                 return 1;
             }
@@ -197,14 +197,13 @@ static int replay_stream(const char *scenario, const expected_t *expected) {
     }
     if (strcmp(scenario, "drop_stale") == 0) {
         if (rx.discarded != 1 || rx.stale != 1) {
-            fprintf(stderr,
-                    "%s: expected 1 partial discard and 1 stale chunk, got %d and %d\n",
+            fprintf(stderr, "%s: expected 1 partial discard and 1 stale chunk, got %d and %d\n",
                     scenario, rx.discarded, rx.stale);
             return 1;
         }
     } else if (rx.discarded != 0 || rx.stale != 0) {
-        fprintf(stderr, "%s: unexpected discarded/stale chunks (%d/%d)\n", scenario,
-                rx.discarded, rx.stale);
+        fprintf(stderr, "%s: unexpected discarded/stale chunks (%d/%d)\n", scenario, rx.discarded,
+                rx.stale);
         return 1;
     }
     return 0;
@@ -239,8 +238,7 @@ static int check_frame(const char *scenario, const uint8_t *frame, size_t length
     }
     char walked[MAX_DUMP_BYTES];
     size_t walked_length = kdp_dump_ops_only(walked, sizeof(walked), frame, length);
-    if (walked_length != expected.ops_length ||
-        memcmp(walked, expected.ops, walked_length) != 0) {
+    if (walked_length != expected.ops_length || memcmp(walked, expected.ops, walked_length) != 0) {
         fprintf(stderr, "%s: decoded ops differ from the canonical dump\n", scenario);
         fprintf(stderr, "--- walked ---\n%.*s--- expected ---\n%.*s", (int)walked_length, walked,
                 (int)expected.ops_length, expected.ops);
