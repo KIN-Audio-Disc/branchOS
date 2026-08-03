@@ -25,20 +25,23 @@ static audio_player_state_t s_state;
 static int32_t s_target_vol_q8;
 static int32_t s_current_vol_q8;
 static uint32_t s_position_ms;
+static uint32_t s_decoded_frames;
 
 static int16_t s_s16[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 static float32_t s_f32[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 
 static size_t on_read(void *ctx, void *buf, size_t sz) {
     (void)ctx;
-    if (!s_file_open) return 0;
+    if (!s_file_open)
+        return 0;
     UINT n;
     return (f_read(&s_file, buf, (UINT)sz, &n) == FR_OK) ? (size_t)n : 0;
 }
 
 static drmp3_bool32 on_seek(void *ctx, int offset, drmp3_seek_origin origin) {
     (void)ctx;
-    if (!s_file_open) return 0;
+    if (!s_file_open)
+        return 0;
     FRESULT fr;
     if (origin == DRMP3_SEEK_SET)
         fr = f_lseek(&s_file, (uint32_t)offset);
@@ -52,7 +55,8 @@ static drmp3_bool32 on_seek(void *ctx, int offset, drmp3_seek_origin origin) {
 
 static drmp3_bool32 on_tell(void *ctx, drmp3_int64 *cursor) {
     (void)ctx;
-    if (!s_file_open || !cursor) return 0;
+    if (!s_file_open || !cursor)
+        return 0;
     *cursor = (drmp3_int64)f_tell(&s_file);
     return 1;
 }
@@ -64,12 +68,19 @@ void audio_player_init(void) {
     s_current_vol_q8 = 0;
     s_target_vol_q8 = 0;
     s_position_ms = 0;
+    s_decoded_frames = 0;
 }
 
 bool audio_player_load(const char *path) {
     audio_player_stop();
-    if (s_mp3_init) { drmp3_uninit(&s_mp3); s_mp3_init = false; }
-    if (s_file_open) { f_close(&s_file); s_file_open = false; }
+    if (s_mp3_init) {
+        drmp3_uninit(&s_mp3);
+        s_mp3_init = false;
+    }
+    if (s_file_open) {
+        f_close(&s_file);
+        s_file_open = false;
+    }
 
     if (f_open(&s_file, path, FA_READ) != FR_OK) {
         printf("[ERROR] player: cannot open %s\r\n", path);
@@ -79,7 +90,8 @@ bool audio_player_load(const char *path) {
 
     if (!drmp3_init(&s_mp3, on_read, on_seek, on_tell, NULL, NULL, NULL)) {
         printf("[ERROR] player: drmp3 init failed\r\n");
-        f_close(&s_file); s_file_open = false;
+        f_close(&s_file);
+        s_file_open = false;
         return false;
     }
     s_mp3_init = true;
@@ -87,9 +99,12 @@ bool audio_player_load(const char *path) {
 }
 
 bool audio_player_play(void) {
-    if (!s_mp3_init) return false;
-    if (!drmp3_seek_to_pcm_frame(&s_mp3, 0)) return false;
+    if (!s_mp3_init)
+        return false;
+    if (!drmp3_seek_to_pcm_frame(&s_mp3, 0))
+        return false;
     s_state = AUDIO_PLAYER_PLAYING;
+    s_decoded_frames = 0;
     s_position_ms = 0;
     printf("[INFO] player: started\r\n");
     return true;
@@ -97,48 +112,60 @@ bool audio_player_play(void) {
 
 void audio_player_stop(void) {
     s_state = AUDIO_PLAYER_STOPPED;
+    s_decoded_frames = 0;
     s_position_ms = 0;
 }
 
 void audio_player_pause(void) {
-    if (s_state == AUDIO_PLAYER_PLAYING) s_state = AUDIO_PLAYER_PAUSED;
+    if (s_state == AUDIO_PLAYER_PLAYING)
+        s_state = AUDIO_PLAYER_PAUSED;
 }
 
 void audio_player_resume(void) {
-    if (s_state == AUDIO_PLAYER_PAUSED) s_state = AUDIO_PLAYER_PLAYING;
+    if (s_state == AUDIO_PLAYER_PAUSED)
+        s_state = AUDIO_PLAYER_PLAYING;
 }
 
 bool audio_player_seek(uint32_t pos_ms) {
-    if (!s_mp3_init) return false;
-    uint32_t sr = drmp3_get_pcm_frame_count(&s_mp3);
-    if (sr == 0) return false;
-    uint64_t target = (uint64_t)pos_ms * sr / 1000;
-    if (!drmp3_seek_to_pcm_frame(&s_mp3, target)) return false;
+    if (!s_mp3_init)
+        return false;
+    const uint64_t target = (uint64_t)pos_ms * s_mp3.sampleRate / 1000;
+    if (!drmp3_seek_to_pcm_frame(&s_mp3, target))
+        return false;
+    s_decoded_frames = (uint32_t)target;
     s_position_ms = pos_ms;
     return true;
 }
 
-audio_player_state_t audio_player_state(void) { return s_state; }
+audio_player_state_t audio_player_state(void) {
+    return s_state;
+}
 
 bool audio_player_info(audio_player_info_t *info) {
-    if (!info || !s_mp3_init) return false;
-    info->sample_rate = 48000;
-    info->channels = 2;
-    uint64_t total = drmp3_get_pcm_frame_count(&s_mp3);
+    if (!info || !s_mp3_init)
+        return false;
+    info->sample_rate = s_mp3.sampleRate;
+    info->channels = (uint8_t)s_mp3.channels;
+    const uint64_t total = drmp3_get_pcm_frame_count(&s_mp3);
     info->duration_ms = (uint32_t)(total * 1000 / info->sample_rate);
     return true;
 }
 
 void audio_player_set_volume(int32_t db_q8) {
-    if (db_q8 > VOLUME_Q8_MAX) db_q8 = VOLUME_Q8_MAX;
-    if (db_q8 < VOLUME_Q8_MIN) db_q8 = VOLUME_Q8_MIN;
+    if (db_q8 > VOLUME_Q8_MAX)
+        db_q8 = VOLUME_Q8_MAX;
+    if (db_q8 < VOLUME_Q8_MIN)
+        db_q8 = VOLUME_Q8_MIN;
     s_target_vol_q8 = db_q8;
 }
 
-uint32_t audio_player_position_ms(void) { return s_position_ms; }
+uint32_t audio_player_position_ms(void) {
+    return s_position_ms;
+}
 
 void audio_player_task(void) {
-    if (s_state != AUDIO_PLAYER_PLAYING || !s_mp3_init) return;
+    if (s_state != AUDIO_PLAYER_PLAYING || !s_mp3_init)
+        return;
 
     uint64_t n = drmp3_read_pcm_frames_s16(&s_mp3, AUDIO_PLAYER_BUFFER_FRAMES, s_s16);
     if (n == 0) {
@@ -147,15 +174,17 @@ void audio_player_task(void) {
         return;
     }
 
-    uint32_t samples = (uint32_t)n * AUDIO_PLAYER_CHANNELS;
+    const uint32_t channels = s_mp3.channels;
+    const uint32_t samples = (uint32_t)n * channels;
 
     for (uint32_t i = 0; i < samples; i++)
-        s_f32[i] = (float32_t)s_s16[i] / 32768.0f;
+        s_f32[i] = (float32_t)s_s16[i] * (1.0f / 32768.0f);
 
     if (s_current_vol_q8 != s_target_vol_q8) {
         int32_t diff = s_target_vol_q8 - s_current_vol_q8;
         int32_t step = diff / VOLUME_RAMP_FRAMES;
-        if (step == 0) step = (diff > 0) ? 1 : -1;
+        if (step == 0)
+            step = (diff > 0) ? 1 : -1;
         s_current_vol_q8 += step;
         if ((step > 0 && s_current_vol_q8 > s_target_vol_q8) ||
             (step < 0 && s_current_vol_q8 < s_target_vol_q8))
@@ -165,5 +194,6 @@ void audio_player_task(void) {
     float32_t gain = powf(10.0f, (float)s_current_vol_q8 / (256.0f * 20.0f));
     arm_scale_f32(s_f32, gain, s_f32, samples);
 
-    s_position_ms = (uint32_t)(drmp3_get_pcm_frame_count(&s_mp3) * 1000 / 48000);
+    s_decoded_frames += (uint32_t)n;
+    s_position_ms = (uint32_t)((uint64_t)s_decoded_frames * 1000 / s_mp3.sampleRate);
 }

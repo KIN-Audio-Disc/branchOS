@@ -27,7 +27,7 @@ typedef struct {
 } native_event_t;
 
 typedef struct {
-    native_event_t events[NATIVE_MAILBOX_CAPACITY];
+    volatile native_event_t events[NATIVE_MAILBOX_CAPACITY];
     volatile uint32_t write_index;
     volatile uint32_t read_index;
     volatile uint32_t dropped;

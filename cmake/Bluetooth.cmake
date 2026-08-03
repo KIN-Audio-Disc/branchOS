@@ -1,18 +1,13 @@
-# Bare-metal Cordio BLE host and Apollo510L RPMsg transport.
+# Cordio BLE host and Apollo510L RPMsg transport — SDK 5.2.0 native.
 set(AP510_BLE_CORDIO_ROOT
-    "${CMAKE_CURRENT_LIST_DIR}/../modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio")
+    "${CMAKE_CURRENT_LIST_DIR}/../vendor/cordio/cordio")
 set(AP510_BLE_UECC_ROOT
-    "${CMAKE_CURRENT_LIST_DIR}/../modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/uecc")
+    "${CMAKE_CURRENT_LIST_DIR}/../vendor/uecc/uecc")
 set(AP510_BLE_WRAPPER_ROOT
-    "${CMAKE_CURRENT_LIST_DIR}/../modules/nsx-ambiq-sdk/modules/nsx-ble")
-set(AP510_BLE_AMBIQ_SNAPSHOT
-    "${CMAKE_CURRENT_LIST_DIR}/../modules/neuralspot-ble-sdk/extern/AmbiqSuite/test3")
-set(AP510_BLE_OPENAMP_ROOT "${AP510_BLE_AMBIQ_SNAPSHOT}/third_party/open-amp")
-
-if(NOT EXISTS "${AP510_BLE_AMBIQ_SNAPSHOT}/devices/am_devices_510L_radio.h")
-    message(FATAL_ERROR
-        "Apollo510L BLE dependency is missing. Run: python3 tools/sync_ble_deps.py")
-endif()
+    "${CMAKE_CURRENT_LIST_DIR}/../vendor/nsx-ambiq-sdk/modules/nsx-ble")
+set(AP510_BLE_SDK_ROOT
+    "${CMAKE_CURRENT_LIST_DIR}/../vendor/ambiq-sdk-5.2.0")
+set(AP510_BLE_OPENAMP_ROOT "${AP510_BLE_SDK_ROOT}/third_party/open-amp")
 
 function(ap510_ble_glob out_var)
     set(_sources "")
@@ -73,8 +68,6 @@ set(AP510_BLE_OPENAMP_SOURCES
 set(AP510_BLE_LOCAL_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/wsf_os.c"
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/wsf_timer.c"
-    # Supplies wsf_platform_now_ms() from the FreeRTOS tick. WSF no longer owns
-    # SysTick; the kernel does, and two SysTick_Handler definitions will not link.
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/wsf_platform_freertos.c"
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/ap510_ble_compat.c"
 )
@@ -83,9 +76,9 @@ set(AP510_BLE_VENDOR_SOURCES
     ${AP510_BLE_OPENAMP_SOURCES}
     "${AP510_BLE_UECC_ROOT}/uECC.c"
     "${AP510_BLE_UECC_ROOT}/uECC_ll.c"
-    "${AP510_BLE_AMBIQ_SNAPSHOT}/src/am_devices_510L_radio.c"
-    "${AP510_BLE_AMBIQ_SNAPSHOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_drv_510L_radio.c"
-    "${AP510_BLE_AMBIQ_SNAPSHOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_vs_510L_radio.c"
+    "${AP510_BLE_SDK_ROOT}/devices/am_devices_510L_radio.c"
+    "${AP510_BLE_SDK_ROOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_drv_510L_radio.c"
+    "${AP510_BLE_SDK_ROOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_vs_510L_radio.c"
     "${AP510_BLE_WRAPPER_ROOT}/src/ns_ble.c"
 )
 add_library(ap510_ble_stack STATIC
@@ -95,8 +88,10 @@ add_library(ap510_ble_stack STATIC
 
 target_include_directories(ap510_ble_stack PUBLIC
     "${CMAKE_CURRENT_LIST_DIR}/../ports/cordio"
-    "${AP510_BLE_AMBIQ_SNAPSHOT}/CMSIS/ARM/Include"
-    "${AP510_BLE_AMBIQ_SNAPSHOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio"
+    "${CMAKE_CURRENT_LIST_DIR}/../vendor/nsx-ambiq-sdk/modules/nsx-core/includes-api"
+    "${AP510_BLE_SDK_ROOT}/CMSIS/ARM/Include"
+    "${AP510_BLE_SDK_ROOT}/devices"
+    "${AP510_BLE_SDK_ROOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio"
     "${AP510_BLE_CORDIO_ROOT}/wsf/include"
     "${AP510_BLE_CORDIO_ROOT}/wsf/sources"
     "${AP510_BLE_CORDIO_ROOT}/wsf/sources/util"
@@ -120,7 +115,6 @@ target_include_directories(ap510_ble_stack PUBLIC
     "${AP510_BLE_CORDIO_ROOT}/ble-profiles/sources/services"
     "${AP510_BLE_UECC_ROOT}"
     "${AP510_BLE_WRAPPER_ROOT}/includes-api"
-    "${AP510_BLE_AMBIQ_SNAPSHOT}/devices"
     "${AP510_BLE_OPENAMP_ROOT}"
     "${AP510_BLE_OPENAMP_ROOT}/apps/ipc_service/backends"
     "${AP510_BLE_OPENAMP_ROOT}/apps/ipc_service/include/ipc"
@@ -132,13 +126,10 @@ target_include_directories(ap510_ble_stack PUBLIC
 )
 
 target_link_libraries(ap510_ble_stack PUBLIC
-    nsx::board_flags
-    nsx::ambiq_hal
-    nsx::ambiq_bsp
-    nsx::runtime_core
-    # The WSF port reads the FreeRTOS tick for its millisecond clock, so it
-    # needs the kernel headers. FreeRTOS owns SysTick; WSF derives from it.
-    nsx::freertos
+    ap510::board_flags
+    ap510::hal
+    ap510::bsp
+    ap510::freertos
 )
 target_compile_definitions(ap510_ble_stack PUBLIC NSX_BLE NSX_CORDIO)
 target_compile_definitions(ap510_ble_stack PRIVATE

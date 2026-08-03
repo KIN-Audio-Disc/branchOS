@@ -39,8 +39,8 @@ target_compile_definitions(ap510_nemagfx PRIVATE
 target_compile_options(ap510_nemagfx PRIVATE -w)
 target_link_libraries(ap510_nemagfx PUBLIC
     "${AP510_NEMAGFX_ARCHIVE}"
-    nsx::freertos
-    nsx::board_flags
-    nsx::ambiq_hal
-    nsx::ambiq_bsp
+    ap510::freertos
+    ap510::board_flags
+    ap510::hal
+    ap510::bsp
 )

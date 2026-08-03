@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-07-28
+Last updated: 2026-08-03
 
 ## Platform
 
@@ -8,20 +8,22 @@ Last updated: 2026-07-28
 |---|---|
 | SoC | Apollo510L (Cortex-M55, Armv8.1-M) |
 | Toolchain | arm-none-eabi-gcc 15.2.rel1 |
-| Extensions | MVE/Helium (`__ARM_FEATURE_MVE=3`), DSP (`__ARM_FEATURE_DSP=1`), FPU |
+| Extensions | MVE/Helium2 (`__ARM_FEATURE_MVE=3`), DSP (`__ARM_FEATURE_DSP=1`), FPU |
 | SIMD width | 128-bit (MVE), 4×f32 / 8×i16 / 16×i8 |
 | FP16 | Hardware half-float via MVE |
 | SRAM | 1210 KiB BSS budget (creative runtime build), 1210 KiB (bridge build) |
-| Flash | 336 KiB text, 19 KiB data (current build) |
-| App partition | 1 179 648 B (with BLE flash reservation) |
+| Flash | 395 KiB text, 6 KiB data (current BLE build) |
+| App partition | 1 122 304 B (with BLE flash reservation) |
+| BLE controller | BTDM v1.4.0 (type-3) installed; raw image under RE in Ghidra |
 
 ## Firmware Map
 
-### DSP library — CMSIS-DSP v1.17.1 [`modules/ns-cmsis-dsp/`]
+### DSP library — CMSIS-DSP v1.17.1 [`modules/ns-cmsis-dsp/`] (linked via `nsx::cmsis_dsp`)
 
 | Status | Component | Groups compiled | Notes |
 |---|---|---|---|
 | **DONE** | Library integrated | All 16 groups | `nsx::cmsis_dsp` linked; unused functions discarded by `--gc-sections` |
+| **DONE** | Firmware smoke test | FIR impulse-response check at boot | `cmsis_dsp_smoke_test()` + host test `test_cmsis_dsp_smoke` |
 | **DONE** | MVE acceleration | Compiler auto-vectorizes; MVE intrinsics available | `__ARM_FEATURE_MVE=3` via `-mcpu=cortex-m55` (GCC 15.2) |
 | DONE | FIR filters | `arm_fir_f32/q31/q15/q7` | Helium-optimized paths auto-selected |
 | DONE | Biquad filters | `arm_biquad_cascade_df1/df2T_f32`, q31, q15 | DF1 + DF2T transposed forms |
@@ -33,11 +35,11 @@ Last updated: 2026-07-28
 | DONE | Support | copy, fill, convert, float-to-fixed, etc. | |
 | PENDING | Application audio pipeline | No DSP processing in audio_service.c yet | Audio is passthrough PDM→I2S |
 
-### Neural network — CMSIS-NN (ns-cmsis-nn)
+### Neural network — CMSIS-NN [`vendor/ns-cmsis-nn/`] (linked via `nsx_cmsis_nn`)
 
 | Status | Component | Groups compiled | Notes |
 |---|---|---|---|
-| **DONE** | Library integrated | 8 groups (activation, basicmath, convolution, fullyconnected, svd, nnsupport, transpose, softmax) | `nsx::cmsis_nn` linked |
+| **DONE** | Library integrated | `activation` group (default; CMake cache `NSX_CMSIS_NN_GROUPS`) | `nsx_cmsis_nn` linked; unused functions discarded by `--gc-sections` |
 | **DONE** | MVE acceleration | `ARM_MATH_AUTOVECTORIZE` enables Helium C paths | Inline DSP asm disabled to avoid register conflict with MVE |
 
 ### MicroZip ASR — on `microzip-svdf-v1.1` branch only
@@ -51,9 +53,9 @@ Trained weights and WER baseline are pending.
 
 | Component | Status | Notes |
 |---|---|---|
-| PDM capture (I2S) | **DONE** | DMA-based, via nsx-audio module |
-| I2S codec output | **DONE** | External codec bindings |
-| MP3 backend | **DONE** | Software MP3 decoder |
+| PDM capture (I2S) | CONTRACT | `audio_service_bind_pdm()` backend contract; no DMA capture wired yet |
+| I2S codec output | CONTRACT | `audio_service_bind_auda1777()` backend contract |
+| MP3 backend | **DONE** | `dr_mp3` decoder (`third_party/dr_libs/`) in `audio_player.c` |
 | **DSP processing** (FIR, EQ, biquad, volume, mixer, limiter) | **PENDING** | No processing pipeline between capture and output yet |
 | GPU-accelerated FFT visualization | **PENDING** | Display service exists, no audio viz |
 
@@ -61,11 +63,32 @@ Trained weights and WER baseline are pending.
 
 | Component | Status | Notes |
 |---|---|---|
-| BLE (Cordio) | DONE | GATT stack, KDP transport |
+| BLE controller RE | IN PROGRESS | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1234 functions, ~140 custom-named, 28 tags; HCI surface mapped (see below) |
 | NemaGFX GPU | DONE | 2D GPU rendering |
 | WASM (WAMR) | DONE | Creative-code runtime |
 | TinyUSB MSC | DONE | eMMC as USB drive |
 | FreeRTOS | DONE | Scheduler, tasks for audio/display/BLE/WASM |
+
+## BTDM v1.4.0 controller — RE feature surface
+
+Reverse-engineering of the installed type-3 controller (`cm4_btdm_v1p4p0_raw.bin`,
+Ghidra project `ap510l_cm4`) mapped the full HCI surface. The controller is
+**LE-only** (CEVA/RW stack, no BR/EDR): classic audio (A2DP/HFP/AVRCP) is
+absent.
+
+| Feature | Controller | Notes |
+|---|---|---|
+| LE 1M / 2M / Coded PHY | YES | `0xFF 79 FF FF BE 19 00 00` features bitmap |
+| Extended advertising / periodic adv / CSA#2 | YES | 0x2036–0x2046 handlers |
+| **ISO (CIS + BIG / broadcast)** | **YES** | `le_create_cis` 0x204D, `le_set_cig_params` 0x204B, `le_create_big` 0x2068 — **LE Audio is reachable** |
+| PAST / CTE (AoA/AoD) | YES | 0x207B–0x207F |
+| **PAwR (BLE 5.4 periodic responses)** | **NO** | feature bit 5.2 = 0; no 0x2069–0x206C handlers |
+| Classic BR/EDR audio | NO | no A2DP/HFP/SBC/LC3 strings or handlers |
+| Vendor config HCI | YES | 0xFC76–0xFC88 (`vendor_update_nvds_cfg`, `vendor_set_tx_power_cfg`, ...) |
+| `SET_RSS_OPMODE` | YES | IPC system-request (not HCI), `radio_system_request_handler` 0x57fc2 |
+
+Consequence for miniBLE: LE Audio (unicast CIS + broadcast BIG) is possible
+over this controller; PAwR and classic audio are not.
 
 ## Training Status
 

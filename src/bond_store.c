@@ -24,7 +24,8 @@
  * The ceiling is real and unforgiving: am_hal_mram_main_fill() returns
  * 0x0800010B for any address from 0x594000 up, so usable MRAM ends there and a
  * slot placed at the boundary silently never persists. The application
- * partition ends at 0x530000, so this pair sits in free space below the limit.
+ * partition ends at 0x522000 and the OTA staging region follows, so this pair
+ * sits in the reserved BLE region below the controller limit.
  */
 #define AP510_BOND_SLOT0_ADDRESS 0x00590000UL
 #define AP510_BOND_SLOT1_ADDRESS 0x00592000UL

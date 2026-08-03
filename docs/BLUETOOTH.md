@@ -17,28 +17,20 @@ mailbox/RPMsg work and the cooperative Cordio WSF dispatcher. It then calls
 `ap510_ble_idle()`, which performs an interrupt-safe pending-work check before
 `WFI`. A 1 ms SysTick drives WSF timers.
 
-## Fetch the transport source
+## Transport source
 
-NSX supplies current Cordio host and wrapper sources. Public Apollo510L IPC
-transport sources currently come from the pinned neuralSPOT commit
-`9eb45d1d48017e5ce9cfc7249a4f6ecad4fd40f5` and are patched locally to replace
+Cordio host and the Apollo510L IPC/HCI transport are vendored under
+`vendor/` (Ambiq SDK 5.2.0 and the Cordio tree). The M55 port replaces
 FreeRTOS tasks, semaphores, event groups, sleeps, and allocation hooks with a
-cooperative bare-metal port.
-
-```sh
-make ble-sync
-python3 tools/sync_ble_deps.py --check
-```
-
-The generated checkout is ignored. The revision, sparse paths, and all local
-changes live in `tools/sync_ble_deps.py` and `patches/ble/`.
+cooperative bare-metal port under `ports/cordio/`.
 
 ## Controller firmware
 
 The CM4 controller binary is a signed Ambiq artifact and is not redistributed
-by neuralSPOT or this template. Obtain `cm4_ble_v1p2_ota.bin` from the Ambiq
-SDK/Content Portal for Apollo510L. Version 1.2.0 is the public reference used by
-the transport; version 1.1.0 is the minimum accepted version.
+by neuralSPOT or this template. Obtain the OTA from the Ambiq SDK/Content
+Portal for Apollo510L. Version 1.4.0 is the reference controller installed and
+reverse-engineered for this template; version 1.1.0 is the minimum accepted
+version.
 
 With the EVB connected:
 
@@ -49,30 +41,34 @@ make ble-controller-check
 If the controller is absent or old, install the vendor-supplied signed OTA:
 
 ```sh
-make BLE_CONTROLLER_OTA=/absolute/path/cm4_ble_v1p2_ota.bin \
+make BLE_CONTROLLER_OTA=/absolute/path/cm4_btdm_v1p4p0_ota.bin \
      ble-controller-install
 make ble-controller-check
 ```
 
-Installation stages the OTA at `0x00530000`, writes the Ambiq OTA descriptor at
-`0x0043c000`, triggers the ROM installer, and verifies INFO1 after reset. The
-tool validates the target, staging bounds, pinned DFP flash loader, descriptor,
-and staged bytes before reset. If the last 8 KiB staging erase sector overlaps
-the bond journal, the tool reads the journal first, restores it with the same
-flash loader, and verifies the restoration before triggering the install. It
-never substitutes an unsigned controller.
+Installation stages the OTA at `0x00522000`, writes the Ambiq OTA descriptor at
+`0x00520000` (a free, page-aligned MRAM page — the descriptor must go through
+the flash loader, not a raw write), triggers the ROM installer via
+`OTAPOINTER` + SW-POI reset, and verifies INFO1 after reset. The tool validates
+the target, staging bounds, pinned DFP flash loader, descriptor, and staged
+bytes before reset. The descriptor page was moved off `0x0043c000` because that
+address collides with the application image, and ProgramPage calls are padded
+to full aligned chunks because the DFP 1.6.0 FLM silently under-writes
+non-16-aligned byte counts. It never substitutes an unsigned controller.
 
-The application linker and flash utility reserve `0x00530000..0x005fffff`, so
-normal `make flash` cannot overwrite staging, metadata, bond-storage reserve,
-or the installed controller at `0x00594000..0x005fffff`.
+The application linker and flash utility reserve `0x00520000..0x005fffff`, so
+normal `make flash` cannot overwrite the OTA descriptor, staging, bond-storage
+reserve, or the installed controller at `0x00594000..0x005fffff`.
 
-`0x00593800..0x00593fff` contains the application-owned persistent bond
-journal. Two alternating 1 KiB slots carry a generation, payload length, CRC32,
-and commit marker. Updates write and verify the inactive slot, with its commit
-word programmed last, so an interrupted write leaves the previous generation
-usable. The journal contains the local identity keys and up to Cordio's three
-configured peer records: addresses, LTK/IRK/CSRK material, security levels,
-client configurations, address-resolution state, and signing counter.
+`0x00590000..0x00594000` is the application-owned BLE bond-store reserve
+(`AP510_BOND_STORE_*`). Two alternating 1 KiB slots at `0x00590000` and
+`0x00592000` (each its own 8 KiB MRAM erase sector) carry a generation, payload
+length, CRC32, and commit marker. Updates write and verify the inactive slot,
+with its commit word programmed last, so an interrupted write leaves the
+previous generation usable. The journal contains the local identity keys and
+up to Cordio's three configured peer records: addresses, LTK/IRK/CSRK material,
+security levels, client configurations, address-resolution state, and signing
+counter.
 
 ## GATT peripheral
 
@@ -102,19 +98,36 @@ protection and define its authenticated bond-reset policy as part of product
 provisioning. The template does not silently erase bonds when a journal is
 malformed; Bluetooth initialization reports an error instead.
 
+## miniBLE host stack
+
+`ports/miniBLE/` is a standalone LE host (HCI, GATT server, legacy SMP, and a
+direct register-level RPMsg transport) built for the same controller. It is
+host-tested (`tests/test_miniBLE.c`) but not yet linked into the firmware
+image; Cordio remains the runtime host. The GATT layer supports 128-bit UUIDs,
+long reads/writes, and indications, which are the prerequisites for the LE
+Audio services (PACS/ASCS/BASS/TMAS).
+
+The installed BTDM v1.4.0 controller is LE-only with full ISO support
+(CIS + BIG) — LE Audio unicast and broadcast are reachable through it, while
+classic audio and PAwR are not (see [STATUS.md](STATUS.md) for the complete
+HCI feature surface).
+
 ## Source and license provenance
 
-- Cordio host, Ambiq wrappers, and uECC come from the NSX lockfile-resolved
-  modules under `modules/nsx-ambiq-sdk`.
-- The Apollo510L radio/HCI transport is reconstructed from the exact public
-  neuralSPOT revision recorded in `tools/sync_ble_deps.py`; the applied local
-  patches remain visible under `patches/ble`.
+- Cordio host, Ambiq wrappers, and uECC come from the vendored
+  `vendor/ambiq-sdk-5.2.0` / `vendor/cordio` trees (the lockfile +
+  `sync_ble_deps.py` workflow and its `patches/ble` overlays were absorbed
+  into the vendor tree during the vendor migration).
+- The Apollo510L radio/HCI transport targets the installed type-3 v1.4
+  controller; its raw image is extracted to
+  `artifacts/radio/cm4_btdm_v1p4p0_raw.bin` and reverse-engineered in the
+  `ap510l_cm4` Ghidra project.
 - The M55 maps the dedicated RPMsg shared-memory window as normal
   non-cacheable memory. The wrapper temporarily disables the MPU before
   installing that region because Apollo510L can enter the application with
   the MPU already active; Ambiq's MPU configuration calls otherwise reject
   the update and leave the vrings cacheable.
-- The installed type-3 v1.3 controller retains the public system-request
+- The installed type-3 v1.4 controller retains the public system-request
   framing and `SET_RSS_OPMODE` operation. The application keeps that
   fail-closed mode transition and still requires Cordio to complete its real
   HCI reset sequence and report advertising before the hardware test passes.

@@ -24,7 +24,12 @@ uint32_t kin_catalog_count(void);
 bool kin_catalog_get(uint32_t index, kin_catalog_record_t *out);
 kin_catalog_status_t kin_catalog_put(const kin_catalog_record_t *record);
 kin_catalog_status_t kin_catalog_remove(uint32_t id);
-uint32_t kin_catalog_generation(void);
+void kin_catalog_close(void);
 kin_catalog_status_t kin_catalog_last_status(void);
+
+/* Scan /MUSIC/ for MP3 files, read ID3 tags, and rebuild the catalog.
+ * Runs from the library task; may take seconds for large libraries.
+ * Returns the number of tracks found, or 0 on error. */
+uint32_t kin_catalog_scan(void);
 
 #endif

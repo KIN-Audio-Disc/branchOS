@@ -17,42 +17,50 @@ Application runtime (`src/`)
   ├─ WAMR fast interpreter and transactional module swap
   ├─ NemaGFX 240x240 RGB565 renderer
   ├─ audio and library service boundaries
-  ├─ NSX runtime API (`nsx_core_*`, delay, logging selection)
+  ├─ Cordio BLE peripheral (GATT, SMP, KDP mirror) on a FreeRTOS task
+  ├─ USB composite (MSC + CDC) via TinyUSB
   ├─ CMSIS-NN / heliaCORE operator library
-  ├─ optional NSX modules (GPIO, I²C, SPI, FreeRTOS, USB, audio, ...)
   └─ raw Ambiq API when needed (`am_hal_*`, `am_bsp_*`)
-       ├─ Ambiq board support package
+       ├─ Ambiq board support package (vendored)
        ├─ Ambiq Apollo510L hardware abstraction layer
        ├─ CMSIS-Core and device definitions
        └─ Apollo510L peripheral registers
 ```
 
-The current executable additionally links `nsx::freertos`, WAMR 2.4.5, and the
-Apollo510 NemaGFX port. Static archives are demand-linked.
+The current executable additionally links the Cordio BLE stack (`ap510_ble_stack`),
+WAMR, the Apollo510 NemaGFX port, TinyUSB, and CMSIS-NN. Static archives are
+demand-linked.
 
 ## Startup sequence
 
-1. The reset vector enters the NSX-provided Apollo510L GCC startup code.
+1. The reset vector enters the Apollo510L GCC startup code.
 2. Startup establishes memory sections and invokes `SystemInit()`.
 3. C/C++ runtime initialization completes.
-4. `main()` calls `nsx_core_init()` to initialize the board/runtime substrate.
-5. The application selects ITM output and performs its CMSIS-NN smoke test.
-6. NemaGFX, WAMR, the built-in validation sketch, and native services initialize.
-7. FreeRTOS starts native, UI, and library tasks.
+4. `main()` calls `am_bsp_low_power_init()` and selects ITM output.
+5. The CMSIS-NN smoke test runs and is validated.
+6. `app_runtime_start()` brings up FreeRTOS tasks: UI/display, WAMR, USB,
+   BLE, and library services.
+7. FreeRTOS starts the native, UI, BLE, and library tasks.
 
 Initialization failure enables ITM, emits an error, and enters
-`nsx_core_fail_loop()` instead of continuing with partially initialized state.
+`app_runtime_stop()`/fail handling instead of continuing with partially
+initialized state.
 
 ## Application sources
 
 | File | Responsibility |
 | --- | --- |
 | `src/main.c` | Runtime initialization, diagnostic output, and main loop |
-| `src/creative_runtime.c` | FreeRTOS task ownership and service startup |
+| `src/app_runtime.c` | FreeRTOS task ownership and service startup |
 | `src/wasm_engine.c` | Fixed-arena WAMR integration and rollback-safe hot reload |
 | `src/display_service.c` | NemaGFX/software rendering and mirror seam |
 | `src/native_mailbox.c` | Bounded ISR-to-task event transport |
 | `src/audio_service.c` | AUDA1777, PDM, MP3, and USB backend contracts |
+| `src/audio_player.c` | Player state machine and sample delivery |
+| `src/ble_peripheral.c` | Cordio peripheral wiring, GATT, KDP mirror |
+| `src/bond_store.c` | Persistent bond journal in MRAM |
+| `src/cdc_protocol.c` | Line-based USB CDC protocol (PUT/DEL/LIST/...) |
+| `src/usb_msc.c` | eMMC as USB mass-storage drive |
 | `src/library_manager.c` | Fixed-size song metadata index |
 | `src/cmsis_nn_smoke.c` | Small real CMSIS-NN operation used for device validation |
 | `src/cmsis_nn_result.c` | Pure result comparison logic suitable for host testing |
@@ -71,9 +79,9 @@ The firmware uses Ambiq's secondary-bootloader linker layout:
 0x00410000  +------------------------------+
             | Application image            |
             |                              |
-0x00530000  +------------------------------+
+0x00522000  +------------------------------+
             | BLE OTA staging / metadata   |
-0x00593800  +------------------------------+
+0x00590000  +------------------------------+
             | dual-slot bond journal       |
 0x00594000  +------------------------------+
             | CM4 BLE controller image     |
@@ -95,21 +103,21 @@ for production workloads.
 
 ## Dependency model
 
-[`nsx.yml`](../nsx.yml) states the desired board, toolchain, channel, profile,
-and direct modules. [`nsx.lock`](../nsx.lock) records exact resolved commits and
-content hashes. Normal setup and builds are frozen against the lock.
+C/C++ dependencies are vendored directly under `vendor/` and committed to the
+repository: the Ambiq SDK 5.2.0 HAL/BSP, the Cordio BLE stack, and CMSIS
+sources. There is no lockfile or module-sync step — a fresh checkout builds
+once the pinned host tools are installed. The CMake build graph selects the
+exact sources and flags via `CMakeLists.txt`.
 
-The generated `modules/` directory is reproducible and intentionally ignored.
-Never make application changes inside it. Add code to `src/`, update the locked
-dependency, or create a deliberately owned local module.
+Never make application changes inside `vendor/`. Add code to `src/`, `ports/`,
+or update the vendored tree in a deliberate reviewed change.
 
-## HAL versus NSX wrappers
+## HAL versus wrappers
 
-The Ambiq HAL is the authoritative low-level interface. NSX wrappers provide a
-smaller, stable API and consistent integration where enabled. A peripheral can
+The Ambiq HAL is the authoritative low-level interface. A peripheral can
 therefore be approached in three ways:
 
-1. Use an enabled NSX wrapper for portability and conventional setup.
+1. Use a project wrapper (`ports/`, e.g. the Cordio WSF port or miniBLE).
 2. Call `am_hal_*` directly when the wrapper is absent or too restrictive.
 3. Access device registers only for a documented hardware reason.
 
@@ -118,11 +126,13 @@ peripheral state, clock, interrupt, or power domain.
 
 ## Optional functionality
 
-Apollo510L-compatible NSX modules in the vendored SDK include GPIO, interrupt
-dispatch, I²C, SPI, UART, timers, power, performance measurement, USB, and PDM
-audio. FreeRTOS is now part of the lock and executable; the hardware-specific
-audio/USB modules remain staged work.
+The vendored Ambiq SDK covers GPIO, interrupt dispatch, I²C, SPI, UART,
+timers, power, performance measurement, USB, and PDM audio. FreeRTOS is part
+of the default build; USB (MSC + CDC), Cordio BLE, NemaGFX, and WAMR are all
+enabled feature toggles. The audio/USB backend implementations remain staged
+work in places (see [ROADMAP](ROADMAP.md)).
 
-PSRAM exists but has no validated AP510DL driver choice. Cordio and `nsx-ble`
-do not support Apollo510L because its IPC radio transport is not wired in the
-current implementation.
+PSRAM exists but has no validated AP510DL driver choice. The Cordio BLE stack
+is wired and active (HCI over RPMsg to the installed CM4 controller); the
+standalone `ports/miniBLE` host stack is host-tested but not yet part of the
+firmware image.

@@ -48,7 +48,7 @@ class OtaTests(unittest.TestCase):
         self.assertLess(radio.OTA_STAGE_BASE, radio.OTA_STAGE_END)
         self.assertEqual(radio.OTA_STAGE_END, radio.BOND_STORE_BASE)
         self.assertEqual(radio.BOND_STORE_END, radio.BLE_IMAGE_START)
-        self.assertEqual(radio.BOND_STORE_END - radio.BOND_STORE_BASE, 0x800)
+        self.assertEqual(radio.BOND_STORE_END - radio.BOND_STORE_BASE, 0x4000)
 
     def test_accepts_nonempty_image_within_staging(self):
         radio.validate_ota(b"ota")
@@ -65,11 +65,13 @@ class OtaTests(unittest.TestCase):
     def test_small_image_does_not_overlap_bond_sector(self):
         self.assertFalse(radio.bond_backup_required(1024))
 
-    def test_full_staging_image_overlaps_bond_sector(self):
+    def test_full_staging_image_ends_at_bond_store_base(self):
         capacity = radio.OTA_STAGE_END - radio.OTA_STAGE_BASE
-        self.assertTrue(radio.bond_backup_required(capacity))
+        final_address = radio.OTA_STAGE_BASE + capacity
+        self.assertEqual(final_address, radio.BOND_STORE_BASE)
+        self.assertFalse(radio.bond_backup_required(capacity))
 
-    def test_program_payload_chunks_and_word_pads(self):
+    def test_program_payload_chunks_and_pads_final_chunk(self):
         jlink = mock.Mock()
         payload = bytes([0xA5]) * radio.flash.PROGRAM_CHUNK + b"\x42"
         symbols = {"ProgramPage": 0x80}
@@ -77,14 +79,13 @@ class OtaTests(unittest.TestCase):
             radio.program_payload(jlink, payload, 0x1000, 0x2000, symbols)
 
         self.assertEqual(jlink.memory_write32.call_count, 2)
-        self.assertEqual(jlink.memory_write32.call_args_list[-1].args[1], [0xFFFFFF42])
         self.assertEqual(invoke.call_count, 2)
         self.assertEqual(invoke.call_args_list[-1].args[2][0], 0x1000 + radio.flash.PROGRAM_CHUNK)
-        self.assertEqual(invoke.call_args_list[-1].args[2][1], 4)
+        self.assertEqual(invoke.call_args_list[-1].args[2][1], radio.flash.PROGRAM_CHUNK)
 
     def test_staging_preserves_overlapping_bond_journal(self):
         jlink = mock.Mock()
-        payload = b"P" * (radio.OTA_STAGE_END - radio.OTA_STAGE_BASE)
+        payload = b"P" * (radio.OTA_STAGE_END - radio.OTA_STAGE_BASE + 1)
         bonds = bytes(range(256)) * 8
         symbols = {"Init": 0x10, "EraseSector": 0x20, "ProgramPage": 0x30, "UnInit": 0x40}
         with (
@@ -111,7 +112,7 @@ class OtaTests(unittest.TestCase):
 
     def test_staging_rejects_failed_bond_restoration(self):
         jlink = mock.Mock()
-        payload = b"P" * (radio.OTA_STAGE_END - radio.OTA_STAGE_BASE)
+        payload = b"P" * (radio.OTA_STAGE_END - radio.OTA_STAGE_BASE + 1)
         bonds = b"B" * (radio.BOND_STORE_END - radio.BOND_STORE_BASE)
         symbols = {"Init": 0x10, "EraseSector": 0x20, "ProgramPage": 0x30, "UnInit": 0x40}
         with (
@@ -137,8 +138,9 @@ class ExtractTests(unittest.TestCase):
         output.parent = mock.Mock()
         with (
             mock.patch.object(radio, "read_radio_info", return_value=info),
-            mock.patch.object(radio.flash, "read_exact", side_effect=[b"abcd", b"efgh", b"ij"])
-            as read_exact,
+            mock.patch.object(
+                radio.flash, "read_exact", side_effect=[b"abcd", b"efgh", b"ij"]
+            ) as read_exact,
         ):
             result = radio.extract_controller(jlink, output, chunk_size=4)
 
@@ -153,7 +155,10 @@ class ExtractTests(unittest.TestCase):
             ],
         )
         self.assertEqual(result["size"], 10)
-        self.assertEqual(result["sha256"], "72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0")
+        self.assertEqual(
+            result["sha256"],
+            "72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0",
+        )
 
 
 if __name__ == "__main__":

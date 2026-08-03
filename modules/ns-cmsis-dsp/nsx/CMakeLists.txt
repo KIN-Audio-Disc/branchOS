@@ -27,12 +27,13 @@ set(NEON OFF)
 set(NEONEXPERIMENTAL OFF)
 set(CMSISDSP_INSTALL OFF CACHE BOOL "Install CMSIS-DSP" FORCE)
 
-# Point CMSISCORE at the nsx-cmsis-core Include/ directory so DSP source can
-# find cmsis_compiler.h, core_cm55.h etc. during compilation.
+# Point CMSISCORE at the CMSIS-Core include directory so DSP source can
+# find cmsis_compiler.h, core_cm55.h etc. during compilation. The vendored
+# Ambiq SDK 5.2.0 carries the ARM CMSIS headers.
 find_path(_nsx_cmsis_core_inc cmsis_compiler.h
     PATHS
-        "${PROJECT_SOURCE_DIR}/modules/nsx-ambiq-sdk/modules/nsx-cmsis-core/Include"
-        "${CMAKE_CURRENT_LIST_DIR}/../../nsx-ambiq-sdk/modules/nsx-cmsis-core/Include"
+        "${CMAKE_CURRENT_LIST_DIR}/../../../vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
+        "${PROJECT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
     NO_DEFAULT_PATH
 )
 if(_nsx_cmsis_core_inc)

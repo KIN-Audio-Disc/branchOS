@@ -29,4 +29,4 @@ target_include_directories(ap510_wamr PUBLIC
     "${WAMR_ROOT_DIR}/core/iwasm/include"
 )
 target_compile_options(ap510_wamr PRIVATE -w)
-target_link_libraries(ap510_wamr PUBLIC nsx::freertos)
+target_link_libraries(ap510_wamr PUBLIC ap510::freertos)

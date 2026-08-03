@@ -191,8 +191,8 @@ fs_storage_status_t fs_storage_mount(void) {
     apply_volume_label();
     printf("[INFO] fs: mounted%s, %lu MB free of %lu MB\r\n",
            s_formatted ? " (newly formatted)" : "",
-           (unsigned long)(fs_storage_free_bytes() / (1024U * 1024U)),
-           (unsigned long)(fs_storage_total_bytes() / (1024U * 1024U)));
+           (unsigned long)(fs_storage_free_bytes() / ((uint64_t)1024U * 1024U)),
+           (unsigned long)(fs_storage_total_bytes() / ((uint64_t)1024U * 1024U)));
     return FS_STORAGE_OK;
 }
 

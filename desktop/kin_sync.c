@@ -5,15 +5,18 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 
 /*
- * Only the JLink debug serial port is used for communication.
- * The native USB CDC ACM port (cu.usbmodem0011600035...) exposes
- * MSC + CDC, but our protocol runs over the debug serial instead.
+ * We communicate over the KIN Music Player's native USB CDC ACM port
+ * (0xCAFE:0x4002, interface "KIN Sync").  On macOS the port appears as
+ * /dev/cu.usbmodemAP510DL_*, which we match against to find the device.
  *
- * We match "AP510DL" in the port name to identify it.
+ * An on-board J-Link probe also provides a debug serial port
+ * (/dev/cu.usbmodem0011600035...) but that carries SWO/ITM trace, not
+ * the CDC protocol.
  */
 
 const char *kin_device_error_string(kin_error_t err) {
@@ -36,6 +39,10 @@ bool kin_device_scan(kin_device_t *devices, int max_count, int *count) {
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL && *count < max_count) {
         if (strstr(entry->d_name, "AP510DL") == NULL) continue;
+        /* Skip tty.* ports — macOS creates two nodes (cu. and tty.) for every
+         * CDC ACM device, but the tty.* port waits for carrier detect and
+         * won't pass data on a device that has no modem lines. */
+        if (strncmp(entry->d_name, "tty.", 4) == 0) continue;
 
         kin_device_t *dev = &devices[*count];
         snprintf(dev->port_name, sizeof(dev->port_name), "/dev/%s", entry->d_name);
@@ -82,6 +89,12 @@ kin_error_t kin_device_connect(kin_device_t *dev) {
         return KIN_ERR_TCSETATTR;
     }
     tcflush(dev->fd, TCIOFLUSH);
+
+    /* Assert DTR. macOS AppleUSBCDC doesn't always set DTR on a non-blocking
+     * open; without it the driver may not poll the CDC IN endpoint and any
+     * replies the device sends (e.g. "OK" to PING) never reach the host. */
+    int dtr_flag = TIOCM_DTR;
+    ioctl(dev->fd, TIOCMSET, &dtr_flag);
 
     dev->connected = true;
 
@@ -151,6 +164,12 @@ bool kin_device_receive_line(kin_device_t *dev, char *buf, int max_len, int time
     }
     buf[pos] = '\0';
     return pos > 0;
+}
+
+void kin_device_flush_input(kin_device_t *dev) {
+    if (dev && dev->fd >= 0) {
+        tcflush(dev->fd, TCIFLUSH);
+    }
 }
 
 bool kin_device_ping(kin_device_t *dev) {

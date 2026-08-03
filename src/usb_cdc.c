@@ -1,8 +1,8 @@
 #include "usb_cdc.h"
 
+#include "tusb.h"
 #include <stdio.h>
 #include <string.h>
-#include "tusb.h"
 
 static usb_cdc_rx_callback_t s_rx_callback;
 static uint8_t s_rx_buffer[64];

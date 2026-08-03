@@ -57,7 +57,6 @@ Install:
 - CMake 3.24 or newer
 - Ninja 1.11 or newer
 - Arm GNU Toolchain 15.2.Rel1
-- NeuralSPOT-X 0.7.8 via `pipx install neuralspotx==0.7.8`
 
 Then run:
 
@@ -65,9 +64,10 @@ Then run:
 make setup
 ```
 
-Setup also fetches and applies the pinned public Apollo510L BLE transport. It
-does not download the proprietary/signed CM4 controller binary; see
-[Bluetooth LE](BLUETOOTH.md) for controller validation and provisioning.
+Setup configures the Ninja build; all C/C++ dependencies are vendored under
+`vendor/` and need no download step. It does not install the proprietary/signed
+CM4 controller binary; see [Bluetooth LE](BLUETOOTH.md) for controller
+validation and provisioning.
 
 Use `make check-versions` to see any version mismatch. The source of truth is
 [`config/tool-versions.json`](../config/tool-versions.json).
@@ -92,7 +92,7 @@ Run `make size` to interpret the image against checked-in memory limits.
 To program the board, install:
 
 1. SEGGER J-Link 9.62.
-2. Ambiq Apollo DFP 1.5.4, including `Apollo330P_510L.FLM`.
+2. Ambiq Apollo DFP 1.6.0, including `Apollo330P_510L.FLM`.
 3. Arm GDB from the same Arm GNU Toolchain if interactive debugging is needed.
 
 Validate everything with:

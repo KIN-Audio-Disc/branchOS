@@ -33,8 +33,9 @@ target_include_directories(ap510_tinyusb PUBLIC
 # The DCD needs the HAL and BSP headers; tusb_config.h is found through the
 # src/usb include directory above.
 target_link_libraries(ap510_tinyusb PUBLIC
-    nsx::board_apollo510dL_evb
-    nsx::runtime_core
+    ap510::board_flags
+    ap510::hal
+    ap510::bsp
 )
 
 # The DCD gates its PHY and power setup on AM_PART_APOLLO330P_510L, while the

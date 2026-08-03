@@ -13,6 +13,23 @@ add_executable(test_cmsis_nn_result
     "${PROJECT_ROOT}/tests/test_cmsis_nn_result.c"
 )
 target_include_directories(test_cmsis_nn_result PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_cmsis_dsp_smoke
+    "${PROJECT_ROOT}/src/cmsis_dsp_smoke.c"
+    "${PROJECT_ROOT}/tests/test_cmsis_dsp_smoke.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
+)
+target_include_directories(test_cmsis_dsp_smoke PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Include"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/../PrivateInclude"
+)
+target_compile_definitions(test_cmsis_dsp_smoke PRIVATE ARM_MATH_LOOPUNROLL)
+set_source_files_properties(
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
+)
 add_executable(test_bond_store_format
     "${PROJECT_ROOT}/src/bond_store_format.c"
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
@@ -44,7 +61,7 @@ add_executable(test_kin_input
 )
 target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
 set(CORDIO_WSF_ROOT
-    "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
+    "${PROJECT_ROOT}/vendor/cordio/cordio/wsf")
 add_executable(test_id3
     "${PROJECT_ROOT}/src/id3.c"
     "${PROJECT_ROOT}/tests/test_id3.c"
@@ -79,8 +96,23 @@ target_include_directories(test_wsf_os PRIVATE
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
 
+add_executable(test_miniBLE
+    "${PROJECT_ROOT}/ports/miniBLE/hci_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/gatt_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/smp_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/miniBLE.c"
+    "${PROJECT_ROOT}/tests/host/stubs/radio_mini_mock.c"
+    "${PROJECT_ROOT}/tests/test_miniBLE.c"
+)
+target_include_directories(test_miniBLE PRIVATE
+    "${PROJECT_ROOT}/ports/miniBLE"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+target_compile_definitions(test_miniBLE PRIVATE MINI_BLE_HOST_TEST=1)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
+    test_cmsis_dsp_smoke
     test_bond_store_format
     test_native_mailbox
     test_library_manager
@@ -91,6 +123,7 @@ set(HOST_TEST_TARGETS
     test_kin_catalog_format
     test_wsf_timer
     test_wsf_os
+    test_miniBLE
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -128,6 +161,7 @@ if(ENABLE_COVERAGE)
 endif()
 
 add_test(NAME cmsis_nn_result COMMAND test_cmsis_nn_result)
+add_test(NAME cmsis_dsp_smoke COMMAND test_cmsis_dsp_smoke)
 add_test(NAME bond_store_format COMMAND test_bond_store_format)
 add_test(NAME native_mailbox COMMAND test_native_mailbox)
 add_test(NAME library_manager COMMAND test_library_manager)

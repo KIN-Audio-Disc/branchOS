@@ -1,11 +1,12 @@
 /*-----------------------------------------------------------------------/
 /  Low level disk interface modlue include file   (C)ChaN, 2019          /
 /-----------------------------------------------------------------------*/
-#include "ff.h"
-#include "am_mcu_apollo.h"
 
 #ifndef _DISKIO_DEFINED
 #define _DISKIO_DEFINED
+
+#include "ff.h"
+#include "am_mcu_apollo.h"
 
 #ifdef __cplusplus
 extern "C" {

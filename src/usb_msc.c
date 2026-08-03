@@ -17,6 +17,7 @@
 
 static bool s_host_owns_medium;
 static bool s_medium_dirty;
+static bool s_media_ejected;
 static uint32_t s_access_counter;
 static uint32_t s_read_blocks;
 static uint32_t s_write_blocks;
@@ -83,12 +84,8 @@ void tud_mount_cb(void) {
 }
 
 void tud_umount_cb(void) {
-    /*
-     * The host is gone, so the device owns its storage again. The dirty flag is
-     * deliberately left set: whoever remounts still needs to know the volume
-     * changed underneath them.
-     */
     s_host_owns_medium = false;
+    s_media_ejected = false;
     printf("[INFO] usb: host detached\r\n");
 }
 
@@ -106,30 +103,25 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16
                         uint8_t product_rev[4]) {
     (void)lun;
     /* SCSI pads these with spaces, not NULs, and they are not NUL-terminated. */
-    memcpy(vendor_id, "KIN     ", 8);
-    memcpy(product_id, "Music Storage   ", 16);
-    memcpy(product_rev, "1.0 ", 4);
+    memcpy(vendor_id, "KIN     ", 8);           // NOLINT: space-padded SCSI field
+    memcpy(product_id, "Music Storage   ", 16); // NOLINT: space-padded SCSI field
+    memcpy(product_rev, "1.0 ", 4);             // NOLINT: space-padded SCSI field
 }
 
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
     (void)lun;
 
     if (!emmc_store_ready()) {
-        /*
-         * Report "medium not present" rather than simply failing. A host that
-         * sees a drive with no medium says so; one that sees an error retries
-         * and then reports a broken disk, which is a worse diagnosis of what is
-         * actually "the card did not enumerate".
-         */
         tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3A, 0x00);
         return false;
     }
 
-    /*
-     * The first time the host actually probes the LUN, it is about to mount.
-     * Latching here rather than on cable insert means a charge-only cable does
-     * not lock the device out of its own filesystem.
-     */
+    /* After a software eject, report no medium until the cable is pulled. */
+    if (s_media_ejected) {
+        tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3A, 0x00);
+        return false;
+    }
+
     s_host_owns_medium = true;
     s_access_counter++;
     return true;
@@ -227,13 +219,15 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, boo
     (void)power_condition;
 
     if (load_eject && !start) {
-        /*
-         * The host ejected the volume. It has flushed its caches and no longer
-         * owns the medium, so the device is free to remount and rescan - which
-         * is what makes "eject, then the track list updates" work.
-         */
         s_host_owns_medium = false;
-        printf("[INFO] usb: host ejected the volume\r\n");
+        s_media_ejected = true;
+        printf("[INFO] usb: host ejected the volume; medium disabled until replug\r\n");
+    }
+    if (load_eject && start) {
+        /* Host is asking us to start the medium again. Honour it. */
+        s_media_ejected = false;
+        s_host_owns_medium = false;
+        printf("[INFO] usb: host re-enabled the volume\r\n");
     }
     return true;
 }

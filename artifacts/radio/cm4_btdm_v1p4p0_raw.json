@@ -1,0 +1,11 @@
+{
+  "artifact": "cm4_btdm_v1p4p0_raw.bin",
+  "description": "Raw installed dual-mode (BTDM) CM4 controller partition extracted read-only from EVB J-Link probe 1160003512",
+  "image_type": 3,
+  "version": "0x01040000",
+  "start_address": "0x00594000",
+  "end_address": "0x005fffff",
+  "size_bytes": 442368,
+  "sha256": "75fa468a4540aaa68ead5069a30a7a86f3835df3d9a63014caeb059c23bf6c9c",
+  "format_note": "Installed raw runtime image; not the original signed OTA container. Same format as ap510l_cm4_ble_v1p3_raw.bin (header word 0x003c95xx, odd handler addresses, repeated default-handler entries)."
+}

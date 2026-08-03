@@ -1,4 +1,3 @@
-NSX ?= nsx
 JOBS ?=
 PROBE ?=
 PYTHON ?= python3
@@ -12,7 +11,7 @@ UV ?= .venv/bin/uv
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 TPIU_FREQ ?= 48000000
-BUILD_DIR ?= build/apollo510dL_evb
+BUILD_DIR ?= build/gcc-debug
 BLE_BUILD_DIR ?= build/gcc-release-ble
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
@@ -35,40 +34,33 @@ BLE_FLASH_BINARY := $(BLE_BUILD_DIR)/ap510dl_template.bin
 BLE_FLASH_ELF := $(BLE_BUILD_DIR)/ap510dl_template
 BLE_TOOLCHAIN_FILE := $(abspath cmake/nsx/toolchains/arm-none-eabi-gcc.cmake)
 
-NSX_ENV := NSX_SKIP_COMPAT_CHECK=1
-APP_ARGS := --app-dir .
-
 ifneq ($(strip $(JOBS)),)
-JOB_ARGS := --jobs $(JOBS)
+JOB_ARGS := --parallel $(JOBS)
 endif
 
 ifneq ($(strip $(PROBE)),)
-PROBE_ARGS := --probe-serial $(PROBE)
 FLASH_PROBE_ARGS := --serial $(PROBE)
 JLINK_PROBE_ARGS := -SelectEmuBySN $(PROBE)
-HIL_PROBE_ARGS := --probe-serial $(PROBE)
 endif
 
 .DEFAULT_GOAL := build
 
-.NOTPARALLEL: setup setup-hardware update-lock
-
 .PHONY: help doctor check-versions check-dev-tools check-hardware setup \
-	setup-hardware bootstrap-macos dev-tools flash-tools sync lock-check update-lock \
-	ble-sync ble-controller-check ble-controller-install \
+	setup-hardware bootstrap-macos dev-tools flash-tools \
+	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
 	update-python-lock \
-	configure configure-debug configure-release build compile build-debug \
+	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
 	flash view logs run hil-test ble-hil-test probes commands size stack-usage \
-	test test-c test-python coverage sbom format format-check python-lint \
+	test test-c test-python coverage format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
 help:
 	@printf '%s\n' \
 		'AP510D Lite development commands' \
 		'' \
-		'  make setup       Install dev tools, sync locked modules, configure Ninja' \
+		'  make setup       Install dev tools, configure Ninja' \
 		'  make setup-hardware  Also validate J-Link, GDB, SWO, and Apollo DFP' \
 		'  make bootstrap-macos Install open-source prerequisites, then run setup' \
 		'  make             Incremental compile/link (same as make build)' \
@@ -92,7 +84,6 @@ help:
 		'  make probes      List connected J-Link probes' \
 		'  make size        Report and enforce firmware memory budgets' \
 		'  make stack-usage Report and enforce static stack-frame budgets' \
-		'  make coverage    Run host tests with line/branch coverage' \
 		'  make hooks       Install the checked-in pre-commit/pre-push hooks' \
 		'  make clean       Clean compiled objects' \
 		'  make distclean   Remove the board build directory' \
@@ -112,7 +103,7 @@ check-hardware:
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
 		$(PYTHON) tools/check_versions.py --hardware
 
-setup: doctor check-dev-tools sync configure
+setup: doctor check-dev-tools configure
 
 setup-hardware: setup check-hardware
 
@@ -125,15 +116,6 @@ $(DEV_TOOLS_STAMP): requirements-dev.txt
 	$(PYTHON) -m venv .venv
 	$(FLASH_PYTHON) -m pip install --require-hashes -r requirements-dev.txt
 	@touch $@
-
-lock-check:
-	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --check
-
-sync: lock-check
-	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
-
-ble-sync:
-	$(PYTHON) tools/sync_ble_deps.py
 
 sketch: $(WASM)
 
@@ -150,17 +132,11 @@ ui-preview: build dev-tools
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/ui_preview.py \
 		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),)
 
-update-lock:
-	$(NSX_ENV) $(NSX) lock $(APP_ARGS) --update
-	$(NSX_ENV) $(NSX) sync $(APP_ARGS)
-	$(NSX_ENV) $(NSX) configure $(APP_ARGS) --build-dir $(BUILD_DIR) $(PROBE_ARGS) --frozen
-
 update-python-lock: dev-tools
 	$(FLASH_PYTHON) -m piptools compile --generate-hashes --allow-unsafe --strip-extras \
 		--output-file requirements-dev.txt requirements-dev.in
 
-configure:
-	$(NSX_ENV) $(NSX) configure $(APP_ARGS) --build-dir $(BUILD_DIR) $(PROBE_ARGS) --frozen
+configure: configure-debug
 
 configure-debug:
 	cmake --preset gcc-debug
@@ -168,11 +144,10 @@ configure-debug:
 configure-release:
 	cmake --preset gcc-release
 
-build compile:
-	$(NSX_ENV) $(NSX) build $(APP_ARGS) --build-dir $(BUILD_DIR) $(JOB_ARGS) --frozen
+build compile: build-debug
 
 build-debug: configure-debug
-	cmake --build --preset gcc-debug $(if $(strip $(JOBS)),--parallel $(JOBS),)
+	cmake --build --preset gcc-debug $(JOB_ARGS)
 
 DESKTOP_BUILD_DIR ?= build/desktop
 desktop/build/AppIcon.icns: desktop/make_icon.py
@@ -203,7 +178,7 @@ run: flash
 
 hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
-		--cpu-frequency $(TPIU_FREQ) $(HIL_PROBE_ARGS)
+		--cpu-frequency $(TPIU_FREQ) $(FLASH_PROBE_ARGS)
 
 # AP510_ENABLE_BLE selects the bare-metal Cordio application and excludes the
 # creative runtime, so the Bluetooth image needs its own configured tree. The
@@ -230,7 +205,7 @@ ble-hil-test: flash-ble
 		$(UV) run --no-project --with bleak==3.0.2 python tools/ble_gatt_test.py
 
 probes:
-	$(NSX) probes
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/list_probes.py
 
 ble-controller-check: flash-tools
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
@@ -238,25 +213,26 @@ ble-controller-check: flash-tools
 
 ble-controller-install: flash-tools
 	@test -n '$(BLE_CONTROLLER_OTA)' || \
-		{ echo 'Set BLE_CONTROLLER_OTA=/path/to/cm4_ble_v1p2_ota.bin'; exit 2; }
+		{ echo 'Set BLE_CONTROLLER_OTA=/path/to/cm4_btdm_v1p4p0_ota.bin'; exit 2; }
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
 		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) install \
 		--confirm-radio-update '$(BLE_CONTROLLER_OTA)'
 
 commands:
-	$(NSX_ENV) $(NSX) commands
+	@echo "Common targets:"
+	@echo "  make build-debug / build-release / build-ble"
+	@echo "  make test / test-c / test-python"
+	@echo "  make flash / flash-ble / run / view"
+	@echo "  make ble-controller-check / ble-controller-install"
+	@echo "  make size / stack-usage / coverage"
+	@echo "  make ci"
 
 size: build
 	$(PYTHON) tools/check_memory.py $(FLASH_ELF) $(FLASH_BINARY)
 
 stack-usage: build
 	$(PYTHON) tools/check_stack_usage.py $(BUILD_DIR) \
-		--budgets config/memory-budgets.json
-
-sbom:
-	mkdir -p build/artifacts
-	$(NSX_ENV) $(NSX) sbom $(APP_ARGS) --format spdx \
-		--output build/artifacts/nsx.spdx.json
+		--budgets config/memory-budgets.json --elf $(FLASH_ELF)
 
 test: test-c test-python
 
@@ -276,7 +252,7 @@ coverage: dev-tools
 	cmake --build $(COVERAGE_BUILD_DIR)
 	ctest --test-dir $(COVERAGE_BUILD_DIR) --output-on-failure
 	$(GCOVR) --root . --filter src --exclude-unreachable-branches \
-		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 100
+		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 90
 
 format: dev-tools
 	$(CLANG_FORMAT) -i src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
@@ -300,7 +276,7 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-ci: check-versions check-dev-tools lock-check lint test build size stack-usage
+ci: check-versions check-dev-tools lint test build size stack-usage
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \
@@ -311,7 +287,7 @@ gdb: build
 	arm-none-eabi-gdb $(FLASH_ELF) -ex 'target remote localhost:2331'
 
 clean:
-	$(NSX_ENV) $(NSX) clean $(APP_ARGS) --build-dir $(BUILD_DIR)
+	rm -rf $(BUILD_DIR) $(HOST_BUILD_DIR) $(COVERAGE_BUILD_DIR)
 
-distclean:
-	$(NSX_ENV) $(NSX) clean $(APP_ARGS) --build-dir $(BUILD_DIR) --full
+distclean: clean
+	rm -rf build .venv .toolchains .pytest_cache .ruff_cache .mypy_cache

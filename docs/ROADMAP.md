@@ -1,7 +1,7 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-07-28
-Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.15 MiB app partition
+Last updated: 2026-08-03
+Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 
@@ -84,6 +84,10 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 
 **USB UAC 1.0** — add to the composite, audio device for a DAW
 
+**LE Audio** — the BTDM v1.4.0 controller exposes full ISO (CIS + BIG,
+confirmed by RE), so LE Audio unicast/broadcast is reachable: LC3 codec on the
+M55, ISO data path through miniBLE, sink into the DSP pipeline.
+
 **Audio DSP pipeline** — buffer handoff, FreeRTOS DSP task, pluggable chain
 - Parametric EQ (biquad cascade)
 - Volume / mixing with crossfade
@@ -100,13 +104,15 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 
 MicroZip ASR — lives on `origin/microzip-svdf-v1.1`. Not on main.
 On-device ID3 scanning — deferred, metadata flows through the catalog.
+Classic Bluetooth audio (A2DP/HFP) — the installed controller is LE-only
+(confirmed by RE); LE Audio is the audio path.
 
 ---
 
 ## Hard constraints
 
 - **2.67 ms** per audio tick (48 kHz / 128 frames)
-- **1.15 MiB** flash — `--gc-sections` drops unused code
+- **1.07 MiB** app partition — `--gc-sections` drops unused code
 - **~1.2 MiB SRAM** — audio DSP budget < 64 KiB
 - **No malloc** — all state is static or stack-allocated at init
 - **No touchscreen** — thumb-ring + click is the only input

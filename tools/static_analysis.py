@@ -84,6 +84,7 @@ def main():
                 str(args.compile_commands),
                 "--warnings-as-errors=*",
                 *system_arguments,
+                f"-header-filter={root}/src/",
                 str(source),
             ],
             cwd=root,

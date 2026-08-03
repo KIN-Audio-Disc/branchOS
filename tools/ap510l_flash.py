@@ -15,11 +15,14 @@ from elftools.elf.elffile import ELFFile
 
 LOAD_BASE = 0x20000000
 STATIC_BASE = LOAD_BASE + 0x1D0
-RETURN_TRAP = LOAD_BASE + 0x300
+# R9 (static base) is set to the FLM's PrgData section for the current FLM.
+# load_flm() recomputes this from the actual PrgData address.
+LOADER_STATIC_BASE = STATIC_BASE
+RETURN_TRAP = LOAD_BASE + 0x600
 STACK_TOP = LOAD_BASE + 0x4000
 PROGRAM_BUFFER = 0x20080000
 FLASH_BASE = 0x00410000
-FLASH_END = 0x00530000
+FLASH_END = 0x00522000
 APP_MAX_SIZE = FLASH_END - FLASH_BASE
 SECTOR_SIZE = 0x2000
 # Apollo330P_510L.FLM advertises an 8 KiB page and its ProgramPage entry
@@ -41,7 +44,7 @@ DTCM_END = 0x2003C000
 VERSIONS = tool_versions()
 SUPPORTED_DFP_VERSION = VERSIONS["apollo_dfp"]
 SUPPORTED_FLM_SHA256 = VERSIONS["apollo_dfp_flm_sha256"]
-PROGRAM_RESULT_OFFSET = 0x1C0
+PROGRAM_RESULT_OFFSET = 0x410
 PROGRAM_RESULT_OPCODE = b"\x00\x28"  # cmp r0, #0
 PWRCTRL_MEMPWREN = 0x4000C014
 PWRCTRL_MEMPWRSTATUS = 0x4000C018
@@ -127,11 +130,14 @@ def load_flm(path):
     with path.open("rb") as stream:
         elf = ELFFile(stream)
         image = bytearray()
+        prgdata_offset = None
         for section_name in ("PrgCode", "PrgData"):
             section = elf.get_section_by_name(section_name)
             if section is None:
                 raise RuntimeError(f"missing {section_name} in {path}")
             offset = int(section["sh_addr"])
+            if section_name == "PrgData":
+                prgdata_offset = offset
             data = section.data()
             needed = offset + len(data)
             if offset < 0 or needed > RETURN_TRAP - LOAD_BASE:
@@ -141,6 +147,11 @@ def load_flm(path):
             if len(image) < needed:
                 image.extend(b"\0" * (needed - len(image)))
             image[offset:needed] = data
+
+        global LOADER_STATIC_BASE
+        LOADER_STATIC_BASE = LOAD_BASE + (
+            prgdata_offset if prgdata_offset is not None else STATIC_BASE - LOAD_BASE
+        )
 
         symbols = {}
         symtab = elf.get_section_by_name(".symtab")
@@ -196,7 +207,7 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
     jlink.register_write(17, STACK_TOP)  # MSP
     for index, value in enumerate(arguments):
         jlink.register_write(index, value)
-    jlink.register_write(9, STATIC_BASE)
+    jlink.register_write(9, LOADER_STATIC_BASE)
     jlink.register_write(13, STACK_TOP)
     jlink.register_write(14, RETURN_TRAP | 1)
     jlink.register_write(15, address | 1)
@@ -229,7 +240,7 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
 
 
 def enable_bootrom(jlink):
-    # Apollo_DFP 1.5.4's combined AP330P/AP510L FLM omits the power step that
+    # Apollo_DFP 1.6.0's combined AP330P/AP510L FLM omits the power step that
     # the current Apollo510L HAL performs before calling nv_program_main2().
     mempwren = jlink.memory_read32(PWRCTRL_MEMPWREN, 1)[0]
     jlink.memory_write32(PWRCTRL_MEMPWREN, [mempwren | ROM_POWER_ENABLE])
@@ -403,7 +414,7 @@ def main():
     parser.add_argument(
         "--allow-unverified-flm",
         action="store_true",
-        help="override the pinned Apollo DFP 1.5.4 FLM checksum",
+        help="override the pinned Apollo DFP 1.6.0 FLM checksum",
     )
     parser.add_argument(
         "--allow-unsupported-target",

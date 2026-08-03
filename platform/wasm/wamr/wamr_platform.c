@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception */
 #include "platform_api_extension.h"
 #include "platform_api_vmcore.h"
+#include <string.h>
 
 int bh_platform_init(void) {
     return BHT_OK;
@@ -14,9 +15,12 @@ void *os_malloc(unsigned size) {
 }
 
 void *os_realloc(void *ptr, unsigned size) {
-    (void)ptr;
-    (void)size;
-    return NULL;
+    void *new_ptr = pvPortMalloc((size_t)size);
+    if (new_ptr != NULL && ptr != NULL) {
+        memcpy(new_ptr, ptr, size);
+        vPortFree(ptr);
+    }
+    return new_ptr;
 }
 
 void os_free(void *ptr) {

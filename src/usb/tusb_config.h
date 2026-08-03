@@ -60,14 +60,17 @@ extern "C" {
 #define CFG_TUD_AUDIO 0
 
 /*
- * One block per transfer. Larger buffers cut USB overhead, but every byte here
- * is permanently reserved SSRAM, and the eMMC at 8-bit/48 MHz is not the
- * bottleneck for a drag-and-drop workflow.
+ * MSC endpoint buffer needs to match the high-speed max packet size (512).
+ * The CDC configuration descriptor also uses wMaxPacketSize=512 for the
+ * data endpoints when running at high speed; _prep_out_transaction() in
+ * TinyUSB's CDC driver checks tu_fifo_remaining(&rx_ff) >= rx_mps before
+ * preparing a bulk OUT transfer, so both the endpoint buffer and the RX
+ * FIFO must be at least 512 bytes or the device never receives CDC data.
  */
 #define CFG_TUD_MSC_EP_BUFSIZE 512
-#define CFG_TUD_CDC_EP_BUFSIZE 64
-#define CFG_TUD_CDC_RX_BUFSIZE 256
-#define CFG_TUD_CDC_TX_BUFSIZE 256
+#define CFG_TUD_CDC_EP_BUFSIZE 512
+#define CFG_TUD_CDC_RX_BUFSIZE 512
+#define CFG_TUD_CDC_TX_BUFSIZE 512
 
 #ifdef __cplusplus
 }

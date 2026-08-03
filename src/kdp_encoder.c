@@ -177,7 +177,8 @@ bool kdp_encode_blit(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
     return true;
 }
 
-bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height) {
+bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width,
+                     uint16_t height) {
     if (!reserve(encoder, 9U)) {
         return false;
     }

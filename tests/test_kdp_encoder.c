@@ -67,7 +67,7 @@ static void test_overflow_is_sticky_and_leaves_the_buffer_short(void) {
     size_t length_at_overflow;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(kdp_encode_clear(&encoder, 0U)); /* 3 */
+    assert(kdp_encode_clear(&encoder, 0U));            /* 3 */
     assert(kdp_encode_circle(&encoder, 0, 0, 1U, 0U)); /* 9 -> exactly full */
     assert(kdp_encoder_ok(&encoder));
     assert(kdp_encoder_length(&encoder) == 12U);

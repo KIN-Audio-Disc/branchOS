@@ -5,11 +5,13 @@
 [![Target: Apollo510D Lite](https://img.shields.io/badge/target-Apollo510D%20Lite-6f42c1.svg)](docs/HARDWARE.md)
 [![Toolchain: Arm GNU 15.2](https://img.shields.io/badge/toolchain-Arm%20GNU%2015.2-0091bd.svg)](config/tool-versions.json)
 
-A reproducible creative-coding and music-player starting point for the
-**Ambiq Apollo510D Lite EVB**. The default image runs FreeRTOS, a sandboxed WAMR
-engine with transactional hot reload, NemaGFX at 240×240, a browser-based
-no-screen preview, native IRQ/DMA mailboxes, a song metadata index, CMSIS-NN,
-verified J-Link flashing, tests, and memory checks.
+A reproducible creative sound-exploration and music-player starting point for
+the **Ambiq Apollo510D Lite EVB**. The image runs FreeRTOS, a full CMSIS-DSP
+library (FIR/biquad/FFT/MFCC, MVE-accelerated) and CMSIS-NN, a Cordio BLE
+peripheral (advertising, encrypted GATT, bond journal), a sandboxed WAMR
+engine with transactional hot reload, NemaGFX at 240×240, USB-C composite
+(MSC + CDC), a song metadata index, verified J-Link flashing, tests, and
+memory checks.
 
 The normal edit/build loop is intentionally simple:
 
@@ -24,7 +26,7 @@ make wasm-reload
 > (`apollo510dL_evb`) and Apollo510L SoC definition. It is not a generic
 > Apollo510 project. Bluetooth requires compatible signed CM4 controller
 > firmware already installed on the chip; see [Bluetooth LE](docs/BLUETOOTH.md).
-> BLE is preserved but excluded from the default build.
+> BLE is part of the default build.
 
 Start with [Creative music-player platform](docs/CREATIVE_PLATFORM.md) for the
 working runtime, hot-reload workflow, and honest hardware integration status.
@@ -43,7 +45,7 @@ make
 ```
 
 Hardware commands additionally require SEGGER J-Link 9.62 and Ambiq Apollo DFP
-1.5.4:
+1.6.0:
 
 ```sh
 make setup-hardware
@@ -58,20 +60,22 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | Area | Included | Notes |
 | --- | :---: | --- |
 | Apollo510L startup and linker script | Yes | Uses the secondary-bootloader application layout |
-| Ambiq HAL and board support package | Yes | Available through NSX and raw `am_hal_*` APIs |
+| Ambiq HAL and board support package | Yes | Vendored Ambiq SDK 5.2.0; raw `am_hal_*` APIs |
 | CMSIS-Core | Yes | Cortex-M55 / Armv8.1-M target support |
-| CMSIS-NN / heliaCORE | Yes | Version 7.26.0; starter builds the activation group |
+| CMSIS-NN / heliaCORE | Yes | Version 7.26.0; vendored under `vendor/ns-cmsis-nn/`, activation group by default |
+| CMSIS-DSP | Yes | v1.17.1; all 16 groups linked via `nsx::cmsis_dsp`, MVE-accelerated, boot smoke test |
 | GCC, CMake, and Ninja workflow | Yes | Version-pinned and reproducible |
 | J-Link flash, GDB, and SWO tools | Yes | Hardware-side proprietary tools must be installed separately |
 | Host unit tests and coverage | Yes | Runs without the board |
 | Formatting and static analysis | Yes | clang-format, clang-tidy, and Ruff |
-| CI and SPDX SBOM generation | Yes | GitHub Actions workflow included |
+| CI and quality gate | Yes | GitHub Actions workflow included |
 | FreeRTOS | **Yes** | Preemptive Cortex-M55 scheduler; application-owned heap/tasks |
-| GPIO, I²C, SPI, UART, timers | HAL available | Higher-level NSX wrappers are optional and not enabled |
+| GPIO, I²C, SPI, UART, timers | HAL available | Higher-level wrappers are optional and not enabled |
 | WAMR / NemaGFX | **Yes** | Sandboxed UI sketch and Apollo510 GPU backend |
 | USB / PDM / AUDA1777 / MP3 | Contracts/vendor source | Hardware backends remain to be implemented and validated |
 | PSRAM | Experimental | Driver choice is not validated for this EVB |
-| Cordio / Bluetooth LE | Preserved, off by default | Enable explicitly after restoring vendor radio dependencies |
+| Cordio / Bluetooth LE | **Yes** | Default build; advertising, GATT, SMP, bond journal |
+| miniBLE | Yes | Standalone host-stack port, host-tested (not yet in the firmware image) |
 | Zephyr | **No** | This is an AmbiqSuite/NeuralSPOT-X project, not a Zephyr application |
 
 See [Architecture](docs/ARCHITECTURE.md) for the exact software layers and
@@ -111,17 +115,16 @@ The tools refuse to guess when multiple probes are connected.
 
 ## What the starter firmware does
 
-[`src/main.c`](src/main.c) initializes the NSX/Ambiq runtime, enables ITM
-logging, performs and validates a real CMSIS-NN `arm_clamp_s8()` operation,
-then starts FreeRTOS, WAMR, and the NemaGFX UI service:
+[`src/main.c`](src/main.c) initializes the Ambiq runtime, enables ITM logging,
+performs and validates a real CMSIS-NN `arm_clamp_s8()` operation, then starts
+FreeRTOS, WAMR, the NemaGFX UI service, USB (MSC + CDC), and the Cordio BLE
+peripheral:
 
 ```text
 [INFO] Apollo510D Lite creative firmware platform
 [INFO] heliaCORE/ns-cmsis-nn 7.26.0
 [INFO] CMSIS-NN smoke test: PASS
-[INFO] BLE excluded from this build (preserved behind AP510_ENABLE_BLE)
-[INFO] graphics: NemaGFX, 240x240 @ 30 Hz
-[INFO] WASM hot reload ready (two 128 KiB module slots)
+[INFO] BLE up; KDP mirror advertising
 [INFO] creative runtime starting
 ```
 
@@ -150,26 +153,25 @@ is understood and deliberately bypassed.
 ├── platform/wasm/               WASM API and Apollo510 WAMR port
 ├── third_party/                 ThinkSi, TinyUSB, and pinned WAMR source
 ├── tests/                       Host-side C and Python tests
-├── tools/                       Flashing and repository-quality utilities
+├── tools/                       Flashing, sync CLI, and quality utilities
+├── desktop/                     Raylib companion app (KIN Sync; Devices/Library/Catalog)
 ├── ports/cordio/                Bare-metal WSF scheduler, timer, and shims
-├── patches/ble/                 Auditable Apollo510L no-RTOS transport changes
-├── boards/apollo510dL_evb/      Vendored NSX board integration
+├── ports/miniBLE/               Standalone LE host stack (host-tested)
+├── vendor/                      Vendored Ambiq SDK, Cordio, CMSIS-DSP/NN sources
 ├── cmake/nsx/                   Vendored NSX build glue
 ├── config/                      Tool versions and memory budgets
+├── ghidra/                      BLE controller reverse-engineering project
 ├── docs/                        Task-focused technical documentation
 ├── .devcontainer/               Reproducible software-only Linux environment
 ├── .github/                     CI and GitHub contribution templates
 ├── CMakeLists.txt               Firmware target and linked libraries
 ├── CMakePresets.json            Explicit Debug and Release configurations
-├── Makefile                     Human-facing command interface
-├── nsx.yml                      Requested NSX project configuration
-└── nsx.lock                     Exact resolved module graph
+└── Makefile                     Human-facing command interface
 ```
 
-Generated dependencies under `modules/`, build directories, the Python virtual
-environment, downloaded toolchains, and local vendor documentation are ignored.
-Do not edit registry-managed module directories directly; change application
-code under `src/` or create a local NSX module for reusable functionality.
+Build directories, the Python virtual environment, and downloaded toolchains
+are ignored. Vendored sources under `vendor/` are committed; do not edit them
+directly — change application code under `src/` or `ports/` instead.
 
 ## Documentation
 
@@ -191,13 +193,12 @@ code under `src/` or create a local NSX module for reusable functionality.
 - The board must already contain a compatible Ambiq secondary bootloader.
 - The application links at `0x00410000`; `0x00400000..0x0040ffff` is preserved
   for the bootloader.
-- The application ends before `0x00530000`; the upper MRAM is reserved for BLE
-  OTA staging, metadata, a dual-slot persistent bond journal, and controller
-  firmware.
-- `make flash` is intentionally pinned to the Apollo DFP 1.5.4
+- The application partition ends at `0x00522000`; above it the MRAM is
+  reserved for the BLE OTA descriptor (`0x00520000`), OTA staging, a dual-slot
+  persistent bond journal, and the installed CM4 controller
+  (`0x00594000..0x005fffff`).
+- `make flash` is intentionally pinned to the Apollo DFP 1.6.0
   `Apollo330P_510L.FLM` algorithm and verifies its SHA-256 and layout.
-- The Apollo510D Lite NSX profile is on the `preview` channel even though the
-  underlying Apollo510L HAL/BSP artifacts are staged.
 - The signed Ambiq CM4 BLE controller binary is not redistributable through the
   public neuralSPOT repositories and must be obtained from Ambiq separately.
 

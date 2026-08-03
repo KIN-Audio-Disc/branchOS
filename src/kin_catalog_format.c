@@ -54,7 +54,8 @@ static void get_text(char *out, size_t capacity, const uint8_t *in) {
 void kin_catalog_encode_header(const kin_catalog_header_t *header,
                                uint8_t out[KIN_CATALOG_HEADER_BYTES]) {
     memset(out, 0, KIN_CATALOG_HEADER_BYTES);
-    memcpy(out, KIN_CATALOG_MAGIC, KIN_CATALOG_MAGIC_BYTES);
+    /* Binary magic in a zero-padded fixed-width field, not a C string. */
+    memcpy(out, KIN_CATALOG_MAGIC, KIN_CATALOG_MAGIC_BYTES); // NOLINT
     put_u16(&out[6], header->version);
     put_u16(&out[8], header->record_bytes);
     put_u32(&out[12], header->record_count);

@@ -13,46 +13,43 @@ The dependency layers are intentionally separate:
 | Host/compiler tools | `config/tool-versions.json` | Intentional manual update |
 | Direct Python tools | `requirements-dev.in` | Edit, then `make update-python-lock` |
 | Full Python resolution | `requirements-dev.txt` | Generated hashes; do not hand-edit |
-| NSX project request | `nsx.yml` | Intentional project configuration change |
-| NSX resolved graph | `nsx.lock` | `make update-lock` |
+| Vendored C/C++ sources | `vendor/` (committed) | Intentional reviewed update |
 | C/C++ build graph | `CMakeLists.txt` | Normal reviewed source change |
 
 ## Build configurations
 
-The default NSX build is optimized for the fast firmware loop. Root CMake
-presets additionally provide:
+The default build is the `gcc-debug` preset, optimized for the fast firmware
+loop. Root CMake presets additionally provide:
 
 - `gcc-debug`: `-Og`, frame pointers, and predictable floating-point behavior.
 - `gcc-release`: optimized production-style compilation.
+- The BLE variant (`make build-ble`) is a separate Release tree that enables
+  the reduced 1.07 MiB application partition (reserving MRAM for the CM4
+  controller).
 
 List presets with `cmake --list-presets`; build them through
-`make build-debug` and `make build-release`.
+`make build-debug`, `make build-release`, and `make build-ble`.
 
 ## Quality gate
 
 `make ci` runs the checks expected for every change:
 
 1. Host and developer-tool version validation.
-2. Frozen NSX lock validation.
-3. C formatting and Python lint/format checks.
-4. clang-tidy over firmware translation units.
-5. Sanitized host C tests and Python unit tests.
-6. Firmware compilation.
-7. Linked memory-budget checks.
-8. Static stack-frame checks.
+2. C formatting and Python lint/format checks.
+3. clang-tidy over firmware translation units.
+4. Sanitized host C tests and Python unit tests.
+5. Firmware compilation.
+6. Linked memory-budget checks.
+7. Static stack-frame checks.
 
-Additional CI work builds both presets, produces 100% line coverage for the
-host-testable source, generates an SPDX 2.3 SBOM, and uploads firmware outputs.
+Additional CI work builds both presets and the BLE variant, produces coverage
+for the host-testable source, and uploads firmware outputs.
 
 ## Dependency updates
 
-To change an NSX dependency intentionally:
-
-```sh
-make update-lock
-git diff -- nsx.yml nsx.lock
-make ci
-```
+To change vendored C/C++ sources, update the committed `vendor/` tree in a
+reviewed change — the sources are part of the repository, so no lockfile sync
+is involved.
 
 To change Python developer tooling:
 
@@ -77,10 +74,9 @@ SEGGER or Ambiq DFP assets. Flash from a correctly configured host.
 The following are intentionally excluded from Git:
 
 - `build*/` — compiled objects, firmware, maps, test results, and reports
-- `.nsx/` — NSX synchronization state
 - `.venv/` — repository-local Python environment
 - `.toolchains/` — downloaded compiler archives/installations
-- generated module checkouts under `modules/`
 - local editor, cache, log, coverage, and operating-system files
 
-The committed lockfiles are sufficient to reconstruct generated dependencies.
+The vendored sources are committed, so a fresh checkout builds without any
+dependency-download step beyond installing the pinned host tools.

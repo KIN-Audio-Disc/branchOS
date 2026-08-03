@@ -40,16 +40,6 @@ def shebang_command(first_line):
     return command
 
 
-def nsx_version():
-    executable = pathlib.Path(shutil.which("nsx") or "")
-    if not executable.is_file():
-        raise RuntimeError("nsx is not installed")
-    first_line = executable.read_text(encoding="utf-8").splitlines()[0]
-    interpreter = shebang_command(first_line)
-    code = "import importlib.metadata as m; print(m.version('neuralspotx'))"
-    return command_output([*interpreter, "-c", code]).strip()
-
-
 def exact(label, actual, expected):
     if actual != expected:
         raise RuntimeError(f"{label}: expected {expected}, found {actual}")
@@ -88,7 +78,6 @@ def main():
     minimum("Python", python_actual, versions["python_min"])
     git_actual = re.search(r"\d+(?:\.\d+)+", command_output(["git", "--version"])).group(0)
     minimum("Git", git_actual, versions["git_min"])
-    exact("NeuralSPOT-X", nsx_version(), versions["neuralspotx"])
 
     gcc_actual = command_output(["arm-none-eabi-gcc", "-dumpfullversion"]).strip()
     if args.allow_gcc_drift:

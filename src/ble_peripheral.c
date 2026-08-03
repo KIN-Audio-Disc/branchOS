@@ -78,9 +78,6 @@ static bool s_advertising;
 static uint8_t s_hil_heartbeats_remaining;
 static wsfTimer_t s_hil_heartbeat_timer;
 
-extern volatile uint32_t g_ap510_hci_tx_count;
-extern volatile uint32_t g_ap510_hci_rx_count;
-
 static const ns_ble_device_info_t s_device_info = {
     .manufacturerName = "Ambiq",
     .modelNumber = "Apollo510D Lite EVB",
@@ -167,8 +164,7 @@ static void hil_heartbeat(wsfEventMask_t event, wsfMsgHdr_t *message) {
     if (--s_hil_heartbeats_remaining != 0U) {
         WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
     } else if (!s_advertising) {
-        printf("[HIL] FAIL: BLE advertising timeout hci_tx=%lu hci_rx=%lu\r\n",
-               (unsigned long)g_ap510_hci_tx_count, (unsigned long)g_ap510_hci_rx_count);
+        printf("[HIL] FAIL: BLE advertising timeout\r\n");
     }
 }
 
@@ -237,7 +233,7 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
 }
 
 ap510_ble_status_t ap510_ble_init(void) {
-    static const char name[] = "AP510DL-BLE";
+    static const char name[] = "KIN Media";
     int status;
 
     memset(&s_service, 0, sizeof(s_service));
@@ -314,10 +310,10 @@ ap510_ble_status_t ap510_ble_init(void) {
      * what an earlier attempt left behind; the SDK re-enables them itself once
      * the mailbox is up.
      */
-    NVIC_DisableIRQ(IPC_PEND_MSG_IRQn);
-    NVIC_DisableIRQ(IPC_ERR_IRQn);
-    NVIC_ClearPendingIRQ(IPC_PEND_MSG_IRQn);
-    NVIC_ClearPendingIRQ(IPC_ERR_IRQn);
+    NVIC_DisableIRQ(IPC_PEND_MSG_IRQn);      // NOLINT: register access, intentional stale-IRQ mask
+    NVIC_DisableIRQ(IPC_ERR_IRQn);           // NOLINT: register access, intentional stale-IRQ mask
+    NVIC_ClearPendingIRQ(IPC_PEND_MSG_IRQn); // NOLINT: register access, intentional stale-IRQ mask
+    NVIC_ClearPendingIRQ(IPC_ERR_IRQn);      // NOLINT: register access, intentional stale-IRQ mask
 
     if ((ns_ble_create_service(&s_service) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_status_characteristic) != NS_STATUS_SUCCESS) ||
@@ -333,12 +329,16 @@ ap510_ble_status_t ap510_ble_init(void) {
     /* Require LE Secure Connections encryption for command access. The EVB has
      * no trusted display/keypad path, so pairing intentionally uses Just Works
      * rather than pretending to provide MITM authentication. */
-    pAppSecCfg->auth = DM_AUTH_BOND_FLAG | DM_AUTH_SC_FLAG;
-    pAppSecCfg->iKeyDist = DM_KEY_DIST_IRK;
-    pAppSecCfg->rKeyDist = DM_KEY_DIST_LTK | DM_KEY_DIST_IRK;
-    pAppSecCfg->oob = FALSE;
-    pAppSecCfg->initiateSec = FALSE;
-    pSmpCfg->auth = SMP_AUTH_SC_FLAG;
+    if (pAppSecCfg != NULL) {
+        pAppSecCfg->auth = DM_AUTH_BOND_FLAG | DM_AUTH_SC_FLAG;
+        pAppSecCfg->iKeyDist = DM_KEY_DIST_IRK;
+        pAppSecCfg->rKeyDist = DM_KEY_DIST_LTK | DM_KEY_DIST_IRK;
+        pAppSecCfg->oob = FALSE;
+        pAppSecCfg->initiateSec = FALSE;
+    }
+    if (pSmpCfg != NULL) {
+        pSmpCfg->auth = SMP_AUTH_SC_FLAG;
+    }
 
     if (ap510_bond_store_init() != AP510_BOND_STORE_OK) {
         return AP510_BLE_ERR_BOND_STORE;
@@ -360,13 +360,12 @@ ap510_ble_status_t ap510_ble_init(void) {
 }
 
 void ap510_ble_poll(void) {
-    am_devices_510L_radio_poll();
     wsfOsDispatcher();
 }
 
 void ap510_ble_idle(void) {
     __disable_irq();
-    if (wsfOsReadyToSleep() && !am_devices_510L_radio_work_pending()) {
+    if (wsfOsReadyToSleep()) {
         __DSB();
         __WFI();
     }

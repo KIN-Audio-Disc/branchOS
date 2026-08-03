@@ -97,7 +97,7 @@ static char const *const s_strings[] = {
     "KIN Music Player",
     "AP510DL-0001",
     "KIN Media",
-    "KIN Sync",
+    "KIN Control",
 };
 
 static uint16_t s_string_buffer[32];

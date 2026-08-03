@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import pathlib
+import struct
 import time
 
 import ap510l_flash as flash
@@ -16,11 +17,14 @@ BLE_IMAGE_TYPE = 3
 BLE_MIN_VERSION = 0x01010000
 BLE_IMAGE_START = 0x00594000
 BLE_IMAGE_END = 0x005FFFFF
-OTA_STAGE_BASE = 0x00530000
-OTA_STAGE_END = 0x00593800
+OTA_STAGE_BASE = 0x00522000
+OTA_STAGE_END = 0x00590000
 BOND_STORE_BASE = OTA_STAGE_END
 BOND_STORE_END = BLE_IMAGE_START
-OTA_DESCRIPTOR = 0x0043C000
+# BootROM OTA descriptor. Lives in a free page just below the staging region:
+# the original 0x0043C000 collides with the application image (app code was
+# read back there), and a raw MRAM write cannot program flash anyway.
+OTA_DESCRIPTOR = 0x00520000
 OTA_POINTER_REGISTER = 0x4000AA64
 RESET_REGISTER = 0x40000004
 RESET_POI_VALUE = 0x1B
@@ -101,7 +105,13 @@ def bond_backup_required(payload_length):
 def program_payload(jlink, payload, destination, loader_base, symbols):
     for offset in range(0, len(payload), flash.PROGRAM_CHUNK):
         block = payload[offset : offset + flash.PROGRAM_CHUNK]
-        padded = block + b"\xff" * ((-len(block)) & 3)
+        # Pad the final partial chunk to a full PROGRAM_CHUNK (a multiple of
+        # 16). The DFP 1.6.0 FLM's ProgramPage silently under-writes final
+        # chunks whose byte-count is not 16-aligned (the ~0x120..0x140 band
+        # writes only 0x120 = 288 bytes, so the last 20 bytes of a 308-byte
+        # OTA trailer never programmed). Filling the whole staging page keeps
+        # every ProgramPage call 16-aligned and bytes beyond the payload erased.
+        padded = block + b"\xff" * (flash.PROGRAM_CHUNK - len(block))
         flash.write_exact(jlink, flash.PROGRAM_BUFFER, padded)
         result = flash.invoke(
             jlink,
@@ -151,11 +161,45 @@ def program_staging(jlink, payload, image, symbols):
         raise RuntimeError(f"flash-loader UnInit returned {result}")
 
 
-def trigger_ota_install(jlink):
-    jlink.memory_write32(OTA_DESCRIPTOR, [OTA_STAGE_BASE | 0x3, 0xFFFFFFFF])
-    descriptor = jlink.memory_read32(OTA_DESCRIPTOR, 2)
-    if descriptor != [OTA_STAGE_BASE | 0x3, 0xFFFFFFFF]:
+def trigger_ota_install(jlink, image, symbols):
+    # The OTA descriptor is a flash page in MRAM, so it must be written through
+    # the flash algorithm (ProgramPage), not a raw memory write. OTA_DESCRIPTOR
+    # (0x00520000) is a free, page-aligned, currently-erased app-region page.
+    jlink.halt()
+    flash.write_exact(jlink, flash.LOAD_BASE, image)
+    flash.write_exact(jlink, flash.RETURN_TRAP, b"\x00\xbe\xfe\xe7")
+    result = flash.invoke(jlink, flash.LOAD_BASE + symbols["Init"], [OTA_DESCRIPTOR, 0, 2])
+    if result != 0:
+        raise RuntimeError(f"flash-loader Init returned {result}")
+    flash.enable_bootrom(jlink)
+
+    result = flash.invoke(jlink, flash.LOAD_BASE + symbols["EraseSector"], [OTA_DESCRIPTOR])
+    if result != 0:
+        raise RuntimeError(f"EraseSector(0x{OTA_DESCRIPTOR:08x}) returned {result}")
+
+    # Descriptor: one pending OTA pointer (staging | 0x3 = valid+pending) then
+    # the end-of-list marker. ProgramPage drops writes shorter than 16 bytes, so
+    # pad to a full aligned slot; the trailing 0xff words are erase no-ops.
+    descriptor = struct.pack("<II", OTA_STAGE_BASE | 0x3, 0xFFFFFFFF)
+    padded = descriptor + b"\xff" * (0x10 - len(descriptor))
+    flash.write_exact(jlink, flash.PROGRAM_BUFFER, padded)
+    result = flash.invoke(
+        jlink,
+        flash.LOAD_BASE + symbols["ProgramPage"],
+        [OTA_DESCRIPTOR, len(padded), flash.PROGRAM_BUFFER],
+        timeout=5.0,
+        stop_address=flash.LOAD_BASE + flash.PROGRAM_RESULT_OFFSET,
+    )
+    if result != 0:
+        raise RuntimeError(f"OTA descriptor ProgramPage returned {result}")
+
+    actual = flash.read_exact(jlink, OTA_DESCRIPTOR, len(descriptor))
+    if not actual.startswith(descriptor):
         raise RuntimeError("BLE OTA descriptor verification failed")
+
+    result = flash.invoke(jlink, flash.LOAD_BASE + symbols["UnInit"], [2])
+    if result != 0:
+        raise RuntimeError(f"flash-loader UnInit returned {result}")
     jlink.memory_write32(OTA_POINTER_REGISTER, [OTA_DESCRIPTOR | 0x1])
     jlink.memory_write32(RESET_REGISTER, [RESET_POI_VALUE])
     time.sleep(3.0)
@@ -218,7 +262,7 @@ def main():
         flash.validate_flm(flm, args.allow_unverified_flm)
         loader, symbols = flash.load_flm(flm)
         program_staging(jlink, payload, loader, symbols)
-        trigger_ota_install(jlink)
+        trigger_ota_install(jlink, loader, symbols)
         read_radio_info(jlink)
     finally:
         if jlink.opened():

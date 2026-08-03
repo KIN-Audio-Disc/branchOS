@@ -123,7 +123,7 @@ emmc_store_status_t emmc_store_init(void) {
     s_last_status = EMMC_STORE_OK;
     printf("[INFO] emmc: %lu blocks x %lu bytes (%lu MB)\r\n", (unsigned long)s_info.ui32MaxBlks,
            (unsigned long)s_info.ui32BlkSize,
-           (unsigned long)(emmc_store_capacity_bytes() / (1024U * 1024U)));
+           (unsigned long)(emmc_store_capacity_bytes() / ((uint64_t)1024U * 1024U)));
     return EMMC_STORE_OK;
 }
 
@@ -228,9 +228,8 @@ emmc_store_status_t emmc_store_write(uint32_t block, uint32_t count, const void 
      * The HAL takes a non-const buffer because the same entry point serves
      * reads; the write path does not modify it.
      */
-    cache_clean(buffer, count * s_info.ui32BlkSize);
-    const uint32_t status =
-        am_hal_card_block_write_sync(&s_card, block, count, (uint8_t *)(uintptr_t)buffer);
+    cache_clean(buffer, (uint32_t)count * s_info.ui32BlkSize);
+    const uint32_t status = am_hal_card_block_write_sync(&s_card, block, count, (uint8_t *)buffer);
     if ((EMMC_XFER_STATUS(status) != AM_HAL_STATUS_SUCCESS) ||
         (EMMC_XFER_BLOCKS(status) != count)) {
         return fail(EMMC_STORE_ERR_IO, "write", status);

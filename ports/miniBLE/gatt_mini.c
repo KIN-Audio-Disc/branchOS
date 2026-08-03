@@ -1,0 +1,609 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#include "gatt_mini.h"
+#include "radio_mini.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define ATT_OP_ERROR_RSP 0x01
+#define ATT_OP_MTU_REQ 0x02
+#define ATT_OP_MTU_RSP 0x03
+#define ATT_OP_READ_REQ 0x0A
+#define ATT_OP_READ_RSP 0x0B
+#define ATT_OP_READ_BLOB_REQ 0x0C
+#define ATT_OP_READ_BLOB_RSP 0x0D
+#define ATT_OP_READ_BY_TYPE_REQ 0x08
+#define ATT_OP_READ_BY_TYPE_RSP 0x09
+#define ATT_OP_READ_BY_GRP_REQ 0x10
+#define ATT_OP_READ_BY_GRP_RSP 0x11
+#define ATT_OP_FIND_INFO_REQ 0x04
+#define ATT_OP_FIND_INFO_RSP 0x05
+#define ATT_OP_FIND_BY_TYPE_REQ 0x06
+#define ATT_OP_FIND_BY_TYPE_RSP 0x07
+#define ATT_OP_WRITE_REQ 0x12
+#define ATT_OP_WRITE_RSP 0x13
+#define ATT_OP_WRITE_CMD 0x52
+#define ATT_OP_PREP_WRITE_REQ 0x16
+#define ATT_OP_PREP_WRITE_RSP 0x17
+#define ATT_OP_EXEC_WRITE_REQ 0x18
+#define ATT_OP_EXEC_WRITE_RSP 0x19
+#define ATT_OP_HANDLE_VAL_NTF 0x1B
+#define ATT_OP_HANDLE_VAL_IND 0x1D
+#define ATT_OP_HANDLE_VAL_CFM 0x1E
+
+#define ATT_ERR_INVALID_HANDLE 0x01
+#define ATT_ERR_READ_NOT_PERM 0x02
+#define ATT_ERR_WRITE_NOT_PERM 0x03
+#define ATT_ERR_INVALID_PDU 0x04
+#define ATT_ERR_INSUFFICIENT_AUTH 0x05
+#define ATT_ERR_INSUFFICIENT_ENC 0x06
+#define ATT_ERR_INSUFFICIENT_KEY 0x07
+#define ATT_ERR_INVALID_OFFSET 0x07
+#define ATT_ERR_ATTR_NOT_FOUND 0x0A
+#define ATT_ERR_UNSUPPORTED_GRP 0x10
+#define ATT_ERR_INSUFFICIENT_RES 0x11
+
+#define MAX_GATTS 4
+#define MAX_ATTRS 32
+#define MAX_PREP_LEN 247
+
+static gatt_service_t *s_services[MAX_GATTS];
+static uint8_t s_num_services;
+static char s_device_name[32];
+static uint8_t s_device_name_len;
+static uint16_t s_mtu = 23;
+
+static uint8_t s_attr_pool[MAX_ATTRS][16];
+static uint16_t s_attr_len[MAX_ATTRS];
+static uint16_t s_attr_cccd[MAX_ATTRS];
+
+/* Long-write (prepare/execute) staging: one buffer per attribute. */
+static uint8_t s_prep_pool[MAX_ATTRS][MAX_PREP_LEN];
+static uint16_t s_prep_len[MAX_ATTRS];
+static uint16_t s_prep_offset[MAX_ATTRS];
+static bool s_prep_active[MAX_ATTRS];
+
+/* Attribute index helpers (0xFF = not found). */
+static uint8_t attr_index(uint16_t handle) {
+    for (uint8_t s = 0; s < s_num_services; s++) {
+        gatt_service_t *svc = s_services[s];
+        for (uint16_t a = 0; a < svc->num_attrs; a++) {
+            if (svc->service_handle + a == handle)
+                return a;
+        }
+    }
+    return 0xFF;
+}
+
+static const gatt_attr_def_t *find_attr_def(uint16_t handle, uint8_t *svc_out) {
+    for (uint8_t i = 0; i < s_num_services; i++) {
+        gatt_service_t *svc = s_services[i];
+        for (uint16_t j = 0; j < svc->num_attrs; j++) {
+            uint16_t h = svc->service_handle + j;
+            if (h == handle) {
+                if (svc_out)
+                    *svc_out = i;
+                return &svc->attrs[j];
+            }
+        }
+    }
+    return NULL;
+}
+
+static uint8_t *attr_value_buf(uint16_t handle) {
+    uint8_t idx = attr_index(handle);
+    return idx != 0xFF ? s_attr_pool[idx] : NULL;
+}
+
+static uint16_t *attr_value_len(uint16_t handle) {
+    uint8_t idx = attr_index(handle);
+    return idx != 0xFF ? &s_attr_len[idx] : NULL;
+}
+
+/* True when the attribute carries a 128-bit UUID. */
+static bool attr_is_uuid128(const gatt_attr_def_t *def) {
+    return def->uuid128 != NULL;
+}
+
+/* Compare an attribute UUID against a discovery type (16- or 128-bit). */
+static bool attr_uuid_matches(const gatt_attr_def_t *def, uint16_t type16, const uint8_t *type128) {
+    if (attr_is_uuid128(def)) {
+        return type128 != NULL && memcmp(def->uuid128, type128, 16) == 0;
+    }
+    return type128 == NULL && def->uuid == type16;
+}
+
+/* Serialize an attribute UUID at *idx; advances *idx. */
+static void attr_uuid_put(uint8_t *rsp, uint16_t *idx, const gatt_attr_def_t *def) {
+    if (attr_is_uuid128(def)) {
+        memcpy(rsp + *idx, def->uuid128, 16);
+        *idx += 16;
+    } else {
+        rsp[(*idx)++] = def->uuid & 0xFF;
+        rsp[(*idx)++] = (def->uuid >> 8) & 0xFF;
+    }
+}
+
+void gatt_mini_init(void) {
+    s_num_services = 0;
+    s_mtu = 23;
+    memset(s_attr_pool, 0, sizeof(s_attr_pool));
+    memset(s_attr_len, 0, sizeof(s_attr_len));
+    memset(s_attr_cccd, 0, sizeof(s_attr_cccd));
+    memset(s_prep_active, 0, sizeof(s_prep_active));
+    memset(s_prep_len, 0, sizeof(s_prep_len));
+    memset(s_prep_offset, 0, sizeof(s_prep_offset));
+}
+
+void gatt_mini_set_device_name(const char *name) {
+    s_device_name_len =
+        (uint8_t)(strlen(name) < sizeof(s_device_name) ? strlen(name) : sizeof(s_device_name) - 1);
+    memcpy(s_device_name, name, s_device_name_len);
+}
+
+void gatt_mini_register_service(gatt_service_t *svc) {
+    if (s_num_services < MAX_GATTS) {
+        s_services[s_num_services++] = svc;
+    }
+}
+
+static int send_att_pkt(uint16_t conn, const uint8_t *pkt, uint16_t len) {
+    uint8_t buf[4 + len];
+    buf[0] = len & 0xFF;
+    buf[1] = (len >> 8) & 0xFF;
+    buf[2] = 0x04;
+    buf[3] = 0x00;
+    memcpy(buf + 4, pkt, len);
+    return radio_mini_acl_send(conn, buf, 4 + len);
+}
+
+static void att_error_rsp(uint16_t conn, uint8_t req_op, uint16_t handle, uint8_t err) {
+    uint8_t rsp[5] = {ATT_OP_ERROR_RSP, req_op, handle & 0xFF, (handle >> 8) & 0xFF, err};
+    send_att_pkt(conn, rsp, 5);
+}
+
+void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
+    if (len < 1)
+        return;
+    uint8_t op = data[0];
+
+    switch (op) {
+    case ATT_OP_MTU_REQ: {
+        if (len < 3) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t mtu = data[1] | (data[2] << 8);
+        if (mtu > 247)
+            mtu = 247;
+        s_mtu = mtu;
+        uint8_t rsp[3] = {ATT_OP_MTU_RSP, mtu & 0xFF, (mtu >> 8) & 0xFF};
+        send_att_pkt(conn_handle, rsp, 3);
+        break;
+    }
+    case ATT_OP_READ_BY_GRP_REQ: {
+        if (len < 7) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t start = data[1] | (data[2] << 8);
+        uint16_t end = data[3] | (data[4] << 8);
+        uint16_t grp_type = data[5] | (data[6] << 8);
+        uint8_t rsp[256];
+        uint16_t rsp_len = 0;
+
+        if (grp_type != GATT_UUID_PRIMARY_SERVICE && grp_type != GATT_UUID_SECONDARY_SERVICE) {
+            att_error_rsp(conn_handle, op, start, ATT_ERR_UNSUPPORTED_GRP);
+            break;
+        }
+
+        rsp[rsp_len++] = ATT_OP_READ_BY_GRP_RSP;
+        uint8_t elem_size = 4 + 2;
+        rsp[rsp_len++] = elem_size;
+
+        for (uint8_t i = 0; i < s_num_services; i++) {
+            uint16_t h = s_services[i]->service_handle;
+            if (h >= start && h <= end) {
+                const gatt_attr_def_t *svc_attr = &s_services[i]->attrs[0];
+                /* Service UUID = uuid128 on the declaration attr when present,
+                 * else the legacy 16-bit stand-in 0x0018. */
+                uint8_t uuid_len = attr_is_uuid128(svc_attr) ? 16 : 2;
+                if (rsp_len == 2) {
+                    elem_size = 4 + uuid_len;
+                    rsp[1] = elem_size;
+                } else if (uuid_len != elem_size - 4) {
+                    /* Mixed UUID sizes: stop; client resumes from last+1. */
+                    break;
+                }
+                rsp[rsp_len++] = h & 0xFF;
+                rsp[rsp_len++] = (h >> 8) & 0xFF;
+                uint16_t end_grp = h + s_services[i]->num_attrs - 1;
+                rsp[rsp_len++] = end_grp & 0xFF;
+                rsp[rsp_len++] = (end_grp >> 8) & 0xFF;
+                if (attr_is_uuid128(svc_attr)) {
+                    memcpy(rsp + rsp_len, svc_attr->uuid128, 16);
+                    rsp_len += 16;
+                } else {
+                    rsp[rsp_len++] = 0x00;
+                    rsp[rsp_len++] = 0x18;
+                }
+            }
+        }
+        if (rsp_len == 2) {
+            att_error_rsp(conn_handle, op, start, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+        send_att_pkt(conn_handle, rsp, rsp_len);
+        break;
+    }
+    case ATT_OP_READ_REQ: {
+        if (len < 3) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t handle = data[1] | (data[2] << 8);
+        const gatt_attr_def_t *def = find_attr_def(handle, NULL);
+        if (!def) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+        if (!(def->permissions & GATT_PERM_READ)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_READ_NOT_PERM);
+            break;
+        }
+
+        uint8_t rsp_buf[256];
+        uint16_t out_len = 0;
+        int status = 0;
+
+        if (def->read_cb) {
+            status = def->read_cb(conn_handle, handle, rsp_buf + 1, &out_len);
+        } else {
+            uint8_t *vbuf = attr_value_buf(handle);
+            uint16_t *vlen = attr_value_len(handle);
+            if (vbuf && vlen) {
+                out_len = *vlen < sizeof(rsp_buf) - 1 ? *vlen : sizeof(rsp_buf) - 1;
+                memcpy(rsp_buf + 1, vbuf, out_len);
+            }
+        }
+        if (status != 0) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_READ_NOT_PERM);
+            break;
+        }
+        rsp_buf[0] = ATT_OP_READ_RSP;
+        send_att_pkt(conn_handle, rsp_buf, 1 + out_len);
+        break;
+    }
+    case ATT_OP_READ_BLOB_REQ: {
+        if (len < 5) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t handle = data[1] | (data[2] << 8);
+        uint16_t offset = data[3] | (data[4] << 8);
+        const gatt_attr_def_t *def = find_attr_def(handle, NULL);
+        if (!def) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+        if (!(def->permissions & GATT_PERM_READ)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_READ_NOT_PERM);
+            break;
+        }
+
+        uint8_t rsp_buf[256];
+        uint16_t out_len = 0;
+        int status = 0;
+
+        if (def->read_cb) {
+            status = def->read_cb(conn_handle, handle, rsp_buf + 1, &out_len);
+        } else {
+            uint8_t *vbuf = attr_value_buf(handle);
+            uint16_t *vlen = attr_value_len(handle);
+            if (vbuf && vlen) {
+                out_len = *vlen < sizeof(rsp_buf) - 1 ? *vlen : sizeof(rsp_buf) - 1;
+                memcpy(rsp_buf + 1, vbuf, out_len);
+            }
+        }
+        if (status != 0) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_READ_NOT_PERM);
+            break;
+        }
+        if (offset >= out_len) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_INVALID_OFFSET);
+            break;
+        }
+        out_len -= offset;
+        memmove(rsp_buf + 1, rsp_buf + 1 + offset, out_len);
+        rsp_buf[0] = ATT_OP_READ_BLOB_RSP;
+        send_att_pkt(conn_handle, rsp_buf, 1 + out_len);
+        break;
+    }
+    case ATT_OP_READ_BY_TYPE_REQ: {
+        if (len < 7) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t start = data[1] | (data[2] << 8);
+        uint16_t end = data[3] | (data[4] << 8);
+        /* 16-bit type (2 bytes) or 128-bit type (16 bytes) after the range. */
+        bool type128 = (len >= 21);
+        uint16_t type16 = 0;
+        const uint8_t *type128buf = NULL;
+        if (type128) {
+            type128buf = data + 5;
+        } else {
+            type16 = data[5] | (data[6] << 8);
+        }
+        uint8_t rsp[256];
+        rsp[0] = ATT_OP_READ_BY_TYPE_RSP;
+        uint16_t idx = 2;
+
+        for (uint8_t s = 0; s < s_num_services; s++) {
+            gatt_service_t *svc = s_services[s];
+            for (uint16_t a = 0; a < svc->num_attrs; a++) {
+                uint16_t h = svc->service_handle + a;
+                if (h < start || h > end)
+                    continue;
+                const gatt_attr_def_t *def = &svc->attrs[a];
+                if (!attr_uuid_matches(def, type16, type128buf))
+                    continue;
+
+                if (idx == 2)
+                    rsp[1] = 0;
+                rsp[idx++] = h & 0xFF;
+                rsp[idx++] = (h >> 8) & 0xFF;
+
+                if (def->uuid == GATT_UUID_PRIMARY_SERVICE ||
+                    def->uuid == GATT_UUID_SECONDARY_SERVICE || def->uuid == GATT_UUID_INCLUDE ||
+                    def->uuid == GATT_UUID_CHAR_DECL || def->uuid == GATT_UUID_CHAR_AGG_FORMAT ||
+                    def->uuid == GATT_UUID_CLIENT_CHAR_CFG) {
+                    /* Declaration-type attributes carry a UUID value. */
+                    uint8_t decl_uuid_len = attr_is_uuid128(def) ? 16 : 2;
+                    if (rsp[1] == 0)
+                        rsp[1] = 2 + decl_uuid_len;
+                    attr_uuid_put(rsp, &idx, def);
+                } else {
+                    /* Data attribute: include its stored value. */
+                    uint8_t *vbuf = attr_value_buf(h);
+                    uint16_t *vlen = attr_value_len(h);
+                    uint16_t v = (vbuf && vlen) ? *vlen : 0;
+                    if (rsp[1] == 0)
+                        rsp[1] = (uint8_t)(2 + v);
+                    if (v > 0) {
+                        memcpy(rsp + idx, vbuf, v);
+                        idx += v;
+                    }
+                }
+            }
+        }
+        if (idx == 2) {
+            att_error_rsp(conn_handle, op, start, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+        send_att_pkt(conn_handle, rsp, idx);
+        break;
+    }
+    case ATT_OP_FIND_INFO_REQ: {
+        if (len < 5) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t start = data[1] | (data[2] << 8);
+        uint16_t end = data[3] | (data[4] << 8);
+        uint8_t rsp[512];
+        rsp[0] = ATT_OP_FIND_INFO_RSP;
+        rsp[1] = 0x01;
+        uint16_t idx = 2;
+        /* Pick the format from the first matching attribute; only include
+         * attributes of that format (the client resumes from the last+1). */
+        uint8_t format = 0;
+        for (uint8_t s = 0; s < s_num_services; s++) {
+            gatt_service_t *svc = s_services[s];
+            for (uint16_t a = 0; a < svc->num_attrs; a++) {
+                uint16_t h = svc->service_handle + a;
+                if (h >= start && h <= end) {
+                    const gatt_attr_def_t *def = &svc->attrs[a];
+                    uint8_t f = attr_is_uuid128(def) ? 0x02 : 0x01;
+                    if (format == 0) {
+                        format = f;
+                        rsp[1] = format;
+                    } else if (f != format) {
+                        break;
+                    }
+                    rsp[idx++] = h & 0xFF;
+                    rsp[idx++] = (h >> 8) & 0xFF;
+                    attr_uuid_put(rsp, &idx, def);
+                }
+            }
+        }
+        if (idx == 2) {
+            att_error_rsp(conn_handle, op, start, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+        send_att_pkt(conn_handle, rsp, idx);
+        break;
+    }
+    case ATT_OP_WRITE_REQ: {
+        if (len < 3) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t handle = data[1] | (data[2] << 8);
+        uint16_t val_len = len - 3;
+        const uint8_t *val = data + 3;
+
+        const gatt_attr_def_t *def = find_attr_def(handle, NULL);
+        if (!def) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+
+        if (def->uuid == GATT_UUID_CLIENT_CHAR_CFG) {
+            if (val_len >= 2)
+                s_attr_cccd[handle] = val[0] | (val[1] << 8);
+            uint8_t rsp[1] = {ATT_OP_WRITE_RSP};
+            send_att_pkt(conn_handle, rsp, 1);
+            break;
+        }
+
+        if (!(def->permissions & GATT_PERM_WRITE)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_WRITE_NOT_PERM);
+            break;
+        }
+
+        if (def->write_cb) {
+            def->write_cb(conn_handle, handle, val, val_len);
+        } else {
+            uint8_t *vbuf = attr_value_buf(handle);
+            uint16_t *vlen = attr_value_len(handle);
+            if (vbuf && vlen) {
+                uint16_t copy = val_len < def->value_alloc ? val_len : def->value_alloc;
+                memcpy(vbuf, val, copy);
+                *vlen = copy;
+            }
+        }
+        uint8_t rsp[1] = {ATT_OP_WRITE_RSP};
+        send_att_pkt(conn_handle, rsp, 1);
+        break;
+    }
+    case ATT_OP_WRITE_CMD: {
+        if (len < 3)
+            break;
+        uint16_t handle = data[1] | (data[2] << 8);
+        uint16_t val_len = len - 3;
+        const uint8_t *val = data + 3;
+        const gatt_attr_def_t *def = find_attr_def(handle, NULL);
+        if (def && def->write_cb)
+            def->write_cb(conn_handle, handle, val, val_len);
+        break;
+    }
+    case ATT_OP_PREP_WRITE_REQ: {
+        if (len < 5) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint16_t handle = data[1] | (data[2] << 8);
+        uint16_t offset = data[3] | (data[4] << 8);
+        uint16_t val_len = len - 5;
+        const uint8_t *val = data + 5;
+
+        const gatt_attr_def_t *def = find_attr_def(handle, NULL);
+        if (!def) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+        if (!(def->permissions & GATT_PERM_WRITE)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_WRITE_NOT_PERM);
+            break;
+        }
+
+        uint8_t idx = attr_index(handle);
+        if (idx == 0xFF) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_ATTR_NOT_FOUND);
+            break;
+        }
+
+        if (!s_prep_active[idx]) {
+            s_prep_active[idx] = true;
+            s_prep_len[idx] = 0;
+            s_prep_offset[idx] = 0;
+        }
+        if (offset != s_prep_len[idx] || s_prep_len[idx] + val_len > MAX_PREP_LEN) {
+            s_prep_active[idx] = false;
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_INVALID_OFFSET);
+            break;
+        }
+        memcpy(s_prep_pool[idx] + s_prep_len[idx], val, val_len);
+        s_prep_len[idx] += val_len;
+
+        uint8_t rsp[5 + val_len];
+        rsp[0] = ATT_OP_PREP_WRITE_RSP;
+        rsp[1] = handle & 0xFF;
+        rsp[2] = (handle >> 8) & 0xFF;
+        rsp[3] = offset & 0xFF;
+        rsp[4] = (offset >> 8) & 0xFF;
+        memcpy(rsp + 5, val, val_len);
+        send_att_pkt(conn_handle, rsp, 5 + val_len);
+        break;
+    }
+    case ATT_OP_EXEC_WRITE_REQ: {
+        if (len < 2) {
+            att_error_rsp(conn_handle, op, 0, ATT_ERR_INVALID_PDU);
+            break;
+        }
+        uint8_t flags = data[1];
+        for (uint8_t idx = 0; idx < MAX_ATTRS; idx++) {
+            if (!s_prep_active[idx])
+                continue;
+            uint16_t handle = 0;
+            const gatt_attr_def_t *def = NULL;
+            for (uint8_t s = 0; s < s_num_services && !def; s++) {
+                gatt_service_t *svc = s_services[s];
+                if (idx < svc->num_attrs) {
+                    handle = svc->service_handle + idx;
+                    def = &svc->attrs[idx];
+                }
+            }
+            if (flags == 0x01 && def) {
+                if (def->write_cb) {
+                    def->write_cb(conn_handle, handle, s_prep_pool[idx], s_prep_len[idx]);
+                } else {
+                    uint8_t *vbuf = attr_value_buf(handle);
+                    uint16_t *vlen = attr_value_len(handle);
+                    if (vbuf && vlen) {
+                        uint16_t copy =
+                            s_prep_len[idx] < def->value_alloc ? s_prep_len[idx] : def->value_alloc;
+                        memcpy(vbuf, s_prep_pool[idx], copy);
+                        *vlen = copy;
+                    }
+                }
+            }
+            s_prep_active[idx] = false;
+            s_prep_len[idx] = 0;
+            s_prep_offset[idx] = 0;
+        }
+        uint8_t rsp[1] = {ATT_OP_EXEC_WRITE_RSP};
+        send_att_pkt(conn_handle, rsp, 1);
+        break;
+    }
+    case ATT_OP_HANDLE_VAL_CFM:
+        break;
+    default:
+        break;
+    }
+}
+
+int gatt_mini_send_notify(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
+    uint8_t att_pdu[3 + len];
+    att_pdu[0] = ATT_OP_HANDLE_VAL_NTF;
+    att_pdu[1] = attr & 0xFF;
+    att_pdu[2] = (attr >> 8) & 0xFF;
+    memcpy(att_pdu + 3, data, len);
+
+    uint16_t l2cap_len = len + 3;
+    uint8_t pkt[4 + l2cap_len];
+    pkt[0] = l2cap_len & 0xFF;
+    pkt[1] = (l2cap_len >> 8) & 0xFF;
+    pkt[2] = 0x04;
+    pkt[3] = 0x00;
+    memcpy(pkt + 4, att_pdu, l2cap_len);
+    return send_att_pkt(conn, pkt, 4 + l2cap_len);
+}
+
+int gatt_mini_send_indicate(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
+    uint8_t att_pdu[3 + len];
+    att_pdu[0] = ATT_OP_HANDLE_VAL_IND;
+    att_pdu[1] = attr & 0xFF;
+    att_pdu[2] = (attr >> 8) & 0xFF;
+    memcpy(att_pdu + 3, data, len);
+
+    uint16_t l2cap_len = len + 3;
+    uint8_t pkt[4 + l2cap_len];
+    pkt[0] = l2cap_len & 0xFF;
+    pkt[1] = (l2cap_len >> 8) & 0xFF;
+    pkt[2] = 0x04;
+    pkt[3] = 0x00;
+    memcpy(pkt + 4, att_pdu, l2cap_len);
+    return send_att_pkt(conn, pkt, 4 + l2cap_len);
+}

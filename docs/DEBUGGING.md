@@ -2,17 +2,10 @@
 
 ## SWO logging
 
-The starter routes `printf()` through Ambiq's formatter to ITM stimulus port 0.
-Enable it before printing:
-
-```c
-nsx_itm_printf_enable();
-printf("value=%ld\r\n", (long)value);
-```
-
-Attach with `make view`, or flash and attach in one command with `make run`.
-Because the viewer connects after the CPU starts, it may join at an uptime line
-rather than capturing the initial banner.
+`printf()` is retargeted (`src/stdio_itm.c`) through Ambiq's formatter to ITM
+stimulus port 0. Attach with `make view`, or flash and attach in one command
+with `make run`. Because the viewer connects after the CPU starts, it may join
+at an uptime line rather than capturing the initial banner.
 
 ## Source debugging with GDB
 

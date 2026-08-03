@@ -8,6 +8,7 @@
 #include "FreeRTOS.h"
 #include "audio_service.h"
 #include "ble_peripheral.h"
+#include "cdc_protocol.h"
 #include "default_sketch.h"
 #include "display_service.h"
 #include "emmc_store.h"
@@ -15,7 +16,6 @@
 #include "kdp_stream.h"
 #include "kin_catalog.h"
 #if defined(AP510_ENABLE_USB_MSC)
-#include "cdc_protocol.h"
 #include "usb_cdc.h"
 #include "usb_msc.h"
 #endif
@@ -54,6 +54,7 @@ static audio_service_t g_audio;
 static wsfTimer_t g_frame_timer;
 static uint32_t g_frame_count;
 static bool g_have_sketch;
+static bool g_ble_ok;
 
 static void native_service_task(void *context) {
     native_mailbox_t *mailbox = context;
@@ -256,12 +257,11 @@ static void ble_task(void *context) {
 
     kdp_stream_init(APP_INITIAL_ATT_MTU);
 
-    const ap510_ble_status_t status = ap510_ble_init();
-    if (status != AP510_BLE_OK) {
-        printf("[ERROR] BLE init failed: %u; continuing without the mirror\r\n",
-               (unsigned int)status);
-    } else {
+    g_ble_ok = (ap510_ble_init() == AP510_BLE_OK);
+    if (g_ble_ok) {
         printf("[INFO] BLE up; KDP mirror advertising\r\n");
+    } else {
+        printf("[ERROR] BLE init failed; continuing without the mirror\r\n");
     }
 
     memset(&g_frame_timer, 0, sizeof(g_frame_timer));
@@ -270,7 +270,8 @@ static void ble_task(void *context) {
     WsfTimerStartMs(&g_frame_timer, UI_FRAME_PERIOD_MS);
 
     for (;;) {
-        ap510_ble_poll();
+        if (g_ble_ok)
+            ap510_ble_poll();
         /*
          * One tick of slack. WSF timers have millisecond resolution and the
          * frame period is 33 ms, so this paces the loop without adding
@@ -329,7 +330,15 @@ static void library_task(void *context) {
         if (usb_msc_medium_dirty() && !usb_msc_host_owns_medium()) {
             usb_msc_clear_dirty();
             if (fs_storage_mount() == FS_STORAGE_OK) {
-                printf("[INFO] fs: remounted after host writes\r\n");
+                printf("[INFO] fs: remounted after host writes; scanning\r\n");
+                /* On-device ID3 scan: reads every MP3 in /MUSIC/ and rebuilds
+                 * the catalog. The desktop sync tool is no longer required —
+                 * dragging MP3s onto the MSC volume and unplugging is the
+                 * complete workflow. Libraries up to several hundred tracks
+                 * complete within a few seconds on the library task stack. */
+                const uint32_t found = kin_catalog_scan();
+                printf("[INFO] catalog: %u track(s)\r\n", (unsigned int)found);
+                cdc_protocol_notify_library_changed();
             }
         }
 #endif

@@ -1,5 +1,11 @@
 # AP510DL BLE Bring-Up — Investigation Handoff
 
+> **Repo-state note (2026-08-03):** this is a historical record. The transport
+> sources are now vendored under `vendor/` (the `modules/neuralspot-ble-sdk`
+> synced-checkout workflow and `tools/sync_ble_deps.py` no longer exist), and
+> the installed controller is BTDM v1.4.0. The v1.3-era details below remain
+> accurate for the bring-up history they document.
+
 **Status: RESOLVED (2026-07-25). BLE advertises; HCI is fully bidirectional.**
 The firmware never called `am_bsp_low_power_init()`. That one omission accounts for the
 unregistered RFXTAL mailbox handlers, the silently-skipped RFXTAL config, *and* the fact

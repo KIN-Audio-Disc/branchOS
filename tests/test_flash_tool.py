@@ -205,26 +205,15 @@ class InvokeTests(unittest.TestCase):
 
 
 class StartApplicationTests(unittest.TestCase):
-    def test_clears_stale_exception_and_interrupt_state(self):
+    def test_restarts_with_sysresetreq(self):
         target = mock.Mock()
-        target.memory_read32.return_value = [
-            flash.DTCM_BASE + 0x1000,
-            flash.FLASH_BASE + 0x21,
-        ]
 
         flash.start_application(target)
 
         target.halt.assert_called_once_with()
-        target.memory_write32.assert_any_call(flash.SCB_AIRCR, [flash.AIRCR_VECTKEY_VECTCLRACTIVE])
-        target.memory_write32.assert_any_call(flash.SYSTICK_CTRL, [0])
-        target.memory_write32.assert_any_call(flash.SCB_ICSR, [flash.ICSR_PENDSVCLR_PENDSTCLR])
-        target.memory_write32.assert_any_call(
-            flash.NVIC_ICER_BASE, [0xFFFFFFFF] * flash.NVIC_REGISTER_WORDS
+        target.memory_write32.assert_called_once_with(
+            flash.SCB_AIRCR, [flash.AIRCR_VECTKEY_SYSRESETREQ]
         )
-        target.memory_write32.assert_any_call(
-            flash.NVIC_ICPR_BASE, [0xFFFFFFFF] * flash.NVIC_REGISTER_WORDS
-        )
-        target.restart.assert_called_once_with()
 
 
 class PartitionTests(unittest.TestCase):

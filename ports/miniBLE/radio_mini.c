@@ -1,0 +1,282 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/* Direct register-level IPC transport to CM4 BLE firmware.
+ * No dependencies on am_devices_510L_radio, open-amp, libmetal, or rpmsg. */
+#include "radio_mini.h"
+
+#include <string.h>
+
+/* CM55 IPC register map — hardcoded from Apollo510L TRM */
+#define CM55IPC_BASE 0x4002F000UL
+#define REG(base, off) (*(volatile uint32_t *)((base) + (off)))
+
+#define IPC_STATUS      REG(CM55IPC_BASE, 0x000)
+#define IPC_D2MDATA     REG(CM55IPC_BASE, 0x004)
+#define IPC_M2DDATA     REG(CM55IPC_BASE, 0x008)
+#define IPC_D2MERROR    REG(CM55IPC_BASE, 0x00C)
+
+#define STATUS_D2MEMPTY     (1UL << 0)
+#define STATUS_D2MFULL      (1UL << 1)
+#define STATUS_M2DEMPTY     (1UL << 4)
+#define STATUS_M2DFULL      (1UL << 5)
+#define STATUS_D2MPEND      (1UL << 8)
+#define STATUS_M2DPEND      (1UL << 9)
+
+#define IPC_SIGNAL_HCI     0xA868
+#define IPC_SIGNAL_D2M     0xA869
+#define IPC_SIGNAL_SHM_CFG 0xA86E
+
+#define RPMSG_BUFFER_SIZE  264
+#define NUM_BUF            8
+#define MEM_ALIGN          32
+
+/* Vring descriptor (virtio spec 2.6) */
+struct vring_desc {
+    uint32_t addr;
+    uint32_t len;
+    uint16_t flags;
+    uint16_t next;
+};
+
+struct vring_avail {
+    uint16_t flags;
+    uint16_t idx;
+    uint16_t ring[];
+};
+
+struct vring_used_elem {
+    uint32_t id;
+    uint32_t len;
+};
+
+struct vring_used {
+    uint16_t flags;
+    uint16_t idx;
+    struct vring_used_elem ring[];
+};
+
+#define VRING_DESC_SIZE(n)  ((n) * sizeof(struct vring_desc))
+#define VRING_AVAIL_SIZE(n) (sizeof(uint16_t) * 2 + (n) * sizeof(uint16_t))
+#define VRING_USED_SIZE(n)  (sizeof(uint16_t) * 2 + (n) * sizeof(struct vring_used_elem))
+#define VRING_SIZE(n)       (VRING_DESC_SIZE(n) + VRING_AVAIL_SIZE(n) + VRING_USED_SIZE(n))
+
+#define VDEV_STATUS_SIZE    64
+
+/* Round up */
+static inline uint32_t round_up(uint32_t v, uint32_t a) {
+    return (v + a - 1) & ~(a - 1);
+}
+
+/* Proper vring structures (virtio v1.0 spec) */
+struct vring {
+    uint16_t num;
+    struct vring_desc *desc;
+    struct { uint16_t flags; uint16_t idx; uint16_t ring[]; } *avail;
+    struct { uint16_t flags; uint16_t idx; struct vring_used_elem ring[]; } *used;
+};
+
+/* Shared memory layout — packed to match virtio alignment */
+static struct __attribute__((packed)) {
+    uint8_t vdev_status[VDEV_STATUS_SIZE];
+
+    uint8_t tx_bufs[NUM_BUF][RPMSG_BUFFER_SIZE];
+    uint8_t rx_bufs[NUM_BUF][RPMSG_BUFFER_SIZE];
+
+    struct vring_desc tx_desc[NUM_BUF];
+    uint16_t tx_avail_flags;
+    uint16_t tx_avail_idx;
+    uint16_t tx_avail_ring[NUM_BUF];
+
+    uint16_t tx_used_flags;
+    uint16_t tx_used_idx;
+    struct vring_used_elem tx_used_ring[NUM_BUF];
+
+    struct vring_desc rx_desc[NUM_BUF];
+    uint16_t rx_avail_flags;
+    uint16_t rx_avail_idx;
+    uint16_t rx_avail_ring[NUM_BUF];
+
+    uint16_t rx_used_flags;
+    uint16_t rx_used_idx;
+    struct vring_used_elem rx_used_ring[NUM_BUF];
+} s_shm __attribute__((aligned(MEM_ALIGN), section("SHARED_RW"), used));
+
+static radio_mini_rx_cb_t s_hci_cb;
+static volatile bool s_ready;
+
+/* RPMsg header prepended to every vring message */
+struct __attribute__((packed)) rpmsg_hdr {
+    uint32_t src;
+    uint32_t dst;
+    uint32_t len;
+    uint16_t reserved;
+    uint16_t flags;
+};
+
+/* Write to M2D mailbox FIFO */
+static inline void mbox_write(uint32_t data) {
+    while (IPC_STATUS & STATUS_M2DFULL) {}
+    IPC_M2DDATA = data;
+}
+
+/* Read from D2M mailbox FIFO */
+static inline uint32_t mbox_read(void) {
+    while (IPC_STATUS & STATUS_D2MEMPTY) {}
+    return IPC_D2MDATA;
+}
+
+/* Kick the CM4 by writing an IPC signal word to the mailbox */
+static inline void kick_cm4(void) {
+    mbox_write(IPC_SIGNAL_HCI);
+}
+
+static void send_rpmsg(const uint8_t *data, uint16_t len) {
+    if (!s_ready || len > RPMSG_BUFFER_SIZE - sizeof(struct rpmsg_hdr)) return;
+
+    /* Wait for a used (returned) TX descriptor */
+    uint16_t used_idx = s_shm.tx_used_idx;
+    uint16_t avail_idx = s_shm.tx_avail_idx;
+    uint16_t desc_idx = avail_idx & (NUM_BUF - 1);
+    if (avail_idx - used_idx >= NUM_BUF) return;
+
+    struct rpmsg_hdr hdr;
+    hdr.src = 0;
+    hdr.dst = 0;
+    hdr.len = len + sizeof(struct rpmsg_hdr);
+    hdr.reserved = 0;
+    hdr.flags = 0;
+
+    memcpy(s_shm.tx_bufs[desc_idx], &hdr, sizeof(hdr));
+    memcpy(s_shm.tx_bufs[desc_idx] + sizeof(hdr), data, len);
+
+    s_shm.tx_desc[desc_idx].addr = (uint32_t)(uintptr_t)s_shm.tx_bufs[desc_idx];
+    s_shm.tx_desc[desc_idx].len = len + sizeof(struct rpmsg_hdr);
+    s_shm.tx_desc[desc_idx].flags = 0;
+
+    s_shm.tx_avail_ring[avail_idx & (NUM_BUF - 1)] = desc_idx;
+    __asm volatile("dmb sy");
+    s_shm.tx_avail_idx = avail_idx + 1;
+    __asm volatile("dsb sy");
+
+    kick_cm4();
+}
+
+static int poll_rx(void) {
+    if (!s_ready) return 0;
+
+    __asm volatile("dmb sy");
+    uint16_t used_idx = s_shm.rx_used_idx;
+    uint16_t avail_idx = s_shm.rx_avail_idx;
+
+    while (avail_idx != used_idx) {
+        uint16_t desc_idx = avail_idx & (NUM_BUF - 1);
+        uint32_t buf_len = s_shm.rx_used_ring[desc_idx].len;
+
+        uint8_t *buf = (uint8_t *)(uintptr_t)s_shm.rx_desc[desc_idx].addr;
+        if (buf_len > sizeof(struct rpmsg_hdr)) {
+            uint32_t payload_len = buf_len - sizeof(struct rpmsg_hdr);
+            if (payload_len > RPMSG_BUFFER_SIZE - sizeof(struct rpmsg_hdr)) {
+                payload_len = RPMSG_BUFFER_SIZE - sizeof(struct rpmsg_hdr);
+            }
+            if (s_hci_cb && payload_len > 0) {
+                s_hci_cb(buf + sizeof(struct rpmsg_hdr), (uint16_t)payload_len);
+            }
+        }
+        s_shm.rx_avail_ring[avail_idx & (NUM_BUF - 1)] = desc_idx;
+        __asm volatile("dmb sy");
+        s_shm.rx_avail_idx = avail_idx + 1;
+        avail_idx++;
+    }
+    return 1;
+}
+
+int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
+    (void)sys_cb;
+    s_hci_cb = hci_cb;
+    s_ready = false;
+
+    memset(&s_shm, 0, sizeof(s_shm));
+
+    /* Initialize TX vring */
+    for (int i = 0; i < NUM_BUF; i++) {
+        s_shm.tx_desc[i].addr = (uint32_t)(uintptr_t)&s_shm.tx_bufs[i];
+        s_shm.tx_desc[i].len = RPMSG_BUFFER_SIZE;
+        s_shm.tx_desc[i].flags = 0;
+        s_shm.tx_desc[i].next = (i + 1) & (NUM_BUF - 1);
+    }
+    s_shm.tx_avail_flags = 0;
+    s_shm.tx_avail_idx = 0;
+    s_shm.tx_used_flags = 0;
+    s_shm.tx_used_idx = 0;
+
+    /* Initialize RX vring: post all buffers for CM4 to fill */
+    for (int i = 0; i < NUM_BUF; i++) {
+        s_shm.rx_desc[i].addr = (uint32_t)(uintptr_t)&s_shm.rx_bufs[i];
+        s_shm.rx_desc[i].len = RPMSG_BUFFER_SIZE;
+        s_shm.rx_desc[i].flags = 0x02;
+        s_shm.rx_desc[i].next = (i + 1) & (NUM_BUF - 1);
+        s_shm.rx_avail_ring[i] = i;
+    }
+    s_shm.rx_avail_flags = 0;
+    s_shm.rx_avail_idx = NUM_BUF;
+    s_shm.rx_used_flags = 0;
+    s_shm.rx_used_idx = 0;
+
+    /* Send SHM config to CM4 via mailbox */
+    uint32_t shm_addr = (uint32_t)(uintptr_t)&s_shm;
+    uint32_t shm_size = sizeof(s_shm);
+
+    mbox_write(IPC_SIGNAL_SHM_CFG);
+    mbox_write(4);
+    mbox_write(shm_addr);
+    mbox_write(shm_size);
+    mbox_write(NUM_BUF);
+    mbox_write(RPMSG_BUFFER_SIZE);
+
+    /* Wait for SHM config response */
+    uint32_t response;
+    for (uint32_t timeout = 100000; timeout > 0; timeout--) {
+        if (!(IPC_STATUS & STATUS_D2MEMPTY)) {
+            response = IPC_D2MDATA;
+            if (response == IPC_SIGNAL_SHM_CFG + 1) break;
+        }
+    }
+    if (response != IPC_SIGNAL_SHM_CFG + 1) return -2;
+
+    s_ready = true;
+    return 0;
+}
+
+void radio_mini_poll(void) {
+    poll_rx();
+}
+
+bool radio_mini_work_pending(void) {
+    return s_shm.rx_used_ring[1] != s_shm.rx_avail_ring[1];
+}
+
+int radio_mini_hci_send(const uint8_t *data, uint16_t len) {
+    send_rpmsg(data, len);
+    return 0;
+}
+
+int radio_mini_acl_send(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
+    uint8_t buf[5 + len];
+    buf[0] = 0x02;
+    buf[1] = conn_handle & 0xFF;
+    buf[2] = ((conn_handle >> 8) & 0x0F) | 0x30;
+    buf[3] = len & 0xFF;
+    buf[4] = (len >> 8) & 0xFF;
+    memcpy(buf + 5, data, len);
+    send_rpmsg(buf, sizeof(buf));
+    return 0;
+}
+
+int radio_mini_sys_send(const uint8_t *data, uint16_t len) {
+    (void)data;
+    (void)len;
+    return 0;
+}
+
+void radio_mini_set_tx_power(int8_t dbm) {
+    (void)dbm;
+}

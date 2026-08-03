@@ -1,0 +1,320 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#include "miniBLE.h"
+#include "gatt_mini.h"
+#include "hci_mini.h"
+#include "radio_mini.h"
+#include "smp_mini.h"
+
+/* HCI event code constants used by the event handler */
+#define HCI_EVT_CMD_COMPLETE 0x0E
+#define HCI_EVT_CMD_STATUS 0x0F
+#define HCI_EVT_LE_META 0x3E
+#define HCI_EVT_DISCONNECT 0x05
+#define HCI_LE_SUBEVT_CONN_COMPLETE 0x01
+#define HCI_LE_SUBEVT_ENHANCED_CONN 0x0A
+#define HCI_LE_SUBEVT_LTK_REQUEST 0x09
+
+#include <stdio.h>
+#include <string.h>
+
+/* Minimal CMSIS intrinsics — no am_mcu_apollo.h dependency */
+#if defined(MINI_BLE_HOST_TEST)
+/* Host test stubs — no real hardware */
+__attribute__((always_inline)) static inline void irq_disable(void) {
+}
+__attribute__((always_inline)) static inline void irq_enable(void) {
+}
+__attribute__((always_inline)) static inline void dsb(void) {
+}
+__attribute__((always_inline)) static inline void wfi(void) {
+}
+#else
+__attribute__((always_inline)) static inline void irq_disable(void) {
+    __asm volatile("cpsid i" ::: "memory");
+}
+__attribute__((always_inline)) static inline void irq_enable(void) {
+    __asm volatile("cpsie i" ::: "memory");
+}
+__attribute__((always_inline)) static inline void dsb(void) {
+    __asm volatile("dsb sy" ::: "memory");
+}
+__attribute__((always_inline)) static inline void wfi(void) {
+    __asm volatile("wfi");
+}
+#endif
+
+#define MAX_CONN 6
+#define MAX_ATTR_VALUE 64
+
+static mini_ble_evt_cb_t s_app_cb;
+static bool s_initialized;
+
+static struct {
+    uint16_t handle;
+    bool in_use;
+} s_conns[MAX_CONN];
+
+static uint16_t s_mtu = 23;
+
+static uint8_t s_status_value[64];
+static uint8_t s_command_value[20];
+
+static const char s_device_name[] = "KIN Media";
+static const smp_config_t s_smp_config = {
+    .io_caps = SMP_IO_CAP_NO_INPUT_NO_OUTPUT,
+    .oob_flag = 0,
+    .auth_req = SMP_AUTH_BOND,
+    .max_key_size = 16,
+    .init_key_dist = 0x02,
+    .resp_key_dist = 0x01 | 0x02,
+};
+
+static int read_status(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *len) {
+    (void)conn;
+    (void)attr;
+    memcpy(buf, s_status_value, sizeof(s_status_value));
+    *len = sizeof(s_status_value);
+    return 0;
+}
+
+static int write_command(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
+    (void)conn;
+    (void)attr;
+    if (len > sizeof(s_command_value))
+        len = sizeof(s_command_value);
+    memcpy(s_command_value, data, len);
+    return 0;
+}
+
+static uint16_t conn_add(uint16_t handle) {
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (!s_conns[i].in_use) {
+            s_conns[i].handle = handle;
+            s_conns[i].in_use = true;
+            return handle;
+        }
+    }
+    return 0;
+}
+
+static void conn_remove(uint16_t handle) {
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (s_conns[i].in_use && s_conns[i].handle == handle) {
+            s_conns[i].in_use = false;
+            return;
+        }
+    }
+}
+
+static void process_acl_data(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
+    if (len < 4)
+        return;
+    uint16_t l2cap_len = data[0] | (data[1] << 8);
+    uint16_t l2cap_cid = data[2] | (data[3] << 8);
+    uint16_t payload_len = len - 4;
+    if (payload_len > l2cap_len)
+        payload_len = l2cap_len;
+    const uint8_t *payload = data + 4;
+
+    if (l2cap_cid == 0x0004) {
+        gatt_mini_process_acl(conn_handle, payload, payload_len);
+    } else if (l2cap_cid == 0x0006) {
+        smp_mini_process_pdu(conn_handle, payload, payload_len);
+    }
+}
+
+static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
+    if (len < 1)
+        return;
+    uint8_t code = evt[0];
+    mini_ble_evt_t app_evt;
+    memset(&app_evt, 0, sizeof(app_evt));
+
+    switch (code) {
+    case HCI_EVT_LE_META: {
+        if (len < 2)
+            break;
+        uint8_t sub = evt[1];
+        switch (sub) {
+        case HCI_LE_SUBEVT_CONN_COMPLETE:
+        case HCI_LE_SUBEVT_ENHANCED_CONN: {
+            if (len < 24)
+                break;
+            uint16_t ch = evt[4] | (evt[5] << 8);
+            conn_add(ch);
+            app_evt.type = MINI_BLE_EVT_CONNECTED;
+            app_evt.conn_handle = ch;
+            if (s_app_cb)
+                s_app_cb(&app_evt);
+            break;
+        }
+        case HCI_LE_SUBEVT_LTK_REQUEST: {
+            if (len < 15)
+                break;
+            uint16_t ch = evt[3] | (evt[4] << 8);
+            uint8_t ltk[16];
+            memset(ltk, 0, 16);
+            smp_mini_set_ltk(ch, ltk);
+            hci_le_ltk_reply(ch, ltk);
+            break;
+        }
+        default:
+            break;
+        }
+        break;
+    }
+    case HCI_EVT_DISCONNECT: {
+        if (len < 5)
+            break;
+        uint16_t ch = evt[2] | (evt[3] << 8);
+        conn_remove(ch);
+        app_evt.type = MINI_BLE_EVT_DISCONNECTED;
+        app_evt.conn_handle = ch;
+        if (s_app_cb)
+            s_app_cb(&app_evt);
+        break;
+    }
+    case HCI_EVT_CMD_COMPLETE:
+    case HCI_EVT_CMD_STATUS:
+    default:
+        break;
+    }
+}
+
+mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
+    if (s_initialized)
+        return MINI_BLE_OK;
+    s_app_cb = cb;
+
+    int ret = radio_mini_init(hci_mini_radio_rx, NULL);
+    if (ret != 0)
+        return MINI_BLE_ERR_IPC;
+
+    hci_mini_init(hci_evt_handler);
+    hci_mini_set_acl_cb(process_acl_data);
+    gatt_mini_init();
+    smp_mini_init(&s_smp_config);
+
+    if (device_name) {
+        gatt_mini_set_device_name(device_name);
+    } else {
+        gatt_mini_set_device_name(s_device_name);
+    }
+
+    hci_cmd_complete_t rsp;
+    ret = hci_send_cmd_sync(0x0C03, NULL, 0, &rsp, 2000);
+    if (ret != 0)
+        return MINI_BLE_ERR_HCI;
+
+    uint8_t evt_mask[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
+    hci_le_set_event_mask(evt_mask);
+
+    hci_le_read_buffer_size(NULL, NULL);
+
+    uint8_t random_addr[6] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB};
+    hci_le_set_random_addr(random_addr);
+
+    static const gatt_attr_def_t attrs[] = {
+        {0x2800, NULL, 0x0001, 0, 0, NULL, NULL},
+        {0x2803, NULL, 0x0002, 0, 0, NULL, NULL},
+        {0x1001, NULL, 0x0003, GATT_PERM_READ | GATT_PERM_NOTIFY, MAX_ATTR_VALUE, read_status,
+         NULL},
+        {0x2902, NULL, 0x0004, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},
+        {0x2803, NULL, 0x0005, 0, 0, NULL, NULL},
+        {0x1002, NULL, 0x0006, GATT_PERM_READ | GATT_PERM_WRITE, sizeof(s_command_value), NULL,
+         write_command},
+    };
+    static gatt_service_t svc = {
+        .service_handle = 0x0001,
+        .num_attrs = 6,
+        .attrs = attrs,
+    };
+    gatt_mini_register_service(&svc);
+
+    s_initialized = true;
+    return MINI_BLE_OK;
+}
+
+void mini_ble_poll(void) {
+    radio_mini_poll();
+}
+
+void mini_ble_idle(void) {
+    irq_disable();
+    if (!radio_mini_work_pending()) {
+        dsb();
+        wfi();
+    }
+    irq_enable();
+}
+
+bool mini_ble_connected(void) {
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (s_conns[i].in_use)
+            return true;
+    }
+    return false;
+}
+
+uint32_t mini_ble_connection_count(void) {
+    uint32_t count = 0;
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (s_conns[i].in_use)
+            count++;
+    }
+    return count;
+}
+
+mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
+    uint16_t interval = (interval_ms * 1000) / 625;
+    if (interval < 32)
+        interval = 32;
+    int ret = hci_le_set_adv_params(interval, interval, 0, 0, 0, NULL, 0x07, 0);
+    if (ret != 0)
+        return MINI_BLE_ERR_HCI;
+    ret = hci_le_set_adv_enable(true);
+    if (ret != 0)
+        return MINI_BLE_ERR_HCI;
+    if (s_app_cb) {
+        mini_ble_evt_t evt;
+        memset(&evt, 0, sizeof(evt));
+        evt.type = MINI_BLE_EVT_ADV_STARTED;
+        s_app_cb(&evt);
+    }
+    return MINI_BLE_OK;
+}
+
+mini_ble_err_t mini_ble_adv_stop(void) {
+    int ret = hci_le_set_adv_enable(false);
+    if (ret != 0)
+        return MINI_BLE_ERR_HCI;
+    if (s_app_cb) {
+        mini_ble_evt_t evt;
+        memset(&evt, 0, sizeof(evt));
+        evt.type = MINI_BLE_EVT_ADV_STOPPED;
+        s_app_cb(&evt);
+    }
+    return MINI_BLE_OK;
+}
+
+uint16_t mini_ble_mtu(void) {
+    return s_mtu;
+}
+
+mini_ble_err_t mini_ble_notify(uint16_t attr_handle, const uint8_t *data, uint16_t len) {
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (s_conns[i].in_use) {
+            int ret = gatt_mini_send_notify(s_conns[i].handle, attr_handle, data, len);
+            if (ret != 0)
+                return MINI_BLE_ERR_HCI;
+        }
+    }
+    return (mini_ble_connection_count() > 0) ? MINI_BLE_OK : MINI_BLE_ERR_STATE;
+}
+
+mini_ble_err_t mini_ble_write_rsp(uint16_t conn_handle, uint16_t attr_handle, uint8_t status) {
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)status;
+    return MINI_BLE_OK;
+}

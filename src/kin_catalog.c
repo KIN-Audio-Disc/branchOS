@@ -5,6 +5,7 @@
 
 #include "ff.h"
 #include "fs_storage.h"
+#include "id3.h"
 #include "kin_catalog_format.h"
 
 /*
@@ -186,6 +187,14 @@ kin_catalog_status_t kin_catalog_put(const kin_catalog_record_t *record) {
     return s_last_status;
 }
 
+void kin_catalog_close(void) {
+    if (s_catalog_open) {
+        f_close(&s_catalog_file);
+        s_catalog_open = false;
+        s_record_count = 0;
+    }
+}
+
 kin_catalog_status_t kin_catalog_remove(uint32_t id) {
     if (!s_catalog_open) {
         kin_catalog_status_t st = kin_catalog_open();
@@ -282,4 +291,119 @@ kin_catalog_status_t kin_catalog_last_status(void) {
 
 uint32_t kin_catalog_generation(void) {
     return s_generation;
+}
+
+/* ---- on-device ID3 scan ------------------------------------------------- */
+
+static size_t id3_read_file(void *context, uint32_t offset, void *buffer, size_t length) {
+    FIL *fp = (FIL *)context;
+    UINT read;
+    if (f_lseek(fp, offset) != FR_OK)
+        return 0;
+    if (f_read(fp, buffer, (UINT)length, &read) != FR_OK)
+        return 0;
+    return read;
+}
+
+/*
+ * Returns true if the filename ends in ".mp3" (case-insensitive).
+ * FatFs stores short filenames in uppercase, so this is enough.
+ */
+static bool is_mp3(const char *name) {
+    const size_t len = strlen(name);
+    return (len > 4U) && (name[len - 4U] == '.') &&
+           (name[len - 3U] == 'M' || name[len - 3U] == 'm') &&
+           (name[len - 2U] == 'P' || name[len - 2U] == 'p') && (name[len - 1U] == '3');
+}
+
+uint32_t kin_catalog_scan(void) {
+    if (!fs_storage_ready()) {
+        printf("[ERROR] catalog-scan: no volume\r\n");
+        return 0;
+    }
+
+    DIR dir;
+    if (f_opendir(&dir, KIN_CATALOG_MUSIC_DIR) != FR_OK) {
+        printf("[INFO] catalog-scan: %s does not exist\r\n", KIN_CATALOG_MUSIC_DIR);
+        return 0;
+    }
+
+    /* Reset the catalog — delete the old file and create a fresh one. */
+    kin_catalog_close();
+    kin_catalog_create();
+
+    uint32_t scanned = 0;
+    FILINFO fno;
+    FIL fp;
+    id3_reader_t reader;
+    reader.read = id3_read_file;
+
+    while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0] != '\0') {
+        if ((fno.fattrib & AM_DIR) != 0U) {
+            continue;
+        }
+        if (!is_mp3(fno.fname)) {
+            continue;
+        }
+
+        /* fno.fname already holds the long filename (FF_USE_LFN=1). */
+        const char *name = fno.fname;
+        char path[KIN_CATALOG_PATH_BYTES];
+        const int path_len = snprintf(path, sizeof(path), "%s/%s", KIN_CATALOG_MUSIC_DIR, name);
+        if ((size_t)path_len >= sizeof(path)) {
+            printf("[WARN] catalog-scan: path too long, skipping\r\n");
+            continue;
+        }
+
+        if (f_open(&fp, path, FA_READ) != FR_OK) {
+            printf("[WARN] catalog-scan: cannot open %s\r\n", path);
+            continue;
+        }
+
+        reader.context = &fp;
+        id3_tags_t tags;
+        /* f_size returns the total file size in bytes. */
+        const bool has_id3 = id3_parse(&reader, (uint32_t)f_size(&fp), &tags);
+
+        kin_catalog_record_t rec;
+        memset(&rec, 0, sizeof(rec));
+        rec.id = kin_catalog_id_for_path(path);
+        rec.duration_ms = has_id3 ? tags.duration_ms : 0;
+        rec.audio_offset = has_id3 ? tags.audio_offset : 0;
+        rec.art_offset = has_id3 ? tags.art_offset : 0;
+        rec.art_length = has_id3 ? tags.art_length : 0;
+        rec.art_format = has_id3 ? tags.art_format : ID3_ART_NONE;
+        rec.year = has_id3 ? tags.year : 0;
+        rec.track_number = has_id3 ? tags.track_number : 0;
+        memcpy(rec.path, path, sizeof(rec.path));
+        rec.path[sizeof(rec.path) - 1U] = '\0';
+        if (has_id3) {
+            memcpy(rec.title, tags.title, ID3_TEXT_BYTES);
+            memcpy(rec.artist, tags.artist, ID3_TEXT_BYTES);
+            memcpy(rec.album, tags.album, ID3_TEXT_BYTES);
+        } else {
+            /* No ID3 tag — use the filename (without extension) as the title. */
+            const char *title_src = fno.fname;
+            size_t dot = strlen(title_src);
+            while (dot > 0U && title_src[dot] != '.')
+                dot--;
+            size_t copy = dot;
+            if (copy > ID3_TEXT_BYTES - 1U)
+                copy = ID3_TEXT_BYTES - 1U;
+            memcpy(rec.title, title_src, copy);
+            rec.title[copy] = '\0';
+        }
+
+        f_close(&fp);
+
+        if (kin_catalog_put(&rec) != KIN_CATALOG_OK) {
+            printf("[WARN] catalog-scan: failed to store %s\r\n", path);
+            continue;
+        }
+        scanned++;
+    }
+
+    f_closedir(&dir);
+    printf("[INFO] catalog-scan: %u track(s) found\r\n", (unsigned int)scanned);
+    return scanned;
 }

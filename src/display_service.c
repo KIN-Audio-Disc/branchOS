@@ -135,9 +135,13 @@ void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t heig
 
     const int32_t left = x < 0 ? 0 : x;
     const int32_t top = y < 0 ? 0 : y;
-    const int32_t right = (x + width) > (int32_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : x + width;
+    /* Clamp width/height so x+width and y+height cannot overflow int32. */
+    const int32_t clamped_w = (width > INT32_MAX - x) ? (INT32_MAX - x) : width;
+    const int32_t clamped_h = (height > INT32_MAX - y) ? (INT32_MAX - y) : height;
+    const int32_t right =
+        (x + clamped_w) > (int32_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : x + clamped_w;
     const int32_t bottom =
-        (y + height) > (int32_t)DISPLAY_HEIGHT ? (int32_t)DISPLAY_HEIGHT : y + height;
+        (y + clamped_h) > (int32_t)DISPLAY_HEIGHT ? (int32_t)DISPLAY_HEIGHT : y + clamped_h;
     if (left >= right || top >= bottom) {
         return;
     }
@@ -172,6 +176,9 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
 
     /* Software fallback: scanline span per row, using the circle equation so no
      * per-pixel sqrt is needed. Clipped against the panel, matching the GPU. */
+    if (radius > 46340) {
+        radius = 46340;
+    }
     const int32_t radius_squared = radius * radius;
     for (int32_t dy = -radius; dy <= radius; ++dy) {
         const int32_t row = centre_y + dy;

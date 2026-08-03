@@ -25,13 +25,13 @@ The J-Link browser mirror is a development transport, not the production
 small web page. The future high-rate mirror should use TinyUSB vendor bulk
 alongside UAC2.
 
-## Deliberately preserved, not default
+## Bluetooth LE is in the default image
 
-All Cordio, OpenAMP, bond-store, radio tooling, patches, tests, and
-documentation are still present. `AP510_ENABLE_BLE` defaults to `OFF`, and
-normal `make sync` no longer downloads the extra BLE snapshot. Existing radio
-flash is also preserved by the linker and flash utility. BLE can therefore be
-revisited without reconstructing the earlier work.
+BLE is enabled by default (`AP510_ENABLE_BLE=ON`): the Cordio peripheral
+advertises a KDP mirror service over the RPMsg transport to the installed CM4
+controller. The BLE task starts after the scheduler, and a controller failure
+is reported without taking down the creative runtime. The bond store, radio
+tooling, and tests are all part of the repository.
 
 ## Hardware-dependent work still required
 

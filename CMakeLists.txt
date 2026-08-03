@@ -3,150 +3,216 @@
 cmake_minimum_required(VERSION 3.24)
 project(ap510dl_template LANGUAGES C CXX ASM)
 
-set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
-# Feature toggles. These now switch features on and off inside ONE application;
-# they no longer select between separate, mutually exclusive runtimes.
+# ---------------------------------------------------------------------------
+# Feature toggles
+# ---------------------------------------------------------------------------
 option(AP510_ENABLE_BLE "Build the Cordio BLE stack and the KDP mirror" ON)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
 option(AP510_ENABLE_USB_MSC "Expose the eMMC as a USB mass-storage drive" ON)
 option(AP510_PRESERVE_BLE_FLASH
-    "Keep the existing BLE controller/storage region outside the application image" ON)
+    "Use the reduced (1.07 MiB) linker script to reserve space for the BLE controller" ON)
+set(NSX_CMSIS_NN_GROUPS "activation" CACHE STRING
+    "ns-cmsis-nn operator groups compiled into the firmware")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
 
-# Keep the edit/build cycle short. Change this cache value to a semicolon-
-# separated list (for example "activation;convolution;nnsupport") or to ALL
-# once the application needs more heliaCORE/CMSIS-NN operators.
-set(NSX_CMSIS_NN_GROUPS "activation" CACHE STRING
-    "ns-cmsis-nn operator groups compiled into the firmware")
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+set(VENDOR_DIR    "${CMAKE_CURRENT_LIST_DIR}/vendor")
+set(SDK_DIR       "${VENDOR_DIR}/ambiq-sdk-5.2.0")
+set(SDK_CMSIS_DIR "${SDK_DIR}/CMSIS/ARM/Include")
+set(FREERTOS_DIR  "${VENDOR_DIR}/freertos/FreeRTOSv10.5.1")
+set(CORDIO_DIR    "${VENDOR_DIR}/cordio/cordio")
+set(UECC_DIR      "${VENDOR_DIR}/uecc/uecc")
+set(SDK_HAL_DIR   "${SDK_DIR}/mcu/apollo510L/hal")
+set(SDK_MCU_DIR   "${SDK_DIR}/mcu/apollo510L")
+set(SDK_DEV_DIR   "${SDK_DIR}/devices")
+set(SDK_UTILS_DIR "${SDK_DIR}/utils")
+set(SDK_BSP_DIR   "${SDK_DIR}/boards/apollo510dL_evb/bsp")
 
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
+# ---------------------------------------------------------------------------
+# SoC + board compile definitions and flags
+# ---------------------------------------------------------------------------
+add_library(ap510_board_flags INTERFACE)
+add_library(ap510::board_flags ALIAS ap510_board_flags)
 
-# FreeRTOS is the single scheduling substrate for the whole application: audio
-# services, the WASM sketch, the display and Cordio all run as tasks. It owns
-# SysTick; the WSF port derives its millisecond clock from the kernel tick via
-# ports/cordio/wsf_platform_freertos.c rather than owning the timer itself.
-# The application owns priorities, heap, and isolation through FreeRTOSConfig.h.
-add_library(nsx_freertos_config INTERFACE)
-add_library(nsx::freertos_config ALIAS nsx_freertos_config)
-target_include_directories(nsx_freertos_config INTERFACE
+target_compile_definitions(ap510_board_flags INTERFACE
+    apollo510dL_evb
+    AM_PACKAGE_BGA
+    AM_PART_APOLLO510L
+    ARMCM55
+    PART_apollo510L
+    gcc
+    __FPU_PRESENT
+    STACK_SIZE=4096
+)
+target_compile_options(ap510_board_flags INTERFACE
+    -mthumb -mcpu=cortex-m55 -mfloat-abi=hard
+    -fshort-enums -ffunction-sections -fdata-sections
+    -fomit-frame-pointer -fno-exceptions
+)
+target_link_options(ap510_board_flags INTERFACE
+    -mthumb -mcpu=cortex-m55 -mfloat-abi=hard
+    -nostartfiles -static -fno-exceptions
+    -Wl,--gc-sections,--entry,Reset_Handler
+
+)
+
+# ---------------------------------------------------------------------------
+# CMSIS-Core headers
+# ---------------------------------------------------------------------------
+add_library(ap510_cmsis_core INTERFACE)
+add_library(ap510::cmsis_core ALIAS ap510_cmsis_core)
+target_include_directories(ap510_cmsis_core INTERFACE "${SDK_CMSIS_DIR}")
+
+# ---------------------------------------------------------------------------
+# Ambiq HAL headers + device headers
+# ---------------------------------------------------------------------------
+add_library(ap510_ambiq_headers INTERFACE)
+target_include_directories(ap510_ambiq_headers INTERFACE
+    "${SDK_DIR}/CMSIS/AmbiqMicro/Include"
+    "${SDK_MCU_DIR}"
+    "${SDK_HAL_DIR}"
+    "${SDK_HAL_DIR}/mcu"
+    "${SDK_DEV_DIR}"
+    "${SDK_UTILS_DIR}"
+)
+target_link_libraries(ap510_ambiq_headers INTERFACE ap510::board_flags)
+
+# ---------------------------------------------------------------------------
+# Linker script
+# ---------------------------------------------------------------------------
+if(AP510_PRESERVE_BLE_FLASH)
+    set(LINKER_SCRIPT "${VENDOR_DIR}/linker/apollo510l_ble.ld")
+else()
+    set(LINKER_SCRIPT "${VENDOR_DIR}/linker/apollo510l_full.ld")
+endif()
+message(STATUS "Linker script: ${LINKER_SCRIPT}")
+
+# ---------------------------------------------------------------------------
+# FreeRTOS kernel
+# ---------------------------------------------------------------------------
+set(FREERTOS_SRC_DIR "${FREERTOS_DIR}/Source")
+set(FREERTOS_PORT_DIR "${FREERTOS_SRC_DIR}/portable/GCC/ARM_CM55_NTZ/non_secure")
+add_library(ap510_freertos STATIC
+    "${FREERTOS_SRC_DIR}/event_groups.c"
+    "${FREERTOS_SRC_DIR}/list.c"
+    "${FREERTOS_SRC_DIR}/queue.c"
+    "${FREERTOS_SRC_DIR}/stream_buffer.c"
+    "${FREERTOS_SRC_DIR}/tasks.c"
+    "${FREERTOS_SRC_DIR}/timers.c"
+    "${FREERTOS_PORT_DIR}/port.c"
+    "${FREERTOS_PORT_DIR}/portasm.c"
+    "${FREERTOS_SRC_DIR}/portable/MemMang/heap_4.c"
+)
+add_library(ap510::freertos ALIAS ap510_freertos)
+target_compile_definitions(ap510_freertos PRIVATE
+    $<TARGET_PROPERTY:ap510_board_flags,INTERFACE_COMPILE_DEFINITIONS>
+)
+target_compile_options(ap510_freertos PRIVATE
+    $<TARGET_PROPERTY:ap510_board_flags,INTERFACE_COMPILE_OPTIONS>
+)
+target_include_directories(ap510_freertos PUBLIC
+    "${FREERTOS_SRC_DIR}/include"
+    "${FREERTOS_PORT_DIR}"
     "${CMAKE_CURRENT_LIST_DIR}/config"
 )
-if(NOT nsx-freertos IN_LIST NSX_APP_MODULES)
-    list(APPEND NSX_APP_MODULES nsx-freertos)
-endif()
-set(NSX_APP_MODULE_DIR_nsx_freertos
-    "modules/nsx-ambiq-sdk/modules/nsx-freertos")
+target_link_libraries(ap510_freertos PUBLIC ap510::board_flags ap510::cmsis_core)
 
-# nsx-cmsis-dsp is a local module (not fetched by NSX) that provides
-# CMSIS-DSP v1.17.1 with Helium/MVE acceleration for audio processing.
-if(NOT nsx-cmsis-dsp IN_LIST NSX_APP_MODULES)
-    list(APPEND NSX_APP_MODULES nsx-cmsis-dsp)
-endif()
-set(NSX_APP_MODULE_DIR_nsx_cmsis_dsp
-    "modules/ns-cmsis-dsp/nsx")
-
-# Apollo510L may already contain valuable radio work in
-# 0x00530000..0x005fffff. Preserve it independently of whether BLE is part of
-# this build. AP510_PRESERVE_BLE_FLASH=OFF is an explicit reclaim operation;
-# the flashing tool remains conservative until it is changed separately.
-if(AP510_PRESERVE_BLE_FLASH)
-if(CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
-    set(_ap510_vendor_linker
-        "${CMAKE_CURRENT_LIST_DIR}/modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/armclang/linker_script_sbl.sct")
-    set(_ap510_linker_match "MCU_MRAM 0x00410000 0x001F0000")
-    set(_ap510_linker_replacement "MCU_MRAM 0x00410000 0x00120000")
-    set(_ap510_linker_name "ap510l_ble_reserved.sct")
-else()
-    set(_ap510_vendor_linker
-        "${CMAKE_CURRENT_LIST_DIR}/modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld")
-    set(_ap510_linker_match
-        "MCU_MRAM     (rx)  : ORIGIN = 0x00410000, LENGTH = 2031616")
-    set(_ap510_linker_replacement
-        "MCU_MRAM     (rx)  : ORIGIN = 0x00410000, LENGTH = 1179648")
-    set(_ap510_linker_name "ap510l_ble_reserved.ld")
-endif()
-file(READ "${_ap510_vendor_linker}" _ap510_linker_contents)
-string(FIND "${_ap510_linker_contents}" "${_ap510_linker_match}" _ap510_linker_offset)
-if(_ap510_linker_offset EQUAL -1)
-    message(FATAL_ERROR "Expected Apollo510L MRAM region not found in ${_ap510_vendor_linker}")
-endif()
-string(REPLACE "${_ap510_linker_match}" "${_ap510_linker_replacement}"
-    _ap510_linker_contents "${_ap510_linker_contents}")
-set(NSX_LINKER_SCRIPT "${CMAKE_BINARY_DIR}/${_ap510_linker_name}")
-file(WRITE "${NSX_LINKER_SCRIPT}" "${_ap510_linker_contents}")
-unset(_ap510_linker_contents)
-unset(_ap510_linker_match)
-unset(_ap510_linker_replacement)
-unset(_ap510_linker_offset)
-unset(_ap510_linker_name)
-unset(_ap510_vendor_linker)
-endif()
-
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/nsx_app_bootstrap.cmake)
-
-nsx_bootstrap_app(
-    APP_ROOT "${CMAKE_CURRENT_LIST_DIR}"
-    BOARD "${NSX_BOARD}"
-    MODULES ${NSX_APP_MODULES}
+# ---------------------------------------------------------------------------
+# Ambiq HAL library (built from SDK 5.2.0 source)
+# ---------------------------------------------------------------------------
+file(GLOB_RECURSE HAL_SOURCES "${SDK_HAL_DIR}/*.c")
+# Exclude DSI (needs ThinkSi) and TPIU (CMSIS version conflict)
+list(FILTER HAL_SOURCES EXCLUDE REGEX "am_hal_dsi\\.c$|am_hal_tpiu\\.c$")
+add_library(ap510_hal STATIC
+    ${SDK_UTILS_DIR}/am_util_delay.c
+    ${SDK_UTILS_DIR}/am_util_stdio.c
+    ${HAL_SOURCES}
+)
+add_library(ap510::hal ALIAS ap510_hal)
+target_link_libraries(ap510_hal PUBLIC ap510::board_flags ap510::cmsis_core)
+target_include_directories(ap510_hal PUBLIC
+    "${SDK_DIR}/CMSIS/AmbiqMicro/Include"
+    "${SDK_DEV_DIR}"
+    "${SDK_MCU_DIR}"
+    "${SDK_HAL_DIR}"
+    "${SDK_HAL_DIR}/mcu"
+    "${SDK_UTILS_DIR}"
+)
+target_compile_definitions(ap510_hal PUBLIC NSX_AMBIQSUITE)
+set_source_files_properties(${HAL_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(
+    ${SDK_UTILS_DIR}/am_util_delay.c
+    ${SDK_UTILS_DIR}/am_util_stdio.c
+    PROPERTIES COMPILE_OPTIONS "-w"
 )
 
-# When MVE is active, CMSIS-NN's hand-tuned DSP inline asm register
-# constraints become unsatisfiable. Prefer the auto-vectorizable C path.
-if(TARGET nsx_cmsis_nn)
-    target_compile_definitions(nsx_cmsis_nn PUBLIC ARM_MATH_AUTOVECTORIZE)
-endif()
+# ---------------------------------------------------------------------------
+# Ambiq BSP library (built from SDK 5.2.0 source)
+# ---------------------------------------------------------------------------
+set(BSP_SOURCES
+    "${SDK_BSP_DIR}/am_bsp.c"
+    "${SDK_BSP_DIR}/am_bsp_pins.c"
+)
+add_library(ap510_bsp STATIC ${BSP_SOURCES})
+add_library(ap510::bsp ALIAS ap510_bsp)
+target_link_libraries(ap510_bsp PUBLIC ap510::board_flags ap510::hal)
+target_include_directories(ap510_bsp PUBLIC
+    "${SDK_BSP_DIR}"
+    "${SDK_DEV_DIR}"
+    "${SDK_MCU_DIR}"
+)
+target_compile_options(ap510_bsp PRIVATE -w)
 
-# One application. Each option adds a feature to it; none of them selects a
-# different runtime, and every combination links.
+# ---------------------------------------------------------------------------
+# Startup + system code (from SDK 5.2.0)
+# ---------------------------------------------------------------------------
+set(STARTUP_SOURCES
+    "${VENDOR_DIR}/startup/startup_gcc.c"
+    "${VENDOR_DIR}/startup/system_apollo510L.c"
+)
+
+# ---------------------------------------------------------------------------
+# BLE stack (optional)
+# ---------------------------------------------------------------------------
 if(AP510_ENABLE_BLE)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
 endif()
+
+# ---------------------------------------------------------------------------
+# NemaGFX (optional)
+# ---------------------------------------------------------------------------
 if(AP510_ENABLE_NEMAGFX)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/NemaGFX.cmake)
 endif()
+
+# ---------------------------------------------------------------------------
+# WAMR (optional)
+# ---------------------------------------------------------------------------
 if(AP510_ENABLE_WASM)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/WAMR.cmake)
 endif()
-if(AP510_ENABLE_USB_AUDIO)
-    message(FATAL_ERROR
-        "AP510_ENABLE_USB_AUDIO is not hardware-ready yet. The UAC2 descriptors "
-        "and isochronous PHY validation are still outstanding.")
-endif()
+
+# ---------------------------------------------------------------------------
+# TinyUSB (optional)
+# ---------------------------------------------------------------------------
 if(AP510_ENABLE_USB_MSC)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
 endif()
 
-# NSX 0.7.8's packaged Lite board describes STACK_SIZE as bytes, while its
-# startup source uses it as a uint32_t element count. Replace the generated
-# definition at the application boundary without modifying registry content.
-get_target_property(_nsx_board_definitions
-    nsx_board_apollo510dL_evb_flags INTERFACE_COMPILE_DEFINITIONS)
-list(REMOVE_ITEM _nsx_board_definitions STACK_SIZE=4096)
-list(APPEND _nsx_board_definitions STACK_SIZE=1024)
-set_target_properties(nsx_board_apollo510dL_evb_flags PROPERTIES
-    INTERFACE_COMPILE_DEFINITIONS "${_nsx_board_definitions}")
-unset(_nsx_board_definitions)
-
-# The SDK's performance defaults are intentionally aggressive. Override them
-# last for Debug builds so breakpoints, stepping, and floating-point behavior
-# remain predictable while leaving Release unchanged.
-target_compile_options(nsx_board_apollo510dL_evb_flags INTERFACE
-    $<$<CONFIG:Debug>:-Og>
-    $<$<CONFIG:Debug>:-fno-omit-frame-pointer>
-    $<$<CONFIG:Debug>:-fno-fast-math>
-)
-
-add_executable(ap510dl_template
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+add_executable(ap510dl_template ${STARTUP_SOURCES}
+    src/cmsis_dsp_smoke.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
     src/main.c
     src/stdio_itm.c
-)
-
-target_sources(ap510dl_template PRIVATE
     src/app_runtime.c
     src/audio_player.c
     src/audio_service.c
@@ -169,52 +235,43 @@ target_sources(ap510dl_template PRIVATE
     src/wasm_engine.c
 )
 
+target_include_directories(ap510dl_template PRIVATE
+    src
+    third_party/fatfs
+    third_party/dr_libs
+)
+
+# Debug flags override (SDK performance defaults are aggressive)
+target_compile_options(ap510_board_flags INTERFACE
+    $<$<CONFIG:Debug>:-Og>
+    $<$<CONFIG:Debug>:-fno-omit-frame-pointer>
+    $<$<CONFIG:Debug>:-fno-fast-math>
+)
+
+target_link_libraries(ap510dl_template PRIVATE
+    ap510::board_flags
+    ap510::hal
+    ap510::bsp
+    ap510::freertos
+)
+
+target_link_options(ap510dl_template PRIVATE "-T${LINKER_SCRIPT}")
+
 if(AP510_ENABLE_BLE)
     target_sources(ap510dl_template PRIVATE
         src/ble_peripheral.c
         src/bond_store.c
         src/bond_store_format.c
     )
-endif()
-
-# Ambiq's prebuilt HAL archive contains a weak _sbrk stub that returns ENOSYS
-# as a pointer. Since the HAL precedes nsx::system in this application's link
-# order, it can satisfy newlib before the bounded NSX implementation is
-# extracted from its archive. Compile that implementation directly into the
-# executable so dynamic BLE attribute allocation always uses the real TCM heap.
-if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
-    target_sources(ap510dl_template PRIVATE
-        modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c
-    )
-endif()
-
-target_include_directories(ap510dl_template PRIVATE
-    src
-    third_party/fatfs
-    third_party/dr_libs)
-
-target_link_libraries(ap510dl_template PRIVATE
-    nsx::board_apollo510dL_evb
-    nsx::runtime_core
-    nsx::cmsis_nn
-    nsx::cmsis_dsp
-    "${NSX_BSP_LIB}"
-    "${NSX_HAL_LIB}"
-)
-
-# FreeRTOS is unconditional: it is the scheduler for every task in the
-# application, and NemaGFX and WAMR depend on its heap and mutexes regardless.
-target_link_libraries(ap510dl_template PRIVATE nsx::freertos)
-
-if(AP510_ENABLE_BLE)
     target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)
-    # AP510_ENABLE_KDP gates the KDP characteristic in ble_peripheral.c. The
-    # encoder and transport themselves are plain C with no switch: they are
-    # always compiled, and always host-tested.
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1)
     target_compile_options(ap510dl_template PRIVATE
-        -include
-        "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
+        -include "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
+    )
+    # sbrk is required by Cordio attribute allocation; compile directly so the
+    # bounded heap implementation wins over the prebuilt HAL's weak stub.
+    target_sources(ap510dl_template PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/vendor/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c"
     )
 endif()
 
@@ -231,8 +288,8 @@ endif()
 if(AP510_ENABLE_USB_MSC)
     target_sources(ap510dl_template PRIVATE
         src/cdc_protocol.c
-    src/usb_cdc.c
-    src/usb_msc.c
+        src/usb_cdc.c
+        src/usb_msc.c
         src/usb/usb_descriptors.c
     )
     target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
@@ -240,12 +297,52 @@ if(AP510_ENABLE_USB_MSC)
 endif()
 
 target_compile_options(ap510dl_template PRIVATE
-    -Wall
-    -Wextra
-    -Wpedantic
-    -Werror
-    -fstack-usage
-    -fno-builtin-printf
+    -Wall -Wextra -Wpedantic -Werror
+    -fstack-usage -fno-builtin-printf
 )
 
-nsx_finalize_app(ap510dl_template)
+# CMSIS-NN (vendored ns-cmsis-nn module)
+set(NSX_BOARD_FLAGS_TARGET ap510_board_flags)
+set(NSX_CMSIS_NN_GROUPS "${NSX_CMSIS_NN_GROUPS}")
+add_subdirectory(
+    "${CMAKE_CURRENT_LIST_DIR}/vendor/ns-cmsis-nn/nsx"
+    "${CMAKE_CURRENT_BINARY_DIR}/_nsx/nsx_cmsis_nn")
+target_link_libraries(ap510dl_template PRIVATE nsx_cmsis_nn)
+target_compile_definitions(nsx_cmsis_nn PUBLIC ARM_MATH_AUTOVECTORIZE)
+
+# CMSIS-DSP (vendored ns-cmsis-dsp module; every function group is compiled
+# and unused functions are dropped by --gc-sections).
+set(NSX_BOARD_FLAGS_TARGET ap510_board_flags)
+add_subdirectory(
+    "${CMAKE_CURRENT_LIST_DIR}/modules/ns-cmsis-dsp/nsx"
+    "${CMAKE_CURRENT_BINARY_DIR}/_nsx/nsx_cmsis_dsp")
+target_include_directories(ap510dl_template PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/modules/ns-cmsis-dsp/Include")
+target_link_libraries(ap510dl_template PRIVATE nsx::cmsis_dsp)
+
+# Standard libraries (must appear after all archives)
+target_link_libraries(ap510dl_template PRIVATE
+    m c gcc nosys stdc++
+)
+
+# ---------------------------------------------------------------------------
+# Post-build: generate .bin and print size
+# ---------------------------------------------------------------------------
+find_program(CMAKE_OBJCOPY arm-none-eabi-objcopy)
+find_program(CMAKE_SIZE arm-none-eabi-size)
+if(CMAKE_OBJCOPY)
+    add_custom_command(TARGET ap510dl_template POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -Obinary
+            $<TARGET_FILE:ap510dl_template>
+            $<TARGET_FILE_DIR:ap510dl_template>/ap510dl_template.bin
+        COMMENT "Generating ap510dl_template.bin")
+endif()
+if(CMAKE_SIZE)
+    add_custom_command(TARGET ap510dl_template POST_BUILD
+        COMMAND ${CMAKE_SIZE} $<TARGET_FILE:ap510dl_template>
+        COMMENT "Printing image size")
+endif()
+# Map file
+target_link_options(ap510dl_template PRIVATE
+    -Wl,-Map,$<TARGET_FILE_DIR:ap510dl_template>/ap510dl_template.map
+)

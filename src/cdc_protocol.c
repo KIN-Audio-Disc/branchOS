@@ -1,35 +1,66 @@
 #include "cdc_protocol.h"
 
+#include <stdio.h>
 #include <string.h>
 
+#include "audio_player.h"
+#include "ff.h"
+#include "fs_storage.h"
+#include "id3.h"
 #include "kin_catalog.h"
 #include "kin_catalog_format.h"
 #include "usb_cdc.h"
+#include "usb_msc.h"
 
 #define MAX_LINE 512
 
 static char s_line[MAX_LINE];
 static size_t s_line_pos;
 
+/* ---- helpers ------------------------------------------------------------ */
+
 static char *utoa10(uint32_t v, char *end) {
     char *p = end;
     *--p = '\n';
-    if (v == 0) { *--p = '0'; return p; }
-    while (v > 0) { *--p = (char)('0' + (v % 10)); v /= 10; }
+    if (v == 0) {
+        *--p = '0';
+        return p;
+    }
+    while (v > 0) {
+        *--p = (char)('0' + (v % 10));
+        v /= 10;
+    }
     return p;
 }
 
 static uint32_t parse_u32(const char **pp) {
     uint32_t v = 0;
-    while (**pp >= '0' && **pp <= '9') { v = v * 10 + (uint32_t)(**pp - '0'); (*pp)++; }
+    while (**pp >= '0' && **pp <= '9') {
+        const uint32_t digit = (uint32_t)(**pp - '0');
+        if (v > (UINT32_MAX - digit) / 10U) {
+            /* Overflow — consume remaining digits then return saturated */
+            while (**pp >= '0' && **pp <= '9')
+                (*pp)++;
+            return UINT32_MAX;
+        }
+        v = v * 10U + digit;
+        (*pp)++;
+    }
     return v;
 }
 
-static void send_ok(void) { usb_cdc_write("OK\n", 3); }
+static void send_ok(void) {
+    usb_cdc_write("OK\n", 3);
+}
 
 static void send_err(const char *msg) {
     usb_cdc_write("ERR ", 4);
     usb_cdc_write(msg, strlen(msg));
+    usb_cdc_write("\n", 1);
+}
+
+static void send_str(const char *s) {
+    usb_cdc_write(s, strlen(s));
     usb_cdc_write("\n", 1);
 }
 
@@ -40,14 +71,223 @@ static void send_u32(uint32_t v) {
     usb_cdc_write(start, (size_t)(end - start));
 }
 
-static void put_field(char *dst, size_t max, const char **pp) {
+static bool buf_put_str_escaped(char *buf, size_t *pos, size_t max, const char *s) {
+    while (*s) {
+        if (*pos + 1 > max)
+            return false;
+        if (*s == '\\' || *s == '|' || *s == '\n' || *s == '\r') {
+            if (*pos + 2 > max)
+                return false;
+            buf[(*pos)++] = '\\';
+            if (*s == '\n')
+                buf[(*pos)++] = 'n';
+            else if (*s == '\r')
+                buf[(*pos)++] = 'r';
+            else
+                buf[(*pos)++] = *s;
+            s++;
+        } else {
+            buf[(*pos)++] = *s++;
+        }
+    }
+    return true;
+}
+
+static bool buf_put_u32(char *buf, size_t *pos, size_t max, uint32_t v) {
+    if (v == 0) {
+        if (*pos + 1 > max)
+            return false;
+        buf[(*pos)++] = '0';
+        return true;
+    }
+    char rev[12];
+    int ri = 0;
+    while (v > 0) {
+        rev[ri++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    if (*pos + (size_t)ri > max)
+        return false;
+    while (ri > 0)
+        buf[(*pos)++] = rev[--ri];
+    return true;
+}
+
+static void put_field_unescape(char *dst, size_t max, const char **pp) {
     const char *p = *pp;
     size_t n = 0;
-    while (*p && *p != '|' && n + 1 < max) { dst[n++] = *p++; }
+    while (*p && *p != '|' && n + 1 < max) {
+        if (*p == '\\' && *(p + 1)) {
+            p++;
+            if (*p == 'n')
+                dst[n++] = '\n';
+            else if (*p == 'r')
+                dst[n++] = '\r';
+            else
+                dst[n++] = *p;
+            p++;
+        } else {
+            dst[n++] = *p++;
+        }
+    }
     dst[n] = '\0';
-    if (*p == '|') p++;
+    if (*p == '|')
+        p++;
     *pp = p;
 }
+
+/* ---- commands ----------------------------------------------------------- */
+
+static int handle_ping(void) {
+    send_ok();
+    return 0;
+}
+
+static int handle_info(void) {
+    send_str("KIN|AP510DL|1.0.0|" CDC_PROTOCOL_VERSION);
+    return 0;
+}
+
+static int handle_storage(void) {
+    if (!fs_storage_ready()) {
+        send_str("0|0");
+        return 0;
+    }
+    char buf[64];
+    size_t pos = 0;
+    if (!buf_put_u32(buf, &pos, sizeof(buf), (uint32_t)(fs_storage_total_bytes() >> 20)) ||
+        pos + 1 > sizeof(buf) ||
+        !buf_put_u32(buf, &pos, sizeof(buf), (uint32_t)(fs_storage_free_bytes() >> 20)) ||
+        pos + 1 > sizeof(buf)) {
+        send_err("overflow");
+        return -1;
+    }
+    buf[pos++] = '\n';
+    usb_cdc_write(buf, pos);
+    return 0;
+}
+
+static int handle_status(void) {
+    const audio_player_state_t state = audio_player_state();
+    const char *s = "STOPPED";
+    if (state == AUDIO_PLAYER_PLAYING)
+        s = "PLAYING";
+    else if (state == AUDIO_PLAYER_PAUSED)
+        s = "PAUSED";
+
+    char buf[96];
+    size_t pos = 0;
+    if (!buf_put_str_escaped(buf, &pos, sizeof(buf), s) || pos + 1 > sizeof(buf) ||
+        !buf_put_u32(buf, &pos, sizeof(buf), audio_player_position_ms()) || pos + 1 > sizeof(buf)) {
+        send_err("overflow");
+        return -1;
+    }
+    buf[pos++] = '|';
+    audio_player_info_t info;
+    if (audio_player_info(&info)) {
+        if (!buf_put_u32(buf, &pos, sizeof(buf), info.duration_ms) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+    } else {
+        buf[pos++] = '0';
+    }
+    buf[pos++] = '\n';
+    usb_cdc_write(buf, pos);
+    return 0;
+}
+
+static int handle_play(const char *line) {
+    const char *p = line + 4;
+    while (*p == ' ')
+        p++;
+
+    if (*p == '\0') {
+        audio_player_resume();
+        send_ok();
+        return 0;
+    }
+
+    const uint32_t id = parse_u32(&p);
+    const uint32_t count = kin_catalog_count();
+    for (uint32_t i = 0; i < count; i++) {
+        kin_catalog_record_t rec;
+        if (!kin_catalog_get(i, &rec))
+            continue;
+        if (rec.id != id)
+            continue;
+        if (!audio_player_load(rec.path)) {
+            send_err("load failed");
+            return -1;
+        }
+        if (!audio_player_play()) {
+            send_err("play failed");
+            return -1;
+        }
+        send_ok();
+        return 0;
+    }
+    send_err("not found");
+    return -1;
+}
+
+static int handle_pause(void) {
+    audio_player_pause();
+    send_ok();
+    return 0;
+}
+
+static int handle_stop(void) {
+    audio_player_stop();
+    send_ok();
+    return 0;
+}
+
+static int handle_next(void) {
+    audio_player_stop();
+    send_ok();
+    return 0;
+}
+
+static int handle_prev(void) {
+    audio_player_stop();
+    send_ok();
+    return 0;
+}
+
+static int handle_seek(const char *line) {
+    const char *p = line + 4;
+    while (*p == ' ')
+        p++;
+    const uint32_t pos_ms = parse_u32(&p);
+    if (!audio_player_seek(pos_ms)) {
+        send_err("seek failed");
+        return -1;
+    }
+    send_ok();
+    return 0;
+}
+
+static int handle_volume(const char *line) {
+    const char *p = line + 6;
+    while (*p == ' ')
+        p++;
+    bool neg = false;
+    if (*p == '-') {
+        neg = true;
+        p++;
+    }
+    const uint32_t abs_val = parse_u32(&p);
+    /* Clamp to the valid volume range (Q8: -60*256 .. +6*256) via saturating
+     * arithmetic on the unsigned value, avoiding signed overflow UB from -INT32_MIN. */
+    const int32_t v =
+        (abs_val > 1536U) ? (neg ? -15360 : 1536) : (neg ? -(int32_t)abs_val : (int32_t)abs_val);
+    audio_player_set_volume(v);
+    send_ok();
+    return 0;
+}
+
+/* ---- catalog CRUD ------------------------------------------------------- */
 
 static int handle_put(const char *line) {
     const char *p = line + 4;
@@ -55,33 +295,43 @@ static int handle_put(const char *line) {
     memset(&rec, 0, sizeof(rec));
 
     rec.id = parse_u32(&p);
-    if (*p != '|') { send_err("bad PUT: expected id|path|..."); return -1; }
+    if (*p != '|') {
+        send_err("bad PUT: expected id|path|...");
+        return -1;
+    }
     p++;
-    put_field(rec.path, sizeof(rec.path), &p);
-    put_field(rec.title, sizeof(rec.title), &p);
-    put_field(rec.artist, sizeof(rec.artist), &p);
-    put_field(rec.album, sizeof(rec.album), &p);
-    if (*p != '|') { send_err("bad PUT: expected |duration"); return -1; }
-    p++;
+    put_field_unescape(rec.path, sizeof(rec.path), &p);
+    put_field_unescape(rec.title, sizeof(rec.title), &p);
+    put_field_unescape(rec.artist, sizeof(rec.artist), &p);
+    put_field_unescape(rec.album, sizeof(rec.album), &p);
     rec.duration_ms = parse_u32(&p);
-    if (*p != '|') { send_err("bad PUT: expected |year"); return -1; }
+    if (*p != '|') {
+        send_err("bad PUT: expected |year");
+        return -1;
+    }
     p++;
-    rec.year = (uint16_t)parse_u32(&p);
-    if (*p != '|') { send_err("bad PUT: expected |track"); return -1; }
+    const uint32_t raw_year = parse_u32(&p);
+    rec.year = (raw_year > 65535U) ? 0U : (uint16_t)raw_year;
+    if (*p != '|') {
+        send_err("bad PUT: expected |track");
+        return -1;
+    }
     p++;
-    rec.track_number = (uint16_t)parse_u32(&p);
+    const uint32_t raw_track = parse_u32(&p);
+    rec.track_number = (raw_track > 65535U) ? 0U : (uint16_t)raw_track;
 
     if (kin_catalog_put(&rec) != KIN_CATALOG_OK) {
         send_err("catalog write failed");
         return -1;
     }
+    printf("[CDC] PUT ok id=%lu\r\n", (unsigned long)rec.id);
     send_ok();
     return 0;
 }
 
 static int handle_del(const char *line) {
     const char *p = line + 4;
-    uint32_t id = parse_u32(&p);
+    const uint32_t id = parse_u32(&p);
     if (kin_catalog_remove(id) != KIN_CATALOG_OK) {
         send_err("catalog remove failed");
         return -1;
@@ -91,56 +341,166 @@ static int handle_del(const char *line) {
 }
 
 static int handle_list(void) {
-    uint32_t count = kin_catalog_count();
-    send_u32(count);
-
-    for (uint32_t i = 0; i < count; i++) {
+    /* Count valid records first so the header count matches the lines we send.
+     * Skipping records mid-stream would desync the line-oriented CDC protocol:
+     * the host expects exactly <count> lines, and reading a partial response
+     * as the next command would corrupt the session. */
+    const uint32_t total = kin_catalog_count();
+    uint32_t valid = 0;
+    for (uint32_t i = 0; i < total; i++) {
         kin_catalog_record_t rec;
-        if (!kin_catalog_get(i, &rec)) continue;
-        send_u32(rec.id);
+        if (kin_catalog_get(i, &rec))
+            valid++;
+    }
+    send_u32(valid);
+    for (uint32_t i = 0; i < total; i++) {
+        kin_catalog_record_t rec;
+        if (kin_catalog_get(i, &rec))
+            send_u32(rec.id);
     }
     return 0;
 }
 
-static void buf_put_str(char *buf, size_t *pos, size_t max, const char *s) {
-    while (*s && *pos + 1 < max) buf[(*pos)++] = *s++;
-}
-
-static void buf_put_u32(char *buf, size_t *pos, size_t max, uint32_t v) {
-    if (v == 0) { if (*pos + 1 < max) buf[(*pos)++] = '0'; return; }
-    char rev[12]; int ri = 0;
-    while (v > 0) { rev[ri++] = (char)('0' + (v % 10)); v /= 10; }
-    while (ri > 0 && *pos + 1 < max) buf[(*pos)++] = rev[--ri];
-}
-
 static int handle_get(const char *line) {
     const char *p = line + 4;
-    uint32_t id = parse_u32(&p);
+    const uint32_t id = parse_u32(&p);
 
-    uint32_t count = kin_catalog_count();
+    const uint32_t count = kin_catalog_count();
     for (uint32_t i = 0; i < count; i++) {
         kin_catalog_record_t rec;
-        if (!kin_catalog_get(i, &rec)) continue;
-        if (rec.id != id) continue;
+        if (!kin_catalog_get(i, &rec))
+            continue;
+        if (rec.id != id)
+            continue;
 
         char buf[MAX_LINE];
         size_t pos = 0;
-
-        buf_put_u32(buf, &pos, sizeof(buf), rec.id); buf[pos++] = '|';
-        buf_put_str(buf, &pos, sizeof(buf), rec.path); buf[pos++] = '|';
-        buf_put_str(buf, &pos, sizeof(buf), rec.title); buf[pos++] = '|';
-        buf_put_str(buf, &pos, sizeof(buf), rec.artist); buf[pos++] = '|';
-        buf_put_str(buf, &pos, sizeof(buf), rec.album); buf[pos++] = '|';
-        buf_put_u32(buf, &pos, sizeof(buf), rec.duration_ms); buf[pos++] = '|';
-        buf_put_u32(buf, &pos, sizeof(buf), rec.year); buf[pos++] = '|';
-        buf_put_u32(buf, &pos, sizeof(buf), rec.track_number); buf[pos++] = '\n';
-
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.id) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.path) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.title) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.artist) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.album) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.duration_ms) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.year) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.track_number) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '\n';
         usb_cdc_write(buf, pos);
         return 0;
     }
-
     send_err("not found");
     return -1;
+}
+
+static int handle_tracks(const char *line) {
+    const char *p = line + 6;
+    while (*p == ' ')
+        p++;
+    uint32_t start = 0;
+    uint32_t limit = 100;
+    if (*p >= '0' && *p <= '9') {
+        start = parse_u32(&p);
+        while (*p == ' ')
+            p++;
+        if (*p >= '0' && *p <= '9')
+            limit = parse_u32(&p);
+    }
+
+    /* Count valid records in range first, then send the count header followed
+     * by the records — same convention as handle_list. Sending count last (as
+     * the original code did) desyncs the CDC protocol: the host has no way to
+     * know how many lines to read before seeing them. */
+    const uint32_t total = kin_catalog_count();
+    uint32_t valid = 0;
+    for (uint32_t i = start; i < total && valid < limit; i++) {
+        kin_catalog_record_t rec;
+        if (kin_catalog_get(i, &rec))
+            valid++;
+    }
+    send_u32(valid);
+
+    char buf[MAX_LINE];
+    uint32_t sent = 0;
+    for (uint32_t i = start; i < total && sent < limit; i++) {
+        kin_catalog_record_t rec;
+        if (!kin_catalog_get(i, &rec))
+            continue;
+
+        size_t pos = 0;
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.id) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.path) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.title) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.artist) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), rec.album) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.duration_ms) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.year) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), rec.track_number) || pos + 1 > sizeof(buf)) {
+            send_err("overflow");
+            return -1;
+        }
+        buf[pos++] = '\n';
+        usb_cdc_write(buf, pos);
+        sent++;
+    }
+    return 0;
 }
 
 static int handle_count(void) {
@@ -148,14 +508,57 @@ static int handle_count(void) {
     return 0;
 }
 
+static int handle_scan(void) {
+    /* On-device ID3 scan: walks /MUSIC/, reads tags, rebuilds catalog.
+     * No desktop tool needed — the device self-indexes. */
+    const uint32_t found = kin_catalog_scan();
+    printf("[CDC] SCAN: %u track(s)\r\n", (unsigned int)found);
+    send_u32(found);
+    return 0;
+}
+
+/* ---- dispatch ----------------------------------------------------------- */
+
 static void process(const char *line) {
-    if (strncmp(line, "PUT ", 4) == 0)      { handle_put(line); }
-    else if (strncmp(line, "DEL ", 4) == 0) { handle_del(line); }
-    else if (strcmp(line, "LIST") == 0)     { handle_list(); }
-    else if (strncmp(line, "GET ", 4) == 0) { handle_get(line); }
-    else if (strcmp(line, "COUNT") == 0)    { handle_count(); }
-    else if (strcmp(line, "PING") == 0)     { send_ok(); }
-    else if (line[0] && line[0] != '#')     { send_err("unknown command"); }
+    if (strcmp(line, "PING") == 0) {
+        handle_ping();
+    } else if (strcmp(line, "INFO") == 0) {
+        handle_info();
+    } else if (strcmp(line, "STORAGE") == 0) {
+        handle_storage();
+    } else if (strcmp(line, "STATUS") == 0) {
+        handle_status();
+    } else if (strcmp(line, "PAUSE") == 0) {
+        handle_pause();
+    } else if (strcmp(line, "STOP") == 0) {
+        handle_stop();
+    } else if (strcmp(line, "NEXT") == 0) {
+        handle_next();
+    } else if (strcmp(line, "PREV") == 0) {
+        handle_prev();
+    } else if (strncmp(line, "PLAY", 4) == 0) {
+        handle_play(line);
+    } else if (strncmp(line, "SEEK", 4) == 0) {
+        handle_seek(line);
+    } else if (strncmp(line, "VOLUME", 6) == 0) {
+        handle_volume(line);
+    } else if (strncmp(line, "PUT ", 4) == 0) {
+        handle_put(line);
+    } else if (strncmp(line, "DEL ", 4) == 0) {
+        handle_del(line);
+    } else if (strcmp(line, "LIST") == 0) {
+        handle_list();
+    } else if (strncmp(line, "GET ", 4) == 0) {
+        handle_get(line);
+    } else if (strncmp(line, "TRACKS", 6) == 0) {
+        handle_tracks(line);
+    } else if (strcmp(line, "COUNT") == 0) {
+        handle_count();
+    } else if (strcmp(line, "SCAN") == 0 || strcmp(line, "RESCAN") == 0) {
+        handle_scan();
+    } else if (line[0] && line[0] != '#') {
+        send_err("unknown command");
+    }
 }
 
 static void rx(const uint8_t *data, size_t len) {
@@ -176,4 +579,9 @@ static void rx(const uint8_t *data, size_t len) {
 void cdc_protocol_init(void) {
     s_line_pos = 0;
     usb_cdc_set_rx_callback(rx);
+}
+
+void cdc_protocol_notify_library_changed(void) {
+}
+void cdc_protocol_notify_playback_changed(void) {
 }

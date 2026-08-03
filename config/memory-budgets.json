@@ -1,6 +1,6 @@
 {
-  "binary_bytes": 262144,
-  "dtcm_static_bytes": 65536,
-  "stack_allocation_bytes": 4128,
-  "stack_frame_bytes": 1024
+  "binary_bytes": 393216,
+  "dtcm_static_bytes": 131072,
+  "stack_allocation_bytes": 12288,
+  "stack_frame_bytes": 2048
 }

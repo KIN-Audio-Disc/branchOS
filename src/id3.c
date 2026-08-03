@@ -333,13 +333,15 @@ static void store_text_frame(const id3_reader_t *reader, const char *id, uint32_
     }
 
     /*
-     * v2.2 uses three-character ids, v2.3/v2.4 four. Comparing the leading
-     * three covers both, and no pair of frames we care about collides there.
+     * v2.2 uses three-character ids, v2.3/v2.4 four. Most frames share the
+     * same leading three (TAL/TALB, TRK/TRCK, TYE/TYER, TLE/TLEN) but
+     * title (TT2 in v2.2 vs TIT2 in v2.3+) and artist (TP1 vs TPE1) do
+     * not — check for both forms explicitly so older tags are not lost.
      */
-    if ((memcmp(id, "TIT", 3) == 0)) {
+    if ((memcmp(id, "TT2", 3) == 0) || (memcmp(id, "TIT", 3) == 0)) {
         memcpy(out->title, text, sizeof(text));
-    } else if (memcmp(id, "TPE", 3) == 0) {
-        /* TPE1 is the performer; TPE2 is the album artist. Prefer TPE1. */
+    } else if ((memcmp(id, "TP1", 3) == 0) || (memcmp(id, "TPE", 3) == 0)) {
+        /* TPE1/TP1 is the performer; TPE2 is the album artist. Prefer TPE1. */
         if ((out->artist[0] == '\0') || (id[3] == '1')) {
             memcpy(out->artist, text, sizeof(text));
         }

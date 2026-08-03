@@ -26,6 +26,7 @@ void kin_device_disconnect(kin_device_t *dev);
 bool kin_device_send(kin_device_t *dev, const char *cmd);
 bool kin_device_receive_line(kin_device_t *dev, char *buf, int max_len, int timeout_ms);
 bool kin_device_ping(kin_device_t *dev);
+void kin_device_flush_input(kin_device_t *dev);
 const char *kin_device_error_string(kin_error_t err);
 
 #endif

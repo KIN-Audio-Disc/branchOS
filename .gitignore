@@ -46,14 +46,25 @@ Thumbs.db
 # Local reference copy; download it from Ambiq when needed.
 /Apollo510-Lite-EVB-Quick-Start-Guide-v2.0.pdf
 
-# Generated module sources are reproducible from nsx.lock.
+# Stale NSX module checkouts replaced by vendor/ during the vendor migration.
 /modules/ns-cmsis-nn/
 /modules/neuralspot-ble-sdk/
 /modules/nsx-ambiq-sdk/
 /modules/nsx-pmu-armv8m/
+
+# Ghidra project database is a local tool artifact; keep only text artifacts.
+/ghidra/ap510l_cm4.rep/
 
 # Ghidra project transients (session locks / decompiler temp files)
 /ghidra/*.lock
 /ghidra/*.lock~
 /ghidra/**/tmp*.ps
 desktop/build/
+
+# OpenCode local tooling (agents are tracked; node_modules is not)
+.opencode/node_modules/
+.opencode/package.json
+.opencode/package-lock.json
+
+# Personal opencode configuration (agents/ are tracked; local prefs are not)
+/opencode.json
