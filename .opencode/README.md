@@ -26,6 +26,9 @@ KIN_Apollo510D_Lite_Template/
         ├── ghidra-docs.md
         ├── ble-radio.md
         ├── usb-kdp.md
+        ├── kdp-ios.md
+        ├── kdp-desktop.md
+        ├── kdp-device-media.md
         ├── storage-media.md
         ├── audio-service.md
         ├── app-runtime.md
@@ -33,7 +36,7 @@ KIN_Apollo510D_Lite_Template/
 ```
 
 Start OpenCode from the repository root. `orchestrator-andreas` is selected
-through `default_agent`. The orchestrator may launch only the eight named
+through `default_agent`. The orchestrator may launch only the eleven named
 subagents; worker agents cannot recursively launch other agents.
 
 OpenCode discovers project agents from `.opencode/agents/`; each Markdown

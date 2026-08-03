@@ -92,22 +92,28 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 
 ## Dispatch priorities (when you start)
 
-1. **CM4 BLE controller function documentation** — 1595 `FUN_*` to go (→ @ghidra-docs)
-2. **BLE peripheral stack health** — verify `ap510_ble_poll()` / GATT services still build and run (→ @ble-radio)
-3. **USB/KDP hardening** — CDC round-trip and KDP mirroring over BLE (→ @usb-kdp)
-4. **Host test coverage** — keep `make test` green and expand host tests (→ @verification-hil)
+1. **CM4 BLE controller function documentation** — ~1130 `FUN_*` to go (→ @ghidra-docs)
+2. **KDP client wave** — iOS decoder (→ @kdp-ios), desktop mirror (→ @kdp-desktop),
+   conformance fixtures (→ @verification-hil); wire format is frozen, all unblocked
+3. **KDP device media** — on-device TEXT/BLIT rasterisation + resource sender
+   (→ @kdp-device-media, needs display_service single-writer coordination with @app-runtime)
+4. **BLE peripheral stack health** — verify `ap510_ble_poll()` / GATT services still build and run (→ @ble-radio)
+5. **Host test coverage** — keep `make test` green and expand host tests (→ @verification-hil)
 
 ## Agent roster
 
 | Agent | Domain | Status |
 |-------|--------|--------|
-| @ghidra-docs | CM4 BLE controller RE (ap510l_cm4) | 59/1672 named |
+| @ghidra-docs | CM4 BLE controller RE (ap510l_cm4) | ~102/1234 named |
 | @ble-radio | BLE peripheral stack, Cordio, miniBLE, GATT | built, needs HW regressions |
 | @usb-kdp | USB CDC/MSC, KDP protocol, desktop sync | working, needs BLE KDP |
+| @kdp-ios | KINView.swift + KDPKit Swift client | new — wave 1: decoder + renderer |
+| @kdp-desktop | raylib KDP mirror tab + replay tool | new — wave 1: mirror + replay |
+| @kdp-device-media | on-device TEXT/BLIT, glyph store, image decode, LOD sender | new — wave 2: device media |
 | @storage-media | eMMC store, FS, bond store, catalog, ID3 | working |
 | @audio-service | audio player/service | working |
 | @app-runtime | FreeRTOS runtime, WASM engine, display, input | working |
-| @verification-hil | host tests, J-Link HIL, tools | `make test` green |
+| @verification-hil | host tests, J-Link HIL, tools, KDP fixtures | `make test` green |
 
 ## Things that are DONE (don't redo)
 
@@ -115,13 +121,16 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 - CDC protocol handler (PUT, DEL, LIST, GET, COUNT, PING)
 - Catalog manager (records on FAT32/eMMC volume)
 - Desktop sync app (raylib, three-tab UI)
-- KDP encoder/transport/stream — v1 wire format frozen, running on HW over BLE
+- KDP encoder/transport/stream — v1 wire format frozen, running on HW over BLE;
+  frame pacing + MTU negotiation done (docs/KDP.md §7)
+- heliaAOT wiring — models/ + modules/audio_cmd_aot, `make model-aot`
 - miniBLE and Cordio ports in `ports/`
 - CMSIS-DSP integration, CMSIS-NN smoke test
 
 ## Things that are BLOCKED (need specific inputs)
 
-- **CM4 BLE controller RE** — ~1595 functions unnamed (→ @ghidra-docs, biggest gap)
+- **CM4 BLE controller RE** — ~1130 functions unnamed (→ @ghidra-docs, biggest gap)
+- **KDP client decoders** — unblocked now; was waiting on the frozen wire format
 - **BLE KDP mirroring on target** — needs a live BLE link and the controller RE
 - **Hardware validation** — needs the physical EVB and J-Link outside the sandbox
 
