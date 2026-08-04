@@ -7,6 +7,16 @@ pkg_check_modules(RAYLIB REQUIRED raylib)
 set(APP_NAME "KIN Sync")
 set(APP_BUNDLE_ID "com.kin.music.sync")
 
+# KDP mirror decoder/renderer. It is freestanding C11 and includes the
+# firmware's own wire sources (../src/kdp_protocol.h, ../src/kdp_transport.c)
+# so the desktop client is byte-exact by construction. Built as its own object
+# library so it gets the strict warning set without disturbing the legacy
+# main.c/kin_sync.c code.
+add_library(kin-mirror OBJECT kin_mirror.c)
+target_include_directories(kin-mirror PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(kin-mirror PRIVATE c_std_11)
+target_compile_options(kin-mirror PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 add_executable(kin-sync MACOSX_BUNDLE
     main.c
     kin_sync.c
@@ -22,9 +32,9 @@ set_target_properties(kin-sync PROPERTIES
     OUTPUT_NAME "KIN Sync"
 )
 
-target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS})
+target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_directories(kin-sync PRIVATE ${RAYLIB_LIBRARY_DIRS})
-target_link_libraries(kin-sync PRIVATE ${RAYLIB_LIBRARIES})
+target_link_libraries(kin-sync PRIVATE kin-mirror ${RAYLIB_LIBRARIES})
 
 set(ICON_SRC "${CMAKE_CURRENT_SOURCE_DIR}/build/AppIcon.icns")
 set(ICON_DST "${CMAKE_CURRENT_BINARY_DIR}/${APP_NAME}.app/Contents/Resources/AppIcon.icns")

@@ -1,3 +1,4 @@
+#include "kin_mirror.h"
 #include "kin_sync.h"
 
 #include <dirent.h>
@@ -10,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "kdp_protocol.h" /* shared KDP_CHUNK_FLAG_FINAL, same constant as kin_mirror.c */
 #include "raylib.h"
 
 #define W 940
@@ -57,7 +59,7 @@ static void draw_popup(void) {
         s_popup = PNONE;
 }
 
-typedef enum { TAB_DEVICES, TAB_LIBRARY, TAB_CATALOG } tab_t;
+typedef enum { TAB_DEVICES, TAB_LIBRARY, TAB_CATALOG, TAB_MIRROR } tab_t;
 static tab_t s_tab = TAB_DEVICES;
 
 static kin_device_t s_device;
@@ -371,8 +373,9 @@ static void draw_sidebar(void) {
     DrawText("KIN Sync", 20, 32, 22, C_MAIN);
     int y = 76;
     struct { const char *l; tab_t t; } items[] = {
-        {"Devices", TAB_DEVICES}, {"Library", TAB_LIBRARY}, {"Catalog", TAB_CATALOG}};
-    for (int i = 0; i < 3; i++) {
+        {"Devices", TAB_DEVICES}, {"Library", TAB_LIBRARY}, {"Catalog", TAB_CATALOG},
+        {"Mirror", TAB_MIRROR}};
+    for (int i = 0; i < 4; i++) {
         Rectangle r = {12, (float)y, SIDE - 24, 40};
         DrawRectangleRounded(r, 0.3f, 4, s_tab == items[i].t ? C_CARD : (Color){0,0,0,0});
         DrawText(items[i].l, 24, y + 10, 15, s_tab == items[i].t ? C_MAIN : C_DIM);
@@ -640,7 +643,424 @@ static void draw_catalog(void) {
     }
 }
 
-/* ---- Edit key handling ---- */
+/* ---- Mirror tab (KDP replay) ----
+ *
+ * KDP frames travel over BLE, not the CDC line protocol this app's other tabs
+ * use, so the Mirror tab replays the shared fixture corpus
+ * (tests/fixtures/kdp) through the byte-exact C decoder in kin_mirror.c and
+ * shows the presented 240x240 canvas. Fixtures are found in
+ * $KDP_FIXTURES_DIR, or tests/fixtures/kdp relative to the working directory.
+ */
+
+#define MIRROR_FIXTURES_MAX 128
+#define MIRROR_LIST_W 260
+
+static char s_fixtures_dir[1024];
+static char s_fixtures[MIRROR_FIXTURES_MAX][512];
+static int s_fixture_count;
+static int s_fixture_sel;
+static int s_fixture_scroll;
+
+static kin_mirror_t s_mirror;
+static bool s_mirror_loaded;
+static bool s_mirror_playing;
+static bool s_mirror_is_stream;
+static unsigned char *s_mirror_data; /* loaded fixture bytes */
+static size_t s_mirror_data_len;
+static size_t s_mirror_data_off;
+static uint32_t s_mirror_chunk_payload; /* stream non-final chunk bytes, 0 = unknown */
+static char s_mirror_json[KIN_MIRROR_JSON_CAP];
+static char s_mirror_status[256];
+static Texture2D s_mirror_tex;
+static bool s_mirror_tex_valid;
+static char s_mirror_error[256];
+
+static int find_fixtures_dir(char *out, size_t cap) {
+    const char *env = getenv("KDP_FIXTURES_DIR");
+    if (env && env[0]) {
+        snprintf(out, cap, "%s", env);
+        return 1;
+    }
+    char cwd[1024];
+    if (!getcwd(cwd, sizeof(cwd))) return 0;
+    for (int up = 0; up < 6; up++) {
+        char probe[1200];
+        snprintf(probe, sizeof(probe), "%s/tests/fixtures/kdp", cwd);
+        struct stat st;
+        if (stat(probe, &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(out, cap, "%s", probe);
+            return 1;
+        }
+        char *slash = strrchr(cwd, '/');
+        if (!slash || slash == cwd) break;
+        *slash = '\0';
+    }
+    return 0;
+}
+
+static void scan_fixtures(void) {
+    s_fixture_count = 0;
+    s_fixtures_dir[0] = '\0';
+    if (!find_fixtures_dir(s_fixtures_dir, sizeof(s_fixtures_dir))) return;
+
+    DIR *root = opendir(s_fixtures_dir);
+    if (!root) return;
+    struct dirent *de;
+    while ((de = readdir(root)) != NULL && s_fixture_count < MIRROR_FIXTURES_MAX) {
+        if (de->d_name[0] == '.') continue;
+        char sub[1200];
+        snprintf(sub, sizeof(sub), "%s/%s", s_fixtures_dir, de->d_name);
+        DIR *dir = opendir(sub);
+        if (!dir) continue;
+        struct dirent *fe;
+        while ((fe = readdir(dir)) != NULL && s_fixture_count < MIRROR_FIXTURES_MAX) {
+            size_t n = strlen(fe->d_name);
+            if (n < 4 || strcmp(fe->d_name + n - 4, ".kdp") != 0) continue;
+            snprintf(s_fixtures[s_fixture_count++], 512, "%s/%s", de->d_name, fe->d_name);
+        }
+        closedir(dir);
+    }
+    closedir(root);
+
+    /* Sort by path so playback order is deterministic. */
+    for (int i = 0; i < s_fixture_count - 1; i++) {
+        for (int j = i + 1; j < s_fixture_count; j++) {
+            if (strcmp(s_fixtures[j], s_fixtures[i]) < 0) {
+                char tmp[512];
+                snprintf(tmp, sizeof(tmp), "%s", s_fixtures[i]);
+                snprintf(s_fixtures[i], sizeof(s_fixtures[i]), "%s", s_fixtures[j]);
+                snprintf(s_fixtures[j], sizeof(s_fixtures[j]), "%s", tmp);
+            }
+        }
+    }
+}
+
+/* For a stream fixture: read a 4-byte chunk header and find the payload
+ * length. Non-final chunks of a frame all carry the fixture's chunk capacity
+ * (from the sidecar oracle's "chunk_payload", or inferred from the first two
+ * records); a FINAL chunk's payload runs to the next record, or EOF. */
+static int stream_record(const unsigned char *data, size_t len, size_t *off, size_t *payload_len) {
+    if (*off + 4 > len) return 0;
+    unsigned char seq = data[*off];
+    unsigned char index = data[*off + 1];
+    unsigned char count = data[*off + 2];
+    unsigned char flags = data[*off + 3];
+    if (count == 0 || index >= count) return 0;
+
+    if ((flags & KDP_CHUNK_FLAG_FINAL) != 0) {
+        /* Final chunk: payload runs to the next record start (index == 0). */
+        size_t p = *off + 4;
+        size_t first = len; /* EOF by default */
+        for (size_t q = p + 1; q + 4 <= len; q++) {
+            if (data[q + 1] == 0 && data[q + 2] != 0 && data[q + 2] <= 255 && data[q + 3] == 0) {
+                /* candidate: index == 0, count in 1..255, not final */
+                first = q;
+                break;
+            }
+        }
+        *payload_len = first - p;
+        *off = first;
+        return 1;
+    }
+
+    if (s_mirror_chunk_payload == 0) {
+        return -1; /* capacity unknown: need the sidecar oracle */
+    }
+    if (*off + 4 + s_mirror_chunk_payload > len) return 0;
+    *payload_len = s_mirror_chunk_payload;
+    *off += 4 + s_mirror_chunk_payload;
+    return 1;
+}
+
+/* Pull the fixture's chunk capacity out of a sidecar <name>.json oracle, if
+ * one exists next to the .kdp file. */
+static void mirror_read_sidecar_capacity(const char *path) {
+    s_mirror_chunk_payload = 0;
+    char json_path[600];
+    size_t n = strlen(path);
+    if (n < 4) return;
+    snprintf(json_path, sizeof(json_path), "%s", path);
+    json_path[n - 4] = '\0';
+    strncat(json_path, ".json", sizeof(json_path) - strlen(json_path) - 1);
+
+    FILE *f = fopen(json_path, "rb");
+    if (!f) return;
+    char buf[8192];
+    size_t got = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[got] = '\0';
+    const char *key = strstr(buf, "\"chunk_payload\"");
+    if (!key) return;
+    key = strchr(key, ':');
+    if (!key) return;
+    s_mirror_chunk_payload = (uint32_t)strtoul(key + 1, NULL, 10);
+}
+
+static void mirror_update_texture(void) {
+    const uint16_t *cv = kin_mirror_canvas(&s_mirror);
+    static uint8_t rgba[KIN_MIRROR_CANVAS_PIXELS * 4];
+    for (size_t i = 0; i < KIN_MIRROR_CANVAS_PIXELS; i++) {
+        uint16_t p = cv[i];
+        rgba[i * 4 + 0] = (uint8_t)(((p >> 11) & 0x1F) * 255 / 31);
+        rgba[i * 4 + 1] = (uint8_t)(((p >> 5) & 0x3F) * 255 / 63);
+        rgba[i * 4 + 2] = (uint8_t)((p & 0x1F) * 255 / 31);
+        rgba[i * 4 + 3] = 255;
+    }
+    Image img = {0};
+    img.data = rgba;
+    img.width = KIN_MIRROR_CANVAS_WIDTH;
+    img.height = KIN_MIRROR_CANVAS_HEIGHT;
+    img.mipmaps = 1;
+    img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+    if (!s_mirror_tex_valid) {
+        s_mirror_tex = LoadTextureFromImage(img);
+        SetTextureFilter(s_mirror_tex, TEXTURE_FILTER_POINT);
+        s_mirror_tex_valid = true;
+    } else {
+        UpdateTexture(s_mirror_tex, rgba);
+    }
+}
+
+static void mirror_restart(void) {
+    if (!s_mirror_loaded) return;
+    kin_mirror_init(&s_mirror);
+    s_mirror_data_off = 0;
+    s_mirror_playing = 0;
+    s_mirror_json[0] = '\0';
+    s_mirror_error[0] = '\0';
+    if (s_mirror_tex_valid) {
+        static uint8_t black[KIN_MIRROR_CANVAS_PIXELS * 4];
+        memset(black, 0, sizeof(black));
+        UpdateTexture(s_mirror_tex, black);
+    }
+}
+
+static void mirror_load_index(int idx) {
+    if (idx < 0 || idx >= s_fixture_count) return;
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", s_fixtures_dir, s_fixtures[idx]);
+
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        popup(PERR, "Mirror", "Cannot open %s", path);
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0 || (unsigned long)sz > 64UL * 1024UL * 1024UL) {
+        fclose(f);
+        popup(PERR, "Mirror", "Fixture too large: %s", path);
+        return;
+    }
+    unsigned char *data = (unsigned char *)malloc((size_t)sz + 1);
+    if (!data) {
+        fclose(f);
+        popup(PERR, "Mirror", "Out of memory loading %s", path);
+        return;
+    }
+    size_t got = fread(data, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) {
+        free(data);
+        popup(PERR, "Mirror", "Short read on %s", path);
+        return;
+    }
+    data[sz] = 0;
+
+    if (s_mirror_data) free(s_mirror_data);
+    s_mirror_data = data;
+    s_mirror_data_len = (size_t)sz;
+    s_fixture_sel = idx;
+    s_mirror_is_stream = strncmp(s_fixtures[idx], "streams/", 8) == 0;
+    s_mirror_loaded = true;
+    mirror_read_sidecar_capacity(path);
+    mirror_restart();
+}
+
+static void mirror_load_dropped_file(const char *path) {
+    /* Inject a dropped .kdp file into the list (under a "drop/" pseudo-dir). */
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    for (int i = 0; i < s_fixture_count; i++) {
+        if (strstr(s_fixtures[i], base)) {
+            mirror_load_index(i);
+            return;
+        }
+    }
+    if (s_fixture_count < MIRROR_FIXTURES_MAX) {
+        snprintf(s_fixtures[s_fixture_count++], 512, "drop/%s", base);
+        mirror_load_index(s_fixture_count - 1);
+    }
+}
+
+/* Feed chunks until one frame completes (or the fixture runs out). */
+static void mirror_feed_tick(void) {
+    if (!s_mirror_loaded || !s_mirror_playing) return;
+    int guard = 0;
+    while (guard++ < 8192 && s_mirror_data_off < s_mirror_data_len) {
+        kin_mirror_event_t ev = KIN_MIRROR_EVENT_NONE;
+        if (s_mirror_is_stream) {
+            size_t off = s_mirror_data_off;
+            size_t plen = 0;
+            int r = stream_record(s_mirror_data, s_mirror_data_len, &off, &plen);
+            if (r < 0) {
+                snprintf(s_mirror_error, sizeof(s_mirror_error),
+                         "Stream chunk payload unknown - add \"chunk_payload\" to the "
+                         "sidecar .json oracle");
+                s_mirror_playing = 0;
+                return;
+            }
+            if (r == 0 || off < s_mirror_data_off + 4) {
+                s_mirror_playing = 0;
+                return;
+            }
+            ev = kin_mirror_feed_chunk(&s_mirror, s_mirror_data + s_mirror_data_off,
+                                       (off - s_mirror_data_off));
+            s_mirror_data_off = off;
+        } else {
+            ev = kin_mirror_feed_frame(&s_mirror, s_mirror_data + s_mirror_data_off,
+                                       s_mirror_data_len - s_mirror_data_off);
+            s_mirror_data_off = s_mirror_data_len;
+        }
+        if (ev != KIN_MIRROR_EVENT_NONE) {
+            if (ev == KIN_MIRROR_EVENT_FRAME_RENDERED) mirror_update_texture();
+            kin_mirror_ops_to_json(&s_mirror, s_mirror_json, sizeof(s_mirror_json));
+            if (s_mirror_data_off >= s_mirror_data_len) s_mirror_playing = 0;
+            return;
+        }
+    }
+    if (s_mirror_data_off >= s_mirror_data_len) s_mirror_playing = 0;
+}
+
+static void draw_wrapped_text(const char *text, int x, int y, int width, int font_size, int max_lines) {
+    int line = 0;
+    while (*text && line < max_lines) {
+        const char *space = NULL;
+        const char *p = text;
+        while (*p && *p != '\n' && MeasureText(TextFormat("%.*s", (int)(p - text) + 1, text),
+                                               font_size) <= width) {
+            if (*p == ' ') space = p;
+            p++;
+        }
+        if (p == text) { /* single char wider than the box */
+            p = text + 1;
+        } else if (*p != '\0' && *p != '\n' && space && space > text) {
+            p = space;
+        }
+        DrawText(TextFormat("%.*s", (int)(p - text), text), x, y + line * (font_size + 4),
+                 font_size, C_DIM);
+        if (*p == '\n') p++;
+        text = p;
+        line++;
+    }
+}
+
+static void draw_mirror(void) {
+    int x = SIDE + 24, y = 32;
+    DrawText("Mirror", x, y, 28, C_MAIN);
+    y += 40;
+    DrawText("KDP display list replay (tests/fixtures/kdp)", x, y, 13, C_DIM);
+    y += 22;
+
+    if (s_fixture_count == 0) {
+        DrawText("No fixtures found. Create tests/fixtures/kdp/", x, y, 14, C_DIM);
+        y += 20;
+        DrawText("(streams/*.kdp, frames/*.kdp) or set $KDP_FIXTURES_DIR.", x, y, 14, C_DIM);
+        return;
+    }
+
+    /* Fixture list. */
+    DrawText("Fixtures", x, y, 14, C_MAIN);
+    y += 22;
+    int list_h = 220;
+    float wheel = GetMouseWheelMove();
+    if (CheckCollisionPointRec(GetMousePosition(),
+                               (Rectangle){(float)x, (float)y, MIRROR_LIST_W, (float)list_h})) {
+        s_fixture_scroll -= (int)wheel * 20;
+    }
+    int list_rows = list_h / 20;
+    int max_scroll = s_fixture_count > list_rows ? (s_fixture_count - list_rows) * 20 : 0;
+    if (s_fixture_scroll < 0) s_fixture_scroll = 0;
+    if (s_fixture_scroll > max_scroll) s_fixture_scroll = max_scroll;
+
+    for (int i = 0; i < s_fixture_count; i++) {
+        int ry = y - s_fixture_scroll + i * 20;
+        if (ry < y - 20 || ry > y + list_h) continue;
+        bool sel = (i == s_fixture_sel);
+        Rectangle r = {(float)x, (float)ry, MIRROR_LIST_W, 19};
+        if (sel) DrawRectangleRec(r, C_FIELD);
+        DrawText(TextFormat("%s%s", s_fixtures[i], sel ? "  <" : ""), x + 6, ry + 3, 12,
+                 sel ? C_MAIN : C_DIM);
+        if (!sel && CheckCollisionPointRec(GetMousePosition(), r) && IsMouseButtonPressed(0)) {
+            mirror_load_index(i);
+        }
+    }
+
+    /* Controls. */
+    int cy = y + list_h + 10;
+    const char *play_label = s_mirror_playing ? "Pause" : "Play";
+    Rectangle pb = {(float)x, (float)cy, 70, 30};
+    DrawRectangleRounded(pb, 0.4f, 4, C_BLUE);
+    DrawText(play_label, (int)pb.x + 18, (int)pb.y + 8, 13, WHITE);
+    Rectangle sb = {(float)(x + 80), (float)cy, 70, 30};
+    DrawRectangleRounded(sb, 0.4f, 4, C_BLUE);
+    DrawText("Step", (int)sb.x + 17, (int)sb.y + 8, 13, WHITE);
+    Rectangle rb = {(float)(x + 160), (float)cy, 84, 30};
+    DrawRectangleRounded(rb, 0.4f, 4, C_BLUE);
+    DrawText("Restart", (int)rb.x + 12, (int)rb.y + 8, 13, WHITE);
+
+    if (!s_mirror_loaded) {
+        DrawText("Select a fixture to start.", x, cy + 40, 14, C_DIM);
+        return;
+    }
+    if (CheckCollisionPointRec(GetMousePosition(), pb) && IsMouseButtonPressed(0)) {
+        if (!s_mirror_playing && s_mirror_data_off >= s_mirror_data_len) mirror_restart();
+        s_mirror_playing = !s_mirror_playing;
+    }
+    if (CheckCollisionPointRec(GetMousePosition(), sb) && IsMouseButtonPressed(0)) {
+        s_mirror_playing = 0;
+        if (s_mirror_data_off >= s_mirror_data_len) mirror_restart();
+        s_mirror_playing = 1;
+        mirror_feed_tick();
+        s_mirror_playing = 0;
+    }
+    if (CheckCollisionPointRec(GetMousePosition(), rb) && IsMouseButtonPressed(0)) {
+        mirror_restart();
+    }
+
+    if (s_mirror_error[0]) {
+        DrawText(s_mirror_error, x, cy + 40, 12, C_RED);
+    }
+
+    /* Canvas. */
+    const kin_mirror_stats_t *st = kin_mirror_stats(&s_mirror);
+    float scale = 1.6f;
+    Vector2 pos = {(float)(SIDE + 310), 70};
+    if (s_mirror_tex_valid) {
+        DrawRectangle((int)pos.x - 4, (int)pos.y - 4, (int)(240 * scale) + 8,
+                      (int)(240 * scale) + 8, C_CARD);
+        DrawRectangleLines((int)pos.x - 4, (int)pos.y - 4, (int)(240 * scale) + 8,
+                           (int)(240 * scale) + 8, C_LINE);
+        DrawTextureEx(s_mirror_tex, pos, 0, scale, WHITE);
+    }
+
+    /* Status + stats. */
+    int sx = (int)pos.x;
+    int sy = (int)pos.y + (int)(240 * scale) + 14;
+    snprintf(s_mirror_status, sizeof(s_mirror_status), "%s  |  frame %llu  |  presented %llu"
+             "  incomplete %llu  dropped %llu  ops %llu",
+             s_mirror_playing ? "playing" : "paused",
+             (unsigned long long)kin_mirror_frame_index(&s_mirror),
+             (unsigned long long)st->frames_presented,
+             (unsigned long long)st->frames_incomplete, (unsigned long long)st->stale_dropped,
+             (unsigned long long)st->ops_decoded);
+    DrawText(s_mirror_status, sx, sy, 13, C_MAIN);
+    sy += 20;
+    if (s_mirror_json[0]) {
+        draw_wrapped_text(s_mirror_json, sx, sy, W - sx - 24, 12, 9);
+    }
+}
 
 static void handle_edit_input(void) {
     if (s_edit_index < 0) return;
@@ -697,6 +1117,11 @@ int main(void) {
 
     memset(&s_device, 0, sizeof(s_device));
     s_device.fd = -1;
+    scan_fixtures();
+    if (s_fixture_count > 0) {
+        mirror_load_index(0); /* preload the first fixture so Mirror is instant */
+        s_mirror_playing = 0;
+    }
 
     while (!WindowShouldClose()) {
         poll_connect();
@@ -714,6 +1139,30 @@ int main(void) {
 
         handle_edit_input();
 
+        /* Mirror tab: pace the KDP replay and accept dropped fixtures. */
+        if (s_tab == TAB_MIRROR) {
+            mirror_feed_tick();
+            if (IsKeyPressed(KEY_SPACE)) {
+                if (!s_mirror_playing && s_mirror_data_off >= s_mirror_data_len) mirror_restart();
+                s_mirror_playing = !s_mirror_playing;
+            }
+            if (IsKeyPressed(KEY_RIGHT)) {
+                s_mirror_playing = 0;
+                if (s_mirror_data_off >= s_mirror_data_len) mirror_restart();
+                s_mirror_playing = 1;
+                mirror_feed_tick();
+                s_mirror_playing = 0;
+            }
+            if (IsKeyPressed(KEY_R)) mirror_restart();
+            if (IsFileDropped()) {
+                FilePathList dropped = LoadDroppedFiles();
+                if (dropped.count > 0 && dropped.paths && dropped.paths[0]) {
+                    mirror_load_dropped_file(dropped.paths[0]);
+                }
+                UnloadDroppedFiles(dropped);
+            }
+        }
+
         BeginDrawing();
         ClearBackground(C_BG);
         draw_sidebar();
@@ -721,6 +1170,7 @@ int main(void) {
         case TAB_DEVICES: draw_devices(); break;
         case TAB_LIBRARY: draw_library(); break;
         case TAB_CATALOG: draw_catalog(); break;
+        case TAB_MIRROR: draw_mirror(); break;
         }
         draw_popup();
         EndDrawing();
@@ -728,6 +1178,8 @@ int main(void) {
 
     if (s_edit_index >= 0) commit_edit();
     if (s_device.connected) kin_device_disconnect(&s_device);
+    if (s_mirror_tex_valid) UnloadTexture(s_mirror_tex);
+    if (s_mirror_data) free(s_mirror_data);
     CloseWindow();
     return 0;
 }
