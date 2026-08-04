@@ -50,10 +50,13 @@ mirrors the 240×240 UI over BLE.
 ## Mandatory reading
 
 1. `docs/KDP.md` — KDP v1 wire format and why (framebuffer is 30× over budget)
-2. `docs/ARCHITECTURE.md` — software layers and task topology
-3. `src/cdc_protocol.c` — the line protocol
-4. `src/usb_cdc.c` / `src/usb_msc.c` — the composite USB endpoints
-5. `desktop/kin_sync.c` — host-side sync
+2. `docs/DESKTOP_APP_SPEC.md` — the KIN Sync companion spec: CDC transport v2,
+   sync engine, catalog v2, UI surface. **This is the contract for all
+   desktop/CDC work; implement phases M0→M3 in order.**
+3. `docs/ARCHITECTURE.md` — software layers and task topology
+4. `src/cdc_protocol.c` — the line protocol (v1 baseline for the v2 session)
+5. `src/usb_cdc.c` / `src/usb_msc.c` — the composite USB endpoints
+6. `desktop/kin_sync.c` — host-side sync
 
 ## Key areas
 

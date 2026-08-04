@@ -23,11 +23,16 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - Store catalog file on the FAT32 / eMMC volume
 - Add, edit, delete operations with image + metadata
 
-**Desktop sync app** (raylib, C) ✅ DONE
+**Desktop sync app** (raylib, C) ✅ DONE (v1 surface) / 🚧 v2 per spec
 - Communicates over USB CDC
 - Three-tab UI: Devices, Library, Catalog
 - Device scanning, connection, ping verification
 - Apple-like clean design
+- **Contract: `docs/DESKTOP_APP_SPEC.md`** — iTunes-class wired companion:
+  transport v2 (sessions, checksums, resume), two-way sync engine, catalog
+  v2 (genre/disc/rating/play counts), playlists, capacity planning, safe
+  eject; phased M0 transport → M1 sync/library → M2 metadata/playlists →
+  M3 community surface
 
 **MP3 playback** — dr_mp3 decoder, I2S DMA output, smooth volume
 - [ ] Integrate dr_mp3 single-file decoder
