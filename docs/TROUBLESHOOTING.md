@@ -58,6 +58,36 @@ The SWO viewer attaches after programming and startup. Wait for the next uptime
 heartbeat. If none appears, check the 48 MHz TPIU setting, probe selection, and
 run `make PROBE=<serial> hil-test` for a bounded diagnostic.
 
+## `ble-hil-test` fails with "missing SWO success markers: application, bluetooth"
+
+Root cause (verified 2026-08-07 with J-Link 1160003512 on the v1.4.0 image):
+
+- The app never enables SWO/ITM. `main()` calls only `am_bsp_low_power_init()`;
+  `am_bsp_debug_printf_enable()` is never called, and the BSP's
+  `g_ePrintInterface` defaults to `AM_BSP_PRINT_IF_NONE`. `printf()` output
+  therefore goes nowhere, so the SWO harness can never see the
+  `CMSIS-NN smoke test: PASS` or `[HIL] ... BLE advertising started` markers.
+- This predates the vendor migration (the pre-`4250fec` firmware had the same
+  `[HIL]` heartbeat code and no SWO enable), so the SWO stage of
+  `ble-hil-test` is broken-by-design on this repo lineage, not a regression.
+- Simply calling `am_bsp_debug_printf_enable()` at boot is NOT safe: it calls
+  `am_hal_dcu_swo_enable()`, which requires the Crypto block to be powered AND
+  idle (`PWRCTRL->DEVPWRSTATUS_b.PWRSTCRYPTO==1` && `CRYPTO->HOSTCCISIDLE`).
+  At early boot the power-up has not settled, the check fails, and the BSP
+  falls into `while(1)` — a hard boot hang (observed PC frozen at the SWO
+  enable path polling `0x4000C000`).
+- The HAL build historically excluded `am_hal_tpiu.c` ("CMSIS version
+  conflict"). With the current ARMCM55 CMSIS headers TPIU builds cleanly, so
+  the exclusion can be removed (done in CMakeLists.txt) — but that alone does
+  not enable SWO.
+
+To actually fix the gate you must enable SWO/ITM robustly: power the Crypto
+block and wait for the status bit (or call the BSP enable after the PMU settles)
+before `am_bsp_debug_printf_enable()`, and add a timeout instead of the BSP's
+`while(1)`. Until then, verify BLE bring-up with `make ble-controller-check`
+and the GDB counter reads described in `docs/BLE_BRINGUP_INVESTIGATION.md`
+section 11 rather than the SWO stage.
+
 ## Firmware does not boot
 
 Confirm that the board has a compatible Ambiq secondary bootloader and that the

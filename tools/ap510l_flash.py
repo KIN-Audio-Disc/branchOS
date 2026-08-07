@@ -40,7 +40,11 @@ APOLLO330P_510L_PART = 0x11
 APOLLO510L_DEVTYPE = 0
 APOLLO510L_MRAM_2MB = 1
 DTCM_BASE = 0x20000000
-DTCM_END = 0x2003C000
+# MCU_TCM spans 0x20000000..0x20040000 in vendor/linker/apollo510l_ble.ld.
+# The linker reserves 0x2003C000..0x2003D000 for HEAP and 0x2003D000..
+# 0x20040000 for STACK, so a valid initial stack pointer can sit up to
+# 0x20040000 (e.g. 0x2003e000 = top of the .stack section).
+DTCM_END = 0x20040000
 VERSIONS = tool_versions()
 SUPPORTED_DFP_VERSION = VERSIONS["apollo_dfp"]
 SUPPORTED_FLM_SHA256 = VERSIONS["apollo_dfp_flm_sha256"]

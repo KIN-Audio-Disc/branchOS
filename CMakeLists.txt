@@ -126,8 +126,9 @@ target_link_libraries(ap510_freertos PUBLIC ap510::board_flags ap510::cmsis_core
 # Ambiq HAL library (built from SDK 5.2.0 source)
 # ---------------------------------------------------------------------------
 file(GLOB_RECURSE HAL_SOURCES "${SDK_HAL_DIR}/*.c")
-# Exclude DSI (needs ThinkSi) and TPIU (CMSIS version conflict)
-list(FILTER HAL_SOURCES EXCLUDE REGEX "am_hal_dsi\\.c$|am_hal_tpiu\\.c$")
+# Exclude DSI (needs ThinkSi) only; TPIU is required for the SWO HIL
+# printf path (am_hal_itm.c calls am_hal_tpiu_config()).
+list(FILTER HAL_SOURCES EXCLUDE REGEX "am_hal_dsi\\.c$")
 add_library(ap510_hal STATIC
     ${SDK_UTILS_DIR}/am_util_delay.c
     ${SDK_UTILS_DIR}/am_util_stdio.c

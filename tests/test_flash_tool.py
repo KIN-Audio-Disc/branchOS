@@ -69,6 +69,19 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stack pointer"):
             flash.validate_payload(payload)
 
+    def test_accepts_stack_pointer_in_linked_stack_region(self):
+        # vendor/linker/apollo510l_ble.ld reserves STACK at
+        # 0x2003D000..0x20040000; the .stack section top is 0x2003e000.
+        payload = bytearray(valid_payload())
+        struct.pack_into("<I", payload, 0, 0x2003E000)
+        flash.validate_payload(payload)
+
+    def test_rejects_stack_pointer_above_tcm_end(self):
+        payload = bytearray(valid_payload())
+        struct.pack_into("<I", payload, 0, 0x20040008)
+        with self.assertRaisesRegex(ValueError, "stack pointer"):
+            flash.validate_payload(payload)
+
     def test_rejects_non_thumb_reset_handler(self):
         payload = bytearray(valid_payload())
         struct.pack_into("<I", payload, 4, flash.FLASH_BASE + 0x20)
