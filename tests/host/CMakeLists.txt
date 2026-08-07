@@ -168,6 +168,35 @@ target_include_directories(test_ble_gatt PRIVATE
     "${PROJECT_ROOT}/tests"
 )
 
+# Audio pipeline host tests: tape-start effect, EQ preset system, and the
+# audio_service wiring + PEQ/DJM coefficient builders. All pure C, no HAL.
+add_executable(test_tape_start
+    "${PROJECT_ROOT}/src/tape_start.c"
+    "${PROJECT_ROOT}/tests/test_tape_start.c"
+)
+target_include_directories(test_tape_start PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_audio_dsp
+    "${PROJECT_ROOT}/src/audio_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
+    "${PROJECT_ROOT}/tests/test_audio_dsp.c"
+)
+target_include_directories(test_audio_dsp PRIVATE "${PROJECT_ROOT}/src")
+# aic3204_peq.c / aic3204_djm_eq.c use libm (pow/sin/cos/log10/lround).
+target_link_libraries(test_audio_dsp PRIVATE m)
+add_executable(test_audio_pipeline
+    "${PROJECT_ROOT}/src/audio_service.c"
+    "${PROJECT_ROOT}/src/aic3204_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/src/aic3204_djm_eq.c"
+    "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
+    "${PROJECT_ROOT}/tests/test_audio_pipeline.c"
+)
+target_include_directories(test_audio_pipeline PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_audio_pipeline PRIVATE m)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -185,6 +214,9 @@ set(HOST_TEST_TARGETS
     test_audio_cmd_aot
     test_kdp_fixtures
     test_ble_gatt
+    test_tape_start
+    test_audio_dsp
+    test_audio_pipeline
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -252,3 +284,6 @@ add_test(NAME audio_cmd_aot COMMAND test_audio_cmd_aot)
 add_test(NAME kdp_fixtures COMMAND test_kdp_fixtures)
 add_test(NAME miniBLE COMMAND test_miniBLE)
 add_test(NAME ble_gatt COMMAND test_ble_gatt)
+add_test(NAME tape_start COMMAND test_tape_start)
+add_test(NAME audio_dsp COMMAND test_audio_dsp)
+add_test(NAME audio_pipeline COMMAND test_audio_pipeline)

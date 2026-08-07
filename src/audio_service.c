@@ -9,21 +9,21 @@ void audio_service_init(audio_service_t *service) {
     }
 }
 
-void audio_service_bind_auda1777(audio_service_t *service, const auda1777_backend_t *backend) {
+void audio_service_bind_aic3204(audio_service_t *service, const aic3204_backend_t *backend) {
     if (service != NULL && backend != NULL) {
         service->codec = *backend;
+    }
+}
+
+void audio_service_bind_auda1777(audio_service_t *service, const auda1777_backend_t *backend) {
+    if (service != NULL && backend != NULL) {
+        service->legacy_codec = *backend;
     }
 }
 
 void audio_service_bind_pdm(audio_service_t *service, const pdm_backend_t *backend) {
     if (service != NULL && backend != NULL) {
         service->microphones = *backend;
-    }
-}
-
-void audio_service_bind_mp3(audio_service_t *service, const mp3_backend_t *backend) {
-    if (service != NULL && backend != NULL) {
-        service->mp3 = *backend;
     }
 }
 
@@ -51,6 +51,9 @@ void audio_service_process_native_event(audio_service_t *service, const native_e
 }
 
 bool audio_service_hardware_ready(const audio_service_t *service) {
-    return service != NULL && service->codec.init != NULL && service->microphones.init != NULL &&
-           service->mp3.decode != NULL && service->mp3.encode != NULL;
+    if (service == NULL) {
+        return false;
+    }
+    /* Ready when at least one codec backend is bound. */
+    return service->codec.init != NULL || service->legacy_codec.init != NULL;
 }

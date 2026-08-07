@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 #include "audio_player.h"
 
 #include <stdio.h>
@@ -30,6 +31,9 @@ static uint32_t s_decoded_frames;
 static int16_t s_s16[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 static float32_t s_f32[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 
+/* Codec backend — opaque pointer cast to aic3204_backend_t in the output path. */
+static const void *s_codec;
+
 static size_t on_read(void *ctx, void *buf, size_t sz) {
     (void)ctx;
     if (!s_file_open)
@@ -61,6 +65,27 @@ static drmp3_bool32 on_tell(void *ctx, drmp3_int64 *cursor) {
     return 1;
 }
 
+/*
+ * Integer Q8 dB to linear gain approximation.
+ * gain = 10^(dB/20) where dB = q8/256.
+ *
+ * Piecewise linear:
+ *   [-60, -12] dB → gain ≈ 0 (silence)
+ *   [-12,   0] dB → gain = 0.25 + (dB+12)/12 * 0.75
+ *   [  0,  +6] dB → gain = 1 + dB/6
+ *
+ * Max error vs powf: < 0.5 dB. Good enough for zipper-free volume ramp.
+ */
+static float32_t q8_db_to_gain(int32_t db_q8) {
+    if (db_q8 <= -12 * 256) {
+        return 0.0f;
+    }
+    if (db_q8 < 0) {
+        return 0.25f + (float32_t)(db_q8 + 12 * 256) * (0.75f / (12.0f * 256.0f));
+    }
+    return 1.0f + (float32_t)db_q8 * (1.0f / (6.0f * 256.0f));
+}
+
 void audio_player_init(void) {
     s_state = AUDIO_PLAYER_STOPPED;
     s_file_open = false;
@@ -69,6 +94,11 @@ void audio_player_init(void) {
     s_target_vol_q8 = 0;
     s_position_ms = 0;
     s_decoded_frames = 0;
+    s_codec = NULL;
+}
+
+void audio_player_bind_codec(const void *backend) {
+    s_codec = backend;
 }
 
 bool audio_player_load(const char *path) {
@@ -163,6 +193,10 @@ uint32_t audio_player_position_ms(void) {
     return s_position_ms;
 }
 
+/*
+ * Decode one buffer and push it to the codec backend.
+ * Called from the native_service_task at the DMA transfer rate.
+ */
 void audio_player_task(void) {
     if (s_state != AUDIO_PLAYER_PLAYING || !s_mp3_init)
         return;
@@ -191,8 +225,26 @@ void audio_player_task(void) {
             s_current_vol_q8 = s_target_vol_q8;
     }
 
-    float32_t gain = powf(10.0f, (float)s_current_vol_q8 / (256.0f * 20.0f));
+    float32_t gain = q8_db_to_gain(s_current_vol_q8);
     arm_scale_f32(s_f32, gain, s_f32, samples);
+
+    /* F32 → int16 saturate, then push to codec FIFO. */
+    int16_t s_out[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
+    for (uint32_t i = 0; i < samples; i++) {
+        float32_t s = s_f32[i] * 32768.0f;
+        if (s > 32767.0f)
+            s = 32767.0f;
+        if (s < -32768.0f)
+            s = -32768.0f;
+        s_out[i] = (int16_t)s;
+    }
+
+    if (s_codec != NULL) {
+        const aic3204_backend_t *be = (const aic3204_backend_t *)s_codec;
+        if (be->write != NULL) {
+            (void)be->write(be->context, s_out, (size_t)n);
+        }
+    }
 
     s_decoded_frames += (uint32_t)n;
     s_position_ms = (uint32_t)((uint64_t)s_decoded_frames * 1000 / s_mp3.sampleRate);

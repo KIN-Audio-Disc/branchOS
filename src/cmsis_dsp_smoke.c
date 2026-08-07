@@ -20,7 +20,12 @@ static const float32_t s_coeffs[DSP_SMOKE_TAPS] = {
 bool cmsis_dsp_smoke_test(void) {
     static float32_t input[DSP_SMOKE_BLOCKS + DSP_SMOKE_TAPS - 1U];
     static float32_t output[DSP_SMOKE_BLOCKS + DSP_SMOKE_TAPS - 1U];
-    static float32_t state[DSP_SMOKE_TAPS + DSP_SMOKE_BLOCKS - 1U];
+    /* Helium (MVE) arm_fir_f32 requires numTaps + 2*blockSize - 1 state
+     * words (the first blockSize words are temp data) — see the CMSIS-DSP
+     * filtering_functions.h doc for the Helium pState sizing. The scalar
+     * path only needs numTaps + blockSize - 1; the larger Helium size covers
+     * both. */
+    static float32_t state[DSP_SMOKE_TAPS + 2U * DSP_SMOKE_BLOCKS - 1U];
 
     for (uint32_t i = 0U; i < sizeof(input) / sizeof(input[0]); ++i) {
         input[i] = (i == 0U) ? 1.0f : 0.0f;

@@ -10,6 +10,7 @@
 #include "audio_cmd_aot_smoke.h"
 #include "cmsis_dsp_smoke.h"
 #include "cmsis_nn_smoke.h"
+#include "swo_debug.h"
 
 #if !defined(NS_CMSIS_NN)
 #error "This template requires AmbiqAI/ns-cmsis-nn (heliaCORE)"
@@ -21,6 +22,10 @@
 
 int main(void) {
     am_bsp_low_power_init();
+
+    /* Enable SWO/ITM debug output so printf() reaches the J-Link SWO
+     * harness.  Boot proceeds even if SWO is unavailable. */
+    (void)swo_debug_enable();
 
     printf("\r\n[INFO] Apollo510D Lite creative firmware platform\r\n");
     printf("[INFO] heliaCORE/ns-cmsis-nn %u.%u.%u\r\n", (unsigned int)NS_CMSIS_NN_VERSION_MAJOR,

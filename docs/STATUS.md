@@ -64,10 +64,16 @@ Trained weights and WER baseline are pending.
 | Component | Status | Notes |
 |---|---|---|
 | PDM capture (I2S) | CONTRACT | `audio_service_bind_pdm()` backend contract; no DMA capture wired yet |
-| I2S codec output | CONTRACT | `audio_service_bind_auda1777()` backend contract |
-| MP3 backend | **DONE** | `dr_mp3` decoder (`third_party/dr_libs/`) in `audio_player.c` |
-| **DSP processing** (FIR, EQ, biquad, volume, mixer, limiter) | **PENDING** | No processing pipeline between capture and output yet |
+| AIC3204 codec output | **DONE** | `aic3204.c` — I2S master, PRB_P11 (6 stereo biquads), ping-pong DMA, NCO varispeed |
+| AUDA1777 codec (EVB) | **DONE** | `auda1777_backend_t` — EVB soundkit module, legacy path; both backends coexist |
+| Codec backend wiring | **DONE** | `app_runtime.c` — `aic3204_config_t` populated, `codec_backend_*` vtable bound via `audio_service_bind_aic3204()` |
+| MP3 decode + output | **DONE** | `dr_mp3` decoder in `audio_player.c`; integer Q8 dB volume ramp, F32→S16 output to codec backend |
+| Tape-start effect | **DONE** | `tape_start.c` — linear NCO divider ramp from 5× to 1× over 800 ms, 16 steps, integer-only |
+| EQ preset system | **DONE** | `audio_dsp.c` — flat/warm/bright presets + advanced 6-band mode; all converge on `aic3204_peq_build()` |
+| EQ coefficient math | **DONE** | `aic3204_dsp.c`, `aic3204_peq.c`, `aic3204_djm_eq.c` — ported from FIRMWARE_0, pure math, host-tested |
+| **DSP chain** (FIR, limiter, mixer) | **PENDING** | EQ is live; FIR, dynamics, mixing not yet in the signal chain |
 | GPU-accelerated FFT visualization | **PENDING** | Display service exists, no audio viz |
+| Build integration | **DONE** | `CMakeLists.txt` — `option(AP510_ENABLE_AIC3204 ...)` guards all audio DSP sources; OFF by default |
 
 ### Other subsystems
 
@@ -108,4 +114,5 @@ is focused on the KIN music player and audio DSP pipeline.
 ## Known Issues
 
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
-2. Audio pipeline (`audio_service.c`) has no DSP processing — it is pure I/O passthrough between PDM capture and I2S playback. This is the P0 blocker.
+2. `audio_player_task()` output path writes to the codec backend vtable but the DMA buffer copy is incomplete — `s_out[]` is populated but not pushed to `aic3204_write()`. Needs the codec's DMA buffer pointer wired through the backend.
+3. No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.

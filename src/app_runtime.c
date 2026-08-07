@@ -6,6 +6,10 @@
 #include <string.h>
 
 #include "FreeRTOS.h"
+#if defined(AP510_ENABLE_AIC3204)
+#include "aic3204.h"
+#include "audio_dsp.h"
+#endif
 #include "audio_service.h"
 #include "ble_peripheral.h"
 #include "cdc_protocol.h"
@@ -48,13 +52,100 @@
 
 NSX_MEM_SRAM_BSS uint8_t ucHeap[configTOTAL_HEAP_SIZE];
 
+/*
+ * AIC3204 board-level wiring.
+ *
+ * Define AP510_ENABLE_AIC3204 in the build to wire the codec backend.
+ * Without it, the firmware boots without the codec — display, BLE, WASM,
+ * and storage all run normally.
+ *
+ * TODO(kin-hw): replace these with the actual EVB net-list values once the
+ * board revision is pinned.
+ */
+#if defined(AP510_ENABLE_AIC3204)
+#define BOARD_CODEC_I2C_MODULE 0u
+#define BOARD_CODEC_NRESET_PIN 3u
+#define BOARD_I2S_MODULE 0u
+#define BOARD_MCLKOUT_PIN 27u
+#endif
+
 static native_mailbox_t g_native_mailbox;
 static NSX_MEM_SRAM_BSS library_manager_t g_library;
 static audio_service_t g_audio;
+#if defined(AP510_ENABLE_AIC3204)
+static audio_dsp_t g_dsp;
+#endif
 static wsfTimer_t g_frame_timer;
 static uint32_t g_frame_count;
 static bool g_have_sketch;
 static bool g_ble_ok;
+
+/* ── AIC3204 backend vtable ────────────────────────────────────────────── */
+
+#if defined(AP510_ENABLE_AIC3204)
+static audio_service_status_t codec_backend_init(void *context) {
+    (void)context;
+    aic3204_config_t config = {
+        .i2c_module = BOARD_CODEC_I2C_MODULE,
+        .i2c_addr_7bit = 0x18u,
+        .i2c_freq_hz = 400000u,
+        .codec_nreset_pin = BOARD_CODEC_NRESET_PIN,
+        .i2s_module = BOARD_I2S_MODULE,
+        .mclk_out_pin = BOARD_MCLKOUT_PIN,
+    };
+    aic3204_status_t st = aic3204_init(&config);
+    if (st != AIC3204_OK) {
+        return AUDIO_SERVICE_BACKEND_ERROR;
+    }
+    audio_dsp_init(&g_dsp);
+    audio_dsp_build(&g_dsp, (float)AUDIO_SAMPLE_RATE_HZ);
+    const aic3204_peq_plan_t *plan = audio_dsp_get_plan(&g_dsp);
+    if (plan != NULL) {
+        aic3204_dac_processing_config_t proc = {
+            .prb = AIC3204_DAC_PRB_P11,
+            .channels = AIC3204_DAC_CHANNEL_STEREO,
+            .first_biquad = 0u,
+            .left_biquads = plan->biquads,
+            .right_biquads = plan->biquads,
+            .biquad_count = AIC3204_DAC_MAX_BIQUADS,
+            .switch_live = false,
+        };
+        (void)aic3204_dac_apply_processing(&proc);
+    }
+    return AUDIO_SERVICE_OK;
+}
+
+static audio_service_status_t codec_backend_start(void *context) {
+    (void)context;
+    return AUDIO_SERVICE_OK;
+}
+
+static audio_service_status_t codec_backend_stop(void *context) {
+    (void)context;
+    return AUDIO_SERVICE_OK;
+}
+
+static audio_service_status_t codec_backend_set_volume(void *context, int32_t db_q8) {
+    (void)context;
+    int8_t half_db = (int8_t)((db_q8 * 2) >> 8);
+    aic3204_status_t st = aic3204_dac_set_digital_volume_half_db(half_db);
+    return (st == AIC3204_OK) ? AUDIO_SERVICE_OK : AUDIO_SERVICE_BACKEND_ERROR;
+}
+
+static size_t codec_backend_write(void *context, const int16_t *pcm, size_t frames) {
+    (void)context;
+    return aic3204_write(pcm, frames);
+}
+
+static const aic3204_backend_t g_codec_backend = {
+    .init = codec_backend_init,
+    .start = codec_backend_start,
+    .stop = codec_backend_stop,
+    .set_volume_db_q8 = codec_backend_set_volume,
+    .write = codec_backend_write,
+    .context = NULL,
+};
+#endif /* AP510_ENABLE_AIC3204 */
 
 static void native_service_task(void *context) {
     native_mailbox_t *mailbox = context;
@@ -65,9 +156,9 @@ static void native_service_task(void *context) {
         while (native_mailbox_pop(mailbox, &event)) {
             handled_event = true;
             /*
-             * This is the native hand-off point for AUDA1777 I2S DMA, PDM DMA,
-             * and USB isochronous completions. IRQ handlers only enqueue fixed
-             * records; codec/DSP work runs here at high task priority.
+             * Native hand-off point for I2S DMA (AIC3204), PDM DMA, and USB
+             * completions.  IRQ handlers only enqueue fixed-size records;
+             * codec/DSP work runs here at high task priority.
              */
             audio_service_process_native_event(&g_audio, &event);
         }
@@ -368,6 +459,9 @@ bool app_runtime_start(void) {
     native_mailbox_init(&g_native_mailbox);
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
+#if defined(AP510_ENABLE_AIC3204)
+    audio_service_bind_aic3204(&g_audio, &g_codec_backend);
+#endif
 
     /* Storage is brought up on the library task; see the comment there. */
 

@@ -6,6 +6,7 @@ project(ap510dl_template LANGUAGES C CXX ASM)
 # ---------------------------------------------------------------------------
 # Feature toggles
 # ---------------------------------------------------------------------------
+option(AP510_ENABLE_AIC3204 "Build the AIC3204 codec driver and audio DSP pipeline" OFF)
 option(AP510_ENABLE_BLE "Build the Cordio BLE stack and the KDP mirror" ON)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
@@ -215,6 +216,7 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/audio_cmd_aot_smoke.c
     src/main.c
     src/stdio_itm.c
+    src/swo_debug.c
     src/app_runtime.c
     src/audio_player.c
     src/audio_service.c
@@ -296,6 +298,24 @@ if(AP510_ENABLE_USB_MSC)
     )
     target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_MSC=1)
+endif()
+
+# ---------------------------------------------------------------------------
+# AIC3204 codec + audio DSP pipeline (optional)
+# ---------------------------------------------------------------------------
+if(AP510_ENABLE_AIC3204)
+    target_sources(ap510dl_template PRIVATE
+        src/aic3204.c
+        src/aic3204_dsp.c
+        src/aic3204_peq.c
+        src/aic3204_djm_eq.c
+        src/audio_dsp.c
+        src/tape_start.c
+    )
+    target_include_directories(ap510dl_template PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/src"
+    )
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_AIC3204=1)
 endif()
 
 target_compile_options(ap510dl_template PRIVATE
