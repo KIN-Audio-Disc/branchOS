@@ -41,6 +41,11 @@ typedef struct {
     const gatt_attr_def_t *attrs;
     bool advertising;
     uint16_t adv_interval_ms;
+    /* 16-bit service UUID for discovery (Read By Group Type). When 0 and
+     * the declaration attr carries no uuid128, the legacy generic UUID
+     * (0x0018) is reported — set this to advertise standard services
+     * such as PACS (0x1850) / ASCS (0x184E). */
+    uint16_t service_uuid16;
 } gatt_service_t;
 
 void gatt_mini_init(void);

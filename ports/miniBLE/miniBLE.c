@@ -2,6 +2,7 @@
 #include "miniBLE.h"
 #include "gatt_mini.h"
 #include "hci_mini.h"
+#include "le_audio_services.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
 
@@ -193,6 +194,7 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     hci_mini_init(hci_evt_handler);
     hci_mini_set_acl_cb(process_acl_data);
     gatt_mini_init();
+    le_audio_services_init();
     smp_mini_init(&s_smp_config);
 
     if (device_name) {

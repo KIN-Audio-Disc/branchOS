@@ -95,7 +95,7 @@ absent.
 | **PAwR (BLE 5.4 periodic responses)** | **NO** | feature bit 5.2 = 0; no 0x2069–0x206C handlers |
 | Classic BR/EDR audio | NO | no A2DP/HFP/SBC/LC3 strings or handlers |
 | Vendor config HCI | YES | 0xFC76–0xFC88 (`vendor_update_nvds_cfg`, `vendor_set_tx_power_cfg`, ...) |
-| `SET_RSS_OPMODE` | YES | IPC system-request (not HCI), `radio_system_request_handler` 0x57fc2 |
+| `SET_RSS_OPMODE` | YES | IPC system-request (not HCI), `radio_system_request_handler` 0x57f6a (v1p4 layout; registered as opcode 0x206C in the ISO/system cmd table at 0x5cf04; was 0x57fc2 in v1p3) |
 
 Consequence for miniBLE: LE Audio (unicast CIS + broadcast BIG) is possible
 over this controller; PAwR and classic audio are not.

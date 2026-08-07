@@ -205,8 +205,9 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
             uint16_t h = s_services[i]->service_handle;
             if (h >= start && h <= end) {
                 const gatt_attr_def_t *svc_attr = &s_services[i]->attrs[0];
-                /* Service UUID = uuid128 on the declaration attr when present,
-                 * else the legacy 16-bit stand-in 0x0018. */
+                /* Service UUID = uuid128 on the declaration attr when
+                 * present, else service_uuid16 when set, else the legacy
+                 * 16-bit stand-in 0x0018. */
                 uint8_t uuid_len = attr_is_uuid128(svc_attr) ? 16 : 2;
                 if (rsp_len == 2) {
                     elem_size = 4 + uuid_len;
@@ -223,6 +224,9 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
                 if (attr_is_uuid128(svc_attr)) {
                     memcpy(rsp + rsp_len, svc_attr->uuid128, 16);
                     rsp_len += 16;
+                } else if (s_services[i]->service_uuid16 != 0) {
+                    rsp[rsp_len++] = s_services[i]->service_uuid16 & 0xFF;
+                    rsp[rsp_len++] = (s_services[i]->service_uuid16 >> 8) & 0xFF;
                 } else {
                     rsp[rsp_len++] = 0x00;
                     rsp[rsp_len++] = 0x18;

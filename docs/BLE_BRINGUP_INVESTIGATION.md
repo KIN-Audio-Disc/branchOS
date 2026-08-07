@@ -527,7 +527,7 @@ retractions, so the Ghidra DB no longer contradicts section 0.
 | `0x4defc` | `ipc_send_type_8a_payload` | opcode 0x03 READ_MEM |
 | `0x50962` | `rpmsg_mbox_rx_callback` | submits vring work |
 | `0x5096e` | `rpmsg_vring_work_handler` | |
-| `0x57fc2` | `radio_system_request_handler` | opcodes 0x00–0x05 |
+| `0x57f6a` | `radio_system_request_handler` | opcodes 0x00–0x05 (v1p4 layout; v1p3 address was 0x57fc2 — that address is mid-function in v1p4, not a function start) |
 | `0x28ac`* | `z_sys_init_run_level` | *(pre-rebase `0x5e28ac`; verify)* |
 
 ### Key controller RAM
@@ -536,7 +536,7 @@ retractions, so the Ghidra DB no longer contradicts section 0.
 |---|---|
 | `0x3c0000` | console char-out hook (init value `0x506c3` = no-op stub) |
 | `0x3c5cbc` | mailbox cb table: `+4`=ch0 cb (`0x50963`), `+8`=ch1, `+0xc`=ch2/default, args at `+0x14/18/1c` |
-| `0x3c5d3c` | **protocol handler table**: `[0]`=HCI (`0x4dc99` once registered), `[1]`=system (`0x57fc3`) |
+| `0x3c5d3c` | **protocol handler table**: `[0]`=HCI (`0x4dc99` once registered), `[1]`=system (`0x57f6b` in v1p4, was `0x57fc3` in v1p3 — Thumb ptr to `radio_system_request_handler`) |
 | `0x3c6bf6` | `radio_ctrl_thread` wake byte (1=NP, 2=NP_XO) |
 
 ---

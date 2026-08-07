@@ -10,6 +10,7 @@
 
 #include "gatt_mini.h"
 #include "hci_mini.h"
+#include "le_audio_services.h"
 #include "miniBLE.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
@@ -196,6 +197,193 @@ static void test_hci_event_parsing(void) {
     ASSERT_EQ(s_evt_count, 1);
     ASSERT_EQ(s_last_evt[0], 0x3E);
     ASSERT_EQ(s_last_evt[2], 0x01);
+}
+
+/* ---- ISO (LE Audio) HCI command encoding ---- */
+
+static void test_hci_le_set_cig_params(void) {
+    test_hci_setup();
+    static const hci_cis_params_t cis = {
+        .cis_id = 0x00,
+        .max_sdu_c_to_p = 40,
+        .max_sdu_p_to_c = 0,
+        .max_pdu_c_to_p = 6,
+        .max_pdu_p_to_c = 0,
+        .phy_c_to_p = HCI_ISO_PHY_2M,
+        .phy_p_to_c = HCI_ISO_PHY_2M,
+        .max_burst_c_to_p = 1,
+        .max_burst_p_to_c = 0,
+    };
+    const hci_cig_params_t cig = {
+        .cig_id = 0x00,
+        .sdu_interval_c_to_p = 10000,
+        .sdu_interval_p_to_c = 0,
+        .worst_case_sca = 0,
+        .packing = HCI_ISO_PACKING_SEQUENTIAL,
+        .framing = HCI_ISO_FRAMING_UNFRAMED,
+        .max_transport_latency_c_to_p = 20,
+        .max_transport_latency_p_to_c = 0,
+        .num_cis = 1,
+        .cis = &cis,
+    };
+    int ret = hci_le_set_cig_params(&cig);
+    ASSERT_EQ(ret, 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x4B);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    /* 15-byte header + 11-byte CIS block = 26 payload bytes */
+    ASSERT_EQ(pkt->len, 28);
+    /* CIG ID (payload[0] -> data[2]) */
+    ASSERT_EQ(pkt->data[2], 0x00);
+    /* SDU_Interval_C_To_P = 10000 (0x10 0x27 0x00 LE) -> payload[1..3] */
+    ASSERT_EQ(pkt->data[3], 0x10);
+    ASSERT_EQ(pkt->data[4], 0x27);
+    ASSERT_EQ(pkt->data[5], 0x00);
+    /* packing (payload[8]), framing (payload[9]) */
+    ASSERT_EQ(pkt->data[10], HCI_ISO_PACKING_SEQUENTIAL);
+    ASSERT_EQ(pkt->data[11], HCI_ISO_FRAMING_UNFRAMED);
+    /* Num_CIS (payload[14]) */
+    ASSERT_EQ(pkt->data[16], 1);
+    /* per-CIS block starts at payload[15] -> data[17] */
+    ASSERT_EQ(pkt->data[17], 0x00);      /* CIS_ID */
+    ASSERT_EQ(pkt->data[18], 0x28);      /* Max_SDU_C_To_P lo = 40 */
+    ASSERT_EQ(pkt->data[19], 0x00);
+    ASSERT_EQ(pkt->data[22], 0x06);      /* Max_PDU_C_To_P */
+    ASSERT_EQ(pkt->data[24], HCI_ISO_PHY_2M); /* PHY_C_To_P */
+    ASSERT_EQ(pkt->data[26], 0x01);      /* Max_Burst_C_To_P */
+}
+
+static void test_hci_le_create_cis(void) {
+    test_hci_setup();
+    const hci_cis_conn_t cis[] = {
+        {.cis_handle = 0x0040, .acl_handle = 0x0002},
+    };
+    int ret = hci_le_create_cis(1, cis);
+    ASSERT_EQ(ret, 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x4D);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    ASSERT_EQ(pkt->len, 7); /* 1 + 4 */
+    ASSERT_EQ(pkt->data[2], 1);
+    ASSERT_EQ(pkt->data[3], 0x40);
+    ASSERT_EQ(pkt->data[4], 0x00);
+    ASSERT_EQ(pkt->data[5], 0x02);
+    ASSERT_EQ(pkt->data[6], 0x00);
+}
+
+static void test_hci_le_remove_cig_accept_reject(void) {
+    test_hci_setup();
+    hci_le_remove_cig(0x03);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x4E);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    ASSERT_EQ(pkt->len, 3);
+    ASSERT_EQ(pkt->data[2], 0x03);
+
+    hci_le_accept_cis_request(0x0041);
+    pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x4F);
+    ASSERT_EQ(pkt->len, 4);
+    ASSERT_EQ(pkt->data[2], 0x41);
+
+    hci_le_reject_cis_request(0x0041, 0x0D);
+    pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x50);
+    ASSERT_EQ(pkt->len, 5);
+    ASSERT_EQ(pkt->data[4], 0x0D);
+}
+
+static void test_hci_le_create_bis(void) {
+    test_hci_setup();
+    const hci_big_params_t big = {
+        .big_handle = 0x00,
+        .adv_handle = 0x01,
+        .num_bis = 2,
+        .sdu_interval = 10000,
+        .max_sdu = 40,
+        .max_transport_latency = 20,
+        .rtn = 2,
+        .phy = HCI_ISO_PHY_2M,
+        .packing = HCI_ISO_PACKING_SEQUENTIAL,
+        .framing = HCI_ISO_FRAMING_UNFRAMED,
+        .encryption = 0,
+        .broadcast_code = NULL,
+    };
+    int ret = hci_le_create_bis(&big);
+    ASSERT_EQ(ret, 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x51);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    ASSERT_EQ(pkt->len, 33); /* 31 payload */
+    /* payload[0..] = data[2..] */
+    ASSERT_EQ(pkt->data[2], 0x00);  /* BIG_Handle */
+    ASSERT_EQ(pkt->data[3], 0x01);  /* Advertising_Handle */
+    ASSERT_EQ(pkt->data[4], 0x02);  /* Num_BIS */
+    ASSERT_EQ(pkt->data[5], 0x10);  /* SDU_Interval lo (payload[3]) */
+    ASSERT_EQ(pkt->data[8], 0x28);  /* Max_SDU lo = 40 (payload[6]) */
+    ASSERT_EQ(pkt->data[10], 0x14); /* Max_Transport_Latency lo = 20 (payload[8]) */
+    ASSERT_EQ(pkt->data[12], 0x02); /* RTN (payload[10]) */
+    ASSERT_EQ(pkt->data[13], HCI_ISO_PHY_2M); /* PHY (payload[11]) */
+    ASSERT_EQ(pkt->data[14], HCI_ISO_PACKING_SEQUENTIAL); /* Packing (payload[12]) */
+    ASSERT_EQ(pkt->data[16], 0x00); /* Encryption = 0 (payload[14]) */
+}
+
+static void test_hci_le_big_create_sync(void) {
+    test_hci_setup();
+    const uint8_t bis[] = {1, 2};
+    int ret = hci_le_big_create_sync(0x00, 0x0060, 0, NULL, 0, 1000, 2, bis);
+    ASSERT_EQ(ret, 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x6B);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    /* 24-byte header + 2 BIS */
+    ASSERT_EQ(pkt->len, 28);
+    ASSERT_EQ(pkt->data[2], 0x00); /* BIG_Handle */
+    ASSERT_EQ(pkt->data[3], 0x60); /* Sync_Handle lo */
+    ASSERT_EQ(pkt->data[5], 0x00); /* Encryption = 0 */
+    /* Broadcast_Code zeroed when not encrypted, at offset 6..21 */
+    for (int i = 6; i < 22; i++)
+        ASSERT_EQ(pkt->data[i], 0);
+    ASSERT_EQ(pkt->data[22], 0x00); /* MSE */
+    ASSERT_EQ(pkt->data[23], 0xE8); /* BIG_Sync_Timeout lo = 1000 */
+    ASSERT_EQ(pkt->data[24], 0x03);
+    ASSERT_EQ(pkt->data[25], 0x02); /* Num_BIS */
+    ASSERT_EQ(pkt->data[26], 1);
+    ASSERT_EQ(pkt->data[27], 2);
+}
+
+static void test_hci_le_setup_iso_data_path(void) {
+    test_hci_setup();
+    const uint8_t delay[3] = {0x00, 0x00, 0x00};
+    /* LC3: coding format 0x06, company 0, vendor 0, no codec config */
+    int ret = hci_le_setup_iso_data_path(0x0040, HCI_ISO_PATH_DIR_OUTPUT,
+                                         HCI_ISO_PATH_HCI, HCI_CODING_FORMAT_LC3,
+                                         0x0000, 0x0000, delay, NULL, 0);
+    ASSERT_EQ(ret, 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x52);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    /* 13-byte fixed payload + 0 config */
+    ASSERT_EQ(pkt->len, 15);
+    ASSERT_EQ(pkt->data[2], 0x40); /* Connection_Handle lo */
+    ASSERT_EQ(pkt->data[4], HCI_ISO_PATH_DIR_OUTPUT);
+    ASSERT_EQ(pkt->data[5], HCI_ISO_PATH_HCI);
+    ASSERT_EQ(pkt->data[6], HCI_CODING_FORMAT_LC3);
+    ASSERT_EQ(pkt->data[7], 0x00); /* Company_ID lo */
+    ASSERT_EQ(pkt->data[9], 0x00); /* Vendor_Codec_ID lo */
+    ASSERT_EQ(pkt->data[12], 0x00); /* Controller_Delay[2] */
+    ASSERT_EQ(pkt->data[13], 0x00); /* Codec_Config_Length = 0 */
+}
+
+static void test_hci_le_remove_iso_data_path(void) {
+    test_hci_setup();
+    int ret = hci_le_remove_iso_data_path(0x0040, HCI_ISO_PATH_DIR_INPUT);
+    ASSERT_EQ(ret, 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT_EQ(pkt->data[0], 0x53);
+    ASSERT_EQ(pkt->data[1], 0x20);
+    ASSERT_EQ(pkt->len, 5);
+    ASSERT_EQ(pkt->data[4], HCI_ISO_PATH_DIR_INPUT);
 }
 
 /* ========== ATT/GATT LAYER TESTS ========== */
@@ -438,6 +626,73 @@ static void test_gatt_indicate(void) {
     ASSERT_EQ(pkt->data[13], 0x33);
 }
 
+/* ---- LE Audio services (PACS + ASCS) ---- */
+
+static void test_le_audio_services_discovery(void) {
+    test_gatt_setup();
+    le_audio_services_init();
+
+    /* Discover all primary services: Read By Group Type (0x2800). */
+    uint8_t req[] = {0x10, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x28};
+    gatt_mini_process_acl(0x0042, req, 7);
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    /* Response: 0x11, len, then pairs of {start, end, uuid16} */
+    ASSERT_EQ(pkt->data[4], 0x11);
+
+    /* The PACS service (base 0x0010) and ASCS service (base 0x0020)
+     * should be found. data[0..1] = ATT payload length; data[5] = element
+     * size; 16-bit entries of 6 bytes (2+2+2) start at data[6]. */
+    int found_pacs = 0;
+    int found_ascs = 0;
+    uint16_t att_len = pkt->data[0] | (pkt->data[1] << 8);
+    for (uint16_t i = 6; i + 6 <= 4 + att_len; i += 6) {
+        uint16_t uuid = pkt->data[i + 4] | (pkt->data[i + 5] << 8);
+        if (uuid == LE_AUDIO_SVC_PACS)
+            found_pacs = 1;
+        if (uuid == LE_AUDIO_SVC_ASCS)
+            found_ascs = 1;
+    }
+    ASSERT_EQ(found_pacs, 1);
+    ASSERT_EQ(found_ascs, 1);
+}
+
+static void test_le_audio_pacs_read_pac(void) {
+    test_gatt_setup();
+    le_audio_services_init();
+
+    /* Read Sink PAC at PACS base 0x0010 + 2 = 0x0012. */
+    uint8_t req[] = {0x0A, 0x12, 0x00};
+    gatt_mini_process_acl(0x0042, req, 3);
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B); /* Read Response */
+    /* PAC record: 1 record, Audio_Channel_Allocation = 0 (mono) */
+    ASSERT_EQ(pkt->data[5], 0x01);
+    ASSERT_EQ(pkt->data[6], 0x00);
+    /* Audio_Location: Front Left = 0x00000001 (LE) */
+    ASSERT_EQ(pkt->data[10], 0x01);
+    /* Supported_Sampling_Frequencies: 48 kHz = 0x0080 */
+    ASSERT_EQ(pkt->data[14], 0x80);
+    ASSERT_EQ(pkt->data[15], 0x00);
+}
+
+static void test_le_audio_ascs_ase_ctrl_pt(void) {
+    test_gatt_setup();
+    le_audio_services_init();
+
+    /* Read Sink ASE at ASCS base 0x0020 + 2 = 0x0022 -> Idle (0x00). */
+    uint8_t req[] = {0x0A, 0x22, 0x00};
+    gatt_mini_process_acl(0x0042, req, 3);
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B);
+    ASSERT_EQ(pkt->data[5], 0x00); /* ASE_State = Idle */
+
+    /* Write ASE Control Point at ASCS base 0x0020 + 8 = 0x0028. */
+    uint8_t wreq[] = {0x12, 0x28, 0x00, 0x01, 0x03};
+    gatt_mini_process_acl(0x0042, wreq, 5);
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x13); /* Write Response */
+}
+
 /* ========== SMP LAYER TESTS ========== */
 
 static void test_smp_pairing_req(void) {
@@ -532,6 +787,15 @@ int main(void) {
     TEST("hci_le_encrypt", test_hci_le_encrypt);
     TEST("hci_event_parsing", test_hci_event_parsing);
 
+    printf("\n--- ISO (LE Audio) HCI Layer ---\n");
+    TEST("hci_le_set_cig_params", test_hci_le_set_cig_params);
+    TEST("hci_le_create_cis", test_hci_le_create_cis);
+    TEST("hci_le_remove_cig_accept_reject", test_hci_le_remove_cig_accept_reject);
+    TEST("hci_le_create_bis", test_hci_le_create_bis);
+    TEST("hci_le_big_create_sync", test_hci_le_big_create_sync);
+    TEST("hci_le_setup_iso_data_path", test_hci_le_setup_iso_data_path);
+    TEST("hci_le_remove_iso_data_path", test_hci_le_remove_iso_data_path);
+
     printf("\n--- ATT/GATT Layer ---\n");
     TEST("gatt_mtu", test_gatt_mtu);
     TEST("gatt_read_by_group", test_gatt_read_by_group);
@@ -544,6 +808,11 @@ int main(void) {
     TEST("gatt_long_write", test_gatt_long_write);
     TEST("gatt_notify", test_gatt_notify);
     TEST("gatt_indicate", test_gatt_indicate);
+
+    printf("\n--- LE Audio Services ---\n");
+    TEST("le_audio_services_discovery", test_le_audio_services_discovery);
+    TEST("le_audio_pacs_read_pac", test_le_audio_pacs_read_pac);
+    TEST("le_audio_ascs_ase_ctrl_pt", test_le_audio_ascs_ase_ctrl_pt);
 
     printf("\n--- SMP Layer ---\n");
     TEST("smp_pairing_req", test_smp_pairing_req);

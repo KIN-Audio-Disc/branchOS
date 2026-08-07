@@ -1,5 +1,36 @@
 # Project agent instructions
 
+## The product
+
+KIN is a **creative music-player platform** on the Apollo510D Lite EVB
+(Apollo510L SoC, Cortex-M55): a pocket-sized, always-offline music device with
+a 240×240 round LCD, a thumb-ring + pointer-click input, USB-C (drag-and-drop
+MSC + CDC sync), and BLE to mirror its UI to a phone or desktop for development
+and debugging.
+
+**Engineering.** A deterministic, no-malloc FreeRTOS runtime in a 1.07 MiB app
+partition. A WAMR WASM sketch drives the UI through a tiny native API onto
+NemaGFX (RGB565, 30 Hz); CMSIS-DSP/NN and heliaAOT cover the audio DSP path; a
+Cordio BLE host talks over OpenAMP/RPMsg to the installed CM4 controller — the
+binary this repo reverse-engineers in Ghidra. KDP is a display-list protocol
+that streams the 240×240 UI over BLE (~200 bytes/frame, not the 115 KB a
+framebuffer would need) — a development mirror, not a product feature.
+Development companions: **KIN Sync** (raylib desktop app) and **KINView**
+(iOS mirror terminal) for watching what the device draws.
+
+**UX and art direction.** The display is a circle and the interface is built
+for it. Interaction is physical: the thumb-ring + pointer-click are the only
+inputs, with haptic feedback per detent. The aesthetic is Apple-like clean
+design without the bloat: wired and deterministic, no cloud, no streaming,
+no DRM. The phone/desktop mirror shows the device's *own* UI decoded from KDP
+primitives — never a local copy — but it exists purely for development and
+debugging, not as a product feature.
+
+Every task in this repo — including documenting the ~1,100 unnamed CM4
+functions in Ghidra — exists to make that product real. The controller RE
+decides which BLE features are reachable: LE-only, LE Audio (ISO/CIS/BIG) yes,
+PAwR and classic audio no.
+
 ## J-Link hardware access
 
 Any command that opens or controls a SEGGER J-Link USB probe must run outside

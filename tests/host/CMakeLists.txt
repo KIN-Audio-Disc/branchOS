@@ -103,6 +103,7 @@ target_include_directories(test_wsf_os PRIVATE
 add_executable(test_miniBLE
     "${PROJECT_ROOT}/ports/miniBLE/hci_mini.c"
     "${PROJECT_ROOT}/ports/miniBLE/gatt_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/le_audio_services.c"
     "${PROJECT_ROOT}/ports/miniBLE/smp_mini.c"
     "${PROJECT_ROOT}/ports/miniBLE/miniBLE.c"
     "${PROJECT_ROOT}/tests/host/stubs/radio_mini_mock.c"
@@ -158,6 +159,15 @@ target_compile_definitions(test_kdp_fixtures PRIVATE
     KDP_FIXTURES_DIR="${PROJECT_ROOT}/tests/fixtures/kdp"
 )
 
+# BLE / LE Audio conformance: HCI ISO golden frames + LE Audio GATT service
+# layout, both fixture-driven (tests/fixtures/). Pure host test — no radio.
+add_executable(test_ble_gatt
+    "${PROJECT_ROOT}/tests/test_ble_gatt.c"
+)
+target_include_directories(test_ble_gatt PRIVATE
+    "${PROJECT_ROOT}/tests"
+)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -174,6 +184,7 @@ set(HOST_TEST_TARGETS
     test_miniBLE
     test_audio_cmd_aot
     test_kdp_fixtures
+    test_ble_gatt
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -239,3 +250,5 @@ add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
 add_test(NAME audio_cmd_aot COMMAND test_audio_cmd_aot)
 add_test(NAME kdp_fixtures COMMAND test_kdp_fixtures)
+add_test(NAME miniBLE COMMAND test_miniBLE)
+add_test(NAME ble_gatt COMMAND test_ble_gatt)

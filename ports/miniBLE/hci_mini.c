@@ -2,6 +2,7 @@
 #include "hci_mini.h"
 #include "radio_mini.h"
 
+#include <stddef.h>
 #include <string.h>
 #include <stdbool.h>
 
@@ -292,4 +293,190 @@ int hci_le_read_buffer_size(uint16_t *pkt_len, uint8_t *max_pkts) {
 
 int hci_le_set_random_addr(const uint8_t *addr) {
     return hci_send_cmd(0x2005, addr, 6);
+}
+
+/* =====================================================================
+ * ISO (LE Audio) commands — wire format per BT Core Spec v5.4 Vol 4
+ * Part E, using the BTDM v1.4.0 controller's HOST HCI table opcodes
+ * (hci_cmd_handler_table @ 0x5bca8): 0x204B/0x204D/0x2051/0x2052/0x2053.
+ * The 0x2060–0x206F range is the ISO/system table, NOT host-reachable;
+ * the terminate_big / big_create_sync / big_terminate_sync encoders
+ * below are kept for reference only and must not be sent to the host.
+ * ===================================================================== */
+
+/* 3-byte little-endian helper for microsecond SDU intervals. */
+static void put_u24(uint8_t *dst, uint32_t v) {
+    dst[0] = v & 0xFF;
+    dst[1] = (v >> 8) & 0xFF;
+    dst[2] = (v >> 16) & 0xFF;
+}
+
+int hci_le_set_cig_params(const hci_cig_params_t *p) {
+    if (p == NULL || p->num_cis == 0 || p->cis == NULL)
+        return -1;
+    /* 15-byte header + 11 bytes per CIS (final spec layout). */
+    uint8_t buf[15 + 11 * 8]; /* support up to 8 CIS in a CIG */
+    uint16_t n = 0;
+
+    buf[n++] = p->cig_id;
+    put_u24(&buf[n], p->sdu_interval_c_to_p);
+    n += 3;
+    put_u24(&buf[n], p->sdu_interval_p_to_c);
+    n += 3;
+    buf[n++] = p->worst_case_sca;
+    buf[n++] = p->packing;
+    buf[n++] = p->framing;
+    buf[n++] = p->max_transport_latency_c_to_p & 0xFF;
+    buf[n++] = (p->max_transport_latency_c_to_p >> 8) & 0xFF;
+    buf[n++] = p->max_transport_latency_p_to_c & 0xFF;
+    buf[n++] = (p->max_transport_latency_p_to_c >> 8) & 0xFF;
+    buf[n++] = p->num_cis;
+
+    for (uint8_t i = 0; i < p->num_cis && i < 8; i++) {
+        const hci_cis_params_t *c = &p->cis[i];
+        buf[n++] = c->cis_id;
+        buf[n++] = c->max_sdu_c_to_p & 0xFF;
+        buf[n++] = (c->max_sdu_c_to_p >> 8) & 0xFF;
+        buf[n++] = c->max_sdu_p_to_c & 0xFF;
+        buf[n++] = (c->max_sdu_p_to_c >> 8) & 0xFF;
+        buf[n++] = c->max_pdu_c_to_p;
+        buf[n++] = c->max_pdu_p_to_c;
+        buf[n++] = c->phy_c_to_p;
+        buf[n++] = c->phy_p_to_c;
+        buf[n++] = c->max_burst_c_to_p;
+        buf[n++] = c->max_burst_p_to_c;
+    }
+    return hci_send_cmd(HCI_LE_SET_CIG_PARAMS, buf, n);
+}
+
+int hci_le_create_cis(uint8_t num_cis, const hci_cis_conn_t *cis) {
+    if (num_cis == 0 || cis == NULL || num_cis > 16)
+        return -1;
+    uint8_t buf[1 + 4 * 16];
+    uint16_t n = 0;
+    buf[n++] = num_cis;
+    for (uint8_t i = 0; i < num_cis; i++) {
+        buf[n++] = cis[i].cis_handle & 0xFF;
+        buf[n++] = (cis[i].cis_handle >> 8) & 0xFF;
+        buf[n++] = cis[i].acl_handle & 0xFF;
+        buf[n++] = (cis[i].acl_handle >> 8) & 0xFF;
+    }
+    return hci_send_cmd(HCI_LE_CREATE_CIS, buf, n);
+}
+
+int hci_le_remove_cig(uint8_t cig_id) {
+    return hci_send_cmd(HCI_LE_REMOVE_CIG, &cig_id, 1);
+}
+
+int hci_le_accept_cis_request(uint16_t cis_handle) {
+    uint8_t p[2] = {cis_handle & 0xFF, (cis_handle >> 8) & 0xFF};
+    return hci_send_cmd(HCI_LE_ACCEPT_CIS_REQUEST, p, 2);
+}
+
+int hci_le_reject_cis_request(uint16_t cis_handle, uint8_t reason) {
+    uint8_t p[3] = {cis_handle & 0xFF, (cis_handle >> 8) & 0xFF, reason};
+    return hci_send_cmd(HCI_LE_REJECT_CIS_REQUEST, p, 3);
+}
+
+int hci_le_create_bis(const hci_big_params_t *p) {
+    if (p == NULL || (p->encryption && p->broadcast_code == NULL))
+        return -1;
+    uint8_t buf[31];
+    uint16_t n = 0;
+    buf[n++] = p->big_handle;
+    buf[n++] = p->adv_handle;
+    buf[n++] = p->num_bis;
+    put_u24(&buf[n], p->sdu_interval);
+    n += 3;
+    buf[n++] = p->max_sdu & 0xFF;
+    buf[n++] = (p->max_sdu >> 8) & 0xFF;
+    buf[n++] = p->max_transport_latency & 0xFF;
+    buf[n++] = (p->max_transport_latency >> 8) & 0xFF;
+    buf[n++] = p->rtn;
+    buf[n++] = p->phy;
+    buf[n++] = p->packing;
+    buf[n++] = p->framing;
+    buf[n++] = p->encryption;
+    if (p->encryption)
+        memcpy(&buf[n], p->broadcast_code, 16);
+    else
+        memset(&buf[n], 0, 16);
+    n += 16;
+    return hci_send_cmd(HCI_LE_CREATE_BIS, buf, n);
+}
+
+int hci_le_terminate_big(uint8_t big_handle, uint8_t reason) {
+    uint8_t p[2] = {big_handle, reason};
+    return hci_send_cmd(HCI_LE_TERMINATE_BIG, p, 2);
+}
+
+/* NOTE: BIG Create Sync (0x206B) is an ISO/system-table command, not a
+ * host HCI opcode — this encoder is kept for reference only and must not
+ * be sent to the host HCI path. */
+int hci_le_big_create_sync(uint8_t big_handle, uint16_t sync_handle,
+                           uint8_t encryption, const uint8_t *broadcast_code,
+                           uint8_t mse, uint16_t big_sync_timeout,
+                           uint8_t num_bis, const uint8_t *bis) {
+    if (num_bis == 0 || bis == NULL || num_bis > 31)
+        return -1;
+    if (encryption && broadcast_code == NULL)
+        return -1;
+    uint8_t buf[24 + 31];
+    uint16_t n = 0;
+    buf[n++] = big_handle;
+    buf[n++] = sync_handle & 0xFF;
+    buf[n++] = (sync_handle >> 8) & 0xFF;
+    buf[n++] = encryption;
+    if (encryption)
+        memcpy(&buf[n], broadcast_code, 16);
+    else
+        memset(&buf[n], 0, 16);
+    n += 16;
+    buf[n++] = mse;
+    buf[n++] = big_sync_timeout & 0xFF;
+    buf[n++] = (big_sync_timeout >> 8) & 0xFF;
+    buf[n++] = num_bis;
+    memcpy(&buf[n], bis, num_bis);
+    n += num_bis;
+    return hci_send_cmd(HCI_LE_BIG_CREATE_SYNC_SYS, buf, n);
+}
+
+int hci_le_big_terminate_sync(uint8_t big_handle) {
+    return hci_send_cmd(HCI_LE_BIG_TERMINATE_SYNC, &big_handle, 1);
+}
+
+int hci_le_setup_iso_data_path(uint16_t conn_handle, uint8_t path_dir,
+                               uint8_t path_id, uint8_t coding_format,
+                               uint16_t company_id, uint16_t vendor_codec_id,
+                               const uint8_t *controller_delay_3,
+                               const uint8_t *codec_cfg, uint8_t codec_cfg_len) {
+    uint8_t buf[16 + 255];
+    uint16_t n = 0;
+    buf[n++] = conn_handle & 0xFF;
+    buf[n++] = (conn_handle >> 8) & 0xFF;
+    buf[n++] = path_dir;
+    buf[n++] = path_id;
+    buf[n++] = coding_format;
+    buf[n++] = company_id & 0xFF;
+    buf[n++] = (company_id >> 8) & 0xFF;
+    buf[n++] = vendor_codec_id & 0xFF;
+    buf[n++] = (vendor_codec_id >> 8) & 0xFF;
+    if (controller_delay_3) {
+        memcpy(&buf[n], controller_delay_3, 3);
+    } else {
+        buf[n] = 0;
+        buf[n + 1] = 0;
+        buf[n + 2] = 0;
+    }
+    n += 3;
+    buf[n++] = codec_cfg_len;
+    if (codec_cfg_len > 0 && codec_cfg)
+        memcpy(&buf[n], codec_cfg, codec_cfg_len);
+    n += codec_cfg_len;
+    return hci_send_cmd(HCI_LE_SETUP_ISO_DATA_PATH, buf, n);
+}
+
+int hci_le_remove_iso_data_path(uint16_t conn_handle, uint8_t path_dir) {
+    uint8_t p[3] = {conn_handle & 0xFF, (conn_handle >> 8) & 0xFF, path_dir};
+    return hci_send_cmd(HCI_LE_REMOVE_ISO_DATA_PATH, p, 3);
 }
