@@ -239,9 +239,9 @@ that the renderer is outrunning the link.
 
 Still to do, in dependency order:
 
-1. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a `Canvas`
-   renderer. This is the next real piece of work; the wire format is frozen, so
-   it is unblocked.
+1. ~~**Client decoder.**~~ Done. A Swift port of `kdp_op_payload_length()`
+   (`ios/KDPKit`) plus the raylib desktop mirror (`desktop/kin_mirror.c`) both
+   render the frozen v1 format; conformance fixtures live in `tests/fixtures/`.
 2. ~~**Frame pacing.**~~ Done. `frame_timer_handler()` re-arms the timer *before*
    rendering rather than after, so the period is `max(33 ms, render)` instead of
    33 ms plus render time, and render cost no longer leaks into the cadence as
@@ -256,7 +256,14 @@ Still to do, in dependency order:
    negotiates. Before this, `frames_completed` was stuck at 0 and every frame
    was superseded mid-send, which presented on the client as a permanent
    `WAITING`.
-4. **On-device text and images.** `TEXT` and `BLIT` are mirrored to clients but
-   not rasterised on the panel; that needs a glyph store and an image decoder.
-5. **Resource sender.** The encoder can emit `RES_*`, but nothing yet chooses
-   what to send or drives LOD escalation.
+4. ~~**On-device text and images.**~~ Done. `src/kin_font.c` provides the baked
+   glyph store; `src/kdp_images.c` decodes RGB565/RGB565A with per-pixel alpha.
+   `display_service_text()` / `display_service_blit()` rasterise on the panel
+   *and* record to the stream, so a sketch's TEXT/BLIT now shows identically on
+   the device and the mirror. JPEG/PNG resources are declared but not decodable
+   on-device yet (BLIT draws nothing for them, matching the client rule).
+ 5. **Resource sender.** The encoder can emit `RES_*`, and the on-device
+    resource sender (`src/kdp_resource_sender.c`) now streams declared LOD
+    chains to connected clients behind live frames; driving it from a sketch
+    (registering assets + LOD escalation triggers) is the remaining consumer
+    step.

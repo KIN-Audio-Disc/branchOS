@@ -28,6 +28,15 @@ This project follows Semantic Versioning and records user-visible changes here.
   audiobook bookmarks, desktop EQ presets, duplicate detection, sleep timer,
   scrobble export, library backup, crossfade) so the spec's P2 pointer is
   truthful.
+- On-device KDP media path: baked 5×7 glyph store (`src/kin_font.c`), RGB565 /
+  RGB565A image decode with per-pixel alpha (`src/kdp_images.c`), and a
+  RES_DECLARE → RES_CHUNK → RES_COMMIT resource sender with a deterministic LOD
+  policy (`src/kdp_resource_sender.c`). TEXT and BLIT now rasterise on the panel
+  *and* mirror (`display_service_text/blit`), closing the KDP.md §7 item-4 gap;
+  the resource manager streams one op per frame behind live display frames.
+- Host tests for the device-media wave: `test_kin_font` (golden glyph pixels),
+  `test_blit_decode` (opaque/alpha/scale/clip + image store), and
+  `test_kdp_resource_sender` (wire sequencing, pacing, CRC-32, LOD escalation).
 
 ### Changed
 
@@ -43,6 +52,9 @@ This project follows Semantic Versioning and records user-visible changes here.
 - AGENTS.md and docs/STATUS.md refreshed with live CM4 RE progress: 1737
   functions, 685 custom-named, ~1036 `FUN_*` placeholders, 61 tags; noted the
   live Ghidra project location (sibling dir) vs the stale repo snapshot.
+- `wasm_engine.c` text/blit host imports route through `display_service_text`
+  / `display_service_blit` instead of encoding only, so sketches render on the
+  panel and the mirror identically.
 
 ### Fixed
 

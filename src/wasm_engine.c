@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "display_service.h"
-#include "kdp_stream.h"
 #include "nsx_mem.h"
 
 #if defined(AP510_ENABLE_WASM)
@@ -71,20 +70,17 @@ static void player_circle(wasm_exec_env_t execution_environment, int32_t centre_
 }
 
 /*
- * Primitives below are mirrored to the KDP stream but are not yet rasterised on
- * the device panel: text needs a glyph store and blit needs an image decoder,
- * both of which are their own projects. A sketch using them renders correctly
- * on a connected client and simply omits them locally, which is why they go
- * straight to the encoder rather than through display_service.
+ * Text and blit are rasterised on the panel AND mirrored: display_service
+ * draws the text run / image into the framebuffer and records the same op to
+ * the KDP stream, so the mirror shows exactly what the panel paints.
  */
 static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
                         int32_t font_id, int32_t size_px, int32_t rgba, uint32_t utf8_offset,
                         int32_t bytes) {
     wasm_module_inst_t instance = wasm_runtime_get_module_inst(execution_environment);
-    kdp_encoder_t *stream = kdp_stream_encoder();
     const char *text;
 
-    if (stream == NULL || bytes <= 0) {
+    if (bytes <= 0) {
         return;
     }
     /*
@@ -100,19 +96,17 @@ static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_
         return;
     }
 
-    (void)kdp_encode_text(stream, (int16_t)x, (int16_t)y, (uint8_t)font_id, (uint8_t)size_px,
-                          kdp_rgb565_from_rgba8888((uint32_t)rgba), text, (size_t)bytes);
+    display_service_text(x, y, (uint8_t)font_id, (uint8_t)size_px, (uint32_t)rgba, text,
+                         (size_t)bytes);
 }
 
 static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t width,
                         int32_t height, int32_t resource_id, int32_t alpha) {
     (void)execution_environment;
-    kdp_encoder_t *stream = kdp_stream_encoder();
-    if (stream == NULL || width <= 0 || height <= 0) {
+    if (width <= 0 || height <= 0) {
         return;
     }
-    (void)kdp_encode_blit(stream, (int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
-                          (uint16_t)resource_id, (uint8_t)alpha);
+    display_service_blit(x, y, width, height, (uint16_t)resource_id, (uint8_t)alpha);
 }
 
 static void player_log_i32(wasm_exec_env_t execution_environment, int32_t value) {

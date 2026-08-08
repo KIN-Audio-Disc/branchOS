@@ -9,8 +9,14 @@
 #include "nema_graphics.h"
 #include "nema_hal.h"
 #endif
+#include "kdp_images.h"
+#include "kdp_resource_sender.h"
 #include "kdp_stream.h"
+#include "kin_font.h"
 #include "nsx_mem.h"
+#if defined(AP510_ENABLE_KDP) && defined(AP510_ENABLE_BLE)
+#include "ble_peripheral.h"
+#endif
 
 /*
  * KDP tap.
@@ -32,6 +38,7 @@ typedef struct {
     void *mirror_context;
     uint32_t frame_number;
     bool gpu_enabled;
+    kdp_resource_manager_t resource_manager;
 #if defined(AP510_ENABLE_NEMAGFX)
     nema_buffer_t buffer;
     nema_cmdlist_t command_list;
@@ -50,6 +57,31 @@ static uint16_t rgba_to_rgb565(uint32_t rgba) {
     const uint16_t green = (uint16_t)((rgba >> 18U) & 0x3FU);
     const uint16_t blue = (uint16_t)((rgba >> 11U) & 0x1FU);
     return (uint16_t)((red << 11U) | (green << 5U) | blue);
+}
+
+/*
+ * Software rasterisers (text, blit) write directly into the framebuffer, so
+ * when the GPU path is active they must first flush any queued GPU work - a
+ * pending nema_clear/fill would otherwise execute at present() and overwrite
+ * the CPU-written pixels. After flushing, the command list is re-armed exactly
+ * as begin_frame does so later GPU ops queue on top of the software pixels.
+ * A no-op on the pure software build.
+ */
+static void display_service_software_barrier(void) {
+#if defined(AP510_ENABLE_NEMAGFX)
+    if (g_display.gpu_enabled) {
+        nema_cl_submit(&g_display.command_list);
+        nema_cl_wait(&g_display.command_list);
+        nema_buffer_flush(&g_display.buffer);
+        nema_cl_rewind(&g_display.command_list);
+        nema_cl_bind(&g_display.command_list);
+        nema_bind_dst_tex(g_display.buffer.base_phys, (int)DISPLAY_WIDTH, (int)DISPLAY_HEIGHT,
+                          NEMA_RGB565, (int)(DISPLAY_WIDTH * DISPLAY_BYTES_PER_PIXEL));
+        nema_set_clip(0, 0, (int)DISPLAY_WIDTH, (int)DISPLAY_HEIGHT);
+    }
+#else
+    /* Nothing to flush on the software-only build. */
+#endif
 }
 
 bool display_service_init(void) {
@@ -77,6 +109,8 @@ bool display_service_init(void) {
     g_display.pixels = g_software_framebuffer;
 #endif
     g_display_framebuffer_address = (uintptr_t)g_display.pixels;
+
+    kdp_resource_manager_init(&g_display.resource_manager, 128U, 0U);
     return true;
 }
 
@@ -202,7 +236,82 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
     }
 }
 
+void display_service_text(int32_t x, int32_t y, uint8_t font_id, uint8_t size_px, uint32_t rgba,
+                          const char *utf8, size_t bytes) {
+    const uint16_t colour = rgba_to_rgb565(rgba);
+
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    if (stream != NULL) {
+        (void)kdp_encode_text(stream, (int16_t)x, (int16_t)y, font_id, size_px, colour, utf8,
+                              bytes);
+    }
+
+    display_service_software_barrier();
+    kin_font_rasterize(g_display.pixels, DISPLAY_WIDTH, DISPLAY_WIDTH, DISPLAY_HEIGHT, x, y,
+                       font_id, size_px, colour, utf8, bytes);
+}
+
+void display_service_blit(int32_t x, int32_t y, int32_t width, int32_t height, uint16_t resource_id,
+                          uint8_t alpha) {
+    const kdp_image_t *image;
+
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    if (stream != NULL) {
+        (void)kdp_encode_blit(stream, (int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
+                              resource_id, alpha);
+    }
+
+    /*
+     * §4 rule 3: a BLIT of a resource with no committed, decodable LOD draws
+     * nothing. The stream op is still recorded so the mirror applies the same
+     * rule and stays in sync with the panel.
+     */
+    image = kdp_image_store_lookup(resource_id);
+    if (image == NULL) {
+        return;
+    }
+
+    display_service_software_barrier();
+    (void)kdp_images_blit(g_display.pixels, DISPLAY_WIDTH, DISPLAY_WIDTH, DISPLAY_HEIGHT, x, y,
+                          (uint16_t)width, (uint16_t)height, image, alpha);
+}
+
+bool display_service_resource_register(const kdp_resource_job_t *lods, uint8_t lod_count) {
+    return kdp_resource_manager_register(&g_display.resource_manager, lods, lod_count);
+}
+
+void display_service_resource_clear(void) {
+    kdp_resource_manager_clear(&g_display.resource_manager);
+}
+
 void display_service_present(void) {
+    /*
+     * Stream at most one resource op behind this frame before the wire frame
+     * closes, so resource bytes ride live display frames (KDP.md §4). Pacing
+     * is one op per frame by construction: the manager emits at most one
+     * RES_* per tick and the encoder blocks (not overflows) when full.
+     */
+    {
+        bool client_connected = false;
+        const kdp_transport_t *transport = kdp_stream_transport();
+        kdp_encoder_t *encoder = kdp_stream_encoder();
+
+#if defined(AP510_ENABLE_KDP) && defined(AP510_ENABLE_BLE)
+        client_connected = ap510_ble_connection_count() != 0U;
+#else
+        (void)client_connected;
+#endif
+        if (encoder != NULL) {
+            (void)kdp_resource_manager_tick(&g_display.resource_manager, encoder, client_connected,
+                                            transport == NULL ? 0U : transport->frames_dropped,
+                                            transport == NULL ? 0U : transport->frames_completed);
+        }
+    }
+
     /* Close the wire frame before the local present, so the mirror is handed to
      * the radio at the same instant the panel is updated. */
     (void)kdp_stream_end_frame();

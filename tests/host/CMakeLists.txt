@@ -226,6 +226,27 @@ target_compile_definitions(test_kdp_race PRIVATE KDP_LOCK_PTHREAD=1)
 find_package(Threads REQUIRED)
 target_link_libraries(test_kdp_race PRIVATE Threads::Threads)
 
+# KDP device media: baked glyph store (kin_font), RGB565/RGB565A image decode
+# (kdp_images), and the RES_DECLARE/CHUNK/COMMIT resource sender + LOD policy
+# (kdp_resource_sender). Pure C, host-testable.
+add_executable(test_kin_font
+    "${PROJECT_ROOT}/src/kin_font.c"
+    "${PROJECT_ROOT}/tests/test_kin_font.c"
+)
+target_include_directories(test_kin_font PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_blit_decode
+    "${PROJECT_ROOT}/src/kdp_images.c"
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/tests/test_blit_decode.c"
+)
+target_include_directories(test_blit_decode PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_kdp_resource_sender
+    "${PROJECT_ROOT}/src/kdp_resource_sender.c"
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_resource_sender.c"
+)
+target_include_directories(test_kdp_resource_sender PRIVATE "${PROJECT_ROOT}/src")
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -248,6 +269,9 @@ set(HOST_TEST_TARGETS
     test_audio_pipeline
     test_audio_player
     test_kdp_race
+    test_kin_font
+    test_blit_decode
+    test_kdp_resource_sender
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -320,3 +344,6 @@ add_test(NAME audio_dsp COMMAND test_audio_dsp)
 add_test(NAME audio_pipeline COMMAND test_audio_pipeline)
 add_test(NAME audio_player COMMAND test_audio_player)
 add_test(NAME kdp_race COMMAND test_kdp_race)
+add_test(NAME kin_font COMMAND test_kin_font)
+add_test(NAME blit_decode COMMAND test_blit_decode)
+add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)
