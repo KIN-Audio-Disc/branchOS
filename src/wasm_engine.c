@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "display_service.h"
+#include "kdp_images.h"
 #include "nsx_mem.h"
 
 #if defined(AP510_ENABLE_WASM)
@@ -114,6 +115,211 @@ static void player_log_i32(wasm_exec_env_t execution_environment, int32_t value)
     printf("[WASM] %ld\r\n", (long)value);
 }
 
+/*
+ * resource_register: declare a multi-LOD resource for streaming to connected
+ * clients (the RES_DECLARE -> RES_CHUNK* -> RES_COMMIT sequence, paced one op
+ * per frame behind the live display) and make it drawable on the panel.
+ *
+ * Sketch side (platform/wasm/player_api.h):
+ *   typedef struct {
+ *       int32_t  width;   // this LOD's pixel width
+ *       int32_t  height;  // this LOD's pixel height
+ *       uint32_t offset;  // guest linear-memory offset of this LOD's payload
+ *       int32_t  length;  // payload bytes
+ *   } player_resource_lod_t;
+ *
+ *   player_resource_register(resource_id, kind, format, lod_count, lods);
+ *
+ * `kind` and `format` are the KDP wire constants from src/kdp_protocol.h
+ * (kind: image=0, glyph_atlas=1; format: rgb565=0, rgb565a=1, jpeg=2,
+ * png=3). `lods` points at `lod_count` descriptors, LOD 0 first; each
+ * descriptor's payload lives in the sketch's own WASM linear memory.
+ *
+ * The payloads are COPIED into firmware-owned static storage before this
+ * returns: the resource manager keeps its job pointers for its whole
+ * lifetime and a hot reload destroys the WASM module (and its linear
+ * memory), so a guest pointer would dangle after the first reload. LOD 0 is
+ * streamed first and the chain escalates as the link allows
+ * (src/kdp_resource_sender.h). The highest LOD whose format the panel can
+ * decode is also registered in the on-device image store, so a later blit()
+ * of this resource id draws on the panel.
+ *
+ * Example (a 16x16 thumbnail and a 32x32 full LOD of an RGB565 disc):
+ *   static uint16_t thumb[16 * 16], full[32 * 32];
+ *   static player_resource_lod_t lods[2];
+ *   ...
+ *   lods[0].width = 16; lods[0].height = 16;
+ *   lods[0].offset = (uint32_t)(uintptr_t)thumb;
+ *   lods[0].length = sizeof(thumb);
+ *   lods[1].width = 32; lods[1].height = 32;
+ *   lods[1].offset = (uint32_t)(uintptr_t)full;
+ *   lods[1].length = sizeof(full);
+ *   player_resource_register(1, 0, 0, 2, lods);  // id=1, image, rgb565
+ * (The table is filled at runtime, not as a static initializer: clang rejects
+ * pointer-to-integer casts in constant expressions.)
+ */
+#define WASM_RESOURCE_MAX_LOD_BYTES 4096U
+
+/* The chain the manager keeps (no copy), pointing into the payload arena. */
+static kdp_resource_job_t g_wasm_resource_jobs[KDP_RESOURCE_SENDER_MAX_LODS];
+static NSX_MEM_SRAM_BSS uint8_t
+    g_wasm_resource_payloads[KDP_RESOURCE_SENDER_MAX_LODS][WASM_RESOURCE_MAX_LOD_BYTES];
+
+/* Descriptor ABI. Layout must match platform/wasm/player_api.h
+ * player_resource_lod_t (16 bytes, 4-byte aligned). */
+typedef struct {
+    int32_t width;
+    int32_t height;
+    uint32_t offset;
+    int32_t length;
+} player_resource_lod_t;
+
+/* Read one 16-byte descriptor byte-wise (strict-alignment safe). */
+static void wasm_resource_lod_read(const uint8_t *desc, int32_t *width, int32_t *height,
+                                   uint32_t *payload_offset, int32_t *length) {
+    (void)memcpy(width, desc + 0, 4U);
+    (void)memcpy(height, desc + 4U, 4U);
+    (void)memcpy(payload_offset, desc + 8U, 4U);
+    (void)memcpy(length, desc + 12U, 4U);
+}
+
+/* Payload bytes a job's declared format requires - mirrors the length check
+ * in kdp_images_blit() so the panel never keeps a payload that would fail at
+ * draw time. */
+static uint64_t wasm_resource_payload_bytes(const kdp_resource_job_t *job) {
+    const uint64_t pixels = (uint64_t)job->width * (uint64_t)job->height;
+    return pixels * 2U + (job->format == (uint8_t)KDP_RES_FMT_RGB565A ? pixels : 0U);
+}
+
+/* Pick the highest LOD the panel can draw: decodable format and a payload at
+ * least as long as the format requires. Returns false when no LOD qualifies -
+ * blit() then draws nothing, the documented behaviour for an undecodable
+ * resource. */
+static bool wasm_resource_panel_image(const kdp_resource_job_t *jobs, uint8_t lod_count,
+                                      kdp_image_t *out) {
+    uint8_t i;
+
+    for (i = lod_count; i > 0U; --i) {
+        const kdp_resource_job_t *job = &jobs[i - 1U];
+
+        if (!kdp_image_format_supported(job->format)) {
+            continue;
+        }
+        if ((uint64_t)job->byte_length < wasm_resource_payload_bytes(job)) {
+            continue;
+        }
+        if (out != NULL) {
+            out->resource_id = job->resource_id;
+            out->width = job->width;
+            out->height = job->height;
+            out->format = job->format;
+            out->data = job->data;
+            out->byte_length = job->byte_length;
+            out->in_use = false; /* the store owns this flag */
+        }
+        return true;
+    }
+    return false;
+}
+
+static void player_resource_register(wasm_exec_env_t execution_environment, int32_t resource_id,
+                                     int32_t kind, int32_t format, int32_t lod_count,
+                                     uint32_t lods_offset) {
+    wasm_module_inst_t instance = wasm_runtime_get_module_inst(execution_environment);
+    const uint8_t *descs;
+    uint8_t i;
+
+    if (lod_count < 1 || lod_count > (int32_t)KDP_RESOURCE_SENDER_MAX_LODS) {
+        return;
+    }
+    if (resource_id < 0 || resource_id > 0xFFFF) {
+        return;
+    }
+    if (kind != (int32_t)KDP_RES_KIND_IMAGE && kind != (int32_t)KDP_RES_KIND_GLYPH_ATLAS) {
+        return;
+    }
+    if (format != (int32_t)KDP_RES_FMT_RGB565 && format != (int32_t)KDP_RES_FMT_RGB565A &&
+        format != (int32_t)KDP_RES_FMT_JPEG && format != (int32_t)KDP_RES_FMT_PNG) {
+        return;
+    }
+
+    /*
+     * Bounds-check the descriptor table against the sandbox before touching
+     * it, exactly like player_text does for its string: the guest could point
+     * anywhere in (or out of) linear memory.
+     */
+    if (!wasm_runtime_validate_app_addr(
+            instance, lods_offset, (uint64_t)lod_count * (uint64_t)sizeof(player_resource_lod_t))) {
+        return;
+    }
+    descs = (const uint8_t *)wasm_runtime_addr_app_to_native(instance, lods_offset);
+    if (descs == NULL) {
+        return;
+    }
+
+    /* Pass 1: validate every descriptor and guest payload range up front, so
+     * a bad chain is rejected whole and the manager never sees a partial job. */
+    for (i = 0U; i < (uint8_t)lod_count; ++i) {
+        int32_t width;
+        int32_t height;
+        uint32_t payload_offset;
+        int32_t length;
+
+        wasm_resource_lod_read(&descs[(size_t)i * sizeof(player_resource_lod_t)], &width, &height,
+                               &payload_offset, &length);
+        if (width <= 0 || height <= 0 || width > 0xFFFF || height > 0xFFFF || length <= 0 ||
+            length > (int32_t)WASM_RESOURCE_MAX_LOD_BYTES) {
+            return;
+        }
+        if (!wasm_runtime_validate_app_addr(instance, payload_offset, (uint32_t)length)) {
+            return;
+        }
+    }
+
+    /* Pass 2: copy each payload into firmware-owned static storage and build
+     * the job chain the resource manager will stream. */
+    for (i = 0U; i < (uint8_t)lod_count; ++i) {
+        const uint8_t *desc = &descs[(size_t)i * sizeof(player_resource_lod_t)];
+        const uint8_t *src;
+        int32_t width;
+        int32_t height;
+        uint32_t payload_offset;
+        int32_t length;
+
+        wasm_resource_lod_read(desc, &width, &height, &payload_offset, &length);
+        src = (const uint8_t *)wasm_runtime_addr_app_to_native(instance, payload_offset);
+        if (src == NULL) {
+            return; /* cannot happen: the range was validated in pass 1 */
+        }
+        (void)memcpy(g_wasm_resource_payloads[i], src, (size_t)length);
+
+        g_wasm_resource_jobs[i].resource_id = (uint16_t)resource_id;
+        g_wasm_resource_jobs[i].kind = (uint8_t)kind;
+        g_wasm_resource_jobs[i].lod = i;
+        g_wasm_resource_jobs[i].width = (uint16_t)width;
+        g_wasm_resource_jobs[i].height = (uint16_t)height;
+        g_wasm_resource_jobs[i].format = (uint8_t)format;
+        g_wasm_resource_jobs[i].data = g_wasm_resource_payloads[i];
+        g_wasm_resource_jobs[i].byte_length = (uint32_t)length;
+        g_wasm_resource_jobs[i].crc32 = 0U; /* computed by the sender on start */
+    }
+
+    /* Replace any previously declared chain (a hot reload re-runs setup()). */
+    display_service_resource_clear();
+    if (!display_service_resource_register(g_wasm_resource_jobs, (uint8_t)lod_count)) {
+        return;
+    }
+
+    /* Panel: register the highest decodable LOD so blit() draws it. */
+    {
+        kdp_image_t image;
+
+        if (wasm_resource_panel_image(g_wasm_resource_jobs, (uint8_t)lod_count, &image)) {
+            (void)kdp_image_store_register(&image);
+        }
+    }
+}
+
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
@@ -124,6 +330,7 @@ static NativeSymbol g_player_symbols[] = {
     {"circle", (void *)player_circle, "(iiii)", NULL},
     {"text", (void *)player_text, "(iiiii*~)", NULL},
     {"blit", (void *)player_blit, "(iiiiii)", NULL},
+    {"resource_register", (void *)player_resource_register, "(iiii*)", NULL},
     {"log_i32", (void *)player_log_i32, "(i)", NULL},
 };
 #if defined(__GNUC__)

@@ -37,6 +37,14 @@ This project follows Semantic Versioning and records user-visible changes here.
 - Host tests for the device-media wave: `test_kin_font` (golden glyph pixels),
   `test_blit_decode` (opaque/alpha/scale/clip + image store), and
   `test_kdp_resource_sender` (wire sequencing, pacing, CRC-32, LOD escalation).
+- `resource_register` WASM host import (`src/wasm_engine.c`, `platform/wasm/
+  player_api.h`): sketches can declare multi-LOD RGB565 resources with guest
+  payload pointers; the host validates the WASM addresses, copies payloads into
+  a static arena (safe across hot reload), registers the chain with the
+  resource manager, and seeds the on-device image store so `blit()` draws on
+  the panel. The starter sketch (`sketches/starter/sketch.c`) now registers a
+  16×16 → 32×32 two-LOD logo and draws it, demonstrating the full
+  DECLARE → CHUNK → COMMIT → LOD-escalate flow to a connected client.
 
 ### Changed
 
@@ -63,6 +71,11 @@ This project follows Semantic Versioning and records user-visible changes here.
   `in_flight` flags are now read/written under one lock.
 - Mono MP3 playback wrote uninitialized stack memory and played at half rate;
   now upmixed to stereo and correctly framed.
+- `test_kdp_race` flake (~7.5% false positive): the frame_seq monotonic check
+  misread legitimate >127 forward jumps of the drop-stale transport as
+  regressions. Removed the invalid ±127 window check; the byte-level checks
+  (chunk_count, index order, payload equality, bounds, final flag) remain the
+  lock-correctness proof. 30/30 hammered runs now pass.
 
 ---
 

@@ -146,20 +146,6 @@ static size_t g_expected_len;
 static uint8_t g_active_seq;
 static bool g_frame_active;
 static unsigned int g_next_index;
-static uint8_t g_prev_seq;
-static bool g_have_prev_seq;
-
-/* Signed, wrap-aware difference of two 8-bit seqs, defined over the full
- * uint8 range so a regression anywhere in the circle is detected. */
-static int seq_delta(uint8_t from, uint8_t to) {
-    int delta = (int)to - (int)from;
-    if (delta > 127) {
-        delta -= 256;
-    } else if (delta < -128) {
-        delta += 256;
-    }
-    return delta;
-}
 
 static void validate_chunk(const uint8_t *chunk, size_t length) {
     const uint8_t seq = chunk[0];
@@ -170,19 +156,21 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
     size_t expected_count;
     size_t offset;
 
-    /* 1. frame_seq must never regress (wrap-aware). */
-    if (g_have_prev_seq && seq_delta(g_prev_seq, seq) < 0) {
-        fprintf(stderr, "[kdp_race] frame_seq regressed: %u -> %u\n", (unsigned)g_prev_seq,
-                (unsigned)seq);
-        g_failures++;
-    }
-    g_prev_seq = seq;
-    g_have_prev_seq = true;
+    /*
+     * No frame_seq monotonic check here: under the drop-stale policy
+     * (kdp_transport_submit supersedes the in-flight frame), frame_seq is
+     * strictly forward-incrementing and the producer may legitimately lap the
+     * consumer by more than 127, so a wrapped forward jump cannot be
+     * distinguished from a regression by a fixed window. The byte-level
+     * checks below - chunk_count, in-order indexes, payload equality, bounds,
+     * final-flag placement - are what actually prove the lock serialises the
+     * stream: a torn header, a frame pointer swapped mid-chunk, or an arena
+     * reused while the transport is still reading it all land there.
 
-    /* 2. Reconstruct what the producer must have written for this seq. */
+     * 1. Reconstruct what the producer must have written for this seq. */
     build_expected_frame(seq, g_expected, sizeof g_expected, &g_expected_len);
 
-    /* 3. chunk_count must equal what the transport computes for that frame. */
+    /* 2. chunk_count must equal what the transport computes for that frame. */
     expected_count = (g_expected_len + g_payload_capacity - 1U) / g_payload_capacity;
     if ((size_t)count != expected_count) {
         fprintf(stderr,
@@ -191,7 +179,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
         g_failures++;
     }
 
-    /* 4. Frame tracking.  The consumer may join mid-frame (the transport has
+    /* 3. Frame tracking.  The consumer may join mid-frame (the transport has
      * no handshake), so a new or changed seq starts at the index we actually
      * see; within a frame, indexes must arrive strictly in order. */
     if (!g_frame_active || seq != g_active_seq) {
@@ -215,7 +203,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
         g_failures++;
     }
 
-    /* 5. Payload bytes must be exactly the slice the producer wrote for this
+    /* 4. Payload bytes must be exactly the slice the producer wrote for this
      * frame, and must stay inside the frame.  A torn offset/index, a frame
      * pointer swapped mid-chunk, or an arena reused while the transport is
      * still reading it all land here (or are caught by ASan as OOB). */
