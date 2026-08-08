@@ -27,10 +27,68 @@
 static int g_swo_diag_step;    /* 0=start,1=otp,2=crypto,3=idle,4=dcu,5=tpiu,6=itm,7=pin,8=done */
 static int g_swo_diag_status;  /* status of the failing step, 0 otherwise */
 static uint32_t g_swo_diag_dbgpwr;  /* PWRSTDBG (bit26) after tpiu_enable */
+static uint32_t g_swo_diag_final_pwr; /* DEVPWRSTATUS on success */
+static uint32_t g_swo_diag_acpr;    /* TPIU ACPR read back after itm_enable */
 
 int swo_debug_diag_step(void) { return g_swo_diag_step; }
 int swo_debug_diag_status(void) { return g_swo_diag_status; }
 uint32_t swo_debug_diag_dbgpwr(void) { return g_swo_diag_dbgpwr; }
+uint32_t swo_debug_diag_final_pwr(void) { return g_swo_diag_final_pwr; }
+uint32_t swo_debug_diag_acpr(void) { return g_swo_diag_acpr; }
+
+/*
+ * Bounded ITM print callback for am_util_stdio_printf_init().
+ *
+ * The HAL's am_hal_itm_print() busy-waits forever in
+ * am_hal_itm_stimulus_reg_byte_write() when the trace output (TPIU->SWO)
+ * is not actually flowing (e.g. a dead trace clock), which hangs the whole
+ * application at the first printf.  This wrapper writes each byte to ITM
+ * stimulus port 0 with a short per-byte readiness timeout and skips bytes
+ * that cannot drain, so a dead SWO path costs time but never blocks boot.
+ */
+void swo_debug_itm_print(char *pcString) {
+    if (pcString == NULL) {
+        return;
+    }
+    for (const char *p = pcString; *p != '\0'; ++p) {
+        volatile uint32_t *stim = &ITM->PORT[0].u32;
+        uint32_t timeout = 1000U; /* ~1 ms of reads; generous */
+        /* The stimulus port reads non-zero when ready (READMEM bit set). */
+        while (*stim == 0U) {
+            if (timeout == 0U) {
+                return; /* trace path dead; drop the rest of this string */
+            }
+            --timeout;
+        }
+        *((volatile uint8_t *)stim) = (uint8_t)*p;
+    }
+}
+
+/*
+ * Retarget newlib's _write() so printf() reaches ITM stimulus port 0 (SWO).
+ *
+ * Without this, printf() goes through newlib's weak _write() stub, which
+ * does not route anywhere, so the SWO harness never sees the boot markers
+ * no matter how well ITM/TPIU are configured.  The Ambiq
+ * am_util_stdio_printf_init() path is separate from newlib's stdio; the app
+ * uses newlib printf, so this is the hook that actually matters.  Bounded:
+ * never blocks boot on a dead trace path.
+ */
+int _write(int file, char *ptr, int len) {
+    (void)file;
+    for (int i = 0; i < len; ++i) {
+        volatile uint32_t *stim = &ITM->PORT[0].u32;
+        uint32_t timeout = 1000U;
+        while (*stim == 0U) {
+            if (timeout == 0U) {
+                return i; /* trace path dead; report what we emitted */
+            }
+            --timeout;
+        }
+        *((volatile uint8_t *)stim) = (uint8_t)ptr[i];
+    }
+    return len;
+}
 
 bool swo_debug_enable(void) {
     bool crypto_was_off = false;
@@ -106,11 +164,24 @@ bool swo_debug_enable(void) {
      */
     TPI->LAR = 0xC5ACCE55UL;
     TPI->LAR = 0xC5ACCE55UL; /* LAR is /W; a second write is harmless */
+
+    /*
+     * Ungate the ETM trace clock.  am_hal_pwrctrl_low_power_init() sets
+     * CLKGEN_MISC_ETMTRACECLKCLKGATEEN for low power, which stops the
+     * ITM->TPIU trace clock and silently kills SWO output even though every
+     * HAL enable succeeds (the bootloader runs before low-power init, which
+     * is why its SWO works and the app's does not).  Clear the gate so the
+     * trace clock runs; also make sure the HFRC function clock is ungated.
+     */
+    CLKGEN->MISC = CLKGEN->MISC & ~(_VAL2FLD(CLKGEN_MISC_ETMTRACECLKCLKGATEEN, 1));
+    CLKGEN->MISC = CLKGEN->MISC & ~(_VAL2FLD(CLKGEN_MISC_HFRCFUNCCLKGATEEN, 1));
+
     g_swo_diag_step = 6;
     if (am_hal_itm_enable() != AM_HAL_STATUS_SUCCESS) {
         g_swo_diag_status = -4;
         goto swo_debug_fail;
     }
+    g_swo_diag_acpr = TPI->ACPR;
 
     /* 6. Route the SWO pin. The EVB SWO pin is GPIO 28; the SDK's
      *    g_AM_BSP_GPIO_ITM_SWO compiled to a zeroed BSS struct (SDK bug:
@@ -134,16 +205,30 @@ bool swo_debug_enable(void) {
         }
     }
 
-    /* 7. Attach ITM to the stdio driver so printf() flows to SWO. */
-    am_util_stdio_printf_init(am_hal_itm_print);
+    /*
+     * Set DEMCR.TRCENA explicitly.  am_hal_debug_enable() sets it, but the
+     * low-power init path can clear it afterwards (am_hal_pwrctrl_periph_
+     * disable(DEBUG) clears TRCENA when the debug power domain is dropped),
+     * which silently stops the ITM->TPIU trace even though the ITM registers
+     * look enabled: the ITM accepts bytes into its FIFO but never transmits
+     * them (READMEM stuck, TCR.BUSY=0).  TRCENA is the master trace enable;
+     * hold it on for the whole session.
+     */
+    DCB->DEMCR |= DCB_DEMCR_TRCENA_Msk;
 
-    /* The BSP restores OTP/Crypto to their prior state after the DCU enable;
-     * keep Crypto powered here so the SWO path stays usable for the whole
-     * session (the original rationale for the custom enable). OTP is
-     * restored to the state we found it in. */
-    if (otp_was_off) {
-        (void)am_hal_pwrctrl_periph_disable(AM_HAL_PWRCTRL_PERIPH_OTP);
-    }
+    /* 7. Attach ITM to the stdio driver so printf() flows to SWO. */
+    am_util_stdio_printf_init(swo_debug_itm_print);
+
+    /*
+     * Keep OTP powered.  The bootloader keeps OTP on and its SWO trace works;
+     * powering OTP down afterwards (the BSP's default) can cascade the debug/
+     * trace domain down with it on this part, which silently kills the SWO
+     * output even though every HAL enable returned success.  Keep both OTP
+     * and Crypto up for the whole session so the trace path stays alive.
+     */
+    (void)otp_was_off;
+    (void)crypto_was_off;
+    g_swo_diag_final_pwr = PWRCTRL->DEVPWRSTATUS;
     g_swo_diag_step = 8;
     return true;
 

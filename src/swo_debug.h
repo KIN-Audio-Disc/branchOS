@@ -33,6 +33,12 @@ bool swo_debug_enable(void);
 int swo_debug_diag_step(void);
 int swo_debug_diag_status(void);
 uint32_t swo_debug_diag_dbgpwr(void);
+uint32_t swo_debug_diag_final_pwr(void);
+uint32_t swo_debug_diag_acpr(void);
+
+/* Bounded ITM print callback (see swo_debug.c): never blocks boot on a dead
+ * trace path. */
+void swo_debug_itm_print(char *pcString);
 
 #ifdef __cplusplus
 }

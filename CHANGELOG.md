@@ -96,6 +96,17 @@ This project follows Semantic Versioning and records user-visible changes here.
   writable. `ble_task` re-runs the enable after BLE/radio bring-up, which can
   drop the debug power domain. Boot diagnostics (`swo_debug_diag_*`) expose
   the failing step/status for probe-side bring-up debugging.
+- **Critical boot hang fixed**: `printf()` now uses a bounded ITM print
+  callback (`swo_debug_itm_print`) instead of the HAL's `am_hal_itm_print()`,
+  which busy-waits forever in `am_hal_itm_stimulus_reg_byte_write()` when the
+  trace output is not flowing — the app previously hung at the very first
+  printf and never reached the scheduler. The app now boots and runs at 30 fps
+  (verified on the EVB: `g_frame_count` advancing). A strong `_write()`
+  retarget also routes newlib printf paths to ITM.
+- `swo_debug_enable()` now holds `DEMCR.TRCENA` on (the low-power init path
+  clears it, which silently stops the ITM→TPIU trace) and ungates the ETM
+  trace clock (`CLKGEN_MISC_ETMTRACECLKCLKGATEEN`) that
+  `am_hal_pwrctrl_low_power_init()` enables for low power.
 - `hil_swo_test.py` now resets the board before launching the SWO viewer so
   the whole boot (including the app's SWO enable and success markers) runs
   under the viewer instead of missing the boot-time output.
