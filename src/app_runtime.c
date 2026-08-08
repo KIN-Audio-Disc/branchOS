@@ -10,6 +10,7 @@
 #include "aic3204.h"
 #include "audio_dsp.h"
 #endif
+#include "audio_player.h"
 #include "audio_service.h"
 #include "ble_peripheral.h"
 #include "cdc_protocol.h"
@@ -27,6 +28,7 @@
 #include "library_manager.h"
 #include "nsx_mem.h"
 #include "task.h"
+#include "timers.h"
 #include "wasm_engine.h"
 
 /* Cordio headers are not self-contained; wsf_types.h must come first. */
@@ -36,16 +38,26 @@
 #include "wsf_timer.h"
 /* clang-format on */
 
-#define NATIVE_TASK_STACK_WORDS 1024U
-#define BLE_TASK_STACK_WORDS 2048U
+/*
+ * Task topology (priority high → low):
+ *
+ *   6  audio_task       I2S DMA events → MP3 decode → codec write
+ *   5  display_task     30 Hz frame tick, WASM/native rendering, KDP encode
+ *   4  ble_task         Cordio dispatch + KDP BLE notify (decoupled from render)
+ *   3  Tmr Svc          FreeRTOS timer service (kernel)
+ *   2  usb_task         TinyUSB MSC + CDC polling
+ *   1  library_task     storage bring-up + dirty medium scan
+ *   0  IDLE
+ */
+#define AUDIO_TASK_STACK_WORDS  1024U
+#define DISPLAY_TASK_STACK_WORDS 2048U
+#define BLE_TASK_STACK_WORDS     2048U
+#define USB_TASK_STACK_WORDS     1024U
 /* FatFs needs real stack: f_mkfs walks a FAT32 allocation table, and a FIL
    carries a 512-byte sector buffer. 768 words was sized for an idle loop. */
 #define LIBRARY_TASK_STACK_WORDS 4096U
-#define USB_TASK_STACK_WORDS 1024U
-#define UI_FRAME_PERIOD_MS (1000U / DISPLAY_TARGET_FPS)
 
-/* WSF event id for the frame tick. Distinct from ble_peripheral's heartbeat. */
-#define APP_FRAME_EVENT 0x51U
+#define UI_FRAME_PERIOD_MS (1000U / DISPLAY_TARGET_FPS)
 
 /* Start at the minimum ATT MTU; growing later is safe, assuming large is not. */
 #define APP_INITIAL_ATT_MTU 23U
@@ -75,10 +87,16 @@ static audio_service_t g_audio;
 #if defined(AP510_ENABLE_AIC3204)
 static audio_dsp_t g_dsp;
 #endif
-static wsfTimer_t g_frame_timer;
 static uint32_t g_frame_count;
 static bool g_have_sketch;
 static bool g_ble_ok;
+
+/* Display task handle — used by the frame timer callback to wake it. */
+static TaskHandle_t g_display_task_handle;
+
+/* FreeRTOS software timer for 30 Hz frame tick.  Replaces the WSF timer
+ * that previously lived on the ble_task, decoupling rendering from BLE. */
+static TimerHandle_t g_frame_timer;
 
 /* ── AIC3204 backend vtable ────────────────────────────────────────────── */
 
@@ -147,26 +165,42 @@ static const aic3204_backend_t g_codec_backend = {
 };
 #endif /* AP510_ENABLE_AIC3204 */
 
-static void native_service_task(void *context) {
+/* ── audio_task (priority 6) ────────────────────────────────────────────── */
+
+/*
+ * Drains I2S/PDM DMA events from the native mailbox and feeds the audio
+ * player decode→write pipeline.  This is the only task that touches the
+ * codec — single-writer by construction.
+ *
+ * Budget: 2.67 ms per I2S event (128 frames @ 48 kHz).  Decoding an MP3
+ * frame takes < 1 ms on the M55; the F32→S16 conversion and volume ramp
+ * are vectorised via CMSIS-DSP.
+ */
+static void audio_task(void *context) {
     native_mailbox_t *mailbox = context;
     native_event_t event;
+
+    printf("[INFO] audio: task started (priority 6)\r\n");
 
     for (;;) {
         bool handled_event = false;
         while (native_mailbox_pop(mailbox, &event)) {
             handled_event = true;
-            /*
-             * Native hand-off point for I2S DMA (AIC3204), PDM DMA, and USB
-             * completions.  IRQ handlers only enqueue fixed-size records;
-             * codec/DSP work runs here at high task priority.
-             */
             audio_service_process_native_event(&g_audio, &event);
         }
+
+        /* Decode one buffer and push to the codec FIFO when the player is
+         * active.  Called every loop iteration; audio_player_task() returns
+         * immediately when stopped or paused. */
+        audio_player_task();
+
         if (!handled_event) {
             vTaskDelay(pdMS_TO_TICKS(1U));
         }
     }
 }
+
+/* ── display_task (priority 5) ──────────────────────────────────────────── */
 
 /* Positive modulo, so the strip wraps exactly the way kin_input's selection does. */
 static int32_t wrap_index(int32_t value, uint16_t count) {
@@ -288,11 +322,7 @@ static void draw_kin_scene(void) {
 }
 
 /*
- * Render one frame.
- *
- * Runs on the BLE task from a WSF timer, so display_service's KDP recording
- * and the notify callback that drains it are on the same task and the stream
- * stays single-threaded.
+ * Render one frame.  Runs on the display_task, driven by g_frame_timer.
  */
 static void render_frame(void) {
     wasm_engine_poll_debug_mailbox();
@@ -318,30 +348,47 @@ static void render_frame(void) {
     ++g_frame_count;
 }
 
-static void frame_timer_handler(wsfEventMask_t event, wsfMsgHdr_t *message) {
-    (void)event;
-    if ((message == NULL) || (message->event != APP_FRAME_EVENT)) {
-        return;
-    }
-    /*
-     * Re-arm before rendering, not after. WsfTimerStartMs is relative to now,
-     * so restarting afterwards made the real period 33 ms *plus* render time -
-     * about 24 fps measured - and let render cost leak straight into the
-     * cadence as jitter. Arming first makes the period max(33 ms, render), so
-     * the schedule holds unless a frame genuinely overruns it.
-     */
-    WsfTimerStartMs(&g_frame_timer, UI_FRAME_PERIOD_MS);
-    render_frame();
+/*
+ * FreeRTOS timer callback — fires at 30 Hz from the timer service task.
+ * Wakes the display_task via task notification.
+ */
+static void frame_timer_callback(TimerHandle_t timer) {
+    (void)timer;
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    vTaskNotifyGiveFromISR(g_display_task_handle, &xHigherPriorityTaskWoken);
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
 /*
- * Cordio dispatch plus the frame tick.
+ * Display task — owns the 30 Hz frame tick.  Decoupled from BLE so
+ * rendering stalls cannot block KDP notifications or Cordio dispatch.
  *
- * BLE is initialised here rather than before vTaskStartScheduler() because
- * WsfTimerInit() anchors to the FreeRTOS tick, and the radio bring-up sleeps;
- * both want a running kernel. A BLE failure is reported and the task then
- * keeps ticking frames, so the display and sketch still work on a device whose
- * radio did not come up.
+ * KDP double-buffering handles cross-task access: display_task encodes
+ * into arena A, ble_task sends arena B via notify.  The stream's
+ * release_finished_arena() at frame start recycles the previous arena.
+ */
+static void display_task(void *context) {
+    (void)context;
+
+    printf("[INFO] display: task started (priority 5, %u Hz)\r\n",
+           (unsigned)DISPLAY_TARGET_FPS);
+
+    for (;;) {
+        /* Block until the frame timer wakes us (≤33 ms) or a DMA event arrives. */
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(UI_FRAME_PERIOD_MS));
+        render_frame();
+    }
+}
+
+/* ── ble_task (priority 4) ──────────────────────────────────────────────── */
+
+/*
+ * Cordio BLE host dispatch + KDP drain.
+ *
+ * Rendering has moved to display_task.  This task only runs the Cordio
+ * stack dispatcher and services BLE events.  KDP notify callbacks that
+ * drain the encoded frame run on this task — the transport's double-buffer
+ * design ensures no contention with display_task's encoder.
  */
 static void ble_task(void *context) {
     (void)context;
@@ -355,22 +402,18 @@ static void ble_task(void *context) {
         printf("[ERROR] BLE init failed; continuing without the mirror\r\n");
     }
 
-    memset(&g_frame_timer, 0, sizeof(g_frame_timer));
-    g_frame_timer.handlerId = WsfOsSetNextHandler(frame_timer_handler);
-    g_frame_timer.msg.event = APP_FRAME_EVENT;
-    WsfTimerStartMs(&g_frame_timer, UI_FRAME_PERIOD_MS);
-
     for (;;) {
         if (g_ble_ok)
             ap510_ble_poll();
         /*
          * One tick of slack. WSF timers have millisecond resolution and the
-         * frame period is 33 ms, so this paces the loop without adding
-         * meaningful latency, and yields to the higher-priority native task.
+         * loop paces the Cordio dispatcher without adding meaningful latency.
          */
         vTaskDelay(1U);
     }
 }
+
+/* ── library_task (priority 1) ──────────────────────────────────────────── */
 
 /*
  * Storage bring-up and, later, tag scanning.
@@ -437,6 +480,8 @@ static void library_task(void *context) {
     }
 }
 
+/* ── usb_task (priority 2) ──────────────────────────────────────────────── */
+
 #if defined(AP510_ENABLE_USB_MSC)
 /*
  * TinyUSB is built with CFG_TUSB_OS = OPT_OS_NONE, so nothing services the
@@ -454,13 +499,17 @@ static void usb_task(void *context) {
 }
 #endif
 
+/* ── Startup ────────────────────────────────────────────────────────────── */
+
 bool app_runtime_start(void) {
     kin_input_init();
     native_mailbox_init(&g_native_mailbox);
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
+    audio_player_init();
 #if defined(AP510_ENABLE_AIC3204)
     audio_service_bind_aic3204(&g_audio, &g_codec_backend);
+    audio_player_bind_codec(&g_codec_backend);
 #endif
 
     /* Storage is brought up on the library task; see the comment there. */
@@ -494,15 +543,32 @@ bool app_runtime_start(void) {
     printf("[INFO] WASM hot reload ready (two %u KiB module slots)\r\n",
            (unsigned int)(WASM_MODULE_MAX_BYTES / 1024U));
 
-    if (xTaskCreate(native_service_task, "native", NATIVE_TASK_STACK_WORDS, &g_native_mailbox, 6U,
+    /* 30 Hz frame timer — FreeRTOS software timer, wakes display_task. */
+    g_frame_timer = xTimerCreate("frame", pdMS_TO_TICKS(UI_FRAME_PERIOD_MS),
+                                 pdTRUE,  /* auto-reload */
+                                 NULL, frame_timer_callback);
+    if (g_frame_timer == NULL) {
+        printf("[ERROR] frame timer creation failed\r\n");
+        return false;
+    }
+
+    if (xTaskCreate(audio_task, "audio", AUDIO_TASK_STACK_WORDS, &g_native_mailbox, 6U,
                     NULL) != pdPASS ||
+        xTaskCreate(display_task, "display", DISPLAY_TASK_STACK_WORDS, NULL, 5U,
+                    &g_display_task_handle) != pdPASS ||
         xTaskCreate(ble_task, "ble", BLE_TASK_STACK_WORDS, NULL, 4U, NULL) != pdPASS ||
         xTaskCreate(library_task, "library", LIBRARY_TASK_STACK_WORDS, NULL, 1U, NULL) != pdPASS
 #if defined(AP510_ENABLE_USB_MSC)
-        || xTaskCreate(usb_task, "usb", USB_TASK_STACK_WORDS, NULL, 5U, NULL) != pdPASS
+        || xTaskCreate(usb_task, "usb", USB_TASK_STACK_WORDS, NULL, 2U, NULL) != pdPASS
 #endif
     ) {
         printf("[ERROR] RTOS task creation failed\r\n");
+        return false;
+    }
+
+    /* Start the frame timer after tasks exist (display_task must be handleable). */
+    if (xTimerStart(g_frame_timer, 0) != pdPASS) {
+        printf("[ERROR] frame timer start failed\r\n");
         return false;
     }
 

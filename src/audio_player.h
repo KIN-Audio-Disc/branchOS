@@ -33,4 +33,12 @@ void audio_player_set_volume(int32_t db_q8);
 uint32_t audio_player_position_ms(void);
 void audio_player_task(void);
 
+/*
+ * Bind the codec backend for the decode→write output path.
+ * `backend` is an opaque pointer to an aic3204_backend_t; the player
+ * casts it internally. Pass NULL to unbind. Must be called before
+ * audio_player_play().
+ */
+void audio_player_bind_codec(const void *backend);
+
 #endif
