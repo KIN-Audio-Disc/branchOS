@@ -194,6 +194,33 @@ uint32_t audio_player_position_ms(void) {
 }
 
 /*
+ * Normalize a decoded PCM block to interleaved stereo for the codec backend.
+ *
+ * `in` holds `frames` interleaved PCM frames with `channels` channels per
+ * frame (as decoded by dr_mp3 into the native buffer). `out` receives the
+ * same `frames` as interleaved STEREO frames (2 * frames int16_t samples):
+ *
+ *   - channels == 1 (mono):  upmixed so L == R == mono sample, keeping the
+ *                            frame count and sample layout consistent.
+ *   - channels == 2 (stereo): copied through unchanged.
+ *
+ * Returns the number of stereo frames written to `out` (always equals
+ * `frames`). `out` must have room for at least 2 * frames samples.
+ * Deterministic, no allocation.
+ */
+size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels, int16_t *out) {
+    if (channels == 1) {
+        for (size_t i = 0; i < frames; i++) {
+            out[2 * i]     = in[i];
+            out[2 * i + 1] = in[i];
+        }
+    } else {
+        memcpy(out, in, frames * 2 * sizeof(int16_t));
+    }
+    return frames;
+}
+
+/*
  * Decode one buffer and push it to the codec backend.
  * Called from the native_service_task at the DMA transfer rate.
  */
@@ -208,11 +235,21 @@ void audio_player_task(void) {
         return;
     }
 
-    const uint32_t channels = s_mp3.channels;
-    const uint32_t samples = (uint32_t)n * channels;
+    const uint32_t frame_count = (uint32_t)n;
 
-    for (uint32_t i = 0; i < samples; i++)
-        s_f32[i] = (float32_t)s_s16[i] * (1.0f / 32768.0f);
+    /* The codec backend contract is interleaved stereo only. dr_mp3 can
+     * decode mono files, so upmix to stereo here: s_out always holds exactly
+     * 2 * frame_count samples and the frame count passed to write() always
+     * matches the sample layout (a mono file previously wrote n mono samples
+     * but reported n stereo frames, reading uninitialized samples at half
+     * rate). */
+    int16_t s_out[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
+    const size_t out_frames = audio_player_prepare_stereo(
+        s_s16, frame_count, (uint8_t)s_mp3.channels, s_out);
+    const uint32_t out_samples = (uint32_t)out_frames * AUDIO_PLAYER_CHANNELS;
+
+    for (uint32_t i = 0; i < out_samples; i++)
+        s_f32[i] = (float32_t)s_out[i] * (1.0f / 32768.0f);
 
     if (s_current_vol_q8 != s_target_vol_q8) {
         int32_t diff = s_target_vol_q8 - s_current_vol_q8;
@@ -226,11 +263,10 @@ void audio_player_task(void) {
     }
 
     float32_t gain = q8_db_to_gain(s_current_vol_q8);
-    arm_scale_f32(s_f32, gain, s_f32, samples);
+    arm_scale_f32(s_f32, gain, s_f32, out_samples);
 
     /* F32 → int16 saturate, then push to codec FIFO. */
-    int16_t s_out[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
-    for (uint32_t i = 0; i < samples; i++) {
+    for (uint32_t i = 0; i < out_samples; i++) {
         float32_t s = s_f32[i] * 32768.0f;
         if (s > 32767.0f)
             s = 32767.0f;
@@ -242,10 +278,10 @@ void audio_player_task(void) {
     if (s_codec != NULL) {
         const aic3204_backend_t *be = (const aic3204_backend_t *)s_codec;
         if (be->write != NULL) {
-            (void)be->write(be->context, s_out, (size_t)n);
+            (void)be->write(be->context, s_out, out_frames);
         }
     }
 
-    s_decoded_frames += (uint32_t)n;
+    s_decoded_frames += frame_count;
     s_position_ms = (uint32_t)((uint64_t)s_decoded_frames * 1000 / s_mp3.sampleRate);
 }

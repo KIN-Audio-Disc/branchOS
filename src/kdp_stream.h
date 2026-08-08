@@ -12,9 +12,15 @@
  * the second arena the encoder would overwrite bytes the transport had not read
  * yet.
  *
- * Everything here is single-threaded by design and expects to be driven from
- * the render loop. The only cross-context call is kdp_stream_next_chunk(),
- * which the BLE send path calls; see the note on that function.
+ * The stream is shared by two tasks on the firmware: display_task encodes
+ * (kdp_stream_begin_frame / kdp_stream_end_frame, plus the encoder calls in
+ * between) and ble_task drains (kdp_stream_next_chunk from the GATT notify
+ * path, and kdp_stream_set_mtu on connection events).  Every shared-state
+ * transition is serialised by the stream lock (src/kdp_lock.c - a FreeRTOS
+ * critical section on target, a pthread mutex in host tests).  The arena
+ * double-buffer protects the payload bytes; the lock protects the transport
+ * fields and the in_flight flags.  Lock granularity is per operation: the
+ * encoder writes between begin_frame and end_frame are never locked.
  */
 #ifndef AP510_KDP_STREAM_H
 #define AP510_KDP_STREAM_H
@@ -79,10 +85,10 @@ bool kdp_stream_end_frame(void);
 /*
  * Pull the next chunk for transmission, typically from the BLE send path.
  *
- * The transport is not internally locked. On this firmware the render loop and
- * the BLE send both run from the main cooperative loop, so no locking is
- * needed; if that ever changes, this is the call to serialise against
- * kdp_stream_end_frame().
+ * Serialised against begin_frame/end_frame by the stream lock, so the chunk
+ * header (frame_seq, chunk_index, chunk_count) and the payload are always read
+ * from one consistent frame and the arena it references is never re-encoded
+ * mid-chunk.  Safe to call from any task context; see src/kdp_lock.c.
  */
 bool kdp_stream_next_chunk(uint8_t *out, size_t capacity, size_t *length);
 

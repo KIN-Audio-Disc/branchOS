@@ -26,7 +26,7 @@ no DRM. The phone/desktop mirror shows the device's *own* UI decoded from KDP
 primitives — never a local copy — but it exists purely for development and
 debugging, not as a product feature.
 
-Every task in this repo — including documenting the ~1,100 unnamed CM4
+Every task in this repo — including documenting the ~1,036 unnamed CM4
 functions in Ghidra — exists to make that product real. The controller RE
 decides which BLE features are reachable: LE-only, LE Audio (ISO/CIS/BIG) yes,
 PAwR and classic audio no.
@@ -64,9 +64,15 @@ Arch: ARM Cortex-M4 LE, raw binary, 432 KB (0x00000000-0x0006bfff)
 Address space: `ram` (single, default)
 199 MCP tools available.
 
+> **LIVE project location:** the Ghidra project the tooling actually uses lives at
+> `/Users/andreasabbaszadeh/Desktop/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`
+> (outside this repo). The `ghidra/` directory in this repo holds a stale,
+> gitignored Jul-25 snapshot (`ghidra/ap510l_cm4.rep`); future RE dispatches
+> should target the sibling path, not the snapshot.
+
 ### Overview
 
-- 1234 functions, 102 custom-named — ~1130 `FUN_*` placeholders to document
+- 1737 functions, 685 custom-named — ~1036 `FUN_*` placeholders to document
 - BLE peripheral controller firmware for APOLLO510L target (type-3 BTDM v1.4.0,
   extracted to `artifacts/radio/cm4_btdm_v1p4p0_raw.bin`)
 - Vector table at 0x0 with standard Cortex-M4 entries (Reset, NMI, HardFault, etc.)

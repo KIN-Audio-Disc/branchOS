@@ -2,6 +2,7 @@
 #define AP510_AUDIO_PLAYER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define AUDIO_PLAYER_SAMPLE_RATE 48000
@@ -32,6 +33,17 @@ bool audio_player_info(audio_player_info_t *info);
 void audio_player_set_volume(int32_t db_q8);
 uint32_t audio_player_position_ms(void);
 void audio_player_task(void);
+
+/*
+ * Normalize a decoded PCM block to interleaved stereo for the codec backend.
+ * `in` holds `frames` interleaved frames of `channels` channels (1 = mono,
+ * 2 = stereo). `out` receives the same `frames` as interleaved STEREO frames
+ * (2 * frames int16_t samples): mono is upmixed so L == R, stereo is copied
+ * unchanged. Returns the number of stereo frames written (always `frames`).
+ * `out` must hold at least 2 * frames samples. Pure, deterministic, no
+ * allocation.
+ */
+size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels, int16_t *out);
 
 /*
  * Bind the codec backend for the decode→write output path.

@@ -197,6 +197,35 @@ add_executable(test_audio_pipeline
 target_include_directories(test_audio_pipeline PRIVATE "${PROJECT_ROOT}/src")
 target_link_libraries(test_audio_pipeline PRIVATE m)
 
+# Audio player decode→write path: MP3 decode (dr_mp3 in src/audio_player.c),
+# mono→stereo upmix, volume ramp, and codec backend write contract. Pure C on
+# the host with stub FreeRTOS/task/arm_math/ff headers.
+add_executable(test_audio_player
+    "${PROJECT_ROOT}/src/audio_player.c"
+    "${PROJECT_ROOT}/tests/test_audio_player.c"
+)
+target_include_directories(test_audio_player PRIVATE
+    "${PROJECT_ROOT}/tests/host/stubs"
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/third_party/dr_libs"
+)
+target_link_libraries(test_audio_player PRIVATE m)
+
+# KDP stream cross-task race: producer + consumer threads hammering the same
+# stream/transport under the pthread lock implementation. KDP_LOCK_PTHREAD must
+# apply to the whole target so every TU agrees on kdp_lock_t layout.
+add_executable(test_kdp_race
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    "${PROJECT_ROOT}/tests/test_kdp_race.c"
+)
+target_include_directories(test_kdp_race PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_kdp_race PRIVATE KDP_LOCK_PTHREAD=1)
+find_package(Threads REQUIRED)
+target_link_libraries(test_kdp_race PRIVATE Threads::Threads)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -217,6 +246,8 @@ set(HOST_TEST_TARGETS
     test_tape_start
     test_audio_dsp
     test_audio_pipeline
+    test_audio_player
+    test_kdp_race
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -287,3 +318,5 @@ add_test(NAME ble_gatt COMMAND test_ble_gatt)
 add_test(NAME tape_start COMMAND test_tape_start)
 add_test(NAME audio_dsp COMMAND test_audio_dsp)
 add_test(NAME audio_pipeline COMMAND test_audio_pipeline)
+add_test(NAME audio_player COMMAND test_audio_player)
+add_test(NAME kdp_race COMMAND test_kdp_race)

@@ -6,6 +6,58 @@ This project follows Semantic Versioning and records user-visible changes here.
 
 ### Added
 
+- KDP stream cross-task lock (`src/kdp_lock.c`): serialises the shared
+  transport/arena state between the display producer task and the BLE notify
+  consumer task. Firmware uses a FreeRTOS critical section; host tests use a
+  pthread mutex (`KDP_LOCK_PTHREAD`). Fixes torn KDP chunks when rendering and
+  BLE dispatch run on separate tasks.
+- Threaded KDP race test (`test_kdp_race`): producer/consumer threads hammer
+  the stream under the pthread lock and byte-verify every emitted chunk
+  (frame_seq monotonicity, header consistency, payload equality, bounds).
+- Audio player mono support: `audio_player_prepare_stereo()` upmixes mono MP3
+  to interleaved stereo so the codec backend frame count always matches the
+  sample layout (previously a mono file wrote `n` mono samples but reported
+  `n` stereo frames, reading uninitialized stack memory at half rate).
+- `test_audio_player` host test: pure upmix checks plus end-to-end decode→write
+  against embedded mono/stereo MP3 bytes with a mock codec backend and FatFs
+  stubs (`tests/host/stubs/ff.h` etc.).
+- KIN Sync desktop companion spec v0.4 (`docs/DESKTOP_APP_SPEC.md`): SQLite
+  library, filesystem layout, playlist format, ID3 write-back, device
+  enumeration, first-run flow, concurrency model, acceptance criteria.
+- Desktop companion P2 backlog section in `docs/ROADMAP.md` (gapless, lyrics,
+  audiobook bookmarks, desktop EQ presets, duplicate detection, sleep timer,
+  scrobble export, library backup, crossfade) so the spec's P2 pointer is
+  truthful.
+
+### Changed
+
+- `app_runtime.c`: rendering moved off the BLE task onto a dedicated
+  `display_task` (prio 5) driven by a FreeRTOS frame timer; `ble_task` (prio 4)
+  now only dispatches Cordio and drains KDP. Audio draining runs on the
+  `audio_task` (prio 6), which now calls `audio_player_task()`. USB task
+  demoted to prio 2.
+- `audio_player.c`: decode→write path always produces interleaved stereo
+  (`audio_player_prepare_stereo`) before the F32 conversion, volume ramp, and
+  codec write; frame count passed to `write()` is now the true stereo frame
+  count.
+- AGENTS.md and docs/STATUS.md refreshed with live CM4 RE progress: 1737
+  functions, 685 custom-named, ~1036 `FUN_*` placeholders, 61 tags; noted the
+  live Ghidra project location (sibling dir) vs the stale repo snapshot.
+
+### Fixed
+
+- KDP mirror corruption on the split display/BLE task design: transport state
+  (frame pointer, offset, chunk_index, active, frame_seq) and arena
+  `in_flight` flags are now read/written under one lock.
+- Mono MP3 playback wrote uninitialized stack memory and played at half rate;
+  now upmixed to stereo and correctly framed.
+
+---
+
+## Older history (pre-2026-08)
+
+### Added
+
 - heliaAOT ahead-of-time model compilation: `models/audio_cmd_int8.tflite`
   (tiny int8 audio-feature classifier fixture) compiles to deterministic
   static C in `modules/audio_cmd_aot/` via `make model-aot` — no

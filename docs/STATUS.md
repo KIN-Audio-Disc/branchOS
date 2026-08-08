@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-04
+Last updated: 2026-08-08
 
 ## Platform
 
@@ -79,7 +79,7 @@ Trained weights and WER baseline are pending.
 
 | Component | Status | Notes |
 |---|---|---|
-| BLE controller RE | IN PROGRESS | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1234 functions, ~140 custom-named, 28 tags; HCI surface mapped (see below) |
+| BLE controller RE | IN PROGRESS | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1737 functions, 685 custom-named, 61 tags; HCI surface mapped (see below) |
 | NemaGFX GPU | DONE | 2D GPU rendering |
 | WASM (WAMR) | DONE | Creative-code runtime |
 | TinyUSB MSC | DONE | eMMC as USB drive |
@@ -115,4 +115,4 @@ is focused on the KIN music player and audio DSP pipeline.
 
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
 2. ~~`audio_player_task()` output path writes to the codec backend vtable but the DMA buffer copy is incomplete — `s_out[]` is populated but not pushed to `aic3204_write()`.~~ **FIXED (8651a04):** Added `write()` vtable entry to `aic3204_backend_t`; `audio_player_task()` now calls `be->write()` to push decoded PCM to the codec FIFO.
-3. No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.
+3. ~~No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.~~ **FIXED (pending commit):** the new `audio_task` in `src/app_runtime.c` now calls `audio_player_task()`, so the native audio task drains the player.

@@ -1,6 +1,6 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-08-04
+Last updated: 2026-08-08
 Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
@@ -113,6 +113,31 @@ M55, ISO data path through miniBLE, sink into the DSP pipeline.
 **FFT visualization** — real-time spectrum feeding the canvas API
 
 **GPU-accelerated canvas** — NemaGFX backend for the vector API
+
+---
+
+## Desktop companion P2 backlog
+
+Community-stretch features for KIN Sync (the desktop companion), defined here
+so `docs/DESKTOP_APP_SPEC.md` §3 can point at a real home. These are
+intentionally not P0/P1 commitments and land behind feature toggles.
+
+- **Gapless** — play adjacent tracks with no audible silence between them
+  (device decode buffering; desktop supplies track-boundary metadata)
+- **Lyrics** — synced lyrics from embedded metadata, shown in the Now Playing
+  pane
+- **Audiobook bookmarks** — per-track bookmarks kept in the desktop library
+  and synced to the device
+- **EQ presets (desktop-side)** — desktop-managed equalizer presets pushed to
+  the device audio DSP
+- **Duplicate detection** — flag near-duplicate tracks at import (same
+  title/artist or content hash)
+- **Sleep timer** — schedule playback to stop after a set duration
+- **Scrobble export** — export play history in a Last.fm-compatible format
+- **Library backup** — archive the desktop library (tracks + SQLite DB +
+  device snapshot) for restore
+- **Crossfade** — blend the end of one track into the start of the next
+  (device DSP mixing per Phase 3)
 
 ---
 

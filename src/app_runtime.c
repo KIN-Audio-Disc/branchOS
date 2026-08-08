@@ -363,9 +363,17 @@ static void frame_timer_callback(TimerHandle_t timer) {
  * Display task — owns the 30 Hz frame tick.  Decoupled from BLE so
  * rendering stalls cannot block KDP notifications or Cordio dispatch.
  *
- * KDP double-buffering handles cross-task access: display_task encodes
- * into arena A, ble_task sends arena B via notify.  The stream's
- * release_finished_arena() at frame start recycles the previous arena.
+ * The KDP stream is shared with ble_task: this task encodes frames
+ * (kdp_stream_begin_frame → kdp_stream_end_frame) and ble_task drains
+ * them from the notify path (kdp_stream_next_chunk).  Every shared-state
+ * transition on both sides is serialised by the stream lock — a FreeRTOS
+ * critical section on the target (see src/kdp_lock.c) — so the arena
+ * double-buffer alone is NOT what makes the stream safe: the lock is what
+ * keeps the transport fields (frame, offset, chunk_index, active,
+ * frame_seq) and the arena in_flight flags consistent across the two
+ * tasks.  Lock granularity is per operation; the encoder writes between
+ * begin_frame and end_frame run unlocked because only this task touches
+ * the recording arena.
  */
 static void display_task(void *context) {
     (void)context;
@@ -387,8 +395,11 @@ static void display_task(void *context) {
  *
  * Rendering has moved to display_task.  This task only runs the Cordio
  * stack dispatcher and services BLE events.  KDP notify callbacks that
- * drain the encoded frame run on this task — the transport's double-buffer
- * design ensures no contention with display_task's encoder.
+ * drain the encoded frame run on this task; every transition into the
+ * shared stream state is serialised with display_task by the KDP stream
+ * lock (FreeRTOS critical section, src/kdp_lock.c), so the transport
+ * never sees a half-updated frame or an arena reused while it is
+ * mid-chunk.
  */
 static void ble_task(void *context) {
     (void)context;

@@ -231,6 +231,7 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     third_party/fatfs/ffsystem.c
     third_party/fatfs/ffunicode.c
     src/kdp_encoder.c
+    src/kdp_lock.c
     src/kdp_stream.c
     src/kdp_transport.c
     src/kin_input.c
