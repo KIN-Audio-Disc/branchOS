@@ -343,7 +343,13 @@ static uint8_t *pool_bytes(kin_mirror_t *mirror) {
  * pool cannot satisfy the request. `bytes` is the payload size. The free
  * list is a chain of block headers inside the pool; UINT32_MAX ends the
  * chain (offsets are pool-relative, so 0 is a perfectly good block address
- * and cannot double as the terminator). */
+ * and cannot double as the terminator).
+ *
+ * A block larger than the request is SPLIT: the tail stays on the free list
+ * so the pool can hold several LODs at once. That is what progressive images
+ * need — LOD escalation keeps the committed LOD resident while the next LOD
+ * streams in, so a pool that only ever yields one block would silently fail
+ * every DECLARE after the first. */
 static uint32_t pool_alloc(kin_mirror_t *mirror, uint32_t bytes) {
     uint32_t need = (bytes + 7U) & ~7U;
     uint8_t *pool = pool_bytes(mirror);
@@ -355,6 +361,15 @@ static uint32_t pool_alloc(kin_mirror_t *mirror, uint32_t bytes) {
         memcpy(&size, &pool[cur], sizeof(size));
         memcpy(&next, &pool[cur + 4U], sizeof(next));
         if (size >= need) {
+            /* Leave the remainder free when it can hold another header plus
+             * at least 8 payload bytes; otherwise the whole block goes. */
+            if (size >= need + KIN_MIRROR_POOL_HEADER + 8U) {
+                uint32_t tail = cur + KIN_MIRROR_POOL_HEADER + need;
+                uint32_t tail_size = size - need - KIN_MIRROR_POOL_HEADER;
+                memcpy(&pool[tail], &tail_size, sizeof(tail_size));
+                memcpy(&pool[tail + 4U], &next, sizeof(next));
+                next = tail;
+            }
             if (prev == UINT32_MAX) {
                 mirror->pool_free_head = next;
             } else {
@@ -405,14 +420,6 @@ static kin_mirror_resource_t *find_resource(kin_mirror_t *mirror, uint16_t res) 
         }
     }
     return NULL; /* resource id beyond the table */
-}
-
-static kin_mirror_lod_t *find_lod(kin_mirror_t *mirror, uint16_t res, uint8_t lod) {
-    kin_mirror_resource_t *r = find_resource(mirror, res);
-    if (r == NULL || lod >= KIN_MIRROR_MAX_LODS) {
-        return NULL;
-    }
-    return &r->lods[lod];
 }
 
 static void resource_clear_lod(kin_mirror_t *mirror, kin_mirror_lod_t *lod) {
@@ -716,7 +723,8 @@ static kin_mirror_event_t decode_frame(kin_mirror_t *mirror, const uint8_t *fram
                 const uint8_t *src = pool_bytes(mirror) + best->pool_offset;
                 uint32_t sw = best->width;
                 uint32_t sh = best->height;
-                uint32_t plane = sw * sh; /* RGB565A: alpha plane follows pixels */
+                /* RGB565A: 2 bytes per pixel, then the 1-byte alpha plane. */
+                uint32_t plane = sw * sh * 2U;
                 int x0 = x;
                 int y0 = y;
                 int x1 = (int)x + (int)w;
@@ -810,10 +818,14 @@ static kin_mirror_event_t decode_frame(kin_mirror_t *mirror, const uint8_t *fram
             op_int(op, "h", h);
             op_int(op, "fmt", fmt);
             op_int(op, "bytes", bytes);
+            /* This LOD becomes the one being streamed: RES_CHUNK writes to it
+             * and RES_COMMIT applies to it until the next DECLARE. */
             if (lod < KIN_MIRROR_MAX_LODS) {
-                kin_mirror_lod_t *lod_entry = find_lod(mirror, res, lod);
-                if (lod_entry != NULL) {
+                kin_mirror_resource_t *resource = find_resource(mirror, res);
+                if (resource != NULL) {
+                    kin_mirror_lod_t *lod_entry = &resource->lods[lod];
                     resource_clear_lod(mirror, lod_entry);
+                    resource->streaming_lod = lod;
                     lod_entry->in_use = true;
                     lod_entry->pool_offset = pool_alloc(mirror, bytes);
                     lod_entry->byte_length = bytes;
@@ -839,26 +851,23 @@ static kin_mirror_event_t decode_frame(kin_mirror_t *mirror, const uint8_t *fram
             op_int(op, "offset", offset);
             op_int(op, "length", len);
             op_data(op, "data", data, len);
-            for (int lod = 0; lod < (int)KIN_MIRROR_MAX_LODS; lod++) {
-                for (size_t i = 0U; i < KIN_MIRROR_MAX_RESOURCES; i++) {
-                    if (!mirror->resources[i].in_use || i != res) {
-                        continue;
+            /* Chunks belong to the LOD being streamed (most recently
+             * declared). Writing into an already-committed LOD would corrupt
+             * the image the mirror is still showing. */
+            if (res < KIN_MIRROR_MAX_RESOURCES && mirror->resources[res].in_use) {
+                kin_mirror_resource_t *resource = &mirror->resources[res];
+                kin_mirror_lod_t *entry = &resource->lods[resource->streaming_lod];
+                if (entry->in_use && entry->pool_offset != 0U && offset < entry->byte_length) {
+                    size_t copy = (size_t)len;
+                    uint64_t end64 = (uint64_t)offset + (uint64_t)copy;
+                    if (end64 > entry->byte_length) {
+                        copy = (size_t)(entry->byte_length - offset);
                     }
-                    kin_mirror_lod_t *entry = &mirror->resources[i].lods[lod];
-                    if (!entry->in_use || entry->pool_offset == 0U) {
-                        continue;
-                    }
-                    if (offset < entry->byte_length) {
-                        size_t copy = len;
-                        if ((uint32_t)offset + copy > entry->byte_length) {
-                            copy = entry->byte_length - offset;
-                        }
-                        uint8_t *dst = pool_bytes(mirror) + entry->pool_offset + offset;
-                        memcpy(dst, data, copy);
-                        uint32_t end = offset + (uint32_t)copy;
-                        if (end > entry->data_filled) {
-                            entry->data_filled = end;
-                        }
+                    uint8_t *dst = pool_bytes(mirror) + entry->pool_offset + offset;
+                    memcpy(dst, data, copy);
+                    uint32_t end = offset + (uint32_t)copy;
+                    if (end > entry->data_filled) {
+                        entry->data_filled = end;
                     }
                 }
             }
@@ -870,23 +879,19 @@ static kin_mirror_event_t decode_frame(kin_mirror_t *mirror, const uint8_t *fram
             op->name = "RES_COMMIT";
             op_int(op, "res", res);
             op_int(op, "crc32", crc);
-            for (int lod = 0; lod < (int)KIN_MIRROR_MAX_LODS; lod++) {
-                for (size_t i = 0U; i < KIN_MIRROR_MAX_RESOURCES; i++) {
-                    if (!mirror->resources[i].in_use || i != res) {
-                        continue;
-                    }
-                    kin_mirror_lod_t *entry = &mirror->resources[i].lods[lod];
-                    if (!entry->in_use || entry->pool_offset == 0U) {
-                        continue;
-                    }
-                    if (entry->data_filled != entry->byte_length) {
-                        continue; /* partially received LOD: not renderable */
-                    }
+            /* Per docs/KDP.md §4, RES_COMMIT applies to the LOD being
+             * streamed, and only renders it when the data is complete AND
+             * its IEEE CRC32 matches the value on the wire. */
+            if (res < KIN_MIRROR_MAX_RESOURCES && mirror->resources[res].in_use) {
+                kin_mirror_resource_t *resource = &mirror->resources[res];
+                kin_mirror_lod_t *entry = &resource->lods[resource->streaming_lod];
+                if (entry->in_use && entry->pool_offset != 0U &&
+                    entry->data_filled == entry->byte_length) {
                     const uint8_t *data = pool_bytes(mirror) + entry->pool_offset;
                     uint32_t actual = crc32_ieee(data, entry->byte_length, 0U);
                     if (actual != crc) {
                         mirror->stats.crc_mismatches++;
-                        continue;
+                        break;
                     }
                     entry->crc32 = crc;
                     entry->committed = true;
@@ -903,6 +908,7 @@ static kin_mirror_event_t decode_frame(kin_mirror_t *mirror, const uint8_t *fram
                 for (int lod = 0; lod < (int)KIN_MIRROR_MAX_LODS; lod++) {
                     resource_clear_lod(mirror, &mirror->resources[res].lods[lod]);
                 }
+                mirror->resources[res].streaming_lod = 0U;
                 mirror->resources[res].in_use = false;
             }
             break;

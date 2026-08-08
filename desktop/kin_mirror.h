@@ -142,6 +142,10 @@ typedef struct {
 
 typedef struct {
     bool in_use;
+    /* The LOD the device is currently streaming (the one RES_CHUNK writes to
+     * and RES_COMMIT applies to, per docs/KDP.md §4: "RES_COMMIT commits the
+     * most recently declared LOD"). */
+    uint8_t streaming_lod;
     kin_mirror_lod_t lods[KIN_MIRROR_MAX_LODS];
 } kin_mirror_resource_t;
 

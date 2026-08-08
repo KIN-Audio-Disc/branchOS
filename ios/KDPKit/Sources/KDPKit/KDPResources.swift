@@ -11,8 +11,35 @@
 // RES_COMMIT carries only `res` + crc32, so it commits the LOD most recently
 // declared for that resource (the one being streamed), matching the device
 // flow: DECLARE(lod=0) -> CHUNK* -> COMMIT -> DECLARE(lod=1) -> CHUNK* -> COMMIT.
+//
+// COMMIT is the renderability barrier AND an integrity check: a LOD is only
+// marked committed when its declared byte_length has been fully received and
+// its IEEE CRC-32 matches the value on the wire. A partial receive, or a
+// corrupted one, never becomes visible to BLIT.
 
 import Foundation
+
+/// IEEE CRC-32 (polynomial 0xEDB88320, reflected, init 0xFFFFFFFF, final xor),
+/// byte-for-byte the same algorithm as `kdp_resource_sender_crc32()` on the
+/// device, `crc32_ieee()` in desktop/kin_mirror.c, and the wasm loader's
+/// checksum. Deterministic and dependency-free so both clients agree on what
+/// RES_COMMIT's crc32 means.
+public enum KDPCRC32 {
+    /// CRC-32 of `data` with the given seed (0 is the standard start).
+    public static func compute(_ data: [UInt8], seed: UInt32 = 0) -> UInt32 {
+        var crc = seed ^ 0xFFFFFFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                // 0xEDB88320 when the LSB is set, else 0 — the C sources write
+                // this as `0xEDB88320 & (0 - (crc & 1))` (unsigned wrap).
+                let poly = (crc & 1) == 1 ? UInt32(0xEDB88320) : UInt32(0)
+                crc = (crc >> 1) ^ poly
+            }
+        }
+        return crc ^ 0xFFFFFFFF
+    }
+}
 
 /// A single declared level of detail for a resource.
 public final class KDPResourceLOD {
@@ -77,11 +104,28 @@ public final class KDPResource {
         recomputeHighestCommitted()
     }
 
+    /// Outcome of attempting to commit the streaming LOD.
+    enum CommitOutcome {
+        /// The LOD was complete and its CRC matched: it is now renderable.
+        case committed
+        /// No LOD is being streamed, or the LOD is not fully received yet.
+        case notReady
+        /// The LOD is complete but its CRC does not match the wire value.
+        case crcMismatch
+    }
+
     /// RES_COMMIT applies to the LOD being streamed (most recently declared).
-    func commitStreaming() {
-        guard let streamingLOD else { return }
-        lods[streamingLOD]?.commit()
+    /// The LOD only becomes renderable when fully received AND its IEEE CRC-32
+    /// matches the value on the wire — the §4 renderability barrier.
+    @discardableResult
+    func commitStreaming(crc32: UInt32) -> CommitOutcome {
+        guard let streamingLOD else { return .notReady }
+        guard let lod = lods[streamingLOD] else { return .notReady }
+        guard lod.isComplete else { return .notReady }
+        guard KDPCRC32.compute(lod.data) == crc32 else { return .crcMismatch }
+        lod.commit()
         recomputeHighestCommitted()
+        return .committed
     }
 
     func evictAll() {
@@ -138,12 +182,21 @@ public final class KDPResourceStore {
         lod.appendData(data, at: offset)
     }
 
-    /// RES_COMMIT: mark the streaming LOD committed. Returns true when a LOD
-    /// became renderable (or a previously committed LOD remained renderable).
+    /// Number of RES_COMMITs rejected because the received data's CRC-32 did
+    /// not match the value on the wire. Useful for link-quality diagnostics:
+    /// the device computes the CRC over what it actually sent, so a rising
+    /// count means corrupted or re-ordered chunks.
+    public private(set) var crcMismatches: Int = 0
+
+    /// RES_COMMIT: verify the streaming LOD's CRC and mark it committed.
+    /// Returns true when a LOD is renderable afterwards (a newly committed LOD
+    /// or a previously committed one that remains renderable).
     @discardableResult
     public func commit(res: UInt16, crc32: UInt32) -> Bool {
         guard let resource = resources[res] else { return false }
-        resource.commitStreaming()
+        if resource.commitStreaming(crc32: crc32) == .crcMismatch {
+            crcMismatches += 1
+        }
         return resource.highestCommittedLOD != nil
     }
 

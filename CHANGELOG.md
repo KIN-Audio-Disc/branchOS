@@ -45,6 +45,17 @@ This project follows Semantic Versioning and records user-visible changes here.
   the panel. The starter sketch (`sketches/starter/sketch.c`) now registers a
   16×16 → 32×32 two-LOD logo and draws it, demonstrating the full
   DECLARE → CHUNK → COMMIT → LOD-escalate flow to a connected client.
+- Client-side resource rendering: `ios/KDPKit` (`KDPResources.swift`,
+  `KDPCanvas.swift`) and `desktop/kin_mirror.c` now accumulate RES_DECLARE /
+  RES_CHUNK / RES_COMMIT / RES_EVICT, verify the IEEE CRC-32 renderability
+  barrier (`KDPCRC32`, `crc32_ieee` — same algorithm as the device's
+  `kdp_resource_sender_crc32`), and draw BLIT of a committed RGB565/RGB565A
+  resource. A BLIT of an unavailable resource still draws nothing, matching the
+  device rule. Desktop mirror also fixes the RGB565A alpha-plane offset and
+  splits pool blocks so multiple LODs can stay resident during escalation.
+- `test_kin_mirror_resource` host test: end-to-end resource accumulation,
+  CRC-gated COMMIT, and BLIT rendering through the desktop mirror TU.
+  `test_kin_mirror_resource.c` exercises the frozen wire layout.
 
 ### Changed
 

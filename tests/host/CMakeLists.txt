@@ -246,6 +246,17 @@ add_executable(test_kdp_resource_sender
     "${PROJECT_ROOT}/tests/test_kdp_resource_sender.c"
 )
 target_include_directories(test_kdp_resource_sender PRIVATE "${PROJECT_ROOT}/src")
+# Desktop mirror resource handling: kin_mirror.c is freestanding C11 and
+# #includes the firmware's kdp_transport.c itself (byte-exact by construction),
+# so the host test needs only the mirror TU plus the frozen wire headers.
+add_executable(test_kin_mirror_resource
+    "${PROJECT_ROOT}/desktop/kin_mirror.c"
+    "${PROJECT_ROOT}/tests/test_kin_mirror_resource.c"
+)
+target_include_directories(test_kin_mirror_resource PRIVATE
+    "${PROJECT_ROOT}/desktop"
+    "${PROJECT_ROOT}/src"
+)
 
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
@@ -272,6 +283,7 @@ set(HOST_TEST_TARGETS
     test_kin_font
     test_blit_decode
     test_kdp_resource_sender
+    test_kin_mirror_resource
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -347,3 +359,4 @@ add_test(NAME kdp_race COMMAND test_kdp_race)
 add_test(NAME kin_font COMMAND test_kin_font)
 add_test(NAME blit_decode COMMAND test_blit_decode)
 add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)
+add_test(NAME kin_mirror_resource COMMAND test_kin_mirror_resource)

@@ -444,6 +444,9 @@ final class KDPTransportTests: XCTestCase {
 
 // MARK: - Resource store
 
+/// IEEE CRC-32 of a payload, as the device sends in RES_COMMIT.
+func resourceCRC(_ data: [UInt8]) -> UInt32 { KDPCRC32.compute(data) }
+
 final class KDPResourceStoreTests: XCTestCase {
 
     func testLODCommitGating() {
@@ -457,7 +460,7 @@ final class KDPResourceStoreTests: XCTestCase {
         XCTAssertNil(store.resolveBlit(res: 7), "uncommitted LOD must draw nothing")
 
         // Commit LOD 0 -> renderable.
-        store.commit(res: 7, crc32: 0)
+        XCTAssertTrue(store.commit(res: 7, crc32: resourceCRC(payload)))
         XCTAssertEqual(store.highestCommittedLOD(res: 7), 0)
         let source = try! XCTUnwrap(store.resolveBlit(res: 7))
         XCTAssertEqual(source.data, payload)
@@ -469,20 +472,74 @@ final class KDPResourceStoreTests: XCTestCase {
 
     func testHighestCommittedLODWins() {
         let store = KDPResourceStore()
+        let lod0 = [UInt8(1), 2, 3, 4]
         store.declare(res: 7, kind: 0, lod: 0, width: 2, height: 2, format: 0, byteLength: 4)
-        store.chunk(res: 7, offset: 0, data: [1, 2, 3, 4])
-        store.commit(res: 7, crc32: 0)
+        store.chunk(res: 7, offset: 0, data: lod0)
+        store.commit(res: 7, crc32: resourceCRC(lod0))
 
         // LOD 1 streams in the background; not committed yet.
+        let lod1 = Array(repeating: UInt8(9), count: 16)
         store.declare(res: 7, kind: 0, lod: 1, width: 4, height: 4, format: 0, byteLength: 16)
-        store.chunk(res: 7, offset: 0, data: Array(repeating: 9, count: 16))
+        store.chunk(res: 7, offset: 0, data: lod1)
         XCTAssertEqual(store.highestCommittedLOD(res: 7), 0,
                        "render the highest *committed* LOD only")
-        XCTAssertEqual(store.resolveBlit(res: 7)?.data, [1, 2, 3, 4])
+        XCTAssertEqual(store.resolveBlit(res: 7)?.data, lod0)
 
-        store.commit(res: 7, crc32: 0)
+        store.commit(res: 7, crc32: resourceCRC(lod1))
         XCTAssertEqual(store.highestCommittedLOD(res: 7), 1)
-        XCTAssertEqual(store.resolveBlit(res: 7)?.data, Array(repeating: 9, count: 16))
+        XCTAssertEqual(store.resolveBlit(res: 7)?.data, lod1)
+    }
+
+    func testCommitRequiresMatchingCRC() {
+        let store = KDPResourceStore()
+        let payload: [UInt8] = [0x01, 0x02, 0x03, 0x04]
+        store.declare(res: 7, kind: 0, lod: 0, width: 2, height: 2, format: 0, byteLength: 4)
+        store.chunk(res: 7, offset: 0, data: payload)
+
+        // A wrong CRC must reject the commit: the LOD never becomes renderable.
+        XCTAssertFalse(store.commit(res: 7, crc32: 0xDEADBEEF))
+        XCTAssertEqual(store.crcMismatches, 1)
+        XCTAssertNil(store.resolveBlit(res: 7), "a corrupt LOD must draw nothing")
+
+        // The correct CRC commits it.
+        XCTAssertTrue(store.commit(res: 7, crc32: resourceCRC(payload)))
+        XCTAssertEqual(store.resolveBlit(res: 7)?.data, payload)
+        XCTAssertEqual(store.crcMismatches, 1, "only the bad commit counts")
+    }
+
+    func testCommitOfIncompleteLODIsNotReady() {
+        let store = KDPResourceStore()
+        store.declare(res: 3, kind: 0, lod: 0, width: 4, height: 4, format: 0, byteLength: 16)
+        store.chunk(res: 3, offset: 0, data: Array(repeating: 1, count: 8)) // half received
+        XCTAssertNil(store.resolveBlit(res: 3), "a partially received LOD must not be drawn")
+
+        // Even a RES_COMMIT with the CRC of what was received must not commit
+        // an incomplete LOD: the wire CRC covers the full declared byte_length.
+        XCTAssertFalse(store.commit(res: 3, crc32: resourceCRC(Array(repeating: 1, count: 8))))
+        XCTAssertEqual(store.crcMismatches, 0, "incomplete is not a CRC mismatch")
+        XCTAssertNil(store.resolveBlit(res: 3))
+    }
+
+    func testCommitAppliesToStreamingLODOnly() {
+        let store = KDPResourceStore()
+        let lod0 = [UInt8(0x11), 0x22, 0x33, 0x44]
+        let lod1 = [UInt8(0xAA), 0xBB, 0xCC, 0xDD]
+        store.declare(res: 7, kind: 0, lod: 0, width: 2, height: 2, format: 0, byteLength: 4)
+        store.chunk(res: 7, offset: 0, data: lod0)
+        store.commit(res: 7, crc32: resourceCRC(lod0))
+
+        // LOD 1 is streaming now; a COMMIT carrying LOD 0's CRC must not
+        // re-commit or disturb LOD 0, and must not commit LOD 1.
+        store.declare(res: 7, kind: 0, lod: 1, width: 2, height: 2, format: 0, byteLength: 4)
+        store.chunk(res: 7, offset: 0, data: lod1)
+        store.commit(res: 7, crc32: resourceCRC(lod0))
+        XCTAssertEqual(store.crcMismatches, 1)
+        XCTAssertEqual(store.highestCommittedLOD(res: 7), 0, "LOD 0 stays the renderable one")
+        XCTAssertEqual(store.resolveBlit(res: 7)?.data, lod0)
+
+        store.commit(res: 7, crc32: resourceCRC(lod1))
+        XCTAssertEqual(store.highestCommittedLOD(res: 7), 1)
+        XCTAssertEqual(store.resolveBlit(res: 7)?.data, lod1)
     }
 
     func testPartialChunkIsNeverRenderable() {
@@ -496,7 +553,7 @@ final class KDPResourceStoreTests: XCTestCase {
         let store = KDPResourceStore()
         store.declare(res: 7, kind: 0, lod: 0, width: 1, height: 1, format: 0, byteLength: 1)
         store.chunk(res: 7, offset: 0, data: [0x42])
-        store.commit(res: 7, crc32: 0)
+        store.commit(res: 7, crc32: resourceCRC([0x42]))
         XCTAssertNotNil(store.resolveBlit(res: 7))
         store.evict(res: 7)
         XCTAssertNil(store.resolveBlit(res: 7))
@@ -507,9 +564,12 @@ final class KDPResourceStoreTests: XCTestCase {
         let store = KDPResourceStore()
         store.declare(res: 7, kind: 0, lod: 0, width: 2, height: 2, format: 0, byteLength: 4)
         store.chunk(res: 7, offset: 100, data: [1, 2, 3, 4])
-        store.commit(res: 7, crc32: 0)
-        XCTAssertEqual(store.resolveBlit(res: 7)?.data, [],
-                       "out-of-range writes must be ignored, never corrupt the LOD buffer")
+        // The write was dropped: the LOD is empty, hence incomplete, hence not
+        // renderable even after a RES_COMMIT.
+        XCTAssertEqual(store.resources[7]?.lods[0]?.data, [])
+        XCTAssertFalse(store.commit(res: 7, crc32: resourceCRC([1, 2, 3, 4])))
+        XCTAssertNil(store.resolveBlit(res: 7),
+                     "out-of-range writes must be ignored, never corrupt the LOD buffer")
     }
 
     func testChunkOffsetsAssembleInOrder() {
@@ -517,7 +577,7 @@ final class KDPResourceStoreTests: XCTestCase {
         store.declare(res: 7, kind: 0, lod: 0, width: 4, height: 1, format: 0, byteLength: 8)
         store.chunk(res: 7, offset: 0, data: [0x01, 0x02, 0x03, 0x04])
         store.chunk(res: 7, offset: 4, data: [0x05, 0x06, 0x07, 0x08])
-        store.commit(res: 7, crc32: 0)
+        store.commit(res: 7, crc32: resourceCRC([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]))
         XCTAssertEqual(store.resolveBlit(res: 7)?.data, [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])
     }
 }
@@ -573,7 +633,7 @@ final class KDPFontTests: XCTestCase {
         fonts.declare(KDPFontFaceDecl(font: 1, flags: 0x04, weight: 600, fallback: 0xFF, family: "Berkeley Mono"))
         resources.declare(res: 1, kind: 1, lod: 0, width: 2, height: 2, format: 0, byteLength: 4)
         resources.chunk(res: 1, offset: 0, data: [0, 0, 0, 0])
-        resources.commit(res: 1, crc32: 0)
+        resources.commit(res: 1, crc32: resourceCRC([0, 0, 0, 0]))
 
         XCTAssertEqual(fonts.resolve(fontId: 1, resources: resources), .atlas(resource: 1))
     }
@@ -728,7 +788,7 @@ final class KDPCanvasTests: XCTestCase {
             .clear(KDPClear(colour: 0x0000)),
             .resDeclare(KDPResDeclare(res: 7, kind: 0, lod: 0, w: 2, h: 2, fmt: 0, byteLength: 8)),
             .resChunk(KDPResChunk(res: 7, offset: 0, data: payload)),
-            .resCommit(KDPResCommit(res: 7, crc32: 0)),
+            .resCommit(KDPResCommit(res: 7, crc32: resourceCRC(payload))),
             .blit(KDPBlit(x: 0, y: 0, w: 2, h: 2, res: 7, alpha: 255)),
             .endFrame,
         ])
@@ -737,6 +797,125 @@ final class KDPCanvasTests: XCTestCase {
         XCTAssertEqual(canvas.pixel(x: 1, y: 0), red)
         XCTAssertEqual(canvas.pixel(x: 1, y: 1), red)
         XCTAssertEqual(canvas.pixel(x: 2, y: 2), black, "outside the blit")
+    }
+
+    func testRGB565ABlitPerPixelAlpha() {
+        let (canvas, resources, _) = makeCanvas()
+        // Three 1x1 RGB565A resources: RGB565 red (0xF800) + a per-pixel alpha.
+        func declare(_ res: UInt16, alpha: UInt8) -> [UInt8] {
+            let payload: [UInt8] = [0x00, 0xF8, alpha] // lo, hi, alpha plane
+            canvas.applyFrame([
+                .resDeclare(KDPResDeclare(res: res, kind: 0, lod: 0, w: 1, h: 1, fmt: 1, byteLength: 3)),
+                .resChunk(KDPResChunk(res: res, offset: 0, data: payload)),
+                .resCommit(KDPResCommit(res: res, crc32: resourceCRC(payload))),
+                .endFrame,
+            ])
+            return payload
+        }
+        let _ = declare(1, alpha: 0)
+        let _ = declare(2, alpha: 128)
+        let _ = declare(3, alpha: 255)
+        XCTAssertEqual(resources.crcMismatches, 0)
+
+        canvas.applyFrame([
+            .clear(KDPClear(colour: 0x0000)),
+            .blit(KDPBlit(x: 0, y: 0, w: 1, h: 1, res: 1, alpha: 255)),
+            .blit(KDPBlit(x: 2, y: 0, w: 1, h: 1, res: 2, alpha: 255)),
+            .blit(KDPBlit(x: 4, y: 0, w: 1, h: 1, res: 3, alpha: 255)),
+            .endFrame,
+        ])
+
+        // alpha 0 -> fully transparent: the clear colour stays.
+        XCTAssertEqual(canvas.pixel(x: 0, y: 0), black)
+        // alpha 128 -> half blend over black: r = (255*128)/255 = 128.
+        XCTAssertEqual(canvas.pixel(x: 2, y: 0), KDPPixel(r: 128, g: 0, b: 0))
+        // alpha 255 -> opaque red.
+        XCTAssertEqual(canvas.pixel(x: 4, y: 0), red)
+    }
+
+    func testRGB565BlitNearestNeighbourScales() {
+        let (canvas, _, _) = makeCanvas()
+        // 2x2 RGB565: red | green / blue | white
+        let red = KDPPixel(rgb565: 0xF800)
+        let green = KDPPixel(rgb565: 0x07E0)
+        let blue = KDPPixel(rgb565: 0x001F)
+        let white = KDPPixel(rgb565: 0xFFFF)
+        var payload: [UInt8] = []
+        for rgb in [UInt16(0xF800), 0x07E0, 0x001F, 0xFFFF] {
+            payload.append(contentsOf: [UInt8(rgb & 0xFF), UInt8(rgb >> 8)])
+        }
+
+        canvas.applyFrame([
+            .clear(KDPClear(colour: 0x0000)),
+            .resDeclare(KDPResDeclare(res: 7, kind: 0, lod: 0, w: 2, h: 2, fmt: 0, byteLength: 8)),
+            .resChunk(KDPResChunk(res: 7, offset: 0, data: payload)),
+            .resCommit(KDPResCommit(res: 7, crc32: resourceCRC(payload))),
+            // Scale 2x2 -> 4x4: each source pixel becomes a 2x2 block.
+            .blit(KDPBlit(x: 0, y: 0, w: 4, h: 4, res: 7, alpha: 255)),
+            .endFrame,
+        ])
+        XCTAssertEqual(canvas.pixel(x: 0, y: 0), red)
+        XCTAssertEqual(canvas.pixel(x: 1, y: 1), red)
+        XCTAssertEqual(canvas.pixel(x: 2, y: 0), green)
+        XCTAssertEqual(canvas.pixel(x: 3, y: 1), green)
+        XCTAssertEqual(canvas.pixel(x: 0, y: 2), blue)
+        XCTAssertEqual(canvas.pixel(x: 1, y: 3), blue)
+        XCTAssertEqual(canvas.pixel(x: 3, y: 3), white)
+    }
+
+    func testBlitAlphaBlendsOverBackground() {
+        let (canvas, _, _) = makeCanvas()
+        let payload: [UInt8] = [0x00, 0xF8] // 1x1 red RGB565
+        canvas.applyFrame([
+            .clear(KDPClear(colour: 0x0000)),
+            .resDeclare(KDPResDeclare(res: 7, kind: 0, lod: 0, w: 1, h: 1, fmt: 0, byteLength: 2)),
+            .resChunk(KDPResChunk(res: 7, offset: 0, data: payload)),
+            .resCommit(KDPResCommit(res: 7, crc32: resourceCRC(payload))),
+            .blit(KDPBlit(x: 0, y: 0, w: 1, h: 1, res: 7, alpha: 128)),
+            .endFrame,
+        ])
+        // Half red over black: r = (255*128 + 127)/255 = 128.
+        XCTAssertEqual(canvas.pixel(x: 0, y: 0), KDPPixel(r: 128, g: 0, b: 0))
+    }
+
+    func testResourcePersistsAcrossFrames() {
+        let (canvas, _, _) = makeCanvas()
+        let payload: [UInt8] = [0x00, 0xF8, 0xE0, 0x07] // 1x2 red/green RGB565 LE
+        canvas.applyFrame([
+            .resDeclare(KDPResDeclare(res: 7, kind: 0, lod: 0, w: 1, h: 2, fmt: 0, byteLength: 4)),
+            .resChunk(KDPResChunk(res: 7, offset: 0, data: payload)),
+            .resCommit(KDPResCommit(res: 7, crc32: resourceCRC(payload))),
+            .endFrame,
+        ])
+        // A later frame can blit the resource streamed earlier.
+        canvas.applyFrame([
+            .clear(KDPClear(colour: 0x0000)),
+            .blit(KDPBlit(x: 0, y: 0, w: 1, h: 2, res: 7, alpha: 255)),
+            .endFrame,
+        ])
+        XCTAssertEqual(canvas.pixel(x: 0, y: 0), red)
+        XCTAssertEqual(canvas.pixel(x: 0, y: 1), green)
+    }
+
+    func testResourceBlitEndToEndDecodedFrame() {
+        // Wire bytes -> decoder -> canvas: the full client path for a BLIT of
+        // a streamed resource, including the CRC on RES_COMMIT.
+        let payload: [UInt8] = [0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00, 0xFF, 0xFF] // 2x2 RGB565 LE
+        var b = TestFrameBuilder()
+        b.clear(0x0000)
+        b.resDeclare(7, 0, 0, 2, 2, 0, 8)
+        b.resChunk(7, 0, payload)
+        b.resCommit(7, resourceCRC(payload))
+        b.blit(0, 0, 2, 2, 7, 255)
+        b.endFrame()
+
+        let ops = try! XCTUnwrap(KDPDecoder.decode(b.bytes))
+        let (canvas, _, _) = makeCanvas()
+        canvas.applyFrame(ops)
+        XCTAssertEqual(canvas.pixel(x: 0, y: 0), KDPPixel(rgb565: 0xF800))
+        XCTAssertEqual(canvas.pixel(x: 1, y: 0), KDPPixel(rgb565: 0x07E0))
+        XCTAssertEqual(canvas.pixel(x: 0, y: 1), KDPPixel(rgb565: 0x001F))
+        XCTAssertEqual(canvas.pixel(x: 1, y: 1), KDPPixel(rgb565: 0xFFFF))
     }
 
     func testGlyphRendererReceivesResolvedFont() {
@@ -766,7 +945,7 @@ final class KDPCanvasTests: XCTestCase {
         canvas.applyFrame([
             .resDeclare(KDPResDeclare(res: 1, kind: 1, lod: 0, w: 2, h: 2, fmt: 0, byteLength: 4)),
             .resChunk(KDPResChunk(res: 1, offset: 0, data: [0, 0, 0, 0])),
-            .resCommit(KDPResCommit(res: 1, crc32: 0)),
+            .resCommit(KDPResCommit(res: 1, crc32: resourceCRC([0, 0, 0, 0]))),
             .endFrame,
         ])
         XCTAssertEqual(fonts.layoutVersion, 1, "hosts must re-layout when a glyph atlas commits")
