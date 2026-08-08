@@ -110,6 +110,16 @@ This project follows Semantic Versioning and records user-visible changes here.
 - `hil_swo_test.py` now resets the board before launching the SWO viewer so
   the whole boot (including the app's SWO enable and success markers) runs
   under the viewer instead of missing the boot-time output.
+- **BLE bring-up fixed on hardware**: `ns_malloc`/`ns_free` in
+  `ports/cordio/nsx_ble_compat.h` now map to `pvPortMalloc`/`vPortFree`
+  (FreeRTOS heap) instead of newlib `malloc`/`free`. On this bare-metal
+  target `_sbrk` is unconfigured, so `malloc` returned NULL and every
+  `ns_ble_create_characteristic()` failed (BLE init stopped at the first
+  characteristic with status 1). With the FreeRTOS-heap mapping, BLE init
+  succeeds and the device advertises (`s_advertising=1`, all 10 HIL
+  heartbeats sent) — verified on the EVB via the probe.
+- BLE init diagnostics (`ap510_ble_diag_stage/status`): probe-readable stage
+  + status of the failing `ap510_ble_init()` step when SWO is unavailable.
 
 ---
 

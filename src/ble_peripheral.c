@@ -79,6 +79,15 @@ static bool s_advertising;
 static uint8_t s_hil_heartbeats_remaining;
 static wsfTimer_t s_hil_heartbeat_timer;
 
+/* Boot diagnostics: which stage of ap510_ble_init() failed, so a probe can
+ * read the failure point without SWO. 0=ok, 1=dev_info, 2=conn_cfg,
+ * 3=status_char, 4=cmd_char, 5=kdp_char, 6=create_service, 7=bond_store,
+ * 8=tx_power, 9=start_service. */
+static int s_ble_diag_stage;
+static int s_ble_diag_status;
+int ap510_ble_diag_stage(void) { return s_ble_diag_stage; }
+int ap510_ble_diag_status(void) { return s_ble_diag_status; }
+
 static const ns_ble_device_info_t s_device_info = {
     .manufacturerName = "Ambiq",
     .modelNumber = "Apollo510D Lite EVB",
@@ -237,6 +246,7 @@ ap510_ble_status_t ap510_ble_init(void) {
     static const char name[] = "KIN Media";
     int status;
 
+    s_ble_diag_stage = 0;
     memset(&s_service, 0, sizeof(s_service));
     ns_ble_pre_init();
     ns_ble_char2uuid(AP510_UUID("0000"), &s_service.uuid128);
@@ -247,10 +257,12 @@ ap510_ble_status_t ap510_ble_init(void) {
 
     status = ns_ble_service_set_device_info(&s_service, &s_device_info);
     if (status != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 1;
         return AP510_BLE_ERR_SERVICE;
     }
     status = ns_ble_service_set_connection_config(&s_service, &s_connection_config);
     if (status != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 2;
         return AP510_BLE_ERR_SERVICE;
     }
     ns_ble_service_set_event_handler(&s_service, ble_event, NULL);
@@ -260,6 +272,8 @@ ap510_ble_status_t ap510_ble_init(void) {
         NS_BLE_READ | NS_BLE_NOTIFY, read_value, NULL, update_status, AP510_STATUS_NOTIFY_PERIOD_MS,
         false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 3;
+        s_ble_diag_status = status;
         return AP510_BLE_ERR_SERVICE;
     }
     status = ns_ble_create_characteristic(&s_command_characteristic, AP510_UUID("1002"),
@@ -267,6 +281,7 @@ ap510_ble_status_t ap510_ble_init(void) {
                                           NS_BLE_READ | NS_BLE_WRITE, read_value, write_command,
                                           NULL, 0, false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 4;
         return AP510_BLE_ERR_SERVICE;
     }
     /* ns-ble copies this attribute into the live service table when it is
@@ -279,6 +294,7 @@ ap510_ble_status_t ap510_ble_init(void) {
         &s_kdp_characteristic, AP510_UUID("1003"), s_kdp_chunk, sizeof(s_kdp_chunk), NS_BLE_NOTIFY,
         NULL, NULL, kdp_notify, AP510_KDP_NOTIFY_PERIOD_MS, false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 5;
         return AP510_BLE_ERR_SERVICE;
     }
     s_service.numCharacteristics = 3;
@@ -319,10 +335,12 @@ ap510_ble_status_t ap510_ble_init(void) {
     if ((ns_ble_create_service(&s_service) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_status_characteristic) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_command_characteristic) != NS_STATUS_SUCCESS)) {
+        s_ble_diag_stage = 6;
         return AP510_BLE_ERR_SERVICE;
     }
 #if defined(AP510_ENABLE_KDP)
     if (ns_ble_add_characteristic(&s_service, &s_kdp_characteristic) != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 6;
         return AP510_BLE_ERR_SERVICE;
     }
 #endif
@@ -342,13 +360,16 @@ ap510_ble_status_t ap510_ble_init(void) {
     }
 
     if (ap510_bond_store_init() != AP510_BOND_STORE_OK) {
+        s_ble_diag_stage = 7;
         return AP510_BLE_ERR_BOND_STORE;
     }
 
     if (ns_ble_set_tx_power(TX_POWER_LEVEL_PLUS_4P0_dBm) != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 8;
         return AP510_BLE_ERR_RADIO;
     }
     if (ns_ble_start_service(&s_service) != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 9;
         return AP510_BLE_ERR_RADIO;
     }
 
