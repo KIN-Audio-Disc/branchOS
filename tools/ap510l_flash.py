@@ -30,7 +30,11 @@ SECTOR_SIZE = 0x2000
 # breakpoint round trip for every 1 KiB of payload.
 PROGRAM_CHUNK = 0x2000
 VERIFY_CHUNK = 0x1000
-SWD_SPEED_KHZ = 4000
+# J-Link OB (AP510DLA-CBR) and the Apollo510L SWD port both support >8 MHz;
+# 4000 was conservative.  The read-back verify means a marginal high-speed link
+# fails loudly (verification mismatch / timeout), never silently corrupts.
+# Revert to 4000 if the on-board probe proves unstable at 8000.
+SWD_SPEED_KHZ = 8000
 MCUCTRL_BASE = 0x4000A800
 MCUCTRL_CHIPPN = MCUCTRL_BASE
 MCUCTRL_VENDORID = MCUCTRL_BASE + 0x10
@@ -204,18 +208,41 @@ def connect(jlink, serial):
 def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
     jlink.halt()
     # Establish a clean Armv8-M context independent of the running firmware.
-    jlink.register_write(24, 1)  # PRIMASK
-    jlink.register_write(27, 0)  # CONTROL: privileged, MSP
-    jlink.register_write(70, 0)  # MSPLIM_S
-    jlink.register_write(86, 0)  # current MSPLIM alias
-    jlink.register_write(17, STACK_TOP)  # MSP
-    for index, value in enumerate(arguments):
-        jlink.register_write(index, value)
-    jlink.register_write(9, LOADER_STATIC_BASE)
-    jlink.register_write(13, STACK_TOP)
-    jlink.register_write(14, RETURN_TRAP | 1)
-    jlink.register_write(15, address | 1)
-    jlink.register_write(16, 0x01000000)
+    # JLINKARM_WriteRegs (register_write_multiple) batches the 12 individual
+    # SWD register transactions into one call.  pylink documents WriteRegs'
+    # returned statuses array as untrustworthy, so any exception here falls
+    # back to the per-register writes below in the same order.
+    try:
+        # [24, 27, 70, 86, 17] = PRIMASK, CONTROL, MSPLIM_S, MSPLIM, MSP
+        # arg registers: indices 0..len(arguments)-1, values = arguments
+        # [9, 13, 14, 15, 16] = R9, SP/MSP, LR, PC, XPSR
+        jlink.register_write_multiple(
+            [24, 27, 70, 86, 17]
+            + list(range(len(arguments)))
+            + [9, 13, 14, 15, 16],
+            [1, 0, 0, 0, STACK_TOP]
+            + list(arguments)
+            + [
+                LOADER_STATIC_BASE,
+                STACK_TOP,
+                RETURN_TRAP | 1,
+                address | 1,
+                0x01000000,
+            ],
+        )
+    except Exception:
+        jlink.register_write(24, 1)  # PRIMASK
+        jlink.register_write(27, 0)  # CONTROL: privileged, MSP
+        jlink.register_write(70, 0)  # MSPLIM_S
+        jlink.register_write(86, 0)  # current MSPLIM alias
+        jlink.register_write(17, STACK_TOP)  # MSP
+        for index, value in enumerate(arguments):
+            jlink.register_write(index, value)
+        jlink.register_write(9, LOADER_STATIC_BASE)
+        jlink.register_write(13, STACK_TOP)
+        jlink.register_write(14, RETURN_TRAP | 1)
+        jlink.register_write(15, address | 1)
+        jlink.register_write(16, 0x01000000)
 
     breakpoint = None
     try:
@@ -224,12 +251,20 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
         jlink.restart()
 
         deadline = time.monotonic() + timeout
+        poll_count = 0
         while not jlink.halted():
             if time.monotonic() >= deadline:
                 jlink.halt()
                 pc = jlink.register_read(15) & 0xFFFFFFFF
                 raise TimeoutError(f"flash loader timed out at PC=0x{pc:08x}")
-            time.sleep(0.005)
+            # Poll fast for the first few iterations so short FLM calls are
+            # detected promptly, then slow down so long-running calls like
+            # ProgramPage do not burn USB polls.
+            if poll_count < 8:
+                poll_count += 1
+                time.sleep(0.001)
+            else:
+                time.sleep(0.005)
 
         pc = jlink.register_read(15) & 0xFFFFFFFF
         result = jlink.register_read(0) & 0xFFFFFFFF
@@ -290,10 +325,23 @@ def dirty_tail_sector_addresses(jlink, payload_size):
     return dirty
 
 
-def verify_partition(jlink, payload):
-    for offset in range(0, APP_MAX_SIZE, VERIFY_CHUNK):
+def verify_partition(jlink, payload, dirty_tail):
+    """Verify every byte that could differ from `payload ++ 0xFF`.
+
+    Reads back the programmed region (payload padded to the final MRAM page
+    with 0xFF) and any tail sectors that were explicitly rewritten with 0xFF
+    during stale-tail cleanup. Tail sectors the pre-write scan
+    (dirty_tail_sector_addresses) proved clean are NOT re-read: the target
+    stays halted for the whole sequence and nothing else writes flash, so
+    re-reading them would duplicate ~1 MiB of SWD traffic per flash.
+    Deliberate trade-off: a pre-scan read glitch on a clean tail sector is no
+    longer caught here (it would previously have failed the full-partition
+    compare); the new image itself is always fully verified.
+    """
+    programmed_size = math.ceil(len(payload) / PROGRAM_CHUNK) * PROGRAM_CHUNK
+    for offset in range(0, programmed_size, VERIFY_CHUNK):
         address = FLASH_BASE + offset
-        size = min(VERIFY_CHUNK, APP_MAX_SIZE - offset)
+        size = min(VERIFY_CHUNK, programmed_size - offset)
         actual = read_exact(jlink, address, size)
         payload_block = payload[offset : offset + size]
         expected = payload_block + b"\xff" * (size - len(payload_block))
@@ -304,7 +352,25 @@ def verify_partition(jlink, payload):
                 if left != right
             )
             raise RuntimeError(f"partition verification failed at 0x{address + mismatch:08x}")
-    print(f"Verified complete {APP_MAX_SIZE}-byte application partition")
+
+    for address in sorted(set(dirty_tail)):
+        for offset in range(0, SECTOR_SIZE, VERIFY_CHUNK):
+            actual = read_exact(jlink, address + offset, VERIFY_CHUNK)
+            if actual != b"\xff" * VERIFY_CHUNK:
+                mismatch = next(
+                    index for index, value in enumerate(actual) if value != 0xFF
+                )
+                raise RuntimeError(
+                    f"stale tail verification failed at 0x{address + offset + mismatch:08x}"
+                )
+
+    if dirty_tail:
+        print(
+            f"Verified {programmed_size} programmed bytes and "
+            f"{len(set(dirty_tail))} cleaned tail sector(s)"
+        )
+    else:
+        print(f"Verified {programmed_size} programmed bytes; tail pre-scanned clean")
 
 
 def start_application(jlink):
@@ -329,11 +395,21 @@ def start_application(jlink):
     print("Issued SYSRESETREQ; application restarted from the flash vectors")
 
 
+def _phase(label, started):
+    elapsed = time.monotonic() - started
+    print(f"  {label:<30} {elapsed:7.2f}s")
+    return time.monotonic()
+
+
 def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False):
+    flash_started = time.monotonic()
+    phase_started = flash_started
     jlink.halt()
     validate_target(jlink, allow_unsupported_target)
+    phase_started = _phase("target validate", phase_started)
 
     dirty_tail = dirty_tail_sector_addresses(jlink, len(payload))
+    phase_started = _phase("dirty tail scan", phase_started)
     erase_addresses = erase_sector_addresses(len(payload)) + dirty_tail
     print(
         f"Flash plan: {len(payload)} payload bytes, {len(erase_addresses)} sectors to erase, "
@@ -342,10 +418,13 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
 
     write_exact(jlink, LOAD_BASE, image)
     write_exact(jlink, RETURN_TRAP, b"\x00\xbe\xfe\xe7")
+    phase_started = _phase("loader write", phase_started)
     result = invoke(jlink, LOAD_BASE + symbols["Init"], [FLASH_BASE, 0, 2])
+    phase_started = _phase("Init invoke", phase_started)
     if result != 0:
         raise RuntimeError(f"Init returned {result}")
     enable_bootrom(jlink)
+    phase_started = _phase("bootrom power", phase_started)
 
     destructive_started = False
     try:
@@ -355,6 +434,7 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
             if result != 0:
                 raise RuntimeError(f"EraseSector(0x{address:08x}) returned {result}")
             print(f"Erased 0x{address:08x}")
+        phase_started = _phase(f"erase loop ({len(erase_addresses)} sectors)", phase_started)
 
         # The FLM's EraseSector entry intentionally returns success without
         # changing MRAM sectors that do not require a physical erase.  Make
@@ -373,6 +453,7 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
             if result != 0:
                 raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
             print(f"Cleared stale MRAM page at 0x{address:08x}")
+        phase_started = _phase(f"tail clean loop ({len(dirty_tail)} sectors)", phase_started)
 
         for offset in range(0, len(payload), PROGRAM_CHUNK):
             block = payload[offset : offset + PROGRAM_CHUNK]
@@ -393,12 +474,17 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
             if result != 0:
                 raise RuntimeError(f"ProgramPage(0x{address:08x}) returned {result}")
             print(f"Programmed {len(block):4d} payload bytes at 0x{address:08x}")
+        page_count = math.ceil(len(payload) / PROGRAM_CHUNK)
+        phase_started = _phase(f"program loop ({page_count} pages)", phase_started)
 
-        verify_partition(jlink, payload)
+        verify_partition(jlink, payload, dirty_tail)
+        phase_started = _phase("verify", phase_started)
         result = invoke(jlink, LOAD_BASE + symbols["UnInit"], [2])
+        phase_started = _phase("UnInit invoke", phase_started)
         if result != 0:
             raise RuntimeError(f"UnInit returned {result}")
         start_application(jlink)
+        _phase("restart", phase_started)
     except Exception:
         if destructive_started:
             try:
@@ -407,6 +493,7 @@ def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False)
                 pass
             print("FLASH FAILED after erase began; target left halted for recovery")
         raise
+    _phase("flash_target total", flash_started)
 
 
 def main():
@@ -449,12 +536,16 @@ def main():
     validate_flm(args.flm, args.allow_unverified_flm)
     image, symbols = load_flm(args.flm)
 
+    script_started = time.monotonic()
     try:
+        connect_started = time.monotonic()
         connect(jlink, args.serial)
+        _phase("connect", connect_started)
         flash_target(jlink, payload, image, symbols, args.allow_unsupported_target)
     finally:
         if jlink.opened():
             jlink.close()
+    _phase("script total", script_started)
 
 
 if __name__ == "__main__":
