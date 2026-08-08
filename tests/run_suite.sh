@@ -40,8 +40,8 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 HOST_BUILD_DIR="$PROJECT_ROOT/build/host-tests"
 HOST_CC="${HOST_CC:-cc}"
 BUILD=1
-SANITIZERS=ON
-COVERAGE=OFF
+SANITIZERS="ON"
+COVERAGE="OFF"
 VERBOSE=0
 QUICK=0
 PYTHON_TESTS=1
@@ -66,9 +66,9 @@ while [[ $# -gt 0 ]]; do
         --python)       FILTER_AUDIO=0; FILTER_BLE=0; FILTER_KDP=0; FILTER_CORE=0 ;;
         --no-python)    PYTHON_TESTS=0 ;;
         --no-build)     BUILD=0 ;;
-        --coverage)     COVERAGE=ON; SANITIZERS=OFF ;;
-        --asan)         SANITIZERS=ON ;;
-        --no-asan)      SANITIZERS=OFF ;;
+        --coverage)     COVERAGE="ON"; SANITIZERS="OFF" ;;
+        --asan)         SANITIZERS="ON" ;;
+        --no-asan)      SANITIZERS="OFF" ;;
         --junit)        JUNIT_FILE="$2"; shift ;;
         --json)         JSON_FILE="$2"; shift ;;
         -v|--verbose)   VERBOSE=1 ;;
@@ -119,10 +119,10 @@ if [[ $BUILD -eq 1 ]]; then
         -DCMAKE_BUILD_TYPE=Debug
         -DCMAKE_C_COMPILER="$HOST_CC"
     )
-    if [[ $SANITIZERS -eq 1 ]]; then
+    if [[ "$SANITIZERS" == "ON" ]]; then
         CMAKE_ARGS+=(-DENABLE_SANITIZERS=ON)
     fi
-    if [[ $COVERAGE -eq 1 ]]; then
+    if [[ "$COVERAGE" == "ON" ]]; then
         CMAKE_ARGS+=(-DENABLE_COVERAGE=ON)
     fi
     cmake "${CMAKE_ARGS[@]}" 2>&1 | tail -1
@@ -241,7 +241,7 @@ run_one() {
 echo -e "${BOLD}KIN Test Suite${RESET}"
 echo -e "${DIM}$(date '+%Y-%m-%d %H:%M:%S')${RESET}"
 [[ $QUICK -eq 1 ]] && echo -e "${DIM}Mode: quick (skipping slow tests)${RESET}"
-[[ $COVERAGE -eq 1 ]] && echo -e "${DIM}Mode: coverage${RESET}"
+[[ "$COVERAGE" == "ON" ]] && echo -e "${DIM}Mode: coverage${RESET}"
 
 for entry in "${TESTS[@]}"; do
     IFS='|' read -r name exe category slow <<< "$entry"

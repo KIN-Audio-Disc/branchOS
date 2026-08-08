@@ -60,7 +60,7 @@ endif
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
 	flash view logs run hil-test ble-hil-test probes commands size stack-usage \
-	test test-c test-python coverage format format-check python-lint \
+	test test-c test-python test-suite coverage format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
 help:
@@ -81,6 +81,8 @@ help:
 		'  make model-aot   Regenerate models/audio_cmd_int8.tflite and compile it to modules/audio_cmd_aot via heliaAOT' \
 		'  make ui-preview  Mirror the live 240x240 framebuffer to a browser' \
 		'  make test        Run host-side C and Python unit tests' \
+		'  make test-suite  Categorised test suite with timing and summary' \
+		'    SUITE_ARGS: --quick, --full, --audio, --ble, --kdp, --core' \
 		'  make ci          Run the local CI quality gate' \
 		'  make build-debug Configure/build an inspectable Debug image' \
 		'  make build-ble   Configure/build the bare-metal Bluetooth image' \
@@ -297,6 +299,9 @@ test-c: dev-tools
 
 test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
+
+test-suite: dev-tools
+	tests/run_suite.sh $(SUITE_ARGS)
 
 coverage: dev-tools
 	rm -rf $(COVERAGE_BUILD_DIR)
