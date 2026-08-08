@@ -79,7 +79,7 @@ Trained weights and WER baseline are pending.
 
 | Component | Status | Notes |
 |---|---|---|
-| BLE controller RE | IN PROGRESS | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1737 functions, 685 custom-named, 61 tags; HCI surface mapped (see below) |
+| BLE controller RE | DONE (2026-08-08) | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1748 functions, 1748 custom-named, 0 `FUN_*` remaining, 86 tags; ISO/CIS/BIG, vendor HCI, and SMP crypto fully documented (see below) |
 | NemaGFX GPU | DONE | 2D GPU rendering |
 | WASM (WAMR) | DONE | Creative-code runtime |
 | TinyUSB MSC | DONE | eMMC as USB drive |

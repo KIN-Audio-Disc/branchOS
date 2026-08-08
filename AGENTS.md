@@ -72,7 +72,7 @@ Address space: `ram` (single, default)
 
 ### Overview
 
-- 1737 functions, 685 custom-named — ~1036 `FUN_*` placeholders to document
+- 1748 functions, 1748 custom-named — **0 `FUN_*` placeholders remain** (RE backlog fully cleared 2026-08-08; ISO/CIS/BIG path, vendor HCI, and SMP crypto all documented)
 - BLE peripheral controller firmware for APOLLO510L target (type-3 BTDM v1.4.0,
   extracted to `artifacts/radio/cm4_btdm_v1p4p0_raw.bin`)
 - Vector table at 0x0 with standard Cortex-M4 entries (Reset, NMI, HardFault, etc.)

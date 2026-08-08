@@ -27,6 +27,13 @@ extern "C" {
  * after am_bsp_low_power_init(). */
 bool swo_debug_enable(void);
 
+/* Boot diagnostics (probe-readable): step 0-8 and the failing status, so a
+ * failed SWO bring-up can be inspected from the J-Link without SWO output.
+ * Step values: 0=start,1=otp,2=crypto,3=idle,4=dcu,5=tpiu,6=itm,7=pin,8=done. */
+int swo_debug_diag_step(void);
+int swo_debug_diag_status(void);
+uint32_t swo_debug_diag_dbgpwr(void);
+
 #ifdef __cplusplus
 }
 #endif

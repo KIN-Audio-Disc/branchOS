@@ -57,6 +57,35 @@ def process_output_line(line, seen_markers):
     return update_pass_markers(line, seen_markers)
 
 
+def reset_target(probe_serial=None):
+    """Reset the target over SWD so the SWO viewer (already attached) catches
+    the whole boot, including the app's SWO/ITM enable and success markers."""
+    import pylink
+    from pylink.enums import JLinkInterfaces
+
+    jlink = pylink.JLink()
+    serials = sorted(int(info.SerialNumber) for info in jlink.connected_emulators())
+    if probe_serial is not None:
+        if probe_serial not in serials:
+            raise RuntimeError(f"probe {probe_serial} not connected; available: {serials}")
+        selected = probe_serial
+    elif len(serials) == 1:
+        selected = serials[0]
+    elif not serials:
+        raise RuntimeError("no USB J-Link probe is connected")
+    else:
+        raise RuntimeError(
+            f"multiple J-Link probes connected ({serials}); pass --probe-serial"
+        )
+    jlink.open(selected)
+    jlink.set_tif(JLinkInterfaces.SWD)
+    jlink.connect("Cortex-M55", speed=4000)
+    try:
+        jlink.reset()
+    finally:
+        jlink.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--viewer")
@@ -68,6 +97,15 @@ def main():
     args = parser.parse_args()
 
     viewer = args.viewer or str(find_jlink_executable("swo"))
+
+    # Reset the board *before* launching the SWO viewer. The bootloader takes
+    # ~2 s to validate, then the app's am_bsp_low_power_init() adds another
+    # 2 s before its SWO/ITM enable, so the viewer (starting within a second)
+    # attaches while the app is still booting and captures the full trace:
+    # "CMSIS-NN smoke test: PASS" / "BLE advertising started" on ITM port 0.
+    # Resetting after the viewer is impossible: the viewer holds the probe
+    # exclusively, so a second pylink connection is rejected.
+    reset_target(args.probe_serial)
 
     command = viewer_command(
         viewer,
@@ -84,6 +122,7 @@ def main():
         bufsize=0,
     )
     deadline = time.monotonic() + args.timeout
+
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
     seen_markers = set()

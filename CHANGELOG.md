@@ -87,6 +87,18 @@ This project follows Semantic Versioning and records user-visible changes here.
   regressions. Removed the invalid ±127 window check; the byte-level checks
   (chunk_count, index order, payload equality, bounds, final flag) remain the
   lock-correctness proof. 30/30 hammered runs now pass.
+- SWO bring-up on the EVB: `swo_debug_enable()` now powers OTP *before* Crypto
+  (the DCU SWO enable fails otherwise, matching `am_bsp_itm_printf_enable()`),
+  routes the SWO pin with an explicit FNCSEL=5 pincfg (the SDK's
+  `g_AM_BSP_GPIO_ITM_SWO` compiled to a zeroed BSS struct because
+  `AM_HAL_PIN_28_SWO` is defined 0 in `am_hal_pin.h`), and unlocks the
+  CoreSight TPIU before `am_hal_itm_enable()` so the ACPR baud scaler is
+  writable. `ble_task` re-runs the enable after BLE/radio bring-up, which can
+  drop the debug power domain. Boot diagnostics (`swo_debug_diag_*`) expose
+  the failing step/status for probe-side bring-up debugging.
+- `hil_swo_test.py` now resets the board before launching the SWO viewer so
+  the whole boot (including the app's SWO enable and success markers) runs
+  under the viewer instead of missing the boot-time output.
 
 ---
 

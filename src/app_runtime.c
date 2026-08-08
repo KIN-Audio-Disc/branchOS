@@ -27,6 +27,7 @@
 #include "kin_input.h"
 #include "library_manager.h"
 #include "nsx_mem.h"
+#include "swo_debug.h"
 #include "task.h"
 #include "timers.h"
 #include "wasm_engine.h"
@@ -412,6 +413,15 @@ static void ble_task(void *context) {
     } else {
         printf("[ERROR] BLE init failed; continuing without the mirror\r\n");
     }
+
+    /*
+     * Re-enable SWO after the BLE/radio bring-up.  The controller's power
+     * management (RSS mbox / SPOT) drops the CM55 debug power domain during
+     * init, which would otherwise silence the SWO HIL markers after the
+     * early boot enable.  Calling swo_debug_enable() here guarantees printf()
+     * reaches ITM stimulus port 0 once the last power-heavy init has run.
+     */
+    (void)swo_debug_enable();
 
     for (;;) {
         if (g_ble_ok)
