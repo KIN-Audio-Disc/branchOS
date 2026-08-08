@@ -200,7 +200,10 @@ class InvokeTests(unittest.TestCase):
     def test_clears_temporary_breakpoint_after_timeout(self):
         target = mock.Mock()
         target.hardware_breakpoint_set.return_value = 7
-        target.halted.return_value = False
+        # ensure_halted sees the core already halted (True) and skips the
+        # redundant halt; invoke's own poll loop then sees a running core
+        # (False) and hits the timeout path exactly as before.
+        target.halted.side_effect = [True, False]
         target.register_read.return_value = flash.LOAD_BASE
         with (
             mock.patch.object(flash.time, "monotonic", side_effect=[0.0, 4.0]),
@@ -219,7 +222,9 @@ class InvokeTests(unittest.TestCase):
     def test_falls_back_to_individual_register_writes_when_batch_fails(self):
         target = mock.Mock()
         target.register_write_multiple.side_effect = RuntimeError("WriteRegs failed")
-        target.halted.return_value = False
+        # Same ensure_halted skip (True) then running-core poll (False) as
+        # test_clears_temporary_breakpoint_after_timeout.
+        target.halted.side_effect = [True, False]
         target.register_read.return_value = flash.LOAD_BASE
         with (
             mock.patch.object(flash.time, "monotonic", side_effect=[0.0, 4.0]),
@@ -241,6 +246,9 @@ class InvokeTests(unittest.TestCase):
 class StartApplicationTests(unittest.TestCase):
     def test_restarts_with_sysresetreq(self):
         target = mock.Mock()
+        # Core is running before restart, so ensure_halted() must issue a
+        # real halt (pylink settle path) before SYSRESETREQ.
+        target.halted.return_value = False
 
         flash.start_application(target)
 
@@ -323,6 +331,12 @@ class FlashSequenceTests(unittest.TestCase):
             super().__init__(chippn, flash.AMBIQ_VENDOR_ID, sku)
             self.halt_count = 0
             self.writes = []
+            # Core starts halted (as after a connect/invoke), so
+            # ensure_halted() skips the redundant top-of-flash halt.
+            self.halted_state = True
+
+        def halted(self):
+            return self.halted_state
 
         def halt(self):
             self.halt_count += 1
@@ -393,7 +407,9 @@ class FlashSequenceTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "EraseSector"):
                 flash.flash_target(target, valid_payload(), b"loader", self.symbols())
-        self.assertGreaterEqual(target.halt_count, 2)
+        # The top-of-flash halt is skipped when the core is already halted
+        # (ensure_halted); the error path still halts once.
+        self.assertGreaterEqual(target.halt_count, 1)
 
 
 if __name__ == "__main__":

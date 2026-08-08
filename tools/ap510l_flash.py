@@ -205,8 +205,23 @@ def connect(jlink, serial):
     print(f"Connected to J-Link {selected_serial} over SWD at {SWD_SPEED_KHZ} kHz")
 
 
+def ensure_halted(jlink):
+    """Make sure the core is halted without pylink's fixed 1 s sleep.
+
+    pylink's halt() sleeps a full second after every successful
+    JLINKARM_Halt (measured 1004 ms/call on the live probe), even when the
+    core is already halted.  invokes always leave the core halted at the
+    result breakpoint/RETURN_TRAP, so the hot path skips the redundant halt.
+    A genuine halt (core actually running, e.g. right after connect) still
+    goes through pylink's halt() with its settle semantics — ~1 s once per
+    flash instead of ~1 s per invoke.
+    """
+    if not jlink.halted():
+        jlink.halt()
+
+
 def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
-    jlink.halt()
+    ensure_halted(jlink)
     # Establish a clean Armv8-M context independent of the running firmware.
     # JLINKARM_WriteRegs (register_write_multiple) batches the 12 individual
     # SWD register transactions into one call.  pylink documents WriteRegs'
@@ -389,7 +404,7 @@ def start_application(jlink):
     #
     # SYSRESETREQ is honoured here and restarts both sides together, so the
     # application always sees the same state the hardware powers up in.
-    jlink.halt()
+    ensure_halted(jlink)
     jlink.memory_write32(SCB_AIRCR, [AIRCR_VECTKEY_SYSRESETREQ])
     time.sleep(RESET_SETTLE_SECONDS)
     print("Issued SYSRESETREQ; application restarted from the flash vectors")
@@ -404,7 +419,7 @@ def _phase(label, started):
 def flash_target(jlink, payload, image, symbols, allow_unsupported_target=False):
     flash_started = time.monotonic()
     phase_started = flash_started
-    jlink.halt()
+    ensure_halted(jlink)
     validate_target(jlink, allow_unsupported_target)
     phase_started = _phase("target validate", phase_started)
 
