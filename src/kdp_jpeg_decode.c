@@ -645,8 +645,9 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size, uint16_t *out, 
     uint16_t mcu_cols = (w + mcu_w - 1) / mcu_w;
     uint16_t mcu_rows = (h + mcu_h - 1) / mcu_h;
 
-    /* Y/Cb/Cr MCU block buffers (on stack, bounded). */
-    int16_t yblk[4][64], cbblk[64], crblk[64];
+    /* Y/Cb/Cr MCU block buffers (on stack, bounded). Zero-initialized so
+     * partial MCUs (edge blocks, malformed streams) never read garbage. */
+    int16_t yblk[4][64] = {{0}}, cbblk[64] = {0}, crblk[64] = {0};
     int16_t pix[64];
 
     for (uint16_t my = 0; my < mcu_rows; my++) {
@@ -679,10 +680,20 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size, uint16_t *out, 
                             uint32_t v = br_read(&b, (uint8_t)dc_raw);
                             if (b.err)
                                 return false;
+                            /* JPEG DC difference is range-bounded (dc_raw
+                             * <= 11 => |diff| <= 2047), so the explicit
+                             * int16_t casts below never truncate. */
+                            // NOLINTBEGIN(bugprone-narrowing-conversions)
                             dc_val = (v < (1U << (dc_raw - 1)))
                                          ? (int16_t)(int32_t)((int32_t)v - ((1 << dc_raw) - 1))
                                          : (int16_t)(uint16_t)v;
+                            // NOLINTEND(bugprone-narrowing-conversions)
                         }
+                        /* DC prediction accumulates within one MCU only
+                         * (dc_pred resets each MCU at the top of the loop):
+                         * at most 4 diffs of <= 2047, so the int16_t
+                         * compound assignment cannot overflow. */
+                        // NOLINTNEXTLINE(bugprone-narrowing-conversions)
                         dc_val += comps[i].dc_pred;
                         comps[i].dc_pred = dc_val;
 

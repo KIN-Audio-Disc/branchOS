@@ -37,6 +37,9 @@ static bool all_zero(const uint8_t *start, size_t len) {
 void mixtape_encode_file_header(const mixtape_file_header_t *header,
                                 uint8_t out[MIXTAPE_FILE_HEADER_BYTES]) {
     memset(out, 0, MIXTAPE_FILE_HEADER_BYTES);
+    /* out was just zeroed by the memset above, so the magic copy is
+     * null-terminated. */
+    // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
     memcpy(out, MIXTAPE_MAGIC, MIXTAPE_MAGIC_BYTES);
     write_u16(out + 6U, MIXTAPE_FORMAT_VERSION);
     write_u16(out + 8U, header->record_bytes);

@@ -54,6 +54,7 @@ void debug_hexdump(const char *label, const void *data, uint32_t len) {
  * Retarget newlib's _write() so printf() reaches RTT channel 0.
  * Pure SRAM — no power-domain, ITM, or TPIU concerns.
  */
+// NOLINTNEXTLINE(bugprone-reserved-identifier) -- required newlib printf syscall hook
 int _write(int file, char *ptr, int len) {
     (void)file;
     return (int)SEGGER_RTT_Write(0, ptr, (uint32_t)len);

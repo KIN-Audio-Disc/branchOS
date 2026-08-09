@@ -484,8 +484,12 @@ static void i2s_set_nco_divider(double divider) {
     if (i < 4u) {
         i = 4u;
     }
+    // NOLINTBEGIN(performance-no-int-to-ptr) -- the Ambiq SDK I2Sn() macro
+    // (am_hal_i2s.h) casts a register base to a pointer; that vendor pattern
+    // is required for register access.
     I2Sn(g_i2s_module)->INTDIV = i;
     I2Sn(g_i2s_module)->FRACDIV = (uint32_t)q;
+    // NOLINTEND(performance-no-int-to-ptr)
 }
 
 static aic3204_status_t i2s_bringup(uint32_t module) {
@@ -560,6 +564,7 @@ static aic3204_status_t i2s_bringup(uint32_t module) {
 
     /* configure() asserts TXRST; the HAL requires it cleared before the
      * DMA transfer starts. */
+    // NOLINTNEXTLINE(performance-no-int-to-ptr) -- SDK I2Sn() register macro
     I2Sn(module)->I2SCTL_b.TXRST = 0;
 
     NVIC_ClearPendingIRQ(I2S0_IRQn);

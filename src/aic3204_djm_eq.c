@@ -10,6 +10,8 @@
 #define Q23_SCALE 8388608.0
 #define ZERO_DB_EPS 0.0001f
 #define MID_Q 0.7 /* wide bell so the MID band spans ~300 Hz–3 kHz */
+/* Maximally-flat shelf (S = 1). The cookbook's (1/S - 1) term is therefore
+ * zero; kept in the general form so a future slope change stays correct. */
 #define SHELF_SLOPE 1.0
 
 typedef struct {
@@ -47,6 +49,9 @@ static rbj_biquad_t design_low_shelf(double fs_hz, double f_hz, double gain_db) 
     const double w0 = 2.0 * DJM_PI * f_hz / fs_hz;
     const double sw = sin(w0);
     const double cw = cos(w0);
+    /* Cookbook (1/S - 1) term with S = 1.0 (maximally-flat shelf) is zero;
+     * kept in the general form so a future slope change stays correct. */
+    // NOLINTNEXTLINE(misc-redundant-expression)
     const double alpha = (sw / 2.0) * sqrt(((a + (1.0 / a)) * ((1.0 / SHELF_SLOPE) - 1.0)) + 2.0);
     const double sqrt_a = sqrt(a);
 
@@ -82,6 +87,9 @@ static rbj_biquad_t design_high_shelf(double fs_hz, double f_hz, double gain_db)
     const double w0 = 2.0 * DJM_PI * f_hz / fs_hz;
     const double sw = sin(w0);
     const double cw = cos(w0);
+    /* Cookbook (1/S - 1) term with S = 1.0 (maximally-flat shelf) is zero;
+     * kept in the general form so a future slope change stays correct. */
+    // NOLINTNEXTLINE(misc-redundant-expression)
     const double alpha = (sw / 2.0) * sqrt(((a + (1.0 / a)) * ((1.0 / SHELF_SLOPE) - 1.0)) + 2.0);
     const double sqrt_a = sqrt(a);
 

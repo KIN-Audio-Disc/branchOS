@@ -506,7 +506,6 @@ static void encode_dc_block(bitwriter_t *w, int16_t val, int *prev_dc, const enc
      * decoder read the next block's bits as this block's. */
     if (size > 11) {
         diff = (diff >= 0) ? 2047 : -2047;
-        absdiff = 2047;
         size = 11;
     }
     idx = enc_huff_find(huff, size);
@@ -644,7 +643,6 @@ static void encode_ac_block(bitwriter_t *w, const int16_t coeffs[64], const enc_
             /* Clamp to the largest representable magnitude (sz=10). */
             if (absval > 1023) {
                 val = (val >= 0) ? 1023 : -1023;
-                absval = 1023;
                 sz = 10;
                 sym_idx = enc_huff_find(ac_huff, (uint8_t)((run << 4) | sz));
             }

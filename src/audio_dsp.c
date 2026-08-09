@@ -106,7 +106,7 @@ bool audio_dsp_set_advanced(audio_dsp_t *dsp, const audio_dsp_band_params_t *ban
     if (bands != NULL) {
         memcpy(dsp->bands, bands, sizeof(dsp->bands));
     } else {
-        for (audio_dsp_band_id_t i = 0; i < AUDIO_DSP_BAND_COUNT; i++) {
+        for (int i = 0; i < AUDIO_DSP_BAND_COUNT; i++) {
             dsp->bands[i] = (audio_dsp_band_params_t){
                 .freq_hz = k_default_band_freq[i],
                 .gain_db = 0.0f,
@@ -152,7 +152,7 @@ bool audio_dsp_build(audio_dsp_t *dsp, float sample_rate_hz) {
     aic3204_peq_t eq = {0};
     eq.band_count = AUDIO_DSP_BAND_COUNT;
 
-    for (audio_dsp_band_id_t i = 0; i < AUDIO_DSP_BAND_COUNT; i++) {
+    for (int i = 0; i < AUDIO_DSP_BAND_COUNT; i++) {
         eq.bands[i].type = dsp->bands[i].type;
         eq.bands[i].freq_hz = dsp->bands[i].freq_hz;
         eq.bands[i].gain_db = dsp->bands[i].gain_db;

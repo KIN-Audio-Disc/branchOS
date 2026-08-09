@@ -32,12 +32,12 @@
 
 /* A committed, on-device image payload. */
 typedef struct {
-    uint16_t resource_id;
-    uint16_t width;      /* source pixel width of this LOD */
-    uint16_t height;     /* source pixel height of this LOD */
-    uint8_t format;      /* KDP_RES_FMT_RGB565 / KDP_RES_FMT_RGB565A */
     const uint8_t *data; /* payload, caller-owned, kept by pointer */
     uint32_t byte_length;
+    uint16_t resource_id;
+    uint16_t width;  /* source pixel width of this LOD */
+    uint16_t height; /* source pixel height of this LOD */
+    uint8_t format;  /* KDP_RES_FMT_RGB565 / KDP_RES_FMT_RGB565A */
     bool in_use;
 } kdp_image_t;
 
