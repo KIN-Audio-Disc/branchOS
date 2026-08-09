@@ -384,8 +384,8 @@ mode is enabled (beat sync or not).
 - **Stem separation:** separate drums from melodic content for more
   accurate beat detection in complex mixes. Requires ML inference —
   Phase 4 at earliest.
-- **Beat-synced visuals:** the ring tower animation could pulse on the
-  beat during playback. Same beat grid, different consumer.
+- **Beat-synced visuals:** the WASM UI playground canvas could pulse on
+  the beat during playback. Same beat grid, different consumer.
 
 ---
 

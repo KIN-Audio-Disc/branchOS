@@ -1,6 +1,6 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-08-09
+Last updated: 2026-08-10
 Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
@@ -51,12 +51,15 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - `cover_art.c` — cover-art placeholder loader (kdp_image_store +
   display_service stub, host-tested)
 
-**Ring tower navigation** (UI/UX) 🚧 coverflow browse in; floors/mixtape
-  mapping is Heaven M1 scope (see **Heaven — Mixtapes** below)
-- Not a flat list or playlist — a vertical ring tower (like sunglass stands)
-- Each floor = a ring slice viewed from the side, flat like a pancake
-- Navigate: spin a ring to browse, go up/down between rings to switch collections
-- Rendered on-device on the 240x240 round LCD
+**WASM UI playground** (front-end dev loop) 🚧 next: design the playground SDK
+- The on-device UI is **WASM-driven**, not a bespoke native navigation model:
+  write sketches in AssemblyScript, push `.wasm` over USB CDC with hot-swap,
+  and iterate in seconds — no reflashing, no C round-trips
+- Ring-tower navigation is **removed** (2026-08-10). Native UI remains only as
+  the fallback drawn when no WASM sketch is present (`coverflow_ui.c`)
+- The playground SDK (the sketch API surface: canvas, input, KDP mirror hooks)
+  is where new UI concepts live — design it first, then implement concepts on
+  top of it (see **WASM hot-swap** in Phase 2)
 
 **Audio playback**
 - MP3 decode → smooth volume → I2S out
@@ -124,8 +127,8 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
 `docs/TRACK_TRANSITIONS.md` (gap/seamless/crossfade + trims),
 `docs/BEAT_SYNC_ENGINE.md` (beat-matched crossfades).
 
-**M1 — On-device mixtapes** 🚧 storage + engines in (host-tested); sequencer
-  wired into `app_runtime.c`; ring-tower floor UI pending
+**M1 — On-device mixtapes** ✅ storage + engines in (host-tested); sequencer
+  wired into `app_runtime.c`; the UI surface lands in the WASM UI playground
 - [x] `mixtape_format.c/h` — header (128 B, incl. `entry_offset` index) +
       entry (16 B) on-disk formats, dual-slot commit (Option B from spec)
 - [x] `mixtape_store.c/h` + `mixtape_store_fatfs.c` — FatFs-backed store,
@@ -141,30 +144,42 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
 - [x] CDC commands (MIXTAPE-LIST/GET/CREATE/DELETE/RENAME/NOTE,
       MIXTAPE-ENTRY-ADD/REMOVE/MOVE/TRIM, MIXTAPE-PLAY/STOP per §8.1;
       MIXTAPE-SET-COVER pending v2 chunked transport)
-- [ ] Ring tower floors = mixtape sides; side-boundary UI ("End of Side A")
+- [ ] Mixtape sides surfaced through the WASM UI playground (side-boundary
+      UI, "End of Side A") — the playback/sequencing core is done
 
-**M2 — Heaven desktop** (raylib editor: create/name/note/reorder/trim,
-  deploy over CDC)
-**M3 — Heaven mobile** (Swift editor, same surface as desktop)
-**M4 — Recording** (mic capture → MP3 → append to mixtape; `is_recording`
+**M2 — Heaven companion SDK** (iPhone + Desktop): the mixtape editor
+  (create/name/note/reorder/trim) is part of the KIN companion SDK, not a
+  standalone tool. The same SDK surface on both platforms also carries music
+  sync (load/edit/delete tracks), firmware update, and the KDP mirror — one
+  wire contract (USB CDC + BLE KDP), two clients.
+- Desktop (raylib) and iPhone (Swift) share `docs/DESKTOP_APP_SPEC.md` /
+  `docs/KDP_IOS.md` as the contract
+**M3 — Recording** (mic capture → MP3 → append to mixtape; `is_recording`
   flag supported in the format from day one)
 
 ---
 
-## Phase 3 — Pro audio + GPU
+## Phase 3 — miniBLE runtime (BLE stack ownership)
 
-**USB UAC 1.0** — add to the composite, audio device for a DAW
+**BLE host: miniBLE replaces Cordio** 🚧 migration
+- Direction (2026-08-10): own the BLE stack. miniBLE is the runtime host;
+  Cordio is removed. Rationale: full control of the HCI/radio path, the LE
+  Audio host layer, and GATT/SMP behavior — no vendor black box on the path
+  that matters.
+- Migration plan in `docs/BLE_MIGRATION.md` (Cordio → miniBLE): HCI transport
+  over OpenAMP/RPMsg (already register-level in `radio_mini.c`),
+  advertising/connection/pairing/GATT parity, then feature work on top.
+- miniBLE is host-tested today (`tests/test_miniBLE.c`) but not linked into
+  the firmware image; the migration closes that gap.
 
 **LE Audio** — the BTDM v1.4.0 controller exposes full ISO (CIS + BIG,
-confirmed by RE). On the host side, miniBLE now carries **host-tested** LE
-Audio primitives — the ISO HCI opcodes (0x204B/0x204D/0x204F/0x2050/0x2052/
-0x2053), a PACS/ASCS GATT table, a simplified ASE state machine with Control
-Point opcode dispatch, CIG lifecycle tracking, an ISO SDU ring, and an LC3
-codec vtable — but **none of it is linked into the firmware image** (Cordio
-remains the runtime host), and broadcast BIG receive is blocked by the
-controller's non-host-HCI sync framing. Remaining work is firmware wiring:
-full ASCS v1.0 §3.6 compliance, CIG lifecycle in the runtime, LC3 encode/decode
-on the M55, HCI ISO routing into the DSP pipeline, and a real source peer for
+confirmed by RE). miniBLE carries the host-tested LE Audio layer — ISO HCI
+opcodes (0x204B/0x204D/0x204F/0x2050/0x2052/0x2053), PACS/ASCS GATT, a
+simplified ASCS §3.6 ASE state machine with Control Point dispatch, CIG
+lifecycle tracking, an ISO SDU ring, and an LC3 codec vtable. After the
+miniBLE runtime migration this becomes the firmware's real host; remaining
+work is the LE Audio wiring: full ASCS v1.0 §3.6 compliance, LC3
+encode/decode on the M55, HCI ISO routing, and a real source peer for
 end-to-end validation (see
 [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md)).
 
@@ -174,11 +189,13 @@ end-to-end validation (see
 - Crossfade start/end snapped to downbeats when track BPMs are compatible
   (within ±10 BPM); falls back to plain crossfade otherwise
 
-**Audio DSP pipeline** — buffer handoff, FreeRTOS DSP task, pluggable chain
-- Parametric EQ (biquad cascade)
-- Volume / mixing with crossfade
-- Dynamics (clipper, compressor, gate)
-- Short convolution reverb
+**Audio DSP pipeline** ⏸️ deferred — front-end velocity first. The canvas +
+WASM dev loop and the miniBLE runtime are the current priorities. When
+resumed: buffer handoff, FreeRTOS DSP task, pluggable chain (parametric EQ,
+volume/mixing, dynamics, reverb).
+
+**USB UAC 1.0** ⏸️ parked with the DSP work — add to the composite as an
+audio device for a DAW once the pipeline exists.
 
 **FFT visualization** — real-time spectrum feeding the canvas API
 
@@ -215,12 +232,14 @@ intentionally not P0/P1 commitments and land behind feature toggles.
 
 MicroZip ASR — lives on `origin/microzip-svdf-v1.1`. Not on main.
 On-device ID3 scanning — deferred, metadata flows through the catalog.
+Ring-tower navigation — **removed** (2026-08-10). The on-device UI is
+WASM-driven through the UI playground SDK; native rendering is only the
+no-sketch fallback (`coverflow_ui.c`).
 Classic Bluetooth audio (A2DP/HFP) — the controller hardware supports BR/EDR
-(SCO/eSCO, page scan, inquiry, SSP) but the M55 Cordio host stack is LE-only;
-adding a BR/EDR host stack is not a firmware runtime target on the current
-roadmap. miniBLE does carry host-tested classic host components
-(L2CAP-classic, SDP client, AVDTP, AVRCP target, SBC, A2DP sink) purely for
-exploration; they are not linked into the firmware image.
+(SCO/eSCO, page scan, inquiry, SSP) and miniBLE carries host-tested classic
+host components (L2CAP-classic, SDP client, AVDTP, AVRCP target, SBC, A2DP
+sink) purely for exploration; a classic audio profile is not a firmware
+runtime target on the current roadmap.
 PAwR (BLE 5.4 periodic responses) — not supported by the installed controller.
 
 ---

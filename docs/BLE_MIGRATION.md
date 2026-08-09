@@ -1,0 +1,364 @@
+# BLE Host Migration: Cordio → miniBLE
+
+**Strategic direction (decided 2026-08-10):** miniBLE replaces Cordio as the
+firmware's BLE runtime host. Rationale: full control of the HCI/radio path, the
+LE Audio host layer, and GATT/SMP behavior — no vendor black box. Cordio is
+removed once parity is proven.
+
+This document is the concrete, reviewable migration plan. Every phase lands as
+a **host-tested + firmware-linked increment** with a passing hardware test
+(`make ble-hil-test`) before the next phase starts. Read alongside
+[BLUETOOTH.md](BLUETOOTH.md) (stack diagram + current runtime),
+[BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md) (LE Audio engineering spec),
+[BLE_BRINGUP_INVESTIGATION.md](BLE_BRINGUP_INVESTIGATION.md) (transport bring-up
+history), [STATUS.md](STATUS.md) (controller RE feature surface),
+[ROADMAP.md](ROADMAP.md) (Phase 3).
+
+**Companion status convention:** every gap row uses
+`DONE` / `PARTIAL` / `MISSING`, where DONE means *host-tested and ready to be
+linked*, PARTIAL means *some of the path exists, rest must be built*, MISSING
+means *nothing runtime-usable exists yet*.
+
+---
+
+## 1. Current state inventory
+
+### 1.1 What Cordio does today that the firmware relies on
+
+The current BLE image (`AP510_ENABLE_BLE=ON`, `make build-ble`) links the
+vendored Cordio host (`vendor/cordio/cordio`: wsf, ble-host, ble-profiles),
+the Ambiq ns-ble wrapper (`vendor/nsx-ambiq-sdk/modules/nsx-ble/src/ns_ble.c`),
+uECC, and the OpenAMP/RPMsg static-vring transport from
+`vendor/ambiq-sdk-5.2.0` (`cmake/Bluetooth.cmake`). The application-facing
+surface the firmware actually relies on:
+
+| Capability | Where it lives today | What the firmware does with it |
+|---|---|---|
+| GAP advertising | `ns_ble_start_service()` → `AppAdvSetData(...)` (`ns_ble.c:551-556`) | Advertises the custom 128-bit service UUID in adv data and a local name in scan data (`s_service.name`, `src/ble_peripheral.c:250`). The HIL scanner looks for `AP510DL-BLE` (`tools/ble_gatt_test.py:8`). |
+| GATT peripheral service | `src/ble_peripheral.c:274-350` via `ns_ble_create_characteristic` | Custom service `19b10000-0000-537e-4f6c-d104768a1214`, base handle `0x0800`; Status `…1001` (read + notify, carries the 4-byte `kin_input` report), Command `…1002` (read/write, 20 B fixed, ENC perms), KDP `…1003` (notify, 244 B chunks) when `AP510_ENABLE_KDP`. |
+| Device Information service | `ns_ble_service_set_device_info(&s_device_info)` (`ble_peripheral.c:262`) | Manufacturer/model/firmware/hardware/PnP ID characteristics. |
+| Connection parameters | `ns_ble_service_set_connection_config` (`ble_peripheral.c:108-123`) | Preferred MTU 247, data length 251 octets / 0x0848, connection interval 15–30 ms (12–24 × 1.25 ms), latency 0, supervision timeout 600. |
+| Security / pairing | `pAppSecCfg` / `pSmpCfg` (`ble_peripheral.c:355-364`) | LE Secure Connections flag + bonding; Just Works association (no display/keypad). |
+| Bond persistence | `ap510_bond_store_*` (`src/bond_store.c`, `ble_peripheral.c:366`) | MRAM journal at `0x00590000` (two 1 KiB dual-slot generations) holding local IRK/CSRK + up to **Cordio's three configured peer records** (LTK/IRK/CSRK, security levels, CCCs). Fed by `ap510_bond_store_handle_event(ns_ble_event_t)` from `ble_event()` (`ble_peripheral.c:246`). |
+| TX power | `ns_ble_set_tx_power(TX_POWER_LEVEL_PLUS_4P0_dBm)` (`ble_peripheral.c:371`) → `ap510_ble_tx_power_compat()` (`ports/cordio/ap510_ble_compat.c`) → `HciVscUpdateTxpwrLevel` | +4 dBm via vendor HCI. |
+| HCI transport | `am_devices_510L_radio.c` + `hci_drv_510L_radio.c` over OpenAMP/RPMsg static vrings (MPU non-cacheable shared window) | Host → CM4 controller HCI; includes the fail-closed `SET_RSS_OPMODE` system-request path from the bring-up fixes (see `BLE_BRINGUP_INVESTIGATION.md` Fix 2). |
+| Event loop | `ble_task` (FreeRTOS, priority 4, 2048 words, `src/app_runtime.c:415-436`) calls `ap510_ble_poll()` = `wsfOsDispatcher()` (`ble_peripheral.c:388`) | Drains the radio mailbox + the cooperative WSF dispatcher; `ap510_ble_idle()` gates `WFI` via `wsfOsReadyToSleep()`. WSF timers are driven by the FreeRTOS 1 ms tick (`ports/cordio/wsf_platform_freertos.c`). |
+| HIL markers | `src/ble_peripheral.c:176,216` | `[HIL] … BLE advertising started as AP510DL-BLE (bare metal)` and `[INFO] …`; `tools/hil_test.py` requires the exact string plus `CMSIS-NN=PASS`. |
+| Host GATT test | `tools/ble_gatt_test.py` | Discovers by name, reads Status (4 B), subscribes to Status notify, writes Command (20 B) and reads it back encrypted. |
+
+The WSF port (`ports/cordio/wsf_os.c`, `wsf_timer.c`,
+`wsf_platform_freertos.c`, `nsx_ble_compat.h`) is a local cooperative scheduler
+that replaced the FreeRTOS WSF port; the transport is **not** the same code path
+miniBLE uses (see §2.12).
+
+### 1.2 What miniBLE already provides (host-tested)
+
+`ports/miniBLE/` is a standalone LE host with **zero** dependency on Cordio,
+WSF, ns-ble, OpenAMP, or the HAL radio driver. It is compiled and exercised by
+`tests/test_miniBLE.c` (44 `TEST` cases, mock radio at
+`tests/host/stubs/radio_mini_mock.c` replaces `radio_mini.c` at link time —
+see `tests/host/CMakeLists.txt:103-113`).
+
+| Layer | Item | Location | Test evidence |
+|---|---|---|---|
+| HCI (legacy LE) | Advertising 0x2006/0x2008/0x2009/0x200A, scanning 0x200B/0x200C, create connection 0x200D, set PHY 0x2032, connection update 0x2013, read remote features 0x2016, LE rand/encrypt 0x2017/0x2018, LTK reply 0x201A, disconnect 0x0406, reset/event-mask/buffer-size/random-addr | `hci_mini.c:154-311` | `test_hci_*` cases |
+| HCI (ISO) | 0x204B/0x204D/0x204E/0x204F/0x2050/0x2051/0x2052/0x2053 encoders (CEVA/RW opcodes, verified against the controller's host table @ `0x5bca8`) | `hci_mini.c:330-498` | `test_hci_le_set_cig_params`, `test_hci_le_create_cis`, … |
+| HCI (extended adv/scan/PA/CTE) | Encoders for 0x2036–0x2049, 0x207B–0x2084 | `hci_mini.c:516-940` | Compile-linked only; **no runtime path, no event handling** |
+| HCI (BR/EDR) | Standard OGF 1–5 command encoders | `hci_mini.c:947-1224` | Compile-linked only |
+| ATT/GATT server | MTU exchange, Read By Group Type (16/128-bit), Read, Read Blob, Read By Type, Find Info, Write Req/Cmd, Prepare/Execute Write (long writes), notify + indicate senders | `gatt_mini.c:165-613` | `test_gatt_*` cases incl. 128-bit discovery, long write, indicate |
+| SMP (legacy) | Just Works confirm/STK (c1/s1 via `hci_le_encrypt`, TK=0), pairing req/rsp/confirm/random/encrypt-info | `smp_mini.c:78-94,247-387` | `test_smp_pairing_req`, `test_smp_pairing_flow` |
+| SMP (LESC hooks) | AES-CMAC + f4/f5/f6/g2 helpers, P-256 public key exchange path (0x2025/0x2026), DHKey Complete hook | `smp_mini.c:96-245,318-405` | `test_smp_lesc_hook` — **hook only, no working SC** |
+| miniBLE event layer | CONN COMPLETE / ENHANCED CONN / LTK REQUEST / DISCONNECT demux, adv start/stop, notify broadcast | `miniBLE.c:141-280,380-425` | `test_scenario_adv_connect`, `test_scenario_conn_handle` |
+| LE Audio host | PACS (0x1850) + ASCS (0x184E) service tables, ASCS §3.6 subset ASE state machine, CP response as indication + Sink ASE notify | `le_audio_services.c` | `test_le_audio_*`, `test_ase_*` |
+| CIG lifecycle | Static table 1 CIG × 2 CIS, ordered teardown | `mini_cig.c` | `test_cig_add_remove` |
+| ISO data path | SDU ring (4 × 256 B), CIS Request/Established/Terminated handling, HCI ISO (0x05) routing | `mini_iso.c`, `hci_mini.c:73-80` | `test_iso_*` |
+| LC3 codec vtable | `iso_codec_ops_t` + minimal 48 kHz/10 ms/mono decoder, auto-bound via `iso_codec_bind()` | `lc3.c`, `iso_codec.h` | `test_codec_bind` |
+| Classic BR/EDR | L2CAP-classic, SDP client, AVDTP, AVRCP target, SBC, A2DP sink | `l2cap_classic.c`, `sdp_client.c`, `avdtp.c`, `avrcp_target.c`, `sbc.c`, `a2dp_sink.c` | **Compiled/linked into the host suite only — no behavioral test cases exercise them** (verified: no `test_*` references them) |
+| Transport | Direct register-level RPMsg: CM55 IPC mailbox `0x4002F000`, static vrings in `SHARED_RW`, RPMsg header framing, SHM-config handshake | `radio_mini.c` | **NOT host-tested** — the mock replaces this file; it has never run against the real CM4 controller |
+
+### 1.3 The KDP mirror GATT service Cordio exposes (parity target)
+
+Identified from `src/ble_peripheral.c` + `tools/ble_gatt_test.py`:
+
+| Attribute | UUID | Properties | Behavior required by the clients |
+|---|---|---|---|
+| Service | `19b10000-0000-537e-4f6c-d104768a1214` | primary | Discovered by Bleak; base handle 0x0800 in Cordio (client-visible handles must be **stable or re-discovered**) |
+| Status | `19b10000-1001-537e-4f6c-d104768a1214` | read + notify | 4-byte `kin_input` report; notified at 100 ms cadence (`AP510_STATUS_NOTIFY_PERIOD_MS`, `ble_peripheral.c:70` — the BLE build always defines `AP510_ENABLE_KDP`) |
+| Command | `19b10000-1002-537e-4f6c-d104768a1214` | read + write, **encrypted**, 20 B fixed | `kin_input_handle_message()` echo contract; readback must equal write |
+| KDP chunk | `19b10000-1003-537e-4f6c-d104768a1214` | notify only | Up to 244 B chunk at MTU 247; drained by `kdp_stream_next_chunk()` |
+| Device Information | standard 0x180A | read | Manufacturer/model/firmware/hardware/PnP ID |
+| Advertised identity | — | — | Name the HIL scanner discovers (`AP510DL-BLE` per `ble_gatt_test.py:8`); service UUID in adv data |
+
+`kdp_stream_set_mtu()` must be called on connect (23 B minimum) and on MTU
+update (`src/ble_peripheral.c:239-243`) — miniBLE currently has **no
+MTU-updated event path** to the application (§2.14).
+
+---
+
+## 2. Gap analysis — Cordio capability → miniBLE readiness
+
+Evidence-based. DONE = host-tested and linkable; PARTIAL = some path exists;
+MISSING = nothing runtime-usable.
+
+| # | Cordio capability the firmware needs | miniBLE readiness | Evidence / notes |
+|---|---|---|---|
+| 2.1 | **Advertising (legacy, name + service UUID discoverable)** | **PARTIAL** | `mini_ble_adv_start()` (`miniBLE.c:380-397`) sends 0x2006/0x200A **but never sets adv data or scan response** — no `hci_le_set_adv_data()` / `hci_le_set_scan_rsp_data()` call anywhere in the runtime path, so no name and no service UUID appear in the advertisement. The GATT device-name is stored (`gatt_mini_set_device_name`, `gatt_mini.c:138`) but no Device Name attribute (0x2A00) is registered and it is not copied into adv data. |
+| 2.2 | **GATT server, 128-bit UUIDs + long reads/writes + indications + notify** | **DONE** | `gatt_mini.c` handles 128-bit discovery (Read By Group Type with 16 B UUIDs, `gatt_mini.c:204-241`), Read Blob (`:281`), Prepare/Execute Write (`:485-573`), notify/indicate senders (`:581-613`). The registered service in `miniBLE.c:329-344` is a **placeholder** (`0x1001`/`0x1002` 16-bit UUIDs) — not the KDP service. |
+| 2.3 | **KDP mirror service (19b10000-…, Status/Command/KDP + DIS)** | **MISSING** | Not implemented on miniBLE. The exact parity inventory is §1.3. |
+| 2.4 | **Encrypted-access enforcement (Command requires ENC)** | **MISSING** | `gatt_mini.c` stores `GATT_PERM_READ_ENC`/`GATT_PERM_WRITE_ENC` (`gatt_mini.h:11-12`) but **never checks them** — the Read/Write handlers only test `GATT_PERM_READ`/`GATT_PERM_WRITE` (`gatt_mini.c:254,454`). `ATT_ERR_INSUFFICIENT_ENC` (0x06) is defined but never sent. |
+| 2.5 | **CCCD tracking + notify/indicate gating** | **PARTIAL** | CCCDs are stored (`s_attr_cccd`, `gatt_mini.c:446-451`) but **never consulted on the send path** — notifications and indications are sent unconditionally (`gatt_mini.c:581-613`, noted in `le_audio_services.c:268-273`). No Handle Value Confirmation tracking for indications. |
+| 2.6 | **Connection (peripheral) flow** | **PARTIAL** | CONN COMPLETE / ENHANCED CONN handled (`miniBLE.c:154-165`), `conn_add()`/`conn_remove()` maintained. No data-length negotiation, no preferred-MTU request on connect, no connection-parameter update on connect, no supervision-timeout handling. |
+| 2.7 | **Connection parameters (15–30 ms, latency 0, timeout 600)** | **MISSING** | The 0x2013 encoder exists (`hci_mini.c:232-243`) but nothing drives it; `s_connection_config` (`ble_peripheral.c:108`) has no miniBLE counterpart. |
+| 2.8 | **PHY (1M default, 2M capable)** | **PARTIAL** | `hci_le_set_phy` 0x2032 encoder exists (`hci_mini.c:220-225`); no runtime call, no `HCI_LE_PHY_UPDATE` event handling (subevent 0x06 falls to the default demux and is dropped). |
+| 2.9 | **SMP legacy Just Works pairing** | **DONE** | `smp_mini.c` confirm/STK flow with TK=0, host-tested (`test_smp_pairing_flow`). Caveat: `MINI_BLE_EVT` has no pairing-complete event to the app. |
+| 2.10 | **SMP bonding + key distribution + persistence** | **MISSING** | `smp_mini.c` stores the LTK in RAM only; no IRK/CSRK distribution, no bond-store integration. `src/bond_store.c` is **ns-ble/Cordio-event-shaped** (`ap510_bond_store_handle_event(ns_ble_event_t)`, `bond_store.h:15`) and must be reworked to a host-agnostic event interface. |
+| 2.11 | **SMP LE Secure Connections** | **PARTIAL (hooks only)** | `SMP_AUTH_SC` define + DHKey Complete hook exist (`smp_mini.h:31,56`), but no working exchange: nonces are never generated, `smp_f4` CMACs 72 bytes instead of the full 87 (`smp_mini.c:174`), `smp_f6` uses zero addresses (`smp_mini.c:354`), `n_local`/`n_peer` are never populated, and the controller's 0x2025/0x2026 public-key/DHKey path has never run against real hardware. |
+| 2.12 | **HCI transport (host → CM4 controller)** | **PARTIAL — highest risk** | `radio_mini.c` implements a direct register-level RPMsg transport (mailbox `0x4002F000`, vrings in `SHARED_RW`, RPMsg 16-byte header, SHM-config handshake with magic `0xA86E`). **It has never run against the real controller** — `tests/test_miniBLE.c` links the mock (`tests/host/stubs/radio_mini_mock.c`) instead, so `radio_mini.c` itself is zero-hardware-coverage. Two red flags to validate first: (a) `IPC_SIGNAL_SHM_CFG 0xA86E` is `AM_HAL_IPC_MBOX_SIGNAL_MSG_RFXTAL_CONFIG_REQ` in the SDK enum (`vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_ipc_mbox.h:118` — `IPC_SHM_CONFIG_REQ` is 0xA870), so the CM4 protocol table must be confirmed against the RE'd controller, not assumed; (b) `radio_mini_work_pending()` compares `rx_used_ring[1] != rx_avail_ring[1]` (`radio_mini.c:253-255`) — ring *elements*, not the indices the poll loop uses, so the idle/WFI gate is suspect. |
+| 2.13 | **System requests (`SET_RSS_OPMODE` etc.)** | **MISSING** | `radio_mini_sys_send()` is a no-op and `sys_cb` is ignored (`radio_mini.c:192,274-278`). The bring-up work made `SET_RSS_OPMODE` fail-closed a required part of the radio path (`BLE_BRINGUP_INVESTIGATION.md` Fix 2); miniBLE has no equivalent. |
+| 2.14 | **TX power (+4 dBm)** | **MISSING** | `radio_mini_set_tx_power()` is a no-op (`radio_mini.c:280-282`); Cordio's `ap510_ble_tx_power_compat()` → `HciVscUpdateTxpwrLevel` has no miniBLE counterpart. |
+| 2.15 | **MTU-updated event to the application** | **MISSING** | `MINI_BLE_EVT_MTU_UPDATED` exists in the enum (`miniBLE.h:29`) but nothing ever raises it: `gatt_mini.c` updates its own `s_mtu` on MTU Req (`gatt_mini.c:171-182`) and `mini_ble_mtu()` returns the stale 23 (`miniBLE.c:412-414`). `kdp_stream_set_mtu()` cannot be driven without this. |
+| 2.16 | **Scan-result surfacing** | **MISSING** | `hci_evt_handler` has no `HCI_LE_ADV_REPORT` case (`miniBLE.c:141-280`); `HCI_LE_ADV_REPORT` is defined (`hci_mini.c:35`) but never consumed. Not needed for the peripheral role, but blocks any future miniBLE source/scan path. |
+| 2.17 | **Extended advertising** | **MISSING** | Encoders exist (`hci_mini.c:516-594`) but no event handling, no higher-level API, no adv-data path. |
+| 2.18 | **BR/EDR runtime** | **NOT A TARGET** | Classic host components are link-tested only (no behavioral tests, §1.2). Classic audio remains off-roadmap; the controller supports BR/EDR but no BR/EDR host profile is a firmware target. |
+| 2.19 | **Event-loop integration (poll/idle/WFI)** | **DONE (shape)** | `mini_ble_poll()`/`mini_ble_idle()` exist (`miniBLE.c:350-361`) and mirror the Cordio pattern; they must be wired into `ble_task` in place of `ap510_ble_poll()`/`ap510_ble_idle()`. `mini_ble_idle()` depends on `radio_mini_work_pending()` (§2.12 red flag (b)). |
+| 2.20 | **LE Audio host layer** | **DONE (host-test level)** | See §1.2; the firmware wiring (CIG in runtime, LC3 on M55, ISO → audio pipeline) is Phase 4 + `BLE_LE_AUDIO_UNICAST.md`. |
+
+---
+
+## 3. Phased migration
+
+Discipline: **each phase is a firmware-linked increment that boots and passes
+its stated HIL test before the next phase starts.** Adjustments from the
+original cut: P0's exit is the RTT/HIL advertising portion of `ble-hil-test`
+(`tools/hil_test.py`) because an advertising-only profile cannot satisfy
+`ble_gatt_test.py`'s GATT discovery — the full target joins at P1.
+
+### P0 — Firmware build switch (miniBLE linked, Cordio stubbed)
+
+**Entry:** miniBLE compiles standalone; `tests/test_miniBLE.c` green.
+
+**Work:**
+1. Add a CMake path that builds the BLE image with `ports/miniBLE/*` instead of
+   `cmake/Bluetooth.cmake`'s Cordio stack (keep the option name
+   `AP510_ENABLE_BLE`; introduce e.g. `AP510_BLE_HOST=miniBLE|cordio` defaulting
+   to `cordio` during the migration so the working image is never broken).
+2. Wire `ble_task` (`src/app_runtime.c:415-436`) to `mini_ble_init()` +
+   `mini_ble_poll()`/`mini_ble_idle()` instead of `ap510_ble_init()`/
+   `ap510_ble_poll()`/`ap510_ble_idle()`.
+3. **Hardware spike first:** validate `radio_mini.c`'s register-level RPMsg
+   init against the real CM4 (SHM-config handshake magic vs the SDK enum,
+   vring layout, RPMsg framing, `work_pending()` predicate). This is the
+   riskiest unknown in the whole migration — do it as a J-Link bring-up
+   increment before committing to the build switch. Fix the
+   `radio_mini_work_pending()` ring-element comparison.
+4. Fixed advertising-only profile on miniBLE: `mini_ble_adv_start()` must set
+   adv data/scan response (name `AP510DL-BLE` + service UUID) and emit
+   `MINI_BLE_EVT_ADV_STARTED`; `ble_task` prints the exact
+   `BLE advertising started as AP510DL-BLE (bare metal)` marker so
+   `tools/hil_test.py` passes.
+5. Provide a Cordio-disabled stub (empty `ns_ble.h`/`wsf_os.h` shim or simply
+   don't compile the Cordio sources) so `ble_peripheral.c` is not linked in
+   this image; keep `bond_store.c` out for P0.
+
+**Exit criteria (HIL):** `make flash-ble` boots; `make hil-test` (RTT portion)
+passes on the miniBLE image (both markers: `CMSIS-NN=PASS` and
+`BLE advertising started as AP510DL-BLE (bare metal)`); board does not hang and
+the BLE task keeps polling. `ble_gatt_test.py` is **not** expected to pass yet
+(no GATT service) — it joins at P1.
+
+**Host-test gate:** extend `tests/test_miniBLE.c` with an advertising-name/data
+test (assert the adv bytes captured by the mock contain the name + UUID) and a
+`work_pending`/idle-gate test.
+
+### P1 — GATT parity (KDP mirror service on miniBLE)
+
+**Entry:** P0 exit green.
+
+**Work:**
+1. Register the parity service from §1.3 on miniBLE: 128-bit service
+   `19b10000-…1214`, Status `…1001` (read + notify, `kin_input` report),
+   Command `…1002` (read + write, 20 B fixed), KDP `…1003` (notify, 244 B
+   chunk) under `AP510_ENABLE_KDP`, and a Device Information service (0x180A).
+2. Advertising: adv data = flags + 128-bit service UUID; scan response =
+   local name. Decide the name contract now: `tools/ble_gatt_test.py` scans
+   for `AP510DL-BLE` while the Cordio path puts `KIN Media` (from
+   `s_service.name`) in scan data — lock the name miniBLE advertises to
+   whatever `ble_gatt_test.py` discovers, and update the HIL script only if the
+   name contract intentionally changes.
+3. CCCD gating on the notify path (only send when the client subscribed) and
+   unconditional-notify removal — required for the Status/KDP notifications to
+   behave like Cordio's.
+4. MTU plumbing: raise `MINI_BLE_EVT_MTU_UPDATED` from the ATT MTU exchange and
+   call `kdp_stream_set_mtu()` on connect + update (parity with
+   `ble_peripheral.c:239-243`).
+5. Long writes: KDP Command/KDP chunk writes must survive the 20 B / 244 B
+   fixed-length policies (Prepare/Execute already exists — verify against the
+   KDP write path if any client uses long writes).
+
+**Exit criteria (HIL):** `make ble-hil-test` passes **in full** — RTT markers
+plus `ble_gatt_test.py`: discover by name, read Status (4 B), subscribe +
+receive Status notify (4 B), write Command (20 B) and read back identical.
+
+**Host-test gate:** add a KDP-service registration test (128-bit discovery
+against the mock), CCCD-gated notify test, MTU-event test, encrypted-perm
+presence test.
+
+### P2 — Connection + SMP parity
+
+**Entry:** P1 exit green.
+
+**Work:**
+1. Connection parameters: on `MINI_BLE_EVT_CONNECTED`, drive
+   `hci_le_conn_update` (15–30 ms, latency 0, timeout 600), `hci_le_set_phy`
+   (2M-capable) and data-length negotiation — parity with
+   `s_connection_config`.
+2. Encrypted-access enforcement: honor `GATT_PERM_READ_ENC`/`WRITE_ENC` in the
+   Read/Write handlers and return `ATT_ERR_INSUFFICIENT_ENC` (0x06) when the
+   link is not encrypted; track encryption state from the LE LTK Request /
+   encryption-complete events (miniBLE currently auto-replies with a zero LTK
+   at `miniBLE.c:166-175`).
+3. Legacy Just Works pairing flow on a real connection: pairing request →
+   confirm → random → STK, then the LE Encrypt Info / Master ID exchange and
+   the peripheral's `hci_le_ltk_reply` answer when the master starts encryption
+   (`hci_mini.h:61-62` — there is no `hci_le_start_encryption`; the peripheral
+   replies, it does not initiate); surface a pairing-complete/security event to
+   the app.
+4. Bond persistence: rework `src/bond_store.c` from the `ns_ble_event_t`
+   interface to a host-agnostic interface (a small `ble_host_events` struct or
+   a `bond_store_handle_evt()` with the same fields), keep the MRAM dual-slot
+   format unchanged (it is the on-disk contract), and feed it from miniBLE
+   events. Persist the LTK and restore it on reconnect (LTK request path).
+5. Keep the "boot restores the latest complete snapshot before advertising"
+   behavior from `BLUETOOTH.md` §GATT peripheral.
+
+**Exit criteria (HIL):** `make ble-hil-test` passes **twice**: pair + exercise
+encrypted GATT, then reset/power-cycle the board and prove the persisted bond
+reconnects and encrypted Command access still succeeds (the exact
+reboot-reconnect criterion `BLUETOOTH.md:225-228` documents for Cordio).
+
+**Host-test gate:** pairing flow against the mock with encryption-state asserts;
+bond-store round-trip through the host-agnostic interface (reuse
+`test_bond_store_format.c`); LTK-restore-on-reconnect test.
+
+### P3 — Cordio removal
+
+**Entry:** P2 exit green.
+
+**Work:**
+1. Delete the Cordio sources from the BLE build: `cmake/Bluetooth.cmake`
+   reworked to build only miniBLE + the radio transport; `ns_ble.c`, WSF, uECC,
+   OpenAMP, `hci_drv_510L_radio.c`, `ports/cordio/*` no longer linked.
+2. Reclaim flash/SRAM: record `size-ble` before/after; remove `s_wsf_pool`
+   (8 × 16 B + 4 × 32 B + 6 × 64 B + 14 × 512 B ≈ 7.7 KiB, plus pool
+   descriptors) and the OpenAMP buffers from BSS. Re-verify the FreeRTOS heap
+   budget (ns_ble used `pvPortMalloc`; miniBLE is no-malloc).
+3. Remove the `-include nsx_ble_compat.h` forced include and the
+   `sbrk.c` compile (both exist only for Cordio/ns-ble).
+4. Run the full suite: `make test` (host), `make build-ble`, `make ble-hil-test`,
+   `make sbom` (inventory must show no cordio/openamp/uecc).
+
+**Exit criteria (HIL):** full `ble-hil-test` green on the Cordio-free image,
+including the P2 reboot-reconnect criterion; `arm-none-eabi-nm` on the BLE ELF
+shows no Cordio/WSF/ns-ble symbols; flash/SRAM deltas recorded in STATUS.md.
+
+### P4 — Feature work (LE Audio, extended advertising)
+
+**Entry:** P3 exit green.
+
+**Work:**
+1. LE Audio wiring per `BLE_LE_AUDIO_UNICAST.md`: CIG lifecycle driven from the
+   runtime (ASE CP → `hci_le_set_cig_params` → CIS established → streaming),
+   LC3 encode/decode on the M55, ISO SDU ring → `iso_codec_ops_t` →
+   `codec_backend_*` → AIC3204.
+2. Add ISO/CIS events to `mini_ble_evt_type_t` (`miniBLE.h:24-40` has BR/EDR
+   events but no ISO events — `BLE_LE_AUDIO_UNICAST.md` §5.3).
+3. Extended advertising only if a feature needs it (encoders exist, event
+   handling does not).
+4. Optional hardening: scan-result surfacing (`HCI_LE_ADV_REPORT`), full ASCS
+   §3.6 edge cases.
+
+**Exit criteria (HIL):** LE Audio control-plane test (Bleak: discover PACS/ASCS,
+write Config ASE / Start / Stop / Release, assert Sink ASE notifications) per
+`BLE_LE_AUDIO_UNICAST.md` §6.2; end-to-end data plane when a real LE Audio
+source peer is available.
+
+---
+
+## 4. Risks
+
+1. **`radio_mini.c` has never run on hardware.** The whole transport (register
+   vrings, RPMsg header, SHM-config handshake, `work_pending()` idle gate) is
+   zero-coverage: `tests/test_miniBLE.c` links the mock instead. The SHM magic
+   `0xA86E` collides with the SDK enum's `RFXTAL_CONFIG_REQ`
+   (`am_hal_ipc_mbox.h:118`; SDK `IPC_SHM_CONFIG_REQ` = 0xA870) — the CM4
+   protocol table must be confirmed against the RE'd controller before P0 can
+   exit. This is the first thing to spike with a J-Link probe.
+2. **HCI event-handling differences.** Cordio's DM consumes a broad event set;
+   miniBLE's `hci_evt_handler` handles a small subset and **drops everything
+   else silently** (default case in `miniBLE.c:177-180` forwards only to the
+   SMP/ISO hooks). Unhandled events (ENC change 0x08, CONN UPDATE 0x03, PHY
+   UPDATE 0x06, DATA LEN 0x07, NUM COMP PKTS 0x13, ADV REPORT 0x02) can stall
+   controller state machines or hide link-quality regressions. Enumerate the
+   full event set the controller can raise and add explicit cases.
+3. **GATT attribute handle stability.** The desktop/iOS clients may cache
+   handles. miniBLE's layout is `service_handle + i` with contiguous handles
+   (`gatt_mini.c:70-91`); the Cordio service used base `0x0800`. Reproduce a
+   stable layout or ensure clients re-discover (Bleak re-discovers per
+   connection; still, keep handle assignment deterministic and documented).
+4. **SMP feature parity.** Legacy Just Works works; SC does not (§2.11); the
+   Command characteristic's encrypted-access enforcement does not exist on
+   miniBLE (§2.4); LTK persistence is absent (§2.10). The HIL's encrypted
+   readback and the reboot-reconnect bond test are the enforcement mechanism —
+   do not declare P2 done without them.
+5. **Memory footprint.** Cordio+ns-ble+OpenAMP+uECC is heavy (WSF pool
+   ~7.7 KiB + OpenAMP vring/buffer BSS); miniBLE is much smaller but the
+   change in allocation style (pvPortMalloc → static) and the removal of
+   `sbrk.c`/`nsx_ble_compat.h` must not break the FreeRTOS heap accounting.
+   Record size deltas at P3.
+6. **The transport is single-instance.** Only one host can own the RPMsg/vring
+   window. There is no "Cordio and miniBLE side by side" state; the P0 switch
+   must be a hard build-level cut (option defaulting to `cordio` during the
+   migration, flipping to `miniBLE` at P0, deleting the Cordio path at P3).
+7. **HIL marker coupling.** `tools/hil_test.py` greps for the exact Cordio-era
+   printf. If the miniBLE path cannot emit the same string, the test script
+   must change in the same commit as the P0 switch — never a commit later.
+8. **KDP stream timing.** Notify cadence (10 ms chunk period) and MTU sizing
+   are tuned for the Cordio notify handler (`ble_peripheral.c:49-76,192-204`).
+   miniBLE's unconditional notify + missing MTU event would either flood the
+   link or leave `kdp_stream` at the 23 B minimum; the MTU plumbing (§2.15) is
+   a P1 prerequisite, not an afterthought.
+9. **Advertising name contract.** The Cordio path's scan-data name comes from
+   `s_service.name` ("KIN Media") while the HIL scanner looks for
+   `AP510DL-BLE`. Resolve and lock this in P1; do not carry ambiguity into the
+   client-facing name.
+10. **BR/EDR surface is exploration-only.** The classic components are
+    link-tested, not behavior-tested; do not count them as runtime capability.
+
+---
+
+## 5. Success criteria — "migration complete"
+
+Measurable, all required:
+
+1. **Cordio-free image:** `make build-ble` links zero Cordio/WSF/ns-ble/OpenAMP/
+   uECC sources; `make sbom` inventory confirms it; `arm-none-eabi-nm` on the
+   BLE ELF matches no Cordio symbols.
+2. **Full HIL parity:** `make ble-hil-test` passes on the miniBLE image —
+   RTT markers, GATT discovery, Status read + notify, encrypted Command
+   readback — **and** the reboot-reconnect bonded-session run passes (P2 exit
+   re-run at P3).
+3. **Host suite green:** `make test` passes with `tests/test_miniBLE.c`
+   extended to cover every new path (advertising data, KDP service discovery,
+   CCCD gating, MTU event, encrypted-perm enforcement, bond persistence,
+   connection parameters).
+4. **Resource deltas recorded:** flash and SRAM numbers for the Cordio image vs
+   the miniBLE image captured at P3 and recorded in STATUS.md; the BLE task
+   stack still fits (2048 words) with headroom.
+5. **Feature runway real:** the LE Audio layer is the runtime host's, and the
+   P4 wiring (CIG lifecycle in the runtime, LC3 on the M55, ISO → audio
+   pipeline) has an approved engineering spec (`BLE_LE_AUDIO_UNICAST.md`) with
+   the P4 HIL exit defined, even if the final end-to-end data-plane gate waits
+   for a source peer.
+6. **Docs reconciled:** BLUETOOTH.md and BLE_LE_AUDIO_UNICAST.md describe
+   miniBLE as the runtime host with the migration in progress (this document);
+   STATUS.md's LE-Audio/BLE-host rows match the new direction.

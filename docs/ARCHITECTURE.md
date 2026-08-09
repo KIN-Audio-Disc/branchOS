@@ -17,7 +17,7 @@ Application runtime (`src/`)
   ├─ WAMR fast interpreter and transactional module swap
   ├─ NemaGFX 240x240 RGB565 renderer
   ├─ audio and library service boundaries
-  ├─ Cordio BLE peripheral (GATT, SMP, KDP mirror) on a FreeRTOS task
+  ├─ miniBLE BLE host (GATT, SMP, KDP mirror) on a FreeRTOS task
   ├─ USB composite (MSC + CDC) via TinyUSB
   ├─ CMSIS-NN / heliaCORE operator library
   └─ heliaAOT model module (audio_cmd_aot: static C compiled from a .tflite,
@@ -29,7 +29,8 @@ Application runtime (`src/`)
        └─ Apollo510L peripheral registers
 ```
 
-The current executable additionally links the Cordio BLE stack (`ap510_ble_stack`),
+The current executable additionally links the BLE host stack (`ap510_ble_stack`;
+Cordio today, miniBLE is the target runtime host — see BLE_MIGRATION.md),
 WAMR, the Apollo510 NemaGFX port, TinyUSB, and CMSIS-NN. Static archives are
 demand-linked.
 
@@ -62,7 +63,7 @@ initialized state.
 | `src/native_mailbox.c` | Bounded ISR-to-task event transport |
 | `src/audio_service.c` | AUDA1777, PDM, MP3, and USB backend contracts |
 | `src/audio_player.c` | Player state machine and sample delivery |
-| `src/ble_peripheral.c` | Cordio peripheral wiring, GATT, KDP mirror |
+| `src/ble_peripheral.c` | BLE host wiring, GATT, KDP mirror |
 | `src/bond_store.c` | Persistent bond journal in MRAM |
 | `src/cdc_protocol.c` | Line-based USB CDC protocol (PUT/DEL/LIST/...) |
 | `src/usb_msc.c` | eMMC as USB mass-storage drive |
@@ -110,7 +111,8 @@ for production workloads.
 ## Dependency model
 
 C/C++ dependencies are vendored directly under `vendor/` and committed to the
-repository: the Ambiq SDK 5.2.0 HAL/BSP, the Cordio BLE stack, and CMSIS
+repository: the Ambiq SDK 5.2.0 HAL/BSP, the BLE host stack (Cordio today;
+miniBLE migration per BLE_MIGRATION.md), and CMSIS
 sources. There is no lockfile or module-sync step — a fresh checkout builds
 once the pinned host tools are installed. The CMake build graph selects the
 exact sources and flags via `CMakeLists.txt`.
@@ -123,7 +125,7 @@ or update the vendored tree in a deliberate reviewed change.
 The Ambiq HAL is the authoritative low-level interface. A peripheral can
 therefore be approached in three ways:
 
-1. Use a project wrapper (`ports/`, e.g. the Cordio WSF port or miniBLE).
+1. Use a project wrapper (`ports/`, e.g. the miniBLE host stack).
 2. Call `am_hal_*` directly when the wrapper is absent or too restrictive.
 3. Access device registers only for a documented hardware reason.
 
@@ -134,11 +136,12 @@ peripheral state, clock, interrupt, or power domain.
 
 The vendored Ambiq SDK covers GPIO, interrupt dispatch, I²C, SPI, UART,
 timers, power, performance measurement, USB, and PDM audio. FreeRTOS is part
-of the default build; USB (MSC + CDC), Cordio BLE, NemaGFX, and WAMR are all
+of the default build; USB (MSC + CDC), BLE, NemaGFX, and WAMR are all
 enabled feature toggles. The audio/USB backend implementations remain staged
 work in places (see [ROADMAP](ROADMAP.md)).
 
-PSRAM exists but has no validated AP510DL driver choice. The Cordio BLE stack
-is wired and active (HCI over RPMsg to the installed CM4 controller); the
-standalone `ports/miniBLE` host stack is host-tested but not yet part of the
-firmware image.
+PSRAM exists but has no validated AP510DL driver choice. The BLE host stack
+(Cordio today) is wired and active (HCI over RPMsg to the installed CM4
+controller); the standalone `ports/miniBLE` host stack is the target runtime
+host — host-tested, migration in progress (see BLE_MIGRATION.md), not yet part
+of the firmware image.

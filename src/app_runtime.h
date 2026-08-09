@@ -55,7 +55,7 @@ uint32_t app_runtime_frame_count(void);
 /*
  * Start mixtape playback (Heaven). The sequencer is wired into player_state
  * via the mixtape audio-ops hooks; this is the entry point the CDC
- * MIXTAPE-PLAY command and the ring-tower UI use. Calling again with a
+ * MIXTAPE-PLAY command and the WASM UI playground use. Calling again with a
  * different id restarts from that mixtape.
  */
 void app_runtime_play_mixtape(uint32_t mixtape_id);

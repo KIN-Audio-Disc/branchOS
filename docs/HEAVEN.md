@@ -19,7 +19,7 @@ Heaven runs on three surfaces:
 
 | Surface | Role | Platform |
 |---|---|---|
-| **On-device** | Playback + recording + basic editing | Firmware (ring tower UI) |
+| **On-device** | Playback + recording + basic editing | Firmware (WASM UI playground) |
 | **Desktop** | Full mixtape editor | raylib (KIN Sync) |
 | **Mobile** | Full mixtape editor | Swift (KINView) |
 
@@ -35,7 +35,7 @@ to the device over CDC. There is no cloud.
 | **Track** | An MP3 file on the device. Base unit of storage. Has ID3 metadata. |
 | **Trim** | A non-destructive time selection within a track: `start_ms` + `end_ms`. The original file is untouched. The player seeks to `start_ms` and stops at `end_ms`. Frame-accurate. |
 | **Mixtape** | An ordered sequence of entries (tracks or trims). Has a name, an optional note, selectable side length, and optional cover art. Base unit of curation. |
-| **Side** | A contiguous playback segment of the mixtape. All sides have the same duration limit (selectable at creation time). The ring tower maps each side to one floor. |
+| **Side** | A contiguous playback segment of the mixtape. All sides have the same duration limit (selectable at creation time). The WASM UI playground surfaces sides through the sketch SDK — e.g. a side-boundary screen ("End of Side A"). |
 | **Entry** | One item in a mixtape: a reference to a track, with optional trim bounds. Entries are the atomic unit of curation. |
 | **Note** | A short text message attached to a mixtape. Rendered with the bitmap font pipeline in a handwritten-style face. The soul of the thing. |
 | **Cover** | Optional JPEG embedded in the mixtape. The cassette J-card. |
@@ -270,7 +270,7 @@ See `docs/TRACK_TRANSITIONS.md` §3 for the trim engine contract.
 
 ### 7.1 Creating a mixtape
 
-The ring tower UI adds a "New Mixtape" floor. User flow:
+The WASM UI playground adds a "New Mixtape" flow. User flow:
 
 1. Select "New Mixtape" → prompted for a name (text input via ring + click,
    or a default name like "Mixtape 2026-08-08").
@@ -280,7 +280,7 @@ The ring tower UI adds a "New Mixtape" floor. User flow:
    on the 240×240 display).
 5. Write a note (text input — cramped on 240×240 but possible for a
    short message).
-6. Done — mixtape appears as a new ring floor.
+6. Done — the mixtape appears in the playground's mixtape browser.
 
 ### 7.2 Recording
 
@@ -345,22 +345,25 @@ keyboard.
 
 ---
 
-## 9. Ring tower integration
+## 9. WASM UI playground surface
 
-The ring tower UI (`src/player_state.c`) currently shows a flat track list.
-With Heaven, it shows **mixtape floors:**
+The native fallback (`src/coverflow_ui.c`) shows a flat track list. The
+mixtape surface lives in the WASM UI playground: sketches drive it through
+the sketch SDK, which exposes the current mixtape state (mixtape id, side,
+entry) and playback controls.
 
-- Each side of each mixtape is one ring floor.
-- Floors are labeled with the mixtape name + side letter ("Summer Mix — A").
-- Spinning the ring scrolls through floors. Clicking a floor enters that
-  side's track list.
-- Within a side, the ring scrolls through entries. Clicking an entry starts
-  playback from that entry.
-- During playback, the ring seeks within the current entry (clamped to trim
-  bounds). Clicking pauses/resumes. Long-press goes back to the side's
-  track list.
+- Each side of each mixtape is a playback segment the sketch can present
+  as its own screen — e.g. a side list, or a "End of Side A" boundary
+  screen when the sequencer stops at a side boundary.
+- The sketch renders the mixtape name + side letter ("Summer Mix — A")
+  with its own canvas primitives.
+- The thumb-ring + pointer-click inputs (already part of the sketch SDK)
+  scroll through sides/entries and start playback; seeking within the
+  current entry is clamped to trim bounds; long-press returns to the
+  side view.
 
-The `player_context_t` struct gains:
+The `player_context_t` struct gains mixtape state that the sketch SDK
+exposes to sketches:
 
 ```c
 typedef struct {
@@ -368,8 +371,7 @@ typedef struct {
     uint32_t current_mixtape_id;   /* 0 = no mixtape (flat browse) */
     uint32_t current_side;         /* 0-indexed */
     uint32_t current_entry;        /* index within the side */
-    uint32_t selected_floor;       /* ring tower floor selection */
-    uint32_t selected_entry;       /* entry selection within a floor */
+    uint32_t selected_entry;       /* entry selection within the side */
     uint32_t browse_offset;        /* scroll position */
     bool long_press_detected;
 } player_context_t;
@@ -381,10 +383,11 @@ typedef struct {
 
 When no mixtape is selected, the device falls back to the current flat
 track list (all tracks in the catalog, ordered by title or path). This
-is the "just play everything" mode. The ring tower shows all tracks on
-one floor.
+is the "just play everything" mode; the native fallback draws the flat
+list, and a playground sketch can render it too.
 
-A mixtape is entered by selecting a mixtape floor from the tower.
+A mixtape is entered from the playground's mixtape surface (side list or
+side-boundary screen).
 
 ---
 
@@ -411,7 +414,7 @@ A mixtape is entered by selecting a mixtape floor from the tower.
 | `docs/TRACK_TRANSITIONS.md` | Cross-track transition engine spec | now |
 | `src/mixtape.h` | Mixtape data structures + sequencer API | M1 |
 | `src/mixtape.c` | Mixtape storage read/write + sequencer logic | M1 |
-| `src/mixtape_ui.c` | Ring tower mixtape floor rendering | M1 |
+| Playground surface (sketch SDK) | Mixtape sides + side-boundary screens ("End of Side A") drawn by WASM sketches | M1 |
 | `src/trim_engine.c` | Frame-accurate trim + seek clamping | M1 |
 | `desktop/heaven.c` | Desktop mixtape editor (raylib) | M2 |
 | `desktop/heaven.h` | Desktop editor API | M2 |
@@ -421,8 +424,9 @@ A mixtape is entered by selecting a mixtape floor from the tower.
 ## 13. Milestones
 
 **M1 — Mixtapes on device.** Storage format (headers + entries + notes),
-trim support in the player, ring tower shows mixtape floors, fixed-order
-playback with stop-at-end, side boundaries. Flat browse still works.
+trim support in the player, mixtape sides surfaced through the WASM UI
+playground (side-boundary screens), fixed-order playback with stop-at-end,
+side boundaries. Flat browse still works.
 
 **M2 — Heaven desktop.** raylib mixtape editor: create, name, note, add/
 reorder/trim tracks, deploy to device. CDC command extensions.

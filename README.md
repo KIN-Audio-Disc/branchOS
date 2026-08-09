@@ -7,11 +7,11 @@
 
 A reproducible creative sound-exploration and music-player starting point for
 the **Ambiq Apollo510D Lite EVB**. The image runs FreeRTOS, a full CMSIS-DSP
-library (FIR/biquad/FFT/MFCC, MVE-accelerated) and CMSIS-NN, a Cordio BLE
-peripheral (advertising, encrypted GATT, bond journal), a sandboxed WAMR
-engine with transactional hot reload, NemaGFX at 240×240, USB-C composite
-(MSC + CDC), a song metadata index, verified J-Link flashing, tests, and
-memory checks.
+library (FIR/biquad/FFT/MFCC, MVE-accelerated) and CMSIS-NN, a BLE
+peripheral (advertising, encrypted GATT, bond journal; miniBLE is the target
+runtime host), a sandboxed WAMR engine with transactional hot reload, NemaGFX
+at 240×240, USB-C composite (MSC + CDC), a song metadata index, verified
+J-Link flashing, tests, and memory checks.
 
 The normal edit/build loop is intentionally simple:
 
@@ -75,8 +75,8 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | WAMR / NemaGFX | **Yes** | Sandboxed UI sketch and Apollo510 GPU backend |
 | USB / PDM / AUDA1777 / MP3 | Contracts/vendor source | Hardware backends remain to be implemented and validated |
 | PSRAM | Experimental | Driver choice is not validated for this EVB |
-| Cordio / Bluetooth LE | **Yes** | Default build; advertising, GATT, SMP, bond journal |
-| miniBLE | Yes | Standalone host-stack port, host-tested (not yet in the firmware image) |
+| Bluetooth LE (Cordio today) | **Yes** | Default build; advertising, GATT, SMP, bond journal |
+| miniBLE | Yes | Standalone host-stack port, host-tested; the target runtime host — migration in progress (see BLE_MIGRATION.md) |
 | Zephyr | **No** | This is an AmbiqSuite/NeuralSPOT-X project, not a Zephyr application |
 
 See [Architecture](docs/ARCHITECTURE.md) for the exact software layers and
@@ -118,7 +118,7 @@ The tools refuse to guess when multiple probes are connected.
 
 [`src/main.c`](src/main.c) initializes the Ambiq runtime, enables ITM logging,
 performs and validates a real CMSIS-NN `arm_clamp_s8()` operation, then starts
-FreeRTOS, WAMR, the NemaGFX UI service, USB (MSC + CDC), and the Cordio BLE
+FreeRTOS, WAMR, the NemaGFX UI service, USB (MSC + CDC), and the BLE
 peripheral:
 
 ```text

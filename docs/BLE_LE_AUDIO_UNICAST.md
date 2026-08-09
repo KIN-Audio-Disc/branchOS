@@ -13,8 +13,10 @@ ASE notifications after state changes), CIG lifecycle tracking, an ISO SDU
 ring fed by the HCI ISO (0x05) radio path, and an LC3 codec vtable — plus
 host-tested classic BR/EDR host components (L2CAP-classic, SDP client, AVDTP,
 AVRCP target, SBC, A2DP sink). All of it is exercised by `tests/test_miniBLE.c`
-and **none of it is linked into the firmware image**: Cordio remains the
-runtime host. What is still missing is firmware data-path wiring: the full ASCS
+and **none of it is linked into the firmware image yet**. The LE Audio layer
+rides on miniBLE, which is the target runtime host — the Cordio → miniBLE
+migration is in progress (see [BLE_MIGRATION.md](BLE_MIGRATION.md)). What is
+still missing is firmware data-path wiring: the full ASCS
 v1.0 §3.6 edge cases (Config ASE and Start, reconfiguration from later states,
 server-initiated Receiver Start Ready, codec/metadata validation), the CIG
 lifecycle in the runtime host, LC3 encode/decode on the M55, and firmware
@@ -23,7 +25,8 @@ the engineering plan for closing that gap.
 
 **Companion docs:** [BLUETOOTH.md](BLUETOOTH.md) (stack diagram + readiness
 summary), [STATUS.md](STATUS.md) (controller RE feature surface),
-[ROADMAP.md](ROADMAP.md) (Phase 3), [BLE_BRINGUP_INVESTIGATION.md](BLE_BRINGUP_INVESTIGATION.md)
+[ROADMAP.md](ROADMAP.md) (Phase 3), [BLE_MIGRATION.md](BLE_MIGRATION.md)
+(Cordio → miniBLE host migration), [BLE_BRINGUP_INVESTIGATION.md](BLE_BRINGUP_INVESTIGATION.md)
 (transport bring-up history).
 
 ---
@@ -62,7 +65,7 @@ summary), [STATUS.md](STATUS.md) (controller RE feature surface),
 |---|---|---|
 | Full ASCS §3.6 edge cases | ASCS v1.0 §3.6 | The host subset in `le_audio_services.c` uses the **correct ASCS Table 3.6 opcodes**, the **seven-state Table 3.5 model** and **Table 3.7 response codes** (with the §3.6.1.3 Number_of_ASEs = 0xFF collapse for Op Code Not Supported / Invalid ASE ID), but it is still a simplification: **Config ASE and Start (0x02) is not implemented** (responds Op Code Not Supported with Number_of_ASEs = 0xFF), Config ASE is rejected from states after QoS Configured (full ASCS allows reconfiguration from more states), the server-initiated **Receiver Start Ready (0x07)** flow is not used (Enabling → Streaming is driven directly by LE CIS Established), codec/metadata content is not validated (no Invalid Codec / Invalid Codec Configuration / Invalid Metadata responses), and Disabling/Releasing are terminal host-model states with no real CIS teardown — Release completes Releasing → Idle immediately, whereas real ASCS holds Releasing until the CIS is disconnected |
 | CP response / ASE notification flow vs full ASCS §3.6.1.3–3.6.1.4 | ASCS v1.0 §3.6.1.3–4 | The CP response **is** now transmitted as an ATT indication on the Control Point and the Sink ASE **is** notified after each state change, but: the indication/notification are sent unconditionally (gatt_mini's send paths do not gate on CCCD and do not track the Handle Value Confirmation), and the Sink ASE notification carries only the state octet, not the full ASE value (config/metadata) |
-| CIG lifecycle in the runtime | BT Core Vol 4 Part E §5.4 | `mini_cig.c` exists and is host-tested, but is **not linked into the firmware image** (Cordio runtime); nothing in the runtime drives CIG creation/teardown |
+| CIG lifecycle in the runtime | BT Core Vol 4 Part E §5.4 | `mini_cig.c` exists and is host-tested, but is **not linked into the firmware image yet** (the runtime host is Cordio while the miniBLE migration is in progress — see [BLE_MIGRATION.md](BLE_MIGRATION.md)); nothing in the runtime drives CIG creation/teardown |
 | LC3 on the M55 / DSP path | BT Core Vol 4 Part E §5.2 (codec ID 0x06) | The `iso_codec_ops_t` vtable exists and `lc3.c` decodes 48 kHz / 10 ms / mono on the host, but there is no codec → PCM → `aic3204_write()` chain in the firmware; `feed_iso_frame` / `next_pcm_block` are never called by the runtime. (HCI ISO 0x05 packets are now routed to the SDU ring at the host layer — the remaining work is firmware wiring of that ring into the audio pipeline, plus ISO-SDU fragmentation/reassembly in `mini_iso_handle_acl_iso()`, which today treats the whole payload as one SDU) |
 | Scan results surfaced | — | `hci_evt_handler` still has no `HCI_LE_ADV_REPORT` case (not needed for the peripheral/sink role, but it means a miniBLE-based source path cannot discover peers today) |
 | LE Secure Connections | BT Core Vol 4 Part H §2.3.5 | `smp_mini_handle_le_meta()` has a DHKey Complete hook, but there is no P-256/DHKey exchange — pairing stays legacy Just Works |
@@ -524,9 +527,10 @@ cover 0x204B/0x204D/0x204E/0x204F/0x2050/0x2051/0x2052/0x2053. Add:
   broadcast source path is in scope for this spec.
 - **BR/EDR as a firmware runtime.** miniBLE now carries host-tested classic
   host components (L2CAP-classic, SDP client, AVDTP, AVRCP target, SBC, A2DP
-  sink) for exploration, but the M55 firmware host (Cordio) is LE-only and none
-  of those components are linked into the image; classic audio (A2DP/HFP) as a
-  device feature is not on the roadmap.
+  sink) for exploration, but the M55 firmware host is LE-only (Cordio today;
+  miniBLE is the migration target — see [BLE_MIGRATION.md](BLE_MIGRATION.md))
+  and none of those components are linked into the image; classic audio
+  (A2DP/HFP) as a device feature is not on the roadmap.
 - **PAST / CTE.** 0x207B–0x207F are not implemented in miniBLE; not needed for
   unicast CIS.
 - **LE Secure Connections for miniBLE.** `SMP_AUTH_SC` is a define plus a

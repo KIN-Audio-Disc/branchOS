@@ -112,7 +112,7 @@ Trained weights and WER baseline are pending.
 | Transition engine | DONE (host-tested) | `transition_engine.c` — gap (default 1500 ms) / seamless / crossfade; mode + durations in header |
 | Beat sync | DONE (host-tested, analysis core) | `beat_sync.c` — BPM autocorrelation, beat grid, beat-matched crossfade alignment; crossfade riding needs the Phase-3 double-decode path |
 | Sequencer | DONE (host-tested) | `mixtape_sequencer.c` — side accumulation, EOF/trim-boundary advance, stop-at-end; wired into `app_runtime.c` via ops vtable |
-| Ring-tower floors | PENDING | M1 UI: mixtape sides as floors, side-boundary screen |
+| Mixtape sides in the WASM UI playground | PENDING | side-boundary UI via the sketch SDK |
 | CDC commands | DONE (host-tested) | `MIXTAPE-LIST/GET/CREATE/DELETE/RENAME/NOTE`, `MIXTAPE-ENTRY-ADD/REMOVE/MOVE/TRIM`, `MIXTAPE-PLAY/STOP` per `docs/HEAVEN.md` §8.1; `MIXTAPE-SET-COVER` pending v2 chunked transport |
 
 ## BTDM v1.4.0 controller — RE feature surface
@@ -171,8 +171,9 @@ classic audio (A2DP/HFP), a BR/EDR host stack would need to be added to the M55
 application — Cordio currently only drives the LE side. For LE Audio, unicast
 CIS is reachable at the miniBLE host layer (host-tested ASE state machine with
 ASCS v1.0 opcodes/response codes, CIG lifecycle tracking, ISO SDU ring fed by
-the HCI ISO 0x05 path, and the LC3 codec vtable — **none linked into the
-firmware image; Cordio remains the runtime host**); what is still required is
+the HCI ISO 0x05 path, and the LC3 codec vtable — **not yet linked into the
+firmware image: miniBLE is the target runtime host and the Cordio → miniBLE
+migration is in progress (see BLE_MIGRATION.md)**); what is still required is
 the firmware wiring of that host layer (CIG lifecycle in the runtime, LC3
 encode/decode on the M55, ISO routing into the audio pipeline). Broadcast BIG
 receive is blocked by the controller's non-host-HCI sync framing (0x5ce50
