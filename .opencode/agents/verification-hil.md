@@ -36,7 +36,7 @@ this layer before it is trusted.
 - `tests/host/` — C test harness and stubs
 - `tools/ap510l_flash.py`, `tools/ap510l_radio.py`, `tools/ble_gatt_test.py`
 - `tools/check_memory.py`, `tools/check_stack_usage.py`, `tools/static_analysis.py`
-- `tools/hil_swo_test.py` — SWO HIL diagnostics
+- `tools/hil_test.py` — RTT HIL diagnostics
 - `tools/devtools.py`, `tools/run_jlink.py` — J-Link wrapper
 - `Makefile` verification targets: `test`, `test-c`, `test-python`, `lint`,
   `static-analysis`, `hil-test`, `ble-hil-test`, `ble-controller-check`
@@ -51,7 +51,7 @@ this layer before it is trusted.
 ## Mandatory reading
 
 1. `AGENTS.md` — J-Link hardware-access rules (MUST be followed)
-2. `docs/DEBUGGING.md` — SWO/ITM debug setup
+2. `docs/DEBUGGING.md` — RTT debug setup
 3. `docs/END_TO_END_TEST.md` — full-stack test path
 4. `Makefile` — the verification targets
 5. `tests/` — existing test layout
@@ -76,7 +76,7 @@ this layer before it is trusted.
 ### Tooling
 - `tools/ap510l_flash.py` — flash tool
 - `tools/ap510l_radio.py`, `tools/ble_gatt_test.py` — BLE diagnostics
-- `tools/hil_swo_test.py` — SWO trace
+- `tools/hil_test.py` — RTT trace
 - Memory/stack checks: `make size`, `make stack-usage`
 
 ### CI
