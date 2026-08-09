@@ -50,6 +50,9 @@ Thumbs.db
 # Personal memoir export; keep out of the repo (3 MB binary bloat).
 /docs/MEMOIRE_Andreas_Abbaszadeh_EXPORT.pdf
 
+# Presentation PDF; keep out of the repo (1 MB binary bloat).
+/KIN_PRESENTATION.pdf
+
 # Stale NSX module checkouts replaced by vendor/ during the vendor migration.
 /modules/ns-cmsis-nn/
 /modules/neuralspot-ble-sdk/

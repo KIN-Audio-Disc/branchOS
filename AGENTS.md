@@ -26,8 +26,9 @@ no DRM. The phone/desktop mirror shows the device's *own* UI decoded from KDP
 primitives — never a local copy — but it exists purely for development and
 debugging, not as a product feature.
 
-Every task in this repo — including documenting the ~1,036 unnamed CM4
-functions in Ghidra — exists to make that product real. The controller RE
+Every task in this repo — including the reverse engineering of all 1,748 CM4
+controller functions in Ghidra (complete since 2026-08-08; 0 `FUN_*` remain) —
+exists to make that product real. The controller RE
 decides which BLE features are reachable: dual-mode (BR/EDR + LE), LE Audio
 (ISO/CIS/BIG) yes, PAwR no. Classic BR/EDR is supported at the controller
 level but needs a BR/EDR host stack on the M55 to use.
