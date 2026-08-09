@@ -220,6 +220,8 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/app_runtime.c
     src/audio_player.c
     src/audio_service.c
+    src/cover_art.c
+    src/coverflow_ui.c
     src/default_sketch.c
     src/display_service.c
     src/emmc_store.c

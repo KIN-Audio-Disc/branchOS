@@ -261,6 +261,37 @@ target_include_directories(test_kin_mirror_resource PRIVATE
 # Music-player UI core: the shared track list (seqlock + truncation), the
 # player state machine (audio behind a fake ops vtable), and the cover-art
 # placeholder loader (kdp_image_store + a display_service stub). All pure C.
+add_executable(test_track_list
+    "${PROJECT_ROOT}/src/track_list.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_track_list.c"
+)
+target_include_directories(test_track_list PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+add_executable(test_player_state
+    "${PROJECT_ROOT}/src/player_state.c"
+    "${PROJECT_ROOT}/src/track_list.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_player_state.c"
+)
+target_include_directories(test_player_state PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+add_executable(test_cover_art
+    "${PROJECT_ROOT}/src/cover_art.c"
+    "${PROJECT_ROOT}/src/kdp_images.c"
+    "${PROJECT_ROOT}/src/kdp_jpeg_decode.c"
+    "${PROJECT_ROOT}/tests/host/stubs/display_service_stub.c"
+    "${PROJECT_ROOT}/tests/test_cover_art.c"
+)
+target_include_directories(test_cover_art PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+
 # JPEG encode → decode roundtrip: verify Huffman, DCT, quantisation, and
 # chroma subsampling all wire together correctly on the host.
 add_executable(test_jpeg_roundtrip
@@ -296,6 +327,9 @@ set(HOST_TEST_TARGETS
     test_blit_decode
     test_kdp_resource_sender
     test_kin_mirror_resource
+    test_track_list
+    test_player_state
+    test_cover_art
     test_jpeg_roundtrip
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
@@ -373,4 +407,7 @@ add_test(NAME kin_font COMMAND test_kin_font)
 add_test(NAME blit_decode COMMAND test_blit_decode)
 add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)
 add_test(NAME kin_mirror_resource COMMAND test_kin_mirror_resource)
+add_test(NAME track_list COMMAND test_track_list)
+add_test(NAME player_state COMMAND test_player_state)
+add_test(NAME cover_art COMMAND test_cover_art)
 add_test(NAME jpeg_roundtrip COMMAND test_jpeg_roundtrip)
