@@ -232,9 +232,7 @@ def invoke(jlink, address, arguments, timeout=3.0, stop_address=None):
         # arg registers: indices 0..len(arguments)-1, values = arguments
         # [9, 13, 14, 15, 16] = R9, SP/MSP, LR, PC, XPSR
         jlink.register_write_multiple(
-            [24, 27, 70, 86, 17]
-            + list(range(len(arguments)))
-            + [9, 13, 14, 15, 16],
+            [24, 27, 70, 86, 17] + list(range(len(arguments))) + [9, 13, 14, 15, 16],
             [1, 0, 0, 0, STACK_TOP]
             + list(arguments)
             + [
@@ -372,9 +370,7 @@ def verify_partition(jlink, payload, dirty_tail):
         for offset in range(0, SECTOR_SIZE, VERIFY_CHUNK):
             actual = read_exact(jlink, address + offset, VERIFY_CHUNK)
             if actual != b"\xff" * VERIFY_CHUNK:
-                mismatch = next(
-                    index for index, value in enumerate(actual) if value != 0xFF
-                )
+                mismatch = next(index for index, value in enumerate(actual) if value != 0xFF)
                 raise RuntimeError(
                     f"stale tail verification failed at 0x{address + offset + mismatch:08x}"
                 )

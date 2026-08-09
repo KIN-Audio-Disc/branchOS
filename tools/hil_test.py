@@ -89,9 +89,7 @@ def main():
                     if failure is not None:
                         raise RuntimeError(f"firmware reported: {failure}")
                     if update_pass_markers(line, seen_markers):
-                        print(
-                            "Hardware smoke test: PASS (application and Bluetooth initialized)"
-                        )
+                        print("Hardware smoke test: PASS (application and Bluetooth initialized)")
                         return
             else:
                 time.sleep(0.05)

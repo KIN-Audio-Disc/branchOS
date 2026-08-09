@@ -121,9 +121,7 @@ class HilTests(unittest.TestCase):
 
     def test_processes_complete_output_lines(self):
         seen = set()
-        self.assertFalse(
-            hil_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen)
-        )
+        self.assertFalse(hil_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen))
         self.assertTrue(
             hil_test.process_output_line(
                 "[INFO] BLE advertising started as AP510DL-BLE (bare metal)\n", seen
