@@ -279,6 +279,10 @@ commands:
 size: build
 	$(PYTHON) tools/check_memory.py $(FLASH_ELF) $(FLASH_BINARY)
 
+size-ble: build-ble
+	$(PYTHON) tools/check_memory.py $(BLE_FLASH_ELF) $(BLE_FLASH_BINARY) \
+		--budgets config/memory-budgets-ble.json
+
 stack-usage: build
 	$(PYTHON) tools/check_stack_usage.py $(BUILD_DIR) \
 		--budgets config/memory-budgets.json --elf $(FLASH_ELF)
@@ -329,7 +333,7 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-ci: check-versions check-dev-tools lint test build size stack-usage
+ci: check-versions check-dev-tools lint test build size size-ble stack-usage
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \

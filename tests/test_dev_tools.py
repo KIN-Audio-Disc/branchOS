@@ -53,7 +53,9 @@ class VersionTests(unittest.TestCase):
 class MemoryTests(unittest.TestCase):
     def test_section_parser_accumulates_duplicate_sections(self):
         output = "header\n.stack 100 0\n.stack 20 100\n.bss 30 120\n"
-        self.assertEqual(check_memory.parse_section_sizes(output), {".stack": 120, ".bss": 30})
+        sizes, addresses = check_memory.parse_section_sizes(output)
+        self.assertEqual(sizes, {".stack": 120, ".bss": 30})
+        self.assertEqual(addresses, {".stack": 100, ".bss": 120})
 
 
 class StackUsageTests(unittest.TestCase):
