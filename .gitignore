@@ -47,6 +47,9 @@ Thumbs.db
 # Local reference copy; download it from Ambiq when needed.
 /Apollo510-Lite-EVB-Quick-Start-Guide-v2.0.pdf
 
+# Personal memoir export; keep out of the repo (3 MB binary bloat).
+/docs/MEMOIRE_Andreas_Abbaszadeh_EXPORT.pdf
+
 # Stale NSX module checkouts replaced by vendor/ during the vendor migration.
 /modules/ns-cmsis-nn/
 /modules/neuralspot-ble-sdk/
