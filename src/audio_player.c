@@ -87,9 +87,21 @@ static float32_t q8_db_to_gain(int32_t db_q8) {
 }
 
 void audio_player_init(void) {
+    /* Tear down any live instance first. audio_player_load() only uninit's
+     * the dr_mp3 instance and closes the file when its flags are set, so
+     * resetting those flags here without releasing the resources would
+     * orphan the dr_mp3's internally-allocated 64 KiB data buffer (and, on
+     * real hardware, an open FatFs handle) on every re-init. At boot both
+     * flags are false and both calls are no-ops. */
+    if (s_mp3_init) {
+        drmp3_uninit(&s_mp3);
+        s_mp3_init = false;
+    }
+    if (s_file_open) {
+        f_close(&s_file);
+        s_file_open = false;
+    }
     s_state = AUDIO_PLAYER_STOPPED;
-    s_file_open = false;
-    s_mp3_init = false;
     s_current_vol_q8 = 0;
     s_target_vol_q8 = 0;
     s_position_ms = 0;
