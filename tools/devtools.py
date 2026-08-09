@@ -10,7 +10,6 @@ import shutil
 
 JLINK_EXECUTABLES = {
     "commander": ("JLinkExe",),
-    "swo": ("JLinkSWOViewerCLExe", "JLinkSWOViewerCL"),
     "gdbserver": (
         "JLinkGDBServerCLExe",
         "JLinkGDBServerCL",

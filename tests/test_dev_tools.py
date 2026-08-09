@@ -14,7 +14,7 @@ import check_memory  # noqa: E402
 import check_stack_usage  # noqa: E402
 import check_versions  # noqa: E402
 import devtools  # noqa: E402
-import hil_swo_test  # noqa: E402
+import hil_test  # noqa: E402
 
 
 class VersionTests(unittest.TestCase):
@@ -71,8 +71,8 @@ class JLinkDiscoveryTests(unittest.TestCase):
                 devtools.find_jlink_executable("gdbserver", root=directory), executable
             )
 
-    def test_reports_all_attempted_names(self):
-        with self.assertRaisesRegex(FileNotFoundError, "JLinkSWOViewerCL"):
+    def test_reports_unknown_tool(self):
+        with self.assertRaisesRegex(ValueError, "unknown J-Link tool: swo"):
             devtools.find_jlink_executable("swo", root="", which=lambda _: None)
 
     def test_accepts_explicit_runtime_library(self):
@@ -83,22 +83,10 @@ class JLinkDiscoveryTests(unittest.TestCase):
 
 
 class HilTests(unittest.TestCase):
-    def test_viewer_attaches_to_firmware_configured_swo(self):
-        command = hil_swo_test.viewer_command(
-            "JLinkSWOViewerCL",
-            "Cortex-M55",
-            "48000000",
-            "1000000",
-            "1160003512",
-        )
-        command_pairs = [command[index : index + 2] for index in range(len(command))]
-        self.assertIn(["-swoattach", "1"], command_pairs)
-        self.assertEqual(command[-2:], ["-SelectEmuBySN", "1160003512"])
-
     def test_combined_heartbeat_satisfies_both_markers(self):
         seen = set()
         self.assertTrue(
-            hil_swo_test.update_pass_markers(
+            hil_test.update_pass_markers(
                 "[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)",
                 seen,
             )
@@ -106,38 +94,38 @@ class HilTests(unittest.TestCase):
 
     def test_requires_application_and_bluetooth_markers(self):
         seen = set()
-        self.assertFalse(hil_swo_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
+        self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
         self.assertTrue(
-            hil_swo_test.update_pass_markers(
+            hil_test.update_pass_markers(
                 "BLE advertising started as AP510DL-BLE (bare metal)", seen
             )
         )
 
     def test_rejects_failure_and_partial_success(self):
         seen = set()
-        self.assertFalse(hil_swo_test.update_pass_markers("CMSIS-NN smoke test: FAIL", seen))
+        self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: FAIL", seen))
         self.assertFalse(
-            hil_swo_test.update_pass_markers(
+            hil_test.update_pass_markers(
                 "BLE advertising started as AP510DL-BLE (bare metal)", seen
             )
         )
 
     def test_reports_explicit_firmware_failure(self):
         self.assertEqual(
-            hil_swo_test.failure_from_line(
+            hil_test.failure_from_line(
                 "[HIL] FAIL: BLE initialization status=1 radio_boot_status=2\r\n"
             ),
             "BLE initialization status=1 radio_boot_status=2",
         )
-        self.assertIsNone(hil_swo_test.failure_from_line("[INFO] BLE initialized"))
+        self.assertIsNone(hil_test.failure_from_line("[INFO] BLE initialized"))
 
     def test_processes_complete_output_lines(self):
         seen = set()
         self.assertFalse(
-            hil_swo_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen)
+            hil_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen)
         )
         self.assertTrue(
-            hil_swo_test.process_output_line(
+            hil_test.process_output_line(
                 "[INFO] BLE advertising started as AP510DL-BLE (bare metal)\n", seen
             )
         )

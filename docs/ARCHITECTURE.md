@@ -69,7 +69,8 @@ initialized state.
 | `src/library_manager.c` | Fixed-size song metadata index |
 | `src/cmsis_nn_smoke.c` | Small real CMSIS-NN operation used for device validation |
 | `src/cmsis_nn_result.c` | Pure result comparison logic suitable for host testing |
-| `src/stdio_itm.c` | Routes standard `printf()` through Ambiq's existing formatter |
+| `src/debug.c` | Consolidated debug output: `printf()` → SEGGER RTT channel 0 |
+| `src/segger_rtt.c` | Minimal SEGGER RTT control-block + buffer implementation |
 
 The separation keeps deterministic logic host-testable without mocking the
 microcontroller.

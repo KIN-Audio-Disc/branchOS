@@ -96,6 +96,13 @@ SECTIONS
     /* used by startup to initialize data */
     _init_data = LOADADDR(.data);
 
+    /* SEGGER RTT control block — placed in TCM so the J-Link finds it
+     * by scanning for the "SEGGER RTT" signature. */
+    .rtt_cb (NOLOAD) : ALIGN(4)
+    {
+        KEEP(*(.rtt_cb))
+    } > MCU_TCM
+
     .bss :
     {
         . = ALIGN(4);

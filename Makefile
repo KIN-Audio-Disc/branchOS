@@ -11,7 +11,6 @@ UV ?= .venv/bin/uv
 UVX ?= .venv/bin/uvx
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
-TPIU_FREQ ?= 48000000
 BUILD_DIR ?= build/gcc-debug
 BLE_BUILD_DIR ?= build/gcc-release-ble
 HOST_BUILD_DIR ?= build/host-tests
@@ -68,14 +67,14 @@ help:
 		'AP510D Lite development commands' \
 		'' \
 		'  make setup       Install dev tools, configure Ninja' \
-		'  make setup-hardware  Also validate J-Link, GDB, SWO, and Apollo DFP' \
+		'  make setup-hardware  Also validate J-Link, GDB, and Apollo DFP' \
 		'  make bootstrap-macos Install open-source prerequisites, then run setup' \
 		'  make             Incremental compile/link (same as make build)' \
 		'  make flash       Build and program through J-Link' \
 		'  make ble-controller-check  Validate installed CM4 BLE firmware' \
 		'  make BLE_CONTROLLER_OTA=... ble-controller-install  Install signed BLE OTA' \
-		'  make view        Open the SWO/ITM console' \
-		'  make run         Flash, reset, and open the console' \
+		'  make view        Open the RTT console (SEGGER RTT channel 0)' \
+		'  make run         Flash, reset, and open the RTT console' \
 		'  make sketch      Compile the editable C UI sketch to WebAssembly' \
 		'  make wasm-reload Hot-reload WASM=<file> over the attached J-Link' \
 		'  make model-aot   Regenerate models/audio_cmd_int8.tflite and compile it to modules/audio_cmd_aot via heliaAOT' \
@@ -89,7 +88,7 @@ help:
 		'  make flash-ble   Program the Bluetooth image through J-Link' \
 		'  make gdbserver   Start the J-Link GDB server' \
 		'  make gdb         Attach arm-none-eabi-gdb in another terminal' \
-		'  make hil-test    Flash and require a passing SWO heartbeat' \
+		'  make hil-test    Flash and require a passing RTT heartbeat' \
 		'  make ble-hil-test Flash, prove advertising startup, and exercise encrypted GATT' \
 		'  make probes      List connected J-Link probes' \
 		'  make size        Report and enforce firmware memory budgets' \
@@ -221,18 +220,14 @@ flash: build dev-tools
 		$(FLASH_PROBE_ARGS) $(FLASH_BINARY)
 
 view logs:
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py swo -- \
-		-device Cortex-M55 -cpufreq $(TPIU_FREQ) \
-		-swofreq 1000000 -swoattach 1 -itmport 0 $(JLINK_PROBE_ARGS)
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py $(JLINK_PROBE_ARGS)
 
 run: flash
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py swo -- \
-		-device Cortex-M55 -cpufreq $(TPIU_FREQ) \
-		-swofreq 1000000 -swoattach 1 -itmport 0 $(JLINK_PROBE_ARGS)
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py $(JLINK_PROBE_ARGS)
 
 hil-test: flash
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
-		--cpu-frequency $(TPIU_FREQ) $(FLASH_PROBE_ARGS)
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
+		$(FLASH_PROBE_ARGS)
 
 # AP510_ENABLE_BLE selects the bare-metal Cordio application and excludes the
 # creative runtime, so the Bluetooth image needs its own configured tree. The
@@ -253,8 +248,8 @@ flash-ble: build-ble dev-tools
 		$(FLASH_PROBE_ARGS) $(BLE_FLASH_BINARY)
 
 ble-hil-test: flash-ble
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_swo_test.py \
-		--cpu-frequency $(TPIU_FREQ) $(HIL_PROBE_ARGS)
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
+		$(HIL_PROBE_ARGS)
 	UV_CACHE_DIR='$(abspath build/uv-cache)' \
 		$(UV) run --no-project --with bleak==3.0.2 python tools/ble_gatt_test.py
 

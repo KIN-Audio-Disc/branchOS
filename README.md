@@ -66,7 +66,7 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | heliaAOT | Yes | `.tflite` -> deterministic static C at build time (`make model-aot`); `models/audio_cmd_int8.tflite` compiled to `modules/audio_cmd_aot/` (NSX module `nsx::audio_cmd_aot`), golden-data boot + host tests |
 | CMSIS-DSP | Yes | v1.17.1; all 16 groups linked via `nsx::cmsis_dsp`, MVE-accelerated, boot smoke test |
 | GCC, CMake, and Ninja workflow | Yes | Version-pinned and reproducible |
-| J-Link flash, GDB, and SWO tools | Yes | Hardware-side proprietary tools must be installed separately |
+| J-Link flash, GDB, and RTT tools | Yes | Hardware-side proprietary tools must be installed separately |
 | Host unit tests and coverage | Yes | Runs without the board |
 | Formatting and static analysis | Yes | clang-format, clang-tidy, and Ruff |
 | CI and quality gate | Yes | GitHub Actions workflow included |
@@ -88,13 +88,13 @@ See [Architecture](docs/ARCHITECTURE.md) for the exact software layers and
 | --- | --- |
 | `make setup` | Install local developer tools, sync locked modules, and configure |
 | `make` | Incrementally compile and link the firmware |
-| `make run` | Build, flash, verify, start, and attach the SWO console |
+| `make run` | Build, flash, verify, start, and attach the RTT console |
 | `make sketch` | Compile `sketches/starter/sketch.c` with a WASM-capable Clang |
 | `make wasm-reload` | Transactionally replace the running WASM sketch over J-Link |
 | `make ui-preview` | Serve the live 240×240 framebuffer to a laptop/phone browser |
 | `make flash` | Build and program without opening the console |
 | `make ble-controller-check` | Validate the installed CM4 BLE controller through INFO1 |
-| `make view` | Attach to the ITM/SWO log stream |
+| `make view` | Attach to the RTT log stream |
 | `make size` | Check image, DTCM, stack allocation, and heap budgets |
 | `make stack-usage` | Check compiler-estimated static stack frames |
 | `make test` | Run host-side C and Python tests |
@@ -111,7 +111,7 @@ make probes
 make PROBE=123456789 run
 ```
 
-The same serial number is passed to flashing, SWO viewing, and hardware tests.
+The same serial number is passed to flashing, RTT logging, and hardware tests.
 The tools refuse to guess when multiple probes are connected.
 
 ## What the starter firmware does
@@ -182,7 +182,7 @@ directly — change application code under `src/` or `ports/` instead.
 - [Toolchain](docs/TOOLCHAIN.md) — exact tools, lockfiles, updates, and CI
 - [Hardware and flashing](docs/HARDWARE.md) — board assumptions and flash safety
 - [Bluetooth LE](docs/BLUETOOTH.md) — stack, controller provisioning, GATT, and validation
-- [Debugging](docs/DEBUGGING.md) — SWO, GDB, editor setup, and fault investigation
+- [Debugging](docs/DEBUGGING.md) — RTT, GDB, editor setup, and fault investigation
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — common setup, build, and probe failures
 - [Support](SUPPORT.md) — what to include when asking for help
 - [Contributing](CONTRIBUTING.md) — development and review requirements

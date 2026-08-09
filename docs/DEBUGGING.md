@@ -1,11 +1,20 @@
 # Debugging
 
-## SWO logging
+## RTT logging
 
-`printf()` is retargeted (`src/stdio_itm.c`) through Ambiq's formatter to ITM
-stimulus port 0. Attach with `make view`, or flash and attach in one command
-with `make run`. Because the viewer connects after the CPU starts, it may join
-at an uptime line rather than capturing the initial banner.
+`printf()` is retargeted (`src/debug.c`) to SEGGER RTT channel 0 — a circular
+buffer in SRAM that the J-Link reads directly (no ITM/TPIU/SWO pin or debug
+power-domain configuration needed; SWO is not functional on this board). The
+Ambiq SDK's `am_util_stdio_printf()` is routed to the same channel, so both the
+app and SDK driver messages land on one terminal.
+
+Attach with `make view`, or flash and attach in one command with `make run`:
+
+```sh
+make view        # attach to the live RTT stream
+make run         # flash, reset, and attach to the RTT stream
+make hil-test    # flash and require the boot markers on RTT channel 0
+```
 
 ## Source debugging with GDB
 

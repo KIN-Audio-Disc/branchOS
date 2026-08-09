@@ -113,16 +113,16 @@ def main():
 
     if args.hardware:
         commander = find_jlink_executable("commander")
-        swo = find_jlink_executable("swo")
         gdbserver = find_jlink_executable("gdbserver")
         jlink_output = command_output([commander, "-?"], check=False)
         match = re.search(r"J-Link Commander V(\d+\.\d+)", jlink_output)
         if not match:
             raise RuntimeError("could not determine J-Link version")
         exact("SEGGER J-Link", match.group(1), versions["jlink"])
-        print(f"[OK] J-Link SWO viewer: {swo}")
         print(f"[OK] J-Link GDB server: {gdbserver}")
         print(f"[OK] J-Link runtime library: {find_jlink_library()}")
+        # RTT logging uses pylink (in .venv), not a separate SEGGER executable,
+        # so there is no SWO/RTT viewer binary to validate here.
         gdb = shutil.which("arm-none-eabi-gdb")
         if not gdb:
             raise RuntimeError("arm-none-eabi-gdb is not installed")

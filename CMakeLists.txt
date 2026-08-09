@@ -215,8 +215,8 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/cmsis_nn_smoke.c
     src/audio_cmd_aot_smoke.c
     src/main.c
-    src/stdio_itm.c
-    src/swo_debug.c
+    src/debug.c
+    src/segger_rtt.c
     src/app_runtime.c
     src/audio_player.c
     src/audio_service.c
