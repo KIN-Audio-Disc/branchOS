@@ -119,16 +119,19 @@ Cordio remains the runtime host**. The engineering plan for unicast CIS is
 - **CIS unicast: HCI primitives + a host-tested host layer.** The ISO host-HCI
   opcodes (0x204B LE Set CIG Parameters, 0x204D LE Create CIS, 0x204F/0x2050
   accept/reject CIS request, 0x2052/0x2053 setup/remove ISO data path), the
-  PACS/ASCS service tables, a **simplified ASCS §3.6 ASE state machine with
-  Control Point opcode dispatch** (`le_audio_services.c`), **CIG lifecycle
+  PACS/ASCS service tables, an **ASCS v1.0 §3.6 ASE state machine using the
+  spec's Table 3.6 opcode set and Table 3.7 response codes** — the Control
+  Point response is transmitted as an ATT indication and the Sink ASE notifies
+  after every state change (`le_audio_services.c`) — **CIG lifecycle
   tracking** (`mini_cig.c`), an **ISO SDU ring plus CIS Request/Established/
-  Terminated LE Meta handling** (`mini_iso.c`), and an **LC3 codec vtable**
-  (`lc3.c` + `iso_codec.h`) all exist at host-test level. Still missing for a
-  real stream: full ASCS §3.6 compliance (the subset's opcode numbering
-  diverges from the spec table, the Control Point response is never
-  transmitted, and the ASE characteristics never notify), the CIG lifecycle in
-  the runtime host, LC3 on the M55, and the radio path still drops HCI ISO
-  packets (type 0x05).
+  Terminated LE Meta handling** (`mini_iso.c`; CIS Established drives the sink
+  ASE Enabling → Streaming), **HCI ISO (0x05) packet routing into the SDU ring**
+  (`hci_mini.c`), and an **LC3 codec vtable** (`lc3.c` + `iso_codec.h`) all
+  exist at host-test level. Still missing for a real stream: the full ASCS
+  §3.6 edge cases (Config ASE and Start 0x02, reconfiguration from later
+  states, server-initiated Receiver Start Ready, codec/metadata validation),
+  the CIG lifecycle in the runtime host, LC3 on the M55, and firmware routing
+  of ISO SDUs into the audio pipeline.
 - **BIG broadcast: blocked by controller framing.** BIG Create Sync /
   BIG Terminate Sync are controller ISO/system-table commands (0x5ce50 slot
   dispatch / RAM system requests), a different dispatch path from host HCI.

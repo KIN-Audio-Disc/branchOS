@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "hci_mini.h"
 #include "radio_mini.h"
+#include "mini_iso.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -22,6 +23,7 @@ __attribute__((always_inline)) static inline void delay_us(uint32_t us) {
 #define HCI_PKT_CMD   0x01
 #define HCI_PKT_ACL   0x02
 #define HCI_PKT_EVT   0x04
+#define HCI_PKT_ISO   0x05
 
 #define HCI_EVT_CMD_COMPLETE    0x0E
 #define HCI_EVT_CMD_STATUS      0x0F
@@ -60,6 +62,20 @@ void hci_mini_radio_rx(const uint8_t *data, uint16_t len) {
         uint16_t data_len = len - 5;
         if (data_len > acl_len) data_len = acl_len;
         s_acl_cb(conn_handle, data + 5, data_len);
+        return;
+    }
+
+    /* HCI ISO data packets (BT Core Spec v5.x Vol 4 Part E §5.4.5) carry
+     * LE Audio SDUs on a CIS handle: Connection_Handle (2, bits 12-13 = PB
+     * flag — masked like the ACL branch), Data_Total_Length (2), then the
+     * ISO data load. Route the payload straight to the ISO SDU ring — ISO
+     * is not L2CAP, so it must NOT go through the ACL callback. */
+    if (pkt_type == HCI_PKT_ISO && len >= 5) {
+        uint16_t conn_handle = data[1] | ((data[2] & 0x0F) << 8);
+        uint16_t iso_len = data[3] | (data[4] << 8);
+        uint16_t data_len = len - 5;
+        if (data_len > iso_len) data_len = iso_len;
+        mini_iso_handle_acl_iso(conn_handle, data + 5, data_len);
         return;
     }
 

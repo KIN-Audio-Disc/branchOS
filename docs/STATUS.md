@@ -169,12 +169,15 @@ Three dispatch families handle HCI commands:
 Consequence for KIN: the controller hardware supports both BR/EDR and LE. To use
 classic audio (A2DP/HFP), a BR/EDR host stack would need to be added to the M55
 application — Cordio currently only drives the LE side. For LE Audio, unicast
-CIS is *primitive-level reachable* (the ISO HCI opcodes exist in miniBLE), but
-a host-side LE Audio layer — ASE state machines, CIG lifecycle management, and
-the LC3 codec — is still required; broadcast BIG receive is blocked by the
-controller's non-host-HCI sync framing (0x5ce50 ISO/system-table dispatch, not
-host HCI opcodes). See [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md) for
-the engineering spec.
+CIS is reachable at the miniBLE host layer (host-tested ASE state machine with
+ASCS v1.0 opcodes/response codes, CIG lifecycle tracking, ISO SDU ring fed by
+the HCI ISO 0x05 path, and the LC3 codec vtable — **none linked into the
+firmware image; Cordio remains the runtime host**); what is still required is
+the firmware wiring of that host layer (CIG lifecycle in the runtime, LC3
+encode/decode on the M55, ISO routing into the audio pipeline). Broadcast BIG
+receive is blocked by the controller's non-host-HCI sync framing (0x5ce50
+ISO/system-table dispatch, not host HCI opcodes). See
+[BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md) for the engineering spec.
 
 ## Training Status
 

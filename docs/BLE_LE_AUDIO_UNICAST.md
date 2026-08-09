@@ -7,16 +7,19 @@ the standalone `ports/miniBLE/` LE host.
 
 **Status:** host-test level implemented; firmware wiring not done. The
 standalone `ports/miniBLE/` host now carries a **simplified subset** of the LE
-Audio host layer — an ASE state machine with Control Point opcode dispatch, CIG
-lifecycle tracking, an ISO SDU ring, and an LC3 codec vtable — plus host-tested
-classic BR/EDR host components (L2CAP-classic, SDP client, AVDTP, AVRCP target,
-SBC, A2DP sink). All of it is exercised by `tests/test_miniBLE.c` and **none of
-it is linked into the firmware image**: Cordio remains the runtime host. What is
-still missing is firmware data-path wiring: full ASCS v1.0 §3.6 compliance, the
-CIG lifecycle in the runtime host, LC3 encode/decode on the M55, and HCI ISO
-packet routing into the audio pipeline (`hci_mini_radio_rx()` still drops ISO
-packets of type 0x05). This document is the engineering plan for closing that
-gap.
+Audio host layer — an ASE state machine with ASCS v1.0 §3.6 Control Point
+opcode/response-code dispatch (CP responses transmitted as indications, Sink
+ASE notifications after state changes), CIG lifecycle tracking, an ISO SDU
+ring fed by the HCI ISO (0x05) radio path, and an LC3 codec vtable — plus
+host-tested classic BR/EDR host components (L2CAP-classic, SDP client, AVDTP,
+AVRCP target, SBC, A2DP sink). All of it is exercised by `tests/test_miniBLE.c`
+and **none of it is linked into the firmware image**: Cordio remains the
+runtime host. What is still missing is firmware data-path wiring: the full ASCS
+v1.0 §3.6 edge cases (Config ASE and Start, reconfiguration from later states,
+server-initiated Receiver Start Ready, codec/metadata validation), the CIG
+lifecycle in the runtime host, LC3 encode/decode on the M55, and firmware
+routing of ISO SDUs from the ring into the audio pipeline. This document is
+the engineering plan for closing that gap.
 
 **Companion docs:** [BLUETOOTH.md](BLUETOOTH.md) (stack diagram + readiness
 summary), [STATUS.md](STATUS.md) (controller RE feature surface),
@@ -39,10 +42,10 @@ summary), [STATUS.md](STATUS.md) (controller RE feature surface),
 | HCI ISO primitives | `hci_le_create_bis` (0x2051) | `hci_mini.c` | Broadcast TX path — **not used for unicast sink** |
 | GATT | PACS service (0x1850) registered | `le_audio_services.c` | Sink PAC (mono, Front-Left, 48 kHz, 10 ms, 40 octets), Source PAC (empty), Available/Supported Audio Contexts (Media) |
 | GATT | ASCS service (0x184E) registered | `le_audio_services.c` | Sink ASE (0x2BC4), Source ASE (0x2BC5), ASE Control Point (0x2BC6) — all present as attributes |
-| LE Audio host | ASE state machine subset | `le_audio_services.c` | `ase_transition(state, opcode)` + `handle_ase_ctrl_pt()`: Control Point opcode dispatch, per-ASE response codes, Config-QoS param parse. Sink-only chain Idle → Codec Config → Stream Config → Enable → Streaming → Disabling → Releasing. Public API: `le_audio_ase_get_state()` / `set_state()` / `get_cis_params()` / `get_sdu_interval()`. **Simplified subset of ASCS v1.0 §3.6, not full compliance** (see §1.2); host-tested |
-| LE Audio host | ASE Control Point write path | `le_audio_services.c` | `write_ase_ctrl_pt()` memcpy's into `s_ase_ctrl_pt[20]` then dispatches to `handle_ase_ctrl_pt()`; registered as the GATT write callback for ASCS 0x2BC6. Host-tested through the ATT write path in `tests/test_miniBLE.c` |
+| LE Audio host | ASE state machine subset | `le_audio_services.c` | `ase_transition(state, opcode)` + `handle_ase_ctrl_pt()`: **ASCS v1.0 Table 3.5 seven-state model** (Idle 0x00, Codec Configured 0x01, QoS Configured 0x02, Enabling 0x03, Streaming 0x04, Disabling 0x05, Releasing 0x06), **Table 3.6 Control Point opcodes** (Config ASE 0x01 — used for both codec and QoS config, discriminated by state; Disable ASE 0x03; Release ASE 0x04; Update Metadata 0x05; Start 0x06; Stop 0x08; Config ASE and Start 0x02 / Receiver Start Ready 0x07 → Op Code Not Supported with Number_of_ASEs = 0xFF per §3.6.1.3), **Table 3.7 response codes**, Config-QoS param parse (Codec Configured → QoS Configured on acceptance), CP response transmitted as an ATT indication, Sink ASE notifications after every state change. Sink-only chain Idle → Codec Configured → QoS Configured → Enabling → Streaming → Disabling → Releasing → Idle (Enabling → Streaming driven by the LE CIS Established event). Public API: `le_audio_ase_get_state()` / `set_state()` / `get_cis_params()` / `get_sdu_interval()`. **ASCS v1.0 §3.6 simplified subset — the full edge cases (reconfiguration from later states, server-initiated Receiver Start Ready, codec/metadata content validation, real CIS teardown in Disabling/Releasing) remain open** (see §1.2); host-tested |
+| LE Audio host | ASE Control Point write path | `le_audio_services.c` | `write_ase_ctrl_pt()` memcpy's into `s_ase_ctrl_pt[64]` (grown from 20 — a Config ASE PDU with codec + QoS + metadata can exceed 20 octets; no silent truncation of conformant writes) then dispatches to `handle_ase_ctrl_pt()`; registered as the GATT write callback for ASCS 0x2BC6. Host-tested through the ATT write path in `tests/test_miniBLE.c` |
 | LE Audio host | CIG lifecycle tracking | `mini_cig.c/h` | `mini_cig_init()` / `add_cis()` / `lookup_by_id/ase/cis()` / `remove_cis()` / `teardown_ordered()`; static no-malloc table (1 CIG × 2 CIS); CIG_ID → CIS_Handle → ACL_Handle → ASE bookkeeping. Host-tested |
-| LE Audio host | ISO SDU ring + LE Meta ISO events | `mini_iso.c/h` | `mini_iso_handle_le_meta()` handles 0x1A (CIS Request → auto-accept via `hci_le_accept_cis_request`), 0x1B (CIS Established → marks CIG-layer CIS established), 0x1C (CIS Terminated → removes CIS). `mini_iso_handle_acl_iso()` + `mini_iso_get_next_sdu()` SDU ring (4 × 256 B, no malloc). Host-tested |
+| LE Audio host | ISO SDU ring + LE Meta ISO events | `mini_iso.c/h` | `mini_iso_handle_le_meta()` handles 0x1A (CIS Request → auto-accept via `hci_le_accept_cis_request`), 0x1B (CIS Established → marks CIG-layer CIS established **and drives the sink ASE Enabling → Streaming** per ASCS §3.6.2), 0x1C (CIS Terminated → removes CIS). `mini_iso_handle_acl_iso()` + `mini_iso_get_next_sdu()` SDU ring (4 × 256 B, no malloc), fed by the HCI ISO (0x05) branch of `hci_mini_radio_rx()`. Host-tested |
 | LE Audio host | LC3 codec vtable | `lc3.c/h`, `iso_codec.h` | `iso_codec_ops_t` (init / feed_iso_frame / next_pcm_block / reset); LC3 decoder for 48 kHz / 10 ms / mono; auto-bound via constructor `iso_codec_bind()` → `g_iso_codec`. Host-tested |
 | GATT | 128-bit UUIDs, long reads/writes, indications, notify | `gatt_mini.c` | Foundation only; the ASE logic lives in `le_audio_services.c` on top |
 | Security | Legacy SMP Just Works + LESC DHKey hook | `smp_mini.c` | `compute_confirm` / `compute_stk` with TK=0; `smp_mini_handle_le_meta()` has a DHKey Complete hook, but **no P-256/DHKey exchange** — LE Secure Connections remain absent |
@@ -57,25 +60,17 @@ summary), [STATUS.md](STATUS.md) (controller RE feature surface),
 
 | Missing piece | Spec anchor | What exists instead today |
 |---|---|---|
-| Full ASCS §3.6 compliance | ASCS v1.0 §3.6 | The subset in `le_audio_services.c` models only the sink chain Idle → Codec Config → Stream Config → Enable → Streaming → Disabling → Releasing and never reaches QoS Config (0x03); its CP opcode values (0x01 Config Codec, 0x02 Config QoS, 0x04 Enable, 0x07 Receiver Start, 0x08 Disable, 0x09 Receiver Stop, 0x0A Release) do **not** match ASCS Table 3.6 (0x01 Config ASE, 0x02 Config ASE and Start, 0x03 Disable ASE, 0x04 Release ASE, 0x05 Update Metadata, 0x06 Start, 0x07 Receiver Start Ready, 0x08 Stop); per-ASE state notifications are never sent |
-| ASE Control Point response on the wire | ASCS v1.0 §3.6.1.3 | `handle_ase_ctrl_pt()` builds a response buffer (opcode + per-ASE response codes) but **never transmits it** — no Control Point response notification is sent, and the `le_audio_ase_notify_sink_ase()` the code comment references does not exist |
+| Full ASCS §3.6 edge cases | ASCS v1.0 §3.6 | The host subset in `le_audio_services.c` uses the **correct ASCS Table 3.6 opcodes**, the **seven-state Table 3.5 model** and **Table 3.7 response codes** (with the §3.6.1.3 Number_of_ASEs = 0xFF collapse for Op Code Not Supported / Invalid ASE ID), but it is still a simplification: **Config ASE and Start (0x02) is not implemented** (responds Op Code Not Supported with Number_of_ASEs = 0xFF), Config ASE is rejected from states after QoS Configured (full ASCS allows reconfiguration from more states), the server-initiated **Receiver Start Ready (0x07)** flow is not used (Enabling → Streaming is driven directly by LE CIS Established), codec/metadata content is not validated (no Invalid Codec / Invalid Codec Configuration / Invalid Metadata responses), and Disabling/Releasing are terminal host-model states with no real CIS teardown — Release completes Releasing → Idle immediately, whereas real ASCS holds Releasing until the CIS is disconnected |
+| CP response / ASE notification flow vs full ASCS §3.6.1.3–3.6.1.4 | ASCS v1.0 §3.6.1.3–4 | The CP response **is** now transmitted as an ATT indication on the Control Point and the Sink ASE **is** notified after each state change, but: the indication/notification are sent unconditionally (gatt_mini's send paths do not gate on CCCD and do not track the Handle Value Confirmation), and the Sink ASE notification carries only the state octet, not the full ASE value (config/metadata) |
 | CIG lifecycle in the runtime | BT Core Vol 4 Part E §5.4 | `mini_cig.c` exists and is host-tested, but is **not linked into the firmware image** (Cordio runtime); nothing in the runtime drives CIG creation/teardown |
-| ISO data-path routing into the audio pipeline | BT Core Vol 4 Part E §5.2 | `mini_iso_handle_acl_iso()` + the SDU ring exist (host-tested), but `hci_mini_radio_rx()` still handles HCI ACL (0x02) and HCI EVT (0x04) only — **HCI ISO packets (0x05) are dropped before they reach the ring**; no firmware routing into the audio pipeline |
-| LC3 on the M55 / DSP path | BT Core Vol 4 Part E §5.2 (codec ID 0x06) | The `iso_codec_ops_t` vtable exists and `lc3.c` decodes 48 kHz / 10 ms / mono on the host, but there is no codec → PCM → `aic3204_write()` chain in the firmware; `feed_iso_frame` / `next_pcm_block` are never called by the runtime |
+| LC3 on the M55 / DSP path | BT Core Vol 4 Part E §5.2 (codec ID 0x06) | The `iso_codec_ops_t` vtable exists and `lc3.c` decodes 48 kHz / 10 ms / mono on the host, but there is no codec → PCM → `aic3204_write()` chain in the firmware; `feed_iso_frame` / `next_pcm_block` are never called by the runtime. (HCI ISO 0x05 packets are now routed to the SDU ring at the host layer — the remaining work is firmware wiring of that ring into the audio pipeline, plus ISO-SDU fragmentation/reassembly in `mini_iso_handle_acl_iso()`, which today treats the whole payload as one SDU) |
 | Scan results surfaced | — | `hci_evt_handler` still has no `HCI_LE_ADV_REPORT` case (not needed for the peripheral/sink role, but it means a miniBLE-based source path cannot discover peers today) |
 | LE Secure Connections | BT Core Vol 4 Part H §2.3.5 | `smp_mini_handle_le_meta()` has a DHKey Complete hook, but there is no P-256/DHKey exchange — pairing stays legacy Just Works |
 | BASS service table | BASS v1.0 | UUID (0x184F) + characteristic constants defined in `le_audio_services.h`, but **no service table is registered**; irrelevant to unicast CIS, relevant only if broadcast is ever pursued |
 
 Additional gaps that touch the unicast path even before audio flows:
 
-- **ASE Control Point value buffer is 20 bytes.** A `Config ASE` PDU with
-  codec + QoS fields can exceed 20 octets. The buffer (and the `GATT_PERM_WRITE`
-  registration) must grow or the config must be paged.
-- **Source ASE is a dangling placeholder.** KIN is a sink-only device (no
-  capture; `s_source_pac` is empty). The Source ASE characteristic should be
-  dropped from the ASCS table, or kept permanently Idle with the Control Point
-  rejecting Config writes that target source ASE IDs (the subset already
-  returns `INVALID_ASE_ID` for writes targeting the source ASE).
+- **Source ASE is kept permanently Idle and rejected with direction-not-supported.** KIN is a sink-only device (no capture; `s_source_pac` is empty). The Source ASE characteristic stays permanently Idle; the Control Point rejects every opcode targeting source ASE IDs with `ASE Direction Not Supported` (0x04) — previously it returned the generic `INVALID_ASE_ID`.
 
 ### 1.3 Controller capability (for context)
 
@@ -120,12 +115,11 @@ sequence the primitives were built for and the one host tests should exercise.
    (0x2BCD/0x2BCE), and the Sink ASE (0x2BC4) — which reads Idle (0x00).
 4. **ASE Control Point Config opcode** — client writes the ASE Control Point
    (0x2BC6) with opcode 0x01 (`Config ASE`) + ASE ID + codec config. **This is
-   where the ASE state machine runs** — today the subset in
-   `le_audio_services.c` dispatches the opcode and advances the sink ASE
-   (Section 3). Per the full spec, on success the device notifies the Sink ASE
-   characteristic with the new state and writes an ASE Control Point response
-   notification — the subset builds the response buffer but never transmits it
-   (see §1.2).
+   where the ASE state machine runs** — the host layer in
+   `le_audio_services.c` dispatches the ASCS Table 3.6 opcodes and advances the
+   sink ASE (Section 3). On success the device sends an ATT **indication** on
+   the Control Point with the per-ASE response codes (ASCS §3.6.1.3) and
+   notifies the Sink ASE characteristic with the new state (ASCS §3.6.1.4).
 5. **LE Set CIG Parameters** — `hci_le_set_cig_params(&cig)` (0x204B) with a
    `hci_cig_params_t` matching the negotiated config: `cig_id`, 10 000 µs SDU
    interval, sequential packing, unframed, 20 ms max transport latency, and one
@@ -140,15 +134,18 @@ sequence the primitives were built for and the one host tests should exercise.
    **input** (0x00) — data flows controller → host. Path ID 0 = HCI.
 8. **CIS Established event handling** — `HCI_LE_CIS_ESTABLISHED` (0x1B):
    parse status + Connection_Handle; on success drive the ASE Enabling →
-   Streaming transition and (if the sink is ready) send the ASCS
-   `Receiver Start Ready` (opcode 0x07) notification on the Control Point.
+   Streaming transition (the host subset in `mini_iso.c` does this directly)
+   and (if the sink is ready) send the ASCS `Receiver Start Ready` (opcode
+   0x07) notification on the Control Point — the server-initiated 0x07 flow
+   is not implemented in the host subset.
 9. **ISO data reception routing** — HCI ISO packets (type 0x05) arrive on the
-   CIS handle. **Host-level only today**: `mini_iso_handle_acl_iso()` and the
-   SDU ring exist and are host-tested, but `hci_mini_radio_rx()` still has no
-   `HCI_PKT_ISO` (0x05) case — the radio path must add one, parse the ISO data
-   header (Connection_Handle, data_total_length, packet_status_flag + ISO_SDU
-   length/offset fields), hand each SDU to `mini_iso_handle_acl_iso()`, and from
-   there to the LC3 decoder → PCM → audio service (Section 5).
+   CIS handle. `hci_mini_radio_rx()` now has an `HCI_PKT_ISO` (0x05) case: it
+   parses the Connection_Handle (PB flag masked like ACL) and
+   Data_Total_Length and hands the payload to `mini_iso_handle_acl_iso()` →
+   the SDU ring (Section 5). Still open at the host layer: ISO-SDU
+   fragmentation/reassembly (a frame split across HCI packets via the PB
+   flag) and the firmware path from the ring to the LC3 decoder → PCM →
+   audio service.
 
 ### 2.2 Realistic peripheral-sink variant (central owns the CIG)
 
@@ -182,13 +179,13 @@ work. Note the CIS handle is **not an ACL handle** — see Section 4.
 | LE CIS Established | 0x1B | CIS is up; carries sync delay, transport latency, PHY, PDU sizes, ISO interval |
 | LE CIS Terminated | 0x1C | CIS went down; carry reason + final sync/latency stats |
 
-Plus HCI ISO data packets (HCI packet type 0x05) and `HCI_EVT_DISCONNECT`
-(0x05) when the CIS handle is disconnected. Today `mini_iso_handle_le_meta()`
-parses 0x1A (CIS Request → accept) and 0x1B/0x1C (CIS Established / Terminated)
-at the **CIG-layer level** (marking/removing the `mini_cis_t` slot) but does
-not drive the ASCS ASE state from them. ISO data packets are still not parsed
-by the radio path, and `HCI_EVT_DISCONNECT` on a CIS handle is not special-cased
-(distinct from the LE Meta 0x1C path).
+Plus HCI ISO data packets (HCI packet type 0x05 — now routed to the SDU ring
+by `hci_mini_radio_rx()`) and `HCI_EVT_DISCONNECT` (0x05) when the CIS handle
+is disconnected. Today `mini_iso_handle_le_meta()` parses 0x1A (CIS Request →
+accept) and 0x1B/0x1C (CIS Established / Terminated) at the **CIG-layer level**
+(marking/removing the `mini_cis_t` slot); 0x1B additionally drives the sink
+ASE Enabling → Streaming transition (ASCS §3.6.2). `HCI_EVT_DISCONNECT` on a CIS
+handle is not special-cased (distinct from the LE Meta 0x1C path).
 
 ---
 
@@ -201,16 +198,19 @@ KIN exposes sink ASEs only.
 
 ### 3.1 States
 
+ASCS v1.0 Table 3.5 defines **seven** ASE_State values (verified against the
+authoritative Zephyr BAP implementation, `bt_bap_ep_state`). There is no
+"Configuring" state and no state 0x07:
+
 | State | Value | Meaning |
 |---|---|---|
 | Idle | 0x00 | No config, no CIS; the ASE is available for configuration |
-| Codec Config | 0x01 | Codec ID + sampling freq + frame duration + channel count + octets per frame accepted |
-| Stream Config | 0x02 | Presentation delay + metadata accepted |
-| QoS Config | 0x03 | SDU interval, framing, PHY, max SDU, max transport latency accepted; CIS not yet established |
-| Enabling | 0x04 | Start accepted; CIS establishment in progress |
-| Streaming | 0x05 | CIS established; ISO data flowing |
-| Disabling | 0x06 | Stop/Disable accepted; ISO data path being torn down |
-| Releasing | 0x07 | Release accepted; ASE will return to Idle |
+| Codec Configured | 0x01 | Codec ID + sampling freq + frame duration + channel count + octets per frame accepted |
+| QoS Configured | 0x02 | SDU interval, framing, PHY, max SDU, max transport latency accepted; CIS not yet established |
+| Enabling | 0x03 | Start accepted; the server is configuring the ASE / CIS establishment in progress |
+| Streaming | 0x04 | CIS established; ISO data flowing |
+| Disabling | 0x05 | Stop/Disable accepted; ISO data path being torn down |
+| Releasing | 0x06 | Release accepted; ASE will return to Idle once the CIS is disconnected |
 
 ### 3.2 Control Point opcodes
 
@@ -225,65 +225,74 @@ KIN exposes sink ASEs only.
 | 0x07 | Receiver Start Ready | **server → client** (sink uses this) |
 | 0x08 | Stop | client → server |
 
-> **Implemented-subset note:** the state machine in `le_audio_services.c` uses
-> its own opcode numbering (0x01 Config Codec, 0x02 Config QoS, 0x04 Enable,
-> 0x07 Receiver Start Ready, 0x08 Disable, 0x09 Receiver Stop Ready, 0x0A
-> Release) that does **not** match the ASCS Table 3.6 values in this section.
-> The subset exercises the same state *chain* (Idle → Codec Config → Stream
-> Config → Enable → Streaming → Disabling → Releasing) but is not wire-compatible
-> with the ASCS opcode set — closing that gap is part of the full-§3.6 work.
+> **Implementation note:** the state machine in `le_audio_services.c` uses
+> exactly the ASCS Table 3.6 opcode values and the seven-value Table 3.5
+> state model. The host subset implements Config ASE (0x01, for both the
+> codec and QoS config steps), Disable ASE (0x03), Release ASE (0x04), Update
+> Metadata (0x05), Start (0x06) and Stop (0x08); Config ASE and Start (0x02)
+> and the server-initiated Receiver Start Ready (0x07) are recognized but not
+> implemented — both respond Op Code Not Supported (0x01) with
+> Number_of_ASEs = 0xFF (ASCS §3.6.1.3).
 
 ### 3.3 Sink ASE transitions
 
+ASCS v1.0 §3.6.2 sink flow over the seven Table 3.5 states. The implemented
+host subset in `le_audio_services.c` follows this flow for the transitions it
+implements; the deviations (immediate Releasing → Idle, terminal
+Disabling/Releasing with no real CIS teardown, no reconfiguration from later
+states) are called out inline.
+
 ```
-                        Config ASE (0x01)
-      Idle ────────────────────────────────► Codec Config
-        │                                      │        │
-        │ Config ASE and Start (0x02)          │ 0x01 (QoS included)
-        │                                      ▼        ▼
-        └──────────────► Stream Config ◄─── Codec Config/QoS Config ◄──┐
-                              │          (Config ASE adds QoS fields)  │
-                              │ 0x01/0x06 Start (0x06)                  │
-                              ▼        │                               │
-                          QoS Config ──┘        Start (0x06)            │
-                              │                                        │
-                              ▼                                        │
-                          Enabling ── CIS Established (0x1B) ──► Streaming
-                              │  (or Receiver Start Ready 0x07)        │
-                              │                                        │
-                              └── CIS establishment failure ──► QoS Config
-                                                                        │
-            Disable ASE (0x03) / Stop (0x08)                            │
-      Streaming ────────────────────────────────► Disabling ────────────┘
-          │                                        │ (Disabling complete)
-          │                                        ▼
-          └────────── Release ASE (0x04) ──► Releasing ──► Idle
-     (from any non-Idle state)                      (release complete)
+   Config ASE (0x01) codec   Config ASE (0x01) QoS   Start (0x06)
+Idle ───────────────────► Codec Configured ───────► QoS Configured ──► Enabling
+                                                                          │
+                                                LE CIS Established (0x1B)│
+                                                                          ▼
+   Disable ASE (0x03)                                             Streaming
+   ───────────────────────────────────────────────────────────► Disabling
+                                                                          │
+   Stop (0x08)                                                           │
+   ───────────────────────────────────────────────────────────► Releasing
+                                                                          │
+   Release ASE (0x04) — real ASCS holds Releasing until the CIS is       │
+   disconnected, then completes to Idle                                  ▼
+                                                                       Idle
 ```
 
 Rules:
 
-- **Config ASE (0x01)** is the only transition out of Idle for the sink path
-  (0x02 collapses Idle → Streaming in one write). As fields arrive the server
-  walks Idle → Codec Config → Stream Config → QoS Config; a Config ASE that
-  carries no QoS fields parks the ASE in Codec Config or Stream Config.
-- **Start (0x06)** from Codec Config / Stream Config / QoS Config moves the ASE
-  to Enabling. The Enabling → Streaming transition fires on the **LE CIS
-  Established** event (0x1B) with success status; on CIS failure the ASE
-  returns to QoS Config.
-- **Receiver Start Ready (0x07)** is server-initiated: the sink notifies its
-  own ASE Control Point to tell the source the CIS is up and the sink is ready
-  to receive.
-- **Disable ASE (0x03)** and **Stop (0x08)** both take Streaming → Disabling →
-  QoS Config; the Disabling → QoS Config step completes when the ISO data path
-  is torn down.
-- **Release ASE (0x04)** is legal from every non-Idle state and always ends in
-  Idle after Releasing completes.
-- **Update Metadata (0x05)** is valid in QoS Config and Streaming; the ASE
-  stays in its state.
-- **Invalid input** — unknown opcode, wrong ASE ID (e.g., a source ASE ID on a
-  sink-only device), or a config the device cannot honour must produce an
-  ASE Control Point response with an error code and **no state change**.
+- **Config ASE (0x01)** is the only transition out of Idle for the sink path.
+  A Config ASE with codec fields moves Idle → Codec Configured; a Config ASE
+  with QoS fields moves Codec Configured → QoS Configured. (0x02 "Config ASE
+  and Start" would collapse both into one write but is not implemented here —
+  it responds Op Code Not Supported.)
+- **Start (0x06)** from QoS Configured moves the ASE to Enabling (CIS setup in
+  progress). The ASE stays in Enabling until the CIS is established.
+- **Enabling → Streaming** fires when the CIS is up. The implemented host
+  subset drives it directly from LE CIS Established (HCI LE Meta 0x1B) in
+  `mini_iso.c`; it does not use the server-initiated **Receiver Start Ready
+  (0x07)** flow.
+- **Disable ASE (0x03)** from Streaming moves the ASE to Disabling (ISO data
+  path being torn down). In the host subset Disabling is terminal — there is
+  no real CIS teardown, so the ASE cannot return to QoS Configured. Real ASCS
+  returns the ASE to QoS Configured once the data path is torn down.
+- **Stop (0x08)** from Disabling moves the ASE to Releasing. In the host
+  subset this is the only way out of Disabling (real ASCS uses Stop plus CIS
+  teardown to reach QoS Configured for the source path).
+- **Release ASE (0x04)** from Releasing returns the ASE to Idle. **Immediate
+  simplification:** real ASCS holds the ASE in Releasing until the CIS is
+  disconnected (LE CIS Terminated / HCI Disconnect), then completes to Idle.
+  The host subset has no CIS teardown, so Releasing → Idle completes on the
+  Release opcode itself.
+- **Update Metadata (0x05)** is valid in Codec Configured, QoS Configured,
+  Enabling and Streaming; the ASE stays in its state. From any other state →
+  Invalid ASE State (0x06).
+- **Invalid input** — unknown opcode, Config ASE and Start (0x02), Receiver
+  Start Ready (0x07) from the client, a wrong ASE ID, or a config the device
+  cannot honour must produce an ASE Control Point response with an error code
+  and no state change. Response codes 0x01 (Op Code Not Supported) and 0x02
+  (Invalid ASE ID) additionally collapse the response to Number_of_ASEs = 0xFF
+  with no per-ASE list (ASCS §3.6.1.3).
 
 ### 3.4 What KIN should expose
 
@@ -297,9 +306,9 @@ Rules:
   codec IDs zero.
 - **Responses:** every accepted opcode produces a Control Point response
   notification; every ASE state change produces a Sink ASE notification with
-  the new `ASE_State` octet and (in Stream/QoS Config, Enabling, Streaming)
-  the associated config/metadata. The existing `GATT_PERM_NOTIFY` on the Sink
-  ASE and the `0x2902` CCCDs are already registered.
+  the new `ASE_State` octet and (in QoS Configured, Enabling, Streaming,
+  Disabling) the associated config/metadata. The existing `GATT_PERM_NOTIFY`
+  on the Sink ASE and the `0x2902` CCCDs are already registered.
 
 ---
 
@@ -407,17 +416,15 @@ unused for a sink).
 
 ### 5.2 ISO data path (the remaining HCI plumbing)
 
-1. `hci_mini_radio_rx()` adds an `HCI_PKT_ISO` (0x05) case:
-   `Connection_Handle` (2, bit 12-15 flags), `PB`/`TS` flags, `Data_Total_Length`
-   (2), then one or more ISO_SDU fragments. The host-side hook
-   `mini_iso_handle_acl_iso()` already exists to receive the payload, but
-   nothing calls it from the radio path today — ISO packets are dropped in
-   `hci_mini_radio_rx()`.
+1. `hci_mini_radio_rx()` has an `HCI_PKT_ISO` (0x05) case: it parses
+   `Connection_Handle` (2, bits 12-15 = PB/TS flags, masked like ACL),
+   `Data_Total_Length` (2), and routes the payload to
+   `mini_iso_handle_acl_iso()` → the SDU ring. **Done at host-test level.**
 2. An ISO reassembly buffer sized to `max_sdu_c_to_p` (40 octets for the
    placeholder config) accumulates fragments when a frame is split across HCI
-   packets (PB flag 0b10 = start, 0b01 = continuation). The current
-   `mini_iso_handle_acl_iso()` treats the entire ACL payload as one SDU — it
-   does **not** implement PB-flag fragmentation.
+   packets (PB flag 0b10 = start, 0b01 = continuation). **Still open:** the
+   current `mini_iso_handle_acl_iso()` treats the entire payload as one SDU —
+   it does **not** implement PB-flag fragmentation.
 3. Completed SDUs go to the codec vtable: `iso_codec_ops.feed_iso_frame()`
    per SDU, then `next_pcm_block()` drains decoded PCM (480 mono samples per
    10 ms frame) to the audio service via the existing codec backend vtable
@@ -445,12 +452,16 @@ so `app_runtime` can bind the stream to the audio service.
 
 ### 6.1 Host tests (no hardware) — extend `tests/test_miniBLE.c`
 
-> **Status:** the ASE Control Point write path (via ATT write to 0x2BC6),
-> CIG add/remove/lookup, ISO SDU ring, CIS Request accept hook, codec vtable
-> bind, and the SMP LESC DHKey hook are all covered by the current green suite.
-> Still to add: the full state-machine table against every legal §3.3
-> transition, CIS Established/Terminated driving the ASCS ASE state, and
-> fragmented-SDU reassembly through the radio path.
+> **Status:** the ASCS Control Point write path (via ATT write to 0x2BC6 —
+> full sink flow Config → Start → Disable → Stop → Release with per-step Sink
+> ASE read-back, CP response indication and Sink ASE notification asserts),
+> invalid-transition response codes, Update Metadata, the >20-octet Config ASE
+> PDU, HCI ISO (0x05) radio routing, CIG add/remove/lookup, ISO SDU ring, CIS
+> Request accept hook, codec vtable bind, and the SMP LESC DHKey hook are all
+> covered by the current green suite. Still to add: the full state-machine
+> table against every legal §3.3 transition (including the unimplemented
+> Config ASE and Start and the server-initiated Receiver Start Ready), and
+> fragmented-SDU reassembly through the radio path (PB-flag handling).
 
 The mock radio (`tests/host/stubs/radio_mini_mock.c`) is already wired for HCI
 command/event injection and ACL capture; the ISO HCI encoding tests already
@@ -459,15 +470,21 @@ cover 0x204B/0x204D/0x204E/0x204F/0x2050/0x2051/0x2052/0x2053. Add:
 - **ASE Control Point opcode dispatch:** inject an ATT Write to the ASE Control
   Point (handle 0x0028) carrying `Config ASE` (0x01) + codec fields; assert the
   Sink ASE state read back through the Sink ASE attribute advances (Idle →
-  Codec Config → Stream Config) and error cases leave it unchanged. **The
-  subset never emits ASE notifications** (see §1.2), so "notify the new state"
-  and "Control Point response notification emitted" are assertions that only
-  become testable once the notification plumbing lands. Repeat for the subset's
-  opcodes (`Config QoS` 0x02, `Enable` 0x04, `Receiver Start Ready` 0x07,
-  `Disable` 0x08, `Receiver Stop Ready` 0x09, `Release` 0x0A) and for invalid
-  opcode/ASE-ID cases (assert error response + no state change).
+  Codec Configured → QoS Configured) and error cases leave it unchanged, and
+  that the CP response indication (opcode + per-ASE response codes) and the
+  Sink ASE notification (new state octet) are both transmitted. Covered for
+  the full sink flow (`Config ASE` 0x01 codec + QoS, `Start` 0x06, `Disable
+  ASE` 0x03, `Stop` 0x08, `Release ASE` 0x04, `Update Metadata` 0x05) and for
+  invalid opcode/ASE-ID/state-change cases (assert the Table 3.7 error code +
+  no state change + no notification), including the §3.6.1.3
+  Number_of_ASEs = 0xFF collapse on the Op-Code-Not-Supported / Invalid-ASE-ID
+  responses.
 - **State machine table test:** drive every legal transition in Section 3.3 and
   assert the resulting `ASE_State` octet read back through the Sink ASE handle.
+  The implemented transitions (Idle → Codec Configured → QoS Configured →
+  Enabling → Streaming → Disabling → Releasing → Idle) are covered, and the
+  unimplemented `Config ASE and Start` (0x02) and `Receiver Start Ready` (0x07)
+  paths are covered as Op Code Not Supported with Number_of_ASEs = 0xFF.
 - **CIG command encoding:** already present for set_cig_params/create_cis/
   remove_cig/accept/reject; add the acceptor-path event handling — inject
   `HCI_LE_CIS_REQUEST` (0x1A) and assert `hci_le_accept_cis_request` /
@@ -475,9 +492,11 @@ cover 0x204B/0x204D/0x204E/0x204F/0x2050/0x2051/0x2052/0x2053. Add:
 - **CIS Established/Terminated parsing:** inject `HCI_LE_CIS_ESTABLISHED`
   (0x1B) and `HCI_LE_CIS_TERMINATED` (0x1C) events; assert the CIG layer
   updates the CIS state and (for 0x1B) drives Enabling → Streaming.
-- **ISO packet routing:** inject an HCI packet of type 0x05 carrying a 40-octet
-  SDU; assert it reaches the codec `feed_iso_frame` callback with the right CIS
-  handle, and that a fragmented SDU is reassembled before delivery.
+- **ISO packet routing:** inject an HCI packet of type 0x05 through
+  `hci_mini_radio_rx()`; assert the SDU lands in `mini_iso_get_next_sdu()` with
+  the right CIS handle. Covered. Still open: asserting the SDU reaches the
+  codec `feed_iso_frame` callback, and fragmented-SDU reassembly (PB flag)
+  before delivery.
 
 ### 6.2 Hardware — extend `make ble-hil-test`
 

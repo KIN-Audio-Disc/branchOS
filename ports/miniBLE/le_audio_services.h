@@ -55,11 +55,31 @@
 /* Audio location bit (ASCS v1.0 Table 4.4): Front Left. */
 #define LE_AUDIO_LOC_FRONT_LEFT 0x00000001
 
+/* -- ASCS v1.0 Table 3.5 ASE_State values (seven states) --
+ * The authoritative seven-value model (verified against
+ * zephyrproject-rtos/zephyr include/zephyr/bluetooth/audio/bap.h
+ * bt_bap_ep_state). There is no "Configuring" state and no 0x07 state:
+ *   0x00 Idle, 0x01 Codec Configured, 0x02 QoS Configured,
+ *   0x03 Enabling, 0x04 Streaming, 0x05 Disabling, 0x06 Releasing.
+ * Shared by le_audio_services.c (the state machine), mini_iso.c (the
+ * LE CIS Established Enabling → Streaming transition) and the host tests. */
+#define ASCS_ASE_STATE_IDLE             0x00
+#define ASCS_ASE_STATE_CODEC_CONFIGURED 0x01
+#define ASCS_ASE_STATE_QOS_CONFIGURED   0x02
+#define ASCS_ASE_STATE_ENABLING         0x03
+#define ASCS_ASE_STATE_STREAMING        0x04
+#define ASCS_ASE_STATE_DISABLING        0x05
+#define ASCS_ASE_STATE_RELEASING        0x06
+
 /* Register PACS + ASCS into the miniBLE GATT stack. Call once after
  * gatt_mini_init() and before the peripheral is connectable. */
 void le_audio_services_init(void);
 
-/* ASE state machine query/manipulation (for CIG lifecycle and ISO layer) */
+/* ASE state machine query/manipulation (for CIG lifecycle and ISO layer).
+ * States are the ASCS v1.0 Table 3.5 values (ASCS_ASE_STATE_* above): the
+ * sink flow is Idle → Codec Configured → QoS Configured → Enabling →
+ * Streaming → Disabling → Releasing → Idle. le_audio_ase_set_state() is the
+ * hook mini_iso.c uses to drive Enabling → Streaming on LE CIS Established. */
 uint8_t le_audio_ase_get_state(void);
 void le_audio_ase_set_state(uint8_t new_state);
 void le_audio_ase_get_cis_params(uint8_t *cig_id, uint8_t *cis_id);

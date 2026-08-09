@@ -4,8 +4,14 @@
 #include "mini_cig.h"
 #include "iso_codec.h"
 #include "hci_mini.h"
+#include "le_audio_services.h"
 
 #include <string.h>
+
+/* ASCS v1.0 Table 3.5 ASE_State values (le_audio_services.h owns the state
+ * machine; these are the two values the CIS-established event must drive —
+ * Enabling(0x03) → Streaming(0x04), verified against the Zephyr BAP
+ * bt_bap_ep_state enum). */
 
 static mini_iso_sdu_t s_sdu_ring[MINI_ISO_SDU_SLOTS];
 static int s_sdu_head;
@@ -77,6 +83,11 @@ void mini_iso_handle_le_meta(uint8_t subevt, const uint8_t *data, uint16_t len) 
         if (status == 0) {
             mini_cis_t *cis = mini_cig_lookup_by_cis(cis_handle);
             if (cis) cis->state = MINI_CIS_STATE_ESTABLISHED;
+            /* ASCS v1.0 §3.6.2 sink flow: a successfully established CIS
+             * drives the sink ASE Enabling (0x03) → Streaming (0x04)
+             * transition — the ASE is waiting in Enabling after Start. */
+            if (le_audio_ase_get_state() == ASCS_ASE_STATE_ENABLING)
+                le_audio_ase_set_state(ASCS_ASE_STATE_STREAMING);
         }
         break;
     }

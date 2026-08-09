@@ -8,6 +8,7 @@ add_library(miniBLE STATIC
     smp_mini.c
     radio_mini.c
     # LE Audio host layer (ASCS ASE subset, CIG lifecycle, ISO SDU ring, LC3)
+    le_audio_services.c
     mini_cig.c
     mini_iso.c
     lc3.c
