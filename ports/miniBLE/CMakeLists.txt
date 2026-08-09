@@ -7,6 +7,17 @@ add_library(miniBLE STATIC
     gatt_mini.c
     smp_mini.c
     radio_mini.c
+    # LE Audio host layer (ASCS ASE subset, CIG lifecycle, ISO SDU ring, LC3)
+    mini_cig.c
+    mini_iso.c
+    lc3.c
+    # Classic BR/EDR host components (L2CAP-classic, SDP, AVDTP, AVRCP, SBC, A2DP)
+    l2cap_classic.c
+    sdp_client.c
+    avdtp.c
+    avrcp_target.c
+    sbc.c
+    a2dp_sink.c
 )
 
 target_include_directories(miniBLE PUBLIC

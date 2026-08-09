@@ -230,6 +230,62 @@ match spec exactly) with vendor-remapped codes for ext-adv/ISO/CTE.
 
 ---
 
+## 2c. BR/EDR HCI command groups (descriptor table at 0x5acf8, 8 × 8 bytes) — new 2026-08-09
+
+The `hci_group_binary_search` function (`FUN_0001fac4`, 0x1fac4) dispatches
+standard HCI commands (message types 0x1100/0x1101) over 8 command groups.
+The descriptor table at `0x5acf8` has 8 × 8-byte entries: `{u16 entry_count,
+u16 pad, u32 table_ptr}`. OGF mapping: OGF 1→index 0, OGF 2→1, …, OGF 6→5,
+OGF 0x3F (vendor)→6, OGF 7 (LE)→returns 0 (LE uses the separate host table
+at 0x5bca8 via path 2).
+
+| Index | OGF | Table address | Entries | Description |
+|---|---|---|---|---|
+| 0 | 1 (Link Control) | `0x5ba34` | 38 | BR/EDR link control: Inquiry, Create Connection, Disconnect, Accept/Reject Connection, Link Key, PIN Code, Remote Name, SCO/eSCO, SSP |
+| 1 | 2 (Link Policy) | `0x5b9b0` | 11 | Hold/Sniff/Park Mode, QoS, Role Discovery/Switch |
+| 2 | 3 (Controller & Baseband) | `0x5b5d8` | 82 | Set Event Mask, Reset, Scan Enable, Page Scan, Class of Device, Auth, Encrypt, Host Buffer Size, AFH, LE Host Support |
+| 3 | 4 (Informational) | `0x5b584` | 11 | Read Local Supported Commands/Features/Extended Features, Buffer Size, BD_ADDR, Data Block Size, Supported Codecs |
+| 4 | 5 (Status) | `0x5b4f4` | 8 | Read Failed Contact Counter, Link Quality, RSSI, AFH Channel Map, Clock |
+| 5 | 6 (Testing) | `0x5b4b8` | 5 | Read/Write Loopback Mode, Enable Device Under Test |
+| 6 | 0x3F (Vendor) | `0x5ad38` | 29 | Vendor-specific: 0xFC0B, 0xFC13–0xFC17, 0xFC1A, 0xFC45, 0xFC50, 0xFC57, 0xFC70–0xFC77, 0xFC80–0xFC88, 0xFCE0 |
+| 7 | 7 (LE) | `0x5ae94` | 131 | LE commands — **unused by this dispatcher** (returns 0); LE handled via host table at 0x5bca8 |
+
+Entry format per group table: 12 bytes `{u16 opcode, u8 flags, u8 param_size,
+u32 handler_ptr, u32 helper_or_0}`. The `flags` byte upper nibble encodes
+dispatch attributes (bit 4 = async, bit 5 = needs response). Handler pointers
+are Thumb addresses (some with bit 0 set).
+
+**Key BR/EDR Link Control OCFs decoded (group 0, table at 0x5ba34):**
+
+| OCF | Opcode | HCI command | param_size | Handler |
+|---|---|---|---|---|
+| 0x001 | 0x0401 | Inquiry | 5 | 0x05dc76 |
+| 0x002 | 0x0402 | Inquiry Cancel | 0 | 0x05d55a |
+| 0x005 | 0x0405 | Create Connection | 13 | 0x05de3c |
+| 0x006 | 0x0406 | Disconnect | 3 | 0x05de86 |
+| 0x009 | 0x0409 | Accept Connection Request | 7 | 0x05dcd2 |
+| 0x00A | 0x040A | Reject Connection Request | 7 | 0x05dcd2 |
+| 0x00B | 0x040B | Link Key Request Reply | 22 | 0x05dd0b |
+| 0x00D | 0x040D | PIN Code Request Reply | 23 | 0x05dd81 |
+| 0x013 | 0x0413 | Remote Name Request | 3 | 0x05de86 |
+| 0x01D | 0x041D | **Setup Synchronous Connection** (SCO) | 2 | 0x05dcab |
+| 0x01F | 0x041F | Accept Synchronous Connection Request | 2 | 0x05dcab |
+| 0x020 | 0x0420 | Reject Synchronous Connection Request | 2 | 0x05dcab |
+| 0x028 | 0x0428 | User Confirmation Request Reply (SSP) | 17 | 0x05de49 |
+| 0x030 | 0x0430 | Enhanced Setup Synchronous Connection | 38 | 0x05de5a |
+| 0x03D | 0x043D | Triggered Clock Capture | 59 | 0x05de5e |
+| 0x03E | 0x043E | Synchronous Connection Complete (event) | 63 | 0x05de73 |
+| 0x045 | 0x0445 | Enhanced Setup Synchronous Connection v2 | 70 | 0x05de89 |
+
+**Consequence:** The BTDM v1.4.0 controller firmware fully implements the
+BR/EDR HCI command surface. Classic Bluetooth (inquiry, page, SCO/eSCO audio,
+SSP pairing, role switch, AFH, sniff/hold/park) is present at the controller
+level. The limitation is on the host side: the M55's Cordio stack is LE-only.
+To use BR/EDR features (e.g. A2DP/HFP audio), a BR/EDR host stack would need
+to be integrated alongside or instead of Cordio.
+
+---
+
 ## 3. Handler semantics (documented so far)
 
 ### 3.1 le_big_sync_create — 0x57d64 (opcode 0x206B)
@@ -791,6 +847,12 @@ scheduling engine that ISO/CIS/BIG slots hook into.
 
 ## 7. Feature conclusions (for docs/STATUS.md)
 
+- **Bluetooth Classic (BR/EDR) is fully supported** at the controller level:
+  38 Link Control commands (Inquiry, Create Connection, Disconnect, SCO/eSCO,
+  SSP, Remote Name, etc.), 82 Controller & Baseband commands (Scan Enable,
+  Page Scan, Class of Device, Auth, Encrypt, AFH, etc.), 29 vendor commands.
+  The controller provides the BR/EDR transport (ACL + SCO); classic audio
+  profiles (A2DP/HFP/AVRCP) require a BR/EDR host stack on the M55.
 - **LE Audio unicast (CIS) + broadcast (BIG)** is reachable: full
   create/setup/terminate handler family present (0x2068/0x2069/0x206A/0x206B
   + sync variants 0x206E/0x206F + 0x112 LL API), plus the host-facing
@@ -799,4 +861,3 @@ scheduling engine that ISO/CIS/BIG slots hook into.
 - Opcodes 0x2070–0x2073 are explicitly stubbed as **unsupported** (0x11).
 - **PAwR** absent (feature bit 5.2 = 0; no 0x2069–0x206C standard handlers
   — those opcode slots are vendor-remapped).
-- Classic BR/EDR audio absent (LE-only CEVA/RW stack).

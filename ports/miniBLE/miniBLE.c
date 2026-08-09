@@ -5,6 +5,11 @@
 #include "le_audio_services.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
+#include "mini_cig.h"
+#include "mini_iso.h"
+#include "l2cap_classic.h"
+#include "avdtp.h"
+#include "avrcp_target.h"
 
 /* HCI event code constants used by the event handler */
 #define HCI_EVT_CMD_COMPLETE 0x0E
@@ -121,6 +126,15 @@ static void process_acl_data(uint16_t conn_handle, const uint8_t *data, uint16_t
         gatt_mini_process_acl(conn_handle, payload, payload_len);
     } else if (l2cap_cid == 0x0006) {
         smp_mini_process_pdu(conn_handle, payload, payload_len);
+    } else if (l2cap_cid == 0x0001) {
+        /* BR/EDR L2CAP signaling */
+        l2cap_classic_process_acl(conn_handle, data, len);
+    } else if (l2cap_cid == 0x0019) {
+        /* AVDTP */
+        avdtp_process_data(conn_handle, payload, payload_len);
+    } else if (l2cap_cid == 0x0017) {
+        /* AVCTP */
+        avrcp_target_process_data(conn_handle, payload, payload_len);
     }
 }
 
@@ -160,6 +174,9 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             break;
         }
         default:
+            /* Forward unhandled subevents to the SMP and ISO hooks */
+            smp_mini_handle_le_meta(sub, evt + 2, len - 2);
+            mini_iso_handle_le_meta(sub, evt + 2, len - 2);
             break;
         }
         break;
@@ -173,6 +190,86 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         app_evt.conn_handle = ch;
         if (s_app_cb)
             s_app_cb(&app_evt);
+        break;
+    }
+    /* ---- BR/EDR events ---- */
+    case 0x03: { /* Connection Complete */
+        if (len < 12) break;
+        uint8_t status = evt[1];
+        uint16_t ch = evt[3] | (evt[4] << 8);
+        if (status == 0) {
+            conn_add(ch);
+            memcpy(app_evt.bd_addr, evt + 5, 6);
+            app_evt.type = MINI_BLE_EVT_BR_EDR_CONNECTED;
+            app_evt.conn_handle = ch;
+            app_evt.status = status;
+            if (s_app_cb) s_app_cb(&app_evt);
+        }
+        break;
+    }
+    case 0x04: { /* Connection Request */
+        if (len < 11) break;
+        memcpy(app_evt.bd_addr, evt + 1, 6);
+        /* Auto-accept: role=0x00 (become slave), allow all packet types */
+        hci_accept_connection_request(evt + 1, 0x00);
+        app_evt.type = MINI_BLE_EVT_BR_EDR_ACCEPT_REQ;
+        if (s_app_cb) s_app_cb(&app_evt);
+        break;
+    }
+    case 0x08: { /* Encryption Change */
+        if (len < 5) break;
+        /* status, connection_handle(2), encryption_enabled */
+        break;
+    }
+    case 0x17: { /* Link Key Request */
+        if (len < 7) break;
+        /* Reply with negative reply (no stored key) — triggers SSP */
+        hci_link_key_request_neg_reply(evt + 1);
+        app_evt.type = MINI_BLE_EVT_BR_EDR_LINK_KEY_REQ;
+        memcpy(app_evt.bd_addr, evt + 1, 6);
+        if (s_app_cb) s_app_cb(&app_evt);
+        break;
+    }
+    case 0x18: { /* Link Key Notification */
+        /* Link key stored by controller */
+        break;
+    }
+    case 0x22: { /* Inquiry Result with RSSI */
+        if (len < 15) break;
+        /* num_responses, bd_addr(6), page_scan_rep, page_scan_period, page_scan_mode,
+         * cod(3), clock_offset(2), rssi */
+        app_evt.type = MINI_BLE_EVT_BR_EDR_INQUIRY_RESULT;
+        memcpy(app_evt.bd_addr, evt + 2, 6);
+        app_evt.value_len = evt[1]; /* num_responses */
+        if (s_app_cb) s_app_cb(&app_evt);
+        break;
+    }
+    case 0x31: { /* IO Capability Request */
+        if (len < 7) break;
+        /* Reply with NoInput/NoOutput (Just Works) */
+        hci_io_capability_request_reply(evt + 1, 0x03, 0x00, 0x00);
+        app_evt.type = MINI_BLE_EVT_BR_EDR_IO_CAP_REQ;
+        memcpy(app_evt.bd_addr, evt + 1, 6);
+        if (s_app_cb) s_app_cb(&app_evt);
+        break;
+    }
+    case 0x33: { /* User Confirmation Request */
+        if (len < 10) break;
+        /* Auto-confirm (Just Works) */
+        hci_user_confirmation_request_reply(evt + 1);
+        app_evt.type = MINI_BLE_EVT_BR_EDR_USER_CONFIRM;
+        memcpy(app_evt.bd_addr, evt + 1, 6);
+        if (s_app_cb) s_app_cb(&app_evt);
+        break;
+    }
+    case 0x36: { /* Simple Pairing Complete */
+        /* Pairing finished */
+        app_evt.type = MINI_BLE_EVT_BR_EDR_PAIRING_COMPLETE;
+        if (len >= 8) {
+            app_evt.status = evt[1];
+            memcpy(app_evt.bd_addr, evt + 2, 6);
+        }
+        if (s_app_cb) s_app_cb(&app_evt);
         break;
     }
     case HCI_EVT_CMD_COMPLETE:
@@ -195,6 +292,11 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     hci_mini_set_acl_cb(process_acl_data);
     gatt_mini_init();
     le_audio_services_init();
+    mini_cig_init();
+    mini_iso_init();
+    l2cap_classic_init();
+    avdtp_init();
+    avrcp_target_init();
     smp_mini_init(&s_smp_config);
 
     if (device_name) {
@@ -215,6 +317,14 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
 
     uint8_t random_addr[6] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB};
     hci_le_set_random_addr(random_addr);
+
+    /* ---- BR/EDR: enable page scan so device is discoverable ---- */
+    /* Class of Device: Major Service=Audio, Major Class=Audio/HiFi (0x200428) */
+    hci_write_class_of_device(0x200428);
+    /* Page scan: interval=0x0800 (1.28s), window=0x0012 (11.25ms) */
+    hci_write_page_scan_activity(0x0800, 0x0012);
+    /* Enable page scan (bit 1) */
+    hci_write_scan_enable(HCI_SCAN_PAGE);
 
     static const gatt_attr_def_t attrs[] = {
         {0x2800, NULL, 0x0001, 0, 0, NULL, NULL},

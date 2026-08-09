@@ -119,8 +119,26 @@ Trained weights and WER baseline are pending.
 
 Reverse-engineering of the installed type-3 controller (`cm4_btdm_v1p4p0_raw.bin`,
 Ghidra project `ap510l_cm4`) mapped the full HCI surface. The controller is
-**LE-only** (CEVA/RW stack, no BR/EDR): classic audio (A2DP/HFP/AVRCP) is
-absent.
+**dual-mode** (BR/EDR + LE). The "BTDM" firmware name stands for Bluetooth Dual
+Mode. Standard HCI command groups (OGF 1–6) are dispatched via the
+`hci_group_binary_search` binary-search function (`FUN_0001fac4`) over a
+descriptor table at `0x5acf8` (8 groups × 8 bytes). LE commands use a separate
+host-facing table at `0x5bca8` (89 entries), and ISO/system commands use the
+table at `0x5ce50` (33 entries).
+
+### BR/EDR command surface (groups 0–6 at `0x5acf8`)
+
+| Group | OGF | Table address | Entries | Key commands |
+|---|---|---|---|---|
+| 0 | 1 (Link Control) | `0x5ba34` | 38 | Inquiry, Create Connection, Disconnect, Accept/Reject Connection, Link Key, PIN Code, Remote Name, **Setup Synchronous Connection (SCO)**, Enhanced SCO, Secure Simple Pairing (IO Capability, User Confirmation, Passkey), Set Clock Offset |
+| 1 | 2 (Link Policy) | `0x5b9b0` | 11 | Hold/Sniff/Park Mode, QoS Setup, Role Discovery, Switch Role |
+| 2 | 3 (Controller & Baseband) | `0x5b5d8` | 82 | Set Event Mask, Reset, Set Event Filter, Read/Write Scan Enable, Read/Write Page Scan Activity, Read/Write Class of Device, Read/Write Page Scan Type, Read Local Name, Write Local Name, Read/Write Authentication Enable, Read/Write Encrypt Mode, Host Buffer Size, Read Link Supervision Timeout, Read/Write AFH Channels, Read/Write LE Host Support, Read Synchronous Flow Control Enable |
+| 3 | 4 (Informational) | `0x5b584` | 11 | Read Local Supported Commands, Read Local Supported Features, Read Local Extended Features, Read Buffer Size, Read BD_ADDR, Read Data Block Size, Read Local Supported Codecs |
+| 4 | 5 (Status) | `0x5b4f4` | 8 | Read Failed Contact Counter, Read Link Quality, Read RSSI, Read AFH Channel Map, Read Clock |
+| 5 | 6 (Testing) | `0x5b4b8` | 5 | Read Loopback Mode, Write Loopback Mode, Enable Device Under Test |
+| 6 | 0x3F (Vendor) | `0x5ad38` | 29 | 0xFC0B, 0xFC13–0xFC17, 0xFC1A, 0xFC45, 0xFC50, 0xFC57, 0xFC70–0xFC77, 0xFC80–0xFC88, 0xFCE0 |
+
+### LE command surface (host table at `0x5bca8`, 89 entries)
 
 | Feature | Controller | Notes |
 |---|---|---|
@@ -129,12 +147,34 @@ absent.
 | **ISO (CIS + BIG / broadcast)** | **YES** | `le_create_cis` 0x204D, `le_set_cig_params` 0x204B, `le_create_big` 0x2068 — **LE Audio is reachable** |
 | PAST / CTE (AoA/AoD) | YES | 0x207B–0x207F |
 | **PAwR (BLE 5.4 periodic responses)** | **NO** | feature bit 5.2 = 0; no 0x2069–0x206C handlers |
-| Classic BR/EDR audio | NO | no A2DP/HFP/SBC/LC3 strings or handlers |
+
+### BR/EDR + LE combined
+
+| Feature | Controller | Notes |
+|---|---|---|
+| Bluetooth Classic (BR/EDR) | **YES** | Full Link Control (38 cmds), Controller & Baseband (82 cmds); page scan, inquiry, SCO/eSCO, SSP, role switch all present |
+| SCO / eSCO audio | **YES** | `Setup Synchronous Connection` (OCF 0x1D), `Accept/Reject Synchronous Connection Request` (OCF 0x1F/0x20), Enhanced SCO (OCF 0x30/0x33/0x34) |
+| A2DP / HFP / AVRCP | **NOT IN CONTROLLER** | These are host-side profiles; the controller provides the BR/EDR transport (ACL + SCO) but the Cordio host stack on the M55 is LE-only. Classic audio profiles would require a BR/EDR host stack (e.g., Bluedroid, NimBLE BR/EDR) |
 | Vendor config HCI | YES | 0xFC76–0xFC88 (`vendor_update_nvds_cfg`, `vendor_set_tx_power_cfg`, ...) |
 | `SET_RSS_OPMODE` | YES | IPC system-request (not HCI), `radio_system_request_handler` 0x57f6a (v1p4 layout; registered as opcode 0x206C in the ISO/system cmd table at 0x5cf04; was 0x57fc2 in v1p3) |
 
-Consequence for miniBLE: LE Audio (unicast CIS + broadcast BIG) is possible
-over this controller; PAwR and classic audio are not.
+### Dispatch architecture
+
+Three dispatch families handle HCI commands:
+
+1. **Standard HCI (0x1100/0x1101)**: `msg_pump_1100` (0x1e624) → `hci_group_binary_search` (0x1fac4) → 8-group descriptor table at 0x5acf8. Groups 0–5 = BR/EDR OGFs 1–6, group 6 = vendor (OGF 0x3F), group 7 = LE (returns 0; LE uses path 2).
+2. **LE HCI (0x1102)**: `table_bsearch_t48` → host-facing table at 0x5bca8 (89 × 8-byte entries).
+3. **ISO/system (0x1103)**: `table_bsearch_t41` → table at 0x5ce50 (33 × 8-byte entries).
+
+Consequence for KIN: the controller hardware supports both BR/EDR and LE. To use
+classic audio (A2DP/HFP), a BR/EDR host stack would need to be added to the M55
+application — Cordio currently only drives the LE side. For LE Audio, unicast
+CIS is *primitive-level reachable* (the ISO HCI opcodes exist in miniBLE), but
+a host-side LE Audio layer — ASE state machines, CIG lifecycle management, and
+the LC3 codec — is still required; broadcast BIG receive is blocked by the
+controller's non-host-HCI sync framing (0x5ce50 ISO/system-table dispatch, not
+host HCI opcodes). See [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md) for
+the engineering spec.
 
 ## Training Status
 

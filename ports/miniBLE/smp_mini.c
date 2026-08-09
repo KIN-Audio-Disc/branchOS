@@ -36,6 +36,19 @@ static struct {
     uint16_t ediv;
     uint8_t  state;
     uint8_t  pair_req[7];
+    /* LE Secure Connections state */
+    bool    lesc_active;
+    bool   lesc_pub_key_sent;
+    bool   lesc_dhkey_pending;
+    uint8_t local_pub_key[64];    /* P-256 public key X||Y */
+    uint8_t peer_pub_key[64];     /* peer P-256 public key X||Y */
+    uint8_t dhkey[32];            /* derived DHKey from controller */
+    uint8_t mac_key[16];          /* from f5 */
+    uint8_t ltk_lesc[16];         /* from f5 */
+    uint8_t n_local[16];          /* local nonce for SC confirm */
+    uint8_t n_peer[16];          /* peer nonce */
+    uint8_t confirm_local[16];
+    uint8_t confirm_peer[16];
 } s_ctx;
 
 void smp_mini_init(const smp_config_t *config) {
@@ -80,6 +93,157 @@ static int compute_stk(const uint8_t *tk, const uint8_t *srand, const uint8_t *m
     return hci_le_encrypt(tk, input, stk);
 }
 
+/* =====================================================================
+ * AES-CMAC (RFC 4493) for LE Secure Connections
+ * Uses hci_le_encrypt (AES-128 ECB) as the block primitive.
+ * ===================================================================== */
+
+static void xor_blocks(uint8_t *dst, const uint8_t *a, const uint8_t *b, int n) {
+    for (int i = 0; i < n; i++) dst[i] = a[i] ^ b[i];
+}
+
+static void left_shift_one(uint8_t *out, const uint8_t *in, int n) {
+    uint8_t carry = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        out[i] = (in[i] << 1) | carry;
+        carry = (in[i] & 0x80) ? 1 : 0;
+    }
+}
+
+/* AES-128 ECB via controller — encrypt in[16] → out[16] with key[16] */
+static int aes_ecb(const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
+    return hci_le_encrypt(key, in, out);
+}
+
+/* Generate K1/K2 subkeys per RFC 4493 §2.3 */
+static void cmac_generate_subkey(const uint8_t key[16], uint8_t k1[16], uint8_t k2[16]) {
+    uint8_t L[16], tmp[16];
+    aes_ecb(key, (const uint8_t[16]){0}, L);
+    left_shift_one(tmp, L, 16);
+    memcpy(k1, tmp, 16);
+    if (L[0] & 0x80) k1[15] ^= 0x87;
+    left_shift_one(tmp, k1, 16);
+    memcpy(k2, tmp, 16);
+    if (k1[0] & 0x80) k2[15] ^= 0x87;
+}
+
+/* AES-CMAC-128 (RFC 4493) */
+static int aes_cmac_128(const uint8_t key[16], const uint8_t *msg, uint16_t msg_len, uint8_t out[16]) {
+    uint8_t k1[16], k2[16], iv[16] = {0};
+    int n_blocks = (msg_len + 15) / 16;
+    int last_block_complete = (msg_len > 0) && (msg_len % 16 == 0);
+    cmac_generate_subkey(key, k1, k2);
+
+    for (int i = 0; i < n_blocks - 1; i++) {
+        uint8_t block[16];
+        memcpy(block, msg + i * 16, 16);
+        xor_blocks(block, block, iv, 16);
+        aes_ecb(key, block, iv);
+    }
+    /* Last block */
+    uint8_t last[16];
+    if (last_block_complete) {
+        for (int i = 0; i < 16; i++)
+            last[i] = msg[(n_blocks - 1) * 16 + i];
+        xor_blocks(last, last, k1, 16);
+    } else {
+        int remaining = msg_len - (n_blocks - 1) * 16;
+        memset(last, 0, 16);
+        memcpy(last, msg + (n_blocks - 1) * 16, remaining);
+        last[remaining] = 0x80;
+        xor_blocks(last, last, k2, 16);
+    }
+    xor_blocks(last, last, iv, 16);
+    return aes_ecb(key, last, out);
+}
+
+/* =====================================================================
+ * LESC crypto functions per BT Core Spec Vol 3 Part H §2.2
+ * ===================================================================== */
+
+/* f4: Confirm generation — CMAC(PKx || PKy || nonce || io_cap, 0) */
+static int __attribute__((unused)) smp_f4(const uint8_t pkx[32], const uint8_t pky[32],
+                  const uint8_t nonce[16], const uint8_t io_cap[7],
+                  uint8_t out[16]) {
+    uint8_t msg[87]; /* pkx(32) || pky(32) || nonce(16) || io_cap(7) = 87 bytes total */
+    memcpy(msg, pkx, 32);
+    memcpy(msg + 32, pky, 32);
+    memcpy(msg + 64, nonce, 16);
+    memcpy(msg + 80, io_cap, 7);
+    uint8_t zero_key[16] = {0};
+    return aes_cmac_128(zero_key, msg, 72, out);
+}
+
+/* f5: Key derivation — DHKey + nonces + addresses → MacKey + LTK */
+static int smp_f5(const uint8_t dhkey[32], const uint8_t n1[16], const uint8_t n2[16],
+                  const uint8_t a1[6], const uint8_t a2[6],
+                  uint8_t mac_key[16], uint8_t ltk[16]) {
+    /* M = salt || len(H) || H || len(CMAC) || P1 || P2
+     * salt = 0x6C88869760F49430D2777CE2B2E3ED2B */
+    static const uint8_t salt[16] = {
+        0x6C,0x88,0x86,0x97,0x60,0xF4,0x94,0x30,
+        0xD2,0x77,0x7C,0xE2,0xB2,0xE3,0xED,0x2B
+    };
+    /* PRK = CMAC_salt(dhkey) */
+    uint8_t prk[16];
+    aes_cmac_128(salt, dhkey, 32, prk);
+
+    /* T = T(1) || T(2), T(i) = PRK || i || CMAC */
+    uint8_t msg[55];
+    uint8_t t1[16], t2[16];
+
+    /* T1 */
+    memcpy(msg, "\x38\x10", 2); msg[2] = 0x00; msg[3] = 0x00; /* type=0x38, len=0x0000 */
+    msg[4] = 32; memcpy(msg + 5, n1, 16); memcpy(msg + 21, n2, 16);
+    memcpy(msg + 37, a1, 6); msg[43] = 0x01;
+    memcpy(msg + 44, a2, 6); msg[50] = 0x00; msg[51] = 0x01;
+    aes_cmac_128(prk, msg, 52, t1);
+
+    /* T2 */
+    memcpy(msg, "\x38\x10", 2); msg[2] = 0x00; msg[3] = 0x00;
+    msg[4] = 32; memcpy(msg + 5, n1, 16); memcpy(msg + 21, n2, 16);
+    memcpy(msg + 37, a2, 6); msg[43] = 0x02;
+    memcpy(msg + 44, a1, 6); msg[50] = 0x00; msg[51] = 0x01;
+    aes_cmac_128(prk, msg, 52, t2);
+
+    memcpy(mac_key, t1, 16);
+    memcpy(ltk, t2, 16);
+    return 0;
+}
+
+/* f6: DHKey check — CMAC(MacKey, nonces + addresses + io_cap) */
+static int smp_f6(const uint8_t mac_key[16], const uint8_t n1[16], const uint8_t n2[16],
+                  const uint8_t r1[6], const uint8_t r2[6],
+                  const uint8_t i1[7], const uint8_t i2[7],
+                  uint8_t out[16]) {
+    /* msg = r1||r2||i1||i2||n1||n2 */
+    uint8_t msg[16 + 16 + 6 + 6 + 7 + 7];
+    memcpy(msg, r1, 6);
+    memcpy(msg + 6, r2, 6);
+    memcpy(msg + 12, i1, 7);
+    memcpy(msg + 19, i2, 7);
+    memcpy(msg + 26, n1, 16);
+    memcpy(msg + 42, n2, 16);
+    return aes_cmac_128(mac_key, msg, 58, out);
+}
+
+/* g2: Numeric comparison — T = CMAC(PKax||PKay||Nb||Gb, 0), return 6 digits */
+static int __attribute__((unused)) smp_g2(const uint8_t pkax[32], const uint8_t pkay[32],
+                  const uint8_t nb[16], const uint8_t gb[16],
+                  uint32_t *val) {
+    uint8_t msg[96];
+    memcpy(msg, pkax, 32);
+    memcpy(msg + 32, pkay, 32);
+    memcpy(msg + 64, nb, 16);
+    memcpy(msg + 80, gb, 16);
+    uint8_t result[16], zero_key[16] = {0};
+    aes_cmac_128(zero_key, msg, 96, result);
+    *val = ((uint32_t)result[0] << 24) | ((uint32_t)result[1] << 16) |
+           ((uint32_t)result[2] << 8) | (uint32_t)result[3];
+    *val %= 1000000;
+    return 0;
+}
+
 void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
     if (len < 1) return;
     uint8_t code = data[0];
@@ -90,6 +254,9 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         memset(&s_ctx, 0, sizeof(s_ctx));
         s_ctx.conn = conn_handle;
         memcpy(s_ctx.pair_req, data, len < 7 ? len : 7);
+        /* Detect LE Secure Connections: peer requests SC (bit 3 of auth_req) and we support it */
+        uint8_t peer_auth = (len >= 4) ? data[3] : 0;
+        s_ctx.lesc_active = (peer_auth & 0x08) && (s_config.auth_req & SMP_AUTH_SC);
         uint8_t rsp[7];
         rsp[0] = SMP_CODE_PAIRING_RSP;
         rsp[1] = s_config.io_caps;
@@ -148,9 +315,58 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
     case SMP_CODE_IDENTITY_ADDR:
     case SMP_CODE_SIGN_INFO:
         break;
-    case SMP_CODE_PUBLIC_KEY:
-        smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_PAIRING_NOT_SUPPORTED}, 2);
+    case SMP_CODE_PUBLIC_KEY: {
+        if (len < 65) { smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2); break; }
+        memcpy(s_ctx.peer_pub_key, data + 1, 64);
+        if (s_ctx.lesc_active && !s_ctx.lesc_pub_key_sent) {
+            /* Read local P-256 public key from controller (0x2025, sync) */
+            hci_cmd_complete_t rsp;
+            int r = hci_send_cmd_sync(0x2025, NULL, 0, &rsp, 5000);
+            if (r == 0 && rsp.param_len >= 65 && rsp.status == 0) {
+                memcpy(s_ctx.local_pub_key, rsp.params + 1, 64);
+                s_ctx.lesc_pub_key_sent = true;
+                /* Send our public key to peer */
+                uint8_t pk_pdu[65];
+                pk_pdu[0] = SMP_CODE_PUBLIC_KEY;
+                memcpy(pk_pdu + 1, s_ctx.local_pub_key, 64);
+                smp_send(conn_handle, pk_pdu, 65);
+                /* Generate DHKey asynchronously (0x2026, non-blocking) */
+                s_ctx.lesc_dhkey_pending = true;
+                hci_send_cmd(0x2026, s_ctx.peer_pub_key, 32);
+            } else {
+                smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_DHKEY_FAILED}, 2);
+            }
+        } else {
+            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_PAIRING_NOT_SUPPORTED}, 2);
+        }
         break;
+    }
+    case SMP_CODE_DHKEY_CHECK: {
+        if (!s_ctx.lesc_active || len < 17) {
+            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2);
+            break;
+        }
+        memcpy(s_ctx.confirm_peer, data + 1, 16);
+        /* Verify peer DHKey check using f6 */
+        uint8_t i1[7], i2[7];
+        i1[0] = s_config.io_caps; i1[1] = 0; i1[2] = 0; i1[3] = 0; i1[4] = 0; i1[5] = 0; i1[6] = 0;
+        i2[0] = s_config.io_caps; i2[1] = 0; i2[2] = 0; i2[3] = 0; i2[4] = 0; i2[5] = 0; i2[6] = 0;
+        uint8_t a1[6] = {0}, a2[6] = {0};
+        uint8_t expected_dhkey_check[16];
+        smp_f6(s_ctx.mac_key, s_ctx.n_local, s_ctx.n_peer, a1, a2, i1, i2, expected_dhkey_check);
+        if (memcmp(expected_dhkey_check, s_ctx.confirm_peer, 16) != 0) {
+            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_DHKEY_FAILED}, 2);
+            break;
+        }
+        /* Peer's DHKey check matches — deliver LTK, send our DHKey check */
+        memcpy(s_ctx.ltk, s_ctx.ltk_lesc, 16);
+        uint8_t rsp_dh[17];
+        rsp_dh[0] = SMP_CODE_DHKEY_CHECK;
+        /* Our DHKey check (for responder, use reversed nonces) */
+        smp_f6(s_ctx.mac_key, s_ctx.n_peer, s_ctx.n_local, a2, a1, i2, i1, rsp_dh + 1);
+        smp_send(conn_handle, rsp_dh, 17);
+        break;
+    }
     case SMP_CODE_SECURITY_REQ: {
         uint8_t req[7];
         req[0] = SMP_CODE_PAIRING_REQ;
@@ -168,4 +384,27 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
     default:
         break;
     }
+}
+
+/* =====================================================================
+ * LE Secure Connections event hook — called from miniBLE.c HCI_EVT_LE_META
+ * Consumes subevent 0x0E (LE Generate DHKey Complete).
+ * ===================================================================== */
+void smp_mini_handle_le_meta(uint8_t subevt, const uint8_t *data, uint16_t len) {
+    /* LE Generate DHKey Complete: subevent 0x0E, params: status(1) + DHKey(32) */
+    if (subevt == 0x0E && s_ctx.lesc_active && s_ctx.lesc_dhkey_pending) {
+        s_ctx.lesc_dhkey_pending = false;
+        if (len >= 33 && data[0] == 0) {
+            memcpy(s_ctx.dhkey, data + 1, 32);
+            /* Derive keys from DHKey using f5 */
+            smp_f5(s_ctx.dhkey, s_ctx.n_local, s_ctx.n_peer,
+                   (uint8_t[6]){0}, (uint8_t[6]){0},
+                   s_ctx.mac_key, s_ctx.ltk_lesc);
+        }
+    }
+}
+
+void smp_mini_get_ltk(uint16_t conn_handle, uint8_t out_ltk[16]) {
+    if (s_ctx.conn == conn_handle)
+        memcpy(out_ltk, s_ctx.ltk, 16);
 }

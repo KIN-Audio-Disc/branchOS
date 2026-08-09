@@ -50,4 +50,12 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
 void smp_mini_set_ltk(uint16_t conn_handle, const uint8_t *ltk);
 void smp_mini_set_irk(uint16_t conn_handle, const uint8_t *irk);
 
+/* LE Secure Connections — hook for HCI LE Meta event demux.
+ * Consumes subevent 0x0E (LE Generate DHKey Complete).
+ * Wire into miniBLE.c hci_evt_handler's HCI_EVT_LE_META case. */
+void smp_mini_handle_le_meta(uint8_t subevt, const uint8_t *data, uint16_t len);
+
+/* Read current pairing LTK after LESC completes (for testing). */
+void smp_mini_get_ltk(uint16_t conn_handle, uint8_t out_ltk[16]);
+
 #endif

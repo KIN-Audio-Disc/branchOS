@@ -156,8 +156,17 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
 **USB UAC 1.0** — add to the composite, audio device for a DAW
 
 **LE Audio** — the BTDM v1.4.0 controller exposes full ISO (CIS + BIG,
-confirmed by RE), so LE Audio unicast/broadcast is reachable: LC3 codec on the
-M55, ISO data path through miniBLE, sink into the DSP pipeline.
+confirmed by RE). On the host side, miniBLE now carries **host-tested** LE
+Audio primitives — the ISO HCI opcodes (0x204B/0x204D/0x204F/0x2050/0x2052/
+0x2053), a PACS/ASCS GATT table, a simplified ASE state machine with Control
+Point opcode dispatch, CIG lifecycle tracking, an ISO SDU ring, and an LC3
+codec vtable — but **none of it is linked into the firmware image** (Cordio
+remains the runtime host), and broadcast BIG receive is blocked by the
+controller's non-host-HCI sync framing. Remaining work is firmware wiring:
+full ASCS v1.0 §3.6 compliance, CIG lifecycle in the runtime, LC3 encode/decode
+on the M55, HCI ISO routing into the DSP pipeline, and a real source peer for
+end-to-end validation (see
+[BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md)).
 
 **Beat-synced crossfades** 🚧 analysis core in (`beat_sync.c`); needs the
   double-decode path to land before transitions can ride the beat grid
@@ -206,8 +215,13 @@ intentionally not P0/P1 commitments and land behind feature toggles.
 
 MicroZip ASR — lives on `origin/microzip-svdf-v1.1`. Not on main.
 On-device ID3 scanning — deferred, metadata flows through the catalog.
-Classic Bluetooth audio (A2DP/HFP) — the installed controller is LE-only
-(confirmed by RE); LE Audio is the audio path.
+Classic Bluetooth audio (A2DP/HFP) — the controller hardware supports BR/EDR
+(SCO/eSCO, page scan, inquiry, SSP) but the M55 Cordio host stack is LE-only;
+adding a BR/EDR host stack is not a firmware runtime target on the current
+roadmap. miniBLE does carry host-tested classic host components
+(L2CAP-classic, SDP client, AVDTP, AVRCP target, SBC, A2DP sink) purely for
+exploration; they are not linked into the firmware image.
+PAwR (BLE 5.4 periodic responses) — not supported by the installed controller.
 
 ---
 

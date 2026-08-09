@@ -59,4 +59,10 @@
  * gatt_mini_init() and before the peripheral is connectable. */
 void le_audio_services_init(void);
 
+/* ASE state machine query/manipulation (for CIG lifecycle and ISO layer) */
+uint8_t le_audio_ase_get_state(void);
+void le_audio_ase_set_state(uint8_t new_state);
+void le_audio_ase_get_cis_params(uint8_t *cig_id, uint8_t *cis_id);
+uint16_t le_audio_ase_get_sdu_interval(void);
+
 #endif /* LE_AUDIO_SERVICES_H */

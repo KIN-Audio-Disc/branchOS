@@ -28,16 +28,18 @@ debugging, not as a product feature.
 
 Every task in this repo — including documenting the ~1,036 unnamed CM4
 functions in Ghidra — exists to make that product real. The controller RE
-decides which BLE features are reachable: LE-only, LE Audio (ISO/CIS/BIG) yes,
-PAwR and classic audio no.
+decides which BLE features are reachable: dual-mode (BR/EDR + LE), LE Audio
+(ISO/CIS/BIG) yes, PAwR no. Classic BR/EDR is supported at the controller
+level but needs a BR/EDR host stack on the M55 to use.
 
 ## J-Link hardware access
 
 Any command that opens or controls a SEGGER J-Link USB probe must run outside
 the sandbox with elevated hardware access. This includes:
 
-- `JLinkExe`, `JLinkSWOViewerCLExe`, and `JLinkGDBServer*`
-- PyLink-based flash, controller, and diagnostic scripts
+- `JLinkExe` and `JLinkGDBServer*`
+- PyLink-based flash, controller, and diagnostic scripts (RTT logging uses
+  pylink directly — `tools/rtt_log.py`, `tools/hil_test.py`)
 - Make targets that invoke those tools, including `flash`, `run`, `view`,
   `hil-test`, `ble-hil-test`, and `ble-controller-check`
 

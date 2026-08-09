@@ -14,6 +14,9 @@
 #include "miniBLE.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
+#include "mini_cig.h"
+#include "mini_iso.h"
+#include "iso_codec.h"
 
 /* The mock radio replaces the real radio_mini.c at link time */
 #include "radio_mini_mock.h"
@@ -49,6 +52,15 @@ static int s_failed;
     do {                                                                                           \
         if (memcmp((a), (b), (n)) != 0) {                                                          \
             printf("FAIL at %s:%d: memory mismatch\n", __FILE__, __LINE__);                        \
+            s_failed++;                                                                            \
+            return;                                                                                \
+        }                                                                                          \
+    } while (0)
+
+#define ASSERT(cond)                                                                               \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            printf("FAIL at %s:%d: assertion failed\n", __FILE__, __LINE__);                       \
             s_failed++;                                                                            \
             return;                                                                                \
         }                                                                                          \
@@ -775,6 +787,225 @@ static void test_scenario_connection_handle(void) {
 
 /* ========== MAIN ========== */
 
+/* ========== ASE STATE MACHINE TESTS ========== */
+
+/* Drive the ASE Control Point through the real GATT write path: an ATT Write
+ * Request to the ASCS Control Point attribute (handle 0x0028) is dispatched by
+ * gatt_mini_process_acl() to the registered write handler, write_ase_ctrl_pt(),
+ * which buffers the value and runs handle_ase_ctrl_pt() (opcode dispatch →
+ * ase_transition() → sink ASE state update). This exercises the actual
+ * write→dispatch→transition path instead of calling le_audio_ase_set_state()
+ * directly. */
+static void ase_cp_write(const uint8_t *value, uint16_t len) {
+    uint8_t req[3 + 20];
+    req[0] = 0x12;  /* ATT Write Request */
+    req[1] = 0x28;  /* ASE Control Point handle (ASCS base 0x0020 + 8) */
+    req[2] = 0x00;
+    memcpy(req + 3, value, len);
+    gatt_mini_process_acl(0x0042, req, 3 + len);
+}
+
+/* Read the Sink ASE characteristic (handle 0x0022) through GATT and return the
+ * state octet — the same read a client would use to observe the ASE. */
+static uint8_t ase_read_sink_state(void) {
+    uint8_t req[] = {0x0A, 0x22, 0x00}; /* ATT Read Request, handle 0x0022 */
+    gatt_mini_process_acl(0x0042, req, 3);
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    if (pkt == NULL || pkt->data[4] != 0x0B) /* Read Response */
+        return 0xFF;
+    return pkt->data[5];
+}
+
+static void test_ase_transitions(void) {
+    test_gatt_setup();
+    le_audio_services_init();
+    mini_cig_init();
+    mini_iso_init();
+
+    ASSERT_EQ(le_audio_ase_get_state(), 0x00); /* Idle */
+    ASSERT_EQ(ase_read_sink_state(), 0x00);    /* Sink ASE reads Idle over GATT */
+
+    /* Config Codec (0x01): Idle → Codec Config (0x01) */
+    const uint8_t cfg_codec[] = {0x01, 0x01, 0x01}; /* opcode, num_ase, sink ASE ID */
+    ase_cp_write(cfg_codec, sizeof(cfg_codec));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x01);
+    ASSERT_EQ(ase_read_sink_state(), 0x01);
+
+    /* Config QoS (0x02): Codec Config → Stream Config (0x02); QoS params parsed */
+    const uint8_t cfg_qos[] = {
+        0x02, 0x01, 0x01, /* opcode, num_ase, sink ASE ID */
+        0x10, 0x27, 0x00, /* SDU interval = 10000 us (24-bit LE) */
+        0x28, 0x00,       /* max SDU = 40 */
+        0x01,             /* RTN */
+        0x02,             /* PHY = 2M */
+        0x14, 0x00,       /* max transport latency = 20 ms */
+        0x01, 0x01,       /* target CIG ID, target CIS ID */
+        0x00, 0x00,       /* padding so len >= 16 (QoS parse threshold) */
+    };
+    ase_cp_write(cfg_qos, sizeof(cfg_qos));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x02);
+    uint8_t cig_id, cis_id;
+    le_audio_ase_get_cis_params(&cig_id, &cis_id);
+    ASSERT_EQ(cig_id, 0x01);
+    ASSERT_EQ(cis_id, 0x01);
+    ASSERT_EQ(le_audio_ase_get_sdu_interval(), 10000);
+
+    /* Enable (0x04): Stream Config → Enable (0x04) */
+    const uint8_t enable[] = {0x04, 0x01, 0x01};
+    ase_cp_write(enable, sizeof(enable));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x04);
+
+    /* Receiver Start Ready (0x07): Enable → Streaming (0x05) */
+    const uint8_t rcv_start[] = {0x07, 0x01, 0x01};
+    ase_cp_write(rcv_start, sizeof(rcv_start));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x05);
+
+    /* Disable (0x08): Streaming → Disabling (0x06) */
+    const uint8_t disable[] = {0x08, 0x01, 0x01};
+    ase_cp_write(disable, sizeof(disable));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x06);
+
+    /* Receiver Stop Ready (0x09): Disabling → Releasing (0x07) */
+    const uint8_t rcv_stop[] = {0x09, 0x01, 0x01};
+    ase_cp_write(rcv_stop, sizeof(rcv_stop));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x07);
+
+    /* Invalid transition: Config Codec from Releasing → no state change */
+    ase_cp_write(cfg_codec, sizeof(cfg_codec));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x07);
+
+    /* Unknown opcode → no state change */
+    const uint8_t bad_op[] = {0x03, 0x01, 0x01};
+    ase_cp_write(bad_op, sizeof(bad_op));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x07);
+
+    /* Release (0x0A) from Releasing stays Releasing in this subset
+     * (no implemented opcode returns the ASE to Idle). */
+    const uint8_t release[] = {0x0A, 0x01, 0x01};
+    ase_cp_write(release, sizeof(release));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x07);
+
+    /* Source ASE ID → INVALID_ASE_ID, no state change */
+    const uint8_t src_ase[] = {0x01, 0x01, 0x02};
+    ase_cp_write(src_ase, sizeof(src_ase));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x07);
+
+    /* Unknown ASE ID → INVALID_ASE_ID, no state change */
+    const uint8_t unk_ase[] = {0x01, 0x01, 0x05};
+    ase_cp_write(unk_ase, sizeof(unk_ase));
+    ASSERT_EQ(le_audio_ase_get_state(), 0x07);
+
+    /* The Sink ASE still reads Releasing over GATT after all invalid writes */
+    ASSERT_EQ(ase_read_sink_state(), 0x07);
+}
+
+/* ========== CIG LIFECYCLE TESTS ========== */
+
+static void test_cig_add_remove(void) {
+    extern void mini_cig_init(void);
+    mini_cig_init();
+
+    extern mini_cis_t *mini_cig_add_cis(uint8_t, uint8_t, uint16_t);
+    extern mini_cis_t *mini_cig_lookup_by_cis(uint16_t);
+    extern mini_cis_t *mini_cig_lookup_by_ase(uint8_t);
+    extern mini_cig_t *mini_cig_lookup_by_id(uint8_t);
+
+    mini_cis_t *cis = mini_cig_add_cis(0x01, 0x01, 0x0040);
+    ASSERT(cis != NULL);
+    ASSERT_EQ(cis->cig_id, 0x01);
+    ASSERT_EQ(cis->ase_id, 0x01);
+    ASSERT_EQ(cis->acl_handle, 0x0040);
+
+    /* Lookup by CIG ID */
+    mini_cig_t *cig = mini_cig_lookup_by_id(0x01);
+    ASSERT(cig != NULL);
+    ASSERT_EQ(cig->num_cis, 1);
+
+    /* Lookup by ASE ID */
+    mini_cis_t *found = mini_cig_lookup_by_ase(0x01);
+    ASSERT(found == cis);
+
+    /* Lookup by CIS handle (not connected yet — handle is 0, so skip 0) */
+    ASSERT(mini_cig_lookup_by_cis(0x0001) == NULL);
+
+    /* Remove CIS — use a handle that doesn't match any existing CIS */
+    extern void mini_cig_remove_cis(uint16_t);
+    mini_cig_remove_cis(0x0099); /* no match */
+    ASSERT_EQ(cig->num_cis, 1); /* unchanged */
+
+    /* Second CIS */
+    mini_cis_t *cis2 = mini_cig_add_cis(0x01, 0x02, 0x0040);
+    ASSERT(cis2 != NULL);
+    ASSERT_EQ(cig->num_cis, 2);
+}
+
+/* ========== ISO HOOK TESTS ========== */
+
+static void test_iso_init(void) {
+    extern void mini_iso_init(void);
+    mini_iso_init();
+
+    extern const mini_iso_sdu_t *mini_iso_get_next_sdu(void);
+    ASSERT(mini_iso_get_next_sdu() == NULL); /* empty ring */
+}
+
+static void test_iso_event_hook(void) {
+    extern void mini_iso_handle_le_meta(uint8_t, const uint8_t *, uint16_t);
+    mock_radio_reset();
+    /* Inject CIS Request: acl_handle=0x0040, cis_handle=0x0041 */
+    uint8_t cis_req[4] = {0x40, 0x00, 0x41, 0x00};
+    mini_iso_handle_le_meta(0x1A, cis_req, 4);
+    /* Should have called hci_le_accept_cis_request — check mock */
+    const mock_pkt_t *last = mock_radio_last_hci();
+    ASSERT(last != NULL);
+    /* opcode for accept CIS is 0x204F → bytes [0]=0x4F, [1]=0x20 */
+    ASSERT_EQ(last->data[0], 0x4F);
+    ASSERT_EQ(last->data[1], 0x20);
+}
+
+static void test_iso_sdu_ring(void) {
+    extern void mini_iso_init(void);
+    extern void mini_iso_handle_acl_iso(uint16_t, const uint8_t *, uint16_t);
+    extern const mini_iso_sdu_t *mini_iso_get_next_sdu(void);
+    mini_iso_init();
+
+    /* Inject a small ISO packet */
+    uint8_t sdu_data[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
+    mini_iso_handle_acl_iso(0x0041, sdu_data, sizeof(sdu_data));
+
+    const mini_iso_sdu_t *sdu = mini_iso_get_next_sdu();
+    ASSERT(sdu != NULL);
+    ASSERT_EQ(sdu->conn_handle, 0x0041);
+    ASSERT(sdu->len > 0);
+
+    /* Ring should be empty now */
+    ASSERT(mini_iso_get_next_sdu() == NULL);
+}
+
+static void test_codec_bind(void) {
+    extern void iso_codec_bind(const iso_codec_ops_t *);
+    extern const iso_codec_ops_t *g_iso_codec;
+    /* LC3 auto-binds via constructor; verify the vtable is populated */
+    ASSERT(g_iso_codec != NULL);
+    ASSERT(g_iso_codec->init != NULL);
+    ASSERT(g_iso_codec->feed_iso_frame != NULL);
+    ASSERT(g_iso_codec->next_pcm_block != NULL);
+    ASSERT(g_iso_codec->reset != NULL);
+}
+
+static void test_smp_lesc_hook(void) {
+    extern void smp_mini_handle_le_meta(uint8_t, const uint8_t *, uint16_t);
+    extern void smp_mini_init(const smp_config_t *);
+    /* DHKey Complete with status=0 and 32-byte DHKey */
+    uint8_t dhkey_params[33];
+    dhkey_params[0] = 0x00; /* status = success */
+    memset(dhkey_params + 1, 0xAA, 32);
+    /* This should not crash even if lesc_active is false */
+    smp_mini_handle_le_meta(0x0E, dhkey_params, 33);
+}
+
+/* ========== MAIN ========== */
+
 int main(void) {
     printf("\n=== miniBLE Test Suite ===\n\n");
 
@@ -813,6 +1044,21 @@ int main(void) {
     TEST("le_audio_services_discovery", test_le_audio_services_discovery);
     TEST("le_audio_pacs_read_pac", test_le_audio_pacs_read_pac);
     TEST("le_audio_ascs_ase_ctrl_pt", test_le_audio_ascs_ase_ctrl_pt);
+
+    printf("\n--- ASE State Machine ---\n");
+    TEST("ase_transitions", test_ase_transitions);
+
+    printf("\n--- CIG Lifecycle ---\n");
+    TEST("cig_add_remove", test_cig_add_remove);
+
+    printf("\n--- ISO Hooks ---\n");
+    TEST("iso_init", test_iso_init);
+    TEST("iso_event_hook", test_iso_event_hook);
+    TEST("iso_sdu_ring", test_iso_sdu_ring);
+    TEST("codec_bind", test_codec_bind);
+
+    printf("\n--- SMP LESC ---\n");
+    TEST("smp_lesc_hook", test_smp_lesc_hook);
 
     printf("\n--- SMP Layer ---\n");
     TEST("smp_pairing_req", test_smp_pairing_req);

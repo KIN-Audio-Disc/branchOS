@@ -29,6 +29,14 @@ typedef enum {
     MINI_BLE_EVT_MTU_UPDATED,
     MINI_BLE_EVT_WRITE,
     MINI_BLE_EVT_READ,
+    /* BR/EDR events */
+    MINI_BLE_EVT_BR_EDR_CONNECTED,
+    MINI_BLE_EVT_BR_EDR_ACCEPT_REQ,
+    MINI_BLE_EVT_BR_EDR_LINK_KEY_REQ,
+    MINI_BLE_EVT_BR_EDR_IO_CAP_REQ,
+    MINI_BLE_EVT_BR_EDR_USER_CONFIRM,
+    MINI_BLE_EVT_BR_EDR_PAIRING_COMPLETE,
+    MINI_BLE_EVT_BR_EDR_INQUIRY_RESULT,
 } mini_ble_evt_type_t;
 
 typedef struct {
@@ -38,6 +46,7 @@ typedef struct {
     uint16_t            value_len;
     uint8_t             value[MINI_BLE_MTU_MAX];
     uint8_t             status;
+    uint8_t             bd_addr[6]; /* BR/EDR peer address */
 } mini_ble_evt_t;
 
 typedef void (*mini_ble_evt_cb_t)(const mini_ble_evt_t *evt);
