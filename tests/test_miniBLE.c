@@ -10,13 +10,13 @@
 
 #include "gatt_mini.h"
 #include "hci_mini.h"
+#include "iso_codec.h"
 #include "le_audio_services.h"
 #include "miniBLE.h"
-#include "radio_mini.h"
-#include "smp_mini.h"
 #include "mini_cig.h"
 #include "mini_iso.h"
-#include "iso_codec.h"
+#include "radio_mini.h"
+#include "smp_mini.h"
 
 /* The mock radio replaces the real radio_mini.c at link time */
 #include "radio_mini_mock.h"
@@ -257,12 +257,12 @@ static void test_hci_le_set_cig_params(void) {
     /* Num_CIS (payload[14]) */
     ASSERT_EQ(pkt->data[16], 1);
     /* per-CIS block starts at payload[15] -> data[17] */
-    ASSERT_EQ(pkt->data[17], 0x00);      /* CIS_ID */
-    ASSERT_EQ(pkt->data[18], 0x28);      /* Max_SDU_C_To_P lo = 40 */
+    ASSERT_EQ(pkt->data[17], 0x00); /* CIS_ID */
+    ASSERT_EQ(pkt->data[18], 0x28); /* Max_SDU_C_To_P lo = 40 */
     ASSERT_EQ(pkt->data[19], 0x00);
-    ASSERT_EQ(pkt->data[22], 0x06);      /* Max_PDU_C_To_P */
+    ASSERT_EQ(pkt->data[22], 0x06);           /* Max_PDU_C_To_P */
     ASSERT_EQ(pkt->data[24], HCI_ISO_PHY_2M); /* PHY_C_To_P */
-    ASSERT_EQ(pkt->data[26], 0x01);      /* Max_Burst_C_To_P */
+    ASSERT_EQ(pkt->data[26], 0x01);           /* Max_Burst_C_To_P */
 }
 
 static void test_hci_le_create_cis(void) {
@@ -328,16 +328,16 @@ static void test_hci_le_create_bis(void) {
     ASSERT_EQ(pkt->data[1], 0x20);
     ASSERT_EQ(pkt->len, 33); /* 31 payload */
     /* payload[0..] = data[2..] */
-    ASSERT_EQ(pkt->data[2], 0x00);  /* BIG_Handle */
-    ASSERT_EQ(pkt->data[3], 0x01);  /* Advertising_Handle */
-    ASSERT_EQ(pkt->data[4], 0x02);  /* Num_BIS */
-    ASSERT_EQ(pkt->data[5], 0x10);  /* SDU_Interval lo (payload[3]) */
-    ASSERT_EQ(pkt->data[8], 0x28);  /* Max_SDU lo = 40 (payload[6]) */
-    ASSERT_EQ(pkt->data[10], 0x14); /* Max_Transport_Latency lo = 20 (payload[8]) */
-    ASSERT_EQ(pkt->data[12], 0x02); /* RTN (payload[10]) */
+    ASSERT_EQ(pkt->data[2], 0x00);            /* BIG_Handle */
+    ASSERT_EQ(pkt->data[3], 0x01);            /* Advertising_Handle */
+    ASSERT_EQ(pkt->data[4], 0x02);            /* Num_BIS */
+    ASSERT_EQ(pkt->data[5], 0x10);            /* SDU_Interval lo (payload[3]) */
+    ASSERT_EQ(pkt->data[8], 0x28);            /* Max_SDU lo = 40 (payload[6]) */
+    ASSERT_EQ(pkt->data[10], 0x14);           /* Max_Transport_Latency lo = 20 (payload[8]) */
+    ASSERT_EQ(pkt->data[12], 0x02);           /* RTN (payload[10]) */
     ASSERT_EQ(pkt->data[13], HCI_ISO_PHY_2M); /* PHY (payload[11]) */
     ASSERT_EQ(pkt->data[14], HCI_ISO_PACKING_SEQUENTIAL); /* Packing (payload[12]) */
-    ASSERT_EQ(pkt->data[16], 0x00); /* Encryption = 0 (payload[14]) */
+    ASSERT_EQ(pkt->data[16], 0x00);                       /* Encryption = 0 (payload[14]) */
 }
 
 static void test_hci_le_big_create_sync(void) {
@@ -368,9 +368,8 @@ static void test_hci_le_setup_iso_data_path(void) {
     test_hci_setup();
     const uint8_t delay[3] = {0x00, 0x00, 0x00};
     /* LC3: coding format 0x06, company 0, vendor 0, no codec config */
-    int ret = hci_le_setup_iso_data_path(0x0040, HCI_ISO_PATH_DIR_OUTPUT,
-                                         HCI_ISO_PATH_HCI, HCI_CODING_FORMAT_LC3,
-                                         0x0000, 0x0000, delay, NULL, 0);
+    int ret = hci_le_setup_iso_data_path(0x0040, HCI_ISO_PATH_DIR_OUTPUT, HCI_ISO_PATH_HCI,
+                                         HCI_CODING_FORMAT_LC3, 0x0000, 0x0000, delay, NULL, 0);
     ASSERT_EQ(ret, 0);
     const mock_pkt_t *pkt = mock_radio_last_hci();
     ASSERT_EQ(pkt->data[0], 0x52);
@@ -381,8 +380,8 @@ static void test_hci_le_setup_iso_data_path(void) {
     ASSERT_EQ(pkt->data[4], HCI_ISO_PATH_DIR_OUTPUT);
     ASSERT_EQ(pkt->data[5], HCI_ISO_PATH_HCI);
     ASSERT_EQ(pkt->data[6], HCI_CODING_FORMAT_LC3);
-    ASSERT_EQ(pkt->data[7], 0x00); /* Company_ID lo */
-    ASSERT_EQ(pkt->data[9], 0x00); /* Vendor_Codec_ID lo */
+    ASSERT_EQ(pkt->data[7], 0x00);  /* Company_ID lo */
+    ASSERT_EQ(pkt->data[9], 0x00);  /* Vendor_Codec_ID lo */
     ASSERT_EQ(pkt->data[12], 0x00); /* Controller_Delay[2] */
     ASSERT_EQ(pkt->data[13], 0x00); /* Codec_Config_Length = 0 */
 }
@@ -794,21 +793,21 @@ static void test_scenario_connection_handle(void) {
 
 /* ASCS v1.0 Table 3.6 Control Point opcodes — must match
  * le_audio_services.c. */
-#define ASCS_OP_CONFIG_ASE            0x01
-#define ASCS_OP_CONFIG_ASE_AND_START  0x02
-#define ASCS_OP_DISABLE_ASE           0x03
-#define ASCS_OP_RELEASE_ASE           0x04
-#define ASCS_OP_UPDATE_METADATA       0x05
-#define ASCS_OP_START                 0x06
-#define ASCS_OP_RECEIVER_START_READY  0x07
-#define ASCS_OP_STOP                  0x08
+#define ASCS_OP_CONFIG_ASE 0x01
+#define ASCS_OP_CONFIG_ASE_AND_START 0x02
+#define ASCS_OP_DISABLE_ASE 0x03
+#define ASCS_OP_RELEASE_ASE 0x04
+#define ASCS_OP_UPDATE_METADATA 0x05
+#define ASCS_OP_START 0x06
+#define ASCS_OP_RECEIVER_START_READY 0x07
+#define ASCS_OP_STOP 0x08
 
 /* ASCS v1.0 Table 3.7 response codes — must match le_audio_services.c. */
-#define ASCS_RSP_SUCCESS               0x00
-#define ASCS_RSP_OPCODE_NOT_SUPPORTED  0x01
-#define ASCS_RSP_INVALID_ASE_ID        0x02
+#define ASCS_RSP_SUCCESS 0x00
+#define ASCS_RSP_OPCODE_NOT_SUPPORTED 0x01
+#define ASCS_RSP_INVALID_ASE_ID 0x02
 #define ASCS_RSP_ASE_DIR_NOT_SUPPORTED 0x04
-#define ASCS_RSP_INVALID_ASE_STATE     0x06
+#define ASCS_RSP_INVALID_ASE_STATE 0x06
 #define ASCS_RSP_INVALID_ASE_STATE_CHG 0x07
 
 /* ASCS v1.0 Table 3.5 ASE states (read back from the Sink ASE). The
@@ -830,8 +829,8 @@ static void test_scenario_connection_handle(void) {
 static int ase_cp_write(const uint8_t *value, uint16_t len) {
     int before = mock_radio_acl_send_count();
     uint8_t req[3 + 64];
-    req[0] = 0x12;  /* ATT Write Request */
-    req[1] = 0x28;  /* ASE Control Point handle (ASCS base 0x0020 + 8) */
+    req[0] = 0x12; /* ATT Write Request */
+    req[1] = 0x28; /* ASE Control Point handle (ASCS base 0x0020 + 8) */
     req[2] = 0x00;
     memcpy(req + 3, value, len);
     gatt_mini_process_acl(0x0042, req, 3 + len);
@@ -855,13 +854,16 @@ static uint8_t ase_read_sink_state(void) {
  * ASE Control Point handle (0x0028) was transmitted at/after `start`,
  * carrying the given opcode + response count and per-ASE (ASE_ID,
  * Response_Code) payload. */
-static void assert_cp_rsp_ind(int start, uint8_t opcode, uint8_t num_ase,
-                              const uint8_t *per_ase, uint16_t per_ase_len) {
+static void assert_cp_rsp_ind(int start, uint8_t opcode, uint8_t num_ase, const uint8_t *per_ase,
+                              uint16_t per_ase_len) {
     for (int i = start; i < mock_radio_acl_send_count(); i++) {
         const mock_pkt_t *p = mock_radio_acl_at(i);
-        if (p == NULL || !p->is_acl) continue;
-        if (p->data[8] != 0x1D) continue;                     /* Handle Value Indication */
-        if (p->data[9] != 0x28 || p->data[10] != 0x00) continue; /* CP handle */
+        if (p == NULL || !p->is_acl)
+            continue;
+        if (p->data[8] != 0x1D)
+            continue; /* Handle Value Indication */
+        if (p->data[9] != 0x28 || p->data[10] != 0x00)
+            continue; /* CP handle */
         ASSERT_EQ(p->data[11], opcode);
         ASSERT_EQ(p->data[12], num_ase);
         if (per_ase_len > 0)
@@ -876,9 +878,12 @@ static void assert_cp_rsp_ind(int start, uint8_t opcode, uint8_t num_ase,
 static void assert_sink_ase_notify(int start, uint8_t state) {
     for (int i = start; i < mock_radio_acl_send_count(); i++) {
         const mock_pkt_t *p = mock_radio_acl_at(i);
-        if (p == NULL || !p->is_acl) continue;
-        if (p->data[8] != 0x1B) continue;                     /* Handle Value Notification */
-        if (p->data[9] != 0x22 || p->data[10] != 0x00) continue; /* Sink ASE handle */
+        if (p == NULL || !p->is_acl)
+            continue;
+        if (p->data[8] != 0x1B)
+            continue; /* Handle Value Notification */
+        if (p->data[9] != 0x22 || p->data[10] != 0x00)
+            continue; /* Sink ASE handle */
         ASSERT_EQ(p->data[11], state);
         return;
     }
@@ -890,7 +895,8 @@ static void assert_sink_ase_notify(int start, uint8_t state) {
 static void assert_no_sink_ase_notify(int start) {
     for (int i = start; i < mock_radio_acl_send_count(); i++) {
         const mock_pkt_t *p = mock_radio_acl_at(i);
-        if (p == NULL || !p->is_acl) continue;
+        if (p == NULL || !p->is_acl)
+            continue;
         if (p->data[8] == 0x1B && p->data[9] == 0x22 && p->data[10] == 0x00)
             FAIL("unexpected Sink ASE notification");
     }
@@ -916,14 +922,22 @@ static void test_ase_transitions(void) {
 
     /* --- Config ASE (0x01) with QoS config: Codec Configured → QoS Configured --- */
     const uint8_t cfg_qos[] = {
-        ASCS_OP_CONFIG_ASE, 0x01, 0x01, /* opcode, num_ase, sink ASE ID */
-        0x10, 0x27, 0x00,               /* SDU interval = 10000 us (24-bit LE) */
-        0x28, 0x00,                     /* max SDU = 40 */
-        0x01,                           /* RTN */
-        0x02,                           /* PHY = 2M */
-        0x14, 0x00,                     /* max transport latency = 20 ms */
-        0x01, 0x01,                     /* target CIG ID, target CIS ID */
-        0x00, 0x00,                     /* padding (QoS block is 11 bytes) */
+        ASCS_OP_CONFIG_ASE,
+        0x01,
+        0x01, /* opcode, num_ase, sink ASE ID */
+        0x10,
+        0x27,
+        0x00, /* SDU interval = 10000 us (24-bit LE) */
+        0x28,
+        0x00, /* max SDU = 40 */
+        0x01, /* RTN */
+        0x02, /* PHY = 2M */
+        0x14,
+        0x00, /* max transport latency = 20 ms */
+        0x01,
+        0x01, /* target CIG ID, target CIS ID */
+        0x00,
+        0x00, /* padding (QoS block is 11 bytes) */
     };
     before = ase_cp_write(cfg_qos, sizeof(cfg_qos));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_QOS_CONFIGURED);
@@ -1004,8 +1018,7 @@ static void test_ase_invalid_transitions(void) {
     const uint8_t cfg_unk[] = {ASCS_OP_CONFIG_ASE, 0x01, 0x05};
     before = ase_cp_write(cfg_unk, sizeof(cfg_unk));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_IDLE);
-    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE, ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID,
-                      NULL, 0);
+    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE, ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID, NULL, 0);
     assert_no_sink_ase_notify(before);
 
     /* Unknown opcode → Op Code Not Supported (0x01) → 0xFF Number_of_ASEs */
@@ -1020,8 +1033,8 @@ static void test_ase_invalid_transitions(void) {
     const uint8_t cfg_start[] = {ASCS_OP_CONFIG_ASE_AND_START, 0x01, 0x01};
     before = ase_cp_write(cfg_start, sizeof(cfg_start));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_IDLE);
-    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE_AND_START,
-                      ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID, NULL, 0);
+    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE_AND_START, ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID, NULL,
+                      0);
     assert_no_sink_ase_notify(before);
 
     /* Receiver Start Ready (0x07) — a server→client opcode; never valid from
@@ -1030,8 +1043,8 @@ static void test_ase_invalid_transitions(void) {
     const uint8_t rx_start_ready[] = {ASCS_OP_RECEIVER_START_READY, 0x01, 0x01};
     before = ase_cp_write(rx_start_ready, sizeof(rx_start_ready));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_IDLE);
-    assert_cp_rsp_ind(before, ASCS_OP_RECEIVER_START_READY,
-                      ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID, NULL, 0);
+    assert_cp_rsp_ind(before, ASCS_OP_RECEIVER_START_READY, ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID, NULL,
+                      0);
     assert_no_sink_ase_notify(before);
 
     /* Update Metadata (0x05) from Idle → Invalid ASE State (0x06): metadata
@@ -1041,8 +1054,7 @@ static void test_ase_invalid_transitions(void) {
     before = ase_cp_write(meta_idle, sizeof(meta_idle));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_IDLE);
     const uint8_t rsp_inv_state[] = {0x01, ASCS_RSP_INVALID_ASE_STATE};
-    assert_cp_rsp_ind(before, ASCS_OP_UPDATE_METADATA, 1, rsp_inv_state,
-                      sizeof(rsp_inv_state));
+    assert_cp_rsp_ind(before, ASCS_OP_UPDATE_METADATA, 1, rsp_inv_state, sizeof(rsp_inv_state));
     assert_no_sink_ase_notify(before);
 
     /* Park the sink in QoS Configured, then verify Config ASE is rejected
@@ -1052,23 +1064,35 @@ static void test_ase_invalid_transitions(void) {
     const uint8_t cfg_codec[] = {ASCS_OP_CONFIG_ASE, 0x01, 0x01};
     ase_cp_write(cfg_codec, sizeof(cfg_codec)); /* → Codec Configured */
     const uint8_t cfg_qos[] = {
-        ASCS_OP_CONFIG_ASE, 0x01, 0x01,
-        0x10, 0x27, 0x00, 0x28, 0x00, 0x01, 0x02, 0x14, 0x00, 0x01, 0x01, 0x00, 0x00,
+        ASCS_OP_CONFIG_ASE,
+        0x01,
+        0x01,
+        0x10,
+        0x27,
+        0x00,
+        0x28,
+        0x00,
+        0x01,
+        0x02,
+        0x14,
+        0x00,
+        0x01,
+        0x01,
+        0x00,
+        0x00,
     };
     ase_cp_write(cfg_qos, sizeof(cfg_qos)); /* → QoS Configured */
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_QOS_CONFIGURED);
-    before = ase_cp_write(cfg_codec, sizeof(cfg_codec)); /* reconfig attempt */
+    before = ase_cp_write(cfg_codec, sizeof(cfg_codec));                /* reconfig attempt */
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_QOS_CONFIGURED); /* unchanged */
-    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE, 1, rsp_inv_state,
-                      sizeof(rsp_inv_state));
+    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE, 1, rsp_inv_state, sizeof(rsp_inv_state));
     assert_no_sink_ase_notify(before);
 
     /* Disable ASE (0x03) from QoS Configured → Invalid ASE State Change (0x07) */
     const uint8_t disable[] = {ASCS_OP_DISABLE_ASE, 0x01, 0x01};
     before = ase_cp_write(disable, sizeof(disable));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_QOS_CONFIGURED);
-    assert_cp_rsp_ind(before, ASCS_OP_DISABLE_ASE, 1, rsp_inv_chg,
-                      sizeof(rsp_inv_chg));
+    assert_cp_rsp_ind(before, ASCS_OP_DISABLE_ASE, 1, rsp_inv_chg, sizeof(rsp_inv_chg));
     assert_no_sink_ase_notify(before);
 
     /* Release ASE (0x04) from QoS Configured → Invalid ASE State Change (0x07);
@@ -1076,8 +1100,7 @@ static void test_ase_invalid_transitions(void) {
     const uint8_t release[] = {ASCS_OP_RELEASE_ASE, 0x01, 0x01};
     before = ase_cp_write(release, sizeof(release));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_QOS_CONFIGURED);
-    assert_cp_rsp_ind(before, ASCS_OP_RELEASE_ASE, 1, rsp_inv_chg,
-                      sizeof(rsp_inv_chg));
+    assert_cp_rsp_ind(before, ASCS_OP_RELEASE_ASE, 1, rsp_inv_chg, sizeof(rsp_inv_chg));
     assert_no_sink_ase_notify(before);
 
     /* Stop (0x08) from QoS Configured → Invalid ASE State Change (0x07) */
@@ -1100,8 +1123,8 @@ static void test_ase_update_metadata(void) {
     ase_cp_write(cfg_codec, sizeof(cfg_codec));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_CODEC_CONFIGURED);
 
-    const uint8_t meta[] = {ASCS_OP_UPDATE_METADATA, 0x01, 0x01,
-                            0x02, 0x00}; /* Metadata_Length + metadata */
+    const uint8_t meta[] = {ASCS_OP_UPDATE_METADATA, 0x01, 0x01, 0x02,
+                            0x00}; /* Metadata_Length + metadata */
     int before = ase_cp_write(meta, sizeof(meta));
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_CODEC_CONFIGURED); /* unchanged */
     ASSERT_EQ(ase_read_sink_state(), ASCS_ASE_STATE_CODEC_CONFIGURED);
@@ -1136,8 +1159,7 @@ static void test_ase_long_config_pdu(void) {
     ASSERT_EQ(le_audio_ase_get_state(), ASCS_ASE_STATE_CODEC_CONFIGURED);
     ASSERT_EQ(ase_read_sink_state(), ASCS_ASE_STATE_CODEC_CONFIGURED);
     /* Response: opcode + Number_of_ASEs = 0xFF (no per-ASE entries). */
-    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE, ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID,
-                      NULL, 0);
+    assert_cp_rsp_ind(before, ASCS_OP_CONFIG_ASE, ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID, NULL, 0);
     assert_sink_ase_notify(before, ASCS_ASE_STATE_CODEC_CONFIGURED);
 }
 
@@ -1173,7 +1195,7 @@ static void test_cig_add_remove(void) {
     /* Remove CIS — use a handle that doesn't match any existing CIS */
     extern void mini_cig_remove_cis(uint16_t);
     mini_cig_remove_cis(0x0099); /* no match */
-    ASSERT_EQ(cig->num_cis, 1); /* unchanged */
+    ASSERT_EQ(cig->num_cis, 1);  /* unchanged */
 
     /* Second CIS */
     mini_cis_t *cis2 = mini_cig_add_cis(0x01, 0x02, 0x0040);
@@ -1239,10 +1261,10 @@ static void test_iso_radio_rx(void) {
      *   [5..]  ISO data load (mini_iso skips the 4-octet ISO header and
      *          stores the payload tail as the SDU) */
     uint8_t iso[5 + 8] = {
-        0x05, 0x42, 0x30,        /* type, conn lo, conn hi | PB flag */
-        0x08, 0x00,              /* Data_Total_Length = 8 */
-        0xDE, 0xAD, 0xBE, 0xEF,  /* ISO header (skipped) */
-        'W', 'X', 'Y', 'Z',      /* ISO SDU payload */
+        0x05, 0x42, 0x30,       /* type, conn lo, conn hi | PB flag */
+        0x08, 0x00,             /* Data_Total_Length = 8 */
+        0xDE, 0xAD, 0xBE, 0xEF, /* ISO header (skipped) */
+        'W',  'X',  'Y',  'Z',  /* ISO SDU payload */
     };
     hci_mini_radio_rx(iso, sizeof(iso));
 

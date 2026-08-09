@@ -34,7 +34,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", default="Cortex-M55")
     parser.add_argument("--probe-serial")
-    parser.add_argument("--timeout", type=float, default=None, help="exit after SECS (default: stream forever)")
+    parser.add_argument(
+        "--timeout", type=float, default=None, help="exit after SECS (default: stream forever)"
+    )
     args = parser.parse_args()
 
     jlink = pylink.JLink()
