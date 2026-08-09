@@ -348,6 +348,24 @@ add_executable(test_mixtape_sequencer
 target_include_directories(test_mixtape_sequencer PRIVATE "${PROJECT_ROOT}/src")
 target_link_libraries(test_mixtape_sequencer PRIVATE m)
 
+# CDC MIXTAPE-* command layer (HEAVEN.md §8.1): drives cdc_protocol through
+# the usb_cdc rx-callback seam against the mixtape store's in-memory fake.
+add_executable(test_cdc_mixtape
+    "${PROJECT_ROOT}/src/cdc_protocol.c"
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/src/mixtape_sequencer.c"
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/host/stubs/cdc_mixtape_stubs.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_cdc_mixtape.c"
+)
+target_include_directories(test_cdc_mixtape PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+target_link_libraries(test_cdc_mixtape PRIVATE m)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -384,6 +402,7 @@ set(HOST_TEST_TARGETS
     test_transition_engine
     test_beat_sync
     test_mixtape_sequencer
+    test_cdc_mixtape
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -470,3 +489,4 @@ add_test(NAME trim_engine COMMAND test_trim_engine)
 add_test(NAME transition_engine COMMAND test_transition_engine)
 add_test(NAME beat_sync COMMAND test_beat_sync)
 add_test(NAME mixtape_sequencer COMMAND test_mixtape_sequencer)
+add_test(NAME cdc_mixtape COMMAND test_cdc_mixtape)

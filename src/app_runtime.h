@@ -52,4 +52,15 @@ native_mailbox_t *app_runtime_native_mailbox(void);
 /* Frames rendered since start, for status reporting and HIL assertions. */
 uint32_t app_runtime_frame_count(void);
 
+/*
+ * Start mixtape playback (Heaven). The sequencer is wired into player_state
+ * via the mixtape audio-ops hooks; this is the entry point the CDC
+ * MIXTAPE-PLAY command and the ring-tower UI use. Calling again with a
+ * different id restarts from that mixtape.
+ */
+void app_runtime_play_mixtape(uint32_t mixtape_id);
+
+/* Stop mixtape playback (used by MIXTAPE-STOP and the UI back gesture). */
+void app_runtime_stop_mixtape(void);
+
 #endif

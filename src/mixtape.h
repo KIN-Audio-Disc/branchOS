@@ -114,6 +114,13 @@ const mixtape_entry_t *mixtape_entry_get(uint32_t id, uint32_t index);
 uint32_t mixtape_count(void);
 uint32_t mixtape_next_id(void);
 
+/*
+ * Id of the header at table index `index` (0-based, in creation order).
+ * Needed to enumerate mixtapes (mixtape_get is keyed by id). Returns 0 when
+ * out of range (0 is never a valid id).
+ */
+uint32_t mixtape_id_at(uint32_t index);
+
 /* Recompute total_duration_ms + side_count for one mixtape from its entries. */
 void mixtape_recompute_durations(uint32_t id);
 

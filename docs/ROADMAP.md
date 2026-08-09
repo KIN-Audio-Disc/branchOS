@@ -138,8 +138,10 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
       envelope), beat grid, beat-matched crossfade alignment (analysis core)
 - [x] `mixtape_sequencer.c/h` — side accumulation, entry advance on EOF/trim
       boundary, stop-at-end; wired to `audio_player` via ops vtable
+- [x] CDC commands (MIXTAPE-LIST/GET/CREATE/DELETE/RENAME/NOTE,
+      MIXTAPE-ENTRY-ADD/REMOVE/MOVE/TRIM, MIXTAPE-PLAY/STOP per §8.1;
+      MIXTAPE-SET-COVER pending v2 chunked transport)
 - [ ] Ring tower floors = mixtape sides; side-boundary UI ("End of Side A")
-- [ ] CDC commands (MIXTAPE-LIST/GET/CREATE/... per spec §8.1)
 
 **M2 — Heaven desktop** (raylib editor: create/name/note/reorder/trim,
   deploy over CDC)

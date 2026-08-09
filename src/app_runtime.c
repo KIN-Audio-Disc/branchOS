@@ -693,6 +693,11 @@ static bool player_mixtape_next(void) {
     return mixtape_sequencer_state() == MIXTAPE_SEQ_PLAYING;
 }
 
+static void player_mixtape_stop(void) {
+    mixtape_sequencer_stop();
+    s_mixtape_target_id = 0U;
+}
+
 /* Public entry: begin mixtape playback (called by the UI when a mixtape is
  * selected). Starts the sequencer on the next player_state tick. */
 void app_runtime_play_mixtape(uint32_t mixtape_id) {
@@ -700,9 +705,9 @@ void app_runtime_play_mixtape(uint32_t mixtape_id) {
     (void)player_state_play_mixtape();
 }
 
-static void player_mixtape_stop(void) {
-    mixtape_sequencer_stop();
-    s_mixtape_target_id = 0U;
+/* Public entry: stop mixtape playback. */
+void app_runtime_stop_mixtape(void) {
+    player_mixtape_stop();
 }
 
 static const player_audio_ops_t g_player_audio_ops = {

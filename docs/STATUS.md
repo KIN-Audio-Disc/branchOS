@@ -113,7 +113,7 @@ Trained weights and WER baseline are pending.
 | Beat sync | DONE (host-tested, analysis core) | `beat_sync.c` — BPM autocorrelation, beat grid, beat-matched crossfade alignment; crossfade riding needs the Phase-3 double-decode path |
 | Sequencer | DONE (host-tested) | `mixtape_sequencer.c` — side accumulation, EOF/trim-boundary advance, stop-at-end; wired into `app_runtime.c` via ops vtable |
 | Ring-tower floors | PENDING | M1 UI: mixtape sides as floors, side-boundary screen |
-| CDC commands | PENDING | MIXTAPE-LIST/GET/CREATE/... per `docs/HEAVEN.md` §8.1 |
+| CDC commands | DONE (host-tested) | `MIXTAPE-LIST/GET/CREATE/DELETE/RENAME/NOTE`, `MIXTAPE-ENTRY-ADD/REMOVE/MOVE/TRIM`, `MIXTAPE-PLAY/STOP` per `docs/HEAVEN.md` §8.1; `MIXTAPE-SET-COVER` pending v2 chunked transport |
 
 ## BTDM v1.4.0 controller — RE feature surface
 

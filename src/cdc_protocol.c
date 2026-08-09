@@ -3,12 +3,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_runtime.h"
 #include "audio_player.h"
 #include "ff.h"
 #include "fs_storage.h"
 #include "id3.h"
 #include "kin_catalog.h"
 #include "kin_catalog_format.h"
+#include "mixtape.h"
+#include "mixtape_store.h"
 #include "usb_cdc.h"
 #include "usb_msc.h"
 
@@ -517,6 +520,350 @@ static int handle_scan(void) {
     return 0;
 }
 
+/* ---- MIXTAPE-* (Heaven, HEAVEN.md §8.1) -------------------------------- */
+
+/* Persist after a mutation; report store status as an error string. */
+static int mixtape_commit_or_err(ap510_mixtape_status_t st) {
+    if (st == AP510_MIXTAPE_OK) {
+        send_ok();
+        return 0;
+    }
+    switch (st) {
+    case AP510_MIXTAPE_ERR_NOT_FOUND:
+        send_err("mixtape not found");
+        break;
+    case AP510_MIXTAPE_ERR_FULL:
+        send_err("mixtape store full");
+        break;
+    case AP510_MIXTAPE_ERR_FORMAT:
+        send_err("mixtape format error");
+        break;
+    case AP510_MIXTAPE_ERR_IO:
+        send_err("mixtape io error");
+        break;
+    default:
+        send_err("mixtape error");
+        break;
+    }
+    return -1;
+}
+
+/* MIXTAPE-LIST: headers as | separated fields, one mixtape per line. */
+static int handle_mixtape_list(void) {
+    char buf[512];
+    for (uint32_t i = 0U; i < mixtape_count(); i++) {
+        const uint32_t id = mixtape_id_at(i);
+        const mixtape_header_t *h = mixtape_get(id);
+        if (h == NULL) {
+            continue;
+        }
+        size_t pos = 0;
+        if (!buf_put_u32(buf, &pos, sizeof(buf), h->id) || pos + 1 > sizeof(buf)) {
+            send_err("response too large");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_str_escaped(buf, &pos, sizeof(buf), h->name) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("response too large");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), h->entry_count) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("response too large");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), h->side_duration_ms) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("response too large");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), h->side_count) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("response too large");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), h->total_duration_ms) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("response too large");
+            return -1;
+        }
+        buf[pos++] = '\n';
+        buf[pos] = '\0';
+        send_str(buf);
+    }
+    send_ok();
+    return 0;
+}
+
+static int handle_mixtape_get(const char *line) {
+    const char *p = line + 12;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    const mixtape_header_t *h = mixtape_get(id);
+    if (h == NULL) {
+        send_err("mixtape not found");
+        return -1;
+    }
+    char buf[512];
+    size_t pos = 0;
+    if (!buf_put_u32(buf, &pos, sizeof(buf), h->id) || pos + 1 > sizeof(buf)) {
+        send_err("response too large");
+        return -1;
+    }
+    buf[pos++] = '|';
+    if (!buf_put_str_escaped(buf, &pos, sizeof(buf), h->name) ||
+        pos + 1 > sizeof(buf)) {
+        send_err("response too large");
+        return -1;
+    }
+    buf[pos++] = '|';
+    if (!buf_put_u32(buf, &pos, sizeof(buf), h->entry_count) ||
+        pos + 1 > sizeof(buf)) {
+        send_err("response too large");
+        return -1;
+    }
+    buf[pos++] = '|';
+    if (!buf_put_u32(buf, &pos, sizeof(buf), h->side_duration_ms) ||
+        pos + 1 > sizeof(buf)) {
+        send_err("response too large");
+        return -1;
+    }
+    buf[pos++] = '|';
+    if (!buf_put_u32(buf, &pos, sizeof(buf), h->side_count) ||
+        pos + 1 > sizeof(buf)) {
+        send_err("response too large");
+        return -1;
+    }
+    buf[pos++] = '|';
+    if (!buf_put_u32(buf, &pos, sizeof(buf), h->total_duration_ms) ||
+        pos + 1 > sizeof(buf)) {
+        send_err("response too large");
+        return -1;
+    }
+    buf[pos++] = '\n';
+    buf[pos] = '\0';
+    send_str(buf);
+    /* Entries follow, one per line: track_id|start_ms|end_ms|flags. */
+    for (uint32_t i = 0U; i < h->entry_count; i++) {
+        const mixtape_entry_t *e = mixtape_entry_get(id, i);
+        if (e == NULL) {
+            send_err("entry missing");
+            return -1;
+        }
+        pos = 0;
+        if (!buf_put_u32(buf, &pos, sizeof(buf), e->track_id) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("entry encode error");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), e->start_ms) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("entry encode error");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), e->end_ms) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("entry encode error");
+            return -1;
+        }
+        buf[pos++] = '|';
+        if (!buf_put_u32(buf, &pos, sizeof(buf), e->flags) ||
+            pos + 1 > sizeof(buf)) {
+            send_err("entry encode error");
+            return -1;
+        }
+        buf[pos++] = '\n';
+        buf[pos] = '\0';
+        send_str(buf);
+    }
+    return 0;
+}
+
+static int handle_mixtape_create(const char *line) {
+    const char *p = line + 15;
+    while (*p == ' ')
+        p++;
+    const uint32_t side_ms = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    if (*p == '\0') {
+        send_err("name required");
+        return -1;
+    }
+    char name[AP510_MIXTAPE_NAME_BYTES];
+    put_field_unescape(name, sizeof(name), &p);
+    uint32_t id = 0U;
+    ap510_mixtape_status_t st = mixtape_create(name, side_ms, &id);
+    if (st != AP510_MIXTAPE_OK) {
+        return mixtape_commit_or_err(st);
+    }
+    (void)mixtape_store_commit();
+    send_u32(id);
+    return 0;
+}
+
+static int handle_mixtape_delete(const char *line) {
+    const char *p = line + 15;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    ap510_mixtape_status_t st = mixtape_delete(id);
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    return mixtape_commit_or_err(st);
+}
+
+static int handle_mixtape_rename(const char *line) {
+    const char *p = line + 15;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    if (*p == '\0') {
+        send_err("name required");
+        return -1;
+    }
+    char name[AP510_MIXTAPE_NAME_BYTES];
+    put_field_unescape(name, sizeof(name), &p);
+    ap510_mixtape_status_t st = mixtape_rename(id, name);
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    return mixtape_commit_or_err(st);
+}
+
+static int handle_mixtape_note(const char *line) {
+    const char *p = line + 13;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    if (*p == '\0') {
+        send_err("note required");
+        return -1;
+    }
+    char note[AP510_MIXTAPE_NOTE_MAX];
+    put_field_unescape(note, sizeof(note), &p);
+    ap510_mixtape_status_t st =
+        mixtape_set_note(id, note, (uint16_t)strlen(note));
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    return mixtape_commit_or_err(st);
+}
+
+static int handle_mixtape_entry_add(const char *line) {
+    const char *p = line + 18;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t track_id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t start_ms = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t end_ms = parse_u32(&p);
+    uint32_t index = 0U;
+    ap510_mixtape_status_t st =
+        mixtape_entry_add(id, track_id, start_ms, end_ms, 0U, &index);
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    if (st != AP510_MIXTAPE_OK) {
+        return mixtape_commit_or_err(st);
+    }
+    send_u32(index);
+    return 0;
+}
+
+static int handle_mixtape_entry_remove(const char *line) {
+    const char *p = line + 21;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t index = parse_u32(&p);
+    ap510_mixtape_status_t st = mixtape_entry_remove(id, index);
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    return mixtape_commit_or_err(st);
+}
+
+static int handle_mixtape_entry_move(const char *line) {
+    const char *p = line + 19;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t from = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t to = parse_u32(&p);
+    ap510_mixtape_status_t st = mixtape_entry_move(id, from, to);
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    return mixtape_commit_or_err(st);
+}
+
+static int handle_mixtape_entry_trim(const char *line) {
+    const char *p = line + 19;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t index = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t start_ms = parse_u32(&p);
+    while (*p == ' ')
+        p++;
+    const uint32_t end_ms = parse_u32(&p);
+    ap510_mixtape_status_t st = mixtape_entry_trim(id, index, start_ms, end_ms);
+    if (st == AP510_MIXTAPE_OK) {
+        st = mixtape_store_commit();
+    }
+    return mixtape_commit_or_err(st);
+}
+
+static int handle_mixtape_play(const char *line) {
+    const char *p = line + 13;
+    while (*p == ' ')
+        p++;
+    const uint32_t id = parse_u32(&p);
+    if (mixtape_get(id) == NULL) {
+        send_err("mixtape not found");
+        return -1;
+    }
+    app_runtime_play_mixtape(id);
+    send_ok();
+    return 0;
+}
+
+static int handle_mixtape_stop(void) {
+    app_runtime_stop_mixtape();
+    send_ok();
+    return 0;
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 static void process(const char *line) {
@@ -556,6 +903,30 @@ static void process(const char *line) {
         handle_count();
     } else if (strcmp(line, "SCAN") == 0 || strcmp(line, "RESCAN") == 0) {
         handle_scan();
+    } else if (strcmp(line, "MIXTAPE-LIST") == 0) {
+        handle_mixtape_list();
+    } else if (strncmp(line, "MIXTAPE-GET ", 12) == 0) {
+        handle_mixtape_get(line);
+    } else if (strncmp(line, "MIXTAPE-CREATE ", 15) == 0) {
+        handle_mixtape_create(line);
+    } else if (strncmp(line, "MIXTAPE-DELETE ", 15) == 0) {
+        handle_mixtape_delete(line);
+    } else if (strncmp(line, "MIXTAPE-RENAME ", 15) == 0) {
+        handle_mixtape_rename(line);
+    } else if (strncmp(line, "MIXTAPE-NOTE ", 13) == 0) {
+        handle_mixtape_note(line);
+    } else if (strncmp(line, "MIXTAPE-ENTRY-ADD ", 18) == 0) {
+        handle_mixtape_entry_add(line);
+    } else if (strncmp(line, "MIXTAPE-ENTRY-REMOVE ", 21) == 0) {
+        handle_mixtape_entry_remove(line);
+    } else if (strncmp(line, "MIXTAPE-ENTRY-MOVE ", 19) == 0) {
+        handle_mixtape_entry_move(line);
+    } else if (strncmp(line, "MIXTAPE-ENTRY-TRIM ", 19) == 0) {
+        handle_mixtape_entry_trim(line);
+    } else if (strncmp(line, "MIXTAPE-PLAY ", 13) == 0) {
+        handle_mixtape_play(line);
+    } else if (strcmp(line, "MIXTAPE-STOP") == 0) {
+        handle_mixtape_stop();
     } else if (line[0] && line[0] != '#') {
         send_err("unknown command");
     }

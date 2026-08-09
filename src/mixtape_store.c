@@ -601,6 +601,13 @@ uint32_t mixtape_count(void) {
     return s_state.header_count;
 }
 
+uint32_t mixtape_id_at(uint32_t index) {
+    if (index >= s_state.header_count) {
+        return 0U;
+    }
+    return s_state.headers[index].id;
+}
+
 uint32_t mixtape_next_id(void) {
     return s_state.next_id;
 }
