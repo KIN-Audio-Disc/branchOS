@@ -15,6 +15,7 @@ import check_stack_usage  # noqa: E402
 import check_versions  # noqa: E402
 import devtools  # noqa: E402
 import hil_test  # noqa: E402
+import static_analysis  # noqa: E402
 
 
 class VersionTests(unittest.TestCase):
@@ -56,6 +57,22 @@ class MemoryTests(unittest.TestCase):
         sizes, addresses = check_memory.parse_section_sizes(output)
         self.assertEqual(sizes, {".stack": 120, ".bss": 30})
         self.assertEqual(addresses, {".stack": 100, ".bss": 120})
+
+    def test_synthesize_missing_sources_clones_template_command(self):
+        template = {
+            "directory": "/repo",
+            "command": (
+                "arm-none-eabi-gcc -DMACRO=1 -c /repo/src/main.c -o /repo/CMakeFiles/main.c.obj"
+            ),
+            "file": "/repo/src/main.c",
+        }
+        missing = [pathlib.Path("/repo/src/aic3204.c")]
+        entries = static_analysis.synthesize_missing_entries(missing, template)
+        self.assertEqual(len(entries), 1)
+        self.assertIn("/repo/src/aic3204.c", entries[0]["command"])
+        self.assertIn("-DAP510_ENABLE_AIC3204=1", entries[0]["command"])
+        self.assertNotIn("/repo/src/main.c", entries[0]["command"])
+        self.assertEqual(entries[0]["file"], "/repo/src/aic3204.c")
 
 
 class StackUsageTests(unittest.TestCase):

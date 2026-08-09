@@ -8,6 +8,7 @@ import pathlib
 import shlex
 import subprocess
 import sys
+import tempfile
 
 
 def compiler_system_includes(compiler):
@@ -36,6 +37,43 @@ def clang_resource_include(clang_tidy):
     raise RuntimeError(f"could not discover clang resource headers beside {clang_tidy}")
 
 
+def synthesize_missing_entries(missing, template):
+    """Clone a src compile command for config-gated sources.
+
+    The AIC3204 audio-DSP sources are compiled only when
+    AP510_ENABLE_AIC3204=ON (CMake option, OFF by default), so they are
+    absent from the default build's compile_commands.json. To keep
+    clang-tidy coverage of every application source regardless of the
+    option, synthesize their commands from a template src entry (same
+    target flags) with the source swapped and the option define added.
+    """
+    command = template.get("command")
+    if not command:
+        return []
+    parts = shlex.split(command)
+    src_index = None
+    for i, part in enumerate(parts):
+        if part == "-c" and i + 1 < len(parts) and parts[i + 1].endswith(".c"):
+            src_index = i
+            break
+    if src_index is None:
+        return []
+    entries = []
+    for source in missing:
+        cloned = list(parts)
+        cloned[src_index + 1] = str(source)
+        if not any(p.startswith("-DAP510_ENABLE_AIC3204") for p in cloned):
+            cloned.insert(1, "-DAP510_ENABLE_AIC3204=1")
+        entries.append(
+            {
+                "directory": template.get("directory", ""),
+                "command": shlex.join(cloned),
+                "file": str(source),
+            }
+        )
+    return entries
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compile-commands", type=pathlib.Path, required=True)
@@ -56,9 +94,30 @@ def main():
     )
     expected = sorted((root / "src").glob("*.c"))
     missing = sorted(set(expected) - set(sources))
+    database_dir = args.compile_commands
     if missing:
-        names = ", ".join(path.name for path in missing)
-        raise RuntimeError(f"application sources missing from compile_commands.json: {names}")
+        # Option-gated sources (e.g. AIC3204 audio DSP behind
+        # AP510_ENABLE_AIC3204=OFF) are not in the default build's database.
+        # Synthesize their commands from a template src entry so coverage of
+        # every application source is preserved regardless of the option.
+        template = next(
+            (
+                entry
+                for entry in entries
+                if pathlib.Path(entry["file"]).resolve().is_relative_to(root / "src")
+            ),
+            None,
+        )
+        synthesized = synthesize_missing_entries(missing, template) if template else []
+        if not synthesized:
+            names = ", ".join(path.name for path in missing)
+            raise RuntimeError(f"application sources missing from compile_commands.json: {names}")
+        temp_dir = pathlib.Path(tempfile.mkdtemp(prefix="static-analysis-"))
+        (temp_dir / "compile_commands.json").write_text(
+            json.dumps(entries + synthesized), encoding="utf-8"
+        )
+        database_dir = temp_dir
+        sources = sorted(set(sources) | set(missing))
 
     first_command = entries[0].get("command")
     if first_command:
@@ -81,7 +140,7 @@ def main():
             [
                 clang_tidy,
                 "-p",
-                str(args.compile_commands),
+                str(database_dir),
                 "--warnings-as-errors=*",
                 *system_arguments,
                 f"-header-filter={root}/src/",
