@@ -258,6 +258,18 @@ target_include_directories(test_kin_mirror_resource PRIVATE
     "${PROJECT_ROOT}/src"
 )
 
+# Music-player UI core: the shared track list (seqlock + truncation), the
+# player state machine (audio behind a fake ops vtable), and the cover-art
+# placeholder loader (kdp_image_store + a display_service stub). All pure C.
+# JPEG encode → decode roundtrip: verify Huffman, DCT, quantisation, and
+# chroma subsampling all wire together correctly on the host.
+add_executable(test_jpeg_roundtrip
+    "${PROJECT_ROOT}/src/kdp_jpeg_decode.c"
+    "${PROJECT_ROOT}/src/kdp_jpeg_encode.c"
+    "${PROJECT_ROOT}/tests/test_jpeg_roundtrip.c"
+)
+target_include_directories(test_jpeg_roundtrip PRIVATE "${PROJECT_ROOT}/src")
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -284,6 +296,7 @@ set(HOST_TEST_TARGETS
     test_blit_decode
     test_kdp_resource_sender
     test_kin_mirror_resource
+    test_jpeg_roundtrip
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -360,3 +373,4 @@ add_test(NAME kin_font COMMAND test_kin_font)
 add_test(NAME blit_decode COMMAND test_blit_decode)
 add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)
 add_test(NAME kin_mirror_resource COMMAND test_kin_mirror_resource)
+add_test(NAME jpeg_roundtrip COMMAND test_jpeg_roundtrip)
