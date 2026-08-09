@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-08
+Last updated: 2026-08-09
 
 ## Platform
 
@@ -12,7 +12,7 @@ Last updated: 2026-08-08
 | SIMD width | 128-bit (MVE), 4×f32 / 8×i16 / 16×i8 |
 | FP16 | Hardware half-float via MVE |
 | SRAM | 1210 KiB BSS budget (creative runtime build), 1210 KiB (bridge build) |
-| Flash | 398 KiB text, 6 KiB data (current BLE build, incl. heliaAOT module) |
+| Flash | 416 KiB text, 6 KiB data (current BLE build, incl. heliaAOT module + music-player UI + Heaven engines) |
 | App partition | 1 122 304 B (with BLE flash reservation) |
 | BLE controller | BTDM v1.4.0 (type-3) installed; raw image under RE in Ghidra |
 
@@ -85,6 +85,36 @@ Trained weights and WER baseline are pending.
 | TinyUSB MSC | DONE | eMMC as USB drive |
 | FreeRTOS | DONE | Scheduler, tasks for audio/display/BLE/WASM |
 
+### Music-player UI [`src/track_list.c`, `src/player_state.c`, `src/coverflow_ui.c`, `src/cover_art.c`]
+
+| Component | Status | Notes |
+|---|---|---|
+| Track list | DONE (host-tested) | `track_list.c` — seqlock + truncation; single-writer (library task) builds from catalog, display task re-syncs on generation bump |
+| Player state machine | DONE (host-tested) | `player_state.c` — BROWSE → LOADING → PLAYING → BACK; audio behind `player_audio_ops_t` vtable (host-testable, firmware-bound to `audio_player`) |
+| Coverflow browse UI | DONE | `coverflow_ui.c` — native coverflow browse + now-playing on the 240×240 round LCD; drawn when a WASM sketch is absent |
+| Cover art loader | DONE (host-tested) | `cover_art.c` — placeholder loader on `kdp_image_store` + display_service stub |
+
+### KDP JPEG codec [`src/kdp_jpeg_decode.c`, `src/kdp_jpeg_encode.c`]
+
+| Component | Status | Notes |
+|---|---|---|
+| Decoder | DONE (host-verified) | Baseline JPEG: Huffman, DCT, chroma subsampling — for cover art + mirrored resources |
+| Encoder | DONE (host-verified) | Baseline JPEG encoder; `test_jpeg_roundtrip` verifies encode→decode agreement |
+| Determinism | DONE | No external JPEG library — firmware/desktop/mobile share one implementation |
+
+### Heaven — Mixtapes (M1 storage + engines) [`src/mixtape_*.c`, `src/trim_engine.c`, `src/transition_engine.c`, `src/beat_sync.c`]
+
+| Component | Status | Notes |
+|---|---|---|
+| On-disk format | DONE (host-tested) | `mixtape_format.c` — 128 B header (incl. `entry_offset` index, Option B) + 16 B entries; dual-slot commit |
+| Store | DONE (host-tested) | `mixtape_store.c` + `mixtape_store_fatfs.c` — FatFs-backed, bounded in-RAM buffer (~60 entries), crash-safe |
+| Trim engine | DONE (host-tested) | `trim_engine.c` — frame-accurate (`drmp3_seek_to_pcm_frame`), seek clamped to `[start_ms, end_ms]` |
+| Transition engine | DONE (host-tested) | `transition_engine.c` — gap (default 1500 ms) / seamless / crossfade; mode + durations in header |
+| Beat sync | DONE (host-tested, analysis core) | `beat_sync.c` — BPM autocorrelation, beat grid, beat-matched crossfade alignment; crossfade riding needs the Phase-3 double-decode path |
+| Sequencer | DONE (host-tested) | `mixtape_sequencer.c` — side accumulation, EOF/trim-boundary advance, stop-at-end; wired into `app_runtime.c` via ops vtable |
+| Ring-tower floors | PENDING | M1 UI: mixtape sides as floors, side-boundary screen |
+| CDC commands | PENDING | MIXTAPE-LIST/GET/CREATE/... per `docs/HEAVEN.md` §8.1 |
+
 ## BTDM v1.4.0 controller — RE feature surface
 
 Reverse-engineering of the installed type-3 controller (`cm4_btdm_v1p4p0_raw.bin`,
@@ -115,4 +145,4 @@ is focused on the KIN music player and audio DSP pipeline.
 
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
 2. ~~`audio_player_task()` output path writes to the codec backend vtable but the DMA buffer copy is incomplete — `s_out[]` is populated but not pushed to `aic3204_write()`.~~ **FIXED (8651a04):** Added `write()` vtable entry to `aic3204_backend_t`; `audio_player_task()` now calls `be->write()` to push decoded PCM to the codec FIFO.
-3. ~~No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.~~ **FIXED (pending commit):** the new `audio_task` in `src/app_runtime.c` now calls `audio_player_task()`, so the native audio task drains the player.
+3. ~~No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.~~ **FIXED (3630845):** the `audio_task` in `src/app_runtime.c` now calls `audio_player_task()`, so the native audio task drains the player.

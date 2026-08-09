@@ -243,7 +243,16 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/kin_font.c
     src/kin_input.c
     src/library_manager.c
+    src/beat_sync.c
+    src/mixtape_format.c
+    src/mixtape_sequencer.c
+    src/mixtape_store.c
+    src/mixtape_store_fatfs.c
     src/native_mailbox.c
+    src/player_state.c
+    src/track_list.c
+    src/transition_engine.c
+    src/trim_engine.c
     src/wasm_engine.c
 )
 

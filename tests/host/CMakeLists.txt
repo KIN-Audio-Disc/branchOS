@@ -301,6 +301,53 @@ add_executable(test_jpeg_roundtrip
 )
 target_include_directories(test_jpeg_roundtrip PRIVATE "${PROJECT_ROOT}/src")
 
+# Heaven M1 foundations (docs/HEAVEN.md + docs/TRACK_TRANSITIONS.md +
+# docs/BEAT_SYNC_ENGINE.md): mixtape storage format + store, the trim and
+# cross-track transition engines, and the beat-sync analysis core. All pure
+# C, host-testable without hardware.
+add_executable(test_mixtape_format
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/tests/test_mixtape_format.c"
+)
+target_include_directories(test_mixtape_format PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_mixtape_store
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/tests/test_mixtape_store.c"
+)
+target_include_directories(test_mixtape_store PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_trim_engine
+    "${PROJECT_ROOT}/src/trim_engine.c"
+    "${PROJECT_ROOT}/tests/test_trim_engine.c"
+)
+target_include_directories(test_trim_engine PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_transition_engine
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/test_transition_engine.c"
+)
+target_include_directories(test_transition_engine PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_transition_engine PRIVATE m)
+
+add_executable(test_beat_sync
+    "${PROJECT_ROOT}/src/beat_sync.c"
+    "${PROJECT_ROOT}/tests/test_beat_sync.c"
+)
+target_include_directories(test_beat_sync PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_beat_sync PRIVATE m)
+
+add_executable(test_mixtape_sequencer
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/src/mixtape_sequencer.c"
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/test_mixtape_sequencer.c"
+)
+target_include_directories(test_mixtape_sequencer PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_mixtape_sequencer PRIVATE m)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -331,6 +378,12 @@ set(HOST_TEST_TARGETS
     test_player_state
     test_cover_art
     test_jpeg_roundtrip
+    test_mixtape_format
+    test_mixtape_store
+    test_trim_engine
+    test_transition_engine
+    test_beat_sync
+    test_mixtape_sequencer
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -411,3 +464,9 @@ add_test(NAME track_list COMMAND test_track_list)
 add_test(NAME player_state COMMAND test_player_state)
 add_test(NAME cover_art COMMAND test_cover_art)
 add_test(NAME jpeg_roundtrip COMMAND test_jpeg_roundtrip)
+add_test(NAME mixtape_format COMMAND test_mixtape_format)
+add_test(NAME mixtape_store COMMAND test_mixtape_store)
+add_test(NAME trim_engine COMMAND test_trim_engine)
+add_test(NAME transition_engine COMMAND test_transition_engine)
+add_test(NAME beat_sync COMMAND test_beat_sync)
+add_test(NAME mixtape_sequencer COMMAND test_mixtape_sequencer)

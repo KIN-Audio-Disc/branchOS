@@ -14,12 +14,19 @@
 #include "audio_service.h"
 #include "ble_peripheral.h"
 #include "cdc_protocol.h"
+#include "cover_art.h"
+#include "coverflow_ui.h"
 #include "default_sketch.h"
 #include "display_service.h"
 #include "emmc_store.h"
 #include "fs_storage.h"
 #include "kdp_stream.h"
 #include "kin_catalog.h"
+#include "mixtape_sequencer.h"
+#include "mixtape_store.h"
+#include "player_state.h"
+#include "track_list.h"
+#include "transition_engine.h"
 #if defined(AP510_ENABLE_USB_MSC)
 #include "usb_cdc.h"
 #include "usb_msc.h"
@@ -341,6 +348,11 @@ static void render_frame(void) {
             printf("[ERROR] WASM draw failed: %s; using fallback\r\n", wasm_engine_last_error());
             g_have_sketch = false;
         }
+    } else if (track_list_count() > 0U) {
+        /* The music-player UI: coverflow browse, now-playing, and the state
+         * machine behind them. Drawn natively so the mirror shows the device's
+         * own UI. */
+        coverflow_ui_render(g_frame_count);
     } else {
         draw_kin_scene();
     }
@@ -470,6 +482,17 @@ static void library_task(void *context) {
         (void)kin_catalog_create();
     }
 
+    /* Load persisted mixtapes once the catalog is up (the sequencer resolves
+     * entry track_ids through the catalog). A missing or corrupt mixtape
+     * store is not fatal: playback just has no mixtapes to offer. */
+    if (!mixtape_store_load()) {
+        printf("[INFO] mixtape: no store yet (fresh device)\r\n");
+    }
+
+    /* Build the in-RAM track list the display task draws. Single-writer by
+     * construction: this task is the only one that calls the builder. */
+    (void)track_list_build_from_catalog();
+
 #if defined(AP510_ENABLE_USB_MSC)
     /*
      * USB comes up after the filesystem so the drive is never offered to a host
@@ -493,6 +516,10 @@ static void library_task(void *context) {
                  * complete within a few seconds on the library task stack. */
                 const uint32_t found = kin_catalog_scan();
                 printf("[INFO] catalog: %u track(s)\r\n", (unsigned int)found);
+                /* Republish the track list so the coverflow reflects the new
+                 * library; the display task notices the generation bump and
+                 * re-syncs. */
+                (void)track_list_build_from_catalog();
                 cdc_protocol_notify_library_changed();
             }
         }
@@ -520,6 +547,176 @@ static void usb_task(void *context) {
 }
 #endif
 
+/* ── Player audio ops ───────────────────────────────────────────────────── */
+
+/*
+ * The player state machine (src/player_state.c) talks to audio through a
+ * vtable so it is host-testable without an audio stack. This is the firmware
+ * wiring: the real audio_player control surface, the same one cdc_protocol
+ * already drives. Decoding still runs exclusively on audio_task via
+ * audio_player_task().
+ */
+static bool player_audio_load(const char *path) {
+    return audio_player_load(path);
+}
+
+static bool player_audio_play(void) {
+    return audio_player_play();
+}
+
+static void player_audio_stop(void) {
+    audio_player_stop();
+}
+
+static void player_audio_pause(void) {
+    audio_player_pause();
+}
+
+static void player_audio_resume(void) {
+    audio_player_resume();
+}
+
+static uint32_t player_audio_position_ms(void) {
+    return audio_player_position_ms();
+}
+
+static int32_t player_audio_state(void) {
+    return (int32_t)audio_player_state();
+}
+
+/* ── Mixtape sequencer wiring ───────────────────────────────────────────── */
+
+/*
+ * Resolve a mixtape entry's track_id (fnv1a(path), the catalog record id)
+ * to its catalog path. Scans the in-RAM track list, matching the catalog
+ * record id; returns NULL when the track is not on the device (the sequencer
+ * then treats the entry as an error / skips it).
+ */
+static const char *mixtape_resolve_path(uint32_t track_id) {
+    for (uint32_t i = 0U; i < track_list_count(); i++) {
+        const track_entry_t *entry = track_list_get(i);
+        kin_catalog_record_t rec;
+        if (entry == NULL) {
+            continue;
+        }
+        if (!kin_catalog_get(entry->catalog_index, &rec)) {
+            continue;
+        }
+        if (rec.id == track_id) {
+            return entry->path;
+        }
+    }
+    return NULL;
+}
+
+/* Effective duration for a track_id (used for side computation). */
+static uint32_t mixtape_resolve_duration(uint32_t track_id) {
+    for (uint32_t i = 0U; i < track_list_count(); i++) {
+        const track_entry_t *entry = track_list_get(i);
+        kin_catalog_record_t rec;
+        if (entry == NULL) {
+            continue;
+        }
+        if (!kin_catalog_get(entry->catalog_index, &rec)) {
+            continue;
+        }
+        if (rec.id == track_id) {
+            return entry->duration_ms;
+        }
+    }
+    return 0U;
+}
+
+/*
+ * The transition engine's audio ops for the device: load/seek/play/stop on
+ * audio_player, plus a decode_pair hook. The player's decode path currently
+ * supports one track at a time; a real crossfade double-decode is a Phase-3
+ * audio_player extension. For now the ops drive single-track decode and the
+ * transition engine falls back to seamless when decode_pair is absent.
+ */
+static bool mixtape_audio_load(const char *path) {
+    return audio_player_load(path);
+}
+
+static bool mixtape_audio_seek(uint32_t position_ms) {
+    return audio_player_seek(position_ms);
+}
+
+static bool mixtape_audio_play(void) {
+    return audio_player_play();
+}
+
+static void mixtape_audio_stop(void) {
+    audio_player_stop();
+}
+
+static bool mixtape_audio_playing(void) {
+    return audio_player_state() == AUDIO_PLAYER_PLAYING;
+}
+
+static const transition_audio_ops_t g_mixtape_audio_ops = {
+    .load = mixtape_audio_load,
+    .seek = mixtape_audio_seek,
+    .play = mixtape_audio_play,
+    .stop = mixtape_audio_stop,
+    .playing = mixtape_audio_playing,
+    .write_silence = NULL,   /* handled by audio_player_task during gap */
+    .decode_pair = NULL,     /* single-track decode; crossfade is Phase 3 */
+    .on_fade = NULL,
+};
+
+/*
+ * player_state mixtape hooks: drive the sequencer one entry at a time.
+ * The first call starts the mixtape (the player_state_play_mixtape entry
+ * point); each later call (on EOF) advances to the next entry. Returns
+ * false when playback cannot continue (mixtape finished / side boundary).
+ */
+static uint32_t s_mixtape_target_id;
+
+static bool player_mixtape_next(void) {
+    if (s_mixtape_target_id == 0U) {
+        return false;
+    }
+    if (mixtape_sequencer_state() == MIXTAPE_SEQ_IDLE) {
+        /* First call: start the mixtape. */
+        if (mixtape_sequencer_start(s_mixtape_target_id) != 0) {
+            return false;
+        }
+        return mixtape_sequencer_state() == MIXTAPE_SEQ_PLAYING;
+    }
+    /* Subsequent calls: the previous entry hit EOF. Pump once — the pump
+     * observes the EOF and advances; it returns false only when halted. */
+    const bool producing = mixtape_sequencer_pump(0U);
+    if (producing) {
+        return true;
+    }
+    return mixtape_sequencer_state() == MIXTAPE_SEQ_PLAYING;
+}
+
+/* Public entry: begin mixtape playback (called by the UI when a mixtape is
+ * selected). Starts the sequencer on the next player_state tick. */
+void app_runtime_play_mixtape(uint32_t mixtape_id) {
+    s_mixtape_target_id = mixtape_id;
+    (void)player_state_play_mixtape();
+}
+
+static void player_mixtape_stop(void) {
+    mixtape_sequencer_stop();
+    s_mixtape_target_id = 0U;
+}
+
+static const player_audio_ops_t g_player_audio_ops = {
+    .load = player_audio_load,
+    .play = player_audio_play,
+    .stop = player_audio_stop,
+    .pause = player_audio_pause,
+    .resume = player_audio_resume,
+    .position_ms = player_audio_position_ms,
+    .state = player_audio_state,
+    .mixtape_next = player_mixtape_next,
+    .mixtape_stop = player_mixtape_stop,
+};
+
 /* ── Startup ────────────────────────────────────────────────────────────── */
 
 bool app_runtime_start(void) {
@@ -528,10 +725,35 @@ bool app_runtime_start(void) {
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
     audio_player_init();
+    track_list_init();
+    player_state_init();
+    player_state_set_audio_ops(&g_player_audio_ops);
+    coverflow_ui_init();
+    coverflow_ui_set_track_list(&g_track_list);
 #if defined(AP510_ENABLE_AIC3204)
     audio_service_bind_aic3204(&g_audio, &g_codec_backend);
     audio_player_bind_codec(&g_codec_backend);
 #endif
+
+    /* Mixtape playback: the sequencer drives audio_player through the
+     * transition engine's ops vtable; the store is bound to FatFs via the
+     * device io backend (mixtape_store_load happens with the library scan).
+     */
+    mixtape_store_init(mixtape_store_fatfs_io(), mixtape_resolve_duration);
+    {
+        static const mixtape_seq_config_t seq_config = {
+            .audio_ops = &g_mixtape_audio_ops,
+            .config =
+                {
+                    .mode = TRANSITION_MODE_GAP,
+                    .curve = TRANSITION_CURVE_EQUAL_POWER,
+                    .gap_ms = 1500U,
+                    .crossfade_ms = 3000U,
+                },
+            .path_fn = mixtape_resolve_path,
+        };
+        mixtape_sequencer_init(&seq_config);
+    }
 
     /* Storage is brought up on the library task; see the comment there. */
 
