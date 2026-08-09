@@ -46,9 +46,9 @@
 typedef struct {
     uint16_t version;
     uint16_t record_bytes;
-    uint32_t record_count;  /* number of fixed-size records (notes: slots) */
-    uint32_t generation;    /* bumped on every commit */
-    uint32_t next_id;       /* monotonic mixtape id counter (headers file) */
+    uint32_t record_count; /* number of fixed-size records (notes: slots) */
+    uint32_t generation;   /* bumped on every commit */
+    uint32_t next_id;      /* monotonic mixtape id counter (headers file) */
 } mixtape_file_header_t;
 
 /* Encode / decode the 32-byte file header. Decode validates magic+version. */
@@ -58,15 +58,11 @@ bool mixtape_decode_file_header(const uint8_t in[MIXTAPE_FILE_HEADER_BYTES],
                                 mixtape_file_header_t *out);
 
 /* Encode / decode one mixtape header record (128 bytes). */
-void mixtape_encode_header(const mixtape_header_t *header,
-                           uint8_t out[MIXTAPE_HEADER_BYTES]);
-bool mixtape_decode_header(const uint8_t in[MIXTAPE_HEADER_BYTES],
-                           mixtape_header_t *out);
+void mixtape_encode_header(const mixtape_header_t *header, uint8_t out[MIXTAPE_HEADER_BYTES]);
+bool mixtape_decode_header(const uint8_t in[MIXTAPE_HEADER_BYTES], mixtape_header_t *out);
 
 /* Encode / decode one mixtape entry record (16 bytes). */
-void mixtape_encode_entry(const mixtape_entry_t *entry,
-                          uint8_t out[MIXTAPE_ENTRY_BYTES]);
-bool mixtape_decode_entry(const uint8_t in[MIXTAPE_ENTRY_BYTES],
-                          mixtape_entry_t *out);
+void mixtape_encode_entry(const mixtape_entry_t *entry, uint8_t out[MIXTAPE_ENTRY_BYTES]);
+bool mixtape_decode_entry(const uint8_t in[MIXTAPE_ENTRY_BYTES], mixtape_entry_t *out);
 
 #endif

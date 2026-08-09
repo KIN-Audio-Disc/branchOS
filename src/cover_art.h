@@ -34,8 +34,8 @@
 #define AP510_COVER_ART_H
 
 #include <stdbool.h>
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* Fixed cache slots; each holds one decoded image. */
 #define COVER_ART_CACHE_SLOTS 4U
@@ -87,8 +87,8 @@ bool cover_art_load(uint32_t catalog_index, uint16_t resource_id);
  *
  * Returns false on decode failure or out-of-range resource_id.
  */
-bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id,
-                           const uint8_t *jpeg_data, size_t jpeg_size);
+bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id, const uint8_t *jpeg_data,
+                           size_t jpeg_size);
 
 /* Drop a slot: unregister from the store and stop streaming it. */
 void cover_art_evict(uint16_t resource_id);

@@ -15,8 +15,7 @@
  * instead of wrapping.
  */
 
-static uint16_t ramp_value(uint16_t full_divider, uint8_t step)
-{
+static uint16_t ramp_value(uint16_t full_divider, uint8_t step) {
     const uint32_t numerator =
         (uint32_t)full_divider *
         (TAPE_START_SLOW_MULT * (TAPE_START_STEPS - 1u) - (uint32_t)step * 4u);
@@ -28,8 +27,7 @@ static uint16_t ramp_value(uint16_t full_divider, uint8_t step)
     return (uint16_t)value;
 }
 
-void tape_start_init(tape_start_t *ts, uint16_t full_divider)
-{
+void tape_start_init(tape_start_t *ts, uint16_t full_divider) {
     if (ts == NULL) {
         return;
     }
@@ -44,8 +42,7 @@ void tape_start_init(tape_start_t *ts, uint16_t full_divider)
     }
 }
 
-void tape_start_begin(tape_start_t *ts)
-{
+void tape_start_begin(tape_start_t *ts) {
     if (ts == NULL) {
         return;
     }
@@ -55,8 +52,7 @@ void tape_start_begin(tape_start_t *ts)
     ts->last_tick_ms = 0u;
 }
 
-uint16_t tape_start_tick(tape_start_t *ts, uint32_t now_ms)
-{
+uint16_t tape_start_tick(tape_start_t *ts, uint32_t now_ms) {
     if (ts == NULL) {
         return 0u;
     }
@@ -86,7 +82,6 @@ uint16_t tape_start_tick(tape_start_t *ts, uint32_t now_ms)
     return ts->nco_divider_full;
 }
 
-bool tape_start_active(const tape_start_t *ts)
-{
+bool tape_start_active(const tape_start_t *ts) {
     return (ts != NULL) && (ts->state == TAPE_START_RAMPING);
 }

@@ -165,9 +165,9 @@ bool kdp_stream_end_frame(void) {
              * list would decode into garbage on the client. */
             g_stream.frames_overflowed++;
         } else {
-            submitted = kdp_transport_submit(
-                &g_stream.transport, g_stream.arenas[g_stream.recording_arena].bytes,
-                kdp_encoder_length(&g_stream.encoder));
+            submitted = kdp_transport_submit(&g_stream.transport,
+                                             g_stream.arenas[g_stream.recording_arena].bytes,
+                                             kdp_encoder_length(&g_stream.encoder));
             if (submitted) {
                 /* The previous sender's arena is implicitly released: submitting
                  * while busy drops that frame, so only the newest arena is

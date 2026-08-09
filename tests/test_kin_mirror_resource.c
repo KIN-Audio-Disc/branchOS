@@ -18,8 +18,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "kin_mirror.h"
 #include "kdp_protocol.h" /* opcode/kind/format constants from the frozen wire */
+#include "kin_mirror.h"
 
 /* ── tiny wire encoder (little-endian, frozen KDP v1) ───────────────────── */
 
@@ -76,7 +76,7 @@ static void fb_clear(frame_t *f, uint16_t colour) {
 }
 
 static void fb_res_declare(frame_t *f, uint16_t res, uint8_t kind, uint8_t lod, uint16_t w,
-                          uint16_t h, uint8_t fmt, uint32_t bytes) {
+                           uint16_t h, uint8_t fmt, uint32_t bytes) {
     fb_op(f, KDP_OP_RES_DECLARE);
     fb_u16(f, res);
     fb_u8(f, kind);
@@ -223,7 +223,7 @@ static void test_commit_of_incomplete_lod_is_skipped(void) {
 
     assert(kin_mirror_feed_frame(&m, f.bytes, f.len) == KIN_MIRROR_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 0U); /* partial LOD is not renderable */
-    assert(m.stats.crc_mismatches == 0U); /* incomplete is not a CRC mismatch */
+    assert(m.stats.crc_mismatches == 0U);      /* incomplete is not a CRC mismatch */
     assert(m.stats.blits_missed == 1U);
 }
 
@@ -412,10 +412,10 @@ static void test_resource_via_transport_chunks(void) {
     size_t split = f.len / 2;
     uint8_t c0[4 + 512];
     uint8_t c1[4 + 512];
-    c0[0] = 1U;  /* frame_seq */
-    c0[1] = 0U;  /* chunk_index */
-    c0[2] = 2U;  /* chunk_count */
-    c0[3] = 0U;  /* flags: not final */
+    c0[0] = 1U; /* frame_seq */
+    c0[1] = 0U; /* chunk_index */
+    c0[2] = 2U; /* chunk_count */
+    c0[3] = 0U; /* flags: not final */
     memcpy(c0 + 4, f.bytes, split);
     c1[0] = 1U;
     c1[1] = 1U;

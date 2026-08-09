@@ -30,11 +30,11 @@
 #include "transition_engine.h"
 
 typedef enum {
-    MIXTAPE_SEQ_IDLE,       /* no mixtape loaded */
-    MIXTAPE_SEQ_PLAYING,    /* inside a side, producing audio */
-    MIXTAPE_SEQ_SIDE_END,   /* halted at a side boundary; next side ready */
-    MIXTAPE_SEQ_FINISHED,   /* mixtape complete; stop */
-    MIXTAPE_SEQ_ERROR,      /* store / vtable failure */
+    MIXTAPE_SEQ_IDLE,     /* no mixtape loaded */
+    MIXTAPE_SEQ_PLAYING,  /* inside a side, producing audio */
+    MIXTAPE_SEQ_SIDE_END, /* halted at a side boundary; next side ready */
+    MIXTAPE_SEQ_FINISHED, /* mixtape complete; stop */
+    MIXTAPE_SEQ_ERROR,    /* store / vtable failure */
 } mixtape_seq_state_t;
 
 /*
@@ -47,8 +47,8 @@ typedef const char *(*mixtape_seq_path_fn)(uint32_t track_id);
 
 typedef struct {
     uint32_t mixtape_id;
-    uint32_t entry_count;   /* total entries in the mixtape */
-    uint32_t current_side;  /* 0-based side index */
+    uint32_t entry_count;  /* total entries in the mixtape */
+    uint32_t current_side; /* 0-based side index */
     uint32_t side_count;
     uint32_t current_entry; /* 0-based entry index within the mixtape */
 } mixtape_seq_info_t;

@@ -64,8 +64,8 @@ static uint32_t find_header_index(uint32_t id) {
 /* Shift every mixtape's entry_offset at header indices > hi by `delta`. */
 static void shift_offsets_after(uint32_t hi, int32_t delta) {
     for (uint32_t i = hi + 1U; i < s_state.header_count; i++) {
-        s_state.headers[i].entry_offset = (uint32_t)(
-            (int64_t)s_state.headers[i].entry_offset + delta);
+        s_state.headers[i].entry_offset =
+            (uint32_t)((int64_t)s_state.headers[i].entry_offset + delta);
     }
 }
 
@@ -157,25 +157,21 @@ static uint32_t cap_limit_for(uint16_t record_bytes) {
  */
 static bool load_file(const char *path, uint16_t expected_record_bytes,
                       bool (*on_header)(const mixtape_file_header_t *fh, void *ctx),
-                      bool (*on_record)(const uint8_t *record, uint16_t record_bytes,
-                                        void *ctx),
+                      bool (*on_record)(const uint8_t *record, uint16_t record_bytes, void *ctx),
                       void *ctx) {
     uint8_t hdr[MIXTAPE_FILE_HEADER_BYTES];
     uint8_t record[MIXTAPE_NOTE_SLOT_BYTES]; /* largest record: a note slot */
     mixtape_file_header_t fh;
 
-    if (s_io == NULL || s_io->open == NULL || s_io->read == NULL ||
-        s_io->close == NULL) {
+    if (s_io == NULL || s_io->open == NULL || s_io->read == NULL || s_io->close == NULL) {
         return false;
     }
     if (!s_io->open(path, 0U)) {
         return false;
     }
     const uint32_t cap = cap_limit_for(expected_record_bytes);
-    const bool ok_header = s_io->read(hdr, sizeof(hdr)) &&
-                           mixtape_decode_file_header(hdr, &fh) &&
-                           fh.record_bytes == expected_record_bytes &&
-                           fh.record_count <= cap &&
+    const bool ok_header = s_io->read(hdr, sizeof(hdr)) && mixtape_decode_file_header(hdr, &fh) &&
+                           fh.record_bytes == expected_record_bytes && fh.record_count <= cap &&
                            (on_header == NULL || on_header(&fh, ctx));
     if (!ok_header) {
         s_io->close();
@@ -262,16 +258,14 @@ bool mixtape_store_load(void) {
     headers_ctx_t hctx = {0U};
     entries_ctx_t ectx = {0U};
     notes_ctx_t nctx = {0U};
-    if (!load_file(MIXTAPE_PATH_HEADERS, MIXTAPE_HEADER_BYTES, headers_on_header,
-                   headers_on_record, &hctx)) {
+    if (!load_file(MIXTAPE_PATH_HEADERS, MIXTAPE_HEADER_BYTES, headers_on_header, headers_on_record,
+                   &hctx)) {
         return false;
     }
-    if (!load_file(MIXTAPE_PATH_ENTRIES, MIXTAPE_ENTRY_BYTES, NULL, entries_on_record,
-                   &ectx)) {
+    if (!load_file(MIXTAPE_PATH_ENTRIES, MIXTAPE_ENTRY_BYTES, NULL, entries_on_record, &ectx)) {
         return false;
     }
-    if (!load_file(MIXTAPE_PATH_NOTES, MIXTAPE_NOTE_SLOT_BYTES, NULL, notes_on_record,
-                   &nctx)) {
+    if (!load_file(MIXTAPE_PATH_NOTES, MIXTAPE_NOTE_SLOT_BYTES, NULL, notes_on_record, &nctx)) {
         return false;
     }
     s_state.loaded = true;
@@ -299,13 +293,13 @@ static bool write_records(void (*encode_record)(const void *record, uint8_t *out
  * in the file header. Bounded by the compile-time maxima.
  */
 static bool write_file(const char *path, uint16_t record_bytes, uint32_t count,
-                       void (*encode_record)(const void *record, uint8_t *out),
-                       const void *records, uint32_t records_stride) {
+                       void (*encode_record)(const void *record, uint8_t *out), const void *records,
+                       uint32_t records_stride) {
     uint8_t hdr[MIXTAPE_FILE_HEADER_BYTES];
     mixtape_file_header_t fh;
 
-    if (s_io == NULL || s_io->open == NULL || s_io->write == NULL ||
-        s_io->rename == NULL || s_io->close == NULL) {
+    if (s_io == NULL || s_io->open == NULL || s_io->write == NULL || s_io->rename == NULL ||
+        s_io->close == NULL) {
         return false;
     }
 
@@ -320,11 +314,9 @@ static bool write_file(const char *path, uint16_t record_bytes, uint32_t count,
     if (!s_io->open(staging, 1U)) {
         return false;
     }
-    const bool ok =
-        s_io->write(hdr, sizeof(hdr)) &&
-        write_records(encode_record, records, records_stride, count, record_bytes) &&
-        s_io->close() &&
-        s_io->rename(staging, path);
+    const bool ok = s_io->write(hdr, sizeof(hdr)) &&
+                    write_records(encode_record, records, records_stride, count, record_bytes) &&
+                    s_io->close() && s_io->rename(staging, path);
     if (!ok) {
         /* Best-effort cleanup; ignore failure. */
         if (s_io->remove != NULL) {
@@ -395,8 +387,7 @@ ap510_mixtape_status_t mixtape_delete(uint32_t id) {
     const uint32_t run = header->entry_count;
 
     /* Remove this mixtape's entries from the flat array. */
-    memmove(&s_state.entries[header->entry_offset],
-            &s_state.entries[header->entry_offset + run],
+    memmove(&s_state.entries[header->entry_offset], &s_state.entries[header->entry_offset + run],
             (s_state.entry_count - header->entry_offset - run) * sizeof(mixtape_entry_t));
     s_state.entry_count -= run;
 
@@ -412,8 +403,7 @@ ap510_mixtape_status_t mixtape_delete(uint32_t id) {
     }
 
     /* Notes slots are keyed by header index; shift them down too. */
-    memmove(&s_state.notes[note_offset_for(hi)],
-            &s_state.notes[note_offset_for(hi + 1U)],
+    memmove(&s_state.notes[note_offset_for(hi)], &s_state.notes[note_offset_for(hi + 1U)],
             (s_state.header_count - hi) * AP510_MIXTAPE_NOTE_MAX);
 
     return AP510_MIXTAPE_OK;
@@ -472,8 +462,7 @@ ap510_mixtape_status_t mixtape_set_note(uint32_t id, const char *text, uint16_t 
     return AP510_MIXTAPE_OK;
 }
 
-ap510_mixtape_status_t mixtape_get_note(uint32_t id, char *buf, uint16_t cap,
-                                        uint16_t *len_out) {
+ap510_mixtape_status_t mixtape_get_note(uint32_t id, char *buf, uint16_t cap, uint16_t *len_out) {
     const uint32_t hi = find_header_index(id);
     if (hi == UINT32_MAX) {
         return AP510_MIXTAPE_ERR_NOT_FOUND;
@@ -489,9 +478,8 @@ ap510_mixtape_status_t mixtape_get_note(uint32_t id, char *buf, uint16_t cap,
     return AP510_MIXTAPE_OK;
 }
 
-ap510_mixtape_status_t mixtape_entry_add(uint32_t id, uint32_t track_id,
-                                         uint32_t start_ms, uint32_t end_ms,
-                                         uint32_t flags, uint32_t *index_out) {
+ap510_mixtape_status_t mixtape_entry_add(uint32_t id, uint32_t track_id, uint32_t start_ms,
+                                         uint32_t end_ms, uint32_t flags, uint32_t *index_out) {
     const uint32_t hi = find_header_index(id);
     if (hi == UINT32_MAX) {
         return AP510_MIXTAPE_ERR_NOT_FOUND;
@@ -557,16 +545,15 @@ ap510_mixtape_status_t mixtape_entry_move(uint32_t id, uint32_t from, uint32_t t
                 (to - from) * sizeof(mixtape_entry_t));
     } else {
         memmove(&s_state.entries[header->entry_offset + to + 1U],
-                &s_state.entries[header->entry_offset + to],
-                (from - to) * sizeof(mixtape_entry_t));
+                &s_state.entries[header->entry_offset + to], (from - to) * sizeof(mixtape_entry_t));
     }
     s_state.entries[header->entry_offset + to] = tmp;
     recompute_one(hi);
     return AP510_MIXTAPE_OK;
 }
 
-ap510_mixtape_status_t mixtape_entry_trim(uint32_t id, uint32_t index,
-                                          uint32_t start_ms, uint32_t end_ms) {
+ap510_mixtape_status_t mixtape_entry_trim(uint32_t id, uint32_t index, uint32_t start_ms,
+                                          uint32_t end_ms) {
     const uint32_t hi = find_header_index(id);
     if (hi == UINT32_MAX) {
         return AP510_MIXTAPE_ERR_NOT_FOUND;

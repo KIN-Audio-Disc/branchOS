@@ -173,8 +173,8 @@ void cover_art_reset(void) {
     s_streamed_resource_id = 0U;
 }
 
-bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id,
-                           const uint8_t *jpeg_data, size_t jpeg_size) {
+bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id, const uint8_t *jpeg_data,
+                           size_t jpeg_size) {
     cover_art_slot_impl_t *slot = slot_for_resource(resource_id);
     jpeg_info_t info;
 
@@ -191,9 +191,8 @@ bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id,
      * COVER_ART_DIM. The decoder handles native-size and scaling; when
      * target_w/h are 0 it decodes at the JPEG's native size and we rely on
      * the decoder's nearest-neighbour downscale. */
-    if (!kdp_jpeg_decode(jpeg_data, jpeg_size, slot->pixels,
-                         (uint16_t)COVER_ART_DIM, (uint16_t)COVER_ART_DIM,
-                         (uint16_t)COVER_ART_DIM, &info)) {
+    if (!kdp_jpeg_decode(jpeg_data, jpeg_size, slot->pixels, (uint16_t)COVER_ART_DIM,
+                         (uint16_t)COVER_ART_DIM, (uint16_t)COVER_ART_DIM, &info)) {
         /* JPEG decode failed — fall back to placeholder. */
         generate_placeholder(slot->pixels, catalog_index);
     }

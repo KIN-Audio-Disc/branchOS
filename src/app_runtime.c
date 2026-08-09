@@ -56,10 +56,10 @@
  *   1  library_task     storage bring-up + dirty medium scan
  *   0  IDLE
  */
-#define AUDIO_TASK_STACK_WORDS  1024U
+#define AUDIO_TASK_STACK_WORDS 1024U
 #define DISPLAY_TASK_STACK_WORDS 2048U
-#define BLE_TASK_STACK_WORDS     2048U
-#define USB_TASK_STACK_WORDS     1024U
+#define BLE_TASK_STACK_WORDS 2048U
+#define USB_TASK_STACK_WORDS 1024U
 /* FatFs needs real stack: f_mkfs walks a FAT32 allocation table, and a FIL
    carries a 512-byte sector buffer. 768 words was sized for an idle loop. */
 #define LIBRARY_TASK_STACK_WORDS 4096U
@@ -390,8 +390,7 @@ static void frame_timer_callback(TimerHandle_t timer) {
 static void display_task(void *context) {
     (void)context;
 
-    printf("[INFO] display: task started (priority 5, %u Hz)\r\n",
-           (unsigned)DISPLAY_TARGET_FPS);
+    printf("[INFO] display: task started (priority 5, %u Hz)\r\n", (unsigned)DISPLAY_TARGET_FPS);
 
     for (;;) {
         /* Block until the frame timer wakes us (≤33 ms) or a DMA event arrives. */
@@ -650,8 +649,8 @@ static const transition_audio_ops_t g_mixtape_audio_ops = {
     .play = mixtape_audio_play,
     .stop = mixtape_audio_stop,
     .playing = mixtape_audio_playing,
-    .write_silence = NULL,   /* handled by audio_player_task during gap */
-    .decode_pair = NULL,     /* single-track decode; crossfade is Phase 3 */
+    .write_silence = NULL, /* handled by audio_player_task during gap */
+    .decode_pair = NULL,   /* single-track decode; crossfade is Phase 3 */
     .on_fade = NULL,
 };
 
@@ -782,16 +781,16 @@ bool app_runtime_start(void) {
            (unsigned int)(WASM_MODULE_MAX_BYTES / 1024U));
 
     /* 30 Hz frame timer — FreeRTOS software timer, wakes display_task. */
-    g_frame_timer = xTimerCreate("frame", pdMS_TO_TICKS(UI_FRAME_PERIOD_MS),
-                                 pdTRUE,  /* auto-reload */
-                                 NULL, frame_timer_callback);
+    g_frame_timer =
+        xTimerCreate("frame", pdMS_TO_TICKS(UI_FRAME_PERIOD_MS), pdTRUE, /* auto-reload */
+                     NULL, frame_timer_callback);
     if (g_frame_timer == NULL) {
         printf("[ERROR] frame timer creation failed\r\n");
         return false;
     }
 
-    if (xTaskCreate(audio_task, "audio", AUDIO_TASK_STACK_WORDS, &g_native_mailbox, 6U,
-                    NULL) != pdPASS ||
+    if (xTaskCreate(audio_task, "audio", AUDIO_TASK_STACK_WORDS, &g_native_mailbox, 6U, NULL) !=
+            pdPASS ||
         xTaskCreate(display_task, "display", DISPLAY_TASK_STACK_WORDS, NULL, 5U,
                     &g_display_task_handle) != pdPASS ||
         xTaskCreate(ble_task, "ble", BLE_TASK_STACK_WORDS, NULL, 4U, NULL) != pdPASS ||

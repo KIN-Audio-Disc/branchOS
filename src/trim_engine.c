@@ -3,7 +3,7 @@
 
 typedef struct {
     uint32_t start_ms;
-    uint32_t end_ms;     /* 0 = play to end of file */
+    uint32_t end_ms; /* 0 = play to end of file */
     uint32_t position_ms;
 } trim_state_t;
 
@@ -43,6 +43,5 @@ uint32_t trim_duration(uint32_t track_duration_ms) {
     if (s_trim.end_ms != 0U) {
         return s_trim.end_ms >= s_trim.start_ms ? s_trim.end_ms - s_trim.start_ms : 0U;
     }
-    return track_duration_ms >= s_trim.start_ms ? track_duration_ms - s_trim.start_ms
-                                                : 0U;
+    return track_duration_ms >= s_trim.start_ms ? track_duration_ms - s_trim.start_ms : 0U;
 }

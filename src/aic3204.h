@@ -43,11 +43,10 @@ typedef enum {
     AIC3204_ERR_ARG,
 } aic3204_status_t;
 
-#define AIC3204_DAC_CHANNEL_LEFT   0x01u
-#define AIC3204_DAC_CHANNEL_RIGHT  0x02u
-#define AIC3204_DAC_CHANNEL_STEREO \
-    (AIC3204_DAC_CHANNEL_LEFT | AIC3204_DAC_CHANNEL_RIGHT)
-#define AIC3204_DAC_MAX_BIQUADS    6u
+#define AIC3204_DAC_CHANNEL_LEFT 0x01u
+#define AIC3204_DAC_CHANNEL_RIGHT 0x02u
+#define AIC3204_DAC_CHANNEL_STEREO (AIC3204_DAC_CHANNEL_LEFT | AIC3204_DAC_CHANNEL_RIGHT)
+#define AIC3204_DAC_MAX_BIQUADS 6u
 
 typedef enum {
     AIC3204_DAC_PRB_P1 = 1,
@@ -83,8 +82,8 @@ typedef enum {
 } aic3204_dac_coeff_buffer_t;
 
 typedef struct {
-    char interpolation_filter;      /* 'A', 'B', or 'C' */
-    uint8_t channels;               /* AIC3204_DAC_CHANNEL_* mask */
+    char interpolation_filter; /* 'A', 'B', or 'C' */
+    uint8_t channels;          /* AIC3204_DAC_CHANNEL_* mask */
     uint8_t biquad_count;
     uint8_t resource_class;
     bool has_first_order_iir;
@@ -128,12 +127,12 @@ typedef struct {
  * program GPIO pinmux (nRESET output, I2S/MCLKOUT alternate functions).
  */
 typedef struct {
-    uint32_t i2c_module;        /* IOM module index for codec I2C */
-    uint32_t i2c_addr_7bit;     /* codec 7-bit I2C address (0x18) */
-    uint32_t i2c_freq_hz;       /* I2C clock frequency in Hz (e.g. 400000) */
-    uint32_t codec_nreset_pin;  /* GPIO driving codec nRESET (active low) */
-    uint32_t i2s_module;        /* I2S module index (0) */
-    uint32_t mclk_out_pin;      /* GPIO carrying MCLKOUT (GPIO27, FNCSEL 1) */
+    uint32_t i2c_module;       /* IOM module index for codec I2C */
+    uint32_t i2c_addr_7bit;    /* codec 7-bit I2C address (0x18) */
+    uint32_t i2c_freq_hz;      /* I2C clock frequency in Hz (e.g. 400000) */
+    uint32_t codec_nreset_pin; /* GPIO driving codec nRESET (active low) */
+    uint32_t i2s_module;       /* I2S module index (0) */
+    uint32_t mclk_out_pin;     /* GPIO carrying MCLKOUT (GPIO27, FNCSEL 1) */
 } aic3204_config_t;
 
 /*
@@ -143,8 +142,7 @@ typedef struct {
  */
 void aic3204_last_i2c_error(uint8_t *page, uint8_t *reg, uint32_t *hw_status);
 
-bool aic3204_dac_prb_info(aic3204_dac_prb_t prb,
-                          aic3204_dac_prb_info_t *info);
+bool aic3204_dac_prb_info(aic3204_dac_prb_t prb, aic3204_dac_prb_info_t *info);
 
 /*
  * Brings the codec from cold to "playing silence":
@@ -203,8 +201,7 @@ aic3204_status_t aic3204_dac_set_adaptive_filtering(bool enabled);
 
 /* Reads Page 44 Register 1 bit 1: which coefficient buffer the DAC engine is
  * currently using. In adaptive mode, write the opposite buffer and switch. */
-aic3204_status_t
-aic3204_dac_get_active_coeff_buffer(aic3204_dac_coeff_buffer_t *buffer);
+aic3204_status_t aic3204_dac_get_active_coeff_buffer(aic3204_dac_coeff_buffer_t *buffer);
 
 /* Requests a DAC coefficient buffer switch at the next sample frame
  * (Page 44 Register 1 bit 0). Adaptive filtering must already be enabled. */
@@ -212,24 +209,18 @@ aic3204_status_t aic3204_dac_request_coeff_switch(void);
 
 /* Low-level raw coefficient loaders. These write the requested coefficient
  * buffer directly and do not switch buffers. `first_biquad` is 0..5. */
-aic3204_status_t
-aic3204_dac_load_biquads(aic3204_dac_coeff_buffer_t buffer,
-                         uint8_t channels,
-                         uint8_t first_biquad,
-                         const aic3204_dac_biquad_t *biquads,
-                         uint8_t count);
-aic3204_status_t
-aic3204_dac_load_iir(aic3204_dac_coeff_buffer_t buffer,
-                     uint8_t channels,
-                     const aic3204_dac_iir_t *left,
-                     const aic3204_dac_iir_t *right);
+aic3204_status_t aic3204_dac_load_biquads(aic3204_dac_coeff_buffer_t buffer, uint8_t channels,
+                                          uint8_t first_biquad, const aic3204_dac_biquad_t *biquads,
+                                          uint8_t count);
+aic3204_status_t aic3204_dac_load_iir(aic3204_dac_coeff_buffer_t buffer, uint8_t channels,
+                                      const aic3204_dac_iir_t *left,
+                                      const aic3204_dac_iir_t *right);
 
 /* High-level helper for headphone-output EQ updates. For live updates, this
  * enables adaptive filtering, writes the inactive buffer, and switches at the
  * next sample frame. For startup/offline updates, set switch_live=false to
  * write Buffer A without switching. */
-aic3204_status_t
-aic3204_dac_apply_processing(const aic3204_dac_processing_config_t *config);
+aic3204_status_t aic3204_dac_apply_processing(const aic3204_dac_processing_config_t *config);
 
 /* Snapshot the playback FIFO counters (monotonic frame counts). `tail` is
  * advanced only by the I2S ISR, so a caller can watch it to confirm the ISR

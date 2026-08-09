@@ -44,8 +44,7 @@ typedef uint32_t (*beat_sync_read_fn)(int16_t *buf, uint32_t frames, uint32_t of
  * receives the detected tempo + beat grid. Returns false when analysis fails
  * (silence, no read_fn, degenerate input).
  */
-bool beat_sync_analyze(beat_sync_read_fn read_fn, uint32_t sample_rate,
-                       beat_grid_t *grid_out);
+bool beat_sync_analyze(beat_sync_read_fn read_fn, uint32_t sample_rate, beat_grid_t *grid_out);
 
 /*
  * Find a beat-aligned crossfade between two tracks. grid_a is the outgoing

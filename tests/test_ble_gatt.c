@@ -25,9 +25,9 @@
 #include <string.h>
 
 #include "fixtures/hci_iso_common.h"
-#include "fixtures/hci_iso_le_set_cig_params.h"
-#include "fixtures/hci_iso_le_create_cis.h"
 #include "fixtures/hci_iso_le_create_bis.h"
+#include "fixtures/hci_iso_le_create_cis.h"
+#include "fixtures/hci_iso_le_set_cig_params.h"
 #include "fixtures/hci_iso_le_setup_iso_data_path.h"
 #include "fixtures/le_audio_gatt_services.h"
 
@@ -147,8 +147,7 @@ static int check_hci_golden(const hci_iso_golden_t *g) {
 
 static const uint8_t kBaseUuidMsb[16] = {
     /* 00000000-0000-1000-8000-00805F9B34FB, MSB first */
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-    0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB,
 };
 
 /* Expand a 16-bit SIG number through the Bluetooth Base UUID and return the
@@ -167,8 +166,9 @@ static int check_uuid128(const char *what, uint16_t uuid16, const uint8_t *fixtu
     uint8_t expected[16];
     expand_uuid128(uuid16, expected);
     if (memcmp(expected, fixture_uuid, 16) != 0) {
-        fprintf(stderr, "gatt: %s (0x%04X): fixture 128-bit UUID is not the Bluetooth Base "
-                        "UUID expansion\n",
+        fprintf(stderr,
+                "gatt: %s (0x%04X): fixture 128-bit UUID is not the Bluetooth Base "
+                "UUID expansion\n",
                 what, uuid16);
         return 1;
     }
@@ -210,8 +210,8 @@ static int check_le_audio_gatt_layout(void) {
                 return 1;
             }
             if ((ch->properties & ~0xFFu) != 0) {
-                fprintf(stderr, "gatt: %s.%s properties 0x%02X out of range\n", svc->name,
-                        ch->name, ch->properties);
+                fprintf(stderr, "gatt: %s.%s properties 0x%02X out of range\n", svc->name, ch->name,
+                        ch->properties);
                 return 1;
             }
         }

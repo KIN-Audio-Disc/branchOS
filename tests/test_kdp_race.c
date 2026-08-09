@@ -57,7 +57,7 @@
 #define CHUNK_BUFFER 64U
 
 static size_t g_payload_capacity;
-static uint32_t g_frames_produced; /* written by the producer only */
+static uint32_t g_frames_produced;  /* written by the producer only */
 static uint32_t g_chunks_validated; /* written by the consumer only */
 
 /* Failure counter: written by the consumer (single writer), read by main after
@@ -173,8 +173,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
     /* 2. chunk_count must equal what the transport computes for that frame. */
     expected_count = (g_expected_len + g_payload_capacity - 1U) / g_payload_capacity;
     if ((size_t)count != expected_count) {
-        fprintf(stderr,
-                "[kdp_race] chunk_count %u != expected %zu (seq %u, frame %zu bytes)\n",
+        fprintf(stderr, "[kdp_race] chunk_count %u != expected %zu (seq %u, frame %zu bytes)\n",
                 (unsigned)count, expected_count, (unsigned)seq, g_expected_len);
         g_failures++;
     }

@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define AIC3204_PEQ_SAMPLE_RATE_HZ 46875.0f
-#define AIC3204_PEQ_MAX_BANDS      AIC3204_DAC_MAX_BIQUADS
+#define AIC3204_PEQ_MAX_BANDS AIC3204_DAC_MAX_BIQUADS
 
 typedef enum {
     AIC3204_PEQ_BAND_DISABLED = 0,
@@ -35,7 +35,7 @@ typedef struct {
 
 /* Fully clean default: no active bands. aic3204_peq_build() emits unity biquads
  * for every slot and 0 dB make-up. Brace-list form for static initializers. */
-#define AIC3204_PEQ_FLAT { .band_count = 0u }
+#define AIC3204_PEQ_FLAT {.band_count = 0u}
 
 typedef struct {
     aic3204_dac_biquad_t biquads[AIC3204_PEQ_MAX_BANDS];
@@ -44,15 +44,13 @@ typedef struct {
     uint8_t band_count;
 } aic3204_peq_plan_t;
 
-aic3204_status_t aic3204_peq_build(float sample_rate_hz,
-                                   const aic3204_peq_t *eq,
+aic3204_status_t aic3204_peq_build(float sample_rate_hz, const aic3204_peq_t *eq,
                                    aic3204_peq_plan_t *plan);
 
 /* Applies the most complete stereo parametric EQ block this clock tree can
  * run: PRB_P11 (resource class 8 = MDAC * DOSR / 32), six stereo biquads,
  * adaptive switch when `switch_live` is true. */
-aic3204_status_t aic3204_peq_apply(const aic3204_peq_t *eq,
-                                   bool switch_live);
+aic3204_status_t aic3204_peq_apply(const aic3204_peq_t *eq, bool switch_live);
 
 #ifdef __cplusplus
 }

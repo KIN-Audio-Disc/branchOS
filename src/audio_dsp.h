@@ -29,8 +29,8 @@ extern "C" {
 #define AUDIO_DSP_FREQ_MAX_HZ 20000.0f
 #define AUDIO_DSP_GAIN_MIN_DB (-12.0f)
 #define AUDIO_DSP_GAIN_MAX_DB 12.0f
-#define AUDIO_DSP_Q_MIN       0.1f
-#define AUDIO_DSP_Q_MAX       10.0f
+#define AUDIO_DSP_Q_MIN 0.1f
+#define AUDIO_DSP_Q_MAX 10.0f
 
 typedef enum {
     AUDIO_DSP_PRESET_FLAT = 0,
@@ -90,14 +90,10 @@ const char *audio_dsp_preset_name(audio_dsp_preset_id_t preset);
 bool audio_dsp_set_advanced(audio_dsp_t *dsp, const audio_dsp_band_params_t *bands);
 
 /* Edits one advanced band, clamping freq/gain/Q to the AUDIO_DSP_* ranges. */
-bool audio_dsp_set_band(audio_dsp_t *dsp,
-                        audio_dsp_band_id_t band,
-                        float freq_hz,
-                        float gain_db,
+bool audio_dsp_set_band(audio_dsp_t *dsp, audio_dsp_band_id_t band, float freq_hz, float gain_db,
                         float q);
 
-const audio_dsp_band_params_t *audio_dsp_get_band(const audio_dsp_t *dsp,
-                                                  audio_dsp_band_id_t band);
+const audio_dsp_band_params_t *audio_dsp_get_band(const audio_dsp_t *dsp, audio_dsp_band_id_t band);
 
 /* Re-derives the PEQ plan from `bands` at the given sample rate. */
 bool audio_dsp_build(audio_dsp_t *dsp, float sample_rate_hz);

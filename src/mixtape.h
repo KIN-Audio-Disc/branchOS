@@ -42,7 +42,7 @@ typedef struct {
 typedef struct {
     uint32_t id;
     uint32_t entry_count;
-    uint32_t entry_offset;     /* index into the store's entries region */
+    uint32_t entry_offset; /* index into the store's entries region */
     uint32_t total_duration_ms;
     uint32_t side_duration_ms; /* 15/30/45/60/90 min presets */
     uint32_t side_count;
@@ -55,11 +55,11 @@ typedef struct {
 
 typedef enum {
     AP510_MIXTAPE_OK = 0,
-    AP510_MIXTAPE_ERR_FORMAT,     /* bad magic / record_bytes / padding */
-    AP510_MIXTAPE_ERR_FULL,       /* no free mixtape or entry slot */
-    AP510_MIXTAPE_ERR_NOT_FOUND,  /* id or index out of range */
-    AP510_MIXTAPE_ERR_IO,         /* backend read/write/rename failed */
-    AP510_MIXTAPE_ERR_ARG,        /* NULL argument or invalid value */
+    AP510_MIXTAPE_ERR_FORMAT,    /* bad magic / record_bytes / padding */
+    AP510_MIXTAPE_ERR_FULL,      /* no free mixtape or entry slot */
+    AP510_MIXTAPE_ERR_NOT_FOUND, /* id or index out of range */
+    AP510_MIXTAPE_ERR_IO,        /* backend read/write/rename failed */
+    AP510_MIXTAPE_ERR_ARG,       /* NULL argument or invalid value */
 } ap510_mixtape_status_t;
 
 /*
@@ -96,17 +96,15 @@ ap510_mixtape_status_t mixtape_set_side_duration(uint32_t id, uint32_t side_dura
 ap510_mixtape_status_t mixtape_set_transition(uint32_t id, uint8_t mode);
 
 ap510_mixtape_status_t mixtape_set_note(uint32_t id, const char *text, uint16_t len);
-ap510_mixtape_status_t mixtape_get_note(uint32_t id, char *buf, uint16_t cap,
-                                        uint16_t *len_out);
+ap510_mixtape_status_t mixtape_get_note(uint32_t id, char *buf, uint16_t cap, uint16_t *len_out);
 
 /* Append an entry; returns its index via *index_out. */
-ap510_mixtape_status_t mixtape_entry_add(uint32_t id, uint32_t track_id,
-                                         uint32_t start_ms, uint32_t end_ms,
-                                         uint32_t flags, uint32_t *index_out);
+ap510_mixtape_status_t mixtape_entry_add(uint32_t id, uint32_t track_id, uint32_t start_ms,
+                                         uint32_t end_ms, uint32_t flags, uint32_t *index_out);
 ap510_mixtape_status_t mixtape_entry_remove(uint32_t id, uint32_t index);
 ap510_mixtape_status_t mixtape_entry_move(uint32_t id, uint32_t from, uint32_t to);
-ap510_mixtape_status_t mixtape_entry_trim(uint32_t id, uint32_t index,
-                                          uint32_t start_ms, uint32_t end_ms);
+ap510_mixtape_status_t mixtape_entry_trim(uint32_t id, uint32_t index, uint32_t start_ms,
+                                          uint32_t end_ms);
 
 /* Read-only access for the UI / sequencer. */
 const mixtape_header_t *mixtape_get(uint32_t id);

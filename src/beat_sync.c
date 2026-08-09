@@ -110,8 +110,7 @@ static float refine_peak(const float *env, uint32_t n, uint32_t center) {
     return (float)center + delta;
 }
 
-bool beat_sync_analyze(beat_sync_read_fn read_fn, uint32_t sample_rate,
-                       beat_grid_t *grid_out) {
+bool beat_sync_analyze(beat_sync_read_fn read_fn, uint32_t sample_rate, beat_grid_t *grid_out) {
     if (grid_out == NULL) {
         return false;
     }
@@ -158,8 +157,7 @@ bool beat_sync_analyze(beat_sync_read_fn read_fn, uint32_t sample_rate,
         const float half_val = autocorr_at_lag(s_env, n, half);
         if (half_val > best_val * 0.85f) {
             /* The true BPM is likely the lower one. */
-            const float bpm_half = (float)(BEAT_SYNC_ANALYSIS_RATE * 60U) /
-                                   (float)half;
+            const float bpm_half = (float)(BEAT_SYNC_ANALYSIS_RATE * 60U) / (float)half;
             grid_out->bpm = bpm_half;
         } else {
             grid_out->bpm = bpm;
@@ -217,8 +215,8 @@ uint32_t beat_sync_find_crossfade(const beat_grid_t *grid_a, uint32_t a_end_ms,
     }
 
     /* BPM compatibility (§5.5): >10 BPM apart -> no beat sync. */
-    const float diff = grid_a->bpm > grid_b->bpm ? grid_a->bpm - grid_b->bpm
-                                                 : grid_b->bpm - grid_a->bpm;
+    const float diff =
+        grid_a->bpm > grid_b->bpm ? grid_a->bpm - grid_b->bpm : grid_b->bpm - grid_a->bpm;
     if (diff > 10.0f) {
         return 0U;
     }

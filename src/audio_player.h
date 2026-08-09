@@ -43,7 +43,8 @@ void audio_player_task(void);
  * `out` must hold at least 2 * frames samples. Pure, deterministic, no
  * allocation.
  */
-size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels, int16_t *out);
+size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels,
+                                   int16_t *out);
 
 /*
  * Bind the codec backend for the decode→write output path.

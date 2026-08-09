@@ -8,8 +8,8 @@ static uint16_t read_u16(const uint8_t *source) {
 }
 
 static uint32_t read_u32(const uint8_t *source) {
-    return (uint32_t)source[0] | ((uint32_t)source[1] << 8U) |
-           ((uint32_t)source[2] << 16U) | ((uint32_t)source[3] << 24U);
+    return (uint32_t)source[0] | ((uint32_t)source[1] << 8U) | ((uint32_t)source[2] << 16U) |
+           ((uint32_t)source[3] << 24U);
 }
 
 static void write_u16(uint8_t *destination, uint16_t value) {
@@ -49,8 +49,7 @@ void mixtape_encode_file_header(const mixtape_file_header_t *header,
 bool mixtape_decode_file_header(const uint8_t in[MIXTAPE_FILE_HEADER_BYTES],
                                 mixtape_file_header_t *out) {
     if (in == NULL || memcmp(in, MIXTAPE_MAGIC, MIXTAPE_MAGIC_BYTES) != 0 ||
-        read_u16(in + 6U) != MIXTAPE_FORMAT_VERSION ||
-        !all_zero(in + 22U, 10U)) {
+        read_u16(in + 6U) != MIXTAPE_FORMAT_VERSION || !all_zero(in + 22U, 10U)) {
         return false;
     }
     if (out != NULL) {
@@ -63,8 +62,7 @@ bool mixtape_decode_file_header(const uint8_t in[MIXTAPE_FILE_HEADER_BYTES],
     return true;
 }
 
-void mixtape_encode_header(const mixtape_header_t *header,
-                           uint8_t out[MIXTAPE_HEADER_BYTES]) {
+void mixtape_encode_header(const mixtape_header_t *header, uint8_t out[MIXTAPE_HEADER_BYTES]) {
     memset(out, 0, MIXTAPE_HEADER_BYTES);
     write_u32(out + 0U, header->id);
     write_u32(out + 4U, header->entry_count);
@@ -79,8 +77,7 @@ void mixtape_encode_header(const mixtape_header_t *header,
     /* out[96..127] reserved, zero */
 }
 
-bool mixtape_decode_header(const uint8_t in[MIXTAPE_HEADER_BYTES],
-                           mixtape_header_t *out) {
+bool mixtape_decode_header(const uint8_t in[MIXTAPE_HEADER_BYTES], mixtape_header_t *out) {
     if (in == NULL || !all_zero(in + 96U, 32U)) {
         return false;
     }
@@ -102,8 +99,7 @@ bool mixtape_decode_header(const uint8_t in[MIXTAPE_HEADER_BYTES],
     return true;
 }
 
-void mixtape_encode_entry(const mixtape_entry_t *entry,
-                          uint8_t out[MIXTAPE_ENTRY_BYTES]) {
+void mixtape_encode_entry(const mixtape_entry_t *entry, uint8_t out[MIXTAPE_ENTRY_BYTES]) {
     memset(out, 0, MIXTAPE_ENTRY_BYTES);
     write_u32(out + 0U, entry->track_id);
     write_u32(out + 4U, entry->start_ms);
@@ -111,8 +107,7 @@ void mixtape_encode_entry(const mixtape_entry_t *entry,
     write_u32(out + 12U, entry->flags);
 }
 
-bool mixtape_decode_entry(const uint8_t in[MIXTAPE_ENTRY_BYTES],
-                          mixtape_entry_t *out) {
+bool mixtape_decode_entry(const uint8_t in[MIXTAPE_ENTRY_BYTES], mixtape_entry_t *out) {
     if (in == NULL) {
         return false;
     }

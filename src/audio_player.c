@@ -208,10 +208,11 @@ uint32_t audio_player_position_ms(void) {
  * `frames`). `out` must have room for at least 2 * frames samples.
  * Deterministic, no allocation.
  */
-size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels, int16_t *out) {
+size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels,
+                                   int16_t *out) {
     if (channels == 1) {
         for (size_t i = 0; i < frames; i++) {
-            out[2 * i]     = in[i];
+            out[2 * i] = in[i];
             out[2 * i + 1] = in[i];
         }
     } else {
@@ -244,8 +245,8 @@ void audio_player_task(void) {
      * but reported n stereo frames, reading uninitialized samples at half
      * rate). */
     int16_t s_out[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
-    const size_t out_frames = audio_player_prepare_stereo(
-        s_s16, frame_count, (uint8_t)s_mp3.channels, s_out);
+    const size_t out_frames =
+        audio_player_prepare_stereo(s_s16, frame_count, (uint8_t)s_mp3.channels, s_out);
     const uint32_t out_samples = (uint32_t)out_frames * AUDIO_PLAYER_CHANNELS;
 
     for (uint32_t i = 0; i < out_samples; i++)

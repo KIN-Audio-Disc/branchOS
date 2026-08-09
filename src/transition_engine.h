@@ -101,10 +101,10 @@ typedef struct {
  * Reason playback stopped, reported by transition_engine_stopped_reason().
  */
 typedef enum {
-    TRANSITION_STOP_NONE,      /* still playing */
-    TRANSITION_STOP_SIDE,      /* side boundary: halt, don't advance */
-    TRANSITION_STOP_END,       /* mixtape finished */
-    TRANSITION_STOP_ERROR,     /* consecutive load failures */
+    TRANSITION_STOP_NONE,  /* still playing */
+    TRANSITION_STOP_SIDE,  /* side boundary: halt, don't advance */
+    TRANSITION_STOP_END,   /* mixtape finished */
+    TRANSITION_STOP_ERROR, /* consecutive load failures */
 } transition_stop_reason_t;
 
 /*
@@ -131,8 +131,7 @@ typedef struct {
 } transition_engine_t;
 
 /* Init/reset. Also clears side accumulation. */
-void transition_engine_init(transition_engine_t *engine,
-                            const transition_audio_ops_t *ops,
+void transition_engine_init(transition_engine_t *engine, const transition_audio_ops_t *ops,
                             const transition_config_t *config);
 
 /*
@@ -143,8 +142,7 @@ void transition_engine_init(transition_engine_t *engine,
 void transition_engine_finish_gap(transition_engine_t *engine);
 
 /* Start playing `entry` as the first entry of a side. */
-void transition_engine_start_side(transition_engine_t *engine,
-                                  const transition_entry_t *entry,
+void transition_engine_start_side(transition_engine_t *engine, const transition_entry_t *entry,
                                   uint32_t side_duration_ms);
 
 /*
@@ -154,8 +152,7 @@ void transition_engine_start_side(transition_engine_t *engine,
  * advancing when the running total would cross the side boundary.
  * Called at EOF / trim end of the current entry.
  */
-void transition_engine_advance(transition_engine_t *engine,
-                               const transition_entry_t *next,
+void transition_engine_advance(transition_engine_t *engine, const transition_entry_t *next,
                                uint32_t side_duration_ms);
 
 /*

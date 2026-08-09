@@ -42,11 +42,12 @@ static void make_test_image(uint16_t *pixels, uint16_t w, uint16_t h) {
             uint8_t b = 128U;
             /* Draw a red horizontal bar at y == h/2. */
             if (y >= h / 2U - 2U && y <= h / 2U + 2U) {
-                r = 255U; g = 0U; b = 0U;
+                r = 255U;
+                g = 0U;
+                b = 0U;
             }
             pixels[(size_t)y * w + x] =
-                (uint16_t)(((uint16_t)(r & 0xF8) << 8) |
-                           ((uint16_t)(g & 0xFC) << 3) |
+                (uint16_t)(((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) |
                            (uint16_t)(b >> 3));
         }
     }
@@ -62,8 +63,7 @@ static void test_roundtrip_quality(uint8_t quality, double max_avg_err) {
     make_test_image(original, IMG_W, IMG_H);
     memset(decoded, 0, sizeof(decoded));
 
-    ok = kdp_jpeg_encode(original, IMG_W, IMG_H, quality,
-                         jpeg_buf, sizeof(jpeg_buf), &jpeg_size);
+    ok = kdp_jpeg_encode(original, IMG_W, IMG_H, quality, jpeg_buf, sizeof(jpeg_buf), &jpeg_size);
     assert(ok);
     assert(jpeg_size > 100U);
     assert(jpeg_size < sizeof(jpeg_buf));
@@ -73,18 +73,18 @@ static void test_roundtrip_quality(uint8_t quality, double max_avg_err) {
     /* First verify we can read the JPEG info. */
     ok = kdp_jpeg_info(jpeg_buf, jpeg_size, &info);
     assert(ok);
-    printf("    info: %ux%u, %u components, subsampling %u\n",
-           info.width, info.height, info.components, info.subsampling);
+    printf("    info: %ux%u, %u components, subsampling %u\n", info.width, info.height,
+           info.components, info.subsampling);
 
     /* Decode back. */
-    ok = kdp_jpeg_decode(jpeg_buf, jpeg_size, decoded,
-                         (uint16_t)IMG_W, (uint16_t)IMG_W,
+    ok = kdp_jpeg_decode(jpeg_buf, jpeg_size, decoded, (uint16_t)IMG_W, (uint16_t)IMG_W,
                          (uint16_t)IMG_H, NULL);
     assert(ok);
 
     /* Count non-zero pixels (the encoded image should not decode to blank). */
     for (uint32_t i = 0; i < IMG_W * IMG_H; i++) {
-        if (decoded[i] != 0U) nonzero++;
+        if (decoded[i] != 0U)
+            nonzero++;
     }
     printf("    non-zero pixels: %u / %u\n", (unsigned)nonzero, (unsigned)(IMG_W * IMG_H));
     assert(nonzero > (IMG_W * IMG_H * 3U) / 4U);

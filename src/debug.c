@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /* Consolidated debug output — all printf() goes to SEGGER RTT channel 0. */
 #include "debug.h"
-#include "segger_rtt.h"
 #include "am_util_stdio.h"
+#include "segger_rtt.h"
 
 #include <string.h>
 
@@ -37,7 +37,8 @@ void debug_hexdump(const char *label, const void *data, uint32_t len) {
     }
     for (uint32_t i = 0; i < len; i += 16) {
         uint32_t n = len - i;
-        if (n > 16) n = 16;
+        if (n > 16)
+            n = 16;
         /* Render the ASCII row */
         for (uint32_t j = 0; j < n; j++) {
             uint8_t c = p[i + j];

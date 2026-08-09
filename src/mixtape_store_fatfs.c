@@ -57,8 +57,7 @@ static bool mixtape_fatfs_write(const void *src, uint32_t size) {
         return false;
     }
     UINT written = 0U;
-    if (f_write(&s_mixtape_file, src, (UINT)size, &written) != FR_OK ||
-        written != (UINT)size) {
+    if (f_write(&s_mixtape_file, src, (UINT)size, &written) != FR_OK || written != (UINT)size) {
         return false;
     }
     return true;

@@ -19,9 +19,9 @@ extern "C" {
  * and deterministic.
  */
 
-#define TAPE_START_STEPS    16u
-#define TAPE_START_STEP_MS  50u
-#define TAPE_START_RAMP_MS  (TAPE_START_STEPS * TAPE_START_STEP_MS)
+#define TAPE_START_STEPS 16u
+#define TAPE_START_STEP_MS 50u
+#define TAPE_START_RAMP_MS (TAPE_START_STEPS * TAPE_START_STEP_MS)
 
 /* Slowest step: 5x nominal. Ramp covers [5x, 1x] over TAPE_START_RAMP_MS. */
 #define TAPE_START_SLOW_MULT 5u
@@ -34,10 +34,10 @@ typedef enum {
 
 typedef struct {
     tape_start_state_t state;
-    uint8_t step;                       /* current table index while ramping */
-    uint16_t nco_divider_full;          /* nominal (1x) NCO divider */
+    uint8_t step;                           /* current table index while ramping */
+    uint16_t nco_divider_full;              /* nominal (1x) NCO divider */
     uint16_t nco_divider[TAPE_START_STEPS]; /* precomputed ramp, slow -> fast */
-    uint32_t last_tick_ms;              /* base time for the current step */
+    uint32_t last_tick_ms;                  /* base time for the current step */
 } tape_start_t;
 
 /* Builds the ramp table for `full_divider` and parks the state in IDLE. */

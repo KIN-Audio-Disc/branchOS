@@ -25,7 +25,8 @@ void SEGGER_RTT_Init(void) {
 }
 
 uint32_t SEGGER_RTT_Write(uint32_t channel, const void *pData, uint32_t len) {
-    if (channel >= SEGGER_RTT_MAX_NUM_UP_BUFFERS) return 0;
+    if (channel >= SEGGER_RTT_MAX_NUM_UP_BUFFERS)
+        return 0;
 
     SEGGER_RTT_BUFFER_UP *pBuf = &s_rtt_cb.aUp[channel];
     const char *pSrc = (const char *)pData;
@@ -35,12 +36,14 @@ uint32_t SEGGER_RTT_Write(uint32_t channel, const void *pData, uint32_t len) {
 
     while (remaining > 0) {
         uint32_t avail = size - wrOff;
-        if (avail > remaining) avail = remaining;
+        if (avail > remaining)
+            avail = remaining;
         memcpy(pBuf->pBuffer + wrOff, pSrc, avail);
         pSrc += avail;
         wrOff += avail;
         remaining -= avail;
-        if (wrOff >= size) wrOff = 0;
+        if (wrOff >= size)
+            wrOff = 0;
     }
     pBuf->WrOff = wrOff;
     return len;

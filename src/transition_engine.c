@@ -7,8 +7,7 @@
 
 /* Internal state now lives directly in transition_engine_t (see header). */
 
-void transition_engine_init(transition_engine_t *engine,
-                            const transition_audio_ops_t *ops,
+void transition_engine_init(transition_engine_t *engine, const transition_audio_ops_t *ops,
                             const transition_config_t *config) {
     if (engine == NULL) {
         return;
@@ -77,8 +76,7 @@ static void start_entry(transition_engine_t *s, const transition_entry_t *entry)
     s->state = TRANSITION_STATE_PLAYING;
 }
 
-void transition_engine_start_side(transition_engine_t *engine,
-                                  const transition_entry_t *entry,
+void transition_engine_start_side(transition_engine_t *engine, const transition_entry_t *entry,
                                   uint32_t side_duration_ms) {
     transition_engine_t *s = engine;
     if (s == NULL || entry == NULL) {
@@ -95,8 +93,7 @@ void transition_engine_start_side(transition_engine_t *engine,
     start_entry(s, entry);
 }
 
-void transition_engine_advance(transition_engine_t *engine,
-                               const transition_entry_t *next,
+void transition_engine_advance(transition_engine_t *engine, const transition_entry_t *next,
                                uint32_t side_duration_ms) {
     transition_engine_t *s = engine;
     if (s == NULL) {
@@ -108,10 +105,9 @@ void transition_engine_advance(transition_engine_t *engine,
      * convention that the sequencer passes the entry duration by leaving
      * end_ms/start_ms populated in `current` and calling this at EOF. */
     if (s->current.end_ms != 0U) {
-        s->side_used_ms +=
-            (s->current.end_ms >= s->current.start_ms)
-                ? (uint64_t)(s->current.end_ms - s->current.start_ms)
-                : 0U;
+        s->side_used_ms += (s->current.end_ms >= s->current.start_ms)
+                               ? (uint64_t)(s->current.end_ms - s->current.start_ms)
+                               : 0U;
     } else {
         /* Unknown duration: count the entry as its trim length when known,
          * else as a single unit so the side never fills spuriously. */
@@ -134,14 +130,12 @@ void transition_engine_advance(transition_engine_t *engine,
      * worst case of one more unit so we never overrun. */
     uint64_t next_dur = 0U;
     if (next->end_ms != 0U) {
-        next_dur = (next->end_ms >= next->start_ms)
-                       ? (uint64_t)(next->end_ms - next->start_ms)
-                       : 0U;
+        next_dur =
+            (next->end_ms >= next->start_ms) ? (uint64_t)(next->end_ms - next->start_ms) : 0U;
     } else {
         next_dur = 1U;
     }
-    if (side_duration_ms != 0U &&
-        s->side_used_ms + next_dur > side_duration_ms &&
+    if (side_duration_ms != 0U && s->side_used_ms + next_dur > side_duration_ms &&
         s->side_used_ms != 0U) {
         if (s->ops != NULL && s->ops->stop != NULL) {
             s->ops->stop();
@@ -214,8 +208,7 @@ bool transition_engine_pump(transition_engine_t *engine, uint32_t frames) {
         int16_t buf_a[256 * 2] = {0};
         int16_t buf_b[256 * 2] = {0};
         const uint32_t got = ops->decode_pair(buf_a, buf_b, frames);
-        const uint32_t buffer_ms =
-            (got * 1000U + 47999U) / 48000U;
+        const uint32_t buffer_ms = (got * 1000U + 47999U) / 48000U;
 
         if (s->fade_total_ms == 0U) {
             s->fade_total_ms = 1U;
@@ -224,13 +217,10 @@ bool transition_engine_pump(transition_engine_t *engine, uint32_t frames) {
         const float gain_a =
             s->fade_remaining_ms == 0U
                 ? 0.0f
-                : (1.0f - transition_curve_gain(s->config.curve, elapsed,
-                                                s->fade_total_ms));
-        const float gain_b =
-            transition_curve_gain(s->config.curve, elapsed, s->fade_total_ms);
+                : (1.0f - transition_curve_gain(s->config.curve, elapsed, s->fade_total_ms));
+        const float gain_b = transition_curve_gain(s->config.curve, elapsed, s->fade_total_ms);
         for (uint32_t i = 0U; i < got * 2U; i++) {
-            const float mixed =
-                (float)buf_a[i] * gain_a + (float)buf_b[i] * gain_b;
+            const float mixed = (float)buf_a[i] * gain_a + (float)buf_b[i] * gain_b;
             int32_t v = (int32_t)mixed;
             if (v > 32767) {
                 v = 32767;
@@ -300,13 +290,10 @@ void transition_engine_finish_gap(transition_engine_t *engine) {
     finish_gap(s);
 }
 
-transition_stop_reason_t transition_engine_stopped_reason(
-    const transition_engine_t *engine) {
-    return engine == NULL ? TRANSITION_STOP_ERROR
-                          : engine->stop_reason;
+transition_stop_reason_t transition_engine_stopped_reason(const transition_engine_t *engine) {
+    return engine == NULL ? TRANSITION_STOP_ERROR : engine->stop_reason;
 }
 
 transition_state_t transition_engine_state(const transition_engine_t *engine) {
-    return engine == NULL ? TRANSITION_STATE_IDLE
-                          : engine->state;
+    return engine == NULL ? TRANSITION_STATE_IDLE : engine->state;
 }

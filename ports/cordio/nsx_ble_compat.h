@@ -7,8 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "am_mcu_apollo.h"
 #include "FreeRTOS.h"
+#include "am_mcu_apollo.h"
 #include "task.h"
 
 #define NSX_BLE_COMPAT_H

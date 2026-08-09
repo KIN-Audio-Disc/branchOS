@@ -22,8 +22,7 @@ void mixtape_sequencer_init(const mixtape_seq_config_t *config) {
     memset(&s_seq, 0, sizeof(s_seq));
     s_seq.state = MIXTAPE_SEQ_IDLE;
     s_seq.path_fn = (config != NULL) ? config->path_fn : NULL;
-    transition_engine_init(&s_seq.engine,
-                           (config != NULL) ? config->audio_ops : NULL,
+    transition_engine_init(&s_seq.engine, (config != NULL) ? config->audio_ops : NULL,
                            (config != NULL) ? &config->config : NULL);
 }
 
@@ -144,8 +143,7 @@ bool mixtape_sequencer_pump(uint32_t frames) {
         return true;
     }
 
-    const transition_stop_reason_t reason =
-        transition_engine_stopped_reason(&s_seq.engine);
+    const transition_stop_reason_t reason = transition_engine_stopped_reason(&s_seq.engine);
     if (reason == TRANSITION_STOP_ERROR) {
         s_seq.state = MIXTAPE_SEQ_ERROR;
         return false;

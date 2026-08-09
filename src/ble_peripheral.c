@@ -85,8 +85,12 @@ static wsfTimer_t s_hil_heartbeat_timer;
  * 8=tx_power, 9=start_service. */
 static int s_ble_diag_stage;
 static int s_ble_diag_status;
-int ap510_ble_diag_stage(void) { return s_ble_diag_stage; }
-int ap510_ble_diag_status(void) { return s_ble_diag_status; }
+int ap510_ble_diag_stage(void) {
+    return s_ble_diag_stage;
+}
+int ap510_ble_diag_status(void) {
+    return s_ble_diag_status;
+}
 
 static const ns_ble_device_info_t s_device_info = {
     .manufacturerName = "Ambiq",

@@ -12,8 +12,8 @@
 #define AP510_KDP_JPEG_DECODE_H
 
 #include <stdbool.h>
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
     uint16_t width;
@@ -29,9 +29,8 @@ typedef struct {
  * target_w/target_h: 0 means decode at native size.
  * Returns false on corrupt JPEG or buffer too small.
  */
-bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
-                     uint16_t *rgb565_buffer, uint16_t buffer_stride,
-                     uint16_t target_w, uint16_t target_h,
+bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size, uint16_t *rgb565_buffer,
+                     uint16_t buffer_stride, uint16_t target_w, uint16_t target_h,
                      jpeg_info_t *info);
 
 /* Query JPEG dimensions without full decode. */

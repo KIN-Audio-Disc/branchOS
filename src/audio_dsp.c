@@ -8,8 +8,7 @@ static const float k_default_band_freq[AUDIO_DSP_BAND_COUNT] = {
     100.0f, 500.0f, 1000.0f, 3000.0f, 5000.0f, 10000.0f,
 };
 
-static float clampf_band(float value, float lo, float hi)
-{
+static float clampf_band(float value, float lo, float hi) {
     if (value < lo) {
         return lo;
     }
@@ -20,40 +19,38 @@ static float clampf_band(float value, float lo, float hi)
 }
 
 /* Fills `dsp->bands` from the named preset; does not rebuild the plan. */
-static void apply_preset(audio_dsp_t *dsp, audio_dsp_preset_id_t preset)
-{
+static void apply_preset(audio_dsp_t *dsp, audio_dsp_preset_id_t preset) {
     audio_dsp_band_params_t bands[AUDIO_DSP_BAND_COUNT] = {0};
 
     switch (preset) {
-        case AUDIO_DSP_PRESET_FLAT:
-            /* All bands stay DISABLED (zero-init). */
-            break;
-        case AUDIO_DSP_PRESET_WARM:
-            bands[AUDIO_DSP_BAND_LOW_SHELF] = (audio_dsp_band_params_t){
-                .freq_hz = 300.0f,
-                .gain_db = 3.0f,
-                .q = 0.7f,
-                .type = AIC3204_PEQ_BAND_LOW_SHELF,
-            };
-            break;
-        case AUDIO_DSP_PRESET_BRIGHT:
-            bands[AUDIO_DSP_BAND_HIGH_SHELF] = (audio_dsp_band_params_t){
-                .freq_hz = 3000.0f,
-                .gain_db = 3.0f,
-                .q = 0.7f,
-                .type = AIC3204_PEQ_BAND_HIGH_SHELF,
-            };
-            break;
-        default:
-            break;
+    case AUDIO_DSP_PRESET_FLAT:
+        /* All bands stay DISABLED (zero-init). */
+        break;
+    case AUDIO_DSP_PRESET_WARM:
+        bands[AUDIO_DSP_BAND_LOW_SHELF] = (audio_dsp_band_params_t){
+            .freq_hz = 300.0f,
+            .gain_db = 3.0f,
+            .q = 0.7f,
+            .type = AIC3204_PEQ_BAND_LOW_SHELF,
+        };
+        break;
+    case AUDIO_DSP_PRESET_BRIGHT:
+        bands[AUDIO_DSP_BAND_HIGH_SHELF] = (audio_dsp_band_params_t){
+            .freq_hz = 3000.0f,
+            .gain_db = 3.0f,
+            .q = 0.7f,
+            .type = AIC3204_PEQ_BAND_HIGH_SHELF,
+        };
+        break;
+    default:
+        break;
     }
 
     memcpy(dsp->bands, bands, sizeof(dsp->bands));
     dsp->preset = preset;
 }
 
-void audio_dsp_init(audio_dsp_t *dsp)
-{
+void audio_dsp_init(audio_dsp_t *dsp) {
     if (dsp == NULL) {
         return;
     }
@@ -64,8 +61,7 @@ void audio_dsp_init(audio_dsp_t *dsp)
     (void)audio_dsp_build(dsp, AUDIO_DSP_DEFAULT_SAMPLE_RATE_HZ);
 }
 
-bool audio_dsp_set_preset(audio_dsp_t *dsp, audio_dsp_preset_id_t preset)
-{
+bool audio_dsp_set_preset(audio_dsp_t *dsp, audio_dsp_preset_id_t preset) {
     if (dsp == NULL || preset >= AUDIO_DSP_PRESET_COUNT) {
         return false;
     }
@@ -76,8 +72,7 @@ bool audio_dsp_set_preset(audio_dsp_t *dsp, audio_dsp_preset_id_t preset)
     return true;
 }
 
-audio_dsp_preset_id_t audio_dsp_next_preset(audio_dsp_t *dsp)
-{
+audio_dsp_preset_id_t audio_dsp_next_preset(audio_dsp_t *dsp) {
     if (dsp == NULL) {
         return AUDIO_DSP_PRESET_FLAT;
     }
@@ -88,8 +83,7 @@ audio_dsp_preset_id_t audio_dsp_next_preset(audio_dsp_t *dsp)
     return next;
 }
 
-const char *audio_dsp_preset_name(audio_dsp_preset_id_t preset)
-{
+const char *audio_dsp_preset_name(audio_dsp_preset_id_t preset) {
     static const char *const k_names[AUDIO_DSP_PRESET_COUNT] = {
         "Flat",
         "Warm",
@@ -102,8 +96,7 @@ const char *audio_dsp_preset_name(audio_dsp_preset_id_t preset)
     return k_names[preset];
 }
 
-bool audio_dsp_set_advanced(audio_dsp_t *dsp, const audio_dsp_band_params_t *bands)
-{
+bool audio_dsp_set_advanced(audio_dsp_t *dsp, const audio_dsp_band_params_t *bands) {
     if (dsp == NULL) {
         return false;
     }
@@ -127,12 +120,8 @@ bool audio_dsp_set_advanced(audio_dsp_t *dsp, const audio_dsp_band_params_t *ban
     return true;
 }
 
-bool audio_dsp_set_band(audio_dsp_t *dsp,
-                        audio_dsp_band_id_t band,
-                        float freq_hz,
-                        float gain_db,
-                        float q)
-{
+bool audio_dsp_set_band(audio_dsp_t *dsp, audio_dsp_band_id_t band, float freq_hz, float gain_db,
+                        float q) {
     if (dsp == NULL || band >= AUDIO_DSP_BAND_COUNT) {
         return false;
     }
@@ -148,16 +137,14 @@ bool audio_dsp_set_band(audio_dsp_t *dsp,
 }
 
 const audio_dsp_band_params_t *audio_dsp_get_band(const audio_dsp_t *dsp,
-                                                  audio_dsp_band_id_t band)
-{
+                                                  audio_dsp_band_id_t band) {
     if (dsp == NULL || band >= AUDIO_DSP_BAND_COUNT) {
         return NULL;
     }
     return &dsp->bands[band];
 }
 
-bool audio_dsp_build(audio_dsp_t *dsp, float sample_rate_hz)
-{
+bool audio_dsp_build(audio_dsp_t *dsp, float sample_rate_hz) {
     if (dsp == NULL) {
         return false;
     }
@@ -178,20 +165,17 @@ bool audio_dsp_build(audio_dsp_t *dsp, float sample_rate_hz)
     return dsp->plan_valid;
 }
 
-const aic3204_peq_plan_t *audio_dsp_get_plan(const audio_dsp_t *dsp)
-{
+const aic3204_peq_plan_t *audio_dsp_get_plan(const audio_dsp_t *dsp) {
     if (dsp == NULL || !dsp->plan_valid) {
         return NULL;
     }
     return &dsp->peq_plan;
 }
 
-audio_dsp_mode_t audio_dsp_get_mode(const audio_dsp_t *dsp)
-{
+audio_dsp_mode_t audio_dsp_get_mode(const audio_dsp_t *dsp) {
     return (dsp != NULL) ? dsp->mode : AUDIO_DSP_MODE_PRESET;
 }
 
-audio_dsp_preset_id_t audio_dsp_get_preset(const audio_dsp_t *dsp)
-{
+audio_dsp_preset_id_t audio_dsp_get_preset(const audio_dsp_t *dsp) {
     return (dsp != NULL) ? dsp->preset : AUDIO_DSP_PRESET_FLAT;
 }

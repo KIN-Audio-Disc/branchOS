@@ -203,7 +203,7 @@ static void test_entry_add_and_get(void) {
     test_cdc_reset();
     test_cdc_feed_line("MIXTAPE-GET 1");
     assert(capture_contains("Test"));
-    assert(capture_contains("1")); /* entry_count */
+    assert(capture_contains("1"));  /* entry_count */
     assert(capture_contains("42")); /* track_id */
 
     /* The entry is in the store. */

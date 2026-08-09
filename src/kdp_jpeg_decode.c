@@ -23,12 +23,19 @@ typedef struct {
 } bits_t;
 
 static void br_init(bits_t *b, const uint8_t *buf, size_t len) {
-    b->buf = buf; b->len = len; b->pos = 0;
-    b->left = 0; b->acc = 0; b->err = false;
+    b->buf = buf;
+    b->len = len;
+    b->pos = 0;
+    b->left = 0;
+    b->acc = 0;
+    b->err = false;
 }
 
 static uint8_t br_byte(bits_t *b) {
-    if (b->pos >= b->len) { b->err = true; return 0; }
+    if (b->pos >= b->len) {
+        b->err = true;
+        return 0;
+    }
     return b->buf[b->pos++];
 }
 
@@ -43,11 +50,17 @@ static uint32_t br_read(bits_t *b, uint8_t n) {
     for (i = 0; i < n; i++) {
         if (b->left == 0) {
             uint8_t c = br_byte(b);
-            if (b->err) return 0;
+            if (b->err)
+                return 0;
             if (c == 0xFF) {
                 uint8_t nx = br_byte(b);
-                if (b->err) return 0;
-                if (nx != 0x00) { b->pos -= 2; b->err = true; return 0; }
+                if (b->err)
+                    return 0;
+                if (nx != 0x00) {
+                    b->pos -= 2;
+                    b->err = true;
+                    return 0;
+                }
             }
             b->acc = c;
             b->left = 8;
@@ -77,16 +90,10 @@ typedef struct {
 } comp_t;
 
 /* ---- Zigzag order ---- */
-static const uint8_t ZZ[64] = {
-     0,  1,  8, 16,  9,  2,  3, 10,
-    17, 24, 32, 25, 18, 11,  4,  5,
-    12, 19, 26, 33, 40, 48, 41, 34,
-    27, 20, 13,  6,  7, 14, 21, 28,
-    35, 42, 49, 56, 57, 50, 43, 36,
-    29, 22, 15, 23, 30, 37, 44, 51,
-    58, 59, 52, 45, 38, 31, 39, 46,
-    53, 60, 61, 54, 47, 55, 62, 63
-};
+static const uint8_t ZZ[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,
+                               12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6,  7,  14, 21, 28,
+                               35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+                               58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
 
 /* ---- IDCT (integer-only) ---- */
 /* Canonical Loeffler 8×8 IDCT (libjpeg jidctint.c, DCT_ISLOW). Verified
@@ -127,23 +134,23 @@ static void idct8(const int16_t q[64], int16_t out[64]) {
         int32_t tmp0, tmp1, tmp2, tmp3;
         int32_t tmp10, tmp11, tmp12, tmp13;
 
-        if (q[ctr*8+1] == 0 && q[ctr*8+2] == 0 && q[ctr*8+3] == 0 &&
-            q[ctr*8+4] == 0 && q[ctr*8+5] == 0 && q[ctr*8+6] == 0 &&
-            q[ctr*8+7] == 0) {
-            int32_t dcval = (int32_t)((uint32_t)q[ctr*8+0] << IDCT_PASS1_BITS);
+        if (q[ctr * 8 + 1] == 0 && q[ctr * 8 + 2] == 0 && q[ctr * 8 + 3] == 0 &&
+            q[ctr * 8 + 4] == 0 && q[ctr * 8 + 5] == 0 && q[ctr * 8 + 6] == 0 &&
+            q[ctr * 8 + 7] == 0) {
+            int32_t dcval = (int32_t)((uint32_t)q[ctr * 8 + 0] << IDCT_PASS1_BITS);
             wsptr[0] = wsptr[1] = wsptr[2] = wsptr[3] = dcval;
             wsptr[4] = wsptr[5] = wsptr[6] = wsptr[7] = dcval;
             continue;
         }
 
         /* Even part. */
-        z2 = q[ctr*8+2];
-        z3 = q[ctr*8+6];
+        z2 = q[ctr * 8 + 2];
+        z3 = q[ctr * 8 + 6];
         z1 = IDCT_MULT(z2 + z3, FIX_0_541196100);
         tmp2 = z1 + IDCT_MULT(z3, -FIX_1_847759065);
         tmp3 = z1 + IDCT_MULT(z2, FIX_0_765366865);
-        z2 = q[ctr*8+0];
-        z3 = q[ctr*8+4];
+        z2 = q[ctr * 8 + 0];
+        z3 = q[ctr * 8 + 4];
         tmp0 = (int32_t)((uint32_t)(z2 + z3) << IDCT_CONST_BITS);
         tmp1 = (int32_t)((uint32_t)(z2 - z3) << IDCT_CONST_BITS);
         tmp10 = tmp0 + tmp3;
@@ -152,10 +159,10 @@ static void idct8(const int16_t q[64], int16_t out[64]) {
         tmp12 = tmp1 - tmp2;
 
         /* Odd part. */
-        tmp0 = q[ctr*8+7];
-        tmp1 = q[ctr*8+5];
-        tmp2 = q[ctr*8+3];
-        tmp3 = q[ctr*8+1];
+        tmp0 = q[ctr * 8 + 7];
+        tmp1 = q[ctr * 8 + 5];
+        tmp2 = q[ctr * 8 + 3];
+        tmp3 = q[ctr * 8 + 1];
         z1 = tmp0 + tmp3;
         z2 = tmp1 + tmp2;
         z3 = tmp0 + tmp2;
@@ -177,14 +184,22 @@ static void idct8(const int16_t q[64], int16_t out[64]) {
         tmp3 += z1 + z4;
 
         /* Final output stage. */
-        wsptr[0] = (tmp10 + tmp3 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[7] = (tmp10 - tmp3 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[1] = (tmp11 + tmp2 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[6] = (tmp11 - tmp2 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[2] = (tmp12 + tmp1 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[5] = (tmp12 - tmp1 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[3] = (tmp13 + tmp0 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
-        wsptr[4] = (tmp13 - tmp0 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >> (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[0] = (tmp10 + tmp3 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[7] = (tmp10 - tmp3 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[1] = (tmp11 + tmp2 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[6] = (tmp11 - tmp2 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[2] = (tmp12 + tmp1 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[5] = (tmp12 - tmp1 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[3] = (tmp13 + tmp0 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
+        wsptr[4] = (tmp13 - tmp0 + (1 << (IDCT_CONST_BITS - IDCT_PASS1_BITS - 1))) >>
+                   (IDCT_CONST_BITS - IDCT_PASS1_BITS);
     }
 
     /* Pass 2: process columns. */
@@ -193,30 +208,30 @@ static void idct8(const int16_t q[64], int16_t out[64]) {
         int32_t tmp0, tmp1, tmp2, tmp3;
         int32_t tmp10, tmp11, tmp12, tmp13;
 
-        if (workspace[ctr+8] == 0 && workspace[ctr+16] == 0 &&
-            workspace[ctr+24] == 0 && workspace[ctr+32] == 0 &&
-            workspace[ctr+40] == 0 && workspace[ctr+48] == 0 &&
-            workspace[ctr+56] == 0) {
-            int32_t dcval = (workspace[ctr] + (1 << (IDCT_PASS1_BITS + 2))) >> (IDCT_PASS1_BITS + 3);
-            out[0*8+ctr] = (int16_t)dcval;
-            out[1*8+ctr] = (int16_t)dcval;
-            out[2*8+ctr] = (int16_t)dcval;
-            out[3*8+ctr] = (int16_t)dcval;
-            out[4*8+ctr] = (int16_t)dcval;
-            out[5*8+ctr] = (int16_t)dcval;
-            out[6*8+ctr] = (int16_t)dcval;
-            out[7*8+ctr] = (int16_t)dcval;
+        if (workspace[ctr + 8] == 0 && workspace[ctr + 16] == 0 && workspace[ctr + 24] == 0 &&
+            workspace[ctr + 32] == 0 && workspace[ctr + 40] == 0 && workspace[ctr + 48] == 0 &&
+            workspace[ctr + 56] == 0) {
+            int32_t dcval =
+                (workspace[ctr] + (1 << (IDCT_PASS1_BITS + 2))) >> (IDCT_PASS1_BITS + 3);
+            out[0 * 8 + ctr] = (int16_t)dcval;
+            out[1 * 8 + ctr] = (int16_t)dcval;
+            out[2 * 8 + ctr] = (int16_t)dcval;
+            out[3 * 8 + ctr] = (int16_t)dcval;
+            out[4 * 8 + ctr] = (int16_t)dcval;
+            out[5 * 8 + ctr] = (int16_t)dcval;
+            out[6 * 8 + ctr] = (int16_t)dcval;
+            out[7 * 8 + ctr] = (int16_t)dcval;
             continue;
         }
 
         /* Even part. */
-        z2 = workspace[ctr+16];
-        z3 = workspace[ctr+48];
+        z2 = workspace[ctr + 16];
+        z3 = workspace[ctr + 48];
         z1 = IDCT_MULT(z2 + z3, FIX_0_541196100);
         tmp2 = z1 + IDCT_MULT(z3, -FIX_1_847759065);
         tmp3 = z1 + IDCT_MULT(z2, FIX_0_765366865);
-        z2 = workspace[ctr+0];
-        z3 = workspace[ctr+32];
+        z2 = workspace[ctr + 0];
+        z3 = workspace[ctr + 32];
         tmp0 = (int32_t)((uint32_t)(z2 + z3) << IDCT_CONST_BITS);
         tmp1 = (int32_t)((uint32_t)(z2 - z3) << IDCT_CONST_BITS);
         tmp10 = tmp0 + tmp3;
@@ -225,10 +240,10 @@ static void idct8(const int16_t q[64], int16_t out[64]) {
         tmp12 = tmp1 - tmp2;
 
         /* Odd part. */
-        tmp0 = workspace[ctr+56];
-        tmp1 = workspace[ctr+40];
-        tmp2 = workspace[ctr+24];
-        tmp3 = workspace[ctr+8];
+        tmp0 = workspace[ctr + 56];
+        tmp1 = workspace[ctr + 40];
+        tmp2 = workspace[ctr + 24];
+        tmp3 = workspace[ctr + 8];
         z1 = tmp0 + tmp3;
         z2 = tmp1 + tmp2;
         z3 = tmp0 + tmp2;
@@ -250,14 +265,30 @@ static void idct8(const int16_t q[64], int16_t out[64]) {
         tmp3 += z1 + z4;
 
         /* Final output stage (undo PASS1_BITS and the /8). */
-        out[0*8+ctr] = (int16_t)(((tmp10 + tmp3 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[7*8+ctr] = (int16_t)(((tmp10 - tmp3 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[1*8+ctr] = (int16_t)(((tmp11 + tmp2 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[6*8+ctr] = (int16_t)(((tmp11 - tmp2 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[2*8+ctr] = (int16_t)(((tmp12 + tmp1 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[5*8+ctr] = (int16_t)(((tmp12 - tmp1 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[3*8+ctr] = (int16_t)(((tmp13 + tmp0 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
-        out[4*8+ctr] = (int16_t)(((tmp13 - tmp0 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >> (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[0 * 8 + ctr] =
+            (int16_t)(((tmp10 + tmp3 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[7 * 8 + ctr] =
+            (int16_t)(((tmp10 - tmp3 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[1 * 8 + ctr] =
+            (int16_t)(((tmp11 + tmp2 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[6 * 8 + ctr] =
+            (int16_t)(((tmp11 - tmp2 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[2 * 8 + ctr] =
+            (int16_t)(((tmp12 + tmp1 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[5 * 8 + ctr] =
+            (int16_t)(((tmp12 - tmp1 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[3 * 8 + ctr] =
+            (int16_t)(((tmp13 + tmp0 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
+        out[4 * 8 + ctr] =
+            (int16_t)(((tmp13 - tmp0 + (1 << (IDCT_CONST_BITS + IDCT_PASS1_BITS + 2))) >>
+                       (IDCT_CONST_BITS + IDCT_PASS1_BITS + 3)));
     }
 }
 
@@ -272,28 +303,38 @@ static inline uint16_t ycbcr565(int y, int cb, int cr) {
     int r = y + ((cr * 359) >> 8);
     int g = y - ((cb * 88) >> 8) - ((cr * 182) >> 8);
     int b = y + ((cb * 454) >> 8);
-    if (r < 0) r = 0; else if (r > 255) r = 255;
-    if (g < 0) g = 0; else if (g > 255) g = 255;
-    if (b < 0) b = 0; else if (b > 255) b = 255;
+    if (r < 0)
+        r = 0;
+    else if (r > 255)
+        r = 255;
+    if (g < 0)
+        g = 0;
+    else if (g > 255)
+        g = 255;
+    if (b < 0)
+        b = 0;
+    else if (b > 255)
+        b = 255;
     return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
 /* ---- Marker helpers ---- */
 static bool skip_seg(bits_t *b) {
     uint16_t len = br_u16be(b);
-    if (b->err || len < 2) return false;
+    if (b->err || len < 2)
+        return false;
     b->pos += (size_t)(len - 2);
     return !b->err;
 }
 
 /* ---- Canonical Huffman table (proper build) ---- */
 typedef struct {
-    uint8_t  counts[16];
+    uint8_t counts[16];
     uint16_t symbols[256];
-    uint32_t first_code[16];  /* minimum canonical code for each bit length */
-    uint16_t val_offset[16];  /* index into symbols[] for first symbol at each bit length */
-    uint8_t  maxbits;
-    bool     valid;
+    uint32_t first_code[16]; /* minimum canonical code for each bit length */
+    uint16_t val_offset[16]; /* index into symbols[] for first symbol at each bit length */
+    uint8_t maxbits;
+    bool valid;
 } huff_t;
 
 static bool huff_build(huff_t *h, const uint8_t *counts, const uint8_t *syms) {
@@ -303,7 +344,8 @@ static bool huff_build(huff_t *h, const uint8_t *counts, const uint8_t *syms) {
     memset(h, 0, sizeof(*h));
     for (i = 0; i < 16; i++) {
         h->counts[i] = counts[i];
-        if (counts[i] && (i + 1) > h->maxbits) h->maxbits = (uint8_t)(i + 1);
+        if (counts[i] && (i + 1) > h->maxbits)
+            h->maxbits = (uint8_t)(i + 1);
     }
     for (i = 0; i < 16; i++) {
         h->first_code[i] = code;
@@ -311,7 +353,8 @@ static bool huff_build(huff_t *h, const uint8_t *counts, const uint8_t *syms) {
         total += counts[i];
         code = (code + counts[i]) << 1;
     }
-    if (total > 256) return false;
+    if (total > 256)
+        return false;
     for (i = 0; i < (uint8_t)total; i++) {
         h->symbols[i] = (uint16_t)syms[i];
     }
@@ -325,13 +368,13 @@ static int huff_sym(const huff_t *h, bits_t *b) {
     uint8_t len;
     for (len = 1; len <= 16; len++) {
         uint32_t bit = br_read(b, 1);
-        if (b->err) return -1;
+        if (b->err)
+            return -1;
         code = (code << 1) | bit;
         if (h->counts[len - 1] != 0) {
             if (code >= h->first_code[len - 1] &&
                 code < h->first_code[len - 1] + h->counts[len - 1]) {
-                uint16_t idx = h->val_offset[len - 1] +
-                               (uint16_t)(code - h->first_code[len - 1]);
+                uint16_t idx = h->val_offset[len - 1] + (uint16_t)(code - h->first_code[len - 1]);
                 return (int)h->symbols[idx];
             }
         }
@@ -346,9 +389,11 @@ static bool parse_dqt(bits_t *b, quant_t qt[4]) {
     while (b->pos < end && !b->err) {
         uint8_t pid = br_byte(b);
         uint8_t tid = pid & 0x0F;
-        if (tid >= 4) return false;
+        if (tid >= 4)
+            return false;
         uint8_t k;
-        for (k = 0; k < 64; k++) qt[tid].table[k] = br_byte(b);
+        for (k = 0; k < 64; k++)
+            qt[tid].table[k] = br_byte(b);
         qt[tid].valid = true;
     }
     return !b->err;
@@ -362,30 +407,41 @@ static bool parse_dht(bits_t *b, huff_t dc[4], huff_t ac[4]) {
         uint8_t info = br_byte(b);
         uint8_t cls = (info >> 4) & 0x0F;
         uint8_t tid = info & 0x0F;
-        if (tid >= 4) return false;
+        if (tid >= 4)
+            return false;
         uint8_t counts[16];
         uint8_t syms[256];
         uint8_t total = 0;
         uint8_t i;
-        for (i = 0; i < 16; i++) { counts[i] = br_byte(b); total += counts[i]; }
-        for (i = 0; i < total; i++) syms[i] = br_byte(b);
-        if (cls == 0) { if (!huff_build(&dc[tid], counts, syms)) return false; }
-        else          { if (!huff_build(&ac[tid], counts, syms)) return false; }
+        for (i = 0; i < 16; i++) {
+            counts[i] = br_byte(b);
+            total += counts[i];
+        }
+        for (i = 0; i < total; i++)
+            syms[i] = br_byte(b);
+        if (cls == 0) {
+            if (!huff_build(&dc[tid], counts, syms))
+                return false;
+        } else {
+            if (!huff_build(&ac[tid], counts, syms))
+                return false;
+        }
     }
     return !b->err;
 }
 
 /* ---- Parse SOF0 ---- */
-static bool parse_sof0(bits_t *b, uint16_t *w, uint16_t *h, uint8_t *nc,
-                       comp_t comps[3]) {
+static bool parse_sof0(bits_t *b, uint16_t *w, uint16_t *h, uint8_t *nc, comp_t comps[3]) {
     uint16_t len = br_u16be(b);
     (void)len;
     uint8_t prec = br_byte(b);
-    if (prec != 8) return false;
+    if (prec != 8)
+        return false;
     *h = (uint16_t)br_u16be(b);
     *w = (uint16_t)br_u16be(b);
     *nc = br_byte(b);
-    if (*nc > 3) return false;
+    if (*nc > 3)
+        return false;
     uint8_t i;
     for (i = 0; i < *nc; i++) {
         comps[i].id = br_byte(b);
@@ -403,7 +459,8 @@ static bool parse_sos(bits_t *b, comp_t comps[3], uint8_t nc) {
     uint16_t len = br_u16be(b);
     (void)len;
     uint8_t cnt = br_byte(b);
-    if (cnt != nc) return false;
+    if (cnt != nc)
+        return false;
     uint8_t i;
     for (i = 0; i < cnt; i++) {
         uint8_t cid = br_byte(b);
@@ -431,14 +488,15 @@ static bool decode_ac(bits_t *b, const huff_t *h, int16_t blk[64]) {
         int sym = huff_sym(h, b);
         if (b->err || sym < 0) {
 #ifdef JPEG_DEBUG
-            fprintf(stderr, "[DEC] AC huff_sym FAIL at pos=%u sym=%d err=%d left=%u pos=%zu\n",
-                    pos, sym, b->err, b->left, b->pos);
+            fprintf(stderr, "[DEC] AC huff_sym FAIL at pos=%u sym=%d err=%d left=%u pos=%zu\n", pos,
+                    sym, b->err, b->left, b->pos);
 #endif
             return false;
         }
-        if (sym == 0) break; /* EOB */
+        if (sym == 0)
+            break; /* EOB */
         uint8_t run = (uint8_t)(sym >> 4);
-        uint8_t sz  = (uint8_t)(sym & 0x0F);
+        uint8_t sz = (uint8_t)(sym & 0x0F);
         pos += run;
         if (pos >= 64) {
 #ifdef JPEG_DEBUG
@@ -449,8 +507,7 @@ static bool decode_ac(bits_t *b, const huff_t *h, int16_t blk[64]) {
         uint32_t val = br_read(b, sz);
         if (b->err) {
 #ifdef JPEG_DEBUG
-            fprintf(stderr, "[DEC] AC br_read FAIL at pos=%u sym=0x%02X sz=%u\n",
-                    pos, sym, sz);
+            fprintf(stderr, "[DEC] AC br_read FAIL at pos=%u sym=0x%02X sz=%u\n", pos, sym, sz);
 #endif
             return false;
         }
@@ -468,40 +525,47 @@ static bool decode_ac(bits_t *b, const huff_t *h, int16_t blk[64]) {
 /* ---- Public: info ---- */
 bool kdp_jpeg_info(const uint8_t *jpeg_data, size_t jpeg_size, jpeg_info_t *info) {
     bits_t b;
-    if (!jpeg_data || jpeg_size < 4 || !info) return false;
-    if (jpeg_data[0] != 0xFF || jpeg_data[1] != 0xD8) return false;
+    if (!jpeg_data || jpeg_size < 4 || !info)
+        return false;
+    if (jpeg_data[0] != 0xFF || jpeg_data[1] != 0xD8)
+        return false;
     br_init(&b, jpeg_data, jpeg_size);
     b.pos = 2;
     while (b.pos < jpeg_size && !b.err) {
-        while (b.pos < jpeg_size && b.buf[b.pos] != 0xFF) b.pos++;
-        if (b.pos >= jpeg_size) break;
+        while (b.pos < jpeg_size && b.buf[b.pos] != 0xFF)
+            b.pos++;
+        if (b.pos >= jpeg_size)
+            break;
         uint16_t m = br_u16be(&b);
-        if (m == 0xFFD9) break;
-        if (m == 0xFFD8) continue;
+        if (m == 0xFFD9)
+            break;
+        if (m == 0xFFD8)
+            continue;
         if (m == 0xFFC0) {
-            comp_t comps[3]; uint8_t nc;
+            comp_t comps[3];
+            uint8_t nc;
             if (parse_sof0(&b, &info->width, &info->height, &nc, comps)) {
                 info->components = nc;
                 uint8_t mh = 1, mv = 1, i;
                 for (i = 0; i < nc; i++) {
-                    if (comps[i].hsamp > mh) mh = comps[i].hsamp;
-                    if (comps[i].vsamp > mv) mv = comps[i].vsamp;
+                    if (comps[i].hsamp > mh)
+                        mh = comps[i].hsamp;
+                    if (comps[i].vsamp > mv)
+                        mv = comps[i].vsamp;
                 }
-                info->subsampling = (mh == 2 && mv == 2) ? 2
-                                  : (mh == 2 && mv == 1) ? 1 : 0;
+                info->subsampling = (mh == 2 && mv == 2) ? 2 : (mh == 2 && mv == 1) ? 1 : 0;
                 return true;
             }
         }
-        if (!skip_seg(&b)) break;
+        if (!skip_seg(&b))
+            break;
     }
     return false;
 }
 
 /* ---- Public: decode ---- */
-bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
-                     uint16_t *out, uint16_t stride,
-                     uint16_t tw, uint16_t th,
-                     jpeg_info_t *info) {
+bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size, uint16_t *out, uint16_t stride,
+                     uint16_t tw, uint16_t th, jpeg_info_t *info) {
     bits_t b;
     quant_t qt[4];
     huff_t dc[4], ac[4];
@@ -511,11 +575,16 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
     uint8_t i;
     bool got_sof = false, got_sos = false;
 
-    if (!jpeg_data || jpeg_size < 4 || !out) return false;
-    if (tw == 0) tw = 240;
-    if (th == 0) th = 240;
-    if (stride == 0) stride = tw;
-    if (jpeg_data[0] != 0xFF || jpeg_data[1] != 0xD8) return false;
+    if (!jpeg_data || jpeg_size < 4 || !out)
+        return false;
+    if (tw == 0)
+        tw = 240;
+    if (th == 0)
+        th = 240;
+    if (stride == 0)
+        stride = tw;
+    if (jpeg_data[0] != 0xFF || jpeg_data[1] != 0xD8)
+        return false;
 
     memset(qt, 0, sizeof(qt));
     memset(dc, 0, sizeof(dc));
@@ -527,37 +596,48 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
 
     /* Pass 1: parse markers until SOS. */
     while (b.pos < jpeg_size && !b.err) {
-        while (b.pos < jpeg_size && b.buf[b.pos] != 0xFF) b.pos++;
-        if (b.pos >= jpeg_size) break;
+        while (b.pos < jpeg_size && b.buf[b.pos] != 0xFF)
+            b.pos++;
+        if (b.pos >= jpeg_size)
+            break;
         uint16_t m = br_u16be(&b);
-        if (m == 0xFFD9 || m == 0x0000) break;
-        if (m == 0xFFD8 || (m >= 0xFFD0 && m <= 0xFFD7)) continue;
+        if (m == 0xFFD9 || m == 0x0000)
+            break;
+        if (m == 0xFFD8 || (m >= 0xFFD0 && m <= 0xFFD7))
+            continue;
         if (m == 0xFFC0) {
-            if (!parse_sof0(&b, &w, &h, &nc, comps)) return false;
+            if (!parse_sof0(&b, &w, &h, &nc, comps))
+                return false;
             got_sof = true;
             for (i = 0; i < nc; i++) {
-                if (comps[i].hsamp > maxh) maxh = comps[i].hsamp;
-                if (comps[i].vsamp > maxv) maxv = comps[i].vsamp;
+                if (comps[i].hsamp > maxh)
+                    maxh = comps[i].hsamp;
+                if (comps[i].vsamp > maxv)
+                    maxv = comps[i].vsamp;
             }
         } else if (m == 0xFFDB) {
-            if (!parse_dqt(&b, qt)) return false;
+            if (!parse_dqt(&b, qt))
+                return false;
         } else if (m == 0xFFC4) {
-            if (!parse_dht(&b, dc, ac)) return false;
+            if (!parse_dht(&b, dc, ac))
+                return false;
         } else if (m == 0xFFDA) {
-            if (!parse_sos(&b, comps, nc)) return false;
+            if (!parse_sos(&b, comps, nc))
+                return false;
             got_sos = true;
             break;
         } else if (!skip_seg(&b)) {
             break;
         }
     }
-    if (!got_sof || !got_sos) return false;
+    if (!got_sof || !got_sos)
+        return false;
 
     if (info) {
-        info->width = w; info->height = h;
+        info->width = w;
+        info->height = h;
         info->components = nc;
-        info->subsampling = (maxh == 2 && maxv == 2) ? 2
-                          : (maxh == 2 && maxv == 1) ? 1 : 0;
+        info->subsampling = (maxh == 2 && maxv == 2) ? 2 : (maxh == 2 && maxv == 1) ? 1 : 0;
     }
 
     uint16_t mcu_w = (uint16_t)(maxh * 8);
@@ -571,7 +651,8 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
 
     for (uint16_t my = 0; my < mcu_rows; my++) {
         for (uint16_t mx = 0; mx < mcu_cols; mx++) {
-            for (i = 0; i < nc; i++) comps[i].dc_pred = 0;
+            for (i = 0; i < nc; i++)
+                comps[i].dc_pred = 0;
 
             /* Decode each component's blocks. */
             for (i = 0; i < nc; i++) {
@@ -586,7 +667,9 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
                         int dc_raw = huff_sym(&dc[comps[i].dc_ht], &b);
                         if (b.err || dc_raw < 0) {
 #ifdef JPEG_DEBUG
-                            fprintf(stderr, "[DEC] DC huff_sym FAIL MCU(%u,%u) comp=%d dc_ht=%d err=%d dc_raw=%d\n",
+                            fprintf(stderr,
+                                    "[DEC] DC huff_sym FAIL MCU(%u,%u) comp=%d dc_ht=%d err=%d "
+                                    "dc_raw=%d\n",
                                     mx, my, i, comps[i].dc_ht, b.err, dc_raw);
 #endif
                             return false;
@@ -594,17 +677,19 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
                         int16_t dc_val = 0;
                         if (dc_raw > 0) {
                             uint32_t v = br_read(&b, (uint8_t)dc_raw);
-                            if (b.err) return false;
+                            if (b.err)
+                                return false;
                             dc_val = (v < (1U << (dc_raw - 1)))
-                                ? (int16_t)(int32_t)((int32_t)v - ((1 << dc_raw) - 1))
-                                : (int16_t)(uint16_t)v;
+                                         ? (int16_t)(int32_t)((int32_t)v - ((1 << dc_raw) - 1))
+                                         : (int16_t)(uint16_t)v;
                         }
                         dc_val += comps[i].dc_pred;
                         comps[i].dc_pred = dc_val;
 
                         /* AC */
                         int16_t acblk[64];
-                        if (!decode_ac(&b, &ac[comps[i].ac_ht], acblk)) return false;
+                        if (!decode_ac(&b, &ac[comps[i].ac_ht], acblk))
+                            return false;
 
                         /* Dequantize + zigzag reorder.
                          * acblk[] is in NATURAL order (decode_ac fills
@@ -624,7 +709,8 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
                         /* Store into component buffer. */
                         if (i == 0) {
                             uint8_t idx = (uint8_t)(dy * hv + dx);
-                            if (idx < 4) memcpy(yblk[idx], pix, sizeof(pix));
+                            if (idx < 4)
+                                memcpy(yblk[idx], pix, sizeof(pix));
                         } else if (i == 1) {
                             memcpy(cbblk, pix, sizeof(pix));
                         } else {
@@ -639,7 +725,8 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
                 for (uint16_t px = 0; px < mcu_w; px++) {
                     uint16_t sx = (uint16_t)(mx * mcu_w + px);
                     uint16_t sy = (uint16_t)(my * mcu_h + py);
-                    if (sx >= w || sy >= h) continue;
+                    if (sx >= w || sy >= h)
+                        continue;
 
                     /* Y from the appropriate sub-block. */
                     uint8_t ybix = 0;
@@ -649,7 +736,8 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
                         ybix = (uint8_t)(px / 8);
                     else if (maxv == 2)
                         ybix = (uint8_t)(py / 8);
-                    if (ybix > 3) ybix = 3;
+                    if (ybix > 3)
+                        ybix = 3;
                     int yv = (int)yblk[ybix][(py & 7) * 8 + (px & 7)] + 128;
                     /* The IDCT outputs centered samples (Y-128, Cb-128,
                      * Cr-128); add 128 to recover the 0..255 JFIF range. */
@@ -657,20 +745,32 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size,
                     /* Chroma: subsampled position. */
                     uint8_t cy = (uint8_t)(py / maxv);
                     uint8_t cx = (uint8_t)(px / maxh);
-                    if (cy > 7) cy = 7;
-                    if (cx > 7) cx = 7;
+                    if (cy > 7)
+                        cy = 7;
+                    if (cx > 7)
+                        cx = 7;
                     int cbv = (nc > 1) ? ((int)cbblk[cy * 8 + cx] + 128) : 128;
                     int crv = (nc > 2) ? ((int)crblk[cy * 8 + cx] + 128) : 128;
 
-                    if (yv < 0) yv = 0; else if (yv > 255) yv = 255;
-                    if (cbv < 0) cbv = 0; else if (cbv > 255) cbv = 255;
-                    if (crv < 0) crv = 0; else if (crv > 255) crv = 255;
+                    if (yv < 0)
+                        yv = 0;
+                    else if (yv > 255)
+                        yv = 255;
+                    if (cbv < 0)
+                        cbv = 0;
+                    else if (cbv > 255)
+                        cbv = 255;
+                    if (crv < 0)
+                        crv = 0;
+                    else if (crv > 255)
+                        crv = 255;
 
                     uint16_t rgb = ycbcr565(yv, cbv - 128, crv - 128);
 
                     uint16_t dx, dy;
                     if (tw == w && th == h) {
-                        dx = sx; dy = sy;
+                        dx = sx;
+                        dy = sy;
                     } else {
                         dx = (uint16_t)((uint32_t)sx * (uint32_t)tw / (uint32_t)w);
                         dy = (uint16_t)((uint32_t)sy * (uint32_t)th / (uint32_t)h);
