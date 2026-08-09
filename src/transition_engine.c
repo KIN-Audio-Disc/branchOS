@@ -7,6 +7,18 @@
 
 /* Internal state now lives directly in transition_engine_t (see header). */
 
+/*
+ * Crossfade mix scratch. The device runs exactly one transition engine (the
+ * mixtape sequencer embeds it in a file-static singleton and the pump is
+ * driven only by the single audio task), so the 2 x 1 KiB PCM buffers for the
+ * double-decode mix live at file scope instead of on the stack. That keeps
+ * transition_engine_pump() within the 2048-byte stack-frame budget in
+ * config/memory-budgets.json. Both buffers are fully rewritten by
+ * decode_pair() before every read, so no state persists across pumps.
+ */
+static int16_t s_crossfade_buf_a[256 * 2] = {0};
+static int16_t s_crossfade_buf_b[256 * 2] = {0};
+
 void transition_engine_init(transition_engine_t *engine, const transition_audio_ops_t *ops,
                             const transition_config_t *config) {
     if (engine == NULL) {
@@ -205,9 +217,9 @@ bool transition_engine_pump(transition_engine_t *engine, uint32_t frames) {
             s->state = TRANSITION_STATE_PLAYING;
             return true;
         }
-        int16_t buf_a[256 * 2] = {0};
-        int16_t buf_b[256 * 2] = {0};
-        const uint32_t got = ops->decode_pair(buf_a, buf_b, frames);
+        /* Mix into the file-scope scratch (see declaration above) instead of
+         * 2 x 1 KiB stack arrays, keeping the pump under the stack budget. */
+        const uint32_t got = ops->decode_pair(s_crossfade_buf_a, s_crossfade_buf_b, frames);
         const uint32_t buffer_ms = (got * 1000U + 47999U) / 48000U;
 
         if (s->fade_total_ms == 0U) {
@@ -220,7 +232,8 @@ bool transition_engine_pump(transition_engine_t *engine, uint32_t frames) {
                 : (1.0f - transition_curve_gain(s->config.curve, elapsed, s->fade_total_ms));
         const float gain_b = transition_curve_gain(s->config.curve, elapsed, s->fade_total_ms);
         for (uint32_t i = 0U; i < got * 2U; i++) {
-            const float mixed = (float)buf_a[i] * gain_a + (float)buf_b[i] * gain_b;
+            const float mixed =
+                (float)s_crossfade_buf_a[i] * gain_a + (float)s_crossfade_buf_b[i] * gain_b;
             int32_t v = (int32_t)mixed;
             if (v > 32767) {
                 v = 32767;
@@ -228,7 +241,7 @@ bool transition_engine_pump(transition_engine_t *engine, uint32_t frames) {
             if (v < -32768) {
                 v = -32768;
             }
-            buf_a[i] = (int16_t)v;
+            s_crossfade_buf_a[i] = (int16_t)v;
         }
         if (s->fade_remaining_ms > buffer_ms) {
             s->fade_remaining_ms -= buffer_ms;
