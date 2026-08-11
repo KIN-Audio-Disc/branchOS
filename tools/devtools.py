@@ -102,15 +102,46 @@ def find_jlink_library(root=None, override=None):
 
 
 def symbol_address(elf_path, name):
-    """Resolve a symbol address from an ELF's .symtab via nm.
+    """Resolve a symbol address from the build's linker map, falling back to nm.
 
-    Prefer this over hardcoded addresses: the image layout moves between
-    builds, and every stale hardcoded address silently returns wrong data.
+    The GNU ld map file (.map) is a build artifact that lists every symbol's
+    address, so resolution needs zero external binaries in the common case.
+    Only the map file is consulted; if it is missing (no build yet), nm is
+    used as a fallback. Prefer this over hardcoded addresses: the image layout
+    moves between builds, and every stale hardcoded address silently returns
+    wrong data.
+
+    Map format (per symbol, two lines):
+        .bss.s_advertising
+                0x20020909        0x1 CMakeFiles/.../ble_peripheral.c.obj
     """
     elf = pathlib.Path(elf_path)
+    map_file = elf.with_suffix(".map")
+    if map_file.exists():
+        lines = map_file.read_text().splitlines()
+        for i, line in enumerate(lines):
+            # Section header line: " .bss.symbol" / " .text.symbol" / " .data.symbol"
+            stripped = line.strip()
+            if not stripped.startswith("."):
+                continue
+            # Symbol name is everything after the SECOND dot (section.symbol).
+            dot = stripped.find(".", 1)
+            if dot < 0:
+                continue
+            sym = stripped[dot + 1 :].strip()
+            if sym != name:
+                continue
+            # The address is on the next non-empty line.
+            for j in range(i + 1, min(i + 4, len(lines))):
+                nxt = lines[j].strip()
+                if not nxt:
+                    continue
+                if nxt.startswith("0x"):
+                    return int(nxt.split()[0], 16)
+                break
     nm = shutil.which("arm-none-eabi-nm")
     if nm is None:
-        raise RuntimeError("arm-none-eabi-nm not found; cannot resolve symbol addresses")
+        raise RuntimeError(f"arm-none-eabi-nm not found and {map_file} is missing")
     result = subprocess.run([nm, "-n", str(elf)], capture_output=True, text=True)
     for line in result.stdout.splitlines():
         fields = line.split()

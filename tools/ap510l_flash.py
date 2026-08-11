@@ -8,10 +8,8 @@ import math
 import pathlib
 import struct
 import time
-
 import pylink
 from devtools import arm_pack_root, file_sha256, find_jlink_library, tool_versions
-from elftools.elf.elffile import ELFFile
 
 LOAD_BASE = 0x20000000
 STATIC_BASE = LOAD_BASE + 0x1D0
@@ -135,6 +133,10 @@ def validate_target(jlink, allow_unsupported=False):
 
 
 def load_flm(path):
+    # pyelftools is only needed for FLM parsing (flashing), not for debug;
+    # import lazily so the debug path (arachnid.py) never pulls it in.
+    from elftools.elf.elffile import ELFFile
+
     with path.open("rb") as stream:
         elf = ELFFile(stream)
         image = bytearray()
