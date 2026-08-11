@@ -1,4 +1,5 @@
 #include "kin_mirror.h"
+#include "kin_live.h"
 #include "kin_sync.h"
 
 #include <dirent.h>
@@ -675,6 +676,12 @@ static Texture2D s_mirror_tex;
 static bool s_mirror_tex_valid;
 static char s_mirror_error[256];
 
+/* Live BLE mirror source (see kin_live.h / tools/kdp_ble_bridge.py). */
+static kin_live_t s_live;
+static bool s_live_started;
+static bool s_live_want_connect;
+static int s_live_fed_total;
+
 static int find_fixtures_dir(char *out, size_t cap) {
     const char *env = getenv("KDP_FIXTURES_DIR");
     if (env && env[0]) {
@@ -821,6 +828,21 @@ static void mirror_update_texture(void) {
     }
 }
 
+static void mirror_ensure_texture(void) {
+    if (s_mirror_tex_valid) return;
+    static uint8_t black[KIN_MIRROR_CANVAS_PIXELS * 4];
+    memset(black, 0, sizeof(black));
+    Image img = {0};
+    img.data = black;
+    img.width = KIN_MIRROR_CANVAS_WIDTH;
+    img.height = KIN_MIRROR_CANVAS_HEIGHT;
+    img.mipmaps = 1;
+    img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+    s_mirror_tex = LoadTextureFromImage(img);
+    SetTextureFilter(s_mirror_tex, TEXTURE_FILTER_POINT);
+    s_mirror_tex_valid = true;
+}
+
 static void mirror_restart(void) {
     if (!s_mirror_loaded) return;
     kin_mirror_init(&s_mirror);
@@ -960,8 +982,27 @@ static void draw_mirror(void) {
     int x = SIDE + 24, y = 32;
     DrawText("Mirror", x, y, 28, C_MAIN);
     y += 40;
-    DrawText("KDP display list replay (tests/fixtures/kdp)", x, y, 13, C_DIM);
+    DrawText("KDP display list — fixture replay or live BLE bridge", x, y, 13, C_DIM);
     y += 22;
+
+    /* Drain live chunks into the mirror every frame. */
+    if (s_live_started) {
+        int fed = kin_live_poll(&s_live, &s_mirror);
+        s_live_fed_total += fed;
+        if (fed > 0) {
+            mirror_ensure_texture();
+            const uint16_t *cv = kin_mirror_canvas(&s_mirror);
+            static uint8_t rgba[KIN_MIRROR_CANVAS_PIXELS * 4];
+            for (size_t i = 0; i < KIN_MIRROR_CANVAS_PIXELS; i++) {
+                uint16_t p = cv[i];
+                rgba[i * 4 + 0] = (uint8_t)(((p >> 11) & 0x1F) * 255 / 31);
+                rgba[i * 4 + 1] = (uint8_t)(((p >> 5) & 0x3F) * 255 / 63);
+                rgba[i * 4 + 2] = (uint8_t)((p & 0x1F) * 255 / 31);
+                rgba[i * 4 + 3] = 255;
+            }
+            UpdateTexture(s_mirror_tex, rgba);
+        }
+    }
 
     if (s_fixture_count == 0) {
         DrawText("No fixtures found. Create tests/fixtures/kdp/", x, y, 14, C_DIM);
@@ -1009,10 +1050,31 @@ static void draw_mirror(void) {
     Rectangle rb = {(float)(x + 160), (float)cy, 84, 30};
     DrawRectangleRounded(rb, 0.4f, 4, C_BLUE);
     DrawText("Restart", (int)rb.x + 12, (int)rb.y + 8, 13, WHITE);
+    Rectangle lb = {(float)(x + 252), (float)cy, 110, 30};
+    DrawRectangleRounded(lb, 0.4f, 4, s_live_started ? C_GREEN : C_BLUE);
+    DrawText(s_live_started ? "Live BLE: ON" : "Live BLE", (int)lb.x + 14, (int)lb.y + 8, 13,
+             WHITE);
 
     if (!s_mirror_loaded) {
         DrawText("Select a fixture to start.", x, cy + 40, 14, C_DIM);
-        return;
+    }
+    if (CheckCollisionPointRec(GetMousePosition(), lb) && IsMouseButtonPressed(0)) {
+        if (s_live_started) {
+            kin_live_stop(&s_live);
+            s_live_started = false;
+            s_live_fed_total = 0;
+        } else {
+            const char *bridge = KIN_LIVE_BRIDGE;
+            if (kin_live_start(&s_live, "/tmp/kin-kdp.sock", bridge) == 0) {
+                s_live_started = true;
+                s_live_fed_total = 0;
+                kin_mirror_init(&s_mirror);
+                mirror_restart();
+            } else {
+                snprintf(s_mirror_error, sizeof(s_mirror_error),
+                         "live bridge failed to start");
+            }
+        }
     }
     if (CheckCollisionPointRec(GetMousePosition(), pb) && IsMouseButtonPressed(0)) {
         if (!s_mirror_playing && s_mirror_data_off >= s_mirror_data_len) mirror_restart();
@@ -1048,15 +1110,29 @@ static void draw_mirror(void) {
     /* Status + stats. */
     int sx = (int)pos.x;
     int sy = (int)pos.y + (int)(240 * scale) + 14;
-    snprintf(s_mirror_status, sizeof(s_mirror_status), "%s  |  frame %llu  |  presented %llu"
-             "  incomplete %llu  dropped %llu  ops %llu",
-             s_mirror_playing ? "playing" : "paused",
-             (unsigned long long)kin_mirror_frame_index(&s_mirror),
-             (unsigned long long)st->frames_presented,
-             (unsigned long long)st->frames_incomplete, (unsigned long long)st->stale_dropped,
-             (unsigned long long)st->ops_decoded);
+    if (s_live_started) {
+        snprintf(s_mirror_status, sizeof(s_mirror_status),
+                 "LIVE %s  |  chunks %d  |  presented %llu  incomplete %llu  dropped %llu",
+                 kin_live_is_connected(&s_live) ? "connected" : "connecting…",
+                 s_live_fed_total,
+                 (unsigned long long)st->frames_presented,
+                 (unsigned long long)st->frames_incomplete,
+                 (unsigned long long)st->stale_dropped);
+    } else {
+        snprintf(s_mirror_status, sizeof(s_mirror_status), "%s  |  frame %llu  |  presented %llu"
+                 "  incomplete %llu  dropped %llu  ops %llu",
+                 s_mirror_playing ? "playing" : "paused",
+                 (unsigned long long)kin_mirror_frame_index(&s_mirror),
+                 (unsigned long long)st->frames_presented,
+                 (unsigned long long)st->frames_incomplete, (unsigned long long)st->stale_dropped,
+                 (unsigned long long)st->ops_decoded);
+    }
     DrawText(s_mirror_status, sx, sy, 13, C_MAIN);
     sy += 20;
+    if (s_live_started) {
+        DrawText(s_live.diagnostics, sx, sy, 12, C_DIM);
+        sy += 18;
+    }
     if (s_mirror_json[0]) {
         draw_wrapped_text(s_mirror_json, sx, sy, W - sx - 24, 12, 9);
     }
@@ -1178,6 +1254,7 @@ int main(void) {
 
     if (s_edit_index >= 0) commit_edit();
     if (s_device.connected) kin_device_disconnect(&s_device);
+    if (s_live_started) kin_live_stop(&s_live);
     if (s_mirror_tex_valid) UnloadTexture(s_mirror_tex);
     if (s_mirror_data) free(s_mirror_data);
     CloseWindow();

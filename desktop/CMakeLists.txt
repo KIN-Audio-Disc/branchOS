@@ -20,6 +20,7 @@ target_compile_options(kin-mirror PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_executable(kin-sync MACOSX_BUNDLE
     main.c
     kin_sync.c
+    kin_live.c
 )
 
 set_target_properties(kin-sync PROPERTIES
@@ -35,6 +36,13 @@ set_target_properties(kin-sync PROPERTIES
 target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_directories(kin-sync PRIVATE ${RAYLIB_LIBRARY_DIRS})
 target_link_libraries(kin-sync PRIVATE kin-mirror ${RAYLIB_LIBRARIES})
+
+# The live mirror spawns tools/kdp_ble_bridge.py; resolve it relative to the
+# repo root so the .app works from anywhere.
+target_compile_definitions(kin-sync PRIVATE
+    KIN_LIVE_BRIDGE="${CMAKE_CURRENT_SOURCE_DIR}/../tools/kdp_ble_bridge.py")
+find_package(Threads REQUIRED)
+target_link_libraries(kin-sync PRIVATE Threads::Threads)
 
 set(ICON_SRC "${CMAKE_CURRENT_SOURCE_DIR}/build/AppIcon.icns")
 set(ICON_DST "${CMAKE_CURRENT_BINARY_DIR}/${APP_NAME}.app/Contents/Resources/AppIcon.icns")

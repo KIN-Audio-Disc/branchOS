@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ble_radio_health  # noqa: E402
 import cm4_readmem  # noqa: E402
 import devtools  # noqa: E402
+import kdp_ble_bridge  # noqa: E402
 
 
 class SymbolAddressTests(unittest.TestCase):
@@ -118,6 +119,32 @@ class WedgeVerdictTests(unittest.TestCase):
     def test_not_advertising_when_host_off(self):
         self.assertEqual(ble_radio_health.verdict(0, False), "NOT_ADVERTISING")
         self.assertEqual(ble_radio_health.verdict(0, True), "NOT_ADVERTISING")
+
+
+class BridgeProtocolTests(unittest.TestCase):
+    """The KIN Sync live-mirror wire protocol (tools/kdp_ble_bridge.py)."""
+
+    def test_kdp_chunk_message(self):
+        chunk = bytes([0x01, 0x02, 0x03, 0x00, 0xAA, 0xBB])
+        msg = kdp_ble_bridge.encode_msg(kdp_ble_bridge.MSG_KDP, chunk)
+        self.assertEqual(msg[0], ord("K"))
+        self.assertEqual(msg[1:], chunk)
+
+    def test_diag_message(self):
+        msg = kdp_ble_bridge.encode_msg(kdp_ble_bridge.MSG_DIAG, b"STATE connected mtu=247")
+        self.assertEqual(msg[0], ord("D"))
+        self.assertEqual(msg[1:], b"STATE connected mtu=247")
+
+    def test_decode_roundtrip(self):
+        chunk = bytes([0x00, 0x01, 0x01, 0x01, 0x10, 0x20])
+        msg = kdp_ble_bridge.encode_msg(kdp_ble_bridge.MSG_KDP, chunk)
+        msg_type, payload, consumed = kdp_ble_bridge.decode_msg(msg)
+        self.assertEqual(msg_type, kdp_ble_bridge.MSG_KDP)
+        self.assertEqual(payload, chunk)
+        self.assertEqual(consumed, len(msg))
+
+    def test_decode_empty(self):
+        self.assertEqual(kdp_ble_bridge.decode_msg(b""), (None, None, 0))
 
 
 if __name__ == "__main__":
