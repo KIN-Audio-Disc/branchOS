@@ -76,27 +76,21 @@ static void player_circle(wasm_exec_env_t execution_environment, int32_t centre_
  * the KDP stream, so the mirror shows exactly what the panel paints.
  */
 static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
-                        int32_t font_id, int32_t size_px, int32_t rgba, uint32_t utf8_offset,
+                        int32_t font_id, int32_t size_px, int32_t rgba, const char *text,
                         int32_t bytes) {
-    wasm_module_inst_t instance = wasm_runtime_get_module_inst(execution_environment);
-    const char *text;
+    (void)execution_environment;
 
-    if (bytes <= 0) {
+    if (bytes <= 0 || text == NULL) {
         return;
     }
     /*
-     * The offset comes from untrusted guest code, so it must be bounds-checked
-     * against the sandbox before it is turned into a native pointer. Without
-     * this a sketch could read arbitrary firmware memory straight onto the wire.
+     * WAMR's wasm_runtime_invoke_native() already translated the '*' pointer
+     * parameter from a guest linear-memory offset to a native address and
+     * bounds-checked it against the sandbox (the trailing '~' supplies the
+     * length). Do NOT call validate_app_addr()/addr_app_to_native() again
+     * here - that would validate a host address as a guest offset and always
+     * fail.
      */
-    if (!wasm_runtime_validate_app_addr(instance, utf8_offset, (uint32_t)bytes)) {
-        return;
-    }
-    text = (const char *)wasm_runtime_addr_app_to_native(instance, utf8_offset);
-    if (text == NULL) {
-        return;
-    }
-
     display_service_text(x, y, (uint8_t)font_id, (uint8_t)size_px, (uint32_t)rgba, text,
                          (size_t)bytes);
 }
@@ -224,9 +218,8 @@ static bool wasm_resource_panel_image(const kdp_resource_job_t *jobs, uint8_t lo
 
 static void player_resource_register(wasm_exec_env_t execution_environment, int32_t resource_id,
                                      int32_t kind, int32_t format, int32_t lod_count,
-                                     uint32_t lods_offset) {
+                                     const player_resource_lod_t *descs) {
     wasm_module_inst_t instance = wasm_runtime_get_module_inst(execution_environment);
-    const uint8_t *descs;
     uint8_t i;
 
     if (lod_count < 1 || lod_count > (int32_t)KDP_RESOURCE_SENDER_MAX_LODS) {
@@ -242,20 +235,18 @@ static void player_resource_register(wasm_exec_env_t execution_environment, int3
         format != (int32_t)KDP_RES_FMT_JPEG && format != (int32_t)KDP_RES_FMT_PNG) {
         return;
     }
-
-    /*
-     * Bounds-check the descriptor table against the sandbox before touching
-     * it, exactly like player_text does for its string: the guest could point
-     * anywhere in (or out of) linear memory.
-     */
-    if (!wasm_runtime_validate_app_addr(
-            instance, lods_offset, (uint64_t)lod_count * (uint64_t)sizeof(player_resource_lod_t))) {
-        return;
-    }
-    descs = (const uint8_t *)wasm_runtime_addr_app_to_native(instance, lods_offset);
     if (descs == NULL) {
         return;
     }
+
+    /*
+     * WAMR's wasm_runtime_invoke_native() already translated the '*' pointer
+     * parameter (the descriptor table) from a guest linear-memory offset to a
+     * native address before calling us - do NOT validate/translate `descs`
+     * again. The per-LOD payload_offset fields inside each descriptor are
+     * guest offsets the sketch stored via (uintptr_t) casts, so those ARE
+     * validated and translated below.
+     */
 
     /* Pass 1: validate every descriptor and guest payload range up front, so
      * a bad chain is rejected whole and the manager never sees a partial job. */
@@ -265,7 +256,7 @@ static void player_resource_register(wasm_exec_env_t execution_environment, int3
         uint32_t payload_offset;
         int32_t length;
 
-        wasm_resource_lod_read(&descs[(size_t)i * sizeof(player_resource_lod_t)], &width, &height,
+        wasm_resource_lod_read((const uint8_t *)&descs[(size_t)i], &width, &height,
                                &payload_offset, &length);
         if (width <= 0 || height <= 0 || width > 0xFFFF || height > 0xFFFF || length <= 0 ||
             length > (int32_t)WASM_RESOURCE_MAX_LOD_BYTES) {
@@ -279,7 +270,7 @@ static void player_resource_register(wasm_exec_env_t execution_environment, int3
     /* Pass 2: copy each payload into firmware-owned static storage and build
      * the job chain the resource manager will stream. */
     for (i = 0U; i < (uint8_t)lod_count; ++i) {
-        const uint8_t *desc = &descs[(size_t)i * sizeof(player_resource_lod_t)];
+        const uint8_t *desc = (const uint8_t *)&descs[(size_t)i];
         const uint8_t *src;
         int32_t width;
         int32_t height;

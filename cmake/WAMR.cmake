@@ -27,6 +27,7 @@ include("${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake")
 add_library(ap510_wamr STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_include_directories(ap510_wamr PUBLIC
     "${WAMR_ROOT_DIR}/core/iwasm/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../vendor/nsx-ambiq-sdk/modules/nsx-core/includes-api"
 )
 target_compile_options(ap510_wamr PRIVATE -w)
 target_link_libraries(ap510_wamr PUBLIC ap510::freertos)

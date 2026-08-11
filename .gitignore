@@ -75,3 +75,6 @@ desktop/build/
 
 # Personal opencode configuration (agents/ are tracked; local prefs are not)
 /opencode.json
+
+# Generated WASM sketches (make sketch)
+*.wasm

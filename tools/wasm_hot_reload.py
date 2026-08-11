@@ -64,15 +64,30 @@ def main():
         jlink.memory_write32(mailbox, [0, len(payload), checksum, 0])
         write_bytes(jlink, mailbox + MAILBOX_DATA_OFFSET, payload)
         jlink.memory_write32(mailbox, [STATE_READY])
-        jlink.restart()
+        # pylink's restart() can confuse this EVB's core (generic Cortex-M55
+        # mode cannot drive the reset pin reliably). Use the same SYSRESETREQ
+        # the flash tool uses, which restarts both cores together.
+        jlink.memory_write32(0xE000ED0C, [0x05FA0004])
 
         deadline = time.monotonic() + args.timeout
         state = STATE_READY
+        # After SYSRESETREQ the core is briefly inaccessible (the reset window);
+        # transient read failures are expected and must not abort the poll.
+        last_error = None
         while time.monotonic() < deadline:
-            state = jlink.memory_read32(mailbox, 1)[0]
+            try:
+                state = jlink.memory_read32(mailbox, 1)[0]
+                last_error = None
+            except Exception as error:
+                last_error = error
+                time.sleep(0.05)
+                continue
             if state in (STATE_SUCCESS, STATE_ERROR):
                 break
             time.sleep(0.02)
+
+        if last_error is not None and state not in (STATE_SUCCESS, STATE_ERROR):
+            raise RuntimeError(f"reading mailbox failed: {last_error}")
 
         result = jlink.memory_read32(mailbox + 12, 1)[0]
         if state == STATE_SUCCESS:
