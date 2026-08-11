@@ -1,0 +1,295 @@
+# AP510DL BLE Radio Recovery — Invisible-Advertising Wedge
+
+> **Date:** 2026-08-11 (continuation of the session documented in
+> `BLE_BRINGUP_INVESTIGATION.md` §12)
+> **Probe:** J-Link `1160003512`, board `AP510DLA-CBR`
+> **Build:** `build/gcc-release/ap510dl_template.bin` (unified creative + BLE
+> FreeRTOS image), controller BTDM v1.4.0 installed at `0x00594000`
+>
+> **Status: the device is advertising again.** The invisible-radio wedge is a
+> *controller runtime state* — not a Mac cache problem, not a transport
+> problem, and not a corrupted controller image. A clean `SYSRESETREQ`
+> restores advertising, verified twice this session. The device currently
+> advertises as **`KIN Media`** with the custom service UUID
+> `19b10000-0000-537e-4f6c-d104768a1214` at RSSI ≈ −58 dBm and is discoverable
+> from the host Mac.
+
+---
+
+## 1. Executive summary
+
+The symptom that opened this session — host Mac reports a fully healthy BLE
+bring-up (`[BLE-DIAG]` all green, `BLE advertising started as AP510DL-BLE`,
+controller adv-enable byte `0x3c1552` = 1) while no BLE scanner can see the
+device — is a **silent TX failure inside the CM4 controller's link layer**:
+
+- The controller's LL *software* advertising machinery is fully armed:
+  adv-enable latch = 1, adv slot state = 2 ("started"), the LL event node is
+  allocated and sitting in the software timer queue with a live deadline.
+- But the radio never emits: the host Mac (whose Bluetooth is demonstrably
+  healthy — it sees 55+ surrounding devices) does not receive a single ADV
+  packet.
+- The failure is inside the controller between the LL event dispatch and the
+  radio TX path. The `0x4801xxxx` radio-IP window that would show the TX
+  descriptor is not reliably reachable via the mailbox READ_MEM channel on
+  this boot (the documented §5 MPU/context limitation), so the exact faulting
+  stage was not observed; the runtime fingerprint is documented in §5 below.
+
+**Recovery (verified twice): a full `SYSRESETREQ`** — the same reset the flash
+tool issues at the end of `start_application()` — restores the radio to
+transmitting. Advertising comes back within seconds and persists through
+failed connection attempts. A physical power-off (USB unplug, ≥5 s) is the
+belt-and-braces version and should be used whenever a reset alone does not
+restore the advertisement.
+
+The wedge is **reproducible by debugger activity** (GDB halt + mailbox
+READ_MEM cycles — the documented §12 hazard) and was observed once after an
+abrupt connection termination; it is not a permanent fault, not a Mac-side
+filter, and not a corrupt controller image (H4 unnecessary).
+
+---
+
+## 2. Verdicts on H1–H4
+
+### H1 — macOS BLE cache / blacklist: ❌ DISPROVEN
+
+The Mac's Bluetooth is healthy: `system_profiler` shows it ON, and a 20 s
+active bleak scan saw **55 devices** including "Andreas's iPhone", multiple
+Samsung TVs/soundbars, Hue lamps, etc. — all within normal RSSI ranges. The
+AP510DL was **absent from that scan while the radio was silent**, and
+**present (as `KIN Media`, service UUID `19b10000…`, RSSI −52) after the
+recovery reset**.
+
+CoreBluetooth does not blacklist scan results; a cached/failed device still
+surfaces in discovery. The device's presence/absence in scan results tracks
+the radio's actual TX state, not the Mac's cache. A second-host check
+(nRF Connect / LightBlue on the iPhone) remains a worthwhile cross-check, but
+the Mac-side evidence is conclusive: when the radio emits, the Mac sees it.
+
+### H2 — RPMsg vring / IPC transport desync: ❌ DISPROVEN as the invisible-radio cause
+
+- Transport config intact: `g_sIpcBackend.shm_addr = 0x20080100`,
+  `shm_size = 0x3020`, `buffer_size = 704`.
+- HCI flows **both ways** throughout: `hciEvtStats` (`0x200240e8` — note: the
+  symbol **moved** from the previously recorded `0x200224e8`) showed
+  **134 → 274 command-completes** across the session, including the HCI
+  driver's 10 s watchdog heartbeat (`HciReadLocalVerInfoCmd`, ~1 per 10 s,
+  `ENABLE_BLE_HEARTBEAT` in `hci_drv_510L_radio.c`). `leMeta` stayed 0 — the
+  LL never produced connection/adv-report meta events, but that is a
+  *controller* behavior, not a transport failure.
+- The mailbox **READ_MEM reply channel** does degrade under repeated
+  halt-drain cycles (the §12 hazard: replies go stale, then stop fresh), which
+  can look like a transport problem. That is a probe artifact, not the radio
+  cause: after a clean reset the channel works again.
+- A desynced vring would stop commands from reaching the controller; it did
+  not (adv-enable byte was set, cmd-completes flowed). Rejected.
+
+### H3 — Controller advertising TX path wedged: ✅ CONFIRMED as the locus
+
+This is where the wedge lives. Evidence in §4–§5. The LL believes it is
+advertising; the radio does not transmit.
+
+### H4 — Controller image needs re-install: ❌ NOT NEEDED
+
+The installed image validates (type 3, v1.4.0, range `0x00594000–0x005fffff`)
+and — decisively — a **plain `SYSRESETREQ` restores advertising**. A corrupt
+image would not recover on reset. Re-installing the OTA is therefore not
+indicated for this symptom. (The earlier manual OTA-install failure at the
+reset-register write is a separate tooling issue; keep it in mind only if the
+image itself is ever implicated.)
+
+---
+
+## 3. The recovery procedure (verified)
+
+**When the device is invisible but the RTT log says `BLE advertising started`:**
+
+1. **Try the software reset first** — `SYSRESETREQ` restarts both cores and
+   the radio subsystem together:
+
+   ```python
+   import pylink
+   from pylink.enums import JLinkInterfaces
+   j = pylink.JLink(); j.open(1160003512)
+   j.set_tif(JLinkInterfaces.SWD); j.connect("Cortex-M55", speed=8000)
+   j.memory_write32(0xE000ED0C, [0x05FA0004])   # SCB AIRCR, VECTKEY | SYSRESETREQ
+   j.close()
+   ```
+
+   Equivalently: `JLINK_ROOT=/Applications/SEGGER/JLink_V962 .venv/bin/python -u tools/ap510l_flash.py --serial 1160003512 build/gcc-release/ap510dl_template.bin` (the flash tool ends with the same SYSRESETREQ), or `tools/rtt_log.py` **without** `--no-reset` (note: that reset path was flaky in this session; the pylink one-liner above was reliable).
+
+   Wait ~6–8 s for boot (bring-up is ~2 s slower due to
+   `am_bsp_low_power_init()`'s 2 s delay), then scan:
+   `BLE advertising started as AP510DL-BLE` in RTT and the device visible as
+   **`KIN Media`** from the Mac.
+
+2. **If a reset does not restore the advertisement**, do a **full physical
+   power-off**: disconnect USB and the J-Link debug connection, wait ≥5 s,
+   re-power. This drops every power domain including the radio subsystem and
+   clears all SRAM (the debugger/on-board probe must not hold the target in a
+   retained state). §12's hazard note said a power cycle was required for its
+   wedge; this session's wedge cleared with SYSRESETREQ alone, but the
+   physical power-off is the most thorough recovery.
+
+3. **Do not keep probing with GDB halt + mailbox READ_MEM cycles while the
+   device is healthy** — each probe cycle risks re-wedging the radio (§5 of
+   `BLE_BRINGUP_INVESTIGATION.md` §12). Read-only J-Link memory reads of M55
+   SRAM are safe; the mailbox READ_MEM channel is the risky one.
+
+---
+
+## 4. What "healthy" and "wedged" look like (live evidence)
+
+### Host side (M55, direct J-Link reads — safe)
+
+| State | Healthy | Wedged (invisible) |
+|---|---|---|
+| RTT | `[BLE-DIAG]` green, heartbeats print every 1 s | **identical** — the host cannot tell |
+| `s_advertising` | 1 | 1 |
+| `hciEvtStats@0x200240e8` cmdCmpl (byte 6) | incrementing (~1 per 10 s from the watchdog + boot commands) | incrementing |
+| `leMeta` (byte 18) | 0 (no connections/adv reports) | 0 |
+
+The M55 side is **identical** in both states. You cannot diagnose the wedge
+from the host.
+
+### Controller side (CM4, via mailbox READ_MEM — the risky channel)
+
+| Address | Field | Healthy (this session, post-reset; inferred from LL arming) | Wedged (observed) |
+|---|---|---|---|
+| `0x3c1552` | adv-enable latch (`ll_global + 0x392`) | 1 | **1** |
+| `0x3c128c` | adv slot 0 state (`slot0 + 0xcc`) | 2 (started) | **2** |
+| `0x3c1574` | LL event table entry 0 | non-NULL | **non-NULL (`0x3c59dc`)** |
+| `0x3c1754` | LL timer queue head | node linked | **node linked (next=prev=`0x3c59dc`)** |
+| `0x3c59dc+4` | LL event deadline | advances | **advances slowly (~49 ms over 3 s — the LL timer ISR is running)** |
+| `0x3c1244` | adv slot 0 ctx ptr (`slot0+0x84`) | non-NULL | **non-NULL (`0x3c4678`)** |
+| `0x3c16e8` | per-set ctx table | NULL | **NULL — and this is NORMAL for legacy adv** |
+
+Key decoding (from the v1.4.0 controller RE, live Ghidra project
+`ap510l_cm4`):
+
+- `le_set_adv_enable` (`0x21844`) sets the latch `0x3c1552 = 1`, then calls
+  `ll_evt_program_setup` (`0x308fc`) which allocates the LL event node
+  (stored in the table at `0x3c1574`), builds the radio event descriptor in
+  the `0x48010000` window, schedules it via `ll_timer_schedule`
+  (`0x424d0`, queue head `0x3c1754`), and sets slot state `0x3c128c = 2`.
+- `le_set_adv_params` (`0x214ec`) — the *legacy* LE_SET_ADV_PARAMS handler —
+  does **not** call `adv_set_create` (`0x3fe0c`). `adv_set_create` (which
+  allocates the 0x134-byte per-set ctx and stores it in the `0x3c16e8`
+  table) is only on the **extended-advertising** path. So a NULL `0x3c16e8`
+  table is expected for this Cordio legacy-adv configuration — it is **not**
+  the wedge.
+- The wedge fingerprint is therefore: **all LL software state is armed, the
+  timer ISR is alive, but the radio never transmits.** The failure sits
+  between the event dispatch and the radio TX (TX descriptor build /
+  radio-IP programming / RF path). The `0x4801xxxx` TX descriptor area
+  (`0x48010484 + ch*0x30`) is not reliably readable via READ_MEM on this boot
+  (a probe there faulted the CM4's IPC worker — the §5 MPU/context
+  limitation), so the exact faulting stage was not captured this session.
+
+---
+
+## 5. Why a "healthy bring-up" can still be a silent radio
+
+The host-side "advertising started" (ADV_STARTED, `s_advertising = 1`) only
+means the controller **accepted** LE_SET_ADV_ENABLE and returned success. The
+controller's LL then owns the radio entirely; the M55 has no visibility into
+whether ADV packets are actually going on the air. When the LL's TX path
+silently stops (wedge), the host keeps reporting "advertising started"
+forever. This is the same gap documented in §12 of
+`BLE_BRINGUP_INVESTIGATION.md` ("the host cannot tell").
+
+The wedge is triggered by debugger probing (GDB halt + mailbox READ_MEM
+cycles — reproduced at session start: the device was invisible and my earlier
+probes degraded the READ_MEM channel further) and was observed once following
+an abrupt connection termination (`DM_CONN_CLOSE_IND reason 0x13` followed by
+a host-side advertising restart; the restarted advertisement was silent). It
+does **not** recur on every connection attempt — two later timeout-style
+connect attempts left advertising intact.
+
+---
+
+## 6. Remaining blockers (honest statement)
+
+1. **Connectability is flaky.** Advertising works, but a host connection
+   attempt mostly times out (20 s `TimeoutError`), and once completed
+   (`Negotiated MTU 247` then `DM_CONN_CLOSE_IND reason 0x13` — the remote
+   dropped it, consistent with the known macOS TCC issue for Python bleak,
+   documented in `BLE_BRINGUP_INVESTIGATION.md` §0b). The §12 "CONNECT_IND
+   never reaches the radio RX path" finding was measured on a wedged boot;
+   on a healthy boot the link *can* complete. The connection path deserves its
+   own investigation with a TCC-permitted client (e.g. python.org framework
+   Python, or an iOS nRF Connect) rather than being conflated with the
+   advertising wedge.
+2. **The wedge is re-triggerable by debugger probing.** Any future
+   READ_MEM/mailbox investigation must budget for a SYSRESETREQ recovery at
+   the end and must not interpret a degraded READ_MEM channel as a target
+   failure.
+3. **Advertising output power/RSSI is variable** (observed −52 to −99 dBm at
+   ~1–2 m). Worth checking whether the controller's TX-power setting is being
+   applied consistently; not investigated this session.
+
+---
+
+## 7. Secondary finding — bond persistence is broken in this build
+
+Every boot this session logged:
+
+```
+[ERROR] bond persist failed: step=6 hal=0x4000c004 failures=1
+[WARN] bond first-time persist attempt 1/3 failed (MRAM warm-up)
+...
+[WARN] bond first-time persist still failing; identity kept in RAM, will retry on the next persist
+```
+
+Live MRAM at slot A (`0x00590000`): magic `"APLB"` + header written, commit
+word `0xc04d17ed` at `+0x1c` written, but **CRC at `+0x10..0x1c` left erased**
+(`ff ff ff ff`). Slot B fully erased. The persist flow in `src/bond_store.c`
+now individually reprograms the CRC word after the bulk pass (the §12 fix),
+yet the CRC still does not land — `ap510_bond_slot_validate()` rejects the
+slot every time, so **bonds never persist** (they survive only in RAM until
+the next boot). The §12 "continue with RAM identity" fix keeps BLE alive, so
+this does **not** block advertising, and the two slots are in application MRAM
+well below the controller image — but it is a real regression worth a
+dedicated investigation (why does `am_hal_mram_main_words_program` to
+`dest+0x10` not land while the commit write to `dest+0x1c` does?).
+
+---
+
+## 8. Exact next probes (if the wedge investigation continues)
+
+1. **Control read of a healthy TX path.** On a freshly-reset, advertising
+   board, read the radio TX descriptor area `0x48010484` via READ_MEM
+   *before* the channel degrades (single probe, `monitor go` + drain). If it
+   returns programmed descriptors, compare against the wedged state to locate
+   the exact failing stage. Do this with a SYSRESETREQ recovery budgeted.
+2. **Connectability from a TCC-permitted client** (python.org framework
+   Python, `NSBluetoothAlwaysUsageDescription` present, or iOS nRF Connect):
+   determine whether the flaky connect is a Mac TCC artifact or a real
+   controller issue.
+3. **TX power / RSSI stability:** read the controller's TX power config
+   (`vendor_set_tx_power_cfg` path) and compare against the `+4 dBm` host
+   setting; check whether RSSI variance tracks advertising interval or is
+   random.
+
+---
+
+## 9. Session log (evidence trail)
+
+1. 20 s Mac scan → 55 devices, AP510DL absent (radio silent). Mac BLE healthy.
+2. RTT capture → fresh boot, bring-up fully healthy, `BLE advertising
+   started`, bond persist failing at step 6.
+3. Verified `[BLE-DIAG]` hardcoded addresses all match this build's ELF
+   (report is genuine). `hciEvtStats`/`g_sIpcRxQueue` addresses were stale.
+4. `hciEvtStats@0x200240e8` → cmdCmpl 134→274, leMeta 0; watchdog heartbeat
+   identified (`HciReadLocalVerInfoCmd`, 10 s timer).
+5. Mailbox READ_MEM of CM4 LL state → the §4 table (latch 1, slot state 2,
+   event node queued, deadline advancing, per-set table NULL = normal).
+6. READ_MEM probes of `0x4801xxxx` faulted/desynced the reply channel
+   (documented hazard); cmdCmpl froze; channel recovered after reset.
+7. `SYSRESETREQ` → device visible as `KIN Media` @ −52/−54, stable across two
+   scans. Connection attempt negotiated MTU 247 then dropped
+   (`DM_CONN_CLOSE_IND 0x13`); host restarted advertising; device went
+   invisible again (6 scans).
+8. Second `SYSRESETREQ` → device visible again. Two timeout-style connect
+   attempts left advertising intact (14–17 detections, RSSI −58 to −65).
+9. Final state: **device advertising**, stable.
