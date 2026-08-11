@@ -15,6 +15,7 @@ ap510_ble_status_t ap510_ble_init(void);
 void ap510_ble_poll(void);
 void ap510_ble_idle(void);
 uint32_t ap510_ble_connection_count(void);
+void ap510_ble_print_diagnostics(void);
 
 /* Boot diagnostic: stage of ap510_ble_init() that failed (0=ok, see
  * ble_peripheral.c), probe-readable when SWO is unavailable. */

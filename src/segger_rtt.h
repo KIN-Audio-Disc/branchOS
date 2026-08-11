@@ -9,7 +9,7 @@
 
 #define SEGGER_RTT_MAX_NUM_UP_BUFFERS 1
 #define SEGGER_RTT_MAX_NUM_DOWN_BUFFERS 1
-#define SEGGER_RTT_BUFFER_SIZE 1024
+#define SEGGER_RTT_BUFFER_SIZE 8192
 
 /* Control block — J-Link scans SRAM for the "SEGGER RTT" signature */
 typedef struct {

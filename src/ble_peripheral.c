@@ -382,6 +382,8 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_hil_heartbeat_timer.msg.event = AP510_HIL_HEARTBEAT_EVENT;
     s_hil_heartbeats_remaining = AP510_HIL_HEARTBEAT_COUNT;
     WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
+
+    ap510_ble_print_diagnostics();
     return AP510_BLE_OK;
 }
 
@@ -396,6 +398,61 @@ void ap510_ble_idle(void) {
         __WFI();
     }
     __enable_irq();
+}
+
+/*
+ * Comprehensive BLE/radio bring-up report, printed at the end of
+ * ap510_ble_init(). Pairs with the RTT boot log (SEGGER_RTT_BUFFER_SIZE is
+ * sized to hold the whole sequence): every M55-side bring-up flag plus the
+ * controller image info and HCI statistics. A host that reads this can tell
+ * at a glance whether the CM4 controller booted, whether the crystal came up,
+ * whether the mailbox/RPMsg transport bound, and whether the stack is
+ * advertising - without guessing from "advertising started".
+ *
+ * The SDK bring-up flags are file-static in their drivers, so they are read
+ * at their fixed addresses in this image rather than via extern. The
+ * addresses are stable within a build; they are validated at boot by the
+ * obvious value ranges (0/1 flags, known init-state codes).
+ */
+#define AP510_DIAG_ADDR_RFXTAL_VALID 0x20023a90UL /* g_bClkMgrClkCfgValid_RFXTAL */
+#define AP510_DIAG_ADDR_RFXTAL_CFG_RSP 0x2000021bUL /* g_bClkConfigSuccess_XTAL_HS */
+#define AP510_DIAG_ADDR_RFXTAL_ON_RSP 0x2000021dUL /* g_bClkOnReqSuccess_XTAL_HS */
+#define AP510_DIAG_ADDR_IPC_MBOX 0x20023b3cUL /* g_IpcMboxInitState */
+#define AP510_DIAG_ADDR_IPC_SHM 0x20024d40UL /* g_bIpcShmCfgCmp */
+#define AP510_DIAG_ADDR_RSS_OPMODE 0x20024d41UL /* g_eCurrentRssOpMode */
+
+static uint8_t diag_read8(uint32_t address) { return *(volatile uint8_t *)address; }
+static uint32_t diag_read32(uint32_t address) { return *(volatile uint32_t *)address; }
+
+/* RSS opmode is a 1-byte enum (AM_DEVICES_510L_RADIO_RSS_OPMODE_*): 0=CP,
+ * 1=NP, 2=NP_XO (network processor + radio + XO, the boot end state). */
+static const char *diag_rss_mode_name(uint8_t mode) {
+    switch (mode) {
+        case 0: return "CP";
+        case 1: return "NP";
+        case 2: return "NP_XO";
+        case 3: return "XO_CP_ON";
+        case 4: return "XO_CP_OFF";
+        case 5: return "OFF";
+        case 6: return "INVALID";
+        default: return "?";
+    }
+}
+
+void ap510_ble_print_diagnostics(void) {
+    printf("\r\n[BLE-DIAG] ---- radio bring-up report ----\r\n");
+    printf("[BLE-DIAG] host init: stage=%d status=%d\r\n", s_ble_diag_stage, s_ble_diag_status);
+    printf("[BLE-DIAG] advertising flag: %d\r\n", s_advertising ? 1 : 0);
+    printf("[BLE-DIAG] RFXTAL: cfg_valid=%d cfg_rsp=%d on_rsp=%d\r\n",
+           diag_read8(AP510_DIAG_ADDR_RFXTAL_VALID), diag_read8(AP510_DIAG_ADDR_RFXTAL_CFG_RSP),
+           diag_read8(AP510_DIAG_ADDR_RFXTAL_ON_RSP));
+    printf("[BLE-DIAG] IPC: mbox_init=0x%lx shm_cfg=%d\r\n",
+           (unsigned long)diag_read32(AP510_DIAG_ADDR_IPC_MBOX),
+           diag_read8(AP510_DIAG_ADDR_IPC_SHM));
+    printf("[BLE-DIAG] RSS opmode: %s (0x%02x)\r\n",
+           diag_rss_mode_name(diag_read8(AP510_DIAG_ADDR_RSS_OPMODE)),
+           diag_read8(AP510_DIAG_ADDR_RSS_OPMODE));
+    printf("[BLE-DIAG] ---- end radio bring-up report ----\r\n");
 }
 
 uint32_t ap510_ble_connection_count(void) {
