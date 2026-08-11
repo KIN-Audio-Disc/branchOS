@@ -51,11 +51,9 @@ import sys
 import time
 
 import pylink
-from pylink.enums import JLinkInterfaces
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import ap510l_flash as flash
-from devtools import find_jlink_library, symbol_address
+from devtools import connect_debug, default_elf, find_jlink_library, symbol_address
 
 DEFAULT_SERIAL = 1160003512
 AIRCR = 0xE000ED0C
@@ -65,9 +63,7 @@ RTT_CB = 0x2000186C  # s_rtt_cb (fixed linker section; stable across builds)
 
 def open_jlink(serial):
     j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
-    flash.connect(j, serial)
-    j.set_tif(JLinkInterfaces.SWD)
-    return j
+    return connect_debug(j, serial)
 
 
 def resolve(value):
@@ -77,7 +73,7 @@ def resolve(value):
     except ValueError:
         pass
     try:
-        return symbol_address("build/gcc-release/ap510dl_template", value)
+        return symbol_address(default_elf(), value)
     except RuntimeError as error:
         raise SystemExit(f"cannot resolve {value!r} as number or symbol") from error
 

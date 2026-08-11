@@ -28,12 +28,11 @@ import time
 import pylink
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import ap510l_flash as flash
-from devtools import find_jlink_library, symbol_address
+from devtools import connect_debug, default_elf, find_jlink_library, symbol_address
 
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
-ELF = str(pathlib.Path(__file__).resolve().parent.parent / "build/gcc-release/ap510dl_template")
+ELF = str(default_elf())
 
 RE_CM4RD = re.compile(rb"\[CM4RD\] (.*)")
 RE_READ_MEM_RSP = re.compile(rb"Read remote mem 0x([0-9a-fA-F]+), size (\d+), data:")
@@ -117,8 +116,7 @@ def main():
     probe_addr = find_probe_addr()
     jlink = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
     try:
-        flash.connect(jlink, args.serial)
-        flash.validate_target(jlink)
+        connect_debug(jlink, args.serial)
 
         # Arm the request. seq must differ from the last completed value, so
         # alternate a counter the firmware clears; use monotonic-ish value.

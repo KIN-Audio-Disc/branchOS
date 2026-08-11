@@ -148,3 +148,71 @@ def symbol_address(elf_path, name):
         if len(fields) >= 3 and fields[2] == name:
             return int(fields[0], 16)
     raise RuntimeError(f"{name} not found in {elf}")
+
+
+# Debug connection helpers (self-contained; no flash-tool dependency).
+# Same probe/Target identity checks ap510l_flash uses, inlined so the debug
+# path never imports the flash tool.
+MCUCTRL_CHIPPN = 0x4000A800
+MCUCTRL_VENDORID = 0x4000A810
+MCUCTRL_SKU = 0x4000A814
+AMBIQ_VENDOR_ID = 0x414D4251
+APOLLO330P_510L_PART = 0x11
+APOLLO510L_DEVTYPE = 0
+APOLLO510L_MRAM_2MB = 1
+
+
+def select_probe(jlink, requested_serial):
+    serials = sorted(int(info.SerialNumber) for info in jlink.connected_emulators())
+    if requested_serial is not None:
+        if requested_serial not in serials:
+            available = ", ".join(str(s) for s in serials) or "none"
+            raise RuntimeError(
+                f"J-Link probe {requested_serial} is not connected; available: {available}"
+            )
+        return requested_serial
+    if not serials:
+        raise RuntimeError("no USB J-Link probe is connected")
+    if len(serials) > 1:
+        available = ", ".join(str(s) for s in serials)
+        raise RuntimeError(
+            f"multiple J-Link probes are connected ({available}); select one with --serial"
+        )
+    return serials[0]
+
+
+def connect_debug(jlink, serial, device="Cortex-M55", speed_khz=8000):
+    """Open the probe over SWD and validate the Apollo510L target."""
+    from pylink.enums import JLinkInterfaces
+
+    selected = select_probe(jlink, serial)
+    jlink.open(selected)
+    jlink.set_tif(JLinkInterfaces.SWD)
+    jlink.connect(device, speed=speed_khz)
+    print(f"Connected to J-Link {selected} over SWD at {speed_khz} kHz")
+
+    chippn = jlink.memory_read32(MCUCTRL_CHIPPN, 1)[0]
+    vendor_id = jlink.memory_read32(MCUCTRL_VENDORID, 1)[0]
+    sku = jlink.memory_read32(MCUCTRL_SKU, 1)[0]
+    part = (chippn >> 24) & 0xFF
+    device_type = (chippn >> 23) & 0x1
+    mram_size = (sku >> 2) & 0x3
+    supported = (
+        vendor_id == AMBIQ_VENDOR_ID
+        and part == APOLLO330P_510L_PART
+        and device_type == APOLLO510L_DEVTYPE
+        and mram_size == APOLLO510L_MRAM_2MB
+    )
+    if supported:
+        print(f"Target identity OK (CHIPPN=0x{chippn:08x}, SKU=0x{sku:08x})")
+    else:
+        warning = f"WARNING: unsupported target CHIPPN=0x{chippn:08x} "
+        warning += f"VENDORID=0x{vendor_id:08x}; continuing"
+        print(warning)
+    return jlink
+
+
+def default_elf():
+    """Return the current firmware ELF path, robust to CWD (uses this file's
+    repo location so tools work from any directory)."""
+    return pathlib.Path(__file__).resolve().parents[1] / "build/gcc-release/ap510dl_template"

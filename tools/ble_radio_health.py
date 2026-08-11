@@ -28,14 +28,13 @@ import time
 import pylink
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import ap510l_flash as flash
-from devtools import find_jlink_library, symbol_address
+from devtools import connect_debug, default_elf, find_jlink_library, symbol_address
 
 DEVICE_NAMES = ("KIN Media", "AP510DL-BLE")
 SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
-ELF = str(pathlib.Path(__file__).resolve().parent.parent / "build/gcc-release/ap510dl_template")
+ELF = str(default_elf())
 
 
 def verdict(host_advertising, on_air):
@@ -109,7 +108,7 @@ def main():
     args = parser.parse_args()
 
     jlink = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
-    flash.connect(jlink, args.serial)
+    connect_debug(jlink, args.serial)
 
     while True:
         state = m55_state(jlink)

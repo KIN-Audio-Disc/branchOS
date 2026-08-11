@@ -51,17 +51,21 @@ The core debug surface needs **one third-party package**:
 |---|---|
 | `pylink-square` | the J-Link binding (the thin, unavoidable layer) |
 
-Everything else is stdlib plus the project's own `tools/` modules. Two
-optional packages are loaded lazily and never on import:
+Everything else is stdlib plus `tools/devtools.py` (probe connect, target
+identity, symbol resolution) — ARACHNID is self-contained and does not import
+the flash tool. One optional package is loaded lazily and never on import:
 
 | Package | Used for | Loaded when |
 |---|---|---|
-| `pyelftools` | parsing the DFP flash-loader ELF (flashing) | `tools/ap510l_flash.py load_flm()` |
 | `bleak` | host-side BLE scan (`health` subcommand) | `ble_radio_health.ble_scan()` |
 
 Symbol resolution reads `build/gcc-release/ap510dl_template.map` (produced by
-every build) and never shells out in the common case; `arm-none-eabi-nm` is
-only a fallback if the map is missing.
+every build) and never shells out; `arm-none-eabi-nm` is only a fallback if
+the map is missing. `pyelftools` is used only by the separate flash tool, not
+by ARACHNID.
+
+ARACHNID is location-independent: it resolves the ELF/map from its own file
+path, so `tools/arachnid.py` works from any working directory.
 
 ---
 
