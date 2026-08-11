@@ -910,26 +910,89 @@ to equal 8 before creating the connection context (`conn_ctx_create`):
 0x3fa6e: bne   <skip conn_ctx>
 ```
 
-The RX slots are hardware descriptors at `0x480103f0 + i*0x1c` (6 slots),
-whose status/type nibble is written by the radio IP on reception — the vendor's
-own PDU-type encoding, not the BLE spec's (spec CONNECT_IND = 5). The radio
-register space (`0x4801xxxx`) and the CM4 private RAM (`0x3cxxxx`) are **not
-reachable from the M55 debug port** (J-Link reads fail with
-`JLinkReadException`), so the encoding cannot be observed from the host side.
+The RX slots are hardware descriptors at `0x480103dc + i*0x1c` (6 slots; the
+`hw_slot_check_6` literal pool at `0x2e3bc`/`0x2e3c0`/`0x2e3c4` resolves the
+slot-table base `0x480103dc` and a second entry stride `0x480103e8`), whose
+status/type nibble is written by the radio IP on reception — the vendor's own
+PDU-type encoding, not the BLE spec's (spec CONNECT_IND = 5). The radio
+register space (`0x4801xxxx`) is **not reachable through the M55 debug port**
+(J-Link reads fail with `JLinkReadException`) — but it IS reachable through
+the mailbox-ring system requests, which execute on the CM4.
 
-Remaining question for the next investigator: **is `8` the vendor radio IP's
-code for CONNECT_IND?** If yes, the gate is correct and the failure is that
-the CONNECT_IND never reaches the RX slot (radio/antenna/gain issue). If no,
-the gate rejects valid connections. Paths to answer:
-1. Vendor radio-IP documentation for the RX-descriptor PDU-type encoding.
-2. A CM4-side debug path (the controller console is a no-op stub; the GDB
-   server on the M55 port cannot reach `0x4801xxxx`).
-3. Instrumenting the controller: temporarily patch `adv_evt_set_process`
-   `0x3fa68` to log the actual `r2 & 0xf` value via the shared-memory trace
-   path (`trace_msg_post`), rebuild the controller image, and observe what the
-   hardware reports for a live CONNECT_IND.
+### Decisive evidence — the CONNECT_IND never reaches the radio RX path
 
-The `& 0x3d` pre-mask and the exact status-word bit layout are also worth
-decoding from the radio IP register map (`0x480103f0` slot entries) — the
-`0x3d` mask likely covers the valid/CRC/type-valid bits that must be set for a
-good packet.
+The reusable asset from section 3 (system-request opcodes over the IPC mailbox
+ring) was used to read the CM4-private radio RX slot table live:
+
+- `g_sIpcBackend` at `0x20000658` → `shm_addr = 0x20080100`, `shm_size = 0x3020`.
+- Craft READ_MEM frame at `0x20090000`:
+  `e0 03 09 00 | magic:4=0 | addr:4 LE | size:1` and call
+  `am_devices_510L_radio_write(0x20090000, 13)` (symbol `0x448498` in the
+  image — the read_mem_req helpers are gc'd, so build the frame manually).
+- The CM4 writes the reply into the shared RX buffer; scan `0x20080100..0x20083120`
+  for `e1 03` (SYS_RSP + READ_MEM), data at `+10`.
+
+Reading 0x60 bytes of `0x480103dc` (the 6-slot RX table) **before, during, and
+after a live host connect attempt** produced **byte-for-byte identical data**:
+
+```
+slot0: status 0x00fe (&0x3d=0x3c)  pdu-type@+4 0x6b41 (&0xf=0x1)
+slot1: status 0x0105 (&0x3d=0x5)   pdu-type@+4 0x41dd (&0xf=0xd)
+slot2: status 0x010c (&0x3d=0xc)   pdu-type@+4 0x335a (&0xf=0xa)
+slot3: status 0x0113 (&0x3d=0x11)  pdu-type@+4 0x8481 (&0xf=0x1)
+slot4/5: zero
+```
+
+The slot contents do not change when the host connects. **The Mac's CONNECT_IND
+is not reaching the radio's RX path at all** — the gate at `0x3fa68` is never
+presented with a fresh packet, so the PDU-type encoding question is moot: there
+is no incoming connection packet to accept or reject. The failure is upstream
+of the LL gate: the advertising RX window is not receiving the initiator's
+CONNECT_IND (radio RX not enabled during adv, wrong channel/PHY, or the packet
+is lost before the RX slot descriptor is populated).
+
+This also means the earlier `&0xf == 8` "gate" reading was likely a red herring
+for THIS symptom — the values observed (0x1/0xd/0xa/0x1) are stale radio state,
+not a live CONNECT_IND being rejected.
+
+### Caveat — "is the Mac even sending it?" is NOT confirmed
+
+The evidence above (static RX slots during a connect attempt) was collected
+while the device was advertising and the Mac was attempting to connect. It
+shows the CONNECT_IND did not land in the RX slots. But it does **not**
+distinguish between:
+1. The Mac sends CONNECT_IND and the radio RX misses it (radio RX issue), or
+2. **The Mac never sends CONNECT_IND** (advertisement non-connectable, Mac-side
+   refusal, stale CoreBluetooth bond, etc.).
+
+The `AdvertisementData.is_connectable` check (which answers "does the Mac even
+consider this device connectable") **was never captured** — the device became
+undiscoverable before the check ran. Do not assume the Mac transmits
+CONNECT_IND without observing it (second host / packet capture).
+
+### Probing hazard — the radio can stop advertising under debugger activity
+
+After many GDB halt + mailbox READ_MEM probe cycles, the device stopped being
+discoverable entirely: `s_advertising = 1` (M55 host flag) and the RTT log
+still print "BLE advertising started", but a host BLE scan no longer finds the
+device, and a mailbox READ_MEM of the CM4 adv-control region (`0x3c11c0` +
+0x392, the `le_set_adv_enable` state byte) reads all zeros — the **controller
+is not actually advertising** despite the host believing it is. This matches
+the Fix 4 lesson (debugger activity wedges the radio path). Recovery requires a
+**physical power cycle**; SYSRESETREQ alone did not restore the advertisement.
+
+Next steps for the radio-RX investigation (ranked):
+0. **Power-cycle the board**, then confirm: (a) advertising is discoverable,
+   and (b) `AdvertisementData.is_connectable` — this answers whether the Mac
+   would even send CONNECT_IND. Only then is the RX-path question meaningful.
+1. Confirm the advertising RX window is actually programmed: read the adv-event
+   RX setup via READ_MEM — the adv event context programs RX channel/PHY; check
+   whether RX is enabled during the adv event (vs TX-only).
+2. Verify the Mac is truly sending CONNECT_IND (packet capture / nRF Connect on
+   another host) and on which channel.
+3. Check the radio RX enable/antenna/gain path — a TX-only advertising radio
+   explains "advertises fine, never connects".
+
+The `& 0x3d` pre-mask and the exact status-word bit layout are still worth
+decoding from the radio IP register map (`0x480103dc` slot entries) once RX
+reception is confirmed working.
