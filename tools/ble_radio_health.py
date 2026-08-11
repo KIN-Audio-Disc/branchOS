@@ -22,12 +22,10 @@ Usage:
 import argparse
 import asyncio
 import pathlib
-import subprocess
 import sys
 import time
 
 import pylink
-from pylink.enums import JLinkInterfaces
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ap510l_flash as flash
@@ -38,6 +36,19 @@ SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
 ELF = str(pathlib.Path(__file__).resolve().parent.parent / "build/gcc-release/ap510dl_template")
+
+
+def verdict(host_advertising, on_air):
+    """Classify the radio state (pure, testable).
+
+    host_advertising: the M55 host's s_advertising flag (1 = host believes it
+    is advertising). on_air: whether a host BLE scan found the device.
+    """
+    if host_advertising != 1:
+        return "NOT_ADVERTISING"
+    if on_air:
+        return "HEALTHY"
+    return "WEDGED"
 
 
 def m55_state(jlink):
@@ -86,10 +97,15 @@ def reset(jlink, serial):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", type=int, default=1160003512)
-    parser.add_argument("--recover", action="store_true",
-                        help="SYSRESETREQ and re-verify if the device is wedged")
-    parser.add_argument("--watch", type=float, default=0,
-                        help="poll every N seconds; recover on wedge (0 = run once)")
+    parser.add_argument(
+        "--recover", action="store_true", help="SYSRESETREQ and re-verify if the device is wedged"
+    )
+    parser.add_argument(
+        "--watch",
+        type=float,
+        default=0,
+        help="poll every N seconds; recover on wedge (0 = run once)",
+    )
     args = parser.parse_args()
 
     jlink = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
@@ -99,30 +115,29 @@ def main():
         state = m55_state(jlink)
         seen = ble_scan(timeout=6.0)
 
-        host_says_adv = state["advertising"] == 1
-        on_air = seen is not None
-
-        if not host_says_adv:
-            verdict = "NOT_ADVERTISING (host)"
-        elif on_air:
-            verdict = f"HEALTHY ({seen[0]}, rssi={seen[1]})"
+        v = verdict(state["advertising"], seen is not None)
+        if v == "HEALTHY":
+            assert seen is not None
+            verdict_label = f"HEALTHY ({seen[0]}, rssi={seen[1]})"
         else:
-            verdict = "WEDGED (host says advertising, no RF)"
+            verdict_label = v
 
         print(
-            f"[{time.strftime('%H:%M:%S')}] {verdict} | "
+            f"[{time.strftime('%H:%M:%S')}] {verdict_label} | "
             f"host_adv={state['advertising']} diag_stage={state['diag_stage']} "
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']}"
         )
 
-        if verdict.startswith("WEDGED") and args.recover:
+        if verdict_label.startswith("WEDGED") and args.recover:
             print("  -> recovering with SYSRESETREQ...")
             reset(jlink, args.serial)
             time.sleep(3)
             state2 = m55_state(jlink)
             seen2 = ble_scan(timeout=6.0)
-            print(f"  -> after reset: host_adv={state2['advertising']} "
-                  f"on_air={'YES' if seen2 else 'NO'}")
+            print(
+                f"  -> after reset: host_adv={state2['advertising']} "
+                f"on_air={'YES' if seen2 else 'NO'}"
+            )
             if not seen2:
                 print("  !! still invisible after SYSRESETREQ — physical power-cycle needed")
 

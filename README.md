@@ -95,6 +95,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the exact software layers and
 | `make flash` | Build and program without opening the console |
 | `make ble-controller-check` | Validate the installed CM4 BLE controller through INFO1 |
 | `make view` | Attach to the RTT log stream |
+| `make arachnid` | ARACHNID debug framework: `make arachnid ARGS="regs"` (see [docs/ARACHNID.md](docs/ARACHNID.md)) |
 | `make size` | Check image, DTCM, stack allocation, and heap budgets |
 | `make stack-usage` | Check compiler-estimated static stack frames |
 | `make test` | Run host-side C and Python tests |
@@ -155,7 +156,8 @@ is understood and deliberately bypassed.
 ├── platform/wasm/               WASM API and Apollo510 WAMR port
 ├── third_party/                 ThinkSi, TinyUSB, and pinned WAMR source
 ├── tests/                       Host-side C and Python tests
-├── tools/                       Flashing, sync CLI, and quality utilities
+├── tools/                       Flashing, debug, sync CLI, and quality utilities
+│                                (ARACHNID debug framework — see docs/ARACHNID.md)
 ├── desktop/                     Raylib companion app (KIN Sync; Devices/Library/Catalog)
 ├── ports/cordio/                Bare-metal WSF scheduler, timer, and shims
 ├── ports/miniBLE/               Standalone LE host stack (host-tested)

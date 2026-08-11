@@ -22,12 +22,10 @@ import argparse
 import pathlib
 import re
 import struct
-import subprocess
 import sys
 import time
 
 import pylink
-from pylink.enums import JLinkInterfaces
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ap510l_flash as flash
@@ -44,6 +42,42 @@ RE_READ_MEM_RSP = re.compile(rb"Read remote mem 0x([0-9a-fA-F]+), size (\d+), da
 def find_probe_addr():
     """g_ap510_cm4_probe resolved from the ELF symbol table."""
     return symbol_address(ELF, "g_ap510_cm4_probe")
+
+
+def build_readmem_frame(addr, size):
+    """Build the 13-byte READ_MEM system-request frame (pure, testable).
+
+    Wire format (docs/BLE_BRINGUP_INVESTIGATION.md section 3):
+      [0]=e0 SYS_REQ, [1]=03 READ_MEM, [2..3]=09 00 (len),
+      [4..7]=magic (ignored), [8..11]=addr LE, [12]=size
+    """
+    if size > 0x80:
+        raise ValueError("READ_MEM max size is 0x80 (128) bytes")
+    return struct.pack("<BBBBIIB", 0xE0, 0x03, 0x09, 0x00, 0xDEADBEEF, addr, size)
+
+
+def build_readreg_frame(addr):
+    """Build the 12-byte READ_REG system-request frame (pure, testable)."""
+    return struct.pack("<BBBBII", 0xE0, 0x01, 0x04, 0x00, 0xDEADBEEF, addr)
+
+
+def parse_readmem_reply(reply, addr):
+    """Validate a READ_MEM reply and return the data payload (pure, testable).
+
+    Reply layout: [0]=e1 SYS_RSP, [1]=03 READ_MEM, [2..3]=len LE,
+    [4]=status, [5..8]=addr LE, [9]=size, [10..]=data.
+    """
+    if len(reply) < 10:
+        return None
+    if reply[0] != 0xE1 or reply[1] != 0x03:
+        return None
+    if reply[4] != 0:
+        return None
+    reply_addr = struct.unpack("<I", reply[5:9])[0]
+    if reply_addr != addr:
+        return None
+    size = reply[9]
+    return reply[10 : 10 + size]
 
 
 def read_rtt(jlink, timeout=3.0):
@@ -95,12 +129,17 @@ def main():
         time.sleep(0.8)
         rtt = read_rtt(jlink, timeout=2.0)
         text = rtt.decode(errors="replace")
-        cm4rd = [l for l in text.splitlines() if "[CM4RD]" in l]
+        cm4rd = [ln for ln in text.splitlines() if "[CM4RD]" in ln]
         for line in cm4rd:
             print("  fw:", line.strip())
 
-        # The driver's ipc_sys_rx_callback prints "Read remote mem 0x..., size N, data:".
-        data_lines = [l for l in text.splitlines() if "Read remote mem" in l or re.match(r"^\s*[0-9a-f]{2}", l.strip())]
+        # The driver's ipc_sys_rx_callback prints
+        # "Read remote mem 0x..., size N, data:".
+        data_lines = [
+            ln
+            for ln in text.splitlines()
+            if "Read remote mem" in ln or re.match(r"^\s*[0-9a-f]{2}", ln.strip())
+        ]
         if data_lines:
             print("  --- data from driver ---")
             for line in data_lines[-8:]:
@@ -119,7 +158,12 @@ def main():
             jlink.connect("Cortex-M55", speed=8000)
             try:
                 adv = jlink.memory_read(symbol_address(ELF, "s_advertising"), 1)[0]
-                print(f"cm4_readmem: SYSRESETREQ issued; advertising after reset = {'YES' if adv == 1 else 'NO — power-cycle'}")
+                if adv == 1:
+                    print("cm4_readmem: SYSRESETREQ issued; advertising after reset = YES")
+                else:
+                    msg = "cm4_readmem: SYSRESETREQ issued; "
+                    msg += "advertising after reset = NO — power-cycle"
+                    print(msg)
             except Exception:
                 print("cm4_readmem: SYSRESETREQ issued; could not verify advertising")
         else:
