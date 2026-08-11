@@ -256,6 +256,15 @@ ble-hil-test: flash-ble
 probes:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/list_probes.py
 
+# ARACHNID — the consolidated debug framework (breakpoints, watchpoints,
+# registers, memory, trace, CM4 probe, BLE radio health). One tool, one probe.
+#   make arachnid ARGS="regs"
+#   make arachnid ARGS="wp set s_advertising rw"
+#   make arachnid ARGS="health --recover"
+arachnid:
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) -u tools/arachnid.py \
+		$(if $(strip $(PROBE)),--serial $(PROBE),) $(ARGS)
+
 ble-controller-check: flash-tools
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
 		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) check

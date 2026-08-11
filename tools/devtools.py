@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 
 JLINK_EXECUTABLES = {
     "commander": ("JLinkExe",),
@@ -98,3 +99,21 @@ def find_jlink_library(root=None, override=None):
         if candidates:
             return pathlib.Path(candidates[-1])
     raise FileNotFoundError("J-Link runtime library not found; set JLINK_LIB or JLINK_ROOT")
+
+
+def symbol_address(elf_path, name):
+    """Resolve a symbol address from an ELF's .symtab via nm.
+
+    Prefer this over hardcoded addresses: the image layout moves between
+    builds, and every stale hardcoded address silently returns wrong data.
+    """
+    elf = pathlib.Path(elf_path)
+    nm = shutil.which("arm-none-eabi-nm")
+    if nm is None:
+        raise RuntimeError("arm-none-eabi-nm not found; cannot resolve symbol addresses")
+    result = subprocess.run([nm, "-n", str(elf)], capture_output=True, text=True)
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and fields[2] == name:
+            return int(fields[0], 16)
+    raise RuntimeError(f"{name} not found in {elf}")

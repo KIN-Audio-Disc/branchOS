@@ -172,6 +172,15 @@ static void hil_heartbeat(wsfEventMask_t event, wsfMsgHdr_t *message) {
     if ((message == NULL) || (message->event != AP510_HIL_HEARTBEAT_EVENT)) {
         return;
     }
+    /*
+     * Print the comprehensive radio bring-up report on the FIRST heartbeat,
+     * not at the end of ap510_ble_init(). The advertising flag is set by the
+     * asynchronous NS_BLE_EVENT_ADV_STARTED event, which has arrived by now;
+     * at init-end it was always 0 and the report was misleading.
+     */
+    if (s_hil_heartbeats_remaining == AP510_HIL_HEARTBEAT_COUNT) {
+        ap510_ble_print_diagnostics();
+    }
     if (s_advertising) {
         printf("[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)\r\n");
     }
@@ -383,11 +392,11 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_hil_heartbeats_remaining = AP510_HIL_HEARTBEAT_COUNT;
     WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
 
-    ap510_ble_print_diagnostics();
     return AP510_BLE_OK;
 }
 
 void ap510_ble_poll(void) {
+    ap510_ble_poll_cm4_probe();
     wsfOsDispatcher();
 }
 
@@ -453,6 +462,78 @@ void ap510_ble_print_diagnostics(void) {
            diag_rss_mode_name(diag_read8(AP510_DIAG_ADDR_RSS_OPMODE)),
            diag_read8(AP510_DIAG_ADDR_RSS_OPMODE));
     printf("[BLE-DIAG] ---- end radio bring-up report ----\r\n");
+}
+
+/*
+ * CM4 diagnostic service (the powerful, safe primitive).
+ *
+ * A host tool writes a request into g_ap510_cm4_probe (a fixed RAM mailbox);
+ * ap510_ble_poll() picks it up FROM THE RUNNING BLE TASK and performs the
+ * CM4 system-request read exactly like HCI does - no debugger halt, no
+ * GDB call, no risk of wedging the radio (docs/BLE_RADIO_RECOVERY.md).
+ * Results are printed to RTT as [CM4RD] lines the host tool parses.
+ *
+ * Request format (host writes to the mailbox, then clears seq to re-arm):
+ *   [0] seq     any nonzero value arms a request; firmware clears on completion
+ *   [1] op      0 = READ_MEM, 1 = READ_REG
+ *   [2] addr    32-bit CM4 address (radio IP 0x4801xxxx, CM4 RAM 0x3cxxxx)
+ *   [3] size    bytes to read (READ_MEM max 0x80)
+ *
+ * This runs on the BLE task, so it must never block for long: the frame is
+ * written to the vring and the reply arrives via the normal IPC RX path,
+ * which prints through ipc_sys_rx_callback(). The [CM4RD] echo here marks
+ * request acceptance; the data lines come from the driver's own print.
+ */
+#define AP510_CM4_PROBE_MAGIC 0x4D344350UL /* "CP4M" */
+typedef struct {
+    uint32_t seq;
+    uint32_t op;
+    uint32_t addr;
+    uint32_t size;
+} ap510_cm4_probe_t;
+
+volatile ap510_cm4_probe_t g_ap510_cm4_probe;
+
+void ap510_ble_poll_cm4_probe(void) {
+    static uint32_t s_last_seq;
+
+    const uint32_t seq = g_ap510_cm4_probe.seq;
+    if ((seq == 0U) || (seq == s_last_seq)) {
+        return;
+    }
+    s_last_seq = seq;
+
+    const uint32_t op = g_ap510_cm4_probe.op;
+    const uint32_t addr = g_ap510_cm4_probe.addr;
+    const uint32_t size = g_ap510_cm4_probe.size;
+    uint8_t frame[16] = {0};
+
+    if (op == 0U) { /* READ_MEM */
+        if (size > 0x80U) {
+            printf("[CM4RD] seq=%lu REJECT size>0x80\r\n", (unsigned long)seq);
+            g_ap510_cm4_probe.seq = 0U;
+            return;
+        }
+        frame[0] = 0xE0; frame[1] = 0x03; frame[2] = 0x09; frame[3] = 0x00;
+        frame[4] = 0xDE; frame[5] = 0xAD; frame[6] = 0xBE; frame[7] = 0xEF;
+        frame[8] = (uint8_t)addr; frame[9] = (uint8_t)(addr >> 8);
+        frame[10] = (uint8_t)(addr >> 16); frame[11] = (uint8_t)(addr >> 24);
+        frame[12] = (uint8_t)size;
+        (void)am_devices_510L_radio_write(frame, 13U);
+        printf("[CM4RD] seq=%lu READ_MEM addr=0x%08lx size=%lu\r\n", (unsigned long)seq,
+               (unsigned long)addr, (unsigned long)size);
+    } else if (op == 1U) { /* READ_REG */
+        frame[0] = 0xE0; frame[1] = 0x01; frame[2] = 0x04; frame[3] = 0x00;
+        frame[4] = 0xDE; frame[5] = 0xAD; frame[6] = 0xBE; frame[7] = 0xEF;
+        frame[8] = (uint8_t)addr; frame[9] = (uint8_t)(addr >> 8);
+        frame[10] = (uint8_t)(addr >> 16); frame[11] = (uint8_t)(addr >> 24);
+        (void)am_devices_510L_radio_write(frame, 12U);
+        printf("[CM4RD] seq=%lu READ_REG addr=0x%08lx\r\n", (unsigned long)seq,
+               (unsigned long)addr);
+    } else {
+        printf("[CM4RD] seq=%lu UNKNOWN op=%lu\r\n", (unsigned long)seq, (unsigned long)op);
+    }
+    g_ap510_cm4_probe.seq = 0U;
 }
 
 uint32_t ap510_ble_connection_count(void) {

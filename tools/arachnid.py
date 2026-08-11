@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""ARACHNID — the consolidated J-Link debug framework for Apollo510D Lite.
+
+One tool for the whole debugging arsenal, instead of one-off scripts. Uses the
+silicon features confirmed in Apollo510-Lite-Series-Datasheet.pdf section 2.5
+(Cortex-M55: 8x DWT data watchpoints, 8x FPB breakpoints, ITM/SWO, ETM, TPIU).
+
+Like a spider's web, every strand is connected: execution control, breakpoints,
+watchpoints, registers, memory, trace, and the on-firmware CM4 probe all hang
+off one tool. Nothing is a one-off script.
+
+Subcommands:
+  connect            list probes / verify connection
+  halt / go          stop / resume the core
+  reset [--halt]     reset (SYSRESETREQ by default; --halt stops at reset)
+  step [--count N]   single-step N instructions
+  regs               dump core registers (R0-R15, SP, LR, PC, XPSR, PRIMASK...)
+  reg get <name>     read one register
+  reg set <name> <v> write one register
+  mem <addr> [len]   hex dump memory (any address, --w 8/32)
+  mem32 <addr>       read one 32-bit word
+  wr32 <addr> <v>    write one 32-bit word
+  bp set <addr>      hardware breakpoint (flash/ROM safe, FPB)
+  bp soft <addr>     software breakpoint (RAM, BKPT)
+  bp list / bp clear [addr] / bp clearall
+  wp set <addr> [r|w|rw] [size]  DWT data watchpoint
+  wp list / wp clear [addr] / wp clearall
+  vcatch [num]       set vector catch (e.g. 6=hardfault; list if no arg)
+  rtt [--timeout N]  stream RTT channel 0 (the boot/diag log)
+  health [--recover] BLE radio health check (delegates to ble_radio_health.py)
+  cm4 <addr> [size]  safe CM4 read via the on-firmware probe service
+  live <addr> [w] [--rate HZ]  poll a memory location while running
+
+All subcommands share one connection. Use --serial to pick a probe.
+
+Examples:
+  tools/arachnid.py halt
+  tools/arachnid.py regs
+  tools/arachnid.py wp set s_advertising rw 1   # watch the advertising flag
+  tools/arachnid.py bp set hciEvtProcessMsg      # symbol names resolve too
+  tools/arachnid.py vcatch 6                     # catch HardFault
+  tools/arachnid.py rtt --timeout 5
+  tools/arachnid.py health --recover
+  tools/arachnid.py cm4 0x3c1552 16
+  tools/arachnid.py live s_advertising 1 --rate 2
+"""
+
+import argparse
+import pathlib
+import sys
+import time
+
+import pylink
+from pylink.enums import JLinkInterfaces
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ap510l_flash as flash
+from devtools import find_jlink_library, symbol_address
+
+DEFAULT_SERIAL = 1160003512
+AIRCR = 0xE000ED0C
+SYSRESETREQ = 0x05FA0004
+RTT_CB = 0x2000186C  # s_rtt_cb (fixed linker section; stable across builds)
+
+
+def open_jlink(serial):
+    j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
+    flash.connect(j, serial)
+    j.set_tif(JLinkInterfaces.SWD)
+    return j
+
+
+def resolve(value):
+    """Resolve a value that may be a symbol name or a hex/decimal number."""
+    try:
+        return int(value, 0)
+    except ValueError:
+        pass
+    try:
+        return symbol_address("build/gcc-release/ap510dl_template", value)
+    except RuntimeError:
+        raise SystemExit(f"cannot resolve {value!r} as number or symbol")
+
+
+REG_NAMES = {
+    "r0": 0, "r1": 1, "r2": 2, "r3": 3, "r4": 4, "r5": 5, "r6": 6, "r7": 7,
+    "r8": 8, "r9": 9, "r10": 10, "r11": 11, "r12": 12,
+    "sp": 13, "lr": 14, "pc": 15, "xpsr": 16,
+    "msp": 17, "psp": 18, "primask": 24, "control": 27,
+}
+
+
+def cmd_regs(j):
+    j.halt()
+    names = ["R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7",
+             "R8", "R9", "R10", "R11", "R12", "SP", "LR", "PC", "XPSR"]
+    vals = j.register_read_multiple(list(range(17)))
+    for n, v in zip(names, vals):
+        print(f"{n:5s} = 0x{v:08x}")
+    j.restart()
+
+
+def cmd_mem(j, addr, length, width):
+    j.halt()
+    addr = resolve(addr)
+    if width == 8:
+        data = bytes(j.memory_read(addr, length))
+        for off in range(0, len(data), 16):
+            chunk = data[off:off + 16]
+            hexs = " ".join(f"{b:02x}" for b in chunk)
+            asc = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            print(f"{addr + off:08x}  {hexs:<48}  {asc}")
+    elif width == 32:
+        n = max(1, length // 4)
+        vals = j.memory_read32(addr, n)
+        for i, v in enumerate(vals):
+            print(f"{addr + 4 * i:08x}  {v:08x}")
+    else:
+        raise SystemExit("--w supports 8 or 32")
+    j.restart()
+
+
+def cmd_watchpoint(j, action, addr, mode, size):
+    if action == "list":
+        for i in range(8):
+            try:
+                info = j.watchpoint_info(i)
+                print(f"wp[{i}]: {info}")
+            except Exception:
+                pass
+        return
+    if action == "clearall":
+        j.watchpoint_clear_all()
+        print("all watchpoints cleared")
+        return
+    addr = resolve(addr)
+    if action == "set":
+        # access_size is in BITS: 8/16/32, or None for any size.
+        j.watchpoint_set(addr, access_size=size,
+                         read=(mode in ("r", "rw")), write=(mode in ("w", "rw")))
+        print(f"watchpoint set on 0x{addr:08x} ({mode}, {'any' if size is None else str(size) + '-bit'})")
+    elif action == "clear":
+        j.watchpoint_clear(addr)
+        print(f"watchpoint cleared on 0x{addr:08x}")
+
+
+def cmd_breakpoint(j, action, addr, cond):
+    if action == "list":
+        for i in range(j.num_available_breakpoints()):
+            try:
+                print(f"bp[{i}]: {j.breakpoint_info(i)}")
+            except Exception:
+                pass
+        return
+    if action == "clearall":
+        j.breakpoint_clear_all()
+        print("all breakpoints cleared")
+        return
+    addr = resolve(addr)
+    if action == "set":
+        j.hardware_breakpoint_set(addr, thumb=True)
+        print(f"hardware breakpoint at 0x{addr:08x}")
+    elif action == "soft":
+        j.software_breakpoint_set(addr)
+        print(f"software breakpoint at 0x{addr:08x}")
+    elif action == "cond":
+        j.hardware_breakpoint_set(addr, thumb=True)
+        print(f"conditional breakpoint at 0x{addr:08x} (condition: {cond}; evaluate in the debugger session)")
+    elif action == "clear":
+        try:
+            j.breakpoint_clear(addr)
+            print(f"breakpoint cleared at 0x{addr:08x}")
+        except Exception as e:
+            print(f"could not clear: {e}")
+
+
+def cmd_reset(j, halt):
+    j.reset(halt=halt)
+    print("reset issued" + (" (halted at reset vector)" if halt else ""))
+
+
+def cmd_vcatch(j, num):
+    if num is None:
+        print("vector catch: set with e.g. 1=reset, 2=halt, 4=stackerr, 6=hardfault, 0xffffffff=all")
+        return
+    j.set_vector_catch(int(num, 0))
+    print(f"vector catch set to 0x{int(num, 0):x}")
+
+
+def cmd_rtt(j, timeout):
+    j.rtt_start(block_address=RTT_CB)
+    time.sleep(0.2)
+    deadline = time.monotonic() + (timeout if timeout else 5.0)
+    pending = ""
+    while time.monotonic() < deadline:
+        try:
+            data = j.rtt_read(0, 4096)
+        except Exception:
+            time.sleep(0.1)
+            continue
+        if data:
+            pending += bytes(data).decode(errors="replace")
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                sys.stdout.write(line + "\n")
+                sys.stdout.flush()
+        else:
+            time.sleep(0.05)
+    if pending:
+        sys.stdout.write(pending)
+    try:
+        j.rtt_stop()
+    except Exception:
+        pass
+
+
+def cmd_live(j, addr, width, rate, count):
+    addr = resolve(addr)
+    print(f"live polling 0x{addr:08x} ({width}B) at {rate} Hz; Ctrl-C to stop")
+    deadline = time.monotonic() + (count / rate if count else 3600)
+    while time.monotonic() < deadline:
+        try:
+            if width == 1:
+                v = j.memory_read(addr, 1)[0]
+            elif width == 4:
+                v = j.memory_read32(addr, 1)[0]
+            else:
+                v = int.from_bytes(bytes(j.memory_read(addr, width)), "little")
+            print(f"{time.strftime('%H:%M:%S')}  0x{v:0{width * 2}x}")
+        except Exception as e:
+            print(f"read failed: {e}")
+        time.sleep(1.0 / rate)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--serial", type=int, default=DEFAULT_SERIAL)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("connect")
+    sub.add_parser("halt")
+    sub.add_parser("go")
+    r = sub.add_parser("reset"); r.add_argument("--halt", action="store_true")
+    s = sub.add_parser("step"); s.add_argument("--count", type=int, default=1)
+    sub.add_parser("regs")
+    rg = sub.add_parser("reg"); rg.add_argument("action", choices=("get", "set"))
+    rg.add_argument("name"); rg.add_argument("value", nargs="?")
+    m = sub.add_parser("mem"); m.add_argument("addr"); m.add_argument("length", type=int, nargs="?", default=64)
+    m.add_argument("--w", type=int, choices=(8, 32), default=8)
+    m32 = sub.add_parser("mem32"); m32.add_argument("addr")
+    wr = sub.add_parser("wr32"); wr.add_argument("addr"); wr.add_argument("value", type=lambda s: int(s, 0))
+    bp = sub.add_parser("bp"); bp.add_argument("action", choices=("set", "soft", "cond", "list", "clear", "clearall"))
+    bp.add_argument("addr", nargs="?"); bp.add_argument("cond", nargs="?")
+    wp = sub.add_parser("wp"); wp.add_argument("action", choices=("set", "list", "clear", "clearall"))
+    wp.add_argument("addr", nargs="?"); wp.add_argument("mode", nargs="?", default="rw", choices=("r", "w", "rw"))
+    wp.add_argument("size", nargs="?", type=int, default=None, help="access size in bits (8/16/32; default any)")
+    vc = sub.add_parser("vcatch"); vc.add_argument("num", nargs="?")
+    rt = sub.add_parser("rtt"); rt.add_argument("--timeout", type=float)
+    sub.add_parser("health")
+    cm = sub.add_parser("cm4"); cm.add_argument("addr", type=lambda s: int(s, 0)); cm.add_argument("size", type=int, nargs="?", default=16)
+    lv = sub.add_parser("live"); lv.add_argument("addr"); lv.add_argument("width", type=int, nargs="?", default=1)
+    lv.add_argument("--rate", type=float, default=1.0); lv.add_argument("--count", type=int, default=0)
+
+    args = p.parse_args()
+    cmd = args.cmd
+
+    if cmd == "connect":
+        j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
+        print("probes:", j.connected_emulators())
+        return
+
+    j = open_jlink(args.serial)
+    try:
+        if cmd == "halt":
+            j.halt(); print("halted")
+        elif cmd == "go":
+            j.restart(); print("running")
+        elif cmd == "reset":
+            cmd_reset(j, args.halt)
+        elif cmd == "step":
+            j.halt()
+            for _ in range(args.count):
+                j.step()
+            print(f"stepped {args.count} instruction(s); PC=0x{j.register_read(15) & 0xFFFFFFFF:08x}")
+        elif cmd == "regs":
+            cmd_regs(j)
+        elif cmd == "reg":
+            if args.action == "get":
+                j.halt(); print(f"{args.name} = 0x{j.register_read(REG_NAMES[args.name.lower()]) & 0xFFFFFFFF:08x}"); j.restart()
+            else:
+                j.halt(); j.register_write(REG_NAMES[args.name.lower()], int(args.value, 0)); print(f"{args.name} = {args.value}"); j.restart()
+        elif cmd == "mem":
+            cmd_mem(j, args.addr, args.length, args.w)
+        elif cmd == "mem32":
+            j.halt(); print(f"0x{resolve(args.addr):08x} = 0x{j.memory_read32(resolve(args.addr), 1)[0]:08x}"); j.restart()
+        elif cmd == "wr32":
+            j.halt(); j.memory_write32(resolve(args.addr), [args.value]); print(f"wrote 0x{args.value:x}"); j.restart()
+        elif cmd == "bp":
+            cmd_breakpoint(j, args.action, args.addr, args.cond)
+        elif cmd == "wp":
+            cmd_watchpoint(j, args.action, args.addr, args.mode, args.size)
+        elif cmd == "vcatch":
+            cmd_vcatch(j, args.num)
+        elif cmd == "rtt":
+            cmd_rtt(j, args.timeout)
+        elif cmd == "health":
+            import ble_radio_health as h
+            if j.opened():
+                j.close()
+            sys.argv = ["ble_radio_health.py", "--serial", str(args.serial)]
+            h.main()
+        elif cmd == "cm4":
+            import cm4_readmem as cr
+            if j.opened():
+                j.close()
+            sys.argv = ["cm4_readmem.py", "--serial", str(args.serial),
+                        "--addr", hex(args.addr), "--size", str(args.size)]
+            cr.main()
+        elif cmd == "live":
+            cmd_live(j, args.addr, args.width, args.rate, args.count)
+    finally:
+        if j.opened():
+            j.close()
+
+
+if __name__ == "__main__":
+    main()

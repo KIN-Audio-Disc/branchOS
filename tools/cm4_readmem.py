@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Safe CM4 read via the on-firmware diagnostic service.
+
+The CM4 system-request (READ_MEM/READ_REG) is performed BY THE FIRMWARE'S
+BLE TASK from its running context (src/ble_peripheral.c,
+ap510_ble_poll_cm4_probe) — exactly like normal HCI traffic. The host tool
+only:
+  1. writes a request into the g_ap510_cm4_probe mailbox (safe J-Link write),
+  2. reads the [CM4RD] + data lines from RTT.
+
+There is NO debugger halt and NO GDB call, so this cannot wedge the radio
+(docs/BLE_RADIO_RECOVERY.md). This replaces the old GDB-call approach which
+faulted the core (UsageFault from a halted-context FreeRTOS call).
+
+Usage:
+    tools/cm4_readmem.py --addr 0x3c1552 --size 16
+    tools/cm4_readmem.py --addr 0x480103dc --size 64 --serial 1160003512
+    tools/cm4_readmem.py --addr 0x3c1240 --size 32 --no-recover
+"""
+
+import argparse
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+import time
+
+import pylink
+from pylink.enums import JLinkInterfaces
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ap510l_flash as flash
+from devtools import find_jlink_library, symbol_address
+
+AIRCR = 0xE000ED0C
+SYSRESETREQ = 0x05FA0004
+ELF = str(pathlib.Path(__file__).resolve().parent.parent / "build/gcc-release/ap510dl_template")
+
+RE_CM4RD = re.compile(rb"\[CM4RD\] (.*)")
+RE_READ_MEM_RSP = re.compile(rb"Read remote mem 0x([0-9a-fA-F]+), size (\d+), data:")
+
+
+def find_probe_addr():
+    """g_ap510_cm4_probe resolved from the ELF symbol table."""
+    return symbol_address(ELF, "g_ap510_cm4_probe")
+
+
+def read_rtt(jlink, timeout=3.0):
+    """Read whatever RTT output is buffered; returns bytes."""
+    jlink.rtt_start(block_address=0x2000186C)  # s_rtt_cb control block
+    time.sleep(0.2)
+    chunks = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            data = jlink.rtt_read(0, 4096)
+        except Exception:
+            break
+        if data:
+            chunks.append(bytes(data))
+        else:
+            time.sleep(0.05)
+    try:
+        jlink.rtt_stop()
+    except Exception:
+        pass
+    return b"".join(chunks)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--addr", type=lambda s: int(s, 0), required=True)
+    parser.add_argument("--size", type=int, default=16)
+    parser.add_argument("--serial", type=int, default=1160003512)
+    parser.add_argument("--no-recover", action="store_true")
+    parser.add_argument("--raw", action="store_true", help="dump raw RTT tail too")
+    args = parser.parse_args()
+
+    if args.size > 0x80:
+        parser.error("READ_MEM max size is 0x80 (128) bytes")
+
+    probe_addr = find_probe_addr()
+    jlink = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
+    try:
+        flash.connect(jlink, args.serial)
+        flash.validate_target(jlink)
+
+        # Arm the request. seq must differ from the last completed value, so
+        # alternate a counter the firmware clears; use monotonic-ish value.
+        seq = int(time.time()) & 0xFFFFFFFF
+        jlink.memory_write32(probe_addr, [seq, 0, args.addr, args.size])
+        print(f"cm4_readmem: armed seq={seq} op=READ_MEM addr=0x{args.addr:x} size={args.size}")
+
+        time.sleep(0.8)
+        rtt = read_rtt(jlink, timeout=2.0)
+        text = rtt.decode(errors="replace")
+        cm4rd = [l for l in text.splitlines() if "[CM4RD]" in l]
+        for line in cm4rd:
+            print("  fw:", line.strip())
+
+        # The driver's ipc_sys_rx_callback prints "Read remote mem 0x..., size N, data:".
+        data_lines = [l for l in text.splitlines() if "Read remote mem" in l or re.match(r"^\s*[0-9a-f]{2}", l.strip())]
+        if data_lines:
+            print("  --- data from driver ---")
+            for line in data_lines[-8:]:
+                print(" ", line.strip())
+        else:
+            print("  (no data lines yet — the reply may need another poll; see --raw)")
+
+        if args.raw:
+            print("  --- raw RTT tail ---")
+            print(text[-600:])
+
+        if not args.no_recover:
+            jlink.halt()
+            jlink.memory_write32(AIRCR, [SYSRESETREQ])
+            time.sleep(6)
+            jlink.connect("Cortex-M55", speed=8000)
+            try:
+                adv = jlink.memory_read(symbol_address(ELF, "s_advertising"), 1)[0]
+                print(f"cm4_readmem: SYSRESETREQ issued; advertising after reset = {'YES' if adv == 1 else 'NO — power-cycle'}")
+            except Exception:
+                print("cm4_readmem: SYSRESETREQ issued; could not verify advertising")
+        else:
+            print("cm4_readmem: --no-recover — device left as-is")
+    finally:
+        if jlink.opened():
+            jlink.close()
+
+
+if __name__ == "__main__":
+    main()
