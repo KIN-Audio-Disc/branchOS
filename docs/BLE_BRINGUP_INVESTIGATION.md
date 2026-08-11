@@ -876,3 +876,60 @@ it simply no longer sees the failure.
    step-5 verify failure + BLE abort (reproducible across reflashes).
 5. Fix in `bond_store.c`; verify boot log shows BLE up and a fresh host can
    connect (re-run `tools/kdp_live_capture.py`).
+
+### Connectability deep-dive (2026-08-11 continued)
+
+The whitelist hypothesis is **disproven**: clearing the bond (empty store, BLE
+up, connectable advertising) did not restore connectability — the host still
+times out at connect. Confirmed with a clean `hciEvtStats` read
+(`0x200224e8`, 12 × u16, offsets: 0 discCmpl, 2 encChange, 4 readRemoteVer,
+6 cmdCmpl, 8 cmdStatus, 10 hwError, 12 cmplPkts, 14 dataBufOverflow,
+16 encKeyRefresh, 18 leMeta, 20 vendorSpec, 22 authTo): **71 command-completes,
+0 LE-meta, 0 hardware-error** on a fresh boot, and **no LE-meta delta during a
+live host connect attempt** (monitored `ipc_rx_queue_len` at
+`g_sIpcRxQueue+8` (`0x20023154`) and the `leMeta` counter every 0.5 s while
+`kdp_live_capture.py` connected; the only HCI traffic was command-completes).
+
+Interpretation: the M55→CM4 HCI path is healthy (every command answered), but
+the controller **never emits a single LE-meta event** — it is not completing
+the connection handshake. The connection attempt either never reaches the LL
+connection-complete path, or the LL rejects the CONNECT_IND before the event
+is generated.
+
+Controller side (Ghidra, `cm4_btdm_v1p4p0_raw.bin`): the peripheral
+CONNECT_IND acceptance gate lives in `adv_evt_set_process` (`0x3fc54`). At
+`0x3fa68` the firmware requires the hardware RX-slot status word's low nibble
+to equal 8 before creating the connection context (`conn_ctx_create`):
+
+```
+0x3fa14: ldrh.w r9, [r0, #0]      ; slot status word
+0x3fa1e: ands   r9, r9, #0x3d     ; pre-mask (bits that must be clear)
+0x3fa26: beq    0x3fa68           ; proceed only if pre-mask passes
+0x3fa68: and    r2, r2, #0xf      ; PDU-type nibble
+0x3fa6c: cmp    r2, #0x8          ; must equal 8
+0x3fa6e: bne   <skip conn_ctx>
+```
+
+The RX slots are hardware descriptors at `0x480103f0 + i*0x1c` (6 slots),
+whose status/type nibble is written by the radio IP on reception — the vendor's
+own PDU-type encoding, not the BLE spec's (spec CONNECT_IND = 5). The radio
+register space (`0x4801xxxx`) and the CM4 private RAM (`0x3cxxxx`) are **not
+reachable from the M55 debug port** (J-Link reads fail with
+`JLinkReadException`), so the encoding cannot be observed from the host side.
+
+Remaining question for the next investigator: **is `8` the vendor radio IP's
+code for CONNECT_IND?** If yes, the gate is correct and the failure is that
+the CONNECT_IND never reaches the RX slot (radio/antenna/gain issue). If no,
+the gate rejects valid connections. Paths to answer:
+1. Vendor radio-IP documentation for the RX-descriptor PDU-type encoding.
+2. A CM4-side debug path (the controller console is a no-op stub; the GDB
+   server on the M55 port cannot reach `0x4801xxxx`).
+3. Instrumenting the controller: temporarily patch `adv_evt_set_process`
+   `0x3fa68` to log the actual `r2 & 0xf` value via the shared-memory trace
+   path (`trace_msg_post`), rebuild the controller image, and observe what the
+   hardware reports for a live CONNECT_IND.
+
+The `& 0x3d` pre-mask and the exact status-word bit layout are also worth
+decoding from the radio IP register map (`0x480103f0` slot entries) — the
+`0x3d` mask likely covers the valid/CRC/type-valid bits that must be set for a
+good packet.
