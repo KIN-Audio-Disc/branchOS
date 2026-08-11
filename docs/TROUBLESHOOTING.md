@@ -54,11 +54,16 @@ This is a safety feature; the scripts will not choose a board arbitrarily.
 
 ## Flashing succeeds but no initial banner appears
 
-The SWO viewer attaches after programming and startup. Wait for the next uptime
-heartbeat. If none appears, check the 48 MHz TPIU setting, probe selection, and
-run `make PROBE=<serial> hil-test` for a bounded diagnostic.
+The RTT viewer attaches after programming and startup. Wait for the next uptime
+heartbeat. If none appears, check the probe selection, and run
+`make PROBE=<serial> hil-test` for a bounded diagnostic.
 
 ## `ble-hil-test` fails with "missing SWO success markers: application, bluetooth"
+
+**Status (2026-08-08):** RESOLVED by the RTT migration (`57710fe`). Debug
+output moved from SWO/ITM to SEGGER RTT channel 0 (`debug_init()` in
+`src/debug.c`), and the HIL gates read RTT markers via `tools/rtt_log.py`.
+The historical SWO root cause is kept below for context.
 
 Root cause (verified 2026-08-07 with J-Link 1160003512 on the v1.4.0 image):
 
@@ -81,12 +86,13 @@ Root cause (verified 2026-08-07 with J-Link 1160003512 on the v1.4.0 image):
   the exclusion can be removed (done in CMakeLists.txt) — but that alone does
   not enable SWO.
 
-To actually fix the gate you must enable SWO/ITM robustly: power the Crypto
-block and wait for the status bit (or call the BSP enable after the PMU settles)
-before `am_bsp_debug_printf_enable()`, and add a timeout instead of the BSP's
-`while(1)`. Until then, verify BLE bring-up with `make ble-controller-check`
-and the GDB counter reads described in `docs/BLE_BRINGUP_INVESTIGATION.md`
-section 11 rather than the SWO stage.
+**Why RTT instead of fixing SWO:** making SWO work would require powering the
+Crypto block and waiting for the status bit (or calling the BSP enable after
+the PMU settles) before `am_bsp_debug_printf_enable()`, plus a timeout instead
+of the BSP's `while(1)`. RTT is pure SRAM — no TPIU, no Crypto power gate, no
+`while(1)` — and is read directly by the J-Link. If RTT markers are missing,
+verify BLE bring-up with `make ble-controller-check` and the GDB counter reads
+described in `docs/BLE_BRINGUP_INVESTIGATION.md` section 11.
 
 ## Firmware does not boot
 

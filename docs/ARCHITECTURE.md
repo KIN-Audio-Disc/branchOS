@@ -39,7 +39,9 @@ demand-linked.
 1. The reset vector enters the Apollo510L GCC startup code.
 2. Startup establishes memory sections and invokes `SystemInit()`.
 3. C/C++ runtime initialization completes.
-4. `main()` calls `am_bsp_low_power_init()` and selects ITM output.
+4. `main()` calls `am_bsp_low_power_init()` then `debug_init()`, which routes
+   all `printf()` to SEGGER RTT channel 0 (a SRAM buffer the J-Link reads
+   directly; SWO/ITM is not functional on this board — see DEBUGGING.md).
 5. The CMSIS-NN smoke test runs and is validated.
 6. The heliaAOT audio_cmd smoke test runs its generated golden-data test case
    (stimulus and expected outputs embedded by the compiler at generation time).
@@ -47,8 +49,8 @@ demand-linked.
    BLE, and library services.
 8. FreeRTOS starts the native, UI, BLE, and library tasks.
 
-Initialization failure enables ITM, emits an error, and enters
-`app_runtime_stop()`/fail handling instead of continuing with partially
+Initialization failure routes an error banner to RTT, emits the failure, and
+enters `app_runtime_stop()`/fail handling instead of continuing with partially
 initialized state.
 
 ## Application sources

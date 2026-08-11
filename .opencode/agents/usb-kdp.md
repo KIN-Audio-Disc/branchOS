@@ -43,7 +43,7 @@ mirrors the 240×240 UI over BLE.
 
 ## What you do NOT own
 
-- BLE transport of KDP (→ @ble-radio)
+- BLE transport of KDP (→ @ble-migration)
 - eMMC block layer (→ @storage-media)
 - The sketch that produces KDP primitives (→ @app-runtime)
 
@@ -84,6 +84,11 @@ mirrors the 240×240 UI over BLE.
 - Device scanning, connection, ping verification
 - Known traps: async connect / non-blocking I/O to avoid the connect crash
   (commits `3f40292`, `ccf1f3b`, `5b0d4bc`)
+- **Next: v2 per `docs/DESKTOP_APP_SPEC.md` phases M0→M3** — transport v2
+  (sessions, checksums, resume), two-way sync engine, catalog v2
+  (genre/disc/rating/play counts), playlists, capacity planning, safe eject.
+  The spec is the contract; the M2 Heaven companion SDK shares the same wire
+  contract on both platforms.
 
 ## Contract compliance
 

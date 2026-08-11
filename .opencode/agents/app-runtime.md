@@ -44,20 +44,24 @@ frame loop.
 - `src/cmsis_nn_smoke.c` — CMSIS-NN smoke test
 - `sketches/` — the WASM sketch (starter)
 - `tools/wasm_hot_reload.py`, `tools/ui_preview.py` — hot reload + preview
+- **The WASM UI playground SDK (next)** — the sketch API surface (canvas,
+  input, KDP mirror hooks) that the ring-tower removal cleared the way for.
+  Design it first, then implement concepts on top of it (ROADMAP Phase 2).
 
 ## What you do NOT own
 
 - Audio internals (→ @audio-service)
 - KDP encoder/transport (→ @usb-kdp)
-- BLE host stack (→ @ble-radio)
-- CM4 controller firmware (→ @ghidra-docs)
+- BLE host stack (→ @ble-migration)
+- CM4 controller firmware (→ @ghidra-evidence)
 
 ## Mandatory reading
 
 1. `docs/ARCHITECTURE.md` — software layers and startup sequence
 2. `docs/CREATIVE_PLATFORM.md` — the creative runtime and hot-reload workflow
 3. `src/app_runtime.h` — task layout (native prio 6, ble prio 4, ...)
-4. `docs/DEBUGGING.md` — ITM/SWO debug setup
+4. `docs/DEBUGGING.md` — SEGGER RTT debug setup (debug output migrated from
+   SWO/ITM to RTT — `tools/rtt_log.py`)
 5. `docs/KDP.md` — the display_service → KDP tap relationship
 
 ## Key areas
@@ -71,6 +75,10 @@ frame loop.
 - WAMR fast interpreter with transactional hot reload
 - `make sketch` / `make wasm-reload` loop (needs `WASI_SDK_PATH`)
 - Sandboxed drawing/control API for sketches
+- **Next: the WASM UI playground SDK** — design the sketch API surface
+  (canvas, input, KDP mirror hooks) as the front-end dev loop; the ring-tower
+  navigation was removed (2026-08-10), native UI is only the no-sketch
+  fallback (`coverflow_ui.c`)
 
 ### Display
 - NemaGFX 240×240 RGB565

@@ -34,14 +34,20 @@ to clients but do not rasterise on the panel (they need a glyph store and an
 image decoder), and `RES_*` ops have an encoder but no sender policy. This
 agent owns both the media stores and the LOD escalation engine.
 
+**Status (2026-08-11):** `kdp_images.c` (image decode path) exists;
+`kdp_resources.c` (resource store + RES_* emission + LOD escalation policy)
+and `kdp_glyphs.c` (glyph store + atlas) do NOT yet exist — they are the
+current work.
+
 ## What you own
 
 - `src/kdp_resources.c/.h` — resource store (image LODs, glyph atlases),
   RES_DECLARE/RES_CHUNK/RES_COMMIT/RES_EVICT emission, LOD escalation policy
+  **— NOT YET BUILT**
 - `src/kdp_glyphs.c/.h` — glyph store: font face registry, atlas layout,
-  fallback chain per KDP §5
+  fallback chain per KDP §5 **— NOT YET BUILT**
 - `src/kdp_images.c/.h` — image decode path for the panel (dr_libs or
-  stb-style decoder, vendored under `third_party/` if needed)
+  stb-style decoder, vendored under `third_party/` if needed) **— EXISTS**
 - Changes to `src/display_service.c` and `src/wasm_engine.c` ONLY for
   wiring TEXT/BLIT rasterisation into the existing tap and WASM host imports
 - `docs/KDP_DEVICE.md` — design notes (atlas format, LOD policy)
@@ -54,7 +60,7 @@ agent owns both the media stores and the LOD escalation engine.
 - `display_service.c` structure outside the text/blit tap (→ @app-runtime
   owns the service; coordinate through the orchestrator, never both at once)
 - The WASM sketch that calls the imports (→ @app-runtime)
-- Client renderers (→ @kdp-ios, @kdp-desktop)
+- Client renderers (→ @kdp-clients)
 
 ## Mandatory reading
 

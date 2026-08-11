@@ -62,7 +62,7 @@ selftest it is not merely untested but not linked into the image at all.
 
 ## Required host-side software
 
-- SEGGER J-Link 9.62: Commander, SWO viewer, and GDB server
+- SEGGER J-Link 9.62: Commander, RTT client/viewer, and GDB server
 - Arm GNU Toolchain 15.2.Rel1, including `arm-none-eabi-gdb`
 - Ambiq Apollo DFP 1.6.0 with `Flash/Apollo330P_510L.FLM`
 

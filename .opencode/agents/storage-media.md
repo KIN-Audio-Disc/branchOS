@@ -38,6 +38,8 @@ that powers the library.
 - `src/library_manager.c/.h` — the music library index
 - `src/kin_catalog.c/.h`, `src/kin_catalog_format.c/.h` — catalog records
 - `src/id3.c/.h` — ID3 metadata parsing
+- `src/mixtape_store.c/.h`, `src/mixtape_format.c/.h` — Heaven mixtape on-disk
+  store (FatFs-backed, dual-slot commit)
 - Format tests `tests/test_*_format.c`, `tests/test_id3.c`
 
 ## What you do NOT own
@@ -72,6 +74,10 @@ that powers the library.
 ### Bond store
 - Persistent BLE bonds in MRAM
 - Format is pinned by `test_bond_store_format.c`
+- **Migration note:** `bond_store.c` is currently ns-ble/Cordio-event-shaped
+  (`ap510_bond_store_handle_event(ns_ble_event_t)`). The miniBLE migration
+  (→ @ble-migration) needs a host-agnostic event interface — coordinate the
+  on-disk format stays pinned by the test; only the event surface changes.
 
 ### Catalog & ID3
 - Catalog records written by the desktop app over CDC

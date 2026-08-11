@@ -45,8 +45,18 @@ this layer before it is trusted.
 ## What you do NOT own
 
 - Firmware feature code (→ feature agents)
-- Ghidra analysis (→ @ghidra-docs)
-- BLE stack behavior (→ @ble-radio)
+- Ghidra analysis (→ @ghidra-evidence)
+- The miniBLE migration itself (→ @ble-migration) — but you run its HIL
+  regressions and keep the Cordio caretaker gate green
+
+## Cordio caretaker (until the migration reaches parity)
+
+Until @ble-migration deletes Cordio, the Cordio fallback path must keep
+building and passing `make ble-hil-test` — it is the comparison baseline for
+the migration. You own the HIL runs that prove it; surface regressions to
+@ble-migration (they fix, you verify). Track the migration's §2.x rows as they
+flip to DONE and keep the `ble-hil-test` gate honest: a row is only DONE when
+the firmware-linked image passes on hardware, not when host tests pass.
 
 ## Mandatory reading
 

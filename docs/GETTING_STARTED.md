@@ -13,7 +13,9 @@ The tools have separate jobs:
 - **NeuralSPOT-X (NSX)** supplies the Apollo510L board, SDK, and module graph.
 - **SEGGER J-Link** communicates with the physical board over SWD.
 - **Ambiq DFP** supplies the Apollo510L-compatible flash algorithm.
-- **SWO/ITM** carries text logs from the target without consuming a UART.
+- **SEGGER RTT** carries text logs from the target over the SWD link without
+  consuming a UART (SWO/ITM is not functional on this board — see
+  `docs/DEBUGGING.md`).
 
 Software-only work—formatting, host tests, static analysis, and compilation—does
 not require the EVB, J-Link, or DFP.
@@ -125,8 +127,9 @@ make PROBE=123456789 run
 ```
 
 `make run` builds, validates the target and image, programs and verifies the
-entire application partition, starts the program, and attaches the SWO viewer.
-Press `Ctrl-C` to exit the viewer; the firmware continues running.
+entire application partition, starts the program, and attaches the RTT viewer
+(`tools/rtt_log.py`). Press `Ctrl-C` to exit the viewer; the firmware continues
+running.
 
 ## 7. Make the first change
 

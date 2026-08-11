@@ -116,10 +116,11 @@ The tools refuse to guess when multiple probes are connected.
 
 ## What the starter firmware does
 
-[`src/main.c`](src/main.c) initializes the Ambiq runtime, enables ITM logging,
-performs and validates a real CMSIS-NN `arm_clamp_s8()` operation, then starts
-FreeRTOS, WAMR, the NemaGFX UI service, USB (MSC + CDC), and the BLE
-peripheral:
+[`src/main.c`](src/main.c) initializes the Ambiq runtime, routes debug output
+to SEGGER RTT (channel 0, read directly by the J-Link — SWO/ITM is not
+functional on this board), performs and validates a real CMSIS-NN
+`arm_clamp_s8()` operation, then starts FreeRTOS, WAMR, the NemaGFX UI
+service, USB (MSC + CDC), and the BLE peripheral:
 
 ```text
 [INFO] Apollo510D Lite creative firmware platform
