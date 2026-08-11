@@ -755,3 +755,124 @@ fresh HCI_RESET (01 03 0c 00) : no response, hci_rx = 0
 - Ghidra scripting needs `GHIDRA_MCP_ALLOW_SCRIPTS=1` in Ghidra's environment.
   A benign `BundleStatus` NPE dialog appears when running inline scripts; add
   `$USER_HOME/ghidra_scripts` in Window → Bundle Manager to silence it.
+
+## 12. 2026-08-11 — BLE advertises but never connects; fresh bond store aborts BLE
+
+### Symptom
+
+The device advertises as `AP510DL-BLE` with the custom service UUID
+(`19b10000-0000-537e-4f6c-d104768a1214`) and is discoverable, but a host BLE
+connection attempt times out. `tools/ble_gatt_test.py` and
+`tools/kdp_live_capture.py` both fail with `TimeoutError` at connect, despite
+discovery succeeding. `hciEvtStats` (read over J-Link from the M55's Cordio
+HCI layer, symbol `hciEvtStats` at `0x200224e8`) shows **86 command-complete
+events but 0 LE-meta events** — the host sent its HCI commands successfully
+but the controller never reported a connection-complete.
+
+### Diagnosis (host side — the whitelist lockout)
+
+`AppAdvStart(APP_MODE_AUTO_INIT)` in
+`vendor/cordio/cordio/ble-profiles/sources/apps/app/app_slave_leg.c`
+(`appSlaveAdvStart`, `app_slave.c:1414`) branches on bonding state:
+
+```c
+if (AppDbCheckBonded() == FALSE) {
+    AppSetBondable(TRUE);
+    appSlaveCb.discMode = APP_MODE_DISCOVERABLE;
+} else {
+    AppSetBondable(FALSE);
+    appSlaveCb.discMode = APP_MODE_CONNECTABLE;
+    /* init white list with bonded device addresses */
+}
+```
+
+A **bonded** device advertises connectable **with a whitelist of the bonded
+peer's address** (`DmConnAccept` path in `dm_conn_slave.c`). A fresh host is
+not in that whitelist, so the controller rejects its CONNECT_IND — exactly
+"advertises fine, never connects".
+
+The bond store on the probe held a live record (MRAM slot magic `"APLB"` at
+`0x00590000`/`0x00592000`), so the device was locked to an old bonded peer.
+Clearing the bond slots (via the DFP FLM `EraseSector`) is what exposed the
+second bug below; it is not itself a firmware defect.
+
+### Diagnosis (controller side — Ghidra)
+
+The controller's peripheral CONNECT_IND acceptance path in `adv_evt_set_process`
+(`0x3fc54`) gates connection-context creation at `0x3fa68`:
+
+```asm
+and r2, r2, #0xf      ; RX-descriptor PDU type (hardware encoding)
+cmp r2, #0x8          ; require type == 8 to accept a connection
+bne skip_conn_ctx
+```
+
+The PDU type comes from the hardware RX descriptor (radio IP space
+`0x480103xx`), whose encoding is the vendor's own, not the BLE spec's
+(CONNECT_IND is 5 in the spec). Whether type 8 is the vendor's CONNECT_IND
+code needs a live descriptor read, which the M55 debug port cannot reach (the
+radio registers live on the CM4 side). The whitelist explanation above is the
+operational cause; the controller gate is documented here for completeness.
+
+### Second bug — fresh bond store aborts BLE init
+
+After clearing both bond slots, the device rebooted into:
+
+```
+[ERROR] bond persist failed: step=5 hal=0x4000c004 failures=1
+[ERROR] BLE init failed; continuing without the mirror
+```
+
+The decode: `step=5` is `AP510_BOND_STEP_VERIFY`; the `hal=0x…` argument is
+actually `verification.generation` from an uninitialised `ap510_bond_slot_info_t`
+(stack garbage), which the verify path only fills on success. The readback of
+the freshly-programmed slot fails `ap510_bond_slot_validate()`. Live slot
+state after the failure:
+
+```
+slot@0x00590000: APLB 01 00 20 00 01 00 00 00 b4 01 00 00
+                 crc@16 = ff ff ff ff      <- never written
+                 commit@28 = c04d17ed      <- written correctly
+                 payload@32 = ABD1 ...     <- payload started landing
+slot@0x00592000: ff ff ...                <- erased
+```
+
+So the first persist to a fresh MRAM slot **partially lands**: the bulk
+program writes the header and the commit word, but the CRC word at offset 16
+is left erased. `ap510_bond_slot_validate()` then rejects the slot, the
+first-time identity commit fails, and — critically — `ap510_ble_init()` treats
+a non-`OK` bond-store init as fatal:
+
+```c
+if (ap510_bond_store_init() != AP510_BOND_STORE_OK) {
+    s_ble_diag_stage = 7;
+    return AP510_BLE_ERR_BOND_STORE;
+}
+```
+
+The device is BLE-dead on every boot until the MRAM cell "warms up". This
+contradicts the documented intent in this file's Fix 5 section: the first
+persist failing was known ("the identity survives because it lives in RAM
+until the next successful write"), but the caller never implemented that
+survivability — it aborts instead.
+
+### Fix
+
+`src/bond_store.c`: on a truly fresh device (both slots erased), retry the
+first-time identity persist; if it still fails, **continue with the RAM
+identity** and return `AP510_BOND_STORE_OK` — do not fail `ap510_ble_init()`.
+The identity is valid in RAM, a later persist (e.g. on the first pairing
+event) will land, and a fresh device must not brick its BLE stack because
+MRAM needed a warm-up write. `src/ble_peripheral.c` keeps its strict check;
+it simply no longer sees the failure.
+
+### Evidence path
+
+1. `make hil-test` → PASS before any bond mutation (device healthy).
+2. BLE discovery: `AP510DL-BLE` + service UUID visible; `hciEvtStats`
+   86 cmd-completes / 0 LE-meta → advertising works, connection never completes.
+3. Read MRAM bond slots (`0x00590000`, `0x00592000`) → live `"APLB"` record.
+4. Erase both slots via DFP FLM `EraseSector` → reboot → bond persist
+   step-5 verify failure + BLE abort (reproducible across reflashes).
+5. Fix in `bond_store.c`; verify boot log shows BLE up and a fresh host can
+   connect (re-run `tools/kdp_live_capture.py`).

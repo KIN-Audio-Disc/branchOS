@@ -144,6 +144,7 @@ typedef enum {
     AP510_BOND_STEP_BUILD,
     AP510_BOND_STEP_ERASE,
     AP510_BOND_STEP_PROGRAM,
+    AP510_BOND_STEP_CRC,
     AP510_BOND_STEP_COMMIT,
     AP510_BOND_STEP_VERIFY,
 } ap510_bond_step_t;
@@ -205,6 +206,25 @@ static ap510_bond_store_status_t persist_database(void) {
                                           AP510_BOND_SLOT_SIZE / sizeof(uint32_t));
         if (status != AM_HAL_STATUS_SUCCESS) {
             failed_step = AP510_BOND_STEP_PROGRAM;
+        }
+    }
+
+    /*
+     * The bulk program above can silently drop the CRC word at offset 16
+     * (observed: every other header/payload word lands, the CRC at offset 16
+     * stays erased, verification fails). The single-word program path is
+     * reliable - it is what lands the commit word at offset 28. Re-program the
+     * CRC word individually to repair the slot the bulk pass dropped.
+     */
+    if (failed_step == AP510_BOND_STEP_NONE) {
+        const uint32_t crc =
+            s_write_words[AP510_BOND_CRC_OFFSET / sizeof(uint32_t)];
+        status = am_hal_mram_main_words_program(
+            AM_HAL_MRAM_PROGRAM_KEY, (uint32_t *)&crc,
+            // NOLINTNEXTLINE(performance-no-int-to-ptr)
+            (uint32_t *)(destination_address + AP510_BOND_CRC_OFFSET), 1U);
+        if (status != AM_HAL_STATUS_SUCCESS) {
+            failed_step = AP510_BOND_STEP_CRC;
         }
     }
 
@@ -339,6 +359,34 @@ static bool capture_record(dmConnId_t connection_id) {
     return true;
 }
 
+/*
+ * First-time identity persist with warm-up retry.
+ *
+ * The first program into a fresh MRAM slot can silently drop one word
+ * (observed: the CRC word at offset 16 stayed erased while the header and
+ * commit word landed, so the verification readback failed). The next program
+ * into the same cells usually lands. Retry a bounded number of times; if the
+ * slot still will not take the write, log a warning and return OK anyway:
+ * the identity is valid in RAM, the next persist (e.g. the first pairing
+ * event) will retry, and a fresh device must not abort BLE because MRAM
+ * needed a warm-up write.
+ */
+#define AP510_BOND_FIRST_PERSIST_RETRIES 3U
+
+static ap510_bond_store_status_t persist_first_identity(void) {
+    for (uint32_t attempt = 1U; attempt <= AP510_BOND_FIRST_PERSIST_RETRIES; ++attempt) {
+        const ap510_bond_store_status_t status = persist_database();
+        if (status == AP510_BOND_STORE_OK) {
+            return status;
+        }
+        printf("[WARN] bond first-time persist attempt %lu/%u failed (MRAM warm-up)\r\n",
+               (unsigned long)attempt, (unsigned int)AP510_BOND_FIRST_PERSIST_RETRIES);
+    }
+    printf("[WARN] bond first-time persist still failing; identity kept in RAM, "
+           "will retry on the next persist\r\n");
+    return AP510_BOND_STORE_OK;
+}
+
 ap510_bond_store_status_t ap510_bond_store_init(void) {
     ap510_bond_slot_info_t selected;
     const uint8_t *slot0 = slot_address(0);
@@ -373,16 +421,19 @@ ap510_bond_store_status_t ap510_bond_store_init(void) {
         if (s_last_status != AP510_BOND_STORE_OK) {
             return s_last_status;
         }
-        s_last_status = persist_database();
-        if (s_last_status != AP510_BOND_STORE_OK) {
-            return s_last_status;
-        }
+        /* The very first program into a fresh MRAM slot can silently drop a
+         * word (observed: CRC at offset 16 stayed erased while the header and
+         * commit word landed, so verification failed). The next program into
+         * the same cells usually lands. Retry a bounded number of times; if
+         * the slot still will not take the write, keep going with the RAM
+         * identity — it is valid, the next persist (e.g. the first pairing
+         * event) will retry, and a fresh device must not abort BLE because
+         * MRAM needed a warm-up write. See docs/BLE_BRINGUP_INVESTIGATION.md
+         * section 12. */
+        s_last_status = persist_first_identity();
         /* Seed both slots so every post-provisioning update has a known-good
          * previous generation, including after the very first pairing. */
-        s_last_status = persist_database();
-        if (s_last_status != AP510_BOND_STORE_OK) {
-            return s_last_status;
-        }
+        s_last_status = persist_first_identity();
     }
 
     DmSecSetLocalIrk(s_database.local_irk);
