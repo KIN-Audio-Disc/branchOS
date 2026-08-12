@@ -746,9 +746,17 @@ fits the `-ENOBUFS`-with-no-retry path below better than a bandwidth story does.
 **A second, independent fault remains.** Neither arm survives a long session
 intact: a 20 s run at 10 ms is `CLEAN` with 0% stalled, but 45–90 s runs stall
 for 7–12 s around the ~25 s mark and end `LOSSY` or with the connection dropped
-(`BleakError('disconnected')`). The 10 ms setting stops that degradation from
-escalating into a controller wedge; it does not stop the degradation. Whatever
-happens at ~25 s is not the notify period and is still unexplained.
+(`BleakError('disconnected')`). Whatever happens at ~25 s is not the notify
+period and is still unexplained. The most useful next measurement is an RTT
+capture spanning one of those stalls on a still-connected link; both attempts
+here lost the device before the stall.
+
+**And 10 ms is a large reduction, not a cure.** Do not over-read the 0/3: it
+holds for the tested workload, long continuous sessions from a fresh reset.
+Under a different one — repeated short connect/disconnect cycles — a 10 ms
+build was subsequently observed to wedge as well (`hciwedge=1`). The notify
+period is a strong contributing factor and 4 ms is clearly unusable, but the
+controller fault is still reachable at 10 ms and remains the real bug.
 
 ### Still open
 
