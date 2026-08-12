@@ -55,6 +55,11 @@ set_target_properties(kin-sync PROPERTIES
     MACOSX_BUNDLE_INFO_STRING "${APP_NAME} ${PROJECT_VERSION}"
     MACOSX_BUNDLE_ICON_FILE "AppIcon"
     OUTPUT_NAME "KIN Sync"
+    # Custom Info.plist: CMake's generated one has no way to add
+    # NSBluetoothAlwaysUsageDescription, without which CoreBluetooth is
+    # silently denied for the app AND the BLE bridge it spawns (Mirror tab
+    # scans forever). See desktop/Info.plist.
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
 )
 
 target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS}
@@ -67,6 +72,11 @@ target_link_libraries(kin-sync PRIVATE kin-mirror kdp-v2-client kdp-v2-decoder
 # repo root so the .app works from anywhere.
 target_compile_definitions(kin-sync PRIVATE
     KIN_LIVE_BRIDGE="${CMAKE_CURRENT_SOURCE_DIR}/../tools/kdp_ble_bridge.py")
+# Fixtures are resolved from the repo too. When the app is launched from
+# Finder, getcwd() is "/" and a CWD walk-up finds nothing — bake the absolute
+# path so the Developer section (and demo mode) work from anywhere.
+target_compile_definitions(kin-sync PRIVATE
+    KIN_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/kdp_v2")
 # The bridge needs `bleak`, which lives in the repo venv — NOT in the bare
 # `python3` on PATH (when launched from Finder, PATH is minimal and the
 # Homebrew/system python has no bleak, so the bridge dies instantly and the
