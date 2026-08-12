@@ -368,6 +368,12 @@ def format_ble_event(event):
             f"superseded={event.get('frames_superseded')}"
         )
     if kind == "latency":
+        if event.get("write_failed"):
+            return (
+                f"latency  UPLINK REFUSED: {event.get('error')}\n"
+                f"         the mirror can receive but not be controlled "
+                f"(…1004 requires encryption)"
+            )
         if not event.get("probes"):
             return f"latency  no round trip ({event.get('note', 'unknown')})"
         return (

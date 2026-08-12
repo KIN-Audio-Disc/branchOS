@@ -581,10 +581,43 @@ The Ambiq layer is re-installing the radio core on its own, the re-init's
 That is a complete explanation for "it connects once, then stalls, disconnects
 and needs a power cycle". Steps 1 and 4 are both unfixed.
 
-**Workaround for testing:** remove the Mac's stored pairing for `KIN Media`
-(System Settings → Bluetooth → KIN Media → Forget This Device). With no bond,
-macOS does not attempt encryption on connect, so step 2 never happens. Only the
-command characteristic requires encryption; the KDP notify path does not.
+**Workaround for testing, and what it costs.** Removing the Mac's stored pairing
+(System Settings → Bluetooth → KIN Media → Forget This Device) stops macOS
+attempting encryption on connect, so step 2 never happens. Measured after
+unpairing: three consecutive 10 s sessions with no reset between them, all
+`CLEAN` — 283 frames each, zero incomplete/CRC/gap/stale/superseded.
+
+But the downlink is only half the mirror. The uplink characteristic (…1004)
+inherits the command characteristic's encryption policy, so on an unbonded link
+it rejects every write:
+
+```
+latency  UPLINK REFUSED: BleakGATTProtocolError(15, 'GATT Protocol Error: Insufficient Encryption')
+```
+
+The screen mirrors perfectly and the encoder and buttons do nothing. Unpairing
+is a diagnostic tool for isolating the downlink, not a configuration to ship or
+to leave in place while using KIN Sync.
+
+**And it is not a cure.** A fourth session after those three clean ones wedged
+anyway, on a link with no bond and therefore no encryption step at all:
+`Negotiated MTU 247`, then `The peer device is unresponsive, opcode 0x05` and
+the same non-converging radio-core reboot loop. So the failed encryption in step
+3 is *a* reliable trigger for the controller wedge, not its only one. The
+underlying fault is in the CM4 BTDM controller's IPC responsiveness: the vendor
+driver (`vendor/ambiq-sdk-5.2.0/devices/am_devices_510L_radio.c:1381`) simply
+times out after 1000 ms waiting for a response the controller never sends.
+
+### The next tractable host-side step (not done)
+
+When the radio core re-initialises, `s_advertising` stays true — the controller
+destroyed advertising but no `ADV_STOPPED` was ever delivered to say so. That is
+what leaves the health tool reporting `WEDGED | host_adv=1 ... reset=0` with the
+advertising-verify watchdog blind, since it only acts on `s_advertising ==
+false`. Forcing `s_advertising = false` when the controller resets (or on
+`DM_RESET_CMPL_IND`) would let the existing watchdog drive recovery and turn
+"dark until a power cycle" into "self-heals in seconds". It does not fix the
+controller fault; it stops the fault being terminal.
 
 ### Two instrumentation traps this exposed
 

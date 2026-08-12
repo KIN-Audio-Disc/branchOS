@@ -504,7 +504,9 @@ async def run_tests(emitter, duration, scan_timeout, latency_probes):
         emitter.emit("packets", verdict=packet_verdict(packets), **packets)
 
         if uplink is not None and latency_probes > 0:
-            latencies = await measure_resync_latency(client, uplink, audit, latency_probes)
+            latencies, write_error = await measure_resync_latency(
+                client, uplink, audit, latency_probes
+            )
             if latencies:
                 emitter.emit(
                     "latency",
@@ -513,6 +515,12 @@ async def run_tests(emitter, duration, scan_timeout, latency_probes):
                     median_ms=round(statistics.median(latencies), 1),
                     max_ms=round(max(latencies), 1),
                 )
+            elif write_error is not None:
+                # A rejected uplink write is a finding, not a missing datapoint:
+                # the uplink characteristic inherits the command
+                # characteristic's encryption policy, so an unbonded link can
+                # mirror the screen perfectly and still accept no input at all.
+                emitter.emit("latency", probes=0, write_failed=True, error=write_error)
             else:
                 emitter.emit("latency", probes=0, note="no checkpoint returned within timeout")
 
@@ -576,6 +584,10 @@ async def measure_resync_latency(client, uplink, audit, probes, timeout=3.0):
 
     Non-destructive — the device emits checkpoints periodically anyway, and
     asking for one is exactly what the mirror does after any glitch.
+
+    Returns (latencies_ms, write_error). The error is reported rather than
+    swallowed: "no round trip" and "the device refused the write" look
+    identical in the timings and have completely different causes.
     """
     response = "write" in uplink.properties
     latencies = []
@@ -584,8 +596,8 @@ async def measure_resync_latency(client, uplink, audit, probes, timeout=3.0):
         began = time.monotonic()
         try:
             await client.write_gatt_char(uplink, bytes([UPLINK_RESYNC_REQUEST]), response=response)
-        except Exception:
-            return latencies
+        except Exception as error:
+            return latencies, repr(error)
         deadline = began + timeout
         while time.monotonic() < deadline:
             if audit.checkpoints > before:
@@ -593,7 +605,7 @@ async def measure_resync_latency(client, uplink, audit, probes, timeout=3.0):
                 break
             await asyncio.sleep(0.002)
         await asyncio.sleep(0.25)
-    return latencies
+    return latencies, None
 
 
 def main(argv=None):
