@@ -13,6 +13,9 @@
 #include "kdp_stream.h"
 #include "kdp_uplink.h"
 #endif
+/* hciEvtGetStats(): controller-answered counters, the only liveness evidence
+ * that does not depend on the controller delivering us an event. */
+#include "hci_evt.h"
 #include "ns_ble.h"
 #include "wsf_os.h"
 #include "wsf_timer.h"
@@ -42,6 +45,37 @@
  * in the RTT log.
  */
 #define AP510_ADV_VERIFY_RETRY_MS 5000U
+/*
+ * How many consecutive DmDevReset attempts to make before accepting that the
+ * controller is not coming back.
+ *
+ * The retry above is only worth having if it converges. It does not when the
+ * CM4 BTDM core itself has stopped answering IPC: every reset re-installs the
+ * radio image, `set_rftrim_req` returns 0x02, the core is still deaf, and the
+ * watchdog fires again five seconds later — forever. Measured live, and it is
+ * strictly worse than doing nothing: the log fills, and each reset restarts
+ * the radio bring-up that might otherwise have been left alone to finish.
+ *
+ * So bound it. Six attempts is ~30 s, comfortably longer than any healthy
+ * controller reset, after which the device says plainly that it needs a power
+ * cycle instead of pretending it can fix itself. A successful ADV_STARTED
+ * clears the counter, so this only ever counts CONSECUTIVE failures.
+ */
+#define AP510_ADV_VERIFY_MAX_RESETS 6U
+/*
+ * Controller-liveness poll — how often to check that the CM4 is still
+ * answering, and how long a silence has to last before we believe it.
+ *
+ * Ambiq's HCI driver already sends a benign HciReadLocalVerInfoCmd() every
+ * 10 s when the link is idle (hci_drv_510L_radio.c BLE_HEARTBEAT), so a
+ * healthy controller cannot stay silent for longer than that. 30 s therefore
+ * spans three heartbeats before we call it dead — slow enough to never fire
+ * on a busy or briefly-late controller, fast enough that a user waiting for
+ * the mirror notices the log line rather than the silence.
+ */
+#define AP510_HCI_ALIVE_POLL_MS 10000U
+#define AP510_HCI_ALIVE_TIMEOUT_MS 30000U
+#define AP510_HCI_ALIVE_EVENT 0xA8U
 #define AP510_BLE_POOL_WORDS                                                                       \
     ((AP510_BLE_POOL_COUNT * 16U + 16U * 8U + 32U * 4U + 64U * 6U + 512U * 14U) / sizeof(uint32_t))
 /* 128-bit service UUID base (public identifier, not a secret). */
@@ -216,6 +250,96 @@ static uint32_t s_controller_resets;
  * but covering the healthy-connection teardown case too.
  */
 static wsfTimer_t s_adv_verify_timer;
+/* Consecutive failed recovery attempts; cleared by a successful ADV_STARTED. */
+static uint32_t s_adv_verify_resets;
+
+/*
+ * Controller-liveness watchdog — the one that needs nothing from the CM4.
+ *
+ * Every other watchdog here is driven by an event the controller sends us, and
+ * that is exactly why none of them can see this wedge. When the CM4 BTDM core
+ * stops answering IPC:
+ *
+ *   - no ADV_STOPPED is delivered, because nothing on the controller survived
+ *     to report that advertising ended;
+ *   - no DM_RESET_CMPL_IND either, because the DmDevReset() sent to recover it
+ *     is itself unanswered;
+ *   - and no HW_ERROR, because Cordio's hciCmdTimeout() (hci_cmd.c:183) does
+ *     not raise one — it calls HciDrvRadioShutdown(), HciDrvRadioBoot(0) and
+ *     DmDevReset() directly, then the next command times out ten seconds later
+ *     and it does the whole thing again, forever. That loop IS the repeating
+ *     "CM4 Image Type: 0x03 (BTDM) / Radio core boots successfully / The peer
+ *     device is unresponsive, opcode 0x05" in the RTT log.
+ *
+ * So the application sits with s_advertising == true describing a dead radio
+ * and every timer cancelled, which measured live as:
+ *
+ *     WEDGED | host_adv=1 conns=0 reset=0     (for as long as you care to wait)
+ *
+ * The fix cannot be another event handler. It has to be evidence that only a
+ * live controller can produce, sampled on our own clock: hciEvtStats
+ * .numCmdCmplEvt only advances when the controller answers a command, and the
+ * driver's own 10 s heartbeat guarantees commands keep being asked. A counter
+ * that has not moved in 30 s means the controller is not answering, whatever
+ * any flag says.
+ *
+ * This does not repair the controller — nothing on the M55 can, short of a
+ * SYSRESETREQ, which is deliberately left to the host tools. What it does is
+ * stop s_advertising from lying, so the advertising-verify path runs, the
+ * state is reported honestly to ble_radio_health, and the RTT log names the
+ * fault instead of going quiet.
+ */
+static wsfTimer_t s_hci_alive_timer;
+static uint16_t s_hci_last_cmd_cmpl;
+static uint32_t s_hci_silent_ms;
+static bool s_hci_wedged;
+static uint32_t s_hci_wedge_count;
+
+uint32_t ap510_ble_hci_wedges(void) {
+    return s_hci_wedge_count;
+}
+
+static void hci_alive_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
+    (void)event;
+    if ((message == NULL) || (message->event != AP510_HCI_ALIVE_EVENT)) {
+        return;
+    }
+
+    const hciEvtStats_t *stats = hciEvtGetStats();
+    const uint16_t cmd_cmpl = (stats != NULL) ? stats->numCmdCmplEvt : s_hci_last_cmd_cmpl;
+
+    if (cmd_cmpl != s_hci_last_cmd_cmpl) {
+        /* The controller answered something since the last poll. */
+        s_hci_last_cmd_cmpl = cmd_cmpl;
+        s_hci_silent_ms = 0U;
+        if (s_hci_wedged) {
+            s_hci_wedged = false;
+            printf("[BLE] HCI-ALIVE: controller is answering again\r\n");
+            /* Advertising has to be re-proven from scratch after a wedge. */
+            s_adv_verify_resets = 0U;
+        }
+    } else {
+        s_hci_silent_ms += AP510_HCI_ALIVE_POLL_MS;
+        if ((s_hci_silent_ms >= AP510_HCI_ALIVE_TIMEOUT_MS) && !s_hci_wedged) {
+            s_hci_wedged = true;
+            s_hci_wedge_count++;
+            printf("[BLE] HCI-ALIVE: no command-complete for %u ms — controller "
+                   "unresponsive (adv flag was %d, conns=%lu)\r\n",
+                   (unsigned int)s_hci_silent_ms, s_advertising ? 1 : 0,
+                   (unsigned long)s_connections);
+            /*
+             * The flag is the lie; correct it and let the existing (bounded)
+             * advertising-verify path do what it can. It will exhaust its six
+             * attempts and say a power cycle is required, which is the truth.
+             */
+            s_advertising = false;
+            if (s_connections == 0U) {
+                WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_MS);
+            }
+        }
+    }
+    WsfTimerStartMs(&s_hci_alive_timer, AP510_HCI_ALIVE_POLL_MS);
+}
 
 static void adv_verify_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
     (void)event;
@@ -230,8 +354,26 @@ static void adv_verify_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
      * "Not advertising" is only a fault when there is nothing to advertise to.
      */
     if (!s_advertising && (s_connections == 0U)) {
+        if (s_adv_verify_resets >= AP510_ADV_VERIFY_MAX_RESETS) {
+            /*
+             * Say it once and stop. Repeating a reset that has already failed
+             * six times does not recover a deaf CM4 — it only keeps restarting
+             * the radio bring-up. ADV_STARTED clears the counter, so if the
+             * controller ever does come back on its own the watchdog resumes
+             * normally.
+             */
+            if (s_adv_verify_resets == AP510_ADV_VERIFY_MAX_RESETS) {
+                s_adv_verify_resets++;
+                printf("[BLE] ADV-VERIFY: %u resets did not restore advertising — "
+                       "controller is unresponsive, power cycle required\r\n",
+                       (unsigned int)AP510_ADV_VERIFY_MAX_RESETS);
+            }
+            return;
+        }
+        s_adv_verify_resets++;
         printf("[BLE] ADV-VERIFY: advertising did not restart after disconnect — "
-               "re-arming controller (DmDevReset)\r\n");
+               "re-arming controller (DmDevReset, attempt %u/%u)\r\n",
+               (unsigned int)s_adv_verify_resets, (unsigned int)AP510_ADV_VERIFY_MAX_RESETS);
         s_controller_resets++;
         DmDevReset();
         /*
@@ -630,7 +772,9 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
         s_advertising = true;
         printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
-        /* Advertising is back: the verify watchdog has nothing to do. */
+        /* Advertising is back: the verify watchdog has nothing to do, and
+         * whatever it took to get here is not a failure streak any more. */
+        s_adv_verify_resets = 0U;
         WsfTimerStop(&s_adv_verify_timer);
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
@@ -650,6 +794,43 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
          * superseding it, and CONNECTED cancels the timer for exactly that.
          * Arming here costs one timer on a path that is otherwise a dead end.
          */
+        if (s_connections == 0U) {
+            WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_MS);
+        }
+    } else if ((event->type == NS_BLE_EVENT_RESET_COMPLETE) ||
+               (event->type == NS_BLE_EVENT_HW_ERROR)) {
+        /*
+         * A controller reset destroys advertising, and says so to nobody.
+         *
+         * DM_RESET_CMPL_IND is emitted after the controller has been re-armed
+         * — by our own DmDevReset(), or by the Ambiq layer re-installing the
+         * radio core when the CM4 stops answering IPC. Either way the
+         * advertising set the controller was holding is gone, and no
+         * ADV_STOPPED is delivered for it, because nothing on the controller
+         * survived to report the transition. s_advertising therefore stays
+         * TRUE describing a radio that is dark.
+         *
+         * That stale flag is exactly what blinds adv_verify_timeout(), which
+         * only acts on !s_advertising. Measured live, repeatedly:
+         *
+         *     WEDGED | host_adv=1 diag_stage=0 conns=0 reset=0
+         *
+         * — the device invisible to every scanner, the host convinced it is
+         * advertising, and the watchdog built to fix precisely this sitting
+         * idle because the flag says there is nothing wrong
+         * (docs/BLE_RADIO_RECOVERY.md §6.4).
+         *
+         * Clearing it here restores the invariant the watchdog depends on:
+         * s_advertising is only ever true between an ADV_STARTED and the next
+         * thing that stops advertising. ns_ble_generic_advSetup() runs from
+         * this same event, so a healthy restart sets the flag back within
+         * milliseconds and ADV_STARTED cancels the timer. Only a restart that
+         * does NOT happen leaves the timer to fire — which is the whole point.
+         */
+        if (s_advertising) {
+            printf("[BLE] controller reset — advertising invalidated, re-verifying\r\n");
+        }
+        s_advertising = false;
         if (s_connections == 0U) {
             WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_MS);
         }
@@ -893,6 +1074,19 @@ ap510_ble_status_t ap510_ble_init(void) {
     memset(&s_conn_stale_timer, 0, sizeof(s_conn_stale_timer));
     s_conn_stale_timer.handlerId = WsfOsSetNextHandler(conn_stale_timeout);
     s_conn_stale_timer.msg.event = AP510_CONN_STALE_EVENT;
+
+    /* Free-running from here to power-off, unlike every other timer in this
+     * file: a controller that has stopped answering will not send the event
+     * that would have armed it. */
+    memset(&s_hci_alive_timer, 0, sizeof(s_hci_alive_timer));
+    s_hci_alive_timer.handlerId = WsfOsSetNextHandler(hci_alive_timeout);
+    s_hci_alive_timer.msg.event = AP510_HCI_ALIVE_EVENT;
+    {
+        const hciEvtStats_t *stats = hciEvtGetStats();
+        s_hci_last_cmd_cmpl = (stats != NULL) ? stats->numCmdCmplEvt : 0U;
+    }
+    s_hci_silent_ms = 0U;
+    WsfTimerStartMs(&s_hci_alive_timer, AP510_HCI_ALIVE_POLL_MS);
 
     return AP510_BLE_OK;
 }

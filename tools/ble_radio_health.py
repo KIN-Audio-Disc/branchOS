@@ -114,6 +114,11 @@ def m55_state(jlink):
         # self-healing instead of needing a power cycle.
         "connections": u32("s_connections"),
         "stale_resets": u32("s_conn_stale_resets"),
+        # Controller-liveness watchdog (§6.4). Non-zero means the CM4 stopped
+        # answering HCI commands entirely — the one wedge form no DmDevReset
+        # recovers, so this climbing is the signal to power cycle rather than
+        # to keep retrying.
+        "hci_wedges": u32("s_hci_wedge_count"),
     }
 
 
@@ -253,8 +258,14 @@ def main():
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']} "
             f"conns={state['connections']} "
             f"drop={state['conn_drops']} streak={state['conn_streak']} "
-            f"reset={state['conn_resets']} stale={state['stale_resets']}"
+            f"reset={state['conn_resets']} stale={state['stale_resets']} "
+            f"hciwedge={state['hci_wedges']}"
         )
+        if state["hci_wedges"] and state["hci_wedges"] != -1:
+            print(
+                "  -> the CM4 stopped answering HCI commands; no host-side reset "
+                "recovers this form. Power cycle the device."
+            )
 
         if verdict_label.startswith("HALF_OPEN"):
             # Do NOT SYSRESETREQ here even under --recover: the device-side

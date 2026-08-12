@@ -37,5 +37,9 @@ uint32_t ap510_ble_conn_drop_streak(void);
  * closed (docs/BLE_RADIO_RECOVERY.md §6.3). Lets the health tool tell that
  * wedge form apart from a silent-advertising one. */
 uint32_t ap510_ble_conn_stale_resets(void);
+/* Times the controller stopped answering HCI commands entirely (the CM4 IPC
+ * wedge). Distinct from the reset counters: nothing on the M55 recovers this,
+ * so a non-zero value means the radio needed, or still needs, a power cycle. */
+uint32_t ap510_ble_hci_wedges(void);
 
 #endif

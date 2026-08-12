@@ -608,16 +608,125 @@ underlying fault is in the CM4 BTDM controller's IPC responsiveness: the vendor
 driver (`vendor/ambiq-sdk-5.2.0/devices/am_devices_510L_radio.c:1381`) simply
 times out after 1000 ms waiting for a response the controller never sends.
 
-### The next tractable host-side step (not done)
+## 6.5 The controller-liveness watchdog — why no event could ever work — 2026-08-13
 
-When the radio core re-initialises, `s_advertising` stays true — the controller
-destroyed advertising but no `ADV_STOPPED` was ever delivered to say so. That is
-what leaves the health tool reporting `WEDGED | host_adv=1 ... reset=0` with the
-advertising-verify watchdog blind, since it only acts on `s_advertising ==
-false`. Forcing `s_advertising = false` when the controller resets (or on
-`DM_RESET_CMPL_IND`) would let the existing watchdog drive recovery and turn
-"dark until a power cycle" into "self-heals in seconds". It does not fix the
-controller fault; it stops the fault being terminal.
+§6.4 proposed clearing `s_advertising` when the controller resets. That was
+implemented, and then measured, and the measurement showed the idea was only
+half right — worth recording, because the reasoning generalises.
+
+### Attempt 1: clear the flag on `NS_BLE_EVENT_RESET_COMPLETE` / `HW_ERROR`
+
+Correct as far as it goes, and it does fire — a completed controller reset no
+longer leaves a stale flag. But against the actual wedge it never ran, and the
+device sat at `host_adv=1, conns=0, reset=0` exactly as before.
+
+Reading Cordio explains why. `hciCmdTimeout()`
+(`vendor/cordio/.../hci/ambiq/hci_cmd.c:183`) is the whole recovery path:
+
+```c
+void hciCmdTimeout(wsfMsgHdr_t *pMsg)
+{
+  HciDrvRadioShutdown();
+  HciDrvRadioBoot(0);
+  DmDevReset();
+}
+```
+
+It raises **no** `HW_ERROR`. It reboots the radio core and issues a reset — and
+when the CM4 is deaf, that reset is unanswered too, so ten seconds later the
+same timeout fires and does it all again. That loop is the repeating
+
+```
+CM4 Image Type:    0x03 (BTDM)
+Radio core boots successfully and IPC is bound
+The peer device is unresponsive, opcode 0x05
+set_rftrim_req ui32Status = 0x02
+```
+
+in the RTT log. `DM_RESET_CMPL_IND` never arrives, so
+`NS_BLE_EVENT_RESET_COMPLETE` never arrives, so the handler never runs. The
+10 s cadence comes from `HCI_CMD_TIMEOUT` (`hci_cmd.c:45`); the commands being
+timed out are the driver's own idle heartbeat, `HciReadLocalVerInfoCmd()` every
+10 s (`hci_drv_510L_radio.c` `BLE_HEARTBEAT`).
+
+**The general point:** every watchdog in `ble_peripheral.c` before this one was
+driven by an event the controller sends us. A controller that has stopped
+talking cannot send the event announcing that it stopped talking. No arrangement
+of event handlers can detect this, ever.
+
+### Attempt 2: sample evidence only a live controller can produce
+
+`hciEvtGetStats()->numCmdCmplEvt` increments when the controller answers a
+command, and the driver's heartbeat guarantees commands keep being asked even
+on a completely idle link. A counter that has not moved in 30 s (three
+heartbeats) means the controller is not answering — regardless of what any flag
+says, and with no cooperation required from it.
+
+`hci_alive_timeout()` polls it every 10 s on a free-running timer — the only
+timer in the file that is never cancelled, precisely because the condition it
+detects would cancel it. On a stall it corrects `s_advertising`, arms the
+advertising-verify path, and counts the wedge. Live:
+
+```
+[BLE] HCI-ALIVE: no command-complete for 30000 ms — controller unresponsive (adv flag was 1, conns=0)
+[BLE] ADV-VERIFY: advertising did not restart after disconnect — re-arming controller (DmDevReset, attempt 1/6)
+```
+
+`adv flag was 1` is the bug being caught in the act.
+
+### Bounded retries
+
+The retry added in §6.3 had no limit, which is fine when resets converge and
+useless when they cannot. Six consecutive failures (~30 s) is now the cap, after
+which the device says
+
+```
+[BLE] ADV-VERIFY: N resets did not restore advertising — controller is unresponsive, power cycle required
+```
+
+and stops. A successful `ADV_STARTED` clears the counter, so it only ever counts
+consecutive failures. Hammering `DmDevReset()` at a deaf CM4 does not recover
+it; it just keeps restarting the radio bring-up underneath the vendor's own
+identical loop.
+
+### What this does and does not achieve
+
+It does **not** repair the controller. Nothing on the M55 can, short of
+SYSRESETREQ — deliberately left to the host tools rather than taken
+automatically. What it achieves is that the device stops lying about its state.
+The same physical fault that used to report
+
+```
+WEDGED | host_adv=1 diag_stage=0 conns=0 drop=0 streak=0 reset=0 stale=0
+```
+
+— advertising according to the host, invisible to every scanner, no watchdog
+running, nothing in the log — now reports
+
+```
+NOT_ADVERTISING | host_adv=0 ... reset=2 stale=0 hciwedge=1
+  -> the CM4 stopped answering HCI commands; no host-side reset recovers this
+     form. Power cycle the device.
+```
+
+`ap510_ble_hci_wedges()` is the counter; it appears in `ble_radio_health.py` as
+`hciwedge=`.
+
+### Still open
+
+The controller fault itself. From the CM4 image (`artifacts/radio/`,
+RivieraWaves on Zephyr with OpenAMP `ipc_service`): `h4tl_write` →
+`h4tl_buf_write` → `transport_write`, and `transport_buf_alloc` returns
+`-ENOBUFS` after a **single** attempt unless the caller passed `K_FOREVER`.
+`h4tl_write` then logs `rwip_h4tl_write err %d` and **drops the packet** — no
+retry, no queue. A momentarily empty IPC TX pool therefore loses an HCI event
+permanently, which is precisely what the M55 sees as "unresponsive". The
+neighbouring strings `ipc_service_release_rx_buffer failed with ret %d`,
+`h4tl_rx: ipc release failed %d` and `unexpected buffer held counter` point at
+buffer-release accounting on the same pool. Unproven, but it is the mechanism
+the binary supports, and it predicts that lowering sustained notify pressure
+(`AP510_KDP_NOTIFY_PERIOD_MS`) reduces the wedge rate — a cheap experiment now
+that `tools/arachnid.py ble` can measure both sides.
 
 ### Two instrumentation traps this exposed
 
