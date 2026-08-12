@@ -13,6 +13,12 @@
 > advertises as **`KIN Media`** with the custom service UUID
 > `19b10000-0000-537e-4f6c-d104768a1214` at RSSI ≈ −58 dBm and is discoverable
 > from the host Mac.
+>
+> **2026-08-12 addendum — preventive recovery landed.** The host firmware now
+> re-arms the controller itself on the CONN_DROP signature (see §6.1), and the
+> desktop app auto-reconnects with backoff (see §6.2), so the wedge no longer
+> needs a manual power cycle to clear. The RTT heartbeat and
+> `ble_radio_health.py` report the new counters (`drop`, `streak`, `reset`).
 
 ---
 
@@ -227,6 +233,62 @@ connect attempts left advertising intact.
 3. **Advertising output power/RSSI is variable** (observed −52 to −99 dBm at
    ~1–2 m). Worth checking whether the controller's TX-power setting is being
    applied consistently; not investigated this session.
+
+---
+
+## 6.1 Preventive device-side recovery (CONN_DROP auto re-arm) — 2026-08-12
+
+The wedge needs a power cycle because, when the radio dies silently, the host
+*has no visibility into the radio* — the M55 state is byte-identical healthy vs
+wedged. But the host **can** see the connection lifecycle, and the wedge was
+observed right after an abrupt connection termination followed by an
+advertising restart.
+
+**Detector:** `src/ble_peripheral.c` now classifies every connection. A
+connection that opens and closes **without ever negotiating MTU or enabling
+CCC** is the CONN_DROP signature (the "connect drops mid-discovery" complaint).
+Two of those in a row (`AP510_CONN_DROP_RESET_STREAK`), with the radio idle,
+trigger a controller-level re-arm.
+
+**Recovery:** `DmDevReset()` — an HCI Reset, not a power cycle. It
+re-initialises the controller LL/radio and, via the ns-ble
+`DM_RESET_CMPL_IND` handler, automatically restarts advertising with the same
+service data (`ns_ble_generic_advSetup` → `AppAdvStart`). The M55 application
+keeps running: no reboot, no USB re-enumeration, no audio/display glitch. This
+is the same recovery class as the SYSRESETREQ the health tool issues, scoped
+to the BLE controller.
+
+**Guard rails:**
+- A healthy connection (MTU negotiated or CCC enabled) resets the streak, so
+  normal connect/disconnect cycles never re-arm the radio.
+- The re-arm only fires when `s_connections == 0` (radio fully idle), so a
+  healthy multi-connection session is never torn down.
+- Counters `s_conn_drops`, `s_conn_drop_streak`, `s_controller_resets` are
+  exposed (`ap510_ble_conn_drops()` etc.), printed in `[BLE-DIAG]` and the
+  once-per-second RTT heartbeat (`… ble conn N / drop N / streak N / reset N`),
+  and readable by `ble_radio_health.py --elf …` if needed.
+
+**Expected evidence:** repeated connect/disconnect cycles that used to wedge
+now show a non-zero `reset` counter in the heartbeat, then a HEALTHY verdict
+from `tools/ble_radio_health.py` across the whole cycle — no power cycle in
+between.
+
+## 6.2 App-side auto-reconnect (bridge restart with backoff) — 2026-08-12
+
+The macOS side contributes to the flakiness too (fresh scanners suddenly see
+nothing until `sudo pkill bluetoothd`; the known bleak TCC issue). The desktop
+app now recovers from both:
+
+- **Bridge detects link loss.** `tools/kdp_ble_bridge.py` no longer swallows a
+  dead link in the RSSI loop — `get_rssi()` raising closes the socket, so the
+  app sees `STATE socket-closed` instead of a stale "connected".
+- **Mirror auto-reconnects.** `desktop/kin_mirror.c` restarts the bridge
+  process (fresh scan → connect → subscribe) on `STATE socket-closed` with
+  backoff 1 s → 2 s → 4 s, then shows DISCONNECTED. A healthy link resets the
+  backoff. The device-side §6.1 re-arm and the app-side retry compose: a
+  wedged radio re-arms itself after two CONN_DROPs, and the next app retry
+  connects to the freshly re-armed controller — no power cycle, no user
+  action.
 
 ---
 

@@ -190,3 +190,21 @@ is focused on the KIN music player and audio DSP pipeline.
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
 2. ~~`audio_player_task()` output path writes to the codec backend vtable but the DMA buffer copy is incomplete — `s_out[]` is populated but not pushed to `aic3204_write()`.~~ **FIXED (8651a04):** Added `write()` vtable entry to `aic3204_backend_t`; `audio_player_task()` now calls `be->write()` to push decoded PCM to the codec FIFO.
 3. ~~No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.~~ **FIXED (3630845):** the `audio_task` in `src/app_runtime.c` now calls `audio_player_task()`, so the native audio task drains the player.
+
+## Mirror robustness — 2026-08-12
+
+- **Encoder 0-stop fixed (device-side count authority).** The KDP v2 uplink
+  carries no item count (frozen wire), so `kin_input` wrapped against its init
+  default of 1 and selection was stuck at 0 for every position. The device now
+  publishes its own list size (`kin_input_set_item_count()` — track list, or
+  9 demo items) and the desktop keeps its free-running position inside the i16
+  wire range. Host test `test_uplink_position_wraps_with_device_item_count`
+  proves negative positions wrap to count-1.
+- **CONN_DROP self-recovery.** `ble_peripheral.c` detects the connection-drop
+  signature (opens/closes without MTU/CCC) and, after two in a row with the
+  radio idle, re-arms the controller with `DmDevReset()` (HCI Reset, not a
+  power cycle). Counters in the RTT heartbeat and `[BLE-DIAG]`:
+  `conn / drop / streak / reset`.
+- **Desktop auto-reconnect.** `kin_mirror.c` restarts the BLE bridge on
+  `STATE socket-closed` with 1/2/4 s backoff; `kdp_ble_bridge.py` no longer
+  swallows a dead link. See `docs/BLE_RADIO_RECOVERY.md` §6.1–6.2.

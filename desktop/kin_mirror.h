@@ -89,6 +89,7 @@ typedef struct {
     bool state_uplink_ok;         /* from STATE connected … uplink=yes */
     int state_rssi_band;          /* 0=strong 1=ok 2=weak -1=unknown */
     int reconnect_attempts;       /* auto-reconnect budget */
+    double reconnect_at;          /* 0 = idle, else wall-clock time to retry */
     double state_changed_at;      /* for the searching animation */
 
     /* Developer section (fixture list, diagnostics, counters). */

@@ -331,6 +331,11 @@ static bool mirror_feed_one(kin_mirror_tab_t *tab) {
 /* Uplink                                                              */
 /* ------------------------------------------------------------------ */
 
+/* Start/stop the live BLE bridge (defined below; kin_mirror_tab_update's
+ * auto-reconnect needs start before its definition). */
+static void mirror_start_live(kin_mirror_tab_t *tab);
+static void mirror_stop_live(kin_mirror_tab_t *tab);
+
 static void uplink_append_hex(kin_mirror_tab_t *tab, const uint8_t *bytes, size_t len,
                               const char *label) {
     size_t used = strlen(tab->uplink_log);
@@ -466,6 +471,7 @@ void kin_mirror_tab_update(kin_mirror_tab_t *tab) {
         tab->state_uplink_ok = true;
         tab->state_rssi_band = -1;
         tab->reconnect_attempts = 0;
+        tab->reconnect_at = 0.0;
         tab->state_changed_at = GetTime();
         tab->dev_open = false;
         tab->state_initialised = true;
@@ -526,12 +532,57 @@ void kin_mirror_tab_update(kin_mirror_tab_t *tab) {
         if (fed > 0) {
             tab->tex_needs_update = true;
         }
-        /* Auto-reconnect once after an unexpected drop. */
-        if (tab->state == MIRROR_STATE_CONNECTED && !kin_live_is_connected(&tab->live) &&
-            tab->reconnect_attempts < 1) {
-            tab->reconnect_attempts++;
+
+        /*
+         * Auto-reconnect with backoff after the bridge dies.
+         *
+         * The CONN_DROP wedge (docs/BLE_RADIO_RECOVERY.md) presents to the
+         * app as: the bridge was connected, then the socket closed (the
+         * bridge process exits when the BLE link drops). Restarting the
+         * bridge process re-runs the whole scan → connect → subscribe flow,
+         * which both retries the device (whose radio self-re-arms after two
+         * CONN_DROPs — see ble_peripheral.c) and re-arms the macOS
+         * CoreBluetooth side (bluetoothd wedging is a known contributor).
+         * Backoff keeps a dead link from hammering the Mac's BLE stack:
+         * 1 s, then 2 s, then 4 s, then give up and show DISCONNECTED.
+         *
+         * The trigger is the bridge's terminal "STATE socket-closed"
+         * diagnostic, not just "not connected": while a fresh Connect is
+         * scanning, the bridge is alive and "not connected" — that is the
+         * normal first-time flow and must NOT be restarted every frame. This
+         * path is specifically the "we had a link and it died" recovery.
+         */
+        const bool bridge_died =
+            (strncmp(tab->live.diagnostics, "STATE socket-closed", 19) == 0);
+        if (bridge_died && tab->reconnect_attempts < 3) {
+            tab->state = MIRROR_STATE_SEARCHING;
+            tab->state_changed_at = GetTime();
+            const double delay = (tab->reconnect_attempts == 0)   ? 1.0
+                                 : (tab->reconnect_attempts == 1) ? 2.0
+                                                                  : 4.0;
+            if (tab->reconnect_at == 0.0) {
+                tab->reconnect_at = GetTime() + delay;
+            }
+            if (GetTime() >= tab->reconnect_at) {
+                tab->reconnect_at = 0.0;
+                /* Restart the bridge process: a fresh scan+connect.
+                 * mirror_start_live resets the client and re-enters
+                 * SEARCHING, so a healthy link recovers on its own.
+                 * It also zeroes reconnect_attempts, so preserve the
+                 * budget across the restart. */
+                const int attempts = tab->reconnect_attempts + 1;
+                kin_live_stop(&tab->live);
+                tab->live_started = false;
+                mirror_start_live(tab);
+                tab->reconnect_attempts = attempts;
+            }
+        } else if (bridge_died) {
             tab->state = MIRROR_STATE_DISCONNECTED;
             tab->state_changed_at = GetTime();
+        } else if (kin_live_is_connected(&tab->live)) {
+            /* A healthy link resets the backoff. */
+            tab->reconnect_attempts = 0;
+            tab->reconnect_at = 0.0;
         }
     }
 
@@ -644,6 +695,7 @@ static void mirror_stop_live(kin_mirror_tab_t *tab) {
     tab->state = MIRROR_STATE_IDLE;
     tab->state_changed_at = GetTime();
     tab->reconnect_attempts = 0;
+    tab->reconnect_at = 0.0;
 }
 
 void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {

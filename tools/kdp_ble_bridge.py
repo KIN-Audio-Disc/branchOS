@@ -292,7 +292,13 @@ class Bridge:
                         rssi = await client.get_rssi()
                         self.send_diag("STATE " + json.dumps({"rssi": rssi, "mtu": mtu}))
                     except Exception:
-                        pass
+                        # A dead link (macOS drops, radio wedge, battery) makes
+                        # get_rssi raise. Do NOT swallow it: close the socket so
+                        # the desktop app sees socket-closed and auto-reconnects
+                        # (kin_mirror.c). Staying alive with a stale link is the
+                        # "connected but dead" failure the user power-cycles for.
+                        self.send_diag("STATE error link-lost")
+                        break
                     await asyncio.sleep(self.args.diag_interval)
         except asyncio.CancelledError:
             pass

@@ -75,7 +75,23 @@ def m55_state(jlink):
         le_meta = int.from_bytes(stats[18:20], "little")
     except Exception:
         cmd_cmpl = le_meta = -1
-    return {"advertising": adv, "diag_stage": stage, "cmd_cmpl": cmd_cmpl, "le_meta": le_meta}
+    # CONN_DROP preventive-recovery counters (2026-08-12, docs/BLE_RADIO_RECOVERY.md
+    # §6.1). Optional: older images without them read as -1 and the tool still runs.
+    def u32(name):
+        try:
+            return int.from_bytes(jlink.memory_read(symbol_address(ELF, name), 4), "little")
+        except Exception:
+            return -1
+
+    return {
+        "advertising": adv,
+        "diag_stage": stage,
+        "cmd_cmpl": cmd_cmpl,
+        "le_meta": le_meta,
+        "conn_drops": u32("s_conn_drops"),
+        "conn_streak": u32("s_conn_drop_streak"),
+        "conn_resets": u32("s_controller_resets"),
+    }
 
 
 def ble_scan(timeout=8.0):
@@ -185,7 +201,8 @@ def main():
         print(
             f"[{time.strftime('%H:%M:%S')}] {verdict_label} | "
             f"host_adv={state['advertising']} diag_stage={state['diag_stage']} "
-            f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']}"
+            f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']} "
+            f"drop={state['conn_drops']} streak={state['conn_streak']} reset={state['conn_resets']}"
         )
 
         if verdict_label.startswith(("WEDGED", "CONN_DROP")) and args.recover:

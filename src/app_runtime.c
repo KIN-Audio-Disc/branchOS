@@ -221,6 +221,33 @@ static int32_t wrap_index(int32_t value, uint16_t count) {
 }
 
 /*
+ * The demo scene is the no-sketch, no-track fallback: a cover-flow strip of
+ * KIN_SCENE_DEMO_ITEMS tiles. It needs a real item count so the encoder
+ * wraps through it (the KDP v2 uplink carries no count — the device owns the
+ * list size, docs/KDP_V2.md §3.4). 9 tiles matches the kin_input test corpus
+ * and gives a visible wrap-through instead of a frozen selection-0.
+ */
+#define KIN_SCENE_DEMO_ITEMS 9U
+
+/*
+ * Keep kin_input's item count in step with what the panel is actually
+ * showing. Runs on the display task (the only writer of item_count); the BLE
+ * task writes position/pressed and the display task derives selection, the
+ * single-scalar cross-task pattern kin_input already uses. Idempotent — the
+ * wrap of the current selection against the same count changes nothing, so
+ * calling it every frame is free.
+ */
+static void sync_input_item_count(void) {
+    const uint32_t count = track_list_count();
+    if (count > 0U) {
+        kin_input_set_item_count((count > KIN_INPUT_MAX_ITEM_COUNT) ? KIN_INPUT_MAX_ITEM_COUNT
+                                                                    : (uint16_t)count);
+    } else {
+        kin_input_set_item_count(KIN_SCENE_DEMO_ITEMS);
+    }
+}
+
+/*
  * Stable colour for an item, dimmed by how far it sits from the selection.
  *
  * Six entries is enough that no visible tile matches its neighbour, which is
@@ -377,6 +404,14 @@ static void render_frame(void) {
     wasm_engine_poll_debug_mailbox();
     display_service_begin_frame(0x10141CFFU);
 
+    /*
+     * The item count is device-owned (the KDP v2 uplink has no count field):
+     * sync it to what this frame actually draws before any consumer reads
+     * selection, so the encoder wraps against the real list instead of the
+     * init default of 1 (the "encoder stops at 0" bug).
+     */
+    sync_input_item_count();
+
     if (g_have_sketch) {
         const wasm_engine_status_t status = wasm_engine_tick(UI_FRAME_PERIOD_MS);
         if (status != WASM_ENGINE_OK) {
@@ -416,12 +451,16 @@ static void render_frame(void) {
     if (g_frame_count - s_last_render_log >= 30U) {
         const kdp_transport_t *kdp_transport = kdp_stream_transport();
         s_last_render_log = g_frame_count;
-        printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u / cp-drop %u\r\n",
+        printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u / cp-drop %u, "
+               "ble conn %u / drop %u / streak %u / reset %u\r\n",
                (unsigned int)g_frame_count, (unsigned int)xTaskGetTickCount(),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_dropped),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_completed),
                (unsigned int)kdp_stream_frames_overflowed(),
-               (unsigned int)kdp_stream_frames_dropped_for_checkpoint());
+               (unsigned int)kdp_stream_frames_dropped_for_checkpoint(),
+               (unsigned int)ap510_ble_connection_count(), (unsigned int)ap510_ble_conn_drops(),
+               (unsigned int)ap510_ble_conn_drop_streak(),
+               (unsigned int)ap510_ble_controller_resets());
     }
 #endif
 }

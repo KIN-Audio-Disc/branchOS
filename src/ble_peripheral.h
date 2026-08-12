@@ -23,4 +23,13 @@ void ap510_ble_print_diagnostics(void);
 int ap510_ble_diag_stage(void);
 int ap510_ble_diag_status(void);
 
+/* CONN_DROP / recovery counters (docs/BLE_RADIO_RECOVERY.md): connections
+ * that opened and closed without reaching a usable state, the current streak,
+ * and how many times the host re-armed the controller with DmDevReset. The
+ * RTT heartbeat and the health tool read these to prove the wedge no longer
+ * recurs across repeated connect/disconnect cycles. */
+uint32_t ap510_ble_conn_drops(void);
+uint32_t ap510_ble_controller_resets(void);
+uint32_t ap510_ble_conn_drop_streak(void);
+
 #endif

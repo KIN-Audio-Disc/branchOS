@@ -97,6 +97,35 @@ static bool s_advertising;
 static uint8_t s_hil_heartbeats_remaining;
 static wsfTimer_t s_hil_heartbeat_timer;
 
+/*
+ * CONN_DROP preventive recovery (docs/BLE_RADIO_RECOVERY.md §6).
+ *
+ * The recurring complaint is: device advertises (host_adv=1) but a client's
+ * connect drops mid-discovery, and only a power cycle (SYSRESETREQ) recovers
+ * it. Root-caused as a controller-side silent TX failure that the M55 host
+ * cannot see (host state is byte-identical healthy vs wedged) — but the host
+ * CAN see the connection lifecycle, and the wedge was observed right after an
+ * abrupt connection termination followed by an advertising restart.
+ *
+ * So instead of waiting for a manual power cycle, the host re-arms the
+ * controller itself: a connection that opens and closes WITHOUT ever reaching
+ * a usable state (no MTU negotiation, no CCC enable) is the CONN_DROP
+ * signature. Two of those in a row trigger a DmDevReset() — an HCI Reset that
+ * re-initialises the controller LL/radio and, via the ns-ble DM_RESET_CMPL_IND
+ * path, automatically restarts advertising. That is the same recovery class
+ * as SYSRESETREQ but scoped to the BLE controller: the M55 application keeps
+ * running, no reboot, no power cycle.
+ *
+ * A healthy connection (MTU negotiated or CCC enabled) resets the streak, so
+ * normal connect/disconnect cycles never re-arm the radio.
+ */
+#define AP510_CONN_DROP_RESET_STREAK 2U
+
+static uint8_t s_conn_drop_streak;
+static bool s_conn_healthy;
+static uint32_t s_conn_drops;
+static uint32_t s_controller_resets;
+
 /* Boot diagnostics: which stage of ap510_ble_init() failed, so a probe can
  * read the failure point without SWO. 0=ok, 1=dev_info, 2=conn_cfg,
  * 3=status_char, 4=cmd_char, 5=kdp_char, 6=uplink_char, 7=create_service,
@@ -108,6 +137,17 @@ int ap510_ble_diag_stage(void) {
 }
 int ap510_ble_diag_status(void) {
     return s_ble_diag_status;
+}
+
+/* CONN_DROP / recovery counters for the health tool and RTT heartbeat. */
+uint32_t ap510_ble_conn_drops(void) {
+    return s_conn_drops;
+}
+uint32_t ap510_ble_controller_resets(void) {
+    return s_controller_resets;
+}
+uint32_t ap510_ble_conn_drop_streak(void) {
+    return s_conn_drop_streak;
 }
 
 static const ns_ble_device_info_t s_device_info = {
@@ -271,13 +311,56 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         s_connections++;
         /* Sequence numbers are scoped to a connection; see kin_input.h. */
         kin_input_reset_link();
+        /* A fresh connection starts unproven: it must reach MTU or CCC to
+         * count as healthy. CONN_DROP detection lives on this flag. */
+        s_conn_healthy = false;
     } else if ((event->type == NS_BLE_EVENT_DISCONNECTED) && (s_connections != 0U)) {
         s_connections--;
+        if (!s_conn_healthy) {
+            /*
+             * The connection opened and closed without ever negotiating MTU
+             * or enabling CCC — the CONN_DROP signature. After a streak, the
+             * controller has been re-armed so the next connect starts from a
+             * known-good radio; log every drop for the health tool.
+             *
+             * Only re-arm when the radio is fully idle (no other connection
+             * is open): DmDevReset tears down every active link, so it must
+             * never fire under a healthy multi-connection session.
+             */
+            s_conn_drops++;
+            printf("[BLE] CONN_DROP streak=%u\r\n", (unsigned int)(s_conn_drop_streak + 1U));
+            if (++s_conn_drop_streak >= AP510_CONN_DROP_RESET_STREAK && s_connections == 0U) {
+                printf("[BLE] CONN_DROP x%u — re-arming controller (DmDevReset)\r\n",
+                       (unsigned int)s_conn_drop_streak);
+                s_conn_drop_streak = 0U;
+                s_controller_resets++;
+                DmDevReset();
+            }
+        } else {
+            /* A connection that reached a usable state is proof the radio is
+             * alive; whatever drop follows is not a wedge signature. */
+            s_conn_drop_streak = 0U;
+        }
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
         s_advertising = true;
         printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
+    }
+
+    /*
+     * Healthy-connection signals (CONN_DROP detection). MTU negotiation and a
+     * client enabling a notification are the client proving the link is
+     * usable — once either happens, whatever way the connection ends is not a
+     * radio-wedge signature and the drop streak resets. These are core BLE
+     * events, so they are handled outside the KDP guard.
+     */
+    if (event->type == NS_BLE_EVENT_MTU_UPDATED) {
+        s_conn_healthy = true;
+    } else if (event->type == NS_BLE_EVENT_CCC_CHANGED) {
+        if (event->value1 != 0U) {
+            s_conn_healthy = true;
+        }
     }
 
 #if defined(AP510_ENABLE_KDP)
@@ -540,6 +623,9 @@ void ap510_ble_print_diagnostics(void) {
     printf("\r\n[BLE-DIAG] ---- radio bring-up report ----\r\n");
     printf("[BLE-DIAG] host init: stage=%d status=%d\r\n", s_ble_diag_stage, s_ble_diag_status);
     printf("[BLE-DIAG] advertising flag: %d\r\n", s_advertising ? 1 : 0);
+    printf("[BLE-DIAG] conn lifecycle: opens=%lu drops=%lu streak=%lu resets=%lu\r\n",
+           (unsigned long)s_connections, (unsigned long)s_conn_drops,
+           (unsigned long)s_conn_drop_streak, (unsigned long)s_controller_resets);
     printf("[BLE-DIAG] RFXTAL: cfg_valid=%d cfg_rsp=%d on_rsp=%d\r\n",
            diag_read8(AP510_DIAG_ADDR_RFXTAL_VALID), diag_read8(AP510_DIAG_ADDR_RFXTAL_CFG_RSP),
            diag_read8(AP510_DIAG_ADDR_RFXTAL_ON_RSP));
