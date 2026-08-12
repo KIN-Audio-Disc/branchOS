@@ -165,4 +165,22 @@ size_t kin_input_write_report(uint8_t *out, size_t capacity);
 void kin_input_set_encoder_position(int32_t position);
 void kin_input_set_pressed(bool pressed);
 
+/*
+ * Device-side authority for the item count.
+ *
+ * The KDP v2 uplink carries only [enc][i16 position] — there is no count on
+ * the wire (docs/KDP_V2.md §3.4, frozen) — so the DEVICE owns how many items
+ * its list shows. The demo scene and the music-player UI call this whenever
+ * the list changes (track_list_count(), or a fixed demo count when no list
+ * exists), so selection keeps wrapping against the list that is actually on
+ * the panel. Without this, the uplink path leaves item_count at the init
+ * default of 1 and `wrap_selection(pos, 1)` is 0 for every position — the
+ * "encoder stops at 0" bug.
+ *
+ * Mirrors the KIN_INPUT_SET_ITEM_COUNT message semantics (0 is rejected, the
+ * selection re-wraps if the list shrank under it) but is not itself a wire
+ * message.
+ */
+void kin_input_set_item_count(uint16_t count);
+
 #endif

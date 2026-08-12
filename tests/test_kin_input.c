@@ -287,6 +287,73 @@ static void test_report_round_trips_applied_state(void) {
     assert(kin_input_write_report(report, KIN_INPUT_REPORT_BYTES - 1U) == 0U);
 }
 
+/*
+ * Regression for the "encoder stops at 0" bug on the live mirror.
+ *
+ * The KDP v2 uplink path (docs/KDP_V2.md §3.4) sets the encoder position with
+ * kin_input_set_encoder_position() and carries NO item count on the wire, so
+ * the device must publish its list size with kin_input_set_item_count().
+ * Without that call the item_count stays at the init default of 1 and
+ * wrap_selection(pos, 1) is 0 for every position - a long downward scrub
+ * freezes at the first item instead of wrapping through the list.
+ */
+static void test_uplink_position_wraps_with_device_item_count(void) {
+    kin_input_init();
+
+    /* Before the device publishes its list, the uplink path has nothing to
+     * wrap against: selection is 0 for every position. */
+    kin_input_set_encoder_position(-3);
+    assert(kin_input_selection() == 0U);
+
+    /* The device publishes a 9-item list (the demo scene count). */
+    kin_input_set_item_count(9U);
+    assert(kin_input_item_count() == 9U);
+
+    /* Scrub down: -3 of 9 -> item 6, NOT a stop at 0. */
+    kin_input_set_encoder_position(-3);
+    assert(kin_input_selection() == 6U);
+
+    /* The list has no ends: past the last item wraps to the first. */
+    kin_input_set_encoder_position(9);
+    assert(kin_input_selection() == 0U);
+    kin_input_set_encoder_position(-9);
+    assert(kin_input_selection() == 0U);
+
+    /* Negative scrubs far past the start wrap to count-1, not 0. */
+    kin_input_set_encoder_position(-1);
+    assert(kin_input_selection() == 8U);
+    kin_input_set_encoder_position(-25);
+    assert(kin_input_selection() == 2U); /* -25 % 9 = 2 */
+
+    /* The raw position stays free-running (the dial keeps turning). */
+    assert(kin_input_encoder_position() == -25);
+}
+
+/* Item-count authority is device-side; a shrink re-wraps, a bad count is
+ * rejected, and a repeat publish is idempotent. */
+static void test_set_item_count_is_validated_and_idempotent(void) {
+    kin_input_init();
+    kin_input_set_item_count(4U);
+    kin_input_set_encoder_position(7);
+    assert(kin_input_selection() == 3U);
+
+    /* Shrink under the current selection re-wraps. */
+    kin_input_set_item_count(2U);
+    assert(kin_input_selection() < 2U);
+
+    /* Zero and over-limit are rejected, leaving the count untouched. */
+    const uint16_t before = kin_input_item_count();
+    kin_input_set_item_count(0U);
+    kin_input_set_item_count(KIN_INPUT_MAX_ITEM_COUNT + 1U);
+    assert(kin_input_item_count() == before);
+
+    /* Same count again: nothing changes. */
+    kin_input_set_encoder_position(-1);
+    const uint16_t sel = kin_input_selection();
+    kin_input_set_item_count(before);
+    assert(kin_input_selection() == sel);
+}
+
 int main(void) {
     test_selection_wraps_both_ways();
     test_position_is_free_running();
@@ -301,6 +368,8 @@ int main(void) {
     test_reset_link_accepts_a_restarted_sequence();
     test_state_derives_selection_from_position();
     test_report_round_trips_applied_state();
+    test_uplink_position_wraps_with_device_item_count();
+    test_set_item_count_is_validated_and_idempotent();
     printf("kin_input: all tests passed\n");
     return 0;
 }

@@ -377,8 +377,24 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
     bool hover = CheckCollisionPointRec(GetMousePosition(), region);
     int before = tab->encoder_pos;
     float wheel = GetMouseWheelMove();
+
+    /*
+     * Sensitivity: the device's absolute-position path maps selection =
+     * position mod item_count (src/kin_input.c), and the physical ring is
+     * KDP_UPLINK_DESC_ENCODER_RESOLUTION (16) detents per revolution. Each
+     * detent should move the selection by ONE item - that is the native
+     * thumb-ring feel. Map:
+     *   * scroll wheel notch  -> 3 detents (a comfortable nudge, not a full
+     *     revolution)
+     *   * drag                -> 1 detent per 6 px (a deliberate scrub; a
+     *     full ring sweep ≈ 96 px)
+     * Sending raw pixel deltas (1 px = 1 detent) made the wheel wildly
+     * oversensitive - a 20 px drag was more than a full revolution.
+     */
+#define KIN_ENC_SCROLL_DETENTS 3
+#define KIN_ENC_DRAG_PX_PER_DETENT 6.0f
     if (hover && wheel != 0.0f) {
-        tab->encoder_pos += (int)(wheel * 16.0f);
+        tab->encoder_pos += (int)(wheel * (float)KIN_ENC_SCROLL_DETENTS);
     }
     /* Drag vertically to scrub the wheel. */
     static bool dragging = false;
@@ -386,7 +402,7 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
         dragging = true;
     }
     if (dragging && IsMouseButtonDown(0)) {
-        tab->encoder_pos -= (int)GetMouseDelta().y;
+        tab->encoder_pos -= (int)(GetMouseDelta().y / KIN_ENC_DRAG_PX_PER_DETENT);
     }
     if (IsMouseButtonReleased(0)) {
         dragging = false;
@@ -396,6 +412,16 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
      * (src/kin_input.c: "A ring has no ends"). Clamping to [0, res) here
      * would turn a free spinner into a hard-stopped dial. */
     if (tab->encoder_pos != before) {
+        /*
+         * The wire carries i16 positions (KDP v2 ENC_STATE, frozen). Keep the
+         * local position in that same range by wrapping modulo 65536: the
+         * device's selection = pos mod item_count and the dial angle both
+         * stay correct (the dial repeats every 65536/16 = 4096 revolutions),
+         * and a long continuous scrub never pushes the truncated value across
+         * the i16 boundary mid-stream - which would look like a huge
+         * opposite-direction jump on the device.
+         */
+        tab->encoder_pos = (int32_t)(int16_t)tab->encoder_pos;
         kdp_v2_client_set_encoder(&tab->client, 0, (int16_t)tab->encoder_pos);
         drain_uplink(tab);
     }

@@ -153,6 +153,19 @@ Two sub-channels over BLE ATT, chosen to match BLE semantics:
 - **Encoder = state-sync.** Absolute position, sent on change and periodically
   (≥4 Hz while changing). Drop one, the next corrects it. Mirrors the physical
   thumb-ring: a knob is a position, not an event.
+  The position is a **free-running signed i16** — the ring has no ends. The
+  desktop keeps its position inside the i16 range (wrapping mod 65536 is
+  invisible on the dial: 65536 detents is exactly 4096 revolutions at
+  resolution 16), so a long continuous scrub never pushes the truncated value
+  across the boundary mid-stream, which would look like a huge opposite-
+  direction jump on the device.
+- **Item count is device-owned.** ENC_STATE carries only `[enc][i16 position]`
+  — there is no count on the wire (frozen). The device publishes the size of
+  its own list through `kin_input_set_item_count()` (track list, or a fixed
+  demo count when no list exists) so selection wraps against what the panel
+  actually shows. Selection is derived on the device as
+  `position mod item_count` with a negative fix — a ring has no ends, and
+  `kin_input_item_count()` is never the init default of 1 in the live path.
 - **Buttons = event-stream.** Discrete, so each press is a sequenced event.
   `seq` wraps; the device echoes applied seqs back (§3.5) so the client can
   detect a lost write and replay.
@@ -195,6 +208,22 @@ Worst-case recovery is one frame-time + one RTT; steady-state overhead is
 Bandwidth budget (30 fps): render ~200 B/frame = 48 kbit/s; checkpoints ~6
 kB/s; uplink encoder ~100 B/s; buttons negligible. Still ~10× inside a 2M-PHY
 link.
+
+### 3.8 Virtual encoder sensitivity (desktop ↔ device agreement)
+
+The device reports `INPUT_DESC … encoder_resolution` = **16 detents per
+revolution** (`KDP_UPLINK_DESC_ENCODER_RESOLUTION`), matching the physical
+thumb-ring. The desktop maps input to detents so one detent moves the
+selection by exactly one item:
+
+- **Scroll wheel notch → 3 detents** (a comfortable nudge, ~1/5 revolution).
+- **Drag → 1 detent per 6 px** (a deliberate scrub; a full ring sweep ≈ 96 px
+  ≈ one physical revolution).
+
+Sending raw pixel deltas (1 px = 1 detent) made the wheel wildly
+oversensitive — a 20 px drag was more than a full revolution. The dial
+visualisation divides the position by the same resolution, so one dial turn
+= one ring turn = 16 items.
 
 ## 4. Versioning
 
