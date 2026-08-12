@@ -83,11 +83,21 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
   the source, no duplication)
 - Both sides keep a local baked copy, always in sync
 
-**KDP protocol**
-- Swift/C protocol carrying GPU-level draw instructions
-- Retrieves front-end interactions over low-latency BLE
-- Inspiration: RDP/VNC — but lighter because we control the full stack
-- Two endpoints: KINView.swift (iOS mirror terminal) and raylib desktop app
+**KDP protocol** ✅ v1 running on HW; **KDP v2 + Gyrfalcon** 🚧 next (2026-08-12)
+- v1: Swift/C protocol carrying GPU-level draw instructions, retrieves
+  front-end interactions over low-latency BLE. Inspiration: RDP/VNC — but
+  lighter because we control the full stack. Two endpoints: KINView.swift (iOS
+  mirror terminal) and raylib desktop app. Wire frozen, running on HW.
+- **v2 (lockstep, desktop first, iOS last):** stateful-but-recoverable GPU
+  instruction stream — sequence-numbered frames, checkpoint/resync, retained
+  client state, gradient/triangle/transform/blend ops, bidirectional input
+  uplink (encoder state-sync + button events), 2M PHY + max MTU. Contract:
+  `docs/KDP_V2.md`.
+- **Gyrfalcon (replaces NemaGFX):** our own graphics stack — fixed-point
+  software rasteriser (identical pixels on device/desktop/iOS), NemaP GPU as
+  optional accelerator, immaculate font pipeline (VG/TTF block), WASM-facing
+  SDK. Contract: `docs/GYRFALCON.md`. Removed once parity is proven
+  (P4 gate).
 
 **JPEG codec for KDP covers** ✅ DONE (v1, host-verified)
 - `kdp_jpeg_decode.c` — baseline JPEG decoder (Huffman, DCT, chroma

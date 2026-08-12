@@ -1,0 +1,223 @@
+# KDP v2 — KIN Display Protocol, wire format v2
+
+**Status:** Design contract (2026-08-12). **Lockstep move:** v2 replaces v1 in
+one release — device + desktop + iOS migrate together; the v1 decoder dies in
+the same commit. Desktop lands first, iOS last.
+
+KDP v2 is the wire half of Gyrfalcon (see [GYRFALCON.md](GYRFALCON.md)): a
+**packet-loss-resistant, stateful-but-recoverable GPU instruction stream** over
+BLE. The device sends the drawing commands a sketch issues — not the pixels
+they produce — and receives input back. Read alongside
+[KDP.md](KDP.md) (v1 record, kept for reference) and
+[BLE_MIGRATION.md](BLE_MIGRATION.md) (the parity-gated precedent this follows).
+
+---
+
+## 1. Why v2
+
+v1 is a stateless display list: robust, but it re-describes everything every
+frame, has no object identity, no recovery, and no uplink. v2 keeps v1's
+hard-won rules and adds the state model + recovery + bidirectional input that a
+low-latency wireless render pipeline needs.
+
+**Carried forward from v1 (frozen, unchanged):**
+
+- Little-endian, fixed-width fields, RGB565 colours, signed 16-bit coordinates
+  (may fall off-canvas; consumers clip).
+- **Drop stale frames, never queue them** — latency bounded by one frame.
+- **Degrade structurally, not by special case** — unknown ops skippable,
+  missing resource draws nothing, incomplete frame discarded.
+- **LOD resource pipeline** (`RES_DECLARE/CHUNK/COMMIT/EVICT`) with JPEG —
+  progressive images, `RES_COMMIT` as the render barrier.
+- **Glyph atlas convention** — atlas is a resource with `res == font_id`.
+- **`TEXT` `(x,y)` is the top-left** of the run, on every consumer.
+- Extension range `0xC0–0xFF` carries an explicit `u8` length so any decoder
+  can step over ops it does not know.
+
+**What v2 adds:**
+
+1. **State + recovery.** Ops are grouped into sequence-numbered frames; a frame
+   gap costs a checkpoint request, never a desync. Clients retain state
+   (textures, glyph atlases, images by id) so a checkpoint is a replay of
+   recent frames, not a state dump.
+2. **Rich GPU-mapped primitives.** Gradient and triangle ops; state ops for
+   blend mode and transform. Colours stay inline with draw ops (self-contained
+   = loss-tolerant).
+3. **Uplink.** Mirror clients send encoder position and button events back to
+   the device, reliably, without desync. Input is a first-class channel.
+4. **Radio levers.** 2M PHY, max MTU, tuned connection interval — see §3.7.
+
+## 2. Design rules
+
+1. **One op model, two consumers.** The device GPU and the mirror decode the
+   same op stream (extends v1's one-draw-call-two-consumers).
+2. **Self-contained draw ops.** Colour travels with the op. A dropped op loses
+   only that draw. State ops (clip, blend, transform) amortise across many
+   draws and are cheap to re-sync.
+3. **Frames are the recovery unit.** `frame_seq` + per-frame integrity marker;
+   a gap ⇒ `RESYNC_REQUEST`; the device answers with a checkpoint frame. A
+   checkpoint is "replay the last N frames of ops", not a state dump.
+4. **Retained objects by id.** Images, glyph atlases, fonts persist on the
+   client; draw ops reference them. Clients evict under memory pressure; the
+   device re-sends on the next miss (v1 rule).
+5. **Uplink never queues behind render backpressure.** Input is prioritized on
+   the radio and on the device, so a busy renderer cannot delay a button press.
+6. **The round mask is the compositor's concern.** The wire is a 240×240
+   rectangle; every consumer applies the inscribed-circle mask at compositor
+   time. KDP canvas stays `240×240` (`KDP_CANVAS_WIDTH/HEIGHT`).
+
+## 3. Wire format
+
+Little-endian throughout, as v1.
+
+### 3.1 Transport framing (downlink, device → client)
+
+BLE notification header, 6 bytes (~2.4% of a 247-byte ATT MTU):
+
+```
+u8 version        = 2
+u8 frame_seq      increments per frame, wraps; a client seeing a different seq
+                  discards any partial frame in hand (drop-stale, v1 rule)
+u8 chunk_index    0-based position within the frame
+u8 chunk_count    known up front; the encoder completes a frame before it ships
+u8 flags          bit0 FINAL · bit1 CHECKPOINT · bit2 RESYNC (answer)
+u8 reserved       = 0
+```
+
+- Render only on `FINAL`. A frame without trailing `END_FRAME` is incomplete
+  and discarded.
+- **`CHECKPOINT`** marks an absolute resync frame (periodic every 30 frames, or
+  in answer to a `RESYNC_REQUEST`). It replays the last `KDP_CHECKPOINT_DEPTH`
+  frames of ops (default 8) + the current frame, so a late join or a detected
+  gap catches up in one frame.
+- **`RESYNC`** marks a checkpoint sent in answer to a client request (client
+  also gets one on connect, before any live frames).
+
+### 3.2 Opcodes
+
+Core range is the Gyrfalcon op set; lengths are fixed and frozen for v2 (same
+rule as v1: never add to the core, never change a length, never reuse a retired
+opcode — additions go to the extension range).
+
+| Op | Name | Len | Payload |
+|---|---|---:|---|
+| `0x00` | `END_FRAME` | 2 | `u16` crc16 of the frame payload (excl. header) |
+| `0x01` | `CLEAR` | 2 | `u16` colour |
+| `0x02` | `RECT` | 10 | `i16` x, y · `u16` w, h, colour |
+| `0x03` | `RECT_ROUND` | 11 | as `RECT` + `u8` r |
+| `0x04` | `CIRCLE` | 8 | `i16` cx, cy · `u16` r, colour |
+| `0x05` | `LINE` | 11 | `i16` x0, y0, x1, y1 · `u8` width · `u16` colour |
+| `0x06` | `TEXT` | 9+n | `i16` x, y · `u8` font, size · `u16` colour · `u8` n · `u8[n]` utf8 |
+| `0x07` | `BLIT` | 11 | `i16` x, y · `u16` w, h, res · `u8` alpha |
+| `0x08` | `TRIANGLE` | 14 | `i16` x0,y0,x1,y1,x2,y2 · `u16` colour |
+| `0x09` | `GRADIENT_LINEAR` | 10+3n | `i16` x0,y0,x1,y1 · `u8` n · stops `(u8 pos, u16 colour)` × n |
+| `0x0A` | `GRADIENT_RADIAL` | 8+3n | `i16` cx,cy · `u16` r · `u8` n · stops × n |
+| `0x40` | `CLIP` | 8 | `i16` x, y · `u16` w, h |
+| `0x41` | `CLIP_RESET` | 0 | — |
+| `0x42` | `BLEND_MODE` | 1 | `u8` mode (0 = SRC, 1 = SRC_OVER, 2 = SRC_IN, …) |
+| `0x43` | `TRANSFORM` | 36 | 3×3 16.16 fixed matrix (18 × `i16`) |
+| `0x44` | `TRANSFORM_RESET` | 0 | — |
+| `0x80` | `RES_DECLARE` | 13 | `u16` res · `u8` kind, lod · `u16` w, h · `u8` fmt · `u32` bytes |
+| `0x81` | `RES_CHUNK` | 8+n | `u16` res · `u32` offset · `u16` n · `u8[n]` data |
+| `0x82` | `RES_COMMIT` | 6 | `u16` res · `u32` crc32 |
+| `0x83` | `RES_EVICT` | 2 | `u16` res |
+| `0x84` | `FONT_FACE` | 6+n | `u8` font, flags · `u16` weight · `u8` fallback · `u8` n · `char[n]` family |
+| `0xC0`–`0xFF` | *extension* | 1+n | `u8` n · `u8[n]` payload |
+
+Reserved for v2.1: `PATH`/Bézier as an extension op with draft layout
+`i16 x0,y0 · u8 n · u8 kind (L/Q/C) · segment data` — pinned in the extension
+range, safe for any v2 decoder to skip.
+
+**Integrity:** `END_FRAME` carries a CRC-16 of the frame payload. A client
+that computes a mismatch discards the frame and requests a checkpoint (it does
+not try to repair partial state).
+
+### 3.3 Resources
+
+Unchanged pipeline from v1 (§4 of KDP.md): `RES_DECLARE`/`RES_CHUNK`/
+`RES_COMMIT`/`RES_EVICT`, LOD 0 → full, JPEG for full-LOD covers, client rules
+(highest committed LOD, never partial, missing draws nothing, evict under
+pressure). Kinds: `IMAGE`, `GLYPH_ATLAS`. Formats: `RGB565`, `RGB565A`, `JPEG`,
+`PNG` (JPEG/PNG decodable on device from v2.0 via the Gyrfalcon image module —
+no more "declared but not decodable").
+
+### 3.4 Uplink (client → device)
+
+Two sub-channels over BLE ATT, chosen to match BLE semantics:
+
+| Channel | BLE mechanism | Op | Payload | Reliability |
+|---|---|---|---|---|
+| Encoder state | Write Without Response (high-rate, lossy-ok) | `ENC_STATE` | `u8` enc · `i16` position (absolute) | self-healing: periodic + on-change resync, no ACK |
+| Buttons | Write Request (reliable, ATT-level ACK) | `BTN_EVENT` | `u8` btn · `u8` state (down/up/click) · `u8` seq | per-write ACK + device echo (§3.5) |
+
+- **Encoder = state-sync.** Absolute position, sent on change and periodically
+  (≥4 Hz while changing). Drop one, the next corrects it. Mirrors the physical
+  thumb-ring: a knob is a position, not an event.
+- **Buttons = event-stream.** Discrete, so each press is a sequenced event.
+  `seq` wraps; the device echoes applied seqs back (§3.5) so the client can
+  detect a lost write and replay.
+- **Capability descriptor.** On connect the device sends `INPUT_DESC` (extension
+  op, downlink): `u8` encoders · `u8` buttons · `u8` flags (virtual/physical) ·
+  encoder resolution. The EVB's virtual inputs are configurable through this —
+  number and type of buttons is a descriptor, not a firmware constant.
+
+### 3.5 Input echo (no desync)
+
+The device echoes its own input state to the client as a downlink extension op
+`INPUT_STATE` (`u8` enc · `i16` position · `u8` pressed_mask · `u8` last_btn_seq
+applied). The mirror renders the *device's* input state (so its virtual controls
+match the panel) and this doubles as the button ACK channel. Remote input and
+local input converge in the same input pipeline on the device, so the panel and
+the mirror cannot disagree about what was pressed.
+
+### 3.6 Recovery contract
+
+1. Client keeps the last `KDP_CHECKPOINT_DEPTH` complete frames.
+2. On a `frame_seq` gap, CRC mismatch, or incomplete frame: discard, request
+   `RESYNC_REQUEST` (uplink control write), render nothing for that frame.
+3. Device answers with a `CHECKPOINT|RESYNC` frame replaying recent ops.
+4. Device emits a `CHECKPOINT` every 30 frames and one immediately on connect.
+5. A late-joining client renders the first checkpoint, then live frames.
+
+Worst-case recovery is one frame-time + one RTT; steady-state overhead is
+~2.4% header + ~3% checkpoints.
+
+### 3.7 Radio levers
+
+- Negotiate **LE 2M PHY** on connect (controller supports it — RE features
+  bitmap `0xFF 79 FF FF BE 19 00 00`), fall back to 1M.
+- Max ATT MTU 247 / data length extension, connection interval 15–30 ms,
+  latency 0, supervision timeout 600 (existing `ble_peripheral.c` config,
+  unchanged).
+- KDP chunks on the existing notify characteristic (`…1003`); uplink writes on
+  a new write characteristic (`…1004`); input echo rides the same notify stream.
+
+Bandwidth budget (30 fps): render ~200 B/frame = 48 kbit/s; checkpoints ~6
+kB/s; uplink encoder ~100 B/s; buttons negligible. Still ~10× inside a 2M-PHY
+link.
+
+## 4. Versioning
+
+- `KDP_VERSION` → `2`. The v1 opcode table is retained in KDP.md as reference
+  only; the shipped decoder is v2-only (lockstep).
+- `kdp_op_payload_length()` in `src/kdp_protocol.h` is the shared walk — every
+  port must match it exactly (v1 rule, unchanged).
+- New/changed files:
+  - `src/kdp_protocol.h` — v2 opcodes + length table
+  - `src/kdp_encoder.c` — v2 ops (gradient, triangle, transform, blend)
+  - `src/kdp_transport.c` — 6-byte header, checkpoint/resync
+  - `src/kdp_stream.c` — frame arenas, checkpoint scheduler
+  - `src/kdp_uplink.c/.h` (new) — encoder/button decode → input pipeline
+  - `desktop/` — v2 decoder + mirror (first client)
+  - `ios/KDPKit` — v2 decoder (last client, after desktop parity)
+
+## 5. Acceptance criteria (non-negotiable)
+
+- A dropped chunk costs one frame; a detected gap costs one checkpoint round
+  trip; never a silent desync.
+- Encoder round-trips byte-exact against fixtures (`tests/fixtures/kdp_v2/`).
+- Desktop mirror renders fixtures pixel-identically to the device software
+  rasteriser before any iOS work starts.
+- Uplink: 1000 simulated button presses, zero lost under load; encoder state
+  converges after a drop within one resync period.
+- `make test` green under ASan/UBSan; `ble-hil-test` green at the parity gate.

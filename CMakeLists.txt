@@ -226,6 +226,9 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/display_service.c
     src/emmc_store.c
     src/fs_storage.c
+    src/gyrfalcon_core.c
+    src/gyrfalcon_raster.c
+    src/gyrfalcon_prim.c
     src/id3.c
     src/kin_catalog.c
     src/kin_catalog_format.c

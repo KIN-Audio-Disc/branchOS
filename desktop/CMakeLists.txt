@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(kin-sync VERSION 1.0 LANGUAGES C)
+project(kin-sync VERSION 2.0 LANGUAGES C)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(RAYLIB REQUIRED raylib)
@@ -7,15 +7,39 @@ pkg_check_modules(RAYLIB REQUIRED raylib)
 set(APP_NAME "KIN Sync")
 set(APP_BUNDLE_ID "com.kin.music.sync")
 
-# KDP mirror decoder/renderer. It is freestanding C11 and includes the
-# firmware's own wire sources (../src/kdp_protocol.h, ../src/kdp_transport.c)
-# so the desktop client is byte-exact by construction. Built as its own object
-# library so it gets the strict warning set without disturbing the legacy
-# main.c/kin_sync.c code.
+# KDP v2 wire decoder: pure wire -> render-command translation, freestanding
+# C11 (no raylib, no heap). Strict warning set so the length table and the
+# frame walk cannot drift.
+add_library(kdp-v2-decoder OBJECT kdp_v2_decoder.c)
+target_include_directories(kdp-v2-decoder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(kdp-v2-decoder PRIVATE c_std_11)
+target_compile_options(kdp-v2-decoder PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# KDP v2 mirror client runtime: transport reassembly, checkpoint/resync
+# recovery, retained state, the Gyrfalcon-mapped software rasteriser and the
+# uplink encoder. Freestanding C11 like the decoder.
+add_library(kdp-v2-client OBJECT kdp_v2_client.c)
+target_include_directories(kdp-v2-client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(kdp-v2-client PRIVATE c_std_11)
+target_compile_options(kdp-v2-client PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# Headless replay tool: plays a raw v2 byte stream from tests/fixtures/kdp_v2/
+# through the decoder + client and dumps the framebuffer as PPM. No raylib.
+add_executable(kin-replay kin_replay.c $<TARGET_OBJECTS:kdp-v2-decoder>
+                                   $<TARGET_OBJECTS:kdp-v2-client>)
+target_include_directories(kin-replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(kin-replay PRIVATE c_std_11)
+target_compile_options(kin-replay PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# The Mirror tab (raylib): renders the client's canvas with the round mask,
+# 30 Hz pacing and the virtual input surface.
 add_library(kin-mirror OBJECT kin_mirror.c)
-target_include_directories(kin-mirror PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_include_directories(kin-mirror PRIVATE ${RAYLIB_INCLUDE_DIRS}
+                                              ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(kin-mirror PRIVATE c_std_11)
 target_compile_options(kin-mirror PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_compile_definitions(kin-mirror PRIVATE
+    KIN_LIVE_BRIDGE="${CMAKE_CURRENT_SOURCE_DIR}/../tools/kdp_ble_bridge.py")
 
 add_executable(kin-sync MACOSX_BUNDLE
     main.c
@@ -33,9 +57,11 @@ set_target_properties(kin-sync PROPERTIES
     OUTPUT_NAME "KIN Sync"
 )
 
-target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS}
+                                            ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_directories(kin-sync PRIVATE ${RAYLIB_LIBRARY_DIRS})
-target_link_libraries(kin-sync PRIVATE kin-mirror ${RAYLIB_LIBRARIES})
+target_link_libraries(kin-sync PRIVATE kin-mirror kdp-v2-client kdp-v2-decoder
+                                      ${RAYLIB_LIBRARIES})
 
 # The live mirror spawns tools/kdp_ble_bridge.py; resolve it relative to the
 # repo root so the .app works from anywhere.

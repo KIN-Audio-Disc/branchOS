@@ -13,7 +13,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "kdp_protocol.h" /* KDP_CHUNK_HEADER_SIZE */
+#include "kdp_v2_decoder.h" /* KDP_V2_CHUNK_HEADER_SIZE */
 
 /* ── queue (single-producer socket thread, single-consumer UI thread) ───── */
 
@@ -103,23 +103,23 @@ static void *socket_thread(void *arg) {
             /* KDP chunk: read the payload length from the 4-byte header,
              * then the rest. The bridge sends [seq][idx][count][flags]
              * + payload in one message. */
-            uint8_t hdr[KDP_CHUNK_HEADER_SIZE];
-            if (read_exact(live->sock_fd, hdr, KDP_CHUNK_HEADER_SIZE) != 0) break;
-            size_t payload_len = KIN_LIVE_MAX_CHUNK - KDP_CHUNK_HEADER_SIZE;
+            uint8_t hdr[KDP_V2_CHUNK_HEADER_SIZE];
+            if (read_exact(live->sock_fd, hdr, KDP_V2_CHUNK_HEADER_SIZE) != 0) break;
+            size_t payload_len = KIN_LIVE_MAX_CHUNK - KDP_V2_CHUNK_HEADER_SIZE;
             /* We cannot know the payload length a priori from the stream, so
              * use a fixed cap and read what is available; the bridge never
              * interleaves messages, so a single read of the remaining bytes
              * is the whole chunk. */
             uint8_t chunk[KIN_LIVE_MAX_CHUNK];
-            memcpy(chunk, hdr, KDP_CHUNK_HEADER_SIZE);
+            memcpy(chunk, hdr, KDP_V2_CHUNK_HEADER_SIZE);
             size_t avail = 0;
             while (avail < payload_len) {
-                ssize_t n = read(live->sock_fd, chunk + KDP_CHUNK_HEADER_SIZE + avail,
+                ssize_t n = read(live->sock_fd, chunk + KDP_V2_CHUNK_HEADER_SIZE + avail,
                                  payload_len - avail);
                 if (n <= 0) break;
                 avail += (size_t)n;
             }
-            queue_push(&live->queue, chunk, KDP_CHUNK_HEADER_SIZE + avail);
+            queue_push(&live->queue, chunk, KDP_V2_CHUNK_HEADER_SIZE + avail);
         }
     }
     return NULL;
@@ -197,13 +197,13 @@ void kin_live_stop(kin_live_t *live) {
     }
 }
 
-int kin_live_poll(kin_live_t *live, kin_mirror_t *mirror) {
+int kin_live_poll(kin_live_t *live, kdp_v2_client_t *client) {
     int fed = 0;
     uint8_t chunk[KIN_LIVE_MAX_CHUNK];
     int len;
     while ((len = queue_pop(&live->queue, chunk, sizeof(chunk))) > 0) {
-        if (len >= KDP_CHUNK_HEADER_SIZE) {
-            kin_mirror_feed_chunk(mirror, chunk, (size_t)len);
+        if (len >= KDP_V2_CHUNK_HEADER_SIZE) {
+            kdp_v2_client_feed_chunk(client, chunk, (size_t)len);
             fed++;
         }
     }

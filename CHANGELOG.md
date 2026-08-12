@@ -59,6 +59,37 @@ This project follows Semantic Versioning and records user-visible changes here.
 
 ### Changed
 
+- **KDP v2 wire (lockstep)**: `src/kdp_protocol.h` version 2 — 6-byte chunk
+  header (version/frame_seq/chunk_index/chunk_count/flags/reserved), END_FRAME
+  carries a CRC-16/ARC integrity marker, new core ops TRIANGLE,
+  GRADIENT_LINEAR, GRADIENT_RADIAL, BLEND_MODE, TRANSFORM (3×3 16.16 fixed),
+  TRANSFORM_RESET; retained v1 draw ops unchanged. Transport/stream add
+  checkpoint/recovery: periodic CHECKPOINT every 30 frames, immediate on
+  connect, RESYNC answers to client requests, 8-frame replay depth
+  (`KDP_CHECKPOINT_DEPTH`). New `src/kdp_uplink.{c,h}` decodes the uplink
+  (ENC_STATE absolute encoder state-sync, BTN_EVENT sequenced button events,
+  RESYNC_REQUEST). Contract: `docs/KDP_V2.md`.
+- **Gyrfalcon graphics stack (layers 0–2)**: `src/gyrfalcon_core/raster/prim`
+  — 16.16 fixed-point core, span software rasterisers (rect, rounded rect,
+  circle, line, triangle, linear/radial gradient, glyph blit, RGB565A blit),
+  and the KDP-v2-mirroring primitive op surface with `gfx_state_t`
+  (clip/blend/transform), static arenas, no malloc. Host-tested and proven
+  pixel-identical against the KDP v2 golden corpus. Contract:
+  `docs/GYRFALCON.md`; replaces NemaGFX once parity is proven (P4 gate).
+- **Desktop KDP v2 client**: `desktop/kdp_v2_decoder.{c,h}` (freestanding wire
+  walk), `desktop/kdp_v2_client.{c,h}` (mirror runtime: reassembly,
+  checkpoint/resync, retained resources, fixed-point Gyrfalcon-mapped
+  rasteriser, uplink), raylib Mirror tab reworked to v2 with round mask +
+  virtual encoder/button, `desktop/kin_replay.c` headless PPM renderer.
+- **KDP v2 conformance fixtures + parity gate**:
+  `tests/fixtures/kdp_v2/` (7 fixtures, 10 golden PPMs),
+  `tools/kdp_v2_fixtures.py` (deterministic generator),
+  `tools/kdp_parity.py` (pixel-parity runner), `test_kdp_v2_fixtures`,
+  `test_gyrfalcon_core/raster/prim`, `test_kdp_v2_client_resource`.
+- v1-era wire tests ported to v2 (`test_kdp_transport`, `test_kdp_race`,
+  `test_kdp_encoder` — full 22-opcode walk, checkpoint validation);
+  `test_kdp_fixtures` and `test_kin_mirror_resource` retired (v1 wire/API
+  dead in the lockstep move; coverage preserved in the v2 tests).
 - `app_runtime.c`: rendering moved off the BLE task onto a dedicated
   `display_task` (prio 5) driven by a FreeRTOS frame timer; `ble_task` (prio 4)
   now only dispatches Cordio and drains KDP. Audio draining runs on the

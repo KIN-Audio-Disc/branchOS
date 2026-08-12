@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP display-list encoder.
+ * KDP v2 display-list encoder.
  *
  * Serialises drawing primitives into a caller-owned buffer. No allocation, no
  * hardware dependencies, no knowledge of BLE - which keeps it fully testable on
- * the host and reusable by anything that wants to emit a KDP stream.
+ * the host and reusable by anything that wants to emit a KDP v2 stream.
  *
  * Overflow is sticky. Once a write does not fit, every subsequent write is a
  * no-op and kdp_encoder_ok() stays false for the rest of the frame. The caller
@@ -22,6 +22,10 @@
  *     if (kdp_encoder_ok(&enc)) {
  *         ship(buffer, kdp_encoder_length(&enc));
  *     }
+ *
+ * In v2 every completed frame is terminated by KDP_OP_END_FRAME carrying the
+ * CRC-16 (kdp_crc16) of the display list written so far. A client that computes
+ * a mismatch discards the frame and requests a checkpoint (KDP_V2.md §3.2).
  */
 #ifndef AP510_KDP_ENCODER_H
 #define AP510_KDP_ENCODER_H
@@ -59,7 +63,9 @@ size_t kdp_encoder_length(const kdp_encoder_t *encoder);
  * Primitives. Each returns true when the write fit.
  *
  * Coordinates may fall outside the canvas; clients clip. Widths and heights are
- * unsigned, so a caller cannot express a negative extent.
+ * unsigned, so a caller cannot express a negative extent. Colours are inline
+ * with every draw op (self-contained ops beat state - a dropped op loses only
+ * that draw).
  */
 bool kdp_encode_clear(kdp_encoder_t *encoder, uint16_t colour);
 bool kdp_encode_rect(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height,
@@ -70,6 +76,22 @@ bool kdp_encode_circle(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_
                        uint16_t colour);
 bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                      uint8_t width, uint16_t colour);
+bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                         int16_t x2, int16_t y2, uint16_t colour);
+
+/*
+ * Gradient fills. `stops` is an array of `count` gradient stops; `count` is a
+ * byte count of stops and is clamped to 255. Wire layout of each op is
+ * <geometry>, u8 n, u8 reserved (= 0), stops (u8 pos, u16 colour) x n, for a
+ * frozen payload of 10+3n (linear) / 8+3n (radial) - the reserved byte is
+ * what reconciles the §3.2 length table with the field list. The stop struct
+ * fields are read individually (see kdp_gradient_stop_t). Passing NULL stops
+ * with a nonzero count encodes an empty gradient (n = 0).
+ */
+bool kdp_encode_gradient_linear(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1,
+                                int16_t y1, const kdp_gradient_stop_t *stops, size_t count);
+bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y,
+                                uint16_t radius, const kdp_gradient_stop_t *stops, size_t count);
 
 /*
  * UTF-8 text. `bytes` is a byte count, not a character count, and is clamped to
@@ -91,6 +113,20 @@ bool kdp_encode_blit(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
 bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height);
 bool kdp_encode_clip_reset(kdp_encoder_t *encoder);
 
+/* Render state ops (amortise across many draws, cheap to re-sync). */
+bool kdp_encode_blend_mode(kdp_encoder_t *encoder, uint8_t mode);
+
+/*
+ * Set the current transform to a 3x3 16.16 fixed-point matrix. `matrix` holds
+ * 9 int32_t values in row-major order (m00, m01, m02, m10, ... m22); each is
+ * written as four little-endian bytes, so the wire payload is exactly 36 bytes
+ * (KDP_V2.md §3.2). Returns false (without poisoning the frame) if `matrix` is
+ * NULL - a dropped transform op loses only that state, which the client
+ * re-syncs on the next checkpoint.
+ */
+bool kdp_encode_transform(kdp_encoder_t *encoder, const int32_t matrix[9]);
+bool kdp_encode_transform_reset(kdp_encoder_t *encoder);
+
 /* Resource streaming. See docs/KDP.md for the progressive-image flow. */
 bool kdp_encode_res_declare(kdp_encoder_t *encoder, uint16_t resource_id, uint8_t kind, uint8_t lod,
                             uint16_t width, uint16_t height, uint8_t format, uint32_t byte_length);
@@ -110,13 +146,17 @@ bool kdp_encode_res_evict(kdp_encoder_t *encoder, uint16_t resource_id);
 bool kdp_encode_font_face(kdp_encoder_t *encoder, uint8_t font_id, uint8_t flags, uint16_t weight,
                           uint8_t fallback_font_id, const char *family, size_t family_bytes);
 
-/* Terminates the display list. A frame without it is incomplete and dropped. */
+/*
+ * Terminates the display list and appends the frame CRC: opcode 0x00 followed
+ * by kdp_crc16() over every byte written since the last reset. A frame without
+ * a trailing END_FRAME is incomplete and must be dropped by the client.
+ */
 bool kdp_encode_end_frame(kdp_encoder_t *encoder);
 
 /*
  * Emit an extension opcode. `opcode` must be >= KDP_OP_EXTENSION_FIRST and
  * `length` <= 255, so that decoders which predate the extension can skip it.
- * This is the only supported way to add primitives after v1.
+ * This is the only supported way to add primitives after v2 freezes.
  */
 bool kdp_encode_extension(kdp_encoder_t *encoder, uint8_t opcode, const uint8_t *payload,
                           size_t length);

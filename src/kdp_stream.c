@@ -22,25 +22,61 @@ typedef struct {
 } kdp_stream_arena_t;
 
 /*
+ * One slot of the checkpoint history ring: the full display-list payload of a
+ * completed frame, INCLUDING its trailing END_FRAME op. A checkpoint replay
+ * (docs/KDP_V2.md §3.1, pinned by tests/fixtures/kdp_v2) concatenates the last
+ * N completed frames' full payloads byte-preserving, then appends the current
+ * frame's ops without its END_FRAME, then one final END_FRAME whose CRC covers
+ * the whole replayed prefix. The intermediate END_FRAME ops are historical
+ * bytes with their own CRCs; only the final one terminates the frame.
+ */
+typedef struct {
+    uint8_t bytes[KDP_STREAM_ARENA_BYTES];
+    uint16_t length;
+    bool valid;
+} kdp_stream_history_slot_t;
+
+/*
  * The stream is shared between display_task (kdp_stream_begin_frame /
  * kdp_stream_end_frame, plus the encoder calls between them) and ble_task
  * (kdp_stream_next_chunk from the GATT notify path, and kdp_stream_set_mtu on
  * connection events).  Every transition that touches shared state - the
  * transport's frame/offset/chunk_index/active/frame_seq fields, the arena
- * in_flight flags, g_stream.recording, and the overflow counter - runs under
+ * in_flight flags, the checkpoint buffer and history ring, g_stream.recording,
+ * the checkpoint scheduling flags, and the overflow counter - runs under
  * g_stream.lock.  The encoder buffer itself needs no lock: while recording is
  * true only the producer writes arena bytes, and the transport never references
  * a recording arena (submit happens in the same locked end_frame that flips
  * recording off).
+ *
+ * The checkpoint assembly buffer (g_stream.checkpoint_bytes) is owned by the
+ * transport once submitted - the transport reads it without copying until the
+ * frame drains - so it is guarded by the same in_flight discipline as the live
+ * arenas: it is only overwritten when the previous checkpoint has fully sent
+ * or has been superseded by a newer submit.
+ *
+ * Lock cost note: the per-frame critical section stays tiny (field updates plus
+ * one history-record memcpy of at most KDP_STREAM_ARENA_BYTES). The checkpoint
+ * path additionally concatenates up to KDP_CHECKPOINT_DEPTH * KDP_STREAM_ARENA_BYTES
+ * under the lock, but only once per checkpoint interval, so the average disable
+ * window is negligible.
  */
 static struct {
     kdp_lock_t lock;
     kdp_stream_arena_t arenas[KDP_STREAM_ARENA_COUNT];
     kdp_encoder_t encoder;
     kdp_transport_t transport;
+    kdp_stream_history_slot_t history[KDP_CHECKPOINT_DEPTH];
+    uint8_t history_next;
+    uint8_t history_count;
+    uint8_t checkpoint_bytes[KDP_CHECKPOINT_MAX_BYTES];
+    bool checkpoint_in_flight;
     unsigned int recording_arena;
     unsigned int sending_arena;
     bool recording;
+    bool checkpoint_pending;
+    bool resync_pending;
+    uint32_t frames_since_checkpoint;
     uint32_t frames_overflowed;
 } g_stream;
 
@@ -57,15 +93,81 @@ static uint16_t payload_capacity_for(uint16_t att_mtu) {
     return (uint16_t)(usable - (uint16_t)KDP_CHUNK_HEADER_SIZE);
 }
 
-/* Mark whichever arena the transport has finished with as reusable.  Callers
+/* Mark whichever buffer the transport has finished with as reusable.  Callers
  * must hold g_stream.lock: this reads transport->active and clears the same
- * in_flight flags that begin_frame selects from. */
+ * in_flight flags that begin_frame selects from, plus the checkpoint buffer
+ * that a fully-drained checkpoint frame releases. */
 static void release_finished_arena(void) {
     if (!kdp_transport_busy(&g_stream.transport)) {
         for (unsigned int i = 0U; i < KDP_STREAM_ARENA_COUNT; ++i) {
             g_stream.arenas[i].in_flight = false;
         }
+        g_stream.checkpoint_in_flight = false;
     }
+}
+
+/*
+ * Record a completed frame's FULL payload (including its END_FRAME) into the
+ * history ring, evicting the oldest slot when full. Callers must hold
+ * g_stream.lock and pass a pointer into a live arena that is not in flight
+ * yet.
+ */
+static void history_record(const uint8_t *payload, size_t length) {
+    kdp_stream_history_slot_t *slot;
+
+    if (length > KDP_STREAM_ARENA_BYTES) {
+        length = KDP_STREAM_ARENA_BYTES;
+    }
+    slot = &g_stream.history[g_stream.history_next];
+    if (length != 0U) {
+        memcpy(slot->bytes, payload, length);
+    }
+    slot->length = (uint16_t)length;
+    slot->valid = (length != 0U);
+    g_stream.history_next = (uint8_t)((g_stream.history_next + 1U) % KDP_CHECKPOINT_DEPTH);
+    if (g_stream.history_count < KDP_CHECKPOINT_DEPTH) {
+        g_stream.history_count++;
+    }
+}
+
+/*
+ * Assemble a checkpoint frame payload into g_stream.checkpoint_bytes: the
+ * full payloads of the last up-to-KDP_CHECKPOINT_DEPTH recorded frames,
+ * oldest first, then `current_ops` (the frame being closed, WITHOUT its
+ * END_FRAME), then a single END_FRAME + crc16 over the entire replayed prefix.
+ * Returns the payload length. Callers must hold g_stream.lock and must not
+ * call while a previous checkpoint is still in flight. This layout is pinned
+ * byte-for-byte by tests/fixtures/kdp_v2/stream_checkpoint.bin.
+ */
+static size_t checkpoint_assemble(const uint8_t *current_ops, size_t current_ops_length) {
+    size_t out = 0U;
+    unsigned int oldest;
+    unsigned int i;
+
+    oldest = (unsigned int)(((unsigned int)g_stream.history_next + KDP_CHECKPOINT_DEPTH -
+                             (unsigned int)g_stream.history_count) %
+                            KDP_CHECKPOINT_DEPTH);
+    for (i = 0U; i < (unsigned int)g_stream.history_count; ++i) {
+        const kdp_stream_history_slot_t *slot =
+            &g_stream.history[(oldest + i) % KDP_CHECKPOINT_DEPTH];
+
+        if (slot->valid && slot->length != 0U) {
+            memcpy(&g_stream.checkpoint_bytes[out], slot->bytes, slot->length);
+            out += slot->length;
+        }
+    }
+    if (current_ops != NULL && current_ops_length != 0U) {
+        memcpy(&g_stream.checkpoint_bytes[out], current_ops, current_ops_length);
+        out += current_ops_length;
+    }
+    {
+        uint16_t crc = kdp_crc16(g_stream.checkpoint_bytes, out);
+
+        g_stream.checkpoint_bytes[out++] = (uint8_t)KDP_OP_END_FRAME;
+        g_stream.checkpoint_bytes[out++] = (uint8_t)(crc & 0xFFU);
+        g_stream.checkpoint_bytes[out++] = (uint8_t)(crc >> 8U);
+    }
+    return out;
 }
 
 void kdp_stream_init(uint16_t att_mtu) {
@@ -88,7 +190,13 @@ void kdp_stream_set_mtu(uint16_t att_mtu) {
     for (unsigned int i = 0U; i < KDP_STREAM_ARENA_COUNT; ++i) {
         g_stream.arenas[i].in_flight = false;
     }
+    g_stream.checkpoint_in_flight = false;
     g_stream.recording = false;
+    /* A (re)connect means a fresh client: answer with a checkpoint on the next
+     * frame, before any live frames, and drop any stale resync request. */
+    g_stream.resync_pending = false;
+    g_stream.checkpoint_pending = true;
+    g_stream.frames_since_checkpoint = 0U;
     kdp_lock_release(&g_stream.lock);
 }
 
@@ -150,6 +258,18 @@ kdp_encoder_t *kdp_stream_encoder(void) {
     return encoder;
 }
 
+/* Mark an arena as the one the transport is reading. Callers must hold
+ * g_stream.lock. Also releases the checkpoint buffer: the transport references
+ * exactly one buffer after any submit - the newest one. */
+static void mark_arena_in_flight(unsigned int arena) {
+    for (unsigned int i = 0U; i < KDP_STREAM_ARENA_COUNT; ++i) {
+        g_stream.arenas[i].in_flight = false;
+    }
+    g_stream.arenas[arena].in_flight = true;
+    g_stream.sending_arena = arena;
+    g_stream.checkpoint_in_flight = false;
+}
+
 bool kdp_stream_end_frame(void) {
     bool submitted = false;
 
@@ -158,6 +278,7 @@ bool kdp_stream_end_frame(void) {
     if (g_stream.recording) {
         g_stream.recording = false;
 
+        /* Appends END_FRAME + the frame's crc16. */
         (void)kdp_encode_end_frame(&g_stream.encoder);
 
         if (!kdp_encoder_ok(&g_stream.encoder)) {
@@ -165,18 +286,89 @@ bool kdp_stream_end_frame(void) {
              * list would decode into garbage on the client. */
             g_stream.frames_overflowed++;
         } else {
-            submitted = kdp_transport_submit(&g_stream.transport,
-                                             g_stream.arenas[g_stream.recording_arena].bytes,
-                                             kdp_encoder_length(&g_stream.encoder));
-            if (submitted) {
-                /* The previous sender's arena is implicitly released: submitting
-                 * while busy drops that frame, so only the newest arena is
-                 * actually being read. */
-                for (unsigned int i = 0U; i < KDP_STREAM_ARENA_COUNT; ++i) {
-                    g_stream.arenas[i].in_flight = false;
+            const size_t full_length = kdp_encoder_length(&g_stream.encoder);
+            const size_t core_length =
+                (full_length >= 3U) ? (full_length - 3U) : 0U; /* frame ops, no END_FRAME */
+            const uint8_t *payload = g_stream.arenas[g_stream.recording_arena].bytes;
+            /* Capture before submit mutates the transport: submitting now may
+             * supersede (drop) the in-flight frame. If that frame was a
+             * checkpoint that never drained, schedule a retry so the client
+             * still gets its recovery frame. */
+            const bool supersedes_checkpoint =
+                kdp_transport_busy(&g_stream.transport) &&
+                ((g_stream.transport.flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
+            const uint8_t superseded_flags = g_stream.transport.flags;
+            const bool checkpoint_due = g_stream.resync_pending ||
+                                        g_stream.checkpoint_pending ||
+                                        (g_stream.frames_since_checkpoint >=
+                                         KDP_CHECKPOINT_INTERVAL);
+            uint8_t flags = 0U;
+
+            /* History records every well-formed LIVE frame, connected or not,
+             * so a late join or resync replays meaningful recent state.
+             * Checkpoint frames themselves are deliberately NOT recorded: a
+             * checkpoint already contains a replay prefix, so recording it
+             * would make every checkpoint replay older checkpoints and the
+             * payload would grow without bound. */
+            if (checkpoint_due && !g_stream.checkpoint_in_flight) {
+                const size_t checkpoint_length =
+                    checkpoint_assemble(payload, core_length);
+
+                flags = (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT;
+                if (g_stream.resync_pending) {
+                    flags |= (uint8_t)KDP_CHUNK_FLAG_RESYNC;
                 }
-                g_stream.arenas[g_stream.recording_arena].in_flight = true;
-                g_stream.sending_arena = g_stream.recording_arena;
+                submitted = kdp_transport_submit(&g_stream.transport,
+                                                 g_stream.checkpoint_bytes,
+                                                 checkpoint_length, flags);
+                if (!submitted) {
+                    /* The assembled checkpoint cannot be represented on this
+                     * link (pathological: more than KDP_MAX_CHUNKS_PER_FRAME
+                     * chunks at a tiny MTU). Ship the live frame instead so the
+                     * client still gets this frame. */
+                    submitted = kdp_transport_submit(&g_stream.transport, payload,
+                                                     full_length, 0U);
+                    if (submitted) {
+                        mark_arena_in_flight(g_stream.recording_arena);
+                        history_record(payload, full_length);
+                    }
+                } else {
+                    /* The transport now references the checkpoint buffer, not
+                     * any arena. */
+                    for (unsigned int i = 0U; i < KDP_STREAM_ARENA_COUNT; ++i) {
+                        g_stream.arenas[i].in_flight = false;
+                    }
+                    g_stream.checkpoint_in_flight = true;
+                }
+                g_stream.resync_pending = false;
+                g_stream.checkpoint_pending = false;
+                g_stream.frames_since_checkpoint = 0U;
+            } else {
+                /* Either no checkpoint is due, or one is due but the previous
+                 * checkpoint is still draining: ship the live frame. In the
+                 * latter case the checkpoint stays pending and the next frame
+                 * retries it (the live submit also supersedes the in-flight
+                 * checkpoint via drop-stale, which is the designed behaviour
+                 * under congestion). */
+                submitted = kdp_transport_submit(&g_stream.transport, payload,
+                                                 full_length, 0U);
+                if (submitted) {
+                    mark_arena_in_flight(g_stream.recording_arena);
+                    history_record(payload, full_length);
+                }
+                if (!checkpoint_due) {
+                    g_stream.frames_since_checkpoint++;
+                }
+            }
+
+            /* If this submit dropped an undelivered checkpoint, retry it on the
+             * next frame instead of waiting a full checkpoint interval. */
+            if (supersedes_checkpoint) {
+                if ((superseded_flags & KDP_CHUNK_FLAG_RESYNC) != 0U) {
+                    g_stream.resync_pending = true;
+                } else {
+                    g_stream.checkpoint_pending = true;
+                }
             }
         }
     }
@@ -223,4 +415,16 @@ uint32_t kdp_stream_frames_overflowed(void) {
     overflowed = g_stream.frames_overflowed;
     kdp_lock_release(&g_stream.lock);
     return overflowed;
+}
+
+void kdp_stream_request_checkpoint(void) {
+    kdp_lock_acquire(&g_stream.lock);
+    g_stream.checkpoint_pending = true;
+    kdp_lock_release(&g_stream.lock);
+}
+
+void kdp_stream_request_resync(void) {
+    kdp_lock_acquire(&g_stream.lock);
+    g_stream.resync_pending = true;
+    kdp_lock_release(&g_stream.lock);
 }

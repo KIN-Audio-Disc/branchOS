@@ -16,7 +16,8 @@
  * drains chunks with no pacing, under the pthread implementation of the same
  * lock (KDP_LOCK_PTHREAD).  Every chunk is checked for:
  *
- *   * frame_seq monotonically non-decreasing (wrap-aware),
+ *   * v2 chunk header (version, frame_seq, chunk_index, chunk_count, flags,
+ *     reserved; KDP_V2.md §3.1),
  *   * chunk header consistency: chunk_index in order, chunk_count equal to the
  *     count the transport must compute for the frame, index < count,
  *   * payload bytes exactly equal to what the producer wrote for that frame
@@ -24,6 +25,17 @@
  *     the slice bounds-checked against the frame length,
  *   * no out-of-bounds reads - enforced by ASan/UBSan as well as by the
  *     bounds checks above.
+ *
+ * Every KDP_CHECKPOINT_INTERVAL-th frame the stream emits a CHECKPOINT frame
+ * whose payload replays the last recorded frames' history - bytes the consumer
+ * cannot reconstruct from its own observations (drop-stale may have skipped
+ * recorded frames, and the replay includes frames that never reached the
+ * wire). Those frames are validated structurally instead: the full reassembled
+ * payload must walk with the frozen v2 length table, end in END_FRAME, and
+ * carry the CRC-16/ARC over everything before that trailing END_FRAME. That is
+ * at least as strong a race detector as the byte compare - a torn checkpoint,
+ * a frame pointer swapped mid-chunk, or an arena reused while the transport is
+ * still reading it all fails the op walk or the CRC.
  *
  * Any torn state - even one that stays inside arena memory - fails the
  * byte-level comparisons, so the test proves the lock serialises the stream
@@ -63,6 +75,9 @@ static uint32_t g_chunks_validated; /* written by the consumer only */
 /* Failure counter: written by the consumer (single writer), read by main after
  * pthread_join, so no atomics needed. */
 static int g_failures;
+
+/* Fully reassembled checkpoint frames that passed the structural validation. */
+static uint32_t g_checkpoints_validated;
 
 /* Control flag shared producer -> consumer. */
 static atomic_bool g_done;
@@ -147,14 +162,84 @@ static uint8_t g_active_seq;
 static bool g_frame_active;
 static unsigned int g_next_index;
 
+/* Checkpoint-frame reassembly. A checkpoint payload is a replay of history the
+ * consumer cannot reconstruct from its own observations, so it is validated
+ * structurally (op walk + CRC-16) once the full frame has been reassembled. */
+static uint8_t g_checkpoint_buf[KDP_CHECKPOINT_MAX_BYTES];
+static size_t g_checkpoint_len;
+static uint8_t g_checkpoint_seq;
+static bool g_checkpoint_active;
+static bool g_checkpoint_from_start; /* saw chunk 0: the frame is complete */
+
+/* Validate a fully reassembled checkpoint payload: it must walk with the
+ * frozen v2 length table, end in END_FRAME, and carry the CRC-16/ARC over
+ * everything before that trailing END_FRAME. The intermediate END_FRAME ops
+ * (each recorded frame keeps its own) are ordinary walk steps. A torn
+ * checkpoint - a header from one frame and payload bytes from another, an
+ * arena reused mid-frame - fails the walk or the CRC, so this is at least as
+ * strong a race detector as the byte compare used for live frames. */
+static void validate_checkpoint_frame(const uint8_t *payload, size_t length, bool *ok) {
+    size_t cursor = 0U;
+    uint16_t crc;
+
+    *ok = true;
+    if (length < 3U || payload[length - 3U] != (uint8_t)KDP_OP_END_FRAME) {
+        fprintf(stderr, "[kdp_race] checkpoint frame not terminated by END_FRAME (%zu bytes)\n",
+                length);
+        g_failures++;
+        *ok = false;
+        return;
+    }
+
+    while (cursor < length) {
+        size_t payload_len = 0U;
+        const size_t available = length - cursor - 1U;
+
+        if (!kdp_op_payload_length(payload[cursor], &payload[cursor + 1U], available,
+                                   &payload_len) ||
+            payload_len > available) {
+            fprintf(stderr, "[kdp_race] checkpoint op walk failed at byte %zu (seq %u)\n", cursor,
+                    (unsigned)g_checkpoint_seq);
+            g_failures++;
+            *ok = false;
+            return;
+        }
+        cursor += 1U + payload_len;
+    }
+    if (cursor != length) {
+        g_failures++;
+        *ok = false;
+        return;
+    }
+
+    /* CRC-16/ARC over everything before the trailing END_FRAME op. */
+    crc = kdp_crc16(payload, length - 3U);
+    if ((uint16_t)(payload[length - 2U] | ((uint16_t)payload[length - 1U] << 8)) != crc) {
+        fprintf(stderr, "[kdp_race] checkpoint CRC-16 mismatch (seq %u)\n",
+                (unsigned)g_checkpoint_seq);
+        g_failures++;
+        *ok = false;
+    }
+}
+
 static void validate_chunk(const uint8_t *chunk, size_t length) {
-    const uint8_t seq = chunk[0];
-    const uint8_t index = chunk[1];
-    const uint8_t count = chunk[2];
-    const uint8_t flags = chunk[3];
+    const uint8_t version = chunk[0];
+    const uint8_t seq = chunk[1];
+    const uint8_t index = chunk[2];
+    const uint8_t count = chunk[3];
+    const uint8_t flags = chunk[4];
+    const uint8_t reserved = chunk[5];
+    const bool is_checkpoint = (flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U;
     const size_t payload_len = length - KDP_CHUNK_HEADER_SIZE;
     size_t expected_count;
     size_t offset;
+
+    /* 0. v2 wire invariants: fixed version, reserved byte zero. */
+    if (version != (uint8_t)KDP_VERSION || reserved != 0U) {
+        fprintf(stderr, "[kdp_race] bad header version=%u reserved=%u (seq %u)\n",
+                (unsigned)version, (unsigned)reserved, (unsigned)seq);
+        g_failures++;
+    }
 
     /*
      * No frame_seq monotonic check here: under the drop-stale policy
@@ -167,18 +252,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
      * stream: a torn header, a frame pointer swapped mid-chunk, or an arena
      * reused while the transport is still reading it all land there.
 
-     * 1. Reconstruct what the producer must have written for this seq. */
-    build_expected_frame(seq, g_expected, sizeof g_expected, &g_expected_len);
-
-    /* 2. chunk_count must equal what the transport computes for that frame. */
-    expected_count = (g_expected_len + g_payload_capacity - 1U) / g_payload_capacity;
-    if ((size_t)count != expected_count) {
-        fprintf(stderr, "[kdp_race] chunk_count %u != expected %zu (seq %u, frame %zu bytes)\n",
-                (unsigned)count, expected_count, (unsigned)seq, g_expected_len);
-        g_failures++;
-    }
-
-    /* 3. Frame tracking.  The consumer may join mid-frame (the transport has
+     * 1. Frame tracking.  The consumer may join mid-frame (the transport has
      * no handshake), so a new or changed seq starts at the index we actually
      * see; within a frame, indexes must arrive strictly in order. */
     if (!g_frame_active || seq != g_active_seq) {
@@ -202,7 +276,73 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
         g_failures++;
     }
 
-    /* 4. Payload bytes must be exactly the slice the producer wrote for this
+    if (is_checkpoint) {
+        /* 2b. Checkpoint frames cannot be byte-compared (their payload replays
+         * history the consumer may never have seen), so reassemble the frame
+         * and validate it structurally on FINAL. */
+        if (!g_checkpoint_active || seq != g_checkpoint_seq) {
+            g_checkpoint_active = true;
+            g_checkpoint_seq = seq;
+            g_checkpoint_len = 0U;
+            g_checkpoint_from_start = (index == 0U);
+        } else if (index == 0U) {
+            /* Same seq wrapped or a stale chunk restarting the frame. */
+            g_checkpoint_len = 0U;
+            g_checkpoint_from_start = true;
+        }
+
+        if (g_checkpoint_from_start) {
+            /* The transport fills every non-final chunk to capacity. */
+            if ((flags & KDP_CHUNK_FLAG_FINAL) == 0U && payload_len != g_payload_capacity) {
+                fprintf(stderr, "[kdp_race] checkpoint chunk %u underfilled (%zu of %zu)\n",
+                        (unsigned)index, payload_len, g_payload_capacity);
+                g_failures++;
+            }
+            if (g_checkpoint_len + payload_len > sizeof g_checkpoint_buf) {
+                fprintf(stderr, "[kdp_race] checkpoint frame exceeds reassembly buffer\n");
+                g_failures++;
+            } else {
+                memcpy(&g_checkpoint_buf[g_checkpoint_len], &chunk[KDP_CHUNK_HEADER_SIZE],
+                       payload_len);
+                g_checkpoint_len += payload_len;
+            }
+        }
+
+        if ((flags & KDP_CHUNK_FLAG_FINAL) != 0U) {
+            /* A final chunk must be the last chunk of its frame. */
+            if ((unsigned int)index + 1U != (unsigned int)count) {
+                fprintf(stderr, "[kdp_race] final chunk at index %u of %u (seq %u)\n",
+                        (unsigned)index, (unsigned)count, (unsigned)seq);
+                g_failures++;
+            }
+            if (g_checkpoint_from_start) {
+                bool ok = false;
+
+                validate_checkpoint_frame(g_checkpoint_buf, g_checkpoint_len, &ok);
+                if (ok) {
+                    g_checkpoints_validated++;
+                }
+            }
+            g_checkpoint_active = false;
+            g_frame_active = false;
+        }
+        g_next_index = (unsigned int)index + 1U;
+        return;
+    }
+
+    /* 2a. Live frames: reconstruct what the producer must have written for
+     * this seq and compare byte-for-byte. */
+    build_expected_frame(seq, g_expected, sizeof g_expected, &g_expected_len);
+
+    /* chunk_count must equal what the transport computes for that frame. */
+    expected_count = (g_expected_len + g_payload_capacity - 1U) / g_payload_capacity;
+    if ((size_t)count != expected_count) {
+        fprintf(stderr, "[kdp_race] chunk_count %u != expected %zu (seq %u, frame %zu bytes)\n",
+                (unsigned)count, expected_count, (unsigned)seq, g_expected_len);
+        g_failures++;
+    }
+
+    /* Payload bytes must be exactly the slice the producer wrote for this
      * frame, and must stay inside the frame.  A torn offset/index, a frame
      * pointer swapped mid-chunk, or an arena reused while the transport is
      * still reading it all land here (or are caught by ASan as OOB). */
@@ -287,7 +427,9 @@ int main(void) {
         fprintf(stderr, "kdp_race: %d violation(s) under the stream lock\n", g_failures);
         return 1;
     }
-    printf("kdp_race: all tests passed (%u frames produced, %u chunks validated)\n",
-           (unsigned)g_frames_produced, (unsigned)g_chunks_validated);
+    printf("kdp_race: all tests passed (%u frames produced, %u chunks validated, "
+           "%u checkpoints verified)\n",
+           (unsigned)g_frames_produced, (unsigned)g_chunks_validated,
+           (unsigned)g_checkpoints_validated);
     return 0;
 }

@@ -4,12 +4,13 @@
 #include <string.h>
 
 static void begin_frame(kdp_transport_t *transport, const uint8_t *frame, size_t length,
-                        uint16_t chunks) {
+                        uint16_t chunks, uint8_t flags) {
     transport->frame = frame;
     transport->frame_length = length;
     transport->offset = 0U;
     transport->chunk_index = 0U;
     transport->chunk_count = (uint8_t)chunks;
+    transport->flags = flags;
     transport->active = true;
     transport->frame_seq++;
 }
@@ -40,7 +41,8 @@ uint16_t kdp_transport_chunks_required(const kdp_transport_t *transport, size_t 
     return (uint16_t)chunks;
 }
 
-bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size_t length) {
+bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size_t length,
+                          uint8_t flags) {
     uint16_t chunks;
 
     if (transport == NULL) {
@@ -64,7 +66,7 @@ bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size
     }
 
     transport->frames_submitted++;
-    begin_frame(transport, frame, length, chunks);
+    begin_frame(transport, frame, length, chunks, flags);
     return true;
 }
 
@@ -93,10 +95,14 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
 
     final_chunk = (payload == remaining);
 
-    out[0] = transport->frame_seq;
-    out[1] = transport->chunk_index;
-    out[2] = transport->chunk_count;
-    out[3] = final_chunk ? (uint8_t)KDP_CHUNK_FLAG_FINAL : 0U;
+    /* Six-byte header (KDP_V2.md §3.1): version, frame_seq, chunk_index,
+     * chunk_count, flags, reserved. */
+    out[0] = (uint8_t)KDP_VERSION;
+    out[1] = transport->frame_seq;
+    out[2] = transport->chunk_index;
+    out[3] = transport->chunk_count;
+    out[4] = (uint8_t)(transport->flags | (final_chunk ? (uint8_t)KDP_CHUNK_FLAG_FINAL : 0U));
+    out[5] = 0U;
     memcpy(&out[KDP_CHUNK_HEADER_SIZE], &transport->frame[transport->offset], payload);
 
     transport->offset += payload;

@@ -7,12 +7,12 @@
 #   tests/run_suite.sh [OPTIONS]
 #
 # Options:
-#   --quick          Skip slow tests (miniBLE, wsf_os, kdp_fixtures)
+#   --quick          Skip slow tests (miniBLE, wsf_os)
 #   --full           Run everything (default)
 #   --audio          Audio tests only (tape_start, audio_dsp, audio_pipeline,
 #                    cmsis_dsp_smoke, audio_cmd_aot)
 #   --ble            BLE tests only (miniBLE, ble_gatt, wsf_timer, wsf_os)
-#   --kdp            KDP tests only (kdp_encoder, kdp_transport, kdp_fixtures)
+#   --kdp            KDP tests only (kdp_encoder, kdp_transport)
 #   --core           Core infra tests only (bond_store, native_mailbox,
 #                    library_manager, kin_input, id3, kin_catalog_format)
 #   --python         Run Python tests only
@@ -150,7 +150,6 @@ declare -a TESTS=(
     # KDP
     "kdp_encoder|test_kdp_encoder|kdp|0"
     "kdp_transport|test_kdp_transport|kdp|0"
-    "kdp_fixtures|test_kdp_fixtures|kdp|1"
     # Core
     "cmsis_nn_result|test_cmsis_nn_result|core|0"
     "bond_store_format|test_bond_store_format|core|0"

@@ -155,18 +155,42 @@ target_compile_options(test_audio_cmd_aot PRIVATE
     -include "${PROJECT_ROOT}/config/aot_platform_override.h"
 )
 
-# KDP conformance corpus: replay the checked-in streams and compare the
-# decoded ops byte-for-byte against the canonical dumps.
-add_executable(test_kdp_fixtures
-    "${PROJECT_ROOT}/tests/test_kdp_fixtures.c"
+# KDP v2 conformance corpus (docs/KDP_V2.md): replay tests/fixtures/kdp_v2/
+# chunk streams with a freestanding copy of the v2 length table and the
+# CRC-16/ARC frame integrity check. The test is self-contained on purpose —
+# src/kdp_protocol.h may still be v1 while the v2 encoder lands in parallel —
+# and walks every op, validates chunk reassembly / drop-stale, the
+# checkpoint replay-depth rule, and rejects the deliberately bad CRC fixture.
+add_executable(test_kdp_v2_fixtures
+    "${PROJECT_ROOT}/tests/test_kdp_v2_fixtures.c"
 )
-target_include_directories(test_kdp_fixtures PRIVATE
-    "${PROJECT_ROOT}/src"
-    "${PROJECT_ROOT}/tools"
+target_compile_definitions(test_kdp_v2_fixtures PRIVATE
+    KDP_V2_FIXTURES_DIR="${PROJECT_ROOT}/tests/fixtures/kdp_v2"
 )
-target_compile_definitions(test_kdp_fixtures PRIVATE
-    KDP_FIXTURES_DIR="${PROJECT_ROOT}/tests/fixtures/kdp"
+
+# Gyrfalcon layers 0-2 (docs/GYRFALCON.md): core (16.16 fixed point, pixel
+# types, arena, colour conversion), software rasteriser (frozen KDP v2 pixel
+# semantics), and the KDP v2-mirroring primitive/state op surface. Pure C,
+# host-testable; the raster goldens are hand-computed from the fixture
+# semantics of tools/kdp_v2_fixtures.py.
+add_executable(test_gyrfalcon_core
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_core.c"
 )
+target_include_directories(test_gyrfalcon_core PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_gyrfalcon_raster
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_raster.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_raster.c"
+)
+target_include_directories(test_gyrfalcon_raster PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_gyrfalcon_prim
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_raster.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_prim.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_prim.c"
+)
+target_include_directories(test_gyrfalcon_prim PRIVATE "${PROJECT_ROOT}/src")
 
 # BLE / LE Audio conformance: HCI ISO golden frames + LE Audio GATT service
 # layout, both fixture-driven (tests/fixtures/). Pure host test — no radio.
@@ -255,16 +279,18 @@ add_executable(test_kdp_resource_sender
     "${PROJECT_ROOT}/tests/test_kdp_resource_sender.c"
 )
 target_include_directories(test_kdp_resource_sender PRIVATE "${PROJECT_ROOT}/src")
-# Desktop mirror resource handling: kin_mirror.c is freestanding C11 and
-# #includes the firmware's kdp_transport.c itself (byte-exact by construction),
-# so the host test needs only the mirror TU plus the frozen wire headers.
-add_executable(test_kin_mirror_resource
-    "${PROJECT_ROOT}/desktop/kin_mirror.c"
-    "${PROJECT_ROOT}/tests/test_kin_mirror_resource.c"
+# KDP v2 client resource handling: kdp_v2_client.c is freestanding C11 (no
+# raylib, no heap) and carries the RES_DECLARE/CHUNK/COMMIT/EVICT resource
+# pipeline with the CRC-32 commit barrier and BLIT rendering of committed
+# RGB565/RGB565A LODs (docs/KDP_V2.md section 3.2 / 3.3). The host test needs
+# the client + decoder TUs; the v1 kin_mirror.c resource path is gone.
+add_executable(test_kdp_v2_client_resource
+    "${PROJECT_ROOT}/desktop/kdp_v2_client.c"
+    "${PROJECT_ROOT}/desktop/kdp_v2_decoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_v2_client_resource.c"
 )
-target_include_directories(test_kin_mirror_resource PRIVATE
+target_include_directories(test_kdp_v2_client_resource PRIVATE
     "${PROJECT_ROOT}/desktop"
-    "${PROJECT_ROOT}/src"
 )
 
 # Music-player UI core: the shared track list (seqlock + truncation), the
@@ -390,7 +416,10 @@ set(HOST_TEST_TARGETS
     test_wsf_os
     test_miniBLE
     test_audio_cmd_aot
-    test_kdp_fixtures
+    test_kdp_v2_fixtures
+    test_gyrfalcon_core
+    test_gyrfalcon_raster
+    test_gyrfalcon_prim
     test_ble_gatt
     test_tape_start
     test_audio_dsp
@@ -400,7 +429,7 @@ set(HOST_TEST_TARGETS
     test_kin_font
     test_blit_decode
     test_kdp_resource_sender
-    test_kin_mirror_resource
+    test_kdp_v2_client_resource
     test_track_list
     test_player_state
     test_cover_art
@@ -476,7 +505,10 @@ add_test(NAME kin_catalog_format COMMAND test_kin_catalog_format)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
 add_test(NAME audio_cmd_aot COMMAND test_audio_cmd_aot)
-add_test(NAME kdp_fixtures COMMAND test_kdp_fixtures)
+add_test(NAME kdp_v2_fixtures COMMAND test_kdp_v2_fixtures)
+add_test(NAME gyrfalcon_core COMMAND test_gyrfalcon_core)
+add_test(NAME gyrfalcon_raster COMMAND test_gyrfalcon_raster)
+add_test(NAME gyrfalcon_prim COMMAND test_gyrfalcon_prim)
 add_test(NAME miniBLE COMMAND test_miniBLE)
 add_test(NAME ble_gatt COMMAND test_ble_gatt)
 add_test(NAME tape_start COMMAND test_tape_start)
@@ -487,7 +519,7 @@ add_test(NAME kdp_race COMMAND test_kdp_race)
 add_test(NAME kin_font COMMAND test_kin_font)
 add_test(NAME blit_decode COMMAND test_blit_decode)
 add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)
-add_test(NAME kin_mirror_resource COMMAND test_kin_mirror_resource)
+add_test(NAME kdp_v2_client_resource COMMAND test_kdp_v2_client_resource)
 add_test(NAME track_list COMMAND test_track_list)
 add_test(NAME player_state COMMAND test_player_state)
 add_test(NAME cover_art COMMAND test_cover_art)
