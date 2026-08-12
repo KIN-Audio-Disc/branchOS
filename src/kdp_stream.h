@@ -155,4 +155,10 @@ const kdp_transport_t *kdp_stream_transport(void);
 /* Frames abandoned because they did not fit their arena. */
 uint32_t kdp_stream_frames_overflowed(void);
 
+/* Live frames dropped rather than superseding an in-flight checkpoint. A
+ * non-zero, growing value is expected while a checkpoint drains (a checkpoint
+ * can take many connection events); it proves the recovery frame is being
+ * given priority over new pixels. */
+uint32_t kdp_stream_frames_dropped_for_checkpoint(void);
+
 #endif

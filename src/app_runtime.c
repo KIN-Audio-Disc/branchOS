@@ -416,11 +416,12 @@ static void render_frame(void) {
     if (g_frame_count - s_last_render_log >= 30U) {
         const kdp_transport_t *kdp_transport = kdp_stream_transport();
         s_last_render_log = g_frame_count;
-        printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u\r\n",
+        printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u / cp-drop %u\r\n",
                (unsigned int)g_frame_count, (unsigned int)xTaskGetTickCount(),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_dropped),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_completed),
-               (unsigned int)kdp_stream_frames_overflowed());
+               (unsigned int)kdp_stream_frames_overflowed(),
+               (unsigned int)kdp_stream_frames_dropped_for_checkpoint());
     }
 #endif
 }

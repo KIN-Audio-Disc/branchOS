@@ -78,6 +78,7 @@ static struct {
     bool resync_pending;
     uint32_t frames_since_checkpoint;
     uint32_t frames_overflowed;
+    uint32_t frames_dropped_for_checkpoint;
 } g_stream;
 
 static uint16_t payload_capacity_for(uint16_t att_mtu) {
@@ -304,6 +305,13 @@ bool kdp_stream_end_frame(void) {
                                          KDP_CHECKPOINT_INTERVAL);
             uint8_t flags = 0U;
 
+            /* If the transport has finished draining the checkpoint (it is no
+             * longer busy, but we never submitted a live frame over it), clear
+             * the in-flight marker so future checkpoints can be scheduled. */
+            if (g_stream.checkpoint_in_flight && !kdp_transport_busy(&g_stream.transport)) {
+                g_stream.checkpoint_in_flight = false;
+            }
+
             /* History records every well-formed LIVE frame, connected or not,
              * so a late join or resync replays meaningful recent state.
              * Checkpoint frames themselves are deliberately NOT recorded: a
@@ -345,19 +353,36 @@ bool kdp_stream_end_frame(void) {
                 g_stream.frames_since_checkpoint = 0U;
             } else {
                 /* Either no checkpoint is due, or one is due but the previous
-                 * checkpoint is still draining: ship the live frame. In the
-                 * latter case the checkpoint stays pending and the next frame
-                 * retries it (the live submit also supersedes the in-flight
-                 * checkpoint via drop-stale, which is the designed behaviour
-                 * under congestion). */
-                submitted = kdp_transport_submit(&g_stream.transport, payload,
-                                                 full_length, 0U);
-                if (submitted) {
-                    mark_arena_in_flight(g_stream.recording_arena);
-                    history_record(payload, full_length);
-                }
-                if (!checkpoint_due) {
-                    g_stream.frames_since_checkpoint++;
+                 * checkpoint is still draining: ship the live frame. */
+                const bool in_flight_is_checkpoint =
+                    kdp_transport_busy(&g_stream.transport) &&
+                    ((g_stream.transport.flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
+                if (in_flight_is_checkpoint) {
+                    /* A live frame must NEVER supersede an in-flight
+                     * checkpoint. A checkpoint is up to ~9 KiB (~40 chunks at
+                     * a 247-byte MTU), so it takes many connection events to
+                     * drain - at 30 fps a live frame arrives every 33 ms and
+                     * would supersede it before it completes, so the client
+                     * would never sync (presented 0, resync loop). Drop this
+                     * live frame instead and let the checkpoint finish; the
+                     * client needs the recovery frame more than one frame of
+                     * pixels. */
+                    g_stream.frames_dropped_for_checkpoint++;
+                    /* The checkpoint is still draining: do NOT let the retry
+                     * block below re-arm it. It is already in flight; a re-arm
+                     * would only queue a duplicate the moment it drains. */
+                    g_stream.checkpoint_pending = false;
+                    g_stream.resync_pending = false;
+                } else {
+                    submitted = kdp_transport_submit(&g_stream.transport, payload,
+                                                     full_length, 0U);
+                    if (submitted) {
+                        mark_arena_in_flight(g_stream.recording_arena);
+                        history_record(payload, full_length);
+                    }
+                    if (!checkpoint_due) {
+                        g_stream.frames_since_checkpoint++;
+                    }
                 }
             }
 
@@ -415,6 +440,15 @@ uint32_t kdp_stream_frames_overflowed(void) {
     overflowed = g_stream.frames_overflowed;
     kdp_lock_release(&g_stream.lock);
     return overflowed;
+}
+
+uint32_t kdp_stream_frames_dropped_for_checkpoint(void) {
+    uint32_t dropped;
+
+    kdp_lock_acquire(&g_stream.lock);
+    dropped = g_stream.frames_dropped_for_checkpoint;
+    kdp_lock_release(&g_stream.lock);
+    return dropped;
 }
 
 void kdp_stream_request_checkpoint(void) {
