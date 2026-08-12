@@ -725,9 +725,14 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
         if (draw_action_button("Try Again", x, y, 200, 44, C_BLUE)) {
             mirror_start_live(tab);
         }
+        /* Surface the real cause from the bridge (STATE bridge-failed: …)
+         * instead of hiding it behind the generic message. */
         if (tab->error[0]) {
             y += 52;
             DrawText(tab->error, x, y, 12, C_RED);
+        } else if (tab->live_started && strncmp(tab->live.diagnostics, "STATE bridge-failed", 19) == 0) {
+            y += 52;
+            draw_wrapped_text(tab->live.diagnostics + 19, x, y, LEFT_W, 12, 3);
         }
         break;
     }

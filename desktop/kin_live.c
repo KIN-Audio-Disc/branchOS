@@ -153,16 +153,33 @@ int kin_live_start(kin_live_t *live, const char *socket_path,
 #ifndef KIN_LIVE_PYTHON
 #define KIN_LIVE_PYTHON "python3"
 #endif
+    /* Capture the child's stderr so a spawn failure (bad interpreter, missing
+     * module, bind error) surfaces in diagnostics instead of a generic
+     * "couldn't start". The parent reads it only if the socket never binds. */
+    int err_pipe[2];
+    if (pipe(err_pipe) != 0) {
+        err_pipe[0] = err_pipe[1] = -1;
+    }
     pid_t pid = fork();
     if (pid == 0) {
         /* Child: exec the bridge. */
+        if (err_pipe[1] >= 0) {
+            dup2(err_pipe[1], STDERR_FILENO);
+            close(err_pipe[0]);
+            close(err_pipe[1]);
+        }
         execl(KIN_LIVE_PYTHON, KIN_LIVE_PYTHON, bridge_script, "--socket", socket_path,
               (char *)NULL);
+        dprintf(STDERR_FILENO, "exec failed: %s\n", strerror(errno));
         _exit(127);
+    }
+    if (err_pipe[1] >= 0) {
+        close(err_pipe[1]); /* parent only reads */
     }
     if (pid < 0) {
         snprintf(live->diagnostics, sizeof(live->diagnostics),
                  "STATE spawn-failed");
+        if (err_pipe[0] >= 0) close(err_pipe[0]);
         return -1;
     }
     live->pid = (long)pid;
@@ -185,16 +202,40 @@ int kin_live_start(kin_live_t *live, const char *socket_path,
             if (pthread_create(&thread, NULL, socket_thread, live) != 0) {
                 close(fd);
                 live->sock_fd = -1;
+                if (err_pipe[0] >= 0) close(err_pipe[0]);
                 return -1;
             }
             pthread_detach(thread);
+            if (err_pipe[0] >= 0) close(err_pipe[0]);
             return 0;
         }
         close(fd);
         usleep(100 * 1000); /* 100 ms */
     }
-    snprintf(live->diagnostics, sizeof(live->diagnostics),
-             "STATE bridge-connect-failed");
+
+    /* Socket never bound. Surface the child's stderr (real error) if any;
+     * also reap the child so we don't leave a zombie holding diagnostics. */
+    if (err_pipe[0] >= 0) {
+        char buf[512];
+        ssize_t n = read(err_pipe[0], buf, sizeof(buf) - 1);
+        close(err_pipe[0]);
+        if (n > 0) {
+            buf[n] = '\0';
+            snprintf(live->diagnostics, sizeof(live->diagnostics), "STATE bridge-failed: %s",
+                     buf);
+        } else {
+            snprintf(live->diagnostics, sizeof(live->diagnostics),
+                     "STATE bridge-connect-failed");
+        }
+    } else {
+        snprintf(live->diagnostics, sizeof(live->diagnostics),
+                 "STATE bridge-connect-failed");
+    }
+    if (live->pid > 0) {
+        kill((pid_t)live->pid, SIGKILL);
+        waitpid((pid_t)live->pid, NULL, 0);
+        live->pid = -1;
+    }
     return -1;
 }
 
