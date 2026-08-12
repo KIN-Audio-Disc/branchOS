@@ -387,8 +387,13 @@ bool kdp_stream_end_frame(void) {
             }
 
             /* If this submit dropped an undelivered checkpoint, retry it on the
-             * next frame instead of waiting a full checkpoint interval. */
-            if (supersedes_checkpoint) {
+             * next frame instead of waiting a full checkpoint interval.
+             * Only re-arm when the checkpoint was ACTUALLY superseded by a
+             * live submit: the skip path above (live frame dropped while a
+             * checkpoint drains) leaves the checkpoint alive, so re-arming it
+             * here would queue an immediate duplicate the moment it drains and
+             * starve live frames forever (cp-drop climbing at ~25/30 frames). */
+            if (supersedes_checkpoint && submitted) {
                 if ((superseded_flags & KDP_CHUNK_FLAG_RESYNC) != 0U) {
                     g_stream.resync_pending = true;
                 } else {
