@@ -21,6 +21,16 @@
 #define AP510_HIL_HEARTBEAT_EVENT 0xA5U
 #define AP510_HIL_HEARTBEAT_PERIOD_MS 1000U
 #define AP510_HIL_HEARTBEAT_COUNT 10U
+#define AP510_ADV_VERIFY_EVENT 0xA6U
+/*
+ * How long to wait after a DISCONNECTED before concluding the framework's
+ * automatic advertising restart failed. The Cordio app framework re-arms
+ * advertising from DM_CONN_CLOSE_IND; a healthy controller answers with
+ * ADV_STARTED (success) within a few ms of the LE_SET_ADV_ENABLE command.
+ * 2 s is a generous bound that still catches a wedged radio before the next
+ * client scan gives up.
+ */
+#define AP510_ADV_VERIFY_MS 2000U
 #define AP510_BLE_POOL_WORDS                                                                       \
     ((AP510_BLE_POOL_COUNT * 16U + 16U * 8U + 32U * 4U + 64U * 6U + 512U * 14U) / sizeof(uint32_t))
 /* 128-bit service UUID base (public identifier, not a secret). */
@@ -125,6 +135,37 @@ static uint8_t s_conn_drop_streak;
 static bool s_conn_healthy;
 static uint32_t s_conn_drops;
 static uint32_t s_controller_resets;
+
+/*
+ * Advertising-verify watchdog (docs/BLE_RADIO_RECOVERY.md §5).
+ *
+ * The CONN_DROP detector above catches connections that open and close
+ * without ever becoming usable. But the wedge is ALSO triggered by an abrupt
+ * teardown of a HEALTHY connection: the framework re-arms advertising from
+ * DM_CONN_CLOSE_IND, yet the controller answers the second LE_SET_ADV_ENABLE
+ * with a non-success status (or silently), leaving the device invisible
+ * while the framework believes it is advertising. The host-visible signature
+ * is simply: after a DISCONNECTED, ADV_STARTED(SUCCESS) never arrives.
+ *
+ * So on every DISCONNECTED we arm a short timer; if it expires without
+ * s_advertising having come back, the radio is wedged and we re-arm the
+ * controller with DmDevReset() — the same recovery the CONN_DROP path uses,
+ * but covering the healthy-connection teardown case too.
+ */
+static wsfTimer_t s_adv_verify_timer;
+
+static void adv_verify_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
+    (void)event;
+    if ((message == NULL) || (message->event != AP510_ADV_VERIFY_EVENT)) {
+        return;
+    }
+    if (!s_advertising) {
+        printf("[BLE] ADV-VERIFY: advertising did not restart after disconnect — "
+               "re-arming controller (DmDevReset)\r\n");
+        s_controller_resets++;
+        DmDevReset();
+    }
+}
 
 /* Boot diagnostics: which stage of ap510_ble_init() failed, so a probe can
  * read the failure point without SWO. 0=ok, 1=dev_info, 2=conn_cfg,
@@ -314,6 +355,9 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         /* A fresh connection starts unproven: it must reach MTU or CCC to
          * count as healthy. CONN_DROP detection lives on this flag. */
         s_conn_healthy = false;
+        /* A live connection supersedes advertising; the verify watchdog must
+         * not fire while we are connected (advertising is legitimately off). */
+        WsfTimerStop(&s_adv_verify_timer);
     } else if ((event->type == NS_BLE_EVENT_DISCONNECTED) && (s_connections != 0U)) {
         s_connections--;
         if (!s_conn_healthy) {
@@ -341,9 +385,19 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
              * alive; whatever drop follows is not a wedge signature. */
             s_conn_drop_streak = 0U;
         }
+
+        /*
+         * Regardless of whether this drop was healthy: advertising must come
+         * back (the framework re-arms it from DM_CONN_CLOSE_IND). Arm the
+         * verify watchdog; it fires DmDevReset if ADV_STARTED(SUCCESS) does
+         * not arrive in time (the healthy-connection teardown wedge).
+         */
+        WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_MS);
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
         s_advertising = true;
         printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
+        /* Advertising is back: the verify watchdog has nothing to do. */
+        WsfTimerStop(&s_adv_verify_timer);
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
     }
@@ -562,6 +616,10 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_hil_heartbeat_timer.msg.event = AP510_HIL_HEARTBEAT_EVENT;
     s_hil_heartbeats_remaining = AP510_HIL_HEARTBEAT_COUNT;
     WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
+
+    memset(&s_adv_verify_timer, 0, sizeof(s_adv_verify_timer));
+    s_adv_verify_timer.handlerId = WsfOsSetNextHandler(adv_verify_timeout);
+    s_adv_verify_timer.msg.event = AP510_ADV_VERIFY_EVENT;
 
     return AP510_BLE_OK;
 }

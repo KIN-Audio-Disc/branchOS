@@ -258,11 +258,25 @@ keeps running: no reboot, no USB re-enumeration, no audio/display glitch. This
 is the same recovery class as the SYSRESETREQ the health tool issues, scoped
 to the BLE controller.
 
+**Second detector — advertising-verify watchdog.** The wedge is also triggered
+by an abrupt teardown of a HEALTHY connection: the framework re-arms
+advertising from `DM_CONN_CLOSE_IND`, but the controller answers the second
+`LE_SET_ADV_ENABLE` with a non-success status (or silently), leaving the device
+invisible while the framework believes it is advertising. The host-visible
+signature is simply: after a DISCONNECTED, `ADV_STARTED(SUCCESS)` never
+arrives. On every disconnect the host arms a 2 s timer; if it expires with
+`s_advertising` still false, it issues the same `DmDevReset()` re-arm. This
+covers the healthy-connection teardown case the CONN_DROP streak cannot see
+(a healthy connection resets the streak by design). Both paths share the
+`controller_resets` counter, so the heartbeat shows the total re-arms.
+
 **Guard rails:**
 - A healthy connection (MTU negotiated or CCC enabled) resets the streak, so
   normal connect/disconnect cycles never re-arm the radio.
 - The re-arm only fires when `s_connections == 0` (radio fully idle), so a
   healthy multi-connection session is never torn down.
+- The verify watchdog is cancelled by any CONNECTED or successful ADV_STARTED,
+  so it never fires while advertising is legitimately off (connected) or back.
 - Counters `s_conn_drops`, `s_conn_drop_streak`, `s_controller_resets` are
   exposed (`ap510_ble_conn_drops()` etc.), printed in `[BLE-DIAG]` and the
   once-per-second RTT heartbeat (`… ble conn N / drop N / streak N / reset N`),
