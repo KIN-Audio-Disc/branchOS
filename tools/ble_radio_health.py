@@ -38,15 +38,23 @@ SYSRESETREQ = 0x05FA0004
 ELF = None
 
 
-def verdict(host_advertising, on_air):
+def verdict(host_advertising, on_air, connectable=None):
     """Classify the radio state (pure, testable).
 
     host_advertising: the M55 host's s_advertising flag (1 = host believes it
     is advertising). on_air: whether a host BLE scan found the device.
+    connectable: optional tri-state (True/False/None) from a real GATT
+    connect+discover attempt. When the device is on air but a connection drops
+    mid-discovery ("disconnected"), that is a wedge class the visibility-only
+    check misses — advertising stays up while incoming connections fail.
     """
     if host_advertising != 1:
         return "NOT_ADVERTISING"
-    if on_air:
+    if on_air is False:
+        return "WEDGED"
+    if on_air is True and connectable is False:
+        return "CONN_DROP"  # on air, but connections fail — needs recovery
+    if on_air is True:
         return "HEALTHY"
     return "WEDGED"
 
@@ -81,6 +89,38 @@ def ble_scan(timeout=8.0):
         if name in DEVICE_NAMES or SERVICE_UUID.lower() in svcs:
             return (name, adv.rssi, svcs)
     return None
+
+
+def ble_connect_check(timeout=10.0):
+    """Try a real GATT connect+discover; returns True/False/None.
+
+    True  = connected and discovered the custom service (fully connectable)
+    False = device found but the connection dropped before discovery
+            ("disconnected") — the CONN_DROP wedge class
+    None  = not found / scan failed (caller should rely on ble_scan)
+    """
+    from bleak import BleakClient, BleakScanner
+
+    device = asyncio.run(
+        BleakScanner.find_device_by_name(
+            lambda n: n in DEVICE_NAMES, timeout=timeout
+        )
+    )
+    if device is None:
+        return None
+    try:
+        client = BleakClient(device, timeout=timeout)
+        asyncio.run(client.connect())
+        try:
+            if not client.is_connected:
+                return False
+            services = asyncio.run(client.get_services())
+            ok = any(str(s.uuid).lower() == SERVICE_UUID.lower() for s in services)
+            return ok
+        finally:
+            asyncio.run(client.disconnect())
+    except Exception:
+        return False
 
 
 def reset(jlink, serial):
@@ -128,7 +168,14 @@ def main():
         state = m55_state(jlink)
         seen = ble_scan(timeout=6.0)
 
-        v = verdict(state["advertising"], seen is not None)
+        # A visibility-only scan misses the CONN_DROP wedge (advertising up,
+        # connections failing) — probe connectability whenever the device is
+        # on air so recovery can catch it.
+        connectable = None
+        if seen is not None:
+            connectable = ble_connect_check(timeout=8.0)
+
+        v = verdict(state["advertising"], seen is not None, connectable)
         if v == "HEALTHY":
             assert seen is not None
             verdict_label = f"HEALTHY ({seen[0]}, rssi={seen[1]})"
@@ -141,7 +188,7 @@ def main():
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']}"
         )
 
-        if verdict_label.startswith("WEDGED") and args.recover:
+        if verdict_label.startswith(("WEDGED", "CONN_DROP")) and args.recover:
             print("  -> recovering with SYSRESETREQ...")
             reset(jlink, args.serial)
             time.sleep(3)

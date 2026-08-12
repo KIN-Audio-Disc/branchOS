@@ -21,10 +21,21 @@
 #define TAB_W 940
 #define TAB_H 640
 #define SIDE 220
-#define LIST_W 260
-#define LIST_H 220
+#define LIST_W 240
+#define LIST_H 200
 #define CANVAS_SCALE 1.6f
 #define PLAYBACK_HZ 30.0
+
+/* Layout columns: the left column (hero + developer) and the canvas column
+ * must never overlap. Canvas begins at CANVAS_X and is CANVAS_PX wide; the
+ * left column runs from LEFT_X to CANVAS_X - GUTTER. All left-column text
+ * wraps to LEFT_W so nothing spills under the panel. */
+#define LEFT_X (SIDE + 24)
+#define GUTTER 24
+#define CANVAS_X (SIDE + 310)
+#define CANVAS_PX ((int)(240 * CANVAS_SCALE))
+#define LEFT_W (CANVAS_X - GUTTER - LEFT_X)
+#define UNDER_W (TAB_W - CANVAS_X - 24)
 
 static Color C_CARD = {255, 255, 255, 255};
 static Color C_DIM = {142, 142, 147, 255};
@@ -624,7 +635,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
         draw_wrapped_text("Turn on your KIN, then tap Connect. Its screen will "
                           "appear here, and you can turn and click the wheel to "
                           "control it from your Mac.",
-                          x, y, 420, 15, 4);
+                          x, y, LEFT_W, 15, 4);
         y += 78;
         if (draw_action_button("Connect", x, y, 200, 44, C_BLUE)) {
             mirror_start_live(tab);
@@ -641,7 +652,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     case MIRROR_STATE_SEARCHING: {
         DrawText("Looking for your KIN…", x, y, 24, C_MAIN);
         y += 34;
-        draw_wrapped_text("Make sure your KIN is powered on and nearby.", x, y, 420, 15, 3);
+        draw_wrapped_text("Make sure your KIN is powered on and nearby.", x, y, LEFT_W, 15, 3);
         y += 62;
         /* Gentle pulse: a ring that grows and fades. */
         float t = (float)(GetTime() - tab->state_changed_at);
@@ -696,7 +707,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     case MIRROR_STATE_DISCONNECTED: {
         DrawText("Your KIN disconnected", x, y, 24, C_MAIN);
         y += 34;
-        draw_wrapped_text("Bring your KIN closer and try again.", x, y, 420, 15, 2);
+        draw_wrapped_text("Bring your KIN closer and try again.", x, y, LEFT_W, 15, 2);
         y += 56;
         if (draw_action_button("Try Again", x, y, 200, 44, C_BLUE)) {
             mirror_start_live(tab);
@@ -709,7 +720,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
         draw_wrapped_text("• Make sure your KIN is powered on.\n"
                           "• Bring it closer to your Mac.\n"
                           "• Check that Bluetooth is on.",
-                          x, y, 420, 15, 4);
+                          x, y, LEFT_W, 15, 4);
         y += 96;
         if (draw_action_button("Try Again", x, y, 200, 44, C_BLUE)) {
             mirror_start_live(tab);
@@ -723,8 +734,13 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     }
 
     /* ── Developer section (collapsible) ────────────────────────────── */
-    y = 150;
-    Rectangle dev_hdr = {(float)x, (float)y, 420, 26};
+    /* Place it AFTER the hero content (the switch left y at its end) so a
+     * tall state (FAILED bullets, CONNECTED amber note) never overlaps the
+     * header. Clamp into the left column. */
+    if (y < 140) {
+        y = 140;
+    }
+    Rectangle dev_hdr = {(float)x, (float)y, LEFT_W, 26};
     DrawRectangleRounded(dev_hdr, 0.3f, 4, tab->dev_open ? C_FIELD : C_CARD);
     DrawRectangleRoundedLines(dev_hdr, 0.3f, 4, 1, C_LINE);
     DrawText(TextFormat("%s  Developer", tab->dev_open ? "▾" : "▸"), x + 10, y + 5, 13, C_MAIN);
@@ -816,13 +832,16 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     /* Canvas with round mask. */
     const kdp_v2_stats_t *st = kdp_v2_client_stats(&tab->client);
     Vector2 pos = {(float)(SIDE + 310), 70};
-    DrawRectangle((int)pos.x - 4, (int)pos.y - 4, (int)(240 * CANVAS_SCALE) + 8,
-                  (int)(240 * CANVAS_SCALE) + 8, C_DARK);
-    DrawRectangleLines((int)pos.x - 4, (int)pos.y - 4, (int)(240 * CANVAS_SCALE) + 8,
-                       (int)(240 * CANVAS_SCALE) + 8, C_LINE);
+    DrawRectangle((int)pos.x - 4, (int)pos.y - 4, CANVAS_PX + 8, CANVAS_PX + 8, C_DARK);
+    DrawRectangleLines((int)pos.x - 4, (int)pos.y - 4, CANVAS_PX + 8, CANVAS_PX + 8, C_LINE);
     if (tab->tex_valid) {
         DrawTextureEx(tab->tex, pos, 0, CANVAS_SCALE, WHITE);
     }
+
+    /* Everything below the canvas (status, control surface, dev readouts)
+     * clips at the tab bottom instead of overflowing into the window edge. */
+    BeginScissorMode((int)pos.x - 8, (int)pos.y + CANVAS_PX, UNDER_W + 16,
+                     TAB_H - ((int)pos.y + CANVAS_PX));
 
     /* Status under canvas — friendly on the primary surface. */
     int sx = (int)pos.x;
@@ -891,28 +910,28 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
                      (unsigned long long)st->resync_requests,
                      (unsigned long long)st->ops_decoded);
         }
-        DrawText(status, sx, sy, 12, C_DIM);
-        sy += 18;
+        draw_wrapped_text(status, sx, sy, UNDER_W, 12, 3);
+        sy += 66;
         if (tab->live_started) {
-            DrawText(tab->live.diagnostics, sx, sy, 12, C_DIM);
-            sy += 18;
+            draw_wrapped_text(tab->live.diagnostics, sx, sy, UNDER_W, 12, 2);
+            sy += 42;
         }
 
         /* Input echo readout (device INPUT_STATE, docs/KDP_V2.md §3.5). */
         uint8_t enc = 0, pressed = 0, last_seq = 0;
         int16_t pos16 = 0;
         kdp_v2_client_input_state(&tab->client, &enc, &pos16, &pressed, &last_seq);
-        DrawText(TextFormat("input echo: enc %u pos %d pressed 0x%02X last_seq %u", enc, pos16,
-                            pressed, last_seq),
-                 sx, sy, 12, C_DIM);
-        sy += 18;
-        DrawText(TextFormat("descriptor: encoders %u buttons %u flags 0x%02X res %u",
-                            kdp_v2_client_input_encoders(&tab->client),
-                            kdp_v2_client_input_buttons(&tab->client),
-                            kdp_v2_client_input_flags(&tab->client),
-                            kdp_v2_client_input_resolution(&tab->client)),
-                 sx, sy, 12, C_DIM);
-        sy += 18;
+        draw_wrapped_text(TextFormat("input echo: enc %u pos %d pressed 0x%02X last_seq %u",
+                                     enc, pos16, pressed, last_seq),
+                          sx, sy, UNDER_W, 12, 2);
+        sy += 42;
+        draw_wrapped_text(TextFormat("descriptor: encoders %u buttons %u flags 0x%02X res %u",
+                                     kdp_v2_client_input_encoders(&tab->client),
+                                     kdp_v2_client_input_buttons(&tab->client),
+                                     kdp_v2_client_input_flags(&tab->client),
+                                     kdp_v2_client_input_resolution(&tab->client)),
+                          sx, sy, UNDER_W, 12, 2);
+        sy += 42;
         if (tab->uplink_log[0]) {
             DrawText("uplink:", sx, sy, 12, C_DIM);
             draw_wrapped_text(tab->uplink_log, sx + 48, sy, TAB_W - sx - 48 - 24, 12, 3);
@@ -920,18 +939,20 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
         }
 
         /* Button/encoder telemetry. */
-        DrawText(TextFormat("blits drawn %llu missed %llu undecoded %llu  |  resources %llu "
-                            "crc-mismatch %llu  |  btn sent %llu acked %llu retried %llu",
-                            (unsigned long long)st->blits_drawn,
-                            (unsigned long long)st->blits_missed,
-                            (unsigned long long)st->blits_undecoded,
-                            (unsigned long long)st->resources_committed,
-                            (unsigned long long)st->resource_crc_mismatches,
-                            (unsigned long long)st->uplink_btn_sent,
-                            (unsigned long long)st->uplink_btn_acked,
-                            (unsigned long long)st->uplink_btn_retried),
-                 sx, sy, 12, C_DIM);
+        draw_wrapped_text(TextFormat("blits %llu miss %llu undec %llu  |  res %llu crc %llu  |  "
+                                     "btn %llu ack %llu retry %llu",
+                                     (unsigned long long)st->blits_drawn,
+                                     (unsigned long long)st->blits_missed,
+                                     (unsigned long long)st->blits_undecoded,
+                                     (unsigned long long)st->resources_committed,
+                                     (unsigned long long)st->resource_crc_mismatches,
+                                     (unsigned long long)st->uplink_btn_sent,
+                                     (unsigned long long)st->uplink_btn_acked,
+                                     (unsigned long long)st->uplink_btn_retried),
+                          sx, sy, UNDER_W, 12, 3);
     }
+
+    EndScissorMode();
 }
 
 void kin_mirror_tab_cleanup(kin_mirror_tab_t *tab) {

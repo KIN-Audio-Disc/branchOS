@@ -67,6 +67,15 @@ target_link_libraries(kin-sync PRIVATE kin-mirror kdp-v2-client kdp-v2-decoder
 # repo root so the .app works from anywhere.
 target_compile_definitions(kin-sync PRIVATE
     KIN_LIVE_BRIDGE="${CMAKE_CURRENT_SOURCE_DIR}/../tools/kdp_ble_bridge.py")
+# The bridge needs `bleak`, which lives in the repo venv — NOT in the bare
+# `python3` on PATH (when launched from Finder, PATH is minimal and the
+# Homebrew/system python has no bleak, so the bridge dies instantly and the
+# socket never binds). Bake the venv interpreter in, same as the bridge path.
+set(_kin_venv_python "${CMAKE_CURRENT_SOURCE_DIR}/../.venv/bin/python")
+if(EXISTS "${_kin_venv_python}")
+    target_compile_definitions(kin-sync PRIVATE
+        KIN_LIVE_PYTHON="${_kin_venv_python}")
+endif()
 find_package(Threads REQUIRED)
 target_link_libraries(kin-sync PRIVATE Threads::Threads)
 

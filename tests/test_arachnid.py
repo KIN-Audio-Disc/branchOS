@@ -116,6 +116,12 @@ class WedgeVerdictTests(unittest.TestCase):
     def test_wedged_when_host_says_but_no_air(self):
         self.assertEqual(ble_radio_health.verdict(1, False), "WEDGED")
 
+    def test_conn_drop_when_on_air_but_connection_fails(self):
+        self.assertEqual(ble_radio_health.verdict(1, True, False), "CONN_DROP")
+
+    def test_healthy_when_connectable(self):
+        self.assertEqual(ble_radio_health.verdict(1, True, True), "HEALTHY")
+
     def test_not_advertising_when_host_off(self):
         self.assertEqual(ble_radio_health.verdict(0, False), "NOT_ADVERTISING")
         self.assertEqual(ble_radio_health.verdict(0, True), "NOT_ADVERTISING")

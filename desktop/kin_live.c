@@ -144,12 +144,20 @@ int kin_live_start(kin_live_t *live, const char *socket_path,
     snprintf(live->socket_path, sizeof(live->socket_path), "%s", socket_path);
     snprintf(live->diagnostics, sizeof(live->diagnostics), "STATE idle");
 
-    /* Spawn the bridge: python3 tools/kdp_ble_bridge.py --socket <path> */
+    /* Spawn the bridge with the venv python that has bleak. When launched
+     * from Finder, PATH is minimal and bare `python3` is the Homebrew/system
+     * interpreter WITHOUT bleak, so the bridge would die on first scan and
+     * the socket would never bind ("Couldn't start the connection helper").
+     * KIN_LIVE_PYTHON is baked by CMake to the repo venv; fall back to
+     * python3 only if the build didn't define it. */
+#ifndef KIN_LIVE_PYTHON
+#define KIN_LIVE_PYTHON "python3"
+#endif
     pid_t pid = fork();
     if (pid == 0) {
         /* Child: exec the bridge. */
-        execlp("python3", "python3", bridge_script, "--socket", socket_path,
-               (char *)NULL);
+        execl(KIN_LIVE_PYTHON, KIN_LIVE_PYTHON, bridge_script, "--socket", socket_path,
+              (char *)NULL);
         _exit(127);
     }
     if (pid < 0) {
