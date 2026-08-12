@@ -48,6 +48,20 @@ extern "C" {
  * (docs/KDP_V2.md §3.1: "replays the last KDP_CHECKPOINT_DEPTH frames"). */
 #define KDP_V2_CHECKPOINT_DEPTH 8U
 
+/*
+ * Consecutive stale-gate rejections after which the client asks the device
+ * for a checkpoint (docs/KDP_V2.md §3.6.6).
+ *
+ * Ordinary drop-stale traffic is short: when a new frame supersedes a partial
+ * one, at most the remaining chunks of the dropped frame arrive late — a few
+ * dozen at the very worst on a 23-byte MTU. A run an order of magnitude
+ * longer than that means the two ends disagree about which sequence is
+ * newer, which no other protocol event detects (no gap, no CRC failure, no
+ * incomplete frame — the stall looks perfectly healthy). 128 is above any
+ * legitimate burst and still under a second of stream time.
+ */
+#define KDP_V2_STALE_RESYNC_THRESHOLD 128U
+
 /* Resource table: 16 ids x 4 LODs, 256 KiB of backing data in the pool. */
 #define KDP_V2_MAX_RESOURCES 16U
 #define KDP_V2_MAX_LODS 4U /* KDP_V2_LOD_MAX + 1 */
@@ -167,6 +181,11 @@ typedef struct {
     /* Recovery state (docs/KDP_V2.md §3.6). */
     bool synced;          /* true after the first CHECKPOINT frame rendered */
     bool resync_pending;  /* a gap/CRC/incomplete/pre-sync event happened */
+    /* Consecutive chunks rejected by the stale gate. A device whose frame_seq
+     * restarts (kdp_stream_set_mtu re-inits the transport) sits "behind" the
+     * client until it climbs back, and nothing else in the protocol notices —
+     * so a long run asks for a checkpoint instead of waiting it out. */
+    uint16_t stale_streak;
 
     /* Retained frames: ring of the last KDP_V2_CHECKPOINT_DEPTH complete,
      * CRC-valid frame payloads, oldest first in accessor order. */

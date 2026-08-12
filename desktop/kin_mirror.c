@@ -351,26 +351,34 @@ static void uplink_append_hex(kin_mirror_tab_t *tab, const uint8_t *bytes, size_
     memcpy(tab->uplink_log + used, buf, (size_t)n + 1U);
 }
 
-/* Emit whatever the client has queued (encoder state, button events, resync
- * control) into the uplink log. On a live link these bytes would be written
- * to the BLE write characteristic (…1004); the bridge does not carry uplink
- * yet (tools lane), so the payloads are shown for verification. */
+/*
+ * Show the input the user just produced in the uplink log.
+ *
+ * This is a DIAGNOSTIC ONLY and must never consume the client's uplink
+ * queues. kin_live_flush_uplink() (desktop/kin_live.c) is what actually
+ * writes to the BLE write characteristic (…1004), and the encoders here are
+ * destructive: kdp_v2_client_encode_btn_event() pops the next unacknowledged
+ * button event and kdp_v2_client_poll_resync() CLEARS resync_pending.
+ *
+ * Calling them from the draw/input path raced the send path and quietly stole
+ * messages off the wire. Buttons survived by luck — the client re-emits until
+ * the device's INPUT_STATE echo acknowledges them — but a resync request is
+ * one-shot, so whenever the user happened to be touching the encoder or the
+ * button, the mirror's ONLY request for a recovery checkpoint was written to
+ * a text log and thrown away. That is the worst possible moment to lose it:
+ * a user poking at a frozen mirror is exactly a user trying to make it come
+ * back. kin_live.c already carried a workaround for the encoder half of this
+ * race; the fix is for this function to stop draining anything at all.
+ *
+ * So log from the client's *state*, without touching the queues.
+ */
 static void drain_uplink(kin_mirror_tab_t *tab) {
     uint8_t msg[8];
-    size_t n = kdp_v2_client_encode_enc_state(&tab->client, msg);
-    if (n > 0U) {
-        uplink_append_hex(tab, msg, n, "ENC ");
-    }
-    n = kdp_v2_client_encode_btn_event(&tab->client, msg);
-    if (n > 0U) {
-        uplink_append_hex(tab, msg, n, "BTN ");
-    }
-    if (kdp_v2_client_poll_resync(&tab->client)) {
-        n = kdp_v2_client_encode_resync_request(msg);
-        if (n > 0U) {
-            uplink_append_hex(tab, msg, n, "RESYNC ");
-        }
-    }
+    msg[0] = KDP_V2_UPLINK_OP_ENC_STATE;
+    msg[1] = tab->client.enc_id;
+    msg[2] = (uint8_t)((uint16_t)tab->client.enc_position & 0xFFU);
+    msg[3] = (uint8_t)(((uint16_t)tab->client.enc_position >> 8) & 0xFFU);
+    uplink_append_hex(tab, msg, KDP_V2_UPLINK_ENC_STATE_LEN, "ENC ");
 }
 
 /* ------------------------------------------------------------------ */

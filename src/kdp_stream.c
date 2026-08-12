@@ -186,8 +186,22 @@ void kdp_stream_set_mtu(uint16_t att_mtu) {
      * the producer cannot observe a half-rebuilt transport or arena set. */
     kdp_lock_acquire(&g_stream.lock);
     /* Re-initialising the transport drops the frame in flight, so free its
-     * arena too or it would be leaked until the next successful send. */
+     * arena too or it would be leaked until the next successful send.
+     *
+     * Carry frame_seq across the re-init. kdp_transport_init() memsets the
+     * whole transport, which would restart the sequence at 0 — but this
+     * function runs on BOTH connection events (ble_peripheral.c calls it on
+     * CONNECTED with the 23-byte floor and again on MTU_UPDATED with the
+     * negotiated value), so a reset here makes the device's sequence jump
+     * BACKWARDS underneath a client that is already mid-stream. The client's
+     * stale gate then rejects every frame until the device climbs back past
+     * where it was — a visibly frozen mirror for up to ~127 frames. An MTU
+     * change resizes chunks; it does not start a new stream, so the sequence
+     * has no reason to restart. (A genuinely new client re-inits its own
+     * decoder and accepts whatever seq arrives first.) */
+    const uint8_t carried_seq = g_stream.transport.frame_seq;
     kdp_transport_init(&g_stream.transport, payload_capacity_for(att_mtu));
+    g_stream.transport.frame_seq = carried_seq;
     for (unsigned int i = 0U; i < KDP_STREAM_ARENA_COUNT; ++i) {
         g_stream.arenas[i].in_flight = false;
     }

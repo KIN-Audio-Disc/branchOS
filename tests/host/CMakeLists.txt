@@ -325,6 +325,27 @@ target_include_directories(test_kdp_v2_client_resource PRIVATE
     "${PROJECT_ROOT}/desktop"
 )
 
+# KDP end-to-end: the device's own encoder/transport/checkpoint scheduler
+# driven into the mirror client's reassembly and stale gate, for long enough
+# to cross the uint8_t frame_seq wrap. The seam no single-sided test covered —
+# and where the live mirror kept stalling at "presented 246".
+add_executable(test_kdp_device_to_client
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    "${PROJECT_ROOT}/desktop/kdp_v2_client.c"
+    "${PROJECT_ROOT}/desktop/kdp_v2_decoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_device_to_client.c"
+)
+target_include_directories(test_kdp_device_to_client PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/desktop"
+)
+target_compile_definitions(test_kdp_device_to_client PRIVATE KDP_LOCK_PTHREAD=1)
+find_package(Threads REQUIRED)
+target_link_libraries(test_kdp_device_to_client PRIVATE Threads::Threads)
+
 # Music-player UI core: the shared track list (seqlock + truncation), the
 # player state machine (audio behind a fake ops vtable), and the cover-art
 # placeholder loader (kdp_image_store + a display_service stub). All pure C.
@@ -464,6 +485,7 @@ set(HOST_TEST_TARGETS
     test_blit_decode
     test_kdp_resource_sender
     test_kdp_v2_client_resource
+    test_kdp_device_to_client
     test_track_list
     test_player_state
     test_cover_art
@@ -556,6 +578,7 @@ add_test(NAME kin_font COMMAND test_kin_font)
 add_test(NAME blit_decode COMMAND test_blit_decode)
 add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)
 add_test(NAME kdp_v2_client_resource COMMAND test_kdp_v2_client_resource)
+add_test(NAME kdp_device_to_client COMMAND test_kdp_device_to_client)
 add_test(NAME track_list COMMAND test_track_list)
 add_test(NAME player_state COMMAND test_player_state)
 add_test(NAME cover_art COMMAND test_cover_art)

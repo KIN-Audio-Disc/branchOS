@@ -1234,13 +1234,44 @@ kdp_v2_event_t kdp_v2_client_feed_chunk(kdp_v2_client_t *client, const uint8_t *
      * presents again — the mirror stalls at the wrap with incomplete=0 and
      * resync=0 while chunks keep climbing). Signed difference of the
      * truncated values is the standard wrap-safe ordering (same rule
-     * kin_input uses for its seq): newer iff the difference is positive. */
+     * kin_input uses for its seq): newer iff the difference is positive.
+     *
+     * A CHECKPOINT is exempt, and that exemption is load-bearing. A
+     * checkpoint carries ABSOLUTE state — it replays recent history and ends
+     * with its own CRC — so rendering one can never corrupt the canvas no
+     * matter what its seq says, and it is the client's ONLY route back from
+     * a desynchronised sequence. The device restarts frame_seq at 0 whenever
+     * its transport is re-initialised (kdp_stream_set_mtu, called on both
+     * CONNECTED and MTU_UPDATED), which puts the device legitimately BEHIND
+     * the client mid-session; dropping the checkpoint in that window throws
+     * away the very frame that would put the two back in step, and the mirror
+     * stays frozen until the device's seq climbs past the client's again.
+     * Accepting it re-baselines last_completed_seq (finish_frame stores the
+     * seq unconditionally) and recovery is immediate. */
     if (client->last_completed_seq >= 0 &&
+        (h.flags & KDP_V2_CHUNK_FLAG_CHECKPOINT) == 0U &&
         (int8_t)((uint8_t)h.frame_seq - (uint8_t)client->last_completed_seq) <= 0) {
         client->stats.stale_dropped++;
         client->last_event = KDP_V2_EVENT_STALE_DROPPED;
+        /*
+         * Nothing else in the protocol reacts to a long stale run: no gap is
+         * detected (no frame completes), no CRC fails, no frame is
+         * incomplete. That silence is what made the stall look healthy in the
+         * status panel. Past a threshold, ask for a checkpoint — which now
+         * bypasses the gate above, so the request actually resolves the
+         * stall instead of joining it. The threshold is comfortably above a
+         * normal supersede burst (a few late chunks of one dropped frame) so
+         * ordinary drop-stale traffic never triggers a resync.
+         */
+        if (client->stale_streak < UINT16_MAX) {
+            client->stale_streak++;
+        }
+        if (client->stale_streak == KDP_V2_STALE_RESYNC_THRESHOLD) {
+            client->resync_pending = true;
+        }
         return client->last_event;
     }
+    client->stale_streak = 0U;
 
     if (!client->frame_pending || h.frame_seq != client->frame_seq) {
         /* A new frame supersedes any partial one - the drop-stale rule. */

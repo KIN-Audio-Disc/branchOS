@@ -195,6 +195,45 @@ the mirror cannot disagree about what was pressed.
 Worst-case recovery is one frame-time + one RTT; steady-state overhead is
 ~2.4% header + ~3% checkpoints.
 
+#### 3.6.6 Sequence ordering — the rules that keep the mirror unstuck
+
+`frame_seq` is **uint8_t** and the device increments it on every *submitted*
+frame (`kdp_transport.c` `begin_frame`), so it wraps 255 → 0 roughly every
+256 frames. Three rules follow, each of which was a live-mirror stall before
+it was written down:
+
+1. **The stale gate must be wrap-aware.** "Newer" is
+   `(int8_t)(seq - last_completed_seq) > 0`, not `seq > last_completed_seq`.
+   The naive form pins `last_completed_seq` at 255 at the first wrap and
+   rejects every frame thereafter — permanently, because the gate only
+   advances on a frame that passes it.
+
+2. **A `CHECKPOINT` is never subject to the stale gate.** It carries absolute
+   state and ends with its own CRC, so rendering one can never corrupt the
+   canvas whatever its seq says — and it is the *only* route back from a
+   desynchronised sequence. Dropping it discards the exact frame that would
+   restore agreement.
+
+3. **A long stale run requests a checkpoint.** After
+   `KDP_V2_STALE_RESYNC_THRESHOLD` (128) consecutive rejections the client
+   sets `resync_pending`. Nothing else notices a stale run — no gap, no CRC
+   failure, no incomplete frame — so without this the stall is *silent* and
+   every status counter reads healthy while the mirror is frozen.
+
+**The device must not restart `frame_seq` mid-stream.** `kdp_stream_set_mtu()`
+re-initialises the transport and is called on *both* `CONNECTED` and
+`MTU_UPDATED`, so it carries the sequence across the re-init rather than
+letting the memset restart it at 0. An MTU change resizes chunks; it does not
+start a new stream. A backwards jump under a live client costs up to ~127
+frozen frames even with rules 1–3 in place.
+
+**Failure signature to recognise:** `presented` frozen at a fixed number,
+`chunks` climbing, `synced=yes`, `incomplete=0`, `resync=0`. Everything looks
+healthy because the client is not failing — it is *refusing*. The end-to-end
+regression is `tests/test_kdp_device_to_client.c`, which drives the device's
+own encoder/transport/checkpoint scheduler into the real client past the wrap;
+single-sided tests cannot see any of this.
+
 ### 3.7 Radio levers
 
 - Negotiate **LE 2M PHY** on connect (controller supports it — RE features
