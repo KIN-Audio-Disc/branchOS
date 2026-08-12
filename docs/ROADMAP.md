@@ -96,8 +96,9 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - **Gyrfalcon (replaces NemaGFX):** our own graphics stack — fixed-point
   software rasteriser (identical pixels on device/desktop/iOS), NemaP GPU as
   optional accelerator, immaculate font pipeline (VG/TTF block), WASM-facing
-  SDK. Contract: `docs/GYRFALCON.md`. Removed once parity is proven
-  (P4 gate).
+  SDK. Contract: `docs/GYRFALCON.md`. **Default renderer since 2026-08-12**
+  (`AP510_RENDERER_GYRFALCON=ON`); NemaGFX is a rollback lever until the panel
+  confirms, then removed (P4 gate).
 
 **JPEG codec for KDP covers** ✅ DONE (v1, host-verified)
 - `kdp_jpeg_decode.c` — baseline JPEG decoder (Huffman, DCT, chroma

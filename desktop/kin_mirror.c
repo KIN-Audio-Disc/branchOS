@@ -380,16 +380,10 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
     if (IsMouseButtonReleased(0)) {
         dragging = false;
     }
-    int res = (int)kdp_v2_client_input_resolution(&tab->client);
-    if (res <= 0) {
-        res = 1024;
-    }
-    if (tab->encoder_pos < 0) {
-        tab->encoder_pos = 0;
-    }
-    if (tab->encoder_pos >= res) {
-        tab->encoder_pos = res - 1;
-    }
+    /* No clamp: the KIN thumb-ring is an infinite encoder. Position is
+     * free-running signed detents; the device derives selection by wrapping
+     * (src/kin_input.c: "A ring has no ends"). Clamping to [0, res) here
+     * would turn a free spinner into a hard-stopped dial. */
     if (tab->encoder_pos != before) {
         kdp_v2_client_set_encoder(&tab->client, 0, (int16_t)tab->encoder_pos);
         drain_uplink(tab);

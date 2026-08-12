@@ -13,7 +13,7 @@ option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
 option(AP510_ENABLE_USB_MSC "Expose the eMMC as a USB mass-storage drive" ON)
 option(AP510_RENDERER_GYRFALCON
-    "A/B swap: run the Gyrfalcon software rasteriser (docs/GYRFALCON.md P2) instead of NemaGFX. Default OFF = current NemaGFX behaviour" OFF)
+    "Run the Gyrfalcon software rasteriser (docs/GYRFALCON.md) instead of NemaGFX. Default ON: Gyrfalcon is the renderer; NemaGFX stays a rollback lever until the panel confirms, then is removed." ON)
 option(AP510_PRESERVE_BLE_FLASH
     "Use the reduced (1.07 MiB) linker script to reserve space for the BLE controller" ON)
 set(NSX_CMSIS_NN_GROUPS "activation;fullyconnected;softmax;nnsupport" CACHE STRING
