@@ -32,4 +32,10 @@ uint32_t ap510_ble_conn_drops(void);
 uint32_t ap510_ble_controller_resets(void);
 uint32_t ap510_ble_conn_drop_streak(void);
 
+/* Of those controller re-arms, how many came from the connection-stale
+ * watchdog — i.e. a half-open connection the controller never reported as
+ * closed (docs/BLE_RADIO_RECOVERY.md §6.3). Lets the health tool tell that
+ * wedge form apart from a silent-advertising one. */
+uint32_t ap510_ble_conn_stale_resets(void);
+
 #endif

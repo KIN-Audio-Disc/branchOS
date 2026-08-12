@@ -126,6 +126,26 @@ class WedgeVerdictTests(unittest.TestCase):
         self.assertEqual(ble_radio_health.verdict(0, False), "NOT_ADVERTISING")
         self.assertEqual(ble_radio_health.verdict(0, True), "NOT_ADVERTISING")
 
+    def test_half_open_when_invisible_with_a_connection_still_open(self):
+        # The observed wedge: s_connections=1, s_advertising=1, nothing on air,
+        # DM_CONN_CLOSE_IND never fired. Distinct from a plain silent radio
+        # because the device-side stale watchdog recovers it on its own.
+        self.assertEqual(ble_radio_health.verdict(1, False, None, 1), "HALF_OPEN")
+
+    def test_half_open_outranks_not_advertising(self):
+        # Advertising is legitimately off while connected, so the connection
+        # count is what makes an invisible device diagnosable here.
+        self.assertEqual(ble_radio_health.verdict(0, False, None, 1), "HALF_OPEN")
+
+    def test_connection_open_and_on_air_is_not_half_open(self):
+        # A second client can connect while the device still advertises; that
+        # is a healthy multi-connection session, not a wedge.
+        self.assertEqual(ble_radio_health.verdict(1, True, True, 1), "HEALTHY")
+
+    def test_zero_connections_keeps_the_old_verdicts(self):
+        self.assertEqual(ble_radio_health.verdict(1, False, None, 0), "WEDGED")
+        self.assertEqual(ble_radio_health.verdict(1, True, None, 0), "HEALTHY")
+
 
 class BridgeProtocolTests(unittest.TestCase):
     """The KIN Sync live-mirror wire protocol (tools/kdp_ble_bridge.py)."""

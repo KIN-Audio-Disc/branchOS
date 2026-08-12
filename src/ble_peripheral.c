@@ -22,6 +22,7 @@
 #define AP510_HIL_HEARTBEAT_PERIOD_MS 1000U
 #define AP510_HIL_HEARTBEAT_COUNT 10U
 #define AP510_ADV_VERIFY_EVENT 0xA6U
+#define AP510_CONN_STALE_EVENT 0xA7U
 /*
  * How long to wait after a DISCONNECTED before concluding the framework's
  * automatic advertising restart failed. The Cordio app framework re-arms
@@ -31,6 +32,16 @@
  * client scan gives up.
  */
 #define AP510_ADV_VERIFY_MS 2000U
+/*
+ * If the DmDevReset the verify watchdog issues does not itself bring
+ * advertising back, re-arm and try again rather than giving up: a device that
+ * is invisible with no timer pending is exactly the "needs a power cycle"
+ * state this whole mechanism exists to eliminate. Longer than the first pass
+ * because a controller reset takes longer to complete than a plain
+ * LE_SET_ADV_ENABLE, and because a reset loop should be slow enough to read
+ * in the RTT log.
+ */
+#define AP510_ADV_VERIFY_RETRY_MS 5000U
 #define AP510_BLE_POOL_WORDS                                                                       \
     ((AP510_BLE_POOL_COUNT * 16U + 16U * 8U + 32U * 4U + 64U * 6U + 512U * 14U) / sizeof(uint32_t))
 /* 128-bit service UUID base (public identifier, not a secret). */
@@ -102,6 +113,32 @@ static ns_ble_characteristic_t s_uplink_characteristic;
 static uint8_t s_uplink_value[AP510_UPLINK_VALUE_BYTES];
 static uint32_t s_uplink_writes;
 #endif
+static const ns_ble_connection_config_t s_connection_config = {
+    .preferredMtu = 247,
+    .dataLenTxOctets = 251,
+    .dataLenTxTime = 0x0848,
+    /*
+     * 15-30 ms. Every uplink write and every KDP notification costs at least
+     * one connection event, so this interval is the floor on round-trip
+     * latency; the previous 30-50 ms put it above the 33 ms frame period and
+     * the two beat against each other visibly. Still inside Apple's accessory
+     * rules: min >= 15 ms, and max >= min + 15 ms.
+     */
+    .connIntervalMin = 12,
+    .connIntervalMax = 24,
+    .connLatency = 0,
+    /*
+     * 6 s. Note this is configured on both paths that can set it (the initial
+     * connection parameters and ns_ble_default_UpdateCfg, which
+     * ns_ble_apply_connection_update_config copies it into), so nothing later
+     * in the ns-ble connection-update path widens or clears it. It is
+     * nonetheless not sufficient on its own: the half-open wedge is precisely
+     * the controller failing to act on this timeout, which is why the
+     * connection-stale watchdog below exists.
+     */
+    .supervisionTimeout = 600,
+};
+
 static uint32_t s_connections;
 static bool s_advertising;
 static uint8_t s_hil_heartbeats_remaining;
@@ -164,7 +201,160 @@ static void adv_verify_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
                "re-arming controller (DmDevReset)\r\n");
         s_controller_resets++;
         DmDevReset();
+        /*
+         * Keep the watchdog armed across the reset. Without this the recovery
+         * is one-shot: if the reset's own advertising restart also fails
+         * (DM_RESET_CMPL_IND → ns_ble_generic_advSetup → AppAdvStart), nothing
+         * checks again and the device stays dark until a power cycle. A
+         * CONNECTED or a successful ADV_STARTED cancels it as before, so a
+         * recovery that works stops the loop on the very next event.
+         */
+        WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_RETRY_MS);
     }
+}
+
+/*
+ * Connection-stale watchdog — the HALF-OPEN connection wedge
+ * (docs/BLE_RADIO_RECOVERY.md §6.3).
+ *
+ * Both watchdogs above are ultimately gated on the controller telling us the
+ * link is gone: the CONN_DROP re-arm only fires when s_connections drops to 0,
+ * and the advertising-verify timer is armed from NS_BLE_EVENT_DISCONNECTED.
+ * The wedge has a third form in which neither ever runs — the peer vanishes
+ * (macOS drops the link, the client quits, the phone walks away) and the
+ * controller's link layer never notices. DM_CONN_CLOSE_IND is never emitted,
+ * so from the host's point of view:
+ *
+ *     s_connections = 1, s_advertising = 1,
+ *     g_ns_ble_conn_open_count = 1, g_ns_ble_conn_close_count = 0
+ *
+ * The device holds a connection to nobody, advertising is never re-armed (a
+ * connection legitimately supersedes it), and no scanner can see it. Only a
+ * power cycle recovers. The supervision timeout that should have caught this
+ * is configured (600 = 6 s, and the connection-update config carries the same
+ * value — verified, it is not a config bug); the controller LL simply does not
+ * act on it in this state. So the host must not wait for the controller to
+ * report link loss: it has to decide for itself.
+ *
+ * Deciding is the hard part, because "no traffic" is NOT evidence of a dead
+ * link. A mirror the user has left open and untouched sends nothing upward for
+ * minutes, and every host-visible liveness signal we have (MTU, CCC, connection
+ * update, uplink writes) is negotiation- or interaction-driven. Downlink notify
+ * traffic proves nothing either: KDP chunks are fire-and-forget, and Cordio
+ * raises ATTS_HANDLE_VALUE_CNF for a notification as soon as it hands the PDU
+ * to L2CAP, not when the peer acknowledges it (see attsIndCback in
+ * atts_ind.c). Resetting on silence alone would tear down healthy idle mirrors.
+ *
+ * So silence is treated as a suspicion, not a verdict, and the watchdog runs in
+ * two stages:
+ *
+ *   1. AP510_CONN_STALE_MS of no liveness evidence  ->  PROBE the link with
+ *      DmConnUpdate(). That starts an LL connection-parameter procedure the
+ *      peer must answer — accept or reject, either produces DM_CONN_UPDATE_IND
+ *      (NS_BLE_EVENT_CONN_UPDATED) and proves the link is alive. It costs one
+ *      LL control PDU and never touches the application.
+ *   2. AP510_CONN_PROBE_MS with no answer  ->  the connection is half-open.
+ *      DmDevReset(), the same controller re-arm the other two paths use; the
+ *      ns-ble DM_RESET_CMPL_IND handler restarts advertising, and the client's
+ *      reconnect backoff does the rest.
+ *
+ * A quiet-but-alive mirror therefore survives indefinitely: it answers the
+ * probe, the timer re-arms, and the only cost is one LL PDU per 20 s of
+ * genuine idleness. Total worst case from peer disappearance to a visible
+ * device is STALE + PROBE ≈ 30 s, against "needs a power cycle" today.
+ */
+#define AP510_CONN_STALE_MS 20000U
+#define AP510_CONN_PROBE_MS 10000U
+
+static wsfTimer_t s_conn_stale_timer;
+static bool s_conn_probe_pending;
+static dmConnId_t s_conn_id = DM_CONN_ID_NONE;
+static uint32_t s_conn_stale_resets;
+
+/*
+ * Any evidence the link is alive restarts the stale countdown and clears a
+ * pending probe. Called from the event handler for the negotiation events and
+ * from both write handlers — a client write is the strongest possible proof
+ * that the peer is there, since it arrived over the air.
+ */
+static void conn_stale_note_activity(void) {
+    if (s_connections == 0U) {
+        return;
+    }
+    s_conn_probe_pending = false;
+    WsfTimerStartMs(&s_conn_stale_timer, AP510_CONN_STALE_MS);
+}
+
+static void conn_stale_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
+    (void)event;
+    if ((message == NULL) || (message->event != AP510_CONN_STALE_EVENT)) {
+        return;
+    }
+    /* The link closed normally while the timer was in flight — nothing to do;
+     * the DISCONNECTED path owns recovery from here. */
+    if (s_connections == 0U) {
+        s_conn_probe_pending = false;
+        return;
+    }
+
+    if (!s_conn_probe_pending) {
+        /*
+         * Stage 1: silence, not yet a verdict. Ask the peer a question it must
+         * answer. Re-request the parameters already in force, so a peer that
+         * accepts changes nothing about the link.
+         */
+        hciConnSpec_t probe_spec; /* DmConnUpdate memcpys it into a WSF message. */
+        probe_spec.connIntervalMin = s_connection_config.connIntervalMin;
+        probe_spec.connIntervalMax = s_connection_config.connIntervalMax;
+        probe_spec.connLatency = s_connection_config.connLatency;
+        probe_spec.supTimeout = s_connection_config.supervisionTimeout;
+        probe_spec.minCeLen = 0U;
+        probe_spec.maxCeLen = 0U;
+
+        printf("[BLE] CONN-STALE: no link activity for %u ms — probing peer "
+               "(DmConnUpdate connId=%u)\r\n",
+               (unsigned int)AP510_CONN_STALE_MS, (unsigned int)s_conn_id);
+        s_conn_probe_pending = true;
+        if (s_conn_id != DM_CONN_ID_NONE) {
+            DmConnUpdate(s_conn_id, &probe_spec);
+        }
+        WsfTimerStartMs(&s_conn_stale_timer, AP510_CONN_PROBE_MS);
+        return;
+    }
+
+    /*
+     * Stage 2: the probe went unanswered. The controller still reports the
+     * connection open, so no DISCONNECTED will ever arrive and neither of the
+     * other watchdogs can run — this is the half-open wedge. Re-arm the
+     * controller.
+     */
+    printf("[BLE] CONN-STALE: link probe unanswered after %u ms — half-open connection "
+           "(conns=%lu, no DM_CONN_CLOSE_IND), re-arming controller (DmDevReset)\r\n",
+           (unsigned int)AP510_CONN_PROBE_MS, (unsigned long)s_connections);
+    s_conn_probe_pending = false;
+    s_conn_stale_resets++;
+    s_controller_resets++;
+    /*
+     * Drop the host's own connection bookkeeping here rather than waiting for
+     * the reset to report it. Cordio's dmConnReset() does synthesize a
+     * disconnect-complete for every in-use CCB (dm_conn.c), so a reset that
+     * COMPLETES gives us a DISCONNECTED — but the whole premise of this path
+     * is a controller that is not behaving, and if the reset never completes
+     * then s_connections stays stuck at 1 forever and every guard that keys
+     * off "radio idle" (the CONN_DROP re-arm, this watchdog's own entry
+     * check) is disabled for the rest of the boot. Clearing it here is
+     * idempotent with the DISCONNECTED that may follow: that branch is
+     * guarded on s_connections != 0, so it becomes a no-op instead of
+     * double-counting a drop.
+     */
+    s_connections = 0U;
+    s_conn_id = DM_CONN_ID_NONE;
+    s_conn_healthy = false;
+    DmDevReset();
+    /* Verify the reset actually brought advertising back, same as the
+     * disconnect path — a reset that does not re-advertise is still a dark
+     * device. */
+    WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_RETRY_MS);
 }
 
 /* Boot diagnostics: which stage of ap510_ble_init() failed, so a probe can
@@ -190,6 +380,11 @@ uint32_t ap510_ble_controller_resets(void) {
 uint32_t ap510_ble_conn_drop_streak(void) {
     return s_conn_drop_streak;
 }
+/* Subset of controller_resets attributable to the half-open-connection wedge,
+ * so the health tool can tell that form apart from a silent-advertising one. */
+uint32_t ap510_ble_conn_stale_resets(void) {
+    return s_conn_stale_resets;
+}
 
 static const ns_ble_device_info_t s_device_info = {
     .manufacturerName = "Ambiq",
@@ -204,23 +399,6 @@ static const ns_ble_device_info_t s_device_info = {
     .productVersion = 0x0001,
 };
 
-static const ns_ble_connection_config_t s_connection_config = {
-    .preferredMtu = 247,
-    .dataLenTxOctets = 251,
-    .dataLenTxTime = 0x0848,
-    /*
-     * 15-30 ms. Every uplink write and every KDP notification costs at least
-     * one connection event, so this interval is the floor on round-trip
-     * latency; the previous 30-50 ms put it above the 33 ms frame period and
-     * the two beat against each other visibly. Still inside Apple's accessory
-     * rules: min >= 15 ms, and max >= min + 15 ms.
-     */
-    .connIntervalMin = 12,
-    .connIntervalMax = 24,
-    .connLatency = 0,
-    .supervisionTimeout = 600,
-};
-
 static int read_value(ns_ble_service_t *service, ns_ble_characteristic_t *characteristic,
                       void *destination) {
     (void)service;
@@ -232,6 +410,9 @@ static int write_command(ns_ble_service_t *service, ns_ble_characteristic_t *cha
                          void *source) {
     (void)service;
     memcpy(characteristic->applicationValue, source, characteristic->valueLen);
+
+    /* A write arrived over the air: the peer is definitively still there. */
+    conn_stale_note_activity();
 
     /*
      * Control input from the client rides this characteristic so it inherits
@@ -333,6 +514,14 @@ static int write_uplink(ns_ble_service_t *service, ns_ble_characteristic_t *char
     (void)characteristic;
     const uint8_t *data = (const uint8_t *)source;
 
+    /*
+     * Any uplink write — ENC_STATE, BTN_EVENT, RESYNC_REQUEST — is over-the-air
+     * proof the peer is alive, so it feeds the connection-stale watchdog even
+     * when the message itself turns out to be malformed and gets dropped
+     * below. The write reached us; that is the only thing liveness depends on.
+     */
+    conn_stale_note_activity();
+
     if (data == NULL) {
         return NS_STATUS_SUCCESS;
     }
@@ -350,6 +539,7 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
     (void)context;
     if (event->type == NS_BLE_EVENT_CONNECTED) {
         s_connections++;
+        s_conn_id = event->connId;
         /* Sequence numbers are scoped to a connection; see kin_input.h. */
         kin_input_reset_link();
         /* A fresh connection starts unproven: it must reach MTU or CCC to
@@ -358,8 +548,19 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         /* A live connection supersedes advertising; the verify watchdog must
          * not fire while we are connected (advertising is legitimately off). */
         WsfTimerStop(&s_adv_verify_timer);
+        /* Start the half-open-connection countdown: from here on, something
+         * must periodically prove the peer is still there. */
+        conn_stale_note_activity();
     } else if ((event->type == NS_BLE_EVENT_DISCONNECTED) && (s_connections != 0U)) {
         s_connections--;
+        if (s_connections == 0U) {
+            /* The controller reported the loss, so the stale watchdog has
+             * nothing left to detect; recovery from here is the advertising
+             * verify path below. */
+            s_conn_id = DM_CONN_ID_NONE;
+            s_conn_probe_pending = false;
+            WsfTimerStop(&s_conn_stale_timer);
+        }
         if (!s_conn_healthy) {
             /*
              * The connection opened and closed without ever negotiating MTU
@@ -415,6 +616,21 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         if (event->value1 != 0U) {
             s_conn_healthy = true;
         }
+    }
+
+    /*
+     * Link-liveness signals for the connection-stale watchdog. Each of these
+     * required the peer to transmit something, so each is proof the link is
+     * still real — including CONN_UPDATED, which is the answer to the
+     * watchdog's own probe (a rejection proves liveness just as well as an
+     * accept, so the status is deliberately not checked).
+     */
+    if ((event->type == NS_BLE_EVENT_MTU_UPDATED) || (event->type == NS_BLE_EVENT_CCC_CHANGED) ||
+        (event->type == NS_BLE_EVENT_CONN_UPDATED) ||
+        (event->type == NS_BLE_EVENT_DATA_LENGTH_UPDATED) ||
+        (event->type == NS_BLE_EVENT_PHY_UPDATED) ||
+        (event->type == NS_BLE_EVENT_SECURITY_UPDATED)) {
+        conn_stale_note_activity();
     }
 
 #if defined(AP510_ENABLE_KDP)
@@ -621,6 +837,11 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_adv_verify_timer.handlerId = WsfOsSetNextHandler(adv_verify_timeout);
     s_adv_verify_timer.msg.event = AP510_ADV_VERIFY_EVENT;
 
+    /* Armed on CONNECTED, not here: with no connection there is nothing stale. */
+    memset(&s_conn_stale_timer, 0, sizeof(s_conn_stale_timer));
+    s_conn_stale_timer.handlerId = WsfOsSetNextHandler(conn_stale_timeout);
+    s_conn_stale_timer.msg.event = AP510_CONN_STALE_EVENT;
+
     return AP510_BLE_OK;
 }
 
@@ -681,9 +902,11 @@ void ap510_ble_print_diagnostics(void) {
     printf("\r\n[BLE-DIAG] ---- radio bring-up report ----\r\n");
     printf("[BLE-DIAG] host init: stage=%d status=%d\r\n", s_ble_diag_stage, s_ble_diag_status);
     printf("[BLE-DIAG] advertising flag: %d\r\n", s_advertising ? 1 : 0);
-    printf("[BLE-DIAG] conn lifecycle: opens=%lu drops=%lu streak=%lu resets=%lu\r\n",
+    printf("[BLE-DIAG] conn lifecycle: opens=%lu drops=%lu streak=%lu resets=%lu "
+           "(stale=%lu) probe_pending=%d\r\n",
            (unsigned long)s_connections, (unsigned long)s_conn_drops,
-           (unsigned long)s_conn_drop_streak, (unsigned long)s_controller_resets);
+           (unsigned long)s_conn_drop_streak, (unsigned long)s_controller_resets,
+           (unsigned long)s_conn_stale_resets, s_conn_probe_pending ? 1 : 0);
     printf("[BLE-DIAG] RFXTAL: cfg_valid=%d cfg_rsp=%d on_rsp=%d\r\n",
            diag_read8(AP510_DIAG_ADDR_RFXTAL_VALID), diag_read8(AP510_DIAG_ADDR_RFXTAL_CFG_RSP),
            diag_read8(AP510_DIAG_ADDR_RFXTAL_ON_RSP));

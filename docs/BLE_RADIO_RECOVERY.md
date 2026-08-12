@@ -19,6 +19,14 @@
 > desktop app auto-reconnects with backoff (see §6.2), so the wedge no longer
 > needs a manual power cycle to clear. The RTT heartbeat and
 > `ble_radio_health.py` report the new counters (`drop`, `streak`, `reset`).
+>
+> **2026-08-12 addendum 2 — the half-open connection (§6.3).** A third wedge
+> form was found live: the peer disappears and the controller never reports it,
+> so `s_connections` stays 1, advertising is never re-armed, and *neither*
+> §6.1 watchdog can run — both are gated on the controller reporting link loss.
+> A two-stage connection-stale watchdog (probe the peer, then reset) closes it,
+> self-healing in ~30 s. New counter `stale`; new health-tool verdict
+> `HALF_OPEN`.
 
 ---
 
@@ -307,6 +315,131 @@ app now recovers from both:
   wedged radio re-arms itself after two CONN_DROPs, and the next app retry
   connects to the freshly re-armed controller — no power cycle, no user
   action.
+
+## 6.3 The half-open connection — the wedge form both watchdogs miss — 2026-08-12
+
+**Observed live**, with `--elf build/gcc-debug/ap510dl_template`:
+
+```
+s_connections             = 1     <- device thinks a connection is STILL open
+s_advertising             = 1
+g_ns_ble_conn_open_count  = 1
+g_ns_ble_conn_close_count = 0     <- DM_CONN_CLOSE_IND NEVER fired
+```
+
+User flow: connected, mirrored for a while, then "boom my KIN disconnected".
+The macOS side dropped the link — but **the device never saw the close**. The
+controller's link layer still believes the connection is up, so:
+
+- No `DM_CONN_CLOSE_IND` → no `NS_BLE_EVENT_DISCONNECTED`.
+- `s_connections` stays 1, so advertising is never re-armed (a connection
+  legitimately supersedes advertising).
+- `ble_radio_health.py` reports **WEDGED**: `host_adv=1` but nothing on air.
+- Only a power cycle recovers it.
+
+**Why §6.1's two watchdogs cannot catch this.** Both are ultimately gated on
+the controller reporting link loss: the CONN_DROP re-arm only fires when
+`s_connections` reaches 0, and the advertising-verify timer is *armed from*
+`NS_BLE_EVENT_DISCONNECTED`. Neither event ever arrives. This is the wedge in
+**connection-held** form — the controller LL stuck believing the link is alive
+— as opposed to the silent-advertising form §6.1 addresses.
+
+**Not a config bug.** `s_connection_config.supervisionTimeout = 600` (6 s) is
+set, and `ns_ble_apply_connection_update_config()` copies the same value into
+`ns_ble_default_UpdateCfg.supTimeout`, so no later connection-update path
+widens or clears it (verified in `vendor/nsx-ambiq-sdk/.../ns_ble.c:299-311`).
+The controller simply does not act on the timeout in this state. The host
+therefore must not wait for the controller — it has to decide for itself.
+
+### The connection-stale watchdog (`src/ble_peripheral.c`)
+
+**The hard part is that silence is not evidence.** A mirror the user left open
+and untouched sends nothing upward for minutes, and every host-visible liveness
+signal available (MTU update, CCC change, connection update, uplink writes) is
+negotiation- or interaction-driven. Downlink traffic proves nothing either:
+KDP notifications are fire-and-forget, and Cordio raises
+`ATTS_HANDLE_VALUE_CNF` for a notification the moment it hands the PDU to
+L2CAP, not when the peer acknowledges it (`atts_ind.c`, `attsIndCback`). A
+watchdog that reset on silence alone would tear down healthy idle mirrors —
+which is why the naive "no traffic for N seconds → reset" design is wrong.
+
+So silence is a **suspicion**, not a verdict, and the watchdog runs in two
+stages:
+
+| Stage | Trigger | Action |
+|---|---|---|
+| 1 | `AP510_CONN_STALE_MS` (20 s) with no liveness evidence | `DmConnUpdate()` — probe the peer |
+| 2 | `AP510_CONN_PROBE_MS` (10 s) with no answer | `DmDevReset()` — half-open confirmed |
+
+Stage 1 re-requests the connection parameters already in force. That starts an
+LL connection-parameter procedure the peer **must** answer; accept *or* reject
+both produce `DM_CONN_UPDATE_IND` → `NS_BLE_EVENT_CONN_UPDATED`, which proves
+the link is real. It costs one LL control PDU, changes nothing about the link,
+and never touches the application. A quiet-but-alive mirror therefore survives
+indefinitely — it answers the probe, the countdown re-arms, and the only cost
+is one LL PDU per 20 s of genuine idleness.
+
+Stage 2 issues the same `DmDevReset()` controller re-arm the other two paths
+use; the ns-ble `DM_RESET_CMPL_IND` handler restarts advertising, and the
+client's reconnect backoff (§6.2) does the rest. Worst case from peer
+disappearance to a visible device is **STALE + PROBE ≈ 30 s**, against "needs a
+power cycle" before.
+
+**Liveness signals that re-arm the countdown** (`conn_stale_note_activity()`):
+`NS_BLE_EVENT_MTU_UPDATED`, `CCC_CHANGED`, `CONN_UPDATED`,
+`DATA_LENGTH_UPDATED`, `PHY_UPDATED`, `SECURITY_UPDATED`, plus any write on
+the command or uplink characteristic (so ENC_STATE, BTN_EVENT and
+RESYNC_REQUEST all count). A write feeds the watchdog even when the message
+itself is malformed and gets dropped — it arrived over the air, and that is all
+liveness depends on.
+
+**Choosing 20 s + 10 s.** The floor is set by not wanting a probe storm on a
+long idle mirror; the ceiling by how long a user will stare at a device that
+has silently vanished. 20 s of silence on a link the user is actively using
+essentially never happens (the KDP mirror negotiates and the user interacts),
+so in practice the probe only runs on genuinely idle links, where it is free.
+10 s for the answer is many multiples of the 15–30 ms connection interval and
+of the 6 s supervision timeout, so a merely slow peer is never mistaken for an
+absent one.
+
+**Guard rails:**
+- The stale timer is armed only on `CONNECTED` and stopped when `s_connections`
+  reaches 0 — it can never fire on an idle, advertising device.
+- Stage 2 clears `s_connections` itself. `dmConnReset()` does synthesize a
+  disconnect-complete per in-use CCB, so a reset that *completes* also produces
+  a `DISCONNECTED` — but the premise here is a misbehaving controller, and if
+  the reset never completes, a stuck `s_connections = 1` would disable every
+  "radio idle" guard for the rest of the boot. The two are idempotent: the
+  `DISCONNECTED` branch is guarded on `s_connections != 0` and becomes a no-op.
+- Stage 2 then arms the advertising-verify timer, so a reset that does not
+  bring advertising back is caught too.
+
+### Advertising-verify is no longer one-shot
+
+Related hole, closed in the same change: `adv_verify_timeout()` issued its
+`DmDevReset()` and then armed nothing. If the reset's own advertising restart
+also failed, no further check ever ran and the device stayed dark until a power
+cycle — the exact outcome the watchdog exists to prevent. It now re-arms at
+`AP510_ADV_VERIFY_RETRY_MS` (5 s) after a reset; a `CONNECTED` or a successful
+`ADV_STARTED` cancels it as before, so a recovery that works stops the loop on
+the very next event.
+
+### Reading it from the host
+
+`ap510_ble_conn_stale_resets()` counts the subset of `s_controller_resets`
+caused by this path, so the half-open form is distinguishable from the
+silent-advertising one. It appears in `[BLE-DIAG]`, in the once-per-second RTT
+heartbeat (`… reset N (stale N)`), and in `tools/ble_radio_health.py`, which
+now also reads `s_connections` and reports a new verdict:
+
+```
+HALF_OPEN   — invisible while the device still believes a connection is open
+```
+
+The health tool deliberately does **not** SYSRESETREQ a `HALF_OPEN` device even
+under `--recover`: the device-side watchdog clears it within ~30 s, and a
+host-side reset would destroy the evidence that it did. Watch `stale=` climb
+instead.
 
 ---
 

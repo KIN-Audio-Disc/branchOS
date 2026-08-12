@@ -452,7 +452,7 @@ static void render_frame(void) {
         const kdp_transport_t *kdp_transport = kdp_stream_transport();
         s_last_render_log = g_frame_count;
         printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u / cp-drop %u, "
-               "ble conn %u / drop %u / streak %u / reset %u\r\n",
+               "ble conn %u / drop %u / streak %u / reset %u (stale %u)\r\n",
                (unsigned int)g_frame_count, (unsigned int)xTaskGetTickCount(),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_dropped),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_completed),
@@ -460,7 +460,8 @@ static void render_frame(void) {
                (unsigned int)kdp_stream_frames_dropped_for_checkpoint(),
                (unsigned int)ap510_ble_connection_count(), (unsigned int)ap510_ble_conn_drops(),
                (unsigned int)ap510_ble_conn_drop_streak(),
-               (unsigned int)ap510_ble_controller_resets());
+               (unsigned int)ap510_ble_controller_resets(),
+               (unsigned int)ap510_ble_conn_stale_resets());
     }
 #endif
 }

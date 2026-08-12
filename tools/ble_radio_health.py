@@ -38,7 +38,7 @@ SYSRESETREQ = 0x05FA0004
 ELF = None
 
 
-def verdict(host_advertising, on_air, connectable=None):
+def verdict(host_advertising, on_air, connectable=None, connections=0):
     """Classify the radio state (pure, testable).
 
     host_advertising: the M55 host's s_advertising flag (1 = host believes it
@@ -47,7 +47,16 @@ def verdict(host_advertising, on_air, connectable=None):
     connect+discover attempt. When the device is on air but a connection drops
     mid-discovery ("disconnected"), that is a wedge class the visibility-only
     check misses — advertising stays up while incoming connections fail.
+    connections: the M55 host's s_connections. A device that is invisible
+    while it still believes a connection is open is the HALF-OPEN form of the
+    wedge (docs/BLE_RADIO_RECOVERY.md §6.3): the peer went away, the
+    controller never emitted DM_CONN_CLOSE_IND, so advertising was never
+    re-armed and nothing on the M55 side ever noticed. It is reported
+    separately from a plain WEDGED because the cause and the recovery differ —
+    the connection-stale watchdog should clear it within ~30 s on its own.
     """
+    if connections and on_air is not True:
+        return "HALF_OPEN"
     if host_advertising != 1:
         return "NOT_ADVERTISING"
     if on_air is False:
@@ -98,6 +107,13 @@ def m55_state(jlink):
         "conn_drops": u32("s_conn_drops"),
         "conn_streak": u8("s_conn_drop_streak"),
         "conn_resets": u32("s_controller_resets"),
+        # Half-open-connection wedge (§6.3): s_connections > 0 while the device
+        # is invisible means the controller never reported the link loss.
+        # s_conn_stale_resets is the subset of conn_resets the connection-stale
+        # watchdog caused; it climbing across cycles is the proof the device is
+        # self-healing instead of needing a power cycle.
+        "connections": u32("s_connections"),
+        "stale_resets": u32("s_conn_stale_resets"),
     }
 
 
@@ -198,7 +214,10 @@ def main():
         if seen is not None:
             connectable = ble_connect_check(timeout=8.0)
 
-        v = verdict(state["advertising"], seen is not None, connectable)
+        # A negative read means the symbol is missing (older image); do not let
+        # that masquerade as an open connection.
+        conns = state["connections"] if state["connections"] > 0 else 0
+        v = verdict(state["advertising"], seen is not None, connectable, conns)
         if v == "HEALTHY":
             assert seen is not None
             verdict_label = f"HEALTHY ({seen[0]}, rssi={seen[1]})"
@@ -209,8 +228,17 @@ def main():
             f"[{time.strftime('%H:%M:%S')}] {verdict_label} | "
             f"host_adv={state['advertising']} diag_stage={state['diag_stage']} "
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']} "
-            f"drop={state['conn_drops']} streak={state['conn_streak']} reset={state['conn_resets']}"
+            f"conns={state['connections']} "
+            f"drop={state['conn_drops']} streak={state['conn_streak']} "
+            f"reset={state['conn_resets']} stale={state['stale_resets']}"
         )
+
+        if verdict_label.startswith("HALF_OPEN"):
+            # Do NOT SYSRESETREQ here even under --recover: the device-side
+            # connection-stale watchdog clears this form itself within
+            # STALE+PROBE (~30 s), and resetting from the host would destroy
+            # the very evidence that it does. Watch stale= climb instead.
+            print("  -> half-open connection; device-side stale watchdog should clear it (~30 s)")
 
         if verdict_label.startswith(("WEDGED", "CONN_DROP")) and args.recover:
             print("  -> recovering with SYSRESETREQ...")
