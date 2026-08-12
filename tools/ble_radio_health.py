@@ -77,9 +77,16 @@ def m55_state(jlink):
         cmd_cmpl = le_meta = -1
     # CONN_DROP preventive-recovery counters (2026-08-12, docs/BLE_RADIO_RECOVERY.md
     # §6.1). Optional: older images without them read as -1 and the tool still runs.
+    # s_conn_drop_streak is uint8_t; the drop/reset counters are uint32_t.
     def u32(name):
         try:
             return int.from_bytes(jlink.memory_read(symbol_address(ELF, name), 4), "little")
+        except Exception:
+            return -1
+
+    def u8(name):
+        try:
+            return jlink.memory_read(symbol_address(ELF, name), 1)[0]
         except Exception:
             return -1
 
@@ -89,7 +96,7 @@ def m55_state(jlink):
         "cmd_cmpl": cmd_cmpl,
         "le_meta": le_meta,
         "conn_drops": u32("s_conn_drops"),
-        "conn_streak": u32("s_conn_drop_streak"),
+        "conn_streak": u8("s_conn_drop_streak"),
         "conn_resets": u32("s_controller_resets"),
     }
 
