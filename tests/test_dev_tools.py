@@ -106,7 +106,7 @@ class HilTests(unittest.TestCase):
         seen = set()
         self.assertTrue(
             hil_test.update_pass_markers(
-                "[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)",
+                "[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)",
                 seen,
             )
         )
@@ -116,7 +116,7 @@ class HilTests(unittest.TestCase):
         self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
         self.assertTrue(
             hil_test.update_pass_markers(
-                "BLE advertising started as AP510DL-BLE (bare metal)", seen
+                "BLE advertising started as KIN Media (bare metal)", seen
             )
         )
 
@@ -125,7 +125,7 @@ class HilTests(unittest.TestCase):
         self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: FAIL", seen))
         self.assertFalse(
             hil_test.update_pass_markers(
-                "BLE advertising started as AP510DL-BLE (bare metal)", seen
+                "BLE advertising started as KIN Media (bare metal)", seen
             )
         )
 
@@ -143,7 +143,7 @@ class HilTests(unittest.TestCase):
         self.assertFalse(hil_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen))
         self.assertTrue(
             hil_test.process_output_line(
-                "[INFO] BLE advertising started as AP510DL-BLE (bare metal)\n", seen
+                "[INFO] BLE advertising started as KIN Media (bare metal)\n", seen
             )
         )
 

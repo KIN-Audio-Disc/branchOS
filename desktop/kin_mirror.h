@@ -39,6 +39,16 @@ extern "C" {
 #define KIN_MIRROR_FIXTURES_MAX 128
 #define KIN_MIRROR_FIXTURE_NAME_MAX 512
 
+/* First-time-user connect state machine (kin_mirror.c). */
+typedef enum {
+    MIRROR_STATE_IDLE = 0,       /* first open: hero + Connect button */
+    MIRROR_STATE_SEARCHING,      /* bridge up, scanning */
+    MIRROR_STATE_CONNECTING,     /* bridge found a device, connecting */
+    MIRROR_STATE_CONNECTED,      /* live mirror + control surface */
+    MIRROR_STATE_DISCONNECTED,   /* was connected, link dropped */
+    MIRROR_STATE_FAILED          /* discovery/connect failed */
+} mirror_state_t;
+
 /* All tab state, meant to be one static allocation in the app. */
 typedef struct {
     kdp_v2_client_t client;
@@ -71,6 +81,18 @@ typedef struct {
     /* Live bridge source. */
     bool live_started;
     int live_fed_total;
+
+    /* First-time-user connect state (see mirror_state_t above). */
+    mirror_state_t state;
+    bool state_initialised;
+    char state_device_addr[64];   /* from STATE connecting addr=… */
+    bool state_uplink_ok;         /* from STATE connected … uplink=yes */
+    int state_rssi_band;          /* 0=strong 1=ok 2=weak -1=unknown */
+    int reconnect_attempts;       /* auto-reconnect budget */
+    double state_changed_at;      /* for the searching animation */
+
+    /* Developer section (fixture list, diagnostics, counters). */
+    bool dev_open;
 
     /* Virtual input state. */
     int encoder_pos;

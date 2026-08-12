@@ -424,12 +424,77 @@ void kin_mirror_tab_init(kin_mirror_tab_t *tab) {
 }
 
 void kin_mirror_tab_update(kin_mirror_tab_t *tab) {
+    if (!tab->state_initialised) {
+        tab->state = MIRROR_STATE_IDLE;
+        tab->state_uplink_ok = true;
+        tab->state_rssi_band = -1;
+        tab->reconnect_attempts = 0;
+        tab->state_changed_at = GetTime();
+        tab->dev_open = false;
+        tab->state_initialised = true;
+    }
+
+    /* Drive the first-time-user state machine from the bridge's STATE lines.
+     * kin_live.diagnostics is the latest 'D' message from tools/kdp_ble_bridge.py
+     * (e.g. "STATE connected mtu=247 uplink=yes"). Map to tab state once. */
+    if (tab->live_started) {
+        const char *d = tab->live.diagnostics;
+        if (strncmp(d, "STATE ", 6) == 0) {
+            if (strncmp(d, "STATE connected", 15) == 0) {
+                if (tab->state != MIRROR_STATE_CONNECTED) {
+                    tab->state = MIRROR_STATE_CONNECTED;
+                    tab->state_changed_at = GetTime();
+                }
+                tab->state_uplink_ok = (strstr(d, "uplink=yes") != NULL);
+                tab->reconnect_attempts = 0;
+            } else if (strncmp(d, "STATE connecting", 16) == 0) {
+                tab->state = MIRROR_STATE_CONNECTING;
+                snprintf(tab->state_device_addr, sizeof(tab->state_device_addr), "%s",
+                         strstr(d, "addr=") ? strstr(d, "addr=") + 5 : "");
+            } else if (strncmp(d, "STATE bridge-connected", 22) == 0) {
+                if (tab->state != MIRROR_STATE_CONNECTED) {
+                    tab->state = MIRROR_STATE_SEARCHING;
+                    tab->state_changed_at = GetTime();
+                }
+            } else if (strncmp(d, "STATE discovery-failed", 22) == 0 ||
+                       strncmp(d, "STATE connect-failed", 20) == 0 ||
+                       strncmp(d, "STATE no-kdp-char", 17) == 0) {
+                if (tab->state != MIRROR_STATE_FAILED) {
+                    tab->state = MIRROR_STATE_FAILED;
+                    tab->state_changed_at = GetTime();
+                }
+            } else if (strncmp(d, "STATE no-uplink-char", 20) == 0) {
+                /* Still mirrors, just without control. */
+                tab->state = MIRROR_STATE_CONNECTED;
+                tab->state_uplink_ok = false;
+            }
+            /* RSSI updates arrive as "STATE {\"rssi\":…, \"mtu\":…}" — parse the band. */
+            if (strchr(d, 'r') != NULL && strstr(d, "rssi") != NULL) {
+                const char *rv = strstr(d, "\"rssi\":");
+                if (rv != NULL) {
+                    int rssi = atoi(rv + 7);
+                    tab->state_rssi_band = (rssi >= -60) ? 0 : (rssi >= -75) ? 1 : 2;
+                }
+            }
+        }
+    }
+
+    /* Primary action buttons handled in draw via hit-test state helpers, so
+     * update() only drives the state from bridge signals + transitions. */
+
     /* Drain live bridge chunks (diagnostics-only until the bridge is v2). */
     if (tab->live_started) {
         int fed = kin_live_poll(&tab->live, &tab->client);
         tab->live_fed_total += fed;
         if (fed > 0) {
             tab->tex_needs_update = true;
+        }
+        /* Auto-reconnect once after an unexpected drop. */
+        if (tab->state == MIRROR_STATE_CONNECTED && !kin_live_is_connected(&tab->live) &&
+            tab->reconnect_attempts < 1) {
+            tab->reconnect_attempts++;
+            tab->state = MIRROR_STATE_DISCONNECTED;
+            tab->state_changed_at = GetTime();
         }
     }
 
@@ -505,109 +570,246 @@ static void draw_wrapped_text(const char *text, int x, int y, int width, int fon
     }
 }
 
+/* Primary action button (big rounded rect). Returns true on click. */
+static bool draw_action_button(const char *label, int x, int y, int w, int h,
+                               Color fill) {
+    Rectangle r = {(float)x, (float)y, (float)w, (float)h};
+    DrawRectangleRounded(r, 0.4f, 4, fill);
+    DrawRectangleRoundedLines(r, 0.4f, 4, 1, C_LINE);
+    int lw = MeasureText(label, 16);
+    DrawText(label, x + (w - lw) / 2, y + (h - 22) / 2, 16, WHITE);
+    return CheckCollisionPointRec(GetMousePosition(), r) && IsMouseButtonPressed(0);
+}
+
+/* Start the live bridge and enter SEARCHING. */
+static void mirror_start_live(kin_mirror_tab_t *tab) {
+    if (kin_live_start(&tab->live, "/tmp/kin-kdp.sock", KIN_LIVE_BRIDGE) == 0) {
+        tab->live_started = true;
+        tab->live_fed_total = 0;
+        tab->state = MIRROR_STATE_SEARCHING;
+        tab->state_changed_at = GetTime();
+        tab->reconnect_attempts = 0;
+        kdp_v2_client_init(&tab->client);
+        mirror_restart(tab);
+    } else {
+        snprintf(tab->error, sizeof(tab->error), "Couldn't start the connection helper.");
+        tab->state = MIRROR_STATE_FAILED;
+        tab->state_changed_at = GetTime();
+    }
+}
+
+/* Stop the live bridge and return to IDLE. */
+static void mirror_stop_live(kin_mirror_tab_t *tab) {
+    if (tab->live_started) {
+        kin_live_stop(&tab->live);
+        tab->live_started = false;
+    }
+    tab->state = MIRROR_STATE_IDLE;
+    tab->state_changed_at = GetTime();
+    tab->reconnect_attempts = 0;
+}
+
 void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     int x = SIDE + 24, y = 32;
     DrawText("Mirror", x, y, 28, C_MAIN);
     y += 40;
-    DrawText("KDP v2 display stream — fixture replay, live bridge, virtual input", x, y, 13,
-             C_DIM);
-    y += 22;
+    DrawText("See your KIN's screen on your Mac", x, y, 13, C_DIM);
+    y += 24;
 
-    if (tab->fixture_count == 0) {
-        DrawText("No v2 fixtures found. Create tests/fixtures/kdp_v2/", x, y, 14, C_DIM);
-        y += 20;
-        DrawText("(chunk-stream containers) or set $KDP_FIXTURES_DIR.", x, y, 14, C_DIM);
-    } else {
-        /* Fixture list. */
-        DrawText("Fixtures", x, y, 14, C_MAIN);
-        y += 22;
-        float wheel = GetMouseWheelMove();
+    /* ── Primary surface: state-driven hero ─────────────────────────── */
+    switch (tab->state) {
+    case MIRROR_STATE_IDLE: {
+        DrawText("Connect your KIN", x, y, 24, C_MAIN);
+        y += 34;
+        draw_wrapped_text("Turn on your KIN, then tap Connect. Its screen will "
+                          "appear here, and you can turn and click the wheel to "
+                          "control it from your Mac.",
+                          x, y, 420, 15, 4);
+        y += 78;
+        if (draw_action_button("Connect", x, y, 200, 44, C_BLUE)) {
+            mirror_start_live(tab);
+        }
+        y += 56;
+        DrawText("No KIN nearby? Try a demo", x, y, 13, C_BLUE);
         if (CheckCollisionPointRec(GetMousePosition(),
-                                   (Rectangle){(float)x, (float)y, LIST_W, LIST_H})) {
-            tab->fixture_scroll -= (int)wheel * 20;
+                                   (Rectangle){(float)x, (float)y, 220, 22}) &&
+            IsMouseButtonPressed(0)) {
+            tab->dev_open = true;
         }
-        int list_rows = LIST_H / 20;
-        int max_scroll = tab->fixture_count > list_rows ? (tab->fixture_count - list_rows) * 20
-                                                        : 0;
-        if (tab->fixture_scroll < 0) {
-            tab->fixture_scroll = 0;
+        break;
+    }
+    case MIRROR_STATE_SEARCHING: {
+        DrawText("Looking for your KIN…", x, y, 24, C_MAIN);
+        y += 34;
+        draw_wrapped_text("Make sure your KIN is powered on and nearby.", x, y, 420, 15, 3);
+        y += 62;
+        /* Gentle pulse: a ring that grows and fades. */
+        float t = (float)(GetTime() - tab->state_changed_at);
+        float r = 16.0f + fmodf(t, 1.5f) * 14.0f;
+        unsigned char a = (unsigned char)(180 - (unsigned char)(fmodf(t, 1.5f) / 1.5f * 120));
+        DrawCircleLines((int)(x + 26), (int)(y + 20), r,
+                        (Color){C_BLUE.r, C_BLUE.g, C_BLUE.b, a});
+        DrawCircleV((Vector2){(float)(x + 26), (float)(y + 20)}, 8, C_BLUE);
+        y += 48;
+        if (draw_action_button("Cancel", x, y, 200, 44, C_CARD)) {
+            mirror_stop_live(tab);
         }
-        if (tab->fixture_scroll > max_scroll) {
-            tab->fixture_scroll = max_scroll;
+        break;
+    }
+    case MIRROR_STATE_CONNECTING: {
+        DrawText("Found it — connecting…", x, y, 24, C_MAIN);
+        y += 34;
+        DrawText(tab->state_device_addr[0] ? tab->state_device_addr : "KIN Media", x, y, 14,
+                 C_DIM);
+        y += 56;
+        if (draw_action_button("Cancel", x, y, 200, 44, C_CARD)) {
+            mirror_stop_live(tab);
         }
-        for (int i = 0; i < tab->fixture_count; i++) {
-            int ry = y - tab->fixture_scroll + i * 20;
-            if (ry < y - 20 || ry > y + LIST_H) {
-                continue;
-            }
-            bool sel = (i == tab->fixture_sel);
-            Rectangle r = {(float)x, (float)ry, LIST_W, 19};
-            if (sel) {
-                DrawRectangleRec(r, C_FIELD);
-            }
-            DrawText(TextFormat("%s%s", tab->fixtures[i], sel ? "  <" : ""), x + 6, ry + 3, 12,
-                     sel ? C_MAIN : C_DIM);
-            if (!sel && CheckCollisionPointRec(GetMousePosition(), r) &&
-                IsMouseButtonPressed(0)) {
-                mirror_load_index(tab, i);
-            }
+        break;
+    }
+    case MIRROR_STATE_CONNECTED: {
+        const char *pill = tab->state_uplink_ok ? "Connected" : "Connected — control off";
+        Color pill_col = tab->state_uplink_ok ? C_GREEN : (Color){255, 179, 0, 255};
+        DrawText(pill, x, y, 18, pill_col);
+        /* Friendly signal strength. */
+        const char *sig = tab->state_rssi_band == 0
+                              ? "Signal: strong"
+                              : tab->state_rssi_band == 1
+                                    ? "Signal: ok"
+                                    : tab->state_rssi_band == 2 ? "Signal: weak" : "Signal: …";
+        DrawText(sig, x + MeasureText(pill, 18) + 24, y + 2, 13, C_DIM);
+        y += 30;
+        if (!tab->state_uplink_ok) {
+            draw_wrapped_text("Your KIN is showing, but it can't receive input yet.", x, y,
+                              TAB_W - SIDE - 520, 13, 2);
+            y += 40;
+        } else {
+            draw_wrapped_text("Turn and click the wheel to control your KIN from here.",
+                              x, y, TAB_W - SIDE - 520, 13, 2);
+            y += 40;
         }
+        if (draw_action_button("Disconnect", x, y, 200, 40, C_CARD)) {
+            mirror_stop_live(tab);
+        }
+        break;
+    }
+    case MIRROR_STATE_DISCONNECTED: {
+        DrawText("Your KIN disconnected", x, y, 24, C_MAIN);
+        y += 34;
+        draw_wrapped_text("Bring your KIN closer and try again.", x, y, 420, 15, 2);
+        y += 56;
+        if (draw_action_button("Try Again", x, y, 200, 44, C_BLUE)) {
+            mirror_start_live(tab);
+        }
+        break;
+    }
+    case MIRROR_STATE_FAILED: {
+        DrawText("We couldn't connect", x, y, 24, C_MAIN);
+        y += 36;
+        draw_wrapped_text("• Make sure your KIN is powered on.\n"
+                          "• Bring it closer to your Mac.\n"
+                          "• Check that Bluetooth is on.",
+                          x, y, 420, 15, 4);
+        y += 96;
+        if (draw_action_button("Try Again", x, y, 200, 44, C_BLUE)) {
+            mirror_start_live(tab);
+        }
+        if (tab->error[0]) {
+            y += 52;
+            DrawText(tab->error, x, y, 12, C_RED);
+        }
+        break;
+    }
+    }
 
-        /* Controls. */
-        int cy = y + LIST_H + 10;
-        const char *play_label = tab->playing ? "Pause" : "Play";
-        Rectangle pb = {(float)x, (float)cy, 70, 30};
-        DrawRectangleRounded(pb, 0.4f, 4, C_BLUE);
-        DrawText(play_label, (int)pb.x + 18, (int)pb.y + 8, 13, WHITE);
-        Rectangle sb = {(float)(x + 80), (float)cy, 70, 30};
-        DrawRectangleRounded(sb, 0.4f, 4, C_BLUE);
-        DrawText("Step", (int)sb.x + 17, (int)sb.y + 8, 13, WHITE);
-        Rectangle rb = {(float)(x + 160), (float)cy, 84, 30};
-        DrawRectangleRounded(rb, 0.4f, 4, C_BLUE);
-        DrawText("Restart", (int)rb.x + 12, (int)rb.y + 8, 13, WHITE);
-        Rectangle lb = {(float)(x + 252), (float)cy, 110, 30};
-        DrawRectangleRounded(lb, 0.4f, 4, tab->live_started ? C_GREEN : C_BLUE);
-        DrawText(tab->live_started ? "Live: ON" : "Live BLE", (int)lb.x + 14, (int)lb.y + 8, 13,
-                 WHITE);
+    /* ── Developer section (collapsible) ────────────────────────────── */
+    y = 150;
+    Rectangle dev_hdr = {(float)x, (float)y, 420, 26};
+    DrawRectangleRounded(dev_hdr, 0.3f, 4, tab->dev_open ? C_FIELD : C_CARD);
+    DrawRectangleRoundedLines(dev_hdr, 0.3f, 4, 1, C_LINE);
+    DrawText(TextFormat("%s  Developer", tab->dev_open ? "▾" : "▸"), x + 10, y + 5, 13, C_MAIN);
+    if (CheckCollisionPointRec(GetMousePosition(), dev_hdr) && IsMouseButtonPressed(0)) {
+        tab->dev_open = !tab->dev_open;
+    }
+    y += 34;
 
-        if (!tab->loaded) {
-            DrawText("Select a fixture to start.", x, cy + 40, 14, C_DIM);
-        }
-        if (CheckCollisionPointRec(GetMousePosition(), lb) && IsMouseButtonPressed(0)) {
-            if (tab->live_started) {
-                kin_live_stop(&tab->live);
-                tab->live_started = false;
-                tab->live_fed_total = 0;
-            } else {
-                if (kin_live_start(&tab->live, "/tmp/kin-kdp.sock", KIN_LIVE_BRIDGE) == 0) {
-                    tab->live_started = true;
-                    tab->live_fed_total = 0;
-                    kdp_v2_client_init(&tab->client);
-                    mirror_restart(tab);
-                } else {
-                    snprintf(tab->error, sizeof(tab->error), "live bridge failed to start");
+    if (tab->dev_open) {
+        if (tab->fixture_count == 0) {
+            DrawText("No v2 fixtures found. Create tests/fixtures/kdp_v2/", x, y, 14, C_DIM);
+            y += 20;
+            DrawText("(chunk-stream containers) or set $KDP_FIXTURES_DIR.", x, y, 14, C_DIM);
+        } else {
+            /* Fixture list. */
+            DrawText("Fixtures", x, y, 14, C_MAIN);
+            y += 22;
+            float wheel = GetMouseWheelMove();
+            if (CheckCollisionPointRec(GetMousePosition(),
+                                       (Rectangle){(float)x, (float)y, LIST_W, LIST_H})) {
+                tab->fixture_scroll -= (int)wheel * 20;
+            }
+            int list_rows = LIST_H / 20;
+            int max_scroll = tab->fixture_count > list_rows ? (tab->fixture_count - list_rows) * 20
+                                                            : 0;
+            if (tab->fixture_scroll < 0) {
+                tab->fixture_scroll = 0;
+            }
+            if (tab->fixture_scroll > max_scroll) {
+                tab->fixture_scroll = max_scroll;
+            }
+            for (int i = 0; i < tab->fixture_count; i++) {
+                int ry = y - tab->fixture_scroll + i * 20;
+                if (ry < y - 20 || ry > y + LIST_H) {
+                    continue;
+                }
+                bool sel = (i == tab->fixture_sel);
+                Rectangle r = {(float)x, (float)ry, LIST_W, 19};
+                if (sel) {
+                    DrawRectangleRec(r, C_FIELD);
+                }
+                DrawText(TextFormat("%s%s", tab->fixtures[i], sel ? "  <" : ""), x + 6, ry + 3, 12,
+                         sel ? C_MAIN : C_DIM);
+                if (!sel && CheckCollisionPointRec(GetMousePosition(), r) &&
+                    IsMouseButtonPressed(0)) {
+                    mirror_load_index(tab, i);
                 }
             }
-        }
-        if (CheckCollisionPointRec(GetMousePosition(), pb) && IsMouseButtonPressed(0)) {
-            if (!tab->playing && tab->data_off >= tab->data_len) {
+
+            /* Controls. */
+            int cy = y + LIST_H + 10;
+            const char *play_label = tab->playing ? "Pause" : "Play";
+            Rectangle pb = {(float)x, (float)cy, 70, 30};
+            DrawRectangleRounded(pb, 0.4f, 4, C_BLUE);
+            DrawText(play_label, (int)pb.x + 18, (int)pb.y + 8, 13, WHITE);
+            Rectangle sb = {(float)(x + 80), (float)cy, 70, 30};
+            DrawRectangleRounded(sb, 0.4f, 4, C_BLUE);
+            DrawText("Step", (int)sb.x + 17, (int)sb.y + 8, 13, WHITE);
+            Rectangle rb = {(float)(x + 160), (float)cy, 84, 30};
+            DrawRectangleRounded(rb, 0.4f, 4, C_BLUE);
+            DrawText("Restart", (int)rb.x + 12, (int)rb.y + 8, 13, WHITE);
+
+            if (!tab->loaded) {
+                DrawText("Select a fixture to start.", x, cy + 40, 14, C_DIM);
+            }
+            if (CheckCollisionPointRec(GetMousePosition(), pb) && IsMouseButtonPressed(0)) {
+                if (!tab->playing && tab->data_off >= tab->data_len) {
+                    mirror_restart(tab);
+                }
+                tab->playing = !tab->playing;
+                tab->pace_initialised = false;
+            }
+            if (CheckCollisionPointRec(GetMousePosition(), sb) && IsMouseButtonPressed(0)) {
+                tab->playing = 1;
+                tab->pace_initialised = false;
+                mirror_feed_one(tab);
+                tab->playing = 0;
+            }
+            if (CheckCollisionPointRec(GetMousePosition(), rb) && IsMouseButtonPressed(0)) {
                 mirror_restart(tab);
             }
-            tab->playing = !tab->playing;
-            tab->pace_initialised = false;
-        }
-        if (CheckCollisionPointRec(GetMousePosition(), sb) && IsMouseButtonPressed(0)) {
-            tab->playing = 1;
-            tab->pace_initialised = false;
-            mirror_feed_one(tab);
-            tab->playing = 0;
-        }
-        if (CheckCollisionPointRec(GetMousePosition(), rb) && IsMouseButtonPressed(0)) {
-            mirror_restart(tab);
         }
 
         if (tab->error[0]) {
-            DrawText(tab->error, x, cy + 40, 12, C_RED);
+            DrawText(tab->error, x, y, 12, C_RED);
         }
     }
 
@@ -622,44 +824,27 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
         DrawTextureEx(tab->tex, pos, 0, CANVAS_SCALE, WHITE);
     }
 
-    /* Status + stats. */
+    /* Status under canvas — friendly on the primary surface. */
     int sx = (int)pos.x;
     int sy = (int)pos.y + (int)(240 * CANVAS_SCALE) + 14;
-    char status[512];
-    if (tab->live_started) {
-        snprintf(status, sizeof(status),
-                 "LIVE %s  |  chunks %d  |  synced %s  |  presented %llu  incomplete %llu  "
-                 "resync %llu",
-                 kin_live_is_connected(&tab->live) ? "connected" : "connecting…",
-                 tab->live_fed_total, kdp_v2_client_synced(&tab->client) ? "yes" : "no",
-                 (unsigned long long)st->frames_presented,
-                 (unsigned long long)st->frames_incomplete,
-                 (unsigned long long)st->resync_requests);
+    if (tab->state == MIRROR_STATE_CONNECTED && tab->live_started) {
+        DrawText("Live from your KIN", sx, sy, 14, C_MAIN);
+    } else if (tab->loaded) {
+        DrawText(tab->playing ? "Demo playback" : "Demo — paused", sx, sy, 14, C_MAIN);
     } else {
-        snprintf(status, sizeof(status),
-                 "%s  |  frame %llu  |  synced %s  |  presented %llu  chkpt %llu  "
-                 "incomplete %llu  crc %llu  resync %llu  ops %llu",
-                 tab->playing ? "playing" : "paused",
-                 (unsigned long long)kdp_v2_client_frame_index(&tab->client),
-                 kdp_v2_client_synced(&tab->client) ? "yes" : "no",
-                 (unsigned long long)st->frames_presented,
-                 (unsigned long long)st->checkpoints_rendered,
-                 (unsigned long long)st->frames_incomplete,
-                 (unsigned long long)st->frames_crc_mismatch,
-                 (unsigned long long)st->resync_requests,
-                 (unsigned long long)st->ops_decoded);
+        DrawText("Your KIN's screen will appear here", sx, sy, 14, C_DIM);
     }
-    DrawText(status, sx, sy, 13, C_MAIN);
-    sy += 20;
-    if (tab->live_started) {
-        DrawText(tab->live.diagnostics, sx, sy, 12, C_DIM);
-        sy += 18;
-    }
+    sy += 24;
 
-    /* Virtual input surface: encoder wheel + button + echo readout. */
+    /* Control surface: visible as a feature when connected; always available
+     * for fiddling in the Developer section (it only sends when live). */
     Vector2 wheel_pos = {(float)sx + 200, (float)sy + 60};
     float wheel_r = 42.0f;
-    DrawText("Virtual input", sx, sy, 13, C_MAIN);
+    if (tab->state == MIRROR_STATE_CONNECTED && tab->live_started) {
+        DrawText("Control your KIN", sx, sy, 14, C_MAIN);
+    } else {
+        DrawText("Control (needs a connection)", sx, sy, 13, C_DIM);
+    }
     sy += 22;
     DrawCircleV(wheel_pos, wheel_r, C_FIELD);
     DrawCircleLines((int)wheel_pos.x, (int)wheel_pos.y, wheel_r, C_LINE);
@@ -672,50 +857,81 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
                (Vector2){wheel_pos.x + cosf((float)(ang * 3.14159265 / 180.0)) * (wheel_r - 8),
                          wheel_pos.y + sinf((float)(ang * 3.14159265 / 180.0)) * (wheel_r - 8)},
                2.0f, C_MAIN);
-    DrawText(TextFormat("enc %d / %u", tab->encoder_pos,
-                        kdp_v2_client_input_resolution(&tab->client)),
-             sx, (int)wheel_pos.y + (int)wheel_r + 10, 12, C_DIM);
     Rectangle btn = {(float)sx, (float)sy + 34, 120, 40};
     DrawRectangleRounded(btn, 0.4f, 4, tab->btn_down ? C_BLUE : C_CARD);
     DrawRectangleRoundedLines(btn, 0.4f, 4, 1, C_LINE);
-    DrawText("Button", (int)btn.x + 34, (int)btn.y + 12, 13, tab->btn_down ? WHITE : C_MAIN);
+    DrawText("Click", (int)btn.x + 34, (int)btn.y + 12, 13, tab->btn_down ? WHITE : C_MAIN);
     input_encoder_wheel(tab, wheel_pos, wheel_r);
     input_button(tab, btn);
 
-    /* Input echo readout (device INPUT_STATE, docs/KDP_V2.md §3.5). */
-    uint8_t enc = 0, pressed = 0, last_seq = 0;
-    int16_t pos16 = 0;
-    kdp_v2_client_input_state(&tab->client, &enc, &pos16, &pressed, &last_seq);
-    sy += 80;
-    DrawText(TextFormat("input echo: enc %u pos %d pressed 0x%02X last_seq %u", enc, pos16,
-                        pressed, last_seq),
-             sx, sy, 12, C_DIM);
-    sy += 18;
-    DrawText(TextFormat("descriptor: encoders %u buttons %u flags 0x%02X res %u",
-                        kdp_v2_client_input_encoders(&tab->client),
-                        kdp_v2_client_input_buttons(&tab->client),
-                        kdp_v2_client_input_flags(&tab->client),
-                        kdp_v2_client_input_resolution(&tab->client)),
-             sx, sy, 12, C_DIM);
-    sy += 18;
-    if (tab->uplink_log[0]) {
-        DrawText("uplink:", sx, sy, 12, C_DIM);
-        draw_wrapped_text(tab->uplink_log, sx + 48, sy, TAB_W - sx - 48 - 24, 12, 3);
-        sy += 66;
-    }
+    /* ── Developer-only readouts (hidden on the primary surface) ────── */
+    if (tab->dev_open) {
+        sy += 80;
+        char status[512];
+        if (tab->live_started) {
+            snprintf(status, sizeof(status),
+                     "live %s  |  chunks %d  |  synced %s  |  presented %llu  incomplete %llu  "
+                     "resync %llu",
+                     kin_live_is_connected(&tab->live) ? "connected" : "connecting…",
+                     tab->live_fed_total, kdp_v2_client_synced(&tab->client) ? "yes" : "no",
+                     (unsigned long long)st->frames_presented,
+                     (unsigned long long)st->frames_incomplete,
+                     (unsigned long long)st->resync_requests);
+        } else {
+            snprintf(status, sizeof(status),
+                     "%s  |  frame %llu  |  synced %s  |  presented %llu  chkpt %llu  "
+                     "incomplete %llu  crc %llu  resync %llu  ops %llu",
+                     tab->playing ? "playing" : "paused",
+                     (unsigned long long)kdp_v2_client_frame_index(&tab->client),
+                     kdp_v2_client_synced(&tab->client) ? "yes" : "no",
+                     (unsigned long long)st->frames_presented,
+                     (unsigned long long)st->checkpoints_rendered,
+                     (unsigned long long)st->frames_incomplete,
+                     (unsigned long long)st->frames_crc_mismatch,
+                     (unsigned long long)st->resync_requests,
+                     (unsigned long long)st->ops_decoded);
+        }
+        DrawText(status, sx, sy, 12, C_DIM);
+        sy += 18;
+        if (tab->live_started) {
+            DrawText(tab->live.diagnostics, sx, sy, 12, C_DIM);
+            sy += 18;
+        }
 
-    /* Button/encoder telemetry. */
-    DrawText(TextFormat("blits drawn %llu missed %llu undecoded %llu  |  resources %llu "
-                        "crc-mismatch %llu  |  btn sent %llu acked %llu retried %llu",
-                        (unsigned long long)st->blits_drawn,
-                        (unsigned long long)st->blits_missed,
-                        (unsigned long long)st->blits_undecoded,
-                        (unsigned long long)st->resources_committed,
-                        (unsigned long long)st->resource_crc_mismatches,
-                        (unsigned long long)st->uplink_btn_sent,
-                        (unsigned long long)st->uplink_btn_acked,
-                        (unsigned long long)st->uplink_btn_retried),
-             sx, sy, 12, C_DIM);
+        /* Input echo readout (device INPUT_STATE, docs/KDP_V2.md §3.5). */
+        uint8_t enc = 0, pressed = 0, last_seq = 0;
+        int16_t pos16 = 0;
+        kdp_v2_client_input_state(&tab->client, &enc, &pos16, &pressed, &last_seq);
+        DrawText(TextFormat("input echo: enc %u pos %d pressed 0x%02X last_seq %u", enc, pos16,
+                            pressed, last_seq),
+                 sx, sy, 12, C_DIM);
+        sy += 18;
+        DrawText(TextFormat("descriptor: encoders %u buttons %u flags 0x%02X res %u",
+                            kdp_v2_client_input_encoders(&tab->client),
+                            kdp_v2_client_input_buttons(&tab->client),
+                            kdp_v2_client_input_flags(&tab->client),
+                            kdp_v2_client_input_resolution(&tab->client)),
+                 sx, sy, 12, C_DIM);
+        sy += 18;
+        if (tab->uplink_log[0]) {
+            DrawText("uplink:", sx, sy, 12, C_DIM);
+            draw_wrapped_text(tab->uplink_log, sx + 48, sy, TAB_W - sx - 48 - 24, 12, 3);
+            sy += 66;
+        }
+
+        /* Button/encoder telemetry. */
+        DrawText(TextFormat("blits drawn %llu missed %llu undecoded %llu  |  resources %llu "
+                            "crc-mismatch %llu  |  btn sent %llu acked %llu retried %llu",
+                            (unsigned long long)st->blits_drawn,
+                            (unsigned long long)st->blits_missed,
+                            (unsigned long long)st->blits_undecoded,
+                            (unsigned long long)st->resources_committed,
+                            (unsigned long long)st->resource_crc_mismatches,
+                            (unsigned long long)st->uplink_btn_sent,
+                            (unsigned long long)st->uplink_btn_acked,
+                            (unsigned long long)st->uplink_btn_retried),
+                 sx, sy, 12, C_DIM);
+    }
 }
 
 void kin_mirror_tab_cleanup(kin_mirror_tab_t *tab) {

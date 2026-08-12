@@ -263,7 +263,7 @@ probes:
 #   make arachnid ARGS="health --recover"
 arachnid:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) -u tools/arachnid.py \
-		$(if $(strip $(PROBE)),--serial $(PROBE),) $(ARGS)
+		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),) $(ARGS)
 
 ble-controller-check: flash-tools
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \

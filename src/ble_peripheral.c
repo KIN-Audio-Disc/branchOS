@@ -200,7 +200,7 @@ static void hil_heartbeat(wsfEventMask_t event, wsfMsgHdr_t *message) {
         ap510_ble_print_diagnostics();
     }
     if (s_advertising) {
-        printf("[HIL] CMSIS-NN=PASS; BLE advertising started as AP510DL-BLE (bare metal)\r\n");
+        printf("[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)\r\n");
     }
     if (--s_hil_heartbeats_remaining != 0U) {
         WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
@@ -275,7 +275,7 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         s_connections--;
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
         s_advertising = true;
-        printf("[INFO] BLE advertising started as AP510DL-BLE (bare metal)\r\n");
+        printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
     }
@@ -511,12 +511,12 @@ void ap510_ble_idle(void) {
  * addresses are stable within a build; they are validated at boot by the
  * obvious value ranges (0/1 flags, known init-state codes).
  */
-#define AP510_DIAG_ADDR_RFXTAL_VALID 0x20023a90UL /* g_bClkMgrClkCfgValid_RFXTAL */
-#define AP510_DIAG_ADDR_RFXTAL_CFG_RSP 0x2000021bUL /* g_bClkConfigSuccess_XTAL_HS */
-#define AP510_DIAG_ADDR_RFXTAL_ON_RSP 0x2000021dUL /* g_bClkOnReqSuccess_XTAL_HS */
-#define AP510_DIAG_ADDR_IPC_MBOX 0x20023b3cUL /* g_IpcMboxInitState */
-#define AP510_DIAG_ADDR_IPC_SHM 0x20024d40UL /* g_bIpcShmCfgCmp */
-#define AP510_DIAG_ADDR_RSS_OPMODE 0x20024d41UL /* g_eCurrentRssOpMode */
+#define AP510_DIAG_ADDR_RFXTAL_VALID 0x200280f8UL /* g_bClkMgrClkCfgValid_RFXTAL */
+#define AP510_DIAG_ADDR_RFXTAL_CFG_RSP 0x20000287UL /* g_bClkConfigSuccess_XTAL_HS */
+#define AP510_DIAG_ADDR_RFXTAL_ON_RSP 0x20000289UL /* g_bClkOnReqSuccess_XTAL_HS */
+#define AP510_DIAG_ADDR_IPC_MBOX 0x20028198UL /* g_IpcMboxInitState */
+#define AP510_DIAG_ADDR_IPC_SHM 0x20028b7cUL /* g_bIpcShmCfgCmp */
+#define AP510_DIAG_ADDR_RSS_OPMODE 0x20028b7dUL /* g_eCurrentRssOpMode */
 
 static uint8_t diag_read8(uint32_t address) { return *(volatile uint8_t *)address; }
 static uint32_t diag_read32(uint32_t address) { return *(volatile uint32_t *)address; }

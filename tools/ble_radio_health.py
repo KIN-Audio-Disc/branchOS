@@ -34,7 +34,8 @@ DEVICE_NAMES = ("KIN Media", "AP510DL-BLE")
 SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
-ELF = str(default_elf())
+# Set from --elf so symbol resolution always matches the flashed image layout.
+ELF = None
 
 
 def verdict(host_advertising, on_air):
@@ -97,6 +98,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", type=int, default=1160003512)
     parser.add_argument(
+        "--elf",
+        default=None,
+        help="Firmware ELF for symbol resolution (default: devtools.default_elf(), "
+        "which prefers build/gcc-release — pass the build you actually flashed, "
+        "e.g. --elf build/gcc-debug/ap510dl_template, so s_advertising etc. "
+        "resolve against the right image layout)",
+    )
+    parser.add_argument(
         "--recover", action="store_true", help="SYSRESETREQ and re-verify if the device is wedged"
     )
     parser.add_argument(
@@ -106,6 +115,11 @@ def main():
         help="poll every N seconds; recover on wedge (0 = run once)",
     )
     args = parser.parse_args()
+    if args.elf:
+        global ELF
+        ELF = str(args.elf)
+    else:
+        ELF = str(default_elf())
 
     jlink = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
     connect_debug(jlink, args.serial)

@@ -25,7 +25,7 @@ import struct
 import subprocess
 import sys
 
-DEVICE_NAME = "AP510DL-BLE"
+DEVICE_NAME = "KIN Media"
 SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
 KDP_UUID = "19b10000-1003-537e-4f6c-d104768a1214"
 

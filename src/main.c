@@ -11,6 +11,7 @@
 #include "cmsis_dsp_smoke.h"
 #include "cmsis_nn_smoke.h"
 #include "debug.h"
+#include "display_service.h"
 
 #if !defined(NS_CMSIS_NN)
 #error "This template requires AmbiqAI/ns-cmsis-nn (heliaCORE)"
@@ -29,6 +30,9 @@ int main(void) {
     debug_init();
 
     printf("\r\n[INFO] Apollo510D Lite creative firmware platform\r\n");
+    printf("[INFO] build: Gyrfalcon renderer=%s, NemaGFX=%d, BLE=%d, WASM=%d\r\n",
+           display_service_renderer_name(), (int)AP510_ENABLE_NEMAGFX, (int)AP510_ENABLE_BLE,
+           (int)AP510_ENABLE_WASM);
     printf("[INFO] heliaCORE/ns-cmsis-nn %u.%u.%u\r\n", (unsigned int)NS_CMSIS_NN_VERSION_MAJOR,
            (unsigned int)NS_CMSIS_NN_VERSION_MINOR, (unsigned int)NS_CMSIS_NN_VERSION_PATCH);
 

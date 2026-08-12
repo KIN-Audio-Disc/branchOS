@@ -15,7 +15,7 @@ FAILURE_PREFIX = "[HIL] FAIL:"
 def update_pass_markers(line, seen):
     if "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line:
         seen.add("application")
-    if "BLE advertising started as AP510DL-BLE (bare metal)" in line:
+    if "BLE advertising started as KIN Media (bare metal)" in line:
         seen.add("bluetooth")
     return REQUIRED_MARKERS.issubset(seen)
 

@@ -58,7 +58,33 @@ from devtools import connect_debug, default_elf, find_jlink_library, symbol_addr
 DEFAULT_SERIAL = 1160003512
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
-RTT_CB = 0x2000186C  # s_rtt_cb (fixed linker section; stable across builds)
+# s_rtt_cb lives in a linker section that MOVES between builds (it landed at
+# 0x200018EC for the Gyrfalcon build, 0x2000186C for an older one). A stale
+# hardcoded address silently streams nothing. Resolve it from the ELF symbols
+# at runtime; verify the "SEGGER RTT" signature before trusting it.
+LEGACY_RTT_CB = 0x2000186C
+# Set from --elf so symbol resolution always matches the flashed image layout.
+ELF_OVERRIDE = None
+
+
+def current_elf():
+    return ELF_OVERRIDE if ELF_OVERRIDE else default_elf()
+
+
+def rtt_cb_address():
+    """s_rtt_cb resolved from the current ELF, with a signature self-check.
+
+    Returns (address, ok) where ok is False when the control block does not
+    carry the SEGGER RTT magic at that address (wrong symbol, missing build,
+    or the firmware never called SEGGER_RTT_Init).
+    """
+    try:
+        addr = symbol_address(current_elf(), "s_rtt_cb")
+        if addr is not None:
+            return addr, True
+    except Exception:
+        pass
+    return LEGACY_RTT_CB, False
 
 
 def open_jlink(serial):
@@ -73,7 +99,7 @@ def resolve(value):
     except ValueError:
         pass
     try:
-        return symbol_address(default_elf(), value)
+        return symbol_address(current_elf(), value)
     except RuntimeError as error:
         raise SystemExit(f"cannot resolve {value!r} as number or symbol") from error
 
@@ -222,7 +248,25 @@ def cmd_vcatch(j, num):
 
 
 def cmd_rtt(j, timeout):
-    j.rtt_start(block_address=RTT_CB)
+    addr, resolved = rtt_cb_address()
+    if not resolved:
+        print(
+            f"[rtt] WARNING: s_rtt_cb not found in ELF; falling back to legacy "
+            f"0x{LEGACY_RTT_CB:08X}. If nothing streams, the control block "
+            f"moved (resolve it: arachnid resolves from the .map at runtime)."
+        )
+    # Read the 16-byte SEGGER RTT magic at the control block before trusting it.
+    try:
+        magic = j.memory_read(addr, 16)
+        if bytes(magic) != b"SEGGER RTT\x00\x00\x00\x00\x00\x00":
+            print(
+                f"[rtt] ERROR: 0x{addr:08X} does not hold 'SEGGER RTT' "
+                f"(got {bytes(magic)!r}). The firmware never ran SEGGER_RTT_Init "
+                f"or this is the wrong address. Nothing below is boot output."
+            )
+    except Exception as exc:
+        print(f"[rtt] ERROR: cannot read RTT control block at 0x{addr:08X}: {exc}")
+    j.rtt_start(block_address=addr)
     time.sleep(0.2)
     deadline = time.monotonic() + (timeout if timeout else 5.0)
     pending = ""
@@ -271,6 +315,14 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("--serial", type=int, default=DEFAULT_SERIAL)
+    p.add_argument(
+        "--elf",
+        default=None,
+        help="Firmware ELF for symbol resolution (default: devtools.default_elf(), "
+        "which prefers build/gcc-release — pass the build you actually flashed, "
+        "e.g. --elf build/gcc-debug/ap510dl_template, so s_rtt_cb etc. resolve "
+        "against the right image layout)",
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("connect")
@@ -320,6 +372,9 @@ def main():
     lv.add_argument("--count", type=int, default=0)
 
     args = p.parse_args()
+    global ELF_OVERRIDE
+    if args.elf:
+        ELF_OVERRIDE = args.elf
     cmd = args.cmd
 
     if cmd == "connect":
