@@ -1225,8 +1225,18 @@ kdp_v2_event_t kdp_v2_client_feed_chunk(kdp_v2_client_t *client, const uint8_t *
     size_t payload_length = length - KDP_V2_CHUNK_HEADER_SIZE;
 
     /* A chunk whose seq is not newer than the last completed frame is a
-     * late piece of a superseded frame (v1 rule, carried forward). */
-    if (client->last_completed_seq >= 0 && (int)h.frame_seq <= client->last_completed_seq) {
+     * late piece of a superseded frame (v1 rule, carried forward).
+     *
+     * The comparison must be wrap-aware: frame_seq is u8 and the device
+     * increments it on every submitted frame, so it wraps 255 -> 0. A plain
+     * `seq <= last_completed_seq` turns every frame after the wrap into
+     * "stale" forever (last_completed_seq pins at 255 and nothing ever
+     * presents again — the mirror stalls at the wrap with incomplete=0 and
+     * resync=0 while chunks keep climbing). Signed difference of the
+     * truncated values is the standard wrap-safe ordering (same rule
+     * kin_input uses for its seq): newer iff the difference is positive. */
+    if (client->last_completed_seq >= 0 &&
+        (int8_t)((uint8_t)h.frame_seq - (uint8_t)client->last_completed_seq) <= 0) {
         client->stats.stale_dropped++;
         client->last_event = KDP_V2_EVENT_STALE_DROPPED;
         return client->last_event;

@@ -601,6 +601,47 @@ static void test_end_frame_crc_gate(void) {
     assert(kdp_v2_client_poll_resync(&m));     /* resync requested */
 }
 
+/*
+ * The transport's frame_seq is u8 and wraps 255 -> 0 (kdp_transport.c
+ * begin_frame increments it per submitted frame). The client's stale gate
+ * must use a wrap-aware comparison: a plain `seq <= last_completed_seq`
+ * would treat every post-wrap frame as stale forever, stalling the mirror
+ * at the wrap with chunks climbing, presented frozen, incomplete=0 and
+ * resync=0. Feed frames whose seq crosses the 255->0 boundary and prove
+ * presentation keeps advancing.
+ */
+static void test_frame_seq_wrap_does_not_stall(void) {
+    kdp_v2_client_t m;
+    kdp_v2_client_init(&m);
+    kdp_v2_client_force_sync(&m);
+
+    frame_t f;
+    uint8_t chunk[6U + 4096U];
+    uint8_t seq = 250U;
+    uint64_t presented_at_255 = 0U;
+
+    for (int i = 0; i < 20; i++) {
+        memset(&f, 0, sizeof(f));
+        fb_clear(&f, (uint16_t)(i & 0xFFFF));
+        fb_end(&f);
+        chunk_write(chunk, seq, 0, 1, KDP_V2_CHUNK_FLAG_FINAL, f.bytes, f.len);
+        const kdp_v2_event_t ev = kdp_v2_client_feed_chunk(&m, chunk, 6U + f.len);
+        assert(ev == KDP_V2_EVENT_FRAME_RENDERED);
+        if (seq == 255U) {
+            presented_at_255 = m.stats.frames_presented;
+        }
+        seq++; /* wraps 255 -> 0 here */
+    }
+
+    /* Every frame rendered; none dropped as stale; the wrap cost nothing.
+     * The stored last-completed seq is the truncated u8 of the final feed:
+     * seq 250..255 then 0..13 (20 feeds), so 13. */
+    assert(m.stats.frames_presented == 20U);
+    assert(m.stats.stale_dropped == 0U);
+    assert(presented_at_255 != 0U);
+    assert(kdp_v2_client_last_completed_seq(&m) == (int)((250U + 20U - 1U) & 0xFFU)); /* 13 */
+}
+
 int main(void) {
     /* CRC-16/ARC self-check: every port must reproduce 0xBB3D. */
     {
@@ -626,6 +667,7 @@ int main(void) {
     test_unknown_resource_blit_is_safe();
     test_blit_undecoded_format();
     test_end_frame_crc_gate();
-    printf("kdp_v2_client resource: 15 tests passed\n");
+    test_frame_seq_wrap_does_not_stall();
+    printf("kdp_v2_client resource: 16 tests passed\n");
     return 0;
 }
