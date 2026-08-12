@@ -248,6 +248,30 @@ Bandwidth budget (30 fps): render ~200 B/frame = 48 kbit/s; checkpoints ~6
 kB/s; uplink encoder ~100 B/s; buttons negligible. Still ~10× inside a 2M-PHY
 link.
 
+**The bandwidth budget is not the binding constraint — the notify cadence is.**
+ns-ble sends exactly **one chunk per notify-timer expiry**
+(`ns_ble_handle_indication_timer_expired` restarts the timer after a single
+`AttsHandleValueNtf`), so `AP510_KDP_NOTIFY_PERIOD_MS` is a hard throughput
+ceiling of `1000/period` chunks per second regardless of what the radio could
+carry. Two constants therefore set how responsive the mirror feels:
+
+| Constant | Effect |
+|---|---|
+| `AP510_KDP_NOTIFY_PERIOD_MS` (4) | 250 chunks/s ceiling; a ~39-chunk checkpoint drains in ~156 ms |
+| `KDP_CHECKPOINT_INTERVAL` (90) | one checkpoint per ~3 s at 30 fps |
+
+A live frame may never supersede an in-flight checkpoint (§3.6, enforced in
+`kdp_stream.c`), so every checkpoint is a window in which the mirror shows
+nothing new. At the former 10 ms / 30 frames that window was ~390 ms out of
+every ~1000 ms — **the mirror was frozen ~39% of the time**, which reads as
+general unresponsiveness rather than as a stall. At 4 ms / 90 frames it is
+~5%.
+
+Lowering the period further is possible but must be **measured on air first**:
+`ns_ble_send_value()` has no back-pressure, so a period the radio cannot drain
+does not slow the stream down — it silently loses chunks, which surfaces as
+incomplete frames and resync churn.
+
 ### 3.8 Virtual encoder sensitivity (desktop ↔ device agreement)
 
 The device reports `INPUT_DESC … encoder_resolution` = **16 detents per
@@ -267,9 +291,28 @@ selection by exactly one item:
   one frame or several.
 
 Sending raw pixel deltas (1 px = 1 detent) made the wheel wildly
-oversensitive — a 20 px drag was more than a full revolution. The dial
-visualisation divides the position by the same resolution, so one dial turn
-= one ring turn = 16 items.
+oversensitive — a 20 px drag was more than a full revolution.
+
+**One resolution, one angle.** The dial visualisation divides the position by
+the *same* `encoder_resolution`, so one dial turn = one ring turn = 16 items.
+That only holds if there is exactly one value in play: the client seeds
+`input_resolution` with `KDP_V2_ENCODER_RESOLUTION_DEFAULT`, which must equal
+the device's `KDP_UPLINK_DESC_ENCODER_RESOLUTION` (asserted in
+`tests/test_kdp_device_to_client.c`), and `INPUT_DESC` then *confirms* it
+rather than repairing it. A second, different fallback is not a cosmetic
+default — it is a dial that turns at the wrong ratio for every frame before
+the descriptor arrives, and forever if the descriptor is ever missed. A 1024
+placeholder against the device's 16 made the desktop dial turn 64× slower
+than the ring.
+
+**The device is authoritative.** `ENC_STATE` is absolute state-sync and the
+device echoes what it applied (§3.5), so outside a gesture the desktop adopts
+the echoed position whenever the two disagree. Without that, any divergence —
+a dropped uplink write, a reconnect that reset the device's position, the
+physical ring turned on the device — persists forever, because the local
+position free-runs. Adopting is safe precisely because the message is absolute
+rather than incremental: re-sending the device's own value is a no-op on the
+device.
 
 ## 4. Versioning
 

@@ -334,6 +334,10 @@ add_executable(test_kdp_device_to_client
     "${PROJECT_ROOT}/src/kdp_stream.c"
     "${PROJECT_ROOT}/src/kdp_transport.c"
     "${PROJECT_ROOT}/src/kdp_lock.c"
+    # kdp_uplink + kin_input supply the device's INPUT_DESC, so the test can
+    # assert both ends agree on encoder resolution rather than hardcoding it.
+    "${PROJECT_ROOT}/src/kdp_uplink.c"
+    "${PROJECT_ROOT}/src/kin_input.c"
     "${PROJECT_ROOT}/desktop/kdp_v2_client.c"
     "${PROJECT_ROOT}/desktop/kdp_v2_decoder.c"
     "${PROJECT_ROOT}/tests/test_kdp_device_to_client.c"

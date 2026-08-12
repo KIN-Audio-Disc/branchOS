@@ -90,7 +90,33 @@ static uint8_t s_command_value[20];
  * almost nothing next to the KDP stream sharing it.
  */
 #define AP510_STATUS_NOTIFY_PERIOD_MS 100U
-#define AP510_KDP_NOTIFY_PERIOD_MS 10U
+/*
+ * KDP notify cadence — and, because ns-ble sends exactly ONE chunk per timer
+ * expiry (ns_ble_handle_indication_timer_expired restarts the timer after a
+ * single AttsHandleValueNtf), this period IS the stream's throughput ceiling:
+ * 1000/period chunks per second, full stop.
+ *
+ * At the previous 10 ms that ceiling was 100 chunks/s ≈ 24 kB/s, which is
+ * plenty for a ~200-byte live frame (one chunk) but not for a checkpoint. A
+ * checkpoint replays KDP_CHECKPOINT_DEPTH+1 arenas — up to 9 KiB, ~39 chunks
+ * at this MTU — so it took ~390 ms to drain, and a live frame must never
+ * supersede an in-flight checkpoint (kdp_stream.c). With a checkpoint every
+ * KDP_CHECKPOINT_INTERVAL frames, the mirror therefore spent ~39% of its life
+ * dropping every frame the device drew. That is the "unresponsive" feel: not
+ * latency on any single frame, but the stream stalling out for a third of the
+ * time.
+ *
+ * 4 ms takes the ceiling to 250 chunks/s and the checkpoint drain to ~156 ms.
+ * Paired with the longer KDP_CHECKPOINT_INTERVAL that is ~5% frozen instead of
+ * ~39%. The floor is set by what the link can actually absorb rather than by
+ * the timer: at a 15 ms connection interval this is ~3.75 chunks per
+ * connection event, comfortably inside what data-length extension carries in
+ * one event. Going lower is possible but should be MEASURED first —
+ * ns_ble_send_value() has no back-pressure (it calls AttsHandleValueNtf
+ * unconditionally), so a period the radio cannot drain does not slow down, it
+ * silently loses chunks and turns into incomplete frames and resync churn.
+ */
+#define AP510_KDP_NOTIFY_PERIOD_MS 4U
 
 static ns_ble_characteristic_t s_kdp_characteristic;
 static uint8_t s_kdp_chunk[AP510_KDP_CHUNK_BYTES];

@@ -1346,7 +1346,18 @@ void kdp_v2_client_init(kdp_v2_client_t *client) {
     client->input_encoders = 1U;
     client->input_buttons = 1U;
     client->input_flags = 0U;
-    client->input_resolution = 1024U;
+    /*
+     * Default to the protocol's own detents-per-revolution, not an arbitrary
+     * placeholder. This value divides the encoder position into an angle, so
+     * a wrong default is not a cosmetic default — it is a wrong dial. The old
+     * 1024 made the desktop dial turn 64x slower than the device's ring
+     * (KDP_UPLINK_DESC_ENCODER_RESOLUTION is 16) for as long as INPUT_DESC
+     * had not arrived, which is every frame before the first presented frame
+     * of a session and forever if the descriptor is ever missed. Starting at
+     * the spec value means a missing descriptor degrades to CORRECT, and
+     * INPUT_DESC merely confirms it.
+     */
+    client->input_resolution = KDP_V2_ENCODER_RESOLUTION_DEFAULT;
 }
 
 const uint16_t *kdp_v2_client_canvas(const kdp_v2_client_t *client) {

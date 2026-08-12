@@ -32,6 +32,7 @@
 
 #include "kdp_protocol.h"
 #include "kdp_stream.h"
+#include "kdp_uplink.h"
 #include "kdp_v2_client.h"
 
 #define TEST_MTU 247U
@@ -172,10 +173,47 @@ static void test_checkpoint_is_never_dropped_as_stale(void) {
     assert(kdp_v2_client_synced(&g_client));
 }
 
+/*
+ * The two ends must divide the encoder position by the SAME number, or their
+ * dials turn at different ratios for the same input. The device advertises
+ * KDP_UPLINK_DESC_ENCODER_RESOLUTION in INPUT_DESC; the client has to seed
+ * itself with the identical value, because a client that has not yet seen the
+ * descriptor still renders a dial.
+ *
+ * This is the regression for a desktop dial that turned 64x slower than the
+ * device's ring: the client defaulted its resolution to 1024 while the device
+ * used 16, so until INPUT_DESC landed (and forever if it was ever missed) the
+ * same position produced two completely different angles.
+ */
+static void test_encoder_resolution_matches_the_device(void) {
+    kdp_v2_client_init(&g_client);
+
+    /* The seeded default is the device's constant — not a placeholder. */
+    assert(KDP_V2_ENCODER_RESOLUTION_DEFAULT == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
+    assert(kdp_v2_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
+
+    /* And a real INPUT_DESC over the wire agrees with it rather than changing
+     * it — i.e. the descriptor confirms the default instead of repairing it. */
+    kdp_stream_init(TEST_MTU);
+    assert(kdp_stream_begin_frame(0x0000U));
+    {
+        kdp_encoder_t *encoder = kdp_stream_encoder();
+        uint8_t desc[5];
+        assert(encoder != NULL);
+        assert(kdp_uplink_write_desc(desc, sizeof(desc)) == sizeof(desc));
+        (void)kdp_encode_extension(encoder, (uint8_t)KDP_OP_INPUT_DESC, desc, sizeof(desc));
+    }
+    (void)kdp_stream_end_frame();
+    (void)pump(&g_client);
+
+    assert(kdp_v2_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
+}
+
 int main(void) {
     test_survives_frame_seq_wrap();
     test_recovers_when_device_seq_restarts();
     test_checkpoint_is_never_dropped_as_stale();
-    printf("kdp device->client end-to-end: 3 tests passed\n");
+    test_encoder_resolution_matches_the_device();
+    printf("kdp device->client end-to-end: 4 tests passed\n");
     return 0;
 }

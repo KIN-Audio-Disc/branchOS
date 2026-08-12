@@ -65,9 +65,27 @@
  */
 /* A checkpoint replays the last KDP_CHECKPOINT_DEPTH completed frames' ops. */
 #define KDP_CHECKPOINT_DEPTH 8U
-/* Device emits a CHECKPOINT every KDP_CHECKPOINT_INTERVAL frames, and one
- * immediately on connect. */
-#define KDP_CHECKPOINT_INTERVAL 30U
+/*
+ * Device emits a CHECKPOINT every KDP_CHECKPOINT_INTERVAL frames, and one
+ * immediately on connect.
+ *
+ * This is a scheduling policy, not a wire constant — unlike
+ * KDP_CHECKPOINT_DEPTH it is not pinned by tests/fixtures/kdp_v2 — and it
+ * trades recovery latency against how often the live stream stalls. A
+ * checkpoint is ~39 chunks where a live frame is one, and a live frame may
+ * never supersede an in-flight checkpoint (kdp_stream.c), so every checkpoint
+ * is a window in which the mirror shows nothing new. At 30 frames the device
+ * spent roughly a third of its time inside that window.
+ *
+ * 90 frames (~3 s at 30 fps) makes the periodic checkpoint the backstop it was
+ * meant to be rather than the dominant traffic. Recovery does NOT get slower
+ * in the cases that matter, because none of them wait for the periodic
+ * checkpoint: a connect forces one immediately (kdp_stream_set_mtu), and any
+ * gap, CRC failure, incomplete frame or stale run makes the client send
+ * RESYNC_REQUEST, which schedules one on the next frame. The interval only
+ * bounds how long an undetected divergence could persist.
+ */
+#define KDP_CHECKPOINT_INTERVAL 90U
 
 /*
  * Opcodes.

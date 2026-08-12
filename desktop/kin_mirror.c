@@ -385,6 +385,50 @@ static void drain_uplink(kin_mirror_tab_t *tab) {
 /* Virtual input surface                                               */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Detents per revolution, from the device's INPUT_DESC when it has arrived.
+ * The client seeds this with the protocol default, so it is always the same
+ * number the device uses — there is deliberately no second fallback here.
+ */
+static uint16_t mirror_encoder_resolution(const kin_mirror_tab_t *tab) {
+    const uint16_t res = kdp_v2_client_input_resolution(&tab->client);
+    return (res != 0U) ? res : KDP_V2_ENCODER_RESOLUTION_DEFAULT;
+}
+
+/*
+ * Adopt the device's encoder position when it disagrees with ours.
+ *
+ * The device is authoritative: ENC_STATE is absolute state-sync, and the
+ * device echoes back what it actually applied (INPUT_STATE, §3.5). Anything
+ * that makes the two diverge — a dropped uplink write, a reconnect that reset
+ * the device's position, the physical thumb-ring being turned on the device
+ * itself — otherwise leaves the desktop needle pointing somewhere the KIN
+ * never went, and it never recovers because the local position free-runs.
+ *
+ * Snapping to the echo is safe precisely because ENC_STATE is absolute rather
+ * than incremental: adopting the device's value and re-sending it is a no-op
+ * on the device. Local input still moves the needle instantly (we only adopt
+ * when the user is not mid-gesture), so the control keeps its immediate feel
+ * while the two ends provably converge to the same angle.
+ */
+static void mirror_sync_encoder_from_device(kin_mirror_tab_t *tab, bool user_is_driving) {
+    if (!tab->live_started || tab->state != MIRROR_STATE_CONNECTED || user_is_driving) {
+        return;
+    }
+    uint8_t enc = 0U, pressed = 0U, last_seq = 0U;
+    int16_t device_pos = 0;
+    kdp_v2_client_input_state(&tab->client, &enc, &device_pos, &pressed, &last_seq);
+    /* The wire carries i16; the local position is kept in that same range
+     * (see the wrap in input_encoder_wheel), so this compares like with like. */
+    if ((int16_t)tab->encoder_pos == device_pos) {
+        return;
+    }
+    tab->encoder_pos = device_pos;
+    /* Re-seed the client so the next ENC_STATE agrees with what we now show
+     * instead of immediately fighting the device back to the old value. */
+    kdp_v2_client_set_encoder(&tab->client, 0, device_pos);
+}
+
 static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius) {
     Rectangle region = {pos.x - radius, pos.y - radius, radius * 2.0f, radius * 2.0f};
     bool hover = CheckCollisionPointRec(GetMousePosition(), region);
@@ -421,12 +465,13 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
             tab->scroll_frac -= (double)detents;
         }
     }
-    /* Drag vertically to scrub the wheel. */
-    static bool dragging = false;
+    /* Drag vertically to scrub the wheel. Kept on the tab, not a function
+     * static, so the device-sync path can tell whether the user is mid-gesture
+     * (and so two tabs cannot share one drag state). */
     if (hover && IsMouseButtonPressed(0)) {
-        dragging = true;
+        tab->enc_dragging = true;
     }
-    if (dragging && IsMouseButtonDown(0)) {
+    if (tab->enc_dragging && IsMouseButtonDown(0)) {
         /*
          * Accumulate fractional detents instead of truncating the per-frame
          * delta: GetMouseDelta() is a frame delta, so a slow deliberate scrub
@@ -443,9 +488,17 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
         }
     }
     if (IsMouseButtonReleased(0)) {
-        dragging = false;
+        tab->enc_dragging = false;
         tab->drag_frac_y = 0.0;
     }
+    /*
+     * Outside a gesture, the device's echoed position wins. This is what makes
+     * the two dials the SAME dial rather than two that merely started equal:
+     * any divergence (a dropped uplink write, a reconnect, the ring turned on
+     * the device itself) is corrected on the next echo instead of persisting
+     * forever in a free-running local counter.
+     */
+    mirror_sync_encoder_from_device(tab, tab->enc_dragging || wheel != 0.0f);
     /* No clamp: the KIN thumb-ring is an infinite encoder. Position is
      * free-running signed detents; the device derives selection by wrapping
      * (src/kin_input.c: "A ring has no ends"). Clamping to [0, res) here
@@ -985,10 +1038,15 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     DrawCircleV(wheel_pos, wheel_r, C_FIELD);
     DrawCircleLines((int)wheel_pos.x, (int)wheel_pos.y, wheel_r, C_LINE);
     DrawCircleV(wheel_pos, 10, C_BLUE);
-    double ang = ((double)tab->encoder_pos / (double)(kdp_v2_client_input_resolution(&tab->client) > 0
-                                                          ? kdp_v2_client_input_resolution(&tab->client)
-                                                          : 1024)) *
-                 360.0;
+    /*
+     * One angle, one divisor. The device turns its ring by
+     * 360/encoder_resolution degrees per detent (KDP_V2.md §3.8), and this
+     * needle must use the SAME number or the two dials visibly disagree —
+     * which is exactly what a second, different fallback here used to cause.
+     * mirror_encoder_resolution() is the only source of that value.
+     */
+    const double deg_per_detent = 360.0 / (double)mirror_encoder_resolution(tab);
+    const double ang = (double)tab->encoder_pos * deg_per_detent;
     DrawLineEx(wheel_pos,
                (Vector2){wheel_pos.x + cosf((float)(ang * 3.14159265 / 180.0)) * (wheel_r - 8),
                          wheel_pos.y + sinf((float)(ang * 3.14159265 / 180.0)) * (wheel_r - 8)},

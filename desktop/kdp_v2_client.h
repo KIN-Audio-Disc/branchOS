@@ -62,6 +62,16 @@ extern "C" {
  */
 #define KDP_V2_STALE_RESYNC_THRESHOLD 128U
 
+/*
+ * Detents per encoder revolution, and the ONLY place the desktop decides how
+ * far a detent turns the dial. Must equal the device's
+ * KDP_UPLINK_DESC_ENCODER_RESOLUTION (src/kdp_uplink.h) — the device reports
+ * it in INPUT_DESC, and this is the value used until that descriptor lands.
+ * The two ends divide the same position by this to get the same angle; any
+ * disagreement here IS a dial that turns at the wrong ratio.
+ */
+#define KDP_V2_ENCODER_RESOLUTION_DEFAULT 16U
+
 /* Resource table: 16 ids x 4 LODs, 256 KiB of backing data in the pool. */
 #define KDP_V2_MAX_RESOURCES 16U
 #define KDP_V2_MAX_LODS 4U /* KDP_V2_LOD_MAX + 1 */
