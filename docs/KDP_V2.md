@@ -218,7 +218,9 @@ selection by exactly one item:
 
 - **Scroll wheel notch → 3 detents** (a comfortable nudge, ~1/5 revolution).
 - **Drag → 1 detent per 6 px** (a deliberate scrub; a full ring sweep ≈ 96 px
-  ≈ one physical revolution).
+  ≈ one physical revolution). The drag path accumulates fractional detents —
+  `GetMouseDelta()` is a per-frame delta, and truncating it would make any
+  scrub slower than 6 px/frame never move the encoder at all.
 
 Sending raw pixel deltas (1 px = 1 detent) made the wheel wildly
 oversensitive — a 20 px drag was more than a full revolution. The dial

@@ -407,10 +407,24 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
         dragging = true;
     }
     if (dragging && IsMouseButtonDown(0)) {
-        tab->encoder_pos -= (int)(GetMouseDelta().y / KIN_ENC_DRAG_PX_PER_DETENT);
+        /*
+         * Accumulate fractional detents instead of truncating the per-frame
+         * delta: GetMouseDelta() is a frame delta, so a slow deliberate scrub
+         * (say 2 px/frame) would truncate to 0 detents EVERY frame and the
+         * encoder would never move. Keeping the fraction means a 6 px sweep
+         * still lands exactly one detent whether it arrives in one frame or
+         * six.
+         */
+        tab->drag_frac_y += GetMouseDelta().y / KIN_ENC_DRAG_PX_PER_DETENT;
+        const int detents = (int)tab->drag_frac_y;
+        if (detents != 0) {
+            tab->encoder_pos -= detents;
+            tab->drag_frac_y -= (double)detents;
+        }
     }
     if (IsMouseButtonReleased(0)) {
         dragging = false;
+        tab->drag_frac_y = 0.0;
     }
     /* No clamp: the KIN thumb-ring is an infinite encoder. Position is
      * free-running signed detents; the device derives selection by wrapping

@@ -97,6 +97,7 @@ typedef struct {
 
     /* Virtual input state. */
     int encoder_pos;
+    double drag_frac_y;       /* sub-detent drag remainder (6 px/detent) */
     bool btn_down;
     double btn_down_time;
     char uplink_log[768]; /* last ENC_STATE / BTN_EVENT / RESYNC payload hex */
