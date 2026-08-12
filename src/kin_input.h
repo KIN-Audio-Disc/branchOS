@@ -150,4 +150,19 @@ void kin_input_reset_link(void);
  */
 size_t kin_input_write_report(uint8_t *out, size_t capacity);
 
+/*
+ * Device-side input authority: the KDP v2 uplink (remote mirror controls) and
+ * the physical thumb-ring both land here, so the panel and the mirror cannot
+ * disagree about what was pressed (docs/KDP_V2.md §3.5).
+ *
+ * These write the same state kin_input_handle_message() writes, without
+ * sequence gating or message framing: an absolute encoder position IS the
+ * state (selection derives from it, so the wrap has a single authority), and a
+ * press produces the same rising-edge latch the ring's switch would. They are
+ * not counted in messages_accepted/rejected - they are device-side state
+ * updates, not parsed control messages.
+ */
+void kin_input_set_encoder_position(int32_t position);
+void kin_input_set_pressed(bool pressed);
+
 #endif

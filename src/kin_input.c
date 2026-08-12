@@ -217,6 +217,24 @@ bool kin_input_pressed(void) {
     return g_input.pressed;
 }
 
+void kin_input_set_encoder_position(int32_t position) {
+    /*
+     * Position is the single authority, exactly as in the 0x05 STATE message:
+     * selection is derived, never accumulated, so applying the same position
+     * twice changes nothing and a lost uplink write is corrected by the next.
+     */
+    g_input.encoder_position = position;
+    g_input.selection = wrap_selection(position, g_input.item_count);
+}
+
+void kin_input_set_pressed(bool pressed) {
+    /* Latch the rising edge only; see kin_input_take_press_event(). */
+    if (pressed && !g_input.pressed) {
+        g_input.press_latched = true;
+    }
+    g_input.pressed = pressed;
+}
+
 bool kin_input_take_press_event(void) {
     const bool latched = g_input.press_latched;
     g_input.press_latched = false;

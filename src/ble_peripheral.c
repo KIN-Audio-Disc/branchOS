@@ -11,6 +11,7 @@
 #include "kin_input.h"
 #if defined(AP510_ENABLE_KDP)
 #include "kdp_stream.h"
+#include "kdp_uplink.h"
 #endif
 #include "ns_ble.h"
 #include "wsf_os.h"
@@ -73,6 +74,23 @@ static uint8_t s_command_value[20];
 static ns_ble_characteristic_t s_kdp_characteristic;
 static uint8_t s_kdp_chunk[AP510_KDP_CHUNK_BYTES];
 static uint32_t s_kdp_chunks_sent;
+
+/*
+ * KDP v2 uplink: mirror clients send encoder position and button events back
+ * to the device (KDP_V2.md §3.4). The characteristic carries both write types
+ * - Write Command (no response) for ENC_STATE, Write Request (ATT-level ACK)
+ * for BTN_EVENT - so reliability is chosen per message, not per handle.
+ *
+ * The buffer is the write capacity, not the received length: ns-ble does not
+ * pass the received length to the write handler, so the handler derives the
+ * exact message length from the opcode and decodes only that (see
+ * write_uplink). 20 bytes comfortably holds any single uplink message and any
+ * future batching a newer client may use.
+ */
+#define AP510_UPLINK_VALUE_BYTES 20U
+static ns_ble_characteristic_t s_uplink_characteristic;
+static uint8_t s_uplink_value[AP510_UPLINK_VALUE_BYTES];
+static uint32_t s_uplink_writes;
 #endif
 static uint32_t s_connections;
 static bool s_advertising;
@@ -81,8 +99,8 @@ static wsfTimer_t s_hil_heartbeat_timer;
 
 /* Boot diagnostics: which stage of ap510_ble_init() failed, so a probe can
  * read the failure point without SWO. 0=ok, 1=dev_info, 2=conn_cfg,
- * 3=status_char, 4=cmd_char, 5=kdp_char, 6=create_service, 7=bond_store,
- * 8=tx_power, 9=start_service. */
+ * 3=status_char, 4=cmd_char, 5=kdp_char, 6=uplink_char, 7=create_service,
+ * 8=bond_store, 9=tx_power, 10=start_service. */
 static int s_ble_diag_stage;
 static int s_ble_diag_status;
 int ap510_ble_diag_stage(void) {
@@ -210,6 +228,41 @@ static int kdp_notify(ns_ble_service_t *service, ns_ble_characteristic_t *charac
     ++s_kdp_chunks_sent;
     return NS_STATUS_SUCCESS;
 }
+
+/*
+ * Receive an uplink write (KDP_V2.md §3.4): decode it and inject it into the
+ * same input pipeline the physical thumb-ring drives.
+ *
+ * ns-ble's write handler does not carry the received length - the Cordio
+ * callback has it, the wrapper drops it - and characteristic->valueLen is the
+ * buffer capacity, not the write length. Every uplink message is opcode-led
+ * with a frozen length, so the exact message length is derived from the first
+ * byte and only that many bytes are decoded. A conforming client therefore
+ * decodes byte-exact whether it writes 1 or 4 bytes; the capacity merely bounds
+ * the maximum write, and the decoder stops at the first unknown or truncated
+ * message, so padding or a truncated write is never applied as events.
+ *
+ * A malformed write is counted and dropped, never rejected at the ATT layer -
+ * a newer client must not be able to make writes start failing (the same rule
+ * the command characteristic uses).
+ */
+static int write_uplink(ns_ble_service_t *service, ns_ble_characteristic_t *characteristic,
+                        void *source) {
+    (void)service;
+    (void)characteristic;
+    const uint8_t *data = (const uint8_t *)source;
+
+    if (data == NULL) {
+        return NS_STATUS_SUCCESS;
+    }
+
+    const size_t length = kdp_uplink_message_length(data[0]);
+    if (length != 0U) {
+        (void)kdp_uplink_apply(data, length);
+        ++s_uplink_writes;
+    }
+    return NS_STATUS_SUCCESS;
+}
 #endif
 
 static void ble_event(const ns_ble_event_t *event, void *context) {
@@ -247,6 +300,12 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
      */
     if (event->type == NS_BLE_EVENT_CONNECTED) {
         kdp_stream_set_mtu(AP510_KDP_MIN_ATT_MTU);
+        /*
+         * A fresh client: reset uplink button seq tracking and arm the
+         * INPUT_DESC emission so the first frame after connect configures the
+         * mirror's virtual controls (KDP_V2.md §3.4).
+         */
+        kdp_uplink_on_connect();
     } else if (event->type == NS_BLE_EVENT_MTU_UPDATED) {
         kdp_stream_set_mtu(event->value0);
     }
@@ -310,7 +369,32 @@ ap510_ble_status_t ap510_ble_init(void) {
         s_ble_diag_stage = 5;
         return AP510_BLE_ERR_SERVICE;
     }
-    s_service.numCharacteristics = 3;
+
+    /*
+     * Uplink characteristic (…1004): mirror clients write input back to the
+     * device (KDP_V2.md §3.4). Both write types ride this one handle - the
+     * client picks Write Command for ENC_STATE (lossy-ok state-sync) and
+     * Write Request for BTN_EVENT (per-write ACK) - so the declaration must
+     * advertise both. ns-ble sets ATT_PROP_WRITE from NS_BLE_WRITE; the
+     * WRITE_NO_RSP bit is OR-ed in before the attribute is copied into the
+     * live service table, exactly like the command characteristic's security
+     * policy. The characteristic stays variable-length: the messages are 1 or
+     * 4 bytes, and the handler derives the exact length from the opcode.
+     */
+    status = ns_ble_create_characteristic(
+        &s_uplink_characteristic, AP510_UUID("1004"), s_uplink_value, sizeof(s_uplink_value),
+        NS_BLE_WRITE, NULL, write_uplink, NULL, 0, false, &s_service.numAttributes);
+    if (status != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 6;
+        s_ble_diag_status = status;
+        return AP510_BLE_ERR_SERVICE;
+    }
+    s_uplink_characteristic.declarationProperties[0] |= (uint8_t)ATT_PROP_WRITE_NO_RSP;
+    /* Input control inherits the command characteristic's encryption policy:
+     * no second unauthenticated input surface. */
+    s_uplink_characteristic.value.permissions |= ATTS_PERMIT_WRITE_ENC;
+
+    s_service.numCharacteristics = 4;
 #else
     s_service.numCharacteristics = 2;
 #endif
@@ -348,12 +432,16 @@ ap510_ble_status_t ap510_ble_init(void) {
     if ((ns_ble_create_service(&s_service) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_status_characteristic) != NS_STATUS_SUCCESS) ||
         (ns_ble_add_characteristic(&s_service, &s_command_characteristic) != NS_STATUS_SUCCESS)) {
-        s_ble_diag_stage = 6;
+        s_ble_diag_stage = 7;
         return AP510_BLE_ERR_SERVICE;
     }
 #if defined(AP510_ENABLE_KDP)
     if (ns_ble_add_characteristic(&s_service, &s_kdp_characteristic) != NS_STATUS_SUCCESS) {
-        s_ble_diag_stage = 6;
+        s_ble_diag_stage = 7;
+        return AP510_BLE_ERR_SERVICE;
+    }
+    if (ns_ble_add_characteristic(&s_service, &s_uplink_characteristic) != NS_STATUS_SUCCESS) {
+        s_ble_diag_stage = 7;
         return AP510_BLE_ERR_SERVICE;
     }
 #endif
@@ -373,16 +461,16 @@ ap510_ble_status_t ap510_ble_init(void) {
     }
 
     if (ap510_bond_store_init() != AP510_BOND_STORE_OK) {
-        s_ble_diag_stage = 7;
+        s_ble_diag_stage = 8;
         return AP510_BLE_ERR_BOND_STORE;
     }
 
     if (ns_ble_set_tx_power(TX_POWER_LEVEL_PLUS_4P0_dBm) != NS_STATUS_SUCCESS) {
-        s_ble_diag_stage = 8;
+        s_ble_diag_stage = 9;
         return AP510_BLE_ERR_RADIO;
     }
     if (ns_ble_start_service(&s_service) != NS_STATUS_SUCCESS) {
-        s_ble_diag_stage = 9;
+        s_ble_diag_stage = 10;
         return AP510_BLE_ERR_RADIO;
     }
 

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kdp_protocol.h"
 #include "kdp_resource_sender.h"
 
 #define DISPLAY_WIDTH 240U
@@ -67,9 +68,59 @@ bool display_service_resource_register(const kdp_resource_job_t *lods, uint8_t l
 /* Drop the registered streaming resource. */
 void display_service_resource_clear(void);
 
+/*
+ * Gyrfalcon v2 ops (docs/GYRFALCON.md section 3, mirroring the KDP v2 wire
+ * ops 1:1 - src/kdp_protocol.h). Each op is recorded to the KDP stream on
+ * EVERY renderer so the mirror always receives it; the local rasterisation
+ * happens only when the Gyrfalcon path is active (AP510_RENDERER_GYRFALCON).
+ * On the NemaGFX/software path the new ops are recorded for the mirror and
+ * skipped locally - they never fail the sketch.
+ */
+
+/* RECT_ROUND: x, y, w, h, rgba, corner radius r. */
+void display_service_round_rect(int32_t x, int32_t y, int32_t width, int32_t height,
+                                uint32_t rgba, int32_t radius);
+
+/* LINE: x0,y0 -> x1,y1 with thickness `width` (>= 1). */
+void display_service_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t width,
+                          uint32_t rgba);
+
+/* TRIANGLE: filled triangle, CCW edge rule. */
+void display_service_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2,
+                              int32_t y2, uint32_t rgba);
+
+/*
+ * GRADIENT_LINEAR / GRADIENT_RADIAL: `stops` is an array of `count`
+ * kdp_gradient_stop_t (the wire stop layout: u8 pos, u16 colour LE). The
+ * raster path clamps `count` to GFX_PRIM_MAX_STOPS (16); the wire op is
+ * recorded with the full count either way.
+ */
+void display_service_gradient_linear(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                     const kdp_gradient_stop_t *stops, size_t count);
+void display_service_gradient_radial(int32_t cx, int32_t cy, int32_t radius,
+                                     const kdp_gradient_stop_t *stops, size_t count);
+
+/* CLIP (cumulative) / CLIP_RESET. */
+void display_service_clip(int32_t x, int32_t y, int32_t w, int32_t h);
+void display_service_clip_reset(void);
+
+/* BLEND_MODE: 0 SRC, 1 SRC_OVER, 2 SRC_IN. */
+void display_service_blend_mode(int32_t mode);
+
+/* TRANSFORM: 3x3 16.16 matrix, row-major (9 x s32, the wire layout) / reset. */
+void display_service_transform(const int32_t matrix[9]);
+void display_service_transform_reset(void);
+
 void display_service_present(void);
 const uint16_t *display_service_framebuffer(void);
 void display_service_set_mirror_sink(display_mirror_sink_t sink, void *context);
 bool display_service_gpu_enabled(void);
+
+/*
+ * Human-readable name of the active rasteriser for boot logs:
+ * "NemaGFX" (GPU path), "Gyrfalcon-software" (AP510_RENDERER_GYRFALCON), or
+ * "software" (pure-software fallback build).
+ */
+const char *display_service_renderer_name(void);
 
 #endif

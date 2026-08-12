@@ -211,10 +211,15 @@ size_t kdp_v2_client_encode_resync_request(uint8_t out[1]);
   mask, last applied button seq) and `INPUT_DESC` (encoders/buttons/flags/
   resolution) are shown under the virtual surface, so the virtual controls
   track what the panel reports.
-- **Live BLE** — the existing `kin_live` bridge source is wired to the v2
-  client, but `tools/kdp_ble_bridge.py` (tools lane, unchanged) still emits
-  v1-framed chunks and does not carry uplink, so the live toggle is
-  diagnostics-only until the bridge is updated.
+- **Live BLE** — the `kin_live` bridge source spawns
+  `tools/kdp_ble_bridge.py` (macOS BLE over a Unix socket) and feeds v2
+  chunks through the same `kdp_v2_client_t`. The socket carries
+  length-prefixed chunks (downlink) and uplink packets (app → bridge →
+  BLE write characteristic …1004). `kin_live_poll` drains chunks and, while
+  the bridge reports a connected link, flushes the client's pending uplink
+  (encoder state-sync, unacknowledged button events, resync requests) back
+  over the socket. With no device (or no …1004 characteristic) the bridge
+  logs it and the mirror keeps working downlink-only.
 
 ---
 
@@ -310,6 +315,10 @@ golden/<name>_f<n>.ppm   P6 PPM of frame n's compositor output, RGB565 ->
   TEXT uses the committed glyph atlas when present and the embedded 5×7
   substitute face otherwise (v1 fallback rule; no golden coverage for the
   substitute).
-- Live BLE via `tools/kdp_ble_bridge.py` needs a v2 update (tools lane) to
-  emit the 6-byte header and carry uplink writes; until then the live toggle
-  shows diagnostics only and fixture replay is the supported path.
+- Live BLE: the live toggle spawns `tools/kdp_ble_bridge.py`, which now
+  speaks the v2 wire contract end to end — forwards 6-byte-header chunks
+  unchanged and carries uplink writes (…1004) with the per-opcode BLE write
+  mode (write-without-response for ENC_STATE/RESYNC, write-with-response for
+  BTN_EVENT). A real EVB is required to verify the radio leg (see
+  `docs/KDP_V2.md` §3.4/§3.5); with no device the mirror degrades to
+  downlink-only and shows the bridge's STATE diagnostics.

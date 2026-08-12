@@ -21,6 +21,7 @@
 #include "emmc_store.h"
 #include "fs_storage.h"
 #include "kdp_stream.h"
+#include "kdp_uplink.h"
 #include "kin_catalog.h"
 #include "mixtape_sequencer.h"
 #include "mixtape_store.h"
@@ -331,6 +332,41 @@ static void draw_kin_scene(void) {
 /*
  * Render one frame.  Runs on the display_task, driven by g_frame_timer.
  */
+
+#if defined(AP510_ENABLE_KDP)
+/*
+ * KDP v2 input channel (docs/KDP_V2.md §3.4/§3.5), emitted into the wire
+ * frame being recorded.
+ *
+ * INPUT_DESC rides the first frame after connect - the client's virtual
+ * controls are configured by this descriptor, not by a firmware constant.
+ * INPUT_STATE rides every frame: it reports the device's true input state
+ * (encoder position, pressed mask, last applied button seq) so the mirror
+ * renders exactly what the panel shows and can ACK buttons it saw echoed.
+ *
+ * Both are extension ops: older decoders skip them via the u8 length byte,
+ * and the frame CRC covers them like any other op. When no frame is being
+ * recorded (no free arena, no stream) this is a no-op - the local render is
+ * unaffected, exactly like the resource-streaming tick.
+ */
+static void emit_input_channel_ops(void) {
+    kdp_encoder_t *stream = kdp_stream_encoder();
+    uint8_t payload[5];
+
+    if (stream == NULL) {
+        return;
+    }
+    if (kdp_uplink_should_emit_desc()) {
+        if (kdp_uplink_write_desc(payload, sizeof(payload)) == sizeof(payload)) {
+            (void)kdp_encode_extension(stream, KDP_OP_INPUT_DESC, payload, sizeof(payload));
+        }
+    }
+    if (kdp_uplink_write_state(payload, sizeof(payload)) == sizeof(payload)) {
+        (void)kdp_encode_extension(stream, KDP_OP_INPUT_STATE, payload, sizeof(payload));
+    }
+}
+#endif
+
 static void render_frame(void) {
     wasm_engine_poll_debug_mailbox();
     display_service_begin_frame(0x10141CFFU);
@@ -355,6 +391,12 @@ static void render_frame(void) {
     } else {
         draw_kin_scene();
     }
+
+#if defined(AP510_ENABLE_KDP)
+    /* Input echo into the wire frame before it closes (INPUT_DESC on connect,
+     * INPUT_STATE every frame). */
+    emit_input_channel_ops();
+#endif
 
     display_service_present();
     ++g_frame_count;
@@ -774,9 +816,9 @@ bool app_runtime_start(void) {
     }
     g_have_sketch = false;
 
-    printf("[INFO] graphics: %s, %ux%u @ %u Hz\r\n",
-           display_service_gpu_enabled() ? "NemaGFX" : "software", (unsigned int)DISPLAY_WIDTH,
-           (unsigned int)DISPLAY_HEIGHT, (unsigned int)DISPLAY_TARGET_FPS);
+    printf("[INFO] graphics: %s, %ux%u @ %u Hz\r\n", display_service_renderer_name(),
+           (unsigned int)DISPLAY_WIDTH, (unsigned int)DISPLAY_HEIGHT,
+           (unsigned int)DISPLAY_TARGET_FPS);
     printf("[INFO] WASM hot reload ready (two %u KiB module slots)\r\n",
            (unsigned int)(WASM_MODULE_MAX_BYTES / 1024U));
 

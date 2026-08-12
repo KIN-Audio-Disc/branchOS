@@ -94,4 +94,80 @@ typedef void (*kdp_uplink_callback_t)(kdp_uplink_event_t event, const void *payl
 unsigned int kdp_uplink_decode(const uint8_t *data, size_t length,
                                kdp_uplink_callback_t callback, void *context);
 
+/* ── Consumer adapter (device-side input pipeline) ─────────────────────────
+ *
+ * The freestanding decoder above is wired into the firmware's input pipeline
+ * (src/kin_input.c) and the KDP stream (src/kdp_stream.c) by the helpers
+ * below. They are the Wave B "input pipeline" the header comment points at:
+ * they own the per-connection button seq tracking and the INPUT_DESC /
+ * INPUT_STATE downlink payloads (docs/KDP_V2.md §3.4/§3.5), and they are not
+ * part of the wire format, so they stay out of the frozen decoder core.
+ */
+
+/* A single uplink write carries one message; the largest is 4 bytes. */
+#define KDP_UPLINK_MAX_MESSAGE_BYTES 4U
+
+/*
+ * INPUT_DESC configuration (KDP_V2.md §3.4). The EVB's controls are virtual
+ * today - number and type of inputs is a descriptor, not a firmware constant -
+ * so changing these describes a different panel layout without touching the
+ * wire format. bit0 of the flags is set for virtual (mirror-provided) inputs.
+ */
+#define KDP_UPLINK_DESC_ENCODERS 1U
+#define KDP_UPLINK_DESC_BUTTONS 1U
+#define KDP_UPLINK_DESC_FLAGS 0x01U
+#define KDP_UPLINK_DESC_ENCODER_RESOLUTION 16U /* detents per revolution */
+
+/*
+ * Wire length of exactly one message for `opcode` (opcode byte included), or
+ * 0 when the opcode is unknown. The BLE write callback in this firmware does
+ * not carry the received length, so the BLE layer derives it from the first
+ * byte via this function before calling kdp_uplink_apply().
+ */
+size_t kdp_uplink_message_length(uint8_t opcode);
+
+/*
+ * Decode one uplink write and apply it to the device's input pipeline.
+ *
+ * ENC_STATE sets the encoder position, BTN_EVENT DOWN/UP/CLICK produces the
+ * same button semantics as the physical thumb-ring, and RESYNC_REQUEST asks
+ * the KDP stream for a CHECKPOINT|RESYNC answer. Returns the number of events
+ * applied. `length` should be kdp_uplink_message_length() of the first byte;
+ * a length larger than one message decodes only what is well-formed.
+ */
+unsigned int kdp_uplink_apply(const uint8_t *data, size_t length);
+
+/*
+ * Reset per-connection uplink state and arm the INPUT_DESC emission. Call on
+ * connect (NS_BLE_EVENT_CONNECTED), next to kin_input_reset_link(): button
+ * seqs are scoped to a connection, and the client's virtual controls are
+ * configured by the descriptor, which must be re-sent for every link.
+ */
+void kdp_uplink_on_connect(void);
+
+/*
+ * True exactly once per connection, from the frame encoder's point of view:
+ * the first call after a connect returns true (and marks the descriptor as
+ * emitted), later calls return false until the next connect. Race-free across
+ * the ble-task writer and the display-task reader via a monotonically
+ * increasing epoch, so a connect landing mid-frame cannot be lost.
+ */
+bool kdp_uplink_should_emit_desc(void);
+
+/*
+ * Serialise the INPUT_DESC extension payload (u8 encoders, u8 buttons, u8
+ * flags, u16 encoder_resolution). Returns bytes written, or 0 when `capacity`
+ * is short of the 5-byte payload.
+ */
+size_t kdp_uplink_write_desc(uint8_t *out, size_t capacity);
+
+/*
+ * Serialise the INPUT_STATE echo payload (u8 enc, i16 position, u8
+ * pressed_mask, u8 last_btn_seq) from the device's true input state - the
+ * client renders this (its virtual controls match the panel) and it doubles
+ * as the button ACK channel (KDP_V2.md §3.5). Returns bytes written, or 0
+ * when `capacity` is short of the 5-byte payload.
+ */
+size_t kdp_uplink_write_state(uint8_t *out, size_t capacity);
+
 #endif

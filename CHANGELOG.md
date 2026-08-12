@@ -90,6 +90,31 @@ This project follows Semantic Versioning and records user-visible changes here.
   `test_kdp_encoder` — full 22-opcode walk, checkpoint validation);
   `test_kdp_fixtures` and `test_kin_mirror_resource` retired (v1 wire/API
   dead in the lockstep move; coverage preserved in the v2 tests).
+- **Gyrfalcon on-device render path (P2 A/B swap)**: `AP510_RENDERER_GYRFALCON`
+  build flag (default OFF = current NemaGFX behaviour) switches
+  `display_service` onto the Gyrfalcon rasteriser. New
+  `src/gyrfalcon_compositor.{c,h}` (layer 3): frame assembly + inscribed-circle
+  round mask (compositor rule of GYRFALCON.md §3 / KDP_V2.md §3.2 note 6),
+  host-tested pixel-identical to the golden corpus. New WASM host imports
+  `fill_rounded_rect`, `line`, `triangle`, `linear_gradient`, `radial_gradient`,
+  `clip`, `clip_reset`, `blend_mode`, `transform`, `transform_reset` — routed
+  to Gyrfalcon when active, encoded-to-wire-only on the NemaGFX path (never
+  fail the sketch). Boot log prints `NemaGFX` / `Gyrfalcon-software`
+  truthfully.
+- **KDP v2 live uplink (firmware)**: new GATT write characteristic `…1004`
+  (WRITE + WRITE_NO_RSP, encrypted) drives `kdp_uplink` decode — ENC_STATE
+  (write-without-response, encoder authority in `kin_input`), BTN_EVENT
+  (write-with-response, same press semantics as the physical ring),
+  RESYNC_REQUEST → `kdp_stream_request_resync()`. Device emits INPUT_DESC
+  (0xC0) on connect + INPUT_STATE (0xC1) every frame (encoder position,
+  pressed mask, last applied button seq) so mirror input and panel cannot
+  desync.
+- **KDP v2 live mirror path (desktop)**: `desktop/kin_live.{c,h}` parses the
+  6-byte v2 chunk header (drops bad chunks cleanly), flushes the client's
+  pending uplink (encoder state, unacked buttons, resync) over the socket;
+  `tools/kdp_ble_bridge.py` discovers `…1004`, writes ENC_STATE/BTN_EVENT with
+  the correct ATT write mode per opcode, degrades to downlink-only without a
+  device. Fixture-fed live path renders byte-identical to `kin_replay`.
 - `app_runtime.c`: rendering moved off the BLE task onto a dedicated
   `display_task` (prio 5) driven by a FreeRTOS frame timer; `ble_task` (prio 4)
   now only dispatches Cordio and drains KDP. Audio draining runs on the

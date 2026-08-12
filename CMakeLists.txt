@@ -12,6 +12,8 @@ option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
 option(AP510_ENABLE_USB_MSC "Expose the eMMC as a USB mass-storage drive" ON)
+option(AP510_RENDERER_GYRFALCON
+    "A/B swap: run the Gyrfalcon software rasteriser (docs/GYRFALCON.md P2) instead of NemaGFX. Default OFF = current NemaGFX behaviour" OFF)
 option(AP510_PRESERVE_BLE_FLASH
     "Use the reduced (1.07 MiB) linker script to reserve space for the BLE controller" ON)
 set(NSX_CMSIS_NN_GROUPS "activation;fullyconnected;softmax;nnsupport" CACHE STRING
@@ -229,6 +231,7 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/gyrfalcon_core.c
     src/gyrfalcon_raster.c
     src/gyrfalcon_prim.c
+    src/gyrfalcon_compositor.c
     src/id3.c
     src/kin_catalog.c
     src/kin_catalog_format.c
@@ -243,6 +246,7 @@ add_executable(ap510dl_template ${STARTUP_SOURCES}
     src/kdp_resource_sender.c
     src/kdp_stream.c
     src/kdp_transport.c
+    src/kdp_uplink.c
     src/kin_font.c
     src/kin_input.c
     src/library_manager.c
@@ -302,6 +306,14 @@ endif()
 if(AP510_ENABLE_NEMAGFX)
     target_link_libraries(ap510dl_template PRIVATE ap510_nemagfx)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_NEMAGFX=1)
+endif()
+
+if(AP510_RENDERER_GYRFALCON)
+    # A/B swap (docs/GYRFALCON.md section 8 P2): display_service rasterises
+    # with the Gyrfalcon software rasteriser + compositor instead of NemaGFX.
+    # With this ON, the NemaGFX init/raster path is compiled out even if
+    # AP510_ENABLE_NEMAGFX is also defined (the two never run together).
+    target_compile_definitions(ap510dl_template PRIVATE AP510_RENDERER_GYRFALCON=1)
 endif()
 
 if(AP510_ENABLE_WASM)

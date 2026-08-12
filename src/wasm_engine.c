@@ -104,6 +104,129 @@ static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_
     display_service_blit(x, y, width, height, (uint16_t)resource_id, (uint8_t)alpha);
 }
 
+/*
+ * Gyrfalcon v2 sketch ops (docs/GYRFALCON.md section 6), added on the P2
+ * WASM surface. Each import routes to the matching display_service op, which
+ * records the op to the KDP wire stream on every renderer and rasterises it
+ * locally only on the Gyrfalcon path (AP510_RENDERER_GYRFALCON). On the
+ * NemaGFX/software path the wire op is still encoded, so the mirror keeps
+ * receiving the op while the panel skips it - existing sketches keep their
+ * byte-compatible behaviour either way.
+ *
+ * Pointer parameters are declared with WAMR's '*~' suffix: the runtime
+ * translates the guest linear-memory offset to a native pointer AFTER
+ * bounds-checking [offset, offset+length) with wasm_runtime_validate_app_addr
+ * (see wasm_runtime_invoke_native in core/iwasm/common/wasm_runtime_common.c
+ * and the comment on player_text below - do NOT validate a translated pointer
+ * as a guest offset again). Gradient stops arrive in the wire layout
+ * (u8 pos, u16 colour LE, 3 bytes per stop); the byte length is validated by
+ * the runtime and we additionally require count*3 <= stops_bytes before
+ * unpacking.
+ */
+
+/* The prim layer rasterises at most GFX_PRIM_MAX_STOPS stops per gradient. */
+#define GFX_WASM_MAX_STOPS 16U
+
+static void player_fill_rounded_rect(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
+                                     int32_t width, int32_t height, int32_t radius,
+                                     int32_t rgba) {
+    (void)execution_environment;
+    display_service_round_rect(x, y, width, height, (uint32_t)rgba, radius);
+}
+
+static void player_line(wasm_exec_env_t execution_environment, int32_t x0, int32_t y0, int32_t x1,
+                        int32_t y1, int32_t width, int32_t rgba) {
+    (void)execution_environment;
+    if (width < 1) {
+        return;
+    }
+    display_service_line(x0, y0, x1, y1, width, (uint32_t)rgba);
+}
+
+static void player_triangle(wasm_exec_env_t execution_environment, int32_t x0, int32_t y0,
+                            int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t rgba) {
+    (void)execution_environment;
+    display_service_triangle(x0, y0, x1, y1, x2, y2, (uint32_t)rgba);
+}
+
+/* Unpack `count` wire stops (u8 pos, u16 colour LE, 3 bytes each) from a
+ * WAMR-bounds-checked guest buffer into firmware-owned stop structs. Returns
+ * false on a malformed/oversized gradient so the op is dropped whole. */
+static bool player_gradient_stops(const uint8_t *stops, int32_t stops_bytes, int32_t count,
+                                  kdp_gradient_stop_t *out) {
+    int32_t i;
+
+    if (stops == NULL || count <= 0 || count > (int32_t)GFX_WASM_MAX_STOPS) {
+        return false;
+    }
+    if (stops_bytes < count * 3) {
+        return false;
+    }
+    for (i = 0; i < count; ++i) {
+        out[i].pos = stops[(size_t)i * 3U];
+        out[i].colour =
+            (uint16_t)((uint16_t)stops[(size_t)i * 3U + 1U] | ((uint16_t)stops[(size_t)i * 3U + 2U] << 8));
+    }
+    return true;
+}
+
+static void player_linear_gradient(wasm_exec_env_t execution_environment, int32_t x0, int32_t y0,
+                                   int32_t x1, int32_t y1, int32_t count, const uint8_t *stops,
+                                   int32_t stops_bytes) {
+    kdp_gradient_stop_t local[GFX_WASM_MAX_STOPS];
+
+    (void)execution_environment;
+    if (!player_gradient_stops(stops, stops_bytes, count, local)) {
+        return;
+    }
+    display_service_gradient_linear(x0, y0, x1, y1, local, (size_t)count);
+}
+
+static void player_radial_gradient(wasm_exec_env_t execution_environment, int32_t cx, int32_t cy,
+                                   int32_t r, int32_t count, const uint8_t *stops,
+                                   int32_t stops_bytes) {
+    kdp_gradient_stop_t local[GFX_WASM_MAX_STOPS];
+
+    (void)execution_environment;
+    if (!player_gradient_stops(stops, stops_bytes, count, local)) {
+        return;
+    }
+    display_service_gradient_radial(cx, cy, r, local, (size_t)count);
+}
+
+static void player_clip(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t w,
+                        int32_t h) {
+    (void)execution_environment;
+    display_service_clip(x, y, w, h);
+}
+
+static void player_clip_reset(wasm_exec_env_t execution_environment) {
+    (void)execution_environment;
+    display_service_clip_reset();
+}
+
+static void player_blend_mode(wasm_exec_env_t execution_environment, int32_t mode) {
+    (void)execution_environment;
+    display_service_blend_mode(mode);
+}
+
+static void player_transform(wasm_exec_env_t execution_environment, const int32_t *matrix,
+                             int32_t matrix_bytes) {
+    int32_t local[9];
+
+    (void)execution_environment;
+    if (matrix == NULL || matrix_bytes < (int32_t)sizeof(local)) {
+        return;
+    }
+    (void)memcpy(local, matrix, sizeof(local));
+    display_service_transform(local);
+}
+
+static void player_transform_reset(wasm_exec_env_t execution_environment) {
+    (void)execution_environment;
+    display_service_transform_reset();
+}
+
 static void player_log_i32(wasm_exec_env_t execution_environment, int32_t value) {
     (void)execution_environment;
     printf("[WASM] %ld\r\n", (long)value);
@@ -323,6 +446,19 @@ static NativeSymbol g_player_symbols[] = {
     {"blit", (void *)player_blit, "(iiiiii)", NULL},
     {"resource_register", (void *)player_resource_register, "(iiii*)", NULL},
     {"log_i32", (void *)player_log_i32, "(i)", NULL},
+    /* Gyrfalcon v2 sketch ops (docs/GYRFALCON.md section 6). Pointer params
+     * use WAMR's '*~' form: the runtime bounds-checks the guest buffer
+     * against the trailing byte-length argument before translating it. */
+    {"fill_rounded_rect", (void *)player_fill_rounded_rect, "(iiiiii)", NULL},
+    {"line", (void *)player_line, "(iiiiii)", NULL},
+    {"triangle", (void *)player_triangle, "(iiiiiii)", NULL},
+    {"linear_gradient", (void *)player_linear_gradient, "(iiiii*~)", NULL},
+    {"radial_gradient", (void *)player_radial_gradient, "(iiii*~)", NULL},
+    {"clip", (void *)player_clip, "(iiii)", NULL},
+    {"clip_reset", (void *)player_clip_reset, "()", NULL},
+    {"blend_mode", (void *)player_blend_mode, "(i)", NULL},
+    {"transform", (void *)player_transform, "(*~)", NULL},
+    {"transform_reset", (void *)player_transform_reset, "()", NULL},
 };
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
