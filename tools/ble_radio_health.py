@@ -118,7 +118,22 @@ def m55_state(jlink):
 
 
 def ble_scan(timeout=8.0):
-    """Scan for the device; returns (name, rssi, svcs) or None."""
+    """Scan for the device; returns (name, rssi, svcs) or None.
+
+    Runs out-of-process inside the TCC bundle when this process would be killed
+    for touching CoreBluetooth (tools/ble_host.py explains why that is not a
+    permission the user can grant). Without this the whole tool dies with
+    SIGABRT before printing a single line, which is how it spent this session
+    reporting nothing at all.
+    """
+    import ble_host
+
+    if ble_host.direct_bluetooth_would_abort():
+        scan, _ = ble_host.scan_via_bundle(scan_timeout=timeout)
+        if scan is None or not scan.get("found"):
+            return None
+        return (scan.get("name") or "", scan.get("rssi"), scan.get("services") or [])
+
     from bleak import BleakScanner
 
     devices = asyncio.run(BleakScanner.discover(timeout=timeout, return_adv=True))
@@ -138,6 +153,14 @@ def ble_connect_check(timeout=10.0):
             ("disconnected") — the CONN_DROP wedge class
     None  = not found / scan failed (caller should rely on ble_scan)
     """
+    import ble_host
+
+    if ble_host.direct_bluetooth_would_abort():
+        scan, check = ble_host.scan_via_bundle(scan_timeout=timeout, connect_check=True)
+        if scan is None or not scan.get("found"):
+            return None
+        return bool(check.get("connectable")) if check else False
+
     from bleak import BleakClient, BleakScanner
 
     device = asyncio.run(

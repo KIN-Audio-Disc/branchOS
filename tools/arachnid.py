@@ -28,6 +28,8 @@ Subcommands:
   vcatch [num]       set vector catch (e.g. 6=hardfault; list if no arg)
   rtt [--timeout N]  stream RTT channel 0 (the boot/diag log)
   health [--recover] BLE radio health check (delegates to ble_radio_health.py)
+  ble [--duration N] Mac-side link test: connection, speed, packet integrity
+                     (no J-Link needed; runs via the TCC bundle, see ble_host)
   cm4 <addr> [size]  safe CM4 read via the on-firmware probe service
   live <addr> [w] [--rate HZ]  poll a memory location while running
 
@@ -41,6 +43,7 @@ Examples:
   tools/arachnid.py vcatch 6                     # catch HardFault
   tools/arachnid.py rtt --timeout 5
   tools/arachnid.py health --recover
+  tools/arachnid.py ble --duration 8            # link test from the Mac side
   tools/arachnid.py cm4 0x3c1552 16
   tools/arachnid.py live s_advertising 1 --rate 2
 """
@@ -310,6 +313,108 @@ def cmd_live(j, addr, width, rate, count):
         time.sleep(1.0 / rate)
 
 
+def format_ble_event(event):
+    """One probe event as a human line, or None to stay quiet.
+
+    Pure so the unit suite can pin the report format without a radio.
+    """
+    kind = event.get("event")
+    if kind == "scan":
+        if not event.get("found"):
+            return f"scan     NOT FOUND after {event.get('elapsed_ms', 0):.0f} ms\n" + (
+                f"         {event['hint']}" if event.get("hint") else ""
+            )
+        rssi = event.get("rssi")
+        rssi_text = f", rssi {rssi} dBm" if rssi is not None else ""
+        return (
+            f"scan     found {event.get('name')!r} in "
+            f"{event.get('elapsed_ms', 0):.0f} ms{rssi_text}"
+        )
+    if kind == "connect":
+        if not event.get("ok"):
+            return (
+                f"connect  FAILED after {event.get('elapsed_ms', 0):.0f} ms: {event.get('error')}"
+            )
+        return f"connect  ok in {event.get('elapsed_ms', 0):.0f} ms, ATT MTU {event.get('mtu')}"
+    if kind == "gatt":
+        return (
+            f"gatt     service={event.get('service_present')} "
+            f"kdp(1003)={event.get('kdp_notify')} "
+            f"uplink(1004)={event.get('uplink_write')} "
+            f"chars={event.get('characteristics')}"
+        )
+    if kind == "subscribe":
+        return f"notify   subscribed in {event.get('elapsed_ms', 0):.0f} ms"
+    if kind == "speed":
+        return (
+            f"speed    {event.get('verdict')}: {event.get('notifications_per_s')}/s "
+            f"of {event.get('ceiling_per_s')}/s ceiling, "
+            f"{event.get('kbytes_per_s')} kB/s over {event.get('duration_s')} s\n"
+            f"         gaps median {event.get('gap_median_ms')} ms, "
+            f"p95 {event.get('gap_p95_ms')} ms, worst {event.get('gap_max_ms')} ms "
+            f"(stalled {100.0 * (event.get('stalled_fraction') or 0.0):.1f}% of the time)"
+        )
+    if kind == "packets":
+        return (
+            f"packets  {event.get('verdict')}: {event.get('frames_complete')} frames "
+            f"({event.get('checkpoints')} checkpoints) from {event.get('chunks')} chunks, "
+            f"{event.get('bytes')} B\n"
+            f"         incomplete={event.get('frames_incomplete')} "
+            f"crc={event.get('frames_crc_mismatch')} "
+            f"gaps={event.get('gaps_detected')} "
+            f"chunk_gaps={event.get('chunk_gaps')} "
+            f"stale={event.get('stale_dropped')} "
+            f"(worst run {event.get('worst_stale_streak')}) "
+            f"superseded={event.get('frames_superseded')}"
+        )
+    if kind == "latency":
+        if not event.get("probes"):
+            return f"latency  no round trip ({event.get('note', 'unknown')})"
+        return (
+            f"latency  resync->checkpoint min {event.get('min_ms')} ms, "
+            f"median {event.get('median_ms')} ms, max {event.get('max_ms')} ms "
+            f"({event.get('probes')} probes)"
+        )
+    if kind == "error":
+        return f"ERROR    {event.get('message')}"
+    return None
+
+
+def cmd_ble(args):
+    """Mac-side link test. Needs no J-Link — this is the other end of the wire."""
+    import ble_host
+    import ble_probe  # noqa: F401  (imported to fail early if the module is broken)
+
+    tools = pathlib.Path(__file__).resolve().parent
+    bundle = ble_host.responsible_bundle()
+    if bundle is not None and ble_host.bluetooth_usage_description(bundle) is None:
+        print(
+            f"note     {bundle.name} has no NSBluetoothAlwaysUsageDescription, so an\n"
+            f"         in-process CoreBluetooth call would be SIGABRTed by TCC.\n"
+            f"         Running inside the generated bundle instead."
+        )
+
+    events, timed_out = ble_host.run_via_bundle(
+        [
+            "--duration",
+            str(args.duration),
+            "--scan-timeout",
+            str(args.scan_timeout),
+            "--latency-probes",
+            str(args.latency_probes),
+        ],
+        python=sys.executable,
+        script=str(tools / "ble_probe.py"),
+        timeout=args.duration + args.scan_timeout + 45.0,
+        on_event=lambda event: print(line) if (line := format_ble_event(event)) else None,
+    )
+    if timed_out:
+        print("ERROR    probe did not finish; the bundle may be waiting on a TCC prompt")
+        return 1
+    done = events[-1] if events else {}
+    return int(done.get("rc", 1))
+
+
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -362,6 +467,10 @@ def main():
     rt = sub.add_parser("rtt")
     rt.add_argument("--timeout", type=float)
     sub.add_parser("health")
+    bl = sub.add_parser("ble")
+    bl.add_argument("--duration", type=float, default=5.0, help="capture seconds")
+    bl.add_argument("--scan-timeout", type=float, default=12.0)
+    bl.add_argument("--latency-probes", type=int, default=5)
     cm = sub.add_parser("cm4")
     cm.add_argument("addr", type=lambda s: int(s, 0))
     cm.add_argument("size", type=int, nargs="?", default=16)
@@ -381,6 +490,11 @@ def main():
         j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
         print("probes:", j.connected_emulators())
         return
+
+    # The BLE test is the one subcommand that looks at the link from the Mac
+    # side; opening the probe here would demand hardware it never touches.
+    if cmd == "ble":
+        raise SystemExit(cmd_ble(args))
 
     j = open_jlink(args.serial)
     try:
