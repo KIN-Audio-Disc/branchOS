@@ -222,7 +222,14 @@ static void adv_verify_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
     if ((message == NULL) || (message->event != AP510_ADV_VERIFY_EVENT)) {
         return;
     }
-    if (!s_advertising) {
+    /*
+     * The s_connections guard is load-bearing now that ADV_STOPPED arms this
+     * timer: advertising legitimately stops when a connection supersedes it,
+     * and if ADV_STOPPED is delivered before CONNECTED, this would otherwise
+     * fire two seconds into a perfectly healthy link and DmDevReset it away.
+     * "Not advertising" is only a fault when there is nothing to advertise to.
+     */
+    if (!s_advertising && (s_connections == 0U)) {
         printf("[BLE] ADV-VERIFY: advertising did not restart after disconnect — "
                "re-arming controller (DmDevReset)\r\n");
         s_controller_resets++;
@@ -627,6 +634,25 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         WsfTimerStop(&s_adv_verify_timer);
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
+        /*
+         * The gap that made every clean disconnect terminal.
+         *
+         * ADV_STARTED stops the verify watchdog, and nothing restarts it. So
+         * the watchdog only ever covered the window between DISCONNECTED and
+         * the advertising restart; once advertising came back and then stopped
+         * again for any reason, s_advertising went false with nothing scheduled
+         * to notice, and the device stayed dark until a power cycle. Measured
+         * live: connect, transfer cleanly, disconnect -> NOT_ADVERTISING with
+         * host_adv=0, conns=0, reset=0 (docs/BLE_RADIO_RECOVERY.md §6.4).
+         *
+         * Advertising stopping while no connection is open is not a legitimate
+         * transition — the only benign reason to stop is a connection
+         * superseding it, and CONNECTED cancels the timer for exactly that.
+         * Arming here costs one timer on a path that is otherwise a dead end.
+         */
+        if (s_connections == 0U) {
+            WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_MS);
+        }
     }
 
     /*

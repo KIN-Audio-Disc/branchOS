@@ -234,6 +234,11 @@ connect attempts left advertising intact.
    own investigation with a TCC-permitted client (e.g. python.org framework
    Python, or an iOS nRF Connect) rather than being conflated with the
    advertising wedge.
+   **Update 2026-08-12 (§6.4):** the TCC-permitted client now exists
+   (`tools/arachnid.py ble`), and with it the connection path reproduces on
+   demand: LE encryption times out (`CBErrorDomain Code=15`), the CM4 controller
+   stops answering IPC, and the device is left advertising-in-name-only. The
+   tooling half of this blocker is closed; the controller fault is not.
 2. **The wedge is re-triggerable by debugger probing.** Any future
    READ_MEM/mailbox investigation must budget for a SYSRESETREQ recovery at
    the end and must not interpret a degraded READ_MEM channel as a target
@@ -440,6 +445,173 @@ The health tool deliberately does **not** SYSRESETREQ a `HALF_OPEN` device even
 under `--recover`: the device-side watchdog clears it within ~30 s, and a
 host-side reset would destroy the evidence that it did. Watch `stale=` climb
 instead.
+
+---
+
+## 6.4 The Mac-side probe — closing the "no TCC-permitted client" blocker — 2026-08-12
+
+§6 blocker 1 asked for "its own investigation with a TCC-permitted client". This
+is that client, and the reason one was so hard to get is worth writing down,
+because every previous attempt misdiagnosed it as a permission the user had
+forgotten to grant.
+
+### It was never a permission
+
+Every BLE tool in this repo — `ble_radio_health.py`, `kdp_ble_bridge.py`, a bare
+`BleakScanner.discover()` — died identically when launched from an agent or
+editor shell:
+
+```
+Process:   Python
+Exception: EXC_CRASH (SIGABRT)
+Namespace: TCC
+Details:   This app has crashed because it attempted to access privacy-sensitive
+           data without a usage description. The app's Info.plist must contain
+           an NSBluetoothAlwaysUsageDescription key ...
+```
+
+Read the namespace: `TCC`, not a bleak error, not a CoreBluetooth error. macOS
+resolves Bluetooth access against the **responsible process** — the nearest
+ancestor app bundle — and when that bundle's `Info.plist` has no
+`NSBluetoothAlwaysUsageDescription`, CoreBluetooth **aborts the process instead
+of prompting**. There is nothing to allow: the app never appears in System
+Settings → Privacy & Security → Bluetooth, because it never got as far as
+asking. Time spent hunting for the right checkbox is time wasted.
+
+Confirmed directly:
+
+```
+$ /usr/libexec/PlistBuddy -c "Print" ".../claude-code/2.1.222/claude.app/Contents/Info.plist"
+    NSMicrophoneUsageDescription   = ...
+    NSAppleEventsUsageDescription  = ...
+    NSLocalNetworkUsageDescription = ...
+    (no NSBluetoothAlwaysUsageDescription)
+```
+
+Patching that plist is not the fix either. The bundle is signed with a hardened
+runtime and sealed resources, so an edit breaks the signature, and the next
+update of the host app erases it regardless.
+
+### The fix: change which bundle is responsible
+
+`tools/ble_host.py` generates a small app bundle that *does* carry the usage
+description, and starts it through LaunchServices (`open -n -a`). LaunchServices
+makes launchd the parent, so the bundle becomes **its own responsible process**
+and inherits nothing from the calling shell. CoreBluetooth then runs with a
+valid TCC identity and macOS prompts once, normally, for "Arachnid BLE Probe".
+
+The bundle is build output (`build/arachnid/`), regenerated whenever its
+contents would differ, and never committed. Because `open` provides no stdout,
+the probe writes newline-delimited JSON that the caller tails — which also means
+every run leaves a log that outlives the process.
+
+`ble_radio_health.py` now routes its scan and connect-check through this path
+automatically (`ble_host.direct_bluetooth_would_abort()`), so the tool that
+exists to diagnose the radio no longer dies before printing a line.
+
+### What the probe measures
+
+`tools/arachnid.py ble` — one connection, three questions, no J-Link required:
+
+| Section | Question | Key numbers |
+| --- | --- | --- |
+| connection | found, connected, discovered? | scan/connect ms, ATT MTU, RSSI, characteristic properties |
+| speed | do notifications arrive at the configured rate? | notifications/s vs the `AP510_KDP_NOTIFY_PERIOD_MS` ceiling, kB/s, gap median/p95/**max** |
+| packets | is the wire intact? | complete/incomplete frames, CRC-16/ARC failures, seq gaps, wrap-aware stale runs, checkpoints |
+| latency | command-to-pixel | `RESYNC_REQUEST` written → first `CHECKPOINT` chunk back |
+
+The gap **maximum** matters more than the average. A stream averaging 200
+chunks/s while stopping dead for 400 ms once a second is a stream the user calls
+laggy, and only the gap distribution shows it; `stalled_fraction` reports the
+share of wall-clock spent inside gaps ≥50 ms.
+
+The packet audit deliberately runs the same state machine as
+`desktop/kdp_v2_client.c`, so its counters are directly comparable with the
+mirror's own. Agreement localises a fault to the air; disagreement means one of
+the two implementations is wrong, which is a finding rather than a nuisance.
+
+### The reproduction the probe found on its first day
+
+The wedge is not intermittent. It is **the second connection**, every time:
+
+| Run | Result |
+| --- | --- |
+| 1 (immediately after a reset) | `connect ok in 856 ms, MTU 247` — 25 s, 718 frames, `CLEAN`, zero loss |
+| 2 (reconnect, no reset) | `connect FAILED: CBErrorDomain Code=15 "Failed to encrypt the connection, the connection has timed out unexpectedly."` |
+| 3 | `scan NOT FOUND` — the device is gone until a SYSRESETREQ |
+
+Run 1 in full, which is also the first on-air confirmation that the KDP v2
+sequence fixes hold up on real hardware:
+
+```
+speed    SOURCE_LIMITED: 30.3/s of 250.0/s ceiling, 4.53 kB/s over 25.002 s
+         gaps median 30.11 ms, p95 60.07 ms, worst 64.01 ms (stalled 0.0% of the time)
+packets  CLEAN: 718 frames (8 checkpoints) from 758 chunks, 113246 B
+         incomplete=0 crc=0 gaps=0 chunk_gaps=0 stale=0 (worst run 0) superseded=0
+```
+
+Device side over RTT during run 2's failure:
+
+```
+DM_CONN_CLOSE_IND, reason = 0x16
+The peer device is unresponsive, opcode 0x05     <- CM4 stopped answering IPC
+set_rftrim_req ui32Status = 0x02                 <- RF trim FAILED on re-init
+CM4 Image Type:    0x03 (BTDM)                   <- radio core re-initialising
+Radio core boots successfully and IPC is bound
+The peer device is unresponsive, opcode 0x05     <- and again, in a loop
+```
+
+`reset=0` throughout: this is **not** `DmDevReset()` from any of our watchdogs.
+The Ambiq layer is re-installing the radio core on its own, the re-init's
+`set_rftrim_req` returns `0x02`, and the loop never converges.
+
+### The chain
+
+1. **Bond persistence is unreliable** (§7). The MRAM bond store is rewritten on
+   every connection: generation went 46 → 55 across nine attempts in one
+   session, one valid record for peer `F4:D4:88:89:18:9B` — this Mac's own
+   Bluetooth controller address.
+2. macOS therefore reconnects presenting an LTK the device no longer matches.
+3. LE encryption start goes unanswered and times out — `CBErrorDomain Code=15`.
+4. The failed encryption procedure **wedges the CM4 BTDM controller**: it stops
+   answering IPC (`opcode 0x05`).
+5. The M55 re-initialises the radio core; `set_rftrim_req` fails with `0x02`;
+   the device is invisible until a full reset.
+
+That is a complete explanation for "it connects once, then stalls, disconnects
+and needs a power cycle". Steps 1 and 4 are both unfixed.
+
+**Workaround for testing:** remove the Mac's stored pairing for `KIN Media`
+(System Settings → Bluetooth → KIN Media → Forget This Device). With no bond,
+macOS does not attempt encryption on connect, so step 2 never happens. Only the
+command characteristic requires encryption; the KDP notify path does not.
+
+### Two instrumentation traps this exposed
+
+1. **`s_advertising` is not evidence.** In the earlier half-open form the health
+   tool read `host_adv=1` with nothing on air and `reset=0` — the flag was set
+   and the radio was dead. Same lesson as §6.3: only a scan is authoritative,
+   which is exactly what this probe adds.
+2. **`s_ble_diag_stage` stays 0 on the bare-metal advertising path.** The
+   `[BLE-DIAG]` report prints before advertising starts and nothing advances the
+   stage afterwards, so `diag_stage=0` means "not instrumented", not "init
+   failed". Do not read it as a fault.
+
+### Fixed here: advertising never restarted after a clean disconnect
+
+`ADV_STARTED` stops the advertising-verify timer and nothing restarted it, so
+the watchdog only ever covered the window between `DISCONNECTED` and the
+advertising restart. Once advertising came back and later stopped for any other
+reason, `s_advertising` went false with nothing scheduled to notice, and the
+device stayed dark. Measured live as `NOT_ADVERTISING | host_adv=0 conns=0
+reset=0` after a clean, fully successful session.
+
+`NS_BLE_EVENT_ADV_STOPPED` now arms the verify timer when no connection is open.
+The guard matters: `adv_verify_timeout()` additionally requires
+`s_connections == 0` before resetting, because advertising legitimately stops
+when a connection supersedes it, and if `ADV_STOPPED` is delivered before
+`CONNECTED` the watchdog would otherwise `DmDevReset()` a healthy link two
+seconds in.
 
 ---
 
