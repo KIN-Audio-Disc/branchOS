@@ -216,11 +216,16 @@ revolution** (`KDP_UPLINK_DESC_ENCODER_RESOLUTION`), matching the physical
 thumb-ring. The desktop maps input to detents so one detent moves the
 selection by exactly one item:
 
-- **Scroll wheel notch → 3 detents** (a comfortable nudge, ~1/5 revolution).
+- **Scroll wheel notch → 1 detent** (one item per notch; 3 detents felt too
+  aggressive on hardware).
 - **Drag → 1 detent per 6 px** (a deliberate scrub; a full ring sweep ≈ 96 px
-  ≈ one physical revolution). The drag path accumulates fractional detents —
-  `GetMouseDelta()` is a per-frame delta, and truncating it would make any
-  scrub slower than 6 px/frame never move the encoder at all.
+  ≈ one physical revolution).
+- Both paths accumulate fractional detents — `GetMouseWheelMove()` returns
+  fractional values under macOS smooth scrolling / momentum, and
+  `GetMouseDelta()` is a per-frame delta. Truncating either makes slow
+  movement dead (always 0) or jumpy (whole detents at once); keeping the
+  remainder means a full notch lands exactly its detents whether it arrives in
+  one frame or several.
 
 Sending raw pixel deltas (1 px = 1 detent) made the wheel wildly
 oversensitive — a 20 px drag was more than a full revolution. The dial

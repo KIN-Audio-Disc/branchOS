@@ -97,6 +97,7 @@ typedef struct {
 
     /* Virtual input state. */
     int encoder_pos;
+    double scroll_frac;       /* sub-detent wheel remainder (1 detent/notch) */
     double drag_frac_y;       /* sub-detent drag remainder (6 px/detent) */
     bool btn_down;
     double btn_down_time;

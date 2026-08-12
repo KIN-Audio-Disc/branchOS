@@ -387,19 +387,31 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
      * Sensitivity: the device's absolute-position path maps selection =
      * position mod item_count (src/kin_input.c), and the physical ring is
      * KDP_UPLINK_DESC_ENCODER_RESOLUTION (16) detents per revolution. Each
-     * detent should move the selection by ONE item - that is the native
-     * thumb-ring feel. Map:
-     *   * scroll wheel notch  -> 3 detents (a comfortable nudge, not a full
-     *     revolution)
+     * detent moves the selection by ONE item - that is the native thumb-ring
+     * feel, so:
+     *   * scroll wheel notch  -> 1 detent (one item per notch; 3 felt too
+     *     aggressive)
      *   * drag                -> 1 detent per 6 px (a deliberate scrub; a
-     *     full ring sweep ≈ 96 px)
+     *     full ring sweep ≈ 96 px ≈ one physical revolution)
      * Sending raw pixel deltas (1 px = 1 detent) made the wheel wildly
      * oversensitive - a 20 px drag was more than a full revolution.
+     *
+     * Both paths accumulate fractional detents: GetMouseWheelMove() returns
+     * fractional values under macOS smooth scrolling / momentum (e.g. 0.3 per
+     * frame), and GetMouseDelta() is a per-frame delta. Truncating either
+     * would make slow movement dead (always 0) or jumpy (whole detents at
+     * once); keeping the remainder means a full notch lands exactly its
+     * detents whether it arrives in one frame or several.
      */
-#define KIN_ENC_SCROLL_DETENTS 3
+#define KIN_ENC_SCROLL_DETENTS 1.0f
 #define KIN_ENC_DRAG_PX_PER_DETENT 6.0f
     if (hover && wheel != 0.0f) {
-        tab->encoder_pos += (int)(wheel * (float)KIN_ENC_SCROLL_DETENTS);
+        tab->scroll_frac += wheel * KIN_ENC_SCROLL_DETENTS;
+        const int detents = (int)tab->scroll_frac;
+        if (detents != 0) {
+            tab->encoder_pos += detents;
+            tab->scroll_frac -= (double)detents;
+        }
     }
     /* Drag vertically to scrub the wheel. */
     static bool dragging = false;
