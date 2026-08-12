@@ -140,17 +140,32 @@ static uint8_t s_command_value[20];
  * latency on any single frame, but the stream stalling out for a third of the
  * time.
  *
- * 4 ms takes the ceiling to 250 chunks/s and the checkpoint drain to ~156 ms.
- * Paired with the longer KDP_CHECKPOINT_INTERVAL that is ~5% frozen instead of
- * ~39%. The floor is set by what the link can actually absorb rather than by
- * the timer: at a 15 ms connection interval this is ~3.75 chunks per
- * connection event, comfortably inside what data-length extension carries in
- * one event. Going lower is possible but should be MEASURED first —
+ * 4 ms took the ceiling to 250 chunks/s and the checkpoint drain to ~156 ms,
+ * which is ~5% frozen instead of ~39% once KDP_CHECKPOINT_INTERVAL was raised
+ * to match. It also wedged the radio, so it is not available.
+ *
+ * MEASURED (docs/BLE_RADIO_RECOVERY.md §6.5), three 90 s sessions per arm,
+ * identical apart from this constant, each from a fresh SYSRESETREQ:
+ *
+ *     4 ms   wedged 3/3   s_controller_resets 10, 11, 10
+ *     10 ms  wedged 0/3   s_controller_resets  0,  0,  0
+ *
+ * A "wedge" here is the CM4 BTDM core ceasing to answer IPC at all: no
+ * DmDevReset recovers it and the device needs a physical power cycle. Trading
+ * a third of the frame budget for that is not a trade worth making, so the
+ * ceiling stays at 100 chunks/s until the controller-side fault is understood
+ * (the working theory is IPC TX pool exhaustion: h4tl_write drops an HCI event
+ * outright when transport_buf_alloc returns -ENOBUFS, with no retry and no
+ * queue). The freeze this reintroduces is ~13%, not the original ~39%, because
+ * KDP_CHECKPOINT_INTERVAL is still 90.
+ *
+ * Do not lower this again without re-running that experiment. Note also that
  * ns_ble_send_value() has no back-pressure (it calls AttsHandleValueNtf
- * unconditionally), so a period the radio cannot drain does not slow down, it
- * silently loses chunks and turns into incomplete frames and resync churn.
+ * unconditionally), so a period the radio cannot drain does not slow down —
+ * it silently loses chunks and turns into incomplete frames and resync churn.
+ * tools/ble_probe.py NOTIFY_PERIOD_MS mirrors this value and must move with it.
  */
-#define AP510_KDP_NOTIFY_PERIOD_MS 4U
+#define AP510_KDP_NOTIFY_PERIOD_MS 10U
 
 static ns_ble_characteristic_t s_kdp_characteristic;
 static uint8_t s_kdp_chunk[AP510_KDP_CHUNK_BYTES];

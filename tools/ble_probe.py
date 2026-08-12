@@ -66,8 +66,10 @@ KDP_OP_END_FRAME = 0x00
 UPLINK_RESYNC_REQUEST = 0x00
 
 # src/ble_peripheral.c AP510_KDP_NOTIFY_PERIOD_MS. One chunk leaves per timer
-# expiry, so this is the ceiling the measured rate is judged against.
-NOTIFY_PERIOD_MS = 4.0
+# expiry, so this is the ceiling the measured rate is judged against. It must
+# track the firmware constant: judging a measurement against a ceiling the
+# device is not using produces a confidently wrong verdict.
+NOTIFY_PERIOD_MS = 10.0
 
 # The device renders at 30 Hz (src/app_runtime.c display task). A mostly-static
 # UI fits in one chunk per frame, so ~30 notifications/s is the SOURCE rate, not
@@ -335,10 +337,14 @@ def speed_verdict(summary, packets=None):
     ceiling = summary.get("ceiling_per_s", 0.0)
     if summary.get("notifications", 0) < 10:
         return "NO_STREAM"
-    if ceiling and rate >= 0.8 * ceiling:
-        return "AT_CEILING"
+    # STALLING outranks AT_CEILING. A stream can average its full theoretical
+    # rate and still stop dead for half a second, and the freeze is the thing
+    # the user actually sees — reporting "at ceiling" for it hides the fault
+    # behind a healthy-looking number.
     if summary.get("gap_max_ms", 0.0) >= 250.0:
         return "STALLING"
+    if ceiling and rate >= 0.8 * ceiling:
+        return "AT_CEILING"
     if packets is not None and packets.get("frames_complete", 0) > 0:
         backlogged = (
             packets.get("frames_superseded", 0)

@@ -712,6 +712,44 @@ NOT_ADVERTISING | host_adv=0 ... reset=2 stale=0 hciwedge=1
 `ap510_ble_hci_wedges()` is the counter; it appears in `ble_radio_health.py` as
 `hciwedge=`.
 
+### The notify-period experiment — confirmed, 2026-08-13
+
+§6.5 predicted that if the wedge is IPC TX pool exhaustion, lowering sustained
+notify pressure should reduce it. Tested directly: three 90 s continuous
+sessions per arm, identical apart from `AP510_KDP_NOTIFY_PERIOD_MS`, each from a
+fresh SYSRESETREQ, driven by `tools/arachnid.py ble` with the device counters
+read over J-Link before and after.
+
+| Notify period | Wedged | `s_controller_resets` | Chunks delivered |
+| --- | --- | --- | --- |
+| **4 ms** | **3 / 3** | 10, 11, 10 | 741, 735, 731 |
+| **10 ms** | **0 / 3** | 0, 0, 0 | 533, 504, 614 |
+
+Unambiguous, and the 4 ms arm is remarkably repeatable — it dies after ~735
+chunks every single time. "Wedged" here means the CM4 ceased answering IPC
+entirely: `hciwedge` incremented, no `DmDevReset` recovered it, physical power
+cycle required.
+
+`AP510_KDP_NOTIFY_PERIOD_MS` is therefore back to **10 ms**. Trading a third of
+the frame budget for a fault that needs the user to unplug the device is not a
+trade worth making. The freeze this reintroduces is ~13%, not the original ~39%,
+because `KDP_CHECKPOINT_INTERVAL` stays at 90.
+
+Worth being precise about the mechanism, because it is not simply "more data".
+The device renders at 30 Hz and a typical live frame is one chunk, so the
+*delivered* rate is ~30 chunks/s in both arms — the notify timer is nowhere near
+saturated either way. What changes is how often the timer fires and pokes the
+transport: 250 times a second versus 100. So the pressure that matters appears
+to be the poll/wakeup rate against the IPC layer, not payload throughput. That
+fits the `-ENOBUFS`-with-no-retry path below better than a bandwidth story does.
+
+**A second, independent fault remains.** Neither arm survives a long session
+intact: a 20 s run at 10 ms is `CLEAN` with 0% stalled, but 45–90 s runs stall
+for 7–12 s around the ~25 s mark and end `LOSSY` or with the connection dropped
+(`BleakError('disconnected')`). The 10 ms setting stops that degradation from
+escalating into a controller wedge; it does not stop the degradation. Whatever
+happens at ~25 s is not the notify period and is still unexplained.
+
 ### Still open
 
 The controller fault itself. From the CM4 image (`artifacts/radio/`,
