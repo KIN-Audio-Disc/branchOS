@@ -293,9 +293,13 @@ The macOS side contributes to the flakiness too (fresh scanners suddenly see
 nothing until `sudo pkill bluetoothd`; the known bleak TCC issue). The desktop
 app now recovers from both:
 
-- **Bridge detects link loss.** `tools/kdp_ble_bridge.py` no longer swallows a
-  dead link in the RSSI loop — `get_rssi()` raising closes the socket, so the
-  app sees `STATE socket-closed` instead of a stale "connected".
+- **Bridge detects link loss.** `tools/kdp_ble_bridge.py` no longer keeps a
+  dead link alive: its diagnostic loop checks `client.is_connected` and closes
+  the socket when the link is really gone, so the app sees `STATE
+  socket-closed` instead of a stale "connected". The authority is
+  `is_connected`, **not** a failing `get_rssi()` — macOS `readRSSI` is flaky on
+  a perfectly healthy link, and treating a poll failure as link loss tore down
+  working mirrors (the first version of this fix did exactly that).
 - **Mirror auto-reconnects.** `desktop/kin_mirror.c` restarts the bridge
   process (fresh scan → connect → subscribe) on `STATE socket-closed` with
   backoff 1 s → 2 s → 4 s, then shows DISCONNECTED. A healthy link resets the

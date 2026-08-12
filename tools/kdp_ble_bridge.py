@@ -288,17 +288,23 @@ class Bridge:
                 await client.start_notify(KDP_UUID, on_notification)
 
                 while True:
+                    if not client.is_connected:
+                        # The link is really gone (macOS dropped it, radio
+                        # wedge, battery). Close the socket so the desktop
+                        # app sees socket-closed and auto-reconnects
+                        # (kin_mirror.c). Staying alive with a stale link is
+                        # the "connected but dead" failure the user
+                        # power-cycles for.
+                        self.send_diag("STATE error link-lost")
+                        break
                     try:
                         rssi = await client.get_rssi()
                         self.send_diag("STATE " + json.dumps({"rssi": rssi, "mtu": mtu}))
                     except Exception:
-                        # A dead link (macOS drops, radio wedge, battery) makes
-                        # get_rssi raise. Do NOT swallow it: close the socket so
-                        # the desktop app sees socket-closed and auto-reconnects
-                        # (kin_mirror.c). Staying alive with a stale link is the
-                        # "connected but dead" failure the user power-cycles for.
-                        self.send_diag("STATE error link-lost")
-                        break
+                        # macOS readRSSI is flaky even on a healthy link — a
+                        # poll failure is NOT link loss. The is_connected
+                        # check above is the authority; keep the mirror up.
+                        pass
                     await asyncio.sleep(self.args.diag_interval)
         except asyncio.CancelledError:
             pass
