@@ -2,7 +2,7 @@
 description: CM4 BLE controller evidence consultant. Answers controller-behavior questions with addresses and validates migration claims against the RE'd ap510l_cm4 database. Read-only.
 tools: read, grep, find, ls, bash
 extensions: false
-model: opencode/mimo-v2.5-free
+model: opencode-go/deepseek-v4-flash
 thinking: high
 max_turns: 60
 prompt_mode: replace

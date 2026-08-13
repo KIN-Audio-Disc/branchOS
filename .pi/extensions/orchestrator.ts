@@ -17,11 +17,11 @@
  *  5. Auto-continuation — a background agent that exhausts its turn budget
  *     mid-task is re-spawned in the background with a doubled cap and its
  *     locks transferred (reported as `task-continued`), never as a failure.
- *  6. Custom compaction — context summarization is offloaded to the cheap
- *     free-tier model (`opencode/mimo-v2.5-free`) instead of the main
+ *  6. Custom compaction — context summarization is offloaded to the fast
+ *     `opencode-go/deepseek-v4-flash` model instead of the main
  *     orchestrator model, and any `/compact <instructions>` focus text is
  *     threaded through to the summarizer (falls back to default compaction
- *     if the free model is unavailable or summarization fails).
+ *     if the fallback model is unavailable or summarization fails).
  *
  * Foreground dispatch waits for the terminal event with a timeout; on timeout
  * or user abort the agent CONTINUES in background and the result reports its
@@ -1271,11 +1271,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// --- custom compaction: cheap model + user instructions ---------------
-	// Offload context compaction to the free-tier model instead of the main
+	// Offload context compaction to the fast flash model instead of the main
 	// orchestrator model, and thread any `/compact <instructions>` focus text
 	// through to the summarizer. Falls back to pi's default compaction (main
-	// model) if the free model is unavailable or summarization fails.
-	const COMPACTION_MODEL = { provider: "opencode", modelId: "mimo-v2.5-free" };
+	// model) if the fallback model is unavailable or summarization fails.
+	const COMPACTION_MODEL = { provider: "opencode-go", modelId: "deepseek-v4-flash" };
 	const COMPACTION_MAX_TOKENS = 8192;
 
 	pi.on("session_before_compact", async (event, ctx) => {

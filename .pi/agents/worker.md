@@ -1,7 +1,7 @@
 ---
 description: General-purpose implementer. Executes a plan or task, writes code, fixes bugs, runs builds. The workhorse agent.
 tools: read, grep, find, ls, bash, edit, write, ext:pi-web-access/web_search, ext:pi-web-access/fetch_content
-model: opencode/mimo-v2.5-free
+model: opencode-go/deepseek-v4-flash
 thinking: high
 max_turns: 60
 prompt_mode: replace

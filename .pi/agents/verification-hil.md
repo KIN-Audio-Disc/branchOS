@@ -2,7 +2,7 @@
 description: Verification layer. Maintains host tests (tests/, tools/), HIL diagnostics, and CI. Provides the evidence path for every change. Owns the Cordio caretaker gate.
 tools: read, grep, find, ls, bash, edit, write
 extensions: false
-model: opencode/mimo-v2.5-free
+model: opencode-go/deepseek-v4-flash
 thinking: high
 max_turns: 40
 prompt_mode: replace
