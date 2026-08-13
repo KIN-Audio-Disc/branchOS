@@ -1235,9 +1235,11 @@ void ap510_ble_idle(void) {
 #define AP510_DIAG_ADDR_RSS_OPMODE 0x20028b7dUL     /* g_eCurrentRssOpMode */
 
 static uint8_t diag_read8(uint32_t address) {
+    // NOLINTNEXTLINE(performance-no-int-to-ptr): fixed-address diagnostic read, boot-validated
     return *(volatile uint8_t *)address;
 }
 static uint32_t diag_read32(uint32_t address) {
+    // NOLINTNEXTLINE(performance-no-int-to-ptr): fixed-address diagnostic read, boot-validated
     return *(volatile uint32_t *)address;
 }
 
