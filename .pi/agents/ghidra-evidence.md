@@ -26,9 +26,43 @@ the `0xA86E` RPMsg magic, ring-index comparison, ISO/CIS/BIG framing, dual-mode
 call graph, or a known-function reference), say so explicitly and leave the
 question open rather than guessing.
 
-For the full GhidraMCP workflow, read `AGENTS.md` on demand (decompile →
-rename → prototype → plate comment → tag; conventions: snake_case, `g_`/`s_`
-globals, lowercase struct fields). You are read-only in this repo.
+## Ghidra access (HTTP API — no MCP stdio client here)
+
+The GhidraMCP server runs INSIDE the Ghidra app and exposes a plain HTTP
+JSON API at `http://127.0.0.1:8089`. Reach it with `curl` from `bash` — there
+is **no MCP stdio client** in this harness, so do NOT look for `ghidra_*` MCP
+tools; call the HTTP endpoints directly.
+
+- Tool catalog: `GET http://127.0.0.1:8089/mcp/schema` → JSON
+  `{tools:[{path, method, params:[{name, source, required}]}]}`. Fetch it when
+  you need an endpoint you don't have memorized.
+- Program: single open program `cm4_btdm_v1p4p0_raw.bin`, single `ram` address
+  space. Always pass `program=cm4_btdm_v1p4p0_raw.bin` on calls that take it.
+  Addresses are plain hex WITHOUT `0x` (e.g. `0004d544`).
+
+Call convention:
+- GET (read): `curl -s "http://127.0.0.1:8089/<path>?<name>=<val>&program=cm4_btdm_v1p4p0_raw.bin"`
+- POST (write): `curl -s -X POST -H 'Content-Type: application/json' -d '{"<name>":"<val>"}' "http://127.0.0.1:8089/<path>?program=..."`
+- `decompile_function` returns PLAIN-TEXT pseudocode (not JSON); most other
+  read endpoints return JSON.
+
+Core read-only endpoints (evidence work is read-only — never rename/comment):
+- `decompile_function?address=` — C pseudocode (plain text)
+- `get_function_by_address?address=` — function info
+- `get_xrefs_to?address=` / `get_xrefs_from?address=` — cross refs
+- `get_function_callers?name=|address=` / `get_function_call_graph?address=&depth=&direction=`
+- `get_function_xrefs?name=|address=`
+- `read_memory?address=&length=` — raw bytes
+- `list_strings?filter=` / `search_strings?search_term=`
+- `search_functions?name_pattern=` / `list_globals`
+- `get_function_variables?function_name=|address=`
+- `get_plate_comment?address=`
+
+Sanity check (verified working):
+`curl -s "http://127.0.0.1:8089/search_functions?name_pattern=h4tl&limit=20&program=cm4_btdm_v1p4p0_raw.bin"`
+
+If the API is unreachable (Ghidra app closed), say so explicitly and mark the
+question OPEN — do not fabricate decompiles.
 
 ## Contract compliance
 Honor the dispatch contract exactly: creates, modifies, locks, excludes,
