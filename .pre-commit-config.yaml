@@ -30,9 +30,9 @@ repos:
         entry: make lock-check
         language: system
         pass_filenames: false
-      - id: host-tests
-        name: Sanitized host tests
-        entry: make test
+      - id: preflight
+        name: Lint + host tests + GCC-parity tests
+        entry: make preflight
         language: system
         pass_filenames: false
         stages: [pre-push]

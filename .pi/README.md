@@ -99,6 +99,20 @@ First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
 - **Web:** `web_search` for research, `fetch_content` for pages/PDFs/GitHub
   repos/videos.
 
+## Session rhythm (prevent the CI-failure loop)
+
+- **Before every push:** `make preflight` (lint incl. clang-tidy + host tests +
+  GCC-parity tests) — it's also wired into the pre-push hook. Skip with
+  `git push --no-verify` only when you know the change is docs-only or
+  trivial and CI can be the gate.
+- **Push cadence:** push at the end of every session (or after each
+  milestone). A 46-commit backlog pushed in one go turns CI into a bomb
+  site — every error in the backlog fails the same run.
+- **Changelog:** keep CHANGELOG.md current per session; a 31-commit
+  catch-up is a recurring tax.
+- **Docs:** when a code change lands, update ROADMAP/STATUS in the same
+  session — the audit showed stale docs cost more to repair than write.
+
 ## Troubleshooting
 
 - **`Failed to load extension ... Nested mappings are not allowed`** — a

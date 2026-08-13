@@ -305,6 +305,27 @@ test-c: dev-tools
 	cmake --build $(HOST_BUILD_DIR)
 	ctest --test-dir $(HOST_BUILD_DIR) --output-on-failure
 
+# Compiler-parity host tests: CI builds the host suite with GCC while the
+# local default is Apple clang, and the two genuinely differ (__int128
+# pedantic, _Alignof(max_align_t), -Wpragmas strictness). Run this before
+# pushing — it catches what `make ci` won't. -Wno-pragmas suppresses the
+# gcc-15-only vendor-header pragma noise (gcc-13/CI doesn't emit it).
+# NOTE: homebrew GCC has no libasan on macOS, so sanitizers are off here.
+HOST_CC_GCC ?= gcc-15
+GCC_HOST_BUILD_DIR ?= build/host-tests-gcc
+
+test-c-gcc: dev-tools
+	cmake -S tests/host -B $(GCC_HOST_BUILD_DIR) -G Ninja \
+		-DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=OFF \
+		-DCMAKE_C_COMPILER=$(HOST_CC_GCC) \
+		-DCMAKE_C_FLAGS=-Wno-pragmas
+	cmake --build $(GCC_HOST_BUILD_DIR)
+	ctest --test-dir $(GCC_HOST_BUILD_DIR) --output-on-failure
+
+# Local pre-push gate: full lint (incl. clang-tidy) + tests + GCC parity.
+# `make ci` adds the build/size/size-ble legs; this is the fast honest gate.
+preflight: lint test test-c-gcc
+
 test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
