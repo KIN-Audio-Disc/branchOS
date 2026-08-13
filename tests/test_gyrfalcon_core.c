@@ -151,13 +151,18 @@ static void test_colour_conversion(void) {
 }
 
 static void test_arena(void) {
-    static uint8_t storage[64];
+    /* _Alignas(8) makes the byte-count assertions deterministic: the arena
+     * aligns every allocation, so the counts below assume the 8-byte case.
+     * (gfx_arena_init defaults to _Alignof(max_align_t), which is 8 on
+     * Apple clang but 16 on GCC/CI — don't let the host ABI decide the
+     * test's expected layout.) */
+    static _Alignas(8) uint8_t storage[64];
     gfx_arena_t arena;
     void *p1;
     void *p2;
     void *p3;
 
-    gfx_arena_init(&arena, storage, sizeof(storage));
+    gfx_arena_init_aligned(&arena, storage, sizeof(storage), 8U);
     assert(gfx_arena_used(&arena) == 0U);
     assert(gfx_arena_remaining(&arena) == 64U);
 
@@ -179,7 +184,9 @@ static void test_arena(void) {
     p3 = gfx_arena_alloc(&arena, 64U);
     assert(p3 == (void *)storage);
 
-    /* Alignment: a 3-byte alloc after a 1-byte alloc aligns to max_align_t. */
+    /* Alignment: the default-init path aligns to max_align_t on every host
+     * (re-init: the arena above is pinned to 8 for deterministic counts). */
+    gfx_arena_init(&arena, storage, sizeof(storage));
     gfx_arena_reset(&arena);
     (void)gfx_arena_alloc(&arena, 1U);
     p1 = gfx_arena_alloc(&arena, 3U);
