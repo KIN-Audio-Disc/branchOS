@@ -5,18 +5,28 @@ firmware's BLE runtime host. Rationale: full control of the HCI/radio path, the
 LE Audio host layer, and GATT/SMP behavior — no vendor black box. Cordio is
 removed once parity is proven.
 
-**Transport decision (2026-08-13 — Option B):** the P0 transport is **reused**,
-not reimplemented. miniBLE swaps the Cordio *host stack* (WSF / ble-host /
-ble-profiles / ns-ble) for `ports/miniBLE/*`, while the already-working Ambiq
-HCI transport (`am_devices_510L_radio.c` + OpenAMP RPMsg static vrings) stays.
-The "zero OpenAMP dependency" reimplementation of the transport (`radio_mini.c`)
-is deferred to post-P2. Two specs record the wire protocol:
-`docs/BLE_TRANSPORT_HOST_SPEC.md` (authoritative — host drives RPMsg static
-vrings in `SHARED_SRAM` + `0xA870` SHM-config handshake + `0xA868`/`0xA869`
-kicks + H4 framing) and `docs/BLE_TRANSPORT_SPEC.md` (CM4-side RE). Open
-hardware question: the repo's `cm4_btdm_v1p4p0_raw.bin` has zero `0xA86A–0xA871`
-bytes yet the working host requires the `0xA870` handshake — the flashed image
-likely differs from the RE'd artifact (J-Link probe pending).
+**Transport decision (2026-08-13 Option B — revised 2026-08-14):** the P0
+transport is the **lightweight raw-register** path — `ports/miniBLE/radio_mini.c`
+fixed against the spec and hardware-validated — pulled **forward** to P0. The
+OpenAMP-backed adapter (`radio_mini.h` over `am_devices_510L_radio.c`) is
+dropped from the plan; OpenAMP/libmetal are no longer linked into the miniBLE
+image. Two specs record the wire protocol: `docs/BLE_TRANSPORT_HOST_SPEC.md`
+(authoritative — host drives RPMsg static vrings in `SHARED_SRAM` + `0xA870`
+SHM-config handshake + `0xA868`/`0xA869` kicks + H4 framing) and
+`docs/BLE_TRANSPORT_SPEC.md` (CM4-side RE). The J-Link `0xA870` spike is now a
+**P0 prerequisite** (validate the raw handshake against the real controller),
+not a documentation side-quest: the repo's `cm4_btdm_v1p4p0_raw.bin` has zero
+`0xA86A–0xA871` bytes yet the working host requires the `0xA870` handshake —
+the flashed image likely differs from the RE'd artifact.
+
+**Session decisions (2026-08-14):** (1) **KDP GATT scope = minimal** — KDP chunk
+notify (`…1003`) + Device Information only; drop the 4-byte Status notify cadence
+and the encrypted Command readback. (2) **LE Audio role = both/defer** — keep the
+host layer generic; don't block on Source-vs-Sink. (3) **LE Audio topology =
+unicast CIS/CIG first** (broadcast BIG later). (4) **Landing order = KDP first**,
+LE Audio after. (5) **Transport = raw-register `radio_mini.c` sooner** (lighter)
+— reverses the 2026-08-13 "reuse Ambiq/OpenAMP" call; the J-Link spike becomes a
+P0 gate.
 
 This document is the concrete, reviewable migration plan. Every phase lands as
 a **host-tested + firmware-linked increment** with a passing hardware test
@@ -128,7 +138,7 @@ MISSING = nothing runtime-usable.
 | 2.9 | **SMP legacy Just Works pairing** | **DONE** | `smp_mini.c` confirm/STK flow with TK=0, host-tested (`test_smp_pairing_flow`). Caveat: `MINI_BLE_EVT` has no pairing-complete event to the app. |
 | 2.10 | **SMP bonding + key distribution + persistence** | **MISSING** | `smp_mini.c` stores the LTK in RAM only; no IRK/CSRK distribution, no bond-store integration. `src/bond_store.c` is **ns-ble/Cordio-event-shaped** (`ap510_bond_store_handle_event(ns_ble_event_t)`, `bond_store.h:15`) and must be reworked to a host-agnostic event interface. |
 | 2.11 | **SMP LE Secure Connections** | **PARTIAL (hooks only)** | `SMP_AUTH_SC` define + DHKey Complete hook exist (`smp_mini.h:31,56`), but no working exchange: nonces are never generated, `smp_f4` CMACs 72 bytes instead of the full 87 (`smp_mini.c:174`), `smp_f6` uses zero addresses (`smp_mini.c:354`), `n_local`/`n_peer` are never populated, and the controller's 0x2025/0x2026 public-key/DHKey path has never run against real hardware. |
-| 2.12 | **HCI transport (host → CM4 controller)** | **REUSED for P0 (Option B)** | `radio_mini.c` implements a direct register-level RPMsg transport (mailbox `0x4002F000`, vrings in `SHARED_RW`, RPMsg 16-byte header, SHM-config handshake with magic `0xA86E`). **It has never run against the real controller** — `tests/test_miniBLE.c` links the mock (`tests/host/stubs/radio_mini_mock.c`) instead, so `radio_mini.c` itself is zero-hardware-coverage. Two red flags to validate first: (a) `IPC_SIGNAL_SHM_CFG 0xA86E` is `AM_HAL_IPC_MBOX_SIGNAL_MSG_RFXTAL_CONFIG_REQ` in the SDK enum (`vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_ipc_mbox.h:118` — `IPC_SHM_CONFIG_REQ` is 0xA870), so the CM4 protocol table must be confirmed against the RE'd controller, not assumed; (b) `radio_mini_work_pending()` compares `rx_used_ring[1] != rx_avail_ring[1]` (`radio_mini.c:253-255`) — ring *elements*, not the indices the poll loop uses, so the idle/WFI gate is suspect. |
+| 2.12 | **HCI transport (host → CM4 controller)** | **RAW-REGISTER for P0** (2026-08-14 revision) | `radio_mini.c` implements a direct register-level RPMsg transport (mailbox `0x4002F000`, vrings in `SHARED_RW`, RPMsg 16-byte header, SHM-config handshake with magic `0xA86E`). **It has never run against the real controller** — `tests/test_miniBLE.c` links the mock (`tests/host/stubs/radio_mini_mock.c`) instead, so `radio_mini.c` itself is zero-hardware-coverage. Two red flags to validate first: (a) `IPC_SIGNAL_SHM_CFG 0xA86E` is `AM_HAL_IPC_MBOX_SIGNAL_MSG_RFXTAL_CONFIG_REQ` in the SDK enum (`vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_ipc_mbox.h:118` — `IPC_SHM_CONFIG_REQ` is 0xA870), so the CM4 protocol table must be confirmed against the RE'd controller, not assumed; (b) `radio_mini_work_pending()` compares `rx_used_ring[1] != rx_avail_ring[1]` (`radio_mini.c:253-255`) — ring *elements*, not the indices the poll loop uses, so the idle/WFI gate is suspect. |
 | 2.13 | **System requests (`SET_RSS_OPMODE` etc.)** | **MISSING** | `radio_mini_sys_send()` is a no-op and `sys_cb` is ignored (`radio_mini.c:192,274-278`). The bring-up work made `SET_RSS_OPMODE` fail-closed a required part of the radio path (`BLE_BRINGUP_INVESTIGATION.md` Fix 2); miniBLE has no equivalent. |
 | 2.14 | **TX power (+4 dBm)** | **MISSING** | `radio_mini_set_tx_power()` is a no-op (`radio_mini.c:280-282`); Cordio's `ap510_ble_tx_power_compat()` → `HciVscUpdateTxpwrLevel` has no miniBLE counterpart. |
 | 2.15 | **MTU-updated event to the application** | **MISSING** | `MINI_BLE_EVT_MTU_UPDATED` exists in the enum (`miniBLE.h:29`) but nothing ever raises it: `gatt_mini.c` updates its own `s_mtu` on MTU Req (`gatt_mini.c:171-182`) and `mini_ble_mtu()` returns the stale 23 (`miniBLE.c:412-414`). `kdp_stream_set_mtu()` cannot be driven without this. |
@@ -153,24 +163,26 @@ original cut: P0's exit is the RTT/HIL advertising portion of `ble-hil-test`
 **Entry:** miniBLE compiles standalone; `tests/test_miniBLE.c` green.
 
 **Work:**
+0. **J-Link spike (prerequisite).** Confirm the flashed CM4 image (SHA-256 vs
+   `artifacts/radio/cm4_btdm_v1p4p0_raw.bin`) and validate the raw-register
+   handshake against the real controller: `0xA870` SHM-config + `0xA868`/
+   `0xA869` kicks + H4 framing per `docs/BLE_TRANSPORT_HOST_SPEC.md`.
 1. Add a CMake path that builds the BLE image with the miniBLE **host stack**
-   (`ports/miniBLE/*`) replacing Cordio's WSF/ble-host/ble-profiles/ns-ble,
-   while **keeping** the Ambiq transport (`am_devices_510L_radio.c` +
-   OpenAMP RPMsg static vrings). Keep the option name `AP510_ENABLE_BLE`;
-   introduce e.g. `AP510_BLE_HOST=miniBLE|cordio` defaulting to `cordio`
-   during the migration so the working image is never broken.
+   (`ports/miniBLE/*`) replacing Cordio's WSF/ble-host/ble-profiles/ns-ble.
+   Keep the option name `AP510_ENABLE_BLE`; introduce
+   `AP510_BLE_HOST=miniBLE|cordio` defaulting to `cordio` during the migration
+   so the working image is never broken.
 2. Wire `ble_task` (`src/app_runtime.c:415-436`) to `mini_ble_init()` +
    `mini_ble_poll()`/`mini_ble_idle()` instead of `ap510_ble_init()`/
    `ap510_ble_poll()`/`ap510_ble_idle()`.
-3. **Transport is reused (Option B).** Keep `am_devices_510L_radio.c` +
-   OpenAMP RPMsg static vrings as the HCI transport; do NOT link
-   `radio_mini.c` in P0. Its wire protocol is `docs/BLE_TRANSPORT_HOST_SPEC.md`
-   (vrings in `SHARED_SRAM` + `0xA870` handshake + `0xA868`/`0xA869` kicks +
-   H4 framing). The `radio_mini.c` from-scratch reimplementation is deferred
-   to post-P2. Before the build switch, do a J-Link hardware spike to resolve
-   the open `0xA870` question (the repo's `cm4_btdm_v1p4p0_raw.bin` has no
-   `0xA86A–0xA871` bytes yet the working host requires the handshake — confirm
-   which image is actually flashed).
+3. **Transport = raw-register `radio_mini.c`** (lightweight, 2026-08-14
+   decision). Fix it against `docs/BLE_TRANSPORT_HOST_SPEC.md`: SHM-config
+   magic `0xA86E` → `0xA870` (`IPC_SHM_CONFIG_REQ`), the
+   `radio_mini_work_pending()` ring-element-vs-index bug,
+   `radio_mini_sys_send()` (SET_RSS_OPMODE fail-closed per
+   `BLE_BRINGUP_INVESTIGATION.md` Fix 2), and `radio_mini_set_tx_power()`. Do
+   **not** link OpenAMP/libmetal/`am_devices_510L_radio.c`/`hci_drv_510L_radio.c`
+   in the miniBLE image.
 4. Fixed advertising-only profile on miniBLE: `mini_ble_adv_start()` must set
    adv data/scan response (name `AP510DL-BLE` + service UUID) and emit
    `MINI_BLE_EVT_ADV_STARTED`; `ble_task` prints the exact
@@ -184,44 +196,42 @@ original cut: P0's exit is the RTT/HIL advertising portion of `ble-hil-test`
 passes on the miniBLE image (both markers: `CMSIS-NN=PASS` and
 `BLE advertising started as AP510DL-BLE (bare metal)`); board does not hang and
 the BLE task keeps polling. `ble_gatt_test.py` is **not** expected to pass yet
-(no GATT service) — it joins at P1.
+(minimal KDP has no Status/Command characteristics) — the trimmed script joins
+at P1.
 
 **Host-test gate:** extend `tests/test_miniBLE.c` with an advertising-name/data
 test (assert the adv bytes captured by the mock contain the name + UUID) and a
 `work_pending`/idle-gate test.
 
-### P1 — GATT parity (KDP mirror service on miniBLE)
+### P1 — KDP notify parity (minimal KDP service on miniBLE)
 
 **Entry:** P0 exit green.
 
 **Work:**
-1. Register the parity service from §1.3 on miniBLE: 128-bit service
-   `19b10000-…1214`, Status `…1001` (read + notify, `kin_input` report),
-   Command `…1002` (read + write, 20 B fixed), KDP `…1003` (notify, 244 B
-   chunk) under `AP510_ENABLE_KDP`, and a Device Information service (0x180A).
-2. Advertising: adv data = flags + 128-bit service UUID; scan response =
-   local name. Decide the name contract now: `tools/ble_gatt_test.py` scans
-   for `AP510DL-BLE` while the Cordio path puts `KIN Media` (from
-   `s_service.name`) in scan data — lock the name miniBLE advertises to
-   whatever `ble_gatt_test.py` discovers, and update the HIL script only if the
-   name contract intentionally changes.
-3. CCCD gating on the notify path (only send when the client subscribed) and
-   unconditional-notify removal — required for the Status/KDP notifications to
-   behave like Cordio's.
+1. Register the **minimal** KDP service (§1.3, trimmed per the 2026-08-14
+   decision): 128-bit service `19b10000-…1214`, KDP chunk `…1003` (notify,
+   244 B chunk) under `AP510_ENABLE_KDP`, and a Device Information service
+   (0x180A). **Drop** Status `…1001` (4 B @100 ms) and Command `…1002`
+   (encrypted readback) for the fast path; they return only if a real client
+   needs them.
+2. Advertising: adv data = flags + 128-bit service UUID; scan response = local
+   name. Lock the name contract now: `tools/ble_gatt_test.py` scans for
+   `AP510DL-BLE` while the Cordio path puts `KIN Media` (from `s_service.name`)
+   in scan data — lock the name miniBLE advertises and update the HIL script in
+   the same commit.
+3. CCCD gating on the KDP notify path (only send when the client subscribed) and
+   unconditional-notify removal.
 4. MTU plumbing: raise `MINI_BLE_EVT_MTU_UPDATED` from the ATT MTU exchange and
    call `kdp_stream_set_mtu()` on connect + update (parity with
    `ble_peripheral.c:239-243`).
-5. Long writes: KDP Command/KDP chunk writes must survive the 20 B / 244 B
-   fixed-length policies (Prepare/Execute already exists — verify against the
-   KDP write path if any client uses long writes).
 
-**Exit criteria (HIL):** `make ble-hil-test` passes **in full** — RTT markers
-plus `ble_gatt_test.py`: discover by name, read Status (4 B), subscribe +
-receive Status notify (4 B), write Command (20 B) and read back identical.
+**Exit criteria (HIL):** `make ble-hil-test` passes **in full** on the trimmed
+`ble_gatt_test.py`: discover by name, subscribe + receive KDP notify, Device
+Information read. (Status read/notify and Command readback are out of scope
+for P1.)
 
 **Host-test gate:** add a KDP-service registration test (128-bit discovery
-against the mock), CCCD-gated notify test, MTU-event test, encrypted-perm
-presence test.
+against the mock), CCCD-gated notify test, MTU-event test.
 
 ### P2 — Connection + SMP parity
 
