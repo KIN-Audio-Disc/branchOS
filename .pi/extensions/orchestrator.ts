@@ -156,6 +156,44 @@ const unsubscribers: Array<() => void> = [];
 // non-blocking path.)
 const MAX_CONTINUATIONS = 2;
 
+// Canned dispatch workflow preambles: named templates remove the need to
+// re-write the same task-shape rules on every dispatch. The task text stays
+// caller-specific; the template only prepends workflow rules.
+const DISPATCH_TEMPLATES: Record<string, string> = {
+	docs: [
+		"DOCS-ONLY task — no code, build, or test changes.",
+		"Cite file:line for every claim; prefer file+symbol refs over bare line numbers (they drift).",
+		"At the end run `git status --short` and report exactly which files changed — it must be only the contract files.",
+	].join(" "),
+	evidence: [
+		"EVIDENCE task — every claim needs a citeable source (address, xref, decompile, call graph, or file:line).",
+		"If you cannot verify something, say so explicitly and leave it open — never guess.",
+		"Consult docs/AUDIT_2026-08-13.md and the relevant BLE/RE docs first when they bear on the question.",
+	].join(" "),
+	code: [
+		"CODE task — after editing each file run the `lsp` tool on it (fix: true to auto-format), then run the relevant tests",
+		"(`make test`, plus `make test-c-gcc` for C host-parity) and report results. Never run J-Link targets; never commit.",
+	].join(" "),
+	audit: [
+		"AUDIT task — report findings with evidence and severity (HIGH/MED/LOW); create the report file per the contract.",
+		"Do not fix silently — findings first, fixes only if the contract says so.",
+	].join(" "),
+	review: [
+		"REVIEW task — read-only; report issues with file:line and a suggested fix for each; do not edit files.",
+	].join(" "),
+};
+
+function applyTemplate(task: string, template: string | undefined): string {
+	if (!template) return task;
+	const preamble = DISPATCH_TEMPLATES[template];
+	if (!preamble) {
+		throw new Error(
+			`Unknown dispatch template "${template}". Available: ${Object.keys(DISPATCH_TEMPLATES).join(", ")}`,
+		);
+	}
+	return `${preamble}\n\n---\n\n${task}`;
+}
+
 interface DispatchMeta {
 	prompt: string;
 	agentType: string;
@@ -587,6 +625,8 @@ export const __test = {
 	buildDispatchPrompt,
 	buildContinuePrompt,
 	decideContinuation,
+	applyTemplate,
+	DISPATCH_TEMPLATES,
 	loadProjectAgents,
 	ERROR_STATUSES,
 	SUCCESS_STATUSES,
@@ -737,6 +777,12 @@ export default function (pi: ExtensionAPI) {
 			excludes: Type.Optional(Type.Array(Type.String({ description: "Scope boundaries — what the agent must NOT touch" }))),
 			deliverables: Type.Optional(Type.Array(Type.String({ description: "Measurable outputs to verify on completion" }))),
 			max_turns: Type.Optional(Type.Number({ description: "Cap on agent turns (overrides agent default)" })),
+			template: Type.Optional(
+				Type.String({
+					description:
+						"Canned workflow preamble: docs | evidence | code | audit | review. Prepends task-shape rules (no code change, cite evidence, run lsp+tests, etc.) to the task.",
+				}),
+			),
 			wait_timeout_s: Type.Optional(
 				Type.Number({ description: `Foreground wait cap in seconds (default ${DEFAULT_WAIT_TIMEOUT_S})` }),
 			),
@@ -783,7 +829,7 @@ export default function (pi: ExtensionAPI) {
 				excludes: params.excludes,
 				deliverables: params.deliverables,
 			};
-			const prompt = buildDispatchPrompt(params.task, contract);
+			const prompt = buildDispatchPrompt(applyTemplate(params.task, params.template), contract);
 			const isBackground = params.run_in_background ?? false;
 			const waitTimeoutMs = (params.wait_timeout_s ?? DEFAULT_WAIT_TIMEOUT_S) * 1000;
 

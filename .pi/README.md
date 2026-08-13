@@ -79,6 +79,9 @@ First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
 
 - **Dispatch one task:** `dispatch` tool with `task`, `agent`, and the
   contract fields `creates`/`modifies`/`locks`/`excludes`/`deliverables`.
+  Optional `template` (docs | evidence | code | audit | review) prepends
+  canned workflow rules — e.g. `code` makes the agent run `lsp` on every
+  edited file and `make test-c-gcc` before reporting.
   Foreground (default) waits up to `wait_timeout_s` (default 900) and returns
   the agent's output; a failure returns an explicit FAILED report with status,
   error, and a deliverables existence check.
@@ -124,6 +127,11 @@ First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
   append `--approve` (or accept trust in interactive mode once).
 - **"pi-subagents is not ready"** from dispatch — the package isn't installed
   or loaded in this session; check `.pi/settings.json` packages.
+- **Local forks** — `.pi/patches/resume-bg.mjs` patches the installed
+  `@tintinweb/pi-subagents` so `Agent` resume honors `run_in_background`
+  (upstream 0.15.0 blocks until the resumed agent finishes). We fork locally
+  rather than upstreaming. Re-run after any `npm ci`:
+  `node .pi/patches/resume-bg.mjs` (idempotent).
 - **Agent tool `resume` blocks the session ("Working…") even with
   `run_in_background: true`** — a bug in `@tintinweb/pi-subagents@0.15.0`
   (the resume branch never checks `runInBackground`; upstream is at the
