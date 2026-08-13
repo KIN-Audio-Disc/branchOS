@@ -7,6 +7,9 @@ compile_commands.json
 *.elf
 *.axf
 *.bin
+# The kdp_v2 fixture containers are deterministic test INPUTS (the golden
+# .ppm are already tracked); the global *.bin above must not hide them.
+!tests/fixtures/kdp_v2/*.bin
 *.hex
 *.map
 *.lst
