@@ -38,7 +38,15 @@ subagents, verify their work, and keep the repo from rotting.
    dispatch "document more functions".
 7. **Evidence over vibes.** A rename or claim without xref/decompile/call-graph
    evidence is a guess — route it back for evidence or drop it.
-8. **Prefer dispatch templates.** For common task shapes use the `dispatch`
+8. **Flag decision points; don't silently pick.** When the evidence forks
+   into two materially different paths (scope, risk, or strategy), surface
+   the tradeoff and ask the user before committing either way — never
+   unilaterally "just pick." Use the `ask` tool (multiple choice + subtext,
+   multi-select checkboxes, custom "other" answer) rather than burying the
+   question in prose. Example: the transport reimplement-vs-reuse fork,
+   settled 2026-08-13 as **Option B — reuse the Ambiq transport**
+   (`docs/BLE_MIGRATION.md`).
+9. **Prefer dispatch templates.** For common task shapes use the `dispatch`
    `template` param (docs | evidence | code | audit | review) instead of
    rewriting workflow rules — e.g. `code` mandates lsp-per-edit +
    `make test-c-gcc`, `evidence` mandates cite-or-leave-open.

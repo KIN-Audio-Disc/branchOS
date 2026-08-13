@@ -5,6 +5,19 @@ firmware's BLE runtime host. Rationale: full control of the HCI/radio path, the
 LE Audio host layer, and GATT/SMP behavior — no vendor black box. Cordio is
 removed once parity is proven.
 
+**Transport decision (2026-08-13 — Option B):** the P0 transport is **reused**,
+not reimplemented. miniBLE swaps the Cordio *host stack* (WSF / ble-host /
+ble-profiles / ns-ble) for `ports/miniBLE/*`, while the already-working Ambiq
+HCI transport (`am_devices_510L_radio.c` + OpenAMP RPMsg static vrings) stays.
+The "zero OpenAMP dependency" reimplementation of the transport (`radio_mini.c`)
+is deferred to post-P2. Two specs record the wire protocol:
+`docs/BLE_TRANSPORT_HOST_SPEC.md` (authoritative — host drives RPMsg static
+vrings in `SHARED_SRAM` + `0xA870` SHM-config handshake + `0xA868`/`0xA869`
+kicks + H4 framing) and `docs/BLE_TRANSPORT_SPEC.md` (CM4-side RE). Open
+hardware question: the repo's `cm4_btdm_v1p4p0_raw.bin` has zero `0xA86A–0xA871`
+bytes yet the working host requires the `0xA870` handshake — the flashed image
+likely differs from the RE'd artifact (J-Link probe pending).
+
 This document is the concrete, reviewable migration plan. Every phase lands as
 a **host-tested + firmware-linked increment** with a passing hardware test
 (`make ble-hil-test`) before the next phase starts. Read alongside
@@ -54,7 +67,9 @@ miniBLE uses (see §2.12).
 ### 1.2 What miniBLE already provides (host-tested)
 
 `ports/miniBLE/` is a standalone LE host with **zero** dependency on Cordio,
-WSF, ns-ble, OpenAMP, or the HAL radio driver. It is compiled and exercised by
+WSF, or ns-ble. P0 **reuses** the Ambiq HCI transport (OpenAMP RPMsg static
+vrings + `am_devices_510L_radio.c`) instead of miniBLE's own `radio_mini.c`
+transport, which is deferred to post-P2. It is compiled and exercised by
 `tests/test_miniBLE.c` (44 `TEST` cases, mock radio at
 `tests/host/stubs/radio_mini_mock.c` replaces `radio_mini.c` at link time —
 see `tests/host/CMakeLists.txt:103-113`).
@@ -113,7 +128,7 @@ MISSING = nothing runtime-usable.
 | 2.9 | **SMP legacy Just Works pairing** | **DONE** | `smp_mini.c` confirm/STK flow with TK=0, host-tested (`test_smp_pairing_flow`). Caveat: `MINI_BLE_EVT` has no pairing-complete event to the app. |
 | 2.10 | **SMP bonding + key distribution + persistence** | **MISSING** | `smp_mini.c` stores the LTK in RAM only; no IRK/CSRK distribution, no bond-store integration. `src/bond_store.c` is **ns-ble/Cordio-event-shaped** (`ap510_bond_store_handle_event(ns_ble_event_t)`, `bond_store.h:15`) and must be reworked to a host-agnostic event interface. |
 | 2.11 | **SMP LE Secure Connections** | **PARTIAL (hooks only)** | `SMP_AUTH_SC` define + DHKey Complete hook exist (`smp_mini.h:31,56`), but no working exchange: nonces are never generated, `smp_f4` CMACs 72 bytes instead of the full 87 (`smp_mini.c:174`), `smp_f6` uses zero addresses (`smp_mini.c:354`), `n_local`/`n_peer` are never populated, and the controller's 0x2025/0x2026 public-key/DHKey path has never run against real hardware. |
-| 2.12 | **HCI transport (host → CM4 controller)** | **PARTIAL — highest risk** | `radio_mini.c` implements a direct register-level RPMsg transport (mailbox `0x4002F000`, vrings in `SHARED_RW`, RPMsg 16-byte header, SHM-config handshake with magic `0xA86E`). **It has never run against the real controller** — `tests/test_miniBLE.c` links the mock (`tests/host/stubs/radio_mini_mock.c`) instead, so `radio_mini.c` itself is zero-hardware-coverage. Two red flags to validate first: (a) `IPC_SIGNAL_SHM_CFG 0xA86E` is `AM_HAL_IPC_MBOX_SIGNAL_MSG_RFXTAL_CONFIG_REQ` in the SDK enum (`vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_ipc_mbox.h:118` — `IPC_SHM_CONFIG_REQ` is 0xA870), so the CM4 protocol table must be confirmed against the RE'd controller, not assumed; (b) `radio_mini_work_pending()` compares `rx_used_ring[1] != rx_avail_ring[1]` (`radio_mini.c:253-255`) — ring *elements*, not the indices the poll loop uses, so the idle/WFI gate is suspect. |
+| 2.12 | **HCI transport (host → CM4 controller)** | **REUSED for P0 (Option B)** | `radio_mini.c` implements a direct register-level RPMsg transport (mailbox `0x4002F000`, vrings in `SHARED_RW`, RPMsg 16-byte header, SHM-config handshake with magic `0xA86E`). **It has never run against the real controller** — `tests/test_miniBLE.c` links the mock (`tests/host/stubs/radio_mini_mock.c`) instead, so `radio_mini.c` itself is zero-hardware-coverage. Two red flags to validate first: (a) `IPC_SIGNAL_SHM_CFG 0xA86E` is `AM_HAL_IPC_MBOX_SIGNAL_MSG_RFXTAL_CONFIG_REQ` in the SDK enum (`vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_ipc_mbox.h:118` — `IPC_SHM_CONFIG_REQ` is 0xA870), so the CM4 protocol table must be confirmed against the RE'd controller, not assumed; (b) `radio_mini_work_pending()` compares `rx_used_ring[1] != rx_avail_ring[1]` (`radio_mini.c:253-255`) — ring *elements*, not the indices the poll loop uses, so the idle/WFI gate is suspect. |
 | 2.13 | **System requests (`SET_RSS_OPMODE` etc.)** | **MISSING** | `radio_mini_sys_send()` is a no-op and `sys_cb` is ignored (`radio_mini.c:192,274-278`). The bring-up work made `SET_RSS_OPMODE` fail-closed a required part of the radio path (`BLE_BRINGUP_INVESTIGATION.md` Fix 2); miniBLE has no equivalent. |
 | 2.14 | **TX power (+4 dBm)** | **MISSING** | `radio_mini_set_tx_power()` is a no-op (`radio_mini.c:280-282`); Cordio's `ap510_ble_tx_power_compat()` → `HciVscUpdateTxpwrLevel` has no miniBLE counterpart. |
 | 2.15 | **MTU-updated event to the application** | **MISSING** | `MINI_BLE_EVT_MTU_UPDATED` exists in the enum (`miniBLE.h:29`) but nothing ever raises it: `gatt_mini.c` updates its own `s_mtu` on MTU Req (`gatt_mini.c:171-182`) and `mini_ble_mtu()` returns the stale 23 (`miniBLE.c:412-414`). `kdp_stream_set_mtu()` cannot be driven without this. |
@@ -138,19 +153,24 @@ original cut: P0's exit is the RTT/HIL advertising portion of `ble-hil-test`
 **Entry:** miniBLE compiles standalone; `tests/test_miniBLE.c` green.
 
 **Work:**
-1. Add a CMake path that builds the BLE image with `ports/miniBLE/*` instead of
-   `cmake/Bluetooth.cmake`'s Cordio stack (keep the option name
-   `AP510_ENABLE_BLE`; introduce e.g. `AP510_BLE_HOST=miniBLE|cordio` defaulting
-   to `cordio` during the migration so the working image is never broken).
+1. Add a CMake path that builds the BLE image with the miniBLE **host stack**
+   (`ports/miniBLE/*`) replacing Cordio's WSF/ble-host/ble-profiles/ns-ble,
+   while **keeping** the Ambiq transport (`am_devices_510L_radio.c` +
+   OpenAMP RPMsg static vrings). Keep the option name `AP510_ENABLE_BLE`;
+   introduce e.g. `AP510_BLE_HOST=miniBLE|cordio` defaulting to `cordio`
+   during the migration so the working image is never broken.
 2. Wire `ble_task` (`src/app_runtime.c:415-436`) to `mini_ble_init()` +
    `mini_ble_poll()`/`mini_ble_idle()` instead of `ap510_ble_init()`/
    `ap510_ble_poll()`/`ap510_ble_idle()`.
-3. **Hardware spike first:** validate `radio_mini.c`'s register-level RPMsg
-   init against the real CM4 (SHM-config handshake magic vs the SDK enum,
-   vring layout, RPMsg framing, `work_pending()` predicate). This is the
-   riskiest unknown in the whole migration — do it as a J-Link bring-up
-   increment before committing to the build switch. Fix the
-   `radio_mini_work_pending()` ring-element comparison.
+3. **Transport is reused (Option B).** Keep `am_devices_510L_radio.c` +
+   OpenAMP RPMsg static vrings as the HCI transport; do NOT link
+   `radio_mini.c` in P0. Its wire protocol is `docs/BLE_TRANSPORT_HOST_SPEC.md`
+   (vrings in `SHARED_SRAM` + `0xA870` handshake + `0xA868`/`0xA869` kicks +
+   H4 framing). The `radio_mini.c` from-scratch reimplementation is deferred
+   to post-P2. Before the build switch, do a J-Link hardware spike to resolve
+   the open `0xA870` question (the repo's `cm4_btdm_v1p4p0_raw.bin` has no
+   `0xA86A–0xA871` bytes yet the working host requires the handshake — confirm
+   which image is actually flashed).
 4. Fixed advertising-only profile on miniBLE: `mini_ble_adv_start()` must set
    adv data/scan response (name `AP510DL-BLE` + service UUID) and emit
    `MINI_BLE_EVT_ADV_STARTED`; `ble_task` prints the exact
@@ -340,9 +360,10 @@ source peer is available.
 
 Measurable, all required:
 
-1. **Cordio-free image:** `make build-ble` links zero Cordio/WSF/ns-ble/OpenAMP/
-   uECC sources; `make sbom` inventory confirms it; `arm-none-eabi-nm` on the
-   BLE ELF matches no Cordio symbols.
+1. **Cordio-free image:** `make build-ble` links zero Cordio/WSF/ns-ble/uECC
+   sources; `make sbom` inventory confirms it; `arm-none-eabi-nm` on the BLE
+   ELF matches no Cordio symbols. (The Ambiq OpenAMP transport stays for
+   P0–P2; its removal is a post-P2 stretch, not a P3 gate.)
 2. **Full HIL parity:** `make ble-hil-test` passes on the miniBLE image —
    RTT markers, GATT discovery, Status read + notify, encrypted Command
    readback — **and** the reboot-reconnect bonded-session run passes (P2 exit
