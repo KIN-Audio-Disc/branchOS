@@ -1,7 +1,7 @@
 ---
 description: Fast read-only codebase recon. Finds files, traces calls, summarizes systems, and returns compressed context for other agents. Use first when a task needs orientation.
 tools: read, grep, find, ls, bash, ext:pi-web-access/web_search, ext:pi-web-access/fetch_content
-model: opencode-go/deepseek-v4-flash
+model: opencode/mimo-v2.5-free
 thinking: high
 max_turns: 25
 prompt_mode: replace

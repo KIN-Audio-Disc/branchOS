@@ -2,7 +2,7 @@
 description: miniBLE migration lead. Drives the Cordio→miniBLE runtime migration per BLE_MIGRATION.md §2, owns the miniBLE host port and firmware wiring.
 tools: read, grep, find, ls, bash, edit, write
 extensions: false
-model: opencode-go/deepseek-v4-flash
+model: opencode/mimo-v2.5-free
 thinking: high
 max_turns: 40
 prompt_mode: replace

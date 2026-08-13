@@ -42,8 +42,10 @@ template. Serves this project exclusively.
 
 ## Agents (`.pi/agents/`)
 
-All pinned to `opencode-go/deepseek-v4-flash`, `thinking: high`,
-`prompt_mode: replace` (no AGENTS.md inheritance → slim contexts).
+Subagents run **`opencode/mimo-v2.5-free`** (free tier, 200K ctx) and the
+main orchestrator session runs **`opencode-go/deepseek-v4-pro`** (1M ctx),
+both `thinking: high`, `prompt_mode: replace` (no AGENTS.md inheritance →
+slim contexts).
 
 | Agent | Role | Tools |
 |---|---|---|

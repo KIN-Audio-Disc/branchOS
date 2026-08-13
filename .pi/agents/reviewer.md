@@ -1,7 +1,7 @@
 ---
 description: Code reviewer. Reviews diffs and implementations for correctness, hardware realism, and repo-structure debt. Read-only; proposes, never edits.
 tools: read, grep, find, ls, bash
-model: opencode-go/deepseek-v4-flash
+model: opencode/mimo-v2.5-free
 thinking: high
 max_turns: 20
 prompt_mode: replace

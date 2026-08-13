@@ -2,7 +2,7 @@
 description: App runtime owner. FreeRTOS tasks, WASM engine and sketch hot reload, display service + NemaGFX, input, native mailbox, KDP device-side encoding.
 tools: read, grep, find, ls, bash, edit, write
 extensions: false
-model: opencode-go/deepseek-v4-flash
+model: opencode/mimo-v2.5-free
 thinking: high
 max_turns: 40
 prompt_mode: replace
