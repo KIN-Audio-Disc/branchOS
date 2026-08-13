@@ -51,7 +51,9 @@
 #define FX_HALF (1LL << (FX_SHIFT - 1))
 
 #if defined(__SIZEOF_INT128__)
-typedef __int128 kdp_i128;
+/* __extension__ keeps GCC's -Wpedantic -Werror gate green (ISO C has no
+ * __int128); clang accepts it identically. */
+__extension__ typedef __int128 kdp_i128;
 static inline kdp_i128 fx_mul128(int64_t a, int64_t b) {
     return (kdp_i128)a * (kdp_i128)b;
 }
