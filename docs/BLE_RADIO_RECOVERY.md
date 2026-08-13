@@ -874,6 +874,98 @@ seconds in.
 
 ---
 
+## 6.6 The "~25 second" death was our own watchdog — 2026-08-13
+
+Every long session died at roughly the same point. It was blamed on the
+controller, on the notify period, on the KDP transport. It was the
+connection-stale watchdog from §6.3, and the constant names it:
+`AP510_CONN_STALE_MS = 20000`.
+
+The evidence, once probe and device logs shared a clock:
+
+```
+281.670  webbleStartTimer                     <- client enabled notifications
+301.690  [BLE] CONN-STALE: no link activity for 20000 ms — probing peer
+                                                 (DmConnUpdate connId=1)
+301.742  webbleStopTimer                      <- the connection is gone
+301.939  [INFO] BLE advertising started as KIN Media
+```
+
+Twenty seconds after the client subscribed, to the tick.
+
+### Why it fired on a perfectly healthy link
+
+§6.3 listed the liveness signals — MTU, CCC, connection update, uplink writes —
+and every one of them is **inbound and interaction-driven**. A mirror that
+connects, subscribes and then simply watches produces none of them. That is not
+an edge case; it is the normal case, because KIN Sync only writes uplink when
+the user turns the ring. So a 30 fps session with 2000 frames in flight looked
+exactly like a dead peer, and the watchdog probed it with `DmConnUpdate` — which
+on this controller ended the link.
+
+§6.3 explicitly warned against this ("must not kill a legitimately
+quiet-but-alive mirror") and then did it anyway, because the signals it chose
+could not see downlink-only traffic.
+
+### The fix: ask the controller, not the peer
+
+HCI **Number Of Completed Packets** is reported when a data PDU has been
+transmitted *and acknowledged by the peer's link layer*. A peer that has
+vanished stops acknowledging, the controller's buffers fill, and the counter
+stops. It is direct proof of the peer, and it arrives without the peer choosing
+to send anything.
+
+`conn_stale_timeout()` now checks it before probing (stage 0). Crucially it has
+to be completed-packets, not "we sent notifications": notifications are
+fire-and-forget, `ATTS_HANDLE_VALUE_CNF` fires when the PDU reaches L2CAP, and
+the device streams into a void just as happily as into a client.
+
+The same mistake was in the §6.5 controller-liveness watchdog, and the fix
+surfaced it: command-completes only advance when the link is idle, because
+Ambiq's benign heartbeat is restarted by RX activity. A healthy 80-second
+session logged `HCI-ALIVE: no command-complete for 30000 ms ... (conns=1)` while
+streaming perfectly. It now sums command-complete, command-status,
+completed-packets and LE meta events — a controller producing any of them is not
+deaf.
+
+### Measured
+
+| | before | after |
+| --- | --- | --- |
+| 20 s session | clean | clean |
+| 80 s session | died at ~25 s | **CLEAN** — 2297 frames, 2422 chunks, 0 loss |
+| 120 s session | never survived | **CLEAN** — 3449 frames, 3634 chunks, 0 loss, 0% stalled, no watchdog fired |
+
+Both long runs: `incomplete=0 crc=0 gaps=0 chunk_gaps=0 stale=0 superseded=0`,
+worst gap 91 ms, and a normal `DM_CONN_CLOSE_IND reason 0x13` (remote user
+terminated) at the end — the client hanging up, not the device giving up.
+
+### The lesson worth keeping
+
+Three watchdogs in `ble_peripheral.c` have now been wrong in the same way: they
+inferred a fault from the *absence* of a signal that a healthy system is not
+obliged to produce. Advertising-verify trusted `s_advertising`, which a
+controller reset invalidates silently. HCI-alive trusted command-completes,
+which a busy link does not generate. Connection-stale trusted inbound ATT
+traffic, which a watching mirror never sends.
+
+The rule that came out of it: **a watchdog must key on evidence the healthy
+system cannot avoid producing.** Completed-packets, `chunks_emitted`, event
+counters — things that advance as a side effect of working. Silence is never
+evidence.
+
+### Still not fixed
+
+The CM4 controller wedge. Reconnecting after a long session still fails
+sometimes, and `ble_radio_health` reports `hciwedge=1` with `reset=0 stale=0` —
+no watchdog involved, the controller has simply stopped answering, and only a
+power cycle recovers it. `hci_watch` (scratchpad) caught the shape: after a
+disconnect, `LE Set Adv Params (0x2006)` goes unanswered for the full 10 s
+`HCI_CMD_TIMEOUT`, and the vendor RF-trim command `0xFC80` then times out too,
+so the radio reboot never converges. That is §6.5's open item.
+
+---
+
 ## 7. Secondary finding — bond persistence is broken in this build
 
 Every boot this session logged:

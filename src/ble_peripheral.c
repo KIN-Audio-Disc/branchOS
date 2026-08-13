@@ -305,7 +305,37 @@ static uint32_t s_adv_verify_resets;
  * fault instead of going quiet.
  */
 static wsfTimer_t s_hci_alive_timer;
+/*
+ * Sum of every controller-sourced event counter, not just command-completes.
+ *
+ * Command-completes alone were wrong for the same reason the connection-stale
+ * watchdog was wrong: the driver's benign heartbeat only runs when the link is
+ * IDLE (BLE_HEARTBEAT_RESTART is called on RX activity), so a busy streaming
+ * connection sends no commands for as long as it lasts. Measured: a healthy
+ * 80-second, 2297-frame session logged
+ *
+ *     [BLE] HCI-ALIVE: no command-complete for 30000 ms — controller
+ *           unresponsive (adv flag was 1, conns=1)
+ *
+ * while streaming perfectly. Completed-packets and LE meta events keep moving
+ * throughout, and a controller producing any of them is not deaf.
+ */
 static uint16_t s_hci_last_cmd_cmpl;
+
+/* Any sign of life from the controller, whichever path is busy: command
+ * responses when idle, completed packets and LE meta events when streaming.
+ * Wraps at 16 bits like the counters it sums, which is fine — this is only
+ * ever compared for inequality against its own previous value. */
+static uint16_t controller_event_pulse(void) {
+    const hciEvtStats_t *stats = hciEvtGetStats();
+
+    if (stats == NULL) {
+        return s_hci_last_cmd_cmpl;
+    }
+    return (uint16_t)(stats->numCmdCmplEvt + stats->numCmplPktsEvt + stats->numLeMetaEvt +
+                      stats->numCmdStatusEvt);
+}
+
 static uint32_t s_hci_silent_ms;
 static bool s_hci_wedged;
 static uint32_t s_hci_wedge_count;
@@ -320,8 +350,7 @@ static void hci_alive_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
         return;
     }
 
-    const hciEvtStats_t *stats = hciEvtGetStats();
-    const uint16_t cmd_cmpl = (stats != NULL) ? stats->numCmdCmplEvt : s_hci_last_cmd_cmpl;
+    const uint16_t cmd_cmpl = controller_event_pulse();
 
     if (cmd_cmpl != s_hci_last_cmd_cmpl) {
         /* The controller answered something since the last poll. */
@@ -338,7 +367,7 @@ static void hci_alive_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
         if ((s_hci_silent_ms >= AP510_HCI_ALIVE_TIMEOUT_MS) && !s_hci_wedged) {
             s_hci_wedged = true;
             s_hci_wedge_count++;
-            printf("[BLE] HCI-ALIVE: no command-complete for %u ms — controller "
+            printf("[BLE] HCI-ALIVE: no controller event for %u ms — controller "
                    "unresponsive (adv flag was %d, conns=%lu)\r\n",
                    (unsigned int)s_hci_silent_ms, s_advertising ? 1 : 0,
                    (unsigned long)s_connections);
@@ -436,7 +465,25 @@ static void adv_verify_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
  * atts_ind.c). Resetting on silence alone would tear down healthy idle mirrors.
  *
  * So silence is treated as a suspicion, not a verdict, and the watchdog runs in
- * two stages:
+ * three stages:
+ *
+ *   0. HCI Number Of Completed Packets advanced  ->  NOT silence. The
+ *      controller reports this only when a data PDU was transmitted AND
+ *      acknowledged by the peer's link layer, so it is direct proof the peer
+ *      is there — and unlike everything in the list above, it arrives without
+ *      the peer choosing to send us anything.
+ *
+ *      This stage was missing, and its absence was expensive. A mirror that
+ *      connects, subscribes and simply watches — the NORMAL case, since KIN
+ *      Sync writes uplink only when the user turns the ring — produces no
+ *      inbound events at all. Measured: a healthy 30 fps downlink session was
+ *      declared half-open at exactly AP510_CONN_STALE_MS and probed, and the
+ *      probe killed the link. Every "the mirror dies after ~25 seconds" report
+ *      was this watchdog, firing on a connection that was working perfectly.
+ *
+ *      It has to be completed-packets specifically, not "we sent chunks":
+ *      notifications are fire-and-forget and the device streams into a void
+ *      just as happily as into a client.
  *
  *   1. AP510_CONN_STALE_MS of no liveness evidence  ->  PROBE the link with
  *      DmConnUpdate(). That starts an LL connection-parameter procedure the
@@ -467,11 +514,42 @@ static uint32_t s_conn_stale_resets;
  * from both write handlers — a client write is the strongest possible proof
  * that the peer is there, since it arrived over the air.
  */
+/*
+ * Link-layer proof that the peer is still there, independent of anything the
+ * peer chooses to send us.
+ *
+ * HCI Number Of Completed Packets is reported by the CONTROLLER when a data
+ * PDU has actually been transmitted and acknowledged by the peer's link layer.
+ * A peer that has vanished stops acknowledging, the controller's buffers fill,
+ * and this counter stops dead — which makes it exactly the evidence the
+ * half-open detector needs, and the evidence every other signal here lacks.
+ *
+ * This matters because every other liveness input is inbound and
+ * interaction-driven (MTU, CCC, connection update, uplink writes). A mirror
+ * that connects, subscribes and then simply watches — the normal case, since
+ * KIN Sync only writes uplink when the user turns the ring — supplies none of
+ * them. Measured: a perfectly healthy 30 fps downlink session was declared
+ * half-open at exactly AP510_CONN_STALE_MS and probed with DmConnUpdate, which
+ * killed it. That was the "mirror dies after ~25 seconds" everyone was chasing.
+ *
+ * Note this is NOT the same as "we sent some notifications". Notifications are
+ * fire-and-forget: ATTS_HANDLE_VALUE_CNF fires when the PDU reaches L2CAP, and
+ * the device happily streams into a void. Completed-packets only advances when
+ * the air transfer actually succeeded.
+ */
+static uint16_t s_conn_stale_cmpl_pkts;
+
+static uint16_t link_completed_packets(void) {
+    const hciEvtStats_t *stats = hciEvtGetStats();
+    return (stats != NULL) ? stats->numCmplPktsEvt : 0U;
+}
+
 static void conn_stale_note_activity(void) {
     if (s_connections == 0U) {
         return;
     }
     s_conn_probe_pending = false;
+    s_conn_stale_cmpl_pkts = link_completed_packets();
     WsfTimerStartMs(&s_conn_stale_timer, AP510_CONN_STALE_MS);
 }
 
@@ -484,6 +562,22 @@ static void conn_stale_timeout(wsfEventMask_t event, wsfMsgHdr_t *message) {
      * the DISCONNECTED path owns recovery from here. */
     if (s_connections == 0U) {
         s_conn_probe_pending = false;
+        return;
+    }
+
+    /*
+     * Stage 0: the peer's link layer has been acknowledging our data. That is
+     * not silence at all — it is the strongest liveness evidence available,
+     * and it arrives without the peer having to send us anything.
+     *
+     * Checked before the probe because the probe is not free: DmConnUpdate
+     * starts a real LL parameter procedure, and on this controller doing that
+     * to a healthy streaming link is what ENDED it. A downlink-only mirror is
+     * the normal case, not an anomaly, and it must never be poked.
+     */
+    const uint16_t completed = link_completed_packets();
+    if (completed != s_conn_stale_cmpl_pkts) {
+        conn_stale_note_activity();
         return;
     }
 
@@ -1097,8 +1191,7 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_hci_alive_timer.handlerId = WsfOsSetNextHandler(hci_alive_timeout);
     s_hci_alive_timer.msg.event = AP510_HCI_ALIVE_EVENT;
     {
-        const hciEvtStats_t *stats = hciEvtGetStats();
-        s_hci_last_cmd_cmpl = (stats != NULL) ? stats->numCmdCmplEvt : 0U;
+        s_hci_last_cmd_cmpl = controller_event_pulse();
     }
     s_hci_silent_ms = 0U;
     WsfTimerStartMs(&s_hci_alive_timer, AP510_HCI_ALIVE_POLL_MS);
