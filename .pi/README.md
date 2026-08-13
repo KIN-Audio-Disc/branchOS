@@ -15,7 +15,10 @@ template. Serves this project exclusively.
 - `.pi/extensions/orchestrator.ts` — KIN workflow layer (ours): `dispatch`
   tool with structured contracts + hard-fail envelope, and a
   `subagents:failed` listener that pushes a structured `<task-failure>` message
-  into the main session (failures are never silent).
+  into the main session (failures are never silent). Locks are enforced
+  single-writer (conflicting concurrent dispatches are refused), the
+  pi-subagents RPC protocol version is verified before spawn, and transcript
+  paths in dispatch details point at the package's real tmpdir location.
 
 ## Agents (`.pi/agents/`)
 
@@ -63,7 +66,13 @@ First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
   steer with `steer_subagent`.
 - **Waits that outlive the call:** if a foreground wait times out or you abort
   it, the agent CONTINUES in background — the result reports its id. Nothing
-  is lost.
+  is lost. Poll `get_subagent_result` for the outcome; a later failure
+  surfaces as a `<task-failure>` notification.
+- **Testing the orchestrator extension:** `node .pi/npm/tests/test.mjs` runs
+  the behavioral tests for the extension's pure logic (lock enforcement,
+  deliverables verification, transcript paths, prompt building, status
+  classification). The harness syncs a copy of the extension and re-creates
+  the package links it needs; it lives under `.pi/npm/` (gitignored, local-only).
 - **Watching agents:** the widget above the editor shows running agents;
   FleetView (`↓` on an empty prompt) lists them; `Enter` opens a live
   conversation viewer; `x` stops one. `/agents` manages types/settings.
