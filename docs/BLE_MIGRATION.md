@@ -57,7 +57,7 @@ surface the firmware actually relies on:
 
 | Capability | Where it lives today | What the firmware does with it |
 |---|---|---|
-| GAP advertising | `ns_ble_start_service()` → `AppAdvSetData(...)` (`ns_ble.c:551-556`) | Advertises the custom 128-bit service UUID in adv data and a local name in scan data (`s_service.name`, `src/ble_peripheral.c:250`). The HIL scanner looks for `AP510DL-BLE` (`tools/ble_gatt_test.py:8`). |
+| GAP advertising | `ns_ble_start_service()` → `AppAdvSetData(...)` (`ns_ble.c:551-556`) | Advertises the custom 128-bit service UUID in adv data and a local name in scan data (`s_service.name`, `src/ble_peripheral.c:250`). The HIL scanner looks for `KIN Media` (`tools/ble_gatt_test.py:8`). |
 | GATT peripheral service | `src/ble_peripheral.c:274-350` via `ns_ble_create_characteristic` | Custom service `19b10000-0000-537e-4f6c-d104768a1214`, base handle `0x0800`; Status `…1001` (read + notify, carries the 4-byte `kin_input` report), Command `…1002` (read/write, 20 B fixed, ENC perms), KDP `…1003` (notify, 244 B chunks) when `AP510_ENABLE_KDP`. |
 | Device Information service | `ns_ble_service_set_device_info(&s_device_info)` (`ble_peripheral.c:262`) | Manufacturer/model/firmware/hardware/PnP ID characteristics. |
 | Connection parameters | `ns_ble_service_set_connection_config` (`ble_peripheral.c:108-123`) | Preferred MTU 247, data length 251 octets / 0x0848, connection interval 15–30 ms (12–24 × 1.25 ms), latency 0, supervision timeout 600. |
@@ -66,7 +66,7 @@ surface the firmware actually relies on:
 | TX power | `ns_ble_set_tx_power(TX_POWER_LEVEL_PLUS_4P0_dBm)` (`ble_peripheral.c:371`) → `ap510_ble_tx_power_compat()` (`ports/cordio/ap510_ble_compat.c`) → `HciVscUpdateTxpwrLevel` | +4 dBm via vendor HCI. |
 | HCI transport | `am_devices_510L_radio.c` + `hci_drv_510L_radio.c` over OpenAMP/RPMsg static vrings (MPU non-cacheable shared window) | Host → CM4 controller HCI; includes the fail-closed `SET_RSS_OPMODE` system-request path from the bring-up fixes (see `BLE_BRINGUP_INVESTIGATION.md` Fix 2). |
 | Event loop | `ble_task` (FreeRTOS, priority 4, 2048 words, `src/app_runtime.c:415-436`) calls `ap510_ble_poll()` = `wsfOsDispatcher()` (`ble_peripheral.c:388`) | Drains the radio mailbox + the cooperative WSF dispatcher; `ap510_ble_idle()` gates `WFI` via `wsfOsReadyToSleep()`. WSF timers are driven by the FreeRTOS 1 ms tick (`ports/cordio/wsf_platform_freertos.c`). |
-| HIL markers | `src/ble_peripheral.c:176,216` | `[HIL] … BLE advertising started as AP510DL-BLE (bare metal)` and `[INFO] …`; `tools/hil_test.py` requires the exact string plus `CMSIS-NN=PASS`. |
+| HIL markers | `src/ble_peripheral.c:176,216` | `[HIL] … BLE advertising started as KIN Media (bare metal)` and `[INFO] …`; `tools/hil_test.py` requires the exact string plus `CMSIS-NN=PASS`. |
 | Host GATT test | `tools/ble_gatt_test.py` | Discovers by name, reads Status (4 B), subscribes to Status notify, writes Command (20 B) and reads it back encrypted. |
 
 The WSF port (`ports/cordio/wsf_os.c`, `wsf_timer.c`,
@@ -112,7 +112,7 @@ Identified from `src/ble_peripheral.c` + `tools/ble_gatt_test.py`:
 | Command | `19b10000-1002-537e-4f6c-d104768a1214` | read + write, **encrypted**, 20 B fixed | `kin_input_handle_message()` echo contract; readback must equal write |
 | KDP chunk | `19b10000-1003-537e-4f6c-d104768a1214` | notify only | Up to 244 B chunk at MTU 247; drained by `kdp_stream_next_chunk()` |
 | Device Information | standard 0x180A | read | Manufacturer/model/firmware/hardware/PnP ID |
-| Advertised identity | — | — | Name the HIL scanner discovers (`AP510DL-BLE` per `ble_gatt_test.py:8`); service UUID in adv data |
+| Advertised identity | — | — | Name the HIL scanner discovers (`KIN Media` per `ble_gatt_test.py:8`); service UUID in adv data |
 
 `kdp_stream_set_mtu()` must be called on connect (23 B minimum) and on MTU
 update (`src/ble_peripheral.c:239-243`) — miniBLE currently has **no
@@ -184,9 +184,9 @@ original cut: P0's exit is the RTT/HIL advertising portion of `ble-hil-test`
    **not** link OpenAMP/libmetal/`am_devices_510L_radio.c`/`hci_drv_510L_radio.c`
    in the miniBLE image.
 4. Fixed advertising-only profile on miniBLE: `mini_ble_adv_start()` must set
-   adv data/scan response (name `AP510DL-BLE` + service UUID) and emit
+   adv data/scan response (name `KIN Media` + service UUID) and emit
    `MINI_BLE_EVT_ADV_STARTED`; `ble_task` prints the exact
-   `BLE advertising started as AP510DL-BLE (bare metal)` marker so
+   `BLE advertising started as KIN Media (bare metal)` marker so
    `tools/hil_test.py` passes.
 5. Provide a Cordio-disabled stub (empty `ns_ble.h`/`wsf_os.h` shim or simply
    don't compile the Cordio sources) so `ble_peripheral.c` is not linked in
@@ -194,7 +194,7 @@ original cut: P0's exit is the RTT/HIL advertising portion of `ble-hil-test`
 
 **Exit criteria (HIL):** `make flash-ble` boots; `make hil-test` (RTT portion)
 passes on the miniBLE image (both markers: `CMSIS-NN=PASS` and
-`BLE advertising started as AP510DL-BLE (bare metal)`); board does not hang and
+`BLE advertising started as KIN Media (bare metal)`); board does not hang and
 the BLE task keeps polling. `ble_gatt_test.py` is **not** expected to pass yet
 (minimal KDP has no Status/Command characteristics) — the trimmed script joins
 at P1.
@@ -215,10 +215,8 @@ test (assert the adv bytes captured by the mock contain the name + UUID) and a
    (encrypted readback) for the fast path; they return only if a real client
    needs them.
 2. Advertising: adv data = flags + 128-bit service UUID; scan response = local
-   name. Lock the name contract now: `tools/ble_gatt_test.py` scans for
-   `AP510DL-BLE` while the Cordio path puts `KIN Media` (from `s_service.name`)
-   in scan data — lock the name miniBLE advertises and update the HIL script in
-   the same commit.
+   name `KIN Media` (locked to `s_service.name` and `tools/ble_gatt_test.py`'s
+   `DEVICE_NAME`; P0 already advertises this name, so discovery is unchanged).
 3. CCCD gating on the KDP notify path (only send when the client subscribed) and
    unconditional-notify removal.
 4. MTU plumbing: raise `MINI_BLE_EVT_MTU_UPDATED` from the ATT MTU exchange and
@@ -369,10 +367,10 @@ source peer is available.
    miniBLE's unconditional notify + missing MTU event would either flood the
    link or leave `kdp_stream` at the 23 B minimum; the MTU plumbing (§2.15) is
    a P1 prerequisite, not an afterthought.
-9. **Advertising name contract.** The Cordio path's scan-data name comes from
-   `s_service.name` ("KIN Media") while the HIL scanner looks for
-   `AP510DL-BLE`. Resolve and lock this in P1; do not carry ambiguity into the
-   client-facing name.
+9. **Advertising name contract (resolved 2026-08-14).** The name is `KIN Media`
+   (`s_service.name`, `tools/ble_gatt_test.py` `DEVICE_NAME`, `tools/hil_test.py`
+   marker). miniBLE advertises the same name (`BLE_MINI_HOST_NAME`). Do not
+   introduce a second client-facing name.
 10. **BR/EDR surface is exploration-only.** The classic components are
     link-tested, not behavior-tested; do not count them as runtime capability.
 

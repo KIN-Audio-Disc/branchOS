@@ -2,23 +2,27 @@
 #ifndef MINI_BLE_H
 #define MINI_BLE_H
 
-#include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
-#define MINI_BLE_ADV_NAME_MAX  32
-#define MINI_BLE_MTU_DEFAULT   23
-#define MINI_BLE_MTU_MAX       247
-#define MINI_BLE_CONN_MAX       6
+#define MINI_BLE_ADV_NAME_MAX 32
+#define MINI_BLE_MTU_DEFAULT 23
+#define MINI_BLE_MTU_MAX 247
+#define MINI_BLE_CONN_MAX 6
+
+/* 128-bit KDP service UUID advertised in the P0 advertising data
+ * (19b10000-0000-537e-4f6c-d104768a1214), little-endian wire order. */
+extern const uint8_t mini_ble_adv_uuid128[16];
 
 typedef enum {
-    MINI_BLE_OK           = 0,
-    MINI_BLE_ERR_HCI      = -1,
-    MINI_BLE_ERR_IPC      = -2,
-    MINI_BLE_ERR_PARAM    = -3,
-    MINI_BLE_ERR_TIMEOUT  = -4,
-    MINI_BLE_ERR_NOMEM    = -5,
-    MINI_BLE_ERR_STATE    = -6,
+    MINI_BLE_OK = 0,
+    MINI_BLE_ERR_HCI = -1,
+    MINI_BLE_ERR_IPC = -2,
+    MINI_BLE_ERR_PARAM = -3,
+    MINI_BLE_ERR_TIMEOUT = -4,
+    MINI_BLE_ERR_NOMEM = -5,
+    MINI_BLE_ERR_STATE = -6,
 } mini_ble_err_t;
 
 typedef enum {
@@ -41,26 +45,26 @@ typedef enum {
 
 typedef struct {
     mini_ble_evt_type_t type;
-    uint16_t            conn_handle;
-    uint16_t            attr_handle;
-    uint16_t            value_len;
-    uint8_t             value[MINI_BLE_MTU_MAX];
-    uint8_t             status;
-    uint8_t             bd_addr[6]; /* BR/EDR peer address */
+    uint16_t conn_handle;
+    uint16_t attr_handle;
+    uint16_t value_len;
+    uint8_t value[MINI_BLE_MTU_MAX];
+    uint8_t status;
+    uint8_t bd_addr[6]; /* BR/EDR peer address */
 } mini_ble_evt_t;
 
 typedef void (*mini_ble_evt_cb_t)(const mini_ble_evt_t *evt);
 
 mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb);
-void           mini_ble_poll(void);
-void           mini_ble_idle(void);
-bool           mini_ble_connected(void);
-uint32_t       mini_ble_connection_count(void);
+void mini_ble_poll(void);
+void mini_ble_idle(void);
+bool mini_ble_connected(void);
+uint32_t mini_ble_connection_count(void);
 
 mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms);
 mini_ble_err_t mini_ble_adv_stop(void);
 
-uint16_t       mini_ble_mtu(void);
+uint16_t mini_ble_mtu(void);
 mini_ble_err_t mini_ble_notify(uint16_t attr_handle, const uint8_t *data, uint16_t len);
 mini_ble_err_t mini_ble_write_rsp(uint16_t conn_handle, uint16_t attr_handle, uint8_t status);
 

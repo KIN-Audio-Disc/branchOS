@@ -7,7 +7,8 @@ project(ap510dl_template LANGUAGES C CXX ASM)
 # Feature toggles
 # ---------------------------------------------------------------------------
 option(AP510_ENABLE_AIC3204 "Build the AIC3204 codec driver and audio DSP pipeline" OFF)
-option(AP510_ENABLE_BLE "Build the Cordio BLE stack and the KDP mirror" ON)
+option(AP510_ENABLE_BLE "Build the BLE stack and the KDP mirror" ON)
+option(AP510_BLE_HOST "BLE host stack: cordio (default) or miniBLE (migration P0)" "cordio")
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
@@ -286,21 +287,34 @@ target_link_libraries(ap510dl_template PRIVATE
 target_link_options(ap510dl_template PRIVATE "-T${LINKER_SCRIPT}")
 
 if(AP510_ENABLE_BLE)
-    target_sources(ap510dl_template PRIVATE
-        src/ble_peripheral.c
-        src/bond_store.c
-        src/bond_store_format.c
-    )
-    target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1)
-    target_compile_options(ap510dl_template PRIVATE
-        -include "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
-    )
-    # sbrk is required by Cordio attribute allocation; compile directly so the
-    # bounded heap implementation wins over the prebuilt HAL's weak stub.
-    target_sources(ap510dl_template PRIVATE
-        "${CMAKE_CURRENT_LIST_DIR}/vendor/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c"
-    )
+    if(AP510_BLE_HOST STREQUAL "miniBLE")
+        # miniBLE host (docs/BLE_MIGRATION.md §3 P0): standalone LE host +
+        # raw-register transport. No ble_peripheral.c/bond_store.c, no
+        # nsx_ble_compat.h forced include, no sbrk compile (all Cordio-only).
+        target_sources(ap510dl_template PRIVATE
+            src/ble_mini_host.c
+        )
+        target_link_libraries(ap510dl_template PRIVATE miniBLE)
+        target_compile_definitions(ap510dl_template PRIVATE
+            AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1 AP510_BLE_HOST_MINI=1
+        )
+    else()
+        target_sources(ap510dl_template PRIVATE
+            src/ble_peripheral.c
+            src/bond_store.c
+            src/bond_store_format.c
+        )
+        target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)
+        target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1)
+        target_compile_options(ap510dl_template PRIVATE
+            -include "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
+        )
+        # sbrk is required by Cordio attribute allocation; compile directly so the
+        # bounded heap implementation wins over the prebuilt HAL's weak stub.
+        target_sources(ap510dl_template PRIVATE
+            "${CMAKE_CURRENT_LIST_DIR}/vendor/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c"
+        )
+    endif()
 endif()
 
 if(AP510_ENABLE_NEMAGFX)

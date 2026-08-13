@@ -9,25 +9,35 @@
 #define CM55IPC_BASE 0x4002F000UL
 #define REG(base, off) (*(volatile uint32_t *)((base) + (off)))
 
-#define IPC_STATUS      REG(CM55IPC_BASE, 0x000)
-#define IPC_D2MDATA     REG(CM55IPC_BASE, 0x004)
-#define IPC_M2DDATA     REG(CM55IPC_BASE, 0x008)
-#define IPC_D2MERROR    REG(CM55IPC_BASE, 0x00C)
+#define IPC_STATUS REG(CM55IPC_BASE, 0x000)
+#define IPC_D2MDATA REG(CM55IPC_BASE, 0x004)
+#define IPC_M2DDATA REG(CM55IPC_BASE, 0x008)
+#define IPC_D2MERROR REG(CM55IPC_BASE, 0x00C)
 
-#define STATUS_D2MEMPTY     (1UL << 0)
-#define STATUS_D2MFULL      (1UL << 1)
-#define STATUS_M2DEMPTY     (1UL << 4)
-#define STATUS_M2DFULL      (1UL << 5)
-#define STATUS_D2MPEND      (1UL << 8)
-#define STATUS_M2DPEND      (1UL << 9)
+#define STATUS_D2MEMPTY (1UL << 0)
+#define STATUS_D2MFULL (1UL << 1)
+#define STATUS_M2DEMPTY (1UL << 4)
+#define STATUS_M2DFULL (1UL << 5)
+#define STATUS_D2MPEND (1UL << 8)
+#define STATUS_M2DPEND (1UL << 9)
 
-#define IPC_SIGNAL_HCI     0xA868
-#define IPC_SIGNAL_D2M     0xA869
-#define IPC_SIGNAL_SHM_CFG 0xA86E
+#define IPC_SIGNAL_HCI 0xA868
+#define IPC_SIGNAL_D2M 0xA869
+/* AM_HAL_IPC_MBOX_SIGNAL_MSG_IPC_SHM_CONFIG_REQ (am_hal_ipc_mbox.h) — the
+ * old 0xA86E value collides with RFXTAL_CONFIG_REQ and the CM4 answers the
+ * 0xA870/0xA871 handshake (docs/BLE_TRANSPORT_HOST_SPEC.md §D.3/E.1). */
+#define IPC_SIGNAL_SHM_CFG 0xA870
 
-#define RPMSG_BUFFER_SIZE  264
-#define NUM_BUF            8
-#define MEM_ALIGN          32
+/* Ambiq IPC system-packet framing (am_devices_510L_radio.h): the first byte
+ * of every vring payload is the packet type; SYS requests start at 0xE0 and
+ * carry [type][opcode][size:2 LE][payload]. */
+#define IPC_PKT_SYS_REQ 0xE0
+#define IPC_SYS_OP_SET_RSS_OPMODE 0x00
+#define IPC_RSS_OPMODE_NP 1 /* AM_DEVICES_510L_RADIO_RSS_OPMODE_NP */
+
+#define RPMSG_BUFFER_SIZE 264
+#define NUM_BUF 8
+#define MEM_ALIGN 32
 
 /* Vring descriptor (virtio spec 2.6) */
 struct vring_desc {
@@ -54,12 +64,12 @@ struct vring_used {
     struct vring_used_elem ring[];
 };
 
-#define VRING_DESC_SIZE(n)  ((n) * sizeof(struct vring_desc))
+#define VRING_DESC_SIZE(n) ((n) * sizeof(struct vring_desc))
 #define VRING_AVAIL_SIZE(n) (sizeof(uint16_t) * 2 + (n) * sizeof(uint16_t))
-#define VRING_USED_SIZE(n)  (sizeof(uint16_t) * 2 + (n) * sizeof(struct vring_used_elem))
-#define VRING_SIZE(n)       (VRING_DESC_SIZE(n) + VRING_AVAIL_SIZE(n) + VRING_USED_SIZE(n))
+#define VRING_USED_SIZE(n) (sizeof(uint16_t) * 2 + (n) * sizeof(struct vring_used_elem))
+#define VRING_SIZE(n) (VRING_DESC_SIZE(n) + VRING_AVAIL_SIZE(n) + VRING_USED_SIZE(n))
 
-#define VDEV_STATUS_SIZE    64
+#define VDEV_STATUS_SIZE 64
 
 /* Round up */
 static inline uint32_t round_up(uint32_t v, uint32_t a) {
@@ -70,11 +80,23 @@ static inline uint32_t round_up(uint32_t v, uint32_t a) {
 struct vring {
     uint16_t num;
     struct vring_desc *desc;
-    struct { uint16_t flags; uint16_t idx; uint16_t ring[]; } *avail;
-    struct { uint16_t flags; uint16_t idx; struct vring_used_elem ring[]; } *used;
+    struct {
+        uint16_t flags;
+        uint16_t idx;
+        uint16_t ring[];
+    } *avail;
+    struct {
+        uint16_t flags;
+        uint16_t idx;
+        struct vring_used_elem ring[];
+    } *used;
 };
 
-/* Shared memory layout — packed to match virtio alignment */
+/* Shared memory layout — packed to match virtio alignment. Placed in the
+ * linker's `.shared` output section (SHARED_SRAM) exactly like the Cordio
+ * transport's g_pui32IpcShm (docs/BLE_TRANSPORT_HOST_SPEC.md §A.1 — the
+ * section is named `.shared`, not `SHARED_RW`; apollo510l_ble.ld collects
+ * `*(.shared)` into SHARED_SRAM). */
 static struct __attribute__((packed)) {
     uint8_t vdev_status[VDEV_STATUS_SIZE];
 
@@ -98,9 +120,10 @@ static struct __attribute__((packed)) {
     uint16_t rx_used_flags;
     uint16_t rx_used_idx;
     struct vring_used_elem rx_used_ring[NUM_BUF];
-} s_shm __attribute__((aligned(MEM_ALIGN), section("SHARED_RW"), used));
+} s_shm __attribute__((aligned(MEM_ALIGN), section(".shared"), used));
 
 static radio_mini_rx_cb_t s_hci_cb;
+static radio_mini_rx_cb_t s_sys_cb;
 static volatile bool s_ready;
 
 /* RPMsg header prepended to every vring message */
@@ -114,13 +137,15 @@ struct __attribute__((packed)) rpmsg_hdr {
 
 /* Write to M2D mailbox FIFO */
 static inline void mbox_write(uint32_t data) {
-    while (IPC_STATUS & STATUS_M2DFULL) {}
+    while (IPC_STATUS & STATUS_M2DFULL) {
+    }
     IPC_M2DDATA = data;
 }
 
 /* Read from D2M mailbox FIFO */
 static inline uint32_t mbox_read(void) {
-    while (IPC_STATUS & STATUS_D2MEMPTY) {}
+    while (IPC_STATUS & STATUS_D2MEMPTY) {
+    }
     return IPC_D2MDATA;
 }
 
@@ -130,13 +155,15 @@ static inline void kick_cm4(void) {
 }
 
 static void send_rpmsg(const uint8_t *data, uint16_t len) {
-    if (!s_ready || len > RPMSG_BUFFER_SIZE - sizeof(struct rpmsg_hdr)) return;
+    if (!s_ready || len > RPMSG_BUFFER_SIZE - sizeof(struct rpmsg_hdr))
+        return;
 
     /* Wait for a used (returned) TX descriptor */
     uint16_t used_idx = s_shm.tx_used_idx;
     uint16_t avail_idx = s_shm.tx_avail_idx;
     uint16_t desc_idx = avail_idx & (NUM_BUF - 1);
-    if (avail_idx - used_idx >= NUM_BUF) return;
+    if (avail_idx - used_idx >= NUM_BUF)
+        return;
 
     struct rpmsg_hdr hdr;
     hdr.src = 0;
@@ -161,7 +188,8 @@ static void send_rpmsg(const uint8_t *data, uint16_t len) {
 }
 
 static int poll_rx(void) {
-    if (!s_ready) return 0;
+    if (!s_ready)
+        return 0;
 
     __asm volatile("dmb sy");
     uint16_t used_idx = s_shm.rx_used_idx;
@@ -190,8 +218,8 @@ static int poll_rx(void) {
 }
 
 int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
-    (void)sys_cb;
     s_hci_cb = hci_cb;
+    s_sys_cb = sys_cb;
     s_ready = false;
 
     memset(&s_shm, 0, sizeof(s_shm));
@@ -233,16 +261,26 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
     mbox_write(RPMSG_BUFFER_SIZE);
 
     /* Wait for SHM config response */
-    uint32_t response;
+    uint32_t response = 0;
     for (uint32_t timeout = 100000; timeout > 0; timeout--) {
         if (!(IPC_STATUS & STATUS_D2MEMPTY)) {
             response = IPC_D2MDATA;
-            if (response == IPC_SIGNAL_SHM_CFG + 1) break;
+            if (response == IPC_SIGNAL_SHM_CFG + 1)
+                break;
         }
     }
-    if (response != IPC_SIGNAL_SHM_CFG + 1) return -2;
+    if (response != IPC_SIGNAL_SHM_CFG + 1)
+        return -2;
 
     s_ready = true;
+
+    /* Fail-closed SET_RSS_OPMODE(NP) system request (docs/
+     * BLE_BRINGUP_INVESTIGATION.md Fix 2): the controller must leave
+     * co-processor mode before it registers its HCI handler, otherwise every
+     * HCI command goes unanswered (hci_tx>0, hci_rx=0). The 0xE1 SYS_RSP
+     * acknowledgement is not surfaced yet — TODO(radio_mini): route SYS_RSP
+     * (0xE1) payloads to s_sys_cb and gate readiness on the opmode ack. */
+    radio_mini_sys_send(NULL, 0);
     return 0;
 }
 
@@ -251,7 +289,10 @@ void radio_mini_poll(void) {
 }
 
 bool radio_mini_work_pending(void) {
-    return s_shm.rx_used_ring[1] != s_shm.rx_avail_ring[1];
+    /* Same empty/non-empty condition the poll loop uses (poll_rx compares
+     * the ring *indices*); the old check compared ring *elements* at a fixed
+     * slot and never reflected real queue depth. */
+    return s_shm.rx_used_idx != s_shm.rx_avail_idx;
 }
 
 int radio_mini_hci_send(const uint8_t *data, uint16_t len) {
@@ -272,11 +313,41 @@ int radio_mini_acl_send(uint16_t conn_handle, const uint8_t *data, uint16_t len)
 }
 
 int radio_mini_sys_send(const uint8_t *data, uint16_t len) {
-    (void)data;
-    (void)len;
+    /* System requests ride the same RPMsg vring as HCI; the first payload
+     * byte discriminates (0xE0 = SYS_REQ, am_devices_510L_radio.h). With no
+     * caller-built frame, send the SET_RSS_OPMODE(NP) request whose framing
+     * the vendor uses (am_devices_510L_radio_set_rss_opmode):
+     *   [type=0xE0][opcode=0x00][size=1 LE][mode=NP(1)] = e0 00 01 00 01 */
+    uint8_t frame[5];
+    const uint8_t *payload;
+    uint16_t frame_len;
+    if (data != NULL && len > 0) {
+        payload = data;
+        frame_len = len;
+    } else {
+        frame[0] = IPC_PKT_SYS_REQ;
+        frame[1] = IPC_SYS_OP_SET_RSS_OPMODE;
+        frame[2] = 1; /* payload length, LE */
+        frame[3] = 0;
+        frame[4] = IPC_RSS_OPMODE_NP;
+        payload = frame;
+        frame_len = sizeof(frame);
+    }
+    send_rpmsg(payload, frame_len);
     return 0;
 }
 
 void radio_mini_set_tx_power(int8_t dbm) {
-    (void)dbm;
+    /* Ambiq vendor HCI: HCI_VSC_SET_TX_POWER_LEVEL_CFG_CMD_OPCODE 0xFC83,
+     * one parameter byte = the txPowerLevel_t encoding (the 510L radio
+     * encodes dBm directly: 0xFB = -5 dBm .. 0x07 = +7 dBm) — same command
+     * HciVscUpdateTxpwrLevel() sends (hci_drv_510L_radio.c) and what the
+     * Cordio image sets to +4 dBm (ble_peripheral.c). */
+    uint8_t frame[5];
+    frame[0] = 0x01; /* H4 HCI command */
+    frame[1] = 0x83; /* opcode 0xFC83, LE */
+    frame[2] = 0xFC;
+    frame[3] = 0x01;         /* parameter total length */
+    frame[4] = (uint8_t)dbm; /* txPowerLevel_t / dBm */
+    send_rpmsg(frame, sizeof(frame));
 }

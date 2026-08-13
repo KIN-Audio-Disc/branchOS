@@ -1,4 +1,14 @@
 # Cordio BLE host and Apollo510L RPMsg transport — SDK 5.2.0 native.
+#
+# AP510_BLE_HOST selects the host stack (CMakeLists.txt option, default
+# "cordio"):
+#   cordio   -> the vendored Cordio WSF/ble-host + Ambiq OpenAMP transport
+#               (ap510_ble_stack, exactly as before — docs/BLE_MIGRATION.md)
+#   miniBLE  -> the standalone miniBLE host (ports/miniBLE/): zero Cordio /
+#               WSF / ns-ble / OpenAMP / uECC sources are compiled. The
+#               raw-register transport radio_mini.c is built unconditionally
+#               by ports/miniBLE/CMakeLists.txt, which is what we want.
+if(NOT AP510_BLE_HOST STREQUAL "miniBLE")
 set(AP510_BLE_CORDIO_ROOT
     "${CMAKE_CURRENT_LIST_DIR}/../vendor/cordio/cordio")
 set(AP510_BLE_UECC_ROOT
@@ -150,7 +160,26 @@ set_source_files_properties(
 set_source_files_properties(
     "${AP510_BLE_WRAPPER_ROOT}/src/ns_ble.c"
     PROPERTIES COMPILE_DEFINITIONS
-        "HciVscSetRfPowerLevelEx=ap510_ble_tx_power_compat"
+        "HciVscSetRfPowerLevelEx=ap510_ble_tx_power_compat"  # pragma: allowlist secret
     COMPILE_OPTIONS
         "-w;-include;${CMAKE_CURRENT_LIST_DIR}/../ports/cordio/nsx_ble_compat.h"
 )
+
+else()
+    # ---- miniBLE host stack (ports/miniBLE/) -------------------------------
+    # The miniBLE CMakeLists defines a `miniBLE` STATIC library (radio_mini.c
+    # included unconditionally — the raw-register transport). Inherit the SoC
+    # compile flags so the library is built for the same Cortex-M55 ABI as the
+    # app, and keep the host-test warning parity (-Wall -Wextra -Wpedantic).
+    add_subdirectory(
+        "${CMAKE_CURRENT_LIST_DIR}/../ports/miniBLE"
+        "${CMAKE_CURRENT_BINARY_DIR}/miniBLE")
+    target_link_libraries(miniBLE PUBLIC ap510::board_flags ap510::cmsis_core)
+    target_compile_options(miniBLE PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    # GCC -O3 object-size analysis false positives on VLA-backed memcpy in
+    # the pre-existing BR/EDR sources (sdp_client.c / l2cap_classic.c —
+    # compile/link-only components, BLE_MIGRATION.md §1.2). Suppressed at
+    # library level because source properties set here cannot reach the
+    # subdirectory's target; -Werror stays on for every other warning class.
+    target_compile_options(miniBLE PRIVATE -Wno-array-bounds -Wno-stringop-overflow)
+endif()

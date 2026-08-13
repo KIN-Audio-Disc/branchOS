@@ -59,10 +59,18 @@ def synthesize_missing_entries(missing, template):
     if src_index is None:
         return []
     entries = []
+    root = pathlib.Path(__file__).resolve().parents[1]
     for source in missing:
         cloned = list(parts)
         cloned[src_index + 1] = str(source)
-        if not any(p.startswith("-DAP510_ENABLE_AIC3204") for p in cloned):
+        if source.name == "ble_mini_host.c":
+            # miniBLE host integration (gated by AP510_BLE_HOST=miniBLE): the
+            # Cordio template lacks the miniBLE include dir and the host define.
+            if not any(p == f"-I{root}/ports/miniBLE" for p in cloned):
+                cloned.insert(1, f"-I{root}/ports/miniBLE")
+            if not any(p.startswith("-DAP510_BLE_HOST_MINI") for p in cloned):
+                cloned.insert(1, "-DAP510_BLE_HOST_MINI=1")
+        elif not any(p.startswith("-DAP510_ENABLE_AIC3204") for p in cloned):
             cloned.insert(1, "-DAP510_ENABLE_AIC3204=1")
         entries.append(
             {

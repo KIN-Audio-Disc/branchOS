@@ -1298,6 +1298,72 @@ static void test_smp_lesc_hook(void) {
     smp_mini_handle_le_meta(0x0E, dhkey_params, 33);
 }
 
+/* ========== P0 ADVERTISING + TRANSPORT GATE TESTS ========== */
+
+/* Scan the mock-captured HCI TX for a command with the given opcode whose
+ * payload (bytes after the 2-byte opcode) contains `needle`. */
+static int hci_tx_payload_contains(uint16_t opcode, const uint8_t *needle, uint16_t needle_len) {
+    for (int i = 0; i < mock_radio_hci_send_count(); i++) {
+        const mock_pkt_t *p = mock_radio_hci_at(i);
+        if (p == NULL || p->len < 2)
+            continue;
+        uint16_t got = p->data[0] | (p->data[1] << 8);
+        if (got != opcode)
+            continue;
+        for (uint16_t j = 2; j + needle_len <= p->len; j++) {
+            if (memcmp(p->data + j, needle, needle_len) == 0)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* mini_ble_adv_start() must actually populate the advertisement: LE Set
+ * Advertising Data (0x2008) carries the 128-bit KDP service UUID, LE Set
+ * Scan Response Data (0x2009) carries the local name (gap 2.1 in
+ * BLE_MIGRATION.md). */
+static void test_adv_data_uuid_and_name(void) {
+    mock_radio_reset();
+    hci_mini_init(test_evt_cb);
+    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_adv_start(200), MINI_BLE_OK);
+
+    ASSERT_EQ(hci_tx_payload_contains(0x2008, mini_ble_adv_uuid128, sizeof(mini_ble_adv_uuid128)),
+              1);
+    ASSERT_EQ(hci_tx_payload_contains(0x2009, (const uint8_t *)"AP510DL-BLE", 10), 1);
+}
+
+/* radio_mini_work_pending() is the idle/WFI gate: false when the rings are
+ * empty, true when the radio has work, false again once polled. Driven
+ * through the mock's injection state. */
+static void test_radio_work_pending_gate(void) {
+    mock_radio_reset();
+    hci_mini_init(test_evt_cb);
+    radio_mini_init(hci_mini_radio_rx, NULL);
+
+    /* Empty rings: the gate reports no work. */
+    ASSERT(!radio_mini_work_pending());
+
+    /* An injected event makes the gate report work until it is polled. */
+    uint8_t evt[] = {0x0E, 0x04, 0x01, 0x00, 0x00, 0x00};
+    mock_radio_inject_evt(evt, sizeof(evt));
+    ASSERT(radio_mini_work_pending());
+    mock_radio_poll();
+    ASSERT(!radio_mini_work_pending());
+}
+
+/* mini_ble_init() must store the device name it is given so the scan
+ * response built by mini_ble_adv_start() advertises exactly that name. */
+static void test_init_stores_adv_name(void) {
+    mock_radio_reset();
+    hci_mini_init(test_evt_cb);
+    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_adv_start(200), MINI_BLE_OK);
+
+    const uint8_t name[] = "AP510DL-BLE";
+    ASSERT_EQ(hci_tx_payload_contains(0x2009, name, sizeof(name) - 1), 1);
+}
+
 /* ========== MAIN ========== */
 
 int main(void) {
@@ -1365,6 +1431,11 @@ int main(void) {
     printf("\n--- End-to-End Scenarios ---\n");
     TEST("scenario_adv_connect", test_scenario_adv_connect_disconnect);
     TEST("scenario_conn_handle", test_scenario_connection_handle);
+
+    printf("\n--- P0 Advertising + Transport Gate ---\n");
+    TEST("adv_data_uuid_and_name", test_adv_data_uuid_and_name);
+    TEST("radio_work_pending_gate", test_radio_work_pending_gate);
+    TEST("init_stores_adv_name", test_init_stores_adv_name);
 
     printf("\n=== Results: %d passed, %d failed ===\n\n", s_passed, s_failed);
     return s_failed > 0 ? 1 : 0;

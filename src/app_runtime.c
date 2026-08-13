@@ -39,12 +39,19 @@
 #include "timers.h"
 #include "wasm_engine.h"
 
+#if defined(AP510_BLE_HOST_MINI)
+/* miniBLE host (AP510_BLE_HOST=miniBLE): standalone LE host + raw-register
+ * transport — no Cordio/WSF/ns-ble headers or symbols in this image. */
+#include "ble_mini_host.h"
+#include "miniBLE.h"
+#else
 /* Cordio headers are not self-contained; wsf_types.h must come first. */
 /* clang-format off */
 #include "wsf_types.h"
 #include "wsf_os.h"
 #include "wsf_timer.h"
 /* clang-format on */
+#endif
 
 /*
  * Task topology (priority high → low):
@@ -450,18 +457,35 @@ static void render_frame(void) {
      * am_hal_systick_count() subtraction underflows. */
     if (g_frame_count - s_last_render_log >= 30U) {
         const kdp_transport_t *kdp_transport = kdp_stream_transport();
+        unsigned int ble_conn;
+        unsigned int ble_drops;
+        unsigned int ble_streak;
+        unsigned int ble_resets;
+        unsigned int ble_stale;
         s_last_render_log = g_frame_count;
+#if defined(AP510_BLE_HOST_MINI)
+        /* miniBLE image: no Cordio recovery counters yet (P0 advertising
+         * only); report the connection count from the miniBLE host. */
+        ble_conn = (unsigned int)mini_ble_connection_count();
+        ble_drops = 0U;
+        ble_streak = 0U;
+        ble_resets = 0U;
+        ble_stale = 0U;
+#else
+        ble_conn = (unsigned int)ap510_ble_connection_count();
+        ble_drops = (unsigned int)ap510_ble_conn_drops();
+        ble_streak = (unsigned int)ap510_ble_conn_drop_streak();
+        ble_resets = (unsigned int)ap510_ble_controller_resets();
+        ble_stale = (unsigned int)ap510_ble_conn_stale_resets();
+#endif
         printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u / cp-drop %u, "
                "ble conn %u / drop %u / streak %u / reset %u (stale %u)\r\n",
                (unsigned int)g_frame_count, (unsigned int)xTaskGetTickCount(),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_dropped),
                (unsigned int)(kdp_transport == NULL ? 0U : kdp_transport->frames_completed),
                (unsigned int)kdp_stream_frames_overflowed(),
-               (unsigned int)kdp_stream_frames_dropped_for_checkpoint(),
-               (unsigned int)ap510_ble_connection_count(), (unsigned int)ap510_ble_conn_drops(),
-               (unsigned int)ap510_ble_conn_drop_streak(),
-               (unsigned int)ap510_ble_controller_resets(),
-               (unsigned int)ap510_ble_conn_stale_resets());
+               (unsigned int)kdp_stream_frames_dropped_for_checkpoint(), ble_conn, ble_drops,
+               ble_streak, ble_resets, ble_stale);
     }
 #endif
 }
@@ -508,11 +532,12 @@ static void display_task(void *context) {
 /* ── ble_task (priority 4) ──────────────────────────────────────────────── */
 
 /*
- * Cordio BLE host dispatch + KDP drain.
+ * BLE host dispatch + KDP drain.
  *
- * Rendering has moved to display_task.  This task only runs the Cordio
- * stack dispatcher and services BLE events.  KDP notify callbacks that
- * drain the encoded frame run on this task; every transition into the
+ * Rendering has moved to display_task.  This task only runs the BLE host
+ * dispatcher (Cordio/WSF for AP510_BLE_HOST=cordio, miniBLE for
+ * AP510_BLE_HOST=miniBLE) and services BLE events.  KDP notify callbacks
+ * that drain the encoded frame run on this task; every transition into the
  * shared stream state is serialised with display_task by the KDP stream
  * lock (FreeRTOS critical section, src/kdp_lock.c), so the transport
  * never sees a half-updated frame or an arena reused while it is
@@ -523,19 +548,36 @@ static void ble_task(void *context) {
 
     kdp_stream_init(APP_INITIAL_ATT_MTU);
 
+#if defined(AP510_BLE_HOST_MINI)
+    /* miniBLE host (P0): init + start the advertising-only profile; the
+     * ADV_STARTED callback prints the HIL marker. */
+    g_ble_ok = (ble_mini_host_init() == 0);
+    if (g_ble_ok) {
+        printf("[INFO] BLE up; advertising as %s\r\n", BLE_MINI_HOST_NAME);
+    } else {
+        printf("[ERROR] BLE init failed; continuing without BLE\r\n");
+    }
+#else
     g_ble_ok = (ap510_ble_init() == AP510_BLE_OK);
     if (g_ble_ok) {
         printf("[INFO] BLE up; KDP mirror advertising\r\n");
     } else {
         printf("[ERROR] BLE init failed; continuing without the mirror\r\n");
     }
+#endif
 
     for (;;) {
-        if (g_ble_ok)
+        if (g_ble_ok) {
+#if defined(AP510_BLE_HOST_MINI)
+            mini_ble_poll();
+            mini_ble_idle();
+#else
             ap510_ble_poll();
+#endif
+        }
         /*
-         * One tick of slack. WSF timers have millisecond resolution and the
-         * loop paces the Cordio dispatcher without adding meaningful latency.
+         * One tick of slack. Timers have millisecond resolution and the
+         * loop paces the dispatcher without adding meaningful latency.
          */
         vTaskDelay(1U);
     }

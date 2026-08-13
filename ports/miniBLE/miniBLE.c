@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "miniBLE.h"
-#include "gatt_mini.h"
-#include "hci_mini.h"
-#include "le_audio_services.h"
-#include "radio_mini.h"
-#include "smp_mini.h"
-#include "mini_cig.h"
-#include "mini_iso.h"
-#include "l2cap_classic.h"
 #include "avdtp.h"
 #include "avrcp_target.h"
+#include "gatt_mini.h"
+#include "hci_mini.h"
+#include "l2cap_classic.h"
+#include "le_audio_services.h"
+#include "mini_cig.h"
+#include "mini_iso.h"
+#include "radio_mini.h"
+#include "smp_mini.h"
 
 /* HCI event code constants used by the event handler */
 #define HCI_EVT_CMD_COMPLETE 0x0E
@@ -66,6 +66,18 @@ static uint8_t s_status_value[64];
 static uint8_t s_command_value[20];
 
 static const char s_device_name[] = "KIN Media";
+
+/* Device name passed to mini_ble_init(), copied so the scan response in
+ * mini_ble_adv_start() can advertise exactly what the app configured. */
+static char s_adv_name[MINI_BLE_ADV_NAME_MAX];
+static uint8_t s_adv_name_len;
+
+/* 128-bit KDP service UUID 19b10000-0000-537e-4f6c-d104768a1214, in
+ * little-endian wire order (BT Core Spec Vol 3 Part C §11.1). Advertised in
+ * the P0 advertising data so scanners can discover the service by UUID. */
+const uint8_t mini_ble_adv_uuid128[16] = {
+    0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1, 0x6C, 0x4F, 0x7E, 0x53, 0x00, 0x00, 0x00, 0x00, 0xB1, 0x19,
+};
 static const smp_config_t s_smp_config = {
     .io_caps = SMP_IO_CAP_NO_INPUT_NO_OUTPUT,
     .oob_flag = 0,
@@ -194,7 +206,8 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
     }
     /* ---- BR/EDR events ---- */
     case 0x03: { /* Connection Complete */
-        if (len < 12) break;
+        if (len < 12)
+            break;
         uint8_t status = evt[1];
         uint16_t ch = evt[3] | (evt[4] << 8);
         if (status == 0) {
@@ -203,31 +216,37 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             app_evt.type = MINI_BLE_EVT_BR_EDR_CONNECTED;
             app_evt.conn_handle = ch;
             app_evt.status = status;
-            if (s_app_cb) s_app_cb(&app_evt);
+            if (s_app_cb)
+                s_app_cb(&app_evt);
         }
         break;
     }
     case 0x04: { /* Connection Request */
-        if (len < 11) break;
+        if (len < 11)
+            break;
         memcpy(app_evt.bd_addr, evt + 1, 6);
         /* Auto-accept: role=0x00 (become slave), allow all packet types */
         hci_accept_connection_request(evt + 1, 0x00);
         app_evt.type = MINI_BLE_EVT_BR_EDR_ACCEPT_REQ;
-        if (s_app_cb) s_app_cb(&app_evt);
+        if (s_app_cb)
+            s_app_cb(&app_evt);
         break;
     }
     case 0x08: { /* Encryption Change */
-        if (len < 5) break;
+        if (len < 5)
+            break;
         /* status, connection_handle(2), encryption_enabled */
         break;
     }
     case 0x17: { /* Link Key Request */
-        if (len < 7) break;
+        if (len < 7)
+            break;
         /* Reply with negative reply (no stored key) — triggers SSP */
         hci_link_key_request_neg_reply(evt + 1);
         app_evt.type = MINI_BLE_EVT_BR_EDR_LINK_KEY_REQ;
         memcpy(app_evt.bd_addr, evt + 1, 6);
-        if (s_app_cb) s_app_cb(&app_evt);
+        if (s_app_cb)
+            s_app_cb(&app_evt);
         break;
     }
     case 0x18: { /* Link Key Notification */
@@ -235,31 +254,37 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         break;
     }
     case 0x22: { /* Inquiry Result with RSSI */
-        if (len < 15) break;
+        if (len < 15)
+            break;
         /* num_responses, bd_addr(6), page_scan_rep, page_scan_period, page_scan_mode,
          * cod(3), clock_offset(2), rssi */
         app_evt.type = MINI_BLE_EVT_BR_EDR_INQUIRY_RESULT;
         memcpy(app_evt.bd_addr, evt + 2, 6);
         app_evt.value_len = evt[1]; /* num_responses */
-        if (s_app_cb) s_app_cb(&app_evt);
+        if (s_app_cb)
+            s_app_cb(&app_evt);
         break;
     }
     case 0x31: { /* IO Capability Request */
-        if (len < 7) break;
+        if (len < 7)
+            break;
         /* Reply with NoInput/NoOutput (Just Works) */
         hci_io_capability_request_reply(evt + 1, 0x03, 0x00, 0x00);
         app_evt.type = MINI_BLE_EVT_BR_EDR_IO_CAP_REQ;
         memcpy(app_evt.bd_addr, evt + 1, 6);
-        if (s_app_cb) s_app_cb(&app_evt);
+        if (s_app_cb)
+            s_app_cb(&app_evt);
         break;
     }
     case 0x33: { /* User Confirmation Request */
-        if (len < 10) break;
+        if (len < 10)
+            break;
         /* Auto-confirm (Just Works) */
         hci_user_confirmation_request_reply(evt + 1);
         app_evt.type = MINI_BLE_EVT_BR_EDR_USER_CONFIRM;
         memcpy(app_evt.bd_addr, evt + 1, 6);
-        if (s_app_cb) s_app_cb(&app_evt);
+        if (s_app_cb)
+            s_app_cb(&app_evt);
         break;
     }
     case 0x36: { /* Simple Pairing Complete */
@@ -269,7 +294,8 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             app_evt.status = evt[1];
             memcpy(app_evt.bd_addr, evt + 2, 6);
         }
-        if (s_app_cb) s_app_cb(&app_evt);
+        if (s_app_cb)
+            s_app_cb(&app_evt);
         break;
     }
     case HCI_EVT_CMD_COMPLETE:
@@ -304,7 +330,21 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     } else {
         gatt_mini_set_device_name(s_device_name);
     }
+    /* Remember the name for the scan response (mini_ble_adv_start). */
+    {
+        const char *name = device_name ? device_name : s_device_name;
+        s_adv_name_len =
+            (uint8_t)(strlen(name) < sizeof(s_adv_name) ? strlen(name) : sizeof(s_adv_name) - 1);
+        memcpy(s_adv_name, name, s_adv_name_len);
+    }
 
+#if defined(MINI_BLE_HOST_TEST)
+    /* Host test: the mock radio cannot answer synchronous command-completes
+     * (radio_mini_init resets its injection queue), so the controller
+     * bring-up reset/buffer-size handshakes would stall on their timeouts.
+     * The mock has no controller state to reset; skip the sync round-trips
+     * and keep the async setup commands below. */
+#else
     hci_cmd_complete_t rsp;
     ret = hci_send_cmd_sync(0x0C03, NULL, 0, &rsp, 2000);
     if (ret != 0)
@@ -314,6 +354,7 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     hci_le_set_event_mask(evt_mask);
 
     hci_le_read_buffer_size(NULL, NULL);
+#endif
 
     uint8_t random_addr[6] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB};
     hci_le_set_random_addr(random_addr);
@@ -381,7 +422,37 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
     uint16_t interval = (interval_ms * 1000) / 625;
     if (interval < 32)
         interval = 32;
-    int ret = hci_le_set_adv_params(interval, interval, 0, 0, 0, NULL, 0x07, 0);
+
+    /* Advertising data: flags (LE General Discoverable | BR/EDR Not
+     * Supported) + the 128-bit KDP service UUID so the advertisement is
+     * discoverable by name and by service (gap 2.1 in BLE_MIGRATION.md). */
+    uint8_t adv_data[31];
+    uint8_t adv_len = 0;
+    adv_data[adv_len++] = 0x02; /* AD length */
+    adv_data[adv_len++] = 0x01; /* AD type: Flags */
+    adv_data[adv_len++] = 0x06; /* LE General Discoverable | BR/EDR Not Supported */
+    adv_data[adv_len++] = 0x11; /* AD length (1 + 16) */
+    adv_data[adv_len++] = 0x07; /* AD type: Complete List of 128-bit Service UUIDs */
+    memcpy(&adv_data[adv_len], mini_ble_adv_uuid128, sizeof(mini_ble_adv_uuid128));
+    adv_len += (uint8_t)sizeof(mini_ble_adv_uuid128);
+
+    int ret = hci_le_set_adv_data(adv_data, adv_len);
+    if (ret != 0)
+        return MINI_BLE_ERR_HCI;
+
+    /* Scan response: complete local name (the name stored by
+     * mini_ble_init()). */
+    if (s_adv_name_len > 0) {
+        uint8_t scan_rsp[MINI_BLE_ADV_NAME_MAX + 2];
+        scan_rsp[0] = (uint8_t)(s_adv_name_len + 1); /* AD length */
+        scan_rsp[1] = 0x09;                          /* AD type: Complete Local Name */
+        memcpy(&scan_rsp[2], s_adv_name, s_adv_name_len);
+        ret = hci_le_set_scan_rsp_data(scan_rsp, (uint8_t)(s_adv_name_len + 2));
+        if (ret != 0)
+            return MINI_BLE_ERR_HCI;
+    }
+
+    ret = hci_le_set_adv_params(interval, interval, 0, 0, 0, NULL, 0x07, 0);
     if (ret != 0)
         return MINI_BLE_ERR_HCI;
     ret = hci_le_set_adv_enable(true);

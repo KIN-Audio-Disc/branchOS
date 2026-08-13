@@ -82,7 +82,7 @@ counter.
 
 ## GATT peripheral
 
-The firmware advertises as `AP510DL-BLE` and exposes:
+The firmware advertises as `KIN Media` and exposes:
 
 | Item | UUID / behavior |
 | --- | --- |
@@ -226,7 +226,7 @@ The final command must produce no matches. Hardware completion additionally
 requires a connected J-Link and host BLE adapter. The combined hardware test
 flashes the application, waits for the runtime host's real advertising-start
 indication (Cordio today; miniBLE after the migration), discovers
-`AP510DL-BLE`, connects and pairs, validates the service layout,
+`KIN Media`, connects and pairs, validates the service layout,
 receives a status notification, then writes and reads back the encrypted
 fixed-length command characteristic:
 
