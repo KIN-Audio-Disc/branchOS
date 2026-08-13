@@ -13,7 +13,7 @@ to re-read the whole repo.
 
 Canonical top-level dirs: `src/`, `tests/`, `tools/`, `docs/`, `ghidra/`,
 `ports/`, `desktop/`, `ios/`, `sketches/`. App firmware is Cortex-M55
-(FreeRTOS, NemaGFX, WAMR); the BLE controller (`ap510l_cm4`) is a CM4 raw
+(FreeRTOS, Gyrfalcon, WAMR); the BLE controller (`ap510l_cm4`) is a CM4 raw
 binary analyzed only in Ghidra at
 `/Users/andreasabbaszadeh/Desktop/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`
 (outside this repo).

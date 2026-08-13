@@ -5,12 +5,18 @@
  * KIN workflow layer:
  *
  *  1. `dispatch` — spawn a project subagent with a STRUCTURED CONTRACT
- *     (creates / modifies / locks / excludes / deliverables) and a hard-fail
- *     envelope: any failure surfaces as an explicit report with status, error,
- *     partial output, and deliverables verification. No silent successes.
- *  2. Failure listener — `subagents:failed` events push a structured
- *     <task-failure> message (plus a TUI error toast) into the main session
- *     so a failing background agent is never silent.
+ *     (creates / modifies / locks / excludes / deliverables), optional
+ *     workflow templates (docs | evidence | code | audit | review), and a
+ *     hard-fail envelope: any failure surfaces as an explicit report with
+ *     status, error, partial output, and deliverables verification.
+ *  2. `lsp` — clangd/ruff diagnostics on demand (main session).
+ *  3. Auto-LSP watcher — clangd on any .c/.h write in the repo.
+ *  4. Failure listener — `subagents:failed` events push a structured
+ *     <task-failure> message (rendered via the task-failure renderer) so a
+ *     failing background agent is never silent.
+ *  5. Auto-continuation — a background agent that exhausts its turn budget
+ *     mid-task is re-spawned in the background with a doubled cap and its
+ *     locks transferred (reported as `task-continued`), never as a failure.
  *
  * Foreground dispatch waits for the terminal event with a timeout; on timeout
  * or user abort the agent CONTINUES in background and the result reports its
@@ -65,6 +71,7 @@ interface ProjectAgent {
 	name: string;
 	description: string;
 	filePath: string;
+	maxTurns?: number;
 }
 
 function loadProjectAgents(cwd: string): ProjectAgent[] {
@@ -88,10 +95,13 @@ function loadProjectAgents(cwd: string): ProjectAgent[] {
 		}
 		const { frontmatter } = parseFrontmatter<Record<string, string>>(content);
 		if (!frontmatter.name && !frontmatter.description) continue;
+		const rawTurns = frontmatter.max_turns;
+		const maxTurns = rawTurns !== undefined && rawTurns !== "" ? Number(rawTurns) : undefined;
 		agents.push({
 			name: frontmatter.name ?? entry.name.replace(/\.md$/, ""),
 			description: frontmatter.description ?? "",
 			filePath,
+			...(Number.isFinite(maxTurns as number) && maxTurns ? { maxTurns } : {}),
 		});
 	}
 	return agents.sort((a, b) => a.name.localeCompare(b.name));
@@ -171,8 +181,10 @@ const DISPATCH_TEMPLATES: Record<string, string> = {
 		"Consult docs/AUDIT_2026-08-13.md and the relevant BLE/RE docs first when they bear on the question.",
 	].join(" "),
 	code: [
-		"CODE task — after editing each file run the `lsp` tool on it (fix: true to auto-format), then run the relevant tests",
-		"(`make test`, plus `make test-c-gcc` for C host-parity) and report results. Never run J-Link targets; never commit.",
+		"CODE task — after editing each file, keep format-check green via bash (subagents have no `lsp` tool):",
+		"run `.venv/bin/clang-format -i <file>` for C/C++ and `.venv/bin/ruff check --fix <file> && .venv/bin/ruff format <file>` for Python",
+		"(or `make format-check` at the end), then run the relevant tests (`make test`, plus `make test-c-gcc` for C host-parity)",
+		"and report results. Never run J-Link targets; never commit.",
 	].join(" "),
 	audit: [
 		"AUDIT task — report findings with evidence and severity (HIGH/MED/LOW); create the report file per the contract.",
@@ -650,7 +662,13 @@ export default function (pi: ExtensionAPI) {
 	// finishes — including agents whose wait was aborted/timed out). Failed
 	// agents release in the failure handler below — except turn-limited ones
 	// with progress, whose locks transfer to an auto-spawned continuation.
-	unsubscribers.push(pi.events.on("subagents:completed", (raw) => releaseLocksFor((raw as TerminalEvent).id)));
+	unsubscribers.push(
+		pi.events.on("subagents:completed", (raw) => {
+			const id = (raw as TerminalEvent).id;
+			releaseLocksFor(id);
+			dispatchMeta.delete(id); // meta is only needed until settle
+		}),
+	);
 
 	// --- Failure listener: never silent; turn-limited agents continue ----
 	unsubscribers.push(
@@ -686,6 +704,7 @@ export default function (pi: ExtensionAPI) {
 						},
 					);
 					transferLocks(e.id, reply.id);
+					dispatchMeta.delete(e.id); // copied into the continuation entry below
 					dispatchMeta.set(reply.id, { ...meta });
 					pi.sendMessage(
 						{
@@ -710,6 +729,7 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 			releaseLocksFor(e.id);
+			dispatchMeta.delete(e.id);
 			// Structured message the orchestrator LLM can parse and act on.
 			// (Renders visibly in the transcript via the task-failure renderer;
 			// pi.events handlers have no ctx, so the rendered message IS the notification.)
@@ -857,7 +877,7 @@ export default function (pi: ExtensionAPI) {
 					prompt,
 					agentType: params.agent,
 					description: params.description,
-					maxTurns: params.max_turns,
+					maxTurns: params.max_turns ?? agent.maxTurns, // effective cap: dispatch override or agent-file pin
 					locks: params.locks,
 					contract,
 					continuations: 0,
@@ -1114,14 +1134,16 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			// C/C++: pick the compile DB by source tree (shared helper).
-			const res = await clangdDiagnostics(repo, rel);
-			if ("error" in res) throw new Error(res.error);
+			// Format FIRST so the reported diagnostics describe the final file
+			// (the Python path above already fixes before checking).
 			if (fix) {
 				await runCli(path.join(repo, ".venv/bin/clang-format"), ["-i", abs], {
 					cwd: repo,
 					timeoutMs: 60000,
 				});
 			}
+			const res = await clangdDiagnostics(repo, rel);
+			if ("error" in res) throw new Error(res.error);
 			const diags = res.diags;
 			const errs = diags.filter((d) => d.severity === "E");
 			const warns = diags.filter((d) => d.severity === "W");

@@ -18,10 +18,17 @@ subagents, verify their work, and keep the repo from rotting.
    never run J-Link targets (`flash`, `run`, `hil-test`, `ble-hil-test`,
    `ble-controller-check`) — those need the physical probe outside the
    sandbox with `JLINK_ROOT=/Applications/SEGGER/JLink_V962` (see `AGENTS.md`
-   §J-Link). You verify before committing.
+   §J-Link). You verify before committing. **Run `make preflight` before
+   every push** (lint + tests + GCC-parity; also enforced by the pre-push
+   hook) and **push at the end of every session** — a multi-week unpushed
+   backlog turns CI into a bomb site.
 4. **Never trust a silent success.** A subagent that ends with no usable
    output is a failure. On any `FAILED <code>` result or failed dispatch:
    read the failure report, decide retry/re-plan/stop — never just move on.
+   Exception: a background agent that hits its turn budget with partial
+   output is **auto-continued** by the harness (a `task-continued` message
+   names the continuation id) — that is not a failure; track the
+   continuation and collect its result.
 5. **Keep context lean.** Run parallel work in background agents; consume
    their full outputs from transcripts/files on demand, keep summaries in
    context. If a doc is getting long, read the relevant section, not the whole
@@ -31,3 +38,7 @@ subagents, verify their work, and keep the repo from rotting.
    dispatch "document more functions".
 7. **Evidence over vibes.** A rename or claim without xref/decompile/call-graph
    evidence is a guess — route it back for evidence or drop it.
+8. **Prefer dispatch templates.** For common task shapes use the `dispatch`
+   `template` param (docs | evidence | code | audit | review) instead of
+   rewriting workflow rules — e.g. `code` mandates lsp-per-edit +
+   `make test-c-gcc`, `evidence` mandates cite-or-leave-open.
