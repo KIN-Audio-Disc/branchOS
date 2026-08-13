@@ -145,6 +145,82 @@ const heldLocks = new Map<string, string>();
 const activeWaitTimers = new Set<NodeJS.Timeout>();
 const unsubscribers: Array<() => void> = [];
 
+// --- Auto-continuation of turn-limited background agents -------------------
+// A background agent that exhausts its turn budget mid-task is not a
+// failure: it made progress and simply ran out of turns. On subagents:failed
+// with status "aborted", the harness spawns a fresh background continuation
+// with a doubled cap, transfers the contract locks to it, and reports the
+// continuation instead of a failure. (The package's Agent-tool resume is
+// blocking and ignores run_in_background — verified against
+// @tintinweb/pi-subagents@0.15.0 — so continuation-by-re-dispatch is the
+// non-blocking path.)
+const MAX_CONTINUATIONS = 2;
+
+interface DispatchMeta {
+	prompt: string;
+	agentType: string;
+	description?: string;
+	maxTurns?: number;
+	locks?: string[];
+	contract: Contract;
+	continuations: number;
+}
+
+const dispatchMeta = new Map<string, DispatchMeta>();
+
+function decideContinuation(
+	status: string,
+	toolUses: number | undefined,
+	result: string | undefined,
+	meta: DispatchMeta | undefined,
+): boolean {
+	if (status !== "aborted") return false; // error/stopped: real failure or user stop
+	if (!toolUses || toolUses <= 0) return false; // made no progress
+	if (!result || !result.trim()) return false; // nothing to continue from
+	if (!meta) return false; // not dispatched via our dispatch tool
+	if (meta.continuations >= MAX_CONTINUATIONS) return false; // budget of continuations spent
+	return true;
+}
+
+function buildContinuePrompt(
+	meta: DispatchMeta,
+	id: string,
+	toolUses: number | undefined,
+	result: string | undefined,
+): string {
+	const partial = (result ?? "").trim().slice(-4000);
+	return [
+		`CONTINUATION of a task interrupted by the turn limit (previous agent ${id}, ${toolUses ?? 0} tool uses).`,
+		"",
+		"Original task:",
+		meta.prompt,
+		"",
+		"Partial output from the previous run (tail, last 4000 chars — read it before doing anything):",
+		"<partial-output>",
+		partial || "(empty)",
+		"</partial-output>",
+		"",
+		"Contract: " +
+			`creates=${JSON.stringify(meta.contract.creates ?? [])} ` +
+			`modifies=${JSON.stringify(meta.contract.modifies ?? [])} ` +
+			`locks=${JSON.stringify(meta.contract.locks ?? [])} ` +
+			`excludes=${JSON.stringify(meta.contract.excludes ?? [])} ` +
+			`deliverables=${JSON.stringify(meta.contract.deliverables ?? [])}`,
+		"",
+		"CONTINUE the task from where it stopped — do not redo completed work, do not re-read " +
+			"files you already processed unless needed. Complete the deliverables and end with the " +
+			'result. If you cannot finish either, end with FAILED <error-code> and a precise "remains" list.',
+	].join("\n");
+}
+
+// Move locks held by `from` to `to` (single-writer preserved across the
+// transfer — the locks never become unowned).
+function transferLocks(from: string, to: string): void {
+	for (const [lock, holder] of heldLocks) {
+		if (holder === from) heldLocks.set(lock, to);
+	}
+}
+
 function signalRpcReady() {
 	rpcReady = true;
 	for (const resolve of readyResolvers) resolve();
@@ -503,11 +579,14 @@ function transcriptPath(
 export const __test = {
 	claimLocks,
 	releaseLocksFor,
+	transferLocks,
 	verifyDeliverables,
 	formatUsage,
 	encodeCwd,
 	transcriptPath,
 	buildDispatchPrompt,
+	buildContinuePrompt,
+	decideContinuation,
 	loadProjectAgents,
 	ERROR_STATUSES,
 	SUCCESS_STATUSES,
@@ -515,6 +594,7 @@ export const __test = {
 	fileInCompileDb,
 	clangdDiagnostics,
 	CLANGD_DIAG_RE,
+	MAX_CONTINUATIONS,
 };
 
 export default function (pi: ExtensionAPI) {
@@ -527,13 +607,14 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_ev, ctx) => setupCWatchers(ctx.cwd));
 
 	// --- Lock release on settle (locks stay held until the agent actually
-	// finishes — including agents whose wait was aborted/timed out) -------
+	// finishes — including agents whose wait was aborted/timed out). Failed
+	// agents release in the failure handler below — except turn-limited ones
+	// with progress, whose locks transfer to an auto-spawned continuation.
 	unsubscribers.push(pi.events.on("subagents:completed", (raw) => releaseLocksFor((raw as TerminalEvent).id)));
-	unsubscribers.push(pi.events.on("subagents:failed", (raw) => releaseLocksFor((raw as TerminalEvent).id)));
 
-	// --- Failure listener: never silent --------------------------------
+	// --- Failure listener: never silent; turn-limited agents continue ----
 	unsubscribers.push(
-		pi.events.on("subagents:failed", (raw: unknown) => {
+		pi.events.on("subagents:failed", async (raw: unknown) => {
 			const e = raw as TerminalEvent;
 			// Owned by an in-flight foreground wait: it reports inline. If that
 			// wait was aborted/timed out, ownership was relinquished (the entry
@@ -542,6 +623,53 @@ export default function (pi: ExtensionAPI) {
 			// Already claimed (foreground onFailed, or a duplicate emit).
 			if (failureClaims.has(e.id)) return;
 			failureClaims.add(e.id);
+
+			// Turn-limited with progress → auto-continue in background instead
+			// of failing. Locks transfer to the continuation; the failure path
+			// below only runs when there is nothing to continue.
+			const meta = dispatchMeta.get(e.id);
+			if (decideContinuation(e.status, e.toolUses, e.result, meta) && meta) {
+				const nextTurns = Math.min((meta.maxTurns ?? 30) * Math.pow(2, meta.continuations + 1), 240);
+				meta.continuations += 1;
+				try {
+					// Spawn BEFORE releasing e.id's locks — single-writer stays
+					// held across the hand-off, so no concurrent dispatch can
+					// claim the resource mid-transition.
+					const reply = await rpcSpawn(
+						pi,
+						meta.agentType,
+						buildContinuePrompt(meta, e.id, e.toolUses, e.result),
+						{
+							description: `cont#${meta.continuations}: ${meta.description ?? meta.agentType}`,
+							isBackground: true,
+							maxTurns: nextTurns,
+						},
+					);
+					transferLocks(e.id, reply.id);
+					dispatchMeta.set(reply.id, { ...meta });
+					pi.sendMessage(
+						{
+							customType: "task-continued",
+							content:
+								`Agent ${e.id} (${e.type}) hit its turn budget after ${e.toolUses} tool uses ` +
+								`with partial output — auto-continued in background as ${reply.id} ` +
+								`(cont ${meta.continuations}/${MAX_CONTINUATIONS}, maxTurns ${nextTurns}). Locks transferred.`,
+							display: true,
+							details: {
+								parent: e.id,
+								child: reply.id,
+								continuation: meta.continuations,
+								maxTurns: nextTurns,
+							},
+						},
+						{ deliverAs: "followUp", triggerTurn: false },
+					);
+					return; // locks now belong to the continuation
+				} catch {
+					// Continuation spawn failed — fall through to the failure report.
+				}
+			}
+			releaseLocksFor(e.id);
 			// Structured message the orchestrator LLM can parse and act on.
 			// (Renders visibly in the transcript via the task-failure renderer;
 			// pi.events handlers have no ctx, so the rendered message IS the notification.)
@@ -677,6 +805,17 @@ export default function (pi: ExtensionAPI) {
 				for (const lock of params.locks ?? []) {
 					if (heldLocks.get(lock) === lockToken) heldLocks.set(lock, id);
 				}
+				// Remember the dispatch so a turn-limited background agent can be
+				// auto-continued (same contract, doubled cap) instead of failing.
+				dispatchMeta.set(id, {
+					prompt,
+					agentType: params.agent,
+					description: params.description,
+					maxTurns: params.max_turns,
+					locks: params.locks,
+					contract,
+					continuations: 0,
+				});
 			} catch (err) {
 				releaseLocksFor(lockToken);
 				throw new Error(`dispatch spawn failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1055,6 +1194,20 @@ export default function (pi: ExtensionAPI) {
 		const shown = expanded ? rest : rest.slice(0, 8);
 		if (shown.length > 0) body += `\n${theme.fg("toolOutput", shown.join("\n"))}`;
 		if (!expanded && rest.length > 8) body += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
+		return new Text(body, 0, 0);
+	});
+
+	// --- task-continued message renderer ---------------------------------
+	pi.registerMessageRenderer("task-continued", (message, { expanded }, theme) => {
+		const data = (message as any).details as Record<string, any> | undefined;
+		let body = `${theme.fg("warning", theme.bold("↻ Agent continued"))}`;
+		if (data?.child) body += ` ${theme.fg("accent", data.child)}`;
+		if (data?.continuation) body += ` ${theme.fg("dim", `(cont ${data.continuation})`)}`;
+		if (data?.parent) body += `\n${theme.fg("dim", `parent: ${data.parent}`)}`;
+		const text = typeof message.content === "string" ? message.content : "";
+		const tail = text.split("\n").slice(0, 6).join("\n");
+		body += `\n${theme.fg("dim", expanded ? text : tail)}`;
+		if (!expanded && text.split("\n").length > 6) body += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
 		return new Text(body, 0, 0);
 	});
 

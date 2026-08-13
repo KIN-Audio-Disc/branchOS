@@ -4,7 +4,7 @@ tools: read, grep, find, ls, bash
 extensions: false
 model: opencode-go/deepseek-v4-flash
 thinking: high
-max_turns: 30
+max_turns: 60
 prompt_mode: replace
 ---
 

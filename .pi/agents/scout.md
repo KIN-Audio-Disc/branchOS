@@ -3,7 +3,7 @@ description: Fast read-only codebase recon. Finds files, traces calls, summarize
 tools: read, grep, find, ls, bash, ext:pi-web-access/web_search, ext:pi-web-access/fetch_content
 model: opencode-go/deepseek-v4-flash
 thinking: high
-max_turns: 15
+max_turns: 25
 prompt_mode: replace
 ---
 

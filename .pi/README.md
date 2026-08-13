@@ -30,6 +30,11 @@ template. Serves this project exclusively.
     any `.c`/`.h` write (any tool or agent; file-system level) and surfaces
     a compact, non-interrupting clangd diagnostics summary in-session
     (custom type `lsp-diagnostics`). Clean edits stay silent.
+  - Auto-continuation — a background agent that exhausts its turn budget
+    mid-task (`aborted`, made progress, partial output) is **not** a
+    failure: the harness spawns a fresh background continuation with a
+    doubled turn cap, transfers the contract locks to it, and reports
+    `task-continued` instead of `task-failure` (max 2 continuations).
   - `.clangd` — points clangd at the firmware compile DB plus the
     arm-none-eabi newlib include path, killing the classic `printf
     undeclared` noise on this freestanding target. Requires clangd
@@ -103,6 +108,13 @@ First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
   append `--approve` (or accept trust in interactive mode once).
 - **"pi-subagents is not ready"** from dispatch — the package isn't installed
   or loaded in this session; check `.pi/settings.json` packages.
+- **Agent tool `resume` blocks the session ("Working…") even with
+  `run_in_background: true`** — a bug in `@tintinweb/pi-subagents@0.15.0`
+  (the resume branch never checks `runInBackground`; upstream is at the
+  latest version with no fix). Don't use `Agent` resume in orchestrator
+  flows: dispatch is the non-blocking path — turn-limited background agents
+  are auto-continued, and a completed agent's work is retrieved with
+  `get_subagent_result`.
 - **J-Link / HIL** — agents never run J-Link targets (sandbox rules in
   `AGENTS.md`); the orchestrator runs them with
   `JLINK_ROOT=/Applications/SEGGER/JLink_V962` outside the sandbox.
