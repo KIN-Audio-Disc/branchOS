@@ -8,5 +8,6 @@
   "outputTranscript": true,
   "scopeModels": true,
   "maxSubagentDepth": 1,
-  "strictAgentFiles": true
+  "strictAgentFiles": true,
+  "widgetMode": "off"
 }
