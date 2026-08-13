@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-09
+Last updated: 2026-08-13
 
 ## Platform
 
@@ -208,3 +208,24 @@ is focused on the KIN music player and audio DSP pipeline.
 - **Desktop auto-reconnect.** `kin_mirror.c` restarts the BLE bridge on
   `STATE socket-closed` with 1/2/4 s backoff; `kdp_ble_bridge.py` no longer
   swallows a dead link. See `docs/BLE_RADIO_RECOVERY.md` §6.1–6.2.
+
+## BLE/KDP stability arc — 2026-08-12/13
+
+- **Connection-stale watchdog (fbde13d).** The "~25 second" mirror death was
+  our own watchdog wedging a half-open connection; the watchdog now recovers
+  it (`bba270b`), and an advertising-verify watchdog re-arms advertising after
+  healthy teardown (`1243b9e`).
+- **Advertising re-arm (3f0e54a).** Advertising is re-armed when it stops, not
+  only after a disconnect.
+- **Deaf-controller detection (9ec776b).** A controller that goes deaf is
+  detected by evidence, not by waiting for an event.
+- **Notify period restored to 10 ms (f43cdee).** 4 ms wedges the controller —
+  measured on hardware. Notify cadence is the hard throughput ceiling of the
+  KDP stream, so this is what keeps the mirror responsive.
+- **KDP stream blockage fix (6aa3e54).** A frame nobody is draining is a
+  blockage, not an in-flight frame: undeliverable checkpoints are abandoned
+  after `KDP_STREAM_DRAIN_STALL_FRAMES` (30) so live frames and history
+  recording resume. Same arc: sequence-disagreement freezes (`c44594e`),
+  wrap-aware stale gate at `frame_seq` 255 (`234bf4a`), checkpoint re-arm
+  loop (`c502327`) and checkpoint priority (`bb15975`), and the single
+  encoder resolution (`6f9efee`).

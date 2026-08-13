@@ -1,6 +1,6 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-08-10
+Last updated: 2026-08-13
 Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
@@ -51,15 +51,17 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - `cover_art.c` — cover-art placeholder loader (kdp_image_store +
   display_service stub, host-tested)
 
-**WASM UI playground** (front-end dev loop) 🚧 next: design the playground SDK
+**WASM UI playground** (front-end dev loop) ✅ playground SDK designed + landed; UI concepts next
 - The on-device UI is **WASM-driven**, not a bespoke native navigation model:
   write sketches in AssemblyScript, push `.wasm` over USB CDC with hot-swap,
   and iterate in seconds — no reflashing, no C round-trips
 - Ring-tower navigation is **removed** (2026-08-10). Native UI remains only as
   the fallback drawn when no WASM sketch is present (`coverflow_ui.c`)
 - The playground SDK (the sketch API surface: canvas, input, KDP mirror hooks)
-  is where new UI concepts live — design it first, then implement concepts on
-  top of it (see **WASM hot-swap** in Phase 2)
+  is designed and landed: the host-import API in `platform/wasm/player_api.h`,
+  the WAMR wiring, and hot reload all run on hardware (commit `4018881`).
+  Remaining work is building new UI concepts on top of the SDK (see **WASM
+  hot-swap** in Phase 2)
 
 **Audio playback**
 - MP3 decode → smooth volume → I2S out
@@ -83,7 +85,7 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
   the source, no duplication)
 - Both sides keep a local baked copy, always in sync
 
-**KDP protocol** ✅ v1 running on HW; **KDP v2 + Gyrfalcon** 🚧 next (2026-08-12)
+**KDP protocol** ✅ v1 running on HW; **KDP v2 + Gyrfalcon** ✅ DONE (2026-08-12/13)
 - v1: Swift/C protocol carrying GPU-level draw instructions, retrieves
   front-end interactions over low-latency BLE. Inspiration: RDP/VNC — but
   lighter because we control the full stack. Two endpoints: KINView.swift (iOS
@@ -91,7 +93,12 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - **v2 (lockstep, desktop first, iOS last):** stateful-but-recoverable GPU
   instruction stream — sequence-numbered frames, checkpoint/resync, retained
   client state, gradient/triangle/transform/blend ops, bidirectional input
-  uplink (encoder state-sync + button events), 2M PHY + max MTU. Contract:
+  uplink (encoder state-sync + button events), 2M PHY + max MTU. **Shipped**: wire
+  frozen at `KDP_VERSION 2` (`src/kdp_protocol.h:54`); encoder/transport/stream/
+  uplink compiled into the image and wired (`src/kdp_uplink.c`, dispatched from
+  `src/ble_peripheral.c` and `src/app_runtime.c`); v2 fixtures + parity gate green;
+  live desktop mirror and device→client uplink running. Desktop shipped first; the
+  iOS mirror is the last client to land (the remaining stretch). Contract:
   `docs/KDP_V2.md`.
 - **Gyrfalcon (replaces NemaGFX):** our own graphics stack — fixed-point
   software rasteriser (identical pixels on device/desktop/iOS), NemaP GPU as

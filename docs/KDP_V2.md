@@ -1,8 +1,14 @@
 # KDP v2 — KIN Display Protocol, wire format v2
 
-**Status:** Design contract (2026-08-12). **Lockstep move:** v2 replaces v1 in
-one release — device + desktop + iOS migrate together; the v1 decoder dies in
-the same commit. Desktop lands first, iOS last.
+**Status:** **Shipped / live wire contract (2026-08-13).** v2 is implemented,
+wired into the firmware image, and running: `KDP_VERSION 2U`
+(`src/kdp_protocol.h:54`), encoder/transport/stream/uplink compiled in and
+dispatched from `src/ble_peripheral.c` and `src/app_runtime.c`, v2 fixtures +
+parity gate green, live desktop mirror and device→client uplink running.
+The iOS mirror is the last client to land. This document remains the frozen
+wire contract for the lockstep v2 move — device + desktop + iOS migrate
+together; the v1 decoder dies in the same release. Desktop landed first, iOS
+last.
 
 KDP v2 is the wire half of Gyrfalcon (see [GYRFALCON.md](GYRFALCON.md)): a
 **packet-loss-resistant, stateful-but-recoverable GPU instruction stream** over

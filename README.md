@@ -9,9 +9,11 @@ A reproducible creative sound-exploration and music-player starting point for
 the **Ambiq Apollo510D Lite EVB**. The image runs FreeRTOS, a full CMSIS-DSP
 library (FIR/biquad/FFT/MFCC, MVE-accelerated) and CMSIS-NN, a BLE
 peripheral (advertising, encrypted GATT, bond journal; miniBLE is the target
-runtime host), a sandboxed WAMR engine with transactional hot reload, NemaGFX
-at 240×240, USB-C composite (MSC + CDC), a song metadata index, verified
-J-Link flashing, tests, and memory checks.
+runtime host) mirroring the display to clients over **KDP v2** (wire frozen at
+`KDP_VERSION 2`), a sandboxed WAMR engine with transactional hot reload, the
+**Gyrfalcon** software rasteriser at 240×240 (NemaGFX stays as the rollback
+lever), USB-C composite (MSC + CDC), a song metadata index, verified J-Link
+flashing, tests, and memory checks.
 
 The normal edit/build loop is intentionally simple:
 
@@ -72,7 +74,7 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | CI and quality gate | Yes | GitHub Actions workflow included |
 | FreeRTOS | **Yes** | Preemptive Cortex-M55 scheduler; application-owned heap/tasks |
 | GPIO, I²C, SPI, UART, timers | HAL available | Higher-level wrappers are optional and not enabled |
-| WAMR / NemaGFX | **Yes** | Sandboxed UI sketch and Apollo510 GPU backend |
+| WAMR / Gyrfalcon | **Yes** | Sandboxed UI sketch on the Gyrfalcon software rasteriser (Apollo510 NemaGFX GPU stays as rollback lever) |
 | USB / PDM / AUDA1777 / MP3 | Contracts/vendor source | Hardware backends remain to be implemented and validated |
 | PSRAM | Experimental | Driver choice is not validated for this EVB |
 | Bluetooth LE (Cordio today) | **Yes** | Default build; advertising, GATT, SMP, bond journal |
@@ -120,7 +122,7 @@ The tools refuse to guess when multiple probes are connected.
 [`src/main.c`](src/main.c) initializes the Ambiq runtime, routes debug output
 to SEGGER RTT (channel 0, read directly by the J-Link — SWO/ITM is not
 functional on this board), performs and validates a real CMSIS-NN
-`arm_clamp_s8()` operation, then starts FreeRTOS, WAMR, the NemaGFX UI
+`arm_clamp_s8()` operation, then starts FreeRTOS, WAMR, the Gyrfalcon UI
 service, USB (MSC + CDC), and the BLE peripheral:
 
 ```text
@@ -137,7 +139,7 @@ The current call path is deliberately thin:
 WASM sketch
     -> bounded player API
     -> native FreeRTOS services
-    -> NemaGFX / audio backends / metadata index
+    -> Gyrfalcon / audio backends / metadata index
     -> Apollo510L HAL and DMA/IRQ layer
 ```
 

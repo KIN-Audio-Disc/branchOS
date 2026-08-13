@@ -177,6 +177,43 @@ This project follows Semantic Versioning and records user-visible changes here.
 - BLE init diagnostics (`ap510_ble_diag_stage/status`): probe-readable stage
   + status of the failing `ap510_ble_init()` step when SWO is unavailable.
 
+## 2026-08-13
+
+### Added
+
+- **ARACHNID debug framework** (`3b43563`, `24bceaa`, `80bafeb`, `0fe011e`,
+  `bc32b3b`, `477b998`): unified BLE + RTT + J-Link console direction — probe
+  and device logs correlated from one console (`make arachnid`).
+- **Project-local pi orchestrator harness** (`.pi/`, `a314d05`, `32b3443`):
+  tracked agent definitions and orchestrator extensions.
+- LSP tooling for agents: clangd diagnostics + auto-LSP on C edits
+  (`75833ca`) and host-tests compile DB export.
+
+### Changed
+
+- **miniBLE migration direction**: miniBLE replaces Cordio as the BLE runtime
+  host; the register-level RPMsg HCI transport in `radio_mini.c` is flagged the
+  highest risk and needs hardware validation before the swap.
+- Lint cleanup: `format-check` and `python-lint` green (`d957fc3`).
+
+### Fixed
+
+- **BLE connection-stale watchdog** (`bba270b`, `fbde13d`): the "~25 second"
+  mirror death was our own watchdog; it now recovers the half-open connection.
+  Advertising-verify watchdog re-arms after healthy teardown (`1243b9e`).
+- Advertising re-armed when it stops, not only after a disconnect (`3f0e54a`);
+  deaf controller detected by evidence (`9ec776b`).
+- Notify period restored to 10 ms (`f43cdee`) — 4 ms wedges the controller,
+  measured on hardware.
+- **KDP drain-blockage fix** (`6aa3e54`): a frame nobody is draining is a
+  blockage, not an in-flight frame; undeliverable checkpoints are abandoned
+  after `KDP_STREAM_DRAIN_STALL_FRAMES` (30) so live frames and history
+  recording resume.
+- Mirror-freeze fixes: sequence disagreement (`c44594e`), wrap-aware stale
+  gate at `frame_seq` 255 (`234bf4a`), checkpoint re-arm loop (`c502327`),
+  checkpoint priority (`bb15975`), and one encoder resolution for both ends
+  (`6f9efee`).
+
 ---
 
 ## Older history (pre-2026-08)
