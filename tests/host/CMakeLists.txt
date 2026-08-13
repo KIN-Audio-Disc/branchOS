@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(ap510dl_host_tests LANGUAGES C)
 
+# Export compile_commands.json so clangd (VS Code and the pi `lsp` tool)
+# can diagnose test sources with the exact host flags (-Wall -Wextra
+# -Wpedantic -Werror), not the firmware cross-compile DB.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 include(CTest)
 
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)

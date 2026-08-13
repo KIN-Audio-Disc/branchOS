@@ -1,5 +1,14 @@
 CompileFlags:
   CompilationDatabase: build/gcc-debug
+  # clangd resolves headers against its own freestanding clang-runtimes
+  # include for the arm-none-eabi target, so stdio.h/string.h etc. are
+  # "missing" (the classic `printf undeclared` noise). The GCC toolchain's
+  # newlib headers are the real libc for this target — point clangd at them.
+  # Requires `--enable-config` (VS Code's clangd extension passes it by
+  # default; CLI batch mode must pass it explicitly).
+  Add:
+    - "-isystem"
+    - "/Applications/ArmGNUToolchain/15.2.rel1/arm-none-eabi/arm-none-eabi/include"
 Diagnostics:
   UnusedIncludes: Strict
   MissingIncludes: Strict

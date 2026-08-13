@@ -38,6 +38,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, parseFrontmatter } from "@earendil-works/pi-coding-agent";
@@ -359,6 +360,111 @@ function formatTokens(n: number): string {
 	return `${Math.round(n / 1000)}k`;
 }
 
+// --- LSP diagnostics tool helpers ----------------------------------------
+// clangd batch diagnostics (`clangd --check`) with the repo's compile
+// databases: build/gcc-debug for the firmware image, build/host-tests for
+// host test sources. Python goes through the project's ruff.
+
+const CLANGD_DIAG_RE = /^([EW])\[[^\]]+\]\s+(?:\[([^\]]+)\] )?(?:Line (\d+)(?::(\d+))?): (.*)$/;
+
+interface ClangdDiag {
+	severity: "E" | "W";
+	code: string;
+	line: number;
+	col?: number;
+	message: string;
+}
+
+function runCli(
+	cmd: string,
+	args: string[],
+	opts: { cwd: string; timeoutMs: number },
+): Promise<{ code: number; stdout: string; stderr: string }> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			cmd,
+			args,
+			{ cwd: opts.cwd, timeout: opts.timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+			(err, stdout, stderr) => {
+				if (err && (err as { killed?: boolean }).killed) {
+					reject(new Error(`${cmd} timed out after ${opts.timeoutMs}ms`));
+					return;
+				}
+				const ec = (err as { code?: unknown } | null)?.code;
+				resolve({
+					code: typeof ec === "number" ? ec : err ? 1 : 0,
+					stdout: stdout ?? "",
+					stderr: stderr ?? "",
+				});
+			},
+		);
+	});
+}
+
+function parseClangdDiags(output: string): ClangdDiag[] {
+	const diags: ClangdDiag[] = [];
+	for (const raw of output.split("\n")) {
+		if (raw.startsWith("I[")) continue; // clangd info logs
+		const m = raw.match(CLANGD_DIAG_RE);
+		if (!m) continue; // internal logs (e.g. IncludeCleaner) carry no Line N
+		diags.push({
+			severity: m[1] as "E" | "W",
+			code: m[2] ?? "",
+			line: Number(m[3]),
+			col: m[4] ? Number(m[4]) : undefined,
+			message: m[5],
+		});
+	}
+	return diags;
+}
+
+function fileInCompileDb(dbPath: string, absFile: string): boolean {
+	try {
+		const escaped = absFile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		return new RegExp(`"file"\\s*:\\s*"${escaped}"`).test(fs.readFileSync(dbPath, "utf8"));
+	} catch {
+		return false;
+	}
+}
+
+// Run clangd --check on one repo-relative C/C++ file against the right
+// compile DB (firmware vs host tests). Shared by the `lsp` tool and the
+// auto-diagnostics watcher.
+type DiagResult = { diags: ClangdDiag[]; db: string } | { error: string };
+
+async function clangdDiagnostics(repo: string, rel: string): Promise<DiagResult> {
+	const hostTree = rel.startsWith("tests/") || rel.startsWith("desktop/");
+	const dbRel = hostTree
+		? "build/host-tests/compile_commands.json"
+		: "build/gcc-debug/compile_commands.json";
+	const dbPath = path.join(repo, dbRel);
+	if (!fs.existsSync(dbPath)) {
+		return {
+			error: `${dbRel} missing — run ${hostTree ? "'make test-c'" : "'make build'"} once, then retry`,
+		};
+	}
+	const abs = path.resolve(repo, rel);
+	if (!fileInCompileDb(dbPath, abs)) {
+		return {
+			error: `${rel} has no entry in ${dbRel} (not compiled into that build). ` +
+				(hostTree
+					? "The host-test DB only covers tests/ sources."
+					: "The firmware DB only covers the firmware image (src/, ports/, platform/)."),
+		};
+	}
+	const dbDir = path.join(repo, dbRel.replace("/compile_commands.json", ""));
+	const r = await runCli(
+		"clangd",
+		[
+			`--check=${abs}`,
+			`--compile-commands-dir=${dbDir}`,
+			"--enable-config", // pick up .clangd (newlib isystem for arm-none-eabi)
+		],
+		{ cwd: repo, timeoutMs: 180000 },
+	);
+	return { diags: parseClangdDiags(`${r.stdout}\n${r.stderr}`), db: dbRel };
+}
+
 function formatUsage(tokens?: TerminalEvent["tokens"]): Record<string, unknown> | undefined {
 	if (!tokens) return undefined;
 	// Real package shape is {input, output, total} — never fabricate cache/cost.
@@ -405,11 +511,20 @@ export const __test = {
 	loadProjectAgents,
 	ERROR_STATUSES,
 	SUCCESS_STATUSES,
+	parseClangdDiags,
+	fileInCompileDb,
+	clangdDiagnostics,
+	CLANGD_DIAG_RE,
 };
 
 export default function (pi: ExtensionAPI) {
 	// --- RPC readiness ------------------------------------------------
 	unsubscribers.push(pi.events.on("subagents:ready", () => signalRpcReady()));
+
+	// Auto-LSP watcher: re-anchor to the session cwd. The extension module is
+	// re-evaluated per session (old instance gets session_shutdown), so this
+	// fires exactly once per instance and needs no explicit unsubscribe.
+	pi.on("session_start", (_ev, ctx) => setupCWatchers(ctx.cwd));
 
 	// --- Lock release on settle (locks stay held until the agent actually
 	// finishes — including agents whose wait was aborted/timed out) -------
@@ -750,6 +865,199 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	// --- lsp diagnostics tool ---------------------------------------------
+	pi.registerTool({
+		name: "lsp",
+		label: "LSP diagnostics",
+		description: [
+			"Run language-server diagnostics on one file: clangd for C/C++, ruff for Python.",
+			"Firmware sources (src/, ports/) resolve against build/gcc-debug (cross compile DB); host tests (tests/*.c) against build/host-tests; Python against the project's ruff.",
+			"Requires the relevant build to have run first (make build for firmware, make test-c for host tests).",
+			"Diagnostics are advisory: make build / make test are the ground truth for firmware and host tests respectively.",
+			"Set fix:true to auto-format the file (clang-format -i for C/C++, ruff check --fix + ruff format for Python) — the same tools the make format target uses.",
+		].join(" "),
+		promptSnippet: "Run LSP diagnostics on a file (clangd for C/C++, ruff for Python)",
+		promptGuidelines: [
+			"Run lsp on a source file after editing it to catch type/static errors before a full build.",
+			"Pass fix:true to auto-format a file you edited, keeping make format-check green.",
+			"Host test files (tests/*.c) need build/host-tests/compile_commands.json — run make test-c once if the tool reports no compile command.",
+		],
+		parameters: Type.Object({
+			file: Type.String({
+				description:
+					"Repo-relative path to the file to diagnose (e.g. src/ble_peripheral.c, tests/test_player_state.c, tools/arachnid.py)",
+			}),
+			fix: Type.Optional(
+				Type.Boolean({ description: "Also auto-format the file. Default: false" }),
+			),
+		}),
+
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const repo = ctx.cwd;
+			const rel = params.file;
+			const abs = path.resolve(repo, rel);
+			if (abs !== repo && !abs.startsWith(repo + path.sep)) {
+				throw new Error(`refusing to diagnose ${rel}: resolves outside the repo`);
+			}
+			if (!fs.existsSync(abs)) throw new Error(`file not found: ${rel}`);
+			const isPy = rel.endsWith(".py");
+			const isC = /\.(c|h)$/.test(rel);
+			if (!isPy && !isC) {
+				throw new Error(`unsupported file type: ${rel} (expect .c/.h/.py)`);
+			}
+			const fix = params.fix ?? false;
+			const lines: string[] = [];
+
+			if (isPy) {
+				const ruff = path.join(repo, ".venv/bin/ruff");
+				if (fix) {
+					await runCli(ruff, ["check", "--fix", abs], { cwd: repo, timeoutMs: 60000 });
+					await runCli(ruff, ["format", abs], { cwd: repo, timeoutMs: 60000 });
+				}
+				const r = await runCli(ruff, ["check", "--output-format=concise", abs], {
+					cwd: repo,
+					timeoutMs: 60000,
+				});
+				const out = `${r.stdout}\n${r.stderr}`.trim();
+				const diags = out ? out.split("\n").filter((l) => l.includes(":")) : [];
+				lines.push(`ruff: ${diags.length === 0 ? "clean" : `${diags.length} diagnostic(s)`}`);
+				if (diags.length > 0) lines.push("", ...diags);
+				return {
+					content: [{ type: "text", text: lines.join("\n") }],
+					details: { engine: "ruff", count: diags.length, fixed: fix },
+				};
+			}
+
+			// C/C++: pick the compile DB by source tree (shared helper).
+			const res = await clangdDiagnostics(repo, rel);
+			if ("error" in res) throw new Error(res.error);
+			if (fix) {
+				await runCli(path.join(repo, ".venv/bin/clang-format"), ["-i", abs], {
+					cwd: repo,
+					timeoutMs: 60000,
+				});
+			}
+			const diags = res.diags;
+			const errs = diags.filter((d) => d.severity === "E");
+			const warns = diags.filter((d) => d.severity === "W");
+			lines.push(
+				`clangd (${res.db.replace("/compile_commands.json", "")}): ${
+					diags.length === 0
+						? "clean"
+						: `${errs.length} error(s), ${warns.length} warning(s)`
+				}`,
+			);
+			for (const d of diags) {
+				const loc = d.col !== undefined ? `${d.line}:${d.col}` : String(d.line);
+				lines.push(
+					`${d.severity === "E" ? "error" : "warning"} ${d.code ? `[${d.code}] ` : ""}${loc}: ${d.message}`,
+				);
+			}
+			return {
+				content: [{ type: "text", text: lines.join("\n") }],
+				details: { engine: "clangd", db: res.db, errors: errs.length, warnings: warns.length, fixed: fix },
+			};
+		},
+
+		renderCall(args, theme) {
+			const file = (args.file as string) ?? "...";
+			const fixNote = args.fix ? " · fix" : "";
+			return new Text(
+				theme.fg("toolTitle", theme.bold("lsp ")) +
+					theme.fg("accent", file) +
+					theme.fg("muted", fixNote),
+				0,
+				0,
+			);
+		},
+	});
+
+	// --- auto-LSP on C edits ---------------------------------------------
+	// Watches the repo's C source trees; any .c/.h write (from any tool or
+	// agent — file-system level) triggers clangd diagnostics on the changed
+	// file. Non-empty results are surfaced in-session as a compact, non-
+	// interrupting follow-up; clean edits stay silent. The `lsp` tool gives
+	// the same diagnostics on demand with optional auto-format.
+	const C_TREES = ["src", "tests", "ports", "platform"];
+	let repo = ""; // set on session_start; used by the watcher + diagnostics
+	const pendingDiags = new Map<string, number>();
+	let diagTimer: NodeJS.Timeout | undefined;
+	let cWatchers: fs.FSWatcher[] = [];
+
+	function scheduleDiagnostics(rel: string) {
+		pendingDiags.set(rel, Date.now());
+		if (diagTimer) clearTimeout(diagTimer);
+		diagTimer = setTimeout(async () => {
+			diagTimer = undefined;
+			const files = [...pendingDiags.keys()];
+			pendingDiags.clear();
+			if (files.length === 0) return;
+			const cap = files.slice(0, 3); // bound clangd cost on burst rewrites
+			const out: string[] = [];
+			for (const f of cap) {
+				const res = await clangdDiagnostics(repo, f);
+				if ("error" in res) continue; // DB missing/not compiled — silent
+				if (res.diags.length === 0) continue; // clean edit — silent
+				const errs = res.diags.filter((d) => d.severity === "E").length;
+				const warns = res.diags.length - errs;
+				out.push(`${f}: ${errs} error(s), ${warns} warning(s)`);
+				for (const d of res.diags.slice(0, 6)) {
+					out.push(`  ${d.severity === "E" ? "E" : "W"} ${d.code} ${d.line}: ${d.message}`);
+				}
+			}
+			if (out.length > 0) {
+				pi.sendMessage(
+					{
+						customType: "lsp-diagnostics",
+						content: `LSP diagnostics on recent C edit(s):\n${out.join("\n")}`,
+						display: true,
+						details: { files: cap, diagLines: out.length },
+					},
+					{ deliverAs: "followUp", triggerTurn: false },
+				);
+			}
+		}, 900);
+	}
+
+	function setupCWatchers(cwd: string) {
+		repo = cwd;
+		for (const w of cWatchers) {
+			try {
+				w.close();
+			} catch {
+				/* ignore */
+			}
+		}
+		cWatchers = [];
+		pendingDiags.clear();
+		for (const tree of C_TREES) {
+			const dir = path.join(cwd, tree);
+			if (!fs.existsSync(dir)) continue;
+			try {
+				const w = fs.watch(dir, { recursive: true }, (_ev, name) => {
+					if (!name || !/\.(c|h)$/.test(name)) return;
+					scheduleDiagnostics(path.join(tree, name));
+				});
+				w.on("error", () => {
+					/* watcher dropped (e.g. dir removed) — re-established on next session */
+				});
+				cWatchers.push(w);
+			} catch {
+				/* recursive watch unsupported — skip tree silently */
+			}
+		}
+	}
+
+	pi.registerMessageRenderer("lsp-diagnostics", (message, { expanded }, theme) => {
+		const text = typeof message.content === "string" ? message.content : "";
+		const [head, ...rest] = text.split("\n");
+		let body = `${theme.fg("warning", theme.bold("⚡ LSP"))} ${theme.fg("dim", head)}`;
+		const shown = expanded ? rest : rest.slice(0, 8);
+		if (shown.length > 0) body += `\n${theme.fg("toolOutput", shown.join("\n"))}`;
+		if (!expanded && rest.length > 8) body += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
+		return new Text(body, 0, 0);
+	});
+
 	// --- task-failure message renderer -----------------------------------
 	pi.registerMessageRenderer("task-failure", (message, { expanded }, theme) => {
 		const data = (message as any).details as Record<string, any> | undefined;
@@ -776,6 +1084,16 @@ export default function (pi: ExtensionAPI) {
 		pendingForeground.clear();
 		failureClaims.clear();
 		heldLocks.clear();
+		if (diagTimer) clearTimeout(diagTimer);
+		pendingDiags.clear();
+		for (const w of cWatchers) {
+			try {
+				w.close();
+			} catch {
+				/* ignore */
+			}
+		}
+		cWatchers = [];
 	});
 	pi.on("session_shutdown", async () => {
 		for (const unsub of unsubscribers) {

@@ -19,6 +19,21 @@ template. Serves this project exclusively.
   single-writer (conflicting concurrent dispatches are refused), the
   pi-subagents RPC protocol version is verified before spawn, and transcript
   paths in dispatch details point at the package's real tmpdir location.
+  Also LSP tooling for agents:
+  - `lsp` tool — on-demand clangd/ruff diagnostics on one file, with an
+    optional `fix:true` that auto-formats (clang-format / ruff format),
+    matching the `make format` tools. Firmware sources resolve against
+    `build/gcc-debug/compile_commands.json`, host tests against
+    `build/host-tests/compile_commands.json` (exported since 2026-08-13),
+    Python against the project venv's ruff.
+  - Auto-LSP watcher — watches `src/`, `tests/`, `ports/`, `platform/` for
+    any `.c`/`.h` write (any tool or agent; file-system level) and surfaces
+    a compact, non-interrupting clangd diagnostics summary in-session
+    (custom type `lsp-diagnostics`). Clean edits stay silent.
+  - `.clangd` — points clangd at the firmware compile DB plus the
+    arm-none-eabi newlib include path, killing the classic `printf
+    undeclared` noise on this freestanding target. Requires clangd
+    `--enable-config` (VS Code's clangd extension passes it by default).
 
 ## Agents (`.pi/agents/`)
 
