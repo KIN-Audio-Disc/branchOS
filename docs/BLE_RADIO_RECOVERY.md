@@ -780,18 +780,33 @@ What it showed was not what §6.5 was looking for.
 advances by exactly 30 per heartbeat — one per rendered frame, without a single
 exception, for the whole capture. `kdp drop` stays 0 throughout.
 
-Read literally: the device completed **no** frame transmissions at all, and
-every frame it drew was discarded because a checkpoint was in flight. The
-mirror was never going to show anything on this boot. The controller dying 16 s
-later is downstream of that, not the cause of it.
+> **Correction (same day).** The first reading of this capture — "the device
+> completed no frame transmissions, so the stream was jammed and the controller
+> death is downstream" — was wrong about the *connection*, and the log itself
+> says so: `webbleStartTimer` appears **zero** times in the whole capture, and
+> `webbleStopTimer` four times. ns_ble only starts the notify timer when a
+> client writes the CCC to enable notifications, so this client never
+> subscribed — its connect failed during discovery (`BleakError('disconnected')`
+> at 18 s). With no subscriber there is nothing to drain the stream, so
+> `complete 0` here is expected, not mysterious. Check `webbleStartTimer` before
+> reading anything into `complete` on a capture like this.
+>
+> The finding that *did* survive is the one visible before the client arrived
+> at all, below.
 
-And the jam predates the client entirely — `cp-drop` is already climbing at the
-full frame rate at 412.2 with `ble conn 0`, before anything connected. That part
-is explicable: `kdp_stream_next_chunk()` is only pumped from the notify
-callback, so with no subscriber the connect checkpoint sits in flight forever
-and `kdp_stream.c` correctly refuses to let live frames supersede it. What is
-*not* explained is why connecting a subscriber failed to drain it here, when
-the same firmware drains it in seconds on a good boot — 100 chunks/s against a
+The jam predates the client entirely — `cp-drop` is already climbing at the
+full frame rate at 412.2 with `ble conn 0`, before anything connected. Nothing
+pumps `kdp_stream_next_chunk()` except the notify callback, so with no
+subscriber the connect checkpoint sat in flight forever and `kdp_stream.c`
+dutifully refused to let live frames supersede it — dropping every frame the
+device drew, permanently, and with it every call to `history_record()`. **This
+was a real bug and is now fixed** (`KDP_STREAM_DRAIN_STALL_FRAMES`, docs/KDP_V2.md
+§3.9): a frame nobody is draining is a blockage, not an in-flight frame. On the
+device, idle `cp-drop` went from climbing at 30/s to a flat `0`.
+
+What that fix does *not* explain is why connecting a subscriber failed to drain
+a checkpoint on the boots where one did subscribe, when the same firmware drains
+it in seconds on a good boot — 100 chunks/s against a
 ~9 KiB checkpoint is a few seconds even at the 23-byte minimum MTU, and this had
 eight of them before the MTU even moved.
 

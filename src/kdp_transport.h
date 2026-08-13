@@ -65,6 +65,14 @@ typedef struct {
     uint32_t frames_completed;
     uint32_t frames_dropped;
     uint32_t frames_rejected;
+    /*
+     * Monotonic count of chunks handed out, and the only reliable "is anyone
+     * draining this?" signal available to the stream. chunk_index cannot serve
+     * that purpose: it restarts at 0 on every frame, so a stream that submits
+     * a frame per tick and never sends a chunk shows the same chunk_index
+     * forever as one that is draining perfectly.
+     */
+    uint32_t chunks_emitted;
 } kdp_transport_t;
 
 /*

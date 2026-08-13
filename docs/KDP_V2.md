@@ -314,6 +314,72 @@ position free-runs. Adopting is safe precisely because the message is absolute
 rather than incremental: re-sending the device's own value is a no-op on the
 device.
 
+### 3.9 The drain watchdog — a frame nobody reads is a blockage
+
+§3.6 establishes that a live frame must never supersede an in-flight
+checkpoint. That rule is correct while the checkpoint is being sent, and a trap
+when nothing is sending it.
+
+Nothing pumps `kdp_stream_next_chunk()` except the GATT notify callback, and
+`ns_ble` only starts that callback's timer when a client writes the CCC to
+enable notifications. So between "advertising" and "a client actually
+subscribed" — which includes the entire time the device sits idle on a desk —
+the transport holds a checkpoint that cannot go anywhere, and every frame the
+device draws is dropped in its favour. Measured on hardware:
+
+```
+[INFO] frame 660: kdp drop 0 / complete 0 / cp-drop 567, ble conn 0
+[INFO] frame 690: kdp drop 0 / complete 0 / cp-drop 597, ble conn 0
+```
+
+`cp-drop` climbing by exactly 30 per second, one per rendered frame without a
+single exception, from four seconds after boot, unbounded.
+
+The dropped pixels are not the damage — nobody is watching. The damage is that
+`history_record()` only runs for frames that are actually **submitted**. A
+stream jammed this way stops recording history, so the checkpoint a client
+eventually receives replays state frozen at the moment of the jam rather than
+anything recent: the mirror connects and shows a stale screen.
+
+**The rule.** `kdp_transport_t.chunks_emitted` is monotonic and advances only
+when something actually takes a chunk, which makes it the one available answer
+to "is anybody reading this stream?". (`chunk_index` cannot serve: it restarts
+at 0 every frame, so a stream that submits a frame per tick and sends nothing
+looks identical to one draining perfectly.) If it has not moved for
+`KDP_STREAM_DRAIN_STALL_FRAMES` — 30, one second at 30 fps — then:
+
+1. periodic checkpoints stop being scheduled at all (a checkpoint that cannot
+   be delivered costs every live frame behind it, so the cheapest fix is not to
+   create it); and
+2. a checkpoint already in flight is **abandoned** on the next frame, letting
+   live frames — and history recording — resume.
+
+An explicitly requested checkpoint (connect, resync) is still always built:
+those exist precisely because a client is arriving. It just cannot jam the
+stream any more.
+
+The abandoned checkpoint is deliberately **not** re-armed. Re-arming would queue
+a replacement that stalls identically, once per frame, forever. Instead the
+re-arm happens when the drain *resumes* — the moment a subscriber appears is
+exactly when a checkpoint is owed, and that subscriber has no absolute state.
+
+One second is safe against a slow-but-live link: the notify timer fires every
+`AP510_KDP_NOTIFY_PERIOD_MS` and takes a chunk on every expiry, and
+`ns_ble_send_value()` has no back-pressure to stall it. A full second of zero
+chunks means nobody is listening, not that the link is busy.
+
+Measured, 200 frames rendered with nothing draining:
+
+| | frames dropped for a checkpoint |
+| --- | --- |
+| before | 199 (every frame, unbounded) |
+| after | 29 (the stall threshold, then it stops) |
+
+`kdp_stream_frames_abandoned_undrained()` counts the abandonments. It is
+expected to tick over whenever the device runs with no subscriber; climbing
+while a client is connected and streaming means chunks are not reaching the
+notify path, which is a different bug.
+
 ## 4. Versioning
 
 - `KDP_VERSION` → `2`. The v1 opcode table is retained in KDP.md as reference

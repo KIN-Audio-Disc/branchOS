@@ -161,4 +161,12 @@ uint32_t kdp_stream_frames_overflowed(void);
  * given priority over new pixels. */
 uint32_t kdp_stream_frames_dropped_for_checkpoint(void);
 
+/*
+ * Frames the transport was holding that nobody drained, and which were
+ * therefore abandoned to unblock the stream. Expected to climb slowly whenever
+ * the device runs with no subscriber; climbing while a client is connected and
+ * streaming means chunks are not reaching the notify path.
+ */
+uint32_t kdp_stream_frames_abandoned_undrained(void);
+
 #endif

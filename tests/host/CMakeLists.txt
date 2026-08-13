@@ -291,6 +291,19 @@ target_compile_definitions(test_kdp_checkpoint_priority PRIVATE KDP_LOCK_PTHREAD
 find_package(Threads REQUIRED)
 target_link_libraries(test_kdp_checkpoint_priority PRIVATE Threads::Threads)
 
+# The other half of the checkpoint-priority rule: a frame nobody is draining
+# must not block the stream forever (tests/test_kdp_drain_stall.c).
+add_executable(test_kdp_drain_stall
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    "${PROJECT_ROOT}/tests/test_kdp_drain_stall.c"
+)
+target_include_directories(test_kdp_drain_stall PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_kdp_drain_stall PRIVATE KDP_LOCK_PTHREAD=1)
+target_link_libraries(test_kdp_drain_stall PRIVATE Threads::Threads)
+
 # KDP device media: baked glyph store (kin_font), RGB565/RGB565A image decode
 # (kdp_images), and the RES_DECLARE/CHUNK/COMMIT resource sender + LOD policy
 # (kdp_resource_sender). Pure C, host-testable.
@@ -485,6 +498,7 @@ set(HOST_TEST_TARGETS
     test_audio_player
     test_kdp_race
     test_kdp_checkpoint_priority
+    test_kdp_drain_stall
     test_kin_font
     test_blit_decode
     test_kdp_resource_sender
@@ -578,6 +592,7 @@ add_test(NAME audio_pipeline COMMAND test_audio_pipeline)
 add_test(NAME audio_player COMMAND test_audio_player)
 add_test(NAME kdp_race COMMAND test_kdp_race)
 add_test(NAME kdp_checkpoint_priority COMMAND test_kdp_checkpoint_priority)
+add_test(NAME kdp_drain_stall COMMAND test_kdp_drain_stall)
 add_test(NAME kin_font COMMAND test_kin_font)
 add_test(NAME blit_decode COMMAND test_blit_decode)
 add_test(NAME kdp_resource_sender COMMAND test_kdp_resource_sender)

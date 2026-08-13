@@ -79,7 +79,38 @@ static struct {
     uint32_t frames_since_checkpoint;
     uint32_t frames_overflowed;
     uint32_t frames_dropped_for_checkpoint;
+    /* Drain watchdog — see KDP_STREAM_DRAIN_STALL_FRAMES. */
+    uint32_t drain_last_chunks;
+    uint32_t drain_idle_frames;
+    uint32_t frames_abandoned_undrained;
+    bool drain_stalled;
 } g_stream;
+
+/*
+ * How many consecutive rendered frames the transport may make ZERO progress
+ * before the frame it is holding is abandoned.
+ *
+ * The rule "a live frame must never supersede an in-flight checkpoint" is
+ * right while the checkpoint is being sent, and a trap when nothing is sending
+ * it. Nothing pumps kdp_stream_next_chunk() except the GATT notify callback, so
+ * with no subscriber the connect checkpoint stays in flight forever and every
+ * frame the device draws is dropped in its favour — permanently. Measured on
+ * the device: `complete 0` with `cp-drop` climbing by exactly 30 per second,
+ * from four seconds after boot, unbounded.
+ *
+ * The real damage is not the dropped pixels — nobody is watching — but that
+ * history_record() only runs for frames that are actually submitted. A stream
+ * jammed this way stops recording history, so the checkpoint a client
+ * eventually receives replays state frozen at the moment of the jam rather than
+ * anything recent.
+ *
+ * 30 frames is one second at 30 fps. A subscribed link cannot be that idle:
+ * the notify timer fires every AP510_KDP_NOTIFY_PERIOD_MS and takes a chunk on
+ * every expiry, and ns_ble_send_value() has no back-pressure to stall it, so
+ * chunks_emitted advancing is equivalent to "someone is listening". A full
+ * second of nothing means nobody is.
+ */
+#define KDP_STREAM_DRAIN_STALL_FRAMES 30U
 
 static uint16_t payload_capacity_for(uint16_t att_mtu) {
     uint16_t usable;
@@ -212,6 +243,12 @@ void kdp_stream_set_mtu(uint16_t att_mtu) {
     g_stream.resync_pending = false;
     g_stream.checkpoint_pending = true;
     g_stream.frames_since_checkpoint = 0U;
+    /* kdp_transport_init() zeroed chunks_emitted, so the drain watchdog's
+     * baseline has to follow it or the first frame after a reconnect reads as
+     * a full second of progress that never happened. */
+    g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
+    g_stream.drain_idle_frames = 0U;
+    g_stream.drain_stalled = false;
     kdp_lock_release(&g_stream.lock);
 }
 
@@ -313,11 +350,47 @@ bool kdp_stream_end_frame(void) {
                 kdp_transport_busy(&g_stream.transport) &&
                 ((g_stream.transport.flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
             const uint8_t superseded_flags = g_stream.transport.flags;
-            const bool checkpoint_due = g_stream.resync_pending ||
-                                        g_stream.checkpoint_pending ||
-                                        (g_stream.frames_since_checkpoint >=
-                                         KDP_CHECKPOINT_INTERVAL);
             uint8_t flags = 0U;
+
+            /*
+             * Drain watchdog. chunks_emitted is monotonic and only advances
+             * when something actually takes a chunk, so it answers the one
+             * question the drop-stale rules cannot ask for themselves: is
+             * anybody reading this stream at all?
+             */
+            if (kdp_transport_busy(&g_stream.transport)) {
+                if (g_stream.transport.chunks_emitted != g_stream.drain_last_chunks) {
+                    g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
+                    g_stream.drain_idle_frames = 0U;
+                    if (g_stream.drain_stalled) {
+                        /* Someone started draining. They joined mid-stream and
+                         * have no absolute state, so owe them a checkpoint. */
+                        g_stream.drain_stalled = false;
+                        g_stream.checkpoint_pending = true;
+                    }
+                } else if (g_stream.drain_idle_frames < UINT32_MAX) {
+                    g_stream.drain_idle_frames++;
+                }
+            } else {
+                g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
+                g_stream.drain_idle_frames = 0U;
+                g_stream.drain_stalled = false;
+            }
+            if (g_stream.drain_idle_frames >= KDP_STREAM_DRAIN_STALL_FRAMES) {
+                g_stream.drain_stalled = true;
+            }
+
+            /*
+             * A periodic checkpoint into a stream nobody is draining is pure
+             * waste: it cannot be delivered, and it costs every live frame
+             * behind it. An explicitly requested one (connect, resync) still
+             * goes through — those exist precisely because a client is
+             * arriving — and the stall path below stops it jamming the stream.
+             */
+            const bool checkpoint_due =
+                g_stream.resync_pending || g_stream.checkpoint_pending ||
+                ((g_stream.frames_since_checkpoint >= KDP_CHECKPOINT_INTERVAL) &&
+                 !g_stream.drain_stalled);
 
             /* If the transport has finished draining the checkpoint (it is no
              * longer busy, but we never submitted a live frame over it), clear
@@ -371,7 +444,7 @@ bool kdp_stream_end_frame(void) {
                 const bool in_flight_is_checkpoint =
                     kdp_transport_busy(&g_stream.transport) &&
                     ((g_stream.transport.flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
-                if (in_flight_is_checkpoint) {
+                if (in_flight_is_checkpoint && !g_stream.drain_stalled) {
                     /* A live frame must NEVER supersede an in-flight
                      * checkpoint. A checkpoint is up to ~9 KiB (~40 chunks at
                      * a 247-byte MTU), so it takes many connection events to
@@ -388,6 +461,25 @@ bool kdp_stream_end_frame(void) {
                     g_stream.checkpoint_pending = false;
                     g_stream.resync_pending = false;
                 } else {
+                    if (in_flight_is_checkpoint) {
+                        /*
+                         * Abandoning an undrained checkpoint. Nothing has taken
+                         * a chunk for a full second, so it is not "in flight"
+                         * in any useful sense — it is a blockage. The submit
+                         * below discards it (drop-stale), which must be
+                         * reflected here or checkpoint_in_flight would stay
+                         * true against a transport that no longer holds a
+                         * checkpoint, and every future checkpoint would be
+                         * suppressed by the `!checkpoint_in_flight` guard
+                         * above. Deliberately NOT re-armed: re-arming would
+                         * queue another checkpoint that stalls identically,
+                         * one per frame, forever. The re-arm happens when
+                         * drain resumes instead, where a client actually
+                         * exists to receive it.
+                         */
+                        g_stream.checkpoint_in_flight = false;
+                        g_stream.frames_abandoned_undrained++;
+                    }
                     submitted = kdp_transport_submit(&g_stream.transport, payload,
                                                      full_length, 0U);
                     if (submitted) {
@@ -407,7 +499,11 @@ bool kdp_stream_end_frame(void) {
              * checkpoint drains) leaves the checkpoint alive, so re-arming it
              * here would queue an immediate duplicate the moment it drains and
              * starve live frames forever (cp-drop climbing at ~25/30 frames). */
-            if (supersedes_checkpoint && submitted) {
+            /* ...and not when the checkpoint was abandoned for not draining.
+             * There the retry is the bug: the replacement would stall the same
+             * way, once per frame, forever. That case re-arms when drain
+             * resumes, which is the moment a client exists to receive it. */
+            if (supersedes_checkpoint && submitted && !g_stream.drain_stalled) {
                 if ((superseded_flags & KDP_CHUNK_FLAG_RESYNC) != 0U) {
                     g_stream.resync_pending = true;
                 } else {
@@ -468,6 +564,15 @@ uint32_t kdp_stream_frames_dropped_for_checkpoint(void) {
     dropped = g_stream.frames_dropped_for_checkpoint;
     kdp_lock_release(&g_stream.lock);
     return dropped;
+}
+
+uint32_t kdp_stream_frames_abandoned_undrained(void) {
+    uint32_t abandoned;
+
+    kdp_lock_acquire(&g_stream.lock);
+    abandoned = g_stream.frames_abandoned_undrained;
+    kdp_lock_release(&g_stream.lock);
+    return abandoned;
 }
 
 void kdp_stream_request_checkpoint(void) {

@@ -106,6 +106,7 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
     memcpy(&out[KDP_CHUNK_HEADER_SIZE], &transport->frame[transport->offset], payload);
 
     transport->offset += payload;
+    transport->chunks_emitted++;
     if (transport->chunk_index < 0xFFU) {
         transport->chunk_index++;
     }

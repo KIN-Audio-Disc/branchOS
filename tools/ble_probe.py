@@ -350,13 +350,19 @@ def speed_verdict(summary, packets=None):
         return "STALLING"
     if ceiling and rate >= 0.8 * ceiling:
         return "AT_CEILING"
-    if packets is not None and packets.get("frames_complete", 0) > 0:
-        backlogged = (
+    frames = packets.get("frames_complete", 0) if packets is not None else 0
+    if frames > 0:
+        # Proportional, not absolute. A single dropped frame in 700 is noise on
+        # a radio link, and treating it as proof the link is the bottleneck
+        # reported a stream running at exactly its 30 Hz source rate, with a
+        # 90 ms worst gap and 0% stalled, as SLOW. Backlog means a meaningful
+        # share of frames could not get through.
+        held_up = (
             packets.get("frames_superseded", 0)
-            or packets.get("stale_dropped", 0)
-            or packets.get("gaps_detected", 0)
+            + packets.get("stale_dropped", 0)
+            + packets.get("gaps_detected", 0)
         )
-        if not backlogged and rate <= 1.5 * DISPLAY_HZ:
+        if (held_up <= max(1, frames // 20)) and rate <= 1.5 * DISPLAY_HZ:
             return "SOURCE_LIMITED"
     if ceiling and rate < 0.4 * ceiling:
         return "SLOW"
