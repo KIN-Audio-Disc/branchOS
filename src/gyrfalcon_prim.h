@@ -45,13 +45,13 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 typedef struct {
-    int16_t clip_x;            /* KDP_OP_CLIP i16 x */
-    int16_t clip_y;            /* KDP_OP_CLIP i16 y */
-    uint16_t clip_w;           /* KDP_OP_CLIP u16 w */
-    uint16_t clip_h;           /* KDP_OP_CLIP u16 h */
-    uint8_t blend;             /* KDP_OP_BLEND_MODE u8 (gfx_blend_mode_t) */
-    uint8_t reserved;          /* 0, wire-pad for the 36-byte matrix row */
-    int32_t matrix[9];         /* KDP_OP_TRANSFORM 3x3 16.16, row-major */
+    int16_t clip_x;    /* KDP_OP_CLIP i16 x */
+    int16_t clip_y;    /* KDP_OP_CLIP i16 y */
+    uint16_t clip_w;   /* KDP_OP_CLIP u16 w */
+    uint16_t clip_h;   /* KDP_OP_CLIP u16 h */
+    uint8_t blend;     /* KDP_OP_BLEND_MODE u8 (gfx_blend_mode_t) */
+    uint8_t reserved;  /* 0, wire-pad for the 36-byte matrix row */
+    int32_t matrix[9]; /* KDP_OP_TRANSFORM 3x3 16.16, row-major */
 } gfx_state_t;
 
 /* ------------------------------------------------------------------ */
@@ -87,15 +87,13 @@ void gfx_prim_clear(uint16_t colour);
 void gfx_prim_rect(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t colour);
 
 /* RECT_ROUND: as RECT plus a corner radius r. */
-void gfx_prim_round_rect(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t colour,
-                         uint8_t r);
+void gfx_prim_round_rect(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t colour, uint8_t r);
 
 /* CIRCLE: cx, cy, r, colour. */
 void gfx_prim_circle(int16_t cx, int16_t cy, uint16_t r, uint16_t colour);
 
 /* LINE: x0,y0,x1,y1, width, colour. */
-void gfx_prim_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width,
-                   uint16_t colour);
+void gfx_prim_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width, uint16_t colour);
 
 /* TRIANGLE: x0,y0,x1,y1,x2,y2, colour. */
 void gfx_prim_triangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2,
@@ -106,8 +104,8 @@ void gfx_prim_gradient_linear(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                               const gfx_gradient_stop_t *stops, uint8_t n);
 
 /* GRADIENT_RADIAL: cx,cy,r, stops. */
-void gfx_prim_gradient_radial(int16_t cx, int16_t cy, uint16_t r,
-                              const gfx_gradient_stop_t *stops, uint8_t n);
+void gfx_prim_gradient_radial(int16_t cx, int16_t cy, uint16_t r, const gfx_gradient_stop_t *stops,
+                              uint8_t n);
 
 /* TEXT: x, y, font, size, colour, utf8 bytes. Placeholder: rasterises via
  * the registered glyph provider (see gfx_prim_set_text_glyph_fn); with no

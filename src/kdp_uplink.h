@@ -64,7 +64,7 @@ typedef enum {
 
 /* Payload of KDP_UPLINK_EVENT_ENC_STATE. */
 typedef struct {
-    uint8_t enc;     /* encoder index */
+    uint8_t enc;      /* encoder index */
     int16_t position; /* absolute position, signed */
 } kdp_uplink_enc_state_t;
 
@@ -80,8 +80,7 @@ typedef struct {
  * per-event struct (or NULL for KDP_UPLINK_EVENT_RESYNC_REQUEST) and is only
  * valid for the duration of the call - enqueue/copy synchronously.
  */
-typedef void (*kdp_uplink_callback_t)(kdp_uplink_event_t event, const void *payload,
-                                      void *context);
+typedef void (*kdp_uplink_callback_t)(kdp_uplink_event_t event, const void *payload, void *context);
 
 /*
  * Decode a buffer of uplink writes (one message, or a batch) into events.
@@ -91,8 +90,8 @@ typedef void (*kdp_uplink_callback_t)(kdp_uplink_event_t event, const void *payl
  * first unknown opcode or truncated message: a malformed write is never
  * partially applied, and `callback == NULL` decodes nothing.
  */
-unsigned int kdp_uplink_decode(const uint8_t *data, size_t length,
-                               kdp_uplink_callback_t callback, void *context);
+unsigned int kdp_uplink_decode(const uint8_t *data, size_t length, kdp_uplink_callback_t callback,
+                               void *context);
 
 /* ── Consumer adapter (device-side input pipeline) ─────────────────────────
  *

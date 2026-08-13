@@ -97,8 +97,8 @@ class Bridge:
         self.conn = None
         self.loop = None
         self.server_thread = None
-        self.client = None        # BleakClient while connected
-        self.uplink_char = None   # …1004 characteristic, or None (downlink-only)
+        self.client = None  # BleakClient while connected
+        self.uplink_char = None  # …1004 characteristic, or None (downlink-only)
 
     # ── socket server (background thread) ────────────────────────────────
 
@@ -125,9 +125,7 @@ class Bridge:
         self.conn = conn
         self.send_diag("STATE bridge-connected")
         print("kdp_ble_bridge: client connected")
-        reader = threading.Thread(
-            target=self._client_reader_main, args=(conn,), daemon=True
-        )
+        reader = threading.Thread(target=self._client_reader_main, args=(conn,), daemon=True)
         reader.start()
 
     def _client_reader_main(self, conn):
@@ -143,10 +141,7 @@ class Bridge:
                 if not t:
                     break
                 if t[0] != MSG_UPLINK:
-                    print(
-                        f"kdp_ble_bridge: unknown client message type 0x{t[0]:02x}; "
-                        "closing"
-                    )
+                    print(f"kdp_ble_bridge: unknown client message type 0x{t[0]:02x}; closing")
                     break
                 ln = conn.recv(1)
                 if not ln:

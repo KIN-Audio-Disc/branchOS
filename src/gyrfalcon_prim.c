@@ -111,8 +111,7 @@ void gfx_prim_rect(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t colour
     gfx_raster_fill_rect(&p, x0, y0, x1 - x0, y1 - y0, colour);
 }
 
-void gfx_prim_round_rect(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t colour,
-                         uint8_t r) {
+void gfx_prim_round_rect(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t colour, uint8_t r) {
     const int32_t *m;
     int32_t x0;
     int32_t y0;
@@ -166,8 +165,7 @@ void gfx_prim_circle(int16_t cx, int16_t cy, uint16_t r, uint16_t colour) {
     gfx_raster_fill_circle(&p, gx, gy, radius, colour);
 }
 
-void gfx_prim_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width,
-                   uint16_t colour) {
+void gfx_prim_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width, uint16_t colour) {
     const int32_t *m;
     int32_t tx0;
     int32_t ty0;
@@ -233,8 +231,8 @@ void gfx_prim_gradient_linear(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
     gfx_raster_gradient_linear(&p, tx0, ty0, tx1, ty1, stops, n);
 }
 
-void gfx_prim_gradient_radial(int16_t cx, int16_t cy, uint16_t r,
-                              const gfx_gradient_stop_t *stops, uint8_t n) {
+void gfx_prim_gradient_radial(int16_t cx, int16_t cy, uint16_t r, const gfx_gradient_stop_t *stops,
+                              uint8_t n) {
     const int32_t *m;
     int32_t gx;
     int32_t gy;

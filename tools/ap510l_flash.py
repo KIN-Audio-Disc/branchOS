@@ -8,6 +8,7 @@ import math
 import pathlib
 import struct
 import time
+
 import pylink
 from devtools import arm_pack_root, file_sha256, find_jlink_library, tool_versions
 

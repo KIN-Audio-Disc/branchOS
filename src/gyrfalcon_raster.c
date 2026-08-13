@@ -178,8 +178,8 @@ void gfx_raster_fill_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t 
     }
 }
 
-void gfx_raster_fill_round_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t w,
-                                int32_t h, int32_t r, uint16_t colour) {
+void gfx_raster_fill_round_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t w, int32_t h,
+                                int32_t r, uint16_t colour) {
     int32_t x0 = x;
     int32_t y0 = y;
     int32_t x1 = x + w;
@@ -545,8 +545,8 @@ static unsigned int gfx_glyph_alpha(const gfx_glyph_t *glyph, int px, int py) {
     }
 }
 
-void gfx_raster_glyph_scaled(gfx_painter_t *painter, const gfx_glyph_t *glyph, int32_t x,
-                             int32_t y, int32_t sx, int32_t sy, uint16_t colour) {
+void gfx_raster_glyph_scaled(gfx_painter_t *painter, const gfx_glyph_t *glyph, int32_t x, int32_t y,
+                             int32_t sx, int32_t sy, uint16_t colour) {
     int32_t gw;
     int32_t gh;
     int32_t py;

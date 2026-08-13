@@ -84,6 +84,7 @@ def m55_state(jlink):
         le_meta = int.from_bytes(stats[18:20], "little")
     except Exception:
         cmd_cmpl = le_meta = -1
+
     # CONN_DROP preventive-recovery counters (2026-08-12, docs/BLE_RADIO_RECOVERY.md
     # §6.1). Optional: older images without them read as -1 and the tool still runs.
     # s_conn_drop_streak is uint8_t; the drop/reset counters are uint32_t.
@@ -169,9 +170,7 @@ def ble_connect_check(timeout=10.0):
     from bleak import BleakClient, BleakScanner
 
     device = asyncio.run(
-        BleakScanner.find_device_by_name(
-            lambda n: n in DEVICE_NAMES, timeout=timeout
-        )
+        BleakScanner.find_device_by_name(lambda n: n in DEVICE_NAMES, timeout=timeout)
     )
     if device is None:
         return None

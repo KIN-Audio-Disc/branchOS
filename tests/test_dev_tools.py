@@ -115,18 +115,14 @@ class HilTests(unittest.TestCase):
         seen = set()
         self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
         self.assertTrue(
-            hil_test.update_pass_markers(
-                "BLE advertising started as KIN Media (bare metal)", seen
-            )
+            hil_test.update_pass_markers("BLE advertising started as KIN Media (bare metal)", seen)
         )
 
     def test_rejects_failure_and_partial_success(self):
         seen = set()
         self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: FAIL", seen))
         self.assertFalse(
-            hil_test.update_pass_markers(
-                "BLE advertising started as KIN Media (bare metal)", seen
-            )
+            hil_test.update_pass_markers("BLE advertising started as KIN Media (bare metal)", seen)
         )
 
     def test_reports_explicit_firmware_failure(self):

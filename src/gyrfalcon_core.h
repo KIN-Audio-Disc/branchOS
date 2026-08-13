@@ -105,8 +105,8 @@ typedef enum {
 } gfx_pixel_format_t;
 
 typedef struct {
-    uint16_t rgb;   /* RGB565 */
-    uint8_t alpha;  /* 0..255 */
+    uint16_t rgb;  /* RGB565 */
+    uint8_t alpha; /* 0..255 */
 } gfx_rgb565a_t;
 
 /* Pack 5/6/5 components into RGB565. */

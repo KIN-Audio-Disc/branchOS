@@ -165,8 +165,8 @@ static void test_malformed_frames_cannot_disturb_one_in_flight(void) {
     /* Empty, NULL and oversized submissions are all rejected outright. */
     assert(!kdp_transport_submit(&transport, frame, 0U, 0U));
     assert(!kdp_transport_submit(&transport, NULL, 10U, 0U));
-    assert(!kdp_transport_submit(&transport, frame, (size_t)KDP_MAX_CHUNKS_PER_FRAME * 20U + 1U,
-                                 0U));
+    assert(
+        !kdp_transport_submit(&transport, frame, (size_t)KDP_MAX_CHUNKS_PER_FRAME * 20U + 1U, 0U));
     assert(transport.frames_rejected == 3U);
     assert(transport.frames_dropped == 0U);
 

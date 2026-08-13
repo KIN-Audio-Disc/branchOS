@@ -123,8 +123,8 @@ void gfx_raster_fill_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t 
  * y+h-1-r). Pixels inside a corner zone must also lie inside that corner's
  * arc; r <= 0 degenerates to a plain rect.
  */
-void gfx_raster_fill_round_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t w,
-                                int32_t h, int32_t r, uint16_t colour);
+void gfx_raster_fill_round_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t w, int32_t h,
+                                int32_t r, uint16_t colour);
 
 /* Filled circle by the doubled-pixel-centre midpoint test. */
 void gfx_raster_fill_circle(gfx_painter_t *painter, int32_t cx, int32_t cy, int32_t r,
@@ -226,12 +226,12 @@ void gfx_raster_glyph(gfx_painter_t *painter, const gfx_glyph_t *glyph, int32_t 
  * (sx, sy) >= 1, sampling the source bitmap at px/sx, py/sy (the reference
  * atlas-text rule; a non-positive scale draws nothing).
  */
-void gfx_raster_glyph_scaled(gfx_painter_t *painter, const gfx_glyph_t *glyph, int32_t x,
-                             int32_t y, int32_t sx, int32_t sy, uint16_t colour);
+void gfx_raster_glyph_scaled(gfx_painter_t *painter, const gfx_glyph_t *glyph, int32_t x, int32_t y,
+                             int32_t sx, int32_t sy, uint16_t colour);
 
 /* Image formats for gfx_image_t, matching KDP_RES_FMT_*. */
-#define GFX_IMAGE_RGB565 0U   /* width*height*2 bytes, RGB565 row-major */
-#define GFX_IMAGE_RGB565A 1U  /* RGB565 plane + width*height alpha bytes */
+#define GFX_IMAGE_RGB565 0U  /* width*height*2 bytes, RGB565 row-major */
+#define GFX_IMAGE_RGB565A 1U /* RGB565 plane + width*height alpha bytes */
 
 /* A decoded image resource (RGB565 or RGB565A). */
 typedef struct {

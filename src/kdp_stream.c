@@ -406,23 +406,20 @@ bool kdp_stream_end_frame(void) {
              * would make every checkpoint replay older checkpoints and the
              * payload would grow without bound. */
             if (checkpoint_due && !g_stream.checkpoint_in_flight) {
-                const size_t checkpoint_length =
-                    checkpoint_assemble(payload, core_length);
+                const size_t checkpoint_length = checkpoint_assemble(payload, core_length);
 
                 flags = (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT;
                 if (g_stream.resync_pending) {
                     flags |= (uint8_t)KDP_CHUNK_FLAG_RESYNC;
                 }
-                submitted = kdp_transport_submit(&g_stream.transport,
-                                                 g_stream.checkpoint_bytes,
+                submitted = kdp_transport_submit(&g_stream.transport, g_stream.checkpoint_bytes,
                                                  checkpoint_length, flags);
                 if (!submitted) {
                     /* The assembled checkpoint cannot be represented on this
                      * link (pathological: more than KDP_MAX_CHUNKS_PER_FRAME
                      * chunks at a tiny MTU). Ship the live frame instead so the
                      * client still gets this frame. */
-                    submitted = kdp_transport_submit(&g_stream.transport, payload,
-                                                     full_length, 0U);
+                    submitted = kdp_transport_submit(&g_stream.transport, payload, full_length, 0U);
                     if (submitted) {
                         mark_arena_in_flight(g_stream.recording_arena);
                         history_record(payload, full_length);
@@ -480,8 +477,7 @@ bool kdp_stream_end_frame(void) {
                         g_stream.checkpoint_in_flight = false;
                         g_stream.frames_abandoned_undrained++;
                     }
-                    submitted = kdp_transport_submit(&g_stream.transport, payload,
-                                                     full_length, 0U);
+                    submitted = kdp_transport_submit(&g_stream.transport, payload, full_length, 0U);
                     if (submitted) {
                         mark_arena_in_flight(g_stream.recording_arena);
                         history_record(payload, full_length);

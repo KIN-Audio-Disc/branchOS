@@ -29,7 +29,7 @@ static void test_fx_round_half_up(void) {
     assert(gfx_fx_round(-0x10000LL) == -1);
     /* -1.5 rounds half-up toward +infinity: -1, not -2. */
     assert(gfx_fx_round(-0x18000LL) == -1);
-    assert(gfx_fx_round(-0x18001LL) == -2); /* -1.50001.. -> -2 */
+    assert(gfx_fx_round(-0x18001LL) == -2);     /* -1.50001.. -> -2 */
     assert(gfx_fx_round(0x1234567LL) == 0x123); /* 0x1234567 >> 16 + half */
 }
 
@@ -63,10 +63,10 @@ static void test_fx_div(void) {
 
 static void test_fx_map(void) {
     const int32_t ident[9] = {GFX_FX_ONE, 0, 0, 0, GFX_FX_ONE, 0, 0, 0, GFX_FX_ONE};
-    const int32_t trans[9] = {GFX_FX_ONE, 0, 5 * GFX_FX_ONE, 0, GFX_FX_ONE, 3 * GFX_FX_ONE, 0, 0,
-                              GFX_FX_ONE};
-    const int32_t scaled[9] = {2 * GFX_FX_ONE, 0, 8 * GFX_FX_ONE, 0, 2 * GFX_FX_ONE,
-                               8 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
+    const int32_t trans[9] = {GFX_FX_ONE, 0, 5 * GFX_FX_ONE, 0, GFX_FX_ONE, 3 * GFX_FX_ONE,
+                              0,          0, GFX_FX_ONE};
+    const int32_t scaled[9] = {
+        2 * GFX_FX_ONE, 0, 8 * GFX_FX_ONE, 0, 2 * GFX_FX_ONE, 8 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
     int32_t ox;
     int32_t oy;
 
@@ -117,9 +117,9 @@ static void test_colour_conversion(void) {
     assert(gfx_rgb565_from_rgb(255, 0, 0) == 0xF800U);
     assert(gfx_rgb565_from_rgb(0, 255, 0) == 0x07E0U);
     assert(gfx_rgb565_from_rgb(0, 0, 255) == 0x001FU);
-    assert(gfx_rgb565_from_rgb(0x12, 0x34, 0x56) == ((uint16_t)((0x12 & 0xF8) << 8) |
-                                                    (uint16_t)((0x34 & 0xFC) << 3) |
-                                                    (uint16_t)(0x56 >> 3)));
+    assert(
+        gfx_rgb565_from_rgb(0x12, 0x34, 0x56) ==
+        ((uint16_t)((0x12 & 0xF8) << 8) | (uint16_t)((0x34 & 0xFC) << 3) | (uint16_t)(0x56 >> 3)));
     /* 0xRRGGBBAA -> RGB565, alpha discarded. */
     assert(gfx_rgb565_from_rgba8888(0xFF0000FFU) == 0xF800U);
     assert(gfx_rgb565_from_rgba8888(0x00FF00FFU) == 0x07E0U);

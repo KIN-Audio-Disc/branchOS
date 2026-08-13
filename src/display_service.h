@@ -78,8 +78,8 @@ void display_service_resource_clear(void);
  */
 
 /* RECT_ROUND: x, y, w, h, rgba, corner radius r. */
-void display_service_round_rect(int32_t x, int32_t y, int32_t width, int32_t height,
-                                uint32_t rgba, int32_t radius);
+void display_service_round_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgba,
+                                int32_t radius);
 
 /* LINE: x0,y0 -> x1,y1 with thickness `width` (>= 1). */
 void display_service_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t width,

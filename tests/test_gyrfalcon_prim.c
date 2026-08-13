@@ -57,8 +57,8 @@ static void test_state_defaults(void) {
 }
 
 static void test_state_serialises_1to1(void) {
-    const int32_t m[9] = {2 * GFX_FX_ONE, 1, 5 * GFX_FX_ONE, 0, 3 * GFX_FX_ONE,
-                          7 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
+    const int32_t m[9] = {
+        2 * GFX_FX_ONE, 1, 5 * GFX_FX_ONE, 0, 3 * GFX_FX_ONE, 7 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
     const gfx_state_t *s;
 
     gfx_prim_init();
@@ -134,8 +134,8 @@ static void test_rect_identity_and_translate(void) {
 
     /* Translation (5, 3): (1,1,2,2) -> (6,4,2,2). */
     {
-        const int32_t m[9] = {GFX_FX_ONE, 0, 5 * GFX_FX_ONE, 0, GFX_FX_ONE, 3 * GFX_FX_ONE, 0, 0,
-                              GFX_FX_ONE};
+        const int32_t m[9] = {GFX_FX_ONE, 0, 5 * GFX_FX_ONE, 0, GFX_FX_ONE, 3 * GFX_FX_ONE,
+                              0,          0, GFX_FX_ONE};
 
         clear_canvas(0xAAAAU);
         gfx_prim_transform(m);
@@ -148,8 +148,8 @@ static void test_rect_identity_and_translate(void) {
 }
 
 static void test_transform_reset(void) {
-    const int32_t m[9] = {GFX_FX_ONE, 0, 10 * GFX_FX_ONE, 0, GFX_FX_ONE, 10 * GFX_FX_ONE, 0, 0,
-                          GFX_FX_ONE};
+    const int32_t m[9] = {GFX_FX_ONE, 0, 10 * GFX_FX_ONE, 0, GFX_FX_ONE, 10 * GFX_FX_ONE,
+                          0,          0, GFX_FX_ONE};
 
     gfx_prim_init();
     bind_canvas();
@@ -176,8 +176,8 @@ static void test_circle_scale_uniform(void) {
 }
 
 static void test_line_translate(void) {
-    const int32_t m[9] = {GFX_FX_ONE, 0, 2 * GFX_FX_ONE, 0, GFX_FX_ONE, 2 * GFX_FX_ONE, 0, 0,
-                          GFX_FX_ONE};
+    const int32_t m[9] = {GFX_FX_ONE, 0, 2 * GFX_FX_ONE, 0, GFX_FX_ONE, 2 * GFX_FX_ONE,
+                          0,          0, GFX_FX_ONE};
 
     gfx_prim_init();
     bind_canvas();

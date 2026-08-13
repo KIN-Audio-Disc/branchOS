@@ -217,8 +217,7 @@ static ap510_bond_store_status_t persist_database(void) {
      * CRC word individually to repair the slot the bulk pass dropped.
      */
     if (failed_step == AP510_BOND_STEP_NONE) {
-        const uint32_t crc =
-            s_write_words[AP510_BOND_CRC_OFFSET / sizeof(uint32_t)];
+        const uint32_t crc = s_write_words[AP510_BOND_CRC_OFFSET / sizeof(uint32_t)];
         status = am_hal_mram_main_words_program(
             AM_HAL_MRAM_PROGRAM_KEY, (uint32_t *)&crc,
             // NOLINTNEXTLINE(performance-no-int-to-ptr)

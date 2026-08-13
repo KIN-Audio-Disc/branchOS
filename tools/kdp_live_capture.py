@@ -74,7 +74,9 @@ class MirrorShim:
         self.lib = ctypes.CDLL(so_path)
         self.lib.kin_mirror_init.argtypes = [ctypes.c_void_p]
         self.lib.kin_mirror_feed_chunk.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
         ]
         self.lib.kin_mirror_feed_chunk.restype = ctypes.c_int
         self.lib.kin_mirror_canvas.argtypes = [ctypes.c_void_p]
@@ -125,11 +127,22 @@ def build_shim(repo_root: pathlib.Path, build_dir: pathlib.Path) -> pathlib.Path
         return so_path
     src = repo_root / "desktop" / "kin_mirror.c"
     cmd = [
-        cc, "-O2", "-std=c11", "-fPIC", "-shared",
-        "-Wall", "-Wextra", "-Wpedantic", "-Werror",
-        "-I", str(repo_root / "src"),
-        "-I", str(repo_root / "third_party" / "dr_libs"),
-        str(src), "-o", str(so_path),
+        cc,
+        "-O2",
+        "-std=c11",
+        "-fPIC",
+        "-shared",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Werror",
+        "-I",
+        str(repo_root / "src"),
+        "-I",
+        str(repo_root / "third_party" / "dr_libs"),
+        str(src),
+        "-o",
+        str(so_path),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -195,7 +208,6 @@ async def run(args: argparse.Namespace) -> None:
         sys.exit(f"kdp_live_capture: did not discover {DEVICE_NAME!r}")
 
     frames_captured = 0
-    stats_line = ""
 
     def on_notification(_characteristic, data):
         nonlocal frames_captured
@@ -244,11 +256,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scan-timeout", type=float, default=10.0)
     parser.add_argument("--operation-timeout", type=float, default=15.0)
-    parser.add_argument("--snapshots", type=int, default=0,
-                        help="capture N frames to PNG then exit (0 = stream forever)")
+    parser.add_argument(
+        "--snapshots",
+        type=int,
+        default=0,
+        help="capture N frames to PNG then exit (0 = stream forever)",
+    )
     parser.add_argument("--out", default="/tmp/kdp_live", help="PNG output directory")
-    parser.add_argument("--scale", type=int, default=4,
-                        help="integer upscale for saved PNGs (default 4x = 960x960)")
+    parser.add_argument(
+        "--scale", type=int, default=4, help="integer upscale for saved PNGs (default 4x = 960x960)"
+    )
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
 

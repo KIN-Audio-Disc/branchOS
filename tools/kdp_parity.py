@@ -60,26 +60,21 @@ def run_renderer(command: str, fixture: str) -> bytes:
     try:
         proc = subprocess.run(argv, capture_output=True, check=False)
     except OSError as exc:
-        sys.exit("error: cannot run renderer %r: %s" % (command, exc))
+        sys.exit(f"error: cannot run renderer {command!r}: {exc}")
     if proc.returncode != 0:
         sys.exit(
-            "error: renderer %r exited %d\n%s"
-            % (command, proc.returncode, proc.stderr.decode(errors="replace"))
+            f"error: renderer {command!r} exited {proc.returncode}\n"
+            f"{proc.stderr.decode(errors='replace')}"
         )
     return proc.stdout
 
 
 def parse_ppm(data: bytes, what: str) -> bytes:
     if not data.startswith(PPM_HEADER):
-        raise ValueError(
-            "%s: expected P6 PPM header %r, got %r"
-            % (what, PPM_HEADER, data[:32])
-        )
-    pixels = data[len(PPM_HEADER):]
+        raise ValueError(f"{what}: expected P6 PPM header {PPM_HEADER!r}, got {data[:32]!r}")
+    pixels = data[len(PPM_HEADER) :]
     if len(pixels) != PIXEL_BYTES:
-        raise ValueError(
-            "%s: %d pixel bytes, expected %d" % (what, len(pixels), PIXEL_BYTES)
-        )
+        raise ValueError(f"{what}: {len(pixels)} pixel bytes, expected {PIXEL_BYTES}")
     return pixels
 
 
@@ -122,12 +117,9 @@ def compare(pixels_a: bytes, pixels_b: bytes, label: str) -> bool:
     x, y, channel, va, vb = diff
     names = ("R", "G", "B")
     if x < 0:
-        print("FAIL %s: byte lengths differ (%d vs %d)" % (label, va, vb))
+        print(f"FAIL {label}: byte lengths differ ({va} vs {vb})")
     else:
-        print(
-            "FAIL %s: first diff at (%d,%d) channel %s: %d vs %d"
-            % (label, x, y, names[channel], va, vb)
-        )
+        print(f"FAIL {label}: first diff at ({x},{y}) channel {names[channel]}: {va} vs {vb}")
     return False
 
 
@@ -158,7 +150,7 @@ def main() -> int:
 
     fixture = args.fixture
     if not pathlib.Path(fixture).is_file():
-        parser.error("fixture not found: %s" % fixture)
+        parser.error(f"fixture not found: {fixture}")
 
     stdout_a = run_renderer(args.render_a, fixture)
     stdout_b = run_renderer(args.render_b, fixture)
@@ -166,7 +158,7 @@ def main() -> int:
         pixels_a = parse_ppm(stdout_a, "renderer A")
         pixels_b = parse_ppm(stdout_b, "renderer B")
     except ValueError as exc:
-        sys.exit("error: %s" % exc)
+        sys.exit(f"error: {exc}")
 
     if args.mask_round:
         pixels_a = round_mask(pixels_a)
@@ -178,22 +170,23 @@ def main() -> int:
 
     if args.golden:
         try:
-            golden = parse_ppm(pathlib.Path(args.golden).read_bytes(), "golden %s" % args.golden)
+            golden = parse_ppm(pathlib.Path(args.golden).read_bytes(), f"golden {args.golden}")
         except OSError as exc:
-            sys.exit("error: cannot read golden %s: %s" % (args.golden, exc))
+            sys.exit(f"error: cannot read golden {args.golden}: {exc}")
         except ValueError as exc:
-            sys.exit("error: %s" % exc)
+            sys.exit(f"error: {exc}")
         if args.mask_round:
             golden = round_mask(golden)
         if not compare(pixels_a, golden, "A vs golden"):
             ok = False
 
     if not ok:
-        print("parity FAILED for %s" % fixture)
+        print(f"parity FAILED for {fixture}")
         return 1
     print(
-        "parity OK: renderers A and B pixel-identical%s on %s"
-        % (" (round-masked)" if args.mask_round else "", fixture)
+        "parity OK: renderers A and B pixel-identical{} on {}".format(
+            " (round-masked)" if args.mask_round else "", fixture
+        )
     )
     return 0
 

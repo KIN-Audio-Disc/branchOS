@@ -226,8 +226,7 @@ void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t heig
 
 #if defined(AP510_RENDERER_GYRFALCON)
     /* Gyrfalcon layer 2 applies the state matrix + clip before rasterising. */
-    gfx_prim_rect((int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
-                  rgba_to_rgb565(rgba));
+    gfx_prim_rect((int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height, rgba_to_rgb565(rgba));
     return;
 #endif
 
@@ -313,8 +312,8 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
  * fail the sketch (GYRFALCON.md section 8 P2 A/B).
  */
 
-void display_service_round_rect(int32_t x, int32_t y, int32_t width, int32_t height,
-                                uint32_t rgba, int32_t radius) {
+void display_service_round_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgba,
+                                int32_t radius) {
     const uint16_t colour = rgba_to_rgb565(rgba);
 
     if (width <= 0 || height <= 0) {
@@ -363,8 +362,8 @@ void display_service_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, in
     }
 
 #if defined(AP510_RENDERER_GYRFALCON)
-    gfx_prim_triangle((int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, (int16_t)x2,
-                      (int16_t)y2, colour);
+    gfx_prim_triangle((int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, (int16_t)x2, (int16_t)y2,
+                      colour);
 #endif
 }
 
@@ -389,8 +388,8 @@ void display_service_gradient_linear(int32_t x0, int32_t y0, int32_t x1, int32_t
                                      const kdp_gradient_stop_t *stops, size_t count) {
     kdp_encoder_t *stream = kdp_stream_encoder();
     if (stream != NULL) {
-        (void)kdp_encode_gradient_linear(stream, (int16_t)x0, (int16_t)y0, (int16_t)x1,
-                                         (int16_t)y1, stops, count);
+        (void)kdp_encode_gradient_linear(stream, (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1,
+                                         stops, count);
     }
 
 #if defined(AP510_RENDERER_GYRFALCON)
@@ -409,8 +408,8 @@ void display_service_gradient_radial(int32_t cx, int32_t cy, int32_t radius,
                                      const kdp_gradient_stop_t *stops, size_t count) {
     kdp_encoder_t *stream = kdp_stream_encoder();
     if (stream != NULL) {
-        (void)kdp_encode_gradient_radial(stream, (int16_t)cx, (int16_t)cy, (uint16_t)radius,
-                                         stops, count);
+        (void)kdp_encode_gradient_radial(stream, (int16_t)cx, (int16_t)cy, (uint16_t)radius, stops,
+                                         count);
     }
 
 #if defined(AP510_RENDERER_GYRFALCON)

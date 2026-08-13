@@ -96,27 +96,27 @@
  */
 typedef enum {
     /* --- core drawing, 0x00-0x3F ------------------------------------- */
-    KDP_OP_END_FRAME = 0x00, /* u16 crc16 of the frame payload (excl. header)    */
-    KDP_OP_CLEAR = 0x01,     /* u16 colour                                        */
-    KDP_OP_RECT = 0x02,      /* i16 x, i16 y, u16 w, u16 h, u16 colour            */
-    KDP_OP_RECT_ROUND = 0x03,/* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 r      */
-    KDP_OP_CIRCLE = 0x04,    /* i16 cx, i16 cy, u16 r, u16 colour                 */
-    KDP_OP_LINE = 0x05,      /* i16 x0,y0,x1,y1, u8 width, u16 colour             */
-    KDP_OP_TEXT = 0x06,      /* i16 x,y, u8 font, u8 size, u16 colour,
-                              * u8 len, u8 utf8[len]                 (variable)  */
-    KDP_OP_BLIT = 0x07,      /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha     */
-    KDP_OP_TRIANGLE = 0x08,  /* i16 x0,y0,x1,y1,x2,y2, u16 colour                 */
+    KDP_OP_END_FRAME = 0x00,       /* u16 crc16 of the frame payload (excl. header)    */
+    KDP_OP_CLEAR = 0x01,           /* u16 colour                                        */
+    KDP_OP_RECT = 0x02,            /* i16 x, i16 y, u16 w, u16 h, u16 colour            */
+    KDP_OP_RECT_ROUND = 0x03,      /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 r      */
+    KDP_OP_CIRCLE = 0x04,          /* i16 cx, i16 cy, u16 r, u16 colour                 */
+    KDP_OP_LINE = 0x05,            /* i16 x0,y0,x1,y1, u8 width, u16 colour             */
+    KDP_OP_TEXT = 0x06,            /* i16 x,y, u8 font, u8 size, u16 colour,
+                                    * u8 len, u8 utf8[len]                 (variable)  */
+    KDP_OP_BLIT = 0x07,            /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha     */
+    KDP_OP_TRIANGLE = 0x08,        /* i16 x0,y0,x1,y1,x2,y2, u16 colour                 */
     KDP_OP_GRADIENT_LINEAR = 0x09, /* i16 x0,y0,x1,y1, u8 n, u8 reserved,
                                     * stops (u8 pos, u16 colour) x n (variable)  */
     KDP_OP_GRADIENT_RADIAL = 0x0A, /* i16 cx, i16 cy, u16 r, u8 n, u8 reserved,
                                     * stops (u8 pos, u16 colour) x n (variable)  */
 
     /* --- render state, 0x40-0x7F -------------------------------------- */
-    KDP_OP_CLIP = 0x40,          /* i16 x, i16 y, u16 w, u16 h                    */
-    KDP_OP_CLIP_RESET = 0x41,    /* -                                             */
-    KDP_OP_BLEND_MODE = 0x42,    /* u8 mode (0 = SRC, 1 = SRC_OVER, 2 = SRC_IN)   */
-    KDP_OP_TRANSFORM = 0x43,     /* 3x3 16.16 fixed matrix:
-                                  * 9 x s32 little-endian, row-major (36 bytes)   */
+    KDP_OP_CLIP = 0x40,            /* i16 x, i16 y, u16 w, u16 h                    */
+    KDP_OP_CLIP_RESET = 0x41,      /* -                                             */
+    KDP_OP_BLEND_MODE = 0x42,      /* u8 mode (0 = SRC, 1 = SRC_OVER, 2 = SRC_IN)   */
+    KDP_OP_TRANSFORM = 0x43,       /* 3x3 16.16 fixed matrix:
+                                    * 9 x s32 little-endian, row-major (36 bytes)   */
     KDP_OP_TRANSFORM_RESET = 0x44, /* -                                          */
 
     /* --- resource streaming, 0x80-0xBF -------------------------------- */
@@ -139,10 +139,10 @@ typedef enum {
      * payload layouts below are for the Wave B input pipeline, which emits
      * them with kdp_encode_extension.
      */
-    KDP_OP_INPUT_DESC = 0xC0,  /* u8 encoders, u8 buttons, u8 flags,
-                                * u16 encoder_resolution (downlink, on connect) */
-    KDP_OP_INPUT_STATE = 0xC1  /* u8 enc, i16 position, u8 pressed_mask,
-                                * u8 last_btn_seq (downlink echo) */
+    KDP_OP_INPUT_DESC = 0xC0, /* u8 encoders, u8 buttons, u8 flags,
+                               * u16 encoder_resolution (downlink, on connect) */
+    KDP_OP_INPUT_STATE = 0xC1 /* u8 enc, i16 position, u8 pressed_mask,
+                               * u8 last_btn_seq (downlink echo) */
 } kdp_opcode_t;
 
 /* Resource kinds for KDP_OP_RES_DECLARE. */

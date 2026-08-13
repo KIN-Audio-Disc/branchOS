@@ -14,8 +14,8 @@
  * encoder and the rest of the wire format.
  */
 
-unsigned int kdp_uplink_decode(const uint8_t *data, size_t length,
-                               kdp_uplink_callback_t callback, void *context) {
+unsigned int kdp_uplink_decode(const uint8_t *data, size_t length, kdp_uplink_callback_t callback,
+                               void *context) {
     size_t cursor = 0U;
     unsigned int count = 0U;
 
@@ -35,8 +35,8 @@ unsigned int kdp_uplink_decode(const uint8_t *data, size_t length,
                 return count;
             }
             event.enc = data[cursor];
-            event.position =
-                (int16_t)(uint16_t)((uint16_t)data[cursor + 1U] | ((uint16_t)data[cursor + 2U] << 8));
+            event.position = (int16_t)(uint16_t)((uint16_t)data[cursor + 1U] |
+                                                 ((uint16_t)data[cursor + 2U] << 8));
             cursor += 3U;
             callback(KDP_UPLINK_EVENT_ENC_STATE, &event, context);
             count++;

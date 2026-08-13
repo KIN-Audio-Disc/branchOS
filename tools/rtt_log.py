@@ -65,7 +65,8 @@ def main():
         "--timeout", type=float, default=None, help="exit after SECS (default: stream forever)"
     )
     parser.add_argument(
-        "--no-reset", action="store_true",
+        "--no-reset",
+        action="store_true",
         help="do not reset the core; just stream whatever is in the RTT buffer",
     )
     args = parser.parse_args()

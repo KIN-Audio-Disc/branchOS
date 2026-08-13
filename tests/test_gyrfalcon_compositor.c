@@ -207,8 +207,7 @@ static int compare_rgb(const uint8_t *a, const uint8_t *b, const char *label) {
     for (i = 0U; i < PPM_PIXEL_BYTES; ++i) {
         if (a[i] != b[i]) {
             const size_t px = i / 3U;
-            fprintf(stderr,
-                    "FAIL %s: first diff at (%zu,%zu) channel %zu: %u vs %u\n", label,
+            fprintf(stderr, "FAIL %s: first diff at (%zu,%zu) channel %zu: %u vs %u\n", label,
                     px % (size_t)W, px / (size_t)W, i % 3U, (unsigned)a[i], (unsigned)b[i]);
             return 1;
         }
@@ -234,10 +233,10 @@ static void mask_rgb_round(uint8_t *rgb) {
  * (translation + uniform 2x scale), CIRCLE, TRANSFORM_RESET, RECT - the
  * stateful frame with no resources. */
 static void render_state_f0(void) {
-    const int32_t m_translate[9] = {GFX_FX_ONE, 0, 20 * GFX_FX_ONE, 0, GFX_FX_ONE,
-                                    10 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
-    const int32_t m_scale[9] = {2 * GFX_FX_ONE, 0, 8 * GFX_FX_ONE, 0, 2 * GFX_FX_ONE,
-                                8 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
+    const int32_t m_translate[9] = {GFX_FX_ONE, 0, 20 * GFX_FX_ONE, 0, GFX_FX_ONE, 10 * GFX_FX_ONE,
+                                    0,          0, GFX_FX_ONE};
+    const int32_t m_scale[9] = {
+        2 * GFX_FX_ONE, 0, 8 * GFX_FX_ONE, 0, 2 * GFX_FX_ONE, 8 * GFX_FX_ONE, 0, 0, GFX_FX_ONE};
 
     gfx_prim_begin_frame();
     gfx_prim_clear(0x0000U);

@@ -106,12 +106,12 @@ static void test_circle_r20(void) {
     reset_canvas(0x0000U);
     gfx_raster_fill_circle(&p, 30, 30, 20, 0x07FFU);
     assert(px(30, 30) == 0x07FFU);
-    assert(px(30, 10) == 0x07FFU);  /* top: dy2=-39, 1522 <= 1600 */
-    assert(px(30, 9) == 0x0000U);   /* above: dy2=-41, 1682 > 1600 */
-    assert(px(49, 30) == 0x07FFU);  /* right: dx2=39, 1522 <= 1600 */
-    assert(px(50, 30) == 0x0000U);  /* beyond: dx2=41, 1682 > 1600 */
-    assert(px(10, 10) == 0x0000U);  /* bbox corner outside the arc */
-    assert(px(30, 50) == 0x0000U);  /* bottom outside */
+    assert(px(30, 10) == 0x07FFU); /* top: dy2=-39, 1522 <= 1600 */
+    assert(px(30, 9) == 0x0000U);  /* above: dy2=-41, 1682 > 1600 */
+    assert(px(49, 30) == 0x07FFU); /* right: dx2=39, 1522 <= 1600 */
+    assert(px(50, 30) == 0x0000U); /* beyond: dx2=41, 1682 > 1600 */
+    assert(px(10, 10) == 0x0000U); /* bbox corner outside the arc */
+    assert(px(30, 50) == 0x0000U); /* bottom outside */
 }
 
 static void test_circle_offscreen(void) {

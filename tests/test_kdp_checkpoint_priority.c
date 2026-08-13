@@ -101,6 +101,7 @@ int main(void) {
     }
 
     printf("kdp_checkpoint_priority: all tests passed "
-           "(cp-drop=%u)\n", (unsigned)kdp_stream_frames_dropped_for_checkpoint());
+           "(cp-drop=%u)\n",
+           (unsigned)kdp_stream_frames_dropped_for_checkpoint());
     return 0;
 }

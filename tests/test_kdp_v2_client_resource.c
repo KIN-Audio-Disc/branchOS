@@ -214,7 +214,7 @@ static void test_blit_committed_rgb565(void) {
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
-    assert(m.resources[7].in_use);            /* RES_DECLARE created the slot */
+    assert(m.resources[7].in_use); /* RES_DECLARE created the slot */
     assert(m.resources[7].streaming_lod == 0U);
     assert(m.resources[7].lods[0].committed); /* RES_COMMIT passed the CRC barrier */
     assert(pixel(&m, 0, 0) == 0xF800);
@@ -284,7 +284,7 @@ static void test_commit_of_incomplete_lod_is_skipped(void) {
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
-    assert(m.stats.resources_committed == 0U); /* partial LOD is not renderable */
+    assert(m.stats.resources_committed == 0U);     /* partial LOD is not renderable */
     assert(m.stats.resource_crc_mismatches == 0U); /* incomplete != CRC mismatch */
     assert(m.stats.blits_missed == 1U);
 }

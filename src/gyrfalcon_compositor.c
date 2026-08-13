@@ -20,8 +20,7 @@
 /* 2*0 - 238 = -238 (the doubled-centre offset for x or y = 0). */
 #define GFX_MASK_D0 (-((int32_t)GFX_CANVAS_WIDTH - 2))
 /* 240*240 = 57600: the doubled-centre radius squared. */
-#define GFX_MASK_R2 \
-    ((int32_t)GFX_CANVAS_WIDTH * (int32_t)GFX_CANVAS_WIDTH)
+#define GFX_MASK_R2 ((int32_t)GFX_CANVAS_WIDTH * (int32_t)GFX_CANVAS_WIDTH)
 
 typedef struct {
     uint32_t masked_pixels; /* pixels zeroed by the last present */
@@ -49,12 +48,10 @@ bool gfx_compositor_inside_round_mask(int32_t x, int32_t y) {
  * pixel pointer (callers check; the public wrappers treat NULL as a no-op).
  */
 static uint32_t gfx_compositor_mask_and_count(const gfx_framebuffer_t *fb) {
-    const int32_t height = fb->height < (int32_t)GFX_CANVAS_HEIGHT
-                               ? fb->height
-                               : (int32_t)GFX_CANVAS_HEIGHT;
-    const int32_t width = fb->width < (int32_t)GFX_CANVAS_WIDTH
-                              ? fb->width
-                              : (int32_t)GFX_CANVAS_WIDTH;
+    const int32_t height =
+        fb->height < (int32_t)GFX_CANVAS_HEIGHT ? fb->height : (int32_t)GFX_CANVAS_HEIGHT;
+    const int32_t width =
+        fb->width < (int32_t)GFX_CANVAS_WIDTH ? fb->width : (int32_t)GFX_CANVAS_WIDTH;
     uint32_t masked = 0U;
     int32_t y;
     int32_t x;

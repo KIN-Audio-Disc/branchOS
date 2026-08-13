@@ -43,9 +43,9 @@ VERSION = 2
 FLAG_FINAL = 0x01
 FLAG_CHECKPOINT = 0x02
 FLAG_RESYNC = 0x04
-KDP_CHECKPOINT_DEPTH = 8          # spec default (section 3.1 / 3.6)
-CHUNK_CAPACITY = 240              # post-MTU-negotiation payload capacity (v1 convention)
-ATLAS_CELL_W = 5                  # fixture baked-glyph convention (README section 5)
+KDP_CHECKPOINT_DEPTH = 8  # spec default (section 3.1 / 3.6)
+CHUNK_CAPACITY = 240  # post-MTU-negotiation payload capacity (v1 convention)
+ATLAS_CELL_W = 5  # fixture baked-glyph convention (README section 5)
 ATLAS_CELL_H = 7
 
 OP_END_FRAME = 0x00
@@ -145,7 +145,9 @@ def op_line(x0: int, y0: int, x1: int, y1: int, width: int, colour: int) -> byte
 
 def op_text(x: int, y: int, font: int, size: int, colour: int, text: str) -> bytes:
     payload = text.encode("utf-8")
-    return bytes([OP_TEXT]) + struct.pack("<hhBBHB", x, y, font, size, colour, len(payload)) + payload
+    return (
+        bytes([OP_TEXT]) + struct.pack("<hhBBHB", x, y, font, size, colour, len(payload)) + payload
+    )
 
 
 def op_blit(x: int, y: int, w: int, h: int, res: int, alpha: int) -> bytes:
@@ -236,9 +238,13 @@ def op_res_evict(res: int) -> bytes:
 
 def op_font_face(font: int, flags: int, weight: int, fallback: int, family: str) -> bytes:
     payload = family.encode("utf-8")
-    return bytes([OP_FONT_FACE]) + bytes([font, flags]) + struct.pack("<H", weight) + bytes(
-        [fallback, len(payload)]
-    ) + payload
+    return (
+        bytes([OP_FONT_FACE])
+        + bytes([font, flags])
+        + struct.pack("<H", weight)
+        + bytes([fallback, len(payload)])
+        + payload
+    )
 
 
 def end_frame(ops_without_end: bytes) -> bytes:
@@ -492,7 +498,7 @@ class Rasteriser:
         if width < 1:
             width = 1
         for k in range(-((width - 1) // 2), (width // 2) + 1):
-            for (px, py) in _bresenham(x0 + k * pxs, y0 + k * pys, x1 + k * pxs, y1 + k * pys):
+            for px, py in _bresenham(x0 + k * pxs, y0 + k * pys, x1 + k * pxs, y1 + k * pys):
                 self.put(px, py, colour)
 
     def triangle(self, x0, y0, x1, y1, x2, y2, colour):
@@ -621,7 +627,7 @@ class Rasteriser:
             opcode = payload[offset]
             length, ok = kdp_v2_op_length(opcode, payload, offset + 1, len(payload))
             if not ok or offset + 1 + length > len(payload):
-                raise ValueError("malformed frame at offset %d" % offset)
+                raise ValueError(f"malformed frame at offset {offset}")
             body = payload[offset + 1 : offset + 1 + length]
             self._run_op(opcode, body)
             offset += 1 + length
@@ -631,31 +637,52 @@ class Rasteriser:
             self.clear(p[0] | (p[1] << 8))
         elif opcode == OP_RECT:
             self.rect(
-                _s16(p, 0), _s16(p, 2), p[4] | (p[5] << 8), p[6] | (p[7] << 8),
+                _s16(p, 0),
+                _s16(p, 2),
+                p[4] | (p[5] << 8),
+                p[6] | (p[7] << 8),
                 p[8] | (p[9] << 8),
             )
         elif opcode == OP_RECT_ROUND:
             self.rect_round(
-                _s16(p, 0), _s16(p, 2), p[4] | (p[5] << 8), p[6] | (p[7] << 8),
-                p[8] | (p[9] << 8), p[10],
+                _s16(p, 0),
+                _s16(p, 2),
+                p[4] | (p[5] << 8),
+                p[6] | (p[7] << 8),
+                p[8] | (p[9] << 8),
+                p[10],
             )
         elif opcode == OP_CIRCLE:
             self.circle(_s16(p, 0), _s16(p, 2), p[4] | (p[5] << 8), p[6] | (p[7] << 8))
         elif opcode == OP_LINE:
-            self.line(
-                _s16(p, 0), _s16(p, 2), _s16(p, 4), _s16(p, 6), p[8], p[9] | (p[10] << 8)
-            )
+            self.line(_s16(p, 0), _s16(p, 2), _s16(p, 4), _s16(p, 6), p[8], p[9] | (p[10] << 8))
         elif opcode == OP_TEXT:
             n = p[8]
-            self.text(_s16(p, 0), _s16(p, 2), p[4], p[5], p[6] | (p[7] << 8), p[9 : 9 + n].decode("utf-8"))
+            self.text(
+                _s16(p, 0),
+                _s16(p, 2),
+                p[4],
+                p[5],
+                p[6] | (p[7] << 8),
+                p[9 : 9 + n].decode("utf-8"),
+            )
         elif opcode == OP_BLIT:
             self.blit(
-                _s16(p, 0), _s16(p, 2), p[4] | (p[5] << 8), p[6] | (p[7] << 8),
-                p[8] | (p[9] << 8), p[10],
+                _s16(p, 0),
+                _s16(p, 2),
+                p[4] | (p[5] << 8),
+                p[6] | (p[7] << 8),
+                p[8] | (p[9] << 8),
+                p[10],
             )
         elif opcode == OP_TRIANGLE:
             self.triangle(
-                _s16(p, 0), _s16(p, 2), _s16(p, 4), _s16(p, 6), _s16(p, 8), _s16(p, 10),
+                _s16(p, 0),
+                _s16(p, 2),
+                _s16(p, 4),
+                _s16(p, 6),
+                _s16(p, 8),
+                _s16(p, 10),
                 p[12] | (p[13] << 8),
             )
         elif opcode == OP_GRADIENT_LINEAR:
@@ -695,7 +722,7 @@ class Rasteriser:
         elif opcode == OP_END_FRAME:
             pass
         else:
-            raise ValueError("unhandled opcode 0x%02x in golden rasteriser" % opcode)
+            raise ValueError(f"unhandled opcode 0x{opcode:02x} in golden rasteriser")
 
 
 def _in_arc(px, py, cx, cy, r):
@@ -900,12 +927,16 @@ def build_basic():
         w=5 * (0x4E - 0x20 + 1),  # 235: covers chars '!'..'N' in one row
         h=ATLAS_CELL_H,
     )
-    image = build_rgb565a_image(2, 2, [
-        (0xF800, 128),  # red, half alpha
-        (0x07E0, 255),  # green, opaque
-        (0x001F, 128),  # blue, half alpha
-        (0xFFFF, 0),    # white, invisible
-    ])
+    image = build_rgb565a_image(
+        2,
+        2,
+        [
+            (0xF800, 128),  # red, half alpha
+            (0x07E0, 255),  # green, opaque
+            (0x001F, 128),  # blue, half alpha
+            (0xFFFF, 0),  # white, invisible
+        ],
+    )
 
     # Frame 0 (seq 0): resource pipeline. Multi-chunk (the atlas is 4935 B).
     f0_ops = [
@@ -920,35 +951,45 @@ def build_basic():
     f0_ops.append(op_res_commit(2, crc32_ieee(image)))
     f0_ops.append(end_frame(b"".join(f0_ops)))
 
-    resources[1] = {"kind": RES_KIND_GLYPH_ATLAS, "w": 235, "h": 7, "fmt": RES_FMT_RGB565A, "data": atlas}
+    resources[1] = {
+        "kind": RES_KIND_GLYPH_ATLAS,
+        "w": 235,
+        "h": 7,
+        "fmt": RES_FMT_RGB565A,
+        "data": atlas,
+    }
     resources[2] = {"kind": RES_KIND_IMAGE, "w": 2, "h": 2, "fmt": RES_FMT_RGB565A, "data": image}
 
     # Frame 1 (seq 1): every core primitive, with clipping + offscreen coords.
-    f1_ops = _with_end([
-        op_clear(0x0000),
-        op_blend_mode(BLEND_SRC_OVER),
-        op_rect(10, 10, 80, 40, 0xF800),
-        op_rect(-20, 200, 80, 40, 0x07E0),          # partly offscreen (left)
-        op_rect(300, 300, 40, 40, 0x001F),          # fully offscreen
-        op_rect_round(100, 10, 80, 40, 0xFBE0, 8),
-        op_circle(60, 140, 36, 0x07FF),
-        op_circle(235, 20, 12, 0xF81F),             # partly offscreen (right)
-        op_line(0, 0, 239, 239, 3, 0xFFFF),
-        op_line(-50, -50, -10, -10, 3, 0x001F),     # fully offscreen
-        op_text(20, 190, 1, 1, 0xFFFF, "KIN"),      # committed atlas
-        op_text(-8, 230, 1, 1, 0xF800, "KIN"),      # partly offscreen
-        op_blit(200, 200, 8, 8, 2, 255),            # committed image, 4x scale
-        op_blit(0, 0, 16, 16, 3, 128),              # uncommitted res -> draws nothing
-    ])
+    f1_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_blend_mode(BLEND_SRC_OVER),
+            op_rect(10, 10, 80, 40, 0xF800),
+            op_rect(-20, 200, 80, 40, 0x07E0),  # partly offscreen (left)
+            op_rect(300, 300, 40, 40, 0x001F),  # fully offscreen
+            op_rect_round(100, 10, 80, 40, 0xFBE0, 8),
+            op_circle(60, 140, 36, 0x07FF),
+            op_circle(235, 20, 12, 0xF81F),  # partly offscreen (right)
+            op_line(0, 0, 239, 239, 3, 0xFFFF),
+            op_line(-50, -50, -10, -10, 3, 0x001F),  # fully offscreen
+            op_text(20, 190, 1, 1, 0xFFFF, "KIN"),  # committed atlas
+            op_text(-8, 230, 1, 1, 0xF800, "KIN"),  # partly offscreen
+            op_blit(200, 200, 8, 8, 2, 255),  # committed image, 4x scale
+            op_blit(0, 0, 16, 16, 3, 128),  # uncommitted res -> draws nothing
+        ]
+    )
 
-    f2_ops = _with_end([
-        op_clear(0x8410),
-        op_clip(40, 40, 160, 160),
-        op_rect(0, 0, 240, 240, 0xF800),
-        op_rect(50, 50, 100, 100, 0x07E0),
-        op_clip_reset(),
-        op_rect(200, 200, 100, 100, 0x001F),
-    ])
+    f2_ops = _with_end(
+        [
+            op_clear(0x8410),
+            op_clip(40, 40, 160, 160),
+            op_rect(0, 0, 240, 240, 0xF800),
+            op_rect(50, 50, 100, 100, 0x07E0),
+            op_clip_reset(),
+            op_rect(200, 200, 100, 100, 0x001F),
+        ]
+    )
 
     chunks = build_frame(0, f0_ops) + build_frame(1, f1_ops) + build_frame(2, f2_ops)
 
@@ -970,36 +1011,42 @@ def _with_end(ops):
 def build_state():
     resources = {}
 
-    f0_ops = _with_end([
-        op_clear(0x0000),
-        op_clip(20, 20, 200, 200),
-        op_rect(0, 0, 240, 240, 0x001F),            # blue inside the clip, black border outside
-        op_clip_reset(),
-        op_blend_mode(BLEND_SRC),
-        op_transform((1 << 16, 0, 20 << 16, 0, 1 << 16, 10 << 16, 0, 0, 1 << 16)),
-        op_rect(10, 10, 60, 40, 0xF800),            # -> (30, 20)
-        op_transform((2 << 16, 0, 8 << 16, 0, 2 << 16, 8 << 16, 0, 0, 1 << 16)),
-        op_circle(50, 50, 15, 0x07FF),              # -> center (108,108) r 30
-        op_transform_reset(),
-        op_rect(150, 150, 40, 40, 0x07E0),
-    ])
+    f0_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_clip(20, 20, 200, 200),
+            op_rect(0, 0, 240, 240, 0x001F),  # blue inside the clip, black border outside
+            op_clip_reset(),
+            op_blend_mode(BLEND_SRC),
+            op_transform((1 << 16, 0, 20 << 16, 0, 1 << 16, 10 << 16, 0, 0, 1 << 16)),
+            op_rect(10, 10, 60, 40, 0xF800),  # -> (30, 20)
+            op_transform((2 << 16, 0, 8 << 16, 0, 2 << 16, 8 << 16, 0, 0, 1 << 16)),
+            op_circle(50, 50, 15, 0x07FF),  # -> center (108,108) r 30
+            op_transform_reset(),
+            op_rect(150, 150, 40, 40, 0x07E0),
+        ]
+    )
 
-    f1_ops = _with_end([
-        op_clear(0xFFFF),
-        op_clip(0, 0, 120, 240),
-        op_rect(0, 0, 240, 240, 0xF800),
-        op_blend_mode(BLEND_SRC_OVER),
-        op_blend_mode(BLEND_SRC_IN),
-        op_blend_mode(BLEND_SRC),
-        op_clip_reset(),
-    ])
+    f1_ops = _with_end(
+        [
+            op_clear(0xFFFF),
+            op_clip(0, 0, 120, 240),
+            op_rect(0, 0, 240, 240, 0xF800),
+            op_blend_mode(BLEND_SRC_OVER),
+            op_blend_mode(BLEND_SRC_IN),
+            op_blend_mode(BLEND_SRC),
+            op_clip_reset(),
+        ]
+    )
 
-    f2_ops = _with_end([
-        op_clear(0x0000),
-        op_transform((1 << 16, 0, 5 << 16, 0, 3 << 16, 0, 0, 0, 1 << 16)),
-        op_rect(10, 10, 40, 20, 0x07E0),            # -> (15, 30, 40, 60)
-        op_transform_reset(),
-    ])
+    f2_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_transform((1 << 16, 0, 5 << 16, 0, 3 << 16, 0, 0, 0, 1 << 16)),
+            op_rect(10, 10, 40, 20, 0x07E0),  # -> (15, 30, 40, 60)
+            op_transform_reset(),
+        ]
+    )
 
     chunks = build_frame(0, f0_ops) + build_frame(1, f1_ops) + build_frame(2, f2_ops)
 
@@ -1014,29 +1061,35 @@ def build_state():
 
 def build_gradient():
     resources = {}
-    f0_ops = _with_end([
-        op_clear(0x0000),
-        op_clip(0, 0, 120, 240),
-        op_gradient_linear(0, 0, 119, 0, [(0, 0x0000), (255, 0xFFFF)]),
-        op_clip_reset(),
-        op_clip(120, 0, 120, 240),
-        op_gradient_linear(120, 0, 239, 0, [(0, 0xF800), (127, 0x07E0), (255, 0x001F)]),
-        op_clip_reset(),
-        op_clip(0, 0, 120, 120),
-        op_gradient_radial(60, 60, 50, [(0, 0xFFFF), (255, 0x0000)]),
-        op_clip_reset(),
-        op_clip(120, 120, 120, 120),
-        op_gradient_radial(180, 180, 55, [(0, 0xF800), (85, 0xFFE0), (170, 0x07E0), (255, 0x001F)]),
-        op_clip_reset(),
-    ])
+    f0_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_clip(0, 0, 120, 240),
+            op_gradient_linear(0, 0, 119, 0, [(0, 0x0000), (255, 0xFFFF)]),
+            op_clip_reset(),
+            op_clip(120, 0, 120, 240),
+            op_gradient_linear(120, 0, 239, 0, [(0, 0xF800), (127, 0x07E0), (255, 0x001F)]),
+            op_clip_reset(),
+            op_clip(0, 0, 120, 120),
+            op_gradient_radial(60, 60, 50, [(0, 0xFFFF), (255, 0x0000)]),
+            op_clip_reset(),
+            op_clip(120, 120, 120, 120),
+            op_gradient_radial(
+                180, 180, 55, [(0, 0xF800), (85, 0xFFE0), (170, 0x07E0), (255, 0x001F)]
+            ),
+            op_clip_reset(),
+        ]
+    )
 
-    f1_ops = _with_end([
-        op_clear(0x0000),
-        op_clip(40, 40, 160, 160),
-        op_gradient_linear(0, 0, 239, 239, [(0, 0x0000), (255, 0xFFFF)]),
-        op_gradient_radial(200, 60, 80, [(0, 0xF800), (127, 0xFFE0), (255, 0xFFFF)]),
-        op_clip_reset(),
-    ])
+    f1_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_clip(40, 40, 160, 160),
+            op_gradient_linear(0, 0, 239, 239, [(0, 0x0000), (255, 0xFFFF)]),
+            op_gradient_radial(200, 60, 80, [(0, 0xF800), (127, 0xFFE0), (255, 0xFFFF)]),
+            op_clip_reset(),
+        ]
+    )
 
     chunks = build_frame(0, f0_ops) + build_frame(1, f1_ops)
     raster = Rasteriser(resources)
@@ -1050,20 +1103,24 @@ def build_gradient():
 
 def build_triangle():
     resources = {}
-    f0_ops = _with_end([
-        op_clear(0x0000),
-        op_triangle(0, 0, 239, 0, 239, 239, 0xF800),
-        op_triangle(10, 10, 10, 100, 100, 10, 0x07E0),
-        op_triangle(10, 10, 10, 10, 20, 20, 0x001F),       # degenerate: two equal vertices
-        op_triangle(0, 0, 50, 50, 100, 100, 0xFFFF),       # degenerate: collinear
-        op_triangle(200, 200, 300, 200, 250, 300, 0x001F), # partly offscreen
-    ])
+    f0_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_triangle(0, 0, 239, 0, 239, 239, 0xF800),
+            op_triangle(10, 10, 10, 100, 100, 10, 0x07E0),
+            op_triangle(10, 10, 10, 10, 20, 20, 0x001F),  # degenerate: two equal vertices
+            op_triangle(0, 0, 50, 50, 100, 100, 0xFFFF),  # degenerate: collinear
+            op_triangle(200, 200, 300, 200, 250, 300, 0x001F),  # partly offscreen
+        ]
+    )
 
-    f1_ops = _with_end([
-        op_clear(0xFFFF),
-        op_triangle(120, 10, 230, 150, 10, 150, 0x07FF),
-        op_triangle(60, 60, 180, 60, 120, 180, 0xF81F),
-    ])
+    f1_ops = _with_end(
+        [
+            op_clear(0xFFFF),
+            op_triangle(120, 10, 230, 150, 10, 150, 0x07FF),
+            op_triangle(60, 60, 180, 60, 120, 180, 0xF81F),
+        ]
+    )
 
     chunks = build_frame(0, f0_ops) + build_frame(1, f1_ops)
     raster = Rasteriser(resources)
@@ -1088,7 +1145,7 @@ def build_chunked():
         big_ops.append(op_circle(30 + i * 24, 120, 10 + i, 0x07FF))
     for i in range(6):
         big_ops.append(op_rect_round(5 + i * 35, 5, 30, 30, 0xFBE0, 6))
-    for i in range(2):
+    for _i in range(2):
         big_ops.append(op_triangle(0, 0, 200, 0, 100, 160, 0x001F))
     big_ops.append(end_frame(b"".join(big_ops)))
     big_payload = b"".join(big_ops)
@@ -1125,10 +1182,12 @@ def build_checkpoint():
     """CHECKPOINT frame (seq 0, on connect), live frames (seqs 1-5), and a
     RESYNC-answer checkpoint (seq 6) that replays the last KDP_CHECKPOINT_DEPTH
     completed frames (seqs 1-5) + the current frame's ops, byte-preserving."""
-    ckpt0_ops = _with_end([
-        op_clear(0x0000),
-        op_rect(10, 10, 100, 100, 0xF800),
-    ])
+    ckpt0_ops = _with_end(
+        [
+            op_clear(0x0000),
+            op_rect(10, 10, 100, 100, 0xF800),
+        ]
+    )
 
     live = [
         _with_end([op_clear(0x0000), op_circle(50, 50, 30, 0x07E0)]),
@@ -1199,15 +1258,15 @@ def main():
         chunks, goldens = builder()
         path = OUT / (name + ".bin")
         path.write_bytes(container(chunks))
-        for label, payload, ppm_bytes in goldens:
-            gpath = GOLDEN / ("%s_%s.ppm" % (name, label))
+        for label, _payload, ppm_bytes in goldens:
+            gpath = GOLDEN / (f"{name}_{label}.ppm")
             gpath.write_bytes(ppm_bytes)
         print(
-            "%-20s %6d chunks  %8d bytes  %d golden(s)"
-            % (name, len(chunks), sum(len(c) for c in chunks), len(goldens))
+            f"{name:<20} {len(chunks):6d} chunks  "
+            f"{sum(len(c) for c in chunks):8d} bytes  {len(goldens)} golden(s)"
         )
 
-    print("wrote %d fixtures to %s" % (len(FIXTURES), OUT))
+    print(f"wrote {len(FIXTURES)} fixtures to {OUT}")
     return 0
 
 

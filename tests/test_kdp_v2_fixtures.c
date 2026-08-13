@@ -275,8 +275,8 @@ typedef struct {
     const char *name;
     const expected_frame_t *frames;
     size_t frame_count;
-    bool check_chunked_semantics;  /* frames_chunked: 1 complete / 1 discard / 2 stale */
-    bool check_checkpoint_depth;   /* stream_checkpoint: replay-depth rule */
+    bool check_chunked_semantics; /* frames_chunked: 1 complete / 1 discard / 2 stale */
+    bool check_checkpoint_depth;  /* stream_checkpoint: replay-depth rule */
 } expected_fixture_t;
 
 /* frames_basic: resources + every core primitive with clip/offscreen coords */
@@ -284,22 +284,23 @@ typedef struct {
  * RES_COMMIT(atlas), RES_DECLARE(image), RES_CHUNK(image), RES_COMMIT(image),
  * END_FRAME. */
 static const uint8_t kBasicF0Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_RES_DECLARE, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK,
-    KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK,
-    KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK,
-    KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK,
-    KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK,
-    KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_COMMIT,
-    KDP_V2_OP_RES_DECLARE, KDP_V2_OP_RES_CHUNK, KDP_V2_OP_RES_COMMIT, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,       KDP_V2_OP_RES_DECLARE, KDP_V2_OP_RES_CHUNK,  KDP_V2_OP_RES_CHUNK,
+    KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,  KDP_V2_OP_RES_CHUNK,
+    KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,  KDP_V2_OP_RES_CHUNK,
+    KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,  KDP_V2_OP_RES_CHUNK,
+    KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,  KDP_V2_OP_RES_CHUNK,
+    KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_CHUNK,  KDP_V2_OP_RES_COMMIT,
+    KDP_V2_OP_RES_DECLARE, KDP_V2_OP_RES_CHUNK,   KDP_V2_OP_RES_COMMIT, KDP_V2_OP_END_FRAME,
 };
 static const uint8_t kBasicF1Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_BLEND_MODE, KDP_V2_OP_RECT, KDP_V2_OP_RECT, KDP_V2_OP_RECT,
-    KDP_V2_OP_RECT_ROUND, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_LINE, KDP_V2_OP_LINE,
-    KDP_V2_OP_TEXT, KDP_V2_OP_TEXT, KDP_V2_OP_BLIT, KDP_V2_OP_BLIT, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR, KDP_V2_OP_BLEND_MODE, KDP_V2_OP_RECT,      KDP_V2_OP_RECT,
+    KDP_V2_OP_RECT,  KDP_V2_OP_RECT_ROUND, KDP_V2_OP_CIRCLE,    KDP_V2_OP_CIRCLE,
+    KDP_V2_OP_LINE,  KDP_V2_OP_LINE,       KDP_V2_OP_TEXT,      KDP_V2_OP_TEXT,
+    KDP_V2_OP_BLIT,  KDP_V2_OP_BLIT,       KDP_V2_OP_END_FRAME,
 };
 static const uint8_t kBasicF2Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CLIP, KDP_V2_OP_RECT, KDP_V2_OP_RECT, KDP_V2_OP_CLIP_RESET,
-    KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,      KDP_V2_OP_CLIP, KDP_V2_OP_RECT,      KDP_V2_OP_RECT,
+    KDP_V2_OP_CLIP_RESET, KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kBasicFrames[] = {
     {0U, 22U, 0U, true, kBasicF0Ops, sizeof(kBasicF0Ops) / sizeof(kBasicF0Ops[0])},
@@ -309,17 +310,20 @@ static const expected_frame_t kBasicFrames[] = {
 
 /* frames_state: CLIP / BLEND_MODE / TRANSFORM / TRANSFORM_RESET sequences */
 static const uint8_t kStateF0Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CLIP, KDP_V2_OP_RECT, KDP_V2_OP_CLIP_RESET, KDP_V2_OP_BLEND_MODE,
-    KDP_V2_OP_TRANSFORM, KDP_V2_OP_RECT, KDP_V2_OP_TRANSFORM, KDP_V2_OP_CIRCLE,
-    KDP_V2_OP_TRANSFORM_RESET, KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,      KDP_V2_OP_CLIP,
+    KDP_V2_OP_RECT,       KDP_V2_OP_CLIP_RESET,
+    KDP_V2_OP_BLEND_MODE, KDP_V2_OP_TRANSFORM,
+    KDP_V2_OP_RECT,       KDP_V2_OP_TRANSFORM,
+    KDP_V2_OP_CIRCLE,     KDP_V2_OP_TRANSFORM_RESET,
+    KDP_V2_OP_RECT,       KDP_V2_OP_END_FRAME,
 };
 static const uint8_t kStateF1Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CLIP, KDP_V2_OP_RECT, KDP_V2_OP_BLEND_MODE, KDP_V2_OP_BLEND_MODE,
-    KDP_V2_OP_BLEND_MODE, KDP_V2_OP_CLIP_RESET, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,      KDP_V2_OP_CLIP,       KDP_V2_OP_RECT,       KDP_V2_OP_BLEND_MODE,
+    KDP_V2_OP_BLEND_MODE, KDP_V2_OP_BLEND_MODE, KDP_V2_OP_CLIP_RESET, KDP_V2_OP_END_FRAME,
 };
 static const uint8_t kStateF2Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_TRANSFORM, KDP_V2_OP_RECT, KDP_V2_OP_TRANSFORM_RESET,
-    KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,           KDP_V2_OP_TRANSFORM, KDP_V2_OP_RECT,
+    KDP_V2_OP_TRANSFORM_RESET, KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kStateFrames[] = {
     {0U, 1U, 0U, true, kStateF0Ops, sizeof(kStateF0Ops) / sizeof(kStateF0Ops[0])},
@@ -329,14 +333,15 @@ static const expected_frame_t kStateFrames[] = {
 
 /* frames_gradient: linear + radial, 2/3/4 stops, clip-bounded regions */
 static const uint8_t kGradF0Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CLIP, KDP_V2_OP_GRADIENT_LINEAR, KDP_V2_OP_CLIP_RESET,
-    KDP_V2_OP_CLIP, KDP_V2_OP_GRADIENT_LINEAR, KDP_V2_OP_CLIP_RESET, KDP_V2_OP_CLIP,
-    KDP_V2_OP_GRADIENT_RADIAL, KDP_V2_OP_CLIP_RESET, KDP_V2_OP_CLIP, KDP_V2_OP_GRADIENT_RADIAL,
+    KDP_V2_OP_CLEAR,      KDP_V2_OP_CLIP,      KDP_V2_OP_GRADIENT_LINEAR,
+    KDP_V2_OP_CLIP_RESET, KDP_V2_OP_CLIP,      KDP_V2_OP_GRADIENT_LINEAR,
+    KDP_V2_OP_CLIP_RESET, KDP_V2_OP_CLIP,      KDP_V2_OP_GRADIENT_RADIAL,
+    KDP_V2_OP_CLIP_RESET, KDP_V2_OP_CLIP,      KDP_V2_OP_GRADIENT_RADIAL,
     KDP_V2_OP_CLIP_RESET, KDP_V2_OP_END_FRAME,
 };
 static const uint8_t kGradF1Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CLIP, KDP_V2_OP_GRADIENT_LINEAR, KDP_V2_OP_GRADIENT_RADIAL,
-    KDP_V2_OP_CLIP_RESET, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,           KDP_V2_OP_CLIP,       KDP_V2_OP_GRADIENT_LINEAR,
+    KDP_V2_OP_GRADIENT_RADIAL, KDP_V2_OP_CLIP_RESET, KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kGradFrames[] = {
     {0U, 1U, 0U, true, kGradF0Ops, sizeof(kGradF0Ops) / sizeof(kGradF0Ops[0])},
@@ -345,11 +350,14 @@ static const expected_frame_t kGradFrames[] = {
 
 /* frames_triangle: degenerate (zero-area) + normal + offscreen */
 static const uint8_t kTriF0Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_TRIANGLE, KDP_V2_OP_TRIANGLE, KDP_V2_OP_TRIANGLE,
+    KDP_V2_OP_CLEAR,    KDP_V2_OP_TRIANGLE, KDP_V2_OP_TRIANGLE,  KDP_V2_OP_TRIANGLE,
     KDP_V2_OP_TRIANGLE, KDP_V2_OP_TRIANGLE, KDP_V2_OP_END_FRAME,
 };
 static const uint8_t kTriF1Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_TRIANGLE, KDP_V2_OP_TRIANGLE, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,
+    KDP_V2_OP_TRIANGLE,
+    KDP_V2_OP_TRIANGLE,
+    KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kTriFrames[] = {
     {0U, 1U, 0U, true, kTriF0Ops, sizeof(kTriF0Ops) / sizeof(kTriF0Ops[0])},
@@ -358,12 +366,12 @@ static const expected_frame_t kTriFrames[] = {
 
 /* frames_chunked: only the interrupting seq-6 frame completes. */
 static const uint8_t kChunkedF6Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
-    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
-    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
-    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
-    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
-    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_TRIANGLE,
+    KDP_V2_OP_CLEAR,     KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
+    KDP_V2_OP_CIRCLE,    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
+    KDP_V2_OP_CIRCLE,    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
+    KDP_V2_OP_CIRCLE,    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
+    KDP_V2_OP_CIRCLE,    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE,
+    KDP_V2_OP_CIRCLE,    KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_CIRCLE, KDP_V2_OP_TRIANGLE,
     KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kChunkedFrames[] = {
@@ -372,7 +380,9 @@ static const expected_frame_t kChunkedFrames[] = {
 
 /* frames_crc_bad: the one frame decodes but its END_FRAME CRC must fail. */
 static const uint8_t kCrcBadOps[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,
+    KDP_V2_OP_RECT,
+    KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kCrcBadFrames[] = {
     {9U, 1U, 0U, false, kCrcBadOps, sizeof(kCrcBadOps) / sizeof(kCrcBadOps[0])},
@@ -387,10 +397,11 @@ static const uint8_t kCkptF4Ops[] = {KDP_V2_OP_CLEAR, KDP_V2_OP_TRIANGLE, KDP_V2
 static const uint8_t kCkptF5Ops[] = {KDP_V2_OP_CLEAR, KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME};
 /* seq 6 = replay of seqs 1..5 + the current frame's ops (CLEAR + RECT). */
 static const uint8_t kCkptF6Ops[] = {
-    KDP_V2_OP_CLEAR, KDP_V2_OP_CIRCLE, KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR, KDP_V2_OP_RECT_ROUND,
-    KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR, KDP_V2_OP_LINE, KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR,
-    KDP_V2_OP_TRIANGLE, KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR, KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME,
-    KDP_V2_OP_CLEAR, KDP_V2_OP_RECT, KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,      KDP_V2_OP_CIRCLE,    KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR,
+    KDP_V2_OP_RECT_ROUND, KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR,     KDP_V2_OP_LINE,
+    KDP_V2_OP_END_FRAME,  KDP_V2_OP_CLEAR,     KDP_V2_OP_TRIANGLE,  KDP_V2_OP_END_FRAME,
+    KDP_V2_OP_CLEAR,      KDP_V2_OP_RECT,      KDP_V2_OP_END_FRAME, KDP_V2_OP_CLEAR,
+    KDP_V2_OP_RECT,       KDP_V2_OP_END_FRAME,
 };
 static const expected_frame_t kCkptFrames[] = {
     {0U, 1U, KDP_V2_FLAG_CHECKPOINT, true, kCkptF0Ops, sizeof(kCkptF0Ops) / sizeof(kCkptF0Ops[0])},
@@ -451,8 +462,7 @@ static int load_fixture(const char *name, replay_t *out) {
         uint8_t frame_flags = 0U;
 
         while (offset + 2U <= (size_t)file_size) {
-            size_t chunk_bytes =
-                (size_t)stream[offset] | ((size_t)stream[offset + 1] << 8);
+            size_t chunk_bytes = (size_t)stream[offset] | ((size_t)stream[offset + 1] << 8);
             offset += 2U;
             if (chunk_bytes < KDP_V2_HEADER_SIZE || offset + chunk_bytes > (size_t)file_size) {
                 fprintf(stderr, "%s: chunk runs past end of stream\n", name);
@@ -517,8 +527,7 @@ static int load_fixture(const char *name, replay_t *out) {
                 fprintf(stderr, "%s: frame too large\n", name);
                 goto done;
             }
-            memcpy(out->frames[out->frame_count].payload + partial_length, payload,
-                   payload_length);
+            memcpy(out->frames[out->frame_count].payload + partial_length, payload, payload_length);
             partial_length += payload_length;
 
             if ((hdr[4] & KDP_V2_FLAG_FINAL) != 0U) {
@@ -529,18 +538,16 @@ static int load_fixture(const char *name, replay_t *out) {
                 frame->payload_length = partial_length;
                 /* The frame payload must end with END_FRAME; its crc16 covers
                  * every byte before the END_FRAME opcode. */
-                if (partial_length < 3U || frame->payload[partial_length - 3] !=
-                                               KDP_V2_OP_END_FRAME) {
-                    fprintf(stderr, "%s: frame seq %u missing trailing END_FRAME\n", name,
-                            act_seq);
+                if (partial_length < 3U ||
+                    frame->payload[partial_length - 3] != KDP_V2_OP_END_FRAME) {
+                    fprintf(stderr, "%s: frame seq %u missing trailing END_FRAME\n", name, act_seq);
                     goto done;
                 }
                 {
-                    uint16_t stored = (uint16_t)(frame->payload[partial_length - 2] |
-                                                 ((uint16_t)frame->payload[partial_length - 1]
-                                                  << 8));
-                    uint16_t computed =
-                        kdp_v2_crc16(frame->payload, partial_length - 3U);
+                    uint16_t stored =
+                        (uint16_t)(frame->payload[partial_length - 2] |
+                                   ((uint16_t)frame->payload[partial_length - 1] << 8));
+                    uint16_t computed = kdp_v2_crc16(frame->payload, partial_length - 3U);
                     frame->crc_ok = stored == computed;
                 }
                 out->frame_count++;
@@ -582,8 +589,8 @@ static int walk_frame(const expected_fixture_t *fixture, const expected_frame_t 
         }
         op_length = 1U + payload_len;
         if (offset + op_length > length) {
-            fprintf(stderr, "%s: seq %u: op 0x%02x at %zu runs past frame end\n",
-                    fixture->name, expected->seq, opcode, offset);
+            fprintf(stderr, "%s: seq %u: op 0x%02x at %zu runs past frame end\n", fixture->name,
+                    expected->seq, opcode, offset);
             return 1;
         }
         if (op_index >= expected->op_count || opcode != expected->ops[op_index]) {
@@ -603,8 +610,8 @@ static int walk_frame(const expected_fixture_t *fixture, const expected_frame_t 
     }
 
     if (op_index != expected->op_count) {
-        fprintf(stderr, "%s: seq %u: walked %zu ops, expected %zu\n", fixture->name,
-                expected->seq, op_index, expected->op_count);
+        fprintf(stderr, "%s: seq %u: walked %zu ops, expected %zu\n", fixture->name, expected->seq,
+                op_index, expected->op_count);
         return 1;
     }
     if (offset != length) {
@@ -745,8 +752,8 @@ int main(void) {
             const completed_frame_t *frame = &replay.frames[i];
 
             if (frame->seq != expected->seq) {
-                fprintf(stderr, "%s: completed seq %u, expected %u\n", fixture->name,
-                        frame->seq, expected->seq);
+                fprintf(stderr, "%s: completed seq %u, expected %u\n", fixture->name, frame->seq,
+                        expected->seq);
                 failures++;
                 continue;
             }
@@ -788,7 +795,8 @@ int main(void) {
             failures++;
         }
 
-        if (fixture->check_checkpoint_depth && check_checkpoint_depth(fixture->name, &replay) != 0) {
+        if (fixture->check_checkpoint_depth &&
+            check_checkpoint_depth(fixture->name, &replay) != 0) {
             failures++;
         }
     }

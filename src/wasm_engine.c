@@ -128,8 +128,7 @@ static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_
 #define GFX_WASM_MAX_STOPS 16U
 
 static void player_fill_rounded_rect(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
-                                     int32_t width, int32_t height, int32_t radius,
-                                     int32_t rgba) {
+                                     int32_t width, int32_t height, int32_t radius, int32_t rgba) {
     (void)execution_environment;
     display_service_round_rect(x, y, width, height, (uint32_t)rgba, radius);
 }
@@ -164,8 +163,8 @@ static bool player_gradient_stops(const uint8_t *stops, int32_t stops_bytes, int
     }
     for (i = 0; i < count; ++i) {
         out[i].pos = stops[(size_t)i * 3U];
-        out[i].colour =
-            (uint16_t)((uint16_t)stops[(size_t)i * 3U + 1U] | ((uint16_t)stops[(size_t)i * 3U + 2U] << 8));
+        out[i].colour = (uint16_t)((uint16_t)stops[(size_t)i * 3U + 1U] |
+                                   ((uint16_t)stops[(size_t)i * 3U + 2U] << 8));
     }
     return true;
 }
@@ -379,8 +378,8 @@ static void player_resource_register(wasm_exec_env_t execution_environment, int3
         uint32_t payload_offset;
         int32_t length;
 
-        wasm_resource_lod_read((const uint8_t *)&descs[(size_t)i], &width, &height,
-                               &payload_offset, &length);
+        wasm_resource_lod_read((const uint8_t *)&descs[(size_t)i], &width, &height, &payload_offset,
+                               &length);
         if (width <= 0 || height <= 0 || width > 0xFFFF || height > 0xFFFF || length <= 0 ||
             length > (int32_t)WASM_RESOURCE_MAX_LOD_BYTES) {
             return;

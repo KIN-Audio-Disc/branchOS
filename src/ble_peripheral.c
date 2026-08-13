@@ -1227,28 +1227,40 @@ void ap510_ble_idle(void) {
  * addresses are stable within a build; they are validated at boot by the
  * obvious value ranges (0/1 flags, known init-state codes).
  */
-#define AP510_DIAG_ADDR_RFXTAL_VALID 0x200280f8UL /* g_bClkMgrClkCfgValid_RFXTAL */
+#define AP510_DIAG_ADDR_RFXTAL_VALID 0x200280f8UL   /* g_bClkMgrClkCfgValid_RFXTAL */
 #define AP510_DIAG_ADDR_RFXTAL_CFG_RSP 0x20000287UL /* g_bClkConfigSuccess_XTAL_HS */
-#define AP510_DIAG_ADDR_RFXTAL_ON_RSP 0x20000289UL /* g_bClkOnReqSuccess_XTAL_HS */
-#define AP510_DIAG_ADDR_IPC_MBOX 0x20028198UL /* g_IpcMboxInitState */
-#define AP510_DIAG_ADDR_IPC_SHM 0x20028b7cUL /* g_bIpcShmCfgCmp */
-#define AP510_DIAG_ADDR_RSS_OPMODE 0x20028b7dUL /* g_eCurrentRssOpMode */
+#define AP510_DIAG_ADDR_RFXTAL_ON_RSP 0x20000289UL  /* g_bClkOnReqSuccess_XTAL_HS */
+#define AP510_DIAG_ADDR_IPC_MBOX 0x20028198UL       /* g_IpcMboxInitState */
+#define AP510_DIAG_ADDR_IPC_SHM 0x20028b7cUL        /* g_bIpcShmCfgCmp */
+#define AP510_DIAG_ADDR_RSS_OPMODE 0x20028b7dUL     /* g_eCurrentRssOpMode */
 
-static uint8_t diag_read8(uint32_t address) { return *(volatile uint8_t *)address; }
-static uint32_t diag_read32(uint32_t address) { return *(volatile uint32_t *)address; }
+static uint8_t diag_read8(uint32_t address) {
+    return *(volatile uint8_t *)address;
+}
+static uint32_t diag_read32(uint32_t address) {
+    return *(volatile uint32_t *)address;
+}
 
 /* RSS opmode is a 1-byte enum (AM_DEVICES_510L_RADIO_RSS_OPMODE_*): 0=CP,
  * 1=NP, 2=NP_XO (network processor + radio + XO, the boot end state). */
 static const char *diag_rss_mode_name(uint8_t mode) {
     switch (mode) {
-        case 0: return "CP";
-        case 1: return "NP";
-        case 2: return "NP_XO";
-        case 3: return "XO_CP_ON";
-        case 4: return "XO_CP_OFF";
-        case 5: return "OFF";
-        case 6: return "INVALID";
-        default: return "?";
+    case 0:
+        return "CP";
+    case 1:
+        return "NP";
+    case 2:
+        return "NP_XO";
+    case 3:
+        return "XO_CP_ON";
+    case 4:
+        return "XO_CP_OFF";
+    case 5:
+        return "OFF";
+    case 6:
+        return "INVALID";
+    default:
+        return "?";
     }
 }
 
@@ -1323,19 +1335,35 @@ void ap510_ble_poll_cm4_probe(void) {
             g_ap510_cm4_probe.seq = 0U;
             return;
         }
-        frame[0] = 0xE0; frame[1] = 0x03; frame[2] = 0x09; frame[3] = 0x00;
-        frame[4] = 0xDE; frame[5] = 0xAD; frame[6] = 0xBE; frame[7] = 0xEF;
-        frame[8] = (uint8_t)addr; frame[9] = (uint8_t)(addr >> 8);
-        frame[10] = (uint8_t)(addr >> 16); frame[11] = (uint8_t)(addr >> 24);
+        frame[0] = 0xE0;
+        frame[1] = 0x03;
+        frame[2] = 0x09;
+        frame[3] = 0x00;
+        frame[4] = 0xDE;
+        frame[5] = 0xAD;
+        frame[6] = 0xBE;
+        frame[7] = 0xEF;
+        frame[8] = (uint8_t)addr;
+        frame[9] = (uint8_t)(addr >> 8);
+        frame[10] = (uint8_t)(addr >> 16);
+        frame[11] = (uint8_t)(addr >> 24);
         frame[12] = (uint8_t)size;
         (void)am_devices_510L_radio_write(frame, 13U);
         printf("[CM4RD] seq=%lu READ_MEM addr=0x%08lx size=%lu\r\n", (unsigned long)seq,
                (unsigned long)addr, (unsigned long)size);
     } else if (op == 1U) { /* READ_REG */
-        frame[0] = 0xE0; frame[1] = 0x01; frame[2] = 0x04; frame[3] = 0x00;
-        frame[4] = 0xDE; frame[5] = 0xAD; frame[6] = 0xBE; frame[7] = 0xEF;
-        frame[8] = (uint8_t)addr; frame[9] = (uint8_t)(addr >> 8);
-        frame[10] = (uint8_t)(addr >> 16); frame[11] = (uint8_t)(addr >> 24);
+        frame[0] = 0xE0;
+        frame[1] = 0x01;
+        frame[2] = 0x04;
+        frame[3] = 0x00;
+        frame[4] = 0xDE;
+        frame[5] = 0xAD;
+        frame[6] = 0xBE;
+        frame[7] = 0xEF;
+        frame[8] = (uint8_t)addr;
+        frame[9] = (uint8_t)(addr >> 8);
+        frame[10] = (uint8_t)(addr >> 16);
+        frame[11] = (uint8_t)(addr >> 24);
         (void)am_devices_510L_radio_write(frame, 12U);
         printf("[CM4RD] seq=%lu READ_REG addr=0x%08lx\r\n", (unsigned long)seq,
                (unsigned long)addr);
