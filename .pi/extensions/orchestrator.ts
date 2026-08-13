@@ -17,6 +17,11 @@
  *  5. Auto-continuation — a background agent that exhausts its turn budget
  *     mid-task is re-spawned in the background with a doubled cap and its
  *     locks transferred (reported as `task-continued`), never as a failure.
+ *  6. Custom compaction — context summarization is offloaded to the cheap
+ *     free-tier model (`opencode/mimo-v2.5-free`) instead of the main
+ *     orchestrator model, and any `/compact <instructions>` focus text is
+ *     threaded through to the summarizer (falls back to default compaction
+ *     if the free model is unavailable or summarization fails).
  *
  * Foreground dispatch waits for the terminal event with a timeout; on timeout
  * or user abort the agent CONTINUES in background and the result reports its
@@ -47,7 +52,7 @@ import * as path from "node:path";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { CONFIG_DIR_NAME, parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, convertToLlm, parseFrontmatter, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
@@ -1263,6 +1268,109 @@ export default function (pi: ExtensionAPI) {
 		if (shown.length > 0) body += `\n${theme.fg("toolOutput", shown.join("\n"))}`;
 		if (!expanded && rest.length > 8) body += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
 		return new Text(body, 0, 0);
+	});
+
+	// --- custom compaction: cheap model + user instructions ---------------
+	// Offload context compaction to the free-tier model instead of the main
+	// orchestrator model, and thread any `/compact <instructions>` focus text
+	// through to the summarizer. Falls back to pi's default compaction (main
+	// model) if the free model is unavailable or summarization fails.
+	const COMPACTION_MODEL = { provider: "opencode", modelId: "mimo-v2.5-free" };
+	const COMPACTION_MAX_TOKENS = 8192;
+
+	pi.on("session_before_compact", async (event, ctx) => {
+		const { preparation, customInstructions, signal } = event;
+		const { messagesToSummarize, turnPrefixMessages, tokensBefore, firstKeptEntryId, previousSummary, fileOps } =
+			preparation;
+
+		const model = ctx.modelRegistry.find(COMPACTION_MODEL.provider, COMPACTION_MODEL.modelId);
+		if (!model) return; // not available → default compaction with the main model
+
+		const allMessages = [...messagesToSummarize, ...turnPrefixMessages];
+		if (allMessages.length === 0) return;
+
+		// Mirror the default compaction's cumulative file tracking so nested
+		// compactions keep the full read/modified history.
+		const modified = new Set<string>([...fileOps.written, ...fileOps.edited]);
+		const readFiles = [...fileOps.read].filter((f) => !modified.has(f));
+		const modifiedFiles = [...modified];
+
+		const conversationText = serializeConversation(convertToLlm(allMessages));
+		const focus = customInstructions?.trim();
+		const previousContext = previousSummary
+			? `\n\n## Previous summary (iterative context)\n${previousSummary}`
+			: "";
+		const focusLine = focus
+			? `\n\n## Compaction instructions\nThe user supplied these focus instructions — prioritize them when deciding what to keep:\n${focus}`
+			: "";
+
+		const summaryMessages = [
+			{
+				role: "user" as const,
+				content: [
+					{
+						type: "text" as const,
+						text: `You are a conversation summarizer for a coding session. Produce a structured summary that lets the work continue without losing context.${previousContext}${focusLine}
+
+Use this exact markdown structure:
+
+## Goal
+[What the user is trying to accomplish]
+
+## Constraints & Preferences
+- [Requirements the user mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks]
+### In Progress
+- [ ] [Current work]
+### Blocked
+- [Issues, if any]
+
+## Key Decisions
+- [Decision]: [Rationale]
+
+## Next Steps
+1. [What should happen next]
+
+## Critical Context
+- [Data needed to continue]
+
+Be thorough but concise. Reference files and symbols, not bare line numbers (they drift). Preserve pending work, blockers, and uncommitted changes.${focus ? `\n\nFollow the user's compaction instructions above.` : ""}
+
+<conversation>
+${conversationText}
+</conversation>`,
+					},
+				],
+				timestamp: Date.now(),
+			},
+		];
+
+		try {
+			const response = await ctx.modelRegistry.complete(
+				model,
+				{ messages: summaryMessages },
+				{ maxTokens: COMPACTION_MAX_TOKENS, signal, cacheRetention: "none", sessionId: randomUUID() },
+			);
+			const summary = response.content
+				.filter((c): c is { type: "text"; text: string } => c.type === "text")
+				.map((c) => c.text)
+				.join("\n");
+			if (!summary.trim()) return; // empty → default compaction
+			return {
+				compaction: {
+					summary,
+					firstKeptEntryId,
+					tokensBefore,
+					usage: response.usage,
+					details: { readFiles, modifiedFiles },
+				},
+			};
+		} catch {
+			return; // any failure → default compaction
+		}
 	});
 
 	// --- task-continued message renderer ---------------------------------
