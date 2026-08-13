@@ -751,6 +751,62 @@ period and is still unexplained. The most useful next measurement is an RTT
 capture spanning one of those stalls on a still-connected link; both attempts
 here lost the device before the stall.
 
+### The correlated capture — 2026-08-13
+
+Both logs on one clock at last: `ble_probe.py` now stamps every event with
+epoch `wall` time and emits a `stall` event the moment the stream resumes after
+a gap ≥1 s, and the RTT capture prefixes each device line with the same clock.
+What it showed was not what §6.5 was looking for.
+
+```
+411.6  [INFO] BLE up; KDP mirror advertising
+412.2  frame  660: kdp drop 0 / complete 0 / cp-drop  567, ble conn 0   <- DISCONNECTED
+413.8  frame  690: kdp drop 0 / complete 0 / cp-drop  597, ble conn 0
+414.8  ns_ble_generic_CccCback  /  webbleStopTimer
+415.4  frame  720: kdp drop 0 / complete 0 / cp-drop  626, ble conn 1   <- connected
+417.0  frame  750: kdp drop 0 / complete 0 / cp-drop  656, ble conn 1
+...
+423.4  Negotiated MTU 247                                              <- 8 s after connect
+...
+431.3  frame 1020: kdp drop 0 / complete 0 / cp-drop  925, ble conn 1
+431.9  CM4 Image Type: 0x03 (BTDM)                                     <- controller re-init
+433.2  Radio core boots successfully and IPC is bound
+434.2  The peer device is unresponsive, opcode 0x05
+434.2  set_rftrim_req ui32Status = 0x02
+434.5  DM_CONN_CLOSE_IND, reason = 0x16
+```
+
+**`complete` is 0 for the entire 19-second connection**, while `cp-drop`
+advances by exactly 30 per heartbeat — one per rendered frame, without a single
+exception, for the whole capture. `kdp drop` stays 0 throughout.
+
+Read literally: the device completed **no** frame transmissions at all, and
+every frame it drew was discarded because a checkpoint was in flight. The
+mirror was never going to show anything on this boot. The controller dying 16 s
+later is downstream of that, not the cause of it.
+
+And the jam predates the client entirely — `cp-drop` is already climbing at the
+full frame rate at 412.2 with `ble conn 0`, before anything connected. That part
+is explicable: `kdp_stream_next_chunk()` is only pumped from the notify
+callback, so with no subscriber the connect checkpoint sits in flight forever
+and `kdp_stream.c` correctly refuses to let live frames supersede it. What is
+*not* explained is why connecting a subscriber failed to drain it here, when
+the same firmware drains it in seconds on a good boot — 100 chunks/s against a
+~9 KiB checkpoint is a few seconds even at the 23-byte minimum MTU, and this had
+eight of them before the MTU even moved.
+
+Note also `Negotiated MTU 247` arriving **8 s** after the connection opened.
+`kdp_stream_set_mtu()` re-initialises the transport, and `ble_peripheral.c`
+calls it on both CONNECTED and MTU_UPDATED, so a late MTU update lands squarely
+on top of a checkpoint that is mid-drain. Whether that is the jam or merely
+adjacent to it is the next thing to establish.
+
+So the ~25 s "stall" is very likely not a radio phenomenon at all: it is the
+KDP transport entering a state where a checkpoint is permanently in flight and
+`frames_completed` never advances. That is a device-side bug, it is visible in
+one line of the existing heartbeat (`complete 0` with `cp-drop` climbing), and
+it is worth checking before any more time goes into the controller.
+
 **And 10 ms is a large reduction, not a cure.** Do not over-read the 0/3: it
 holds for the tested workload, long continuous sessions from a fresh reset.
 Under a different one — repeated short connect/disconnect cycles — a 10 ms

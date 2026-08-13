@@ -81,6 +81,11 @@ DISPLAY_HZ = 30.0
 # missed, which is visible as a hitch rather than as jitter.
 STALL_THRESHOLD_MS = 100.0
 
+# A gap this long is not pacing under any interpretation — it is the stream
+# stopping. Reported as its own event, live, so it can be correlated with a
+# device-side capture rather than only showing up in the end-of-run summary.
+STALL_EVENT_MS = 1000.0
+
 
 def crc16_arc(data):
     """CRC-16/ARC — reflected poly 0xA001, init 0, no final XOR.
@@ -392,7 +397,14 @@ class Emitter:
         self.started = time.monotonic()
 
     def emit(self, event, **fields):
-        record = {"event": event, "t": round(time.monotonic() - self.started, 3)}
+        # `wall` is epoch seconds, and it is the only thing that lets a probe
+        # run be lined up against an RTT capture taken on the device at the
+        # same moment. Monotonic time alone cannot cross processes.
+        record = {
+            "event": event,
+            "t": round(time.monotonic() - self.started, 3),
+            "wall": round(time.time(), 3),
+        }
         record.update(fields)
         line = json.dumps(record)
         if self.handle:
@@ -490,6 +502,20 @@ async def run_tests(emitter, duration, scan_timeout, latency_probes):
 
         def on_notify(_sender, data):
             now = time.monotonic()
+            # Announce a stall as soon as the stream comes back, with the
+            # wall-clock window it covered. A summary at the end tells you a
+            # stall happened; only this tells you WHEN, which is what makes a
+            # simultaneous RTT capture on the device interpretable.
+            if meter.stamps:
+                gap_ms = (now - meter.stamps[-1]) * 1000.0
+                if gap_ms >= STALL_EVENT_MS:
+                    emitter.emit(
+                        "stall",
+                        gap_ms=round(gap_ms, 1),
+                        chunks_before=audit.chunks,
+                        frames_before=audit.frames_complete,
+                        began_wall=round(time.time() - (gap_ms / 1000.0), 3),
+                    )
             meter.mark(len(data), now)
             audit.feed(data, now)
 
