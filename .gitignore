@@ -28,6 +28,12 @@ __pycache__/
 *.py[cod]
 
 # Editors and host files
+
+# pi harness runtime state (transcripts live in the OS tmpdir; these are in-repo)
+.pi/subagent-schedules/
+.pi/agent-memory/
+.pi/agent-memory-local/
+.pi/output/
 .DS_Store
 Thumbs.db
 .idea/

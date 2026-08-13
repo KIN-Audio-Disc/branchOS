@@ -1,0 +1,12 @@
+{
+  "maxConcurrent": 4,
+  "graceTurns": 5,
+  "defaultJoinMode": "smart",
+  "fallbackSubagent": "none",
+  "disableDefaultAgents": true,
+  "toolDescriptionMode": "compact",
+  "outputTranscript": true,
+  "scopeModels": true,
+  "maxSubagentDepth": 1,
+  "strictAgentFiles": true
+}

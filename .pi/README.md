@@ -1,0 +1,86 @@
+# KIN pi harness
+
+Project-local pi orchestrator workflow for the KIN Apollo510D Lite firmware
+template. Serves this project exclusively.
+
+## What's installed (`.pi/settings.json` packages)
+
+- `@tintinweb/pi-subagents` — agent machinery: `Agent`, `get_subagent_result`,
+  `steer_subagent` tools, background agents with auto-notify, live widget,
+  FleetView (navigable agent list below the editor, `↓` from an empty prompt),
+  conversation viewer, graceful turn limits, `/agents` management menu.
+- `pi-web-access` — `web_search`, `fetch_content` (URLs, PDFs, GitHub clones,
+  YouTube/local video), `source_check`, `get_search_content`. Zero-config via
+  Exa; add keys in `~/.pi/web-search.json` for other providers.
+- `.pi/extensions/orchestrator.ts` — KIN workflow layer (ours): `dispatch`
+  tool with structured contracts + hard-fail envelope, and a
+  `subagents:failed` listener that pushes a structured `<task-failure>` message
+  into the main session (failures are never silent).
+
+## Agents (`.pi/agents/`)
+
+All pinned to `opencode-go/deepseek-v4-flash`, `thinking: high`,
+`prompt_mode: replace` (no AGENTS.md inheritance → slim contexts).
+
+| Agent | Role | Tools |
+|---|---|---|
+| `scout` | read-only recon, compressed context | read/grep/find/ls/bash + web |
+| `planner` | implementation plans | read/grep/find/ls/bash + web |
+| `worker` | implements tasks | full built-ins + web |
+| `reviewer` | code review (read-only) | read/grep/find/ls/bash |
+| `ghidra-evidence` | CM4 controller evidence, addresses | read/grep/find/ls/bash, no extensions |
+| `ble-migration` | Cordio→miniBLE migration lead | full built-ins, no extensions |
+| `verification-hil` | host tests, HIL, CI, Cordio caretaker | full built-ins, no extensions |
+| `app-runtime` | FreeRTOS/WASM/display/input | full built-ins, no extensions |
+
+Every agent ends with a **FAILURE-SUMMARY instruction**: a failing agent must
+end with `FAILED <error-code>` + completed/blocked/remains. Empty or silent
+completion is itself a failure.
+
+## Config files
+
+- `.pi/subagents.json` — `fallbackSubagent: none` (unknown agent = hard error,
+  no silent fallback), `disableDefaultAgents: true`, `toolDescriptionMode:
+  compact` (saves ~1k tokens in the main prompt), `maxConcurrent: 4`,
+  `scopeModels: true`, `strictAgentFiles: true` (a broken agent file fails
+  startup loudly — never silently runs a different agent).
+- `.pi/APPEND_SYSTEM.md` — compact orchestrator rules for the main session:
+  goal-first dispatch, contracts, you run tests/commits, never trust a silent
+  success, keep context lean, CM4 RE is done, evidence over vibes.
+
+## How to use
+
+First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
+
+- **Dispatch one task:** `dispatch` tool with `task`, `agent`, and the
+  contract fields `creates`/`modifies`/`locks`/`excludes`/`deliverables`.
+  Foreground (default) waits up to `wait_timeout_s` (default 900) and returns
+  the agent's output; a failure returns an explicit FAILED report with status,
+  error, and a deliverables existence check.
+- **Parallel work / don't block:** `dispatch` with `run_in_background: true`
+  returns the agent id immediately; you get a completion/failure notification
+  when it settles. Poll with `get_subagent_result({ agent_id, wait: true })`,
+  steer with `steer_subagent`.
+- **Waits that outlive the call:** if a foreground wait times out or you abort
+  it, the agent CONTINUES in background — the result reports its id. Nothing
+  is lost.
+- **Watching agents:** the widget above the editor shows running agents;
+  FleetView (`↓` on an empty prompt) lists them; `Enter` opens a live
+  conversation viewer; `x` stops one. `/agents` manages types/settings.
+- **Web:** `web_search` for research, `fetch_content` for pages/PDFs/GitHub
+  repos/videos.
+
+## Troubleshooting
+
+- **`Failed to load extension ... Nested mappings are not allowed`** — a
+  frontmatter value contains `: ` (colon+space). Quote the value or rephrase.
+  `strictAgentFiles: true` surfaces these at startup, by design.
+- **Tools missing in `-p` runs** — project-local resources need trust:
+  append `--approve` (or accept trust in interactive mode once).
+- **"pi-subagents is not ready"** from dispatch — the package isn't installed
+  or loaded in this session; check `.pi/settings.json` packages.
+- **J-Link / HIL** — agents never run J-Link targets (sandbox rules in
+  `AGENTS.md`); the orchestrator runs them with
+  `JLINK_ROOT=/Applications/SEGGER/JLink_V962` outside the sandbox.
+- **Transcripts** — each agent streams a JSONL transcript to
+  `<os-tmpdir>/pi-subagents-<uid>/<encoded-cwd>/<session>/tasks/<agent-id>.output`.
