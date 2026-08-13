@@ -224,14 +224,26 @@ test (assert the adv bytes captured by the mock contain the name + UUID) and a
 4. MTU plumbing: raise `MINI_BLE_EVT_MTU_UPDATED` from the ATT MTU exchange and
    call `kdp_stream_set_mtu()` on connect + update (parity with
    `ble_peripheral.c:239-243`).
+5. **Batched notify + back-pressure (2026-08-14 decision, the latency fix).**
+   The miniBLE KDP notify path must drain **multiple chunks per connection
+   event** — not one per timer expiry like ns-ble's
+   `ns_ble_handle_indication_timer_expired` — and must **back-pressure**
+   (throttle/skip when the radio cannot drain, never silently drop a chunk).
+   This removes the `AP510_KDP_NOTIFY_PERIOD_MS` one-chunk-per-timer ceiling
+   that pins ns-ble at 100 chunks/s and stalls the stream ~13% of the time on
+   checkpoints (`docs/LATENCY.md`, `docs/KDP_V2.md` §3.7). A checkpoint must
+   drain in one connection event.
 
 **Exit criteria (HIL):** `make ble-hil-test` passes **in full** on the trimmed
 `ble_gatt_test.py`: discover by name, subscribe + receive KDP notify, Device
 Information read. (Status read/notify and Command readback are out of scope
-for P1.)
+for P1.) A checkpoint frame must drain in one connection event without
+stalling the live stream.
 
 **Host-test gate:** add a KDP-service registration test (128-bit discovery
-against the mock), CCCD-gated notify test, MTU-event test.
+against the mock), CCCD-gated notify test, MTU-event test, and a batched-notify
+test (a multi-chunk frame drains in one poll/event with no one-chunk-per-timer
+serialisation).
 
 ### P2 — Connection + SMP parity
 

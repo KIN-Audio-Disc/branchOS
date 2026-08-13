@@ -261,22 +261,30 @@ ns-ble sends exactly **one chunk per notify-timer expiry**
 ceiling of `1000/period` chunks per second regardless of what the radio could
 carry. Two constants therefore set how responsive the mirror feels:
 
-| Constant | Effect |
-|---|---|
-| `AP510_KDP_NOTIFY_PERIOD_MS` (4) | 250 chunks/s ceiling; a ~39-chunk checkpoint drains in ~156 ms |
-| `KDP_CHECKPOINT_INTERVAL` (90) | one checkpoint per ~3 s at 30 fps |
+| Constant | Current | Effect |
+|---|---|---|
+| `AP510_KDP_NOTIFY_PERIOD_MS` (10) | 10 ms | 100 chunks/s ceiling; a ~39-chunk checkpoint drains in ~390 ms |
+| `KDP_CHECKPOINT_INTERVAL` (90) | 90 frames | one checkpoint per ~3 s at 30 fps |
 
 A live frame may never supersede an in-flight checkpoint (§3.6, enforced in
 `kdp_stream.c`), so every checkpoint is a window in which the mirror shows
-nothing new. At the former 10 ms / 30 frames that window was ~390 ms out of
-every ~1000 ms — **the mirror was frozen ~39% of the time**, which reads as
-general unresponsiveness rather than as a stall. At 4 ms / 90 frames it is
-~5%.
+nothing new: ~390 ms out of every ~3 s — **the mirror is frozen ~13% of the
+time**, which reads as general unresponsiveness rather than as a stall.
 
-Lowering the period further is possible but must be **measured on air first**:
-`ns_ble_send_value()` has no back-pressure, so a period the radio cannot drain
-does not slow the stream down — it silently loses chunks, which surfaces as
-incomplete frames and resync churn.
+Lowering the period further was **measured on air** and is not available: at
+4 ms (250 chunks/s, freeze ~5%) the stream **wedged the CM4 BTDM core 3/3
+sessions** (10–11 controller resets each — `docs/BLE_RADIO_RECOVERY.md` §6.5).
+Working theory: IPC TX pool exhaustion — `h4tl_write` drops an HCI event on
+`-ENOBUFS` with no retry. The period is pinned at 10 ms until that
+controller-side fault is understood. `ns_ble_send_value()` has no back-pressure,
+so a period the radio cannot drain silently loses chunks → incomplete frames +
+resync churn.
+
+**The ceiling dies with ns-ble (2026-08-14 decision).** miniBLE owns the notify
+path, so P1 requires it to drain **multiple chunks per connection event**
+(instead of one per timer expiry) and to add **back-pressure** (throttle, not
+silently drop, when the radio cannot drain). A checkpoint must drain in one
+connection event, not ~39 timer expiries. See `docs/LATENCY.md`.
 
 ### 3.8 Virtual encoder sensitivity (desktop ↔ device agreement)
 
