@@ -1393,6 +1393,189 @@ static void test_init_stores_adv_name(void) {
     ASSERT_EQ(hci_tx_payload_contains(0x2009, name, sizeof(name) - 1), 1);
 }
 
+/* ========== P1 KDP SERVICE + DRAIN GATE TESTS ========== */
+
+/* KDP service UUID 19b10000-0000-537e-4f6c-d104768a1214 in little-endian
+ * wire order — the exact bytes ports/miniBLE/miniBLE.c advertises
+ * (mini_ble_adv_uuid128) and serialises in Read By Group Type responses. */
+static const uint8_t kdp_svc_uuid128[16] = {
+    0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1, 0x6C, 0x4F, 0x7E, 0x53, 0x00, 0x00, 0x00, 0x00, 0xB1, 0x19,
+};
+
+/* KDP chunk characteristic UUID 19b10000-1003-537e-4f6c-d104768a1214 in the
+ * same wire order (ports/miniBLE/miniBLE.c kdp_chunk_uuid128). */
+static const uint8_t kdp_chunk_uuid128[16] = {
+    0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
+};
+
+/* P1 host-test gate case 1 (BLE_MIGRATION.md §3 P1 "Host-test gate"): the
+ * KDP service registered by mini_ble_init() must be discoverable by its
+ * 128-bit UUID with the deterministic handles a client caches — service
+ * 0x0001..0x0004, chunk value …1003 at 0x0003, chunk CCCD at 0x0004. */
+static void test_kdp_service_128_discovery(void) {
+    mock_radio_reset();
+    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+
+    /* Read By Group Type (0x10, 0x2800) over the KDP service range: a
+     * 20-byte element (2+2 handle pair + 16-byte UUID) spanning 0x0001..0x0004. */
+    uint8_t svc_req[] = {0x10, 0x01, 0x00, 0x04, 0x00, 0x00, 0x28};
+    gatt_mini_process_acl(0x0042, svc_req, sizeof(svc_req));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x11); /* Read By Group Type Response */
+    ASSERT_EQ(pkt->data[5], 20);   /* element size = 4 + 16 */
+    ASSERT_EQ(pkt->data[6], 0x01); /* service start handle 0x0001 */
+    ASSERT_EQ(pkt->data[7], 0x00);
+    ASSERT_EQ(pkt->data[8], 0x04); /* service end handle 0x0004 (incl. CCCD) */
+    ASSERT_EQ(pkt->data[9], 0x00);
+    ASSERT_MEM(pkt->data + 10, kdp_svc_uuid128, 16);
+
+    /* Read By Type (0x08) for the 128-bit chunk characteristic …1003: the
+     * value attribute must sit at handle 0x0003 (mini_ble_kdp_chunk_handle()). */
+    uint8_t chunk_req[21];
+    chunk_req[0] = 0x08;
+    chunk_req[1] = 0x01; /* start 0x0001 */
+    chunk_req[2] = 0x00;
+    chunk_req[3] = 0x04; /* end 0x0004 */
+    chunk_req[4] = 0x00;
+    memcpy(chunk_req + 5, kdp_chunk_uuid128, sizeof(kdp_chunk_uuid128));
+    gatt_mini_process_acl(0x0042, chunk_req, sizeof(chunk_req));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x09); /* Read By Type Response */
+    ASSERT_EQ(pkt->data[5], 2);    /* element: handle + empty stored value */
+    ASSERT_EQ(pkt->data[6], 0x03); /* chunk value handle */
+    ASSERT_EQ(pkt->data[7], 0x00);
+
+    /* Read By Type (0x08) for the Client Characteristic Configuration
+     * Descriptor (0x2902): the CCCD must sit at handle 0x0004 — value
+     * handle + 1 — so the client's subscribe write lands where
+     * mini_ble_notify_enabled() looks. */
+    uint8_t cccd_req[] = {0x08, 0x01, 0x00, 0x04, 0x00, 0x02, 0x29};
+    gatt_mini_process_acl(0x0042, cccd_req, sizeof(cccd_req));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x09);
+    ASSERT_EQ(pkt->data[5], 4);    /* element: handle + 16-bit declaration UUID */
+    ASSERT_EQ(pkt->data[6], 0x04); /* CCCD handle */
+    ASSERT_EQ(pkt->data[7], 0x00);
+}
+
+/* Encode and submit a KDP frame that spans multiple chunks at the default
+ * 23-byte ATT MTU: per-chunk KDP payload is 23 - 3 (ATT notify header) - 6
+ * (chunk header) = 14 bytes, so a clear + 3 rects + END_FRAME (39 bytes)
+ * needs 3 chunks — more than one, and inside the 4-chunk-per-pass cap. */
+static void kdp_submit_multi_chunk_frame(int *out_chunks) {
+    kdp_stream_init(23);
+    ASSERT(kdp_stream_begin_frame(0x0000));
+    kdp_encoder_t *enc = kdp_stream_encoder();
+    ASSERT(enc != NULL);
+    ASSERT(kdp_encode_rect(enc, 10, 20, 30, 40, 0xF800));
+    ASSERT(kdp_encode_rect(enc, 50, 60, 70, 80, 0x07E0));
+    ASSERT(kdp_encode_rect(enc, 90, 100, 110, 120, 0x001F));
+    ASSERT(kdp_stream_end_frame());
+    *out_chunks = (int)kdp_stream_transport()->chunk_count;
+}
+
+/* P1 host-test gate case 2 (BLE_MIGRATION.md §3 P1.5): a multi-chunk KDP
+ * frame must drain in ONE ble_mini_kdp_drain() pass — no one-chunk-per-timer
+ * serialisation. Phases:
+ *   A) connected + subscribed: one pass emits every chunk as an ATT Handle
+ *      Value Notification on …1003 and the stream is fully drained;
+ *   B) never-drop gate: with the CCCD cleared there is no subscriber, so
+ *      drain returns 0, emits nothing and leaves the frame intact;
+ *   C) back-pressure: with the radio TX ring full, drain stops at the refused
+ *      chunk, returns BLE_MINI_KDP_DRAIN_BACKPRESSURE, and the undelivered
+ *      remainder stays in the stream for the next pass. */
+static void test_kdp_batched_notify(void) {
+    /* ---- Phase A: batched drain ---- */
+    mock_radio_reset();
+    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT(!mini_ble_connected());
+    ASSERT_EQ(mini_ble_kdp_chunk_handle(), 0x0003);
+
+    /* HCI LE Meta / Enhanced Connection Complete (0x3E/0x0A) in miniBLE's
+     * event convention (LE_SUBEVT at evt[1], handle at evt[4..5], per
+     * hci_mini.c's LE_SUBEVT macro): the one-shot mini_ble_init() installed
+     * hci_evt_handler, so this registers connection 0x002A and
+     * mini_ble_connected() turns true. */
+    uint8_t conn_evt[24] = {0};
+    conn_evt[0] = 0x3E; /* LE Meta event code */
+    conn_evt[1] = 0x0A; /* Enhanced Connection Complete subevent */
+    conn_evt[4] = 0x2A; /* connection handle 0x002A */
+    mock_radio_inject_evt(conn_evt, sizeof(conn_evt));
+    mock_radio_poll();
+    ASSERT(mini_ble_connected());
+
+    /* Subscribe: write 0x0001 (notify) to the KDP chunk CCCD at 0x0004. */
+    uint8_t cccd_on[] = {0x12, 0x04, 0x00, 0x01, 0x00};
+    gatt_mini_process_acl(0x002A, cccd_on, sizeof(cccd_on));
+    ASSERT(mini_ble_notify_enabled(mini_ble_kdp_chunk_handle()));
+
+    int chunks = 0;
+    kdp_submit_multi_chunk_frame(&chunks);
+    ASSERT(chunks > 1);
+    ASSERT((unsigned int)chunks <= BLE_MINI_KDP_MAX_CHUNKS_PER_PASS);
+
+    int before = mock_radio_acl_send_count();
+    int drained = ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
+    ASSERT_EQ(drained, chunks); /* one pass — no per-timer serialisation */
+    ASSERT_EQ(mock_radio_acl_send_count(), before + chunks);
+
+    for (int i = 0; i < chunks; i++) {
+        const mock_pkt_t *p = mock_radio_acl_at(before + i);
+        ASSERT(p != NULL);
+        ASSERT_EQ(p->conn_handle, 0x002A);
+        ASSERT_EQ(p->data[8], 0x1B); /* ATT Handle Value Notification */
+        ASSERT_EQ(p->data[9], 0x03); /* chunk value handle 0x0003 */
+        ASSERT_EQ(p->data[10], 0x00);
+        ASSERT_EQ((unsigned int)p->data[11], KDP_VERSION); /* chunk header: version */
+        ASSERT_EQ(p->data[13], (uint8_t)i);                /* chunk_index */
+        ASSERT_EQ(p->data[14], (uint8_t)chunks);           /* chunk_count */
+        ASSERT_EQ((unsigned int)p->data[15],
+                  (unsigned int)(i == chunks - 1 ? KDP_CHUNK_FLAG_FINAL : 0));
+    }
+
+    /* The frame is fully drained: no chunks remain in the stream. */
+    uint8_t scratch[MINI_BLE_MTU_MAX];
+    size_t n = 0;
+    ASSERT(!kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
+    ASSERT(!kdp_stream_pending());
+
+    /* ---- Phase B: no subscriber → drain must not touch the stream ---- */
+    uint8_t cccd_off[] = {0x12, 0x04, 0x00, 0x00, 0x00};
+    gatt_mini_process_acl(0x002A, cccd_off, sizeof(cccd_off));
+    ASSERT(!mini_ble_notify_enabled(mini_ble_kdp_chunk_handle()));
+
+    kdp_submit_multi_chunk_frame(&chunks);
+    before = mock_radio_acl_send_count();
+    ASSERT_EQ(ble_mini_kdp_drain(mini_ble_kdp_chunk_handle()), 0);
+    ASSERT_EQ(mock_radio_acl_send_count(), before); /* nothing emitted */
+    ASSERT(kdp_stream_pending());                   /* every chunk kept */
+    ASSERT(kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
+
+    /* ---- Phase C: radio back-pressure ---- */
+    uint8_t cccd_on2[] = {0x12, 0x04, 0x00, 0x01, 0x00};
+    gatt_mini_process_acl(0x002A, cccd_on2, sizeof(cccd_on2));
+    ASSERT(mini_ble_notify_enabled(mini_ble_kdp_chunk_handle()));
+
+    /* Fill the mock's 256-slot ACL capture so the next radio_mini_acl_send()
+     * fails — the same "TX ring full" back-pressure the register-level radio
+     * reports when its vring cannot take a packet. Earlier phases already
+     * used 6 slots (3 subscribe/write responses + 3 Phase-A notifications),
+     * so only 256 - 6 = 250 more fit. */
+    uint8_t dummy[2] = {0xEE, 0xFF};
+    int fill_slots = 256 - mock_radio_acl_send_count();
+    for (int i = 0; i < fill_slots; i++)
+        ASSERT_EQ(gatt_mini_send_notify(0x002A, 0x0003, dummy, sizeof(dummy)), 0);
+
+    kdp_submit_multi_chunk_frame(&chunks);
+    ASSERT(chunks > 1);
+    ASSERT((unsigned int)chunks <= BLE_MINI_KDP_MAX_CHUNKS_PER_PASS);
+    before = mock_radio_acl_send_count();
+    ASSERT_EQ(ble_mini_kdp_drain(mini_ble_kdp_chunk_handle()), BLE_MINI_KDP_DRAIN_BACKPRESSURE);
+    ASSERT_EQ(mock_radio_acl_send_count(), before); /* refused chunk not emitted */
+    ASSERT(kdp_stream_pending());                   /* remainder kept for next pass */
+    ASSERT(kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
+}
+
 /* ========== MAIN ========== */
 
 int main(void) {
@@ -1460,6 +1643,15 @@ int main(void) {
     printf("\n--- End-to-End Scenarios ---\n");
     TEST("scenario_adv_connect", test_scenario_adv_connect_disconnect);
     TEST("scenario_conn_handle", test_scenario_connection_handle);
+
+    /* P1 must run BEFORE P0: mini_ble_init() is one-shot, and only its first
+     * call installs hci_evt_handler — the connection-registration path the
+     * KDP drain tests drive. The P0 tests replace the HCI event callback
+     * with test_evt_cb afterwards, which would strand the P1 connection
+     * event before it reaches miniBLE. */
+    printf("\n--- P1 KDP Service + Drain Gate ---\n");
+    TEST("kdp_service_128_discovery", test_kdp_service_128_discovery);
+    TEST("kdp_batched_notify", test_kdp_batched_notify);
 
     printf("\n--- P0 Advertising + Transport Gate ---\n");
     TEST("adv_data_uuid_and_name", test_adv_data_uuid_and_name);
