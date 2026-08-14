@@ -44,7 +44,10 @@
 #define ATT_ERR_INSUFFICIENT_RES 0x11
 
 #define MAX_GATTS 4
-#define MAX_ATTRS 32
+/* Attr handles are global (service_handle + attr_index). The service table
+ * spans handles 1..40 (KDP 0x0001, DIS 0x0005, PACS 0x0010, ASCS 0x0020 +
+ * 9 attrs each), so the pools must cover the whole range, not per-service. */
+#define MAX_ATTRS 48
 #define MAX_PREP_LEN 247
 
 static gatt_service_t *s_services[MAX_GATTS];
