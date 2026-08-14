@@ -1,0 +1,6 @@
+# Host-test translation units (tests/*.c) are compiled by the host-tests
+# build, NOT the firmware build the root .clangd points at (build/gcc-debug
+# targets arm-none-eabi and does not list the test sources). Point clangd at
+# the host-tests database so the miniBLE/src include dirs resolve.
+CompileFlags:
+  CompilationDatabase: ../build/host-tests
