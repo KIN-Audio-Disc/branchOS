@@ -174,7 +174,11 @@ else()
     add_subdirectory(
         "${CMAKE_CURRENT_LIST_DIR}/../ports/miniBLE"
         "${CMAKE_CURRENT_BINARY_DIR}/miniBLE")
-    target_link_libraries(miniBLE PUBLIC ap510::board_flags ap510::cmsis_core)
+    # ap510::hal provides the HAL include dirs (mcu/apollo510L/hal) radio_mini.c
+    # now needs for am_hal_pwrctrl / am_hal_ipc_mbox, plus board_flags + cmsis_core
+    # transitively. The HAL objects themselves are already in the final link
+    # (ap510_bsp -> ap510::hal).
+    target_link_libraries(miniBLE PUBLIC ap510::board_flags ap510::hal)
     target_compile_options(miniBLE PRIVATE -Wall -Wextra -Wpedantic -Werror)
     # GCC -O3 object-size analysis false positives on VLA-backed memcpy in
     # the pre-existing BR/EDR sources (sdp_client.c / l2cap_classic.c —

@@ -1,37 +1,16 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* Direct register-level IPC transport to CM4 BLE firmware.
- * No dependencies on am_devices_510L_radio, open-amp, libmetal, or rpmsg. */
+/* Raw RPMsg/vring transport to the CM4 BLE firmware, over the Ambiq IPC
+ * mailbox. No OpenAMP/libmetal/rpmsg; the low-level power-up and mailbox
+ * FIFO I/O use the Ambiq HAL (am_hal_pwrctrl / am_hal_ipc_mbox) — the same
+ * path the proven am_devices_510L_radio.c transport uses. */
 #include "radio_mini.h"
 
+#include <stdio.h>
 #include <string.h>
 
-/* CM55 IPC register map — Apollo510L CM55IPC_Type (apollo510L.h, base
- * 0x40034000): M2DDATA@0x00 (CM55→CM4 write), D2MDATA@0x04 (CM4→CM55 read),
- * STATUS@0x08, D2MERROR@0x18. The earlier 0x4002F000 / status@0x00 map was
- * wrong and HardFaulted on boot (precise bus error, BFAR=0x4002f000). */
-#define CM55IPC_BASE 0x40034000UL
-#define REG(base, off) (*(volatile uint32_t *)((base) + (off)))
-
-#define IPC_M2DDATA REG(CM55IPC_BASE, 0x000)
-#define IPC_D2MDATA REG(CM55IPC_BASE, 0x004)
-#define IPC_STATUS REG(CM55IPC_BASE, 0x008)
-#define IPC_D2MERROR REG(CM55IPC_BASE, 0x018)
-
-/* STATUS bit layout (CM55IPC_STATUS): D2M FIFO state bits 0-1, M2D FIFO
- * state bits 9-10, pending counts are 6-bit fields [8:3] / [17:12]. */
-#define STATUS_D2MEMPTY (1UL << 0)
-#define STATUS_D2MFULL (1UL << 1)
-#define STATUS_M2DEMPTY (1UL << 9)
-#define STATUS_M2DFULL (1UL << 10)
-#define STATUS_D2MPEND (0x3FUL << 3)
-#define STATUS_M2DPEND (0x3FUL << 12)
-
-#define IPC_SIGNAL_HCI 0xA868
-#define IPC_SIGNAL_D2M 0xA869
-/* AM_HAL_IPC_MBOX_SIGNAL_MSG_IPC_SHM_CONFIG_REQ (am_hal_ipc_mbox.h) — the
- * old 0xA86E value collides with RFXTAL_CONFIG_REQ and the CM4 answers the
- * 0xA870/0xA871 handshake (docs/BLE_TRANSPORT_HOST_SPEC.md §D.3/E.1). */
-#define IPC_SIGNAL_SHM_CFG 0xA870
+#include "am_mcu_apollo.h"
+#include "am_hal_ipc_mbox.h"
+#include "am_hal_pwrctrl.h"
 
 /* Ambiq IPC system-packet framing (am_devices_510L_radio.h): the first byte
  * of every vring payload is the packet type; SYS requests start at 0xE0 and
@@ -40,7 +19,7 @@
 #define IPC_SYS_OP_SET_RSS_OPMODE 0x00
 #define IPC_RSS_OPMODE_NP 1 /* AM_DEVICES_510L_RADIO_RSS_OPMODE_NP */
 
-#define RPMSG_BUFFER_SIZE 264
+#define RPMSG_BUFFER_SIZE 704 /* matches OpenAMP rpmsg_config.h — the CM4 expects 704-byte packet buffers */
 #define NUM_BUF 8
 #define MEM_ALIGN 32
 
@@ -140,23 +119,11 @@ struct __attribute__((packed)) rpmsg_hdr {
     uint16_t flags;
 };
 
-/* Write to M2D mailbox FIFO */
-static inline void mbox_write(uint32_t data) {
-    while (IPC_STATUS & STATUS_M2DFULL) {
-    }
-    IPC_M2DDATA = data;
-}
-
-/* Read from D2M mailbox FIFO */
-static inline uint32_t mbox_read(void) {
-    while (IPC_STATUS & STATUS_D2MEMPTY) {
-    }
-    return IPC_D2MDATA;
-}
-
-/* Kick the CM4 by writing an IPC signal word to the mailbox */
+/* Kick the CM4 by writing an IPC signal word to the mailbox FIFO. The HAL
+ * data_write handles the FIFO-full gate internally. */
 static inline void kick_cm4(void) {
-    mbox_write(IPC_SIGNAL_HCI);
+    uint32_t signal = AM_HAL_IPC_MBOX_SIGNAL_MSG_M2D;
+    (void)am_hal_ipc_mbox_data_write(&signal, 1);
 }
 
 static void send_rpmsg(const uint8_t *data, uint16_t len) {
@@ -227,6 +194,22 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
     s_sys_cb = sys_cb;
     s_ready = false;
 
+    /* Power on the radio subsystem (RSS). The mailbox (CM55IPC) sits in the
+     * RSS/network power domain, so it must be booted up before the FIFO
+     * registers are readable — a bare periph_enable(NETAOL) is not enough and
+     * leaves the FIFO reading garbage. The proven am_devices_510L_radio.c
+     * path calls am_hal_pwrctrl_rss_bootup() here. */
+    uint32_t rss_status = am_hal_pwrctrl_rss_bootup();
+    if (rss_status != AM_HAL_STATUS_SUCCESS) {
+        /* Retry once, mirroring the vendor path. */
+        (void)am_hal_pwrctrl_rss_pwroff();
+        rss_status = am_hal_pwrctrl_rss_bootup();
+    }
+    if (rss_status != AM_HAL_STATUS_SUCCESS) {
+        printf("[radio_mini] RSS bootup failed (0x%lx)\n", (unsigned long)rss_status);
+        return -1;
+    }
+
     memset(&s_shm, 0, sizeof(s_shm));
 
     /* Initialize TX vring */
@@ -254,28 +237,49 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
     s_shm.rx_used_flags = 0;
     s_shm.rx_used_idx = 0;
 
-    /* Send SHM config to CM4 via mailbox */
+    /* Prepare the mailbox data path: clear any pending errors (incl. the
+     * CM4's IPCINIT signal after RSS boot) and set the D2M threshold so the
+     * data FIFO is ready. am_hal_ipc_mbox_init() does this too, but it also
+     * enables interrupts — the polling transport does not want those. */
+    (void)am_hal_ipc_mbox_error_clear(0xFFFFFFFF);
+    (void)am_hal_ipc_mbox_threshold_set(1);
+
+    /* Send SHM config to CM4 via mailbox. Format (am_devices_510L_radio.c
+     * ipc_shm_config_req): [signal][len][shm_addr][shm_size][buffer_size],
+     * where len=3 (WITH_BUF_SIZE) for the BTDM controller — it accepts the
+     * configurable buffer size. */
     uint32_t shm_addr = (uint32_t)(uintptr_t)&s_shm;
     uint32_t shm_size = sizeof(s_shm);
-
-    mbox_write(IPC_SIGNAL_SHM_CFG);
-    mbox_write(4);
-    mbox_write(shm_addr);
-    mbox_write(shm_size);
-    mbox_write(NUM_BUF);
-    mbox_write(RPMSG_BUFFER_SIZE);
-
-    /* Wait for SHM config response */
-    uint32_t response = 0;
-    for (uint32_t timeout = 100000; timeout > 0; timeout--) {
-        if (!(IPC_STATUS & STATUS_D2MEMPTY)) {
-            response = IPC_D2MDATA;
-            if (response == IPC_SIGNAL_SHM_CFG + 1)
-                break;
-        }
-    }
-    if (response != IPC_SIGNAL_SHM_CFG + 1)
+    uint32_t shm_cfg[5] = {
+        AM_HAL_IPC_MBOX_SIGNAL_MSG_IPC_SHM_CONFIG_REQ,
+        3,
+        shm_addr,
+        shm_size,
+        RPMSG_BUFFER_SIZE,
+    };
+    if (am_hal_ipc_mbox_data_write(shm_cfg, 5) != AM_HAL_STATUS_SUCCESS) {
+        printf("[radio_mini] shm config write failed\n");
         return -2;
+    }
+
+    /* Wait for the SHM config response (IPC_SHM_CONFIG_RSP = 0xA871). The
+     * CM4 needs time to boot after RSS power-on; the vendor path waits ~500 ms
+     * (50000 x 10us). Poll the FIFO on a 10us cadence for the same budget. */
+    uint32_t response = 0;
+    bool got_rsp = false;
+    for (uint32_t timeout_us = 500000; timeout_us > 0; timeout_us -= 10) {
+        if (am_hal_ipc_mbox_data_read(&response, 1) == AM_HAL_STATUS_SUCCESS) {
+            if (response == AM_HAL_IPC_MBOX_SIGNAL_MSG_IPC_SHM_CONFIG_RSP) {
+                got_rsp = true;
+                break;
+            }
+        }
+        am_hal_delay_us(10);
+    }
+    if (!got_rsp) {
+        printf("[radio_mini] shm config response timeout\n");
+        return -3;
+    }
 
     s_ready = true;
 
