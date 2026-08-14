@@ -50,7 +50,6 @@ __attribute__((always_inline)) static inline void wfi(void) {
 #endif
 
 #define MAX_CONN 6
-#define MAX_ATTR_VALUE 64
 
 static mini_ble_evt_cb_t s_app_cb;
 static bool s_initialized;
@@ -61,9 +60,6 @@ static struct {
 } s_conns[MAX_CONN];
 
 static uint16_t s_mtu = 23;
-
-static uint8_t s_status_value[64];
-static uint8_t s_command_value[20];
 
 static const char s_device_name[] = "KIN Media";
 
@@ -78,6 +74,90 @@ static uint8_t s_adv_name_len;
 const uint8_t mini_ble_adv_uuid128[16] = {
     0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1, 0x6C, 0x4F, 0x7E, 0x53, 0x00, 0x00, 0x00, 0x00, 0xB1, 0x19,
 };
+
+/* ---- P1 KDP + Device Information service layout (BLE_MIGRATION.md §1.3,
+ * trimmed per the 2026-08-14 session decision: no Status …1001, no
+ * Command …1002, no encrypted readback — those return only if a real client
+ * needs them). Handles are service_handle + attr index, deterministic for
+ * client-side handle caching (BLE_MIGRATION.md risk 3).
+ *
+ *   KDP service (0x0001, 128-bit 19b10000-0000-537e-4f6c-d104768a1214):
+ *     0x0001 primary service declaration
+ *     0x0002 KDP chunk characteristic declaration (0x2803)
+ *     0x0003 KDP chunk value (notify only)   <- mini_ble_kdp_chunk_handle()
+ *     0x0004 KDP chunk CCCD (0x2902)
+ *   Device Information service (0x0005, standard 0x180A):
+ *     0x0005 primary service declaration
+ *     0x0006 Manufacturer Name declaration
+ *     0x0007 Manufacturer Name value (0x2A29)
+ *     0x0008 Model Number declaration
+ *     0x0009 Model Number value (0x2A24)
+ *     0x000A Firmware Revision declaration
+ *     0x000B Firmware Revision value (0x2A26)
+ */
+#define MINI_BLE_KDP_CHUNK_HANDLE 0x0003U
+#define MINI_BLE_KDP_CHUNK_CCCD_HANDLE 0x0004U
+#define MINI_BLE_DIS_BASE 0x0005U
+#define MINI_BLE_DIS_MANUFACTURER_HANDLE 0x0007U
+#define MINI_BLE_DIS_MODEL_HANDLE 0x0009U
+#define MINI_BLE_DIS_FIRMWARE_HANDLE 0x000BU
+
+/* KDP chunk characteristic UUID 19b10000-1003-537e-4f6c-d104768a1214, in the
+ * same little-endian wire order as mini_ble_adv_uuid128 (the 128-bit byte
+ * order gatt_mini.c serialises for Read By Group Type / Find Info). */
+static const uint8_t kdp_chunk_uuid128[16] = {
+    0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
+};
+
+/* Device Information values — same strings as the Cordio image
+ * (src/ble_peripheral.c s_device_info) so clients see identical DIS reads
+ * across hosts. */
+static const char s_dis_manufacturer[] = "Ambiq";
+static const char s_dis_model[] = "Apollo510D Lite EVB";
+static const char s_dis_firmware[] = "1.0.0";
+
+static int read_dis_value(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *len) {
+    (void)conn;
+    const char *value;
+    switch (attr) {
+    case MINI_BLE_DIS_MANUFACTURER_HANDLE: /* 0x2A29 */
+        value = s_dis_manufacturer;
+        break;
+    case MINI_BLE_DIS_MODEL_HANDLE: /* 0x2A24 */
+        value = s_dis_model;
+        break;
+    case MINI_BLE_DIS_FIRMWARE_HANDLE: /* 0x2A26 */
+        value = s_dis_firmware;
+        break;
+    default:
+        return -1;
+    }
+    uint16_t n = (uint16_t)strlen(value);
+    memcpy(buf, value, n);
+    *len = n;
+    return 0;
+}
+
+/* kdp_stream_set_mtu() lives in the app (src/kdp_stream.c); miniBLE's include
+ * paths stop at ports/miniBLE + the transport, so the app header is not
+ * reachable here. The signature is forward-declared instead; the definition
+ * is linked in with the app (and with the host suite's included kdp sources). */
+void kdp_stream_set_mtu(uint16_t att_mtu);
+
+static void mini_ble_on_mtu_changed(uint16_t mtu) {
+    /* Keep miniBLE's own MTU in sync with gatt_mini's, surface the change to
+     * the application, and resize the KDP stream chunks (parity with
+     * src/ble_peripheral.c MTU_UPDATED handling). */
+    s_mtu = mtu;
+    if (s_app_cb) {
+        mini_ble_evt_t evt;
+        memset(&evt, 0, sizeof(evt));
+        evt.type = MINI_BLE_EVT_MTU_UPDATED;
+        evt.value_len = mtu;
+        s_app_cb(&evt);
+    }
+    kdp_stream_set_mtu(mtu);
+}
 static const smp_config_t s_smp_config = {
     .io_caps = SMP_IO_CAP_NO_INPUT_NO_OUTPUT,
     .oob_flag = 0,
@@ -86,23 +166,6 @@ static const smp_config_t s_smp_config = {
     .init_key_dist = 0x02,
     .resp_key_dist = 0x01 | 0x02,
 };
-
-static int read_status(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *len) {
-    (void)conn;
-    (void)attr;
-    memcpy(buf, s_status_value, sizeof(s_status_value));
-    *len = sizeof(s_status_value);
-    return 0;
-}
-
-static int write_command(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
-    (void)conn;
-    (void)attr;
-    if (len > sizeof(s_command_value))
-        len = sizeof(s_command_value);
-    memcpy(s_command_value, data, len);
-    return 0;
-}
 
 static uint16_t conn_add(uint16_t handle) {
     for (int i = 0; i < MAX_CONN; i++) {
@@ -317,6 +380,9 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     hci_mini_init(hci_evt_handler);
     hci_mini_set_acl_cb(process_acl_data);
     gatt_mini_init();
+    /* ATT MTU exchange -> miniBLE s_mtu + MINI_BLE_EVT_MTU_UPDATED event +
+     * kdp_stream_set_mtu() (P1 MTU plumbing, BLE_MIGRATION.md §2.15). */
+    gatt_mini_set_mtu_cb(mini_ble_on_mtu_changed);
     le_audio_services_init();
     mini_cig_init();
     mini_iso_init();
@@ -366,22 +432,36 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     /* Enable page scan (bit 1) */
     hci_write_scan_enable(HCI_SCAN_PAGE);
 
-    static const gatt_attr_def_t attrs[] = {
-        {0x2800, NULL, 0x0001, 0, 0, NULL, NULL},
-        {0x2803, NULL, 0x0002, 0, 0, NULL, NULL},
-        {0x1001, NULL, 0x0003, GATT_PERM_READ | GATT_PERM_NOTIFY, MAX_ATTR_VALUE, read_status,
-         NULL},
-        {0x2902, NULL, 0x0004, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},
-        {0x2803, NULL, 0x0005, 0, 0, NULL, NULL},
-        {0x1002, NULL, 0x0006, GATT_PERM_READ | GATT_PERM_WRITE, sizeof(s_command_value), NULL,
-         write_command},
+    /* ---- P1 KDP mirror + Device Information services (BLE_MIGRATION.md
+     * §1.3, trimmed: KDP chunk notify …1003 + DIS reads only). ---- */
+    static const gatt_attr_def_t kdp_attrs[] = {
+        {0x2800, mini_ble_adv_uuid128, 0x0000, 0, 0, NULL, NULL},
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
+        {0x0000, kdp_chunk_uuid128, 0x0000, GATT_PERM_NOTIFY, 0, NULL, NULL},
+        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},
     };
-    static gatt_service_t svc = {
+    static gatt_service_t kdp_svc = {
         .service_handle = 0x0001,
-        .num_attrs = 6,
-        .attrs = attrs,
+        .num_attrs = sizeof(kdp_attrs) / sizeof(kdp_attrs[0]),
+        .attrs = kdp_attrs,
     };
-    gatt_mini_register_service(&svc);
+    static const gatt_attr_def_t dis_attrs[] = {
+        {0x2800, NULL, 0x0000, 0, 0, NULL, NULL},
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
+        {0x2A29, NULL, 0x0000, GATT_PERM_READ, 0, read_dis_value, NULL},
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
+        {0x2A24, NULL, 0x0000, GATT_PERM_READ, 0, read_dis_value, NULL},
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
+        {0x2A26, NULL, 0x0000, GATT_PERM_READ, 0, read_dis_value, NULL},
+    };
+    static gatt_service_t dis_svc = {
+        .service_handle = MINI_BLE_DIS_BASE,
+        .num_attrs = sizeof(dis_attrs) / sizeof(dis_attrs[0]),
+        .attrs = dis_attrs,
+        .service_uuid16 = 0x180A,
+    };
+    gatt_mini_register_service(&kdp_svc);
+    gatt_mini_register_service(&dis_svc);
 
     s_initialized = true;
     return MINI_BLE_OK;
@@ -499,4 +579,12 @@ mini_ble_err_t mini_ble_write_rsp(uint16_t conn_handle, uint16_t attr_handle, ui
     (void)attr_handle;
     (void)status;
     return MINI_BLE_OK;
+}
+
+uint16_t mini_ble_kdp_chunk_handle(void) {
+    return MINI_BLE_KDP_CHUNK_HANDLE;
+}
+
+bool mini_ble_notify_enabled(uint16_t attr_handle) {
+    return gatt_mini_cccd_enabled(attr_handle, GATT_CCCD_NOTIFY);
 }

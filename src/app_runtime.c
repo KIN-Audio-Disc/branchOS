@@ -570,6 +570,10 @@ static void ble_task(void *context) {
         if (g_ble_ok) {
 #if defined(AP510_BLE_HOST_MINI)
             mini_ble_poll();
+            /* P1 KDP drain: batched notify + back-pressure (ble_mini_kdp.c).
+             * Runs after the radio poll so a CCCD subscribe or MTU exchange
+             * processed above takes effect this same iteration. */
+            ble_mini_host_poll();
             mini_ble_idle();
 #else
             ap510_ble_poll();

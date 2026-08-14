@@ -17,7 +17,9 @@
 
 #include <stdio.h>
 
+#include "ble_mini_kdp.h"
 #include "ble_peripheral.h"
+#include "kdp_stream.h"
 #include "miniBLE.h"
 #include "radio_mini.h"
 
@@ -35,7 +37,8 @@
 static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
     if (evt == NULL)
         return;
-    if (evt->type == MINI_BLE_EVT_ADV_STARTED) {
+    switch (evt->type) {
+    case MINI_BLE_EVT_ADV_STARTED:
         /*
          * Exact strings required by tools/hil_test.py (update_pass_markers):
          *   "CMSIS-NN=PASS"                                  -> application marker
@@ -45,6 +48,20 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          */
         printf("[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)\r\n");
         printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
+        break;
+    case MINI_BLE_EVT_CONNECTED:
+        /* Parity with ble_peripheral.c: on connect, size the KDP stream for
+         * the current ATT MTU (23 until the peer exchanges) and arm the
+         * recovery checkpoint. The later MTU_UPDATED event re-sizes it (the
+         * miniBLE MTU callback already calls kdp_stream_set_mtu). */
+        kdp_stream_set_mtu(mini_ble_mtu());
+        break;
+    case MINI_BLE_EVT_MTU_UPDATED:
+        /* kdp_stream_set_mtu() was already called by the miniBLE MTU
+         * callback; nothing else to do here. */
+        break;
+    default:
+        break;
     }
 }
 
@@ -67,3 +84,18 @@ int ble_mini_host_init(void) {
 uint32_t ap510_ble_connection_count(void) {
     return mini_ble_connection_count();
 }
+
+/* P1 KDP drain: called by ble_task after mini_ble_poll() every iteration.
+ * Drains up to BLE_MINI_KDP_MAX_CHUNKS_PER_PASS kdp_stream chunks as KDP
+ * chunk notifications; see src/ble_mini_kdp.h for the back-pressure rules. */
+void ble_mini_host_poll(void) {
+    (void)ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
+}
+
+/*
+ * The KDP drain module (src/ble_mini_kdp.c) is compiled into this TU: the app
+ * CMake source list is fixed at the top level, so the drain is pulled in here
+ * rather than as a separate translation unit. The host suite links it the same
+ * way (tests/test_miniBLE.c includes the kdp sources directly).
+ */
+#include "ble_mini_kdp.c"

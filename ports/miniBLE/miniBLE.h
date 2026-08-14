@@ -53,6 +53,8 @@ typedef struct {
     uint8_t bd_addr[6]; /* BR/EDR peer address */
 } mini_ble_evt_t;
 
+/* For MINI_BLE_EVT_MTU_UPDATED, value_len carries the negotiated ATT MTU. */
+
 typedef void (*mini_ble_evt_cb_t)(const mini_ble_evt_t *evt);
 
 mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb);
@@ -67,5 +69,15 @@ mini_ble_err_t mini_ble_adv_stop(void);
 uint16_t mini_ble_mtu(void);
 mini_ble_err_t mini_ble_notify(uint16_t attr_handle, const uint8_t *data, uint16_t len);
 mini_ble_err_t mini_ble_write_rsp(uint16_t conn_handle, uint16_t attr_handle, uint8_t status);
+
+/* The attribute handle of the KDP chunk characteristic value (the
+ * notification target for kdp_stream chunks). Stable per the P1 service
+ * layout: KDP service at 0x0001, value at service_handle + 2. */
+uint16_t mini_ble_kdp_chunk_handle(void);
+
+/* True when the peer has enabled notifications (CCCD notify bit 0x0001) on
+ * the characteristic at `attr_handle`. The KDP drain gate: do not consume
+ * stream chunks nobody subscribed for. */
+bool mini_ble_notify_enabled(uint16_t attr_handle);
 
 #endif

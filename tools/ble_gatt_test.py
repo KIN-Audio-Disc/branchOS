@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise the AP510DL example GATT peripheral from a host BLE adapter."""
+"""Exercise the minimal-KDP miniBLE GATT peripheral from a host BLE adapter.
+
+P1 parity (docs/BLE_MIGRATION.md §1): the miniBLE image exposes the KDP chunk
+characteristic (notify) + a Device Information service. The Cordio-era Status
+(…1001) and encrypted Command (…1002) characteristics are intentionally absent.
+"""
 
 import argparse
 import asyncio
@@ -7,9 +12,9 @@ import sys
 
 DEVICE_NAME = "KIN Media"
 SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
-STATUS_UUID = "19b10000-1001-537e-4f6c-d104768a1214"
-COMMAND_UUID = "19b10000-1002-537e-4f6c-d104768a1214"
-COMMAND_LENGTH = 20
+KDP_UUID = "19b10000-1003-537e-4f6c-d104768a1214"
+DIS_SERVICE_UUID = "0000180a-0000-1000-8000-00805f9b34fb"
+DIS_MANUFACTURER_UUID = "00002a29-0000-1000-8000-00805f9b34fb"
 
 
 async def exercise(name, scan_timeout, operation_timeout):
@@ -30,38 +35,36 @@ async def exercise(name, scan_timeout, operation_timeout):
         notification_value = bytes(data)
         notification.set()
 
-    async with BleakClient(device, pair=True, timeout=operation_timeout) as client:
+    async with BleakClient(device, pair=False, timeout=operation_timeout) as client:
         if not client.is_connected:
             raise RuntimeError("BLE client did not connect")
         service = client.services.get_service(SERVICE_UUID)
         if service is None:
             raise RuntimeError(f"custom service {SERVICE_UUID} is missing")
-        for uuid in (STATUS_UUID, COMMAND_UUID):
-            if service.get_characteristic(uuid) is None:
-                raise RuntimeError(f"characteristic {uuid} is missing")
+        kdp_char = service.get_characteristic(KDP_UUID)
+        if kdp_char is None:
+            raise RuntimeError(f"KDP chunk characteristic {KDP_UUID} is missing")
 
-        initial_status = bytes(await client.read_gatt_char(STATUS_UUID))
-        # KDP v2 input report (docs/KDP_V2.md §3.5 / src/kin_input.h):
-        # last_seq(1) + encoder_position(4) + selection(2) + pressed(1) = 8 bytes.
-        if len(initial_status) != 8:
-            raise RuntimeError(f"status length is {len(initial_status)}, expected 8")
-
-        await client.start_notify(STATUS_UUID, on_notification)
+        # Subscribe and wait for one KDP chunk notification. The device streams
+        # KDP frames at 30 Hz, so a chunk arrives within a couple of frames.
+        await client.start_notify(KDP_UUID, on_notification)
         await asyncio.wait_for(notification.wait(), timeout=operation_timeout)
-        await client.stop_notify(STATUS_UUID)
-        if notification_value is None or len(notification_value) != 8:
-            raise RuntimeError("status notification did not contain eight bytes")
+        await client.stop_notify(KDP_UUID)
+        if notification_value is None or len(notification_value) == 0:
+            raise RuntimeError("KDP notification was empty")
 
-        command = bytes(range(COMMAND_LENGTH))
-        await client.write_gatt_char(COMMAND_UUID, command, response=True)
-        echoed = bytes(await client.read_gatt_char(COMMAND_UUID))
-        if echoed != command:
-            raise RuntimeError(f"encrypted command readback mismatch: {echoed.hex()}")
+        # Device Information service (0x180A) is present and readable.
+        dis_service = client.services.get_service(DIS_SERVICE_UUID)
+        if dis_service is None:
+            raise RuntimeError(f"Device Information service {DIS_SERVICE_UUID} is missing")
+        manufacturer = bytes(await client.read_gatt_char(DIS_MANUFACTURER_UUID))
+        if len(manufacturer) == 0:
+            raise RuntimeError("manufacturer name is empty")
 
         mtu = getattr(client, "mtu_size", None)
         print(
             f"BLE GATT test: PASS device={name} mtu={mtu} "
-            f"status={notification_value.hex()} command={echoed.hex()}"
+            f"kdp={len(notification_value)}B manufacturer={manufacturer.decode('utf-8', 'replace')}"
         )
 
 

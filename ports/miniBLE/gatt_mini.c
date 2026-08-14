@@ -52,6 +52,7 @@ static uint8_t s_num_services;
 static char s_device_name[32];
 static uint8_t s_device_name_len;
 static uint16_t s_mtu = 23;
+static void (*s_mtu_cb)(uint16_t mtu);
 
 static uint8_t s_attr_pool[MAX_ATTRS][16];
 static uint16_t s_attr_len[MAX_ATTRS];
@@ -127,6 +128,7 @@ static void attr_uuid_put(uint8_t *rsp, uint16_t *idx, const gatt_attr_def_t *de
 void gatt_mini_init(void) {
     s_num_services = 0;
     s_mtu = 23;
+    s_mtu_cb = NULL;
     memset(s_attr_pool, 0, sizeof(s_attr_pool));
     memset(s_attr_len, 0, sizeof(s_attr_len));
     memset(s_attr_cccd, 0, sizeof(s_attr_cccd));
@@ -145,6 +147,20 @@ void gatt_mini_register_service(gatt_service_t *svc) {
     if (s_num_services < MAX_GATTS) {
         s_services[s_num_services++] = svc;
     }
+}
+
+void gatt_mini_set_mtu_cb(void (*cb)(uint16_t mtu)) {
+    s_mtu_cb = cb;
+}
+
+bool gatt_mini_cccd_enabled(uint16_t value_handle, uint16_t bit) {
+    const gatt_attr_def_t *next = find_attr_def((uint16_t)(value_handle + 1), NULL);
+    if (next == NULL || next->uuid != GATT_UUID_CLIENT_CHAR_CFG) {
+        /* No 0x2902 CCCD follows this value: nothing to gate on (legacy
+         * tables send unconditionally). */
+        return true;
+    }
+    return (s_attr_cccd[value_handle + 1] & bit) != 0;
 }
 
 static int send_att_pkt(uint16_t conn, const uint8_t *pkt, uint16_t len) {
@@ -177,6 +193,8 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         if (mtu > 247)
             mtu = 247;
         s_mtu = mtu;
+        if (s_mtu_cb)
+            s_mtu_cb(mtu);
         uint8_t rsp[3] = {ATT_OP_MTU_RSP, mtu & 0xFF, (mtu >> 8) & 0xFF};
         send_att_pkt(conn_handle, rsp, 3);
         break;
@@ -579,6 +597,12 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
 }
 
 int gatt_mini_send_notify(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
+    /* CCCD gate: only notify when the client subscribed (notify bit 0x0001).
+     * Not subscribed is a successful no-op (nothing sent, nothing dropped by
+     * the caller). */
+    if (!gatt_mini_cccd_enabled(attr, GATT_CCCD_NOTIFY))
+        return 0;
+
     uint8_t att_pdu[3 + len];
     att_pdu[0] = ATT_OP_HANDLE_VAL_NTF;
     att_pdu[1] = attr & 0xFF;
@@ -596,6 +620,11 @@ int gatt_mini_send_notify(uint16_t conn, uint16_t attr, const uint8_t *data, uin
 }
 
 int gatt_mini_send_indicate(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
+    /* CCCD gate: only indicate when the client subscribed (indicate bit
+     * 0x0002). Not subscribed is a successful no-op. */
+    if (!gatt_mini_cccd_enabled(attr, GATT_CCCD_INDICATE))
+        return 0;
+
     uint8_t att_pdu[3 + len];
     att_pdu[0] = ATT_OP_HANDLE_VAL_IND;
     att_pdu[1] = attr & 0xFF;

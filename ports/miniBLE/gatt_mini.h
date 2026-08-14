@@ -11,6 +11,10 @@
 #define GATT_PERM_READ_ENC 0x08
 #define GATT_PERM_WRITE_ENC 0x10
 
+/* Client Characteristic Configuration Descriptor (0x2902) value bits. */
+#define GATT_CCCD_NOTIFY 0x0001
+#define GATT_CCCD_INDICATE 0x0002
+
 #define GATT_UUID_PRIMARY_SERVICE 0x2800
 #define GATT_UUID_SECONDARY_SERVICE 0x2801
 #define GATT_UUID_INCLUDE 0x2802
@@ -51,6 +55,17 @@ typedef struct {
 void gatt_mini_init(void);
 void gatt_mini_register_service(gatt_service_t *svc);
 void gatt_mini_set_device_name(const char *name);
+
+/* Register a callback invoked after an ATT MTU exchange updates the local
+ * ATT MTU. The callback receives the new (capped) MTU; a NULL callback is a
+ * no-op. */
+void gatt_mini_set_mtu_cb(void (*cb)(uint16_t mtu));
+
+/* True when the client has set the given CCCD bit for the characteristic
+ * whose 0x2902 CCCD attribute sits at value_handle + 1. When no CCCD
+ * attribute follows the value (legacy tables), returns true — there is
+ * nothing to gate on. */
+bool gatt_mini_cccd_enabled(uint16_t value_handle, uint16_t bit);
 
 void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t len);
 

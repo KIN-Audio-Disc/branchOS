@@ -16,4 +16,11 @@
  * Returns 0 on success, non-zero on failure. */
 int ble_mini_host_init(void);
 
+/* Run the P1 KDP drain (batched notify + back-pressure). ble_task calls this
+ * after mini_ble_poll() each iteration: the ATT/GATT events polled above may
+ * have subscribed the KDP chunk or raised an MTU change, and this pass then
+ * pushes up to BLE_MINI_KDP_MAX_CHUNKS_PER_PASS stream chunks out on the KDP
+ * chunk characteristic. See src/ble_mini_kdp.h. */
+void ble_mini_host_poll(void);
+
 #endif
