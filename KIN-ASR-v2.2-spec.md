@@ -13,8 +13,26 @@ reasoning in *hours* rather than in *evidence*. The changes that alter what gets
 | 7 | Variety was implicit | **§11.2.3 coverage table** — style, accent/L1, acoustic condition, speaker — with a named source and a named eval set per bucket | The strongest public model scores **19.7% on EdAcc against 2.7% on test-clean** ([arXiv:2303.18110](https://arxiv.org/abs/2303.18110)). Unspecified coverage is coverage that silently does not happen. |
 | 8 | Eval = test-clean | **§11.2.10 eval suite** — 11 sets, per-bucket WER, note-style set is the gate | Every failure in §20.2 was ultimately measured against one number on one corpus. |
 
-Also in v2.2: contamination gates (§11.2.8), device-chain augmentation (§11.2.6),
-Layer 4 raised and given an anti-vocoder-overfit check (§11.2.7), ablations **D1–D3**.
+Also in v2.2: contamination gates (§11.2.8), Layer 4 raised with duration and
+speaker-embedding checks (§11.2.7), ablations **D1–D3**.
+
+**§11.2 was then audited on the same two axes as v2.0, and revised again.** The audit
+found the section's structure sound and its evidence handling not — most importantly that
+row 5's citation was measured at **99 M parameters**, not at a scale comparable to ours,
+and that the first draft said otherwise. The ladder now rests on that paper's Table 2
+(random 5% ≈ full corpus), which transfers downward far better than its selection
+headline. Corrections that change what gets built:
+
+| # | First v2.2 draft said | Now | Why |
+|---|---|---|---|
+| 9 | CORAAL is per-use-agreement, evaluation only → AAE coverage is an unfillable gap | **CORAAL is CC BY-NC-SA 4.0, free, and a training source** | The constraint was fabricated. It foreclosed the fix for the spec's own worst-documented bias (§11.2.3). |
+| 10 | "Stop at the first rung where the WER curve flattens" | **Confirm one rung past any plateau**; a plateau may be *capacity*, not data | OLMoASR's 74 M curve plateaus over 4× and then improves 1.5% again. |
+| 11 | Run §11.2.4 steps 1–4 ourselves (3–6 days) | **Take Granary's published manifests**; re-transcription is **13–16 days** | RTFx 145.5 × 172 200 h × two passes ÷ 8 GPUs. The draft's estimate only held by not doing the work it specified. |
+| 12 | Simulate "the device's own microphone response" | **BLOCKED — no microphone is specified anywhere**; parameterised stand-in until one is | An augmentation was written against a component that does not exist (OQ29). |
+
+Plus: Earnings-22 is CC BY-SA 4.0 (not "unverified"), Common Voice left HuggingFace in
+October 2025, six corpora sit on both the training and eval lists with no gate excluding
+their test splits, and no text normaliser was pinned. Full trail in §20.5.
 
 **v2.1 (2026-08-14) — post-audit revision.** v2.0 was audited against the literature
 and by execution before any of it was built. Both audits found the architecture sound
@@ -207,11 +225,13 @@ successful the distillation, the more quantization may cost. v2.0 held both as
 independent wins and never noticed. Phase 1 now measures the interaction directly
 (§3, probe P1) before any large-corpus compute is committed.
 
-**v2.2 partially dissolves this tension rather than only measuring it.** The data ladder
-(§11.2.4) stops adding hours at the first rung where WER flattens, instead of committing
-to 62 000 h in advance. Tokens-per-parameter is now an outcome of a measurement rather
-than a premise, and it moves in the direction that helps here. The interaction still has
-to be measured — P1 stands — but the design no longer maximizes the bad ratio by default.
+**v2.2 does not dissolve this tension, and an earlier draft of §11.2 wrongly claimed it
+did.** The data ladder (§11.2.4) reduces *unique hours*; this scaling law is in *training
+tokens*. Cutting the corpus while holding training steps fixed leaves tokens unchanged
+and simply repeats each hour more often. The two quantities are only equal if step count
+falls with corpus size, which is not what the ladder specifies. **P1 remains the only
+thing that settles this**, exactly as v2.1 had it — see §11.2's closing paragraph for the
+retraction in full.
 
 ### 2.4 Why full distillation
 
@@ -1073,20 +1093,30 @@ a reservoir to be filled: v1.0 targeted 20 000 h of pseudo-labels, v2.1 raised i
 count, sets the ceiling for tiny models*. That premise is right and the conclusion drawn
 from it was backwards. "The mix matters" is an argument for **choosing**, not for adding.
 
-The 2026 evidence is direct and it all points the same way:
+The 2026 evidence points that way, but **every piece of it was measured 50–70× above our
+parameter count**, and the v2.2 audit caught the first draft of this section stating
+otherwise. Regimes are given here because §20.3 requires it and because the gap is the
+whole story:
 
 | Finding | Regime it was measured in | Source |
 |---|---|---|
-| A strategically selected **5% subset beat the full corpus by up to 36.8% relative WER** on target domains | **CTC Conformer**, 100 k h of in-the-wild pseudo-labels, specialist model | [arXiv:2603.05819](https://arxiv.org/abs/2603.05819) |
+| At a fixed 5% budget, MMR-selected data scored **7.9% vs random's 12.5%** on LS-test-clean — the **best of four** targets (others −26.8%, −12.1%, **−8.4%**) | **Conformer-Small, 99 M params** (Large: 107 M). Targets all read or prepared speech | [arXiv:2603.05819](https://arxiv.org/abs/2603.05819) |
+| **Random 5% ≈ the full corpus**: 12.5 / 23.5 / 37.1 / 10.7 against 12.5 / 23.2 / 36.6 / 11.0 | same, Table 2 | *ibid.* |
 | 3 M h → 1 M h by text-heuristic filtering alone; matches Whisper at equal parameter count | open ASR at Whisper scale | OLMoASR, [arXiv:2508.20869](https://arxiv.org/abs/2508.20869) |
-| Segmentation + two-pass inference + hallucination filtering + punctuation restoration reaches equal accuracy on **~50% less data** | 1 M h, 25 languages | Granary, [arXiv:2505.13404](https://arxiv.org/abs/2505.13404) |
+| Segmentation + two-pass inference + hallucination filtering + punctuation restoration reaches equal accuracy on **~50% less data** | **14 k h vs 23.5 k h, two languages, 120 M params** | Granary, [arXiv:2505.13404](https://arxiv.org/abs/2505.13404) |
 
-The first is the closest match to our situation and the one to weight heaviest: a
-**capacity-constrained CTC model**, which is precisely what 1.5 M parameters buys. Note
-also that this cuts the design tension §2.3 identified — low-bit degradation grows with
-tokens-per-parameter, and v2.1's 62 000 h through 1.5 M parameters maximized exactly that
-ratio. Selecting rather than accumulating improves the int4 outlook and the WER outlook
-at the same time, which is rare enough to be worth saying out loud.
+**The second row is what this section rests on, not the first.** The 36.8% headline is a
+selection result: it says a *clever* 5% beats a *random* 5%, at 99 M parameters, with its
+best case on read audiobook speech — the style §11.2 exists to de-emphasise. Whether that
+cleverness survives a 66× reduction in capacity is unknown (ablation **D3**, OQ25), and
+the paper cannot help: its own small-vs-large contrast spans 8% in parameters, so it
+contains no scaling evidence at all.
+
+The Table 2 row is the robust one and it needs no selection method to hold: **5% of the
+corpus, chosen at random, matched the full corpus on all four test sets.** That is a
+statement about the marginal value of hours, it is the claim the ladder in §11.2.4
+actually depends on, and it is far more likely to transfer downward than a claim about
+embedding quality.
 
 **So: hours are an output of §11.2.4, not an input.** No number in this section is a
 target. The pool is large and cheap; what gets trained on is chosen, measured, and
@@ -1094,35 +1124,76 @@ re-chosen. The one quantity that is *fixed in advance* is the **variety** the se
 must cover (§11.2.3) — because with 1.5 M parameters you cannot afford unbalanced
 variety, and coverage is the thing that silently fails to happen if nobody specifies it.
 
+**What this does *not* buy: an int4 argument.** The first draft claimed selecting rather
+than accumulating "improves the int4 outlook and the WER outlook at the same time."
+That conflates two different quantities. §2.3's scaling law
+([arXiv:2411.17691](https://arxiv.org/abs/2411.17691)) is in **training tokens**, and
+cutting *unique hours* while training the same number of steps changes tokens not at all
+— it changes how often each hour repeats. OLMoASR's own filtering ablation holds tokens
+constant precisely because the two differ. Fewer unique hours at equal steps may even
+hurt, by raising repetition. The int4 interaction stays exactly where §3 put it: measured
+by probe P1, not argued for here.
+
 Mini-batches continue to contain multiple utterances per speaker for speaker-invariant
 learning (v1.0 §11.1, unchanged).
 
 #### 11.2.1 The pool
 
-Every hour count and licence below was verified against the primary source on
-2026-08-14, per §20.3. Where a figure could not be verified it says so rather than
-guessing.
+**How these were checked, stated precisely because the first draft overstated it.** Every
+*hour count* comes from a machine-readable artefact — a release JSON, a dataset card's
+structured fields, or the HF datasets API — and every one of those reproduced exactly
+under audit. The *licences* were read from prose, and two were wrong: the first draft
+recorded Earnings-22 as "unverified" when
+[`earnings22/LICENSE.md`](https://github.com/revdotcom/speech-datasets/blob/main/earnings22/LICENSE.md)
+states CC BY-SA 4.0 (the check queried the repo *root*, which has no licence file and
+returns 404), and it recorded CORAAL as access-restricted when it is freely downloadable
+(§11.2.3). The draft nonetheless claimed *"every hour count and licence was verified
+against the primary source"* — a §20.3 violation in the section that cites §20.3. The
+pattern is worth keeping: **machine-readable figures were exact; every error was in a
+prose licence statement.** Treat the licence column as needing re-checking at use time.
 
-| Corpus | EN hours | Licence | Speaking style | Role |
-|---|---:|---|---|---|
-| **Emilia-YODAS EN** | **92 200** | **CC BY 4.0** | podcasts, talk shows, interviews, debates, sports commentary — in the wild | **the spontaneous-speech spine** |
-| Libriheavy | 50 000 (500 / 5 k / 50 k subsets) | CC BY 4.0 | read audiobook, **with punctuation and casing** | replaces raw Libri-Light |
-| Emilia EN (original) | 46 800 | CC BY-NC 4.0 | as Emilia-YODAS | research-only extension |
-| People's Speech | ~30 000 | CC-BY 4.0 / CC-BY-SA 4.0 | Archive.org: talks, hearings, lectures — diverse and genuinely noisy | variety + acoustic realism |
-| VoxPopuli EN | 24 100 unlabelled (v2) / **543 transcribed** | CC0 | European Parliament — formal, heavily L2 | non-native coverage only |
-| GigaSpeech | 10 000 | ambiguous — see §11.2.9 | audiobook / podcast / YouTube | research-only |
-| SPGISpeech | 5 000 | non-commercial | financial calls, orated | research-only |
-| Common Voice 26.0 EN | **2 784.9 validated** (3 780.9 total) | CC0 | read sentences, mean clip **5.27 s** | **speaker and accent variety** — 100 172 distinct speakers |
-| LibriSpeech | 960 | CC BY 4.0 | read audiobook | anchor, and the historical eval set |
-| TED-LIUM 3 | 452 | CC BY-NC-ND 3.0 | prepared talks | research-only |
-| Earnings-22 | 119 | **not stated in the repo — verify before use** | earnings calls, many accents | eval |
-| **AMI** | 100 | CC BY 4.0 | **spontaneous meetings, overlapping speech** | in-domain-adjacent + eval |
-| EARS | 100 (107 speakers, 48 kHz anechoic) | CC-NC 4.0 | 7 reading styles, 22 emotional styles, freeform, non-verbals | **augmentation source** (§11.2.6) |
-| ICSI | ~72 | CC BY 4.0 | spontaneous meetings | in-domain-adjacent |
-| **EdAcc** | 40 (62 speakers, 25 accents, 29 L1s) | CC BY-SA | **dyadic conversation, accented** | **eval — accent stress test** |
-| CV Spontaneous 4.0 EN | 17.6 total / 7.8 validated, 609 speakers | CC0 | genuinely spontaneous | eval seed for §11.2.7 |
+**Availability is separate from licence, and it moves.** See the access column — three
+entries changed distribution channel during 2025–26 and one of them is load-bearing.
 
-Four changes from v2.1's list that matter:
+| Corpus | EN hours | Licence | Access (checked 2026-08-14) | Speaking style | Role |
+|---|---:|---|---|---|---|
+| **Emilia-YODAS EN** | **92 200** | **CC BY 4.0** | HF `amphion/Emilia-Dataset` | podcasts, talk shows, interviews, debates, sports commentary — in the wild | **the spontaneous-speech spine** |
+| Libriheavy | 50 000 (500 / 5 k / 50 k subsets) | CC BY 4.0 | manifests only (49 GB); audio from Libri-Light | read audiobook, **with punctuation and casing** | replaces raw Libri-Light |
+| Emilia EN (original) | 46 800 | CC BY-NC 4.0 | HF, same repo | as Emilia-YODAS | research-only extension |
+| People's Speech | ~30 000 | CC-BY 4.0 / CC-BY-SA 4.0 | HF `MLCommons/peoples_speech` | Archive.org: talks, hearings, lectures — diverse and genuinely noisy | variety + acoustic realism |
+| VoxPopuli EN | 24 100 unlabelled (v2) / **543 transcribed** | CC0 | GitHub `facebookresearch/voxpopuli` | European Parliament — formal, heavily L2 | non-native coverage only |
+| GigaSpeech | 10 000 | ambiguous — see §11.2.9 | HF, gated | audiobook / podcast / YouTube | research-only |
+| SPGISpeech | 5 000 | non-commercial | Kensho, registration | financial calls, orated | research-only |
+| Common Voice 26.0 EN | **2 784.9 validated** (3 780.9 total) | CC0 | ⚠️ **not on HuggingFace** — see below | read sentences, mean clip **5.27 s** | **speaker and accent variety** — 100 172 distinct speakers |
+| LibriSpeech | 960 | CC BY 4.0 | OpenSLR SLR12, HF | read audiobook | anchor, and the historical eval set |
+| TED-LIUM 3 | 452 | CC BY-NC-ND 3.0 | ⚠️ OpenSLR SLR51 and `LIUM/tedlium` both dead — mirrors only | prepared talks | research-only |
+| Earnings-22 | 119 | **CC BY-SA 4.0** (`earnings22/LICENSE.md`) | GitHub `revdotcom/speech-datasets` | earnings calls, many accents | eval |
+| **AMI** | 100 | CC BY 4.0 | HF `edinburghcstr/ami` | **spontaneous meetings, overlapping speech** | in-domain-adjacent + eval |
+| EARS | 100 (107 speakers, 48 kHz anechoic) | CC-NC 4.0 | ⚠️ 107 per-speaker GitHub release zips | 7 reading styles, 22 emotional styles, freeform, non-verbals | **augmentation source** (§11.2.6) |
+| ICSI | ~72 | CC BY 4.0 | ⚠️ `edinburghcstr/icsi` 401 — mirrors only | spontaneous meetings | in-domain-adjacent |
+| **EdAcc** | 40 (62 speakers, 25 accents, 29 L1s) | CC BY-SA | HF `edinburghcstr/edacc` | **dyadic conversation, accented** | **eval — accent stress test** |
+| **CORAAL** | 150+ (220+ interviews) | **CC BY-NC-SA 4.0** | **free, no agreement** — `bezzam/coraal` | sociolinguistic interviews, African American English | **training *and* eval** (§11.2.3) |
+| CV Spontaneous 4.0 EN | 17.6 total / 7.8 validated, 609 speakers | CC0 | via Mozilla Data Collective | genuinely spontaneous | eval seed for §11.2.7 |
+
+**Common Voice moved off HuggingFace and this is the pool's single biggest availability
+risk.** Every `mozilla-foundation/common_voice_*` repo now reports `usedStorage: 0` with a
+README stating that *effective October 2025 the datasets are exclusively available through
+[Mozilla Data Collective](https://datacollective.mozillafoundation.org)*. The 26.0 release
+is real and the figures above come from Mozilla's own release JSON — what changed is the
+channel, not the corpus. Two routes, and the choice is a real trade:
+
+- **Mozilla Data Collective** — official, current (26.0), requires an account and
+  accepting platform terms. Preferred; the data itself remains CC0.
+- **Community mirrors** (e.g. `fsicoli/common_voice_22_0`, ungated, ~936 GB) — cap at
+  **22.0**, and provenance is unverified. Acceptable as a fallback, but record the mirror
+  and its revision hash in the run manifest (§13), because "Common Voice" without a
+  version and a source is no longer a reproducible statement.
+
+This matters out of proportion to its 2 785 h: Common Voice is the named source for **six
+of the fourteen coverage buckets** in §11.2.3, and it is irreplaceable for speaker breadth
+at 100 172 speakers. Resolve the access path in Phase 1, before selection runs.
+
+Five changes from v2.1's list that matter:
 
 1. **Emilia-YODAS replaces Libri-Light as the bulk source.** v2.1's Layer 2 was LibriVox
    audiobooks and parliamentary speech — §11.2.9 already flagged that as the real risk,
@@ -1140,6 +1211,13 @@ Four changes from v2.1's list that matter:
    is exactly why v2.1 (thinking in hours) had no reason to include them. Thinking in
    coverage, they are the only real spontaneous conversational English in the pool, and
    the only accent stress test.
+5. **CORAAL is in the pool as a training source, not just an eval set (corrected).** The
+   first v2.2 draft asserted it "requires per-use agreement rather than blanket
+   redistribution" and therefore confined it to evaluation. That is wrong: CORAAL is
+   **CC BY-NC-SA 4.0, free, and directly downloadable**, and under §11.2.9's research-use
+   decision NC-SA is *less* restrictive than TED-LIUM 3's BY-NC-**ND**, which the draft
+   had already placed in the training pool without hesitation. The error mattered because
+   it was the sole basis for calling the AAE coverage gap unfillable — see §11.2.3.
 
 #### 11.2.2 What the corpora do *not* give us
 
@@ -1181,7 +1259,7 @@ cannot report this table is not finished.**
 | | L1 Indian, African, Caribbean | Common Voice, EdAcc | **EdAcc** |
 | | L2 European | VoxPopuli | VoxPopuli test |
 | | L2 East / South-East Asian | Common Voice, EdAcc | EdAcc |
-| | AAE and regional US varieties | **gap — see below** | **gap** |
+| | **AAE and regional US varieties** | **CORAAL** (150+ h, CC BY-NC-SA) | **CORAAL held-out** |
 | **Acoustic condition** | close-mic clean | LibriSpeech, EARS | test-clean |
 | | room reverb | §11.2.6 RIR | augmented dev |
 | | additive noise, SNR −5…+30 dB | §11.2.6 MUSAN/DNS | augmented dev |
@@ -1201,14 +1279,26 @@ that gap; it will do worse. If accent coverage is not a selection constraint it 
 a shipped defect, and the only reason v2.1 would not have caught it is that v2.1
 measured one number on one corpus.
 
-*AAE and regional US varieties are an unfilled gap and this spec does not fix it.* The
-foundational measurement is **0.35 WER for Black speakers against 0.19 for white
-speakers** across five commercial systems, traced to the acoustic model rather than the
-LM ([PNAS 2020](https://www.pnas.org/doi/abs/10.1073/pnas.1915768117)). CORAAL is the
-standard corpus and its licence requires per-use agreement rather than blanket
-redistribution, so it is an **evaluation** dependency to be resolved in Phase 1, not a
-training source to be assumed. Recording the gap is not the same as closing it; §15
-should carry a per-variety WER report so it stays visible.
+*AAE and regional US varieties are a gap this spec can actually close, and an earlier
+draft wrongly declared it unfillable.* The foundational measurement is **0.35 WER for
+Black speakers against 0.19 for white speakers** across five commercial systems, traced
+to the acoustic model rather than the LM
+([PNAS 2020](https://www.pnas.org/doi/abs/10.1073/pnas.1915768117)) — and that study was
+itself conducted *on CORAAL*, whose own recommendation is to train on AAE data.
+
+The draft asserted CORAAL "requires per-use agreement rather than blanket redistribution"
+and confined it to evaluation. The ORAAL project states the opposite: CORAAL is
+**CC BY-NC-SA 4.0**, *"available for free"* and directly downloadable, with 220+
+sociolinguistic interviews from speakers born between 1888 and 2005. Under §11.2.9's
+research-use decision it is straightforwardly usable for **training**.
+
+This is a more consequential error than a wrong licence field, because it was the sole
+premise for three downstream decisions: the coverage table marked the row unfillable,
+OQ27 asked whether a training-usable source exists while naming the one that does, and
+§20.4 recorded the gap as an honest limitation of v2.2 when it was an unchecked
+assumption. **A fabricated constraint is worse than an acknowledged gap** — the gap
+invites a fix, the constraint forecloses it. §15 still carries per-variety WER reporting,
+but now as a check on work done rather than as a memorial to work declined.
 
 **The mixture ratios are a hyperparameter, not a default.** Sample the selected pool as
 a temperature-weighted mixture over the style buckets rather than uniformly over hours,
@@ -1218,13 +1308,20 @@ ablation D1 (§16.1), not a decision.**
 
 #### 11.2.4 Selection — how the pool becomes a training set
 
-Run in this order. Steps 1–4 are Granary's pipeline, which is the best-documented
-public recipe and the one with a measured 50% data-efficiency result; step 5 is the
-mechanism behind the 36.8% result and is the step that makes this section worth
-rewriting.
+**Steps 1–4 are a download, not a build.** NVIDIA publishes
+[`nvidia/Granary`](https://huggingface.co/datasets/nvidia/Granary) — English ASR manifests
+over YODAS, YouTube-Commons, VoxPopuli and Libri-Light, ungated, ~47.7 GB — with the audio
+in `espnet/yodas-granary`, and the `NeMo-speech-data-processor` config maps stage-for-stage
+onto steps 1–4 and 7. **Take the manifests.** Re-running the pipeline ourselves costs
+~12 days of 8-GPU inference (§13) to reproduce a public artefact. Run steps 1–4 only for
+sources Granary does not cover, and only after checking that it does not.
+
+Granary does **not** cover steps 5 and 6. Those are ours.
 
 1. **Segment.** VAD plus forced alignment into utterances. Match our own length
-   distribution — §12 Cell 3 filters rather than crops for the same reason.
+   distribution — §12 Cell 3 filters rather than crops for the same reason. **Preserve
+   leading and trailing silence margins** — see §11.2.6's endpointer note; naive VAD
+   trimming destroys the only training signal the §8.6 endpointer has.
 2. **Two-pass pseudo-label** with Teacher A, with language-ID verification. Discard
    anything not confidently English.
 3. **Hallucination filter.** Drop repeated n-grams, garbage tokens, and the known
@@ -1232,17 +1329,31 @@ rewriting.
    not optional on YouTube-derived audio; it is where most of the label noise lives.
 4. **Punctuation and capitalisation restoration** on segments that lack it, so Layer 2
    text matches Libriheavy's convention and the §8 ITN path sees one convention.
-5. **Embedding-based selection against an anchor set.** Embed every candidate utterance
-   along three axes — **speaker attributes, phonetic content, semantic content** — and
-   select for *relevance to the anchor set* and *diversity within the selection*, jointly
-   ([arXiv:2603.05819](https://arxiv.org/abs/2603.05819)). The anchor set is the
-   internal note-style eval set (§11.2.7) plus AMI/ICSI. Relevance without a diversity
-   term collapses the selection onto one speaking style, which is the failure this whole
-   section exists to avoid — so the diversity term is not a refinement, it is half the
-   method.
+5. **Embedding-based selection against an anchor set.** The published method is
+   **Maximal Marginal Relevance** — not facility location or a submodular objective, which
+   an earlier draft left ambiguous by describing the goal without naming the algorithm.
+   Concretely, as measured in [arXiv:2603.05819](https://arxiv.org/abs/2603.05819):
+   λ = 0.7 balancing relevance against diversity, k-means with k = 200 over the candidate
+   pool, WavLM speaker embeddings reduced to 256-d by random projection, SBERT
+   `all-MiniLM-L12-v2` for semantics, and late fusion across the three embedding axes.
+   **No code was released**, so this is a reimplementation, not an import — budget for it.
+   The anchor set is a **held-out slice** of the internal note-style eval set (§11.2.7)
+   plus AMI/ICSI; see §11.2.8 gate 4 for why it must not be the eval slice itself.
+   Relevance without the diversity term collapses the selection onto one speaking style,
+   which is the failure this whole section exists to avoid — the λ term is half the method,
+   not a refinement.
 6. **Balance to §11.2.3.** Re-weight so no coverage bucket is starved. A bucket the
    selector empties is a bucket that will fail at eval.
 7. **Emit sharded webdataset tars** with a manifest hash (§13).
+
+**Deduplicate the pool before any of this.** Emilia-YODAS and Granary's English portion
+are both derived from YODAS2 — the same YouTube pool — so treating them as independent
+sources double-counts hours and leaks across any split built from both. Dedup by source
+video ID where published. **Emilia's released segment schema is
+`{text, start, end, language, dnsmos}` and carries neither a video ID nor a speaker ID**,
+so this may not be executable against Emilia as distributed; if it is not, prefer Granary's
+manifests over Emilia-YODAS for the overlapping material rather than accepting an unknown
+overlap. This also blocks speaker-disjoint splitting within Emilia (§11.2.8 gate 5).
 
 **The data ladder replaces the hour target.** Train the same architecture at each rung
 and record every eval set in §11.2.10:
@@ -1255,10 +1366,29 @@ and record every eval set in §11.2.10:
 | D3 | ~30 000 | run **only if D2 → D3 is still improving** |
 | D4 | 60 000+ | run only if D3 said to |
 
-**Stop at the first rung where the WER curve flattens.** For a 1.5 M-parameter model the
-prior — from all three citations at the top of this section — is that the knee is early,
-and that pushing past it costs int4 headroom (§2.3) as well as GPU-days. v2.1 committed
-to rung D4 in advance, before a single WER number existed. That commitment is withdrawn.
+**The stopping rule is not "stop at the first flattening", and an earlier draft said it
+was.** OLMoASR's own scaling curve — measured at **74 M params**, the smallest in this
+section's evidence base — is not monotonic-then-flat. WER improves 0.9% from 50 k → 220 k
+hours, then **plateaus across a 4× range** (220 k → 880 k), then improves a further 1.5%
+at 1 M. A first-flattening rule stops at 220 k and forfeits the largest single gain in the
+curve. So:
+
+> **Confirm one rung past any apparent plateau before stopping.** A flat segment is
+> evidence, not proof. Stop only when two consecutive rungs fail to improve.
+
+**And a plateau may not be about data at all.** OLMoASR's authors read theirs as possibly
+*capacity* saturation — *"this may be due to OLMoASR-74M being too small"* — which is the
+strongest argument against this section's thesis and belongs on the page rather than in a
+footnote. At 1.5 M parameters, 50× smaller again, capacity saturation is *more* likely,
+not less. That cuts both ways and the ambiguity is real: if our curve flattens early we
+will not be able to tell "the data stopped helping" from "the model ran out of room", and
+those imply opposite responses — stop spending on data, versus spend the §6.6 parameter
+headroom. **Read the ladder alongside gate A5 and ablation A2**, both of which change
+capacity at near-zero NVM cost; if a rung plateaus, try more capacity before concluding
+the data is exhausted.
+
+What survives from v2.1's withdrawal is the important part: v2.1 committed to rung D4 in
+advance, before a single WER number existed. That commitment stays withdrawn.
 
 #### 11.2.5 Pseudo-label quality
 
@@ -1271,8 +1401,18 @@ to rung D4 in advance, before a single WER number existed. That commitment is wi
   Whisper output. Re-running Teacher A over Emilia audio compounds two error
   distributions and the combined error is not measurable from either alone. Either use
   Emilia's shipped transcripts as-is and treat them as one teacher's opinion, or
-  re-transcribe from audio and **discard the shipped text entirely** — but do not
-  average them and do not use one to filter the other.
+  re-transcribe from audio and **discard the shipped text entirely** — do not average them.
+- **The real constraint is correlated error, not "never cross-filter" (corrected).** An
+  earlier draft ended the rule above with "and do not use one to filter the other", which
+  contradicts the two-teacher disagreement rule two bullets earlier — that rule *is*
+  cross-filtering, and it is sound. What breaks it is **shared error modes**: two
+  Whisper-family teachers agree on their own hallucinations, so agreement stops being
+  evidence and the filter passes exactly the utterances it should catch. So the constraint
+  is: **cross-filtering is legitimate iff the two labellers fail independently.** Since
+  Emilia's shipped text is Whisper large-v3, this pins a §11.3 decision that looked
+  unrelated — **Teacher A must not be Whisper-family** if it is to filter Emilia, which
+  points at Parakeet TDT (CC-BY-4.0, already listed there) rather than Whisper. Record
+  which teacher labelled what in the manifest; provenance is what makes this checkable.
 - **Record the teacher's WER on our own eval sets before using it.** A teacher's label
   quality on read audiobooks tells us nothing about its label quality on the
   conversational audio that is now the bulk of the pool. Teacher A's EdAcc and AMI WER
@@ -1290,27 +1430,53 @@ Three additions, all of which exist because §11.2.2 named a specific problem:
    web corpora, so that compression artefacts and speaking style vary independently. Left
    alone, they are almost perfectly correlated across the pool, and the model will learn
    the shortcut.
-2. **Simulate KIN's actual front end.** Everything trains at 16 kHz mono (§6.1), and
-   every corpus arrives at a different native rate — 48 kHz (EARS), 24 kHz (YODAS2),
-   16 kHz (LibriSpeech), 8 kHz-origin content inside People's Speech. Resample
-   **through one resampler**, then apply the device's own microphone response and noise
-   floor as an augmentation stage. This is the augmentation that is specific to shipping
-   on this silicon and it is the one no public recipe will hand us.
-3. **EARS as a controlled style source.** 107 speakers × 7 reading styles × 22 emotional
+2. **Normalize the sample-rate path.** Everything trains at 16 kHz mono (§6.1), and every
+   corpus arrives at a different native rate — 48 kHz (EARS), 24 kHz (YODAS2), 16 kHz
+   (LibriSpeech), 8 kHz-origin content inside People's Speech. Resample **through one
+   resampler with one filter configuration**, recorded in the manifest. Different
+   resamplers leave different transition-band and aliasing signatures, and a model this
+   small will learn a resampler signature as readily as it learns a codec one — the same
+   shortcut as item 1, from a different direction. Content that originated at 8 kHz stays
+   band-limited after upsampling; label it rather than pretending it is wideband.
+3. **Microphone-chain simulation — BLOCKED, and honestly so.** An earlier draft instructed
+   "apply the device's own microphone response and noise floor". **No microphone is
+   specified anywhere in this project**: v1.0 §5 and §6.1 both begin at the digital
+   samples, `boards/` is empty, and `src/audio_service.h` defines `pdm_backend_t` as an
+   unpopulated vtable. The augmentation cannot be written as stated, and specifying an
+   augmentation against an unchosen component is how a plan acquires a dependency nobody
+   is tracking.
+   - **Unblocking needs**, from whoever selects the part: PDM MEMS microphone part number,
+     frequency response, sensitivity, self-noise / equivalent input noise, AOP, and the
+     PDM-to-PCM decimation filter response.
+   - **Until then**, use a *parameterised* stand-in rather than nothing: randomised
+     first-order high-pass between 50–150 Hz, gentle HF tilt of ±3 dB above 4 kHz, and an
+     additive noise floor swept across the range typical of MEMS parts. This buys
+     robustness to *whatever* mic is chosen, which is the right thing to train for while
+     the choice is open, and it is strictly better than training on studio-clean audio.
+   - Re-derive item 3 as a fixed response once the part exists. Tracked as **OQ29**.
+4. **EARS as a controlled style source.** 107 speakers × 7 reading styles × 22 emotional
    styles × freeform, anechoic at 48 kHz with speaker metadata. Anechoic means the room
    is *ours* to choose, so EARS is the cleanest way to generate matched pairs that vary
    one axis at a time — the same speaker loud vs whisper, fast vs slow, in the same
    simulated room. Useful for the §11.2.3 speaker-axis buckets and for §9's adaptation
-   work. **CC-NC 4.0**, so it falls under §11.2.9.
+   work. **CC-NC 4.0**, so it falls under §11.2.9, and it ships as **107 separate
+   per-speaker release archives** rather than one download — budget the fetch.
+5. **Preserve silence for the endpointer.** The §8.6 endpointer and the 3-class aux head
+   learn from leading and trailing silence and from intra-utterance pauses. §11.2.4 step 1
+   is a VAD pipeline whose default behaviour is to delete exactly that. Retain a
+   randomised 0.3–1.0 s margin either side of each segment, and keep a held-out slice with
+   natural pause structure intact. An endpointer trained on tightly-cropped segments has
+   never seen the signal it is asked to detect.
 
 #### 11.2.7 Layer 4 — the only in-domain data there is
 
 **Raise the target from 1 000 h and treat it as the highest-value hours in the build,
-not the smallest line in the table.** Every argument in this section — the 36.8% result,
-the domain-mismatch analysis, the fact that no public corpus contains note dictation —
-converges on Layer 4 being where the marginal hour is worth most. v2.1 targeted 1 000 h
-of Layer 4 against 50 000 h of Layer 2; the ratio should be closer to one order of
-magnitude than two.
+not the smallest line in the table.** The domain-mismatch analysis and the fact that no
+public corpus contains note dictation both converge on Layer 4 being where the marginal
+hour is worth most. v2.1 targeted 1 000 h of Layer 4 against 50 000 h of Layer 2; the
+ratio should be closer to one order of magnitude than two. (An earlier draft also cited
+the 36.8% result here; that citation is withdrawn — its target domains were LibriSpeech,
+Common Voice and TED-LIUM, none of them note-style, so it says nothing about Layer 4.)
 
 Open TTS (F5-TTS, Fish Speech, Coqui XTTS) over hand-written templates, per v1.0 §11.1,
 with these requirements:
@@ -1330,11 +1496,31 @@ with these requirements:
   eval set should include real recorded dictation from real people, however few hours.
   An eval set that is also synthetic measures how well we fit the TTS model.
 
-**Known risk, stated rather than assumed away:** training an acoustic model on synthetic
-speech risks fitting the vocoder rather than the speech. Mitigations are the augmentation
-chain above and the mixture cap in §11.2.3 (15%). The real check is that WER on the
-*real-recorded* portion of the note-style eval set improves when Layer 4 grows. If it
-does not, Layer 4 is teaching the model about TTS. This is ablation **D2** (§16.1).
+**Known risks — and the first draft named the wrong one as primary.** It cited vocoder
+overfitting alone. The literature on training ASR with synthetic speech
+([arXiv:2407.17997](https://arxiv.org/abs/2407.17997)) finds the vocoder is *not* the main
+factor — even Griffin–Lim "does not strongly degrade the utilization". The two that
+dominate are:
+
+1. **Phoneme duration distribution.** TTS durations are more regular than human ones, and
+   this is not a cosmetic difference here: **gate S3 (§8.5) measures the 1st-percentile
+   ratio of output frames to target tokens across Layers 1–4**, and §16.2's vocabulary
+   reduction is blocked on it. At a 15% Layer-4 share, synthetic durations shift an
+   *architecture* gate. Report S3 with and without Layer 4, and treat divergence between
+   the two as a finding, not noise.
+2. **Speaker-embedding overfit.** The student can key on the TTS speaker representation
+   rather than on speech. This is what the voice-diversity requirement above is actually
+   defending against, and why it is a requirement rather than a nicety.
+
+**One factor runs in our favour and belongs on the page:** frame-synchronous systems —
+CTC's family, which §2.5 already commits to — degrade *less* under synthetic training data
+than attention-based encoder-decoders do. The architecture choice made for latency and
+memory reasons happens to reduce the risk that Layer 4 carries.
+
+Mitigations remain the augmentation chain above and the 15% mixture cap (§11.2.3). The
+check is unchanged and is the one that matters: WER on the **real-recorded** portion of
+the note-style eval set must improve when Layer 4 grows. If it does not, Layer 4 is
+teaching the model about TTS. Ablation **D2** (§16.1).
 
 #### 11.2.8 Contamination and leakage — gates, not advice
 
@@ -1346,19 +1532,35 @@ Every item here is a **check to be run and recorded**, not a caution.
    ([arXiv:2505.22251](https://arxiv.org/abs/2505.22251)). An n-gram trained on a
    Pile-derived corpus and fused into the decoder inflates test-clean directly, and §7
    is about to set the entire project's targets off exactly that number.
-2. **LibriVox lineage overlaps three ways.** LibriSpeech, Libri-Light and Libriheavy
+2. **Six corpora are on both the training list and the eval list — exclude their official
+   test splits by name.** LibriSpeech, Common Voice, VoxPopuli, TED-LIUM, GigaSpeech and
+   AMI all appear in §11.2.1 and again in §11.2.10. This is the most likely contamination
+   route in the whole plan and the first draft had no gate for it, having gone looking for
+   subtle lineage overlap while the obvious one sat in two of its own tables. It is made
+   worse by §11.2.4 step 5: selection runs *toward* an anchor set, so utterances
+   resembling the eval data are chosen **preferentially**. Filter official test and dev
+   splits out of the candidate pool **before** step 5, by utterance ID, and assert the
+   emptiness of the intersection in the manifest.
+3. **LibriVox lineage overlaps three ways.** LibriSpeech, Libri-Light and Libriheavy
    share source audio, and People's Speech draws from Archive.org, which also hosts
    LibriVox. **Verify book-level and speaker-level exclusion of LibriSpeech dev/test
-   from every training source; do not assume the corpus authors did it.** Libri-Light's
-   published documentation does not state its exclusion criteria.
-3. **Emilia-YODAS and YODAS2 are the same YouTube pool.** If both are used, dedup by
-   video ID before selection, not after.
-4. **Freeze the eval sets before the first selection run.** §11.2.4 step 5 selects
+   from every training source; do not assume the corpus authors did it.** This one *is*
+   executable: Libri-Light lays out audio as `speakerID/book_name/`, ships `duplicate.tar`
+   and `duplicates.json`, and Libriheavy's cut IDs carry both fields.
+4. **Emilia-YODAS and Granary EN are the same YouTube pool** (both YODAS2). Dedup by
+   source video ID before selection, not after — **but see §11.2.4**: Emilia's released
+   schema publishes no video or speaker ID, so this may be unexecutable as distributed,
+   which is a reason to prefer Granary's manifests for the overlapping material.
+5. **Freeze the eval sets before the first selection run.** §11.2.4 step 5 selects
    *toward* an anchor set. If the anchor set and the eval set are the same utterances,
    the selection has read the test. Anchor on a held-out slice, evaluate on another.
-5. **Speaker-disjoint splits everywhere**, including Layer 4's TTS voices.
-6. **Record the manifest hash of every eval set in `reports/<run-id>/config.json`**
-   (§13). An eval number whose data cannot be reconstructed did not happen.
+6. **Speaker-disjoint splits everywhere**, including Layer 4's TTS voices. Note this is
+   **not achievable inside Emilia** as distributed, for the reason in gate 4 — treat
+   Emilia as one undifferentiated block rather than claiming a speaker-disjoint split of
+   it, and do not draw an eval slice from it.
+7. **Record the manifest hash of every eval set in `reports/<run-id>/config.json`**
+   (§13), together with the corpus version and, for mirrored sources, the mirror's
+   revision hash. An eval number whose data cannot be reconstructed did not happen.
 
 #### 11.2.9 Corpus licensing — KIN is research/personal use
 
@@ -1367,16 +1569,25 @@ usable as listed. This subsection exists so the constraint is visible rather tha
 
 | Status | Corpora | Hours |
 |---|---|---:|
-| **Commercially clean** | Emilia-YODAS (CC BY 4.0), Libriheavy (CC BY 4.0), LibriSpeech (CC BY 4.0), Common Voice (CC0), VoxPopuli (CC0), People's Speech (CC-BY / CC-BY-SA), AMI (CC BY 4.0), ICSI (CC BY 4.0) | ~176 700 |
-| **Non-commercial** | Emilia original (CC BY-NC 4.0), GigaSpeech (disputed), SPGISpeech (Kensho agreement needed), TED-LIUM 3 (**CC BY-NC-ND**), EARS (CC-NC 4.0) | ~62 400 |
-| **Unverified** | Earnings-22 — no licence stated in `revdotcom/speech-datasets`; resolve before use | 119 |
-| **Per-use agreement** | CORAAL — evaluation only, agreement required | — |
+| **Commercially clean** | Emilia-YODAS (CC BY 4.0), Libriheavy (CC BY 4.0), LibriSpeech (CC BY 4.0), Common Voice (CC0), VoxPopuli (CC0), People's Speech (CC-BY / CC-BY-SA), AMI (CC BY 4.0), ICSI (CC BY 4.0), **Earnings-22 (CC BY-SA 4.0)** | ~176 800 |
+| **Non-commercial** | Emilia original (CC BY-NC 4.0), GigaSpeech (disputed), SPGISpeech (Kensho agreement needed), TED-LIUM 3 (**CC BY-NC-ND**), EARS (CC-NC 4.0), **CORAAL (CC BY-NC-SA 4.0)** | ~62 500 |
+
+**Two entries moved between columns after the v2.2 audit**, both because a licence was
+read from prose rather than from a licence file — see §11.2.1 on why that was the one
+column that kept producing errors:
+
+- **Earnings-22 is CC BY-SA 4.0.** The draft filed it "unverified — no licence stated in
+  `revdotcom/speech-datasets`". The licence sits at `earnings22/LICENSE.md`; the check
+  queried the repo *root*, which has none and returns 404.
+- **CORAAL is CC BY-NC-SA 4.0 and freely downloadable.** The draft filed it under
+  "per-use agreement, evaluation only", which described no real restriction.
 
 **Basis of the clean total**, since two of the entries are easy to inflate and §20.3
 applies: 92 200 (Emilia-YODAS) + 50 000 (Libriheavy) + 30 000 (People's Speech) + 2 785
 (Common Voice) + **543 (VoxPopuli *transcribed*, not the 24 100 h unlabelled)** + 172
-(AMI + ICSI) = **175 700 h**, plus LibriSpeech's 960 h, which is **already inside
-Libriheavy** and so is counted once, for **~176 700 h**.
+(AMI + ICSI) + 119 (Earnings-22) = **175 819 h**, plus LibriSpeech's 960 h, which is
+**already inside Libriheavy** and so is counted once, for **~176 800 h**. Non-commercial:
+46 800 + 10 000 + 5 000 + 452 + 100 + ~150 (CORAAL) ≈ **62 500 h**.
 
 **v2.2 improves the commercial position substantially and by accident.** v2.1's Layer 1
 was ~19 600 h of which 15 452 h were non-commercial; a commercial pivot would have cut it
@@ -1411,13 +1622,30 @@ failures in §20.2 was ultimately measured against. Every run reports this table
 | Common Voice test | ~27 | speaker and accent breadth | |
 | VoxPopuli test | ~5 | non-native English | |
 | TED-LIUM test | ~2.6 | prepared monologue | |
-| Earnings-22 | 119 | accented long-form | licence unverified |
+| Earnings-22 | 119 | accented long-form | CC BY-SA 4.0 |
+| **CORAAL** held-out | ~10 | **African American English** | the §11.2.3 variety gap, now measurable *and* trainable |
 | GigaSpeech test | ~40 | mixed-domain | |
+| SPGISpeech test | ~39 | orated financial | **required for leaderboard comparability** |
 | Augmented dev | derived | noise, reverb, codec, far-field | from §11.2.6, one axis at a time |
 
-The first eight are the Open ASR Leaderboard's English suite plus EdAcc and our own set,
-which keeps our numbers comparable to published work without letting published work
-choose what we care about ([arXiv:2510.06961](https://arxiv.org/abs/2510.06961)).
+**Comparability requires the exact suite, and the draft's was not it.** The Open ASR
+Leaderboard's English composite is eight sets — LibriSpeech clean/other, Common Voice,
+VoxPopuli, TED-LIUM, GigaSpeech, **SPGISpeech** and AMI
+([arXiv:2510.06961](https://arxiv.org/abs/2510.06961)). The draft dropped SPGISpeech and
+added Common Voice's own split, so its "first eight" did not form the composite and no
+number computed from it would have been comparable to a published one. SPGISpeech is
+restored for that reason alone. Everything past the composite — CORAAL, EdAcc, the
+note-style set, augmented dev — is ours, and is where the decisions actually get made.
+
+**Text normalisation must be pinned or none of these numbers mean anything.** The draft
+specified none, and §12 Cell 9 computes bare `jiwer` WER after `.lower()`. WER is not
+comparable across sources without a fixed normaliser: casing, punctuation, numbers,
+contractions and filler markup all differ per corpus, and Libriheavy and Granary
+deliberately *restore* punctuation LibriSpeech never had. Use the leaderboard's
+normaliser (`open_asr_leaderboard/normalizer`), pin its version in the run manifest, and
+apply it identically to hypothesis and reference. The note-style set needs its **own**
+convention — self-corrections, hesitations and partial words are the content there, and a
+normaliser that deletes them measures the wrong thing. Tracked as **OQ30**.
 
 **Reporting rules:**
 
@@ -1428,6 +1656,35 @@ choose what we care about ([arXiv:2510.06961](https://arxiv.org/abs/2510.06961))
   product.
 - **Report the worst bucket alongside the mean** in every §15 acceptance check.
   A model that is excellent on average and unusable for one accent group has not passed.
+
+#### 11.2.11 Two dependencies this section creates and does not satisfy
+
+Both were found by the v2.2 audit, both sit outside §11.2's own boundaries, and both would
+otherwise have surfaced late and expensively.
+
+**1. Nothing here supplies long-form training data.** §15 accepts the model on a
+**5-minute recording** with no overflow and no state saturation, and §6.3's recurrence
+carries state across the entire utterance — there is no attention window to reset it. But
+every corpus in §11.2.1 is distributed as short segments, Emilia's are short by
+construction, and §11.2.4 step 1 shortens whatever is left. A model trained only on ~15 s
+utterances has never seen the state trajectory it is accepted on, and `L_state_range`
+(§11.3) would be regularising a regime that never occurred in training. **Concatenate
+same-speaker segments with natural pauses into multi-minute training utterances for a
+portion of each rung**, and report WER as a function of position within a long recording,
+not only in aggregate. AMI and CORAAL are the only naturally long-form sources in the pool
+and both are small. Tracked as **OQ31**.
+
+**2. The tokenizer must freeze before the corpus it is meant to fit exists.** §3 makes the
+512-piece unigram tokenizer a Phase-1 deliverable while §11.2.4 makes the corpus an
+outcome of measurement — so the tokenizer gets fitted to text the ladder may then change.
+Not cosmetic: piece inventory sets gate **S3**'s frames-to-tokens ratio (§8.5), which
+gates §16.2's vocabulary reduction, and `byte_fallback` (§12 Cell 4) consumes ~256 of the
+511 slots before a single word piece is learned. Refitting later invalidates S3 **and**
+forces Teacher B retraining, since Teacher B is defined by our vocabulary (§11.3).
+**Fit the tokenizer on a fixed, declared text sample** — a stratified draw across the
+§11.2.3 style buckets, sized and hashed into the manifest — rather than on whatever rung
+D0 happened to select, and re-check S3 if ablation D1 moves the mixture. Tracked as
+**OQ32**.
 
 ### 11.3 Two-teacher distillation (C6)
 
@@ -1658,15 +1915,28 @@ class Utts(Dataset):
     utterance is 12.69 s against a 12.0 s crop, so the MAJORITY of the training set
     was affected. That is the real cause of the "WER won't fall below ~0.8" symptom
     v2.0's Cell 9 attributed to a saturating recurrence.
+
+    v2.2: the length filter is rewritten. v2.1 computed
+        ds.get_metadata(i)[1] * ds.get_metadata(i)[2]
+    intending sample_rate x num_frames. LIBRISPEECH.get_metadata returns
+        (path, sample_rate, transcript, speaker_id, chapter_id, utterance_id)
+    so [2] is the TRANSCRIPT. `16000 * "chapter one"` is string repetition, and the
+    following `str <= int` raises TypeError on the first item. There is no frame
+    count anywhere in that tuple, so no index fixes it -- the duration has to come
+    from the file header. `hasattr(ds, "get_metadata")` is True, so v2.1's
+    working fallback was unreachable.
     """
     def __init__(self, ds, cfg):
+        import soundfile as sf
         self.ds, self.cfg = ds, cfg
         self.max_n = int(cfg.crop_s * cfg.sample_rate)
-        self.idx = [i for i in range(len(ds))
-                    if ds.get_metadata(i)[1] * ds.get_metadata(i)[2] <= self.max_n] \
-                   if hasattr(ds, "get_metadata") else None
-        if self.idx is None:                      # fall back to a one-time scan
-            self.idx = [i for i in range(len(ds)) if ds[i][0].numel() <= self.max_n]
+        self.idx = []
+        for i in range(len(ds)):
+            path, sr = ds.get_metadata(i)[0], ds.get_metadata(i)[1]
+            assert sr == cfg.sample_rate, f"{path}: {sr} != {cfg.sample_rate}"
+            if sf.info(path).frames <= self.max_n:   # header read, no decode
+                self.idx.append(i)
+        assert self.idx, "filter kept nothing -- check crop_s against the corpus"
         print(f"kept {len(self.idx)}/{len(ds)} utterances <= {cfg.crop_s}s")
     def __len__(self):  return len(self.idx)
     def __getitem__(self, k):
@@ -2165,11 +2435,15 @@ These have answers we do not have yet. Each is a gate, not an optimization.
 | **A4** | Stateless transducer head (276 K params) vs two more Stage-C blocks. | none | Phase 3, **after IC**. Expected +0.7–1.1 pp; measure against IC's ~free gain. |
 | **A6** | Lookahead on 2 Stage-C blocks instead of 1. | **+160 ms → 320 ms total** | Phase 1, gated on P2 |
 
-**D3 runs first among the data ablations** because §11.2 rests on it. If selection does
-not beat random sampling at equal hours on *this* model, the 36.8% result does not
-transfer to our regime and §11.2.4 step 5 reduces to filtering plus balancing — which is
-still worth doing, but the ladder's stopping rule then needs re-deriving. Measuring the
-load-bearing assumption before spending on it is the whole point of §20.3.
+**D3 runs first among the data ablations, and the v2.2 audit weakened its prior.** The
+result it tests was measured at **99 M parameters** — 66× ours — and the paper offers no
+scaling evidence, so "selection beats random" is a hypothesis at our size, not a finding
+being applied. If it fails, §11.2.4 step 5 reduces to filtering plus balancing, which is
+still worth doing. **The ladder survives either way**: it rests on the same paper's
+Table 2, where random 5% matched the full corpus on all four test sets — a claim about the
+marginal value of hours that needs no selection method. Measuring the load-bearing
+assumption before spending on it is the whole point of §20.3. Note D3 must also be
+*built*: no code was released, so step 5 is a reimplementation (§11.2.4).
 
 **A5 is promoted because v2.0 contained a contradiction.** Mamba-2 accepts scalar-
 per-head decay *in exchange for* a large state — the published models use N = 64 or 128,
@@ -2285,21 +2559,45 @@ SVDF and by ablation A5). New:
     pretrained speech encoder does (wav2vec2/HuBERT/WavLM are 50 Hz, FastConformer
     25 Hz). Is added subsampling plus fine-tuning sufficient, or does Teacher B need
     to be trained from scratch at our rate? This subsumes and sharpens OQ18.
-25. **(v2.2)** Does the 36.8% selection result ([arXiv:2603.05819](https://arxiv.org/abs/2603.05819))
-    transfer down to 1.5 M parameters? It was measured on CTC Conformers, which are
-    capacity-constrained relative to their data but not relative to *us*. Selection could
-    matter more at our size, or the model could be too small for the distinction to
-    register. Ablation D3 decides it and everything in §11.2.4 waits on the answer.
+25. **(v2.2, sharpened by the audit)** Does the selection result transfer down to 1.5 M
+    parameters? It was measured on **Conformer-Small at 99 M** — a **66× extrapolation
+    downward**, not the modest one the first draft implied — and that paper's own
+    small-vs-large contrast spans just 8% in parameters (99 M vs 107 M), so it carries
+    **no scaling evidence at all**. Its four target domains are also read or prepared
+    speech, with the headline 36.8% on read audiobook, the style §11.2 exists to
+    de-emphasise; the weakest domain was 8.4%. Ablation **D3** decides it. The ladder
+    itself does *not* wait on this — it rests on the same paper's Table 2 (random 5% ≈
+    full corpus), which needs no selection method to hold.
 26. **(v2.2)** How much real-recorded note-style audio is enough for the eval set to be
     trustworthy? It is the gate in §11.2.10 and the anchor in §11.2.4, so its own
     variance bounds every number derived from it — and it is the one dataset nobody can
     download.
-27. **(v2.2)** AAE and regional US varieties are an unfilled coverage gap (§11.2.3).
-    CORAAL is evaluation-only under a per-use agreement. Is there a training-usable
-    source, or does this stay a measured-and-reported limitation?
+27. ~~**(v2.2)** AAE and regional US varieties are an unfilled coverage gap; CORAAL is
+    evaluation-only under a per-use agreement.~~ **WITHDRAWN, 2026-08-14 — the premise was
+    false.** CORAAL is CC BY-NC-SA 4.0, free and directly downloadable, and under §11.2.9's
+    research-use decision it is usable for **training**. The question asked whether a
+    training-usable source exists while naming the one that does. What remains is ordinary
+    work, not an open question: ~150 h against 92 200 h of Emilia-YODAS is a mixture-ratio
+    problem for **D1**, and per-variety WER reporting is now a §15 requirement.
 28. **(v2.2)** Emilia is DNSMOS-filtered and segmented for speech *generation*. Does its
     utterance-length and audio-quality distribution bias the student, and should the
     §11.2.6 augmentation chain deliberately re-roughen it?
+29. **(v2.2 audit)** **No microphone is specified for this product.** §11.2.6 item 3
+    cannot be written as intended, §6.1 and v1.0 §5 both start at the digital samples, and
+    `src/audio_service.h`'s `pdm_backend_t` is an empty vtable. Needs: part number,
+    frequency response, sensitivity, self-noise, AOP, and the PDM→PCM decimation response.
+    A hardware decision blocking a training decision, surfaced nowhere else in the spec.
+30. **(v2.2 audit)** Which text normaliser? None was specified and §12 Cell 9 uses bare
+    `jiwer` after `.lower()`, so every WER in §11.2.10 is incomparable across sources until
+    it is pinned — and the note-style set needs its own convention, since self-corrections
+    and hesitations are content there, not noise (§11.2.10).
+31. **(v2.2 audit)** Nothing in §11.2 supplies **long-form** training data, yet §15 accepts
+    the model on a 5-minute recording and §6.3's state persists across the whole utterance.
+    Does segment-concatenation suffice, or does the recurrence need genuinely long sources
+    — of which the pool has almost none? (§11.2.11)
+32. **(v2.2 audit)** The 512-piece tokenizer must freeze **before** the ladder decides the
+    corpus, and it sets gate S3, which gates §16.2. What text is it fitted to, and does
+    refitting after D1 moves the mixture force Teacher B retraining? (§11.2.11)
 
 ---
 
@@ -2357,6 +2655,16 @@ pattern is visible next time:
 derived from, and any claim of verification must name the check that performs it.**
 All four failures above would have been caught by that rule at writing time.
 
+**Extended after the v2.2 data audit (§20.5), because the rule as written was not enough
+— §11.2 obeyed its letter and still transplanted a result across a 66× gap:**
+
+> **A citation must name the regime it was measured in** — parameter count, corpus, test
+> set, and baseline — **and a prose claim about a licence or a capability must be traced
+> to the file that states it**, not to a summary of it.
+>
+> Naming a regime wrongly is worse than omitting it: a stated regime is one the reader
+> stops checking.
+
 ### 20.4 The v2.2 data revision — a fifth pattern
 
 The v2.1 audit ran along two axes, research validity and executability, and **neither
@@ -2382,13 +2690,65 @@ between the evidence and the action is visible on the page. §11.2's opening tab
 written that way deliberately: three findings, each with its regime named, and the one
 closest to our regime weighted heaviest and marked as such.
 
-**What v2.2 does not fix, recorded honestly:**
+### 20.5 The v2.2 data audit — pattern 3, one section later
+
+§11.2 was audited on the same two axes as v2.0 immediately after it was written. The
+architecture of the section held; the evidence handling did not.
+
+**Pattern 3 recurred inside the section that added pattern 5.** The first draft called
+[arXiv:2603.05819](https://arxiv.org/abs/2603.05819) "the closest match to our situation …
+a **capacity-constrained CTC model**, which is precisely what 1.5 M parameters buys." The
+models are **Conformer-Small at 99 M and Conformer-Large at 107 M** — 66× our size — and
+the 36.8% figure is the best of four read/prepared-speech domains, against a random-5%
+baseline rather than the full corpus. §20.3's rule requires naming the regime a number
+came from. The draft named it, and named it wrong, which is worse than omitting it: a
+stated regime is one a reader stops checking.
+
+The conclusion survived on **different evidence** — the same paper's Table 2, where random
+5% matched the full corpus on all four sets. That result needs no selection method and
+transfers downward far more comfortably. **The section reached a defensible position by an
+indefensible route**, which is exactly the failure mode a citation-regime column is
+supposed to prevent and did not.
+
+**Three more, each a distinct kind:**
+
+- **A fabricated constraint.** CORAAL was recorded as requiring a per-use agreement and
+  therefore confined to evaluation. It is CC BY-NC-SA 4.0 and freely downloadable. That
+  single unchecked sentence marked the AAE coverage row unfillable, generated an open
+  question asking for a source it had just named, and got written up in §20.4 as an honest
+  limitation. **A fabricated constraint is worse than an acknowledged gap** — a gap invites
+  a fix; a constraint forecloses one, and looks like rigour while doing it.
+- **A verification claim that verified less than it said.** §11.2.1 asserted that every
+  hour count *and licence* was "verified against the primary source". The hour counts were,
+  exactly — every one reproduced. Two licences were wrong, including Earnings-22, filed
+  "unverified" because the check queried a repo root rather than the subdirectory holding
+  the licence. This is §20.2 pattern 4 repeating at a smaller scale, and §20.3's second
+  clause exists specifically to catch it.
+- **A stopping rule contradicted by the evidence it cited.** "Stop at the first rung where
+  the WER curve flattens" — but OLMoASR's 74 M curve improves, plateaus across a 4× range,
+  then improves 1.5% again. The rule stops at the plateau and forfeits the largest gain in
+  the curve. The authors also read their plateau as possible *capacity* saturation, which
+  is the strongest available argument against §11.2's thesis and appeared nowhere in the
+  draft that cited the paper approvingly.
+
+**The diagnostic pattern across all of it:** every figure taken from a machine-readable
+artefact — release JSONs, dataset APIs, table rows — was exact. Every error came from a
+**prose** claim: a licence sentence, an abstract's summary, a curve described rather than
+plotted. Structured data was read; prose was skimmed and paraphrased into fact.
+
+**Standing rule, added to §20.3:** *a citation must name the regime it was measured in —
+parameter count, corpus, test set, and baseline — and prose licence or capability claims
+must be traced to the file that states them, not to a summary of it.*
+
+**What v2.2 still does not fix, recorded honestly:**
 
 - Nothing in §11.2 has been measured. It replaces a committed plan with a **ladder and
-  three ablations** (D1–D3), which is a better-shaped bet, not a validated one. OQ25 is
-  the load-bearing uncertainty: the 36.8% selection result comes from CTC Conformers,
-  which are capacity-constrained relative to their data but not relative to us.
-- The AAE / regional-US coverage gap (§11.2.3) is documented, not closed.
-- The internal note-style eval set — the gate in §11.2.10 and the anchor in §11.2.4 — does
-  not exist yet and cannot be downloaded. Every number derived from it is bounded by its
-  own variance (OQ26).
+  three ablations** (D1–D3), which is a better-shaped bet, not a validated one.
+- The internal note-style eval set — the gate in §11.2.10 and the anchor in §11.2.4 —
+  does not exist, has no build spec, and cannot be downloaded. It is the largest unpriced
+  item in the plan (OQ26).
+- **No microphone exists to design §11.2.6 against** (OQ29), no text normaliser is pinned
+  (OQ30), nothing supplies long-form training data (OQ31), and the tokenizer must freeze
+  before the corpus it should fit (OQ32). All four were invisible until the audit.
+- Common Voice's access path is unresolved (§11.2.1) and it is the named source for six of
+  fourteen coverage buckets.
