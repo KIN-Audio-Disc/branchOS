@@ -5,19 +5,22 @@ firmware's BLE runtime host. Rationale: full control of the HCI/radio path, the
 LE Audio host layer, and GATT/SMP behavior — no vendor black box. Cordio is
 removed once parity is proven.
 
-**Transport decision (2026-08-13 Option B — revised 2026-08-14):** the P0
-transport is the **lightweight raw-register** path — `ports/miniBLE/radio_mini.c`
-fixed against the spec and hardware-validated — pulled **forward** to P0. The
-OpenAMP-backed adapter (`radio_mini.h` over `am_devices_510L_radio.c`) is
-dropped from the plan; OpenAMP/libmetal are no longer linked into the miniBLE
-image. Two specs record the wire protocol: `docs/BLE_TRANSPORT_HOST_SPEC.md`
-(authoritative — host drives RPMsg static vrings in `SHARED_SRAM` + `0xA870`
-SHM-config handshake + `0xA868`/`0xA869` kicks + H4 framing) and
-`docs/BLE_TRANSPORT_SPEC.md` (CM4-side RE). The J-Link `0xA870` spike is now a
-**P0 prerequisite** (validate the raw handshake against the real controller),
-not a documentation side-quest: the repo's `cm4_btdm_v1p4p0_raw.bin` has zero
-`0xA86A–0xA871` bytes yet the working host requires the `0xA870` handshake —
-the flashed image likely differs from the RE'd artifact.
+**Transport decision (2026-08-14, final after hardware bring-up):** the P0
+transport is the **OpenAMP static-vring backend, without the rpmsg layer.**
+Hardware bring-up (J-Link + arachnid) proved the hand-rolled `radio_mini.c`
+RPMsg/vring reimplementation too costly: after fixing the mailbox map
+(`0x40034000`, not `0x4002F000`), the RSS power-on (`am_hal_pwrctrl_rss_bootup`,
+not `periph_enable(NETAOL)`), the SHM-config handshake format, and the 704-byte
+buffer size, the CM4 controller still never signals IPCINIT — replicating its
+full wakeup/ISR/vring sequence is exactly the OpenAMP code the raw path tried
+to avoid. So: reuse `am_devices_510L_radio.c`'s proven init + the OpenAMP
+`ipc_static_vrings.c` vring backend, drop the `ipc_service`/`rpmsg`/`virtio`
+layers above it. Two specs record the wire protocol:
+`docs/BLE_TRANSPORT_HOST_SPEC.md` (authoritative) and
+`docs/BLE_TRANSPORT_SPEC.md` (CM4-side RE). The J-Link `0xA870` spike is
+resolved: the flashed CM4 image is byte-identical to the RE'd artifact
+(SHA-256 `75fa468a…`) and DOES contain `0xA870`/`0xA871` (16-bit encodings) —
+the earlier "all zero" finding was a flawed byte-search.
 
 **Session decisions (2026-08-14):** (1) **KDP GATT scope = minimal** — KDP chunk
 notify (`…1003`) + Device Information only; drop the 4-byte Status notify cadence
