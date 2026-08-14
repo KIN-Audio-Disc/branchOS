@@ -22,6 +22,15 @@ resolved: the flashed CM4 image is byte-identical to the RE'd artifact
 (SHA-256 `75fa468a…`) and DOES contain `0xA870`/`0xA871` (16-bit encodings) —
 the earlier "all zero" finding was a flawed byte-search.
 
+**P0 outcome (2026-08-14):** the miniBLE image boots and passes `make hil-test`
+(`CMSIS-NN=PASS` + `BLE advertising started as KIN Media (bare metal)`). The
+implementation reuses the full Ambiq transport (`am_devices_510L_radio.c` +
+OpenAMP static vrings **including rpmsg**) — `am_devices_510L_radio.c`'s data
+path is written against `ipc_service`/`rpmsg`, so dropping rpmsg is a
+post-P0 refactor (rewrite its data path onto `ipc_static_vrings.c` directly),
+not the P0 transport. The missing SHM buffer + `ipc_shm_init` + HCI-reset-skip
+were the last hardware blockers (see the P0 commits).
+
 **Session decisions (2026-08-14):** (1) **KDP GATT scope = minimal** — KDP chunk
 notify (`…1003`) + Device Information only; drop the 4-byte Status notify cadence
 and the encrypted Command readback. (2) **LE Audio role = both/defer** — keep the
