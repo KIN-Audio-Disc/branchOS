@@ -8,7 +8,8 @@ project(ap510dl_template LANGUAGES C CXX ASM)
 # ---------------------------------------------------------------------------
 option(AP510_ENABLE_AIC3204 "Build the AIC3204 codec driver and audio DSP pipeline" OFF)
 option(AP510_ENABLE_BLE "Build the BLE stack and the KDP mirror" ON)
-option(AP510_BLE_HOST "BLE host stack: cordio (default) or miniBLE (migration P0)" "cordio")
+set(AP510_BLE_HOST "cordio" CACHE STRING
+    "BLE host stack: cordio (default) or miniBLE (migration P0)")
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
@@ -289,12 +290,18 @@ target_link_options(ap510dl_template PRIVATE "-T${LINKER_SCRIPT}")
 if(AP510_ENABLE_BLE)
     if(AP510_BLE_HOST STREQUAL "miniBLE")
         # miniBLE host (docs/BLE_MIGRATION.md §3 P0): standalone LE host +
-        # raw-register transport. No ble_peripheral.c/bond_store.c, no
-        # nsx_ble_compat.h forced include (those are Cordio-only). sbrk.c is
+        # raw-register transport. No ble_peripheral.c/nsx_ble_compat.h (those
+        # are Cordio-only). Bond persistence is part of the miniBLE image
+        # (docs/BLE_MIGRATION.md §3 P2 item 4): bond_store.c holds the
+        # MRAM/PUF HAL and bond_store_core.c the host-neutral record logic,
+        # with the Cordio shim compiled out via AP510_BLE_HOST_MINI. sbrk.c is
         # still compiled (shared block below): the app's dr_mp3 decoder needs a heap.
         target_sources(ap510dl_template PRIVATE
             src/ble_mini_host.c
             src/ble_mini_kdp.c
+            src/bond_store.c
+            src/bond_store_core.c
+            src/bond_store_format.c
         )
         target_link_libraries(ap510dl_template PRIVATE miniBLE)
         target_compile_definitions(ap510dl_template PRIVATE
@@ -304,6 +311,7 @@ if(AP510_ENABLE_BLE)
         target_sources(ap510dl_template PRIVATE
             src/ble_peripheral.c
             src/bond_store.c
+            src/bond_store_core.c
             src/bond_store_format.c
         )
         target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)

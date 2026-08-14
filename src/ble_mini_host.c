@@ -9,6 +9,14 @@
  * for the bluetooth marker — risk #7 in BLE_MIGRATION.md: the marker text is
  * a hard contract of the RTT smoke test and must not drift).
  *
+ * P2 bond persistence (docs/BLE_MIGRATION.md §3 P2 item 4): the app feeds
+ * the host-neutral bond store (src/bond_store.c) from the miniBLE
+ * PAIRING_COMPLETE and CCC_CHANGED events, and answers LE LTK requests from
+ * the persisted store so a bonded peer reconnects after reboot without
+ * re-pairing (the reboot-reconnect restore path). ble_mini_host_init()
+ * restores the latest committed snapshot before advertising — parity with
+ * the Cordio boot ordering (docs/BLUETOOTH.md §GATT peripheral).
+ *
  * src/display_service.c (unmodified) still calls ap510_ble_connection_count()
  * under AP510_ENABLE_KDP && AP510_ENABLE_BLE; that symbol is mapped here to
  * the miniBLE host so the shared display path keeps working.
@@ -16,12 +24,15 @@
 #include "ble_mini_host.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "ble_mini_kdp.h"
 #include "ble_peripheral.h"
+#include "bond_store.h"
 #include "kdp_stream.h"
 #include "miniBLE.h"
 #include "radio_mini.h"
+#include "smp_mini.h"
 
 /* Advertising identity + cadence live in ble_mini_host.h (name "KIN Media",
  * matching the Cordio image's s_service.name and tools/ble_gatt_test.py's
@@ -56,6 +67,66 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * miniBLE MTU callback already calls kdp_stream_set_mtu). */
         kdp_stream_set_mtu(mini_ble_mtu());
         break;
+    case MINI_BLE_EVT_PAIRING_COMPLETE:
+        /* P2 item 4: a successful pairing snapshots the bond keys into the
+         * host-neutral store (MRAM journal) so the peer reconnects after
+         * reboot without re-pairing. Failed pairings (status != 0) are not
+         * captured — the store's handle_evt also declines them. */
+        if (evt->status == 0U) {
+            ap510_bond_evt_t bond_evt;
+            memset(&bond_evt, 0, sizeof(bond_evt));
+            bond_evt.type = AP510_BOND_EVT_PAIRING_COMPLETE;
+            bond_evt.conn_handle = evt->conn_handle;
+            bond_evt.status = evt->status;
+            memcpy(bond_evt.peer_addr, evt->peer_addr, sizeof(bond_evt.peer_addr));
+            bond_evt.peer_addr_type = evt->peer_addr_type;
+
+            /* smp_mini_get_keys() reports the keys bonded for this connection
+             * with SMP_KEY_DIST_* bits; translate them to the store's
+             * host-neutral AP510_BOND_KEY_* encoding (numerically identical
+             * today — translate anyway so a drift in either header cannot
+             * silently corrupt the journal key mask). */
+            uint8_t smp_key_mask = 0U;
+            (void)smp_mini_get_keys(evt->conn_handle, bond_evt.keys.ltk, bond_evt.keys.irk,
+                                    &smp_key_mask);
+            if ((smp_key_mask & SMP_KEY_DIST_ENC_KEY) != 0U)
+                bond_evt.keys.key_mask |= AP510_BOND_KEY_PEER_LTK;
+            if ((smp_key_mask & SMP_KEY_DIST_ID_KEY) != 0U)
+                bond_evt.keys.key_mask |= AP510_BOND_KEY_IRK;
+
+            ap510_bond_store_handle_evt(&bond_evt);
+        }
+        break;
+    case MINI_BLE_EVT_CCC_CHANGED:
+        /* CCCD write: refresh the persisted subscription state for the
+         * bonded peer. The store only updates an existing record — a CCC
+         * write before any pairing leaves the journal untouched (parity
+         * with the Cordio path). The event carries the new CCCD value in
+         * value_len (miniBLE.h: "attr_handle + value_len = new CCCD
+         * value"). */
+        {
+            ap510_bond_evt_t bond_evt;
+            memset(&bond_evt, 0, sizeof(bond_evt));
+            bond_evt.type = AP510_BOND_EVT_CCC_CHANGED;
+            bond_evt.conn_handle = evt->conn_handle;
+            bond_evt.ccc_value = evt->value_len;
+            memcpy(bond_evt.peer_addr, evt->peer_addr, sizeof(bond_evt.peer_addr));
+            bond_evt.peer_addr_type = evt->peer_addr_type;
+            ap510_bond_store_handle_evt(&bond_evt);
+        }
+        break;
+    case MINI_BLE_EVT_LTK_REQUEST:
+        /* P2 reboot-reconnect restore path: the peer asks for the LTK after
+         * reconnect. Serve it from the persisted bond store, or send the
+         * negative reply (NULL -> hci_le_ltk_neg_reply) when there is no
+         * bond for this peer — encrypting with a garbage key would only
+         * fail authentication downstream. */
+        {
+            uint8_t ltk[16];
+            const bool bonded = ap510_bond_store_get_ltk(evt->peer_addr, evt->peer_addr_type, ltk);
+            mini_ble_ltk_reply(evt->conn_handle, bonded ? ltk : NULL);
+        }
+        break;
     default:
         /* MINI_BLE_EVT_MTU_UPDATED and all other events need no action here:
          * the miniBLE MTU callback already calls kdp_stream_set_mtu(). */
@@ -64,6 +135,19 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
 }
 
 int ble_mini_host_init(void) {
+    /* P2 item 4 + docs/BLUETOOTH.md §GATT peripheral: boot restores the
+     * latest committed bond snapshot before advertising (Cordio parity).
+     * Unlike the Cordio path — ap510_ble_init() aborts on a store failure —
+     * a broken journal here only logs a diagnostic: BLE must still come up
+     * (the peer simply re-pairs, and the next successful pairing persist
+     * retries the journal). */
+    const ap510_bond_store_status_t bond_status = ap510_bond_store_init();
+    if (bond_status != AP510_BOND_STORE_OK) {
+        printf("[ERROR] bond store init failed (status=%d); continuing without "
+               "restored bonds\r\n",
+               (int)bond_status);
+    }
+
     mini_ble_err_t ret = mini_ble_init(BLE_MINI_HOST_NAME, ble_mini_host_evt_cb);
     if (ret != MINI_BLE_OK)
         return -1;

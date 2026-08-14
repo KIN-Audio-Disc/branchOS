@@ -91,6 +91,26 @@ static void test_acl_cb(uint16_t conn, const uint8_t *data, uint16_t len) {
     memcpy(s_last_acl, data, s_last_acl_len);
 }
 
+/* miniBLE application-level event capture (mini_ble_init callback). */
+static mini_ble_evt_t s_app_evt;
+static int s_app_evt_count;
+
+__attribute__((unused)) static void test_app_cb(const mini_ble_evt_t *evt) {
+    s_app_evt = *evt;
+    s_app_evt_count++;
+}
+
+/* SMP pairing callback capture (smp_mini_set_pairing_cb). */
+static int s_pairing_cb_count;
+static uint16_t s_pairing_cb_conn;
+static uint8_t s_pairing_cb_status;
+
+__attribute__((unused)) static void test_pairing_cb(uint16_t conn, uint8_t status) {
+    s_pairing_cb_count++;
+    s_pairing_cb_conn = conn;
+    s_pairing_cb_status = status;
+}
+
 static void test_hci_setup(void) {
     mock_radio_reset();
     s_evt_count = 0;
@@ -752,9 +772,14 @@ static void test_smp_pairing_flow(void) {
                                   .auth_req = 1,
                                   .max_key_size = 16,
                                   .init_key_dist = 0,
-                                  .resp_key_dist = 0});
+                                  .resp_key_dist = SMP_KEY_DIST_ENC_KEY});
+    /* P2: capture the pairing-completion callback (status 0 = success). */
+    s_pairing_cb_count = 0;
+    s_pairing_cb_conn = 0;
+    s_pairing_cb_status = 0xFF;
+    smp_mini_set_pairing_cb(test_pairing_cb);
 
-    uint8_t pair_req[] = {0x01, 0x03, 0x00, 0x01, 0x10, 0x00, 0x00};
+    uint8_t pair_req[] = {0x01, 0x03, 0x00, 0x01, 0x10, 0x00, SMP_KEY_DIST_ENC_KEY};
     smp_mini_process_pdu(0x0042, pair_req, 7);
     ASSERT_EQ(mock_radio_acl_send_count(), 1);
 
@@ -762,19 +787,64 @@ static void test_smp_pairing_flow(void) {
     smp_mini_process_pdu(0x0042, confirm_req, 17);
     ASSERT_EQ(mock_radio_acl_send_count(), 2);
 
-    /* RANDOM handler runs AES confirm-check + STK + rand via sync HCI.
-     * Inject zero responses so the flow is deterministic: AES(0, mrand) = 0
-     * matches the all-zero mconfirm from the confirm PDU above. */
+    /* The RANDOM handler runs its AES confirm re-check + STK derivation +
+     * key-distribution rand via sync HCI. The single-slot mock delivers only
+     * the LAST injected event, which the confirm re-check consumes:
+     * AES(0, mrand) = 0 matches the all-zero mconfirm from the CONFIRM PDU
+     * above. */
     uint8_t aes_zero[16] = {0};
-    uint8_t rand_zero[8] = {0};
-    inject_cmd_complete(0x2017, 0, rand_zero, 8);
     inject_cmd_complete(0x2018, 0, aes_zero, 16);
-    inject_cmd_complete(0x2018, 0, aes_zero, 16);
+
+    /* The RANDOM handler's three hci_le_rand() calls (fresh LTK halves +
+     * EDIV/RAND) time out against the single-slot mock and leave s_ctx.ltk
+     * untouched, so pre-seed the responder LTK through the public bond-
+     * restore API: the distribution path must serialize this NON-zero key in
+     * ENCRYPT_INFO, follow with MASTER_ID, and complete pairing with a
+     * status-0 callback (the hci_le_rand freshness itself is asserted below
+     * via the 0x2017 command count). */
+    uint8_t seeded_ltk[16] = {0xDE, 0xAD, 0xBE, 0xEF, 0xC0, 0xDE, 0xBA, 0xBE,
+                              0xFE, 0xED, 0xFA, 0xCE, 0x12, 0x34, 0x56, 0x78};
+    smp_mini_set_ltk(0x0042, seeded_ltk);
 
     uint8_t rand_req[] = {0x04, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     smp_mini_process_pdu(0x0042, rand_req, 17);
-    /* RANDOM rsp + ENCRYPT_INFO rsp = 2 more ACL packets */
-    ASSERT_EQ(mock_radio_acl_send_count(), 4);
+    /* RANDOM rsp + ENCRYPT_INFO + MASTER_ID = 3 more ACL packets. */
+    ASSERT_EQ(mock_radio_acl_send_count(), 5);
+
+    /* ENCRYPT_INFO (SMP code 0x06) must carry the non-zero responder LTK. */
+    const mock_pkt_t *ei = mock_radio_acl_at(3);
+    ASSERT(ei != NULL);
+    ASSERT_EQ(ei->data[4], 0x06);
+    ASSERT_MEM(ei->data + 5, seeded_ltk, 16);
+
+    /* MASTER_ID (SMP code 0x07) follows with EDIV(2) + RAND(8). */
+    const mock_pkt_t *mid = mock_radio_acl_at(4);
+    ASSERT(mid != NULL);
+    ASSERT_EQ(mid->data[4], 0x07);
+    ASSERT_EQ(mid->len, 4 + 11);
+
+    /* Successful pairing: exactly one callback, status 0, right connection. */
+    ASSERT_EQ(s_pairing_cb_count, 1);
+    ASSERT_EQ(s_pairing_cb_conn, 0x0042);
+    ASSERT_EQ(s_pairing_cb_status, 0);
+
+    /* The P2 fresh-key fix drives three more hci_le_rand (0x2017) commands
+     * for the LTK halves + EDIV/RAND — CONFIRM srand + 3 = 4 total. */
+    int rand_cmds = 0;
+    for (int i = 0; i < mock_radio_hci_send_count(); i++) {
+        const mock_pkt_t *p = mock_radio_hci_at(i);
+        if (p != NULL && p->len >= 2 && p->data[0] == 0x17 && p->data[1] == 0x20)
+            rand_cmds++;
+    }
+    ASSERT_EQ(rand_cmds, 4);
+
+    /* Bond-store parity: the distributed LTK is retrievable via the new
+     * smp_mini_get_keys() API with the ENC-key mask bit set. */
+    uint8_t got_ltk[16];
+    uint8_t key_mask = 0;
+    ASSERT(smp_mini_get_keys(0x0042, got_ltk, NULL, &key_mask));
+    ASSERT(key_mask & SMP_KEY_DIST_ENC_KEY);
+    ASSERT_MEM(got_ltk, seeded_ltk, 16);
 }
 
 /* ========== END-TO-END SCENARIO TESTS ========== */
@@ -1393,6 +1463,236 @@ static void test_init_stores_adv_name(void) {
     ASSERT_EQ(hci_tx_payload_contains(0x2009, name, sizeof(name) - 1), 1);
 }
 
+/* ========== P2 SECURITY + CONNECTION-PARITY TESTS ========== */
+
+/* mini_ble_init() is one-shot: only its FIRST call installs hci_evt_handler,
+ * registers the KDP/DIS services and stores the app event callback. The P2
+ * section in main() therefore runs BEFORE the P1 KDP tests and makes that
+ * first call with test_app_cb (the P1 tests' own mini_ble_init() calls then
+ * no-op). */
+
+/* First captured HCI command with the given opcode (LE at data[0..1]). */
+static const mock_pkt_t *find_hci_cmd(uint16_t opcode) {
+    for (int i = 0; i < mock_radio_hci_send_count(); i++) {
+        const mock_pkt_t *p = mock_radio_hci_at(i);
+        if (p != NULL && p->len >= 2 && (p->data[0] | (p->data[1] << 8)) == opcode)
+            return p;
+    }
+    return NULL;
+}
+
+/* HCI Encryption Change (0x08) must surface as
+ * MINI_BLE_EVT_ENCRYPTION_CHANGED on the mini_ble_init() app callback, with
+ * value_len = 1 while the link is encrypted (P2). */
+static void test_encryption_state_events(void) {
+    mock_radio_reset();
+    s_app_evt_count = 0;
+    memset(&s_app_evt, 0, sizeof(s_app_evt));
+
+    /* First (and only) mini_ble_init: installs hci_evt_handler + services. */
+    ASSERT_EQ(mini_ble_init("AP510DL-BLE", test_app_cb), MINI_BLE_OK);
+
+    /* HCI Encryption Change: status(1) + handle(2) + enabled(1). */
+    uint8_t enc_on[] = {0x08, 0x00, 0x42, 0x00, 0x01};
+    mock_radio_inject_evt(enc_on, sizeof(enc_on));
+    mock_radio_poll();
+
+    ASSERT_EQ(s_app_evt_count, 1);
+    ASSERT_EQ((int)s_app_evt.type, (int)MINI_BLE_EVT_ENCRYPTION_CHANGED);
+    ASSERT_EQ(s_app_evt.conn_handle, 0x0042);
+    ASSERT_EQ(s_app_evt.status, 0);
+    ASSERT_EQ(s_app_evt.value_len, 1); /* link is now encrypted */
+}
+
+/* A freshly established link must trigger the connection-parameter parity
+ * burst (P2): 0x2013 conn update (12/24 interval, latency 0, timeout 600),
+ * 0x2032 set PHY (2M both directions) and 0x2022 set data length (251
+ * octets / 2120 us), driven by conn_mini_on_connected() from the CONN
+ * COMPLETE / ENHANCED CONN handler. */
+static void test_conn_params_on_connect(void) {
+    mock_radio_reset();
+    s_app_evt_count = 0;
+    memset(&s_app_evt, 0, sizeof(s_app_evt));
+
+    /* HCI LE Meta / Enhanced Connection Complete in miniBLE's event
+     * convention (LE_SUBEVT at evt[1], handle at evt[4..5]). */
+    uint8_t conn_evt[24] = {0};
+    conn_evt[0] = 0x3E; /* LE Meta event code */
+    conn_evt[1] = 0x0A; /* Enhanced Connection Complete subevent */
+    conn_evt[4] = 0x2A; /* connection handle 0x002A */
+    conn_evt[6] = 0x01; /* peer addr type: random */
+    static const uint8_t peer_addr[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+    memcpy(conn_evt + 7, peer_addr, sizeof(peer_addr));
+    mock_radio_inject_evt(conn_evt, sizeof(conn_evt));
+    mock_radio_poll();
+
+    ASSERT_EQ(s_app_evt_count, 1);
+    ASSERT_EQ((int)s_app_evt.type, (int)MINI_BLE_EVT_CONNECTED);
+    ASSERT_EQ(s_app_evt.conn_handle, 0x002A);
+    ASSERT_EQ(s_app_evt.peer_addr_type, 0x01);
+    ASSERT_MEM(s_app_evt.peer_addr, peer_addr, 6);
+
+    /* Connection update 0x2013: interval 12..24 (15-30 ms), latency 0,
+     * supervision timeout 600 (6 s), no CE length preference. */
+    const mock_pkt_t *p = find_hci_cmd(0x2013);
+    ASSERT(p != NULL);
+    ASSERT_EQ(p->len, 2 + 14);
+    ASSERT_EQ(p->data[2], 0x2A); /* conn handle */
+    ASSERT_EQ(p->data[3], 0x00);
+    ASSERT_EQ(p->data[4], 12); /* min interval */
+    ASSERT_EQ(p->data[5], 0x00);
+    ASSERT_EQ(p->data[6], 24); /* max interval */
+    ASSERT_EQ(p->data[7], 0x00);
+    ASSERT_EQ(p->data[8], 0x00); /* slave latency */
+    ASSERT_EQ(p->data[9], 0x00);
+    ASSERT_EQ(p->data[10], 0x58); /* timeout 600 & 0xFF */
+    ASSERT_EQ(p->data[11], 0x02); /* timeout 600 >> 8 */
+    ASSERT_EQ(p->data[12], 0x00); /* min CE */
+    ASSERT_EQ(p->data[14], 0x00); /* max CE */
+
+    /* Set PHY 0x2032: 2M for both TX and RX, no options. */
+    p = find_hci_cmd(0x2032);
+    ASSERT(p != NULL);
+    ASSERT_EQ(p->len, 2 + 6);
+    ASSERT_EQ(p->data[2], 0x2A);
+    ASSERT_EQ(p->data[3], 0x00);
+    ASSERT_EQ(p->data[4], 0x02); /* tx_phys: 2M */
+    ASSERT_EQ(p->data[5], 0x02); /* rx_phys: 2M */
+    ASSERT_EQ(p->data[6], 0x00); /* phy_options */
+    ASSERT_EQ(p->data[7], 0x00);
+
+    /* Set Data Length 0x2022: 251 octets / 2120 us. */
+    p = find_hci_cmd(0x2022);
+    ASSERT(p != NULL);
+    ASSERT_EQ(p->len, 2 + 6);
+    ASSERT_EQ(p->data[2], 0x2A);
+    ASSERT_EQ(p->data[3], 0x00);
+    ASSERT_EQ(p->data[4], 251); /* tx_octets */
+    ASSERT_EQ(p->data[5], 0x00);
+    ASSERT_EQ(p->data[6], 0x48); /* tx_time 2120 & 0xFF */
+    ASSERT_EQ(p->data[7], 0x08); /* tx_time 2120 >> 8 */
+
+    /* Tear the link down (HCI Disconnect) so later tests start from a clean
+     * connection table (mini_ble_connected() must be false again). */
+    uint8_t disc[] = {0x05, 0x13, 0x2A, 0x00, 0x00};
+    mock_radio_inject_evt(disc, sizeof(disc));
+    mock_radio_poll();
+    ASSERT(!mini_ble_connected());
+}
+
+/* Full Cordio parity for the KDP mirror service (P2): the Command …1002
+ * characteristic (0x0006) is ENC-gated — read and write return ATT error
+ * 0x06 (insufficient encryption) while the link is unencrypted, then the
+ * 20-byte write is accepted and echoes back on read after
+ * gatt_mini_set_link_encrypted(conn, true). The Status …1001 characteristic
+ * (0x0003) reads as the 4-byte kin_input report without encryption. */
+static void test_command_status_parity(void) {
+    mock_radio_reset();
+    /* mini_ble_init() already ran (one-shot) and registered the KDP mirror;
+     * force the link unencrypted first so the ENC gate is observable. */
+    gatt_mini_set_link_encrypted(0x0042, false);
+
+    /* Command …1002 (0x0006): read while unencrypted -> ATT Error 0x06,
+     * echoing the read opcode 0x0A and the attribute handle. */
+    uint8_t rd_cmd[] = {0x0A, 0x06, 0x00};
+    gatt_mini_process_acl(0x0042, rd_cmd, sizeof(rd_cmd));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01); /* ATT Error Response */
+    ASSERT_EQ(pkt->data[5], 0x0A); /* request opcode */
+    ASSERT_EQ(pkt->data[6], 0x06); /* attribute handle */
+    ASSERT_EQ(pkt->data[7], 0x00);
+    ASSERT_EQ(pkt->data[8], 0x06); /* ATT_ERR_INSUFFICIENT_ENC */
+
+    /* Command write while unencrypted -> the same error (opcode 0x12). */
+    uint8_t payload[20];
+    for (int i = 0; i < 20; i++)
+        payload[i] = (uint8_t)(0x50 + i);
+    uint8_t wr_cmd[3 + 20];
+    wr_cmd[0] = 0x12;
+    wr_cmd[1] = 0x06;
+    wr_cmd[2] = 0x00;
+    memcpy(wr_cmd + 3, payload, sizeof(payload));
+    gatt_mini_process_acl(0x0042, wr_cmd, sizeof(wr_cmd));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01);
+    ASSERT_EQ(pkt->data[5], 0x12);
+    ASSERT_EQ(pkt->data[6], 0x06);
+    ASSERT_EQ(pkt->data[8], 0x06);
+
+    /* Encrypt the link: the write is accepted and the 20-byte payload
+     * echoes back on read (readback == write echo contract). */
+    gatt_mini_set_link_encrypted(0x0042, true);
+    gatt_mini_process_acl(0x0042, wr_cmd, sizeof(wr_cmd));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x13); /* Write Response */
+    gatt_mini_process_acl(0x0042, rd_cmd, sizeof(rd_cmd));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B); /* Read Response */
+    ASSERT_MEM(pkt->data + 5, payload, sizeof(payload));
+
+    /* Status …1001 (0x0003): read returns the 4-byte kin_input report. */
+    uint8_t rd_status[] = {0x0A, 0x03, 0x00};
+    gatt_mini_process_acl(0x0042, rd_status, sizeof(rd_status));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B);
+    ASSERT_EQ(pkt->len, 4 + 5); /* L2CAP hdr + opcode + 4-byte report */
+    const uint8_t zero_report[4] = {0};
+    ASSERT_MEM(pkt->data + 5, zero_report, sizeof(zero_report));
+}
+
+/* GATT_PERM_READ_ENC / GATT_PERM_WRITE_ENC gate (P2): an ENC-permission
+ * attribute returns ATT Error 0x06 (opcode 0x01) on read/write while the
+ * link is unencrypted (fail-closed — untracked links count as unencrypted),
+ * then succeeds after gatt_mini_set_link_encrypted(conn, true). */
+static void test_gatt_enc_perm(void) {
+    test_gatt_setup();
+    static const gatt_attr_def_t enc_attrs[] = {
+        {0x2800, NULL, 0x0001, 0, 0, NULL, NULL},
+        {0x2803, NULL, 0x0002, 0, 0, NULL, NULL},
+        {0x1001, NULL, 0x0003,
+         GATT_PERM_READ | GATT_PERM_WRITE | GATT_PERM_READ_ENC | GATT_PERM_WRITE_ENC, 20,
+         test_read_handler, test_write_handler},
+    };
+    gatt_mini_register_service(
+        &(gatt_service_t){.service_handle = 0x0001, .num_attrs = 3, .attrs = enc_attrs});
+
+    /* Unencrypted read -> ATT Error 0x06 (0x01 = Error Response, 0x0A =
+     * Read Request, handle echoed). */
+    uint8_t rd[] = {0x0A, 0x03, 0x00};
+    gatt_mini_process_acl(0x0042, rd, sizeof(rd));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01);
+    ASSERT_EQ(pkt->data[5], 0x0A);
+    ASSERT_EQ(pkt->data[6], 0x03);
+    ASSERT_EQ(pkt->data[7], 0x00);
+    ASSERT_EQ(pkt->data[8], 0x06);
+
+    /* Unencrypted write -> the same error (0x12 = Write Request). */
+    uint8_t wr[] = {0x12, 0x03, 0x00, 'X'};
+    gatt_mini_process_acl(0x0042, wr, sizeof(wr));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01);
+    ASSERT_EQ(pkt->data[5], 0x12);
+    ASSERT_EQ(pkt->data[6], 0x03);
+    ASSERT_EQ(pkt->data[7], 0x00);
+    ASSERT_EQ(pkt->data[8], 0x06);
+    ASSERT_EQ(s_write_count, 0); /* handler never reached */
+
+    /* Encrypt the link: both operations succeed. */
+    gatt_mini_set_link_encrypted(0x0042, true);
+    gatt_mini_process_acl(0x0042, rd, sizeof(rd));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B); /* Read Response */
+    ASSERT_EQ(pkt->data[5], 'h');  /* "hello" from test_read_handler */
+    ASSERT_EQ(pkt->data[6], 'e');
+
+    gatt_mini_process_acl(0x0042, wr, sizeof(wr));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x13); /* Write Response */
+    ASSERT_EQ(s_write_count, 1);
+    ASSERT_EQ(s_last_write_handle, 0x0003);
+}
+
 /* ========== P1 KDP SERVICE + DRAIN GATE TESTS ========== */
 
 /* KDP service UUID 19b10000-0000-537e-4f6c-d104768a1214 in little-endian
@@ -1411,50 +1711,54 @@ static const uint8_t kdp_chunk_uuid128[16] = {
 /* P1 host-test gate case 1 (BLE_MIGRATION.md §3 P1 "Host-test gate"): the
  * KDP service registered by mini_ble_init() must be discoverable by its
  * 128-bit UUID with the deterministic handles a client caches — service
- * 0x0001..0x0004, chunk value …1003 at 0x0003, chunk CCCD at 0x0004. */
+ * 0x0001..0x0009 in the full P2 mirror layout (Status …1001 + Command …1002
+ * + KDP chunk …1003, per miniBLE.c §1.3), chunk value …1003 at 0x0008,
+ * chunk CCCD at 0x0009. */
 static void test_kdp_service_128_discovery(void) {
     mock_radio_reset();
     ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
 
     /* Read By Group Type (0x10, 0x2800) over the KDP service range: a
-     * 20-byte element (2+2 handle pair + 16-byte UUID) spanning 0x0001..0x0004. */
-    uint8_t svc_req[] = {0x10, 0x01, 0x00, 0x04, 0x00, 0x00, 0x28};
+     * 20-byte element (2+2 handle pair + 16-byte UUID) spanning
+     * 0x0001..0x0009 (Status …1001 value + CCCD, Command …1002 value,
+     * KDP chunk …1003 value + CCCD). */
+    uint8_t svc_req[] = {0x10, 0x01, 0x00, 0x09, 0x00, 0x00, 0x28};
     gatt_mini_process_acl(0x0042, svc_req, sizeof(svc_req));
     const mock_pkt_t *pkt = mock_radio_last_acl();
     ASSERT_EQ(pkt->data[4], 0x11); /* Read By Group Type Response */
     ASSERT_EQ(pkt->data[5], 20);   /* element size = 4 + 16 */
     ASSERT_EQ(pkt->data[6], 0x01); /* service start handle 0x0001 */
     ASSERT_EQ(pkt->data[7], 0x00);
-    ASSERT_EQ(pkt->data[8], 0x04); /* service end handle 0x0004 (incl. CCCD) */
+    ASSERT_EQ(pkt->data[8], 0x09); /* service end handle 0x0009 */
     ASSERT_EQ(pkt->data[9], 0x00);
     ASSERT_MEM(pkt->data + 10, kdp_svc_uuid128, 16);
 
     /* Read By Type (0x08) for the 128-bit chunk characteristic …1003: the
-     * value attribute must sit at handle 0x0003 (mini_ble_kdp_chunk_handle()). */
+     * value attribute must sit at handle 0x0008 (mini_ble_kdp_chunk_handle()). */
     uint8_t chunk_req[21];
     chunk_req[0] = 0x08;
     chunk_req[1] = 0x01; /* start 0x0001 */
     chunk_req[2] = 0x00;
-    chunk_req[3] = 0x04; /* end 0x0004 */
+    chunk_req[3] = 0x09; /* end 0x0009 */
     chunk_req[4] = 0x00;
     memcpy(chunk_req + 5, kdp_chunk_uuid128, sizeof(kdp_chunk_uuid128));
     gatt_mini_process_acl(0x0042, chunk_req, sizeof(chunk_req));
     pkt = mock_radio_last_acl();
     ASSERT_EQ(pkt->data[4], 0x09); /* Read By Type Response */
     ASSERT_EQ(pkt->data[5], 2);    /* element: handle + empty stored value */
-    ASSERT_EQ(pkt->data[6], 0x03); /* chunk value handle */
+    ASSERT_EQ(pkt->data[6], 0x08); /* chunk value handle */
     ASSERT_EQ(pkt->data[7], 0x00);
 
     /* Read By Type (0x08) for the Client Characteristic Configuration
-     * Descriptor (0x2902): the CCCD must sit at handle 0x0004 — value
-     * handle + 1 — so the client's subscribe write lands where
-     * mini_ble_notify_enabled() looks. */
-    uint8_t cccd_req[] = {0x08, 0x01, 0x00, 0x04, 0x00, 0x02, 0x29};
+     * Descriptor (0x2902) inside the chunk declaration range: the chunk CCCD
+     * must sit at handle 0x0009 — value handle + 1 — so the client's
+     * subscribe write lands where mini_ble_notify_enabled() looks. */
+    uint8_t cccd_req[] = {0x08, 0x07, 0x00, 0x09, 0x00, 0x02, 0x29};
     gatt_mini_process_acl(0x0042, cccd_req, sizeof(cccd_req));
     pkt = mock_radio_last_acl();
     ASSERT_EQ(pkt->data[4], 0x09);
     ASSERT_EQ(pkt->data[5], 4);    /* element: handle + 16-bit declaration UUID */
-    ASSERT_EQ(pkt->data[6], 0x04); /* CCCD handle */
+    ASSERT_EQ(pkt->data[6], 0x09); /* chunk CCCD handle */
     ASSERT_EQ(pkt->data[7], 0x00);
 }
 
@@ -1489,7 +1793,7 @@ static void test_kdp_batched_notify(void) {
     mock_radio_reset();
     ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
     ASSERT(!mini_ble_connected());
-    ASSERT_EQ(mini_ble_kdp_chunk_handle(), 0x0003);
+    ASSERT_EQ(mini_ble_kdp_chunk_handle(), 0x0008);
 
     /* HCI LE Meta / Enhanced Connection Complete (0x3E/0x0A) in miniBLE's
      * event convention (LE_SUBEVT at evt[1], handle at evt[4..5], per
@@ -1504,8 +1808,9 @@ static void test_kdp_batched_notify(void) {
     mock_radio_poll();
     ASSERT(mini_ble_connected());
 
-    /* Subscribe: write 0x0001 (notify) to the KDP chunk CCCD at 0x0004. */
-    uint8_t cccd_on[] = {0x12, 0x04, 0x00, 0x01, 0x00};
+    /* Subscribe: write 0x0001 (notify) to the KDP chunk CCCD at 0x0009
+     * (chunk value 0x0008 + 1 in the P2 mirror layout). */
+    uint8_t cccd_on[] = {0x12, 0x09, 0x00, 0x01, 0x00};
     gatt_mini_process_acl(0x002A, cccd_on, sizeof(cccd_on));
     ASSERT(mini_ble_notify_enabled(mini_ble_kdp_chunk_handle()));
 
@@ -1524,7 +1829,7 @@ static void test_kdp_batched_notify(void) {
         ASSERT(p != NULL);
         ASSERT_EQ(p->conn_handle, 0x002A);
         ASSERT_EQ(p->data[8], 0x1B); /* ATT Handle Value Notification */
-        ASSERT_EQ(p->data[9], 0x03); /* chunk value handle 0x0003 */
+        ASSERT_EQ(p->data[9], 0x08); /* chunk value handle 0x0008 */
         ASSERT_EQ(p->data[10], 0x00);
         ASSERT_EQ((unsigned int)p->data[11], KDP_VERSION); /* chunk header: version */
         ASSERT_EQ(p->data[13], (uint8_t)i);                /* chunk_index */
@@ -1540,7 +1845,7 @@ static void test_kdp_batched_notify(void) {
     ASSERT(!kdp_stream_pending());
 
     /* ---- Phase B: no subscriber → drain must not touch the stream ---- */
-    uint8_t cccd_off[] = {0x12, 0x04, 0x00, 0x00, 0x00};
+    uint8_t cccd_off[] = {0x12, 0x09, 0x00, 0x00, 0x00};
     gatt_mini_process_acl(0x002A, cccd_off, sizeof(cccd_off));
     ASSERT(!mini_ble_notify_enabled(mini_ble_kdp_chunk_handle()));
 
@@ -1552,7 +1857,7 @@ static void test_kdp_batched_notify(void) {
     ASSERT(kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
 
     /* ---- Phase C: radio back-pressure ---- */
-    uint8_t cccd_on2[] = {0x12, 0x04, 0x00, 0x01, 0x00};
+    uint8_t cccd_on2[] = {0x12, 0x09, 0x00, 0x01, 0x00};
     gatt_mini_process_acl(0x002A, cccd_on2, sizeof(cccd_on2));
     ASSERT(mini_ble_notify_enabled(mini_ble_kdp_chunk_handle()));
 
@@ -1564,7 +1869,7 @@ static void test_kdp_batched_notify(void) {
     uint8_t dummy[2] = {0xEE, 0xFF};
     int fill_slots = 256 - mock_radio_acl_send_count();
     for (int i = 0; i < fill_slots; i++)
-        ASSERT_EQ(gatt_mini_send_notify(0x002A, 0x0003, dummy, sizeof(dummy)), 0);
+        ASSERT_EQ(gatt_mini_send_notify(0x002A, 0x0008, dummy, sizeof(dummy)), 0);
 
     kdp_submit_multi_chunk_frame(&chunks);
     ASSERT(chunks > 1);
@@ -1644,14 +1949,27 @@ int main(void) {
     TEST("scenario_adv_connect", test_scenario_adv_connect_disconnect);
     TEST("scenario_conn_handle", test_scenario_connection_handle);
 
-    /* P1 must run BEFORE P0: mini_ble_init() is one-shot, and only its first
-     * call installs hci_evt_handler — the connection-registration path the
-     * KDP drain tests drive. The P0 tests replace the HCI event callback
-     * with test_evt_cb afterwards, which would strand the P1 connection
-     * event before it reaches miniBLE. */
+    /* P2 must run BEFORE P1: mini_ble_init() is one-shot, and only its
+     * first call installs hci_evt_handler (the connection-registration and
+     * event-delivery path the P2 and P1 tests drive), registers the KDP/DIS
+     * services and stores the app event callback (test_app_cb). The P1 KDP
+     * tests' own mini_ble_init() calls then no-op. P1 must run BEFORE P0:
+     * the P0 tests replace the HCI event callback with test_evt_cb, which
+     * would strand the P1 connection event before it reaches miniBLE. */
+    printf("\n--- P2 Security + Connection Parity ---\n");
+    TEST("encryption_state_events", test_encryption_state_events);
+    TEST("conn_params_on_connect", test_conn_params_on_connect);
+    TEST("command_status_parity", test_command_status_parity);
+
     printf("\n--- P1 KDP Service + Drain Gate ---\n");
     TEST("kdp_service_128_discovery", test_kdp_service_128_discovery);
     TEST("kdp_batched_notify", test_kdp_batched_notify);
+
+    /* The P2 GATT ENC gate must run AFTER the P1 KDP tests: test_gatt_setup()
+     * calls gatt_mini_init(), which clears the service table the P1 tests
+     * read. Nothing after it (P0) touches the GATT service table. */
+    printf("\n--- P2 GATT ENC Permission Gate ---\n");
+    TEST("gatt_enc_perm", test_gatt_enc_perm);
 
     printf("\n--- P0 Advertising + Transport Gate ---\n");
     TEST("adv_data_uuid_and_name", test_adv_data_uuid_and_name);

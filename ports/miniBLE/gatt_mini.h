@@ -56,6 +56,17 @@ void gatt_mini_init(void);
 void gatt_mini_register_service(gatt_service_t *svc);
 void gatt_mini_set_device_name(const char *name);
 
+/* Track whether the link for `conn_handle` is encrypted (driven by the HCI
+ * Encryption Change event). The ATT permission gate consults this for
+ * GATT_PERM_READ_ENC / GATT_PERM_WRITE_ENC attributes. */
+void gatt_mini_set_link_encrypted(uint16_t conn_handle, bool encrypted);
+
+/* Register a callback invoked after a client writes a CCCD (0x2902)
+ * attribute: cb(conn_handle, cccd_handle, new_value). A NULL callback is a
+ * no-op. */
+void gatt_mini_set_cccd_cb(void (*cb)(uint16_t conn_handle, uint16_t cccd_handle,
+                                      uint16_t value));
+
 /* Register a callback invoked after an ATT MTU exchange updates the local
  * ATT MTU. The callback receives the new (capped) MTU; a NULL callback is a
  * no-op. */

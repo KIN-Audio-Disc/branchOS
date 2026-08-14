@@ -22,6 +22,7 @@
 #define SMP_CODE_KEYPRESS          0x0E
 
 static smp_config_t s_config;
+static smp_pairing_cb_t s_pairing_cb;
 static struct {
     uint16_t conn;
     uint8_t  role;
@@ -36,6 +37,18 @@ static struct {
     uint16_t ediv;
     uint8_t  state;
     uint8_t  pair_req[7];
+    /* Legacy key distribution state: the LTK/EDIV/RAND the responder
+     * distributes (fresh random, P2 fix), the initiator's keys as received,
+     * and the both-directions-complete flag that fires the pairing callback. */
+    uint8_t  peer_ltk[16];
+    uint8_t  peer_rand[8];
+    uint16_t peer_ediv;
+    uint8_t  peer_enc_info_received;
+    uint8_t  peer_master_id_received;
+    uint8_t  resp_enc_keys_sent;
+    uint8_t  pairing_done;
+    uint8_t  irk[16];      /* our IRK (bond restore via smp_mini_set_irk) */
+    uint8_t  peer_irk[16]; /* initiator's IRK (IDENTITY_INFO, received) */
     /* LE Secure Connections state */
     bool    lesc_active;
     bool   lesc_pub_key_sent;
@@ -55,6 +68,11 @@ void smp_mini_init(const smp_config_t *config) {
     memset(&s_config, 0, sizeof(s_config));
     if (config) memcpy(&s_config, config, sizeof(s_config));
     memset(&s_ctx, 0, sizeof(s_ctx));
+    s_pairing_cb = NULL;
+}
+
+void smp_mini_set_pairing_cb(smp_pairing_cb_t cb) {
+    s_pairing_cb = cb;
 }
 
 void smp_mini_set_ltk(uint16_t conn, const uint8_t *ltk) {
@@ -244,6 +262,24 @@ static int __attribute__((unused)) smp_g2(const uint8_t pkax[32], const uint8_t 
     return 0;
 }
 
+/* Fire the pairing callback once both directions of the legacy key
+ * distribution are complete: the responder sent its ENCRYPT_INFO + MASTER_ID
+ * (when the config asks for ENC keys) and the initiator's ENCRYPT_INFO +
+ * MASTER_ID were received (when init_key_dist asks for them). A direction
+ * that does not distribute ENC keys is trivially complete. */
+static void smp_check_pairing_done(uint16_t conn) {
+    if (s_ctx.pairing_done)
+        return;
+    bool init_enc_done = !(s_config.init_key_dist & SMP_KEY_DIST_ENC_KEY) ||
+                         (s_ctx.peer_enc_info_received && s_ctx.peer_master_id_received);
+    bool resp_enc_done = !(s_config.resp_key_dist & SMP_KEY_DIST_ENC_KEY) || s_ctx.resp_enc_keys_sent;
+    if (init_enc_done && resp_enc_done) {
+        s_ctx.pairing_done = 1;
+        if (s_pairing_cb)
+            s_pairing_cb(conn, 0);
+    }
+}
+
 void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
     if (len < 1) return;
     uint8_t code = data[0];
@@ -281,12 +317,17 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         break;
     }
     case SMP_CODE_RANDOM: {
-        if (len < 17) { smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2); break; }
+        if (len < 17) {
+            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2);
+            if (s_pairing_cb) s_pairing_cb(conn_handle, SMP_ERR_INVALID_PARAM);
+            break;
+        }
         memcpy(s_ctx.mrand, data + 1, 16);
         uint8_t expected_confirm[16];
         compute_confirm(s_ctx.tk, s_ctx.mrand, expected_confirm);
         if (memcmp(expected_confirm, s_ctx.mconfirm, 16) != 0) {
             smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_CONFIRM_FAILED}, 2);
+            if (s_pairing_cb) s_pairing_cb(conn_handle, SMP_ERR_CONFIRM_FAILED);
             break;
         }
         uint8_t rsp[17];
@@ -294,24 +335,53 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         memcpy(rsp + 1, s_ctx.srand, 16);
         smp_send(conn_handle, rsp, 17);
         compute_stk(s_ctx.tk, s_ctx.srand, s_ctx.mrand, s_ctx.stk);
-        hci_le_rand(s_ctx.rand);
-        s_ctx.ediv = 0;
-        uint8_t ei[16];
-        memcpy(ei, s_ctx.stk, 16);
-        uint8_t rsp2[17];
-        rsp2[0] = SMP_CODE_ENCRYPT_INFO;
-        memcpy(rsp2 + 1, s_ctx.ltk, 16);
-        smp_send(conn_handle, rsp2, 17);
+
+        /* Legacy bonding key distribution (responder side): after the STK is
+         * derived, distribute a fresh random LTK + EDIV/RAND pair so the
+         * initiator can re-encrypt on future connections. (P2 fix: the
+         * previous code sent the zeroed s_ctx.ltk in ENCRYPT_INFO.) */
+        if (s_config.resp_key_dist & SMP_KEY_DIST_ENC_KEY) {
+            hci_le_rand(s_ctx.ltk);
+            hci_le_rand(s_ctx.ltk + 8);
+            hci_le_rand(s_ctx.rand);
+            s_ctx.ediv = (uint16_t)(s_ctx.rand[0] | (s_ctx.rand[1] << 8));
+            s_ctx.resp_enc_keys_sent = 1;
+
+            uint8_t ei[17];
+            ei[0] = SMP_CODE_ENCRYPT_INFO;
+            memcpy(ei + 1, s_ctx.ltk, 16);
+            smp_send(conn_handle, ei, 17);
+
+            uint8_t mid[11];
+            mid[0] = SMP_CODE_MASTER_ID;
+            mid[1] = s_ctx.ediv & 0xFF;
+            mid[2] = (s_ctx.ediv >> 8) & 0xFF;
+            memcpy(mid + 3, s_ctx.rand, 8);
+            smp_send(conn_handle, mid, 11);
+        }
+        smp_check_pairing_done(conn_handle);
         break;
     }
     case SMP_CODE_ENCRYPT_INFO: {
-        if (len >= 17) memcpy(s_ctx.ltk, data + 1, 16);
+        if (len >= 17) {
+            memcpy(s_ctx.peer_ltk, data + 1, 16);
+            s_ctx.peer_enc_info_received = 1;
+        }
         break;
     }
     case SMP_CODE_MASTER_ID: {
+        if (len >= 11) {
+            s_ctx.peer_ediv = data[1] | (data[2] << 8);
+            memcpy(s_ctx.peer_rand, data + 3, 8);
+            s_ctx.peer_master_id_received = 1;
+        }
+        smp_check_pairing_done(conn_handle);
         break;
     }
-    case SMP_CODE_IDENTITY_INFO:
+    case SMP_CODE_IDENTITY_INFO: {
+        if (len >= 17) memcpy(s_ctx.peer_irk, data + 1, 16);
+        break;
+    }
     case SMP_CODE_IDENTITY_ADDR:
     case SMP_CODE_SIGN_INFO:
         break;
@@ -380,6 +450,8 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         break;
     }
     case SMP_CODE_PAIRING_FAILED:
+        /* Report the failure to the app; status = the peer's failure reason. */
+        if (s_pairing_cb) s_pairing_cb(conn_handle, len >= 2 ? data[1] : SMP_ERR_UNSPECIFIED);
         break;
     default:
         break;
@@ -407,4 +479,21 @@ void smp_mini_handle_le_meta(uint8_t subevt, const uint8_t *data, uint16_t len) 
 void smp_mini_get_ltk(uint16_t conn_handle, uint8_t out_ltk[16]) {
     if (s_ctx.conn == conn_handle)
         memcpy(out_ltk, s_ctx.ltk, 16);
+}
+
+bool smp_mini_get_keys(uint16_t conn_handle, uint8_t ltk[16], uint8_t irk[16], uint8_t key_mask[1]) {
+    if (s_ctx.conn != conn_handle)
+        return false;
+    static const uint8_t zero[16] = {0};
+    uint8_t mask = 0;
+    if (memcmp(s_ctx.ltk, zero, 16) != 0) {
+        if (ltk) memcpy(ltk, s_ctx.ltk, 16);
+        mask |= SMP_KEY_DIST_ENC_KEY;
+    }
+    if (memcmp(s_ctx.irk, zero, 16) != 0) {
+        if (irk) memcpy(irk, s_ctx.irk, 16);
+        mask |= SMP_KEY_DIST_ID_KEY;
+    }
+    if (key_mask) key_mask[0] = mask;
+    return mask != 0;
 }

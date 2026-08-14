@@ -2,6 +2,7 @@
 #include "miniBLE.h"
 #include "avdtp.h"
 #include "avrcp_target.h"
+#include "conn_mini.h"
 #include "gatt_mini.h"
 #include "hci_mini.h"
 #include "l2cap_classic.h"
@@ -56,10 +57,15 @@ static bool s_initialized;
 
 static struct {
     uint16_t handle;
+    uint8_t  addr_type;
+    uint8_t  addr[6];
     bool in_use;
 } s_conns[MAX_CONN];
 
 static uint16_t s_mtu = 23;
+
+/* All-zero 16-byte LTK sentinel (no bond key). */
+static const uint8_t s_zero_ltk[16] = {0};
 
 static const char s_device_name[] = "KIN Media";
 
@@ -75,39 +81,64 @@ const uint8_t mini_ble_adv_uuid128[16] = {
     0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1, 0x6C, 0x4F, 0x7E, 0x53, 0x00, 0x00, 0x00, 0x00, 0xB1, 0x19,
 };
 
-/* ---- P1 KDP + Device Information service layout (BLE_MIGRATION.md §1.3,
- * trimmed per the 2026-08-14 session decision: no Status …1001, no
- * Command …1002, no encrypted readback — those return only if a real client
- * needs them). Handles are service_handle + attr index, deterministic for
- * client-side handle caching (BLE_MIGRATION.md risk 3).
+/* ---- P2 KDP + Device Information service layout (BLE_MIGRATION.md §1.3,
+ * full Cordio parity: Status …1001 + Command …1002 restored per the
+ * 2026-08-14 decision reversal). Handles are service_handle + attr index,
+ * deterministic for client-side handle caching (BLE_MIGRATION.md risk 3).
  *
  *   KDP service (0x0001, 128-bit 19b10000-0000-537e-4f6c-d104768a1214):
  *     0x0001 primary service declaration
- *     0x0002 KDP chunk characteristic declaration (0x2803)
- *     0x0003 KDP chunk value (notify only)   <- mini_ble_kdp_chunk_handle()
- *     0x0004 KDP chunk CCCD (0x2902)
- *   Device Information service (0x0005, standard 0x180A):
- *     0x0005 primary service declaration
- *     0x0006 Manufacturer Name declaration
- *     0x0007 Manufacturer Name value (0x2A29)
- *     0x0008 Model Number declaration
- *     0x0009 Model Number value (0x2A24)
- *     0x000A Firmware Revision declaration
- *     0x000B Firmware Revision value (0x2A26)
+ *     0x0002 Status …1001 characteristic declaration (0x2803)
+ *     0x0003 Status …1001 value (read + notify, 4-byte kin_input report)
+ *     0x0004 Status …1001 CCCD (0x2902)
+ *     0x0005 Command …1002 characteristic declaration (0x2803)
+ *     0x0006 Command …1002 value (read + write, 20 B fixed, ENC)
+ *     0x0007 KDP chunk …1003 characteristic declaration (0x2803)
+ *     0x0008 KDP chunk …1003 value (notify only)   <- mini_ble_kdp_chunk_handle()
+ *     0x0009 KDP chunk …1003 CCCD (0x2902)
+ *   Device Information service (0x000A, standard 0x180A):
+ *     0x000A primary service declaration
+ *     0x000B Manufacturer Name declaration
+ *     0x000C Manufacturer Name value (0x2A29)
+ *     0x000D Model Number declaration
+ *     0x000E Model Number value (0x2A24)
+ *     0x000F Firmware Revision declaration
+ *     0x0010 Firmware Revision value (0x2A26)
  */
-#define MINI_BLE_KDP_CHUNK_HANDLE 0x0003U
-#define MINI_BLE_KDP_CHUNK_CCCD_HANDLE 0x0004U
-#define MINI_BLE_DIS_BASE 0x0005U
-#define MINI_BLE_DIS_MANUFACTURER_HANDLE 0x0007U
-#define MINI_BLE_DIS_MODEL_HANDLE 0x0009U
-#define MINI_BLE_DIS_FIRMWARE_HANDLE 0x000BU
+#define MINI_BLE_STATUS_HANDLE 0x0003U
+#define MINI_BLE_STATUS_CCCD_HANDLE 0x0004U
+#define MINI_BLE_COMMAND_HANDLE 0x0006U
+#define MINI_BLE_KDP_CHUNK_HANDLE 0x0008U
+#define MINI_BLE_KDP_CHUNK_CCCD_HANDLE 0x0009U
+#define MINI_BLE_DIS_BASE 0x000AU
+#define MINI_BLE_DIS_MANUFACTURER_HANDLE 0x000CU
+#define MINI_BLE_DIS_MODEL_HANDLE 0x000EU
+#define MINI_BLE_DIS_FIRMWARE_HANDLE 0x0010U
 
-/* KDP chunk characteristic UUID 19b10000-1003-537e-4f6c-d104768a1214, in the
- * same little-endian wire order as mini_ble_adv_uuid128 (the 128-bit byte
- * order gatt_mini.c serialises for Read By Group Type / Find Info). */
+/* KDP characteristic UUIDs 19b10000-1001/-1002/-1003-537e-4f6c-d104768a1214,
+ * in the same little-endian wire order as mini_ble_adv_uuid128 (the 128-bit
+ * byte order gatt_mini.c serialises for Read By Group Type / Find Info). */
+static const uint8_t status_uuid128[16] = {
+    0x00, 0x00, 0xB1, 0x19, 0x01, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
+};
+static const uint8_t command_uuid128[16] = {
+    0x00, 0x00, 0xB1, 0x19, 0x02, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
+};
 static const uint8_t kdp_chunk_uuid128[16] = {
     0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
 };
+
+/* The 4-byte kin_input report carried by the Status …1001 characteristic
+ * (read side; the app pushes fresh reports via mini_ble_notify). */
+static uint8_t s_status_report[4];
+
+static int read_status_report(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *len) {
+    (void)conn;
+    (void)attr;
+    memcpy(buf, s_status_report, sizeof(s_status_report));
+    *len = (uint16_t)sizeof(s_status_report);
+    return 0;
+}
 
 /* Device Information values — same strings as the Cordio image
  * (src/ble_peripheral.c s_device_info) so clients see identical DIS reads
@@ -167,10 +198,15 @@ static const smp_config_t s_smp_config = {
     .resp_key_dist = 0x01 | 0x02,
 };
 
-static uint16_t conn_add(uint16_t handle) {
+static uint16_t conn_add(uint16_t handle, uint8_t addr_type, const uint8_t *addr) {
     for (int i = 0; i < MAX_CONN; i++) {
         if (!s_conns[i].in_use) {
             s_conns[i].handle = handle;
+            s_conns[i].addr_type = addr_type;
+            if (addr)
+                memcpy(s_conns[i].addr, addr, 6);
+            else
+                memset(s_conns[i].addr, 0, 6);
             s_conns[i].in_use = true;
             return handle;
         }
@@ -182,6 +218,20 @@ static void conn_remove(uint16_t handle) {
     for (int i = 0; i < MAX_CONN; i++) {
         if (s_conns[i].in_use && s_conns[i].handle == handle) {
             s_conns[i].in_use = false;
+            s_conns[i].addr_type = 0;
+            memset(s_conns[i].addr, 0, 6);
+            return;
+        }
+    }
+}
+
+/* Fill an app event's peer identity from the connection table. Leaves the
+ * event's peer fields zeroed when the handle is unknown (no record to copy). */
+static void conn_fill_peer(uint16_t handle, mini_ble_evt_t *evt) {
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (s_conns[i].in_use && s_conns[i].handle == handle) {
+            memcpy(evt->peer_addr, s_conns[i].addr, sizeof(evt->peer_addr));
+            evt->peer_addr_type = s_conns[i].addr_type;
             return;
         }
     }
@@ -213,6 +263,48 @@ static void process_acl_data(uint16_t conn_handle, const uint8_t *data, uint16_t
     }
 }
 
+/* SMP pairing callback -> MINI_BLE_EVT_PAIRING_COMPLETE (status 0 = success). */
+static void mini_ble_on_pairing_complete(uint16_t conn, uint8_t status) {
+    mini_ble_evt_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = MINI_BLE_EVT_PAIRING_COMPLETE;
+    evt.conn_handle = conn;
+    evt.status = status;
+    conn_fill_peer(conn, &evt);
+    if (s_app_cb)
+        s_app_cb(&evt);
+}
+
+/* CCCD write -> MINI_BLE_EVT_CCC_CHANGED (attr_handle + value_len = value). */
+static void mini_ble_on_cccd_changed(uint16_t conn, uint16_t cccd_handle, uint16_t value) {
+    mini_ble_evt_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = MINI_BLE_EVT_CCC_CHANGED;
+    evt.conn_handle = conn;
+    evt.attr_handle = cccd_handle;
+    evt.value_len = value;
+    conn_fill_peer(conn, &evt);
+    if (s_app_cb)
+        s_app_cb(&evt);
+}
+
+/* HCI Encryption Change 0x08: status(1) + handle(2) + enc_enabled(1).
+ * Updates the GATT encryption gate and raises MINI_BLE_EVT_ENCRYPTION_CHANGED
+ * (value_len = enabled 0/1, status = the HCI status). */
+static void mini_ble_on_encryption_change(uint16_t conn, uint8_t status, uint8_t enabled) {
+    bool encrypted = (status == 0 && enabled != 0);
+    gatt_mini_set_link_encrypted(conn, encrypted);
+    mini_ble_evt_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = MINI_BLE_EVT_ENCRYPTION_CHANGED;
+    evt.conn_handle = conn;
+    evt.status = status;
+    evt.value_len = encrypted ? 1 : 0;
+    conn_fill_peer(conn, &evt);
+    if (s_app_cb)
+        s_app_cb(&evt);
+}
+
 static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
     if (len < 1)
         return;
@@ -228,14 +320,22 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         switch (sub) {
         case HCI_LE_SUBEVT_CONN_COMPLETE:
         case HCI_LE_SUBEVT_ENHANCED_CONN: {
-            if (len < 24)
+            if (len < 21)
                 break;
             uint16_t ch = evt[4] | (evt[5] << 8);
-            conn_add(ch);
+            /* Peer identity: addr_type at evt[6], peer address at
+             * evt[7..12] (identical offsets for legacy and enhanced forms). */
+            conn_add(ch, evt[6], evt + 7);
             app_evt.type = MINI_BLE_EVT_CONNECTED;
             app_evt.conn_handle = ch;
+            app_evt.peer_addr_type = evt[6];
+            memcpy(app_evt.peer_addr, evt + 7, sizeof(app_evt.peer_addr));
             if (s_app_cb)
                 s_app_cb(&app_evt);
+            /* Connection-parameter parity (P2): request the preferred
+             * interval/latency/timeout, 2M PHY and 251-octet data length
+             * right after the connection is established. */
+            conn_mini_on_connected(ch);
             break;
         }
         case HCI_LE_SUBEVT_LTK_REQUEST: {
@@ -243,9 +343,21 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
                 break;
             uint16_t ch = evt[3] | (evt[4] << 8);
             uint8_t ltk[16];
-            memset(ltk, 0, 16);
-            smp_mini_set_ltk(ch, ltk);
-            hci_le_ltk_reply(ch, ltk);
+            memset(ltk, 0, sizeof(ltk));
+            smp_mini_get_ltk(ch, ltk);
+            if (memcmp(ltk, s_zero_ltk, 16) != 0) {
+                /* A fresh just-paired LTK (or a key the app already provided
+                 * for this connection): answer immediately. */
+                hci_le_ltk_reply(ch, ltk);
+            } else {
+                /* No bond key locally: surface the request; the app answers
+                 * via mini_ble_ltk_reply(). */
+                app_evt.type = MINI_BLE_EVT_LTK_REQUEST;
+                app_evt.conn_handle = ch;
+                conn_fill_peer(ch, &app_evt);
+                if (s_app_cb)
+                    s_app_cb(&app_evt);
+            }
             break;
         }
         default:
@@ -261,6 +373,8 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             break;
         uint16_t ch = evt[2] | (evt[3] << 8);
         conn_remove(ch);
+        /* A torn-down link is no longer encrypted: reopen the ENC gates. */
+        gatt_mini_set_link_encrypted(ch, false);
         app_evt.type = MINI_BLE_EVT_DISCONNECTED;
         app_evt.conn_handle = ch;
         if (s_app_cb)
@@ -274,7 +388,7 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         uint8_t status = evt[1];
         uint16_t ch = evt[3] | (evt[4] << 8);
         if (status == 0) {
-            conn_add(ch);
+            conn_add(ch, 0, NULL);
             memcpy(app_evt.bd_addr, evt + 5, 6);
             app_evt.type = MINI_BLE_EVT_BR_EDR_CONNECTED;
             app_evt.conn_handle = ch;
@@ -295,10 +409,11 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             s_app_cb(&app_evt);
         break;
     }
-    case 0x08: { /* Encryption Change */
+    case 0x08: { /* Encryption Change: status(1) + handle(2) + enabled(1) */
         if (len < 5)
             break;
-        /* status, connection_handle(2), encryption_enabled */
+        uint16_t ch = evt[2] | (evt[3] << 8);
+        mini_ble_on_encryption_change(ch, evt[1], evt[4]);
         break;
     }
     case 0x17: { /* Link Key Request */
@@ -383,6 +498,8 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     /* ATT MTU exchange -> miniBLE s_mtu + MINI_BLE_EVT_MTU_UPDATED event +
      * kdp_stream_set_mtu() (P1 MTU plumbing, BLE_MIGRATION.md §2.15). */
     gatt_mini_set_mtu_cb(mini_ble_on_mtu_changed);
+    /* CCCD writes -> MINI_BLE_EVT_CCC_CHANGED (P2). */
+    gatt_mini_set_cccd_cb(mini_ble_on_cccd_changed);
     le_audio_services_init();
     mini_cig_init();
     mini_iso_init();
@@ -390,6 +507,8 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     avdtp_init();
     avrcp_target_init();
     smp_mini_init(&s_smp_config);
+    /* Pairing completion/failure -> MINI_BLE_EVT_PAIRING_COMPLETE (P2). */
+    smp_mini_set_pairing_cb(mini_ble_on_pairing_complete);
 
     if (device_name) {
         gatt_mini_set_device_name(device_name);
@@ -432,13 +551,19 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     /* Enable page scan (bit 1) */
     hci_write_scan_enable(HCI_SCAN_PAGE);
 
-    /* ---- P1 KDP mirror + Device Information services (BLE_MIGRATION.md
-     * §1.3, trimmed: KDP chunk notify …1003 + DIS reads only). ---- */
+    /* ---- P2 KDP mirror + Device Information services (BLE_MIGRATION.md
+     * §1.3, full Cordio parity: Status …1001 read+notify, Command …1002
+     * read/write ENC 20 B fixed with echo, KDP chunk …1003 notify). ---- */
     static const gatt_attr_def_t kdp_attrs[] = {
-        {0x2800, mini_ble_adv_uuid128, 0x0000, 0, 0, NULL, NULL},
-        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-        {0x0000, kdp_chunk_uuid128, 0x0000, GATT_PERM_NOTIFY, 0, NULL, NULL},
-        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},
+        {0x2800, mini_ble_adv_uuid128, 0x0000, 0, 0, NULL, NULL},                           /* 0x0001 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                             /* 0x0002 */
+        {0x0000, status_uuid128, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY, 0, read_status_report, NULL}, /* 0x0003 */
+        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},              /* 0x0004 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                             /* 0x0005 */
+        {0x0000, command_uuid128, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE | GATT_PERM_READ_ENC | GATT_PERM_WRITE_ENC, 20, NULL, NULL}, /* 0x0006 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                             /* 0x0007 */
+        {0x0000, kdp_chunk_uuid128, 0x0000, GATT_PERM_NOTIFY, 0, NULL, NULL},                 /* 0x0008 */
+        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},              /* 0x0009 */
     };
     static gatt_service_t kdp_svc = {
         .service_handle = 0x0001,
@@ -587,4 +712,14 @@ uint16_t mini_ble_kdp_chunk_handle(void) {
 
 bool mini_ble_notify_enabled(uint16_t attr_handle) {
     return gatt_mini_cccd_enabled(attr_handle, GATT_CCCD_NOTIFY);
+}
+
+int mini_ble_ltk_reply(uint16_t conn_handle, const uint8_t *ltk_or_null) {
+    if (ltk_or_null) {
+        /* Remember the app-supplied bond LTK so a repeated LTK request on
+         * the same connection is answered without the app. */
+        smp_mini_set_ltk(conn_handle, ltk_or_null);
+        return hci_le_ltk_reply(conn_handle, ltk_or_null);
+    }
+    return hci_le_ltk_neg_reply(conn_handle);
 }

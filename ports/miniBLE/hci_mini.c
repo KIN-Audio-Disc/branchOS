@@ -242,6 +242,20 @@ int hci_le_conn_update(uint16_t conn, uint16_t min_int, uint16_t max_int,
     return hci_send_cmd(0x2013, p, 14);
 }
 
+int hci_le_set_data_length(uint16_t conn, uint16_t tx_octets, uint16_t tx_time) {
+    /* Core-4.2 payload: conn_handle + tx_octets + tx_time (the controller
+     * ignores rx fields). Validate the host-side ranges before sending. */
+    if (tx_octets < 27 || tx_octets > 251)
+        return -1;
+    if (tx_time < 328 || tx_time > 5264)
+        return -1;
+    uint8_t p[6];
+    p[0] = conn & 0xFF; p[1] = conn >> 8;
+    p[2] = tx_octets & 0xFF; p[3] = tx_octets >> 8;
+    p[4] = tx_time & 0xFF; p[5] = tx_time >> 8;
+    return hci_send_cmd(0x2022, p, 6);
+}
+
 int hci_le_rand(uint8_t *random_buf) {
     hci_cmd_complete_t rsp;
     int ret = hci_send_cmd_sync(0x2017, NULL, 0, &rsp, 1000);

@@ -33,6 +33,11 @@ typedef enum {
     MINI_BLE_EVT_MTU_UPDATED,
     MINI_BLE_EVT_WRITE,
     MINI_BLE_EVT_READ,
+    /* P2 security/pairing events */
+    MINI_BLE_EVT_PAIRING_COMPLETE,   /* status = 0 on success, SMP_ERR_* on failure */
+    MINI_BLE_EVT_ENCRYPTION_CHANGED, /* value_len = 1 when the link is now encrypted */
+    MINI_BLE_EVT_LTK_REQUEST,        /* app answers via mini_ble_ltk_reply() */
+    MINI_BLE_EVT_CCC_CHANGED,        /* attr_handle + value_len = new CCCD value */
     /* BR/EDR events */
     MINI_BLE_EVT_BR_EDR_CONNECTED,
     MINI_BLE_EVT_BR_EDR_ACCEPT_REQ,
@@ -50,7 +55,9 @@ typedef struct {
     uint16_t value_len;
     uint8_t value[MINI_BLE_MTU_MAX];
     uint8_t status;
-    uint8_t bd_addr[6]; /* BR/EDR peer address */
+    uint8_t bd_addr[6];      /* BR/EDR peer address */
+    uint8_t peer_addr[6];    /* LE peer identity address (LE events) */
+    uint8_t peer_addr_type;  /* LE peer address type (0 = public, 1 = random) */
 } mini_ble_evt_t;
 
 /* For MINI_BLE_EVT_MTU_UPDATED, value_len carries the negotiated ATT MTU. */
@@ -69,6 +76,11 @@ mini_ble_err_t mini_ble_adv_stop(void);
 uint16_t mini_ble_mtu(void);
 mini_ble_err_t mini_ble_notify(uint16_t attr_handle, const uint8_t *data, uint16_t len);
 mini_ble_err_t mini_ble_write_rsp(uint16_t conn_handle, uint16_t attr_handle, uint8_t status);
+
+/* Answer an HCI LE LTK Request surfaced as MINI_BLE_EVT_LTK_REQUEST: pass
+ * the stored bond LTK (16 bytes) to encrypt with it, or NULL to send the
+ * negative reply (no key available). */
+int mini_ble_ltk_reply(uint16_t conn_handle, const uint8_t *ltk_or_null);
 
 /* The attribute handle of the KDP chunk characteristic value (the
  * notification target for kdp_stream chunks). Stable per the P1 service

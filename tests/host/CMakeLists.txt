@@ -44,6 +44,20 @@ add_executable(test_bond_store_format
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
 )
 target_include_directories(test_bond_store_format PRIVATE "${PROJECT_ROOT}/src")
+# Host-neutral bond-store core (docs/BLE_MIGRATION.md §3 P2 item 4): the
+# record capture/get_ltk/CCC-update logic plus the byte-compat golden that
+# pins the frozen MRAM on-disk record layout. Links the same slot framing as
+# the firmware (bond_store_format.c).
+add_executable(test_bond_store_host
+    "${PROJECT_ROOT}/src/bond_store_core.c"
+    "${PROJECT_ROOT}/src/bond_store_format.c"
+    "${PROJECT_ROOT}/tests/test_bond_store_host.c"
+)
+target_include_directories(test_bond_store_host PRIVATE "${PROJECT_ROOT}/src")
+# The host test exercises the host-neutral core; AP510_BLE_HOST_MINI keeps
+# bond_store.h from pulling the ns-ble/Cordio shim declaration into the host
+# build (miniBLE image parity).
+target_compile_definitions(test_bond_store_host PRIVATE AP510_BLE_HOST_MINI=1)
 add_executable(test_native_mailbox
     "${PROJECT_ROOT}/src/native_mailbox.c"
     "${PROJECT_ROOT}/tests/test_native_mailbox.c"
@@ -110,6 +124,7 @@ add_executable(test_miniBLE
     "${PROJECT_ROOT}/ports/miniBLE/gatt_mini.c"
     "${PROJECT_ROOT}/ports/miniBLE/le_audio_services.c"
     "${PROJECT_ROOT}/ports/miniBLE/smp_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/conn_mini.c"
     "${PROJECT_ROOT}/ports/miniBLE/mini_cig.c"
     "${PROJECT_ROOT}/ports/miniBLE/mini_iso.c"
     "${PROJECT_ROOT}/ports/miniBLE/lc3.c"
@@ -491,6 +506,7 @@ set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
     test_bond_store_format
+    test_bond_store_host
     test_native_mailbox
     test_library_manager
     test_kdp_encoder
@@ -585,6 +601,7 @@ endif()
 add_test(NAME cmsis_nn_result COMMAND test_cmsis_nn_result)
 add_test(NAME cmsis_dsp_smoke COMMAND test_cmsis_dsp_smoke)
 add_test(NAME bond_store_format COMMAND test_bond_store_format)
+add_test(NAME bond_store_host COMMAND test_bond_store_host)
 add_test(NAME native_mailbox COMMAND test_native_mailbox)
 add_test(NAME library_manager COMMAND test_library_manager)
 add_test(NAME kdp_encoder COMMAND test_kdp_encoder)

@@ -16,6 +16,7 @@ BLE_BUILD_DIR ?= build/gcc-release-ble
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
 BLE_CONTROLLER_OTA ?=
+BLE_HOST ?= cordio
 WASI_SDK_PATH ?=
 WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,clang)
 WASM ?= sketches/starter/sketch.wasm
@@ -237,7 +238,8 @@ configure-ble:
 		-DCMAKE_TOOLCHAIN_FILE='$(BLE_TOOLCHAIN_FILE)' \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-		-DAP510_ENABLE_BLE=ON
+		-DAP510_ENABLE_BLE=ON \
+		-DAP510_BLE_HOST=$(BLE_HOST)
 
 build-ble: configure-ble
 	cmake --build $(BLE_BUILD_DIR) $(if $(strip $(JOBS)),--parallel $(JOBS),)
@@ -247,6 +249,9 @@ flash-ble: build-ble dev-tools
 		$(FLASH_PYTHON) -u tools/ap510l_flash.py \
 		$(FLASH_PROBE_ARGS) $(BLE_FLASH_BINARY)
 
+# The migration HIL gate tests the miniBLE host (BLE_MIGRATION.md §3); the
+# default `make build-ble` stays cordio so the working image is never broken.
+ble-hil-test: BLE_HOST := miniBLE
 ble-hil-test: flash-ble
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
 		$(HIL_PROBE_ARGS)

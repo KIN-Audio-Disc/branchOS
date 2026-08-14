@@ -12,8 +12,17 @@
 #define BLE_MINI_HOST_ADV_INTERVAL_MS 100U
 
 /* Initialize the miniBLE host and start the P0 advertising-only profile:
- * mini_ble_init(BLE_MINI_HOST_NAME, cb) then mini_ble_adv_start().
- * Returns 0 on success, non-zero on failure. */
+ * ap510_bond_store_init() restores the latest committed bond snapshot first
+ * (parity with the Cordio boot ordering, docs/BLUETOOTH.md §GATT peripheral
+ * — a store failure logs a diagnostic but does not abort the boot), then
+ * mini_ble_init(BLE_MINI_HOST_NAME, cb) and mini_ble_adv_start().
+ * Returns 0 on success, non-zero on failure.
+ *
+ * P2 bond persistence (docs/BLE_MIGRATION.md §3 P2 item 4): the event
+ * callback feeds the host-neutral bond store (src/bond_store.c) from the
+ * miniBLE PAIRING_COMPLETE and CCC_CHANGED events and answers LE LTK
+ * requests from the store, so a bonded peer reconnects after reboot
+ * without re-pairing. */
 int ble_mini_host_init(void);
 
 /* Run the P1 KDP drain (batched notify + back-pressure). ble_task calls this

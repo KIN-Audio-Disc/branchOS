@@ -53,6 +53,10 @@ int hci_le_set_phy(uint16_t conn_handle, uint8_t tx_phys, uint8_t rx_phys, uint1
 int hci_le_read_remote_features(uint16_t conn_handle);
 int hci_le_conn_update(uint16_t conn_handle, uint16_t min_interval, uint16_t max_interval,
                        uint16_t latency, uint16_t timeout, uint16_t min_ce, uint16_t max_ce);
+/* LE Set Data Length 0x2022 (Core-4.2 form): conn_handle + tx_octets +
+ * tx_time. The controller ignores rx fields. Returns -1 (and sends nothing)
+ * when tx_octets is outside [27,251] or tx_time outside [328,5264]. */
+int hci_le_set_data_length(uint16_t conn_handle, uint16_t tx_octets, uint16_t tx_time);
 int hci_disconnect(uint16_t conn_handle, uint8_t reason);
 
 /* Security */

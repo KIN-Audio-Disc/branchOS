@@ -49,6 +49,9 @@
  * 9 attrs each), so the pools must cover the whole range, not per-service. */
 #define MAX_ATTRS 48
 #define MAX_PREP_LEN 247
+/* Link-encryption tracking (GATT_PERM_READ_ENC/WRITE_ENC gate): one entry
+ * per connection, driven by the HCI Encryption Change event. */
+#define MAX_LINK_ENC 6
 
 static gatt_service_t *s_services[MAX_GATTS];
 static uint8_t s_num_services;
@@ -56,6 +59,13 @@ static char s_device_name[32];
 static uint8_t s_device_name_len;
 static uint16_t s_mtu = 23;
 static void (*s_mtu_cb)(uint16_t mtu);
+static void (*s_cccd_cb)(uint16_t conn_handle, uint16_t cccd_handle, uint16_t value);
+
+static struct {
+    uint16_t handle;
+    bool in_use;
+    bool encrypted;
+} s_link_enc[MAX_LINK_ENC];
 
 static uint8_t s_attr_pool[MAX_ATTRS][16];
 static uint16_t s_attr_len[MAX_ATTRS];
@@ -132,12 +142,14 @@ void gatt_mini_init(void) {
     s_num_services = 0;
     s_mtu = 23;
     s_mtu_cb = NULL;
+    s_cccd_cb = NULL;
     memset(s_attr_pool, 0, sizeof(s_attr_pool));
     memset(s_attr_len, 0, sizeof(s_attr_len));
     memset(s_attr_cccd, 0, sizeof(s_attr_cccd));
     memset(s_prep_active, 0, sizeof(s_prep_active));
     memset(s_prep_len, 0, sizeof(s_prep_len));
     memset(s_prep_offset, 0, sizeof(s_prep_offset));
+    memset(s_link_enc, 0, sizeof(s_link_enc));
 }
 
 void gatt_mini_set_device_name(const char *name) {
@@ -154,6 +166,38 @@ void gatt_mini_register_service(gatt_service_t *svc) {
 
 void gatt_mini_set_mtu_cb(void (*cb)(uint16_t mtu)) {
     s_mtu_cb = cb;
+}
+
+void gatt_mini_set_cccd_cb(void (*cb)(uint16_t conn_handle, uint16_t cccd_handle, uint16_t value)) {
+    s_cccd_cb = cb;
+}
+
+void gatt_mini_set_link_encrypted(uint16_t conn_handle, bool encrypted) {
+    for (int i = 0; i < MAX_LINK_ENC; i++) {
+        if (s_link_enc[i].in_use && s_link_enc[i].handle == conn_handle) {
+            s_link_enc[i].encrypted = encrypted;
+            return;
+        }
+    }
+    for (int i = 0; i < MAX_LINK_ENC; i++) {
+        if (!s_link_enc[i].in_use) {
+            s_link_enc[i].handle = conn_handle;
+            s_link_enc[i].in_use = true;
+            s_link_enc[i].encrypted = encrypted;
+            return;
+        }
+    }
+}
+
+/* True when the link for `conn_handle` is currently encrypted. Links not
+ * tracked (never reported by an Encryption Change event) count as
+ * unencrypted — the fail-closed direction for ENC-permission gates. */
+static bool gatt_link_encrypted(uint16_t conn_handle) {
+    for (int i = 0; i < MAX_LINK_ENC; i++) {
+        if (s_link_enc[i].in_use && s_link_enc[i].handle == conn_handle)
+            return s_link_enc[i].encrypted;
+    }
+    return false;
 }
 
 bool gatt_mini_cccd_enabled(uint16_t value_handle, uint16_t bit) {
@@ -276,6 +320,10 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
             att_error_rsp(conn_handle, op, handle, ATT_ERR_READ_NOT_PERM);
             break;
         }
+        if ((def->permissions & GATT_PERM_READ_ENC) && !gatt_link_encrypted(conn_handle)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_INSUFFICIENT_ENC);
+            break;
+        }
 
         uint8_t rsp_buf[256];
         uint16_t out_len = 0;
@@ -313,6 +361,10 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         }
         if (!(def->permissions & GATT_PERM_READ)) {
             att_error_rsp(conn_handle, op, handle, ATT_ERR_READ_NOT_PERM);
+            break;
+        }
+        if ((def->permissions & GATT_PERM_READ_ENC) && !gatt_link_encrypted(conn_handle)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_INSUFFICIENT_ENC);
             break;
         }
 
@@ -467,6 +519,8 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         if (def->uuid == GATT_UUID_CLIENT_CHAR_CFG) {
             if (val_len >= 2)
                 s_attr_cccd[handle] = val[0] | (val[1] << 8);
+            if (s_cccd_cb)
+                s_cccd_cb(conn_handle, handle, s_attr_cccd[handle]);
             uint8_t rsp[1] = {ATT_OP_WRITE_RSP};
             send_att_pkt(conn_handle, rsp, 1);
             break;
@@ -474,6 +528,10 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
 
         if (!(def->permissions & GATT_PERM_WRITE)) {
             att_error_rsp(conn_handle, op, handle, ATT_ERR_WRITE_NOT_PERM);
+            break;
+        }
+        if ((def->permissions & GATT_PERM_WRITE_ENC) && !gatt_link_encrypted(conn_handle)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_INSUFFICIENT_ENC);
             break;
         }
 
@@ -520,6 +578,10 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         }
         if (!(def->permissions & GATT_PERM_WRITE)) {
             att_error_rsp(conn_handle, op, handle, ATT_ERR_WRITE_NOT_PERM);
+            break;
+        }
+        if ((def->permissions & GATT_PERM_WRITE_ENC) && !gatt_link_encrypted(conn_handle)) {
+            att_error_rsp(conn_handle, op, handle, ATT_ERR_INSUFFICIENT_ENC);
             break;
         }
 
