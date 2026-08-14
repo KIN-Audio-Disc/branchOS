@@ -56,11 +56,9 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * miniBLE MTU callback already calls kdp_stream_set_mtu). */
         kdp_stream_set_mtu(mini_ble_mtu());
         break;
-    case MINI_BLE_EVT_MTU_UPDATED:
-        /* kdp_stream_set_mtu() was already called by the miniBLE MTU
-         * callback; nothing else to do here. */
-        break;
     default:
+        /* MINI_BLE_EVT_MTU_UPDATED and all other events need no action here:
+         * the miniBLE MTU callback already calls kdp_stream_set_mtu(). */
         break;
     }
 }
@@ -93,9 +91,7 @@ void ble_mini_host_poll(void) {
 }
 
 /*
- * The KDP drain module (src/ble_mini_kdp.c) is compiled into this TU: the app
- * CMake source list is fixed at the top level, so the drain is pulled in here
- * rather than as a separate translation unit. The host suite links it the same
- * way (tests/test_miniBLE.c includes the kdp sources directly).
+ * The KDP drain module (src/ble_mini_kdp.c) is a separate translation unit
+ * added to the app source list (CMakeLists.txt miniBLE branch) — see its
+ * header ble_mini_kdp.h for the drain API.
  */
-#include "ble_mini_kdp.c"

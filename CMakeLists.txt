@@ -294,6 +294,7 @@ if(AP510_ENABLE_BLE)
         # still compiled (shared block below): the app's dr_mp3 decoder needs a heap.
         target_sources(ap510dl_template PRIVATE
             src/ble_mini_host.c
+            src/ble_mini_kdp.c
         )
         target_link_libraries(ap510dl_template PRIVATE miniBLE)
         target_compile_definitions(ap510dl_template PRIVATE

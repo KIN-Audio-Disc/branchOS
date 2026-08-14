@@ -63,7 +63,7 @@ def synthesize_missing_entries(missing, template):
     for source in missing:
         cloned = list(parts)
         cloned[src_index + 1] = str(source)
-        if source.name == "ble_mini_host.c":
+        if source.name in ("ble_mini_host.c", "ble_mini_kdp.c"):
             # miniBLE host integration (gated by AP510_BLE_HOST=miniBLE): the
             # Cordio template lacks the miniBLE include dir and the host define.
             if not any(p == f"-I{root}/ports/miniBLE" for p in cloned):

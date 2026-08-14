@@ -22,7 +22,7 @@
 #define BLE_MINI_KDP_MAX_CHUNKS_PER_PASS 4U
 
 /* Returned when the radio refused a chunk mid-pass (back-pressure). */
-#define BLE_MINI_KDP_DRAIN_BACKPRESSURE -1
+#define BLE_MINI_KDP_DRAIN_BACKPRESSURE (-1)
 
 /*
  * Drain up to BLE_MINI_KDP_MAX_CHUNKS_PER_PASS chunks from kdp_stream to the
