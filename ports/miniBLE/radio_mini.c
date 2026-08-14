@@ -10,12 +10,15 @@
  * interface onto it. */
 #include "radio_mini.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "FreeRTOS.h"
 #include "task.h"
 
 #include "am_devices_510L_radio.h"
+#include "am_hal_cachectrl.h"
+#include "am_hal_mpu.h"
 
 static radio_mini_rx_cb_t s_hci_cb;
 static radio_mini_rx_cb_t s_sys_cb;
@@ -24,10 +27,45 @@ static radio_mini_rx_cb_t s_sys_cb;
  * .shared section (SHARED_SRAM) exactly like the Cordio path's g_pui32IpcShm
  * (ns_ble.c). Without this, g_sIpcBackend.shm_addr stays 0 and the transport
  * writes to address 0 -> imprecise bus fault. */
-AM_SHARED_RW uint32_t g_radio_mini_shm[AM_DEVICES_510L_RADIO_IPC_SHM_DEFAULT_SIZE / sizeof(uint32_t)] __attribute__((aligned(32)));
+AM_SHARED_RW uint32_t
+    g_radio_mini_shm[AM_DEVICES_510L_RADIO_IPC_SHM_DEFAULT_SIZE / sizeof(uint32_t)]
+    __attribute__((aligned(32)));
 static am_devices_510L_radio_ipc_shm_t s_ipc_shm = {
     .ui32IpcShmAddr = (uint32_t)g_radio_mini_shm,
     .ui32IpcShmSize = sizeof(g_radio_mini_shm),
+};
+
+/* MPU region mapping the shared-memory window (parity with ns_ble.c). Without
+ * this the vrings stay cacheable and the CM4 reads stale HCI command bytes —
+ * the advertising-data/scan-response commands then fail with 0x12. */
+static am_hal_mpu_region_config_t s_ipc_mpu_cfg = {
+    .ui32RegionNumber = 6,
+    .ui32BaseAddress = (uint32_t)g_radio_mini_shm,
+    .eShareable = NON_SHARE,
+    .eAccessPermission = RW_NONPRIV,
+    .bExecuteNever = true,
+    .ui32LimitAddress = (uint32_t)g_radio_mini_shm + sizeof(g_radio_mini_shm) - 1,
+    .ui32AttrIndex = 0,
+    .bEnable = true,
+};
+static am_hal_mpu_attr_t s_ipc_mpu_attr = {
+    .ui8AttrIndex = 0,
+    .bNormalMem = true,
+    .sOuterAttr =
+        {
+            .bNonTransient = false,
+            .bWriteBack = true,
+            .bReadAllocate = false,
+            .bWriteAllocate = false,
+        },
+    .sInnerAttr =
+        {
+            .bNonTransient = false,
+            .bWriteBack = true,
+            .bReadAllocate = false,
+            .bWriteAllocate = false,
+        },
+    .eDeviceAttr = 0,
 };
 
 /* RX from the controller arrives H4-framed ([type][payload]) on the RADIO
@@ -49,12 +87,22 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
      * ahead of am_devices_510L_radio_init(). */
     (void)am_devices_510L_radio_ipc_shm_init(&s_ipc_shm);
 
+    /* Map the shared-memory window + invalidate the D-cache (parity with
+     * ns_ble.c). The MPU must be disabled/cleared first: Apollo510L can enter
+     * the app with the MPU already active, and Ambiq's config calls reject
+     * the update while it is. */
+    am_hal_mpu_attr_configure(&s_ipc_mpu_attr, 1);
+    am_hal_mpu_region_clear();
+    am_hal_mpu_region_configure(&s_ipc_mpu_cfg, 1);
+    am_hal_cachectrl_dcache_invalidate(NULL, true);
+    am_hal_mpu_enable(true, true);
+
     if (am_devices_510L_radio_init() != AM_DEVICES_510L_RADIO_STATUS_SUCCESS) {
         return -1;
     }
 
-    (void)am_devices_510_radio_ipc_register_rx_cback(
-        radio_mini_rx_wrapper, AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO);
+    (void)am_devices_510_radio_ipc_register_rx_cback(radio_mini_rx_wrapper,
+                                                     AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO);
 
     /* Fail-closed: leave co-processor mode before advertising, otherwise every
      * HCI command goes unanswered (docs/BLE_BRINGUP_INVESTIGATION.md Fix 2). */
@@ -87,15 +135,17 @@ int radio_mini_hci_send(const uint8_t *data, uint16_t len) {
     if (param_len > sizeof(frame) - 4) {
         return -1;
     }
-    frame[0] = 0x01;                 /* HCI command */
-    frame[1] = data[0];              /* opcode lo */
-    frame[2] = data[1];              /* opcode hi */
-    frame[3] = (uint8_t)param_len;   /* parameter total length */
+    frame[0] = 0x01;               /* HCI command */
+    frame[1] = data[0];            /* opcode lo */
+    frame[2] = data[1];            /* opcode hi */
+    frame[3] = (uint8_t)param_len; /* parameter total length */
     memcpy(frame + 4, data + 2, param_len);
-    return (am_devices_510L_radio_write(frame, 4 + param_len) ==
-            AM_DEVICES_510L_RADIO_STATUS_SUCCESS)
-               ? 0
-               : -1;
+    int ret =
+        (am_devices_510L_radio_write(frame, 4 + param_len) == AM_DEVICES_510L_RADIO_STATUS_SUCCESS)
+            ? 0
+            : -1;
+
+    return ret;
 }
 
 int radio_mini_acl_send(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
@@ -111,8 +161,7 @@ int radio_mini_acl_send(uint16_t conn_handle, const uint8_t *data, uint16_t len)
     frame[3] = len & 0xFF;
     frame[4] = (len >> 8) & 0xFF;
     memcpy(frame + 5, data, len);
-    return (am_devices_510L_radio_write(frame, 5 + len) ==
-            AM_DEVICES_510L_RADIO_STATUS_SUCCESS)
+    return (am_devices_510L_radio_write(frame, 5 + len) == AM_DEVICES_510L_RADIO_STATUS_SUCCESS)
                ? 0
                : -1;
 }
@@ -132,8 +181,8 @@ void radio_mini_set_tx_power(int8_t dbm) {
     /* Ambiq vendor HCI: HCI_VSC_SET_TX_POWER_LEVEL_CFG_CMD_OPCODE 0xFC83,
      * one parameter byte = txPowerLevel_t (dBm). */
     uint8_t frame[5];
-    frame[0] = 0x01;  /* HCI command */
-    frame[1] = 0x83;  /* opcode 0xFC83, LE */
+    frame[0] = 0x01; /* HCI command */
+    frame[1] = 0x83; /* opcode 0xFC83, LE */
     frame[2] = 0xFC;
     frame[3] = 0x01;         /* parameter total length */
     frame[4] = (uint8_t)dbm; /* txPowerLevel_t / dBm */

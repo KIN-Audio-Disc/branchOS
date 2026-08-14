@@ -38,9 +38,9 @@ RE_CM4RD = re.compile(rb"\[CM4RD\] (.*)")
 RE_READ_MEM_RSP = re.compile(rb"Read remote mem 0x([0-9a-fA-F]+), size (\d+), data:")
 
 
-def find_probe_addr():
+def find_probe_addr(elf):
     """g_ap510_cm4_probe resolved from the ELF symbol table."""
-    return symbol_address(ELF, "g_ap510_cm4_probe")
+    return symbol_address(elf, "g_ap510_cm4_probe")
 
 
 def build_readmem_frame(addr, size):
@@ -79,9 +79,11 @@ def parse_readmem_reply(reply, addr):
     return reply[10 : 10 + size]
 
 
-def read_rtt(jlink, timeout=3.0):
+def read_rtt(jlink, timeout=3.0, block_address=None):
     """Read whatever RTT output is buffered; returns bytes."""
-    jlink.rtt_start(block_address=0x2000186C)  # s_rtt_cb control block
+    if block_address is None:
+        block_address = 0x2000186C  # legacy fallback
+    jlink.rtt_start(block_address=block_address)
     time.sleep(0.2)
     chunks = []
     deadline = time.monotonic() + timeout
@@ -106,6 +108,9 @@ def main():
     parser.add_argument("--addr", type=lambda s: int(s, 0), required=True)
     parser.add_argument("--size", type=int, default=16)
     parser.add_argument("--serial", type=int, default=1160003512)
+    parser.add_argument(
+        "--elf", default=ELF, help="ELF of the flashed image (for symbol addresses)"
+    )
     parser.add_argument("--no-recover", action="store_true")
     parser.add_argument("--raw", action="store_true", help="dump raw RTT tail too")
     args = parser.parse_args()
@@ -113,7 +118,7 @@ def main():
     if args.size > 0x80:
         parser.error("READ_MEM max size is 0x80 (128) bytes")
 
-    probe_addr = find_probe_addr()
+    probe_addr = find_probe_addr(args.elf)
     jlink = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
     try:
         connect_debug(jlink, args.serial)
@@ -125,7 +130,8 @@ def main():
         print(f"cm4_readmem: armed seq={seq} op=READ_MEM addr=0x{args.addr:x} size={args.size}")
 
         time.sleep(0.8)
-        rtt = read_rtt(jlink, timeout=2.0)
+        rtt_addr = symbol_address(args.elf, "s_rtt_cb")
+        rtt = read_rtt(jlink, timeout=2.0, block_address=rtt_addr)
         text = rtt.decode(errors="replace")
         cm4rd = [ln for ln in text.splitlines() if "[CM4RD]" in ln]
         for line in cm4rd:
@@ -155,7 +161,7 @@ def main():
             time.sleep(6)
             jlink.connect("Cortex-M55", speed=8000)
             try:
-                adv = jlink.memory_read(symbol_address(ELF, "s_advertising"), 1)[0]
+                adv = jlink.memory_read(symbol_address(args.elf, "s_advertising"), 1)[0]
                 if adv == 1:
                     print("cm4_readmem: SYSRESETREQ issued; advertising after reset = YES")
                 else:

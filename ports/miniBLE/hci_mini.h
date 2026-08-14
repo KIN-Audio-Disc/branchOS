@@ -23,6 +23,11 @@ void   hci_mini_radio_rx(const uint8_t *data, uint16_t len);
 int    hci_send_cmd(uint16_t opcode, const uint8_t *params, uint16_t param_len);
 int    hci_send_cmd_sync(uint16_t opcode, const uint8_t *params, uint16_t param_len,
                          hci_cmd_complete_t *rsp, uint32_t timeout_ms);
+/* Flow-control drain: bounded wait that yields to the scheduler so ipc_rx_task
+ * can deliver the command-complete events for previously sent (async) HCI
+ * commands, keeping the controller's small HCI command buffer from
+ * overflowing. No-op under MINI_BLE_HOST_TEST (the mock never answers). */
+void   hci_drain_events(uint32_t ms);
 
 /* Controller init */
 int hci_reset(void);

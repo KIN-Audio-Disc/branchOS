@@ -6,14 +6,19 @@
 #include <stddef.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdio.h>
 
 #if defined(MINI_BLE_HOST_TEST)
 #include <unistd.h>
-__attribute__((always_inline)) static inline void delay_us(uint32_t us) { usleep(us); }
+__attribute__((always_inline)) static inline void sync_delay_ms(uint32_t ms) { usleep(ms * 1000); }
 #else
-/* Tight delay loop — ~3 cycles per iteration at 48 MHz */
-__attribute__((always_inline)) static inline void delay_us(uint32_t us) {
-    for (uint32_t i = 0; i < us * 16; i++) { __asm volatile(""); }
+#include "FreeRTOS.h"
+#include "task.h"
+/* Blocking delay: yields to the scheduler so the timer daemon (pri 3) can
+ * deliver the deferred D2M RX event bit to ipc_rx_task (pri 4). A busy-wait
+ * here starves the HCI command-complete path (see hci_send_cmd_sync). */
+__attribute__((always_inline)) static inline void sync_delay_ms(uint32_t ms) {
+    vTaskDelay(pdMS_TO_TICKS(ms));
 }
 #endif
 
@@ -88,6 +93,9 @@ void hci_mini_radio_rx(const uint8_t *data, uint16_t len) {
 
         if (code == HCI_EVT_CMD_COMPLETE && evt_len >= 5) {
             uint16_t rsp_opcode = evt[3] | (evt[4] << 8);
+#ifndef MINI_BLE_HOST_TEST
+            printf("[HCI] cmd-complete 0x%04X status=0x%02X\n", rsp_opcode, evt[5]);
+#endif
             if (s_sync.pending && rsp_opcode == s_sync.opcode) {
                 s_sync.status = evt[5];
                 s_sync.param_len = evt_len - 6;
@@ -136,7 +144,7 @@ int hci_send_cmd_sync(uint16_t opcode, const uint8_t *params, uint16_t param_len
     uint32_t elapsed = 0;
     while (!s_sync.done && elapsed < timeout_ms) {
         radio_mini_poll();
-        delay_us(1000);
+        sync_delay_ms(1);
         elapsed++;
     }
     s_sync.pending = false;
@@ -149,6 +157,28 @@ int hci_send_cmd_sync(uint16_t opcode, const uint8_t *params, uint16_t param_len
         memcpy(rsp->params, s_sync.params, s_sync.param_len);
     }
     return 0;
+}
+
+/* Bounded HCI event drain (flow control): yield to the scheduler so the
+ * deferred D2M RX event bit reaches ipc_rx_task (pri 4) and the controller's
+ * command-complete events for previously sent commands are consumed. The
+ * BTDM v1.4.0 controller holds only 1-3 HCI commands in its buffer; a
+ * fire-and-forget burst overflows it and the trailing commands (the
+ * advertising ones) are silently dropped. Draining between commands keeps the
+ * controller's command buffer under the limit (parity with Cordio, which
+ * waits for every command-complete before sending the next command). No-op
+ * in host tests: the mock radio never answers and has no controller state. */
+void hci_drain_events(uint32_t ms) {
+#if defined(MINI_BLE_HOST_TEST)
+    (void)ms;
+#else
+    uint32_t elapsed = 0;
+    while (elapsed < ms) {
+        radio_mini_poll();
+        sync_delay_ms(1);
+        elapsed++;
+    }
+#endif
 }
 
 int hci_le_set_adv_params(uint16_t min_int, uint16_t max_int, uint8_t type,
@@ -304,7 +334,7 @@ int hci_disconnect(uint16_t conn, uint8_t reason) {
 }
 
 int hci_reset(void) {
-    return hci_send_cmd_sync(0x0C03, NULL, 0, NULL, 2000);
+    return hci_send_cmd_sync(0x0C03, NULL, 0, NULL, 9000);
 }
 
 int hci_le_set_event_mask(const uint8_t *mask) {

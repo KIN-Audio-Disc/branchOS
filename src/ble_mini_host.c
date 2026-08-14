@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "am_devices_510L_radio.h"
 #include "ble_mini_kdp.h"
 #include "ble_peripheral.h"
 #include "bond_store.h"
@@ -44,6 +45,78 @@
  * radio_mini_set_tx_power() maps the dBm value onto the Ambiq vendor HCI
  * (0xFC83) the Cordio compat path uses. */
 #define BLE_MINI_HOST_TX_POWER_DBM 4
+
+/* ---- CM4 diagnostic probe (parity with ble_peripheral.c) ----
+ * A host tool (tools/cm4_readmem.py) writes a READ_MEM/READ_REG request into
+ * g_ap510_cm4_probe; ble_mini_host_poll() picks it up from the running BLE
+ * task and performs the CM4 system-request read exactly like HCI traffic.
+ * The reply arrives via the driver's SYS RX callback and is printed as the
+ * [CM4RD] / "Read remote mem" RTT lines the tool parses. */
+typedef struct {
+    uint32_t seq;
+    uint32_t op;
+    uint32_t addr;
+    uint32_t size;
+} ap510_cm4_probe_t;
+
+volatile ap510_cm4_probe_t g_ap510_cm4_probe;
+
+void ap510_ble_poll_cm4_probe(void) {
+    static uint32_t s_last_seq;
+
+    const uint32_t seq = g_ap510_cm4_probe.seq;
+    if ((seq == 0U) || (seq == s_last_seq))
+        return;
+    s_last_seq = seq;
+
+    const uint32_t op = g_ap510_cm4_probe.op;
+    const uint32_t addr = g_ap510_cm4_probe.addr;
+    const uint32_t size = g_ap510_cm4_probe.size;
+    uint8_t frame[16] = {0};
+
+    if (op == 0U) { /* READ_MEM */
+        if (size > 0x80U) {
+            printf("[CM4RD] seq=%lu REJECT size>0x80\r\n", (unsigned long)seq);
+            g_ap510_cm4_probe.seq = 0U;
+            return;
+        }
+        frame[0] = 0xE0;
+        frame[1] = 0x03;
+        frame[2] = 0x09;
+        frame[3] = 0x00;
+        frame[4] = 0xDE;
+        frame[5] = 0xAD;
+        frame[6] = 0xBE;
+        frame[7] = 0xEF;
+        frame[8] = (uint8_t)addr;
+        frame[9] = (uint8_t)(addr >> 8);
+        frame[10] = (uint8_t)(addr >> 16);
+        frame[11] = (uint8_t)(addr >> 24);
+        frame[12] = (uint8_t)size;
+        (void)am_devices_510L_radio_write(frame, 13U);
+        printf("[CM4RD] seq=%lu READ_MEM addr=0x%08lx size=%lu\r\n", (unsigned long)seq,
+               (unsigned long)addr, (unsigned long)size);
+    } else if (op == 1U) { /* READ_REG */
+        frame[0] = 0xE0;
+        frame[1] = 0x01;
+        frame[2] = 0x04;
+        frame[3] = 0x00;
+        frame[4] = 0xDE;
+        frame[5] = 0xAD;
+        frame[6] = 0xBE;
+        frame[7] = 0xEF;
+        frame[8] = (uint8_t)addr;
+        frame[9] = (uint8_t)(addr >> 8);
+        frame[10] = (uint8_t)(addr >> 16);
+        frame[11] = (uint8_t)(addr >> 24);
+        (void)am_devices_510L_radio_write(frame, 12U);
+        printf("[CM4RD] seq=%lu READ_REG addr=0x%08lx\r\n", (unsigned long)seq,
+               (unsigned long)addr);
+    } else {
+        printf("[CM4RD] seq=%lu UNKNOWN op=%lu\r\n", (unsigned long)seq, (unsigned long)op);
+    }
+    g_ap510_cm4_probe.seq = 0U;
+}
 
 static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
     if (evt == NULL)
@@ -171,6 +244,7 @@ uint32_t ap510_ble_connection_count(void) {
  * Drains up to BLE_MINI_KDP_MAX_CHUNKS_PER_PASS kdp_stream chunks as KDP
  * chunk notifications; see src/ble_mini_kdp.h for the back-pressure rules. */
 void ble_mini_host_poll(void) {
+    ap510_ble_poll_cm4_probe();
     (void)ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
 }
 

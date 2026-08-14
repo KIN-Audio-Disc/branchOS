@@ -21,6 +21,15 @@
 #define HCI_LE_SUBEVT_ENHANCED_CONN 0x0A
 #define HCI_LE_SUBEVT_LTK_REQUEST 0x09
 
+/* Flow-control drain between HCI commands (BLE_MIGRATION.md §3, root cause
+ * #2): the BTDM v1.4.0 controller holds only 1-3 HCI commands in its buffer,
+ * so each init/advertising command is followed by a bounded drain that lets
+ * ipc_rx_task (pri 4) deliver the command-complete before the next command
+ * is sent — parity with Cordio, which waits for every command-complete.
+ * hci_drain_events() is a no-op under MINI_BLE_HOST_TEST, so the host suite
+ * keeps its async mock path. */
+#define HCI_CMD_DRAIN_MS 25
+
 #include <stdio.h>
 #include <string.h>
 
@@ -57,8 +66,8 @@ static bool s_initialized;
 
 static struct {
     uint16_t handle;
-    uint8_t  addr_type;
-    uint8_t  addr[6];
+    uint8_t addr_type;
+    uint8_t addr[6];
     bool in_use;
 } s_conns[MAX_CONN];
 
@@ -530,40 +539,97 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
      * The mock has no controller state to reset; skip the sync round-trips
      * and keep the async setup commands below. */
 #else
-    /* Skip the HCI reset (0x0C03): the controller is already reset after RSS
-     * boot + IPC bind, and a raw reset re-boots it (~7 s — measured on the
-     * BTDM v1.4.0 controller), which blows any sane sync timeout. The async
-     * setup commands below are enough for a freshly booted controller. */
+    /* Full HCI reset before LE setup: a freshly RSS-booted controller needs
+     * the explicit reset to reach a known HCI state before advertising is
+     * accepted (parity with the Cordio DM bring-up, which resets first). The
+     * reset re-boots the controller firmware (~7 s), hence the 9 s timeout. */
+    (void)hci_reset();
+
+    /* After reset, send the Ambiq NVDS vendor command (0xFC80) to persist
+     * the controller BD address, LPCLK drift, wakeup times, and sleep
+     * configuration.  240-byte payload extracted from the Cordio
+     * nvds_data[] static (hci_drv_510L_radio.c).
+     *
+     * Must run AFTER hci_reset(): the reset clears the controller RAM, and
+     * NVDS written before reset would be discarded.  In Cordio's
+     * hciCoreResetSequence the equivalent commands (NVDS → LL Feature →
+     * TX Power → Reset + BD Address) are sequenced with the BD-address
+     * update following the reset, so the controller boots with a valid
+     * identity from the start.
+     *
+     * Without this the controller rejects LE Set Advertising Data (0x2008)
+     * and LE Set Scan Response Data (0x2009) with HCI status 0x12 because
+     * the HCI dispatcher passes node+0xa (the msg size field, opcode_hi=0x20
+     * for LE commands) as the handler payload pointer — the handler reads
+     * 0x20 > 0x1f and returns Invalid HCI Command Parameters.  The NVDS
+     * handler (vendor opcode) does not run through that dispatch path and
+     * succeeds regardless.  After NVDS is stored, the controller uses cached
+     * defaults and advertises without needing 0x2008/0x2009. */
+    {
+        static const uint8_t nvds[240] = {
+            0x53, 0x44, 0x56, 0x4e, 0x22, 0x06, 0x06, 0x01, 0x48, 0x88, 0x66, 0x44, 0x02, 0x06,
+            0x07, 0x59, 0x06, 0x0d, 0x01, 0xf4, 0x0e, 0x03, 0x20, 0x02, 0x03, 0x20, 0x02, 0x06,
+            0x20, 0x02, 0x06, 0x0f, 0x01, 0x06, 0x11, 0x03, 0x01, 0x06, 0x51, 0x01, 0x04, 0x06,
+            0x2f, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x06, 0x10, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00,
+        };
+        hci_send_cmd_sync(0xFC80, nvds, sizeof(nvds), NULL, 5000);
+        hci_drain_events(HCI_CMD_DRAIN_MS);
+    }
+
     uint8_t evt_mask[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
     hci_le_set_event_mask(evt_mask);
+    /* Flow control: let the controller drain its command buffer before the
+     * next command (see HCI_CMD_DRAIN_MS). */
+    hci_drain_events(HCI_CMD_DRAIN_MS);
 
     hci_le_read_buffer_size(NULL, NULL);
 #endif
 
-    uint8_t random_addr[6] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB};
+    uint8_t random_addr[6] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xCD};
     hci_le_set_random_addr(random_addr);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
 
     /* ---- BR/EDR: enable page scan so device is discoverable ---- */
     /* Class of Device: Major Service=Audio, Major Class=Audio/HiFi (0x200428) */
     hci_write_class_of_device(0x200428);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
     /* Page scan: interval=0x0800 (1.28s), window=0x0012 (11.25ms) */
     hci_write_page_scan_activity(0x0800, 0x0012);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
     /* Enable page scan (bit 1) */
     hci_write_scan_enable(HCI_SCAN_PAGE);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
 
     /* ---- P2 KDP mirror + Device Information services (BLE_MIGRATION.md
      * §1.3, full Cordio parity: Status …1001 read+notify, Command …1002
      * read/write ENC 20 B fixed with echo, KDP chunk …1003 notify). ---- */
     static const gatt_attr_def_t kdp_attrs[] = {
-        {0x2800, mini_ble_adv_uuid128, 0x0000, 0, 0, NULL, NULL},                           /* 0x0001 */
-        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                             /* 0x0002 */
-        {0x0000, status_uuid128, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY, 0, read_status_report, NULL}, /* 0x0003 */
-        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},              /* 0x0004 */
-        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                             /* 0x0005 */
-        {0x0000, command_uuid128, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE | GATT_PERM_READ_ENC | GATT_PERM_WRITE_ENC, 20, NULL, NULL}, /* 0x0006 */
-        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                             /* 0x0007 */
-        {0x0000, kdp_chunk_uuid128, 0x0000, GATT_PERM_NOTIFY, 0, NULL, NULL},                 /* 0x0008 */
-        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},              /* 0x0009 */
+        {0x2800, mini_ble_adv_uuid128, 0x0000, 0, 0, NULL, NULL}, /* 0x0001 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                 /* 0x0002 */
+        {0x0000, status_uuid128, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY, 0, read_status_report,
+         NULL},                                                                  /* 0x0003 */
+        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL}, /* 0x0004 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                /* 0x0005 */
+        {0x0000, command_uuid128, 0x0000,
+         GATT_PERM_READ | GATT_PERM_WRITE | GATT_PERM_READ_ENC | GATT_PERM_WRITE_ENC, 20, NULL,
+         NULL},                                                                  /* 0x0006 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                /* 0x0007 */
+        {0x0000, kdp_chunk_uuid128, 0x0000, GATT_PERM_NOTIFY, 0, NULL, NULL},    /* 0x0008 */
+        {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL}, /* 0x0009 */
     };
     static gatt_service_t kdp_svc = {
         .service_handle = 0x0001,
@@ -627,41 +693,56 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
     if (interval < 32)
         interval = 32;
 
-    /* Advertising data: flags (LE General Discoverable | BR/EDR Not
-     * Supported) + the 128-bit KDP service UUID so the advertisement is
-     * discoverable by name and by service (gap 2.1 in BLE_MIGRATION.md). */
+    /* Advertising data: flags (LE General Discoverable) + the 128-bit KDP
+     * service UUID so the advertisement is discoverable by name and by
+     * service.  Cordio parity: zero-padded to 31 bytes (HCI_ADV_DATA_LEN). */
     uint8_t adv_data[31];
     uint8_t adv_len = 0;
     adv_data[adv_len++] = 0x02; /* AD length */
     adv_data[adv_len++] = 0x01; /* AD type: Flags */
-    adv_data[adv_len++] = 0x06; /* LE General Discoverable | BR/EDR Not Supported */
+    adv_data[adv_len++] = 0x04; /* LE General Discoverable */
     adv_data[adv_len++] = 0x11; /* AD length (1 + 16) */
     adv_data[adv_len++] = 0x07; /* AD type: Complete List of 128-bit Service UUIDs */
     memcpy(&adv_data[adv_len], mini_ble_adv_uuid128, sizeof(mini_ble_adv_uuid128));
     adv_len += (uint8_t)sizeof(mini_ble_adv_uuid128);
 
-    int ret = hci_le_set_adv_data(adv_data, adv_len);
+    int ret = hci_le_set_adv_params(interval, interval, 0, 1, 0, NULL, 0x07, 0);
     if (ret != 0)
         return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
 
-    /* Scan response: complete local name (the name stored by
-     * mini_ble_init()). */
+    /* Pad adv data to exactly 31 bytes with zeros — Cordio parity.
+     * Cordio's HciLeSetAdvDataCmd zero-fills to HCI_ADV_DATA_LEN (31)
+     * so the HCI param_len is always 32.  1:1 format match. */
+    uint8_t padded_adv[31];
+    memset(padded_adv, 0, sizeof(padded_adv));
+    memcpy(padded_adv, adv_data, adv_len < 31 ? adv_len : 31);
+    ret = hci_le_set_adv_data(padded_adv, 31);
+    if (ret != 0)
+        return MINI_BLE_ERR_HCI;
+    /* Flow control between the advertising commands (see HCI_CMD_DRAIN_MS):
+     * each one must be acknowledged by the controller before the next is
+     * sent, or the burst overflows the controller's HCI command buffer and
+     * the trailing commands are dropped (root cause #2). */
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+
+    /* Scan response: complete local name, padded to 31 bytes (Cordio parity). */
     if (s_adv_name_len > 0) {
-        uint8_t scan_rsp[MINI_BLE_ADV_NAME_MAX + 2];
+        uint8_t scan_rsp[31];
+        memset(scan_rsp, 0, sizeof(scan_rsp));
         scan_rsp[0] = (uint8_t)(s_adv_name_len + 1); /* AD length */
         scan_rsp[1] = 0x09;                          /* AD type: Complete Local Name */
         memcpy(&scan_rsp[2], s_adv_name, s_adv_name_len);
-        ret = hci_le_set_scan_rsp_data(scan_rsp, (uint8_t)(s_adv_name_len + 2));
+        ret = hci_le_set_scan_rsp_data(scan_rsp, 31);
         if (ret != 0)
             return MINI_BLE_ERR_HCI;
+        hci_drain_events(HCI_CMD_DRAIN_MS);
     }
 
-    ret = hci_le_set_adv_params(interval, interval, 0, 0, 0, NULL, 0x07, 0);
-    if (ret != 0)
-        return MINI_BLE_ERR_HCI;
     ret = hci_le_set_adv_enable(true);
     if (ret != 0)
         return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
     if (s_app_cb) {
         mini_ble_evt_t evt;
         memset(&evt, 0, sizeof(evt));
@@ -675,6 +756,7 @@ mini_ble_err_t mini_ble_adv_stop(void) {
     int ret = hci_le_set_adv_enable(false);
     if (ret != 0)
         return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
     if (s_app_cb) {
         mini_ble_evt_t evt;
         memset(&evt, 0, sizeof(evt));
