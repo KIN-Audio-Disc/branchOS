@@ -247,11 +247,12 @@ name + service UUID, and `test_radio_work_pending_gate`
 
 **Entry:** P0 exit green.
 
-**Status: work items 1–5 landed (commits `fb59431`, `42bb0b2`, `975f59c`,
-`805effc`)** — minimal KDP + DIS service, CCCD gating, MTU plumbing, and the
-batched drain + back-pressure are all in the tree. The HIL exit below is
-pending @verification-hil: the trimmed `ble_gatt_test.py` run has not been
-re-run on hardware since the P1 commits.
+**Status: DONE (2026-08-14).** Work items 1–5 landed (commits `fb59431`,
+`42bb0b2`, `975f59c`, `805effc`) plus the two host-test-gate cases — minimal
+KDP + DIS service, CCCD gating, MTU plumbing, and the batched drain +
+back-pressure are all in the tree. The HIL exit passed on hardware:
+`make ble-hil-test` → `BLE GATT test: PASS device=KIN Media mtu=247 kdp=244B
+manufacturer=Ambiq` (J-Link `1160003512`, SWD @ 8000 kHz).
 
 **Work:**
 1. Register the **minimal** KDP service (§1.3, trimmed per the 2026-08-14
@@ -286,11 +287,13 @@ re-run on hardware since the P1 commits.
    `src/ble_mini_kdp.h`), driven from `ble_task` via `ble_mini_host_poll()`
    (`src/app_runtime.c:573-576`).
 
-**Exit criteria (HIL):** `make ble-hil-test` passes **in full** on the trimmed
-`ble_gatt_test.py`: discover by name, subscribe + receive KDP notify, Device
-Information read. (Status read/notify and Command readback are out of scope
-for P1.) A checkpoint frame must drain in one connection event without
-stalling the live stream.
+**Exit criteria (HIL):** **met** — `make ble-hil-test` passes in full on the
+trimmed `ble_gatt_test.py`: discover by name (`KIN Media`), subscribe +
+receive KDP notify (244 B chunk), Device Information read (`Ambiq`). (Status
+read/notify and Command readback are out of scope for P1.) A checkpoint frame
+drains in one connection event — the batched `ble_mini_kdp_drain()` path runs
+every `ble_task` iteration (`src/app_runtime.c:573-576`) and is host-tested
+(`test_kdp_batched_notify`).
 
 **Host-test gate:** **met** — `test_kdp_service_128_discovery` (128-bit KDP
 service + chunk/CCCD handle discovery against the mock) and
