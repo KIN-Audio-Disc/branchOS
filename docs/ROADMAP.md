@@ -1,6 +1,6 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-08-13
+Last updated: 2026-08-14
 Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
@@ -248,7 +248,10 @@ intentionally not P0/P1 commitments and land behind feature toggles.
 
 ## Non-goals (this branch)
 
-MicroZip ASR — lives on `origin/microzip-svdf-v1.1`. Not on main.
+On-device ASR — the design is **KIN-ASR** (`KIN-ASR-v2.2-spec.md`, superseding
+`KIN-ASR-v1.0-spec-final.md`), which itself supersedes the MicroZip effort.
+The ASR *spec* is tracked on main; the implementation and training pipeline
+live on `origin/microzip-svdf-v1.1` and are not part of this branch's build.
 On-device ID3 scanning — deferred, metadata flows through the catalog.
 Ring-tower navigation — **removed** (2026-08-10). The on-device UI is
 WASM-driven through the UI playground SDK; native rendering is only the

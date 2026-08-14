@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-13
+Last updated: 2026-08-14
 
 ## Platform
 
@@ -52,9 +52,12 @@ Last updated: 2026-08-13
 | **DONE** | Host verification | `test_audio_cmd_aot` runs the same generated test case on the host (ASan/UBSan) plus a two-run determinism check |
 | PENDING | Real audio-NN models | KWS/sound-classification models through the same pipeline into the audio service |
 
-### MicroZip ASR — on `microzip-svdf-v1.1` branch only
+### KIN-ASR (on-device speech-to-text) — spec on main, pipeline on `microzip-svdf-v1.1`
 
-This branch contains the KIN foundation only. The ASR pipeline lives at
+The on-device ASR design is **KIN-ASR** (`KIN-ASR-v2.2-spec.md`, superseding
+`KIN-ASR-v1.0-spec-final.md`), which itself supersedes the MicroZip effort
+(`MicroZip-SVDF v1.1`, `MicroZip-SVDF ASR v1.0`, `MicroZip-MVE v2026.1`). The
+spec is tracked on main; the implementation and training pipeline live at
 `origin/microzip-svdf-v1.1`: frontend, executor, decoder, RTT bridge,
 Phase 0 validated at 358.3 MMAC/s, training code, keyword spotting.
 Trained weights and WER baseline are pending.
@@ -182,7 +185,8 @@ ISO/system-table dispatch, not host HCI opcodes). See
 
 ## Training Status
 
-All ASR training work lives on `origin/microzip-svdf-v1.1`. This branch
+All ASR training work lives on `origin/microzip-svdf-v1.1`; the on-device
+design is spec'd on main as **KIN-ASR** (`KIN-ASR-v2.2-spec.md`). This branch
 is focused on the KIN music player and audio DSP pipeline.
 
 ## Known Issues
