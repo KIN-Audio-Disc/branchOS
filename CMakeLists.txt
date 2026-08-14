@@ -290,7 +290,8 @@ if(AP510_ENABLE_BLE)
     if(AP510_BLE_HOST STREQUAL "miniBLE")
         # miniBLE host (docs/BLE_MIGRATION.md §3 P0): standalone LE host +
         # raw-register transport. No ble_peripheral.c/bond_store.c, no
-        # nsx_ble_compat.h forced include, no sbrk compile (all Cordio-only).
+        # nsx_ble_compat.h forced include (those are Cordio-only). sbrk.c is
+        # still compiled (shared block below): the app's dr_mp3 decoder needs a heap.
         target_sources(ap510dl_template PRIVATE
             src/ble_mini_host.c
         )
@@ -309,12 +310,16 @@ if(AP510_ENABLE_BLE)
         target_compile_options(ap510dl_template PRIVATE
             -include "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
         )
-        # sbrk is required by Cordio attribute allocation; compile directly so the
-        # bounded heap implementation wins over the prebuilt HAL's weak stub.
-        target_sources(ap510dl_template PRIVATE
-            "${CMAKE_CURRENT_LIST_DIR}/vendor/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c"
-        )
     endif()
+
+    # sbrk provides the heap for BOTH hosts. It is not Cordio-specific: the
+    # app's dr_mp3 decoder (audio_player.c -> drmp3__malloc_default) calls
+    # malloc, and without a bounded heap the newlib _sbrk writes past SRAM
+    # (the miniBLE P0 image HardFaulted on exactly this). Compile directly so
+    # the bounded heap wins over the prebuilt HAL's weak stub.
+    target_sources(ap510dl_template PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/vendor/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c"
+    )
 endif()
 
 if(AP510_ENABLE_NEMAGFX)

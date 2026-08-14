@@ -5,21 +5,26 @@
 
 #include <string.h>
 
-/* CM55 IPC register map — hardcoded from Apollo510L TRM */
-#define CM55IPC_BASE 0x4002F000UL
+/* CM55 IPC register map — Apollo510L CM55IPC_Type (apollo510L.h, base
+ * 0x40034000): M2DDATA@0x00 (CM55→CM4 write), D2MDATA@0x04 (CM4→CM55 read),
+ * STATUS@0x08, D2MERROR@0x18. The earlier 0x4002F000 / status@0x00 map was
+ * wrong and HardFaulted on boot (precise bus error, BFAR=0x4002f000). */
+#define CM55IPC_BASE 0x40034000UL
 #define REG(base, off) (*(volatile uint32_t *)((base) + (off)))
 
-#define IPC_STATUS REG(CM55IPC_BASE, 0x000)
+#define IPC_M2DDATA REG(CM55IPC_BASE, 0x000)
 #define IPC_D2MDATA REG(CM55IPC_BASE, 0x004)
-#define IPC_M2DDATA REG(CM55IPC_BASE, 0x008)
-#define IPC_D2MERROR REG(CM55IPC_BASE, 0x00C)
+#define IPC_STATUS REG(CM55IPC_BASE, 0x008)
+#define IPC_D2MERROR REG(CM55IPC_BASE, 0x018)
 
+/* STATUS bit layout (CM55IPC_STATUS): D2M FIFO state bits 0-1, M2D FIFO
+ * state bits 9-10, pending counts are 6-bit fields [8:3] / [17:12]. */
 #define STATUS_D2MEMPTY (1UL << 0)
 #define STATUS_D2MFULL (1UL << 1)
-#define STATUS_M2DEMPTY (1UL << 4)
-#define STATUS_M2DFULL (1UL << 5)
-#define STATUS_D2MPEND (1UL << 8)
-#define STATUS_M2DPEND (1UL << 9)
+#define STATUS_M2DEMPTY (1UL << 9)
+#define STATUS_M2DFULL (1UL << 10)
+#define STATUS_D2MPEND (0x3FUL << 3)
+#define STATUS_M2DPEND (0x3FUL << 12)
 
 #define IPC_SIGNAL_HCI 0xA868
 #define IPC_SIGNAL_D2M 0xA869

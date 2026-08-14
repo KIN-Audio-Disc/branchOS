@@ -292,8 +292,11 @@ bond-store round-trip through the host-agnostic interface (reuse
    (8 × 16 B + 4 × 32 B + 6 × 64 B + 14 × 512 B ≈ 7.7 KiB, plus pool
    descriptors) and the OpenAMP buffers from BSS. Re-verify the FreeRTOS heap
    budget (ns_ble used `pvPortMalloc`; miniBLE is no-malloc).
-3. Remove the `-include nsx_ble_compat.h` forced include and the
-   `sbrk.c` compile (both exist only for Cordio/ns-ble).
+3. Remove the `-include nsx_ble_compat.h` forced include (Cordio-only).
+   **Keep** `sbrk.c`: it is the bounded heap the *app* needs — the dr_mp3
+   decoder (`audio_player.c` → `drmp3__malloc_default` → `malloc`) allocates
+   in both hosts, and dropping it HardFaulted the miniBLE P0 image (imprecise
+   bus error in `_malloc_r`).
 4. Run the full suite: `make test` (host), `make build-ble`, `make ble-hil-test`,
    `make sbom` (inventory must show no cordio/openamp/uecc).
 
