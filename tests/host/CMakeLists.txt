@@ -120,11 +120,22 @@ add_executable(test_miniBLE
     "${PROJECT_ROOT}/ports/miniBLE/sbc.c"
     "${PROJECT_ROOT}/ports/miniBLE/a2dp_sink.c"
     "${PROJECT_ROOT}/ports/miniBLE/miniBLE.c"
+    # miniBLE.c now reaches into the app KDP layer: the MTU-change path calls
+    # kdp_stream_set_mtu() and the P1 drain-under-test is ble_mini_kdp.c, so
+    # the whole stream producer/consumer chain links in (the lock is stubbed
+    # below — the suite is single-threaded and links neither FreeRTOS nor
+    # pthreads).
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/ble_mini_kdp.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kdp_lock_stub.c"
     "${PROJECT_ROOT}/tests/host/stubs/radio_mini_mock.c"
     "${PROJECT_ROOT}/tests/test_miniBLE.c"
 )
 target_include_directories(test_miniBLE PRIVATE
     "${PROJECT_ROOT}/ports/miniBLE"
+    "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/tests/host/stubs"
 )
 target_compile_definitions(test_miniBLE PRIVATE MINI_BLE_HOST_TEST=1)

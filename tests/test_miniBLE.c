@@ -8,9 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ble_mini_kdp.h"
 #include "gatt_mini.h"
 #include "hci_mini.h"
 #include "iso_codec.h"
+#include "kdp_stream.h"
 #include "le_audio_services.h"
 #include "miniBLE.h"
 #include "mini_cig.h"
@@ -506,6 +508,13 @@ static void test_gatt_write_cccd(void) {
 
 static void test_gatt_notify(void) {
     test_gatt_setup();
+    gatt_mini_register_service(
+        &(gatt_service_t){.service_handle = 0x0001, .num_attrs = 6, .attrs = test_attrs});
+    /* CCCD gate (P1): gatt_mini_send_notify() only fires when the client has
+     * subscribed. Subscribe notify (0x0001) on the CCCD at value handle + 1
+     * (0x0004) first so the gated send actually goes out. */
+    uint8_t cccd[] = {0x12, 0x04, 0x00, 0x01, 0x00};
+    gatt_mini_process_acl(0x0042, cccd, sizeof(cccd));
     uint8_t data[] = {0xAA, 0xBB};
     int ret = gatt_mini_send_notify(0x0042, 0x0003, data, 2);
     ASSERT_EQ(ret, 0);
@@ -623,6 +632,13 @@ static void test_gatt_long_write(void) {
 
 static void test_gatt_indicate(void) {
     test_gatt_setup();
+    gatt_mini_register_service(
+        &(gatt_service_t){.service_handle = 0x0001, .num_attrs = 6, .attrs = test_attrs});
+    /* CCCD gate (P1): gatt_mini_send_indicate() only fires when the client
+     * has subscribed. Subscribe indicate (0x0002) on the CCCD at value
+     * handle + 1 (0x0004) first so the gated send actually goes out. */
+    uint8_t cccd[] = {0x12, 0x04, 0x00, 0x02, 0x00};
+    gatt_mini_process_acl(0x0042, cccd, sizeof(cccd));
     uint8_t data[] = {0x11, 0x22, 0x33};
     int ret = gatt_mini_send_indicate(0x0042, 0x0003, data, 3);
     ASSERT_EQ(ret, 0);
@@ -902,9 +918,19 @@ static void assert_no_sink_ase_notify(int start) {
     }
 }
 
+/* Subscribe to Sink ASE notifications (P1 CCCD gate): write 0x0001 to the
+ * Sink ASE CCCD at handle 0x0023 (Sink ASE value 0x0022 + 1) through the
+ * real GATT write path, so the gated gatt_mini_send_notify() actually
+ * transmits the state-change notifications the ASE tests assert. */
+static void ase_subscribe_sink_notify(void) {
+    uint8_t cccd[] = {0x12, 0x23, 0x00, 0x01, 0x00};
+    gatt_mini_process_acl(0x0042, cccd, sizeof(cccd));
+}
+
 static void test_ase_transitions(void) {
     test_gatt_setup();
     le_audio_services_init();
+    ase_subscribe_sink_notify();
     mini_cig_init();
     mini_iso_init();
 
@@ -992,6 +1018,7 @@ static void test_ase_transitions(void) {
 static void test_ase_invalid_transitions(void) {
     test_gatt_setup();
     le_audio_services_init();
+    ase_subscribe_sink_notify();
     mini_cig_init();
     mini_iso_init();
 
@@ -1114,6 +1141,7 @@ static void test_ase_invalid_transitions(void) {
 static void test_ase_update_metadata(void) {
     test_gatt_setup();
     le_audio_services_init();
+    ase_subscribe_sink_notify();
     mini_cig_init();
     mini_iso_init();
 
@@ -1136,6 +1164,7 @@ static void test_ase_update_metadata(void) {
 static void test_ase_long_config_pdu(void) {
     test_gatt_setup();
     le_audio_services_init();
+    ase_subscribe_sink_notify();
     mini_cig_init();
     mini_iso_init();
 
