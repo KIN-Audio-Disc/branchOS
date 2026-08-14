@@ -4,11 +4,11 @@
 # "cordio"):
 #   cordio   -> the vendored Cordio WSF/ble-host + Ambiq OpenAMP transport
 #               (ap510_ble_stack, exactly as before — docs/BLE_MIGRATION.md)
-#   miniBLE  -> the standalone miniBLE host (ports/miniBLE/): zero Cordio /
-#               WSF / ns-ble / OpenAMP / uECC sources are compiled. The
-#               raw-register transport radio_mini.c is built unconditionally
-#               by ports/miniBLE/CMakeLists.txt, which is what we want.
-if(NOT AP510_BLE_HOST STREQUAL "miniBLE")
+#   miniBLE  -> the standalone miniBLE host (ports/miniBLE/). The transport
+#               (am_devices_510L_radio.c + OpenAMP static vrings) is shared;
+#               only the host stack differs.
+#
+# The SDK/OpenAMP source lists below are shared by both hosts.
 set(AP510_BLE_CORDIO_ROOT
     "${CMAKE_CURRENT_LIST_DIR}/../vendor/cordio/cordio")
 set(AP510_BLE_UECC_ROOT
@@ -91,6 +91,7 @@ set(AP510_BLE_VENDOR_SOURCES
     "${AP510_BLE_SDK_ROOT}/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_vs_510L_radio.c"
     "${AP510_BLE_WRAPPER_ROOT}/src/ns_ble.c"
 )
+if(NOT AP510_BLE_HOST STREQUAL "miniBLE")
 add_library(ap510_ble_stack STATIC
     ${AP510_BLE_LOCAL_SOURCES}
     ${AP510_BLE_VENDOR_SOURCES}
@@ -168,22 +169,49 @@ set_source_files_properties(
 else()
     # ---- miniBLE host stack (ports/miniBLE/) -------------------------------
     # The miniBLE CMakeLists defines a `miniBLE` STATIC library (radio_mini.c
-    # included unconditionally — the raw-register transport). Inherit the SoC
-    # compile flags so the library is built for the same Cortex-M55 ABI as the
-    # app, and keep the host-test warning parity (-Wall -Wextra -Wpedantic).
+    # included unconditionally — the transport adapter over the Ambiq radio
+    # driver). Inherit the SoC compile flags for the Cortex-M55 ABI and keep
+    # host-test warning parity.
     add_subdirectory(
         "${CMAKE_CURRENT_LIST_DIR}/../ports/miniBLE"
         "${CMAKE_CURRENT_BINARY_DIR}/miniBLE")
-    # ap510::hal provides the HAL include dirs (mcu/apollo510L/hal) radio_mini.c
-    # now needs for am_hal_pwrctrl / am_hal_ipc_mbox, plus board_flags + cmsis_core
-    # transitively. The HAL objects themselves are already in the final link
-    # (ap510_bsp -> ap510::hal).
     target_link_libraries(miniBLE PUBLIC ap510::board_flags ap510::hal)
     target_compile_options(miniBLE PRIVATE -Wall -Wextra -Wpedantic -Werror)
     # GCC -O3 object-size analysis false positives on VLA-backed memcpy in
     # the pre-existing BR/EDR sources (sdp_client.c / l2cap_classic.c —
-    # compile/link-only components, BLE_MIGRATION.md §1.2). Suppressed at
-    # library level because source properties set here cannot reach the
-    # subdirectory's target; -Werror stays on for every other warning class.
+    # compile/link-only components, BLE_MIGRATION.md §1.2).
     target_compile_options(miniBLE PRIVATE -Wno-array-bounds -Wno-stringop-overflow)
+
+    # ---- transport: Ambiq radio driver + OpenAMP static vrings -------------
+    # radio_mini.c adapts miniBLE onto am_devices_510L_radio.c (proven init:
+    # RSS bootup, CM4 wakeup, SHM-config handshake, IPCINIT wait) + the OpenAMP
+    # ipc_service/rpmsg/static-vring stack. The rpmsg layer is retained for
+    # now because am_devices_510L_radio.c's data path is written against it;
+    # dropping rpmsg is a post-P0 optimization (rewrite its data path onto
+    # ipc_static_vrings.c directly).
+    add_library(ap510_ble_transport_mini STATIC
+        ${AP510_BLE_OPENAMP_SOURCES}
+        "${AP510_BLE_SDK_ROOT}/devices/am_devices_510L_radio.c"
+    )
+    target_include_directories(ap510_ble_transport_mini PUBLIC
+        "${AP510_BLE_OPENAMP_ROOT}"
+        "${AP510_BLE_OPENAMP_ROOT}/apps/ipc_service/backends"
+        "${AP510_BLE_OPENAMP_ROOT}/apps/ipc_service/include/ipc"
+        "${AP510_BLE_OPENAMP_ROOT}/lib/include"
+        "${AP510_BLE_OPENAMP_ROOT}/lib/include/internal"
+        "${AP510_BLE_OPENAMP_ROOT}/lib/include/openamp"
+        "${AP510_BLE_OPENAMP_ROOT}/lib/rpmsg"
+        "${AP510_BLE_OPENAMP_ROOT}/libmetal/lib/system/freertos/apollo510L"
+    )
+    target_link_libraries(ap510_ble_transport_mini PUBLIC
+        ap510::board_flags ap510::hal ap510::bsp ap510::freertos
+    )
+    target_compile_definitions(ap510_ble_transport_mini PRIVATE VIRTIO_USE_DCACHE)
+    set_source_files_properties(
+        ${AP510_BLE_OPENAMP_SOURCES}
+        "${AP510_BLE_SDK_ROOT}/devices/am_devices_510L_radio.c"
+        PROPERTIES COMPILE_OPTIONS "-w"
+    )
+
+    target_link_libraries(miniBLE PUBLIC ap510_ble_transport_mini)
 endif()
