@@ -345,11 +345,10 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
      * The mock has no controller state to reset; skip the sync round-trips
      * and keep the async setup commands below. */
 #else
-    hci_cmd_complete_t rsp;
-    ret = hci_send_cmd_sync(0x0C03, NULL, 0, &rsp, 2000);
-    if (ret != 0)
-        return MINI_BLE_ERR_HCI;
-
+    /* Skip the HCI reset (0x0C03): the controller is already reset after RSS
+     * boot + IPC bind, and a raw reset re-boots it (~7 s — measured on the
+     * BTDM v1.4.0 controller), which blows any sane sync timeout. The async
+     * setup commands below are enough for a freshly booted controller. */
     uint8_t evt_mask[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
     hci_le_set_event_mask(evt_mask);
 

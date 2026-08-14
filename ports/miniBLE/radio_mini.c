@@ -12,10 +12,23 @@
 
 #include <string.h>
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include "am_devices_510L_radio.h"
 
 static radio_mini_rx_cb_t s_hci_cb;
 static radio_mini_rx_cb_t s_sys_cb;
+
+/* The OpenAMP SHM buffer the transport's static vrings live in. Placed in the
+ * .shared section (SHARED_SRAM) exactly like the Cordio path's g_pui32IpcShm
+ * (ns_ble.c). Without this, g_sIpcBackend.shm_addr stays 0 and the transport
+ * writes to address 0 -> imprecise bus fault. */
+AM_SHARED_RW uint32_t g_radio_mini_shm[AM_DEVICES_510L_RADIO_IPC_SHM_DEFAULT_SIZE / sizeof(uint32_t)] __attribute__((aligned(32)));
+static am_devices_510L_radio_ipc_shm_t s_ipc_shm = {
+    .ui32IpcShmAddr = (uint32_t)g_radio_mini_shm,
+    .ui32IpcShmSize = sizeof(g_radio_mini_shm),
+};
 
 /* RX from the controller arrives H4-framed ([type][payload]) on the RADIO
  * module. miniBLE's hci_mini_radio_rx parses data[0] as the H4 type, so pass
@@ -30,6 +43,11 @@ static bool radio_mini_rx_wrapper(uint8_t *data, uint16_t size) {
 int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
     s_hci_cb = hci_cb;
     s_sys_cb = sys_cb;
+
+    /* Tell the driver where the shared vring memory lives before init — the
+     * Cordio path does this in ns_ble.c (am_devices_510L_radio_ipc_shm_init)
+     * ahead of am_devices_510L_radio_init(). */
+    (void)am_devices_510L_radio_ipc_shm_init(&s_ipc_shm);
 
     if (am_devices_510L_radio_init() != AM_DEVICES_510L_RADIO_STATUS_SUCCESS) {
         return -1;
@@ -46,8 +64,11 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
 }
 
 void radio_mini_poll(void) {
-    /* RX is ISR/task-driven inside the Ambiq driver (ipc_rx_task); there is
-     * no pollable FIFO to drain. */
+    /* RX is ISR/task-driven inside the Ambiq driver (ipc_rx_task, priority 4
+     * — same as ble_task). Yield so that task can run and deliver the RX
+     * callback; a busy sync-wait (hci_send_cmd_sync) otherwise starves it and
+     * the command-complete never arrives. */
+    taskYIELD();
 }
 
 bool radio_mini_work_pending(void) {
