@@ -34,6 +34,27 @@ Plus: Earnings-22 is CC BY-SA 4.0 (not "unverified"), Common Voice left HuggingF
 October 2025, six corpora sit on both the training and eval lists with no gate excluding
 their test splits, and no text normaliser was pinned. Full trail in §20.5.
 
+**v2.2 trainability pass.** Training cost was made a first-class design axis. Changes
+that alter what gets built:
+
+| # | Was | Now | Why |
+|---|---|---|---|
+| 13 | C6: frame-level KL is mandatory | **C6 amended — frame-KL is ablation-gated (KD1)**; sequence distillation stays locked | §11.3 concedes Teacher B needs an encoder no one has released (causal, 160 ms lookahead, **12.5 Hz**). An unbounded project was gating the build to enable one loss term. |
+| 14 | Teacher A: "Whisper large-v3 or Parakeet TDT" | **Parakeet TDT 0.6B v3 is the default**, Whisper the fallback | RTFx **3330 vs 146** at **6.32% vs 7.44%** WER — 23× faster *and* more accurate. Pseudo-labelling: 12.3 days → ~13 h. §11.2.5's correlated-error rule already pointed here. |
+| 15 | §13 said pseudo-label + curate = 3–6 days | **Three priced routes**; ladder rungs **warm-started**; critical path **~21 days vs ~45** | The 3–6 days was the pre-audit figure; the correction reached the changelog in this revision but never reached §13's own table. |
+| 16 | §13 had no storage line | **~19.8 TB decoded, ~5–10 TB download**, arithmetic shown | Sharded streaming is mandatory, not stylistic: the decoded corpus does not fit on ordinary hardware. |
+
+| 17 | §13's day figures read as GPU estimates | **They are dataloader estimates** — one D2 epoch is 7.85 PFLOP ≈ **4 min on one A100** | 2–4 days on 8× A100 implies ~5 000 epochs. Precomputed int8 mel (288 GB at D2) replaces per-epoch decode+mel of 1.15 TB. |
+| 18 | Teacher B's cost was "2–4 days" of training | **A live teacher forward is ~67× the student's whole fwd+bwd**; cache **top-8 logits (14.4 GB at D2)** | A ~315 M teacher makes the loop ~98.5% teacher. §13's per-rung figures were never consistent with C6 as written. |
+| 19 | Student runs specified as 8× A100 | **One job per GPU, eight at once**, for everything in §16.1 | DDP all-reduce is 6 MB/step against a microsecond step. §16.1's **14 ablations** had no budget line at all. |
+| 20 | §11.1 said "retrain from scratch" without qualification | **Loss-composition changes retrain; ladder rungs warm-start**; steps 3–4 marked KD1-gated | §13's schedule depends on the distinction and §11.1 did not draw it. |
+
+Also recorded in §13: why discrete speech tokenizers (SpeechTokenizer, WavTokenizer) do
+**not** reduce any of these costs, so the question is not reopened. And a standing
+instruction — **measure per-step time and dataloader wait before optimising anything**;
+every figure in §13 is derived rather than observed, which is how "3–6 days" survived two
+audits.
+
 **v2.1 (2026-08-14) — post-audit revision.** v2.0 was audited against the literature
 and by execution before any of it was built. Both audits found the architecture sound
 and the core arithmetic exact, and found four load-bearing mistakes on top of it. This
@@ -106,7 +127,7 @@ implementation. Changing one requires a spec amendment with a recorded rationale
 | C3 | Hand-written MVE kernels | **exactly 2** (§5.2) | Buys the recurrence and the int4 rotation; nothing else. |
 | C4 | Everything else maps to verified `ns-cmsis-nn` | mandatory | v1.0 §4 API surface. Prime directive 1. |
 | C5 | Arithmetic | **integer only**, float API disabled | Unchanged from v1.0. |
-| C6 | Distillation | **full** — sequence pseudo-labels + frame-level KL | §11.3. Largest single accuracy-per-parameter lever available. |
+| C6 | Distillation | **sequence pseudo-labels mandatory; frame-level KL ablation-gated (KD1)** | §11.3. **Amended v2.2.** Sequence distillation is the largest accuracy-per-parameter lever and stays locked. Frame-level KL requires Teacher B, and §11.3 concedes no pretrained encoder outputs at 12.5 Hz — so it is an encoder-modification project of unbounded duration sitting on the critical path to enable one loss term. It must earn its cost before it gates the build. |
 | C7 | Encoder recurrence | **gated diagonal SSM** (§6.3), not SVDF | Reverses v1.0 §16. See §2.2. |
 | C8 | Primary decoder | **CTC + pruned n-gram shallow fusion** | §8. Transducer is an evaluated alternative (A4), not a baseline. |
 | C9 | Vocabulary | **512 tokens** (1 blank + 511 unigram wordpieces) | Preserves v1.0 §7.4, §8 machinery. |
@@ -248,6 +269,26 @@ work reports students matching or exceeding the teacher on some sets
 The catch that shapes §11.3: an encoder-decoder teacher has no frame alignment, so it
 can supply sequence-level supervision but **not** frame-level KL. That is why we use
 two teachers, not one.
+
+**Teacher A is Parakeet TDT, not Whisper — and the reason is now twofold (v2.2).**
+§11.2.5's correlated-error constraint already ruled out a Whisper-family Teacher A if it
+is to filter Emilia, whose shipped transcripts *are* Whisper large-v3 output. Throughput
+points the same way and much harder: on the Open ASR Leaderboard,
+`parakeet-tdt-0.6b-v3` runs at **RTFx 3330 with 6.32% WER** against `whisper-large-v3`
+at **RTFx 146 with 7.44%** — roughly **23× faster and more accurate**
+([leaderboard](https://huggingface.co/blog/open-asr-leaderboard)). Over the 172 200 h
+pool on 8 GPUs, two passes, that is **~13 hours instead of 12.3 days**. Regime note, per
+§20.3: RTFx is measured on leaderboard hardware and batching over short-form audio, so
+long-form throughput will differ — but not by a factor that changes the decision.
+
+**Frame-level KL is deferred, not deleted (C6 amended, v2.2).** Distil-Whisper,
+uDistil-Whisper and arXiv:2409.13499 all establish *sequence*-level distillation; none of
+them establishes that a 1.5 M student additionally needs frame-level KL, and §11.3's own
+analysis shows Teacher B cannot be assembled from any released checkpoint. Running the
+early ladder rungs on CTC + sequence pseudo-labels + §8.4 intermediate CTC takes an
+open-ended research task off the critical path and costs nothing if ablation **KD1**
+later says the KL term is worth building. This is the §20.3 rule applied to schedule
+rather than to citations: measure the load-bearing assumption before spending on it.
 
 Licensing, which is load-bearing for a shipped product: Whisper weights are **MIT**;
 NVIDIA Parakeet TDT weights are **CC-BY-4.0**, commercial use permitted with
@@ -1064,9 +1105,20 @@ Ordering matters and is load-bearing. Steps 9–11 in particular must stay last
 2. Add the curated Layer-2 selection at ladder rung D0/D1 (§11.2.4). Retrain from
    scratch. **v2.2: "add the pseudo-labeled corpus" is no longer a single step** — it is
    a ladder whose rungs are climbed only as long as the WER curve rewards it.
-3. Add frame-level KL from Teacher B (§11.3). Retrain from scratch.
-4. Add hidden-state matching. **Phase-1 gate: §3 — the measurement gate, not a
-   threshold.** v2.1 still carried "≤ 9% test-clean" here after §7 had withdrawn it;
+
+   **Retrain-from-scratch applies to a change in loss composition, not to a change in
+   data volume.** D0 is trained from scratch; **every later rung warm-starts from the
+   previous rung's checkpoint**, because the architecture and the loss are identical and
+   only the corpus grew. Steps 3, 4, 6 and 7 add loss terms and *do* retrain. Stated here
+   because §13's schedule depends on it and the earlier wording did not distinguish the
+   two cases.
+3. Add frame-level KL from Teacher B (§11.3). Retrain from scratch. **Conditional as of
+   v2.2 (amended C6): run only if ablation KD1 promotes it.** If KD1 declines, steps 3
+   and 4 are skipped and the sequence continues at step 5 — the §11.3 baseline loss is
+   then the final training objective.
+4. Add hidden-state matching. **Also KD1-gated** — it matches against Teacher B's
+   hidden states and cannot exist without it. **Phase-1 gate: §3 — the measurement gate,
+   not a threshold.** v2.1 still carried "≤ 9% test-clean" here after §7 had withdrawn it;
    that number is derived from a 600 M model and does not apply (§2.3).
 5. Speaker clustering → 16 archetypes; compute correction vectors.
 6. Speaker-adversarial loss (gradient reversal) after the §6.5 injection point.
@@ -1690,13 +1742,27 @@ D0 happened to select, and re-check S3 if ablation D1 moves the mixture. Tracked
 
 An encoder-decoder teacher cannot supply frame-aligned targets. So:
 
-- **Teacher A (sequence).** A strong AED or TDT model — Whisper large-v3 (MIT) or
-  Parakeet TDT (CC-BY-4.0), subject to the §2.4 legal sign-off. Produces
-  pseudo-transcripts for Layer 2. No alignment required.
-- **Teacher B (frame).** A large CTC model **retargeted to our 512-token vocabulary**
-  — take a strong pretrained speech encoder, attach a fresh 512-way CTC head, and
-  fine-tune on Layer 1 until it converges. This is the only way to get frame
-  posteriors in the student's own output space. It is trained once and frozen.
+- **Teacher A (sequence). Default: Parakeet TDT 0.6B v3** (CC-BY-4.0), subject to the
+  §2.4 legal sign-off. Produces pseudo-transcripts for Layer 2. No alignment required.
+  Whisper large-v3 (MIT) is the fallback only. Parakeet is chosen on two independent
+  grounds — §11.2.5's correlated-error constraint, and **RTFx 3330 vs 146 at lower WER**
+  (§2.4), which is what turns pseudo-labelling from a 12.3-day line item into a 13-hour
+  one. Most of the pool ships with transcripts already, so this cost applies only to the
+  genuinely unlabelled residue after §11.2.4's Granary reuse.
+- **Teacher B (frame). Ablation-gated as of v2.2 — do not build this first.** A large
+  CTC model **retargeted to our 512-token vocabulary** — take a strong pretrained speech
+  encoder, attach a fresh 512-way CTC head, and fine-tune on Layer 1 until it converges.
+  This is the only way to get frame posteriors in the student's own output space. It is
+  trained once and frozen.
+
+  **Why it is gated.** The two paragraphs below establish that Teacher B cannot be
+  assembled from anything released: it must be *causal with the student's 160 ms
+  lookahead*, and it must emit at **12.5 Hz**, which no pretrained encoder does. That is
+  an encoder-surgery project of unknown duration, and §13's "2–4 days" only ever costed
+  the fine-tuning, never the surgery. Under amended C6 the early ladder rungs train
+  without it and ablation **KD1** (§16.1) decides whether the frame-KL and hidden-matching
+  terms earn their cost. If KD1 says yes, this becomes the schedule's long pole and should
+  be started in parallel the moment it is promoted — not before.
 
   **Teacher B must be causal, with the student's lookahead (v2.1).** v2.0 said only
   "it runs at our 12.5 Hz output rate so frames align 1:1", and that is wrong twice
@@ -1713,17 +1779,27 @@ An encoder-decoder teacher cannot supply frame-aligned targets. So:
   subsampling, which is not "attach a head and fine-tune" — it changes the encoder.
   Open question 18 half-noticed this and understated it.
 
-Loss:
+Loss — **baseline**, and this is what the early rungs actually train (C6, amended):
 
 ```
 L = L_CTC(pseudo-labels)
-  + λ_kd  · τ² · KL( student ‖ teacher_B ; τ )      [blank-masked, see below]
-  + λ_hid · CosDist( proj(student_stage_C) , teacher_B_hidden )
   + λ_ic  · L_intermediate_CTC                      [§8.4]
   + λ_ep  · L_endpoint
   + λ_sr  · L_state_range
   + λ_si  · L_speaker_invariance
 ```
+
+**Added only if ablation KD1 promotes Teacher B:**
+
+```
+  + λ_kd  · τ² · KL( student ‖ teacher_B ; τ )      [blank-masked, see below]
+  + λ_hid · CosDist( proj(student_stage_C) , teacher_B_hidden )
+```
+
+Note what survives the deferral: `L_intermediate_CTC` (§8.4) is *also* a frame-level
+signal in the student's own output space, self-generated and free. It is the closest
+cheap substitute for the KL term, which is part of why KD1 is worth measuring rather
+than assuming — ablation IC ranks above this for the same reason.
 
 Starting coefficients: `λ_kd = 1.0` (a **ceiling** to tune down, not a default),
 `λ_hid = 0.5`, `λ_ic = 0.3`, `λ_ep = 0.1`, `λ_sr = 0.02`, `λ_si = 0.05`, `τ = 2.0`.
@@ -2329,14 +2405,99 @@ sequence impractical there past step 2.
 
 | Stage | Data | Hardware | Wall clock (est.) |
 |---|---|---|---|
-| Teacher B training (§11.3) | Layer 1, ~12 000 h | 4–8× A100/H100 | 2–4 days |
-| Pseudo-label + curate (§11.2.4 steps 1–4) | pool → candidates | 8× any modern GPU, inference only | 3–6 days |
+| **Acquire + shard** 🆕 | pool → webdataset tars | network + CPU | **network-bound, days** — see storage below |
+| Pseudo-label + curate (§11.2.4 steps 1–4) | pool → candidates | 8× GPU + CPU | **~1 h** taking Granary's manifests · **1–4 days** re-transcribing with Parakeet TDT · *13–16 days with Whisper large-v3* |
 | **Embedding + selection** (§11.2.4 step 5) | candidates → rung | 1–2 GPU | ~1 day |
-| Student steps 1–4, **per ladder rung** | Layers 1–4 at D0…Dn | 8× A100/H100 | 2–4 days **per rung** |
+| Student steps 1–4, **first rung** (D0) | Layers 1–4 | 8× A100/H100 | 2–4 days |
+| Student, **each later rung**, warm-started 🆕 | D1…D4 | 8× A100/H100 | **1–2 days per rung** |
 | Steps 5–8 (adaptation, pruning) | subset | 1–2 GPU | 2–3 days |
 | Steps 9–11 (QAT) | subset | 1–2 GPU | 3–5 days |
+| **§16.1 ablations** 🆕 | 14 of them, at D0 scale | **1 GPU each, run concurrently** | **off the critical path if parallelised** — see below |
+| *Teacher B (§11.3) — **only if KD1 promotes it*** | Layer 1, ~12 000 h | 4–8× A100/H100 | *2–4 days **plus** the 12.5 Hz encoder work, which is unbounded* |
 
 These are order-of-magnitude figures for planning, not commitments.
+
+**Critical path.** Frame-KL deferred, Granary reused, rungs warm-started:
+1 + 4 + (4 × 2) + 3 + 5 ≈ **21 GPU-days**. The same plan with Whisper pseudo-labelling,
+cold-started rungs and Teacher B on the critical path: 14 + 1 + 4 + (5 × 4) + 3 + 5 ≈
+**47 days**, plus an encoder problem with no known duration.
+
+Read the two columns carefully, because they do not say what the obvious guess says.
+**The teacher was never the expensive part.** Inference is only ~12 of those 47 days, and
+Granary or Parakeet removes almost all of it — but deleting pseudo-labelling *entirely*
+still leaves ~33 days. The ladder is the cost and Teacher B is the risk. Note also that
+the three routes differ in **inference**, while steps 1–4 also carry VAD, forced
+alignment, hallucination filtering and punctuation restoration over the whole pool; with
+Parakeet the inference stops dominating and that curation becomes the floor. Only the
+Granary route escapes it, which is why §11.2.4 says take the manifests.
+
+**Rungs are warm-started, not retrained.** The ladder varies data volume, not
+architecture (§11.2.4), so each rung continues from the previous rung's checkpoint. Only
+D0 pays full training. This is what makes the §11.2.4 stopping rule — *confirm one rung
+past any apparent plateau* — affordable rather than a doubling.
+
+**Storage, which v2.1 did not price at all.** 172 200 h of 16 kHz mono PCM16 is
+172 200 × 3600 × 32 000 B = **~19.8 TB decoded**. Compressed download is source-dependent
+(Emilia-YODAS ships mp3, Libriheavy flac) and lands around **5–10 TB** — an estimate, not
+a verified figure. Two consequences: the sharded-streaming requirement below is
+**mandatory, not stylistic**, and a materialized decoded tree is not merely bad practice,
+it does not fit on ordinary hardware.
+
+**These are dataloader estimates, not compute estimates — and that is the finding.**
+From §10.3, inference is 36.4 MMAC/s = 72.8 MFLOP per second of audio; training is
+forward+backward ≈ 3× ≈ **218 MFLOP per second of audio**. At rung D2 (10 000 h =
+3.6 × 10⁷ s) one epoch is **7.85 PFLOP**. An A100 at even 10% MFU — generous, since the
+§6.3 recurrence scan is sequential over time — is ~31 TFLOP/s, giving **~4 minutes per
+epoch on a single GPU**. "2–4 days on 8× A100" is 384–768 GPU-hours, i.e. ~5 000–10 000
+epochs. Nobody trains 5 000 epochs. The only step count in this document is `cfg.steps`
+in §12 Cell 8, and nothing says what it should be.
+
+Assumptions named per §20.3: the 3× factor is the standard fwd+bwd approximation, and
+10% MFU is *assumed, not measured*. The conclusion is robust to both — at 5% MFU it is
+still 8 minutes per epoch. **The GPU is not the constraint; audio decode, resampling,
+augmentation and mel extraction are.** Four consequences, in order of size:
+
+1. **Precompute the mel, once.** 100 Hz × 80 bins × int8 = 8 KB/s → **288 GB at D2**,
+   which fits a single node's local NVMe, against re-decoding and re-mel-ing 1.15 TB of
+   PCM16 every epoch. The saving is the eliminated CPU work, not the bytes. **Cost, stated
+   plainly:** §11.2.6's waveform-domain augmentation (noise, reverb, codec, resampler,
+   mic chain) must be baked in *before* the mel, so store **K pre-augmented variants** per
+   utterance and sample among them per epoch, keeping SpecAugment online in the feature
+   domain. This trades per-epoch augmentation diversity for throughput; **K is a
+   hyperparameter and must be ablated, not assumed.**
+2. **Cache Teacher B's logits if KD1 ever promotes it.** §11.3's teacher is a ~315 M
+   pretrained encoder — ~200× the student — so a live teacher forward is **~67× the
+   student's entire fwd+bwd cost**, making the training loop ~98.5% teacher. That is why
+   §13's per-rung figures were never consistent with C6 as originally written. Full
+   cached logits at D2 are 512 × 12.5 Hz × 3.6 × 10⁷ s × 2 B = **461 GB**; **top-8
+   sparsified (value + index) is 14.4 GB**. Run the teacher once, not every epoch.
+3. **Do not put a 1.5 M-parameter model on 8 GPUs.** DDP all-reduce is 6 MB per step
+   against a step whose compute is microseconds — that is paying communication to do
+   almost no work. Use **one job per GPU, eight jobs at once**. The student's own rungs
+   are sequential and cannot use this, but everything in §16.1 can.
+4. **§16.1's 14 ablations had no budget line at all.** That was the largest *uncounted*
+   GPU cost in the plan; A5 alone is a 4-point sweep. At D0 scale with one GPU each they
+   parallelise almost perfectly and leave the critical path unchanged.
+
+**Measure before optimising any of this.** Every figure above is derived, not observed.
+§12's notebook already builds the model — instrument per-step time and dataloader
+throughput there and replace this table with measured numbers. Optimising against
+placeholders is exactly how "3–6 days" survived two audits.
+
+**Why discrete speech tokenizers do not help here (v2.2).** Storing SpeechTokenizer or
+WavTokenizer codes instead of audio would cut that 19.8 TB by ~500×, and it is the one
+place a neural codec touches a real KIN cost. It is nonetheless rejected: §11.2.6's
+augmentation — noise, reverb, codec simulation, resampler normalisation, the device chain
+— all operate on **waveforms**, so pre-tokenizing bakes one fixed augmentation draw in
+permanently and forfeits per-epoch resampling. Codecs are also the wrong tool for the
+other two jobs: they emit audio tokens, not text, so they cannot replace Teacher A's
+pseudo-transcripts (§11.2.4 step 4 needs punctuation and capitalisation); and their codes
+live in their own codebook, not our 512-token space, so they cannot supply Teacher B's KL
+either — while running at 40–75 Hz, the same rates §11.3 already rejects as not 12.5 Hz.
+The Interspeech 2024 discrete-units challenge is the direct evidence: every top ASR system
+used SSL k-means tokens, **none used a neural codec**, and codec systems won the TTS
+tracks instead
+([Chang et al. 2024](https://www.isca-archive.org/interspeech_2024/chang24b_interspeech.pdf)).
 
 **Requirements on the training code**, all of which the Colab notebook should be
 written to satisfy from the start so nothing is rewritten later:
@@ -2350,7 +2511,15 @@ written to satisfy from the start so nothing is rewritten later:
   SHA, and the data manifest hash. A run that cannot be reproduced from its report
   did not happen.
 - Ablations (§16.1) run at reduced scale on Layer 1 only, ranked, and only the
-  winner promoted to the full corpus.
+  winner promoted to the full corpus. **One GPU per ablation, run concurrently** — not
+  one ablation across all GPUs.
+- **Instrument from step one:** per-step wall time, dataloader wait time, and achieved
+  MFU written to `reports/<run-id>/perf.json`. A run that cannot say whether it was
+  GPU-bound or input-bound cannot be optimised, and §13's own estimates were wrong for
+  precisely that reason.
+- Features are precomputed to sharded int8 mel with **K augmentation variants** per
+  utterance; the training loop reads tensors and applies only feature-domain
+  augmentation.
 
 ---
 
@@ -2424,6 +2593,7 @@ These have answers we do not have yet. Each is a gate, not an optimization.
 | **D1** 🆕 | **Mixture ratios** over the §11.2.3 style buckets. The proposed 40/25/15/15/5 is a starting point, not a decision, and it is the highest-leverage untested number in the build. | none | **Phase 1**, at rung D1 |
 | **D2** 🆕 | **Is Layer 4 teaching speech or teaching the vocoder?** Grow Layer 4 and watch WER on the *real-recorded* portion of the note-style set (§11.2.7). If it does not improve, Layer 4 is fitting TTS. | none | Phase 1 |
 | **D3** 🆕 | **Does embedding-based selection (§11.2.4 step 5) beat random sampling at equal hours?** Cheap, and it validates or kills the mechanism the whole data plan rests on. | none | **Phase 1, first** |
+| **KD1** 🆕 | **Does frame-level KL earn Teacher B?** Train a rung with the §11.3 baseline loss, then with `λ_kd` and `λ_hid` added using a *proxy* teacher (any 25 Hz CTC model, frame-rate mismatch and all) to bound the upside. Only a clear win justifies building the real 12.5 Hz causal Teacher B. **This gate is why C6 was amended.** | none | **Phase 1, before any Teacher B work** |
 | **A5** ⬆ | **State dimension.** Sweep `N` ∈ {4, 8, 16, 32} at Stage C. **Promoted to a Phase-1 gate** — see below. Stage-C N 8→32 ≈ +43 K params ≈ 21 KiB. | none | **Phase 1 gate** |
 | **S3** ⬆ | CTC feasibility at 12.5 Hz × 512 tokens (§8.5). 1st-percentile frames/tokens. | none | **Phase 1 gate** |
 | **P1** | int4 damage on *this* model at 1 k h and 12 k h (§2.3, §3). | none | **Phase 1 gate** |
@@ -2461,6 +2631,13 @@ inside budget)". With lookahead on all four blocks that would have been **1 280 
 Under the §6.4 rule the honest version of the same experiment is *a second lookahead
 block*, which costs 160 ms. Run it only if probe P2 shows the first 160 ms earned its
 latency.
+
+**Budget (v2.2).** There are **14 ablations** here and §13 priced none of them until this
+revision. They run at **D0 scale, one GPU per job, concurrently** — a 1.5 M-parameter
+model gains nothing from data-parallel scaling (§13), so eight ablations on eight GPUs
+finishes in the time one ablation would take on eight. Note that A5 is a 4-point sweep and
+D1 is a mixture-ratio search, so the *job* count exceeds the row count. KD1 runs before
+any Teacher B work begins; D3 runs first among the data ablations.
 
 ### 16.2 Reduction order — if NVM or compute is exceeded
 
