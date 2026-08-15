@@ -546,9 +546,13 @@ def cmd_rtt_send(j, args):
     print(f"[rtt-send] sent {written} bytes to RTT channel 0: {args.line!r}")
 
 
-def cmd_rtt(j, timeout, filt=None, fail_fast=False, reboots=False, reset_margin_ms=3000):
+def cmd_rtt(
+    j, timeout, filt=None, fail_fast=False, reboots=False, reset_margin_ms=3000, no_timestamps=False
+):
     """Stream RTT channel 0 with optional regex filter, fail-fast exit and
     device-reboot (tick rebound) detection. Exit code 2 on a fail-fast match.
+    Lines are prefixed with a host-side [HH:MM:SS.mmm] timestamp unless
+    --no-timestamps.
     """
     fail_re = re.compile(r"FAIL|\[ERROR\]|HardFault|ASSERT|WEDGED")
     filt_re = re.compile(filt) if filt else None
@@ -571,7 +575,10 @@ def cmd_rtt(j, timeout, filt=None, fail_fast=False, reboots=False, reset_margin_
                 if fail_fast and fail_re.search(line):
                     print(f"arachnid rtt: FAIL-FAST matched: {line[:160]}", file=sys.stderr)
                     raise SystemExit(2)
-                sys.stdout.write(line + "\n")
+                if no_timestamps:
+                    sys.stdout.write(line + "\n")
+                else:
+                    sys.stdout.write(_stamped(line, time.time()) + "\n")
                 sys.stdout.flush()
                 if reboots:
                     m = re.search(r"tick (\d+) ms", line)
@@ -854,6 +861,11 @@ def main():
         help="report tick rebounds in the frame heartbeat (device self-reset)",
     )
     rt.add_argument("--reset-margin-ms", type=int, default=3000)
+    rt.add_argument(
+        "--no-timestamps",
+        action="store_true",
+        help="do not prefix each line with a host-side [HH:MM:SS.mmm] timestamp",
+    )
     cap = sub.add_parser(
         "capture",
         help="one bounded RTT session (LLM/CI friendly): --timeout, --wait-for, --out, --json",
@@ -1025,6 +1037,7 @@ def main():
                 fail_fast=args.fail_fast,
                 reboots=args.reboots,
                 reset_margin_ms=args.reset_margin_ms,
+                no_timestamps=args.no_timestamps,
             )
         elif cmd == "capture":
             cmd_capture(j, args)

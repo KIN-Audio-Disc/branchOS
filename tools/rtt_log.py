@@ -104,7 +104,21 @@ def main():
         default=3000,
         help="tick drop larger than this reports a reboot (default 3000)",
     )
+    parser.add_argument(
+        "--no-timestamps",
+        action="store_true",
+        help="do not prefix each emitted line with a host-side [HH:MM:SS.mmm] "
+        "timestamp (default: timestamps on)",
+    )
     args = parser.parse_args()
+
+    def line_prefix():
+        """Host-side wall-clock prefix applied per emitted line."""
+        if args.no_timestamps:
+            return ""
+        now = time.time()
+        base = time.strftime("%H:%M:%S", time.localtime(now))
+        return f"[{base}.{int((now % 1.0) * 1000):03d}] "
 
     filt = re.compile(args.filter) if args.filter else None
     fail_fast = re.compile(args.fail_fast_pattern)
@@ -140,7 +154,7 @@ def main():
         nonlocal tick_prev, tick_seen
         if filt and not filt.search(line):
             return
-        sys.stdout.write(line + "\n")
+        sys.stdout.write(line_prefix() + line + "\n")
         sys.stdout.flush()
         if args.fail_fast and fail_fast.search(line):
             print(f"rtt_log: FAIL-FAST matched: {line[:160]}", file=sys.stderr)
@@ -187,7 +201,7 @@ def main():
             if wait_for:
                 handle_line(pending)
             elif not filt or filt.search(pending):
-                sys.stdout.write(pending)
+                sys.stdout.write(line_prefix() + pending)
                 sys.stdout.flush()
         if wait_for:
             print(
