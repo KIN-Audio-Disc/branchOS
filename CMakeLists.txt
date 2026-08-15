@@ -8,8 +8,26 @@ project(ap510dl_template LANGUAGES C CXX ASM)
 # ---------------------------------------------------------------------------
 option(AP510_ENABLE_AIC3204 "Build the AIC3204 codec driver and audio DSP pipeline" OFF)
 option(AP510_ENABLE_BLE "Build the BLE stack and the KDP mirror" ON)
-set(AP510_BLE_HOST "cordio" CACHE STRING
-    "BLE host stack: cordio (default) or miniBLE (migration P0)")
+set(AP510_BLE_HOST "miniBLE" CACHE STRING
+    "BLE host stack: miniBLE (default) or cordio (legacy, pending removal). The
+     migration of docs/BLE_MIGRATION.md is complete; cordio remains selectable
+     only as a rollback lever until ble_peripheral.c's CM4-probe and recovery
+     counters are ported (see the audit's step 3), then it is deleted.")
+set_property(CACHE AP510_BLE_HOST PROPERTY STRINGS miniBLE cordio)
+# Both host selection sites (below, and cmake/Bluetooth.cmake) branch on
+# STREQUAL "miniBLE" with cordio as the else-fallthrough, so any other value --
+# a typo, or a stale cache entry of the wrong type -- silently selects cordio
+# instead of failing. That is how build/gcc-debug ended up carrying
+# `AP510_BLE_HOST:BOOL=OFF` and quietly building the legacy host. Reject
+# anything that is not one of the two hosts so the fallthrough cannot lie.
+if(NOT AP510_BLE_HOST STREQUAL "miniBLE" AND NOT AP510_BLE_HOST STREQUAL "cordio")
+    message(FATAL_ERROR
+        "AP510_BLE_HOST must be 'miniBLE' or 'cordio', got '${AP510_BLE_HOST}'. "
+        "A pre-existing build tree can hold a stale value of the wrong type: "
+        "reconfigure with -DAP510_BLE_HOST=miniBLE, or delete the build "
+        "directory. To build without Bluetooth use -DAP510_ENABLE_BLE=OFF.")
+endif()
+
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
@@ -299,6 +317,7 @@ if(AP510_ENABLE_BLE)
         target_sources(ap510dl_template PRIVATE
             src/ble_mini_host.c
             src/ble_mini_kdp.c
+            src/ble_recovery.c
             src/bond_store.c
             src/bond_store_core.c
             src/bond_store_format.c

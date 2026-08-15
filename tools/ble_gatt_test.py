@@ -7,6 +7,20 @@ chunk characteristic (notify), a Device Information service, the Status
 (…1002) characteristic (read/write, 20 B fixed). Accessing the Command
 characteristic triggers Just Works pairing + link encryption on macOS (accept
 the system pairing prompt if one appears); the write is echoed back on read.
+
+Two ways to run, one set of results
+-----------------------------------
+Directly, this prints `stage=...` lines for a person to read. On macOS that
+only works from a terminal whose responsible app carries a Bluetooth usage
+description — from an editor or agent shell CoreBluetooth SIGABRTs the process
+before a single line is written (tools/ble_host.py explains why, at length).
+
+So `--jsonl PATH` makes every stage an event as well, which is what lets this
+same script run inside the generated bundle where LaunchServices gives it no
+stdout at all. `make ble-hil-test` goes through `arachnid gatt`, which picks
+the bundle when it is needed and reprints these events as the very same
+`stage=` lines. Nothing about the test changes between the two paths — only
+who is allowed to open the radio.
 """
 
 import argparse
@@ -24,17 +38,67 @@ DIS_MANUFACTURER_UUID = "00002a29-0000-1000-8000-00805f9b34fb"
 COMMAND_LEN = 20
 
 
-def dump_services(client):
-    """Print every discovered service/characteristic — the evidence you want
-    when a stage fails (wrong image flashed, UUID byte-order broken, ...)."""
-    print("  -- discovered services --")
-    for svc in client.services:
-        print(f"    svc {svc.uuid} handle={svc.handle}")
-        for ch in svc.characteristics:
-            print(f"      ch {ch.uuid} handle={ch.handle} props={ch.properties}")
+class Reporter:
+    """Say everything twice: once for a human, once for a machine.
+
+    A stage that reported only one of the two would be invisible in the other
+    mode — silent on the terminal, or a blank in the bundle log that
+    `arachnid gatt` reprints from. Both sinks are fed from one call site so
+    they cannot drift apart.
+    """
+
+    def __init__(self, emitter=None):
+        self.emitter = emitter
+
+    def _emit(self, kind, **fields):
+        if self.emitter is not None:
+            self.emitter.emit(kind, **fields)
+
+    def stage(self, stage, message, **fields):
+        print(f"stage={stage}: PASS {message}")
+        self._emit("stage", stage=stage, ok=True, message=message, **fields)
+
+    def note(self, message, **fields):
+        print(message)
+        self._emit("note", message=message, **fields)
+
+    def services(self, table):
+        print("  -- discovered services --")
+        for svc in table:
+            print(f"    svc {svc['uuid']} handle={svc['handle']}")
+            for ch in svc["characteristics"]:
+                print(f"      ch {ch['uuid']} handle={ch['handle']} props={ch['properties']}")
+        self._emit("services", services=table)
+
+    def summary(self, message, **fields):
+        print(message)
+        self._emit("summary", message=message, **fields)
+
+    def failure(self, message):
+        print(f"BLE GATT test: FAIL: {message}", file=sys.stderr)
+        self._emit("error", message=message)
 
 
-async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=False, pair=False):
+def service_table(client):
+    """Every discovered service/characteristic — the evidence you want when a
+    stage fails (wrong image flashed, UUID byte-order broken, ...)."""
+    return [
+        {
+            "uuid": svc.uuid,
+            "handle": svc.handle,
+            "characteristics": [
+                {"uuid": ch.uuid, "handle": ch.handle, "properties": list(ch.properties)}
+                for ch in svc.characteristics
+            ],
+        }
+        for svc in client.services
+    ]
+
+
+async def exercise(
+    name, scan_timeout, operation_timeout, dump=False, scan_only=False, pair=False, report=None
+):
+    report = report or Reporter()
     try:
         from bleak import BleakClient, BleakScanner
     except ImportError as error:
@@ -47,9 +111,9 @@ async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=
             "(device not advertising, or the flashed image advertises a "
             'different name — check the boot log for "BLE advertising started")'
         )
-    print(f"stage=scan: PASS found {device.address}")
+    report.stage("scan", f"found {device.address}", address=device.address)
     if scan_only:
-        print("scan-only: device is on air")
+        report.note("scan-only: device is on air")
         return
 
     notification = asyncio.Event()
@@ -67,20 +131,24 @@ async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=
                 "(controller never completed the link; the CM4 "
                 "dispatcher shift can leave adv non-connectable)"
             )
-        print(f"stage=connect: PASS mtu={getattr(client, 'mtu_size', '?')}")
+        report.stage(
+            "connect",
+            f"mtu={getattr(client, 'mtu_size', '?')}",
+            mtu=getattr(client, "mtu_size", None),
+        )
         service = client.services.get_service(SERVICE_UUID)
         if service is None:
             if dump:
-                dump_services(client)
+                report.services(service_table(client))
             raise RuntimeError(
                 f"stage=discover: custom service {SERVICE_UUID} is missing "
                 "(wrong image flashed, or the GATT table UUID byte order broke "
                 "client-side matching; --dump shows what the device actually "
                 "exposes)"
             )
-        print("stage=discover: PASS custom service present")
+        report.stage("discover", "custom service present")
         if dump:
-            dump_services(client)
+            report.services(service_table(client))
 
         # KDP chunk …1003: subscribe and receive one notification (the device
         # streams KDP frames at 30 Hz, so a chunk arrives within a few frames).
@@ -95,7 +163,7 @@ async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=
                 "stage=kdp: KDP notification was empty "
                 "(notify framing or CCCD gate problem on the device)"
             )
-        print(f"stage=kdp: PASS notified {len(notification_value)}B")
+        report.stage("kdp", f"notified {len(notification_value)}B", bytes=len(notification_value))
 
         # Device Information service (0x180A) is present and readable.
         dis_service = client.services.get_service(DIS_SERVICE_UUID)
@@ -106,7 +174,11 @@ async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=
         manufacturer = bytes(await client.read_gatt_char(DIS_MANUFACTURER_UUID))
         if len(manufacturer) == 0:
             raise RuntimeError("stage=dis: manufacturer name is empty")
-        print(f"stage=dis: PASS manufacturer={manufacturer.decode('utf-8', 'replace')}")
+        report.stage(
+            "dis",
+            f"manufacturer={manufacturer.decode('utf-8', 'replace')}",
+            manufacturer=manufacturer.decode("utf-8", "replace"),
+        )
 
         # Status …1001: read the 4-byte kin_input report.
         status = bytes(await client.read_gatt_char(STATUS_UUID))
@@ -117,7 +189,7 @@ async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=
                 "hit a different characteristic than the UUID implies — dump the "
                 "table with --dump)"
             )
-        print(f"stage=status: PASS {len(status)}B")
+        report.stage("status", f"{len(status)}B", bytes=len(status))
 
         # Command …1002: write 20 bytes, then read back the echo. The write
         # triggers Just Works pairing + encryption; the readback must equal the
@@ -132,17 +204,28 @@ async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=
             )
         if echo != command:
             raise RuntimeError("stage=command: readback did not equal the write (echo contract)")
-        print(f"stage=command: PASS echo {len(echo)}B" + (" (paired+encrypted)" if pair else ""))
+        report.stage(
+            "command",
+            f"echo {len(echo)}B" + (" (paired+encrypted)" if pair else ""),
+            bytes=len(echo),
+            paired=bool(pair),
+        )
 
         mtu = getattr(client, "mtu_size", None)
-        print(
+        report.summary(
             f"BLE GATT test: PASS device={name} mtu={mtu} "
             f"kdp={len(notification_value)}B status={len(status)}B "
-            f"command={len(echo)}B manufacturer={manufacturer.decode('utf-8', 'replace')}"
+            f"command={len(echo)}B manufacturer={manufacturer.decode('utf-8', 'replace')}",
+            device=name,
+            mtu=mtu,
+            kdp_bytes=len(notification_value),
+            status_bytes=len(status),
+            command_bytes=len(echo),
+            manufacturer=manufacturer.decode("utf-8", "replace"),
         )
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", default=DEVICE_NAME)
     parser.add_argument("--scan-timeout", type=float, default=20.0)
@@ -152,22 +235,49 @@ def main():
     parser.add_argument(
         "--pair", action="store_true", help="connect with pairing (macOS prompt may appear)"
     )
-    args = parser.parse_args()
-    asyncio.run(
-        exercise(
-            args.name,
-            args.scan_timeout,
-            args.operation_timeout,
-            dump=args.dump,
-            scan_only=args.scan_only,
-            pair=args.pair,
-        )
+    parser.add_argument(
+        "--jsonl",
+        default=None,
+        help="also write NDJSON events here (required when run inside the "
+        "tools/ble_host.py bundle, which has no stdout)",
     )
+    args = parser.parse_args(argv)
+
+    emitter = None
+    if args.jsonl:
+        # sys.path[0] is this script's directory, so ble_host imports whether we
+        # were started by the venv, by uv, or by LaunchServices.
+        from ble_host import Emitter
+
+        emitter = Emitter(args.jsonl)
+    report = Reporter(emitter)
+
+    code = 1
+    try:
+        asyncio.run(
+            exercise(
+                args.name,
+                args.scan_timeout,
+                args.operation_timeout,
+                dump=args.dump,
+                scan_only=args.scan_only,
+                pair=args.pair,
+                report=report,
+            )
+        )
+        code = 0
+    except (RuntimeError, TimeoutError, asyncio.TimeoutError) as error:
+        report.failure(str(error))
+    except Exception as error:  # a crash must still terminate the caller's tail
+        report.failure(repr(error))
+    finally:
+        # Unconditional: run_via_bundle tails the log until a `done` arrives, so
+        # skipping it on the failure path would turn every failure into a
+        # timeout and lose the error we just wrote.
+        if emitter is not None:
+            emitter.emit("done", rc=code)
+    return code
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (RuntimeError, TimeoutError, asyncio.TimeoutError) as error:
-        print(f"BLE GATT test: FAIL: {error}", file=sys.stderr)
-        raise SystemExit(1) from error
+    sys.exit(main())

@@ -8,6 +8,9 @@ intentionally not part of the unit suite (they need the probe and board).
 Run with: make test-python
 """
 
+import builtins
+import contextlib
+import io
 import os
 import pathlib
 import struct
@@ -20,6 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import arachnid  # noqa: E402
+import ble_gatt_test  # noqa: E402
 import ble_host  # noqa: E402
 import ble_probe  # noqa: E402
 import ble_radio_health  # noqa: E402
@@ -152,6 +156,33 @@ class WedgeVerdictTests(unittest.TestCase):
     def test_parse_mini_health_rejects_short_struct(self):
         with self.assertRaises(ValueError):
             ble_radio_health.parse_mini_health(b"\x00" * 16)
+
+    def test_parse_mini_health_decodes_recovery_counters(self):
+        # Full 13 x u32: the 8 original counters plus unusable_conn_drops,
+        # controller_resets, conn_stale_resets, hci_wedges, conn_drop_streak.
+        raw = struct.pack("<13I", 100, 50, 0, 0, 0, 4, 4, 1, 3, 2, 1, 5, 1)
+        state = ble_radio_health.parse_mini_health(raw)
+        # conn_drops is the "closed before becoming usable" count, matching the
+        # Cordio s_conn_drops semantics -- not the raw disconnect total.
+        self.assertEqual(state["conn_drops"], 3)
+        self.assertEqual(state["disconnects"], 4)
+        self.assertEqual(state["conn_resets"], 2)
+        self.assertEqual(state["stale_resets"], 1)
+        self.assertEqual(state["hci_wedges"], 5)
+        self.assertEqual(state["conn_streak"], 1)
+        self.assertEqual(state["host_kind"], "miniBLE")
+
+    def test_parse_mini_health_tolerates_pre_recovery_image(self):
+        # A 32-byte image from before the recovery counters were appended:
+        # the tool must still run, reporting the new counters as 0 rather
+        # than raising or misreading adjacent memory.
+        raw = struct.pack("<8I", 10, 5, 0, 0, 0, 2, 1, 1)
+        state = ble_radio_health.parse_mini_health(raw)
+        self.assertEqual(state["conn_resets"], 0)
+        self.assertEqual(state["stale_resets"], 0)
+        self.assertEqual(state["hci_wedges"], 0)
+        self.assertEqual(state["conn_streak"], 0)
+        self.assertEqual(state["connections"], 1)
 
     def test_mini_health_flows_through_verdict(self):
         # adv_belief=1 on-air missing -> the classic invisible-advertising
@@ -422,17 +453,15 @@ class BleHostBundleTests(unittest.TestCase):
         self.assertTrue(plist["NSBluetoothAlwaysUsageDescription"])
         self.assertEqual(plist["CFBundleExecutable"], ble_host.BUNDLE_EXECUTABLE)
 
-    def test_the_launcher_execs_with_absolute_paths(self):
-        script = ble_host.launcher_script("/venv/bin/python", "/repo/tools/ble_probe.py")
-        # LaunchServices gives the bundle a bare environment: no PATH we chose
-        # and no cwd we chose, so anything relative silently fails to start.
-        self.assertIn('exec "/venv/bin/python" "/repo/tools/ble_probe.py" "$@"', script)
+    def test_the_launcher_execs_whatever_it_is_given(self):
+        script = ble_host.launcher_script()
+        self.assertIn('exec "$@"', script)
         self.assertTrue(script.startswith("#!/bin/sh"))
 
     def test_ensure_bundle_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
-            first = ble_host.ensure_bundle("/py", "/probe.py", bundle_dir=directory)
-            second = ble_host.ensure_bundle("/py", "/probe.py", bundle_dir=directory)
+            first = ble_host.ensure_bundle(bundle_dir=directory)
+            second = ble_host.ensure_bundle(bundle_dir=directory)
             self.assertTrue(first[1])  # built
             self.assertFalse(second[1])  # unchanged, so left alone
             self.assertEqual(
@@ -440,11 +469,42 @@ class BleHostBundleTests(unittest.TestCase):
             )
             self.assertTrue((first[0] / "Contents" / "MacOS" / "arachnid-ble").exists())
 
-    def test_a_changed_interpreter_rewrites_the_bundle(self):
+    def test_the_bundle_does_not_change_between_tools(self):
+        """The TCC grant is the thing being protected here.
+
+        macOS identifies an unsigned bundle by its code, so if running the GATT
+        test rewrote the executable that ble_probe had established permission
+        with, alternating the two would re-prompt the user for Bluetooth every
+        single time. The command now travels as launch arguments precisely so
+        this stays a no-op.
+        """
         with tempfile.TemporaryDirectory() as directory:
-            ble_host.ensure_bundle("/py", "/probe.py", bundle_dir=directory)
-            _, rebuilt = ble_host.ensure_bundle("/other", "/probe.py", bundle_dir=directory)
-            self.assertTrue(rebuilt)
+            app, _ = ble_host.ensure_bundle(bundle_dir=directory)
+            before = (app / "Contents" / "MacOS" / "arachnid-ble").read_bytes()
+            _, rebuilt = ble_host.ensure_bundle(bundle_dir=directory)
+            self.assertFalse(rebuilt)
+            self.assertEqual((app / "Contents" / "MacOS" / "arachnid-ble").read_bytes(), before)
+
+    def test_uv_command_is_fully_absolute(self):
+        """Nothing in this command may depend on the environment or the cwd.
+
+        The bundle is started by LaunchServices with neither: no HOME for uv to
+        find its managed interpreters under, and cwd=/ so there is no ./.venv to
+        fall back on. Unpinned, uv concludes the machine has no Python and
+        starts downloading one from GitHub — the bundle then emits nothing for
+        ~93 s until that request times out, which reads exactly like a hang.
+        """
+        command = ble_host.uv_command("/repo/tools/ble_gatt_test.py", "bleak==3.0.2")
+        self.assertEqual(command[0], "/usr/bin/env")
+        self.assertTrue(command[1].startswith("UV_CACHE_DIR="))
+        self.assertIn("--python", command)
+        self.assertTrue(pathlib.Path(command[command.index("--python") + 1]).is_absolute())
+        self.assertIn("bleak==3.0.2", command)
+        self.assertEqual(command[-1], "/repo/tools/ble_gatt_test.py")
+
+    def test_run_via_bundle_rejects_an_underspecified_call(self):
+        with self.assertRaises(ValueError):
+            ble_host.run_via_bundle(["--mode", "scan"])
 
     def test_a_bundle_without_the_key_reads_as_none(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -452,6 +512,59 @@ class BleHostBundleTests(unittest.TestCase):
             app.mkdir(parents=True)
             (app / "Info.plist").write_bytes(b"<plist><dict></dict></plist>")
             self.assertIsNone(ble_host.bluetooth_usage_description(app.parent))
+
+    def test_gatt_stages_survive_the_round_trip_through_the_log(self):
+        """What the bundle prints must equal what a direct run prints.
+
+        The bundle has no stdout, so a bundled run is only readable because
+        arachnid replays the events. If the emitted record and the replay drift
+        apart, the HIL gate quietly starts reporting something other than what
+        the test actually did.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / "run.jsonl"
+            report = ble_gatt_test.Reporter(ble_host.Emitter(log))
+
+            printed = []
+            original = builtins.print
+            builtins.print = lambda *a, **k: printed.append(" ".join(str(x) for x in a))
+            try:
+                report.stage("scan", "found AA:BB", address="AA:BB")
+                report.stage("connect", "mtu=247", mtu=247)
+                report.summary("BLE GATT test: PASS device=KIN Media mtu=247")
+            finally:
+                builtins.print = original
+
+            replayed = [
+                line
+                for event in ble_host.read_events(log)
+                if (line := arachnid.format_gatt_event(event)) is not None
+            ]
+            self.assertEqual(replayed, printed)
+            self.assertEqual(replayed[0], "stage=scan: PASS found AA:BB")
+
+    def test_a_gatt_failure_still_terminates_the_tail(self):
+        """A failing run must emit `done`, or run_via_bundle waits out its whole
+        timeout and reports a hang instead of the error it was handed."""
+
+        async def explode(*_args, **_kwargs):
+            raise RuntimeError("stage=scan: did not discover 'KIN Media'")
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / "run.jsonl"
+            original = ble_gatt_test.exercise
+            ble_gatt_test.exercise = explode
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code = ble_gatt_test.main(["--jsonl", str(log)])
+            finally:
+                ble_gatt_test.exercise = original
+
+            events = ble_host.read_events(log)
+            self.assertEqual(code, 1)
+            self.assertTrue(ble_host.is_terminal_event(events[-1]))
+            self.assertEqual(events[-1]["rc"], 1)
+            self.assertIn("did not discover", ble_host.find_event(events, "error")["message"])
 
     def test_events_are_parsed_and_bad_lines_surface(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -579,6 +692,13 @@ class BleImageGuardTests(unittest.TestCase):
     def test_ble_build_path_is_detected(self):
         self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/ap510dl_template"))
         self.assertTrue(arachnid.is_ble_image("/repo/build-ble/ap510dl_template"))
+        # Per-host build trees (BLE_BUILD_DIR is suffixed with BLE_HOST).
+        self.assertTrue(
+            arachnid.is_ble_image("/repo/build/gcc-release-ble-miniBLE/ap510dl_template")
+        )
+        self.assertTrue(
+            arachnid.is_ble_image("/repo/build/gcc-release-ble-cordio/ap510dl_template")
+        )
 
     def test_creative_path_is_not_ble(self):
         self.assertFalse(arachnid.is_ble_image("/repo/build/gcc-release/ap510dl_template"))

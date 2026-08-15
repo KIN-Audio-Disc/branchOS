@@ -38,30 +38,62 @@ SYSRESETREQ = 0x05FA0004
 ELF = None
 
 
+# g_mini_ble_health layout (ports/miniBLE/hci_mini.h). The first 8 u32 are the
+# original struct; the recovery counters were appended after adv_belief so both
+# directions of version skew degrade gracefully — an old tool reading a new
+# image still decodes the prefix, and this parser tolerates a 32-byte image
+# from before the recovery work by reporting those counters as 0.
+MINI_HEALTH_BASE_WORDS = 8
+MINI_HEALTH_FULL_WORDS = 13
+MINI_HEALTH_BASE_BYTES = MINI_HEALTH_BASE_WORDS * 4
+MINI_HEALTH_FULL_BYTES = MINI_HEALTH_FULL_WORDS * 4
+
+
 def parse_mini_health(raw):
-    """Decode the miniBLE g_mini_ble_health struct (8 x u32 LE). Pure, testable.
+    """Decode the miniBLE g_mini_ble_health struct (13 x u32 LE). Pure, testable.
 
     Returns the same dict keys m55_state() emits for the Cordio image, plus
     the miniBLE-specific counters (hci_err / evt_dropped / hci_events / ltk)
     so the report line shows them. host_kind tells the caller which image the
     state came from.
+
+    The recovery counters (conn_streak / conn_resets / stale_resets /
+    hci_wedges) come from src/ble_recovery.c via src/ble_mini_host.c. They read
+    as 0 against a pre-recovery 32-byte image rather than raising, so the tool
+    still runs against an older flash.
     """
-    if len(raw) < 32:
-        raise ValueError(f"mini health struct is {len(raw)} bytes, expected 32")
+    if len(raw) < MINI_HEALTH_BASE_BYTES:
+        raise ValueError(
+            f"mini health struct is {len(raw)} bytes, expected at least {MINI_HEALTH_BASE_BYTES}"
+        )
     evt, cmpl, err, dropped, ltk, opens, drops, adv = [
-        int.from_bytes(raw[i * 4 : i * 4 + 4], "little") for i in range(8)
+        int.from_bytes(raw[i * 4 : i * 4 + 4], "little") for i in range(MINI_HEALTH_BASE_WORDS)
     ]
+
+    if len(raw) >= MINI_HEALTH_FULL_BYTES:
+        unusable, resets, stale, wedges, streak = [
+            int.from_bytes(raw[i * 4 : i * 4 + 4], "little")
+            for i in range(MINI_HEALTH_BASE_WORDS, MINI_HEALTH_FULL_WORDS)
+        ]
+    else:
+        unusable = resets = stale = wedges = streak = 0
+
     return {
         "advertising": adv,
         "diag_stage": 0,
         "cmd_cmpl": cmpl,
         "le_meta": 0,
-        "conn_drops": drops,
-        "conn_streak": 0,
-        "conn_resets": 0,
+        # The Cordio s_conn_drops counts connections that closed WITHOUT ever
+        # becoming usable, not every disconnect. Report the same thing here so
+        # the two hosts' "conn_drops" mean the same thing; the raw disconnect
+        # total stays available as disconnects.
+        "conn_drops": unusable,
+        "disconnects": drops,
+        "conn_streak": streak,
+        "conn_resets": resets,
         "connections": max(opens - drops, 0),
-        "stale_resets": 0,
-        "hci_wedges": 0,
+        "stale_resets": stale,
+        "hci_wedges": wedges,
         "hci_events": evt,
         "hci_err": err,
         "evt_dropped": dropped,
@@ -109,7 +141,9 @@ def m55_state(jlink):
     pre-migration image. Returns the dict of the host that actually resolved.
     """
     try:
-        raw = bytes(jlink.memory_read(symbol_address(ELF, "g_mini_ble_health"), 32))
+        raw = bytes(
+            jlink.memory_read(symbol_address(ELF, "g_mini_ble_health"), MINI_HEALTH_FULL_BYTES)
+        )
         return parse_mini_health(raw)
     except Exception:
         pass
@@ -300,7 +334,11 @@ def main():
         if state.get("hci_err") is not None:
             mini_extra = (
                 f" hci_evt={state['hci_events']} hci_err={state['hci_err']} "
-                f"evt_dropped={state['evt_dropped']} ltk={state['ltk']}"
+                f"evt_dropped={state['evt_dropped']} ltk={state['ltk']} "
+                # drop= above is the unusable-connection count (Cordio
+                # semantics); this is the raw disconnect total, so the two
+                # together show what fraction of links never became usable.
+                f"disconn={state['disconnects']}"
             )
         print(
             f"[{time.strftime('%H:%M:%S')}] {verdict_label} | "

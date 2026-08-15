@@ -49,8 +49,14 @@ jobs:
           make build-debug
           make build-release
 
-      - name: Build the BLE variant
+      # miniBLE is the shipping host and the default, so `make ci` (which runs
+      # size-ble) and this step both build it. The cordio step below is a
+      # rollback-lever check only: delete it together with the cordio host.
+      - name: Build the BLE variant (miniBLE)
         run: make build-ble
+
+      - name: Build the BLE variant (cordio, legacy rollback lever)
+        run: make build-ble BLE_HOST=cordio
 
       - name: Generate coverage
         env:

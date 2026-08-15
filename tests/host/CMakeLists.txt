@@ -92,6 +92,14 @@ add_executable(test_kin_input
     "${PROJECT_ROOT}/tests/test_kin_input.c"
 )
 target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
+# Host-neutral BLE controller recovery detector. Deliberately free of WSF,
+# FreeRTOS and HCI so the watchdog rules are testable off-target; the target
+# wiring lives in src/ble_mini_host.c.
+add_executable(test_ble_recovery
+    "${PROJECT_ROOT}/src/ble_recovery.c"
+    "${PROJECT_ROOT}/tests/test_ble_recovery.c"
+)
+target_include_directories(test_ble_recovery PRIVATE "${PROJECT_ROOT}/src")
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/vendor/cordio/cordio/wsf")
 add_executable(test_id3
@@ -618,6 +626,7 @@ add_test(NAME library_manager COMMAND test_library_manager)
 add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
 add_test(NAME kdp_transport COMMAND test_kdp_transport)
 add_test(NAME kin_input COMMAND test_kin_input)
+add_test(NAME ble_recovery COMMAND test_ble_recovery)
 add_test(NAME id3 COMMAND test_id3)
 add_test(NAME kin_catalog_format COMMAND test_kin_catalog_format)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)

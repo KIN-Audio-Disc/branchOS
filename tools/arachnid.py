@@ -352,10 +352,15 @@ def is_ble_image(elf):
     """True when the resolved ELF is the BLE firmware image (pure, testable).
 
     Detection: the ELF path names a BLE build (contains "ble", e.g.
-    build/gcc-release-ble/ or build-ble/), or the image exports a BLE-only
-    symbol (g_mini_ble_health, present in every miniBLE build). The creative
-    image has neither and passes through. Resolution failure (no build yet)
-    never counts as BLE so the default creative flow is unaffected.
+    build/gcc-release-ble-miniBLE/ or build-ble/), or the image exports a
+    BLE-only symbol (g_mini_ble_health, present in every miniBLE build).
+    Resolution failure (no build yet) never counts as BLE.
+
+    NOTE: since miniBLE became the default host, the default `make build`
+    creative image also exports g_mini_ble_health and so is now correctly
+    detected as a BLE image. It always had AP510_ENABLE_BLE=ON and a live
+    CM4 radio; the guard simply used to miss it, because the cordio image
+    exports hciEvtStats rather than g_mini_ble_health.
     """
     if "ble" in str(elf).lower():
         return True
@@ -607,27 +612,56 @@ def cmd_rtt(
         pass
 
 
+def format_gatt_event(event):
+    """Reprint a ble_gatt_test event as the line it would have printed itself.
+
+    The bundle swallows stdout, so this is how a bundled run stays readable —
+    and it is a straight replay, not a summary, so the two paths are diffable.
+    """
+    kind = event.get("event")
+    if kind == "stage":
+        return f"stage={event.get('stage')}: PASS {event.get('message')}"
+    if kind == "note":
+        return event.get("message")
+    if kind == "services":
+        lines = ["  -- discovered services --"]
+        for svc in event.get("services") or []:
+            lines.append(f"    svc {svc.get('uuid')} handle={svc.get('handle')}")
+            for ch in svc.get("characteristics") or []:
+                lines.append(
+                    f"      ch {ch.get('uuid')} handle={ch.get('handle')} "
+                    f"props={ch.get('properties')}"
+                )
+        return "\n".join(lines)
+    if kind == "summary":
+        return event.get("message")
+    if kind == "error":
+        return f"BLE GATT test: FAIL: {event.get('message')}"
+    return None
+
+
 def cmd_gatt(args):
     """Host-side GATT probe: scan -> connect -> discover -> read (no J-Link).
 
     Delegates to tools/ble_gatt_test.py (the P2 HIL gate's host script) with
     the same stage naming, so `make arachnid ARGS="gatt --dump"` reproduces
-    the gate's host half with full diagnostics. Runs through uv --with bleak
-    exactly like the Makefile ble-hil-test target, so it works in any env.
+    the gate's host half with full diagnostics.
+
+    On macOS the script runs inside the tools/ble_host.py bundle, because
+    CoreBluetooth SIGABRTs any process whose responsible app has no Bluetooth
+    usage description — which is every editor and agent shell, and was how this
+    command used to fail: exit 134, no output, no traceback. Elsewhere there is
+    no TCC and the script runs directly. Either way bleak is provisioned by
+    `uv run --with`, unchanged.
     """
     import os
     import subprocess
 
-    proj = str(pathlib.Path(__file__).resolve().parent.parent)
-    script = os.path.join(proj, "tools", "ble_gatt_test.py")
-    cmd = [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "bleak==3.0.2",
-        "python",
-        script,
+    import ble_host
+
+    proj = pathlib.Path(__file__).resolve().parent.parent
+    script = proj / "tools" / "ble_gatt_test.py"
+    argv = [
         "--name",
         args.name,
         "--scan-timeout",
@@ -636,15 +670,43 @@ def cmd_gatt(args):
         str(args.operation_timeout),
     ]
     if args.dump:
-        cmd.append("--dump")
+        argv.append("--dump")
     if args.scan_only:
-        cmd.append("--scan-only")
+        argv.append("--scan-only")
     if args.pair:
-        cmd.append("--pair")
-    env = dict(os.environ)
-    env.setdefault("UV_CACHE_DIR", os.path.join(proj, "build", "uv-cache"))
-    print(f"[gatt] {' '.join(cmd)}")
-    return subprocess.call(cmd, env=env)
+        argv.append("--pair")
+
+    command = ble_host.uv_command(script, "bleak==3.0.2")
+
+    if sys.platform != "darwin":
+        print(f"[gatt] {' '.join(command + argv)}")
+        return subprocess.call(command + argv, env=dict(os.environ))
+
+    bundle = ble_host.responsible_bundle()
+    if bundle is not None and ble_host.bluetooth_usage_description(bundle) is None:
+        print(
+            f"note     {bundle.name} has no NSBluetoothAlwaysUsageDescription, so an\n"
+            f"         in-process CoreBluetooth call would be SIGABRTed by TCC.\n"
+            f"         Running inside the generated bundle instead."
+        )
+
+    events, timed_out = ble_host.run_via_bundle(
+        argv,
+        command=command,
+        # The device may need the full scan window before a single stage runs,
+        # and pairing can wait on a user prompt, so the budget is the script's
+        # own timeouts plus room for both.
+        timeout=args.scan_timeout + args.operation_timeout + 60.0,
+        on_event=lambda event: print(line) if (line := format_gatt_event(event)) else None,
+    )
+    if timed_out:
+        print(
+            "ERROR    GATT test did not finish; the bundle may be waiting on a "
+            "TCC or pairing prompt"
+        )
+        return 1
+    done = events[-1] if events else {}
+    return int(done.get("rc", 1))
 
 
 def cmd_live(j, addr, width, rate, count):

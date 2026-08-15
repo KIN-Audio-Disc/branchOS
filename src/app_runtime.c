@@ -474,21 +474,15 @@ static void render_frame(void) {
         unsigned int ble_resets;
         unsigned int ble_stale;
         s_last_render_log = g_frame_count;
-#if defined(AP510_BLE_HOST_MINI)
-        /* miniBLE image: no Cordio recovery counters yet (P0 advertising
-         * only); report the connection count from the miniBLE host. */
-        ble_conn = (unsigned int)mini_ble_connection_count();
-        ble_drops = 0U;
-        ble_streak = 0U;
-        ble_resets = 0U;
-        ble_stale = 0U;
-#else
+        /* Both hosts implement the same ap510_ble_* recovery API now: the
+         * Cordio statics in ble_peripheral.c, and src/ble_recovery.c via
+         * ble_mini_host.c for miniBLE. The miniBLE image used to report
+         * hardcoded zeros here. */
         ble_conn = (unsigned int)ap510_ble_connection_count();
         ble_drops = (unsigned int)ap510_ble_conn_drops();
         ble_streak = (unsigned int)ap510_ble_conn_drop_streak();
         ble_resets = (unsigned int)ap510_ble_controller_resets();
         ble_stale = (unsigned int)ap510_ble_conn_stale_resets();
-#endif
         printf("[INFO] frame %u: tick %u ms, kdp drop %u / complete %u / overflow %u / cp-drop %u, "
                "ble conn %u / drop %u / streak %u / reset %u (stale %u)\r\n",
                (unsigned int)g_frame_count, (unsigned int)xTaskGetTickCount(),

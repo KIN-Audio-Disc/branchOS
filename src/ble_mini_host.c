@@ -29,6 +29,7 @@
 #include "am_devices_510L_radio.h"
 #include "ble_mini_kdp.h"
 #include "ble_peripheral.h"
+#include "ble_recovery.h"
 #include "bond_store.h"
 #include "hci_mini.h"
 #include "kdp_stream.h"
@@ -119,9 +120,55 @@ void ap510_ble_poll_cm4_probe(void) {
     g_ap510_cm4_probe.seq = 0U;
 }
 
+/* ---- Controller recovery (docs/BLE_RADIO_RECOVERY.md) -------------------
+ * The detection rules live in the host-neutral src/ble_recovery.c so they are
+ * covered by tests/test_ble_recovery.c; this file supplies the events, the
+ * clock, and the action.
+ *
+ * SCOPE OF THE ACTION on miniBLE: a re-arm here restarts advertising. It is
+ * NOT yet the full Cordio DmDevReset equivalent (HCI reset + LE bring-up),
+ * because on this controller an HCI reset reboots the controller firmware
+ * (~7 s, see the hci_reset() note in miniBLE.c mini_ble_init) and miniBLE
+ * exposes no re-entrant bring-up path for it. controller_resets therefore
+ * counts host-initiated recovery attempts, which is what the health tool
+ * reports; the heavier controller reset is a separate, HIL-gated change.
+ */
+static ap510_ble_recovery_t s_recovery;
+
+static void ble_mini_host_publish_health(void) {
+    g_mini_ble_health.unusable_conn_drops = s_recovery.conn_drops;
+    g_mini_ble_health.controller_resets = s_recovery.controller_resets;
+    g_mini_ble_health.conn_stale_resets = s_recovery.conn_stale_resets;
+    g_mini_ble_health.hci_wedges = s_recovery.hci_wedges;
+    g_mini_ble_health.conn_drop_streak = s_recovery.conn_drop_streak;
+}
+
+/* Perform whatever the detector asked for. Kept in one place so the action
+ * has a single seam to widen when the full controller reset lands. */
+static void ble_mini_host_apply_recovery(ap510_ble_recovery_action_t action, uint32_t now_ms) {
+    const char *cause = ap510_ble_recovery_cause_name(ap510_ble_recovery_last_cause(&s_recovery));
+
+    if (action == AP510_BLE_RECOVERY_REARM) {
+        printf("[BLE] RECOVERY: %s — re-arming advertising (attempt %u/%u)\r\n", cause,
+               (unsigned int)(s_recovery.adv_verify_resets),
+               (unsigned int)AP510_BLE_RECOVERY_ADV_VERIFY_MAX_RESETS);
+        (void)mini_ble_adv_start(BLE_MINI_HOST_ADV_INTERVAL_MS);
+        ap510_ble_recovery_on_rearm_done(&s_recovery, now_ms);
+        ble_mini_host_publish_health();
+    } else if (action == AP510_BLE_RECOVERY_EXHAUSTED) {
+        printf("[BLE] RECOVERY: %s — %u re-arms did not restore advertising; "
+               "controller is unresponsive, power cycle required\r\n",
+               cause, (unsigned int)AP510_BLE_RECOVERY_ADV_VERIFY_MAX_RESETS);
+    }
+}
+
 static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
     if (evt == NULL)
         return;
+
+    /* Any event from the controller is proof it is still answering HCI. */
+    ap510_ble_recovery_on_hci_activity(&s_recovery, xTaskGetTickCount());
+
     switch (evt->type) {
     case MINI_BLE_EVT_ADV_STARTED:
         /*
@@ -133,6 +180,12 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          */
         printf("[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)\r\n");
         printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
+        /* Advertising is confirmed on air: cancels the verify watchdog and
+         * refills its re-arm budget. */
+        ap510_ble_recovery_on_adv_started(&s_recovery, xTaskGetTickCount());
+        break;
+    case MINI_BLE_EVT_ADV_STOPPED:
+        ap510_ble_recovery_on_adv_stopped(&s_recovery, xTaskGetTickCount());
         break;
     case MINI_BLE_EVT_CONNECTED:
         /* Parity with ble_peripheral.c: on connect, size the KDP stream for
@@ -140,6 +193,17 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * recovery checkpoint. The later MTU_UPDATED event re-sizes it (the
          * miniBLE MTU callback already calls kdp_stream_set_mtu). */
         kdp_stream_set_mtu(mini_ble_mtu());
+        ap510_ble_recovery_on_connected(&s_recovery, xTaskGetTickCount());
+        break;
+    case MINI_BLE_EVT_MTU_UPDATED:
+        /* MTU exchanged — the link reached a usable state, so this is not a
+         * CONN_DROP. Clears the streak (ble_recovery.h §1). */
+        ap510_ble_recovery_on_link_healthy(&s_recovery, xTaskGetTickCount());
+        break;
+    case MINI_BLE_EVT_WRITE:
+    case MINI_BLE_EVT_READ:
+        /* Traffic on the link: restarts the stale countdown. */
+        ap510_ble_recovery_on_link_activity(&s_recovery, xTaskGetTickCount());
         break;
     case MINI_BLE_EVT_DISCONNECTED:
         /* A consumed advertisement is gone with the link; re-arm it so the
@@ -149,6 +213,13 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * connection — the recurring "invisible device" failure mode. */
         printf("[INFO] BLE disconnected; re-advertising as %s\r\n", BLE_MINI_HOST_NAME);
         (void)mini_ble_adv_start(BLE_MINI_HOST_ADV_INTERVAL_MS);
+        {
+            const uint32_t now = xTaskGetTickCount();
+            const ap510_ble_recovery_action_t action =
+                ap510_ble_recovery_on_disconnected(&s_recovery, now);
+            ble_mini_host_publish_health();
+            ble_mini_host_apply_recovery(action, now);
+        }
         break;
     case MINI_BLE_EVT_PAIRING_COMPLETE:
         /* P2 item 4: a successful pairing snapshots the bond keys into the
@@ -197,6 +268,9 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
             bond_evt.peer_addr_type = evt->peer_addr_type;
             ap510_bond_store_handle_evt(&bond_evt);
         }
+        /* A CCC enable is the other "link became usable" signal (the first is
+         * MTU exchange): a peer that subscribed is past discovery. */
+        ap510_ble_recovery_on_link_healthy(&s_recovery, xTaskGetTickCount());
         break;
     case MINI_BLE_EVT_LTK_REQUEST:
         /* P2 reboot-reconnect restore path: the peer asks for the LTK after
@@ -231,6 +305,10 @@ int ble_mini_host_init(void) {
                (int)bond_status);
     }
 
+    /* Arm the recovery detector before the stack can raise its first event —
+     * mini_ble_init() calls back into ble_mini_host_evt_cb(). */
+    ap510_ble_recovery_init(&s_recovery, xTaskGetTickCount());
+
     mini_ble_err_t ret = mini_ble_init(BLE_MINI_HOST_NAME, ble_mini_host_evt_cb);
     if (ret != MINI_BLE_OK)
         return -1;
@@ -250,6 +328,30 @@ uint32_t ap510_ble_connection_count(void) {
     return mini_ble_connection_count();
 }
 
+/* Recovery counters — the miniBLE definitions of the ap510_ble_* API declared
+ * in ble_peripheral.h. app_runtime.c's frame heartbeat reads these directly
+ * now; it used to report hardcoded zeros for the miniBLE image because only
+ * the Cordio host defined them. */
+uint32_t ap510_ble_conn_drops(void) {
+    return s_recovery.conn_drops;
+}
+
+uint32_t ap510_ble_controller_resets(void) {
+    return s_recovery.controller_resets;
+}
+
+uint32_t ap510_ble_conn_drop_streak(void) {
+    return s_recovery.conn_drop_streak;
+}
+
+uint32_t ap510_ble_conn_stale_resets(void) {
+    return s_recovery.conn_stale_resets;
+}
+
+uint32_t ap510_ble_hci_wedges(void) {
+    return s_recovery.hci_wedges;
+}
+
 /* P1 KDP drain: called by ble_task after mini_ble_poll() every iteration.
  * Drains up to BLE_MINI_KDP_MAX_CHUNKS_PER_PASS kdp_stream chunks as KDP
  * chunk notifications; see src/ble_mini_kdp.h for the back-pressure rules. */
@@ -263,15 +365,30 @@ void ble_mini_host_poll(void) {
     ap510_ble_poll_cm4_probe();
     (void)ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
 
+    uint32_t now = xTaskGetTickCount();
+
+    /* Deadline-driven watchdogs (advertising-verify, connection-stale,
+     * HCI-alive). The event-driven detectors run from the event callback. */
+    {
+        const ap510_ble_recovery_action_t action = ap510_ble_recovery_tick(&s_recovery, now);
+        if (action != AP510_BLE_RECOVERY_NONE) {
+            ble_mini_host_publish_health();
+            ble_mini_host_apply_recovery(action, now);
+        }
+    }
+
     /* Heartbeat: host-side view of adv/conn plus the HCI error counters.
      * conn= uses the host connection count (mini_ble_connection_count),
      * not opens-drops, so transient teardown delta is not misreported. */
     static uint32_t s_last_health;
-    uint32_t now = xTaskGetTickCount();
     if (now - s_last_health >= BLE_MINI_HOST_HEALTH_PERIOD_MS) {
         s_last_health = now;
+        /* Keep the exported struct current even in a quiet period, so a probe
+         * reading g_mini_ble_health never sees stale recovery counters. */
+        ble_mini_host_publish_health();
         printf("[BLE-HEALTH] adv=%lu conn=%u evt=%lu cmpl=%lu err=%lu dropped=%lu "
-               "ltk=%lu opens=%lu drops=%lu\r\n",
+               "ltk=%lu opens=%lu drops=%lu cdrop=%lu streak=%lu reset=%lu stale=%lu "
+               "wedge=%lu\r\n",
                (unsigned long)g_mini_ble_health.adv_belief, (unsigned)mini_ble_connection_count(),
                (unsigned long)g_mini_ble_health.hci_events,
                (unsigned long)g_mini_ble_health.hci_cmd_compl,
@@ -279,7 +396,12 @@ void ble_mini_host_poll(void) {
                (unsigned long)g_mini_ble_health.hci_evt_dropped,
                (unsigned long)g_mini_ble_health.hci_ltk_req,
                (unsigned long)g_mini_ble_health.conn_opens,
-               (unsigned long)g_mini_ble_health.conn_drops);
+               (unsigned long)g_mini_ble_health.conn_drops,
+               (unsigned long)g_mini_ble_health.unusable_conn_drops,
+               (unsigned long)g_mini_ble_health.conn_drop_streak,
+               (unsigned long)g_mini_ble_health.controller_resets,
+               (unsigned long)g_mini_ble_health.conn_stale_resets,
+               (unsigned long)g_mini_ble_health.hci_wedges);
     }
 }
 

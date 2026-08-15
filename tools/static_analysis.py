@@ -93,6 +93,26 @@ def main():
         raise RuntimeError(f"compilation database missing: {database}; run make build")
 
     entries = json.loads(database.read_text(encoding="utf-8"))
+
+    # Host-gated sources: only one BLE host is compiled per build tree, so the
+    # other host's app source is absent from this database. Its real compile
+    # command (with the right include paths and -include shims, which are far
+    # too many to synthesize) lives in that host's own tree, so borrow it.
+    # BLE_BUILD_DIR is suffixed with the host name; see the Makefile.
+    #
+    # Only cordio needs this: it is no longer the default, and it disappears
+    # entirely when the legacy host is removed -- delete this block with it.
+    for other_tree in (root / "build" / "gcc-release-ble-cordio",):
+        other_db = other_tree / "compile_commands.json"
+        if not other_db.is_file():
+            continue
+        have = {pathlib.Path(e["file"]).resolve() for e in entries}
+        for entry in json.loads(other_db.read_text(encoding="utf-8")):
+            path = pathlib.Path(entry["file"]).resolve()
+            if path.is_relative_to(root / "src") and path not in have:
+                entries.append(entry)
+                have.add(path)
+
     sources = sorted(
         {
             pathlib.Path(entry["file"]).resolve()
@@ -102,6 +122,20 @@ def main():
     )
     expected = sorted((root / "src").glob("*.c"))
     missing = sorted(set(expected) - set(sources))
+    if missing:
+        # The synthesizer below clones a *default-tree* command, so it can only
+        # stand in for sources that differ from the default build by a define,
+        # not by a whole vendor stack. Say so plainly rather than emitting a
+        # command that cannot compile.
+        legacy = [p for p in missing if p.name == "ble_peripheral.c"]
+        if legacy:
+            print(
+                "static_analysis: skipping ble_peripheral.c — the legacy Cordio host is "
+                "not in this build tree. Run `make build-ble BLE_HOST=cordio` to have it "
+                "linted from that tree's database.",
+                flush=True,
+            )
+            missing = [p for p in missing if p not in legacy]
     database_dir = args.compile_commands
     if missing:
         # Option-gated sources (e.g. AIC3204 audio DSP behind

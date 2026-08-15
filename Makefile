@@ -12,11 +12,17 @@ UVX ?= .venv/bin/uvx
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 BUILD_DIR ?= build/gcc-debug
-BLE_BUILD_DIR ?= build/gcc-release-ble
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
 BLE_CONTROLLER_OTA ?=
-BLE_HOST ?= cordio
+# miniBLE is the shipping host (docs/BLE_MIGRATION.md); cordio stays selectable
+# as a rollback lever until it is deleted. Each host gets its own build tree:
+# the two produce different images at the same path otherwise, so alternating
+# between them silently reconfigured one directory back and forth and left
+# BLE_FLASH_ELF pointing at whichever host was built last -- which is the ELF
+# arachnid-ble resolves symbols against.
+BLE_HOST ?= miniBLE
+BLE_BUILD_DIR ?= build/gcc-release-ble-$(BLE_HOST)
 WASI_SDK_PATH ?=
 WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,clang)
 WASM ?= sketches/starter/sketch.wasm
@@ -59,8 +65,10 @@ endif
 	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
-	flash view logs run hil-test ble-hil-test probes commands size stack-usage \
-	test test-c test-python test-suite coverage format format-check python-lint \
+	flash view logs run hil-test ble-hil-test probes commands size size-ble \
+	arachnid arachnid-ble stack-usage \
+	test test-c test-c-gcc test-python test-suite coverage preflight \
+	format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
 help:
@@ -232,9 +240,10 @@ hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
 		--elf $(FLASH_ELF) $(FLASH_PROBE_ARGS)
 
-# AP510_ENABLE_BLE selects the bare-metal Cordio application and excludes the
-# creative runtime, so the Bluetooth image needs its own configured tree. The
-# default build/ tree stays on the creative-platform configuration.
+# AP510_ENABLE_BLE selects the bare-metal Bluetooth application and excludes
+# the creative runtime, so the Bluetooth image needs its own configured tree.
+# The default build/ tree stays on the creative-platform configuration.
+# Override the host with BLE_HOST=cordio; each host has its own BLE_BUILD_DIR.
 configure-ble:
 	cmake -S . -B $(BLE_BUILD_DIR) -G Ninja \
 		-DCMAKE_TOOLCHAIN_FILE='$(BLE_TOOLCHAIN_FILE)' \
@@ -251,14 +260,17 @@ flash-ble: build-ble dev-tools
 		$(FLASH_PYTHON) -u tools/ap510l_flash.py \
 		$(FLASH_PROBE_ARGS) $(BLE_FLASH_BINARY)
 
-# The migration HIL gate tests the miniBLE host (BLE_MIGRATION.md §3); the
-# default `make build-ble` stays cordio so the working image is never broken.
-ble-hil-test: BLE_HOST := miniBLE
+# The HIL gate tests whatever BLE_HOST is selected -- miniBLE by default, so
+# this now exercises the shipping image rather than a migration side-branch.
 ble-hil-test: flash-ble
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
 		$(HIL_PROBE_ARGS)
-	UV_CACHE_DIR='$(abspath build/uv-cache)' \
-		$(UV) run --no-project --with bleak==3.0.2 python tools/ble_gatt_test.py
+# Through arachnid rather than straight to uv: on macOS the GATT half must run
+# inside the tools/ble_host.py bundle or CoreBluetooth SIGABRTs it (exit 134,
+# no output) whenever make is invoked from an editor or agent shell. arachnid
+# picks the bundle only when TCC requires it; bleak is still provisioned by
+# `uv run --with`, so a fresh clone needs nothing extra.
+	$(PYTHON) tools/arachnid.py gatt
 
 probes:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/list_probes.py

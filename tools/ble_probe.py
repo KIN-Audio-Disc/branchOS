@@ -44,7 +44,6 @@ analysis classes are pure and bleak is imported lazily — or drive it through
 
 import argparse
 import asyncio
-import json
 import statistics
 import sys
 import time
@@ -391,33 +390,10 @@ def packet_verdict(summary):
     return "CLEAN"
 
 
-class Emitter:
-    """Newline-delimited JSON to a file, flushed per line.
-
-    Flushing every line is what makes the caller's tail live rather than a
-    post-mortem, and it means a hang still leaves everything up to the hang.
-    """
-
-    def __init__(self, path):
-        self.handle = open(path, "a", buffering=1) if path else None
-        self.started = time.monotonic()
-
-    def emit(self, event, **fields):
-        # `wall` is epoch seconds, and it is the only thing that lets a probe
-        # run be lined up against an RTT capture taken on the device at the
-        # same moment. Monotonic time alone cannot cross processes.
-        record = {
-            "event": event,
-            "t": round(time.monotonic() - self.started, 3),
-            "wall": round(time.time(), 3),
-        }
-        record.update(fields)
-        line = json.dumps(record)
-        if self.handle:
-            self.handle.write(line + "\n")
-            self.handle.flush()
-        else:
-            print(line, flush=True)
+# The event writer lives in ble_host beside read_events, its reader, so the
+# record shape has exactly one definition. Re-exported here because this module
+# is the one that emits.
+from ble_host import Emitter  # noqa: E402
 
 
 async def find_device(timeout):

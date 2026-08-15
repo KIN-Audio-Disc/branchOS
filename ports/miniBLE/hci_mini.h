@@ -29,6 +29,18 @@ typedef struct {
     uint32_t conn_opens;         /* connections opened (host side)          */
     uint32_t conn_drops;         /* disconnects processed                   */
     uint32_t adv_belief;         /* 1 while the host believes adv is enabled */
+    /* Recovery telemetry, mirrored from src/ble_recovery.c by the app host
+     * (src/ble_mini_host.c). Appended after adv_belief so the original
+     * 32-byte prefix layout is unchanged and an older reader still decodes
+     * the first eight counters correctly.
+     * These are the miniBLE equivalents of the Cordio s_conn_drops /
+     * s_controller_resets / s_conn_stale_resets / s_hci_wedge_count statics
+     * that tools/ble_radio_health.py used to resolve individually. */
+    uint32_t unusable_conn_drops; /* conns closed before ever becoming usable */
+    uint32_t controller_resets;   /* host-initiated recovery re-arms          */
+    uint32_t conn_stale_resets;   /* the subset from the stale watchdog       */
+    uint32_t hci_wedges;          /* controller went deaf to HCI (latched)    */
+    uint32_t conn_drop_streak;    /* consecutive unusable connections         */
 } mini_ble_health_t;
 
 extern volatile mini_ble_health_t g_mini_ble_health;
