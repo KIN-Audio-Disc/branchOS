@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "conn_mini.h"
 #include "hci_mini.h"
+#include "miniBLE.h" /* for the MINI_BLE_SHIFT_WORKAROUND gate (was invisible) */
 
 void conn_mini_on_connected(uint16_t conn_handle) {
     /* TEMP workaround (CM4 dispatcher shift at 0x1f52e): 0x2013/0x2032/0x2022
-     * are parameter-bearing and would be read 2 bytes early by the controller.
-     * Skip the param drive entirely until the dispatcher fix lands; the
-     * controller's negotiated defaults are acceptable for the GATT gate.
+     * are parameter-bearing and read 2 bytes early; also a divergence from the
+     * working Cordio reference, which does NOT blast param/PHY changes at
+     * connect-time from the peripheral (the central's CONNECT_REQ params stand
+     * until the central requests an update). Skip until both are resolved;
+     * the controller's negotiated defaults are acceptable for the GATT gate.
      * FIXME: restore when the dispatcher fix lands. */
 #if defined(MINI_BLE_SHIFT_WORKAROUND)
     (void)conn_handle;

@@ -6,11 +6,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* TEMP on-air experiment switch (P2, CM4 dispatcher shift at 0x1f52e): when
- * defined, the host skips the parameter-bearing LE commands the controller
- * reads 2 bytes early (0x2005 random addr, 0x2006 adv params, 0x2013/0x2032/
- * 0x2022 param drive) and runs on controller defaults to prove connect + GATT
- * on air. FIXME: remove when the dispatcher fix lands. */
+/* TEMP (P2, CMS dispatcher shift @0x1f52e): when defined, conn_mini_on_connected
+ * skips the parameter-bearing 0x2013/0x2032/0x2022 drive — their fields are
+ * read 2 bytes early by the controller. Advertising was moved to Cordio-parity
+ * framing (own_addr PUBLIC, no random-addr command) and is no longer gated on
+ * this. FIXME: remove once the conn-param framing matches the working stack. */
 #define MINI_BLE_SHIFT_WORKAROUND 1
 
 #define MINI_BLE_ADV_NAME_MAX 32
@@ -62,9 +62,9 @@ typedef struct {
     uint16_t value_len;
     uint8_t value[MINI_BLE_MTU_MAX];
     uint8_t status;
-    uint8_t bd_addr[6];      /* BR/EDR peer address */
-    uint8_t peer_addr[6];    /* LE peer identity address (LE events) */
-    uint8_t peer_addr_type;  /* LE peer address type (0 = public, 1 = random) */
+    uint8_t bd_addr[6];     /* BR/EDR peer address */
+    uint8_t peer_addr[6];   /* LE peer identity address (LE events) */
+    uint8_t peer_addr_type; /* LE peer address type (0 = public, 1 = random) */
 } mini_ble_evt_t;
 
 /* For MINI_BLE_EVT_MTU_UPDATED, value_len carries the negotiated ATT MTU. */

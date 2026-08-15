@@ -323,9 +323,15 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
 
     switch (code) {
     case HCI_EVT_LE_META: {
-        if (len < 2)
+        /* HCI event framing is [code][plen][payload...] — for LE Meta the
+         * subevent is the FIRST PAYLOAD BYTE at evt[2], not evt[1] (evt[1] is
+         * the plen). Before the fix every subevent was read as the plen (0x04-
+         * 0x34) and NEVER matched — connections were never registered
+         * (observed: controller opens a link, emits Data Length Change / Adv
+         * Set Terminated, but the host sees nothing and the link dies). */
+        if (len < 3)
             break;
-        uint8_t sub = evt[1];
+        uint8_t sub = evt[2];
         switch (sub) {
         case HCI_LE_SUBEVT_CONN_COMPLETE:
         case HCI_LE_SUBEVT_ENHANCED_CONN: {
@@ -345,6 +351,29 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             /* Connection-parameter parity (P2): request the preferred
              * interval/latency/timeout, 2M PHY and 251-octet data length
              * right after the connection is established. */
+            conn_mini_on_connected(ch);
+            break;
+        }
+        /* Vendor connection-complete: this controller reports a finished
+         * connection as LE Meta subevent 0x29, NOT the standard 0x01 —
+         * conn_establish @ 0x25acc builds
+         * [sub 0x29][00][handle u16][01][addr_type][addr 6][reserved 6]
+         * [.if addr_type bit1: u32+u16 @0x12/0x16][interval u16][latency
+         * u16][timeout u16][SCA][FF][u16]. Without this case the connection
+         * was never registered (opens=0) and the link died under the peer's
+         * supervision timeout. */
+        case 0x29: {
+            if (len < 21)
+                break;
+            uint16_t ch = evt[4] | (evt[5] << 8);
+            conn_add(ch, evt[7], evt + 8);
+            g_mini_ble_health.conn_opens++;
+            app_evt.type = MINI_BLE_EVT_CONNECTED;
+            app_evt.conn_handle = ch;
+            app_evt.peer_addr_type = evt[7];
+            memcpy(app_evt.peer_addr, evt + 8, sizeof(app_evt.peer_addr));
+            if (s_app_cb)
+                s_app_cb(&app_evt);
             conn_mini_on_connected(ch);
             break;
         }
@@ -490,6 +519,9 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
     }
     case HCI_EVT_CMD_COMPLETE:
     case HCI_EVT_CMD_STATUS:
+    case 0x13: /* HCI Num Completed Packets: transport-level TX completion
+                * report; the SHM ring is the flow control. Expected on any
+                * active link — not an error. */
         break;
     default:
         /* Anything the demux does not recognize (adv reports, conn/PHY/data
@@ -501,6 +533,10 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
 }
 
 mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
+    /* Reset connection/health state on every call (a re-init after a
+     * previous session must not inherit stale connections). */
+    memset((void *)s_conns, 0, sizeof(s_conns));
+    memset((void *)&g_mini_ble_health, 0, sizeof(g_mini_ble_health));
     if (s_initialized)
         return MINI_BLE_OK;
     s_app_cb = cb;
@@ -517,7 +553,6 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     gatt_mini_set_mtu_cb(mini_ble_on_mtu_changed);
     /* CCCD writes -> MINI_BLE_EVT_CCC_CHANGED (P2). */
     gatt_mini_set_cccd_cb(mini_ble_on_cccd_changed);
-    le_audio_services_init();
     mini_cig_init();
     mini_iso_init();
     l2cap_classic_init();
@@ -607,17 +642,32 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     hci_le_read_buffer_size(NULL, NULL);
 #endif
 
-    /* TEMP workaround (BLE_MIGRATION P2, CM4 dispatcher shift at 0x1f52e):
-     * hci_le_set_random_addr (0x2005) is parameter-bearing; the CM4 reads its
-     * fields 2 bytes early and the controller never stores our static address
-     * (on-air address != CD-prefixed). Skip for now — the controller falls
-     * back to its NVDS BD address (set via 0xFC80/0x0C24 at boot).
-     * FIXME: remove when the dispatcher fix lands. */
-#if !defined(MINI_BLE_SHIFT_WORKAROUND)
-    uint8_t random_addr[6] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xCD};
-    hci_le_set_random_addr(random_addr);
-    hci_drain_events(HCI_CMD_DRAIN_MS);
-#endif
+    /* Cordio-parity identity: the working stack (ns_ble/DM) never programs a
+     * random address — it advertises its PUBLIC BD address from the NVDS
+     * identity (set via the 0xFC80 blob we send at boot). miniBLE previously
+     * sent a 0x2005 static-random address here; that divergence left the
+     * controller's stored random address garbage. Removed for parity. */
+
+    /* Vendor BD-address set (0xFC81): pins a specific PUBLIC address at the
+     * exact source the ADV PDU builder reads (vendor_set_bd_addr_cfg @ 0x49e00
+     * → LL env +0x24c). A fresh identity defeats stale per-address connection
+     * caches on the peer (CoreBluetooth keys on the BD address); switching it
+     * makes the device connectable-clean again after an abort loop. This is
+     * the same mechanism the Ambiq stack uses for OTA/identity management. */
+    {
+        /* LSB rotates per boot so each power-cycle presents a fresh identity
+         * to the peer (CoreBluetooth keys on the BD address and, after a
+         * failed connect loop, refuses to re-run discovery for a cached
+         * identity). Base 00:1A:7D is the Ambiq OUI; entropy comes from the
+         * controller's own hci_le_rand (0x2017, no params — immune to the
+         * dispatcher issue). Host tests see the mock's deterministic zeros. */
+        uint8_t bd_addr[6] = {0x00, 0x1A, 0x7D, 0xDA, 0x71, 0x99};
+        uint8_t rnd[8] = {0};
+        (void)hci_le_rand(rnd);
+        bd_addr[5] ^= rnd[0];
+        hci_send_cmd(0xFC81, bd_addr, 6);
+        hci_drain_events(HCI_CMD_DRAIN_MS);
+    }
 
     /* ---- BR/EDR: enable page scan so device is discoverable ---- */
     /* Class of Device: Major Service=Audio, Major Class=Audio/HiFi (0x200428) */
@@ -669,6 +719,11 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     };
     gatt_mini_register_service(&kdp_svc);
     gatt_mini_register_service(&dis_svc);
+    /* Register the LE Audio (16-bit) services AFTER the 128-bit KDP service:
+     * the Read-By-Group-Type builder emits one element size per response and
+     * breaks at a size change — with PACS/ASCS registered first, the 16-bit
+     * PACS pinned elem_size and the builder dropped KDP+DIS from discovery. */
+    le_audio_services_init();
 
     s_initialized = true;
     return MINI_BLE_OK;
@@ -723,18 +778,16 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
     memcpy(&adv_data[adv_len], mini_ble_adv_uuid128, sizeof(mini_ble_adv_uuid128));
     adv_len += (uint8_t)sizeof(mini_ble_adv_uuid128);
 
-    /* TEMP workaround (CM4 dispatcher shift at 0x1f52e): hci_le_set_adv_params
-     * (0x2006) is parameter-bearing; the CM4 reads adv_type/channel_map 2 bytes
-     * early, so the controller advertises with a garbage (non-connectable) type
-     * and host connect attempts time out. Skip it and rely on the controller's
-     * default connectable ADV_IND params. FIXME: remove when the dispatcher
-     * fix lands. */
-#if !defined(MINI_BLE_SHIFT_WORKAROUND)
-    ret = hci_le_set_adv_params(interval, interval, 0, 1, 0, NULL, 0x07, 0);
+    /* Cordio-parity advertising parameters (reference: dm_adv_leg.c dmAdvConfig
+     * + dm_adv.c DM_ADDR_PUBLIC default): connectable undirected (type 0),
+     * own_addr_type 0 (PUBLIC — the NVDS BD address, like the working stack;
+     * miniBLE previously sent own_addr_type=1 RANDOM, which left the controller
+     * unable to form a connectable ADV PDU), all channels, no filter. This
+     * frame is byte-identical in shape to what the working Cordio image sends. */
+    ret = hci_le_set_adv_params(interval, interval, 0, 0, 0, NULL, 0x07, 0);
     if (ret != 0)
         return MINI_BLE_ERR_HCI;
     hci_drain_events(HCI_CMD_DRAIN_MS);
-#endif
 
     /* Pad adv data to exactly 31 bytes with zeros — Cordio parity.
      * Cordio's HciLeSetAdvDataCmd zero-fills to HCI_ADV_DATA_LEN (31)

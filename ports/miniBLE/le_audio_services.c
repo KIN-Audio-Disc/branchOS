@@ -18,15 +18,15 @@
 /* Sink PAC: 1 record, mono, Front-Left, 48 kHz, 10 ms, 40 octets/frame.
  * Layout per PACS v1.0 §3.2.1 (Sink PAC characteristic). */
 static const uint8_t s_sink_pac[] = {
-    0x01,                      /* Number of PAC records */
-    0x00, 0x00, 0x00, 0x00,    /* Audio_Channel_Allocation: mono */
-    0x01, 0x00, 0x00, 0x00,    /* Audio_Location: Front Left */
-    0x80, 0x00,                /* Supported_Sampling_Frequencies: 48 kHz */
-    0x02,                      /* Supported_Frame_Durations: 10 ms */
-    0x01,                      /* Supported_Audio_Channel_Counts: 1 */
-    0x28, 0x00,                /* Supported_Octets_Per_Codec_Frame: 40 */
-    0x01,                      /* Supported_Max_Codec_Frames_Per_SDU: 1 */
-    0x00,                      /* Codec_Specific_Configuration_Length */
+    0x01,                   /* Number of PAC records */
+    0x00, 0x00, 0x00, 0x00, /* Audio_Channel_Allocation: mono */
+    0x01, 0x00, 0x00, 0x00, /* Audio_Location: Front Left */
+    0x80, 0x00,             /* Supported_Sampling_Frequencies: 48 kHz */
+    0x02,                   /* Supported_Frame_Durations: 10 ms */
+    0x01,                   /* Supported_Audio_Channel_Counts: 1 */
+    0x28, 0x00,             /* Supported_Octets_Per_Codec_Frame: 40 */
+    0x01,                   /* Supported_Max_Codec_Frames_Per_SDU: 1 */
+    0x00,                   /* Codec_Specific_Configuration_Length */
 };
 
 static const uint8_t s_source_pac[] = {
@@ -104,33 +104,33 @@ static const uint8_t s_supported_ctx[] = {0x02, 0x00};
  * ASCS_ASE_STATE_IDLE(0x00) / _CODEC_CONFIGURED(0x01) / _QOS_CONFIGURED(0x02)
  * / _ENABLING(0x03) / _STREAMING(0x04) / _DISABLING(0x05) / _RELEASING(0x06). */
 
-#define ASCS_CP_OPCODE_CONFIG_ASE            0x01
-#define ASCS_CP_OPCODE_CONFIG_ASE_AND_START  0x02 /* recognized, not implemented */
-#define ASCS_CP_OPCODE_DISABLE_ASE           0x03
-#define ASCS_CP_OPCODE_RELEASE_ASE           0x04
-#define ASCS_CP_OPCODE_UPDATE_METADATA       0x05
-#define ASCS_CP_OPCODE_START                 0x06
-#define ASCS_CP_OPCODE_RECEIVER_START_READY  0x07 /* server→client, not accepted */
-#define ASCS_CP_OPCODE_STOP                  0x08
+#define ASCS_CP_OPCODE_CONFIG_ASE 0x01
+#define ASCS_CP_OPCODE_CONFIG_ASE_AND_START 0x02 /* recognized, not implemented */
+#define ASCS_CP_OPCODE_DISABLE_ASE 0x03
+#define ASCS_CP_OPCODE_RELEASE_ASE 0x04
+#define ASCS_CP_OPCODE_UPDATE_METADATA 0x05
+#define ASCS_CP_OPCODE_START 0x06
+#define ASCS_CP_OPCODE_RECEIVER_START_READY 0x07 /* server→client, not accepted */
+#define ASCS_CP_OPCODE_STOP 0x08
 
 /* ASCS v1.0 §3.6.1.3: a Control Point response whose response code is 0x01
  * (Op Code Not Supported) or 0x02 (Invalid ASE ID) carries
  * Number_of_ASEs = 0xFF and no per-ASE list. */
 #define ASCS_CP_NUM_ASE_UNSUPP_OR_INVALID 0xFF
 
-#define ASCS_RSP_SUCCESS                    0x00
-#define ASCS_RSP_OPCODE_NOT_SUPPORTED       0x01
-#define ASCS_RSP_INVALID_ASE_ID             0x02
-#define ASCS_RSP_NO_REASON                  0x03
+#define ASCS_RSP_SUCCESS 0x00
+#define ASCS_RSP_OPCODE_NOT_SUPPORTED 0x01
+#define ASCS_RSP_INVALID_ASE_ID 0x02
+#define ASCS_RSP_NO_REASON 0x03
 #define ASCS_RSP_ASE_DIRECTION_NOT_SUPPORTED 0x04
-#define ASCS_RSP_ASE_NOT_IN_IDLE_STATE      0x05
-#define ASCS_RSP_INVALID_ASE_STATE          0x06
-#define ASCS_RSP_INVALID_ASE_STATE_CHANGE   0x07
-#define ASCS_RSP_INVALID_CODEC              0x08
-#define ASCS_RSP_INVALID_CODEC_CONFIG       0x09
-#define ASCS_RSP_INVALID_QOS                0x0A
-#define ASCS_RSP_INVALID_METADATA           0x0B
-#define ASCS_RSP_INVALID_ASE_PARAM          0x0C
+#define ASCS_RSP_ASE_NOT_IN_IDLE_STATE 0x05
+#define ASCS_RSP_INVALID_ASE_STATE 0x06
+#define ASCS_RSP_INVALID_ASE_STATE_CHANGE 0x07
+#define ASCS_RSP_INVALID_CODEC 0x08
+#define ASCS_RSP_INVALID_CODEC_CONFIG 0x09
+#define ASCS_RSP_INVALID_QOS 0x0A
+#define ASCS_RSP_INVALID_METADATA 0x0B
+#define ASCS_RSP_INVALID_ASE_PARAM 0x0C
 
 /* Max Control Point responses per write (ASCS servers have a handful of
  * ASEs; a response is one (ASE_ID, Response_Code) pair per ASE in the
@@ -142,22 +142,22 @@ static const uint8_t s_supported_ctx[] = {0x02, 0x00};
  * CIS_ID(1). */
 #define QOS_PARAMS_LEN 11
 
-#define SINK_ASE_ID  0x01
+#define SINK_ASE_ID 0x01
 #define SOURCE_ASE_ID 0x02
 
 static struct {
-    uint8_t  state;
-    uint8_t  target_cig_id;    /* from Config QoS */
-    uint8_t  target_cis_id;    /* from Config QoS */
+    uint8_t state;
+    uint8_t target_cig_id; /* from Config QoS */
+    uint8_t target_cis_id; /* from Config QoS */
     uint16_t target_sdu_interval;
     uint16_t target_max_sdu;
-    uint8_t  target_rtn;
-    uint8_t  target_phy;
-    uint8_t  target_max_transport_latency;
+    uint8_t target_rtn;
+    uint8_t target_phy;
+    uint8_t target_max_transport_latency;
 } s_sink_ase_ctx;
 
 static struct {
-    uint8_t  state; /* always Idle (no source PAC) */
+    uint8_t state; /* always Idle (no source PAC) */
 } s_source_ase_ctx;
 
 static uint8_t s_ase_ctrl_pt[64]; /* full Config ASE PDU (codec + QoS + metadata) fits */
@@ -246,7 +246,7 @@ static int ase_transition(uint8_t state, uint8_t opcode) {
  *   0x0022 Sink ASE value, 0x0023 Sink ASE CCCD,
  *   0x0025 Source ASE value, 0x0026 Source ASE CCCD,
  *   0x0028 ASE Control Point value. */
-#define SINK_ASE_HANDLE    0x0022
+#define SINK_ASE_HANDLE 0x0022
 #define ASE_CTRL_PT_HANDLE 0x0028
 
 /* Parse the QoS block that a Config ASE from Codec Config carries (11 octets
@@ -277,13 +277,16 @@ static void le_audio_ase_notify_sink_ase(uint16_t conn) {
 }
 
 static void handle_ase_ctrl_pt(uint16_t conn, const uint8_t *data, uint16_t len) {
-    if (len < 2) return;
+    if (len < 2)
+        return;
     uint8_t opcode = data[0];
     uint8_t num_ase = data[1];
-    if (num_ase == 0) return;
+    if (num_ase == 0)
+        return;
 
     /* Bounds check: need at least 2 + num_ase bytes for the ASE IDs */
-    if (len < 2 + num_ase) return;
+    if (len < 2 + num_ase)
+        return;
 
     uint8_t rsp[2 + 2 * MAX_ASE_RESPONSES];
 
@@ -373,8 +376,7 @@ static void handle_ase_ctrl_pt(uint16_t conn, const uint8_t *data, uint16_t len)
          * Number_of_ASEs = 0xFF and omits the per-ASE list. Valid per-ASE
          * operations already applied above are kept (matching the reference
          * implementations); only the response format changes. */
-        if (rsp_code == ASCS_RSP_OPCODE_NOT_SUPPORTED ||
-            rsp_code == ASCS_RSP_INVALID_ASE_ID) {
+        if (rsp_code == ASCS_RSP_OPCODE_NOT_SUPPORTED || rsp_code == ASCS_RSP_INVALID_ASE_ID) {
             global_error = true;
             continue;
         }
@@ -468,20 +470,19 @@ static const gatt_attr_def_t s_pacs_attrs[] = {
     {0x2800, NULL, 0x0000, 0, 0, NULL, NULL},
     /* Sink PAC (read) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_SINK_PAC, NULL, 0x0000, GATT_PERM_READ, sizeof(s_sink_pac),
-     read_sink_pac, NULL},
+    {LE_AUDIO_CHAR_SINK_PAC, NULL, 0x0000, GATT_PERM_READ, sizeof(s_sink_pac), read_sink_pac, NULL},
     /* Source PAC (read) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_SOURCE_PAC, NULL, 0x0000, GATT_PERM_READ, sizeof(s_source_pac),
-     read_source_pac, NULL},
+    {LE_AUDIO_CHAR_SOURCE_PAC, NULL, 0x0000, GATT_PERM_READ, sizeof(s_source_pac), read_source_pac,
+     NULL},
     /* Available Audio Contexts (read, 2 octets) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_AVAILABLE_AUDIO_CTX, NULL, 0x0000, GATT_PERM_READ,
-     sizeof(s_available_ctx), read_available_ctx, NULL},
+    {LE_AUDIO_CHAR_AVAILABLE_AUDIO_CTX, NULL, 0x0000, GATT_PERM_READ, sizeof(s_available_ctx),
+     read_available_ctx, NULL},
     /* Supported Audio Contexts (read, 2 octets) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_SUPPORTED_AUDIO_CTX, NULL, 0x0000, GATT_PERM_READ,
-     sizeof(s_supported_ctx), read_supported_ctx, NULL},
+    {LE_AUDIO_CHAR_SUPPORTED_AUDIO_CTX, NULL, 0x0000, GATT_PERM_READ, sizeof(s_supported_ctx),
+     read_supported_ctx, NULL},
 };
 
 static const gatt_attr_def_t s_ascs_attrs[] = {
@@ -489,18 +490,18 @@ static const gatt_attr_def_t s_ascs_attrs[] = {
     {0x2800, NULL, 0x0000, 0, 0, NULL, NULL},
     /* Sink ASE (read + notify) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_SINK_ASE, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY,
-     1, read_sink_ase, NULL},
+    {LE_AUDIO_CHAR_SINK_ASE, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY, 1, read_sink_ase,
+     NULL},
     {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},
     /* Source ASE (read + notify) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_SOURCE_ASE, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY,
-     1, read_source_ase, NULL},
+    {LE_AUDIO_CHAR_SOURCE_ASE, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_NOTIFY, 1, read_source_ase,
+     NULL},
     {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL},
     /* ASE Control Point (write, notify response) */
     {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-    {LE_AUDIO_CHAR_ASE_CTRL_PT, NULL, 0x0000, GATT_PERM_WRITE,
-     sizeof(s_ase_ctrl_pt), NULL, write_ase_ctrl_pt},
+    {LE_AUDIO_CHAR_ASE_CTRL_PT, NULL, 0x0000, GATT_PERM_WRITE, sizeof(s_ase_ctrl_pt), NULL,
+     write_ase_ctrl_pt},
 };
 
 /* ---- public API ---- */
@@ -512,7 +513,13 @@ void le_audio_services_init(void) {
     memset(&s_source_ase_ctx, 0, sizeof(s_source_ase_ctx));
 
     static gatt_service_t s_pacs = {
-        .service_handle = 0x0010,
+        /* Base 0x0011, not 0x0010: gatt_mini uses global handles
+         * (service_handle + attr index) with no overlap allowed — DIS owns
+         * 0x000A..0x0010, so PACS (9 attrs) must start at 0x0011 to end at
+         * 0x0019 clear of ASCS's 0x0020. With 0x0010 the two services
+         * collided and primary-service discovery produced overlapping
+         * elements the client rejected. */
+        .service_handle = 0x0011,
         .num_attrs = sizeof(s_pacs_attrs) / sizeof(s_pacs_attrs[0]),
         .attrs = s_pacs_attrs,
         .service_uuid16 = LE_AUDIO_SVC_PACS,
@@ -536,8 +543,10 @@ void le_audio_ase_set_state(uint8_t new_state) {
 }
 
 void le_audio_ase_get_cis_params(uint8_t *cig_id, uint8_t *cis_id) {
-    if (cig_id) *cig_id = s_sink_ase_ctx.target_cig_id;
-    if (cis_id) *cis_id = s_sink_ase_ctx.target_cis_id;
+    if (cig_id)
+        *cig_id = s_sink_ase_ctx.target_cig_id;
+    if (cis_id)
+        *cis_id = s_sink_ase_ctx.target_cis_id;
 }
 
 uint16_t le_audio_ase_get_sdu_interval(void) {

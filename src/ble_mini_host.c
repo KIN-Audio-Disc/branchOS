@@ -141,6 +141,15 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * miniBLE MTU callback already calls kdp_stream_set_mtu). */
         kdp_stream_set_mtu(mini_ble_mtu());
         break;
+    case MINI_BLE_EVT_DISCONNECTED:
+        /* A consumed advertisement is gone with the link; re-arm it so the
+         * device stays discoverable after every connect/disconnect cycle
+         * (parity with the Cordio DM, which restarts advertising). Without
+         * this the device silently stops advertising after the first peer
+         * connection — the recurring "invisible device" failure mode. */
+        printf("[INFO] BLE disconnected; re-advertising as %s\r\n", BLE_MINI_HOST_NAME);
+        (void)mini_ble_adv_start(BLE_MINI_HOST_ADV_INTERVAL_MS);
+        break;
     case MINI_BLE_EVT_PAIRING_COMPLETE:
         /* P2 item 4: a successful pairing snapshots the bond keys into the
          * host-neutral store (MRAM journal) so the peer reconnects after

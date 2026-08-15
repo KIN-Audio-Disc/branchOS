@@ -72,6 +72,8 @@ void hci_mini_radio_rx(const uint8_t *data, uint16_t len) {
         uint16_t data_len = len - 5;
         if (data_len > acl_len)
             data_len = acl_len;
+        /* The callback chain (miniBLE.c process_acl_data) strips the 4-byte
+         * L2CAP header and demuxes by CID — pass the full L2CAP frame. */
         s_acl_cb(conn_handle, data + 5, data_len);
         return;
     }

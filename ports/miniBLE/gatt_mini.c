@@ -681,7 +681,10 @@ int gatt_mini_send_notify(uint16_t conn, uint16_t attr, const uint8_t *data, uin
     pkt[2] = 0x04;
     pkt[3] = 0x00;
     memcpy(pkt + 4, att_pdu, l2cap_len);
-    return send_att_pkt(conn, pkt, 4 + l2cap_len);
+    /* The frame ALREADY carries its L2CAP header — send it directly.
+     * (Previously routed through send_att_pkt, which wrapped a second
+     * L2CAP header and mangled every notification on the wire.) */
+    return radio_mini_acl_send(conn, pkt, 4 + l2cap_len);
 }
 
 int gatt_mini_send_indicate(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
@@ -703,5 +706,6 @@ int gatt_mini_send_indicate(uint16_t conn, uint16_t attr, const uint8_t *data, u
     pkt[2] = 0x04;
     pkt[3] = 0x00;
     memcpy(pkt + 4, att_pdu, l2cap_len);
-    return send_att_pkt(conn, pkt, 4 + l2cap_len);
+    /* Same single-L2CAP-frame send as send_notify (no double-wrap). */
+    return radio_mini_acl_send(conn, pkt, 4 + l2cap_len);
 }
