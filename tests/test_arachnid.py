@@ -129,6 +129,34 @@ class WedgeVerdictTests(unittest.TestCase):
         self.assertEqual(ble_radio_health.verdict(0, False), "NOT_ADVERTISING")
         self.assertEqual(ble_radio_health.verdict(0, True), "NOT_ADVERTISING")
 
+    def test_parse_mini_health_decodes_struct(self):
+        # g_mini_ble_health: 8 x u32 LE = evt, cmpl, err, dropped, ltk, opens,
+        # drops, adv. One open connection (opens=1, drops=0), one HCI error.
+        raw = struct.pack("<8I", 100, 50, 1, 3, 2, 1, 0, 1)
+        state = ble_radio_health.parse_mini_health(raw)
+        self.assertEqual(state["advertising"], 1)
+        self.assertEqual(state["connections"], 1)
+        self.assertEqual(state["hci_err"], 1)
+        self.assertEqual(state["cmd_cmpl"], 50)
+        self.assertEqual(state["evt_dropped"], 3)
+        self.assertEqual(state["host_kind"], "miniBLE")
+
+    def test_parse_mini_health_clamps_closed_connections(self):
+        raw = struct.pack("<8I", 0, 0, 0, 0, 0, 2, 5, 0)  # 2 opens, 5 drops
+        state = ble_radio_health.parse_mini_health(raw)
+        self.assertEqual(state["connections"], 0)
+
+    def test_parse_mini_health_rejects_short_struct(self):
+        with self.assertRaises(ValueError):
+            ble_radio_health.parse_mini_health(b"\x00" * 16)
+
+    def test_mini_health_flows_through_verdict(self):
+        # adv_belief=1 on-air missing -> the classic invisible-advertising
+        # wedge, now detected against the miniBLE host state.
+        raw = struct.pack("<8I", 0, 0, 0, 0, 0, 0, 0, 1)
+        state = ble_radio_health.parse_mini_health(raw)
+        self.assertEqual(ble_radio_health.verdict(state["advertising"], False), "WEDGED")
+
     def test_half_open_when_invisible_with_a_connection_still_open(self):
         # The observed wedge: s_connections=1, s_advertising=1, nothing on air,
         # DM_CONN_CLOSE_IND never fired. Distinct from a plain silent radio

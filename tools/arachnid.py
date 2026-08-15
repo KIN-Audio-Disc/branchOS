@@ -250,7 +250,15 @@ def cmd_vcatch(j, num):
     print(f"vector catch set to 0x{int(num, 0):x}")
 
 
-def cmd_rtt(j, timeout):
+def cmd_rtt(j, timeout, filt=None, fail_fast=False, reboots=False, reset_margin_ms=3000):
+    """Stream RTT channel 0 with optional regex filter, fail-fast exit and
+    device-reboot (tick rebound) detection. Exit code 2 on a fail-fast match.
+    """
+    import re
+
+    fail_re = re.compile(r"FAIL|\[ERROR\]|HardFault|ASSERT|WEDGED")
+    filt_re = re.compile(filt) if filt else None
+    tick_prev, tick_seen = None, 0
     addr, resolved = rtt_cb_address()
     if not resolved:
         print(
@@ -283,16 +291,78 @@ def cmd_rtt(j, timeout):
             pending += bytes(data).decode(errors="replace")
             while "\n" in pending:
                 line, pending = pending.split("\n", 1)
+                if filt_re and not filt_re.search(line):
+                    continue
+                if fail_fast and fail_re.search(line):
+                    print(f"arachnid rtt: FAIL-FAST matched: {line[:160]}", file=sys.stderr)
+                    raise SystemExit(2)
                 sys.stdout.write(line + "\n")
                 sys.stdout.flush()
+                if reboots:
+                    m = re.search(r"tick (\d+) ms", line)
+                    if m:
+                        new_tick = int(m.group(1))
+                        tick_seen += 1
+                        if (
+                            tick_prev is not None
+                            and tick_prev - new_tick > reset_margin_ms
+                            and tick_seen > 1
+                        ):
+                            print(
+                                f"[RTT-DETECT] device rebooted: tick {tick_prev}ms -> {new_tick}ms",
+                                file=sys.stderr,
+                            )
+                        tick_prev = new_tick
         else:
             time.sleep(0.05)
     if pending:
-        sys.stdout.write(pending)
+        if not filt_re or filt_re.search(pending):
+            sys.stdout.write(pending)
+        sys.stdout.flush()
     try:
         j.rtt_stop()
     except Exception:
         pass
+
+
+def cmd_gatt(args):
+    """Host-side GATT probe: scan -> connect -> discover -> read (no J-Link).
+
+    Delegates to tools/ble_gatt_test.py (the P2 HIL gate's host script) with
+    the same stage naming, so `make arachnid ARGS="gatt --dump"` reproduces
+    the gate's host half with full diagnostics. Runs through uv --with bleak
+    exactly like the Makefile ble-hil-test target, so it works in any env.
+    """
+    import os
+    import subprocess
+
+    proj = str(pathlib.Path(__file__).resolve().parent.parent)
+    script = os.path.join(proj, "tools", "ble_gatt_test.py")
+    cmd = [
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        "bleak==3.0.2",
+        "python",
+        script,
+        "--name",
+        args.name,
+        "--scan-timeout",
+        str(args.scan_timeout),
+        "--operation-timeout",
+        str(args.operation_timeout),
+    ]
+    if args.dump:
+        cmd.append("--dump")
+    if args.scan_only:
+        cmd.append("--scan-only")
+    if args.pair:
+        cmd.append("--pair")
+    env = dict(os.environ)
+    env.setdefault("UV_CACHE_DIR", os.path.join(proj, "build", "uv-cache"))
+    print(f"[gatt] {' '.join(cmd)}")
+    return subprocess.call(cmd, env=env)
 
 
 def cmd_live(j, addr, width, rate, count):
@@ -472,6 +542,28 @@ def main():
     vc.add_argument("num", nargs="?")
     rt = sub.add_parser("rtt")
     rt.add_argument("--timeout", type=float)
+    rt.add_argument("--filter", metavar="RE", default=None, help="only print matching lines")
+    rt.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="exit 2 on first line matching FAIL/[ERROR]/HardFault/ASSERT/WEDGED",
+    )
+    rt.add_argument(
+        "--reboots",
+        action="store_true",
+        help="report tick rebounds in the frame heartbeat (device self-reset)",
+    )
+    rt.add_argument("--reset-margin-ms", type=int, default=3000)
+    gt = sub.add_parser(
+        "gatt",
+        help="host-side GATT probe: scan -> connect -> discover -> read (no J-Link)",
+    )
+    gt.add_argument("--name", default="KIN Media")
+    gt.add_argument("--scan-timeout", type=float, default=20.0)
+    gt.add_argument("--operation-timeout", type=float, default=15.0)
+    gt.add_argument("--dump", action="store_true", help="always print the discovered service table")
+    gt.add_argument("--scan-only", action="store_true", help="scan only; do not connect")
+    gt.add_argument("--pair", action="store_true", help="also exercise pairing + encrypted command")
     sub.add_parser("health")
     bl = sub.add_parser("ble")
     bl.add_argument("--duration", type=float, default=5.0, help="capture seconds")
@@ -497,10 +589,12 @@ def main():
         print("probes:", j.connected_emulators())
         return
 
-    # The BLE test is the one subcommand that looks at the link from the Mac
-    # side; opening the probe here would demand hardware it never touches.
+    # The BLE/GATT probes look at the link from the Mac side; opening the
+    # probe here would demand hardware they never touch.
     if cmd == "ble":
         raise SystemExit(cmd_ble(args))
+    if cmd == "gatt":
+        raise SystemExit(cmd_gatt(args))
 
     j = open_jlink(args.serial)
     try:
@@ -551,13 +645,25 @@ def main():
         elif cmd == "vcatch":
             cmd_vcatch(j, args.num)
         elif cmd == "rtt":
-            cmd_rtt(j, args.timeout)
+            cmd_rtt(
+                j,
+                args.timeout,
+                filt=args.filter,
+                fail_fast=args.fail_fast,
+                reboots=args.reboots,
+                reset_margin_ms=args.reset_margin_ms,
+            )
         elif cmd == "health":
             import ble_radio_health as h
 
             if j.opened():
                 j.close()
             sys.argv = ["ble_radio_health.py", "--serial", str(args.serial)]
+            if ELF_OVERRIDE:
+                # Keep the ELF the caller picked (FIXME: without this the
+                # health tool read the wrong image's symbols and misreported
+                # the host state as Cordio on miniBLE images).
+                sys.argv += ["--elf", ELF_OVERRIDE]
             h.main()
         elif cmd == "cm4":
             import cm4_readmem as cr

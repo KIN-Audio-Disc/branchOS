@@ -6,6 +6,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* TEMP on-air experiment switch (P2, CM4 dispatcher shift at 0x1f52e): when
+ * defined, the host skips the parameter-bearing LE commands the controller
+ * reads 2 bytes early (0x2005 random addr, 0x2006 adv params, 0x2013/0x2032/
+ * 0x2022 param drive) and runs on controller defaults to prove connect + GATT
+ * on air. FIXME: remove when the dispatcher fix lands. */
+#define MINI_BLE_SHIFT_WORKAROUND 1
+
 #define MINI_BLE_ADV_NAME_MAX 32
 #define MINI_BLE_MTU_DEFAULT 23
 #define MINI_BLE_MTU_MAX 247

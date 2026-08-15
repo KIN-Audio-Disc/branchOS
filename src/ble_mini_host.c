@@ -30,6 +30,7 @@
 #include "ble_mini_kdp.h"
 #include "ble_peripheral.h"
 #include "bond_store.h"
+#include "hci_mini.h"
 #include "kdp_stream.h"
 #include "miniBLE.h"
 #include "radio_mini.h"
@@ -243,9 +244,34 @@ uint32_t ap510_ble_connection_count(void) {
 /* P1 KDP drain: called by ble_task after mini_ble_poll() every iteration.
  * Drains up to BLE_MINI_KDP_MAX_CHUNKS_PER_PASS kdp_stream chunks as KDP
  * chunk notifications; see src/ble_mini_kdp.h for the back-pressure rules. */
+/* [BLE-HEALTH] heartbeat cadence (ms). One line per tick, cheap enough for
+ * the RTT (matches the frame line cadence); carries the counters the host
+ * tools (ble_radio_health.py) read from g_mini_ble_health as well, so a
+ * plain rtt_log session surfaces the same state. */
+#define BLE_MINI_HOST_HEALTH_PERIOD_MS 2000U
+
 void ble_mini_host_poll(void) {
     ap510_ble_poll_cm4_probe();
     (void)ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
+
+    /* Heartbeat: host-side view of adv/conn plus the HCI error counters.
+     * conn= uses the host connection count (mini_ble_connection_count),
+     * not opens-drops, so transient teardown delta is not misreported. */
+    static uint32_t s_last_health;
+    uint32_t now = xTaskGetTickCount();
+    if (now - s_last_health >= BLE_MINI_HOST_HEALTH_PERIOD_MS) {
+        s_last_health = now;
+        printf("[BLE-HEALTH] adv=%lu conn=%u evt=%lu cmpl=%lu err=%lu dropped=%lu "
+               "ltk=%lu opens=%lu drops=%lu\r\n",
+               (unsigned long)g_mini_ble_health.adv_belief, (unsigned)mini_ble_connection_count(),
+               (unsigned long)g_mini_ble_health.hci_events,
+               (unsigned long)g_mini_ble_health.hci_cmd_compl,
+               (unsigned long)g_mini_ble_health.hci_cmd_status_err,
+               (unsigned long)g_mini_ble_health.hci_evt_dropped,
+               (unsigned long)g_mini_ble_health.hci_ltk_req,
+               (unsigned long)g_mini_ble_health.conn_opens,
+               (unsigned long)g_mini_ble_health.conn_drops);
+    }
 }
 
 /*

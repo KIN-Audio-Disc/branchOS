@@ -270,6 +270,12 @@ arachnid:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) -u tools/arachnid.py \
 		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),) $(ARGS)
 
+# arachnid against the flashed BLE image (miniBLE or Cordio build):
+#   make arachnid-ble ARGS="health" PROBE=1160003512
+arachnid-ble:
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) -u tools/arachnid.py \
+		--elf $(BLE_FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),) $(ARGS)
+
 ble-controller-check: flash-tools
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
 		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) check

@@ -24,7 +24,17 @@ DIS_MANUFACTURER_UUID = "00002a29-0000-1000-8000-00805f9b34fb"
 COMMAND_LEN = 20
 
 
-async def exercise(name, scan_timeout, operation_timeout):
+def dump_services(client):
+    """Print every discovered service/characteristic — the evidence you want
+    when a stage fails (wrong image flashed, UUID byte-order broken, ...)."""
+    print("  -- discovered services --")
+    for svc in client.services:
+        print(f"    svc {svc.uuid} handle={svc.handle}")
+        for ch in svc.characteristics:
+            print(f"      ch {ch.uuid} handle={ch.handle} props={ch.properties}")
+
+
+async def exercise(name, scan_timeout, operation_timeout, dump=False, scan_only=False, pair=False):
     try:
         from bleak import BleakClient, BleakScanner
     except ImportError as error:
@@ -32,7 +42,15 @@ async def exercise(name, scan_timeout, operation_timeout):
 
     device = await BleakScanner.find_device_by_name(name, timeout=scan_timeout)
     if device is None:
-        raise RuntimeError(f"did not discover {name!r} within {scan_timeout:g} seconds")
+        raise RuntimeError(
+            f"stage=scan: did not discover {name!r} within {scan_timeout:g}s "
+            "(device not advertising, or the flashed image advertises a "
+            'different name — check the boot log for "BLE advertising started")'
+        )
+    print(f"stage=scan: PASS found {device.address}")
+    if scan_only:
+        print("scan-only: device is on air")
+        return
 
     notification = asyncio.Event()
     notification_value = None
@@ -42,36 +60,64 @@ async def exercise(name, scan_timeout, operation_timeout):
         notification_value = bytes(data)
         notification.set()
 
-    async with BleakClient(device, pair=False, timeout=operation_timeout) as client:
+    async with BleakClient(device, pair=pair, timeout=operation_timeout) as client:
         if not client.is_connected:
-            raise RuntimeError("BLE client did not connect")
+            raise RuntimeError(
+                "stage=connect: BLE client did not connect "
+                "(controller never completed the link; the CM4 "
+                "dispatcher shift can leave adv non-connectable)"
+            )
+        print(f"stage=connect: PASS mtu={getattr(client, 'mtu_size', '?')}")
         service = client.services.get_service(SERVICE_UUID)
         if service is None:
-            raise RuntimeError(f"custom service {SERVICE_UUID} is missing")
+            if dump:
+                dump_services(client)
+            raise RuntimeError(
+                f"stage=discover: custom service {SERVICE_UUID} is missing "
+                "(wrong image flashed, or the GATT table UUID byte order broke "
+                "client-side matching; --dump shows what the device actually "
+                "exposes)"
+            )
+        print("stage=discover: PASS custom service present")
+        if dump:
+            dump_services(client)
 
         # KDP chunk …1003: subscribe and receive one notification (the device
         # streams KDP frames at 30 Hz, so a chunk arrives within a few frames).
         kdp_char = service.get_characteristic(KDP_UUID)
         if kdp_char is None:
-            raise RuntimeError(f"KDP chunk characteristic {KDP_UUID} is missing")
+            raise RuntimeError(f"stage=kdp: characteristic {KDP_UUID} is missing")
         await client.start_notify(KDP_UUID, on_notification)
         await asyncio.wait_for(notification.wait(), timeout=operation_timeout)
         await client.stop_notify(KDP_UUID)
         if notification_value is None or len(notification_value) == 0:
-            raise RuntimeError("KDP notification was empty")
+            raise RuntimeError(
+                "stage=kdp: KDP notification was empty "
+                "(notify framing or CCCD gate problem on the device)"
+            )
+        print(f"stage=kdp: PASS notified {len(notification_value)}B")
 
         # Device Information service (0x180A) is present and readable.
         dis_service = client.services.get_service(DIS_SERVICE_UUID)
         if dis_service is None:
-            raise RuntimeError(f"Device Information service {DIS_SERVICE_UUID} is missing")
+            raise RuntimeError(
+                f"stage=dis: Device Information service {DIS_SERVICE_UUID} is missing"
+            )
         manufacturer = bytes(await client.read_gatt_char(DIS_MANUFACTURER_UUID))
         if len(manufacturer) == 0:
-            raise RuntimeError("manufacturer name is empty")
+            raise RuntimeError("stage=dis: manufacturer name is empty")
+        print(f"stage=dis: PASS manufacturer={manufacturer.decode('utf-8', 'replace')}")
 
         # Status …1001: read the 4-byte kin_input report.
         status = bytes(await client.read_gatt_char(STATUS_UUID))
         if len(status) != 4:
-            raise RuntimeError(f"Status …1001 read {len(status)} bytes, expected 4")
+            raise RuntimeError(
+                f"stage=status: Status …1001 read {len(status)} bytes, expected 4 "
+                f"({status[:16].hex()}; a length mismatch usually means the client "
+                "hit a different characteristic than the UUID implies — dump the "
+                "table with --dump)"
+            )
+        print(f"stage=status: PASS {len(status)}B")
 
         # Command …1002: write 20 bytes, then read back the echo. The write
         # triggers Just Works pairing + encryption; the readback must equal the
@@ -79,8 +125,14 @@ async def exercise(name, scan_timeout, operation_timeout):
         command = bytes(range(COMMAND_LEN))
         await client.write_gatt_char(COMMAND_UUID, command, response=True)
         echo = bytes(await client.read_gatt_char(COMMAND_UUID))
+        if len(echo) != len(command):
+            raise RuntimeError(
+                f"stage=command: readback {len(echo)} bytes expected {len(command)} "
+                "(value truncated or wrong characteristic)"
+            )
         if echo != command:
-            raise RuntimeError("Command …1002 readback did not equal the write (echo contract)")
+            raise RuntimeError("stage=command: readback did not equal the write (echo contract)")
+        print(f"stage=command: PASS echo {len(echo)}B" + (" (paired+encrypted)" if pair else ""))
 
         mtu = getattr(client, "mtu_size", None)
         print(
@@ -95,8 +147,22 @@ def main():
     parser.add_argument("--name", default=DEVICE_NAME)
     parser.add_argument("--scan-timeout", type=float, default=20.0)
     parser.add_argument("--operation-timeout", type=float, default=15.0)
+    parser.add_argument("--dump", action="store_true", help="print the discovered service table")
+    parser.add_argument("--scan-only", action="store_true", help="scan; do not connect")
+    parser.add_argument(
+        "--pair", action="store_true", help="connect with pairing (macOS prompt may appear)"
+    )
     args = parser.parse_args()
-    asyncio.run(exercise(args.name, args.scan_timeout, args.operation_timeout))
+    asyncio.run(
+        exercise(
+            args.name,
+            args.scan_timeout,
+            args.operation_timeout,
+            dump=args.dump,
+            scan_only=args.scan_only,
+            pair=args.pair,
+        )
+    )
 
 
 if __name__ == "__main__":

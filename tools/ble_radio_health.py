@@ -38,6 +38,38 @@ SYSRESETREQ = 0x05FA0004
 ELF = None
 
 
+def parse_mini_health(raw):
+    """Decode the miniBLE g_mini_ble_health struct (8 x u32 LE). Pure, testable.
+
+    Returns the same dict keys m55_state() emits for the Cordio image, plus
+    the miniBLE-specific counters (hci_err / evt_dropped / hci_events / ltk)
+    so the report line shows them. host_kind tells the caller which image the
+    state came from.
+    """
+    if len(raw) < 32:
+        raise ValueError(f"mini health struct is {len(raw)} bytes, expected 32")
+    evt, cmpl, err, dropped, ltk, opens, drops, adv = [
+        int.from_bytes(raw[i * 4 : i * 4 + 4], "little") for i in range(8)
+    ]
+    return {
+        "advertising": adv,
+        "diag_stage": 0,
+        "cmd_cmpl": cmpl,
+        "le_meta": 0,
+        "conn_drops": drops,
+        "conn_streak": 0,
+        "conn_resets": 0,
+        "connections": max(opens - drops, 0),
+        "stale_resets": 0,
+        "hci_wedges": 0,
+        "hci_events": evt,
+        "hci_err": err,
+        "evt_dropped": dropped,
+        "ltk": ltk,
+        "host_kind": "miniBLE",
+    }
+
+
 def verdict(host_advertising, on_air, connectable=None, connections=0):
     """Classify the radio state (pure, testable).
 
@@ -69,7 +101,18 @@ def verdict(host_advertising, on_air, connectable=None, connections=0):
 
 
 def m55_state(jlink):
-    """Safe M55 SRAM reads: returns the host-side bring-up state."""
+    """Safe M55 SRAM reads: returns the host-side bring-up state.
+
+    Prefers the miniBLE image's exported g_mini_ble_health struct (present in
+    every miniBLE build since the P2 diagnostics work); falls back to the
+    Cordio-era symbols (s_advertising, hciEvtStats, s_conn_drops, ...) for the
+    pre-migration image. Returns the dict of the host that actually resolved.
+    """
+    try:
+        raw = bytes(jlink.memory_read(symbol_address(ELF, "g_mini_ble_health"), 32))
+        return parse_mini_health(raw)
+    except Exception:
+        pass
     try:
         adv = jlink.memory_read(symbol_address(ELF, "s_advertising"), 1)[0]
     except Exception:
@@ -100,7 +143,7 @@ def m55_state(jlink):
         except Exception:
             return -1
 
-    return {
+    state = {
         "advertising": adv,
         "diag_stage": stage,
         "cmd_cmpl": cmd_cmpl,
@@ -120,7 +163,9 @@ def m55_state(jlink):
         # recovers, so this climbing is the signal to power cycle rather than
         # to keep retrying.
         "hci_wedges": u32("s_hci_wedge_count"),
+        "host_kind": "Cordio",
     }
+    return state
 
 
 def ble_scan(timeout=8.0):
@@ -251,15 +296,34 @@ def main():
         else:
             verdict_label = v
 
+        mini_extra = ""
+        if state.get("hci_err") is not None:
+            mini_extra = (
+                f" hci_evt={state['hci_events']} hci_err={state['hci_err']} "
+                f"evt_dropped={state['evt_dropped']} ltk={state['ltk']}"
+            )
         print(
             f"[{time.strftime('%H:%M:%S')}] {verdict_label} | "
-            f"host_adv={state['advertising']} diag_stage={state['diag_stage']} "
+            f"host={state.get('host_kind', '?')} host_adv={state['advertising']} "
+            f"diag_stage={state['diag_stage']} "
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']} "
             f"conns={state['connections']} "
             f"drop={state['conn_drops']} streak={state['conn_streak']} "
             f"reset={state['conn_resets']} stale={state['stale_resets']} "
-            f"hciwedge={state['hci_wedges']}"
+            f"hciwedge={state['hci_wedges']}{mini_extra}"
         )
+        if state.get("hci_err", 0):
+            print(
+                "  -> the host saw HCI command-completes with non-zero status; "
+                "this is the controller rejecting our framing (CM4 dispatcher "
+                "shift) or a misconfigured command. See [HCI-ERR]/[HCI] RTT lines."
+            )
+        if state.get("evt_dropped", 0):
+            print(
+                "  -> the host event demux dropped HCI events it does not handle "
+                "(adv reports, conn/PHY/data updates); a controller state machine "
+                "may be stalling invisibly."
+            )
         if state["hci_wedges"] and state["hci_wedges"] != -1:
             print(
                 "  -> the CM4 stopped answering HCI commands; no host-side reset "

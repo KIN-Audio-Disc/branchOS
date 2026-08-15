@@ -3,6 +3,14 @@
 #include "hci_mini.h"
 
 void conn_mini_on_connected(uint16_t conn_handle) {
+    /* TEMP workaround (CM4 dispatcher shift at 0x1f52e): 0x2013/0x2032/0x2022
+     * are parameter-bearing and would be read 2 bytes early by the controller.
+     * Skip the param drive entirely until the dispatcher fix lands; the
+     * controller's negotiated defaults are acceptable for the GATT gate.
+     * FIXME: restore when the dispatcher fix lands. */
+#if defined(MINI_BLE_SHIFT_WORKAROUND)
+    (void)conn_handle;
+#else
     /* Preferred connection parameters (15-30 ms, latency 0, 6 s supervision
      * timeout — s_connection_config parity). min/max CE length 0 = no
      * preference; the controller fills them. */
@@ -12,4 +20,5 @@ void conn_mini_on_connected(uint16_t conn_handle) {
     hci_le_set_phy(conn_handle, CONN_MINI_PHY_2M, CONN_MINI_PHY_2M, 0);
     /* Data-length negotiation: 251 octets / 2120 us. */
     hci_le_set_data_length(conn_handle, CONN_MINI_TX_OCTETS, CONN_MINI_TX_TIME);
+#endif
 }

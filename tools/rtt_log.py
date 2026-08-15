@@ -6,15 +6,22 @@ circular buffer in SRAM that the J-Link reads directly — no ITM/TPIU/SWO
 pin or debug-power-domain configuration needed.
 
 Usage:
-    tools/rtt_log.py [--probe-serial SN] [--timeout SECS]
+    tools/rtt_log.py [--probe-serial SN] [--timeout SECS] [--filter RE]
+    tools/rtt_log.py --fail-fast --timeout 60          # exit 2 on FAIL/ERROR
+    tools/rtt_log.py --reboots --timeout 60            # report tick rebounds
 """
 
 import argparse
+import re
 import sys
 import time
 
 import pylink
 from pylink.enums import JLinkInterfaces
+
+# Lines matching these substrings make --fail-fast exit non-zero (default set;
+# use --fail-fast-pattern to override).
+FAIL_FAST_DEFAULTS = ("FAIL", "[ERROR]", "HardFault", "ASSERT", "assert", "UNHANDLED", "WEDGED")
 
 
 def select_probe(jlink, probe_serial):
@@ -69,7 +76,43 @@ def main():
         action="store_true",
         help="do not reset the core; just stream whatever is in the RTT buffer",
     )
+    parser.add_argument(
+        "--filter",
+        metavar="RE",
+        default=None,
+        help="only print lines matching this regex (boot log, health, HCI lines)",
+    )
+    parser.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="exit 2 as soon as a line matches --fail-fast-pattern (CI gates)",
+    )
+    parser.add_argument(
+        "--fail-fast-pattern",
+        metavar="RE",
+        default="(" + "|".join(re.escape(d) for d in FAIL_FAST_DEFAULTS) + ")",
+        help="regex that triggers --fail-fast (default: FAIL/[ERROR]/HardFault/ASSERT/WEDGED)",
+    )
+    parser.add_argument(
+        "--reboots",
+        action="store_true",
+        help="detect and report tick rebounds in the frame heartbeat line "
+        "(a value falling by more than RESET_MARGIN_MS with fresh lines either "
+        "side means the device reset itself)",
+    )
+    parser.add_argument(
+        "--reset-margin-ms",
+        type=int,
+        default=3000,
+        help="tick drop larger than this reports a reboot (default 3000)",
+    )
     args = parser.parse_args()
+
+    filt = re.compile(args.filter) if args.filter else None
+    fail_fast = re.compile(args.fail_fast_pattern)
+    # tick_* is both the reset detector's state and today's "last tick" for
+    # detecting a jump *backward* across a reset boundary.
+    tick_prev, tick_seen = None, 0
 
     jlink = pylink.JLink()
     jlink.open(select_probe(jlink, args.probe_serial))
@@ -105,12 +148,39 @@ def main():
                 pending += bytes(data).decode(errors="replace")
                 while "\n" in pending:
                     line, pending = pending.split("\n", 1)
+                    if filt and not filt.search(line):
+                        continue
                     sys.stdout.write(line + "\n")
                     sys.stdout.flush()
+                    if args.fail_fast and fail_fast.search(line):
+                        print(
+                            f"rtt_log: FAIL-FAST matched: {line[:160]}",
+                            file=sys.stderr,
+                        )
+                        sys.exit(2)
+                    if args.reboots:
+                        m = re.search(r"tick (\d+) ms", line)
+                        if m:
+                            tick_new = int(m.group(1))
+                            tick_seen += 1
+                            if (
+                                tick_prev is not None
+                                and tick_prev - tick_new > args.reset_margin_ms
+                                and tick_seen > 1
+                            ):
+                                print(
+                                    "[RTT-DETECT] device rebooted: "
+                                    f"tick {tick_prev}ms -> {tick_new}ms (line {tick_seen})",
+                                    file=sys.stderr,
+                                )
+                            tick_prev = tick_new
             else:
                 time.sleep(0.05)
         if pending:
-            sys.stdout.write(pending)
+            if not filt or filt.search(pending):
+                sys.stdout.write(pending)
+            else:
+                pending = ""
             sys.stdout.flush()
     finally:
         try:
