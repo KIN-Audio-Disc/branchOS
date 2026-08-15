@@ -152,6 +152,7 @@ declare -a TESTS=(
     "kdp_transport|test_kdp_transport|kdp|0"
     # Core
     "cmsis_nn_result|test_cmsis_nn_result|core|0"
+    "rtt_ring|test_rtt_ring|core|0"
     "bond_store_format|test_bond_store_format|core|0"
     "native_mailbox|test_native_mailbox|core|0"
     "library_manager|test_library_manager|core|0"

@@ -74,8 +74,8 @@ help:
 		'  make flash       Build and program through J-Link' \
 		'  make ble-controller-check  Validate installed CM4 BLE firmware' \
 		'  make BLE_CONTROLLER_OTA=... ble-controller-install  Install signed BLE OTA' \
-		'  make view        Open the RTT console (SEGGER RTT channel 0)' \
-		'  make run         Flash, reset, and open the RTT console' \
+		'  make view        Stream RTT output without resetting (observe a live device)' \
+		'  make run         Flash, reset, and open the RTT console (resets on attach)' \
 		'  make sketch      Compile the editable C UI sketch to WebAssembly' \
 		'  make wasm-reload Hot-reload WASM=<file> over the attached J-Link' \
 		'  make model-aot   Regenerate models/audio_cmd_int8.tflite and compile it to modules/audio_cmd_aot via heliaAOT' \
@@ -221,14 +221,16 @@ flash: build dev-tools
 		$(FLASH_PROBE_ARGS) $(FLASH_BINARY)
 
 view logs:
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py $(JLINK_PROBE_ARGS)
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py --no-reset \
+		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
 
 run: flash
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py $(JLINK_PROBE_ARGS)
+	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py \
+		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
 
 hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
-		$(FLASH_PROBE_ARGS)
+		--elf $(FLASH_ELF) $(FLASH_PROBE_ARGS)
 
 # AP510_ENABLE_BLE selects the bare-metal Cordio application and excludes the
 # creative runtime, so the Bluetooth image needs its own configured tree. The

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "ble_peripheral.h"
+#include "segger_rtt.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -1201,6 +1202,11 @@ ap510_ble_status_t ap510_ble_init(void) {
 
 void ap510_ble_poll(void) {
     ap510_ble_poll_cm4_probe();
+    /* RTT console: drain down-channel commands from the BLE task's periodic
+     * poll (debug-only; see docs/DEBUG_TOOLING.md). Not from hil_heartbeat():
+     * that timer is the HIL gate and stops after AP510_HIL_HEARTBEAT_COUNT,
+     * while the console must stay live for the device's lifetime. */
+    rtt_console_poll();
     wsfOsDispatcher();
 }
 

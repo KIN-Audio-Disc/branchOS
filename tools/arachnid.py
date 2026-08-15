@@ -27,6 +27,9 @@ Subcommands:
   wp list / wp clear [addr] / wp clearall
   vcatch [num]       set vector catch (e.g. 6=hardfault; list if no arg)
   rtt [--timeout N]  stream RTT channel 0 (the boot/diag log)
+  capture           one bounded RTT session (LLM/CI friendly): --timeout,
+                    --wait-for REGEX, --out FILE, --json NDJSON events
+  rtt-send LINE     write a line to the RTT down channel (console input)
   health [--recover] BLE radio health check (delegates to ble_radio_health.py)
   ble [--duration N] Mac-side link test: connection, speed, packet integrity
                      (no J-Link needed; runs via the TCC bundle, see ble_host)
@@ -42,6 +45,9 @@ Examples:
   tools/arachnid.py bp set hciEvtProcessMsg      # symbol names resolve too
   tools/arachnid.py vcatch 6                     # catch HardFault
   tools/arachnid.py rtt --timeout 5
+  tools/arachnid.py capture --timeout 10 --wait-for 'boot complete' --out log.txt
+  tools/arachnid.py capture --timeout 5 --json   # NDJSON events for CI/LLM
+  tools/arachnid.py rtt-send 'help'              # host -> target console input
   tools/arachnid.py health --recover
   tools/arachnid.py ble --duration 8            # link test from the Mac side
   tools/arachnid.py cm4 0x3c1552 16
@@ -49,16 +55,24 @@ Examples:
 """
 
 import argparse
+import json
 import pathlib
+import re
 import sys
 import time
 
 import pylink
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from devtools import connect_debug, default_elf, find_jlink_library, symbol_address
+import devtools
+from devtools import (
+    connect_debug,
+    default_elf,
+    find_jlink_library,
+    select_probe,
+    symbol_address,
+)
 
-DEFAULT_SERIAL = 1160003512
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
 # s_rtt_cb lives in a linker section that MOVES between builds (it landed at
@@ -74,13 +88,22 @@ def current_elf():
     return ELF_OVERRIDE if ELF_OVERRIDE else default_elf()
 
 
-def rtt_cb_address():
-    """s_rtt_cb resolved from the current ELF, with a signature self-check.
+def rtt_cb_address(jlink):
+    """RTT control block address via the shared devtools helper.
 
-    Returns (address, ok) where ok is False when the control block does not
-    carry the SEGGER RTT magic at that address (wrong symbol, missing build,
-    or the firmware never called SEGGER_RTT_Init).
+    Delegates to devtools.rtt_cb_address() — ELF symbol first, signature
+    self-check over SWD, SRAM scan fallback — the canonical resolution every
+    tool (rtt_log, hil_test, arachnid) shares. Returns (address, ok); ok is
+    False only when the shared resolution failed and we fell back to the
+    unvalidated legacy address for pre-symbol builds.
     """
+    shared = getattr(devtools, "rtt_cb_address", None)
+    if shared is not None:
+        try:
+            return shared(current_elf(), jlink), True
+        except RuntimeError:
+            return LEGACY_RTT_CB, False
+    # Historical local resolution, kept only if the shared helper is absent.
     try:
         addr = symbol_address(current_elf(), "s_rtt_cb")
         if addr is not None:
@@ -92,7 +115,26 @@ def rtt_cb_address():
 
 def open_jlink(serial):
     j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
-    return connect_debug(j, serial)
+    try:
+        return connect_debug(j, serial)
+    except RuntimeError as error:
+        raise SystemExit(f"arachnid: {error}") from error
+
+
+def probe_serial(serial):
+    """Concrete probe serial for sub-tool delegation (health/cm4).
+
+    Auto-detects the unique connected probe when --serial was not given, and
+    fails with an explicit list of available serials on zero/multiple probes
+    (devtools.select_probe, the same logic rtt_log uses).
+    """
+    if serial is not None:
+        return serial
+    j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
+    try:
+        return select_probe(j, None)
+    except RuntimeError as error:
+        raise SystemExit(f"arachnid: {error}") from error
 
 
 def resolve(value):
@@ -250,35 +292,268 @@ def cmd_vcatch(j, num):
     print(f"vector catch set to 0x{int(num, 0):x}")
 
 
+TICK_RE = re.compile(r"tick (\d+) ms")
+HEALTH_VERDICTS = ("HEALTHY", "WEDGED", "CONN_DROP", "HALF_OPEN", "NOT_ADVERTISING")
+# Halt-y commands the safe-SWD guard refuses on the BLE image (see
+# guard_decision): halting the M55 wedges the CM4 radio, so only bp/wp
+# bookkeeping actions (list/clear/clearall) are ever allowed there.
+GUARDED_HALT_CMDS = ("halt", "step", "vcatch")
+GUARDED_BP_ACTIONS = ("set", "soft", "cond")
+GUARDED_WP_ACTIONS = ("set",)
+
+
+def classify_capture_line(line):
+    """Infer the NDJSON event kind for one RTT line (pure, testable).
+
+    kinds: heartbeat (the frame-heartbeat tick line — the same
+    'tick (digits) ms' pattern rtt_log's --reboots watches), [CM4RD]
+    (on-firmware probe dump), [RTT-CONSOLE] (console echo), log (everything
+    else).
+    """
+    if TICK_RE.search(line):
+        return "heartbeat"
+    if line.startswith("[CM4RD]"):
+        return "[CM4RD]"
+    if line.startswith("[RTT-CONSOLE]"):
+        return "[RTT-CONSOLE]"
+    return "log"
+
+
+class TickRebootDetector:
+    """Tick-regression reboot detection (pure, testable).
+
+    rtt_log.py keeps this state machine inline in its main loop (there is no
+    importable function today), so capture mirrors the exact semantics: a
+    tick value falling by more than reset_margin_ms, with fresh lines either
+    side, means the device reset itself. feed() returns (prev, new) on a
+    reboot, else None.
+    """
+
+    def __init__(self, reset_margin_ms=3000):
+        self.reset_margin_ms = reset_margin_ms
+        self._prev = None
+        self._seen = 0
+
+    def feed(self, line):
+        m = TICK_RE.search(line)
+        if not m:
+            return None
+        tick = int(m.group(1))
+        self._seen += 1
+        prev = self._prev
+        rebooted = prev is not None and prev - tick > self.reset_margin_ms and self._seen > 1
+        self._prev = tick
+        if rebooted:
+            return (prev, tick)
+        return None
+
+
+def is_ble_image(elf):
+    """True when the resolved ELF is the BLE firmware image (pure, testable).
+
+    Detection: the ELF path names a BLE build (contains "ble", e.g.
+    build/gcc-release-ble/ or build-ble/), or the image exports a BLE-only
+    symbol (g_mini_ble_health, present in every miniBLE build). The creative
+    image has neither and passes through. Resolution failure (no build yet)
+    never counts as BLE so the default creative flow is unaffected.
+    """
+    if "ble" in str(elf).lower():
+        return True
+    try:
+        symbol_address(elf, "g_mini_ble_health")
+        return True
+    except Exception:
+        return False
+
+
+def guard_decision(cmd, action, elf, force, health_checked):
+    """Safe-SWD guard for halt-y commands on the BLE image (pure, testable).
+
+    Returns (refused, reason). Refuses halt/step/bp-set/wp-set/vcatch on the
+    BLE image unless --force or --health-checked was passed; the creative
+    image and non-halting actions (bp list/clear/clearall, wp list/clear)
+    pass through unchanged.
+    """
+    if force or health_checked:
+        return False, None
+    halting = (
+        cmd in GUARDED_HALT_CMDS
+        or (cmd == "bp" and action in GUARDED_BP_ACTIONS)
+        or (cmd == "wp" and action in GUARDED_WP_ACTIONS)
+    )
+    if halting and is_ble_image(elf):
+        return True, (
+            f"{cmd} halts the M55, and the resolved ELF is the BLE image — "
+            "GDB-halt + probe cycles wedge the CM4 radio "
+            "(docs/BLE_RADIO_RECOVERY.md; DEBUG_TOOLING.md: 'Never GDB-halt + "
+            "mailbox-probe a healthy device'). Run `arachnid health --recover` "
+            "first; if it prints ARACHNID-HEALTH: OK, re-run with "
+            "--health-checked. Pass --force to override anyway."
+        )
+    return False, None
+
+
+def health_verdict_line(output):
+    """Machine-readable verdict for `arachnid health` (pure, testable).
+
+    Scans the health report for its verdict token and emits ARACHNID-HEALTH:
+    OK only for a fully healthy radio; every other verdict (WEDGED /
+    CONN_DROP / HALF_OPEN / NOT_ADVERTISING) and any empty output reads FAIL.
+    CI and the safe-SWD guard's --health-checked flow key off this line.
+    """
+    verdict = None
+    for line in output.splitlines():
+        match = re.search(r"\b(" + "|".join(HEALTH_VERDICTS) + r")\b", line)
+        if match:
+            verdict = match.group(1)
+    return f"ARACHNID-HEALTH: {'OK' if verdict == 'HEALTHY' else 'FAIL'}"
+
+
+def _sysresetreq(j):
+    """SYSRESETREQ — the reset rtt_log and the flash tool use (both cores)."""
+    j.memory_write32(AIRCR, [SYSRESETREQ])
+    time.sleep(0.5)
+
+
+def resolve_rtt_block(j, label):
+    """RTT control block address for rtt/capture/rtt-send.
+
+    Delegates to devtools.rtt_cb_address() — ELF symbol, signature self-check,
+    SRAM scan (the canonical shared resolution). Falls back to the legacy
+    address with a warning when no control block can be located.
+    """
+    addr, resolved = rtt_cb_address(j)
+    if not resolved:
+        print(
+            f"[{label}] WARNING: no RTT control block found via the ELF symbol "
+            f"or a SRAM signature scan; falling back to legacy "
+            f"0x{LEGACY_RTT_CB:08X}. If nothing streams, the firmware is not "
+            f"running or the control block moved (resolve it: arachnid "
+            f"resolves from the .map at runtime)."
+        )
+    return addr
+
+
+def rtt_start_checked(j, addr, label):
+    """Start RTT channel 0 at a verified control block address."""
+    j.rtt_start(block_address=addr)
+    time.sleep(0.2)
+
+
+def _emit_json(event):
+    sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
+
+
+def _stamped(line, ts):
+    return f"[{time.strftime('%H:%M:%S', time.localtime(ts))}.{int((ts % 1) * 1000):03d}] {line}"
+
+
+def _capture_line(line, wait_res, reboot, out, json_mode, ts):
+    """Handle one streamed line; returns True when --wait-for matched."""
+    if any(w.search(line) for w in wait_res):
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+        if out is not None:
+            out.write(_stamped(line, ts) + "\n")
+            out.flush()
+        return True
+    regression = reboot.feed(line)
+    if regression is not None:
+        note = f"[RTT-DETECT] device rebooted: tick {regression[0]}ms -> {regression[1]}ms"
+        if json_mode:
+            _emit_json({"ts": round(ts, 3), "kind": "reboot", "line": note})
+        else:
+            print(note, file=sys.stderr)
+    if json_mode:
+        _emit_json({"ts": round(ts, 3), "kind": classify_capture_line(line), "line": line})
+    else:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    if out is not None:
+        out.write(_stamped(line, ts) + "\n")
+        out.flush()
+    return False
+
+
+def cmd_capture(j, args):
+    """One bounded RTT session for LLM/CI use.
+
+    Defaults to --no-reset so attaching never clobbers a running device;
+    --reset opts into the SYSRESETREQ rtt_log issues. --json emits NDJSON
+    events {ts, kind, line} (heartbeat/[CM4RD]/[RTT-CONSOLE]/log + reboot);
+    --out tees a [HH:MM:SS.mmm]-prefixed copy; --wait-for prints the matching
+    line and exits 0.
+    """
+    if args.reset:
+        _sysresetreq(j)
+    addr = resolve_rtt_block(j, "capture")
+    rtt_start_checked(j, addr, "capture")
+    deadline = time.monotonic() + (args.timeout if args.timeout else 10.0)
+    pending = ""
+    wait_res = [re.compile(w) for w in (args.wait_for or [])]
+    reboot = TickRebootDetector(reset_margin_ms=args.reset_margin_ms)
+    out = open(args.out, "w", encoding="utf-8") if args.out else None
+    try:
+        while time.monotonic() < deadline:
+            try:
+                data = j.rtt_read(0, 4096)
+            except Exception:
+                time.sleep(0.1)
+                continue
+            if not data:
+                time.sleep(0.05)
+                continue
+            pending += bytes(data).decode(errors="replace")
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                if _capture_line(line, wait_res, reboot, out, args.json, time.time()):
+                    return
+        if pending:
+            _capture_line(pending, wait_res, reboot, out, args.json, time.time())
+    finally:
+        if out is not None:
+            out.close()
+        try:
+            j.rtt_stop()
+        except Exception:
+            pass
+
+
+def cmd_rtt_send(j, args):
+    """Write one line to the RTT down channel (host -> target console input)."""
+    if args.reset:
+        _sysresetreq(j)
+    addr = resolve_rtt_block(j, "rtt-send")
+    rtt_start_checked(j, addr, "rtt-send")
+    payload = args.line.encode("utf-8") + b"\n"
+    try:
+        written = j.rtt_write(0, payload)
+    except Exception as exc:
+        raise SystemExit(
+            f"[rtt-send] FAIL: the J-Link refused the RTT down-channel write "
+            f"({exc}). The flashed firmware lacks the RTT down channel "
+            f"(console input): SEGGER_RTT_Init leaves MaxNumDownBuffers=0 and "
+            f"nothing calls SEGGER_RTT_Read in images flashed before the "
+            f"console-input support. Flash a newer image and retry — this tool "
+            f"never modifies the firmware."
+        ) from exc
+    if not written:
+        raise SystemExit(
+            "[rtt-send] FAIL: wrote 0 bytes — the down buffer is full or the "
+            "flashed firmware never armed it (MaxNumDownBuffers=0)."
+        )
+    print(f"[rtt-send] sent {written} bytes to RTT channel 0: {args.line!r}")
+
+
 def cmd_rtt(j, timeout, filt=None, fail_fast=False, reboots=False, reset_margin_ms=3000):
     """Stream RTT channel 0 with optional regex filter, fail-fast exit and
     device-reboot (tick rebound) detection. Exit code 2 on a fail-fast match.
     """
-    import re
-
     fail_re = re.compile(r"FAIL|\[ERROR\]|HardFault|ASSERT|WEDGED")
     filt_re = re.compile(filt) if filt else None
     tick_prev, tick_seen = None, 0
-    addr, resolved = rtt_cb_address()
-    if not resolved:
-        print(
-            f"[rtt] WARNING: s_rtt_cb not found in ELF; falling back to legacy "
-            f"0x{LEGACY_RTT_CB:08X}. If nothing streams, the control block "
-            f"moved (resolve it: arachnid resolves from the .map at runtime)."
-        )
-    # Read the 16-byte SEGGER RTT magic at the control block before trusting it.
-    try:
-        magic = j.memory_read(addr, 16)
-        if bytes(magic) != b"SEGGER RTT\x00\x00\x00\x00\x00\x00":
-            print(
-                f"[rtt] ERROR: 0x{addr:08X} does not hold 'SEGGER RTT' "
-                f"(got {bytes(magic)!r}). The firmware never ran SEGGER_RTT_Init "
-                f"or this is the wrong address. Nothing below is boot output."
-            )
-    except Exception as exc:
-        print(f"[rtt] ERROR: cannot read RTT control block at 0x{addr:08X}: {exc}")
-    j.rtt_start(block_address=addr)
-    time.sleep(0.2)
+    rtt_start_checked(j, resolve_rtt_block(j, "rtt"), "rtt")
     deadline = time.monotonic() + (timeout if timeout else 5.0)
     pending = ""
     while time.monotonic() < deadline:
@@ -495,7 +770,14 @@ def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument("--serial", type=int, default=DEFAULT_SERIAL)
+    p.add_argument(
+        "--serial",
+        type=int,
+        default=None,
+        help="J-Link probe serial (default: auto-detect the unique connected "
+        "probe; fails listing available serials when zero or multiple are "
+        "connected)",
+    )
     p.add_argument(
         "--elf",
         default=None,
@@ -506,12 +788,27 @@ def main():
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    def add_guard_flags(parser):
+        parser.add_argument(
+            "--force",
+            action="store_true",
+            help="override the safe-SWD guard on the BLE image (you accept the "
+            "radio-wedge risk; see docs/BLE_RADIO_RECOVERY.md)",
+        )
+        parser.add_argument(
+            "--health-checked",
+            action="store_true",
+            help="you ran `arachnid health` and it printed ARACHNID-HEALTH: OK",
+        )
+
     sub.add_parser("connect")
-    sub.add_parser("halt")
+    halt_p = sub.add_parser("halt")
+    add_guard_flags(halt_p)
     sub.add_parser("go")
     r = sub.add_parser("reset")
     r.add_argument("--halt", action="store_true")
     s = sub.add_parser("step")
+    add_guard_flags(s)
     s.add_argument("--count", type=int, default=1)
     sub.add_parser("regs")
     rg = sub.add_parser("reg")
@@ -528,10 +825,12 @@ def main():
     wr.add_argument("addr")
     wr.add_argument("value", type=lambda s: int(s, 0))
     bp = sub.add_parser("bp")
+    add_guard_flags(bp)
     bp.add_argument("action", choices=("set", "soft", "cond", "list", "clear", "clearall"))
     bp.add_argument("addr", nargs="?")
     bp.add_argument("cond", nargs="?")
     wp = sub.add_parser("wp")
+    add_guard_flags(wp)
     wp.add_argument("action", choices=("set", "list", "clear", "clearall"))
     wp.add_argument("addr", nargs="?")
     wp.add_argument("mode", nargs="?", default="rw", choices=("r", "w", "rw"))
@@ -539,6 +838,7 @@ def main():
         "size", nargs="?", type=int, default=None, help="access size in bits (8/16/32; default any)"
     )
     vc = sub.add_parser("vcatch")
+    add_guard_flags(vc)
     vc.add_argument("num", nargs="?")
     rt = sub.add_parser("rtt")
     rt.add_argument("--timeout", type=float)
@@ -554,6 +854,64 @@ def main():
         help="report tick rebounds in the frame heartbeat (device self-reset)",
     )
     rt.add_argument("--reset-margin-ms", type=int, default=3000)
+    cap = sub.add_parser(
+        "capture",
+        help="one bounded RTT session (LLM/CI friendly): --timeout, --wait-for, --out, --json",
+    )
+    cap.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        help="exit after SECS (default 10; capture is always bounded)",
+    )
+    cap.add_argument(
+        "--wait-for",
+        metavar="RE",
+        action="append",
+        default=None,
+        help="repeatable: print the matching line and exit 0 as soon as it streams",
+    )
+    cap.add_argument(
+        "--out",
+        metavar="FILE",
+        default=None,
+        help="also tee a [HH:MM:SS.mmm]-prefixed copy of the stream to FILE",
+    )
+    cap.add_argument(
+        "--json",
+        action="store_true",
+        help="emit NDJSON events {ts, kind, line} instead of raw lines "
+        "(kind: heartbeat/[CM4RD]/[RTT-CONSOLE]/log + reboot)",
+    )
+    cap_reset = cap.add_mutually_exclusive_group()
+    cap_reset.add_argument(
+        "--reset", action="store_true", help="SYSRESETREQ before attaching (default: no reset)"
+    )
+    cap_reset.add_argument(
+        "--no-reset",
+        action="store_true",
+        help="do not reset before attaching (default; attaching never clobbers a running device)",
+    )
+    cap.add_argument(
+        "--reset-margin-ms",
+        type=int,
+        default=3000,
+        help="tick drop larger than this emits a reboot event (default 3000)",
+    )
+    rs = sub.add_parser(
+        "rtt-send",
+        help="write a line to the RTT down channel (host -> target console input)",
+    )
+    rs.add_argument("line", help="the line to send (a newline is appended)")
+    rs_reset = rs.add_mutually_exclusive_group()
+    rs_reset.add_argument(
+        "--reset", action="store_true", help="SYSRESETREQ before attaching (default: no reset)"
+    )
+    rs_reset.add_argument(
+        "--no-reset",
+        action="store_true",
+        help="do not reset before attaching (default)",
+    )
     gt = sub.add_parser(
         "gatt",
         help="host-side GATT probe: scan -> connect -> discover -> read (no J-Link)",
@@ -583,6 +941,21 @@ def main():
     if args.elf:
         ELF_OVERRIDE = args.elf
     cmd = args.cmd
+
+    # Safe-SWD guard: halting the M55 on the BLE image wedges the CM4 radio.
+    # Refuse halt/step/bp-set/wp-set/vcatch there unless the user proved the
+    # radio is healthy (--health-checked) or explicitly accepts the risk
+    # (--force). The creative image and bookkeeping actions pass through.
+    refused, reason = guard_decision(
+        cmd,
+        getattr(args, "action", None),
+        current_elf(),
+        getattr(args, "force", False),
+        getattr(args, "health_checked", False),
+    )
+    if refused:
+        print(f"arachnid: {reason}", file=sys.stderr)
+        raise SystemExit(1)
 
     if cmd == "connect":
         j = pylink.JLink(lib=pylink.library.Library(str(find_jlink_library())))
@@ -653,27 +1026,42 @@ def main():
                 reboots=args.reboots,
                 reset_margin_ms=args.reset_margin_ms,
             )
+        elif cmd == "capture":
+            cmd_capture(j, args)
+        elif cmd == "rtt-send":
+            cmd_rtt_send(j, args)
         elif cmd == "health":
+            import contextlib
+            import io
+
             import ble_radio_health as h
 
             if j.opened():
                 j.close()
-            sys.argv = ["ble_radio_health.py", "--serial", str(args.serial)]
+            serial = probe_serial(args.serial)
+            sys.argv = ["ble_radio_health.py", "--serial", str(serial)]
             if ELF_OVERRIDE:
                 # Keep the ELF the caller picked (FIXME: without this the
                 # health tool read the wrong image's symbols and misreported
                 # the host state as Cordio on miniBLE images).
                 sys.argv += ["--elf", ELF_OVERRIDE]
-            h.main()
+            report = io.StringIO()
+            with contextlib.redirect_stdout(report):
+                h.main()
+            sys.stdout.write(report.getvalue())
+            sys.stdout.flush()
+            # Machine-readable verdict line CI / --health-checked key off.
+            print(health_verdict_line(report.getvalue()))
         elif cmd == "cm4":
             import cm4_readmem as cr
 
             if j.opened():
                 j.close()
+            serial = probe_serial(args.serial)
             sys.argv = [
                 "cm4_readmem.py",
                 "--serial",
-                str(args.serial),
+                str(serial),
                 "--addr",
                 hex(args.addr),
                 "--size",

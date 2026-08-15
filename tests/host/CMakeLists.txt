@@ -39,6 +39,15 @@ set_source_files_properties(
     "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
     PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
 )
+# RTT transport + debug console (docs/DEBUG_TOOLING.md): NO_BLOCK_SKIP up-ring
+# semantics, wrap-around WrOff/RdOff, SEGGER_RTT_Read down-channel consumption,
+# and rtt_console_poll command framing. segger_rtt.c is HAL-free (segger_rtt.h +
+# string.h/stdio.h only), so it compiles for the host unchanged.
+add_executable(test_rtt_ring
+    "${PROJECT_ROOT}/src/segger_rtt.c"
+    "${PROJECT_ROOT}/tests/test_rtt_ring.c"
+)
+target_include_directories(test_rtt_ring PRIVATE "${PROJECT_ROOT}/src")
 add_executable(test_bond_store_format
     "${PROJECT_ROOT}/src/bond_store_format.c"
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
@@ -505,6 +514,7 @@ target_link_libraries(test_cdc_mixtape PRIVATE m)
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
+    test_rtt_ring
     test_bond_store_format
     test_bond_store_host
     test_native_mailbox
@@ -600,6 +610,7 @@ endif()
 
 add_test(NAME cmsis_nn_result COMMAND test_cmsis_nn_result)
 add_test(NAME cmsis_dsp_smoke COMMAND test_cmsis_dsp_smoke)
+add_test(NAME rtt_ring COMMAND test_rtt_ring)
 add_test(NAME bond_store_format COMMAND test_bond_store_format)
 add_test(NAME bond_store_host COMMAND test_bond_store_host)
 add_test(NAME native_mailbox COMMAND test_native_mailbox)

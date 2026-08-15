@@ -8,10 +8,12 @@ intentionally not part of the unit suite (they need the probe and board).
 Run with: make test-python
 """
 
+import os
 import pathlib
 import struct
 import sys
 import tempfile
+import types
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -24,6 +26,7 @@ import ble_radio_health  # noqa: E402
 import cm4_readmem  # noqa: E402
 import devtools  # noqa: E402
 import kdp_ble_bridge  # noqa: E402
+import run_jlink  # noqa: E402
 
 
 class SymbolAddressTests(unittest.TestCase):
@@ -481,6 +484,258 @@ class BleReportTests(unittest.TestCase):
 
     def test_unknown_events_stay_quiet(self):
         self.assertIsNone(arachnid.format_ble_event({"event": "heartbeat"}))
+
+
+class ProbeSelectionTests(unittest.TestCase):
+    """Unique-probe auto-detection with explicit ambiguity/absence errors.
+
+    arachnid dropped its hardcoded probe serial; selection now goes through
+    devtools.select_probe (the same logic rtt_log uses) — the unique probe is
+    auto-detected, zero/multiple probes fail with the available serials.
+    """
+
+    class _Emu:
+        def __init__(self, serial):
+            self.SerialNumber = serial
+
+    def _fake(self, *serials):
+        return types.SimpleNamespace(connected_emulators=lambda: [self._Emu(s) for s in serials])
+
+    def test_unique_probe_is_selected(self):
+        self.assertEqual(devtools.select_probe(self._fake(12345), None), 12345)
+
+    def test_zero_probes_raise_listing_none(self):
+        with self.assertRaisesRegex(RuntimeError, "no USB J-Link probe"):
+            devtools.select_probe(self._fake(), None)
+
+    def test_multiple_probes_raise_listing_serials(self):
+        with self.assertRaisesRegex(RuntimeError, "111.*222"):
+            devtools.select_probe(self._fake(111, 222), None)
+
+    def test_explicit_serial_override_wins(self):
+        self.assertEqual(devtools.select_probe(self._fake(111, 222), 222), 222)
+
+    def test_missing_explicit_serial_lists_available(self):
+        with self.assertRaisesRegex(RuntimeError, "999.*available.*111"):
+            devtools.select_probe(self._fake(111), 999)
+
+
+class CaptureEventClassificationTests(unittest.TestCase):
+    """NDJSON kind inference for `arachnid capture --json`."""
+
+    def test_heartbeat_line(self):
+        line = "[INFO] frame 42: tick 123456 ms, kdp drop 0 / complete 5 / ..."
+        self.assertEqual(arachnid.classify_capture_line(line), "heartbeat")
+
+    def test_cm4rd_probe_line(self):
+        line = "[CM4RD] seq=7 READ_MEM addr=0x20000000 size=16"
+        self.assertEqual(arachnid.classify_capture_line(line), "[CM4RD]")
+
+    def test_rtt_console_line(self):
+        self.assertEqual(arachnid.classify_capture_line("[RTT-CONSOLE] help"), "[RTT-CONSOLE]")
+
+    def test_everything_else_is_log(self):
+        self.assertEqual(arachnid.classify_capture_line("boot: hello world"), "log")
+
+
+class TickRebootDetectionTests(unittest.TestCase):
+    """Capture's reboot events: tick regression beyond the reset margin.
+
+    Mirrors rtt_log's --reboots semantics (kept inline there; no importable
+    function exists, so capture replays the exact state machine).
+    """
+
+    def test_reboot_when_tick_regresses_beyond_margin(self):
+        detector = arachnid.TickRebootDetector(reset_margin_ms=3000)
+        self.assertIsNone(detector.feed("[INFO] frame 1: tick 1000 ms, ..."))
+        self.assertIsNone(detector.feed("[INFO] frame 2: tick 5000 ms, ..."))
+        self.assertEqual(detector.feed("[INFO] frame 3: tick 100 ms, ..."), (5000, 100))
+
+    def test_normal_progression_is_not_a_reboot(self):
+        detector = arachnid.TickRebootDetector(reset_margin_ms=3000)
+        detector.feed("tick 1000 ms")
+        detector.feed("tick 2000 ms")
+        self.assertIsNone(detector.feed("tick 3000 ms"))
+
+    def test_regression_within_margin_is_not_a_reboot(self):
+        detector = arachnid.TickRebootDetector(reset_margin_ms=3000)
+        detector.feed("tick 5000 ms")
+        detector.feed("tick 4800 ms")  # 200 ms back: a wrap/resync, not a reset
+        self.assertIsNone(detector.feed("tick 4600 ms"))
+
+    def test_single_tick_cannot_prove_a_reboot(self):
+        detector = arachnid.TickRebootDetector(reset_margin_ms=3000)
+        self.assertIsNone(detector.feed("tick 100 ms"))
+
+    def test_non_tick_lines_are_ignored(self):
+        detector = arachnid.TickRebootDetector()
+        self.assertIsNone(detector.feed("boot complete"))
+        self.assertIsNone(detector.feed("[CM4RD] seq=1 READ_MEM addr=0x0 size=4"))
+
+
+class BleImageGuardTests(unittest.TestCase):
+    """Safe-SWD guard: halt-y commands refused on the BLE image."""
+
+    def test_ble_build_path_is_detected(self):
+        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/ap510dl_template"))
+        self.assertTrue(arachnid.is_ble_image("/repo/build-ble/ap510dl_template"))
+
+    def test_creative_path_is_not_ble(self):
+        self.assertFalse(arachnid.is_ble_image("/repo/build/gcc-release/ap510dl_template"))
+
+    def test_minible_symbol_flags_an_unknown_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            elf = pathlib.Path(directory) / "fw"
+            elf.write_bytes(b"")
+            elf.with_suffix(".map").write_text(
+                " .bss.g_mini_ble_health\n"
+                "                0x20030000        0x20 CMakeFiles/fw.c.obj\n"
+            )
+            self.assertTrue(arachnid.is_ble_image(elf))
+
+    def test_creative_symbols_are_not_ble(self):
+        with tempfile.TemporaryDirectory() as directory:
+            elf = pathlib.Path(directory) / "fw"
+            elf.write_bytes(b"")
+            elf.with_suffix(".map").write_text(
+                " .bss.s_advertising\n                0x20020909 0x1 x.c.obj\n"
+            )
+            self.assertFalse(arachnid.is_ble_image(elf))
+
+    def test_missing_elf_is_not_ble(self):
+        self.assertFalse(arachnid.is_ble_image("/nonexistent/fw"))
+
+    def test_refuses_halt_on_ble_without_flags(self):
+        refused, reason = arachnid.guard_decision("halt", None, "/x/build-ble/fw", False, False)
+        self.assertTrue(refused)
+        self.assertIn("health", reason)
+        self.assertIn("ARACHNID-HEALTH: OK", reason)
+
+    def test_force_overrides_the_guard(self):
+        refused, _ = arachnid.guard_decision("halt", None, "/x/build-ble/fw", True, False)
+        self.assertFalse(refused)
+
+    def test_health_checked_overrides_the_guard(self):
+        refused, _ = arachnid.guard_decision("halt", None, "/x/build-ble/fw", False, True)
+        self.assertFalse(refused)
+
+    def test_step_and_vcatch_are_guarded(self):
+        self.assertTrue(arachnid.guard_decision("step", None, "/x/build-ble/fw", False, False)[0])
+        self.assertTrue(arachnid.guard_decision("vcatch", None, "/x/build-ble/fw", False, False)[0])
+
+    def test_bp_set_actions_guarded_but_bookkeeping_is_not(self):
+        for action in ("set", "soft", "cond"):
+            self.assertTrue(
+                arachnid.guard_decision("bp", action, "/x/build-ble/fw", False, False)[0],
+                f"bp {action} should be guarded",
+            )
+        for action in ("list", "clear", "clearall"):
+            self.assertFalse(
+                arachnid.guard_decision("bp", action, "/x/build-ble/fw", False, False)[0]
+            )
+
+    def test_wp_set_guarded_but_list_is_not(self):
+        self.assertTrue(arachnid.guard_decision("wp", "set", "/x/build-ble/fw", False, False)[0])
+        self.assertFalse(arachnid.guard_decision("wp", "list", "/x/build-ble/fw", False, False)[0])
+
+    def test_creative_image_passes_through(self):
+        for cmd, action in (
+            ("halt", None),
+            ("step", None),
+            ("vcatch", None),
+            ("bp", "set"),
+            ("wp", "set"),
+        ):
+            self.assertFalse(
+                arachnid.guard_decision(
+                    cmd, action, "/repo/build/gcc-release/ap510dl_template", False, False
+                )[0]
+            )
+
+
+class HealthVerdictLineTests(unittest.TestCase):
+    """The machine-readable OK/FAIL line `arachnid health` feeds back."""
+
+    def test_healthy_prints_ok(self):
+        output = "[12:00:01] HEALTHY (KIN Media, rssi=-45) | host=Cordio host_adv=1 ...\n"
+        self.assertEqual(arachnid.health_verdict_line(output), "ARACHNID-HEALTH: OK")
+
+    def test_wedged_prints_fail(self):
+        output = "[12:00:01] WEDGED | host=miniBLE host_adv=1 ...\n"
+        self.assertEqual(arachnid.health_verdict_line(output), "ARACHNID-HEALTH: FAIL")
+
+    def test_other_verdicts_print_fail(self):
+        for verdict in ("CONN_DROP", "HALF_OPEN", "NOT_ADVERTISING"):
+            self.assertEqual(
+                arachnid.health_verdict_line(f"[12:00:01] {verdict} | host=...\n"),
+                "ARACHNID-HEALTH: FAIL",
+            )
+
+    def test_no_output_prints_fail(self):
+        self.assertEqual(arachnid.health_verdict_line(""), "ARACHNID-HEALTH: FAIL")
+
+
+class GdbserverLockTests(unittest.TestCase):
+    """run_jlink.py gdbserver lifecycle: /tmp lockfile, stale-lock port
+    auto-increment, clear second-client error (no probe involved)."""
+
+    def test_no_lock_uses_default_port(self):
+        port, message, code = run_jlink.choose_gdb_port(None, None)
+        self.assertEqual(port, 2331)
+        self.assertIsNone(message)
+        self.assertIsNone(code)
+
+    def test_explicit_port_wins(self):
+        port, _, _ = run_jlink.choose_gdb_port(None, 2400)
+        self.assertEqual(port, 2400)
+
+    def test_live_lock_fails_the_second_client(self):
+        port, message, code = run_jlink.choose_gdb_port((1234, 2331), None, alive=lambda pid: True)
+        self.assertEqual(port, 2331)
+        self.assertEqual(code, 1)
+        self.assertIn("already running on port 2331 (pid 1234)", message)
+        self.assertIn("pkill -f JLinkGDBServer", message)
+
+    def test_stale_lock_auto_increments_past_the_dead_port(self):
+        port, message, code = run_jlink.choose_gdb_port((9999, 2331), None, alive=lambda pid: False)
+        self.assertEqual(port, 2332)
+        self.assertIsNone(message)
+        self.assertIsNone(code)
+
+    def test_stale_lock_on_another_port_keeps_the_requested_port(self):
+        port, _, _ = run_jlink.choose_gdb_port((9999, 2340), 2331, alive=lambda pid: False)
+        self.assertEqual(port, 2331)
+
+    def test_lockfile_roundtrip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "kin-gdbserver.lock"
+            run_jlink.write_gdb_lock(4242, 2332, path=path)
+            self.assertEqual(run_jlink.read_gdb_lock(path=path), (4242, 2332))
+
+    def test_corrupt_lockfile_reads_as_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "kin-gdbserver.lock"
+            path.write_text("not json")
+            self.assertIsNone(run_jlink.read_gdb_lock(path=path))
+
+    def test_extract_port_handles_both_spellings(self):
+        self.assertEqual(run_jlink.extract_port(["-device", "Cortex-M55", "-port", "2331"]), 2331)
+        self.assertEqual(run_jlink.extract_port(["-port2331"]), 2331)
+        self.assertIsNone(run_jlink.extract_port(["-device", "Cortex-M55"]))
+
+    def test_set_port_replaces_and_appends(self):
+        self.assertEqual(
+            run_jlink.set_port(["-device", "Cortex-M55", "-if", "SWD", "-port", "2331"], 2332),
+            ["-device", "Cortex-M55", "-if", "SWD", "-port", "2332"],
+        )
+        self.assertEqual(
+            run_jlink.set_port(["-device", "Cortex-M55"], 2332),
+            ["-device", "Cortex-M55", "-port", "2332"],
+        )
+
+    def test_pid_alive(self):
+        self.assertTrue(run_jlink.pid_alive(os.getpid()))
+        self.assertFalse(run_jlink.pid_alive(2**31 - 1))  # impossibly large PID
 
 
 if __name__ == "__main__":

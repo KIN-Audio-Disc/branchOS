@@ -26,6 +26,7 @@
 #include "mixtape_sequencer.h"
 #include "mixtape_store.h"
 #include "player_state.h"
+#include "segger_rtt.h"
 #include "track_list.h"
 #include "transition_engine.h"
 #if defined(AP510_ENABLE_USB_MSC)
@@ -401,6 +402,13 @@ static void emit_input_channel_ops(void) {
 }
 #endif
 
+/* RTT console clock hook (weak in segger_rtt.c): FreeRTOS tick is monotonic
+ * milliseconds, so `status` reports real uptime. Overridden here for both
+ * images (app_runtime.c compiles in the creative and BLE trees). */
+uint32_t rtt_console_uptime_ms(void) {
+    return (uint32_t)xTaskGetTickCount();
+}
+
 static void render_frame(void) {
 #if defined(AP510_ENABLE_KDP)
     /* Frame-time heartbeat: prove the 30 Hz loop is alive + show KDP health.
@@ -456,6 +464,9 @@ static void render_frame(void) {
      * (monotonic, ms) — the ARM SysTick counts down and wraps, so raw
      * am_hal_systick_count() subtraction underflows. */
     if (g_frame_count - s_last_render_log >= 30U) {
+        /* RTT console: drain down-channel commands once per second alongside
+         * the heartbeat (debug-only; see docs/DEBUG_TOOLING.md). */
+        rtt_console_poll();
         const kdp_transport_t *kdp_transport = kdp_stream_transport();
         unsigned int ble_conn;
         unsigned int ble_drops;

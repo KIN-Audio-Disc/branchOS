@@ -8,6 +8,7 @@ pin or debug-power-domain configuration needed.
 Usage:
     tools/rtt_log.py [--probe-serial SN] [--timeout SECS] [--filter RE]
     tools/rtt_log.py --fail-fast --timeout 60          # exit 2 on FAIL/ERROR
+    tools/rtt_log.py --wait-for 'boot complete'        # exit 0 on match
     tools/rtt_log.py --reboots --timeout 60            # report tick rebounds
 """
 
@@ -17,6 +18,7 @@ import sys
 import time
 
 import pylink
+from devtools import default_elf, rtt_cb_address
 from pylink.enums import JLinkInterfaces
 
 # Lines matching these substrings make --fail-fast exit non-zero (default set;
@@ -38,38 +40,34 @@ def select_probe(jlink, probe_serial):
     raise RuntimeError(f"multiple J-Link probes connected ({serials}); pass --probe-serial")
 
 
-# The firmware's RTT control block is a file-static in a dedicated linker
-# section (src/segger_rtt.c, .rtt_cb), so its address is not exported. J-Link's
-# default RTT search does not always find it; scan the SRAM ranges ourselves
-# for the 16-byte "SEGGER RTT" signature and give the address to rtt_start().
-RTT_SIGNATURE = b"SEGGER RTT\x00\x00\x00\x00\x00\x00"
-RTT_SCAN_RANGES = (
-    (0x20000000, 0x20040000),  # MCU_TCM (current .rtt_cb home)
-    (0x20080000, 0x20200000),  # SHARED_SRAM (prior layout)
-)
-
-
-def find_rtt_block(jlink):
-    for base, size in RTT_SCAN_RANGES:
-        addr = base
-        while addr < base + size:
-            try:
-                chunk = bytes(jlink.memory_read(addr, 4096))
-            except Exception:
-                chunk = b""
-            offset = chunk.find(RTT_SIGNATURE)
-            if offset >= 0:
-                return addr + offset
-            addr += max(len(chunk), 4)
-    raise RuntimeError("RTT control block not found in SRAM (is the firmware running?)")
-
-
+# RTT control block discovery is unified in devtools.rtt_cb_address():
+# ELF symbol first (s_rtt_cb), signature-verified over SWD, with a SRAM
+# signature scan as fallback. No per-tool scan copies anymore.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", default="Cortex-M55")
     parser.add_argument("--probe-serial")
     parser.add_argument(
-        "--timeout", type=float, default=None, help="exit after SECS (default: stream forever)"
+        "--elf",
+        default=str(default_elf()),
+        help="firmware ELF used to resolve the RTT control block symbol "
+        "(default: current build image)",
+    )
+    parser.add_argument(
+        "--wait-for",
+        metavar="MARKER",
+        action="append",
+        default=[],
+        help="regex: print the matching line and exit 0 as soon as it streams "
+        "(repeatable; positive inverse of --fail-fast; bounded by --timeout, "
+        "which then exits 1 if the marker never appears)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="exit after SECS (default: stream forever). Without --wait-for a "
+        "clean timeout exits 0; with --wait-for it exits 1 if no marker matched",
     )
     parser.add_argument(
         "--no-reset",
@@ -110,6 +108,7 @@ def main():
 
     filt = re.compile(args.filter) if args.filter else None
     fail_fast = re.compile(args.fail_fast_pattern)
+    wait_for = [re.compile(marker) for marker in args.wait_for]
     # tick_* is both the reset detector's state and today's "last tick" for
     # detecting a jump *backward* across a reset boundary.
     tick_prev, tick_seen = None, 0
@@ -130,11 +129,41 @@ def main():
 
     # Give the J-Link the RTT control block address explicitly — its default
     # search does not always find the custom .rtt_cb section.
-    jlink.rtt_start(block_address=find_rtt_block(jlink))
+    jlink.rtt_start(block_address=rtt_cb_address(args.elf, jlink))
     time.sleep(0.2)
 
     deadline = time.monotonic() + args.timeout if args.timeout else None
     pending = ""
+
+    def handle_line(line):
+        """Emit one complete line; apply --fail-fast then --wait-for."""
+        nonlocal tick_prev, tick_seen
+        if filt and not filt.search(line):
+            return
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+        if args.fail_fast and fail_fast.search(line):
+            print(f"rtt_log: FAIL-FAST matched: {line[:160]}", file=sys.stderr)
+            sys.exit(2)
+        if wait_for and any(pattern.search(line) for pattern in wait_for):
+            sys.exit(0)
+        if args.reboots:
+            m = re.search(r"tick (\d+) ms", line)
+            if m:
+                tick_new = int(m.group(1))
+                tick_seen += 1
+                if (
+                    tick_prev is not None
+                    and tick_prev - tick_new > args.reset_margin_ms
+                    and tick_seen > 1
+                ):
+                    print(
+                        "[RTT-DETECT] device rebooted: "
+                        f"tick {tick_prev}ms -> {tick_new}ms (line {tick_seen})",
+                        file=sys.stderr,
+                    )
+                tick_prev = tick_new
+
     try:
         while True:
             if deadline is not None and time.monotonic() >= deadline:
@@ -148,40 +177,24 @@ def main():
                 pending += bytes(data).decode(errors="replace")
                 while "\n" in pending:
                     line, pending = pending.split("\n", 1)
-                    if filt and not filt.search(line):
-                        continue
-                    sys.stdout.write(line + "\n")
-                    sys.stdout.flush()
-                    if args.fail_fast and fail_fast.search(line):
-                        print(
-                            f"rtt_log: FAIL-FAST matched: {line[:160]}",
-                            file=sys.stderr,
-                        )
-                        sys.exit(2)
-                    if args.reboots:
-                        m = re.search(r"tick (\d+) ms", line)
-                        if m:
-                            tick_new = int(m.group(1))
-                            tick_seen += 1
-                            if (
-                                tick_prev is not None
-                                and tick_prev - tick_new > args.reset_margin_ms
-                                and tick_seen > 1
-                            ):
-                                print(
-                                    "[RTT-DETECT] device rebooted: "
-                                    f"tick {tick_prev}ms -> {tick_new}ms (line {tick_seen})",
-                                    file=sys.stderr,
-                                )
-                            tick_prev = tick_new
+                    handle_line(line)
             else:
                 time.sleep(0.05)
+        # Flush any partial line on timeout. With --wait-for the partial line
+        # may carry the marker (match → exit 0); without markers keep the
+        # historical behavior: print the partial line and exit 0 cleanly.
         if pending:
-            if not filt or filt.search(pending):
+            if wait_for:
+                handle_line(pending)
+            elif not filt or filt.search(pending):
                 sys.stdout.write(pending)
-            else:
-                pending = ""
-            sys.stdout.flush()
+                sys.stdout.flush()
+        if wait_for:
+            print(
+                "rtt_log: timed out waiting for --wait-for marker(s): " + ", ".join(args.wait_for),
+                file=sys.stderr,
+            )
+            sys.exit(1)
     finally:
         try:
             jlink.rtt_stop()

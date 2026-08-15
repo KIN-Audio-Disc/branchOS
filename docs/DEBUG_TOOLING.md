@@ -8,6 +8,87 @@ The silicon features it uses are confirmed in
 `Apollo510-Lite-Series-Datasheet.pdf` section 2.5 (Cortex-M55):
 8x DWT data watchpoints, 8x FPB breakpoints, ITM/SWO, ETM, TPIU, PMU.
 
+## RTT transport and the debug console
+
+All console output goes to SEGGER RTT channel 0 (`src/segger_rtt.c` — a
+hand-rolled BSD-3 minimal RTT, no SEGGER code). The control block lives in a
+dedicated `.rtt_cb` NOLOAD SRAM section with the 16-byte `"SEGGER RTT\0..."`
+signature intact, so the J-Link's RTT client can find it.
+
+**Unified control-block discovery — `devtools.rtt_cb_address(elf, jlink)`**
+(`tools/devtools.py`). Every tool that needs the RTT control block goes
+through this one helper — there are no per-tool scan copies anymore
+(`tools/rtt_log.py`, `tools/hil_test.py`, and the ARACHNID `rtt` subcommand
+all use it). Strategy, in order:
+
+1. Resolve `s_rtt_cb` from the ELF symbol table (exact, build-matched).
+2. Verify the 16-byte signature at that address by reading SRAM through the
+   probe — a stale map file can resolve the right name at the wrong address.
+3. Fall back to a brute-force SRAM signature scan over `RTT_SCAN_RANGES`
+   only if symbol resolution fails.
+
+The same rule as ARACHNID's watchpoints applies: never hardcode the control
+block address — the `.rtt_cb` section moves between builds.
+
+**Ring semantics (up buffer).** `Flags = 0` = `SEGGER_RTT_MODE_NO_BLOCK_SKIP`:
+a write that does not fully fit in the free space drops the entire block — it
+never wraps mid-block and never overwrites unread data. The ring reserves one
+slot so `WrOff == RdOff` unambiguously means "empty". `WrOff`/`RdOff` are
+32-bit aligned (`uint32_t`) because the J-Link polls them non-atomically over
+SWD, and `WrOff` is published only after the payload bytes are in the buffer
+(the host reads `WrOff`, then reads the buffer — advancing `WrOff` first
+would expose stale bytes).
+
+**Down channel (console input).** There is one down buffer
+(`MaxNumDownBuffers = 1`, same 16 KB size as the up buffer);
+`SEGGER_RTT_Read()` consumes host → target input with NO_BLOCK semantics
+(returns what is available, never blocks). `rtt_console_poll()`
+(`src/segger_rtt.c`) drains the down channel, frames lines (`\n` terminated,
+CR ignored, backspace supported), and handles a minimal command set; replies
+are printed to RTT channel 0 prefixed `[RTT-CONSOLE]`:
+
+- `help` — lists the commands
+- `status` — uptime from the weak clock hook `rtt_console_uptime_ms()`
+  (overridden in `src/app_runtime.c` with the FreeRTOS tick); with no clock
+  source it prints RTT buffer statistics (sizes, WrOff/RdOff) instead
+- `echo <text>` — repeats `<text>`
+- `pk` — prints `pong`
+
+`rtt_console_poll()` is wired into the periodic path of both images: the
+creative frame-time heartbeat in `src/app_runtime.c` and the BLE task poll
+`ap510_ble_poll()` in `src/ble_peripheral.c` (the `hil_heartbeat` timer stops
+after `AP510_HIL_HEARTBEAT_COUNT`, so the console is polled from the
+always-live task loop instead).
+
+> **Security note:** RTT down-channel input is NOT wired into a security
+> boundary. The console commands are debug-only diagnostics (`help`, `status`,
+> `echo`, `pk`) that never touch the radio, storage, or bonding state, but the
+> channel itself is unauthenticated host → target memory traffic over SWD —
+> same trust level as the debug probe. Do not add commands that mutate device
+> state, and treat the down channel as a debug port, not an input surface.
+
+**Streaming logs — `tools/rtt_log.py`:**
+
+```
+tools/rtt_log.py --timeout 60                    # stream; clean timeout exits 0
+tools/rtt_log.py --fail-fast --timeout 60        # exit 2 on FAIL/ERROR lines
+tools/rtt_log.py --wait-for 'BLE advertising'    # exit 0 the moment the line streams
+tools/rtt_log.py --wait-for A --wait-for B --timeout 30  # any marker, bounded; exit 1 if none
+```
+
+- `--wait-for MARKER` (repeatable) is the positive inverse of `--fail-fast`:
+  print the matching line and exit 0. Bounded by `--timeout` — if the marker
+  never streams, exit 1. With no `--wait-for`, a clean `--timeout` exit is 0.
+- `--no-reset` skips the SYSRESETREQ on attach. `make view` passes
+  `--no-reset` (view = observe a live device without clobbering it); `make
+  run` keeps the reset-on-attach because it freshly flashed the image.
+- Control-block discovery goes through `devtools.rtt_cb_address()` with the
+  ELF passed via `--elf` (the Makefile passes `build/gcc-debug`'s ELF).
+
+**HIL gate — `tools/hil_test.py`** uses the same unified discovery
+(`devtools.rtt_cb_address`), preserving its heartbeat counting and fail-marker
+gate exactly.
+
 ## Why a framework, not scripts
 
 Every debug need used to be a new script (GDB batch files, pylink one-liners).

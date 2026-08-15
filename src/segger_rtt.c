@@ -1,50 +1,236 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* Minimal SEGGER RTT implementation for HIL test output.
- * The control block is placed in a dedicated SRAM section so the J-Link
- * finds it by scanning for the "SEGGER RTT" signature. */
+/* Minimal SEGGER RTT implementation for HIL test output and the debug
+ * console. The control block is placed in a dedicated SRAM section so the
+ * J-Link finds it by scanning for the "SEGGER RTT" signature. */
 #include "segger_rtt.h"
+
+#include <stdio.h>
 #include <string.h>
 
-/* Up buffer (target → host): terminal output */
+/* Up buffer (target → host): terminal output. Down buffer (host → target):
+ * console input. Both use the SEGGER ring discipline: one slot is reserved
+ * so WrOff == RdOff unambiguously means "empty" (the host can never mistake
+ * a full buffer for an empty one). */
 static char s_up_buffer[SEGGER_RTT_BUFFER_SIZE];
+static char s_down_buffer[SEGGER_RTT_BUFFER_SIZE];
 
 /* Control block — placed in a dedicated section so the linker puts it
- * at a known SRAM address. The J-Link scans all of SRAM for "SEGGER RTT". */
-static SEGGER_RTT_CB s_rtt_cb __attribute__((section(".rtt_cb")));
+ * at a known SRAM address. The J-Link scans all of SRAM for "SEGGER RTT".
+ * On the host (Mach-O test build) ELF-style section names are invalid, so
+ * use a segment-qualified name there; the firmware build is ELF and keeps
+ * the canonical ".rtt_cb" that the linker script places in SRAM. */
+#if defined(__ELF__)
+#define RTT_CB_SECTION ".rtt_cb"
+#else
+#define RTT_CB_SECTION "__DATA,.rtt_cb"
+#endif
+SEGGER_RTT_CB s_rtt_cb __attribute__((section(RTT_CB_SECTION)));
 
 void SEGGER_RTT_Init(void) {
     memcpy(s_rtt_cb.acID, "SEGGER RTT\0\0\0\0\0\0", 16);
     s_rtt_cb.MaxNumUpBuffers = 1;
-    s_rtt_cb.MaxNumDownBuffers = 0;
+    s_rtt_cb.MaxNumDownBuffers = 1;
     s_rtt_cb.aUp[0].sName = "Terminal";
     s_rtt_cb.aUp[0].pBuffer = s_up_buffer;
     s_rtt_cb.aUp[0].SizeOfBuffer = sizeof(s_up_buffer);
     s_rtt_cb.aUp[0].WrOff = 0;
     s_rtt_cb.aUp[0].RdOff = 0;
-    s_rtt_cb.aUp[0].Flags = 2; /* SEGGER_RTT_MODE_NO_BLOCK_SKIP */
+    /* Flags = 0 = SEGGER_RTT_MODE_NO_BLOCK_SKIP: a write that does not fit
+     * in the free space is dropped whole (no mid-block wrap, no overwrite
+     * of unread data). */
+    s_rtt_cb.aUp[0].Flags = SEGGER_RTT_MODE_NO_BLOCK_SKIP;
+    s_rtt_cb.aDown[0].sName = "Terminal";
+    s_rtt_cb.aDown[0].pBuffer = s_down_buffer;
+    s_rtt_cb.aDown[0].SizeOfBuffer = sizeof(s_down_buffer);
+    s_rtt_cb.aDown[0].WrOff = 0;
+    s_rtt_cb.aDown[0].RdOff = 0;
+    s_rtt_cb.aDown[0].Flags = SEGGER_RTT_MODE_NO_BLOCK_SKIP;
 }
 
 uint32_t SEGGER_RTT_Write(uint32_t channel, const void *pData, uint32_t len) {
-    if (channel >= SEGGER_RTT_MAX_NUM_UP_BUFFERS)
-        return 0;
+    if (channel >= SEGGER_RTT_MAX_NUM_UP_BUFFERS) {
+        return 0U;
+    }
 
     SEGGER_RTT_BUFFER_UP *pBuf = &s_rtt_cb.aUp[channel];
     const char *pSrc = (const char *)pData;
-    uint32_t remaining = len;
-    uint32_t wrOff = pBuf->WrOff;
-    uint32_t size = pBuf->SizeOfBuffer;
+    const uint32_t size = pBuf->SizeOfBuffer;
+    /* WrOff/RdOff are uint32_t and 32-bit aligned; the J-Link polls them
+     * non-atomically over SWD, so read them volatile (never cached). */
+    const uint32_t wrOff = *(volatile uint32_t *)&pBuf->WrOff;
+    const uint32_t rdOff = *(volatile uint32_t *)&pBuf->RdOff;
+    const uint32_t used = (wrOff >= rdOff) ? (wrOff - rdOff) : (size - rdOff + wrOff);
+    const uint32_t free = size - 1U - used;
 
-    while (remaining > 0) {
-        uint32_t avail = size - wrOff;
-        if (avail > remaining)
-            avail = remaining;
-        memcpy(pBuf->pBuffer + wrOff, pSrc, avail);
-        pSrc += avail;
-        wrOff += avail;
-        remaining -= avail;
-        if (wrOff >= size)
-            wrOff = 0;
+    if (len > free) {
+        /* SEGGER_RTT_MODE_NO_BLOCK_SKIP: the whole block is dropped — never
+         * wrap mid-block, never overwrite unread data. */
+        return 0U;
     }
-    pBuf->WrOff = wrOff;
+
+    uint32_t first = size - wrOff;
+    if (first > len) {
+        first = len;
+    }
+    memcpy(pBuf->pBuffer + wrOff, pSrc, first);
+    uint32_t new_wr = wrOff + first;
+    if (new_wr >= size) {
+        new_wr = 0U;
+    }
+    const uint32_t rest = len - first;
+    if (rest > 0U) {
+        memcpy(pBuf->pBuffer, pSrc + first, rest);
+        new_wr = rest;
+    }
+    /* Ordering constraint: WrOff is published only AFTER the payload bytes
+     * are in the buffer. The host reads WrOff (non-atomically over SWD) and
+     * then reads the buffer, so advancing WrOff first could expose stale
+     * bytes. The volatile store is a compiler barrier that keeps the memcpy
+     * above from being sunk below it. */
+    *(volatile uint32_t *)&pBuf->WrOff = new_wr;
     return len;
+}
+
+uint32_t SEGGER_RTT_Read(uint32_t channel, void *pData, uint32_t len) {
+    if (channel >= SEGGER_RTT_MAX_NUM_DOWN_BUFFERS) {
+        return 0U;
+    }
+
+    SEGGER_RTT_BUFFER_DOWN *pBuf = &s_rtt_cb.aDown[channel];
+    char *pDst = (char *)pData;
+    const uint32_t size = pBuf->SizeOfBuffer;
+    /* The host (J-Link) is the down-buffer writer; its WrOff moves
+     * asynchronously, so always read it volatile. */
+    const uint32_t wrOff = *(volatile uint32_t *)&pBuf->WrOff;
+    const uint32_t rdOff = *(volatile uint32_t *)&pBuf->RdOff;
+    uint32_t avail = (wrOff >= rdOff) ? (wrOff - rdOff) : (size - rdOff + wrOff);
+    if (len > avail) {
+        len = avail;
+    }
+    if (len == 0U) {
+        return 0U;
+    }
+
+    uint32_t first = size - rdOff;
+    if (first > len) {
+        first = len;
+    }
+    memcpy(pDst, pBuf->pBuffer + rdOff, first);
+    uint32_t new_rd = rdOff + first;
+    if (new_rd >= size) {
+        new_rd = 0U;
+    }
+    const uint32_t rest = len - first;
+    if (rest > 0U) {
+        memcpy(pDst + first, pBuf->pBuffer, rest);
+        new_rd = rest;
+    }
+    /* Publish RdOff only after the bytes are consumed so the host can
+     * recycle the space (same ordering rule as the up buffer). */
+    *(volatile uint32_t *)&pBuf->RdOff = new_rd;
+    return len;
+}
+
+/* ── RTT console (down channel) ───────────────────────────────────────── */
+
+#define RTT_CONSOLE_LINE_MAX 128U
+#define RTT_CONSOLE_NO_CLOCK UINT32_MAX
+static const char RTT_CONSOLE_PREFIX[] = "[RTT-CONSOLE] ";
+
+/* Weak clock hook: override to return a monotonic millisecond uptime.
+ * UINT32_MAX (the default) means "no clock source" and makes `status` print
+ * RTT buffer statistics instead of an uptime. */
+__attribute__((weak)) uint32_t rtt_console_uptime_ms(void) {
+    return RTT_CONSOLE_NO_CLOCK;
+}
+
+static void rtt_console_print(const char *line) {
+    SEGGER_RTT_Write(0, RTT_CONSOLE_PREFIX, (uint32_t)(sizeof(RTT_CONSOLE_PREFIX) - 1U));
+    SEGGER_RTT_Write(0, line, (uint32_t)strlen(line));
+    SEGGER_RTT_Write(0, "\n", 1);
+}
+
+static void rtt_console_cmd_status(void) {
+    const uint32_t uptime = rtt_console_uptime_ms();
+    if (uptime != RTT_CONSOLE_NO_CLOCK) {
+        char line[32];
+        const int n = snprintf(line, sizeof(line), "uptime %u ms", (unsigned)uptime);
+        if (n > 0) {
+            rtt_console_print(line);
+        }
+        return;
+    }
+    char line[96];
+    const int n =
+        snprintf(line, sizeof(line),
+                 "RTT stats: up WrOff %u RdOff %u / %u bytes, down WrOff %u RdOff %u / %u bytes",
+                 (unsigned)s_rtt_cb.aUp[0].WrOff, (unsigned)s_rtt_cb.aUp[0].RdOff,
+                 (unsigned)s_rtt_cb.aUp[0].SizeOfBuffer, (unsigned)s_rtt_cb.aDown[0].WrOff,
+                 (unsigned)s_rtt_cb.aDown[0].RdOff, (unsigned)s_rtt_cb.aDown[0].SizeOfBuffer);
+    if (n > 0) {
+        rtt_console_print(line);
+    }
+}
+
+static void rtt_console_dispatch(const char *line) {
+    const char *cmd = line;
+    while (*cmd == ' ' || *cmd == '\t') {
+        ++cmd;
+    }
+    if (strcmp(cmd, "help") == 0) {
+        rtt_console_print("commands: help, status, echo <text>, pk");
+        return;
+    }
+    if (strcmp(cmd, "status") == 0) {
+        rtt_console_cmd_status();
+        return;
+    }
+    if (strcmp(cmd, "pk") == 0) {
+        rtt_console_print("pong");
+        return;
+    }
+    if (strncmp(cmd, "echo", 4) == 0 && (cmd[4] == ' ' || cmd[4] == '\0')) {
+        const char *text = cmd + 4;
+        while (*text == ' ' || *text == '\t') {
+            ++text;
+        }
+        if (*text == '\0') {
+            rtt_console_print("echo <text>");
+            return;
+        }
+        rtt_console_print(text);
+        return;
+    }
+    char reply[RTT_CONSOLE_LINE_MAX + 32];
+    const int n = snprintf(reply, sizeof(reply), "unknown command: %s (try help)", cmd);
+    if (n > 0) {
+        rtt_console_print(reply);
+    }
+}
+
+/* Drain the down channel, frame lines (\\n terminated, CR ignored, backspace
+ * supported), and dispatch complete commands. Call periodically from a task
+ * context; never blocks. */
+void rtt_console_poll(void) {
+    static char s_line[RTT_CONSOLE_LINE_MAX];
+    static uint32_t s_len;
+    uint8_t byte;
+
+    while (SEGGER_RTT_Read(0, &byte, 1U) == 1U) {
+        if (byte == '\n') {
+            s_line[s_len] = '\0';
+            rtt_console_dispatch(s_line);
+            s_len = 0U;
+        } else if (byte == '\r') {
+            /* CR is ignored (accepts CRLF and lone-CR line endings). */
+        } else if (byte == '\b' || byte == 0x7FU) {
+            if (s_len > 0U) {
+                --s_len;
+            }
+        } else if (s_len < RTT_CONSOLE_LINE_MAX - 1U) {
+            s_line[s_len] = (char)byte;
+            ++s_len;
+        }
+        /* Else: line is full — bytes are dropped until the newline. */
+    }
 }

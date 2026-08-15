@@ -216,3 +216,71 @@ def default_elf():
     """Return the current firmware ELF path, robust to CWD (uses this file's
     repo location so tools work from any directory)."""
     return pathlib.Path(__file__).resolve().parents[1] / "build/gcc-release/ap510dl_template"
+
+
+# The firmware's RTT control block (src/segger_rtt.c, .rtt_cb section) is a
+# file-static whose address is NOT exported by the linker and moves between
+# builds, so J-Link's default RTT search does not always find it. The single
+# authoritative discovery is rtt_cb_address() below: ELF symbol first, then a
+# brute-force SRAM scan for the 16-byte "SEGGER RTT" signature. Every tool
+# that needs the control block goes through this helper — no per-tool copies.
+RTT_SIGNATURE = b"SEGGER RTT\x00\x00\x00\x00\x00\x00"
+RTT_SCAN_RANGES = (
+    (0x20000000, 0x20040000),  # MCU_TCM (current .rtt_cb home)
+    (0x20080000, 0x20200000),  # SHARED_SRAM (prior layout)
+)
+
+
+def _rtt_scan(jlink):
+    """Brute-force SRAM scan for the RTT control block signature.
+
+    Fallback used only when ELF symbol resolution fails (stale map file,
+    missing build, or a different image flashed than the ELF on disk).
+    Returns the control block address or None.
+    """
+    for base, size in RTT_SCAN_RANGES:
+        addr = base
+        while addr < base + size:
+            try:
+                chunk = bytes(jlink.memory_read(addr, 4096))
+            except Exception:
+                chunk = b""
+            offset = chunk.find(RTT_SIGNATURE)
+            if offset >= 0:
+                return addr + offset
+            addr += max(len(chunk), 4)
+    return None
+
+
+def rtt_cb_address(elf, jlink):
+    """Resolve the RTT control block address for rtt_start().
+
+    Strategy, in order:
+      1. Resolve ``s_rtt_cb`` from the ELF symbol table (exact, build-matched).
+      2. Verify the 16-byte "SEGGER RTT\0..." signature at that address by
+         reading SRAM through the probe — trust the symbol only if the magic
+         is present (a stale map file can resolve the right name at the wrong
+         address, and the firmware may not have called SEGGER_RTT_Init yet).
+      3. Fall back to a signature scan over RTT_SCAN_RANGES only if symbol
+         resolution fails or the signature check does not pass.
+
+    Raises RuntimeError when no control block can be located (e.g. the
+    firmware is not running).
+    """
+    addr = None
+    try:
+        addr = symbol_address(elf, "s_rtt_cb")
+    except (RuntimeError, FileNotFoundError):
+        addr = None
+    if addr is not None:
+        try:
+            signature = bytes(jlink.memory_read(addr, 16))
+            if signature == RTT_SIGNATURE:
+                return addr
+        except Exception:
+            pass
+        # Symbol resolved but the signature is wrong — do not trust it.
+    addr = _rtt_scan(jlink)
+    if addr is None:
+        raise RuntimeError("RTT control block not found in SRAM (is the firmware running?)")
+    return addr
