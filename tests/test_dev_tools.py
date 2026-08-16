@@ -102,6 +102,97 @@ class JLinkDiscoveryTests(unittest.TestCase):
             self.assertEqual(devtools.find_jlink_library(override=library), library)
 
 
+class RttSyncDecisionTests(unittest.TestCase):
+    """Pure decision logic of the RTT up-ring unblock (devtools.rtt_sync_rd_off).
+
+    The probe-facing wrapper (rtt_unblock_up0) is tested below with a fake
+    J-Link; these pin the argument handling — out-of-range offsets or a bogus
+    buffer size must yield None so the caller leaves the control block
+    untouched (never crash the streamer).
+    """
+
+    def test_mirrors_wroff_into_rdoff(self):
+        # The live-failure snapshot: WrOff frozen at 16312, RdOff=0, 16 KiB ring.
+        self.assertEqual(devtools.rtt_sync_rd_off(16312, 0, 16384), 16312)
+
+    def test_mirrors_wroff_when_ring_is_wrapped(self):
+        # A wrapped full ring has WrOff < RdOff; the mirror still applies.
+        self.assertEqual(devtools.rtt_sync_rd_off(3, 9, 10), 3)
+
+    def test_returns_value_when_already_synced(self):
+        # wr == rd already: the helper still returns the mirror value; the
+        # caller compares against rd and skips the (cheap) write.
+        self.assertEqual(devtools.rtt_sync_rd_off(7, 7, 16384), 7)
+
+    def test_rejects_out_of_range_wroff(self):
+        self.assertIsNone(devtools.rtt_sync_rd_off(16384, 0, 16384))  # wr == size
+        self.assertIsNone(devtools.rtt_sync_rd_off(1 << 31, 0, 16384))
+        self.assertIsNone(devtools.rtt_sync_rd_off(-1, 0, 16384))
+
+    def test_rejects_out_of_range_rdoff(self):
+        self.assertIsNone(devtools.rtt_sync_rd_off(100, 16384, 16384))
+        self.assertIsNone(devtools.rtt_sync_rd_off(100, -1, 16384))
+
+    def test_rejects_bogus_buffer_size(self):
+        self.assertIsNone(devtools.rtt_sync_rd_off(0, 0, 0))
+        self.assertIsNone(devtools.rtt_sync_rd_off(0, 0, -16))
+
+
+class _FakeJLink:
+    """Minimal pylink stand-in: memory_read32/memory_write32 only."""
+
+    def __init__(self, fields=(16384, 1200, 0), fail_read=False, fail_write=False):
+        self.fields = list(fields)  # (SizeOfBuffer, WrOff, RdOff)
+        self.fail_read = fail_read
+        self.fail_write = fail_write
+        self.writes = []
+
+    def memory_read32(self, addr, count):
+        if self.fail_read:
+            raise RuntimeError("probe gone")
+        assert count == 3
+        assert addr == devtools.RTT_UP0_SIZE_OFFSET + 0x20001618
+        return list(self.fields)
+
+    def memory_write32(self, addr, values):
+        if self.fail_write:
+            raise RuntimeError("probe gone")
+        assert addr == devtools.RTT_UP0_RDOFF_OFFSET + 0x20001618
+        self.writes.append((addr, list(values)))
+
+
+class RttUnblockUp0Tests(unittest.TestCase):
+    """The probe-facing wrapper (devtools.rtt_unblock_up0): argument handling
+    and failure guarding against a fake J-Link (no live probe)."""
+
+    CB = 0x20001618
+
+    def test_writes_rdoff_equal_to_wroff(self):
+        jlink = _FakeJLink(fields=(16384, 16312, 0))
+        self.assertTrue(devtools.rtt_unblock_up0(jlink, self.CB))
+        self.assertEqual(jlink.writes, [(devtools.RTT_UP0_RDOFF_OFFSET + self.CB, [16312])])
+
+    def test_skips_write_when_ring_already_synced(self):
+        jlink = _FakeJLink(fields=(16384, 7, 7))
+        self.assertFalse(devtools.rtt_unblock_up0(jlink, self.CB))
+        self.assertEqual(jlink.writes, [])
+
+    def test_read_failure_degrades_to_current_behavior(self):
+        jlink = _FakeJLink(fail_read=True)
+        self.assertFalse(devtools.rtt_unblock_up0(jlink, self.CB))
+        self.assertEqual(jlink.writes, [])
+
+    def test_write_failure_degrades_to_current_behavior(self):
+        jlink = _FakeJLink(fields=(16384, 100, 0), fail_write=True)
+        self.assertFalse(devtools.rtt_unblock_up0(jlink, self.CB))
+
+    def test_inconsistent_cb_bytes_leave_device_untouched(self):
+        # wr == SizeOfBuffer is out of range: nothing may be written back.
+        jlink = _FakeJLink(fields=(16384, 16384, 0))
+        self.assertFalse(devtools.rtt_unblock_up0(jlink, self.CB))
+        self.assertEqual(jlink.writes, [])
+
+
 class TimestampPrefixTests(unittest.TestCase):
     def test_prefix_has_the_hh_mm_ss_mmm_shape(self):
         # F-13: the shared prefix is "[HH:MM:SS.mmm] " — the .mmm suffix is

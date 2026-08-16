@@ -39,15 +39,25 @@ set_source_files_properties(
     "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
     PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
 )
-# RTT transport + debug console (docs/DEBUG_TOOLING.md): NO_BLOCK_SKIP up-ring
-# semantics, wrap-around WrOff/RdOff, SEGGER_RTT_Read down-channel consumption,
-# and rtt_console_poll command framing. segger_rtt.c is HAL-free (segger_rtt.h +
-# string.h/stdio.h only), so it compiles for the host unchanged.
+# RTT transport + debug console (docs/DEBUG_TOOLING.md): NO_BLOCK_SKIP /
+# NO_BLOCK_TRIM up-ring semantics, wrap-around WrOff/RdOff,
+# SEGGER_RTT_Read down-channel consumption, and rtt_console_poll command
+# framing. segger_rtt.c is HAL-free (segger_rtt.h + string.h/stdio.h only),
+# so it compiles for the host unchanged.
 add_executable(test_rtt_ring
     "${PROJECT_ROOT}/src/segger_rtt.c"
     "${PROJECT_ROOT}/tests/test_rtt_ring.c"
 )
 target_include_directories(test_rtt_ring PRIVATE "${PROJECT_ROOT}/src")
+# RTT up-ring unblock (the full-ring silent-drop failure): NO_BLOCK_TRIM
+# overwrite-oldest write semantics, the control-block layout the J-Link and
+# tools/devtools.py read, and the drain + RdOff=WrOff sync that revives a
+# wedged SKIP-mode ring (the rtt_log fix mechanism).
+add_executable(test_rtt_unblock
+    "${PROJECT_ROOT}/src/segger_rtt.c"
+    "${PROJECT_ROOT}/tests/test_rtt_unblock.c"
+)
+target_include_directories(test_rtt_unblock PRIVATE "${PROJECT_ROOT}/src")
 add_executable(test_bond_store_format
     "${PROJECT_ROOT}/src/bond_store_format.c"
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
@@ -519,6 +529,7 @@ set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
     test_rtt_ring
+    test_rtt_unblock
     test_bond_store_format
     test_bond_store_host
     test_native_mailbox
@@ -641,6 +652,7 @@ kin_host_test(wasm_abi test_wasm_abi core)
 kin_host_test(cmsis_nn_result test_cmsis_nn_result core)
 kin_host_test(cmsis_dsp_smoke test_cmsis_dsp_smoke audio)
 kin_host_test(rtt_ring test_rtt_ring core)
+kin_host_test(rtt_unblock test_rtt_unblock core)
 kin_host_test(bond_store_format test_bond_store_format core)
 kin_host_test(bond_store_host test_bond_store_host core)
 kin_host_test(native_mailbox test_native_mailbox core)

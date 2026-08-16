@@ -321,3 +321,69 @@ def rtt_cb_address(elf, jlink):
     if addr is None:
         raise RuntimeError("RTT control block not found in SRAM (is the firmware running?)")
     return addr
+
+
+# ── Up-buffer RdOff sync (RTT unblock) ────────────────────────────────────
+#
+# The J-Link RTT client drains its OWN copy of the ring and never writes the
+# device's aUp[0].RdOff back. With SEGGER_RTT_MODE_NO_BLOCK_SKIP the device
+# therefore wedges forever once its ring fills: WrOff freezes, every write is
+# silently dropped, and the console goes quiet (observed live: WrOff=16312,
+# RdOff=0 for 8+ s while the device kept running). Mirroring RdOff = WrOff
+# makes the device see free ring space again — this works with the shipped
+# SKIP-mode image and keeps the TRIM-mode image sane.
+#
+# Offsets below are the FIRMWARE's SEGGER standard layout (src/segger_rtt.h,
+# AAPCS32 — 4-byte pointers), verified with arm-none-eabi-gcc offsetof
+# asserts and pinned in tests/test_rtt_unblock.c. aUp[0] starts at CB+0x18:
+#   sName@+0x18(4) pBuffer@+0x1C(4) SizeOfBuffer@+0x20(u32)
+#   WrOff@+0x24(u32) RdOff@+0x28(u32) Flags@+0x2C(u32)
+# All three offsets are 32-bit — the J-Link polls them as u32, never u16.
+RTT_UP0_SIZE_OFFSET = 0x20
+RTT_UP0_WROFF_OFFSET = 0x24
+RTT_UP0_RDOFF_OFFSET = 0x28
+
+
+def rtt_sync_rd_off(wr_off, rd_off, size_of_buffer):
+    """Decide the aUp[0].RdOff value to write back so the device's RTT write
+    path never sees a full ring (SEGGER up-buffer unblock).
+
+    Pure decision logic (no probe involved): returns the u32 value to store
+    at aUp[0].RdOff, or None when the read control-block bytes are
+    inconsistent (non-positive buffer size, or an offset outside
+    [0, SizeOfBuffer)) — the caller must then leave the control block
+    untouched so behavior degrades to the current one (never crash the
+    streamer).
+    """
+    if size_of_buffer <= 0:
+        return None
+    if not 0 <= wr_off < size_of_buffer:
+        return None
+    if not 0 <= rd_off < size_of_buffer:
+        return None
+    return wr_off
+
+
+def rtt_unblock_up0(jlink, cb_addr):
+    """Sync aUp[0].RdOff = aUp[0].WrOff through the probe so the device's
+    RTT write path is never wedged by a full ring.
+
+    Reads the CB fields at the verified SEGGER offsets and writes the RdOff
+    mirror. Every probe call is guarded: a read/write failure or inconsistent
+    bytes leaves the control block untouched and returns False (the caller
+    keeps streaming exactly as before). Returns True when a sync write
+    happened; False when nothing was written (already synced, inconsistent,
+    or a probe failure).
+    """
+    try:
+        size, wr, rd = jlink.memory_read32(cb_addr + RTT_UP0_SIZE_OFFSET, 3)
+    except Exception:
+        return False
+    value = rtt_sync_rd_off(wr, rd, size)
+    if value is None or value == rd:
+        return False
+    try:
+        jlink.memory_write32(cb_addr + RTT_UP0_RDOFF_OFFSET, [value])
+    except Exception:
+        return False
+    return True

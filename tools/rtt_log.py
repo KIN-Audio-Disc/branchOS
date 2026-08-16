@@ -18,7 +18,7 @@ import sys
 import time
 
 import pylink
-from devtools import default_elf, rtt_cb_address, timestamp_prefix
+from devtools import default_elf, rtt_cb_address, rtt_unblock_up0, timestamp_prefix
 from pylink.enums import JLinkInterfaces
 
 # Lines matching these substrings make --fail-fast exit non-zero (default set;
@@ -138,12 +138,45 @@ def main():
         time.sleep(0.5)
 
     # Give the J-Link the RTT control block address explicitly — its default
-    # search does not always find the custom .rtt_cb section.
-    jlink.rtt_start(block_address=rtt_cb_address(args.elf, jlink))
+    # search does not always find the custom .rtt_cb section. The same
+    # address feeds the RdOff sync below.
+    cb_addr = rtt_cb_address(args.elf, jlink)
+    jlink.rtt_start(block_address=cb_addr)
     time.sleep(0.2)
 
     deadline = time.monotonic() + args.timeout if args.timeout else None
     pending = ""
+
+    # Host-side liveness watchdog: the historical silent-blackout failure (the
+    # device's SKIP-mode ring filled unattended and every subsequent write was
+    # dropped forever — WrOff frozen, RdOff never advanced). With TRIM + the
+    # per-loop RdOff sync this should not trigger, but if the stream goes
+    # quiet we want a loud marker, not another hour of silent confusion.
+    silent_warn_s = 10.0
+    if args.timeout is not None:
+        silent_warn_s = max(min(args.timeout / 3.0, 10.0), 2.0)
+    last_rx, silent_warned = time.monotonic(), False
+
+    def note_rx():
+        nonlocal last_rx, silent_warned
+        last_rx = time.monotonic()
+        silent_warned = False
+
+    def note_silence():
+        nonlocal last_rx, silent_warned
+        if time.monotonic() - last_rx >= silent_warn_s and not silent_warned:
+            print(
+                f"[RTT-DETECT] no console bytes for {silent_warn_s:.0f}s — device print "
+                "path silent? (check CB WrOff/RdOff, or re-attach)",
+                file=sys.stderr,
+            )
+            silent_warned = True
+            last_rx = time.monotonic()
+
+    sys.stderr.write(
+        f"rtt_log: attached; will warn if the stream is silent >{silent_warn_s:.0f}s\n"
+    )
+    sys.stderr.flush()
 
     def handle_line(line):
         """Emit one complete line; apply --fail-fast then --wait-for."""
@@ -174,6 +207,38 @@ def main():
                     )
                 tick_prev = tick_new
 
+    def process_batch(data):
+        """Decode one rtt_read batch and emit its complete lines."""
+        nonlocal pending
+        pending += bytes(data).decode(errors="replace")
+        while "\n" in pending:
+            line, pending = pending.split("\n", 1)
+            handle_line(line)
+
+    def sync_up_ring():
+        """Mirror the device's aUp[0].RdOff to its WrOff so the write path
+        never wedges on a full ring. The J-Link drains its own copy but never
+        writes RdOff back; any failure degrades to the current behavior."""
+        try:
+            rtt_unblock_up0(jlink, cb_addr)
+        except Exception:
+            pass
+
+    # Attach: drain whatever the J-Link has already copied (stale ring
+    # content from before this session), then sync the up ring so the device
+    # never believes the ring is full. Bounded: a live device keeps producing,
+    # so stop draining after 16 batches (64 KiB) and sync anyway.
+    for _ in range(16):
+        try:
+            stale = jlink.rtt_read(0, num_bytes=4096)
+        except Exception:
+            break
+        if not stale:
+            break
+        process_batch(stale)
+        note_rx()
+    sync_up_ring()
+
     try:
         while True:
             if deadline is not None and time.monotonic() >= deadline:
@@ -184,12 +249,14 @@ def main():
                 time.sleep(0.1)
                 continue
             if data:
-                pending += bytes(data).decode(errors="replace")
-                while "\n" in pending:
-                    line, pending = pending.split("\n", 1)
-                    handle_line(line)
+                note_rx()
+                process_batch(data)
             else:
+                note_silence()
                 time.sleep(0.05)
+            # Cheap sync after each batch: keeps the device's up ring from
+            # ever looking full (the J-Link never writes RdOff back).
+            sync_up_ring()
         # Flush any partial line on timeout. With --wait-for the partial line
         # may carry the marker (match → exit 0); without markers keep the
         # historical behavior: print the partial line and exit 0 cleanly.

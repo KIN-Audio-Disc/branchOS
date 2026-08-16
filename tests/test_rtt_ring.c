@@ -87,6 +87,11 @@ static void host_write_down(const char *src, uint32_t len) {
 
 static void reset_rings(void) {
     SEGGER_RTT_Init();
+    /* The shipping up-buffer mode is now NO_BLOCK_TRIM (overwrite-oldest);
+     * these ring-discipline tests exercise the SKIP drop-whole-block path,
+     * so pin SKIP explicitly (the TRIM semantics are covered by
+     * tests/test_rtt_unblock.c). */
+    s_rtt_cb.aUp[0].Flags = SEGGER_RTT_MODE_NO_BLOCK_SKIP;
     assert(up_used() == 0U);
 }
 

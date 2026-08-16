@@ -35,10 +35,13 @@ void SEGGER_RTT_Init(void) {
     s_rtt_cb.aUp[0].SizeOfBuffer = sizeof(s_up_buffer);
     s_rtt_cb.aUp[0].WrOff = 0;
     s_rtt_cb.aUp[0].RdOff = 0;
-    /* Flags = 0 = SEGGER_RTT_MODE_NO_BLOCK_SKIP: a write that does not fit
-     * in the free space is dropped whole (no mid-block wrap, no overwrite
-     * of unread data). */
-    s_rtt_cb.aUp[0].Flags = SEGGER_RTT_MODE_NO_BLOCK_SKIP;
+    /* NO_BLOCK_TRIM for the up buffer: when the ring is full a write
+     * overwrites the OLDEST unread data instead of being dropped, so WrOff
+     * always advances and fresh logs always win (the full-ring silent-drop
+     * failure and the tool-side RdOff sync are documented in segger_rtt.h).
+     * The down buffer keeps NO_BLOCK_SKIP: console input that does not fit
+     * is dropped whole, never overwriting unread input. */
+    s_rtt_cb.aUp[0].Flags = SEGGER_RTT_MODE_NO_BLOCK_TRIM;
     s_rtt_cb.aDown[0].sName = "Terminal";
     s_rtt_cb.aDown[0].pBuffer = s_down_buffer;
     s_rtt_cb.aDown[0].SizeOfBuffer = sizeof(s_down_buffer);
@@ -62,12 +65,45 @@ uint32_t SEGGER_RTT_Write(uint32_t channel, const void *pData, uint32_t len) {
     const uint32_t used = (wrOff >= rdOff) ? (wrOff - rdOff) : (size - rdOff + wrOff);
     const uint32_t free = size - 1U - used;
 
-    if (len > free) {
-        /* SEGGER_RTT_MODE_NO_BLOCK_SKIP: the whole block is dropped — never
-         * wrap mid-block, never overwrite unread data. */
+    if (len <= free) {
+        /* Fast path: the whole block fits — write it, wrapping at the end. */
+        uint32_t first = size - wrOff;
+        if (first > len) {
+            first = len;
+        }
+        memcpy(pBuf->pBuffer + wrOff, pSrc, first);
+        uint32_t new_wr = wrOff + first;
+        if (new_wr >= size) {
+            new_wr = 0U;
+        }
+        const uint32_t rest = len - first;
+        if (rest > 0U) {
+            memcpy(pBuf->pBuffer, pSrc + first, rest);
+            new_wr = rest;
+        }
+        /* Ordering constraint: WrOff is published only AFTER the payload bytes
+         * are in the buffer. The host reads WrOff (non-atomically over SWD) and
+         * then reads the buffer, so advancing WrOff first could expose stale
+         * bytes. The volatile store is a compiler barrier that keeps the memcpy
+         * above from being sunk below it. */
+        *(volatile uint32_t *)&pBuf->WrOff = new_wr;
+        return len;
+    }
+
+    if ((*(volatile uint32_t *)&pBuf->Flags) != SEGGER_RTT_MODE_NO_BLOCK_TRIM) {
+        /* SEGGER_RTT_MODE_NO_BLOCK_SKIP (and anything else): the whole block
+         * is dropped — never wrap mid-block, never overwrite unread data. */
         return 0U;
     }
 
+    /* SEGGER_RTT_MODE_NO_BLOCK_TRIM: overwrite the oldest unread data so
+     * fresh logs always win — WrOff keeps advancing even when the ring is
+     * full and no host is draining it. A block as large as (or larger than)
+     * the ring keeps only its newest (size-1) bytes. */
+    if (len >= size) {
+        pSrc += len - (size - 1U);
+        len = size - 1U;
+    }
     uint32_t first = size - wrOff;
     if (first > len) {
         first = len;
@@ -82,12 +118,18 @@ uint32_t SEGGER_RTT_Write(uint32_t channel, const void *pData, uint32_t len) {
         memcpy(pBuf->pBuffer, pSrc + first, rest);
         new_wr = rest;
     }
-    /* Ordering constraint: WrOff is published only AFTER the payload bytes
-     * are in the buffer. The host reads WrOff (non-atomically over SWD) and
-     * then reads the buffer, so advancing WrOff first could expose stale
-     * bytes. The volatile store is a compiler barrier that keeps the memcpy
-     * above from being sunk below it. */
+    /* The write covered the free slots plus the oldest (len - free) unread
+     * bytes. Advance RdOff by (len - free) so the ring keeps its one-slot
+     * discipline (WrOff == RdOff still unambiguously means "empty") and
+     * holds the newest size-1 bytes — without this, WrOff would chase RdOff
+     * into the ambiguous full==empty state. Payload, then WrOff, then RdOff
+     * (the host reads WrOff, then the buffer, then RdOff). */
+    uint32_t new_rd = rdOff + (len - free);
+    if (new_rd >= size) {
+        new_rd -= size;
+    }
     *(volatile uint32_t *)&pBuf->WrOff = new_wr;
+    *(volatile uint32_t *)&pBuf->RdOff = new_rd;
     return len;
 }
 
