@@ -1,6 +1,6 @@
 # MAC_BLE_HOST — how the Mac sends/receives BLE, and the best paths for the P2 HIL central
 
-Status: 2026-08-17. Synthesised from three evidence tracks: the CM4 controller RE
+Status: 2026-08-16 (tooling implemented: `tools/ble_liveness.py` + bounded discovery in `ble_probe`/`ble_gatt_test`). Synthesised from three evidence tracks: the CM4 controller RE
 (`docs/CM4_ACL_RX_PRODUCER.md` — controller exonerated), the Mac-side tooling audit
 (`docs/MAC_BLE_TOOLING.md` — client code clean), and web research on the macOS
 Bluetooth stack (sources below). This doc answers the one question that remains:
@@ -63,7 +63,7 @@ app work can see or fix it.
 
 | # | Path | What it proves / gives | Limits | Cost |
 |---|---|---|---|---|
-| 1 | **MTU+RSSI liveness probe added to `ble_probe`/`ble_gatt_test`** | Converts the silent hang into labelled evidence: RSSI ok + mtu=23 after LL connect ⇒ "LL alive, ATT dead" (stack-level stall); RSSI fails ⇒ controller dropped | Evidence, not fix | ~30 min code |
+| 1 | **`tools/ble_liveness.py` — 3-phase LL-only probe; `ble_probe`/`ble_gatt_test` bounded-discovery + liveness events** | Converts the silent hang into labelled evidence: pure-LL connect (no `discoverServices` until phase B) polls RSSI/MTU every ~1 s, triggers one discovery, then watches for the 20 s watchdog teardown and emits a verdict — "LL-alive-ATT-dead" (RSSI healthy, MTU stuck at 23, no services ⇒ stack-level ATT stall), "ATT-fine" (MTU climbed or services returned), "LINK-DROPPED" (RSSI fails / early drop ⇒ controller/radio) | Evidence, not fix | done |
 | 2 | **nRF Connect for Desktop (same Mac)** | Second independent CoreBluetooth client: fails same ⇒ stack wedge confirmed; succeeds ⇒ our clients' bug | Still CoreBluetooth | free app |
 | 3 | **nRF52840 dongle + Wireshark sniffer** | **On-air truth**: does the Mac transmit ANY packet after connect? The definitive "are we sending?" instrument | ~$25 hardware; Nordic sniffer firmware | 1 day |
 | 4 | **HCITool-style raw HCI** | `HCI Reset` / read controller state — the deepest reset short of reboot | Sync-only, no async/ACL view; resetting under bluetoothd is risky | free, small build |
@@ -88,10 +88,20 @@ future bring-up.
 
 ## 6. Open items / debts
 
-- The `mtu_size` canary was never recorded because it is only logged after a
-  successful connect (`tools/ble_probe.py:468`); add a connect-stage read.
-- No saved run shows the wedge from the Mac side (RSSI/MTU unlogged) — the
-  next failing run should be self-labelling.
+- The `mtu_size` canary is now read at connect time and every ~1 s during a
+  `tools/ble_liveness.py` run (`maximumWriteValueLengthForType:` + 3,
+  `client.py:176-186`), and both clients emit post-connect `mtu`/`rssi`
+  liveness events — a 23-stuck MTU with healthy RSSI is the earliest
+  app-visible sign of the exact stall under diagnosis.
+- The wedge is now self-labelling: `tools/ble_liveness.py` (pure LL connect,
+  one phase-B discovery trigger, 26 s observation window spanning the 20 s
+  watchdog) emits a JSONL timeline and a verdict — "LL-alive-ATT-dead",
+  "ATT-fine", or "LINK-DROPPED" — so the next failing Mac run names its own
+  failure instead of hanging.
+- `ble_probe`/`ble_gatt_test` no longer hang in bleak's unbounded discovery
+  wait (`PeripheralDelegate.py:342-352`): connect() is bounded by the tool's
+  own deadline and emits a labelled `no-ATT-response` event with the elapsed
+  time.
 - The Mac's per-device state store (bluetoothd's own, not
   `/Library/Preferences/com.apple.Bluetooth` — that file does not exist on this
   OS) was never reset; reboot is the honest experiment.

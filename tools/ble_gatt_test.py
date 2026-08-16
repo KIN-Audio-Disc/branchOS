@@ -26,6 +26,7 @@ who is allowed to open the radio.
 import argparse
 import asyncio
 import sys
+import time
 
 import ble_ids  # noqa: E402  (tools/ dir is sys.path[0] when run as a script)
 
@@ -81,6 +82,21 @@ class Reporter:
         print(f"BLE GATT test: FAIL: {message}", file=sys.stderr)
         self._emit("error", message=message)
 
+    def no_att_response(self, elapsed_ms, timeout, message):
+        """The labelled event for a bounded-discovery timeout (scout §5.1).
+
+        Bleak's connect() has no timeout on its discovery half, so a stack
+        that accepts the LL link but never drives ATT used to hang until the
+        device's 20 s watchdog. The caller still raises afterwards so the
+        failure path prints the message and emits the `error` event too.
+        """
+        self._emit(
+            "no-ATT-response",
+            elapsed_ms=round(elapsed_ms, 1),
+            timeout=timeout,
+            message=message,
+        )
+
 
 def service_table(client):
     """Every discovered service/characteristic — the evidence you want when a
@@ -96,6 +112,36 @@ def service_table(client):
         }
         for svc in client.services
     ]
+
+
+async def connect_bounded(client, timeout, report):
+    """BleakClient.connect() with the tool's own deadline on the whole thing.
+
+    Bleak 3.0.2 awaits the LL connect and then unconditionally runs the full
+    GATT discovery with no timeout of its own (client.py:139-142,
+    PeripheralDelegate.py:342-352 bare await) — the silent window of the P2
+    wedge. Bounding connect() turns "stack accepted the LL link but never
+    drove ATT" into a labelled no-ATT-response event after `timeout` seconds
+    instead of a hang until the device's 20 s CONN_STALE watchdog tears the
+    link down.
+    """
+    began = time.monotonic()
+    try:
+        async with asyncio.timeout(timeout):
+            await client.connect()
+    except TimeoutError:
+        elapsed_ms = (time.monotonic() - began) * 1000.0
+        message = (
+            f"no-ATT-response: connect() (LL link + GATT discovery) did not "
+            f"complete within {timeout:g}s (elapsed {elapsed_ms:.0f} ms); the "
+            f"stack accepted the LL link but never drove ATT"
+        )
+        report.no_att_response(elapsed_ms, timeout, message)
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        raise RuntimeError(message) from None
 
 
 async def exercise(
@@ -127,7 +173,11 @@ async def exercise(
         notification_value = bytes(data)
         notification.set()
 
-    async with BleakClient(device, pair=pair, timeout=operation_timeout) as client:
+    client = BleakClient(device, pair=pair, timeout=operation_timeout)
+    connected = False
+    try:
+        await connect_bounded(client, operation_timeout, report)
+        connected = True
         if not client.is_connected:
             raise RuntimeError(
                 "stage=connect: BLE client did not connect "
@@ -139,6 +189,16 @@ async def exercise(
             f"mtu={getattr(client, 'mtu_size', '?')}",
             mtu=getattr(client, "mtu_size", None),
         )
+        # Post-discovery liveness (scout §5.2/5.7) — informational only:
+        # discovery has already completed inside connect(), so this documents
+        # the negotiated link for the log and does NOT diagnose the
+        # pre-discovery stall.
+        mtu = getattr(client, "mtu_size", None)
+        try:
+            rssi = await asyncio.wait_for(client.get_rssi(), timeout=5.0)
+            report.note(f"liveness: mtu={mtu} rssi={rssi} dBm", mtu=mtu, rssi=rssi)
+        except Exception as error:
+            report.note(f"liveness: mtu={mtu} rssi=unavailable ({error})", mtu=mtu, rssi=None)
         service = client.services.get_service(SERVICE_UUID)
         if service is None:
             if dump:
@@ -226,6 +286,12 @@ async def exercise(
             command_bytes=len(echo),
             manufacturer=manufacturer.decode("utf-8", "replace"),
         )
+    finally:
+        if connected:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
 
 
 def main(argv=None):

@@ -421,6 +421,41 @@ async def find_device(timeout):
     return device, found.get("adv")
 
 
+async def connect_bounded(client, timeout, emitter):
+    """BleakClient.connect() with the tool's own deadline on the whole thing.
+
+    Bleak 3.0.2 awaits the LL connect and then unconditionally runs the full
+    GATT discovery with no timeout of its own (client.py:139-142,
+    PeripheralDelegate.py:342-352 bare await) — the silent window of the P2
+    wedge. Bounding connect() turns "stack accepted the LL link but never
+    drove ATT" into a labelled no-ATT-response event after `timeout` seconds
+    instead of a hang until the device's 20 s CONN_STALE watchdog tears the
+    link down. Returns the connect elapsed time in ms.
+    """
+    began = time.monotonic()
+    try:
+        async with asyncio.timeout(timeout):
+            await client.connect()
+    except TimeoutError:
+        elapsed_ms = (time.monotonic() - began) * 1000.0
+        message = (
+            f"no-ATT-response: connect() (LL link + GATT discovery) did not "
+            f"complete within {timeout:g}s (elapsed {elapsed_ms:.0f} ms)"
+        )
+        emitter.emit(
+            "no-ATT-response",
+            elapsed_ms=round(elapsed_ms, 1),
+            timeout=timeout,
+            message=message,
+        )
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        raise RuntimeError(message) from None
+    return (time.monotonic() - began) * 1000.0
+
+
 async def run_tests(emitter, duration, scan_timeout, latency_probes):
     from bleak import BleakClient
 
@@ -453,7 +488,7 @@ async def run_tests(emitter, duration, scan_timeout, latency_probes):
     client = BleakClient(device, timeout=max(15.0, scan_timeout))
     began = time.monotonic()
     try:
-        await client.connect()
+        connect_ms = await connect_bounded(client, max(15.0, scan_timeout), emitter)
     except Exception as error:
         emitter.emit(
             "connect",
@@ -462,10 +497,19 @@ async def run_tests(emitter, duration, scan_timeout, latency_probes):
             error=repr(error),
         )
         return 3
-    connect_ms = (time.monotonic() - began) * 1000.0
 
     try:
         emitter.emit("connect", ok=True, elapsed_ms=round(connect_ms, 1), mtu=client.mtu_size)
+
+        # Post-discovery liveness (scout §5.2/5.7) — informational only:
+        # discovery has already completed inside connect(), so this documents
+        # the negotiated link for the log and does NOT diagnose the
+        # pre-discovery stall.
+        try:
+            rssi = await asyncio.wait_for(client.get_rssi(), timeout=5.0)
+            emitter.emit("liveness", mtu=client.mtu_size, rssi=rssi)
+        except Exception as error:
+            emitter.emit("liveness", mtu=client.mtu_size, rssi=None, rssi_error=repr(error))
 
         services = {str(s.uuid).lower(): s for s in client.services}
         characteristics = {
@@ -587,7 +631,7 @@ async def run_scan(emitter, scan_timeout, connect_check):
     # advertises perfectly and then drops the link before discovery.
     client = BleakClient(device, timeout=max(10.0, scan_timeout))
     try:
-        await client.connect()
+        await connect_bounded(client, max(10.0, scan_timeout), emitter)
         discovered = any(str(s.uuid).lower() == SERVICE_UUID for s in client.services)
         emitter.emit("connect_check", connectable=bool(client.is_connected and discovered))
     except Exception as error:
