@@ -477,7 +477,10 @@ static uint8_t s_panic_page[PANIC_DUMP_PAGE_BYTES]
     __attribute__((section(".sram_bss"), aligned(16)));
 
 static panic_dump_page_state_t *page_state(void) {
-    return (panic_dump_page_state_t *)(void *)(s_panic_page + PANIC_DUMP_PAGE_STATE_OFFSET);
+    /* Direct cast (no void* bridge): clang-tidy bugprone-casting-through-void
+     * rejects the bridge; the page is aligned(16) so the state offset keeps
+     * the access aligned. */
+    return (panic_dump_page_state_t *)(s_panic_page + PANIC_DUMP_PAGE_STATE_OFFSET);
 }
 
 /* The state slot must never collide with the record area (max 33,024 B). */
