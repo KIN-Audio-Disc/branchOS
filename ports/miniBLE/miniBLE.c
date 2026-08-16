@@ -316,6 +316,44 @@ static void process_acl_data(uint16_t conn_handle, const uint8_t *data, uint16_t
     } else if (l2cap_cid == 0x0017) {
         /* AVCTP */
         avrcp_target_process_data(conn_handle, payload, payload_len);
+    } else if (l2cap_cid == 0x0005) {
+        /* LE L2CAP signaling (CID 5): Connection Parameter Update Request
+         * (0x12). A central that wants different parameters than its own
+         * CONNECT_REQ asks here; being silent times it out and it drops the
+         * link right after connect (the observed P2-exit failure). Log the
+         * request. A well-formed one is applied via the LL update only when
+         * the CM4 dispatcher-shift workaround is compiled in (0x2013 reads
+         * parameters 2 bytes early on this controller, see
+         * conn_mini_on_connected); otherwise it is cleanly REJECTED so the
+         * link keeps the CONNECT_REQ parameters — the central's own
+         * proposal — rather than pretending to apply values we cannot. */
+        if (payload_len >= 4 && payload[0] == 0x12) {
+            const uint8_t id = payload[1];
+            const uint16_t imin = (uint16_t)payload[3] | ((uint16_t)payload[4] << 8);
+            const uint16_t imax = (uint16_t)payload[5] | ((uint16_t)payload[6] << 8);
+            const uint16_t lat = (uint16_t)payload[7] | ((uint16_t)payload[8] << 8);
+            const uint16_t to = (uint16_t)payload[9] | ((uint16_t)payload[10] << 8);
+            const bool valid = (payload_len >= 11U) && (imin >= 6U) && (imax <= 3200U) &&
+                               (imin <= imax) && (lat <= 499U) && (to <= 3200U) &&
+                               (to >= imax * 2U);
+            printf("[L2CAP] conn-param request id=%u min=%u max=%u lat=%u to=%u %s\r\n",
+                   (unsigned int)id, (unsigned int)imin, (unsigned int)imax, (unsigned int)lat,
+                   (unsigned int)to, valid ? "valid" : "invalid");
+            /* L2CAP frame: len=5, cid=5, code 0x13, id, sig-len 2, result u16. */
+            uint8_t frame[9] = {0x05, 0x00, 0x05, 0x00, 0x13, id, 0x02, 0x00, 0x00};
+            if (valid) {
+#if defined(MINI_BLE_SHIFT_WORKAROUND)
+                (void)hci_le_conn_update(conn_handle, imin, imax, lat, to, 0x0000, 0xFFFF);
+#else
+                printf("[L2CAP] conn-param: workaround off — rejecting (link keeps CONNECT_REQ "
+                       "params)\r\n");
+                frame[8] = 0x01; /* Rejected */
+#endif
+            } else {
+                frame[8] = 0x01; /* Rejected: malformed / out of range */
+            }
+            (void)radio_mini_acl_send(conn_handle, frame, sizeof(frame));
+        }
     }
 }
 
@@ -424,6 +462,11 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             conn_mini_on_connected(ch);
             break;
         }
+        case 0x06: /* LE PHY Update — the link switched to a negotiated PHY;
+                    * no host-side state to configure (2M capable, §2.8). */
+            break;
+        case 0x05: /* LE Data Length Change — informative only. */
+            break;
         case HCI_LE_SUBEVT_LTK_REQUEST: {
             if (len < 15)
                 break;
