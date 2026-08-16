@@ -87,3 +87,4 @@ desktop/build/
 
 # Generated WASM sketches (make sketch)
 *.wasm
+/.mcp.json
