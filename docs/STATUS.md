@@ -213,6 +213,23 @@ is focused on the KIN music player and audio DSP pipeline.
   `STATE socket-closed` with 1/2/4 s backoff; `kdp_ble_bridge.py` no longer
   swallows a dead link. See `docs/BLE_RADIO_RECOVERY.md` §6.1–6.2.
 
+## P2 gate — 2026-08-16
+
+- **P2 connect+discovery leg PASSED on hardware** (`make ble-hil-test` green;
+  docs/BLE_MIGRATION.md §P2). The long-blocking failure turned out to be
+  **device-side, not the Mac**: the CONN_STALE recovery watchdog tore down
+  every usable link ~20 s after its one-shot MTU re-arm (WRITE/READ events
+  were never emitted). Fix: `on_link_healthy` disarms the stale killer for
+  healthy links (a4cb5a7) — verified live, link survives past the old kill
+  point with MTU 247 + full discovery.
+- **Logging infrastructure that made it findable:** the RTT ring's
+  skip-mode full-ring silent blackout (a0f3dc0: TRIM + RdOff sync + silence
+  watchdog) and the panic-dump crash forensics (crash → eMMC → `[PANIC]`
+  replay, hardware-proven incl. the D-cache-across-reset bug 4a348f7).
+- **Gate central** moved from bleak-in-TCC-bundle to the raw-pyobjc
+  `ble_trace` path (255d83f); macOS-stack no-ATT windows are aggravated by
+  the bundle identity — docs/MAC_BLE_HOST.md.
+
 ## BLE/KDP stability arc — 2026-08-12/13
 
 - **Connection-stale watchdog (fbde13d).** The "~25 second" mirror death was

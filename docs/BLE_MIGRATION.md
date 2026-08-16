@@ -307,6 +307,25 @@ registered and green; the CCCD-gated notify/indicate (`test_gatt_notify` /
 
 ### P2 — Connection + SMP parity
 
+> **P2 exit — 2026-08-16 (connect + GATT discovery leg): PASSED.**
+> `make ble-hil-test` green on the shipping image: hil_test smoke PASS + the
+> GATT half (connect → MTU 247 → 4 services → link alive through the window,
+> no CONN_STALE) via the raw-pyobjc central. What it took:
+> - **Root cause was device-side, not the Mac:** the CONN_STALE watchdog tore
+>   down EVERY usable link ~20 s after its one-shot MTU re-arm (WRITE/READ
+>   events were never emitted — recovery audit F1b). `on_link_healthy` now
+>   disarms the killer; gatt_mini emits actual traffic events (a4cb5a7).
+> - **RTT logging never silently dies** (TRIM ring + RdOff sync + silence
+>   watchdog, a0f3dc0) — the silent blackout that hid the evidence.
+> - **Gate central swapped** (255d83f): `ble_trace.py --require att-fine`
+>   (raw pyobjc) replaces bleak-in-TCC-bundle (`arachnid gatt`); macOS stack
+>   windows where bluetoothd accepts the LL link but never drives ATT are
+>   aggravated by the bundle identity — see docs/MAC_BLE_HOST.md §4.
+> **Still open within P2:** the SMP/pairing leg (work items 2–4 below — legacy
+> Just Works on a live link, encrypted-access enforcement, bond-store rework)
+> and the reboot-reconnect criterion. The connect+discovery leg is verified;
+> pairing is the remaining sub-item (ble_trace does not pair yet).
+
 **Entry:** P1 exit green.
 
 **Work:**
