@@ -5,7 +5,7 @@ Swift package (no AppKit/UIKit, no simulator, no Xcode project) whose decoder
 and length table are a byte-exact port of `src/kdp_protocol.h`. `KINView` is a
 macOS SwiftUI shell that mirrors the AP510DL-BLE display over CoreBluetooth.
 
-The wire format is defined once, in [`docs/KDP.md`](KDP.md), and frozen.
+The wire format is defined once, in [`docs/KDP_V2.md`](KDP.md), and frozen.
 `src/kdp_protocol.h` is the shared implementation; `KDPProtocolLength` here must
 stay in lockstep with `kdp_op_payload_length()`.
 

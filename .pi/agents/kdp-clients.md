@@ -49,7 +49,7 @@ validation once the miniBLE KDP GATT service is on the air.
 
 ## Mandatory reading
 
-1. `docs/KDP.md` — the whole wire format; §3.2 forward compatibility is a
+1. `docs/KDP_V2.md` — the whole wire format; §3.2 forward compatibility is a
    hard contract, §3.3 framing, §4 progressive images, §5 fonts
 2. `src/kdp_protocol.h` — the C reference for the length table
 3. `tests/fixtures/kdp/README.md` — fixture format (created by @verification-hil)
@@ -99,7 +99,7 @@ task: "<your task>"
 creates: [ios/KDPKit/*, ios/KINView/*, desktop/kin_mirror.c, desktop/kin_mirror.h, tools/kdp_replay.py, docs/KDP_IOS.md, docs/KDP_DESKTOP.md]
 modifies: [ios/**, desktop/main.c, desktop/CMakeLists.txt]
 locks: []
-excludes: [src/**, tests/fixtures/**, docs/KDP.md]
+excludes: [src/**, tests/fixtures/**, docs/KDP_V2.md]
 deliverables: [swift test green on macOS, replay tool renders fixtures headlessly, decoder matches fixtures, apps render]
 ```
 
@@ -108,7 +108,7 @@ deliverables: [swift test green on macOS, replay tool renders fixtures headlessl
 - NEVER commit (orchestrator commits)
 - NEVER run `make test` (orchestrator does); `swift test` inside `ios/KDPKit/`
   and `make desktop` are yours and must pass
-- NEVER edit `docs/KDP.md` or the fixture corpus — report discrepancies to
+- NEVER edit `docs/KDP_V2.md` or the fixture corpus — report discrepancies to
   the orchestrator instead
 - Keep the mirror self-contained: no new runtime deps beyond raylib (desktop)
   / no simulator dependency (Swift, so CI can run it headless)

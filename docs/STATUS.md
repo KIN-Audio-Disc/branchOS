@@ -1,6 +1,6 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-14
+Last updated: 2026-08-16
 
 ## Platform
 
@@ -174,12 +174,11 @@ classic audio (A2DP/HFP), a BR/EDR host stack would need to be added to the M55
 application — Cordio currently only drives the LE side. For LE Audio, unicast
 CIS is reachable at the miniBLE host layer (host-tested ASE state machine with
 ASCS v1.0 opcodes/response codes, CIG lifecycle tracking, ISO SDU ring fed by
-the HCI ISO 0x05 path, and the LC3 codec vtable — the miniBLE host is now
-linked into the firmware image behind `AP510_BLE_HOST=miniBLE` (P0/P1 landed;
-Cordio remains the default host; see BLE_MIGRATION.md)); what is still
-required is the firmware wiring of that host layer (CIG lifecycle in the
-runtime, LC3 encode/decode on the M55, ISO routing into the audio pipeline —
-Phase 4). Broadcast BIG
+the HCI ISO 0x05 path, and the LC3 codec vtable — miniBLE is the ONLY host
+now (the Cordio host was removed in P3, 2026-08-16; BLE_MIGRATION.md)); what
+is still required is the firmware wiring of that host layer (CIG lifecycle in
+the runtime, LC3 encode/decode on the M55, ISO routing into the audio pipeline
+— Phase 4). Broadcast BIG
 receive is blocked by the controller's non-host-HCI sync framing (0x5ce50
 ISO/system-table dispatch, not host HCI opcodes). See
 [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md) for the engineering spec.
