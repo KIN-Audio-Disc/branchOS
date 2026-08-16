@@ -325,7 +325,11 @@ test-c: dev-tools
 # pushing — it catches what `make ci` won't. -Wno-pragmas suppresses the
 # gcc-15-only vendor-header pragma noise (gcc-13/CI doesn't emit it).
 # NOTE: homebrew GCC has no libasan on macOS, so sanitizers are off here.
-HOST_CC_GCC ?= gcc-15
+# GCC-parity compiler: prefer the pinned homebrew name (macOS), fall back to
+# the platform default `gcc` — Ubuntu runners ship only `gcc`. The point is a
+# second, independent compiler vs the default Apple Clang, not a version pin.
+_GCC_15 := $(shell command -v gcc-15 >/dev/null 2>&1 && echo gcc-15 || echo gcc)
+HOST_CC_GCC ?= $(_GCC_15)
 GCC_HOST_BUILD_DIR ?= build/host-tests-gcc
 
 test-c-gcc: dev-tools
