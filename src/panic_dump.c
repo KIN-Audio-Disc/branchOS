@@ -441,9 +441,13 @@ int panic_dump_format_replay(const panic_dump_record_t *rec, const uint8_t *tail
         if (preview > 96U) {
             preview = 96U;
         }
-        (void)append_line(dst, cap, &used, "[PANIC]   tail[0..%u]:", (unsigned)(preview - 1U));
-        for (uint32_t i = 0U; i < preview; ++i) {
-            (void)append_line(dst, cap, &used, " %02x", tail == NULL ? 0U : (unsigned)tail[i]);
+        if (preview == 0U) {
+            (void)append_line(dst, cap, &used, "[PANIC]   tail: (empty)");
+        } else {
+            (void)append_line(dst, cap, &used, "[PANIC]   tail[0..%u]:", (unsigned)(preview - 1U));
+            for (uint32_t i = 0U; i < preview; ++i) {
+                (void)append_line(dst, cap, &used, " %02x", tail == NULL ? 0U : (unsigned)tail[i]);
+            }
         }
         (void)append_line(dst, cap, &used, "\n");
     }
@@ -733,6 +737,20 @@ void panic_dump_flush(void) {
  * compiled when the feature is on, so release images cannot be crashed. */
 void rtt_console_cmd_crash(void) {
     AP510_ASSERT(false);
+}
+
+/* HIL soft-panic hook (spec §7): overrides the weak console command —
+ * captures a soft record (RECOVERY_CONN_STALE reason, live BLE health),
+ * which library_task flushes on its next loop iteration WITHOUT a reset,
+ * then prints the [PANIC] banner. Exercises the exact capture_soft path a
+ * recovery re-arm uses (ble_mini_host.c:185). */
+void rtt_console_cmd_softcrash(void) {
+    panic_dump_soft_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.reason = PANIC_DUMP_REASON_RECOVERY_CONN_STALE;
+    ctx.uptime_ms = rtt_console_uptime_ms();
+    (void)panic_dump_snapshot_ble_health(&ctx.health, &ctx.last_recovery_cause);
+    panic_dump_capture_soft(&ctx);
 }
 
 #endif /* AP510_ENABLE_PANIC_DUMP && !PANIC_DUMP_HOST_TEST */

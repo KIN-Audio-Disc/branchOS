@@ -487,7 +487,7 @@ def _build_objc_delegates(probe):
     return central_delegate, peripheral_delegate
 
 
-async def run_probe(emitter, name, scan_timeout, phase_a_ms, phase_b_ms):
+async def run_probe(emitter, name, scan_timeout, phase_a_ms, phase_b_ms, no_att_trigger=False):
     """Scan, pure-LL connect, three observation phases, labelled verdict."""
     from CoreBluetooth import CBManagerStatePoweredOn
 
@@ -617,22 +617,33 @@ async def run_probe(emitter, name, scan_timeout, phase_a_ms, phase_b_ms):
         await asyncio.sleep(min(POLL_INTERVAL_S, max(0.05, phase_a_end - time.monotonic())))
 
     # Phase B — the single ATT trigger, awaited with its own bounded window
-    # while the RSSI/MTU polling continues alongside.
-    emitter.emit("discovery-trigger", wait_ms=phase_b_ms)
-    discovery_task = asyncio.create_task(probe.trigger_discovery(phase_b_ms / 1000.0))
-    while (
-        not discovery_task.done() and time.monotonic() < phase_b_end and probe.disconnect_t is None
-    ):
-        await poll("B")
-        await asyncio.sleep(min(POLL_INTERVAL_S, max(0.05, phase_b_end - time.monotonic())))
-    services, services_error, timed_out = await discovery_task
-    if timed_out:
-        emitter.emit("discovery-timeout", waited_ms=phase_b_ms)
-    elif services_error is not None:
-        emitter.emit("discovery-error", error=services_error)
+    # while the RSSI/MTU polling continues alongside. With --no-att-trigger
+    # the link is held pure-LL for the whole window: the device's own
+    # half-open CONN_STALE watchdog (20 s) is the expected teardown — the
+    # device-side soft-panic / recovery path is what we are observing.
+    if not no_att_trigger:
+        emitter.emit("discovery-trigger", wait_ms=phase_b_ms)
+        discovery_task = asyncio.create_task(probe.trigger_discovery(phase_b_ms / 1000.0))
+        while (
+            not discovery_task.done()
+            and time.monotonic() < phase_b_end
+            and probe.disconnect_t is None
+        ):
+            await poll("B")
+            await asyncio.sleep(min(POLL_INTERVAL_S, max(0.05, phase_b_end - time.monotonic())))
+        services, services_error, timed_out = await discovery_task
+        if timed_out:
+            emitter.emit("discovery-timeout", waited_ms=phase_b_ms)
+        elif services_error is not None:
+            emitter.emit("discovery-error", error=services_error)
+        else:
+            probe.services = services
+            emitter.emit("services", count=len(services), uuids=services)
     else:
-        probe.services = services
-        emitter.emit("services", count=len(services), uuids=services)
+        # (no ATT ever requested; the link is held pure-LL for the whole
+        # window — the device's half-open CONN_STALE watchdog is the
+        # expected teardown, exercising the BLE soft-panic capture path.)
+        emitter.emit("discovery-skipped", reason="no-att-trigger")
 
     # Phase C — keep polling across the watchdog window (20 s teardown lands
     # here when the link is wedged) until the window ends or the link drops.
@@ -694,6 +705,13 @@ def main_parser():
         help="pre-discovery RSSI/MTU polling window in ms (default: %(default)s)",
     )
     parser.add_argument(
+        "--no-att-trigger",
+        action="store_true",
+        help="hold the LL link WITHOUT any ATT/discovery for the whole run "
+        "(the device's half-open 20 s CONN_STALE watchdog is the expected "
+        "teardown — exercises the BLE soft-panic capture path)",
+    )
+    parser.add_argument(
         "--phase-b-ms",
         type=int,
         default=PHASE_B_DEFAULT_MS,
@@ -720,7 +738,14 @@ def main(argv=None):
     code = 1
     try:
         code = asyncio.run(
-            run_probe(emitter, args.name, args.scan_timeout, args.phase_a_ms, args.phase_b_ms)
+            run_probe(
+                emitter,
+                args.name,
+                args.scan_timeout,
+                args.phase_a_ms,
+                args.phase_b_ms,
+                args.no_att_trigger,
+            )
         )
     except Exception as error:  # a crash must still terminate the caller's tail
         emitter.emit("error", message=repr(error))

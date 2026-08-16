@@ -244,17 +244,32 @@ __attribute__((weak)) void rtt_console_cmd_crash(void) {
     rtt_console_print("crash: not enabled (built without AP510_ENABLE_PANIC_DUMP)");
 }
 
+/* HIL soft-panic hook (docs/PANIC_DUMP_SPEC.md §7): weak default prints
+ * "not enabled" — src/panic_dump.c overrides it to capture a soft record
+ * (capture_soft -> library_task flushes on its next loop, no reset), the
+ * reachable trigger for the HIL soft-panic test. A Mac central cannot
+ * produce the natural half-open link (CoreBluetooth auto-exchanges MTU at
+ * connect, which disarms the stale killer), so the console is the honest
+ * way to exercise the same capture_soft -> flush -> banner path. */
+__attribute__((weak)) void rtt_console_cmd_softcrash(void) {
+    rtt_console_print("softcrash: not enabled (built without AP510_ENABLE_PANIC_DUMP)");
+}
+
 static void rtt_console_dispatch(const char *line) {
     const char *cmd = line;
     while (*cmd == ' ' || *cmd == '\t') {
         ++cmd;
     }
     if (strcmp(cmd, "help") == 0) {
-        rtt_console_print("commands: help, status, echo <text>, pk, crash");
+        rtt_console_print("commands: help, status, echo <text>, pk, crash, softcrash");
         return;
     }
     if (strcmp(cmd, "crash") == 0) {
         rtt_console_cmd_crash();
+        return;
+    }
+    if (strcmp(cmd, "softcrash") == 0) {
+        rtt_console_cmd_softcrash();
         return;
     }
     if (strcmp(cmd, "status") == 0) {
