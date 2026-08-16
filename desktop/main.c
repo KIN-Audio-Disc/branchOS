@@ -2,6 +2,12 @@
 #include "kin_live.h"
 #include "kin_sync.h"
 
+/* CDC line protocol command names (single source: tools/cdc_protocol.py ->
+ * src/cdc_protocol_ids.h, docs/AUDIT_ARCH_DRAFT.md F-08). The firmware
+ * dispatches these exact wire bytes; kin_device_connect already asserts the
+ * INFO reply version, and the Connected popup shows the same constant. */
+#include "../src/cdc_protocol_ids.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -150,7 +156,7 @@ static void pull_catalog(void) {
     clear_tracks();
     if (!s_device.connected) return;
     s_loading++;
-    if (!kin_device_send(&s_device, "LIST")) { popup(PERR, "Comm error", "LIST command failed."); s_loading--; return; }
+    if (!kin_device_send(&s_device, CDC_CMD_LIST)) { popup(PERR, "Comm error", "LIST command failed."); s_loading--; return; }
     char buf[RECV_BUF];
     if (!recv_line(buf, RECV_BUF)) { s_loading--; return; }
     int n = atoi(buf); if (n > MAX_TRACKS) n = MAX_TRACKS;
@@ -211,9 +217,15 @@ static void poll_connect(void) {
         s_connecting = -1;
         s_refresh_timer = 0;
         pull_catalog();
-        popup(PINFO, "Connected", "Connected to %s\nCatalog: %d tracks",
-              s_device.port_name, s_track_count);
+        popup(PINFO, "Connected", "Connected to %s\nProtocol v%s, catalog: %d tracks",
+              s_device.port_name, CDC_PROTOCOL_VERSION, s_track_count);
     } else {
+        /* The firmware asserted the CDC protocol version at connect; a
+         * KIN_ERR_WRONG_DEVICE here means the INFO reply drifted from the
+         * single-sourced header (tools/cdc_protocol.py). Fail loudly. */
+        if (e == KIN_ERR_WRONG_DEVICE || e == KIN_ERR_NOT_RESPONDING) {
+            popup(PERR, "Connect failed", "%s", kin_device_error_string(e));
+        }
         s_connecting++;
     }
 }
@@ -337,7 +349,7 @@ static void commit_edit(void) {
     /* Write the full catalog binary to the mounted MSC volume. */
     if (write_catalog_binary(s_tracks, s_track_count)) {
         /* MSC write succeeded — tell firmware to reload. */
-        kin_device_send(&s_device, "RESCAN");
+        kin_device_send(&s_device, CDC_CMD_RESCAN);
         char resp[RECV_BUF];
         recv_line(resp, RECV_BUF);
         /* Ignore RESCAN response — catalog is always freshly read. */
@@ -350,7 +362,7 @@ static void commit_edit(void) {
         escape_field(ealbum, sizeof(ealbum), t->album);
 
         char cmd[512];
-        snprintf(cmd, sizeof(cmd), "PUT %u|%s|%s|%s|%s|%u|%u|%u",
+        snprintf(cmd, sizeof(cmd), CDC_CMD_PUT "%u|%s|%s|%s|%s|%u|%u|%u",
                  t->id, epath, etitle, eartist, ealbum, t->dur, t->year, t->track);
         if (!kin_device_send(&s_device, cmd)) {
             popup(PERR, "Save failed", "PUT command failed.");

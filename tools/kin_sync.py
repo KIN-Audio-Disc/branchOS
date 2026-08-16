@@ -21,6 +21,13 @@ import struct
 import sys
 import time
 
+# CDC line protocol constants + PUT field grammar. Single source of truth in
+# tools/cdc_protocol.py (docs/AUDIT_ARCH_DRAFT.md finding F-08), shared with
+# src/cdc_protocol_ids.h and the desktop app. The INFO reply version must be
+# asserted against this module, and PUT lines must be built with
+# build_put_command so the client can never emit a line the firmware's
+# handle_put grammar rejects.
+import cdc_protocol
 from catalog_format import (
     HDR_RECORD_BYTES_OFFSET,
     HDR_RECORD_COUNT_OFFSET,
@@ -56,6 +63,14 @@ from catalog_format import (
 )
 from catalog_format import (
     VERSION as CATALOG_VERSION,
+)
+from cdc_protocol import (
+    CMD_COUNT,
+    CMD_DEL,
+    CMD_INFO,
+    CMD_PING,
+    build_put_command,
+    parse_info_reply,
 )
 
 KIN_VID = 0xCAFE
@@ -234,19 +249,23 @@ def sync_via_cdc(volume_root, serial_port, records_to_sync, force=False):
         return resp
 
     # Check device is alive
-    ping = cmd("PING")
+    ping = cmd(CMD_PING)
     if ping != b"OK":
         print(f"[KIN] device not responding on {serial_port}: got {ping!r}")
         ser.close()
         return
 
-    info = cmd("INFO")
-    print(f"[KIN] device: {info.decode(errors='replace')}")
+    # Assert the CDC protocol version from the INFO reply against the
+    # single-sourced constant (tools/cdc_protocol.py -> src/cdc_protocol_ids.h).
+    # A firmware/tool protocol split must fail loudly, not be guessed past.
+    info = cmd(CMD_INFO)
+    version = parse_info_reply(info)
+    print(f"[KIN] device: {info.decode(errors='replace')} (CDC protocol v{version})")
 
     # Read existing catalog from device
     print("[KIN] reading existing device catalog...")
     existing = {}
-    resp = cmd("COUNT")
+    resp = cmd(CMD_COUNT)
     if resp and resp != b"OK" and resp != b"ERR unknown command":
         try:
             count = int(resp)
@@ -279,7 +298,7 @@ def sync_via_cdc(volume_root, serial_port, records_to_sync, force=False):
     print(f"[KIN] +{len(to_add)} add  -{len(to_remove)} remove  ~{len(to_update)} update")
 
     for rid in sorted(to_remove):
-        resp = cmd(f"DEL {rid}")
+        resp = cmd(f"{CMD_DEL}{rid}")
         if resp != b"OK":
             print(f"[KIN]   FAIL remove id={rid}: {resp!r}")
         else:
@@ -290,14 +309,7 @@ def sync_via_cdc(volume_root, serial_port, records_to_sync, force=False):
     items = sorted(to_add | to_update)
     for idx, rid in enumerate(items):
         r = records_to_sync[rid]
-        escaped_path = r["path"].replace("\\", "\\\\").replace("|", "\\|").replace("\n", "\\n")
-        escaped_title = r["title"].replace("\\", "\\\\").replace("|", "\\|").replace("\n", "\\n")
-        escaped_artist = r["artist"].replace("\\", "\\\\").replace("|", "\\|").replace("\n", "\\n")
-        escaped_album = r["album"].replace("\\", "\\\\").replace("|", "\\|").replace("\n", "\\n")
-        put_cmd = (
-            f"PUT {rid}|{escaped_path}|{escaped_title}|{escaped_artist}|"
-            f"{escaped_album}|{r['duration_ms']}|{r['year']}|{r['track_number']}"
-        )
+        put_cmd = build_put_command(r)
         print(f"[KIN]   [{idx + 1}/{total}] {r['title']}")
         resp = cmd(put_cmd)
         if resp != b"OK":
@@ -389,7 +401,13 @@ def main():
         serial_port = find_kin_device()
 
     if serial_port:
-        sync_via_cdc(args.volume, serial_port, new_records, force=args.force)
+        try:
+            sync_via_cdc(args.volume, serial_port, new_records, force=args.force)
+        except cdc_protocol.CdcProtocolError as exc:
+            # Version/header mismatch with the single-sourced protocol:
+            # refuse to guess past it (docs/CDC_PROTOCOL.md version assert).
+            print(f"[KIN] FATAL: {exc}")
+            sys.exit(1)
     else:
         print(
             "[KIN] device not found over CDC - skip sync (files will be indexed on next disconnect)"

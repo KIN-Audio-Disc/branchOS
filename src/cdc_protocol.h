@@ -4,7 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CDC_PROTOCOL_VERSION "2.0"
+/* CDC protocol constants (version, INFO reply header, command names). Single
+ * source: tools/cdc_protocol.py, generated into src/cdc_protocol_ids.h
+ * (docs/AUDIT_ARCH_DRAFT.md finding F-08). Regenerate with:
+ * `python3 tools/cdc_protocol.py` — do not hand-edit the generated header. */
+#include "cdc_protocol_ids.h"
 
 void cdc_protocol_init(void);
 

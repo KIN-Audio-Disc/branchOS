@@ -31,6 +31,7 @@ import ble_ids  # noqa: E402
 import ble_probe  # noqa: E402
 import ble_radio_health  # noqa: E402
 import catalog_format  # noqa: E402
+import cdc_protocol  # noqa: E402
 import cm4_readmem  # noqa: E402
 import devtools  # noqa: E402
 import kdp_ble_bridge  # noqa: E402
@@ -1080,6 +1081,213 @@ class BleIdsGeneratorTests(unittest.TestCase):
         self.assertIn("KDPDeviceIdentity.deviceNames.contains(name)", text)
         self.assertNotIn("guard peripheral.name == Self.deviceName", text)
         self.assertNotIn('deviceName = "AP510DL-BLE"', text)
+
+
+class CdcProtocolTests(unittest.TestCase):
+    """CDC line protocol single source (tools/cdc_protocol.py, F-08).
+
+    The protocol version, the INFO reply header and every command name the
+    firmware dispatches live once, in tools/cdc_protocol.py; the C header
+    (src/cdc_protocol_ids.h) is generated from it, and tools/kin_sync.py
+    plus the desktop app import/include it. Regeneration must be a fixed
+    point, the header must carry the GENERATED marker, and the PUT/GET
+    grammar golden must be byte-identical on the Python and C sides
+    (tests/test_cdc_protocol.c feeds the same line through handle_put).
+    """
+
+    # The golden record + wire line cross-pinned with tests/test_cdc_protocol.c:
+    # the C host test feeds exactly GOLDEN_PUT through the real handle_put
+    # parser and asserts OK, then re-emits the identical fields via GET.
+    GOLDEN_RECORD = {
+        "id": 305441741,
+        "path": "/MUSIC/Rock|Mix\\Vol.mp3",
+        "title": "Line1\nLine2",
+        "artist": "A & B",
+        "album": "Self\rTitled",
+        "duration_ms": 183000,
+        "year": 1971,
+        "track_number": 7,
+    }
+    GOLDEN_PUT = (
+        "PUT 305441741|/MUSIC/Rock\\|Mix\\\\Vol.mp3|Line1\\nLine2|A & B|Self\\rTitled|183000|1971|7"
+    )
+
+    @staticmethod
+    def _run_generator(*args):
+        return subprocess.run(
+            [sys.executable, "tools/cdc_protocol.py", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_regeneration_is_idempotent(self):
+        # A fresh checkout must regenerate to a zero diff: --dry-run exits 0
+        # only when src/cdc_protocol_ids.h already matches the table.
+        result = self._run_generator("--dry-run")
+        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+        self.assertNotIn("would regenerate", result.stdout)
+
+    def test_every_generated_artifact_carries_the_marker(self):
+        text = (ROOT / "src" / "cdc_protocol_ids.h").read_text(encoding="utf-8")
+        self.assertIn("GENERATED from tools/cdc_protocol.py", text)
+
+    def test_header_matches_the_python_table(self):
+        header = (ROOT / "src" / "cdc_protocol_ids.h").read_text(encoding="utf-8")
+        self.assertIn(f'#define CDC_PROTOCOL_VERSION "{cdc_protocol.CDC_PROTOCOL_VERSION}"', header)
+        self.assertIn(f'#define CDC_REPLY_PREFIX "{cdc_protocol.REPLY_PREFIX}"', header)
+        self.assertIn(f'#define CDC_REPLY_INFO "{cdc_protocol.REPLY_INFO}"', header)
+        self.assertEqual(
+            cdc_protocol.REPLY_INFO,
+            f"{cdc_protocol.REPLY_PREFIX}|{cdc_protocol.CDC_PROTOCOL_VERSION}",
+        )
+        for name, wire, mode, _prose in cdc_protocol.COMMAND_TABLE:
+            self.assertIn(f'#define CDC_CMD_{name} "{wire}"', header, msg=name)
+            if mode == cdc_protocol.PREFIX:
+                self.assertIn(f"#define CDC_CMD_{name}_LEN {len(wire)}U", header, msg=name)
+            else:
+                self.assertNotIn(f"#define CDC_CMD_{name}_LEN", header, msg=name)
+
+    def test_command_table_covers_the_full_dispatch(self):
+        # Every command in the cdc_protocol.c dispatch wall must be in the
+        # single-source table (the audit's 19+ command list, plus aliases).
+        names = {name for name, _w, _m, _p in cdc_protocol.COMMAND_TABLE}
+        for required in (
+            "PING",
+            "INFO",
+            "STORAGE",
+            "STATUS",
+            "PAUSE",
+            "STOP",
+            "NEXT",
+            "PREV",
+            "PLAY",
+            "SEEK",
+            "VOLUME",
+            "PUT",
+            "DEL",
+            "LIST",
+            "GET",
+            "TRACKS",
+            "COUNT",
+            "SCAN",
+            "RESCAN",
+            "MIXTAPE_LIST",
+            "MIXTAPE_GET",
+            "MIXTAPE_CREATE",
+            "MIXTAPE_DELETE",
+            "MIXTAPE_RENAME",
+            "MIXTAPE_NOTE",
+            "MIXTAPE_ENTRY_ADD",
+            "MIXTAPE_ENTRY_REMOVE",
+            "MIXTAPE_ENTRY_MOVE",
+            "MIXTAPE_ENTRY_TRIM",
+            "MIXTAPE_PLAY",
+            "MIXTAPE_STOP",
+        ):
+            self.assertIn(required, names, msg=required)
+
+    def test_firmware_dispatch_consumes_the_single_source(self):
+        text = (ROOT / "src" / "cdc_protocol.c").read_text(encoding="utf-8")
+        self.assertIn("send_str(CDC_REPLY_INFO)", text)
+        self.assertIn("strcmp(line, CDC_CMD_PING)", text)
+        self.assertIn("strncmp(line, CDC_CMD_PUT, CDC_CMD_PUT_LEN)", text)
+        self.assertIn(
+            "strncmp(line, CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN)",
+            text,
+        )
+        # No hand-mirrored literal may return to the dispatch wall / INFO reply.
+        self.assertNotIn('"KIN|AP510DL|1.0.0|"', text)
+        self.assertNotIn('strcmp(line, "PING")', text)
+        self.assertNotIn('strncmp(line, "MIXTAPE-ENTRY-ADD ', text)
+
+    def test_parse_info_reply_accepts_the_frozen_header(self):
+        self.assertEqual(
+            cdc_protocol.parse_info_reply("KIN|AP510DL|1.0.0|2.0"),
+            cdc_protocol.CDC_PROTOCOL_VERSION,
+        )
+        self.assertEqual(
+            cdc_protocol.parse_info_reply(b"KIN|AP510DL|1.0.0|2.0\n"),
+            cdc_protocol.CDC_PROTOCOL_VERSION,
+        )
+
+    def test_parse_info_reply_fails_loudly_on_drift(self):
+        # The F-08 drift tooth: any header/version mismatch raises instead of
+        # being guessed past.
+        for reply in (
+            "KIN|AP510DL|1.0.0|9.9",  # version drift
+            "KIN|OTHER|1.0.0|2.0",  # model drift
+            "NOPE|AP510DL|1.0.0|2.0",  # prefix drift
+            "",  # empty reply
+            b"KIN|AP510DL|1.0.0",  # truncated
+        ):
+            with self.assertRaises(cdc_protocol.CdcProtocolError, msg=reply):
+                cdc_protocol.parse_info_reply(reply)
+
+    def test_build_put_command_matches_the_c_golden(self):
+        self.assertEqual(cdc_protocol.build_put_command(self.GOLDEN_RECORD), self.GOLDEN_PUT)
+        # The C host test embeds the same wire line and feeds it through the
+        # real handle_put parser; if the grammars drift, one side fails. The
+        # C source doubles every backslash inside the string literal, so the
+        # wire form must be re-escaped before searching the C text.
+        c_test = (ROOT / "tests" / "test_cdc_protocol.c").read_text(encoding="utf-8")
+        self.assertIn(self.GOLDEN_PUT.replace("\\", "\\\\"), c_test)
+        self.assertIn('capture_equals(CDC_REPLY_INFO "\\n")', c_test)
+
+    def test_escape_field_matches_c_buf_put_str_escaped(self):
+        # Escaping order: backslash first, then |, \n, \r (the C encoder
+        # buf_put_str_escaped uses the same rule; GET round-trip pins it).
+        self.assertEqual(cdc_protocol.escape_field("a|b\\c\nd\r"), "a\\|b\\\\c\\nd\\r")
+        escaped = cdc_protocol.escape_field("x|y\nz\r")
+        self.assertNotIn("\n", escaped)
+        self.assertNotIn("\r", escaped)
+
+    def test_build_put_command_rejects_incomplete_records(self):
+        with self.assertRaises(ValueError):
+            cdc_protocol.build_put_command({"id": 1, "path": "/x"})
+
+    def test_kin_sync_consumes_the_single_source_and_asserts_version(self):
+        text = (ROOT / "tools" / "kin_sync.py").read_text(encoding="utf-8")
+        self.assertIn("import cdc_protocol", text)
+        self.assertIn("parse_info_reply(info)", text)
+        self.assertIn("build_put_command(r)", text)
+        self.assertIn("CMD_PING", text)
+        self.assertIn("CMD_DEL", text)
+        self.assertIn("CdcProtocolError", text)
+        self.assertNotIn('cmd("PING")', text)
+        self.assertNotIn('cmd("INFO")', text)
+        self.assertNotIn('cmd("COUNT")', text)
+        self.assertNotIn('f"PUT {rid}|', text)
+
+    def test_desktop_consumes_the_single_source_and_asserts_version(self):
+        kin_sync_c = (ROOT / "desktop" / "kin_sync.c").read_text(encoding="utf-8")
+        self.assertIn('#include "../src/cdc_protocol_ids.h"', kin_sync_c)
+        self.assertIn("strcmp(info, CDC_REPLY_INFO)", kin_sync_c)
+        self.assertIn("kin_device_send(dev, CDC_CMD_INFO)", kin_sync_c)
+        self.assertIn("kin_device_send(dev, CDC_CMD_PING)", kin_sync_c)
+        self.assertNotIn('kin_device_send(dev, "PING")', kin_sync_c)
+        main_c = (ROOT / "desktop" / "main.c").read_text(encoding="utf-8")
+        self.assertIn('#include "../src/cdc_protocol_ids.h"', main_c)
+        self.assertIn("CDC_CMD_LIST", main_c)
+        self.assertIn("CDC_CMD_RESCAN", main_c)
+        self.assertIn('CDC_CMD_PUT "%u|%s|%s|%s|%s|%u|%u|%u"', main_c)
+        self.assertIn("CDC_PROTOCOL_VERSION", main_c)
+        self.assertNotIn('kin_device_send(&s_device, "LIST")', main_c)
+
+    def test_negative_grammar_corpus_is_pinned_on_both_sides(self):
+        # The malformed PUT/GET lines the C host test feeds and expects ERR
+        # from are pinned here so they cannot silently disappear (the audit
+        # noted no negative tests existed on either side).
+        text = (ROOT / "tests" / "test_cdc_protocol.c").read_text(encoding="utf-8")
+        for line in (
+            "PUT 1",
+            "PUT abc|p|t|a|b|1|2|3",
+            "PUT 1|p|t|a",
+            "PUT 1|p|t|a|b|1000|1999",
+            "GET 999",
+            "GET abc",
+        ):
+            self.assertIn(line, text, msg=line)
 
 
 class CatalogFormatTests(unittest.TestCase):

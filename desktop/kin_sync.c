@@ -1,5 +1,11 @@
 #include "kin_sync.h"
 
+/* CDC line protocol constants (version, INFO reply header, command names).
+ * Single source: tools/cdc_protocol.py generated into src/cdc_protocol_ids.h
+ * (docs/AUDIT_ARCH_DRAFT.md finding F-08). The INFO reply version is asserted
+ * in kin_device_connect so a firmware/tool protocol split fails loudly. */
+#include "../src/cdc_protocol_ids.h"
+
 /* Shared KINCAT catalog-layout constants (magic, header/record sizes, field
  * offsets). Single source: tools/catalog_format.py via src/kin_catalog_format.h
  * (generated). Desktop code that reads or writes .kin/catalog.bin must use
@@ -32,7 +38,7 @@ const char *kin_device_error_string(kin_error_t err) {
     case KIN_ERR_TCGETATTR:  return "Failed to read serial port attributes";
     case KIN_ERR_TCSETATTR:  return "Failed to set serial port attributes";
     case KIN_ERR_NOT_RESPONDING: return "Device not responding (no reply to PING within 3s)";
-    case KIN_ERR_WRONG_DEVICE:  return "Port responded but is not a KIN device (wrong reply to PING)";
+    case KIN_ERR_WRONG_DEVICE:  return "Port responded but is not a KIN device (bad PING, or INFO header/CDC protocol version mismatch)";
     default:                 return "Unknown error";
     }
 }
@@ -109,6 +115,21 @@ kin_error_t kin_device_connect(kin_device_t *dev) {
         kin_device_disconnect(dev);
         return KIN_ERR_NOT_RESPONDING;
     }
+
+    /* Assert the CDC protocol version from the INFO reply against the
+     * single-sourced constant (tools/cdc_protocol.py -> cdc_protocol_ids.h).
+     * The reply must match CDC_REPLY_INFO byte-for-byte; any prefix/model/
+     * version drift fails the connect instead of being guessed past. */
+    if (!kin_device_send(dev, CDC_CMD_INFO)) {
+        kin_device_disconnect(dev);
+        return KIN_ERR_WRONG_DEVICE;
+    }
+    char info[64];
+    if (!kin_device_receive_line(dev, info, sizeof(info), 3000) ||
+        strcmp(info, CDC_REPLY_INFO) != 0) {
+        kin_device_disconnect(dev);
+        return KIN_ERR_WRONG_DEVICE;
+    }
     return KIN_OK;
 }
 
@@ -179,7 +200,7 @@ void kin_device_flush_input(kin_device_t *dev) {
 }
 
 bool kin_device_ping(kin_device_t *dev) {
-    if (!kin_device_send(dev, "PING")) return false;
+    if (!kin_device_send(dev, CDC_CMD_PING)) return false;
     char response[64];
     if (!kin_device_receive_line(dev, response, sizeof(response), 3000)) return false;
     if (strcmp(response, "OK") == 0) return true;

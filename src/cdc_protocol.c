@@ -147,7 +147,7 @@ static int handle_ping(void) {
 }
 
 static int handle_info(void) {
-    send_str("KIN|AP510DL|1.0.0|" CDC_PROTOCOL_VERSION);
+    send_str(CDC_REPLY_INFO);
     return 0;
 }
 
@@ -201,7 +201,7 @@ static int handle_status(void) {
 }
 
 static int handle_play(const char *line) {
-    const char *p = line + 4;
+    const char *p = line + CDC_CMD_PLAY_LEN;
     while (*p == ' ')
         p++;
 
@@ -259,7 +259,7 @@ static int handle_prev(void) {
 }
 
 static int handle_seek(const char *line) {
-    const char *p = line + 4;
+    const char *p = line + CDC_CMD_SEEK_LEN;
     while (*p == ' ')
         p++;
     const uint32_t pos_ms = parse_u32(&p);
@@ -272,7 +272,7 @@ static int handle_seek(const char *line) {
 }
 
 static int handle_volume(const char *line) {
-    const char *p = line + 6;
+    const char *p = line + CDC_CMD_VOLUME_LEN;
     while (*p == ' ')
         p++;
     bool neg = false;
@@ -293,7 +293,7 @@ static int handle_volume(const char *line) {
 /* ---- catalog CRUD ------------------------------------------------------- */
 
 static int handle_put(const char *line) {
-    const char *p = line + 4;
+    const char *p = line + CDC_CMD_PUT_LEN;
     kin_catalog_record_t rec;
     memset(&rec, 0, sizeof(rec));
 
@@ -333,7 +333,7 @@ static int handle_put(const char *line) {
 }
 
 static int handle_del(const char *line) {
-    const char *p = line + 4;
+    const char *p = line + CDC_CMD_DEL_LEN;
     const uint32_t id = parse_u32(&p);
     if (kin_catalog_remove(id) != KIN_CATALOG_OK) {
         send_err("catalog remove failed");
@@ -365,7 +365,7 @@ static int handle_list(void) {
 }
 
 static int handle_get(const char *line) {
-    const char *p = line + 4;
+    const char *p = line + CDC_CMD_GET_LEN;
     const uint32_t id = parse_u32(&p);
 
     const uint32_t count = kin_catalog_count();
@@ -426,7 +426,7 @@ static int handle_get(const char *line) {
 }
 
 static int handle_tracks(const char *line) {
-    const char *p = line + 6;
+    const char *p = line + CDC_CMD_TRACKS_LEN;
     while (*p == ' ')
         p++;
     uint32_t start = 0;
@@ -596,7 +596,7 @@ static int handle_mixtape_list(void) {
 }
 
 static int handle_mixtape_get(const char *line) {
-    const char *p = line + 12;
+    const char *p = line + CDC_CMD_MIXTAPE_GET_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -674,7 +674,7 @@ static int handle_mixtape_get(const char *line) {
 }
 
 static int handle_mixtape_create(const char *line) {
-    const char *p = line + 15;
+    const char *p = line + CDC_CMD_MIXTAPE_CREATE_LEN;
     while (*p == ' ')
         p++;
     const uint32_t side_ms = parse_u32(&p);
@@ -697,7 +697,7 @@ static int handle_mixtape_create(const char *line) {
 }
 
 static int handle_mixtape_delete(const char *line) {
-    const char *p = line + 15;
+    const char *p = line + CDC_CMD_MIXTAPE_DELETE_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -709,7 +709,7 @@ static int handle_mixtape_delete(const char *line) {
 }
 
 static int handle_mixtape_rename(const char *line) {
-    const char *p = line + 15;
+    const char *p = line + CDC_CMD_MIXTAPE_RENAME_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -729,7 +729,7 @@ static int handle_mixtape_rename(const char *line) {
 }
 
 static int handle_mixtape_note(const char *line) {
-    const char *p = line + 13;
+    const char *p = line + CDC_CMD_MIXTAPE_NOTE_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -749,7 +749,7 @@ static int handle_mixtape_note(const char *line) {
 }
 
 static int handle_mixtape_entry_add(const char *line) {
-    const char *p = line + 18;
+    const char *p = line + CDC_CMD_MIXTAPE_ENTRY_ADD_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -775,7 +775,7 @@ static int handle_mixtape_entry_add(const char *line) {
 }
 
 static int handle_mixtape_entry_remove(const char *line) {
-    const char *p = line + 21;
+    const char *p = line + CDC_CMD_MIXTAPE_ENTRY_REMOVE_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -790,7 +790,7 @@ static int handle_mixtape_entry_remove(const char *line) {
 }
 
 static int handle_mixtape_entry_move(const char *line) {
-    const char *p = line + 19;
+    const char *p = line + CDC_CMD_MIXTAPE_ENTRY_MOVE_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -808,7 +808,7 @@ static int handle_mixtape_entry_move(const char *line) {
 }
 
 static int handle_mixtape_entry_trim(const char *line) {
-    const char *p = line + 19;
+    const char *p = line + CDC_CMD_MIXTAPE_ENTRY_TRIM_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -829,7 +829,7 @@ static int handle_mixtape_entry_trim(const char *line) {
 }
 
 static int handle_mixtape_play(const char *line) {
-    const char *p = line + 13;
+    const char *p = line + CDC_CMD_MIXTAPE_PLAY_LEN;
     while (*p == ' ')
         p++;
     const uint32_t id = parse_u32(&p);
@@ -851,65 +851,65 @@ static int handle_mixtape_stop(void) {
 /* ---- dispatch ----------------------------------------------------------- */
 
 static void process(const char *line) {
-    if (strcmp(line, "PING") == 0) {
+    if (strcmp(line, CDC_CMD_PING) == 0) {
         handle_ping();
-    } else if (strcmp(line, "INFO") == 0) {
+    } else if (strcmp(line, CDC_CMD_INFO) == 0) {
         handle_info();
-    } else if (strcmp(line, "STORAGE") == 0) {
+    } else if (strcmp(line, CDC_CMD_STORAGE) == 0) {
         handle_storage();
-    } else if (strcmp(line, "STATUS") == 0) {
+    } else if (strcmp(line, CDC_CMD_STATUS) == 0) {
         handle_status();
-    } else if (strcmp(line, "PAUSE") == 0) {
+    } else if (strcmp(line, CDC_CMD_PAUSE) == 0) {
         handle_pause();
-    } else if (strcmp(line, "STOP") == 0) {
+    } else if (strcmp(line, CDC_CMD_STOP) == 0) {
         handle_stop();
-    } else if (strcmp(line, "NEXT") == 0) {
+    } else if (strcmp(line, CDC_CMD_NEXT) == 0) {
         handle_next();
-    } else if (strcmp(line, "PREV") == 0) {
+    } else if (strcmp(line, CDC_CMD_PREV) == 0) {
         handle_prev();
-    } else if (strncmp(line, "PLAY", 4) == 0) {
+    } else if (strncmp(line, CDC_CMD_PLAY, CDC_CMD_PLAY_LEN) == 0) {
         handle_play(line);
-    } else if (strncmp(line, "SEEK", 4) == 0) {
+    } else if (strncmp(line, CDC_CMD_SEEK, CDC_CMD_SEEK_LEN) == 0) {
         handle_seek(line);
-    } else if (strncmp(line, "VOLUME", 6) == 0) {
+    } else if (strncmp(line, CDC_CMD_VOLUME, CDC_CMD_VOLUME_LEN) == 0) {
         handle_volume(line);
-    } else if (strncmp(line, "PUT ", 4) == 0) {
+    } else if (strncmp(line, CDC_CMD_PUT, CDC_CMD_PUT_LEN) == 0) {
         handle_put(line);
-    } else if (strncmp(line, "DEL ", 4) == 0) {
+    } else if (strncmp(line, CDC_CMD_DEL, CDC_CMD_DEL_LEN) == 0) {
         handle_del(line);
-    } else if (strcmp(line, "LIST") == 0) {
+    } else if (strcmp(line, CDC_CMD_LIST) == 0) {
         handle_list();
-    } else if (strncmp(line, "GET ", 4) == 0) {
+    } else if (strncmp(line, CDC_CMD_GET, CDC_CMD_GET_LEN) == 0) {
         handle_get(line);
-    } else if (strncmp(line, "TRACKS", 6) == 0) {
+    } else if (strncmp(line, CDC_CMD_TRACKS, CDC_CMD_TRACKS_LEN) == 0) {
         handle_tracks(line);
-    } else if (strcmp(line, "COUNT") == 0) {
+    } else if (strcmp(line, CDC_CMD_COUNT) == 0) {
         handle_count();
-    } else if (strcmp(line, "SCAN") == 0 || strcmp(line, "RESCAN") == 0) {
+    } else if (strcmp(line, CDC_CMD_SCAN) == 0 || strcmp(line, CDC_CMD_RESCAN) == 0) {
         handle_scan();
-    } else if (strcmp(line, "MIXTAPE-LIST") == 0) {
+    } else if (strcmp(line, CDC_CMD_MIXTAPE_LIST) == 0) {
         handle_mixtape_list();
-    } else if (strncmp(line, "MIXTAPE-GET ", 12) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_GET, CDC_CMD_MIXTAPE_GET_LEN) == 0) {
         handle_mixtape_get(line);
-    } else if (strncmp(line, "MIXTAPE-CREATE ", 15) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_CREATE, CDC_CMD_MIXTAPE_CREATE_LEN) == 0) {
         handle_mixtape_create(line);
-    } else if (strncmp(line, "MIXTAPE-DELETE ", 15) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_DELETE, CDC_CMD_MIXTAPE_DELETE_LEN) == 0) {
         handle_mixtape_delete(line);
-    } else if (strncmp(line, "MIXTAPE-RENAME ", 15) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_RENAME, CDC_CMD_MIXTAPE_RENAME_LEN) == 0) {
         handle_mixtape_rename(line);
-    } else if (strncmp(line, "MIXTAPE-NOTE ", 13) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_NOTE, CDC_CMD_MIXTAPE_NOTE_LEN) == 0) {
         handle_mixtape_note(line);
-    } else if (strncmp(line, "MIXTAPE-ENTRY-ADD ", 18) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN) == 0) {
         handle_mixtape_entry_add(line);
-    } else if (strncmp(line, "MIXTAPE-ENTRY-REMOVE ", 21) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_REMOVE, CDC_CMD_MIXTAPE_ENTRY_REMOVE_LEN) == 0) {
         handle_mixtape_entry_remove(line);
-    } else if (strncmp(line, "MIXTAPE-ENTRY-MOVE ", 19) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_MOVE, CDC_CMD_MIXTAPE_ENTRY_MOVE_LEN) == 0) {
         handle_mixtape_entry_move(line);
-    } else if (strncmp(line, "MIXTAPE-ENTRY-TRIM ", 19) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_TRIM, CDC_CMD_MIXTAPE_ENTRY_TRIM_LEN) == 0) {
         handle_mixtape_entry_trim(line);
-    } else if (strncmp(line, "MIXTAPE-PLAY ", 13) == 0) {
+    } else if (strncmp(line, CDC_CMD_MIXTAPE_PLAY, CDC_CMD_MIXTAPE_PLAY_LEN) == 0) {
         handle_mixtape_play(line);
-    } else if (strcmp(line, "MIXTAPE-STOP") == 0) {
+    } else if (strcmp(line, CDC_CMD_MIXTAPE_STOP) == 0) {
         handle_mixtape_stop();
     } else if (line[0] && line[0] != '#') {
         send_err("unknown command");
