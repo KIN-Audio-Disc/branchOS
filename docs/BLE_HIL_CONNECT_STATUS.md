@@ -1,5 +1,25 @@
 # BLE HIL connect status — findings & next steps (2026-08-16)
 
+> **STATUS UPDATE (2026-08-17):** the controller-side investigation is CLOSED and
+> POINTS AWAY from the CM4. `docs/CM4_ACL_RX_PRODUCER.md` locates the RX
+> chain-record producer (`chain_data_enqueue @ 0x41f8c`) and proves it is
+> structurally ungated: bit-9 (the 0x1106 drain trigger) is set in exactly one
+> place in the binary, no host VSC/flag is read on the enqueue→drain→pump path,
+> 0x1106 is not mask-gated, and 0xFC17 is verified NOT the ACL gate (third HCI
+> table at 0x5c438; unused on the RX path). H1 (missing host enable) and H3
+> (broken arm) are KILLED; H2's trigger is internal. The 2026-08-15 on-air MTU
+> success (cbb592a) reconciles: the controller forwards inbound ACL with no arm
+> command. **Step 2 of the old next-steps list is DONE; step 3 (send 0xFC17) is
+> a no-go.**
+>
+> The remaining blocker is therefore host-side: every evidence track now points
+> at the Mac's bluetoothd (the ATT MTU exchange is stack-sent, unconditional,
+> and our device-side `[ATT] acl-in` never fires — so the stack's mandatory first
+> ATT transaction never left the Mac; see `docs/MAC_BLE_TOOLING.md` §3 and
+> `docs/MAC_BLE_HOST.md`). Controllers exonerated on both sides; the fix is a
+> Mac-stack state experiment (reboot / second client / sniffer) or the permanent
+> bluez+dongle HIL harness (`docs/MAC_BLE_HOST.md` §4-5).
+
 Status of the P2 HIL exit ("new LE link survives connect and GATT discovery,
 twice incl. pairing"): **NOT GREEN — blocked on inbound-ACL delivery.** This
 doc is the handoff so a future session can pick up cold. The two evidence
