@@ -304,6 +304,10 @@ static void process_acl_data(uint16_t conn_handle, const uint8_t *data, uint16_t
     const uint8_t *payload = data + 4;
 
     if (l2cap_cid == 0x0004) {
+        /* HIL diagnosis print (MINIBLE_CONNECT_AUDIT §6): proves whether the
+         * central's ATT traffic actually reaches the host after connect. */
+        printf("[ATT] acl-in len=%u op=%02X\r\n", (unsigned int)payload_len,
+               payload_len != 0U ? payload[0] : 0U);
         gatt_mini_process_acl(conn_handle, payload, payload_len);
     } else if (l2cap_cid == 0x0006) {
         smp_mini_process_pdu(conn_handle, payload, payload_len);
@@ -498,9 +502,15 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         break;
     }
     case HCI_EVT_DISCONNECT: {
-        if (len < 5)
+        /* Plen-framed like every other event on this controller (cf. the
+         * cmd-complete and LE-meta handlers): [code][plen][status][handle
+         * u16][reason]. The old parse read the handle at the no-plen
+         * offsets (status | handle_lo<<8), so conn_remove always missed and
+         * the slot stayed in_use forever — the phantom-connection state the
+         * recovery loop self-heals around (MINIBLE_CONNECT_AUDIT F2). */
+        if (len < 6)
             break;
-        uint16_t ch = evt[2] | (evt[3] << 8);
+        uint16_t ch = evt[3] | (evt[4] << 8);
         conn_remove(ch);
         g_mini_ble_health.conn_drops++;
         /* A torn-down link is no longer encrypted: reopen the ENC gates. */

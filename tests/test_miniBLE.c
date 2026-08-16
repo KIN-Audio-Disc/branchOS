@@ -1585,9 +1585,11 @@ static void test_conn_params_on_connect(void) {
     ASSERT_EQ(p->data[7], 0x08); /* tx_time 2120 >> 8 */
 
     /* Tear the link down (HCI Disconnect) so later tests start from a clean
-     * connection table (mini_ble_connected() must be false again). */
+     * connection table (mini_ble_connected() must be false again). Plen-
+     * framed like every event on this controller: [code][plen][status]
+     * [handle u16][reason] — handle 0x002A, (MINIBLE_CONNECT_AUDIT F2). */
 #endif /* !MINI_BLE_SHIFT_WORKAROUND */
-    uint8_t disc[] = {0x05, 0x13, 0x2A, 0x00, 0x00};
+    uint8_t disc[] = {0x05, 0x04, 0x00, 0x2A, 0x00, 0x00};
     mock_radio_inject_evt(disc, sizeof(disc));
     mock_radio_poll();
     ASSERT(!mini_ble_connected());
