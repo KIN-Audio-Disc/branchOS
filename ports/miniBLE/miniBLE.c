@@ -464,7 +464,6 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         }
         case 0x06: /* LE PHY Update — the link switched to a negotiated PHY;
                     * no host-side state to configure (2M capable, §2.8). */
-            break;
         case 0x05: /* LE Data Length Change — informative only. */
             break;
         case HCI_LE_SUBEVT_LTK_REQUEST: {
