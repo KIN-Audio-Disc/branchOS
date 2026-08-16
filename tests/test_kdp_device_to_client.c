@@ -188,8 +188,10 @@ static void test_checkpoint_is_never_dropped_as_stale(void) {
 static void test_encoder_resolution_matches_the_device(void) {
     kdp_v2_client_init(&g_client);
 
-    /* The seeded default is the device's constant — not a placeholder. */
-    assert(KDP_V2_ENCODER_RESOLUTION_DEFAULT == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
+    /* The seeded default is the device's constant — not a placeholder.
+     * Both sides are compile-time constants, so pin it at build time. */
+    _Static_assert(KDP_V2_ENCODER_RESOLUTION_DEFAULT == KDP_UPLINK_DESC_ENCODER_RESOLUTION,
+                   "client default must equal the wire descriptor constant");
     assert(kdp_v2_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
 
     /* And a real INPUT_DESC over the wire agrees with it rather than changing
