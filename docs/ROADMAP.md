@@ -246,6 +246,19 @@ intentionally not P0/P1 commitments and land behind feature toggles.
 
 ---
 
+## Tooling & repo health (2026-08-16 — single-source discipline landed)
+
+All audit findings F-01..F-17 (`docs/AUDIT_ARCH-2026-08-16.md`) are closed. The
+wire-format layer is single-sourced (kdp_table.py, ble_ids.py, cdc_protocol.py +
+per-target generators, regenerated and parity-pinned), the iOS kit speaks v2,
+the miniBLE host has the uplink path, ctest is the one test manifest, and the
+gate is fast (preflight ~14 s).
+
+Open items: **Cordio removal (P3)** — parity bar undecided (mirror vs full),
+mechanical deletion ~½ day once set; BLE_MIGRATION.md P2 HIL exit (pairing +
+reboot-reconnect) unproven on the current image while the device link is busy.
+Future single-source/dispatch work should cite this section.
+
 ## Non-goals (this branch)
 
 On-device ASR — the design is **KIN-ASR** (`KIN-ASR-v2.2-spec.md`, superseding
