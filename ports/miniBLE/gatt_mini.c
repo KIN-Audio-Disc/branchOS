@@ -60,6 +60,11 @@ static uint8_t s_device_name_len;
 static uint16_t s_mtu = 23;
 static void (*s_mtu_cb)(uint16_t mtu);
 static void (*s_cccd_cb)(uint16_t conn_handle, uint16_t cccd_handle, uint16_t value);
+/* Peer ATT activity (successful READ_REQ / WRITE_REQ / WRITE_CMD): the host
+ * recovery layer re-arms from this (ble_mini_host MINI_BLE_EVT_WRITE/READ).
+ * Emitted only for requests that succeed past the permission/encryption
+ * gates — errors are not link-health signals. */
+static void (*s_activity_cb)(uint16_t conn_handle, bool is_read);
 
 static struct {
     uint16_t handle;
@@ -143,6 +148,7 @@ void gatt_mini_init(void) {
     s_mtu = 23;
     s_mtu_cb = NULL;
     s_cccd_cb = NULL;
+    s_activity_cb = NULL;
     memset(s_attr_pool, 0, sizeof(s_attr_pool));
     memset(s_attr_len, 0, sizeof(s_attr_len));
     memset(s_attr_cccd, 0, sizeof(s_attr_cccd));
@@ -170,6 +176,10 @@ void gatt_mini_set_mtu_cb(void (*cb)(uint16_t mtu)) {
 
 void gatt_mini_set_cccd_cb(void (*cb)(uint16_t conn_handle, uint16_t cccd_handle, uint16_t value)) {
     s_cccd_cb = cb;
+}
+
+void gatt_mini_set_activity_cb(void (*cb)(uint16_t conn_handle, bool is_read)) {
+    s_activity_cb = cb;
 }
 
 void gatt_mini_set_link_encrypted(uint16_t conn_handle, bool encrypted) {
@@ -345,6 +355,8 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         }
         rsp_buf[0] = ATT_OP_READ_RSP;
         send_att_pkt(conn_handle, rsp_buf, 1 + out_len);
+        if (s_activity_cb)
+            s_activity_cb(conn_handle, true);
         break;
     }
     case ATT_OP_READ_BLOB_REQ: {
@@ -523,6 +535,8 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
                 s_cccd_cb(conn_handle, handle, s_attr_cccd[handle]);
             uint8_t rsp[1] = {ATT_OP_WRITE_RSP};
             send_att_pkt(conn_handle, rsp, 1);
+            if (s_activity_cb)
+                s_activity_cb(conn_handle, false);
             break;
         }
 
@@ -548,6 +562,8 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         }
         uint8_t rsp[1] = {ATT_OP_WRITE_RSP};
         send_att_pkt(conn_handle, rsp, 1);
+        if (s_activity_cb)
+            s_activity_cb(conn_handle, false);
         break;
     }
     case ATT_OP_WRITE_CMD: {
@@ -557,8 +573,11 @@ void gatt_mini_process_acl(uint16_t conn_handle, const uint8_t *data, uint16_t l
         uint16_t val_len = len - 3;
         const uint8_t *val = data + 3;
         const gatt_attr_def_t *def = find_attr_def(handle, NULL);
-        if (def && def->write_cb)
+        if (def && def->write_cb) {
             def->write_cb(conn_handle, handle, val, val_len);
+            if (s_activity_cb)
+                s_activity_cb(conn_handle, false);
+        }
         break;
     }
     case ATT_OP_PREP_WRITE_REQ: {

@@ -373,6 +373,22 @@ static void mini_ble_on_pairing_complete(uint16_t conn, uint8_t status) {
         s_app_cb(&evt);
 }
 
+/* Peer ATT activity -> MINI_BLE_EVT_WRITE / MINI_BLE_EVT_READ. These were
+ * never emitted (recovery audit F1b) — gatt_mini now reports successful
+ * READ_REQ/WRITE_REQ/WRITE_CMD so the host can observe link activity and
+ * the health counters stay honest. Connects the recovery layer's
+ * on_link_activity (which only re-arms half-open links; healthy links are
+ * disarmed — see ble_recovery.c on_link_healthy). */
+static void mini_ble_on_att_activity(uint16_t conn, bool is_read) {
+    mini_ble_evt_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = is_read ? MINI_BLE_EVT_READ : MINI_BLE_EVT_WRITE;
+    evt.conn_handle = conn;
+    conn_fill_peer(conn, &evt);
+    if (s_app_cb)
+        s_app_cb(&evt);
+}
+
 /* CCCD write -> MINI_BLE_EVT_CCC_CHANGED (attr_handle + value_len = value). */
 static void mini_ble_on_cccd_changed(uint16_t conn, uint16_t cccd_handle, uint16_t value) {
     mini_ble_evt_t evt;
@@ -652,6 +668,8 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     gatt_mini_set_mtu_cb(mini_ble_on_mtu_changed);
     /* CCCD writes -> MINI_BLE_EVT_CCC_CHANGED (P2). */
     gatt_mini_set_cccd_cb(mini_ble_on_cccd_changed);
+    /* Peer ATT traffic -> MINI_BLE_EVT_WRITE/READ (recovery F1b closure). */
+    gatt_mini_set_activity_cb(mini_ble_on_att_activity);
     mini_cig_init();
     mini_iso_init();
     l2cap_classic_init();

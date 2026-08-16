@@ -71,6 +71,12 @@ void gatt_mini_set_cccd_cb(void (*cb)(uint16_t conn_handle, uint16_t cccd_handle
  * no-op. */
 void gatt_mini_set_mtu_cb(void (*cb)(uint16_t mtu));
 
+/* Peer ATT activity on a link: called for successful READ_REQ / WRITE_REQ /
+ * WRITE_CMD after the permission/encryption gates pass (errors excluded).
+ * is_read=true for reads. The host uses this to re-arm link-health
+ * observation (MINI_BLE_EVT_WRITE/READ -> ble_recovery on_link_activity). */
+void gatt_mini_set_activity_cb(void (*cb)(uint16_t conn_handle, bool is_read));
+
 /* True when the client has set the given CCCD bit for the characteristic
  * whose 0x2902 CCCD attribute sits at value_handle + 1. When no CCCD
  * attribute follows the value (legacy tables), returns true — there is

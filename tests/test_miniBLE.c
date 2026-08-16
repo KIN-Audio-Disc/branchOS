@@ -529,6 +529,58 @@ static void test_gatt_write_cccd(void) {
     ASSERT_EQ(pkt->data[4], 0x13);
 }
 
+/* Recovery-audit F1b closure: successful peer READ_REQ / WRITE_REQ / WRITE_CMD
+ * (and the CCCD write path) must raise the activity callback; permission-
+ * error responses must NOT (errors are not link-health signals). The host
+ * turns these into MINI_BLE_EVT_READ/WRITE for on_link_activity. */
+static unsigned int s_act_count;
+static uint16_t s_act_conn;
+static bool s_act_is_read;
+static void test_att_activity_cb(uint16_t conn, bool is_read) {
+    s_act_count++;
+    s_act_conn = conn;
+    s_act_is_read = is_read;
+}
+
+static void test_gatt_activity_events(void) {
+    test_gatt_setup();
+    gatt_mini_set_activity_cb(test_att_activity_cb);
+    gatt_mini_register_service(
+        &(gatt_service_t){.service_handle = 0x0001, .num_attrs = 6, .attrs = test_attrs});
+
+    /* Read: activity with is_read=true. */
+    uint8_t read_req[] = {0x0A, 0x03, 0x00};
+    gatt_mini_process_acl(0x0042, read_req, 3);
+    ASSERT_EQ(s_act_count, 1U);
+    ASSERT_EQ(s_act_conn, 0x0042U);
+    ASSERT_EQ(s_act_is_read, true);
+
+    /* Write to the writable attr: activity with is_read=false. */
+    uint8_t wr_req[] = {0x12, 0x06, 0x00, 't', 'e', 's', 't'};
+    gatt_mini_process_acl(0x0042, wr_req, 7);
+    ASSERT_EQ(s_act_count, 2U);
+    ASSERT_EQ(s_act_is_read, false);
+
+    /* CCCD write path: also activity, is_read=false. */
+    uint8_t cccd[] = {0x12, 0x04, 0x00, 0x01, 0x00};
+    gatt_mini_process_acl(0x0042, cccd, 5);
+    ASSERT_EQ(s_act_count, 3U);
+    ASSERT_EQ(s_act_is_read, false);
+
+    /* Write-without-response to the writable attr: activity too. */
+    uint8_t wcmd[] = {0x52, 0x06, 0x00, 'x'};
+    gatt_mini_process_acl(0x0042, wcmd, 4);
+    ASSERT_EQ(s_act_count, 4U);
+
+    /* Write to a read-only attr (0x0003, READ|NOTIFY only): WRITE_NOT_PERM
+     * error response, and NO activity — errors are not health signals. */
+    uint8_t bad[] = {0x12, 0x03, 0x00, 'z'};
+    gatt_mini_process_acl(0x0042, bad, 4);
+    ASSERT_EQ(s_act_count, 4U);
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01); /* ATT Error Response */
+}
+
 static void test_gatt_notify(void) {
     test_gatt_setup();
     gatt_mini_register_service(
@@ -2161,6 +2213,7 @@ int main(void) {
     TEST("gatt_read_blob", test_gatt_read_blob);
     TEST("gatt_write_req", test_gatt_write_req);
     TEST("gatt_write_cccd", test_gatt_write_cccd);
+    TEST("gatt_activity_events", test_gatt_activity_events);
     TEST("gatt_long_write", test_gatt_long_write);
     TEST("gatt_notify", test_gatt_notify);
     TEST("gatt_indicate", test_gatt_indicate);

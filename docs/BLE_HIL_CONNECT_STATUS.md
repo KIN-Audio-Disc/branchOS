@@ -12,13 +12,25 @@
 > command. **Step 2 of the old next-steps list is DONE; step 3 (send 0xFC17) is
 > a no-go.**
 >
-> The remaining blocker is therefore host-side: every evidence track now points
-> at the Mac's bluetoothd (the ATT MTU exchange is stack-sent, unconditional,
-> and our device-side `[ATT] acl-in` never fires — so the stack's mandatory first
-> ATT transaction never left the Mac; see `docs/MAC_BLE_TOOLING.md` §3 and
-> `docs/MAC_BLE_HOST.md`). Controllers exonerated on both sides; the fix is a
-> Mac-stack state experiment (reboot / second client / sniffer) or the permanent
-> bluez+dongle HIL harness (`docs/MAC_BLE_HOST.md` §4-5).
+> The remaining blocker was initially attributed to the Mac's bluetoothd (the
+> ATT MTU exchange is stack-sent; the device-side `[ATT] acl-in` print
+> apparently never fired — see `docs/MAC_BLE_TOOLING.md` §3 and
+> `docs/MAC_BLE_HOST.md`).
+>
+> **CORRECTION (2026-08-17, live-verified): the P2 killer was the device's own
+> CONN_STALE watchdog, not the Mac.** With the RTT pipeline fixed (a0f3dc0:
+> TRIM ring + RdOff sync) the full mechanism is now captured: the Mac DOES send
+> ATT every run (MTU 247 + 4 services; `[ATT] acl-in` fires on the device), yet
+> `RECOVERY: CONN_STALE` fired at exactly T+20.000 s after the ATT exchange —
+> because the MTU was the ONLY re-arm source (MINI_BLE_EVT_WRITE/READ were
+> never emitted, recovery audit F1b), so every usable link was torn down ~20 s
+> after its one-shot exchange; the Mac then reports CBErrorDomain Code=7 and
+> the teardown LOOKS like a Mac/stack failure. Some earlier "no [ATT]"
+> observations may also be casualties of the RTT silent-blackout. The fix:
+> `on_link_healthy` DISARMS the stale killer (it exists only for half-open
+> links), and gatt_mini now emits WRITE/READ activity (re-arm only for
+> half-open links). Live-verified: link survived past 26 s with no CONN_STALE.
+> Next: the full `make ble-hil-test` P2 exit (twice incl. pairing).
 
 Status of the P2 HIL exit ("new LE link survives connect and GATT discovery,
 twice incl. pairing"): **NOT GREEN — blocked on inbound-ACL delivery.** This

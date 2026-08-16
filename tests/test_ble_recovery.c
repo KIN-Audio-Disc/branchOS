@@ -152,9 +152,13 @@ static void test_conn_stale_rearms_and_is_counted_separately(void) {
     ap510_ble_recovery_init(&rec, 0U);
     ap510_ble_recovery_on_adv_started(&rec, 0U);
     ap510_ble_recovery_on_connected(&rec, 1000U);
-    ap510_ble_recovery_on_link_healthy(&rec, 1050U);
+    /* NOTE: this link NEVER reaches MTU (no on_link_healthy) — it is the
+     * half-open case the stale killer exists for. A healthy link is covered
+     * by test_link_healthy_disarms_stale (the old version of this test
+     * called on_link_healthy at 1050 and then expected the link to die when
+     * traffic stopped — it encoded the P2 zombie-kill bug as spec). */
 
-    /* Traffic keeps the link alive well past the stale window. */
+    /* Traffic keeps the half-open link alive well past the stale window. */
     for (uint32_t t = 1000U; t < 1000U + AP510_BLE_RECOVERY_CONN_STALE_MS * 3U; t += 1000U) {
         ap510_ble_recovery_on_link_activity(&rec, t);
         assert(ap510_ble_recovery_tick(&rec, t) == AP510_BLE_RECOVERY_NONE);
@@ -171,6 +175,50 @@ static void test_conn_stale_rearms_and_is_counted_separately(void) {
     /* The stale subset is what proves this wedge form is self-healing. */
     assert(rec.conn_stale_resets == 1U);
     printf("  conn-stale re-arms and counts separately: OK\n");
+}
+
+/* P2 regression: a link that completed the ATT MTU exchange is healthy and
+ * must NEVER be killed by CONN_STALE, however long it sits idle. Under the
+ * old semantics on_link_healthy re-armed the +20 s killer and traffic
+ * re-armed it by another +20 s, so an idle-but-usable link died ~20 s after
+ * its last activity — observed live: [ATT] acl-in at T, RECOVERY: CONN_STALE
+ * at exactly T+20.000 s while MTU 247 + full discovery were answered. */
+static void test_link_healthy_disarms_stale(void) {
+    ap510_ble_recovery_t rec;
+    ap510_ble_recovery_init(&rec, 0U);
+
+    ap510_ble_recovery_on_connected(&rec, 1000U);
+    /* Traffic while still half-open keeps the connect-time window armed. */
+    ap510_ble_recovery_on_link_activity(&rec, 1500U);
+
+    /* MTU exchange completes: healthy -> the stale killer disarms. */
+    ap510_ble_recovery_on_link_healthy(&rec, 2000U);
+    assert(rec.link_healthy);
+
+    /* Idle far past every old kill point: no teardown, no re-arm, no reset. */
+    for (uint32_t t = 2000U; t <= 700000U; t += 5000U) {
+        assert(ap510_ble_recovery_tick(&rec, t) == AP510_BLE_RECOVERY_NONE);
+    }
+    assert(rec.controller_resets == 0U);
+    assert(rec.conn_stale_resets == 0U);
+
+    /* Even activity on the healthy link must not resurrect the killer. */
+    ap510_ble_recovery_on_link_activity(&rec, 705000U);
+    for (uint32_t t = 705000U; t <= 730000U; t += 1000U) {
+        assert(ap510_ble_recovery_tick(&rec, t) == AP510_BLE_RECOVERY_NONE);
+    }
+
+    /* The healthy link still closes normally: connections drain, and the
+     * healthy state means it never counts as a CONN_DROP or re-arms. (The
+     * adv-verify watchdog legitimately re-arms after the disconnect once
+     * advertising restarts — assert inside its window only.) */
+    ap510_ble_recovery_on_disconnected(&rec, 731000U);
+    assert(rec.connections == 0U);
+    assert(ap510_ble_recovery_tick(&rec, 731001U) == AP510_BLE_RECOVERY_NONE);
+    assert(rec.controller_resets == 0U);
+    assert(rec.conn_drops == 0U);
+    assert(rec.conn_stale_resets == 0U);
+    printf("  link-healthy disarms the stale killer: OK\n");
 }
 
 static void test_hci_wedge_counts_once_per_silence_spell(void) {
@@ -251,6 +299,7 @@ int main(void) {
     test_adv_verify_fires_only_with_no_connection();
     test_adv_verify_rearms_when_advertising_never_returns();
     test_conn_stale_rearms_and_is_counted_separately();
+    test_link_healthy_disarms_stale();
     test_hci_wedge_counts_once_per_silence_spell();
     test_deadlines_survive_tick_rollover();
     test_null_state_is_inert();

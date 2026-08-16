@@ -43,17 +43,32 @@ void ap510_ble_recovery_on_connected(ap510_ble_recovery_t *rec, uint32_t now_ms)
 }
 
 void ap510_ble_recovery_on_link_healthy(ap510_ble_recovery_t *rec, uint32_t now_ms) {
+    (void)now_ms;
     if (rec == NULL)
         return;
     rec->link_healthy = true;
     /* Reaching a usable state clears the streak: this is what keeps ordinary
      * connect/disconnect cycles from ever re-arming the radio. */
     rec->conn_drop_streak = 0U;
-    rec->conn_stale_deadline = arm(now_ms, AP510_BLE_RECOVERY_CONN_STALE_MS);
+    /* A link that completed the ATT MTU exchange is by definition NOT
+     * half-open, so the CONN_STALE killer stands down. Re-arming it to
+     * +CONN_STALE_MS here was the P2 link killer: the MTU exchange was the
+     * only re-arm source (WRITE/READ were never emitted), so EVERY usable
+     * link was torn down ~20 s after its one-shot exchange — observed live:
+     * [ATT] acl-in at T, RECOVERY: CONN_STALE at exactly T+20.000 s while
+     * MTU 247 and full discovery were answered. A deadline of 0 disarms. */
+    rec->conn_stale_deadline = 0U;
 }
 
 void ap510_ble_recovery_on_link_activity(ap510_ble_recovery_t *rec, uint32_t now_ms) {
     if (rec == NULL || rec->connections == 0U)
+        return;
+    /* Activity on a HEALTHY link is observation only: re-arming the stale
+     * killer here would resurrect the 20 s teardown for idle-but-usable
+     * links (the P2 failure). Only a half-open link (no MTU yet) keeps its
+     * connect-time window. The peer's supervision owns dead-link cleanup
+     * once the link is usable. */
+    if (rec->link_healthy)
         return;
     rec->conn_stale_deadline = arm(now_ms, AP510_BLE_RECOVERY_CONN_STALE_MS);
 }

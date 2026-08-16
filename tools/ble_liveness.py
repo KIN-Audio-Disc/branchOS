@@ -586,8 +586,11 @@ async def run_probe(emitter, name, scan_timeout, phase_a_ms, phase_b_ms):
     t0 = probe.connect_t
     phase_a_end = t0 + phase_a_ms / 1000.0
     phase_b_end = t0 + (phase_a_ms + phase_b_ms) / 1000.0
-    phase_c_ms = max(PHASE_C_DEFAULT_MS, TOTAL_RUN_MS - phase_a_ms - phase_b_ms)
-    phase_c_end = t0 + phase_c_ms / 1000.0
+    # Phase C runs out the TOTAL budget from connect (26 s default: beyond the
+    # 20 s watchdog). Do NOT anchor it to phase_b_end: discovery completes
+    # early, so the old formula ended every run ~13-15 s total — never
+    # spanning the watchdog it exists to watch.
+    phase_c_end = t0 + TOTAL_RUN_MS / 1000.0
 
     async def poll(phase):
         rssi, rssi_error = await probe.read_rssi()
