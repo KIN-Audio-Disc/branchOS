@@ -254,9 +254,11 @@ per-target generators, regenerated and parity-pinned), the iOS kit speaks v2,
 the miniBLE host has the uplink path, ctest is the one test manifest, and the
 gate is fast (preflight ~14 s).
 
-Open items: BLE_MIGRATION.md P2 HIL exit (pairing + reboot-reconnect)
-unproven on the current image while the device link is busy. Cordio removal
-(P3) is DONE — ~175k vendored lines and the host-selection knob are gone.
+Open items: **BLE_MIGRATION.md P2 HIL exit is BLOCKED on inbound-ACL
+delivery** (new links connect at the LL then die before ATT; controller-side
+seam identified — see docs/BLE_HIL_CONNECT_STATUS.md for findings + next
+steps). Cordio removal (P3) is DONE — ~175k vendored lines and the
+host-selection knob are gone.
 Future single-source/dispatch work should cite this section.
 
 **Edge inference (CMSIS-NN).** The ASR spec's C4 constraint mandates verified
