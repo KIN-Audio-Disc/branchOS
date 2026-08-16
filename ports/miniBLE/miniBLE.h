@@ -94,6 +94,13 @@ int mini_ble_ltk_reply(uint16_t conn_handle, const uint8_t *ltk_or_null);
  * layout: KDP service at 0x0001, value at service_handle + 2. */
 uint16_t mini_ble_kdp_chunk_handle(void);
 
+/* The attribute handle of the KDP uplink …1004 characteristic value (the
+ * write target for mirror-client input: ENC_STATE / BTN_EVENT /
+ * RESYNC_REQUEST, docs/KDP_V2.md §3.4). Stable per the P1 service layout:
+ * KDP service at 0x0001, uplink declaration at 0x000A, value at 0x000B.
+ * Needed by host tests and any future write-path tooling to pin the handle. */
+uint16_t mini_ble_uplink_handle(void);
+
 /* True when the peer has enabled notifications (CCCD notify bit 0x0001) on
  * the characteristic at `attr_handle`. The KDP drain gate: do not consume
  * stream chunks nobody subscribed for. */

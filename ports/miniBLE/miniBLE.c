@@ -91,9 +91,10 @@ const uint8_t mini_ble_adv_uuid128[16] = {
 };
 
 /* ---- P2 KDP + Device Information service layout (BLE_MIGRATION.md §1.3,
- * full Cordio parity: Status …1001 + Command …1002 restored per the
- * 2026-08-14 decision reversal). Handles are service_handle + attr index,
- * deterministic for client-side handle caching (BLE_MIGRATION.md risk 3).
+ * full Cordio parity: Status …1001 + Command …1002 + KDP chunk …1003 +
+ * Uplink …1004 — audit finding F-03 closed). Handles are
+ * service_handle + attr index, deterministic for client-side handle caching
+ * (BLE_MIGRATION.md risk 3).
  *
  *   KDP service (0x0001, 128-bit 19b10000-0000-537e-4f6c-d104768a1214):
  *     0x0001 primary service declaration
@@ -105,24 +106,30 @@ const uint8_t mini_ble_adv_uuid128[16] = {
  *     0x0007 KDP chunk …1003 characteristic declaration (0x2803)
  *     0x0008 KDP chunk …1003 value (notify only)   <- mini_ble_kdp_chunk_handle()
  *     0x0009 KDP chunk …1003 CCCD (0x2902)
- *   Device Information service (0x000A, standard 0x180A):
- *     0x000A primary service declaration
- *     0x000B Manufacturer Name declaration
- *     0x000C Manufacturer Name value (0x2A29)
- *     0x000D Model Number declaration
- *     0x000E Model Number value (0x2A24)
- *     0x000F Firmware Revision declaration
- *     0x0010 Firmware Revision value (0x2A26)
+ *     0x000A Uplink …1004 characteristic declaration (0x2803)
+ *     0x000B Uplink …1004 value (write + write-no-rsp, 20 B variable, ENC)
+ *        <- mini_ble_uplink_handle()
+ *   Device Information service (0x000C, standard 0x180A):
+ *     0x000C primary service declaration
+ *     0x000D Manufacturer Name declaration
+ *     0x000E Manufacturer Name value (0x2A29)
+ *     0x000F Model Number declaration
+ *     0x0010 Model Number value (0x2A24)
+ *   (DIS dropped Firmware Revision 0x2A26 when the Uplink …1004 pair grew
+ *   the KDP service by two handles: DIS must end at 0x0010 to stay clear of
+ *   PACS at 0x0011, which le_audio_services.c pins and is out of scope
+ *   here. No client reads 0x2A26 — tools/ble_gatt_test.py reads the
+ *   manufacturer only.)
  */
 #define MINI_BLE_STATUS_HANDLE 0x0003U
 #define MINI_BLE_STATUS_CCCD_HANDLE 0x0004U
 #define MINI_BLE_COMMAND_HANDLE 0x0006U
 #define MINI_BLE_KDP_CHUNK_HANDLE 0x0008U
 #define MINI_BLE_KDP_CHUNK_CCCD_HANDLE 0x0009U
-#define MINI_BLE_DIS_BASE 0x000AU
-#define MINI_BLE_DIS_MANUFACTURER_HANDLE 0x000CU
-#define MINI_BLE_DIS_MODEL_HANDLE 0x000EU
-#define MINI_BLE_DIS_FIRMWARE_HANDLE 0x0010U
+#define MINI_BLE_UPLINK_HANDLE 0x000BU
+#define MINI_BLE_DIS_BASE 0x000CU
+#define MINI_BLE_DIS_MANUFACTURER_HANDLE 0x000EU
+#define MINI_BLE_DIS_MODEL_HANDLE 0x0010U
 
 /* KDP characteristic UUIDs 19b10000-1001/-1002/-1003-537e-4f6c-d104768a1214,
  * in the same little-endian wire order as mini_ble_adv_uuid128 (the 128-bit
@@ -135,6 +142,9 @@ static const uint8_t command_uuid128[16] = {
 };
 static const uint8_t kdp_chunk_uuid128[16] = {
     0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
+};
+static const uint8_t uplink_uuid128[16] = {
+    0x00, 0x00, 0xB1, 0x19, 0x04, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
 };
 
 /* The 4-byte kin_input report carried by the Status …1001 characteristic
@@ -151,10 +161,10 @@ static int read_status_report(uint16_t conn, uint16_t attr, uint8_t *buf, uint16
 
 /* Device Information values — same strings as the Cordio image
  * (src/ble_peripheral.c s_device_info) so clients see identical DIS reads
- * across hosts. */
+ * across hosts. (Firmware Revision was dropped when the …1004 uplink pair
+ * grew the KDP service — see the layout comment above; no client reads it.) */
 static const char s_dis_manufacturer[] = "Ambiq";
 static const char s_dis_model[] = "Apollo510D Lite EVB";
-static const char s_dis_firmware[] = "1.0.0";
 
 static int read_dis_value(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *len) {
     (void)conn;
@@ -166,14 +176,17 @@ static int read_dis_value(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *
     case MINI_BLE_DIS_MODEL_HANDLE: /* 0x2A24 */
         value = s_dis_model;
         break;
-    case MINI_BLE_DIS_FIRMWARE_HANDLE: /* 0x2A26 */
-        value = s_dis_firmware;
-        break;
     default:
         return -1;
     }
     uint16_t n = (uint16_t)strlen(value);
-    memcpy(buf, value, n);
+    /* Characteristic values are length-prefixed byte strings on the wire:
+     * the GATT layer transmits exactly `n` bytes via *len, so the trailing
+     * NUL must NOT be copied (a terminator would corrupt the piped value
+     * and the DIS reads the GATT test checks). The source being a C string
+     * trips bugprone-not-null-terminated-result; the explicit length is the
+     * terminator here. */
+    memcpy(buf, value, n); /* NOLINT(bugprone-not-null-terminated-result) */
     *len = n;
     return 0;
 }
@@ -183,6 +196,43 @@ static int read_dis_value(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *
  * reachable here. The signature is forward-declared instead; the definition
  * is linked in with the app (and with the host suite's included kdp sources). */
 void kdp_stream_set_mtu(uint16_t att_mtu);
+
+/* The KDP v2 uplink decoder/apply path (src/kdp_uplink.c) lives in the app
+ * for the same reason as kdp_stream_set_mtu; the …1004 write handler below
+ * mirrors src/ble_peripheral.c write_uplink() and reaches the app layer
+ * through these two forward-declared entry points. */
+size_t kdp_uplink_message_length(uint8_t opcode);
+unsigned int kdp_uplink_apply(const uint8_t *data, size_t length);
+
+/* KDP v2 uplink write (…1004, handle 0x000B): mirror clients send encoder
+ * position and button events back to the device (KDP_V2.md §3.4) — the
+ * exact byte semantics the bridge/desktop tools encode
+ * (tools/kdp_ble_bridge.py, desktop/kdp_v2_decoder.h). Mirrors the Cordio
+ * write_uplink() in src/ble_peripheral.c: the ATT write path does not carry
+ * the received length, so the exact message length is derived from the first
+ * byte (opcode) via kdp_uplink_message_length() and only that many bytes are
+ * applied; an unknown or truncated opcode is dropped, never rejected at the
+ * ATT layer (a newer client must not be able to make writes start failing).
+ * Both write types ride this one handle — Write Command for ENC_STATE
+ * (lossy-ok, high-rate) and Write Request for BTN_EVENT / RESYNC_REQUEST
+ * (reliable, ATT-ACKed) — matching the Cordio declaration's WRITE +
+ * WRITE_NO_RSP properties. */
+static int uplink_write(uint16_t conn, uint16_t attr, const uint8_t *data, uint16_t len) {
+    (void)conn;
+    (void)attr;
+    if (data == NULL || len == 0U) {
+        return 0;
+    }
+    const size_t length = kdp_uplink_message_length(data[0]);
+    if (length != 0U) {
+        (void)kdp_uplink_apply(data, length);
+    }
+    return 0;
+}
+
+uint16_t mini_ble_uplink_handle(void) {
+    return MINI_BLE_UPLINK_HANDLE;
+}
 
 static void mini_ble_on_mtu_changed(uint16_t mtu) {
     /* Keep miniBLE's own MTU in sync with gatt_mini's, surface the change to
@@ -682,7 +732,8 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
 
     /* ---- P2 KDP mirror + Device Information services (BLE_MIGRATION.md
      * §1.3, full Cordio parity: Status …1001 read+notify, Command …1002
-     * read/write ENC 20 B fixed with echo, KDP chunk …1003 notify). ---- */
+     * read/write ENC 20 B fixed with echo, KDP chunk …1003 notify, Uplink
+     * …1004 write/write-no-rsp — audit finding F-03). ---- */
     static const gatt_attr_def_t kdp_attrs[] = {
         {0x2800, mini_ble_adv_uuid128, 0x0000, 0, 0, NULL, NULL}, /* 0x0001 */
         {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                 /* 0x0002 */
@@ -696,6 +747,9 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
         {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                /* 0x0007 */
         {0x0000, kdp_chunk_uuid128, 0x0000, GATT_PERM_NOTIFY, 0, NULL, NULL},    /* 0x0008 */
         {0x2902, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 2, NULL, NULL}, /* 0x0009 */
+        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},                                /* 0x000A */
+        {0x0000, uplink_uuid128, 0x0000, GATT_PERM_WRITE | GATT_PERM_WRITE_ENC, 20, NULL,
+         uplink_write}, /* 0x000B */
     };
     static gatt_service_t kdp_svc = {
         .service_handle = 0x0001,
@@ -708,8 +762,6 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
         {0x2A29, NULL, 0x0000, GATT_PERM_READ, 0, read_dis_value, NULL},
         {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
         {0x2A24, NULL, 0x0000, GATT_PERM_READ, 0, read_dis_value, NULL},
-        {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
-        {0x2A26, NULL, 0x0000, GATT_PERM_READ, 0, read_dis_value, NULL},
     };
     static gatt_service_t dis_svc = {
         .service_handle = MINI_BLE_DIS_BASE,

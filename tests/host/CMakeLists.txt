@@ -156,10 +156,15 @@ add_executable(test_miniBLE
     # kdp_stream_set_mtu() and the P1 drain-under-test is ble_mini_kdp.c, so
     # the whole stream producer/consumer chain links in (the lock is stubbed
     # below — the suite is single-threaded and links neither FreeRTOS nor
-    # pthreads).
+    # pthreads). kdp_uplink.c + kin_input.c supply the …1004 uplink write
+    # path (miniBLE.c's uplink_write handler mirrors the Cordio write_uplink:
+    # kdp_uplink_message_length + kdp_uplink_apply into the input pipeline),
+    # which the uplink dispatch tests drive over the mock radio.
     "${PROJECT_ROOT}/src/kdp_stream.c"
     "${PROJECT_ROOT}/src/kdp_encoder.c"
     "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_uplink.c"
+    "${PROJECT_ROOT}/src/kin_input.c"
     "${PROJECT_ROOT}/src/ble_mini_kdp.c"
     "${PROJECT_ROOT}/tests/host/stubs/kdp_lock_stub.c"
     "${PROJECT_ROOT}/tests/host/stubs/radio_mini_mock.c"

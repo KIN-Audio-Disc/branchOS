@@ -13,6 +13,8 @@
 #include "hci_mini.h"
 #include "iso_codec.h"
 #include "kdp_stream.h"
+#include "kdp_uplink.h"
+#include "kin_input.h"
 #include "le_audio_services.h"
 #include "miniBLE.h"
 #include "mini_cig.h"
@@ -1718,30 +1720,54 @@ static const uint8_t kdp_chunk_uuid128[16] = {
     0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
 };
 
+/* KDP uplink characteristic UUID 19b10000-1004-537e-4f6c-d104768a1214 in the
+ * same wire order (ports/miniBLE/miniBLE.c uplink_uuid128). */
+static const uint8_t uplink_uuid128[16] = {
+    0x00, 0x00, 0xB1, 0x19, 0x04, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
+};
+
 /* P1 host-test gate case 1 (BLE_MIGRATION.md §3 P1 "Host-test gate"): the
  * KDP service registered by mini_ble_init() must be discoverable by its
  * 128-bit UUID with the deterministic handles a client caches — service
- * 0x0001..0x0009 in the full P2 mirror layout (Status …1001 + Command …1002
- * + KDP chunk …1003, per miniBLE.c §1.3), chunk value …1003 at 0x0008,
- * chunk CCCD at 0x0009. */
+ * 0x0001..0x000B in the full P2 mirror layout (Status …1001 + Command …1002
+ * + KDP chunk …1003 + Uplink …1004, per miniBLE.c §1.3 — audit F-03), chunk
+ * value …1003 at 0x0008, chunk CCCD at 0x0009, uplink value …1004 at
+ * 0x000B (mini_ble_uplink_handle()). */
 static void test_kdp_service_128_discovery(void) {
     mock_radio_reset();
     ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
 
     /* Read By Group Type (0x10, 0x2800) over the KDP service range: a
      * 20-byte element (2+2 handle pair + 16-byte UUID) spanning
-     * 0x0001..0x0009 (Status …1001 value + CCCD, Command …1002 value,
-     * KDP chunk …1003 value + CCCD). */
-    uint8_t svc_req[] = {0x10, 0x01, 0x00, 0x09, 0x00, 0x00, 0x28};
+     * 0x0001..0x000B (Status …1001 value + CCCD, Command …1002 value,
+     * KDP chunk …1003 value + CCCD, Uplink …1004 decl + value). */
+    uint8_t svc_req[] = {0x10, 0x01, 0x00, 0x0B, 0x00, 0x00, 0x28};
     gatt_mini_process_acl(0x0042, svc_req, sizeof(svc_req));
     const mock_pkt_t *pkt = mock_radio_last_acl();
     ASSERT_EQ(pkt->data[4], 0x11); /* Read By Group Type Response */
     ASSERT_EQ(pkt->data[5], 20);   /* element size = 4 + 16 */
     ASSERT_EQ(pkt->data[6], 0x01); /* service start handle 0x0001 */
     ASSERT_EQ(pkt->data[7], 0x00);
-    ASSERT_EQ(pkt->data[8], 0x09); /* service end handle 0x0009 */
+    ASSERT_EQ(pkt->data[8], 0x0B); /* service end handle 0x000B */
     ASSERT_EQ(pkt->data[9], 0x00);
     ASSERT_MEM(pkt->data + 10, kdp_svc_uuid128, 16);
+
+    /* Read By Type (0x08) for the 128-bit uplink characteristic …1004: the
+     * value attribute must sit at handle 0x000B (mini_ble_uplink_handle()). */
+    uint8_t uplink_req[21];
+    uplink_req[0] = 0x08;
+    uplink_req[1] = 0x01; /* start 0x0001 */
+    uplink_req[2] = 0x00;
+    uplink_req[3] = 0x0B; /* end 0x000B */
+    uplink_req[4] = 0x00;
+    memcpy(uplink_req + 5, uplink_uuid128, sizeof(uplink_uuid128));
+    gatt_mini_process_acl(0x0042, uplink_req, sizeof(uplink_req));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x09); /* Read By Type Response */
+    ASSERT_EQ(pkt->data[5], 2);    /* element: handle + empty stored value */
+    ASSERT_EQ(pkt->data[6], 0x0B); /* uplink value handle */
+    ASSERT_EQ(pkt->data[7], 0x00);
+    ASSERT_EQ(mini_ble_uplink_handle(), 0x000B);
 
     /* Read By Type (0x08) for the 128-bit chunk characteristic …1003: the
      * value attribute must sit at handle 0x0008 (mini_ble_kdp_chunk_handle()). */
@@ -1891,6 +1917,218 @@ static void test_kdp_batched_notify(void) {
     ASSERT(kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
 }
 
+/* ── Uplink …1004 dispatch (audit finding F-03) ─────────────────────────── */
+
+/* Capture sink for kdp_uplink_decode: copies each event's payload values
+ * synchronously (the header contract — payload is only valid for the call). */
+typedef struct {
+    kdp_uplink_event_t events[8];
+    uint8_t enc[8];
+    int16_t position[8];
+    uint8_t btn[8];
+    uint8_t btn_state[8];
+    uint8_t btn_seq[8];
+    int count;
+} uplink_capture_t;
+
+static void uplink_capture_cb(kdp_uplink_event_t event, const void *payload, void *context) {
+    uplink_capture_t *cap = (uplink_capture_t *)context;
+    if (cap == NULL || cap->count >= 8)
+        return;
+    cap->events[cap->count] = event;
+    switch (event) {
+    case KDP_UPLINK_EVENT_ENC_STATE: {
+        const kdp_uplink_enc_state_t *enc = (const kdp_uplink_enc_state_t *)payload;
+        cap->enc[cap->count] = enc->enc;
+        cap->position[cap->count] = enc->position;
+        break;
+    }
+    case KDP_UPLINK_EVENT_BTN_EVENT: {
+        const kdp_uplink_btn_event_t *btn = (const kdp_uplink_btn_event_t *)payload;
+        cap->btn[cap->count] = btn->btn;
+        cap->btn_state[cap->count] = btn->state;
+        cap->btn_seq[cap->count] = btn->seq;
+        break;
+    }
+    case KDP_UPLINK_EVENT_RESYNC_REQUEST:
+        /* No payload (NULL); nothing to copy. */
+        break;
+    }
+    cap->count++;
+}
+
+/* Pins the uplink opcode/length table (src/kdp_uplink.h, frozen to match
+ * desktop/kdp_v2_decoder.h): RESYNC_REQUEST is a 1-byte control write,
+ * ENC_STATE and BTN_EVENT are 4 bytes, and every other opcode is unknown
+ * (length 0 — never guessed past). Also pins the decoder's
+ * never-partially-apply rule and the apply-side semantics the bridge/desktop
+ * tools rely on: ENC_STATE sets the absolute encoder position (the single
+ * authority the INPUT_STATE echo reports), BTN_EVENT drives the press state
+ * with a rising-edge latch, and RESYNC_REQUEST asks the stream for a
+ * CHECKPOINT|RESYNC answer. */
+static void test_uplink_opcode_length_table(void) {
+    ASSERT_EQ((int)kdp_uplink_message_length((uint8_t)KDP_UPLINK_OP_RESYNC_REQUEST), 1);
+    ASSERT_EQ((int)kdp_uplink_message_length((uint8_t)KDP_UPLINK_OP_ENC_STATE), 4);
+    ASSERT_EQ((int)kdp_uplink_message_length((uint8_t)KDP_UPLINK_OP_BTN_EVENT), 4);
+    ASSERT_EQ((int)kdp_uplink_message_length(0x03), 0); /* unknown opcodes */
+    ASSERT_EQ((int)kdp_uplink_message_length(0xFF), 0);
+
+    /* Batch decode: op by op, in order, payloads byte-exact. */
+    uplink_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    const uint8_t batch[] = {
+        (uint8_t)KDP_UPLINK_OP_ENC_STATE,
+        0x00,
+        0x34,
+        0x12, /* enc 0, position 0x1234 = 4660 */
+        (uint8_t)KDP_UPLINK_OP_BTN_EVENT,
+        0x00,
+        (uint8_t)KDP_BTN_STATE_DOWN,
+        0x2A,
+        (uint8_t)KDP_UPLINK_OP_RESYNC_REQUEST,
+    };
+    unsigned int n = kdp_uplink_decode(batch, sizeof(batch), uplink_capture_cb, &cap);
+    ASSERT_EQ((int)n, 3);
+    ASSERT_EQ(cap.count, 3);
+    ASSERT_EQ((int)cap.events[0], (int)KDP_UPLINK_EVENT_ENC_STATE);
+    ASSERT_EQ((int)cap.enc[0], 0);
+    ASSERT_EQ((int)cap.position[0], 0x1234);
+    ASSERT_EQ((int)cap.events[1], (int)KDP_UPLINK_EVENT_BTN_EVENT);
+    ASSERT_EQ((int)cap.btn[1], 0);
+    ASSERT_EQ((int)cap.btn_state[1], (int)KDP_BTN_STATE_DOWN);
+    ASSERT_EQ((int)cap.btn_seq[1], 0x2A);
+    ASSERT_EQ((int)cap.events[2], (int)KDP_UPLINK_EVENT_RESYNC_REQUEST);
+
+    /* Unknown opcode stops the walk: nothing after it is applied. */
+    memset(&cap, 0, sizeof(cap));
+    const uint8_t bad[] = {(uint8_t)KDP_UPLINK_OP_ENC_STATE, 0x00, 0x01, 0x00, 0x7F,
+                           (uint8_t)KDP_UPLINK_OP_BTN_EVENT, 0x00, 0x01, 0x05};
+    ASSERT_EQ((int)kdp_uplink_decode(bad, sizeof(bad), uplink_capture_cb, &cap), 1);
+    ASSERT_EQ(cap.count, 1);
+
+    /* Truncated messages are never partially applied. */
+    memset(&cap, 0, sizeof(cap));
+    const uint8_t short_enc[] = {(uint8_t)KDP_UPLINK_OP_ENC_STATE, 0x00};
+    ASSERT_EQ((int)kdp_uplink_decode(short_enc, sizeof(short_enc), uplink_capture_cb, &cap), 0);
+    ASSERT_EQ(cap.count, 0);
+    memset(&cap, 0, sizeof(cap));
+    const uint8_t short_btn[] = {(uint8_t)KDP_UPLINK_OP_BTN_EVENT, 0x00, 0x01};
+    ASSERT_EQ((int)kdp_uplink_decode(short_btn, sizeof(short_btn), uplink_capture_cb, &cap), 0);
+    ASSERT_EQ(cap.count, 0);
+
+    /* NULL safety: no data or no callback decodes nothing. */
+    ASSERT_EQ((int)kdp_uplink_decode(NULL, 4U, uplink_capture_cb, &cap), 0);
+    ASSERT_EQ((int)kdp_uplink_decode(batch, sizeof(batch), NULL, NULL), 0);
+
+    /* Apply side into the device's input pipeline (the same kin_input state
+     * the physical thumb-ring drives, docs/KDP_V2.md §3.5). */
+    kin_input_init();
+    ASSERT_EQ((int)kin_input_encoder_position(), 0);
+
+    const uint8_t enc_state[] = {(uint8_t)KDP_UPLINK_OP_ENC_STATE, 0x00, 0xFB, 0xFF};
+    ASSERT_EQ((int)kdp_uplink_apply(enc_state, sizeof(enc_state)), 1);
+    ASSERT_EQ((int)kin_input_encoder_position(), -5);
+
+    const uint8_t btn_down[] = {(uint8_t)KDP_UPLINK_OP_BTN_EVENT, 0x00, (uint8_t)KDP_BTN_STATE_DOWN,
+                                0x07};
+    const uint8_t btn_up[] = {(uint8_t)KDP_UPLINK_OP_BTN_EVENT, 0x00, (uint8_t)KDP_BTN_STATE_UP,
+                              0x07};
+    ASSERT_EQ((int)kdp_uplink_apply(btn_down, sizeof(btn_down)), 1);
+    ASSERT(kin_input_pressed());
+    ASSERT(kin_input_take_press_event()); /* rising edge latched */
+    ASSERT_EQ((int)kdp_uplink_apply(btn_up, sizeof(btn_up)), 1);
+    ASSERT(!kin_input_pressed());
+
+    const uint8_t unknown[] = {0x7F, 0x00, 0x01, 0x02};
+    ASSERT_EQ((int)kdp_uplink_apply(unknown, sizeof(unknown)), 0);
+    ASSERT_EQ((int)kdp_uplink_apply(enc_state, 0U), 0);
+    ASSERT_EQ((int)kdp_uplink_apply(enc_state, 5U), 0);
+    ASSERT_EQ((int)kin_input_encoder_position(), -5); /* unknown/short writes changed nothing */
+}
+
+/* Audit F-03: the shipping miniBLE image must accept the uplink writes the
+ * bridge/desktop tools actually send (tools/kdp_ble_bridge.py writes
+ * ENC_STATE/BTN_EVENT/RESYNC_REQUEST to …1004; desktop kin_live encodes the
+ * same bytes via kdp_v2_client_encode_*). Drives the ATT Write Request
+ * (0x12 — BTN_EVENT/RESYNC, the reliable ACKed path) and Write Command
+ * (0x52 — ENC_STATE, the high-rate lossy-ok path) against
+ * mini_ble_uplink_handle() and asserts the kdp_uplink apply path lands in
+ * the device's input pipeline, plus the ENC gate parity (unencrypted Write
+ * Request -> ATT error 0x06, like the Command …1002 row) and the
+ * malformed-write rule (dropped at the decoder, still accepted at the ATT
+ * layer — a newer client must not make writes start failing). */
+static void test_uplink_char_write_dispatch(void) {
+    mock_radio_reset();
+    /* mini_ble_init() already ran (one-shot) and registered the KDP mirror;
+     * force the link unencrypted first so the ENC gate is observable. */
+    gatt_mini_set_link_encrypted(0x0042, false);
+    kin_input_init();
+
+    /* Unencrypted Write Request -> ATT Error 0x06 (insufficient encryption),
+     * echoing the write opcode and the uplink value handle. */
+    uint8_t resync_wr[] = {0x12, 0x0B, 0x00, (uint8_t)KDP_UPLINK_OP_RESYNC_REQUEST};
+    gatt_mini_process_acl(0x0042, resync_wr, sizeof(resync_wr));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01); /* ATT Error Response */
+    ASSERT_EQ(pkt->data[5], 0x12);
+    ASSERT_EQ(pkt->data[6], 0x0B);
+    ASSERT_EQ(pkt->data[7], 0x00);
+    ASSERT_EQ(pkt->data[8], 0x06); /* ATT_ERR_INSUFFICIENT_ENC */
+
+    gatt_mini_set_link_encrypted(0x0042, true);
+
+    /* ENC_STATE via Write Command (0x52, no response): the high-rate state
+     * sync the tools send with response=False. The derived message length is
+     * 4 bytes even when a trailing byte rides along (padding is never
+     * decoded as a second message). */
+    uint8_t enc_cmd[] = {0x52, 0x0B, 0x00, (uint8_t)KDP_UPLINK_OP_ENC_STATE,
+                         0x00, 0xFB, 0xFF, 0xAA};
+    gatt_mini_process_acl(0x0042, enc_cmd, sizeof(enc_cmd));
+    ASSERT_EQ((int)kin_input_encoder_position(), -5);
+
+    /* BTN_EVENT DOWN via Write Command: press latched. */
+    uint8_t btn_cmd[] = {
+        0x52, 0x0B, 0x00, (uint8_t)KDP_UPLINK_OP_BTN_EVENT, 0x00, (uint8_t)KDP_BTN_STATE_DOWN,
+        0x07};
+    gatt_mini_process_acl(0x0042, btn_cmd, sizeof(btn_cmd));
+    ASSERT(kin_input_pressed());
+    ASSERT(kin_input_take_press_event()); /* rising edge latched */
+
+    /* BTN_EVENT UP via Write Request (0x12, the ATT-ACKed reliable path). */
+    uint8_t btn_wr[] = {
+        0x12, 0x0B, 0x00, (uint8_t)KDP_UPLINK_OP_BTN_EVENT, 0x00, (uint8_t)KDP_BTN_STATE_UP, 0x07};
+    gatt_mini_process_acl(0x0042, btn_wr, sizeof(btn_wr));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x13); /* Write Response */
+    ASSERT(!kin_input_pressed());
+
+    /* Unknown opcode: dropped by the decoder (no state change) but still
+     * answered at the ATT layer — never reject (Cordio parity). */
+    uint8_t unknown_wr[] = {0x12, 0x0B, 0x00, 0x7F, 0x00};
+    gatt_mini_process_acl(0x0042, unknown_wr, sizeof(unknown_wr));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x13);
+    ASSERT_EQ((int)kin_input_encoder_position(), -5); /* unchanged */
+
+    /* RESYNC_REQUEST: the next completed frame answers with CHECKPOINT|RESYNC
+     * (KDP_V2.md §3.6). kdp_stream_init clears any stale resync, so it runs
+     * before the control write. */
+    kdp_stream_init(23);
+    gatt_mini_process_acl(0x0042, resync_wr, sizeof(resync_wr));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x13); /* Write Response */
+    ASSERT(kdp_stream_begin_frame(0x0000));
+    kdp_encoder_t *enc = kdp_stream_encoder();
+    ASSERT(enc != NULL);
+    ASSERT(kdp_encode_rect(enc, 10, 20, 30, 40, 0xF800));
+    ASSERT(kdp_stream_end_frame());
+    uint8_t scratch[MINI_BLE_MTU_MAX];
+    size_t n = 0;
+    ASSERT(kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
+    ASSERT((scratch[4] & (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
+    ASSERT((scratch[4] & (uint8_t)KDP_CHUNK_FLAG_RESYNC) != 0U);
+}
+
 /* ========== MAIN ========== */
 
 int main(void) {
@@ -1974,6 +2212,11 @@ int main(void) {
     printf("\n--- P1 KDP Service + Drain Gate ---\n");
     TEST("kdp_service_128_discovery", test_kdp_service_128_discovery);
     TEST("kdp_batched_notify", test_kdp_batched_notify);
+    /* Uplink …1004 (audit F-03) runs inside the P1 section: the KDP service
+     * table is registered by the first mini_ble_init() and the P2 GATT ENC
+     * gate test (which clears it via test_gatt_setup) runs after. */
+    TEST("uplink_opcode_length_table", test_uplink_opcode_length_table);
+    TEST("uplink_char_write_dispatch", test_uplink_char_write_dispatch);
 
     /* The P2 GATT ENC gate must run AFTER the P1 KDP tests: test_gatt_setup()
      * calls gatt_mini_init(), which clears the service table the P1 tests

@@ -33,6 +33,7 @@
 #include "bond_store.h"
 #include "hci_mini.h"
 #include "kdp_stream.h"
+#include "kdp_uplink.h"
 #include "miniBLE.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
@@ -193,6 +194,11 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * recovery checkpoint. The later MTU_UPDATED event re-sizes it (the
          * miniBLE MTU callback already calls kdp_stream_set_mtu). */
         kdp_stream_set_mtu(mini_ble_mtu());
+        /* Same ble_peripheral.c parity for the uplink: every connection
+         * starts a fresh input scope — reset the button seq tracking and
+         * arm the INPUT_DESC emission so the first KDP frame after connect
+         * configures the mirror's virtual controls (KDP_V2.md §3.4/§3.5). */
+        kdp_uplink_on_connect();
         ap510_ble_recovery_on_connected(&s_recovery, xTaskGetTickCount());
         break;
     case MINI_BLE_EVT_MTU_UPDATED:
