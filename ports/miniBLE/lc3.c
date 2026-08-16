@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* ---- Fixed-point math ---- */
-#define LC3_PI  3.14159265358979323846
+#define LC3_PI 3.14159265358979323846
 
 /* ---- Decoder state (no malloc; static) ---- */
 static int16_t s_prev_frame[LC3_FRAME_SAMPLES]; /* overlap buffer */
@@ -27,8 +27,8 @@ static float s_window[LC3_FRAME_SAMPLES];
 /* ---- Bitstream reader ---- */
 typedef struct {
     const uint8_t *data;
-    int            bit_pos;
-    int            total_bits;
+    int bit_pos;
+    int total_bits;
 } bs_reader_t;
 
 static void bs_init(bs_reader_t *bs, const uint8_t *data, int bytes) {
@@ -40,7 +40,8 @@ static void bs_init(bs_reader_t *bs, const uint8_t *data, int bytes) {
 static int bs_read(bs_reader_t *bs, int n) {
     int val = 0;
     for (int i = 0; i < n; i++) {
-        if (bs->bit_pos >= bs->total_bits) break;
+        if (bs->bit_pos >= bs->total_bits)
+            break;
         int byte_idx = bs->bit_pos / 8;
         int bit_idx = 7 - (bs->bit_pos % 8);
         val = (val << 1) | ((bs->data[byte_idx] >> bit_idx) & 1);
@@ -91,8 +92,8 @@ static void imdct_and_overlap(const float *X, int16_t *pcm) {
     for (int n = 0; n < LC3_FRAME_SAMPLES; n++) {
         float sum = 0.0f;
         for (int k = 0; k < LC3_MDCT_ORDER; k++) {
-            float angle = (float)(LC3_PI / LC3_MDCT_ORDER) *
-                          (n + 0.5f + LC3_MDCT_ORDER * 0.5f) * (2 * k + 1);
+            float angle =
+                (float)(LC3_PI / LC3_MDCT_ORDER) * (n + 0.5f + LC3_MDCT_ORDER * 0.5f) * (2 * k + 1);
             sum += X[k] * cos_f(angle);
         }
         mdct_out[n] = sum * (2.0f / LC3_MDCT_ORDER);
@@ -103,8 +104,10 @@ static void imdct_and_overlap(const float *X, int16_t *pcm) {
         float windowed = mdct_out[n] * s_window[n];
         float overlap = (float)s_prev_frame[n] + windowed;
         /* Clip to int16 range */
-        if (overlap > 32767.0f) overlap = 32767.0f;
-        if (overlap < -32768.0f) overlap = -32768.0f;
+        if (overlap > 32767.0f)
+            overlap = 32767.0f;
+        if (overlap < -32768.0f)
+            overlap = -32768.0f;
         pcm[n] = (int16_t)overlap;
     }
 
@@ -117,7 +120,8 @@ static void imdct_and_overlap(const float *X, int16_t *pcm) {
 
 /* ---- Decode one LC3 frame ---- */
 int lc3_decode(const uint8_t *frame, int16_t *pcm) {
-    if (!frame || !pcm) return -1;
+    if (!frame || !pcm)
+        return -1;
 
     bs_reader_t bs;
     bs_init(&bs, frame, LC3_FRAME_BYTES);
@@ -131,7 +135,8 @@ int lc3_decode(const uint8_t *frame, int16_t *pcm) {
     (void)mode;
 
     /* For 48 kHz, we expect bw = 5 (0b101) */
-    if (bw != 5) return -1; /* only 48 kHz supported in this minimal impl */
+    if (bw != 5)
+        return -1; /* only 48 kHz supported in this minimal impl */
 
     /* Decode spectral band energies (per-band quantized values) */
     float spectral[LC3_MDCT_ORDER];
@@ -140,19 +145,22 @@ int lc3_decode(const uint8_t *frame, int16_t *pcm) {
     /* Read per-band energy indicators and spectral coefficients */
     for (int b = 0; b < LC3_BANDS; b++) {
         /* Read quantized energy for this band */
-        int energy_q = bs_read(&bs, 6); /* 6-bit quantized energy */
+        int energy_q = bs_read(&bs, 6);               /* 6-bit quantized energy */
         float energy = (float)(energy_q - 32) * 0.5f; /* dequantize */
 
         /* Read spectral coefficients for this band */
         int n_coeffs = 12; /* simplified: fixed number per band */
-        if (b >= 16) n_coeffs = 8; /* fewer high-freq coefficients */
-        if (b >= 18) n_coeffs = 4;
+        if (b >= 16)
+            n_coeffs = 8; /* fewer high-freq coefficients */
+        if (b >= 18)
+            n_coeffs = 4;
 
         for (int c = 0; c < n_coeffs; c++) {
             int sign = bs_read(&bs, 1);
             int mag = bs_read(&bs, 3); /* 3-bit magnitude */
             float val = (float)mag * energy * 0.125f;
-            if (sign) val = -val;
+            if (sign)
+                val = -val;
             int idx = b * 12 + c;
             if (idx < LC3_MDCT_ORDER) {
                 spectral[idx] = val;
@@ -172,7 +180,8 @@ int lc3_decode(const uint8_t *frame, int16_t *pcm) {
         float shaped = spectral[k];
         /* Simple LSP weighting */
         int band = k / (LC3_MDCT_ORDER / 10);
-        if (band >= 10) band = 9;
+        if (band >= 10)
+            band = 9;
         float lsp_weight = 1.0f + (lsp_q[band] - 128) * 0.005f;
         spectral[k] = shaped * lsp_weight;
     }
@@ -192,7 +201,8 @@ static void lc3_codec_init(void) {
 
 static int lc3_feed_frame(uint16_t conn_handle, const uint8_t *sdu, uint16_t len) {
     (void)conn_handle;
-    if (len < LC3_FRAME_BYTES) return -1;
+    if (len < LC3_FRAME_BYTES)
+        return -1;
     /* Decode one LC3 frame and buffer the PCM */
     static int16_t s_pcm_buf[LC3_FRAME_SAMPLES];
     return lc3_decode(sdu, s_pcm_buf);
@@ -218,7 +228,6 @@ static const iso_codec_ops_t s_lc3_ops = {
 };
 
 /* Auto-bind LC3 codec at startup */
-__attribute__((constructor))
-static void lc3_auto_register(void) {
+__attribute__((constructor)) static void lc3_auto_register(void) {
     iso_codec_bind(&s_lc3_ops);
 }

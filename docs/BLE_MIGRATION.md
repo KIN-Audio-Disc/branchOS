@@ -1,9 +1,11 @@
 # BLE Host Migration: Cordio → miniBLE
 
-**Strategic direction (decided 2026-08-10):** miniBLE replaces Cordio as the
-firmware's BLE runtime host. Rationale: full control of the HCI/radio path, the
-LE Audio host layer, and GATT/SMP behavior — no vendor black box. Cordio is
-removed once parity is proven.
+**Status (2026-08-16):** the migration is **complete — the Cordio host is
+removed (P3 done).** miniBLE is the sole BLE runtime host: HCI/radio path, the
+LE Audio host layer, and GATT/SMP behavior are all ours — no vendor black box.
+The rest of this document is the migration history (kept for the record);
+`ports/cordio`, `vendor/cordio`, `src/ble_peripheral.c`, the WSF tests and the
+host-selection knob no longer exist.
 
 **Transport decision (2026-08-14, final after hardware bring-up):** the P0
 transport is the **OpenAMP static-vring backend, without the rpmsg layer.**

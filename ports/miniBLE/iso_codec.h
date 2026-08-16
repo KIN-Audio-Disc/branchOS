@@ -8,8 +8,8 @@
 
 typedef struct {
     void (*init)(void);
-    int  (*feed_iso_frame)(uint16_t conn_handle, const uint8_t *sdu, uint16_t len);
-    int  (*next_pcm_block)(int16_t *out, uint16_t max_samples);
+    int (*feed_iso_frame)(uint16_t conn_handle, const uint8_t *sdu, uint16_t len);
+    int (*next_pcm_block)(int16_t *out, uint16_t max_samples);
     void (*reset)(void);
 } iso_codec_ops_t;
 

@@ -15,14 +15,9 @@ BUILD_DIR ?= build/gcc-debug
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
 BLE_CONTROLLER_OTA ?=
-# miniBLE is the shipping host (docs/BLE_MIGRATION.md); cordio stays selectable
-# as a rollback lever until it is deleted. Each host gets its own build tree:
-# the two produce different images at the same path otherwise, so alternating
-# between them silently reconfigured one directory back and forth and left
-# BLE_FLASH_ELF pointing at whichever host was built last -- which is the ELF
-# arachnid-ble resolves symbols against.
-BLE_HOST ?= miniBLE
-BLE_BUILD_DIR ?= build/gcc-release-ble-$(BLE_HOST)
+# miniBLE is the shipping host (docs/BLE_MIGRATION.md); the legacy Cordio
+# host was removed in P3 (2026-08-16). The BLE image builds into its own tree.
+BLE_BUILD_DIR ?= build/gcc-release-ble
 # preflight fans its four arms out to this many parallel jobs. The arms touch
 # disjoint build dirs (lint reads compile DBs, test-c and test-c-gcc build
 # host-tests vs host-tests-gcc), so this is pure wall-clock win, not
@@ -246,14 +241,12 @@ hil-test: flash
 # AP510_ENABLE_BLE selects the bare-metal Bluetooth application and excludes
 # the creative runtime, so the Bluetooth image needs its own configured tree.
 # The default build/ tree stays on the creative-platform configuration.
-# Override the host with BLE_HOST=cordio; each host has its own BLE_BUILD_DIR.
 configure-ble:
 	cmake -S . -B $(BLE_BUILD_DIR) -G Ninja \
 		-DCMAKE_TOOLCHAIN_FILE='$(BLE_TOOLCHAIN_FILE)' \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-		-DAP510_ENABLE_BLE=ON \
-		-DAP510_BLE_HOST=$(BLE_HOST)
+		-DAP510_ENABLE_BLE=ON
 
 build-ble: configure-ble
 	cmake --build $(BLE_BUILD_DIR) $(if $(strip $(JOBS)),--parallel $(JOBS),)
@@ -263,8 +256,7 @@ flash-ble: build-ble dev-tools
 		$(FLASH_PYTHON) -u tools/ap510l_flash.py \
 		$(FLASH_PROBE_ARGS) $(BLE_FLASH_BINARY)
 
-# The HIL gate tests whatever BLE_HOST is selected -- miniBLE by default, so
-# this now exercises the shipping image rather than a migration side-branch.
+# The HIL gate exercises the shipping miniBLE image.
 ble-hil-test: flash-ble
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
 		$(HIL_PROBE_ARGS)
@@ -287,7 +279,7 @@ arachnid:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) -u tools/arachnid.py \
 		--elf $(FLASH_ELF) $(if $(strip $(PROBE)),--serial $(PROBE),) $(ARGS)
 
-# arachnid against the flashed BLE image (miniBLE or Cordio build):
+# arachnid against the flashed BLE image:
 #   make arachnid-ble ARGS="health" PROBE=1160003512
 arachnid-ble:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) -u tools/arachnid.py \
@@ -371,12 +363,12 @@ coverage: dev-tools
 		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 75
 
 format: dev-tools
-	$(CLANG_FORMAT) -i src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
+	$(CLANG_FORMAT) -i src/*.c src/*.h ports/miniBLE/*.c ports/miniBLE/*.h tests/*.c
 	$(RUFF) check --fix tools tests models
 	$(RUFF) format tools tests models
 
 format-check: dev-tools
-	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h ports/cordio/*.c ports/cordio/*.h tests/*.c
+	$(CLANG_FORMAT) --dry-run --Werror src/*.c src/*.h ports/miniBLE/*.c ports/miniBLE/*.h tests/*.c
 
 python-lint: dev-tools
 	$(RUFF) check tools tests models

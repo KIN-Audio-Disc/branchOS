@@ -4,11 +4,11 @@
 #ifndef MINI_CIG_H
 #define MINI_CIG_H
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
-#define MINI_CIG_MAX      1   /* one active CIG is enough for KIN sink */
-#define MINI_CIS_PER_CIG  2   /* headroom; sink realistically needs 1 */
+#define MINI_CIG_MAX 1     /* one active CIG is enough for KIN sink */
+#define MINI_CIS_PER_CIG 2 /* headroom; sink realistically needs 1 */
 
 typedef enum {
     MINI_CIS_STATE_IDLE = 0,
@@ -25,18 +25,18 @@ typedef enum {
 } mini_cig_state_t;
 
 typedef struct {
-    uint8_t           cig_id;
-    uint8_t           ase_id;
-    uint16_t          acl_handle;
-    uint16_t          cis_handle;  /* 0 = not connected */
-    mini_cis_state_t  state;
+    uint8_t cig_id;
+    uint8_t ase_id;
+    uint16_t acl_handle;
+    uint16_t cis_handle; /* 0 = not connected */
+    mini_cis_state_t state;
 } mini_cis_t;
 
 typedef struct {
-    uint8_t           cig_id;
-    uint8_t           num_cis;
-    mini_cis_t        cis[MINI_CIS_PER_CIG];
-    mini_cig_state_t  state;
+    uint8_t cig_id;
+    uint8_t num_cis;
+    mini_cis_t cis[MINI_CIS_PER_CIG];
+    mini_cig_state_t state;
 } mini_cig_t;
 
 void mini_cig_init(void);

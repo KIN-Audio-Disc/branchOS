@@ -28,8 +28,8 @@
 #include <string.h>
 
 #include "am_devices_510L_radio.h"
+#include "ble_host.h"
 #include "ble_mini_kdp.h"
-#include "ble_peripheral.h"
 #include "ble_recovery.h"
 #include "bond_store.h"
 #include "hci_mini.h"
@@ -46,12 +46,12 @@
  * tools/hil_test.py. */
 
 /* Cordio parity: the working image sets TX power to +4 dBm
- * (ble_peripheral.c: ns_ble_set_tx_power(TX_POWER_LEVEL_PLUS_4P0_dBm));
+ * (the former Cordio host: ns_ble_set_tx_power(TX_POWER_LEVEL_PLUS_4P0_dBm));
  * radio_mini_set_tx_power() maps the dBm value onto the Ambiq vendor HCI
  * (0xFC83) the Cordio compat path uses. */
 #define BLE_MINI_HOST_TX_POWER_DBM 4
 
-/* ---- CM4 diagnostic probe (parity with ble_peripheral.c) ----
+/* ---- CM4 diagnostic probe ----
  * A host tool (tools/cm4_readmem.py) writes a READ_MEM/READ_REG request into
  * g_ap510_cm4_probe; ble_mini_host_poll() picks it up from the running BLE
  * task and performs the CM4 system-request read exactly like HCI traffic.
@@ -180,7 +180,7 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * (single-sourced with tools/hil_markers.py, F-16):
          *   HIL_MARKER_CMSIS_NN_PASS       -> application marker
          *   HIL_MARKER_BLE_ADV_STARTED     -> bluetooth marker
-         * The Cordio image emits both in one [HIL] line (ble_peripheral.c);
+         * The former Cordio image emitted both in one [HIL] line;
          * the miniBLE image must emit the identical text.
          */
         printf("[HIL] " HIL_MARKER_CMSIS_NN_PASS "; " HIL_MARKER_BLE_ADV_STARTED "\r\n");
@@ -193,12 +193,12 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
         ap510_ble_recovery_on_adv_stopped(&s_recovery, xTaskGetTickCount());
         break;
     case MINI_BLE_EVT_CONNECTED:
-        /* Parity with ble_peripheral.c: on connect, size the KDP stream for
+        /* On connect, size the KDP stream for
          * the current ATT MTU (23 until the peer exchanges) and arm the
          * recovery checkpoint. The later MTU_UPDATED event re-sizes it (the
          * miniBLE MTU callback already calls kdp_stream_set_mtu). */
         kdp_stream_set_mtu(mini_ble_mtu());
-        /* Same ble_peripheral.c parity for the uplink: every connection
+        /* Uplink, every connection:
          * starts a fresh input scope — reset the button seq tracking and
          * arm the INPUT_DESC emission so the first KDP frame after connect
          * configures the mirror's virtual controls (KDP_V2.md §3.4/§3.5). */
@@ -339,7 +339,7 @@ uint32_t ap510_ble_connection_count(void) {
 }
 
 /* Recovery counters — the miniBLE definitions of the ap510_ble_* API declared
- * in ble_peripheral.h. app_runtime.c's frame heartbeat reads these directly
+ * in ble_host.h. app_runtime.c's frame heartbeat reads these directly
  * now; it used to report hardcoded zeros for the miniBLE image because only
  * the Cordio host defined them. */
 uint32_t ap510_ble_conn_drops(void) {

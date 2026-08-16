@@ -13,14 +13,14 @@ void avrcp_target_init(void) {
     s_volume = 0x40; /* 50% default */
 }
 
-static void avrcp_send_response(uint16_t handle, uint8_t pdu_id, uint8_t packet_type,
-                                 uint8_t bt_id, const uint8_t *payload, uint16_t len) {
+static void avrcp_send_response(uint16_t handle, uint8_t pdu_id, uint8_t packet_type, uint8_t bt_id,
+                                const uint8_t *payload, uint16_t len) {
     /* AVCTP header: transaction_label(4) | packet_type(2) | C/R(1) | IPID(1) */
     /* Response: C/R = 0 (response), IPID = 0 */
     uint8_t avctp_hdr[3];
     avctp_hdr[0] = (0 << 4) | (packet_type << 2) | 0x00; /* tx_label=0, C/R=0=response */
-    avctp_hdr[1] = 0x11; /* AV/C type: response, subunit=panel */
-    avctp_hdr[2] = bt_id; /* AV/C opcode */
+    avctp_hdr[1] = 0x11;                                 /* AV/C type: response, subunit=panel */
+    avctp_hdr[2] = bt_id;                                /* AV/C opcode */
 
     /* AVRCP PDU: pdu_id(1) | packet_type(2) | length(2) */
     uint8_t avrcp_hdr2[4];
@@ -33,7 +33,8 @@ static void avrcp_send_response(uint16_t handle, uint8_t pdu_id, uint8_t packet_
     uint8_t pkt[3 + 4 + len];
     memcpy(pkt, avctp_hdr, 3);
     memcpy(pkt + 3, avrcp_hdr2, 4);
-    if (len > 0) memcpy(pkt + 7, payload, len);
+    if (len > 0)
+        memcpy(pkt + 7, payload, len);
 
     uint8_t acl[4 + 4 + sizeof(pkt)];
     uint16_t l2cap_len = sizeof(pkt);
@@ -44,13 +45,15 @@ static void avrcp_send_response(uint16_t handle, uint8_t pdu_id, uint8_t packet_
     acl[3] = (acl_len >> 8) & 0xFF;
     acl[4] = l2cap_len & 0xFF;
     acl[5] = (l2cap_len >> 8) & 0xFF;
-    acl[6] = 0x17; acl[7] = 0x00; /* AVCTP CID */
+    acl[6] = 0x17;
+    acl[7] = 0x00; /* AVCTP CID */
     memcpy(acl + 8, pkt, sizeof(pkt));
     radio_mini_acl_send(handle, acl + 4, acl_len);
 }
 
 void avrcp_target_process_data(uint16_t handle, const uint8_t *data, uint16_t len) {
-    if (len < 7) return;
+    if (len < 7)
+        return;
     /* AVCTP header (3 bytes) + AV/C frame */
     uint8_t avc_pdu_id = data[3];
     uint8_t avc_pkt_type = (data[4] >> 6) & 0x03;
@@ -58,7 +61,8 @@ void avrcp_target_process_data(uint16_t handle, const uint8_t *data, uint16_t le
 
     switch (avc_pdu_id) {
     case AVRCP_PDU_GET_CAPABILITIES: {
-        if (len < 8) break;
+        if (len < 8)
+            break;
         uint8_t cap_id = data[7];
         if (cap_id == AVRCP_CAP_EVENTS_SUPPORTED) {
             /* Reply with supported events: volume changed, playback status */
@@ -66,7 +70,9 @@ void avrcp_target_process_data(uint16_t handle, const uint8_t *data, uint16_t le
             rsp[0] = 0x02; /* number of events */
             rsp[1] = AVRCP_EVT_PLAYBACK_STATUS_CHANGED;
             rsp[2] = AVRCP_EVT_VOLUME_CHANGED;
-            rsp[3] = 0; rsp[4] = 0; rsp[5] = 0;
+            rsp[3] = 0;
+            rsp[4] = 0;
+            rsp[5] = 0;
             avrcp_send_response(handle, AVRCP_PDU_GET_CAPABILITIES, 0x00, 0x0C, rsp, 3);
         } else if (cap_id == AVRCP_CAP_COMPANY_ID) {
             uint8_t rsp[3] = {0x00, 0x19, 0x58}; /* Bluetooth SIG company ID */
@@ -77,13 +83,20 @@ void avrcp_target_process_data(uint16_t handle, const uint8_t *data, uint16_t le
     case AVRCP_PDU_GET_PLAYER_STATUS: {
         uint8_t rsp[9];
         rsp[0] = s_playback_status;
-        rsp[1] = 0xFF; rsp[2] = 0xFF; rsp[3] = 0xFF; rsp[4] = 0xFF; /* song length */
-        rsp[5] = 0x00; rsp[6] = 0x00; rsp[7] = 0x00; rsp[8] = 0x00; /* song position */
+        rsp[1] = 0xFF;
+        rsp[2] = 0xFF;
+        rsp[3] = 0xFF;
+        rsp[4] = 0xFF; /* song length */
+        rsp[5] = 0x00;
+        rsp[6] = 0x00;
+        rsp[7] = 0x00;
+        rsp[8] = 0x00; /* song position */
         avrcp_send_response(handle, AVRCP_PDU_GET_PLAYER_STATUS, 0x00, 0x0C, rsp, 9);
         break;
     }
     case AVRCP_PDU_REGISTER_NOTIFICATION: {
-        if (len < 8) break;
+        if (len < 8)
+            break;
         uint8_t event_id = data[7];
         /* Store registration, will send notification when event occurs */
         (void)event_id;
@@ -95,7 +108,8 @@ void avrcp_target_process_data(uint16_t handle, const uint8_t *data, uint16_t le
         break;
     }
     case AVRCP_PDU_SET_ABSOLUTE_VOLUME: {
-        if (len < 8) break;
+        if (len < 8)
+            break;
         s_volume = data[7] & 0x7F;
         uint8_t rsp[1] = {s_volume};
         avrcp_send_response(handle, AVRCP_PDU_SET_ABSOLUTE_VOLUME, 0x00, 0x0C, rsp, 1);

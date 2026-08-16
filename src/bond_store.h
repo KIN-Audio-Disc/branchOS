@@ -57,21 +57,4 @@ ap510_bond_store_status_t ap510_bond_store_last_status(void);
 bool ap510_bond_store_get_ltk(const uint8_t peer_addr[6], uint8_t peer_addr_type,
                               uint8_t out_ltk[16]);
 
-/*
- * Cordio compat shim (docs/BLE_MIGRATION.md §3 P2 item 4).
- *
- * The Cordio image (ble_peripheral.c) still feeds the store through
- * ap510_bond_store_handle_event(), which maps ns-ble security/CCC events to
- * ap510_bond_evt_t. The declaration needs the ns-ble event type, which is an
- * anonymous typedef (not forward-declarable), so it — and its ns_ble.h
- * include — live behind the same AP510_BLE_HOST_MINI guard that compiles the
- * shim itself out of the miniBLE image. The miniBLE host and the host test
- * suite define AP510_BLE_HOST_MINI and never see ns_ble.h: the four
- * host-neutral functions above are the only interface they consume.
- */
-#if !defined(AP510_BLE_HOST_MINI)
-#include "ns_ble.h"
-void ap510_bond_store_handle_event(const ns_ble_event_t *event);
-#endif
-
 #endif

@@ -21,7 +21,8 @@ static void bs_init(sbc_bs_t *bs, const uint8_t *data, int len) {
 static int bs_read(sbc_bs_t *bs, int n) {
     int val = 0;
     for (int i = 0; i < n; i++) {
-        if (bs->bit_pos >= bs->len * 8) break;
+        if (bs->bit_pos >= bs->len * 8)
+            break;
         int byte_idx = bs->bit_pos / 8;
         int bit_idx = 7 - (bs->bit_pos % 8);
         val = (val << 1) | ((bs->data[byte_idx] >> bit_idx) & 1);
@@ -86,15 +87,10 @@ static void sbc_unpack_samples(sbc_bs_t *bs, sbc_state_t *sbc) {
 /* ---- Synthesis filter (8 subbands, 10-tap polyphase) ---- */
 /* Matrix: N=8 subbands, M=10 taps per subband, V=16 history */
 static const int sbc_proto[8][10] = {
-    { 0,  0,  0,  0,  0,  0,  0,  0,  0,  0},
-    { 0, -1,  0,  1,  0, -1,  0,  1,  0,  0},
-    { 0, -2,  1,  3, -1, -3,  1,  2,  0,  0},
-    { 0, -3,  3,  5, -5, -5,  3,  3,  0,  0},
-    { 0, -4,  5,  9, -8, -8,  5,  4,  0,  0},
-    { 0, -5,  7, 13,-10,-13,  8,  4,  0,  0},
-    { 0, -5,  8, 15,-11,-16,  9,  4,  0,  0},
-    { 0, -5,  9, 15,-10,-15,  7,  2,  0,  0}
-};
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},       {0, -1, 0, 1, 0, -1, 0, 1, 0, 0},
+    {0, -2, 1, 3, -1, -3, 1, 2, 0, 0},    {0, -3, 3, 5, -5, -5, 3, 3, 0, 0},
+    {0, -4, 5, 9, -8, -8, 5, 4, 0, 0},    {0, -5, 7, 13, -10, -13, 8, 4, 0, 0},
+    {0, -5, 8, 15, -11, -16, 9, 4, 0, 0}, {0, -5, 9, 15, -10, -15, 7, 2, 0, 0}};
 
 static void sbc_synthesis_filter(sbc_state_t *sbc, int ch, int16_t *pcm) {
     int nblk = sbc->blocks;
@@ -117,8 +113,10 @@ static void sbc_synthesis_filter(sbc_state_t *sbc, int ch, int16_t *pcm) {
         }
 
         /* Clip to int16 range */
-        if (sum > 32767) sum = 32767;
-        if (sum < -32768) sum = -32768;
+        if (sum > 32767)
+            sum = 32767;
+        if (sum < -32768)
+            sum = -32768;
         pcm[blk] = (int16_t)sum;
     }
 }
@@ -129,21 +127,21 @@ void sbc_decoder_init(sbc_state_t *sbc) {
     memset(sbc, 0, sizeof(sbc_state_t));
 }
 
-int sbc_decode(sbc_state_t *sbc, const uint8_t *frame, int frame_len,
-               int16_t *pcm, int max_pcm) {
-    if (!sbc || !frame || frame_len < 4 || !pcm) return -1;
+int sbc_decode(sbc_state_t *sbc, const uint8_t *frame, int frame_len, int16_t *pcm, int max_pcm) {
+    if (!sbc || !frame || frame_len < 4 || !pcm)
+        return -1;
 
     sbc_bs_t bs;
     bs_init(&bs, frame, frame_len);
 
     /* Parse SBC header:
      * Byte 0: Sync word 0x9C
-     * Byte 1: Sampling freq (2 bits) | Blocks (2 bits) | Channel mode (2 bits) | Alloc method (1 bit) | Subbands (1 bit)
-     * Byte 2: Bitpool
-     * Byte 3: CRC
+     * Byte 1: Sampling freq (2 bits) | Blocks (2 bits) | Channel mode (2 bits) | Alloc method (1
+     * bit) | Subbands (1 bit) Byte 2: Bitpool Byte 3: CRC
      */
     uint8_t sync = bs_read(&bs, 8);
-    if (sync != 0x9C) return -1;
+    if (sync != 0x9C)
+        return -1;
 
     uint8_t hdr1 = bs_read(&bs, 8);
     sbc->sampling_freq = (hdr1 >> 6) & 0x03;
@@ -166,22 +164,33 @@ int sbc_decode(sbc_state_t *sbc, const uint8_t *frame, int frame_len,
     /* Decode channel mode: 0=Mono, 1=Dual, 2=Stereo, 3=Joint Stereo */
     int ch_mode = sbc->channels;
     switch (ch_mode) {
-    case 0: sbc->channels = 1; break;
-    case 1: sbc->channels = 2; break;
-    case 2: sbc->channels = 2; break;
-    case 3: sbc->channels = 2; break;
-    default: sbc->channels = 1; break;
+    case 0:
+        sbc->channels = 1;
+        break;
+    case 1:
+        sbc->channels = 2;
+        break;
+    case 2:
+        sbc->channels = 2;
+        break;
+    case 3:
+        sbc->channels = 2;
+        break;
+    default:
+        sbc->channels = 1;
+        break;
     }
 
     /* Decode subbands: 0=4, 1=8 */
     sbc->subbands = sbc->subbands ? 8 : 4;
 
     /* Validate frame length */
-    int frame_bits = 4 * 8; /* header */
+    int frame_bits = 4 * 8;          /* header */
     frame_bits += sbc->subbands * 8; /* scale factors */
     frame_bits += sbc->bitpool;
     int expected_len = (frame_bits + 7) / 8;
-    if (frame_len < expected_len) return -1;
+    if (frame_len < expected_len)
+        return -1;
 
     /* Skip CRC calculation for now (CRC is optional for correctness) */
 
@@ -192,7 +201,8 @@ int sbc_decode(sbc_state_t *sbc, const uint8_t *frame, int frame_len,
     int samples_per_ch = sbc->blocks;
     int total_samples = samples_per_ch * sbc->channels;
 
-    if (total_samples > max_pcm) return -1;
+    if (total_samples > max_pcm)
+        return -1;
 
     if (sbc->channels == 1) {
         /* Mono: synthesis filter directly */

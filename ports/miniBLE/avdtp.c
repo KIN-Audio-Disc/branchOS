@@ -23,14 +23,15 @@ void avdtp_init(void) {
 
 /* Send an AVDTP signaling packet */
 static int avdtp_send_signal(uint16_t handle, uint8_t sig_id, uint8_t msg_type,
-                              const uint8_t *payload, uint16_t len) {
+                             const uint8_t *payload, uint16_t len) {
     /* AVDTP header: Transaction Label(4) | Packet Type(2) | Message Type(2) */
     /* For single packet: tx_label=0, packet_type=0 (single), msg_type */
     uint8_t hdr = (0 << 4) | (AVDTP_TYPE_SINGLE << 2) | (msg_type & 0x03);
     uint8_t pkt[4 + len];
     pkt[0] = hdr;
     pkt[1] = sig_id;
-    if (len > 0) memcpy(pkt + 2, payload, len);
+    if (len > 0)
+        memcpy(pkt + 2, payload, len);
 
     /* Wrap in L2CAP */
     uint8_t acl[8 + 2 + len];
@@ -43,7 +44,8 @@ static int avdtp_send_signal(uint16_t handle, uint8_t sig_id, uint8_t msg_type,
     /* L2CAP header: length(2) + CID(2) for AVDTP (0x0019) */
     acl[4] = l2cap_len & 0xFF;
     acl[5] = (l2cap_len >> 8) & 0xFF;
-    acl[6] = 0x19; acl[7] = 0x00; /* AVDTP CID */
+    acl[6] = 0x19;
+    acl[7] = 0x00; /* AVDTP CID */
     memcpy(acl + 8, pkt, 2 + len);
     radio_mini_acl_send(handle, acl + 4, acl_len);
     return 0;
@@ -60,7 +62,7 @@ int avdtp_send_get_capabilities(uint16_t handle, uint8_t seid) {
 }
 
 int avdtp_send_set_configuration(uint16_t handle, uint8_t int_seid, uint8_t acc_seid,
-                                  const avdtp_sbc_config_t *sbc) {
+                                 const avdtp_sbc_config_t *sbc) {
     s_local_seid = int_seid;
     s_remote_seid = acc_seid;
 
@@ -119,7 +121,8 @@ int avdtp_send_abort(uint16_t handle) {
 
 /* ---- Incoming AVDTP processing ---- */
 void avdtp_process_data(uint16_t handle, const uint8_t *data, uint16_t len) {
-    if (len < 2) return;
+    if (len < 2)
+        return;
     uint8_t hdr = data[0];
     uint8_t sig_id = data[1] & 0x3F;
     uint8_t msg_type = hdr & 0x03;

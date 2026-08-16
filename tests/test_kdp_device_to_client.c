@@ -115,7 +115,7 @@ static void test_survives_frame_seq_wrap(void) {
 
 /*
  * The device restarts frame_seq at 0 whenever the transport is re-initialised
- * — kdp_stream_set_mtu() does exactly that, and ble_peripheral.c calls it on
+ * — kdp_stream_set_mtu() does exactly that, and the BLE host calls it on
  * CONNECTED and again on MTU_UPDATED. The client's last_completed_seq does not
  * reset with it, so the sequence legitimately jumps BACKWARDS mid-session.
  * The mirror must recover promptly rather than dropping everything as stale

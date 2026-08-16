@@ -8,25 +8,10 @@ project(ap510dl_template LANGUAGES C CXX ASM)
 # ---------------------------------------------------------------------------
 option(AP510_ENABLE_AIC3204 "Build the AIC3204 codec driver and audio DSP pipeline" OFF)
 option(AP510_ENABLE_BLE "Build the BLE stack and the KDP mirror" ON)
-set(AP510_BLE_HOST "miniBLE" CACHE STRING
-    "BLE host stack: miniBLE (default) or cordio (legacy, pending removal). The
-     migration of docs/BLE_MIGRATION.md is complete; cordio remains selectable
-     only as a rollback lever until ble_peripheral.c's CM4-probe and recovery
-     counters are ported (see the audit's step 3), then it is deleted.")
-set_property(CACHE AP510_BLE_HOST PROPERTY STRINGS miniBLE cordio)
-# Both host selection sites (below, and cmake/Bluetooth.cmake) branch on
-# STREQUAL "miniBLE" with cordio as the else-fallthrough, so any other value --
-# a typo, or a stale cache entry of the wrong type -- silently selects cordio
-# instead of failing. That is how build/gcc-debug ended up carrying
-# `AP510_BLE_HOST:BOOL=OFF` and quietly building the legacy host. Reject
-# anything that is not one of the two hosts so the fallthrough cannot lie.
-if(NOT AP510_BLE_HOST STREQUAL "miniBLE" AND NOT AP510_BLE_HOST STREQUAL "cordio")
-    message(FATAL_ERROR
-        "AP510_BLE_HOST must be 'miniBLE' or 'cordio', got '${AP510_BLE_HOST}'. "
-        "A pre-existing build tree can hold a stale value of the wrong type: "
-        "reconfigure with -DAP510_BLE_HOST=miniBLE, or delete the build "
-        "directory. To build without Bluetooth use -DAP510_ENABLE_BLE=OFF.")
-endif()
+# The BLE host is fixed: miniBLE (ports/miniBLE/) only. The legacy Cordio host
+# (vendor/cordio + src/ble_peripheral.c) was removed in P3 (2026-08-16,
+# docs/BLE_MIGRATION.md) along with the old host-selection option; the miniBLE
+# branch below is unconditional.
 
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
@@ -48,8 +33,7 @@ set(VENDOR_DIR    "${CMAKE_CURRENT_LIST_DIR}/vendor")
 set(SDK_DIR       "${VENDOR_DIR}/ambiq-sdk-5.2.0")
 set(SDK_CMSIS_DIR "${SDK_DIR}/CMSIS/ARM/Include")
 set(FREERTOS_DIR  "${VENDOR_DIR}/freertos/FreeRTOSv10.5.1")
-set(CORDIO_DIR    "${VENDOR_DIR}/cordio/cordio")
-set(UECC_DIR      "${VENDOR_DIR}/uecc/uecc")
+
 set(SDK_HAL_DIR   "${SDK_DIR}/mcu/apollo510L/hal")
 set(SDK_MCU_DIR   "${SDK_DIR}/mcu/apollo510L")
 set(SDK_DEV_DIR   "${SDK_DIR}/devices")
@@ -306,42 +290,27 @@ target_link_libraries(ap510dl_template PRIVATE
 target_link_options(ap510dl_template PRIVATE "-T${LINKER_SCRIPT}")
 
 if(AP510_ENABLE_BLE)
-    if(AP510_BLE_HOST STREQUAL "miniBLE")
-        # miniBLE host (docs/BLE_MIGRATION.md §3 P0): standalone LE host +
-        # raw-register transport. No ble_peripheral.c/nsx_ble_compat.h (those
-        # are Cordio-only). Bond persistence is part of the miniBLE image
-        # (docs/BLE_MIGRATION.md §3 P2 item 4): bond_store.c holds the
-        # MRAM/PUF HAL and bond_store_core.c the host-neutral record logic,
-        # with the Cordio shim compiled out via AP510_BLE_HOST_MINI. sbrk.c is
-        # still compiled (shared block below): the app's dr_mp3 decoder needs a heap.
-        target_sources(ap510dl_template PRIVATE
-            src/ble_mini_host.c
-            src/ble_mini_kdp.c
-            src/ble_recovery.c
-            src/bond_store.c
-            src/bond_store_core.c
-            src/bond_store_format.c
-        )
-        target_link_libraries(ap510dl_template PRIVATE miniBLE)
-        target_compile_definitions(ap510dl_template PRIVATE
-            AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1 AP510_BLE_HOST_MINI=1
-        )
-    else()
-        target_sources(ap510dl_template PRIVATE
-            src/ble_peripheral.c
-            src/bond_store.c
-            src/bond_store_core.c
-            src/bond_store_format.c
-        )
-        target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)
-        target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1)
-        target_compile_options(ap510dl_template PRIVATE
-            -include "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
-        )
-    endif()
+    # miniBLE host (docs/BLE_MIGRATION.md): standalone LE host + shared
+    # transport (am_devices_510L_radio.c + OpenAMP static vrings). Bond
+    # persistence is part of the image: bond_store.c holds the MRAM/PUF HAL
+    # and bond_store_core.c the host-neutral record logic. The legacy Cordio
+    # host is removed (P3); sbrk.c below still compiles: the app's dr_mp3
+    # decoder needs a heap.
+    target_sources(ap510dl_template PRIVATE
+        src/ble_mini_host.c
+        src/ble_mini_kdp.c
+        src/ble_recovery.c
+        src/bond_store.c
+        src/bond_store_core.c
+        src/bond_store_format.c
+    )
+    target_link_libraries(ap510dl_template PRIVATE miniBLE)
+    target_compile_definitions(ap510dl_template PRIVATE
+        AP510_ENABLE_BLE=1 AP510_ENABLE_KDP=1
+    )
 
-    # sbrk provides the heap for BOTH hosts. It is not Cordio-specific: the
-    # app's dr_mp3 decoder (audio_player.c -> drmp3__malloc_default) calls
+    # sbrk provides the app heap: the dr_mp3 decoder
+    # (audio_player.c -> drmp3__malloc_default) calls
     # malloc, and without a bounded heap the newlib _sbrk writes past SRAM
     # (the miniBLE P0 image HardFaulted on exactly this). Compile directly so
     # the bounded heap wins over the prebuilt HAL's weak stub.

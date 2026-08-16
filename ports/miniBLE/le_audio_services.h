@@ -22,21 +22,21 @@
 #define LE_AUDIO_SVC_BASS 0x184F /* Broadcast Audio Scan Service */
 
 /* -- PACS characteristics -- */
-#define LE_AUDIO_CHAR_SINK_PAC              0x2BC9
-#define LE_AUDIO_CHAR_SINK_AUDIO_LOCATIONS  0x2BCA
-#define LE_AUDIO_CHAR_SOURCE_PAC            0x2BCB
+#define LE_AUDIO_CHAR_SINK_PAC 0x2BC9
+#define LE_AUDIO_CHAR_SINK_AUDIO_LOCATIONS 0x2BCA
+#define LE_AUDIO_CHAR_SOURCE_PAC 0x2BCB
 #define LE_AUDIO_CHAR_SOURCE_AUDIO_LOCATIONS 0x2BCC
-#define LE_AUDIO_CHAR_AVAILABLE_AUDIO_CTX   0x2BCD
-#define LE_AUDIO_CHAR_SUPPORTED_AUDIO_CTX   0x2BCE
+#define LE_AUDIO_CHAR_AVAILABLE_AUDIO_CTX 0x2BCD
+#define LE_AUDIO_CHAR_SUPPORTED_AUDIO_CTX 0x2BCE
 
 /* -- ASCS characteristics -- */
-#define LE_AUDIO_CHAR_SINK_ASE      0x2BC4
-#define LE_AUDIO_CHAR_SOURCE_ASE    0x2BC5
-#define LE_AUDIO_CHAR_ASE_CTRL_PT   0x2BC6
+#define LE_AUDIO_CHAR_SINK_ASE 0x2BC4
+#define LE_AUDIO_CHAR_SOURCE_ASE 0x2BC5
+#define LE_AUDIO_CHAR_ASE_CTRL_PT 0x2BC6
 
 /* -- BASS characteristics -- */
 #define LE_AUDIO_CHAR_BRCAST_SCAN_CTRL_PT 0x2BC7
-#define LE_AUDIO_CHAR_BRCAST_RECV_STATE   0x2BC8
+#define LE_AUDIO_CHAR_BRCAST_RECV_STATE 0x2BC8
 
 /* -- Audio context bit masks (ASCS v1.0 Table 4.2) -- */
 #define LE_AUDIO_CTX_UNSPECIFIED 0x0000
@@ -63,13 +63,13 @@
  *   0x03 Enabling, 0x04 Streaming, 0x05 Disabling, 0x06 Releasing.
  * Shared by le_audio_services.c (the state machine), mini_iso.c (the
  * LE CIS Established Enabling → Streaming transition) and the host tests. */
-#define ASCS_ASE_STATE_IDLE             0x00
+#define ASCS_ASE_STATE_IDLE 0x00
 #define ASCS_ASE_STATE_CODEC_CONFIGURED 0x01
-#define ASCS_ASE_STATE_QOS_CONFIGURED   0x02
-#define ASCS_ASE_STATE_ENABLING         0x03
-#define ASCS_ASE_STATE_STREAMING        0x04
-#define ASCS_ASE_STATE_DISABLING        0x05
-#define ASCS_ASE_STATE_RELEASING        0x06
+#define ASCS_ASE_STATE_QOS_CONFIGURED 0x02
+#define ASCS_ASE_STATE_ENABLING 0x03
+#define ASCS_ASE_STATE_STREAMING 0x04
+#define ASCS_ASE_STATE_DISABLING 0x05
+#define ASCS_ASE_STATE_RELEASING 0x06
 
 /* Register PACS + ASCS into the miniBLE GATT stack. Call once after
  * gatt_mini_init() and before the peripheral is connectable. */

@@ -54,8 +54,8 @@ slim contexts).
 | `worker` | implements tasks | full built-ins + web |
 | `reviewer` | code review (read-only) | read/grep/find/ls/bash |
 | `ghidra-evidence` | CM4 controller evidence, addresses | read/grep/find/ls/bash, no extensions |
-| `ble-migration` | Cordio→miniBLE migration lead | full built-ins, no extensions |
-| `verification-hil` | host tests, HIL, CI, Cordio caretaker | full built-ins, no extensions |
+| `ble-migration` | BLE host (miniBLE) migration & parity | full built-ins, no extensions |
+| `verification-hil` | host tests, HIL, CI | full built-ins, no extensions |
 | `app-runtime` | FreeRTOS/WASM/display/input | full built-ins, no extensions |
 
 Every agent ends with a **FAILURE-SUMMARY instruction**: a failing agent must

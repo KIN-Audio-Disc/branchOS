@@ -1,72 +1,73 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "smp_mini.h"
-#include "radio_mini.h"
 #include "hci_mini.h"
+#include "radio_mini.h"
 
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 
-#define SMP_CODE_PAIRING_REQ       0x01
-#define SMP_CODE_PAIRING_RSP       0x02
-#define SMP_CODE_CONFIRM           0x03
-#define SMP_CODE_RANDOM            0x04
-#define SMP_CODE_PAIRING_FAILED    0x05
-#define SMP_CODE_ENCRYPT_INFO      0x06
-#define SMP_CODE_MASTER_ID         0x07
-#define SMP_CODE_IDENTITY_INFO     0x08
-#define SMP_CODE_IDENTITY_ADDR     0x09
-#define SMP_CODE_SIGN_INFO         0x0A
-#define SMP_CODE_SECURITY_REQ      0x0B
-#define SMP_CODE_PUBLIC_KEY        0x0C
-#define SMP_CODE_DHKEY_CHECK       0x0D
-#define SMP_CODE_KEYPRESS          0x0E
+#define SMP_CODE_PAIRING_REQ 0x01
+#define SMP_CODE_PAIRING_RSP 0x02
+#define SMP_CODE_CONFIRM 0x03
+#define SMP_CODE_RANDOM 0x04
+#define SMP_CODE_PAIRING_FAILED 0x05
+#define SMP_CODE_ENCRYPT_INFO 0x06
+#define SMP_CODE_MASTER_ID 0x07
+#define SMP_CODE_IDENTITY_INFO 0x08
+#define SMP_CODE_IDENTITY_ADDR 0x09
+#define SMP_CODE_SIGN_INFO 0x0A
+#define SMP_CODE_SECURITY_REQ 0x0B
+#define SMP_CODE_PUBLIC_KEY 0x0C
+#define SMP_CODE_DHKEY_CHECK 0x0D
+#define SMP_CODE_KEYPRESS 0x0E
 
 static smp_config_t s_config;
 static smp_pairing_cb_t s_pairing_cb;
 static struct {
     uint16_t conn;
-    uint8_t  role;
-    uint8_t  tk[16];
-    uint8_t  srand[16];
-    uint8_t  mrand[16];
-    uint8_t  sconfirm[16];
-    uint8_t  mconfirm[16];
-    uint8_t  stk[16];
-    uint8_t  ltk[16];
-    uint8_t  rand[8];
+    uint8_t role;
+    uint8_t tk[16];
+    uint8_t srand[16];
+    uint8_t mrand[16];
+    uint8_t sconfirm[16];
+    uint8_t mconfirm[16];
+    uint8_t stk[16];
+    uint8_t ltk[16];
+    uint8_t rand[8];
     uint16_t ediv;
-    uint8_t  state;
-    uint8_t  pair_req[7];
+    uint8_t state;
+    uint8_t pair_req[7];
     /* Legacy key distribution state: the LTK/EDIV/RAND the responder
      * distributes (fresh random, P2 fix), the initiator's keys as received,
      * and the both-directions-complete flag that fires the pairing callback. */
-    uint8_t  peer_ltk[16];
-    uint8_t  peer_rand[8];
+    uint8_t peer_ltk[16];
+    uint8_t peer_rand[8];
     uint16_t peer_ediv;
-    uint8_t  peer_enc_info_received;
-    uint8_t  peer_master_id_received;
-    uint8_t  resp_enc_keys_sent;
-    uint8_t  pairing_done;
-    uint8_t  irk[16];      /* our IRK (bond restore via smp_mini_set_irk) */
-    uint8_t  peer_irk[16]; /* initiator's IRK (IDENTITY_INFO, received) */
+    uint8_t peer_enc_info_received;
+    uint8_t peer_master_id_received;
+    uint8_t resp_enc_keys_sent;
+    uint8_t pairing_done;
+    uint8_t irk[16];      /* our IRK (bond restore via smp_mini_set_irk) */
+    uint8_t peer_irk[16]; /* initiator's IRK (IDENTITY_INFO, received) */
     /* LE Secure Connections state */
-    bool    lesc_active;
-    bool   lesc_pub_key_sent;
-    bool   lesc_dhkey_pending;
-    uint8_t local_pub_key[64];    /* P-256 public key X||Y */
-    uint8_t peer_pub_key[64];     /* peer P-256 public key X||Y */
-    uint8_t dhkey[32];            /* derived DHKey from controller */
-    uint8_t mac_key[16];          /* from f5 */
-    uint8_t ltk_lesc[16];         /* from f5 */
-    uint8_t n_local[16];          /* local nonce for SC confirm */
-    uint8_t n_peer[16];          /* peer nonce */
+    bool lesc_active;
+    bool lesc_pub_key_sent;
+    bool lesc_dhkey_pending;
+    uint8_t local_pub_key[64]; /* P-256 public key X||Y */
+    uint8_t peer_pub_key[64];  /* peer P-256 public key X||Y */
+    uint8_t dhkey[32];         /* derived DHKey from controller */
+    uint8_t mac_key[16];       /* from f5 */
+    uint8_t ltk_lesc[16];      /* from f5 */
+    uint8_t n_local[16];       /* local nonce for SC confirm */
+    uint8_t n_peer[16];        /* peer nonce */
     uint8_t confirm_local[16];
     uint8_t confirm_peer[16];
 } s_ctx;
 
 void smp_mini_init(const smp_config_t *config) {
     memset(&s_config, 0, sizeof(s_config));
-    if (config) memcpy(&s_config, config, sizeof(s_config));
+    if (config)
+        memcpy(&s_config, config, sizeof(s_config));
     memset(&s_ctx, 0, sizeof(s_ctx));
     s_pairing_cb = NULL;
 }
@@ -76,11 +77,13 @@ void smp_mini_set_pairing_cb(smp_pairing_cb_t cb) {
 }
 
 void smp_mini_set_ltk(uint16_t conn, const uint8_t *ltk) {
-    if (s_ctx.conn == conn) memcpy(s_ctx.ltk, ltk, 16);
+    if (s_ctx.conn == conn)
+        memcpy(s_ctx.ltk, ltk, 16);
 }
 
 void smp_mini_set_irk(uint16_t conn, const uint8_t *irk) {
-    (void)conn; (void)irk;
+    (void)conn;
+    (void)irk;
 }
 
 static void smp_send(uint16_t conn, const uint8_t *data, uint16_t len) {
@@ -102,7 +105,8 @@ static int compute_confirm(const uint8_t *tk, const uint8_t *rand, uint8_t *conf
 }
 
 /* s1 function: STK generation for Legacy Just Works */
-static int compute_stk(const uint8_t *tk, const uint8_t *srand, const uint8_t *mrand, uint8_t *stk) {
+static int compute_stk(const uint8_t *tk, const uint8_t *srand, const uint8_t *mrand,
+                       uint8_t *stk) {
     uint8_t input[16];
     for (int i = 0; i < 8; i++) {
         input[i] = srand[i];
@@ -117,7 +121,8 @@ static int compute_stk(const uint8_t *tk, const uint8_t *srand, const uint8_t *m
  * ===================================================================== */
 
 static void xor_blocks(uint8_t *dst, const uint8_t *a, const uint8_t *b, int n) {
-    for (int i = 0; i < n; i++) dst[i] = a[i] ^ b[i];
+    for (int i = 0; i < n; i++)
+        dst[i] = a[i] ^ b[i];
 }
 
 static void left_shift_one(uint8_t *out, const uint8_t *in, int n) {
@@ -139,14 +144,17 @@ static void cmac_generate_subkey(const uint8_t key[16], uint8_t k1[16], uint8_t 
     aes_ecb(key, (const uint8_t[16]){0}, L);
     left_shift_one(tmp, L, 16);
     memcpy(k1, tmp, 16);
-    if (L[0] & 0x80) k1[15] ^= 0x87;
+    if (L[0] & 0x80)
+        k1[15] ^= 0x87;
     left_shift_one(tmp, k1, 16);
     memcpy(k2, tmp, 16);
-    if (k1[0] & 0x80) k2[15] ^= 0x87;
+    if (k1[0] & 0x80)
+        k2[15] ^= 0x87;
 }
 
 /* AES-CMAC-128 (RFC 4493) */
-static int aes_cmac_128(const uint8_t key[16], const uint8_t *msg, uint16_t msg_len, uint8_t out[16]) {
+static int aes_cmac_128(const uint8_t key[16], const uint8_t *msg, uint16_t msg_len,
+                        uint8_t out[16]) {
     uint8_t k1[16], k2[16], iv[16] = {0};
     int n_blocks = (msg_len + 15) / 16;
     int last_block_complete = (msg_len > 0) && (msg_len % 16 == 0);
@@ -181,8 +189,8 @@ static int aes_cmac_128(const uint8_t key[16], const uint8_t *msg, uint16_t msg_
 
 /* f4: Confirm generation — CMAC(PKx || PKy || nonce || io_cap, 0) */
 static int __attribute__((unused)) smp_f4(const uint8_t pkx[32], const uint8_t pky[32],
-                  const uint8_t nonce[16], const uint8_t io_cap[7],
-                  uint8_t out[16]) {
+                                          const uint8_t nonce[16], const uint8_t io_cap[7],
+                                          uint8_t out[16]) {
     uint8_t msg[87]; /* pkx(32) || pky(32) || nonce(16) || io_cap(7) = 87 bytes total */
     memcpy(msg, pkx, 32);
     memcpy(msg + 32, pky, 32);
@@ -194,14 +202,11 @@ static int __attribute__((unused)) smp_f4(const uint8_t pkx[32], const uint8_t p
 
 /* f5: Key derivation — DHKey + nonces + addresses → MacKey + LTK */
 static int smp_f5(const uint8_t dhkey[32], const uint8_t n1[16], const uint8_t n2[16],
-                  const uint8_t a1[6], const uint8_t a2[6],
-                  uint8_t mac_key[16], uint8_t ltk[16]) {
+                  const uint8_t a1[6], const uint8_t a2[6], uint8_t mac_key[16], uint8_t ltk[16]) {
     /* M = salt || len(H) || H || len(CMAC) || P1 || P2
      * salt = 0x6C88869760F49430D2777CE2B2E3ED2B */
-    static const uint8_t salt[16] = {
-        0x6C,0x88,0x86,0x97,0x60,0xF4,0x94,0x30,
-        0xD2,0x77,0x7C,0xE2,0xB2,0xE3,0xED,0x2B
-    };
+    static const uint8_t salt[16] = {0x6C, 0x88, 0x86, 0x97, 0x60, 0xF4, 0x94, 0x30,
+                                     0xD2, 0x77, 0x7C, 0xE2, 0xB2, 0xE3, 0xED, 0x2B};
     /* PRK = CMAC_salt(dhkey) */
     uint8_t prk[16];
     aes_cmac_128(salt, dhkey, 32, prk);
@@ -211,17 +216,31 @@ static int smp_f5(const uint8_t dhkey[32], const uint8_t n1[16], const uint8_t n
     uint8_t t1[16], t2[16];
 
     /* T1 */
-    memcpy(msg, "\x38\x10", 2); msg[2] = 0x00; msg[3] = 0x00; /* type=0x38, len=0x0000 */
-    msg[4] = 32; memcpy(msg + 5, n1, 16); memcpy(msg + 21, n2, 16);
-    memcpy(msg + 37, a1, 6); msg[43] = 0x01;
-    memcpy(msg + 44, a2, 6); msg[50] = 0x00; msg[51] = 0x01;
+    memcpy(msg, "\x38\x10", 2);
+    msg[2] = 0x00;
+    msg[3] = 0x00; /* type=0x38, len=0x0000 */
+    msg[4] = 32;
+    memcpy(msg + 5, n1, 16);
+    memcpy(msg + 21, n2, 16);
+    memcpy(msg + 37, a1, 6);
+    msg[43] = 0x01;
+    memcpy(msg + 44, a2, 6);
+    msg[50] = 0x00;
+    msg[51] = 0x01;
     aes_cmac_128(prk, msg, 52, t1);
 
     /* T2 */
-    memcpy(msg, "\x38\x10", 2); msg[2] = 0x00; msg[3] = 0x00;
-    msg[4] = 32; memcpy(msg + 5, n1, 16); memcpy(msg + 21, n2, 16);
-    memcpy(msg + 37, a2, 6); msg[43] = 0x02;
-    memcpy(msg + 44, a1, 6); msg[50] = 0x00; msg[51] = 0x01;
+    memcpy(msg, "\x38\x10", 2);
+    msg[2] = 0x00;
+    msg[3] = 0x00;
+    msg[4] = 32;
+    memcpy(msg + 5, n1, 16);
+    memcpy(msg + 21, n2, 16);
+    memcpy(msg + 37, a2, 6);
+    msg[43] = 0x02;
+    memcpy(msg + 44, a1, 6);
+    msg[50] = 0x00;
+    msg[51] = 0x01;
     aes_cmac_128(prk, msg, 52, t2);
 
     memcpy(mac_key, t1, 16);
@@ -231,9 +250,8 @@ static int smp_f5(const uint8_t dhkey[32], const uint8_t n1[16], const uint8_t n
 
 /* f6: DHKey check — CMAC(MacKey, nonces + addresses + io_cap) */
 static int smp_f6(const uint8_t mac_key[16], const uint8_t n1[16], const uint8_t n2[16],
-                  const uint8_t r1[6], const uint8_t r2[6],
-                  const uint8_t i1[7], const uint8_t i2[7],
-                  uint8_t out[16]) {
+                  const uint8_t r1[6], const uint8_t r2[6], const uint8_t i1[7],
+                  const uint8_t i2[7], uint8_t out[16]) {
     /* msg = r1||r2||i1||i2||n1||n2 */
     uint8_t msg[16 + 16 + 6 + 6 + 7 + 7];
     memcpy(msg, r1, 6);
@@ -247,8 +265,8 @@ static int smp_f6(const uint8_t mac_key[16], const uint8_t n1[16], const uint8_t
 
 /* g2: Numeric comparison — T = CMAC(PKax||PKay||Nb||Gb, 0), return 6 digits */
 static int __attribute__((unused)) smp_g2(const uint8_t pkax[32], const uint8_t pkay[32],
-                  const uint8_t nb[16], const uint8_t gb[16],
-                  uint32_t *val) {
+                                          const uint8_t nb[16], const uint8_t gb[16],
+                                          uint32_t *val) {
     uint8_t msg[96];
     memcpy(msg, pkax, 32);
     memcpy(msg + 32, pkay, 32);
@@ -256,8 +274,8 @@ static int __attribute__((unused)) smp_g2(const uint8_t pkax[32], const uint8_t 
     memcpy(msg + 80, gb, 16);
     uint8_t result[16], zero_key[16] = {0};
     aes_cmac_128(zero_key, msg, 96, result);
-    *val = ((uint32_t)result[0] << 24) | ((uint32_t)result[1] << 16) |
-           ((uint32_t)result[2] << 8) | (uint32_t)result[3];
+    *val = ((uint32_t)result[0] << 24) | ((uint32_t)result[1] << 16) | ((uint32_t)result[2] << 8) |
+           (uint32_t)result[3];
     *val %= 1000000;
     return 0;
 }
@@ -272,7 +290,8 @@ static void smp_check_pairing_done(uint16_t conn) {
         return;
     bool init_enc_done = !(s_config.init_key_dist & SMP_KEY_DIST_ENC_KEY) ||
                          (s_ctx.peer_enc_info_received && s_ctx.peer_master_id_received);
-    bool resp_enc_done = !(s_config.resp_key_dist & SMP_KEY_DIST_ENC_KEY) || s_ctx.resp_enc_keys_sent;
+    bool resp_enc_done =
+        !(s_config.resp_key_dist & SMP_KEY_DIST_ENC_KEY) || s_ctx.resp_enc_keys_sent;
     if (init_enc_done && resp_enc_done) {
         s_ctx.pairing_done = 1;
         if (s_pairing_cb)
@@ -281,7 +300,8 @@ static void smp_check_pairing_done(uint16_t conn) {
 }
 
 void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t len) {
-    if (len < 1) return;
+    if (len < 1)
+        return;
     uint8_t code = data[0];
     s_ctx.conn = conn_handle;
 
@@ -305,7 +325,10 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         break;
     }
     case SMP_CODE_CONFIRM: {
-        if (len < 17) { smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2); break; }
+        if (len < 17) {
+            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2);
+            break;
+        }
         memcpy(s_ctx.mconfirm, data + 1, 16);
         memset(s_ctx.tk, 0, 16);
         hci_le_rand(s_ctx.srand);
@@ -319,7 +342,8 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
     case SMP_CODE_RANDOM: {
         if (len < 17) {
             smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2);
-            if (s_pairing_cb) s_pairing_cb(conn_handle, SMP_ERR_INVALID_PARAM);
+            if (s_pairing_cb)
+                s_pairing_cb(conn_handle, SMP_ERR_INVALID_PARAM);
             break;
         }
         memcpy(s_ctx.mrand, data + 1, 16);
@@ -327,7 +351,8 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         compute_confirm(s_ctx.tk, s_ctx.mrand, expected_confirm);
         if (memcmp(expected_confirm, s_ctx.mconfirm, 16) != 0) {
             smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_CONFIRM_FAILED}, 2);
-            if (s_pairing_cb) s_pairing_cb(conn_handle, SMP_ERR_CONFIRM_FAILED);
+            if (s_pairing_cb)
+                s_pairing_cb(conn_handle, SMP_ERR_CONFIRM_FAILED);
             break;
         }
         uint8_t rsp[17];
@@ -379,14 +404,18 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         break;
     }
     case SMP_CODE_IDENTITY_INFO: {
-        if (len >= 17) memcpy(s_ctx.peer_irk, data + 1, 16);
+        if (len >= 17)
+            memcpy(s_ctx.peer_irk, data + 1, 16);
         break;
     }
     case SMP_CODE_IDENTITY_ADDR:
     case SMP_CODE_SIGN_INFO:
         break;
     case SMP_CODE_PUBLIC_KEY: {
-        if (len < 65) { smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2); break; }
+        if (len < 65) {
+            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_INVALID_PARAM}, 2);
+            break;
+        }
         memcpy(s_ctx.peer_pub_key, data + 1, 64);
         if (s_ctx.lesc_active && !s_ctx.lesc_pub_key_sent) {
             /* Read local P-256 public key from controller (0x2025, sync) */
@@ -404,10 +433,12 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
                 s_ctx.lesc_dhkey_pending = true;
                 hci_send_cmd(0x2026, s_ctx.peer_pub_key, 32);
             } else {
-                smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_DHKEY_FAILED}, 2);
+                smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_DHKEY_FAILED},
+                         2);
             }
         } else {
-            smp_send(conn_handle, (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_PAIRING_NOT_SUPPORTED}, 2);
+            smp_send(conn_handle,
+                     (uint8_t[]){SMP_CODE_PAIRING_FAILED, SMP_ERR_PAIRING_NOT_SUPPORTED}, 2);
         }
         break;
     }
@@ -419,8 +450,20 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
         memcpy(s_ctx.confirm_peer, data + 1, 16);
         /* Verify peer DHKey check using f6 */
         uint8_t i1[7], i2[7];
-        i1[0] = s_config.io_caps; i1[1] = 0; i1[2] = 0; i1[3] = 0; i1[4] = 0; i1[5] = 0; i1[6] = 0;
-        i2[0] = s_config.io_caps; i2[1] = 0; i2[2] = 0; i2[3] = 0; i2[4] = 0; i2[5] = 0; i2[6] = 0;
+        i1[0] = s_config.io_caps;
+        i1[1] = 0;
+        i1[2] = 0;
+        i1[3] = 0;
+        i1[4] = 0;
+        i1[5] = 0;
+        i1[6] = 0;
+        i2[0] = s_config.io_caps;
+        i2[1] = 0;
+        i2[2] = 0;
+        i2[3] = 0;
+        i2[4] = 0;
+        i2[5] = 0;
+        i2[6] = 0;
         uint8_t a1[6] = {0}, a2[6] = {0};
         uint8_t expected_dhkey_check[16];
         smp_f6(s_ctx.mac_key, s_ctx.n_local, s_ctx.n_peer, a1, a2, i1, i2, expected_dhkey_check);
@@ -451,7 +494,8 @@ void smp_mini_process_pdu(uint16_t conn_handle, const uint8_t *data, uint16_t le
     }
     case SMP_CODE_PAIRING_FAILED:
         /* Report the failure to the app; status = the peer's failure reason. */
-        if (s_pairing_cb) s_pairing_cb(conn_handle, len >= 2 ? data[1] : SMP_ERR_UNSPECIFIED);
+        if (s_pairing_cb)
+            s_pairing_cb(conn_handle, len >= 2 ? data[1] : SMP_ERR_UNSPECIFIED);
         break;
     default:
         break;
@@ -469,8 +513,7 @@ void smp_mini_handle_le_meta(uint8_t subevt, const uint8_t *data, uint16_t len) 
         if (len >= 33 && data[0] == 0) {
             memcpy(s_ctx.dhkey, data + 1, 32);
             /* Derive keys from DHKey using f5 */
-            smp_f5(s_ctx.dhkey, s_ctx.n_local, s_ctx.n_peer,
-                   (uint8_t[6]){0}, (uint8_t[6]){0},
+            smp_f5(s_ctx.dhkey, s_ctx.n_local, s_ctx.n_peer, (uint8_t[6]){0}, (uint8_t[6]){0},
                    s_ctx.mac_key, s_ctx.ltk_lesc);
         }
     }
@@ -481,19 +524,23 @@ void smp_mini_get_ltk(uint16_t conn_handle, uint8_t out_ltk[16]) {
         memcpy(out_ltk, s_ctx.ltk, 16);
 }
 
-bool smp_mini_get_keys(uint16_t conn_handle, uint8_t ltk[16], uint8_t irk[16], uint8_t key_mask[1]) {
+bool smp_mini_get_keys(uint16_t conn_handle, uint8_t ltk[16], uint8_t irk[16],
+                       uint8_t key_mask[1]) {
     if (s_ctx.conn != conn_handle)
         return false;
     static const uint8_t zero[16] = {0};
     uint8_t mask = 0;
     if (memcmp(s_ctx.ltk, zero, 16) != 0) {
-        if (ltk) memcpy(ltk, s_ctx.ltk, 16);
+        if (ltk)
+            memcpy(ltk, s_ctx.ltk, 16);
         mask |= SMP_KEY_DIST_ENC_KEY;
     }
     if (memcmp(s_ctx.irk, zero, 16) != 0) {
-        if (irk) memcpy(irk, s_ctx.irk, 16);
+        if (irk)
+            memcpy(irk, s_ctx.irk, 16);
         mask |= SMP_KEY_DIST_ID_KEY;
     }
-    if (key_mask) key_mask[0] = mask;
+    if (key_mask)
+        key_mask[0] = mask;
     return mask != 0;
 }

@@ -77,7 +77,7 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | WAMR / Gyrfalcon | **Yes** | Sandboxed UI sketch on the Gyrfalcon software rasteriser (Apollo510 NemaGFX GPU stays as rollback lever) |
 | USB / PDM / AUDA1777 / MP3 | Contracts/vendor source | Hardware backends remain to be implemented and validated |
 | PSRAM | Experimental | Driver choice is not validated for this EVB |
-| Bluetooth LE (Cordio today) | **Yes** | Default build; advertising, GATT, SMP, bond journal |
+| Bluetooth LE (miniBLE host) | **Yes** | Default build; advertising, GATT, SMP, bond journal |
 | miniBLE | Yes | Standalone host-stack port, host-tested; the target runtime host — migration in progress (see BLE_MIGRATION.md) |
 | Zephyr | **No** | This is an AmbiqSuite/NeuralSPOT-X project, not a Zephyr application |
 
@@ -161,9 +161,9 @@ is understood and deliberately bypassed.
 ├── tools/                       Flashing, debug, sync CLI, and quality utilities
 │                                (ARACHNID debug framework — see docs/ARACHNID.md)
 ├── desktop/                     Raylib companion app (KIN Sync; Devices/Library/Catalog)
-├── ports/cordio/                Bare-metal WSF scheduler, timer, and shims
+├── ports/miniBLE/               miniBLE BLE host (HCI, GATT, SMP, LE audio)
 ├── ports/miniBLE/               Standalone LE host stack (host-tested)
-├── vendor/                      Vendored Ambiq SDK, Cordio, CMSIS-DSP/NN sources
+├── vendor/                      Vendored Ambiq SDK, FreeRTOS, CMSIS-DSP/NN sources
 ├── cmake/nsx/                   Vendored NSX build glue
 ├── config/                      Tool versions and memory budgets
 ├── ghidra/                      BLE controller reverse-engineering project

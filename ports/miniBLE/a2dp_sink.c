@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /* A2DP Sink for miniBLE — implementation. */
 #include "a2dp_sink.h"
-#include "sbc.h"
 #include "avdtp.h"
-#include "sdp_client.h"
 #include "l2cap_classic.h"
+#include "sbc.h"
+#include "sdp_client.h"
 #include <string.h>
 
 static a2dp_sink_info_t s_sink;
@@ -72,19 +72,21 @@ int a2dp_sink_stop(void) {
 }
 
 void a2dp_sink_process_media(const uint8_t *data, uint16_t len) {
-    if (s_sink.state != A2DP_SINK_STREAMING || len < 1) return;
+    if (s_sink.state != A2DP_SINK_STREAMING || len < 1)
+        return;
 
     /* AVDTP media header: RTP header (12 bytes) + media payload */
-    if (len < 13) return;
+    if (len < 13)
+        return;
     const uint8_t *sbc_data = data + 13;
     int sbc_len = len - 13;
 
     /* Decode SBC frames from media payload */
     while (sbc_len > 0) {
-        int decoded = sbc_decode(&s_sbc, sbc_data, sbc_len,
-                                  s_pcm_buf + s_pcm_len,
-                                  SBC_MAX_PCM_SAMPLES - s_pcm_len);
-        if (decoded <= 0) break;
+        int decoded = sbc_decode(&s_sbc, sbc_data, sbc_len, s_pcm_buf + s_pcm_len,
+                                 SBC_MAX_PCM_SAMPLES - s_pcm_len);
+        if (decoded <= 0)
+            break;
 
         s_pcm_len += decoded * s_sbc.channels;
         s_sink.frames_received++;

@@ -4,18 +4,18 @@
 #ifndef MINI_ISO_H
 #define MINI_ISO_H
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
-#define MINI_ISO_SDU_SLOTS    4
-#define MINI_ISO_SDU_MAX_LEN  256
+#define MINI_ISO_SDU_SLOTS 4
+#define MINI_ISO_SDU_MAX_LEN 256
 
 /* SDU reassembly ring — bounded, no malloc. */
 typedef struct {
     uint16_t conn_handle;
     uint16_t len;
-    uint8_t  data[MINI_ISO_SDU_MAX_LEN];
-    bool     in_use;
+    uint8_t data[MINI_ISO_SDU_MAX_LEN];
+    bool in_use;
 } mini_iso_sdu_t;
 
 void mini_iso_init(void);

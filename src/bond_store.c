@@ -11,18 +11,6 @@
 #include "bond_store_core.h"
 #include "bond_store_format.h"
 
-#if !defined(AP510_BLE_HOST_MINI)
-/*
- * Cordio-only pieces: restoring records into Cordio's app database and the
- * ns-ble -> ap510_bond_evt_t compat shim. The miniBLE image links this file
- * too (bond persistence is part of the miniBLE build), so everything Cordio
- * is compiled out there.
- */
-#include "app_db.h"
-#include "dm_api.h"
-#include "ns_ble.h"
-#endif
-
 /*
  * One slot per 8 KB MRAM erase sector, both inside writable MRAM.
  *
@@ -64,53 +52,6 @@ static bool slot_is_erased(const uint8_t *slot) {
     }
     return true;
 }
-
-#if !defined(AP510_BLE_HOST_MINI)
-static void set_key(appDbHdl_t handle, uint8_t type, const dmSecKey_t *key, uint8_t sec_level) {
-    dmSecKeyIndEvt_t event;
-    memset(&event, 0, sizeof(event));
-    event.type = type;
-    event.secLevel = sec_level;
-    event.encKeyLen = SMP_KEY_LEN;
-    event.keyData = *key;
-    AppDbSetKey(handle, &event);
-}
-
-static void restore_record(const ap510_bond_record_t *record) {
-    if ((record->valid == 0U) || (record->key_mask == 0U) ||
-        ((record->key_mask & (uint8_t)~AP510_BOND_DISK_KEY_MASK) != 0U)) {
-        return;
-    }
-
-    appDbHdl_t handle = AppDbNewRecord(record->addr_type, (uint8_t *)record->peer_addr, FALSE);
-    dmSecKey_t key;
-    memset(&key, 0, sizeof(key));
-
-    if ((record->key_mask & AP510_BOND_DISK_KEY_LOCAL_LTK) != 0U) {
-        memcpy(&key.ltk, &record->local_ltk, sizeof(key.ltk));
-        set_key(handle, DM_KEY_LOCAL_LTK, &key, record->local_ltk_sec_level);
-    }
-    if ((record->key_mask & AP510_BOND_DISK_KEY_PEER_LTK) != 0U) {
-        memcpy(&key.ltk, &record->peer_ltk, sizeof(key.ltk));
-        set_key(handle, DM_KEY_PEER_LTK, &key, record->peer_ltk_sec_level);
-    }
-    if ((record->key_mask & AP510_BOND_DISK_KEY_IRK) != 0U) {
-        memcpy(&key.irk, &record->peer_irk, sizeof(key.irk));
-        set_key(handle, DM_KEY_IRK, &key, DM_SEC_LEVEL_NONE);
-    }
-    if ((record->key_mask & AP510_BOND_DISK_KEY_CSRK) != 0U) {
-        memcpy(&key.csrk, &record->peer_csrk, sizeof(key.csrk));
-        set_key(handle, DM_KEY_CSRK, &key, DM_SEC_LEVEL_NONE);
-    }
-
-    AppDbValidateRecord(handle, record->key_mask);
-    for (uint16_t index = 0U; index < AP510_BOND_NUM_CCCD; ++index) {
-        AppDbSetCccTblValue(handle, index, record->ccc[index]);
-    }
-    AppDbSetPeerAddrRes(handle, record->peer_addr_res);
-    AppDbSetPeerSignCounter(handle, record->peer_sign_counter);
-}
-#endif
 
 /*
  * Where the last persist failed, and what the HAL said.
@@ -333,13 +274,6 @@ ap510_bond_store_status_t ap510_bond_store_init(void) {
         s_last_status = persist_first_identity();
     }
 
-#if !defined(AP510_BLE_HOST_MINI)
-    DmSecSetLocalIrk(s_database.local_irk);
-    DmSecSetLocalCsrk(s_database.local_csrk);
-    for (size_t index = 0U; index < AP510_BOND_NUM_RECS; ++index) {
-        restore_record(&s_database.records[index]);
-    }
-#endif
     s_last_status = AP510_BOND_STORE_OK;
     return s_last_status;
 }
@@ -367,75 +301,3 @@ bool ap510_bond_store_get_ltk(const uint8_t peer_addr[6], uint8_t peer_addr_type
 ap510_bond_store_status_t ap510_bond_store_last_status(void) {
     return s_last_status;
 }
-
-#if !defined(AP510_BLE_HOST_MINI)
-/*
- * Cordio compat shim: map ns-ble security/CCC events to ap510_bond_evt_t so
- * the Cordio build (ble_peripheral.c) keeps feeding the store. The ns-ble
- * event carries no key material, so the peer address and keys are read from
- * Cordio's connection and app-database state — the same sources the old
- * capture_record() used. The journal format and the record layout are
- * untouched.
- */
-void ap510_bond_store_handle_event(const ns_ble_event_t *event) {
-    if (event == NULL) {
-        return;
-    }
-
-    ap510_bond_evt_t evt;
-    memset(&evt, 0, sizeof(evt));
-    if ((event->type == NS_BLE_EVENT_SECURITY_UPDATED) && (event->status == HCI_SUCCESS)) {
-        evt.type = AP510_BOND_EVT_PAIRING_COMPLETE;
-    } else if (event->type == NS_BLE_EVENT_CCC_CHANGED) {
-        evt.type = AP510_BOND_EVT_CCC_CHANGED;
-        evt.ccc_value = event->value1;
-    } else {
-        return;
-    }
-    evt.status = event->status;
-    evt.conn_handle = event->connId;
-
-    const appDbHdl_t handle = AppDbGetHdl(event->connId);
-    if (handle != APP_DB_HDL_NONE) {
-        uint8_t sec_level = DM_SEC_LEVEL_NONE;
-        dmSecKey_t *peer_ltk = AppDbGetKey(handle, DM_KEY_PEER_LTK, &sec_level);
-        dmSecKey_t *peer_irk = AppDbGetKey(handle, DM_KEY_IRK, NULL);
-        dmSecKey_t *peer_csrk = AppDbGetKey(handle, DM_KEY_CSRK, NULL);
-
-        bdAddr_t peer_address;
-        BdaCpy(peer_address, DmConnPeerAddr(event->connId));
-        evt.peer_addr_type = DmConnPeerAddrType(event->connId);
-        if (peer_irk != NULL) {
-            /* Identity address wins: AppDbSetKey stores the record under the
-             * IRK's identity address, exactly like the old capture_record(). */
-            BdaCpy(peer_address, peer_irk->irk.bdAddr);
-            evt.peer_addr_type = peer_irk->irk.addrType;
-        }
-        memcpy(evt.peer_addr, peer_address, sizeof(evt.peer_addr));
-
-        /* The old capture_record() copied the whole CCC table into the record
-         * at pairing time; the host-neutral event carries ccc[0] only, so
-         * carry that slot here to keep the persisted subscription state
-         * current even when no CCC write follows the pairing. */
-        uint16_t *ccc = AppDbGetCccTbl(handle);
-        if (ccc != NULL) {
-            evt.ccc_value = ccc[0];
-        }
-
-        if (peer_ltk != NULL) {
-            evt.keys.key_mask |= AP510_BOND_KEY_PEER_LTK;
-            memcpy(evt.keys.ltk, peer_ltk->ltk.key, sizeof(evt.keys.ltk));
-        }
-        if (peer_irk != NULL) {
-            evt.keys.key_mask |= AP510_BOND_KEY_IRK;
-            memcpy(evt.keys.irk, peer_irk->irk.key, sizeof(evt.keys.irk));
-        }
-        if (peer_csrk != NULL) {
-            evt.keys.key_mask |= AP510_BOND_KEY_CSRK;
-            memcpy(evt.keys.csrk, peer_csrk->csrk.key, sizeof(evt.keys.csrk));
-        }
-    }
-
-    ap510_bond_store_handle_evt(&evt);
-}
-#endif

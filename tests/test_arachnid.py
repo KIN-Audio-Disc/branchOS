@@ -704,9 +704,7 @@ class BleImageGuardTests(unittest.TestCase):
         self.assertTrue(
             arachnid.is_ble_image("/repo/build/gcc-release-ble-miniBLE/ap510dl_template")
         )
-        self.assertTrue(
-            arachnid.is_ble_image("/repo/build/gcc-release-ble-cordio/ap510dl_template")
-        )
+        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/ap510dl_template"))
 
     def test_creative_path_is_not_ble(self):
         self.assertFalse(arachnid.is_ble_image("/repo/build/gcc-release/ap510dl_template"))
@@ -785,7 +783,7 @@ class HealthVerdictLineTests(unittest.TestCase):
     """The machine-readable OK/FAIL line `arachnid health` feeds back."""
 
     def test_healthy_prints_ok(self):
-        output = "[12:00:01] HEALTHY (KIN Media, rssi=-45) | host=Cordio host_adv=1 ...\n"
+        output = "[12:00:01] HEALTHY (KIN Media, rssi=-45) | host=miniBLE host_adv=1 ...\n"
         self.assertEqual(arachnid.health_verdict_line(output), "ARACHNID-HEALTH: OK")
 
     def test_wedged_prints_fail(self):
@@ -1083,85 +1081,45 @@ class BleIdsGeneratorTests(unittest.TestCase):
         self.assertNotIn('deviceName = "AP510DL-BLE"', text)
 
 
-class BleHostDefaultAgreementTests(unittest.TestCase):
-    """F-09: the BLE_HOST default must agree across all three build configs.
+class BleHostFixedTests(unittest.TestCase):
+    """F-09 (post-Cordio): the BLE host is FIXED to miniBLE everywhere.
 
-    Makefile (BLE_HOST ?= miniBLE), CMakeLists.txt
-    (set(AP510_BLE_HOST "miniBLE" CACHE STRING ...)) and the
-    cmake/Bluetooth.cmake doc comment all name the default host stack;
-    flipping one without the others silently changes what `make build-ble`
-    vs plain CMake builds, so the three are pinned equal here.
+    The make/CMake host knob (BLE_HOST ?= / AP510_BLE_HOST CACHE) was removed
+    with the legacy host (P3, 2026-08-16). This pins the absence: no host
+    selection option may reappear in the Makefile, CMakeLists.txt or
+    cmake/Bluetooth.cmake — re-introducing the knob is a drift hazard.
     """
 
-    def test_ble_host_defaults_agree_everywhere(self):
+    def test_no_ble_host_knob_anywhere(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         bluetooth = (ROOT / "cmake" / "Bluetooth.cmake").read_text(encoding="utf-8")
-
-        make_default = re.search(r"^BLE_HOST \?= (\w+)", makefile, re.MULTILINE)
-        cmake_default = re.search(r'set\(AP510_BLE_HOST "(\w+)" CACHE STRING', cmake)
-        doc_default = re.search(r'default "(\w+)"', bluetooth)
-
-        self.assertIsNotNone(make_default, "Makefile BLE_HOST ?= default missing")
-        self.assertIsNotNone(cmake_default, "CMakeLists.txt AP510_BLE_HOST default missing")
-        self.assertIsNotNone(doc_default, "cmake/Bluetooth.cmake default comment missing")
-
-        defaults = {make_default.group(1), cmake_default.group(1), doc_default.group(1)}
-        self.assertEqual(defaults, {"miniBLE"})
+        self.assertNotRegex(makefile, r"^BLE_HOST", "BLE_HOST knob removed with Cordio")
+        self.assertNotIn("AP510_BLE_HOST", cmake, "host option removed with Cordio")
+        self.assertNotIn("cordio", bluetooth.lower(), "no legacy host in Bluetooth.cmake")
 
 
-class ConnectionParameterParityTests(unittest.TestCase):
-    """F-15/F-12: connection parameters and notify periods, C<->C and C<->Python.
+class MiniBLEConnectionParameterTests(unittest.TestCase):
+    """F-15 (post-Cordio): miniBLE connection parameters match the spec.
 
-    ports/miniBLE/conn_mini.h documents "connection-parameter parity with
-    src/ble_peripheral.c s_connection_config" and tools/ble_probe.py mirrors
-    the notify periods — all paired by comment until now. These tests parse
-    the actual constants at both sites and assert they are equal, so a drift
-    on either side fails CI instead of relying on comment discipline.
+    The parity partner (src/ble_peripheral.c s_connection_config) was removed
+    with the Cordio host (P3, 2026-08-16); conn_mini.h is the only definition
+    now, so this pins it against the documented targets (BLE_MIGRATION §2.7:
+    15-30 ms preferred interval = 12-24 x 1.25 ms, slave latency 0,
+    supervision timeout 600).
     """
 
-    @staticmethod
-    def _define_value(source, name):
+    def _assert_define(self, source, name, expected):
         match = re.search(rf"#define\s+{name}\s+(\d+)", source)
-        if match is None:
-            raise AssertionError(f"#define {name} not found")
-        return int(match.group(1))
+        self.assertIsNotNone(match, f"#define {name} not found")
+        self.assertEqual(int(match.group(1)), expected, name)
 
-    @staticmethod
-    def _struct_field(source, field):
-        match = re.search(rf"\.{field}\s*=\s*(0x[0-9A-Fa-f]+|\d+)", source)
-        if match is None:
-            raise AssertionError(f"s_connection_config.{field} not found")
-        return int(match.group(1), 0)
-
-    def test_conn_mini_parameters_match_ble_peripheral(self):
-        peripheral = (ROOT / "src" / "ble_peripheral.c").read_text(encoding="utf-8")
-        conn_mini = (ROOT / "ports" / "miniBLE" / "conn_mini.h").read_text(encoding="utf-8")
-        pairs = (
-            ("CONN_MINI_INTERVAL_MIN", "connIntervalMin"),
-            ("CONN_MINI_INTERVAL_MAX", "connIntervalMax"),
-            ("CONN_MINI_SLAVE_LATENCY", "connLatency"),
-            ("CONN_MINI_SUP_TIMEOUT", "supervisionTimeout"),
-            ("CONN_MINI_TX_OCTETS", "dataLenTxOctets"),
-            ("CONN_MINI_TX_TIME", "dataLenTxTime"),
-        )
-        for define, field in pairs:
-            self.assertEqual(
-                self._define_value(conn_mini, define),
-                self._struct_field(peripheral, field),
-                msg=f"{define} vs s_connection_config.{field}",
-            )
-
-    def test_notify_periods_match_ble_probe(self):
-        peripheral = (ROOT / "src" / "ble_peripheral.c").read_text(encoding="utf-8")
-        self.assertEqual(
-            self._define_value(peripheral, "AP510_KDP_NOTIFY_PERIOD_MS"),
-            int(ble_probe.NOTIFY_PERIOD_MS),
-        )
-        self.assertEqual(
-            self._define_value(peripheral, "AP510_STATUS_NOTIFY_PERIOD_MS"),
-            int(ble_probe.STATUS_NOTIFY_PERIOD_MS),
-        )
+    def test_mini_conn_parameters_are_on_target(self):
+        source = (ROOT / "ports" / "miniBLE" / "conn_mini.h").read_text(encoding="utf-8")
+        self._assert_define(source, "CONN_MINI_INTERVAL_MIN", 12)
+        self._assert_define(source, "CONN_MINI_INTERVAL_MAX", 24)
+        self._assert_define(source, "CONN_MINI_SLAVE_LATENCY", 0)
+        self._assert_define(source, "CONN_MINI_SUP_TIMEOUT", 600)
 
 
 class CdcProtocolTests(unittest.TestCase):

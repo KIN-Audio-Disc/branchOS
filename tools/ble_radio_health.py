@@ -140,12 +140,11 @@ def verdict(host_advertising, on_air, connectable=None, connections=0):
 
 
 def m55_state(jlink):
-    """Safe M55 SRAM reads: returns the host-side bring-up state.
-
-    Prefers the miniBLE image's exported g_mini_ble_health struct (present in
-    every miniBLE build since the P2 diagnostics work); falls back to the
-    Cordio-era symbols (s_advertising, hciEvtStats, s_conn_drops, ...) for the
-    pre-migration image. Returns the dict of the host that actually resolved.
+    """Safe M55 SRAM read of the miniBLE host's exported g_mini_ble_health
+    struct (present in every miniBLE build). The Cordio-era fallback
+    (s_advertising / hciEvtStats / s_conn_*) was removed with the legacy host
+    (P3, 2026-08-16); an image without the symbol is reported as an all-minus
+    state rather than crashed on.
     """
     try:
         raw = bytes(
@@ -153,60 +152,26 @@ def m55_state(jlink):
         )
         return parse_mini_health(raw)
     except Exception:
-        pass
-    try:
-        adv = jlink.memory_read(symbol_address(ELF, "s_advertising"), 1)[0]
-    except Exception:
-        adv = -1
-    try:
-        stage = jlink.memory_read(symbol_address(ELF, "s_ble_diag_stage"), 4)[0]
-    except Exception:
-        stage = -1
-    try:
-        stats = bytes(jlink.memory_read(symbol_address(ELF, "hciEvtStats"), 24))
-        cmd_cmpl = int.from_bytes(stats[6:8], "little")
-        le_meta = int.from_bytes(stats[18:20], "little")
-    except Exception:
-        cmd_cmpl = le_meta = -1
-
-    # CONN_DROP preventive-recovery counters (2026-08-12, docs/BLE_RADIO_RECOVERY.md
-    # §6.1). Optional: older images without them read as -1 and the tool still runs.
-    # s_conn_drop_streak is uint8_t; the drop/reset counters are uint32_t.
-    def u32(name):
-        try:
-            return int.from_bytes(jlink.memory_read(symbol_address(ELF, name), 4), "little")
-        except Exception:
-            return -1
-
-    def u8(name):
-        try:
-            return jlink.memory_read(symbol_address(ELF, name), 1)[0]
-        except Exception:
-            return -1
-
-    state = {
-        "advertising": adv,
-        "diag_stage": stage,
-        "cmd_cmpl": cmd_cmpl,
-        "le_meta": le_meta,
-        "conn_drops": u32("s_conn_drops"),
-        "conn_streak": u8("s_conn_drop_streak"),
-        "conn_resets": u32("s_controller_resets"),
-        # Half-open-connection wedge (§6.3): s_connections > 0 while the device
-        # is invisible means the controller never reported the link loss.
-        # s_conn_stale_resets is the subset of conn_resets the connection-stale
-        # watchdog caused; it climbing across cycles is the proof the device is
-        # self-healing instead of needing a power cycle.
-        "connections": u32("s_connections"),
-        "stale_resets": u32("s_conn_stale_resets"),
-        # Controller-liveness watchdog (§6.4). Non-zero means the CM4 stopped
-        # answering HCI commands entirely — the one wedge form no DmDevReset
-        # recovers, so this climbing is the signal to power cycle rather than
-        # to keep retrying.
-        "hci_wedges": u32("s_hci_wedge_count"),
-        "host_kind": "Cordio",
-    }
-    return state
+        return {
+            "advertising": -1,
+            "diag_stage": -1,
+            "cmd_cmpl": -1,
+            "le_meta": -1,
+            "conn_drops": -1,
+            "disconnects": -1,
+            "conn_streak": -1,
+            "conn_resets": -1,
+            "connections": -1,
+            "stale_resets": -1,
+            "hci_wedges": -1,
+            "hci_events": -1,
+            "hci_err": -1,
+            "evt_dropped": -1,
+            "ltk": -1,
+            "opens": -1,
+            "drops": -1,
+            "host_kind": "miniBLE",
+        }
 
 
 def ble_scan(timeout=8.0):

@@ -11,8 +11,9 @@ and debugging.
 **Engineering.** A deterministic, no-malloc FreeRTOS runtime in a 1.07 MiB app
 partition. A WAMR WASM sketch drives the UI through a tiny native API onto
 NemaGFX (RGB565, 30 Hz); CMSIS-DSP/NN and heliaAOT cover the audio DSP path; a
-Cordio BLE host talks over OpenAMP/RPMsg to the installed CM4 controller — the
-binary this repo reverse-engineers in Ghidra. KDP is a display-list protocol
+miniBLE BLE host talks over OpenAMP/RPMsg to the installed CM4 controller — the
+binary this repo reverse-engineers in Ghidra (the legacy Cordio host was removed
+in P3, 2026-08-16). KDP is a display-list protocol
 that streams the 240×240 UI over BLE (~200 bytes/frame, not the 115 KB a
 framebuffer would need) — a development mirror, not a product feature.
 Development companions: **KIN Sync** (raylib desktop app) and **KINView**

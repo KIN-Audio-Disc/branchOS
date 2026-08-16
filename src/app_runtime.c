@@ -12,7 +12,7 @@
 #endif
 #include "audio_player.h"
 #include "audio_service.h"
-#include "ble_peripheral.h"
+#include "ble_host.h"
 #include "cdc_protocol.h"
 #include "cover_art.h"
 #include "coverflow_ui.h"
@@ -40,19 +40,10 @@
 #include "timers.h"
 #include "wasm_engine.h"
 
-#if defined(AP510_BLE_HOST_MINI)
-/* miniBLE host (AP510_BLE_HOST=miniBLE): standalone LE host + raw-register
- * transport — no Cordio/WSF/ns-ble headers or symbols in this image. */
+/* miniBLE host: standalone LE host — no Cordio/WSF/ns-ble headers or symbols
+ * in this image (the legacy Cordio host is removed, P3). */
 #include "ble_mini_host.h"
 #include "miniBLE.h"
-#else
-/* Cordio headers are not self-contained; wsf_types.h must come first. */
-/* clang-format off */
-#include "wsf_types.h"
-#include "wsf_os.h"
-#include "wsf_timer.h"
-/* clang-format on */
-#endif
 
 /*
  * Task topology (priority high → low):
@@ -475,7 +466,7 @@ static void render_frame(void) {
         unsigned int ble_stale;
         s_last_render_log = g_frame_count;
         /* Both hosts implement the same ap510_ble_* recovery API now: the
-         * Cordio statics in ble_peripheral.c, and src/ble_recovery.c via
+         * (former Cordio statics) and src/ble_recovery.c via
          * ble_mini_host.c for miniBLE. The miniBLE image used to report
          * hardcoded zeros here. */
         ble_conn = (unsigned int)ap510_ble_connection_count();
@@ -553,36 +544,23 @@ static void ble_task(void *context) {
 
     kdp_stream_init(APP_INITIAL_ATT_MTU);
 
-#if defined(AP510_BLE_HOST_MINI)
-    /* miniBLE host (P0): init + start the advertising-only profile; the
-     * ADV_STARTED callback prints the HIL marker. */
+    /* miniBLE host: init + start advertising; the ADV_STARTED callback
+     * prints the HIL marker. (The legacy Cordio host is removed, P3.) */
     g_ble_ok = (ble_mini_host_init() == 0);
     if (g_ble_ok) {
         printf("[INFO] BLE up; advertising as %s\r\n", BLE_MINI_HOST_NAME);
     } else {
         printf("[ERROR] BLE init failed; continuing without BLE\r\n");
     }
-#else
-    g_ble_ok = (ap510_ble_init() == AP510_BLE_OK);
-    if (g_ble_ok) {
-        printf("[INFO] BLE up; KDP mirror advertising\r\n");
-    } else {
-        printf("[ERROR] BLE init failed; continuing without the mirror\r\n");
-    }
-#endif
 
     for (;;) {
         if (g_ble_ok) {
-#if defined(AP510_BLE_HOST_MINI)
             mini_ble_poll();
             /* P1 KDP drain: batched notify + back-pressure (ble_mini_kdp.c).
              * Runs after the radio poll so a CCCD subscribe or MTU exchange
              * processed above takes effect this same iteration. */
             ble_mini_host_poll();
             mini_ble_idle();
-#else
-            ap510_ble_poll();
-#endif
         }
         /*
          * One tick of slack. Timers have millisecond resolution and the

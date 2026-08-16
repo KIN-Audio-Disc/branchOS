@@ -21,9 +21,20 @@ void sdp_client_init(void) {
 static int encode_data_elem_header(uint8_t *buf, uint8_t type, uint32_t size) {
     /* Type: 0=Nil, 1=Uint, 2=Int, 3=UUID, 5=String, 6=Bool, 7=Seq, 8=Alt, 9=URL */
     /* Size descriptors: 0=1B, 1=2B, 2=4B, 3=8B, 4=16B, 5=next byte, 6=next 2B, 7=next 4B */
-    if (size <= 1) { buf[0] = (type << 3) | 0; return 1; }
-    if (size <= 2) { buf[0] = (type << 3) | 1; buf[1] = size; return 2; }
-    if (size <= 4) { buf[0] = (type << 3) | 2; buf[1] = size; return 2; }
+    if (size <= 1) {
+        buf[0] = (type << 3) | 0;
+        return 1;
+    }
+    if (size <= 2) {
+        buf[0] = (type << 3) | 1;
+        buf[1] = size;
+        return 2;
+    }
+    if (size <= 4) {
+        buf[0] = (type << 3) | 2;
+        buf[1] = size;
+        return 2;
+    }
     /* Use next-byte size descriptor */
     buf[0] = (type << 3) | 5;
     buf[1] = size;
@@ -64,7 +75,8 @@ int sdp_discover_services(uint16_t handle) {
     int n = 0;
 
     /* Transaction ID (2 bytes) */
-    sdp_payload[n++] = 0x00; sdp_payload[n++] = 0x01;
+    sdp_payload[n++] = 0x00;
+    sdp_payload[n++] = 0x01;
 
     /* Parameter Length (2 bytes) — filled in later */
     int param_len_offset = n;
@@ -84,7 +96,8 @@ int sdp_discover_services(uint16_t handle) {
     n += pn;
 
     /* MaximumAttributeByteCount (2 bytes) */
-    sdp_payload[n++] = 0x00; sdp_payload[n++] = 0x40; /* 1024 bytes */
+    sdp_payload[n++] = 0x00;
+    sdp_payload[n++] = 0x40; /* 1024 bytes */
 
     /* AttributeIDList: sequence of uint32 values */
     uint8_t attr_list[32];
@@ -109,7 +122,8 @@ int sdp_discover_services(uint16_t handle) {
     /* Build SDP PDU: PDU ID (1) + Transaction ID (2) + Param Length (2) + params */
     uint8_t sdp_pdu[4 + n];
     sdp_pdu[0] = SDP_PDU_SERVICE_SEARCH_ATTR_REQ; /* PDU ID */
-    sdp_pdu[1] = 0x00; sdp_pdu[2] = 0x01; /* Transaction ID */
+    sdp_pdu[1] = 0x00;
+    sdp_pdu[2] = 0x01; /* Transaction ID */
     uint16_t pdu_param_len = n;
     sdp_pdu[3] = pdu_param_len & 0xFF;
     sdp_pdu[4] = (pdu_param_len >> 8) & 0xFF;
@@ -129,7 +143,8 @@ int sdp_find_a2dp_sink(uint16_t handle, sdp_service_result_t *result) {
     for (int i = 0; i < s_result_count; i++) {
         if (s_results[i].service_uuid == SDP_UUID_A2DP_SINK ||
             s_results[i].service_uuid == SDP_UUID_A2DP) {
-            if (result) *result = s_results[i];
+            if (result)
+                *result = s_results[i];
             return 0;
         }
     }
@@ -141,7 +156,8 @@ int sdp_find_avrcp_target(uint16_t handle, sdp_service_result_t *result) {
     for (int i = 0; i < s_result_count; i++) {
         if (s_results[i].service_uuid == SDP_UUID_AVRCP_TG ||
             s_results[i].service_uuid == SDP_UUID_AVRCP) {
-            if (result) *result = s_results[i];
+            if (result)
+                *result = s_results[i];
             return 0;
         }
     }

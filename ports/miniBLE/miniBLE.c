@@ -4,8 +4,8 @@
  * library's include paths stop at ports/miniBLE + the transport, so this is a
  * relative include into src/ — the same reach the desktop decoder uses
  * (desktop/kdp_v2_decoder.h includes ../src/kdp_protocol_table.inc). */
-#include "../src/ble_ids.h"
 #include "miniBLE.h"
+#include "../src/ble_ids.h"
 #include "avdtp.h"
 #include "avrcp_target.h"
 #include "conn_mini.h"

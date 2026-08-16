@@ -40,7 +40,7 @@
 #include "kin_font.h"
 #include "nsx_mem.h"
 #if defined(AP510_ENABLE_KDP) && defined(AP510_ENABLE_BLE)
-#include "ble_peripheral.h"
+#include "ble_host.h"
 #endif
 
 /*

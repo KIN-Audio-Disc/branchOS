@@ -7,11 +7,11 @@
 #   tests/run_suite.sh [OPTIONS]
 #
 # Options:
-#   --quick          Skip slow tests (miniBLE, wsf_os)
+#   --quick          Skip slow tests (miniBLE)
 #   --full           Run everything (default)
 #   --audio          Audio tests only (tape_start, audio_dsp, audio_pipeline,
 #                    cmsis_dsp_smoke, audio_cmd_aot)
-#   --ble            BLE tests only (miniBLE, ble_gatt, wsf_timer, wsf_os)
+#   --ble            BLE tests only (miniBLE, ble_gatt)
 #   --kdp            KDP tests only (kdp_encoder, kdp_transport)
 #   --core           Core infra tests only (bond_store, native_mailbox,
 #                    library_manager, kin_input, id3, kin_catalog_format)

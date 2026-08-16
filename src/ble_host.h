@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-#ifndef AP510_BLE_PERIPHERAL_H
-#define AP510_BLE_PERIPHERAL_H
+#ifndef AP510_BLE_HOST_H
+#define AP510_BLE_HOST_H
 
 /* BLE device identity (names + UUIDs), single-sourced from tools/ble_ids.py
  * (docs/AUDIT_ARCH_DRAFT.md findings F-06/F-07) via src/ble_ids.h. */
@@ -23,7 +23,7 @@ uint32_t ap510_ble_connection_count(void);
 void ap510_ble_print_diagnostics(void);
 
 /* Boot diagnostic: stage of ap510_ble_init() that failed (0=ok, see
- * ble_peripheral.c), probe-readable when SWO is unavailable. */
+ * the host init (ble_mini_host.c), probe-readable when SWO is unavailable. */
 int ap510_ble_diag_stage(void);
 int ap510_ble_diag_status(void);
 

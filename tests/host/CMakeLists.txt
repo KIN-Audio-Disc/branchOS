@@ -63,10 +63,6 @@ add_executable(test_bond_store_host
     "${PROJECT_ROOT}/tests/test_bond_store_host.c"
 )
 target_include_directories(test_bond_store_host PRIVATE "${PROJECT_ROOT}/src")
-# The host test exercises the host-neutral core; AP510_BLE_HOST_MINI keeps
-# bond_store.h from pulling the ns-ble/Cordio shim declaration into the host
-# build (miniBLE image parity).
-target_compile_definitions(test_bond_store_host PRIVATE AP510_BLE_HOST_MINI=1)
 add_executable(test_native_mailbox
     "${PROJECT_ROOT}/src/native_mailbox.c"
     "${PROJECT_ROOT}/tests/test_native_mailbox.c"
@@ -100,8 +96,6 @@ add_executable(test_ble_recovery
     "${PROJECT_ROOT}/tests/test_ble_recovery.c"
 )
 target_include_directories(test_ble_recovery PRIVATE "${PROJECT_ROOT}/src")
-set(CORDIO_WSF_ROOT
-    "${PROJECT_ROOT}/vendor/cordio/cordio/wsf")
 add_executable(test_id3
     "${PROJECT_ROOT}/src/id3.c"
     "${PROJECT_ROOT}/tests/test_id3.c"
@@ -113,29 +107,6 @@ add_executable(test_kin_catalog_format
     "${PROJECT_ROOT}/tests/test_kin_catalog_format.c"
 )
 target_include_directories(test_kin_catalog_format PRIVATE "${PROJECT_ROOT}/src")
-
-add_executable(test_wsf_timer
-    "${PROJECT_ROOT}/ports/cordio/wsf_timer.c"
-    "${PROJECT_ROOT}/tests/test_wsf_timer.c"
-    "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c"
-)
-target_include_directories(test_wsf_timer PRIVATE
-    "${PROJECT_ROOT}/tests/host/stubs"
-    "${PROJECT_ROOT}/ports/cordio"
-    "${CORDIO_WSF_ROOT}/include"
-    "${CORDIO_WSF_ROOT}/sources/port/freertos"
-)
-add_executable(test_wsf_os
-    "${PROJECT_ROOT}/ports/cordio/wsf_os.c"
-    "${PROJECT_ROOT}/tests/test_wsf_os.c"
-)
-target_include_directories(test_wsf_os PRIVATE
-    "${PROJECT_ROOT}/tests/host/stubs"
-    "${CORDIO_WSF_ROOT}/include"
-    "${CORDIO_WSF_ROOT}/sources"
-    "${CORDIO_WSF_ROOT}/sources/port/freertos"
-)
-
 add_executable(test_miniBLE
     "${PROJECT_ROOT}/ports/miniBLE/hci_mini.c"
     "${PROJECT_ROOT}/ports/miniBLE/gatt_mini.c"
@@ -557,8 +528,6 @@ set(HOST_TEST_TARGETS
     test_kin_input
     test_id3
     test_kin_catalog_format
-    test_wsf_timer
-    test_wsf_os
     test_miniBLE
     test_audio_cmd_aot
     test_kdp_v2_fixtures
@@ -682,8 +651,6 @@ kin_host_test(kin_input test_kin_input core)
 kin_host_test(ble_recovery test_ble_recovery ble)
 kin_host_test(id3 test_id3 core)
 kin_host_test(kin_catalog_format test_kin_catalog_format core)
-kin_host_test(wsf_timer test_wsf_timer ble)
-kin_host_test(wsf_os test_wsf_os "ble;slow")
 kin_host_test(audio_cmd_aot test_audio_cmd_aot audio)
 kin_host_test(kdp_v2_fixtures test_kdp_v2_fixtures kdp)
 kin_host_test(gyrfalcon_core test_gyrfalcon_core kdp)
