@@ -1,5 +1,26 @@
 # Architecture
 
+## System map (canonical inventory)
+
+The product is eight systems, each with one owner agent in `.pi/agents/` and
+(since the 2026-08-16 audit) one definition of its constants:
+
+| # | System | Role | Code home | Single source / pins | Owner agent |
+|---|--------|------|-----------|----------------------|-------------|
+| 1 | **Arachnid** | host debug + HIL verification kit | `tools/arachnid.py`, `ble_*`, `rtt_*`, `hil_test` | `tools/hil_markers.py` + `src/hil_markers.h` | verification-hil |
+| 2 | **WASM** | hot-reload UI front-end (WAMR) | `src/wasm_engine.c`, `platform/wasm/player_api.h` | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
+| 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v2/golden/` | kdp-device-media |
+| 4 | **FreeRTOS** | scheduler + task mgmt | app tasks in `src/app_runtime.c` | `vendor/freertos` v10.5.1 | app-runtime |
+| 5 | **MiniBLE** | BLE HCI host (the shipping one) | `ports/miniBLE/` | `docs/BLE_MIGRATION.md` parity table | ble-migration |
+| 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `ios/KDPKit` | `tools/kdp_table.py` + generator (single-sourced) | kdp-clients |
+| 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
+| 8 | **CMSIS-DSP** | audio DSP on M55/Helium | `src/audio_dsp.c`, `aic3204_dsp.c` | `modules/ns-cmsis-dsp` (vendored) | audio-service |
+
+Seams still open: CMSIS-NN kernel vendoring (planned under the ASR spec's C4
+constraint) and the keep-vs-move decision for the classic (BR/EDR) exploration
+components under `ports/miniBLE/` (roadmap non-goal). Everything else is
+single-sourced per `docs/AUDIT_ARCH-2026-08-16.md`.
+
 ## Design goals
 
 This template favors a short edit/build/hot-reload loop, reproducible inputs,

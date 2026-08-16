@@ -259,6 +259,17 @@ mechanical deletion ~½ day once set; BLE_MIGRATION.md P2 HIL exit (pairing +
 reboot-reconnect) unproven on the current image while the device link is busy.
 Future single-source/dispatch work should cite this section.
 
+**Edge inference (CMSIS-NN).** The ASR spec's C4 constraint mandates verified
+`ns-cmsis-nn` kernels, but only the `cmsis_nn_result` verification helper
+(`src/cmsis_nn_result.[ch]`, host-tested) exists — the kernel module is not
+vendored. Vendoring + parity against the tiny INT8 result path is a planned
+task the moment inference lands (docs/ARCHITECTURE.md system map, system 7).
+
+**Classic BR/EDR exploration.** `ports/miniBLE/` carries host-tested classic
+host components (A2DP/AVRCP/AVDTP/sink, L2CAP-classic, LC3, SBC) that are a
+roadmap non-goal (no classic audio runtime target). Decision needed: keep as
+exploration or move out of the shipping port — not a build burden today.
+
 ## Non-goals (this branch)
 
 On-device ASR — the design is **KIN-ASR** (`KIN-ASR-v2.2-spec.md`, superseding
