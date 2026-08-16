@@ -3,6 +3,13 @@
 
 #include <string.h>
 
+/* The catalog text fields are ID3_TEXT_BYTES on the wire and in the struct;
+ * the generated layout constant must track it exactly or every 64-byte field
+ * seeks to the wrong place. */
+#if KIN_CATALOG_TEXT_BYTES != ID3_TEXT_BYTES
+#error "KIN_CATALOG_TEXT_BYTES must equal ID3_TEXT_BYTES (tools/catalog_format.py)"
+#endif
+
 /* ---- little-endian primitives ------------------------------------------- */
 
 static void put_u16(uint8_t *out, uint16_t value) {
@@ -56,10 +63,10 @@ void kin_catalog_encode_header(const kin_catalog_header_t *header,
     memset(out, 0, KIN_CATALOG_HEADER_BYTES);
     /* Binary magic in a zero-padded fixed-width field, not a C string. */
     memcpy(out, KIN_CATALOG_MAGIC, KIN_CATALOG_MAGIC_BYTES); // NOLINT
-    put_u16(&out[6], header->version);
-    put_u16(&out[8], header->record_bytes);
-    put_u32(&out[12], header->record_count);
-    put_u32(&out[16], header->generation);
+    put_u16(&out[KIN_CATALOG_HDR_VERSION_OFFSET], header->version);
+    put_u16(&out[KIN_CATALOG_HDR_RECORD_BYTES_OFFSET], header->record_bytes);
+    put_u32(&out[KIN_CATALOG_HDR_RECORD_COUNT_OFFSET], header->record_count);
+    put_u32(&out[KIN_CATALOG_HDR_GENERATION_OFFSET], header->generation);
     /* 20..31 reserved, already zeroed. */
 }
 
@@ -71,10 +78,10 @@ bool kin_catalog_decode_header(const uint8_t in[KIN_CATALOG_HEADER_BYTES],
         return false;
     }
 
-    out->version = get_u16(&in[6]);
-    out->record_bytes = get_u16(&in[8]);
-    out->record_count = get_u32(&in[12]);
-    out->generation = get_u32(&in[16]);
+    out->version = get_u16(&in[KIN_CATALOG_HDR_VERSION_OFFSET]);
+    out->record_bytes = get_u16(&in[KIN_CATALOG_HDR_RECORD_BYTES_OFFSET]);
+    out->record_count = get_u32(&in[KIN_CATALOG_HDR_RECORD_COUNT_OFFSET]);
+    out->generation = get_u32(&in[KIN_CATALOG_HDR_GENERATION_OFFSET]);
 
     /*
      * Reject a catalog this build cannot read rather than reading it wrongly.
@@ -93,41 +100,41 @@ void kin_catalog_encode_record(const kin_catalog_record_t *record,
                                uint8_t out[KIN_CATALOG_RECORD_BYTES]) {
     memset(out, 0, KIN_CATALOG_RECORD_BYTES);
 
-    put_u32(&out[0], record->id);
-    put_u32(&out[4], record->duration_ms);
-    put_u32(&out[8], record->audio_offset);
-    put_u32(&out[12], record->art_offset);
-    put_u32(&out[16], record->art_length);
-    put_u16(&out[20], record->year);
-    put_u16(&out[22], record->track_number);
-    out[24] = record->art_format;
-    out[25] = record->flags;
+    put_u32(&out[KIN_CATALOG_REC_ID_OFFSET], record->id);
+    put_u32(&out[KIN_CATALOG_REC_DURATION_MS_OFFSET], record->duration_ms);
+    put_u32(&out[KIN_CATALOG_REC_AUDIO_OFFSET_OFFSET], record->audio_offset);
+    put_u32(&out[KIN_CATALOG_REC_ART_OFFSET_OFFSET], record->art_offset);
+    put_u32(&out[KIN_CATALOG_REC_ART_LENGTH_OFFSET], record->art_length);
+    put_u16(&out[KIN_CATALOG_REC_YEAR_OFFSET], record->year);
+    put_u16(&out[KIN_CATALOG_REC_TRACK_NUMBER_OFFSET], record->track_number);
+    out[KIN_CATALOG_REC_ART_FORMAT_OFFSET] = record->art_format;
+    out[KIN_CATALOG_REC_FLAGS_OFFSET] = record->flags;
     /* 26..27 reserved. */
 
-    put_text(&out[28], KIN_CATALOG_PATH_BYTES, record->path);
-    put_text(&out[128], ID3_TEXT_BYTES, record->title);
-    put_text(&out[192], ID3_TEXT_BYTES, record->artist);
-    put_text(&out[256], ID3_TEXT_BYTES, record->album);
+    put_text(&out[KIN_CATALOG_REC_PATH_OFFSET], KIN_CATALOG_PATH_BYTES, record->path);
+    put_text(&out[KIN_CATALOG_REC_TITLE_OFFSET], KIN_CATALOG_TEXT_BYTES, record->title);
+    put_text(&out[KIN_CATALOG_REC_ARTIST_OFFSET], KIN_CATALOG_TEXT_BYTES, record->artist);
+    put_text(&out[KIN_CATALOG_REC_ALBUM_OFFSET], KIN_CATALOG_TEXT_BYTES, record->album);
 }
 
 bool kin_catalog_decode_record(const uint8_t in[KIN_CATALOG_RECORD_BYTES],
                                kin_catalog_record_t *out) {
     memset(out, 0, sizeof(*out));
 
-    out->id = get_u32(&in[0]);
-    out->duration_ms = get_u32(&in[4]);
-    out->audio_offset = get_u32(&in[8]);
-    out->art_offset = get_u32(&in[12]);
-    out->art_length = get_u32(&in[16]);
-    out->year = get_u16(&in[20]);
-    out->track_number = get_u16(&in[22]);
-    out->art_format = in[24];
-    out->flags = in[25];
+    out->id = get_u32(&in[KIN_CATALOG_REC_ID_OFFSET]);
+    out->duration_ms = get_u32(&in[KIN_CATALOG_REC_DURATION_MS_OFFSET]);
+    out->audio_offset = get_u32(&in[KIN_CATALOG_REC_AUDIO_OFFSET_OFFSET]);
+    out->art_offset = get_u32(&in[KIN_CATALOG_REC_ART_OFFSET_OFFSET]);
+    out->art_length = get_u32(&in[KIN_CATALOG_REC_ART_LENGTH_OFFSET]);
+    out->year = get_u16(&in[KIN_CATALOG_REC_YEAR_OFFSET]);
+    out->track_number = get_u16(&in[KIN_CATALOG_REC_TRACK_NUMBER_OFFSET]);
+    out->art_format = in[KIN_CATALOG_REC_ART_FORMAT_OFFSET];
+    out->flags = in[KIN_CATALOG_REC_FLAGS_OFFSET];
 
-    get_text(out->path, KIN_CATALOG_PATH_BYTES, &in[28]);
-    get_text(out->title, ID3_TEXT_BYTES, &in[128]);
-    get_text(out->artist, ID3_TEXT_BYTES, &in[192]);
-    get_text(out->album, ID3_TEXT_BYTES, &in[256]);
+    get_text(out->path, KIN_CATALOG_PATH_BYTES, &in[KIN_CATALOG_REC_PATH_OFFSET]);
+    get_text(out->title, KIN_CATALOG_TEXT_BYTES, &in[KIN_CATALOG_REC_TITLE_OFFSET]);
+    get_text(out->artist, KIN_CATALOG_TEXT_BYTES, &in[KIN_CATALOG_REC_ARTIST_OFFSET]);
+    get_text(out->album, KIN_CATALOG_TEXT_BYTES, &in[KIN_CATALOG_REC_ALBUM_OFFSET]);
 
     /*
      * A record with no path cannot be played, so it is not a record. This is

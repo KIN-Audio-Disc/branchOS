@@ -21,6 +21,43 @@ import struct
 import sys
 import time
 
+from catalog_format import (
+    HDR_RECORD_BYTES_OFFSET,
+    HDR_RECORD_COUNT_OFFSET,
+    HDR_VERSION_OFFSET,
+    MAGIC_BYTES,
+    REC_ALBUM_OFFSET,
+    REC_ARTIST_OFFSET,
+    REC_DURATION_MS_OFFSET,
+    REC_ID_OFFSET,
+    REC_PATH_OFFSET,
+    REC_TITLE_OFFSET,
+    REC_TRACK_NUMBER_OFFSET,
+    REC_YEAR_OFFSET,
+)
+
+# Catalog on-disk layout: single source of truth in tools/catalog_format.py,
+# shared with src/kin_catalog_format.h/.c and the desktop tooling. The magic,
+# header/record sizes and field offsets must not be re-hardcoded here.
+from catalog_format import (
+    HEADER_BYTES as CATALOG_HEADER_BYTES,
+)
+from catalog_format import (
+    MAGIC as CATALOG_MAGIC,
+)
+from catalog_format import (
+    PATH_BYTES as CATALOG_PATH_BYTES,
+)
+from catalog_format import (
+    RECORD_BYTES as CATALOG_RECORD_BYTES,
+)
+from catalog_format import (
+    TEXT_BYTES as CATALOG_TEXT_BYTES,
+)
+from catalog_format import (
+    VERSION as CATALOG_VERSION,
+)
+
 KIN_VID = 0xCAFE
 KIN_PID = 0x4002
 
@@ -42,10 +79,6 @@ except ImportError:
 
 MUSIC_DIR = "MUSIC"
 CATALOG_PATH = ".kin/catalog.bin"
-CATALOG_MAGIC = b"KINCAT"
-CATALOG_VERSION = 1
-CATALOG_HEADER_BYTES = 32
-CATALOG_RECORD_BYTES = 320
 
 
 def read_u32(buf, off):
@@ -133,12 +166,12 @@ def read_catalog(volume_root):
 
     if len(data) < CATALOG_HEADER_BYTES:
         return {}
-    if data[:6] != CATALOG_MAGIC:
+    if data[:MAGIC_BYTES] != CATALOG_MAGIC:
         return {}
 
-    version = read_u16(data, 6)
-    rec_bytes = read_u16(data, 8)
-    rec_count = read_u32(data, 12)
+    version = read_u16(data, HDR_VERSION_OFFSET)
+    rec_bytes = read_u16(data, HDR_RECORD_BYTES_OFFSET)
+    rec_count = read_u32(data, HDR_RECORD_COUNT_OFFSET)
     if version != CATALOG_VERSION or rec_bytes != CATALOG_RECORD_BYTES:
         return {}
 
@@ -148,20 +181,20 @@ def read_catalog(volume_root):
         if off + CATALOG_RECORD_BYTES > len(data):
             break
         rec = data[off : off + CATALOG_RECORD_BYTES]
-        id_ = read_u32(rec, 0)
-        path = get_text(rec, 28, 100)
+        id_ = read_u32(rec, REC_ID_OFFSET)
+        path = get_text(rec, REC_PATH_OFFSET, CATALOG_PATH_BYTES)
         if not path:
             off += CATALOG_RECORD_BYTES
             continue
         records[id_] = {
             "id": id_,
             "path": path,
-            "title": get_text(rec, 128, 64),
-            "artist": get_text(rec, 192, 64),
-            "album": get_text(rec, 256, 64),
-            "duration_ms": read_u32(rec, 4),
-            "year": read_u16(rec, 20),
-            "track_number": read_u16(rec, 22),
+            "title": get_text(rec, REC_TITLE_OFFSET, CATALOG_TEXT_BYTES),
+            "artist": get_text(rec, REC_ARTIST_OFFSET, CATALOG_TEXT_BYTES),
+            "album": get_text(rec, REC_ALBUM_OFFSET, CATALOG_TEXT_BYTES),
+            "duration_ms": read_u32(rec, REC_DURATION_MS_OFFSET),
+            "year": read_u16(rec, REC_YEAR_OFFSET),
+            "track_number": read_u16(rec, REC_TRACK_NUMBER_OFFSET),
         }
         off += CATALOG_RECORD_BYTES
     return records

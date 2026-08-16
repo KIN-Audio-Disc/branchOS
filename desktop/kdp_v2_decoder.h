@@ -73,46 +73,47 @@ extern "C" {
 /* Longest gradient stop list a single op can carry (3 bytes per stop). */
 #define KDP_V2_MAX_STOPS 64U
 
+/* >>> GENERATED from tools/kdp_table.py — do not edit by hand. */
 /*
- * Opcodes (docs/KDP_V2.md §3.2). The comment after each is its payload
- * layout, excluding the opcode byte. "-" means no payload.
+ * GENERATED from tools/kdp_table.py — do not edit by hand.
+ *
+ * The desktop decoder uses the generated v2 table (src/kdp_protocol_table.inc)
+ * under its historical KDP_V2_* spellings; the length walk is the generated
+ * kdp_op_payload_length(). Regenerate with:
+ *
+ *     python3 tools/gen_kdp_tables.py
  */
-typedef enum {
-    /* --- core drawing, 0x00-0x3F ------------------------------------- */
-    KDP_V2_OP_END_FRAME = 0x00,  /* u16 crc16 of the frame payload (excl. header) */
-    KDP_V2_OP_CLEAR = 0x01,      /* u16 colour                                     */
-    KDP_V2_OP_RECT = 0x02,       /* i16 x, i16 y, u16 w, u16 h, u16 colour         */
-    KDP_V2_OP_RECT_ROUND = 0x03, /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 r   */
-    KDP_V2_OP_CIRCLE = 0x04,     /* i16 cx, i16 cy, u16 r, u16 colour              */
-    KDP_V2_OP_LINE = 0x05,       /* i16 x0,y0,x1,y1, u8 width, u16 colour          */
-    KDP_V2_OP_TEXT = 0x06,       /* i16 x,y, u8 font, u8 size, u16 colour,
-                                  * u8 n, u8 utf8[n]                     (variable) */
-    KDP_V2_OP_BLIT = 0x07,       /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha  */
-    KDP_V2_OP_TRIANGLE = 0x08,   /* i16 x0,y0,x1,y1,x2,y2, u16 colour               */
-    KDP_V2_OP_GRADIENT_LINEAR = 0x09, /* i16 x0,y0,x1,y1, u8 n, u8 reserved,
-                                       * stops (u8 pos, u16 colour) x n  (variable) */
-    KDP_V2_OP_GRADIENT_RADIAL = 0x0A, /* i16 cx,cy, u16 r, u8 n, u8 reserved,
-                                       * stops (u8 pos, u16 colour) x n  (variable) */
+#include "../src/kdp_protocol_table.inc"
 
-    /* --- render state, 0x40-0x7F -------------------------------------- */
-    KDP_V2_OP_CLIP = 0x40,         /* i16 x, i16 y, u16 w, u16 h                     */
-    KDP_V2_OP_CLIP_RESET = 0x41,   /* -                                               */
-    KDP_V2_OP_BLEND_MODE = 0x42,   /* u8 mode (0=SRC, 1=SRC_OVER, 2=SRC_IN, ...)      */
-    KDP_V2_OP_TRANSFORM = 0x43,    /* 3x3 16.16 fixed matrix, 9 x i32 LE (36 bytes)   */
-    KDP_V2_OP_TRANSFORM_RESET = 0x44, /* -                                           */
+typedef kdp_opcode_t kdp_v2_opcode_t;
+#define KDP_V2_OP_END_FRAME KDP_OP_END_FRAME
+#define KDP_V2_OP_CLEAR KDP_OP_CLEAR
+#define KDP_V2_OP_RECT KDP_OP_RECT
+#define KDP_V2_OP_RECT_ROUND KDP_OP_RECT_ROUND
+#define KDP_V2_OP_CIRCLE KDP_OP_CIRCLE
+#define KDP_V2_OP_LINE KDP_OP_LINE
+#define KDP_V2_OP_TEXT KDP_OP_TEXT
+#define KDP_V2_OP_BLIT KDP_OP_BLIT
+#define KDP_V2_OP_TRIANGLE KDP_OP_TRIANGLE
+#define KDP_V2_OP_GRADIENT_LINEAR KDP_OP_GRADIENT_LINEAR
+#define KDP_V2_OP_GRADIENT_RADIAL KDP_OP_GRADIENT_RADIAL
+#define KDP_V2_OP_CLIP KDP_OP_CLIP
+#define KDP_V2_OP_CLIP_RESET KDP_OP_CLIP_RESET
+#define KDP_V2_OP_BLEND_MODE KDP_OP_BLEND_MODE
+#define KDP_V2_OP_TRANSFORM KDP_OP_TRANSFORM
+#define KDP_V2_OP_TRANSFORM_RESET KDP_OP_TRANSFORM_RESET
+#define KDP_V2_OP_RES_DECLARE KDP_OP_RES_DECLARE
+#define KDP_V2_OP_RES_CHUNK KDP_OP_RES_CHUNK
+#define KDP_V2_OP_RES_COMMIT KDP_OP_RES_COMMIT
+#define KDP_V2_OP_RES_EVICT KDP_OP_RES_EVICT
+#define KDP_V2_OP_FONT_FACE KDP_OP_FONT_FACE
+#define KDP_V2_OP_EXTENSION_FIRST KDP_OP_EXTENSION_FIRST
 
-    /* --- resource streaming, 0x80-0xBF -------------------------------- */
-    KDP_V2_OP_RES_DECLARE = 0x80, /* u16 res, u8 kind, u8 lod, u16 w, u16 h,
-                                   * u8 fmt, u32 byte_length                         */
-    KDP_V2_OP_RES_CHUNK = 0x81,   /* u16 res, u32 offset, u16 n, u8 data[n]          */
-    KDP_V2_OP_RES_COMMIT = 0x82,  /* u16 res, u32 crc32                               */
-    KDP_V2_OP_RES_EVICT = 0x83,   /* u16 res                                          */
-    KDP_V2_OP_FONT_FACE = 0x84,   /* u8 font, u8 flags, u16 weight, u8 fallback,
-                                   * u8 n, char family[n]                  (variable) */
-
-    /* --- extension range, 0xC0-0xFF ---------------------------------- */
-    KDP_V2_OP_EXTENSION_FIRST = 0xC0
-} kdp_v2_opcode_t;
+static inline bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload,
+                                            size_t available, size_t *out_length) {
+    return kdp_op_payload_length(opcode, payload, available, out_length);
+}
+/* <<< END GENERATED (tools/kdp_table.py) */
 
 /* Extension opcodes pinned for the desktop client (invisible to the length
  * walk; see ambiguity #4 above). */
@@ -271,114 +272,6 @@ typedef struct {
     uint16_t crc_computed;  /* crc16 computed over the pre-END_FRAME bytes */
     size_t end_frame_offset; /* byte offset of the END_FRAME opcode, or frame length */
 } kdp_v2_decode_result_t;
-
-/*
- * Payload length of a v2 core opcode, given the bytes that follow it.
- *
- * `payload` points just past the opcode byte and `available` is how many
- * bytes remain. Returns false when the opcode is unknown, or when
- * `available` is too small to determine the length of a variable-length
- * opcode. Extension opcodes (>= KDP_V2_OP_EXTENSION_FIRST) report the
- * length stored in their first payload byte, plus that byte itself.
- *
- * This is the byte-exact port of the shared kdp_op_payload_length() contract
- * (src/kdp_protocol.h) against the v2 table of docs/KDP_V2.md §3.2.
- */
-static inline bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload,
-                                            size_t available, size_t *out_length) {
-    size_t length;
-
-    if (out_length == NULL) {
-        return false;
-    }
-
-    if (opcode >= (uint8_t)KDP_V2_OP_EXTENSION_FIRST) {
-        if (payload == NULL || available < 1U) {
-            return false;
-        }
-        *out_length = (size_t)payload[0] + 1U;
-        return true;
-    }
-
-    switch (opcode) {
-    case KDP_V2_OP_CLIP_RESET:
-    case KDP_V2_OP_TRANSFORM_RESET:
-        length = 0U;
-        break;
-    case KDP_V2_OP_BLEND_MODE:
-        length = 1U;
-        break;
-    case KDP_V2_OP_END_FRAME: /* u16 crc16 */
-    case KDP_V2_OP_CLEAR:
-    case KDP_V2_OP_RES_EVICT:
-        length = 2U;
-        break;
-    case KDP_V2_OP_CIRCLE:
-    case KDP_V2_OP_CLIP:
-        length = 8U;
-        break;
-    case KDP_V2_OP_RECT:
-        length = 10U;
-        break;
-    case KDP_V2_OP_RECT_ROUND:
-    case KDP_V2_OP_LINE:
-    case KDP_V2_OP_BLIT:
-        length = 11U;
-        break;
-    case KDP_V2_OP_TRIANGLE:
-        length = 14U;
-        break;
-    case KDP_V2_OP_TRANSFORM:
-        length = 36U;
-        break;
-    case KDP_V2_OP_RES_COMMIT:
-        length = 6U;
-        break;
-    case KDP_V2_OP_RES_DECLARE:
-        length = 13U;
-        break;
-    case KDP_V2_OP_GRADIENT_RADIAL:
-        /* i16 cx, i16 cy, u16 r, u8 n -> n at payload offset 6. */
-        if (payload == NULL || available < 7U) {
-            return false;
-        }
-        length = 8U + 3U * (size_t)payload[6];
-        break;
-    case KDP_V2_OP_GRADIENT_LINEAR:
-        /* i16 x0, i16 y0, i16 x1, i16 y1, u8 n -> n at payload offset 8. */
-        if (payload == NULL || available < 9U) {
-            return false;
-        }
-        length = 10U + 3U * (size_t)payload[8];
-        break;
-    case KDP_V2_OP_TEXT:
-        /* i16 x, i16 y, u8 font, u8 size, u16 colour, u8 n -> n at [8]. */
-        if (payload == NULL || available < 9U) {
-            return false;
-        }
-        length = 9U + (size_t)payload[8];
-        break;
-    case KDP_V2_OP_RES_CHUNK:
-        /* u16 res, u32 offset, u16 n -> n at payload offset 6..7. */
-        if (payload == NULL || available < 8U) {
-            return false;
-        }
-        length = 8U + ((size_t)payload[6] | ((size_t)payload[7] << 8));
-        break;
-    case KDP_V2_OP_FONT_FACE:
-        /* u8 font, u8 flags, u16 weight, u8 fallback, u8 n -> n at [5]. */
-        if (payload == NULL || available < 6U) {
-            return false;
-        }
-        length = 6U + (size_t)payload[5];
-        break;
-    default:
-        return false;
-    }
-
-    *out_length = length;
-    return true;
-}
 
 /* Unpack the 6-byte chunk header of a transport chunk. Returns false when
  * `chunk` is NULL, `length` < KDP_V2_CHUNK_HEADER_SIZE, or the header fields

@@ -1,11 +1,14 @@
 //
 // KDPTransport.swift — chunk reassembly for the KDP transport framing.
 //
-// Wire header (4 bytes, before the payload):
-//     u8 frame_seq      increments per frame, wraps
-//     u8 chunk_index    0-based
-//     u8 chunk_count    known up front
-//     u8 flags          bit 0 = FINAL
+// Wire header (6 bytes, before the payload — v2, src/kdp_protocol.h
+// kdp_chunk_header_t):
+//     u8 version       KDP_VERSION (2); any other version is dropped
+//     u8 frame_seq     increments per frame, wraps
+//     u8 chunk_index   0-based
+//     u8 chunk_count   known up front
+//     u8 flags         bit 0 = FINAL
+//     u8 reserved      = 0
 //
 // The single load-bearing rule from §3.3: **a client accumulates chunks for one
 // frame_seq; if a chunk arrives whose seq differs from the partial frame in
@@ -16,38 +19,50 @@
 
 import Foundation
 
-/// Decoded 4-byte chunk header. Mirrors `kdp_chunk_header_t`.
+/// Decoded 6-byte chunk header. Mirrors `kdp_chunk_header_t`.
 public struct KDPChunkHeader: Equatable, Sendable {
+    public let version: UInt8
     public let frameSeq: UInt8
     public let chunkIndex: UInt8
     public let chunkCount: UInt8
     public let flags: UInt8
+    public let reserved: UInt8
 
-    public init(frameSeq: UInt8, chunkIndex: UInt8, chunkCount: UInt8, flags: UInt8) {
+    /// defaulted to the protocol version so callers that only need a header
+    /// for a v2 stream cannot accidentally emit a stale version byte.
+    public init(
+        frameSeq: UInt8, chunkIndex: UInt8, chunkCount: UInt8, flags: UInt8,
+        version: UInt8 = KDPProtocol.version, reserved: UInt8 = 0
+    ) {
+        self.version = version
         self.frameSeq = frameSeq
         self.chunkIndex = chunkIndex
         self.chunkCount = chunkCount
         self.flags = flags
+        self.reserved = reserved
     }
 
-    /// Parse a packet's leading 4 bytes. Returns nil when the packet is shorter
+    /// Parse a packet's leading 6 bytes. Returns nil when the packet is shorter
     /// than the header size.
     public init?(bytes: [UInt8]) {
         guard bytes.count >= KDPProtocol.chunkHeaderSize else { return nil }
         self.init(
-            frameSeq: bytes[0],
-            chunkIndex: bytes[1],
-            chunkCount: bytes[2],
-            flags: bytes[3]
+            frameSeq: bytes[1],
+            chunkIndex: bytes[2],
+            chunkCount: bytes[3],
+            flags: bytes[4],
+            version: bytes[0],
+            reserved: bytes[5]
         )
     }
 
     /// True when bit 0 is set — the last chunk of the frame.
     public var isFinal: Bool { flags & KDPProtocol.chunkFlagFinal != 0 }
 
-    /// Serialize the header for test/emitter use.
+    /// Serialize the header for test/emitter use. Version and reserved come
+    /// from the stored values, so a v1 header round-trips as v1.
     public var bytes: [UInt8] {
-        [frameSeq, chunkIndex, chunkCount, flags]
+        [version, frameSeq, chunkIndex, chunkCount, flags, reserved]
     }
 }
 
@@ -93,6 +108,14 @@ public final class KDPTransport {
         guard packet.count >= KDPProtocol.chunkHeaderSize,
               let header = KDPChunkHeader(bytes: packet) else {
             stats.packetsDropped += 1
+            return nil
+        }
+        // Version gate (kdp_protocol.h): a chunk whose version differs is not
+        // this protocol; drop it and the partial frame it might have joined.
+        // v2 replaced v1 in one lockstep release, so there is no tolerance.
+        guard header.version == KDPProtocol.version else {
+            stats.packetsDropped += 1
+            reset()
             return nil
         }
         let body = Array(packet.dropFirst(KDPProtocol.chunkHeaderSize))

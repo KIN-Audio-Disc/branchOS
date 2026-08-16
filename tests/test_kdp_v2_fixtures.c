@@ -13,9 +13,13 @@
  * END_FRAME CRC-16 (section 3.2 "Integrity").
  *
  * The wire + CRC + length-table logic below is a freestanding copy, identical
- * to the spec. It intentionally does NOT include src/kdp_protocol.h: the v2
- * device header may not be landed yet, and the fixtures are the ground truth
- * that header's kdp_op_payload_length() must match byte-for-byte.
+ * to the spec (it does not include src/kdp_protocol.h: the fixtures are the
+ * ground truth every port must match byte-for-byte). The freestanding walk is
+ * now parity-pinned in main() against kdp_op_payload_length() from the
+ * generated table (src/kdp_protocol_table.inc, generated from
+ * tools/kdp_table.py): the two must agree on every opcode and payload length,
+ * so a hand-edit on either side fails the suite while the fixture walk keeps
+ * its independence as the conformance oracle.
  *
  * Fixture container format (documented in tests/fixtures/kdp_v2/README.md):
  * each record is u16 LE total chunk length (6-byte header + payload), then
@@ -71,6 +75,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* The generated v2 table (single source: tools/kdp_table.py) for the length
+ * parity sweep in main(). Includable on its own: it brings only stdbool/
+ * stddef/stdint and the kdp_opcode_t enum + kdp_op_payload_length(). */
+#include "../src/kdp_protocol_table.inc"
 
 #ifndef KDP_V2_FIXTURES_DIR
 #define KDP_V2_FIXTURES_DIR "tests/fixtures/kdp_v2"
@@ -715,9 +724,74 @@ static int check_checkpoint_depth(const char *name, const replay_t *replay) {
 
 /* ---- main ----------------------------------------------------------------- */
 
+/* ---- length-table parity pin ---------------------------------------------- */
+
+/*
+ * Sweep every opcode byte 0x00..0xFF against payload slices of every
+ * interesting length and assert the freestanding walk (the conformance
+ * oracle) agrees exactly with the generated table's kdp_op_payload_length()
+ * from src/kdp_protocol_table.inc. Both must return the same ok/length for
+ * the same input, including the too-short, NULL-payload and unknown-opcode
+ * failure paths - so a hand-edit of either side is caught.
+ */
+static int check_length_table_parity(void) {
+    static const size_t probes[] = {0U, 1U, 5U, 6U, 7U, 8U, 9U, 16U, 31U, 255U};
+    uint8_t payload[512];
+    size_t failed = 0U;
+
+    for (unsigned opcode = 0U; opcode <= 0xFFU; opcode++) {
+        size_t pi;
+
+        for (pi = 0U; pi < sizeof(probes) / sizeof(probes[0]); pi++) {
+            size_t available = probes[pi];
+            size_t free_len = 0U;
+            size_t gen_len = 0U;
+            bool free_ok;
+            bool gen_ok;
+
+            for (size_t i = 0U; i < available; i++) {
+                payload[i] = (uint8_t)(opcode + i * 7U + 3U);
+            }
+            free_ok = kdp_v2_op_payload_length((uint8_t)opcode, payload, available, &free_len);
+            gen_ok = kdp_op_payload_length((uint8_t)opcode, payload, available, &gen_len);
+            if (free_ok != gen_ok || (free_ok && free_len != gen_len)) {
+                fprintf(stderr,
+                        "length parity: opcode 0x%02x avail %zu: freestanding %s%zu"
+                        " generated %s%zu\n",
+                        opcode, available, free_ok ? "" : "fail(", free_len, gen_ok ? "" : "fail(",
+                        gen_len);
+                if (++failed >= 10U) {
+                    return 1;
+                }
+            }
+        }
+        /* NULL payload: the variable ops must refuse it at every length. */
+        {
+            size_t free_len = 0U;
+            size_t gen_len = 0U;
+            bool free_ok = kdp_v2_op_payload_length((uint8_t)opcode, NULL, 31U, &free_len);
+            bool gen_ok = kdp_op_payload_length((uint8_t)opcode, NULL, 31U, &gen_len);
+            if (free_ok != gen_ok || (free_ok && free_len != gen_len)) {
+                fprintf(stderr, "length parity: opcode 0x%02x NULL payload mismatch\n", opcode);
+                if (++failed >= 10U) {
+                    return 1;
+                }
+            }
+        }
+    }
+    printf("length-table parity: freestanding walk == generated kdp_op_payload_length()"
+           " over all 256 opcodes\n");
+    return failed == 0U ? 0 : 1;
+}
+
 int main(void) {
     size_t fixture_index;
     int failures = 0;
+
+    /* The freestanding fixture walk must agree with the generated table. */
+    if (check_length_table_parity() != 0) {
+        return 1;
+    }
 
     /* CRC-16/ARC self-check: every port must reproduce 0xBB3D. */
     {

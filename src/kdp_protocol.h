@@ -87,63 +87,18 @@
  */
 #define KDP_CHECKPOINT_INTERVAL 90U
 
+/* >>> GENERATED from tools/kdp_table.py — do not edit by hand. */
 /*
- * Opcodes.
+ * GENERATED from tools/kdp_table.py — do not edit by hand.
  *
- * The comment after each is its payload layout. "-" means no payload.
- * The variable-length ops all carry a length byte at a fixed offset, so a
- * decoder never has to guess. See kdp_op_payload_length().
+ * The v2 opcode enum (kdp_opcode_t) and the payload-length walk
+ * (kdp_op_payload_length()) are generated from tools/kdp_table.py.
+ * Regenerate with:
+ *
+ *     python3 tools/gen_kdp_tables.py
  */
-typedef enum {
-    /* --- core drawing, 0x00-0x3F ------------------------------------- */
-    KDP_OP_END_FRAME = 0x00,       /* u16 crc16 of the frame payload (excl. header)    */
-    KDP_OP_CLEAR = 0x01,           /* u16 colour                                        */
-    KDP_OP_RECT = 0x02,            /* i16 x, i16 y, u16 w, u16 h, u16 colour            */
-    KDP_OP_RECT_ROUND = 0x03,      /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 r      */
-    KDP_OP_CIRCLE = 0x04,          /* i16 cx, i16 cy, u16 r, u16 colour                 */
-    KDP_OP_LINE = 0x05,            /* i16 x0,y0,x1,y1, u8 width, u16 colour             */
-    KDP_OP_TEXT = 0x06,            /* i16 x,y, u8 font, u8 size, u16 colour,
-                                    * u8 len, u8 utf8[len]                 (variable)  */
-    KDP_OP_BLIT = 0x07,            /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha     */
-    KDP_OP_TRIANGLE = 0x08,        /* i16 x0,y0,x1,y1,x2,y2, u16 colour                 */
-    KDP_OP_GRADIENT_LINEAR = 0x09, /* i16 x0,y0,x1,y1, u8 n, u8 reserved,
-                                    * stops (u8 pos, u16 colour) x n (variable)  */
-    KDP_OP_GRADIENT_RADIAL = 0x0A, /* i16 cx, i16 cy, u16 r, u8 n, u8 reserved,
-                                    * stops (u8 pos, u16 colour) x n (variable)  */
-
-    /* --- render state, 0x40-0x7F -------------------------------------- */
-    KDP_OP_CLIP = 0x40,            /* i16 x, i16 y, u16 w, u16 h                    */
-    KDP_OP_CLIP_RESET = 0x41,      /* -                                             */
-    KDP_OP_BLEND_MODE = 0x42,      /* u8 mode (0 = SRC, 1 = SRC_OVER, 2 = SRC_IN)   */
-    KDP_OP_TRANSFORM = 0x43,       /* 3x3 16.16 fixed matrix:
-                                    * 9 x s32 little-endian, row-major (36 bytes)   */
-    KDP_OP_TRANSFORM_RESET = 0x44, /* -                                          */
-
-    /* --- resource streaming, 0x80-0xBF -------------------------------- */
-    KDP_OP_RES_DECLARE = 0x80, /* u16 res, u8 kind, u8 lod, u16 w, u16 h,
-                                * u8 fmt, u32 byte_length                       */
-    KDP_OP_RES_CHUNK = 0x81,   /* u16 res, u32 offset, u16 len,
-                                * u8 data[len]                     (variable)   */
-    KDP_OP_RES_COMMIT = 0x82,  /* u16 res, u32 crc32                            */
-    KDP_OP_RES_EVICT = 0x83,   /* u16 res                                       */
-    KDP_OP_FONT_FACE = 0x84,   /* u8 font, u8 flags, u16 weight, u8 fallback,
-                                * u8 len, char family[len]         (variable)   */
-
-    /* --- extension, 0xC0-0xFF ----------------------------------------- */
-    KDP_OP_EXTENSION_FIRST = 0xC0,
-
-    /*
-     * Input-channel extension ops (KDP_V2.md §3.4/§3.5), pinned to match the
-     * desktop client (desktop/kdp_v2_decoder.h). Both are extension-range ops,
-     * so the length walk skips them blind via their u8 length byte; the
-     * payload layouts below are for the Wave B input pipeline, which emits
-     * them with kdp_encode_extension.
-     */
-    KDP_OP_INPUT_DESC = 0xC0, /* u8 encoders, u8 buttons, u8 flags,
-                               * u16 encoder_resolution (downlink, on connect) */
-    KDP_OP_INPUT_STATE = 0xC1 /* u8 enc, i16 position, u8 pressed_mask,
-                               * u8 last_btn_seq (downlink echo) */
-} kdp_opcode_t;
+#include "kdp_protocol_table.inc"
+/* <<< END GENERATED (tools/kdp_table.py) */
 
 /* Resource kinds for KDP_OP_RES_DECLARE. */
 typedef enum { KDP_RES_KIND_IMAGE = 0U, KDP_RES_KIND_GLYPH_ATLAS = 1U } kdp_resource_kind_t;
@@ -254,124 +209,6 @@ static inline uint16_t kdp_crc16(const uint8_t *data, size_t length) {
         }
     }
     return crc;
-}
-
-/*
- * Payload length of a core opcode, given the bytes that follow it.
- *
- * `payload` points just past the opcode byte and `available` is how many bytes
- * remain. Returns false when the opcode is unknown, or when `available` is too
- * small to determine the length of a variable-length opcode.
- *
- * Extension opcodes (>= KDP_OP_EXTENSION_FIRST) report the length stored in
- * their first payload byte, plus that byte itself.
- */
-static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload, size_t available,
-                                         size_t *out_length) {
-    size_t length;
-    size_t stops;
-
-    if (out_length == NULL) {
-        return false;
-    }
-
-    if (opcode >= (uint8_t)KDP_OP_EXTENSION_FIRST) {
-        if (payload == NULL || available < 1U) {
-            return false;
-        }
-        *out_length = (size_t)payload[0] + 1U;
-        return true;
-    }
-
-    switch (opcode) {
-    case KDP_OP_CLIP_RESET:
-    case KDP_OP_TRANSFORM_RESET:
-        length = 0U;
-        break;
-    /* END_FRAME carries a u16 crc16 of the frame payload. */
-    case KDP_OP_END_FRAME:
-    case KDP_OP_CLEAR:
-    case KDP_OP_RES_EVICT:
-        length = 2U;
-        break;
-    case KDP_OP_BLEND_MODE:
-        length = 1U;
-        break;
-    /* CIRCLE is cx,cy,r,colour; CLIP is x,y,w,h and carries no colour. */
-    case KDP_OP_CIRCLE:
-    case KDP_OP_CLIP:
-        length = 8U;
-        break;
-    case KDP_OP_RECT:
-        length = 10U;
-        break;
-    /* Distinct primitives whose payloads happen to be the same width. */
-    case KDP_OP_RECT_ROUND:
-    case KDP_OP_LINE:
-    case KDP_OP_BLIT:
-        length = 11U;
-        break;
-    case KDP_OP_TRIANGLE:
-        length = 14U;
-        break;
-    case KDP_OP_TRANSFORM:
-        /* 3x3 16.16 matrix: 9 x s32 = 36 bytes. */
-        length = 36U;
-        break;
-    case KDP_OP_RES_COMMIT:
-        length = 6U;
-        break;
-    case KDP_OP_RES_DECLARE:
-        length = 13U;
-        break;
-    case KDP_OP_TEXT:
-        /* i16 x, i16 y, u8 font, u8 size, u16 colour, u8 len -> len at [8]. */
-        if (payload == NULL || available < 9U) {
-            return false;
-        }
-        length = 9U + (size_t)payload[8];
-        break;
-    case KDP_OP_GRADIENT_LINEAR:
-        /* i16 x0,y0,x1,y1 (8) + u8 n (1) + u8 reserved (1) + stops (3n):
-         * n at payload offset 8, stops begin at payload offset 10. The
-         * reserved byte is zero on the wire; it reconciles the field list with
-         * the frozen 10+3n length (docs/KDP_V2.md §3.2, resolved in
-         * tests/fixtures/kdp_v2 and desktop/kdp_v2_decoder.h). */
-        if (payload == NULL || available < 9U) {
-            return false;
-        }
-        stops = (size_t)payload[8];
-        length = 10U + 3U * stops;
-        break;
-    case KDP_OP_GRADIENT_RADIAL:
-        /* i16 cx,cy (4) + u16 r (2) + u8 n (1) + u8 reserved (1) + stops (3n):
-         * n at payload offset 6, stops begin at payload offset 8. */
-        if (payload == NULL || available < 7U) {
-            return false;
-        }
-        stops = (size_t)payload[6];
-        length = 8U + 3U * stops;
-        break;
-    case KDP_OP_RES_CHUNK:
-        /* u16 res, u32 offset, u16 len -> length at [6..7]. */
-        if (payload == NULL || available < 8U) {
-            return false;
-        }
-        length = 8U + ((size_t)payload[6] | ((size_t)payload[7] << 8));
-        break;
-    case KDP_OP_FONT_FACE:
-        /* u8 font, u8 flags, u16 weight, u8 fallback, u8 len -> len at [5]. */
-        if (payload == NULL || available < 6U) {
-            return false;
-        }
-        length = 6U + (size_t)payload[5];
-        break;
-    default:
-        return false;
-    }
-
-    *out_length = length;
-    return true;
 }
 
 /* Pack an 8-8-8 colour into the RGB565 the wire and panel both use. */

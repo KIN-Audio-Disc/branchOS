@@ -20,6 +20,11 @@ hand). The `.json` files are derived from the `.dump` files by
 `tools/kdp_fixtures.py`; `tests/test_kdp_fixtures.c` compares its own decode
 against the `.dump` files in CI.
 
+The per-op lengths in the `.dump` walks come from `kdp_op_payload_length()`,
+whose single definition now lives in `tools/kdp_table.py` and is emitted into
+`src/kdp_protocol_table.inc` by `tools/gen_kdp_tables.py` — edit the table
+module and regenerate, never the generated artifacts.
+
 ## Stream container format
 
 `streams/*.kdp` is a test container, not the wire. Each record:

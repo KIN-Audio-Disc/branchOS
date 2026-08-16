@@ -69,17 +69,25 @@ Reassembly (from §3.1 + the v1 rules carried forward):
    intermediate END_FRAME ops are retained historical bytes. The checkpoint's
    own END_FRAME CRC covers the entire payload before it.
 
-Op walking uses the frozen length table in `docs/KDP_V2.md` §3.2; the exact
-per-op lengths are documented in the header of `tests/test_kdp_v2_fixtures.c`
-and re-derived by its freestanding copy of `kdp_op_payload_length()`.
+Op walking uses the frozen length table in `docs/KDP_V2.md` §3.2, defined once
+in `tools/kdp_table.py`. The C side (`src/kdp_protocol_table.inc`, generated)
+and this fixture encoder consume that same definition, and
+`tests/test_kdp_v2_fixtures.c` pins the two against each other with a parity
+sweep over every opcode (its freestanding walk is the conformance oracle; the
+generated table must agree byte-for-byte). Regenerate the C/Swift/desktop
+artifacts with `python3 tools/gen_kdp_tables.py` — never by hand.
 
 ## Golden generation method
 
 `tools/kdp_v2_fixtures.py` is the generator. It is freestanding (no import of
 the device encoder; `src/kdp_protocol.h` may still be v1 while the v2 encoder
 lands in parallel) and deterministic — running it twice produces byte-identical
-trees. It encodes the exact wire bytes and renders the goldens with the
-Gyrfalcon §4 fixed-point semantics:
+trees. Its opcode values and the frozen length walk come from
+`tools/kdp_table.py` (the single source also feeding the generated C/Swift/
+desktop tables), so the fixtures are exactly derivable from that table: a
+hand-edit drift regenerates a different tree and fails the suite. It encodes
+the exact wire bytes and renders the goldens with the Gyrfalcon §4 fixed-point
+semantics:
 
 - **Canvas** 240×240 RGB565; conversion to PPM is 5/6/5 → 8/8/8 via bit
   replication (`r8 = (r5<<3)|(r5>>2)`, `g8 = (g6<<2)|(g6>>4)`,

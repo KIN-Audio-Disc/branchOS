@@ -41,6 +41,25 @@ public enum KDPCRC32 {
     }
 }
 
+/// CRC-16/ARC (reflected, poly 0xA001, init 0, no final XOR) — the END_FRAME
+/// trailer of the v2 wire format (docs/KDP_V2.md §3.2). Byte-for-byte the
+/// fixture encoder's `crc16_arc` (tools/kdp_v2_fixtures.py) and the check
+/// value for "123456789" is 0xBB3D, so a port that picks another CRC-16
+/// variant fails the conformance pin immediately.
+public enum KDPCRC16 {
+    public static func arc(_ data: [UInt8]) -> UInt16 {
+        var crc: UInt16 = 0
+        for byte in data {
+            crc ^= UInt16(byte)
+            for _ in 0..<8 {
+                // 0xA001 when the LSB is set, else 0.
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1
+            }
+        }
+        return crc
+    }
+}
+
 /// A single declared level of detail for a resource.
 public final class KDPResourceLOD {
     public let width: UInt16

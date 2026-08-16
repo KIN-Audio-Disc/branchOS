@@ -7,7 +7,7 @@
 // list using nothing else, so any divergence makes the stream undecodable from
 // the first mismatched opcode.
 //
-// Wire conventions (frozen, v1):
+// Wire conventions (frozen, v2):
 //   * Little-endian throughout. No alignment is assumed.
 //   * Colours are RGB565 (0xRRRRRGGGGGBBBBB).
 //   * Coordinates are signed 16-bit and may fall outside the canvas; clients
@@ -24,14 +24,14 @@ import Foundation
 /// Namespaced protocol constants. All values mirror `src/kdp_protocol.h`.
 public enum KDPProtocol {
     /// KDP_VERSION — bumped only for a breaking change.
-    public static let version: UInt8 = 1
+    public static let version: UInt8 = 2
 
     /// Panel geometry the protocol is specified against.
     public static let canvasWidth: Int = 240
     public static let canvasHeight: Int = 240
 
     /// Transport header size in bytes.
-    public static let chunkHeaderSize: Int = 4
+    public static let chunkHeaderSize: Int = 6
 
     /// `flags` bit 0 — marks the last chunk of a frame.
     public static let chunkFlagFinal: UInt8 = 0x01
@@ -70,6 +70,13 @@ public enum KDPProtocol {
     public static let fontFlagHasAtlas: UInt8 = 0x04
 }
 
+// >>> GENERATED from tools/kdp_table.py — do not edit by hand.
+// GENERATED from tools/kdp_table.py — do not edit by hand.
+// Regenerate with: python3 tools/gen_kdp_tables.py
+//
+// KDP v2 opcode enum + frozen core length table, generated from
+// tools/kdp_table.py. Raw values mirror the `kdp_opcode_t` enum in
+// src/kdp_protocol_table.inc exactly.
 /// Opcodes. Raw values mirror the `kdp_opcode_t` enum exactly.
 public enum KDPOpcode: UInt8, Equatable, CaseIterable, Sendable {
     // --- core drawing, 0x00-0x3F ---
@@ -81,10 +88,16 @@ public enum KDPOpcode: UInt8, Equatable, CaseIterable, Sendable {
     case line = 0x05
     case text = 0x06
     case blit = 0x07
+    case triangle = 0x08
+    case gradientLinear = 0x09
+    case gradientRadial = 0x0A
 
     // --- render state, 0x40-0x7F ---
     case clip = 0x40
     case clipReset = 0x41
+    case blendMode = 0x42
+    case transform = 0x43
+    case transformReset = 0x44
 
     // --- resource streaming, 0x80-0xBF ---
     case resDeclare = 0x80
@@ -92,6 +105,12 @@ public enum KDPOpcode: UInt8, Equatable, CaseIterable, Sendable {
     case resCommit = 0x82
     case resEvict = 0x83
     case fontFace = 0x84
+
+    // --- extension range, 0xC0-0xFF ---
+    // Pinned by the firmware (KDP_V2.md sections 3.4/3.5); the length
+    // walk skips them blind via their explicit u8 length byte.
+    case inputDesc = 0xC0
+    case inputState = 0xC1
 
     /// True for the extension range 0xC0-0xFF.
     public var isExtension: Bool { rawValue >= KDPProtocol.extensionFirst }
@@ -117,33 +136,39 @@ public enum KDPProtocolLength {
         }
 
         switch opcode {
-        case KDPOpcode.endFrame.rawValue, KDPOpcode.clipReset.rawValue:
+        case KDPOpcode.clipReset.rawValue, KDPOpcode.transformReset.rawValue:
             return 0
-        case KDPOpcode.clear.rawValue, KDPOpcode.resEvict.rawValue:
+        case KDPOpcode.blendMode.rawValue:
+            return 1
+        case KDPOpcode.endFrame.rawValue, KDPOpcode.clear.rawValue, KDPOpcode.resEvict.rawValue:
             return 2
-        // CIRCLE is cx,cy,r,colour; CLIP is x,y,w,h and carries no colour.
+        case KDPOpcode.resCommit.rawValue:
+            return 6
         case KDPOpcode.circle.rawValue, KDPOpcode.clip.rawValue:
             return 8
         case KDPOpcode.rect.rawValue:
             return 10
-        // Distinct primitives whose payloads happen to be the same width.
         case KDPOpcode.rectRound.rawValue, KDPOpcode.line.rawValue, KDPOpcode.blit.rawValue:
             return 11
-        case KDPOpcode.resCommit.rawValue:
-            return 6
         case KDPOpcode.resDeclare.rawValue:
             return 13
+        case KDPOpcode.triangle.rawValue:
+            return 14
+        case KDPOpcode.transform.rawValue:
+            return 36
         case KDPOpcode.text.rawValue:
-            // i16 x, i16 y, u8 font, u8 size, u16 colour, u8 len -> len at [8].
             guard available >= 9 else { return nil }
             return 9 + Int(payload[8])
+        case KDPOpcode.gradientLinear.rawValue:
+            guard available >= 9 else { return nil }
+            return 10 + 3 * Int(payload[8])
+        case KDPOpcode.gradientRadial.rawValue:
+            guard available >= 7 else { return nil }
+            return 8 + 3 * Int(payload[6])
         case KDPOpcode.resChunk.rawValue:
-            // u16 res, u32 offset, u16 len -> length at [6..7].
-            // Equivalent to C `8U + ((size_t)payload[6] | ((size_t)payload[7] << 8))`.
             guard available >= 8 else { return nil }
             return 8 + Int(payload[6]) + (Int(payload[7]) << 8)
         case KDPOpcode.fontFace.rawValue:
-            // u8 font, u8 flags, u16 weight, u8 fallback, u8 len -> len at [5].
             guard available >= 6 else { return nil }
             return 6 + Int(payload[5])
         default:
@@ -151,6 +176,7 @@ public enum KDPProtocolLength {
         }
     }
 }
+// <<< END GENERATED (tools/kdp_table.py)
 
 // MARK: - Little-endian byte reader
 

@@ -43,22 +43,48 @@
 
 #include "id3.h"
 
+/* >>> GENERATED from tools/catalog_format.py — do not edit by hand. */
+/*
+ * The KIN catalog layout constants (magic, header/record sizes, field
+ * offsets) are generated from tools/catalog_format.py - the single
+ * source shared by this header, src/kin_catalog_format.c, the desktop
+ * tooling and tools/kin_sync.py. Regenerate with:
+ *
+ *     python3 tools/gen_kdp_tables.py
+ *
+ * KINCAT magic + 32-byte header / 320-byte record layout, frozen
+ * (live on-wire/on-disk protocol; nothing here may change without a
+ * format bump).
+ */
 #define KIN_CATALOG_MAGIC "KINCAT"
 #define KIN_CATALOG_MAGIC_BYTES 6U
 #define KIN_CATALOG_VERSION 1U
-
 #define KIN_CATALOG_HEADER_BYTES 32U
 #define KIN_CATALOG_RECORD_BYTES 320U
-
-/*
- * Path relative to the volume root, including the leading slash.
- *
- * 100 bytes covers "/MUSIC/" plus a 92-character filename, which is longer than
- * anything a music library realistically carries. A file whose path does not fit
- * is skipped rather than truncated: a truncated path is a path that opens the
- * wrong file, or nothing at all.
- */
 #define KIN_CATALOG_PATH_BYTES 100U
+#define KIN_CATALOG_TEXT_BYTES 64U
+
+/* Header field offsets (little-endian, zero-based). */
+#define KIN_CATALOG_HDR_VERSION_OFFSET 6U
+#define KIN_CATALOG_HDR_RECORD_BYTES_OFFSET 8U
+#define KIN_CATALOG_HDR_RECORD_COUNT_OFFSET 12U
+#define KIN_CATALOG_HDR_GENERATION_OFFSET 16U
+
+/* Record field offsets (little-endian, zero-based). */
+#define KIN_CATALOG_REC_ID_OFFSET 0U
+#define KIN_CATALOG_REC_DURATION_MS_OFFSET 4U
+#define KIN_CATALOG_REC_AUDIO_OFFSET_OFFSET 8U
+#define KIN_CATALOG_REC_ART_OFFSET_OFFSET 12U
+#define KIN_CATALOG_REC_ART_LENGTH_OFFSET 16U
+#define KIN_CATALOG_REC_YEAR_OFFSET 20U
+#define KIN_CATALOG_REC_TRACK_NUMBER_OFFSET 22U
+#define KIN_CATALOG_REC_ART_FORMAT_OFFSET 24U
+#define KIN_CATALOG_REC_FLAGS_OFFSET 25U
+#define KIN_CATALOG_REC_PATH_OFFSET 28U
+#define KIN_CATALOG_REC_TITLE_OFFSET 128U
+#define KIN_CATALOG_REC_ARTIST_OFFSET 192U
+#define KIN_CATALOG_REC_ALBUM_OFFSET 256U
+/* <<< END GENERATED (tools/catalog_format.py) */
 
 typedef struct {
     uint32_t id; /* stable hash of the path; survives reordering */

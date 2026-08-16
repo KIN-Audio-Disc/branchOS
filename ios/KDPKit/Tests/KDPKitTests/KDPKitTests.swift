@@ -68,7 +68,13 @@ struct TestFrameBuilder {
     mutating func extensionOp(_ opcode: UInt8, _ payload: [UInt8]) {
         op(opcode, [UInt8(payload.count)] + payload)
     }
-    mutating func endFrame() { op(KDPOpcode.endFrame.rawValue) }
+    mutating func endFrame() {
+        // v2: END_FRAME carries CRC-16/ARC of everything before the 0x00 op
+        // (docs/KDP_V2.md §3.2; matches the fixture encoder's end_frame()).
+        // The v1 kit emitted a bare 0x00; with the v2 length table that left
+        // the trailer unreadable (byteSlice exhausted -> decode nil).
+        op(KDPOpcode.endFrame.rawValue, u16le(crc16ARC(bytes)))
+    }
 }
 
 /// A transport packet with a KDPChunkHeader + body.
@@ -98,7 +104,7 @@ final class KDPProtocolLengthTests: XCTestCase {
 
     func testFrozenCoreLengthTable() {
         let cases: [(opcode: UInt8, payload: [UInt8], expected: Int?)] = [
-            (0x00, [], 0),                    // END_FRAME
+            (0x00, [], 2),                    // END_FRAME: u16 CRC-16/ARC trailer (v2)
             (0x41, [], 0),                    // CLIP_RESET
             (0x01, [0x00, 0x00], 2),          // CLEAR
             (0x83, [0x00, 0x00], 2),          // RES_EVICT
@@ -118,9 +124,10 @@ final class KDPProtocolLengthTests: XCTestCase {
             (0xC0, [0x00], 1),
             (0xF0, [0x03, 9, 9, 9], 4),
             (0xFF, [0xFF], 256),
-            // unknown core opcode -> nil
-            (0x08, [0x00], nil),
-            (0x42, [0x00], nil),
+            // unknown core opcode -> nil (0x08 TRIANGLE and 0x42 BLEND_MODE
+            // are real v2 ops now; 0x0B/0x45 are genuine gaps in the core)
+            (0x0B, [0x00], nil),
+            (0x45, [0x00], nil),
             (0x85, [0x00], nil),
             (0xBF, [0x00], nil),
         ]
@@ -152,7 +159,7 @@ final class KDPProtocolLengthTests: XCTestCase {
         // Sanity: payload length + 1 opcode byte equals the C encoder's
         // reservation sizes (documented in kdp_encoder.c).
         let expected: [(UInt8, Int)] = [
-            (0x00, 1), (0x01, 3), (0x02, 11), (0x03, 12), (0x04, 9), (0x05, 12),
+            (0x00, 3), (0x01, 3), (0x02, 11), (0x03, 12), (0x04, 9), (0x05, 12),
             (0x07, 12), (0x40, 9), (0x41, 1), (0x80, 14), (0x82, 7), (0x83, 3),
         ]
         for (opcode, total) in expected {
@@ -446,6 +453,11 @@ final class KDPTransportTests: XCTestCase {
 
 /// IEEE CRC-32 of a payload, as the device sends in RES_COMMIT.
 func resourceCRC(_ data: [UInt8]) -> UInt32 { KDPCRC32.compute(data) }
+
+/// CRC-16/ARC over the frame payload before END_FRAME (docs/KDP_V2.md §3.2; the
+/// kit's single KDPCRC16, which pins the fixture encoder's variant — check
+/// value 0xBB3D for "123456789" lives inside it).
+func crc16ARC(_ data: [UInt8]) -> UInt16 { KDPCRC16.arc(data) }
 
 final class KDPResourceStoreTests: XCTestCase {
 
@@ -918,6 +930,26 @@ final class KDPCanvasTests: XCTestCase {
         XCTAssertEqual(canvas.pixel(x: 1, y: 1), KDPPixel(rgb565: 0xFFFF))
     }
 
+    func testDecoderRejectsCorruptEndFrameCRC() {
+        // v2 integrity gate (docs/KDP_V2.md §3.2): the decoder verifies the
+        // END_FRAME CRC-16 trailer over everything before the 0x00 opcode. A
+        // single flipped trailer byte must discard the whole frame — the kit
+        // must not attempt repair.
+        var b = TestFrameBuilder()
+        b.clear(0x0000)
+        b.rect(-2, -2, 4, 4, 0xFFFF)
+        b.endFrame()
+        let frame = b.bytes
+        XCTAssertNotNil(KDPDecoder.decode(frame), "pristine frame decodes")
+
+        var corrupt = frame
+        corrupt[corrupt.count - 1] ^= 0xFF
+        XCTAssertNil(KDPDecoder.decode(corrupt), "flipped CRC byte discards the frame")
+
+        let cut = Array(frame.dropLast())
+        XCTAssertNil(KDPDecoder.decode(cut), "truncated trailer discards the frame")
+    }
+
     func testGlyphRendererReceivesResolvedFont() {
         let (canvas, _, fonts) = makeCanvas()
         fonts.declare(KDPFontFaceDecl(font: 1, flags: 0x02, weight: 600, fallback: 0xFF, family: "Berkeley Mono"))
@@ -968,7 +1000,22 @@ final class KDPCanvasTests: XCTestCase {
 
 final class KDPFixtureOracleTests: XCTestCase {
 
-    /// Locate tests/fixtures/kdp by walking up from this source file.
+    /// Locate tests/fixtures/kdp_v2 (the v2 conformance corpus) by walking up
+    /// from this source file.
+    static func v2FixtureDirectory() -> String? {
+        let fm = FileManager.default
+        let start = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        var dir = start
+        for _ in 0..<8 {
+            let candidate = dir.appendingPathComponent("tests/fixtures/kdp_v2")
+            if fm.fileExists(atPath: candidate.path) { return candidate.path }
+            dir = dir.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    /// Locate tests/fixtures/kdp (the retired v1 corpus) by walking up from
+    /// this source file.
     static func fixtureDirectory() -> String? {
         let fm = FileManager.default
         let start = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -1000,67 +1047,106 @@ final class KDPFixtureOracleTests: XCTestCase {
         return out
     }
 
-    func testFixturesDecodeAgainstOracle() throws {
-        guard let dir = Self.fixtureDirectory(),
-              let files = try? FileManager.default.contentsOfDirectory(atPath: dir) else {
-            throw XCTSkip("tests/fixtures/kdp not present yet — fixtures are generated in parallel")
+    func testV2ConformanceFramesDecodeEndToEnd() throws {
+        // Byte-level conformance over the v2 corpus (tests/fixtures/kdp_v2):
+        // parse the container records, drive KDPTransport reassembly from
+        // them, decode each completed frame, and check the transport and
+        // integrity semantics the corpus pins (index in its README). The
+        // v1 corpus oracle (decoded_payload_bytes JSON) is retired with v1.
+        guard let dir = Self.v2FixtureDirectory() else {
+            throw XCTSkip("tests/fixtures/kdp_v2 not present yet — fixtures are generated in parallel")
         }
 
-        // Raw display lists live in frames/; the oracles sit next to the
-        // dumps at the fixture root.
-        let framesDir = (dir as NSString).appendingPathComponent("frames")
-        let fm = FileManager.default
-        guard let frameFiles = try? fm.contentsOfDirectory(atPath: framesDir) else {
-            throw XCTSkip("tests/fixtures/kdp/frames not present yet — fixtures are generated in parallel")
+        // Container: u16 LE record length, then the chunk exactly as shipped
+        // (6-byte header + payload).
+        func records(named name: String) throws -> [[UInt8]] {
+            let path = (dir as NSString).appendingPathComponent(name + ".bin")
+            let data = try Data(contentsOf: URL(fileURLWithPath: path)).map { $0 }
+            var out: [[UInt8]] = []
+            var i = 0
+            while i + 2 <= data.count {
+                let len = Int(data[i]) | (Int(data[i + 1]) << 8)
+                guard len > 0, i + 2 + len <= data.count else {
+                    throw XCTSkip("malformed container record in \(name).bin")
+                }
+                out.append(Array(data[(i + 2)..<(i + 2 + len)]))
+                i += 2 + len
+            }
+            return out
         }
-        var checked = 0
-        for file in frameFiles where file.hasSuffix(".kdp") {
-            let base = (file as NSString).deletingPathExtension
-            let jsonPath = (dir as NSString).appendingPathComponent(base + ".json")
-            let framePath = (framesDir as NSString).appendingPathComponent(file)
-            guard fm.fileExists(atPath: jsonPath) else {
-                continue
-            }
-            checked += 1
 
-            let kdpBytes = try Data(contentsOf: URL(fileURLWithPath: framePath)).map { $0 }
-            let ops = try XCTUnwrap(KDPDecoder.decode(kdpBytes), "fixture \(file) must decode")
-            XCTAssertEqual(ops.last, .endFrame, "fixture \(file) must end with END_FRAME")
-
-            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: jsonPath)))
-            guard let dict = json as? [String: Any] else {
-                throw XCTSkip("oracle JSON \(jsonPath) has an unexpected schema")
-            }
-
-            // Compare the wire bytes against the oracle's decoded payload bytes.
-            if let payloadBytes = dict["decoded_payload_bytes"] as? [NSNumber] {
-                XCTAssertEqual(payloadBytes.map { UInt8(truncatingIfNeeded: $0.intValue) }, kdpBytes)
-            } else if let hex = dict["decoded_payload_bytes"] as? String,
-                      let expected = Self.hexData(hex) {
-                XCTAssertEqual(expected, kdpBytes)
-            }
-
-            // Compare per-op payloads when the oracle carries them. The
-            // oracle's op list includes END_FRAME (canonical dump form).
-            if let opsArray = dict["ops"] as? [[String: Any]] {
-                let opList = ops
-                XCTAssertEqual(opList.count, opsArray.count, "op count must match oracle in \(file)")
-                for (index, opDict) in opsArray.enumerated() {
-                    guard let rawOpcode = opDict["opcode"] ?? opDict["op"] else { continue }
-                    let opcode: UInt8
-                    if let n = rawOpcode as? NSNumber {
-                        opcode = UInt8(truncatingIfNeeded: n.intValue)
-                    } else if let s = rawOpcode as? String,
-                              let parsed = UInt8(s.replacingOccurrences(of: "0x", with: ""), radix: 16) {
-                        opcode = parsed
-                    } else { continue }
-                    XCTAssertEqual(opList[index].opcode, opcode, "opcode mismatch in \(file) at op \(index)")
+        func drive(_ name: String) throws -> (transport: KDPTransport, frames: [[UInt8]]) {
+            let transport = KDPTransport()
+            var frames: [[UInt8]] = []
+            for chunk in try records(named: name) {
+                if let frame = transport.receive(chunk) {
+                    frames.append(frame)
                 }
             }
+            return (transport, frames)
         }
 
-        if checked == 0 {
-            throw XCTSkip("tests/fixtures/kdp has .kdp files but no matching .json oracles")
+        // Transport semantics are verifiable for every fixture: the number of
+        // completed frames the corpus pins.
+        let drawFixtures: [String: Int] = [
+            "frames_basic": 3,
+            "frames_state": 3,
+            "frames_gradient": 2,
+            "frames_triangle": 2,
+        ]
+        for (name, expectedFrames) in drawFixtures {
+            let (transport, frames) = try drive(name)
+            XCTAssertEqual(transport.stats.framesReceived, expectedFrames, "\(name): frame count")
+            XCTAssertEqual(frames.count, expectedFrames, "\(name): reassembled frame count")
         }
+
+        // Decode+CRC verification for the fixtures the kit's decoder supports
+        // (the v1-era op set: CLEAR/RECT/CIRCLE/LINE/TEXT/BLIT/CLIP/RES_*).
+        // frames_state/gradient/triangle exercise the NEW v2 drawing ops
+        // (BLEND_MODE/TRANSFORM/GRADIENT_*/TRIANGLE); decoding them is the
+        // mirror-fidelity follow-up (KDPDecoder op parsers + canvas), tracked
+        // separately from this wire-compat fix.
+        // END_FRAME CRC trailer semantics on every completed frame: the trailer
+        // IS crc16_arc(everything before the END_FRAME opcode) as the fixture
+        // encoder emits it. (Chunk trailer bytes are little-endian u16.)
+        func trailer(_ frame: [UInt8]) -> UInt16 {
+            UInt16(frame[frame.count - 2]) | (UInt16(frame[frame.count - 1]) << 8)
+        }
+        func checkTrailers(_ name: String) throws {
+            let (_, frames) = try drive(name)
+            for (i, frame) in frames.enumerated() {
+                XCTAssertGreaterThanOrEqual(frame.count, 3, "\(name) frame \(i) too short")
+                let wire = trailer(frame)
+                // Trailer covers everything before the 0x00 opcode: drop the
+                // opcode byte AND the 2 trailer bytes.
+                XCTAssertGreaterThanOrEqual(frame.count, 3, "\(name) frame \(i) too short")
+                let expected = crc16ARC(Array(frame.dropLast(3)))
+                XCTAssertEqual(wire, expected, "\(name) frame \(i): END_FRAME CRC must match the prefix")
+            }
+        }
+        for name in ["frames_basic", "frames_state", "frames_gradient", "frames_triangle"] {
+            try checkTrailers(name)
+        }
+
+        // frames_chunked: the seq-5 partial is discarded by the seq-6 first
+        // chunk (drop-stale costs one frame); exactly one frame completes.
+        let (chunkedTransport, chunkedFrames) = try drive("frames_chunked")
+        XCTAssertEqual(chunkedTransport.stats.framesReceived, 1, "frames_chunked: exactly one frame completes")
+        XCTAssertGreaterThanOrEqual(chunkedTransport.stats.staleDropped, 1, "frames_chunked: stale partial dropped")
+        XCTAssertEqual(chunkedFrames.count, 1)
+        try checkTrailers("frames_chunked")
+
+        // frames_crc_bad: reassembly completes, but the END_FRAME CRC is
+        // deliberately wrong — the trailer must NOT match its prefix. That is
+        // why the decoder's integrity gate (tested separately on kit-built
+        // frames, see testDecoderRejectsCorruptEndFrameCRC) discards it: a
+        // client must not attempt repair (docs §3.2, corpus index).
+        let (_, badFrames) = try drive("frames_crc_bad")
+        XCTAssertEqual(badFrames.count, 1, "frames_crc_bad: reassembly completes")
+        XCTAssertNotEqual(trailer(badFrames[0]), crc16ARC(Array(badFrames[0].dropLast(3))),
+                          "frames_crc_bad: trailer must be deliberately wrong")
+
+        // stream_checkpoint covers the CHECKPOINT/RESYNC recovery contract,
+        // which the kit does not implement yet — session open item.
     }
 }

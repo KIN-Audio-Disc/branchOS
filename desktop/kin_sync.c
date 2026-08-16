@@ -1,5 +1,11 @@
 #include "kin_sync.h"
 
+/* Shared KINCAT catalog-layout constants (magic, header/record sizes, field
+ * offsets). Single source: tools/catalog_format.py via src/kin_catalog_format.h
+ * (generated). Desktop code that reads or writes .kin/catalog.bin must use
+ * these constants rather than re-hardcoding them. */
+#include "../src/kin_catalog_format.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>

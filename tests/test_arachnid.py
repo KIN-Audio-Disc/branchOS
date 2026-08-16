@@ -14,6 +14,7 @@ import io
 import os
 import pathlib
 import struct
+import subprocess
 import sys
 import tempfile
 import types
@@ -27,9 +28,13 @@ import ble_gatt_test  # noqa: E402
 import ble_host  # noqa: E402
 import ble_probe  # noqa: E402
 import ble_radio_health  # noqa: E402
+import catalog_format  # noqa: E402
 import cm4_readmem  # noqa: E402
 import devtools  # noqa: E402
 import kdp_ble_bridge  # noqa: E402
+import kdp_table  # noqa: E402
+import kdp_v2_fixtures  # noqa: E402
+import kin_sync  # noqa: E402
 import run_jlink  # noqa: E402
 
 
@@ -856,6 +861,159 @@ class GdbserverLockTests(unittest.TestCase):
     def test_pid_alive(self):
         self.assertTrue(run_jlink.pid_alive(os.getpid()))
         self.assertFalse(run_jlink.pid_alive(2**31 - 1))  # impossibly large PID
+
+
+class KdpTableGeneratorTests(unittest.TestCase):
+    """Single-source wire tables (tools/kdp_table.py, tools/catalog_format.py).
+
+    The KDP v2 opcode/length table and the KINCAT catalog layout each have one
+    definition (the tools/ module); the C header/decoder, Swift client and
+    fixture encoder are generated or import it. Regeneration must be a fixed
+    point (idempotent) and every generated artifact must carry the GENERATED
+    marker, so a hand-edit drift anywhere is caught by the dry-run below or by
+    the byte-for-byte fixture regeneration.
+    """
+
+    GENERATED_FILES = (
+        "src/kdp_protocol_table.inc",
+        "src/kdp_protocol.h",
+        "desktop/kdp_v2_decoder.h",
+        "ios/KDPKit/Sources/KDPKit/KDPProtocol.swift",
+        "src/kin_catalog_format.h",
+    )
+
+    @staticmethod
+    def _run_generator(*args):
+        return subprocess.run(
+            [sys.executable, "tools/gen_kdp_tables.py", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_regeneration_is_idempotent(self):
+        # A fresh checkout must regenerate to a zero diff: --dry-run exits 0
+        # only when every generated artifact already matches the table. A
+        # hand-edit of any generated file makes this fail (drift tooth).
+        result = self._run_generator("--dry-run")
+        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+        self.assertNotIn("would regenerate", result.stdout)
+
+    def test_every_generated_artifact_carries_the_marker(self):
+        for rel in self.GENERATED_FILES:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("GENERATED from tools/", text, msg=rel)
+
+    def test_c_enum_matches_the_python_table(self):
+        text = (ROOT / "src" / "kdp_protocol_table.inc").read_text(encoding="utf-8")
+        for name, opcode, _rule, _layout in kdp_table.CORE_OPS:
+            self.assertIn(f"KDP_OP_{name} = 0x{opcode:02X}", text, msg=name)
+        for name, opcode, _layout in kdp_table.EXTENSION_OPS:
+            self.assertIn(f"KDP_OP_{name} = 0x{opcode:02X}", text, msg=name)
+        self.assertIn(f"KDP_OP_EXTENSION_FIRST = 0x{kdp_table.EXTENSION_FIRST:02X}", text)
+
+    def test_fixture_tree_regenerates_to_zero_diff(self):
+        # The fixture encoder imports the same table the C/Swift sides are
+        # generated from, so re-running it must reproduce the committed
+        # fixture tree byte-for-byte (idempotency + drift tooth together).
+        def snapshot():
+            tree = {}
+            for path in sorted((ROOT / "tests" / "fixtures" / "kdp_v2").rglob("*")):
+                if path.is_file():
+                    tree[str(path.relative_to(ROOT))] = path.read_bytes()
+            return tree
+
+        before = snapshot()
+        try:
+            self.assertEqual(kdp_v2_fixtures.main(), 0)
+        finally:
+            after = snapshot()
+        self.assertEqual(after, before)
+
+    def test_payload_length_matches_the_fixture_walk(self):
+        # kdp_v2_fixtures.kdp_v2_op_length() delegates to
+        # kdp_table.payload_length(); a hand-edit of the wrapper signature or
+        # return contract shows up here as a mismatch at every probe.
+        payload = bytes(range(40))
+        for opcode, start in [(kdp_table.OP_TEXT, 1), (kdp_table.OP_RES_CHUNK, 0)]:
+            fixed, ok = kdp_v2_fixtures.kdp_v2_op_length(opcode, payload, start, len(payload))
+            self.assertTrue(ok)
+            self.assertEqual((fixed, ok), kdp_table.payload_length(opcode, payload[start:]))
+        unknown, ok = kdp_v2_fixtures.kdp_v2_op_length(0x20, payload, 0, len(payload))
+        self.assertFalse(ok)
+        self.assertEqual((unknown, ok), kdp_table.payload_length(0x20, payload))
+
+
+class CatalogFormatTests(unittest.TestCase):
+    """KINCAT on-disk layout (tools/catalog_format.py) single source.
+
+    The magic, header/record sizes and field offsets live in
+    tools/catalog_format.py; the C header block is generated from it and
+    tools/kin_sync.py imports the constants directly. These tests pin the
+    generated header and the python reader against that one definition.
+    """
+
+    def test_constants_match_the_generated_header(self):
+        text = (ROOT / "src" / "kin_catalog_format.h").read_text(encoding="utf-8")
+        self.assertIn(f'#define KIN_CATALOG_MAGIC "{catalog_format.MAGIC.decode("ascii")}"', text)
+        self.assertIn(f"#define KIN_CATALOG_MAGIC_BYTES {catalog_format.MAGIC_BYTES}U", text)
+        self.assertIn(f"#define KIN_CATALOG_HEADER_BYTES {catalog_format.HEADER_BYTES}U", text)
+        self.assertIn(f"#define KIN_CATALOG_RECORD_BYTES {catalog_format.RECORD_BYTES}U", text)
+        self.assertIn(f"#define KIN_CATALOG_PATH_BYTES {catalog_format.PATH_BYTES}U", text)
+        self.assertIn(f"#define KIN_CATALOG_TEXT_BYTES {catalog_format.TEXT_BYTES}U", text)
+        for suffix, value in (
+            ("HDR_VERSION_OFFSET", catalog_format.HDR_VERSION_OFFSET),
+            ("HDR_RECORD_BYTES_OFFSET", catalog_format.HDR_RECORD_BYTES_OFFSET),
+            ("HDR_RECORD_COUNT_OFFSET", catalog_format.HDR_RECORD_COUNT_OFFSET),
+            ("HDR_GENERATION_OFFSET", catalog_format.HDR_GENERATION_OFFSET),
+            ("REC_ID_OFFSET", catalog_format.REC_ID_OFFSET),
+            ("REC_DURATION_MS_OFFSET", catalog_format.REC_DURATION_MS_OFFSET),
+            ("REC_PATH_OFFSET", catalog_format.REC_PATH_OFFSET),
+            ("REC_TITLE_OFFSET", catalog_format.REC_TITLE_OFFSET),
+            ("REC_ARTIST_OFFSET", catalog_format.REC_ARTIST_OFFSET),
+            ("REC_ALBUM_OFFSET", catalog_format.REC_ALBUM_OFFSET),
+        ):
+            self.assertIn(f"#define KIN_CATALOG_{suffix} {value}U", text, msg=suffix)
+
+    def test_kin_sync_reads_a_catalog_written_with_the_shared_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            catalog_dir = root / ".kin"
+            catalog_dir.mkdir()
+
+            header = bytearray(catalog_format.HEADER_BYTES)
+            header[: catalog_format.MAGIC_BYTES] = catalog_format.MAGIC
+            struct.pack_into(
+                "<H", header, catalog_format.HDR_VERSION_OFFSET, catalog_format.VERSION
+            )
+            struct.pack_into(
+                "<H", header, catalog_format.HDR_RECORD_BYTES_OFFSET, catalog_format.RECORD_BYTES
+            )
+            struct.pack_into("<I", header, catalog_format.HDR_RECORD_COUNT_OFFSET, 1)
+
+            record = bytearray(catalog_format.RECORD_BYTES)
+            track_id = 0x1234ABCD
+            struct.pack_into("<I", record, catalog_format.REC_ID_OFFSET, track_id)
+            struct.pack_into("<I", record, catalog_format.REC_DURATION_MS_OFFSET, 183_000)
+            struct.pack_into("<H", record, catalog_format.REC_YEAR_OFFSET, 1971)
+            struct.pack_into("<H", record, catalog_format.REC_TRACK_NUMBER_OFFSET, 7)
+            path = b"/MUSIC/song.mp3"
+            path_end = catalog_format.REC_PATH_OFFSET + len(path)
+            record[catalog_format.REC_PATH_OFFSET : path_end] = path
+            title = b"A Title"
+            title_end = catalog_format.REC_TITLE_OFFSET + len(title)
+            record[catalog_format.REC_TITLE_OFFSET : title_end] = title
+
+            (catalog_dir / "catalog.bin").write_bytes(bytes(header) + bytes(record))
+
+            records = kin_sync.read_catalog(root)
+            self.assertIn(track_id, records)
+            entry = records[track_id]
+            self.assertEqual(entry["path"], "/MUSIC/song.mp3")
+            self.assertEqual(entry["title"], "A Title")
+            self.assertEqual(entry["duration_ms"], 183_000)
+            self.assertEqual(entry["year"], 1971)
+            self.assertEqual(entry["track_number"], 7)
 
 
 if __name__ == "__main__":

@@ -29,20 +29,33 @@ public enum KDPDecoder {
         var ops: [KDPOp] = []
         var sawEnd = false
 
-        while let opcodeByte = reader.u8() {
+        while true {
+            // END_FRAME's CRC covers everything BEFORE the 0x00 opcode byte
+            // (docs/KDP_V2.md §3.2; fixture end_frame()), so capture the
+            // reader position before consuming the opcode.
+            let opcodeStart = reader.index
+            guard let opcodeByte = reader.u8() else { break }
             guard let length = KDPProtocolLength.length(for: opcodeByte, payload: reader.remainingBytes) else {
                 return nil
             }
             guard let payloadBytes = reader.byteSlice(length) else {
                 return nil
             }
-
             guard let op = Self.parse(opcode: opcodeByte, payload: payloadBytes) else {
                 return nil
             }
             ops.append(op)
 
             if opcodeByte == KDPOpcode.endFrame.rawValue {
+                // v2 integrity (docs/KDP_V2.md §3.2): END_FRAME carries the
+                // u16 CRC-16/ARC of everything before the 0x00 opcode. A
+                // mismatch is a corrupt/foreign frame — discard it. (kit's
+                // v1 predecessor had a bare 0x00 and skipped the check.)
+                guard payloadBytes.count == 2 else { return nil }
+                let wire = UInt16(payloadBytes[0]) | (UInt16(payloadBytes[1]) << 8)
+                guard wire == KDPCRC16.arc(Array(frame[..<opcodeStart])) else {
+                    return nil
+                }
                 sawEnd = true
                 break
             }

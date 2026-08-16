@@ -24,12 +24,44 @@ Output (all under tests/fixtures/kdp_v2/):
 
 Everything is stdlib-only and deterministic: running it twice produces
 byte-identical trees.
+
+The opcode values and the frozen length walk come from tools/kdp_table.py -
+the single source of truth shared with src/kdp_protocol.h, the desktop C
+decoder and the Swift client. This script is a consumer of that table, not
+the owner of it.
 """
 
 import math
 import pathlib
 import struct
 import sys
+
+from kdp_table import (  # noqa: E402  (tools/ dir is on sys.path when run directly)
+    OP_BLEND_MODE,
+    OP_BLIT,
+    OP_CIRCLE,
+    OP_CLEAR,
+    OP_CLIP,
+    OP_CLIP_RESET,
+    OP_END_FRAME,
+    OP_FONT_FACE,
+    OP_GRADIENT_LINEAR,
+    OP_GRADIENT_RADIAL,
+    OP_LINE,
+    OP_RECT,
+    OP_RECT_ROUND,
+    OP_RES_CHUNK,
+    OP_RES_COMMIT,
+    OP_RES_DECLARE,
+    OP_RES_EVICT,
+    OP_TEXT,
+    OP_TRANSFORM,
+    OP_TRANSFORM_RESET,
+    OP_TRIANGLE,
+)
+from kdp_table import (
+    payload_length as _kdp_payload_length,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "tests" / "fixtures" / "kdp_v2"
@@ -47,28 +79,6 @@ KDP_CHECKPOINT_DEPTH = 8  # spec default (section 3.1 / 3.6)
 CHUNK_CAPACITY = 240  # post-MTU-negotiation payload capacity (v1 convention)
 ATLAS_CELL_W = 5  # fixture baked-glyph convention (README section 5)
 ATLAS_CELL_H = 7
-
-OP_END_FRAME = 0x00
-OP_CLEAR = 0x01
-OP_RECT = 0x02
-OP_RECT_ROUND = 0x03
-OP_CIRCLE = 0x04
-OP_LINE = 0x05
-OP_TEXT = 0x06
-OP_BLIT = 0x07
-OP_TRIANGLE = 0x08
-OP_GRADIENT_LINEAR = 0x09
-OP_GRADIENT_RADIAL = 0x0A
-OP_CLIP = 0x40
-OP_CLIP_RESET = 0x41
-OP_BLEND_MODE = 0x42
-OP_TRANSFORM = 0x43
-OP_TRANSFORM_RESET = 0x44
-OP_RES_DECLARE = 0x80
-OP_RES_CHUNK = 0x81
-OP_RES_COMMIT = 0x82
-OP_RES_EVICT = 0x83
-OP_FONT_FACE = 0x84
 
 RES_KIND_IMAGE = 0
 RES_KIND_GLYPH_ATLAS = 1
@@ -793,57 +803,22 @@ def _glyph_cell(res, ch):
 
 
 # ---------------------------------------------------------------------------
-# The length table under test (docs/KDP_V2.md section 3.2). This mirrors the
-# future src/kdp_protocol.h kdp_op_payload_length() exactly; the C test keeps
-# its own freestanding copy of the same function.
+# The length table under test (docs/KDP_V2.md section 3.2). The single
+# definition lives in tools/kdp_table.py; this wrapper keeps the historical
+# (opcode, payload, start, total) calling convention used across the
+# rasteriser and delegates the frozen walk to that shared table.
 # ---------------------------------------------------------------------------
 def kdp_v2_op_length(opcode, payload, start, total):
+    """Frozen length walk (docs/KDP_V2.md section 3.2) -> (length, ok).
+
+    Delegates to tools/kdp_table.py payload_length(), the single source of
+    truth shared with src/kdp_protocol.h kdp_op_payload_length(). `start` is
+    the offset just past the opcode byte; `total` is the frame length.
+    """
     avail = total - start
-    if opcode >= 0xC0:
-        if avail < 1:
-            return 0, False
-        return payload[start] + 1, True
-    table = {
-        OP_END_FRAME: 2,
-        OP_CLEAR: 2,
-        OP_RECT: 10,
-        OP_RECT_ROUND: 11,
-        OP_CIRCLE: 8,
-        OP_LINE: 11,
-        OP_BLIT: 11,
-        OP_TRIANGLE: 14,
-        OP_CLIP: 8,
-        OP_CLIP_RESET: 0,
-        OP_BLEND_MODE: 1,
-        OP_TRANSFORM: 36,
-        OP_TRANSFORM_RESET: 0,
-        OP_RES_DECLARE: 13,
-        OP_RES_COMMIT: 6,
-        OP_RES_EVICT: 2,
-    }
-    if opcode in table:
-        return table[opcode], True
-    if opcode == OP_TEXT:
-        if avail < 9:
-            return 0, False
-        return 9 + payload[start + 8], True
-    if opcode == OP_GRADIENT_LINEAR:
-        if avail < 9:
-            return 0, False
-        return 10 + 3 * payload[start + 8], True
-    if opcode == OP_GRADIENT_RADIAL:
-        if avail < 7:
-            return 0, False
-        return 8 + 3 * payload[start + 6], True
-    if opcode == OP_RES_CHUNK:
-        if avail < 8:
-            return 0, False
-        return 8 + (payload[start + 6] | (payload[start + 7] << 8)), True
-    if opcode == OP_FONT_FACE:
-        if avail < 6:
-            return 0, False
-        return 6 + payload[start + 5], True
-    return 0, False
+    if avail < 0:
+        return 0, False
+    return _kdp_payload_length(opcode, payload[start:total])
 
 
 # ---------------------------------------------------------------------------
