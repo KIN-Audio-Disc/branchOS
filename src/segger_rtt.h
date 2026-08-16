@@ -113,4 +113,18 @@ void rtt_console_poll(void);
  * source" and `status` prints RTT buffer statistics instead. */
 uint32_t rtt_console_uptime_ms(void);
 
+/* Snapshot the up-ring geometry for `channel` (panic-dump capture,
+ * docs/PANIC_DUMP_SPEC.md §2.2): returns the ring buffer pointer and fills
+ * the caller's rd/wr/size from the volatile control block, each offset read
+ * exactly once (a capture may race a concurrent writer; the TRIM one-slot
+ * discipline bounds the damage to a truncated tail). Returns NULL for an
+ * invalid channel. */
+const char *SEGGER_RTT_GetUpBuffer(uint32_t channel, uint32_t *rd_off, uint32_t *wr_off,
+                                   uint32_t *size);
+
+/* Console command hook (HIL force-fault test hook, docs/PANIC_DUMP_SPEC.md
+ * §7): weak so builds without AP510_ENABLE_PANIC_DUMP get a benign
+ * "not enabled" reply; src/panic_dump.c overrides it to AP510_ASSERT. */
+void rtt_console_cmd_crash(void);
+
 #endif

@@ -37,6 +37,7 @@
 #include "kdp_stream.h"
 #include "kdp_uplink.h"
 #include "miniBLE.h"
+#include "panic_dump.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
 
@@ -150,6 +151,40 @@ static void ble_mini_host_publish_health(void) {
  * has a single seam to widen when the full controller reset lands. */
 static void ble_mini_host_apply_recovery(ap510_ble_recovery_action_t action, uint32_t now_ms) {
     const char *cause = ap510_ble_recovery_cause_name(ap510_ble_recovery_last_cause(&s_recovery));
+
+#if AP510_ENABLE_PANIC_DUMP
+    /* Soft-panic capture (docs/PANIC_DUMP_SPEC.md §2.2/§3): every real
+     * recovery action — re-arm or exhausted — parks a record (reason from
+     * the detector's last cause + live health counters + RTT tail) in the
+     * SRAM panic page with the pending flag. No reset: the app keeps
+     * running and library_task flushes on its next loop iteration. */
+    if ((action == AP510_BLE_RECOVERY_REARM || action == AP510_BLE_RECOVERY_EXHAUSTED) &&
+        (ap510_ble_recovery_last_cause(&s_recovery) != AP510_BLE_RECOVERY_CAUSE_NONE)) {
+        const ap510_ble_recovery_cause_t last_cause = ap510_ble_recovery_last_cause(&s_recovery);
+        panic_dump_reason_t reason = PANIC_DUMP_REASON_RECOVERY_CONN_STALE;
+        switch (last_cause) {
+        case AP510_BLE_RECOVERY_CAUSE_CONN_DROP:
+            reason = PANIC_DUMP_REASON_RECOVERY_CONN_DROP;
+            break;
+        case AP510_BLE_RECOVERY_CAUSE_ADV_VERIFY:
+            reason = PANIC_DUMP_REASON_RECOVERY_ADV_VERIFY;
+            break;
+        case AP510_BLE_RECOVERY_CAUSE_CONN_STALE:
+            reason = PANIC_DUMP_REASON_RECOVERY_CONN_STALE;
+            break;
+        case AP510_BLE_RECOVERY_CAUSE_NONE:
+        default:
+            reason = PANIC_DUMP_REASON_RECOVERY_CONN_STALE;
+            break;
+        }
+        panic_dump_soft_context_t ctx;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.reason = reason;
+        ctx.uptime_ms = now_ms;
+        (void)panic_dump_snapshot_ble_health(&ctx.health, &ctx.last_recovery_cause);
+        panic_dump_capture_soft(&ctx);
+    }
+#endif
 
     if (action == AP510_BLE_RECOVERY_REARM) {
         printf("[BLE] RECOVERY: %s — re-arming advertising (attempt %u/%u)\r\n", cause,

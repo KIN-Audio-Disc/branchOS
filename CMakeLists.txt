@@ -215,7 +215,14 @@ endif()
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
-add_executable(ap510dl_template ${STARTUP_SOURCES}
+# Panic-dump crash forensics (docs/PANIC_DUMP_SPEC.md): capture+flush+replay
+# linked in debug/HIL builds; release images link no capture code (Q5 — the
+# header's AP510_ENABLE_PANIC_DUMP NDEBUG default mirrors this).
+if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    list(APPEND AP510_PANIC_DUMP_SOURCES src/panic_dump.c src/panic_dump_fault.c)
+endif()
+
+add_executable(ap510dl_template ${STARTUP_SOURCES} ${AP510_PANIC_DUMP_SOURCES}
     src/cmsis_dsp_smoke.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c

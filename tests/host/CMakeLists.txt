@@ -58,6 +58,22 @@ add_executable(test_rtt_unblock
     "${PROJECT_ROOT}/tests/test_rtt_unblock.c"
 )
 target_include_directories(test_rtt_unblock PRIVATE "${PROJECT_ROOT}/src")
+# Panic-dump pure logic (docs/PANIC_DUMP_SPEC.md §7): ring-walk under the
+# NO_BLOCK_TRIM discipline, record format + CRC commit, seq stamping, reason
+# mapping, replay banner. PANIC_DUMP_HOST_TEST excludes the eMMC/RTT target
+# glue from panic_dump.c so it compiles host-clean with -Werror.
+add_executable(test_panic_dump
+    "${PROJECT_ROOT}/src/panic_dump.c"
+    "${PROJECT_ROOT}/tests/test_panic_dump.c"
+)
+target_include_directories(test_panic_dump PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_panic_dump PRIVATE PANIC_DUMP_HOST_TEST=1)
+add_executable(test_panic_replay
+    "${PROJECT_ROOT}/src/panic_dump.c"
+    "${PROJECT_ROOT}/tests/test_panic_replay.c"
+)
+target_include_directories(test_panic_replay PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_panic_replay PRIVATE PANIC_DUMP_HOST_TEST=1)
 add_executable(test_bond_store_format
     "${PROJECT_ROOT}/src/bond_store_format.c"
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
@@ -530,6 +546,8 @@ set(HOST_TEST_TARGETS
     test_cmsis_dsp_smoke
     test_rtt_ring
     test_rtt_unblock
+    test_panic_dump
+    test_panic_replay
     test_bond_store_format
     test_bond_store_host
     test_native_mailbox
@@ -683,6 +701,8 @@ kin_host_test(blit_decode test_blit_decode kdp)
 kin_host_test(kdp_resource_sender test_kdp_resource_sender kdp)
 kin_host_test(kdp_v2_client_resource test_kdp_v2_client_resource kdp)
 kin_host_test(kdp_device_to_client test_kdp_device_to_client kdp)
+kin_host_test(panic_dump test_panic_dump core)
+kin_host_test(panic_replay test_panic_replay core)
 kin_host_test(track_list test_track_list core)
 kin_host_test(player_state test_player_state core)
 kin_host_test(cover_art test_cover_art core)

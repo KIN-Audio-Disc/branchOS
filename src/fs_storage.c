@@ -9,12 +9,15 @@
 #include "ff.h"
 
 /*
- * The last block is reserved for the eMMC bring-up signature, so the volume
- * stops one block short of the card. Handing FatFs the whole card instead would
- * let the filesystem allocate the signature block out from under the selftest,
- * and the two would quietly fight over it.
+ * The last block is reserved for the eMMC bring-up signature, and the 66
+ * blocks below it for the panic-dump crash record (docs/PANIC_DUMP_SPEC.md
+ * §1.1/§1.2): the slot is [maxBlks-67, maxBlks-1), the signature block is
+ * maxBlks-1. The volume stops 67 blocks short of the card so neither the
+ * selftest nor the panic flusher can ever land on user data. Images built
+ * with any AP510_ENABLE_PANIC_DUMP value agree on this layout — the
+ * reservation is unconditional (spec §5).
  */
-#define FS_RESERVED_TAIL_BLOCKS 1U
+#define FS_RESERVED_TAIL_BLOCKS 67U
 
 /*
  * mkfs scratch. FatFs wants at least one sector and does better with more;

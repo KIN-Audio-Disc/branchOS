@@ -36,6 +36,7 @@
 #include "kin_input.h"
 #include "library_manager.h"
 #include "nsx_mem.h"
+#include "panic_dump.h"
 #include "task.h"
 #include "timers.h"
 #include "wasm_engine.h"
@@ -596,14 +597,23 @@ static void library_task(void *context) {
      */
     if (emmc_store_init() != EMMC_STORE_OK) {
         printf("[ERROR] eMMC unavailable; continuing without storage\r\n");
-    } else if (emmc_store_selftest() != EMMC_STORE_OK) {
-        printf("[ERROR] eMMC enumerated but failed its data-path selftest\r\n");
-    } else if (fs_storage_mount() != FS_STORAGE_OK) {
-        printf("[ERROR] eMMC is healthy but the filesystem did not mount\r\n");
-    } else if (fs_storage_selftest() != FS_STORAGE_OK) {
-        printf("[ERROR] filesystem mounted but failed its file round trip\r\n");
-    } else if (kin_catalog_open() != KIN_CATALOG_OK) {
-        (void)kin_catalog_create();
+    } else {
+        /* Panic-dump boot flush (docs/PANIC_DUMP_SPEC.md §3): a crash record
+         * captured before a reset is parked in the Shared-SRAM page; drain it
+         * to the reserved eMMC slot now that the card is up, then replay the
+         * [PANIC] banner over RTT. Runs before the selftest — the flush is
+         * itself a data-path round trip, and a failure here is retried by the
+         * loop below. */
+        panic_dump_flush();
+        if (emmc_store_selftest() != EMMC_STORE_OK) {
+            printf("[ERROR] eMMC enumerated but failed its data-path selftest\r\n");
+        } else if (fs_storage_mount() != FS_STORAGE_OK) {
+            printf("[ERROR] eMMC is healthy but the filesystem did not mount\r\n");
+        } else if (fs_storage_selftest() != FS_STORAGE_OK) {
+            printf("[ERROR] filesystem mounted but failed its file round trip\r\n");
+        } else if (kin_catalog_open() != KIN_CATALOG_OK) {
+            (void)kin_catalog_create();
+        }
     }
 
     /* Load persisted mixtapes once the catalog is up (the sequencer resolves
@@ -628,6 +638,12 @@ static void library_task(void *context) {
 #endif
 
     for (;;) {
+        /* Panic-dump flush (spec §3 option (c)): soft-panic records (BLE
+         * recovery re-arms) are parked with the pending flag and drain on
+         * the next loop iteration; a failed boot flush retries here too
+         * (rate-limited inside panic_dump_flush). No-op when nothing is
+         * pending. */
+        panic_dump_flush();
 #if defined(AP510_ENABLE_USB_MSC)
         if (usb_msc_medium_dirty() && !usb_msc_host_owns_medium()) {
             usb_msc_clear_dirty();

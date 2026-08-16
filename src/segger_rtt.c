@@ -133,6 +133,28 @@ uint32_t SEGGER_RTT_Write(uint32_t channel, const void *pData, uint32_t len) {
     return len;
 }
 
+/* Panic-dump capture hook (docs/PANIC_DUMP_SPEC.md §2.2): the fault handler
+ * and the BLE task snapshot the up ring through this so the volatile
+ * WrOff/RdOff are each read exactly once; the ring buffer pointer is stable
+ * after SEGGER_RTT_Init. */
+const char *SEGGER_RTT_GetUpBuffer(uint32_t channel, uint32_t *rd_off, uint32_t *wr_off,
+                                   uint32_t *size) {
+    if (channel >= SEGGER_RTT_MAX_NUM_UP_BUFFERS) {
+        return NULL;
+    }
+    const SEGGER_RTT_BUFFER_UP *pBuf = &s_rtt_cb.aUp[channel];
+    if (rd_off != NULL) {
+        *rd_off = *(volatile uint32_t *)&pBuf->RdOff;
+    }
+    if (wr_off != NULL) {
+        *wr_off = *(volatile uint32_t *)&pBuf->WrOff;
+    }
+    if (size != NULL) {
+        *size = pBuf->SizeOfBuffer;
+    }
+    return pBuf->pBuffer;
+}
+
 uint32_t SEGGER_RTT_Read(uint32_t channel, void *pData, uint32_t len) {
     if (channel >= SEGGER_RTT_MAX_NUM_DOWN_BUFFERS) {
         return 0U;
@@ -214,13 +236,25 @@ static void rtt_console_cmd_status(void) {
     }
 }
 
+/* HIL force-fault hook (docs/PANIC_DUMP_SPEC.md §7): weak default replies
+ * "not enabled" — src/panic_dump.c overrides it with an AP510_ASSERT in
+ * AP510_ENABLE_PANIC_DUMP builds, which is the reachable crash trigger the
+ * HIL plan uses (rtt_log console input "crash"). */
+__attribute__((weak)) void rtt_console_cmd_crash(void) {
+    rtt_console_print("crash: not enabled (built without AP510_ENABLE_PANIC_DUMP)");
+}
+
 static void rtt_console_dispatch(const char *line) {
     const char *cmd = line;
     while (*cmd == ' ' || *cmd == '\t') {
         ++cmd;
     }
     if (strcmp(cmd, "help") == 0) {
-        rtt_console_print("commands: help, status, echo <text>, pk");
+        rtt_console_print("commands: help, status, echo <text>, pk, crash");
+        return;
+    }
+    if (strcmp(cmd, "crash") == 0) {
+        rtt_console_cmd_crash();
         return;
     }
     if (strcmp(cmd, "status") == 0) {
