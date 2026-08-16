@@ -658,6 +658,17 @@ function(kin_host_test name exe labels)
     set_tests_properties("${name}" PROPERTIES LABELS "${labels}")
 endfunction()
 
+# WASM resource-LOD descriptor ABI: the host struct (wasm_engine_abi.h)
+# must stay layout-identical to the guest header (platform/wasm/player_api.h)
+# and to the byte-wise reader's offsets — _Static_asserts in the test.
+add_executable(test_wasm_abi
+    "${PROJECT_ROOT}/tests/test_wasm_abi.c"
+)
+target_include_directories(test_wasm_abi PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/platform"
+)
+kin_host_test(wasm_abi test_wasm_abi core)
 kin_host_test(cmsis_nn_result test_cmsis_nn_result core)
 kin_host_test(cmsis_dsp_smoke test_cmsis_dsp_smoke audio)
 kin_host_test(rtt_ring test_rtt_ring core)

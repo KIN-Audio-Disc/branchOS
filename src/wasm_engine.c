@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "wasm_engine.h"
+#include "wasm_engine_abi.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -281,14 +282,9 @@ static kdp_resource_job_t g_wasm_resource_jobs[KDP_RESOURCE_SENDER_MAX_LODS];
 static NSX_MEM_SRAM_BSS uint8_t
     g_wasm_resource_payloads[KDP_RESOURCE_SENDER_MAX_LODS][WASM_RESOURCE_MAX_LOD_BYTES];
 
-/* Descriptor ABI. Layout must match platform/wasm/player_api.h
- * player_resource_lod_t (16 bytes, 4-byte aligned). */
-typedef struct {
-    int32_t width;
-    int32_t height;
-    uint32_t offset;
-    int32_t length;
-} player_resource_lod_t;
+/* Descriptor ABI — the shared definition now lives in wasm_engine_abi.h and
+ * is _Static_assert-pinned against platform/wasm/player_api.h by
+ * tests/test_wasm_abi.c (16 bytes, offsets 0/4/8/12). */
 
 /* Read one 16-byte descriptor byte-wise (strict-alignment safe). */
 static void wasm_resource_lod_read(const uint8_t *desc, int32_t *width, int32_t *height,
