@@ -26,6 +26,7 @@
 #include <string.h>
 
 #if defined(AP510_ENABLE_PANIC_DUMP) && !defined(PANIC_DUMP_HOST_TEST)
+#include "am_hal_cachectrl.h"
 #include "emmc_store.h"
 #include "segger_rtt.h"
 #endif
@@ -483,6 +484,21 @@ static panic_dump_page_state_t *page_state(void) {
     return (panic_dump_page_state_t *)(s_panic_page + PANIC_DUMP_PAGE_STATE_OFFSET);
 }
 
+/* The panic page (Shared SRAM) is cacheable on the M55. A capture's writes
+ * (record + page state) sit dirty in the D-cache; a reset + the boot's
+ * dcache_invalidate would discard them BEFORE library_task's flush reads
+ * the pending flag — observed live: commit wrote flags=3, the post-reset
+ * flush read 0 at the same address; the record survived only because its
+ * volume forced evictions. Clean the page before the reset so the record
+ * and the pending flag are in SRAM (same pattern as emmc_store.c). */
+static void panic_dump_page_cache_clean(void) {
+    am_hal_cachectrl_range_t range = {
+        .ui32StartAddr = (uint32_t)(uintptr_t)s_panic_page,
+        .ui32Size = PANIC_DUMP_PAGE_BYTES,
+    };
+    am_hal_cachectrl_dcache_clean(&range);
+}
+
 /* The state slot must never collide with the record area (max 33,024 B). */
 _Static_assert(PANIC_DUMP_PAGE_STATE_OFFSET >= PANIC_DUMP_MAX_RECORD_BYTES,
                "panic page state overlaps the record area");
@@ -586,6 +602,7 @@ void panic_dump_capture_hard(const panic_dump_context_t *ctx) {
 
     capture_common(&rec);
     commit_page_state(PANIC_DUMP_PAGE_FLAG_PENDING | PANIC_DUMP_PAGE_FLAG_CAPTURED);
+    panic_dump_page_cache_clean();
 }
 
 void panic_dump_capture_soft(const panic_dump_soft_context_t *ctx) {
@@ -608,6 +625,7 @@ void panic_dump_capture_soft(const panic_dump_soft_context_t *ctx) {
      * keeps running, so there is no boot-loop to guard against, and a later
      * hard fault must be free to overwrite this record (newest-wins). */
     commit_page_state(PANIC_DUMP_PAGE_FLAG_PENDING);
+    panic_dump_page_cache_clean();
 }
 
 /* Rate-limit retry logging + eMMC write attempts (library_task loops at
