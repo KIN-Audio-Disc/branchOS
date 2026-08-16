@@ -23,6 +23,11 @@ BLE_CONTROLLER_OTA ?=
 # arachnid-ble resolves symbols against.
 BLE_HOST ?= miniBLE
 BLE_BUILD_DIR ?= build/gcc-release-ble-$(BLE_HOST)
+# preflight fans its four arms out to this many parallel jobs. The arms touch
+# disjoint build dirs (lint reads compile DBs, test-c and test-c-gcc build
+# host-tests vs host-tests-gcc), so this is pure wall-clock win, not
+# over-subscription. Set to 1 for a strictly sequential, log-linear run.
+PREFLIGHT_JOBS ?= 4
 WASI_SDK_PATH ?=
 WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,clang)
 WASM ?= sketches/starter/sketch.wasm
@@ -349,7 +354,11 @@ test-c-gcc: dev-tools
 
 # Local pre-push gate: full lint (incl. clang-tidy) + tests + GCC parity.
 # `make ci` adds the build/size/size-ble legs; this is the fast honest gate.
-preflight: lint test test-c-gcc
+preflight:
+	+@$(MAKE) -j$(PREFLIGHT_JOBS) preflight-jobs
+
+.PHONY: preflight-jobs
+preflight-jobs: lint test test-c-gcc
 
 test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
@@ -391,7 +400,10 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-ci: check-versions check-dev-tools lint test build size size-ble stack-usage
+# The full local gate: preflight (lint + host tests + GCC parity) plus the
+# ARM builds and size/stack budget checks. preflight runs its arms in
+# parallel (PREFLIGHT_JOBS); the ARM builds dominate the remaining time.
+ci: check-versions check-dev-tools preflight build size size-ble stack-usage
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \
@@ -401,8 +413,13 @@ gdbserver: build
 gdb: build
 	arm-none-eabi-gdb $(FLASH_ELF) -ex 'target remote localhost:2331'
 
+# Everything under build/, except the uv package cache (keeping it means the
+# next HIL gate does not re-resolve bleak from the network; distclean removes
+# that too). build/ has accumulated dirs no Makefile target produces anymore
+# (ble-check, creative-check, gcc-nogfx, ...) and a fixed list kept missing
+# them, so sweep by discovery instead of enumeration.
 clean:
-	rm -rf $(BUILD_DIR) $(HOST_BUILD_DIR) $(COVERAGE_BUILD_DIR)
+	find build -mindepth 1 -maxdepth 1 -type d ! -name uv-cache -exec rm -rf {} +
 
 distclean: clean
 	rm -rf build .venv .toolchains .pytest_cache .ruff_cache .mypy_cache

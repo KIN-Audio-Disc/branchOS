@@ -2,6 +2,7 @@
 """Run pinned clang-tidy over every application translation unit."""
 
 import argparse
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -176,7 +177,12 @@ def main():
         f"--extra-arg-before=-isystem{resource_include}",
         *[f"--extra-arg-before=-isystem{path}" for path in compiler_system_includes(compiler)],
     ]
-    for source in sources:
+
+    # Sequential clang-tidy over ~60 TUs took 40 s of the ~90 s local preflight
+    # budget, dominated by per-TU process startup. Each TU is independent: run
+    # them in parallel. Default is conservative (each clang-tidy can hold ~1 GB
+    # RSS), overridable via STATIC_ANALYSIS_JOBS.
+    def lint_source(source):
         print(f"clang-tidy: {source.relative_to(root)}", flush=True)
         subprocess.run(
             [
@@ -191,6 +197,12 @@ def main():
             cwd=root,
             check=True,
         )
+
+    jobs = int(os.environ.get("STATIC_ANALYSIS_JOBS", "4"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(lint_source, source) for source in sources]
+        for future in concurrent.futures.as_completed(futures):
+            future.result()  # raises the first failure in completion order
 
 
 if __name__ == "__main__":
