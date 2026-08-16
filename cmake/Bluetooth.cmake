@@ -1,12 +1,14 @@
 # Cordio BLE host and Apollo510L RPMsg transport — SDK 5.2.0 native.
 #
-# AP510_BLE_HOST selects the host stack (CMakeLists.txt option, default
-# "cordio"):
-#   cordio   -> the vendored Cordio WSF/ble-host + Ambiq OpenAMP transport
-#               (ap510_ble_stack, exactly as before — docs/BLE_MIGRATION.md)
+# AP510_BLE_HOST selects the host stack (CMakeLists.txt option, default "miniBLE"):
 #   miniBLE  -> the standalone miniBLE host (ports/miniBLE/). The transport
 #               (am_devices_510L_radio.c + OpenAMP static vrings) is shared;
-#               only the host stack differs.
+#               only the host stack differs. The default here, in Makefile
+#               (BLE_HOST ?= miniBLE) and in CMakeLists.txt must agree — the
+#               agreement is pinned by tests/test_arachnid.py
+#               (BleHostDefaultAgreementTests).
+#   cordio   -> the vendored Cordio WSF/ble-host + Ambiq OpenAMP transport
+#               (ap510_ble_stack, exactly as before — docs/BLE_MIGRATION.md)
 #
 # The SDK/OpenAMP source lists below are shared by both hosts.
 set(AP510_BLE_CORDIO_ROOT

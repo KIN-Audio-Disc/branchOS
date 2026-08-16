@@ -4,9 +4,11 @@
 
 #include <stdint.h>
 
-/* Connection-parameter parity with src/ble_peripheral.c s_connection_config
- * (lines 191-214): preferred connection interval 15-30 ms (12-24 x 1.25 ms),
- * slave latency 0, supervision timeout 600 (x 10 ms = 6 s). */
+/* Connection-parameter parity with src/ble_peripheral.c s_connection_config:
+ * preferred connection interval 15-30 ms (12-24 x 1.25 ms), slave latency 0,
+ * supervision timeout 600 (x 10 ms = 6 s). The values below are asserted
+ * equal to the s_connection_config fields by tests/test_arachnid.py
+ * (ConnectionParameterParityTests), so the two hosts cannot drift apart. */
 #define CONN_MINI_INTERVAL_MIN 12
 #define CONN_MINI_INTERVAL_MAX 24
 #define CONN_MINI_SLAVE_LATENCY 0

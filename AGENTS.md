@@ -49,8 +49,12 @@ failure.
 
 ## J-Link paths (macOS)
 
-J-Link is installed at `/Applications/SEGGER/JLink_V962/`.  Set
-`JLINK_ROOT` when invoking flash/debug targets:
+The J-Link install path is derived from the single version pin in
+`config/tool-versions.json` (the `jlink` field, e.g. "9.62" ->
+`/Applications/SEGGER/JLink_V962/`); tools/devtools.py reads that value to
+build the runtime-library glob, so a SEGGER upgrade is a one-line config
+change, not a second hand-edit here or in the tools. Set `JLINK_ROOT` when
+invoking flash/debug targets:
 
     make flash JLINK_ROOT=/Applications/SEGGER/JLink_V962
 

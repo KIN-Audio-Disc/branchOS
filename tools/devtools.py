@@ -8,6 +8,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import time
 
 JLINK_EXECUTABLES = {
     "commander": ("JLinkExe",),
@@ -24,6 +25,36 @@ def tool_versions(root=None):
     project_root = pathlib.Path(root) if root is not None else pathlib.Path(__file__).parents[1]
     path = project_root / "config/tool-versions.json"
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def timestamp_prefix(ts=None):
+    """Return the shared host-side log prefix "[HH:MM:SS.mmm] ".
+
+    Single implementation of the RTT line timestamp (docs/AUDIT_ARCH_DRAFT.md
+    F-13): tools/rtt_log.py, tools/arachnid.py (--out tee / rtt stream) and
+    tools/ble_radio_health.py all emit the identical shape, and the .mmm
+    suffix is load-bearing for the tools' line-matchers, so it must never
+    be dropped. ts defaults to the current wall clock.
+    """
+    now = time.time() if ts is None else ts
+    base = time.strftime("%H:%M:%S", time.localtime(now))
+    return f"[{base}.{int((now % 1.0) * 1000):03d}] "
+
+
+def jlink_install_version():
+    """Return the pinned SEGGER J-Link software version, e.g. "9.62".
+
+    The J-Link version pin lives once, in config/tool-versions.json
+    (docs/AUDIT_ARCH_DRAFT.md F-17); find_jlink_library() and AGENTS.md both
+    derive the install-path literal from it, so a SEGGER upgrade is a
+    one-line config change instead of two hand-edits. Falls back to the
+    last-known-good literal only if the manifest is unreadable, so probe
+    behavior never silently changes.
+    """
+    try:
+        return tool_versions()["jlink"]
+    except (KeyError, OSError):
+        return "9.62"
 
 
 def file_sha256(path):
@@ -87,10 +118,16 @@ def find_jlink_library(root=None, override=None):
                 str(root_path / "libjlinkarm.so*"),
             )
         )
+    # Install-path literals derive from config/tool-versions.json
+    # (jlink_install_version, F-17): a SEGGER upgrade is a config edit, not
+    # a second hand-edit of the globs. The version digit run is the install
+    # dir suffix (9.62 -> JLink_V962).
+    seg_version = jlink_install_version()
+    seg_dir = f"JLink_V{seg_version.replace('.', '')}"
     patterns.extend(
         (
-            "/Applications/SEGGER/JLink_V962/libjlinkarm.*.dylib",
-            "/opt/SEGGER/JLink_V962*/libjlinkarm.so*",
+            str(pathlib.Path("/Applications/SEGGER") / seg_dir / "libjlinkarm.*.dylib"),
+            f"/opt/SEGGER/{seg_dir}*/libjlinkarm.so*",
             "/usr/local/lib/libjlinkarm.so*",
         )
     )

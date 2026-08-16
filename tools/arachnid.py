@@ -72,6 +72,7 @@ from devtools import (
     find_jlink_library,
     select_probe,
     symbol_address,
+    timestamp_prefix,
 )
 
 AIRCR = 0xE000ED0C
@@ -452,7 +453,7 @@ def _emit_json(event):
 
 
 def _stamped(line, ts):
-    return f"[{time.strftime('%H:%M:%S', time.localtime(ts))}.{int((ts % 1) * 1000):03d}] {line}"
+    return timestamp_prefix(ts) + line
 
 
 def _capture_line(line, wait_res, reboot, out, json_mode, ts):

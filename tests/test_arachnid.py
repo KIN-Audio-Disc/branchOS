@@ -1083,6 +1083,87 @@ class BleIdsGeneratorTests(unittest.TestCase):
         self.assertNotIn('deviceName = "AP510DL-BLE"', text)
 
 
+class BleHostDefaultAgreementTests(unittest.TestCase):
+    """F-09: the BLE_HOST default must agree across all three build configs.
+
+    Makefile (BLE_HOST ?= miniBLE), CMakeLists.txt
+    (set(AP510_BLE_HOST "miniBLE" CACHE STRING ...)) and the
+    cmake/Bluetooth.cmake doc comment all name the default host stack;
+    flipping one without the others silently changes what `make build-ble`
+    vs plain CMake builds, so the three are pinned equal here.
+    """
+
+    def test_ble_host_defaults_agree_everywhere(self):
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        bluetooth = (ROOT / "cmake" / "Bluetooth.cmake").read_text(encoding="utf-8")
+
+        make_default = re.search(r"^BLE_HOST \?= (\w+)", makefile, re.MULTILINE)
+        cmake_default = re.search(r'set\(AP510_BLE_HOST "(\w+)" CACHE STRING', cmake)
+        doc_default = re.search(r'default "(\w+)"', bluetooth)
+
+        self.assertIsNotNone(make_default, "Makefile BLE_HOST ?= default missing")
+        self.assertIsNotNone(cmake_default, "CMakeLists.txt AP510_BLE_HOST default missing")
+        self.assertIsNotNone(doc_default, "cmake/Bluetooth.cmake default comment missing")
+
+        defaults = {make_default.group(1), cmake_default.group(1), doc_default.group(1)}
+        self.assertEqual(defaults, {"miniBLE"})
+
+
+class ConnectionParameterParityTests(unittest.TestCase):
+    """F-15/F-12: connection parameters and notify periods, C<->C and C<->Python.
+
+    ports/miniBLE/conn_mini.h documents "connection-parameter parity with
+    src/ble_peripheral.c s_connection_config" and tools/ble_probe.py mirrors
+    the notify periods — all paired by comment until now. These tests parse
+    the actual constants at both sites and assert they are equal, so a drift
+    on either side fails CI instead of relying on comment discipline.
+    """
+
+    @staticmethod
+    def _define_value(source, name):
+        match = re.search(rf"#define\s+{name}\s+(\d+)", source)
+        if match is None:
+            raise AssertionError(f"#define {name} not found")
+        return int(match.group(1))
+
+    @staticmethod
+    def _struct_field(source, field):
+        match = re.search(rf"\.{field}\s*=\s*(0x[0-9A-Fa-f]+|\d+)", source)
+        if match is None:
+            raise AssertionError(f"s_connection_config.{field} not found")
+        return int(match.group(1), 0)
+
+    def test_conn_mini_parameters_match_ble_peripheral(self):
+        peripheral = (ROOT / "src" / "ble_peripheral.c").read_text(encoding="utf-8")
+        conn_mini = (ROOT / "ports" / "miniBLE" / "conn_mini.h").read_text(encoding="utf-8")
+        pairs = (
+            ("CONN_MINI_INTERVAL_MIN", "connIntervalMin"),
+            ("CONN_MINI_INTERVAL_MAX", "connIntervalMax"),
+            ("CONN_MINI_SLAVE_LATENCY", "connLatency"),
+            ("CONN_MINI_SUP_TIMEOUT", "supervisionTimeout"),
+            ("CONN_MINI_TX_OCTETS", "dataLenTxOctets"),
+            ("CONN_MINI_TX_TIME", "dataLenTxTime"),
+        )
+        for define, field in pairs:
+            self.assertEqual(
+                self._define_value(conn_mini, define),
+                self._struct_field(peripheral, field),
+                msg=f"{define} vs s_connection_config.{field}",
+            )
+
+    def test_notify_periods_match_ble_probe(self):
+        peripheral = (ROOT / "src" / "ble_peripheral.c").read_text(encoding="utf-8")
+        self.assertEqual(
+            self._define_value(peripheral, "AP510_KDP_NOTIFY_PERIOD_MS"),
+            int(ble_probe.NOTIFY_PERIOD_MS),
+        )
+        self.assertEqual(
+            self._define_value(peripheral, "AP510_STATUS_NOTIFY_PERIOD_MS"),
+            int(ble_probe.STATUS_NOTIFY_PERIOD_MS),
+        )
+
+
 class CdcProtocolTests(unittest.TestCase):
     """CDC line protocol single source (tools/cdc_protocol.py, F-08).
 

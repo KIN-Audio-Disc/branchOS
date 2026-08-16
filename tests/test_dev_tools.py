@@ -14,6 +14,7 @@ import check_memory  # noqa: E402
 import check_stack_usage  # noqa: E402
 import check_versions  # noqa: E402
 import devtools  # noqa: E402
+import hil_markers  # noqa: E402
 import hil_test  # noqa: E402
 import static_analysis  # noqa: E402
 
@@ -101,12 +102,40 @@ class JLinkDiscoveryTests(unittest.TestCase):
             self.assertEqual(devtools.find_jlink_library(override=library), library)
 
 
+class TimestampPrefixTests(unittest.TestCase):
+    def test_prefix_has_the_hh_mm_ss_mmm_shape(self):
+        # F-13: the shared prefix is "[HH:MM:SS.mmm] " — the .mmm suffix is
+        # load-bearing for rtt_log.py / arachnid.py line-matchers and must
+        # never be dropped (ble_radio_health.py used to emit no ms at all).
+        prefix = devtools.timestamp_prefix(1234.5678)
+        self.assertRegex(prefix, r"^\[\d{2}:\d{2}:\d{2}\.\d{3}\] $")
+
+    def test_prefix_is_deterministic_for_a_given_timestamp(self):
+        self.assertEqual(devtools.timestamp_prefix(1234.5678), devtools.timestamp_prefix(1234.5678))
+
+    def test_default_prefix_uses_the_current_wall_clock(self):
+        before = devtools.timestamp_prefix()
+        after = devtools.timestamp_prefix()
+        self.assertRegex(before, r"^\[\d{2}:\d{2}:\d{2}\.\d{3}\] $")
+        self.assertRegex(after, r"^\[\d{2}:\d{2}:\d{2}\.\d{3}\] $")
+
+
+class HilMarkerTests(unittest.TestCase):
+    def test_c_header_macros_equal_the_python_module_strings(self):
+        # F-16: tools/hil_markers.py is the python single source and
+        # src/hil_markers.h the C single source; the emitted bytes are a wire
+        # contract for tools/hil_test.py, so the two must stay identical.
+        header = (ROOT / "src" / "hil_markers.h").read_text(encoding="utf-8")
+        self.assertIn(f'#define HIL_MARKER_CMSIS_NN_PASS "{hil_markers.CMSIS_NN_PASS}"', header)
+        self.assertIn(f'#define HIL_MARKER_BLE_ADV_STARTED "{hil_markers.BLE_ADV_STARTED}"', header)
+
+
 class HilTests(unittest.TestCase):
     def test_combined_heartbeat_satisfies_both_markers(self):
         seen = set()
         self.assertTrue(
             hil_test.update_pass_markers(
-                "[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)",
+                f"[HIL] {hil_markers.CMSIS_NN_PASS}; {hil_markers.BLE_ADV_STARTED}",
                 seen,
             )
         )
@@ -114,16 +143,12 @@ class HilTests(unittest.TestCase):
     def test_requires_application_and_bluetooth_markers(self):
         seen = set()
         self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: PASS", seen))
-        self.assertTrue(
-            hil_test.update_pass_markers("BLE advertising started as KIN Media (bare metal)", seen)
-        )
+        self.assertTrue(hil_test.update_pass_markers(hil_markers.BLE_ADV_STARTED, seen))
 
     def test_rejects_failure_and_partial_success(self):
         seen = set()
         self.assertFalse(hil_test.update_pass_markers("CMSIS-NN smoke test: FAIL", seen))
-        self.assertFalse(
-            hil_test.update_pass_markers("BLE advertising started as KIN Media (bare metal)", seen)
-        )
+        self.assertFalse(hil_test.update_pass_markers(hil_markers.BLE_ADV_STARTED, seen))
 
     def test_reports_explicit_firmware_failure(self):
         self.assertEqual(
@@ -138,9 +163,7 @@ class HilTests(unittest.TestCase):
         seen = set()
         self.assertFalse(hil_test.process_output_line("[INFO] CMSIS-NN smoke test: PASS\n", seen))
         self.assertTrue(
-            hil_test.process_output_line(
-                "[INFO] BLE advertising started as KIN Media (bare metal)\n", seen
-            )
+            hil_test.process_output_line(f"[INFO] {hil_markers.BLE_ADV_STARTED}\n", seen)
         )
 
 

@@ -9,6 +9,7 @@
 
 #include "am_mcu_apollo.h"
 #include "bond_store.h"
+#include "hil_markers.h"
 #include "kin_input.h"
 #if defined(AP510_ENABLE_KDP)
 #include "kdp_stream.h"
@@ -124,7 +125,9 @@ static uint8_t s_command_value[20];
 /*
  * Cadence of the applied-state echo. Fast enough that a client notices a
  * divergence within a couple of frames, slow enough that it costs the link
- * almost nothing next to the KDP stream sharing it.
+ * almost nothing next to the KDP stream sharing it. Pinned against
+ * tools/ble_probe.py STATUS_NOTIFY_PERIOD_MS by tests/test_arachnid.py
+ * ConnectionParameterParityTests.
  */
 #define AP510_STATUS_NOTIFY_PERIOD_MS 100U
 /*
@@ -166,7 +169,8 @@ static uint8_t s_command_value[20];
  * ns_ble_send_value() has no back-pressure (it calls AttsHandleValueNtf
  * unconditionally), so a period the radio cannot drain does not slow down —
  * it silently loses chunks and turns into incomplete frames and resync churn.
- * tools/ble_probe.py NOTIFY_PERIOD_MS mirrors this value and must move with it.
+ * Pinned against tools/ble_probe.py NOTIFY_PERIOD_MS by
+ * tests/test_arachnid.py ConnectionParameterParityTests.
  */
 #define AP510_KDP_NOTIFY_PERIOD_MS 10U
 
@@ -749,7 +753,7 @@ static void hil_heartbeat(wsfEventMask_t event, wsfMsgHdr_t *message) {
         ap510_ble_print_diagnostics();
     }
     if (s_advertising) {
-        printf("[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)\r\n");
+        printf("[HIL] " HIL_MARKER_CMSIS_NN_PASS "; " HIL_MARKER_BLE_ADV_STARTED "\r\n");
     }
     if (--s_hil_heartbeats_remaining != 0U) {
         WsfTimerStartMs(&s_hil_heartbeat_timer, AP510_HIL_HEARTBEAT_PERIOD_MS);
@@ -883,7 +887,7 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
         WsfTimerStartMs(&s_adv_verify_timer, AP510_ADV_VERIFY_MS);
     } else if ((event->type == NS_BLE_EVENT_ADV_STARTED) && (event->status == HCI_SUCCESS)) {
         s_advertising = true;
-        printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
+        printf("[INFO] " HIL_MARKER_BLE_ADV_STARTED "\r\n");
         /* Advertising is back: the verify watchdog has nothing to do, and
          * whatever it took to get here is not a failure streak any more. */
         s_adv_verify_resets = 0U;

@@ -7,6 +7,7 @@ import time
 
 import pylink
 from devtools import default_elf, rtt_cb_address
+from hil_markers import BLE_ADV_STARTED, CMSIS_NN_PASS
 from pylink.enums import JLinkInterfaces
 
 REQUIRED_MARKERS = frozenset(("application", "bluetooth"))
@@ -14,9 +15,9 @@ FAILURE_PREFIX = "[HIL] FAIL:"
 
 
 def update_pass_markers(line, seen):
-    if "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line:
+    if CMSIS_NN_PASS in line or "CMSIS-NN smoke test: PASS" in line:
         seen.add("application")
-    if "BLE advertising started as KIN Media (bare metal)" in line:
+    if BLE_ADV_STARTED in line:
         seen.add("bluetooth")
     return REQUIRED_MARKERS.issubset(seen)
 

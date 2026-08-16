@@ -4,10 +4,11 @@
  *
  * P0 advertising-only profile: mini_ble_init() with the fixed device name,
  * then mini_ble_adv_start(). The MINI_BLE_EVT_ADV_STARTED event prints the
- * exact markers tools/hil_test.py requires ("CMSIS-NN=PASS" for the
- * application marker and "BLE advertising started as KIN Media (bare metal)"
- * for the bluetooth marker — risk #7 in BLE_MIGRATION.md: the marker text is
- * a hard contract of the RTT smoke test and must not drift).
+ * exact markers tools/hil_test.py requires — HIL_MARKER_CMSIS_NN_PASS for
+ * the application marker and HIL_MARKER_BLE_ADV_STARTED for the bluetooth
+ * marker (src/hil_markers.h, single-sourced with tools/hil_markers.py,
+ * F-16). Risk #7 in BLE_MIGRATION.md: the marker text is a hard contract of
+ * the RTT smoke test and must not drift.
  *
  * P2 bond persistence (docs/BLE_MIGRATION.md §3 P2 item 4): the app feeds
  * the host-neutral bond store (src/bond_store.c) from the miniBLE
@@ -32,6 +33,7 @@
 #include "ble_recovery.h"
 #include "bond_store.h"
 #include "hci_mini.h"
+#include "hil_markers.h"
 #include "kdp_stream.h"
 #include "kdp_uplink.h"
 #include "miniBLE.h"
@@ -173,14 +175,16 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
     switch (evt->type) {
     case MINI_BLE_EVT_ADV_STARTED:
         /*
-         * Exact strings required by tools/hil_test.py (update_pass_markers):
-         *   "CMSIS-NN=PASS"                                  -> application marker
-         *   "BLE advertising started as KIN Media (bare metal)" -> bluetooth marker
+         * Exact marker strings required by tools/hil_test.py
+         * (update_pass_markers) — the literals come from src/hil_markers.h
+         * (single-sourced with tools/hil_markers.py, F-16):
+         *   HIL_MARKER_CMSIS_NN_PASS       -> application marker
+         *   HIL_MARKER_BLE_ADV_STARTED     -> bluetooth marker
          * The Cordio image emits both in one [HIL] line (ble_peripheral.c);
          * the miniBLE image must emit the identical text.
          */
-        printf("[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)\r\n");
-        printf("[INFO] BLE advertising started as KIN Media (bare metal)\r\n");
+        printf("[HIL] " HIL_MARKER_CMSIS_NN_PASS "; " HIL_MARKER_BLE_ADV_STARTED "\r\n");
+        printf("[INFO] " HIL_MARKER_BLE_ADV_STARTED "\r\n");
         /* Advertising is confirmed on air: cancels the verify watchdog and
          * refills its re-arm budget. */
         ap510_ble_recovery_on_adv_started(&s_recovery, xTaskGetTickCount());

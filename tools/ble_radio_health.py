@@ -29,7 +29,13 @@ import pylink
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ble_ids  # noqa: E402
-from devtools import connect_debug, default_elf, find_jlink_library, symbol_address
+from devtools import (
+    connect_debug,
+    default_elf,
+    find_jlink_library,
+    symbol_address,
+    timestamp_prefix,
+)
 
 DEVICE_NAMES = ble_ids.DEVICE_NAMES
 SERVICE_UUID = ble_ids.KDP_SERVICE_UUID
@@ -342,7 +348,7 @@ def main():
                 f"disconn={state['disconnects']}"
             )
         print(
-            f"[{time.strftime('%H:%M:%S')}] {verdict_label} | "
+            timestamp_prefix() + f"{verdict_label} | "
             f"host={state.get('host_kind', '?')} host_adv={state['advertising']} "
             f"diag_stage={state['diag_stage']} "
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']} "

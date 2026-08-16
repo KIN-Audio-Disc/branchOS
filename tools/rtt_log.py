@@ -18,7 +18,7 @@ import sys
 import time
 
 import pylink
-from devtools import default_elf, rtt_cb_address
+from devtools import default_elf, rtt_cb_address, timestamp_prefix
 from pylink.enums import JLinkInterfaces
 
 # Lines matching these substrings make --fail-fast exit non-zero (default set;
@@ -114,11 +114,7 @@ def main():
 
     def line_prefix():
         """Host-side wall-clock prefix applied per emitted line."""
-        if args.no_timestamps:
-            return ""
-        now = time.time()
-        base = time.strftime("%H:%M:%S", time.localtime(now))
-        return f"[{base}.{int((now % 1.0) * 1000):03d}] "
+        return "" if args.no_timestamps else timestamp_prefix()
 
     filt = re.compile(args.filter) if args.filter else None
     fail_fast = re.compile(args.fail_fast_pattern)

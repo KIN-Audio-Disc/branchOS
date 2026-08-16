@@ -67,10 +67,15 @@ KDP_OP_END_FRAME = 0x00
 UPLINK_RESYNC_REQUEST = 0x00
 
 # src/ble_peripheral.c AP510_KDP_NOTIFY_PERIOD_MS. One chunk leaves per timer
-# expiry, so this is the ceiling the measured rate is judged against. It must
-# track the firmware constant: judging a measurement against a ceiling the
+# expiry, so this is the ceiling the measured rate is judged against. Pinned
+# against the firmware constant by tests/test_arachnid.py
+# (ConnectionParameterParityTests): judging a measurement against a ceiling the
 # device is not using produces a confidently wrong verdict.
 NOTIFY_PERIOD_MS = 10.0
+
+# src/ble_peripheral.c AP510_STATUS_NOTIFY_PERIOD_MS — the applied-state echo
+# cadence on the Status characteristic. Same pin (ConnectionParameterParityTests).
+STATUS_NOTIFY_PERIOD_MS = 100.0
 
 # The device renders at 30 Hz (src/app_runtime.c display task). A mostly-static
 # UI fits in one chunk per frame, so ~30 notifications/s is the SOURCE rate, not
