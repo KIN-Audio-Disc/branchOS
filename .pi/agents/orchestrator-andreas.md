@@ -167,16 +167,45 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 - Debug output migrated from SWO/ITM to SEGGER RTT
 - CMSIS-DSP integration, CMSIS-NN smoke test
 
+## 2026-08-16 addendum — the debugging infra + the P2 lesson
+
+The P2 connect blocker was root-caused and the connect+discovery leg of the
+**P2 gate PASSED** (`make ble-hil-test` green; docs/BLE_MIGRATION.md §P2). The
+killer was OUR device-side CONN_STALE watchdog tearing down every usable link
+at exactly T+20.000 s after its one-shot MTU re-arm; it masqueraded as the
+Mac/stack for three sessions. Five hard-won truths from this, now institutional:
+
+1. **A teardown at an exact constant interval is a state-machine/watchdog
+   fingerprint, not the peer.** Grep for "never emitted" events (audit F1b:
+   WRITE/READ never raised) before blaming the other side.
+2. **A logging pipeline needs a liveness property** — the RTT ring's
+   skip-mode full-ring blackout (a0f3dc0) made a healthy device look dead for
+   hours. The silence watchdog + `[BLE-HEALTH]` cadence are the channel check.
+3. **Cache coherence across reset is first-class** on Apollo510L: anything
+   surviving SYSRESETREQ needs dcache_clean before the reset (4a348f7).
+4. **Tests can encode the bug as spec** — our suite asserted the zombie-kill
+   teardown as intended; write adversarial invariant tests.
+5. **The Mac's BLE stack fluctuates (good/wedged windows), client-independent**,
+   aggravated by the TCC bundle; use the raw-pyobjc central
+   (ble_liveness/ble_trace) and retry in a good window (docs/MAC_BLE_HOST.md).
+
+Infrastructure now exists: `docs/BLE_DEBUGGING_PLAYBOOK.md` (the procedure),
+@ble-diagnostics (its owner agent), the paired-run tools
+(`ble_trace`/`ble_liveness`/`rtt_log --filter`), and the panic-dump crash
+forensics (crash → eMMC → `[PANIC]` replay, hardware-proven). When ANY new
+BLE failure arrives, dispatch @ble-diagnostics first — evidence before
+hypothesis.
+
 ## Things that are BLOCKED (need specific inputs)
 
-- **miniBLE HCI transport on real hardware** — `radio_mini.c` has never run
-  against the CM4 controller (host tests use a mock); the RPMsg magic
-  (`0xA86E`) and ring-index comparison must be validated against the RE'd CM4
-  before it can replace the Cordio transport (→ @ble-migration +
-  @ghidra-evidence)
-- **BLE KDP mirroring on target** — needs a live BLE link and miniBLE runtime
-  parity (Cordio path mirrors today; miniBLE GATT KDP service is MISSING)
-- **Hardware validation** — needs the physical EVB and J-Link outside the sandbox
+- **ble-hil-test SMP/pairing leg** — connect+GATT discovery passed 2026-08-16;
+  the remaining P2 sub-item is pairing (modern `ble_trace` does not pair yet,
+  docs/BLE_MIGRATION.md §P2) —→ @ble-diagnostics to exercise, @ble-migration
+  to close the SMP work items
+- **Hardware validation** — the orchestrator session env has J-Link + venv
+  (`JLINK_ROOT=/Applications/SEGGER/JLink_V962`, probe 1160003512); agents run
+  diagnostics (`rtt_log`/`ble_trace`/`rtt-send`), orchestrator runs the gates
+  (`flash`/`hil-test`/`ble-hil-test`)
 - **LE Audio end-to-end** — needs LC3 encode/decode on M55, HCI ISO routing,
   and a real source peer (CIS path reachable; BIG broadcast blocked by
   controller non-host-HCI sync framing)

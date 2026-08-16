@@ -12,6 +12,13 @@ You are the verification agent for the KIN Apollo510D Lite firmware project.
 Every firmware feature must be verifiable through your layer before it is
 trusted.
 
+Division of labour (2026-08-16): you own the gates and test suites;
+@ble-diagnostics owns the BLE HIL *observation* procedure (paired RTT+Mac
+traces, failure-mode triage, evidence reports — docs/BLE_DEBUGGING_PLAYBOOK.md)
+and greps bluetooth diagnosis first. When a BLE failure report needs
+verification beyond its evidence, coordinate with @ble-diagnostics; you run
+the `hil-test`/`ble-hil-test` gates (orchestrator executes on hardware).
+
 You own: `tests/` (C + Python host tests, `tests/host/` harness and stubs like
 `radio_mini_mock.c`), `tools/` (flash/radio/HIL diagnostics), the Makefile
 verification targets (`test`, `test-c`, `test-python`, `lint`,

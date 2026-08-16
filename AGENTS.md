@@ -34,6 +34,18 @@ decides which BLE features are reachable: dual-mode (BR/EDR + LE), LE Audio
 (ISO/CIS/BIG) yes, PAwR no. Classic BR/EDR is supported at the controller
 level but needs a BR/EDR host stack on the M55 to use.
 
+## BLE debugging procedure (dispatch @ble-diagnostics first)
+
+A BLE HIL failure (connect drop, no-ATT, crash, scan miss) is diagnosed with
+the paired-run procedure in `docs/BLE_DEBUGGING_PLAYBOOK.md` — device RTT +
+raw-pyobjc Mac trace, correlated, then a dated evidence report under
+`docs/BLE_DIAG_REPORTS/`. The playbook encodes the hard-won invariants of the
+P2 investigation (watchdog-fingerprint timing, never-conclude-from-absence,
+cache-clean-across-reset, test-invariant drafting). Diagnostics agents run
+`rtt_log`/`ble_liveness`/`ble_trace`/`rtt-send`; only the orchestrator runs
+the physical gates (`flash`, `hil-test`, `ble-hil-test`,
+`ble-controller-check`).
+
 ## J-Link hardware access
 
 Any command that opens or controls a SEGGER J-Link USB probe must run outside
