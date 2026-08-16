@@ -79,8 +79,10 @@
 #define AP510_HCI_ALIVE_EVENT 0xA8U
 #define AP510_BLE_POOL_WORDS                                                                       \
     ((AP510_BLE_POOL_COUNT * 16U + 16U * 8U + 32U * 4U + 64U * 6U + 512U * 14U) / sizeof(uint32_t))
-/* 128-bit service UUID base (public identifier, not a secret). */
-#define AP510_UUID(uuid) "19b10000" uuid "537e4f6cd104768a1214" /* pragma: allowlist secret */
+/* 128-bit service UUID base (public identifier, not a secret). The identity
+ * constants — names + UUIDs — are single-sourced in tools/ble_ids.py and
+ * generated into src/ble_ids.h (docs/AUDIT_ARCH_DRAFT.md F-06/F-07); the hex
+ * macros below are the ns_ble_char2uuid() input form. */
 
 static uint32_t s_wsf_pool[AP510_BLE_POOL_WORDS];
 static wsfBufPoolDesc_t s_wsf_descriptors[AP510_BLE_POOL_COUNT] = {
@@ -1011,13 +1013,13 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
 }
 
 ap510_ble_status_t ap510_ble_init(void) {
-    static const char name[] = "KIN Media";
+    static const char name[] = AP510_BLE_DEVICE_NAME;
     int status;
 
     s_ble_diag_stage = 0;
     memset(&s_service, 0, sizeof(s_service));
     ns_ble_pre_init();
-    ns_ble_char2uuid(AP510_UUID("0000"), &s_service.uuid128);
+    ns_ble_char2uuid(AP510_BLE_UUID_HEX_KDP_SERVICE, &s_service.uuid128);
     memcpy(s_service.name, name, sizeof(name));
     s_service.nameLen = sizeof(name) - 1U;
     s_service.baseHandle = 0x0800;
@@ -1036,7 +1038,7 @@ ap510_ble_status_t ap510_ble_init(void) {
     ns_ble_service_set_event_handler(&s_service, ble_event, NULL);
 
     status = ns_ble_create_characteristic(
-        &s_status_characteristic, AP510_UUID("1001"), s_status_value, sizeof(s_status_value),
+        &s_status_characteristic, AP510_BLE_UUID_HEX_STATUS, s_status_value, sizeof(s_status_value),
         NS_BLE_READ | NS_BLE_NOTIFY, read_value, NULL, update_status, AP510_STATUS_NOTIFY_PERIOD_MS,
         false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
@@ -1044,7 +1046,7 @@ ap510_ble_status_t ap510_ble_init(void) {
         s_ble_diag_status = status;
         return AP510_BLE_ERR_SERVICE;
     }
-    status = ns_ble_create_characteristic(&s_command_characteristic, AP510_UUID("1002"),
+    status = ns_ble_create_characteristic(&s_command_characteristic, AP510_BLE_UUID_HEX_COMMAND,
                                           s_command_value, sizeof(s_command_value),
                                           NS_BLE_READ | NS_BLE_WRITE, read_value, write_command,
                                           NULL, 0, false, &s_service.numAttributes);
@@ -1058,9 +1060,10 @@ ap510_ble_status_t ap510_ble_init(void) {
     s_command_characteristic.value.settings &= (uint8_t)~ATTS_SET_VARIABLE_LEN;
 
 #if defined(AP510_ENABLE_KDP)
-    status = ns_ble_create_characteristic(
-        &s_kdp_characteristic, AP510_UUID("1003"), s_kdp_chunk, sizeof(s_kdp_chunk), NS_BLE_NOTIFY,
-        NULL, NULL, kdp_notify, AP510_KDP_NOTIFY_PERIOD_MS, false, &s_service.numAttributes);
+    status = ns_ble_create_characteristic(&s_kdp_characteristic, AP510_BLE_UUID_HEX_KDP_CHUNK,
+                                          s_kdp_chunk, sizeof(s_kdp_chunk), NS_BLE_NOTIFY, NULL,
+                                          NULL, kdp_notify, AP510_KDP_NOTIFY_PERIOD_MS, false,
+                                          &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
         s_ble_diag_stage = 5;
         return AP510_BLE_ERR_SERVICE;
@@ -1078,7 +1081,7 @@ ap510_ble_status_t ap510_ble_init(void) {
      * 4 bytes, and the handler derives the exact length from the opcode.
      */
     status = ns_ble_create_characteristic(
-        &s_uplink_characteristic, AP510_UUID("1004"), s_uplink_value, sizeof(s_uplink_value),
+        &s_uplink_characteristic, AP510_BLE_UUID_HEX_UPLINK, s_uplink_value, sizeof(s_uplink_value),
         NS_BLE_WRITE, NULL, write_uplink, NULL, 0, false, &s_service.numAttributes);
     if (status != NS_STATUS_SUCCESS) {
         s_ble_diag_stage = 6;

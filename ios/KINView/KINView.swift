@@ -1,8 +1,9 @@
 //
 // KINView.swift — macOS mirror terminal for the KDP display protocol.
 //
-// SwiftUI app shell for the KDPKit Swift package: scans for the AP510DL-BLE
-// peripheral, subscribes to the KDP notify characteristic (…1003), feeds every
+// SwiftUI app shell for the KDPKit Swift package: scans for the KIN
+// peripheral (advertising name "KIN Media", alternate "AP510DL-BLE"),
+// subscribes to the KDP notify characteristic (…1003), feeds every
 // notification through KDPKit.KDPTransport + KDPDecoder, and renders the
 // decoded display list with SwiftUI Canvas.
 //
@@ -219,11 +220,11 @@ final class KDPBluetoothSession: NSObject, ObservableObject {
     private var peripheral: CBPeripheral?
     private var kdpCharacteristic: CBCharacteristic?
 
-    /// Service 19b10000-0000-537e-4f6c-d104768a1214 (see src/ble_peripheral.c).
-    private static let serviceUUID = CBUUID(string: "19b10000-0000-537e-4f6c-d104768a1214")
+    /// Service UUID, from the single-source identity table (tools/ble_ids.py
+    /// -> KDPDeviceIdentity, see src/ble_peripheral.c).
+    private static let serviceUUID = CBUUID(string: KDPDeviceIdentity.kdpServiceUUIDString)
     /// KDP notify characteristic …1003.
-    private static let kdpUUID = CBUUID(string: "19b10000-1003-537e-4f6c-d104768a1214")
-    private static let deviceName = "AP510DL-BLE"
+    private static let kdpUUID = CBUUID(string: KDPDeviceIdentity.kdpChunkUUIDString)
 
     override init() {
         super.init()
@@ -248,7 +249,7 @@ final class KDPBluetoothSession: NSObject, ObservableObject {
             state = "Bluetooth is off"
             return
         }
-        state = "Scanning for \(Self.deviceName)…"
+        state = "Scanning for \(KDPDeviceIdentity.deviceName)…"
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
@@ -288,8 +289,12 @@ extension KDPBluetoothSession: CBCentralManagerDelegate {
                         didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any],
                         rssi RSSI: NSNumber) {
-        guard peripheral.name == Self.deviceName else { return }
-        state = "Found \(Self.deviceName) — connecting"
+        // The firmware advertises "KIN Media" (both hosts); the historical
+        // "AP510DL-BLE" alternate is accepted for scan compatibility (F-06:
+        // this used to filter strictly on the alternate, which no firmware
+        // advertises, so the device was invisible).
+        guard let name = peripheral.name, KDPDeviceIdentity.deviceNames.contains(name) else { return }
+        state = "Found \(name) — connecting"
         self.peripheral = peripheral
         peripheral.delegate = self
         central.stopScan()

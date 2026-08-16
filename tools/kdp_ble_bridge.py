@@ -57,10 +57,12 @@ import socket
 import sys
 import threading
 
-SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
-KDP_UUID = "19b10000-1003-537e-4f6c-d104768a1214"
-UPLINK_UUID = "19b10000-1004-537e-4f6c-d104768a1214"
-DEVICE_NAMES = ("KIN Media", "AP510DL-BLE")
+import ble_ids  # noqa: E402  (tools/ dir is sys.path[0] when run as a script)
+
+SERVICE_UUID = ble_ids.KDP_SERVICE_UUID
+KDP_UUID = ble_ids.KDP_UUID
+UPLINK_UUID = ble_ids.UPLINK_UUID
+DEVICE_NAMES = ble_ids.DEVICE_NAMES
 
 MSG_KDP = 0x4B  # 'K'
 MSG_DIAG = 0x44  # 'D'

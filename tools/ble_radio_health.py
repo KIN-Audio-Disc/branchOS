@@ -28,10 +28,11 @@ import time
 import pylink
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ble_ids  # noqa: E402
 from devtools import connect_debug, default_elf, find_jlink_library, symbol_address
 
-DEVICE_NAMES = ("KIN Media", "AP510DL-BLE")
-SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
+DEVICE_NAMES = ble_ids.DEVICE_NAMES
+SERVICE_UUID = ble_ids.KDP_SERVICE_UUID
 AIRCR = 0xE000ED0C
 SYSRESETREQ = 0x05FA0004
 # Set from --elf so symbol resolution always matches the flashed image layout.

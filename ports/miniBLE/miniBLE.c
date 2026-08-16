@@ -1,4 +1,10 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+/* BLE device identity (names + UUID byte arrays), single-sourced from
+ * tools/ble_ids.py (docs/AUDIT_ARCH_DRAFT.md findings F-06/F-07). The miniBLE
+ * library's include paths stop at ports/miniBLE + the transport, so this is a
+ * relative include into src/ — the same reach the desktop decoder uses
+ * (desktop/kdp_v2_decoder.h includes ../src/kdp_protocol_table.inc). */
+#include "../src/ble_ids.h"
 #include "miniBLE.h"
 #include "avdtp.h"
 #include "avrcp_target.h"
@@ -76,19 +82,18 @@ static uint16_t s_mtu = 23;
 /* All-zero 16-byte LTK sentinel (no bond key). */
 static const uint8_t s_zero_ltk[16] = {0};
 
-static const char s_device_name[] = "KIN Media";
+static const char s_device_name[] = AP510_BLE_DEVICE_NAME;
 
 /* Device name passed to mini_ble_init(), copied so the scan response in
  * mini_ble_adv_start() can advertise exactly what the app configured. */
 static char s_adv_name[MINI_BLE_ADV_NAME_MAX];
 static uint8_t s_adv_name_len;
 
-/* 128-bit KDP service UUID 19b10000-0000-537e-4f6c-d104768a1214, in
- * little-endian wire order (BT Core Spec Vol 3 Part C §11.1). Advertised in
- * the P0 advertising data so scanners can discover the service by UUID. */
-const uint8_t mini_ble_adv_uuid128[16] = {
-    0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1, 0x6C, 0x4F, 0x7E, 0x53, 0x00, 0x00, 0x00, 0x00, 0xB1, 0x19,
-};
+/* 128-bit KDP service UUID, in little-endian wire order (BT Core Spec Vol 3
+ * Part C §11.1). Advertised in the P0 advertising data so scanners can
+ * discover the service by UUID. Generated from tools/ble_ids.py — the bytes
+ * are the byte-reverse of the canonical string. */
+const uint8_t mini_ble_adv_uuid128[16] = AP510_BLE_UUID_BYTES_KDP_SERVICE;
 
 /* ---- P2 KDP + Device Information service layout (BLE_MIGRATION.md §1.3,
  * full Cordio parity: Status …1001 + Command …1002 + KDP chunk …1003 +
@@ -131,21 +136,13 @@ const uint8_t mini_ble_adv_uuid128[16] = {
 #define MINI_BLE_DIS_MANUFACTURER_HANDLE 0x000EU
 #define MINI_BLE_DIS_MODEL_HANDLE 0x0010U
 
-/* KDP characteristic UUIDs 19b10000-1001/-1002/-1003-537e-4f6c-d104768a1214,
- * in the same little-endian wire order as mini_ble_adv_uuid128 (the 128-bit
- * byte order gatt_mini.c serialises for Read By Group Type / Find Info). */
-static const uint8_t status_uuid128[16] = {
-    0x00, 0x00, 0xB1, 0x19, 0x01, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
-};
-static const uint8_t command_uuid128[16] = {
-    0x00, 0x00, 0xB1, 0x19, 0x02, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
-};
-static const uint8_t kdp_chunk_uuid128[16] = {
-    0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
-};
-static const uint8_t uplink_uuid128[16] = {
-    0x00, 0x00, 0xB1, 0x19, 0x04, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
-};
+/* KDP characteristic UUIDs, in the same little-endian wire order as
+ * mini_ble_adv_uuid128 (the 128-bit byte order gatt_mini.c serialises for
+ * Read By Group Type / Find Info). Generated from tools/ble_ids.py. */
+static const uint8_t status_uuid128[16] = AP510_BLE_UUID_BYTES_STATUS;
+static const uint8_t command_uuid128[16] = AP510_BLE_UUID_BYTES_COMMAND;
+static const uint8_t kdp_chunk_uuid128[16] = AP510_BLE_UUID_BYTES_KDP_CHUNK;
+static const uint8_t uplink_uuid128[16] = AP510_BLE_UUID_BYTES_UPLINK;
 
 /* The 4-byte kin_input report carried by the Status …1001 characteristic
  * (read side; the app pushes fresh reports via mini_ble_notify). */

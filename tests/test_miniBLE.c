@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ble_ids.h" /* names + UUID byte arrays, single-sourced from tools/ble_ids.py */
 #include "ble_mini_kdp.h"
 #include "gatt_mini.h"
 #include "hci_mini.h"
@@ -1709,22 +1710,19 @@ static void test_gatt_enc_perm(void) {
 
 /* KDP service UUID 19b10000-0000-537e-4f6c-d104768a1214 in little-endian
  * wire order — the exact bytes ports/miniBLE/miniBLE.c advertises
- * (mini_ble_adv_uuid128) and serialises in Read By Group Type responses. */
-static const uint8_t kdp_svc_uuid128[16] = {
-    0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1, 0x6C, 0x4F, 0x7E, 0x53, 0x00, 0x00, 0x00, 0x00, 0xB1, 0x19,
-};
+ * (mini_ble_adv_uuid128) and serialises in Read By Group Type responses.
+ * All three arrays are the generated src/ble_ids.h macros (tools/ble_ids.py
+ * single source), so the client-simulator request bytes cannot drift from
+ * what the firmware serves (audit F-07: they used to be hand-mirrored). */
+static const uint8_t kdp_svc_uuid128[16] = AP510_BLE_UUID_BYTES_KDP_SERVICE;
 
 /* KDP chunk characteristic UUID 19b10000-1003-537e-4f6c-d104768a1214 in the
  * same wire order (ports/miniBLE/miniBLE.c kdp_chunk_uuid128). */
-static const uint8_t kdp_chunk_uuid128[16] = {
-    0x00, 0x00, 0xB1, 0x19, 0x03, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
-};
+static const uint8_t kdp_chunk_uuid128[16] = AP510_BLE_UUID_BYTES_KDP_CHUNK;
 
 /* KDP uplink characteristic UUID 19b10000-1004-537e-4f6c-d104768a1214 in the
  * same wire order (ports/miniBLE/miniBLE.c uplink_uuid128). */
-static const uint8_t uplink_uuid128[16] = {
-    0x00, 0x00, 0xB1, 0x19, 0x04, 0x10, 0x7E, 0x53, 0x6C, 0x4F, 0x14, 0x12, 0x8A, 0x76, 0x04, 0xD1,
-};
+static const uint8_t uplink_uuid128[16] = AP510_BLE_UUID_BYTES_UPLINK;
 
 /* P1 host-test gate case 1 (BLE_MIGRATION.md §3 P1 "Host-test gate"): the
  * KDP service registered by mini_ble_init() must be discoverable by its

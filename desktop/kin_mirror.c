@@ -10,6 +10,12 @@
  */
 #include "kin_mirror.h"
 
+/* BLE device identity (device name), single-sourced from tools/ble_ids.py
+ * (docs/AUDIT_ARCH_DRAFT.md finding F-06) via src/ble_ids.h. The desktop tree
+ * is a separate build (desktop/CMakeLists.txt); like desktop/kdp_v2_decoder.h
+ * it reaches the generated header by relative include. */
+#include "../src/ble_ids.h"
+
 #include <dirent.h>
 #include <math.h>
 #include <stdio.h>
@@ -835,8 +841,8 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     case MIRROR_STATE_CONNECTING: {
         DrawText("Found it — connecting…", x, y, 24, C_MAIN);
         y += 34;
-        DrawText(tab->state_device_addr[0] ? tab->state_device_addr : "KIN Media", x, y, 14,
-                 C_DIM);
+        DrawText(tab->state_device_addr[0] ? tab->state_device_addr : AP510_BLE_DEVICE_NAME, x, y,
+                 14, C_DIM);
         y += 56;
         if (draw_action_button("Cancel", x, y, 200, 44, C_CARD)) {
             mirror_stop_live(tab);

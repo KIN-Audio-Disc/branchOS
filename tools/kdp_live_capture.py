@@ -25,9 +25,11 @@ import struct
 import subprocess
 import sys
 
-DEVICE_NAME = "KIN Media"
-SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
-KDP_UUID = "19b10000-1003-537e-4f6c-d104768a1214"
+import ble_ids  # noqa: E402  (tools/ dir is sys.path[0] when run as a script)
+
+DEVICE_NAME = ble_ids.DEVICE_NAME
+SERVICE_UUID = ble_ids.KDP_SERVICE_UUID
+KDP_UUID = ble_ids.KDP_UUID
 
 WIDTH = 240
 HEIGHT = 240

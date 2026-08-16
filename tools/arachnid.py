@@ -64,6 +64,7 @@ import time
 import pylink
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ble_ids  # noqa: E402
 import devtools
 from devtools import (
     connect_debug,
@@ -990,7 +991,7 @@ def main():
         "gatt",
         help="host-side GATT probe: scan -> connect -> discover -> read (no J-Link)",
     )
-    gt.add_argument("--name", default="KIN Media")
+    gt.add_argument("--name", default=ble_ids.DEVICE_NAME)
     gt.add_argument("--scan-timeout", type=float, default=20.0)
     gt.add_argument("--operation-timeout", type=float, default=15.0)
     gt.add_argument("--dump", action="store_true", help="always print the discovered service table")

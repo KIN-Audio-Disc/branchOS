@@ -2,6 +2,10 @@
 #ifndef AP510_BLE_PERIPHERAL_H
 #define AP510_BLE_PERIPHERAL_H
 
+/* BLE device identity (names + UUIDs), single-sourced from tools/ble_ids.py
+ * (docs/AUDIT_ARCH_DRAFT.md findings F-06/F-07) via src/ble_ids.h. */
+#include "ble_ids.h"
+
 #include <stdint.h>
 
 typedef enum {

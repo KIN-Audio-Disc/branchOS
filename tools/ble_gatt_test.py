@@ -27,12 +27,15 @@ import argparse
 import asyncio
 import sys
 
-DEVICE_NAME = "KIN Media"
-SERVICE_UUID = "19b10000-0000-537e-4f6c-d104768a1214"
-STATUS_UUID = "19b10000-1001-537e-4f6c-d104768a1214"
-COMMAND_UUID = "19b10000-1002-537e-4f6c-d104768a1214"
-KDP_UUID = "19b10000-1003-537e-4f6c-d104768a1214"
-DIS_SERVICE_UUID = "0000180a-0000-1000-8000-00805f9b34fb"
+import ble_ids  # noqa: E402  (tools/ dir is sys.path[0] when run as a script)
+
+DEVICE_NAME = ble_ids.DEVICE_NAME
+SERVICE_UUID = ble_ids.KDP_SERVICE_UUID
+STATUS_UUID = ble_ids.STATUS_UUID
+COMMAND_UUID = ble_ids.COMMAND_UUID
+KDP_UUID = ble_ids.KDP_UUID
+DIS_SERVICE_UUID = ble_ids.DIS_SERVICE_UUID
+# 0x2A29 Manufacturer Name — a DIS characteristic, out of the UUID_TABLE scope.
 DIS_MANUFACTURER_UUID = "00002a29-0000-1000-8000-00805f9b34fb"
 
 COMMAND_LEN = 20
