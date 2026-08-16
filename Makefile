@@ -62,7 +62,7 @@ endif
 
 .DEFAULT_GOAL := build
 
-.PHONY: help doctor check-versions check-dev-tools check-hardware setup \
+.PHONY: help check-versions check-dev-tools check-hardware setup \
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
@@ -70,7 +70,7 @@ endif
 	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
-	flash view logs run hil-test ble-hil-test probes commands size size-ble \
+	flash view run hil-test ble-hil-test probes size size-ble \
 	arachnid arachnid-ble stack-usage \
 	test test-c test-c-gcc test-python test-suite coverage preflight \
 	format format-check python-lint \
@@ -113,8 +113,6 @@ help:
 		'' \
 		'Optional: JOBS=8 PROBE=<serial>'
 
-doctor:
-	$(PYTHON) tools/check_versions.py
 
 check-versions:
 	$(PYTHON) tools/check_versions.py
@@ -126,7 +124,7 @@ check-hardware:
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
 		$(PYTHON) tools/check_versions.py --hardware
 
-setup: doctor check-dev-tools configure
+setup: check-versions check-dev-tools configure
 
 setup-hardware: setup check-hardware
 
@@ -233,7 +231,7 @@ flash: build dev-tools
 		$(FLASH_PYTHON) -u tools/ap510l_flash.py \
 		$(FLASH_PROBE_ARGS) $(FLASH_BINARY)
 
-view logs:
+view:
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py --no-reset \
 		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
 
@@ -306,13 +304,7 @@ ble-controller-install: flash-tools
 		$(FLASH_PYTHON) tools/ap510l_radio.py $(FLASH_PROBE_ARGS) install \
 		--confirm-radio-update '$(BLE_CONTROLLER_OTA)'
 
-commands:
-	@echo "Common targets:"
-	@echo "  make build-debug / build-release / build-ble"
-	@echo "  make test / test-c / test-python"
-	@echo "  make flash / flash-ble / run / view"
-	@echo "  make ble-controller-check / ble-controller-install"
-	@echo "  make size / stack-usage / coverage"
+
 	@echo "  make ci"
 
 size: build
