@@ -487,11 +487,19 @@ def _build_objc_delegates(probe):
     return central_delegate, peripheral_delegate
 
 
-async def run_probe(emitter, name, scan_timeout, phase_a_ms, phase_b_ms, no_att_trigger=False):
+async def run_probe(
+    emitter,
+    name,
+    scan_timeout,
+    phase_a_ms,
+    phase_b_ms,
+    no_att_trigger=False,
+    probe_cls=LivenessProbe,
+):
     """Scan, pure-LL connect, three observation phases, labelled verdict."""
     from CoreBluetooth import CBManagerStatePoweredOn
 
-    probe = LivenessProbe(emitter)
+    probe = probe_cls(emitter)
     emitter.emit(
         "start",
         name=name,
