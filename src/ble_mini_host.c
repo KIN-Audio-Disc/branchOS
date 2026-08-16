@@ -169,11 +169,9 @@ static void ble_mini_host_apply_recovery(ap510_ble_recovery_action_t action, uin
         case AP510_BLE_RECOVERY_CAUSE_ADV_VERIFY:
             reason = PANIC_DUMP_REASON_RECOVERY_ADV_VERIFY;
             break;
-        case AP510_BLE_RECOVERY_CAUSE_CONN_STALE:
-            reason = PANIC_DUMP_REASON_RECOVERY_CONN_STALE;
-            break;
-        case AP510_BLE_RECOVERY_CAUSE_NONE:
         default:
+            /* CONN_DROP and CONN_STALE both map here; NONE is excluded by
+             * the guard above, so the default arm is the CONN_STALE case. */
             reason = PANIC_DUMP_REASON_RECOVERY_CONN_STALE;
             break;
         }
