@@ -29,7 +29,15 @@
 # Exit codes:
 #   0  All tests passed
 #   1  One or more tests failed
-#   2  Build failed
+#   2  Build failed / manifest error
+#
+# The C-test set is NOT hand-maintained here (audit F-10): every add_test()
+# in tests/host/CMakeLists.txt carries a category label (audio|ble|kdp|core)
+# and an optional "slow" modifier, and this script derives its C-test list
+# from `ctest --test-dir build/host-tests --show-only=json-v1`. Full mode
+# runs every category — the same test set as `make test-c` — and the suite
+# fails if any registered test lacks a category label or is left unaccounted
+# for, so a test added to CMakeLists.txt can never silently vanish here.
 
 set -euo pipefail
 
@@ -130,128 +138,241 @@ if [[ $BUILD -eq 1 ]]; then
     echo ""
 fi
 
-# ── Test definitions ────────────────────────────────────────────────────────
-# Format: NAME|EXECUTABLE|CATEGORY|SLOW_FLAG
-#
-# SLOW_FLAG: 0 = fast (<1s), 1 = slow (>1s) — skipped in --quick mode
+# ── C-test manifest (single source: tests/host/CMakeLists.txt via ctest) ──
+# The C-test set is NOT maintained here (audit F-10). Every add_test() in
+# tests/host/CMakeLists.txt carries exactly one category label — audio, ble,
+# kdp or core — plus an optional "slow" modifier. This script derives its
+# C-test list from `ctest --show-only=json-v1` and refuses to run if any
+# registered test lacks a category label or carries an unknown label, so a
+# test added to CMakeLists.txt automatically lands in `make test-suite` and
+# can never silently vanish from it (full mode runs every category — the
+# same test set as `make test-c`).
 
-declare -a TESTS=(
-    # Audio
-    "tape_start|test_tape_start|audio|0"
-    "audio_dsp|test_audio_dsp|audio|0"
-    "audio_pipeline|test_audio_pipeline|audio|0"
-    "cmsis_dsp_smoke|test_cmsis_dsp_smoke|audio|0"
-    "audio_cmd_aot|test_audio_cmd_aot|audio|0"
-    # BLE
-    "ble_gatt|test_ble_gatt|ble|0"
-    "wsf_timer|test_wsf_timer|ble|0"
-    "wsf_os|test_wsf_os|ble|1"
-    "miniBLE|test_miniBLE|ble|1"
-    # KDP
-    "kdp_encoder|test_kdp_encoder|kdp|0"
-    "kdp_transport|test_kdp_transport|kdp|0"
-    # Core
-    "cmsis_nn_result|test_cmsis_nn_result|core|0"
-    "rtt_ring|test_rtt_ring|core|0"
-    "bond_store_format|test_bond_store_format|core|0"
-    "native_mailbox|test_native_mailbox|core|0"
-    "library_manager|test_library_manager|core|0"
-    "kin_input|test_kin_input|core|0"
-    "id3|test_id3|core|0"
-    "kin_catalog_format|test_kin_catalog_format|core|0"
-)
-
-# ── Run tests ───────────────────────────────────────────────────────────────
 PASS=0
 FAIL=0
 SKIP=0
 TOTAL_TIME_START=$(date +%s%N)
 RESULTS_JSON=()
-CURRENT_CATEGORY=""
 
-run_one() {
-    local name="$1"
-    local exe="$2"
-    local category="$3"
-    local slow="$4"
+declare -a C_NAMES=() C_CATS=() C_SLOW=()
+C_TOTAL=0
+C_SLOW_TOTAL=0
+C_SELECTED=0
 
-    # Category filter
-    case "$category" in
-        audio) [[ $RUN_AUDIO -ne 1 ]] && return ;;
-        ble)   [[ $RUN_BLE -ne 1 ]] && return ;;
-        kdp)   [[ $RUN_KDP -ne 1 ]] && return ;;
-        core)  [[ $RUN_CORE -ne 1 ]] && return ;;
-    esac
+MANIFEST_JSON="$(mktemp)"
+MANIFEST_TSV="$(mktemp)"
+MANIFEST_ERR="$(mktemp)"
+CTEST_LOG="$(mktemp)"
+CTEST_JUNIT="$(mktemp)"
+CTEST_RESULTS="$(mktemp)"
+trap 'rm -f "$MANIFEST_JSON" "$MANIFEST_TSV" "$MANIFEST_ERR" "$CTEST_LOG" "$CTEST_JUNIT" "$CTEST_RESULTS"' EXIT
 
-    # Quick mode: skip slow tests
-    if [[ $QUICK -eq 1 && "$slow" -eq 1 ]]; then
-        echo -e "  ${Y}SKIP${RESET}  ${DIM}${name}${RESET} (slow)"
-        SKIP=$((SKIP + 1))
-        RESULTS_JSON+=("{\"name\":\"$name\",\"category\":\"$category\",\"status\":\"skip\",\"reason\":\"slow\"}")
-        return
-    fi
+# Validate the ctest manifest and emit NAME|CATEGORY|SLOW lines (one per
+# registered test). Fails if any test lacks a category label, carries an
+# unknown label, or if nothing is registered — run_suite.sh then refuses to
+# run, so the CMake file is the single definition of what each test is.
+parse_manifest() {
+    python3 - "$1" <<'PYEOF'
+import json
+import sys
 
-    # Category header
-    if [[ "$category" != "$CURRENT_CATEGORY" ]]; then
-        echo -e "\n${BOLD}${B}── $category ──${RESET}"
-        CURRENT_CATEGORY="$category"
-    fi
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = json.load(f)
 
-    local exe_path="$HOST_BUILD_DIR/$exe"
-    if [[ ! -x "$exe_path" ]]; then
-        echo -e "  ${R}MISS${RESET} ${name} (binary not found)"
-        FAIL=$((FAIL + 1))
-        RESULTS_JSON+=("{\"name\":\"$name\",\"category\":\"$category\",\"status\":\"missing\"}")
-        return
-    fi
+ALLOWED = {"audio", "ble", "kdp", "core"}
+MODIFIERS = {"slow"}
+problems = []
+tests = []
+for t in data.get("tests", []):
+    name = t.get("name", "?")
+    labels = []
+    props = t.get("properties", [])
+    if isinstance(props, dict):
+        labels = props.get("labels", [])
+    else:
+        for p in props:
+            if isinstance(p, dict) and p.get("name") == "LABELS":
+                labels = p.get("value", [])
+                break
+    if isinstance(labels, str):
+        labels = labels.split(";")
+    cats = [l for l in labels if l in ALLOWED]
+    mods = [l for l in labels if l in MODIFIERS]
+    unknown = sorted(l for l in labels if l not in ALLOWED and l not in MODIFIERS)
+    if len(cats) != 1:
+        problems.append(
+            f"{name}: category label(s) = {sorted(cats) or 'NONE'} "
+            "(need exactly one of audio|ble|kdp|core)"
+        )
+    if len(mods) > 1:
+        problems.append(f"{name}: more than one modifier {sorted(mods)} (only 'slow' is allowed)")
+    if unknown:
+        problems.append(f"{name}: unknown label(s) {unknown} (allowed: audio|ble|kdp|core, slow)")
+    tests.append((name, cats[0] if len(cats) == 1 else "?", "1" if mods else "0"))
 
-    local t_start
-    t_start=$(date +%s%N)
-
-    local output
-    local exit_code=0
-    if [[ $VERBOSE -eq 1 ]]; then
-        "$exe_path" 2>&1 || exit_code=$?
-    else
-        output=$("$exe_path" 2>&1) || exit_code=$?
-    fi
-
-    local t_end
-    t_end=$(date +%s%N)
-    local elapsed_ms=$(( (t_end - t_start) / 1000000 ))
-
-    if [[ $exit_code -eq 0 ]]; then
-        local elapsed_color="${G}"
-        if [[ $elapsed_ms -gt 1000 ]]; then
-            elapsed_color="${Y}"
-        fi
-        printf "  ${G}PASS${RESET}  %-24s ${DIM}%4d ms${RESET}\n" "$name" "$elapsed_ms"
-        PASS=$((PASS + 1))
-        RESULTS_JSON+=("{\"name\":\"$name\",\"category\":\"$category\",\"status\":\"pass\",\"ms\":$elapsed_ms}")
-    else
-        printf "  ${R}FAIL${RESET}  %-24s ${R}%4d ms${RESET}\n" "$name" "$elapsed_ms"
-        if [[ $VERBOSE -eq 0 && -n "${output:-}" ]]; then
-            echo "$output" | tail -5 | sed 's/^/    /'
-        fi
-        FAIL=$((FAIL + 1))
-        RESULTS_JSON+=("{\"name\":\"$name\",\"category\":\"$category\",\"status\":\"fail\",\"ms\":$elapsed_ms,\"exit\":$exit_code}")
-    fi
+if problems:
+    for p in problems:
+        print(p, file=sys.stderr)
+    sys.exit(1)
+if not tests:
+    print("no tests registered in the ctest manifest", file=sys.stderr)
+    sys.exit(1)
+for name, cat, slow in tests:
+    print(f"{name}|{cat}|{slow}")
+PYEOF
 }
+
+# Emit one compact JSON result object per test from ctest's JUnit output:
+# pass / fail / skip, with the category from the cmake_labels property and
+# the duration in ms. A "notrun" test (e.g. missing binary) counts as a
+# failure, matching the old suite's MISS behaviour.
+parse_junit_results() {
+    python3 - "$1" <<'PYEOF'
+import json
+import sys
+import xml.etree.ElementTree as ET
+
+ALLOWED = {"audio", "ble", "kdp", "core"}
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except ET.ParseError:
+    sys.exit(1)
+
+results = []
+for ts in root.iter("testsuite"):
+    for tc in ts.iter("testcase"):
+        name = tc.get("name", "?")
+        labels = []
+        for p in tc.findall("properties/property"):
+            if p.get("name") == "cmake_labels":
+                labels = (p.get("value") or "").split(";")
+        category = next((l for l in labels if l in ALLOWED), "core")
+        ms = int(float(tc.get("time", "0") or 0) * 1000)
+        if tc.find("failure") is not None or tc.get("status") == "notrun":
+            status = "fail"
+        elif tc.find("skipped") is not None:
+            status = "skip"
+        else:
+            status = "pass"
+        results.append({"name": name, "category": category, "status": status, "ms": ms})
+
+for r in results:
+    print(json.dumps(r, separators=(",", ":")))
+PYEOF
+}
+
+if ! ctest --test-dir "$HOST_BUILD_DIR" --show-only=json-v1 > "$MANIFEST_JSON" 2>/dev/null; then
+    echo -e "  ${R}ERROR${RESET} cannot read the ctest manifest from $HOST_BUILD_DIR (configure tests/host first, or drop --no-build)" >&2
+    exit 2
+fi
+
+if ! parse_manifest "$MANIFEST_JSON" > "$MANIFEST_TSV" 2> "$MANIFEST_ERR"; then
+    echo -e "  ${R}MANIFEST ERROR${RESET} — every host test must carry exactly one category label (audio|ble|kdp|core) plus the optional \"slow\" modifier, set on its add_test() in tests/host/CMakeLists.txt:" >&2
+    cat "$MANIFEST_ERR" >&2
+    exit 2
+fi
+
+while IFS='|' read -r c_name c_cat c_slow; do
+    C_NAMES+=("$c_name")
+    C_CATS+=("$c_cat")
+    C_SLOW+=("$c_slow")
+done < "$MANIFEST_TSV"
+C_TOTAL=${#C_NAMES[@]}
+
+for s in "${C_SLOW[@]}"; do
+    [[ "$s" == "1" ]] && C_SLOW_TOTAL=$((C_SLOW_TOTAL + 1))
+done
+
+count_cat() {
+    local c=0 i
+    for i in "${C_CATS[@]}"; do
+        [[ "$i" == "$1" ]] && c=$((c + 1))
+    done
+    echo "$c"
+}
+
+selected() {
+    case "$1" in
+        audio) return $((1 - RUN_AUDIO)) ;;
+        ble)   return $((1 - RUN_BLE)) ;;
+        kdp)   return $((1 - RUN_KDP)) ;;
+        core)  return $((1 - RUN_CORE)) ;;
+    esac
+    return 1
+}
+
+# ctest label selector. Full mode selects every category, so the suite's C
+# set is exactly the `make test-c` set; --quick additionally excludes the
+# "slow" label (ctest -LE slow).
+SELECTOR=""
+[[ $RUN_AUDIO -eq 1 ]] && SELECTOR="${SELECTOR}audio|"
+[[ $RUN_BLE -eq 1 ]] && SELECTOR="${SELECTOR}ble|"
+[[ $RUN_KDP -eq 1 ]] && SELECTOR="${SELECTOR}kdp|"
+[[ $RUN_CORE -eq 1 ]] && SELECTOR="${SELECTOR}core|"
+SELECTOR="${SELECTOR%|}"
 
 echo -e "${BOLD}KIN Test Suite${RESET}"
 echo -e "${DIM}$(date '+%Y-%m-%d %H:%M:%S')${RESET}"
 [[ $QUICK -eq 1 ]] && echo -e "${DIM}Mode: quick (skipping slow tests)${RESET}"
 [[ "$COVERAGE" == "ON" ]] && echo -e "${DIM}Mode: coverage${RESET}"
 
-for entry in "${TESTS[@]}"; do
-    IFS='|' read -r name exe category slow <<< "$entry"
-    run_one "$name" "$exe" "$category" "$slow"
+# Account for the tests this run selected, and for slow tests deliberately
+# skipped in --quick mode (filtered out of the ctest invocation by -LE slow).
+for i in "${!C_NAMES[@]}"; do
+    if selected "${C_CATS[$i]}"; then
+        C_SELECTED=$((C_SELECTED + 1))
+        if [[ $QUICK -eq 1 && "${C_SLOW[$i]}" == "1" ]]; then
+            echo -e "  ${Y}SKIP${RESET}  ${DIM}${C_NAMES[$i]}${RESET} (slow)"
+            SKIP=$((SKIP + 1))
+            RESULTS_JSON+=("{\"name\":\"${C_NAMES[$i]}\",\"category\":\"${C_CATS[$i]}\",\"status\":\"skip\",\"reason\":\"slow\"}")
+        fi
+    fi
 done
+
+echo -e "\n${BOLD}${B}── C tests (ctest manifest) ──${RESET}"
+echo -e "${DIM}  ${C_TOTAL} registered: audio=$(count_cat audio)  ble=$(count_cat ble)  kdp=$(count_cat kdp)  core=$(count_cat core)  slow=${C_SLOW_TOTAL}${RESET}"
+
+# ── Run C tests via ctest (the manifest runner) ────────────────────────────
+CTEST_ARGS=(--test-dir "$HOST_BUILD_DIR" -L "$SELECTOR" --output-on-failure --output-junit "$CTEST_JUNIT")
+[[ $VERBOSE -eq 1 ]] && CTEST_ARGS+=(-V)
+[[ $QUICK -eq 1 ]] && CTEST_ARGS+=(-LE slow)
+
+set +e
+ctest "${CTEST_ARGS[@]}" > "$CTEST_LOG" 2>&1
+CTEST_EXIT=$?
+set -e
+cat "$CTEST_LOG"
+
+# Per-test results from ctest's JUnit output (single source of truth for
+# pass/fail; "notrun" — e.g. a missing binary — counts as a failure).
+C_RUN_SKIP=0
+if [[ -s "$CTEST_JUNIT" ]]; then
+    if parse_junit_results "$CTEST_JUNIT" > "$CTEST_RESULTS" 2>/dev/null; then
+        C_RESULTS=()
+        while IFS= read -r line; do
+            C_RESULTS+=("$line")
+        done < "$CTEST_RESULTS"
+        RESULTS_JSON+=("${C_RESULTS[@]}")
+        PASS=$(grep -c '"status":"pass"' "$CTEST_RESULTS" || true)
+        FAIL=$(grep -c '"status":"fail"' "$CTEST_RESULTS" || true)
+        C_RUN_SKIP=$(grep -c '"status":"skip"' "$CTEST_RESULTS" || true)
+        SKIP=$((SKIP + C_RUN_SKIP))
+    fi
+fi
+
+# Disagreement guard (audit F-10): every selected C test must be accounted
+# for — passed, failed, or deliberately skipped (slow in --quick). If ctest
+# silently dropped a registered test (or the manifest was not fully labeled),
+# this fails instead of reporting green.
+C_ACCOUNTED=$((PASS + FAIL + SKIP))
+if [[ $C_ACCOUNTED -ne $C_SELECTED ]]; then
+    echo -e "  ${R}ERROR${RESET} test-suite accounted for ${C_ACCOUNTED} of ${C_SELECTED} selected C tests — a registered test silently vanished from the ctest run" >&2
+    exit 2
+fi
 
 # ── Python tests ────────────────────────────────────────────────────────────
 if [[ $PYTHON_TESTS -eq 1 && $ALL_CATEGORIES -eq 0 ]]; then
     echo -e "\n${BOLD}${B}── python ──${RESET}"
-    CURRENT_CATEGORY="python"
 
     PY_START=$(date +%s%N)
     PY_OUTPUT=""
@@ -281,7 +402,6 @@ fi
 # ── Firmware build check ────────────────────────────────────────────────────
 if [[ $ALL_CATEGORIES -eq 0 ]]; then
     echo -e "\n${BOLD}${B}── firmware ──${RESET}"
-    CURRENT_CATEGORY="firmware"
 
     FW_START=$(date +%s%N)
     FW_OUTPUT=""
@@ -334,32 +454,30 @@ if [[ -n "$JUNIT_FILE" ]]; then
         echo '<?xml version="1.0" encoding="UTF-8"?>'
         echo "<testsuites tests=\"$TOTAL\" failures=\"$FAIL\" time=\"$(echo "scale=3; $TOTAL_MS / 1000" | bc)\">"
         echo "  <testsuite name=\"kin-test-suite\" tests=\"$TOTAL\" failures=\"$FAIL\" time=\"$(echo "scale=3; $TOTAL_MS / 1000" | bc)\">"
-        for entry in "${TESTS[@]}"; do
-            IFS='|' read -r name exe category slow <<< "$entry"
-            # Find result
-            for r in "${RESULTS_JSON[@]}"; do
-                if echo "$r" | grep -q "\"name\":\"$name\""; then
-                    status=$(echo "$r" | sed 's/.*"status":"\([^"]*\)".*/\1/')
-                    ms=$(echo "$r" | grep -o '"ms":[0-9]*' | sed 's/"ms"://')
-                    ms=${ms:-0}
-                    case "$status" in
-                        pass)
-                            echo "    <testcase name=\"$name\" classname=\"$category\" time=\"$(echo "scale=3; $ms / 1000" | bc)\" />"
-                            ;;
-                        fail)
-                            echo "    <testcase name=\"$name\" classname=\"$category\" time=\"$(echo "scale=3; $ms / 1000" | bc)\">"
-                            echo "      <failure message=\"test failed\" />"
-                            echo "    </testcase>"
-                            ;;
-                        skip)
-                            echo "    <testcase name=\"$name\" classname=\"$category\" time=\"0\">"
-                            echo "      <skipped message=\"slow test skipped\" />"
-                            echo "    </testcase>"
-                            ;;
-                    esac
-                    break
-                fi
-            done
+        for r in "${RESULTS_JSON[@]}"; do
+            name=${r#*\"name\":\"}
+            name=${name%%\"*}
+            category=${r#*\"category\":\"}
+            category=${category%%\"*}
+            status=${r#*\"status\":\"}
+            status=${status%%\"*}
+            ms=$(echo "$r" | grep -o '"ms":[0-9]*' | sed 's/"ms"://')
+            ms=${ms:-0}
+            case "$status" in
+                pass)
+                    echo "    <testcase name=\"$name\" classname=\"$category\" time=\"$(echo "scale=3; $ms / 1000" | bc)\" />"
+                    ;;
+                fail)
+                    echo "    <testcase name=\"$name\" classname=\"$category\" time=\"$(echo "scale=3; $ms / 1000" | bc)\">"
+                    echo "      <failure message=\"test failed\" />"
+                    echo "    </testcase>"
+                    ;;
+                skip)
+                    echo "    <testcase name=\"$name\" classname=\"$category\" time=\"0\">"
+                    echo "      <skipped message=\"slow test skipped\" />"
+                    echo "    </testcase>"
+                    ;;
+            esac
         done
         echo "  </testsuite>"
         echo "</testsuites>"
@@ -393,4 +511,9 @@ if [[ -n "$JSON_FILE" ]]; then
 fi
 
 # ── Exit code ───────────────────────────────────────────────────────────────
-[[ $FAIL -eq 0 ]] && exit 0 || exit 1
+# ctest's own exit status is the backstop: a failure it reported but that the
+# JUnit parse did not surface as a per-test failure still fails the suite.
+if [[ $FAIL -eq 0 && $CTEST_EXIT -eq 0 ]]; then
+    exit 0
+fi
+exit 1
