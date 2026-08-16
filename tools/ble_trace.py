@@ -100,6 +100,14 @@ def main():
     ap.add_argument("--phase-a-ms", type=int, default=8000)
     ap.add_argument("--phase-b-ms", type=int, default=5000)
     ap.add_argument("--jsonl", default="/tmp/ble_trace.jsonl")
+    ap.add_argument(
+        "--require",
+        metavar="LABEL",
+        default=None,
+        help="exit 2 unless the final verdict label equals LABEL "
+        "(e.g. --require att-fine for the HIL gate); the run itself always "
+        "exits 0 so the verdict is the gate's pass/fail",
+    )
     args = ap.parse_args()
 
     t0 = time.monotonic()
@@ -123,6 +131,22 @@ def main():
             emit.close()
 
     asyncio.run(drive())
+    if args.require is not None:
+        # The probe's rc is not the gate verdict: read the last emitted
+        # verdict label from the JSONL and gate on it.
+        label = None
+        try:
+            with open(args.jsonl) as fh:
+                for line in fh:
+                    rec = json.loads(line)
+                    if rec.get("event") == "verdict":
+                        label = rec.get("label")
+        except OSError:
+            pass
+        if label != args.require:
+            print(f"ble_trace: gate FAIL: verdict={label!r} != {args.require!r}", file=sys.stderr)
+            return 2
+        print(f"ble_trace: gate PASS: verdict={label!r}")
     return result[0]
 
 

@@ -260,12 +260,16 @@ flash-ble: build-ble dev-tools
 ble-hil-test: flash-ble
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/hil_test.py \
 		$(HIL_PROBE_ARGS)
-# Through arachnid rather than straight to uv: on macOS the GATT half must run
-# inside the tools/ble_host.py bundle or CoreBluetooth SIGABRTs it (exit 134,
-# no output) whenever make is invoked from an editor or agent shell. arachnid
-# picks the bundle only when TCC requires it; bleak is still provisioned by
-# `uv run --with`, so a fresh clone needs nothing extra.
-	$(FLASH_PYTHON) tools/arachnid.py gatt
+# GATT-half central: tools/ble_trace.py (raw pyobjc CoreBluetooth), NOT bleak
+# in the TCC bundle. Diagnosed 2026-08-16 (docs/MAC_BLE_HOST.md §4): the Mac
+# stack intermittently accepts the LL link but never drives ATT — and the
+# wedge is aggravated by the bundle identity (LSBackgroundOnly without a
+# bluetooth-central background mode) while it also involves bleak. The raw
+# pyobjc path (ble_liveness/ble_trace) has passed every good-window run, so
+# the gate's central is the proven path; the verdict label is the pass/fail
+# (--require att-fine -> exit 2 on any other verdict).
+	$(FLASH_PYTHON) tools/ble_trace.py --require att-fine \
+		--jsonl /tmp/ble-hil-trace.jsonl
 
 probes:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/list_probes.py
