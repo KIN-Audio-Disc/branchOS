@@ -143,7 +143,7 @@ def main():
                         label = rec.get("label")
         except OSError:
             pass
-        if label != args.require:
+        if (label or "").lower() != (args.require or "").lower():
             print(f"ble_trace: gate FAIL: verdict={label!r} != {args.require!r}", file=sys.stderr)
             return 2
         print(f"ble_trace: gate PASS: verdict={label!r}")
