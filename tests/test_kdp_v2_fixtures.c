@@ -150,8 +150,9 @@ static uint16_t kdp_v2_crc16(const uint8_t *data, size_t length) {
  * not enough data to derive a variable length. Extension opcodes report the
  * explicit u8 length byte plus itself (1+n).
  *
- * This is a freestanding twin of the future src/kdp_protocol.h
- * kdp_op_payload_length(): every consumer port must match it exactly.
+ * This is a freestanding twin of src/kdp_protocol_table.inc's
+ * kdp_op_payload_length() (parity-pinned in check_length_table_parity()):
+ * every consumer port must match it exactly.
  */
 static bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload, size_t available,
                                      size_t *out_length) {
@@ -170,9 +171,7 @@ static bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload, siz
     }
 
     switch (opcode) {
-    case KDP_V2_OP_END_FRAME:
-        length = 2U; /* u16 crc16 */
-        break;
+    case KDP_V2_OP_END_FRAME: /* u16 crc16 trailer (v2) */
     case KDP_V2_OP_CLEAR:
     case KDP_V2_OP_RES_EVICT:
         length = 2U;
@@ -449,7 +448,12 @@ static int load_fixture(const char *name, replay_t *out) {
         fprintf(stderr, "cannot open %s\n", path);
         return 1;
     }
-    if (fseek(f, 0, SEEK_END) != 0 || (file_size = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return 1;
+    }
+    file_size = ftell(f);
+    if (file_size < 0 || fseek(f, 0, SEEK_SET) != 0) {
         fclose(f);
         return 1;
     }
