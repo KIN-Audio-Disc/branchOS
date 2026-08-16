@@ -155,6 +155,14 @@ static void ble_mini_host_apply_recovery(ap510_ble_recovery_action_t action, uin
         printf("[BLE] RECOVERY: %s — re-arming advertising (attempt %u/%u)\r\n", cause,
                (unsigned int)(s_recovery.adv_verify_resets),
                (unsigned int)AP510_BLE_RECOVERY_ADV_VERIFY_MAX_RESETS);
+        /* A CONN_STALE re-arm is the half-open-link case: advertising alone
+         * leaves the controller's single connection slot occupied by the
+         * phantom link, so new connects hang. Tear the slot down first; the
+         * DISCONNECT COMPLETE handler frees it and raises
+         * MINI_BLE_EVT_DISCONNECTED, which re-advertises again. */
+        if (s_recovery.connections > 0U) {
+            (void)mini_ble_force_disconnect();
+        }
         (void)mini_ble_adv_start(BLE_MINI_HOST_ADV_INTERVAL_MS);
         ap510_ble_recovery_on_rearm_done(&s_recovery, now_ms);
         ble_mini_host_publish_health();

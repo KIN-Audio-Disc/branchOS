@@ -94,6 +94,16 @@ int mini_ble_ltk_reply(uint16_t conn_handle, const uint8_t *ltk_or_null);
  * layout: KDP service at 0x0001, value at service_handle + 2. */
 uint16_t mini_ble_kdp_chunk_handle(void);
 
+/* Force-teardown every open link (HCI Disconnect on each tracked handle).
+ * The recovery path (src/ble_recovery.c CONN_STALE watchdog) re-arms
+ * advertising around a half-open connection that the controller never
+ * reported closed; advertising alone leaves the single connection slot
+ * occupied, so new connects hang until a power cycle. This frees the slot
+ * (the DISCONNECT COMPLETE handler runs conn_remove + raises
+ * MINI_BLE_EVT_DISCONNECTED, which the app host already handles). Returns
+ * MINI_BLE_OK always; the controller's disconnect is asynchronous. */
+mini_ble_err_t mini_ble_force_disconnect(void);
+
 /* The attribute handle of the KDP uplink …1004 characteristic value (the
  * write target for mirror-client input: ENC_STATE / BTN_EVENT /
  * RESYNC_REQUEST, docs/KDP_V2.md §3.4). Stable per the P1 service layout:

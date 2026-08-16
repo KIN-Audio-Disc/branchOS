@@ -227,15 +227,15 @@ flash: build dev-tools
 		$(FLASH_PROBE_ARGS) $(FLASH_BINARY)
 
 view:
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py --no-reset \
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/rtt_log.py --no-reset \
 		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
 
 run: flash
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/rtt_log.py \
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/rtt_log.py \
 		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
 
 hil-test: flash
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/hil_test.py \
 		--elf $(FLASH_ELF) $(FLASH_PROBE_ARGS)
 
 # AP510_ENABLE_BLE selects the bare-metal Bluetooth application and excludes
@@ -258,14 +258,14 @@ flash-ble: build-ble dev-tools
 
 # The HIL gate exercises the shipping miniBLE image.
 ble-hil-test: flash-ble
-	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/hil_test.py \
+	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/hil_test.py \
 		$(HIL_PROBE_ARGS)
 # Through arachnid rather than straight to uv: on macOS the GATT half must run
 # inside the tools/ble_host.py bundle or CoreBluetooth SIGABRTs it (exit 134,
 # no output) whenever make is invoked from an editor or agent shell. arachnid
 # picks the bundle only when TCC requires it; bleak is still provisioned by
 # `uv run --with`, so a fresh clone needs nothing extra.
-	$(PYTHON) tools/arachnid.py gatt
+	$(FLASH_PYTHON) tools/arachnid.py gatt
 
 probes:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/list_probes.py

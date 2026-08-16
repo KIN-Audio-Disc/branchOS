@@ -808,6 +808,15 @@ uint32_t mini_ble_connection_count(void) {
     return count;
 }
 
+mini_ble_err_t mini_ble_force_disconnect(void) {
+    for (int i = 0; i < MAX_CONN; i++) {
+        if (s_conns[i].in_use) {
+            (void)hci_disconnect(s_conns[i].handle, 0x13U); /* Remote User Terminated */
+        }
+    }
+    return MINI_BLE_OK;
+}
+
 mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
     uint16_t interval = (interval_ms * 1000) / 625;
     if (interval < 32)
