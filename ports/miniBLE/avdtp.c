@@ -146,26 +146,23 @@ void avdtp_process_data(uint16_t handle, const uint8_t *data, uint16_t len) {
             break;
         }
         case AVDTP_SIG_GET_CAP:
-        case AVDTP_SIG_GET_ALL_CAP: {
-            /* Parse capabilities — for now, just accept */
-            break;
-        }
+        case AVDTP_SIG_GET_ALL_CAP:
         case AVDTP_SIG_SET_CONFIG:
         case AVDTP_SIG_OPEN:
         case AVDTP_SIG_START:
         case AVDTP_SIG_SUSPEND:
         case AVDTP_SIG_CLOSE:
         case AVDTP_SIG_ABORT:
-            /* State transitions handled by sender */
-            break;
         default:
+            /* Exploration stub: every signalling command is accepted. The
+             * real work is future scope — GET_CAP/GET_ALL_CAP capability
+             * parsing, SET_CONFIG acceptance, and the sender-side state
+             * transitions. */
             break;
         }
-    } else if (msg_type == 0x03) {
-        /* Response — Reject */
-        /* Handle reject: sig_id + error code */
-    } else if (msg_type == 0x00) {
-        /* Command — handle if we're a sink accepting config */
-        /* For A2DP sink, the source sends commands to configure us */
+    } else {
+        /* Response (msg_type 0x03, Reject) or Command (0x00, sink config) —
+         * both exploration stubs: reject handling (sig_id + error code) and
+         * accept-command-as-sink configuration are future work. */
     }
 }
