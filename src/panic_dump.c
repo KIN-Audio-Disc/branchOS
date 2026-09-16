@@ -481,6 +481,15 @@ typedef struct {
 static uint8_t s_panic_page[PANIC_DUMP_PAGE_BYTES]
     __attribute__((section(".sram_bss"), aligned(16)));
 
+/* Replay staging buffer (spec §4): the [PANIC] banner is reformatted from the
+ * eMMC readback, which can hold PANIC_DUMP_MAX_RECORD_BYTES of text. Kept at
+ * file scope instead of on the stack on purpose: panic_dump_flush_once() runs
+ * only from library_task (single-threaded, never fault context), so there is
+ * no reentrancy, and a 2 KiB stack frame would breach the per-function budget
+ * enforced by tools/check_stack_usage.py (2048 B) — the array was the bulk of
+ * a 2856-byte frame that turned the gate red. */
+static char s_replay_buf[2048];
+
 static panic_dump_page_state_t *page_state(void) {
     /* Direct cast (no void* bridge): clang-tidy bugprone-casting-through-void
      * rejects the bridge; the page is aligned(16) so the state offset keeps
@@ -693,11 +702,10 @@ static void panic_dump_flush_once(void) {
         return;
     }
 
-    char replay[2048];
-    const int n = panic_dump_format_replay(&rec, s_panic_page + PD_OFF_TAIL, rec.rtt_len, replay,
-                                           sizeof(replay));
+    const int n = panic_dump_format_replay(&rec, s_panic_page + PD_OFF_TAIL, rec.rtt_len,
+                                           s_replay_buf, sizeof(s_replay_buf));
     if (n > 0) {
-        SEGGER_RTT_Write(0, replay, (uint32_t)n);
+        SEGGER_RTT_Write(0, s_replay_buf, (uint32_t)n);
     }
 
     /* Consumed/sentinel (spec §4): pending bit + latch cleared, magic kept;
