@@ -56,3 +56,8 @@ Thumbs.db
 /ghidra/*.lock
 /ghidra/*.lock~
 /ghidra/**/tmp*.ps
+
+# Reverse-engineering project database (Ghidra), not source.
+# Kept on disk and in history; deliberately untracked so it stops
+# producing modified/deleted noise in every git status.
+ghidra/
