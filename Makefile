@@ -415,3 +415,27 @@ clean:
 
 distclean: clean
 	rm -rf build .venv .toolchains .pytest_cache .ruff_cache .mypy_cache
+
+# ---- KIN creative SDK browser host (no hardware) ----
+# Edit a sketch, compile it, preview it against the same player ABI the
+# device implements. The generic rule lets WASM point at any sketch dir;
+# the existing starter rule above keeps precedence for its own path.
+#   make WASM_CC=/opt/homebrew/bin/wasm32-clang WASM=sketches/blank/sketch.wasm sketch
+#   make web-preview WEB_WASM=sketches/blank/sketch.wasm
+# Point the host at an arbitrary sketch with ?wasm=/path/to/sketch.wasm.
+WEB_WASM ?= sketches/blank/sketch.wasm
+WEB_PORT ?= 8123
+
+sketches/%/sketch.wasm: sketches/%/sketch.c platform/wasm/player_api.h
+	$(WASM_CC) --target=wasm32 -Oz -nostdlib \
+		-Wl,--no-entry -Wl,--allow-undefined \
+		-Iplatform/wasm $< -o $@
+
+.PHONY: web-preview web-test
+
+web-preview: $(WEB_WASM)
+	node platform/web/serve.mjs --port $(WEB_PORT) --wasm /$(WEB_WASM)
+
+web-test:
+	node --test platform/web/host.test.mjs
+

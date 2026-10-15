@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KIN sketch host</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f2f2f0; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #444;
+  }
+  /* Ring + round display assembly; sized by host.js with one integer scale. */
+  #stage { position: relative; }
+  /*
+   * The ring is the pointer target (host.js attaches its input listeners
+   * here): touch-action keeps the browser from stealing the gesture for
+   * scroll/zoom, cursor marks it pressable. No press-state styling: any
+   * visual feedback would impose a look, and the sketch owns its chrome.
+   */
+  #ring { display: block; touch-action: none; cursor: pointer; }
+  #panel {
+    position: absolute; left: 0; top: 0;
+    image-rendering: pixelated; image-rendering: crisp-edges;
+    /* The panel is round: the 240x240 corners are not visible, not content. */
+    border-radius: 50%;
+    background: #000;
+  }
+  #meta { position: fixed; left: 10px; bottom: 8px; opacity: 0.65; }
+  #err { position: fixed; left: 10px; top: 8px; color: #a00; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <svg id="ring" role="img" aria-label="KIN Touch Ring"></svg>
+    <canvas id="panel" width="240" height="240"></canvas>
+  </div>
+  <div id="meta"></div>
+  <div id="err"></div>
+  <script type="module" src="./host.js"></script>
+</body>
+</html>
