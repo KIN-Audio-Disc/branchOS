@@ -1,0 +1,141 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * raster.js — the KIN sketch framebuffer. Pure and DOM-free: no imports, no
+ * browser globals, so node can exercise it directly.
+ *
+ * This is the device's real render target: RGB565, 240x240, 2 bytes/px
+ * (DISPLAY_WIDTH/HEIGHT/BYTES_PER_PIXEL in src/display_service.h). The host
+ * renders player_* calls into this buffer, then expands it to RGBA for
+ * display. Sketch authors see exactly the colours the panel can represent:
+ * no dithering, no quantisation, no post-processing.
+ *
+ * Colour argument everywhere is 0xRRGGBBAA (src/display_service.h), converted
+ * with the device's own truncation:
+ *   r5 = R >> 3, g6 = G >> 2, b5 = B >> 3   (no rounding, alpha dropped)
+ * Expansion back to 8-bit replicates the top bits, the standard inverse.
+ *
+ * There is no auto-clear: a sketch owns its frame via player_clear. A fresh
+ * buffer is all zeros, i.e. unpainted black.
+ */
+
+export const DISPLAY_WIDTH = 240;
+export const DISPLAY_HEIGHT = 240;
+
+/** 0xRRGGBBAA -> RGB565, exactly as display_service.c rgba_to_rgb565. */
+export function rgba8888ToRgb565(rgba) {
+    const u = rgba >>> 0;
+    const r = (u >>> 27) & 0x1f;
+    const g = (u >>> 18) & 0x3f;
+    const b = (u >>> 11) & 0x1f;
+    return (r << 11) | (g << 5) | b;
+}
+
+/** RGB565 -> [r, g, b, a] bytes for ImageData upload. Alpha is always 255. */
+export function rgb565ToRgba8888(px) {
+    const r5 = (px >> 11) & 0x1f;
+    const g6 = (px >> 5) & 0x3f;
+    const b5 = px & 0x1f;
+    return [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2), 255];
+}
+
+export class Framebuffer {
+    constructor(width = DISPLAY_WIDTH, height = DISPLAY_HEIGHT) {
+        this.width = width;
+        this.height = height;
+        this.pixels = new Uint16Array(width * height);
+    }
+
+    /** player_clear: fill the whole frame. */
+    clear(rgba) {
+        this.pixels.fill(rgba8888ToRgb565(rgba));
+    }
+
+    /** player_fill_rect: clipped solid rect, matching display_service_fill_rect. */
+    fill_rect(x, y, w, h, rgba) {
+        x |= 0;
+        y |= 0;
+        w |= 0;
+        h |= 0;
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        const left = x < 0 ? 0 : x;
+        const top = y < 0 ? 0 : y;
+        const right = x + w > this.width ? this.width : x + w;
+        const bottom = y + h > this.height ? this.height : y + h;
+        if (left >= right || top >= bottom) {
+            return;
+        }
+        const px = rgba8888ToRgb565(rgba);
+        for (let row = top; row < bottom; row++) {
+            const base = row * this.width;
+            for (let col = left; col < right; col++) {
+                this.pixels[base + col] = px;
+            }
+        }
+    }
+
+    /*
+     * player_circle: FILLED circle via a per-scanline span, ported from the
+     * software fallback in display_service_circle (scanline span per row from
+     * the circle equation, no per-pixel sqrt, clipped to the panel). Integer
+     * rasterisation only — never a canvas arc, which would anti-alias and look
+     * different from the device.
+     */
+    circle(cx, cy, r, rgba) {
+        cx |= 0;
+        cy |= 0;
+        r |= 0;
+        if (r <= 0) {
+            return;
+        }
+        const px = rgba8888ToRgb565(rgba);
+        const r2 = r * r;
+        for (let dy = -r; dy <= r; dy++) {
+            const row = cy + dy;
+            if (row < 0 || row >= this.height) {
+                continue;
+            }
+            let half = 0;
+            while ((half + 1) * (half + 1) + dy * dy <= r2) {
+                half++;
+            }
+            let left = cx - half;
+            let right = cx + half;
+            if (left < 0) {
+                left = 0;
+            }
+            if (right >= this.width) {
+                right = this.width - 1;
+            }
+            const base = row * this.width;
+            for (let col = left; col <= right; col++) {
+                this.pixels[base + col] = px;
+            }
+        }
+    }
+
+    /** Read one RGB565 pixel (tests / debugging). */
+    at(x, y) {
+        return this.pixels[y * this.width + x];
+    }
+
+    /*
+     * Expand the frame into RGBA bytes. dest must be a Uint8ClampedArray of
+     * width*height*4; the caller reuses one allocation across frames.
+     */
+    blitToRgba8888(dest) {
+        for (let i = 0; i < this.pixels.length; i++) {
+            const px = this.pixels[i];
+            const r5 = (px >> 11) & 0x1f;
+            const g6 = (px >> 5) & 0x3f;
+            const b5 = px & 0x1f;
+            const o = i * 4;
+            dest[o] = (r5 << 3) | (r5 >> 2);
+            dest[o + 1] = (g6 << 2) | (g6 >> 4);
+            dest[o + 2] = (b5 << 3) | (b5 >> 2);
+            dest[o + 3] = 255;
+        }
+        return dest;
+    }
+}
