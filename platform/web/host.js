@@ -171,34 +171,135 @@ export function drainInputEvents(input, wasmExports, nowMs) {
 }
 
 /*
+ * Consecutive draw failures before the frame loop stops itself. A
+ * permanently trapping draw must not spam a 30 Hz exception storm into
+ * the page forever; the loop reports each failure into the error element
+ * and gives up after this many in a row (a later good frame resets the
+ * count, so a transient glitch never stops the host).
+ */
+export const MAX_FRAME_ERRORS = 10;
+
+/*
+ * Deliberate per-frame resilience for a trapping draw (D8). Returns a
+ * runner whose frame() runs one source tick and reports failures via
+ * onError instead of throwing; after MAX_FRAME_ERRORS consecutive
+ * failures it latches stopped so the caller can stand down. node tests
+ * drive this directly with a throwing source.
+ */
+export function createFrameRunner(source, { onError } = {}) {
+    let consecutiveErrors = 0;
+    let stopped = false;
+    return {
+        get stopped() {
+            return stopped;
+        },
+        get consecutiveErrors() {
+            return consecutiveErrors;
+        },
+        frame(elapsedMs) {
+            if (stopped) {
+                return false;
+            }
+            try {
+                source.tick(elapsedMs);
+            } catch (e) {
+                consecutiveErrors += 1;
+                try {
+                    if (typeof onError === 'function') {
+                        onError(e);
+                    }
+                } catch {
+                    /* Error reporting must never break the loop. */
+                }
+                if (consecutiveErrors >= MAX_FRAME_ERRORS) {
+                    stopped = true;
+                }
+                return false;
+            }
+            consecutiveErrors = 0;
+            return true;
+        },
+    };
+}
+
+/*
  * Browser wiring: DOM listeners on the ring element feed the input.js
  * state machine. Positions are converted to integers relative to the ring
- * centre (the state machine's own coordinate frame); times are stamped
- * with nowFn so the caller owns the clock. nowFn must share its domain
- * with the elapsed_ms the tick drains with (boot passes ms-since-t0 for
- * both). pointercancel is treated as a release: best-effort transport.
+ * centre in display pixels (CSS pixels divided by the integer fit scale,
+ * so the input.js annulus band holds at any window size); times are
+ * stamped with nowFn so the caller owns the clock. nowFn must share its
+ * domain with the elapsed_ms the tick drains with (boot passes ms-since-t0
+ * for both). pointercancel is treated as a release: best-effort transport.
+ * pointerleave is deliberately NOT a release: with pointer capture held on
+ * the ring, a drag stays addressed to the ring while over the centre panel
+ * overlay, and a leave without capture is just a gap between samples (the
+ * annulus gate re-anchors on return). Releases are observed two ways so a
+ * release outside the ring can never wedge the press: pointer capture is
+ * requested on down (keeps moves AND the release addressed to the ring
+ * while the panel overlays its centre), and pointerup/pointercancel are
+ * also heard on the window, so a release anywhere still ends the press.
+ * input.js adds a stuck-press timeout as defence in depth.
  */
 export function attachRingInput(el, input, nowFn = () => 0) {
+    const asm = ringAssembly(DISPLAY_WIDTH);
     const centreRelative = (e) => {
         const r = el.getBoundingClientRect();
+        const scale = r && r.width && asm.od ? r.width / asm.od : 1;
+        const s = scale > 0 ? scale : 1;
         return [
-            Math.round(e.clientX - (r.left + r.width / 2)),
-            Math.round(e.clientY - (r.top + r.height / 2)),
+            Math.round((e.clientX - (r.left + r.width / 2)) / s),
+            Math.round((e.clientY - (r.top + r.height / 2)) / s),
         ];
     };
-    el.addEventListener('pointerdown', (e) => {
+    const down = (e) => {
         const [x, y] = centreRelative(e);
-        pointerDown(input, x, y, nowFn());
-    });
-    el.addEventListener('pointermove', (e) => {
-        const [x, y] = centreRelative(e);
-        pointerMove(input, x, y, nowFn());
-    });
-    const release = () => {
-        pointerUp(input, nowFn());
+        try {
+            if (typeof el.setPointerCapture === 'function' && e && e.pointerId !== undefined) {
+                el.setPointerCapture(e.pointerId);
+            }
+        } catch {
+            /* Capture is best effort (absent on fake elements); the window
+             * release listeners below still guarantee the release is seen. */
+        }
+        pointerDown(input, x, y, nowFn(), e ? e.pointerId : undefined);
     };
+    const move = (e) => {
+        const [x, y] = centreRelative(e);
+        pointerMove(input, x, y, nowFn(), e ? e.pointerId : undefined);
+    };
+    const release = (e) => {
+        pointerUp(input, nowFn(), e ? e.pointerId : undefined);
+    };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', release);
     el.addEventListener('pointercancel', release);
+    const root =
+        typeof window !== 'undefined' &&
+        window &&
+        typeof window.addEventListener === 'function'
+            ? window
+            : null;
+    if (root && root !== el) {
+        root.addEventListener('pointerup', release);
+        root.addEventListener('pointercancel', release);
+    }
+    return () => {
+        try {
+            if (typeof el.removeEventListener === 'function') {
+                el.removeEventListener('pointerdown', down);
+                el.removeEventListener('pointermove', move);
+                el.removeEventListener('pointerup', release);
+                el.removeEventListener('pointercancel', release);
+            }
+        } catch {}
+        try {
+            if (root && root !== el && typeof root.removeEventListener === 'function') {
+                root.removeEventListener('pointerup', release);
+                root.removeEventListener('pointercancel', release);
+            }
+        } catch {}
+    };
 }
 
 /* Neutral chrome for the ring line art; the sketch framebuffer is untouched. */
@@ -312,14 +413,34 @@ async function boot() {
     const dest = new Uint8ClampedArray(image.data.buffer);
 
     meta.textContent = `${wasmUrl} · 240x240 RGB565 · ${TARGET_FPS}Hz · x${scale}`;
+    /*
+     * The re-queue stays first deliberately, and the tick is guarded: a
+     * trapping draw is reported into the error element instead of killing
+     * (or silently storming) the loop, and a permanently broken sketch
+     * stops after MAX_FRAME_ERRORS consecutive failures. setup() throwing
+     * already fails loudly above; this matches that quality per frame.
+     */
+    const runner = createFrameRunner(source, {
+        onError: (e) => {
+            errBox.textContent = String(e?.stack ?? e?.message ?? e);
+        },
+    });
     let last = -1e9;
     const frame = (t) => {
         requestAnimationFrame(frame);
+        if (runner.stopped) {
+            return;
+        }
         if (t - last < 1000 / TARGET_FPS) {
             return;
         }
         last = t;
-        source.tick(t - t0);
+        if (!runner.frame(t - t0)) {
+            if (runner.stopped) {
+                errBox.textContent += `\n[kin-host] draw failed ${MAX_FRAME_ERRORS} times in a row; stopped.`;
+            }
+            return;
+        }
         fb.blitToRgba8888(dest);
         ctx.putImageData(image, 0, 0);
     };

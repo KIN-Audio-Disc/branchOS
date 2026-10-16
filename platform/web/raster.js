@@ -89,16 +89,39 @@ export class Framebuffer {
         if (r <= 0) {
             return;
         }
+        /*
+         * Bound the work before any squaring or looping: r2 = r*r loses
+         * integer exactness past 2^53 and the row loop below is 2r+1 rows,
+         * so one bad integer (e.g. r = 1000000) hangs the tab. Clamp first
+         * (4096^2 is exactly representable, and any radius that large
+         * covers the 240px panel identically for centres near the panel),
+         * then pre-clip the row range to the panel so the loop runs at
+         * most `height` iterations no matter the input.
+         */
+        const MAX_CIRCLE_R = 4096;
+        if (r > MAX_CIRCLE_R) {
+            r = MAX_CIRCLE_R;
+        }
         const px = rgba8888ToRgb565(rgba);
         const r2 = r * r;
-        for (let dy = -r; dy <= r; dy++) {
-            const row = cy + dy;
-            if (row < 0 || row >= this.height) {
-                continue;
+        const top = cy - r < 0 ? 0 : cy - r;
+        const bottom = cy + r >= this.height ? this.height - 1 : cy + r;
+        for (let row = top; row <= bottom; row++) {
+            const dy = row - cy;
+            /*
+             * Exact integer half-span from the circle equation (same spans
+             * the old per-row while loop produced): float sqrt seeds it,
+             * then at most a step or two of correction settles float error.
+             */
+            let half = Math.floor(Math.sqrt(r2 - dy * dy));
+            if (!(half >= 0)) {
+                half = 0;
             }
-            let half = 0;
             while ((half + 1) * (half + 1) + dy * dy <= r2) {
                 half++;
+            }
+            while (half * half + dy * dy > r2) {
+                half--;
             }
             let left = cx - half;
             let right = cx + half;
