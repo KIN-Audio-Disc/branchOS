@@ -82,13 +82,19 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
     }
 
     remaining = transport->frame_length - transport->offset;
+    /* The header's chunk_count was derived from payload_capacity at submit
+     * time, so a caller buffer holding less than a full payload would take
+     * more chunks than the header claims (chunk_index would run past
+     * chunk_count). Refuse outright instead of emitting a clipped chunk the
+     * client cannot reassemble; the frame is untouched and the caller can
+     * retry with an MTU-sized buffer. A tail that fits is still allowed. */
+    if (out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE < (size_t)transport->payload_capacity &&
+        remaining > out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE) {
+        return false;
+    }
     payload = transport->payload_capacity;
     if (payload > remaining) {
         payload = remaining;
-    }
-    /* Never write past the caller's buffer even if it is smaller than the MTU. */
-    if (payload > out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE) {
-        payload = out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE;
     }
 
     final_chunk = (payload == remaining);

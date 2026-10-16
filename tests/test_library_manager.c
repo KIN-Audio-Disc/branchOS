@@ -31,5 +31,32 @@ int main(void) {
     assert(library_manager_count(&library) == 0U);
     assert(library_manager_get(&library, track.id) == NULL);
     assert(!library_manager_remove(&library, track.id));
+
+    /* A producer may fill all 48 tag bytes with no NUL. Ingest must force
+     * termination on the stored copy so later %s/strcmp cannot over-read. */
+    {
+        track_metadata_t hostile;
+        const track_metadata_t *stored;
+        memset(&hostile, 'A', sizeof hostile);
+        hostile.id = 0U;
+        assert(library_manager_upsert(&library, &hostile));
+        stored = library_manager_get(&library, hostile.id);
+        assert(stored != NULL);
+        assert(stored->title[LIBRARY_TEXT_BYTES - 1U] == '\0');
+        assert(stored->artist[LIBRARY_TEXT_BYTES - 1U] == '\0');
+        assert(stored->album[LIBRARY_TEXT_BYTES - 1U] == '\0');
+        assert(strlen(stored->title) == LIBRARY_TEXT_BYTES - 1U);
+        assert(strcmp(stored->title, stored->artist) == 0);
+
+        /* Same guarantee on the update path. */
+        memset(&hostile, 'B', sizeof hostile);
+        hostile.id = stored->id;
+        assert(library_manager_upsert(&library, &hostile));
+        stored = library_manager_get(&library, hostile.id);
+        assert(stored != NULL);
+        assert(stored->title[LIBRARY_TEXT_BYTES - 1U] == '\0');
+        assert(strlen(stored->title) == LIBRARY_TEXT_BYTES - 1U);
+        assert(stored->title[0] == 'B');
+    }
     return 0;
 }

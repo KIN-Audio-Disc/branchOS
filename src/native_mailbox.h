@@ -34,6 +34,10 @@ typedef struct {
 } native_mailbox_t;
 
 void native_mailbox_init(native_mailbox_t *mailbox);
+/* Single producer only: at most one ISR may call push_from_isr. A second
+ * concurrent producer could interleave the slot store with the write_index
+ * bump and silently lose an event, so adding another producer requires a
+ * new protocol (e.g. claim-then-publish), not just another call site. */
 bool native_mailbox_push_from_isr(native_mailbox_t *mailbox, const native_event_t *event);
 bool native_mailbox_pop(native_mailbox_t *mailbox, native_event_t *event);
 size_t native_mailbox_pending(const native_mailbox_t *mailbox);

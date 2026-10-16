@@ -121,9 +121,15 @@ void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t heig
 
     const int32_t left = x < 0 ? 0 : x;
     const int32_t top = y < 0 ? 0 : y;
-    const int32_t right = (x + width) > (int32_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : x + width;
+    /* 64-bit sums: x + width can overflow int32_t for guest values, which
+     * would wrap negative and drop the rect locally while the KDP mirror
+     * already emitted it. Saturate at the panel instead. */
+    const int64_t x_end = (int64_t)x + (int64_t)width;
+    const int64_t y_end = (int64_t)y + (int64_t)height;
+    const int32_t right =
+        x_end > (int64_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : (int32_t)x_end;
     const int32_t bottom =
-        (y + height) > (int32_t)DISPLAY_HEIGHT ? (int32_t)DISPLAY_HEIGHT : y + height;
+        y_end > (int64_t)DISPLAY_HEIGHT ? (int32_t)DISPLAY_HEIGHT : (int32_t)y_end;
     if (left >= right || top >= bottom) {
         return;
     }
@@ -139,6 +145,16 @@ void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t heig
 void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, uint32_t rgba) {
     if (radius <= 0) {
         return;
+    }
+
+    /* Guest radius: clamp before any use. Past ~46340 radius * radius is
+     * signed-overflow UB, and the fallback loop is O(radius^2), so an
+     * unclamped guest value starves everything below the UI task. The panel
+     * diagonal is ~340px, so anything this large covers every on-panel
+     * centre identically; clamping first also keeps the KDP mirror and the
+     * panel in agreement. */
+    if (radius > (int32_t)(DISPLAY_WIDTH + DISPLAY_HEIGHT)) {
+        radius = (int32_t)(DISPLAY_WIDTH + DISPLAY_HEIGHT);
     }
 
     const uint16_t pixel = rgba_to_rgb565(rgba);
@@ -158,7 +174,7 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
 
     /* Software fallback: scanline span per row, using the circle equation so no
      * per-pixel sqrt is needed. Clipped against the panel, matching the GPU. */
-    const int32_t radius_squared = radius * radius;
+    const int64_t radius_squared = (int64_t)radius * (int64_t)radius;
     for (int32_t dy = -radius; dy <= radius; ++dy) {
         const int32_t row = centre_y + dy;
         if (row < 0 || row >= (int32_t)DISPLAY_HEIGHT) {
@@ -166,7 +182,8 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
         }
 
         int32_t half_span = 0;
-        while ((half_span + 1) * (half_span + 1) + dy * dy <= radius_squared) {
+        while ((int64_t)(half_span + 1) * (int64_t)(half_span + 1) + (int64_t)dy * (int64_t)dy <=
+               radius_squared) {
             ++half_span;
         }
 

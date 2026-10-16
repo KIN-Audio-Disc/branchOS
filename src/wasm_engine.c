@@ -53,6 +53,39 @@ static void set_error(const char *message) {
 }
 
 #if defined(AP510_ENABLE_WASM)
+/* Guest ints are wider than the wire: saturate at this boundary so the panel
+ * and the KDP mirror agree. A bare cast wraps ((int16_t)70000, (uint8_t)-1)
+ * and the two sides would rasterise different values. */
+static int16_t saturate_i16(int32_t value) {
+    if (value > 32767) {
+        return 32767;
+    }
+    if (value < -32768) {
+        return -32768;
+    }
+    return (int16_t)value;
+}
+
+static uint16_t saturate_u16(int32_t value) {
+    if (value > 65535) {
+        return 65535;
+    }
+    if (value < 0) {
+        return 0;
+    }
+    return (uint16_t)value;
+}
+
+static uint8_t saturate_u8(int32_t value) {
+    if (value > 255) {
+        return 255;
+    }
+    if (value < 0) {
+        return 0;
+    }
+    return (uint8_t)value;
+}
+
 static void player_clear(wasm_exec_env_t execution_environment, int32_t rgba) {
     (void)execution_environment;
     display_service_begin_frame((uint32_t)rgba);
@@ -61,13 +94,15 @@ static void player_clear(wasm_exec_env_t execution_environment, int32_t rgba) {
 static void player_fill_rect(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
                              int32_t width, int32_t height, int32_t rgba) {
     (void)execution_environment;
-    display_service_fill_rect(x, y, width, height, (uint32_t)rgba);
+    display_service_fill_rect(saturate_i16(x), saturate_i16(y), saturate_u16(width),
+                              saturate_u16(height), (uint32_t)rgba);
 }
 
 static void player_circle(wasm_exec_env_t execution_environment, int32_t centre_x, int32_t centre_y,
                           int32_t radius, int32_t rgba) {
     (void)execution_environment;
-    display_service_circle(centre_x, centre_y, radius, (uint32_t)rgba);
+    display_service_circle(saturate_i16(centre_x), saturate_i16(centre_y), saturate_u16(radius),
+                           (uint32_t)rgba);
 }
 
 /*
@@ -99,8 +134,9 @@ static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_
         return;
     }
 
-    (void)kdp_encode_text(stream, (int16_t)x, (int16_t)y, (uint8_t)font_id, (uint8_t)size_px,
-                          kdp_rgb565_from_rgba8888((uint32_t)rgba), text, (size_t)bytes);
+    (void)kdp_encode_text(stream, saturate_i16(x), saturate_i16(y), saturate_u8(font_id),
+                          saturate_u8(size_px), kdp_rgb565_from_rgba8888((uint32_t)rgba), text,
+                          (size_t)bytes);
 }
 
 static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t width,
@@ -110,8 +146,8 @@ static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_
     if (stream == NULL || width <= 0 || height <= 0) {
         return;
     }
-    (void)kdp_encode_blit(stream, (int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
-                          (uint16_t)resource_id, (uint8_t)alpha);
+    (void)kdp_encode_blit(stream, saturate_i16(x), saturate_i16(y), saturate_u16(width),
+                          saturate_u16(height), saturate_u16(resource_id), saturate_u8(alpha));
 }
 
 static void player_log_i32(wasm_exec_env_t execution_environment, int32_t value) {

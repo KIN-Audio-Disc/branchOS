@@ -11,6 +11,11 @@
  */
 
 static bool reserve(kdp_encoder_t *encoder, size_t bytes) {
+    /* kdp_encode_extension() already tolerates NULL, so NULL-tolerance is
+     * intended: every encode path funnels through here first. */
+    if (encoder == NULL) {
+        return false;
+    }
     if (encoder->overflow) {
         return false;
     }

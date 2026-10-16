@@ -19,6 +19,12 @@ bool library_manager_upsert(library_manager_t *library, track_metadata_t *metada
         for (size_t i = 0; i < library->count; ++i) {
             if (library->tracks[i].id == metadata->id) {
                 library->tracks[i] = *metadata;
+                /* Producer strings may fill all 48 bytes with no NUL; force
+                 * termination on the stored copy so later %s/strcmp cannot
+                 * over-read. */
+                library->tracks[i].title[LIBRARY_TEXT_BYTES - 1U] = '\0';
+                library->tracks[i].artist[LIBRARY_TEXT_BYTES - 1U] = '\0';
+                library->tracks[i].album[LIBRARY_TEXT_BYTES - 1U] = '\0';
                 ++library->generation;
                 return true;
             }
@@ -30,7 +36,11 @@ bool library_manager_upsert(library_manager_t *library, track_metadata_t *metada
     }
 
     metadata->id = library->next_id++;
-    library->tracks[library->count++] = *metadata;
+    library->tracks[library->count] = *metadata;
+    library->tracks[library->count].title[LIBRARY_TEXT_BYTES - 1U] = '\0';
+    library->tracks[library->count].artist[LIBRARY_TEXT_BYTES - 1U] = '\0';
+    library->tracks[library->count].album[LIBRARY_TEXT_BYTES - 1U] = '\0';
+    ++library->count;
     ++library->generation;
     return true;
 }

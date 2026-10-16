@@ -14,6 +14,20 @@
 
 #include "kdp_encoder.h"
 
+static void test_null_encoder_is_refused_not_dereferenced(void) {
+    static const uint8_t payload[2] = {1U, 2U};
+
+    /* kdp_encode_extension() already NULL-checks, so NULL-tolerance is
+     * intended; every other encode path funnels through reserve(). */
+    assert(!kdp_encode_clear(NULL, 0U));
+    assert(!kdp_encode_rect(NULL, 0, 0, 1U, 1U, 0U));
+    assert(!kdp_encode_circle(NULL, 0, 0, 1U, 0U));
+    assert(!kdp_encode_text(NULL, 0, 0, 0U, 8U, 0U, "hi", 2U));
+    assert(!kdp_encode_extension(NULL, 0xC5U, payload, sizeof payload));
+    assert(!kdp_encoder_ok(NULL));
+    assert(kdp_encoder_length(NULL) == 0U);
+}
+
 static void test_encoder_without_buffer_is_permanently_overflowed(void) {
     kdp_encoder_t encoder;
 
@@ -185,6 +199,7 @@ static void test_decoder_can_walk_every_opcode(void) {
 }
 
 int main(void) {
+    test_null_encoder_is_refused_not_dereferenced();
     test_encoder_without_buffer_is_permanently_overflowed();
     test_primitive_sizes_match_the_documented_wire_format();
     test_little_endian_field_order();

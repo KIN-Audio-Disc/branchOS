@@ -90,5 +90,34 @@
 
 ### Fixed
 
+- **Device-path audit: six defects fixed, three of them with tests that fail
+  against the old code.** `display_service_circle` took an unclamped guest
+  `radius`: past ~46340 the squared compare was signed-overflow UB, and the
+  software-fallback loop is O(radius^2), so `player_circle(x, y, 50000, c)`
+  starved every task below the UI. The radius is now clamped to the panel
+  diagonal (480) *before* the KDP mirror is emitted, so panel and mirror agree,
+  and the squared compares are 64-bit. `display_service_fill_rect` summed
+  `x + width` in `int32_t`, which wraps for guest values and dropped the rect
+  locally while the mirror had already emitted it; now 64-bit and saturated.
+  `kdp_transport_next_chunk` derived the header's `chunk_count` from
+  `payload_capacity` but clamped payloads to `out_capacity - HEADER`, so an
+  undersized buffer made a frame take more chunks than the header claimed and
+  `chunk_index` ran past `chunk_count` toward `0xFF`; it now refuses to emit
+  rather than lying, with the frozen v1 wire format unchanged. The `player_*`
+  entry points truncated guest `int32` to the wire type, so `(int16_t)70000`
+  wrapped and panel and mirror rasterised different values — `wasm_engine` now
+  saturates at that boundary (`saturate_i16/u16/u8`). `kdp_encoder_reserve`
+  dereferenced unconditionally where `kdp_encode_extension` NULL-checked, so
+  every encode path was one NULL away from a fault. `library_manager` copied
+  48-byte text fields by struct assignment with no NUL enforcement, so a
+  full-width producer made later `%s`/`strcmp` over-read past the array.
+  `native_mailbox.h` now states the single-producer requirement explicitly: at
+  most one ISR may call `push_from_isr`, and a second producer needs a new
+  protocol, not another call site. Verified clean: the sandbox address
+  validator, KDP bounds, arena lifetime, and the WAMR rollback path. Note
+  `display_service.c` and `wasm_engine.c` need the NemaGFX/Ambiq headers to
+  build, so those two fixes are arithmetic-only and read-verified; everything
+  else passes the sanitised host suite (8/8, ASan+UBSan).
+
 - NeuralSPOT-X version validation now handles pipx-generated shebangs that pass
   interpreter flags, including the Ubuntu CI installation layout.

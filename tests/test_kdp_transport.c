@@ -166,25 +166,102 @@ static void test_malformed_frames_cannot_disturb_one_in_flight(void) {
     assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], &frame[20], 20U) == 0);
 }
 
-static void test_output_buffer_smaller_than_mtu_is_respected(void) {
+static void test_output_buffer_smaller_than_mtu_is_refused(void) {
     kdp_transport_t transport;
     uint8_t frame[64];
     uint8_t chunk[16];
+    uint8_t full[256];
     size_t length = 0U;
 
     fill(frame, sizeof frame, 1U);
     kdp_transport_init(&transport, 200U); /* claims one chunk... */
     assert(kdp_transport_submit(&transport, frame, sizeof frame));
 
-    /* ...but the caller offers only 16 bytes, so the payload must be clipped
-     * to 12 and the frame must not be marked final. */
-    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
-    assert(length == sizeof chunk);
-    assert((chunk[3] & KDP_CHUNK_FLAG_FINAL) == 0U);
+    /* ...so a 16-byte buffer cannot take it. Emitting clipped 12-byte
+     * payloads would need six chunks while the header claims one, with
+     * chunk_index running past chunk_count. Refuse and leave the frame
+     * untouched so the caller can retry with an MTU-sized buffer. */
+    assert(!kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
     assert(kdp_transport_busy(&transport));
 
     /* Too small to hold a header plus a byte is refused rather than truncated. */
     assert(!kdp_transport_next_chunk(&transport, chunk, KDP_CHUNK_HEADER_SIZE, &length));
+
+    /* The frame still goes out intact once the caller offers enough room. */
+    assert(kdp_transport_next_chunk(&transport, full, sizeof full, &length));
+    assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
+    assert(full[1] == 0U);
+    assert(full[2] == 1U);
+    assert(full[3] == KDP_CHUNK_FLAG_FINAL);
+    assert(memcmp(&full[KDP_CHUNK_HEADER_SIZE], frame, sizeof frame) == 0);
+    assert(!kdp_transport_busy(&transport));
+}
+
+/* Regression test: the header's chunk_count must always equal the real chunk
+ * count. Against the old accounting an undersized `out` buffer silently
+ * clipped the payload, so a 4-chunk frame went out as 9 chunks with
+ * chunk_index running past chunk_count; now the short buffer is refused. */
+static void test_undersized_buffer_never_splits_a_frame(void) {
+    kdp_transport_t transport;
+    uint8_t frame[100];
+    uint8_t small[16];
+    uint8_t chunk[CHUNK_BUFFER];
+    uint8_t rebuilt[sizeof frame];
+    size_t rebuilt_length = 0U;
+    size_t length = 0U;
+    uint8_t expected_index = 0U;
+    bool seen_final = false;
+
+    fill(frame, sizeof frame, 9U);
+    kdp_transport_init(&transport, 30U); /* -> 4 chunks */
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+
+    /* 12 bytes of room cannot hold a 30-byte payload with 100 bytes to go. */
+    assert(!kdp_transport_next_chunk(&transport, small, sizeof small, &length));
+    assert(kdp_transport_busy(&transport));
+
+    /* With MTU-sized buffers every index stays below the header count and
+     * FINAL lands exactly on the last claimed chunk. */
+    while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
+        assert(chunk[1] == expected_index);
+        assert(chunk[1] < chunk[2]);
+        assert(chunk[2] == 4U);
+        memcpy(&rebuilt[rebuilt_length], &chunk[KDP_CHUNK_HEADER_SIZE],
+               length - KDP_CHUNK_HEADER_SIZE);
+        rebuilt_length += length - KDP_CHUNK_HEADER_SIZE;
+        expected_index++;
+        if ((chunk[3] & KDP_CHUNK_FLAG_FINAL) != 0U) {
+            assert(!seen_final);
+            seen_final = true;
+        } else {
+            assert(!seen_final);
+        }
+    }
+
+    assert(seen_final);
+    assert(expected_index == 4U);
+    assert(rebuilt_length == sizeof frame);
+    assert(memcmp(rebuilt, frame, sizeof frame) == 0);
+}
+
+static void test_short_tail_fits_a_small_buffer(void) {
+    kdp_transport_t transport;
+    uint8_t frame[8];
+    uint8_t chunk[16];
+    size_t length = 0U;
+
+    fill(frame, sizeof frame, 2U);
+    kdp_transport_init(&transport, 32U); /* one chunk */
+    assert(kdp_transport_submit(&transport, frame, sizeof frame));
+
+    /* Only 8 bytes remain and they fit the 12-byte room, so this is still
+     * the single claimed chunk - no split, no refusal. */
+    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
+    assert(chunk[1] == 0U);
+    assert(chunk[2] == 1U);
+    assert(chunk[3] == KDP_CHUNK_FLAG_FINAL);
+    assert(!kdp_transport_busy(&transport));
 }
 
 static void test_abort_counts_a_drop_and_clears_the_frame(void) {
@@ -213,7 +290,9 @@ int main(void) {
     test_submit_while_busy_drops_the_stale_frame();
     test_bounded_latency_under_a_slow_link();
     test_malformed_frames_cannot_disturb_one_in_flight();
-    test_output_buffer_smaller_than_mtu_is_respected();
+    test_output_buffer_smaller_than_mtu_is_refused();
+    test_undersized_buffer_never_splits_a_frame();
+    test_short_tail_fits_a_small_buffer();
     test_abort_counts_a_drop_and_clears_the_frame();
     printf("kdp_transport: all tests passed\n");
     return 0;
