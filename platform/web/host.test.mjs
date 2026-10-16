@@ -37,8 +37,10 @@ import {
     ringAssembly,
 } from './ring.js';
 import {
+    MAX_FRAME_ERRORS,
     TARGET_FPS,
     attachRingInput,
+    createFrameRunner,
     createLocalSource,
     createPlayerImports,
     drainInputEvents,
@@ -48,7 +50,10 @@ import {
 import {
     HOLD_THRESHOLD_MS,
     MAX_PENDING_EVENTS,
+    RING_INNER_R,
+    RING_OUTER_R,
     ROTATION_MIN_STEPS,
+    STALL_GAP_MS,
     WHEEL_STEPS_PER_TURN,
     createRingInput,
     pointerDown,
@@ -56,6 +61,7 @@ import {
     pointerUp,
     takeEvents,
 } from './input.js';
+import { isInsideRoot, resolveRequestPath, resolvesOutsideRoot } from './serve.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const WASM_CC = process.env.WASM_CC || '/opt/homebrew/bin/wasm32-clang';
@@ -328,6 +334,7 @@ test('input thresholds are named constants with device-grid values', () => {
     assert.equal(WHEEL_STEPS_PER_TURN, 96);
     assert.equal(HOLD_THRESHOLD_MS, 500);
     assert.equal(ROTATION_MIN_STEPS, 1);
+    assert.equal(STALL_GAP_MS, 150);
     assert.equal(MAX_PENDING_EVENTS, 64);
 });
 
@@ -511,4 +518,271 @@ test('input: ring element listeners feed the state machine (no browser)', () => 
     seen.pointerdown[0]({ clientX: 100, clientY: 0 });
     seen.pointercancel[0]({});
     assert.deepEqual(takeEvents(input, 1000), [{ type: 'tap' }]);
+});
+
+/* D1 — release outside the ring element must not wedge input. */
+test('D1: window-level release ends the press; later presses still work', () => {
+    const seenEl = {};
+    const fakeEl = {
+        setPointerCapture(id) {
+            fakeEl.captured = id;
+        },
+        addEventListener(type, fn) {
+            (seenEl[type] ??= []).push(fn);
+        },
+        removeEventListener() {},
+        getBoundingClientRect() {
+            return { left: 0, top: 0, width: 200, height: 200 };
+        },
+    };
+    const seenWin = {};
+    const fakeWin = {
+        addEventListener(type, fn) {
+            (seenWin[type] ??= []).push(fn);
+        },
+        removeEventListener() {},
+    };
+    const prevWin = globalThis.window;
+    globalThis.window = fakeWin;
+    try {
+        const input = createRingInput();
+        let now = 0;
+        const detach = attachRingInput(fakeEl, input, () => now);
+        // Pointer capture keeps the drag addressed to the ring mid-gesture.
+        assert.ok(seenWin.pointerup && seenWin.pointerup.length >= 1, 'window release heard');
+        now = 10;
+        seenEl.pointerdown[0]({ clientX: 100, clientY: 0, pointerId: 9 });
+        assert.equal(fakeEl.captured, 9, 'capture requested on down');
+        // Release OFF the element: only the window hears it.
+        now = 20;
+        assert.equal(seenEl.pointerup.length, 1);
+        seenWin.pointerup[0]({ pointerId: 9 });
+        assert.deepEqual(takeEvents(input, now), [{ type: 'tap' }]);
+        // Every later press still works (the old code wedged here: pressed
+        // stayed true, so this down early-returned and nothing was queued).
+        now = 30;
+        seenEl.pointerdown[0]({ clientX: 100, clientY: 0, pointerId: 9 });
+        seenEl.pointermove[0]({ clientX: 107, clientY: 0, pointerId: 9 });
+        now = 40;
+        seenWin.pointerup[0]({ pointerId: 9 });
+        const evs = takeEvents(input, now);
+        assert.equal(evs.length, 2);
+        assert.equal(evs[0].type, 'rotate');
+        assert.deepEqual(evs[1], { type: 'tap' });
+        detach();
+    } finally {
+        if (prevWin === undefined) {
+            delete globalThis.window;
+        } else {
+            globalThis.window = prevWin;
+        }
+    }
+});
+
+/* D2 — a half-turn fold (|delta| >= 48) is dropped and re-anchored. */
+test('D2: ambiguous half-turn delta is never emitted as a folded value', () => {
+    const input = createRingInput();
+    const [x0, y0] = ringPoint(0);
+    pointerDown(input, x0, y0, 0);
+    // 0 -> 48 steps: exactly 180 degrees, direction-ambiguous. Old code
+    // emitted { rotate, steps: 48 }; fixed code emits nothing.
+    const [xh, yh] = ringPoint(180);
+    pointerMove(input, xh, yh, 10);
+    assert.deepEqual(takeEvents(input, 10), [], 'half-turn dropped, not folded');
+    // Re-anchored: one step further is a clean +1, not a jump.
+    const [x1, y1] = ringPoint(183.75);
+    pointerMove(input, x1, y1, 20);
+    assert.deepEqual(takeEvents(input, 20), [{ type: 'rotate', steps: 1 }]);
+    pointerUp(input, 30);
+    assert.deepEqual(takeEvents(input, 30), [{ type: 'tap' }]);
+});
+
+/* D2b — the stall guard. The fold is the physical reading only while samples
+ * are close in time; past STALL_GAP_MS a half turn of real motion is
+ * plausible, so the direction cannot be named from the samples alone. Such a
+ * sample re-anchors and emits nothing. */
+test('D2b: a sample after a STALL_GAP_MS stall re-anchors without emitting', () => {
+    const input = createRingInput();
+    const [x0, y0] = ringPoint(0);
+    pointerDown(input, x0, y0, 0);
+    // Normal cadence: one step at 10 ms is a clean +1.
+    const [x1, y1] = ringPoint(3.75);
+    pointerMove(input, x1, y1, 10);
+    assert.deepEqual(takeEvents(input, 10), [{ type: 'rotate', steps: 1 }]);
+    // 200 ms later — past STALL_GAP_MS (150), still short of the 500 ms hold
+    // threshold — so the fold must not guess a direction here.
+    const [x2, y2] = ringPoint(7.5);
+    pointerMove(input, x2, y2, 210);
+    assert.deepEqual(takeEvents(input, 210), [], 'stalled sample dropped, not folded');
+    // Re-anchored at that sample: the next one is measured from there.
+    const [x3, y3] = ringPoint(11.25);
+    pointerMove(input, x3, y3, 220);
+    assert.deepEqual(takeEvents(input, 220), [{ type: 'rotate', steps: 1 }]);
+    pointerUp(input, 230);
+});
+
+/* D3 — the ring is an annulus: centre/outside samples reset the anchor. */
+test('D3: drag through the middle cannot emit spurious rotation', () => {
+    assert.ok(RING_INNER_R > 0 && RING_OUTER_R > RING_INNER_R);
+    const input = createRingInput();
+    const [x0, y0] = ringPoint(0);
+    pointerDown(input, x0, y0, 0);
+    // Straight through the singularity: centre sample rejected + anchor reset.
+    pointerMove(input, 0, 0, 10);
+    // Far outside the rim: likewise rejected.
+    pointerMove(input, 500, 0, 20);
+    // Arriving at the far side re-anchors instead of differencing across.
+    const [xb, yb] = ringPoint(180);
+    pointerMove(input, xb, yb, 30);
+    assert.deepEqual(takeEvents(input, 30), [], 'no spurious cross-singularity jump');
+    // One step on from the new anchor is a normal +1.
+    const [x1, y1] = ringPoint(183.75);
+    pointerMove(input, x1, y1, 40);
+    assert.deepEqual(takeEvents(input, 40), [{ type: 'rotate', steps: 1 }]);
+    pointerUp(input, 50);
+});
+
+/* D4 — one pointerId end to end; a second pointer is ignored. */
+test('D4: interleaved second pointer cannot alter or end the press', () => {
+    const input = createRingInput();
+    const [x0, y0] = ringPoint(0);
+    const [xB, yB] = ringPoint(90);
+    const [xA, yA] = ringPoint(45);
+    pointerDown(input, x0, y0, 0, 7);
+    // Finger B's move folds into nothing: ignored, no event, anchor kept.
+    pointerMove(input, xB, yB, 10, 8);
+    assert.deepEqual(takeEvents(input, 10), [], 'other pointer move ignored');
+    // Finger B's release must not end finger A's press.
+    pointerUp(input, 20, 8);
+    assert.deepEqual(takeEvents(input, 20), [], 'other pointer release ignored');
+    assert.equal(input.pressed, true);
+    // Finger A's own move is differenced against A's anchor (0 -> 12 steps),
+    // not against B's position (which would read -12).
+    pointerMove(input, xA, yA, 30, 7);
+    assert.deepEqual(takeEvents(input, 30), [{ type: 'rotate', steps: 12 }]);
+    pointerUp(input, 40, 7);
+    assert.deepEqual(takeEvents(input, 40), [{ type: 'tap' }]);
+});
+
+/* D5 — huge radius is bounded; in-range spans match the circle equation. */
+test('D5: circle pre-clips rows and clamps before squaring', () => {
+    const fb = new Framebuffer();
+    const green = 0x00ff00ff;
+    fb.circle(20, 20, 3, green);
+    // Pin the known r=3 spans exactly (audit-verified against the equation).
+    const px = rgba8888ToRgb565(green);
+    for (let row = 0; row < 240; row++) {
+        for (let col = 0; col < 240; col++) {
+            const want = (col - 20) * (col - 20) + (row - 20) * (row - 20) <= 9 ? px : 0;
+            assert.equal(fb.at(col, row), want, `pixel (${col},${row})`);
+        }
+    }
+    // One bad integer must not hang the tab: bounded rows, clamped radius.
+    const fb2 = new Framebuffer();
+    const t0 = Date.now();
+    fb2.circle(120, 120, 1000000, green);
+    assert.ok(Date.now() - t0 < 5000, 'huge radius returns promptly');
+    assert.equal(fb2.at(120, 120), px);
+    assert.equal(fb2.at(0, 0), px, 'huge centred circle covers the panel');
+    // Far off-panel huge circle stays bounded and paints nothing here.
+    const fb3 = new Framebuffer();
+    fb3.circle(100000, 100000, 1000000, green);
+    assert.ok(fb3.pixels.every((v) => v === 0));
+});
+
+/* D6 — a pending hold survives a rotation burst during a drain stall. */
+test('D6: control events have priority; a hold is never evicted by rotates', () => {
+    const input = createRingInput();
+    const [xa, ya] = ringPoint(0);
+    const [xb, yb] = ringPoint(3.75);
+    pointerDown(input, xa, ya, 0);
+    // Fire the hold while held (queued first), then stall the drain while a
+    // fast rotation bursts 200 more events into the 64-slot queue.
+    pointerMove(input, xb, yb, HOLD_THRESHOLD_MS + 10);
+    for (let i = 0; i < 200; i++) {
+        const [x, y] = i % 2 === 0 ? [xa, ya] : [xb, yb];
+        pointerMove(input, x, y, HOLD_THRESHOLD_MS + 11 + i);
+    }
+    const evs = takeEvents(input, HOLD_THRESHOLD_MS + 300);
+    assert.equal(evs.length, MAX_PENDING_EVENTS);
+    assert.ok(
+        evs.some((ev) => ev.type === 'hold'),
+        'hold survived the rotation burst (old drop-oldest lost it)'
+    );
+});
+
+/* D7 — separator-boundary containment, symlink refusal, quiet bad escapes. */
+test('D7: sibling prefix blocked, symlinks refused, malformed escape quiet', async () => {
+    const root = path.join(TMP, 'AP510DL_TEMPLATE');
+    // Sibling shares the bare string prefix but is outside: the old
+    // `file.startsWith(ROOT)` check passed it; the separator-boundary check
+    // refuses it.
+    const sibAbs = path.join(path.dirname(root), 'AP510DL_TEMPLATE-evil', 'pwn.js');
+    assert.equal(sibAbs.startsWith(root), true, 'documents the old bare-prefix hole');
+    assert.equal(isInsideRoot(sibAbs, root), false);
+    // Direct .. escape stays blocked (twice over: normalize + relative check).
+    assert.equal(isInsideRoot(path.join(root, '..', 'secret.txt'), root), false);
+    assert.equal(isInsideRoot(path.join(root, 'sub', 'ok.js'), root), true);
+    const ok = resolveRequestPath('/sketches/blank/sketch.wasm', root);
+    assert.equal(ok.status, undefined);
+    assert.equal(ok.file, path.join(root, 'sketches/blank/sketch.wasm'));
+    // Malformed escape is a quiet 400, not a 500 disclosing the exception.
+    const bad = resolveRequestPath('/%', root);
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body, 'bad request');
+    // A symlink inside the tree pointing outside is refused.
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kin-out-'));
+    const outsideFile = path.join(outsideDir, 'secret.txt');
+    fs.writeFileSync(outsideFile, 'secret');
+    const inDir = path.join(TMP, 'AP510DL_TEMPLATE', 'sub');
+    fs.mkdirSync(inDir, { recursive: true });
+    const link = path.join(inDir, 'link.txt');
+    try {
+        fs.symlinkSync(outsideFile, link);
+    } catch {
+        return; // No symlink privilege on this machine; path checks above still prove the fix.
+    }
+    assert.equal(await resolvesOutsideRoot(link, path.join(TMP, 'AP510DL_TEMPLATE')), true);
+    assert.equal(
+        await resolvesOutsideRoot(path.join(TMP, 'AP510DL_TEMPLATE', 'sub'), path.join(TMP, 'AP510DL_TEMPLATE')),
+        false
+    );
+});
+
+/* D8 — a trapping draw is caught deliberately and stops after N. */
+test('D8: trapping draw reports into onError and stops after N, loop survives', () => {
+    assert.equal(MAX_FRAME_ERRORS, 10);
+    let calls = 0;
+    let fail = true;
+    const source = {
+        tick(ms) {
+            calls += 1;
+            if (fail) {
+                throw new Error(`boom ${ms}`);
+            }
+        },
+    };
+    const errors = [];
+    const runner = createFrameRunner(source, { onError: (e) => errors.push(String(e.message)) });
+    // A few failures: reported, loop alive, count accumulates.
+    assert.equal(runner.frame(16), false);
+    assert.equal(runner.frame(32), false);
+    assert.equal(runner.frame(48), false);
+    assert.deepEqual(errors, ['boom 16', 'boom 32', 'boom 48']);
+    assert.equal(runner.consecutiveErrors, 3);
+    assert.equal(runner.stopped, false);
+    // A good frame resets the streak (transients never stop the host).
+    fail = false;
+    assert.equal(runner.frame(64), true);
+    assert.equal(runner.consecutiveErrors, 0);
+    // A permanently broken sketch stops after N instead of storming at 30 Hz.
+    fail = true;
+    for (let i = 0; i < MAX_FRAME_ERRORS; i++) {
+        runner.frame(100 + i);
+    }
+    assert.equal(runner.stopped, true);
+    const callsAtStop = calls;
+    runner.frame(999);
+    assert.equal(calls, callsAtStop, 'no further ticks after stop');
+    assert.equal(errors.length, 3 + MAX_FRAME_ERRORS);
 });

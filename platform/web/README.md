@@ -17,11 +17,10 @@ proves the imports pixel-for-pixel without a browser.
 
 ## Ring input (exports, not imports)
 
-This SDK is a P5.JS-style sketch layer for the Sharp LS012 display, one
-layer above Gyrfalcon; LeafOS is built on this WASM foundation, with draw
-work split across layers (text, gfx, menus/UI, indicator icons). Input
-sits underneath all of those layers as pure transport: it delivers
-events, never meaning. What a tap does or what rotation selects is the
+This SDK is a P5.JS-style sketch layer for the Sharp LS012 display.
+This host implements the FIRMWARE repo's own `player` sketch ABI, and
+shares only the concept with Gyrfalcon. Input sits underneath as pure
+transport: it delivers events, never meaning. What a tap does or what rotation selects is the
 sketch's design work; the SDK has no opinions about UX.
 
 The Touch Ring around the display is the only HID besides the power
@@ -55,8 +54,8 @@ that belongs to the owner. The ABI reserves the name and signature so that
 decision needs no ABI change; the host will not guess the
 detection-vs-meaning boundary.
 
-Device side: the firmware event vocabulary (rotate / tap / long-press /
-swipe, `LK_EV_*`) is the same event set, so once the driver for the
+Device side: the firmware's event vocabulary (rotate / tap / long-press /
+swipe) is the same event set, so once the driver for the
 Azoteq touch IC (IQS7222C) exists it can adopt these exports with no ABI
 change — the `wasm_engine`
 only needs to look up each `on_*` export by name at load and call it on

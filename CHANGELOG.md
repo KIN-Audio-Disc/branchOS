@@ -90,6 +90,38 @@
 
 ### Fixed
 
+- **Browser host audit: eight defects fixed, plus the stall guard the input seam
+  actually needed.** Releasing the pointer outside the ring element used to wedge
+  input permanently — `pointerDown` early-returns while pressed and only the
+  element saw `pointerup` — so the host now captures the pointer and also
+  listens for `pointerup`/`pointercancel` on `window`, with a 10 s stuck-press
+  timeout as defence in depth. `unwrapDelta` folded before testing, so its
+  ambiguity check could only ever fire at exactly +/-48 steps: a raw difference
+  beyond half a turn still returned a sign-inverted short-arc value (`rawDelta`
+  60 -> -36), and dropping every delta beyond half a turn is not the fix either,
+  because a seam crossing arrives as exactly that (95 -> 0 has raw difference
+  -95 and folds to the +1 the seam test expects). The fold is now documented as
+  the physical interpretation — at the pointer's sampling rate a fingertip
+  cannot turn 180 degrees between two samples, so beyond half a turn can only be
+  the seam crossing — and a new `STALL_GAP_MS` guard re-anchors and emits nothing
+  when a sample arrives after a gap long enough for real half-turn motion to be
+  plausible, which is the one case where the fold could name a wrong direction.
+  Rotation now requires the sample to fall inside the electrode annulus
+  (`RING_INNER_R`..`RING_OUTER_R`), so a drag through the centre no longer emits
+  a spurious +/-44-step jump out of the atan2 singularity. A second pointer can
+  no longer fold into or end an in-flight press. `raster.circle` clamps the
+  radius and pre-clips rows, so one huge radius no longer hangs the tab.
+  The event queue evicts the oldest *rotate* under pressure, so a rotation burst
+  can no longer push out a pending hold or tap. `serve.mjs` tests containment
+  with `path.relative` instead of a string prefix and re-checks symlinks through
+  `realpath`, returns a quiet 400 on a malformed escape, and no longer discloses
+  exception text in a 500. A trapping `draw` reports through `onError` and the
+  loop stops after ten consecutive failures instead of spinning at 30 Hz
+  forever. The README no longer claims the host sits above Gyrfalcon or that
+  LeafOS is built on it — it implements this repo's own `player` ABI and shares
+  the concept only. Hysteresis, deadband and gesture meaning are deliberately
+  untouched: that is the UX designer's call.
+
 - **Device-path audit: six defects fixed, three of them with tests that fail
   against the old code.** `display_service_circle` took an unclamped guest
   `radius`: past ~46340 the squared compare was signed-overflow UB, and the
