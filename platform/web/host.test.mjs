@@ -232,7 +232,10 @@ test('starter sketch builds and instantiates against the host imports', async ()
     assert.ok(imported.includes('player.clear'));
     assert.ok(imported.includes('player.fill_rect'));
     for (const name of imported) {
-        assert.match(name, /^player\.(clear|fill_rect|circle|text|blit|log_i32)$/);
+        // resource_register joined the surface after the July host: the device registers
+    // it (wasm_engine.c) and the starter sketch declares LOD resources with it, so
+    // the host must provide it for current sketches to instantiate.
+    assert.match(name, /^player\.(clear|fill_rect|circle|text|blit|resource_register|log_i32)$/);
     }
     const fb = new Framebuffer();
     const instance = await instantiateSketch(bytes, createPlayerImports(fb));

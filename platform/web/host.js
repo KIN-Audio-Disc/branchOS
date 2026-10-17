@@ -39,22 +39,26 @@ export const TARGET_FPS = 30;
 
 let warnedText = false;
 let warnedBlit = false;
+let warnedResourceRegister = false;
 
-/** Reset the text/blit once-warnings (tests). */
+/** Reset the text/blit/resource_register once-warnings (tests). */
 export function resetImportWarnings() {
     warnedText = false;
     warnedBlit = false;
+    warnedResourceRegister = false;
 }
 
 /*
  * The `player` module the device registers in wasm_engine.c: clear,
  * fill_rect and circle rasterise into the framebuffer; log_i32 prints.
  *
- * text/blit are display-list ops whose consumer is a connected viewer: per
- * docs/KDP.md they are mirrored to clients as TEXT/BLIT, and the panel
- * never rasterises them. That is the design, not a missing device feature.
- * In local sketch-executing mode there is no client resource set — glyphs
- * and images are their own projects — so they warn once and draw nothing.
+ * text/blit/resource_register are display-list ops whose consumer is a
+ * connected viewer: per docs/KDP.md they are mirrored to clients as
+ * TEXT/BLIT, and RES_DECLARE/CHUNK/COMMIT for registered resources; the
+ * panel never rasterises them. That is the design, not a missing device
+ * feature. In local sketch-executing mode there is no client resource
+ * set — glyphs and images are their own projects — so they warn once
+ * and draw nothing.
  */
 export function createPlayerImports(fb, hooks = {}) {
     const onLog = hooks.onLog ?? ((v) => console.log(`[WASM] ${v}`));
@@ -84,6 +88,16 @@ export function createPlayerImports(fb, hooks = {}) {
                     console.warn(
                         '[kin-host] blit() goes to a connected viewer (KDP BLIT); ' +
                             'no client image resources here, so it draws nothing locally.'
+                    );
+                }
+            },
+            resource_register() {
+                if (!warnedResourceRegister) {
+                    warnedResourceRegister = true;
+                    console.warn(
+                        '[kin-host] resource_register() goes to a connected viewer ' +
+                            '(KDP RES_DECLARE/CHUNK/COMMIT); no client resource set here, ' +
+                            'so it declares nothing locally.'
                     );
                 }
             },
