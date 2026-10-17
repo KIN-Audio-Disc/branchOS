@@ -277,11 +277,20 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
 #endif
 
     /* Software fallback: scanline span per row, using the circle equation so no
-     * per-pixel sqrt is needed. Clipped against the panel, matching the GPU. */
-    if (radius > 46340) {
-        radius = 46340;
+     * per-pixel sqrt is needed. Clipped against the panel, matching the GPU.
+     *
+     * Guest radius arrives as int32: clamp to the panel's reach before any
+     * squaring. A radius beyond DISPLAY_WIDTH + DISPLAY_HEIGHT already covers
+     * every row this loop can touch, so anything larger only buys iterations
+     * and overflow. This is strictly stronger than the earlier 46340 clamp,
+     * which still left (46341)^2 signed-overflow UB in the span test below
+     * and tens of thousands of half-span iterations per row (~11 M ops per
+     * call) for a radius that already covers the panel. The squared compares
+     * use int64_t so no intermediate product can overflow. */
+    if (radius > (int32_t)(DISPLAY_WIDTH + DISPLAY_HEIGHT)) {
+        radius = (int32_t)(DISPLAY_WIDTH + DISPLAY_HEIGHT);
     }
-    const int32_t radius_squared = radius * radius;
+    const int64_t radius_squared = (int64_t)radius * (int64_t)radius;
     for (int32_t dy = -radius; dy <= radius; ++dy) {
         const int32_t row = centre_y + dy;
         if (row < 0 || row >= (int32_t)DISPLAY_HEIGHT) {
@@ -289,7 +298,8 @@ void display_service_circle(int32_t centre_x, int32_t centre_y, int32_t radius, 
         }
 
         int32_t half_span = 0;
-        while ((half_span + 1) * (half_span + 1) + dy * dy <= radius_squared) {
+        while ((int64_t)(half_span + 1) * (int64_t)(half_span + 1) + (int64_t)dy * (int64_t)dy <=
+               radius_squared) {
             ++half_span;
         }
 

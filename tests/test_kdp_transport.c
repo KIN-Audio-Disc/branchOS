@@ -177,26 +177,85 @@ static void test_malformed_frames_cannot_disturb_one_in_flight(void) {
     assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], &frame[20], 20U) == 0);
 }
 
-static void test_output_buffer_smaller_than_mtu_is_respected(void) {
+/*
+ * Chunk-count honesty: the header's chunk_count is derived from
+ * payload_capacity at submit time and the wire format is frozen, so a frame
+ * must never need more chunks than chunk_count claims. An undersized caller
+ * buffer is refused rather than served short - serving it would drive
+ * chunk_index past chunk_count toward 0xFF - and the refusal leaves the
+ * frame untouched.
+ */
+static void test_output_buffer_smaller_than_mtu_is_refused(void) {
     kdp_transport_t transport;
     uint8_t frame[64];
     uint8_t chunk[16];
+    uint8_t full[128];
     size_t length = 0U;
 
     fill(frame, sizeof frame, 1U);
     kdp_transport_init(&transport, 200U); /* claims one chunk... */
     assert(kdp_transport_submit(&transport, frame, sizeof frame, 0U));
+    assert(transport.chunk_count == 1U);
 
-    /* ...but the caller offers only 16 bytes, so the payload must be clipped
-     * to 10 (16 - KDP_CHUNK_HEADER_SIZE) and the frame must not be marked
-     * final. */
-    assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
-    assert(length == sizeof chunk);
-    assert((chunk[4] & KDP_CHUNK_FLAG_FINAL) == 0U);
+    /* ...but the caller offers only 16 bytes (10 of payload), so the chunk
+     * is refused rather than clipped to a short payload the header denies. */
+    assert(!kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
+    assert(kdp_transport_busy(&transport));
+    assert(transport.chunks_emitted == 0U);
+    assert(transport.offset == 0U);
+
+    /* Too small to hold a header plus a byte is likewise refused. */
+    assert(!kdp_transport_next_chunk(&transport, chunk, KDP_CHUNK_HEADER_SIZE, &length));
     assert(kdp_transport_busy(&transport));
 
-    /* Too small to hold a header plus a byte is refused rather than truncated. */
-    assert(!kdp_transport_next_chunk(&transport, chunk, KDP_CHUNK_HEADER_SIZE, &length));
+    /* With room for a full payload the single chunk is index 0 of 1. */
+    assert(kdp_transport_next_chunk(&transport, full, sizeof full, &length));
+    assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
+    assert(full[2] == 0U);
+    assert(full[3] == 1U);
+    assert((full[4] & KDP_CHUNK_FLAG_FINAL) != 0U);
+    assert(!kdp_transport_busy(&transport));
+    assert(transport.frames_completed == 1U);
+}
+
+/*
+ * Multi-chunk form of the same invariant: with a 30-byte payload a 100-byte
+ * frame claims chunk_count 4, and no emitted chunk may carry an index at or
+ * past that count. Before the refuse-rather-than-lie fix, draining through a
+ * 16-byte caller buffer emitted 10 short chunks with indices running 0..9
+ * against a header claiming 4.
+ */
+static void test_chunk_index_never_passes_chunk_count(void) {
+    kdp_transport_t transport;
+    uint8_t frame[100];
+    uint8_t small[16];
+    uint8_t chunk[CHUNK_BUFFER];
+    size_t length = 0U;
+    unsigned int seen = 0U;
+
+    fill(frame, sizeof frame, 7U);
+    kdp_transport_init(&transport, 30U); /* chunk_count == 4 */
+    assert(kdp_transport_submit(&transport, frame, sizeof frame, 0U));
+    assert(transport.chunk_count == 4U);
+
+    /* Ten refused undersized drains emit nothing and move nothing. */
+    for (unsigned int i = 0U; i < 10U; ++i) {
+        assert(!kdp_transport_next_chunk(&transport, small, sizeof small, &length));
+    }
+    assert(transport.chunks_emitted == 0U);
+    assert(kdp_transport_busy(&transport));
+
+    /* A roomy drain then emits exactly the claimed chunks, each indexed
+     * strictly below the claimed count, the last one final. */
+    while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
+        assert(chunk[3] == 4U);
+        assert(chunk[2] < chunk[3]);
+        assert(chunk[2] == (uint8_t)seen);
+        seen++;
+    }
+    assert(seen == 4U);
+    assert(!kdp_transport_busy(&transport));
+    assert(transport.frames_completed == 1U);
 }
 
 static void test_abort_counts_a_drop_and_clears_the_frame(void) {
@@ -285,7 +344,8 @@ int main(void) {
     test_submit_while_busy_drops_the_stale_frame();
     test_bounded_latency_under_a_slow_link();
     test_malformed_frames_cannot_disturb_one_in_flight();
-    test_output_buffer_smaller_than_mtu_is_respected();
+    test_output_buffer_smaller_than_mtu_is_refused();
+    test_chunk_index_never_passes_chunk_count();
     test_abort_counts_a_drop_and_clears_the_frame();
     test_checkpoint_flags_propagate_to_every_chunk();
     printf("kdp_transport: all tests passed\n");

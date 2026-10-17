@@ -76,6 +76,43 @@ static void player_circle(wasm_exec_env_t execution_environment, int32_t centre_
  * draws the text run / image into the framebuffer and records the same op to
  * the KDP stream, so the mirror shows exactly what the panel paints.
  */
+/*
+ * Guest ints arrive as int32 but the panel/wire types are narrower
+ * (int16 coordinates, u16 resource ids, u8 font/size/alpha): a bare C cast
+ * would wrap (e.g. (int16_t)70000), so saturate at this boundary instead.
+ * Display-service takes int32 coordinates and narrows them to int16 for the
+ * wire itself, so clamping here to the int16 range makes that narrowing exact.
+ */
+static int32_t saturate_to_i16(int32_t value) {
+    if (value > 32767) {
+        return 32767;
+    }
+    if (value < -32768) {
+        return -32768;
+    }
+    return value;
+}
+
+static uint16_t saturate_to_u16(int32_t value) {
+    if (value > 65535) {
+        return 65535U;
+    }
+    if (value < 0) {
+        return 0U;
+    }
+    return (uint16_t)value;
+}
+
+static uint8_t saturate_to_u8(int32_t value) {
+    if (value > 255) {
+        return 255U;
+    }
+    if (value < 0) {
+        return 0U;
+    }
+    return (uint8_t)value;
+}
+
 static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
                         int32_t font_id, int32_t size_px, int32_t rgba, const char *text,
                         int32_t bytes) {
@@ -92,8 +129,8 @@ static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_
      * here - that would validate a host address as a guest offset and always
      * fail.
      */
-    display_service_text(x, y, (uint8_t)font_id, (uint8_t)size_px, (uint32_t)rgba, text,
-                         (size_t)bytes);
+    display_service_text(saturate_to_i16(x), saturate_to_i16(y), saturate_to_u8(font_id),
+                         saturate_to_u8(size_px), (uint32_t)rgba, text, (size_t)bytes);
 }
 
 static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t width,
@@ -102,7 +139,9 @@ static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_
     if (width <= 0 || height <= 0) {
         return;
     }
-    display_service_blit(x, y, width, height, (uint16_t)resource_id, (uint8_t)alpha);
+    display_service_blit(saturate_to_i16(x), saturate_to_i16(y), saturate_to_i16(width),
+                         saturate_to_i16(height), saturate_to_u16(resource_id),
+                         saturate_to_u8(alpha));
 }
 
 /*

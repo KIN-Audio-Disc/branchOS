@@ -16,6 +16,14 @@
  */
 
 static bool reserve(kdp_encoder_t *encoder, size_t bytes) {
+    /*
+     * Every encode path funnels through here, so the NULL check lives in
+     * exactly one place: a NULL encoder is refused, never dereferenced.
+     * (kdp_encode_extension NULL-checks but still reaches this helper.)
+     */
+    if (encoder == NULL) {
+        return false;
+    }
     if (encoder->overflow) {
         return false;
     }

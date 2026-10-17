@@ -10,6 +10,19 @@ void library_manager_init(library_manager_t *library) {
     }
 }
 
+/*
+ * Text fields arrive from untrusted sources (ID3 frames, CDC input) and may
+ * be full-width with no NUL terminator. The struct copy below would then
+ * store an unterminated string, so every reader (strcmp, printf, the UI)
+ * over-reads. Force-terminate all three fields after each copy.
+ */
+static void library_copy_metadata(track_metadata_t *dst, const track_metadata_t *src) {
+    *dst = *src;
+    dst->title[LIBRARY_TEXT_BYTES - 1U] = '\0';
+    dst->artist[LIBRARY_TEXT_BYTES - 1U] = '\0';
+    dst->album[LIBRARY_TEXT_BYTES - 1U] = '\0';
+}
+
 bool library_manager_upsert(library_manager_t *library, track_metadata_t *metadata) {
     if (library == NULL || metadata == NULL) {
         return false;
@@ -18,7 +31,7 @@ bool library_manager_upsert(library_manager_t *library, track_metadata_t *metada
     if (metadata->id != 0U) {
         for (size_t i = 0; i < library->count; ++i) {
             if (library->tracks[i].id == metadata->id) {
-                library->tracks[i] = *metadata;
+                library_copy_metadata(&library->tracks[i], metadata);
                 ++library->generation;
                 return true;
             }
@@ -30,7 +43,7 @@ bool library_manager_upsert(library_manager_t *library, track_metadata_t *metada
     }
 
     metadata->id = library->next_id++;
-    library->tracks[library->count++] = *metadata;
+    library_copy_metadata(&library->tracks[library->count++], metadata);
     ++library->generation;
     return true;
 }

@@ -207,7 +207,43 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(ops_seen == 22U);
 }
 
+/*
+ * A NULL encoder must be refused, not dereferenced. Every encode path
+ * funnels through reserve(), so one test covers them all; without the guard
+ * the first call faults (each assert below segfaults in turn against the
+ * unfixed code).
+ */
+static void test_null_encoder_is_refused_not_dereferenced(void) {
+    static const int32_t identity[9] = {0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x10000};
+    static const kdp_gradient_stop_t stops[1] = {{0U, 0U}};
+    static const uint8_t bytes[4] = {1U, 2U, 3U, 4U};
+
+    assert(!kdp_encode_clear(NULL, 0U));
+    assert(!kdp_encode_rect(NULL, 0, 0, 1U, 1U, 0U));
+    assert(!kdp_encode_rect_round(NULL, 0, 0, 1U, 1U, 0U, 0U));
+    assert(!kdp_encode_circle(NULL, 0, 0, 1U, 0U));
+    assert(!kdp_encode_line(NULL, 0, 0, 1, 1, 1U, 0U));
+    assert(!kdp_encode_triangle(NULL, 0, 0, 1, 0, 0, 1, 0U));
+    assert(!kdp_encode_gradient_linear(NULL, 0, 0, 1, 1, stops, 1U));
+    assert(!kdp_encode_gradient_radial(NULL, 0, 0, 1U, stops, 1U));
+    assert(!kdp_encode_text(NULL, 0, 0, 0U, 8U, 0U, "x", 1U));
+    assert(!kdp_encode_blit(NULL, 0, 0, 1U, 1U, 0U, 0U));
+    assert(!kdp_encode_clip(NULL, 0, 0, 1U, 1U));
+    assert(!kdp_encode_clip_reset(NULL));
+    assert(!kdp_encode_blend_mode(NULL, 0U));
+    assert(!kdp_encode_transform(NULL, identity));
+    assert(!kdp_encode_transform_reset(NULL));
+    assert(!kdp_encode_res_declare(NULL, 0U, 0U, 0U, 1U, 1U, 0U, 0U));
+    assert(!kdp_encode_res_chunk(NULL, 0U, 0U, bytes, (uint16_t)sizeof bytes));
+    assert(!kdp_encode_res_commit(NULL, 0U, 0U));
+    assert(!kdp_encode_res_evict(NULL, 0U));
+    assert(!kdp_encode_font_face(NULL, 0U, 0U, 0U, 0U, "x", 1U));
+    assert(!kdp_encode_end_frame(NULL));
+    assert(!kdp_encode_extension(NULL, (uint8_t)KDP_OP_EXTENSION_FIRST, bytes, sizeof bytes));
+}
+
 int main(void) {
+    test_null_encoder_is_refused_not_dereferenced();
     test_encoder_without_buffer_is_permanently_overflowed();
     test_primitive_sizes_match_the_documented_wire_format();
     test_little_endian_field_order();

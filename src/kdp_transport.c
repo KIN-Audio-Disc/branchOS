@@ -88,9 +88,17 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
     if (payload > remaining) {
         payload = remaining;
     }
-    /* Never write past the caller's buffer even if it is smaller than the MTU. */
+    /*
+     * The header's chunk_count was derived from payload_capacity at submit
+     * time and the wire format is frozen, so a short chunk would need more
+     * chunks than chunk_count claims: chunk_index would run past chunk_count
+     * toward 0xFF. Refuse rather than lie; the caller must supply room for a
+     * full payload. The refusal leaves the frame untouched (still busy, no
+     * chunk emitted). The earlier out_capacity check guarantees
+     * out_capacity - KDP_CHUNK_HEADER_SIZE cannot underflow here.
+     */
     if (payload > out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE) {
-        payload = out_capacity - (size_t)KDP_CHUNK_HEADER_SIZE;
+        return false;
     }
 
     final_chunk = (payload == remaining);

@@ -34,6 +34,12 @@ typedef struct {
 } native_mailbox_t;
 
 void native_mailbox_init(native_mailbox_t *mailbox);
+/*
+ * Single-producer requirement: at most one ISR may call push_from_isr. The
+ * write_index check-and-bump is not atomic across producers, so concurrent
+ * callers can lose events or corrupt the ring. A second producer needs a
+ * protocol change (e.g. a lock or per-producer queues), not another call site.
+ */
 bool native_mailbox_push_from_isr(native_mailbox_t *mailbox, const native_event_t *event);
 bool native_mailbox_pop(native_mailbox_t *mailbox, native_event_t *event);
 size_t native_mailbox_pending(const native_mailbox_t *mailbox);
