@@ -38,6 +38,20 @@ export function rgb565ToRgba8888(px) {
     return [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2), 255];
 }
 
+/*
+ * Channel-wise source-over blend in RGB565 space, matching blend_rgb565 in
+ * src/kdp_images.c: dst = (src*a + dst*(255-a)) / 255 per channel, in the
+ * 5/6/5 widths of the wire format. Callers skip a == 0 and short-circuit
+ * a == 255; all inputs are non-negative so (x / 255) | 0 is the C truncation.
+ */
+function blendRgb565(src, dst, alpha) {
+    const inv = 255 - alpha;
+    const r = (((((src >> 11) & 0x1f) * alpha + ((dst >> 11) & 0x1f) * inv) / 255) | 0);
+    const g = (((((src >> 5) & 0x3f) * alpha + ((dst >> 5) & 0x3f) * inv) / 255) | 0);
+    const b = ((((src & 0x1f) * alpha + ((dst & 0x1f) * inv)) / 255) | 0);
+    return (r << 11) | (g << 5) | b;
+}
+
 export class Framebuffer {
     constructor(width = DISPLAY_WIDTH, height = DISPLAY_HEIGHT) {
         this.width = width;
@@ -141,6 +155,88 @@ export class Framebuffer {
     /** Read one RGB565 pixel (tests / debugging). */
     at(x, y) {
         return this.pixels[y * this.width + x];
+    }
+
+    /*
+     * player_blit: nearest-neighbour scale of `img` into the destination
+     * rect, ported from kdp_images_blit in src/kdp_images.c (same source
+     * row/column equations, same destination clipping, same per-channel
+     * blend). `img` is { width, height, pixels: Uint16Array, alpha:
+     * Uint8Array|null } — the host builds it from a copied resource payload
+     * (rgb565, or rgb565 followed by an 8-bit alpha plane), so by the time
+     * pixels arrive here the payload-length validation is already done and
+     * the indexing below is bounds-safe, exactly as on the device.
+     *
+     * Fully offscreen or empty rects draw nothing; alpha 0 draws nothing.
+     * An rgb565a plane multiplies per pixel (effective = plane*alpha/255):
+     * 0 skips, 255 replaces, anything else blends — same as the device.
+     */
+    blit_image(x, y, w, h, img, alpha) {
+        x |= 0;
+        y |= 0;
+        w |= 0;
+        h |= 0;
+        alpha |= 0;
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        if (img === null || img === undefined || img.pixels === undefined) {
+            return;
+        }
+        const srcW = img.width | 0;
+        const srcH = img.height | 0;
+        if (srcW <= 0 || srcH <= 0) {
+            return;
+        }
+        if (alpha <= 0) {
+            return;
+        }
+        if (alpha > 255) {
+            alpha = 255;
+        }
+        const left = x < 0 ? 0 : x;
+        const top = y < 0 ? 0 : y;
+        const right = x + w > this.width ? this.width : x + w;
+        const bottom = y + h > this.height ? this.height : y + h;
+        if (left >= right || top >= bottom) {
+            return;
+        }
+        const hasPlane = img.alpha !== null && img.alpha !== undefined;
+        for (let row = top; row < bottom; row++) {
+            /* Nearest-neighbour source row for this destination row. */
+            const sy = (((row - y) * srcH) / h) | 0;
+            if (sy < 0 || sy >= srcH) {
+                continue;
+            }
+            const sRow = sy * srcW;
+            const dRow = row * this.width;
+            for (let col = left; col < right; col++) {
+                const sx = (((col - x) * srcW) / w) | 0;
+                if (sx < 0 || sx >= srcW) {
+                    continue;
+                }
+                const index = sRow + sx;
+                const srcPixel = img.pixels[index];
+                const dstIndex = dRow + col;
+                if (hasPlane) {
+                    const effective = ((img.alpha[index] * alpha) / 255) | 0;
+                    if (effective <= 0) {
+                        continue;
+                    }
+                    if (effective >= 255) {
+                        this.pixels[dstIndex] = srcPixel;
+                        continue;
+                    }
+                    this.pixels[dstIndex] = blendRgb565(srcPixel, this.pixels[dstIndex], effective);
+                    continue;
+                }
+                if (alpha >= 255) {
+                    this.pixels[dstIndex] = srcPixel;
+                    continue;
+                }
+                this.pixels[dstIndex] = blendRgb565(srcPixel, this.pixels[dstIndex], alpha);
+            }
+        }
     }
 
     /*

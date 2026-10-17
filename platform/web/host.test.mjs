@@ -181,7 +181,7 @@ __attribute__((export_name("draw"))) void draw(uint32_t elapsed_ms) {
     assert.equal(fb.at(211, 200), 0);
 });
 
-test('text/blit are warn-once local no-ops that leave pixels alone', async () => {
+test('text is a warn-once local no-op; blit of an unknown id draws nothing silently', async () => {
     resetImportWarnings();
     const warnings = [];
     const orig = console.warn;
@@ -196,39 +196,263 @@ test('text/blit are warn-once local no-ops that leave pixels alone', async () =>
         const before = fb.at(50, 50);
         imports.player.text(1, 2, 3, 4, 5, 0, 0);
         imports.player.text(1, 2, 3, 4, 5, 0, 0);
+        // No resource 5: draws nothing — no fault, and not even one warning.
         imports.player.blit(1, 2, 3, 4, 5, 6);
         imports.player.blit(1, 2, 3, 4, 5, 6);
         assert.equal(fb.at(50, 50), before);
-        assert.equal(warnings.length, 2);
+        assert.equal(warnings.length, 1);
         assert.match(warnings[0], /viewer/);
-        assert.match(warnings[1], /viewer/);
         await instantiateSketch(bytes, imports);
     } finally {
         console.warn = orig;
     }
 });
 
-/* resource_register joined the surface after this host was written: the device
- * registers LOD resources (wasm_engine.c) and the starter sketch declares them,
- * so providing it is what lets a current sketch instantiate at all. It gets the
- * same treatment as text/blit - a viewer-side op with no local consumer - so it
- * must warn once and declare nothing. Asserted rather than assumed: the suite
- * passing only proves instantiation succeeded, not that the no-op is a no-op. */
-test('resource_register is a warn-once local no-op that touches no pixels', () => {
+/*
+ * Registered resources: the probe sketches below register a 2x2 rgb565
+ * image (red, green, blue, white) as id 7 in setup() — where the starter
+ * sketch registers too, so this also proves instantiateSketch binds guest
+ * memory before setup runs — and draw() issues the blit under test. Pixels
+ * are asserted exactly, in RGB565, against the device's own blend equation.
+ */
+async function buildBlitProbe(tag, drawBody) {
+    const src = writeTmp(
+        `${tag}.c`,
+        `#include <stdint.h>\n` +
+            `#include "player_api.h"\n` +
+            `static uint16_t img[4] = { 0xF800, 0x07E0, 0x001F, 0xFFFF };\n` +
+            `static player_resource_lod_t lods[1];\n` +
+            `__attribute__((export_name("setup"))) void setup(void) {\n` +
+            `    lods[0].width = 2;\n` +
+            `    lods[0].height = 2;\n` +
+            `    lods[0].offset = (uint32_t)(uintptr_t)img;\n` +
+            `    lods[0].length = (int32_t)sizeof(img);\n` +
+            `    player_resource_register(7, 0, 0, 1, lods);\n` +
+            `}\n` +
+            `__attribute__((export_name("draw"))) void draw(uint32_t elapsed_ms) {\n` +
+            `    (void)elapsed_ms;\n` +
+            drawBody +
+            `}\n`
+    );
+    const bytes = cc(src, path.join(TMP, `${tag}.wasm`));
+    const fb = new Framebuffer();
+    const instance = await instantiateSketch(bytes, createPlayerImports(fb));
+    return { fb, instance };
+}
+
+test('resource: rgb565 registers from guest memory and blits 1:1 with exact pixels', async () => {
+    const { fb, instance } = await buildBlitProbe(
+        'blit-1x1',
+        `    player_clear(0x000000FFU);\n` + `    player_blit(10, 10, 2, 2, 7, 255);\n`
+    );
+    instance.exports.draw(0);
+    assert.equal(fb.at(10, 10), 0xf800);
+    assert.equal(fb.at(11, 10), 0x07e0);
+    assert.equal(fb.at(10, 11), 0x001f);
+    assert.equal(fb.at(11, 11), 0xffff);
+    // Untouched surroundings: the blit wrote exactly its rect.
+    assert.equal(fb.at(9, 10), 0);
+    assert.equal(fb.at(12, 10), 0);
+    assert.equal(fb.at(10, 9), 0);
+    assert.equal(fb.at(10, 12), 0);
+    assert.equal(fb.at(0, 0), 0);
+});
+
+test('resource: scaled blit is nearest-neighbour (each source pixel becomes a 2x2 block)', async () => {
+    const { fb, instance } = await buildBlitProbe(
+        'blit-2x',
+        `    player_clear(0x000000FFU);\n` + `    player_blit(20, 20, 4, 4, 7, 255);\n`
+    );
+    instance.exports.draw(0);
+    for (let dy = 0; dy < 4; dy++) {
+        for (let dx = 0; dx < 4; dx++) {
+            const sx = dx >> 1;
+            const sy = dy >> 1;
+            const want = [0xf800, 0x07e0, 0x001f, 0xffff][sy * 2 + sx];
+            assert.equal(fb.at(20 + dx, 20 + dy), want, `pixel (${dx},${dy})`);
+        }
+    }
+    assert.equal(fb.at(19, 20), 0);
+    assert.equal(fb.at(24, 20), 0);
+});
+
+test('resource: alpha blends per channel in RGB565 space', async () => {
+    const { fb, instance } = await buildBlitProbe(
+        'blit-alpha',
+        `    player_clear(0x0000FFFFU);\n` + `    player_blit(10, 10, 2, 2, 7, 128);\n`
+    );
+    instance.exports.draw(0);
+    // dst = (src*128 + blue*127) / 255 per 5/6/5 channel, truncated:
+    // red   (31,0,0)   -> (15,0,15)   = 0x780F  (3968/255=15, 3937/255=15)
+    // green (0,63,0)   -> (0,31,15)   = 0x03EF  (8064/255=31)
+    // blue  over blue  -> unchanged   = 0x001F
+    // white (31,63,31) -> (15,31,31)  = 0x7BFF
+    assert.equal(fb.at(10, 10), 0x780f);
+    assert.equal(fb.at(11, 10), 0x03ef);
+    assert.equal(fb.at(10, 11), 0x001f);
+    assert.equal(fb.at(11, 11), 0x7bff);
+    assert.equal(fb.at(0, 0), 0x001f, 'background untouched outside the rect');
+});
+
+test('resource: rgb565a samples the per-pixel alpha plane', async () => {
+    const src = writeTmp(
+        'blit-a.c',
+        `#include <stdint.h>\n` +
+            `#include "player_api.h"\n` +
+            `static uint8_t payload[12];\n` +
+            `static player_resource_lod_t lods[1];\n` +
+            `__attribute__((export_name("setup"))) void setup(void) {\n` +
+            `    const uint16_t px[4] = { 0xF800, 0x07E0, 0x001F, 0xFFFF };\n` +
+            `    const uint8_t pa[4] = { 255, 0, 128, 255 };\n` +
+            `    int i;\n` +
+            `    for (i = 0; i < 4; i++) {\n` +
+            `        payload[2 * i] = (uint8_t)(px[i] & 0xFFU);\n` +
+            `        payload[2 * i + 1] = (uint8_t)(px[i] >> 8);\n` +
+            `        payload[8 + i] = pa[i];\n` +
+            `    }\n` +
+            `    lods[0].width = 2;\n` +
+            `    lods[0].height = 2;\n` +
+            `    lods[0].offset = (uint32_t)(uintptr_t)payload;\n` +
+            `    lods[0].length = (int32_t)sizeof(payload);\n` +
+            `    player_resource_register(9, 0, 1, 1, lods);\n` +
+            `}\n` +
+            `__attribute__((export_name("draw"))) void draw(uint32_t elapsed_ms) {\n` +
+            `    (void)elapsed_ms;\n` +
+            `    player_clear(0x000000FFU);\n` +
+            `    player_blit(10, 10, 2, 2, 9, 255);\n` +
+            `}\n`
+    );
+    const bytes = cc(src, path.join(TMP, 'blit-a.wasm'));
+    const fb = new Framebuffer();
+    const instance = await instantiateSketch(bytes, createPlayerImports(fb));
+    instance.exports.draw(0);
+    assert.equal(fb.at(10, 10), 0xf800, 'plane 255 replaces');
+    assert.equal(fb.at(11, 10), 0, 'plane 0 skips');
+    // plane 128 over black: b = (31*128 + 0)/255 = 3968/255 = 15.
+    assert.equal(fb.at(10, 11), 0x000f);
+    assert.equal(fb.at(11, 11), 0xffff, 'plane 255 replaces');
+});
+
+test('resource: an out-of-range LOD refuses the whole registration', async () => {
+    const src = writeTmp(
+        'blit-oob.c',
+        `#include <stdint.h>\n` +
+            `#include "player_api.h"\n` +
+            `static uint16_t img[4] = { 0xF800, 0x07E0, 0x001F, 0xFFFF };\n` +
+            `static player_resource_lod_t lods_good[1];\n` +
+            `static player_resource_lod_t lods_mixed[2];\n` +
+            `static int n = 0;\n` +
+            `static void describe_mixed(void) {\n` +
+            `    lods_mixed[0].width = 2;\n` +
+            `    lods_mixed[0].height = 2;\n` +
+            `    lods_mixed[0].offset = (uint32_t)(uintptr_t)img;\n` +
+            `    lods_mixed[0].length = (int32_t)sizeof(img);\n` +
+            `    lods_mixed[1].width = 2;\n` +
+            `    lods_mixed[1].height = 2;\n` +
+            `    lods_mixed[1].offset = (uint32_t)0x70000000U;\n` +
+            `    lods_mixed[1].length = 8;\n` +
+            `}\n` +
+            `__attribute__((export_name("setup"))) void setup(void) {\n` +
+            `    lods_good[0].width = 2;\n` +
+            `    lods_good[0].height = 2;\n` +
+            `    lods_good[0].offset = (uint32_t)(uintptr_t)img;\n` +
+            `    lods_good[0].length = (int32_t)sizeof(img);\n` +
+            `    player_resource_register(11, 0, 0, 1, lods_good);\n` +
+            `    describe_mixed();\n` +
+            `    player_resource_register(12, 0, 0, 2, lods_mixed);\n` +
+            `}\n` +
+            `__attribute__((export_name("draw"))) void draw(uint32_t elapsed_ms) {\n` +
+            `    (void)elapsed_ms;\n` +
+            `    player_clear(0x000000FFU);\n` +
+            `    if (n == 1) {\n` +
+            `        player_resource_register(11, 0, 0, 2, lods_mixed);\n` +
+            `    }\n` +
+            `    player_blit(10, 10, 2, 2, 11, 255);\n` +
+            `    player_blit(30, 30, 2, 2, 12, 255);\n` +
+            `    n++;\n` +
+            `}\n`
+    );
+    const bytes = cc(src, path.join(TMP, 'blit-oob.wasm'));
+    const fb = new Framebuffer();
+    const instance = await instantiateSketch(bytes, createPlayerImports(fb));
+    // Registration must not trap. LOD 1's range is outside guest memory, so
+    // any chain containing it is rejected whole — valid LOD 0 included —
+    // rather than half-taken, and a previous registration stays drawable.
+    instance.exports.draw(0);
+    assert.equal(fb.at(10, 10), 0xf800, 'good id draws before the bad re-register');
+    assert.equal(fb.at(11, 11), 0xffff);
+    assert.equal(fb.at(30, 30), 0, 'bad first registration draws nothing');
+    assert.equal(fb.at(31, 31), 0);
+    instance.exports.draw(1);
+    assert.equal(fb.at(10, 10), 0xf800, 'refused re-register leaves the old image intact');
+    assert.equal(fb.at(11, 10), 0x07e0);
+    assert.equal(fb.at(10, 11), 0x001f);
+    assert.equal(fb.at(11, 11), 0xffff);
+    assert.equal(fb.at(30, 30), 0);
+});
+
+test('resource: blit of an unknown id draws nothing and never throws', async () => {
+    const { fb, instance } = await buildBlitProbe(
+        'blit-unknown',
+        `    player_clear(0xFF0000FFU);\n` +
+            `    player_blit(0, 0, 10, 10, 99, 255);\n` +
+            `    player_blit(-50, -50, 300, 300, 99, 0);\n` +
+            `    player_blit(0, 0, 0, 10, 99, 255);\n`
+    );
+    // Reset after the build: the warn-once flags are module-global, so
+    // without this an earlier test's warning would mask one emitted here.
     resetImportWarnings();
     const warnings = [];
     const orig = console.warn;
     console.warn = (m) => warnings.push(String(m));
     try {
+        instance.exports.draw(0);
+    } finally {
+        console.warn = orig;
+    }
+    const red = rgba8888ToRgb565(0xff0000ff);
+    assert.equal(fb.at(0, 0), red);
+    assert.equal(fb.at(9, 9), red);
+    assert.deepEqual(warnings, [], 'unknown ids are silent, not even warn-once');
+});
+
+test('resource: jpeg warns exactly once naming the limitation and draws nothing', async () => {
+    resetImportWarnings();
+    const warnings = [];
+    const orig = console.warn;
+    console.warn = (m) => warnings.push(String(m));
+    try {
+        const src = writeTmp(
+            'blit-jpeg.c',
+            `#include <stdint.h>\n` +
+                `#include "player_api.h"\n` +
+                `static uint8_t payload[8] = { 0xFF, 0xD8, 0xFF, 0xD9, 0, 0, 0, 0 };\n` +
+                `static player_resource_lod_t lods[1];\n` +
+                `__attribute__((export_name("setup"))) void setup(void) {\n` +
+                `    lods[0].width = 2;\n` +
+                `    lods[0].height = 2;\n` +
+                `    lods[0].offset = (uint32_t)(uintptr_t)payload;\n` +
+                `    lods[0].length = (int32_t)sizeof(payload);\n` +
+                `    player_resource_register(13, 0, 2, 1, lods);\n` +
+                `    player_resource_register(13, 0, 2, 1, lods);\n` +
+                `}\n` +
+                `__attribute__((export_name("draw"))) void draw(uint32_t elapsed_ms) {\n` +
+                `    (void)elapsed_ms;\n` +
+                `    player_clear(0x000000FFU);\n` +
+                `    player_blit(10, 10, 2, 2, 13, 255);\n` +
+                `}\n`
+        );
+        const bytes = cc(src, path.join(TMP, 'blit-jpeg.wasm'));
         const fb = new Framebuffer();
-        const imports = createPlayerImports(fb);
-        const before = fb.at(50, 50);
-        // id, kind, format, lod_count, lods_ptr - no guest memory to read locally.
-        imports.player.resource_register(1, 0, 0, 2, 0);
-        imports.player.resource_register(1, 0, 0, 2, 0);
-        assert.equal(fb.at(50, 50), before, 'registering must not touch pixels');
+        const instance = await instantiateSketch(bytes, createPlayerImports(fb));
+        instance.exports.draw(0);
         assert.equal(warnings.length, 1, 'warn once, not once per call');
-        assert.match(warnings[0], /viewer/);
+        assert.match(warnings[0], /compressed resource format not decoded locally/);
+        for (let dy = 0; dy < 2; dy++) {
+            for (let dx = 0; dx < 2; dx++) {
+                assert.equal(fb.at(10 + dx, 10 + dy), 0, 'compressed payload never draws');
+            }
+        }
     } finally {
         console.warn = orig;
     }

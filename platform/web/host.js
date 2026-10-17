@@ -4,7 +4,7 @@
  * ImageData blit lives in node-testable functions:
  *
  *   createPlayerImports(fb)  build the `player` import object over a
- *                             raster.js Framebuffer (the six symbols from
+ *                             raster.js Framebuffer (the seven symbols from
  *                             src/wasm_engine.c; same module name, same
  *                             signatures, same 0xRRGGBBAA colours).
  *   instantiateSketch(bytes) fetch-free WebAssembly instantiate that
@@ -38,31 +38,208 @@ import {
 export const TARGET_FPS = 30;
 
 let warnedText = false;
-let warnedBlit = false;
-let warnedResourceRegister = false;
+let warnedCompressedResource = false;
 
-/** Reset the text/blit/resource_register once-warnings (tests). */
+/** Reset the text/compressed-resource once-warnings (tests). */
 export function resetImportWarnings() {
     warnedText = false;
-    warnedBlit = false;
-    warnedResourceRegister = false;
+    warnedCompressedResource = false;
+}
+
+/*
+ * KDP wire constants (src/kdp_protocol.h) and the device's copy limits
+ * (WASM_RESOURCE_MAX_LOD_BYTES and KDP_RESOURCE_SENDER_MAX_LODS, via
+ * src/wasm_engine.c): the browser copy enforces the same bounds, so a
+ * sketch that registers on-device also registers — or is refused —
+ * identically here.
+ */
+const RES_KIND_IMAGE = 0;
+const RES_KIND_GLYPH_ATLAS = 1;
+const RES_FMT_RGB565 = 0;
+const RES_FMT_RGB565A = 1; /* rgb565 followed by an 8-bit alpha plane */
+const RES_FMT_JPEG = 2;
+const RES_FMT_PNG = 3;
+const RES_MAX_LODS = 4;
+const RES_MAX_LOD_BYTES = 4096;
+const RES_LOD_DESC_BYTES = 16; /* sizeof(player_resource_lod_t) */
+
+/* saturate_to_i16/u16/u8 in src/wasm_engine.c, mirrored exactly. */
+function saturateI16(v) {
+    v |= 0;
+    return v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+}
+
+function saturateU16(v) {
+    v |= 0;
+    return v > 65535 ? 65535 : v < 0 ? 0 : v;
+}
+
+function saturateU8(v) {
+    v |= 0;
+    return v > 255 ? 255 : v < 0 ? 0 : v;
 }
 
 /*
  * The `player` module the device registers in wasm_engine.c: clear,
  * fill_rect and circle rasterise into the framebuffer; log_i32 prints.
  *
- * text/blit/resource_register are display-list ops whose consumer is a
- * connected viewer: per docs/KDP.md they are mirrored to clients as
- * TEXT/BLIT, and RES_DECLARE/CHUNK/COMMIT for registered resources; the
- * panel never rasterises them. That is the design, not a missing device
- * feature. In local sketch-executing mode there is no client resource
- * set — glyphs and images are their own projects — so they warn once
- * and draw nothing.
+ * text is a display-list op whose consumer is a connected viewer: per
+ * docs/KDP.md it is mirrored to clients as TEXT, and the panel never
+ * rasterises it. In local sketch-executing mode there is no client glyph
+ * set, so it warns once and draws nothing.
+ *
+ * resource_register/blit are the TEMPORARY JS rasteriser for registered
+ * image resources (uncompressed rgb565/rgb565a only): resource_register
+ * copies the LOD payloads out of guest linear memory at call time — as the
+ * device does — and blit draws the highest decodable LOD through the
+ * framebuffer helpers in raster.js. Compressed formats (jpeg/png) have no
+ * synchronous decoder here, so they warn once and store nothing. This whole
+ * path is scheduled for replacement by the C engine in platform/web/: do
+ * not extend it, match its new failure modes, or depend on its exact
+ * pixels beyond the host tests.
  */
 export function createPlayerImports(fb, hooks = {}) {
     const onLog = hooks.onLog ?? ((v) => console.log(`[WASM] ${v}`));
-    return {
+    /*
+     * Guest linear memory. createPlayerImports runs before the instance
+     * exists, so the Memory object is not available yet; instantiateSketch
+     * hands it over afterwards via setSketchMemory below. Only the Memory
+     * is kept — the buffer is re-read on every call, so a later
+     * memory.grow cannot leave a stale view behind. Imports built by hand
+     * (no setSketchMemory call) simply refuse every registration: with no
+     * memory to read, there is nothing to declare.
+     */
+    let sketchMemory = null;
+    /*
+     * resource_id -> { width, height, pixels: Uint16Array, alpha:
+     * Uint8Array|null }: the highest decodable LOD, mirroring the device's
+     * panel-image pick (wasm_resource_panel_image). Replaced whole on each
+     * successful registration of the same id, as kdp_image_store_register
+     * replaces in place.
+     */
+    const resources = new Map();
+
+    /*
+     * Declare a multi-LOD resource from the guest's descriptor table:
+     * `lodsPtr` is a guest-memory offset to `lodCount` adjacent 16-byte
+     * descriptors (width, height, payload offset, payload length, LOD 0
+     * first). Two passes, like the device: validate every range against
+     * the memory size before copying anything, so a bad chain is rejected
+     * whole and a previous registration for the id is never half-replaced.
+     * Anything invalid is refused silently (the device returns void too),
+     * except compressed formats, which are refused loudly (see below).
+     */
+    function resourceRegister(resourceId, kind, format, lodCount, lodsPtr) {
+        resourceId |= 0;
+        kind |= 0;
+        format |= 0;
+        lodCount |= 0;
+        lodsPtr |= 0;
+        if (lodCount < 1 || lodCount > RES_MAX_LODS) {
+            return;
+        }
+        if (resourceId < 0 || resourceId > 0xffff) {
+            return;
+        }
+        if (kind !== RES_KIND_IMAGE && kind !== RES_KIND_GLYPH_ATLAS) {
+            return;
+        }
+        if (
+            format !== RES_FMT_RGB565 &&
+            format !== RES_FMT_RGB565A &&
+            format !== RES_FMT_JPEG &&
+            format !== RES_FMT_PNG
+        ) {
+            return;
+        }
+        if (sketchMemory === null) {
+            return;
+        }
+        const memBytes = sketchMemory.buffer.byteLength;
+        if (lodsPtr < 0 || lodsPtr + lodCount * RES_LOD_DESC_BYTES > memBytes) {
+            return;
+        }
+        /* Pass 1: validate every descriptor and payload range up front. */
+        const view = new DataView(sketchMemory.buffer);
+        const lods = [];
+        for (let i = 0; i < lodCount; i++) {
+            const base = lodsPtr + i * RES_LOD_DESC_BYTES;
+            const width = view.getInt32(base, true);
+            const height = view.getInt32(base + 4, true);
+            const offset = view.getUint32(base + 8, true);
+            const length = view.getInt32(base + 12, true);
+            if (width <= 0 || height <= 0 || width > 0xffff || height > 0xffff) {
+                return;
+            }
+            if (length <= 0 || length > RES_MAX_LOD_BYTES) {
+                return;
+            }
+            if (offset + length > memBytes) {
+                return;
+            }
+            lods.push({ width, height, offset, length });
+        }
+        /*
+         * Compressed formats have no synchronous decoder here (no async
+         * image APIs by rule), so they are refused loudly instead of
+         * silently: warn once, store nothing. A previous registration for
+         * this id is left intact — on the device a failed panel pick never
+         * evicts the image store either (only the streaming chain is
+         * cleared), so blit keeps drawing whatever was there before.
+         */
+        if (format === RES_FMT_JPEG || format === RES_FMT_PNG) {
+            if (!warnedCompressedResource) {
+                warnedCompressedResource = true;
+                console.warn(
+                    '[kin-host] resource_register(): compressed resource format not decoded locally ' +
+                        '(jpeg/png have no synchronous decoder here); nothing is stored, blit() draws nothing.'
+                );
+            }
+            return;
+        }
+        /* Pass 2: copy each payload out; guest memory is not stable across a reload. */
+        const bytes = new Uint8Array(sketchMemory.buffer);
+        const payloads = lods.map(({ offset, length }) => bytes.slice(offset, offset + length));
+        /* Highest decodable LOD wins: adequate payload bytes for the format. */
+        for (let i = lodCount - 1; i >= 0; i--) {
+            const { width, height } = lods[i];
+            const pixelCount = width * height;
+            const required =
+                pixelCount * 2 + (format === RES_FMT_RGB565A ? pixelCount : 0);
+            if (payloads[i].length < required) {
+                continue;
+            }
+            /* Length is adequate, so pixelCount is bounded by it: no huge alloc. */
+            const raw = payloads[i];
+            const pixels = new Uint16Array(pixelCount);
+            for (let p = 0; p < pixelCount; p++) {
+                pixels[p] = raw[p * 2] | (raw[p * 2 + 1] << 8);
+            }
+            const alpha =
+                format === RES_FMT_RGB565A ? raw.slice(pixelCount * 2, pixelCount * 3) : null;
+            resources.set(resourceId, { width, height, pixels, alpha });
+            return;
+        }
+        /* No LOD carries enough bytes: undecodable, so store nothing and draw nothing. */
+    }
+
+    function blit(x, y, w, h, resourceId, alpha) {
+        x = saturateI16(x);
+        y = saturateI16(y);
+        w = saturateI16(w);
+        h = saturateI16(h);
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        /* No committed, decodable LOD for this id: draws nothing, like the device. */
+        const img = resources.get(saturateU16(resourceId));
+        if (img === undefined) {
+            return;
+        }
+        fb.blit_image(x, y, w, h, img, saturateU8(alpha));
+    }
+
+    const imports = {
         player: {
             clear(rgba) {
                 fb.clear(rgba);
@@ -82,30 +259,28 @@ export function createPlayerImports(fb, hooks = {}) {
                     );
                 }
             },
-            blit() {
-                if (!warnedBlit) {
-                    warnedBlit = true;
-                    console.warn(
-                        '[kin-host] blit() goes to a connected viewer (KDP BLIT); ' +
-                            'no client image resources here, so it draws nothing locally.'
-                    );
-                }
+            blit(x, y, w, h, resourceId, alpha) {
+                blit(x, y, w, h, resourceId, alpha);
             },
-            resource_register() {
-                if (!warnedResourceRegister) {
-                    warnedResourceRegister = true;
-                    console.warn(
-                        '[kin-host] resource_register() goes to a connected viewer ' +
-                            '(KDP RES_DECLARE/CHUNK/COMMIT); no client resource set here, ' +
-                            'so it declares nothing locally.'
-                    );
-                }
+            resource_register(resourceId, kind, format, lodCount, lodsPtr) {
+                resourceRegister(resourceId, kind, format, lodCount, lodsPtr);
             },
             log_i32(v) {
                 onLog(v | 0);
             },
         },
     };
+    /*
+     * The guest-memory seam: called by instantiateSketch once the instance
+     * (and its exported Memory) exists. A plain property on the imports
+     * object — WebAssembly.instantiate resolves imports by name from the
+     * module, so this extra key is ignored at instantiation. Non-Memory
+     * values unbind (refuse everything) rather than throwing.
+     */
+    imports.setSketchMemory = (memory) => {
+        sketchMemory = memory instanceof WebAssembly.Memory ? memory : null;
+    };
+    return imports;
 }
 
 /*
@@ -115,6 +290,20 @@ export function createPlayerImports(fb, hooks = {}) {
  */
 export async function instantiateSketch(bytes, imports, { callSetup = true } = {}) {
     const { instance } = await WebAssembly.instantiate(bytes, imports);
+    /*
+     * Bind guest linear memory for resource_register: createPlayerImports
+     * runs before the instance exists, so the exported Memory only appears
+     * here. Before setup() — sketches register resources in setup() — and
+     * before the draw check, so a missing draw still rejects the same way.
+     * Imports built by hand (no setSketchMemory) keep working: unbound
+     * registrations are refused, every other import is unaffected.
+     */
+    if (imports !== null && imports !== undefined && typeof imports.setSketchMemory === 'function') {
+        const memory = instance.exports.memory;
+        if (memory instanceof WebAssembly.Memory) {
+            imports.setSketchMemory(memory);
+        }
+    }
     if (typeof instance.exports.draw !== 'function') {
         throw new Error('module must export draw(i32 elapsed_ms)');
     }
