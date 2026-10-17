@@ -121,16 +121,49 @@ bool gfx_raster_in_arc(int32_t px, int32_t py, int32_t cx, int32_t cy, int32_t r
     return dx2 * dx2 + dy2 * dy2 <= r2;
 }
 
+/*
+ * 64-bit variant of the arc test for hardened callers whose corner
+ * centres can sit outside int32 (extreme origins + radius). The early-out
+ * keeps the squares small: |dx2| > 2r can never satisfy the test, so the
+ * products below stay far inside int64 for every capped radius. For
+ * int32-range inputs the result is exactly in_arc's.
+ */
+static bool gfx_in_arc_bounded(int64_t px, int64_t py, int64_t cx, int64_t cy, int64_t r) {
+    int64_t dx2;
+    int64_t dy2;
+    int64_t r2;
+
+    if (r < 0) {
+        r = 0;
+    }
+    dx2 = 2LL * px + 1 - 2LL * cx;
+    if (dx2 > 2LL * r || dx2 < -2LL * r) {
+        return false;
+    }
+    dy2 = 2LL * py + 1 - 2LL * cy;
+    if (dy2 > 2LL * r || dy2 < -2LL * r) {
+        return false;
+    }
+    r2 = 4LL * r * r;
+    return dx2 * dx2 + dy2 * dy2 <= r2;
+}
+
 /* ------------------------------------------------------------------ */
 /* Filled primitives                                                   */
 /* ------------------------------------------------------------------ */
 
 void gfx_raster_fill_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t w, int32_t h,
                           uint16_t colour) {
-    int32_t x0 = x;
-    int32_t y0 = y;
-    int32_t x1 = x + w;
-    int32_t y1 = y + h;
+    /* int64 ends: `x + w` in int32 wraps at the INT32 boundary (merge
+     * defect §5.3); the website's `long` form never wraps. */
+    int64_t x0 = (int64_t)x;
+    int64_t y0 = (int64_t)y;
+    int64_t x1 = (int64_t)x + (int64_t)w;
+    int64_t y1 = (int64_t)y + (int64_t)h;
+    int32_t ix0;
+    int32_t iy0;
+    int32_t ix1;
+    int32_t iy1;
     int32_t py;
 
     if (painter == NULL) {
@@ -138,31 +171,58 @@ void gfx_raster_fill_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t 
     }
     /* Normalise mirrored geometry exactly like the desktop reference. */
     if (x1 < x0) {
-        int32_t t = x0;
+        int64_t t = x0;
         x0 = x1;
         x1 = t;
     }
     if (y1 < y0) {
-        int32_t t = y0;
+        int64_t t = y0;
         y0 = y1;
         y1 = t;
     }
-    for (py = y0; py < y1; ++py) {
+    /* Website cap: absurd extents draw nothing, so the loop below stays
+     * bounded (at most GFX_RECT_MAX_SIDE^2 put_px calls). */
+    if (x1 - x0 > (int64_t)GFX_RECT_MAX_SIDE || y1 - y0 > (int64_t)GFX_RECT_MAX_SIDE) {
+        return;
+    }
+    /* Narrow to int32 for the loop: put_px takes int32, so pixels outside
+     * int32 are undrawable and dropping them changes no pixel. The
+     * exclusive end clamps to INT32_MAX (not INT32_MAX + 1, which no
+     * int32 loop variable could reach without wrapping); the dropped
+     * x == INT32_MAX column is off every real canvas (width <= INT32_MAX
+     * rejects it in put_px), so no visible pixel is lost. */
+    if (x0 < (int64_t)INT32_MIN) {
+        x0 = (int64_t)INT32_MIN;
+    }
+    if (x1 > (int64_t)INT32_MAX) {
+        x1 = (int64_t)INT32_MAX;
+    }
+    if (y0 < (int64_t)INT32_MIN) {
+        y0 = (int64_t)INT32_MIN;
+    }
+    if (y1 > (int64_t)INT32_MAX) {
+        y1 = (int64_t)INT32_MAX;
+    }
+    ix0 = (int32_t)x0;
+    iy0 = (int32_t)y0;
+    ix1 = (int32_t)x1;
+    iy1 = (int32_t)y1;
+    for (py = iy0; py < iy1; ++py) {
         int32_t px;
 #if defined(GFX_ENABLE_MVE_ACCEL) && defined(__ARM_FEATURE_MVE)
         /* MVE hotspot: the whole row is written SRC-style, fully inside the
          * clip and canvas, and the row start is 16-byte aligned. Every
          * condition is checked so the vector path is pixel-identical to the
          * scalar put_px loop below (which remains the reference). */
-        if (painter->fb.pixels != NULL && painter->blend == GFX_BLEND_SRC && x0 >= 0 &&
-            x1 <= painter->fb.width && py >= painter->clip.y &&
-            py < painter->clip.y + painter->clip.h && x0 >= painter->clip.x &&
-            x1 <= painter->clip.x + painter->clip.w) {
+        if (painter->fb.pixels != NULL && painter->blend == GFX_BLEND_SRC && ix0 >= 0 &&
+            ix1 <= painter->fb.width && py >= painter->clip.y &&
+            py < painter->clip.y + painter->clip.h && ix0 >= painter->clip.x &&
+            ix1 <= painter->clip.x + painter->clip.w) {
             uint16_t *row = &painter->fb.pixels[(size_t)py * (size_t)painter->fb.stride];
-            if ((((uintptr_t)&row[x0]) & 0xFU) == 0U && ((x1 - x0) & 7) == 0) {
+            if ((((uintptr_t)&row[ix0]) & 0xFU) == 0U && ((ix1 - ix0) & 7) == 0) {
                 uint16x8_t v = vdupq_n_u16(colour);
-                uint16_t *p = row + x0;
-                int32_t remaining = x1 - x0;
+                uint16_t *p = row + ix0;
+                int32_t remaining = ix1 - ix0;
                 while (remaining >= 8) {
                     vstrhq_u16(p, v);
                     p += 8;
@@ -172,7 +232,7 @@ void gfx_raster_fill_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t 
             }
         }
 #endif
-        for (px = x0; px < x1; ++px) {
+        for (px = ix0; px < ix1; ++px) {
             gfx_raster_put_px(painter, px, py, colour, 255U);
         }
     }
@@ -180,50 +240,81 @@ void gfx_raster_fill_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t 
 
 void gfx_raster_fill_round_rect(gfx_painter_t *painter, int32_t x, int32_t y, int32_t w, int32_t h,
                                 int32_t r, uint16_t colour) {
-    int32_t x0 = x;
-    int32_t y0 = y;
-    int32_t x1 = x + w;
-    int32_t y1 = y + h;
-    int32_t cx0;
-    int32_t cy0;
-    int32_t cx1;
-    int32_t cy1;
+    /* int64 ends (same overflow class as fill_rect) and int64 corner
+     * centres (x0 + r can leave int32 at extreme origins). */
+    int64_t x0 = (int64_t)x;
+    int64_t y0 = (int64_t)y;
+    int64_t x1 = (int64_t)x + (int64_t)w;
+    int64_t y1 = (int64_t)y + (int64_t)h;
+    int64_t cx0;
+    int64_t cy0;
+    int64_t cx1;
+    int64_t cy1;
+    int64_t rr = (int64_t)r;
+    int32_t ix0;
+    int32_t iy0;
+    int32_t ix1;
+    int32_t iy1;
     int32_t py;
 
     if (painter == NULL) {
         return;
     }
     if (x1 < x0) {
-        int32_t t = x0;
+        int64_t t = x0;
         x0 = x1;
         x1 = t;
     }
     if (y1 < y0) {
-        int32_t t = y0;
+        int64_t t = y0;
         y0 = y1;
         y1 = t;
     }
-    if (r < 0) {
-        r = 0;
+    if (rr < 0) {
+        rr = 0;
     }
+    /* Absurd extents / radii draw nothing (the disc-cap rule applied to
+     * the corner arcs; there is no website round-rect to match, so the
+     * merge takes the same "absurd input draws nothing" line). This
+     * also bounds the loop and keeps 4r^2 inside int64. */
+    if (x1 - x0 > (int64_t)GFX_RECT_MAX_SIDE || y1 - y0 > (int64_t)GFX_RECT_MAX_SIDE ||
+        rr > (int64_t)GFX_DISC_MAX_R) {
+        return;
+    }
+    if (x0 < (int64_t)INT32_MIN) {
+        x0 = (int64_t)INT32_MIN;
+    }
+    if (x1 > (int64_t)INT32_MAX) {
+        x1 = (int64_t)INT32_MAX;
+    }
+    if (y0 < (int64_t)INT32_MIN) {
+        y0 = (int64_t)INT32_MIN;
+    }
+    if (y1 > (int64_t)INT32_MAX) {
+        y1 = (int64_t)INT32_MAX;
+    }
+    ix0 = (int32_t)x0;
+    iy0 = (int32_t)y0;
+    ix1 = (int32_t)x1;
+    iy1 = (int32_t)y1;
     /* Corner arc centres (integer pixel coordinates), matching the desktop
-     * reference exactly. */
-    cx0 = x0 + r;
-    cy0 = y0 + r;
-    cx1 = x1 - 1 - r;
-    cy1 = y1 - 1 - r;
-    for (py = y0; py < y1; ++py) {
+     * reference exactly. int64 so extreme origins cannot wrap. */
+    cx0 = x0 + rr;
+    cy0 = y0 + rr;
+    cx1 = x1 - 1 - rr;
+    cy1 = y1 - 1 - rr;
+    for (py = iy0; py < iy1; ++py) {
         int32_t px;
-        for (px = x0; px < x1; ++px) {
+        for (px = ix0; px < ix1; ++px) {
             bool inside;
-            if (px < cx0 && py < cy0) {
-                inside = gfx_raster_in_arc(px, py, cx0, cy0, r);
-            } else if (px > cx1 && py < cy0) {
-                inside = gfx_raster_in_arc(px, py, cx1, cy0, r);
-            } else if (px < cx0 && py > cy1) {
-                inside = gfx_raster_in_arc(px, py, cx0, cy1, r);
-            } else if (px > cx1 && py > cy1) {
-                inside = gfx_raster_in_arc(px, py, cx1, cy1, r);
+            if ((int64_t)px < cx0 && (int64_t)py < cy0) {
+                inside = gfx_in_arc_bounded(px, py, cx0, cy0, rr);
+            } else if ((int64_t)px > cx1 && (int64_t)py < cy0) {
+                inside = gfx_in_arc_bounded(px, py, cx1, cy0, rr);
+            } else if ((int64_t)px < cx0 && (int64_t)py > cy1) {
+                inside = gfx_in_arc_bounded(px, py, cx0, cy1, rr);
+            } else if ((int64_t)px > cx1 && (int64_t)py > cy1) {
+                inside = gfx_in_arc_bounded(px, py, cx1, cy1, rr);
             } else {
                 inside = true;
             }
@@ -236,10 +327,14 @@ void gfx_raster_fill_round_rect(gfx_painter_t *painter, int32_t x, int32_t y, in
 
 void gfx_raster_fill_circle(gfx_painter_t *painter, int32_t cx, int32_t cy, int32_t r,
                             uint16_t colour) {
-    int32_t y0;
-    int32_t y1;
-    int32_t x0;
-    int32_t x1;
+    /* int64 bounds: `cy - r` in int32 wraps at extreme centres, and
+     * 4r^2 in int64 overflows past r ~ 1.5e9, so the website's
+     * GFX_DISC_MAX_R cap is enforced first (absurd radii draw nothing,
+     * exactly like the website's disc). */
+    int64_t y0;
+    int64_t y1;
+    int64_t x0;
+    int64_t x1;
     int32_t py;
 
     if (painter == NULL || painter->fb.pixels == NULL) {
@@ -248,16 +343,34 @@ void gfx_raster_fill_circle(gfx_painter_t *painter, int32_t cx, int32_t cy, int3
     if (r < 0) {
         r = 0;
     }
-    /* Loop bounds clamped to the canvas first, exactly like the reference. */
-    y0 = cy - r < 0 ? 0 : cy - r;
-    y1 = cy + r + 1 > painter->fb.height ? painter->fb.height : cy + r + 1;
-    x0 = cx - r < 0 ? 0 : cx - r;
-    x1 = cx + r + 1 > painter->fb.width ? painter->fb.width : cx + r + 1;
-    for (py = y0; py < y1; ++py) {
-        int32_t px;
+    if (r > (int32_t)GFX_DISC_MAX_R) {
+        return;
+    }
+    /* Loop bounds clamped to the canvas first, exactly like the reference
+     * (additionally in int64 so extreme centres cannot wrap). Clamping
+     * to the canvas changes no pixel: put_px clips there anyway. */
+    y0 = (int64_t)cy - (int64_t)r < 0 ? 0 : (int64_t)cy - (int64_t)r;
+    y1 = (int64_t)cy + (int64_t)r + 1 > (int64_t)painter->fb.height
+               ? (int64_t)painter->fb.height
+               : (int64_t)cy + (int64_t)r + 1;
+    x0 = (int64_t)cx - (int64_t)r < 0 ? 0 : (int64_t)cx - (int64_t)r;
+    x1 = (int64_t)cx + (int64_t)r + 1 > (int64_t)painter->fb.width
+               ? (int64_t)painter->fb.width
+               : (int64_t)cx + (int64_t)r + 1;
+    for (py = (int32_t)y0; (int64_t)py < y1; ++py) {
+        int64_t px;
+        /* |px - cx| <= r keeps in_arc's doubled gutter inside int64 for
+         * every capped radius; without the gate an extreme centre would
+         * overflow dx2*dx2 even in int64. Inside the gate the call is
+         * exactly the reference test. */
         for (px = x0; px < x1; ++px) {
-            if (gfx_raster_in_arc(px, py, cx, cy, r)) {
-                gfx_raster_put_px(painter, px, py, colour, 255U);
+            int64_t d = px - (int64_t)cx;
+            int64_t e = (int64_t)py - (int64_t)cy;
+            if (d < -(int64_t)r || d > (int64_t)r || e < -(int64_t)r || e > (int64_t)r) {
+                continue;
+            }
+            if (gfx_raster_in_arc((int32_t)px, py, cx, cy, r)) {
+                gfx_raster_put_px(painter, (int32_t)px, py, colour, 255U);
             }
         }
     }
@@ -275,7 +388,10 @@ void gfx_raster_fill_triangle(gfx_painter_t *painter, int32_t x0, int32_t y0, in
     if (painter == NULL) {
         return;
     }
-    area = (int64_t)(x1 - x0) * (y2 - y0) - (int64_t)(y1 - y0) * (x2 - x0);
+    /* int64 vertex differences: x1 - x0 in int32 wraps when the
+     * vertices span the INT32 range (same overflow class as fill_rect). */
+    area = ((int64_t)x1 - (int64_t)x0) * ((int64_t)y2 - (int64_t)y0) -
+           ((int64_t)y1 - (int64_t)y0) * ((int64_t)x2 - (int64_t)x0);
     if (area == 0) {
         return; /* degenerate: draws nothing */
     }
@@ -310,13 +426,14 @@ void gfx_raster_fill_triangle(gfx_painter_t *painter, int32_t x0, int32_t y0, in
     for (py = miny; py <= maxy; ++py) {
         int32_t px;
         for (px = minx; px <= maxx; ++px) {
-            /* Doubled pixel centre: (2px+1, 2py+1); sign preserved. */
-            const int64_t e0 = (int64_t)(x1 - x0) * (2LL * py + 1 - 2LL * y0) -
-                               (int64_t)(y1 - y0) * (2LL * px + 1 - 2LL * x0);
-            const int64_t e1 = (int64_t)(x2 - x1) * (2LL * py + 1 - 2LL * y1) -
-                               (int64_t)(y2 - y1) * (2LL * px + 1 - 2LL * x1);
-            const int64_t e2 = (int64_t)(x0 - x2) * (2LL * py + 1 - 2LL * y2) -
-                               (int64_t)(y0 - y2) * (2LL * px + 1 - 2LL * x2);
+            /* Doubled pixel centre: (2px+1, 2py+1); sign preserved.
+             * Differences in int64 (see area above). */
+            const int64_t e0 = ((int64_t)x1 - x0) * (2LL * py + 1 - 2LL * y0) -
+                               ((int64_t)y1 - y0) * (2LL * px + 1 - 2LL * x0);
+            const int64_t e1 = ((int64_t)x2 - x1) * (2LL * py + 1 - 2LL * y1) -
+                               ((int64_t)y2 - y1) * (2LL * px + 1 - 2LL * x1);
+            const int64_t e2 = ((int64_t)x0 - x2) * (2LL * py + 1 - 2LL * y2) -
+                               ((int64_t)y0 - y2) * (2LL * px + 1 - 2LL * x2);
             if (e0 >= 0 && e1 >= 0 && e2 >= 0) {
                 gfx_raster_put_px(painter, px, py, colour, 255U);
             }
@@ -596,7 +713,6 @@ void gfx_raster_blit(gfx_painter_t *painter, const gfx_image_t *img, int32_t x, 
     int32_t dh;
     uint32_t sw;
     uint32_t sh;
-    int32_t py;
 
     if (painter == NULL || img == NULL || img->data == NULL) {
         return;
@@ -612,16 +728,30 @@ void gfx_raster_blit(gfx_painter_t *painter, const gfx_image_t *img, int32_t x, 
     sw = img->width;
     sh = img->height;
     {
-        int32_t py0 = y < 0 ? 0 : y;
-        int32_t py1 = y + dh > painter->fb.height ? painter->fb.height : y + dh;
+        /* int64 ends: `y + dh` in int32 wraps at extreme origins (same
+         * overflow class as fill_rect); the loop below is canvas-clamped
+         * so it stays bounded. */
+        int64_t py0 = (int64_t)y < 0 ? 0 : (int64_t)y;
+        int64_t py1 = (int64_t)y + (int64_t)dh > (int64_t)painter->fb.height
+                          ? (int64_t)painter->fb.height
+                          : (int64_t)y + (int64_t)dh;
+        int64_t px0 = (int64_t)x < 0 ? 0 : (int64_t)x;
+        int64_t px1 = (int64_t)x + (int64_t)dw > (int64_t)painter->fb.width
+                          ? (int64_t)painter->fb.width
+                          : (int64_t)x + (int64_t)dw;
+        int64_t py;
         for (py = py0; py < py1; ++py) {
-            uint32_t sy = (uint32_t)(((int64_t)(py - y) * (int64_t)sh) / dh);
-            int32_t px;
+            /* py - y in [0, dh): int64, no wrap; sy < sh by construction. */
+            uint32_t sy = (uint32_t)(((py - (int64_t)y) * (int64_t)sh) / dh);
+            int64_t px;
             if (sy >= sh) {
                 continue;
             }
-            for (px = x < 0 ? 0 : x; px < x + dw && px < painter->fb.width; ++px) {
-                uint32_t sx = (uint32_t)(((int64_t)(px - x) * (int64_t)sw) / dw);
+            for (px = px0; px < px1; ++px) {
+                /* px, py are canvas-clamped (int32 range): value-preserving. */
+                int32_t ix = (int32_t)px;
+                int32_t iy = (int32_t)py;
+                uint32_t sx = (uint32_t)((((int64_t)ix - (int64_t)x) * (int64_t)sw) / dw);
                 size_t index;
                 uint16_t src_pixel;
                 unsigned int effective;
@@ -639,7 +769,7 @@ void gfx_raster_blit(gfx_painter_t *painter, const gfx_image_t *img, int32_t x, 
                 if (effective == 0U) {
                     continue;
                 }
-                gfx_raster_put_px(painter, px, py, src_pixel, (uint8_t)effective);
+                gfx_raster_put_px(painter, ix, iy, src_pixel, (uint8_t)effective);
             }
         }
     }

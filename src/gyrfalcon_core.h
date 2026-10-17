@@ -182,6 +182,19 @@ size_t gfx_arena_remaining(const gfx_arena_t *arena);
 /* Geometry                                                            */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Input caps shared with the website guards (WEBSITE rect.c/disc.c
+ * GFX_RECT_MAX_SIDE / GFX_DISC_MAX_R): absurd extents are rejected by the
+ * rasteriser (draw nothing) so end-coordinate math and the O(w*h) /
+ * O(r^2) loops stay bounded. Every realistic panel (goldens use w,h <= 128
+ * and r <= 48) takes the identical path; only absurd inputs are refused.
+ * The fill loop is additionally computed in int64 (the engine's `x + w` in
+ * int32 is defect GYRFALCON_MERGE.md §5.3), so INT32-boundary origins
+ * cannot wrap.
+ */
+#define GFX_RECT_MAX_SIDE 4096
+#define GFX_DISC_MAX_R 4096
+
 typedef struct {
     int32_t x;
     int32_t y;

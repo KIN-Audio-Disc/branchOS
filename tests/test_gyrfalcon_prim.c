@@ -314,6 +314,55 @@ static void test_text_placeholder(void) {
 
 /* ---- stateful frame sequencing ----------------------------------- */
 
+/*
+ * Merge item 2, wire boundary: circle radii past GFX_DISC_MAX_R draw
+ * nothing (raster backstop agrees; website disc rejects the same way), and
+ * a hostile uniform scale cannot wrap the radius product. Absurd rect
+ * extents likewise draw nothing via the raster cap (prim needs no separate
+ * RECT cap: every rect funnels through gfx_raster_fill_rect, so a prim
+ * check would be redundant — stated, not skipped).
+ */
+static void test_circle_wire_cap(void) {
+    const int32_t big[9] = {1000 * GFX_FX_ONE, 0, 0, 0, 1000 * GFX_FX_ONE, 0, 0, 0, GFX_FX_ONE};
+
+    gfx_prim_init();
+    bind_canvas();
+
+    clear_canvas(0xAAAAU);
+    gfx_prim_circle(8, 8, 5000, 0xF800U);
+    assert(pp(8, 8) == 0xAAAAU);
+
+    /* Hostile uniform scale: r = 2000 at 1000x would wrap int32 and loop
+     * O(r^2); it draws nothing instead. */
+    clear_canvas(0xAAAAU);
+    gfx_prim_transform(big);
+    gfx_prim_circle(0, 0, 2000, 0xF800U);
+    assert(pp(8, 8) == 0xAAAAU);
+    gfx_prim_transform_reset();
+
+    /* Ordinary path untouched: r = 2 renders the pixel-centre disc. */
+    clear_canvas(0xAAAAU);
+    gfx_prim_circle(8, 8, 2, 0xF800U);
+    assert(pp(8, 8) == 0xF800U);
+    assert(pp(10, 8) == 0xAAAAU); /* dx2 = 5: 25 + 1 > 16, outside */
+    assert(pp(6, 8) == 0xF800U);  /* dx2 = -3: 9 + 1 <= 16, inside */
+}
+
+static void test_rect_wire_cap(void) {
+    gfx_prim_init();
+    bind_canvas();
+
+    clear_canvas(0xAAAAU);
+    gfx_prim_rect(0, 0, 60000, 60000, 0xF800U);
+    assert(pp(0, 0) == 0xAAAAU);
+    assert(pp(15, 15) == 0xAAAAU);
+
+    /* Ordinary path untouched. */
+    clear_canvas(0xAAAAU);
+    gfx_prim_rect(1, 1, 2, 2, 0x001FU);
+    assert(pp(1, 1) == 0x001FU);
+}
+
 static void test_clip_bounds_draws(void) {
     gfx_prim_init();
     bind_canvas();
@@ -342,6 +391,8 @@ int main(void) {
     test_gradient_linear_translate();
     test_blend_and_blit();
     test_text_placeholder();
+    test_circle_wire_cap();
+    test_rect_wire_cap();
     test_clip_bounds_draws();
     printf("gyrfalcon_prim: all tests passed\n");
     return 0;

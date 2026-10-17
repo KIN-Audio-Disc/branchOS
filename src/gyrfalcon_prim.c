@@ -154,9 +154,20 @@ void gfx_prim_circle(int16_t cx, int16_t cy, uint16_t r, uint16_t colour) {
     gx = gfx_fx_map_x(m, cx, cy);
     gy = gfx_fx_map_y(m, cx, cy);
     radius = r;
-    /* Goldens exercise circles under uniform scale only (reference rule). */
+    /* Goldens exercise circles under uniform scale only (reference rule).
+     * int64 product: radius (u16) times a hostile scale (s32) wraps int32;
+     * radii past GFX_DISC_MAX_R draw nothing, exactly like the raster
+     * backstop (and the website's disc), so the wire cannot blow up the
+     * O(r^2) loop. A negative (mirrored) scale keeps the old radius < 0
+     * rule below, i.e. draws the r = 0 shape (nothing). */
     if (gfx_fx_scale_x(m) == gfx_fx_scale_y(m)) {
-        radius = radius * gfx_fx_scale_x(m);
+        int64_t scaled = (int64_t)radius * (int64_t)gfx_fx_scale_x(m);
+        if (scaled > (int64_t)GFX_DISC_MAX_R) {
+            return;
+        }
+        radius = (int32_t)(scaled < 0 ? 0 : scaled);
+    } else if (radius > (int32_t)GFX_DISC_MAX_R) {
+        return;
     }
     if (radius < 0) {
         radius = 0;

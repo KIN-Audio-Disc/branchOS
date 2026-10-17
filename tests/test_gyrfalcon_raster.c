@@ -31,6 +31,18 @@ static uint16_t px(int32_t x, int32_t y) {
     return g_canvas[(size_t)y * W + (size_t)x];
 }
 
+/* Pixels on the 64x64 canvas that differ from the background. */
+static unsigned count_drawn(uint16_t bg) {
+    unsigned n = 0U;
+
+    for (size_t i = 0U; i < W * H; ++i) {
+        if (g_canvas[i] != bg) {
+            ++n;
+        }
+    }
+    return n;
+}
+
 static gfx_framebuffer_t fb_of(void) {
     gfx_framebuffer_t fb;
 
@@ -285,6 +297,182 @@ static void test_gradient_radial(void) {
     assert(px(6, 0) == 0x0000U);
 }
 
+/* ---- merge item 2: overflow, caps, disc rule ---------------------- */
+
+/*
+ * Merge defect §5.3: fill_rect computed `x + w` in int32, which wraps at
+ * the INT32 boundary (signed overflow is UB; in practice the wrapped end
+ * mirrors and the rect paints ~4G pixels of garbage). Ends are int64 now:
+ * INT32-boundary origins are fully offscreen and draw nothing, and the
+ * run completes (it must not hang or trap under UBSan).
+ */
+static void test_rect_overflow_clamped(void) {
+    gfx_painter_t p = full_painter(GFX_BLEND_SRC);
+
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_rect(&p, INT32_MAX, 0, 1, 1, 0xF800U);
+    gfx_raster_fill_rect(&p, INT32_MAX - 3, 8, 10, 4, 0xF800U);
+    gfx_raster_fill_rect(&p, INT32_MIN, 0, 4, 4, 0xF800U);
+    gfx_raster_fill_rect(&p, 0, INT32_MAX, 4, 4, 0xF800U);
+    gfx_raster_fill_rect(&p, 0, INT32_MIN, 4, 4, 0xF800U);
+    gfx_raster_fill_rect(&p, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 0U);
+    assert(px(0, 0) == 0xAAAAU);
+    assert(px(63, 63) == 0xAAAAU);
+}
+
+/*
+ * Website cap GFX_RECT_MAX_SIDE ported to the engine: absurd extents draw
+ * nothing (website rect.c rejects the same way). The boundary itself still
+ * paints: (0,0,4096,1) covers row 0 of the 64-wide canvas.
+ */
+static void test_rect_cap(void) {
+    gfx_painter_t p = full_painter(GFX_BLEND_SRC);
+
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_rect(&p, 0, 0, GFX_RECT_MAX_SIDE + 1, 4, 0xF800U);
+    gfx_raster_fill_rect(&p, 0, 0, 4, GFX_RECT_MAX_SIDE + 1, 0xF800U);
+    gfx_raster_fill_rect(&p, 0, 0, GFX_RECT_MAX_SIDE + 1, GFX_RECT_MAX_SIDE + 1, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 0U);
+
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_rect(&p, 0, 0, GFX_RECT_MAX_SIDE, 1, 0x07E0U);
+    assert(count_drawn(0xAAAAU) == 64U);
+    for (int32_t x = 0; x < 64; ++x) {
+        assert(px(x, 0) == 0x07E0U);
+    }
+    assert(px(0, 1) == 0xAAAAU);
+}
+
+/*
+ * Negative geometry is OPEN (owner decision, see RASTER_MERGE_REPORT §5):
+ * the website no-ops on w/h <= 0 while the engine mirrors. This test pins
+ * the ENGINE side only so a future decision has a failing-then-passing
+ * gate either way; it chooses nothing.
+ */
+static void test_rect_negative_open(void) {
+    gfx_painter_t p = full_painter(GFX_BLEND_SRC);
+
+    /* Engine mirrors today: (8,8,-3,4) paints [5,8) x [8,12), 12 px. The
+     * website draws 0 px for the same inputs (digest R04). */
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_rect(&p, 8, 8, -3, 4, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 12U);
+    assert(px(5, 8) == 0xF800U);
+    assert(px(7, 11) == 0xF800U);
+    assert(px(8, 8) == 0xAAAAU);
+
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_rect(&p, 12, 12, -4, -4, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 16U);
+
+    /* Zero extents agree (both draw nothing): not part of the dispute. */
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_rect(&p, 8, 8, 0, 4, 0xF800U);
+    gfx_raster_fill_rect(&p, 8, 8, 4, 0, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 0U);
+}
+
+/* Engine pixel-centre disc census: fill_circle counts at (32,32), r=0..8. */
+static unsigned engine_disc_count(int32_t cx, int32_t cy, int32_t r) {
+    gfx_painter_t p = full_painter(GFX_BLEND_SRC);
+
+    reset_canvas(0x0000U);
+    gfx_raster_fill_circle(&p, cx, cy, r, 0xFFFFU);
+    return count_drawn(0x0000U);
+}
+
+/*
+ * Website lattice rule (WEBSITE/packages/gyrfalcon/src/disc.c, both the
+ * mono and colour paths): dx = floor(sqrt(r^2 - dy^2)) rows. Kept here as
+ * the SUPERSEDED reference the merge retires.
+ */
+static unsigned lattice_disc_count(int r) {
+    unsigned n = 0U;
+
+    for (int dy = -r; dy <= r; ++dy) {
+        int rem = r * r - dy * dy;
+        int dx = 0;
+        while ((dx + 1) * (dx + 1) <= rem) {
+            ++dx;
+        }
+        n += (unsigned)(2 * dx + 1);
+    }
+    return n;
+}
+
+/*
+ * Merge item 2, disc: the engine's pixel-centre rule wins; the website's
+ * 13 px lattice at r=2 is superseded.
+ *
+ * CORRECTION to GYRFALCON_MERGE.md §2 / DISPLAY.md §8, recorded here so
+ * the suite guards it: those notes claim "at r=2: 5 px vs 13 px". The
+ * 13 px website figure reproduces (lattice_disc_count(2) == 13), but no
+ * engine-side implementation renders 5 px at r=2 — the firmware rasteriser
+ * (in_arc), the desktop client, and the fixture generator all render
+ * 12 px (doubled-centre test, verified by the digest pair and by hand).
+ * No radius renders 5 px under the pixel-centre rule (r=0..8 give
+ * 0,4,12,32,52,80,112,156,208); 5 px is the LATTICE count at r=1. The
+ * divergence is real (12 vs 13 at r=2, the half-pixel column), only
+ * smaller than stated, and the decision is unchanged: engine wins.
+ */
+static void test_disc_r2_pixel_centre(void) {
+    static const unsigned engine_counts[9] = {0U,  4U,  12U, 32U, 52U,
+                                              80U, 112U, 156U, 208U};
+    static const unsigned lattice_counts[9] = {1U,  5U,  13U, 29U, 49U,
+                                               81U, 113U, 149U, 197U};
+    int r;
+
+    for (r = 0; r <= 8; ++r) {
+        assert(engine_disc_count(32, 32, r) == engine_counts[r]);
+        assert(lattice_disc_count(r) == lattice_counts[r]);
+    }
+    /* The merge sentence, corrected: engine 12, website 13, divergent. */
+    assert(engine_disc_count(32, 32, 2) == 12U);
+    assert(lattice_disc_count(2) == 13U);
+    assert(engine_disc_count(32, 32, 2) != lattice_disc_count(2));
+}
+
+/*
+ * Disc caps and extremes: r past GFX_DISC_MAX_R draws nothing (website
+ * disc.c rejects the same way); extreme centres are fully offscreen and
+ * complete without wrapping; negative r draws the r = 0 shape (nothing),
+ * which coincides with the website's no-op (digest D13 agrees).
+ */
+static void test_disc_cap_and_extreme(void) {
+    gfx_painter_t p = full_painter(GFX_BLEND_SRC);
+
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_circle(&p, 32, 32, GFX_DISC_MAX_R + 1, 0xF800U);
+    gfx_raster_fill_circle(&p, 32, 32, INT32_MAX, 0xF800U);
+    gfx_raster_fill_circle(&p, INT32_MAX, INT32_MAX, 5, 0xF800U);
+    gfx_raster_fill_circle(&p, INT32_MIN, INT32_MIN, 5, 0xF800U);
+    gfx_raster_fill_circle(&p, 32, 32, -3, 0xF800U);
+    gfx_raster_fill_circle(&p, 32, 32, -2147483647 - 1, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 0U);
+
+    /* r = 0 draws nothing under the pixel-centre rule (differs from the
+     * website's single pixel: digest D00). */
+    assert(engine_disc_count(32, 32, 0) == 0U);
+}
+
+/* Round-rect extremes use the same int64/cap hardening: fully offscreen or
+ * absurd inputs draw nothing and terminate. */
+static void test_round_rect_extreme(void) {
+    gfx_painter_t p = full_painter(GFX_BLEND_SRC);
+
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_round_rect(&p, INT32_MAX - 3, 8, 10, 4, 2, 0xF800U);
+    gfx_raster_fill_round_rect(&p, 0, 0, GFX_RECT_MAX_SIDE + 1, 8, 2, 0xF800U);
+    gfx_raster_fill_round_rect(&p, 4, 4, 8, 8, GFX_DISC_MAX_R + 1, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 0U);
+
+    /* Ordinary path untouched: r = 0 degenerates to a plain rect. */
+    reset_canvas(0xAAAAU);
+    gfx_raster_fill_round_rect(&p, 2, 2, 4, 4, 0, 0xF800U);
+    assert(count_drawn(0xAAAAU) == 16U);
+}
+
 /* ---- blend / glyph / blit ---------------------------------------- */
 
 static void test_blend_rgb565(void) {
@@ -399,6 +587,12 @@ static void test_blit_nearest_neighbour_scale(void) {
 
 int main(void) {
     test_rect();
+    test_rect_overflow_clamped();
+    test_rect_cap();
+    test_rect_negative_open();
+    test_disc_r2_pixel_centre();
+    test_disc_cap_and_extreme();
+    test_round_rect_extreme();
     test_circle_r1();
     test_circle_r20();
     test_circle_offscreen();
