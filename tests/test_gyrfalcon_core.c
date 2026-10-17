@@ -150,6 +150,40 @@ static void test_colour_conversion(void) {
     }
 }
 
+static void test_argb8888_from_rgb565_exhaustive(void) {
+    /* Contract src/gyrfalcon_core.h:145-146: RGB565 -> 0xAARRGGBB, alpha 255,
+     * with 5/6/5 -> 8/8/8 expansion by bit replication (same rule as the
+     * RGBA form): r8 = (r5 << 3) | (r5 >> 2), g8 = (g6 << 2) | (g6 >> 4),
+     * b8 = (b5 << 3) | (b5 >> 2). The ARGB value is the RGBA value rotated
+     * right by 8 with alpha forced to 0xFF: 0xFFRRGGBB. The old left-shift
+     * implementation dropped R and produced 0xGGBBFFFF-shaped output
+     * (e.g. red 0xF800 -> 0x0000FFFF, alpha byte 0x00), so every assertion
+     * below fails against it. */
+    assert(gfx_argb8888_from_rgb565(0xF800U) == 0xFFFF0000U); /* opaque red */
+    assert(gfx_argb8888_from_rgb565(0x07E0U) == 0xFF00FF00U); /* opaque green */
+    assert(gfx_argb8888_from_rgb565(0x001FU) == 0xFF0000FFU); /* opaque blue */
+    assert(gfx_argb8888_from_rgb565(0xFFFFU) == 0xFFFFFFFFU); /* white */
+    assert(gfx_argb8888_from_rgb565(0x0000U) == 0xFF000000U); /* black */
+    assert(gfx_argb8888_from_rgb565(0x8410U) == 0xFF848284U); /* replication */
+    for (uint32_t i = 0U; i < 65536U; ++i) {
+        uint16_t colour = (uint16_t)i;
+        uint32_t argb = gfx_argb8888_from_rgb565(colour);
+        uint32_t rgba = gfx_rgba8888_from_rgb565(colour);
+        unsigned int r5 = ((unsigned int)colour >> 11) & 0x1FU;
+        unsigned int g6 = ((unsigned int)colour >> 5) & 0x3FU;
+        unsigned int b5 = (unsigned int)colour & 0x1FU;
+        unsigned int r8 = (r5 << 3) | (r5 >> 2);
+        unsigned int g8 = (g6 << 2) | (g6 >> 4);
+        unsigned int b8 = (b5 << 3) | (b5 >> 2);
+        assert(((argb >> 24) & 0xFFU) == 0xFFU); /* A == 0xFF */
+        assert(((argb >> 16) & 0xFFU) == r8);   /* R in bits 23..16 */
+        assert(((argb >> 8) & 0xFFU) == g8);    /* G in bits 15..8 */
+        assert((argb & 0xFFU) == b8);           /* B in bits 7..0 */
+        /* Rotate-right consistency with the RGBA form. */
+        assert(argb == ((rgba >> 8) | 0xFF000000U));
+    }
+}
+
 static void test_arena(void) {
     /* _Alignas(8) makes the byte-count assertions deterministic: the arena
      * aligns every allocation, so the counts below assume the 8-byte case.
@@ -236,6 +270,7 @@ int main(void) {
     test_fx_map();
     test_isqrt64();
     test_colour_conversion();
+    test_argb8888_from_rgb565_exhaustive();
     test_arena();
     test_arena_calloc();
     test_rect_geometry();
