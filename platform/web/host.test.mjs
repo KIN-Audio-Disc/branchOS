@@ -208,6 +208,32 @@ test('text/blit are warn-once local no-ops that leave pixels alone', async () =>
     }
 });
 
+/* resource_register joined the surface after this host was written: the device
+ * registers LOD resources (wasm_engine.c) and the starter sketch declares them,
+ * so providing it is what lets a current sketch instantiate at all. It gets the
+ * same treatment as text/blit - a viewer-side op with no local consumer - so it
+ * must warn once and declare nothing. Asserted rather than assumed: the suite
+ * passing only proves instantiation succeeded, not that the no-op is a no-op. */
+test('resource_register is a warn-once local no-op that touches no pixels', () => {
+    resetImportWarnings();
+    const warnings = [];
+    const orig = console.warn;
+    console.warn = (m) => warnings.push(String(m));
+    try {
+        const fb = new Framebuffer();
+        const imports = createPlayerImports(fb);
+        const before = fb.at(50, 50);
+        // id, kind, format, lod_count, lods_ptr - no guest memory to read locally.
+        imports.player.resource_register(1, 0, 0, 2, 0);
+        imports.player.resource_register(1, 0, 0, 2, 0);
+        assert.equal(fb.at(50, 50), before, 'registering must not touch pixels');
+        assert.equal(warnings.length, 1, 'warn once, not once per call');
+        assert.match(warnings[0], /viewer/);
+    } finally {
+        console.warn = orig;
+    }
+});
+
 test('blank sketch builds, instantiates, and paints nothing', async () => {
     const bytes = cc(
         path.join(ROOT, 'sketches/blank/sketch.c'),
