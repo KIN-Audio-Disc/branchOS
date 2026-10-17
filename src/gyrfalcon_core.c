@@ -135,7 +135,11 @@ uint32_t gfx_rgba8888_from_rgb565(uint16_t colour) {
 }
 
 uint32_t gfx_argb8888_from_rgb565(uint16_t colour) {
-    return (gfx_rgba8888_from_rgb565(colour) << 8) | 0xFFU; /* 0xAARRGGBB */
+    /* 0xAARRGGBB: rotate the 0xRRGGBBAA value right by 8 and force alpha
+     * to 0xFF (the low byte of the RGBA form is already 0xFF, so this is
+     * the rotate-right inverse of the old left shift, which dropped R and
+     * produced 0xGGBBFFFF-shaped output). */
+    return (gfx_rgba8888_from_rgb565(colour) >> 8) | 0xFF000000U;
 }
 
 /* ------------------------------------------------------------------ */
