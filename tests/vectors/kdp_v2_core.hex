@@ -1,0 +1,15 @@
+# KDP v2 conformance vector — COPY, do not edit.
+#
+# Source: kin-engines, gyrfalcon/ops/vectors/kdp_v2_core.hex (tag v0.5.0), which
+# owns the op table (gyrfalcon/ops/ops.json). tests/test_kdp_encoder.c builds this
+# scene with this repo's encoder and requires these exact bytes, so a disagreement
+# is a red test rather than a mismatch discovered on a panel.
+#
+# Scene: clear, fill_rect, circle, line, text, clip, fill_rect, clip_reset,
+#        fill_rect, end_frame(crc16). Header 6 B, CRC-16/CCITT-FALSE, LE fields.
+02 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00
+28 00 00 f8 04 78 00 78 00 28 00 e0 07 05 0a 00
+0a 00 c8 00 64 00 01 1f 00 06 14 00 c8 00 00 01
+ff ff 07 4b 49 4e 20 6f 70 73 40 00 00 00 00 78
+00 78 00 02 00 00 00 00 f0 00 f0 00 08 42 41 02
+c8 00 c8 00 14 00 14 00 e0 ff 00 0b 14

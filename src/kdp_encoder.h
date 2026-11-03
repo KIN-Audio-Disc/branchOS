@@ -36,6 +36,7 @@ typedef struct {
     uint8_t *buffer;
     size_t capacity;
     size_t length;
+    uint8_t frame_seq;
     bool overflow;
 } kdp_encoder_t;
 
@@ -46,8 +47,16 @@ typedef struct {
  */
 void kdp_encoder_init(kdp_encoder_t *encoder, uint8_t *buffer, size_t capacity);
 
-/* Rewind to an empty frame and clear the sticky overflow flag. */
+/* Rewind and start a new frame: writes the KDP v2 6-byte header (version,
+ * frame_seq, chunk 0 of 1, flags 0, reserved 0) and advances `frame_seq`.
+ * Clears the sticky overflow flag. A capacity smaller than the header leaves
+ * the encoder permanently in overflow, exactly as a NULL buffer does. */
 void kdp_encoder_reset(kdp_encoder_t *encoder);
+
+/* Set the frame counter the next reset() writes. The counter is informational
+ * (the transport's per-chunk seq governs reassembly); set it when a caller
+ * wants the two numbering schemes to line up. */
+void kdp_encoder_set_frame_seq(kdp_encoder_t *encoder, uint8_t frame_seq);
 
 /* False once any write has failed to fit. */
 bool kdp_encoder_ok(const kdp_encoder_t *encoder);
@@ -110,7 +119,14 @@ bool kdp_encode_res_evict(kdp_encoder_t *encoder, uint16_t resource_id);
 bool kdp_encode_font_face(kdp_encoder_t *encoder, uint8_t font_id, uint8_t flags, uint16_t weight,
                           uint8_t fallback_font_id, const char *family, size_t family_bytes);
 
-/* Terminates the display list. A frame without it is incomplete and dropped. */
+/*
+ * Terminates the display list: the opcode plus the CRC-16/CCITT-FALSE of every
+ * payload byte between the frame header and this opcode. A frame without it is
+ * incomplete and dropped; a frame whose CRC does not match is corrupt and must
+ * be dropped too rather than rendered. In v1 this op had no payload - if a
+ * caller was collecting frames that end at the opcode, they end three bytes
+ * later now.
+ */
 bool kdp_encode_end_frame(kdp_encoder_t *encoder);
 
 /*

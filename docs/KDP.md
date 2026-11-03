@@ -58,13 +58,50 @@ little-endian keeps the decoder trivial and unambiguous on every target.
 Little-endian throughout. Colours are RGB565. Coordinates are signed 16-bit and
 may fall outside the canvas — clients clip, as the on-device GPU does.
 
+### 3.0 Frame header (v2)
+
+Every display list begins with a 6-byte header, and ends with an `END_FRAME`
+that carries a CRC over everything in between:
+
+```
+u8 version      2
+
+u8 frame_seq    the codec's frame counter (informational; see 3.3)
+u8 chunk_index  0 — the codec does not slice
+
+u8 chunk_count  1
+
+u8 flags        0
+
+u8 reserved     0
+```
+
+`version` is why this exists. Until v2 the version was a compile-time constant
+both ends had to agree on out of band, so a mismatched client misparsed byte 0
+of the first opcode with no way to notice. Now byte 0 says which wire this is.
+
+The CRC is **CRC-16/CCITT-FALSE** (poly `0x1021`, init `0xFFFF`, no reflection,
+no final xor) over every payload byte from the end of the header up to and
+excluding the `END_FRAME` opcode. Known answer: `0x29B1` for `"123456789"`.
+
+**Validation order is part of the contract.** A client walks the op list computing
+payload sizes and draws nothing, checks the CRC, and only then renders. A frame
+that is truncated or corrupt must leave the framebuffer byte-identical —
+"rejected" and "half drawn" are indistinguishable to a user looking at a panel.
+
+The authoritative op table is **not** in this repository: it is
+`gyrfalcon/ops/ops.json` in `kin-engines`, with a committed byte vector at
+`gyrfalcon/ops/vectors/`. `tests/vectors/kdp_v2_core.hex` here is a copy, and
+`tests/test_kdp_encoder.c` builds the same scene with this encoder and requires
+the exact same bytes.
+
 ### 3.1 Opcodes
 
 Payload lengths are given in bytes, excluding the opcode byte itself.
 
 | Op | Name | Len | Payload |
 |---|---|---:|---|
-| `0x00` | `END_FRAME` | 0 | — |
+| `0x00` | `END_FRAME` | 2 | `u16` crc16 (see 3.0) |
 | `0x01` | `CLEAR` | 2 | `u16` colour |
 | `0x02` | `RECT` | 10 | `i16` x, y · `u16` w, h, colour |
 | `0x03` | `RECT_ROUND` | 11 | as `RECT` + `u8` radius |
@@ -100,9 +137,34 @@ All additions after v1 go in the extension range. `kdp_op_payload_length()` in
 [`src/kdp_protocol.h`](../src/kdp_protocol.h) is the shared implementation of
 this walk and is the one function a client port must match exactly.
 
+> **OPEN — the extension range and the v2 table disagree (2026-11-02).** While
+> this document was being written the authoritative table (`ops.json` v2) claimed
+> `0xC0`/`0xC1` for `INPUT_DESC`/`INPUT_STATE`, and it also closed the wire: an
+> unknown opcode cannot be skipped, because payload length is not self-describing.
+> That is the opposite of the rule above. Both designs are defensible and they
+> cannot both be true:
+>
+> 1. **Keep the extension range** and carve the input ops out of it (they move to
+>    `0xC0`-as-`INPUT_*` only by convention, or to fresh opcodes above `0xC2`).
+>    Cost: a decoder must still learn every op's length, so the range buys
+>    forward-compatibility only for clients that were written to skip blind.
+> 2. **Adopt the closed wire** (the kin-engines rule): `0xC0`–`0xFF` stops being a
+>    free space, adding an op becomes a decoder-visible change, and the version
+>    byte becomes the only compatibility lever. Cost: a firmware update to the
+>    mirror for every new primitive, which is cheap here because the browser host
+>    ships with the firmware image.
+>
+> Nothing in the shipped image emits an extension opcode (`kdp_encode_extension`
+> has no production caller), so this is a decision, not a migration. Until it is
+> made, this document is deliberately the only place the two rules are both
+> written down.
+
 ### 3.3 Transport framing
 
-Each BLE notification carries a 4-byte header, ~1.6% of a 247-byte MTU:
+The frame header (3.0) describes the **codec's** view of one display list, which
+is never sliced: `chunk_index`/`chunk_count` are always `0`/`1`. Slicing for the
+link is the transport's business and uses its own 4-byte per-notification header,
+~1.6% of a 247-byte MTU:
 
 ```
 u8 frame_seq     increments per frame, wraps
@@ -111,13 +173,19 @@ u8 chunk_count   known up front; the encoder completes a frame before any of it 
 u8 flags         bit 0 = FINAL
 ```
 
+Two layers, two counters: the transport's `frame_seq` is authoritative for
+reassembly, and the frame header's copy is informational. A frame is accepted for
+shipping only if `kdp_encoder_ok()` — an overflowing arena drops the whole frame
+rather than sending a truncated display list.
+
 A client accumulates chunks for one `frame_seq`. **If a chunk arrives whose seq
 differs from the partial frame in hand, that partial frame is discarded.** That
 single rule is what makes a dropped chunk cost exactly one frame, and what makes
 the drop-stale policy safe: abandoned chunks can never blend into the next frame.
 
 Render only on `FINAL`. A frame without a trailing `END_FRAME` is incomplete and
-must be discarded.
+must be discarded — and in v2, so must a frame whose trailing CRC does not cover
+its payload.
 
 ## 4. Progressive images
 

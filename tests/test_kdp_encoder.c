@@ -45,20 +45,23 @@ static void test_primitive_sizes_match_the_documented_wire_format(void) {
     kdp_encoder_t encoder;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE);
     assert(kdp_encode_clear(&encoder, 0x1234U));
-    assert(kdp_encoder_length(&encoder) == 3U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 3U);
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_circle(&encoder, -12, 240, 48U, 0xF800U));
-    assert(kdp_encoder_length(&encoder) == 9U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 9U);
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_rect(&encoder, 0, 0, 240U, 240U, 0U));
-    assert(kdp_encoder_length(&encoder) == 11U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 11U);
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_end_frame(&encoder));
-    assert(kdp_encoder_length(&encoder) == 1U);
+    /* v2: END_FRAME carries the u16 CRC, so the op is three bytes. */
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 3U);
 }
 
 static void test_little_endian_field_order(void) {
@@ -68,23 +71,29 @@ static void test_little_endian_field_order(void) {
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_circle(&encoder, -2, 258, 0x0102U, 0xBEEFU));
 
-    assert(buffer[0] == (uint8_t)KDP_OP_CIRCLE);
-    assert(buffer[1] == 0xFEU && buffer[2] == 0xFFU); /* -2 */
-    assert(buffer[3] == 0x02U && buffer[4] == 0x01U); /* 258 */
-    assert(buffer[5] == 0x02U && buffer[6] == 0x01U); /* radius */
-    assert(buffer[7] == 0xEFU && buffer[8] == 0xBEU); /* colour */
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 0U] == (uint8_t)KDP_OP_CIRCLE);
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U] == 0xFEU &&
+           buffer[KDP_FRAME_HEADER_SIZE + 2U] == 0xFFU); /* -2 */
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 3U] == 0x02U &&
+           buffer[KDP_FRAME_HEADER_SIZE + 4U] == 0x01U); /* 258 */
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 5U] == 0x02U &&
+           buffer[KDP_FRAME_HEADER_SIZE + 6U] == 0x01U); /* radius */
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 7U] == 0xEFU &&
+           buffer[KDP_FRAME_HEADER_SIZE + 8U] == 0xBEU); /* colour */
 }
 
 static void test_overflow_is_sticky_and_leaves_the_buffer_short(void) {
-    uint8_t buffer[12];
+    /* 6 header + 3 clear + 9 circle == 18, so 19 leaves room for exactly those
+     * and one byte short of another op. */
+    uint8_t buffer[19];
     kdp_encoder_t encoder;
     size_t length_at_overflow;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_clear(&encoder, 0U)); /* 3 */
-    assert(kdp_encode_circle(&encoder, 0, 0, 1U, 0U)); /* 9 -> exactly full */
+    assert(kdp_encode_circle(&encoder, 0, 0, 1U, 0U)); /* 9 -> 18 of 19 */
     assert(kdp_encoder_ok(&encoder));
-    assert(kdp_encoder_length(&encoder) == 12U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 12U);
 
     assert(!kdp_encode_clear(&encoder, 0U));
     assert(!kdp_encoder_ok(&encoder));
@@ -93,12 +102,12 @@ static void test_overflow_is_sticky_and_leaves_the_buffer_short(void) {
     /* Sticky: a later write that *would* fit must still be refused, otherwise
      * the frame would silently lose only its middle. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(kdp_encode_rect(&encoder, 0, 0, 1U, 1U, 0U)); /* 11 of 12 */
-    assert(!kdp_encode_clear(&encoder, 0U));             /* needs 3, only 1 left */
-    assert(!kdp_encode_end_frame(&encoder));             /* needs 1, would fit */
+    assert(kdp_encode_rect(&encoder, 0, 0, 1U, 1U, 0U)); /* 6 + 11 = 17 of 19 */
+    assert(!kdp_encode_clear(&encoder, 0U));             /* needs 3, only 2 left */
+    assert(!kdp_encode_end_frame(&encoder));             /* needs 3, cannot fit */
     assert(!kdp_encoder_ok(&encoder));
-    assert(kdp_encoder_length(&encoder) == 11U);
-    assert(length_at_overflow == 12U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 11U);
+    assert(length_at_overflow == KDP_FRAME_HEADER_SIZE + 12U);
 }
 
 static void test_text_is_clamped_and_self_describing(void) {
@@ -113,13 +122,13 @@ static void test_text_is_clamped_and_self_describing(void) {
      * where kdp_op_payload_length() reads it. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_text(&encoder, 10, 20, 0U, 16U, 0U, oversized, sizeof oversized));
-    assert(buffer[9] == 255U);
-    assert(kdp_encoder_length(&encoder) == 10U + 255U);
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 9U] == 255U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 10U + 255U);
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_text(&encoder, 0, 0, 0U, 8U, 0U, NULL, 99U));
-    assert(buffer[9] == 0U);
-    assert(kdp_encoder_length(&encoder) == 10U);
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 9U] == 0U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 10U);
 }
 
 static void test_extension_opcodes_are_rejected_outside_their_range(void) {
@@ -134,9 +143,9 @@ static void test_extension_opcodes_are_rejected_outside_their_range(void) {
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_extension(&encoder, 0xC5U, payload, sizeof payload));
-    assert(buffer[0] == 0xC5U);
-    assert(buffer[1] == 4U);
-    assert(kdp_encoder_length(&encoder) == 6U);
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 0U] == 0xC5U);
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U] == 4U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 6U);
 }
 
 /*
@@ -150,7 +159,7 @@ static void test_decoder_can_walk_every_opcode(void) {
     uint8_t resource[16];
     uint8_t extension[3] = {9U, 9U, 9U};
     kdp_encoder_t encoder;
-    size_t cursor = 0U;
+    size_t cursor;
     size_t total;
     unsigned int ops_seen = 0U;
     bool saw_end = false;
@@ -179,6 +188,8 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(kdp_encoder_ok(&encoder));
 
     total = kdp_encoder_length(&encoder);
+    /* The header is not an op: a decoder steps over it before walking. */
+    cursor = KDP_FRAME_HEADER_SIZE;
     while (cursor < total) {
         uint8_t opcode = buffer[cursor];
         size_t payload_length = 0U;
@@ -198,6 +209,172 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(ops_seen == 16U);
 }
 
+/* ---- KDP v2 framing ---------------------------------------------------- */
+
+static void test_frame_header_is_on_the_wire(void) {
+    uint8_t buffer[32];
+    uint8_t tiny[4];
+    kdp_encoder_t encoder;
+    kdp_encoder_t small;
+
+    /* v1 kept the version out of band; v2 puts it in byte 0, where a decoder
+     * that does not recognise the wire can see it before misparsing an opcode. */
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    assert(buffer[KDP_FRAME_HDR_VERSION] == 2U);
+    assert(buffer[KDP_FRAME_HDR_VERSION] == (uint8_t)KDP_VERSION);
+    assert(buffer[KDP_FRAME_HDR_FRAME_SEQ] == 0U);
+    assert(buffer[KDP_FRAME_HDR_CHUNK_INDEX] == 0U);
+    assert(buffer[KDP_FRAME_HDR_CHUNK_COUNT] == 1U);
+    assert(buffer[KDP_FRAME_HDR_FLAGS] == 0U);
+    assert(buffer[KDP_FRAME_HDR_RESERVED] == 0U);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE);
+
+    /* The counter advances per frame, and reset() rewrites the header. */
+    kdp_encoder_reset(&encoder);
+    assert(buffer[KDP_FRAME_HDR_FRAME_SEQ] == 1U);
+    kdp_encoder_set_frame_seq(&encoder, 200U);
+    kdp_encoder_reset(&encoder);
+    assert(buffer[KDP_FRAME_HDR_FRAME_SEQ] == 200U);
+
+    /* An arena smaller than the header is reported as overflow, not as a
+     * corrupt frame: nothing is written past the caller's buffer. */
+    kdp_encoder_init(&small, tiny, sizeof tiny);
+    assert(!kdp_encoder_ok(&small));
+    assert(kdp_encoder_length(&small) == 0U);
+}
+
+static void test_end_frame_crc_covers_the_payload(void) {
+    uint8_t buffer[64];
+    kdp_encoder_t encoder;
+    size_t end_offset;
+    uint16_t want;
+    uint16_t got;
+
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    assert(kdp_encode_clear(&encoder, 0x1234U));
+    assert(kdp_encode_circle(&encoder, 1, 2, 3U, 4U));
+    end_offset = kdp_encoder_length(&encoder);
+    assert(kdp_encode_end_frame(&encoder));
+
+    assert(buffer[end_offset] == (uint8_t)KDP_OP_END_FRAME);
+    got = (uint16_t)(buffer[end_offset + 1U] | ((uint16_t)buffer[end_offset + 2U] << 8));
+    want = kdp_crc16(&buffer[KDP_FRAME_HEADER_SIZE],
+                     end_offset - (size_t)KDP_FRAME_HEADER_SIZE);
+    assert(got == want);
+
+    /* Known-answer vector from the authoritative table (ops.json wire.encoding). */
+    assert(kdp_crc16((const uint8_t *)"123456789", 9U) == 0x29B1U);
+
+    /* One flipped payload byte must move the CRC: that is the whole point of
+     * carrying it, and a CRC that ignores the last byte would pass this test
+     * only if the flip landed on padding (there is none). */
+    buffer[KDP_FRAME_HEADER_SIZE + 1U] ^= 0xFFU;
+    assert(kdp_crc16(&buffer[KDP_FRAME_HEADER_SIZE],
+                     end_offset - (size_t)KDP_FRAME_HEADER_SIZE) != want);
+}
+
+/* ---- Cross-repo conformance --------------------------------------------
+ *
+ * tests/vectors/kdp_v2_core.hex is a byte-for-byte copy of the kin-engines
+ * vector of the same name (that repository owns the op table). This builds the
+ * same scene with THIS encoder and requires the same bytes; if the two ever
+ * disagree, one of the wire implementations is wrong and this fails here rather
+ * than on a panel.
+ */
+#ifndef KDP_VECTOR_PATH
+#define KDP_VECTOR_PATH "tests/vectors/kdp_v2_core.hex"
+#endif
+
+static int hex_digit(char ch) {
+    if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+    }
+    if (ch >= 'a' && ch <= 'f') {
+        return ch - 'a' + 10;
+    }
+    if (ch >= 'A' && ch <= 'F') {
+        return ch - 'A' + 10;
+    }
+    return -1;
+}
+
+static size_t parse_hex(const char *text, uint8_t *out, size_t capacity) {
+    const char *p = text;
+    size_t n = 0U;
+    int high = -1;
+
+    while (*p != '\0') {
+        int digit;
+        if (*p == '#') {
+            while (*p != '\0' && *p != '\n') {
+                ++p;
+            }
+            continue;
+        }
+        digit = hex_digit(*p);
+        ++p;
+        if (digit < 0) {
+            continue;
+        }
+        if (high < 0) {
+            high = digit;
+        } else {
+            if (n < capacity) {
+                out[n++] = (uint8_t)((high << 4) | digit);
+            }
+            high = -1;
+        }
+    }
+    return n;
+}
+
+static void test_frame_matches_the_engine_vector(void) {
+    static char raw[8192];
+    static uint8_t wanted[512];
+    uint8_t buffer[512];
+    kdp_encoder_t encoder;
+    FILE *handle;
+    size_t got;
+    size_t length;
+    size_t i;
+
+    handle = fopen(KDP_VECTOR_PATH, "r");
+    assert(handle != NULL);
+    {
+        size_t n = fread(raw, 1U, sizeof(raw) - 1U, handle);
+        raw[n] = '\0';
+    }
+    (void)fclose(handle);
+    got = parse_hex(raw, wanted, sizeof(wanted));
+    assert(got > (size_t)KDP_FRAME_HEADER_SIZE);
+
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    kdp_encoder_set_frame_seq(&encoder, 3U); /* the vector's frame_seq */
+    kdp_encoder_reset(&encoder);
+
+    assert(kdp_encode_clear(&encoder, 0x0841U));
+    assert(kdp_encode_rect(&encoder, 10, 20, 30U, 40U, 0xF800U));
+    assert(kdp_encode_circle(&encoder, 120, 120, 40U, 0x07E0U));
+    assert(kdp_encode_line(&encoder, 10, 10, 200, 100, 1U, 0x001FU));
+    assert(kdp_encode_text(&encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
+    assert(kdp_encode_clip(&encoder, 0, 0, 120U, 120U));
+    assert(kdp_encode_rect(&encoder, 0, 0, 240U, 240U, 0x4208U));
+    assert(kdp_encode_clip_reset(&encoder));
+    assert(kdp_encode_rect(&encoder, 200, 200, 20U, 20U, 0xFFE0U));
+    assert(kdp_encode_end_frame(&encoder));
+    assert(kdp_encoder_ok(&encoder));
+
+    length = kdp_encoder_length(&encoder);
+    assert(length == got);
+    for (i = 0U; i < length; ++i) {
+        if (buffer[i] != wanted[i]) {
+            printf("kdp vector mismatch at byte %zu: got %02x want %02x\n", i, buffer[i],
+                   wanted[i]);
+            assert(buffer[i] == wanted[i]);
+        }
+    }
+}
+
 int main(void) {
     test_null_encoder_is_refused_not_dereferenced();
     test_encoder_without_buffer_is_permanently_overflowed();
@@ -207,6 +384,9 @@ int main(void) {
     test_text_is_clamped_and_self_describing();
     test_extension_opcodes_are_rejected_outside_their_range();
     test_decoder_can_walk_every_opcode();
+    test_frame_header_is_on_the_wire();
+    test_end_frame_crc_covers_the_payload();
+    test_frame_matches_the_engine_vector();
     printf("kdp_encoder: all tests passed\n");
     return 0;
 }

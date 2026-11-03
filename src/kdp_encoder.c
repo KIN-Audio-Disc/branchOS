@@ -57,9 +57,17 @@ void kdp_encoder_init(kdp_encoder_t *encoder, uint8_t *buffer, size_t capacity) 
     }
     encoder->buffer = buffer;
     encoder->capacity = (buffer == NULL) ? 0U : capacity;
-    encoder->length = 0U;
+    encoder->frame_seq = 0U;
     /* No usable buffer is reported the same way as a frame that got too big. */
     encoder->overflow = (encoder->capacity == 0U);
+    kdp_encoder_reset(encoder);
+}
+
+void kdp_encoder_set_frame_seq(kdp_encoder_t *encoder, uint8_t frame_seq) {
+    if (encoder == NULL) {
+        return;
+    }
+    encoder->frame_seq = frame_seq;
 }
 
 void kdp_encoder_reset(kdp_encoder_t *encoder) {
@@ -67,7 +75,22 @@ void kdp_encoder_reset(kdp_encoder_t *encoder) {
         return;
     }
     encoder->length = 0U;
-    encoder->overflow = (encoder->capacity == 0U);
+    encoder->overflow = (encoder->capacity < (size_t)KDP_FRAME_HEADER_SIZE);
+    if (encoder->overflow) {
+        return;
+    }
+
+    /* The frame header is the encoder's, not the transport's: it describes the
+     * display list that follows, and it is what makes the version check a wire
+     * fact instead of an out-of-band assumption. */
+    encoder->buffer[KDP_FRAME_HDR_VERSION] = (uint8_t)KDP_VERSION;
+    encoder->buffer[KDP_FRAME_HDR_FRAME_SEQ] = encoder->frame_seq;
+    encoder->buffer[KDP_FRAME_HDR_CHUNK_INDEX] = 0U;
+    encoder->buffer[KDP_FRAME_HDR_CHUNK_COUNT] = 1U;
+    encoder->buffer[KDP_FRAME_HDR_FLAGS] = 0U;
+    encoder->buffer[KDP_FRAME_HDR_RESERVED] = 0U;
+    encoder->length = (size_t)KDP_FRAME_HEADER_SIZE;
+    encoder->frame_seq++;
 }
 
 bool kdp_encoder_ok(const kdp_encoder_t *encoder) {
@@ -275,11 +298,44 @@ bool kdp_encode_font_face(kdp_encoder_t *encoder, uint8_t font_id, uint8_t flags
     return true;
 }
 
+uint16_t kdp_crc16(const uint8_t *bytes, size_t count) {
+    uint16_t crc = 0xFFFFU;
+    size_t i;
+    int bit;
+
+    if (bytes == NULL) {
+        return crc;
+    }
+    for (i = 0U; i < count; ++i) {
+        crc ^= (uint16_t)((uint16_t)bytes[i] << 8);
+        for (bit = 0; bit < 8; ++bit) {
+            if ((crc & 0x8000U) != 0U) {
+                crc = (uint16_t)((uint16_t)(crc << 1) ^ 0x1021U);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
+        }
+    }
+    return crc;
+}
+
 bool kdp_encode_end_frame(kdp_encoder_t *encoder) {
-    if (!reserve(encoder, 1U)) {
+    size_t payload_length;
+    uint16_t crc;
+
+    if (encoder == NULL || encoder->overflow) {
+        return false;
+    }
+    /* The CRC covers what is already in the frame, after the header. Computed
+     * before the reserve so a rejected write cannot fold its own opcode in. */
+    payload_length = encoder->length - (size_t)KDP_FRAME_HEADER_SIZE;
+    crc = kdp_crc16(&encoder->buffer[KDP_FRAME_HEADER_SIZE], payload_length);
+
+    if (!reserve(encoder, 3U)) {
         return false;
     }
     put_u8(encoder, (uint8_t)KDP_OP_END_FRAME);
+    put_u16(encoder, crc);
     return true;
 }
 

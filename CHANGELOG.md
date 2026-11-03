@@ -1,5 +1,23 @@
 ## Unreleased
 
+### Changed
+
+- **KDP v2 framing: the version is on the wire, and frames carry a CRC.** Every
+  display list now starts with a 6-byte header (`version`, `frame_seq`,
+  `chunk_index`, `chunk_count`, `flags`, `reserved`) and ends with `END_FRAME`
+  carrying a CRC-16/CCITT-FALSE over the payload before it. Until now
+  `KDP_VERSION` was a compile-time constant both ends had to agree on, so a
+  mismatched client misparsed byte 0 of the first opcode and had no way to
+  notice; now it can refuse the frame instead. `kdp_op_payload_length()` reports
+  `END_FRAME` as 2 payload bytes, so decoders stay in step and the walk test
+  covers it. `kdp_encoder_reset()` writes the header and advances `frame_seq`
+  (`kdp_encoder_set_frame_seq()` to align it with the transport);
+  `kdp_crc16()` is shared so encoder and client cannot disagree by one constant.
+  The op table is not this repository's: it lives in `kin-engines`
+  (`gyrfalcon/ops/ops.json`), and `tests/vectors/kdp_v2_core.hex` is a
+  byte-for-byte copy of that repository's vector which the encoder test must
+  reproduce exactly. See [KDP](docs/KDP.md) §3.0.
+
 ### Added
 
 - **Browser sketch host (`platform/web/`).** Runs a wasm sketch against the same

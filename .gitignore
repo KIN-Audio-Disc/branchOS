@@ -11,6 +11,13 @@ compile_commands.json
 *.lst
 *.su
 
+# ...except the KDP wire vectors. Those are committed DATA, not toolchain output:
+# `tests/vectors/kdp_v2_core.hex` is the cross-repo conformance fixture copied
+# from kin-engines, and tests/test_kdp_encoder.c cannot run without it. The
+# broad *.hex rule above is for flash images and linker maps; a fixture that
+# silently vanished from a fresh clone would fail only in CI.
+!tests/vectors/*.hex
+
 # Dependency managers and local tool installations
 /.nsx/
 /.venv/

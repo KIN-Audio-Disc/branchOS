@@ -35,6 +35,31 @@
  *
  * All future additions go in the extension range. That rule is what keeps a v1
  * client working against a v5 device.
+ *
+ * KDP v2 (the authoritative op table lives in the kin-engines repository,
+ * `gyrfalcon/ops/ops.json`) changes the FRAMING only, and this is what makes a
+ * frame self-describing instead of relying on both ends agreeing out of band:
+ *
+ *   frame := header(6) op* END_FRAME(u16 crc16)
+ *   header := u8 version, u8 frame_seq, u8 chunk_index, u8 chunk_count,
+ *             u8 flags, u8 reserved
+ *
+ * Until v2 the version was not on the wire at all; it was a compile-time
+ * constant both ends had to agree on. Now byte 0 says which wire this is, and
+ * the CRC at the end of the frame says whether the payload survived the link.
+ * Every multi-byte field is little-endian and is written byte-wise, never by
+ * casting a struct at a buffer.
+ *
+ * The frame header's chunk_index/chunk_count describe the CODEC's view of a
+ * sliced frame; the template does not slice at that level, so the encoder
+ * always writes 0 of 1. Link-level slicing is the transport's own 4-byte
+ * per-chunk header (KDP_CHUNK_HEADER_SIZE), which is authoritative for
+ * reassembly. Two layers, two chunkings, no ambiguity about which governs what.
+ *
+ * Cross-repo conformance: `tests/vectors/kdp_v2_core.hex` is a byte-for-byte
+ * copy of the kin-engines vector of the same name, and the encoder test
+ * reproduces it exactly. If this file and that one disagree, one of them is
+ * wrong and the test says so.
  */
 #ifndef AP510_KDP_PROTOCOL_H
 #define AP510_KDP_PROTOCOL_H
@@ -43,8 +68,30 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Bumped only for a breaking change. Additive changes use extension opcodes. */
-#define KDP_VERSION 1U
+/* Bumped only for a breaking change. Additive changes use extension opcodes.
+ *
+ * v2: every frame now carries the 6-byte header below and an END_FRAME CRC. A
+ * v1 decoder cannot read a v2 frame (it would treat the version byte as an
+ * opcode), which is exactly why the version is now on the wire. */
+#define KDP_VERSION 2U
+
+/* Frame header, at the start of every display list:
+ *
+ *   version      KDP_VERSION.
+ *   frame_seq    the codec's frame counter (wraps at 256). Informational: the
+ *                transport's per-chunk seq is authoritative for reassembly.
+ *   chunk_index  0-based slice of the codec-level frame; always 0 here.
+ *   chunk_count  total slices at the codec level; always 1 here.
+ *   flags        reserved, 0 in v2.
+ *   reserved     reserved, 0 in v2.
+ */
+#define KDP_FRAME_HEADER_SIZE 6U
+#define KDP_FRAME_HDR_VERSION 0U
+#define KDP_FRAME_HDR_FRAME_SEQ 1U
+#define KDP_FRAME_HDR_CHUNK_INDEX 2U
+#define KDP_FRAME_HDR_CHUNK_COUNT 3U
+#define KDP_FRAME_HDR_FLAGS 4U
+#define KDP_FRAME_HDR_RESERVED 5U
 
 /* Panel geometry the protocol is specified against. Clients scale to fit. */
 #define KDP_CANVAS_WIDTH 240U
@@ -60,7 +107,7 @@
  */
 typedef enum {
     /* --- core drawing, 0x00-0x3F ------------------------------------- */
-    KDP_OP_END_FRAME = 0x00,  /* -                                              */
+    KDP_OP_END_FRAME = 0x00,  /* u16 crc16 over the payload before this op   */
     KDP_OP_CLEAR = 0x01,      /* u16 colour                                     */
     KDP_OP_RECT = 0x02,       /* i16 x, i16 y, u16 w, u16 h, u16 colour         */
     KDP_OP_RECT_ROUND = 0x03, /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 r   */
@@ -183,6 +230,10 @@ static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload,
 
     switch (opcode) {
     case KDP_OP_END_FRAME:
+        /* v2: the CRC covers every payload byte from the end of the 6-byte
+         * header up to (not including) this opcode. */
+        length = 2U;
+        break;
     case KDP_OP_CLIP_RESET:
         length = 0U;
         break;
@@ -238,6 +289,20 @@ static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload,
     *out_length = length;
     return true;
 }
+
+/*
+ * CRC-16/CCITT-FALSE over a frame payload: poly 0x1021, init 0xFFFF, no input
+ * or output reflection, no final xor. This is the CRC that END_FRAME carries in
+ * KDP v2, and it is defined by the wire's authoritative table
+ * (gyrfalcon/ops/ops.json, `wire.encoding.crc16` in kin-engines) rather than by
+ * this header — the known-answer vector is CRC("123456789") == 0x29B1.
+ *
+ * Exposed here, not as a static inline, because both the encoder that writes it
+ * and every future decoder must use one implementation: two CRC routines that
+ * disagree by one initialisation constant produce a wire that fails only on
+ * hardware.
+ */
+uint16_t kdp_crc16(const uint8_t *bytes, size_t count);
 
 /* Pack an 8-8-8 colour into the RGB565 the wire and panel both use. */
 static inline uint16_t kdp_rgb565(uint8_t red, uint8_t green, uint8_t blue) {
