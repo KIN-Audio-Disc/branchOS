@@ -40,6 +40,30 @@ make JLINK_ROOT=/path/to/JLink \
 `JLINK_LIB` may name the SEGGER runtime library explicitly when automatic
 discovery cannot locate it.
 
+## Audio codec and I2S0
+
+| Property | Value |
+| --- | --- |
+| Codec | TLV320AIC3204 |
+| Codec I2C address (7-bit) | `0x18` |
+| Codec MCLK | 12 MHz, from `I2S0_MCLK_OUT` (HFRC 48 MHz / 4) |
+| I2S0 role | master: BCLK, WCLK and SDATA are outputs |
+| Format | 16-bit stereo, standard I2S framing, 32 sclk per frame |
+| Sample rate | 48 000 Hz exact (NCO fractional divider); 46 875 Hz on the integer-only tap ladder |
+| Output | headphone drivers HPL/HPR, DAC routed at 0 dB |
+
+The codec is programmed by a fixed I2C register sequence and the I2S0 clock
+plan is integer arithmetic; both are proven on the host and neither touches a
+pin in the test. See [`docs/AUDIO.md`](AUDIO.md) for the register table, the
+clock derivation, the ring/event contract, and the list of things that are
+still unproven without hardware.
+
+Two hardware facts are deliberately *not* stated here because this repository
+does not establish them: which AP510DL pads carry the codec's I2C bus, MCLK,
+BCLK, WCLK and SDATA, and what the analog output is wired to. The driver
+reaches the hardware only through `aic3204_i2c_hal_t` and `i2s_out_hal_t`, so
+those pin assignments belong in a HAL implementation, not in this document.
+
 ## Flash safety model
 
 Before the first erase, `tools/ap510l_flash.py` verifies:

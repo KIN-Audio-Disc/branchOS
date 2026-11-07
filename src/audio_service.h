@@ -6,11 +6,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "aic3204_i2c.h"
+#include "i2s_out.h"
 #include "native_mailbox.h"
 
-#define AUDIO_SAMPLE_RATE_HZ 48000U
-#define AUDIO_DMA_FRAMES 128U
-#define AUDIO_CHANNELS 2U
+/* The output path is 16-bit stereo at 48 kHz; see docs/AUDIO.md for the
+ * arithmetic that makes that exact. */
+#define AUDIO_SAMPLE_RATE_HZ I2S_OUT_FS_HZ
+#define AUDIO_DMA_FRAMES ((uint32_t)I2S_OUT_HALF_FRAMES)
+#define AUDIO_CHANNELS I2S_OUT_CHANNELS
 
 typedef enum {
     AUDIO_SERVICE_OK = 0,
@@ -47,10 +51,33 @@ typedef struct {
     void *context;
 } mp3_backend_t;
 
+/* The AIC3204 + I2S0 output path. `init` runs the codec's I2C register
+ * sequence and then brings the I2S ring up; `ready` reports both halves, so a
+ * partially bound path can never claim to be ready. */
+typedef struct {
+    audio_service_status_t (*init)(void *context);
+    audio_service_status_t (*start)(void *context);
+    audio_service_status_t (*stop)(void *context);
+    size_t (*write)(void *context, const int16_t *interleaved_stereo, size_t frames);
+    bool (*ready)(void *context);
+    void *context;
+} aic3204_output_backend_t;
+
+/* State behind the built-in output backend. Owned by audio_service_t so the
+ * binder needs no allocation. */
+typedef struct {
+    i2s_out_t *ring;
+    const aic3204_i2c_hal_t *codec_i2c;
+    bool codec_initialised;
+    bool started;
+} aic3204_output_ctx_t;
+
 typedef struct {
     auda1777_backend_t codec;
     pdm_backend_t microphones;
     mp3_backend_t mp3;
+    aic3204_output_backend_t output;
+    aic3204_output_ctx_t output_ctx;
     uint32_t i2s_dma_events;
     uint32_t pdm_dma_events;
     uint32_t usb_events;
@@ -60,6 +87,19 @@ void audio_service_init(audio_service_t *service);
 void audio_service_bind_auda1777(audio_service_t *service, const auda1777_backend_t *backend);
 void audio_service_bind_pdm(audio_service_t *service, const pdm_backend_t *backend);
 void audio_service_bind_mp3(audio_service_t *service, const mp3_backend_t *backend);
+void audio_service_bind_aic3204_output(audio_service_t *service,
+                                       const aic3204_output_backend_t *backend);
+
+/* Bind the built-in AIC3204/I2S0 backend over `ring` and the codec's I2C
+ * vtable. `ring` must already have been initialised with its I2S vtable
+ * (i2s_out_init). The service keeps only pointers; `ring` and `codec_i2c` must
+ * outlive it. */
+audio_service_status_t audio_service_attach_i2s_output(audio_service_t *service, i2s_out_t *ring,
+                                                       const aic3204_i2c_hal_t *codec_i2c);
+
+/* Bring the bound output path up (codec sequence, then the I2S ring). */
+audio_service_status_t audio_service_start_output(audio_service_t *service);
+
 void audio_service_process_native_event(audio_service_t *service, const native_event_t *event);
 bool audio_service_hardware_ready(const audio_service_t *service);
 

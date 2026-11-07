@@ -68,6 +68,23 @@ else()
         "catalog_mount: pica header not found; using the mirrored wire constants")
 endif()
 
+add_executable(test_aic3204_regs
+    "${PROJECT_ROOT}/src/aic3204_i2c.c"
+    "${PROJECT_ROOT}/tests/host/test_aic3204_regs.c"
+)
+target_include_directories(test_aic3204_regs PRIVATE "${PROJECT_ROOT}/src")
+
+# The ring test also proves the audio_service binder and its readiness rule, so
+# it links the mailbox and the service alongside the I2S driver.
+add_executable(test_i2s_ring
+    "${PROJECT_ROOT}/src/i2s_out.c"
+    "${PROJECT_ROOT}/src/aic3204_i2c.c"
+    "${PROJECT_ROOT}/src/audio_service.c"
+    "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/tests/host/test_i2s_ring.c"
+)
+target_include_directories(test_i2s_ring PRIVATE "${PROJECT_ROOT}/src")
+
 add_executable(test_catalog_mount
     "${PROJECT_ROOT}/src/catalog_mount.c"
     "${PROJECT_ROOT}/tests/host/test_catalog_mount.c"
@@ -113,6 +130,8 @@ set(HOST_TEST_TARGETS
     test_library_manager
     test_kdp_encoder
     test_kdp_transport
+    test_aic3204_regs
+    test_i2s_ring
     test_catalog_mount
     test_wsf_timer
     test_wsf_os
@@ -158,6 +177,8 @@ add_test(NAME native_mailbox COMMAND test_native_mailbox)
 add_test(NAME library_manager COMMAND test_library_manager)
 add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
 add_test(NAME kdp_transport COMMAND test_kdp_transport)
+add_test(NAME aic3204_regs COMMAND test_aic3204_regs)
+add_test(NAME i2s_ring COMMAND test_i2s_ring)
 add_test(NAME catalog_mount COMMAND test_catalog_mount)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)

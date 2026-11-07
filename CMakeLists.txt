@@ -151,10 +151,12 @@ if(AP510_ENABLE_BLE)
     )
 else()
     target_sources(ap510dl_template PRIVATE
+        src/aic3204_i2c.c
         src/audio_service.c
         src/creative_runtime.c
         src/default_sketch.c
         src/display_service.c
+        src/i2s_out.c
         src/kdp_encoder.c
         src/kdp_stream.c
         src/kdp_transport.c
