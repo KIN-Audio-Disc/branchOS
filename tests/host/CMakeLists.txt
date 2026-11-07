@@ -123,6 +123,37 @@ target_include_directories(test_wsf_os PRIVATE
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
 
+# littlefs (third_party/littlefs, upstream v2.9.3) plus the storage layer that
+# drives it. LFS_NO_MALLOC is the property under test, not a build preference:
+# every buffer littlefs would allocate is a static in src/storage_lfs.c, so
+# lfs.c and storage_lfs.c must be compiled with the same configuration. The
+# vendored sources are compiled as they shipped — no extra warning flags, since
+# a change to make them "clean" would be a change to the vendored copy.
+set(AP510_LITTLEFS_DIR "${PROJECT_ROOT}/third_party/littlefs")
+add_library(host_littlefs STATIC
+    "${AP510_LITTLEFS_DIR}/lfs.c"
+    "${AP510_LITTLEFS_DIR}/lfs_util.c"
+    "${PROJECT_ROOT}/src/storage_lfs.c"
+)
+target_include_directories(host_littlefs PUBLIC
+    "${AP510_LITTLEFS_DIR}"
+    "${PROJECT_ROOT}/src"
+)
+target_compile_definitions(host_littlefs PUBLIC
+    LFS_NO_MALLOC=1
+    LFS_NO_DEBUG=1
+    LFS_NO_WARN=1
+    LFS_NO_ERROR=1
+)
+add_executable(test_storage_lfs
+    "${PROJECT_ROOT}/tests/host/test_storage_lfs.c"
+)
+target_link_libraries(test_storage_lfs PRIVATE host_littlefs)
+add_executable(test_storage_powercut
+    "${PROJECT_ROOT}/tests/host/test_storage_powercut.c"
+)
+target_link_libraries(test_storage_powercut PRIVATE host_littlefs)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_bond_store_format
@@ -135,6 +166,8 @@ set(HOST_TEST_TARGETS
     test_catalog_mount
     test_wsf_timer
     test_wsf_os
+    test_storage_lfs
+    test_storage_powercut
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -182,3 +215,5 @@ add_test(NAME i2s_ring COMMAND test_i2s_ring)
 add_test(NAME catalog_mount COMMAND test_catalog_mount)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
+add_test(NAME storage_lfs COMMAND test_storage_lfs)
+add_test(NAME storage_powercut COMMAND test_storage_powercut)

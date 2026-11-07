@@ -24,6 +24,31 @@ option(AP510_PRESERVE_BLE_FLASH
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
 
+# ---- littlefs on a block device (docs/STORAGE.md) ----
+#
+# Vendored verbatim as third_party/littlefs (upstream v2.9.3, BSD-3-Clause).
+# LFS_NO_MALLOC is not a preference here: this template has no heap to give a
+# filesystem, so every cache littlefs would allocate is a static buffer in
+# src/storage_lfs.c. The block device arrives from the caller as a
+# kin_blockdev_io_t; the eMMC binding and the partition it lives in are a later
+# stage, so nothing below is wired to a physical device yet.
+set(AP510_LITTLEFS_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party/littlefs")
+add_library(ap510_littlefs STATIC
+    "${AP510_LITTLEFS_DIR}/lfs.c"
+    "${AP510_LITTLEFS_DIR}/lfs_util.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/storage_lfs.c"
+)
+target_include_directories(ap510_littlefs PUBLIC
+    "${AP510_LITTLEFS_DIR}"
+    "${CMAKE_CURRENT_LIST_DIR}/src"
+)
+target_compile_definitions(ap510_littlefs PUBLIC
+    LFS_NO_MALLOC=1
+    LFS_NO_DEBUG=1
+    LFS_NO_WARN=1
+    LFS_NO_ERROR=1
+)
+
 # Keep the edit/build cycle short. Change this cache value to a semicolon-
 # separated list (for example "activation;convolution;nnsupport") or to ALL
 # once the application needs more heliaCORE/CMSIS-NN operators.
@@ -180,6 +205,7 @@ endif()
 target_include_directories(ap510dl_template PRIVATE src)
 
 target_link_libraries(ap510dl_template PRIVATE
+    ap510_littlefs
     nsx::board_apollo510dL_evb
     nsx::runtime_core
     nsx::cmsis_nn
