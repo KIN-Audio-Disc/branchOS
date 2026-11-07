@@ -269,28 +269,44 @@ blit(i32 x, i32 y, i32 w, i32 h, i32 res, i32 alpha)
 before dereferencing. Skipping that would let a sketch read arbitrary firmware
 memory straight onto the wire.
 
+### Where row content comes from
+
+KDP carries the *drawing commands*; it does not carry the music. The content of
+a row — title, folded artist line, track number, duration — comes from the
+mounted catalog pack through [`src/catalog_mount.c`](../src/catalog_mount.c),
+which reads it in place through a storage vtable with no heap and no whole-pack
+read. See [CATALOG.md](CATALOG.md).
+
+The two paths meet at the `text` call: the row draw resolves a title from the
+pack, then issues `text` like any other draw, and the encoder mirrors it. KDP
+never sees the pack, and the pack never learns what the wire looks like — which
+is what keeps a 1.05 MB image and a 200-byte frame from having to negotiate.
+
 ## 7. Where this stands
 
 Implemented and tested:
 
-- Wire format, encoder, transport, stream, host tests (8/8 passing under
+- Wire format, encoder, transport, stream, host tests (9/9 passing under
   sanitizers), `display_service` tap, WASM host imports.
 - `circle` rasterises locally too — GPU via `nema_fill_circle`, otherwise a
   scanline span fallback.
 
 Not yet done, in dependency order:
 
-1. **BLE carriage.** No GATT characteristic ships KDP chunks yet. `kdp_stream`
+1. **Catalog rows on screen.** The mount and the wire both exist and neither
+   calls the other yet: `src/catalog_mount.c` is wired into the host test target
+   only, not into `ap510dl_template` ([CATALOG.md](CATALOG.md) §7).
+2. **BLE carriage.** No GATT characteristic ships KDP chunks yet. `kdp_stream`
    exposes `kdp_stream_next_chunk()` ready for a notify path.
-2. **Unified build.** *This is the blocker.* `CMakeLists.txt` puts
+3. **Unified build.** *This is the blocker.* `CMakeLists.txt` puts
    `AP510_ENABLE_BLE` and the creative runtime in an `if/else`, so BLE and
    WASM/display cannot currently exist in one image — and KDP needs both by
    definition. Resolving it means linking Cordio, NemaGFX, WAMR and FreeRTOS
    together and re-checking the SRAM budget against the 2 KiB of arenas and the
    115 KB framebuffer.
-3. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a
+4. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a
    `Canvas` renderer.
-4. **On-device text and images.** `TEXT` and `BLIT` are mirrored to clients but
+5. **On-device text and images.** `TEXT` and `BLIT` are mirrored to clients but
    not rasterised on the panel; that needs a glyph store and an image decoder.
-5. **Resource sender.** The encoder can emit `RES_*`, but nothing yet chooses
+6. **Resource sender.** The encoder can emit `RES_*`, but nothing yet chooses
    what to send or drives LOD escalation.

@@ -1,6 +1,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026, Ambiq
 cmake_minimum_required(VERSION 3.24)
+
+# Host-only entry point: `cmake --preset host-debug` builds the host unit tests
+# with the native compiler and never touches the ARM toolchain or the NSX
+# module registry. Everything below the guard is the firmware application.
+if(AP510_HOST_TESTS)
+    project(ap510dl_host_tests LANGUAGES C)
+    enable_testing()
+    add_subdirectory(tests/host)
+    return()
+endif()
+
 project(ap510dl_template LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")

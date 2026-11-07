@@ -1,0 +1,299 @@
+# CATALOG — mounting a pica pack on the device
+
+**Status:** data path only. `src/catalog_mount.c` opens a pack that is already in
+storage and hands a row draw its fields. There is no renderer, no dither and no
+UI here — that is the blit's job and a later stage's problem.
+
+The wire is pica v2, frozen in `kin-engines/pica/docs/FORMAT_V2.md`. That
+document is the authority; this one records what *this* repository does with it.
+
+---
+
+## 1. Where a pack comes from
+
+**This repository never generates a pack.** There is no packer here, no writer,
+no code path that emits catalog bytes. A pack is produced in `kin-engines/pica`
+by `tools/picapack/picapack.py` (deterministic master → pack) or through the
+authoring path in `tools/picauthor/picauthor.py` (SQLite master → JSONL review →
+pack). Both are host Python, both run elsewhere, both own the determinism
+proof.
+
+The template's job is the read side, and it is tested against one real image:
+`tests/host/fixtures/catalog.seed.pack`, a byte-identical copy of the seeded
+pack in pica's **working tree** — the one carrying the release-art amendment
+(`FORMAT_V2.md` §7.5). That is deliberately *not* what pica has committed yet;
+see [Provenance and ordering](#provenance-and-ordering), which is a pre-commit
+condition on this change rather than a footnote.
+
+| | |
+|---|---|
+| Bytes | 1,103,671 |
+| SHA-256 | `1224dbc812bcdc496295d8f5ebd610d9859b05f78d711662bb8afdb636a91277` |
+| Releases | 16 |
+| Records | 165 |
+| Strings | 261 |
+| Vocabulary / credit roles | 29 / 2 |
+| Release art entries | 16 |
+
+It is committed **DATA**, like `tests/vectors/kdp_v2_core.hex`, not toolchain
+output: the mount must be tested against the wire and not against a
+re-implementation of it. Git treats it as binary (`* text=auto` detects the NUL
+bytes and applies no eol conversion), so a checkout is byte-identical.
+
+Section layout of that image, as the mount reads it:
+
+| Section | Offset | Bytes |
+|---|---:|---:|
+| header | 0 | 48 |
+| vocabulary table | 48 | 272 |
+| credit-role table | 320 | 18 |
+| string table | 338 | 8,485 |
+| release art (table 580 + pixels 1,077,760) | 8,823 | 1,078,340 |
+| record section | 1,087,163 | 16,508 |
+
+Note the shape of that bill: the 165 records cost 16 KB and the 16 covers cost
+1.05 MB. Art is a release attribute, stored once per release, and it is the
+reason the image is large — not the music.
+
+### Provenance and ordering
+
+The fixture is pica's seeded pack **as of the uncommitted art amendment**, not
+pica's committed pack. Stated with measurements, because a golden that silently
+disagrees with the authority repo is worse than no golden:
+
+| | pica committed (`HEAD`) | pica working tree (this fixture) |
+|---|---|---|
+| `pica/fixtures/catalog.seed.pack` | 364,241 B | 1,103,671 B |
+| SHA-256 | `a1623ba1566362749e3ab464e77c3885d253d3fdf49810e88d8ebcbe2fbf4570` | `1224dbc812bcdc496295d8f5ebd610d9859b05f78d711662bb8afdb636a91277` |
+| release art section | absent (`records_off` == `strings_off + strings_bytes` == 8,823) | present, 16 entries at 8,823 |
+| `FORMAT_V2.md` §7.5 | absent | present |
+| records / strings / releases | 165 / 261 / 16 | 165 / 261 / 16 |
+
+**Ordering condition.** pica's art amendment (§7.5, `src/art.c`, `docs/ART.md`
+and the re-packed seeded pack) must be committed **no later than this change**.
+If pica instead drops or reshapes that amendment, the numbers above and the
+section table are wrong and the fixture must be re-derived.
+
+The reader itself is not pinned to either revision: an image with no art gap
+reports `art_count == 0`, and records are located from `records_off`, never from
+the art table — which is the same forward compatibility pica's §10 describes
+for an older reader meeting a newer image. So both packs mount; only the
+reported counts differ.
+
+Re-derive the fixture with pica's packer (never with anything in this repo),
+then re-run the gate:
+
+```bash
+cp ../kin-engines/pica/fixtures/catalog.seed.pack \
+   tests/host/fixtures/catalog.seed.pack
+shasum -a 256 tests/host/fixtures/catalog.seed.pack
+```
+
+`tests/host/test_catalog_mount.c` pins the image by size
+(`check(pack_size == 1103671u, ...)`), so a swapped fixture fails the gate
+instead of quietly changing what the numbers in this document mean.
+
+---
+
+## 2. What the storage vtable must provide
+
+`src/catalog_mount.h:110-114` — `kin_catalog_io_t`:
+
+```c
+typedef struct kin_catalog_io {
+  int (*read)(void *ctx, uint32_t addr, uint8_t *out, uint32_t len);
+  uint32_t (*capacity)(void *ctx);
+  void *ctx;
+} kin_catalog_io_t;
+```
+
+This is the V1 `kin_flash_io_t` shape reduced to the two calls a reader makes.
+`write`, `erase` and `erase_size` are deliberately **absent**: the mount is
+read-only, and a vtable that cannot write is a vtable that cannot corrupt the
+pack.
+
+What an implementation must honour:
+
+1. **Absolute addressing.** `addr` is a device address, not an image offset. The
+   mount adds its own `base`, so the same pack works at address 0 (a RAM fake),
+   at a partition offset, or in external QSPI.
+2. **Bounds honesty.** `capacity` must be the real addressable size. The mount
+   checks every read against both the validated image size and `capacity`, and
+   refuses rather than probing.
+3. **Failure is nonzero.** A failed read returns nonzero and the mount stops
+   with `KIN_CATALOG_ERR_IO`; it never retries and never invents bytes.
+4. **Small reads must be cheap.** Mounting the seeded pack plus reading its
+   first row costs **1,207 bytes in 539 calls** (measured, §5) — every call is
+   2 or 4 bytes of header, table length or core field. A vtable that opens an
+   SPI transaction per call will be slow; one that serves from a cache line or
+   a memory-mapped window is the right shape. This is a property of the
+   vtable's implementation, not of the mount, and the mount does not care which
+   it is.
+
+Because the pack is addressed only through this vtable, the *same* code runs
+over internal flash, external QSPI and a RAM fake. The host test binds a RAM
+fake and never a file (`tests/host/test_catalog_mount.c:21-58`); there is no
+`#ifdef` anywhere between them.
+
+---
+
+## 3. Mounting
+
+`kin_catalog_mount(kin_catalog_io_t io, uint32_t base, kin_catalog_t *cat)`
+(`src/catalog_mount.c:213-333`) validates before it exposes anything:
+
+1. the device is at least header-sized at `base`;
+2. magic is `PICA`;
+3. version is 2;
+4. header size is 48;
+5. header CRC32 over bytes `[0, 44)`;
+6. `flags` and `reserved` are zero;
+7. `vocab_off == 48` and the sections are ordered
+   (`vocab < roles < strings < records`);
+8. the declared image size fits inside the device's capacity;
+9. the string table's own `u32` count prefix agrees with the header, and every
+   entry walks to an end inside the record section;
+10. the release art table's count fits the gap it lives in.
+
+On success `*cat` holds offsets and counts. On **any** refusal `*cat` is zeroed
+first (`src/catalog_mount.c:230-232`), so a refused mount cannot leak a
+half-validated state into a later read: every reader below reports
+`KIN_CATALOG_ERR_UNMOUNTED` rather than reading whatever the device holds.
+
+### Refusal statuses
+
+| Status | Meaning |
+|---|---|
+| `KIN_CATALOG_ERR_IO` (-1) | the device's `read` returned nonzero |
+| `KIN_CATALOG_ERR_ARG` (-2) | NULL vtable, NULL `read`/`capacity`, NULL out with cap != 0 |
+| `KIN_CATALOG_ERR_MAGIC` (-3) | not a pack: magic bytes wrong |
+| `KIN_CATALOG_ERR_VERSION` (-4) | a pack, but not v2 |
+| `KIN_CATALOG_ERR_HEADER` (-5) | header size, flags, reserved or a count lies |
+| `KIN_CATALOG_ERR_TRUNCATED` (-6) | the device is shorter than the image claims |
+| `KIN_CATALOG_ERR_BOUNDS` (-7) | section offsets out of order, or a section runs past its neighbour |
+| `KIN_CATALOG_ERR_CRC` (-8) | header CRC mismatch |
+| `KIN_CATALOG_ERR_EMPTY` (-9) | well-formed, but zero records |
+| `KIN_CATALOG_ERR_UNMOUNTED` (-10) | nothing mounted: no record is reachable |
+| `KIN_CATALOG_ERR_SMALL` (-11) | caller buffer too small; nothing was written |
+| `KIN_CATALOG_ERR_MISSING` (-12) | no such record index or string id |
+
+`kin_catalog_status_name()` (`src/catalog_mount.c:172-204`) returns these as
+stable strings for logs and test output, and never returns NULL.
+
+---
+
+## 4. Reading a row
+
+`kin_catalog_row_at()` / `kin_catalog_first_row()` (`src/catalog_mount.c:402-482`)
+expose the fixed core (FORMAT_V2.md §6) — what every row draw needs and nothing
+more:
+
+| Field | Source | Note |
+|---|---|---|
+| `id` | core +0 | recording id |
+| `track_no` | core +12 | position within the release |
+| `duration_s` | core +14 | whole seconds |
+| `album_id` | core +18 | the release this track belongs to |
+| `title` | string `title_sid` | **canonical UTF-8** |
+| `line` | string `line_sid` | **the ASCII fold** |
+
+The line is the fold on purpose: the line is what a narrow font blits, and
+folding belongs on the write side where it is stored once rather than on every
+device that draws it.
+
+**No whole-pack read.** Records are variable length, so resolving record *n*
+walks *n* cores and their frame headers — each frame is skipped by its `u16`
+size, which is the format's forward-compatibility rule and also why an unknown
+frame id is never an error. Nothing is buffered beyond one 36-byte core.
+`kin_catalog_t` is **80 bytes** of offsets and counts for a 1,103,671-byte pack;
+the mount's only mutable state is `window`/`window_end`, the byte extent of the
+record it last resolved, so a caller can re-read that record's frames without
+walking again. It is a pair of offsets, not a copy.
+
+Text discipline, the same as every accessor in this family:
+
+- a `cap` that is too small returns `KIN_CATALOG_ERR_SMALL`, writes **not one
+  byte**, and still reports the needed length so the caller can size and retry;
+- `cap == 0` with a NULL buffer is the length query;
+- the mount never returns a pointer into the pack, and never allocates.
+
+---
+
+## 5. Purity and the measured budget
+
+`src/catalog_mount.c` contains no `malloc`, no `float` or `double`, no RNG, no
+clock read, no stdio, and **no libc call at all** — not even `memset`; the mount
+is zeroed by an explicit byte loop. The only includes are `catalog_mount.h`,
+`<stddef.h>` and `<stdint.h>`. Grep for it:
+
+```bash
+grep -nE 'malloc|calloc|realloc|float|double|rand|clock|stdio|printf|memset|memcpy' \
+  src/catalog_mount.c src/catalog_mount.h
+```
+
+Measured on the seeded pack (`./build/host-debug/tests/host/test_catalog_mount`):
+
+```
+catalog_mount: mount state = 80 bytes for a 1103671-byte pack
+catalog_mount: mount+first_row read 1207 of 1103671 bytes in 539 vtable calls
+```
+
+1,207 bytes is 0.11% of the image: the mount reads the header, the string-table
+lengths, and one record core. It never reads the art section, never reads the
+frame payloads, and never reads a record it was not asked for.
+
+---
+
+## 6. pica's header, consumed not vendored
+
+`src/catalog_mount.h` mirrors the v2 constants it needs (magic, version, header
+size, core size, art entry geometry) so the mount builds with no pica checkout
+at all. When `pica/pica.h` **is** on the include path — the submodule, or the
+sibling `kin-engines/pica/include` that `tests/host/CMakeLists.txt` probes for —
+the header is included and every mirrored value is `_Static_assert`ed against
+pica's. Drift on pica's side becomes a build failure here instead of a silent
+misparse.
+
+**Every assert is guarded by the macro it compares against**
+(`src/catalog_mount.h:62-98`), which is what makes the check safe against any
+pica revision rather than only the one in pica's working tree. pica's committed
+header declares the magic, version, header size and core size — those four are
+always cross-checked. It does **not** declare `PICA_ART_ENTRY_SIZE`,
+`PICA_ART_DESC_SIZE` or `PICA_ART_KIND_COUNT` (the art amendment is uncommitted,
+§1 above), so those three asserts compile only when pica declares them; an
+unguarded version of this header fails to build against a clean pica checkout.
+
+Nothing in pica is edited and no submodule pointer is touched: this is a
+consumer relationship in one direction only.
+
+---
+
+## 7. What this stage deliberately does not do
+
+- **No release art pixels.** The mount reports `art_count` (16) and the table's
+  position, but nothing decodes RGB444 yet. `pica_release_art_at` is the
+  reference for that accessor when a blit needs it.
+- **No frames beyond the core.** `ARTIST`, `CREDIT`, `LABEL`, `RELEASED`,
+  `ISRC`/`ISWC`, `TAGS`, `USER` are all skippable today; the core plus two
+  strings is what a row draw needs.
+- **No packer, no writer, no pack generation.** See §1.
+- **No dither, no render, no UI.** Dithering is the blit's single pass, and the
+  blit is not this stage.
+- **Not yet in the firmware image.** `src/catalog_mount.c` is wired into the
+  host test target only (`tests/host/CMakeLists.txt`). Adding it to
+  `ap510dl_template` is a one-line `target_sources` change once a caller exists;
+  it is not done here because the ARM build cannot be verified in this change.
+
+---
+
+## 8. Verification
+
+```bash
+cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-debug
+```
+
+`host-debug` configures `tests/host` with the native compiler, no ARM toolchain
+and no hardware (`CMakePresets.json`). The catalog test is `catalog_mount`
+(`tests/host/test_catalog_mount.c`): 74 checks over the seeded pack, the
+refusals and the RAM fake, printing what it measured so the numbers in §1 and §5
+can be re-derived from a transcript rather than trusted.

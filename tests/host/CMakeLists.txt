@@ -42,6 +42,47 @@ add_executable(test_kdp_transport
     "${PROJECT_ROOT}/tests/test_kdp_transport.c"
 )
 target_include_directories(test_kdp_transport PRIVATE "${PROJECT_ROOT}/src")
+
+# pica's reader contract is consumed, never vendored or edited. When the
+# submodule is on disk its header is put on the include path so
+# src/catalog_mount.h can cross-check every mirrored wire constant at compile
+# time; without it the mount builds against its own mirrored constants and
+# nothing else changes.
+set(AP510_PICA_INCLUDE_DIR "" CACHE PATH
+    "Directory holding pica/pica.h (kin-engines/pica/include)")
+if(NOT AP510_PICA_INCLUDE_DIR)
+    foreach(_pica_candidate
+            "${PROJECT_ROOT}/modules/pica/include"
+            "${PROJECT_ROOT}/../kin-engines/pica/include")
+        if(EXISTS "${_pica_candidate}/pica/pica.h")
+            set(AP510_PICA_INCLUDE_DIR "${_pica_candidate}")
+            break()
+        endif()
+    endforeach()
+endif()
+if(AP510_PICA_INCLUDE_DIR)
+    message(STATUS
+        "catalog_mount: cross-checking pica wire constants from ${AP510_PICA_INCLUDE_DIR}")
+else()
+    message(STATUS
+        "catalog_mount: pica header not found; using the mirrored wire constants")
+endif()
+
+add_executable(test_catalog_mount
+    "${PROJECT_ROOT}/src/catalog_mount.c"
+    "${PROJECT_ROOT}/tests/host/test_catalog_mount.c"
+)
+target_include_directories(test_catalog_mount PRIVATE "${PROJECT_ROOT}/src")
+if(AP510_PICA_INCLUDE_DIR)
+    target_include_directories(test_catalog_mount PRIVATE
+        "${AP510_PICA_INCLUDE_DIR}")
+endif()
+# The seeded pack is committed DATA (pica's shipped 16-release image), not
+# toolchain output: the test needs its path at compile time because CTest runs
+# from the build directory.
+target_compile_definitions(test_catalog_mount PRIVATE
+    CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack")
+
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
 add_executable(test_wsf_timer
@@ -72,6 +113,7 @@ set(HOST_TEST_TARGETS
     test_library_manager
     test_kdp_encoder
     test_kdp_transport
+    test_catalog_mount
     test_wsf_timer
     test_wsf_os
 )
@@ -116,5 +158,6 @@ add_test(NAME native_mailbox COMMAND test_native_mailbox)
 add_test(NAME library_manager COMMAND test_library_manager)
 add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
 add_test(NAME kdp_transport COMMAND test_kdp_transport)
+add_test(NAME catalog_mount COMMAND test_catalog_mount)
 add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
