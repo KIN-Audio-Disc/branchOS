@@ -96,9 +96,14 @@ if(AP510_PICA_INCLUDE_DIR)
 endif()
 # The seeded pack is committed DATA (pica's shipped 16-release image), not
 # toolchain output: the test needs its path at compile time because CTest runs
-# from the build directory.
+# from the build directory. The audio pack is the same kind of committed DATA —
+# a verbatim copy of pica's current pack, which is the one that declares audio
+# asset ids — and it is a SECOND fixture, never a replacement: the two exercise
+# different branches (docs/CATALOG.md §1).
 target_compile_definitions(test_catalog_mount PRIVATE
-    CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack")
+    CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack"
+    CATALOG_AUDIO_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.audio.pack"
+)
 
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
@@ -178,9 +183,23 @@ target_link_libraries(test_storage_nand_geometry PRIVATE host_littlefs)
 # host side; the ARM target does (CMakeLists.txt, ap510dl_template).
 add_executable(test_asset_store
     "${PROJECT_ROOT}/src/asset_store.c"
+    "${PROJECT_ROOT}/src/catalog_mount.c"
     "${PROJECT_ROOT}/tests/host/test_asset_store.c"
 )
 target_link_libraries(test_asset_store PRIVATE host_littlefs)
+# Part B of the asset test starts where a device starts: it mounts the
+# audio-carrying fixture, reads a record's AUDIO frame and takes the asset id
+# from the pack, then asks the store to resolve that id. That is why the mount
+# is linked here and why the fixture path is baked in — the id under test is the
+# catalogue's own, not one the test invented.
+target_include_directories(test_asset_store PRIVATE "${PROJECT_ROOT}/src")
+if(AP510_PICA_INCLUDE_DIR)
+    target_include_directories(test_asset_store PRIVATE
+        "${AP510_PICA_INCLUDE_DIR}")
+endif()
+target_compile_definitions(test_asset_store PRIVATE
+    CATALOG_AUDIO_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.audio.pack"
+)
 
 # The eMMC binding (src/storage_emmc.c) and the boot sequence that hangs off
 # it. The medium is a stub installed through kin_emmc_block_api_t, because a

@@ -15,6 +15,15 @@
  * committed pack (364,241 B, sha256 a1623ba1...4570, no art section). The size
  * check below is the pin: a swapped fixture fails here instead of quietly
  * changing what the reported counts mean.
+ *
+ * SECOND FIXTURE (section 8): tests/host/fixtures/catalog.audio.pack, a verbatim
+ * copy of pica's current pack — 676,888 B, sha256 6d614fa0...5488, 10 releases /
+ * 10 records, and ten NON-ZERO audio asset ids in both the core and the AUDIO
+ * frame. The two fixtures exist because they exercise different branches:
+ * the frozen golden has no AUDIO frame at all (codec NONE, audio_asset 0 — the
+ * "refuse playback, nothing was provisioned" branch), and the audio pack is the
+ * catalogue that actually ships (id -> bytes resolves). Neither is a live
+ * catalogue: the device reads /catalog.pica, these are host-only.
  */
 #include "catalog_mount.h"
 
@@ -94,6 +103,68 @@ static void check_text(const uint8_t *got, uint32_t got_len, const char *want,
     g_failures++;
     printf("catalog_mount: FAIL %s (got \"%.*s\", want \"%s\")\n", what,
            (int)got_len, (const char *)got, want);
+  }
+}
+
+/* ---- the AUDIO frame, read by the test (FORMAT_V2.md §6, §7.6) ----
+ *
+ * The mount exposes where a record lives (window/window_end) and not its
+ * frames: a frame walk belongs to whoever needs a frame. Reading it here, off
+ * the pack bytes, is what makes "this image declares audio" a measurement of
+ * the fixture rather than a claim borrowed from docs/CATALOG.md. */
+
+static uint16_t le16(const uint8_t *p) {
+  return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
+}
+
+static uint32_t le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+         ((uint32_t)p[3] << 24);
+}
+
+/* What one record says about its audio. `has_frame` 0 and every other field 0
+ * is the pre-audio state: no AUDIO frame, so codec NONE (AUDIO.md §4). */
+typedef struct rec_audio {
+  uint32_t core_asset;  /* core +30 */
+  uint32_t frame_asset; /* AUDIO payload +6 */
+  uint32_t sample_rate; /* AUDIO payload +2 */
+  uint16_t frames;
+  uint8_t codec;    /* 0 NONE, 1 MP3 */
+  uint8_t channels; /* 1 mono, 2 stereo */
+  int has_frame;
+} rec_audio_t;
+
+static void record_audio(const uint8_t *img, const kin_catalog_t *cat,
+                        rec_audio_t *out) {
+  uint32_t at;
+  uint16_t i;
+  memset(out, 0, sizeof(*out));
+  if (cat->window_end <= cat->window ||
+      cat->window_end - cat->window < 36u) {
+    return; /* no resolved record: report the pre-audio state */
+  }
+  out->core_asset = le32(img + cat->window + 30u);
+  out->frames = le16(img + cat->window + 34u);
+  at = cat->window + 36u;
+  for (i = 0u; i < out->frames; i++) {
+    uint16_t id;
+    uint16_t size;
+    if (at + 4u > cat->window_end) {
+      return;
+    }
+    id = le16(img + at);
+    size = le16(img + at + 2u);
+    if (at + 4u + size > cat->window_end) {
+      return; /* a frame that does not fit its record: stop, do not clamp */
+    }
+    if (id == 0x000Au && size == 10u) {
+      out->has_frame = 1;
+      out->codec = img[at + 4u];
+      out->channels = img[at + 5u];
+      out->sample_rate = le32(img + at + 6u);
+      out->frame_asset = le32(img + at + 10u);
+    }
+    at += 4u + (uint32_t)size;
   }
 }
 
@@ -252,6 +323,44 @@ int main(void) {
     }
   }
 
+  /* ---- 3b. the frozen golden's audio branch: pre-audio, and refused ----
+   *
+   * This is the branch a device is in before kin_provision.py runs, and it is
+   * the reason the seed pack is kept: the refusal is tested against a real
+   * image. Measured, not assumed: the golden carries NO AUDIO frame at all, so
+   * the state is codec NONE (AUDIO.md §4), not "MP3 with asset 0" — and the
+   * core's audio_asset is 0 in every record, which is the id-0 refusal. */
+  {
+    uint32_t with_frame = 0u;
+    uint32_t declares_audio = 0u;
+    uint32_t i;
+    for (i = 0u; i < cat.record_count; i++) {
+      rec_audio_t ra;
+      memset(&row, 0, sizeof(row));
+      row.title = title;
+      row.title_cap = (uint32_t)sizeof(title);
+      row.line = line;
+      row.line_cap = (uint32_t)sizeof(line);
+      check_status(kin_catalog_row_at(&cat, i, &row), KIN_CATALOG_OK,
+                   "census row walk");
+      record_audio(pack, &cat, &ra);
+      if (ra.has_frame != 0) {
+        with_frame++;
+      }
+      if (ra.core_asset != 0u) {
+        declares_audio++;
+      }
+    }
+    printf("catalog_mount: seed pack audio census: %" PRIu32 " of %" PRIu32
+           " records carry an AUDIO frame, %" PRIu32
+           " declare a non-zero audio id\n",
+           with_frame, cat.record_count, declares_audio);
+    check(with_frame == 0u,
+          "no record in the frozen golden carries an AUDIO frame (codec NONE)");
+    check(declares_audio == 0u,
+          "every record's core audio_asset is 0: the pre-provisioning refusal");
+  }
+
   /* ---- 4. bounded reads: the mount never pulls the pack into RAM ---- */
   dev.bytes_read = 0;
   dev.read_calls = 0;
@@ -396,6 +505,115 @@ int main(void) {
                  "offset mount record 0 title");
       free(offset_pack);
     }
+  }
+
+  /* ---- 8. the second fixture: the audio-carrying pack ----
+   *
+   * A verbatim copy of pica's current pack, committed next to the frozen
+   * golden. Same reader, different image: this one declares a non-zero audio
+   * asset id on every record, which is the catalogue that actually ships and
+   * the one an id-to-bytes test has to be run against. */
+  {
+    uint8_t *audio_pack;
+    uint32_t audio_size = 0u;
+    ram_dev_t audio_dev;
+    kin_catalog_t acat;
+    uint32_t ids[10];
+    uint32_t i;
+    uint32_t with_frame = 0u;
+    uint32_t non_zero = 0u;
+    uint32_t agree = 0u;
+    uint32_t mp3_stereo = 0u;
+
+    audio_pack = load_file(CATALOG_AUDIO_PACK_PATH, &audio_size);
+    printf("catalog_mount: audio fixture %s, %" PRIu32 " bytes\n",
+           CATALOG_AUDIO_PACK_PATH, audio_size);
+    check(audio_size == 676888u,
+          "audio fixture is the pinned pack (676,888 B, sha256 6d614fa0...)");
+    printf("catalog_mount: pinned audio image sha256 "
+           "6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488\n");
+
+    audio_dev.base = audio_pack;
+    audio_dev.size = audio_size;
+    audio_dev.bytes_read = 0;
+    audio_dev.read_calls = 0;
+    check_status(kin_catalog_mount(ram_io(&audio_dev), 0u, &acat),
+                 KIN_CATALOG_OK, "mount the audio fixture");
+    printf("catalog_mount: audio pack records=%" PRIu32 " strings=%" PRIu32
+           " vocab=%u roles=%u art=%" PRIu32 " total=%" PRIu32 "\n",
+           acat.record_count, acat.string_count, (unsigned)acat.vocab_count,
+           (unsigned)acat.role_count, acat.art_count, acat.total_size);
+    check(acat.record_count == 10u, "10 records");
+    check(acat.string_count == 49u, "49 strings");
+    check(acat.vocab_count == 23u, "23 vocabulary entries");
+    check(acat.role_count == 2u, "2 credit roles");
+    check(acat.art_count == 10u, "10 release art entries");
+    check(acat.total_size == 676888u, "image size from the header");
+    check(acat.records_bytes == 1130u, "record section is 1,130 bytes");
+
+    memset(&row, 0, sizeof(row));
+    row.title = title;
+    row.title_cap = (uint32_t)sizeof(title);
+    row.line = line;
+    row.line_cap = (uint32_t)sizeof(line);
+    check_status(kin_catalog_first_row(&acat, &row), KIN_CATALOG_OK,
+                 "audio pack first row");
+    check(row.id == 1u && row.track_no == 1u, "record 0 is id 1, track 1");
+    check(row.duration_s == 463u, "record 0 duration is 463 s");
+    check(row.album_id == 1u, "record 0 album id is 1");
+    check_text(title, row.title_len, "Part I - Acknowledgement",
+               "record 0 title");
+    check_text(line, row.line_len, "john coltrane", "record 0 folded line");
+
+    for (i = 0u; i < acat.record_count && i < 10u; i++) {
+      rec_audio_t ra;
+      memset(&row, 0, sizeof(row));
+      row.title = title;
+      row.title_cap = (uint32_t)sizeof(title);
+      row.line = line;
+      row.line_cap = (uint32_t)sizeof(line);
+      check_status(kin_catalog_row_at(&acat, i, &row), KIN_CATALOG_OK,
+                   "audio pack row walk");
+      record_audio(audio_pack, &acat, &ra);
+      if (ra.has_frame != 0) {
+        with_frame++;
+      }
+      if (ra.core_asset != 0u) {
+        non_zero++;
+      }
+      if (ra.frame_asset == ra.core_asset) {
+        agree++;
+      }
+      if (ra.codec == 1u && ra.channels == 2u && ra.sample_rate == 44100u) {
+        mp3_stereo++;
+      }
+      ids[i] = ra.core_asset;
+      printf("catalog_mount: audio rec[%" PRIu32 "] record id=%" PRIu32
+             " track=%u codec=%u channels=%u rate=%" PRIu32
+             " asset=%" PRIu32 "\n",
+             i, row.id, (unsigned)row.track_no, (unsigned)ra.codec,
+             (unsigned)ra.channels, ra.sample_rate, ra.core_asset);
+    }
+    check(with_frame == 10u, "every record carries an AUDIO frame");
+    check(non_zero == 10u, "every record declares a NON-ZERO audio asset id");
+    check(agree == 10u, "the frame's asset agrees with the core's on all ten");
+    check(mp3_stereo == 10u, "all ten are MP3 44.1 kHz stereo");
+    {
+      uint32_t a;
+      uint32_t b;
+      uint32_t same = 0u;
+      for (a = 0u; a < 10u; a++) {
+        for (b = a + 1u; b < 10u; b++) {
+          if (ids[a] == ids[b]) {
+            same++;
+          }
+        }
+      }
+      check(same == 0u, "the ten audio ids are distinct");
+    }
+    printf("catalog_mount: the audio pack is the ten-id catalogue an id->bytes "
+           "test needs\n");
+    free(audio_pack);
   }
 
   printf("catalog_mount: %d checks, %d failures\n", g_checks, g_failures);

@@ -18,14 +18,19 @@ authoring path in `tools/picauthor/picauthor.py` (SQLite master → JSONL review
 pack). Both are host Python, both run elsewhere, both own the determinism
 proof.
 
-The template's job is the read side, and it is tested against one real image:
-`tests/host/fixtures/catalog.seed.pack` — a **frozen** 16-release pack with
-release art (`FORMAT_V2.md` §7.5), 1,103,671 B, sha `1224dbc8…`. It is
-deliberately NOT pica's current pack (10 releases, 676,888 B, sha `6d614fa0…`,
-which now also carries audio assets). A golden must not move every time the
-catalogue is re-authored, or every authoring change would be a silent read-path
-change; see [Provenance and ordering](#provenance-and-ordering) for the numbers
-and what "deliberately behind" costs.
+The template's job is the read side, and it is tested against **two** real
+images, both committed DATA (like `tests/vectors/kdp_v2_core.hex`) and both host
+fixtures only. Neither is a live catalogue: a device reads `/catalog.pica` out of
+its own partition, and nothing in this repository writes, packs or ships either
+file.
+
+**Fixture A — `tests/host/fixtures/catalog.seed.pack`, the frozen golden.** A
+16-release pack with release art (`FORMAT_V2.md` §7.5) from the ART AMENDMENT
+working tree. It exists so the mount's counts and section offsets are pinned
+against a fixed image; a golden must not move every time the catalogue is
+re-authored, or every authoring change would become a silent read-path change.
+See [Provenance and ordering](#provenance-and-ordering) for what "deliberately
+behind" costs.
 
 | | |
 |---|---|
@@ -36,13 +41,50 @@ and what "deliberately behind" costs.
 | Strings | 261 |
 | Vocabulary / credit roles | 29 / 2 |
 | Release art entries | 16 |
+| `AUDIO` frames | **0 of 165** (census: `tests/host/test_catalog_mount.c:326`) |
+| `audio_asset` in the core | **0 in all 165** |
 
-It is committed **DATA**, like `tests/vectors/kdp_v2_core.hex`, not toolchain
-output: the mount must be tested against the wire and not against a
-re-implementation of it. Git treats it as binary (`* text=auto` detects the NUL
-bytes and applies no eol conversion), so a checkout is byte-identical.
+Those last two rows are the branch it is kept for. A record with no `AUDIO` frame
+states nothing, so its audio state is `codec = NONE` (pica `docs/AUDIO.md` §4) and
+its id is `0`, which the store answers with `KIN_ASSET_ERR_ID_ZERO`. That is the
+state a device is in before `kin_provision.py` runs — and it is proved against a
+real image instead of a synthetic one.
 
-Section layout of that image, as the mount reads it:
+**Fixture B — `tests/host/fixtures/catalog.audio.pack`, the catalogue that
+ships.** A **verbatim** copy of `kin-engines/pica/fixtures/catalog.seed.pack`
+(`cp`, not a re-pack and not a tool run in this repo): 10 releases, 10 records,
+every record carrying an `AUDIO` frame (MP3, 44.1 kHz, stereo) and a **non-zero**
+audio asset id that agrees with the core's.
+
+| | |
+|---|---|
+| Bytes | 676,888 |
+| SHA-256 | `6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488` |
+| Releases / records | 10 / 10 |
+| Strings / vocabulary / roles | 49 / 23 / 2 |
+| Release art entries | 10 |
+| Record section | 1,130 B |
+| `AUDIO` frames | **10 of 10**, all `asset != 0` |
+
+This is the image an id→bytes test has to run against, because it is the only one
+whose ids are real. `tests/host/test_asset_store.c:865` mounts it, reads a
+record's `AUDIO` frame, and asks the store to resolve the id that record declares
+— the same call a playback path makes, on ids nobody typed in by hand.
+
+Why two fixtures and not one: the branches are different and both matter.
+Fixture A proves the pre-provisioning refusal (`codec NONE`, `asset 0` → refuse
+playback, `KIN_ASSET_ERR_ID_ZERO`); fixture B proves a real id resolves to
+`audio/<sha256>.mp3`. Replacing A with B would delete the refusal's only
+real-image test; keeping only A would leave resolution untested against the
+catalogue that ships.
+
+Both are committed **DATA**, not toolchain output: the mount must be tested
+against the wire and not against a re-implementation of it. Git treats both
+fixtures as binary (`* text=auto` detects the NUL bytes and applies no eol
+conversion), so a checkout is byte-identical — which is also why `cp` is the
+correct way to add fixture B: no packing step, no chance of a different image.
+
+Section layout of fixture A, as the mount reads it:
 
 | Section | Offset | Bytes |
 |---|---:|---:|
@@ -59,24 +101,30 @@ reason the image is large — not the music.
 
 ### Provenance and ordering
 
-The fixture is a **frozen** pack, not a mirror of pica's tree. Stated with
+The fixtures are `committed data`, not a mirror of pica's tree. Stated with
 measurements, because a golden that silently disagrees with the authority repo is
 worse than no golden:
 
-| | this fixture (frozen golden) | pica, today |
+| | fixture A (frozen golden) | fixture B (= pica, today) |
 |---|---|---|
-| `catalog.seed.pack` | 1,103,671 B | 676,888 B |
+| file | `catalog.seed.pack` | `catalog.audio.pack` |
+| bytes | 1,103,671 B | 676,888 B |
 | SHA-256 | `1224dbc8…` | `6d614fa0…` |
 | releases / records | 16 / 165 | 10 / 10 |
 | release art (`FORMAT_V2.md` §7.5) | present, 16 entries | present, 10 entries |
-| audio: `AUDIO` frame asset ids | all `0` (pre-audio era) | **10 non-zero**, content-addressed |
+| audio: `AUDIO` frame | none (no frame at all) | one per record, all ten |
+| audio: asset ids | all `0` (pre-audio era) | **10 non-zero**, content-addressed |
 | audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` |
 
-The fixture predates the audio work, which is exactly why it is a good read-side
-golden: it exercises the "no bytes provisioned" branch (`codec = MP3,
-asset = 0` → refuse playback) that a device sees before provisioning. A second
-fixture for the audio-carrying path is the honest next step, not a reason to keep
-this one in sync.
+The seed fixture predates the audio work: measured, it carries no `AUDIO` frame
+at all, so its records state `codec = NONE` and `audio_asset = 0` — the "refuse
+playback, nothing is provisioned" state, **not** "MP3 with a zero id" (an earlier
+draft of this section claimed the latter; the census printed by
+`test_catalog_mount` is the authority, and the header comment of that test now
+says what it measures). Both of those fields are refusals a device must produce
+before `kin_provision.py` runs, which is why the golden is kept rather than
+refreshed, and why the audio-carrying path got a **second** fixture (§1, fixture
+B) instead of a replacement.
 
 **Ordering condition.** pica's art amendment (§7.5, `src/art.c`, `docs/ART.md`
 and the re-packed seeded pack) must be committed **no later than this change**.
@@ -89,18 +137,24 @@ the art table — which is the same forward compatibility pica's §10 describes
 for an older reader meeting a newer image. So both packs mount; only the
 reported counts differ.
 
-Re-derive the fixture with pica's packer (never with anything in this repo),
-then re-run the gate:
+Re-derive fixture B (the copyable one) and re-run the gate:
 
 ```bash
 cp ../kin-engines/pica/fixtures/catalog.seed.pack \
-   tests/host/fixtures/catalog.seed.pack
-shasum -a 256 tests/host/fixtures/catalog.seed.pack
+   tests/host/fixtures/catalog.audio.pack
+shasum -a 256 tests/host/fixtures/catalog.audio.pack
+# 6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488
 ```
 
-`tests/host/test_catalog_mount.c` pins the image by size
-(`check(pack_size == 1103671u, ...)`), so a swapped fixture fails the gate
-instead of quietly changing what the numbers in this document mean.
+Fixture A is **not** reproducible from pica's tree today: it is the art-amendment
+image, and pica's own `fixtures/catalog.seed.pack` has since moved on. It is only
+re-derived by running pica's packer at that revision, which is a deliberate
+change to a golden and not a copy.
+
+`tests/host/test_catalog_mount.c` pins both images by size
+(`check(pack_size == 1103671u, ...)` and `check(audio_size == 676888u, ...)`), so
+a swapped fixture fails the gate instead of quietly changing what the numbers in
+this document mean.
 
 ---
 
@@ -303,6 +357,9 @@ cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset
 
 `host-debug` configures `tests/host` with the native compiler, no ARM toolchain
 and no hardware (`CMakePresets.json`). The catalog test is `catalog_mount`
-(`tests/host/test_catalog_mount.c`): 74 checks over the seeded pack, the
-refusals and the RAM fake, printing what it measured so the numbers in §1 and §5
-can be re-derived from a transcript rather than trusted.
+(`tests/host/test_catalog_mount.c`): 271 checks over both fixtures, the refusals
+and the RAM fake, printing what it measured so the numbers in §1 and §5 can be
+re-derived from a transcript rather than trusted. It pins fixture A (165 records,
+16 art entries, 1,207 bytes read for mount + first row) and fixture B (10
+records, 10 art entries, ten non-zero audio ids), and it walks every record of
+both to report the audio census quoted in §1.
