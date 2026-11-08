@@ -90,7 +90,7 @@ static void test_overflow_is_sticky_and_leaves_the_buffer_short(void) {
     size_t length_at_overflow;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(kdp_encode_clear(&encoder, 0U)); /* 3 */
+    assert(kdp_encode_clear(&encoder, 0U));            /* 3 */
     assert(kdp_encode_circle(&encoder, 0, 0, 1U, 0U)); /* 9 -> 18 of 19 */
     assert(kdp_encoder_ok(&encoder));
     assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 12U);
@@ -258,8 +258,7 @@ static void test_end_frame_crc_covers_the_payload(void) {
 
     assert(buffer[end_offset] == (uint8_t)KDP_OP_END_FRAME);
     got = (uint16_t)(buffer[end_offset + 1U] | ((uint16_t)buffer[end_offset + 2U] << 8));
-    want = kdp_crc16(&buffer[KDP_FRAME_HEADER_SIZE],
-                     end_offset - (size_t)KDP_FRAME_HEADER_SIZE);
+    want = kdp_crc16(&buffer[KDP_FRAME_HEADER_SIZE], end_offset - (size_t)KDP_FRAME_HEADER_SIZE);
     assert(got == want);
 
     /* Known-answer vector from the authoritative table (ops.json wire.encoding). */
@@ -269,8 +268,8 @@ static void test_end_frame_crc_covers_the_payload(void) {
      * carrying it, and a CRC that ignores the last byte would pass this test
      * only if the flip landed on padding (there is none). */
     buffer[KDP_FRAME_HEADER_SIZE + 1U] ^= 0xFFU;
-    assert(kdp_crc16(&buffer[KDP_FRAME_HEADER_SIZE],
-                     end_offset - (size_t)KDP_FRAME_HEADER_SIZE) != want);
+    assert(kdp_crc16(&buffer[KDP_FRAME_HEADER_SIZE], end_offset - (size_t)KDP_FRAME_HEADER_SIZE) !=
+           want);
 }
 
 /* ---- Cross-repo conformance --------------------------------------------

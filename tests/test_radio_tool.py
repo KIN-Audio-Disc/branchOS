@@ -137,8 +137,9 @@ class ExtractTests(unittest.TestCase):
         output.parent = mock.Mock()
         with (
             mock.patch.object(radio, "read_radio_info", return_value=info),
-            mock.patch.object(radio.flash, "read_exact", side_effect=[b"abcd", b"efgh", b"ij"])
-            as read_exact,
+            mock.patch.object(
+                radio.flash, "read_exact", side_effect=[b"abcd", b"efgh", b"ij"]
+            ) as read_exact,
         ):
             result = radio.extract_controller(jlink, output, chunk_size=4)
 
@@ -153,7 +154,9 @@ class ExtractTests(unittest.TestCase):
             ],
         )
         self.assertEqual(result["size"], 10)
-        self.assertEqual(result["sha256"], "72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0")
+        self.assertEqual(
+            result["sha256"], "72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0"
+        )
 
 
 if __name__ == "__main__":

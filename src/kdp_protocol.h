@@ -136,10 +136,7 @@ typedef enum {
 } kdp_opcode_t;
 
 /* Resource kinds for KDP_OP_RES_DECLARE. */
-typedef enum {
-    KDP_RES_KIND_IMAGE = 0U,
-    KDP_RES_KIND_GLYPH_ATLAS = 1U
-} kdp_resource_kind_t;
+typedef enum { KDP_RES_KIND_IMAGE = 0U, KDP_RES_KIND_GLYPH_ATLAS = 1U } kdp_resource_kind_t;
 
 /* Resource pixel/payload formats for KDP_OP_RES_DECLARE. */
 typedef enum {

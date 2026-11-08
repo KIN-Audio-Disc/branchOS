@@ -112,8 +112,9 @@ static void player_circle(wasm_exec_env_t execution_environment, int32_t centre_
  * on a connected client and simply omits them locally, which is why they go
  * straight to the encoder rather than through display_service.
  */
-static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t font_id,
-                        int32_t size_px, int32_t rgba, uint32_t utf8_offset, int32_t bytes) {
+static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_t y,
+                        int32_t font_id, int32_t size_px, int32_t rgba, uint32_t utf8_offset,
+                        int32_t bytes) {
     wasm_module_inst_t instance = wasm_runtime_get_module_inst(execution_environment);
     kdp_encoder_t *stream = kdp_stream_encoder();
     const char *text;

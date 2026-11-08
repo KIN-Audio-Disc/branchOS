@@ -126,8 +126,7 @@ void display_service_fill_rect(int32_t x, int32_t y, int32_t width, int32_t heig
      * already emitted it. Saturate at the panel instead. */
     const int64_t x_end = (int64_t)x + (int64_t)width;
     const int64_t y_end = (int64_t)y + (int64_t)height;
-    const int32_t right =
-        x_end > (int64_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : (int32_t)x_end;
+    const int32_t right = x_end > (int64_t)DISPLAY_WIDTH ? (int32_t)DISPLAY_WIDTH : (int32_t)x_end;
     const int32_t bottom =
         y_end > (int64_t)DISPLAY_HEIGHT ? (int32_t)DISPLAY_HEIGHT : (int32_t)y_end;
     if (left >= right || top >= bottom) {

@@ -50,28 +50,26 @@ def patches_applied(destination: Path) -> bool:
         "void am_devices_510L_radio_poll(void)" in radio
         and "__atomic_exchange_n(&g_bIpcMboxPending" in radio
         and "am_devices_510L_radio_work_pending(void)" in radio
-        and "g_ap510_hci_tx_count" in (
-            destination
-            / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
+        and "g_ap510_hci_tx_count"
+        in (
+            destination / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
             "510L_radio/hci_drv_510L_radio.c"
         ).read_text()
-        and "NVDS_PARAMETER_BD_ADDRESS" in (
-            destination
-            / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
+        and "NVDS_PARAMETER_BD_ADDRESS"
+        in (
+            destination / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
             "510L_radio/hci_drv_510L_radio.c"
         ).read_text()
-        and "IPC mailbox notify failed" in (
-            destination
-            / "extern/AmbiqSuite/test3/src/am_devices_510L_radio.c"
-        ).read_text()
-        and "VIRTIO_ROLE_IS_DRIVER(rvdev->vdev)" in (
-            destination
-            / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
+        and "IPC mailbox notify failed"
+        in (destination / "extern/AmbiqSuite/test3/src/am_devices_510L_radio.c").read_text()
+        and "VIRTIO_ROLE_IS_DRIVER(rvdev->vdev)"
+        in (
+            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
             "backends/ipc_rpmsg_static_vrings.c"
         ).read_text()
-        and "volatile bool peer_bound;" in (
-            destination
-            / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
+        and "volatile bool peer_bound;"
+        in (
+            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
             "include/ipc/ipc_rpmsg.h"
         ).read_text()
         and "return malloc(size);" in alloc

@@ -77,12 +77,10 @@ _Static_assert(KIN_CATALOG_MAGIC3 == PICA_MAGIC3, "magic byte 3 drifted from pic
 _Static_assert(KIN_CATALOG_VERSION == PICA_VERSION, "format version drifted from pica");
 #endif
 #if defined(PICA_HEADER_SIZE)
-_Static_assert(KIN_CATALOG_HEADER_SIZE == PICA_HEADER_SIZE,
-               "header size drifted from pica");
+_Static_assert(KIN_CATALOG_HEADER_SIZE == PICA_HEADER_SIZE, "header size drifted from pica");
 #endif
 #if defined(PICA_CORE_SIZE)
-_Static_assert(KIN_CATALOG_CORE_SIZE == PICA_CORE_SIZE,
-               "record core size drifted from pica");
+_Static_assert(KIN_CATALOG_CORE_SIZE == PICA_CORE_SIZE, "record core size drifted from pica");
 #endif
 /* The release art geometry (FORMAT_V2.md §7.5) is pica's art amendment: it is
  * in pica's working tree, NOT in pica's committed header, which stops at the
@@ -134,29 +132,29 @@ const char *kin_catalog_status_name(int status);
  * write/erase/erase_size are deliberately absent: the mount is read-only, and
  * a vtable that cannot write is a vtable that cannot corrupt the pack. */
 typedef struct kin_catalog_io {
-  int (*read)(void *ctx, uint32_t addr, uint8_t *out, uint32_t len);
-  uint32_t (*capacity)(void *ctx);
-  void *ctx;
+    int (*read)(void *ctx, uint32_t addr, uint8_t *out, uint32_t len);
+    uint32_t (*capacity)(void *ctx);
+    void *ctx;
 } kin_catalog_io_t;
 
 /* ---- a mounted catalog: offsets, not bytes ---- */
 
 typedef struct kin_catalog {
-  kin_catalog_io_t io;    /* borrowed; must outlive the mount */
-  uint32_t base;          /* image start on the device */
-  uint32_t total_size;    /* whole image, from the validated header */
-  uint32_t records_off;   /* record section start */
-  uint32_t records_bytes; /* record section length */
-  uint32_t strings_off;   /* string table start */
-  uint32_t strings_bytes; /* string table length (walked, not trusted) */
-  uint32_t art_off;       /* release art table start; 0 when the image has none */
-  uint32_t art_count;     /* releases carrying art (0 = none) */
-  uint32_t record_count;
-  uint32_t string_count;
-  uint16_t vocab_count;
-  uint16_t role_count;
-  uint32_t window;      /* record cursor: byte offset of the last resolved record */
-  uint32_t window_end;  /* ... and the offset just past it (core + frames) */
+    kin_catalog_io_t io;    /* borrowed; must outlive the mount */
+    uint32_t base;          /* image start on the device */
+    uint32_t total_size;    /* whole image, from the validated header */
+    uint32_t records_off;   /* record section start */
+    uint32_t records_bytes; /* record section length */
+    uint32_t strings_off;   /* string table start */
+    uint32_t strings_bytes; /* string table length (walked, not trusted) */
+    uint32_t art_off;       /* release art table start; 0 when the image has none */
+    uint32_t art_count;     /* releases carrying art (0 = none) */
+    uint32_t record_count;
+    uint32_t string_count;
+    uint16_t vocab_count;
+    uint16_t role_count;
+    uint32_t window;     /* record cursor: byte offset of the last resolved record */
+    uint32_t window_end; /* ... and the offset just past it (core + frames) */
 } kin_catalog_t;
 
 /* Open and validate the pack at device offset `base`.
@@ -187,16 +185,16 @@ void kin_catalog_unmount(kin_catalog_t *cat);
  * title is the canonical UTF-8 bytes; line is the ASCII FOLD, because the line
  * is what a narrow font blits and folding belongs on the write side. */
 typedef struct kin_catalog_row {
-  uint32_t id;
-  uint32_t album_id;
-  uint16_t track_no;
-  uint32_t duration_s;
-  uint8_t *title;
-  uint32_t title_cap;
-  uint32_t title_len; /* out */
-  uint8_t *line;
-  uint32_t line_cap;
-  uint32_t line_len; /* out */
+    uint32_t id;
+    uint32_t album_id;
+    uint16_t track_no;
+    uint32_t duration_s;
+    uint8_t *title;
+    uint32_t title_cap;
+    uint32_t title_len; /* out */
+    uint8_t *line;
+    uint32_t line_cap;
+    uint32_t line_len; /* out */
 } kin_catalog_row_t;
 
 /* Resolve record `index` (0-based, pack order) and fill `row`.
@@ -219,8 +217,8 @@ int kin_catalog_first_row(kin_catalog_t *cat, kin_catalog_row_t *row);
  * `out_len`). `cap == 0` with a NULL `out` is the length query and returns
  * KIN_CATALOG_ERR_SMALL. A too-small cap writes NOT ONE byte and still reports
  * the needed length, so a caller can size and retry. */
-int kin_catalog_string_at(const kin_catalog_t *cat, uint32_t sid, uint8_t kind,
-                          uint8_t *out, uint32_t cap, uint32_t *out_len);
+int kin_catalog_string_at(const kin_catalog_t *cat, uint32_t sid, uint8_t kind, uint8_t *out,
+                          uint32_t cap, uint32_t *out_len);
 
 #ifdef __cplusplus
 }

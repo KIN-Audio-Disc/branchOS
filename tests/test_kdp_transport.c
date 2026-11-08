@@ -33,8 +33,8 @@ static void test_single_chunk_frame_is_final_immediately(void) {
 
     assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
     assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
-    assert(chunk[1] == 0U);                       /* chunk_index */
-    assert(chunk[2] == 1U);                       /* chunk_count */
+    assert(chunk[1] == 0U); /* chunk_index */
+    assert(chunk[2] == 1U); /* chunk_count */
     assert(chunk[3] == KDP_CHUNK_FLAG_FINAL);
     assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], frame, sizeof frame) == 0);
 

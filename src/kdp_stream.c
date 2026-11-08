@@ -121,9 +121,9 @@ bool kdp_stream_end_frame(void) {
         return false;
     }
 
-    submitted = kdp_transport_submit(&g_stream.transport,
-                                     g_stream.arenas[g_stream.recording_arena].bytes,
-                                     kdp_encoder_length(&g_stream.encoder));
+    submitted =
+        kdp_transport_submit(&g_stream.transport, g_stream.arenas[g_stream.recording_arena].bytes,
+                             kdp_encoder_length(&g_stream.encoder));
     if (!submitted) {
         return false;
     }

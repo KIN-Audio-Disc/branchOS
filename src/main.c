@@ -84,8 +84,7 @@ int main(void) {
                    (unsigned long)g_ui32IpcNotifyCalls, (unsigned long)g_ui32IpcNotifyRetries,
                    (unsigned long)g_ui32IpcNotifyFailures, (unsigned long)g_ui32IpcNotifyLastStatus,
                    (unsigned long)g_ui32IpcMboxIrqCalls, (unsigned long)g_ui32IpcRxPackets,
-                   (unsigned long)g_ui32IpcSyncResponses,
-                   (unsigned long)g_ui32RssOpmodeReqStatus);
+                   (unsigned long)g_ui32IpcSyncResponses, (unsigned long)g_ui32RssOpmodeReqStatus);
             nsx_delay_us(HIL_FAILURE_REPORT_PERIOD_US);
         }
         nsx_core_fail_loop();
