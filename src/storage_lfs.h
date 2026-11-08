@@ -34,8 +34,11 @@
  * `tests/host/test_storage_lfs.c` supplies the RAM fake; `docs/STORAGE.md`
  * records which media this is for.
  *
- * Not here: the eMMC driver, the NSX `nsx-emmc` module binding, and the
- * production partition layout. Those are a later stage (docs/STORAGE.md §7).
+ * Not here: the medium. This module is mounted over whatever vtable it is
+ * given. `src/storage_emmc.h` binds that vtable to the board's eMMC through the
+ * NSX `nsx-emmc` module, discovers the geometry from the medium, and runs the
+ * boot-time mount of the catalog (docs/BOOT.md). The production partition
+ * layout is still a flashing-tool and linker decision (docs/STORAGE.md §7).
  *
  * Purity: no heap, no float, no RNG, no clock, no stdio. Every output is
  * written into a caller-owned buffer or a caller-owned struct.
@@ -89,7 +92,9 @@ int kin_lfs_status_from_lfs(int lfs_status);
  * `/catalog.pica` is written once and never updated: `kin_lfs_catalog_write`
  * refuses a second write with KIN_LFS_ERR_READONLY, and there is no replace or
  * truncate entry point. A new catalog is a new provisioning pass over a
- * formatted device, not an edit.
+ * formatted device, not an edit — and no such pass ships in this tree yet
+ * (docs/BOOT.md §4.1): the write path below is tested by the host suite and
+ * called by nothing in the firmware.
  *
  * `/user.log` is append-only: `kin_lfs_log_append` adds one framed record and
  * returns KIN_LFS_OK only after the record is committed. There is no seek, no
@@ -188,7 +193,11 @@ uint32_t kin_lfs_buffer_bytes(void);
  *   the last erase of that block. Any value may be programmed (this is not a
  *   NOR-only "clear bits" interface). Return 0 on success.
  * erase(ctx, addr, len): erase the range `[addr, addr+len)`. `len` is a whole
- *   number of erase units and the range is block-aligned.
+ *   number of erase units and the range is block-aligned. A medium whose
+ *   controller owns erasure — a managed eMMC — is allowed to report success
+ *   without touching the medium; what makes that safe is littlefs' metadata-pair
+ *   revision counter, not the erased pattern, and `src/storage_emmc.c` says so
+ *   where it implements it (docs/STORAGE.md §7).
  * geom: the four numbers every block device must state, so nothing above this
  *   vtable has to know which media it is talking to.
  * ctx: the device's own handle; this module never inspects it.

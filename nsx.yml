@@ -11,6 +11,10 @@ profile_status: active
 modules:
 - name: nsx-cmsis-nn
 - name: nsx-freertos
+- name: nsx-interrupt
+  project: nsx-ambiq-sdk
+- name: nsx-emmc
+  project: nsx-ambiq-sdk
 features: {}
 tooling:
   nsx:
@@ -18,4 +22,12 @@ tooling:
     major: 0
 module_registry:
   projects: {}
-  modules: {}
+  modules:
+    nsx-interrupt:
+      project: nsx-ambiq-sdk
+      revision: main
+      metadata: modules/nsx-interrupt/nsx-module.yaml
+    nsx-emmc:
+      project: nsx-ambiq-sdk
+      revision: main
+      metadata: modules/nsx-emmc/nsx-module.yaml

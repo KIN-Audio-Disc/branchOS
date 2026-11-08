@@ -1,8 +1,12 @@
 # STORAGE — littlefs on a block device
 
-**Status:** the filesystem layer, with a RAM block device in the host tests. The
-eMMC binding, its partition, and the NSX `nsx-emmc` module are **a later
-stage** (§7). Nothing here talks to a physical device.
+**Status:** the filesystem layer, with a RAM block device in the host tests and
+the board's eMMC behind the same vtable in the firmware. `src/storage_emmc.c`
+binds the vtable to the medium through the NSX `nsx-emmc` module, discovers the
+geometry from what the medium reports, and runs the boot-time mount of the
+catalog — [BOOT](BOOT.md) is the boot order, the discovery rules and the list of
+what is still unproven without a probe. Nothing in this document has been run on
+hardware; §2 and §7 say which numbers are measurements and which are not.
 
 `src/storage_lfs.c` mounts a littlefs image over a block-device vtable that
 states its own geometry, holds a write-once `/catalog.pica` and an append-only
@@ -21,18 +25,19 @@ they mean.
 
 | | |
 |---|---|
-| **In** | a block-device vtable with geometry; a RAM fake with erase-before-program and no in-place reprogram; littlefs v2.9.3 mounted with `LFS_NO_MALLOC`; `cache_size` derived from the device's page; two files with different write disciplines; a power-cut gate that sweeps every write and erase of a burst at **both** geometries (256 B pages and 4 KiB pages) |
-| **Out** | the eMMC driver and its partition; `nsx-emmc` in `modules/`/`nsx.yml`; the production NAND layout; formatting on a real device; generating a catalog pack (that is pica's job, see [CATALOG](CATALOG.md) §1); any UI |
+| **In** | a block-device vtable with geometry; the eMMC behind it through the NSX `nsx-emmc` module (`src/storage_emmc.c`, [BOOT](BOOT.md)); a RAM fake with erase-before-program and no in-place reprogram; littlefs v2.9.3 mounted with `LFS_NO_MALLOC`; `cache_size` derived from the device's page; two files with different write disciplines; a power-cut gate that sweeps every write and erase of a burst at **both** fake geometries (256 B pages and 4 KiB pages) |
+| **Out** | the production partition layout (a flashing-tool and linker decision); formatting on a real device; generating a catalog pack (that is pica's job, see [CATALOG](CATALOG.md) §1); any UI |
 
-The vtable is the seam. A host test supplies a RAM fake; the later eMMC stage
-supplies `nsx-emmc` behind the same four numbers. Nothing above
-`kin_blockdev_io_t` changes when that happens.
+The vtable is the seam. A host test supplies a RAM fake; `src/storage_emmc.c`
+supplies the eMMC behind the same four numbers. Nothing above
+`kin_blockdev_io_t` changes when that happens — which is what makes the same
+power-cut gate meaningful for both.
 
 ## 2. Media
 
 | Path | Media | Why |
 |---|---|---|
-| Test / EVB | **eMMC** (the module's, via `nsx-emmc`) | the board's bulk storage; byte-addressable program, block erase |
+| Test / EVB | **eMMC** (the module's `IS21EF08G`, via `nsx-emmc`) | the board's bulk storage; a managed device — any-value program, controller-owned erase |
 | Product | **ULP NAND** | cost and standby current at the device's price point |
 | Host tests (this stage) | **RAM fake** | no device, no network, no toolchain; the fake models the rules that matter (§3) |
 
@@ -42,6 +47,12 @@ a byte can only be programmed again after its block is erased. That is the
 model the fake enforces and the model the layout is designed against — nothing
 in `src/storage_lfs.c` assumes NOR byte-write semantics, and nothing assumes a
 device that can be rewritten in place.
+
+The **eMMC** is the exception that proves the vtable is the right seam: it is a
+managed device, so a program may land over programmed bytes and its controller
+owns erasure, and `src/storage_emmc.c` reports erase as a success without
+touching the card. That is a real semantic difference, not a shortcut, and §7
+carries the argument, the test that backs it, and what it does not cover.
 
 The two page sizes this stage is proved at are 256 B (the host fake) and 4 KiB
 on 128 KiB blocks (the ULP NAND shape, §3). Nothing in the layer is sized by
@@ -56,7 +67,7 @@ figure to plan a boot budget around.
 
 ## 3. Geometry and the block-device vtable
 
-`kin_blockdev_io_t` (`src/storage_lfs.h:208`) is the same shape as the
+`kin_blockdev_io_t` (`src/storage_lfs.h:223`) is the same shape as the
 read-only `kin_catalog_io_t` in `catalog_mount.h`, widened with write, erase and
 a geometry:
 
@@ -104,13 +115,14 @@ was written against a fixed 256-byte cache, and `256 % 4096` is not a cache that
 divides anything. `test_storage_nand_geometry.c` is the regression test for
 exactly that shape.
 
-**Erase granularity is the one place the two media differ meaningfully.** Here
+**Erase granularity is the one place the three media differ meaningfully.** Here
 `erase_size == block_size`, which is the easy case. A NAND part whose erase unit
-is larger than the littlefs block (or an eMMC whose erase group is) must have
-its binding round the range outward and keep every littlefs block inside one
-erase group, because erasing a group takes its neighbours with it. That
-constraint belongs to the binding stage and to the partition layout, not to this
-one.
+is larger than the littlefs block must have its binding round the range outward
+and keep every littlefs block inside one erase group, because erasing a group
+takes its neighbours with it — that constraint belongs to the NAND binding and
+the partition layout. The eMMC goes the other way: its erase is a no-op (§7),
+so the erase granularity littlefs sees is `block_size` and nothing outside the
+binding has to know.
 
 There is deliberately no `sync` in the vtable: `bd_sync`
 (`src/storage_lfs.c:253`) is a no-op, because a successful `write` is already on
@@ -129,8 +141,8 @@ allocate:
 | `read_size` / `prog_size` | `geom.page_size` | the device |
 | `block_size` | `geom.block_size` | the device |
 | `block_count` | `capacity / block_size` | the device |
-| `cache_size` | `geom.page_size` (**derived**, not fixed) | `kin_lfs_cache_size_for` (`src/storage_lfs.h:172`, `src/storage_lfs.c:70`), installed at `src/storage_lfs.c:336` |
-| `lookahead_size` | **32** | `KIN_LFS_LOOKAHEAD_SIZE` (`src/storage_lfs.h:161`), one bit per block → 256 blocks of search |
+| `cache_size` | `geom.page_size` (**derived**, not fixed) | `kin_lfs_cache_size_for` (`src/storage_lfs.h:177`, `src/storage_lfs.c:70`), installed at `src/storage_lfs.c:336` |
+| `lookahead_size` | **32** | `KIN_LFS_LOOKAHEAD_SIZE` (`src/storage_lfs.h:166`), one bit per block → 256 blocks of search |
 | `block_cycles` | **500** | `src/storage_lfs.c:68` — littlefs relocates a metadata pair after this many erases |
 | `read_buffer` / `prog_buffer` | statics, one page each | `src/storage_lfs.c:48-49` |
 | `lookahead_buffer` | static | `src/storage_lfs.c:50` |
@@ -242,7 +254,7 @@ remount. The bytes stored are opaque to this layer: the fixtures are a
 | 8 | n | payload |
 
 Header 8 + payload 248 = 256 = `KIN_LFS_RECORD_STAGING_SIZE`
-(`src/storage_lfs.h:166`), the module's own staging buffer. The record is
+(`src/storage_lfs.h:171`), the module's own staging buffer. The record is
 assembled in that buffer and handed to littlefs in **one** `lfs_file_write`
 (`src/storage_lfs.c:598`), so the framing is the same 256 bytes whatever the
 device's page size is: the record layout is a property of the format, not of
@@ -369,24 +381,93 @@ exposed either.
   filesystem, so out-of-space handling is exercised only where littlefs'
   compaction hits it incidentally.
 
-## 7. Not in this stage
+## 7. The eMMC binding, and what is still out of scope
 
-- **The eMMC binding.** `modules/**` and `nsx.yml` are untouched: `nsx-emmc` is
-  not enabled, because the block device here is a RAM fake and enabling a module
-  that no code binds to would be a claim the tree cannot back. The geometry the
-  binding will report is already exercised at the ULP NAND shape (4 KiB pages,
-  128 KiB blocks — `test_storage_nand_geometry.c`), but no driver exists. The
-  binding must supply `read`/`write`/`erase`, the four geometry numbers, and a
-  `write` that is durable on return.
-- **The partition.** Where the image lives, how big it is, and how it is
-  reserved against the application image are flashing-tool and linker decisions
-  ([HARDWARE](HARDWARE.md)), not filesystem ones.
+`src/storage_emmc.c` is the other side of the seam. It is small because littlefs
+asks for the right things: `lfs_bd_read`'s bypass condition and `lfs_bd_flush`
+only ever call the vtable with an offset and a length that are whole multiples
+of `read_size`/`prog_size`, and the binding sets both to the medium's own block
+size. So a request is already a whole number of 512-byte eMMC blocks and the
+translation is bounds, alignment and the partition offset — not a bounce buffer.
+
+### Geometry is discovered, then validated by the guard that already existed
+
+`kin_storage_emmc_bind` asks the medium (`api->init`) what it is and derives the
+four numbers from the answer; [BOOT](BOOT.md) §3 has the table and what the
+module does and does not report today (512-byte blocks; **no** capacity, because
+`nsx-emmc` v0.0.1 does not parse the card's CSD — so the partition size is the
+build knob `KIN_EMMC_PARTITION_BYTES`, clipped to the medium when a future
+revision does report one).
+
+The refusals are split on purpose:
+
+| Refusal | Where | Status |
+|---|---|---|
+| a logical block under 128 B (littlefs' ctz arithmetic), medium capacity arithmetic overflow, a partition below four littlefs blocks, a page wider than the whole partition | `derive_geometry`, `src/storage_emmc.c:221` | `KIN_EMMC_ERR_GEOMETRY` |
+| a page this build's static caches cannot serve; page/block/erase inconsistency | `geometry_ok`, `src/storage_lfs.c:267` | `KIN_LFS_ERR_GEOMETRY` |
+
+A capacity that is **not** a whole number of littlefs blocks is not on that
+list, and is not a refusal: it is rounded **down** — the division at
+`src/storage_emmc.c:243` and the re-quantisation at `:247` — because the tail of
+the partition is not the filesystem's to describe. That is the same rule the
+medium's own smaller capacity follows: a card that reports less than the build
+knob shrinks the filesystem rather than being rejected. What is refused is a
+partition too small to be a filesystem at all (fewer than four blocks: two
+metadata pairs and a file), and a page wider than the whole partition. The
+rounding is pinned by `tests/host/test_storage_emmc.c` ("a non-multiple capacity
+binds rather than being refused"): 263,680 B reported becomes a 262,144 B
+partition, 1,536 B of tail is dropped, and the tail is not addressable.
+
+One guard decides whether littlefs can be driven, and it is the one that already
+existed — the binding reports and does not judge. A medium stating an 8 KiB page
+binds, reports 8192, and is refused at mount rather than silently given a 4 KiB
+cache (`tests/host/test_storage_emmc.c`, "a page the static caches cannot serve
+is refused by the guard").
+
+### Erase is a no-op on this medium
+
+`nsx_emmc.h` has `block_read` and `block_write` and no erase command, so the
+binding has nothing to call; and an eMMC is a managed device whose controller
+owns the erase blocks and the wear levelling. Writing a block of `0xFF` through
+the FTL instead would cost a full block program on every littlefs erase — more
+wear, not less — and would not free anything on the medium.
+
+What makes that safe is **not** the erased pattern. `lfs_dir_fetchmatch` reads
+the revision from offset 0 of both blocks of a metadata pair and keeps the
+greater one (`third_party/littlefs/lfs.c:1110-1131`), and a commit is only
+believed if its tag chain and CRC verify (`lfs.c:1173-1215`). Revisions are
+monotonic per pair across relocations, so the stale bytes a no-op erase leaves
+behind carry lower revisions and lose.
+
+That argument is tested rather than asserted.
+`tests/host/test_storage_emmc.c` runs the whole storage stack over a stub whose
+erase returns 0 and leaves the old bytes in place, and sweeps a power cut across
+every program of a 40-record burst (104 cut points, torn half-programs
+included). Result: 104 of 104 cut points, the catalog byte-identical every time,
+every verified record whole and in order, and the first append after recovery
+commits. The same file also remounts over that medium after a catalog write and
+five appends and reads everything back byte-identical.
+
+**This is not the same gate as §6 and does not replace it.** §6 sweeps two
+erase-modelling geometries with 918 and 305 cut points; §7's sweep asks the same
+property of the medium the product actually uses, where erase does nothing. Both
+run; neither implies the other.
+
+### Still not in this stage
+
+- **The production partition layout.** Where the image lives, how big it is, and
+  how it is reserved are flashing-tool and linker decisions
+  ([HARDWARE](HARDWARE.md)), not filesystem ones. The binding exposes exactly
+  two knobs — `KIN_EMMC_PARTITION_FIRST_BLOCK` and `KIN_EMMC_PARTITION_BYTES` —
+  and the host test is built with the first set to 8 so that "address 0 of the
+  vtable is medium block 8" is asserted rather than read.
 - **Generating a catalog.** This repository never emits a pack
   ([CATALOG](CATALOG.md) §1). `kin_lfs_catalog_write` stores bytes; making them
-  is pica's job.
-- **Mount-time repair policy.** `kin_lfs_mount` does not format and does not
-  repair: a corrupt image is `KIN_LFS_ERR_CORRUPT` and the caller decides. A
-  boot policy for that decision belongs with the boot path.
+  is pica's job. The boot path consumes a pack that pica produced
+  (`tests/host/fixtures/catalog.seed.pack`).
+- **Real eMMC behaviour of any kind.** Timings, mount time, endurance,
+  erase-group aliasing and the 8-bit bus are all unproven without a probe, and
+  [BOOT](BOOT.md) §5 lists each one with what would settle it.
 
 ## 8. Reproducing this
 
@@ -400,16 +481,19 @@ ctest --preset host-debug
 `storage_lfs` prints its static buffer cost, the catalog write cost and the host
 mount timing; `storage_powercut` prints both sweeps (op mix, cut points and
 result per geometry); `storage_nand_geometry` prints the derived `cache_size` and
-the work it did at 256 B and at 4 KiB pages. All three are ordinary CTest tests
-in `tests/host/CMakeLists.txt`, so `make ci` runs them with the rest of the host
+the work it did at 256 B and at 4 KiB pages; `storage_emmc` prints the geometry
+the binding derived from the medium, both refusals, the no-op-erase round trip,
+the boot outcomes (including the real 1.05 MiB pack) and the cut sweep on the
+no-op-erase medium. All four are ordinary CTest tests in
+`tests/host/CMakeLists.txt`, so `make ci` runs them with the rest of the host
 suite.
 
-On this host the storage trio costs about 13.5 s, essentially all of it the two
-power-cut sweeps — 918 + 305 formats and replays. That is the price of sweeping
-*every* cut point at *both* geometries instead of sampling; if it ever needs to
-come down, reduce `BURST_RECORDS` in `tests/host/test_storage_powercut.c` (the
-sweep stays exhaustive over whatever burst it is given) rather than sampling the
-range or dropping a geometry.
+On this host the storage quartet costs about 13.8 s, essentially all of it the
+two power-cut sweeps in `storage_powercut` — 918 + 305 formats and replays. That
+is the price of sweeping *every* cut point at *both* geometries instead of
+sampling; if it ever needs to come down, reduce `BURST_RECORDS` in
+`tests/host/test_storage_powercut.c` (the sweep stays exhaustive over whatever
+burst it is given) rather than sampling the range or dropping a geometry.
 
 A build that must not pay the 4 KiB-page SRAM bill can lower the maximum page it
 serves — the two tests then report the 4 KiB cases as skipped, which is honest

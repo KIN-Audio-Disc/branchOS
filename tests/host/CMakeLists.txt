@@ -172,6 +172,28 @@ add_executable(test_storage_nand_geometry
 )
 target_link_libraries(test_storage_nand_geometry PRIVATE host_littlefs)
 
+# The eMMC binding (src/storage_emmc.c) and the boot sequence that hangs off
+# it. The medium is a stub installed through kin_emmc_block_api_t, because a
+# workstation has no SDIO host; catalog_mount is linked in because the boot
+# path mounts a real pack through it.
+#
+# KIN_EMMC_PARTITION_FIRST_BLOCK=8 is deliberate: it makes the partition offset
+# a build-level fact the test can assert on, so "address 0 of the vtable is
+# medium block 8" is proved by the medium's first 8 blocks being untouched
+# after a format, rather than by reading the code.
+add_executable(test_storage_emmc
+    "${PROJECT_ROOT}/src/storage_emmc.c"
+    "${PROJECT_ROOT}/src/catalog_mount.c"
+    "${PROJECT_ROOT}/tests/host/test_storage_emmc.c"
+)
+target_link_libraries(test_storage_emmc PRIVATE host_littlefs)
+target_compile_definitions(test_storage_emmc PRIVATE
+    KIN_EMMC_PARTITION_FIRST_BLOCK=8
+    # The seeded pack is committed DATA (pica's shipped image), and CTest runs
+    # from the build directory, so the path is baked in at compile time.
+    CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack"
+)
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_bond_store_format
@@ -187,6 +209,7 @@ set(HOST_TEST_TARGETS
     test_storage_lfs
     test_storage_powercut
     test_storage_nand_geometry
+    test_storage_emmc
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -237,3 +260,4 @@ add_test(NAME wsf_os COMMAND test_wsf_os)
 add_test(NAME storage_lfs COMMAND test_storage_lfs)
 add_test(NAME storage_powercut COMMAND test_storage_powercut)
 add_test(NAME storage_nand_geometry COMMAND test_storage_nand_geometry)
+add_test(NAME storage_emmc COMMAND test_storage_emmc)

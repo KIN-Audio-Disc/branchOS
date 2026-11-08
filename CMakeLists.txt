@@ -30,8 +30,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
 # LFS_NO_MALLOC is not a preference here: this template has no heap to give a
 # filesystem, so every cache littlefs would allocate is a static buffer in
 # src/storage_lfs.c. The block device arrives from the caller as a
-# kin_blockdev_io_t; the eMMC binding and the partition it lives in are a later
-# stage, so nothing below is wired to a physical device yet.
+# kin_blockdev_io_t; src/storage_emmc.c binds that vtable to the board's eMMC
+# through the NSX nsx-emmc module (docs/BOOT.md), and main.c mounts the image
+# and the catalog at boot.
 #
 # cache_size is derived from the device's page size at mount
 # (kin_lfs_cache_size_for in src/storage_lfs.h), so the four page-sized static
@@ -66,6 +67,23 @@ set(NSX_CMSIS_NN_GROUPS "activation" CACHE STRING
     "ns-cmsis-nn operator groups compiled into the firmware")
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
+
+# nsx-emmc is declared in nsx.yml (so the module is vendored, locked and
+# visible to `nsx sync`) but it is NOT added as a module subdirectory: its own
+# CMakeLists.txt hard-refuses this board --
+#
+#   "nsx-emmc does not yet have a confirmed eMMC-populated board mapping for
+#    NSX_AMBIQ_BOARD_NAME='apollo510dL_evb'"
+#
+# -- which is a statement about the module's board table, not about this board:
+# the Apollo510D Lite BSP in the same SDK ships am_bsp_emmc_power_on(),
+# am_bsp_sdio_pins_enable() and the g_AM_BSP_GPIO_SDIO0_* pin configs, and
+# libam_hal.a ships am_hal_card_* for this part. So the module's two source
+# files are compiled as the app library below, at the app boundary, in the same
+# spirit as the STACK_SIZE override further down: registry content is not
+# modified, and a generated file is corrected where it is consumed. Drop the
+# list(REMOVE_ITEM) below once the module's board table lists apollo510dL_evb.
+list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
 
 # The preserved Cordio application is a bare-metal build and owns SysTick.
 # Keep FreeRTOS and the creative runtime out of that compatibility path so
@@ -136,6 +154,37 @@ nsx_bootstrap_app(
     MODULES ${NSX_APP_MODULES}
 )
 
+# The nsx-emmc sources, compiled at the application boundary (see the comment
+# above the list(REMOVE_ITEM)). The target is named for what it is rather than
+# `nsx_emmc` so it cannot be confused with the module's own target, and it
+# depends on the module's declared requirements: nsx::interrupt for the SDIO
+# line, nsx::soc_hal/nsx::core/nsx::board_flags as the module's CMakeLists
+# declares. The include directory is the module's includes-api, which is what
+# src/storage_emmc.c includes.
+if(NOT DEFINED NSX_APP_MODULE_DIR_nsx_emmc)
+    set(NSX_APP_MODULE_DIR_nsx_emmc "modules/nsx-ambiq-sdk/modules/nsx-emmc")
+endif()
+set(AP510_EMMC_DIR "${CMAKE_CURRENT_LIST_DIR}/${NSX_APP_MODULE_DIR_nsx_emmc}")
+add_library(ap510_emmc STATIC
+    "${AP510_EMMC_DIR}/src/nsx_emmc.c"
+    "${AP510_EMMC_DIR}/src/apollo5/nsx_emmc.c"
+)
+target_include_directories(ap510_emmc PUBLIC "${AP510_EMMC_DIR}/includes-api")
+target_link_libraries(ap510_emmc PUBLIC
+    nsx::board_flags
+    nsx::soc_hal
+    nsx::core
+    nsx::interrupt
+)
+
+# ap510_littlefs used to be linked and never referenced, so its objects were
+# never pulled out of the archive and its lack of the board's CPU/FPU flags
+# never mattered. src/storage_emmc.c references it now, and the linker refuses
+# the mix ("uses VFP register arguments ... does not", "ARM v8.1-M.mainline vs
+# ARM v4T"). The library is declared above, before the board flags target
+# exists, so the flags are attached here.
+target_link_libraries(ap510_littlefs PUBLIC nsx::board_flags)
+
 if(AP510_ENABLE_BLE)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
     message(STATUS
@@ -179,11 +228,14 @@ add_executable(ap510dl_template
     # catalog_mount lives in the image, not only in the host test: without this the
     # template passes test_catalog_mount while linking NO catalog code at all
     # (verified: 'nm ap510dl_template | grep catalog_mount' returned 0 symbols).
+    # It is referenced for real now: src/storage_emmc.c calls kin_catalog_mount
+    # from the boot path, so --gc-sections keeps it (docs/BOOT.md §4).
     src/catalog_mount.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
     src/main.c
     src/stdio_itm.c
+    src/storage_emmc.c
 )
 
 if(AP510_ENABLE_BLE)
@@ -224,12 +276,18 @@ target_include_directories(ap510dl_template PRIVATE src)
 
 target_link_libraries(ap510dl_template PRIVATE
     ap510_littlefs
+    ap510_emmc
     nsx::board_apollo510dL_evb
     nsx::runtime_core
     nsx::cmsis_nn
     "${NSX_BSP_LIB}"
     "${NSX_HAL_LIB}"
 )
+
+# The eMMC binding is compiled in for both images; the BLE compatibility image
+# never calls it, so the archive is not pulled and its boot order is unchanged
+# (docs/BOOT.md §2).
+target_compile_definitions(ap510dl_template PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
 
 if(AP510_ENABLE_BLE)
     target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)

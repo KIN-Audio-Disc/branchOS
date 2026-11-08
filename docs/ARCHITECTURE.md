@@ -17,6 +17,7 @@ Application runtime (`src/`)
   ├─ WAMR fast interpreter and transactional module swap
   ├─ NemaGFX 240x240 RGB565 renderer
   ├─ audio and library service boundaries
+  ├─ storage: eMMC via `nsx-emmc` → littlefs → pica catalog (docs/BOOT.md)
   ├─ NSX runtime API (`nsx_core_*`, delay, logging selection)
   ├─ CMSIS-NN / heliaCORE operator library
   ├─ optional NSX modules (GPIO, I²C, SPI, FreeRTOS, USB, audio, ...)
@@ -37,8 +38,12 @@ Apollo510 NemaGFX port. Static archives are demand-linked.
 3. C/C++ runtime initialization completes.
 4. `main()` calls `nsx_core_init()` to initialize the board/runtime substrate.
 5. The application selects ITM output and performs its CMSIS-NN smoke test.
-6. NemaGFX, WAMR, the built-in validation sketch, and native services initialize.
-7. FreeRTOS starts native, UI, and library tasks.
+6. The storage path comes up: the eMMC is bound through the NSX `nsx-emmc`
+   module, the littlefs image on it is mounted, and the pica catalog at
+   `/catalog.pica` is mounted if it is there. Every failure here is a named
+   status and none of them stops the boot ([BOOT](BOOT.md) §4).
+7. NemaGFX, WAMR, the built-in validation sketch, and native services initialize.
+8. FreeRTOS starts native, UI, and library tasks.
 
 Initialization failure enables ITM, emits an error, and enters
 `nsx_core_fail_loop()` instead of continuing with partially initialized state.
@@ -56,10 +61,16 @@ Initialization failure enables ITM, emits an error, and enters
 | `src/library_manager.c` | Fixed-size song metadata index |
 | `src/cmsis_nn_smoke.c` | Small real CMSIS-NN operation used for device validation |
 | `src/cmsis_nn_result.c` | Pure result comparison logic suitable for host testing |
+| `src/storage_lfs.c` | littlefs on a block-device vtable: write-once `/catalog.pica`, append-only `/user.log`, no heap |
+| `src/storage_emmc.c` | Binds that vtable to the board's eMMC through `nsx-emmc`, derives the geometry, and runs the boot-time mount of the catalog |
+| `src/catalog_mount.c` | Bounded, windowed reader for a pica v2 pack (the read side of the catalog) |
 | `src/stdio_itm.c` | Routes standard `printf()` through Ambiq's existing formatter |
 
 The separation keeps deterministic logic host-testable without mocking the
-microcontroller.
+microcontroller. The storage pair is the worked example: `src/storage_emmc.c`
+reaches the medium through four function pointers, so the whole boot sequence —
+medium, filesystem, catalog — runs unchanged on the host against a stub
+(`tests/host/test_storage_emmc.c`) and on the board against `nsx-emmc`.
 
 ## Memory and boot model
 
