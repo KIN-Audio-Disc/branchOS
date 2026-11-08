@@ -19,11 +19,13 @@ pack). Both are host Python, both run elsewhere, both own the determinism
 proof.
 
 The template's job is the read side, and it is tested against one real image:
-`tests/host/fixtures/catalog.seed.pack`, a byte-identical copy of the seeded
-pack in pica's **working tree** — the one carrying the release-art amendment
-(`FORMAT_V2.md` §7.5). That is deliberately *not* what pica has committed yet;
-see [Provenance and ordering](#provenance-and-ordering), which is a pre-commit
-condition on this change rather than a footnote.
+`tests/host/fixtures/catalog.seed.pack` — a **frozen** 16-release pack with
+release art (`FORMAT_V2.md` §7.5), 1,103,671 B, sha `1224dbc8…`. It is
+deliberately NOT pica's current pack (10 releases, 676,888 B, sha `6d614fa0…`,
+which now also carries audio assets). A golden must not move every time the
+catalogue is re-authored, or every authoring change would be a silent read-path
+change; see [Provenance and ordering](#provenance-and-ordering) for the numbers
+and what "deliberately behind" costs.
 
 | | |
 |---|---|
@@ -57,17 +59,24 @@ reason the image is large — not the music.
 
 ### Provenance and ordering
 
-The fixture is pica's seeded pack **as of the uncommitted art amendment**, not
-pica's committed pack. Stated with measurements, because a golden that silently
-disagrees with the authority repo is worse than no golden:
+The fixture is a **frozen** pack, not a mirror of pica's tree. Stated with
+measurements, because a golden that silently disagrees with the authority repo is
+worse than no golden:
 
-| | pica committed (`HEAD`) | pica working tree (this fixture) |
+| | this fixture (frozen golden) | pica, today |
 |---|---|---|
-| `pica/fixtures/catalog.seed.pack` | 364,241 B | 1,103,671 B |
-| SHA-256 | `a1623ba1566362749e3ab464e77c3885d253d3fdf49810e88d8ebcbe2fbf4570` | `1224dbc812bcdc496295d8f5ebd610d9859b05f78d711662bb8afdb636a91277` |
-| release art section | absent (`records_off` == `strings_off + strings_bytes` == 8,823) | present, 16 entries at 8,823 |
-| `FORMAT_V2.md` §7.5 | absent | present |
-| records / strings / releases | 165 / 261 / 16 | 165 / 261 / 16 |
+| `catalog.seed.pack` | 1,103,671 B | 676,888 B |
+| SHA-256 | `1224dbc8…` | `6d614fa0…` |
+| releases / records | 16 / 165 | 10 / 10 |
+| release art (`FORMAT_V2.md` §7.5) | present, 16 entries | present, 10 entries |
+| audio: `AUDIO` frame asset ids | all `0` (pre-audio era) | **10 non-zero**, content-addressed |
+| audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` |
+
+The fixture predates the audio work, which is exactly why it is a good read-side
+golden: it exercises the "no bytes provisioned" branch (`codec = MP3,
+asset = 0` → refuse playback) that a device sees before provisioning. A second
+fixture for the audio-carrying path is the honest next step, not a reason to keep
+this one in sync.
 
 **Ordering condition.** pica's art amendment (§7.5, `src/art.c`, `docs/ART.md`
 and the re-packed seeded pack) must be committed **no later than this change**.
