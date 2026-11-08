@@ -129,6 +129,17 @@ target_include_directories(test_wsf_os PRIVATE
 # lfs.c and storage_lfs.c must be compiled with the same configuration. The
 # vendored sources are compiled as they shipped — no extra warning flags, since
 # a change to make them "clean" would be a change to the vendored copy.
+#
+# cache_size is derived from the device's page (src/storage_lfs.h,
+# kin_lfs_cache_size_for), so the four page-sized statics are sized by the
+# largest page the build can serve. 4096 is the ULP NAND page: the default here
+# is what the firmware gets. A host-only build that only ever mounts the
+# 256-byte-page fake can set AP510_LFS_MAX_PAGE_SIZE=256 and pay 1,312 B of
+# statics instead of 16,672 B; a device that states a bigger page than this is
+# then refused at mount with KIN_LFS_ERR_GEOMETRY, and the geometry test reports
+# the 4 KB case as skipped rather than passing it vacuously.
+set(AP510_LFS_MAX_PAGE_SIZE "4096" CACHE STRING
+    "Largest device page size (bytes) the static littlefs caches are sized for")
 set(AP510_LITTLEFS_DIR "${PROJECT_ROOT}/third_party/littlefs")
 add_library(host_littlefs STATIC
     "${AP510_LITTLEFS_DIR}/lfs.c"
@@ -144,6 +155,7 @@ target_compile_definitions(host_littlefs PUBLIC
     LFS_NO_DEBUG=1
     LFS_NO_WARN=1
     LFS_NO_ERROR=1
+    KIN_LFS_MAX_PAGE_SIZE=${AP510_LFS_MAX_PAGE_SIZE}
 )
 add_executable(test_storage_lfs
     "${PROJECT_ROOT}/tests/host/test_storage_lfs.c"
@@ -153,6 +165,12 @@ add_executable(test_storage_powercut
     "${PROJECT_ROOT}/tests/host/test_storage_powercut.c"
 )
 target_link_libraries(test_storage_powercut PRIVATE host_littlefs)
+# The geometry the product media has, not just the host fake's: a 4 KB page on
+# a 128 KB block, mounted, written, remounted and read back.
+add_executable(test_storage_nand_geometry
+    "${PROJECT_ROOT}/tests/host/test_storage_nand_geometry.c"
+)
+target_link_libraries(test_storage_nand_geometry PRIVATE host_littlefs)
 
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
@@ -168,6 +186,7 @@ set(HOST_TEST_TARGETS
     test_wsf_os
     test_storage_lfs
     test_storage_powercut
+    test_storage_nand_geometry
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -217,3 +236,4 @@ add_test(NAME wsf_timer COMMAND test_wsf_timer)
 add_test(NAME wsf_os COMMAND test_wsf_os)
 add_test(NAME storage_lfs COMMAND test_storage_lfs)
 add_test(NAME storage_powercut COMMAND test_storage_powercut)
+add_test(NAME storage_nand_geometry COMMAND test_storage_nand_geometry)

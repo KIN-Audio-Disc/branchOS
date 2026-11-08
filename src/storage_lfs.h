@@ -22,6 +22,10 @@
  * `sizeof(kin_lfs_t)`; `kin_lfs_buffer_bytes()` reports the buffer half at run
  * time and `docs/STORAGE.md` §4 records the measured total.
  *
+ * cache_size: derived from the device, not fixed — see the cache section below.
+ * The record framing does not depend on it: a framed record is 256 bytes in its
+ * own staging buffer, whether the device pages are 256 B or 4 KB.
+ *
  * Device model: `kin_blockdev_io_t` is the same shape as the read-only
  * `kin_catalog_io_t` in `catalog_mount.h`, widened with write, erase and a
  * geometry. Nothing here assumes NOR byte-write semantics — a prog is a
@@ -109,29 +113,69 @@ int kin_lfs_status_from_lfs(int lfs_status);
  * the honest answer for "is that record there" is no, not "here is half of
  * it".
  *
- * One record fits in one cache line (248 + 8 = 256 = KIN_LFS_CACHE_SIZE), so
- * an append is one program of one page and cannot tear across a page boundary
- * for a reason of our own making. */
+ * A framed record is at most 8 + 248 = 256 bytes, and that is the size of the
+ * module's own STAGING buffer (KIN_LFS_RECORD_STAGING_SIZE) — deliberately
+ * independent of the device's page size and of cache_size. The record is
+ * assembled in that buffer and handed to littlefs with one `lfs_file_write`,
+ * so the framing above does not move when the geometry does; only how many
+ * bytes littlefs gathers before it programs a page does. On any device whose
+ * page is 256 B or larger (every device this template targets) a staged record
+ * still lands inside one page. */
 #define KIN_LFS_LOG_MAGIC ((uint16_t)0x4C4B)
 #define KIN_LFS_LOG_HEADER_SIZE ((uint32_t)8)
 #define KIN_LFS_LOG_MAX_PAYLOAD ((uint32_t)248)
 
-/* ---- the template's static cache sizes ----
+/* ---- cache_size is derived from the device's page, not fixed ----
  *
- * These are the buffers `src/storage_lfs.c` actually declares; the geometry a
- * device reports must fit them (see `kin_lfs_mount`). cache_size must be a
- * multiple of the device's page (read_size/prog_size) and a factor of its
- * block_size, which is littlefs' own rule — the mount checks it here so a
- * geometry mistake is KIN_LFS_ERR_GEOMETRY at mount, not a LFS_ASSERT later.
+ * littlefs' cache_size is the unit it reads, programs and buffers through: it
+ * must be a multiple of the page (`read_size` = `prog_size` = `geom.page_size`)
+ * and a factor of the block — `lfs.c`, `lfs_init`, three `LFS_ASSERT`s. A fixed
+ * 256 satisfied that only for a device whose page divides 256, so a 4 KB-page
+ * NAND part — the product media, `docs/STORAGE.md` §2 — was refused at mount
+ * for a reason that had nothing to do with the device being unusable.
  *
- * lookahead_size is a compact bitmap: one bit per block, so 32 B covers 256
+ * So cache_size = the device's page size, exactly (`kin_lfs_cache_size_for`).
+ * Not a whole multiple: a multiple buys nothing the page does not already buy
+ * (littlefs still gathers a page's worth before it programs), and it would cost
+ * a static buffer per multiple. The record layout no longer depends on
+ * cache_size at all — the record has its own staging buffer above — and the
+ * file head and commit machinery are page-granular either way.
+ *
+ * The static caches are sized by KIN_LFS_MAX_PAGE_SIZE, the largest page this
+ * build can serve. A device that states a bigger page is KIN_LFS_ERR_GEOMETRY
+ * at mount — that is the "cache smaller than a page" refusal littlefs cannot
+ * drive — not an LFS_ASSERT halfway through a write. The default is 4096 (the
+ * ULP NAND page); the build knob is AP510_LFS_MAX_PAGE_SIZE in `CMakeLists.txt`
+ * and `tests/host/CMakeLists.txt`, and a 256-only build pays 1,312 B of statics
+ * instead of 16,672 B.
+ *
+ * A page below the 256-byte staging buffer is legal but not what anything here
+ * targets: a record would then span two programs, which costs a little
+ * performance and tears nothing (a file's size only moves in a commit). */
+#ifndef KIN_LFS_MAX_PAGE_SIZE
+#define KIN_LFS_MAX_PAGE_SIZE ((uint32_t)4096)
+#endif
+
+/* lookahead_size is a compact bitmap: one bit per block, so 32 B covers 256
  * blocks of allocation search. */
-#define KIN_LFS_CACHE_SIZE ((uint32_t)256)
 #define KIN_LFS_LOOKAHEAD_SIZE ((uint32_t)32)
 
-/* Total bytes of static buffer `src/storage_lfs.c` reserves (read, program and
- * lookahead caches, the two per-file caches, and the record scan buffer). The
- * struct itself is separate: add sizeof(kin_lfs_t). */
+/* The staging buffer one framed record is built in, and the size of the static
+ * buffer `src/storage_lfs.c` declares for it. Pinned to the framing rule: the
+ * wire layout is these 256 bytes and nothing else. */
+#define KIN_LFS_RECORD_STAGING_SIZE ((uint32_t)(KIN_LFS_LOG_HEADER_SIZE + KIN_LFS_LOG_MAX_PAYLOAD))
+
+/* cache_size for a device whose page is `page_size` bytes, or 0 when this build
+ * cannot serve that page (zero, or larger than KIN_LFS_MAX_PAGE_SIZE). Both the
+ * geometry guard and `configure()` call this, so the number that is checked and
+ * the number littlefs is given cannot disagree. */
+uint32_t kin_lfs_cache_size_for(uint32_t page_size);
+
+/* Total bytes of static buffer `src/storage_lfs.c` reserves for this build's
+ * KIN_LFS_MAX_PAGE_SIZE: the four page-sized caches (read, program, and one per
+ * open file), the lookahead bitmap, and the record staging buffer. The struct
+ * itself is separate: add sizeof(kin_lfs_t). This is the whole static cost, and
+ * it grows with the page the build serves, not with the device attached. */
 uint32_t kin_lfs_buffer_bytes(void);
 
 /* ---- block device vtable ----
@@ -197,11 +241,13 @@ typedef struct kin_lfs {
  * both files are absent.
  *
  * Geometry is validated first: every field nonzero, capacity a whole number of
- * blocks, block_size a multiple of page_size and of the static cache, cache a
- * multiple of page_size, erase_size consistent with block_size, and at least
- * four blocks (littlefs needs room for two metadata pairs and a file). A
- * device that cannot be served by the static caches is KIN_LFS_ERR_GEOMETRY,
- * never a crash inside littlefs. */
+ * blocks, page_size a whole divisor of block_size, at least four blocks
+ * (littlefs needs room for two metadata pairs and a file), erase_size
+ * consistent with block_size, and a page this build's static caches can serve —
+ * cache_size is derived from it by `kin_lfs_cache_size_for`, and a page larger
+ * than KIN_LFS_MAX_PAGE_SIZE would leave the cache smaller than a page. A
+ * device that fails any of that is KIN_LFS_ERR_GEOMETRY, never a crash inside
+ * littlefs. */
 int kin_lfs_format(kin_lfs_t *fs, kin_blockdev_io_t io);
 
 /* Mount an already-formatted device. Does not format, does not repair: a

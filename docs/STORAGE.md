@@ -6,9 +6,10 @@ stage** (§7). Nothing here talks to a physical device.
 
 `src/storage_lfs.c` mounts a littlefs image over a block-device vtable that
 states its own geometry, holds a write-once `/catalog.pica` and an append-only
-`/user.log`, and is built with no heap at all. The engine is vendored upstream
-littlefs v2.9.3 — provenance, version pin and hashes in
-`third_party/littlefs/README.md`.
+`/user.log`, and is built with no heap at all. `cache_size` is derived from the
+device's page (§4), so the same code mounts on the host fake's 256 B pages and
+on a 4 KiB-page NAND part. The engine is vendored upstream littlefs v2.9.3 —
+provenance, version pin and hashes in `third_party/littlefs/README.md`.
 
 For the read side of the catalog (`src/catalog_mount.c`, the pica v2 wire), see
 [CATALOG](CATALOG.md). This document is about *where the bytes live*, not what
@@ -20,7 +21,7 @@ they mean.
 
 | | |
 |---|---|
-| **In** | a block-device vtable with geometry; a RAM fake with erase-before-program and no in-place reprogram; littlefs v2.9.3 mounted with `LFS_NO_MALLOC`; two files with different write disciplines; a power-cut gate that fails every write and erase of a burst in turn |
+| **In** | a block-device vtable with geometry; a RAM fake with erase-before-program and no in-place reprogram; littlefs v2.9.3 mounted with `LFS_NO_MALLOC`; `cache_size` derived from the device's page; two files with different write disciplines; a power-cut gate that sweeps every write and erase of a burst at **both** geometries (256 B pages and 4 KiB pages) |
 | **Out** | the eMMC driver and its partition; `nsx-emmc` in `modules/`/`nsx.yml`; the production NAND layout; formatting on a real device; generating a catalog pack (that is pica's job, see [CATALOG](CATALOG.md) §1); any UI |
 
 The vtable is the seam. A host test supplies a RAM fake; the later eMMC stage
@@ -42,38 +43,66 @@ model the fake enforces and the model the layout is designed against — nothing
 in `src/storage_lfs.c` assumes NOR byte-write semantics, and nothing assumes a
 device that can be rewritten in place.
 
+The two page sizes this stage is proved at are 256 B (the host fake) and 4 KiB
+on 128 KiB blocks (the ULP NAND shape, §3). Nothing in the layer is sized by
+256 any more: `cache_size` follows the device's page (§4), and the record's own
+staging buffer stays 256 B because the *record format* is 256 B, not because a
+cache line is (§5).
+
 The absolute numbers in this document come from the RAM fake on a workstation.
 They measure **littlefs' work**, not the media's: an eMMC page program is
-hundreds of microseconds, and the mount timing in §4 is the host's 4 µs, not a
+hundreds of microseconds, and the mount timing in §5 is the host's 4 µs, not a
 figure to plan a boot budget around.
 
 ## 3. Geometry and the block-device vtable
 
-`kin_blockdev_io_t` (`src/storage_lfs.h:164`) is the same shape as the
+`kin_blockdev_io_t` (`src/storage_lfs.h:208`) is the same shape as the
 read-only `kin_catalog_io_t` in `catalog_mount.h`, widened with write, erase and
 a geometry:
 
-| Field | Meaning | Host/tests | Note |
-|---|---|---:|---|
-| `read` | copy `len` bytes at absolute `addr` into the caller's buffer | 256-byte aligned | always page-aligned |
-| `write` | program `len` bytes at `addr` | page-aligned, never spans a block | the range is erased; any value is legal (not a bit-clear-only interface) |
-| `erase` | erase `[addr, addr+len)` | block-aligned, `len` = `block_size` | a device with a larger physical erase unit must round out — see below |
-| `geom.capacity` | bytes addressable through the vtable | 262,144 | |
-| `geom.block_size` | the logical littlefs block | 4,096 | one file head costs at least one block |
-| `geom.page_size` | minimum program **and** read unit | 256 | littlefs `read_size` = `prog_size` |
-| `geom.erase_size` | the media's erase granularity | 4,096 | checked against `block_size`, not assumed equal |
+| Field | Meaning | Note |
+|---|---|---|
+| `read` | copy `len` bytes at absolute `addr` into the caller's buffer | always page-aligned |
+| `write` | program `len` bytes at `addr` | page-aligned, never spans a block; the range is erased; any value is legal (not a bit-clear-only interface) |
+| `erase` | erase `[addr, addr+len)` | block-aligned, `len` = `block_size`; a device with a larger physical erase unit must round out — see below |
+| `geom.capacity` | bytes addressable through the vtable | |
+| `geom.block_size` | the logical littlefs block | one file head costs at least one block |
+| `geom.page_size` | minimum program **and** read unit | littlefs `read_size` = `prog_size` = `cache_size` |
+| `geom.erase_size` | the media's erase granularity | checked against `block_size`, not assumed equal |
 
-`src/storage_lfs.c:240` (`geometry_ok`) refuses a device that littlefs could
+Two geometries are exercised, and the tests name both:
+
+| | Host fake (256 B pages) | ULP NAND shape (4 KiB pages) |
+|---|---:|---:|
+| `geom.capacity` | 262,144 B (64 blocks) | 2,097,152 B (16 blocks) |
+| `geom.block_size` | 4,096 B | 131,072 B |
+| `geom.page_size` | 256 B | 4,096 B |
+| `geom.erase_size` | 4,096 B | 131,072 B |
+| derived `cache_size` (§4) | 256 B | 4,096 B |
+| exercised by | `test_storage_lfs.c`, `test_storage_powercut.c`, `test_storage_nand_geometry.c` | `test_storage_nand_geometry.c`, `test_storage_powercut.c` |
+
+`src/storage_lfs.c:267` (`geometry_ok`) refuses a device that littlefs could
 not drive correctly, before littlefs sees it:
 
 - every field non-zero, no NULL callback;
 - `capacity` a whole number of blocks, and at least 4 blocks (two metadata
   pairs plus a file);
-- `page_size` divides `block_size`, `cache_size` is a whole number of pages and
-  divides `block_size` — these are littlefs' own cache rules, and a device that
-  cannot be served by the static caches is `KIN_LFS_ERR_GEOMETRY`, not an
-  `LFS_ASSERT` halfway through a write;
-- `block_size` and `erase_size` are whole multiples of one another.
+- `page_size` divides `block_size`;
+- the derived `cache_size` is a whole number of pages and a factor of
+  `block_size` — littlefs' own cache rules (`lfs.c`, `lfs_init`), checked on the
+  value `configure()` actually installs rather than on a constant;
+- a page **larger than the static caches** is refused, because the derived
+  cache would then be *smaller than one page* — the configuration littlefs
+  cannot be driven with. That is a refusal, not a clamp: a device stating 8 KiB
+  pages on a 4 KiB build is `KIN_LFS_ERR_GEOMETRY`, never a silent 4 KiB cache
+  behind its back;
+- `block_size` is at least 128 B (littlefs' ctz arithmetic), and `block_size`
+  and `erase_size` are whole multiples of one another.
+
+What used to be refused here, wrongly, was a 4 KiB-page device: the cache rule
+was written against a fixed 256-byte cache, and `256 % 4096` is not a cache that
+divides anything. `test_storage_nand_geometry.c` is the regression test for
+exactly that shape.
 
 **Erase granularity is the one place the two media differ meaningfully.** Here
 `erase_size == block_size`, which is the easy case. A NAND part whose erase unit
@@ -84,14 +113,14 @@ constraint belongs to the binding stage and to the partition layout, not to this
 one.
 
 There is deliberately no `sync` in the vtable: `bd_sync`
-(`src/storage_lfs.c:230`) is a no-op, because a successful `write` is already on
+(`src/storage_lfs.c:253`) is a no-op, because a successful `write` is already on
 the media here. A backend **with** a write cache must flush it inside `write`
 before returning — littlefs calls `cfg->sync` unconditionally, so the hook
 exists and returns 0; it is not a place to defer durability to.
 
 ## 4. The littlefs configuration and what it costs
 
-`configure()` (`src/storage_lfs.c:276`) maps geometry to `struct lfs_config`
+`configure()` (`src/storage_lfs.c:324`) maps geometry to `struct lfs_config`
 field by field and supplies the three buffers littlefs would otherwise
 allocate:
 
@@ -100,38 +129,71 @@ allocate:
 | `read_size` / `prog_size` | `geom.page_size` | the device |
 | `block_size` | `geom.block_size` | the device |
 | `block_count` | `capacity / block_size` | the device |
-| `cache_size` | **256** | `KIN_LFS_CACHE_SIZE` (`src/storage_lfs.h:129`) |
-| `lookahead_size` | **32** | `KIN_LFS_LOOKAHEAD_SIZE` (`src/storage_lfs.h:130`), one bit per block → 256 blocks of search |
-| `block_cycles` | **500** | `src/storage_lfs.c:52` — littlefs relocates a metadata pair after this many erases |
-| `read_buffer` / `prog_buffer` | statics | `src/storage_lfs.c:38-39` |
-| `lookahead_buffer` | static | `src/storage_lfs.c:40` |
+| `cache_size` | `geom.page_size` (**derived**, not fixed) | `kin_lfs_cache_size_for` (`src/storage_lfs.h:172`, `src/storage_lfs.c:70`), installed at `src/storage_lfs.c:336` |
+| `lookahead_size` | **32** | `KIN_LFS_LOOKAHEAD_SIZE` (`src/storage_lfs.h:161`), one bit per block → 256 blocks of search |
+| `block_cycles` | **500** | `src/storage_lfs.c:68` — littlefs relocates a metadata pair after this many erases |
+| `read_buffer` / `prog_buffer` | statics, one page each | `src/storage_lfs.c:48-49` |
+| `lookahead_buffer` | static | `src/storage_lfs.c:50` |
 | `name_max`, `file_max`, `attr_max`, `metadata_max`, `inline_max` | 0 (defaults) | littlefs' own defaults, sized from the block |
+
+### `cache_size` is derived from the device, not fixed at 256
+
+`kin_lfs_cache_size_for(page_size)` returns the device's page size, or `0` when
+the page is larger than the build's `KIN_LFS_MAX_PAGE_SIZE`. `configure()`
+installs the first; `geometry_ok` (`src/storage_lfs.c:267`) refuses on the
+second. Both call the same function, so the number that is checked and the
+number littlefs is given cannot disagree.
+
+| Device page | Derived `cache_size` | Why that value |
+|---:|---:|---|
+| 256 B (host fake) | 256 B | page = cache; the record's 256 B staging buffer happens to be one cache line here, which is a coincidence of this geometry, not a rule |
+| 4 KiB (ULP NAND) | 4,096 B | page = cache: littlefs' own minimum legal value (`cache_size % prog_size == 0`, `block_size % cache_size == 0`) |
+| > `KIN_LFS_MAX_PAGE_SIZE` | — | refused: the cache would be smaller than one page |
+
+The alternative — a *documented whole multiple* of the page — is deliberately
+not taken: a larger cache buys nothing littlefs does not already do (it gathers
+a page's worth before programming either way) and costs another page of SRAM per
+multiple. One page is the smallest cache that satisfies every `LFS_ASSERT` in
+`lfs_init`, so it is the value used.
+
+The static caches are therefore sized by the *build*, not by the attached
+device: `KIN_LFS_MAX_PAGE_SIZE`, default 4096, set through
+`AP510_LFS_MAX_PAGE_SIZE` in `CMakeLists.txt` and `tests/host/CMakeLists.txt`.
 
 ### The SRAM bill
 
-Measured, not estimated — the host column is printed by `test_storage_lfs.c`
-(`kin_lfs_buffer_bytes()` + `sizeof(kin_lfs_t)`), the ARM column is
-`arm-none-eabi-size` on `storage_lfs.o` and `sizeof(kin_lfs_t)` from an
-`arm-none-eabi-gcc -Os` compile for Cortex-M55 (Arm GNU Toolchain 15.2.1):
+Measured, not estimated. The host columns are printed by `test_storage_lfs.c`
+and `test_storage_nand_geometry.c` (`kin_lfs_buffer_bytes()` +
+`sizeof(kin_lfs_t)`); the ARM columns are `arm-none-eabi-size` on
+`storage_lfs.o` (`.bss` = the buffers + `s_owner`) plus `sizeof(kin_lfs_t)` from
+an `arm-none-eabi-gcc -Os -mcpu=cortex-m55` compile (Arm GNU Toolchain
+15.2.Rel1, 15.2.1):
 
-| | Host (64-bit, test) | Cortex-M55 (`-Os`) |
-|---|---:|---:|
-| `s_read_buffer` + `s_prog_buffer` | 512 B | 512 B |
-| `s_lookahead_buffer` | 32 B | 32 B |
-| `s_catalog_file_buffer` | 256 B | 256 B |
-| `s_log_file_buffer` | 256 B | 256 B |
-| `s_scan_buffer` (one record's payload) | 248 B | 248 B |
-| `s_owner` (the one-mount claim) | 8 B | 4 B |
-| `kin_lfs_t` (`lfs_t` + `lfs_config` + the vtable copy) | 336 B | 252 B |
-| **Total RAM** | **1,640 B** | **1,560 B** |
-| Flash: `lfs.c` / `lfs_util.c` / `storage_lfs.c` | — | 18,530 + 128 + 3,988 B |
+| | 256 B-page build, host | 256 B-page build, M55 | 4 KiB-page build, host | 4 KiB-page build, M55 |
+|---|---:|---:|---:|---:|
+| `s_read_buffer` + `s_prog_buffer` | 512 B | 512 B | 8,192 B | 8,192 B |
+| `s_lookahead_buffer` | 32 B | 32 B | 32 B | 32 B |
+| `s_catalog_file_buffer` | 256 B | 256 B | 4,096 B | 4,096 B |
+| `s_log_file_buffer` | 256 B | 256 B | 4,096 B | 4,096 B |
+| `s_record_buffer` (one framed record) | 256 B | 256 B | 256 B | 256 B |
+| `s_owner` (the one-mount claim) | 8 B | 4 B | 8 B | 4 B |
+| `kin_lfs_t` (`lfs_t` + `lfs_config` + the vtable copy) | 336 B | 252 B | 336 B | 252 B |
+| **Total RAM** | **1,656 B** | **1,568 B** | **17,016 B** | **16,928 B** |
+| Flash: `lfs.c` / `lfs_util.c` / `storage_lfs.c` | — | 18,490 + 128 + 4,060 B | — | 18,490 + 128 + 4,056 B |
 
 `sizeof(lfs_t)` is 128 B and `sizeof(struct lfs_config)` 84 B on Cortex-M55
 (160 B and 120 B on a 64-bit host); the difference in the totals is pointers.
+`kin_lfs_buffer_bytes()` reports the five buffers only — 1,312 B for a
+256 B-page build, 16,672 B for a 4 KiB-page build — which is the number the two
+storage tests print.
+
 The buffers are static and shared, so
 **one image is mounted at a time**: a second `kin_lfs_mount` while one is live
-is `KIN_LFS_ERR_BUSY` (`src/storage_lfs.c:342`), not a corrupted pair, and the
-static cost is paid once for the whole firmware regardless of device size.
+is `KIN_LFS_ERR_BUSY` (`src/storage_lfs.c:400`), not a corrupted pair, and the
+static cost is paid once for the whole firmware regardless of device size. It
+does grow with `KIN_LFS_MAX_PAGE_SIZE`, which is why the knob exists: a build
+that only ever mounts the 256-byte-page fake sets it to 256 and pays 1,568 B
+instead of 16,928 B.
 
 **No heap.** `LFS_NO_MALLOC` is a build definition on both build files
 (`CMakeLists.txt`, `tests/host/CMakeLists.txt`), and the consequences are facts
@@ -144,16 +206,16 @@ that can be checked rather than conventions:
   declared and not compiled under `LFS_NO_MALLOC`. `nm` on the built library
   shows no `lfs_file_open` symbol and no `malloc`/`free` reference at all;
 - every open file is given a cache through `lfs_file_opencfg`:
-  `s_catalog_file_buffer` (`src/storage_lfs.c:41`) and
-  `s_log_file_buffer` (`src/storage_lfs.c:42`), one each so a burst in the log
-  cannot alias the catalog's cache.
+  `s_catalog_file_buffer` (`src/storage_lfs.c:51`) and
+  `s_log_file_buffer` (`src/storage_lfs.c:52`), one each so a burst in the log
+  cannot alias the catalog's cache. Both are one device page wide.
 
 ## 5. The two-file layout
 
 | Path | Discipline | Enforced by |
 |---|---|---|
-| `/catalog.pica` | written **once**, read-only afterwards | `kin_lfs_catalog_write` (`src/storage_lfs.c:415`) stats the device's own directory first and opens with `LFS_O_EXCL`; there is no update, replace or truncate entry point. The rule lives on the media, so a remount does not forget it |
-| `/user.log` | **append-only**, one framed record per call | `kin_lfs_log_append` (`src/storage_lfs.c:511`) opens with `LFS_O_APPEND`, writes, closes; there is no seek, overwrite or delete in the API |
+| `/catalog.pica` | written **once**, read-only afterwards | `kin_lfs_catalog_write` (`src/storage_lfs.c:463`) stats the device's own directory first and opens with `LFS_O_EXCL`; there is no update, replace or truncate entry point. The rule lives on the media, so a remount does not forget it |
+| `/user.log` | **append-only**, one framed record per call | `kin_lfs_log_append` (`src/storage_lfs.c:559`) opens with `LFS_O_APPEND`, writes, closes; there is no seek, overwrite or delete in the API |
 
 A failed catalog write removes the partial file before returning. A short
 catalog is worse than no catalog: a later mount would open it and hand a row
@@ -161,12 +223,14 @@ draw bytes that are not there.
 
 Both disciplines are checked against the device, not against a flag:
 `tests/host/test_storage_lfs.c` writes an 8 KiB catalog and re-reads it in three
-uneven pieces across a block boundary (`:380`, `:399`), refuses the second
-write (`:403`), refuses it again after a remount (`:417`), then appends five
-records of 0/1/8/61/248 bytes and reads each one back byte-identical (`:479`).
-The bytes stored are opaque to this layer: the fixtures are a `fill_pattern`
-stream, not a pica pack, because producing one is pica's job ([CATALOG](CATALOG.md)
-§1).
+uneven pieces across a block boundary (`:424`, `:426`), refuses the second
+write (`:433`), refuses it again after a remount (`:447`), then appends five
+records of 0/1/8/61/248 bytes and reads each one back byte-identical (`:500`).
+`tests/host/test_storage_nand_geometry.c` repeats the whole sequence at 4 KiB
+pages and 128 KiB blocks, including a read straddling a page boundary and a
+remount. The bytes stored are opaque to this layer: the fixtures are a
+`fill_pattern` stream, not a pica pack, because producing one is pica's job
+([CATALOG](CATALOG.md) §1).
 
 ### `/user.log` record framing
 
@@ -177,13 +241,22 @@ stream, not a pica pack, because producing one is pica's job ([CATALOG](CATALOG.
 | 4 | 4 | CRC-32/IEEE (poly `0xEDB88320`, init/xor-out `0xFFFFFFFF`) of the payload only |
 | 8 | n | payload |
 
-Header 8 + payload 248 = 256 = `cache_size`, so **one record is one cache line
-and one program**: an append cannot tear across a page boundary for a reason of
-our own making.
+Header 8 + payload 248 = 256 = `KIN_LFS_RECORD_STAGING_SIZE`
+(`src/storage_lfs.h:166`), the module's own staging buffer. The record is
+assembled in that buffer and handed to littlefs in **one** `lfs_file_write`
+(`src/storage_lfs.c:598`), so the framing is the same 256 bytes whatever the
+device's page size is: the record layout is a property of the format, not of
+`cache_size` (which used to be the same 256, and is not any more — §4).
+
+A 256-byte record fits inside one page on any device this template targets
+(page ≥ 256 B), so an append still cannot tear across a page boundary for a
+reason of our own making. On a hypothetical smaller page it would span two
+programs and nothing worse: the file's size only moves in a metadata commit whose
+CRC either lands or does not (§6).
 
 The reader validates in this order — magic, then length against the framing
 bound, then the CRC over exactly that many bytes (`log_scan`,
-`src/storage_lfs.c:574`; `kin_lfs_log_read`, `src/storage_lfs.c:667`). A record
+`src/storage_lfs.c:626`; `kin_lfs_log_read`, `src/storage_lfs.c:719`). A record
 that fails any of them is **not exposed at all**: `kin_lfs_log_count` stops in
 front of it and `kin_lfs_log_read` answers `KIN_LFS_ERR_RANGE` (a clean end) or
 `KIN_LFS_ERR_TORN` (bytes that are not a frame), never a partial record.
@@ -194,7 +267,7 @@ front of it and `kin_lfs_log_read` answers `KIN_LFS_ERR_RANGE` (a clean end) or
 |---|---:|
 | Catalog image written | 8,192 B |
 | Bytes the device was asked to program | 8,960 B (**+768 B, 9.4 %** — metadata, the file head, page rounding) |
-| Write time | ≈40 µs (37–48 µs across host runs) |
+| Write time | ≈35 µs (35–48 µs across host runs) |
 | Mount time, 256 KiB image | best 4–5 µs, mean 4.5–5.8 µs (20 consecutive remounts, host) |
 | Record overhead | 8 B per record, once |
 
@@ -217,13 +290,17 @@ pass.
 The gate is `tests/host/test_storage_powercut.c`, and it is exhaustive rather
 than sampled:
 
-1. Run one clean burst of 96 appends and count every mutation operation it
-   costs, in order: **918 ops — 820 programs, 98 erases**.
-2. For **every** N from 1 to 918: format the device, write the same catalog,
-   replay the same burst with the Nth program or erase failing. The write that
-   dies is **torn** — half of its bytes land before the failure — because a
-   clean refusal is the easy case and a partial program is the one that
-   happens. From that point the device is dead, as it is with the rail down.
+1. Per geometry, run one clean burst of 96 appends and count every mutation
+   operation it costs, in order: **918 ops** at 256-byte pages (820 programs,
+   98 erases) and **305 ops** at 4 KiB pages (224 programs, 81 erases). The page
+   is the unit littlefs programs through, so the two sweeps do not share cut
+   points, and a sweep at one geometry is not evidence for the other.
+2. For **every** N from 1 to that count: format the device, write the same
+   catalog, replay the same burst with the Nth program or erase failing. The
+   write that dies is **torn** — half of its bytes land before the failure —
+   because a clean refusal is the easy case and a partial program is the one
+   that happens. From that point the device is dead, as it is with the rail
+   down.
 3. Wipe the `kin_lfs_t` with `memset` instead of unmounting. A power cut does
    not give littlefs a chance to write anything on the way out, and a clean
    unmount would.
@@ -236,33 +313,43 @@ than sampled:
    - and the first append after recovery commits, so the result is a filesystem
      that works again rather than one that merely reads.
 
-Result — 918 of 918 cut points, 7,353 checks, **0 failures**, 7.5 s:
+Result — 918 of 918 and 305 of 305 cut points, 9,810 checks, **0 failures**,
+13.1 s (13.1–13.4 s across host runs):
 
-| | |
-|---|---:|
-| Cut points swept | 918 of 918 (820 programs, 98 erases) |
-| Cuts that left a **half-programmed page** on the media | 820 |
-| In-flight record absent at a clean end (`KIN_LFS_ERR_RANGE`) | 824 |
-| In-flight record refused as torn (`KIN_LFS_ERR_TORN`) | 0 |
-| Commit landed, error reported anyway | 94 |
-| Torn bytes that ever became part of a file | **0 B** |
+| | 256 B pages | 4 KiB pages |
+|---|---:|---:|
+| Geometry | 64 × 4 KiB blocks | 16 × 128 KiB blocks |
+| `cache_size` (§4) | 256 B | 4,096 B |
+| Clean burst of 96 appends | 918 ops (820 programs, 98 erases) | 305 ops (224 programs, 81 erases) |
+| Cut points swept | **918 of 918** | **305 of 305** |
+| Cuts that left a **half-programmed page** on the media | 820 | 224 |
+| In-flight record absent at a clean end (`KIN_LFS_ERR_RANGE`) | 824 | 209 |
+| In-flight record refused as torn (`KIN_LFS_ERR_TORN`) | 0 | 0 |
+| Commit landed, error reported anyway | 94 | 96 |
+| Torn bytes that ever became part of a file | **0 B** | **0 B** |
+| Checks in this sweep | 7,357 | 2,453 |
+
+Each column is one full sweep with its own op count and its own assertion
+count; 9,810 is their sum. Fewer ops at 4 KiB pages is expected — a program is a
+whole page, so littlefs has fewer, larger writes to make — but the property
+being tested is the same, and it is not implied by the other geometry.
 
 Two of those numbers deserve a sentence each, because they are the interesting
 result and not a gap:
 
-- **0 bytes of torn tail reached a file.** The half-programmed page is really
-  on the media — the fake wrote it — but littlefs only moves a file's size in a
-  metadata commit whose CRC either lands or does not, so the torn bytes are
-  never inside the file at all. That is the property being bought: the file
-  ends at the last good commit, and the reader never has to reason about the
-  garbage behind it.
-- **94 late commits.** The commit landed and the error came after it, so the
-  caller was told the append failed while the record is present and whole. It
-  reads back complete, which is why (c) is written as "not `KIN_LFS_OK` for the
-  in-flight record" rather than "the count must equal the committed count": an
-  error means *unknown*, not *absent*, and the on-media record is the authority.
-  A caller that needs exactly-once must key on the payload, not on the return
-  code.
+- **0 bytes of torn tail reached a file, at either geometry.** The
+  half-programmed page is really on the media — the fake wrote it — but littlefs
+  only moves a file's size in a metadata commit whose CRC either lands or does
+  not, so the torn bytes are never inside the file at all. That is the property
+  being bought: the file ends at the last good commit, and the reader never has
+  to reason about the garbage behind it.
+- **94 and 96 late commits.** The commit landed and the error came after it, so
+  the caller was told the append failed while the record is present and whole.
+  It reads back complete, which is why (c) is written as "not `KIN_LFS_OK` for
+  the in-flight record" rather than "the count must equal the committed count":
+  an error means *unknown*, not *absent*, and the on-media record is the
+  authority. A caller that needs exactly-once must key on the payload, not on
+  the return code.
 
 The framing CRC is the second line and is tested directly: a frame with a wrong
 CRC, and a frame whose body is shorter than its own header claims, are both
@@ -286,9 +373,11 @@ exposed either.
 
 - **The eMMC binding.** `modules/**` and `nsx.yml` are untouched: `nsx-emmc` is
   not enabled, because the block device here is a RAM fake and enabling a module
-  that no code binds to would be a claim the tree cannot back. The binding must
-  supply `read`/`write`/`erase`, the four geometry numbers, and a `write` that
-  is durable on return.
+  that no code binds to would be a claim the tree cannot back. The geometry the
+  binding will report is already exercised at the ULP NAND shape (4 KiB pages,
+  128 KiB blocks — `test_storage_nand_geometry.c`), but no driver exists. The
+  binding must supply `read`/`write`/`erase`, the four geometry numbers, and a
+  `write` that is durable on return.
 - **The partition.** Where the image lives, how big it is, and how it is
   reserved against the application image are flashing-tool and linker decisions
   ([HARDWARE](HARDWARE.md)), not filesystem ones.
@@ -309,12 +398,24 @@ ctest --preset host-debug
 ```
 
 `storage_lfs` prints its static buffer cost, the catalog write cost and the host
-mount timing; `storage_powercut` prints the op mix and the sweep result. Both
-are ordinary CTest tests in `tests/host/CMakeLists.txt`, so `make ci` runs them
-with the rest of the host suite.
+mount timing; `storage_powercut` prints both sweeps (op mix, cut points and
+result per geometry); `storage_nand_geometry` prints the derived `cache_size` and
+the work it did at 256 B and at 4 KiB pages. All three are ordinary CTest tests
+in `tests/host/CMakeLists.txt`, so `make ci` runs them with the rest of the host
+suite.
 
-On this host the pair costs about 7.5 s, essentially all of it the power-cut
-sweep — 918 formats and replays. That is the price of sweeping *every* cut
-point instead of sampling; if it ever needs to come down, reduce
-`BURST_RECORDS` in `tests/host/test_storage_powercut.c` (the sweep stays
-exhaustive over whatever burst it is given) rather than sampling the range.
+On this host the storage trio costs about 13.5 s, essentially all of it the two
+power-cut sweeps — 918 + 305 formats and replays. That is the price of sweeping
+*every* cut point at *both* geometries instead of sampling; if it ever needs to
+come down, reduce `BURST_RECORDS` in `tests/host/test_storage_powercut.c` (the
+sweep stays exhaustive over whatever burst it is given) rather than sampling the
+range or dropping a geometry.
+
+A build that must not pay the 4 KiB-page SRAM bill can lower the maximum page it
+serves — the two tests then report the 4 KiB cases as skipped, which is honest
+about what was not proved:
+
+```
+cmake -S . -B build/host-page256 -G Ninja -DAP510_HOST_TESTS=ON \
+      -DCMAKE_BUILD_TYPE=Debug -DAP510_LFS_MAX_PAGE_SIZE=256
+```

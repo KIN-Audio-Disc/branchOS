@@ -32,6 +32,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
 # src/storage_lfs.c. The block device arrives from the caller as a
 # kin_blockdev_io_t; the eMMC binding and the partition it lives in are a later
 # stage, so nothing below is wired to a physical device yet.
+#
+# cache_size is derived from the device's page size at mount
+# (kin_lfs_cache_size_for in src/storage_lfs.h), so the four page-sized static
+# caches are sized by the largest page the build can serve. 4096 is the ULP NAND
+# page — the product media — and a device that states a bigger page is refused
+# with KIN_LFS_ERR_GEOMETRY. Lower it to 256 only for a build that must not pay
+# the 16,672 B of statics; the firmware target keeps 4096.
+set(AP510_LFS_MAX_PAGE_SIZE "4096" CACHE STRING
+    "Largest device page size (bytes) the static littlefs caches are sized for")
 set(AP510_LITTLEFS_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party/littlefs")
 add_library(ap510_littlefs STATIC
     "${AP510_LITTLEFS_DIR}/lfs.c"
@@ -47,6 +56,7 @@ target_compile_definitions(ap510_littlefs PUBLIC
     LFS_NO_DEBUG=1
     LFS_NO_WARN=1
     LFS_NO_ERROR=1
+    KIN_LFS_MAX_PAGE_SIZE=${AP510_LFS_MAX_PAGE_SIZE}
 )
 
 # Keep the edit/build cycle short. Change this cache value to a semicolon-

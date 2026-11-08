@@ -30,17 +30,33 @@
  * a burst cannot alias through a shared buffer; both files are opened and
  * closed inside a single API call, so the caches are never live across calls.
  *
- * s_scan_buffer holds one record's payload while its CRC is checked. It is
- * sized by the framing rule in storage_lfs.h (a record fits one cache line),
- * not by the filesystem size, so the read path costs the same for a 1 MiB
- * catalog and a 4 KiB one.
+ * All four of them are one device page wide, because cache_size is the device's
+ * page size (kin_lfs_cache_size_for). They are therefore sized by the largest
+ * page this build serves — KIN_LFS_MAX_PAGE_SIZE — and a device that states a
+ * bigger page is refused by the geometry guard before littlefs sees it. The
+ * cost is paid once, statically; nothing here grows with the size of the
+ * device or of a file.
+ *
+ * s_record_buffer is the one buffer whose size is NOT the page: it is the
+ * 256-byte staging buffer a framed record is built in (8-byte header + up to
+ * 248 bytes of payload, KIN_LFS_RECORD_STAGING_SIZE). Staging the frame here
+ * keeps the record layout independent of cache_size: the same 8-byte header
+ * and the same CRC go to the media whatever the page size is, and the record is
+ * handed to littlefs in one call instead of two. It doubles as the read path's
+ * payload buffer, which is why the read cost does not grow with the file size.
  */
-static uint8_t s_read_buffer[KIN_LFS_CACHE_SIZE];
-static uint8_t s_prog_buffer[KIN_LFS_CACHE_SIZE];
+static uint8_t s_read_buffer[KIN_LFS_MAX_PAGE_SIZE];
+static uint8_t s_prog_buffer[KIN_LFS_MAX_PAGE_SIZE];
 static uint8_t s_lookahead_buffer[KIN_LFS_LOOKAHEAD_SIZE];
-static uint8_t s_catalog_file_buffer[KIN_LFS_CACHE_SIZE];
-static uint8_t s_log_file_buffer[KIN_LFS_CACHE_SIZE];
-static uint8_t s_scan_buffer[KIN_LFS_LOG_MAX_PAYLOAD];
+static uint8_t s_catalog_file_buffer[KIN_LFS_MAX_PAGE_SIZE];
+static uint8_t s_log_file_buffer[KIN_LFS_MAX_PAGE_SIZE];
+static uint8_t s_record_buffer[KIN_LFS_RECORD_STAGING_SIZE];
+
+/* The wire layout, pinned at compile time: widening the payload or the header
+ * would silently change what a staged record is, and a record has to keep
+ * fitting the 256-byte staging buffer the reader and the writer share. */
+_Static_assert(KIN_LFS_RECORD_STAGING_SIZE == 256u,
+               "a framed record is 256 bytes: 8 header + 248 payload");
 
 /* The buffers above are shared, so exactly one image may be mounted at a time.
  * This pointer is that claim, and KIN_LFS_ERR_BUSY is the refusal. */
@@ -51,10 +67,17 @@ static kin_lfs_t *s_owner;
  * enough to matter for a device this small. */
 #define KIN_LFS_BLOCK_CYCLES ((int32_t)500)
 
+uint32_t kin_lfs_cache_size_for(uint32_t page_size) {
+    if (page_size == 0u || page_size > (uint32_t)KIN_LFS_MAX_PAGE_SIZE) {
+        return 0u; /* no page-sized cache in this build: refuse, do not clamp */
+    }
+    return page_size;
+}
+
 uint32_t kin_lfs_buffer_bytes(void) {
     return (uint32_t)(sizeof(s_read_buffer) + sizeof(s_prog_buffer) + sizeof(s_lookahead_buffer) +
                       sizeof(s_catalog_file_buffer) + sizeof(s_log_file_buffer) +
-                      sizeof(s_scan_buffer));
+                      sizeof(s_record_buffer));
 }
 
 /* ---- byte order, byte by byte ---- */
@@ -236,13 +259,26 @@ static int bd_sync(const struct lfs_config *c) {
  *
  * Every one of these is a rule littlefs itself relies on. Checking them here
  * turns a geometry mistake into KIN_LFS_ERR_GEOMETRY at mount, rather than an
- * LFS_ASSERT in the middle of a write after the metadata has already moved. */
+ * LFS_ASSERT in the middle of a write after the metadata has already moved.
+ *
+ * The cache rules are checked on the value `configure()` will actually install
+ * (kin_lfs_cache_size_for(page_size)), not on a constant, so the guard cannot
+ * pass a configuration littlefs then rejects. */
 static int geometry_ok(const kin_blockdev_io_t *io) {
     const kin_block_geometry_t *g = &io->geom;
+    uint32_t cache;
     if (io->read == NULL || io->write == NULL || io->erase == NULL) {
         return KIN_LFS_ERR_ARG;
     }
     if (g->capacity == 0u || g->block_size == 0u || g->page_size == 0u || g->erase_size == 0u) {
+        return KIN_LFS_ERR_GEOMETRY;
+    }
+    cache = kin_lfs_cache_size_for(g->page_size);
+    /* 0 means the page is bigger than this build's static caches, i.e. the
+     * cache would be smaller than one page. littlefs cannot be driven that way
+     * (its read and program are one page), so the answer is a refusal and not a
+     * clamp to the page it can afford. */
+    if (cache == 0u) {
         return KIN_LFS_ERR_GEOMETRY;
     }
     if ((g->capacity % g->block_size) != 0u) {
@@ -255,8 +291,15 @@ static int geometry_ok(const kin_blockdev_io_t *io) {
     if ((g->block_size % g->page_size) != 0u) {
         return KIN_LFS_ERR_GEOMETRY;
     }
-    /* cache_size must be a whole number of pages and a factor of the block. */
-    if ((KIN_LFS_CACHE_SIZE % g->page_size) != 0u || (g->block_size % KIN_LFS_CACHE_SIZE) != 0u) {
+    /* cache_size must be a whole number of pages and a factor of the block, and
+     * the block must be big enough for littlefs' ctz pointers (lfs_init). Today
+     * cache == page, so the first two coincide with the page check above; they
+     * are checked anyway because the derivation is what littlefs is given, and
+     * a future "whole multiple of a page" must not walk past them. */
+    if ((cache % g->page_size) != 0u || (g->block_size % cache) != 0u) {
+        return KIN_LFS_ERR_GEOMETRY;
+    }
+    if (g->block_size < 128u) {
         return KIN_LFS_ERR_GEOMETRY;
     }
     /* erase_size is the media's granularity, block_size is littlefs': one has to
@@ -272,7 +315,12 @@ static int geometry_ok(const kin_blockdev_io_t *io) {
 
 /* Fill `cfg` from the vtable's geometry. Field by field, deliberately: a
  * zeroed struct with function pointers would be relying on all-bits-zero being
- * a null pointer, and a missed field would be uninitialised, not zero. */
+ * a null pointer, and a missed field would be uninitialised, not zero.
+ *
+ * cache_size is derived, not chosen: one device page, which is what the static
+ * buffers are sized for and what littlefs' own rules require to be a multiple
+ * of the page and a factor of the block. geometry_ok has already rejected a
+ * page this build cannot serve, so the derivation cannot return 0 here. */
 static void configure(kin_lfs_t *fs, kin_blockdev_io_t io) {
     fs->io = io;
     fs->cfg.context = fs;
@@ -285,7 +333,7 @@ static void configure(kin_lfs_t *fs, kin_blockdev_io_t io) {
     fs->cfg.block_size = io.geom.block_size;
     fs->cfg.block_count = io.geom.capacity / io.geom.block_size;
     fs->cfg.block_cycles = KIN_LFS_BLOCK_CYCLES;
-    fs->cfg.cache_size = KIN_LFS_CACHE_SIZE;
+    fs->cfg.cache_size = kin_lfs_cache_size_for(io.geom.page_size);
     fs->cfg.lookahead_size = KIN_LFS_LOOKAHEAD_SIZE;
     fs->cfg.compact_thresh = 0;
     fs->cfg.read_buffer = s_read_buffer;
@@ -511,9 +559,10 @@ int kin_lfs_catalog_read(kin_lfs_t *fs, uint32_t off, uint8_t *out, uint32_t len
 int kin_lfs_log_append(kin_lfs_t *fs, const uint8_t *payload, uint32_t len) {
     struct lfs_file_config fcfg;
     lfs_file_t file;
-    uint8_t header[KIN_LFS_LOG_HEADER_SIZE];
     lfs_soff_t start;
     lfs_ssize_t n;
+    uint32_t frame_len;
+    uint32_t i;
     int rc;
 
     if (fs == NULL || !kin_lfs_mounted(fs) || (payload == NULL && len != 0u) ||
@@ -521,9 +570,17 @@ int kin_lfs_log_append(kin_lfs_t *fs, const uint8_t *payload, uint32_t len) {
         return KIN_LFS_ERR_ARG;
     }
 
-    wr16(&header[0], KIN_LFS_LOG_MAGIC);
-    wr16(&header[2], (uint16_t)len);
-    wr32(&header[4], crc32_ieee(payload, len));
+    /* Stage the whole frame — header and payload — in the record buffer, so the
+     * record reaches littlefs as one write of one 256-byte unit whatever the
+     * device's page size is. The framing is unchanged: same magic, same length
+     * field, same CRC-32 over the payload only. */
+    wr16(&s_record_buffer[0], KIN_LFS_LOG_MAGIC);
+    wr16(&s_record_buffer[2], (uint16_t)len);
+    wr32(&s_record_buffer[4], crc32_ieee(payload, len));
+    for (i = 0; i < len; i++) {
+        s_record_buffer[KIN_LFS_LOG_HEADER_SIZE + i] = payload[i];
+    }
+    frame_len = KIN_LFS_LOG_HEADER_SIZE + len;
 
     file_cfg(&fcfg, s_log_file_buffer);
     rc = lfs_file_opencfg(&fs->lfs, &file, KIN_LFS_LOG_PATH,
@@ -538,13 +595,8 @@ int kin_lfs_log_append(kin_lfs_t *fs, const uint8_t *payload, uint32_t len) {
     }
     rc = 0; /* the open succeeded; from here rc carries a write/commit result */
 
-    n = lfs_file_write(&fs->lfs, &file, header, KIN_LFS_LOG_HEADER_SIZE);
-    if (n == (lfs_ssize_t)KIN_LFS_LOG_HEADER_SIZE && len != 0u) {
-        n = lfs_file_write(&fs->lfs, &file, payload, (lfs_size_t)len);
-        if (n != (lfs_ssize_t)len) {
-            rc = (n < 0) ? (int)n : LFS_ERR_IO;
-        }
-    } else if (n != (lfs_ssize_t)KIN_LFS_LOG_HEADER_SIZE) {
+    n = lfs_file_write(&fs->lfs, &file, s_record_buffer, (lfs_size_t)frame_len);
+    if (n != (lfs_ssize_t)frame_len) {
         rc = (n < 0) ? (int)n : LFS_ERR_IO;
     }
 
@@ -611,7 +663,7 @@ static int log_scan(lfs_t *lfs, uint32_t *out_count, uint32_t *out_end) {
             break;
         }
         if (len != 0u) {
-            got = read_exact(lfs, &file, s_scan_buffer, len);
+            got = read_exact(lfs, &file, s_record_buffer, len);
             if (got < 0) {
                 (void)lfs_file_close(lfs, &file);
                 return kin_lfs_status_from_lfs(got);
@@ -619,7 +671,7 @@ static int log_scan(lfs_t *lfs, uint32_t *out_count, uint32_t *out_end) {
             if ((uint32_t)got != len) {
                 break; /* body shorter than its own header claims: torn */
             }
-            if (crc32_ieee(s_scan_buffer, len) != rd32(&header[4])) {
+            if (crc32_ieee(s_record_buffer, len) != rd32(&header[4])) {
                 break;
             }
         } else if (rd32(&header[4]) != crc32_ieee(NULL, 0)) {
@@ -712,17 +764,17 @@ int kin_lfs_log_read(kin_lfs_t *fs, uint32_t index, uint8_t *out, uint32_t cap, 
                 return KIN_LFS_ERR_SMALL; /* not one byte written */
             }
             if (len != 0u) {
-                got = read_exact(&fs->lfs, &file, s_scan_buffer, len);
+                got = read_exact(&fs->lfs, &file, s_record_buffer, len);
                 if (got < 0) {
                     (void)lfs_file_close(&fs->lfs, &file);
                     return kin_lfs_status_from_lfs(got);
                 }
-                if ((uint32_t)got != len || crc32_ieee(s_scan_buffer, len) != rd32(&header[4])) {
+                if ((uint32_t)got != len || crc32_ieee(s_record_buffer, len) != rd32(&header[4])) {
                     tail_status = KIN_LFS_ERR_TORN;
                     break;
                 }
                 for (uint32_t i = 0; i < len; i++) {
-                    out[i] = s_scan_buffer[i];
+                    out[i] = s_record_buffer[i];
                 }
             } else if (rd32(&header[4]) != crc32_ieee(NULL, 0)) {
                 tail_status = KIN_LFS_ERR_TORN;
@@ -733,12 +785,12 @@ int kin_lfs_log_read(kin_lfs_t *fs, uint32_t index, uint8_t *out, uint32_t cap, 
             return KIN_LFS_OK;
         }
         if (len != 0u) {
-            got = read_exact(&fs->lfs, &file, s_scan_buffer, len);
+            got = read_exact(&fs->lfs, &file, s_record_buffer, len);
             if (got < 0) {
                 (void)lfs_file_close(&fs->lfs, &file);
                 return kin_lfs_status_from_lfs(got);
             }
-            if ((uint32_t)got != len || crc32_ieee(s_scan_buffer, len) != rd32(&header[4])) {
+            if ((uint32_t)got != len || crc32_ieee(s_record_buffer, len) != rd32(&header[4])) {
                 tail_status = KIN_LFS_ERR_TORN;
                 break;
             }
