@@ -237,6 +237,14 @@ ble-controller-install: flash-tools
 commands:
 	$(NSX_ENV) $(NSX) commands
 
+# What the linker actually kept. make test compiles a hand-maintained source list
+# into host binaries and never links the image, so a green test run says nothing
+# about whether a subsystem reached the firmware at all. Twice it did not:
+# catalog_mount (listed in no firmware target) and the AIC3204/I2S HAL (host fakes
+# only, am_hal_i2s never linked). config/image-symbols.json is the contract.
+symbols: build
+	$(PYTHON) tools/check_symbols.py $(FLASH_ELF) --manifest config/image-symbols.json
+
 size: build
 	$(PYTHON) tools/check_memory.py $(FLASH_ELF) $(FLASH_BINARY)
 
@@ -291,7 +299,7 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-ci: check-versions check-dev-tools lock-check lint test build size stack-usage
+ci: check-versions check-dev-tools lock-check lint test build symbols size stack-usage
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \

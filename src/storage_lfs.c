@@ -135,8 +135,10 @@ int kin_lfs_status_from_lfs(int lfs_status) {
         return KIN_LFS_ERR_CORRUPT;
     case LFS_ERR_NOENT:
         return KIN_LFS_ERR_NOENT;
+    /* Both mean "no room": NOSPC is no space left, FBIG is a file too large for
+     * the medium. One status for both, stated once so the mapping cannot drift
+     * apart later. */
     case LFS_ERR_NOSPC:
-        return KIN_LFS_ERR_FULL;
     case LFS_ERR_FBIG:
         return KIN_LFS_ERR_FULL;
     case LFS_ERR_NOMEM:

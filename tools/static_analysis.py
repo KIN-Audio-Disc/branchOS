@@ -54,11 +54,36 @@ def main():
             if pathlib.Path(entry["file"]).resolve().is_relative_to(root / "src")
         }
     )
+    # Every src/*.c must be compiled by SOMETHING. Either this configuration's
+    # compilation database has it, or config/optional-sources.json declares it
+    # optional and names the switch that enables it. A file in neither is in no
+    # target at all — which is how catalog_mount once passed its host test while
+    # the firmware image contained no catalog code.
+    optional_manifest = root / "config" / "optional-sources.json"
+    declared_optional = {}
+    if optional_manifest.is_file():
+        declared_optional = json.loads(optional_manifest.read_text(encoding="utf-8")).get(
+            "optional", {}
+        )
+
     expected = sorted((root / "src").glob("*.c"))
-    missing = sorted(set(expected) - set(sources))
+    missing = sorted(
+        path for path in set(expected) - set(sources) if path.name not in declared_optional
+    )
     if missing:
         names = ", ".join(path.name for path in missing)
-        raise RuntimeError(f"application sources missing from compile_commands.json: {names}")
+        raise RuntimeError(
+            "application sources in no target (absent from compile_commands.json and not "
+            f"declared in config/optional-sources.json): {names}"
+        )
+    unknown_optional = sorted(
+        name for name in declared_optional if not (root / "src" / name).is_file()
+    )
+    if unknown_optional:
+        raise RuntimeError(
+            "config/optional-sources.json names files that do not exist: "
+            + ", ".join(unknown_optional)
+        )
 
     first_command = entries[0].get("command")
     if first_command:

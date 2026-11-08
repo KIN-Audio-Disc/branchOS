@@ -1,0 +1,18 @@
+{
+  "_comment": [
+    "Sources in src/ that a DEFAULT build legitimately does not compile.",
+    "tools/static_analysis.py requires every src/*.c to be either in the build's",
+    "compile_commands.json or listed here with the switch that compiles it, so a",
+    "source that is in NO target at all fails. That is the catalog_mount bug: it",
+    "was compiled only into the host test target, so the firmware image contained",
+    "no catalog code while the test suite was green.",
+    "Adding an entry is a decision to leave a file out of the default build — write",
+    "down which flag brings it back, or the next reader cannot tell 'optional'",
+    "from 'forgotten'."
+  ],
+  "optional": {
+    "ble_peripheral.c": "AP510_ENABLE_BLE=ON (default OFF): the BLE peripheral demo path",
+    "bond_store.c": "AP510_ENABLE_BLE=ON (default OFF): the MRAM bond journal",
+    "bond_store_format.c": "AP510_ENABLE_BLE=ON (default OFF): bond journal layout"
+  }
+}
