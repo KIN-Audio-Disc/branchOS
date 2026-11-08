@@ -67,7 +67,7 @@ figure to plan a boot budget around.
 
 ## 3. Geometry and the block-device vtable
 
-`kin_blockdev_io_t` (`src/storage_lfs.h:223`) is the same shape as the
+`kin_blockdev_io_t` (`src/storage_lfs.h:240`) is the same shape as the
 read-only `kin_catalog_io_t` in `catalog_mount.h`, widened with write, erase and
 a geometry:
 
@@ -92,7 +92,7 @@ Two geometries are exercised, and the tests name both:
 | derived `cache_size` (§4) | 256 B | 4,096 B |
 | exercised by | `test_storage_lfs.c`, `test_storage_powercut.c`, `test_storage_nand_geometry.c` | `test_storage_nand_geometry.c`, `test_storage_powercut.c` |
 
-`src/storage_lfs.c:267` (`geometry_ok`) refuses a device that littlefs could
+`src/storage_lfs.c:271` (`geometry_ok`) refuses a device that littlefs could
 not drive correctly, before littlefs sees it:
 
 - every field non-zero, no NULL callback;
@@ -125,14 +125,14 @@ so the erase granularity littlefs sees is `block_size` and nothing outside the
 binding has to know.
 
 There is deliberately no `sync` in the vtable: `bd_sync`
-(`src/storage_lfs.c:253`) is a no-op, because a successful `write` is already on
+(`src/storage_lfs.c:257`) is a no-op, because a successful `write` is already on
 the media here. A backend **with** a write cache must flush it inside `write`
 before returning — littlefs calls `cfg->sync` unconditionally, so the hook
 exists and returns 0; it is not a place to defer durability to.
 
 ## 4. The littlefs configuration and what it costs
 
-`configure()` (`src/storage_lfs.c:324`) maps geometry to `struct lfs_config`
+`configure()` (`src/storage_lfs.c:328`) maps geometry to `struct lfs_config`
 field by field and supplies the three buffers littlefs would otherwise
 allocate:
 
@@ -141,8 +141,8 @@ allocate:
 | `read_size` / `prog_size` | `geom.page_size` | the device |
 | `block_size` | `geom.block_size` | the device |
 | `block_count` | `capacity / block_size` | the device |
-| `cache_size` | `geom.page_size` (**derived**, not fixed) | `kin_lfs_cache_size_for` (`src/storage_lfs.h:177`, `src/storage_lfs.c:70`), installed at `src/storage_lfs.c:336` |
-| `lookahead_size` | **32** | `KIN_LFS_LOOKAHEAD_SIZE` (`src/storage_lfs.h:166`), one bit per block → 256 blocks of search |
+| `cache_size` | `geom.page_size` (**derived**, not fixed) | `kin_lfs_cache_size_for` (`src/storage_lfs.h:200`, `src/storage_lfs.c:70`), installed at `src/storage_lfs.c:339` |
+| `lookahead_size` | **32** | `KIN_LFS_LOOKAHEAD_SIZE` (`src/storage_lfs.h:189`), one bit per block → 256 blocks of search |
 | `block_cycles` | **500** | `src/storage_lfs.c:68` — littlefs relocates a metadata pair after this many erases |
 | `read_buffer` / `prog_buffer` | statics, one page each | `src/storage_lfs.c:48-49` |
 | `lookahead_buffer` | static | `src/storage_lfs.c:50` |
@@ -152,7 +152,7 @@ allocate:
 
 `kin_lfs_cache_size_for(page_size)` returns the device's page size, or `0` when
 the page is larger than the build's `KIN_LFS_MAX_PAGE_SIZE`. `configure()`
-installs the first; `geometry_ok` (`src/storage_lfs.c:267`) refuses on the
+installs the first; `geometry_ok` (`src/storage_lfs.c:271`) refuses on the
 second. Both call the same function, so the number that is checked and the
 number littlefs is given cannot disagree.
 
@@ -201,7 +201,7 @@ storage tests print.
 
 The buffers are static and shared, so
 **one image is mounted at a time**: a second `kin_lfs_mount` while one is live
-is `KIN_LFS_ERR_BUSY` (`src/storage_lfs.c:400`), not a corrupted pair, and the
+is `KIN_LFS_ERR_BUSY` (`src/storage_lfs.c:404`), not a corrupted pair, and the
 static cost is paid once for the whole firmware regardless of device size. It
 does grow with `KIN_LFS_MAX_PAGE_SIZE`, which is why the knob exists: a build
 that only ever mounts the 256-byte-page fake sets it to 256 and pays 1,568 B
@@ -222,12 +222,14 @@ that can be checked rather than conventions:
   `s_log_file_buffer` (`src/storage_lfs.c:52`), one each so a burst in the log
   cannot alias the catalog's cache. Both are one device page wide.
 
-## 5. The two-file layout
+## 5. The layout: four paths, three disciplines
 
 | Path | Discipline | Enforced by |
 |---|---|---|
-| `/catalog.pica` | written **once**, read-only afterwards | `kin_lfs_catalog_write` (`src/storage_lfs.c:463`) stats the device's own directory first and opens with `LFS_O_EXCL`; there is no update, replace or truncate entry point. The rule lives on the media, so a remount does not forget it |
-| `/user.log` | **append-only**, one framed record per call | `kin_lfs_log_append` (`src/storage_lfs.c:559`) opens with `LFS_O_APPEND`, writes, closes; there is no seek, overwrite or delete in the API |
+| `/catalog.pica` | written **once**, read-only afterwards | `kin_lfs_catalog_write` (`src/storage_lfs.c:467`) stats the device's own directory first and opens with `LFS_O_EXCL`; there is no update, replace or truncate entry point. The rule lives on the media, so a remount does not forget it |
+| `/user.log` | **append-only**, one framed record per call | `kin_lfs_log_append` (`src/storage_lfs.c:563`) opens with `LFS_O_APPEND`, writes, closes; there is no seek, overwrite or delete in the API |
+| `/audio.index` | **read-only on the device**: no writer exists in the firmware | `src/asset_store.c` only ever opens it `LFS_O_RDONLY` through `kin_lfs_stream_open`; the host provisioner writes it (`tools/kin_provision.py`), and `kin_asset_store_bind` validates the whole file before anything can be resolved through it ([ASSETS](ASSETS.md) §3) |
+| `audio/<sha256>.mp3` | **read-only on the device**: no writer exists in the firmware | same: the store streams them through `kin_lfs_stream_*`, and `kin_asset_lookup` refuses a file whose size is not the manifest's ([ASSETS](ASSETS.md) §3) |
 
 A failed catalog write removes the partial file before returning. A short
 catalog is worse than no catalog: a later mount would open it and hand a row
@@ -254,9 +256,9 @@ remount. The bytes stored are opaque to this layer: the fixtures are a
 | 8 | n | payload |
 
 Header 8 + payload 248 = 256 = `KIN_LFS_RECORD_STAGING_SIZE`
-(`src/storage_lfs.h:171`), the module's own staging buffer. The record is
+(`src/storage_lfs.h:194`), the module's own staging buffer. The record is
 assembled in that buffer and handed to littlefs in **one** `lfs_file_write`
-(`src/storage_lfs.c:598`), so the framing is the same 256 bytes whatever the
+(`src/storage_lfs.c:602`), so the framing is the same 256 bytes whatever the
 device's page size is: the record layout is a property of the format, not of
 `cache_size` (which used to be the same 256, and is not any more — §4).
 
@@ -268,7 +270,7 @@ CRC either lands or does not (§6).
 
 The reader validates in this order — magic, then length against the framing
 bound, then the CRC over exactly that many bytes (`log_scan`,
-`src/storage_lfs.c:626`; `kin_lfs_log_read`, `src/storage_lfs.c:719`). A record
+`src/storage_lfs.c:630`; `kin_lfs_log_read`, `src/storage_lfs.c:723`). A record
 that fails any of them is **not exposed at all**: `kin_lfs_log_count` stops in
 front of it and `kin_lfs_log_read` answers `KIN_LFS_ERR_RANGE` (a clean end) or
 `KIN_LFS_ERR_TORN` (bytes that are not a frame), never a partial record.
@@ -286,6 +288,35 @@ front of it and `kin_lfs_log_read` answers `KIN_LFS_ERR_RANGE` (a clean end) or
 The catalog figure is one pass; a real seeded pack is 1.1 MB ([CATALOG](CATALOG.md)
 §1), which needs a device of that size — the 256 KiB fake deliberately does not
 model it, and §2's media do.
+
+### The audio side: a stream primitive, and one page of caller RAM
+
+The two files above have fixed names and fixed disciplines, which is why they get
+their own entry points. The audio side is different in both respects: the path is
+chosen by a manifest the caller read, and the file is megabytes long, so nothing
+about it can live in a static buffer. What it gets instead is the generic
+read-only primitive at the bottom of `src/storage_lfs.h`:
+
+| Call | What it guarantees |
+|---|---|
+| `kin_lfs_file_size` (`src/storage_lfs.c:831`) | the directory entry's size, in bytes; `KIN_LFS_ERR_NOENT` / `KIN_LFS_ERR_TYPE`. No buffer, no file data |
+| `kin_lfs_stream_open` (`:848`) | opens `path` **read-only** with the caller's buffer as littlefs' file cache. `cap < cache_size` is `KIN_LFS_ERR_SMALL` and opens nothing |
+| `kin_lfs_stream_seek` (`:895`) | positions the next read; past the end is `KIN_LFS_ERR_RANGE` |
+| `kin_lfs_stream_read` (`:911`) | exactly `len` bytes or **not one byte**: a length that does not fit between `pos` and `size` is `KIN_LFS_ERR_RANGE` |
+| `kin_lfs_stream_close` (`:933`) | idempotent |
+
+The buffer is the point. Under `LFS_NO_MALLOC` a file's cache must come from
+somewhere, and `lfs_file_opencfg` zeroes `cache_size` bytes of it on open
+(`third_party/littlefs/lfs.c:38-41`), so a buffer smaller than one device page
+is a buffer littlefs would write past — refused before the open, not trusted.
+The size is `kin_lfs_stream_buffer_bytes(fs)` = `cache_size` = the page: 512 B
+on the eMMC binding, 256 B on the suite's fake. **That is the whole RAM cost of
+streaming a 7.4 MB asset** — one page, one open file, no read-ahead beyond it.
+
+Nothing in `src/asset_store.c` calls littlefs. The store resolves ids and reads
+bytes through these five calls, so the same code runs over the RAM fake in
+`tests/host/test_asset_store.c` and over the board's eMMC with no `#ifdef`, and
+the geometry lives in exactly one place (§3, §7).
 
 ## 6. Why littlefs, and what the power-cut gate proves
 
@@ -404,7 +435,7 @@ The refusals are split on purpose:
 | Refusal | Where | Status |
 |---|---|---|
 | a logical block under 128 B (littlefs' ctz arithmetic), medium capacity arithmetic overflow, a partition below four littlefs blocks, a page wider than the whole partition | `derive_geometry`, `src/storage_emmc.c:221` | `KIN_EMMC_ERR_GEOMETRY` |
-| a page this build's static caches cannot serve; page/block/erase inconsistency | `geometry_ok`, `src/storage_lfs.c:267` | `KIN_LFS_ERR_GEOMETRY` |
+| a page this build's static caches cannot serve; page/block/erase inconsistency | `geometry_ok`, `src/storage_lfs.c:271` | `KIN_LFS_ERR_GEOMETRY` |
 
 A capacity that is **not** a whole number of littlefs blocks is not on that
 list, and is not a refusal: it is rounded **down** — the division at
@@ -460,7 +491,15 @@ run; neither implies the other.
   ([HARDWARE](HARDWARE.md)), not filesystem ones. The binding exposes exactly
   two knobs — `KIN_EMMC_PARTITION_FIRST_BLOCK` and `KIN_EMMC_PARTITION_BYTES` —
   and the host test is built with the first set to 8 so that "address 0 of the
-  vtable is medium block 8" is asserted rather than read.
+  vtable is medium block 8" is asserted rather than read. The second knob has a
+  floor the audio side sets: the shipped ten assets are 56,683,742 B, so a card
+  carrying them needs `KIN_EMMC_PARTITION_BYTES=58413056` and the 4 MiB default
+  holds only the pack and the log ([ASSETS](ASSETS.md) §4).
+- **Writing the audio files from the firmware.** `src/storage_lfs.c` has no
+  generic file writer, because nothing on the device writes audio: the pack, the
+  manifest and the bytes arrive in one host pass ([ASSETS](ASSETS.md) §4). The
+  stream primitive added for reading is read-only by construction — there is no
+  `kin_lfs_stream_write` and no `O_CREAT` outside `kin_lfs_catalog_write`.
 - **Generating a catalog.** This repository never emits a pack
   ([CATALOG](CATALOG.md) §1). `kin_lfs_catalog_write` stores bytes; making them
   is pica's job. The boot path consumes a pack that pica produced
@@ -479,12 +518,14 @@ ctest --preset host-debug
 ```
 
 `storage_lfs` prints its static buffer cost, the catalog write cost and the host
-mount timing; `storage_powercut` prints both sweeps (op mix, cut points and
+mount timing; `asset_store` prints the manifest geometry, the RAM the store adds
+and every refusal by name ([ASSETS](ASSETS.md) §7); `storage_powercut` prints
+both sweeps (op mix, cut points and
 result per geometry); `storage_nand_geometry` prints the derived `cache_size` and
 the work it did at 256 B and at 4 KiB pages; `storage_emmc` prints the geometry
 the binding derived from the medium, both refusals, the no-op-erase round trip,
 the boot outcomes (including the real 1.05 MiB pack) and the cut sweep on the
-no-op-erase medium. All four are ordinary CTest tests in
+no-op-erase medium. All five are ordinary CTest tests in
 `tests/host/CMakeLists.txt`, so `make ci` runs them with the rest of the host
 suite.
 

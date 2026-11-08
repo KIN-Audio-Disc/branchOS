@@ -20,13 +20,13 @@ one thing that is *not* a boot failure — no catalog.
 
 | # | Step | Where | On failure |
 |---:|---|---|---|
-| 1 | Board power/clock bring-up — `am_bsp_low_power_init()` | `src/main.c:110` | nothing to do; RF crystal never starts |
-| 2 | `nsx_core_init()` — runtime substrate | `src/main.c:115` | ITM + `nsx_core_fail_loop()` |
-| 3 | ITM output on | `src/main.c:122` | — |
-| 4 | CMSIS-NN smoke test | `src/main.c:128` | 1 s heartbeat loop, no runtime |
-| 5 | *(BLE image only)* Cordio stack init | `src/main.c:138` | 30 s `[HIL]` report, then fail loop |
-| 6 | **Storage: eMMC → littlefs → catalog** | `src/main.c:169` → `kin_storage_boot()` | **never fatal** — see §4 |
-| 7 | `creative_runtime_start()` — NemaGFX, WAMR, services, FreeRTOS | `src/main.c:170` | `[FATAL] creative runtime stopped` |
+| 1 | Board power/clock bring-up — `am_bsp_low_power_init()` | `src/main.c:211` | nothing to do; RF crystal never starts |
+| 2 | `nsx_core_init()` — runtime substrate | `src/main.c:216` | ITM + `nsx_core_fail_loop()` |
+| 3 | ITM output on | `src/main.c:223` | — |
+| 4 | CMSIS-NN smoke test | `src/main.c:229` | 1 s heartbeat loop, no runtime |
+| 5 | *(BLE image only)* Cordio stack init | `src/main.c:239` | 30 s `[HIL]` report, then fail loop |
+| 6 | **Storage: eMMC → littlefs → catalog** | `src/main.c:270` → `kin_storage_boot()` | **never fatal** — see §4 |
+| 7 | `creative_runtime_start()` — NemaGFX, WAMR, services, FreeRTOS | `src/main.c:272` | `[FATAL] creative runtime stopped` |
 
 Steps 1–4 are the existing sequence and are unchanged. Step 6 is new and sits
 immediately before the runtime, because the catalog the UI draws from is on the
@@ -133,14 +133,58 @@ does **not** cover.
 `kin_storage_boot()` (`src/storage_emmc.c:452`) is the whole sequence — bind,
 mount, stat the catalog, mount the pack — and it returns `KIN_EMMC_OK` for every
 outcome a device can survive. The three status fields say what actually
-happened; none of them is fatal, and `main()` prints them all. This is what a
-**provisioned** image prints — a state this repository cannot yet produce (§4.1):
+happened; none of them is fatal, and `main()` prints them all.
+
+These are the **formats** `main()` prints, filled in with what the committed
+test pack and the default 4 MiB partition give: `printf` at `src/main.c:65`,
+`:83`, `:87`, and the values parsed out of `tests/host/fixtures/catalog.seed.pack`
+(1,103,671 B; header says 165 records, 29 vocabulary entries, 2 credit roles; row
+0 is id 1, track 1, 459 s, title "Part I - Acknowledgement"). **No board has
+printed them** — nothing in this tree has run on hardware (docs/ASSETS.md §6):
 
 ```
 [INFO] storage: medium=nsx-emmc bind=KIN_EMMC_OK fs=KIN_LFS_OK catalog=KIN_CATALOG_OK (1103671 B, 4194304 B littlefs capacity)
 [INFO] catalog: 165 records, 29 vocab, 2 roles, mounted from eMMC
 [INFO] catalog: row 0 id=1 track=1 duration=459 s title="Part I - Acknowledgement"
 ```
+
+`assets_boot()` adds up to two more lines, and those have never been printed by
+anything at all — not a board and not a host test (`docs/ASSETS.md` §5 is the
+only description of them). Their shape, from `src/main.c:161` and `:194`, is:
+
+```
+[INFO] assets: 10 of 10 resolve, 512 B stream buffer, 416 B manifest
+[INFO] assets: id <lowest id> <size> B "audio/<sha256>.mp3", first 64 B read
+```
+
+They require three things at once, and the image in the block above has none of
+them — the host test writes the pack and nothing else, into a 4 MiB partition: a
+`/audio.index` in the image, a partition big enough for the files it names (the
+shipped ten assets are 56,683,742 B, so 58,413,056 B — the 4 MiB default cannot
+be the partition that prints these lines, docs/ASSETS.md §4), and the files
+present at their declared sizes. On that image the same code prints instead:
+
+```
+[WARN] assets: manifest unavailable (KIN_ASSET_ERR_NO_INDEX); playback of every record is refused
+```
+
+and once the manifest is written but the audio is not, it prints the manifest
+line with zero resolved plus the two refusals that follow from it
+(`src/main.c:161`, `:166`, `:179` — the verify pass names the entry, then the
+lookup for the lowest id names it again):
+
+```
+[INFO] assets: 0 of 10 resolve, 512 B stream buffer, 416 B manifest
+[WARN] assets: id 712310944 is KIN_ASSET_ERR_NOENT; playback of that record is refused
+[WARN] assets: id 712310944 does not resolve (KIN_ASSET_ERR_NOENT)
+```
+
+The catalog and the audio manifest are independent: this pack's 165 records
+all carry `audio_asset = 0` (core offset 30, pica `docs/FORMAT_V2.md` §6), which
+is "no audio" and a refusal for playback in its own right, while the audio lines
+above are driven by `/audio.index` and would read the same whatever the pack
+said (docs/ASSETS.md §6, which also records that the committed test pack predates
+the `AUDIO` frame).
 
 | Situation | `bind_status` | `fs_status` | `catalog_status` | Boot | Reachable today? |
 |---|---|---|---|---|---|
@@ -154,48 +198,52 @@ happened; none of them is fatal, and `main()` prints them all. This is what a
 Two rules hold across the table:
 
 - **Nothing is repaired.** `kin_lfs_mount` does not format and does not repair,
-  and the boot path does not either. A corrupt image stays corrupt until a
-  provisioning pass rewrites it — and no such pass ships in this tree yet, so a
-  bare card stays corrupt (§4.1). A device that silently reformatted the user's
-  storage would be worse than one with no catalog.
+  and the boot path does not either. A corrupt image stays corrupt until it is
+  provisioned again — and provisioning is a host pass, not a boot action (§4.1).
+  A device that silently reformatted the user's storage would be worse than one
+  with no catalog.
 - **Nothing half-valid is exposed.** `kin_catalog_mount` zeroes the mount before
   it reads a byte, so a refused mount leaves every reader with
   `KIN_CATALOG_ERR_UNMOUNTED` rather than a struct that points into garbage. The
   host test asserts this for the absent and corrupt cases.
 
-### 4.1 What this tree cannot yet produce: a provisioned image
+### 4.1 What a provisioned image is, and what builds one
 
 Every row of that table except the last one is a state of an image **somebody
-provisioned**, and nothing in this repository can provision one. Stated with the
-evidence:
+provisioned**, and `tools/kin_provision.py` now builds such an image on a host.
+Stated with the evidence:
 
-- `kin_lfs_format` (`src/storage_lfs.c:358`) and `kin_lfs_catalog_write`
-  (`src/storage_lfs.c:463`) have **no caller outside `src/storage_lfs.c` and the
-  host tests**:
+- `kin_lfs_format` (`src/storage_lfs.c:362`) and `kin_lfs_catalog_write`
+  (`src/storage_lfs.c:467`) still have **no caller in the firmware**:
 
   ```
   $ grep -rn 'kin_lfs_format(\|kin_lfs_catalog_write(' --include=*.c --include=*.h src/ | grep -v '^src/storage_lfs'
   (no output)
   ```
 
-  Nothing under `tools/` mentions `/catalog.pica` either, and there is no
-  `provision`, `format` or `flash-catalog` target in the `Makefile` —
-  `tools/ap510l_flash.py` programs the firmware image, not a filesystem image.
+  Their one caller is the host writer `tools/kin_provision.py` generates and
+  compiles at run time (`HELPER_SOURCE` in that file): the image is formatted by
+  `kin_lfs_format` and the pack is written by `kin_lfs_catalog_write`, so the
+  provisioning pass uses the firmware's own writer, read-only rule included,
+  rather than a re-implementation ([ASSETS](ASSETS.md) §4).
 - A **bare eMMC has no littlefs superblock**, and step 2 of the boot sequence
   deliberately does not create one. So the first boot of an unprovisioned card
   always lands on the last row: `KIN_LFS_ERR_CORRUPT`, no mount, no catalog. The
   host test pins exactly that outcome on a blank medium
   (`tests/host/test_storage_emmc.c:753-762`, which prints
   `fs=KIN_LFS_ERR_CORRUPT`).
-- Consequently **the boot path issues no medium write at all**: bind, mount, stat
-  and read are the only calls it makes. Every write in the storage layer today
-  happens in a host test.
+- Consequently **the boot path issues no medium write at all**: bind, mount, stat,
+  read and stream are the only calls it makes. Every write in the storage layer
+  happens in a host test or in the provisioning tool.
 
-Producing the first four rows needs a host-side provisioning pass — format the
-partition, write a pack that pica produced, then hand the card to the device —
-and that pass is not in this tree. It is a separate deliverable, not a gap in the
-boot code: the boot code's job is to not brick a device when the image is
-missing, and that is what it does.
+What is still missing is the last mile, and it is not a boot-code gap: the tool
+produces a **file** — a littlefs image, or a directory tree — and nothing in this
+tree writes that file onto the card. `tools/ap510l_flash.py` programs the
+firmware image through J-Link, not a filesystem image; there is no raw block
+writer over SDIO and no MSC export in this template. So the order of operations
+on real hardware is: run the provisioner on a host, deliver the image to the
+eMMC by a means that does not exist here yet, then boot — and §5 records that as
+unproven rather than as done.
 
 The `nm` check that motivated this stage, on the default image:
 
@@ -213,7 +261,30 @@ Before this change the same command returned **0 symbols**: `src/catalog_mount.c
 was in the executable's source list but nothing referenced it, so
 `--gc-sections` removed all of it. `kin_storage_boot` now calls
 `kin_catalog_mount`, and `storage_boot` in `main.c` calls `kin_catalog_first_row`,
-which is what keeps the whole family in the image.
+which is what keeps the whole family in the image. The same rule now covers the
+audio side (`config/image-symbols.json`, `docs/ASSETS.md` §5).
+
+### 4.2 The audio manifest at boot: what resolves, and what does not
+
+`assets_boot()` (`src/main.c:135`) runs straight after `storage_boot()`
+(`src/main.c:271`) and asks the card a different question than the catalog does.
+The catalog says what may be **drawn**; the manifest says what may be **heard**,
+and a card can carry the first without the second — a pack whose records name
+assets that were never provisioned is a real state, and it must be a named
+refusal at boot rather than silence at the first play.
+
+| Step | Call | What a refusal means |
+|---|---|---|
+| 1 | `kin_asset_store_bind` (`src/main.c:148`) | no `/audio.index`, or a manifest that is not the pinned format (`KIN_ASSET_ERR_NO_INDEX`, `KIN_ASSET_ERR_INDEX`). Every record's audio is refused |
+| 2 | `kin_asset_verify` (`:155`) | the walk itself failed; per-entry verdicts are `KIN_ASSET_ERR_NOENT` / `_SIZE` for a manifest entry whose file is gone or is not the length declared |
+| 3 | `kin_asset_lookup` (`:177`) | the lowest id does not resolve — the same call, and the same statuses, a playback path gets |
+| 4 | `kin_asset_read_begin` / `_read` / `_end` (`:183`, `:186`, `:187`) | the bytes are not readable even though the entry is: 64 bytes are read, which is one page of stream through the caller's buffer |
+
+None of the four halts the boot and none is silent: each prints the status name.
+The report is bounded work — the index is 416 B for the ten shipped assets and
+the probe reads 64 bytes, so boot does not walk 56 MB of MP3 (and this build has
+no sha256 to verify it with anyway). `docs/ASSETS.md` §5 is the table of statuses
+and what a playback caller should do with each.
 
 ## 5. What is unproven without hardware
 
@@ -230,15 +301,18 @@ and none of it is implied by the host test passing.
 | **8-bit vs 4-bit bus** | the module defaults to 4-bit; the EVB is documented as 8-bit | one probe run with `bus_width = NSX_EMMC_BUS_WIDTH_8` and a comparison — until then the default stands |
 | **`nsx-emmc`'s board table** | the module's own `CMakeLists.txt` refuses `apollo510dL_evb` outright, and its compatibility list names only `apollo510_evb`/`apollo510b_evb` | the module's authors adding this board; `CMakeLists.txt` explains why the app compiles the sources directly in the meantime |
 | **A card smaller than the partition knob** | the stub reports a capacity; a real card that disagrees is a card we have not seen | read `block_count` back once CSD parsing exists in the module |
+| **Reading a 7.4 MB asset at playback speed** | `src/asset_store.c` streams a page per read on a host loop that returns in microseconds; an eMMC read is a command round trip plus transfer, and no decoder is in the loop here | the playback stage's own timing on a probe: bytes per second from `kin_asset_read`, and whether 44.1 kHz stereo keeps up ([ASSETS](ASSETS.md) §6) |
+| **Delivering the provisioned image to the card** | `tools/kin_provision.py` writes a file on a host; there is no raw block writer over SDIO and no MSC export in this template, so the transfer is not a step this tree has | a transport, then a mount of what it wrote — a `block_count` read back afterwards would prove the right card too |
 
 Until those are answered, the correct reading of "the storage path works" is:
 **the translation, the geometry derivation, the refusal paths and the boot
 policy are tested; the medium is not.**
 
-One more gap is not about hardware at all and belongs next to these: this tree
-cannot yet produce a **provisioned** image, so on real hardware the boot path can
-only ever reach its "no image" outcome (§4.1). No amount of probing changes
-that; it needs a provisioning pass that does not exist yet.
+One more gap is not about hardware at all and belongs next to these: the tree
+can now *build* a provisioned image (`tools/kin_provision.py`, §4.1) but not
+*deliver* it — no raw block writer over SDIO and no MSC export exists here, so
+the transfer from the host to the card is a step this tree has not got. No amount
+of probing changes that; it needs a transport, not a measurement.
 
 ## 6. Reproducing the host evidence
 
@@ -252,4 +326,10 @@ The test prints the geometry the binding derived, the two refusals, the
 no-op-erase round trip, the four boot outcomes (including the real 1.05 MiB pack
 from `tests/host/fixtures/catalog.seed.pack`) and the power-cut sweep's op count
 and result. It runs in ~0.2 s; the 96-record, both-geometry sweep in
-`tests/host/test_storage_powercut.c` is the 13 s one and is unchanged.
+`tests/host/test_storage_powercut.c` is the 13 s one and is unchanged. The audio
+side has its own test and its own tool run:
+
+```
+ctest --preset host-debug -R asset_store --output-on-failure
+.venv/bin/python tools/kin_provision.py --pack ... --manifest ... --audio ... --out ...
+```

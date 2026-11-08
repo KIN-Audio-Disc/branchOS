@@ -180,6 +180,8 @@ const char *kin_lfs_status_name(int status) {
         return "KIN_LFS_ERR_NOMEM";
     case KIN_LFS_ERR_CORRUPT:
         return "KIN_LFS_ERR_CORRUPT";
+    case KIN_LFS_ERR_TYPE:
+        return "KIN_LFS_ERR_TYPE";
     default:
         return "KIN_LFS_ERR_UNKNOWN";
     }
@@ -802,4 +804,136 @@ int kin_lfs_log_read(kin_lfs_t *fs, uint32_t index, uint8_t *out, uint32_t cap, 
 
     (void)lfs_file_close(&fs->lfs, &file);
     return tail_status;
+}
+
+/* ---- read-only files of arbitrary length, streamed through a caller buffer ----
+ *
+ * The file's cache is the caller's buffer, not a static of this module: that is
+ * what makes a megabyte asset cost one page of RAM. littlefs zeroes
+ * `cache_size` bytes of it on open (`lfs_cache_zero`, third_party/littlefs/
+ * lfs.c:38-41) and reads through it, so a buffer smaller than one device page
+ * is a buffer littlefs would write past — `kin_lfs_stream_open` refuses it
+ * before the open instead of trusting the caller.
+ *
+ * Reads are exact or refused. littlefs is free to return short reads
+ * mid-file, so `kin_lfs_stream_read` loops (read_exact, above) and a length
+ * that does not fit between `pos` and `size` is KIN_LFS_ERR_RANGE with nothing
+ * copied: a caller that asked for 40 bytes of index entry never gets 30.
+ */
+
+uint32_t kin_lfs_stream_buffer_bytes(const kin_lfs_t *fs) {
+    if (fs == NULL || fs->mounted == 0) {
+        return 0u;
+    }
+    return (uint32_t)fs->cfg.cache_size;
+}
+
+int kin_lfs_file_size(kin_lfs_t *fs, const char *path, uint32_t *out_size) {
+    struct lfs_info info;
+    int rc;
+    if (fs == NULL || !kin_lfs_mounted(fs) || path == NULL || out_size == NULL) {
+        return KIN_LFS_ERR_ARG;
+    }
+    rc = lfs_stat(&fs->lfs, path, &info);
+    if (rc != 0) {
+        return kin_lfs_status_from_lfs(rc);
+    }
+    if (info.type != LFS_TYPE_REG) {
+        return KIN_LFS_ERR_TYPE;
+    }
+    *out_size = (uint32_t)info.size;
+    return KIN_LFS_OK;
+}
+
+int kin_lfs_stream_open(kin_lfs_t *fs, const char *path, kin_lfs_stream_t *s, uint8_t *buffer,
+                        uint32_t cap, uint32_t *out_size) {
+    struct lfs_file_config fcfg;
+    struct lfs_info info;
+    uint32_t len;
+    int rc;
+
+    if (fs == NULL || !kin_lfs_mounted(fs) || path == NULL || s == NULL || buffer == NULL ||
+        out_size == NULL) {
+        return KIN_LFS_ERR_ARG;
+    }
+    s->open = 0;
+    s->size = 0u;
+    s->pos = 0u;
+    /* Bounded name: this module builds every path it opens, and the longest is
+     * audio/<64 hex>.mp3 (KIN_LFS_PATH_MAX). A longer one is a caller bug, not
+     * a device condition. */
+    for (len = 0u; path[len] != '\0'; len++) {
+        if (len >= KIN_LFS_PATH_MAX) {
+            return KIN_LFS_ERR_ARG;
+        }
+    }
+    if (len == 0u) {
+        return KIN_LFS_ERR_ARG;
+    }
+    rc = lfs_stat(&fs->lfs, path, &info);
+    if (rc != 0) {
+        return kin_lfs_status_from_lfs(rc);
+    }
+    if (info.type != LFS_TYPE_REG) {
+        return KIN_LFS_ERR_TYPE;
+    }
+    if ((uint32_t)fs->cfg.cache_size == 0u || cap < (uint32_t)fs->cfg.cache_size) {
+        return KIN_LFS_ERR_SMALL;
+    }
+    file_cfg(&fcfg, buffer);
+    rc = lfs_file_opencfg(&fs->lfs, &s->file, path, LFS_O_RDONLY, &fcfg);
+    if (rc != 0) {
+        return kin_lfs_status_from_lfs(rc);
+    }
+    s->size = (uint32_t)info.size;
+    s->pos = 0u;
+    s->open = 1;
+    *out_size = s->size;
+    return KIN_LFS_OK;
+}
+
+int kin_lfs_stream_seek(kin_lfs_t *fs, kin_lfs_stream_t *s, uint32_t off) {
+    lfs_soff_t pos;
+    if (fs == NULL || s == NULL || s->open == 0) {
+        return KIN_LFS_ERR_ARG;
+    }
+    if (off > s->size) {
+        return KIN_LFS_ERR_RANGE;
+    }
+    pos = lfs_file_seek(&fs->lfs, &s->file, (lfs_soff_t)off, LFS_SEEK_SET);
+    if (pos < 0) {
+        return kin_lfs_status_from_lfs((int)pos);
+    }
+    s->pos = off;
+    return KIN_LFS_OK;
+}
+
+int kin_lfs_stream_read(kin_lfs_t *fs, kin_lfs_stream_t *s, uint8_t *out, uint32_t len) {
+    int rc;
+    if (fs == NULL || s == NULL || s->open == 0 || (out == NULL && len != 0u)) {
+        return KIN_LFS_ERR_ARG;
+    }
+    if (len > s->size - s->pos) {
+        return KIN_LFS_ERR_RANGE; /* not one byte written */
+    }
+    if (len == 0u) {
+        return KIN_LFS_OK;
+    }
+    rc = read_exact(&fs->lfs, &s->file, out, len);
+    if (rc < 0) {
+        return kin_lfs_status_from_lfs(rc);
+    }
+    if ((uint32_t)rc != len) {
+        return KIN_LFS_ERR_RANGE;
+    }
+    s->pos += len;
+    return KIN_LFS_OK;
+}
+
+void kin_lfs_stream_close(kin_lfs_t *fs, kin_lfs_stream_t *s) {
+    if (fs == NULL || s == NULL || s->open == 0) {
+        return;
+    }
+    (void)lfs_file_close(&fs->lfs, &s->file);
+    s->open = 0;
 }

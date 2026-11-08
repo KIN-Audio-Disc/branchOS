@@ -230,6 +230,10 @@ add_executable(ap510dl_template
     # (verified: 'nm ap510dl_template | grep catalog_mount' returned 0 symbols).
     # It is referenced for real now: src/storage_emmc.c calls kin_catalog_mount
     # from the boot path, so --gc-sections keeps it (docs/BOOT.md §4).
+    # asset_store is the audio side of the same boot path: storage_boot() in
+    # src/main.c binds it, verifies the manifest and resolves one asset, which
+    # is what keeps the family in the image (config/image-symbols.json).
+    src/asset_store.c
     src/catalog_mount.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c

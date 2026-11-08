@@ -5,6 +5,7 @@
 #include "am_bsp.h"
 #include "am_mcu_apollo.h"
 #include "arm_nn_types.h"
+#include "asset_store.h"
 #include "catalog_mount.h"
 #include "cmsis_nn_smoke.h"
 #include "creative_runtime.h"
@@ -94,6 +95,106 @@ static void storage_boot(void) {
                kin_catalog_status_name(g_boot.catalog_status));
     }
 }
+/* The audio side of boot: the asset store and the one buffer it borrows.
+ *
+ * `g_asset_buffer` is the file cache of whichever file the store has open, and
+ * littlefs zeroes `cache_size` bytes of it on open, so it must be at least one
+ * device page. It is sized by KIN_LFS_MAX_PAGE_SIZE — the largest page this
+ * build can serve — rather than by the eMMC's 512 B page, because the mount
+ * already refuses a device whose page is bigger than that: one rule about what
+ * a page can be, not two. 4 KiB of .bss for a 512-byte need is the cost of
+ * having it that way (docs/ASSETS.md §5).
+ *
+ * `g_asset_reader` is static for the same reason `g_boot` is: it is 136 B of
+ * state and the boot stack is 4 KiB for the whole call chain. */
+static kin_asset_store_t g_assets;
+static kin_asset_reader_t g_asset_reader;
+static uint8_t g_asset_buffer[KIN_LFS_MAX_PAGE_SIZE];
+
+/* What the card actually holds, said out loud.
+ *
+ * The catalog tells the UI what may be drawn; the manifest tells it what may be
+ * HEARD, and those are two different claims: a card can carry a pack whose
+ * records name assets that were never provisioned (docs/ASSETS.md §3). So boot
+ * resolves every entry of `/audio.index` and then reads the first page of the
+ * lowest id, which is the difference between "the directory entry is there" and
+ * "the bytes come back".
+ *
+ * Nothing here halts and nothing here is silent: an unprovisioned card, a
+ * missing manifest, a manifest that is not the pinned format, an asset whose
+ * file is gone or is not the length the manifest declared — each is a NAMED
+ * status on the console, and `kin_asset_lookup` is what a playback caller gets
+ * above this. A record whose id does not resolve is refused playback by that
+ * status, never played as silence (docs/ASSETS.md §4).
+ *
+ * The probe is deliberately bounded: 64 bytes, not the file. Verifying 56.7 MB
+ * of MP3 on the device is not something this build can do (no sha256) and not
+ * something it should do at boot; the provisioner proved the bytes before they
+ * were written (docs/ASSETS.md §3).
+ */
+static void assets_boot(void) {
+    kin_asset_check_t report;
+    kin_asset_t asset;
+    uint8_t probe[64];
+    uint32_t want;
+    int rc;
+
+    if (g_boot.fs_mounted == 0) {
+        printf("[WARN] assets: no filesystem (%s); playback of every record is refused\r\n",
+               kin_lfs_status_name(g_boot.fs_status));
+        return;
+    }
+
+    rc = kin_asset_store_bind(&g_assets, &g_boot.fs, g_asset_buffer, sizeof(g_asset_buffer));
+    if (rc != KIN_ASSET_OK) {
+        printf("[WARN] assets: manifest unavailable (%s); playback of every record is refused\r\n",
+               kin_asset_status_name(rc));
+        return;
+    }
+
+    rc = kin_asset_verify(&g_assets, &report);
+    if (rc != KIN_ASSET_OK) {
+        printf("[WARN] assets: manifest unreadable (%s)\r\n", kin_asset_status_name(rc));
+        return;
+    }
+    printf(
+        "[INFO] assets: %lu of %lu resolve, %lu B stream buffer, %lu B manifest\r\n",
+        (unsigned long)report.resolved, (unsigned long)report.checked,
+        (unsigned long)kin_asset_stream_buffer_bytes(&g_boot.fs),
+        (unsigned long)(KIN_ASSET_INDEX_HEADER_SIZE + KIN_ASSET_INDEX_ENTRY_SIZE * report.checked));
+    if (report.first_bad_status != KIN_ASSET_OK) {
+        printf("[WARN] assets: id %lu is %s; playback of that record is refused\r\n",
+               (unsigned long)report.first_bad_id, kin_asset_status_name(report.first_bad_status));
+    }
+    if (report.first_id == 0u) {
+        return;
+    }
+
+    /* Resolve the lowest id and read its first 64 bytes: the manifest's answer
+     * and the media's, in that order. `kin_asset_lookup` is the call a playback
+     * path makes, so this is the same gate the device would use, exercised once
+     * at boot instead of on the first track (docs/BOOT.md §4.2). */
+    rc = kin_asset_lookup(&g_assets, report.first_id, &asset);
+    if (rc != KIN_ASSET_OK) {
+        printf("[WARN] assets: id %lu does not resolve (%s)\r\n", (unsigned long)report.first_id,
+               kin_asset_status_name(rc));
+        return;
+    }
+    rc = kin_asset_read_begin(&g_assets, &asset, &g_asset_reader);
+    if (rc == KIN_ASSET_OK) {
+        want = (asset.size < (uint32_t)sizeof(probe)) ? asset.size : (uint32_t)sizeof(probe);
+        rc = kin_asset_read(&g_assets, &g_asset_reader, probe, want);
+        kin_asset_read_end(&g_assets, &g_asset_reader);
+    }
+    if (rc != KIN_ASSET_OK) {
+        printf("[WARN] assets: id %lu is not readable (%s)\r\n", (unsigned long)asset.id,
+               kin_asset_status_name(rc));
+        return;
+    }
+    printf("[INFO] assets: id %lu %lu B \"%s\", first %lu B read\r\n", (unsigned long)asset.id,
+           (unsigned long)asset.size, asset.path, (unsigned long)want);
+}
+
 #endif /* !AP510_ENABLE_BLE */
 
 int main(void) {
@@ -167,6 +268,7 @@ int main(void) {
      * boot order and does not touch SDIO (docs/BOOT.md §2).
      */
     storage_boot();
+    assets_boot();
     if (!creative_runtime_start()) {
         printf("[FATAL] creative runtime stopped\r\n");
         nsx_core_fail_loop();

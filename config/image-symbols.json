@@ -11,6 +11,14 @@
     "kin_catalog_first_row": "the boot mount is not dead code: something walks the catalog",
     "kin_storage_boot": "the boot sequence that binds the medium and mounts the filesystem",
     "audio_service_init": "the audio service is constructed at boot (its outputs are bound later)",
+    "kin_asset_store_bind": "boot binds the audio manifest to the mounted image; without it no asset id can be resolved and --gc-sections drops the whole store",
+    "kin_asset_verify": "boot checks every manifest entry against the media, so a missing or wrong-sized asset is a named status instead of a silent refusal at first play",
+    "kin_asset_lookup": "the playback gate itself: an id that does not resolve is refused with a status, never played as silence",
+    "kin_asset_read_begin": "boot reads the first bytes of the lowest id, which is the difference between 'the directory entry exists' and 'the bytes come back'",
+    "kin_asset_read": "the streaming read used by that bounded boot probe",
+    "kin_asset_read_end": "closes the probe's stream, so the store's buffer is not left owned by a file",
+    "kin_asset_stream_buffer_bytes": "the size query the boot report prints: one device page is all a megabyte asset costs to stream",
+    "kin_asset_status_name": "every refusal above is printed by name",
     "display_service_init": "the display service is constructed at boot (its panel sink is bound later)"
   },
   "known_absent": {

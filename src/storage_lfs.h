@@ -79,6 +79,7 @@ extern "C" {
 #define KIN_LFS_ERR_FULL (-11)    /* no space left on the device */
 #define KIN_LFS_ERR_NOMEM (-12)   /* littlefs asked for a heap buffer; none exists */
 #define KIN_LFS_ERR_CORRUPT (-13) /* littlefs refused the image on mount */
+#define KIN_LFS_ERR_TYPE (-14)    /* the path exists but is a directory, not a file */
 
 /* Stable name for a status code ("KIN_LFS_ERR_TORN"), for logs and test
  * output. Never NULL. */
@@ -102,6 +103,28 @@ int kin_lfs_status_from_lfs(int lfs_status);
  * start. */
 #define KIN_LFS_CATALOG_PATH "/catalog.pica"
 #define KIN_LFS_LOG_PATH "/user.log"
+
+/* ---- the audio side: one manifest plus a directory of content-addressed files ----
+ *
+ * `/audio.index` is the device-side half of pica's
+ * `fixtures/catalog.assets.json` (kin-engines/pica/docs/AUDIO.md §4): the same
+ * ten assets, the same 32-bit ids, the same digests, in 40 bytes per entry so
+ * the store can resolve an id without holding a table in RAM and without
+ * re-hashing anything on the device. Its layout is pinned in `src/asset_store.h`
+ * and written by `tools/kin_provision.py`; nothing else in this tree writes it.
+ *
+ * `audio/` holds the bytes, named by the FULL digest:
+ * `audio/<64 lowercase hex>.mp3`. The key is the same string on the board's eMMC
+ * and on R2 (one key, two media — docs/ASSETS.md §2), so neither side needs a
+ * mapping table. That name is 6 + 64 + 4 = 74 bytes, and `KIN_LFS_PATH_MAX`
+ * bounds every path this module will build or open.
+ *
+ * Both are read-only on the device: there is no writer for either, exactly as
+ * there is no writer for `/catalog.pica`. Provisioning is a host pass
+ * (`tools/kin_provision.py`), not a firmware feature (docs/BOOT.md §4.1). */
+#define KIN_LFS_ASSET_INDEX_PATH "/audio.index"
+#define KIN_LFS_ASSET_DIR "audio"
+#define KIN_LFS_PATH_MAX ((uint32_t)96)
 
 /* ---- /user.log record framing ----
  *
@@ -325,6 +348,63 @@ int kin_lfs_log_bytes(kin_lfs_t *fs, uint32_t *out_bytes);
  * index >= the verified count is KIN_LFS_ERR_RANGE. `cap` too small is
  * KIN_LFS_ERR_SMALL and writes not one byte, so a caller can size and retry. */
 int kin_lfs_log_read(kin_lfs_t *fs, uint32_t index, uint8_t *out, uint32_t cap, uint32_t *out_len);
+
+/* ---- read-only files of arbitrary length, streamed through a caller buffer ----
+ *
+ * The two files above are fixed by this module's own policy. The audio side
+ * needs something different: a file whose name is chosen by the caller, whose
+ * length is measured in megabytes, and which is never written on the device.
+ * That is what this primitive is for, and it is the only way `src/asset_store.c`
+ * touches the media — the store contains no `lfs_*` call at all.
+ *
+ * No heap: littlefs takes a file's cache from `lfs_file_config.buffer`, and
+ * under `LFS_NO_MALLOC` it zips the cache with `memset(cache_size)` on open, so
+ * the caller's buffer must be at least one device page — `cache_size`, which is
+ * the page (`kin_lfs_cache_size_for`). A smaller buffer is `KIN_LFS_ERR_SMALL`,
+ * refused before littlefs can write past it. The size the caller has to supply
+ * is `kin_lfs_stream_buffer_bytes`, so no caller has to know the geometry.
+ *
+ * One stream per caller buffer, by construction: the buffer is the open file's
+ * cache. Two concurrent streams need two buffers, and that is the whole RAM
+ * cost of reading a megabyte file — there is no read-ahead beyond the page.
+ * `pos` is tracked here so a read past the end is a refusal rather than a short
+ * read that a decoder would have to interpret. */
+typedef struct kin_lfs_stream {
+    lfs_file_t file;
+    uint32_t size; /* whole file, from the directory entry at open */
+    uint32_t pos;  /* next byte to read */
+    int open;
+} kin_lfs_stream_t;
+
+/* Bytes of caller buffer a stream needs for this mounted image: its
+ * `cache_size`, i.e. one device page. 0 when nothing is mounted. */
+uint32_t kin_lfs_stream_buffer_bytes(const kin_lfs_t *fs);
+
+/* Size of the file at `path` in bytes, or a refusal: KIN_LFS_ERR_NOENT when
+ * there is no such name, KIN_LFS_ERR_TYPE when the name is a directory. Reads
+ * the directory entry only — no file data, and no buffer. */
+int kin_lfs_file_size(kin_lfs_t *fs, const char *path, uint32_t *out_size);
+
+/* Open `path` read-only, using `buffer` (capacity `cap`) as littlefs' file
+ * cache. `cap < cache_size` is KIN_LFS_ERR_SMALL and opens nothing. On success
+ * `s` is open, `s->size`/`s->pos` are set and `*out_size` is the file's size.
+ * KIN_LFS_ERR_NOENT and KIN_LFS_ERR_TYPE are the same refusals as
+ * `kin_lfs_file_size`; a path longer than KIN_LFS_PATH_MAX is
+ * KIN_LFS_ERR_ARG. */
+int kin_lfs_stream_open(kin_lfs_t *fs, const char *path, kin_lfs_stream_t *s, uint8_t *buffer,
+                        uint32_t cap, uint32_t *out_size);
+
+/* Position the next read at `off`. `off > size` is KIN_LFS_ERR_RANGE, so a
+ * seek can land on the end but never past it. */
+int kin_lfs_stream_seek(kin_lfs_t *fs, kin_lfs_stream_t *s, uint32_t off);
+
+/* Read exactly `len` bytes at the current position into `out`, advanced by
+ * `len`. Short of the end is KIN_LFS_ERR_RANGE and writes NOT ONE byte, so a
+ * caller that asked for a whole record never gets half of one. */
+int kin_lfs_stream_read(kin_lfs_t *fs, kin_lfs_stream_t *s, uint8_t *out, uint32_t len);
+
+/* Close the stream. Idempotent, and safe on a stream that never opened. */
+void kin_lfs_stream_close(kin_lfs_t *fs, kin_lfs_stream_t *s);
 
 #ifdef __cplusplus
 }
