@@ -101,8 +101,12 @@ if(CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
 else()
     set(_ap510_vendor_linker
         "${CMAKE_CURRENT_LIST_DIR}/modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld")
+    # The vendor script's MRAM length moved with the nsx module bump
+    # (2,031,616 -> 1,589,248 at nsx-core 7001d92132). Match the CURRENT vendor
+    # text rather than a remembered one, and keep shrinking it to 1,179,648 so
+    # the BLE area above 0x00530000 is preserved.
     set(_ap510_linker_match
-        "MCU_MRAM     (rx)  : ORIGIN = 0x00410000, LENGTH = 2031616")
+        "MCU_MRAM     (rx)  : ORIGIN = 0x00410000, LENGTH = 1589248")
     set(_ap510_linker_replacement
         "MCU_MRAM     (rx)  : ORIGIN = 0x00410000, LENGTH = 1179648")
     set(_ap510_linker_name "ap510l_ble_reserved.ld")
@@ -172,6 +176,10 @@ target_compile_options(nsx_board_apollo510dL_evb_flags INTERFACE
 )
 
 add_executable(ap510dl_template
+    # catalog_mount lives in the image, not only in the host test: without this the
+    # template passes test_catalog_mount while linking NO catalog code at all
+    # (verified: 'nm ap510dl_template | grep catalog_mount' returned 0 symbols).
+    src/catalog_mount.c
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
     src/main.c
