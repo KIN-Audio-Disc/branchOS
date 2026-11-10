@@ -1,0 +1,11 @@
+# shapes
+# frame_bytes=58
+    01 CLEAR colour=0
+    40 CLIP x=4 y=4 w=232 h=232
+    02 RECT x=10 y=10 w=80 h=40 colour=64000
+    03 RECT_ROUND x=100 y=10 w=80 h=40 colour=1352 radius=8
+    04 CIRCLE cx=60 cy=140 r=36 colour=799
+    05 LINE x0=0 y0=0 x1=239 y1=239 width=3 colour=65535
+    41 CLIP_RESET
+    00 END_FRAME
+# stream seq=1 chunks=1 complete=1

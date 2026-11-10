@@ -52,9 +52,9 @@
  *
  * The frame header's chunk_index/chunk_count describe the CODEC's view of a
  * sliced frame; the template does not slice at that level, so the encoder
- * always writes 0 of 1. Link-level slicing is the transport's own 4-byte
- * per-chunk header (KDP_CHUNK_HEADER_SIZE), which is authoritative for
- * reassembly. Two layers, two chunkings, no ambiguity about which governs what.
+ * always writes 0 of 1, and the transport rewrites those fields per chunk as it
+ * slices. The six-byte header is therefore written once on the wire: the encoder
+ * owns it, the transport fills in the real chunking.
  *
  * Cross-repo conformance: `tests/vectors/kdp_v2_core.hex` is a byte-for-byte
  * copy of the kin-engines vector of the same name, and the encoder test
@@ -98,42 +98,53 @@
 #define KDP_CANVAS_HEIGHT 240U
 
 /*
+ * Checkpoint/recovery constants (KDP_V2.md §3.1/§3.6). Both sides of the link
+ * need these: the device schedules CHECKPOINT frames on this cadence, and a
+ * client keeps the last KDP_CHECKPOINT_DEPTH complete frames so it can apply a
+ * checkpoint replay without a state dump.
+ */
+/* A checkpoint replays the last KDP_CHECKPOINT_DEPTH completed frames' ops. */
+#define KDP_CHECKPOINT_DEPTH 8U
+/*
+ * Device emits a CHECKPOINT every KDP_CHECKPOINT_INTERVAL frames, and one
+ * immediately on connect.
+ *
+ * This is a scheduling policy, not a wire constant - unlike
+ * KDP_CHECKPOINT_DEPTH it is not pinned by tests/fixtures/kdp_v2 - and it
+ * trades recovery latency against how often the live stream stalls. A
+ * checkpoint is ~39 chunks where a live frame is one, and a live frame may
+ * never supersede an in-flight checkpoint (kdp_stream.c), so every checkpoint
+ * is a window in which the mirror shows nothing new. At 30 frames the device
+ * spent roughly a third of its time inside that window.
+ *
+ * 90 frames (~3 s at 30 fps) makes the periodic checkpoint the backstop it was
+ * meant to be rather than the dominant traffic. Recovery does NOT get slower
+ * in the cases that matter, because none of them wait for the periodic
+ * checkpoint: a connect forces one immediately (kdp_stream_set_mtu), and any
+ * gap, CRC failure, incomplete frame or stale run makes the client send
+ * RESYNC_REQUEST, which schedules one on the next frame. The interval only
+ * bounds how long an undetected divergence could persist.
+ */
+#define KDP_CHECKPOINT_INTERVAL 90U
+
+/*
  * Opcodes.
  *
- * The comment after each is its payload layout. "-" means no payload.
- * Three opcodes are variable length; in every case the length is derivable from
- * a byte at a fixed offset, so a decoder never has to guess. See
- * kdp_op_payload_length().
+ * The frozen KDP v2 opcode table and its payload-length walk are GENERATED from
+ * the op table, which is not this repository's: it lives in `kin-engines`
+ * (`gyrfalcon/ops/ops.json`, docs/KDP_V2.md §3.2). The generated text is
+ * src/kdp_protocol_table.inc, kept beside this header so the firmware, the
+ * desktop decoder and the tests all read one table, and so the six ops this
+ * template's rasteriser does not yet draw (TRIANGLE 0x08, GRADIENT_LINEAR
+ * 0x09, GRADIENT_RADIAL 0x0A, BLEND_MODE 0x42, TRANSFORM 0x43,
+ * TRANSFORM_RESET 0x44) still exist in the encoder and decode correctly on any
+ * client. `-` in its comments means no payload; the three variable-length core
+ * ops derive their length from a byte at a fixed offset, so a decoder never has
+ * to guess. See kdp_op_payload_length().
  */
-typedef enum {
-    /* --- core drawing, 0x00-0x3F ------------------------------------- */
-    KDP_OP_END_FRAME = 0x00,  /* u16 crc16 over the payload before this op   */
-    KDP_OP_CLEAR = 0x01,      /* u16 colour                                     */
-    KDP_OP_RECT = 0x02,       /* i16 x, i16 y, u16 w, u16 h, u16 colour         */
-    KDP_OP_RECT_ROUND = 0x03, /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 r   */
-    KDP_OP_CIRCLE = 0x04,     /* i16 cx, i16 cy, u16 r, u16 colour              */
-    KDP_OP_LINE = 0x05,       /* i16 x0,y0,x1,y1, u8 width, u16 colour          */
-    KDP_OP_TEXT = 0x06,       /* i16 x,y, u8 font, u8 size, u16 colour,
-                               * u8 len, u8 utf8[len]              (variable)   */
-    KDP_OP_BLIT = 0x07,       /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha  */
-
-    /* --- render state, 0x40-0x7F -------------------------------------- */
-    KDP_OP_CLIP = 0x40,       /* i16 x, i16 y, u16 w, u16 h                     */
-    KDP_OP_CLIP_RESET = 0x41, /* -                                              */
-
-    /* --- resource streaming, 0x80-0xBF -------------------------------- */
-    KDP_OP_RES_DECLARE = 0x80, /* u16 res, u8 kind, u8 lod, u16 w, u16 h,
-                                * u8 fmt, u32 byte_length                       */
-    KDP_OP_RES_CHUNK = 0x81,   /* u16 res, u32 offset, u16 len,
-                                * u8 data[len]                     (variable)   */
-    KDP_OP_RES_COMMIT = 0x82,  /* u16 res, u32 crc32                            */
-    KDP_OP_RES_EVICT = 0x83,   /* u16 res                                       */
-    KDP_OP_FONT_FACE = 0x84,   /* u8 font, u8 flags, u16 weight, u8 fallback,
-                                * u8 len, char family[len]         (variable)   */
-
-    /* --- extension, 0xC0-0xFF ----------------------------------------- */
-    KDP_OP_EXTENSION_FIRST = 0xC0
-} kdp_opcode_t;
+/* >>> GENERATED from the kin-engines op table - do not edit by hand. */
+#include "kdp_protocol_table.inc"
+/* <<< END GENERATED */
 
 /* Resource kinds for KDP_OP_RES_DECLARE. */
 typedef enum { KDP_RES_KIND_IMAGE = 0U, KDP_RES_KIND_GLYPH_ATLAS = 1U } kdp_resource_kind_t;
@@ -171,12 +182,24 @@ typedef enum {
 #define KDP_TEXT_MAX_BYTES 255U
 
 /*
- * Transport framing.
+ * Gradient stop for KDP_OP_GRADIENT_LINEAR / KDP_OP_GRADIENT_RADIAL.
  *
- * A frame is chunked across BLE notifications. The header is deliberately tiny
- * (four bytes, ~1.6% of a 247-byte ATT MTU) and carries everything a client
- * needs to reassemble without any handshake:
+ * The wire layout of a stop is exactly three bytes: (u8 pos, u16 colour LE).
+ * This struct is a C convenience for callers; the encoder reads the fields
+ * individually, never the struct bytes, so the padding this type may carry on
+ * a given ABI is irrelevant to the wire format.
+ */
+typedef struct {
+    uint8_t pos;     /* stop position, 0..255 (fraction of the gradient) */
+    uint16_t colour; /* RGB565 */
+} kdp_gradient_stop_t;
+
+/*
+ * Transport framing (KDP_V2.md §3.1): ONE six-byte header per chunk, ~2.4% of a
+ * 247-byte ATT MTU, carrying everything a client needs to reassemble without a
+ * handshake:
  *
+ *   version      KDP_VERSION. A client that sees any other version drops it.
  *   frame_seq    increments per frame and wraps. A client that sees a chunk
  *                whose seq differs from the frame it is assembling discards the
  *                partial frame immediately - that is how a dropped chunk costs
@@ -185,107 +208,34 @@ typedef enum {
  *   chunk_count  total chunks, known up front because the encoder completes a
  *                frame before the transport sends any of it.
  *   flags        see KDP_CHUNK_FLAG_*.
+ *   reserved     = 0.
+ *
+ * `frame := header(6) op* END_FRAME(u16 crc16)` - the same six fields the frame
+ * header above describes, which is why the two are one header on the wire and
+ * not two: the encoder owns the header (that is what makes the CRC boundary -
+ * "everything after the six-byte header" - decidable, and what
+ * tests/vectors/kdp_v2_core.hex pins byte-for-byte), and the transport rewrites
+ * chunk_index/chunk_count/flags per chunk as it slices. kdp_stream.c therefore
+ * submits the ops after the encoded header, not the header twice.
  */
-#define KDP_CHUNK_HEADER_SIZE 4U
+#define KDP_CHUNK_HEADER_SIZE 6U
 #define KDP_CHUNK_FLAG_FINAL 0x01U
+/* A resync frame: replays the last KDP_CHECKPOINT_DEPTH frames + the current. */
+#define KDP_CHUNK_FLAG_CHECKPOINT 0x02U
+/* A checkpoint sent in answer to a client RESYNC_REQUEST (or on connect). */
+#define KDP_CHUNK_FLAG_RESYNC 0x04U
 
 typedef struct {
+    uint8_t version;
     uint8_t frame_seq;
     uint8_t chunk_index;
     uint8_t chunk_count;
     uint8_t flags;
+    uint8_t reserved;
 } kdp_chunk_header_t;
 
 /* chunk_count is a u8, so this bounds a single frame. */
 #define KDP_MAX_CHUNKS_PER_FRAME 255U
-
-/*
- * Payload length of a core opcode, given the bytes that follow it.
- *
- * `payload` points just past the opcode byte and `available` is how many bytes
- * remain. Returns false when the opcode is unknown, or when `available` is too
- * small to determine the length of a variable-length opcode.
- *
- * Extension opcodes (>= KDP_OP_EXTENSION_FIRST) report the length stored in
- * their first payload byte, plus that byte itself.
- */
-static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload, size_t available,
-                                         size_t *out_length) {
-    size_t length;
-
-    if (out_length == NULL) {
-        return false;
-    }
-
-    if (opcode >= (uint8_t)KDP_OP_EXTENSION_FIRST) {
-        if (payload == NULL || available < 1U) {
-            return false;
-        }
-        *out_length = (size_t)payload[0] + 1U;
-        return true;
-    }
-
-    switch (opcode) {
-    case KDP_OP_END_FRAME:
-        /* v2: the CRC covers every payload byte from the end of the 6-byte
-         * header up to (not including) this opcode. */
-        length = 2U;
-        break;
-    case KDP_OP_CLIP_RESET:
-        length = 0U;
-        break;
-    case KDP_OP_CLEAR:
-    case KDP_OP_RES_EVICT:
-        length = 2U;
-        break;
-    /* CIRCLE is cx,cy,r,colour; CLIP is x,y,w,h and carries no colour. */
-    case KDP_OP_CIRCLE:
-    case KDP_OP_CLIP:
-        length = 8U;
-        break;
-    case KDP_OP_RECT:
-        length = 10U;
-        break;
-    /* Distinct primitives whose payloads happen to be the same width. */
-    case KDP_OP_RECT_ROUND:
-    case KDP_OP_LINE:
-    case KDP_OP_BLIT:
-        length = 11U;
-        break;
-    case KDP_OP_RES_COMMIT:
-        length = 6U;
-        break;
-    case KDP_OP_RES_DECLARE:
-        length = 13U;
-        break;
-    case KDP_OP_TEXT:
-        /* i16 x, i16 y, u8 font, u8 size, u16 colour, u8 len -> len at [8]. */
-        if (payload == NULL || available < 9U) {
-            return false;
-        }
-        length = 9U + (size_t)payload[8];
-        break;
-    case KDP_OP_RES_CHUNK:
-        /* u16 res, u32 offset, u16 len -> length at [6..7]. */
-        if (payload == NULL || available < 8U) {
-            return false;
-        }
-        length = 8U + ((size_t)payload[6] | ((size_t)payload[7] << 8));
-        break;
-    case KDP_OP_FONT_FACE:
-        /* u8 font, u8 flags, u16 weight, u8 fallback, u8 len -> len at [5]. */
-        if (payload == NULL || available < 6U) {
-            return false;
-        }
-        length = 6U + (size_t)payload[5];
-        break;
-    default:
-        return false;
-    }
-
-    *out_length = length;
-    return true;
-}
 
 /*
  * CRC-16/CCITT-FALSE over a frame payload: poly 0x1021, init 0xFFFF, no input

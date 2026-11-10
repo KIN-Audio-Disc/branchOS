@@ -1,5 +1,11 @@
 # AP510DL BLE Bring-Up — Investigation Handoff
 
+> **Repo-state note (2026-08-03):** this is a historical record. The transport
+> sources are now vendored under `vendor/` (the `modules/neuralspot-ble-sdk`
+> synced-checkout workflow and `tools/sync_ble_deps.py` no longer exist), and
+> the installed controller is BTDM v1.4.0. The v1.3-era details below remain
+> accurate for the bring-up history they document.
+
 **Status: RESOLVED (2026-07-25). BLE advertises; HCI is fully bidirectional.**
 The firmware never called `am_bsp_low_power_init()`. That one omission accounts for the
 unregistered RFXTAL mailbox handlers, the silently-skipped RFXTAL config, *and* the fact
@@ -212,6 +218,89 @@ Hardware smoke test: PASS (application and Bluetooth initialized)
 
 **The 48 MHz crystal was always fine.** It was never given the board's trims, and the host
 could not hear the controller's replies.
+
+### Fix 4 — warm restart wedged the radio once the app moved onto FreeRTOS
+
+Surfaced after the FreeRTOS consolidation (`f2aa9be`): `make hil-test` failed with
+`missing SWO success markers` while a cold reset came up perfectly. The board was hard
+stuck in `am_ipc_pend_msg_isr` (IRQ 17), no fault bits set, `hci_tx=0 hci_rx=0`.
+
+Two independent defects, both from bare-metal code meeting a warm start under a running
+scheduler:
+
+1. **The mailbox handshake assumes masked interrupts.**
+   `am_hal_pwrctrl_rss_mbox_init_wait()` learns the controller is alive by *polling* the
+   NVIC pending bit for `IPC_ERR`, never by taking the interrupt. Bare metal satisfied that
+   for free — `am_hal_interrupt_master_enable()` runs after bring-up, so nothing could be
+   taken. Under FreeRTOS the scheduler is already running with interrupts enabled, and the
+   SDK enables both IPC lines at the end of the wait *even when the wait timed out*. So one
+   failed attempt makes every later attempt fail: `am_ipc_err_isr` consumes the event before
+   the poll can see the pending bit, `am_hal_ipc_mbox_init()` is never reached,
+   `g_IpcMboxInitState` stays `NOT_READY`, and the weak `am_hal_ipc_mbox_msg_handler` then
+   returns early on every message without draining the mailbox — so `IPC_PEND_MSG`
+   re-asserts forever and starves every other task.
+   Fixed in [`src/ble_peripheral.c`](../src/ble_peripheral.c) by masking and clearing both
+   IPC lines before `ns_ble_create_service()`, restoring the precondition.
+
+2. **The flasher never reset the part.** `start_application()` in
+   [`tools/ap510l_flash.py`](../tools/ap510l_flash.py) set MSP/PC by hand and restarted,
+   because generic Cortex-M55 mode cannot drive this EVB's reset pin. That restarts the
+   CM55 only. NETAOL is a second core holding an IPC mailbox and virtio rings in shared
+   SRAM and keeps all of it, so the rebuilt host rings disagree with the controller's and
+   the first HCI traffic takes an imprecise bus fault (`BFSR=0x04`) inside
+   `virtqueue_add_buffer`. `SYSRESETREQ` *is* honoured on this part and restarts both sides
+   together; `start_application()` now uses it.
+
+With both in place `make hil-test` passes repeatedly (three consecutive runs), and the
+device advertises with `hci_tx=61 hci_rx=61`.
+
+The general lesson for this tree: SDK code written for bare metal may depend on interrupts
+being globally masked, and on the part having just powered up. Neither holds once the app
+runs under FreeRTOS and is restarted by a debugger.
+
+### Fix 5 — bonds never persisted, so every power cycle broke pairing
+
+Symptom: pair and connect succeed, then after a manual power cycle every write comes
+back `ATT 0x05 Insufficient Authentication`, with `DM_SEC_PAIR_FAIL_IND, status = 0x5`
+(HCI authentication failure) on SWO. Frames keep arriving throughout, because
+notifications do not require encryption — only the command characteristic does.
+
+`s_last_status` was `AP510_BOND_STORE_ERR_MRAM` and had been for some time, silently:
+nothing reported a failed persist. The chain is long, which is why the symptom lands so
+far from the cause — the newest keys never reached MRAM, so after a power cycle the
+device restored an older bond, the phone encrypted with a key the device no longer had,
+the link failed authentication, and the ATT write was refused.
+
+Two defects, both in `src/bond_store.c`:
+
+1. **MRAM was never erased before programming.** `am_hal_mram_main_program()` reports
+   success writing into an already-programmed slot, but the readback does not match, so
+   verification failed on every persist after the first. Confirmed on hardware: five
+   consecutive `persist_database()` calls returned `ERR_MRAM` after the first succeeded.
+   Now `am_hal_mram_main_fill(…, UINT32_MAX, …)` erases the destination first.
+
+2. **Both slots shared one 8 KB erase sector**, at `0x593800` and `0x593C00`. The A/B
+   scheme depends on one slot staying intact while the other is rewritten, which cannot
+   hold when erasing either takes out both. Now `0x590000` and `0x592000`, one per sector.
+
+**Usable MRAM ends at `0x594000` on this part.** `am_hal_mram_main_fill()` returns
+`0x0800010B` for that address and everything above it, and succeeds below. This cost a
+build: the first attempt at fix 2 put a slot exactly at `0x594000`, where it silently
+never persisted. The application partition ends at `0x530000`, so the free window for
+this kind of storage is `0x530000`–`0x594000`.
+
+Verified: six consecutive persists succeed, ping-ponging slots 0/1 with the generation
+counter advancing 1→6.
+
+A failed persist now prints `[ERROR] bond persist failed: step=N hal=0x…` and records the
+step. A bond that does not reach MRAM is invisible until the next power cycle, so it must
+be loud.
+
+Two caveats. Moving the slots invalidates existing bonds once, so the phone must forget
+the device and re-pair. And on the very first boot after relocation — the one where no
+valid slot exists and `generate_identity()` runs — that first persist still failed, while
+every later one succeeded; the identity survives because it lives in RAM until the next
+successful write, so the practical effect is limited to one lost write at first boot.
 
 ### Still open
 
@@ -438,7 +527,7 @@ retractions, so the Ghidra DB no longer contradicts section 0.
 | `0x4defc` | `ipc_send_type_8a_payload` | opcode 0x03 READ_MEM |
 | `0x50962` | `rpmsg_mbox_rx_callback` | submits vring work |
 | `0x5096e` | `rpmsg_vring_work_handler` | |
-| `0x57fc2` | `radio_system_request_handler` | opcodes 0x00–0x05 |
+| `0x57f6a` | `radio_system_request_handler` | opcodes 0x00–0x05 (v1p4 layout; v1p3 address was 0x57fc2 — that address is mid-function in v1p4, not a function start) |
 | `0x28ac`* | `z_sys_init_run_level` | *(pre-rebase `0x5e28ac`; verify)* |
 
 ### Key controller RAM
@@ -447,7 +536,7 @@ retractions, so the Ghidra DB no longer contradicts section 0.
 |---|---|
 | `0x3c0000` | console char-out hook (init value `0x506c3` = no-op stub) |
 | `0x3c5cbc` | mailbox cb table: `+4`=ch0 cb (`0x50963`), `+8`=ch1, `+0xc`=ch2/default, args at `+0x14/18/1c` |
-| `0x3c5d3c` | **protocol handler table**: `[0]`=HCI (`0x4dc99` once registered), `[1]`=system (`0x57fc3`) |
+| `0x3c5d3c` | **protocol handler table**: `[0]`=HCI (`0x4dc99` once registered), `[1]`=system (`0x57f6b` in v1p4, was `0x57fc3` in v1p3 — Thumb ptr to `radio_system_request_handler`) |
 | `0x3c6bf6` | `radio_ctrl_thread` wake byte (1=NP, 2=NP_XO) |
 
 ---
@@ -666,3 +755,244 @@ fresh HCI_RESET (01 03 0c 00) : no response, hci_rx = 0
 - Ghidra scripting needs `GHIDRA_MCP_ALLOW_SCRIPTS=1` in Ghidra's environment.
   A benign `BundleStatus` NPE dialog appears when running inline scripts; add
   `$USER_HOME/ghidra_scripts` in Window → Bundle Manager to silence it.
+
+## 12. 2026-08-11 — BLE advertises but never connects; fresh bond store aborts BLE
+
+### Symptom
+
+The device advertises as `AP510DL-BLE` with the custom service UUID
+(`19b10000-0000-537e-4f6c-d104768a1214`) and is discoverable, but a host BLE
+connection attempt times out. `tools/ble_gatt_test.py` and
+`tools/kdp_live_capture.py` both fail with `TimeoutError` at connect, despite
+discovery succeeding. `hciEvtStats` (read over J-Link from the M55's Cordio
+HCI layer, symbol `hciEvtStats` at `0x200224e8`) shows **86 command-complete
+events but 0 LE-meta events** — the host sent its HCI commands successfully
+but the controller never reported a connection-complete.
+
+### Diagnosis (host side — the whitelist lockout)
+
+`AppAdvStart(APP_MODE_AUTO_INIT)` in
+`vendor/cordio/cordio/ble-profiles/sources/apps/app/app_slave_leg.c`
+(`appSlaveAdvStart`, `app_slave.c:1414`) branches on bonding state:
+
+```c
+if (AppDbCheckBonded() == FALSE) {
+    AppSetBondable(TRUE);
+    appSlaveCb.discMode = APP_MODE_DISCOVERABLE;
+} else {
+    AppSetBondable(FALSE);
+    appSlaveCb.discMode = APP_MODE_CONNECTABLE;
+    /* init white list with bonded device addresses */
+}
+```
+
+A **bonded** device advertises connectable **with a whitelist of the bonded
+peer's address** (`DmConnAccept` path in `dm_conn_slave.c`). A fresh host is
+not in that whitelist, so the controller rejects its CONNECT_IND — exactly
+"advertises fine, never connects".
+
+The bond store on the probe held a live record (MRAM slot magic `"APLB"` at
+`0x00590000`/`0x00592000`), so the device was locked to an old bonded peer.
+Clearing the bond slots (via the DFP FLM `EraseSector`) is what exposed the
+second bug below; it is not itself a firmware defect.
+
+### Diagnosis (controller side — Ghidra)
+
+The controller's peripheral CONNECT_IND acceptance path in `adv_evt_set_process`
+(`0x3fc54`) gates connection-context creation at `0x3fa68`:
+
+```asm
+and r2, r2, #0xf      ; RX-descriptor PDU type (hardware encoding)
+cmp r2, #0x8          ; require type == 8 to accept a connection
+bne skip_conn_ctx
+```
+
+The PDU type comes from the hardware RX descriptor (radio IP space
+`0x480103xx`), whose encoding is the vendor's own, not the BLE spec's
+(CONNECT_IND is 5 in the spec). Whether type 8 is the vendor's CONNECT_IND
+code needs a live descriptor read, which the M55 debug port cannot reach (the
+radio registers live on the CM4 side). The whitelist explanation above is the
+operational cause; the controller gate is documented here for completeness.
+
+### Second bug — fresh bond store aborts BLE init
+
+After clearing both bond slots, the device rebooted into:
+
+```
+[ERROR] bond persist failed: step=5 hal=0x4000c004 failures=1
+[ERROR] BLE init failed; continuing without the mirror
+```
+
+The decode: `step=5` is `AP510_BOND_STEP_VERIFY`; the `hal=0x…` argument is
+actually `verification.generation` from an uninitialised `ap510_bond_slot_info_t`
+(stack garbage), which the verify path only fills on success. The readback of
+the freshly-programmed slot fails `ap510_bond_slot_validate()`. Live slot
+state after the failure:
+
+```
+slot@0x00590000: APLB 01 00 20 00 01 00 00 00 b4 01 00 00
+                 crc@16 = ff ff ff ff      <- never written
+                 commit@28 = c04d17ed      <- written correctly
+                 payload@32 = ABD1 ...     <- payload started landing
+slot@0x00592000: ff ff ...                <- erased
+```
+
+So the first persist to a fresh MRAM slot **partially lands**: the bulk
+program writes the header and the commit word, but the CRC word at offset 16
+is left erased. `ap510_bond_slot_validate()` then rejects the slot, the
+first-time identity commit fails, and — critically — `ap510_ble_init()` treats
+a non-`OK` bond-store init as fatal:
+
+```c
+if (ap510_bond_store_init() != AP510_BOND_STORE_OK) {
+    s_ble_diag_stage = 7;
+    return AP510_BLE_ERR_BOND_STORE;
+}
+```
+
+The device is BLE-dead on every boot until the MRAM cell "warms up". This
+contradicts the documented intent in this file's Fix 5 section: the first
+persist failing was known ("the identity survives because it lives in RAM
+until the next successful write"), but the caller never implemented that
+survivability — it aborts instead.
+
+### Fix
+
+`src/bond_store.c`: on a truly fresh device (both slots erased), retry the
+first-time identity persist; if it still fails, **continue with the RAM
+identity** and return `AP510_BOND_STORE_OK` — do not fail `ap510_ble_init()`.
+The identity is valid in RAM, a later persist (e.g. on the first pairing
+event) will land, and a fresh device must not brick its BLE stack because
+MRAM needed a warm-up write. `src/ble_peripheral.c` keeps its strict check;
+it simply no longer sees the failure.
+
+### Evidence path
+
+1. `make hil-test` → PASS before any bond mutation (device healthy).
+2. BLE discovery: `AP510DL-BLE` + service UUID visible; `hciEvtStats`
+   86 cmd-completes / 0 LE-meta → advertising works, connection never completes.
+3. Read MRAM bond slots (`0x00590000`, `0x00592000`) → live `"APLB"` record.
+4. Erase both slots via DFP FLM `EraseSector` → reboot → bond persist
+   step-5 verify failure + BLE abort (reproducible across reflashes).
+5. Fix in `bond_store.c`; verify boot log shows BLE up and a fresh host can
+   connect (re-run `tools/kdp_live_capture.py`).
+
+### Connectability deep-dive (2026-08-11 continued)
+
+The whitelist hypothesis is **disproven**: clearing the bond (empty store, BLE
+up, connectable advertising) did not restore connectability — the host still
+times out at connect. Confirmed with a clean `hciEvtStats` read
+(`0x200224e8`, 12 × u16, offsets: 0 discCmpl, 2 encChange, 4 readRemoteVer,
+6 cmdCmpl, 8 cmdStatus, 10 hwError, 12 cmplPkts, 14 dataBufOverflow,
+16 encKeyRefresh, 18 leMeta, 20 vendorSpec, 22 authTo): **71 command-completes,
+0 LE-meta, 0 hardware-error** on a fresh boot, and **no LE-meta delta during a
+live host connect attempt** (monitored `ipc_rx_queue_len` at
+`g_sIpcRxQueue+8` (`0x20023154`) and the `leMeta` counter every 0.5 s while
+`kdp_live_capture.py` connected; the only HCI traffic was command-completes).
+
+Interpretation: the M55→CM4 HCI path is healthy (every command answered), but
+the controller **never emits a single LE-meta event** — it is not completing
+the connection handshake. The connection attempt either never reaches the LL
+connection-complete path, or the LL rejects the CONNECT_IND before the event
+is generated.
+
+Controller side (Ghidra, `cm4_btdm_v1p4p0_raw.bin`): the peripheral
+CONNECT_IND acceptance gate lives in `adv_evt_set_process` (`0x3fc54`). At
+`0x3fa68` the firmware requires the hardware RX-slot status word's low nibble
+to equal 8 before creating the connection context (`conn_ctx_create`):
+
+```
+0x3fa14: ldrh.w r9, [r0, #0]      ; slot status word
+0x3fa1e: ands   r9, r9, #0x3d     ; pre-mask (bits that must be clear)
+0x3fa26: beq    0x3fa68           ; proceed only if pre-mask passes
+0x3fa68: and    r2, r2, #0xf      ; PDU-type nibble
+0x3fa6c: cmp    r2, #0x8          ; must equal 8
+0x3fa6e: bne   <skip conn_ctx>
+```
+
+The RX slots are hardware descriptors at `0x480103dc + i*0x1c` (6 slots; the
+`hw_slot_check_6` literal pool at `0x2e3bc`/`0x2e3c0`/`0x2e3c4` resolves the
+slot-table base `0x480103dc` and a second entry stride `0x480103e8`), whose
+status/type nibble is written by the radio IP on reception — the vendor's own
+PDU-type encoding, not the BLE spec's (spec CONNECT_IND = 5). The radio
+register space (`0x4801xxxx`) is **not reachable through the M55 debug port**
+(J-Link reads fail with `JLinkReadException`) — but it IS reachable through
+the mailbox-ring system requests, which execute on the CM4.
+
+### Decisive evidence — the CONNECT_IND never reaches the radio RX path
+
+The reusable asset from section 3 (system-request opcodes over the IPC mailbox
+ring) was used to read the CM4-private radio RX slot table live:
+
+- `g_sIpcBackend` at `0x20000658` → `shm_addr = 0x20080100`, `shm_size = 0x3020`.
+- Craft READ_MEM frame at `0x20090000`:
+  `e0 03 09 00 | magic:4=0 | addr:4 LE | size:1` and call
+  `am_devices_510L_radio_write(0x20090000, 13)` (symbol `0x448498` in the
+  image — the read_mem_req helpers are gc'd, so build the frame manually).
+- The CM4 writes the reply into the shared RX buffer; scan `0x20080100..0x20083120`
+  for `e1 03` (SYS_RSP + READ_MEM), data at `+10`.
+
+Reading 0x60 bytes of `0x480103dc` (the 6-slot RX table) **before, during, and
+after a live host connect attempt** produced **byte-for-byte identical data**:
+
+```
+slot0: status 0x00fe (&0x3d=0x3c)  pdu-type@+4 0x6b41 (&0xf=0x1)
+slot1: status 0x0105 (&0x3d=0x5)   pdu-type@+4 0x41dd (&0xf=0xd)
+slot2: status 0x010c (&0x3d=0xc)   pdu-type@+4 0x335a (&0xf=0xa)
+slot3: status 0x0113 (&0x3d=0x11)  pdu-type@+4 0x8481 (&0xf=0x1)
+slot4/5: zero
+```
+
+The slot contents do not change when the host connects. **The Mac's CONNECT_IND
+is not reaching the radio's RX path at all** — the gate at `0x3fa68` is never
+presented with a fresh packet, so the PDU-type encoding question is moot: there
+is no incoming connection packet to accept or reject. The failure is upstream
+of the LL gate: the advertising RX window is not receiving the initiator's
+CONNECT_IND (radio RX not enabled during adv, wrong channel/PHY, or the packet
+is lost before the RX slot descriptor is populated).
+
+This also means the earlier `&0xf == 8` "gate" reading was likely a red herring
+for THIS symptom — the values observed (0x1/0xd/0xa/0x1) are stale radio state,
+not a live CONNECT_IND being rejected.
+
+### Caveat — "is the Mac even sending it?" is NOT confirmed
+
+The evidence above (static RX slots during a connect attempt) was collected
+while the device was advertising and the Mac was attempting to connect. It
+shows the CONNECT_IND did not land in the RX slots. But it does **not**
+distinguish between:
+1. The Mac sends CONNECT_IND and the radio RX misses it (radio RX issue), or
+2. **The Mac never sends CONNECT_IND** (advertisement non-connectable, Mac-side
+   refusal, stale CoreBluetooth bond, etc.).
+
+The `AdvertisementData.is_connectable` check (which answers "does the Mac even
+consider this device connectable") **was never captured** — the device became
+undiscoverable before the check ran. Do not assume the Mac transmits
+CONNECT_IND without observing it (second host / packet capture).
+
+### Probing hazard — the radio can stop advertising under debugger activity
+
+After many GDB halt + mailbox READ_MEM probe cycles, the device stopped being
+discoverable entirely: `s_advertising = 1` (M55 host flag) and the RTT log
+still print "BLE advertising started", but a host BLE scan no longer finds the
+device, and a mailbox READ_MEM of the CM4 adv-control region (`0x3c11c0` +
+0x392, the `le_set_adv_enable` state byte) reads all zeros — the **controller
+is not actually advertising** despite the host believing it is. This matches
+the Fix 4 lesson (debugger activity wedges the radio path). Recovery requires a
+**physical power cycle**; SYSRESETREQ alone did not restore the advertisement.
+
+Next steps for the radio-RX investigation (ranked):
+0. **Power-cycle the board**, then confirm: (a) advertising is discoverable,
+   and (b) `AdvertisementData.is_connectable` — this answers whether the Mac
+   would even send CONNECT_IND. Only then is the RX-path question meaningful.
+1. Confirm the advertising RX window is actually programmed: read the adv-event
+   RX setup via READ_MEM — the adv event context programs RX channel/PHY; check
+   whether RX is enabled during the adv event (vs TX-only).
+2. Verify the Mac is truly sending CONNECT_IND (packet capture / nRF Connect on
+   another host) and on which channel.
+3. Check the radio RX enable/antenna/gain path — a TX-only advertising radio
+   explains "advertises fine, never connects".
+
+The `& 0x3d` pre-mask and the exact status-word bit layout are still worth
+decoding from the radio IP register map (`0x480103dc` slot entries) once RX
+reception is confirmed working.

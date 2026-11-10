@@ -100,11 +100,14 @@ extern "C" {
 
 /* ---- status ------------------------------------------------------------ */
 
+#if !defined(AP510_AIC3204_STATUS_T)
+#define AP510_AIC3204_STATUS_T
 typedef enum {
     AIC3204_OK = 0,
     AIC3204_ERR_I2C,
     AIC3204_ERR_ARG,
 } aic3204_status_t;
+#endif /* AP510_AIC3204_STATUS_T */
 
 /* One step of the register sequence. `page` is the codec page the step belongs
  * to; the runner emits a page-select write whenever it changes. */

@@ -2,6 +2,16 @@
 
 ### Changed
 
+- **The two template lines are consolidated in one tree.** The KIN-v2 template
+  line (`61d9114`) is merged into this line under the decided architecture — the
+  template is the platform that supplies ports to `leafos`, with `kin-engines`
+  as the renderer — and all 29 conflicted paths are resolved one by one. Nothing
+  was deleted: the Cordio transport (`ports/cordio/`, `src/ble_peripheral.c`),
+  the ITM console (`src/stdio_itm.c`) and both competing runtimes
+  (`creative_runtime`, `app_runtime`) stay in the tree, marked superseded rather
+  than removed, and `src/main.c` still has exactly one entry path. What won where,
+  and why, is [docs/CONSOLIDATION-2026-11-09.md](docs/CONSOLIDATION-2026-11-09.md).
+
 - **KDP v2 framing: the version is on the wire, and frames carry a CRC.** Every
   display list now starts with a 6-byte header (`version`, `frame_seq`,
   `chunk_index`, `chunk_count`, `flags`, `reserved`) and ends with `END_FRAME`
@@ -42,6 +52,249 @@
   nothing.
 - `web-preview` and `web-test` Make targets, plus a generic
   `sketches/%/sketch.wasm` rule, so the browser loop needs no J-Link and no ELF.
+- KDP stream cross-task lock (`src/kdp_lock.c`): serialises the shared
+  transport/arena state between the display producer task and the BLE notify
+  consumer task. Firmware uses a FreeRTOS critical section; host tests use a
+  pthread mutex (`KDP_LOCK_PTHREAD`). Fixes torn KDP chunks when rendering and
+  BLE dispatch run on separate tasks.
+- Threaded KDP race test (`test_kdp_race`): producer/consumer threads hammer
+  the stream under the pthread lock and byte-verify every emitted chunk
+  (frame_seq monotonicity, header consistency, payload equality, bounds).
+- Audio player mono support: `audio_player_prepare_stereo()` upmixes mono MP3
+  to interleaved stereo so the codec backend frame count always matches the
+  sample layout (previously a mono file wrote `n` mono samples but reported
+  `n` stereo frames, reading uninitialized stack memory at half rate).
+- `test_audio_player` host test: pure upmix checks plus end-to-end decode→write
+  against embedded mono/stereo MP3 bytes with a mock codec backend and FatFs
+  stubs (`tests/host/stubs/ff.h` etc.).
+- KIN Sync desktop companion spec v0.4 (`docs/DESKTOP_APP_SPEC.md`): SQLite
+  library, filesystem layout, playlist format, ID3 write-back, device
+  enumeration, first-run flow, concurrency model, acceptance criteria.
+- Desktop companion P2 backlog section in `docs/ROADMAP.md` (gapless, lyrics,
+  audiobook bookmarks, desktop EQ presets, duplicate detection, sleep timer,
+  scrobble export, library backup, crossfade) so the spec's P2 pointer is
+  truthful.
+- On-device KDP media path: baked 5×7 glyph store (`src/kin_font.c`), RGB565 /
+  RGB565A image decode with per-pixel alpha (`src/kdp_images.c`), and a
+  RES_DECLARE → RES_CHUNK → RES_COMMIT resource sender with a deterministic LOD
+  policy (`src/kdp_resource_sender.c`). TEXT and BLIT now rasterise on the panel
+  *and* mirror (`display_service_text/blit`), closing the KDP.md §7 item-4 gap;
+  the resource manager streams one op per frame behind live display frames.
+- Host tests for the device-media wave: `test_kin_font` (golden glyph pixels),
+  `test_blit_decode` (opaque/alpha/scale/clip + image store), and
+  `test_kdp_resource_sender` (wire sequencing, pacing, CRC-32, LOD escalation).
+- `resource_register` WASM host import (`src/wasm_engine.c`, `platform/wasm/
+  player_api.h`): sketches can declare multi-LOD RGB565 resources with guest
+  payload pointers; the host validates the WASM addresses, copies payloads into
+  a static arena (safe across hot reload), registers the chain with the
+  resource manager, and seeds the on-device image store so `blit()` draws on
+  the panel. The starter sketch (`sketches/starter/sketch.c`) now registers a
+  16×16 → 32×32 two-LOD logo and draws it, demonstrating the full
+  DECLARE → CHUNK → COMMIT → LOD-escalate flow to a connected client.
+- Client-side resource rendering: `ios/KDPKit` (`KDPResources.swift`,
+  `KDPCanvas.swift`) and `desktop/kin_mirror.c` now accumulate RES_DECLARE /
+  RES_CHUNK / RES_COMMIT / RES_EVICT, verify the IEEE CRC-32 renderability
+  barrier (`KDPCRC32`, `crc32_ieee` — same algorithm as the device's
+  `kdp_resource_sender_crc32`), and draw BLIT of a committed RGB565/RGB565A
+  resource. A BLIT of an unavailable resource still draws nothing, matching the
+  device rule. Desktop mirror also fixes the RGB565A alpha-plane offset and
+  splits pool blocks so multiple LODs can stay resident during escalation.
+- `test_kin_mirror_resource` host test: end-to-end resource accumulation,
+  CRC-gated COMMIT, and BLIT rendering through the desktop mirror TU.
+  `test_kin_mirror_resource.c` exercises the frozen wire layout.
+
+### Changed
+
+- **KDP v2 wire (lockstep)**: `src/kdp_protocol.h` version 2 — 6-byte chunk
+  header (version/frame_seq/chunk_index/chunk_count/flags/reserved), END_FRAME
+  carries a CRC-16/ARC integrity marker, new core ops TRIANGLE,
+  GRADIENT_LINEAR, GRADIENT_RADIAL, BLEND_MODE, TRANSFORM (3×3 16.16 fixed),
+  TRANSFORM_RESET; retained v1 draw ops unchanged. Transport/stream add
+  checkpoint/recovery: periodic CHECKPOINT every 30 frames, immediate on
+  connect, RESYNC answers to client requests, 8-frame replay depth
+  (`KDP_CHECKPOINT_DEPTH`). New `src/kdp_uplink.{c,h}` decodes the uplink
+  (ENC_STATE absolute encoder state-sync, BTN_EVENT sequenced button events,
+  RESYNC_REQUEST). Contract: `docs/KDP_V2.md`.
+- **Gyrfalcon graphics stack (layers 0–2)**: `src/gyrfalcon_core/raster/prim`
+  — 16.16 fixed-point core, span software rasterisers (rect, rounded rect,
+  circle, line, triangle, linear/radial gradient, glyph blit, RGB565A blit),
+  and the KDP-v2-mirroring primitive op surface with `gfx_state_t`
+  (clip/blend/transform), static arenas, no malloc. Host-tested and proven
+  pixel-identical against the KDP v2 golden corpus. Contract:
+  `docs/GYRFALCON.md`; replaces NemaGFX once parity is proven (P4 gate).
+- **Desktop KDP v2 client**: `desktop/kdp_v2_decoder.{c,h}` (freestanding wire
+  walk), `desktop/kdp_v2_client.{c,h}` (mirror runtime: reassembly,
+  checkpoint/resync, retained resources, fixed-point Gyrfalcon-mapped
+  rasteriser, uplink), raylib Mirror tab reworked to v2 with round mask +
+  virtual encoder/button, `desktop/kin_replay.c` headless PPM renderer.
+- **KDP v2 conformance fixtures + parity gate**:
+  `tests/fixtures/kdp_v2/` (7 fixtures, 10 golden PPMs),
+  `tools/kdp_v2_fixtures.py` (deterministic generator),
+  `tools/kdp_parity.py` (pixel-parity runner), `test_kdp_v2_fixtures`,
+  `test_gyrfalcon_core/raster/prim`, `test_kdp_v2_client_resource`.
+- v1-era wire tests ported to v2 (`test_kdp_transport`, `test_kdp_race`,
+  `test_kdp_encoder` — full 22-opcode walk, checkpoint validation);
+  `test_kdp_fixtures` and `test_kin_mirror_resource` retired (v1 wire/API
+  dead in the lockstep move; coverage preserved in the v2 tests).
+- **Gyrfalcon on-device render path (P2 A/B swap)**: `AP510_RENDERER_GYRFALCON`
+  build flag (default OFF = current NemaGFX behaviour) switches
+  `display_service` onto the Gyrfalcon rasteriser. New
+  `src/gyrfalcon_compositor.{c,h}` (layer 3): frame assembly + inscribed-circle
+  round mask (compositor rule of GYRFALCON.md §3 / KDP_V2.md §3.2 note 6),
+  host-tested pixel-identical to the golden corpus. New WASM host imports
+  `fill_rounded_rect`, `line`, `triangle`, `linear_gradient`, `radial_gradient`,
+  `clip`, `clip_reset`, `blend_mode`, `transform`, `transform_reset` — routed
+  to Gyrfalcon when active, encoded-to-wire-only on the NemaGFX path (never
+  fail the sketch). Boot log prints `NemaGFX` / `Gyrfalcon-software`
+  truthfully.
+- **KDP v2 live uplink (firmware)**: new GATT write characteristic `…1004`
+  (WRITE + WRITE_NO_RSP, encrypted) drives `kdp_uplink` decode — ENC_STATE
+  (write-without-response, encoder authority in `kin_input`), BTN_EVENT
+  (write-with-response, same press semantics as the physical ring),
+  RESYNC_REQUEST → `kdp_stream_request_resync()`. Device emits INPUT_DESC
+  (0xC0) on connect + INPUT_STATE (0xC1) every frame (encoder position,
+  pressed mask, last applied button seq) so mirror input and panel cannot
+  desync.
+- **KDP v2 live mirror path (desktop)**: `desktop/kin_live.{c,h}` parses the
+  6-byte v2 chunk header (drops bad chunks cleanly), flushes the client's
+  pending uplink (encoder state, unacked buttons, resync) over the socket;
+  `tools/kdp_ble_bridge.py` discovers `…1004`, writes ENC_STATE/BTN_EVENT with
+  the correct ATT write mode per opcode, degrades to downlink-only without a
+  device. Fixture-fed live path renders byte-identical to `kin_replay`.
+- `app_runtime.c`: rendering moved off the BLE task onto a dedicated
+  `display_task` (prio 5) driven by a FreeRTOS frame timer; `ble_task` (prio 4)
+  now only dispatches Cordio and drains KDP. Audio draining runs on the
+  `audio_task` (prio 6), which now calls `audio_player_task()`. USB task
+  demoted to prio 2.
+- `audio_player.c`: decode→write path always produces interleaved stereo
+  (`audio_player_prepare_stereo`) before the F32 conversion, volume ramp, and
+  codec write; frame count passed to `write()` is now the true stereo frame
+  count.
+- AGENTS.md and docs/STATUS.md refreshed with live CM4 RE progress: 1737
+  functions, 685 custom-named, ~1036 `FUN_*` placeholders, 61 tags; noted the
+  live Ghidra project location (sibling dir) vs the stale repo snapshot.
+- `wasm_engine.c` text/blit host imports route through `display_service_text`
+  / `display_service_blit` instead of encoding only, so sketches render on the
+  panel and the mirror identically.
+
+### Fixed
+
+- KDP mirror corruption on the split display/BLE task design: transport state
+  (frame pointer, offset, chunk_index, active, frame_seq) and arena
+  `in_flight` flags are now read/written under one lock.
+- Mono MP3 playback wrote uninitialized stack memory and played at half rate;
+  now upmixed to stereo and correctly framed.
+- `test_kdp_race` flake (~7.5% false positive): the frame_seq monotonic check
+  misread legitimate >127 forward jumps of the drop-stale transport as
+  regressions. Removed the invalid ±127 window check; the byte-level checks
+  (chunk_count, index order, payload equality, bounds, final flag) remain the
+  lock-correctness proof. 30/30 hammered runs now pass.
+- SWO bring-up on the EVB: `swo_debug_enable()` now powers OTP *before* Crypto
+  (the DCU SWO enable fails otherwise, matching `am_bsp_itm_printf_enable()`),
+  routes the SWO pin with an explicit FNCSEL=5 pincfg (the SDK's
+  `g_AM_BSP_GPIO_ITM_SWO` compiled to a zeroed BSS struct because
+  `AM_HAL_PIN_28_SWO` is defined 0 in `am_hal_pin.h`), and unlocks the
+  CoreSight TPIU before `am_hal_itm_enable()` so the ACPR baud scaler is
+  writable. `ble_task` re-runs the enable after BLE/radio bring-up, which can
+  drop the debug power domain. Boot diagnostics (`swo_debug_diag_*`) expose
+  the failing step/status for probe-side bring-up debugging.
+- **Critical boot hang fixed**: `printf()` now uses a bounded ITM print
+  callback (`swo_debug_itm_print`) instead of the HAL's `am_hal_itm_print()`,
+  which busy-waits forever in `am_hal_itm_stimulus_reg_byte_write()` when the
+  trace output is not flowing — the app previously hung at the very first
+  printf and never reached the scheduler. The app now boots and runs at 30 fps
+  (verified on the EVB: `g_frame_count` advancing). A strong `_write()`
+  retarget also routes newlib printf paths to ITM.
+- `swo_debug_enable()` now holds `DEMCR.TRCENA` on (the low-power init path
+  clears it, which silently stops the ITM→TPIU trace) and ungates the ETM
+  trace clock (`CLKGEN_MISC_ETMTRACECLKCLKGATEEN`) that
+  `am_hal_pwrctrl_low_power_init()` enables for low power.
+- `hil_swo_test.py` now resets the board before launching the SWO viewer so
+  the whole boot (including the app's SWO enable and success markers) runs
+  under the viewer instead of missing the boot-time output.
+- **BLE bring-up fixed on hardware**: `ns_malloc`/`ns_free` in
+  `ports/cordio/nsx_ble_compat.h` now map to `pvPortMalloc`/`vPortFree`
+  (FreeRTOS heap) instead of newlib `malloc`/`free`. On this bare-metal
+  target `_sbrk` is unconfigured, so `malloc` returned NULL and every
+  `ns_ble_create_characteristic()` failed (BLE init stopped at the first
+  characteristic with status 1). With the FreeRTOS-heap mapping, BLE init
+  succeeds and the device advertises (`s_advertising=1`, all 10 HIL
+  heartbeats sent) — verified on the EVB via the probe.
+- BLE init diagnostics (`ap510_ble_diag_stage/status`): probe-readable stage
+  + status of the failing `ap510_ble_init()` step when SWO is unavailable.
+
+## 2026-08-13
+
+### Added
+
+- **ARACHNID debug framework** (`3b43563`, `24bceaa`, `80bafeb`, `0fe011e`,
+  `bc32b3b`, `477b998`): unified BLE + RTT + J-Link console direction — probe
+  and device logs correlated from one console (`make arachnid`).
+- **Project-local pi orchestrator harness** (`.pi/`, `a314d05`, `32b3443`):
+  tracked agent definitions and orchestrator extensions.
+- LSP tooling for agents: clangd diagnostics + auto-LSP on C edits
+  (`75833ca`) and host-tests compile DB export.
+
+### Changed
+
+- **miniBLE migration direction**: miniBLE replaces Cordio as the BLE runtime
+  host; the register-level RPMsg HCI transport in `radio_mini.c` is flagged the
+  highest risk and needs hardware validation before the swap.
+- Lint cleanup: `format-check` and `python-lint` green (`d957fc3`).
+
+### Fixed
+
+- **BLE connection-stale watchdog** (`bba270b`, `fbde13d`): the "~25 second"
+  mirror death was our own watchdog; it now recovers the half-open connection.
+  Advertising-verify watchdog re-arms after healthy teardown (`1243b9e`).
+- Advertising re-armed when it stops, not only after a disconnect (`3f0e54a`);
+  deaf controller detected by evidence (`9ec776b`).
+- Notify period restored to 10 ms (`f43cdee`) — 4 ms wedges the controller,
+  measured on hardware.
+- **KDP drain-blockage fix** (`6aa3e54`): a frame nobody is draining is a
+  blockage, not an in-flight frame; undeliverable checkpoints are abandoned
+  after `KDP_STREAM_DRAIN_STALL_FRAMES` (30) so live frames and history
+  recording resume.
+- Mirror-freeze fixes: sequence disagreement (`c44594e`), wrap-aware stale
+  gate at `frame_seq` 255 (`234bf4a`), checkpoint re-arm loop (`c502327`),
+  checkpoint priority (`bb15975`), and one encoder resolution for both ends
+  (`6f9efee`).
+
+---
+
+## Older history (pre-2026-08)
+
+### Added
+
+- heliaAOT ahead-of-time model compilation: `models/audio_cmd_int8.tflite`
+  (tiny int8 audio-feature classifier fixture) compiles to deterministic
+  static C in `modules/audio_cmd_aot/` via `make model-aot` — no
+  interpreter, no runtime model payload, static arenas only. The generated
+  module links the vendored ns-cmsis-nn kernels (`nsx::cmsis_nn`) and runs
+  its compiler-embedded golden-data test case at boot and in the sanitized
+  host suite (`test_audio_cmd_aot`, incl. a two-run determinism check).
+- `lock-check` quality gate: verifies `requirements-dev.txt` still matches
+  a fresh pip-compile resolve of `requirements-dev.in`.
+
+### Changed
+
+- CMSIS-NN default groups now include `fullyconnected`, `softmax`, and
+  `nnsupport` (heliaAOT model kernels) alongside `activation`.
+- `update-python-lock` refreshes unpinned transitive dependencies
+  (`--upgrade`); refreshed the lock (colorlog, filelock, python-discovery,
+  virtualenv).
+- Ruff lint/format scope now covers `models/`.
+- Pre-commit hooks exclude the generated `modules/audio_cmd_aot/` from
+  whitespace fixups so it stays byte-identical to heliaAOT output.
+
+### Fixed
+
+- Pre-commit gate: `lock-check` hook referenced a missing Makefile target;
+  implemented the target so the hook passes.
+- detect-secrets false positive on the BLE 128-bit service UUID base
+  (marked with an allowlist pragma).
+
+### Added
 
 - Host C and Python unit tests plus a hardware-in-the-loop SWO smoke target.
 - CI checks for formatting, static analysis, clean firmware builds, tests, and

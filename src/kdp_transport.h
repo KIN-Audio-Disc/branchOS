@@ -1,10 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP frame transport: chunking and the drop-stale policy.
+ * KDP v2 frame transport: chunking, drop-stale, and checkpoint flags.
  *
  * Splits a completed display list into MTU-sized chunks and hands them out one
  * at a time, so the caller can pace them against whatever the link will accept
  * (a GATT notification queue, a socket, a test harness).
+ *
+ * The chunk header is six bytes (KDP_V2.md §3.1): version, frame_seq,
+ * chunk_index, chunk_count, flags, reserved. The flags byte carries
+ * FINAL on the last chunk of a frame, and CHECKPOINT / RESYNC on every chunk
+ * of a checkpoint frame (the stream decides which frames are checkpoints).
  *
  * Why drop-stale
  * --------------
@@ -49,6 +54,8 @@ typedef struct {
     uint8_t frame_seq;
     uint8_t chunk_index;
     uint8_t chunk_count;
+    /* Flags carried on every chunk of the current frame (KDP_CHUNK_FLAG_*). */
+    uint8_t flags;
     bool active;
 
     /* Observability. These are the numbers worth putting on a status
@@ -58,6 +65,14 @@ typedef struct {
     uint32_t frames_completed;
     uint32_t frames_dropped;
     uint32_t frames_rejected;
+    /*
+     * Monotonic count of chunks handed out, and the only reliable "is anyone
+     * draining this?" signal available to the stream. chunk_index cannot serve
+     * that purpose: it restarts at 0 on every frame, so a stream that submits
+     * a frame per tick and never sends a chunk shows the same chunk_index
+     * forever as one that is draining perfectly.
+     */
+    uint32_t chunks_emitted;
 } kdp_transport_t;
 
 /*
@@ -71,13 +86,18 @@ void kdp_transport_init(kdp_transport_t *transport, uint16_t payload_capacity);
 /*
  * Offer a completed display list.
  *
+ * `flags` is the KDP_CHUNK_FLAG_* set carried on every chunk of this frame -
+ * normally 0 for a live frame, or KDP_CHUNK_FLAG_CHECKPOINT (optionally OR'd
+ * with KDP_CHUNK_FLAG_RESYNC) for a checkpoint frame.
+ *
  * Returns true if the frame was accepted. A frame is rejected when it is empty
  * or would need more than KDP_MAX_CHUNKS_PER_FRAME chunks; rejection leaves any
  * in-flight frame untouched, so an oversized frame cannot disturb a good one.
  *
  * Accepting while busy drops the in-flight frame - see the note above.
  */
-bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size_t length);
+bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size_t length,
+                          uint8_t flags);
 
 /*
  * Write the next chunk (header + payload) into `out`.

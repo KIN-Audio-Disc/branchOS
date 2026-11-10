@@ -1,0 +1,30 @@
+# multi_chunk
+# frame_bytes=279
+    01 CLEAR colour=4358
+    02 RECT x=0 y=0 w=60 h=40 colour=528
+    02 RECT x=9 y=7 w=60 h=40 colour=2576
+    02 RECT x=18 y=14 w=60 h=40 colour=4624
+    02 RECT x=27 y=21 w=60 h=40 colour=6672
+    02 RECT x=36 y=28 w=60 h=40 colour=8720
+    02 RECT x=45 y=35 w=60 h=40 colour=10768
+    02 RECT x=54 y=42 w=60 h=40 colour=12816
+    02 RECT x=63 y=49 w=60 h=40 colour=14864
+    02 RECT x=72 y=56 w=60 h=40 colour=18960
+    02 RECT x=81 y=63 w=60 h=40 colour=21008
+    02 RECT x=90 y=70 w=60 h=40 colour=23056
+    02 RECT x=99 y=77 w=60 h=40 colour=25104
+    02 RECT x=108 y=84 w=60 h=40 colour=27152
+    02 RECT x=117 y=91 w=60 h=40 colour=29200
+    02 RECT x=126 y=98 w=60 h=40 colour=31248
+    02 RECT x=135 y=105 w=60 h=40 colour=33296
+    02 RECT x=144 y=112 w=60 h=40 colour=37392
+    02 RECT x=153 y=119 w=60 h=40 colour=39440
+    02 RECT x=162 y=126 w=60 h=40 colour=41488
+    02 RECT x=171 y=133 w=60 h=40 colour=43536
+    02 RECT x=180 y=140 w=60 h=40 colour=45584
+    02 RECT x=189 y=147 w=60 h=40 colour=47632
+    02 RECT x=198 y=154 w=60 h=40 colour=49680
+    02 RECT x=207 y=161 w=60 h=40 colour=51728
+    02 RECT x=216 y=168 w=60 h=40 colour=55824
+    00 END_FRAME
+# stream seq=1 chunks=2 complete=1

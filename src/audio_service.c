@@ -80,9 +80,15 @@ void audio_service_init(audio_service_t *service) {
     }
 }
 
-void audio_service_bind_auda1777(audio_service_t *service, const auda1777_backend_t *backend) {
+void audio_service_bind_aic3204(audio_service_t *service, const aic3204_backend_t *backend) {
     if (service != NULL && backend != NULL) {
         service->codec = *backend;
+    }
+}
+
+void audio_service_bind_auda1777(audio_service_t *service, const auda1777_backend_t *backend) {
+    if (service != NULL && backend != NULL) {
+        service->legacy_codec = *backend;
     }
 }
 

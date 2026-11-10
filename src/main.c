@@ -9,6 +9,7 @@
 #include "catalog_mount.h"
 #include "cmsis_nn_smoke.h"
 #include "creative_runtime.h"
+#include "debug.h"
 #include "nsx_core.h"
 #include "storage_emmc.h"
 
@@ -210,17 +211,31 @@ int main(void) {
     //
     am_bsp_low_power_init();
 
+    //
+    // Console: SEGGER RTT channel 0, which the J-Link reads straight out of
+    // SRAM (no SWO pin, no TPIU, no ITM, no debug power domain).
+    //
+    // debug_init() registers debug_stdio_callback with
+    // am_util_stdio_printf_init(), and that single global callback is the whole
+    // printf backend in this link: stdio_itm.c's printf() override calls
+    // am_util_stdio_vprintf(), which formats and hands the bytes to whichever
+    // callback is registered (modules/nsx-ambiq-sdk/modules/nsx-ambiqsuite/sdk/
+    // src/am_util_stdio.c:am_util_stdio_vprintf). It replaces
+    // nsx_itm_printf_enable(), which registered am_hal_itm_print for the same
+    // slot (nsx_core_portable.c:nsx_itm_printf_enable -> nsx_debug_init ->
+    // am_util_stdio_printf_init(am_hal_itm_print)). Called first, so anything
+    // the core brings up below prints to RTT too. Idempotent.
+    //
+    debug_init();
+
     nsx_core_config_t cfg = {
         .api = &nsx_core_V1_0_0,
     };
     const uint32_t init_status = nsx_core_init(&cfg);
     if (init_status != NSX_STATUS_SUCCESS) {
-        nsx_itm_printf_enable();
         printf("\r\n[ERROR] nsx_core_init failed: %lu\r\n", (unsigned long)init_status);
         nsx_core_fail_loop();
     }
-
-    nsx_itm_printf_enable();
 
     printf("\r\n[INFO] Apollo510D Lite creative firmware platform\r\n");
     printf("[INFO] heliaCORE/ns-cmsis-nn %u.%u.%u\r\n", (unsigned int)NS_CMSIS_NN_VERSION_MAJOR,

@@ -1,3 +1,7 @@
 {
-  "packages": ["/Users/andreasabbaszadeh/Desktop/KIN-AGENTS"]
+  "packages": [
+    "npm:@tintinweb/pi-subagents",
+    "npm:pi-web-access",
+    "/Users/andreasabbaszadeh/Desktop/KIN-AGENTS"
+  ]
 }

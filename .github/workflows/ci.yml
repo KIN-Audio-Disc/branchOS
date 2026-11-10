@@ -20,35 +20,50 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The quality job runs ~5 Arm cross builds + coverage from a cold cache
+      # on every push, and the toolchain tarball (~250 MB from developer.arm.com)
+      # dominates the cold start. Cache the toolchain install, uv's wheel
+      # download, and the ninja build trees: a warm key skips the download and
+      # recompiles only what the source delta touches. The build trees embed
+      # absolute paths under this repo's workspace path, which is stable per
+      # repo on GitHub-hosted runners, so a restore stays valid.
+      - name: Cache toolchain, uv downloads and build trees
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: |
+            /opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+            ~/.cache/uv
+            build
+          key: firmware-${{ runner.os }}-${{ hashFiles('src/**', 'ports/**', 'cmake/**', 'Makefile', 'CMakeLists.txt') }}
+          restore-keys: |
+            firmware-${{ runner.os }}-
+
       - name: Install host build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake gcc ninja-build pipx python3-venv
-          pipx install neuralspotx==0.7.8
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install --yes cmake gcc ninja-build python3-venv
 
       - name: Install verified Arm GNU Toolchain 15.2.Rel1
         run: |
-          archive=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
-          base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
-          curl --fail --location --output "/tmp/$archive" "$base/$archive"
-          expected=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
-          echo "$expected  /tmp/$archive" | sha256sum --check
-          sudo tar -xJf "/tmp/$archive" -C /opt
-          echo "/opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+          # Idempotent: the cache step above restores /opt/arm-gnu-toolchain-*
+          # on a warm key, in which case skip the download and just re-export
+          # the bin dir to PATH (a cache hit never skips the PATH setup).
+          toolchain=/opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+          if [ ! -x "$toolchain/bin/arm-none-eabi-gcc" ]; then
+            archive=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
+            base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
+            curl --fail --location --output "/tmp/$archive" "$base/$archive"
+            expected=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
+            echo "$expected  /tmp/$archive" | sha256sum --check
+            sudo tar -xJf "/tmp/$archive" -C /opt
+          fi
+          echo "$toolchain/bin" >> "$GITHUB_PATH"
 
       - name: Install hash-locked developer tools
         run: make dev-tools
 
       - name: Validate host tools
         run: python3 tools/check_versions.py --dev-tools
-
-      - name: Synchronize the locked module graph
-        env:
-          NSX_SKIP_COMPAT_CHECK: "1"
-        run: |
-          make sync configure
-          git diff --exit-code -- nsx.yml nsx.lock
 
       - name: Run the complete quality gate
         run: make ci
@@ -58,20 +73,22 @@ jobs:
           make build-debug
           make build-release
 
-      - name: Generate coverage and SBOM
+      # miniBLE is the shipping host, so `make ci` (which runs size-ble) and
+      # this step both build it. The legacy Cordio host is removed (P3).
+      - name: Build the BLE variant (miniBLE)
+        run: make build-ble
+
+      - name: Generate coverage
         env:
           HOST_CC: gcc
-        run: |
-          make coverage
-          make sbom
+        run: make coverage
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ap510dl-template
           path: |
-            build/apollo510dL_evb/ap510dl_template
-            build/apollo510dL_evb/ap510dl_template.bin
-            build/apollo510dL_evb/ap510dl_template.map
+            build/gcc-debug/ap510dl_template
+            build/gcc-debug/ap510dl_template.bin
+            build/gcc-debug/ap510dl_template.map
             build/coverage/coverage.xml
-            build/artifacts/nsx.spdx.json

@@ -2,12 +2,14 @@
 """Run pinned clang-tidy over every application translation unit."""
 
 import argparse
+import concurrent.futures
 import json
 import os
 import pathlib
 import shlex
 import subprocess
 import sys
+import tempfile
 
 
 def compiler_system_includes(compiler):
@@ -36,6 +38,49 @@ def clang_resource_include(clang_tidy):
     raise RuntimeError(f"could not discover clang resource headers beside {clang_tidy}")
 
 
+def synthesize_missing_entries(missing, template):
+    """Clone a src compile command for config-gated sources.
+
+    The AIC3204 audio-DSP sources are compiled only when
+    AP510_ENABLE_AIC3204=ON (CMake option, OFF by default), so they are
+    absent from the default build's compile_commands.json. To keep
+    clang-tidy coverage of every application source regardless of the
+    option, synthesize their commands from a template src entry (same
+    target flags) with the source swapped and the option define added.
+    """
+    command = template.get("command")
+    if not command:
+        return []
+    parts = shlex.split(command)
+    src_index = None
+    for i, part in enumerate(parts):
+        if part == "-c" and i + 1 < len(parts) and parts[i + 1].endswith(".c"):
+            src_index = i
+            break
+    if src_index is None:
+        return []
+    entries = []
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for source in missing:
+        cloned = list(parts)
+        cloned[src_index + 1] = str(source)
+        if source.name in ("ble_mini_host.c", "ble_mini_kdp.c"):
+            # miniBLE host integration: the default creative tree template
+            # lacks the miniBLE include dir.
+            if not any(p == f"-I{root}/ports/miniBLE" for p in cloned):
+                cloned.insert(1, f"-I{root}/ports/miniBLE")
+        elif not any(p.startswith("-DAP510_ENABLE_AIC3204") for p in cloned):
+            cloned.insert(1, "-DAP510_ENABLE_AIC3204=1")
+        entries.append(
+            {
+                "directory": template.get("directory", ""),
+                "command": shlex.join(cloned),
+                "file": str(source),
+            }
+        )
+    return entries
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compile-commands", type=pathlib.Path, required=True)
@@ -47,6 +92,7 @@ def main():
         raise RuntimeError(f"compilation database missing: {database}; run make build")
 
     entries = json.loads(database.read_text(encoding="utf-8"))
+
     sources = sorted(
         {
             pathlib.Path(entry["file"]).resolve()
@@ -100,20 +146,32 @@ def main():
         f"--extra-arg-before=-isystem{resource_include}",
         *[f"--extra-arg-before=-isystem{path}" for path in compiler_system_includes(compiler)],
     ]
-    for source in sources:
+
+    # Sequential clang-tidy over ~60 TUs took 40 s of the ~90 s local preflight
+    # budget, dominated by per-TU process startup. Each TU is independent: run
+    # them in parallel. Default is conservative (each clang-tidy can hold ~1 GB
+    # RSS), overridable via STATIC_ANALYSIS_JOBS.
+    def lint_source(source):
         print(f"clang-tidy: {source.relative_to(root)}", flush=True)
         subprocess.run(
             [
                 clang_tidy,
                 "-p",
-                str(args.compile_commands),
+                str(database_dir),
                 "--warnings-as-errors=*",
                 *system_arguments,
+                f"-header-filter={root}/src/",
                 str(source),
             ],
             cwd=root,
             check=True,
         )
+
+    jobs = int(os.environ.get("STATIC_ANALYSIS_JOBS", "4"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(lint_source, source) for source in sources]
+        for future in concurrent.futures.as_completed(futures):
+            future.result()  # raises the first failure in completion order
 
 
 if __name__ == "__main__":

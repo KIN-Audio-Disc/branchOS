@@ -13,7 +13,9 @@ The tools have separate jobs:
 - **NeuralSPOT-X (NSX)** supplies the Apollo510L board, SDK, and module graph.
 - **SEGGER J-Link** communicates with the physical board over SWD.
 - **Ambiq DFP** supplies the Apollo510L-compatible flash algorithm.
-- **SWO/ITM** carries text logs from the target without consuming a UART.
+- **SEGGER RTT** carries text logs from the target over the SWD link without
+  consuming a UART (SWO/ITM is not functional on this board — see
+  `docs/DEBUGGING.md`).
 
 Software-only work—formatting, host tests, static analysis, and compilation—does
 not require the EVB, J-Link, or DFP.
@@ -57,7 +59,6 @@ Install:
 - CMake 3.24 or newer
 - Ninja 1.11 or newer
 - Arm GNU Toolchain 15.2.Rel1
-- NeuralSPOT-X 0.7.8 via `pipx install neuralspotx==0.7.8`
 
 Then run:
 
@@ -65,9 +66,10 @@ Then run:
 make setup
 ```
 
-Setup also fetches and applies the pinned public Apollo510L BLE transport. It
-does not download the proprietary/signed CM4 controller binary; see
-[Bluetooth LE](BLUETOOTH.md) for controller validation and provisioning.
+Setup configures the Ninja build; all C/C++ dependencies are vendored under
+`vendor/` and need no download step. It does not install the proprietary/signed
+CM4 controller binary; see [Bluetooth LE](BLUETOOTH.md) for controller
+validation and provisioning.
 
 Use `make check-versions` to see any version mismatch. The source of truth is
 [`config/tool-versions.json`](../config/tool-versions.json).
@@ -92,7 +94,7 @@ Run `make size` to interpret the image against checked-in memory limits.
 To program the board, install:
 
 1. SEGGER J-Link 9.62.
-2. Ambiq Apollo DFP 1.5.4, including `Apollo330P_510L.FLM`.
+2. Ambiq Apollo DFP 1.6.0, including `Apollo330P_510L.FLM`.
 3. Arm GDB from the same Arm GNU Toolchain if interactive debugging is needed.
 
 Validate everything with:
@@ -125,8 +127,9 @@ make PROBE=123456789 run
 ```
 
 `make run` builds, validates the target and image, programs and verifies the
-entire application partition, starts the program, and attaches the SWO viewer.
-Press `Ctrl-C` to exit the viewer; the firmware continues running.
+entire application partition, starts the program, and attaches the RTT viewer
+(`tools/rtt_log.py`). Press `Ctrl-C` to exit the viewer; the firmware continues
+running.
 
 ## 7. Make the first change
 

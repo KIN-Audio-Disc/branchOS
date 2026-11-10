@@ -5,15 +5,16 @@
 | Property | Value |
 | --- | --- |
 | Board | Apollo510D Lite EVB |
-| NSX board | `apollo510dL_evb` |
-| NSX SoC | `apollo510L` |
+| SoC | `apollo510L` |
 | CPU | Arm Cortex-M55 |
 | J-Link device fallback | `Cortex-M55` |
 | Device-family flash algorithm | `Apollo330P_510L.FLM` |
 | MRAM | 2 MiB |
 | Application base | `0x00410000` |
-| Application end | `0x0052ffff` |
-| BLE OTA staging | `0x00530000..0x005937ff` |
+| Application partition | `0x00410000..0x00522000` (1,122,304 B) |
+| BLE OTA descriptor | `0x00520000` (free app page) |
+| BLE OTA staging | `0x00522000..0x00590000` |
+| BLE bond store | `0x00590000..0x00594000` |
 | BLE controller | `0x00594000..0x005fffff` |
 | ITM/SWO TPIU clock | 48 MHz |
 
@@ -22,11 +23,48 @@ The flash utility therefore connects as Cortex-M55, reads Ambiq identification
 registers, and accepts only the expected vendor, family, Lite device type, and
 2 MiB MRAM SKU unless an explicit bring-up override is supplied.
 
+## Storage
+
+| Part | Interface | Capacity | Role |
+| --- | --- | --- | --- |
+| ISSI `IS21EF08G-JCLI` | eMMC on SDIO0, 8-bit | 15307776 × 512 B = **7.84 GB** | Music, metadata, cover art |
+| AP Memory `APS51216N` | PSRAM on MSPI0, x16 | 512 Mbit | Volatile scratch |
+| MRAM (internal) | — | app partition `0x410000`–`0x520000`, BLE regions `0x520000`–`0x600000` | Firmware, bond store, BLE controller |
+
+Part numbers are from `AP510DL/Design` (Altium) — `SDIO_IF.SchDoc` and
+`MSPI0 - x16 - PSRAM.SchDoc`. Note the eMMC is **8 GB, not 8 Gbit**: the `08G`
+in the part number is gigabytes, and the card reports 15307776 blocks of 512.
+
+Bring-up lives in [`src/emmc_store.c`](../src/emmc_store.c). The BSP already
+knows the wiring (`AM_BSP_SDIO_INSTANCE`, `AM_BSP_SDIO_BUS_WIDTH`), so nothing
+restates the pin map.
+
+**The sync transfer calls return a packed value, not a status.**
+`am_hal_card_block_read_sync()` and `..._write_sync()` return
+
+```
+bits 31:16  blocks actually transferred
+bits 15:0   AM_HAL_STATUS_*
+```
+
+so a successful single-block read returns `0x00010000`, not `0`. The header
+documents this only as "generic or interface specific status", and the packing
+is visible solely in `am_hal_sdhc_xfer_data()`, which ends with
+`return (ui32BlkNum - ui32BlkCnt) << 16 | AM_HAL_STATUS_SUCCESS;`. Comparing the
+whole word against `AM_HAL_STATUS_SUCCESS` rejects every successful transfer.
+Check both halves — the status alone would let a short transfer through.
+
+`emmc_store_selftest()` proves the data path at boot: it reads block 0, writes a
+signature to the last block, and reads it back. The last block is reserved for
+that, so a filesystem is created below it. This matters more than it sounds —
+with `--gc-sections`, nothing else calls the transfer path, so without the
+selftest it is not merely untested but not linked into the image at all.
+
 ## Required host-side software
 
-- SEGGER J-Link 9.62: Commander, SWO viewer, and GDB server
+- SEGGER J-Link 9.62: Commander, RTT client/viewer, and GDB server
 - Arm GNU Toolchain 15.2.Rel1, including `arm-none-eabi-gdb`
-- Ambiq Apollo DFP 1.5.4 with `Flash/Apollo330P_510L.FLM`
+- Ambiq Apollo DFP 1.6.0 with `Flash/Apollo330P_510L.FLM`
 
 Run `make setup-hardware` to validate the installation. When software is not in
 its standard location, use:
@@ -84,10 +122,12 @@ flashing. The application partition is cleaned after the payload, so it must
 not contain calibration or persistent user data.
 
 Bluetooth bonds are kept outside that application partition in two atomic
-1 KiB journal slots at `0x00593800..0x00593fff`. The controller provisioning
-tool preserves and verifies those bytes when its final staging-sector erase
-overlaps them. Production units should enable Ambiq debug/readout protection
-because the journal contains peer key material.
+1 KiB journal slots at `0x00590000` and `0x00592000`. The bond-store reserve is
+`0x00590000..0x00594000`. The controller provisioning tool preserves and
+verifies those bytes when a staging erase would overlap them (defensive: the
+current staging region ends exactly at the bond store, so a valid-size OTA
+never touches it). Production units should enable Ambiq debug/readout
+protection because the journal contains peer key material.
 
 ## Board selection
 

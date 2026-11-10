@@ -1,0 +1,211 @@
+{
+  "scenario": "progressive",
+  "decoded_payload_bytes": [
+    1,
+    0,
+    0,
+    128,
+    7,
+    0,
+    0,
+    0,
+    32,
+    0,
+    32,
+    0,
+    0,
+    8,
+    0,
+    0,
+    0,
+    129,
+    7,
+    0,
+    0,
+    0,
+    0,
+    0,
+    8,
+    0,
+    0,
+    240,
+    15,
+    255,
+    170,
+    85,
+    17,
+    238,
+    130,
+    7,
+    0,
+    120,
+    86,
+    52,
+    18,
+    7,
+    8,
+    0,
+    8,
+    0,
+    32,
+    0,
+    32,
+    0,
+    7,
+    0,
+    255,
+    128,
+    7,
+    0,
+    0,
+    1,
+    240,
+    0,
+    240,
+    0,
+    2,
+    80,
+    70,
+    0,
+    0,
+    129,
+    7,
+    0,
+    0,
+    0,
+    0,
+    0,
+    8,
+    0,
+    1,
+    35,
+    69,
+    103,
+    137,
+    171,
+    205,
+    239,
+    7,
+    8,
+    0,
+    8,
+    0,
+    32,
+    0,
+    32,
+    0,
+    7,
+    0,
+    255,
+    0
+  ],
+  "decoded_payload_length": 97,
+  "ops": [
+    {
+      "op": "CLEAR",
+      "name": "0x01",
+      "opcode": 1,
+      "fields": {
+        "colour": 0
+      }
+    },
+    {
+      "op": "RES_DECLARE",
+      "name": "0x80",
+      "opcode": 128,
+      "fields": {
+        "res": 7,
+        "kind": 0,
+        "lod": 0,
+        "w": 32,
+        "h": 32,
+        "fmt": 0,
+        "bytes": 8
+      }
+    },
+    {
+      "op": "RES_CHUNK",
+      "name": "0x81",
+      "opcode": 129,
+      "fields": {
+        "res": 7,
+        "offset": 0,
+        "length": 8,
+        "data": "00f00fffaa5511ee"
+      }
+    },
+    {
+      "op": "RES_COMMIT",
+      "name": "0x82",
+      "opcode": 130,
+      "fields": {
+        "res": 7,
+        "crc32": 305419896
+      }
+    },
+    {
+      "op": "BLIT",
+      "name": "0x07",
+      "opcode": 7,
+      "fields": {
+        "x": 8,
+        "y": 8,
+        "w": 32,
+        "h": 32,
+        "res": 7,
+        "alpha": 255
+      }
+    },
+    {
+      "op": "RES_DECLARE",
+      "name": "0x80",
+      "opcode": 128,
+      "fields": {
+        "res": 7,
+        "kind": 0,
+        "lod": 1,
+        "w": 240,
+        "h": 240,
+        "fmt": 2,
+        "bytes": 18000
+      }
+    },
+    {
+      "op": "RES_CHUNK",
+      "name": "0x81",
+      "opcode": 129,
+      "fields": {
+        "res": 7,
+        "offset": 0,
+        "length": 8,
+        "data": "0123456789abcdef"
+      }
+    },
+    {
+      "op": "BLIT",
+      "name": "0x07",
+      "opcode": 7,
+      "fields": {
+        "x": 8,
+        "y": 8,
+        "w": 32,
+        "h": 32,
+        "res": 7,
+        "alpha": 255
+      }
+    },
+    {
+      "op": "END_FRAME",
+      "name": "0x00",
+      "opcode": 0,
+      "fields": {}
+    }
+  ],
+  "frames": [
+    {
+      "seq": 1,
+      "chunks": 1,
+      "complete": 1
+    }
+  ]
+}

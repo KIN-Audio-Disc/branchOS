@@ -1,0 +1,7 @@
+{
+  "binary_bytes": 1122304,
+  "dtcm_static_bytes": 245760,
+  "shared_sram_bytes": 1835008,
+  "stack_allocation_bytes": 12288,
+  "stack_frame_bytes": 2048
+}

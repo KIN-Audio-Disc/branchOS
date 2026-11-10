@@ -69,6 +69,19 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stack pointer"):
             flash.validate_payload(payload)
 
+    def test_accepts_stack_pointer_in_linked_stack_region(self):
+        # vendor/linker/apollo510l_ble.ld reserves STACK at
+        # 0x2003D000..0x20040000; the .stack section top is 0x2003e000.
+        payload = bytearray(valid_payload())
+        struct.pack_into("<I", payload, 0, 0x2003E000)
+        flash.validate_payload(payload)
+
+    def test_rejects_stack_pointer_above_tcm_end(self):
+        payload = bytearray(valid_payload())
+        struct.pack_into("<I", payload, 0, 0x20040008)
+        with self.assertRaisesRegex(ValueError, "stack pointer"):
+            flash.validate_payload(payload)
+
     def test_rejects_non_thumb_reset_handler(self):
         payload = bytearray(valid_payload())
         struct.pack_into("<I", payload, 4, flash.FLASH_BASE + 0x20)
@@ -187,7 +200,10 @@ class InvokeTests(unittest.TestCase):
     def test_clears_temporary_breakpoint_after_timeout(self):
         target = mock.Mock()
         target.hardware_breakpoint_set.return_value = 7
-        target.halted.return_value = False
+        # ensure_halted sees the core already halted (True) and skips the
+        # redundant halt; invoke's own poll loop then sees a running core
+        # (False) and hits the timeout path exactly as before.
+        target.halted.side_effect = [True, False]
         target.register_read.return_value = flash.LOAD_BASE
         with (
             mock.patch.object(flash.time, "monotonic", side_effect=[0.0, 4.0]),
@@ -203,28 +219,43 @@ class InvokeTests(unittest.TestCase):
                 )
         target.breakpoint_clear.assert_called_once_with(7)
 
+    def test_falls_back_to_individual_register_writes_when_batch_fails(self):
+        target = mock.Mock()
+        target.register_write_multiple.side_effect = RuntimeError("WriteRegs failed")
+        # Same ensure_halted skip (True) then running-core poll (False) as
+        # test_clears_temporary_breakpoint_after_timeout.
+        target.halted.side_effect = [True, False]
+        target.register_read.return_value = flash.LOAD_BASE
+        with (
+            mock.patch.object(flash.time, "monotonic", side_effect=[0.0, 4.0]),
+            mock.patch.object(flash.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(TimeoutError, "timed out"):
+                flash.invoke(
+                    target,
+                    flash.LOAD_BASE,
+                    [0x00410000, 0, 2],
+                    timeout=3.0,
+                    stop_address=flash.LOAD_BASE + flash.PROGRAM_RESULT_OFFSET,
+                )
+        target.register_write_multiple.assert_called_once()
+        target.register_write.assert_any_call(13, flash.STACK_TOP)
+        target.register_write.assert_any_call(15, flash.LOAD_BASE | 1)
+
 
 class StartApplicationTests(unittest.TestCase):
-    def test_clears_stale_exception_and_interrupt_state(self):
+    def test_restarts_with_sysresetreq(self):
         target = mock.Mock()
-        target.memory_read32.return_value = [
-            flash.DTCM_BASE + 0x1000,
-            flash.FLASH_BASE + 0x21,
-        ]
+        # Core is running before restart, so ensure_halted() must issue a
+        # real halt (pylink settle path) before SYSRESETREQ.
+        target.halted.return_value = False
 
         flash.start_application(target)
 
         target.halt.assert_called_once_with()
-        target.memory_write32.assert_any_call(flash.SCB_AIRCR, [flash.AIRCR_VECTKEY_VECTCLRACTIVE])
-        target.memory_write32.assert_any_call(flash.SYSTICK_CTRL, [0])
-        target.memory_write32.assert_any_call(flash.SCB_ICSR, [flash.ICSR_PENDSVCLR_PENDSTCLR])
-        target.memory_write32.assert_any_call(
-            flash.NVIC_ICER_BASE, [0xFFFFFFFF] * flash.NVIC_REGISTER_WORDS
+        target.memory_write32.assert_called_once_with(
+            flash.SCB_AIRCR, [flash.AIRCR_VECTKEY_SYSRESETREQ]
         )
-        target.memory_write32.assert_any_call(
-            flash.NVIC_ICPR_BASE, [0xFFFFFFFF] * flash.NVIC_REGISTER_WORDS
-        )
-        target.restart.assert_called_once_with()
 
 
 class PartitionTests(unittest.TestCase):
@@ -258,20 +289,38 @@ class PartitionTests(unittest.TestCase):
     def test_verifies_payload_and_erased_tail(self):
         payload = valid_payload(flash.PROGRAM_CHUNK + 17)
         contents = payload + b"\xff" * (flash.APP_MAX_SIZE - len(payload))
-        flash.verify_partition(self.Memory(contents), payload)
+        flash.verify_partition(self.Memory(contents), payload, [])
+
+    def test_rejects_dirty_pad_byte_in_last_page(self):
+        payload = valid_payload(flash.PROGRAM_CHUNK - 1)
+        contents = bytearray(payload + b"\xff" * (flash.APP_MAX_SIZE - len(payload)))
+        contents[flash.PROGRAM_CHUNK - 1] = 0
+        with self.assertRaisesRegex(RuntimeError, "partition verification failed"):
+            flash.verify_partition(self.Memory(contents), payload, [])
+
+    def test_rejects_stale_data_in_dirty_tail_sector(self):
+        payload = valid_payload(flash.SECTOR_SIZE)
+        contents = bytearray(payload + b"\xff" * (flash.APP_MAX_SIZE - len(payload)))
+        contents[flash.SECTOR_SIZE + 5] = 0
+        with self.assertRaisesRegex(RuntimeError, "stale tail verification failed"):
+            flash.verify_partition(
+                self.Memory(contents), payload, [flash.FLASH_BASE + flash.SECTOR_SIZE]
+            )
 
     def test_rejects_stale_tail_data(self):
         payload = valid_payload()
         contents = bytearray(payload + b"\xff" * (flash.APP_MAX_SIZE - len(payload)))
         contents[flash.SECTOR_SIZE + 1] = 0
-        with self.assertRaisesRegex(RuntimeError, "partition verification failed"):
-            flash.verify_partition(self.Memory(contents), payload)
+        with self.assertRaisesRegex(RuntimeError, "stale tail verification failed"):
+            flash.verify_partition(
+                self.Memory(contents), payload, [flash.FLASH_BASE + flash.SECTOR_SIZE]
+            )
 
     def test_rejects_short_partition_read(self):
         payload = valid_payload()
         contents = payload + b"\xff" * (flash.VERIFY_CHUNK - len(payload) - 1)
         with self.assertRaisesRegex(RuntimeError, "short read"):
-            flash.verify_partition(self.Memory(contents), payload)
+            flash.verify_partition(self.Memory(contents), payload, [])
 
 
 class FlashSequenceTests(unittest.TestCase):
@@ -282,6 +331,12 @@ class FlashSequenceTests(unittest.TestCase):
             super().__init__(chippn, flash.AMBIQ_VENDOR_ID, sku)
             self.halt_count = 0
             self.writes = []
+            # Core starts halted (as after a connect/invoke), so
+            # ensure_halted() skips the redundant top-of-flash halt.
+            self.halted_state = True
+
+        def halted(self):
+            return self.halted_state
 
         def halt(self):
             self.halt_count += 1
@@ -340,7 +395,7 @@ class FlashSequenceTests(unittest.TestCase):
             target.writes,
         )
         enable_bootrom.assert_called_once_with(target)
-        verify_partition.assert_called_once_with(target, payload)
+        verify_partition.assert_called_once_with(target, payload, [0x00414000])
         start_application.assert_called_once_with(target)
 
     def test_halts_target_when_erase_fails(self):
@@ -352,7 +407,9 @@ class FlashSequenceTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "EraseSector"):
                 flash.flash_target(target, valid_payload(), b"loader", self.symbols())
-        self.assertGreaterEqual(target.halt_count, 2)
+        # The top-of-flash halt is skipped when the core is already halted
+        # (ensure_halted); the error path still halts once.
+        self.assertGreaterEqual(target.halt_count, 1)
 
 
 if __name__ == "__main__":

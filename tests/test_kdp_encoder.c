@@ -7,6 +7,11 @@
  * encoder emits. If those two ever disagree the stream becomes undecodable
  * from the first mismatched opcode, so the walk test below is the one that
  * really matters.
+ *
+ * Ported to the v2 wire (docs/KDP_V2.md §3.2): END_FRAME is no longer a bare
+ * opcode - it now carries the u16 CRC-16 of the display list written so far,
+ * and the length table gained the v2 render-state and gradient ops. The walk
+ * test exercises every opcode in the frozen v2 table.
  */
 #include <assert.h>
 #include <stdio.h>
@@ -100,7 +105,8 @@ static void test_overflow_is_sticky_and_leaves_the_buffer_short(void) {
     length_at_overflow = kdp_encoder_length(&encoder);
 
     /* Sticky: a later write that *would* fit must still be refused, otherwise
-     * the frame would silently lose only its middle. */
+     * the frame would silently lose only its middle. clip_reset needs exactly
+     * the one byte that is left, so only the stickiness can reject it. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_rect(&encoder, 0, 0, 1U, 1U, 0U)); /* 6 + 11 = 17 of 19 */
     assert(!kdp_encode_clear(&encoder, 0U));             /* needs 3, only 2 left */
@@ -153,11 +159,22 @@ static void test_extension_opcodes_are_rejected_outside_their_range(void) {
  * kdp_op_payload_length(). Reaching END_FRAME exactly at the buffer end proves
  * encoder and length table agree for every opcode exercised here - including
  * an extension opcode the "decoder" has never seen.
+ *
+ * Every core opcode in the frozen v2 table (docs/KDP_V2.md §3.2) is encoded:
+ * the v2 draw primitives (TRIANGLE, both gradients), the render-state ops
+ * (BLEND_MODE, TRANSFORM, TRANSFORM_RESET), and the v1-era primitives that
+ * carried over. END_FRAME terminates with its 2-byte CRC-16 payload.
  */
 static void test_decoder_can_walk_every_opcode(void) {
     uint8_t buffer[1024];
     uint8_t resource[16];
     uint8_t extension[3] = {9U, 9U, 9U};
+    const kdp_gradient_stop_t stops[3] = {
+        {0U, 0x0000U},
+        {128U, 0x7FFFU},
+        {255U, 0xFFFFU},
+    };
+    const int32_t identity[9] = {0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x10000};
     kdp_encoder_t encoder;
     size_t cursor;
     size_t total;
@@ -174,8 +191,14 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(kdp_encode_line(&encoder, 0, 0, 10, 10, 2U, 0xFFFFU));
     assert(kdp_encode_text(&encoder, 4, 4, 1U, 12U, 0xFFFFU, "KIN", 3U));
     assert(kdp_encode_blit(&encoder, 0, 0, 64U, 64U, 7U, 255U));
+    assert(kdp_encode_triangle(&encoder, 0, 0, 20, 0, 0, 20, 0x1234U));
+    assert(kdp_encode_gradient_linear(&encoder, 0, 0, 240, 0, stops, 3U));
+    assert(kdp_encode_gradient_radial(&encoder, 120, 120, 60U, stops, 2U));
     assert(kdp_encode_clip(&encoder, 0, 0, 240U, 240U));
     assert(kdp_encode_clip_reset(&encoder));
+    assert(kdp_encode_blend_mode(&encoder, 1U));
+    assert(kdp_encode_transform(&encoder, identity));
+    assert(kdp_encode_transform_reset(&encoder));
     assert(kdp_encode_res_declare(&encoder, 7U, (uint8_t)KDP_RES_KIND_IMAGE, KDP_LOD_THUMBNAIL, 32U,
                                   32U, (uint8_t)KDP_RES_FMT_RGB565, sizeof resource));
     assert(kdp_encode_res_chunk(&encoder, 7U, 0U, resource, (uint16_t)sizeof resource));
@@ -206,7 +229,7 @@ static void test_decoder_can_walk_every_opcode(void) {
 
     assert(saw_end);
     assert(cursor == total);
-    assert(ops_seen == 16U);
+    assert(ops_seen == 22U);
 }
 
 /* ---- KDP v2 framing ---------------------------------------------------- */

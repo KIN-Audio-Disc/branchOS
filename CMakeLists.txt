@@ -238,6 +238,18 @@ add_executable(ap510dl_template
     src/cmsis_nn_result.c
     src/cmsis_nn_smoke.c
     src/main.c
+    # Console: SEGGER RTT (docs/CONSOLIDATION-2026-11-09.md). debug_init() in
+    # src/debug.c registers debug_stdio_callback with am_util_stdio_printf_init,
+    # so printf() -> am_util_stdio_vprintf -> SEGGER_RTT_Write(0, ...). This
+    # replaces nsx_itm_printf_enable()/am_hal_itm_print (SWO/ITM), which is why
+    # src/main.c no longer calls it. src/stdio_itm.c stays because it is the
+    # printf() override, not a transport: this link wraps newlib's _write_r with
+    # an inert stub (modules/nsx-ambiq-sdk/modules/nsx-core/src/nsx_retarget.c:25,
+    # via -Wl,--wrap=_write_r in the board flags), so dropping the override would
+    # compile fine and boot silent. Its name and header comment are stale; the
+    # shim moves into debug.c when stdio_itm.c is retired.
+    src/debug.c
+    src/segger_rtt.c
     src/stdio_itm.c
     src/storage_emmc.c
 )
@@ -262,6 +274,17 @@ else()
         src/library_manager.c
         src/native_mailbox.c
         src/wasm_engine.c
+        # ------------------------------------------------------------------
+        # Consolidation (docs/CONSOLIDATION-2026-11-09.md): display_service,
+        # kdp_stream and wasm_engine are now the KIN-v2 line's, and they call
+        # the resource pipeline, the glyph rasteriser, the image store and the
+        # cross-task lock. Those translation units were consolidated into src/
+        # by the merge and are listed here because the merged sources reference
+        # them for real - the link is the proof, not the list.
+        src/kdp_lock.c
+        src/kdp_resource_sender.c
+        src/kdp_images.c
+        src/kin_font.c
     )
 endif()
 

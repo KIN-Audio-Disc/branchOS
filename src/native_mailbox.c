@@ -9,7 +9,9 @@
 #endif
 
 static void mailbox_barrier(void) {
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__arm__)
+    __asm volatile("dmb" ::: "memory");
+#else
     __asm volatile("" ::: "memory");
 #endif
 }

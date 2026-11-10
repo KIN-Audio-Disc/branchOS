@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(ap510dl_host_tests LANGUAGES C)
 
+# Export compile_commands.json so clangd (VS Code and the pi `lsp` tool)
+# can diagnose test sources with the exact host flags (-Wall -Wextra
+# -Wpedantic -Werror), not the firmware cross-compile DB.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 include(CTest)
 
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -13,11 +18,77 @@ add_executable(test_cmsis_nn_result
     "${PROJECT_ROOT}/tests/test_cmsis_nn_result.c"
 )
 target_include_directories(test_cmsis_nn_result PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_cmsis_dsp_smoke
+    "${PROJECT_ROOT}/src/cmsis_dsp_smoke.c"
+    "${PROJECT_ROOT}/tests/test_cmsis_dsp_smoke.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
+)
+target_include_directories(test_cmsis_dsp_smoke PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Include"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/../PrivateInclude"
+    # arm_math_types.h includes cmsis_compiler.h on non-Apple compilers
+    # (Linux CI gcc); macOS clang takes the __APPLE_CC__ branch and never
+    # needs it. Without this include the Linux host build fails.
+    "${PROJECT_ROOT}/vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
+)
+target_compile_definitions(test_cmsis_dsp_smoke PRIVATE ARM_MATH_LOOPUNROLL)
+set_source_files_properties(
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
+)
+# RTT transport + debug console (docs/DEBUG_TOOLING.md): NO_BLOCK_SKIP /
+# NO_BLOCK_TRIM up-ring semantics, wrap-around WrOff/RdOff,
+# SEGGER_RTT_Read down-channel consumption, and rtt_console_poll command
+# framing. segger_rtt.c is HAL-free (segger_rtt.h + string.h/stdio.h only),
+# so it compiles for the host unchanged.
+add_executable(test_rtt_ring
+    "${PROJECT_ROOT}/src/segger_rtt.c"
+    "${PROJECT_ROOT}/tests/test_rtt_ring.c"
+)
+target_include_directories(test_rtt_ring PRIVATE "${PROJECT_ROOT}/src")
+# RTT up-ring unblock (the full-ring silent-drop failure): NO_BLOCK_TRIM
+# overwrite-oldest write semantics, the control-block layout the J-Link and
+# tools/devtools.py read, and the drain + RdOff=WrOff sync that revives a
+# wedged SKIP-mode ring (the rtt_log fix mechanism).
+add_executable(test_rtt_unblock
+    "${PROJECT_ROOT}/src/segger_rtt.c"
+    "${PROJECT_ROOT}/tests/test_rtt_unblock.c"
+)
+target_include_directories(test_rtt_unblock PRIVATE "${PROJECT_ROOT}/src")
+# Panic-dump pure logic (docs/PANIC_DUMP_SPEC.md §7): ring-walk under the
+# NO_BLOCK_TRIM discipline, record format + CRC commit, seq stamping, reason
+# mapping, replay banner. PANIC_DUMP_HOST_TEST excludes the eMMC/RTT target
+# glue from panic_dump.c so it compiles host-clean with -Werror.
+add_executable(test_panic_dump
+    "${PROJECT_ROOT}/src/panic_dump.c"
+    "${PROJECT_ROOT}/tests/test_panic_dump.c"
+)
+target_include_directories(test_panic_dump PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_panic_dump PRIVATE PANIC_DUMP_HOST_TEST=1)
+add_executable(test_panic_replay
+    "${PROJECT_ROOT}/src/panic_dump.c"
+    "${PROJECT_ROOT}/tests/test_panic_replay.c"
+)
+target_include_directories(test_panic_replay PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_panic_replay PRIVATE PANIC_DUMP_HOST_TEST=1)
 add_executable(test_bond_store_format
     "${PROJECT_ROOT}/src/bond_store_format.c"
     "${PROJECT_ROOT}/tests/test_bond_store_format.c"
 )
 target_include_directories(test_bond_store_format PRIVATE "${PROJECT_ROOT}/src")
+# Host-neutral bond-store core (docs/BLE_MIGRATION.md §3 P2 item 4): the
+# record capture/get_ltk/CCC-update logic plus the byte-compat golden that
+# pins the frozen MRAM on-disk record layout. Links the same slot framing as
+# the firmware (bond_store_format.c).
+add_executable(test_bond_store_host
+    "${PROJECT_ROOT}/src/bond_store_core.c"
+    "${PROJECT_ROOT}/src/bond_store_format.c"
+    "${PROJECT_ROOT}/tests/test_bond_store_host.c"
+)
+target_include_directories(test_bond_store_host PRIVATE "${PROJECT_ROOT}/src")
 add_executable(test_native_mailbox
     "${PROJECT_ROOT}/src/native_mailbox.c"
     "${PROJECT_ROOT}/tests/test_native_mailbox.c"
@@ -117,6 +188,10 @@ target_include_directories(test_wsf_timer PRIVATE
     "${CORDIO_WSF_ROOT}/include"
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
+# The WSF timer/OS ports are the preserved Cordio transport's host tests. They
+# stay green while the transport is superseded (ble_mini_host wins the slot,
+# CONSOLIDATION-2026-11-09): a superseded path that stops being tested is a path
+# that cannot be revived, and nothing is deleted in this pass.
 add_executable(test_wsf_os
     "${PROJECT_ROOT}/ports/cordio/wsf_os.c"
     "${PROJECT_ROOT}/tests/test_wsf_os.c"
@@ -127,6 +202,441 @@ target_include_directories(test_wsf_os PRIVATE
     "${CORDIO_WSF_ROOT}/sources"
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
+add_executable(test_kin_input
+    "${PROJECT_ROOT}/src/kin_input.c"
+    "${PROJECT_ROOT}/tests/test_kin_input.c"
+)
+target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
+# Host-neutral BLE controller recovery detector. Deliberately free of WSF,
+# FreeRTOS and HCI so the watchdog rules are testable off-target; the target
+# wiring lives in src/ble_mini_host.c.
+add_executable(test_ble_recovery
+    "${PROJECT_ROOT}/src/ble_recovery.c"
+    "${PROJECT_ROOT}/tests/test_ble_recovery.c"
+)
+target_include_directories(test_ble_recovery PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_id3
+    "${PROJECT_ROOT}/src/id3.c"
+    "${PROJECT_ROOT}/tests/test_id3.c"
+)
+target_include_directories(test_id3 PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_kin_catalog_format
+    "${PROJECT_ROOT}/src/kin_catalog_format.c"
+    "${PROJECT_ROOT}/tests/test_kin_catalog_format.c"
+)
+target_include_directories(test_kin_catalog_format PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_miniBLE
+    "${PROJECT_ROOT}/ports/miniBLE/hci_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/gatt_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/le_audio_services.c"
+    "${PROJECT_ROOT}/ports/miniBLE/smp_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/conn_mini.c"
+    "${PROJECT_ROOT}/ports/miniBLE/mini_cig.c"
+    "${PROJECT_ROOT}/ports/miniBLE/mini_iso.c"
+    "${PROJECT_ROOT}/ports/miniBLE/lc3.c"
+    "${PROJECT_ROOT}/ports/miniBLE/l2cap_classic.c"
+    "${PROJECT_ROOT}/ports/miniBLE/sdp_client.c"
+    "${PROJECT_ROOT}/ports/miniBLE/avdtp.c"
+    "${PROJECT_ROOT}/ports/miniBLE/avrcp_target.c"
+    "${PROJECT_ROOT}/ports/miniBLE/sbc.c"
+    "${PROJECT_ROOT}/ports/miniBLE/a2dp_sink.c"
+    "${PROJECT_ROOT}/ports/miniBLE/miniBLE.c"
+    # miniBLE.c now reaches into the app KDP layer: the MTU-change path calls
+    # kdp_stream_set_mtu() and the P1 drain-under-test is ble_mini_kdp.c, so
+    # the whole stream producer/consumer chain links in (the lock is stubbed
+    # below — the suite is single-threaded and links neither FreeRTOS nor
+    # pthreads). kdp_uplink.c + kin_input.c supply the …1004 uplink write
+    # path (miniBLE.c's uplink_write handler mirrors the Cordio write_uplink:
+    # kdp_uplink_message_length + kdp_uplink_apply into the input pipeline),
+    # which the uplink dispatch tests drive over the mock radio.
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_uplink.c"
+    "${PROJECT_ROOT}/src/kin_input.c"
+    "${PROJECT_ROOT}/src/ble_mini_kdp.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kdp_lock_stub.c"
+    "${PROJECT_ROOT}/tests/host/stubs/radio_mini_mock.c"
+    "${PROJECT_ROOT}/tests/test_miniBLE.c"
+)
+target_include_directories(test_miniBLE PRIVATE
+    "${PROJECT_ROOT}/ports/miniBLE"
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+target_compile_definitions(test_miniBLE PRIVATE MINI_BLE_HOST_TEST=1)
+
+set(AOT_MODULE_DIR "${PROJECT_ROOT}/modules/audio_cmd_aot")
+set(CMSIS_NN_DIR "${PROJECT_ROOT}/vendor/ns-cmsis-nn")
+add_executable(test_audio_cmd_aot
+    "${PROJECT_ROOT}/tests/test_audio_cmd_aot.c"
+    "${PROJECT_ROOT}/src/audio_cmd_aot_smoke.c"
+    "${AOT_MODULE_DIR}/src/aot_constants.c"
+    "${AOT_MODULE_DIR}/src/aot_context.c"
+    "${AOT_MODULE_DIR}/src/aot_fully_connected_0.c"
+    "${AOT_MODULE_DIR}/src/aot_fully_connected_1.c"
+    "${AOT_MODULE_DIR}/src/aot_model.c"
+    "${AOT_MODULE_DIR}/src/aot_softmax_2.c"
+    "${AOT_MODULE_DIR}/src/aot_tensors.c"
+    "${AOT_MODULE_DIR}/src/aot_test_case.c"
+    "${CMSIS_NN_DIR}/Source/FullyConnectedFunctions/arm_fully_connected_s8.c"
+    "${CMSIS_NN_DIR}/Source/NNSupportFunctions/arm_nn_vec_mat_mult_t_s8.c"
+    "${CMSIS_NN_DIR}/Source/NNSupportFunctions/arm_nntables.c"
+    "${CMSIS_NN_DIR}/Source/SoftmaxFunctions/arm_softmax_s8.c"
+    "${CMSIS_NN_DIR}/Source/SoftmaxFunctions/arm_nn_softmax_common_s8.c"
+)
+target_include_directories(test_audio_cmd_aot PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${AOT_MODULE_DIR}/includes-api"
+    "${CMSIS_NN_DIR}/Include"
+)
+# Generated module sources do not include stdio.h themselves; the
+# preincluded override header (same one the firmware uses via the
+# AUDIO_CMD_AOT_ATTRIBUTES_HEADER hook) provides AOT_PRINTF -> printf.
+target_compile_options(test_audio_cmd_aot PRIVATE
+    -include "${PROJECT_ROOT}/config/aot_platform_override.h"
+)
+
+# KDP v2 conformance corpus (docs/KDP_V2.md): replay tests/fixtures/kdp_v2/
+# chunk streams with a freestanding copy of the v2 length table and the
+# CRC-16/ARC frame integrity check. The test is self-contained on purpose —
+# src/kdp_protocol.h may still be v1 while the v2 encoder lands in parallel —
+# and walks every op, validates chunk reassembly / drop-stale, the
+# checkpoint replay-depth rule, and rejects the deliberately bad CRC fixture.
+add_executable(test_kdp_v2_fixtures
+    "${PROJECT_ROOT}/tests/test_kdp_v2_fixtures.c"
+)
+target_compile_definitions(test_kdp_v2_fixtures PRIVATE
+    KDP_V2_FIXTURES_DIR="${PROJECT_ROOT}/tests/fixtures/kdp_v2"
+)
+
+# Gyrfalcon layers 0-2 (docs/GYRFALCON.md): core (16.16 fixed point, pixel
+# types, arena, colour conversion), software rasteriser (frozen KDP v2 pixel
+# semantics), and the KDP v2-mirroring primitive/state op surface. Pure C,
+# host-testable; the raster goldens are hand-computed from the fixture
+# semantics of tools/kdp_v2_fixtures.py.
+add_executable(test_gyrfalcon_core
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_core.c"
+)
+target_include_directories(test_gyrfalcon_core PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_gyrfalcon_raster
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_raster.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_raster.c"
+)
+target_include_directories(test_gyrfalcon_raster PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_gyrfalcon_prim
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_raster.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_prim.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_prim.c"
+)
+target_include_directories(test_gyrfalcon_prim PRIVATE "${PROJECT_ROOT}/src")
+
+# Gyrfalcon layer 3 (compositor): the 240x240 inscribed-circle round mask and
+# frame assembly, plus golden-PPM replay of fixture frames through gfx_prim +
+# the compositor (docs/GYRFALCON.md section 3 / section 8 P2). The fixture
+# goldens live under tests/fixtures/kdp_v2/golden/ and are generated by
+# tools/kdp_v2_fixtures.py; GFX_FIXTURES_DIR is absolute so ctest works from
+# any working directory.
+add_executable(test_gyrfalcon_compositor
+    "${PROJECT_ROOT}/src/gyrfalcon_core.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_raster.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_prim.c"
+    "${PROJECT_ROOT}/src/gyrfalcon_compositor.c"
+    "${PROJECT_ROOT}/tests/test_gyrfalcon_compositor.c"
+)
+target_include_directories(test_gyrfalcon_compositor PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_gyrfalcon_compositor PRIVATE
+    GFX_FIXTURES_DIR="${PROJECT_ROOT}/tests/fixtures/kdp_v2/golden"
+)
+
+# BLE / LE Audio conformance: HCI ISO golden frames + LE Audio GATT service
+# layout, both fixture-driven (tests/fixtures/). Pure host test — no radio.
+add_executable(test_ble_gatt
+    "${PROJECT_ROOT}/tests/test_ble_gatt.c"
+)
+target_include_directories(test_ble_gatt PRIVATE
+    "${PROJECT_ROOT}/tests"
+)
+
+# Audio pipeline host tests: tape-start effect, EQ preset system, and the
+# audio_service wiring + PEQ/DJM coefficient builders. All pure C, no HAL.
+add_executable(test_tape_start
+    "${PROJECT_ROOT}/src/tape_start.c"
+    "${PROJECT_ROOT}/tests/test_tape_start.c"
+)
+target_include_directories(test_tape_start PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_audio_dsp
+    "${PROJECT_ROOT}/src/audio_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
+    "${PROJECT_ROOT}/tests/test_audio_dsp.c"
+)
+target_include_directories(test_audio_dsp PRIVATE "${PROJECT_ROOT}/src")
+# aic3204_peq.c / aic3204_djm_eq.c use libm (pow/sin/cos/log10/lround).
+target_link_libraries(test_audio_dsp PRIVATE m)
+add_executable(test_audio_pipeline
+    "${PROJECT_ROOT}/src/audio_service.c"
+    # audio_service.c is this line's (the AUDIO port's): its built-in output
+    # backend calls the I2S ring and the codec's I2C vtable, so both come along.
+    "${PROJECT_ROOT}/src/i2s_out.c"
+    "${PROJECT_ROOT}/src/aic3204_i2c.c"
+    "${PROJECT_ROOT}/src/aic3204_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/src/aic3204_djm_eq.c"
+    "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
+    "${PROJECT_ROOT}/tests/test_audio_pipeline.c"
+)
+target_include_directories(test_audio_pipeline PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_audio_pipeline PRIVATE m)
+
+# Audio player decode→write path: MP3 decode (dr_mp3 in src/audio_player.c),
+# mono→stereo upmix, volume ramp, and codec backend write contract. Pure C on
+# the host with stub FreeRTOS/task/arm_math/ff headers.
+add_executable(test_audio_player
+    "${PROJECT_ROOT}/src/audio_player.c"
+    "${PROJECT_ROOT}/tests/test_audio_player.c"
+)
+target_include_directories(test_audio_player PRIVATE
+    "${PROJECT_ROOT}/tests/host/stubs"
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/third_party/dr_libs"
+)
+target_link_libraries(test_audio_player PRIVATE m)
+
+# KDP stream cross-task race: producer + consumer threads hammering the same
+# stream/transport under the pthread lock implementation. KDP_LOCK_PTHREAD must
+# apply to the whole target so every TU agrees on kdp_lock_t layout.
+add_executable(test_kdp_race
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    "${PROJECT_ROOT}/tests/test_kdp_race.c"
+)
+target_include_directories(test_kdp_race PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_kdp_race PRIVATE KDP_LOCK_PTHREAD=1)
+find_package(Threads REQUIRED)
+target_link_libraries(test_kdp_race PRIVATE Threads::Threads)
+
+# KDP checkpoint priority: a live frame must never supersede an in-flight
+# CHECKPOINT (regression for the never-syncs live-mirror blocker).
+add_executable(test_kdp_checkpoint_priority
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    "${PROJECT_ROOT}/tests/test_kdp_checkpoint_priority.c"
+)
+target_include_directories(test_kdp_checkpoint_priority PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_kdp_checkpoint_priority PRIVATE KDP_LOCK_PTHREAD=1)
+find_package(Threads REQUIRED)
+target_link_libraries(test_kdp_checkpoint_priority PRIVATE Threads::Threads)
+
+# The other half of the checkpoint-priority rule: a frame nobody is draining
+# must not block the stream forever (tests/test_kdp_drain_stall.c).
+add_executable(test_kdp_drain_stall
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    "${PROJECT_ROOT}/tests/test_kdp_drain_stall.c"
+)
+target_include_directories(test_kdp_drain_stall PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_kdp_drain_stall PRIVATE KDP_LOCK_PTHREAD=1)
+target_link_libraries(test_kdp_drain_stall PRIVATE Threads::Threads)
+
+# KDP device media: baked glyph store (kin_font), RGB565/RGB565A image decode
+# (kdp_images), and the RES_DECLARE/CHUNK/COMMIT resource sender + LOD policy
+# (kdp_resource_sender). Pure C, host-testable.
+add_executable(test_kin_font
+    "${PROJECT_ROOT}/src/kin_font.c"
+    "${PROJECT_ROOT}/tests/test_kin_font.c"
+)
+target_include_directories(test_kin_font PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_blit_decode
+    "${PROJECT_ROOT}/src/kdp_images.c"
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/tests/test_blit_decode.c"
+)
+target_include_directories(test_blit_decode PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_kdp_resource_sender
+    "${PROJECT_ROOT}/src/kdp_resource_sender.c"
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_resource_sender.c"
+)
+target_include_directories(test_kdp_resource_sender PRIVATE "${PROJECT_ROOT}/src")
+# KDP v2 client resource handling: kdp_v2_client.c is freestanding C11 (no
+# raylib, no heap) and carries the RES_DECLARE/CHUNK/COMMIT/EVICT resource
+# pipeline with the CRC-32 commit barrier and BLIT rendering of committed
+# RGB565/RGB565A LODs (docs/KDP_V2.md section 3.2 / 3.3). The host test needs
+# the client + decoder TUs; the v1 kin_mirror.c resource path is gone.
+add_executable(test_kdp_v2_client_resource
+    "${PROJECT_ROOT}/desktop/kdp_v2_client.c"
+    "${PROJECT_ROOT}/desktop/kdp_v2_decoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_v2_client_resource.c"
+)
+target_include_directories(test_kdp_v2_client_resource PRIVATE
+    "${PROJECT_ROOT}/desktop"
+)
+
+# KDP end-to-end: the device's own encoder/transport/checkpoint scheduler
+# driven into the mirror client's reassembly and stale gate, for long enough
+# to cross the uint8_t frame_seq wrap. The seam no single-sided test covered —
+# and where the live mirror kept stalling at "presented 246".
+add_executable(test_kdp_device_to_client
+    "${PROJECT_ROOT}/src/kdp_encoder.c"
+    "${PROJECT_ROOT}/src/kdp_stream.c"
+    "${PROJECT_ROOT}/src/kdp_transport.c"
+    "${PROJECT_ROOT}/src/kdp_lock.c"
+    # kdp_uplink + kin_input supply the device's INPUT_DESC, so the test can
+    # assert both ends agree on encoder resolution rather than hardcoding it.
+    "${PROJECT_ROOT}/src/kdp_uplink.c"
+    "${PROJECT_ROOT}/src/kin_input.c"
+    "${PROJECT_ROOT}/desktop/kdp_v2_client.c"
+    "${PROJECT_ROOT}/desktop/kdp_v2_decoder.c"
+    "${PROJECT_ROOT}/tests/test_kdp_device_to_client.c"
+)
+target_include_directories(test_kdp_device_to_client PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/desktop"
+)
+target_compile_definitions(test_kdp_device_to_client PRIVATE KDP_LOCK_PTHREAD=1)
+find_package(Threads REQUIRED)
+target_link_libraries(test_kdp_device_to_client PRIVATE Threads::Threads)
+
+# Music-player UI core: the shared track list (seqlock + truncation), the
+# player state machine (audio behind a fake ops vtable), and the cover-art
+# placeholder loader (kdp_image_store + a display_service stub). All pure C.
+add_executable(test_track_list
+    "${PROJECT_ROOT}/src/track_list.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_track_list.c"
+)
+target_include_directories(test_track_list PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+add_executable(test_player_state
+    "${PROJECT_ROOT}/src/player_state.c"
+    "${PROJECT_ROOT}/src/track_list.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_player_state.c"
+)
+target_include_directories(test_player_state PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+add_executable(test_cover_art
+    "${PROJECT_ROOT}/src/cover_art.c"
+    "${PROJECT_ROOT}/src/kdp_images.c"
+    "${PROJECT_ROOT}/src/kdp_jpeg_decode.c"
+    "${PROJECT_ROOT}/tests/host/stubs/display_service_stub.c"
+    "${PROJECT_ROOT}/tests/test_cover_art.c"
+)
+target_include_directories(test_cover_art PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+
+# JPEG encode → decode roundtrip: verify Huffman, DCT, quantisation, and
+# chroma subsampling all wire together correctly on the host.
+add_executable(test_jpeg_roundtrip
+    "${PROJECT_ROOT}/src/kdp_jpeg_decode.c"
+    "${PROJECT_ROOT}/src/kdp_jpeg_encode.c"
+    "${PROJECT_ROOT}/tests/test_jpeg_roundtrip.c"
+)
+target_include_directories(test_jpeg_roundtrip PRIVATE "${PROJECT_ROOT}/src")
+
+# Heaven M1 foundations (docs/HEAVEN.md + docs/TRACK_TRANSITIONS.md +
+# docs/BEAT_SYNC_ENGINE.md): mixtape storage format + store, the trim and
+# cross-track transition engines, and the beat-sync analysis core. All pure
+# C, host-testable without hardware.
+add_executable(test_mixtape_format
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/tests/test_mixtape_format.c"
+)
+target_include_directories(test_mixtape_format PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_mixtape_store
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/tests/test_mixtape_store.c"
+)
+target_include_directories(test_mixtape_store PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_trim_engine
+    "${PROJECT_ROOT}/src/trim_engine.c"
+    "${PROJECT_ROOT}/tests/test_trim_engine.c"
+)
+target_include_directories(test_trim_engine PRIVATE "${PROJECT_ROOT}/src")
+
+add_executable(test_transition_engine
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/test_transition_engine.c"
+)
+target_include_directories(test_transition_engine PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_transition_engine PRIVATE m)
+
+add_executable(test_beat_sync
+    "${PROJECT_ROOT}/src/beat_sync.c"
+    "${PROJECT_ROOT}/tests/test_beat_sync.c"
+)
+target_include_directories(test_beat_sync PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_beat_sync PRIVATE m)
+
+add_executable(test_mixtape_sequencer
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/src/mixtape_sequencer.c"
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/test_mixtape_sequencer.c"
+)
+target_include_directories(test_mixtape_sequencer PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_mixtape_sequencer PRIVATE m)
+
+# CDC MIXTAPE-* command layer (HEAVEN.md §8.1): drives cdc_protocol through
+# the usb_cdc rx-callback seam against the mixtape store's in-memory fake.
+add_executable(test_cdc_mixtape
+    "${PROJECT_ROOT}/src/cdc_protocol.c"
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/src/mixtape_sequencer.c"
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/host/stubs/cdc_mixtape_stubs.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_cdc_mixtape.c"
+)
+target_include_directories(test_cdc_mixtape PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+target_link_libraries(test_cdc_mixtape PRIVATE m)
+
+# CDC line protocol core (docs/CDC_PROTOCOL.md, audit F-08): the INFO
+# reply header bytes, the PUT/GET field grammar (golden line generated by
+# tools/cdc_protocol.py) and the negative PUT/GET rejection cases. Same
+# seam + stub set as test_cdc_mixtape.
+add_executable(test_cdc_protocol
+    "${PROJECT_ROOT}/src/cdc_protocol.c"
+    "${PROJECT_ROOT}/src/mixtape_format.c"
+    "${PROJECT_ROOT}/src/mixtape_store.c"
+    "${PROJECT_ROOT}/src/mixtape_sequencer.c"
+    "${PROJECT_ROOT}/src/transition_engine.c"
+    "${PROJECT_ROOT}/tests/host/stubs/cdc_mixtape_stubs.c"
+    "${PROJECT_ROOT}/tests/host/stubs/kin_catalog_fake.c"
+    "${PROJECT_ROOT}/tests/test_cdc_protocol.c"
+)
+target_include_directories(test_cdc_protocol PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/stubs"
+)
+target_link_libraries(test_cdc_protocol PRIVATE m)
 
 # littlefs (third_party/littlefs, upstream v2.9.3) plus the storage layer that
 # drives it. LFS_NO_MALLOC is the property under test, not a build preference:
@@ -225,7 +735,13 @@ target_compile_definitions(test_storage_emmc PRIVATE
 
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
+    test_cmsis_dsp_smoke
+    test_rtt_ring
+    test_rtt_unblock
+    test_panic_dump
+    test_panic_replay
     test_bond_store_format
+    test_bond_store_host
     test_native_mailbox
     test_library_manager
     test_kdp_encoder
@@ -240,6 +756,41 @@ set(HOST_TEST_TARGETS
     test_storage_nand_geometry
     test_storage_emmc
     test_asset_store
+    test_kin_input
+    test_id3
+    test_kin_catalog_format
+    test_miniBLE
+    test_audio_cmd_aot
+    test_kdp_v2_fixtures
+    test_gyrfalcon_core
+    test_gyrfalcon_raster
+    test_gyrfalcon_prim
+    test_gyrfalcon_compositor
+    test_ble_gatt
+    test_tape_start
+    test_audio_dsp
+    test_audio_pipeline
+    test_audio_player
+    test_kdp_race
+    test_kdp_checkpoint_priority
+    test_kdp_drain_stall
+    test_kin_font
+    test_blit_decode
+    test_kdp_resource_sender
+    test_kdp_v2_client_resource
+    test_kdp_device_to_client
+    test_track_list
+    test_player_state
+    test_cover_art
+    test_jpeg_roundtrip
+    test_mixtape_format
+    test_mixtape_store
+    test_trim_engine
+    test_transition_engine
+    test_beat_sync
+    test_mixtape_sequencer
+    test_cdc_mixtape
+    test_cdc_protocol
 )
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
@@ -250,6 +801,21 @@ foreach(_target IN LISTS HOST_TEST_TARGETS)
         -Werror
     )
 endforeach()
+
+# heliaAOT-generated code legitimately lacks trailing newlines and uses
+# unused callback parameters. Applied after the -Wall/-Werror loop above:
+# clang re-enables -Wnewline-eof when -Wall/-Wpedantic follow the
+# suppression, so this must be the last -W flag on the command line.
+target_compile_options(test_audio_cmd_aot PRIVATE
+    -Wno-newline-eof
+    -Wno-unused-parameter
+)
+# On the host the cycle-counter probe code compiles out entirely
+# (no DWT/PMU/SysTick), leaving the probe helpers unused.
+set_source_files_properties(
+    "${AOT_MODULE_DIR}/src/aot_test_case.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-unused-function"
+)
 
 if(ENABLE_SANITIZERS)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
@@ -276,19 +842,94 @@ if(ENABLE_COVERAGE)
     endif()
 endif()
 
-add_test(NAME cmsis_nn_result COMMAND test_cmsis_nn_result)
-add_test(NAME bond_store_format COMMAND test_bond_store_format)
-add_test(NAME native_mailbox COMMAND test_native_mailbox)
-add_test(NAME library_manager COMMAND test_library_manager)
-add_test(NAME kdp_encoder COMMAND test_kdp_encoder)
-add_test(NAME kdp_transport COMMAND test_kdp_transport)
-add_test(NAME aic3204_regs COMMAND test_aic3204_regs)
-add_test(NAME i2s_ring COMMAND test_i2s_ring)
-add_test(NAME catalog_mount COMMAND test_catalog_mount)
-add_test(NAME wsf_timer COMMAND test_wsf_timer)
-add_test(NAME wsf_os COMMAND test_wsf_os)
-add_test(NAME storage_lfs COMMAND test_storage_lfs)
-add_test(NAME storage_powercut COMMAND test_storage_powercut)
-add_test(NAME storage_nand_geometry COMMAND test_storage_nand_geometry)
-add_test(NAME storage_emmc COMMAND test_storage_emmc)
-add_test(NAME asset_store COMMAND test_asset_store)
+# ── ctest is THE host-test manifest (audit F-10) ─────────────────────────────
+# Every test registered below carries exactly one category label — audio, ble,
+# kdp or core — plus an optional "slow" modifier label. tests/run_suite.sh
+# derives its C-test set from `ctest --show-only=json-v1` and hard-fails if
+# any registered test lacks a category label or carries an unknown label, so a
+# test added here can never silently vanish from `make test-suite`, and full
+# mode runs the same test set as `make test-c`. Label scheme:
+#   audio|ble|kdp|core  — category; run_suite.sh --audio/--ble/--kdp/--core
+#                         filter on it, full mode runs every category.
+#   slow                — optional modifier; excluded by `make test-suite
+#                         SUITE_ARGS=--quick` (ctest -LE slow).
+function(kin_host_test name exe labels)
+    add_test(NAME "${name}" COMMAND "${exe}")
+    set_tests_properties("${name}" PROPERTIES LABELS "${labels}")
+endfunction()
+
+# WASM resource-LOD descriptor ABI: the host struct (wasm_engine_abi.h)
+# must stay layout-identical to the guest header (platform/wasm/player_api.h)
+# and to the byte-wise reader's offsets — _Static_asserts in the test.
+add_executable(test_wasm_abi
+    "${PROJECT_ROOT}/tests/test_wasm_abi.c"
+)
+target_include_directories(test_wasm_abi PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/platform"
+)
+kin_host_test(wasm_abi test_wasm_abi core)
+kin_host_test(cmsis_nn_result test_cmsis_nn_result core)
+kin_host_test(cmsis_dsp_smoke test_cmsis_dsp_smoke audio)
+kin_host_test(rtt_ring test_rtt_ring core)
+kin_host_test(rtt_unblock test_rtt_unblock core)
+kin_host_test(bond_store_format test_bond_store_format core)
+kin_host_test(bond_store_host test_bond_store_host core)
+kin_host_test(native_mailbox test_native_mailbox core)
+kin_host_test(library_manager test_library_manager core)
+kin_host_test(kdp_encoder test_kdp_encoder kdp)
+kin_host_test(kdp_transport test_kdp_transport kdp)
+kin_host_test(kin_input test_kin_input core)
+kin_host_test(ble_recovery test_ble_recovery ble)
+kin_host_test(id3 test_id3 core)
+kin_host_test(kin_catalog_format test_kin_catalog_format core)
+kin_host_test(audio_cmd_aot test_audio_cmd_aot audio)
+kin_host_test(kdp_v2_fixtures test_kdp_v2_fixtures kdp)
+kin_host_test(gyrfalcon_core test_gyrfalcon_core kdp)
+kin_host_test(gyrfalcon_raster test_gyrfalcon_raster kdp)
+kin_host_test(gyrfalcon_prim test_gyrfalcon_prim kdp)
+kin_host_test(gyrfalcon_compositor test_gyrfalcon_compositor kdp)
+kin_host_test(miniBLE test_miniBLE "ble;slow")
+kin_host_test(ble_gatt test_ble_gatt ble)
+kin_host_test(tape_start test_tape_start audio)
+kin_host_test(audio_dsp test_audio_dsp audio)
+kin_host_test(audio_pipeline test_audio_pipeline audio)
+kin_host_test(audio_player test_audio_player audio)
+kin_host_test(kdp_race test_kdp_race kdp)
+kin_host_test(kdp_checkpoint_priority test_kdp_checkpoint_priority kdp)
+kin_host_test(kdp_drain_stall test_kdp_drain_stall kdp)
+kin_host_test(kin_font test_kin_font kdp)
+kin_host_test(blit_decode test_blit_decode kdp)
+kin_host_test(kdp_resource_sender test_kdp_resource_sender kdp)
+kin_host_test(kdp_v2_client_resource test_kdp_v2_client_resource kdp)
+kin_host_test(kdp_device_to_client test_kdp_device_to_client kdp)
+kin_host_test(panic_dump test_panic_dump core)
+kin_host_test(panic_replay test_panic_replay core)
+kin_host_test(track_list test_track_list core)
+kin_host_test(player_state test_player_state core)
+kin_host_test(cover_art test_cover_art core)
+kin_host_test(jpeg_roundtrip test_jpeg_roundtrip core)
+kin_host_test(mixtape_format test_mixtape_format core)
+kin_host_test(mixtape_store test_mixtape_store core)
+kin_host_test(trim_engine test_trim_engine core)
+kin_host_test(transition_engine test_transition_engine core)
+kin_host_test(beat_sync test_beat_sync core)
+kin_host_test(mixtape_sequencer test_mixtape_sequencer core)
+kin_host_test(cdc_mixtape test_cdc_mixtape core)
+kin_host_test(cdc_protocol test_cdc_protocol core)
+
+# The platform half of the template: the storage stack (the ART STORE port), the
+# audio port, the pica catalog reader, and the preserved Cordio WSF tests. These
+# are this line's tests, registered through the same labelled helper so that
+# tests/run_suite.sh's "every registered test carries a category label" rule
+# holds for them too.
+kin_host_test(aic3204_regs test_aic3204_regs audio)
+kin_host_test(i2s_ring test_i2s_ring audio)
+kin_host_test(catalog_mount test_catalog_mount core)
+kin_host_test(wsf_timer test_wsf_timer ble)
+kin_host_test(wsf_os test_wsf_os ble)
+kin_host_test(storage_lfs test_storage_lfs core)
+kin_host_test(storage_powercut test_storage_powercut core)
+kin_host_test(storage_nand_geometry test_storage_nand_geometry core)
+kin_host_test(storage_emmc test_storage_emmc core)
+kin_host_test(asset_store test_asset_store core)

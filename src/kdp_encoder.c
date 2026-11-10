@@ -8,6 +8,11 @@
  * against a packed struct cast, and buys freedom from alignment traps and from
  * the compiler's idea of struct layout - the wire format is defined by this
  * file alone, not by an ABI.
+ *
+ * v2 (docs/KDP_V2.md): draw ops carry their colour inline (self-contained),
+ * and every frame is terminated by END_FRAME carrying the CRC-16 of the
+ * display list, so a client can detect a corrupt frame and request a
+ * checkpoint rather than render garbage.
  */
 
 static bool reserve(kdp_encoder_t *encoder, size_t bytes) {
@@ -167,6 +172,81 @@ bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1,
     return true;
 }
 
+bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                         int16_t x2, int16_t y2, uint16_t colour) {
+    if (!reserve(encoder, 15U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_TRIANGLE);
+    put_i16(encoder, x0);
+    put_i16(encoder, y0);
+    put_i16(encoder, x1);
+    put_i16(encoder, y1);
+    put_i16(encoder, x2);
+    put_i16(encoder, y2);
+    put_u16(encoder, colour);
+    return true;
+}
+
+static uint8_t gradient_stop_count(size_t count) {
+    return (count > 255U) ? 255U : (uint8_t)count;
+}
+
+bool kdp_encode_gradient_linear(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1,
+                                int16_t y1, const kdp_gradient_stop_t *stops, size_t count) {
+    uint8_t n;
+    unsigned int i;
+
+    if (stops == NULL) {
+        count = 0U;
+    }
+    n = gradient_stop_count(count);
+
+    /* 1 op + i16 x0,y0,x1,y1 (8) + u8 n (1) + u8 reserved (1) + stops (3n). */
+    if (!reserve(encoder, 11U + 3U * (size_t)n)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_GRADIENT_LINEAR);
+    put_i16(encoder, x0);
+    put_i16(encoder, y0);
+    put_i16(encoder, x1);
+    put_i16(encoder, y1);
+    put_u8(encoder, n);
+    put_u8(encoder, 0U); /* reserved; reconciles 10+3n (docs/KDP_V2.md §3.2) */
+    for (i = 0U; i < (unsigned int)n; ++i) {
+        put_u8(encoder, stops[i].pos);
+        put_u16(encoder, stops[i].colour);
+    }
+    return true;
+}
+
+bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y,
+                                uint16_t radius, const kdp_gradient_stop_t *stops, size_t count) {
+    uint8_t n;
+    unsigned int i;
+
+    if (stops == NULL) {
+        count = 0U;
+    }
+    n = gradient_stop_count(count);
+
+    /* 1 op + i16 cx,cy (4) + u16 r (2) + u8 n (1) + u8 reserved (1) + stops (3n). */
+    if (!reserve(encoder, 9U + 3U * (size_t)n)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_GRADIENT_RADIAL);
+    put_i16(encoder, centre_x);
+    put_i16(encoder, centre_y);
+    put_u16(encoder, radius);
+    put_u8(encoder, n);
+    put_u8(encoder, 0U); /* reserved; reconciles 8+3n (docs/KDP_V2.md §3.2) */
+    for (i = 0U; i < (unsigned int)n; ++i) {
+        put_u8(encoder, stops[i].pos);
+        put_u16(encoder, stops[i].colour);
+    }
+    return true;
+}
+
 bool kdp_encode_text(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id, uint8_t size_px,
                      uint16_t colour, const char *utf8, size_t bytes) {
     uint8_t length;
@@ -223,6 +303,41 @@ bool kdp_encode_clip_reset(kdp_encoder_t *encoder) {
         return false;
     }
     put_u8(encoder, (uint8_t)KDP_OP_CLIP_RESET);
+    return true;
+}
+
+bool kdp_encode_blend_mode(kdp_encoder_t *encoder, uint8_t mode) {
+    if (!reserve(encoder, 2U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_BLEND_MODE);
+    put_u8(encoder, mode);
+    return true;
+}
+
+bool kdp_encode_transform(kdp_encoder_t *encoder, const int32_t matrix[9]) {
+    unsigned int i;
+
+    if (matrix == NULL) {
+        /* A dropped state op loses only that state; the client re-syncs on the
+         * next checkpoint. Do not poison the rest of the frame. */
+        return false;
+    }
+    if (!reserve(encoder, 37U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_TRANSFORM);
+    for (i = 0U; i < 9U; ++i) {
+        put_u32(encoder, (uint32_t)matrix[i]);
+    }
+    return true;
+}
+
+bool kdp_encode_transform_reset(kdp_encoder_t *encoder) {
+    if (!reserve(encoder, 1U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_TRANSFORM_RESET);
     return true;
 }
 

@@ -1,20 +1,43 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP stream: the device-side tap that turns rendering into a wire stream.
+ * KDP v2 stream: the device-side tap that turns rendering into a wire stream.
  *
- * Owns two frame arenas and one transport. A sketch draws exactly as it always
- * has; display_service records each primitive here as well as rasterising it,
- * so the local panel and the wireless mirror are driven by the same draw calls
- * and cannot drift apart.
+ * Owns two frame arenas, one transport, and the checkpoint machinery. A sketch
+ * draws exactly as it always has; display_service records each primitive here
+ * as well as rasterising it, so the local panel and the wireless mirror are
+ * driven by the same draw calls and cannot drift apart.
  *
  * The two arenas exist to satisfy kdp_transport's no-copy contract: frame N can
  * still be going out over the radio while frame N+1 is being encoded. Without
  * the second arena the encoder would overwrite bytes the transport had not read
  * yet.
  *
- * Everything here is single-threaded by design and expects to be driven from
- * the render loop. The only cross-context call is kdp_stream_next_chunk(),
- * which the BLE send path calls; see the note on that function.
+ * v2 recovery (KDP_V2.md §3.1/§3.6): every completed frame is recorded into a
+ * ring of the last KDP_CHECKPOINT_DEPTH frames. The scheduler emits a
+ * CHECKPOINT frame - the last N completed frames' full payloads (each with its
+ * own END_FRAME) plus the frame being closed, under one frame_seq - every
+ * KDP_CHECKPOINT_INTERVAL frames, immediately after a connect
+ * (kdp_stream_set_mtu), and in answer to a client RESYNC_REQUEST
+ * (kdp_stream_request_resync, feeding CHECKPOINT|RESYNC). A checkpoint is a
+ * replay of recent frames, never a state dump: clients retain resources and
+ * re-render the replayed ops. Each frame payload carries a CRC-16 in its
+ * trailing END_FRAME so a client can detect corruption and ask for a resync.
+ *
+ * SRAM note: besides the two live arenas (2 * KDP_STREAM_ARENA_BYTES), this
+ * holds KDP_CHECKPOINT_DEPTH * KDP_STREAM_ARENA_BYTES of history plus
+ * KDP_CHECKPOINT_MAX_BYTES of checkpoint assembly (~18 KiB at the defaults on a
+ * 1210 KiB-BSS part). That is the honest cost of a depth-8 no-state-dump
+ * recovery; trim KDP_CHECKPOINT_DEPTH if SRAM tightens.
+ *
+ * The stream is shared by two tasks on the firmware: display_task encodes
+ * (kdp_stream_begin_frame / kdp_stream_end_frame, plus the encoder calls in
+ * between) and ble_task drains (kdp_stream_next_chunk from the GATT notify
+ * path, and kdp_stream_set_mtu on connection events).  Every shared-state
+ * transition is serialised by the stream lock (src/kdp_lock.c - a FreeRTOS
+ * critical section on target, a pthread mutex in host tests).  The arena
+ * double-buffer protects the payload bytes; the lock protects the transport
+ * fields and the in_flight flags.  Lock granularity is per operation: the
+ * encoder writes between begin_frame and end_frame are never locked.
  */
 #ifndef AP510_KDP_STREAM_H
 #define AP510_KDP_STREAM_H
@@ -41,13 +64,31 @@
 #endif
 
 /*
+ * Checkpoint assembly buffer.
+ *
+ * A checkpoint frame concatenates the last up-to-KDP_CHECKPOINT_DEPTH recorded
+ * frames (each at most KDP_STREAM_ARENA_BYTES, recorded without their trailing
+ * END_FRAME) and appends one END_FRAME + crc16. Sized for the worst case with
+ * one arena of headroom. The transport references this buffer without copying
+ * until the checkpoint frame has fully drained.
+ */
+#ifndef KDP_CHECKPOINT_MAX_BYTES
+#define KDP_CHECKPOINT_MAX_BYTES ((KDP_CHECKPOINT_DEPTH + 1U) * KDP_STREAM_ARENA_BYTES)
+#endif
+
+/*
  * Prepare the stream. `att_mtu` is the negotiated ATT MTU; the usable KDP
  * payload per notification is derived from it. Safe to call again on
  * re-connection, which resets counters and drops anything in flight.
  */
 void kdp_stream_init(uint16_t att_mtu);
 
-/* Re-derive chunk size after an MTU exchange. Drops any frame in flight. */
+/*
+ * Re-derive chunk size after an MTU exchange. Drops any frame in flight and
+ * schedules a CHECKPOINT on the next completed frame - kdp_stream_set_mtu is
+ * how the BLE layer signals a (re)connect, and the recovery contract wants one
+ * checkpoint immediately on connect, before live frames.
+ */
 void kdp_stream_set_mtu(uint16_t att_mtu);
 
 /*
@@ -70,6 +111,11 @@ kdp_encoder_t *kdp_stream_encoder(void);
 /*
  * Close the display list and hand it to the transport.
  *
+ * Appends END_FRAME + CRC-16, records the frame into the checkpoint history,
+ * and - if a checkpoint is due (every KDP_CHECKPOINT_INTERVAL frames, after a
+ * connect, or after kdp_stream_request_resync) - submits a CHECKPOINT frame
+ * that replays the recent history instead of a bare live frame.
+ *
  * Returns false when the frame overflowed its arena or the transport refused
  * it; either way the frame is discarded rather than partially sent. This is the
  * single point where a too-complex frame is turned into a dropped frame.
@@ -77,12 +123,26 @@ kdp_encoder_t *kdp_stream_encoder(void);
 bool kdp_stream_end_frame(void);
 
 /*
+ * Schedule a plain CHECKPOINT on the next completed frame. Used on (re)connect
+ * by kdp_stream_set_mtu; exposed for callers that want to force one.
+ */
+void kdp_stream_request_checkpoint(void);
+
+/*
+ * Schedule a CHECKPOINT|RESYNC on the next completed frame - the answer to a
+ * client RESYNC_REQUEST (KDP_V2.md §3.6). Call from the uplink path when the
+ * decoder reports a RESYNC_REQUEST control write.
+ */
+void kdp_stream_request_resync(void);
+
+/*
  * Pull the next chunk for transmission, typically from the BLE send path.
  *
- * The transport is not internally locked. On this firmware the render loop and
- * the BLE send both run from the main cooperative loop, so no locking is
- * needed; if that ever changes, this is the call to serialise against
- * kdp_stream_end_frame().
+ * Serialised against begin_frame/end_frame by the stream lock, so the chunk
+ * header (version, frame_seq, chunk_index, chunk_count, flags) and the payload
+ * are always read from one consistent frame and the arena it references is
+ * never re-encoded mid-chunk.  Safe to call from any task context; see
+ * src/kdp_lock.c.
  */
 bool kdp_stream_next_chunk(uint8_t *out, size_t capacity, size_t *length);
 
@@ -94,5 +154,19 @@ const kdp_transport_t *kdp_stream_transport(void);
 
 /* Frames abandoned because they did not fit their arena. */
 uint32_t kdp_stream_frames_overflowed(void);
+
+/* Live frames dropped rather than superseding an in-flight checkpoint. A
+ * non-zero, growing value is expected while a checkpoint drains (a checkpoint
+ * can take many connection events); it proves the recovery frame is being
+ * given priority over new pixels. */
+uint32_t kdp_stream_frames_dropped_for_checkpoint(void);
+
+/*
+ * Frames the transport was holding that nobody drained, and which were
+ * therefore abandoned to unblock the stream. Expected to climb slowly whenever
+ * the device runs with no subscriber; climbing while a client is connected and
+ * streaming means chunks are not reaching the notify path.
+ */
+uint32_t kdp_stream_frames_abandoned_undrained(void);
 
 #endif

@@ -27,6 +27,12 @@ include("${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake")
 add_library(ap510_wamr STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_include_directories(ap510_wamr PUBLIC
     "${WAMR_ROOT_DIR}/core/iwasm/include"
+    # platform/wasm/wamr/wamr_platform.c is the KIN-v2 line's: it allocates the
+    # WAMR heap from the NSX module's arena (nsx_mem.h) instead of the SDK's
+    # malloc, so the module's API headers must be on this target's path. The
+    # module is resolved through the NSX registry here (modules/), not the
+    # KIN-v2 line's vendored vendor/ tree.
+    "${CMAKE_CURRENT_LIST_DIR}/../modules/nsx-ambiq-sdk/modules/nsx-core/includes-api"
 )
 target_compile_options(ap510_wamr PRIVATE -w)
 target_link_libraries(ap510_wamr PUBLIC nsx::freertos)

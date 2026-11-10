@@ -1,0 +1,89 @@
+{
+  "scenario": "drop_stale",
+  "decoded_payload_bytes": [
+    1,
+    0,
+    0,
+    192,
+    4,
+    222,
+    173,
+    190,
+    239,
+    2,
+    20,
+    0,
+    20,
+    0,
+    60,
+    0,
+    60,
+    0,
+    0,
+    248,
+    231,
+    0,
+    0
+  ],
+  "decoded_payload_length": 23,
+  "ops": [
+    {
+      "op": "CLEAR",
+      "name": "0x01",
+      "opcode": 1,
+      "fields": {
+        "colour": 0
+      }
+    },
+    {
+      "op": "EXT",
+      "name": "0xc0",
+      "opcode": 192,
+      "fields": {
+        "opcode": 192,
+        "length": 4,
+        "data": "deadbeef"
+      }
+    },
+    {
+      "op": "RECT",
+      "name": "0x02",
+      "opcode": 2,
+      "fields": {
+        "x": 20,
+        "y": 20,
+        "w": 60,
+        "h": 60,
+        "colour": 63488
+      }
+    },
+    {
+      "op": "EXT",
+      "name": "0xe7",
+      "opcode": 231,
+      "fields": {
+        "opcode": 231,
+        "length": 0,
+        "data": ""
+      }
+    },
+    {
+      "op": "END_FRAME",
+      "name": "0x00",
+      "opcode": 0,
+      "fields": {}
+    }
+  ],
+  "frames": [
+    {
+      "seq": 1,
+      "chunks": 2,
+      "complete": 0
+    },
+    {
+      "seq": 2,
+      "chunks": 1,
+      "complete": 1
+    }
+  ]
+}

@@ -88,8 +88,9 @@
 #define TLS_VAR
 #endif
 
-// turn off printf, or map to am_util_stdio_printf
-#define printf(...)
+// GPU error messages are visible through the same stdio path as the rest of
+// the firmware (ITM/SWO). The previous define suppressed them entirely, which
+// made render-failure debugging needlessly hard.
 
 //
 // declaration of display controller interrupt callback function.

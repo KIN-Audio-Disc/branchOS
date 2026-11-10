@@ -1,11 +1,15 @@
 # Build systems and generated firmware
 /build*/
+ios/KDPKit/.build/
 out/
 CMakeUserPresets.json
 compile_commands.json
 *.elf
 *.axf
 *.bin
+# The kdp_v2 fixture containers are deterministic test INPUTS (the golden
+# .ppm are already tracked); the global *.bin above must not hide them.
+!tests/fixtures/kdp_v2/*.bin
 *.hex
 *.map
 *.lst
@@ -34,6 +38,12 @@ __pycache__/
 *.py[cod]
 
 # Editors and host files
+
+# pi harness runtime state (transcripts live in the OS tmpdir; these are in-repo)
+.pi/subagent-schedules/
+.pi/agent-memory/
+.pi/agent-memory-local/
+.pi/output/
 .DS_Store
 Thumbs.db
 .idea/
@@ -53,11 +63,20 @@ Thumbs.db
 # Local reference copy; download it from Ambiq when needed.
 /Apollo510-Lite-EVB-Quick-Start-Guide-v2.0.pdf
 
-# Generated module sources are reproducible from nsx.lock.
+# Personal memoir export; keep out of the repo (3 MB binary bloat).
+/docs/MEMOIRE_Andreas_Abbaszadeh_EXPORT.pdf
+
+# Presentation PDF; keep out of the repo (1 MB binary bloat).
+/KIN_PRESENTATION.pdf
+
+# Stale NSX module checkouts replaced by vendor/ during the vendor migration.
 /modules/ns-cmsis-nn/
 /modules/neuralspot-ble-sdk/
 /modules/nsx-ambiq-sdk/
 /modules/nsx-pmu-armv8m/
+
+# Ghidra project database is a local tool artifact; keep only text artifacts.
+/ghidra/ap510l_cm4.rep/
 
 # Ghidra project transients (session locks / decompiler temp files)
 /ghidra/*.lock
@@ -68,3 +87,16 @@ Thumbs.db
 # Kept on disk and in history; deliberately untracked so it stops
 # producing modified/deleted noise in every git status.
 ghidra/
+desktop/build/
+
+# OpenCode local tooling (agents are tracked; node_modules is not)
+.opencode/node_modules/
+.opencode/package.json
+.opencode/package-lock.json
+
+# Personal opencode configuration (agents/ are tracked; local prefs are not)
+/opencode.json
+
+# Generated WASM sketches (make sketch)
+*.wasm
+/.mcp.json

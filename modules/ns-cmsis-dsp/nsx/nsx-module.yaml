@@ -1,0 +1,67 @@
+schema_version: 1
+
+module:
+  name: nsx-cmsis-dsp
+  type: algorithm
+  version: "1.17.1"
+
+support:
+  ambiqsuite: true
+  zephyr: false
+
+summary: >-
+  CMSIS-DSP software library for Cortex-M and Cortex-A.
+  v1.17.1 with Helium/MVE-optimized kernels for Apollo5 SoCs.
+
+capabilities:
+  - cmsis_dsp
+  - audio_dsp
+  - fir_filtering
+  - fft
+  - biquad_filtering
+  - matrix_operations
+  - statistics
+  - mve_acceleration
+  - helium_acceleration
+
+use_cases:
+  - audio processing (FIR, IIR, biquad, FFT)
+  - sensor fusion and filtering
+  - voice preprocessing and feature extraction
+  - general-purpose DSP on Cortex-M55
+
+agent_keywords:
+  - cmsis-dsp
+  - ns-cmsis-dsp
+  - dsp
+  - audio
+  - fir
+  - fft
+  - biquad
+  - helium
+  - mve
+
+build:
+  cmake:
+    package: nsx_cmsis_dsp
+    targets:
+      - nsx::cmsis_dsp
+
+depends:
+  required:
+    - nsx-cmsis-core
+  optional: []
+
+compatibility:
+  boards:
+    - "*"
+  socs:
+    - apollo510
+    - apollo510b
+    - apollo510L
+    - apollo5b
+    - apollo330P
+  toolchains:
+    - arm-none-eabi-gcc
+    - armclang
+    - atfe

@@ -1,0 +1,6 @@
+# text_fallback
+# frame_bytes=33
+    84 FONT_FACE font=0 flags=4 weight=700 fallback=255 family=KIN Sans
+    06 TEXT x=12 y=200 font=0 size=24 colour=65535 bytes=7 text=KIN \xe2\x99\xab
+    00 END_FRAME
+# stream seq=1 chunks=1 complete=1

@@ -3,35 +3,24 @@
 ## `make setup` reports a version mismatch
 
 Run `make check-versions` and compare the result with
-`config/tool-versions.json`. Use the exact pinned Arm and NSX versions; subtle
-compiler or manifest differences can change generated files and binaries.
-
-## `nsx` is not found
-
-Install it with:
-
-```sh
-pipx install neuralspotx==0.7.8
-pipx ensurepath
-```
-
-Restart the shell and rerun `make setup`.
+`config/tool-versions.json`. Use the exact pinned Arm and host tool versions;
+subtle compiler differences can change generated files and binaries.
 
 ## CMake cannot find SDK or board files
 
-The generated module tree may not be synchronized. Run:
+The vendored SDK lives under `vendor/`. If the build cannot find it, the
+checkout may be incomplete — re-clone or restore `vendor/`, then run:
 
 ```sh
-make sync
 make configure
 ```
 
-Do not download or edit individual files inside `modules/`.
+Do not edit files inside `vendor/` directly.
 
 ## clangd cannot find headers
 
 Generate the compilation database with `make configure`, then restart clangd.
-Confirm `.clangd` points to `build/apollo510dL_evb`.
+Confirm `.clangd` points to `build/gcc-debug`.
 
 ## J-Link executables are not found
 
@@ -43,13 +32,13 @@ make JLINK_ROOT=/path/to/JLink setup-hardware
 
 ## The DFP flash algorithm is missing
 
-Install Ambiq Apollo DFP 1.5.4 and provide its pack root if necessary:
+Install Ambiq Apollo DFP 1.6.0 and provide its pack root if necessary:
 
 ```sh
 make ARM_PACK_ROOT=/path/to/pack/root setup-hardware
 ```
 
-The expected file is `Apollo_DFP/1.5.4/Flash/Apollo330P_510L.FLM`. A loader for
+The expected file is `Apollo_DFP/1.6.0/Flash/Apollo330P_510L.FLM`. A loader for
 the full Apollo510 is not interchangeable with the Lite device.
 
 ## Multiple probes were detected
@@ -65,9 +54,45 @@ This is a safety feature; the scripts will not choose a board arbitrarily.
 
 ## Flashing succeeds but no initial banner appears
 
-The SWO viewer attaches after programming and startup. Wait for the next uptime
-heartbeat. If none appears, check the 48 MHz TPIU setting, probe selection, and
-run `make PROBE=<serial> hil-test` for a bounded diagnostic.
+The RTT viewer attaches after programming and startup. Wait for the next uptime
+heartbeat. If none appears, check the probe selection, and run
+`make PROBE=<serial> hil-test` for a bounded diagnostic.
+
+## `ble-hil-test` fails with "missing SWO success markers: application, bluetooth"
+
+**Status (2026-08-08):** RESOLVED by the RTT migration (`57710fe`). Debug
+output moved from SWO/ITM to SEGGER RTT channel 0 (`debug_init()` in
+`src/debug.c`), and the HIL gates read RTT markers via `tools/rtt_log.py`.
+The historical SWO root cause is kept below for context.
+
+Root cause (verified 2026-08-07 with J-Link 1160003512 on the v1.4.0 image):
+
+- The app never enables SWO/ITM. `main()` calls only `am_bsp_low_power_init()`;
+  `am_bsp_debug_printf_enable()` is never called, and the BSP's
+  `g_ePrintInterface` defaults to `AM_BSP_PRINT_IF_NONE`. `printf()` output
+  therefore goes nowhere, so the SWO harness can never see the
+  `CMSIS-NN smoke test: PASS` or `[HIL] ... BLE advertising started` markers.
+- This predates the vendor migration (the pre-`4250fec` firmware had the same
+  `[HIL]` heartbeat code and no SWO enable), so the SWO stage of
+  `ble-hil-test` is broken-by-design on this repo lineage, not a regression.
+- Simply calling `am_bsp_debug_printf_enable()` at boot is NOT safe: it calls
+  `am_hal_dcu_swo_enable()`, which requires the Crypto block to be powered AND
+  idle (`PWRCTRL->DEVPWRSTATUS_b.PWRSTCRYPTO==1` && `CRYPTO->HOSTCCISIDLE`).
+  At early boot the power-up has not settled, the check fails, and the BSP
+  falls into `while(1)` — a hard boot hang (observed PC frozen at the SWO
+  enable path polling `0x4000C000`).
+- The HAL build historically excluded `am_hal_tpiu.c` ("CMSIS version
+  conflict"). With the current ARMCM55 CMSIS headers TPIU builds cleanly, so
+  the exclusion can be removed (done in CMakeLists.txt) — but that alone does
+  not enable SWO.
+
+**Why RTT instead of fixing SWO:** making SWO work would require powering the
+Crypto block and waiting for the status bit (or calling the BSP enable after
+the PMU settles) before `am_bsp_debug_printf_enable()`, plus a timeout instead
+of the BSP's `while(1)`. RTT is pure SRAM — no TPIU, no Crypto power gate, no
+`while(1)` — and is read directly by the J-Link. If RTT markers are missing,
+verify BLE bring-up with `make ble-controller-check` and the GDB counter reads
+described in `docs/BLE_BRINGUP_INVESTIGATION.md` section 11.
 
 ## Firmware does not boot
 
@@ -85,13 +110,15 @@ make
 make static-analysis
 ```
 
-## Can Cordio/BLE be enabled by adding a module?
+## Cordio/BLE is not in the image
 
-No. The vendored Cordio integration intentionally rejects Apollo510L because
-its IPC radio transport is not wired. Adding `nsx-cordio` or bypassing the
-compatibility gate will not produce a valid BLE firmware.
+BLE is part of the default build (`AP510_ENABLE_BLE=ON`). If it is absent,
+confirm the feature toggle in `CMakeLists.txt` and rebuild. A missing or
+incompatible CM4 controller (check `make ble-controller-check`) will cause the
+BLE task to report an init error at runtime while the rest of the firmware
+continues.
 
-## `radio_boot_status=2` with a type-3 v1.3 controller
+## `radio_boot_status=2` with a type-3 v1.4 controller
 
 The public Apollo510L transport maps RPMsg memory as write-back cacheable.
 OpenAMP must therefore be compiled with `VIRTIO_USE_DCACHE`; otherwise endpoint
@@ -110,7 +137,7 @@ If the same status remains after rebuilding, confirm the controller metadata:
 make ble-controller-check
 ```
 
-The installed type-3 v1.3 controller uses the `0x00594000..0x005fffff` layout
+The installed type-3 v1.4 controller uses the `0x00594000..0x005fffff` layout
 and retains the public system-request packet format.
 
 ## Clean rebuild
