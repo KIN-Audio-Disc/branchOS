@@ -15,7 +15,9 @@ and removed by the item named against them.
   below), `tools/check_symbols.py` OK, `tools/check_memory.py` OK (MRAM 11.9%,
   shared SRAM 82.4%), `tools/check_stack_usage.py` OK (largest frame 264 B).
 - `git diff --diff-filter=D --name-only HEAD` (staged vs A) is empty: no file,
-  directory or ref was deleted.
+  directory or ref was deleted. Against the KIN-v2 parent the set is two Ghidra
+  paths this line had already removed before the merge started — both directions
+  pasted under "The deletion set against each parent" below.
 
 ## Review pass (same day, second run)
 
@@ -61,8 +63,9 @@ not a preference; it is computed:
   CCITT-FALSE, poly 0x1021, init 0xFFFF, known answer `CRC16("123456789") ==
   0x29B1`.
 - `tests/vectors/kdp_v2_core.hex` (a verbatim copy of the kin-engines vector at
-  v0.5.0) ends `... 00 0b 14`: END_FRAME with CRC `0x140B`. Computed over bytes
-  `[6:]` of that vector: CCITT-FALSE **0x140B** (match), CRC-16/ARC **0x1930**
+  v0.5.0) ends `... 00 0b 14`: END_FRAME with CRC `0x140B`. Computed over the 84
+  payload bytes `[6:-3]` of that vector (header and END_FRAME+crc excluded):
+  CCITT-FALSE **0x140B** (match), CRC-16/ARC **0x1930**
   (no match). Over the whole buffer including the header: neither matches, which
   is what fixes the CRC boundary at the six-byte header.
 - The KIN-v2 line's `src/kdp_protocol.h`, `src/kdp_encoder.c`,
@@ -159,6 +162,40 @@ not removed:
 `ports/cordio/{ap510_ble_compat.c,nsx_ble_compat.h,wsf_os.c,wsf_timer.c}`,
 `src/{ble_peripheral.c,ble_peripheral.h,creative_runtime.c,creative_runtime.h,stdio_itm.c}`,
 `tests/{test_wsf_os.c,test_wsf_timer.c}`, `tools/hil_swo_test.py`.
+
+## The deletion set against each parent (the proof)
+
+Both directions, pasted rather than summarised, because "nothing is deleted" is a
+claim about a direction and only one direction was stated above:
+
+```
+$ git diff --diff-filter=D --name-only HEAD^1 HEAD     # vs this line (7aa5e93)
+                                                        # (no output: 0 paths)
+$ git diff --diff-filter=D --name-only HEAD^2 HEAD     # vs the KIN-v2 line (61d9114)
+ghidra/ap510l_cm4.gpr
+ghidra/read_lowmem_callback.jlink
+```
+
+Zero against this line. Two against the KIN-v2 line, and they are **not** a
+merge-resolution deletion — this merge removed nothing to make itself clean.
+Both paths are in the merge base (`77b59c5`), this line deleted all 25 paths
+under `ghidra/` 17 commits before its tip in `54be1e9` ("Stop tracking
+ghidra/ (reverse-engineering database, not source)", 25 deletions + the
+`.gitignore` rule now at `.gitignore:89` `ghidra/`), and the KIN-v2 line never
+touched either path after the base (`git diff --name-only 77b59c5 HEAD^2 --
+ghidra/ap510l_cm4.gpr ghidra/read_lowmem_callback.jlink` is empty; its other
+`ghidra/` edits are the CSV exports it added). Git's
+only-one-side-changed rule therefore applies A's deletion, exactly as it applies
+any other file this line deleted before the merge started. Their contents on the
+KIN-v2 side: `ap510l_cm4.gpr` is 0 bytes, `read_lowmem_callback.jlink` is 45.
+
+Kept deleted rather than restored deliberately: they are entries in a Ghidra
+project database, this line's `.gitignore` excludes `ghidra/`, and restoring
+25 binary RE files to satisfy a one-directional reading of "nothing is deleted"
+would put back a tree the owner removed on purpose. **Question for the owner:**
+if those two are wanted back, say so and they come back from
+`refs/preserve/kinv2/gyrfalcon-raster-merge` in one commit — it is not a merge
+side effect and nothing here depends on them.
 
 ## Superseded, with the item that removes each
 
