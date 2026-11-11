@@ -15,6 +15,7 @@ you are performing a specific task or need implementation detail.
 | [Boot sequence](BOOT.md) | You need what the device does between reset and a mounted catalogue, and which states continue rather than halt |
 | [Storage](STORAGE.md) | You are touching littlefs, the block vtable, geometry discovery, or the power-cut guarantees |
 | [Assets](ASSETS.md) | You are resolving an audio asset id to bytes, or provisioning a device with the catalogue and its audio |
+| [Port contract](PORTS.md) | You are adding or changing a platform port (storage, catalogue, art/audio store, audio output, transport) and need to know what proves it — or what the guest input ABI is |
 | [Gates](GATES.md) | You want to know what `make ci` proves, and — more usefully — what it does not |
 | [Catalogue and pack](../pica/docs/FORMAT_V2.md) | You are reading the `.pica` wire format the device mounts (the format lives in the library it belongs to) |
 | [Audio format](AUDIO.md) | You are implementing or debugging the decoder side: the AUDIO frame, the id rule, the refusals |

@@ -711,6 +711,33 @@ target_compile_definitions(test_asset_store PRIVATE
     CATALOG_AUDIO_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.audio.pack"
 )
 
+# The port contract (docs/PORTS.md): every entry point the document names, in
+# the six port headers, pinned at compile time (_Generic, so a rename or a
+# changed argument list fails this build), with one call per port so a removed
+# DEFINITION is an undefined symbol here rather than a document that lies later.
+# The seam vtables the document calls "the whole hardware boundary" are pinned
+# by member type and by sizeof. Behaviour is proved by the per-port tests the
+# document names (storage_lfs, catalog_mount, asset_store, i2s_ring,
+# aic3204_regs, miniBLE) — this target only keeps the names and seams honest.
+#
+# ble_mini_host is header-only on purpose: src/ble_mini_host.c is HAL-bound and
+# its bond store writes fixed MRAM addresses, so it has no host test yet
+# (docs/PORTS.md §8.1). Linking it here would prove the stubs, not the port.
+add_executable(test_port_contract
+    "${PROJECT_ROOT}/src/catalog_mount.c"
+    "${PROJECT_ROOT}/src/asset_store.c"
+    "${PROJECT_ROOT}/src/i2s_out.c"
+    "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/src/aic3204_i2c.c"
+    "${PROJECT_ROOT}/tests/host/test_port_contract.c"
+)
+target_link_libraries(test_port_contract PRIVATE host_littlefs)
+target_include_directories(test_port_contract PRIVATE "${PROJECT_ROOT}/src")
+if(AP510_PICA_INCLUDE_DIR)
+    target_include_directories(test_port_contract PRIVATE
+        "${AP510_PICA_INCLUDE_DIR}")
+endif()
+
 # The eMMC binding (src/storage_emmc.c) and the boot sequence that hangs off
 # it. The medium is a stub installed through kin_emmc_block_api_t, because a
 # workstation has no SDIO host; catalog_mount is linked in because the boot
@@ -756,6 +783,7 @@ set(HOST_TEST_TARGETS
     test_storage_nand_geometry
     test_storage_emmc
     test_asset_store
+    test_port_contract
     test_kin_input
     test_id3
     test_kin_catalog_format
@@ -933,3 +961,4 @@ kin_host_test(storage_powercut test_storage_powercut core)
 kin_host_test(storage_nand_geometry test_storage_nand_geometry core)
 kin_host_test(storage_emmc test_storage_emmc core)
 kin_host_test(asset_store test_asset_store core)
+kin_host_test(port_contract test_port_contract core)
