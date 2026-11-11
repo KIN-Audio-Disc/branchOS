@@ -53,7 +53,7 @@ overwrite or delete (`src/storage_lfs.h:100-104`).
 have IO at all (`OS_MODEL.md:19`, `:31`) and no allocation after init
 (`OS_MODEL.md:44`). What leafOS *does* own is one durable noun: the device save
 state, the `LK01` blob, which is 46 bytes in a 64-byte static scratch
-(`include/leafos/leafos_wasm.h:46-47`, authority row at `OS_MODEL.md:68`). The
+(`include/leafos/leafos_wasm.h:45-46`, authority row at `OS_MODEL.md:68`). The
 core hands those bytes out; persisting them is this port's job.
 
 **The binding.** One `kin_lfs_log_append` record per committed blob
@@ -82,6 +82,9 @@ is on the include path (`src/catalog_mount.h:65-98`); the host build puts
 configure line reports it:
 
     -- catalog_mount: cross-checking pica wire constants from .../kin-engines/pica/include
+
+Implementation: `src/catalog_mount.c` — the mount, the row decode and the string
+table, with no write path in it at all.
 
 **What leafOS expects.** leafOS never decodes a catalogue: it holds **ids**
 only, and "art and resources | `platform/` art store" is the authority row
@@ -144,8 +147,10 @@ register words `i2s_out_register_values` (`:175`) and `i2s_out_build_config`
 (`:185`), the four-function HAL boundary (`:196-211`), and the runtime
 `i2s_out_init`/`start`/`stop`/`write`/`dma_event`/`ready`/`queued_frames`/
 `free_frames`/`underruns`/`frames_silenced`/`half_buffer` (`:236-263`).
-Geometry is stated, not implied: 48 kHz, 2 channels, 16 bit (`:39-41`), a
-128-frame DMA half (`:46`), a 1024-frame application ring (`:50`).
+Implementation: `src/i2s_out.c` — the plan, the register words and the ring;
+the HAL vtable is the only hardware in it. Geometry is stated, not implied:
+48 kHz, 2 channels, 16 bit (`:39-41`), a 128-frame DMA half (`:46`), a
+1024-frame application ring (`:50`).
 
 **What leafOS expects.** Audio is a port and `leafOS` has no audio at all: its
 `HAL ports` row lists `port_audio_push` among ports for which "no such module
@@ -261,7 +266,7 @@ stream at two different boundaries, and the sketch boundary is the export set.**
 | Claim | Evidence |
 | --- | --- |
 | The **sketch** receives gestures as exports, and that is leafOS's contract, not the template's preference | `leafos/runtime/README.md:15` ("Deliver input — queued events drain in order immediately before `draw`; gestures arrive as **exports** (`on_rotate`/`on_tap`/`on_hold`)"), `leafos/docs/ABI.md:21-31` (the lifecycle table), `leafos/docs/ABI.md:33-41` ("Why input is exports, not imports": imports resolve at instantiation, so a new import breaks every shipped sketch; an absent export is skipped), `leafos/docs/OS_MODEL.md:16-18` (the layer diagram: `sketch … imports = op table (generated) ▲ exports = setup/draw/on_*`) |
-| `lk_wasm_event` is the **core module's** export, consumed by its *host* — not the sketch's ABI | `leafos/include/leafos/leafos_wasm.h:63-71` ("the freestanding wasm bridge surface … the export list is minimal: tick / input in; framebuffer / cost out"), its implementation at `leafos/src/wasm_bridge.c:172-180` (queues an `lk_event` for the next tick), and the only callers in the tree are hosts: `leafos/tests/leafos.test.mjs:845` (`wasm.lk_wasm_event(EV_ROTATE, 1, 0, 0)`) and `leafos/apps/store/src/lib/leafos/panelHost.ts` (the browser's sole wasm owner, `LEAFOS.md:38`) |
+| `lk_wasm_event` is the **core module's** export, consumed by its *host* — not the sketch's ABI | `leafos/include/leafos/leafos_wasm.h:14-15` ("The export list is minimal on purpose: tick / input in, framebuffer / cost out"), its declaration at `:63-72` (`lk_wasm_init` + `lk_wasm_event` as `LK_WASM_EXPORT`), its implementation at `leafos/src/wasm_bridge.c:172-180` (queues an `lk_event` for the next tick), and every call site in the tree is a host harness: `leafos/tests/leafos.test.mjs:845` (`wasm.lk_wasm_event(EV_ROTATE, 1, 0, 0)`), `:2082`, `leafos/tests/leafos-wasm-parity.test.mjs:186`, `leafos/tests/leafos-dashboard.test.mjs:47` — no sketch and no `leafos/src/` module calls it. (`LEAFOS.md:38` advertises a browser host at `apps/store/src/lib/leafos/panelHost.ts`; that path is not in the leafos tree today — `apps/` holds only a README — so it is named as leafOS's own doc claim, not counted as evidence here.) |
 | The `LK_EV_*` codes carry **kernel meaning**, which the sketch contract says must not reach a sketch | `leafos/include/leafos/leafos_core_events.h:27-78`: `LK_EV_TAP`'s `a` is a *target id* (0 toggles the transport, 1 next screen, 2 previous), `LK_EV_LONGPRESS`'s `a` is the same target id — and `leafos/docs/ABI.md:37-39`: "gesture *meaning* stays the sketch's business, never the kernel's". Handing `LK_EV_*` to a sketch would hand it the kernel's meaning. |
 | The template already implements and tests the export set on a real host | `platform/wasm/player_api.h:24-54` (the export set + the optionality rule), `platform/web/host.js:159-169` (resolve by name, skip when absent), `platform/web/host.test.mjs:296-310` (a sketch implementing all three is called; the assertions are `1000+steps`, `2000`, `3000`), `:425-432` (a sketch implementing none loads and runs) |
 | The KDP wire vocabulary is compatible with host-side classification, which is what the export set needs | `src/kdp_uplink.h:37-57`: the client sends an **absolute** encoder position and discrete button events; `src/kin_input.h:18-22` and `:165-166` hold that state. Nothing on the wire is a classified gesture — the classification is the device's, which is exactly the split leafOS's own host makes (`leafos/host/sim_input.h:84-104`: `LK_EV_TAP` / hold derived from press level) |

@@ -11,9 +11,13 @@
  *   1. every entry point the document names is DECLARED with the signature the
  *      document quotes — a compile-time _Generic check, so a signature change
  *      fails the build of this file;
- *   2. every entry point is DEFINED in the object that implements the port —
- *      the runtime block calls one cheap, pure function per port, which is what
- *      forces the link (a removed definition is an undefined symbol here);
+ *   2. the object that implements the port is on this target's link line, and
+ *      the runtime block calls one cheap, pure function per port, so a removed
+ *      *definition of a function this file calls* is an undefined symbol here
+ *      rather than a document that lies later. The entry points that are not
+ *      called are pinned at COMPILE time only: delete a definition and keep its
+ *      declaration and this target still builds — that port's own test is what
+ *      catches it, which is why docs/PORTS.md names one per port (§0);
  *   3. the seam vtables the document calls "the whole hardware boundary" have
  *      exactly the members it names, and nothing else (`sizeof` pin);
  *   4. the constants the document quotes (paths, identity, geometry, format
