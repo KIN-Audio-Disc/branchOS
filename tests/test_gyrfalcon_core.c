@@ -176,9 +176,9 @@ static void test_argb8888_from_rgb565_exhaustive(void) {
         unsigned int g8 = (g6 << 2) | (g6 >> 4);
         unsigned int b8 = (b5 << 3) | (b5 >> 2);
         assert(((argb >> 24) & 0xFFU) == 0xFFU); /* A == 0xFF */
-        assert(((argb >> 16) & 0xFFU) == r8);   /* R in bits 23..16 */
-        assert(((argb >> 8) & 0xFFU) == g8);    /* G in bits 15..8 */
-        assert((argb & 0xFFU) == b8);           /* B in bits 7..0 */
+        assert(((argb >> 16) & 0xFFU) == r8);    /* R in bits 23..16 */
+        assert(((argb >> 8) & 0xFFU) == g8);     /* G in bits 15..8 */
+        assert((argb & 0xFFU) == b8);            /* B in bits 7..0 */
         /* Rotate-right consistency with the RGBA form. */
         assert(argb == ((rgba >> 8) | 0xFF000000U));
     }

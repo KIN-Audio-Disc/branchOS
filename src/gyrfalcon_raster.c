@@ -350,13 +350,11 @@ void gfx_raster_fill_circle(gfx_painter_t *painter, int32_t cx, int32_t cy, int3
      * (additionally in int64 so extreme centres cannot wrap). Clamping
      * to the canvas changes no pixel: put_px clips there anyway. */
     y0 = (int64_t)cy - (int64_t)r < 0 ? 0 : (int64_t)cy - (int64_t)r;
-    y1 = (int64_t)cy + (int64_t)r + 1 > (int64_t)painter->fb.height
-               ? (int64_t)painter->fb.height
-               : (int64_t)cy + (int64_t)r + 1;
+    y1 = (int64_t)cy + (int64_t)r + 1 > (int64_t)painter->fb.height ? (int64_t)painter->fb.height
+                                                                    : (int64_t)cy + (int64_t)r + 1;
     x0 = (int64_t)cx - (int64_t)r < 0 ? 0 : (int64_t)cx - (int64_t)r;
-    x1 = (int64_t)cx + (int64_t)r + 1 > (int64_t)painter->fb.width
-               ? (int64_t)painter->fb.width
-               : (int64_t)cx + (int64_t)r + 1;
+    x1 = (int64_t)cx + (int64_t)r + 1 > (int64_t)painter->fb.width ? (int64_t)painter->fb.width
+                                                                   : (int64_t)cx + (int64_t)r + 1;
     for (py = (int32_t)y0; (int64_t)py < y1; ++py) {
         int64_t px;
         /* |px - cx| <= r keeps in_arc's doubled gutter inside int64 for

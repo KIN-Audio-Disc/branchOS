@@ -432,8 +432,7 @@ static void assert_frame_matches_vector(const char *path, void (*scene)(kdp_enco
     assert(length == got);
     for (i = 0U; i < length; ++i) {
         if (buffer[i] != wanted[i]) {
-            printf("%s: mismatch at byte %zu: got %02x want %02x\n", path, i, buffer[i],
-                   wanted[i]);
+            printf("%s: mismatch at byte %zu: got %02x want %02x\n", path, i, buffer[i], wanted[i]);
             assert(buffer[i] == wanted[i]);
         }
     }

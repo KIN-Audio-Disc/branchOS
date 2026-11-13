@@ -99,8 +99,12 @@ static int from_lfs(int status) {
         return KIN_ASSET_ERR_NOFS;
     case KIN_LFS_ERR_SMALL:
         return KIN_ASSET_ERR_BUFFER;
+    /* Two LFS failures collapse to one asset failure on purpose: a TYPE mismatch
+     * means "this is not the asset you asked for", which is the same answer a
+     * caller gets for a missing one. Written as adjacent labels rather than two
+     * identical branches, which reads as the single decision it is (and is what
+     * clang-tidy's bugprone-branch-clone asks for). */
     case KIN_LFS_ERR_NOENT:
-        return KIN_ASSET_ERR_NOENT;
     case KIN_LFS_ERR_TYPE:
         return KIN_ASSET_ERR_NOENT;
     case KIN_LFS_ERR_RANGE:

@@ -38,11 +38,11 @@ static void test_single_chunk_frame_is_final_immediately(void) {
 
     assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
     assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
-    assert(chunk[0] == (uint8_t)KDP_VERSION);  /* v2 wire version */
-    assert(chunk[2] == 0U);                    /* chunk_index */
-    assert(chunk[3] == 1U);                    /* chunk_count, one chunk */
-    assert(chunk[4] == KDP_CHUNK_FLAG_FINAL);  /* flags (live frame) */
-    assert(chunk[5] == 0U);                    /* reserved */
+    assert(chunk[0] == (uint8_t)KDP_VERSION); /* v2 wire version */
+    assert(chunk[2] == 0U);                   /* chunk_index */
+    assert(chunk[3] == 1U);                   /* chunk_count, one chunk */
+    assert(chunk[4] == KDP_CHUNK_FLAG_FINAL); /* flags (live frame) */
+    assert(chunk[5] == 0U);                   /* reserved */
     assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], frame, sizeof frame) == 0);
 
     assert(!kdp_transport_busy(&transport));

@@ -231,7 +231,7 @@ static bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload, siz
         break;
     case KDP_V2_OP_CIRCLE:
     case KDP_V2_OP_CLIP:
-    case KDP_V2_OP_ELLIPSE: /* i16 cx, cy - u16 rx, ry */
+    case KDP_V2_OP_ELLIPSE:  /* i16 cx, cy - u16 rx, ry */
     case KDP_V2_OP_PEN_RECT: /* i16 x, y - u16 w, h */
         length = 8U;
         break;

@@ -1132,7 +1132,11 @@ class BleHostFixedTests(unittest.TestCase):
     def test_no_ble_host_selection_knob(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertNotRegex(makefile, r"^BLE_HOST", "no host-selection knob: the transport is decided, not configured")
+        self.assertNotRegex(
+            makefile,
+            r"^BLE_HOST",
+            "no host-selection knob: the transport is decided, not configured",
+        )
         self.assertNotIn("AP510_BLE_HOST", cmake, "no host-selection option in CMake")
 
     def test_cordio_is_a_reference_driver_behind_an_off_option(self):
@@ -1140,7 +1144,7 @@ class BleHostFixedTests(unittest.TestCase):
         self.assertRegex(
             cmake,
             r'option\(AP510_ENABLE_BLE\s+"[^"]*"\s+OFF\s*\)',
-            "the reference Cordio host must stay opt-in and default OFF (owner decision 2026-11-13)",
+            "the reference Cordio host stays opt-in, default OFF (owner, 2026-11-13)",
         )
 
     def test_the_shipped_transport_is_minible(self):

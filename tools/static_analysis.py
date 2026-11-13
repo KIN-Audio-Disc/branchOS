@@ -9,7 +9,6 @@ import pathlib
 import shlex
 import subprocess
 import sys
-import tempfile
 
 
 def compiler_system_includes(compiler):
@@ -157,7 +156,12 @@ def main():
             [
                 clang_tidy,
                 "-p",
-                str(database_dir),
+                # clang-tidy's -p is the DIRECTORY holding compile_commands.json;
+                # `database` is the file, so its parent is the argument. This said
+                # `database_dir`, a name that never existed here — F821, so the row
+                # raised NameError on every run and `static-analysis` has never
+                # analysed anything since the 11-09 merge.
+                str(database.parent),
                 "--warnings-as-errors=*",
                 *system_arguments,
                 f"-header-filter={root}/src/",

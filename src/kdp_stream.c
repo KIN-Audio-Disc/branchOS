@@ -347,10 +347,9 @@ bool kdp_stream_end_frame(void) {
              * six-byte header (KDP_V2.md section 3.1) instead of two, and it is
              * what makes the recorded history a replayable ops prefix.
              */
-            const size_t full_length =
-                (encoded_length > (size_t)KDP_FRAME_HEADER_SIZE)
-                    ? (encoded_length - (size_t)KDP_FRAME_HEADER_SIZE)
-                    : 0U;
+            const size_t full_length = (encoded_length > (size_t)KDP_FRAME_HEADER_SIZE)
+                                           ? (encoded_length - (size_t)KDP_FRAME_HEADER_SIZE)
+                                           : 0U;
             const size_t core_length =
                 (full_length >= 3U) ? (full_length - 3U) : 0U; /* frame ops, no END_FRAME */
             const uint8_t *payload =

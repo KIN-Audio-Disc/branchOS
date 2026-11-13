@@ -417,10 +417,8 @@ static unsigned lattice_disc_count(int r) {
  * smaller than stated, and the decision is unchanged: engine wins.
  */
 static void test_disc_r2_pixel_centre(void) {
-    static const unsigned engine_counts[9] = {0U,  4U,  12U, 32U, 52U,
-                                              80U, 112U, 156U, 208U};
-    static const unsigned lattice_counts[9] = {1U,  5U,  13U, 29U, 49U,
-                                               81U, 113U, 149U, 197U};
+    static const unsigned engine_counts[9] = {0U, 4U, 12U, 32U, 52U, 80U, 112U, 156U, 208U};
+    static const unsigned lattice_counts[9] = {1U, 5U, 13U, 29U, 49U, 81U, 113U, 149U, 197U};
     int r;
 
     for (r = 0; r <= 8; ++r) {
