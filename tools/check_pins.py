@@ -82,12 +82,15 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="73564e50021d2f8fcab8e5d83d0611d7959690f7",
+        commit="0c490d6d108e68e3e7fae3e7d90ed152e3788860",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
             "untagged; the nearest is gyrfalcon-v0.9.0-17-g73564e5, "
-            "which is a git describe, not a tag on this commit"
+            "which is a git describe, not a tag on this commit. The move to "
+            "0c490d6 is the one that turned gyrfalcon's two unreachable "
+            "vertex-count guards into _Static_asserts, which is what lets the "
+            "renderer compile for cortex-m55 at all"
         ),
     ),
 ]

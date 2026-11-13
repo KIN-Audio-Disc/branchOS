@@ -171,6 +171,20 @@
  * so the copy is required; it is a bounded stack frame, never an allocation. */
 #define GFX_OPS_TEXT_CAP 255
 
+/* The vertex buffers in this file are sized for the WHOLE domain of the wire's
+ * u8 count, so a count can never exceed them and a runtime bound check is dead
+ * code. It used to be written as one anyway, on purpose, so a cap that moved
+ * below the field's domain would still be enforced — and that is exactly what
+ * made gyrfalcon uncompilable for ARM: GCC proves the comparison always false
+ * under -Wtype-limits (inside -Wextra) and this tree is -Werror. AppleClang did
+ * not warn, so the host gate never saw it and only a cross build did.
+ *
+ * Keeping the guarantee and dropping the dead branch: if either cap ever moves
+ * below the field's domain, THIS FILE STOPS COMPILING, on every target, which is
+ * a louder and earlier failure than a refusal an op could only reach in theory. */
+_Static_assert(C_POLY_MAX_VERTICES >= 255U, "C_POLY_MAX_VERTICES must cover the whole u8 vertex-count domain (the polygon buffer is sized for it)");
+_Static_assert(C_CURVE_MAX_POINTS >= 255U, "C_CURVE_MAX_POINTS must cover the whole u8 point-count domain (the curve buffer is sized for it)");
+
 typedef struct {
   uint8_t opcode;
   uint8_t supported;
@@ -1067,10 +1081,14 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
      *
      * The copy is bounded by C_POLY_MAX_VERTICES, which is the u8 count's
      * whole domain, so this stack frame is exactly as big as the wire can
-     * describe and no bigger. The explicit `count > cap` guard is kept anyway:
-     * it is the one place the bound is enforced if the row's cap ever moves
-     * below the field's domain, and it refuses the op WHOLE rather than
-     * truncating it to the first n vertices.
+     * describe and no bigger. A runtime `count > cap` guard used to stand here,
+     * kept on purpose so the bound would be enforced if the cap ever moved below
+     * the field's domain. It could not fire and no compiler will keep it: GCC
+     * proves it dead under -Wtype-limits (inside -Wextra) and this tree is
+     * -Werror, which made the whole renderer uncompilable for ARM. The intent is
+     * preserved, and strengthened, by the static assertion at the top of this
+     * file: a cap below the field's domain is now a BUILD failure rather than a
+     * branch nobody can reach.
      *
      * The gates, counted and named in this order (no pixel moves for any of
      * them, and the frame keeps running):
@@ -1081,7 +1099,7 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
      *    gate, not a verb refusal, because the count is the op's own structure
      *    (the same reason a width-0 stroke is a skip, not a zero-thickness
      *    draw).
-     *  - count > cap: see above.
+     *  - count > cap: impossible, by construction (static_assert, file top).
      *
      * Everything else is the verb's: a collinear vertex list draws nothing
      * because c_polygon says a polygon with no interior has none, and the
@@ -1101,10 +1119,6 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     }
     if (count < 3U) {
       *why = "polygon: fewer than 3 vertices has no interior";
-      return 0;
-    }
-    if ((int)count > C_POLY_MAX_VERTICES) {
-      *why = "polygon: vertex count is past C_POLY_MAX_VERTICES";
       return 0;
     }
     for (i = 0; i < (int)count; ++i) {
@@ -1128,7 +1142,9 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
      * wire records of i16 x + i16 y copied field by field from
      * GFX_OP_CURVE_PAYLOAD - never a fixed size, never a cast at the buffer.
      * C_CURVE_MAX_POINTS is the u8 count's whole domain, so this stack frame is
-     * exactly as big as the wire can describe.
+     * exactly as big as the wire can describe — and the static assertion at the
+     * top of this file is what keeps that true, because a runtime comparison
+     * against it is dead code that -Werror refuses (see the polygon note).
      *
      * The verb does the geometry and the fill (c_curve tessellates, then hands
      * the vertex list to c_polygon), which is the whole point of the op: the
@@ -1165,10 +1181,6 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     }
     if (!c_pen_fill_enabled(c)) {
       *why = "no fill pen is set: a fill-driven op draws nothing (no_fill)";
-      return 0;
-    }
-    if ((int)count > C_CURVE_MAX_POINTS) {
-      *why = "curve: point count is past C_CURVE_MAX_POINTS";
       return 0;
     }
     for (i = 0; i < (int)count; ++i) {

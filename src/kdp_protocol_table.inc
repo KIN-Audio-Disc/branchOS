@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * 73564e50021d2f8fcab8e5d83d0611d7959690f7 (third_party/PINS.json), and from nothing
+ * 0c490d6d108e68e3e7fae3e7d90ed152e3788860 (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   gyrfalcon/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: 73564e50021d - 40 wire ops.
+ * Pin: 0c490d6d108e - 40 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is

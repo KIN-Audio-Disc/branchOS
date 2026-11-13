@@ -185,12 +185,12 @@
     },
     "kin-engines": {
       "repo": "https://github.com/two1zero3/kin-engines.git",
-      "commit": "73564e50021d2f8fcab8e5d83d0611d7959690f7",
+      "commit": "0c490d6d108e68e3e7fae3e7d90ed152e3788860",
       "tag": null,
       "vendoredAt": "third_party/kin-engines",
       "fileCount": 406,
       "manifest": {
-        "sha256": "6cf0c05b4082a874261f1992a070b98d96c8b7d264cd8b51891d623691edd3df",
+        "sha256": "c02258b1579696904df12a59f5cebd9c603f630861716a35548c122bd90888df",
         "lines": [
           "ddad34fef392ff5097bb81b81024781afbe49bc6  .github/workflows/gates.yml",
           "c8e73a58bbe1f696d517c44e74a0e79d230a6d34  .gitignore",
@@ -251,7 +251,7 @@
           "60cb8d36a3f09f38a7d05705440efb830373e181  gyrfalcon/src/ctext.c",
           "ede1cd2d1f824702c3f0d095ac299b036b976e8f  gyrfalcon/src/font_6x8.c",
           "7d7fab8397f261ea1b37bfa3b4220e81ca1f0920  gyrfalcon/src/hash.c",
-          "36af67dda540544a05e664a1a15965b14aebace6  gyrfalcon/src/ops_exec.c",
+          "9cf82b05426018c3cd4bf4d834fcb4a61975c051  gyrfalcon/src/ops_exec.c",
           "fe7881f46b7b9a98806e6d313abe7ec80be18487  gyrfalcon/src/ops_wire.c",
           "472dae7940532de23bc5dec72a7bb2b722a41fae  gyrfalcon/src/prims_curve.c",
           "d299c814f10549acb0a1a5113f5310345690125a  gyrfalcon/src/prims_disc.c",
@@ -600,7 +600,7 @@
           "5bb8faee792b5349621de474b5899bdda3751b17  weaver/tests/test_queue.c"
         ]
       },
-      "tagNote": "untagged; the nearest is gyrfalcon-v0.9.0-17-g73564e5, which is a git describe, not a tag on this commit"
+      "tagNote": "untagged; the nearest is gyrfalcon-v0.9.0-17-g73564e5, which is a git describe, not a tag on this commit. The move to 0c490d6 is the one that turned gyrfalcon's two unreachable vertex-count guards into _Static_asserts, which is what lets the renderer compile for cortex-m55 at all"
     }
   }
 }
