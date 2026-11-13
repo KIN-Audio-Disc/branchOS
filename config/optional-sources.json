@@ -57,6 +57,6 @@
         "transition_engine.c": "carried in by the 2026-11-09 merge and not in the default image, and not behind any flag: a pre-port source or a feature still to be wired. Naming it here is the record that it is deliberate, not forgotten.",
         "trim_engine.c": "carried in by the 2026-11-09 merge and not in the default image, and not behind any flag: a pre-port source or a feature still to be wired. Naming it here is the record that it is deliberate, not forgotten.",
         "usb_cdc.c": "carried in by the 2026-11-09 merge and not in the default image, and not behind any flag: a pre-port source or a feature still to be wired. Naming it here is the record that it is deliberate, not forgotten.",
-        "usb_msc.c": "carried in by the 2026-11-09 merge and not in the default image, and not behind any flag: a pre-port source or a feature still to be wired. Naming it here is the record that it is deliberate, not forgotten."
+        "usb_msc.c": "AP510_ENABLE_USB_MSC=ON (default OFF): the littlefs partition exported as a USB mass-storage drive (src/usb_msc.h). Its LUN geometry comes from src/usb_medium.c, which reads the one derivation in src/storage_emmc.c; the TinyUSB device stack is linked from third_party/tinyusb by the same option. This is the delivery path tools/provision_emmc.py writes a provisioned image through. The `library` task runs the ownership handshake (usb_medium_service) whether or not this is compiled \u2014 without it the handshake has no host to hand the medium to."
     }
 }

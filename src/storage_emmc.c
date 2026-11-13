@@ -7,13 +7,19 @@
  *      calls — init, read, write, erase. On the firmware target the API is the
  *      NSX `nsx-emmc` module; on a host build it is a stub the test installs.
  *      That split is the only #if in the file.
- *   2. the geometry: discovered from the medium at bind time, never assumed,
- *      and handed to littlefs through `kin_blockdev_io_t`. A medium that
- *      cannot state a usable geometry is refused here; a geometry this build's
- *      static caches cannot serve is refused by `kin_lfs_mount`, and both
- *      refusals are named statuses rather than a clamp.
+ *   2. the geometry: ONE derivation (`derive_geometry` below), from what the
+ *      medium reported at bind time and the layout options in
+ *      src/storage_emmc.h. A medium that cannot state a usable geometry is
+ *      refused here; a geometry this build's static caches cannot serve is
+ *      refused by `kin_lfs_mount`, and both refusals are named statuses rather
+ *      than a clamp. The result is read — never recomputed — by
+ *      src/usb_medium.c, which is what the USB LUN and the host provisioner
+ *      see, so the filesystem, the LUN and the image on the card are the same
+ *      four numbers.
  *   3. the boot sequence: bind, mount, open `/catalog.pica`, mount the pack.
  *      Every failure in it leaves the device bootable with the catalog absent.
+ *      `kin_storage_boot_mount`/`kin_storage_boot_unmount` are steps 2-3 on
+ *      their own, for the USB ownership handshake (src/usb_medium.h).
  *
  * Why the translation is exact, and why it can be this thin: littlefs only ever
  * calls `read`/`prog` with an offset and a length that are whole multiples of
@@ -32,6 +38,8 @@
 #include "storage_emmc.h"
 
 #include <stddef.h>
+
+#include "usb_medium.h"
 
 /* ---- status ---- */
 
@@ -202,6 +210,10 @@ const kin_emmc_block_api_t *kin_storage_emmc_api(void) {
  *               reports, rounded DOWN to a whole number of littlefs blocks. A
  *               card smaller than the build expected shrinks the filesystem
  *               instead of reading past its end; the remainder is not ours.
+ *               On this board the medium reports no capacity at all
+ *               (nsx-emmc leaves `block_count` at 0), so the option IS the
+ *               capacity — which the boot report and src/usb_medium.h say out
+ *               loud rather than presenting as a measurement.
  *
  * The checks here are the ones only the binding can make: a logical block too
  * small for littlefs' ctz arithmetic, a medium capacity that overflows the
@@ -450,8 +462,6 @@ static uint32_t boot_catalog_capacity(void *ctx) {
 }
 
 int kin_storage_boot(kin_storage_boot_t *boot) {
-    kin_blockdev_io_t blockdev;
-    kin_catalog_io_t io;
     int rc;
 
     if (boot == NULL) {
@@ -475,13 +485,58 @@ int kin_storage_boot(kin_storage_boot_t *boot) {
      * is no catalog, and the runtime has other things to do (docs/BOOT.md §4). */
     boot->bind_status = kin_storage_emmc_bind(&boot->dev);
     if (boot->bind_status != KIN_EMMC_OK) {
+        /* Nothing is registered as the live boot state: a medium that did not
+         * bind must not be handed to a host either. */
         return KIN_EMMC_OK;
     }
+
+    /* The medium is up, so this boot state IS the live medium from here on:
+     * src/usb_medium.c answers the geometry questions and runs the ownership
+     * policy against exactly this struct (src/usb_medium.h). */
+    usb_medium_live_set(boot);
+
+    /* 2 and 3. */
+    rc = kin_storage_boot_mount(boot);
+    return rc;
+}
+
+int kin_storage_boot_mount(kin_storage_boot_t *boot) {
+    kin_blockdev_io_t blockdev;
+    kin_catalog_io_t io;
+    int rc;
+
+    if (boot == NULL) {
+        return KIN_EMMC_ERR_ARG;
+    }
+
+    /* Mount, never stack: the caches hold one image, so a second mount over a
+     * live one would fail KIN_LFS_ERR_BUSY. This is also the path the USB
+     * ownership policy takes when it puts the filesystem back after a host let
+     * go of the medium (src/usb_medium.c), which is why the guard is here and
+     * not only in kin_storage_boot. */
+    if (boot->catalog_mounted != 0) {
+        kin_catalog_unmount(&boot->catalog);
+    }
+    boot->catalog_mounted = 0;
+    if (boot->fs_mounted != 0) {
+        kin_lfs_unmount(&boot->fs);
+    }
+    boot->fs_mounted = 0;
+    boot->catalog_bytes = 0u;
+    boot->fs_status = KIN_LFS_ERR_NOFS;
+    boot->catalog_status = KIN_CATALOG_ERR_UNMOUNTED;
+
+    if (boot->dev.bound == 0 || boot->dev.api == NULL) {
+        boot->bind_status = KIN_EMMC_ERR_UNBOUND;
+        return KIN_EMMC_ERR_UNBOUND;
+    }
+
     rc = kin_storage_emmc_blockdev(&boot->dev, &blockdev);
     if (rc != KIN_EMMC_OK) {
         boot->bind_status = rc;
-        return KIN_EMMC_OK;
+        return rc;
     }
+    boot->bind_status = KIN_EMMC_OK;
 
     /* 2. the image. Mount only: no format, no repair. A corrupt image is
      * KIN_LFS_ERR_CORRUPT and the device boots with no catalog rather than
@@ -494,11 +549,8 @@ int kin_storage_boot(kin_storage_boot_t *boot) {
     boot->fs_mounted = 1;
 
     /* 3. the pack. `KIN_LFS_ERR_NOENT` means the image mounted but no catalog
-     * was ever written into it. Nothing in this tree can write one yet —
-     * kin_lfs_catalog_write has no caller outside the host tests — so on a card
-     * that has never been provisioned step 2 fails first (a blank card has no
-     * littlefs superblock) and this branch is reached only once a provisioning
-     * pass exists (docs/BOOT.md §4.1). */
+     * was ever written into it — the state a blank card is in until
+     * tools/provision_emmc.py has written one (docs/ASSETS.md §4). */
     boot->fs_status = kin_lfs_catalog_size(&boot->fs, &boot->catalog_bytes);
     if (boot->fs_status != KIN_LFS_OK) {
         boot->catalog_bytes = 0u;
@@ -520,7 +572,7 @@ int kin_storage_boot(kin_storage_boot_t *boot) {
     return KIN_EMMC_OK;
 }
 
-void kin_storage_boot_release(kin_storage_boot_t *boot) {
+void kin_storage_boot_unmount(kin_storage_boot_t *boot) {
     if (boot == NULL) {
         return;
     }
@@ -532,5 +584,14 @@ void kin_storage_boot_release(kin_storage_boot_t *boot) {
         kin_lfs_unmount(&boot->fs);
         boot->fs_mounted = 0;
     }
+    boot->catalog_bytes = 0u;
+}
+
+void kin_storage_boot_release(kin_storage_boot_t *boot) {
+    if (boot == NULL) {
+        return;
+    }
+    kin_storage_boot_unmount(boot);
     kin_storage_emmc_release(&boot->dev);
+    usb_medium_live_clear(boot);
 }

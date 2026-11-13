@@ -177,24 +177,102 @@ kin_provision: image capacity 58413056 B (derived; use --bytes to override)
 kin_provision: image at build/provision-demo/pack.img (58413056 B), 57361046 B read back and compared byte for byte
 ```
 
+That run let the capacity be derived (58,413,056 B, just over the content); the
+delivery path does not — it passes `--bytes` from the build's geometry so the
+image is exactly the partition (§4.1).
+
 2.4 s on this host for 56.7 MB of audio. Two numbers fall out of that, and both
 matter to the firmware:
 
-* **the partition has to hold 56.7 MB of audio.** `KIN_EMMC_PARTITION_BYTES`
-  defaults to 4 MiB (`src/storage_emmc.h`), which holds the pack and the log and
-  *not* the shipped ten assets. A card provisioned with this set needs at least
-  58,413,056 B, i.e. `-DKIN_EMMC_PARTITION_BYTES=58413056` (the image size, a
-  whole number of 4 KiB blocks: 14,261). With the 4 MiB default every asset
-  lookup is `KIN_ASSET_ERR_NOENT`, which is the honest answer to "the bytes are
-  not on this card", not a bug.
+* **the partition has to hold 56.7 MB of audio.** The ten assets are
+  56,683,742 B and their content — pack, manifest, audio — is 57,361,046 B, so
+  the partition must be at least that. `KIN_EMMC_PARTITION_BYTES`
+  (`src/storage_emmc.h`) therefore defaults to **67,108,864 B = 64 MiB = 16,384
+  littlefs blocks**, an eighth of the fitted 8 Gbit card, which holds that
+  content with room for the log and a second pack. The 4 MiB it used to be held
+  the pack and the log and *not* the shipped ten assets, so a card provisioned
+  with this set answered every asset lookup with `KIN_ASSET_ERR_NOENT` — the
+  honest answer to "the bytes are not on this card", which is why the default
+  moved rather than the content shrinking. The knob is a CMake option, not a
+  source edit: `-DAP510_EMMC_PARTITION_BYTES=<n>` (§4.1).
 * **the manifest is 416 bytes for ten assets** — `16 + 40 × 10`, which is what a
   catalogue of 213 records with audio would cost as `16 + 40 × 213 = 8,536 B`.
 
-The pass ends at a file on a host. **Nothing in this tree writes that file onto
-the card**: `tools/ap510l_flash.py` programs the firmware image through J-Link,
-not a filesystem image, and there is no raw block writer over SDIO and no MSC
-export in this template. Building the image and delivering it are two different
-jobs, and only the first one is done (docs/BOOT.md §4.1, §5).
+### 4.1 The chain onto the card, and the one command
+
+A catalogue reaches the device as four links, and only the last one needs a
+board:
+
+```
+ pica fixtures            tools/kin_provision.py --mode image       the MSC LUN
+ catalog.seed.pack   ->   littlefs image, formatted and written  ->  raw blocks at
+ catalog.assets.json      by the firmware's own kin_lfs_format /      partition offset 0
+ audio/mp3/*.mp3          kin_lfs_catalog_write, for the exact        (/dev/rdiskN)
+ /catalog.pica, /audio.index, audio/<sha256>.mp3   geometry the build mounts
+```
+
+The geometry is one number, in one place. `src/storage_emmc.h` owns it
+(`KIN_EMMC_PARTITION_BYTES`, `KIN_EMMC_PARTITION_FIRST_BLOCK`,
+`KIN_EMMC_MEDIUM_BLOCK_BYTES`, `KIN_EMMC_LFS_BLOCK_BYTES`); CMakeLists.txt turns
+the two layout knobs into compile definitions **and** writes the resolved values
+to `<build>/emmc_geometry.json`; and `tools/provision_emmc.py` reads that file
+rather than restating a page size. So the image the host writes, the partition
+the firmware mounts (`derive_geometry`, `src/storage_emmc.c`) and the LUN a USB
+host sees (`src/usb_medium.c`) are the same four numbers by construction.
+
+**The one command, with the pinned fixtures as defaults:**
+
+```
+.venv/bin/python tools/provision_emmc.py --device /dev/rdiskN
+```
+
+It builds the image with `tools/kin_provision.py --mode image` using
+`../kin-engines/pica/fixtures/catalog.seed.pack`, `…/catalog.assets.json` and
+`…/audio/mp3` (override with `--pack/--manifest/--audio`), holds the result to
+`<build>/emmc_geometry.json`, blanks the first 16 KiB of the partition to 0xFF
+(the two littlefs metadata pairs live there), writes the image at the partition
+offset as **raw blocks** — macOS cannot mount littlefs, so there is no
+filesystem in this path — and then reads the region back and compares sha256.
+A run prints the geometry and where it came from, the image digest, the bytes
+written and the digest read off the medium; a mismatch is exit 2, not a warning.
+
+Refused, with the reason named: a missing/stale geometry file; a partition that
+is not a whole number of littlefs blocks; an image whose size is not exactly the
+partition; a target too small for `offset + partition` ("this is not the board's
+LUN"); a target that is not a whole number of medium blocks; and a read-back
+digest that differs. Without a board the same command is exercisable:
+`--device build/provision-demo/lun.img` (a file stands in for the raw LUN) or
+`--dry-run` (build, verify, write nothing).
+
+Measured on this host, 2026-11-13, with the defaults above:
+
+```
+kin_provision: pack 676888 B, manifest 416 B, 10 assets 56683742 B, 57361046 B of content
+provision_emmc: geometry ... partition 67108864 B at medium block 0 (offset 0 B),
+                page 512, block 4096, 16384 littlefs blocks
+provision_emmc: image build/provision-demo/catalog.img (67108864 B) sha256 b5cef7b9…
+provision_emmc: wrote 67108864 B at offset 0 — sha256 b5cef7b9…
+provision_emmc: read back 67108864 B — sha256 b5cef7b9… (matches)
+```
+
+That run used a file target. **The board end is unproven** — see §6.
+
+### 4.2 Mass storage has its own build option
+
+MSC used to be reachable only under `AP510_ENABLE_USB_AUDIO`, an option whose
+name says audio and whose CMake path is a `message(FATAL_ERROR)` stub for the
+UAC2 work. A host drive does not need UAC2, so it has its own switch:
+
+```
+cmake -S . -B build/leafos-msc -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/nsx/toolchains/arm-none-eabi-gcc.cmake" \
+  -DAP510_UI_SOURCE=leafos -DAP510_ENABLE_USB_MSC=ON
+cmake --build build/leafos-msc
+```
+
+`AP510_ENABLE_USB_AUDIO` is unchanged and still refuses to configure; turning
+both on fails in that stub, on purpose. `AP510_ENABLE_USB_MSC=OFF` (the default)
+builds no TinyUSB object, creates no USB task and leaves the boot log untouched.
 
 ### Verification is a read-back, not a checksum of what we meant to write
 
@@ -219,8 +297,8 @@ written.
 2. **verify** — `kin_asset_verify` stats every entry and reports how many resolve
    (`src/main.c:155`). The line for a card carrying all ten assets is
    `assets: 10 of 10 resolve, 512 B stream buffer, 416 B manifest` — that is the
-   format, not a transcript: it needs a partition holding 58,413,056 B (§4), and
-   **no board has printed it** (§6);
+   format, not a transcript: it needs a partition holding the 57,361,046 B of
+   content — the 64 MiB default does (§4) — and **no board has printed it** (§6);
 3. **resolve one** — `kin_asset_lookup` on the lowest id, which is the same call
    a playback path makes (`src/main.c:177`);
 4. **read the first 64 bytes** — `kin_asset_read_begin` / `kin_asset_read` /
@@ -261,7 +339,30 @@ document does not claim it exists.
 ## 6. What is unproven without hardware
 
 Nothing in §4 or §5 ran on a board. The host suite proves the translation, the
-refusals and the format; it cannot prove the medium.
+refusals, the format, the image and the raw write path; it cannot prove the
+medium or the USB link.
+
+**What a flash can prove, and nothing before it can:**
+
+1. that the Apollo510L USB device port enumerates at all (the TinyUSB Apollo5
+   DCD is vendored and links — `build/leafos-msc` is 28 KB larger than the same
+   image without it — but the board PHY was never validated against it, which is
+   what cmake/TinyUSB.cmake's FATAL_ERROR says about the audio path);
+2. that a host mounts the LUN and reads the size the firmware reports: the drive
+   must show 67,108,864 B (64 MiB), not the whole 8 Gbit card, which is the
+   claim `tud_msc_capacity_cb` now makes from `usb_medium_geometry()`;
+3. that a write through the LUN lands where the firmware reads: the boot report
+   line `storage: medium=nsx-emmc bind=KIN_EMMC_OK fs=KIN_LFS_OK catalog=…`
+   after provisioning is the first evidence the two ends agree;
+4. that the ownership handshake runs: `medium: host owns the volume; filesystem
+   unmounted` on attach, and `medium: host writes acknowledged; filesystem
+   remounted` on release, once, without the device wedging on littlefs'
+   single-image caches;
+5. that an eject/replug cycle leaves the image intact — the host's own cache is
+   flushed at eject, and the firmware's remount is what has to agree with it;
+   nothing on a host can exercise that ordering;
+6. the eMMC's real capacity, which the module still does not report (`nsx-emmc`
+   leaves `block_count` at 0), so the partition remains a build option.
 
 | Unproven | Why a host cannot show it | What would settle it (or what did) |
 |---|---|---|
@@ -269,7 +370,7 @@ refusals and the format; it cannot prove the medium.
 | **Streaming latency** — whether one 512-byte page per read keeps a decoder fed | a host loop returns in microseconds; an eMMC read is a command round trip plus transfer, and the decoder's buffer budget is not measured here | the playback stage's own timing, with a real decoder and a real card |
 | **Throughput**, i.e. how much of 44.1 kHz stereo 128 kbps (16 KiB/s) a page-at-a-time read actually sustains | nothing in this tree measures bytes per second on the device | a HIL run: `kin_asset_read` in a loop with timestamps |
 | **Endurance** — how a provisioned card ages | a RAM fake never wears out, and the module exposes no erase or health data | vendor datasheet plus a long-running device; not measurable here |
-| **A tuned image size** — whether 58.4 MB is right for the card actually fitted | `nsx-emmc` v0.0.1 does not parse the card's CSD, so capacity is a build knob (docs/BOOT.md §3) | the module reporting `block_count`, then re-provisioning at the reported size |
+| **A tuned image size** — whether 64 MiB is right for the card actually fitted | `nsx-emmc` v0.0.1 does not parse the card's CSD, so capacity is a build knob (docs/BOOT.md §3), and `usb_medium_geometry().measured_blocks` is 0 on this board by design rather than by accident | the module reporting `block_count` (then the derivation already takes the smaller of the two), and re-provisioning at the reported size |
 | **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, 165 records) predates the `AUDIO` frame: measured, it carries **no** `AUDIO` frame at all, and `audio_asset == 0` in all 165 (core offset 30, pica `docs/FORMAT_V2.md` §6) | **settled — no hardware needed.** `tests/host/fixtures/catalog.audio.pack` is a verbatim copy of pica's current pack (676,888 B, sha `6d614fa0…`), and its ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c:510` walks every record, `tests/host/test_asset_store.c:865` resolves one of them to bytes |
 
 Until the rest are answered the correct reading is: **the id rule, the manifest
@@ -283,6 +384,8 @@ cd ~/Desktop/FIRMWARE/AP510DL_TEMPLATE
 cmake --preset host-debug && cmake --build --preset host-debug
 ctest --preset host-debug -R asset_store --output-on-failure     # 135 checks
 .venv/bin/python tools/kin_provision.py --pack ... --manifest ... --audio ... --out ...
+.venv/bin/python tools/provision_emmc.py --dry-run                # image + digest, no write
+.venv/bin/python tools/provision_emmc.py --device /dev/rdiskN    # the delivery, needs the board
 ```
 
 The test prints the manifest geometry, the RAM the store adds (`32 B` plus the

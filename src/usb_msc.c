@@ -4,23 +4,47 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "emmc_store.h"
 #include "tusb.h"
+#include "usb_medium.h"
 
 /*
- * The volume handed to the host stops one block short of the card, matching
- * fs_storage's reserved tail. If the host saw the whole card it could allocate
- * the eMMC signature block, and the bring-up selftest and the filesystem would
- * quietly fight over it.
+ * The LUN IS THE LITTLEFS PARTITION, not the whole card.
+ *
+ * It used to be `emmc_store_block_count() - 1` blocks of the entire medium,
+ * through the `am_hal_card_*` driver, while the filesystem mounted a 4 MiB
+ * partition at medium block 0 through `nsx-emmc`. Two drivers, two sizes, and a
+ * host whose block 0 was the littlefs superblock without anyone saying so.
+ *
+ * Now every number here comes from `usb_medium_geometry()` — one derivation,
+ * one binding, one card (src/usb_medium.h states the rule): a host addressing
+ * LUN block 0 lands on medium block `first_block`, and a host that asks for a
+ * block past the partition gets an I/O error instead of the card's tail, the
+ * preserved leading area, or blocks that belong to nobody.
+ *
+ * That is what makes tools/provision_emmc.py possible: it writes a littlefs
+ * image built for this exact geometry into the raw LUN, and the firmware mounts
+ * what it wrote. macOS cannot mount littlefs, so raw blocks are the delivery
+ * path, and the LUN being exactly the partition is what keeps a stray sector
+ * from landing outside it.
  */
-#define USB_MSC_RESERVED_TAIL_BLOCKS 1U
-
 static bool s_host_owns_medium;
 static bool s_medium_dirty;
 static bool s_media_ejected;
 static uint32_t s_access_counter;
 static uint32_t s_read_blocks;
 static uint32_t s_write_blocks;
+
+/* One endpoint buffer's worth of bytes, borrowed statically: TinyUSB hands us a
+ * buffer for both directions, but the capacity callback must answer before any
+ * transfer has happened, so the geometry is queried rather than remembered. */
+static uint32_t lun_block_bytes(void) {
+    usb_medium_geometry_t geom;
+
+    if (usb_medium_geometry(&geom) != KIN_EMMC_OK || geom.block_bytes == 0u) {
+        return 0u;
+    }
+    return geom.block_bytes;
+}
 
 bool usb_msc_init(void) {
     if (!tusb_init()) {
@@ -37,6 +61,15 @@ void usb_msc_task(void) {
 
 bool usb_msc_connected(void) {
     return tud_mounted();
+}
+
+bool usb_msc_medium_ready(void) {
+    usb_medium_geometry_t geom;
+
+    if (usb_medium_geometry(&geom) != KIN_EMMC_OK) {
+        return false;
+    }
+    return (geom.block_count != 0u && geom.block_bytes != 0u);
 }
 
 bool usb_msc_host_owns_medium(void) {
@@ -111,7 +144,10 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
     (void)lun;
 
-    if (!emmc_store_ready()) {
+    /* No bound medium means no drive: the medium is what says whether there is
+     * a partition at all, and this is the firmware's own answer rather than a
+     * second driver's opinion (src/usb_medium.h). */
+    if (!usb_msc_medium_ready()) {
         tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3A, 0x00);
         return false;
     }
@@ -128,36 +164,44 @@ bool tud_msc_test_unit_ready_cb(uint8_t lun) {
 }
 
 void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_size) {
+    usb_medium_geometry_t geom;
     (void)lun;
 
-    if (!emmc_store_ready()) {
+    if (usb_medium_geometry(&geom) != KIN_EMMC_OK || geom.block_count == 0u) {
         *block_count = 0U;
-        *block_size = 512U;
+        *block_size = (uint16_t)KIN_EMMC_MEDIUM_BLOCK_BYTES;
         return;
     }
 
-    *block_count = emmc_store_block_count() - USB_MSC_RESERVED_TAIL_BLOCKS;
-    *block_size = (uint16_t)emmc_store_block_size();
+    /* The partition, exactly: LUN block 0 is medium block `first_block` and the
+     * last LUN block is the partition's last block. Nothing is reserved off the
+     * end here because the bytes after the partition are not this LUN's to
+     * hide — they never belonged to it. */
+    *block_count = geom.block_count;
+    *block_size = (uint16_t)geom.block_bytes;
 }
 
 int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer,
                           uint32_t bufsize) {
     (void)lun;
 
-    if (!emmc_store_ready()) {
+    const uint32_t block_bytes = lun_block_bytes();
+    if (block_bytes == 0u) {
         return -1;
     }
     /*
      * A non-zero offset would mean a transfer starting mid-block. The endpoint
-     * buffer is exactly one block, so the class never generates that here;
-     * rejecting it is cheaper than a partial-block read path that is never hit.
+     * buffer is exactly one block (CFG_TUD_MSC_EP_BUFSIZE, src/usb/tusb_config.h,
+     * equals KIN_EMMC_MEDIUM_BLOCK_BYTES), so the class never generates that
+     * here; rejecting it is cheaper than a partial-block read path that is
+     * never hit.
      */
-    if ((offset != 0U) || ((bufsize % emmc_store_block_size()) != 0U)) {
+    if ((offset != 0U) || ((bufsize % block_bytes) != 0U)) {
         return -1;
     }
 
-    const uint32_t blocks = bufsize / emmc_store_block_size();
-    if (emmc_store_read(lba, blocks, buffer) != EMMC_STORE_OK) {
+    const uint32_t blocks = bufsize / block_bytes;
+    if (usb_medium_read_blocks(lba, blocks, buffer) != KIN_EMMC_OK) {
         return -1;
     }
 
@@ -169,15 +213,16 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
                            uint32_t bufsize) {
     (void)lun;
 
-    if (!emmc_store_ready()) {
+    const uint32_t block_bytes = lun_block_bytes();
+    if (block_bytes == 0u) {
         return -1;
     }
-    if ((offset != 0U) || ((bufsize % emmc_store_block_size()) != 0U)) {
+    if ((offset != 0U) || ((bufsize % block_bytes) != 0U)) {
         return -1;
     }
 
-    const uint32_t blocks = bufsize / emmc_store_block_size();
-    if (emmc_store_write(lba, blocks, buffer) != EMMC_STORE_OK) {
+    const uint32_t blocks = bufsize / block_bytes;
+    if (usb_medium_write_blocks(lba, blocks, buffer) != KIN_EMMC_OK) {
         return -1;
     }
 
@@ -185,7 +230,8 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     /*
      * Anything the device had cached about the filesystem is now suspect, and
      * stays suspect until it remounts - which it cannot do while the host still
-     * holds the volume.
+     * holds the volume. usb_medium_service() is what reads this flag, once,
+     * after the host lets go (src/usb_medium.c).
      */
     s_medium_dirty = true;
     return (int32_t)bufsize;
@@ -193,7 +239,7 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
 
 bool tud_msc_is_writable_cb(uint8_t lun) {
     (void)lun;
-    return emmc_store_ready();
+    return usb_msc_medium_ready();
 }
 
 int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer, uint16_t bufsize) {

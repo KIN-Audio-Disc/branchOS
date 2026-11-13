@@ -19,6 +19,9 @@ option(AP510_ENABLE_BLE "Build the preserved Cordio BLE application path" OFF)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
+option(AP510_ENABLE_USB_MSC
+    "Build USB mass storage: the littlefs partition as a drive a host can address (src/usb_msc.c)"
+    OFF)
 option(AP510_ENABLE_LEAFOS "Link the leafOS core (forced ON by AP510_UI_SOURCE=leafos)" OFF)
 option(AP510_PRESERVE_BLE_FLASH
     "Keep the existing BLE controller/storage region outside the application image" ON)
@@ -50,6 +53,116 @@ if(AP510_UI_SOURCE STREQUAL "leafos" AND NOT AP510_ENABLE_LEAFOS)
         "Link the leafOS core (forced ON by AP510_UI_SOURCE=leafos)" FORCE)
     message(STATUS "AP510_UI_SOURCE=leafos: AP510_ENABLE_LEAFOS forced ON")
 endif()
+
+# ---- storage layout: THE ONE GEOMETRY SOURCE (src/storage_emmc.h) ----
+#
+# Four numbers describe the storage this firmware owns: the medium's block size,
+# littlefs' block size, the partition's first medium block and the partition's
+# size in bytes. They live in src/storage_emmc.h and NOWHERE ELSE. This block
+# does three things with them and nothing more:
+#
+#   1. reads the header's constants and derives the cache defaults FROM them,
+#      failing the configure if the header stops stating one in the documented
+#      form — so "the header owns the number" is a check, not a comment. A
+#      second copy of any of the four numbers does not exist in this file;
+#      the cache entries are initialised from the parsed values, never
+#      restated.
+#   2. turns the two layout knobs into compile definitions, so a build that says
+#      -DAP510_EMMC_PARTITION_BYTES=... is exactly the build that mounts it;
+#   3. writes <build>/emmc_geometry.json, which tools/provision_emmc.py reads.
+#      That file is why the littlefs image the host writes, the partition the
+#      firmware mounts and the LUN a USB host sees cannot disagree: they are the
+#      same four resolved numbers, emitted once.
+#
+# Why the default partition is 64 MiB and not the old 4 MiB: the pinned
+# ten-asset catalogue is 56,683,742 B of audio and its image is 58,413,056 B
+# (docs/ASSETS.md §4), which a 4 MiB partition answered with
+# KIN_ASSET_ERR_NOENT on a card that looked provisioned.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/src/storage_emmc.h" _ap510_storage_h)
+
+# `#define KIN_EMMC_X ((uint32_t)NNNu)` — the form every geometry constant in
+# the header is written in, so a change of style there fails this configure
+# loudly instead of silently losing the number.
+function(_ap510_geometry_constant name out)
+    string(REGEX MATCH "define[ \t]+${name}[ \t]+\\(\\(uint32_t\\)([0-9]+)u*\\)"
+        _match "${_ap510_storage_h}")
+    if(NOT _match)
+        message(FATAL_ERROR
+            "src/storage_emmc.h no longer states ${name} as '((uint32_t)NNNu)'. "
+            "It is the ONE geometry source this build, the LUN and "
+            "tools/provision_emmc.py agree on; fix the header, not this parse.")
+    endif()
+    set(${out} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+endfunction()
+
+_ap510_geometry_constant(KIN_EMMC_MEDIUM_BLOCK_BYTES _ap510_medium_block_bytes)
+_ap510_geometry_constant(KIN_EMMC_LFS_BLOCK_BYTES _ap510_lfs_block_bytes)
+_ap510_geometry_constant(KIN_EMMC_PARTITION_FIRST_BLOCK _ap510_first_block_default)
+_ap510_geometry_constant(KIN_EMMC_PARTITION_BYTES _ap510_partition_bytes_default)
+
+set(AP510_EMMC_PARTITION_BYTES "${_ap510_partition_bytes_default}" CACHE STRING
+    "Bytes of the medium the filesystem and the MSC LUN own (src/storage_emmc.h: KIN_EMMC_PARTITION_BYTES)")
+set(AP510_EMMC_PARTITION_FIRST_BLOCK "${_ap510_first_block_default}" CACHE STRING
+    "Medium block offset 0 of the filesystem/LUN maps to (src/storage_emmc.h: KIN_EMMC_PARTITION_FIRST_BLOCK)")
+
+foreach(_ap510_geometry_var
+        AP510_EMMC_PARTITION_BYTES AP510_EMMC_PARTITION_FIRST_BLOCK)
+    if(NOT "${${_ap510_geometry_var}}" MATCHES "^[0-9]+$")
+        message(FATAL_ERROR
+            "${_ap510_geometry_var}='${${_ap510_geometry_var}}' is not a byte/block count.")
+    endif()
+endforeach()
+
+# A partition that is not a whole number of littlefs blocks is refused HERE,
+# not rounded away at runtime: the image the host writes and the partition the
+# firmware mounts have to be the same size, and a silent round-down is how they
+# come apart.
+math(EXPR _ap510_partition_blocks
+    "${AP510_EMMC_PARTITION_BYTES} / ${_ap510_lfs_block_bytes}")
+math(EXPR _ap510_partition_remainder
+    "${AP510_EMMC_PARTITION_BYTES} % ${_ap510_lfs_block_bytes}")
+if(NOT _ap510_partition_remainder EQUAL 0)
+    message(FATAL_ERROR
+        "AP510_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES} is not a whole number of "
+        "${_ap510_lfs_block_bytes}-byte littlefs blocks (remainder ${_ap510_partition_remainder}). "
+        "The provisioner writes an image of exactly this size and the firmware mounts exactly "
+        "this many blocks; pick a multiple of ${_ap510_lfs_block_bytes}.")
+endif()
+if(_ap510_partition_blocks LESS 4)
+    message(FATAL_ERROR
+        "AP510_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES} is smaller than the four "
+        "littlefs blocks a metadata pair and a file need.")
+endif()
+
+math(EXPR _ap510_partition_offset_bytes
+    "${AP510_EMMC_PARTITION_FIRST_BLOCK} * ${_ap510_medium_block_bytes}")
+
+file(WRITE "${CMAKE_BINARY_DIR}/emmc_geometry.json"
+"{
+  \"_comment\": [
+    \"The storage geometry this build mounts, emitted by CMakeLists.txt from src/storage_emmc.h.\",
+    \"tools/provision_emmc.py reads this file; it must never restate these numbers.\",
+    \"partition_bytes is the littlefs image size AND the MSC LUN size AND the partition the firmware mounts.\"
+  ],
+  \"medium_block_bytes\": ${_ap510_medium_block_bytes},
+  \"lfs_block_bytes\": ${_ap510_lfs_block_bytes},
+  \"partition_first_block\": ${AP510_EMMC_PARTITION_FIRST_BLOCK},
+  \"partition_bytes\": ${AP510_EMMC_PARTITION_BYTES},
+  \"partition_lfs_blocks\": ${_ap510_partition_blocks},
+  \"partition_offset_bytes\": ${_ap510_partition_offset_bytes},
+  \"options\": {
+    \"AP510_EMMC_PARTITION_BYTES\": \"${AP510_EMMC_PARTITION_BYTES}\",
+    \"AP510_EMMC_PARTITION_FIRST_BLOCK\": \"${AP510_EMMC_PARTITION_FIRST_BLOCK}\"
+  },
+  \"capacity_is_measured\": false,
+  \"capacity_note\": \"nsx-emmc v0.0.1 does not parse the card's CSD/EXT-CSD and reports block_count 0, so the partition is this build option, not a measurement of the fitted card\"
+}
+")
+message(STATUS
+    "storage geometry: partition ${AP510_EMMC_PARTITION_BYTES} B at medium block "
+    "${AP510_EMMC_PARTITION_FIRST_BLOCK} (page ${_ap510_medium_block_bytes}, block "
+    "${_ap510_lfs_block_bytes}, ${_ap510_partition_blocks} littlefs blocks) -> "
+    "${CMAKE_BINARY_DIR}/emmc_geometry.json")
 
 # ---- littlefs on a block device (docs/STORAGE.md) ----
 #
@@ -214,6 +327,67 @@ target_link_libraries(ap510_emmc PUBLIC
     nsx::interrupt
 )
 
+# ---- USB mass storage (AP510_ENABLE_USB_MSC) ----
+#
+# Mass storage used to be reachable only through AP510_ENABLE_USB_AUDIO, an
+# option whose name says audio and whose CMakeLists.txt path is the UAC2 stub in
+# cmake/TinyUSB.cmake — a hard `message(FATAL_ERROR)` because the audio
+# descriptors and the board PHY were never validated. A host drive is a
+# different feature with a different risk, and it does not need UAC2 at all, so
+# it gets its own option and its own stack:
+#
+#   AP510_ENABLE_USB_MSC=ON  builds TinyUSB device mode with the MSC class (and
+#                            the CDC console the same descriptors declare),
+#                            linked from the vendored third_party/tinyusb
+#                            snapshot whose Apollo5 DCD is already there.
+#   AP510_ENABLE_USB_AUDIO   unchanged: still the cmake/TinyUSB.cmake stub, still
+#                            refuses to configure. Turning BOTH on therefore
+#                            fails in that stub, on purpose: two USB stacks in
+#                            one image is not a configuration this tree can
+#                            build, and the failure names the audio option.
+#
+# The TinyUSB config is src/usb/tusb_config.h — MSC 1, CDC 1, vendor 0 — and its
+# descriptors are src/usb/usb_descriptors.c. Both already existed for this
+# board (OPT_MCU_APOLLO5, endpoint buffers in .shared) and were in no target;
+# this is the target.
+#
+# The baseline (AP510_ENABLE_USB_MSC=OFF) image is unchanged: no TinyUSB object
+# is built, no USB task is created and the boot log is byte for byte what it was.
+set(AP510_TINYUSB_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party/tinyusb")
+
+if(AP510_ENABLE_USB_MSC)
+    add_library(ap510_tinyusb_msc STATIC
+        "${AP510_TINYUSB_DIR}/source/src/tusb.c"
+        "${AP510_TINYUSB_DIR}/source/src/common/tusb_fifo.c"
+        "${AP510_TINYUSB_DIR}/source/src/device/usbd.c"
+        "${AP510_TINYUSB_DIR}/source/src/device/usbd_control.c"
+        "${AP510_TINYUSB_DIR}/source/src/class/msc/msc_device.c"
+        "${AP510_TINYUSB_DIR}/source/src/class/cdc/cdc_device.c"
+        "${AP510_TINYUSB_DIR}/ambiq_port/apollo5/dcd_apollo5.c"
+        "${CMAKE_CURRENT_LIST_DIR}/src/usb/usb_descriptors.c"
+    )
+    # src/usb FIRST: it holds this board's tusb_config.h, which is what TinyUSB's
+    # tusb_option.h #includes. Put the vendored tree first and the AmbiqSuite
+    # default config would be used instead, silently losing CFG_TUD_MSC.
+    target_include_directories(ap510_tinyusb_msc PUBLIC
+        "${CMAKE_CURRENT_LIST_DIR}/src/usb"
+        "${AP510_TINYUSB_DIR}/source/src"
+        "${AP510_TINYUSB_DIR}/ambiq_port/apollo5"
+    )
+    target_link_libraries(ap510_tinyusb_msc PUBLIC
+        nsx::board_flags
+        nsx::core
+        nsx::soc_hal
+        nsx::ambiq_hal
+        nsx::ambiq_bsp
+    )
+    # The vendored DCD declares a typedef for documentation and never uses it;
+    # the image builds -Werror. Silence THAT warning for THAT file rather than
+    # weakening the image's flags or editing third_party/ (which is pinned).
+    set_source_files_properties("${AP510_TINYUSB_DIR}/ambiq_port/apollo5/dcd_apollo5.c"
+        PROPERTIES COMPILE_OPTIONS "-Wno-unused-local-typedefs")
+endif()
+
 # ap510_littlefs used to be linked and never referenced, so its objects were
 # never pulled out of the archive and its lack of the board's CPU/FPU flags
 # never mattered. src/storage_emmc.c references it now, and the linker refuses
@@ -289,6 +463,21 @@ add_executable(ap510dl_template
     src/segger_rtt.c
     src/stdio_itm.c
     src/storage_emmc.c
+    # The one storage geometry the filesystem, the USB LUN and
+    # tools/provision_emmc.py share, plus the ownership handshake that keeps a
+    # host and the filesystem off the medium at the same time
+    # (src/usb_medium.h). Always compiled: without AP510_ENABLE_USB_MSC the
+    # handshake is inert and the geometry accessors still answer for the live
+    # binding.
+    src/usb_medium.c
+)
+
+# The geometry, from the cache options validated above — so the image mounts
+# exactly the numbers <build>/emmc_geometry.json states. A build that starts
+# from a stale cache directory still gets the numbers it was configured with.
+target_compile_definitions(ap510dl_template PRIVATE
+    KIN_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES}
+    KIN_EMMC_PARTITION_FIRST_BLOCK=${AP510_EMMC_PARTITION_FIRST_BLOCK}
 )
 
 if(AP510_ENABLE_BLE)
@@ -313,6 +502,9 @@ else()
         # The service layer: the four service inits and the `native` /
         # `library` tasks, which creative_runtime_start() used to do itself
         # (src/system_tasks.h) — the same work, in the same order, in one place.
+        # The `library` task also runs the USB medium-ownership handshake
+        # (usb_medium_service), which used to live in the code no target
+        # compiles (src/app_runtime.c).
         src/system_tasks.c
         src/wasm_engine.c
         # ------------------------------------------------------------------
@@ -396,6 +588,20 @@ endif()
 if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_AUDIO)
     target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_AUDIO=1)
+endif()
+
+# Mass storage: the option, the stack, the two sources and the define, in one
+# place. Only in a scheduling image (the BLE compatibility image is bare metal
+# and owns SysTick), and only when the host drive is asked for.
+if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_MSC)
+    target_sources(ap510dl_template PRIVATE
+        # The MSC class: the littlefs partition as a drive the host can address
+        # (src/usb_msc.h). It reads its geometry from src/usb_medium.c, which
+        # reads the one derivation in src/storage_emmc.c.
+        src/usb_msc.c
+    )
+    target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb_msc)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_MSC=1)
 endif()
 
 target_compile_options(ap510dl_template PRIVATE

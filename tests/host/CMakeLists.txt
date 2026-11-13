@@ -749,8 +749,15 @@ endif()
 # a build-level fact the test can assert on, so "address 0 of the vtable is
 # medium block 8" is proved by the medium's first 8 blocks being untouched
 # after a format, rather than by reading the code.
+#
+# usb_medium.c is here because src/storage_emmc.c registers its boot state with
+# it (kin_storage_boot -> usb_medium_live_set), which is what the USB
+# medium-ownership handshake reads. Without it the host test fails to LINK, not
+# to pass: the two symbols are the registration, not a behaviour the test can
+# stub out without also removing the check that boot hands the medium on.
 add_executable(test_storage_emmc
     "${PROJECT_ROOT}/src/storage_emmc.c"
+    "${PROJECT_ROOT}/src/usb_medium.c"
     "${PROJECT_ROOT}/src/catalog_mount.c"
     "${PROJECT_ROOT}/tests/host/test_storage_emmc.c"
 )
