@@ -1107,21 +1107,47 @@ class BleIdsGeneratorTests(unittest.TestCase):
 
 
 class BleHostFixedTests(unittest.TestCase):
-    """F-09 (post-Cordio): the BLE host is FIXED to miniBLE everywhere.
+    """F-09, restated 2026-11-13: miniBLE is the transport, Cordio is a REFERENCE driver.
 
-    The make/CMake host knob (BLE_HOST ?= / AP510_BLE_HOST CACHE) was removed
-    with the legacy host (P3, 2026-08-16). This pins the absence: no host
-    selection option may reappear in the Makefile, CMakeLists.txt or
-    cmake/Bluetooth.cmake — re-introducing the knob is a drift hazard.
+    The rule this class pins is not "Cordio is absent" — the owner decided on
+    2026-11-13 to KEEP the Cordio host as a reference BLE driver, because it is the
+    stack the installed CM4 controller's own firmware documents and the thing to
+    compare miniBLE against. The merged tree had already re-framed it: the CMake
+    option reads "Build the preserved Cordio BLE application path" and defaults OFF.
+
+    So the invariant worth pinning is narrower and actually true:
+
+      1. there is no host-SELECTION knob — you cannot flip a variable to change
+         which BLE host ships (BLE_HOST in the Makefile, AP510_BLE_HOST in CMake);
+      2. the reference host is opt-in and OFF by default, so it can never silently
+         become the shipped transport;
+      3. the shipped transport is miniBLE, and the architecture doc says so.
+
+    This assertion used to read `assertNotIn("cordio", bluetooth.lower())` and had
+    been failing since the 2026-11-09 merge restored that file. It was not a code
+    defect and not a documentation defect: the test encoded a decision the owner has
+    now reversed, which is why the fix is here and not in cmake/Bluetooth.cmake.
     """
 
-    def test_no_ble_host_knob_anywhere(self):
+    def test_no_ble_host_selection_knob(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        bluetooth = (ROOT / "cmake" / "Bluetooth.cmake").read_text(encoding="utf-8")
-        self.assertNotRegex(makefile, r"^BLE_HOST", "BLE_HOST knob removed with Cordio")
-        self.assertNotIn("AP510_BLE_HOST", cmake, "host option removed with Cordio")
-        self.assertNotIn("cordio", bluetooth.lower(), "no legacy host in Bluetooth.cmake")
+        self.assertNotRegex(makefile, r"^BLE_HOST", "no host-selection knob: the transport is decided, not configured")
+        self.assertNotIn("AP510_BLE_HOST", cmake, "no host-selection option in CMake")
+
+    def test_cordio_is_a_reference_driver_behind_an_off_option(self):
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertRegex(
+            cmake,
+            r'option\(AP510_ENABLE_BLE\s+"[^"]*"\s+OFF\s*\)',
+            "the reference Cordio host must stay opt-in and default OFF (owner decision 2026-11-13)",
+        )
+
+    def test_the_shipped_transport_is_minible(self):
+        for rel in ("src/ble_mini_host.c", "src/ble_mini_kdp.c"):
+            self.assertTrue((ROOT / rel).exists(), f"{rel} is the shipped transport")
+        architecture = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        self.assertIn("miniBLE", architecture, "the architecture doc must name the transport")
 
 
 class MiniBLEConnectionParameterTests(unittest.TestCase):
