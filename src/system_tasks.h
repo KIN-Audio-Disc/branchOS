@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * system_tasks.h — the runtime layer that is NOT the UI.
+ *
+ * THREE LAYERS, ONE SEAM EACH. This header is the middle of the three:
+ *
+ *   1. SERVICES + SERVICE TASKS (this file). The native mailbox, the library
+ *      index, the audio service and the display service are constructed here,
+ *      and the two tasks that serve them run here: `native` (priority 6, the
+ *      AUDA1777 / PDM / USB completion hand-off) and `library` (priority 1,
+ *      storage scanning). None of this knows what a frame is.
+ *
+ *   2. THE UI SOURCE (ui_source.h). Exactly one question — "produce this
+ *      frame" — and two implementations: the WASM sketch runtime
+ *      (src/ui_source_legacy.c, the shipping default) and leafOS
+ *      (src/ui_source_leafos.c, AP510_UI_SOURCE=leafos).
+ *
+ *   3. THE BOOT ENTRY (creative_runtime.h). Still the single call from main(),
+ *      unchanged for every caller: it starts layer 1, initialises layer 2,
+ *      creates the UI task that drives layer 2 and starts the scheduler.
+ *
+ * WHY IT IS SPLIT THIS WAY. AP510_UI_SOURCE=leafos replaces the UI without
+ * touching the services, the audio hand-off or the boot order — and
+ * AP510_UI_SOURCE=legacy (the default, and the shipping image) keeps today's
+ * behaviour byte for byte. A layer change that could reorder the services
+ * would be a different change, so nothing here moved order: the four inits run
+ * in the sequence creative_runtime_start() ran them.
+ */
+#ifndef AP510_SYSTEM_TASKS_H
+#define AP510_SYSTEM_TASKS_H
+
+#include <stdbool.h>
+
+#include "native_mailbox.h"
+
+/*
+ * Construct the services and create the two service tasks:
+ *
+ *   native_mailbox_init, library_manager_init, audio_service_init,
+ *   display_service_init
+ *   xTaskCreate("native",  1024 words, priority 6)
+ *   xTaskCreate("library",  768 words, priority 1)
+ *
+ * Returns false — after printing the same [ERROR] line this layer printed
+ * before the split — when the display service cannot be constructed or a task
+ * cannot be created. It does NOT start the scheduler; the boot entry does.
+ *
+ * The GPU/software selection is printed here, straight after the display
+ * service exists, because it is a property of the service rather than of
+ * whichever UI source later draws through it.
+ */
+bool system_tasks_start(void);
+
+/*
+ * The one native mailbox.
+ *
+ * It lives here because the ISRs enqueue into it and the `native` task drains
+ * it — both sides of the service layer. creative_runtime_native_mailbox()
+ * remains the public name for it (creative_runtime.h), so keeping this
+ * accessor is what let the state move without changing that header.
+ */
+native_mailbox_t *system_tasks_native_mailbox(void);
+
+#endif

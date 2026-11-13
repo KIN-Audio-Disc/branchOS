@@ -113,6 +113,22 @@ void display_service_transform_reset(void);
 
 void display_service_present(void);
 const uint16_t *display_service_framebuffer(void);
+
+/*
+ * The panel's own frame, writable, for a UI source that rasterises its pixels
+ * itself (AP510_UI_SOURCE=leafos: gyrfalcon's c_quantize_to packs leafOS's
+ * frame straight into it). The caller writes a full 240x240 RGB565 frame and
+ * then calls display_service_present().
+ *
+ * WHY A WRITABLE ACCESSOR AND NOT A COPY: the leafOS arena is 307,712 B and
+ * this image has 15,584 B of Shared SRAM left beside it, so a second frame
+ * buffer does not exist to be spent — the source writes the panel's. Present
+ * is unchanged either way: the KDP tap, the mirror sink and the round mask run
+ * exactly as they do for a frame rasterised here.
+ *
+ * NULL before display_service_init().
+ */
+uint16_t *display_service_frame_target(void);
 void display_service_set_mirror_sink(display_mirror_sink_t sink, void *context);
 bool display_service_gpu_enabled(void);
 

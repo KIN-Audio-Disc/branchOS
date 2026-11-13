@@ -25,6 +25,32 @@ option(AP510_PRESERVE_BLE_FLASH
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
 
+# WHICH UI THE RUNTIME DRIVES. This is the layer seam's build switch
+# (src/ui_source.h), and it is a cache STRING rather than a pair of booleans so
+# "neither" and "both" are unrepresentable:
+#
+#   legacy  (DEFAULT) src/ui_source_legacy.c — the WASM sketch runtime, no
+#                     leafOS core linked at all. This is the shipping image.
+#   leafos            src/ui_source_leafos.c — the pinned leafOS core ticks the
+#                     frame. Folds AP510_ENABLE_LEAFOS ON (see below).
+set(AP510_UI_SOURCE "legacy" CACHE STRING
+    "UI layer that produces the frame: 'legacy' (WASM sketch runtime, the shipping image) or 'leafos' (the pinned leafOS core)")
+set_property(CACHE AP510_UI_SOURCE PROPERTY STRINGS legacy leafos)
+if(NOT AP510_UI_SOURCE STREQUAL "legacy" AND NOT AP510_UI_SOURCE STREQUAL "leafos")
+    message(FATAL_ERROR
+        "AP510_UI_SOURCE='${AP510_UI_SOURCE}' is not a UI source. Valid values: legacy, leafos.")
+endif()
+# AP510_UI_SOURCE=leafos is the leafOS core in the image by definition, so the UI
+# choice folds the step-5 option ON here rather than asking for it twice. The
+# reverse is NOT true and is deliberately left alone: AP510_ENABLE_LEAFOS=ON with
+# the legacy UI keeps working exactly as it did (one arena, one tick, one frame
+# hash from main.c) — that is the measurement build.
+if(AP510_UI_SOURCE STREQUAL "leafos" AND NOT AP510_ENABLE_LEAFOS)
+    set(AP510_ENABLE_LEAFOS ON CACHE BOOL
+        "Build the leafOS core into the image (step 5: src/leafos_port.c)" FORCE)
+    message(STATUS "AP510_UI_SOURCE=leafos: AP510_ENABLE_LEAFOS forced ON")
+endif()
+
 # ---- littlefs on a block device (docs/STORAGE.md) ----
 #
 # Vendored verbatim as third_party/littlefs (upstream v2.9.3, BSD-3-Clause).
@@ -90,6 +116,16 @@ list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
 # Keep FreeRTOS and the creative runtime out of that compatibility path so
 # neither scheduler changes the timing assumptions of the existing BLE work.
 if(AP510_ENABLE_BLE)
+    # The BLE compatibility image is bare metal and owns SysTick: no FreeRTOS,
+    # no creative runtime, and therefore no UI source. It exists as a switch, so
+    # a combination that would silently ignore AP510_UI_SOURCE=leafos is refused
+    # instead.
+    if(NOT AP510_UI_SOURCE STREQUAL "legacy")
+        message(FATAL_ERROR
+            "AP510_ENABLE_BLE=ON selects the bare-metal BLE application, which links neither "
+            "FreeRTOS nor the creative runtime; AP510_UI_SOURCE must stay 'legacy' "
+            "(got '${AP510_UI_SOURCE}').")
+    endif()
     list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
 else()
     # FreeRTOS is the scheduling substrate for native services and WASM. The
@@ -274,6 +310,10 @@ else()
         src/kdp_transport.c
         src/library_manager.c
         src/native_mailbox.c
+        # The service layer: the four service inits and the `native` /
+        # `library` tasks, which creative_runtime_start() used to do itself
+        # (src/system_tasks.h) — the same work, in the same order, in one place.
+        src/system_tasks.c
         src/wasm_engine.c
         # ------------------------------------------------------------------
         # Consolidation (docs/CONSOLIDATION-2026-11-09.md): display_service,
@@ -287,6 +327,21 @@ else()
         src/kdp_images.c
         src/kin_font.c
     )
+
+    # The UI layer, behind src/ui_source.h: exactly one implementation is
+    # compiled. `legacy` must not link leafos_core and `leafos` must not compile
+    # the sketch source, so the choice is made here rather than with an #ifdef.
+    if(AP510_UI_SOURCE STREQUAL "leafos")
+        target_sources(ap510dl_template PRIVATE
+            src/ui_source_leafos.c
+            # The device's input authority (src/kin_input.h): the leafOS source
+            # drains its encoder position and press latch into lk_event records.
+            # Not compiled by the legacy image, which has no consumer for it.
+            src/kin_input.c
+        )
+    else()
+        target_sources(ap510dl_template PRIVATE src/ui_source_legacy.c)
+    endif()
 endif()
 
 # Ambiq's prebuilt HAL archive contains a weak _sbrk stub that returns ENOSYS
@@ -392,6 +447,11 @@ if(AP510_ENABLE_LEAFOS)
     target_sources(ap510dl_template PRIVATE src/leafos_port.c)
     target_link_libraries(ap510dl_template PRIVATE leafos_core)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_LEAFOS=1)
+    if(AP510_UI_SOURCE STREQUAL "leafos")
+        # src/main.c skips the measurement init when this is set: the UI source
+        # is the arena's owner and its ticker, so the arena is carved once.
+        target_compile_definitions(ap510dl_template PRIVATE AP510_UI_LEAFOS=1)
+    endif()
 endif()
 
 nsx_finalize_app(ap510dl_template)

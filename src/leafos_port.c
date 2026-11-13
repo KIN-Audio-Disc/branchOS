@@ -20,6 +20,13 @@
  * NOT IN THE SHIPPING IMAGE. Behind AP510_ENABLE_LEAFOS, default OFF, and it
  * calls nothing that already runs. Remove the option and the image is byte-for-
  * byte what it was.
+ *
+ * TWO USERS OF THIS ARENA, ONE DEFINITION. As a measurement (AP510_ENABLE_LEAFOS
+ * alone) this file is the only caller and main() runs leafos_port_init(). As a
+ * UI source (AP510_UI_SOURCE=leafos) src/ui_source_leafos.c lk_init's the same
+ * arena and ticks it every frame, and main() skips leafos_port_init() so the
+ * arena is carved once. Both are the same 307,712 B block; `make size` reports
+ * it either way.
  */
 #include "leafos_port.h"
 
@@ -39,8 +46,15 @@
  * "Uninitialized data in Shared SRAM: place with __attribute__((section(".sram_bss")))"),
  * and Shared SRAM is where the 323,296 B of headroom is.
  */
-static uint8_t g_leafos_arena[LK_CORE_ARENA_BYTES]
-    __attribute__((aligned(8), section(".sram_bss")));
+/*
+ * EXTERNAL LINKAGE, not static: src/ui_source_leafos.c is the second user.
+ * When AP510_UI_SOURCE=leafos the UI source lk_init's this same arena and ticks
+ * it, and this file's init is compiled out of the boot path (src/main.c) rather
+ * than allocating a second one — the arena is the single 307,712 B cost of the
+ * layer and it may exist exactly once. leafos_port.h is not part of this change,
+ * so the symbol is declared where it is used instead of in that header.
+ */
+uint8_t g_leafos_arena[LK_CORE_ARENA_BYTES] __attribute__((aligned(8), section(".sram_bss")));
 static lk_core *g_core;
 
 int leafos_port_init(void) {

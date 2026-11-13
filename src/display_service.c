@@ -607,6 +607,23 @@ const uint16_t *display_service_framebuffer(void) {
     return g_display.pixels;
 }
 
+/*
+ * The present seam for a UI source that renders its own pixels, and the only
+ * new entry point in this file: it hands out the buffer present() already
+ * reads, and changes nothing about what present() emits. A source that calls
+ * this writes a complete frame and then calls display_service_present(), so the
+ * KDP tap, the mirror sink and the round mask are the ones every frame takes —
+ * there is no second present path to keep in step.
+ *
+ * The alternative (a foreign frame handed in and memcpy'd) would need the
+ * caller to hold a second 240*240*2 = 115,200 B frame, which this image does
+ * not have room for beside the leafOS arena; it is also the same bytes moved
+ * twice.
+ */
+uint16_t *display_service_frame_target(void) {
+    return g_display.pixels;
+}
+
 void display_service_set_mirror_sink(display_mirror_sink_t sink, void *context) {
     g_display.mirror_sink = sink;
     g_display.mirror_context = context;
