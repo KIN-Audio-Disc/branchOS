@@ -117,23 +117,6 @@ static const char *next_field_unescape(const char *p, char *dst, int max) {
     return p;
 }
 
-static void escape_field(char *dst, int max, const char *src) {
-    int i = 0;
-    while (*src && i + 1 < max) {
-        if (*src == '\\' || *src == '|' || *src == '\n' || *src == '\r') {
-            if (i + 2 >= max) break;
-            dst[i++] = '\\';
-            if (*src == '\n')      dst[i++] = 'n';
-            else if (*src == '\r') dst[i++] = 'r';
-            else                   dst[i++] = *src;
-            src++;
-        } else {
-            dst[i++] = *src++;
-        }
-    }
-    dst[i] = '\0';
-}
-
 static int parse_track_line(const char *buf, track_t *t) {
     const char *p = buf;
     char tmp[32];
@@ -242,82 +225,6 @@ static void check_connection(void) {
     }
 }
 
-/* ---- Catalog binary writer (writes .kin/catalog.bin via MSC volume) ---- */
-
-#define KIN_CATALOG_MAGIC "KINCAT"
-#define KIN_CATALOG_MAGIC_BYTES 6U
-#define KIN_CATALOG_HEADER_BYTES 32U
-#define KIN_CATALOG_RECORD_BYTES 320U
-#define KIN_CATALOG_PATH_BYTES 100U
-#define KIN_CATALOG_TEXT_BYTES 64U
-
-static void le16(uint8_t *out, uint16_t v) {
-    out[0] = (uint8_t)(v & 0xFF); out[1] = (uint8_t)((v >> 8) & 0xFF);
-}
-
-static void le32(uint8_t *out, uint32_t v) {
-    out[0] = (uint8_t)(v & 0xFF); out[1] = (uint8_t)((v >> 8) & 0xFF);
-    out[2] = (uint8_t)((v >> 16) & 0xFF); out[3] = (uint8_t)((v >> 24) & 0xFF);
-}
-
-static void put_text(uint8_t *out, int cap, const char *s) {
-    memset(out, 0, (size_t)cap);
-    for (int i = 0; i < cap - 1 && s[i]; i++) out[i] = (uint8_t)s[i];
-}
-
-static int write_catalog_binary(const track_t *tracks, int count) {
-    /* Find the KIN MSC volume by scanning /Volumes for .kin/catalog.bin. */
-    char vol[256] = {0};
-    DIR *vd = opendir("/Volumes");
-    if (!vd) return 0;
-    struct dirent *ve;
-    while ((ve = readdir(vd)) != NULL) {
-        if (ve->d_name[0] == '.') continue;
-        char kp[512];
-        snprintf(kp, sizeof(kp), "/Volumes/%s/.kin", ve->d_name);
-        struct stat st;
-        if (stat(kp, &st) == 0 && S_ISDIR(st.st_mode)) {
-            snprintf(vol, sizeof(vol), "%s", ve->d_name);
-            break;
-        }
-    }
-    closedir(vd);
-    if (vol[0] == '\0') return 0;
-
-    /* Write catalog header + records. */
-    char path[512];
-    snprintf(path, sizeof(path), "/Volumes/%s/.kin/catalog.bin", vol);
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return 0;
-
-    uint8_t hdr[KIN_CATALOG_HEADER_BYTES];
-    memset(hdr, 0, sizeof(hdr));
-    memcpy(hdr, KIN_CATALOG_MAGIC, KIN_CATALOG_MAGIC_BYTES);
-    le16(&hdr[6], 1);           /* version */
-    le16(&hdr[8], KIN_CATALOG_RECORD_BYTES);
-    le32(&hdr[12], (uint32_t)count);
-    le32(&hdr[16], (uint32_t)count);  /* generation = count (simple) */
-    write(fd, hdr, sizeof(hdr));
-
-    for (int i = 0; i < count; i++) {
-        uint8_t rec[KIN_CATALOG_RECORD_BYTES];
-        memset(rec, 0, sizeof(rec));
-        le32(&rec[0], tracks[i].id);
-        le32(&rec[4], tracks[i].dur);
-        /* audio_offset, art_offset, art_length = 0 (not needed for catalog) */
-        le16(&rec[20], tracks[i].year);
-        le16(&rec[22], tracks[i].track);
-        /* art_format=0, flags=0 at 24,25 */
-        put_text(&rec[28], KIN_CATALOG_PATH_BYTES, tracks[i].path);
-        put_text(&rec[128], KIN_CATALOG_TEXT_BYTES, tracks[i].title);
-        put_text(&rec[192], KIN_CATALOG_TEXT_BYTES, tracks[i].artist);
-        put_text(&rec[256], KIN_CATALOG_TEXT_BYTES, tracks[i].album);
-        write(fd, rec, sizeof(rec));
-    }
-    close(fd);
-    return 1;
-}
-
 /* ---- Metadata editing state ---- */
 
 static int s_edit_index = -1;
@@ -346,33 +253,22 @@ static void commit_edit(void) {
     strncpy(dst, s_edit_buf, sizeof(t->title));
     dst[sizeof(t->title) - 1] = '\0';
 
-    /* Write the full catalog binary to the mounted MSC volume. */
-    if (write_catalog_binary(s_tracks, s_track_count)) {
-        /* MSC write succeeded — tell firmware to reload. */
-        kin_device_send(&s_device, CDC_CMD_RESCAN);
-        char resp[RECV_BUF];
-        recv_line(resp, RECV_BUF);
-        /* Ignore RESCAN response — catalog is always freshly read. */
-    } else {
-        /* MSC volume not accessible — fall back to legacy PUT. */
-        char epath[120], etitle[120], eartist[120], ealbum[120];
-        escape_field(epath, sizeof(epath), t->path);
-        escape_field(etitle, sizeof(etitle), t->title);
-        escape_field(eartist, sizeof(eartist), t->artist);
-        escape_field(ealbum, sizeof(ealbum), t->album);
-
-        char cmd[512];
-        snprintf(cmd, sizeof(cmd), CDC_CMD_PUT "%u|%s|%s|%s|%s|%u|%u|%u",
-                 t->id, epath, etitle, eartist, ealbum, t->dur, t->year, t->track);
-        if (!kin_device_send(&s_device, cmd)) {
-            popup(PERR, "Save failed", "PUT command failed.");
-            return;
-        }
-        char resp[RECV_BUF];
-        if (!recv_line(resp, RECV_BUF) || strcmp(resp, "OK") != 0) {
-            popup(PERR, "Save failed", "Device: %s", resp);
-        }
-    }
+    /* The edit stays local, and that is a stated limit rather than a bug.
+     *
+     * This used to push the change to the device two ways, both of them the
+     * KINCAT catalog dialect: write the whole .kin/catalog.bin over the
+     * mounted MSC volume, or fall back to a PUT command that rewrote one row
+     * in the device's catalog store. The writer is gone with the format, and
+     * the device no longer has a PUT handler or a catalog store to write to
+     * (src/cdc_protocol.c: PUT/DEL/LIST/GET/TRACKS/COUNT/SCAN and PLAY <id>
+     * are retired). A catalogue is now made on the host —
+     * tools/catalog_ingest.py builds a pica v2 pack and tools/kin_provision.py
+     * writes the image — so an on-device title edit has nothing to attach to.
+     * Renaming a track means re-provisioning, not in-place editing. */
+    popup(PWARN, "Not sent to device",
+          "Editing a catalogue row on the device needs a KINCAT catalog, which\n"
+          "is retired. Re-provision the image with tools/catalog_ingest.py +".
+          "\n tools/kin_provision.py instead.");
     s_edit_index = -1;
 }
 

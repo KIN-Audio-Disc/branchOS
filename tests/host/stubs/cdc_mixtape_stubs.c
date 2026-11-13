@@ -3,9 +3,13 @@
  * Host stubs for src/cdc_protocol.c.
  *
  * cdc_protocol.c routes its responses through usb_cdc_write and touches the
- * audio player, catalog, and mixtape playback entry points. This file
- * provides capture-based stubs for those surfaces so the CDC MIXTAPE-*
+ * audio player and mixtape playback entry points. This file provides
+ * capture-based stubs for those surfaces so the CDC MIXTAPE-*
  * command layer is host-testable without USB or audio hardware.
+ *
+ * The kin_catalog stubs that used to be here went with the KINCAT dialect: the
+ * CATALOG commands (PUT/DEL/LIST/GET/TRACKS/COUNT/SCAN) are retired, so
+ * cdc_protocol.c no longer references the catalog store at all.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -13,7 +17,6 @@
 #include <string.h>
 
 #include "audio_player.h"
-#include "kin_catalog.h"
 #include "usb_cdc.h"
 
 #include "app_runtime.h"
@@ -115,21 +118,6 @@ void audio_player_set_volume(int32_t db_q8) {
     (void)db_q8;
 }
 uint32_t audio_player_position_ms(void) {
-    return 0;
-}
-
-/* ---- kin_catalog stubs: kin_catalog_count/get come from
- * kin_catalog_fake.c; add the remaining cdc_protocol-referenced entries. */
-
-kin_catalog_status_t kin_catalog_put(const kin_catalog_record_t *record) {
-    (void)record;
-    return KIN_CATALOG_OK;
-}
-kin_catalog_status_t kin_catalog_remove(uint32_t id) {
-    (void)id;
-    return KIN_CATALOG_OK;
-}
-uint32_t kin_catalog_scan(void) {
     return 0;
 }
 

@@ -211,6 +211,14 @@ board:
  /catalog.pica, /audio.index, audio/<sha256>.mp3   geometry the build mounts
 ```
 
+Those three inputs also come from your OWN folder of music, which is the ingest
+path (§4.1.1):
+
+```
+music/**.mp3  ->  tools/catalog_ingest.py  ->  catalog.pica + catalog.assets.json
+                  audio/<sha256>.mp3       ->  kin_provision --mode image
+```
+
 The geometry is one number, in one place. `src/storage_emmc.h` owns it
 (`KIN_EMMC_PARTITION_BYTES`, `KIN_EMMC_PARTITION_FIRST_BLOCK`,
 `KIN_EMMC_MEDIUM_BLOCK_BYTES`, `KIN_EMMC_LFS_BLOCK_BYTES`); CMakeLists.txt turns
@@ -256,6 +264,57 @@ provision_emmc: read back 67108864 B — sha256 b5cef7b9… (matches)
 ```
 
 That run used a file target. **The board end is unproven** — see §6.
+
+### 4.1.1 Ingest: a folder of music, one command
+
+```
+make catalog-ingest MUSIC=~/Music OUT=build/catalog
+# equivalently:
+python3 tools/catalog_ingest.py --music ~/Music --out build/catalog
+```
+
+`tools/catalog_ingest.py` reads the folder, derives one picauthor master from the
+files' own tags, and then hands **every format decision to the pinned pica
+tools** — it writes no second packer and no second manifest:
+
+| Step | Who writes the bytes |
+|---|---|
+| tags + frame-walked duration from each MP3 | `tools/catalog_ingest.py` (the only part that did not exist) |
+| master rows (JSONL) -> `master.db` | `../kin-engines/pica/tools/picauthor/picauthor.py --db M import` |
+| `master.db` -> `catalog.pica` | `../kin-engines/pica/tools/picapack/picapack.py pack M -o catalog.pica` |
+| `master.db` -> `catalog.assets.json` | `../kin-engines/pica/tools/picauthor/audio_fetch.py manifest --db M` |
+| `audio/<sha256>.mp3` | a copy (or an ffmpeg transcode) of the source bytes, named by their digest |
+| pack + manifest + audio -> `catalog.img` | `tools/kin_provision.py --mode image` |
+
+The manifest is **generated, not invented**: `audio_fetch.py:549` derives it from
+the master (the writer is at `:629-634`), and the pack comes from the same master
+through `picapack.py:870 load_master_any`. One master, two consumers, so a
+record's `AUDIO` frame id and the manifest's asset id cannot disagree — both are
+`int(sha256[0:8], 16)` (`picauthor.content_asset_id`, pica `docs/AUDIO.md` §4).
+
+What it refuses, by name, leaving `--out` exactly as it found it (everything is
+built in a scratch directory beside it and moved in only after the image
+verified): a non-MP3 without `--transcode` (the device decodes minimp3 only, so
+the refusal prints the ffmpeg line that would convert it); a file whose tags
+state no title/artist/album; an MP3 whose frames cannot be walked to exactly the
+end of the stream (a truncated file states a duration it does not hold); a
+digest of `00000000` (asset id 0 is "no audio"); the same digest twice; two
+tracks claiming one track number.
+
+Determinism holds end to end: re-running on the same folder produced a
+byte-identical pack (`4d1c5da9…`), manifest and image.
+
+**Cover art is not ingested.** A music folder has no release sleeves, and the
+packer's cover channel is a hash-derived stand-in rather than a sleeve
+(`picapack.py:165`). Every release is therefore passed to the manifest as
+deliberately artless (`--allow-missing-art`, the pin's own stated-decision flag):
+the pack carries `art_count == 0` and a device renders its text placeholder. Real
+art is an authoring job for `picauthor` + `art_publish.py`, not an ingest job.
+
+**Unproven:** this has been run on synthetic MP3s (and on a tagged FLAC through
+`--transcode`), not on a real music library; the MSC copy of a fresh image is
+unproven on hardware (§6); and `tools/kin_provision.py` is exercised here with
+resources it just generated rather than only the pinned fixtures.
 
 ### 4.2 Mass storage has its own build option
 

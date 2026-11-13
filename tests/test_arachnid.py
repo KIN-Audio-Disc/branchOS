@@ -30,7 +30,6 @@ import ble_host  # noqa: E402
 import ble_ids  # noqa: E402
 import ble_probe  # noqa: E402
 import ble_radio_health  # noqa: E402
-import catalog_format  # noqa: E402
 import cdc_protocol  # noqa: E402
 import check_generated  # noqa: E402
 import cm4_readmem  # noqa: E402
@@ -38,7 +37,6 @@ import devtools  # noqa: E402
 import kdp_ble_bridge  # noqa: E402
 import kdp_table  # noqa: E402
 import kdp_v2_fixtures  # noqa: E402
-import kin_sync  # noqa: E402
 import run_jlink  # noqa: E402
 
 
@@ -874,8 +872,11 @@ class KdpTableGeneratorTests(unittest.TestCase):
     ABI header and both conformance vectors are DERIVED from that pin by
     tools/check_generated.py; tools/kdp_table.py keeps only the legacy alias
     surface (desktop KDP_V2_* names, the iOS enum, the fixture encoder) and may
-    not contradict the pin. The KINCAT catalog layout still has one definition
-    (tools/catalog_format.py). Regeneration must be a fixed point (idempotent)
+    not contradict the pin. The KINCAT catalog layout that used to have its own
+    single source (tools/catalog_format.py) is gone: the catalogue wire here is
+    pica v2, frozen in kin-engines and read by src/catalog_mount.c, and nothing
+    in this repository generates a catalog artifact any more. Regeneration must
+    be a fixed point (idempotent)
     and every generated artifact must carry the GENERATED marker, so a hand-edit
     anywhere is caught by the dry-runs below or by the byte-for-byte fixture
     regeneration.
@@ -886,7 +887,6 @@ class KdpTableGeneratorTests(unittest.TestCase):
         "src/kdp_protocol.h",
         "desktop/kdp_v2_decoder.h",
         "ios/KDPKit/Sources/KDPKit/KDPProtocol.swift",
-        "src/kin_catalog_format.h",
     )
 
     @staticmethod
@@ -1182,11 +1182,11 @@ class CdcProtocolTests(unittest.TestCase):
 
     The protocol version, the INFO reply header and every command name the
     firmware dispatches live once, in tools/cdc_protocol.py; the C header
-    (src/cdc_protocol_ids.h) is generated from it, and tools/kin_sync.py
-    plus the desktop app import/include it. Regeneration must be a fixed
-    point, the header must carry the GENERATED marker, and the PUT/GET
-    grammar golden must be byte-identical on the Python and C sides
-    (tests/test_cdc_protocol.c feeds the same line through handle_put).
+    (src/cdc_protocol_ids.h) is generated from it, and the desktop app
+    includes it. Regeneration must be a fixed
+    point and the header must carry the GENERATED marker. The PUT/GET grammar
+    golden that used to be cross-pinned here against handle_put is retired with
+    the KINCAT catalog commands (src/cdc_protocol.c).
     """
 
     # The golden record + wire line cross-pinned with tests/test_cdc_protocol.c:
@@ -1285,11 +1285,25 @@ class CdcProtocolTests(unittest.TestCase):
         text = (ROOT / "src" / "cdc_protocol.c").read_text(encoding="utf-8")
         self.assertIn("send_str(CDC_REPLY_INFO)", text)
         self.assertIn("strcmp(line, CDC_CMD_PING)", text)
-        self.assertIn("strncmp(line, CDC_CMD_PUT, CDC_CMD_PUT_LEN)", text)
         self.assertIn(
             "strncmp(line, CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN)",
             text,
         )
+        # The KINCAT catalog commands are retired, and the tooth is that the
+        # dispatch wall no longer names them: a client cannot reach a handler
+        # that does not exist, and a re-added one fails here by name.
+        for gone in (
+            "CDC_CMD_PUT,",
+            "CDC_CMD_DEL,",
+            "CDC_CMD_LIST)",
+            "CDC_CMD_GET,",
+            "CDC_CMD_TRACKS,",
+            "CDC_CMD_COUNT)",
+            "CDC_CMD_SCAN)",
+            "CDC_CMD_RESCAN)",
+        ):
+            self.assertNotIn(gone, text, msg=gone)
+        self.assertIn("handle_play", text)
         # No hand-mirrored literal may return to the dispatch wall / INFO reply.
         self.assertNotIn('"KIN|AP510DL|1.0.0|"', text)
         self.assertNotIn('strcmp(line, "PING")', text)
@@ -1318,16 +1332,6 @@ class CdcProtocolTests(unittest.TestCase):
             with self.assertRaises(cdc_protocol.CdcProtocolError, msg=reply):
                 cdc_protocol.parse_info_reply(reply)
 
-    def test_build_put_command_matches_the_c_golden(self):
-        self.assertEqual(cdc_protocol.build_put_command(self.GOLDEN_RECORD), self.GOLDEN_PUT)
-        # The C host test embeds the same wire line and feeds it through the
-        # real handle_put parser; if the grammars drift, one side fails. The
-        # C source doubles every backslash inside the string literal, so the
-        # wire form must be re-escaped before searching the C text.
-        c_test = (ROOT / "tests" / "test_cdc_protocol.c").read_text(encoding="utf-8")
-        self.assertIn(self.GOLDEN_PUT.replace("\\", "\\\\"), c_test)
-        self.assertIn('capture_equals(CDC_REPLY_INFO "\\n")', c_test)
-
     def test_escape_field_matches_c_buf_put_str_escaped(self):
         # Escaping order: backslash first, then |, \n, \r (the C encoder
         # buf_put_str_escaped uses the same rule; GET round-trip pins it).
@@ -1339,121 +1343,6 @@ class CdcProtocolTests(unittest.TestCase):
     def test_build_put_command_rejects_incomplete_records(self):
         with self.assertRaises(ValueError):
             cdc_protocol.build_put_command({"id": 1, "path": "/x"})
-
-    def test_kin_sync_consumes_the_single_source_and_asserts_version(self):
-        text = (ROOT / "tools" / "kin_sync.py").read_text(encoding="utf-8")
-        self.assertIn("import cdc_protocol", text)
-        self.assertIn("parse_info_reply(info)", text)
-        self.assertIn("build_put_command(r)", text)
-        self.assertIn("CMD_PING", text)
-        self.assertIn("CMD_DEL", text)
-        self.assertIn("CdcProtocolError", text)
-        self.assertNotIn('cmd("PING")', text)
-        self.assertNotIn('cmd("INFO")', text)
-        self.assertNotIn('cmd("COUNT")', text)
-        self.assertNotIn('f"PUT {rid}|', text)
-
-    def test_desktop_consumes_the_single_source_and_asserts_version(self):
-        kin_sync_c = (ROOT / "desktop" / "kin_sync.c").read_text(encoding="utf-8")
-        self.assertIn('#include "../src/cdc_protocol_ids.h"', kin_sync_c)
-        self.assertIn("strcmp(info, CDC_REPLY_INFO)", kin_sync_c)
-        self.assertIn("kin_device_send(dev, CDC_CMD_INFO)", kin_sync_c)
-        self.assertIn("kin_device_send(dev, CDC_CMD_PING)", kin_sync_c)
-        self.assertNotIn('kin_device_send(dev, "PING")', kin_sync_c)
-        main_c = (ROOT / "desktop" / "main.c").read_text(encoding="utf-8")
-        self.assertIn('#include "../src/cdc_protocol_ids.h"', main_c)
-        self.assertIn("CDC_CMD_LIST", main_c)
-        self.assertIn("CDC_CMD_RESCAN", main_c)
-        self.assertIn('CDC_CMD_PUT "%u|%s|%s|%s|%s|%u|%u|%u"', main_c)
-        self.assertIn("CDC_PROTOCOL_VERSION", main_c)
-        self.assertNotIn('kin_device_send(&s_device, "LIST")', main_c)
-
-    def test_negative_grammar_corpus_is_pinned_on_both_sides(self):
-        # The malformed PUT/GET lines the C host test feeds and expects ERR
-        # from are pinned here so they cannot silently disappear (the audit
-        # noted no negative tests existed on either side).
-        text = (ROOT / "tests" / "test_cdc_protocol.c").read_text(encoding="utf-8")
-        for line in (
-            "PUT 1",
-            "PUT abc|p|t|a|b|1|2|3",
-            "PUT 1|p|t|a",
-            "PUT 1|p|t|a|b|1000|1999",
-            "GET 999",
-            "GET abc",
-        ):
-            self.assertIn(line, text, msg=line)
-
-
-class CatalogFormatTests(unittest.TestCase):
-    """KINCAT on-disk layout (tools/catalog_format.py) single source.
-
-    The magic, header/record sizes and field offsets live in
-    tools/catalog_format.py; the C header block is generated from it and
-    tools/kin_sync.py imports the constants directly. These tests pin the
-    generated header and the python reader against that one definition.
-    """
-
-    def test_constants_match_the_generated_header(self):
-        text = (ROOT / "src" / "kin_catalog_format.h").read_text(encoding="utf-8")
-        self.assertIn(f'#define KIN_CATALOG_MAGIC "{catalog_format.MAGIC.decode("ascii")}"', text)
-        self.assertIn(f"#define KIN_CATALOG_MAGIC_BYTES {catalog_format.MAGIC_BYTES}U", text)
-        self.assertIn(f"#define KIN_CATALOG_HEADER_BYTES {catalog_format.HEADER_BYTES}U", text)
-        self.assertIn(f"#define KIN_CATALOG_RECORD_BYTES {catalog_format.RECORD_BYTES}U", text)
-        self.assertIn(f"#define KIN_CATALOG_PATH_BYTES {catalog_format.PATH_BYTES}U", text)
-        self.assertIn(f"#define KIN_CATALOG_TEXT_BYTES {catalog_format.TEXT_BYTES}U", text)
-        for suffix, value in (
-            ("HDR_VERSION_OFFSET", catalog_format.HDR_VERSION_OFFSET),
-            ("HDR_RECORD_BYTES_OFFSET", catalog_format.HDR_RECORD_BYTES_OFFSET),
-            ("HDR_RECORD_COUNT_OFFSET", catalog_format.HDR_RECORD_COUNT_OFFSET),
-            ("HDR_GENERATION_OFFSET", catalog_format.HDR_GENERATION_OFFSET),
-            ("REC_ID_OFFSET", catalog_format.REC_ID_OFFSET),
-            ("REC_DURATION_MS_OFFSET", catalog_format.REC_DURATION_MS_OFFSET),
-            ("REC_PATH_OFFSET", catalog_format.REC_PATH_OFFSET),
-            ("REC_TITLE_OFFSET", catalog_format.REC_TITLE_OFFSET),
-            ("REC_ARTIST_OFFSET", catalog_format.REC_ARTIST_OFFSET),
-            ("REC_ALBUM_OFFSET", catalog_format.REC_ALBUM_OFFSET),
-        ):
-            self.assertIn(f"#define KIN_CATALOG_{suffix} {value}U", text, msg=suffix)
-
-    def test_kin_sync_reads_a_catalog_written_with_the_shared_layout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            catalog_dir = root / ".kin"
-            catalog_dir.mkdir()
-
-            header = bytearray(catalog_format.HEADER_BYTES)
-            header[: catalog_format.MAGIC_BYTES] = catalog_format.MAGIC
-            struct.pack_into(
-                "<H", header, catalog_format.HDR_VERSION_OFFSET, catalog_format.VERSION
-            )
-            struct.pack_into(
-                "<H", header, catalog_format.HDR_RECORD_BYTES_OFFSET, catalog_format.RECORD_BYTES
-            )
-            struct.pack_into("<I", header, catalog_format.HDR_RECORD_COUNT_OFFSET, 1)
-
-            record = bytearray(catalog_format.RECORD_BYTES)
-            track_id = 0x1234ABCD
-            struct.pack_into("<I", record, catalog_format.REC_ID_OFFSET, track_id)
-            struct.pack_into("<I", record, catalog_format.REC_DURATION_MS_OFFSET, 183_000)
-            struct.pack_into("<H", record, catalog_format.REC_YEAR_OFFSET, 1971)
-            struct.pack_into("<H", record, catalog_format.REC_TRACK_NUMBER_OFFSET, 7)
-            path = b"/MUSIC/song.mp3"
-            path_end = catalog_format.REC_PATH_OFFSET + len(path)
-            record[catalog_format.REC_PATH_OFFSET : path_end] = path
-            title = b"A Title"
-            title_end = catalog_format.REC_TITLE_OFFSET + len(title)
-            record[catalog_format.REC_TITLE_OFFSET : title_end] = title
-
-            (catalog_dir / "catalog.bin").write_bytes(bytes(header) + bytes(record))
-
-            records = kin_sync.read_catalog(root)
-            self.assertIn(track_id, records)
-            entry = records[track_id]
-            self.assertEqual(entry["path"], "/MUSIC/song.mp3")
-            self.assertEqual(entry["title"], "A Title")
-            self.assertEqual(entry["duration_ms"], 183_000)
-            self.assertEqual(entry["year"], 1971)
-            self.assertEqual(entry["track_number"], 7)
 
 
 if __name__ == "__main__":

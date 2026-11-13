@@ -11,18 +11,44 @@ document is the authority; this one records what *this* repository does with it.
 
 ## 1. Where a pack comes from
 
-**This repository never generates a pack.** There is no packer here, no writer,
-no code path that emits catalog bytes. A pack is produced in `kin-engines/pica`
-by `tools/picapack/picapack.py` (deterministic master → pack) or through the
-authoring path in `tools/picauthor/picauthor.py` (SQLite master → JSONL review →
-pack). Both are host Python, both run elsewhere, both own the determinism
-proof.
+**Nothing in this repository writes a pack byte.** A pack is produced in
+`kin-engines/pica` by `tools/picapack/picapack.py` (deterministic master → pack)
+or through the authoring path in `tools/picauthor/picauthor.py` (SQLite master →
+JSONL review → pack). Both are host Python, both own the determinism proof.
 
-The template's job is the read side, and it is tested against **two** real
-images, both committed DATA (like `tests/vectors/kdp_v2_core.hex`) and both host
-fixtures only. Neither is a live catalogue: a device reads `/catalog.pica` out of
-its own partition, and nothing in this repository writes, packs or ships either
-file.
+What this repository owns is the **ingest** around them: `tools/catalog_ingest.py`
+takes a directory of audio and derives the picauthor master that both of pica's
+consumers read, then calls them, then calls `tools/kin_provision.py`:
+
+```
+music/**.mp3
+   |  tools/catalog_ingest.py      (tags + frame-walked duration -> master rows)
+   v
+master.db (picauthor schema)
+   |-- picapack.py pack            -> catalog.pica        (pica v2, the wire)
+   |-- audio_fetch.py manifest     -> catalog.assets.json (the manifest)
+   v
+audio/<sha256>.mp3                 (the bytes, named by their own digest)
+   |  tools/kin_provision.py --mode image
+   v
+catalog.img (littlefs)  ->  MSC copy  ->  eMMC partition  ->  kin_catalog_mount
+   ->  rows
+```
+
+The command, and the whole of it:
+
+```bash
+make catalog-ingest MUSIC=~/Music OUT=build/catalog
+# or: python3 tools/catalog_ingest.py --music ~/Music --out build/catalog
+```
+
+`docs/ASSETS.md` §4.1.1 has the step-by-step table, the refusals and what is
+unproven. §9 below is the summary of the same.
+
+The template's own job remains the read side, and it is tested against **two**
+real images, both committed DATA (like `tests/vectors/kdp_v2_core.hex`) and both
+host fixtures only. Neither is a live catalogue: a device reads `/catalog.pica`
+out of its own partition, and no fixture in this repository is shipped to one.
 
 **Fixture A — `tests/host/fixtures/catalog.seed.pack`, the frozen golden.** A
 16-release pack with release art (`FORMAT_V2.md` §7.5) from the ART AMENDMENT
@@ -339,7 +365,12 @@ consumer relationship in one direction only.
 - **No frames beyond the core.** `ARTIST`, `CREDIT`, `LABEL`, `RELEASED`,
   `ISRC`/`ISWC`, `TAGS`, `USER` are all skippable today; the core plus two
   strings is what a row draw needs.
-- **No packer, no writer, no pack generation.** See §1.
+- **No packer of its own.** The pack is pica's: `tools/catalog_ingest.py`
+  derives the master and calls `picapack.py`, so there is one packer in the
+  workspace and it lives in the pin. See §1 and §9.
+- **No release art ingest.** A folder of music has no sleeves, and the packer's
+  cover channel is a hash-derived stand-in, so an ingested pack has
+  `art_count == 0` and a device draws its text placeholder.
 - **No dither, no render, no UI.** Dithering is the blit's single pass, and the
   blit is not this stage.
 - **Not yet in the firmware image.** `src/catalog_mount.c` is wired into the
@@ -363,3 +394,69 @@ re-derived from a transcript rather than trusted. It pins fixture A (165 records
 16 art entries, 1,207 bytes read for mount + first row) and fixture B (10
 records, 10 art entries, ten non-zero audio ids), and it walks every record of
 both to report the audio census quoted in §1.
+
+The ingest path has its own gate, which is a real run rather than a unit test:
+
+```bash
+make catalog-ingest MUSIC=~/Music OUT=build/catalog
+```
+
+It ends by verifying its own output three ways: the pack is re-read with pica's
+own wire walker (`picapack.record_audio`, imported from the pin rather than
+reimplemented here) and every record must carry a non-zero audio id that was
+actually ingested; the manifest's asset set must equal the audio tree's, id for
+id and key for key; and `tools/kin_provision.py` re-reads the finished image and
+compares it byte for byte against what it staged.
+
+---
+
+## 9. The KINCAT dialect is retired; ingest survives
+
+**Deleted.** `src/kin_catalog.c`, `src/kin_catalog.h`,
+`src/kin_catalog_format.c`, `src/kin_catalog_format.h`, `src/track_list.c`,
+`src/track_list.h` and `tools/catalog_format.py` — the pre-port catalog store,
+its 32-byte-header/320-byte-record wire format and the track list built over it.
+Nothing in either image linked them (0 `T` symbols for `kin_catalog_open`,
+`track_list_`, `player_state_`, `coverflow_ui_`, `transition_engine_`,
+`cdc_protocol_`), so this deleted files nothing linked, and no byte on the KDP
+wire moved.
+
+**Kept, deliberately.** `src/catalog_mount.c` — despite the name it is the PICA
+mount and it is in the image (the boot path calls `kin_catalog_mount` from
+`src/storage_emmc.c`). The pica read path, `src/audio_service.c`, `src/i2s_out.c`,
+the aic3204 drivers, `src/storage_emmc.c` and `src/usb_medium.c` are untouched.
+
+**The CDC catalog command surface went with it.** `PUT`, `DEL`, `LIST`, `GET`,
+`TRACKS`, `COUNT`, `SCAN`, `RESCAN` and `PLAY <id>` in `src/cdc_protocol.c` all
+went through the store, so they are retired rather than left pointing at a file
+that no longer exists. What remains is transport + playback + the `MIXTAPE-*`
+layer, which still compiles and is still host-tested (`test_cdc_mixtape`,
+`test_cdc_protocol`). `tools/cdc_protocol.py` and `src/cdc_protocol_ids.h` are
+unchanged: the command NAMES stay in the single source, the device just no
+longer dispatches the catalog ones — a client that sends them gets `ERR unknown
+command`, which `tests/test_cdc_protocol.c` now pins.
+
+**Consumers that cannot build and are named, not hidden.**
+`config/optional-sources.json` now records, for `src/player_state.c`,
+`src/coverflow_ui.c` and `src/app_runtime.c`, that they reference the deleted
+`track_list.h`/`kin_catalog.h` and therefore cannot be built — the pre-port UI
+layer that the leafOS port replaces. They are in no target, so nothing links
+them; they are listed so the next reader does not wire a file that cannot build.
+Their host tests (`test_track_list`, `test_player_state`,
+`test_kin_catalog_format`) were retired with them.
+
+**What is unproven, stated rather than implied.**
+
+1. `tools/catalog_ingest.py` has never been run on a real music library. It has
+   been run on synthetic MP3s (single and multi-release, with and without track
+   tags, a compilation split across two artists) and on a tagged FLAC through
+   `--transcode`, and its refusals were exercised on a missing tag, a
+   non-MP3 without `--transcode`, a truncated MP3 and a duplicated digest.
+2. The MSC path is unproven on hardware: every run here wrote an image to a
+   file. No board was flashed and no card was written (`docs/ASSETS.md` §6).
+3. `tools/kin_provision.py` was exercised with resources this change generated,
+   not **only** with the pinned fixtures. Both remain valid, and the fixture
+   numbers in §1 are unchanged.
+4. No device has mounted an ingested pack. The mount is proven against the two
+   committed fixtures; an ingested pack is proven to be the same wire (re-read
+   with pica's own walker) but not to boot.

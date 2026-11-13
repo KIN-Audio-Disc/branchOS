@@ -2,9 +2,8 @@
 """Regenerate every artifact derived from the KDP v2 opcode/length table.
 
 The frozen wire table of docs/KDP_V2.md section 3.2 lives once, in
-tools/kdp_table.py (opcodes, names, payload-length rules), and the catalog
-layout lives once, in tools/catalog_format.py. This generator emits the
-hand-written copies that used to drift:
+tools/kdp_table.py (opcodes, names, payload-length rules). This generator emits
+the hand-written copies that used to drift:
 
   * src/kdp_protocol_table.inc            NOT one of them any more: the frozen
                                           wire table is the pinned kin-engines
@@ -19,7 +18,12 @@ hand-written copies that used to drift:
                                           generated table
   * ios/KDPKit/Sources/KDPKit/KDPProtocol.swift
                                           KDPOpcode enum + KDPProtocolLength
-  * src/kin_catalog_format.h              KINCAT constants block
+
+src/kin_catalog_format.h used to be a fifth target (the KINCAT constants block,
+generated from tools/catalog_format.py). Both files are deleted with the KINCAT
+dialect, so this generator emits no catalog artifact and imports no
+catalog format: the catalogue wire this repository reads is pica v2, frozen in
+kin-engines/pica/docs/FORMAT_V2.md and consumed by src/catalog_mount.c.
 
 Run from the repo root:
 
@@ -39,7 +43,6 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-import catalog_format  # noqa: E402  (same tools/ dir when run as a script)
 import kdp_table  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -48,7 +51,6 @@ import kdp_table  # noqa: E402
 KDP_PROTOCOL_H = ROOT / "src" / "kdp_protocol.h"
 DESKTOP_DECODER_H = ROOT / "desktop" / "kdp_v2_decoder.h"
 SWIFT_FILE = ROOT / "ios" / "KDPKit" / "Sources" / "KDPKit" / "KDPProtocol.swift"
-KIN_CATALOG_H = ROOT / "src" / "kin_catalog_format.h"
 
 # src/kdp_protocol.h's include site carries its own marker text: the region it
 # wraps is the #include of the pin-derived table, which this generator does not
@@ -59,8 +61,6 @@ KDP_C_BEGIN = "/* >>> GENERATED from the kin-engines op table - do not edit by h
 KDP_C_END = "/* <<< END GENERATED */"
 DESKTOP_C_BEGIN = "/* >>> GENERATED from tools/kdp_table.py — do not edit by hand. */"
 DESKTOP_C_END = "/* <<< END GENERATED (tools/kdp_table.py) */"
-CAT_C_BEGIN = "/* >>> GENERATED from tools/catalog_format.py — do not edit by hand. */"
-CAT_C_END = "/* <<< END GENERATED (tools/catalog_format.py) */"
 SWIFT_BEGIN = "// >>> GENERATED from tools/kdp_table.py — do not edit by hand."
 SWIFT_END = "// <<< END GENERATED (tools/kdp_table.py)"
 
@@ -288,9 +288,6 @@ def generate_all() -> dict[pathlib.Path, str]:
     )
     contents[SWIFT_FILE] = _patch(SWIFT_FILE, SWIFT_BEGIN, SWIFT_END, _emit_swift_block())
     contents[SWIFT_FILE] = _patch_swift_transport(contents[SWIFT_FILE])
-    contents[KIN_CATALOG_H] = _patch(
-        KIN_CATALOG_H, CAT_C_BEGIN, CAT_C_END, catalog_format.emit_c_block()
-    )
     return contents
 
 

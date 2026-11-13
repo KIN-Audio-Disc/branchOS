@@ -6,11 +6,13 @@
  * in kin_device_connect so a firmware/tool protocol split fails loudly. */
 #include "../src/cdc_protocol_ids.h"
 
-/* Shared KINCAT catalog-layout constants (magic, header/record sizes, field
- * offsets). Single source: tools/catalog_format.py via src/kin_catalog_format.h
- * (generated). Desktop code that reads or writes .kin/catalog.bin must use
- * these constants rather than re-hardcoding them. */
-#include "../src/kin_catalog_format.h"
+/* No catalog-layout constants here any more. This file used to include
+ * ../src/kin_catalog_format.h (generated from tools/catalog_format.py) for the
+ * KINCAT magic, header/record sizes and field offsets. Both files are deleted
+ * with the dialect, and nothing in this device API used those constants: the
+ * transport below is CDC lines only. A catalogue is a pica v2 pack now
+ * (src/catalog_mount.c reads it), and it is provisioned on the host by
+ * tools/catalog_ingest.py + tools/kin_provision.py, not written by the desktop. */
 
 #include <dirent.h>
 #include <errno.h>

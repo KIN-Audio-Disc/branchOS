@@ -66,7 +66,7 @@ endif
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
-	model-aot kdp-fixtures \
+	model-aot kdp-fixtures catalog-ingest \
 	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble flash-ble desktop \
@@ -94,6 +94,9 @@ help:
 		'  make wasm-reload Hot-reload WASM=<file> over the attached J-Link' \
 		'  make model-aot   Regenerate models/audio_cmd_int8.tflite and compile it to modules/audio_cmd_aot via heliaAOT' \
 		'  make ui-preview  Mirror the live 240x240 framebuffer to a browser' \
+		'  make catalog-ingest MUSIC=<dir> OUT=<dir>' \
+		'                    Audio folder -> pica pack + catalog.assets.json + audio/' \
+		'                    -> a provisionable image (MUSIC and OUT are required)' \
 		'  make test        Run host-side C and Python unit tests' \
 		'  make test-suite  Categorised test suite with timing and summary' \
 		'    SUITE_ARGS: --quick, --full, --audio, --ble, --kdp, --core' \
@@ -200,6 +203,29 @@ ui-preview: build dev-tools
 # regenerate tests/fixtures/kdp/ (frames, streams, dumps, JSON oracles).
 kdp-fixtures: dev-tools
 	$(FLASH_PYTHON) tools/kdp_fixtures.py
+
+# Audio folder -> pack + manifest + audio tree -> provisionable image.
+#
+# This is the surviving ingest path. It derives a picauthor master from the
+# FOLDER (the only part no tool in the pin can do), then hands every format
+# decision to the pin: picapack.py writes the pica v2 pack, audio_fetch.py
+# manifest writes catalog.assets.json, and tools/kin_provision.py writes the
+# littlefs image with the firmware's own formatter and writer. The KINCAT
+# reader/writer/format that used to be here is deleted; docs/CATALOG.md §9 has
+# the pipeline and what is still unproven.
+#
+#   make catalog-ingest MUSIC=~/Music OUT=build/catalog
+#   make catalog-ingest MUSIC=~/Music OUT=build/catalog TRANSCODE=1
+MUSIC ?=
+OUT ?= build/catalog
+TRANSCODE ?=
+IMG_BYTES ?=
+
+catalog-ingest: dev-tools
+	@test -n "$(MUSIC)" || { printf '%s\n' 'set MUSIC=<directory of audio files>'; exit 2; }
+	$(FLASH_PYTHON) tools/catalog_ingest.py --music "$(MUSIC)" --out "$(OUT)" \
+		$(if $(strip $(TRANSCODE)),--transcode,) \
+		$(if $(strip $(IMG_BYTES)),--bytes $(IMG_BYTES),)
 
 # --upgrade refreshes unpinned transitive deps; direct tool pins (==) are
 # fixed by requirements-dev.in and never move.
