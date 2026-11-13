@@ -1,0 +1,40 @@
+{
+  "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here.",
+  "pin": {
+    "sha": "73564e50021d2f8fcab8e5d83d0611d7959690f7",
+    "short": "73564e5",
+    "source": "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit"
+  },
+  "claims": {
+    "gyrfalconVersion": "0.10.0",
+    "opTableVersion": 2,
+    "opCount": 41,
+    "wireOpCount": 40
+  },
+  "sources": [
+    {
+      "claims": "gyrfalconVersion",
+      "file": "third_party/kin-engines/gyrfalcon/include/gyrfalcon_version.h",
+      "line": 20,
+      "text": "#define GYRFALCON_VERSION_STRING \"0.10.0\""
+    },
+    {
+      "claims": "opTableVersion",
+      "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
+      "line": 5,
+      "text": "\"version\": 2,"
+    },
+    {
+      "claims": "opCount, wireOpCount",
+      "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
+      "line": 70,
+      "text": "\"ops\": ["
+    }
+  ],
+  "why": {
+    "gyrfalconVersion": "GYRFALCON_VERSION_STRING in the pinned header; CMakeLists.txt reads the three numbers beside it, so a mismatch between them and the string is itself a defect the check names.",
+    "opTableVersion": "ops.json \"wire\".\"version\" is the authority; ops/generated/ops_wire.h GFX_WIRE_VERSION is what the generator emitted from it, and the check requires the header to agree with the table as well as with this record.",
+    "opCount": "entries in ops.json \"ops\" — the whole table, which is what generates the sketch imports, the wire codec and the doc tables.",
+    "wireOpCount": "of those entries, the ones carrying an opcode: the KDP v2 opcode space. The difference is log_i32, which is a wasm import with no wire op (ops.json gives it \"wire\": null), and the check asserts that difference instead of assuming it."
+  }
+}

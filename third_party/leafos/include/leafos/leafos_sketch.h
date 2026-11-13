@@ -1,0 +1,420 @@
+/* leafos_sketch.h — the p5-shaped sketch verbs: the pen becomes IMPLICIT.
+ *
+ * WHAT THIS IS, AND WHY IT IS THE RENAME docs/API.md PROMISED. API.md, "the
+ * sketch language", says in as many words that `lk_pen_*` "is honest while a
+ * pen object is what you hold", and that it becomes `lk_*` "when the pen
+ * becomes implicit — i.e. when a page receives a context instead of a
+ * lk_sketch_pen *. That is a one-line-per-call change with a byte-identical
+ * gate, so it should ride with the page migration (SCREEN.md step 3), not
+ * before." This file is that step for the verbs a page actually uses: a page
+ * hook is `void draw(lk_core *)`, it is handed the core, and it writes
+ *
+ *     lk_stroke(c, ink, 26);
+ *     lk_arc(c, 120, 120, 116, a0, a1);
+ *
+ * with no pen argument anywhere. NOTHING WAS ADDED TO THE WIRE: every verb
+ * below is a two-line wrapper over an existing `lk_pen_*` entry point, and
+ * include/leafos/leafos_pen.h and src/pen.c are untouched by this change. A
+ * verb here that emitted an op the pen kit does not already emit would mean
+ * the wrapper is doing something the wire does not, which is the one thing
+ * this layer may not do.
+ *
+ * A VERB LANDS WITH ITS FIRST CONSUMER, and one that has none is dead code this
+ * workspace has paid for three times. `lk_circle` landed with the medallion's
+ * ground, the placeholder disc and the centre pip (src/layers.c
+ * lk_medallion_draw), which is what replaced the 180x180 c_point ring that used
+ * to be there. `lk_box` and `lk_line` land with the status band's chrome
+ * (src/screens/layout.c lk_layer_ind / lk_layout_bezel): the 13x3 back bar and
+ * the 5x5 play-state pip are `lk_fill` + `lk_box`, and the battery's charging
+ * stub is one `lk_line`. Before them no leafOS screen painted a filled
+ * rectangle or a line through the wire, which is why neither verb existed here
+ * until the band needed them.
+ *
+ * WHY `lk_box` AND NOT `lk_rect`. The pin owns that name: gyrfalcon.h declares
+ * `typedef struct { int x, y, w, h; } lk_rect;` (the canvas' rect record, read
+ * by gfxi_clip_test), and a typedef and a function share C's ordinary
+ * identifier namespace, so an `lk_rect` verb is a redefinition error rather
+ * than a second meaning — reproduced by this tree's build, not argued. It is
+ * the same collision the pen kit already resolves one layer down and for the
+ * same reason: THE PIN'S NAME WINS and the leafOS verb is spelled differently
+ * (`lk_sketch_pen` is not `lk_pen`). The op it emits is still `pen_rect` (81),
+ * which is what the wire, the ops table and the executor call it.
+ *
+ * ── WHAT EACH VERB COSTS, IN OPS ──────────────────────────────────────────
+ *
+ * One line per verb, the opcode(s) it appends and nothing else:
+ *
+ *   lk_fill(ink)            fill      71  + pen_rgb888 83 + pen_alpha 80
+ *   lk_no_fill()            no_fill   72
+ *   lk_stroke(ink, weight)  stroke    73  + pen_rgb888 83 + pen_alpha 80
+ *   lk_no_stroke()          no_stroke 74
+ *   lk_ring(cx,cy,r)        ring      75
+ *   lk_arc(cx,cy,r,a0,a1)   arc       76
+ *   lk_wedge(...)           stroke 73 + pen_rgb888 83 + pen_alpha 80 + arc 76
+ *   lk_circle(cx,cy,r)      pen_disc  82  (the FILL pen on a disc)
+ *   lk_box(x,y,w,h)         pen_rect  81  (the FILL pen on an axis-aligned box)
+ *   lk_cd_disc(...8 args)   cd_disc   11  (an effect: no pen state, no colour)
+ *   lk_line(...)            line       5  (colour AND width live in the op:
+ *                                          no pen state, no alpha)
+ *   lk_ellipse(cx,cy,rx,ry) ellipse   77
+ *   lk_polygon(xy,n)        polygon   78  (ONE op, one vertex blob)
+ *   lk_sketch_flush(c)      end_frame 0 (the CRC) + gfx_exec_frame into c->cc
+ *   lk_sketch_frame(c,&n)   no op: the bytes of the last CLOSED frame
+ *
+ * lk_circle IS THE FILL HALF, and that is the OP's contract rather than this
+ * wrapper's taste: `pen_disc` draws a FILLED disc in the pen's FILL and with
+ * the fill OFF it draws NOTHING, counted and named (gyrfalcon src/ops_exec.c,
+ * "no fill pen is set: a fill-driven op draws nothing"). So p5's STROKED
+ * circle — `no_fill(); stroke(ink,2); circle(...)` — is not expressible with
+ * op 82; measured, that frame paints 0 pixels. The wire's stroked circle is
+ * `ring` (75) in the pen's stroke, which is why `lk_ring` exists beside this
+ * verb and why the medallion draws its rim as a FILLED disc UNDER the art
+ * instead (src/layers.c medallion_rim).
+ *
+ * WHY fill/stroke CARRY THREE OPS AND NOT ONE. `fill` (71) and `stroke` (73)
+ * carry a u16 RGB565 word, and RGB565 is lossy against an 8-bit palette:
+ * leafOS's SELECTION token is 80,140,255 and the 565 round-trip answers
+ * 82,142,255, which moves 84 RGB222 panel bytes under the shipped dither
+ * (ops/ops.json `pen_rgb888`). So the verb takes an `lk_rgba` and emits the
+ * ENABLE FIRST — the op that carries the frozen 565 field — then `pen_rgb888`
+ * with the exact triple, which OVERWRITES the 565 half. The order is the pin's
+ * own rule, stated at `pen_rgb888` and measured by gyrfalcon's
+ * tests/test_pen_rgb888.c: "the enable op writes the 565 word, so a caller
+ * holding 8-bit ink emits fill()/stroke() FIRST and this op SECOND, or the
+ * enable's word is what draws."
+ *
+ * Alpha rides the same enable pair: `pen_alpha` (80) is ONE u8 that multiplies
+ * both halves of the pen, so the sketch does not carry a second alpha state.
+ * A page that wants a fill and a stroke at DIFFERENT alphas cannot have one
+ * without a second op — the wire has one alpha, not two — and that limit is
+ * stated here rather than papered over.
+ *
+ * `lk_wedge` is p5's arc(PIE) shape made of the wire's parts: a sector of the
+ * annulus as ONE thick stroked arc. IT IS NOT A NEW OP, and the reason it
+ * needs no new one is worth reading before anyone "fixes" it: `arc` (76) does
+ * not fill — it consumes the pen's STROKE colour and weight, and the executor
+ * hands the weight straight to c_arc, whose thickness walks INWARD
+ * (r, r-1, ... r-t+1) at LK_TURN/(8r) angular steps. Two neighbouring samples
+ * are at most ~0.8 px apart at any radius (gyrfalcon_color.h c_ring), so a
+ * thickness of `out - in + 1` makes a GAP-FREE annulus sector in one op, in
+ * the exact 8-bit token, with no RGB565 shift and no vertex budget. A filled
+ * sector is a thick STROKED arc; reaching for `polygon` (78) to say it would
+ * cost a vertex blob, a fill rule and a second way to draw the same ring.
+ *
+ * ── THE SEGMENT, AND WHY THE FLUSH IS THE CALLER'S ────────────────────────
+ *
+ * Ops are appended to a fixed ops buffer in the arena's fourth tail region
+ * (leafos_core.h LK_SKETCH_ARENA_BYTES, src/sketch.c); `lk_sketch_flush`
+ * closes the segment (END_FRAME + CRC), executes it into `c->cc` through
+ * gfx_exec_frame, and the next verb reopens a fresh segment. That is what
+ * lets ONE page draw a buffered picture and then paint immediate work in the
+ * order it wants:
+ *
+ *     wash (immediate) → ring ops → flush → medallion/scrim/labels (immediate)
+ *
+ * An immediate draw made BEFORE a flush therefore lands UNDER the segment's
+ * ops and one made AFTER lands OVER them, which is the property
+ * tests/test_sketch.c pins with pixels rather than with a sentence.
+ *
+ * A segment with no content ops is CLOSED but NOT EXECUTED: `lk_draw` ends
+ * every page that has a `draw` hook with `lk_sketch_flush(c)`, and a page that
+ * already flushed (or drew only immediate work, like HOME with its ring
+ * switched off) must not pay for — or paint from — an empty frame.
+ *
+ * THE FRAME IS THE MIRROR SURFACE. `lk_sketch_frame(c, &len)` answers the
+ * bytes of the last CLOSED segment, which is exactly what a KDP transport or a
+ * browser mirror would be handed. It stays valid until the next verb, which
+ * reopens a segment at byte 0 of the same buffer; a caller that needs to keep
+ * it copies it. There is no allocation here and none is available: the buffer
+ * is the core's, one per core, so two cores in one process cannot interfere.
+ *
+ * ── ERRORS ARE VALUES ────────────────────────────────────────────────────
+ *
+ * Every verb returns GFX_OP_OK (0) or a named refusal from gyrfalcon_ops.h —
+ * the emitters' own codes, never a judgement about geometry: a radius the verb
+ * draws nothing for is still a successful emit, and the executor counts and
+ * names the skip. Two rules and no more:
+ *
+ *   - a FULL emit FLUSHES the segment and retries the same verb EXACTLY ONCE,
+ *     so a picture larger than the ops buffer is a segment boundary rather
+ *     than a hole in the drawing;
+ *   - a second FULL is RETURNED, not swallowed. The caller still owns the
+ *     state ops that were already appended (they are carried by the canvas,
+ *     not by the segment), so a caller may flush and retry later.
+ *
+ * A NULL core answers GFX_OP_BAD_ARG from every verb and NULL/0 from
+ * lk_sketch_frame.
+ *
+ * ── THE GUARANTEES THIS LAYER KEEPS ──────────────────────────────────────
+ *
+ * integer only, no float, no libm, no clock; no allocation after init; no
+ * static mutable state (the state is the core's own arena tail); the same call
+ * sequence emits the same bytes on every host and every run, so the frame is a
+ * pure function of the calls (AGENTS.md §2, docs/API.md "the C guarantees we
+ * do not spend"). A page must not flush MID-picture unless it means to split
+ * the z-order — the flush is a seam, not a housekeeping call. */
+#ifndef LEAFOS_SKETCH_H
+#define LEAFOS_SKETCH_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "leafos_core.h" /* lk_core */
+#include "leafos_pen.h"  /* lk_sketch_pen, gfx_op_writer, gfx_emit_*, GFX_OP_* */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* fill(ink): emit `fill` (71) + `pen_rgb888` (83, the fill half) + `pen_alpha`
+ * (80). Enables the fill and sets its ink for every following fill-driven
+ * draw (ellipse, polygon) until the next fill/no_fill. The alpha emitted with
+ * it is the pen's ONE coverage, so it applies to a stroke set earlier too. */
+int lk_fill(lk_core *c, lk_rgba ink);
+
+/* noFill(): emit `no_fill` (72). The fill-driven draws then draw NOTHING; the
+ * colour and the alpha are kept on the wire for the next enable. */
+int lk_no_fill(lk_core *c);
+
+/* stroke(ink, weight): emit `stroke` (73) + `pen_rgb888` (83, the stroke half)
+ * + `pen_alpha` (80). Enables the stroke and sets its ink and thickness for
+ * every following stroking draw (ring, arc, wedge). `weight` is whole pixels in
+ * the wire's u8 domain; 0 draws nothing, which is the verb's own rule. */
+int lk_stroke(lk_core *c, lk_rgba ink, uint8_t weight);
+
+/* noStroke(): emit `no_stroke` (74). ring/arc/wedge then draw NOTHING — they
+ * never borrow the fill and never invent a default. */
+int lk_no_stroke(lk_core *c);
+
+/* ring(cx, cy, r): emit `ring` (75) — the full sweep at radius r in the pen's
+ * stroke. With the stroke off, or weight 0, nothing is drawn and the executor
+ * counts and names the skip. */
+int lk_ring(lk_core *c, int16_t cx, int16_t cy, uint16_t r);
+
+/* arc(cx, cy, r, ang0, ang1): emit `arc` (76) — the sweep (ang1 - ang0) mod one
+ * turn in BAM16 (0 = +x/3 o'clock, increasing towards +y on the y-down screen),
+ * in the pen's stroke. ang1 == ang0 is EXACTLY ONE RADIAL SPOKE and a full turn
+ * is not expressible here (that is ring). */
+int lk_arc(lk_core *c, int16_t cx, int16_t cy, uint16_t r, uint16_t ang0_bam,
+           uint16_t ang1_bam);
+
+/* wedge(cx, cy, r, weight, ang0, ang1, ink): the p5 arc(PIE) convenience —
+ * `stroke` (73) + `pen_rgb888` (83) + `pen_alpha` (80) + `arc` (76), i.e. a
+ * sector of the annulus drawn as ONE thick stroked arc. `r` is the OUTER
+ * radius and `weight` the ring's radial thickness, so the sector spans
+ * r - weight + 1 .. r. With r 116 and weight 26 that is the 91..116 band,
+ * gap-free, in the exact ink (see the header comment for why this is not a
+ * new op and not a polygon). The four ops are retried as a unit on FULL, so a
+ * segment boundary can never leave a wedge half-stated. */
+int lk_wedge(lk_core *c, int16_t cx, int16_t cy, uint16_t r, uint8_t weight,
+             uint16_t ang0_bam, uint16_t ang1_bam, lk_rgba ink);
+
+/* ellipse(cx, cy, rx, ry): emit `ellipse` (77) — the FIRST fill-pen draw; in
+ * the pen's FILL, and with the fill off it draws nothing (counted, named).
+ * rx == ry is a circle and nothing else; rx or ry 0 draws nothing. */
+int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry);
+
+/* circle(cx, cy, r): emit `pen_disc` (82) — a FILLED disc of radius r in the
+ * pen's FILL, through the engine's ONE integer lattice (dx*dx + dy*dy <= r*r,
+ * the predicate `circle`, c_ellipse and c_disc all share). The verb carries no
+ * geometry of its own: it names a centre and a radius and the wire's op does
+ * the rest, which is the whole reason there is no arithmetic in this wrapper.
+ * IT IS THE FILL HALF by the op's contract: with the fill off it draws NOTHING
+ * and is counted and named as a skip, and it never borrows the stroke's colour
+ * (gyrfalcon ops.json `pen_disc`). The stroked circle is `lk_ring` — one
+ * spelling each, and no third. The radius is the wire's u16 extent, so 0 keeps
+ * the single centre pixel (the lattice's own r 0 rule) instead of being
+ * second-guessed here, and a radius past the panel is the executor's clip. */
+int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r);
+
+/* cd_disc(cx, cy, radius, phase_bam, light_bam, gain, flags, seed): emit
+ * `cd_disc` (11) — the CD data-side face, the effect whose integer arithmetic
+ * (Stam grating, Bruton bands, dome Fresnel, zone fill) IS the picture, so the
+ * op carries eight parameters and no colour at all: it reads no pen state and
+ * no palette, and the executor's row names c_cd_disc, the same symbol and the
+ * same argument order this verb writes. Nothing is computed here — a verb that
+ * re-derived any of the eight would be a second CD the panel does not run.
+ *
+ * IT LANDS WITH ITS FIRST CONSUMER, which is PLAYING's scrub plate
+ * (src/cd.c lk_cd_draw, called by the one centre composer): that face used to
+ * call c_cd_disc on the canvas directly, which made the only effect-driven
+ * face in the product the one picture no mirror could see. phase_bam is BAM16
+ * (the driver masks it), light_bam is the key-light azimuth, gain is u8 with
+ * 128 = 1.0, and flags packs order[1:0] / wear[3:2] / groove[4] / lod[6:5]. */
+int lk_cd_disc(lk_core *c, int16_t cx, int16_t cy, uint16_t radius,
+               uint16_t phase_bam, uint16_t light_bam, uint8_t gain,
+               uint8_t flags, uint8_t seed);
+
+/* box(x, y, w, h): emit `pen_rect` (81) — a FILLED rectangle at the wire's
+ * i16 x, i16 y, u16 w, u16 h, in the pen's FILL times the pen's alpha (80).
+ * FILL STATE APPLIES: with the fill off it draws NOTHING and is counted and
+ * named, and it never borrows the stroke. The op reaches c_rect — the same one
+ * rect rasteriser, so the coverage rule is `fill_rect`'s (x..x+w-1 and
+ * y..y+h-1, near edge inclusive) and not a second span loop's. Geometry passes
+ * through: no clamp, no predicate, the executor's clip is the one thing that
+ * decides a shape leaves the panel. The name is `lk_box` and not `lk_rect`
+ * because the pin owns that identifier — see the header comment. */
+int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h);
+
+/* line(x0, y0, x1, y1, width, ink): emit `line` (5) WITH ITS WIDTH — the one
+ * verb here whose draw op carries a colour of its own, and the reason is the
+ * wire's rather than this wrapper's: `line` is a LEGACY colour-bearing op
+ * whose payload is frozen, so `ink` travels as the op's RGB565 word (the exact
+ * 8-bit triple the pen draws with is quantised here, and there is no op 83 to
+ * overwrite it), there is NO alpha field so the pen's alpha does not apply,
+ * and NO pen state is read at all — fill/stroke settings are irrelevant to
+ * this op. A caller that needs 8-bit ink or a coverage is drawing an `arc` or
+ * a `rect`; a caller that needs a line pays the quantisation. `width` rides
+ * the wire's u8: 1 is the engine's Bresenham run (endpoints inclusive) and
+ * anything else is emitted and SKIPPED BY NAME by the executor — "line width
+ * other than 1 has no engine verb" — never faked with offset runs. */
+int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+            uint8_t width, lk_rgba ink);
+
+/* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
+ * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8
+ * domain (255); fewer than 3 vertices is emitted and skipped by name. The
+ * vertex ACCUMULATION p5 spells beginShape/vertex/endShape lives here, not on
+ * the wire: a fixed-memory rasteriser cannot carry a half-emitted ring through
+ * a CRC. */
+int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
+
+/* ── TEXT ON THE WIRE: ONE OP PER RUN, PLUS ONE FACE ──────────────────────
+ *
+ * `lk_text_draw*` (src/text_raster.c) PIXELS the glyph runs; this is the same
+ * draw stating what it MEANT, so a mirror or a KDP transport receives the text
+ * instead of only the coverage. Four functions, and NO CALL SITE CHANGED:
+ * every existing `lk_text_draw*` / `lk_radial_*` / page label emits through
+ * them, and no page or layout file changed. A page states a rotated run by
+ * DRAWING it at a run angle (src/screens/layout.c's status band, placed by
+ * `lk_status_band_pen`, and src/radial.c's polar labels), and this seam picks
+ * `text_angle` for that run by its own `angle_bam16` — no page names an
+ * opcode, and no page needed a new call.
+ *
+ * ONE OP PER **GLYPH RUN** — the run the layout already placed (leafos_core.h
+ * lk_glyph_run_t), with the run's own pen, its code point's UTF-8 bytes from
+ * the draw's own string, and the same system-colour slot resolved to the
+ * wire's RGB565 word. One op per run and not one per CALL because a run is
+ * what has a position: a single op per line would move the pen arithmetic to
+ * whatever reads the frame, and this tree has exactly one glyph placer
+ * (src/text.c). WHICH OP IS THE RUN'S OWN `angle_bam16` AND NOTHING ELSE:
+ *
+ *   angle_bam16 == 0   `text`        0x06: i16 x, i16 y, u8 font, u8 size,
+ *                                      u16 colour, u8 n, u8[n] utf8
+ *   angle_bam16 != 0   `text_angle`  0xC2: the same, plus i16 angle_bam16
+ *                                      BEFORE the length — the table's field
+ *                                      order, never a seventh field on 0x06
+ *
+ * 0xC2 IS THE PIN'S OWN ROW at the pinned commit, not something invented
+ * here: it is ADDITIVE (0x06 is untouched and nothing is renumbered, so an
+ * older decoder still reads every upright run), it sits in the extension range
+ * a decoder for the committed vocabulary skips, and its `engine` is NULL — the
+ * pin says in as many words that it has no rotated-text verb. That null is the
+ * whole reason this is pixel-safe (see SIZE, below).
+ *
+ * SIZE IS `em_q8 >> 8` (the runs are em 9..26) ON BOTH OPS, AND IS DELIBERATELY
+ * NEVER 1. Both ops are executed by the pin as NAMED, COUNTED SKIPS whose frame
+ * loop continues with the rest of the frame (`ops_exec.c`, result.ops_skipped),
+ * for two different reasons and with two different sentences:
+ *
+ *   0x06  "the 6x8 face and every streamed atlas have one size; scaled text
+ *           has no engine verb" — refused for its SIZE, because the one size
+ *           the engine DOES draw is 1.
+ *   0xC2  "the engine has no rotated-text verb: c_text draws upright and this
+ *           build does not rotate its glyph path, so a host-side consumer
+ *           renders it" — refused for the MISSING VERB, at any size.
+ *
+ * So neither op paints a pixel while every other op in the segment still runs:
+ * the pixels stay byte-identical and the wire carries the runs. A device that
+ * learns scaled or rotated text would start DRAWING them, which is a deliberate
+ * re-baseline decided in that change — not a pin edit made here. The one guard
+ * that IS here is `size != 1` in `lk_sketch_text` (0x06 only): an em of 1 px
+ * would be the one op this build's executor WOULD paint. `text_angle` needs no
+ * such guard — no size of it can draw in this build — and takes no other one.
+ *
+ * ONE `font_face` OP (0x84: u8 font, u8 flags, u16 weight, u8 fallback,
+ * u8 n, u8[n] family) PRECEDES THE FIRST TEXT OP OF A SEGMENT: font 1,
+ * flags 0 (no italic, no monospaced, no atlas on the wire), weight 400,
+ * fallback 0xFF (the system face), family "PP Neue Montreal". ONCE PER
+ * SEGMENT, NOT ONCE PER FRAME, and the difference is the shipped picture: a
+ * page that flushes mid-frame (HOME, before its medallion) opens a SECOND
+ * segment, which inherits nothing, so that frame declares the face again. It
+ * is idempotent in the pin's store, which reuses the slot per font id. It
+ * lands at the HEAD of the segment whenever the segment's text comes first,
+ * which is the shipped case (a page flushes its ring before it draws labels).
+ * A store-less executor refuses it by name ("no resource store is attached to
+ * this frame") and continues.
+ *
+ * ONE LOSS, COUNTED AND NAMED, NEVER SILENT (lk_sketch_text_stats.dropped): a
+ * run whose op could not be written — the 1,536 B sketch arena was full. The
+ * segment cannot be flushed mid-frame to make room: it is ONE CRC'd frame, and
+ * splitting it would reorder the picture against the immediate draws around it.
+ * So the run is lost and counted, and nothing moves a pixel (the loss draws
+ * nothing at all). ROTATION IS NOT A LOSS: a rotated run emits 0xC2. Two other
+ * refusals are counted in the same field and neither is reachable with the
+ * layout as it stands — the size-1 guard above (the layout's ems are 9..26) and
+ * a run the walk could not pair with its code point (the pairing is exact by
+ * construction) — and they are counted rather than silenced so that a lattice
+ * change that breaks either one is visible instead of invisible.
+ *
+ * THE COUNTERS ARE PER FRAME: `lk_sketch_text_reset` is called by lk_draw's
+ * frame bracket (src/draw.c), so the numbers a caller reads after a frame
+ * describe THAT frame.
+ *
+ * Costs, in ops, beside the verb table above: one label of N glyphs is
+ * 1 + N content ops, upright or rotated. `lk_sketch_frame` is where they are
+ * read back — no new export, no second segment, no new arena region. */
+int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                   uint16_t colour, const uint8_t *utf8, uint8_t n);
+
+/* The same run, ROTATED: `text_angle` (0xC2) carrying `angle_bam16` in the
+ * table's own field order (i16 x, i16 y, u8 font, u8 size, u16 colour, i16
+ * angle_bam16, u8 n, u8[n] utf8). `size` is the emitter's, `font` is 1, and
+ * the face declaration is the same one-per-segment FONT_FACE. Emitted and
+ * SKIPPED BY NAME at the pinned executor, which has no rotated-text verb — see
+ * the block above for why that is what keeps the frame's pixels still. */
+int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                         uint16_t colour, int16_t angle_bam16,
+                         const uint8_t *utf8, uint8_t n);
+
+/* The text seam's own bookkeeping, once per text draw: the runs it did NOT put
+ * on the wire and why (see the block above). There is ONE reason left — no
+ * room in the arena (the size-1 guard and an unpaired run are counted in the
+ * same field and are unreachable; see above). Cumulative within the frame and
+ * reset with the frame. */
+int lk_sketch_text_lost(lk_core *c, uint16_t dropped);
+
+/* What the text seam did this frame. `face` is 1 while the OPEN segment has
+ * declared its FONT_FACE, 0 otherwise (the next text op must declare it). */
+typedef struct {
+  uint32_t ops;     /* text AND text_angle ops emitted this frame */
+  uint32_t dropped; /* runs not emitted: no room (see above) */
+  uint8_t face;
+} lk_sketch_text_stats;
+
+int lk_sketch_text_stats_get(lk_core *c, lk_sketch_text_stats *out);
+
+/* Start the frame's accounting over. lk_draw calls this as part of its frame
+ * bracket (src/draw.c) and nothing else should: a caller resetting mid-frame
+ * would lose the frame's own numbers. */
+int lk_sketch_text_reset(lk_core *c);
+
+/* flush(): close the segment (`gfx_op_end`: END_FRAME + CRC), execute it into
+ * `c->cc` with `gfx_exec_frame`, and let the next verb reopen. A segment with
+ * no content ops is closed and NOT executed (nothing to draw, nothing to
+ * cost), so a trailing flush is free. A closed segment with no segment open is
+ * a no-op: GFX_OP_OK. */
+int lk_sketch_flush(lk_core *c);
+
+/* frame(&len): the bytes of the last CLOSED segment — the KDP / mirror surface
+ * — and its length through `len` (set to 0 when nothing has been closed).
+ * Returns NULL for a NULL core or when no segment has been closed yet. The
+ * bytes are the core's ops buffer, NOT a copy: they stay valid until the next
+ * verb reopens a segment. */
+const uint8_t *lk_sketch_frame(lk_core *c, size_t *len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* LEAFOS_SKETCH_H */

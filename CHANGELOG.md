@@ -30,6 +30,22 @@
 
 ### Added
 
+- **`leafos` and `kin-engines` are vendored at a pinned commit, with a
+  byte-identity gate.** Until now the two libraries the platform consumes were
+  consumed in name only: `src/kdp_protocol_table.inc` was a second hand-kept
+  generator for the op table and `platform/wasm/player_api.h` a hand-edited
+  mirror, so a green `make ci` said nothing about whether either library had
+  moved. `third_party/leafos/` (tag `v0.12.24`, commit `08fff83`) and
+  `third_party/kin-engines/` (commit `73564e5`) now hold the committed trees,
+  `third_party/PINS.json` records each per-file git blob sha plus one sha256
+  over the manifest, and `tools/check_pins.py` — the new `make check-pins` leg
+  of `ci` — verifies them offline, failing by path on a modified, missing or
+  extra file and by name on a pin whose recorded commit drifted. Vendored
+  rather than a submodule, for the reason `nsx.lock` already gives: url +
+  commit + vendored_at + content_hash is this repository's dialect, and no
+  `.gitmodules` is added. 12.40 MiB tracked. See
+  [docs/PINS.md](docs/PINS.md).
+
 - **Browser sketch host (`platform/web/`).** Runs a wasm sketch against the same
   `player` ABI the device implements under WAMR, so one sketch runs in a browser
   and on the device without a port. `raster.js` is a pure RGB565 240x240

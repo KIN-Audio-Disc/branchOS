@@ -1,0 +1,78 @@
+{
+  "generator": {
+    "name": "sepia-fontbake",
+    "version": "1.1.0",
+    "tool": "fontbake.py",
+    "msdf_atlas_gen": "1.4.0",
+    "msdfgen": "1.13.0",
+    "fonttools": "4.67.0"
+  },
+  "input": {
+    "file": "PPNeueMontreal-Medium.otf",
+    "sha256": "961d500e3e9e9055b73e4e2c8a165c490bcecc82a044466e107b097c55df08c2",
+    "bytes": 121020,
+    "outlines": "CFF",
+    "units_per_em": 1000,
+    "num_glyphs_in_face": 742,
+    "postscript_name": "PPNeueMontreal-Medium"
+  },
+  "bake": {
+    "codepoints_spec": "ascii-printable,U+00B7,U+2014,U+2019,U+00A9",
+    "codepoint_count": 99,
+    "kerning_source": "GPOS",
+    "kerning_pairs": 2927,
+    "has_kern_table": false,
+    "has_gpos_kern": true,
+    "atlas": {
+      "type": "msdf",
+      "size_px": 32,
+      "pxrange": 4,
+      "yOrigin": "top",
+      "width": 240,
+      "height": 240,
+      "colour": "8-bit RGB, no alpha",
+      "raw": {
+        "name": "atlas.rgb",
+        "layout": "row-major, top-down, 8-bit RGB, no header",
+        "width": 240,
+        "height": 240,
+        "bytes": 172800,
+        "bytes_expected": 172800,
+        "sha256": "52fbfeffa78df498321d044555574c42c7724e2bc4a05224dae4acf9cd7f5f38",
+        "first16_hex": "00000000004000007f0000bf0000ff00"
+      }
+    }
+  },
+  "metrics": {
+    "ascent_fu": 958,
+    "descent_fu": -242,
+    "linegap_fu": 0,
+    "glyphs": 99,
+    "kern_pairs": 2927
+  },
+  "licence": {
+    "id": "PangramPangram-PPNeueMontreal-commercial",
+    "attribution": "PP Neue Montreal (c) Pangram Pangram Foundry Ltd. https://pangrampangram.com/",
+    "embedded_grant_acknowledged": false,
+    "subset_emitted": false,
+    "note": "no subset: the redistribution question is not settled (pass --licence-embedded once it is)"
+  },
+  "artefacts": {
+    "sepia_metrics.h": {
+      "bytes": 99658,
+      "sha256": "4882e203f2d4274e893f8092fd3db2d69f4a1b877017fa7e4e3c71d43a9a5995"
+    },
+    "atlas.png": {
+      "bytes": 56484,
+      "sha256": "0f3ceda23c92e8105a642434d1fa1215bb53ee5806aa7a41a33588df723c04bc"
+    },
+    "atlas.rgb": {
+      "bytes": 172800,
+      "sha256": "52fbfeffa78df498321d044555574c42c7724e2bc4a05224dae4acf9cd7f5f38"
+    },
+    "atlas.json": {
+      "bytes": 32994,
+      "sha256": "8d6fd2ed7a8a52df0c92a71cf85081d4fcdac296944efe7277f857efbe8ae15e"
+    }
+  }
+}

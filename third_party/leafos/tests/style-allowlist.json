@@ -1,0 +1,32 @@
+{
+	"version": 1,
+	"scope": "T2 no-magic baseline: every bare literal left in a covered position (see the header comment in tests/test_styles.c). The gate fails on a literal not listed here (NEW) and on a listed literal that no longer occurs (STALE). Coincidences stay homesick on purpose: a literal that merely equals a token value is not that token.",
+	"entries": [
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_CX 120", "reason": "panel centre x; coincides with aperture-r but is the centre, a distinct concept."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_CY 120", "reason": "panel centre y; coincides with aperture-r but is the centre, a distinct concept."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_GAP_HALF_BAM ((LEAFOS_STYLE_SLICE_GAP_DEG_X10 * 65536) / 3600 / 2)", "reason": "derivation arithmetic only (BAM turn 65536, decidegrees 3600, half-gap divisor 2); the value is the gap token and is pinned 109 by static assert."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_SPIKE_HALF_BAM ((LEAFOS_STYLE_SPIKE_HALF_DEG_X10 * 65536) / 3600)", "reason": "derivation arithmetic only (BAM turn 65536, decidegrees 3600); the value is the spike token and is pinned 473 by static assert."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_SLICE_DIM 44", "reason": "unselected-slice dim factor; no palette role carries 44, renderer-local by design."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_SLOT_BAM 49152", "reason": "angular origin of the grid (12 o'clock BAM); no style token names an angle."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_ITEM_MIN 2", "reason": "ring capacity floor; coincides with the selection slot id but is a count, a distinct concept."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_ITEM_MAX 16", "reason": "ring capacity ceiling (nautilus pin); coincides with the title em but is a count, a distinct concept."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_LABEL_TANGENT 0u", "reason": "label-mode enum; coincides with the text slot id but is a mode, a distinct concept."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_LABEL_RADIAL 1u", "reason": "label-mode enum; coincides with the base slot id but is a mode, a distinct concept."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_LABEL_CAP_Q8 92", "reason": "optical-centre fraction of an em; no type step carries it, renderer-local by design."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_INDEX_EM 56", "reason": "index-glyph size; no type step is 56, renderer-local by design."},
+		{"file": "src/radial.h", "match": "#define LK_RADIAL_INITIAL_MAX 8", "reason": "UTF-8 scalar buffer bound; no style token carries it."},
+		{"file": "include/leafos/leafos_core.h", "match": "#define LK_POLAR_HOLD_TICKS 6u", "reason": "REFUSAL: follow/park recency is 6; the style hold-ticks token is 30 and means press-and-hold, a different concept."},
+		{"file": "include/leafos/leafos_core.h", "match": "#define LK_FLASH_TICKS 6", "reason": "REFUSAL: tap feedback is 6 ticks (100 ms); the style flash-ticks token is 12, a different linger."},
+		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PARAM_TICKS 30", "reason": "REFUSAL: context-arc linger is 30; the style param-ticks token is 45, a different linger (it only coincides numerically with style hold 30)."},
+		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_SCRUB_TICKS 60", "reason": "NON-ADOPTION: plate visibility window; coincides with cover-rotate 60 but is visibility, not art cadence — separate homes on purpose."},
+		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_FF_STEP 32", "reason": "seek step per hold tick; no motion token carries it."},
+		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_RW_STEP 32", "reason": "seek step per hold tick; no motion token carries it."},
+		{"file": "src/input.c", "match": "#define LK_ROT_GAIN 3", "reason": "detent gain (steps*3 per grid step); coincides with the style slot count 3 but is a gain, a distinct concept."},
+		{"file": "src/screens/layout.c", "match": "lk_text_draw_styled(c, px, py, buf, n, 11, ang, (uint8_t)LK_TOKEN_TEXT, &st)", "reason": "clock row em 11; no type step is 11 (steps are 9/12/13/16/22), the clock's own row — placement moved from hub to band, size unchanged. MOVE (SCREEN.md step 2, hoist the layout): the literal did not change, its FILE did — it rode the status band from src/layers.c lk_layer_ind to src/screens/layout.c, and the match text is byte-identical to the entry that used to name src/layers.c."},
+		{"file": "src/radial.c", "match": "lk_radial_fill_sectors(c, r, -1, 255)", "reason": "full-strength composite 255 (-1 paints all sectors); strength, not ink — every role is 255 at full."},
+		{"file": "src/radial.c", "match": "#define LK_RADIAL_SCROLL_ITEMS_MAX 128", "reason": "scroll push clamp (128 items keeps the delta under the model bound); coincides with scrim alpha but is a count, a distinct concept."},
+		{"file": "src/radial.c", "match": "if (em > 14)", "reason": "hub-label cap test; no type step is 14 (kept distinct from TITLE 16)."},
+		{"file": "src/radial.c", "match": "em = 14;", "reason": "hub-label cap; no type step is 14 (kept distinct from TITLE 16)."},
+		{"file": "src/radial.c", "match": "em = 1;", "reason": "status-band pen em floor; 1 is the smallest drawable em, not a style token."}
+	]
+}

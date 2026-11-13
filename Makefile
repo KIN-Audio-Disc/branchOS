@@ -57,7 +57,7 @@ endif
 
 .DEFAULT_GOAL := build
 
-.PHONY: help check-versions check-dev-tools check-hardware setup \
+.PHONY: help check-versions check-dev-tools check-pins check-hardware setup \
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
@@ -114,6 +114,17 @@ check-versions:
 
 check-dev-tools: dev-tools
 	$(PYTHON) tools/check_versions.py --dev-tools
+
+# leafos (the deterministic OS core) and kin-engines (the colour rasteriser and
+# the KDP op table) are consumed as vendored copies at a pinned commit, not as
+# submodules -- see docs/PINS.md. Nothing in src/ names either library yet, so
+# without this leg a green `make ci` says nothing about whether the platform has
+# drifted from the tree it claims to consume. The check is offline and needs no
+# git: it recomputes each vendored file's git blob sha against
+# third_party/PINS.json. It fails on a modified, missing or extra file; the fix
+# is never to edit third_party/ -- change it upstream and re-vendor.
+check-pins:
+	$(PYTHON) tools/check_pins.py
 
 check-hardware:
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
@@ -400,7 +411,7 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-ci: check-versions check-dev-tools lock-check lint test build symbols size stack-usage
+ci: check-versions check-dev-tools check-pins lock-check lint test build symbols size stack-usage
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \

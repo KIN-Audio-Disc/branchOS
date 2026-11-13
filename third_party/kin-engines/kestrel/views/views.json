@@ -1,0 +1,288 @@
+{
+  "meta": {
+    "bam_turn": 65536,
+    "twelve_oclock_bam": 0,
+    "clockwise": true,
+    "note": "BAM16 navigation angles. 0 is 12 o'clock and angles grow clockwise (clock-face order). This differs from gyrfalcon's 0 = +x / 3 o'clock convention on purpose: a nav table is read off a clock, not a framebuffer. Kestrel names no pixels: radii (ring band, medallion-r) live in the leafos style surface, and the table carries structure only (a medallion is present or it is not)."
+  },
+  "sectors": [
+    {
+      "name": "back",
+      "angle": 0
+    },
+    {
+      "name": "browse",
+      "angle": 10923
+    },
+    {
+      "name": "play",
+      "angle": 21845
+    },
+    {
+      "name": "playlist",
+      "angle": 32768
+    },
+    {
+      "name": "history",
+      "angle": 43691
+    },
+    {
+      "name": "settings",
+      "angle": 54613
+    }
+  ],
+  "screens": [
+    {
+      "name": "home",
+      "medallion": false,
+      "wedges": [
+        {
+          "slot": "top",
+          "center": 0,
+          "half_width": 8192,
+          "tap": "back",
+          "hold": null
+        },
+        {
+          "slot": "right",
+          "center": 16384,
+          "half_width": 8192,
+          "tap": "next",
+          "hold": null
+        },
+        {
+          "slot": "bottom",
+          "center": 32768,
+          "half_width": 8192,
+          "tap": "select",
+          "hold": null
+        },
+        {
+          "slot": "left",
+          "center": 49152,
+          "half_width": 8192,
+          "tap": "prev",
+          "hold": null
+        }
+      ],
+      "links": {
+        "back": "pop",
+        "browse": "browse",
+        "play": "play",
+        "playlist": "playlist",
+        "history": "history",
+        "settings": "settings"
+      }
+    },
+    {
+      "name": "browse",
+      "medallion": false,
+      "wedges": [
+        {
+          "slot": "top",
+          "center": 0,
+          "half_width": 8192,
+          "tap": "back",
+          "hold": null
+        },
+        {
+          "slot": "right",
+          "center": 16384,
+          "half_width": 8192,
+          "tap": "next",
+          "hold": null
+        },
+        {
+          "slot": "bottom",
+          "center": 32768,
+          "half_width": 8192,
+          "tap": "select",
+          "hold": null
+        },
+        {
+          "slot": "left",
+          "center": 49152,
+          "half_width": 8192,
+          "tap": "prev",
+          "hold": null
+        }
+      ],
+      "links": {
+        "back": "pop",
+        "browse": "browse",
+        "play": "play",
+        "playlist": "playlist",
+        "history": "history",
+        "settings": "settings"
+      }
+    },
+    {
+      "name": "play",
+      "medallion": true,
+      "wedges": [
+        {
+          "slot": "top",
+          "center": 0,
+          "half_width": 8192,
+          "tap": "back",
+          "hold": null
+        },
+        {
+          "slot": "right",
+          "center": 16384,
+          "half_width": 8192,
+          "tap": "next",
+          "hold": "ff"
+        },
+        {
+          "slot": "bottom",
+          "center": 32768,
+          "half_width": 8192,
+          "tap": "play_pause",
+          "hold": "like"
+        },
+        {
+          "slot": "left",
+          "center": 49152,
+          "half_width": 8192,
+          "tap": "prev",
+          "hold": "rewind"
+        }
+      ],
+      "links": {
+        "back": "pop",
+        "browse": "browse",
+        "play": "play",
+        "playlist": "playlist",
+        "history": "history",
+        "settings": "settings"
+      }
+    },
+    {
+      "name": "playlist",
+      "medallion": false,
+      "wedges": [
+        {
+          "slot": "top",
+          "center": 0,
+          "half_width": 8192,
+          "tap": "back",
+          "hold": null
+        },
+        {
+          "slot": "right",
+          "center": 16384,
+          "half_width": 8192,
+          "tap": "next",
+          "hold": null
+        },
+        {
+          "slot": "bottom",
+          "center": 32768,
+          "half_width": 8192,
+          "tap": "select",
+          "hold": null
+        },
+        {
+          "slot": "left",
+          "center": 49152,
+          "half_width": 8192,
+          "tap": "prev",
+          "hold": null
+        }
+      ],
+      "links": {
+        "back": "pop",
+        "browse": "browse",
+        "play": "play",
+        "playlist": "playlist",
+        "history": "history",
+        "settings": "settings"
+      }
+    },
+    {
+      "name": "history",
+      "medallion": false,
+      "wedges": [
+        {
+          "slot": "top",
+          "center": 0,
+          "half_width": 8192,
+          "tap": "back",
+          "hold": null
+        },
+        {
+          "slot": "right",
+          "center": 16384,
+          "half_width": 8192,
+          "tap": "next",
+          "hold": null
+        },
+        {
+          "slot": "bottom",
+          "center": 32768,
+          "half_width": 8192,
+          "tap": "select",
+          "hold": null
+        },
+        {
+          "slot": "left",
+          "center": 49152,
+          "half_width": 8192,
+          "tap": "prev",
+          "hold": null
+        }
+      ],
+      "links": {
+        "back": "pop",
+        "browse": "browse",
+        "play": "play",
+        "playlist": "playlist",
+        "history": "history",
+        "settings": "settings"
+      }
+    },
+    {
+      "name": "settings",
+      "medallion": false,
+      "wedges": [
+        {
+          "slot": "top",
+          "center": 0,
+          "half_width": 8192,
+          "tap": "back",
+          "hold": null
+        },
+        {
+          "slot": "right",
+          "center": 16384,
+          "half_width": 8192,
+          "tap": "next",
+          "hold": null
+        },
+        {
+          "slot": "bottom",
+          "center": 32768,
+          "half_width": 8192,
+          "tap": "select",
+          "hold": null
+        },
+        {
+          "slot": "left",
+          "center": 49152,
+          "half_width": 8192,
+          "tap": "prev",
+          "hold": null
+        }
+      ],
+      "links": {
+        "back": "pop",
+        "browse": "browse",
+        "play": "play",
+        "playlist": "playlist",
+        "history": "history",
+        "settings": "settings"
+      }
+    }
+  ]
+}

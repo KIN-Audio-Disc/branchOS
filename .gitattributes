@@ -1,5 +1,12 @@
 * text=auto eol=lf
 
+# Vendored library pins are byte-verified (tools/check_pins.py hashes each
+# file's git blob sha against third_party/PINS.json), so git must not
+# normalise them: a CRLF-bearing file rewritten to LF on checkout would change
+# its blob sha and fail the gate in a way that looks like tampering.
+third_party/leafos/** -text
+third_party/kin-engines/** -text
+
 *.bat text eol=crlf
 *.cmd text eol=crlf
 

@@ -1,0 +1,106 @@
+{
+	"version": 1,
+	"scope": "The comment budget's debt, as measured on the day this check landed (AGENTS.md §8). tests/leafos-comment-budget.test.mjs prints every source file's comment:code ratio and FAILS on a file over its extension's budget that is not listed here; an entry whose file has come back under budget is REPORTED as stale and does not fail, and so is an entry whose recorded ratio has drifted. `ratio` is the measurement at allowlisting time, not an assertion. Every entry states why this file is still over: an entry with a placeholder reason is a file hiding.",
+	"entries": [
+		{
+			"file": "include/leafos/leafos_hsb.h",
+			"ratio": 13.33,
+			"reason": "The tree's worst ratio and the one that is most defensible: 9 declarations whose contract is a COUNTER-EXAMPLE (component-wise lerp red->yellow goes muddy, red->cyan crosses grey), and a colour-space contract that drops its counter-example is re-litigated by whoever touches it next."
+		},
+		{
+			"file": "include/leafos/leafos_vec2.h",
+			"ratio": 10.04,
+			"reason": "Fifteen operations over one type, each carrying a Q16.16 rounding contract; the header is the only place the rounding is stated, so the prose is load-bearing per declaration rather than per file."
+		},
+		{
+			"file": "include/leafos/leafos_math.h",
+			"ratio": 9.5,
+			"reason": "Same shape as vec2.h: every function's degenerate-range and rounding behaviour is a contract with no other home, and the alternative to stating it here is a per-site re-derivation (the defect the kit was built to remove)."
+		},
+		{
+			"file": "include/leafos/leafos_pen.h",
+			"ratio": 7.62,
+			"reason": "The pen is wire STATE, not a draw argument, and the claim only holds when the opcode pairing with the KDP v2 table (0x45-0x4E) is stated where a caller reads it; the 26 inline-paint call sites it replaces are the evidence it cites."
+		},
+		{
+			"file": "include/leafos/leafos_sketch.h",
+			"ratio": 7.48,
+			"reason": "The header is the rename docs/API.md promised (pen becomes implicit), so it carries the argument for the shape once, plus one line of why per verb; the argument moves to docs/API.md when the header is written down."
+		},
+		{
+			"file": "include/leafos/leafos_pack.h",
+			"ratio": 4.56,
+			"reason": "The pack is a byte range somebody ELSE owns and the arena is 12 KB of headroom, so each accessor's precondition (header first, never the whole image, release exactly once) is a lifetime rule with no other home."
+		},
+		{
+			"file": "include/leafos/leafos_core_events.h",
+			"ratio": 4.47,
+			"reason": "The seam rule (rotation deltas arrive host-unwrapped, the core only adds) has to be read before a host writes its map, and there are two hosts in tree and more outside; the vocabulary is 15 lines and the rule is the header."
+		},
+		{
+			"file": "include/leafos/leafos_image.h",
+			"ratio": 4.43,
+			"reason": "The handle is not the pixels: w/h/format/stride describe a buffer the caller owns, and the three p5.Image properties worth stealing are the justification for that shape. A decode-side invariant stated at the declaration, not in a doc a caller has to find."
+		},
+		{
+			"file": "src/radial.h",
+			"ratio": 4.2,
+			"reason": "The polar geometry constants are pinned by static assert and each carries its derivation (BAM turn, decidegrees, the half-gap divisor); a bare 49152 with no derivation is a magic number, which is what tests/style-allowlist.json exists to refuse."
+		},
+		{
+			"file": "include/leafos/leafos_core.h",
+			"ratio": 3.4,
+			"reason": "The whole core contract in one header — 402 declarations, the only API documentation that is compiled alongside what it describes. The ratio is the lowest of the headers over budget and the per-declaration cost is the reason."
+		},
+		{
+			"file": "include/leafos/leafos_spring.h",
+			"ratio": 3.27,
+			"reason": "The integrator's stability condition and its two consequences are the whole reason the primitive exists instead of lk_ease_step; 15 declarations, one argument that cannot be shortened without losing it."
+		},
+		{
+			"file": "include/leafos/leafos_wasm.h",
+			"ratio": 3.2,
+			"reason": "The exported ABI is documented at the export or nowhere: a consumer (the website, the WAMR host) reads this header instead of the source, and every entry point carries its arena and tick preconditions."
+		},
+		{
+			"file": "include/leafos/leafos_browse.h",
+			"ratio": 3.11,
+			"reason": "Cursor semantics (row-end wrap, unbounded rows, liked-only filter) are arithmetic rules a caller cannot infer from the signatures, and the model is deliberately pixel-free and angle-free — which is the fact the prose carries."
+		},
+		{
+			"file": "src/cd.h",
+			"ratio": 2.77,
+			"reason": "The leafos/morpho seam: which half of the CD effect lives in the pin and which is leafos's own is the only thing a reader needs, and it is a boundary statement, not narration."
+		},
+		{
+			"file": "include/leafos/leafos_user.h",
+			"ratio": 2.32,
+			"reason": "The user image must not creep into the frozen 46-byte LK01 settings blob; the boundary and the persistence invariants are stated per record, and getting one wrong corrupts a blob that is already in the field."
+		},
+		{
+			"file": "include/leafos/lk_text_metrics.h",
+			"ratio": 2.02,
+			"reason": "Marginal — 0.02 over. The header is the shape a font compiler emits, deliberately separate from leafos_core.h, and says why that separation exists; it is on the list because 2.02 > 2.0, not because it is a problem."
+		},
+		{
+			"file": "src/layers.c",
+			"ratio": 1.7,
+			"reason": "The file header recounts what moved out of this file (the six page bodies) and where; that is a migration narrative whose home is docs/SCREEN.md, and it moves with the same trim."
+		},
+		{
+			"file": "src/ease_q16.c",
+			"ratio": 1.29,
+			"reason": "The smallest file in the tree (7 code lines) and the header is the alpha derivation the host must reproduce once at init; a 9-line file cannot carry a derivation and stay under 1.0 without deleting the derivation."
+		},
+		{
+			"file": "src/draw.c",
+			"ratio": 1.06,
+			"reason": "Just over the line. The header states the frame BRACKET and that the order lives in the six pages — the anti-duplication claim for the whole screens refactor, and load-bearing until the port narration is gone."
+		},
+		{
+			"file": "src/wheel.c",
+			"ratio": 1.04,
+			"reason": "Just over the line. The header separates what is glue here from what the wheel model owns in the pin (nautilus/nt_wheel.c), which is why the file is allowed to look thin; a reader who does not know that looks for the model in the wrong repo."
+		}
+	]
+}

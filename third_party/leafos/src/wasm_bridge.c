@@ -1,0 +1,1795 @@
+/* wasm_bridge.c — the freestanding S3 bridge over the FROZEN S2 core.
+ *
+ * Nothing here is behaviour: init carves the static arena via lk_init,
+ * input queues lk_events (incl LK_EV_SWIPE_FLICK and LK_EV_WHEEL_POS
+ * passthroughs) for the next exactly-one lk_tick, and the out getters read
+ * lk_frame (57600 B RGB222), lk_frame_hash (FNV-1a), lk_cost /
+ * lk_frame_stats, with c_quantize_frame running inside lk_draw /
+ * scene_color_render. The S1b colour path and the S2 core are read-only
+ * inputs (never edited for this slice). Integer-only with no heap use after
+ * init and no RNG of its own — the hygiene grep in the parity gate stays
+ * empty.
+ *
+ * The wheel entries at the bottom are the one place a SENSOR reading enters
+ * the module without the event queue: an absolute Slider Position is state,
+ * not a discrete event, and its int16 wire path (LK_EV_WHEEL_POS) is a
+ * narrower type than the register. Everything they do lives in src/wheel.c.
+ *
+ * The text entries at the very bottom are the glyph-run wire (docs/GLYPH_RUN.md):
+ * a metrics table in as two flat record arrays in linear memory, a string in,
+ * positioned runs out by offset. The engine is src/text.c; nothing here
+ * computes a position.
+ *
+ * Colour scenes compile from the same TU as the native golden runner
+ * (../gyrfalcon/tests/scenes_color.c, read-only include — no S1 file is
+ * modified), so native-vs-wasm parity is same-code-vs-same-code.
+ */
+#include "leafos_wasm.h"
+
+#include "leafos_core.h"
+#include "leafos_sketch.h"
+#include "leafos_user.h"
+
+#include "radial.h"
+#include "cd.h"
+
+/* Same-code colour scenes as the native S1b runner (read-only input). */
+void scene_color_render(int idx, uint8_t *work, uint8_t *fb,
+                        gfx_stats *stats);
+extern const int scene_color_total;
+
+/* (Design-token setters are declared in leafos_core.h next to the other
+ * host-facing setters — declared here rather than in a header was a
+ * needless blind spot: the signatures could drift from registry.c with no
+ * compile-time check.) */
+/* One static arena: struct + work + fb + mono, carved once by lk_init. */
+static uint8_t g_arena[LK_CORE_ARENA_BYTES];
+static lk_core *g_core = 0;
+
+/* Pending input for the next tick (the core owns the 16-event drop). */
+static lk_event g_pending[LK_WASM_PENDING_MAX];
+static int32_t g_npending = 0;
+
+/* Colour-scene stats when the last render was a scene, not a tick. */
+static gfx_stats g_cstats;
+static int32_t g_colour_mode = 0;
+
+/* Save-blob scratch the host copies through. */
+static uint8_t g_blob[LK_WASM_BLOB_BYTES];
+
+/* THE USER IMAGE'S scratch (v0.15.0, leafos_user.h). Exactly one image — the
+ * regions are fixed-capacity, so the size is a constant and a host can size its
+ * flash slot once (lk_wasm_user_size reports the same number). This is a
+ * TRANSPORT buffer, not state: the state lives in the core's arena tail, the
+ * host copies [blob, +size) out after lk_wasm_user_save and writes an image
+ * back in before lk_wasm_user_load. It is separate from g_blob on purpose — the
+ * 46-byte LK01 settings blob and this image are two different things and
+ * nothing in this bridge may conflate them. */
+static uint8_t g_user[LK_USER_IMAGE_BYTES];
+
+/* The list screens' label/stamp scratch (v0.16.0): one row's bytes, copied out
+ * by the host from lk_wasm_list_text(). 24 bytes holds the longest stamp
+ * ("YYYY-MM-DD HH:MM", 16) and an entry handle ("R4294967295T65535", 19) with
+ * room to spare — and the model's verbs REFUSE a short buffer rather than
+ * truncate, so this is a capacity, not a truncation point. */
+static uint8_t g_list_text[24];
+
+/* The mounted catalog's readback surfaces (leafos_pack.h): the last mount's
+ * status code and the title scratch lk_wasm_pack_title fills. Both are
+ * session facts owned by the bridge, re-zeroed by lk_wasm_init — the mount
+ * itself lives in the core's arena. */
+static int32_t g_pack_status = LK_PACK_OK;
+static uint8_t g_pack_title[LK_PACK_TITLE_MAX];
+
+/* The metrics record the host's two flat arrays are assembled into. Static
+ * because a font binding is a session fact (same rule as the core's own
+ * pointer: the ARRAYS stay in host memory, this is only the record that names
+ * them). Contracts in leafos_wasm.h. */
+static sepia_font_t g_text_font;
+
+/* The text lab's drop-shadow record (v0.10.0). The shadow is a SCALAR set on
+ * the bridge and consumed by the next draw, exactly as g_text_font is a record
+ * assembled from scalars: a struct never crosses the ABI, and the page never
+ * has to know this module's padding. Static for the same reason as the font —
+ * it is a session fact, re-zeroed by lk_wasm_init (an all-zero record IS
+ * "shadow off", leafos_core.h). */
+static lk_text_shadow_t g_text_shadow = LK_TEXT_SHADOW_NONE;
+
+int32_t lk_wasm_init(void) {
+  g_core = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  g_npending = 0;
+  g_colour_mode = 0;
+  /* A metrics binding names host memory that belongs to the PREVIOUS session's
+   * page; the re-inited core starts unbound (lk_init zeroed text_metrics) and
+   * this record must not outlive it, or a host that re-inits without binding
+   * would lay text out with a font it never handed over. */
+  g_text_font.glyphs = 0;
+  g_text_font.kerns = 0;
+  g_text_font.glyph_count = 0;
+  g_text_font.kern_count = 0;
+  g_text_font.upm = 0;
+  g_text_font.ascender_fu = 0;
+  g_text_font.descender_fu = 0;
+  g_text_font.linegap_fu = 0;
+  g_text_font.pxrange_q8 = 0;
+  g_text_font.bake_px = 0;
+  g_text_font.reserved[0] = 0;
+  g_text_font.reserved[1] = 0;
+  g_text_font.reserved[2] = 0;
+  g_text_shadow.enable = 0u;
+  g_text_shadow.colour = 0u;
+  g_text_shadow.opacity = 0u;
+  g_text_shadow.reserved = 0u;
+  g_text_shadow.angle_bam16 = 0u;
+  g_text_shadow.distance_q8 = 0;
+  g_text_shadow.blur_q8 = 0u;
+  g_text_shadow.grow_q8 = 0;
+  g_pack_status = LK_PACK_OK;
+  {
+    int i;
+    for (i = 0; i < (int)LK_PACK_TITLE_MAX; i++)
+      g_pack_title[i] = 0u;
+  }
+  /* The user-image transport buffer belongs to the PREVIOUS session's page; a
+   * host that re-inits without saving must not read it back as if it were the
+   * freshly-inited core's image. (The core's own region is zeroed by lk_init's
+   * lk_user_reset.) */
+  {
+    int i;
+    for (i = 0; i < (int)LK_USER_IMAGE_BYTES; i++)
+      g_user[i] = 0u;
+  }
+  /* Same rule for the list screens' label/stamp scratch: it belongs to the
+   * previous session's page and reads 0 bytes until a row fills it. */
+  {
+    int i;
+    for (i = 0; i < (int)sizeof(g_list_text); i++)
+      g_list_text[i] = 0u;
+  }
+  return g_core != 0 ? 1 : 0;
+}
+
+/* ABI-seam saturation: guest callers pass int32, the wire/panel fields
+ * are narrower — a bare cast wraps ((int16_t)70000 == 4464, and 65537
+ * becomes ROTATE), so the panel and any mirror disagree about the drawn
+ * value. Saturate at the seam instead. In-range values pass through
+ * untouched, so no valid input changes behaviour. */
+static int16_t lk_wasm_saturate_i16(int32_t v) {
+  if (v > INT16_MAX)
+    return INT16_MAX;
+  if (v < INT16_MIN)
+    return INT16_MIN;
+  return (int16_t)v;
+}
+
+static uint16_t lk_wasm_saturate_u16(int32_t v) {
+  if (v > (int32_t)UINT16_MAX)
+    return UINT16_MAX;
+  if (v < 0)
+    return 0;
+  return (uint16_t)v;
+}
+
+void lk_wasm_event(int32_t type, int32_t a, int32_t b, int32_t c) {
+  if (g_npending >= LK_WASM_PENDING_MAX)
+    return;
+  g_pending[g_npending].type = lk_wasm_saturate_u16(type);
+  g_pending[g_npending].a = lk_wasm_saturate_i16(a);
+  g_pending[g_npending].b = lk_wasm_saturate_i16(b);
+  g_pending[g_npending].c = lk_wasm_saturate_i16(c);
+  g_npending++;
+}
+
+void lk_wasm_tick(void) {
+  if (g_core == 0)
+    return;
+  /* The queue holds up to 32, so any drain past LK_EV_MAX (16)
+   * reaches lk_tick over-full and the core sets its own sticky
+   * overflow flag — the drop decision stays in the core even when
+   * the bridge capped the queue first (first-16-applied + flag set
+   * are identical either way). */
+  if (g_npending > 0) {
+    lk_tick(g_core, g_pending, (int)g_npending);
+    g_npending = 0;
+  } else {
+    lk_tick(g_core, 0, 0);
+  }
+  g_colour_mode = 0;
+}
+
+uint32_t lk_wasm_frame(void) {
+  const uint8_t *fb;
+  if (g_core == 0)
+    return 0;
+  fb = lk_frame(g_core);
+  if (fb == 0)
+    return 0;
+  /* Arena-carved pointers address linear memory from zero: the host
+   * adds this offset to its memory view. */
+  return (uint32_t)(uintptr_t)fb;
+}
+
+int32_t lk_wasm_frame_len(void) { return LK_WASM_FRAME_BYTES; }
+
+uint32_t lk_wasm_work(void) {
+  if (g_core == 0)
+    return 0;
+  /* cc.work is caller-arena RGB888 set up by lk_init — same memory the
+   * quantiser reads. Arena-carved: host adds the offset to its view. */
+  if (g_core->cc.work == 0)
+    return 0;
+  return (uint32_t)(uintptr_t)g_core->cc.work;
+}
+
+int32_t lk_wasm_work_len(void) { return LK_WASM_WORK_BYTES; }
+
+/* THE SKETCH SEGMENT OUT (include/leafos/leafos_wasm.h). lk_sketch_frame is the
+ * mechanism and already answers the last CLOSED segment — the bytes a KDP
+ * transport or a browser mirror is handed — so these three add a DOOR and no
+ * behaviour: an offset, a length, a sequence. The core owns the buffer, its
+ * capacity and its lifetime; nothing here copies it, which is why the header
+ * has to say the bytes last only until the next verb. */
+uint32_t lk_wasm_sketch(void) {
+  const uint8_t *seg;
+  size_t len = 0u;
+
+  if (g_core == 0)
+    return 0;
+  seg = lk_sketch_frame(g_core, &len);
+  if (seg == 0 || len == 0u)
+    return 0;
+  /* The sketch region is in the core's arena, so the pointer is a linear-memory
+   * offset the host adds to its view — exactly like lk_wasm_frame above. */
+  return (uint32_t)(uintptr_t)seg;
+}
+
+int32_t lk_wasm_sketch_len(void) {
+  size_t len = 0u;
+
+  if (g_core == 0)
+    return 0;
+  /* lk_sketch_frame zeroes `len` on the NULL path too, so this is the same
+   * "nothing closed" answer by the same route, not a second rule. */
+  (void)lk_sketch_frame(g_core, &len);
+  return (int32_t)len;
+}
+
+int32_t lk_wasm_sketch_seq(void) {
+  const uint8_t *seg;
+  size_t len = 0u;
+
+  if (g_core == 0)
+    return -1;
+  seg = lk_sketch_frame(g_core, &len);
+  if (seg == 0 || len < (size_t)GFX_WIRE_HEADER_BYTES)
+    return -1;
+  /* The sequence is the segment's OWN KDP v2 header field (frame_seq), written
+   * by gfx_op_begin on every reopen — so it moves exactly when the bytes at
+   * lk_wasm_sketch() move. Nothing is counted here: the wire already carries
+   * the number a host needs to tell one segment from the next, and a second
+   * counter in the bridge could disagree with the buffer it names. */
+  return (int32_t)seg[GFX_WIRE_HDR_FRAME_SEQ];
+}
+
+uint32_t lk_wasm_hash_lo(void) {
+  uint64_t h;
+  if (g_core == 0)
+    return 0;
+  h = lk_frame_hash(g_core);
+  return (uint32_t)(h & 0xFFFFFFFFu);
+}
+
+uint32_t lk_wasm_hash_hi(void) {
+  uint64_t h;
+  if (g_core == 0)
+    return 0;
+  h = lk_frame_hash(g_core);
+  return (uint32_t)((h >> 32) & 0xFFFFFFFFu);
+}
+
+int32_t lk_wasm_dirty_lines(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.dirty_lines;
+  return lk_frame_stats(g_core).dirty_lines;
+}
+
+int32_t lk_wasm_panel_bytes(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.panel_bytes;
+  return lk_frame_stats(g_core).panel_bytes;
+}
+
+int32_t lk_wasm_gfx_ops(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.gfx_ops;
+  return lk_frame_stats(g_core).gfx_ops;
+}
+
+int32_t lk_wasm_touched_pixels(void) {
+  if (g_core == 0)
+    return 0;
+  if (g_colour_mode != 0)
+    return g_cstats.touched_pixels;
+  return lk_frame_stats(g_core).touched_pixels;
+}
+
+int32_t lk_wasm_cycles(void) {
+  const lk_cost *k;
+  if (g_core == 0 || g_colour_mode != 0)
+    return -1;
+  k = lk_cost(g_core);
+  if (k == 0)
+    return -1;
+  return k->cycles_est;
+}
+
+int32_t lk_wasm_audio_margin(void) {
+  const lk_cost *k;
+  if (g_core == 0 || g_colour_mode != 0)
+    return -1;
+  k = lk_cost(g_core);
+  if (k == 0)
+    return -1;
+  return k->audio_margin;
+}
+
+int32_t lk_wasm_power(void) {
+  const lk_cost *k;
+  if (g_core == 0 || g_colour_mode != 0)
+    return -1;
+  k = lk_cost(g_core);
+  if (k == 0)
+    return -1;
+  return k->power_est;
+}
+
+int32_t lk_wasm_tick_index(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_tick_index(g_core);
+}
+
+int32_t lk_wasm_playing(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_playing(g_core);
+}
+
+int32_t lk_wasm_selection(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_selection(g_core);
+}
+
+int32_t lk_wasm_screen(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_screen(g_core);
+}
+
+void lk_wasm_menu_polar(int32_t on) {
+  if (g_core == 0)
+    return;
+  lk_menu_polar_set(g_core, on);
+}
+
+/* ── State readback (v0.7.0, contracts in leafos_wasm.h) ──────────────────
+ * Every entry here is a pure read of an integer the core already holds, or (for
+ * overflow_clear) one store. Nothing renders, nothing ticks, nothing
+ * allocates, and nothing uses FP arithmetic — so the bridge-hygiene grep and
+ * the parity gate both stay green. The `g_core == 0` answers are the
+ * documented ones (0 / -1), never a read of uninitialised arena. */
+int32_t lk_wasm_menu_polar_get(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_menu_polar(g_core) != 0 ? 1 : 0;
+}
+
+int32_t lk_wasm_motion_pos(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_motion_pos(g_core);
+}
+
+int32_t lk_wasm_overflow(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_overflow(g_core) != 0 ? 1 : 0;
+}
+
+void lk_wasm_overflow_clear(void) {
+  if (g_core == 0)
+    return;
+  lk_overflow_clear(g_core);
+}
+
+int32_t lk_wasm_transition(int32_t field) {
+  if (g_core == 0)
+    return -1;
+  /* Field vocabulary + the -1 contract live in lk_transition_field. */
+  return lk_transition_field(g_core, field);
+}
+
+void lk_wasm_layer_visible(int32_t slot, int32_t on) {
+  if (g_core == 0)
+    return;
+  /* Unknown slot is a no-op inside the core (it owns n_layers), so this is
+   * one call and no duplicated range table. */
+  lk_layer_visible_set(g_core, slot, on);
+}
+
+int32_t lk_wasm_layer_visible_get(int32_t slot) {
+  if (g_core == 0)
+    return -1;
+  return lk_layer_visible_get(g_core, slot);
+}
+
+void lk_wasm_cd_config(int32_t enable, int32_t step_bam, int32_t light_bam,
+                        int32_t gain, int32_t flags, int32_t seed) {
+  /* Single writer: the driver owns the core CD fields (clamps inside).
+   * lk_cd_config NULL-guards, so no init check is needed here. */
+  lk_cd_config(g_core, enable, step_bam, light_bam, gain, flags, seed);
+}
+
+void lk_wasm_cd_preset(int32_t preset, int32_t gain, int32_t flags,
+                       int32_t seed) {
+  if (g_core == 0)
+    return;
+  /* The device owns the tuples AND the phase lock; the host names one by id.
+   * morpho returns NULL for an unknown id, so the core stays untouched. */
+  lk_cd_apply_preset(g_core, (int)preset, (int)gain, (int)flags, (int)seed);
+}
+
+int32_t lk_wasm_cd_get(int32_t field) {
+  if (g_core == 0)
+    return -1;
+  /* Field vocabulary, the BAM16 phase mask and the -1 contract all live in
+   * cd.c (one author for the overlay's field order). */
+  return lk_cd_field(g_core, field);
+}
+
+/* Host-UI setters (contracts in leafos_wasm.h): state-only delegation.
+ * screen_req guards the id against the live row count (0..n_screens-1)
+ * and returns -1 out of range with the core untouched; the token
+ * setters clamp in the core (registry.c) and no-op before init. */
+int32_t lk_wasm_screen_req(int32_t id) {
+  if (g_core == 0)
+    return -1;
+  if (id < 0 || id >= (int32_t)g_core->reg.n_screens) {
+    /* The bridge guards before the core, so the refusal has to be named HERE or
+     * it never exists: a host that asked for a screen the registry does not have
+     * used to get a bare -1 with nothing on the panel and nothing to log. */
+    lk_refuse(g_core, (int)LK_REASON_OUT_OF_RANGE);
+    return -1;
+  }
+  lk_screen_request(g_core, (uint8_t)id);
+  return 0;
+}
+
+void lk_wasm_token_fg(int32_t r, int32_t g, int32_t b, int32_t a) {
+  if (g_core == 0)
+    return;
+  lk_tokens_fg_set(g_core, r, g, b, a);
+}
+
+void lk_wasm_token_bg(int32_t r, int32_t g, int32_t b, int32_t a) {
+  if (g_core == 0)
+    return;
+  lk_tokens_bg_set(g_core, r, g, b, a);
+}
+
+void lk_wasm_token_ac(int32_t r, int32_t g, int32_t b, int32_t a) {
+  if (g_core == 0)
+    return;
+  lk_tokens_ac_set(g_core, r, g, b, a);
+}
+
+void lk_wasm_token_dither(int32_t on) {
+  if (g_core == 0)
+    return;
+  lk_tokens_dither_set(g_core, on);
+}
+
+/* Token readback: one packed row per call (contract in leafos_wasm.h). The
+ * packing expression lives in the core (lk_tokens_get), so the bridge cannot
+ * disagree with a native caller about channel order. */
+uint32_t lk_wasm_token_get(int32_t slot) {
+  if (g_core == 0)
+    return 0;
+  return lk_tokens_get(g_core, slot);
+}
+
+int32_t lk_wasm_token_dither_get(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_tokens_dither_get(g_core);
+}
+
+int32_t lk_wasm_color_scene(int32_t idx) {
+  gfx_stats s;
+  if (g_core == 0)
+    return -1;
+  if (idx < 0 || idx >= scene_color_total)
+    return -1;
+  /* Same buffers the core draws into: the next lk_tick fully redraws
+   * (c_dirty_reset + layers + c_quantize_frame), so sharing is exact
+   * and colour renders never leak into core frames past a tick. */
+  scene_color_render((int)idx, g_core->work, g_core->fb, &s);
+  g_cstats = s;
+  g_colour_mode = 1;
+  return 0;
+}
+
+int32_t lk_wasm_save(void) {
+  size_t n;
+  if (g_core == 0)
+    return 0;
+  n = lk_save(g_core, g_blob, sizeof(g_blob));
+  return (int32_t)n;
+}
+
+int32_t lk_wasm_load(int32_t len) {
+  if (g_core == 0)
+    return -1;
+  if (len < 0 || len > LK_WASM_BLOB_BYTES)
+    return -1;
+  return lk_load(g_core, g_blob, (size_t)len);
+}
+
+uint32_t lk_wasm_blob(void) {
+  return (uint32_t)(uintptr_t)g_blob;
+}
+
+int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }
+
+/* ── The user image (v0.15.0): LIKED, playlists, history ───────────────────
+ *
+ * leafos_user.h is the contract; this is the wire. Two things are deliberately
+ * true of every entry below:
+ *
+ *   IT IS NOT THE SETTINGS BLOB. lk_wasm_save / lk_wasm_load / lk_wasm_blob /
+ *   lk_wasm_blob_len are untouched — 46 bytes through a 64-byte scratch, LK01,
+ *   frozen. User state is a SECOND image (LU01, 4814 bytes) through its own
+ *   scratch, so a page that already persists settings keeps working byte for
+ *   byte while it learns a second slot.
+ *
+ *   NOTHING HERE DRAWS. There is no PLAYLIST or HISTORY screen yet (a later
+ *   stage): the model records, the image persists, and every frame golden is
+ *   byte-identical to the artefact published before this surface existed.
+ *
+ * The epoch fields are u32 in the model and cross this wire as a signed 32-bit
+ * BIT PATTERN — the same seam every u32 readback in this file uses, because a
+ * wasm32 export cannot return a u32.
+ */
+
+/* The image is a constant size (every region is fixed-capacity), so a host can
+ * size its flash slot once and pass the same buffer forever. */
+int32_t lk_wasm_user_size(void) { return (int32_t)lk_user_image_size(); }
+
+/* Snapshot the user image into the module's scratch. Returns the bytes written
+ * (always lk_wasm_user_size() on success) or a NEGATIVE LK_USER_ERR_* code; the
+ * host then copies [lk_wasm_user_blob(), +n) out of linear memory. 0 before
+ * lk_wasm_init. */
+int32_t lk_wasm_user_save(void) {
+  uint32_t need = 0;
+  int32_t rc;
+  if (g_core == 0)
+    return 0;
+  rc = lk_user_save(g_core, g_user, (uint32_t)sizeof(g_user), &need);
+  if (rc != LK_USER_OK)
+    return rc;
+  return (int32_t)need;
+}
+
+/* Parse the scratch as a user image. 0 on success, a negative LK_USER_ERR_* on
+ * refusal — and a refused load writes NOT ONE BYTE of core state (leafos_user.h),
+ * so a page can try a candidate image and keep playing if it is refused. */
+int32_t lk_wasm_user_load(int32_t len) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (len < 0 || (uint32_t)len > (uint32_t)sizeof(g_user))
+    return LK_USER_ERR_ARG;
+  return lk_user_load(g_core, g_user, (uint32_t)len);
+}
+
+/* Offset of the user-image scratch in linear memory. */
+uint32_t lk_wasm_user_blob(void) { return (uint32_t)(uintptr_t)g_user; }
+
+/* ── The two LIST screens (v0.16.0, leafos_core.h) ────────────────────────
+ *
+ * The page can DRAW the PLAYLIST and HISTORY screens without a second model:
+ * these entries read the rows the screens read and move the cursor the wheel
+ * moves, so the browser and the device cannot disagree about which row is
+ * selected. A LABEL or a STAMP is bytes, not a struct, for the same reason a
+ * track title is: a struct would need a layout agreed across languages. The
+ * bytes land in g_list_text and the host copies them out from
+ * lk_wasm_list_text().
+ */
+uint32_t lk_wasm_list_text(void) { return (uint32_t)(uintptr_t)g_list_text; }
+
+int32_t lk_wasm_playlist_rows(void) {
+  return g_core == 0 ? 0 : lk_playlist_rows(g_core);
+}
+
+int32_t lk_wasm_playlist_edit_rows(void) {
+  return g_core == 0 ? 0 : lk_playlist_edit_rows(g_core);
+}
+
+int32_t lk_wasm_playlist_open_slot(void) {
+  return g_core == 0 ? -1 : lk_playlist_open_slot(g_core);
+}
+
+int32_t lk_wasm_playlist_cursor(void) {
+  return g_core == 0 ? 0 : lk_playlist_cursor(g_core);
+}
+
+/* int32 steps (the wheel's own grid count): one detent is one row here. */
+int32_t lk_wasm_playlist_step(int32_t rows) {
+  return g_core == 0 ? 0 : lk_playlist_step(g_core, rows);
+}
+
+int32_t lk_wasm_playlist_tap(int32_t row) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_tap(g_core, row);
+}
+
+int32_t lk_wasm_playlist_row_len(int32_t row) {
+  return g_core == 0 ? -1 : lk_playlist_row_len(g_core, row);
+}
+
+/* The row's label into g_list_text; the byte count, or a negative status. */
+int32_t lk_wasm_playlist_row_label(int32_t row) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_row_label(g_core, row, (char *)g_list_text,
+                              (int32_t)sizeof(g_list_text));
+}
+
+int32_t lk_wasm_history_rows(void) {
+  return g_core == 0 ? 0 : lk_history_rows(g_core);
+}
+
+int32_t lk_wasm_history_cursor(void) {
+  return g_core == 0 ? 0 : lk_history_cursor(g_core);
+}
+
+int32_t lk_wasm_history_step(int32_t rows) {
+  return g_core == 0 ? 0 : lk_history_step(g_core, rows);
+}
+
+int32_t lk_wasm_history_tap(int32_t row) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_history_tap(g_core, row);
+}
+
+/* Session `idx`'s stamp (NEWEST FIRST, like the screen) into g_list_text:
+ * "YYYY-MM-DD HH:MM", or "UNTIMED" when it opened with no host clock. The byte
+ * count, or a negative status for an index outside the list. */
+int32_t lk_wasm_history_stamp(int32_t idx) {
+  lk_user_session_t s;
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (lk_history_get_recent(g_core, idx, &s) != LK_USER_OK)
+    return LK_USER_ERR_RANGE;
+  return lk_history_stamp(&s, (char *)g_list_text,
+                          (int32_t)sizeof(g_list_text));
+}
+
+int32_t lk_wasm_liked_count(void) {
+  return g_core == 0 ? 0 : lk_liked_count(g_core);
+}
+
+/* ── The host clock: one event, two int32 words ────────────────────────────
+ *
+ * The model's epochs are u32 UNIX seconds and this ABI carries i32, so a host
+ * with a wider clock hands the low and high words separately instead of
+ * silently truncating at 2038: hi == 0 is the normal case, a positive hi
+ * SATURATES to the latest second the model can carry (LK_USER_OK), and a
+ * negative hi is refused as out of range. A backwards reading is refused with
+ * LK_USER_ERR_STALE and changes nothing (leafos_user.h).
+ *
+ * `lk_wasm_time_lo` is the epoch the core would stamp RIGHT NOW — the accepted
+ * reading advanced by the ticks that have run since, at the fixed rate — so a
+ * page never has to mirror a clock it handed over. */
+int32_t lk_wasm_time_set(int32_t lo, int32_t hi) {
+  int64_t s;
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  s = ((int64_t)hi * (int64_t)4294967296ll) + (int64_t)(uint32_t)lo;
+  return lk_time_set(g_core, s);
+}
+
+int32_t lk_wasm_time_known(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_time_known(g_core);
+}
+
+int32_t lk_wasm_time_lo(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_time_now(g_core);
+}
+
+/* ── LIKED and the playlists: the model that FILLS the image ────────────── */
+
+int32_t lk_wasm_liked(int32_t record_index) {
+  if (g_core == 0)
+    return 0;
+  return lk_liked(g_core, record_index);
+}
+
+int32_t lk_wasm_liked_toggle(int32_t record_index) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_liked_toggle(g_core, record_index);
+}
+
+/* `name_ptr` is an OFFSET into linear memory holding `len` name bytes (exactly
+ * like lk_wasm_text_layout's string): the page owns the bytes and the core
+ * copies what fits its 16-byte field. Returns the slot index, or a negative
+ * LK_USER_ERR_* (LK_USER_ERR_DUP for a name already in use, LK_USER_ERR_FULL
+ * when all eight slots are live). */
+int32_t lk_wasm_playlist_create(int32_t name_ptr, int32_t len) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (name_ptr <= 0 || len <= 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_create(g_core, (const char *)(uintptr_t)(uint32_t)name_ptr,
+                            (uint32_t)len);
+}
+
+int32_t lk_wasm_playlist_delete(int32_t idx) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_delete(g_core, idx);
+}
+
+/* `release_id` is a u32 catalog id and crosses as a signed bit pattern (see the
+ * block comment); `track_no` is a real count and a value outside 0..65535 is
+ * REFUSED rather than truncated onto some other track. */
+int32_t lk_wasm_playlist_append(int32_t idx, int32_t release_id,
+                                int32_t track_no) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (track_no < 0 || track_no > 65535)
+    return LK_USER_ERR_RANGE;
+  return lk_playlist_append(g_core, idx, (uint32_t)release_id,
+                            (uint16_t)track_no);
+}
+
+int32_t lk_wasm_playlist_len(int32_t idx) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_len(g_core, idx);
+}
+
+int32_t lk_wasm_playlist_count(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_playlist_count(g_core);
+}
+
+/* Playback advanced to (release_id, track_no) — the model's input. Same u32
+ * bit-pattern seam as lk_wasm_playlist_append, same track_no range refusal. */
+int32_t lk_wasm_playback_advance(int32_t release_id, int32_t track_no) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (track_no < 0 || track_no > 65535)
+    return LK_USER_ERR_RANGE;
+  return lk_playback_advance(g_core, (uint32_t)release_id, (uint16_t)track_no);
+}
+
+int32_t lk_wasm_history_count(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_history_count(g_core);
+}
+
+/* One field of recorded session `idx` (index 0 = the OLDEST), by index: one
+ * integer out, because a six-member record would need a struct layout agreed
+ * across languages (the same rule lk_wasm_cd_get follows).
+ *   0 start_s    1 end_s    2 first release_id   3 first track_no
+ *   4 last release_id   5 last track_no   6 untimed (0/1)
+ * -1 for an unknown field, an index outside the list, or before init. An
+ * UNTIMED session answers 0 for fields 0 and 1 AND 1 for field 6: the zero is
+ * "unknown", which the flag is what says out loud. */
+int32_t lk_wasm_history_field(int32_t idx, int32_t field) {
+  lk_user_session_t s;
+  if (g_core == 0)
+    return -1;
+  if (lk_history_get(g_core, idx, &s) != LK_USER_OK)
+    return -1;
+  switch (field) {
+  case 0:
+    return (int32_t)s.start_s;
+  case 1:
+    return (int32_t)s.end_s;
+  case 2:
+    return (int32_t)s.first.release_id;
+  case 3:
+    return (int32_t)s.first.track_no;
+  case 4:
+    return (int32_t)s.last.release_id;
+  case 5:
+    return (int32_t)s.last.track_no;
+  case 6:
+    return s.untimed != 0u ? 1 : 0;
+  default:
+    return -1;
+  }
+}
+
+/* ── Cover art (P1.2): caller-owned bytes, blitted in place ─────────────
+ *
+ * The cover never enters the module's own state: a 240x240 RGB222 cover is
+ * 57600 B and the core arena's headroom is ~13 KiB, so the host writes the
+ * bytes into linear memory past core state and the core keeps only the
+ * pointer, the stride and the row count. `__heap_base` is the linker-defined
+ * first byte past the static data (arena, blob scratch, pending queue, …);
+ * nothing else claims that region — this module has no allocator and no RNG
+ * of its own. Under this toolchain the stack is laid out FIRST (at address
+ * 0) and grows down, i.e. away from the heap, so the host may write from
+ * `lk_wasm_heap_base()` upward and only the page-rounded tail of linear
+ * memory limits it (the host grows memory if it needs more).
+ *
+ * Contract for `ptr`: an OFFSET into linear memory, exactly like
+ * lk_wasm_frame / lk_wasm_work / lk_wasm_blob, because wasm32 pointers are
+ * 32-bit offsets. */
+extern unsigned char __heap_base;
+
+uint32_t lk_wasm_heap_base(void) {
+  /* The address of a linker-defined symbol is the one value that provably
+   * cannot overlap static state: everything the module owns lives below it. */
+  return (uint32_t)(uintptr_t)&__heap_base;
+}
+
+int32_t lk_wasm_cover_bind(int32_t ptr, int32_t stride, int32_t h) {
+  if (g_core == 0)
+    return -1;
+  /* Validate HERE, before the core sees anything: lk_cover_bind treats a NULL
+   * src as "unbind", so a rejected ptr == 0 must never reach it — a
+   * rejection must not bind or unbind anything. A negative offset is not an
+   * address either. */
+  if (ptr <= 0)
+    return -1;
+  if (stride < LK_COLOR_W)
+    return -1;
+  if (h < 0 || h > 1024)
+    return -1;
+  lk_cover_bind(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr, (int)stride,
+                (int)h);
+  return 0;
+}
+
+void lk_wasm_cover_clear(void) {
+  if (g_core == 0)
+    return;
+  lk_cover_clear(g_core);
+}
+
+/* ── The mounted catalog (leafos_pack.h) ────────────────────────────────
+ *
+ * A pica pack in linear memory, mounted through pica's reader. `ptr` is an
+ * OFFSET into linear memory (exactly like lk_wasm_cover_bind), and the bytes
+ * stay the host's: this module never copies a 1.1 MB image, it reads a
+ * bounded window through the reader's vtable (lk_wasm_pack_reads reports how
+ * many bytes that was).
+ *
+ * Refusals are NAMED and atomic: the return value is the LK_PACK_ERR_* code
+ * (leafos_pack.h), `lk_wasm_pack_status` reads the same number back, and a
+ * refusal binds NOTHING — the previous mount (or the unmounted core) keeps
+ * drawing, which is why a bad pack can never turn the grid into garbage. The
+ * panel's transient line shows lk_reason_text(LK_REASON_PACK) too, so the
+ * screen and the host's log agree about the class of failure. */
+
+int32_t lk_wasm_pack_bind(int32_t ptr, int32_t len) {
+  int rc;
+  if (g_core == 0)
+    return LK_PACK_ERR_ARG;
+  /* A rejected offset must never reach the mount: ptr <= 0 is not an address
+   * (the cover entry makes the same refusal for the same reason). */
+  if (ptr <= 0 || len <= 0)
+    return LK_PACK_ERR_ARG;
+  rc = lk_pack_mount(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr,
+                     (uint32_t)len);
+  g_pack_status = rc;
+  if (rc != LK_PACK_OK) {
+    lk_refuse(g_core, (int)LK_REASON_PACK);
+    return rc;
+  }
+  /* A mount loads the CURRENT release's queue (src/pack.c queue_load_current),
+   * so whichever record the transport is on now is a different one than before:
+   * the record name cannot survive it. The catalog owner names the new one;
+   * until it does the hold refuses by name instead of writing a like onto a
+   * record that is no longer playing (leafos_user.h "WHICH record"). */
+  lk_record_unbind(g_core);
+  return rc;
+}
+
+void lk_wasm_pack_clear(void) {
+  if (g_core == 0)
+    return;
+  lk_pack_unmount(g_core);
+  /* Unmounting empties the queue: there is no transport entry left to name. */
+  lk_record_unbind(g_core);
+  g_pack_status = LK_PACK_OK;
+}
+
+int32_t lk_wasm_pack_status(void) {
+  if (g_core == 0)
+    return LK_PACK_ERR_ARG;
+  /* The last mount's code, read back without re-attempting anything. 0 is
+   * LK_PACK_OK: "no refusal since the last mount" and "mounted fine" are the
+   * same answer, as they should be. */
+  return g_pack_status;
+}
+
+/* The audio asset id of the record the transport is on, or -1.
+ *
+ * Added because the browser must turn "what is playing" into
+ * `audio/<sha256>.mp3`, and that mapping lives in the pack's AUDIO frame. The
+ * alternative — a second pack parser in the website — is exactly the duplicated
+ * authority this workspace keeps deleting.
+ *
+ * -1 means "no descriptor": no mount, no current entry, no matching record, or no
+ * AUDIO frame. 0 is a DIFFERENT answer and passes through unchanged: the record
+ * declares its audio parameters but the bytes are not provisioned, which a host
+ * must render as "cannot play yet", never as "play silence". */
+int32_t lk_wasm_audio_asset(void) {
+  lk_audio_desc_t desc;
+  if (g_core == 0)
+    return -1;
+  if (lk_audio_current(g_core, &desc) != 1)
+    return -1;
+  return (int32_t)desc.asset;
+}
+
+int32_t lk_wasm_pack_count(void) {
+  return lk_pack_release_count(g_core);
+}
+
+int32_t lk_wasm_pack_reads(void) {
+  /* The BOUNDED MOUNT: pica_open plus the release enumeration. The artefact
+   * the mount also arms (the current release's medallion) is counted by
+   * lk_wasm_pack_art_reads, so a host can report the two separately. */
+  return (int32_t)lk_pack_mount_reads(g_core);
+}
+
+int32_t lk_wasm_pack_art_reads(void) {
+  return (int32_t)lk_pack_art_reads(g_core);
+}
+
+/* Per-release readback, one field by index:
+ *   0 release id (the pack's album_id / art-table key)
+ *   1 folded title length in bytes
+ *   2 1 when the release carries TILE art
+ *   3 1 when the release carries MEDALLION art
+ *   4 1 when this release is the CURRENT one (the BROWSE cursor's)
+ * -1 for an unknown field, an index outside the list, or no mount. */
+int32_t lk_wasm_pack_release(int32_t idx, int32_t field) {
+  switch (field) {
+  case 0:
+    return lk_pack_release_id(g_core, idx);
+  case 1: {
+    uint8_t t[LK_PACK_TITLE_MAX];
+    uint32_t n = 0;
+    if (lk_pack_release_title(g_core, idx, t, sizeof(t), &n) != LK_PACK_OK)
+      return 0;
+    return (int32_t)n;
+  }
+  case 2:
+    return lk_pack_has_art(g_core, idx, LK_PACK_ART_TILE);
+  case 3:
+    return lk_pack_has_art(g_core, idx, LK_PACK_ART_MEDALLION);
+  case 4:
+    return lk_pack_current(g_core) == idx ? 1 : 0;
+  default:
+    return -1;
+  }
+}
+
+/* Copy release `idx`'s folded title into the module's title scratch and
+ * return its length; the bytes are read through lk_wasm_pack_title_ptr().
+ * Same pattern as the reason text: a host that wants the string does not
+ * have to know this ABI's layout, and a 0 return means "no caption" (a fold
+ * longer than the core keeps, leafos_pack.h), not an error. */
+int32_t lk_wasm_pack_title(int32_t idx) {
+  uint32_t n = 0;
+  if (lk_pack_release_title(g_core, idx, g_pack_title,
+                            (uint32_t)LK_PACK_TITLE_MAX, &n) != LK_PACK_OK)
+    return 0;
+  return (int32_t)n;
+}
+
+uint32_t lk_wasm_pack_title_ptr(void) {
+  return (uint32_t)(uintptr_t)g_pack_title;
+}
+
+/* ── Wheel (the IQS7222A absolute slider) ──────────────────────────────
+ * Four entries, all state-only: they never render and never move a frame, so
+ * the parity gate is unaffected. The model is nautilus/nt_wheel (the pin);
+ * the core owns the context, the odometer and the click edges (src/wheel.c).
+ * Contracts in leafos_wasm.h. */
+void lk_wasm_wheel_cfg(int32_t period, int32_t detents, int32_t reversal) {
+  if (g_core == 0)
+    return;
+  /* REPLACES the wheel context (position and pending edges reset), so this is
+   * an arm-from-the-sensor-config call, not a per-frame tune. */
+  lk_wheel_config(g_core, period, detents, reversal);
+}
+
+int32_t lk_wasm_wheel_pos(int32_t pos, int32_t touching) {
+  if (g_core == 0)
+    return 0;
+  /* Direct absolute-position entry: no int16 wire, so the full int32 range
+   * arrives (the reject-range check lives in lk_wheel_sample, once). Applied
+   * immediately, not queued for the next tick, because it is a sensor reading
+   * and not an event: the page reads the step/edge result in the same call
+   * frame it sampled. Returns the signed grid steps this sample produced. */
+  return lk_wheel_sample(g_core, pos, touching);
+}
+
+int32_t lk_wasm_wheel_vel(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_velocity(g_core);
+}
+
+int32_t lk_wasm_wheel_detents(void) {
+  if (g_core == 0)
+    return 0;
+  /* READ-AND-CLEAR: the value is the signed number of detent edges since the
+   * previous call, and reading it resets the counter. Calling twice in a row
+   * returns the edges then 0 — the caller's click loop must therefore consume
+   * it exactly once per frame (the pattern the /kin page uses). */
+  return lk_wheel_take_detents(g_core);
+}
+
+/* Config readback (contracts in leafos_wasm.h). These read the CLAMPED values
+ * lk_wheel_config actually armed, not the host's arguments — and they are not
+ * the read-and-clear edge count above. */
+int32_t lk_wasm_wheel_period(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_period(g_core);
+}
+
+int32_t lk_wasm_wheel_detents_cfg(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_detents_cfg(g_core);
+}
+
+int32_t lk_wasm_wheel_reversal(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_wheel_reversal(g_core);
+}
+
+/* The HOME ring's step readback (kestrel era). Rotation is the context
+ * parameter (volume on HOME — input.c lk_apply_param), never a ring move,
+ * so steps no longer select: this returns the live HOME sector (0..5)
+ * while HOME is active and the menu is armed, -1 elsewhere. The wheel's
+ * click cadence keeps its own path (lk_wasm_wheel_detents), because cadence
+ * is a wheel noun, not a selection noun. */
+int32_t lk_wasm_radial_steps(int32_t steps) {
+  (void)steps;
+  if (g_core == 0)
+    return -1;
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0)
+    return -1;
+  return (int32_t)g_core->home_sel;
+}
+
+/* ABSOLUTE selection (v0.9.0): the ring is a slider, not a cursor. The page
+ * maps the finger's angle to the FIXED sector index under it and calls this;
+ * the core moves the model by whole sectors (lk_radial_select) and answers
+ * with the selection it settled on. That is the whole gesture: no accumulated
+ * step cursor, no relative drift, and the same entry works for a tap and for
+ * every drag sample. The wheel's click detents keep their own path
+ * (lk_wasm_radial_steps), because cadence is a wheel noun, not a selection
+ * noun. Returns the selected index 0..n-1, the CURRENT selection for an
+ * out-of-range index (a refusal, not a clamp), and -1 before init. */
+/* The ACTIVE ring's item count. A host that sizes an overlay, or that wants to
+ * show "item 3 of 8", reads it here instead of assuming one (the page assumed 3
+ * and broke the moment HOME had 2). -1 = no ring on this screen. */
+/* ── Context parameters + power readback (v0.12.0) ─────────────────────
+ * The status band draws these numbers; a dashboard, a recorder or a test that
+ * wants to OBSERVE them must not have to read the framebuffer for them. Three
+ * getters and one setter, all state-only — no render, no tick, no heap. */
+
+/* ── Refusal readback (v0.12.0) ──────────────────────────────────────────
+ * The panel draws the refusal; this is the other half of "both" — the reason a
+ * log, a recorder or the dashboard can name. `lk_wasm_last_reason` returns the
+ * code (0 = none). `lk_wasm_reason_text` copies the ACTIVE label into a static
+ * scratch and returns its offset, `_len` its length — the same characters the
+ * panel drew, so the console and the screen cannot disagree. */
+static char g_reason_buf[32];
+
+int32_t lk_wasm_last_reason(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_reason(g_core);
+}
+
+int32_t lk_wasm_reason_text(void) {
+  const char *txt;
+  int n = 0;
+  if (g_core == 0)
+    return 0;
+  txt = lk_reason_text(lk_reason(g_core));
+  while (txt[n] != '\0' && n < 31) {
+    g_reason_buf[n] = txt[n];
+    n += 1;
+  }
+  g_reason_buf[n] = '\0';
+  return (int32_t)(uintptr_t)g_reason_buf;
+}
+
+int32_t lk_wasm_reason_ticks(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_reason_ticks(g_core);
+}
+
+int32_t lk_wasm_hint_ticks(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_hint_ticks(g_core);
+}
+
+int32_t lk_wasm_reason_len(void) {
+  int n = 0;
+  while (g_reason_buf[n] != '\0' && n < 31)
+    n += 1;
+  return (int32_t)n;
+}
+
+int32_t lk_wasm_volume(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_volume(g_core);
+}
+
+void lk_wasm_volume_set(int32_t v) {
+  if (g_core == 0)
+    return;
+  lk_volume_set(g_core, (int)v);
+}
+
+int32_t lk_wasm_seek(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_seek(g_core);
+}
+
+void lk_wasm_seek_set(int32_t v) {
+  if (g_core == 0)
+    return;
+  lk_seek_set(g_core, (int)v);
+}
+
+/* ── Media time: the element is the authority (v0.17.0) ─────────────────
+ *
+ * The page owns an <audio> element and the core owns the time tab; this is
+ * the one door between them. `lk_wasm_media_set(duration_s, position_s)`
+ * carries BOTH numbers in one call (seconds, integers — the ABI is i32 and
+ * the core is integer-only): the element's duration (or -1 while it has
+ * reported none) and its currentTime. When the duration is known the core
+ * also derives the normalised seek, so `lk_wasm_seek` follows currentTime /
+ * duration without the host computing it. A new track is a new timeline:
+ * the entry-moving paths (queue step, release step, BROWSE entry) reset the
+ * position and un-know the total, so the tab restarts before the element
+ * measures the new file. The readbacks are the tab's own numbers — a page
+ * that shows a time outside the panel reads these, never a mirror. */
+void lk_wasm_media_set(int32_t duration_s, int32_t position_s) {
+  if (g_core == 0)
+    return;
+  lk_media_set(g_core, (int)duration_s, (int)position_s);
+}
+
+/* -1 = UNKNOWN (the element has reported no duration), else 0..65534. The
+ * -1 is load-bearing the same way the battery's is: a host that renders 0
+ * would be drawing a total nobody measured. */
+int32_t lk_wasm_media_duration(void) {
+  if (g_core == 0)
+    return -1;
+  return (int32_t)lk_media_duration(g_core);
+}
+
+int32_t lk_wasm_media_position(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_media_position(g_core);
+}
+
+/* -1 = UNKNOWN (no sample has arrived), else 0..100. The -1 is load-bearing: a
+ * host that renders 0 would be drawing a flat battery it never measured. */
+int32_t lk_wasm_battery_pct(void) {
+  int pct = 0;
+  int chg = 0;
+  if (g_core == 0)
+    return -1;
+  if (lk_battery(g_core, &pct, &chg) == 0)
+    return -1;
+  return (int32_t)pct;
+}
+
+int32_t lk_wasm_battery_charging(void) {
+  int pct = 0;
+  int chg = 0;
+  if (g_core == 0)
+    return 0;
+  if (lk_battery(g_core, &pct, &chg) == 0)
+    return 0;
+  return (int32_t)chg;
+}
+
+/* ── WHICH RECORD the like gesture is about (v0.16.1) ────────────────────
+ *
+ * `lk_wasm_record_current()` is the ORDINAL of the record the transport is on,
+ * or -1 — the number `lk_wasm_record_bind` below wants, answered by the catalog
+ * owner instead of guessed by the page. Without it a host could bind only by
+ * assuming a numbering it cannot see (release index != record ordinal: see
+ * leafos_pack.h), which is exactly the coincidence this export removes. It is
+ * `lk_record_ordinal_current` unchanged: same -1 meanings (no mount, no current
+ * entry, an entry no record matches) and the SAME single walk
+ * `lk_wasm_audio_asset` costs, so "bind the ordinal" and "play the asset" are
+ * two reads of one record, not two searches.
+ *
+ * Control path: read it when the transport entry changes, not per frame.
+ * State-only: no render, no tick, no allocation, no frame byte. */
+int32_t lk_wasm_record_current(void) {
+  if (g_core == 0)
+    return -1;
+  return lk_record_ordinal_current(g_core);
+}
+
+/* `lk_wasm_record_bind(record_index)` is the HOST's half of the PLAYING like:
+ * the hold toggles the USER IMAGE's bit for the record the catalog names, and
+ * the map from the transport's (release, track) entry to a record index is
+ * pica's (src/pack.c), so nothing in the core may invent it. A host that knows
+ * the index names it here; the name is VALIDATED against the transport entry
+ * on every read (leafos_user.h "WHICH record"), so a mount, an unmount, a NEXT,
+ * a BROWSE move or a playlist LOAD invalidates it on its own. `-1` clears it.
+ *
+ * WITHOUT A NAME THE HOLD REFUSES, by name (LK_REASON_NO_CATALOG = 10 at
+ * lk_wasm_last_reason) and with not one image byte written — a documented
+ * state, not a silent no-op, and the reason `lk_wasm_record()` answers -1.
+ * State-only: no render, no tick, no allocation, no frame byte. */
+int32_t lk_wasm_record_bind(int32_t record_index) {
+  if (g_core == 0)
+    return LK_USER_ERR_ARG;
+  if (record_index < 0) {
+    lk_record_unbind(g_core);
+    return LK_USER_OK;
+  }
+  return lk_record_bind(g_core, record_index);
+}
+
+/* The record the like gesture would land on, or -1 while unnamed. */
+int32_t lk_wasm_record(void) { return lk_record_current(g_core); }
+
+/* PLAYING liked readback (contracts in leafos_wasm.h): the read side of the
+ * bottom-hold like. Pure reads of live session state — no render, no tick.
+ *
+ * ONE STORE SINCE v0.16.1. These two exports used to read `playing_liked`, a
+ * crate-row bitset inside the core, while the PLAYLIST screen counted the user
+ * image's record-index bitset: a host could see the hold's flag and the LIKED
+ * row never moved. They read the USER IMAGE now — the same bits the hold writes
+ * and the same bits `lk_wasm_liked` / `lk_wasm_liked_count` report — so "if the
+ * host can toggle, the bridge reports it" is true in BOTH directions:
+ * `lk_wasm_liked_toggle(k)` moves `lk_wasm_playing_liked(k)` and the mask, and a
+ * hold that likes record k moves `lk_wasm_liked(k)`. The mask is word 0 of the
+ * image (records 0..31), which is the same 32 bits this export always packed.
+ * The export list is UNCHANGED by this: the names, the arity and the pin's
+ * `exports` array are the v0.12.1 list, only the bytes behind them moved. */
+int32_t lk_wasm_playing_liked(int32_t idx) {
+  if (g_core == 0)
+    return 0;
+  return lk_liked(g_core, idx);
+}
+
+uint32_t lk_wasm_playing_liked_mask(void) {
+  if (g_core == 0)
+    return 0u;
+  return lk_liked_mask(g_core, 0);
+}
+
+/* The HOME ring's sector count (kestrel era): always 6 while HOME is active
+ * and the menu is armed, -1 on any other screen. A host that sizes an
+ * overlay, or that wants to show "sector 3 of 6", reads it here instead of
+ * assuming one (the page assumed 2 and broke the moment HOME had 6). */
+int32_t lk_wasm_radial_count(void) {
+  if (g_core == 0)
+    return -1;
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0)
+    return -1;
+  return (int32_t)lk_home_sector_count();
+}
+
+/* Select by ANGLE, not by index. `bam` is the CLOCK angle (kestrel's frame:
+ * 0 = 12 o'clock, clockwise) — the physical quantity the sensor reports.
+ * The core resolves it through kestrel_resolve on the RING zone, the same
+ * table the painter reads, so the host never holds a copy of the ring's
+ * geometry. Select-only (no link fires — a drag sample must not navigate);
+ * the tap event is the activating gesture.
+ *
+ * Returns the selection after the attempt: the new index on success, the
+ * CURRENT index on a refusal, or -1 with no ring on this screen. */
+int32_t lk_wasm_radial_select_bam(int32_t bam) {
+  if (g_core == 0)
+    return -1;
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0) {
+    lk_refuse(g_core, (int)LK_REASON_NO_RING);
+    return -1;
+  }
+  return (int32_t)lk_home_select_bam(
+      g_core, (int32_t)((uint32_t)bam & 0xFFFFu));
+}
+
+/* ABSOLUTE selection (v0.9.0, re-homed on kestrel): the page maps the
+ * finger's angle to the FIXED sector index under it and calls this; the
+ * core SETS home_sel and answers with it. An out-of-range index moves
+ * NOTHING and returns the current selection (a refusal — an off-by-one in
+ * a host's angle mapping must not look like a working gesture); -1 before
+ * init, with the menu off, or off HOME. Select-only: links fire through
+ * the tap event, never through a drag sample. */
+int32_t lk_wasm_radial_select(int32_t index) {
+  if (g_core == 0)
+    return -1;
+  if (g_core->screen != (uint8_t)LK_SCREEN_HOME || g_core->menu_polar == 0)
+    return -1;
+  if (index < 0 || index >= (int32_t)lk_home_sector_count())
+    return (int32_t)g_core->home_sel;
+  g_core->home_sel = (uint8_t)index;
+  return (int32_t)g_core->home_sel;
+}
+
+/* ── BROWSE readbacks (contracts in leafos_wasm.h) ───────────────────────
+ * The grid's live cursor and filter: what the tiles show, readable without
+ * touching the framebuffer. Setting the filter is the only write, and it is
+ * state-only (no render, no tick) — the next frame draws differently, which
+ * is the point. All three answer 0 before init. */
+int32_t lk_wasm_browse_cursor(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_browse_cursor(&g_core->browse);
+}
+
+int32_t lk_wasm_browse_filter(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_browse_filter(&g_core->browse);
+}
+
+void lk_wasm_browse_filter_set(int32_t on) {
+  if (g_core == 0)
+    return;
+  lk_browse_filter_set(&g_core->browse, (int)on);
+}
+
+/* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────
+ * The engine is src/text.c (layout) and src/text_raster.c (the sampler); this
+ * is the wire. A metrics table enters as two flat RECORD ARRAYS written into
+ * linear memory by the host (the same bytes a generated header compiles in —
+ * lk_text_metrics.h static-asserts the 16 B glyph and 6 B kern records), and
+ * the record that points at them is assembled HERE, so a host never has to
+ * know this ABI's struct layout. Runs leave as a byte offset: they are a fixed
+ * member of lk_core, so the offset is stable and the page hands it to its
+ * shader without computing a position itself.
+ *
+ * `bake_px` and `linegap_fu` were added with the 16 B record (1.1.0 of the
+ * font compiler): the sampler divides by bake_px, so a host that omitted it
+ * would bind a table nothing can rasterise. */
+int32_t lk_wasm_text_bind(int32_t glyphs_ptr, int32_t glyph_count,
+                          int32_t kerns_ptr, int32_t kern_count, int32_t upm,
+                          int32_t ascender, int32_t descender,
+                          int32_t pxrange_q8, int32_t bake_px,
+                          int32_t linegap_fu) {
+  if (g_core == 0)
+    return -1;
+  /* Validate BEFORE the core sees anything, and bind nothing on rejection
+   * (the lk_wasm_cover_bind rule): a rejected table must leave the working
+   * one in place, never half-replace it. */
+  if (glyphs_ptr <= 0 || glyph_count <= 0)
+    return -1;
+  if (kern_count < 0)
+    return -1;
+  if (kern_count > 0 && kerns_ptr <= 0)
+    return -1;
+  /* Same divisor bound the core enforces (leafos_core.h): 0 is a division by
+   * zero, and a grid finer than 65536 units/em drops below the Q16 quantum.
+   * Checked here so the return value is honest — the core would refuse the
+   * bind and this entry would otherwise report success for nothing. */
+  if (upm < LK_TEXT_UPM_MIN || upm > LK_TEXT_UPM_MAX)
+    return -1;
+  /* The sampler's divisor: bake_px == 0 is a division by zero in
+   * src/text_raster.c, so a table without it is not bindable. It is a u8 in
+   * the record (the bake size), so the wire checks the same range. */
+  if (bake_px < 1 || bake_px > 255)
+    return -1;
+  g_text_font.glyphs = (const sepia_glyph_t *)(uintptr_t)(uint32_t)glyphs_ptr;
+  g_text_font.kerns =
+      kern_count > 0 ? (const sepia_kern_t *)(uintptr_t)(uint32_t)kerns_ptr : 0;
+  g_text_font.glyph_count = (uint32_t)glyph_count;
+  g_text_font.kern_count = (uint32_t)kern_count;
+  g_text_font.upm = upm;
+  g_text_font.ascender_fu = ascender;
+  g_text_font.descender_fu = descender;
+  g_text_font.linegap_fu = linegap_fu;
+  g_text_font.pxrange_q8 = pxrange_q8;
+  g_text_font.bake_px = (uint8_t)bake_px;
+  lk_text_bind_metrics(g_core, &g_text_font);
+  return 0;
+}
+
+int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
+                            int32_t em_px, int32_t angle_bam16,
+                            int32_t color) {
+  const char *s;
+  if (g_core == 0)
+    return 0;
+  /* Same rejection style as the cover entries: an offset of 0 is not a
+   * string, a negative or absurd length is not a line, and a palette index
+   * outside 0..255 is a slot that cannot exist (it is an INDEX, so it must
+   * not wrap into a different slot the way a number would). */
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  /* The angle is MODULAR, not saturating: BAM16 is one turn to 65536, so a
+   * wrapped value is the honest reading of the same angle. */
+  return lk_text_layout(g_core, s, (int)len, (int)x, (int)y, (int)em_px,
+                        (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu),
+                        (uint8_t)color);
+}
+
+/* The same layout with a STYLE, taken as SCALARS: no struct crosses this ABI
+ * (the bridge assembles every record it hands the core from scalars — the
+ * metrics table, the font face, the wheel config). Assemble the style HERE so
+ * a host never has to know its layout or its padding, and validate it the way
+ * every other entry does: a value the C struct cannot hold is REFUSED, not
+ * truncated. That matters for tracking_q8/word_q8, which are int16 in the
+ * style: a host asking for 70000/256 em must not silently get 4464. */
+int32_t lk_wasm_text_layout_styled(
+    int32_t str_ptr, int32_t len, int32_t x, int32_t y, int32_t em_px,
+    int32_t angle_bam16, int32_t color, int32_t tracking_q8, int32_t word_q8,
+    int32_t align, int32_t flags) {
+  const char *s;
+  lk_text_style_t st;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  st.tracking_q8 = (int16_t)tracking_q8;
+  st.word_q8 = (int16_t)word_q8;
+  st.align = (uint8_t)align;
+  st.flags = (uint8_t)flags;
+  return lk_text_layout_styled(
+      g_core, s, (int)len, (int)x, (int)y, (int)em_px,
+      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
+}
+
+/* ── The sampler: atlas in, pixels out (docs/GLYPH_RUN.md §1.1) ───────────
+ *
+ * The page hands over the RAW atlas plane (atlas.rgb: w*h*3 bytes of 8-bit
+ * RGB, row-major, top-down) at an offset in linear memory. Nothing is copied:
+ * the core stores the pointer, exactly as it stores the metrics pointer, and
+ * `lk_text_draw` samples it through c_blit_a8.
+ *
+ * `rgb_ptr == 0` UNBINDS (a host has no way to pass a null pointer, so 0 is
+ * the unbind offset by construction) and reports 0 — for the wire, "unbound"
+ * and "rejected" are the same number because both leave nothing bound. */
+int32_t lk_wasm_atlas_bind(int32_t rgb_ptr, int32_t w, int32_t h) {
+  if (g_core == 0)
+    return -1;
+  if (rgb_ptr == 0) {
+    (void)lk_text_bind_atlas(g_core, 0, 0, 0);
+    return 0;
+  }
+  if (w <= 0 || h <= 0)
+    return -1;
+  /* The extent is in PIXELS, so the byte length is w*h*3: the extent is what
+   * the sampler addresses with, so a host that overstates it makes the sampler
+   * read past its own buffer. 512x512 (786 KB) is the ceiling — past that the
+   * atlas is not a device-budget artefact. */
+  if ((int64_t)w * (int64_t)h > (int64_t)512 * 512)
+    return -1;
+  if (lk_text_bind_atlas(g_core, (const uint8_t *)(uintptr_t)(uint32_t)rgb_ptr,
+                        (int)w, (int)h) == 0)
+    return -1;
+  return 0;
+}
+
+/* Draw at pen origin (x, y): layout + rasterise, returning the runs DRAWN.
+ * Same rejections as lk_wasm_text_layout, because it is the same line: a
+ * palette index outside 0..255 cannot exist, an angle is modular, and a
+ * missing atlas or metrics draws nothing (never garbage). */
+int32_t lk_wasm_text_draw(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
+                          int32_t em_px, int32_t angle_bam16,
+                          int32_t color) {
+  const char *s;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  return lk_text_draw(g_core, (int)x, (int)y, s, (int)len, (int)em_px,
+                      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu),
+                      (uint8_t)color);
+}
+
+/* The sampler's styled twin: a DRAWN line with tracking/alignment. The style
+ * crosses as the same four scalars lk_wasm_text_layout_styled takes, and the
+ * same range checks apply (a style this entry would truncate is refused). */
+int32_t lk_wasm_text_draw_styled(int32_t str_ptr, int32_t len, int32_t x,
+                                 int32_t y, int32_t em_px,
+                                 int32_t angle_bam16, int32_t color,
+                                 int32_t tracking_q8, int32_t word_q8,
+                                 int32_t align, int32_t flags) {
+  const char *s;
+  lk_text_style_t st;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  st.tracking_q8 = (int16_t)tracking_q8;
+  st.word_q8 = (int16_t)word_q8;
+  st.align = (uint8_t)align;
+  st.flags = (uint8_t)flags;
+  return lk_text_draw_styled(
+      g_core, (int)x, (int)y, s, (int)len, (int)em_px,
+      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
+}
+
+uint32_t lk_wasm_runs_ptr(void) {
+  const lk_glyph_run_t *r;
+  if (g_core == 0)
+    return 0;
+  r = lk_text_runs(g_core);
+  if (r == 0)
+    return 0;
+  return (uint32_t)(uintptr_t)r;
+}
+
+int32_t lk_wasm_runs_count(void) {
+  if (g_core == 0)
+    return 0;
+  return (int32_t)lk_text_run_count(g_core);
+}
+
+uint32_t lk_wasm_text_gen(void) {
+  if (g_core == 0)
+    return 0;
+  return lk_text_generation(g_core);
+}
+
+/* ── The drop shadow (v0.10.0): one record, set as scalars ──────────────────
+ *
+ * The shadow is a SECOND TAP in the one sampler (src/text_raster.c), not a CSS
+ * filter and not a blurred bitmap: the module samples the same MSDF field
+ * twice per glyph and the shadow pixel needs nothing but its own distance
+ * sample, so the whole effect is 0 B of per-pixel state. The contract and the
+ * exact parameter mapping are in leafos_core.h (`lk_text_shadow_t`).
+ *
+ * Why a SETTER plus a draw rather than seventeen arguments: the folder in the
+ * Labs playground edits seven numbers and presses draw. A record the bridge
+ * owns (like g_text_font) keeps every export scalar-only and lets the
+ * readback (`lk_wasm_text_shadow_get`) answer with what the renderer is
+ * actually using, instead of the page remembering what it asked for.
+ *
+ * RANGES ARE REFUSALS, not truncations (the bridge's rule everywhere else):
+ * an angle outside 0..65535, a distance/blur/grow outside their int16 /
+ * uint16 fields, an opacity outside 0..255 or a palette slot outside 0..255
+ * leaves the previous record untouched and returns -1. Nothing is clamped,
+ * because a clamped shadow is a look nobody asked for. */
+int32_t lk_wasm_text_shadow_set(int32_t enable, int32_t angle_bam16,
+                               int32_t distance_q8, int32_t blur_q8,
+                               int32_t grow_q8, int32_t opacity,
+                               int32_t colour) {
+  if (g_core == 0)
+    return -1;
+  if (enable < 0 || enable > 255)
+    return -1;
+  if (angle_bam16 < 0 || angle_bam16 > 65535)
+    return -1;
+  if (distance_q8 < -32768 || distance_q8 > 32767)
+    return -1;
+  if (blur_q8 < 0 || blur_q8 > 65535)
+    return -1;
+  if (grow_q8 < -32768 || grow_q8 > 32767)
+    return -1;
+  if (opacity < 0 || opacity > 255)
+    return -1;
+  if (colour < 0 || colour > 255)
+    return -1;
+  g_text_shadow.enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
+  g_text_shadow.angle_bam16 = (uint16_t)angle_bam16;
+  g_text_shadow.distance_q8 = (int16_t)distance_q8;
+  g_text_shadow.blur_q8 = (uint16_t)blur_q8;
+  g_text_shadow.grow_q8 = (int16_t)grow_q8;
+  g_text_shadow.opacity = (uint8_t)opacity;
+  g_text_shadow.colour = (uint8_t)colour;
+  g_text_shadow.reserved = 0u; /* pinned: a byte the core never reads */
+  return 0;
+}
+
+/* One field of the record the next shadowed draw will use, by index:
+ *   0 enable  1 angle_bam16  2 distance_q8  3 blur_q8
+ *   4 grow_q8 5 opacity      6 colour
+ * -1 for an unknown field, and before init. A readback, not a mirror: the page
+ * asks the module what it will draw with. */
+int32_t lk_wasm_text_shadow_get(int32_t field) {
+  if (g_core == 0)
+    return -1;
+  switch (field) {
+  case 0:
+    return (int32_t)g_text_shadow.enable;
+  case 1:
+    return (int32_t)g_text_shadow.angle_bam16;
+  case 2:
+    return (int32_t)g_text_shadow.distance_q8;
+  case 3:
+    return (int32_t)g_text_shadow.blur_q8;
+  case 4:
+    return (int32_t)g_text_shadow.grow_q8;
+  case 5:
+    return (int32_t)g_text_shadow.opacity;
+  case 6:
+    return (int32_t)g_text_shadow.colour;
+  default:
+    return -1;
+  }
+}
+
+/* The styled draw WITH the bridge's shadow record: same arguments and the same
+ * refusals as lk_wasm_text_draw_styled (one line, one place), plus the shadow
+ * the setter above armed. An unarmed (or all-zero) record is byte-identical to
+ * lk_wasm_text_draw_styled by construction — the pass is skipped, not
+ * neutralised. Returns the runs DRAWN (the shadow pass does not count). */
+int32_t lk_wasm_text_draw_shadowed(int32_t str_ptr, int32_t len, int32_t x,
+                                   int32_t y, int32_t em_px,
+                                   int32_t angle_bam16, int32_t color,
+                                   int32_t tracking_q8, int32_t word_q8,
+                                   int32_t align, int32_t flags) {
+  const char *s;
+  lk_text_style_t st;
+  if (g_core == 0)
+    return 0;
+  if (str_ptr <= 0)
+    return 0;
+  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
+    return 0;
+  if (color < 0 || color > 255)
+    return 0;
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  st.tracking_q8 = (int16_t)tracking_q8;
+  st.word_q8 = (int16_t)word_q8;
+  st.align = (uint8_t)align;
+  st.flags = (uint8_t)flags;
+  return lk_text_draw_shadowed(
+      g_core, (int)x, (int)y, s, (int)len, (int)em_px,
+      (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st,
+      &g_text_shadow);
+}
+
+/* The HOME ring labels' shadow (the core's ring_shadow), same seven
+ * scalars and the same refusals. It writes the painter's own record — not a
+ * bridge copy — so the ring and this wire cannot disagree, and the next frame
+ * the device draws carries the shadow. Default OFF (an all-zero record), which
+ * is why every committed polar golden is byte-identical. */
+int32_t lk_wasm_radial_shadow(int32_t enable, int32_t angle_bam16,
+                              int32_t distance_q8, int32_t blur_q8,
+                              int32_t grow_q8, int32_t opacity,
+                              int32_t colour) {
+  lk_text_shadow_t sh;
+  if (g_core == 0)
+    return -1;
+  if (enable < 0 || enable > 255)
+    return -1;
+  if (angle_bam16 < 0 || angle_bam16 > 65535)
+    return -1;
+  if (distance_q8 < -32768 || distance_q8 > 32767)
+    return -1;
+  if (blur_q8 < 0 || blur_q8 > 65535)
+    return -1;
+  if (grow_q8 < -32768 || grow_q8 > 32767)
+    return -1;
+  if (opacity < 0 || opacity > 255)
+    return -1;
+  if (colour < 0 || colour > 255)
+    return -1;
+  sh.enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
+  sh.angle_bam16 = (uint16_t)angle_bam16;
+  sh.distance_q8 = (int16_t)distance_q8;
+  sh.blur_q8 = (uint16_t)blur_q8;
+  sh.grow_q8 = (int16_t)grow_q8;
+  sh.opacity = (uint8_t)opacity;
+  sh.colour = (uint8_t)colour;
+  sh.reserved = 0u;
+  /* The ring's label shadow lives on the core now (ring_shadow), not on a
+   * nautilus context: same record, same refusals, one owner. */
+  g_core->ring_shadow = sh;
+  g_core->ring_shadow.enable = sh.enable != 0u ? (uint8_t)1u : (uint8_t)0u;
+  g_core->ring_shadow.reserved = 0u;
+  return 0;
+}
+
+/* The radial shadow's readback, same field indices as
+ * lk_wasm_text_shadow_get (they are one struct), -1 before init or for an
+ * unknown field. */
+int32_t lk_wasm_radial_shadow_get(int32_t field) {
+  lk_text_shadow_t sh;
+  if (g_core == 0)
+    return -1;
+  sh = g_core->ring_shadow;
+  switch (field) {
+  case 0:
+    return (int32_t)sh.enable;
+  case 1:
+    return (int32_t)sh.angle_bam16;
+  case 2:
+    return (int32_t)sh.distance_q8;
+  case 3:
+    return (int32_t)sh.blur_q8;
+  case 4:
+    return (int32_t)sh.grow_q8;
+  case 5:
+    return (int32_t)sh.opacity;
+  case 6:
+    return (int32_t)sh.colour;
+  default:
+    return -1;
+  }
+}

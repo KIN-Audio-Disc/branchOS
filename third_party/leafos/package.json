@@ -1,0 +1,11 @@
+{
+	"name": "leafos",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"test": "node --test tests/*.test.mjs",
+		"build": "cmake -S . -B build && cmake --build build -j",
+		"wasm": "node scripts/build-leafos-wasm.mjs",
+		"pin": "node scripts/publish-pin.mjs"
+	}
+}

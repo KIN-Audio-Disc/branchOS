@@ -1,0 +1,359 @@
+/* gyrfalcon_res.h — the KDP resource store: what `blit` and `text` draw from.
+ *
+ * KDP carries resources OUT OF BAND on the same stream (docs/KDP.md §4,
+ * "Progressive images"): a producer declares a resource and one of its levels
+ * of detail, streams the payload in chunks behind live frames, and COMMITS it.
+ * `blit` and `text` then reference a resource by id and draw whatever has been
+ * committed for it. This header is the store those four streaming ops fill and
+ * those two draws read.
+ *
+ * THE FOUR RULES THE STORE EXISTS TO KEEP (docs/KDP.md §4), each of them a
+ * property of the STATE here rather than of a caller's good behaviour:
+ *
+ *  1. Draw the HIGHEST COMMITTED LOD held for a resource. Every LOD record
+ *     keeps its own wire `lod` level and its own commit flag, so `gfx_res_view`
+ *     answers the highest level that was actually committed, not the last one
+ *     that was announced.
+ *  2. Never draw a PARTIALLY RECEIVED LOD. `RES_COMMIT` is the barrier: a
+ *     record with `committed == 0` is invisible to every reader here, and a
+ *     commit that arrives before the declared byte count is REFUSED (named),
+ *     so the previous LOD keeps drawing instead of a half-image replacing it.
+ *  3. A draw of a resource with no committed LOD draws NOTHING. Every reader
+ *     returns 0 and leaves the caller's frame untouched — "nothing" is not a
+ *     black rectangle and not a cleared frame; the op is a counted, named skip
+ *     and the pixels that were there stay there.
+ *  4. `RES_EVICT` frees a resource. Eviction clears the id's slot AND its
+ *     payload, so the next `blit` misses exactly as if the resource had never
+ *     arrived, and the pool space is reusable immediately.
+ *
+ * And the font half (docs/KDP.md §5): `FONT_FACE` declares a face, its
+ * HAS_ATLAS flag and its fallback chain, and `gfx_res_view_atlas` walks the
+ * resolution order — committed atlas for the font id, then the fallback face's
+ * atlas — returning 0 at the end so the caller uses its own system face. This
+ * engine's ONE local face IS its system face (the built-in 6x8 table), so step
+ * 2 of the §5 order ("a local font matching family + weight + flags") has no
+ * registry to match against here and cannot shadow a streamed atlas; that
+ * collapse is stated in the operator table rather than hidden.
+ *
+ * BUDGET, AND WHO PAYS IT. The store is a plain struct with a fixed payload
+ * pool — no allocation anywhere, before or after init, and no pointer into
+ * itself, so a caller may place it in .bss, on the stack, or in an arena it
+ * already owns:
+ *
+ *   GFX_RES_POOL_BYTES = 2 resources x 2 LODs x 65,536 B = 262,144 B
+ *   + up to GFX_RES_BOOKKEEPING_BYTES (1 KiB) of descriptors
+ *   = GFX_RES_STORE_BYTES 263,168 B (257 KiB), pinned by the
+ *     _Static_assert below.
+ *
+ * THAT NUMBER IS A DECISION, NOT A ROUND NUMBER. The owner set it on
+ * 2026-11-16 against what the product actually composes: a 176x176 RGB565
+ * medallion at 61,952 B, a 52x52 RGB565 tile at 5,408 B and a 96-glyph 1-bit
+ * atlas at 3,076 B. The AP510DL carries 512 Mbit (64 MiB) of PSRAM scratch
+ * (FIRMWARE/AP510DL_TEMPLATE/docs/HARDWARE.md), so 257 KiB spends 0.39% of it — the window this
+ * replaced was 2,048 B, which could not hold the atlas, let alone the
+ * medallion, and refused both by name. The full arithmetic lives at
+ * GFX_RES_LOD_BYTES, where whoever next raises it will look first.
+ *
+ * It is ALLOCATED BY THE CALLER, not fixed inside the executor, and the budget
+ * is what makes that more than tidiness: `lk_ccanvas` is embedded BY VALUE in
+ * leafOS's `lk_core`, whose exact size leafOS gates (tests/test_text_raster.c,
+ * "if that number moves again, this gate should stop and ask"). A store inside
+ * the canvas would spend 257 KiB of a 240x240 panel's core arena and stop that
+ * gate, for a capability only a producer of images and streamed faces needs. A
+ * caller that streams resources passes a `gfx_res_store` to
+ * `gfx_exec_frame_res`; a caller that does not keeps calling `gfx_exec_frame`,
+ * pays 0 bytes, and sees exactly the behaviour it had before this existed.
+ *
+ * Nothing here knows about ops: the wire decode lives in src/ops_exec.c and
+ * this file owns the state, the payload formats and the two draw loops. Both
+ * loops write through c_plot — the engine's ONE work writer — so the clip
+ * stack, the round aperture, the dirty mask and the cost counters see every
+ * pixel a resource paints, exactly as they see a c_rect's. The glyph loop is
+ * c_text's own shape (src/ctext.c): one c_op_begin per run, then one c_plot per
+ * INKED pixel, so a streamed face and the built-in face cost the same and
+ * differ only in which table the bits come from.
+ *
+ * Freestanding, integer-only, allocation-free, no clock, no libm.
+ */
+#ifndef GYRFALCON_RES_H
+#define GYRFALCON_RES_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gyrfalcon_color.h"
+
+/* ---- Capacity ---------------------------------------------------------- */
+
+/* Resource ids held at once. The wire's id is a u16, so the store is a small
+ * linear table searched by id, not an indexed array: an id is a handle a
+ * producer chooses. TWO is the owner's number (2026-11-16) and it is the pool
+ * restated — two windows' worth of ids live at once, which is the medallion on
+ * screen plus the atlas drawing over it, or a tile while the next medallion
+ * streams. A window this size is not the cheap thing eight 2 KiB ones were, so
+ * a third id is REFUSED BY NAME at RES_DECLARE and the producer's escalation
+ * is an evict, not a bigger table. */
+#define GFX_RES_SLOTS 2
+/* LOD records per resource. Two levels of detail is what KDP §4 describes (a
+ * cheap LOD 0 that lands immediately, a sharp LOD 1 that replaces it), and two
+ * is also the honest number of payload windows a resource can hold at once. A
+ * third level is REFUSED BY NAME while both are committed rather than
+ * overwriting one: the committed payloads are what is on screen, and a stream
+ * that has not committed is the only record that may be recycled. */
+#define GFX_RES_LODS 2
+/* Payload bytes per LOD — the OWNER'S DECISION (2026-11-16), with the
+ * arithmetic that chose it:
+ *
+ *   a 176x176 RGB565 medallion     176 x 176 x 2      = 61,952 B
+ *   a  52x 52 RGB565 tile           52 x  52 x 2      =  5,408 B
+ *   a  96-glyph 1-bit atlas, 16x16   4 + 96 x 2 x 16   =  3,076 B
+ *
+ * 65,536 is the smallest power of two that holds the largest of the three with
+ * room for a producer's own header, and 2 slots x 2 LODs x 65,536 = 262,144 B
+ * of pool spends 0.39% of the 512 Mbit (64 MiB) PSRAM scratch the AP510DL
+ * carries (FIRMWARE/AP510DL_TEMPLATE/docs/HARDWARE.md). It replaces 2,048 B, the size KDP §4's own worked
+ * example declares (RES_DECLARE(res=7, kind=IMAGE, lod=0, 32x32, RGB565,
+ * 2048)) — a 32x32 icon exactly, and smaller than the atlas, so the old window
+ * refused a real streamed face by name. A declaration above the window is
+ * still REFUSED BY NAME at RES_DECLARE rather than truncated, and the
+ * _Static_asserts below pin the budget and the worst-case atlas against it. */
+#define GFX_RES_LOD_BYTES 65536
+
+#define GFX_RES_POOL_BYTES (GFX_RES_SLOTS * GFX_RES_LODS * GFX_RES_LOD_BYTES)
+/* Descriptor allowance: 2 slots x 2 LOD records + 8 faces + the pool. Capped
+ * so that adding a field to a record is a compile error here rather than an
+ * unstated cost in a caller's arena (the records take 264 B of the 1,024 B; the
+ * allowance is headroom, not a measurement, and the assert below is what makes
+ * it one). */
+#define GFX_RES_BOOKKEEPING_BYTES 1024
+#define GFX_RES_STORE_BYTES (GFX_RES_POOL_BYTES + GFX_RES_BOOKKEEPING_BYTES)
+
+/* Declared faces (FONT_FACE). A face is (id, flags, weight, fallback); 8 is
+ * the number a UI with a text, a heading and a mono face needs, doubled. */
+#define GFX_RES_FACES 8
+/* Family name kept per face, silently truncated to this many bytes. Nothing in
+ * this build matches on it (§5 step 2 has no local registry here); it is kept
+ * because it is what the wire carried, and a future local face table reads it
+ * from here rather than from a second copy. */
+#define GFX_RES_FAMILY_BYTES 16
+
+/* ---- Wire enums (ops/ops.json res_declare / font_face, docs/KDP.md §3.1) -- */
+
+#define GFX_RES_KIND_IMAGE 0
+#define GFX_RES_KIND_GLYPH_ATLAS 1
+#define GFX_RES_KIND_COUNT 2
+
+#define GFX_RES_FMT_RGB565 0  /* 2 B/px: little-endian u16, 5-6-5 */
+#define GFX_RES_FMT_RGB565A 1 /* 3 B/px: u16 5-6-5 then u8 alpha */
+#define GFX_RES_FMT_JPEG 2    /* declared, stored, NOT drawable: no decoder */
+#define GFX_RES_FMT_PNG 3     /* declared, stored, NOT drawable: no decoder */
+#define GFX_RES_FMT_COUNT 4
+
+#define GFX_FONT_FLAG_ITALIC 0x01u
+#define GFX_FONT_FLAG_MONOSPACE 0x02u
+#define GFX_FONT_FLAG_HAS_ATLAS 0x04u
+#define GFX_FONT_FLAG_KNOWN (GFX_FONT_FLAG_ITALIC | GFX_FONT_FLAG_MONOSPACE | GFX_FONT_FLAG_HAS_ATLAS)
+/* "fallback_font_id chains ... or KDP_FONT_FALLBACK_SYSTEM (0xFF) to stop at
+ * the client's own system font" (docs/KDP.md §5). */
+#define GFX_FONT_FALLBACK_SYSTEM 0xFFu
+
+/* ---- The glyph-atlas payload ------------------------------------------
+ *
+ * A GLYPH_ATLAS payload is four header bytes then `count` glyph cells, each
+ * `cell_h` rows of ceil(cell_w / 8) bytes, MSB-first, row-major, 1 = ink —
+ * the packing font_6x8 already uses, one bit per pixel, because a 64-colour
+ * panel wants coverage and not colour. Glyph `i` covers the code point
+ * `first + i`, and is the only streamed thing the store interprets: there is
+ * no rasteriser here, `gfx_res_draw_text` reads a cell's bits and plots each
+ * INKED pixel through c_plot — the same loop shape c_text uses for font_6x8,
+ * so the two faces differ in which table the bits come from and in nothing
+ * else.
+ *
+ *   u8 cell_w, u8 cell_h, u8 first, u8 count
+ *   then count * cell_h * ceil(cell_w / 8) bytes
+ *
+ * cell_w/cell_h above GFX_RES_ATLAS_CELL_MAX are refused at commit rather than
+ * clamped: the bound is what keeps one streamed face inside one LOD window
+ * (a 16x16 cell for 96 glyphs is 4 + 96 x 2 x 16 = 3,076 B, which the 65,536 B
+ * window holds with room to spare — the _Static_assert below pins exactly
+ * that, so a worst-case face cannot become undeclarable by accident).
+ */
+#define GFX_RES_ATLAS_HEADER 4u
+#define GFX_RES_ATLAS_CELL_MAX 16
+#define GFX_RES_ATLAS_GLYPHS_MAX 96u /* printable ASCII 32..127 */
+/* The largest atlas this header can describe: every glyph at the cell bound. */
+#define GFX_RES_ATLAS_ROWBYTES_MAX ((GFX_RES_ATLAS_CELL_MAX + 7) / 8)
+#define GFX_RES_ATLAS_BYTES_MAX                                       \
+  (GFX_RES_ATLAS_HEADER +                                             \
+   GFX_RES_ATLAS_GLYPHS_MAX * GFX_RES_ATLAS_ROWBYTES_MAX * GFX_RES_ATLAS_CELL_MAX)
+
+/* ---- Records ----------------------------------------------------------- */
+
+/* One level of detail. `present` means RES_DECLARE opened it and the stream is
+ * being received; `committed` means RES_COMMIT closed it and it may be drawn.
+ * A record is DRAWABLE only when `committed` is set — that single flag is rule
+ * 2, in one place. */
+typedef struct {
+  uint32_t declared;  /* bytes the producer promised at RES_DECLARE */
+  uint32_t received;  /* contiguous bytes accepted so far */
+  uint16_t w, h;      /* the box the producer declared for this LOD */
+  uint8_t present;
+  uint8_t committed;
+  uint8_t lod; /* the wire's level, kept so "highest committed" is answerable */
+  uint8_t fmt; /* GFX_RES_FMT_* */
+} gfx_res_lod;
+
+typedef struct {
+  uint16_t id; /* the wire's resource id */
+  uint8_t used;
+  uint8_t kind; /* GFX_RES_KIND_*: what the payload means */
+  gfx_res_lod lod[GFX_RES_LODS];
+} gfx_res_slot;
+
+typedef struct {
+  char family[GFX_RES_FAMILY_BYTES];
+  uint16_t weight;
+  uint8_t font;
+  uint8_t flags; /* GFX_FONT_FLAG_* */
+  uint8_t fallback;
+  uint8_t used;
+  uint8_t family_len;
+} gfx_res_face;
+
+typedef struct gfx_res_store {
+  gfx_res_slot slot[GFX_RES_SLOTS];
+  gfx_res_face face[GFX_RES_FACES];
+  /* The payload pool. Every LOD owns a fixed GFX_RES_LOD_BYTES window, so
+   * there is no allocator, no fragmentation and no accounting that can drift:
+   * LOD i of slot s lives at window (s * GFX_RES_LODS + i). */
+  uint8_t pool[GFX_RES_POOL_BYTES];
+} gfx_res_store;
+
+_Static_assert(sizeof(gfx_res_store) <= GFX_RES_STORE_BYTES,
+               "the resource store must fit its stated budget: "
+               "GFX_RES_POOL_BYTES + GFX_RES_BOOKKEEPING_BYTES");
+_Static_assert(sizeof(gfx_res_store) >= GFX_RES_POOL_BYTES,
+               "the pool is IN the store, not beside it");
+_Static_assert(GFX_RES_LOD_BYTES >= GFX_RES_ATLAS_BYTES_MAX,
+               "a worst-case glyph atlas (96 glyphs of 16x16) must fit one LOD "
+               "window, or a real streamed face is refused by name");
+
+/* A READER'S VIEW of one committed LOD: the payload pointer, the box and the
+ * format, so an op can draw without knowing the slot/LOD index arithmetic.
+ * Zeroed by a reader that found nothing (rule 3). */
+typedef struct {
+  const uint8_t *data; /* the payload inside the store's pool */
+  uint32_t bytes;      /* the declared size <= GFX_RES_LOD_BYTES */
+  uint16_t w, h;
+  uint8_t fmt;
+  uint8_t lod;
+} gfx_res_view;
+
+/* ---- Lifecycle --------------------------------------------------------- */
+
+/* Zero everything: every slot free, every face undeclared. No allocation ever
+ * happens after this point, and this point allocates nothing either. */
+void gfx_res_init(gfx_res_store *store);
+
+/* ---- The four streaming ops (KDP §3.1 0x80..0x83, docs/KDP.md §4) -------
+ *
+ * Each returns NULL when the op was ACCEPTED, or a static reason string when
+ * it was refused, so the executor can count and name it through the one skip
+ * channel it already has. A refusal never changes a drawable record: a bad
+ * chunk is dropped whole (never stored partially), so the LOD in the store is
+ * exactly the LOD that was committed.
+ *
+ * A NULL store is a refused declare/chunk/commit and a no-op evict, because a
+ * host that never attached a store has no place to put a resource. */
+
+/* Declare one LOD. `kind` is GFX_RES_KIND_*, `fmt` GFX_RES_FMT_*, `w`/`h` the
+ * declared box and `bytes` the payload size that will follow. Refused when the
+ * kind or format is not in the wire enums, when `bytes` exceeds
+ * GFX_RES_LOD_BYTES, when every slot is taken by another id, when this LEVEL is
+ * already committed (one payload window per level — the committed pixels are
+ * not overwritten by an incoming stream), or when both records hold committed
+ * levels. A declaration NEVER destroys a drawable LOD; only an uncommitted
+ * stream can lose its window. */
+const char *gfx_res_declare(gfx_res_store *store, uint16_t id, int kind,
+                            int lod, int w, int h, int fmt, uint32_t bytes);
+
+/* One payload chunk. Refused when no declaration is open for the id, when
+ * `offset` is not the byte count already received (the receiver enforces
+ * contiguity — ops.json res_chunk), and when `offset + n` would run past the
+ * DECLARED size (rule 2: a partially received LOD never becomes drawable, and
+ * a chunk that overflows the declaration is refused by name instead of being
+ * clipped to fit or written past the window). */
+const char *gfx_res_chunk(gfx_res_store *store, uint16_t id, uint32_t offset,
+                          const uint8_t *data, uint16_t n);
+
+/* Commit the most recently declared LOD of `id` (rule 2's barrier). Refused
+ * when nothing is open, when the payload is incomplete (`received !=
+ * declared`), when a non-zero `crc32` does not match the payload (a zero CRC
+ * means the sender computed none — ops.json res_commit), and when the payload
+ * cannot describe the box it declares at its own format. On acceptance the
+ * record becomes drawable; on refusal it stays invisible. */
+const char *gfx_res_commit(gfx_res_store *store, uint16_t id, uint32_t crc32);
+
+/* Free the id's slot and every LOD in it (rule 4). Idempotent; a NULL store or
+ * an id that was never declared is a no-op. */
+void gfx_res_evict(gfx_res_store *store, uint16_t id);
+
+/* Declare a face (KDP §5, opcode 0x84). `family` is copied and truncated to
+ * GFX_RES_FAMILY_BYTES. Refused when every face slot is taken by another font
+ * id, or when `flags` sets a bit the wire does not define. Re-declaring a known
+ * font id REPLACES its record, which is how a producer re-points a fallback. */
+const char *gfx_res_font_face(gfx_res_store *store, int font, int flags,
+                              int weight, int fallback, const char *family,
+                              int n);
+
+/* ---- Readers ----------------------------------------------------------- */
+
+/* Rule 1 + rule 3 in one call: 1 and `*out` filled when `id` holds a committed
+ * LOD (the highest level it holds), 0 and `*out` zeroed when it does not. */
+int gfx_res_view_highest(const gfx_res_store *store, uint16_t id,
+                         gfx_res_view *out);
+
+/* KDP §5's resolution order, as far as this engine can resolve it: (1) a
+ * committed GLYPH_ATLAS for `font` when its declared face set HAS_ATLAS, then
+ * (3) the same for `fallback_font_id` and its own fallback chain, bounded so a
+ * cycle cannot spin. Returns 0 when the chain ends, which is the caller's cue
+ * to use its system face (step 4). Step 2 (a local face matching family +
+ * weight + flags) has no registry in this engine: its only local face IS the
+ * system face, so a match there could only shadow a streamed atlas. */
+int gfx_res_view_atlas(const gfx_res_store *store, uint8_t font,
+                       gfx_res_view *out);
+
+/* CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF) over `len`
+ * bytes — the same algorithm the KDP encoder uses for RES_COMMIT. Bitwise, no
+ * table: a commit is at most GFX_RES_LOD_BYTES long and happens once per LOD,
+ * so 2 KiB of table for the hot path would be cost with no consumer. */
+uint32_t gfx_res_crc32(const uint8_t *data, size_t len);
+
+/* ---- The two draws ----------------------------------------------------
+ *
+ * Both are the last place a resource becomes pixels, and both are called with
+ * a view a reader just returned, so neither can be reached with a LOD that was
+ * never committed. */
+
+/* Draw `w x h` of an IMAGE view at (x, y), 1:1, in `alpha` coverage (0..255).
+ * fmt 0/1 only: RGB565 / RGB565A are decoded to lk_rgba with the wire's own
+ * expander and written through c_plot, the engine's single work writer, so the
+ * clip stack, the aperture, the dirty record and the touched count are the
+ * shared ones. fmt 2/3 (JPEG/PNG) draw NOTHING here — a decoder is not this
+ * layer's business — and the caller refuses them by name instead of drawing a
+ * placeholder. Returns 1 when it drew, 0 when it drew nothing. */
+int gfx_res_draw_image(lk_ccanvas *c, int x, int y, int w, int h,
+                       const gfx_res_view *image, int alpha);
+
+/* Draw the run `s` in `ink` from a GLYPH_ATLAS view at (x, y), advancing by the
+ * atlas' own cell width. A code point outside [first, first + count) advances
+ * but draws nothing — no '?' is invented, because a streamed face has no
+ * substitute glyph and the engine's built-in one belongs to the other face.
+ * Bits are plotted through c_plot exactly as c_text plots font_6x8's, so
+ * z-order is call order and the glyph goes through the clip stack, the
+ * aperture and the dirty record like any other draw. Returns the number of
+ * cells it actually painted. */
+int gfx_res_draw_text(lk_ccanvas *c, int x, int y, const gfx_res_view *atlas,
+                      const char *s, lk_rgba ink);
+
+#endif /* GYRFALCON_RES_H */

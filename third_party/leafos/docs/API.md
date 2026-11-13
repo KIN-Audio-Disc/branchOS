@@ -1,0 +1,266 @@
+# API — the sketch language, stolen from p5 where p5 is right
+
+The contract for what a sketch author writes. It is deliberately shaped like p5.js,
+and the shapes are named below with the file to read if you disagree. Where p5's
+answer does not survive contact with a fixed-memory device, this file says so and
+says what replaces it — an honest refusal, not a silent difference.
+
+Read with `SCREEN.md` (one layout, one page per screen). That file owns *where* a
+screen lives; this one owns *what you write inside it*.
+
+## The one thing to steal first
+
+p5 has no Screens. What it has, and what this file is about, is an **object model**:
+a small handle over a buffer you can modify in place, with methods that take the
+object and return the object mutated. That is the whole of `p5.Image`
+(`src/image/p5.Image.js`):
+
+```js
+class Image {
+  constructor(width, height) { this.width…; this.height…; this.pixels = []; }
+  loadPixels()            { /* fill this.pixels from the backing store  */ }
+  updatePixels(x, y, w, h){ /* commit ONLY that rectangle back           */ }
+  get(x, y)      { return [r, g, b, a]; }   /* one pixel  */
+  set(x, y, c)               { /* write one pixel into this.pixels */ }
+  get(x, y, w, h){ return new Image(…) }    /* a REGION — allocates   */
+  resize(w, h) · copy(…) · mask(…) · filter(…) · blend(…)
+}
+```
+
+Three properties of that design are why it is worth copying:
+
+1. **The handle is not the pixels.** `width`/`height`/format describe a buffer the
+   object borrows. Copying the handle is cheap; the bytes never move.
+2. **Mutation is in place, and the mutator is the object.** You do not build a new
+   image to change one; you call a method on the one you have.
+3. **Region discipline is explicit.** `updatePixels(x,y,w,h)` exists because
+   committing a rectangle is the difference between fast and unusable. p5 makes
+   you say which rectangle, and the docs say why.
+
+## The leafOS translation
+
+C has no classes, so "methods" become functions taking the handle by pointer, and
+the pure ones take it by value. That is the whole translation; the *shape* is p5's.
+
+```c
+typedef struct {
+  uint16_t      w, h;
+  uint8_t       format;   /* LK_FMT_RGB444 | LK_FMT_RGB222 | LK_FMT_RGB888 */
+  uint16_t      stride;   /* bytes per row — the source may be padded      */
+  const uint8_t *px;      /* BORROWED. never owned, never freed, never copied */
+} lk_image;
+```
+
+| p5 | leafOS | why |
+|---|---|---|
+| `createImage(w,h)` | `lk_image_new(buf, w, h, fmt)` — **the caller owns the buffer** | no allocation after init (`AGENTS.md` §2) |
+| `img.width`, `img.pixels` | `img.w`, `img.px` | fields are the interface; no accessor ceremony |
+| `img.loadPixels()` | nothing — the buffer *is* the pixels | there is no canvas read-back to pay for |
+| `img.updatePixels(x,y,w,h)` | `lk_image_touch(img, x, y, w, h)` marks dirty lines | the canvas already tracks dirty lines; this is the same idea, named |
+| `img.get(x,y)` → `[r,g,b,a]` | `lk_rgba c = lk_image_at(img, x, y)` | by value, one pixel, no array |
+| `img.set(x,y,c)` | `lk_image_put(writable, x, y, c)` | same, in place |
+| `img.get(x,y,w,h)` → new Image | `lk_image_region(dst, src, …)` — **you supply dst** | the p5 version allocates; ours cannot |
+| `image(img, x, y)` | `lk_image_draw(canvas, img, x, y, opacity)` | p5's global draw call |
+| `img.resize(w,h)` | `lk_image_draw(..., dst_rect)` — the draw scales | resizing a handle would need a second buffer |
+| `img.filter(F)` | **refused** | a filter is a per-pixel pass over a buffer we do not own; if wanted it is a `lk_image_filter(dst, src, F)` with an explicit destination |
+| `_modified` | `img.rev` — bumped by `lk_image_put`/`touch` | invalidation without a GL texture to upload |
+
+**Chaining is NOT copied.** `v.add(w).mult(2)` needs a return-by-reference idiom C
+does not have, and the workspace already learned that lesson in `lk_vec2`: provide
+a by-value pure form (`lk_vec2_add(a, b)`) and, where mutation reads better, a
+by-pointer form with an explicit name (`lk_vec2_add_to(&a, b)`). Chaining is
+syntax sugar; the mutation model is the substance, and we take the substance.
+
+**`p5.Graphics` is NOT copied yet.** An offscreen render target is a real gap, and
+inventing one before a screen needs it would be the "unused primitive is dead code"
+mistake this workspace made three times in one session.
+
+## The rest of the p5 object set
+
+| p5 | leafOS | state |
+|---|---|---|
+| `p5.Vector` | `lk_vec2` | **exists** (`leafos_vec2.h`), composes from `lk_math` |
+| `p5.Color` | `lk_rgba`, `lk_cpaint` | **exists**; `lk_hsb` for the HSB modes |
+| `p5.Image` | `lk_image` | **missing — this file is its contract** |
+| `p5.Font` | the `font_face` op + `lk_text_draw_styled` | exists; a face is bound, not loaded at draw time |
+| `p5.Table` | the pack (pica rows) | exists as the pack reader; not exposed as a sketch type |
+| `p5.Element`, `p5.MediaElement` | **refused** | no DOM, no network (`SCREEN.md`, `AGENTS.md` §2) |
+| `p5.Framebuffer`, `p5.Shader` | **refused** | no GPU |
+
+## The sketch language
+
+One prefix, p5's names, p5's semantics. The pen is state; the draws consume it.
+
+**THE RENAME HAS HAPPENED WHERE A PAGE CAN REACH IT** — the rule below said it
+would ride the page migration, and HOME's `draw()` is that migration
+(`SCREEN.md`, 'the interface, one struct'). What exists today, with the pen
+IMPLICIT (the page is handed the core, and the pen is the core's):
+
+```c
+/* state — p5 names, one prefix, no exceptions. The alpha rides fill/stroke:
+ * the wire has ONE pen alpha, so `lk_fill(ink)`/`lk_stroke(ink, w)` emit it
+ * from the ink they are given (an alpha-0 ink draws nothing, as p5 would). */
+lk_fill(c, rgba)      lk_no_fill(c)
+lk_stroke(c, rgba, weight)   lk_no_stroke(c)
+
+/* draws */
+lk_ring(c, cx,cy,r)             /* the full sweep, in the pen's stroke */
+lk_arc(c, cx,cy,r,a0,a1)        /* an arc; a0 == a1 is exactly one spoke */
+lk_wedge(c, cx,cy,r,w,a0,a1,ink)/* p5 arc(PIE): a filled sector, ONE op     */
+lk_ellipse(c, cx,cy,rx,ry)      /* in the pen's fill                        */
+lk_polygon(c, pts,n)            /* ONE op, one vertex blob                  */
+
+/* the frame */
+lk_sketch_flush(c)              /* close the segment and execute it         */
+lk_sketch_frame(c, &len)        /* the last closed frame: the mirror surface */
+```
+
+### text is INTENT on the wire — you do not call this, `lk_text_draw*` does
+
+Text was the one thing a page drew that no mirror could see. It does not get a
+p5 verb (there is still no `lk_text`: a draw is `lk_text_draw_styled` /
+`lk_text_draw_shadowed`, which take the style and shadow records they need, and
+the SAMPLER still paints the pixels from the bound MSDF atlas). What text gets is
+a WIRE, emitted from that one façade so every existing call site — every page,
+the radial labels, the layout's band — states its runs without changing:
+
+```c
+/* one text op per GLYPH RUN — `text` (KDP 0x06: i16 x,y · u8 font,size ·
+ * u16 colour · u8 n · u8[n] utf8) upright, `text_angle` (0xC2: the same plus
+ * i16 angle_bam16 before the length) rotated — plus one `font_face` (0x84)
+ * PER SEGMENT */
+lk_sketch_text(c, x, y, size, colour, utf8, n)   /* one upright run          */
+lk_sketch_text_angle(c, x, y, size, colour, angle_bam16, utf8, n)
+                                                 /* one rotated run          */
+lk_sketch_text_lost(c, dropped)                  /* the one counted loss     */
+lk_sketch_text_stats_get(c, &stats)              /* ops / dropped / face     */
+lk_sketch_text_reset(c)                          /* lk_draw's frame bracket  */
+```
+
+It appends to the sketch segment that is already open — no new segment, no
+second buffer, no new arena region and no new wasm export; `lk_sketch_frame`
+already answers those bytes. `leafos_sketch.h`, "text on the wire", is the
+contract; `tests/test_text_wire.c` is the judge.
+
+Three facts make it safe, and each is a rule rather than a hope:
+
+1. **THE OP IS THE RUN'S OWN ANGLE, AND SIZE IS `em_q8 >> 8` ON BOTH.** Upright
+   runs take `text` (0x06); every other angle takes `text_angle` (0xC2), which
+   is the pin's own additive row — 0x06 is untouched and nothing is renumbered.
+   The pinned executor refuses both BY NAME and continues the frame: 0x06
+   because its size is not 1 (“scaled text has no engine verb”), 0xC2 because
+   its `engine` is null (“the engine has no rotated-text verb”). So neither op
+   draws anything and the pixels do not move — proved by executing the segment
+   into a copy of the canvas, one arm per opcode. The emitter refuses an em of
+   1 px for 0x06 for exactly that reason: it is the one value this build's
+   executor would paint. 0xC2 needs no size guard because no size of it draws.
+2. **ROTATION IS NOT A LOSS ANY MORE; THE ARENA IS THE ONLY ONE.** A rotated run
+   is one 0xC2 op with its own BAM16 angle. `lk_sketch_text_stats` therefore has
+   no rotation counter: it carries `ops` (both opcodes) and the one remaining
+   `dropped` — a run that does not fit the 1,536 B sketch arena. The segment is
+   one CRC'd frame and cannot be flushed mid-picture, so that run is lost and
+   counted, and the loss draws nothing either.
+3. **THE FACE IS A REQUEST, DECLARED PER SEGMENT.** `font_face` (0x84) declares
+   font 1, weight 400, fallback 0xFF and the family “PP Neue Montreal” once per
+   segment — not once per frame, because a segment inherits no state and a page
+   that flushes mid-frame (HOME, before its medallion) opens a second one that
+   declares it again. Which face answers is the READER's: a device resolves its
+   system face, a browser resolves what it has installed, so two mirrors of one
+   frame can differ in outlines while agreeing about position, size and colour.
+
+`include/leafos/leafos_sketch.h` is that contract, one line per verb with the
+opcode it appends and what it costs. **A filled sector is a thick STROKED arc**,
+not a new op and not a polygon: `arc` consumes the pen's stroke colour and
+weight, and its thickness walks inward at `LK_TURN/(8r)` angular steps, so
+weight `out - in + 1` is a gap-free annulus sector in one op, in the exact 8-bit
+ink (no RGB565 shift, no vertex budget, no new wire opcode).
+
+`lk_circle` / `lk_box` (the pin's `pen_disc`/`pen_rect`, ops 82/81) and `lk_line`
+(5) landed WITH their first consumers — the medallion's ground and the status
+band's chrome — which is the rule this file keeps: a verb lands when a picture
+calls it (`leafos_sketch.h`, "a verb lands with its first consumer").
+
+NOT THERE YET, for the same reason: `lk_triangle`, `lk_curve`, `lk_image_draw`,
+and the whole p5 transform stack (`lk_push`/`lk_pop`/`lk_translate`/`lk_rotate`/
+`lk_scale`) — the wire has the ops, and the wrapper's verbs for them would be
+`lk_pen_push`/`lk_pen_pop` plus the canvas transform, which no page uses yet.
+
+`lk_pen_*` remains the vocabulary UNDERNEATH (`leafos_pen.h`), unchanged and
+public: `lk_*` is a two-line wrapper over it for the verbs above, not a second
+implementation. A verb that emitted an op the pen kit does not emit would mean
+the wrapper was doing something the wire does not.
+
+## What a page receives
+
+Not the pen, not the canvas:
+
+```c
+LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME", .caps = LK_CAP_MEDALLION,
+        .draw = draw)
+```
+
+Inside `draw(lk_core *c)` the page draws its WHOLE picture with the sketch
+language — the pen is obtained from the core, one owner, so a page cannot invent
+a second pen and disagree with the frame. The layout's chrome verbs (wash,
+cover site, scrim, `lk_layer_ind`) are CALLED by the page in the order its
+picture needs; a page that names `draw` names none of the legacy five passes.
+
+## The C guarantees we do not spend
+
+p5's ergonomics come from a language with garbage collection, dynamic typing,
+closures and an interpreter. **None of that is the part we are copying.** Every
+line below is a guarantee the API must keep, with the mechanism that keeps it —
+and every p5 convenience that would cost one is refused by name.
+
+| guarantee | mechanism | what p5 does that we refuse |
+|---|---|---|
+| **No hidden allocation** | a handle borrows: `const uint8_t *px`; the caller owns every buffer | `createImage` allocates; `get(x,y,w,h)` returns a new Image; `resize` swaps a canvas |
+| **Fixed, known size** | `_Static_assert(sizeof(lk_image) == 12)`; no vtable, no RTTI, no hidden `this` | a JS object's shape is a runtime fact |
+| **Compile-time checking, not runtime dispatch** | one prototype per operation: `lk_image_put(img,x,y,c)` AND `lk_image_copy(dst,src,…)` are separate functions | `img.set(x, y, number \| array \| Color \| Image)` switches on the argument's *type at runtime* |
+| **`const`-corrected borrowing** | a read-only handle cannot be written through: the compiler refuses | nothing in JS is `const` in this sense |
+| **No string keys, no string compares** | a collation is an index (`LK_TOKEN_SELECTION`), a column is an offset | `p5.Table.getColumn("title")` compares strings per row |
+| **Errors are values** | every mutator returns `int`; 0 is ok, anything else is a named refusal — the `lk_*` / `lk_pen_*` contract, and a FULL emit flushes its segment and retries EXACTLY once before returning it | JS throws; a try/catch is not available and should not be simulated |
+| **Static initialisation only** | the page table is a `const` initialiser; nothing runs at startup | constructors run at load time |
+| **Deterministic layout** | integers, fixed stride, no floats in any draw path | p5 passes floats and lets the backend round |
+| **No callbacks, no closures** | a hook is a function pointer with a fixed signature; no capture | p5's `preload`, promises, `await loadImage` |
+| **Fixed panel, fixed tick** | 240x240 and 60 Hz are compile-time facts | `createCanvas(w,h)`, `frameRate(f)`, `noLoop/redraw` |
+
+### The one place this design DOES cost something, stated
+
+The page table is a **function-pointer table**, so `lk_draw` reaches each page
+hook through an indirect call — up to five per frame, which the compiler cannot
+inline. That is the price of "a screen is a directory", and it must be paid honestly
+rather than pretended away:
+
+- the table is `static const`, so it lives in `.rodata` and costs no RAM
+- the hooks are still `static` functions where possible, so within a page the calls
+  inline normally; only the five entry points are indirect
+- **the frame's cost is measured before and after** — `gfx_ops` and the test
+  binary's cycle figure — and if five indirect calls per frame matter on the
+  target, the answer is to keep the table for *authoring* and let a build step
+  emit a `switch` over the same rows, not to abandon the structure.
+
+That is the only trade in this file. Everything else is strictly cheaper than the
+status quo, because the status quo asks 43 scattered questions where this asks one
+table row.
+
+## Rules this file is bound by
+
+- integer only, no float, no libm in any draw path (`AGENTS.md` §2)
+- no allocation after init; a handle borrows, it never owns
+- the frame is a pure function of state — a mutator changes state, a draw reads it
+- one authority per fact: a capability lives in `lk_screen_page.caps` (`SCREEN.md`),
+  never as an inline test on the screen id
+
+## What to build, in order
+
+1. `lk_image` — the handle, `at`/`put`/`region`/`touch`/`draw`, and its gate: an
+   image drawn into a work buffer is byte-identical to the direct `c_*` path, and
+   `lk_image_draw` of the pack's MEDALLION equals what the medallion sampler draws
+   today. This is the class the cover-art work needs. **DONE** (`leafos_image.h`).
+2. The rename, riding the page migration. **DONE for the verbs a page uses**
+   (`include/leafos/leafos_sketch.h`, `src/sketch.c`, HOME's one `draw()`); the
+   rest lands with its first consumer, per the list above. So this item is not
+   "finished", it is "no longer blocking": each remaining verb is a two-line
+   wrapper the day a screen asks for it.
+3. `lk_image_filter` **only if** a screen asks for one.
