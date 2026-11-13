@@ -37,16 +37,12 @@ target_include_directories(nautilus PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
-# nt_ring.c uses M_PI, which glibc hides under strict ANSI (-std=c11 defines
-# __STRICT_ANSI__) unless _DEFAULT_SOURCE asks for the MISC namespace. macOS
-# exposes it unconditionally, so this defect is invisible on a Mac and only the
-# Linux CI can see it — which is exactly what happened: the library did not
-# build on Linux at all, so none of its gates had ever run there.
-# Linux-only on purpose: on another platform the macro would change what ITS
-# <math.h> exposes, and that is not this build's business.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_compile_definitions(nautilus PRIVATE _DEFAULT_SOURCE=1)
-endif()
+# No _DEFAULT_SOURCE, deliberately. It was set on Linux so glibc would expose
+# M_PI under -std=c11; nt_ring.c now carries its own constant, and no TU in this
+# target uses any other MISC-namespace name (the define was PRIVATE, so only
+# these sources could have needed it). Strict ANSI is the point: a library that
+# drops into a freestanding cortex-m55 build must not depend on a hosted C
+# library's namespace macros. Adding one back is a regression, not a fix.
 
 # nt_polar.c / nt_ring.c call sinf/cosf; a STATIC archive cannot carry libm in
 # its own link step, so the dependency travels with the exported target.

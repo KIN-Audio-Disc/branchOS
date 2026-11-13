@@ -185,12 +185,12 @@
     },
     "kin-engines": {
       "repo": "https://github.com/two1zero3/kin-engines.git",
-      "commit": "0c490d6d108e68e3e7fae3e7d90ed152e3788860",
+      "commit": "473676993637b2649ccb63e6237da27d7ef5aa01",
       "tag": null,
       "vendoredAt": "third_party/kin-engines",
       "fileCount": 406,
       "manifest": {
-        "sha256": "c02258b1579696904df12a59f5cebd9c603f630861716a35548c122bd90888df",
+        "sha256": "4c89b4095930ad38a968d9cd73f457e7fed56e60c38a3b33875a2c9206b82d91",
         "lines": [
           "ddad34fef392ff5097bb81b81024781afbe49bc6  .github/workflows/gates.yml",
           "c8e73a58bbe1f696d517c44e74a0e79d230a6d34  .gitignore",
@@ -322,7 +322,7 @@
           "b43de095107d34d7087c416b18c2fb5fb74eb785  morpho/tests/mg_alloc_hook.h",
           "697a9f70ad9d1650cd932364bfc451a14ef4ddf0  morpho/tests/test_cd_effect.c",
           "5e87dcac5f3c75d4b37441e9c0e9e3a0b76ddf2d  morpho/tests/test_cd_no_alloc.c",
-          "4796a73830bdee469d53e418e9c77829d94b68de  nautilus/CMakeLists.txt",
+          "510d6479be4c9af4d0cae272e30df131f6645935  nautilus/CMakeLists.txt",
           "58e053d59a37031a0e492bc6e5e87cfb41d2043f  nautilus/CMakePresets.json",
           "d1f4ce75ed391cb9a762b584a8a150c6894083bf  nautilus/README.md",
           "860c2b7e7f61dcfd189deda98a7fc15bafb91947  nautilus/docs/NAUTILUS_ARCHITECTURE.md",
@@ -339,7 +339,7 @@
           "2b7022ba4a1b9e7543e5b8645a9f8e82ed6f3da5  nautilus/src/nt_gesture.c",
           "6eeb3359015c22cef85408ac98fd4ea2fb86c4d0  nautilus/src/nt_polar.c",
           "a97eedfd82f5d35dd23b2116d34256ca58ea1370  nautilus/src/nt_polar_i.c",
-          "7694e595f6136d58bcb722ed924351c0cc27d7f7  nautilus/src/nt_ring.c",
+          "61688fe6f65c1b2aed1d449f237d007c7b8554bc  nautilus/src/nt_ring.c",
           "837bd04fc5e5c6ce0726934997dda138dda27453  nautilus/src/nt_scroll.c",
           "e10247c15fb43a4275f62a9360c04434d5f54e31  nautilus/src/nt_wheel.c",
           "e675355ad67ef82cccf9394ca14f52644f4c9024  nautilus/tests/CMakeLists.txt",
@@ -600,7 +600,7 @@
           "5bb8faee792b5349621de474b5899bdda3751b17  weaver/tests/test_queue.c"
         ]
       },
-      "tagNote": "untagged; the nearest is gyrfalcon-v0.9.0-17-g73564e5, which is a git describe, not a tag on this commit. The move to 0c490d6 is the one that turned gyrfalcon's two unreachable vertex-count guards into _Static_asserts, which is what lets the renderer compile for cortex-m55 at all"
+      "tagNote": "untagged; the nearest is gyrfalcon-v0.9.0-19-g4736769, which is a git describe, not a tag on this commit. 0c490d6 turned gyrfalcon's two unreachable vertex-count guards into _Static_asserts, which is what lets the renderer compile for cortex-m55 at all; 4736769 gives nautilus's ring its own PI constant, so nt_ring.c compiles under -std=c11 -ffreestanding instead of dying on M_PI before the firmware links anything"
     }
   }
 }

@@ -82,15 +82,17 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="0c490d6d108e68e3e7fae3e7d90ed152e3788860",
+        commit="473676993637b2649ccb63e6237da27d7ef5aa01",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "untagged; the nearest is gyrfalcon-v0.9.0-17-g73564e5, "
-            "which is a git describe, not a tag on this commit. The move to "
-            "0c490d6 is the one that turned gyrfalcon's two unreachable "
-            "vertex-count guards into _Static_asserts, which is what lets the "
-            "renderer compile for cortex-m55 at all"
+            "untagged; the nearest is gyrfalcon-v0.9.0-19-g4736769, "
+            "which is a git describe, not a tag on this commit. 0c490d6 turned "
+            "gyrfalcon's two unreachable vertex-count guards into "
+            "_Static_asserts, which is what lets the renderer compile for "
+            "cortex-m55 at all; 4736769 gives nautilus's ring its own PI "
+            "constant, so nt_ring.c compiles under -std=c11 -ffreestanding "
+            "instead of dying on M_PI before the firmware links anything"
         ),
     ),
 ]
