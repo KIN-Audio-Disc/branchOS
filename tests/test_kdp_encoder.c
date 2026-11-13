@@ -160,10 +160,12 @@ static void test_extension_opcodes_are_rejected_outside_their_range(void) {
  * encoder and length table agree for every opcode exercised here - including
  * an extension opcode the "decoder" has never seen.
  *
- * Every core opcode in the frozen v2 table (docs/KDP_V2.md §3.2) is encoded:
- * the v2 draw primitives (TRIANGLE, both gradients), the render-state ops
- * (BLEND_MODE, TRANSFORM, TRANSFORM_RESET), and the v1-era primitives that
- * carried over. END_FRAME terminates with its 2-byte CRC-16 payload.
+ * Every opcode this encoder can emit is encoded, including the pinned
+ * CD_DISC (0x0B) whose 13-byte payload the table carries and the encoder
+ * gained with the re-pin: the draw primitives, the render-state ops
+ * (BLEND_MODE, TRANSFORM, TRANSFORM_RESET), the resource ops and an extension
+ * opcode the table does not know. END_FRAME terminates with its 2-byte CRC-16
+ * payload.
  */
 static void test_decoder_can_walk_every_opcode(void) {
     uint8_t buffer[1024];
@@ -192,6 +194,7 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(kdp_encode_text(&encoder, 4, 4, 1U, 12U, 0xFFFFU, "KIN", 3U));
     assert(kdp_encode_blit(&encoder, 0, 0, 64U, 64U, 7U, 255U));
     assert(kdp_encode_triangle(&encoder, 0, 0, 20, 0, 0, 20, 0x1234U));
+    assert(kdp_encode_cd_disc(&encoder, 120, 120, 100U, 0x4000U, 0x2000U, 128U, 0x03U, 9U));
     assert(kdp_encode_gradient_linear(&encoder, 0, 0, 240, 0, stops, 3U));
     assert(kdp_encode_gradient_radial(&encoder, 120, 120, 60U, stops, 2U));
     assert(kdp_encode_clip(&encoder, 0, 0, 240U, 240U));
@@ -229,7 +232,7 @@ static void test_decoder_can_walk_every_opcode(void) {
 
     assert(saw_end);
     assert(cursor == total);
-    assert(ops_seen == 22U);
+    assert(ops_seen == 23U);
 }
 
 /* ---- KDP v2 framing ---------------------------------------------------- */
@@ -297,14 +300,23 @@ static void test_end_frame_crc_covers_the_payload(void) {
 
 /* ---- Cross-repo conformance --------------------------------------------
  *
- * tests/vectors/kdp_v2_core.hex is a byte-for-byte copy of the kin-engines
- * vector of the same name (that repository owns the op table). This builds the
- * same scene with THIS encoder and requires the same bytes; if the two ever
- * disagree, one of the wire implementations is wrong and this fails here rather
- * than on a panel.
+ * tests/vectors/kdp_v2_core.hex and tests/vectors/kdp_v2_scene.hex are
+ * byte-for-byte copies of the kin-engines vectors of the same names (that
+ * repository owns the op table; tools/check_generated.py proves the copies
+ * against the vendored pin). Each builder below emits the SAME scene with THIS
+ * encoder and requires the SAME bytes; if the two ever disagree, one of the wire
+ * implementations is wrong and this fails here rather than on a panel.
+ *
+ * The two vectors differ by exactly the ops the pin carries and this template's
+ * old copy did not: the core scene gained TRIANGLE (0x08) and ROUND_RECT (0x03),
+ * and the full scene adds CD_DISC (0x0B), the one op the encoder could not emit
+ * at all before KDP_OP_CD_DISC existed here.
  */
 #ifndef KDP_VECTOR_PATH
 #define KDP_VECTOR_PATH "tests/vectors/kdp_v2_core.hex"
+#endif
+#ifndef KDP_SCENE_VECTOR_PATH
+#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v2_scene.hex"
 #endif
 
 static int hex_digit(char ch) {
@@ -350,7 +362,43 @@ static size_t parse_hex(const char *text, uint8_t *out, size_t capacity) {
     return n;
 }
 
-static void test_frame_matches_the_engine_vector(void) {
+/* The two scenes the pinned vectors commit, emitted by this encoder. */
+static void build_core_scene(kdp_encoder_t *encoder) {
+    assert(kdp_encode_clear(encoder, 0x0841U));
+    assert(kdp_encode_rect(encoder, 10, 20, 30U, 40U, 0xF800U));
+    assert(kdp_encode_circle(encoder, 120, 120, 40U, 0x07E0U));
+    assert(kdp_encode_triangle(encoder, 60, 60, 180, 60, 120, 170, 0xF81FU));
+    assert(kdp_encode_rect_round(encoder, 150, 20, 60U, 40U, 0x07FFU, 12U));
+    assert(kdp_encode_line(encoder, 10, 10, 200, 100, 1U, 0x001FU));
+    assert(kdp_encode_text(encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
+    assert(kdp_encode_clip(encoder, 0, 0, 120U, 120U));
+    assert(kdp_encode_rect(encoder, 0, 0, 240U, 240U, 0x4208U));
+    assert(kdp_encode_clip_reset(encoder));
+    assert(kdp_encode_rect(encoder, 200, 200, 20U, 20U, 0xFFE0U));
+}
+
+/* The full scene: the core scene plus the CD data-side face at 0x0B. */
+static void build_full_scene(kdp_encoder_t *encoder) {
+    assert(kdp_encode_clear(encoder, 0x0841U));
+    assert(kdp_encode_rect(encoder, 10, 20, 30U, 40U, 0xF800U));
+    assert(kdp_encode_circle(encoder, 120, 120, 40U, 0x07E0U));
+    assert(kdp_encode_triangle(encoder, 60, 60, 180, 60, 120, 170, 0xF81FU));
+    assert(kdp_encode_rect_round(encoder, 150, 20, 60U, 40U, 0x07FFU, 12U));
+    assert(kdp_encode_line(encoder, 10, 10, 200, 100, 1U, 0x001FU));
+    assert(kdp_encode_text(encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
+    assert(kdp_encode_cd_disc(encoder, 120, 120, 60U, 0x2000U, 0x1000U, 128U, 0x01U, 7U));
+    assert(kdp_encode_clip(encoder, 0, 0, 120U, 120U));
+    assert(kdp_encode_rect(encoder, 0, 0, 240U, 240U, 0x4208U));
+    assert(kdp_encode_clip_reset(encoder));
+    assert(kdp_encode_rect(encoder, 200, 200, 20U, 20U, 0xFFE0U));
+}
+
+/*
+ * Build `scene` with this encoder and require the committed vector byte for
+ * byte. The length match is asserted before the loop so a short or long frame
+ * is one clear failure rather than a walk off the end of the vector.
+ */
+static void assert_frame_matches_vector(const char *path, void (*scene)(kdp_encoder_t *)) {
     static char raw[8192];
     static uint8_t wanted[512];
     uint8_t buffer[512];
@@ -360,7 +408,7 @@ static void test_frame_matches_the_engine_vector(void) {
     size_t length;
     size_t i;
 
-    handle = fopen(KDP_VECTOR_PATH, "r");
+    handle = fopen(path, "r");
     assert(handle != NULL);
     {
         size_t n = fread(raw, 1U, sizeof(raw) - 1U, handle);
@@ -373,28 +421,30 @@ static void test_frame_matches_the_engine_vector(void) {
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     kdp_encoder_set_frame_seq(&encoder, 3U); /* the vector's frame_seq */
     kdp_encoder_reset(&encoder);
-
-    assert(kdp_encode_clear(&encoder, 0x0841U));
-    assert(kdp_encode_rect(&encoder, 10, 20, 30U, 40U, 0xF800U));
-    assert(kdp_encode_circle(&encoder, 120, 120, 40U, 0x07E0U));
-    assert(kdp_encode_line(&encoder, 10, 10, 200, 100, 1U, 0x001FU));
-    assert(kdp_encode_text(&encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
-    assert(kdp_encode_clip(&encoder, 0, 0, 120U, 120U));
-    assert(kdp_encode_rect(&encoder, 0, 0, 240U, 240U, 0x4208U));
-    assert(kdp_encode_clip_reset(&encoder));
-    assert(kdp_encode_rect(&encoder, 200, 200, 20U, 20U, 0xFFE0U));
+    scene(&encoder);
     assert(kdp_encode_end_frame(&encoder));
     assert(kdp_encoder_ok(&encoder));
 
     length = kdp_encoder_length(&encoder);
+    if (length != got) {
+        printf("%s: encoder emitted %zu bytes, the pinned vector is %zu\n", path, length, got);
+    }
     assert(length == got);
     for (i = 0U; i < length; ++i) {
         if (buffer[i] != wanted[i]) {
-            printf("kdp vector mismatch at byte %zu: got %02x want %02x\n", i, buffer[i],
+            printf("%s: mismatch at byte %zu: got %02x want %02x\n", path, i, buffer[i],
                    wanted[i]);
             assert(buffer[i] == wanted[i]);
         }
     }
+}
+
+static void test_frame_matches_the_engine_vector(void) {
+    assert_frame_matches_vector(KDP_VECTOR_PATH, build_core_scene);
+}
+
+static void test_full_scene_matches_the_engine_vector(void) {
+    assert_frame_matches_vector(KDP_SCENE_VECTOR_PATH, build_full_scene);
 }
 
 int main(void) {
@@ -409,6 +459,7 @@ int main(void) {
     test_frame_header_is_on_the_wire();
     test_end_frame_crc_covers_the_payload();
     test_frame_matches_the_engine_vector();
+    test_full_scene_matches_the_engine_vector();
     printf("kdp_encoder: all tests passed\n");
     return 0;
 }

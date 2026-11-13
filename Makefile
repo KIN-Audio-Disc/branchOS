@@ -68,6 +68,7 @@ endif
 	flash view run hil-test ble-hil-test probes size size-ble \
 	arachnid arachnid-ble stack-usage \
 	test test-c test-c-gcc test-python test-suite coverage preflight \
+	check-generated \
 	format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
@@ -125,6 +126,18 @@ check-dev-tools: dev-tools
 # is never to edit third_party/ -- change it upstream and re-vendor.
 check-pins:
 	$(PYTHON) tools/check_pins.py
+
+# check-pins proves the vendored trees are the pinned commits. This proves the
+# artefacts this repo COPIES out of them are still those bytes: the frozen KDP
+# wire table (src/kdp_protocol_table.inc), the guest sketch ABI
+# (platform/wasm/player_api.h) and both conformance vectors. They were hand-held
+# copies once and all three had drifted from the pin (a v0.5.0 vector, a 24-op
+# table against the pin's 40, an ABI header claiming a generator that did not
+# exist here); now each is DERIVED, and this fails by name when a committed copy
+# stops matching its derivation. Rewrite them from the pin with
+# `python3 tools/check_generated.py --write`.
+check-generated:
+	$(PYTHON) tools/check_generated.py
 
 check-hardware:
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \
@@ -411,7 +424,7 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-ci: check-versions check-dev-tools check-pins lock-check lint test build symbols size stack-usage
+ci: check-versions check-dev-tools check-pins check-generated lock-check lint test build symbols size stack-usage
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \

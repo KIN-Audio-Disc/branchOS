@@ -43,11 +43,28 @@
  *                                 stops (u8 pos, u16 colour) x n (n at [8])
  *   0x0A GRADIENT_RADIAL   8+3n   i16 cx,cy - u16 r - u8 n - u8 reserved -
  *                                 stops x n (n at [6])
+ *   0x0B CD_DISC          13      i16 cx, cy - u16 radius, phase, light -
+ *                                 u8 gain, flags, seed
  *   0x40 CLIP              8      i16 x, y - u16 w, h
  *   0x41 CLIP_RESET        0      -
  *   0x42 BLEND_MODE        1      u8 mode
- *   0x43 TRANSFORM        36      3x3 16.16 matrix (18 x i16)
+ *   0x43 TRANSFORM        36      blob matrix36 (3x3 16.16, 36 const bytes)
  *   0x44 TRANSFORM_RESET   0      -
+ *   0x45 PUSH              0      -
+ *   0x46 POP               0      -
+ *   0x47 FILL              2      u16 colour
+ *   0x48 NO_FILL           0      -
+ *   0x49 STROKE            3      u16 colour - u8 weight
+ *   0x4A NO_STROKE         0      -
+ *   0x4B RING              6      i16 cx, cy - u16 r
+ *   0x4C ARC              10      i16 cx, cy - u16 r, ang0, ang1
+ *   0x4D ELLIPSE           8      i16 cx, cy - u16 rx, ry
+ *   0x4E POLYGON          1+4n    u8 count - verts (i16 x, i16 y) x n (n at [0])
+ *   0x4F CURVE            4+4n    u8 kind, closed, tol, count - pts x n (n at [3])
+ *   0x50 PEN_ALPHA         1      u8 alpha
+ *   0x51 PEN_RECT          8      i16 x, y - u16 w, h
+ *   0x52 PEN_DISC          6      i16 cx, cy - u16 r
+ *   0x53 PEN_RGB888        4      u8 which, r, g, b
  *   0x80 RES_DECLARE      13      u16 res - u8 kind, lod - u16 w, h - u8 fmt -
  *                                 u32 bytes
  *   0x81 RES_CHUNK         8+n    u16 res - u32 offset - u16 n - u8[n] data
@@ -106,11 +123,27 @@
 #define KDP_V2_OP_TRIANGLE 0x08U
 #define KDP_V2_OP_GRADIENT_LINEAR 0x09U
 #define KDP_V2_OP_GRADIENT_RADIAL 0x0AU
+#define KDP_V2_OP_CD_DISC 0x0BU
 #define KDP_V2_OP_CLIP 0x40U
 #define KDP_V2_OP_CLIP_RESET 0x41U
 #define KDP_V2_OP_BLEND_MODE 0x42U
 #define KDP_V2_OP_TRANSFORM 0x43U
 #define KDP_V2_OP_TRANSFORM_RESET 0x44U
+#define KDP_V2_OP_PUSH 0x45U
+#define KDP_V2_OP_POP 0x46U
+#define KDP_V2_OP_FILL 0x47U
+#define KDP_V2_OP_NO_FILL 0x48U
+#define KDP_V2_OP_STROKE 0x49U
+#define KDP_V2_OP_NO_STROKE 0x4AU
+#define KDP_V2_OP_RING 0x4BU
+#define KDP_V2_OP_ARC 0x4CU
+#define KDP_V2_OP_ELLIPSE 0x4DU
+#define KDP_V2_OP_POLYGON 0x4EU
+#define KDP_V2_OP_CURVE 0x4FU
+#define KDP_V2_OP_PEN_ALPHA 0x50U
+#define KDP_V2_OP_PEN_RECT 0x51U
+#define KDP_V2_OP_PEN_DISC 0x52U
+#define KDP_V2_OP_PEN_RGB888 0x53U
 #define KDP_V2_OP_RES_DECLARE 0x80U
 #define KDP_V2_OP_RES_CHUNK 0x81U
 #define KDP_V2_OP_RES_COMMIT 0x82U
@@ -174,9 +207,21 @@ static bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload, siz
     case KDP_V2_OP_END_FRAME: /* u16 crc16 trailer (v2) */
     case KDP_V2_OP_CLEAR:
     case KDP_V2_OP_RES_EVICT:
+    case KDP_V2_OP_FILL: /* u16 colour, pen state */
         length = 2U;
         break;
+    case KDP_V2_OP_STROKE: /* u16 colour, u8 weight */
+        length = 3U;
+        break;
+    case KDP_V2_OP_PEN_RGB888: /* u8 which, r, g, b */
+        length = 4U;
+        break;
+    case KDP_V2_OP_RING: /* i16 cx, cy - u16 r */
+    case KDP_V2_OP_PEN_DISC:
+        length = 6U;
+        break;
     case KDP_V2_OP_RECT:
+    case KDP_V2_OP_ARC: /* i16 cx, cy - u16 r, ang0, ang1 */
         length = 10U;
         break;
     case KDP_V2_OP_RECT_ROUND:
@@ -186,7 +231,13 @@ static bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload, siz
         break;
     case KDP_V2_OP_CIRCLE:
     case KDP_V2_OP_CLIP:
+    case KDP_V2_OP_ELLIPSE: /* i16 cx, cy - u16 rx, ry */
+    case KDP_V2_OP_PEN_RECT: /* i16 x, y - u16 w, h */
         length = 8U;
+        break;
+    case KDP_V2_OP_CD_DISC: /* i16 cx, cy - u16 radius, phase, light - u8 gain, flags, seed */
+    case KDP_V2_OP_RES_DECLARE:
+        length = 13U;
         break;
     case KDP_V2_OP_TRIANGLE:
         length = 14U;
@@ -207,16 +258,33 @@ static bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload, siz
         break;
     case KDP_V2_OP_CLIP_RESET:
     case KDP_V2_OP_TRANSFORM_RESET:
+    case KDP_V2_OP_PUSH: /* state scope open/close, no payload */
+    case KDP_V2_OP_POP:
+    case KDP_V2_OP_NO_FILL:
+    case KDP_V2_OP_NO_STROKE:
         length = 0U;
         break;
     case KDP_V2_OP_BLEND_MODE:
+    case KDP_V2_OP_PEN_ALPHA: /* u8 alpha */
         length = 1U;
         break;
     case KDP_V2_OP_TRANSFORM:
+        /* blob matrix36: a constant 36-byte payload, no length field. */
         length = 36U;
         break;
-    case KDP_V2_OP_RES_DECLARE:
-        length = 13U;
+    case KDP_V2_OP_POLYGON:
+        /* u8 count - verts (i16 x, i16 y) x n; n at payload[0], 1 + 4n. */
+        if (payload == NULL || available < 1U) {
+            return false;
+        }
+        length = 1U + 4U * (size_t)payload[0];
+        break;
+    case KDP_V2_OP_CURVE:
+        /* u8 kind, closed, tol, count - pts x n; n at payload[3], 4 + 4n. */
+        if (payload == NULL || available < 4U) {
+            return false;
+        }
+        length = 4U + 4U * (size_t)payload[3];
         break;
     case KDP_V2_OP_RES_CHUNK:
         /* u16 res, u32 offset, u16 n -> n at payload[6..7]; 8 + n. */

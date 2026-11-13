@@ -104,10 +104,12 @@ add_executable(test_kdp_encoder
     "${PROJECT_ROOT}/tests/test_kdp_encoder.c"
 )
 target_include_directories(test_kdp_encoder PRIVATE "${PROJECT_ROOT}/src")
-# The conformance fixture is a byte-for-byte copy of the kin-engines vector, so
-# the test needs its path at compile time (CTest runs from the build dir).
+# Both conformance fixtures are copies of the kin-engines vectors (proven against
+# the pin by tools/check_generated.py), so the test needs their paths at compile
+# time (CTest runs from the build dir).
 target_compile_definitions(test_kdp_encoder PRIVATE
-    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v2_core.hex")
+    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v2_core.hex"
+    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v2_scene.hex")
 add_executable(test_kdp_transport
     "${PROJECT_ROOT}/src/kdp_transport.c"
     "${PROJECT_ROOT}/tests/test_kdp_transport.c"

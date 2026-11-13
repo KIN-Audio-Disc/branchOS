@@ -188,6 +188,25 @@ bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t
     return true;
 }
 
+bool kdp_encode_cd_disc(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
+                        uint16_t phase, uint16_t light, uint8_t gain, uint8_t flags, uint8_t seed) {
+    /* 1 op + i16 cx,cy (4) + u16 radius, phase, light (6) + u8 gain, flags,
+     * seed (3) = 14 bytes, the pinned 13-byte payload (ops.json cd_disc). */
+    if (!reserve(encoder, 14U)) {
+        return false;
+    }
+    put_u8(encoder, (uint8_t)KDP_OP_CD_DISC);
+    put_i16(encoder, centre_x);
+    put_i16(encoder, centre_y);
+    put_u16(encoder, radius);
+    put_u16(encoder, phase);
+    put_u16(encoder, light);
+    put_u8(encoder, gain);
+    put_u8(encoder, flags);
+    put_u8(encoder, seed);
+    return true;
+}
+
 static uint8_t gradient_stop_count(size_t count) {
     return (count > 255U) ? 255U : (uint8_t)count;
 }

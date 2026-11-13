@@ -6,8 +6,14 @@ tools/kdp_table.py (opcodes, names, payload-length rules), and the catalog
 layout lives once, in tools/catalog_format.py. This generator emits the
 hand-written copies that used to drift:
 
-  * src/kdp_protocol_table.inc            C enum + kdp_op_payload_length()
-                                          (#included by src/kdp_protocol.h)
+  * src/kdp_protocol_table.inc            NOT one of them any more: the frozen
+                                          wire table is the pinned kin-engines
+                                          one, and tools/check_generated.py
+                                          derives that file from the pin (see
+                                          docs/PINS.md). This generator no
+                                          longer owns a table of opcodes; it
+                                          only emits the aliases and copies
+                                          that name them.
   * src/kdp_protocol.h                    wrapper: #include of the table
   * desktop/kdp_v2_decoder.h              desktop KDP_V2_* aliases over the
                                           generated table
@@ -39,200 +45,26 @@ import kdp_table  # noqa: E402
 # ---------------------------------------------------------------------------
 # Targets and marker pairs.
 # ---------------------------------------------------------------------------
-KDP_INC = ROOT / "src" / "kdp_protocol_table.inc"
 KDP_PROTOCOL_H = ROOT / "src" / "kdp_protocol.h"
 DESKTOP_DECODER_H = ROOT / "desktop" / "kdp_v2_decoder.h"
 SWIFT_FILE = ROOT / "ios" / "KDPKit" / "Sources" / "KDPKit" / "KDPProtocol.swift"
 KIN_CATALOG_H = ROOT / "src" / "kin_catalog_format.h"
 
-KDP_C_BEGIN = "/* >>> GENERATED from tools/kdp_table.py — do not edit by hand. */"
-KDP_C_END = "/* <<< END GENERATED (tools/kdp_table.py) */"
+# src/kdp_protocol.h's include site carries its own marker text: the region it
+# wraps is the #include of the pin-derived table, which this generator does not
+# emit (tools/check_generated.py owns src/kdp_protocol_table.inc). The text here
+# is the text that is in the file, so regeneration is a fixed point instead of a
+# RuntimeError.
+KDP_C_BEGIN = "/* >>> GENERATED from the kin-engines op table - do not edit by hand. */"
+KDP_C_END = "/* <<< END GENERATED */"
+DESKTOP_C_BEGIN = "/* >>> GENERATED from tools/kdp_table.py — do not edit by hand. */"
+DESKTOP_C_END = "/* <<< END GENERATED (tools/kdp_table.py) */"
 CAT_C_BEGIN = "/* >>> GENERATED from tools/catalog_format.py — do not edit by hand. */"
 CAT_C_END = "/* <<< END GENERATED (tools/catalog_format.py) */"
 SWIFT_BEGIN = "// >>> GENERATED from tools/kdp_table.py — do not edit by hand."
 SWIFT_END = "// <<< END GENERATED (tools/kdp_table.py)"
 
 _GENERATED_NOTE = "GENERATED from tools/kdp_table.py — do not edit by hand."
-
-# ---------------------------------------------------------------------------
-# C helpers.
-# ---------------------------------------------------------------------------
-_SECTIONS = (
-    ("core drawing", 0x00, 0x3F),
-    ("render state", 0x40, 0x7F),
-    ("resource streaming", 0x80, 0xBF),
-)
-
-
-def _dash_line(title: str, lo: int, hi: int) -> str:
-    head = f"    /* --- {title}, 0x{lo:02X}-0x{hi:02X} "
-    fill = 100 - len(head) - 4
-    return head + "-" * fill + " */"
-
-
-def _emit_c_enum() -> list[str]:
-    lines = ["typedef enum {"]
-    for title, lo, hi in _SECTIONS:
-        rows = [row for row in kdp_table.CORE_OPS if lo <= row[1] <= hi]
-        if not rows:
-            continue
-        lines.append(_dash_line(title, lo, hi))
-        for name, opcode, _length, layout in rows:
-            prefix = f"    {kdp_table.C_ENUM_PREFIX}{name} = 0x{opcode:02X},"
-            pad = max(1, 34 - len(prefix))
-            lines.append(f"{prefix}{' ' * pad}/* {layout} */")
-        lines.append("")
-    # Extension range + the firmware-pinned extension ops.
-    lines.append(_dash_line("extension", kdp_table.EXTENSION_FIRST, 0xFF))
-    prefix = (
-        f"    {kdp_table.C_ENUM_PREFIX}{kdp_table.C_EXTENSION_FIRST_NAME} = "
-        f"0x{kdp_table.EXTENSION_FIRST:02X},"
-    )
-    pad = max(1, 34 - len(prefix))
-    lines.append(f"{prefix}{' ' * pad}/* start of the length-prefixed extension range */")
-    lines.append("")
-    lines.append("    /*")
-    lines.append("     * Input-channel extension ops (KDP_V2.md sections 3.4/3.5), pinned to")
-    lines.append("     * match the clients. Both are extension-range ops, so the length walk")
-    lines.append("     * skips them blind via their u8 length byte; the payload layouts below")
-    lines.append("     * are for the input pipelines that emit/decode them.")
-    lines.append("     */")
-    for name, opcode, layout in kdp_table.EXTENSION_OPS:
-        prefix = f"    {kdp_table.C_ENUM_PREFIX}{name} = 0x{opcode:02X},"
-        pad = max(1, 34 - len(prefix))
-        lines.append(f"{prefix}{' ' * pad}/* {layout} */")
-    lines.append("} kdp_opcode_t;")
-    return lines
-
-
-_VAR_COMMENTS = {
-    kdp_table.LEN_TEXT: "/* i16 x, i16 y, u8 font, u8 size, u16 colour, u8 len -> len at [8]"
-    " (needs 9 bytes). */",
-    kdp_table.LEN_GRADIENT_LINEAR: "/* i16 x0,y0,x1,y1 (8) + u8 n (1) + u8 reserved (1) + stops"
-    " (3n), n at [8] (needs 9 bytes). */",
-    kdp_table.LEN_GRADIENT_RADIAL: "/* i16 cx,cy (4) + u16 r (2) + u8 n (1) + u8 reserved (1) +"
-    " stops (3n), n at [6] (needs 7 bytes). */",
-    kdp_table.LEN_RES_CHUNK: "/* u16 res, u32 offset, u16 len -> len at [6..7] (needs 8 bytes). */",
-    kdp_table.LEN_FONT_FACE: "/* u8 font, u8 flags, u16 weight, u8 fallback, u8 len -> len at [5]"
-    " (needs 6 bytes). */",
-}
-
-
-def _emit_c_length_function() -> list[str]:
-    lines = [
-        "static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload,",
-        "                                         size_t available, size_t *out_length) {",
-        "    size_t length;",
-        "",
-        "    if (out_length == NULL) {",
-        "        return false;",
-        "    }",
-        "",
-        "    /* Extension opcodes report the length stored in their first payload byte,",
-        "     * plus that byte itself (1 + payload[0]). */",
-        "    if (opcode >= (uint8_t)KDP_OP_EXTENSION_FIRST) {",
-        "        if (payload == NULL || available < 1U) {",
-        "            return false;",
-        "        }",
-        "        *out_length = (size_t)payload[0] + 1U;",
-        "        return true;",
-        "    }",
-        "",
-        "    switch (opcode) {",
-    ]
-
-    # Fixed-length groups, ascending length (deterministic generated order).
-    groups: dict[int, list[tuple[str, str]]] = {}
-    for name, _opcode, rule, layout in kdp_table.CORE_OPS:
-        if isinstance(rule, int):
-            groups.setdefault(rule, []).append((name, layout))
-    for length in sorted(groups):
-        for name, layout in groups[length]:
-            lines.append(f"    case {kdp_table.C_ENUM_PREFIX}{name}: /* {layout} */")
-        lines.append(f"        length = {length}U;")
-        lines.append("        break;")
-        lines.append("")
-
-    # Variable-length ops, table order.
-    for name, _opcode, rule, _layout in kdp_table.CORE_OPS:
-        if isinstance(rule, int):
-            continue
-        needed, _length_fn = kdp_table._LEN_RULES[rule]
-        lines.append(f"    case {kdp_table.C_ENUM_PREFIX}{name}:")
-        lines.append(f"        {_VAR_COMMENTS[rule]}")
-        lines.append(f"        if (payload == NULL || available < {needed}U) {{")
-        lines.append("            return false;")
-        lines.append("        }")
-        if rule == kdp_table.LEN_RES_CHUNK:
-            lines.append("        length = 8U + ((size_t)payload[6] | ((size_t)payload[7] << 8));")
-        elif rule == kdp_table.LEN_TEXT:
-            lines.append("        length = 9U + (size_t)payload[8];")
-        elif rule == kdp_table.LEN_GRADIENT_LINEAR:
-            lines.append("        length = 10U + 3U * (size_t)payload[8];")
-        elif rule == kdp_table.LEN_GRADIENT_RADIAL:
-            lines.append("        length = 8U + 3U * (size_t)payload[6];")
-        elif rule == kdp_table.LEN_FONT_FACE:
-            lines.append("        length = 6U + (size_t)payload[5];")
-        else:  # pragma: no cover - guarded by the table definition
-            raise AssertionError(f"unhandled length rule {rule!r}")
-        lines.append("        break;")
-        lines.append("")
-
-    lines.extend(
-        [
-            "    default:",
-            "        return false;",
-            "    }",
-            "",
-            "    *out_length = length;",
-            "    return true;",
-            "}",
-        ]
-    )
-    return lines
-
-
-def _emit_c_inc() -> str:
-    body = [
-        "/* SPDX-License-Identifier: BSD-3-Clause */",
-        "/*",
-        f" * {_GENERATED_NOTE}",
-        " *",
-        " * The frozen KDP v2 opcode enum + payload-length walk, generated from",
-        " * tools/kdp_table.py (docs/KDP_V2.md section 3.2). #included by",
-        " * src/kdp_protocol.h (firmware wrapper) and by the desktop decoder",
-        " * (desktop/kdp_v2_decoder.h). Core opcodes 0x00-0xBF have fixed, frozen",
-        " * lengths; extension opcodes 0xC0-0xFF carry an explicit u8 length byte",
-        " * so any decoder can step over them blind.",
-        " *",
-        " * Regenerate with:",
-        " *",
-        " *     python3 tools/gen_kdp_tables.py",
-        " */",
-        "#ifndef AP510_KDP_PROTOCOL_TABLE_INC",
-        "#define AP510_KDP_PROTOCOL_TABLE_INC",
-        "",
-        "#include <stdbool.h>",
-        "#include <stddef.h>",
-        "#include <stdint.h>",
-        "",
-    ]
-    body += _emit_c_enum()
-    body += [""]
-    body += [
-        "/*",
-        " * Payload length of a core opcode, given the bytes that follow it.",
-        " *",
-        " * `payload` points just past the opcode byte and `available` is how many bytes",
-        " * remain. Returns false when the opcode is unknown, or when `available` is too",
-        " * small to determine the length of a variable-length opcode. Extension opcodes",
-        " * (>= KDP_OP_EXTENSION_FIRST) report the length stored in their first payload",
-        " * byte, plus that byte itself.",
-        " */",
-    ]
-    body += _emit_c_length_function()
-    body += ["", "#endif"]
-    return "\n".join(body) + "\n"
 
 
 def _emit_kdp_include_block() -> str:
@@ -241,13 +73,14 @@ def _emit_kdp_include_block() -> str:
             [
                 KDP_C_BEGIN,
                 "/*",
-                f" * {_GENERATED_NOTE}",
-                " *",
                 " * The v2 opcode enum (kdp_opcode_t) and the payload-length walk",
-                " * (kdp_op_payload_length()) are generated from tools/kdp_table.py.",
-                " * Regenerate with:",
+                " * (kdp_op_payload_length()) come from the pinned kin-engines op",
+                " * table, and that file is GENERATED from tools/check_generated.py -",
+                " * not from this one. Regenerate it with:",
                 " *",
-                " *     python3 tools/gen_kdp_tables.py",
+                " *     python3 tools/check_generated.py --write",
+                " *",
+                " * This include site is emitted by tools/gen_kdp_tables.py:",
                 " */",
                 '#include "kdp_protocol_table.inc"',
                 KDP_C_END,
@@ -263,7 +96,7 @@ def _emit_desktop_block() -> str:
         aliases.append(f"#define KDP_V2_OP_{name} KDP_OP_{name}")
     aliases.append("#define KDP_V2_OP_EXTENSION_FIRST KDP_OP_EXTENSION_FIRST")
     body = [
-        KDP_C_BEGIN,
+        DESKTOP_C_BEGIN,
         "/*",
         f" * {_GENERATED_NOTE}",
         " *",
@@ -282,7 +115,7 @@ def _emit_desktop_block() -> str:
         "                                            size_t available, size_t *out_length) {",
         "    return kdp_op_payload_length(opcode, payload, available, out_length);",
         "}",
-        KDP_C_END,
+        DESKTOP_C_END,
     ]
     return "\n".join(body) + "\n"
 
@@ -447,12 +280,11 @@ def generate_all() -> dict[pathlib.Path, str]:
     what tests/test_arachnid.py pins.
     """
     contents: dict[pathlib.Path, str] = {}
-    contents[KDP_INC] = _emit_c_inc()
     contents[KDP_PROTOCOL_H] = _patch(
         KDP_PROTOCOL_H, KDP_C_BEGIN, KDP_C_END, _emit_kdp_include_block()
     )
     contents[DESKTOP_DECODER_H] = _patch(
-        DESKTOP_DECODER_H, KDP_C_BEGIN, KDP_C_END, _emit_desktop_block()
+        DESKTOP_DECODER_H, DESKTOP_C_BEGIN, DESKTOP_C_END, _emit_desktop_block()
     )
     contents[SWIFT_FILE] = _patch(SWIFT_FILE, SWIFT_BEGIN, SWIFT_END, _emit_swift_block())
     contents[SWIFT_FILE] = _patch_swift_transport(contents[SWIFT_FILE])

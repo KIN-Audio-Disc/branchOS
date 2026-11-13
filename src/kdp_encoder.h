@@ -89,6 +89,21 @@ bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t
                          int16_t x2, int16_t y2, uint16_t colour);
 
 /*
+ * The CD data-side face (KDP_OP_CD_DISC, 0x0B): integer Stam grating plus a
+ * radial-dome coat, the op the pinned table carries at 0x0B and this encoder
+ * used to be unable to emit at all. The payload is fixed and frozen - i16 cx,
+ * i16 cy, u16 radius, u16 phase, u16 light, u8 gain, u8 flags, u8 seed, 13
+ * bytes - and the field list is the pinned table's, not this header's
+ * invention: `phase`/`light` are BAM16 angles (masked to 16 bits by the
+ * renderer), `gain` is u8 with 128 = 1.0, and `flags` packs
+ * order[1:0] (1..3), wear[3:2], groove[4], lod[6:5]. This function only
+ * serialises that; it does not draw, clamp or interpret a single field, so a
+ * pinned constant it cannot express is a caller mistake, not a dropped byte.
+ */
+bool kdp_encode_cd_disc(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
+                        uint16_t phase, uint16_t light, uint8_t gain, uint8_t flags, uint8_t seed);
+
+/*
  * Gradient fills. `stops` is an array of `count` gradient stops; `count` is a
  * byte count of stops and is clamped to 255. Wire layout of each op is
  * <geometry>, u8 n, u8 reserved (= 0), stops (u8 pos, u16 colour) x n, for a

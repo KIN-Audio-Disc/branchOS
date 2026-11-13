@@ -32,6 +32,7 @@ import ble_probe  # noqa: E402
 import ble_radio_health  # noqa: E402
 import catalog_format  # noqa: E402
 import cdc_protocol  # noqa: E402
+import check_generated  # noqa: E402
 import cm4_readmem  # noqa: E402
 import devtools  # noqa: E402
 import kdp_ble_bridge  # noqa: E402
@@ -865,14 +866,19 @@ class GdbserverLockTests(unittest.TestCase):
 
 
 class KdpTableGeneratorTests(unittest.TestCase):
-    """Single-source wire tables (tools/kdp_table.py, tools/catalog_format.py).
+    """Single-source wire tables (the pinned op table, tools/kdp_table.py).
 
-    The KDP v2 opcode/length table and the KINCAT catalog layout each have one
-    definition (the tools/ module); the C header/decoder, Swift client and
-    fixture encoder are generated or import it. Regeneration must be a fixed
-    point (idempotent) and every generated artifact must carry the GENERATED
-    marker, so a hand-edit drift anywhere is caught by the dry-run below or by
-    the byte-for-byte fixture regeneration.
+    The KDP v2 opcode/length table has ONE definition and it is not in this
+    repository: it is the vendored kin-engines `gyrfalcon/ops/ops.json` at the
+    commit third_party/PINS.json records. src/kdp_protocol_table.inc, the guest
+    ABI header and both conformance vectors are DERIVED from that pin by
+    tools/check_generated.py; tools/kdp_table.py keeps only the legacy alias
+    surface (desktop KDP_V2_* names, the iOS enum, the fixture encoder) and may
+    not contradict the pin. The KINCAT catalog layout still has one definition
+    (tools/catalog_format.py). Regeneration must be a fixed point (idempotent)
+    and every generated artifact must carry the GENERATED marker, so a hand-edit
+    anywhere is caught by the dry-runs below or by the byte-for-byte fixture
+    regeneration.
     """
 
     GENERATED_FILES = (
@@ -905,13 +911,32 @@ class KdpTableGeneratorTests(unittest.TestCase):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("GENERATED from tools/", text, msg=rel)
 
-    def test_c_enum_matches_the_python_table(self):
+    def test_c_enum_matches_the_pinned_table(self):
+        # Every op the PIN carries must be in the C table at the pinned value,
+        # and this repository's two historical spellings must alias the pinned
+        # name rather than restate the number (a restated value is how the two
+        # tables drifted apart in the first place).
         text = (ROOT / "src" / "kdp_protocol_table.inc").read_text(encoding="utf-8")
-        for name, opcode, _rule, _layout in kdp_table.CORE_OPS:
-            self.assertIn(f"KDP_OP_{name} = 0x{opcode:02X}", text, msg=name)
-        for name, opcode, _layout in kdp_table.EXTENSION_OPS:
-            self.assertIn(f"KDP_OP_{name} = 0x{opcode:02X}", text, msg=name)
-        self.assertIn(f"KDP_OP_EXTENSION_FIRST = 0x{kdp_table.EXTENSION_FIRST:02X}", text)
+        pinned = check_generated.rows()
+        self.assertTrue(pinned)
+        for row in pinned:
+            self.assertIn(f"KDP_OP_{row.name.upper()} = 0x{row.opcode:02X}", text, msg=row.name)
+        self.assertIn(f"KDP_OP_EXTENSION_FIRST = 0x{check_generated.EXTENSION_FIRST:02X}", text)
+        for legacy, pinned_name in check_generated.LEGACY_NAMES.items():
+            self.assertIn(f"#define KDP_OP_{legacy} KDP_OP_{pinned_name}", text, msg=legacy)
+
+    def test_generated_copies_match_the_pin(self):
+        # The wire table, the guest ABI header and both conformance vectors are
+        # re-derived from the pin and compared: a hand-edit of any of them, or a
+        # re-pin whose copies were not re-derived, fails here by name.
+        result = subprocess.run(
+            [sys.executable, "tools/check_generated.py"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+        self.assertIn("match the pin", result.stdout)
 
     def test_fixture_tree_regenerates_to_zero_diff(self):
         # The fixture encoder imports the same table the C/Swift sides are

@@ -56,10 +56,11 @@
  * slices. The six-byte header is therefore written once on the wire: the encoder
  * owns it, the transport fills in the real chunking.
  *
- * Cross-repo conformance: `tests/vectors/kdp_v2_core.hex` is a byte-for-byte
- * copy of the kin-engines vector of the same name, and the encoder test
- * reproduces it exactly. If this file and that one disagree, one of them is
- * wrong and the test says so.
+ * Cross-repo conformance: `tests/vectors/kdp_v2_core.hex` and
+ * `tests/vectors/kdp_v2_scene.hex` are byte-for-byte copies of the kin-engines
+ * vectors of the same names (tools/check_generated.py proves the copies against
+ * the pin), and the encoder test reproduces both exactly. If this file and
+ * those disagree, one of them is wrong and the test says so.
  */
 #ifndef AP510_KDP_PROTOCOL_H
 #define AP510_KDP_PROTOCOL_H
@@ -132,17 +133,29 @@
  *
  * The frozen KDP v2 opcode table and its payload-length walk are GENERATED from
  * the op table, which is not this repository's: it lives in `kin-engines`
- * (`gyrfalcon/ops/ops.json`, docs/KDP_V2.md §3.2). The generated text is
- * src/kdp_protocol_table.inc, kept beside this header so the firmware, the
- * desktop decoder and the tests all read one table, and so the six ops this
- * template's rasteriser does not yet draw (TRIANGLE 0x08, GRADIENT_LINEAR
- * 0x09, GRADIENT_RADIAL 0x0A, BLEND_MODE 0x42, TRANSFORM 0x43,
- * TRANSFORM_RESET 0x44) still exist in the encoder and decode correctly on any
- * client. `-` in its comments means no payload; the three variable-length core
- * ops derive their length from a byte at a fixed offset, so a decoder never has
- * to guess. See kdp_op_payload_length().
+ * (`gyrfalcon/ops/ops.json`, docs/KDP_V2.md §3.2), vendored at a pinned commit
+ * under third_party/. The generated text is src/kdp_protocol_table.inc, kept
+ * beside this header so the firmware, the desktop decoder and the tests all read
+ * one table: all 40 pinned wire ops, including the ones this template's
+ * rasteriser does not draw yet (CD_DISC 0x0B, the pen state ops 0x45-0x53, the
+ * gradients, BLEND_MODE, TRANSFORM), because a decoder must be able to step over
+ * every op the pin defines. tools/check_generated.py re-derives that file from
+ * the pin and fails by name if the committed copy drifts; `no payload` in its
+ * comments means the op has no payload, and the variable-length core ops derive
+ * their length from a byte at a fixed offset, so a decoder never has to guess.
+ * See kdp_op_payload_length().
  */
 /* >>> GENERATED from the kin-engines op table - do not edit by hand. */
+/*
+ * The v2 opcode enum (kdp_opcode_t) and the payload-length walk
+ * (kdp_op_payload_length()) come from the pinned kin-engines op
+ * table, and that file is GENERATED from tools/check_generated.py -
+ * not from this one. Regenerate it with:
+ *
+ *     python3 tools/check_generated.py --write
+ *
+ * This include site is emitted by tools/gen_kdp_tables.py:
+ */
 #include "kdp_protocol_table.inc"
 /* <<< END GENERATED */
 
