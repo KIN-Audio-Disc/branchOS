@@ -19,6 +19,7 @@ option(AP510_ENABLE_BLE "Build the preserved Cordio BLE application path" OFF)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
+option(AP510_ENABLE_LEAFOS "Build the leafOS core into the image (step 5: src/leafos_port.c)" OFF)
 option(AP510_PRESERVE_BLE_FLASH
     "Keep the existing BLE controller/storage region outside the application image" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
@@ -350,5 +351,47 @@ target_compile_options(ap510dl_template PRIVATE
     -fstack-usage
     -fno-builtin-printf
 )
+
+# ── leafOS (step 5 of docs/ECOSYSTEM.md §8, in the site tree) ──────────────
+# The core is vendored at third_party/leafos and pinned by third_party/PINS.json,
+# and it add_subdirectory's its six engines out of the sibling pinned kin-engines
+# tree (the same one this repository vendors), so the pin is named ONCE.
+#
+# Default OFF, and that is the point of the option: the shipping image keeps the
+# creative runtime until leafOS paints a panel, and this build only answers the
+# question that can cancel the port — whether a 307,712 B caller-owned arena fits
+# beside audio, BLE and the current runtime. `make size` reports both sides.
+if(AP510_ENABLE_LEAFOS)
+    set(LEAFOS_KIN_ENGINES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kin-engines"
+        CACHE PATH "kin-engines checkout the vendored leafos pins" FORCE)
+    # The vendored copy is the pinned one and is never edited (docs/PINS.md).
+    # Overridable so a probe can build an UNRELEASED leafos checkout without
+    # touching the pin, which is the only way to measure a fix before the
+    # release procedure that moves the pin has run.
+    set(LEAFOS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/leafos"
+        CACHE PATH "leafOS source tree (default: the pinned vendored copy)")
+    set(LEAFOS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(LEAFOS_HOST_TOOLS OFF CACHE BOOL "" FORCE)
+    # The arch flags (-mthumb -mcpu -mfloat-abi -mfpu) are NOT global here: the
+    # NSX layer applies them per target through the nsx::board_flags INTERFACE
+    # target, so a fresh add_subdirectory inherits none of them and every leafOS
+    # object comes out ARM v4T / soft-float. The link then says so twice
+    # ("uses VFP register arguments, ... does not", "conflicting CPU
+    # architectures ARM v8.1-M.mainline vs ARM v4T").
+    #
+    # The options are copied out of that target rather than linked to it:
+    # link_libraries() makes each engine PRIVATE-link an unexported target, and
+    # the engines' own install(EXPORT ...) then refuses to generate. Compile
+    # flags are all this subtree needs, and reading them from the same object
+    # keeps it from drifting from the image it is linked into.
+    get_target_property(_nsx_board_copts nsx::board_flags INTERFACE_COMPILE_OPTIONS)
+    if(_nsx_board_copts)
+        add_compile_options(${_nsx_board_copts})
+    endif()
+    add_subdirectory("${LEAFOS_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/leafos-build")
+    target_sources(ap510dl_template PRIVATE src/leafos_port.c)
+    target_link_libraries(ap510dl_template PRIVATE leafos_core)
+    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_LEAFOS=1)
+endif()
 
 nsx_finalize_app(ap510dl_template)

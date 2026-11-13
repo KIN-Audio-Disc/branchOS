@@ -8,9 +8,9 @@ The product is eight systems, each with one owner agent in `.pi/agents/` and
 | # | System | Role | Code home | Single source / pins | Owner agent |
 |---|--------|------|-----------|----------------------|-------------|
 | 1 | **Arachnid** | host debug + HIL verification kit | `tools/arachnid.py`, `ble_*`, `rtt_*`, `hil_test` | `tools/hil_markers.py` + `src/hil_markers.h` | verification-hil |
-| 2 | **WASM** | hot-reload UI front-end (WAMR) | `src/wasm_engine.c`, `platform/wasm/player_api.h` | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
+| 2 | **WASM** | GLUE between leafOS and the system services (WAMR fast interpreter). It was the UI front-end until 2026-11-17; the UI is leafOS's now | `src/wasm_engine.c`, and leafOS's own sketch verbs (the old `platform/wasm/player_api.h` is superseded) | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
 | 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v2/golden/` | kdp-device-media |
-| 4 | **FreeRTOS** | scheduler + task mgmt | app tasks in `src/app_runtime.c` | `vendor/freertos` v10.5.1 | app-runtime |
+| 4 | **FreeRTOS** | scheduler + the system services (audio, storage, catalog, radio, USB) | task topology in `src/creative_runtime.c` (three tasks: `native` 6, `ui` 3, `library` 1); `src/app_runtime.c` is compiled by nothing | `vendor/freertos` v10.5.1 | app-runtime |
 | 5 | **MiniBLE** | BLE HCI host (the shipping one) | `ports/miniBLE/` | `docs/BLE_MIGRATION.md` parity table | ble-migration |
 | 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `ios/KDPKit` | `tools/kdp_table.py` + generator (single-sourced) | kdp-clients |
 | 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
@@ -25,18 +25,26 @@ single-sourced per `docs/AUDIT_ARCH-2026-08-16.md`.
 
 This template favors a short edit/build/hot-reload loop, reproducible inputs,
 visible memory use, and explicit hardware assumptions. FreeRTOS supplies the
-kernel; the project-specific creative runtime owns task topology, native/WASM
-isolation, and service contracts.
+kernel and the system services; **leafOS supplies the user OS**. Decided
+2026-11-17 (the site's `docs/ECOSYSTEM.md` F5 records why, and what was measured).
 
 ## Software layers
 
+Three tiers, and the rule that keeps them apart: **leafOS owns the pixels,
+FreeRTOS owns the machine, the WASM module only translates between them.**
+
 ```text
-WASM sketch (`sketches/`)
-  └─ bounded player drawing/control API
-Application runtime (`src/`)
-  ├─ FreeRTOS tasks and native IRQ/DMA mailbox
-  ├─ WAMR fast interpreter and transactional module swap
-  ├─ NemaGFX 240x240 RGB565 renderer
+leafOS (`third_party/leafos`, pinned by third_party/PINS.json)   ← THE USER OS
+  └─ the host contract, and all of it: lk_init / lk_tick(lk_event[]) /
+     lk_frame / lk_save / lk_load. 307,712 B of caller-owned arena.
+  └─ input arrives DECODED: wheel and KIN control input become lk_event;
+     leafOS never reads a sensor
+WASM glue module (WAMR fast interpreter, transactional swap)     ← THE GLUE
+  └─ reads leafOS state (lk_media, lk_volume, lk_screen, lk_playing …) and
+     calls the services; draws through leafOS's sketch verbs. It is not the UI
+Application runtime (`src/`)                                     ← THE SYSTEM OS
+  ├─ FreeRTOS tasks: `native` (6), `ui` (3 — the leafOS tick), `library` (1)
+  ├─ NemaGFX 240x240 RGB565 renderer (the panel path; KDP mirrors the frame)
   ├─ audio and library service boundaries
   ├─ storage: eMMC via `nsx-emmc` → littlefs → pica catalog (docs/BOOT.md)
   ├─ NSX runtime API (`nsx_core_*`, delay, logging selection)
@@ -56,6 +64,31 @@ The current executable additionally links the BLE host stack (`ap510_ble_stack`;
 Cordio today, miniBLE is the target runtime host — see BLE_MIGRATION.md),
 WAMR, the Apollo510 NemaGFX port, TinyUSB, and CMSIS-NN. Static archives are
 demand-linked.
+
+## What leafOS being the user OS conserves, and what it retires
+
+Measured 2026-11-17 against `src/` (23,104 lines). The mismatch this decision
+answers is real, but it is confined to one layer: **13,424 lines of system
+services that leafOS consumes are untouched, and 3,214 lines of UI that leafOS
+subsumes are the only ones in question** — of which 988 (`app_runtime.c`) are
+already dead code.
+
+| fate | files | why |
+|---|---|---|
+| **Retired — leafOS draws it** | `coverflow_ui.c` (381), `transition_engine.c` (312), `default_sketch.c` (25), `player_state.c` (236) | they are a navigation model, a transition set and a fallback face; leafOS has its own (docs/SCREEN.md, the kestrel ring). Two navigation models is the mismatch, not a feature |
+| **Retired — leafOS owns text** | `kin_font.c` (197) | a baked font8x5 5x7 face; leafOS's MSDF sampler is the text authority. It survives only if a KDP client still needs that exact table |
+| **Rewired, not deleted** | `display_service.c` (625) | it is the draw→KDP bridge and the panel seam. Its canvas verbs go; its KDP half stays, fed by leafOS (`lk_sketch_frame`, or a palette blit) |
+| **Rewired, not deleted** | `wasm_engine.c` (719) | stays as the WAMR host; its sketch API becomes leafOS's verbs and `platform/wasm/player_api.h` is superseded |
+| **Deleted (already dead)** | `app_runtime.c` (988) | compiled by nothing; `app_runtime.h` is still included by three files, which is why it has to be a real deletion and not a `rm` |
+| **Judged at the port** | `track_list.c` (77), `cover_art.c` (228) | the catalog→rows adapter and the art loader may be exactly what leafOS's browse/playlist readers want under another name — decide by reading the callers, not the filename |
+| **Kept untouched** | audio, storage, catalog, mixtape, BLE, USB, KDP transport, panic, debug (13,424) | they are services. leafOS has no opinion about a codec |
+
+ONE TRAP, named because it is the expensive kind: **the FreeRTOS task topology
+lives inside the file that is being retired.** `src/creative_runtime.c` creates
+all three tasks — `native` (priority 6), `ui` (3), `library` (1) — so deleting it
+because "leafOS draws the UI" takes the audio and library services with it. The
+`ui` task's body becomes the leafOS tick; `native` and `library` move to a system
+file in the SAME change, never after it.
 
 ## Startup sequence
 

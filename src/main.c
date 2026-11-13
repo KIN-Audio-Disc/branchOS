@@ -10,6 +10,9 @@
 #include "cmsis_nn_smoke.h"
 #include "creative_runtime.h"
 #include "debug.h"
+#if defined(AP510_ENABLE_LEAFOS)
+#include "leafos_port.h"
+#endif
 #include "nsx_core.h"
 #include "storage_emmc.h"
 
@@ -249,6 +252,12 @@ int main(void) {
     }
 
     printf("[INFO] CMSIS-NN smoke test: PASS\r\n");
+
+#if defined(AP510_ENABLE_LEAFOS)
+    /* Step 5's measurement, not its port: one arena, one tick, one frame hash.
+     * Silent in every build that does not set the option. */
+    (void)leafos_port_init();
+#endif
 
 #if defined(AP510_ENABLE_BLE)
     const ap510_ble_status_t ble_status = ap510_ble_init();
