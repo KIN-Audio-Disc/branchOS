@@ -51,7 +51,12 @@ JOB_ARGS := --parallel $(JOBS)
 endif
 
 ifneq ($(strip $(PROBE)),)
+# THREE tools, TWO spellings: tools/ap510l_flash.py takes --serial, while
+# tools/rtt_log.py and tools/hil_test.py both take --probe-serial. One variable
+# for all three is how `make view`, `make run` and `make hil-test` came to fail
+# with "unrecognized arguments" the first time anybody named a probe.
 FLASH_PROBE_ARGS := --serial $(PROBE)
+PYLINK_PROBE_ARGS := --probe-serial $(PROBE)
 JLINK_PROBE_ARGS := -SelectEmuBySN $(PROBE)
 endif
 
@@ -277,15 +282,15 @@ flash: build dev-tools
 
 view:
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/rtt_log.py --no-reset \
-		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
+		--elf $(FLASH_ELF) $(PYLINK_PROBE_ARGS)
 
 run: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/rtt_log.py \
-		--elf $(FLASH_ELF) $(JLINK_PROBE_ARGS)
+		--elf $(FLASH_ELF) $(PYLINK_PROBE_ARGS)
 
 hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/hil_test.py \
-		--elf $(FLASH_ELF) $(FLASH_PROBE_ARGS)
+		--elf $(FLASH_ELF) $(PYLINK_PROBE_ARGS)
 
 # AP510_ENABLE_BLE selects the bare-metal Bluetooth application and excludes
 # the creative runtime, so the Bluetooth image needs its own configured tree.

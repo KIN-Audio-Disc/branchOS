@@ -19,7 +19,7 @@ option(AP510_ENABLE_BLE "Build the preserved Cordio BLE application path" OFF)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
-option(AP510_ENABLE_LEAFOS "Build the leafOS core into the image (step 5: src/leafos_port.c)" OFF)
+option(AP510_ENABLE_LEAFOS "Link the leafOS core (forced ON by AP510_UI_SOURCE=leafos)" OFF)
 option(AP510_PRESERVE_BLE_FLASH
     "Keep the existing BLE controller/storage region outside the application image" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
@@ -47,7 +47,7 @@ endif()
 # hash from main.c) — that is the measurement build.
 if(AP510_UI_SOURCE STREQUAL "leafos" AND NOT AP510_ENABLE_LEAFOS)
     set(AP510_ENABLE_LEAFOS ON CACHE BOOL
-        "Build the leafOS core into the image (step 5: src/leafos_port.c)" FORCE)
+        "Link the leafOS core (forced ON by AP510_UI_SOURCE=leafos)" FORCE)
     message(STATUS "AP510_UI_SOURCE=leafos: AP510_ENABLE_LEAFOS forced ON")
 endif()
 
@@ -444,14 +444,8 @@ if(AP510_ENABLE_LEAFOS)
         add_compile_options(${_nsx_board_copts})
     endif()
     add_subdirectory("${LEAFOS_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/leafos-build")
-    target_sources(ap510dl_template PRIVATE src/leafos_port.c)
     target_link_libraries(ap510dl_template PRIVATE leafos_core)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_LEAFOS=1)
-    if(AP510_UI_SOURCE STREQUAL "leafos")
-        # src/main.c skips the measurement init when this is set: the UI source
-        # is the arena's owner and its ticker, so the arena is carved once.
-        target_compile_definitions(ap510dl_template PRIVATE AP510_UI_LEAFOS=1)
-    endif()
 endif()
 
 nsx_finalize_app(ap510dl_template)

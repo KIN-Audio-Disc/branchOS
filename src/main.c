@@ -10,9 +10,6 @@
 #include "cmsis_nn_smoke.h"
 #include "creative_runtime.h"
 #include "debug.h"
-#if defined(AP510_ENABLE_LEAFOS)
-#include "leafos_port.h"
-#endif
 #include "nsx_core.h"
 #include "storage_emmc.h"
 
@@ -252,17 +249,6 @@ int main(void) {
     }
 
     printf("[INFO] CMSIS-NN smoke test: PASS\r\n");
-
-#if defined(AP510_ENABLE_LEAFOS) && !defined(AP510_UI_LEAFOS)
-    /* Step 5's measurement, not its port: one arena, one tick, one frame hash.
-     * Silent in every build that does not set the option.
-     *
-     * Skipped when leafOS is the UI SOURCE (AP510_UI_SOURCE=leafos): then
-     * src/ui_source_leafos.c owns that same arena and ticks it every frame, so
-     * running this as well would carve the arena twice for one owner. The
-     * measurement build (AP510_ENABLE_LEAFOS with the legacy UI) is unchanged. */
-    (void)leafos_port_init();
-#endif
 
 #if defined(AP510_ENABLE_BLE)
     const ap510_ble_status_t ble_status = ap510_ble_init();

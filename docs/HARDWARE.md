@@ -66,6 +66,21 @@ selftest it is not merely untested but not linked into the image at all.
 - Arm GNU Toolchain 15.2.Rel1, including `arm-none-eabi-gdb`
 - Ambiq Apollo DFP 1.6.0 with `Flash/Apollo330P_510L.FLM`
 
+The DFP ships INSIDE the AmbiqSuite download, not from the Keil pack index:
+
+```sh
+# AmbiqSuite_5.2.0/AmbiqSuite_5.2.0/debugger_updates/*.pack is a zip
+unzip -o AmbiqMicro.Apollo_DFP.1.6.0.pack Flash/Apollo330P_510L.FLM \
+  -d "$HOME/.cache/arm/packs/AmbiqMicro/Apollo_DFP/1.6.0"
+make setup-hardware      # validates the loader by sha256, not by presence
+```
+
+Measured 2026-11-17: `make flash` without it fails at argument resolution with
+"Apollo DFP 1.6.0 Apollo510L flash loader not found". The vendor URLs guessable
+from the pack name 404, and `pyocd pack install` leaves nothing behind even
+though the index lists `AmbiqMicro.Apollo_DFP 1.6.0` — the SDK's own
+`debugger_updates/` directory is the reliable source.
+
 Run `make setup-hardware` to validate the installation. When software is not in
 its standard location, use:
 

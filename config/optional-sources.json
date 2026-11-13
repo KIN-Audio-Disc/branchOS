@@ -11,10 +11,10 @@
         "from 'forgotten'."
     ],
     "optional": {
-        "ble_peripheral.c": "AP510_ENABLE_BLE=ON (default OFF): the BLE peripheral demo path",        "bond_store.c": "AP510_ENABLE_BLE=ON (default OFF): the MRAM bond journal",
+        "ble_peripheral.c": "AP510_ENABLE_BLE=ON (default OFF): the BLE peripheral demo path",
+        "bond_store.c": "AP510_ENABLE_BLE=ON (default OFF): the MRAM bond journal",
         "bond_store_format.c": "AP510_ENABLE_BLE=ON (default OFF): bond journal layout",
-        "leafos_port.c": "AP510_ENABLE_LEAFOS=ON (default OFF): the leafOS host entry point (step 5 of the site's docs/ECOSYSTEM.md §8). The default image keeps the creative runtime; the option add_subdirectory's the pinned third_party/leafos, links leafos_core and reports both sides of the 307,712 B arena in `make size`. MISRA-like note: it is one init + one tick + one frame hash, not the port \u2014 the 60 Hz task, the wheel\u2192lk_event mapping and the panel blit are what it exists to measure for.",
-        "ui_source_leafos.c": "AP510_UI_SOURCE=leafos (default legacy): the leafOS UI source behind src/ui_source.h \u2014 lk_init into the ONE 307,712 B .sram_bss arena src/leafos_port.c defines, one lk_tick per frame with the kin_input rotation delta and press latch as lk_event records, and gyrfalcon's c_quantize_to(LK_PACK_RGB565) into the panel frame. Not compiled by the default image, whose UI source is src/ui_source_legacy.c.",
+        "ui_source_leafos.c": "AP510_UI_SOURCE=leafos (default legacy): the leafOS UI source behind src/ui_source.h \u2014 lk_init into the ONE 307,712 B .sram_bss arena it owns, one lk_tick per frame with the kin_input rotation delta and press latch as lk_event records, and gyrfalcon's c_quantize_to(LK_PACK_RGB565) into the panel frame. Not compiled by the default image, whose UI source is src/ui_source_legacy.c.",
         "aic3204.c": "KEPT by owner decision 2026-11-13 (the EQ runs on the AIC3204) and not yet called: the live path is i2s_out + aic3204_i2c. Compile it with the host audio suites (test_audio_dsp, test_audio_pipeline, test_audio_player); wiring it into audio_service.c is the remaining step.",
         "aic3204_dsp.c": "KEPT by owner decision 2026-11-13 (the EQ runs on the AIC3204) and not yet called: the live path is i2s_out + aic3204_i2c. Compile it with the host audio suites (test_audio_dsp, test_audio_pipeline, test_audio_player); wiring it into audio_service.c is the remaining step.",
         "aic3204_peq.c": "KEPT by owner decision 2026-11-13 (the EQ runs on the AIC3204) and not yet called: the live path is i2s_out + aic3204_i2c. Compile it with the host audio suites (test_audio_dsp, test_audio_pipeline, test_audio_player); wiring it into audio_service.c is the remaining step.",

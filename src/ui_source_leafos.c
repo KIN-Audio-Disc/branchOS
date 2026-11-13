@@ -86,12 +86,15 @@
 #include "kin_input.h"
 
 /*
- * The one arena, defined in src/leafos_port.c (`.sram_bss`, 8-aligned,
- * LK_CORE_ARENA_BYTES). Declared here rather than in a header because
- * leafos_port.h is not part of this change; the alternative — a second arena in
- * this file — would double the only cost this layer has.
+ * The one arena: defined HERE because this file is the core's owner and its
+ * only ticker. `.sram_bss`, 8-aligned — plain .bss lands in DTCM (240 KiB) and
+ * a 300 KiB static there fails the link with "cannot move location counter
+ * backwards", and Shared SRAM is where the headroom is (measured: 15,584 B left
+ * beside it). LK_CORE_ARENA_BYTES already contains the pack, user and sketch
+ * regions, so there is exactly one of these and no second arena anywhere.
  */
-extern uint8_t g_leafos_arena[LK_CORE_ARENA_BYTES];
+static uint8_t g_leafos_arena[LK_CORE_ARENA_BYTES]
+    __attribute__((aligned(8), section(".sram_bss")));
 
 /* The live core, or NULL before ui_source_init() succeeds. */
 static lk_core *g_core;
@@ -160,6 +163,11 @@ bool ui_source_init(void) {
     return true;
 }
 
+/* One line, once: the parity check against the host twin. The hash is a pure
+ * function of the core's state, so a mismatch here means the device is not
+ * drawing what the host draws — the claim the whole ecosystem rests on. */
+static bool g_first_frame_reported;
+
 void ui_source_tick(uint32_t frame_number) {
     /* leafOS keeps its own clock: the tick index is the core's (lk_tick_index),
      * so the task's frame counter is not an input to the frame. */
@@ -183,4 +191,11 @@ void ui_source_tick(uint32_t frame_number) {
                       (size_t)DISPLAY_WIDTH * DISPLAY_BYTES_PER_PIXEL, 0);
     }
     display_service_present();
+
+    if (!g_first_frame_reported) {
+        g_first_frame_reported = true;
+        printf("[INFO] leafOS: frame %u hash %016llx overflow %d\r\n",
+               (unsigned int)lk_tick_index(g_core), (unsigned long long)lk_frame_hash(g_core),
+               lk_overflow(g_core));
+    }
 }
