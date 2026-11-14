@@ -18,12 +18,24 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "app_runtime.h"
 #include "audio_player.h"
 #include "fs_storage.h"
 #include "mixtape.h"
 #include "mixtape_store.h"
 #include "usb_cdc.h"
+
+/*
+ * Mixtape playback entry points. They used to be declared in
+ * src/app_runtime.h while src/app_runtime.c defined them; that runtime was
+ * the pre-port one, compiled by nothing, and is deleted. The CDC MIXTAPE-*
+ * command layer is not in a firmware target either — it is host-tested
+ * against tests/host/stubs/cdc_mixtape_stubs.c, which defines these two — so
+ * the declaration lives at the only remaining call site rather than in a
+ * header pointing at a file that no longer exists. Wiring cdc_protocol.c into
+ * a firmware target means providing both symbols there.
+ */
+void app_runtime_play_mixtape(uint32_t mixtape_id);
+void app_runtime_stop_mixtape(void);
 
 #define MAX_LINE 512
 

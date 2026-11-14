@@ -17,14 +17,23 @@ application GATT service
 runtime host. The migration plan is [BLE_MIGRATION.md](BLE_MIGRATION.md); until
 it completes, the image still runs the Cordio path described below.
 
-The default image (`AP510_BLE_HOST=cordio`) runs Cordio. `ble_task` calls
-`ap510_ble_poll()`, which drains radio mailbox/RPMsg work and the cooperative
+The default image (`AP510_BLE_HOST=cordio`) is meant to run Cordio through a
+`ble_task`. **That task is not in the shipped image, and its file is gone.**
+`ble_task` was defined in `src/app_runtime.c` — the pre-port runtime that no
+target compiled — which was deleted 2026-11-17; the tasks the image actually
+creates are `ui` (`src/creative_runtime.c:62`), `native`, `library` and `usb`
+(`src/system_tasks.c:140-148`), and none of them calls a BLE poll. So the
+paragraph below is the design this repository carries, not a description of the
+running firmware; wiring it is `template.transport-swap` in the workspace brief.
+Where it says `ble_task` calls `ap510_ble_poll()`, read "the BLE task that does
+not exist yet calls" — it drains radio mailbox/RPMsg work and the cooperative
 Cordio WSF dispatcher, then `ap510_ble_idle()`, an interrupt-safe pending-work
 check before `WFI`; the FreeRTOS 1 ms tick drives WSF timers. P0 of the
 migration landed: with `AP510_BLE_HOST=miniBLE` the same task runs
 `mini_ble_poll()` + `ble_mini_host_poll()` + `mini_ble_idle()` on the miniBLE
-host (`src/app_runtime.c:569-577`) and the image passes `make hil-test` (see
-[BLE_MIGRATION.md](BLE_MIGRATION.md) P0 outcome).
+host (`src/app_runtime.c:569-577`, a line range in the DELETED pre-port
+runtime — kept as the design reference) and the image passes `make hil-test`
+(see [BLE_MIGRATION.md](BLE_MIGRATION.md) P0 outcome).
 
 ## Transport source
 

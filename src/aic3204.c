@@ -32,8 +32,8 @@
 #include "am_mcu_apollo.h"
 #include "am_util_delay.h"
 #include "am_util_stdio.h"
-#include "app_runtime.h"
 #include "native_mailbox.h"
+#include "system_tasks.h"
 
 /* ───── init instrumentation (compile out for release) ─────────────────── */
 #ifndef AIC3204_INIT_DEBUG
@@ -619,7 +619,11 @@ void am_dspi2s0_isr(void) {
         g_dma_active ^= 1u;
         (void)am_hal_i2s_interrupt_service(g_i2s_handle, AM_HAL_I2S_INT_TXDMACPL, &g_i2s_config);
 
-        native_mailbox_t *mailbox = app_runtime_native_mailbox();
+        /* The mailbox belongs to the service layer, not to a runtime: the
+         * accessor is system_tasks_native_mailbox() (src/system_tasks.h).
+         * This read app_runtime_native_mailbox() until the unlinked
+         * pre-port runtime (src/app_runtime.c) was deleted. */
+        native_mailbox_t *mailbox = system_tasks_native_mailbox();
         if (mailbox != NULL) {
             static bool s_event_half;
             native_event_t event;

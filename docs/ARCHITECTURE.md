@@ -10,7 +10,7 @@ The product is eight systems, each with one owner agent in `.pi/agents/` and
 | 1 | **Arachnid** | host debug + HIL verification kit | `tools/arachnid.py`, `ble_*`, `rtt_*`, `hil_test` | `tools/hil_markers.py` + `src/hil_markers.h` | verification-hil |
 | 2 | **WASM** | GLUE between leafOS and the system services (WAMR fast interpreter). It was the UI front-end until 2026-11-17; the UI is leafOS's now | `src/wasm_engine.c`, and leafOS's own sketch verbs (the old `platform/wasm/player_api.h` is superseded) | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
 | 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v2/golden/` | kdp-device-media |
-| 4 | **FreeRTOS** | scheduler + the system services (audio, storage, catalog, radio, USB) | task topology in `src/creative_runtime.c` (three tasks: `native` 6, `ui` 3, `library` 1); `src/app_runtime.c` is compiled by nothing | `vendor/freertos` v10.5.1 | app-runtime |
+| 4 | **FreeRTOS** | scheduler + the system services (audio, storage, catalog, radio, USB) | task topology in `src/creative_runtime.c` (three tasks: `native` 6, `ui` 3, `library` 1); the pre-port duplicate `src/app_runtime.c` was deleted 2026-11-17 — it was compiled by nothing and defined 0 `T` symbols in the image | `vendor/freertos` v10.5.1 | app-runtime |
 | 5 | **MiniBLE** | BLE HCI host (the shipping one) | `ports/miniBLE/` | `docs/BLE_MIGRATION.md` parity table | ble-migration |
 | 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `ios/KDPKit` | `tools/kdp_table.py` + generator (single-sourced) | kdp-clients |
 | 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
@@ -70,17 +70,26 @@ demand-linked.
 Measured 2026-11-17 against `src/` (23,104 lines). The mismatch this decision
 answers is real, but it is confined to one layer: **13,424 lines of system
 services that leafOS consumes are untouched, and 3,214 lines of UI that leafOS
-subsumes are the only ones in question** — of which 988 (`app_runtime.c`) are
+subsumes are the only ones in question** — of which 988 (`app_runtime.c`) were
 already dead code.
+
+That question was answered by deletion on 2026-11-17, and the answer was not
+the plan. Three of the five files were unlinked and are gone; two are linked
+and stay. `src/*.c` is 21,311 lines, down 1,942 from 23,253. The image is
+byte-identical either way (`build/gcc-debug/ap510dl_template.bin`, SHA-256
+`55d49811…`), which is the proof that what was deleted was in no image.
 
 | fate | files | why |
 |---|---|---|
-| **Retired — leafOS draws it** | `coverflow_ui.c` (381), `transition_engine.c` (312), `default_sketch.c` (25), `player_state.c` (236) | they are a navigation model, a transition set and a fallback face; leafOS has its own (docs/SCREEN.md, the kestrel ring). Two navigation models is the mismatch, not a feature |
+| **Deleted 2026-11-17 — unlinked** | `coverflow_ui.c` (381) + `.h`, `player_state.c` (236) + `.h` | the pre-port navigation model and its track-list state machine. Neither was in any target and neither defined a `T` symbol in the legacy image or in the `AP510_UI_SOURCE=leafos` image; leafOS has its own navigation (the kestrel ring) |
+| **Deleted 2026-11-17 — unlinked** | `app_runtime.c` (988) + `.h` | the pre-port runtime, compiled by nothing, 0 `T` symbols. `app_runtime.h` was included by `src/aic3204.c` (for `app_runtime_native_mailbox()`, repointed at `system_tasks_native_mailbox()`) and by `src/cdc_protocol.c` — deleting a header three files include is a change to those files, which is why this waited for a named contract instead of a `rm` |
+| **Retained — NOT dead** | `default_sketch.c` (25) | it is the 119-byte fallback WASM module `src/ui_source_legacy.c:44` loads at boot, and it is 2 `T` symbols in the shipping image (`g_default_sketch_wasm` at `0x00449468`, `…_size` at `0x00449464`). leafOS drops the fallback face by replacing that boot step, not by deleting the bytes |
+| **Retained — NOT dead** | `transition_engine.c` (312) | it is compiled into four host test targets (`test_transition_engine`, `test_mixtape_sequencer`, `test_cdc_mixtape`, `test_cdc_protocol` — `tests/host/CMakeLists.txt:566,584,597,617`) because `src/mixtape_sequencer.h:30` includes `src/transition_engine.h`. It is in no firmware target. Deleting it means retiring `mixtape_sequencer` in the same change |
 | **Retired — leafOS owns text** | `kin_font.c` (197) | a baked font8x5 5x7 face; leafOS's MSDF sampler is the text authority. It survives only if a KDP client still needs that exact table |
 | **Rewired, not deleted** | `display_service.c` (625) | it is the draw→KDP bridge and the panel seam. Its canvas verbs go; its KDP half stays, fed by leafOS (`lk_sketch_frame`, or a palette blit) |
 | **Rewired, not deleted** | `wasm_engine.c` (719) | stays as the WAMR host; its sketch API becomes leafOS's verbs and `platform/wasm/player_api.h` is superseded |
-| **Deleted (already dead)** | `app_runtime.c` (988) | compiled by nothing; `app_runtime.h` is still included by three files, which is why it has to be a real deletion and not a `rm` |
-| **Judged at the port** | `track_list.c` (77), `cover_art.c` (228) | the catalog→rows adapter and the art loader may be exactly what leafOS's browse/playlist readers want under another name — decide by reading the callers, not the filename |
+| **Judged at the port** | `cover_art.c` (228) | the art loader may be exactly what leafOS's browse/playlist readers want under another name — decide by reading the callers, not the filename |
+| **Gone with KINCAT (052aaa5)** | `track_list.c` (77) | the catalog→rows adapter addressed the KINCAT catalog format, which the dialect retirement deleted. It is not "judged at the port" any more: there is no row store for it to read |
 | **Kept untouched** | audio, storage, catalog, mixtape, BLE, USB, KDP transport, panic, debug (13,424) | they are services. leafOS has no opinion about a codec |
 
 ONE TRAP, named because it is the expensive kind: **the FreeRTOS task topology
@@ -122,11 +131,11 @@ continuing with partially initialized state.
   with an inert stub, so the override is what reaches the formatter at all. Its
   name and its header comment are stale; the shim moves into `debug.c` when the
   file is retired (see [CONSOLIDATION-2026-11-09](CONSOLIDATION-2026-11-09.md)).
-- **Runtime: `leafos` is the core.** Both `creative_runtime` (live here) and
-  `app_runtime` (the KIN-v2 line's) are superseded in principle and stay in the
-  tree until a leafOS port boots on the device. `src/main.c` starts exactly one
-  of them — `creative_runtime_start()` after `storage_boot()`/`assets_boot()` —
-  and `app_runtime_start()` is not called and not in the firmware target.
+- **Runtime: `leafos` is the core.** `creative_runtime` (live here) is
+  superseded in principle and stays in the tree until a leafOS port boots on the
+  device; `app_runtime` (the KIN-v2 line's) was deleted 2026-11-17, so the tree
+  can no longer boot two runtimes. `src/main.c` starts exactly one thing —
+  `creative_runtime_start()` after `storage_boot()`/`assets_boot()`.
 
 ## Application sources
 
@@ -134,7 +143,6 @@ continuing with partially initialized state.
 | --- | --- |
 | `src/main.c` | Runtime initialization, diagnostic output, and main loop |
 | `src/audio_cmd_aot_smoke.c` | heliaAOT audio_cmd golden-data boot check |
-| `src/app_runtime.c` | FreeRTOS task ownership and service startup |
 | `src/wasm_engine.c` | Fixed-arena WAMR integration and rollback-safe hot reload |
 | `src/display_service.c` | NemaGFX/software rendering and mirror seam |
 | `src/native_mailbox.c` | Bounded ISR-to-task event transport |
@@ -142,7 +150,7 @@ continuing with partially initialized state.
 | `src/audio_player.c` | Player state machine and sample delivery |
 | `src/ble_peripheral.c` | BLE host wiring, GATT, KDP mirror |
 | `src/bond_store.c` | Persistent bond journal in MRAM |
-| `src/cdc_protocol.c` | Line-based USB CDC protocol (PUT/DEL/LIST/...) |
+| `src/cdc_protocol.c` | Line-based USB CDC protocol: transport and playback surface (PING/INFO/STORAGE/STATUS/PLAY/PAUSE/STOP/NEXT/PREV/SEEK/VOLUME) plus the MIXTAPE-* layer. The KINCAT catalog commands (PUT/DEL/LIST/GET/TRACKS/COUNT/SCAN) were retired with the dialect in 052aaa5 |
 | `src/usb_msc.c` | eMMC as USB mass-storage drive |
 | `src/library_manager.c` | Fixed-size song metadata index |
 | `src/cmsis_nn_smoke.c` | Small real CMSIS-NN operation used for device validation |
@@ -154,7 +162,6 @@ continuing with partially initialized state.
 | `src/debug.c` | Consolidated debug output: `printf()` → SEGGER RTT channel 0 |
 | `src/segger_rtt.c` | Minimal SEGGER RTT control-block + buffer implementation |
 | `src/creative_runtime.c` | The live application runtime (superseded by leafOS in principle; kept until a port boots) |
-| `src/app_runtime.c` | The KIN-v2 line's application runtime, consolidated in and NOT started (superseded; kept) |
 | `src/ble_peripheral.c` | The Cordio BLE host wiring (SUPERSEDED by `src/ble_mini_host.c`; kept) |
 | `src/ble_mini_host.c` | miniBLE host: the decided TRANSPORT slot (GATT, SMP, KDP mirror) |
 

@@ -503,8 +503,8 @@ else()
         # `library` tasks, which creative_runtime_start() used to do itself
         # (src/system_tasks.h) — the same work, in the same order, in one place.
         # The `library` task also runs the USB medium-ownership handshake
-        # (usb_medium_service), which used to live in the code no target
-        # compiles (src/app_runtime.c).
+        # (usb_medium_service), which used to live in the pre-port runtime that
+        # no target compiled (src/app_runtime.c, deleted 2026-11-17).
         src/system_tasks.c
         src/wasm_engine.c
         # ------------------------------------------------------------------

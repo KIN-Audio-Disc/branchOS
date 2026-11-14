@@ -19,8 +19,6 @@
 #include "audio_player.h"
 #include "usb_cdc.h"
 
-#include "app_runtime.h"
-
 /* ---- usb_cdc capture ---- */
 
 #define CDC_CAPTURE_MAX 4096
@@ -135,7 +133,9 @@ bool fs_storage_ready(void) {
     return false;
 }
 
-/* ---- app_runtime stubs ---- */
+/* ---- mixtape playback stubs (the two app_runtime_* symbols cdc_protocol.c
+ * calls; the file that used to define them, src/app_runtime.c, was deleted
+ * 2026-11-17) ---- */
 
 static int s_mixtape_play_calls;
 static int s_mixtape_stop_calls;
