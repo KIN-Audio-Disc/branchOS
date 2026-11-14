@@ -87,7 +87,9 @@ jobs:
           echo "nsx.lock pins neuralspotx==$version"
           python3 -m venv .nsx-venv
           .nsx-venv/bin/pip install --quiet --disable-pip-version-check "neuralspotx==$version"
-          .nsx-venv/bin/nsx -v
+          # `nsx -v` alone is an argparse error (no subcommand), so the version
+          # evidence comes from pip, which prints it without a subcommand.
+          .nsx-venv/bin/pip show neuralspotx | sed -n "1,2p"
           .nsx-venv/bin/nsx sync
           .nsx-venv/bin/nsx sync --frozen
           # The artefact configure actually reads: a missing module must fail here,
