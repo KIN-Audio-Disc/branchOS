@@ -34,7 +34,7 @@ jobs:
             /opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
             ~/.cache/uv
             build
-          key: firmware-${{ runner.os }}-${{ hashFiles('src/**', 'ports/**', 'cmake/**', 'Makefile', 'CMakeLists.txt') }}
+          key: firmware-${{ runner.os }}-${{ hashFiles('src/**', 'ports/**', 'cmake/**', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml', 'patches/**') }}
           restore-keys: |
             firmware-${{ runner.os }}-
 
@@ -95,6 +95,24 @@ jobs:
           # The artefact configure actually reads: a missing module must fail here,
           # by name, rather than 200 lines later inside CMake.
           test -s modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld
+
+      # The SECOND provisioning gap, and it is a real defect rather than a missing
+      # step: cmake/Bluetooth.cmake needs the Apollo510L transport snapshot, which
+      # tools/sync_ble_deps.py fetches from the public AmbiqAI/neuralSPOT at a
+      # pinned revision and then patches. Run from a clean clone that fetch
+      # succeeds and the PATCH does not — `git apply --check` reports "corrupt
+      # patch at patches/ble/neuralspot-ap510l-baremetal.patch:73" (bad hunk
+      # counts), and with --recount it reports a hunk whose context is not in the
+      # pinned revision (`ipc_rpmsg_static_vrings.c:189`), whose pre-image blobs
+      # are absent from that history too. So the patches were generated against a
+      # different neuralSPOT snapshot. It passes on the machine this was written
+      # on only because modules/neuralspot-ble-sdk is gitignored and already
+      # patched there, so patches_applied() short-circuits and the patch file is
+      # never exercised. This step is where that has to be visible: fixing the
+      # patch chain is what turns the BLE leg green, and no amount of CI wiring
+      # can substitute for it.
+      - name: Provision the Apollo510L BLE transport snapshot
+        run: python3 tools/sync_ble_deps.py
 
       - name: Run the complete quality gate
         run: make ci
