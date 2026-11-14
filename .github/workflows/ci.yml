@@ -65,6 +65,35 @@ jobs:
       - name: Validate host tools
         run: python3 tools/check_versions.py --dev-tools
 
+      # THE REGISTRY MODULES ARE GITIGNORED ON PURPOSE, and this is the step that
+      # puts them back. modules/.gitignore says it: "Registry modules are
+      # re-acquired by `nsx sync`". nsx.lock is the pin — url, commit and
+      # content_hash per module — and the tree under modules/ is a cache of it,
+      # not a source. Without this, configure dies at CMakeLists.txt:282 reading
+      # a linker script out of modules/nsx-ambiq-sdk, which is red for a reason
+      # that has nothing to do with the change being tested: measured 2026-11-14,
+      # a fresh clone + `nsx sync` + `cmake --preset gcc-debug` configures and
+      # builds the image, with no credentials (the SDK is a PUBLIC repo,
+      # github.com/AmbiqAI/nsx-ambiq-sdk at the commit the lock names).
+      #
+      # The tool version comes from nsx.lock's own nsx_tool.version rather than
+      # being restated here, so a lock bumped without this file still installs
+      # the right tool. `--frozen` afterwards turns the step into a gate: if
+      # nsx.yml and nsx.lock disagree, the sync silently corrects the tree and
+      # the second call fails loudly instead of the build passing on drift.
+      - name: Provision the registry modules from nsx.lock
+        run: |
+          version=$(python3 -c "import re,sys; m=re.search(r'^\s+version:\s*([0-9][^\s]*)\s*$', open('nsx.lock').read(), re.M); print(m.group(1)) if m else sys.exit('nsx.lock names no nsx_tool.version')")
+          echo "nsx.lock pins neuralspotx==$version"
+          python3 -m venv .nsx-venv
+          .nsx-venv/bin/pip install --quiet --disable-pip-version-check "neuralspotx==$version"
+          .nsx-venv/bin/nsx -v
+          .nsx-venv/bin/nsx sync
+          .nsx-venv/bin/nsx sync --frozen
+          # The artefact configure actually reads: a missing module must fail here,
+          # by name, rather than 200 lines later inside CMake.
+          test -s modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld
+
       - name: Run the complete quality gate
         run: make ci
 
