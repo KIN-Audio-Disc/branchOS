@@ -82,10 +82,14 @@ are **1,589 lines net** — 1,605 of `.c` gone, 16 added where `aic3204.c` and
 earlier "down 1,942 from 23,253" figure spanned the KINCAT retirement as well
 and could not be reproduced from any single parent, so it is replaced by the
 measured pair.) The image is byte-identical either way
-(`build/gcc-debug/ap510dl_template.bin`, SHA-256 `55d49811…`), which is the
-proof that what was deleted was in no image — measured on a machine that can
-build the ARM target, not re-verified by the host gate, which compiles none of
-these files.
+(`build/gcc-debug/ap510dl_template.bin`, 242,456 B, SHA-256 `55d49811…`), which is
+the proof that what was deleted was in no image. **Re-verified 2026-11-14** by a
+clean cross build (`rm -rf build/gcc-debug && make build`, arm-none-eabi-gcc
+15.2.1, 136 targets): the resulting `.bin` hashes to
+`55d498116fc260265ad7f589fd4d418417f59b842a3d0539732b9881c6574a76`, the same
+value the pre-retirement image had. The host gate cannot make this measurement
+— it compiles none of these files — and CI cannot either while it lacks the
+proprietary SDK, so this number is evidence from a machine that has one.
 
 | fate | files | why |
 |---|---|---|
