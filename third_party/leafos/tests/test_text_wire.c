@@ -259,13 +259,13 @@ static int count_op(const wire_op *ops, int n, uint8_t op) {
 
 /* Is the frame's END_FRAME CRC the CRC of the body between the header and it? */
 static int crc_ok(const uint8_t *frame, size_t len) {
-  const wire_op ops[64];
+  wire_op ops[64];
   int n;
   if (len < (size_t)WIRE_HEADER + 3u)
     return 0;
   if (frame[len - 3u] != (uint8_t)GFX_OP_END_FRAME)
     return 0;
-  n = decode(frame, len, (wire_op *)ops, 64);
+  n = decode(frame, len, ops, 64);
   if (n <= 0)
     return 0;
   return rd_u16(frame + len - 2u) == crc16(frame + WIRE_HEADER, len - 3u - WIRE_HEADER);
@@ -518,7 +518,7 @@ static void gate_execute(void) {
           (unsigned)r.first_skipped_opcode);
     CHECK(r.first_skipped_reason != 0 &&
               strstr(r.first_skipped_reason, "size") != 0 &&
-              strstr(r.first_skipped_reason, "scaled text") != 0,
+              strstr(r.first_skipped_reason, "engine verb") != 0,
           "refused BY NAME, for its size (got %s)",
           r.first_skipped_reason != 0 ? r.first_skipped_reason : "(null)");
   }

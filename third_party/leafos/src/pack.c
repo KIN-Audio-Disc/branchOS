@@ -14,23 +14,28 @@
  * outside [0, len), so a short window is a named refusal at mount, never a
  * read of a neighbour's bytes.
  *
- * ONE DECODE SCRATCH. pica_release_art_at copies a whole artefact (a
- * medallion is 61,952 B — five times the arena's free headroom), so the bytes
- * land in g_art, a module-static buffer that is NOT state: pica fills it
- * immediately before the code that reads it, every refusal path returns
- * before a single byte of it is looked at, and no entry point hands a pointer
- * into it to anyone. Two cores in one process therefore cannot observe each
- * other through it — the determinism rule (AGENTS.md §2) is about state, and
- * the mount itself lives per-core in the arena tail (leafos_core.h
- * lk_pack_mem), exactly like the medallion snapshot.
+ * ONE DECODE SCRATCH, ONE TILE. pica_release_art_at copies a whole artefact
+ * into the buffer it is handed, so the TILE (52x52 RGB444 = 5,408 B) lands in
+ * g_art, a module-static buffer that is NOT state: pica fills it immediately
+ * before the code that reads it, every refusal path returns before a single
+ * byte of it is looked at, and no entry point hands a pointer into it to
+ * anyone. The MEDALLION (61,952 B — five times the arena's free headroom) is
+ * NOT copied here: it is read straight into the arena's own medallion
+ * snapshot, which is where the reader wants those bytes anyway, so the one
+ * surface the art is painted from is also the surface pica fills. Two cores
+ * in one process therefore cannot observe each other through either buffer —
+ * the determinism rule (AGENTS.md §2) is about state, and both the mount and
+ * the snapshot live per-core in the arena (leafos_core.h lk_med_small,
+ * lk_pack_mem).
  *
  * DITHER AT BLIT, ONCE. The wire is RGB444, undithered, `(r << 8) | (g << 4) |
  * b` as u16 LE (pica/docs/FORMAT_V2.md §7.5, docs/ART.md). The tile is
  * quantised per pixel with the frame writer's own ordered dither
  * (lk_color_quant_px) at its PANEL coordinate, so the pattern is the frame's,
- * not the pack's. The medallion is COPIED into the medallion snapshot at its
+ * not the pack's. The medallion's wire bytes ARE the medallion snapshot at its
  * own 176x176 resolution, undithered and at the wire's own RGB444 — one
- * snapshot format, one sampler — and radial.c lk_radial_blit_medallion
+ * snapshot format, one sampler, and not one pixel re-encoded on the way in —
+ * and radial.c lk_radial_blit_medallion
  * quantises it at the DESTINATION pixel after the inverse rotation, so the
  * Bayer phase is the panel's there too (the host-bound cover takes the same
  * path: draw.c lk_cover_resample stores RGB444, the same walk dithers).
@@ -102,11 +107,22 @@ _Static_assert((int)LK_QUEUE_REPEAT_ALL == (int)WEAVER_REPEAT_ALL,
 _Static_assert((int)LK_QUEUE_REPEAT_ONE == (int)WEAVER_REPEAT_ONE,
                "pack: repeat ONE is weaver's");
 
-/* The decode scratch: one MEDALLION artefact, the largest thing the reader
- * will ever copy for us. Not state (see the header comment). */
-#define LK_PACK_ART_SCRATCH ((uint32_t)2u * PICA_ART_MEDALLION_PX * \
-                             PICA_ART_MEDALLION_PX)
+/* The decode scratch: one TILE artefact, the largest thing the reader now
+ * copies into a module buffer. The MEDALLION has no buffer here — it is read
+ * into the arena snapshot it is painted from (snapshot_load). Not state (see
+ * the header comment). */
+#define LK_PACK_ART_SCRATCH                                                      \
+  ((uint32_t)2u * PICA_ART_TILE_PX * PICA_ART_TILE_PX)
 static uint8_t g_art[LK_PACK_ART_SCRATCH];
+
+/* The cap is the scratch itself: one 52x52 RGB444 tile and not a byte more,
+ * so a pack whose TILE is larger is refused by pica (PICA_ERR_SMALL) before a
+ * byte is written rather than overrunning the buffer — the cell refuses it a
+ * line later anyway (no scaler, FORMAT_V2 §8), and both answers are "the
+ * placeholder draws". */
+_Static_assert(LK_PACK_ART_SCRATCH == (uint32_t)(2u * LK_BROWSE_TILE_PX *
+                                                 LK_BROWSE_TILE_PX),
+               "g_art is exactly one grid cell's tile");
 
 /* The mount's candidate: built here, validated, then copied into the core.
  * Static for the same reason as g_art, and it is never read on a refusal. */
@@ -407,24 +423,31 @@ static int enumerate_releases(lk_pack_state *st) {
 
 /* Load the current release's MEDALLION into the medallion snapshot: the wire's
  * RGB444 texels, stored UNDITHERED. The wire is already RGB444 and undithered
- * (docs/ART.md, pica FORMAT_V2 §7.5) and the snapshot is now the same format at
- * the same 176x176, so this is a format-preserving COPY, not a quantise: the
- * expansion stays lk_image_at's (nibble * 17, byte order and all) and the store
- * is lk_image_put's nearest-representable write, which for a value at()
- * produced is the same value. The dither is radial.c lk_radial_blit_medallion's,
- * applied at the DESTINATION pixel after the inverse rotation — the same rule
- * lk_cover_resample's snapshot gets (draw.c), because a rotation HAS
- * destination coordinates and a Bayer phase fixed to the art would turn with
- * the disc. One snapshot format, one quantiser, moved. */
+ * (docs/ART.md, pica FORMAT_V2 §7.5) and the snapshot is that same format at
+ * that same 176x176, so the artefact lands in the snapshot as a BYTE COPY —
+ * pica_release_art_at writes the payload straight into the buffer it is handed
+ * and this verb hands it the snapshot, so no pixel is expanded and re-quantised
+ * on the way in. That is lossless because put(at(v)) == v for every RGB444
+ * value (tests/test_image.c proves it over all 4,096), which is why no
+ * conversion belongs on this path at all. The dither is radial.c
+ * lk_radial_blit_medallion's, applied at the DESTINATION pixel after the
+ * inverse rotation — the same rule lk_cover_resample's snapshot gets (draw.c),
+ * because a rotation HAS destination coordinates and a Bayer phase fixed to
+ * the art would turn with the disc. One snapshot format, one quantiser, moved.
+ *
+ * THE SIZE IS ASKED FOR BEFORE THE BYTES. pica answers a size query with the
+ * geometry and not one pixel byte (pica/src/art.c), so an artefact that is not
+ * 176x176 is refused before the read that would write it — and the refusals
+ * that can still happen afterwards (cap, bounds, io) are all taken before the
+ * payload is copied. med_live stays 0 whatever happens, so the centre falls
+ * back to the host-bound cover and then to the placeholder disc, never to art
+ * this verb half-wrote. */
 static void snapshot_load(lk_core *c) {
   lk_pack_state *st = P(c);
   uint8_t *dst;
   uint16_t w = 0;
   uint16_t h = 0;
   uint16_t fmt = 0;
-  lk_image img;
-  lk_image_mut snap;
-  uint32_t u, v;
   int32_t cur;
 
   if (st == 0 || st->live == 0)
@@ -437,29 +460,19 @@ static void snapshot_load(lk_core *c) {
   dst = lk_med_small(c);
   if (dst == 0)
     return;
-  if (lk_pack_art(c, cur, LK_PACK_ART_MEDALLION, g_art, LK_PACK_ART_SCRATCH, &w,
-                  &h, &fmt) != LK_PACK_OK) {
-    /* No art for this release (or an unreadable one): the centre falls back
-     * to the host-bound cover, then to the placeholder disc. Never garbage. */
-    return;
-  }
+  if (lk_pack_art(c, cur, LK_PACK_ART_MEDALLION, 0, 0u, &w, &h, &fmt) !=
+      LK_PACK_OK)
+    return; /* no art for this release (or an unreadable one): the centre falls
+             * back to the host-bound cover, then to the placeholder disc */
   if (w != (uint16_t)LK_MEDALLION_D || h != (uint16_t)LK_MEDALLION_D)
     return; /* no scaler in this tree: a size that is not 176x176 is not drawn */
   (void)fmt; /* the artefact is RGB444 by the pack's own contract (test_image
-              * gate (a) reads the fmt it returns); the copy below is that
-              * format's, and a second format here is what the header forbids */
-  img = lk_image_new(g_art, (int)LK_MEDALLION_D, (int)LK_MEDALLION_D,
-                     LK_FMT_RGB444, 0);
-  snap = lk_image_mut_new(dst, (int)LK_MEDALLION_D, (int)LK_MEDALLION_D,
-                          LK_FMT_RGB444, 0);
-  if (img.px == 0 || snap.px == 0)
-    return;
-  for (v = 0; v < (uint32_t)LK_MEDALLION_D; v++) {
-    for (u = 0; u < (uint32_t)LK_MEDALLION_D; u++) {
-      (void)lk_image_put(&snap, (int)u, (int)v,
-                         lk_image_at(img, (int)u, (int)v));
-    }
-  }
+              * gate (a) reads the fmt it returns, and pica refuses any other),
+              * and the bytes below are that format's */
+  if (lk_pack_art(c, cur, LK_PACK_ART_MEDALLION, dst,
+                  (uint32_t)LK_MEDALLION_SMALL_BYTES, &w, &h, &fmt) !=
+      LK_PACK_OK)
+    return; /* a refused read wrote nothing: med_live stays 0 (see above) */
   st->med_live = 1;
 }
 

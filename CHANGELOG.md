@@ -2,6 +2,23 @@
 
 ### Changed
 
+- **Pinned `leafos` moves to `v0.12.25` (`676e5c8`), frame-neutral.**
+  `third_party/leafos/` is re-vendored from tag `v0.12.25` (168 files, manifest
+  sha256 `a31c3bf5efe25057c0d549b58d80912e5e91c2ad208f79429b363bcc138d34fe`,
+  was `08fff83` / `e2318b46` at `v0.12.24`) and the pin moved in
+  `tools/check_pins.py`, the one place that holds the identity. In that commit
+  `pack.c`'s `snapshot_load` stops copying the 176×176 medallion through 30,976
+  `lk_image_at` → `lk_image_put` round-trips — `pica` writes straight into the
+  arena snapshot `radial.c` rotates — and the module-static art scratch shrinks
+  from a medallion (61,952 B) to one 52×52 tile (5,408 B), i.e. −56,544 B of
+  bss. No pixel moves, so no golden in this repository was re-baselined: the
+  host gate is 57/57 and `tools/check_generated.py` still finds all four
+  copied artefacts (`src/kdp_protocol_table.inc`, `platform/wasm/player_api.h`,
+  both conformance vectors) byte-identical to the pin. The same edit restates
+  the `kin-engines` row of [docs/PINS.md](docs/PINS.md), which had gone stale
+  on the `4736769` pin, and that pin now matches the gitlink inside `leafos`
+  again.
+
 - **The two template lines are consolidated in one tree.** The KIN-v2 template
   line (`61d9114`) is merged into this line under the decided architecture — the
   template is the platform that supplies ports to `leafos`, with `kin-engines`

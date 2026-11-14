@@ -1335,7 +1335,19 @@ static void uppercase_scalar(char *b, int len) {
 
 int lk_radial_initial(const lk_radial_t *r, int item,
                       char out[LK_RADIAL_INITIAL_MAX]) {
-  char buf[4];
+  /* ZEROED because first_scalar writes only the bytes it decoded and this
+   * function copies all four out: with a 1-byte scalar, buf[1..3] were
+   * uninitialized stack read into out[]. GCC only reports it at -O3
+   * (-Wmaybe-uninitialized), which is how the firmware builds this file and
+   * how leafos's own gate never did.
+   *
+   * Measured 2026-11-17, and the first draft of this comment was wrong about
+   * it. The garbage DID reach pixels: HOME's frame 1 hashes 5212df86… before
+   * this line and 1cc201b9… after (nonzero frame bytes 26,326 -> 14,153), so
+   * the index glyph was rendering stack contents. No committed golden moved —
+   * the 14 pinned frames do not cover that frame — which is exactly why it
+   * survived: a scene nobody pinned was the only one drawing it. */
+  char buf[4] = {0};
   int len = 0;
   if (r == 0 || out == 0)
     return 0;

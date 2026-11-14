@@ -28,10 +28,12 @@
  * (pica/include/pica/pica.h, "release art"); this core applies the frame
  * writer's ONE ordered dither (lk_color_quant_px, the same Bayer matrix and
  * exact-level snap c_quantize_frame uses) at the destination pixel. The tile
- * is quantised at panel coordinates as it is blitted; the medallion is
- * quantised once into the medallion snapshot at its own 176x176 resolution,
- * exactly like the host-bound cover (draw.c lk_cover_resample), and the
- * end-of-frame pass then snaps its exact levels through.
+ * is quantised at panel coordinates as it is blitted; the medallion's wire
+ * bytes ARE the medallion snapshot, written there unconverted, and radial.c
+ * lk_radial_blit_medallion dithers them at the destination pixel after the
+ * inverse rotation — the same rule the host-bound cover's snapshot gets
+ * (draw.c lk_cover_resample), and the end-of-frame pass then snaps its exact
+ * levels through.
  *
  * REFUSALS ARE NAMED. Every mount failure returns one of the LK_PACK_ERR_*
  * codes below, whose text lk_pack_status_name() prints and the panel shows
@@ -43,12 +45,14 @@
  * DETERMINISM. The pack state is per-core, in the arena TAIL past the
  * medallion snapshot (leafos_core.h lk_pack_mem), never a file-scope static:
  * two cores in one process cannot share a mount (AGENTS.md §2). src/pack.c
- * owns one decode SCRATCH (a 176x176 RGB444 artefact = 61,952 B), which is a
- * buffer, not state: pica fills it immediately before the frame that reads
- * it, it is never read after a refusal, and no entry point returns a pointer
- * into it. It cannot live in the arena — a medallion artefact is five times
- * the arena's free headroom — so it is module bss, below
- * lk_wasm_heap_base() where the host writes packs.
+ * owns one decode SCRATCH (a 52x52 RGB444 TILE = 5,408 B), which is a buffer,
+ * not state: pica fills it immediately before the frame that reads it, it is
+ * never read after a refusal, and no entry point returns a pointer into it. A
+ * MEDALLION artefact is not buffered here at all — 61,952 B is five times the
+ * arena's free headroom, so the reader writes it straight into the arena's own
+ * medallion snapshot (leafos_core.h lk_med_small), the surface the rotation
+ * paints from. The tile scratch is module bss, below lk_wasm_heap_base() where
+ * the host writes packs.
  *
  * INTEGER ONLY, no heap, no float, no RNG, no clock (AGENTS.md §2).
  */
@@ -312,8 +316,8 @@ int lk_pack_medallion_ready(const struct lk_core *c);
 
 /* One tick's worth of pack housekeeping: if the current release moved, reload
  * the medallion snapshot. Called once per tick from lk_tick (src/tick.c) — a
- * frame must stay a pure function of state (AGENTS.md §2 D5), so the copy
- * happens in the tick, never in a draw body. A no-op with no mount. */
+ * frame must stay a pure function of state (AGENTS.md §2 D5), so the snapshot
+ * is loaded in the tick, never in a draw body. A no-op with no mount. */
 void lk_pack_tick(struct lk_core *c);
 
 /* Zero the mount's arena region and park it UNMOUNTED. Called once by lk_init

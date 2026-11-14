@@ -75,8 +75,8 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="08fff83b41cc685d30b42de505bc2ca5158c30a3",
-        tag="v0.12.24",
+        commit="676e5c83fffc8ffa2003649ea3cfc186d912cc52",
+        tag="v0.12.25",
         vendored="third_party/leafos",
     ),
     Pin(

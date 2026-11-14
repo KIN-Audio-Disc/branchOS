@@ -372,6 +372,74 @@ static int gate_mount(void) {
         "image)");
   CHECK(reads < g_pack_len / 8u, "and it is nowhere near the whole pack");
 
+  /* THE SNAPSHOT IS THE WIRE ARTEFACT, BYTE FOR BYTE, AND NO PER-PIXEL
+   * QUANTISE PUT IT THERE. Two measurements, because either alone is cheap to
+   * satisfy the wrong way:
+   *
+   *   BYTES  the surface the centre rotates is byte-identical to the MEDALLION
+   *          pica hands out for the current release. A dithered or
+   *          pre-quantised intermediate, or an expand-and-store pass that
+   *          moved one bit, differs here at once.
+   *   COST   the reload that fills it serves one artefact's worth of window
+   *          bytes — the 61,952 B of texels plus the descriptor and the size
+   *          query in front of them — so the bytes arrive in ONE read rather
+   *          than as 30,976 per-pixel visits.
+   *
+   * The third leg is a SOURCE claim (adoption_source_check): snapshot_load's
+   * body carries no lk_color_quant_px, no lk_image_put and no lk_image_at, so
+   * there is no second pass for the byte compare above to miss. */
+  {
+    static uint8_t wire[(size_t)LK_MEDALLION_SMALL_BYTES];
+    const uint8_t *snap = lk_med_small(c);
+    uint16_t aw = 0;
+    uint16_t ah = 0;
+    uint16_t afmt = 0;
+    uint32_t before;
+    uint32_t cost;
+    int32_t cur = lk_pack_current(c);
+    int32_t moved;
+    char msg[192];
+
+    CHECK(lk_pack_medallion_ready(c) == 1,
+          "the mount armed the medallion snapshot for the current release");
+    CHECK(lk_pack_art(c, cur, LK_PACK_ART_MEDALLION, wire,
+                      (uint32_t)sizeof(wire), &aw, &ah, &afmt) == LK_PACK_OK &&
+              aw == (uint16_t)LK_MEDALLION_D &&
+              ah == (uint16_t)LK_MEDALLION_D && afmt == 1u,
+          "the wire MEDALLION is 176x176 RGB444 (the size the snapshot holds)");
+    snprintf(msg, sizeof(msg),
+             "and the medallion snapshot is BYTE-IDENTICAL to the wire "
+             "artefact: 61,952 bytes copied, not 30,976 pixels re-encoded "
+             "(differing bytes: %d)",
+             memcmp(snap, wire, sizeof(wire)));
+    CHECK(memcmp(snap, wire, sizeof(wire)) == 0, msg);
+
+    /* One reload, measured: move the selection, let the tick load it, and put
+     * the selection back so the rest of this gate reads the state it expects. */
+    before = lk_pack_art_reads(c);
+    lk_browse_set(&c->browse, cur == 0 ? 1 : 0);
+    lk_pack_tick(c);
+    cost = lk_pack_art_reads(c) - before;
+    moved = lk_pack_current(c);
+    printf("PACK snapshot_reload_reads=%u current=%d of=%d\n", cost,
+           (int)moved, (int)cur);
+    CHECK(moved != cur, "the tick moved the current release");
+    CHECK(lk_pack_medallion_ready(c) == 1,
+          "and armed the new release's medallion");
+    snprintf(msg, sizeof(msg),
+             "the reload served ONE artefact (%u B for a %u B artefact, "
+             "descriptor included): no per-pixel pass over the window",
+             cost, (unsigned)LK_MEDALLION_SMALL_BYTES);
+    CHECK(cost >= (uint32_t)LK_MEDALLION_SMALL_BYTES &&
+              cost <= (uint32_t)LK_MEDALLION_SMALL_BYTES + 1024u,
+          msg);
+    lk_browse_set(&c->browse, cur);
+    lk_pack_tick(c);
+    CHECK(lk_pack_medallion_ready(c) == 1 && lk_pack_current(c) == cur,
+          "and the selection is back on the original release with its "
+          "medallion armed");
+  }
+
   for (i = 0; i < (int)PACK_RELEASES_EXPECTED; i++) {
     int32_t id = lk_pack_release_id(c, i);
     CHECK(id > 0, "every release has a positive id");
@@ -657,8 +725,19 @@ static int adoption_source_check(void) {
 
   CHECK(fn_body(src, "static void snapshot_load(", body, sizeof(body)),
         "src/pack.c still defines snapshot_load");
-  CHECK(strstr(body, "lk_image_at(") != 0 && strstr(body, "g_art[") == 0,
-        "the MEDALLION snapshot expands the wire through lk_image_at");
+  /* THE SNAPSHOT IS THE WIRE'S BYTES, and the SOURCE half of that claim: the
+   * medallion is read into the snapshot itself (no module buffer, no
+   * expand-and-store pass), so there is no per-pixel quantiser on the mount
+   * path to drift from the wire — the byte equality is measured in
+   * gate_mount. */
+  CHECK(strstr(body, "lk_med_small(") != 0 && strstr(body, "g_art") == 0,
+        "the MEDALLION is read into the arena snapshot, not into a module "
+        "buffer");
+  CHECK(strstr(body, "lk_color_quant_px") == 0 &&
+            strstr(body, "lk_image_put(") == 0 &&
+            strstr(body, "lk_image_at(") == 0,
+        "and NO per-pixel quantise, store or expand runs on the mount path: "
+        "the artefact lands as pica copied it");
 
   CHECK(fn_body(src, "int lk_pack_draw_medallion(", body, sizeof(body)),
         "src/pack.c still defines lk_pack_draw_medallion");

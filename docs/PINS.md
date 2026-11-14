@@ -6,11 +6,11 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.12.24`, commit `08fff83b41cc685d30b42de505bc2ca5158c30a3` | 168 | `e2318b465d215d52679d3c9bdbc69a62e17aa8bc71f75774d016b048bdac1732` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged, commit `73564e50021d2f8fcab8e5d83d0611d7959690f7` | 406 | `6cf0c05b4082a874261f1992a070b98d96c8b7d264cd8b51891d623691edd3df` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.12.25`, commit `676e5c83fffc8ffa2003649ea3cfc186d912cc52` | 168 | `a31c3bf5efe25057c0d549b58d80912e5e91c2ad208f79429b363bcc138d34fe` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged, commit `473676993637b2649ccb63e6237da27d7ef5aa01` | 406 | `4c89b4095930ad38a968d9cd73f457e7fed56e60c38a3b33875a2c9206b82d91` |
 
-Tracked size: 13,005,321 bytes (12.40 MiB) — leafos 4,214,273, kin-engines
-8,791,048. `kin-engines` has ten engine directories (`gyrfalcon`, `nautilus`,
+Tracked size: 13,015,245 bytes (12.41 MiB) — leafos 4,222,584, kin-engines
+8,792,661. `kin-engines` has ten engine directories (`gyrfalcon`, `nautilus`,
 `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`, `pica`,
 `arachnid`) and only some are reachable from leafos, but the whole *tracked*
 tree is well under the point where a subset would be worth the divergence, so
@@ -19,7 +19,7 @@ repository, and a subset would mean a manifest that no longer answers "is this
 the commit?".
 
 `leafos` records `kin-engines` as a submodule at `third_party/kin-engines`
-pinned to `73564e5` — the same commit vendored here. That gitlink is *not*
+pinned to `4736769` — the same commit vendored here. That gitlink is *not*
 materialised inside the leafos tree (it would duplicate 8.4 MiB); `check_pins.py`
 skips gitlinks, and the two trees sit side by side instead.
 

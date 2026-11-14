@@ -44,12 +44,16 @@ set(CMAKE_OBJCOPY      "${_ARM_OBJCOPY}" CACHE FILEPATH "" FORCE)
 
 # Apollo510 = Cortex-M55 with MVE and FPv5. The device build pins the same core flags;
 # a core compiled with different ones would be a different program.
-# -D_DEFAULT_SOURCE is not incidental: with -ffreestanding, newlib hides M_PI, and
-# nautilus (third_party/kin-engines/nautilus/src/nt_ring.c:28) uses it. The device
-# build's toolchain gets it from the SDK's own flags; this preset must not be the odd
-# one out, or "the core compiles for the target" would be false for a reason nobody
-# would guess from the error ("M_PI undeclared" reads like a missing include).
-set(_LEAFOS_ARM_FLAGS "-mcpu=cortex-m55 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -ffreestanding -D_DEFAULT_SOURCE")
+#
+# No -D_DEFAULT_SOURCE. This preset carried one until the nt_ring.c PI-constant fix
+# in kin-engines, so newlib would expose M_PI for nautilus/src/nt_ring.c:28 under -ffreestanding, and the comment
+# claimed "the device build's toolchain gets it from the SDK's own flags" — it does not:
+# no AP510DL_TEMPLATE or AmbiqSDK file defines _DEFAULT_SOURCE. That claim is why the
+# ring's non-compile looked like an open design decision for a session. The pin now
+# defines its own PI constant, so strict ANSI is what this preset compiles under, which
+# is also the only way the flag would not be hiding a real hosted-C-library dependency
+# in a freestanding build.
+set(_LEAFOS_ARM_FLAGS "-mcpu=cortex-m55 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -ffreestanding")
 set(CMAKE_C_FLAGS_INIT   "${_LEAFOS_ARM_FLAGS}")
 set(CMAKE_ASM_FLAGS_INIT "${_LEAFOS_ARM_FLAGS}")
 

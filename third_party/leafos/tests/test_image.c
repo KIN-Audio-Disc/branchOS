@@ -396,6 +396,51 @@ static void gate_put_touch(void) {
           "(b) put through a NULL handle is a named argument refusal");
   }
 
+  /* THE IDENTITY, OVER EVERY VALUE THE FORMAT CAN HOLD. put(at(v)) == v is the
+   * invariant that lets a byte copy stand in for an expand-and-store pass
+   * anywhere the destination is the same RGB444 the source is — pack.c
+   * snapshot_load writes the wire's medallion into the snapshot that way, so
+   * this is that claim measured, not a comment beside it. All 4,096 words the
+   * wire can carry (`(r4 << 8) | (g4 << 4) | b4`, each nibble 0..15) are stored
+   * as their two little-endian bytes, read back through at(), written again
+   * through put(), and the bytes must come back identical. */
+  {
+    enum { ID_W = 64, ID_H = 64 };
+    static uint8_t src[2u * ID_W * ID_H];
+    static uint8_t back[2u * ID_W * ID_H];
+    lk_image idr;
+    lk_image_mut idw;
+    uint32_t v;
+    int bad = 0;
+
+    memset(src, 0, sizeof(src));
+    memset(back, 0, sizeof(back));
+    for (v = 0; v < 4096u; v++) {
+      const int px = (int)(v % ID_W);
+      const int py = (int)(v / ID_W);
+      uint8_t *p = src + ((size_t)py * (size_t)ID_W + (size_t)px) * 2u;
+      p[0] = (uint8_t)(v & 0xFFu); /* ggggbbbb */
+      p[1] = (uint8_t)((v >> 8) & 15u); /* 0000rrrr */
+    }
+    idr = lk_image_new(src, ID_W, ID_H, LK_FMT_RGB444, 0);
+    idw = lk_image_mut_new(back, ID_W, ID_H, LK_FMT_RGB444, 0);
+    for (v = 0; v < 4096u; v++) {
+      const int px = (int)(v % ID_W);
+      const int py = (int)(v / ID_W);
+      if (lk_image_put(&idw, px, py, lk_image_at(idr, px, py)) != LK_IMAGE_OK)
+        bad++;
+    }
+    CHECK(lk_image_mut_view(&idw).px == back && idr.px == src,
+          "(b) the identity's two 64x64 RGB444 surfaces bind");
+    CHECK(bad == 0, "(b) put(at(v)) is accepted for all 4,096 values (%d "
+                    "refused)",
+          bad);
+    CHECK(memcmp(src, back, sizeof(src)) == 0,
+          "(b) put(at(v)) == v BYTE FOR BYTE for every RGB444 value the wire "
+          "can carry: no pixel is re-encoded, which is why the medallion's "
+          "byte copy is lossless");
+  }
+
   /* 2 + 3. The commit. Frame line 101 is what the panel flush ships or not. */
   c_dirty_reset(&c->cc);
   CHECK(c_dirty_lines(&c->cc) == 0, "(b) the canvas starts with no dirty line");
