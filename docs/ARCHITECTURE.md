@@ -75,9 +75,17 @@ already dead code.
 
 That question was answered by deletion on 2026-11-17, and the answer was not
 the plan. Three of the five files were unlinked and are gone; two are linked
-and stay. `src/*.c` is 21,311 lines, down 1,942 from 23,253. The image is
-byte-identical either way (`build/gcc-debug/ap510dl_template.bin`, SHA-256
-`55d49811…`), which is the proof that what was deleted was in no image.
+and stay. `src/*.c` is 21,311 lines; the parent commit (9cee326) measures
+22,900, so the six deleted files plus the two callers that lost a dead include
+are **1,589 lines net** — 1,605 of `.c` gone, 16 added where `aic3204.c` and
+`cdc_protocol.c` had to stop including a header that no longer exists. (The
+earlier "down 1,942 from 23,253" figure spanned the KINCAT retirement as well
+and could not be reproduced from any single parent, so it is replaced by the
+measured pair.) The image is byte-identical either way
+(`build/gcc-debug/ap510dl_template.bin`, SHA-256 `55d49811…`), which is the
+proof that what was deleted was in no image — measured on a machine that can
+build the ARM target, not re-verified by the host gate, which compiles none of
+these files.
 
 | fate | files | why |
 |---|---|---|
