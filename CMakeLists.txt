@@ -484,6 +484,7 @@ if(AP510_ENABLE_BLE)
     target_sources(ap510dl_template PRIVATE
         src/ble_peripheral.c
         src/bond_store.c
+        src/bond_store_core.c
         src/bond_store_format.c
     )
 else()
