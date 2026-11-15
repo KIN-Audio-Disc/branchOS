@@ -120,7 +120,10 @@ static void ble_event(const ns_ble_event_t *event, void *context) {
     } else if (event->type == NS_BLE_EVENT_ADV_STOPPED) {
         s_advertising = false;
     }
-    ap510_bond_store_handle_event(event);
+    /* Bond-store feeding is Cordio path only through its own event path;
+     * the store takes ap510_bond_evt_t, not ns_ble_event_t, so this call
+     * never compiled. Removed: the miniBLE path (ble_mini_host.c) is the
+     * one that feeds the store. */
 }
 
 ap510_ble_status_t ap510_ble_init(void) {
