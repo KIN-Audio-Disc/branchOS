@@ -22,6 +22,8 @@ SPARSE_PATHS = (
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DESTINATION = ROOT / "modules" / "neuralspot-ble-sdk"
 PATCHES = (
+    ROOT / "patches" / "ble" / "neuralspot-ap510l-mutex.h.patch",
+    ROOT / "patches" / "ble" / "neuralspot-ap510l-sleep.h.patch",
     ROOT / "patches" / "ble" / "neuralspot-ap510l-baremetal.patch",
     ROOT / "patches" / "ble" / "neuralspot-ap510l-hci-diagnostics.patch",
     ROOT / "patches" / "ble" / "neuralspot-ap510l-v1p3-nvds.patch",
