@@ -56,5 +56,3 @@ jobs:
           git add third_party/PINS.json third_party/leafos third_party/kin-engines
           git commit -m "revendor: leafos ${{ github.event.client_payload.tag }}"
           git push
-EOF
-echo "Created template revendor.yml"

@@ -86,5 +86,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-EOF
-echo "Created update_pins.py"
