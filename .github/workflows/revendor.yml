@@ -38,11 +38,18 @@ jobs:
           .nsx-venv/bin/nsx sync
           .nsx-venv/bin/nsx sync --frozen
 
-      - name: Update pins
-        run: python3 tools/update_pins.py --leafos-tag ${{ github.event.client_payload.tag }}
+      - name: Clone leafos at pinned commit
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git clone https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git /tmp/leafos
+          cd /tmp/leafos && git checkout ${{ github.event.client_payload.tag }}
 
-      - name: Re-vendor
-        run: python3 tools/check_pins.py --write
+      - name: Update pins
+        run: python3 tools/update_pins.py --leafos-tag ${{ github.event.client_payload.tag }} --leafos-source /tmp/leafos
+
+      - name: Re-vendor from source
+        run: python3 tools/check_pins.py --write --source leafos=/tmp/leafos
 
       - name: Verify
         run: |

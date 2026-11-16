@@ -37,7 +37,7 @@ def read_leafos_pin(source=None, tag=None):
     else:
         # Fetch from GitHub release
         import urllib.request
-        url = f"https://github.com/two1zero3/leafos/releases/download/{tag}/leafos-core.pin.json"
+        url = f"https://raw.githubusercontent.com/two1zero3/leafos/{tag}/dist/leafos-core.pin.json"
         with urllib.request.urlopen(url) as resp:
             return json.loads(resp.read())
 
