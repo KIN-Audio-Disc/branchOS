@@ -1,0 +1,45 @@
+name: dev-ci
+
+# Fast path for development snapshots (dev-* tags). Runs only software checks
+# — no ARM toolchain, no SDK provisioning, no hardware builds. Use for rapid
+# iteration: tag with `git tag dev-YYYY-MM-DD-HH`, push, and get feedback in
+# under 2 minutes. Not a substitute for firmware-ci (full gate).
+on:
+  push:
+    tags:
+      - 'dev-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  software-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake gcc ninja-build python3-venv python3
+
+      - name: Install hash-locked developer tools
+        run: make dev-tools
+
+      - name: Validate host tools
+        run: python3 tools/check_versions.py --dev-tools
+
+      - name: Run software-only gate
+        run: make ci
+
+      - name: Report
+        run: |
+          echo "dev-ci: software checks passed for $(git describe --tags --always)"
+          echo "Run 'make ci-full' locally for the full gate including hardware."

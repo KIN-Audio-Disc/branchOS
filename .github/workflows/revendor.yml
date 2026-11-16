@@ -1,0 +1,60 @@
+name: revendor
+
+# Re-vendors leafos + kin-engines from a new leafos release.
+# Triggered by repository_dispatch from leafos release workflow.
+on:
+  repository_dispatch:
+    types: [leafos-released]
+
+permissions:
+  contents: write
+
+jobs:
+  revendor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake gcc ninja-build python3-venv
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Provision registry modules
+        run: |
+          version=$(python3 -c "import re; m=re.search(r'^\s+version:\s*([0-9][^\s]*)\s*$', open('nsx.lock').read(), re.M); print(m.group(1))")
+          python3 -m venv .nsx-venv
+          .nsx-venv/bin/pip install --quiet --disable-pip-version-check "neuralspotx==$version"
+          .nsx-venv/bin/nsx sync
+          .nsx-venv/bin/nsx sync --frozen
+
+      - name: Update pins
+        run: python3 tools/update_pins.py --leafos-tag ${{ github.event.client_payload.tag }}
+
+      - name: Re-vendor
+        run: python3 tools/check_pins.py --write
+
+      - name: Verify
+        run: |
+          make check-pins
+          make check-generated
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add third_party/PINS.json third_party/leafos third_party/kin-engines
+          git commit -m "revendor: leafos ${{ github.event.client_payload.tag }}"
+          git push
+EOF
+echo "Created template revendor.yml"

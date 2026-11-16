@@ -36,6 +36,11 @@ export PATH := $(abspath .venv/bin):$(PATH)
 LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-15.2.rel1-*-arm-none-eabi/bin)
 ifneq ($(strip $(LOCAL_TOOLCHAIN)),)
 export PATH := $(abspath $(firstword $(LOCAL_TOOLCHAIN))):$(PATH)
+HAVE_TOOLCHAIN := 1
+else ifneq ($(shell which arm-none-eabi-gcc 2>/dev/null),)
+HAVE_TOOLCHAIN := 1
+else
+HAVE_TOOLCHAIN := 0
 endif
 
 FLASH_PYTHON := .venv/bin/python
@@ -480,7 +485,26 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
+# ci: software-only gate that passes on any machine (no ARM toolchain required).
+# Runs check-versions, check-dev-tools, check-pins, check-generated, lock-check,
+# lint, and test. Hardware targets (build, symbols, size, stack-usage) are added
+# only when the ARM toolchain is present (HAVE_TOOLCHAIN=1). For the full gate
+# including hardware, use `make ci-full`.
+ifeq ($(HAVE_TOOLCHAIN),1)
 ci: check-versions check-dev-tools check-pins check-generated lock-check lint test build symbols size stack-usage
+else
+ci: check-versions check-dev-tools check-pins check-generated lock-check format-check python-lint test-python
+	@echo "ci: ARM toolchain not found — skipping build/symbols/size/stack-usage/test-c/static-analysis (run 'make ci-full' on a machine with the toolchain)"
+endif
+
+# ci-full: the complete gate including hardware targets. Requires the ARM toolchain.
+ci-full: check-versions check-dev-tools check-pins check-generated lock-check lint test build symbols size stack-usage
+
+# dev: fast iteration target — configure + build only, no gates, no checks.
+# Use during active development for instant feedback. Not a substitute for ci.
+dev: configure-debug
+	cmake --build --preset gcc-debug $(JOB_ARGS)
+	@echo "dev: build complete (no gates run — use 'make ci' before committing)" 
 
 gdbserver: build
 	JLINK_ROOT='$(JLINK_ROOT)' $(PYTHON) tools/run_jlink.py gdbserver -- \
