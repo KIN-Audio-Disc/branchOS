@@ -179,7 +179,9 @@ void lk_registry_init(lk_registry *r) {
  * State-only writes into the registry token row: channels arrive R, G,
  * B, A order, each clamped to 0..255; alpha is stored verbatim (it is
  * pre-quantised — the panel path has no RGBA blends, LEAFOS.md §8 F3);
- * dither normalises nonzero to 1. NULL core no-ops. These never touch
+ * dither normalises nonzero to 1 (storage only: no render path reads the
+ * value — the art blits hardcode dither 1 and the frame writer hardcodes
+ * 0 — so setting it changes no frame). NULL core no-ops. These never touch
  * the tick path or any scene's frame bytes (the parity gate renders
  * from init defaults, which are unchanged). Integer-only, no heap.
  * (Prototypes live on the wasm bridge, the sole caller — leafos_core.h

@@ -243,6 +243,41 @@ static void paint_prefix_control(lk_core *c, uint8_t *plane) {
   (void)lk_sketch_flush(c);
 }
 
+/* WEDGES ONLY, with or without the gap inset — the control arm's
+ * geometry probe. With opaque inks the separator replaces sector ink
+ * on the ray's centre line in both emissions, so the hairline is
+ * measured on the wedges alone: the pre-fix wedge (no inset) covers
+ * the ray with sector ink, the shipped wedge (inset) does not. */
+static void paint_wedges_only(lk_core *c, uint8_t *plane, int inset) {
+  uint16_t bounds[N_BOUND];
+  uint16_t edge[N_BOUND];
+  const uint8_t weight = (uint8_t)(LK_RADIAL_RING_OUT - LK_RADIAL_SLICE_IN + 1);
+  const uint32_t quarter = 3u * (uint32_t)(LK_TURN / 4);
+  int sel = (int)c->home_sel;
+  int i;
+  if (sel < 0 || sel >= N_BOUND)
+    sel = 0;
+  c->cc.work = plane;
+  c_dirty_reset(&c->cc);
+  c_clear(&c->cc, (lk_rgba){0u, 0u, 0u, 255u});
+  lk_kestrel_bounds(bounds);
+  edge[0] = bounds[N_BOUND - 1];
+  for (i = 1; i < N_BOUND; i++)
+    edge[i] = bounds[i - 1];
+  for (i = 0; i < N_BOUND; i++) {
+    const uint16_t gap = inset ? (uint16_t)LK_RADIAL_GAP_HALF_BAM : 0u;
+    const uint16_t a0 =
+        (uint16_t)((((uint32_t)edge[i] + quarter) & 0xFFFFu) + gap);
+    const uint16_t a1 = (uint16_t)(
+        (uint16_t)((((uint32_t)edge[(i + 1) % N_BOUND] + quarter) & 0xFFFFu) -
+                   gap));
+    (void)lk_wedge(c, (int16_t)LK_RADIAL_CX, (int16_t)LK_RADIAL_CY,
+                   (uint16_t)LK_RADIAL_RING_OUT, weight, a0, a1,
+                   lk_radial_sector_ink(c, i, sel, 255));
+  }
+  (void)lk_sketch_flush(c);
+}
+
 /* ── THE CLASSIFIER ──────────────────────────────────────────────────────
  *
  * Walks the band once and sorts every differing pixel into one of the four
@@ -408,31 +443,17 @@ static int is_ink_n(const uint8_t *p, lk_rgba ink, int max_n) {
   return 0;
 }
 
-/* 1 when the pixel is a sector ink (any count) with the separator's spike
- * composited over it — the pre-fix hairline's signature. */
-static int is_sector_then_spike(const uint8_t *p, lk_core *c, lk_rgba spike) {
-  int s, n, m;
+/* 1 when the pixel IS a sector ink — the pre-fix hairline's signature.
+ * The inks are opaque exact levels now, so a sector pixel on the ray
+ * reads as the sector colour itself, not as a composite under the
+ * separator (which would replace it). */
+static int is_sector_ink_px(const uint8_t *p, lk_core *c) {
+  int s, sel;
   for (s = 0; s < N_BOUND; s++) {
-    int sel;
     for (sel = 0; sel < N_BOUND; sel++) {
       const lk_rgba ink = lk_radial_sector_ink(c, s, sel, 255);
-      uint32_t pr = 0u, pg = 0u, pb = 0u;
-      for (n = 1; n <= 3; n++) {
-        pr = over(pr, ink.r, ink.a);
-        pg = over(pg, ink.g, ink.a);
-        pb = over(pb, ink.b, ink.a);
-        {
-          uint32_t qr = pr, qg = pg, qb = pb;
-          for (m = 1; m <= 3; m++) {
-            qr = over(qr, spike.r, spike.a);
-            qg = over(qg, spike.g, spike.a);
-            qb = over(qb, spike.b, spike.a);
-            if (p[0] == (uint8_t)qr && p[1] == (uint8_t)qg &&
-                p[2] == (uint8_t)qb)
-              return 1;
-          }
-        }
-      }
+      if (p[0] == ink.r && p[1] == ink.g && p[2] == ink.b)
+        return 1;
     }
   }
   return 0;
@@ -440,7 +461,7 @@ static int is_sector_then_spike(const uint8_t *p, lk_core *c, lk_rgba spike) {
 
 struct rayink {
   int spike[N_BOUND];      /* radii reading the separator's ink */
-  int hairline[N_BOUND];   /* radii reading sector ink under the spike */
+  int hairline[N_BOUND];   /* radii reading a sector ink on the ray */
   int other[N_BOUND];      /* radii reading anything else */
 };
 
@@ -459,7 +480,7 @@ static void boundary_ray_ink(lk_core *c, const uint8_t *plane,
       p = at(plane, x, y);
       if (is_ink_n(p, spike, 3) > 0)
         out->spike[k] += 1;
-      else if (is_sector_then_spike(p, c, spike))
+      else if (is_sector_ink_px(p, c))
         out->hairline[k] += 1;
       else
         out->other[k] += 1;
@@ -732,36 +753,49 @@ static void gate_parity(void) {
               "on %d)",
               sel, k, radii, now.spike[k], now.hairline[k]);
         CHECK(now.hairline[k] <= 8,
-              "sel %d boundary %d: sector ink under the separator may only be "
+              "sel %d boundary %d: sector ink on the ray may only be "
               "the wedge edge's own rounding (measured 4-5 of %d radii) — got "
               "%d",
               sel, k, radii, now.hairline[k]);
         CHECK(now.other[k] == 0,
               "sel %d boundary %d: a ray radius must read either the "
-              "separator's ink or the sector-under-spike value, nothing else "
+              "separator's ink or a sector ink, nothing else "
               "(%d did)",
               sel, k, now.other[k]);
       }
     }
+    /* Wedges alone (no separators): with opaque inks the separator
+     * replaces sector ink on the ray's centre line in both emissions,
+     * so the hairline is a geometry fact about the wedges, not a
+     * colour composite under the spoke. */
     c->home_sel = 0;
-    paint_new(c, work_new);
-    paint_prefix_control(c, work_old);
+    paint_wedges_only(c, work_new, 1);
+    paint_wedges_only(c, work_old, 0);
     boundary_ray_ink(c, work_new, &now);
     boundary_ray_ink(c, work_old, &pre);
-    printf("RAYINKB shipped b0=%d b1=%d b2=%d b3=%d b4=%d b5=%d\n", now.spike[0],
-           now.spike[1], now.spike[2], now.spike[3], now.spike[4], now.spike[5]);
-    printf("RAYINKB prefix b0=%d b1=%d b2=%d b3=%d b4=%d b5=%d\n", pre.spike[0],
-           pre.spike[1], pre.spike[2], pre.spike[3], pre.spike[4], pre.spike[5]);
+    printf("RAYINKB shipped_wedges hairline b0=%d b1=%d b2=%d b3=%d b4=%d "
+           "b5=%d\n",
+           now.hairline[0], now.hairline[1], now.hairline[2], now.hairline[3],
+           now.hairline[4], now.hairline[5]);
+    printf("RAYINKB prefix_wedges hairline b0=%d b1=%d b2=%d b3=%d b4=%d "
+           "b5=%d\n",
+           pre.hairline[0], pre.hairline[1], pre.hairline[2], pre.hairline[3],
+           pre.hairline[4], pre.hairline[5]);
     for (k = 0; k < N_BOUND; k++) {
-      CHECK(pre.spike[k] == 0,
+      CHECK(pre.hairline[k] > now.hairline[k],
             "the control arm must show the defect it exists for: the pre-fix "
-            "wedge's own sector ink covers boundary %d's whole ray (got the "
-            "separator's ink alone on %d radii)",
-            k, pre.spike[k]);
-      CHECK(pre.hairline[k] > 0,
+            "wedge carries sector ink on boundary %d's ray (%d radii) where "
+            "the shipped wedge carries %d",
+            k, pre.hairline[k], now.hairline[k]);
+      CHECK(pre.hairline[k] > 8,
             "the control arm must show the defect it exists for: boundary %d "
-            "must carry sector ink under the separator (got %d radii)",
+            "must carry sector ink past the shipped rounding allowance "
+            "(got %d radii)",
             k, pre.hairline[k]);
+      CHECK(now.hairline[k] <= 8,
+            "the shipped wedge alone must leave boundary %d's ray to the "
+            "rounding allowance (got %d radii)",
+            k, now.hairline[k]);
     }
   }
 

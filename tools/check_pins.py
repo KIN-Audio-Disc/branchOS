@@ -75,8 +75,8 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="676e5c83fffc8ffa2003649ea3cfc186d912cc52",
-        tag="v0.12.25",
+        commit="6239664c34e1f38c7e6feb52edecee22f42ed2e3",
+        tag="v0.12.26",
         vendored="third_party/leafos",
     ),
     Pin(
@@ -248,10 +248,26 @@ def verify():
     return 0
 
 
-def write(sources):
-    """Regenerate PINS.json from the source repositories, then verify it."""
+def write(sources, only=()):
+    """Regenerate PINS.json from the source repositories, then verify it.
+
+    `only` limits regeneration to the named pins. Every other recorded pin is
+    carried through untouched, because re-pinning ONE library should not need a
+    checkout of the other: a release job that ingests leafos is not obliged to
+    have kin-engines on disk, and it must not silently rewrite a pin it never
+    looked at.
+    """
+    recorded = (load_recorded() or {}).get("pins") or {}
     pins = {}
     for pin in PINS:
+        if only and pin.name not in only:
+            if pin.name not in recorded:
+                raise SystemExit(
+                    f"check_pins: --only left {pin.name} out, but {PINS_PATH} has no "
+                    f"recorded pin for it to carry through"
+                )
+            pins[pin.name] = recorded[pin.name]
+            continue
         source = sources.get(pin.name, pin.default_source())
         if not (source / ".git").exists():
             raise SystemExit(
@@ -284,6 +300,16 @@ def main():
         help="regenerate third_party/PINS.json from the source repositories (needs git)",
     )
     parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "regenerate only this pin and carry every other recorded pin through "
+            "(repeatable; needs --write)"
+        ),
+    )
+    parser.add_argument(
         "--source",
         action="append",
         default=[],
@@ -299,8 +325,15 @@ def main():
             parser.error(f"--source wants NAME=PATH, got {item!r}")
         sources[name] = pathlib.Path(path).expanduser()
 
+    known = {pin.name for pin in PINS}
+    unknown = set(args.only) - known
+    if unknown:
+        parser.error(f"--only wants one of {sorted(known)}, got {sorted(unknown)}")
+    if args.only and not args.write:
+        parser.error("--only changes what --write regenerates; pass --write too")
+
     if args.write:
-        return write(sources)
+        return write(sources, set(args.only))
     return verify()
 
 

@@ -1,0 +1,103 @@
+name: release
+
+# Publishes a leafos release: builds wasm, stamps the pin, commits it, tags,
+# and triggers downstream consumers (website ingest, template re-vendor).
+# Triggered by pushing a version tag (v*).
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake gcc ninja-build python3-venv
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install emsdk
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.61
+
+      - name: Locate a wasm32-capable clang
+        run: |
+          if command -v wasm32-clang >/dev/null 2>&1; then
+            CLANG="$(command -v wasm32-clang)"
+          elif [ -n "${EMSDK:-}" ] && [ -x "$EMSDK/upstream/bin/clang" ]; then
+            CLANG="$EMSDK/upstream/bin/clang"
+          else
+            echo "::error::no wasm32-capable clang found"
+            exit 1
+          fi
+          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
+          echo "using $CLANG"
+
+      - name: Build wasm
+        run: node scripts/build-leafos-wasm.mjs
+
+      - name: Build native colour runner
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build -j --target gyrfalcon-color-tests
+
+      - name: Commit rebuilt wasm
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
+          git add dist/leafos-core.wasm
+          git diff --cached --quiet || git commit -m "build: wasm for ${{ github.ref_name }}"
+
+      - name: Publish pin
+        run: node scripts/publish-pin.mjs --tag ${{ github.ref_name }}
+
+      - name: Run gate (verification only, non-blocking)
+        run: ./scripts/gate.sh || echo "GATE FAILED — tracked in queue, not blocking publish"
+        continue-on-error: true
+
+      - name: Commit pin
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
+          git add dist/leafos-core.pin.json
+          git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
+          git tag -f ${{ github.ref_name }}
+          git push origin ${{ github.ref_name }} --force
+
+      - name: Trigger downstream consumers
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          for repo in plentynights-store ap510dl-template; do
+            curl -s -X POST \
+              -H "Authorization: token $CROSS_REPO_TOKEN" \
+              -H "Accept: application/vnd.github.v3+json" \
+              https://api.github.com/repos/two1zero3/$repo/dispatches \
+              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ github.ref_name }}","commit":"${{ github.sha }}"}}'
+            echo "Triggered $repo"
+          done

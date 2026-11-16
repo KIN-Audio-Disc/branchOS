@@ -3,10 +3,10 @@
  * Claims, one gate each:
  *
  *   no-mount-golden  with no pack mounted, BROWSE and PLAYING hash to their
- *                    committed placeholder frames — the placeholder tiles
- *                    and the BASE disc + rim + pip, drawn with NO face bound.
- *                    The same holds after a mount/unmount round trip, so the
- *                    pack path cannot leave a byte behind.
+ *                    committed placeholder frames — the placeholder
+ *                    carousel and the BASE disc + rim + pip, drawn with NO
+ *                    face bound. The same holds after a mount/unmount round
+ *                    trip, so the pack path cannot leave a byte behind.
  *   mount            the pinned fixture pack (the pin's
  *                    fixtures/catalog.seed.pack, committed in the submodule, so
  *                    the gate needs no network) mounts through pica's reader:
@@ -18,17 +18,17 @@
  *                    NOTHING (the previous mount and the previous frame
  *                    survive), and on an unmounted core the frame is still the
  *                    placeholder.
- *   tiles            BROWSE draws the pack's RELEASES: 20 cells, nine visible,
- *                    distinct 52x52 art per cell, the cursor's accent frame,
- *                    and a caption drawn through the text engine. A release
- *                    whose TILE descriptor is corrupt falls back to the
- *                    placeholder tile — not a blank.
+ *   tiles            BROWSE draws the pack's RELEASES as a carousel: the
+ *                    centred release's MEDALLION, tilted/scaled TILE side
+ *                    covers around it, the cursor centred. A release whose
+ *                    medallion or tile descriptor is corrupt falls back to
+ *                    the tile/placeholder — not a blank.
  *   medallion        PLAYING's centre is the current release's MEDALLION in
  *                    the 176x176 snapshot, it rotates one step a second, it
  *                    changes when the BROWSE selection moves, and it is
  *                    replaced by the placeholder when no pack is mounted.
  *   mounted-frames   the COMMITTED full-frame pins for a MOUNTED pack: BROWSE's
- *                    nine tiles + captions + cursor (with the real face bound)
+ *                    medallion + tile sides (with the real face bound)
  *                    and PLAYING's decoded medallion. The missing half of
  *                    no-mount-golden, which only ever pinned the placeholders.
  *
@@ -82,7 +82,7 @@
  * WHAT CHANGED IN THE BLOB: nothing. These two goldens are FRAME hashes, and
  * this change touches no persisted byte — test_core.c's PACKSTATE check still
  * measures exactly ONE differing payload byte between a plain and a mounted
- * core, at blob offset 37, and it is the grid's row count (crate.count ==
+ * core, at blob offset 37, and it is the catalogue's item count (crate.count ==
  * lk_pack_release_count == 10 here), not a pixel. The CRC over it moves with
  * it and is not counted.
  *
@@ -289,7 +289,7 @@ static int gate_no_mount_golden(void) {
         "with no pack mounted, PLAYING is the committed placeholder frame");
 
   /* A mount/unmount round trip must leave the SAME frame: unmount restores the
-   * grid's item count and the centre's content, so nothing of the pack
+   * catalogue's item count and the centre's content, so nothing of the pack
    * survives it. */
   if (load_pack()) {
     memset(g_arena, 0, sizeof(g_arena));
@@ -313,7 +313,7 @@ static int gate_no_mount_golden(void) {
             "a mount/unmount round trip restores the placeholder frame");
       CHECK(lk_pack_mounted(c) == 0, "and the core reads unmounted");
       CHECK((int)c->reg.crate.count == 8,
-            "and the grid's row count is back to the crate's eight");
+            "and the catalogue's row count is back to the crate's eight");
     }
   }
   return g_failures;
@@ -350,14 +350,14 @@ static int gate_mount(void) {
   CHECK(lk_pack_mounted(c) == 1, "the core reads mounted");
   CHECK(lk_pack_release_count(c) == PACK_RELEASES_EXPECTED,
         "TEN releases (one song each), not the record count");
-  /* The grid's ITEM SOURCE follows the catalog. Every INPUT path resolves
+  /* The carousel's ITEM SOURCE follows the catalog. Every INPUT path resolves
    * against crate.count (src/input.c: the pointer tap's cell bound, the
    * absolute select, the wheel's clamp), so leaving it at the demo eight
-   * would draw 20 tiles and make cells 8..19 untappable — a grid whose second
+   * would draw 20 covers and make releases 8..19 untappable — a catalogue whose second
    * half can never become the current release, and so never reach PLAYING's
    * medallion. `reach` below is the gate that measures exactly that. */
   CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
-        "the mount arms the grid's row count to the release list");
+        "the mount arms the catalogue's row count to the release list");
 
   reads = lk_pack_mount_reads(c);
   art = lk_pack_art_reads(c);
@@ -617,12 +617,12 @@ static int gate_refusals(void) {
   return g_failures;
 }
 
-/* ── gate: tiles ───────────────────────────────────────────────────────── */
+/* ── gate: carousel ───────────────────────────────────────────────────── */
 
-/* Count the pixels of one cell that differ from the panel's base wash, and
- * report the cell's own ink signature (an FNV-1a over its 52x52 bytes). Two
- * cells with equal signatures are the same picture, which is what "20
- * distinct album tiles" must not be. */
+/* Count the pixels of one cover that differ from the panel's base wash, and
+ * report the cover's own ink signature (an FNV-1a over its bytes). Two
+ * covers with equal signatures are the same picture, which is what "a
+ * different release" must not be. */
 static uint32_t cell_signature(const uint8_t *fb, int x, int y) {
   uint32_t h = 2166136261u;
   int u, v;
@@ -635,14 +635,20 @@ static uint32_t cell_signature(const uint8_t *fb, int x, int y) {
   return h;
 }
 
-static int cell_ink(const uint8_t *fb, int x, int y, uint8_t wash) {
-  int n = 0;
+/* The same hash over an explicit rectangle, for the carousel's slivers —
+ * cell_signature's 52 px width would run off the 240 px frame at the
+ * right edge. */
+static uint32_t rect_signature(const uint8_t *fb, int x, int y, int w,
+                               int h) {
+  uint32_t s = 2166136261u;
   int u, v;
-  for (v = 0; v < (int)LK_BROWSE_TILE_PX; v++)
-    for (u = 0; u < (int)LK_BROWSE_TILE_PX; u++)
-      if (fb[(size_t)(y + v) * LK_COLOR_STRIDE + (size_t)(x + u)] != wash)
-        n++;
-  return n;
+  for (v = 0; v < h; v++) {
+    for (u = 0; u < w; u++) {
+      s ^= fb[(size_t)(y + v) * LK_COLOR_STRIDE + (size_t)(x + u)];
+      s *= 16777619u;
+    }
+  }
+  return s;
 }
 
 /* ── THE ADOPTION, PROVED TWICE ─────────────────────────────────────────
@@ -804,17 +810,15 @@ static int adoption_pixels(lk_core *c) {
 static int gate_tiles(void) {
   lk_core *c;
   const uint8_t *fb;
-  uint32_t sig[LK_BROWSE_ROWS_SHOWN][LK_BROWSE_COLS];
+  uint32_t center_sig, side_sig, side_sig_before;
   uint8_t wash;
-  int r, col;
-  int distinct = 0;
 
   if (!load_pack() || !load_atlas())
     return 1;
 
   memset(g_arena, 0, sizeof(g_arena));
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
-  CHECK(c != 0, "init for the tile gate");
+  CHECK(c != 0, "init for the carousel gate");
   if (c == 0)
     return 1;
   bind_face(c);
@@ -827,93 +831,83 @@ static int gate_tiles(void) {
   fb = lk_frame(c);
   wash = fb[5u * LK_COLOR_STRIDE + 5u];
 
-  for (r = 0; r < (int)LK_BROWSE_ROWS_SHOWN; r++) {
-    for (col = 0; col < (int)LK_BROWSE_COLS; col++) {
-      int x = LK_BROWSE_X0 + col * (int)LK_BROWSE_TILE_PX;
-      int y = LK_BROWSE_Y0 + r * (int)LK_BROWSE_TILE_PX;
-      sig[r][col] = cell_signature(fb, x, y);
-      printf("TILE r=%d c=%d sig=0x%08x ink=%d\n", r, col, sig[r][col],
-             cell_ink(fb, x, y, wash));
-      CHECK(cell_ink(fb, x, y, wash) > 200,
-            "every visible cell carries art (not the wash, not a blank)");
-    }
-  }
-  /* Distinctness: nine visible tiles, nine different pictures. */
-  {
-    int i, j;
-    uint32_t flat[LK_BROWSE_ROWS_SHOWN * LK_BROWSE_COLS];
-    for (r = 0; r < (int)LK_BROWSE_ROWS_SHOWN; r++)
-      for (col = 0; col < (int)LK_BROWSE_COLS; col++)
-        flat[r * LK_BROWSE_COLS + col] = sig[r][col];
-    for (i = 0; i < 9; i++) {
-      int dup = 0;
-      for (j = 0; j < i; j++)
-        if (flat[i] == flat[j])
-          dup = 1;
-      if (!dup)
-        distinct++;
-    }
-  }
-  printf("TILE distinct_visible=%d of %d\n", distinct,
-         (int)(LK_BROWSE_ROWS_SHOWN * LK_BROWSE_COLS));
-  CHECK(distinct == 9, "the nine visible tiles are nine distinct pictures");
+  /* The centre is the MEDALLION (128x128, cursor on release 1): ink over the
+   * whole circle, not a 52 px tile. Sample the circle's top point (120,57)
+   * — a tile-only centre would be wash there — and the centre. */
+  printf("CAROUSEL center_top=%u center=%u wash=%u\n",
+         fb[57u * LK_COLOR_STRIDE + 120u], fb[120u * LK_COLOR_STRIDE + 120u],
+         wash);
+  CHECK(fb[57u * LK_COLOR_STRIDE + 120u] != wash,
+        "the centre is the 128 medallion, not a 52 tile (top of the circle)");
+  CHECK(fb[120u * LK_COLOR_STRIDE + 120u] != wash,
+        "and the middle of the medallion carries art");
+  center_sig = cell_signature(fb, 120 - 26, 120 - 26);
 
-  /* The LAST release exists: park the cursor on it and the viewport scrolls
-   * to a cell that was not on screen before. */
+  /* The side slivers carry TILE art: the +1 visible sliver (184..195 at
+   * y 120) and the -1 sliver (45..56 at y 120) both differ from the wash. */
   {
-    uint32_t before = cell_signature(fb, LK_BROWSE_X0, LK_BROWSE_Y0);
+    int plus_ink = 0;
+    int minus_ink = 0;
+    int u, v;
+    for (v = 104; v < 136; v++)
+      for (u = 184; u < 194; u++)
+        if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
+          plus_ink++;
+    for (v = 104; v < 136; v++)
+      for (u = 46; u < 56; u++)
+        if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
+          minus_ink++;
+    printf("CAROUSEL side_plus_ink=%d side_minus_ink=%d\n", plus_ink,
+           minus_ink);
+    CHECK(plus_ink > 150, "the +1 side sliver carries tile art");
+    CHECK(minus_ink > 150, "the -1 side sliver carries tile art");
+  }
+  side_sig = rect_signature(fb, 184, 104, 11, 32);
+  printf("CAROUSEL side_plus_sig=0x%08x side_minus_sig=0x%08x\n", side_sig,
+         rect_signature(fb, 45, 104, 11, 32));
+
+  /* The cursor is the CENTRE: moving it recentres the medallion, so the
+   * centre signature changes (a different release's art) and the same move
+   * keeps the catalogue. */
+  {
+    lk_browse_set(&c->browse, 2);
+    lk_tick(c, 0, 0);
+    fb = lk_frame(c);
+    printf("CAROUSEL center_sig_after_move=0x%08x\n",
+           cell_signature(fb, 120 - 26, 120 - 26));
+    CHECK(cell_signature(fb, 120 - 26, 120 - 26) != center_sig,
+          "moving the cursor moves the medallion (the cursor is the centre)");
+  }
+
+  /* The LAST release exists: park the cursor on it and the centre is its
+   * medallion (it was never under the wheel in the grid era). */
+  {
     lk_browse_set(&c->browse, (int)(PACK_RELEASES_EXPECTED - 1));
     lk_tick(c, 0, 0);
     fb = lk_frame(c);
-    printf("TILE last_release sig=0x%08x first_before=0x%08x\n",
-           cell_signature(fb, LK_BROWSE_X0, LK_BROWSE_Y0), before);
-    CHECK(cell_signature(fb, LK_BROWSE_X0, LK_BROWSE_Y0) != before,
-          "the last release is reachable: the viewport follows the cursor to it");
+    printf("CAROUSEL last_release center_sig=0x%08x\n",
+           cell_signature(fb, 120 - 26, 120 - 26));
+    CHECK(cell_signature(fb, 120 - 26, 120 - 26) != center_sig,
+          "the last release is reachable: the carousel centres it");
     CHECK(lk_pack_current(c) == (int32_t)PACK_RELEASES_EXPECTED - 1,
           "and it is the current release");
   }
 
-  /* The CURSOR keeps its accent, and the accent FOLLOWS the cursor: the same
-   * edge pixel of cell 1 is the outline while cell 1 is the cursor, and cell
-   * 1's own art once the cursor moves off it. Two frames, one pixel — no
-   * assumed ink order, just the observation that the mark moved. */
+  /* A side sliver follows the cursor too: at cursor 0 the +1 sliver shows
+   * release 1's tile; putting the cursor on 1 makes release 1 the CENTRE,
+   * and the +1 sliver is release 2's tile — a different picture. */
   {
-    const size_t edge = (size_t)(LK_BROWSE_Y0 + 0) * LK_COLOR_STRIDE +
-                        (size_t)(LK_BROWSE_X0 + LK_BROWSE_TILE_PX + 0);
-    uint8_t on;
-    uint8_t off;
+    lk_browse_set(&c->browse, 0);
+    lk_tick(c, 0, 0);
+    fb = lk_frame(c);
+    side_sig_before = rect_signature(fb, 184, 104, 11, 32);
     lk_browse_set(&c->browse, 1);
     lk_tick(c, 0, 0);
     fb = lk_frame(c);
-    on = fb[edge];
-    lk_browse_set(&c->browse, 2);
-    lk_tick(c, 0, 0);
-    fb = lk_frame(c);
-    off = fb[edge];
-    printf("TILE cursor_edge on=%u off=%u\n", on, off);
-    CHECK(on != off, "the accent follows the cursor (the cell is outlined only "
-                     "while it is the cursor)");
-  }
-
-  /* The CAPTION is text, not decoration: the band (rows 36..50 of the cell)
-   * is BASE — black, an exact level, so the frame dither leaves it 0x00 — and
-   * the glyph pixels are the INK slot. Anything non-zero in that band is
-   * caption ink, drawn through the ordinary text engine. */
-  {
-    int text_px = 0;
-    int u, v;
-    /* The caption band of cell 1: rows 36..50 of the cell, inset 2 px. */
-    int x = LK_BROWSE_X0 + LK_BROWSE_TILE_PX;
-    int y = LK_BROWSE_Y0;
-    for (v = 36; v < 51; v++) {
-      for (u = 2; u < (int)LK_BROWSE_TILE_PX - 2; u++) {
-        uint8_t p = fb[(size_t)(y + v) * LK_COLOR_STRIDE + (size_t)(x + u)];
-        if (p != 0x00u)
-          text_px++;
-      }
-    }
-    printf("TILE caption_text_px=%d\n", text_px);
-    CHECK(text_px > 8, "the release's folded title is drawn in the tile");
+    printf("CAROUSEL side_sig_before=0x%08x side_sig_after=0x%08x\n",
+           side_sig_before, rect_signature(fb, 184, 104, 11, 32));
+    CHECK(rect_signature(fb, 184, 104, 11, 32) != side_sig_before,
+          "the +1 sliver follows the cursor (release 1 -> release 2)");
   }
 
   /* THE ADOPTION: the class draws the shipped tile, and the source says the
@@ -923,31 +917,43 @@ static int gate_tiles(void) {
   return g_failures;
 }
 
-/* ── gate: tiles fall back instead of going blank ──────────────────────── */
-
+/* ── gate: fallbacks ───────────────────────────────────────────────────
+ *
+ * Corrupt release 0's MEDALLION descriptor and release 1's TILE descriptor
+ * in a copy of the pack (each entry is 36 B: id u32 + MEDALLION 16 +
+ * TILE 16 — FORMAT_V2 §7.5; corrupting the `size` field makes pica refuse
+ * that artefact for THAT release only). With the cursor on release 0: the
+ * centre has no medallion, so it is the TILE fallback (52 px, art, caption
+ * band); the +1 side sliver is release 1, whose tile is corrupt, so it
+ * draws the placeholder, not a blank. */
 static int gate_tile_fallback(void) {
   lk_core *c;
   const uint8_t *fb;
   uint32_t art_off;
-  uint32_t tile_desc;
+  uint32_t desc0;
+  uint32_t desc1;
   uint8_t wash;
-  int x, y;
+  int side_ink = 0;
+  int center_ink = 0;
+  int text_px = 0;
+  int u, v;
 
   if (!load_pack())
     return 1;
   art_off = art_off_of(g_pack, g_pack_len);
   if (art_off == 0u)
     return 1;
-  /* Entry 1 (release index 1), TILE descriptor: count u32, then 36 B per
-   * entry (id u32 + MEDALLION 16 + TILE 16) — FORMAT_V2 §7.5. Corrupt the
-   * tile's `size` field so the descriptor disagrees with its geometry, which
-   * pica refuses as PICA_ERR_CRC for THAT release only. */
-  tile_desc = art_off + 4u + 1u * 36u + 4u + 16u;
+  desc0 = art_off + 4u + 0u * 36u + 4u; /* release 0, MEDALLION entry */
+  desc1 = art_off + 4u + 1u * 36u + 4u + 16u; /* release 1, TILE entry */
   memcpy(g_pack2, g_pack, g_pack_len);
-  g_pack2[tile_desc + 4u] = 1u; /* size = 1 */
-  g_pack2[tile_desc + 5u] = 0u;
-  g_pack2[tile_desc + 6u] = 0u;
-  g_pack2[tile_desc + 7u] = 0u;
+  g_pack2[desc0 + 4u] = 1u; /* medallion size = 1 */
+  g_pack2[desc0 + 5u] = 0u;
+  g_pack2[desc0 + 6u] = 0u;
+  g_pack2[desc0 + 7u] = 0u;
+  g_pack2[desc1 + 4u] = 1u; /* tile size = 1 */
+  g_pack2[desc1 + 5u] = 0u;
+  g_pack2[desc1 + 6u] = 0u;
+  g_pack2[desc1 + 7u] = 0u;
 
   memset(g_arena, 0, sizeof(g_arena));
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
@@ -958,38 +964,60 @@ static int gate_tile_fallback(void) {
   lk_menu_polar_set(c, 1);
   lk_browse_set(&c->browse, 0);
   CHECK(lk_pack_mount(c, g_pack2, g_pack_len) == LK_PACK_OK,
-        "a pack with ONE corrupt tile descriptor still mounts");
-  CHECK(lk_pack_has_art(c, 1, LK_PACK_ART_TILE) == 0,
-        "the corrupt release reports no tile art");
+        "a pack with one corrupt medallion and one corrupt tile still mounts");
+  CHECK(lk_pack_has_art(c, 0, LK_PACK_ART_MEDALLION) == 0,
+        "release 0 reports no medallion art");
   CHECK(lk_pack_has_art(c, 0, LK_PACK_ART_TILE) == 1,
-        "its neighbour is unaffected");
-  CHECK(lk_pack_draw_tile(c, 1, LK_BROWSE_X0, LK_BROWSE_Y0) == 0,
-        "drawing it returns 0 (the caller's placeholder is the answer)");
+        "release 0 keeps its tile");
+  CHECK(lk_pack_has_art(c, 1, LK_PACK_ART_TILE) == 0,
+        "release 1 reports no tile art");
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
   wash = fb[5u * LK_COLOR_STRIDE + 5u];
-  x = LK_BROWSE_X0 + LK_BROWSE_TILE_PX; /* release 1 */
-  y = LK_BROWSE_Y0;
-  printf("FALLBACK cell1_ink=%d cell0_ink=%d\n", cell_ink(fb, x, y, wash),
-         cell_ink(fb, LK_BROWSE_X0, LK_BROWSE_Y0, wash));
-  CHECK(cell_ink(fb, x, y, wash) > 200,
-        "the art-less release still draws the placeholder tile, not a blank");
-  CHECK(cell_ink(fb, LK_BROWSE_X0, LK_BROWSE_Y0, wash) > 200,
-        "and its neighbour still draws its art");
+  /* The centre is the 52 px TILE fallback at (94,94): art + placeholder. */
+  for (v = 94; v < 94 + 52; v++)
+    for (u = 94; u < 94 + 52; u++)
+      if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
+        center_ink++;
+  /* The +1 side sliver (208..228, 104..136) is release 1's placeholder. */
+  for (v = 104; v < 136; v++)
+    for (u = 208; u < 228; u++)
+      if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
+        side_ink++;
+  printf("FALLBACK center_ink=%d side_ink=%d\n", center_ink, side_ink);
+  CHECK(center_ink > 200,
+        "the medallion-less centre still draws the tile fallback, not a blank");
+  CHECK(side_ink > 200,
+        "the tile-less +1 cover still draws its placeholder, not a blank");
+  /* The CAPTION is text, not decoration: the fallback tile's band (rows
+   * 36..50 of the tile at (94,94)) is BASE — black, an exact level — and
+   * the glyph pixels are the INK slot. Anything non-zero in that band is
+   * caption ink, drawn through the ordinary text engine. */
+  for (v = 36; v < 51; v++) {
+    for (u = 2; u < (int)LK_BROWSE_TILE_PX - 2; u++) {
+      uint8_t p = fb[(size_t)(94 + v) * LK_COLOR_STRIDE +
+                     (size_t)(94 + u)];
+      if (p != 0x00u)
+        text_px++;
+    }
+  }
+  printf("FALLBACK caption_text_px=%d\n", text_px);
+  CHECK(text_px > 8, "the fallback tile draws the release's folded title");
   return g_failures;
 }
 
 /* ── gate: reach ─────────────────────────────────────────────────────────
  *
- * THE GRID IS FULLY OPERABLE, and this is the gate that says so — because the
- * render alone does not: BROWSE draws the catalog's release list (browse.c)
- * while every INPUT path resolves against src/input.c's own bound
- * (`cell >= c->reg.crate.count`, input.c:395-398 and :515-519). With the demo
- * count of 8 and 20 drawn cells, the second half of the grid was painted and
- * untappable (measured: cells 8..15 unreachable; PLAYING could therefore never
- * show their medallions). So this gate drives the two real activation paths —
- * the absolute TAP index and a pointer tap on the painted cell — for all 20
- * releases, and then proves the unmounted grid still refuses cell 8.
+ * THE CATALOGUE IS FULLY OPERABLE, and this is the gate that says so —
+ * because the render alone does not: BROWSE draws the catalog's release
+ * list (coverflow.c) while every INPUT path resolves against
+ * src/input.c's own bound (`cell >= c->reg.crate.count`, input.c:395-398
+ * and :515-519). With the demo count of 8 and 20 carousel releases, the
+ * second half of the catalogue would be painted and untappable (measured:
+ * releases 8..15 unreachable; PLAYING could therefore never show their
+ * medallions). So this gate drives the two real activation paths — the
+ * absolute TAP index and a pointer tap on a painted side cover — for all
+ * releases, and then proves the unmounted carousel still refuses index 8.
  */
 static int gate_reach(void) {
   lk_core *c;
@@ -1006,7 +1034,7 @@ static int gate_reach(void) {
   lk_menu_polar_set(c, 1);
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
   CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
-        "the grid arms to the release count");
+        "the catalogue arms to the release count");
 
   /* (1) the absolute select path: one TAP event per cell, index in `a`. */
   for (cell = 0; cell < (int)PACK_RELEASES_EXPECTED; cell++) {
@@ -1032,9 +1060,12 @@ static int gate_reach(void) {
   CHECK(reached == PACK_RELEASES_EXPECTED,
         "every release is selectable by index");
 
-  /* (2) the pointer path the panel actually uses: park the cursor so cell 8 is
-   * on screen, then tap its centre pixel region. The probe sweeps the pointer
-   * space and requires cell 8 to be REACHABLE, which is the pre-fix failure. */
+  /* (2) the pointer path the panel actually uses: park the cursor one
+   * before release 8, then sweep the pointer space for a tap that lands
+   * on the +1 side cover (release 8). The probe sweeps the pointer space
+   * and requires release 8 to be REACHABLE by finger, which is the pre-fix
+   * failure (in carousel terms: a side cover must resolve, not just
+   * paint). */
   {
     int clock;
     int r;
@@ -1042,20 +1073,20 @@ static int gate_reach(void) {
     for (clock = 0; clock < 65536 && !hit; clock += 16) {
       for (r = 0; r <= 130 && !hit; r += 1) {
         lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
-        lk_browse_set(&c->browse, 0);
+        lk_browse_set(&c->browse, 7);
         (void)lk_pointer_tap(c, clock, r);
         if (lk_screen(c) == (int)LK_SCREEN_PLAYING &&
             lk_pack_current(c) == 8)
           hit = 1;
       }
     }
-    printf("REACH pointer_cell8=%d\n", hit);
+    printf("REACH pointer_release8_plus1=%d\n", hit);
     CHECK(hit == 1,
-          "a pointer tap reaches cell 8 (the ninth drawn tile is tappable)");
+          "a pointer tap on the +1 side cover reaches release 8");
   }
 
-  /* (3) after the unmount the grid is the demo eight again, and cell 8 is a
-   * hole that refuses — the pre-pack behaviour, unchanged. */
+  /* (3) after the unmount the catalogue is the demo eight again, and index
+   * 8 is a hole that refuses — the pre-pack behaviour, unchanged. */
   lk_pack_unmount(c);
   CHECK((int)c->reg.crate.count == 8, "unmount restores the crate's eight");
   lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
@@ -1085,7 +1116,7 @@ static int gate_reach(void) {
  * from `c->reg.crate.count` unconditionally is only correct on the FIRST mount:
  * after one successful mount the byte is the catalog's own release count (20),
  * so a re-mount would remember 20 as "the crate's count" and the unmount would
- * leave a 20-row grid on a core with no catalog. The frame after the unmount
+ * leave a 20-release catalogue on a core with no catalog. The frame after the unmount
  * would then not be the pre-mount frame — and an unmounted core must stay the
  * old core byte for byte (leafos_pack.h: "NO PACK MOUNTED IS THE OLD CORE,
  * BYTE FOR BYTE"). `lk_wasm_pack_bind` maps straight to `lk_pack_mount`, so a
@@ -1132,7 +1163,7 @@ static int gate_remount(void) {
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "first mount succeeds");
     CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
-          "and arms the grid to the release count");
+          "and arms the catalogue to the release count");
     queue_at_mount = lk_queue_count(c);
     CHECK(queue_at_mount > 0, "and fills the transport for the current release");
     lk_tick(c, 0, 0);
@@ -1142,7 +1173,7 @@ static int gate_remount(void) {
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "a second mount over the live one succeeds");
     CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
-          "and the grid is still the release count");
+          "and the catalogue is still the release count");
     CHECK(lk_queue_count(c) == queue_at_mount,
           "and the transport is re-derived for the same release");
 
@@ -1163,7 +1194,7 @@ static int gate_remount(void) {
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "a mount after an unmount succeeds");
     CHECK((int)c->reg.crate.count == (int)PACK_RELEASES_EXPECTED,
-          "and arms the grid again");
+          "and arms the catalogue again");
     lk_pack_unmount(c);
     lk_tick(c, 0, 0);
     CHECK((int)c->reg.crate.count == 8,
@@ -1368,9 +1399,9 @@ static int gate_medallion_fallback(void) {
  * one bit moved panel bytes with the whole gate green.
  *
  * WHAT IS PINNED, and it is a literal here, not another core's answer:
- *   BROWSE  the real baked face bound, menu polar on, cursor on cell 1, the
- *           pinned fixture pack mounted, one settled tick — the frame's tiles
- *           and their captions actually draw.
+ *   BROWSE  the real baked face bound, menu polar on, cursor on release 1,
+ *           the pinned fixture pack mounted, one settled tick — the
+ *           medallion centre and the tile sides actually draw.
  *   PLAYING the same pack mounted, release 0 current, one settled tick — the
  *           MEDALLION, decoded out of the art section into the 176x176 centre.
  *
@@ -1483,8 +1514,8 @@ static int gate_mounted_frames(void) {
   /* The pins are pinned, and they are NOT the unmounted placeholders — a pin
    * that equalled PLACEHOLDER would be satisfied by a pack that never bound. */
   CHECK(h_browse == (uint64_t)BROWSE_PACK_PIN,
-        "a MOUNTED BROWSE frame is the committed pin: the nine tiles, their "
-        "captions and the cursor frame cannot move unseen");
+        "a MOUNTED BROWSE frame is the committed pin: the medallion, the tile "
+        "sides and the centred cursor cannot move unseen");
   CHECK(h_playing == (uint64_t)PLAYING_PACK_PIN,
         "a MOUNTED PLAYING frame is the committed pin: the medallion decode "
         "cannot move unseen");
@@ -1498,8 +1529,10 @@ static int gate_mounted_frames(void) {
   if (art_off == 0u)
     return g_failures;
   /* `count u32`, then 36 B per entry (id u32 + MEDALLION 16 + TILE 16) —
-   * FORMAT_V2 §7.5. Release 1's TILE size, release 0's MEDALLION size. */
-  tile_desc = art_off + 4u + 1u * 36u + 4u + 16u;
+   * FORMAT_V2 §7.5. Release 2's TILE size (with the cursor on 1, release 2
+   * is the +1 side cover, so its tile is on the panel), release 0's
+   * MEDALLION size. */
+  tile_desc = art_off + 4u + 2u * 36u + 4u + 16u;
   med_desc = art_off + 4u + 0u * 36u + 4u;
   memcpy(g_pack2, g_pack, g_pack_len);
   g_pack2[tile_desc + 4u] = 1u; /* the TILE's size = 1: refused, placeholder */

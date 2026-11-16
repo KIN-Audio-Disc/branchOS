@@ -204,10 +204,13 @@ static int in_slice_band(int x, int y) {
          r2 <= LK_RADIAL_RING_OUT * LK_RADIAL_RING_OUT;
 }
 
-/* Integer source-over blend of one channel over black at alpha `a`
- * (the work-plane colour a translucent c_point leaves behind). */
+/* The sector/spike ink of one channel: the token blended over the wash
+ * at alpha `a`, snapped to the nearest exact RGB222 level at alpha 255
+ * (radial.c sector_ink). The work-plane colour is exact, so the Bayer
+ * pass cannot checker it. */
 static unsigned blend_ch(unsigned ch, unsigned a) {
-  return (ch * a + 127u) / 255u;
+  const unsigned blended = (ch * a + 127u) / 255u;
+  return ((blended * 3u + 127u) / 255u) * 85u;
 }
 
 /* Sub-entry interpolation of the shared trig table — the same treatment
@@ -436,30 +439,25 @@ static int gate_sectors_tile(void) {
              n, band, lo, hi, hi - lo, 100.0 * (double)(hi - lo) / (double)hi);
     }
 
-    /* ALPHA probe: one composite deep. The dim slice (44) and spike (96)
-     * inks carry their own quantised alphas, so the 128-paint rounds twice
-     * (once in the ink's alpha, once in the composite) against the probe's
-     * once — a ±1 cascade the exact-alpha path never had. The tolerance is
-     * 1, not 0: a real double composite (the c_arc defect this probe was
-     * written for) misses by tens, never by one. */
+    /* ALPHA probe: one composite deep, now opaque. The inks are exact
+     * levels at alpha 255, so a second paint of the same ink must leave
+     * every pixel byte-identical — a translucent double composite (the
+     * c_arc defect this probe was written for) would brighten it. */
     clear_work(c);
-    (void)lk_radial_fill_sectors(c, &r, -1, 255);
+    (void)lk_radial_fill_sectors(c, &r, -1, 128);
     for (y = 0; y < LK_COLOR_H; y++)
       for (x = 0; x < LK_COLOR_W; x++)
         memcpy(g_colour[y * LK_COLOR_W + x], px(c, x, y), 3u);
-    clear_work(c);
-    (void)lk_radial_fill_sectors(c, &r, -1, 128);
+    (void)lk_radial_fill_sectors(c, &r, -1, 128); /* again, no clear */
     for (y = 0; y < LK_COLOR_H; y++) {
       for (x = 0; x < LK_COLOR_W; x++) {
         int ch;
         if (!in_item_band(x, y))
           continue;
         for (ch = 0; ch < 3; ch++) {
-          const unsigned s = g_colour[y * LK_COLOR_W + x][ch];
-          const unsigned want = (s * 128u + 127u) / 255u;
+          const unsigned want = g_colour[y * LK_COLOR_W + x][ch];
           const unsigned got = px(c, x, y)[ch];
-          const unsigned d = got > want ? got - want : want - got;
-          if (d > 1u) {
+          if (got != want) {
             if (g_failures < 8)
               printf("FAIL n=%d alpha probe (%d,%d) ch%d %u != %u (double "
                      "composite?)\n",
@@ -470,6 +468,11 @@ static int gate_sectors_tile(void) {
         }
       }
     }
+    clear_work(c);
+    (void)lk_radial_fill_sectors(c, &r, -1, 255);
+    for (y = 0; y < LK_COLOR_H; y++)
+      for (x = 0; x < LK_COLOR_W; x++)
+        memcpy(g_colour[y * LK_COLOR_W + x], px(c, x, y), 3u);
 
     /* THE ORNAMENT (RADIAL_OS.md §10): gaps, spikes and the spike annulus.
      * Every band pixel is in exactly one state, read off the full-band
@@ -551,7 +554,8 @@ static int gate_sectors_tile(void) {
             }
             continue;
           }
-          if (q[0] == ar && q[1] == ag && q[2] == ab) {
+          if (q[0] == blend_ch(ar, 255) && q[1] == blend_ch(ag, 255) &&
+              q[2] == blend_ch(ab, 255)) {
             /* Full accent: the selected sector's pure ink. */
             if (owners != 1 || lk_radial_sector_at(&r, x, y) != sel) {
               if (g_failures < 8)
@@ -628,7 +632,8 @@ static int gate_sectors_tile(void) {
           if (q[0] == 255u && q[1] == 94u && q[2] == 0u &&
               !(ar == 255u && ag == 94u && ab == 0u))
             wrong = 1; /* the retired fixed orange is back */
-          if (q[0] == ar && q[1] == ag && q[2] == ab)
+          if (q[0] == blend_ch(ar, 255) && q[1] == blend_ch(ag, 255) &&
+              q[2] == blend_ch(ab, 255))
             found = 1;
         }
       }
@@ -889,7 +894,8 @@ static int gate_select_absolute(void) {
           if (!in_item_band(x, y))
             continue;
           q = px(c, x, y);
-          accent = q[0] == ar && q[1] == ag && q[2] == ab;
+          accent = q[0] == blend_ch(ar, 255) && q[1] == blend_ch(ag, 255) &&
+                   q[2] == blend_ch(ab, 255);
           owned = lk_radial_sector_at(&r, x, y) == i;
           if (accent)
             painted += 1;

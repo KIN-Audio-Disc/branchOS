@@ -903,13 +903,16 @@ test('wasm browse: nine wheel detents reach the tenth release', () => {
 	);
 	assert.equal(walked.at(-1), PACK_RELEASES - 1, 'the LAST release (cell 9) is reached');
 
-	// The last cell is a STOP, not a seam: one more detent clamps and does not
+	// The last cell is a SEAM, not a stop: the cursor wraps modulo the count (the infinite strip).
 	// wrap to 0, so a fast wheel cannot fly off the end of the catalogue.
 	wasm.lk_wasm_event(EV_ROTATE, 1, 0, 0);
 	wasm.lk_wasm_tick();
-	assert.equal(wasm.lk_wasm_browse_cursor(), PACK_RELEASES - 1, 'a detent at the last release clamps');
+	assert.equal(wasm.lk_wasm_browse_cursor(), 0, 'a detent at the last release wraps to 0');
 
-	// ... and it walks back, so every cell is reachable from both directions.
+	// From the wrap point it walks back, so every cell is reachable from both directions.
+	wasm.lk_wasm_event(EV_ROTATE, -1, 0, 0);
+	wasm.lk_wasm_tick();
+	assert.equal(wasm.lk_wasm_browse_cursor(), PACK_RELEASES - 1, 'returning from the wrap lands back on the last release');
 	for (let i = PACK_RELEASES - 2; i >= 0; i--) {
 		wasm.lk_wasm_event(EV_ROTATE, -1, 0, 0);
 		wasm.lk_wasm_tick();
@@ -917,7 +920,7 @@ test('wasm browse: nine wheel detents reach the tenth release', () => {
 	}
 	wasm.lk_wasm_event(EV_ROTATE, -1, 0, 0);
 	wasm.lk_wasm_tick();
-	assert.equal(wasm.lk_wasm_browse_cursor(), 0, 'cell 0 is the floor, never a wrap to 9');
+	assert.equal(wasm.lk_wasm_browse_cursor(), PACK_RELEASES - 1, 'a -1 detent at cell 0 wraps to the last release');
 });
 
 // ── THE CURRENT RECORD'S AUDIO (v0.12.3), on the PUBLISHED module ───────────
@@ -1963,14 +1966,14 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 // With no face bound the layer draws nothing (the unbound frame is the
 // committed golden, byte for byte); with the baked Book face + atlas bound
 // it draws the transport state row (PLAYING/PAUSED, label step, top-left lobe)
-// and the element's time row (elapsed / total as m:ss on a translucent black
-// tab, bottom-right lobe; `--:--` while the element has reported no duration)
-// in the INK role's slot. This gate binds the REAL artefacts the provenance
+// and the unified band time (elapsed/total X:XX/X:XX at the 65-degree status
+// arc, 11 px CENTRE, src/screens/layout.c; `--:--` while the element has
+// reported no duration) in the INK role's slot. This gate binds the REAL artefacts the provenance
 // gate pins (fonts/ppneuemontreal-book) on the PUBLISHED module and proves
 // the same claims the native gate proves with its synthetic face: ink appears,
 // it follows the transport bit, text stays in the annulus band 88 < r < 118
-// clear of the quadrant glyphs, text stays NEUTRAL, and the tab inks exactly
-// its own rect (darkened ground, exempt from the band/neutral rules).
+// clear of the quadrant glyphs, text stays NEUTRAL, and the deleted
+// bottom-right tab inks nothing.
 const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
 // Pinned on the first bound run (like every golden here): the bound PLAYING
 // frame with the real face. Re-pinned for the status relocation (the BACK
@@ -2157,13 +2160,13 @@ function textInGlyphBox(x, y) {
 }
 
 // Partition the bound-vs-unbound diff: hub pixels (r < 88) against annulus
-// pixels (the two rows plus the relocated hint). The hint used to ink the
-// hub (the pre-existing BACK HIGH line); it now rides the 65-degree band
-// arc, so the hub diff must be EMPTY and the band confinement below covers
-// the hint with the rows. The time tab's rect (x 132..184, y 203..220) is
-// counted separately: the tab is translucent black over the wash, so its
-// pixels are the darkened ground, not text ink — exempt from the band and
-// neutral rules, still subject to the glyph-box rule. Returns the annulus
+// pixels (the state row plus the relocated hint and the unified band time).
+// The hint used to ink the hub (the pre-existing BACK HIGH line); it now
+// rides the 65-degree band arc, so the hub diff must be EMPTY and the band
+// confinement below covers the hint with the row and the time. The deleted
+// time tab's rect (x 132..184, y 203..220) is counted separately as a
+// NEGATIVE: the tab is gone (the elapsed/total time is the band's string,
+// src/screens/layout.c), so that rect must ink NOTHING. Returns the annulus
 // set with per-pixel r2; throws on any violation.
 function textAnalyseDiff(bound, unbound, tag) {
 	const ann = [];
@@ -2191,8 +2194,7 @@ function textAnalyseDiff(bound, unbound, tag) {
 			const g = (pb >> 2) & 3;
 			const b = pb & 3;
 			assert.ok(!textInGlyphBox(x, y), `${tag}: row pixel (${x},${y}) lands in a quadrant glyph box`);
-			// The time tab (src/screens/playing/page.c lk_playing_text_time, moved
-			// out of src/layers.c by 2a324e1): darkened ground, not ink.
+			// The deleted time tab's rect: counted, asserted empty below.
 			if (x >= 132 && x <= 184 && y >= 203 && y <= 220) {
 				tab++;
 			} else {
@@ -2212,7 +2214,7 @@ function textAnalyseDiff(bound, unbound, tag) {
 	}
 	assert.ok(ann.length > 0, `${tag}: a bound face inks the annulus (the rows draw)`);
 	assert.equal(hub, 0, `${tag}: the hub carries no status ink (the hint left the centre for the band)`);
-	assert.ok(tab > 0, `${tag}: the time tab inks its own rect (bottom-right lobe)`);
+	assert.equal(tab, 0, `${tag}: the deleted time tab inks nothing (the time is the band's)`);
 	console.log(`${tag}: annulus=${ann.length} hub=${hub} tab=${tab} bright=${bright} x=[${minx},${maxx}] y=[${miny},${maxy}] r=[${Math.sqrt(minr2).toFixed(2)},${Math.sqrt(maxr2).toFixed(2)}]`);
 	return ann;
 }

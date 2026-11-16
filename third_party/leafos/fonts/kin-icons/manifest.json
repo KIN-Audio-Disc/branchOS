@@ -1,0 +1,78 @@
+{
+  "generator": {
+    "name": "sepia-fontbake",
+    "version": "1.1.0",
+    "tool": "fontbake.py",
+    "msdf_atlas_gen": "1.4.0",
+    "msdfgen": "1.13.0",
+    "fonttools": "4.67.0"
+  },
+  "input": {
+    "file": "KINfont-Regular.otf",
+    "sha256": "f672c20a64c4867d9c8d31c7a0ed15a9f506cbcf6b3b6980c79afe91ecbe9408",
+    "bytes": 10804,
+    "outlines": "CFF",
+    "units_per_em": 1000,
+    "num_glyphs_in_face": 73,
+    "postscript_name": "KINfont-Regular"
+  },
+  "bake": {
+    "codepoints_spec": "U+E001-U+E006",
+    "codepoint_count": 6,
+    "kerning_source": "GPOS",
+    "kerning_pairs": 0,
+    "has_kern_table": false,
+    "has_gpos_kern": true,
+    "atlas": {
+      "type": "msdf",
+      "size_px": 32,
+      "pxrange": 4,
+      "yOrigin": "top",
+      "width": 60,
+      "height": 60,
+      "colour": "8-bit RGB, no alpha",
+      "raw": {
+        "name": "atlas.rgb",
+        "layout": "row-major, top-down, 8-bit RGB, no header",
+        "width": 60,
+        "height": 60,
+        "bytes": 10800,
+        "bytes_expected": 10800,
+        "sha256": "d0ad2effb49a5265075c69cfc52b845d7251c845b028cd1a83908c51921c941c",
+        "first16_hex": "00000000000000000000000000000000"
+      }
+    }
+  },
+  "metrics": {
+    "ascent_fu": 1000,
+    "descent_fu": -200,
+    "linegap_fu": 200,
+    "glyphs": 6,
+    "kern_pairs": 0
+  },
+  "licence": {
+    "id": "KIN-original-plentynights-lab",
+    "attribution": "KIN (c) plentynights lab, 2026.",
+    "embedded_grant_acknowledged": false,
+    "subset_emitted": false,
+    "note": "no subset: the redistribution question is not settled (pass --licence-embedded once it is)"
+  },
+  "artefacts": {
+    "sepia_metrics.h": {
+      "bytes": 7168,
+      "sha256": "469b042d57f661a9cba25564f32d20e85327fc4a4b3efce15d028a83746bd8fa"
+    },
+    "atlas.png": {
+      "bytes": 3156,
+      "sha256": "e7e40a2331f92e8139401356d47c75a3cb28f298807a2ceee329ab48f0defe07"
+    },
+    "atlas.rgb": {
+      "bytes": 10800,
+      "sha256": "d0ad2effb49a5265075c69cfc52b845d7251c845b028cd1a83908c51921c941c"
+    },
+    "atlas.json": {
+      "bytes": 2369,
+      "sha256": "6c284cd529a545772db4223816f01d56ef6fc4e9cc44e870bba5daebdd92ce6d"
+    }
+  }
+}

@@ -244,10 +244,10 @@ struct frame_pin {
 static const struct frame_pin k_pins[] = {
     {"rest", st_rest, 0x444d03a30920cae5ull, 0x055e56aa69cc114bull, 72, 98129, 599254},
     {"paused", st_paused, 0x2d81acdc17e44202ull, 0x6aa59d2ec63b0496ull, 91, 98098, 600778},
-    {"scrub_cd", st_scrub_cd, 0x54e453611e3ed5e6ull, 0x248a49fe99fa5d07ull, 74, 146750,
-     891160},
-    {"scrub_no_cd", st_scrub_no_cd, 0x54e453611e3ed5e6ull, 0x248a49fe99fa5d07ull, 74, 146750,
-     891160},
+    {"scrub_cd", st_scrub_cd, 0x00b5ec32b99b984cull, 0xbfacd7b30ff8f65full, 73, 101527,
+     619732},
+    {"scrub_no_cd", st_scrub_no_cd, 0x00b5ec32b99b984cull, 0xbfacd7b30ff8f65full, 73, 101527,
+     619732},
     {"liked", st_liked, 0x444d03a30920cae5ull, 0x055e56aa69cc114bull, 72, 98129, 599254},
     {"no_face", st_no_face, 0x5ea456f83c8b074eull, 0x3dfdc2278540880aull, 4, 45262, 275932},
     {"no_rows", st_no_rows, 0x444d03a30920cae5ull, 0x055e56aa69cc114bull, 72, 98129, 599254},
@@ -571,7 +571,7 @@ static void gate_confinement(void) {
   printf("PLAYINGHOME frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x1cc201b9395554f7ull,
+  CHECK(lk_frame_hash(h) == 0xc5aab6fba0e70ed6ull,
         "HOME's frame moved: the PLAYING port leaked into another page");
   CHECK(h->cc.gfx_ops == 18, "HOME's gfx_ops moved from 18 (got %d)",
         h->cc.gfx_ops);

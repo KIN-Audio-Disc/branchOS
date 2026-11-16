@@ -28,6 +28,11 @@
 			"reason": "The header is the rename docs/API.md promised (pen becomes implicit), so it carries the argument for the shape once, plus one line of why per verb; the argument moves to docs/API.md when the header is written down."
 		},
 		{
+			"file": "include/leafos/leafos_coverflow.h",
+			"ratio": 5.81,
+			"reason": "The carousel's geometry contract (the wrap rule, the centre/side split, the falloff outcome, the draw order, the shadow) is stated once here and only here: the table lives in the body, so the numbers a tap and a paint must agree on have no other home."
+		},
+		{
 			"file": "include/leafos/leafos_pack.h",
 			"ratio": 4.56,
 			"reason": "The pack is a byte range somebody ELSE owns and the arena is 12 KB of headroom, so each accessor's precondition (header first, never the whole image, release exactly once) is a lifetime rule with no other home."

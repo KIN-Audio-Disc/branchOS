@@ -76,6 +76,26 @@ export const LEAFOS_STYLES = {
 				"height": 240
 			},
 			"licence": "PangramPangram-PPNeueMontreal-commercial"
+		},
+		"kin-icons": {
+			"comment": "KIN transport icons baked from KINfont-Regular.otf (Glyphs export) via sepia fontbake: U+E001-U+E006, copied verbatim under fonts/kin-icons. The hashes are the provenance gate: the JS test re-hashes the committed files against these values.",
+			"status": "baked",
+			"artefacts": {
+				"sepia_metrics.h": {
+					"bytes": 7168,
+					"sha256": "469b042d57f661a9cba25564f32d20e85327fc4a4b3efce15d028a83746bd8fa"
+				},
+				"atlas.rgb": {
+					"bytes": 10800,
+					"sha256": "d0ad2effb49a5265075c69cfc52b845d7251c845b028cd1a83908c51921c941c"
+				}
+			},
+			"atlas": {
+				"type": "msdf",
+				"width": 60,
+				"height": 60
+			},
+			"licence": "KIN-original-plentynights-lab"
 		}
 	},
 	"type": {

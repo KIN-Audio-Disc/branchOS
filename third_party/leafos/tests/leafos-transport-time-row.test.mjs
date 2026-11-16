@@ -1,19 +1,18 @@
-// The time row's UNKNOWN mark: `m:ss / --:--`, never an invented `0:00`.
+// The unified time string's UNKNOWN mark: `X:XX/--:--`, never an invented total.
 //
-// This check used to live in the consumer repository (plentynights-store,
-// tests/kin-transport.test.mjs) as a regex over a sibling checkout of this
-// file — `../FIRMWARE/leafos/src/layers.c` — which passed only on a machine
-// that happened to have the source next door and failed the consumer's CI with
-// ENOENT. The source belongs here, so the assertion does too.
-//
-// What this adds over the C gate: tests/test_transport_wire.c `tab-draw` proves
-// the BEHAVIOUR (an UNKNOWN total and a known one render differently, and every
-// differing pixel stays inside the tab rect, with a synthetic face that carries
-// '-' and '/' purely because this row prints them). What no gate asserted is
-// that the UNKNOWN branch is the dash mark rather than `0:00` — so replacing the
-// dashes with a zeroed clock would have kept every C check green. That is the
-// shape this file guards. It reads its own repository, so it can never be
-// missing, and it needs no toolchain build.
+// The elapsed/total time used to live in two places: a bare tick `mm:ss`
+// clock on the status band (src/screens/layout.c) and PLAYING's own row
+// (`lk_playing_text_time` in src/screens/playing/page.c, `m:ss / m:ss` on a
+// translucent tab in the bottom-right lobe). Both are now ONE string, drawn
+// once, by the status band in src/screens/layout.c: elapsed/total `X:XX/X:XX`
+// upright at (CX, CY + 50) = (120, 170), angle 0, 11 px, CENTRE, on every
+// screen (docs/SCREEN.md, "The status band's placement policy"). It never
+// goes through lk_status_band_pen - no polar rotation. This guard was written
+// for the PLAYING
+// row; it now guards the band row that replaced it, and it also proves the
+// PLAYING tab did not come back — a second time row is a second clock.
+// Its own instruction was "update this guard, not the constant": the
+// constant is the four-dash UNKNOWN mark, kept here verbatim.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -22,63 +21,44 @@ import { join } from 'node:path';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-// PLAYING's page owns the row, not the core. `lk_playing_text_time` was a
-// non-static function in src/layers.c until 2a324e1 moved PLAYING's page into
-// src/screens/playing/page.c, where it is `static void lk_playing_text_time`
-// (page.c:410) called only from `lk_playing_text` (page.c:463). The page-internal
-// `static` is CORRECT for a page move: the symbol has exactly one caller, in the
-// same translation unit. This guard reads the page for that reason — reading
-// src/layers.c for the name would be asking the core to re-export a private
-// symbol just to keep a test satisfied, which is backwards. The core is still
-// read, to prove the row did not get left behind there when it moved.
+const layout = readFileSync(join(root, 'src', 'screens', 'layout.c'), 'utf8');
 const page = readFileSync(join(root, 'src', 'screens', 'playing', 'page.c'), 'utf8');
-const layers = readFileSync(join(root, 'src', 'layers.c'), 'utf8');
 
-/** The body of `lk_playing_text_time` — everything up to the next top-level brace. */
-function timeRowBody(source) {
-	const start = source.indexOf('static void lk_playing_text_time');
-	assert.notEqual(
-		start,
-		-1,
-		'lk_playing_text_time is gone or was renamed, or stopped being page-internal static — update this guard, not the constant',
-	);
-	const open = source.indexOf('{', start);
-	const close = source.indexOf('\n}', open);
-	assert.notEqual(open, -1, 'lk_playing_text_time has no body');
-	assert.notEqual(close, -1, 'lk_playing_text_time has no closing brace at column 0');
-	return source.slice(open, close);
+/** The media-time branch of lk_layer_ind — from its marker to the band draw. */
+function timeBranch(source) {
+	const start = source.indexOf('media time: elapsed/total');
+	assert.notEqual(start, -1, 'the unified media-time branch is gone from layout.c — update this guard, not the constant');
+	const draw = source.indexOf('lk_text_draw_styled(c, CX, CY + 50', start);
+	assert.notEqual(draw, -1, 'the media-time branch no longer draws at the unified upright position (CX, CY + 50)');
+	return source.slice(start, draw);
 }
 
-test('the page owns the time row: one static definition, and the core does not carry a second', () => {
-	// One definition in the page, and it is `static`: a page-internal row, not an
-	// exported symbol. Losing it, exporting it, or duplicating it all fail here.
-	const definitions = page.match(/void lk_playing_text_time\(lk_core \*c\)/g) ?? [];
-	assert.equal(definitions.length, 1, 'the page defines lk_playing_text_time exactly once');
-	assert.match(page, /static void lk_playing_text_time\(lk_core \*c\)/, 'the row is page-internal static, not an export');
-	// The move took the row out of the core; a copy reappearing in src/layers.c
-	// would mean PLAYING has two time rows and one of them is dead code.
-	assert.doesNotMatch(
-		layers,
-		/lk_playing_text_time\s*\(lk_core \*c\)\s*\{/,
-		'lk_playing_text_time is defined in src/layers.c again — the core is not the row owner (src/screens/playing/page.c is)',
-	);
+test('the band owns the time: one elapsed/total string in layout.c, at (CX, CY + 50)', () => {
+	const body = timeBranch(layout);
+	// One string, built from the element's timeline — elapsed and total.
+	assert.match(body, /lk_media_position\(c\)/, 'the elapsed side reads the element position');
+	assert.match(body, /lk_media_duration\(c\)/, 'the total side reads the element duration');
+	// The separator is the single '/', with no spaces: X:XX/X:XX.
+	assert.match(body, /buf\[n\+\+\] = '\/';/, 'elapsed and total are joined by one slash');
+	// Same em and align on every screen: 11 px, CENTRE, at (CX, CY + 50), angle 0.
+	assert.match(layout, /lk_text_draw_styled\(c, CX, CY \+ 50, buf, n, 11, 0,/, 'the time draws upright centred at (CX, CY + 50)');
+	// No polar rotation: the band pen stays for refusal/hint only.
+	assert.doesNotMatch(body, /lk_status_band_pen/, 'the media-time branch must not use the polar band pen');
 });
 
-test('an UNKNOWN total prints "--:--", not an invented 0:00', () => {
-	const body = timeRowBody(page);
+test('an UNKNOWN total prints "--:--", not an invented total', () => {
+	const body = timeBranch(layout);
+	const unknownBranch = body.slice(body.indexOf('if (part == 1 && total < 0)'), body.indexOf('} else {'));
+	assert.ok(unknownBranch.length > 0, 'the UNKNOWN branch of the time string is gone');
 
-	// The dash branch is the one taken when the element has reported no duration.
-	const unknownBranch = body.slice(body.indexOf('if (total < 0)'), body.indexOf('} else {'));
-	assert.ok(unknownBranch.length > 0, 'the UNKNOWN branch of the time row is gone');
-
-	const dashes = unknownBranch.match(/buf\[len\+\+\] = '-';/g) ?? [];
+	const dashes = unknownBranch.match(/buf\[n\+\+\] = '-';/g) ?? [];
 	assert.equal(dashes.length, 4, 'the UNKNOWN mark is four dashes (--:--)');
-	const colons = unknownBranch.match(/buf\[len\+\+\] = ':';/g) ?? [];
+	const colons = unknownBranch.match(/buf\[n\+\+\] = ':';/g) ?? [];
 	assert.equal(colons.length, 1, 'the UNKNOWN mark carries one separator colon');
+});
 
-	// And the branch must not reach for the clock formatter: that is what would
-	// print 0:00 and claim a fact the element has not reported.
-	assert.doesNotMatch(unknownBranch, /fmt_mmss\(/, 'the UNKNOWN branch must not format a time, least of all 0:00');
-	// The known branch is the one that does format.
-	assert.match(body.slice(body.indexOf('} else {')), /fmt_mmss\(buf \+ len, total\);/, 'a known total is still formatted');
+test('PLAYING carries no second time row', () => {
+	assert.doesNotMatch(page, /lk_playing_text_time/, 'PLAYING\'s deleted time row is back in playing/page.c');
+	assert.doesNotMatch(page, /fmt_mmss/, 'PLAYING\'s deleted time formatter is back in playing/page.c');
+	assert.doesNotMatch(page, /c_rect\(&c->cc, 132, 203/, 'PLAYING\'s deleted bottom-right tab is back in playing/page.c');
 });

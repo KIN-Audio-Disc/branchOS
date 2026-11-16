@@ -1,0 +1,119 @@
+{
+  "atlas": {
+    "type": "msdf",
+    "distanceRange": 4,
+    "distanceRangeMiddle": 0,
+    "size": 32,
+    "width": 60,
+    "height": 60,
+    "yOrigin": "top"
+  },
+  "metrics": {
+    "emSize": 1,
+    "lineHeight": 1.2,
+    "ascender": -0.8,
+    "descender": 0.2,
+    "underlineY": 0.125,
+    "underlineThickness": 0.05
+  },
+  "glyphs": [
+    {
+      "unicode": 57345,
+      "advance": 0.6,
+      "planeBounds": {
+        "left": 0.18125,
+        "top": -0.640625,
+        "right": 0.61875,
+        "bottom": -0.078125
+      },
+      "atlasBounds": {
+        "left": 42.5,
+        "top": 0.5,
+        "right": 56.5,
+        "bottom": 18.5
+      }
+    },
+    {
+      "unicode": 57346,
+      "advance": 0.6,
+      "planeBounds": {
+        "left": 0.18125,
+        "top": -0.640625,
+        "right": 0.61875,
+        "bottom": -0.078125
+      },
+      "atlasBounds": {
+        "left": 42.5,
+        "top": 19.5,
+        "right": 56.5,
+        "bottom": 37.5
+      }
+    },
+    {
+      "unicode": 57347,
+      "advance": 0.6,
+      "planeBounds": {
+        "left": 0.10312500000000004,
+        "top": -0.640625,
+        "right": 0.696875,
+        "bottom": -0.078125
+      },
+      "atlasBounds": {
+        "left": 0.5,
+        "top": 16.5,
+        "right": 19.5,
+        "bottom": 34.5
+      }
+    },
+    {
+      "unicode": 57348,
+      "advance": 0.6,
+      "planeBounds": {
+        "left": 0.06525000000000002,
+        "top": -0.578125,
+        "right": 0.75275,
+        "bottom": -0.109375
+      },
+      "atlasBounds": {
+        "left": 0.5,
+        "top": 0.5,
+        "right": 22.5,
+        "bottom": 15.5
+      }
+    },
+    {
+      "unicode": 57349,
+      "advance": 0.6,
+      "planeBounds": {
+        "left": 0.10225000000000002,
+        "top": -0.640625,
+        "right": 0.6647500000000001,
+        "bottom": -0.046875
+      },
+      "atlasBounds": {
+        "left": 23.5,
+        "top": 0.5,
+        "right": 41.5,
+        "bottom": 19.5
+      }
+    },
+    {
+      "unicode": 57350,
+      "advance": 0.6,
+      "planeBounds": {
+        "left": 0.10312500000000004,
+        "top": -0.640625,
+        "right": 0.696875,
+        "bottom": -0.078125
+      },
+      "atlasBounds": {
+        "left": 0.5,
+        "top": 35.5,
+        "right": 19.5,
+        "bottom": 53.5
+      }
+    }
+  ],
+  "kerning": [],
+  "generator": "msdf-atlas-gen 1.4.0 (MSDFgen 1.13.0)"
+}

@@ -9,12 +9,30 @@
 		"selection": 2
 	},
 	"palette": {
-		"ink": { "slot": "text", "alpha": 255 },
-		"ground": { "slot": "base", "alpha": 255 },
-		"accent": { "slot": "selection", "alpha": 255 },
-		"accent-dim": { "slot": "selection", "alpha": 96 },
-		"scrim": { "slot": "base", "alpha": 128 },
-		"hairline": { "slot": "text", "alpha": 64 }
+		"ink": {
+			"slot": "text",
+			"alpha": 255
+		},
+		"ground": {
+			"slot": "base",
+			"alpha": 255
+		},
+		"accent": {
+			"slot": "selection",
+			"alpha": 255
+		},
+		"accent-dim": {
+			"slot": "selection",
+			"alpha": 96
+		},
+		"scrim": {
+			"slot": "base",
+			"alpha": 128
+		},
+		"hairline": {
+			"slot": "text",
+			"alpha": 64
+		}
 	},
 	"faces": {
 		"pp-neue-montreal-book": {
@@ -30,26 +48,85 @@
 					"sha256": "b6af895aaa53b486500bde68b523b454d86e5974e26cd677e6d37c401ff3434d"
 				}
 			},
-			"atlas": { "type": "msdf", "width": 232, "height": 232 },
+			"atlas": {
+				"type": "msdf",
+				"width": 232,
+				"height": 232
+			},
 			"licence": "PangramPangram-PPNeueMontreal-commercial"
 		},
 		"pp-neue-montreal-medium": {
 			"comment": "Baked 2026-11-06 with sepia fontbake (same codepoints and licence id as book) and copied verbatim under fonts/ppneuemontreal-medium. The hashes are the provenance gate: the JS test re-hashes the committed files against these values.",
 			"status": "baked",
 			"artefacts": {
-				"sepia_metrics.h": { "bytes": 99658, "sha256": "4882e203f2d4274e893f8092fd3db2d69f4a1b877017fa7e4e3c71d43a9a5995" },
-				"atlas.rgb": { "bytes": 172800, "sha256": "52fbfeffa78df498321d044555574c42c7724e2bc4a05224dae4acf9cd7f5f38" }
+				"sepia_metrics.h": {
+					"bytes": 99658,
+					"sha256": "4882e203f2d4274e893f8092fd3db2d69f4a1b877017fa7e4e3c71d43a9a5995"
+				},
+				"atlas.rgb": {
+					"bytes": 172800,
+					"sha256": "52fbfeffa78df498321d044555574c42c7724e2bc4a05224dae4acf9cd7f5f38"
+				}
 			},
-			"atlas": { "type": "msdf", "width": 240, "height": 240 },
+			"atlas": {
+				"type": "msdf",
+				"width": 240,
+				"height": 240
+			},
 			"licence": "PangramPangram-PPNeueMontreal-commercial"
+		},
+		"kin-icons": {
+			"comment": "KIN transport icons baked from KINfont-Regular.otf (Glyphs export) via sepia fontbake: U+E001-U+E006, copied verbatim under fonts/kin-icons. The hashes are the provenance gate: the JS test re-hashes the committed files against these values.",
+			"status": "baked",
+			"artefacts": {
+				"sepia_metrics.h": {
+					"bytes": 7168,
+					"sha256": "469b042d57f661a9cba25564f32d20e85327fc4a4b3efce15d028a83746bd8fa"
+				},
+				"atlas.rgb": {
+					"bytes": 10800,
+					"sha256": "d0ad2effb49a5265075c69cfc52b845d7251c845b028cd1a83908c51921c941c"
+				}
+			},
+			"atlas": {
+				"type": "msdf",
+				"width": 60,
+				"height": 60
+			},
+			"licence": "KIN-original-plentynights-lab"
 		}
 	},
 	"type": {
-		"label": { "face": "pp-neue-montreal-book", "em_px": 12, "tracking_q8": 0, "optical_bold": 0 },
-		"label-small": { "face": "pp-neue-montreal-book", "em_px": 9, "tracking_q8": 0, "optical_bold": 0 },
-		"title": { "face": "pp-neue-montreal-medium", "em_px": 16, "tracking_q8": 0, "optical_bold": 1 },
-		"body": { "face": "pp-neue-montreal-book", "em_px": 13, "tracking_q8": 0, "optical_bold": 0 },
-		"value": { "face": "pp-neue-montreal-medium", "em_px": 22, "tracking_q8": 0, "optical_bold": 1 }
+		"label": {
+			"face": "pp-neue-montreal-book",
+			"em_px": 12,
+			"tracking_q8": 0,
+			"optical_bold": 0
+		},
+		"label-small": {
+			"face": "pp-neue-montreal-book",
+			"em_px": 9,
+			"tracking_q8": 0,
+			"optical_bold": 0
+		},
+		"title": {
+			"face": "pp-neue-montreal-medium",
+			"em_px": 16,
+			"tracking_q8": 0,
+			"optical_bold": 1
+		},
+		"body": {
+			"face": "pp-neue-montreal-book",
+			"em_px": 13,
+			"tracking_q8": 0,
+			"optical_bold": 0
+		},
+		"value": {
+			"face": "pp-neue-montreal-medium",
+			"em_px": 22,
+			"tracking_q8": 0,
+			"optical_bold": 1
+		}
 	},
 	"metrics": {
 		"comment": "Appearance, not structure (STYLE-SYSTEM.md 3.3). Angular widths are decidegrees (tenths of a degree) so the table and every artefact stay integer-only: 12 means 1.2 deg. aperture-r is the bound the range asserts need (panel half-width, src/radial.h LK_RADIAL_APERTURE_R).",

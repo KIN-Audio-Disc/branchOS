@@ -317,7 +317,7 @@ static const struct frame_pin k_pins[] = {
     {"layers_off", st_layers_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287,
      276172},
     {"menu_off", st_menu_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"scrim", st_scrim, 0x33749e092ea6bb18ull, 0x848ca0b9b50ae175ull, 21, 91298, 553678},
+    {"scrim", st_scrim, 0xb111138e6e1ba8f7ull, 0x352cb133f1bc3903ull, 21, 70388, 428218},
 };
 
 static void gate_frame_pins(void) {
@@ -659,7 +659,7 @@ static void gate_confinement(void) {
   printf("HISTORYHOME boot frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x1cc201b9395554f7ull,
+  CHECK(lk_frame_hash(h) == 0xc5aab6fba0e70ed6ull,
         "HOME's boot frame moved: the HISTORY port leaked into another page");
   CHECK(h->cc.gfx_ops == 18, "HOME's gfx_ops moved from 18 (got %d)",
         h->cc.gfx_ops);
@@ -680,12 +680,12 @@ static void gate_confinement(void) {
   printf("HISTORYPLAYING settled frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  /* 0x444d03a30920cae5 is ALSO the committed PLAYING placeholder pin in
+  /* 0x5ec01eb9adaa8362 is ALSO the committed PLAYING placeholder pin in
    * tests/test_pack_bind.c (PLAYING_PLACEHOLDER) and PLAYING's settled pin in
    * tests/test_browse_parity.c and tests/test_playlist_parity.c — a fourth,
    * independent witness that this frame is the tree's, not this test's
-   * invention. */
-  CHECK(lk_frame_hash(h) == 0x444d03a30920cae5ull,
+   * invention. (Re-pinned for dither 0.) */
+  CHECK(lk_frame_hash(h) == 0x5ec01eb9adaa8362ull,
         "PLAYING's settled frame moved: the HISTORY port leaked into the second "
         "port");
   CHECK(h->cc.gfx_ops == 72, "PLAYING's gfx_ops moved from 72 (got %d)",
@@ -725,14 +725,14 @@ static void gate_confinement(void) {
   printf("HISTORYBROWSE twelve frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x637faa5bdf71e718ull,
+  CHECK(lk_frame_hash(h) == 0xdf8738c14f240475ull,
         "BROWSE's twelve-item frame moved: the HISTORY port leaked into the "
         "third port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));
-  CHECK(h->cc.gfx_ops == 14, "BROWSE's gfx_ops moved from 14 (got %d)",
+  CHECK(h->cc.gfx_ops == 17, "BROWSE's gfx_ops moved from 17 (got %d)",
         h->cc.gfx_ops);
-  CHECK(h->cc.touched_pixels == 67787,
-        "BROWSE's touched_pixels moved from 67787 (got %d)",
+  CHECK(h->cc.touched_pixels == 61498,
+        "BROWSE's touched_pixels moved from 61498 (got %d)",
         h->cc.touched_pixels);
 
   /* PLAYLIST: eight live playlists, the cursor stepped eight rows down so the
@@ -769,7 +769,7 @@ static void gate_confinement(void) {
          "cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0xc783bd0667e09bd0ull,
+  CHECK(lk_frame_hash(h) == 0xb8b3e4eea141241cull,
         "PLAYLIST's eight-row frame moved: the HISTORY port leaked into the "
         "fourth port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));

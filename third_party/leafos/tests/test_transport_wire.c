@@ -4,7 +4,7 @@
  * wedges are the transport. The page sends real polar taps (clock BAM +
  * radius) and the core must route them: the bottom wedge toggles, the side
  * wedges walk the catalogue/queue, and the element's seconds drive both the
- * normalised seek and the time tab. Every claim here is executed against the
+ * normalised seek and the unified band time. Every claim here is executed against the
  * core (direct calls for the model, LK_EV_* through lk_tick for the wire) and,
  * for the draw, against real frames with a synthetic face.
  *
@@ -22,13 +22,13 @@
  *   media-seek-follows    lk_media_set(10, 4) derives seek 102; unknown (-1)
  *                         leaves the seek alone; clamps hold.
  *   wheel-drives-position the PLAYING wheel writes the seek AND the stored
- *                         position, so the tab moves under the finger.
+ *                         position, so the band time moves under the finger.
  *   retrack-on-step       every entry move restarts the timeline (position 0,
  *                         total UNKNOWN) — no frame shows stale time.
  *   tab-draw              with a bound face, known vs unknown totals differ
- *                         ONLY inside the tab rect (x 132..184, y 203..220);
+ *                         ONLY on the 65-degree band arc (the unified time);
  *                         unbound, known vs unknown are byte-identical (no
- *                         orphan tab, no unbound churn).
+ *                         orphan time, no unbound churn).
  *
  * Fixture: the pinned fixture pack (the pin's fixtures/catalog.seed.pack, the
  * same image the pack/weaver/BROWSE gates mount), so the asset walk needs no
@@ -126,16 +126,15 @@ static void goto_playing(lk_core *c) {
 }
 
 /* ── The synthetic face: 0-9, ':', '/', '-', space ──────────────────────────
- * The same MSDF-stub recipe as tests/test_layers.c, plus '/' (the time row
- * prints "m:ss / m:ss" and "m:ss / --:--"; a codepoint the face does not carry
- * emits no run, which would move the layout the tab is sized against). */
+ * The same MSDF-stub recipe as tests/test_layers.c, plus '/' (the unified
+ * band time prints "X:XX/X:XX" and "X:XX/--:--"; a codepoint the face does
+ * not carry emits no run, which would move the layout). */
 #define LATLAS_W 128
 #define LATLAS_H 128
 #define LCELL 16
-/* Narrower than Book (real-face time lines run ~43 px at em 9): the product
- * tab is sized against the baked face, and a 500 fu synthetic advance would
- * lay the 12-char line a third past the tab — a fixture artifact, not a
- * product overflow. 300 fu keeps every time pixel inside the rect. */
+/* Narrower than Book, for the same reason as before: a 500 fu synthetic
+ * advance would lay the 11-glyph band line far past its arc — a fixture
+ * artifact, not a product overflow. 300 fu keeps every time pixel on it. */
 #define LADV_FU 300
 #define LBEAR_Y_FU -700
 
@@ -349,15 +348,15 @@ int main(void) {
           "retrack: stepping releases restarts UNKNOWN at 0:00");
   }
 
-  /* ── tab-draw: the total renders in the tab, and UNKNOWN is not 0:00 ──── */
+  /* ── band-draw: the total renders on the band, and UNKNOWN is not a total ── */
   {
     static uint8_t arena_a[LK_CORE_ARENA_BYTES];
     static uint8_t arena_b[LK_CORE_ARENA_BYTES];
     lk_core *ca = lk_init(arena_a, sizeof(arena_a), &LK_PROFILE_KIN_BASE);
     lk_core *cb = lk_init(arena_b, sizeof(arena_b), &LK_PROFILE_KIN_BASE);
     const uint8_t *fa, *fb;
-    int x, y, diff = 0, outside = 0;
-    CHECK(ca != 0 && cb != 0, "tab: twin cores for the armed-vs-known diff");
+    int x, y, diff = 0, outside = 0, tabrect = 0;
+    CHECK(ca != 0 && cb != 0, "band: twin cores for the armed-vs-known diff");
     bind_face(ca);
     bind_face(cb);
     lk_screen_request(ca, (uint8_t)LK_SCREEN_PLAYING);
@@ -368,18 +367,27 @@ int main(void) {
     lk_draw(cb);
     fa = lk_frame(ca);
     fb = lk_frame(cb);
-    CHECK(fa != 0 && fb != 0, "tab: both twins render a frame");
+    CHECK(fa != 0 && fb != 0, "band: both twins render a frame");
     for (y = 0; y < 240; y++) {
       for (x = 0; x < 240; x++) {
         if (fa[y * 240 + x] != fb[y * 240 + x]) {
+          int dx = x - 120;
+          int dy = y - 120;
+          int r2 = dx * dx + dy * dy;
           diff++;
-          if (x < 132 || x > 184 || y < 203 || y > 220)
+          /* The unified time rides the 65-degree band arc (right quadrant,
+           * mid radius): every differing pixel must sit in that arc's
+           * neighbourhood, and none in the deleted tab's rect. */
+          if (r2 < 85 * 85 || r2 > 120 * 120 || x < 160 || y < 20 || y > 140)
             outside++;
+          if (x >= 132 && x <= 184 && y >= 203 && y <= 220)
+            tabrect++;
         }
       }
     }
-    CHECK(diff > 0, "tab: UNKNOWN and known totals render differently");
-    CHECK(outside == 0, "tab: every differing pixel is inside the tab rect");
+    CHECK(diff > 0, "band: UNKNOWN and known totals render differently");
+    CHECK(outside == 0, "band: every differing pixel is on the 65-degree arc");
+    CHECK(tabrect == 0, "band: the deleted tab rect inks nothing");
   }
 
   /* ── no-font-no-tab: unbound, the timeline moves no pixel ─────────────── */

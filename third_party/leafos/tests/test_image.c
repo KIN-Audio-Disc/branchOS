@@ -33,6 +33,9 @@
  *   (e) THE COVER PATH IS UNCHANGED. A 240x240 RGB222 cover bound through
  *       lk_image's own px/stride/h draws exactly the frame it draws when the
  *       same bytes are bound by raw pointer — the handle is not the pixels.
+ *   (f) THE REFLECTION. lk_image_draw_reflect flips the raster, fades it
+ *       linearly to 0, and — for the CoverFlow centre rect — clips to the
+ *       mirrored disc: all three claims measured on the work buffer.
  *
  * Nothing here re-baselines a golden: every expectation is computed in this run.
  *
@@ -47,6 +50,8 @@
 #include "gyrfalcon.h"       /* gfx_hash_frame — the way a frame is reported */
 #include "gyrfalcon_color.h" /* lk_ccanvas, c_quantize_frame, c_get */
 #include "leafos_core.h"
+#include "leafos_coverflow.h" /* LK_COVERFLOW_CENTER_*: the centre reflection's
+                              * rect (the clip test's cast) */
 #include "leafos_image.h"
 #include "leafos_pack.h"
 
@@ -329,7 +334,9 @@ static void gate_put_touch(void) {
   CHECK(c->cc.work == c->work && c->cc.fb == c->fb,
         "(b) the core's canvas is the core's own work and frame buffers");
   CHECK(lk_tokens_dither_get(c) == 1,
-        "(b) the default dither token is ON: the frame writer dithers");
+        "(b) the default dither token is ON (retired for rendering: the "
+        "frame writer hardcodes dither 0, art hardcodes 1; the token is "
+        "host storage, read back but not read by any render path)");
 
   img = lk_image_mut_new(c->work, LK_COLOR_W, LK_COLOR_H, LK_FMT_RGB888, 0);
   CHECK(img.px == c->work && img.w == LK_COLOR_W && img.h == LK_COLOR_H &&
@@ -906,6 +913,100 @@ static void gate_cover_rgb222(void) {
   }
 }
 
+/* (f) THE REFLECTION: lk_image_draw_reflect is the cover, flipped and
+ * faded. A 4x4 RGB888 art (rows black/green/blue/white, top to bottom)
+ * reflected into (110,100,4,4) at base 255 must read: j=0 white (the
+ * source's LAST row — unflipped would be black), j=3 unchanged (alpha
+ * faded to 0), and the middle rows strictly dimmer as j grows. A second
+ * pass at the CoverFlow centre rect (56,184,128,16) proves the mirrored
+ * disc clip: the axis pixel (120,184) paints, the square corners
+ * (56,184)/(183,199) stay black. Expectations are in-run geometry, not
+ * a re-pin: flip, fade and clip are the claims. */
+static void gate_reflect(void) {
+  static uint8_t art[4u * 4u * 3u];
+  lk_core *c = lk_init(g_arena_a, sizeof(g_arena_a), 0);
+  lk_image img;
+  lk_image_mut wdst;
+  lk_image work;
+  int painted;
+  int py;
+
+  CHECK(c != 0, "(f) init");
+  if (c == 0)
+    return;
+  CHECK(lk_image_draw_reflect(0, lk_image_new(art, 4, 4, LK_FMT_RGB888, 0),
+                              110, 100, 4, 4, 255) == LK_IMAGE_ERR_ARG,
+        "(f) a NULL core is a named argument refusal");
+  /* Rows by source row: 0 black, 1 green, 2 blue, 3 white. */
+  for (py = 0; py < 4; py++) {
+    int i;
+    for (i = 0; i < 4; i++) {
+      uint8_t *p = art + ((size_t)py * 4u + (size_t)i) * 3u;
+      p[0] = py == 3 ? 255u : 0u;
+      p[1] = py == 1 || py == 3 ? 255u : 0u;
+      p[2] = py == 2 || py == 3 ? 255u : 0u;
+    }
+  }
+  img = lk_image_new(art, 4, 4, LK_FMT_RGB888, 0);
+  CHECK(img.px == art && img.w == 4u && img.h == 4u, "(f) the 4x4 art binds");
+  memset(c->work, 0, WORK_BYTES);
+  painted = lk_image_draw_reflect(c, img, 110, 100, 4, 4, 255);
+  /* 12, not 16: row j=3 has alpha 0 and is skipped, not handed to c_point. */
+  CHECK(painted == 12, "(f) a 4x4 reflection hands 12 pixels to c_point (%d)",
+        painted);
+  wdst = lk_image_mut_new(c->work, LK_COLOR_W, LK_COLOR_H, LK_FMT_RGB888, 0);
+  work = lk_image_mut_view(&wdst);
+  {
+    const lk_rgba j0 = lk_image_at(work, 110, 100);
+    const lk_rgba j3 = lk_image_at(work, 110, 103);
+    const lk_rgba j1 = lk_image_at(work, 110, 101);
+    const lk_rgba j2 = lk_image_at(work, 110, 102);
+    /* j=0 shows the source's BOTTOM row (white at alpha 255): flip. */
+    CHECK(j0.r == 255u && j0.g == 255u && j0.b == 255u,
+          "(f) row 0 is the flipped bottom row (white), got %u,%u,%u",
+          (unsigned)j0.r, (unsigned)j0.g, (unsigned)j0.b);
+    /* j=3 (alpha 0) leaves black untouched. */
+    CHECK(j3.r == 0u && j3.g == 0u && j3.b == 0u,
+          "(f) row 3 fades to zero, got %u,%u,%u", (unsigned)j3.r,
+          (unsigned)j3.g, (unsigned)j3.b);
+    /* Middle rows: partial ink, strictly fainter toward the bottom. */
+    CHECK(j1.b > 0u && j1.b < 255u && j2.g > 0u && j2.g < 255u,
+          "(f) middle rows are partial (faded), got j1.b=%u j2.g=%u",
+          (unsigned)j1.b, (unsigned)j2.g);
+    CHECK((int)j1.b > (int)j2.g,
+          "(f) the fade is monotone: row 1 (b=%u) out-inks row 2 (g=%u)",
+          (unsigned)j1.b, (unsigned)j2.g);
+  }
+  /* The centre-reflection disc clip, at coverflow.c's own rect. */
+  memset(c->work, 0, WORK_BYTES);
+  painted = lk_image_draw_reflect(c, img, LK_COVERFLOW_CX - LK_COVERFLOW_CENTER_R,
+                                  LK_COVERFLOW_CY + LK_COVERFLOW_CENTER_R,
+                                  LK_COVERFLOW_CENTER_D, LK_COVERFLOW_REFLECT_H,
+                                  LK_COVERFLOW_REFLECT_ALPHA);
+  CHECK(painted > 0 && painted < LK_COVERFLOW_CENTER_D * LK_COVERFLOW_REFLECT_H,
+        "(f) the clipped reflection paints a subset of the square (%d)",
+        painted);
+  {
+    const lk_rgba axis = lk_image_at(work, LK_COVERFLOW_CX,
+                                     LK_COVERFLOW_CY + LK_COVERFLOW_CENTER_R);
+    const lk_rgba corner_tl =
+        lk_image_at(work, LK_COVERFLOW_CX - LK_COVERFLOW_CENTER_R,
+                    LK_COVERFLOW_CY + LK_COVERFLOW_CENTER_R);
+    const lk_rgba corner_br = lk_image_at(
+        work, LK_COVERFLOW_CX + LK_COVERFLOW_CENTER_R - 1,
+        LK_COVERFLOW_CY + LK_COVERFLOW_CENTER_R + LK_COVERFLOW_REFLECT_H - 1);
+    CHECK(axis.r > 0u || axis.g > 0u || axis.b > 0u,
+          "(f) the reflection axis pixel paints (%u,%u,%u)", (unsigned)axis.r,
+          (unsigned)axis.g, (unsigned)axis.b);
+    CHECK(corner_tl.r == 0u && corner_tl.g == 0u && corner_tl.b == 0u,
+          "(f) square corner (56,184) stays black");
+    CHECK(corner_br.r == 0u && corner_br.g == 0u && corner_br.b == 0u,
+          "(f) square corner (183,199) stays black");
+  }
+  CHECK(lk_image_draw_reflect(c, img, 110, 100, 4, 4, 0) == 0,
+        "(f) base opacity 0 paints nothing");
+}
+
 int main(void) {
   printf("image-gate: lk_image (leafos_image.h) — the handle, the pixel, the "
          "rectangle, the draw\n");
@@ -915,6 +1016,7 @@ int main(void) {
   gate_region();
   gate_medallion();
   gate_cover_rgb222();
+  gate_reflect();
   if (g_failures != 0) {
     printf("image-gate: %d failure(s)\n", g_failures);
     return 1;

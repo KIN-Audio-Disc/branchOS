@@ -3,7 +3,8 @@
  * The core calls Gyrfalcon directly (LEAFOS §2): one colour canvas, primary.
  * `lk_draw` is the frame's BRACKET — reset the per-frame counters, run the
  * page's one `draw` hook, close the sketch segment, then the single frame
- * writer c_quantize_frame (Bayer dither; exact levels still snap). The ORDER —
+ * writer c_quantize_frame (dither 0: exact levels snap; the ordered dither
+ * lives in the art blits, which pre-quantize). The ORDER —
  * backdrop wash, cover art, the page's face, the touch scrim, the controls, the
  * status band — lives in the six pages (docs/SCREEN.md, 'Inheritance,
  * concretely'), one `draw` hook each. Alpha never survives quantise — it is
@@ -446,5 +447,19 @@ void lk_draw(lk_core *c) {
   if (lk_screen_draw_whole(c) != 0)
     (void)lk_sketch_flush(c);
 
-  c_quantize_frame(&c->cc, c->reg.tokens.dither != 0 ? 1 : 0);
+  /* The frame writer quantizes UNDITHERED (dither 0): every non-art pixel
+   * — text (lk_text_draw_styled / the MSDF sampler), the nav ring
+   * (radial.c lk_radial_band_fill), chrome, scrim — reaches this writer
+   * as raw 888 work-buffer colour, and the Bayer matrix is what made
+   * flat glyphs and wedge edges band. With dither 0 they snap to exact
+   * RGB222 levels and read crisp. Photographic art does not lose its
+   * dither by this: it is pre-quantized with the ordered dither at the
+   * blit (image.c lk_image_draw / lk_image_draw_reflect and radial.c
+   * lk_radial_blit_medallion), and the writer snaps exact levels through
+   * unchanged. `reg.tokens.dither` is retired for rendering: no src file
+   * reads it for a quantize decision — the art blits hardcode dither 1
+   * and this writer hardcodes 0. It remains settable/readable
+   * (lk_tokens_dither_set/get) for host/dashboard storage compatibility;
+   * flipping it changes no frame. */
+  c_quantize_frame(&c->cc, 0);
 }

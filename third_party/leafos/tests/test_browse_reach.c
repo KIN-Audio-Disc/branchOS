@@ -104,41 +104,38 @@ static void detent(lk_core *c, int32_t dir) {
  *
  *   - the model shows it    lk_browse_visible(idx, count, 0) — the item
  *                           domain the draw and the guard both read;
- *   - the PANEL shows it    the cursor's row sits inside the
- *                           LK_BROWSE_ROWS_SHOWN rows the viewport draws;
- *   - the FINGER reaches it lk_browse_cell_at under the tile's CENTRE pixel
- *                           resolves back to the same index, so a tap there
- *                           selects the cell the wheel landed on.
+ *   - the ANCHOR is it       lk_browse_view_row is the centred index,
+ *                           which is the cursor by definition;
+ *   - the FINGER reaches it  lk_browse_cell_at at the panel CENTRE pixel
+ *                           (120,120) resolves back to the same index,
+ *                           so a tap there selects the cover the wheel
+ *                           centred. The side peeks resolve too: the +1
+ *                           and -1 rects name cursor +- 1.
  *
- * The second and third are what the pre-fix build could not hold for cell 9:
- * with the cursor stuck in row 0 the viewport stayed at row 0, so the only
- * addressable cells were 0..8. */
+ * The carousel successor of the grid's row-window problem: there is no
+ * viewport any more, so the cursor cannot be scrolled off the panel. */
 static void check_cursor_reachable(lk_core *c, int32_t want, int32_t count) {
   const lk_browse_t *b = &c->browse;
-  int32_t row = lk_browse_row(b);
-  int32_t col = lk_browse_col(b);
-  int32_t view = lk_browse_view_row(b);
-  int32_t on_row = row - view;
-  int px, py, hit;
+  int32_t hit;
 
   /* lk_browse_visible is the ITEM domain (0 <= idx < count, and the filter). */
   check_vals(lk_browse_visible(b, want, count, 0u) == 1,
-             "the cursor cell is visible in the model", want,
+             "the cursor item is visible in the model", want,
              lk_browse_visible(b, want, count, 0u));
-  /* ... and the cursor is ON the drawn panel, not scrolled past it. */
-  check_vals(on_row >= 0 && on_row < (int32_t)LK_BROWSE_ROWS_SHOWN,
-             "the cursor row is inside the drawn 3-row window", (int32_t)0,
-             on_row);
-  if (on_row < 0 || on_row >= (int32_t)LK_BROWSE_ROWS_SHOWN)
-    return; /* the probes below would index outside the square */
-  px = LK_BROWSE_X0 + (int)col * (int)LK_BROWSE_TILE_PX +
-       (int)LK_BROWSE_TILE_PX / 2;
-  py = LK_BROWSE_Y0 + (int)on_row * (int)LK_BROWSE_TILE_PX +
-       (int)LK_BROWSE_TILE_PX / 2;
-  hit = (int)lk_browse_cell_at(px, py, view);
-  check_vals(hit == (int)want,
-             "the cell under the cursor's centre pixel is the cursor", want,
-             hit);
+  /* ... and the anchor is the cursor itself. */
+  check_vals(lk_browse_view_row(b) == want,
+             "the carousel anchor is the cursor", want,
+             lk_browse_view_row(b));
+  /* ... and the finger addresses what the wheel centred. */
+  hit = lk_browse_cell_at(120, 120, lk_browse_view_row(b));
+  check_vals(hit == want,
+             "the panel centre resolves to the centred cursor", want, hit);
+  check_vals(lk_browse_cell_at(190, 110, lk_browse_view_row(b)) == want + 1,
+             "the right inner peek names cursor+1", want + 1,
+             lk_browse_cell_at(190, 110, lk_browse_view_row(b)));
+  check_vals(lk_browse_cell_at(50, 110, lk_browse_view_row(b)) == want - 1,
+             "the left inner peek names cursor-1", want - 1,
+             lk_browse_cell_at(50, 110, lk_browse_view_row(b)));
   /* The cursor IS the selection (src/save.c): the wheel's move must land in
    * crate.selected too, or the tap's absolute path and the wheel's relative
    * path would name different cells. */
@@ -188,12 +185,16 @@ static void walk_case(lk_core *c, int32_t count) {
     check_vals(hits[i] == 1u, "every cell is reached exactly once", 1,
                (int32_t)hits[i]);
 
-  /* THE LAST CELL IS A STOP, NOT A SEAM: one more detent clamps. Before the
-   * fix this is where the cursor wrapped to 0 (after orbiting the first row)
-   * and where an unbounded model would have walked off the catalogue. */
+  /* THE LAST CELL IS A SEAM, NOT A STOP: one more detent wraps to 0.
+   * The wheel scrolls the same infinite strip the draw paints, so the
+   * cursor wraps modulo count (lk_browse_step). */
   detent(c, 1);
+  check_vals(lk_browse_cursor(&c->browse) == 0,
+             "a +1 detent at the last cell wraps to cell 0", 0,
+             lk_browse_cursor(&c->browse));
+  detent(c, -1);
   check_vals(lk_browse_cursor(&c->browse) == count - 1,
-             "a +1 detent at the last cell clamps, it does not wrap", count - 1,
+             "a -1 detent at cell 0 wraps to the last cell", count - 1,
              lk_browse_cursor(&c->browse));
   check_cursor_reachable(c, count - 1, count);
 
@@ -207,11 +208,11 @@ static void walk_case(lk_core *c, int32_t count) {
     check_cursor_reachable(c, i, count);
     detent(c, -1);
   }
-  check_vals(lk_browse_cursor(&c->browse) == 0,
-             "a -1 detent at cell 0 stays at cell 0 (the floor)", 0,
+  check_vals(lk_browse_cursor(&c->browse) == count - 1,
+             "a -1 detent past cell 0 wraps to the last cell", count - 1,
              lk_browse_cursor(&c->browse));
 
-  printf("REACH core count=%d forward=%d backward=%d clamped_at=%d\n",
+  printf("REACH core count=%d forward=%d backward=%d last_cell=%d\n",
          (int)count, (int)count, (int)count, (int)(count - 1));
 }
 
@@ -242,18 +243,20 @@ static void model_case(int32_t count, const char *label) {
     check_vals(hits[i] == 1u, "lk_browse_step reaches every cell exactly once",
                1, (int32_t)hits[i]);
 
-  /* A big turn is ONE CLAMP, not a walk off the end (a fast wheel reports many
-   * detents at once). The cursor is on the last cell here, from the sweep. */
+  /* A big turn wraps modulo count (a fast wheel reports many detents at
+   * once), to the same cell a single-step walk would land on. The cursor
+   * is on the last cell here, from the sweep. */
   check_vals(lk_browse_cursor(&b) == count - 1,
              "the sweep ended on the last cell", count - 1,
              lk_browse_cursor(&b));
   (void)lk_browse_step(&b, 1000, count);
-  check_vals(lk_browse_cursor(&b) == count - 1,
-             "a large +step clamps to the last cell", count - 1,
+  check_vals(lk_browse_cursor(&b) == (count - 1 + 1000) % count,
+             "a large +step wraps modulo count", (count - 1 + 1000) % count,
              lk_browse_cursor(&b));
   (void)lk_browse_step(&b, -1000, count);
-  check_vals(lk_browse_cursor(&b) == 0,
-             "a large -step clamps to cell 0", 0, lk_browse_cursor(&b));
+  check_vals(lk_browse_cursor(&b) == count - 1,
+             "a large -step wraps back onto the last cell", count - 1,
+             lk_browse_cursor(&b));
 
   /* count <= 0 is "no items": nothing to step onto, so nothing moves. The
    * caller owns the refusal (src/input.c refuses LK_REASON_EMPTY_CRATE). */
@@ -267,15 +270,16 @@ static void model_case(int32_t count, const char *label) {
              "a negative count moves the cursor nowhere", 3,
              lk_browse_cursor(&b));
 
-  /* A cursor left past the end (an unmount under a parked cursor) is pulled
-   * back into range by the same clamp instead of staying stranded. Written as
-   * two statements on purpose: C makes argument order unspecified, and a
-   * readback inside the same call could be evaluated before the move. */
+  /* A cursor left past the end (an unmount under a parked cursor) is
+   * wrapped back into range by the modulo instead of staying stranded.
+   * Written as two statements on purpose: C makes argument order
+   * unspecified, and a readback inside the same call could be evaluated
+   * before the move. */
   lk_browse_set(&b, count + 7);
   (void)lk_browse_step(&b, 0, count);
-  check_vals(lk_browse_cursor(&b) == count - 1,
-             "a cursor past the end is clamped back into the catalogue",
-             count - 1, lk_browse_cursor(&b));
+  check_vals(lk_browse_cursor(&b) == 7 % count,
+             "a cursor past the end wraps back into the catalogue",
+             7 % count, lk_browse_cursor(&b));
 
   /* NULL-before-anything, the rule every entry point in the header keeps. */
   check_vals(lk_browse_step(0, 1, count) == 0, "a NULL context reads 0", 0,

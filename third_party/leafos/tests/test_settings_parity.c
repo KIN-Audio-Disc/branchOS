@@ -395,9 +395,9 @@ static const struct frame_pin k_pins[] = {
     {"layers_off", st_layers_off, 0x0d3f7893baa3f50bull, 0x279b97b5fb5ceb04ull, 29, 45449,
      279304},
     {"menu_off", st_menu_off, 0x0d3f7893baa3f50bull, 0x279b97b5fb5ceb04ull, 29, 45449, 279304},
-    {"scrim", st_scrim, 0xdbd2149e7106d139ull, 0xddab6b40c2e2efb1ull, 153, 141011, 863836},
-    {"cover_scrim", st_cover_scrim, 0xcba4069334524464ull, 0x7c63255a8efa0b2dull, 24344, 140430,
-     3037540},
+    {"scrim", st_scrim, 0x71c0fd3d5e99499dull, 0x55ccdaf538557109ull, 153, 120101, 738376},
+    {"cover_scrim", st_cover_scrim, 0x2fe8d16295de1408ull, 0xf8455819a8b04865ull, 24344, 119520,
+     2912080},
 };
 
 static void gate_frame_pins(void) {
@@ -702,7 +702,7 @@ static void gate_confinement(void) {
   printf("SETTINGSHOME boot frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x1cc201b9395554f7ull,
+  CHECK(lk_frame_hash(h) == 0xc5aab6fba0e70ed6ull,
         "HOME's boot frame moved: the SETTINGS port leaked into another page");
   CHECK(h->cc.gfx_ops == 18, "HOME's gfx_ops moved from 18 (got %d)",
         h->cc.gfx_ops);
@@ -723,10 +723,11 @@ static void gate_confinement(void) {
   printf("SETTINGSPLAYING settled frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  /* 0x444d03a30920cae5 is ALSO the committed PLAYING placeholder pin in
+  /* 0x5ec01eb9adaa8362 is ALSO the committed PLAYING placeholder pin in
    * tests/test_pack_bind.c (PLAYING_PLACEHOLDER) — an independent witness that
-   * this frame is the tree's, not this test's invention. */
-  CHECK(lk_frame_hash(h) == 0x444d03a30920cae5ull,
+   * this frame is the tree's, not this test's invention. (Re-pinned for
+   * dither 0.) */
+  CHECK(lk_frame_hash(h) == 0x5ec01eb9adaa8362ull,
         "PLAYING's settled frame moved: the SETTINGS port leaked into the "
         "second port");
   CHECK(h->cc.gfx_ops == 72, "PLAYING's gfx_ops moved from 72 (got %d)",
@@ -766,14 +767,14 @@ static void gate_confinement(void) {
   printf("SETTINGSBROWSE twelve frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x637faa5bdf71e718ull,
+  CHECK(lk_frame_hash(h) == 0xdf8738c14f240475ull,
         "BROWSE's twelve-item frame moved: the SETTINGS port leaked into the "
         "third port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));
-  CHECK(h->cc.gfx_ops == 14, "BROWSE's gfx_ops moved from 14 (got %d)",
+  CHECK(h->cc.gfx_ops == 17, "BROWSE's gfx_ops moved from 17 (got %d)",
         h->cc.gfx_ops);
-  CHECK(h->cc.touched_pixels == 67787,
-        "BROWSE's touched_pixels moved from 67787 (got %d)",
+  CHECK(h->cc.touched_pixels == 61498,
+        "BROWSE's touched_pixels moved from 61498 (got %d)",
         h->cc.touched_pixels);
 
   /* PLAYLIST: eight live playlists, the cursor stepped eight rows down so the
@@ -809,7 +810,7 @@ static void gate_confinement(void) {
          "cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0xc783bd0667e09bd0ull,
+  CHECK(lk_frame_hash(h) == 0xb8b3e4eea141241cull,
         "PLAYLIST's eight-row frame moved: the SETTINGS port leaked into the "
         "fourth port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));
@@ -837,7 +838,7 @@ static void gate_confinement(void) {
   printf("SETTINGSHISTORY empty frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x1575bfa9ad6e1f75ull,
+  CHECK(lk_frame_hash(h) == 0xd21a8798ab559cbdull,
         "HISTORY's empty frame moved: the SETTINGS port leaked into the fifth "
         "port (got %016llx)",
         (unsigned long long)lk_frame_hash(h));

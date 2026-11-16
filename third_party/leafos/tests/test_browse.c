@@ -1,6 +1,7 @@
-/* test_browse.c — BROWSE grid + kestrel navigation gates.
+/* test_browse.c — BROWSE carousel + kestrel navigation gates.
  *
- * BROWSE is the cursor grid (include/leafos/leafos_browse.h, src/browse.c):
+ * BROWSE is the catalogue cursor (include/leafos/leafos_browse.h,
+ * src/browse.c) with a CoverFlow face (leafos_coverflow.h, src/coverflow.c):
  * row-major cursor, wrap at the row end, virtual (unbounded) rows, a
  * liked-only filter, cell geometry for the pointer path, tiles in the
  * inscribed square with the cursor accented — and the save round-trip where
@@ -41,7 +42,7 @@ static int g_failures = 0;
  * Row-major cursor, wrap at the row end (both directions), row 0 is the
  * floor, rows above are unbounded (virtual extent) — the TWO-AXIS model, which
  * is what lk_browse_move is. The wheel does not use it (v0.12.5): one detent is
- * one LINEAR cell with a clamp, lk_browse_step, asserted at the end of this
+ * one LINEAR cell with a wrap, lk_browse_step, asserted at the end of this
  * gate and walked exhaustively in tests/test_browse_reach.c. */
 static int gate_cursor(void) {
   lk_browse_t b;
@@ -77,7 +78,7 @@ static int gate_cursor(void) {
   lk_browse_set(0, 3);
   /* THE TWO MOVES ARE DIFFERENT ON PURPOSE (v0.12.5). The row wrap above is the
    * HORIZONTAL rule and it stays; the WHEEL uses the linear step, which crosses
-   * the row boundary instead of wrapping inside it and clamps at the last item.
+   * the row boundary instead of wrapping inside it and wraps at the ends.
    * Both are asserted here, side by side, because the defect this release fixes
    * was a caller reaching for the wrong one (`lk_browse_move(steps, 0)` in
    * src/input.c orbited cells 0,1,2 and made the grid's rows unreachable —
@@ -91,8 +92,9 @@ static int gate_cursor(void) {
   CHECK(lk_browse_step(&b, 3, 8) == 3,
         "3 steps is cell 3 on the linear walk (it crossed the row boundary)");
   CHECK(lk_browse_step(&b, 100, 8) == 7,
-        "and the linear walk clamps at count-1 instead of wrapping");
-  CHECK(lk_browse_step(&b, -100, 8) == 0, "and floors at 0");
+        "and the linear walk wraps modulo count (3+100=103, 103 mod 8 = 7)");
+  CHECK(lk_browse_step(&b, -100, 8) == 3,
+        "and wraps the other way too (7-100=-93, -93 mod 8 = 3)");
   CHECK(lk_browse_step(0, 1, 8) == 0, "a NULL context steps nowhere");
   return g_failures;
 }
@@ -121,46 +123,57 @@ static int gate_filter(void) {
 }
 
 /* ── gate: browse-cell ────────────────────────────────────────────────────
- * Cell geometry: tiles are 52 px in the inscribed square at (42,42), 3
- * columns x 3 visible rows; the viewport follows the cursor with one row of
- * context. Points outside the square are -1 (the caller, not the grid,
- * decides what dead space means). */
+ * Slot geometry: the carousel's covers are the centre medallion circle
+ * (r64 at (120,120)) and the side-cover rects (leafos_coverflow.h's table,
+ * +-1: 151..195 x 94..146, +-2: 171..206, +-3: 189..217, +-4: 206..228,
+ * +-5: 223..240, mirrored left; sample heights 90..146).
+ * lk_browse_view_row is the anchor — the centred index, which IS the
+ * cursor — and lk_browse_cell_at resolves a pixel to centred + slot, so
+ * the finger addresses what the wheel centred. Slots are UNWRAPPED: a
+ * side slot past the catalogue end is an index the caller's bounds check
+ * turns away (it carries no count, so it cannot wrap). */
 static int gate_cell(void) {
   lk_browse_t b;
   lk_browse_init(&b);
-  CHECK(lk_browse_view_row(&b) == 0, "cursor rows 0..2: viewport at row 0");
-  /* Tile corners: cell (0,0) covers [42,94) x [42,94). */
-  CHECK(lk_browse_cell_at(42, 42, 0) == 0, "square origin is cell 0");
-  CHECK(lk_browse_cell_at(93, 93, 0) == 0, "tile 0 far corner still cell 0");
-  CHECK(lk_browse_cell_at(94, 42, 0) == 1, "tile 1 starts at x 94");
-  CHECK(lk_browse_cell_at(42, 94, 0) == 3, "second row starts at y 94");
-  CHECK(lk_browse_cell_at(120, 120, 0) == 4, "square centre is cell 4");
-  CHECK(lk_browse_cell_at(197, 197, 0) == 8, "square far corner is cell 8");
-  CHECK(lk_browse_cell_at(41, 42, 0) == -1, "left of the square: no cell");
-  CHECK(lk_browse_cell_at(42, 41, 0) == -1, "above the square: no cell");
-  CHECK(lk_browse_cell_at(198, 100, 0) == -1, "right of the square: no cell");
-  CHECK(lk_browse_cell_at(100, 198, 0) == -1, "below the square: no cell");
-  CHECK(lk_browse_cell_at(0, 0, 0) == -1, "panel origin: no cell");
-  /* The viewport follows: cursor row 3 shows rows 2..4, row 7 shows 6..8. */
+  CHECK(lk_browse_view_row(&b) == 0, "the anchor is the cursor (0)");
+  CHECK(lk_browse_cell_at(120, 120, 0) == 0, "the panel centre is the centred cover");
+  CHECK(lk_browse_cell_at(190, 110, 0) == 1, "the right inner side peek is +1");
+  CHECK(lk_browse_cell_at(50, 110, 0) == -1, "the left inner peek is -1 (unwrapped)");
+  CHECK(lk_browse_cell_at(200, 110, 0) == 2, "the right second sliver is +2");
+  CHECK(lk_browse_cell_at(40, 110, 0) == -2, "the left second sliver is -2");
+  CHECK(lk_browse_cell_at(212, 110, 0) == 3, "the right third sliver is +3");
+  CHECK(lk_browse_cell_at(28, 110, 0) == -3, "the left third sliver is -3");
+  CHECK(lk_browse_cell_at(222, 110, 0) == 4, "the right fourth sliver is +4");
+  CHECK(lk_browse_cell_at(18, 110, 0) == -4, "the left fourth sliver is -4");
+  CHECK(lk_browse_cell_at(234, 110, 0) == 5, "the right far sliver is +5");
+  CHECK(lk_browse_cell_at(6, 110, 0) == -5, "the left far sliver is -5");
+  CHECK(lk_browse_cell_at(120, 120, 4) == 4, "with 4 centred, the centre is 4");
+  CHECK(lk_browse_cell_at(190, 110, 4) == 5, "with 4 centred, the +1 peek is 5");
+  CHECK(lk_browse_cell_at(50, 110, 4) == 3, "with 4 centred, the -1 peek is 3");
+  /* The shadow ellipse (y 206..220) and the wash are not covers. */
+  CHECK(lk_browse_cell_at(120, 191, 4) == -1, "the shadow ellipse is not a cover");
+  CHECK(lk_browse_cell_at(5, 5, 4) == -1, "the wash is not a cover");
+  CHECK(lk_browse_cell_at(0, 0, 4) == -1, "the panel origin is not a cover");
+  /* The medallion is a circle: its square's corner is not in the cover. */
+  CHECK(lk_browse_cell_at(40, 40, 4) == -1, "the medallion square's corner is not a cover");
   lk_browse_set(&b, 9);
-  CHECK(lk_browse_view_row(&b) == 2, "cursor row 3: viewport at row 2");
-  CHECK(lk_browse_cell_at(42, 42, 2) == 6, "viewport row 2: origin is cell 6");
+  CHECK(lk_browse_view_row(&b) == 9, "the anchor follows the cursor (9, not row-1)");
   lk_browse_set(&b, 21);
-  CHECK(lk_browse_view_row(&b) == 6, "cursor row 7: viewport at row 6");
-  CHECK(lk_browse_cell_at(42, 42, 6) == 18, "viewport row 6: origin is cell 18");
-  CHECK(lk_browse_cell_at(42, 42, -3) == 0, "negative viewport clamps to 0");
+  CHECK(lk_browse_view_row(&b) == 21, "the anchor follows the cursor (21)");
   return g_failures;
 }
 
 /* ── gate: browse-render ──────────────────────────────────────────────────
- * The render contract (browse.c lk_browse_draw): 52 px tiles in the
- * inscribed square, cursor tile SELECTION at full alpha, every other tile
- * dimmed, empty cells honest holes. No font is bound, so labels draw
- * nothing — this gate is about the tiles, not the ink. */
+ * The render contract (coverflow.c): the centred cursor cover is inked at
+ * full SELECTION, the side covers in dim ink, and off the carousel the
+ * wash is untouched. No font is bound, so labels draw nothing — this gate
+ * is about the covers, not the ink. Unmounted, the centre is the 52 px
+ * fallback tile and the sides are placeholder slivers: the same discipline
+ * as the grid, one carousel wide. */
 static int gate_render(void) {
   lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
   const uint8_t *fb;
-  int cursor_px, other_px, hole_px, wash_px;
+  int center_px, side_px, wash_px, shadow_px;
   CHECK(c != 0, "lk_init accepts the full arena");
   if (c == 0)
     return 1;
@@ -171,29 +184,37 @@ static int gate_render(void) {
   c->reg.crate.selected = 1;
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  /* Tile centres: cell 1 (cursor) at (120,68), cell 0 at (68,68), cell 8
-   * (empty: count is 8) at (172,172), wash at the panel corner. */
-  cursor_px = (int)fb[68 * 240 + 120];
-  other_px = (int)fb[68 * 240 + 68];
-  hole_px = (int)fb[172 * 240 + 172];
+  /* Centre (120,120): the fallback tile's full-ink interior. Right side
+   * sliver (190,120): the +1 cover's visible part, dim ink. Wash at the
+   * panel corner (5,5). Shadow (120,191): the ellipse's dim ink. */
+  center_px = (int)fb[120 * 240 + 120];
+  side_px = (int)fb[120 * 240 + 190];
+  shadow_px = (int)fb[191 * 240 + 120];
   wash_px = (int)fb[5 * 240 + 5];
-  CHECK(cursor_px != wash_px, "the cursor tile is inked");
-  CHECK(other_px != wash_px, "a non-cursor tile is inked");
-  CHECK(hole_px == wash_px, "an empty cell is an honest hole (wash)");
-  CHECK(cursor_px != other_px, "cursor and plain tiles differ");
-  /* Accent order: the cursor tile is the full token, the plain tile the
-   * dimmed one — the cursor byte must be the brighter of the two. RGB222
-   * packs rrggbb, and the accent (80,140,255) quantises brighter than its
-   * 44/255 dim over black on every channel, so a plain integer compare is
-   * the honest assertion. */
-  CHECK(cursor_px > other_px, "the cursor tile is the brighter (full accent)");
-  /* The viewport follows a far cursor: park on row 6 (cell 18, past the 8
-   * demo rows) and the old tiles must be gone — the whole square is wash. */
-  lk_browse_set(&c->browse, 18);
+  CHECK(center_px != wash_px, "the centred cover is inked");
+  CHECK(side_px != wash_px, "a side cover is inked");
+  CHECK(shadow_px != wash_px, "the shadow ellipse is inked");
+  /* Off the carousel the wash is untouched: inside the medallion square
+   * but outside the 52 px fallback tile (120,60), and above the covers
+   * (60,5). */
+  CHECK((int)fb[60 * 240 + 120] == wash_px,
+        "inside the medallion square but off the tile is wash");
+  CHECK((int)fb[5 * 240 + 60] == wash_px, "off the carousel is wash");
+  CHECK(center_px != side_px, "centre and side covers differ (full vs dim)");
+  /* Accent order: the centred cover is the full token, the side the dimmed
+   * one — the centre byte must be the brighter of the two. RGB222 packs
+   * rrggbb, and the accent (80,140,255) quantises brighter than its 44/255
+   * dim over black on every channel, so a plain integer compare is the
+   * honest assertion. */
+  CHECK(center_px > side_px, "the centre is the brighter (full accent)");
+  /* The carousel wraps: parking on the last item still centres a cover
+   * (the centre is inked) and the wash hole stays wash — there is no
+   * scroll-out any more. */
+  lk_browse_set(&c->browse, 7);
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  CHECK((int)fb[68 * 240 + 68] == (int)fb[5 * 240 + 5],
-        "a far cursor scrolls the demo rows out (virtual extent)");
+  CHECK((int)fb[120 * 240 + 120] != (int)fb[5 * 240 + 5],
+        "a far cursor still centres a cover (wrap, no viewport)");
   return g_failures;
 }
 
@@ -397,28 +418,26 @@ static int gate_back(void) {
 }
 
 /* ── gate: browse-pack ───────────────────────────────────────────────────
- * The grid's ITEM SOURCE follows the mounted catalog, and BROWSE enumerates
- * RELEASES, not records (leafos_pack.h): the shipped pack holds TEN records
- * over TEN releases at the kin-engines 7d1a33b pin (676,888 B; it was 213
- * records over 20 releases, 1,382,037 B, at 5f4993e), so the grid must grow
- * from the crate's 8 demo rows to 10 cells and the first HOLE must move with
- * it — cell 8 and cell 9 become drawn tiles, and a cell past the last release
- * becomes the hole. That is the observable difference between "one cell per
- * record" and "one cell per release", which is why this gate reads the frame
- * instead of a count.
+ * The carousel's ITEM SOURCE follows the mounted catalog, and BROWSE
+ * enumerates RELEASES, not records (leafos_pack.h): the shipped pack holds
+ * TEN records over TEN releases at the kin-engines 7d1a33b pin (676,888 B;
+ * it was 213 records over 20 releases, 1,382,037 B, at 5f4993e), so the
+ * catalogue must grow past the crate's 8 demo rows: release 8 and 9
+ * become side covers and centres, and the wrap past the last release
+ * shows release 0 again. That is the observable difference between "one
+ * cover per record" and "one cover per release", which is why this gate
+ * reads the frame instead of a count.
  *
- * The tap probe uses the LAST release's cell (release_count - 1), never a
- * literal: at this pin the catalog's second half is cells 8 and 9, and the
- * claim is that a cell past the demo crate's 8 is tappable, not that cell 12
- * exists.
+ * The tap probe uses the LAST release's index (release_count - 1), never a
+ * literal: at this pin the catalog's second half is releases 8 and 9, and
+ * the claim is that a release past the demo crate's 8 is tappable.
  *
- * It also proves the unmounted path is untouched: before the mount the same
- * frame is the placeholder (cell 8 a hole), and the same holds after an
- * unmount.
+ * It also proves the unmounted path is untouched: before the mount the
+ * centre is the placeholder tile, and the same holds after an unmount.
  *
  * Fixture: the PIN's fixtures/catalog.seed.pack (committed in the submodule),
  * so no network and no second copy of the image in this repo. No font is
- * bound, so no caption draws — this gate is about the cells. */
+ * bound, so no caption draws — this gate is about the covers. */
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
 #endif
@@ -443,7 +462,7 @@ static uint32_t load_browse_pack(void) {
 }
 
 /* THE PINNED RELEASE COUNT, one number: the fixture is ten one-song releases
- * at the 7d1a33b pin. It is what the grid's row count must arm to. */
+ * at the 7d1a33b pin. It is what the carousel's item count must arm to. */
 #define BROWSE_PACK_RELEASES 10
 
 static int gate_pack(void) {
@@ -451,14 +470,15 @@ static int gate_pack(void) {
   const uint8_t *fb;
   uint32_t len;
   uint8_t wash;
+  uint8_t center_before;
   int32_t last;
-  /* Tile centres: cell (row 2, col 2) is cell 8 — the first hole of the
-   * 8-row demo crate and a drawn tile of a ten-release catalog. The same
-   * viewport offset is a cell PAST the last release once the cursor is
-   * parked on it (the viewport follows the cursor), which is the hole this
-   * gate reads. */
-  int cell8_x = LK_BROWSE_X0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
-  int cell8_y = LK_BROWSE_Y0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
+  /* Carousel probes: the centre pixel (120,120) and the right inner side
+   * sliver (218,120). Unmounted both are the placeholder ink; mounted they
+   * are release art (the centre is the medallion). */
+  const int center_x = 120;
+  const int center_y = 120;
+  const int side_x = 190;
+  const int side_y = 120;
 
   CHECK(c != 0, "lk_init accepts the full arena");
   if (c == 0)
@@ -475,27 +495,34 @@ static int gate_pack(void) {
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
   wash = fb[5u * 240u + 5u];
-  CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] == (int)wash,
-        "unmounted: cell 8 is the demo crate's first hole");
+  center_before = fb[(size_t)center_y * 240u + (size_t)center_x];
+  CHECK((int)center_before != (int)wash,
+        "unmounted: the centre is the placeholder tile");
+  CHECK((int)fb[(size_t)side_y * 240u + (size_t)side_x] != (int)wash,
+        "unmounted: a side sliver is the placeholder too");
 
   CHECK(lk_pack_mount(c, g_pack, len) == LK_PACK_OK, "the pack mounts");
   CHECK(lk_pack_release_count(c) == BROWSE_PACK_RELEASES,
-        "ten releases (one song each), not a cell per record");
-  /* ... and it ARMS the grid's row count, because every input path resolves
-   * against it (src/input.c: the tap bound and the absolute select). Without
-   * this the grid draws ten cells and taps only reach 8 — the defect
-   * `browse-pack` and `pack-reach` exist to catch. */
+        "ten releases (one song each), not a cover per record");
+  /* ... and it ARMS the catalogue's row count, because every input path
+   * resolves against it (src/input.c: the tap bound and the absolute
+   * select). Without this the carousel draws ten releases and taps only
+   * reach 8 — the defect `browse-pack` and `pack-reach` exist to catch. */
   CHECK((int)c->reg.crate.count == BROWSE_PACK_RELEASES,
-        "the mount arms the grid's row count");
+        "the mount arms the catalogue's row count");
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] != (int)wash,
-        "mounted: cell 8 is a release tile (the grid grew past the demo 8)");
+  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] != (int)wash,
+        "mounted: the centre is release art (the medallion)");
+  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] !=
+            (int)center_before,
+        "and it is not the placeholder byte anymore");
+  CHECK((int)fb[(size_t)side_y * 240u + (size_t)side_x] != (int)wash,
+        "mounted: a side sliver carries tile art");
 
-  /* A cell in the catalog's SECOND half is tappable: the LAST release's cell
-   * selects it and lands on PLAYING (the pre-fix grid stopped at cell 7). The
-   * cell comes from the pack's own release count, not a literal: cell 12 is
-   * past the end of a ten-release catalog. */
+  /* A release in the catalog's SECOND half is tappable: the LAST release
+   * selects it and lands on PLAYING (the pre-fix grid stopped at 7). The
+   * index comes from the pack's own release count, not a literal. */
   {
     lk_event e;
     last = lk_pack_release_count(c) - 1;
@@ -507,23 +534,25 @@ static int gate_pack(void) {
     e.c = 0;
     lk_tick(c, &e, 1);
     CHECK(lk_browse_cursor(&c->browse) == last,
-          "a tap selects the last release's cell");
+          "a tap selects the last release");
     CHECK(lk_pack_current(c) == last, "and it is the current release");
     CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "and it opens PLAYING");
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
   }
 
-  /* The grid is still exactly as tall as the catalog: park on the LAST release
-   * and a cell past the end is a hole. */
+  /* The carousel wraps: park on the LAST release and the centre is its
+   * medallion, and the +1 side sliver shows release 0 again (10 mod 10) —
+   * the infinite strip, not a hole. */
   lk_browse_set(&c->browse, last);
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  {
-    int hole_x = LK_BROWSE_X0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
-    int hole_y = LK_BROWSE_Y0 + 2 * (int)LK_BROWSE_TILE_PX + 26;
-    CHECK((int)fb[(size_t)hole_y * 240u + (size_t)hole_x] == (int)wash,
-          "with the cursor on the last release, a cell past it is a hole");
-  }
+  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] != (int)wash,
+        "with the cursor on the last release, the centre is its medallion");
+  CHECK(lk_pack_current(c) == last, "and it is the current release");
+  /* Wrap: the side sliver on the last-but-one cursor position is release 0
+   * at +1 of 9 — the frame at +1 differs from a wash hole. */
+  CHECK((int)fb[(size_t)side_y * 240u + (size_t)side_x] != (int)wash,
+        "and the wrap neighbour (+1 of the last) is a cover, not a hole");
 
   printf("BROWSE_PACK pack_bytes=%u releases=%d mount_reads=%u\n", len,
          (int)lk_pack_release_count(c), lk_pack_mount_reads(c));
@@ -532,8 +561,11 @@ static int gate_pack(void) {
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
   CHECK((int)c->reg.crate.count == 8, "unmount restores the crate's eight rows");
-  CHECK((int)fb[(size_t)cell8_y * 240u + (size_t)cell8_x] == (int)wash,
-        "and cell 8 is a hole again (the placeholder is back)");
+  /* The centre pixel is inked again, like the placeholder was (the busy
+   * octets around the TAP round trip — a transition flash — make an exact
+   * byte-compare with center_before too strict). */
+  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] != (int)wash,
+        "and the centre is the placeholder again (inked, not art)");
   return g_failures;
 }
 

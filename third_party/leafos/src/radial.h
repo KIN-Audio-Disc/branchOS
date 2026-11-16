@@ -91,9 +91,11 @@
  * medallion rim (88..90) and the slices sits a 1 px wash hairline, and
  * between neighbouring slices sits a 1.2-degree GAP at each boundary — the
  * gap is where the boundary spike shows through (below). The SELECTED slice
- * paints the device SELECTION token at full alpha; every unselected slice
- * paints it at LK_RADIAL_SLICE_DIM (dark, not black — the ring reads as one
- * physical surface with one highlight).
+ * paints the device SELECTION token; every unselected slice paints it
+ * dimmed by LK_RADIAL_SLICE_DIM (dark, not black — the ring reads as one
+ * physical surface with one highlight). Both inks are opaque exact
+ * RGB222 levels (radial.c sector_ink), so neither checkers under the
+ * Bayer pass.
  *
  * The SPIKES are the boundary ornament: ONE dim spike per boundary, an
  * isosceles triangle in (radius, angle) with its apex at
@@ -116,15 +118,15 @@
  * half-width (26 decidegrees): half_x10 * 65536 / 3600 = 473. */
 #define LK_RADIAL_SPIKE_HALF_BAM \
   ((LEAFOS_STYLE_SPIKE_HALF_DEG_X10 * 65536) / 3600)
-/* Unselected slice ink: SELECTION at 44/255 over the BASE wash.
- *
- * NOT a style role (T2): no palette role carries 44 (accent is 255,
- * accent-dim is 96). The dim factor scales with the gate's `alpha` in
- * sector_ink, so it stays a renderer-local constant, pinned by the gates
- * that measure it — not silently rounded to a role. */
+/* Unselected slice brightness: the SELECTION token blended at 44/255
+ * over the wash, then snapped to the nearest exact level by sector_ink
+ * (the returned ink is opaque; 44 is a brightness factor, not a
+ * translucency — a translucent ink composites to a non-exact 888 and
+ * Bayer-checkers). NOT a style role (T2): no palette role carries 44.
+ * The factor scales with the gate's `alpha` in sector_ink. */
 #define LK_RADIAL_SLICE_DIM 44
-/* Boundary spike ink: the accent-dim role (SELECTION at 96/255) — dim, but
- * lighter than the slices so the separators read. */
+/* Boundary spike brightness: the accent-dim role (SELECTION at 96/255),
+ * snapped exact like the slices — dim, but lighter than them. */
 #define LK_RADIAL_SPIKE_DIM LEAFOS_STYLE_ACCENT_DIM_ALPHA
 
 /* The derived geometry still orders: medallion-r < slice-band-in <=
@@ -469,7 +471,9 @@ int lk_radial_sector_at_bam(const lk_radial_t *r, int32_t bam);
  * radial.c and read by BOTH the nautilus-grid fill and the kestrel HOME
  * painter (layers.c). Only the boundary rays differ — so the band's own
  * traversal (lk_radial_band_fill) is written once too, and takes them as
- * its arguments. */
+ * its arguments. The two inks return opaque exact RGB222 levels (alpha
+ * only scales the brightness they snap from), so c_point replaces the
+ * wash pixel and no Bayer checker can form. */
 lk_rgba lk_radial_sector_ink(const lk_core *c, int item, int sel, int alpha);
 lk_rgba lk_radial_spike_ink(const lk_core *c, int alpha);
 int lk_radial_in_gap(int dx, int dy, int r2, int32_t rx, int32_t ry);

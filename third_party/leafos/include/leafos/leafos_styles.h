@@ -35,6 +35,7 @@
 /* ── faces (sepia bakes, referenced by id, never by path) ──────── */
 #define LEAFOS_STYLE_FACE_PPNEUEMONTREAL_BOOK "pp-neue-montreal-book"
 #define LEAFOS_STYLE_FACE_PPNEUEMONTREAL_MEDIUM "pp-neue-montreal-medium"
+#define LEAFOS_STYLE_FACE_KIN_ICONS "kin-icons"
 
 /* ── type steps: face id, em_px, tracking (Q8), optical flag ───── */
 #define LEAFOS_STYLE_TYPE_LABEL_FACE LEAFOS_STYLE_FACE_PPNEUEMONTREAL_BOOK

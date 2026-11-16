@@ -83,63 +83,78 @@ static const sce_step sce_steps_polar_roundtrip[] = {
  * ONE ROW PER LINE, name/kind/frame first, so the file reads as a table and
  * `grep 0x` still finds every committed frame in the tree. */
 const sce_expect sce_expect_rows[] = {
+    /* RE-PINNED for the exact-level sector/spike inks (radial.c
+     * sector_ink): wedge pixels that repeated composites used to
+     * brighten now flatten to the single-composite byte, so the eight
+     * HOME frames moved (boot/idle_60/polar_enable
+     * 0xc5aab6fba0e70ed6 -> 0x3fe552a110801b59, rotate_cw/polar_rotate
+     * 0xa53a9b22c7ed0806 -> 0x322f3d6f2caa6dae, rotate_seam
+     * 0xde65f6273c6dfcbf -> 0xd567ac1ed16676d8, tap_toggle
+     * 0xcd0f084e1261529c -> 0xda8d9d45d2dcfe41, polar_settle
+     * 0x4acfcd043b72b82d -> 0x3caa2a3059affd29). The other six scenes
+     * did not move. Values are the runner's own printout. */
     /* ── the 10 core scenes ─────────────────────────────────────────── */
-    SCE_SCENE(boot, SCE_DESIGN, 0x1cc201b9395554f7ull, 18, 120177,
+    SCE_SCENE(boot, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "one idle tick: the kestrel six-sector ring, play parked"),
-    SCE_SCENE(idle_60, SCE_DESIGN, 0x1cc201b9395554f7ull, 18, 120177,
+    SCE_SCENE(idle_60, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "60 idle ticks land on boot's frame: the ring is at rest"),
-    SCE_SCENE(rotate_cw, SCE_DESIGN, 0x72eae6312c3ed760ull, 18, 121111,
-              "8 x ROTATE(+12): the volume sweep, clamped at 255"),
-    SCE_SCENE(rotate_seam, SCE_DESIGN, 0x93b60e799f727b62ull, 18, 120289,
+    SCE_SCENE(rotate_cw, SCE_DESIGN, 0x322f3d6f2caa6daeull, 19, 145424,
+              "8 x ROTATE(+12): the volume sweep, clamped at 255, wheel overlay on"),
+    SCE_SCENE(rotate_seam, SCE_DESIGN, 0xd567ac1ed16676d8ull, 19, 144602,
               "two grid wrap crossings through the host shim: +5 volume steps"),
-    SCE_SCENE(tap_toggle, SCE_DESIGN, 0x7fae15b52ac27137ull, 18, 120177,
+    SCE_SCENE(tap_toggle, SCE_DESIGN, 0xda8d9d45d2dcfe41ull, 18, 120177,
               "TAP the back sector at the root: the refusal line, no toggle"),
-    SCE_SCENE(to_library, SCE_DESIGN, 0x3dfe76fbdbe0ea44ull, 14, 110510,
-              "TAP the browse sector: the BROWSE grid, scrim and back chrome"),
-    SCE_SCENE(nowplay, SCE_DESIGN, 0x5f628cdc960e2036ull, 73, 143352,
-              "PLAYING at rest: medallion, dividers, rim, scrim, no plate"),
-    SCE_SCENE(save_roundtrip, SCE_DESIGN, 0x7a0f8e153144c31eull, 3, 47124,
+    SCE_SCENE(to_library, SCE_DESIGN, 0xdf8738c14f240475ull, 17, 61498,
+              "TAP the browse sector: the BROWSE carousel and back chrome"),
+    /* RE-PINNED for the upright time (angle 0 at (120, 170)): the band-
+     * pen tangency is gone for X:XX/X:XX, so the PLAYING scenes moved
+     * (nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94, cd_hover
+     * 0x256b9440fd52b213 -> 0x7528c96bf59949b9, cd_spin
+     * 0xa1b439e0d93320f2 -> 0x5a3f1765f471df00). */
+    SCE_SCENE(nowplay, SCE_DESIGN, 0xc7e4dfd184911c94ull, 149, 98083,
+              "PLAYING at rest: medallion, dividers, rim, no plate"),
+    SCE_SCENE(save_roundtrip, SCE_DESIGN, 0x2e3d729bd3afe2feull, 4, 71437,
               "menu off: save, 40 ticks, load restores the snapshot frame"),
-    SCE_SCENE(cd_hover, SCE_DESIGN, 0x54e453611e3ed5e6ull, 74, 146750,
+    SCE_SCENE(cd_hover, SCE_DESIGN, 0x7528c96bf59949b9ull, 150, 101481,
               "the HOVER plate under a fast-forward hold, k=1 capture"),
-    SCE_SCENE(cd_spin, SCE_DESIGN, 0x215d359e03119d9eull, 74, 146750,
+    SCE_SCENE(cd_spin, SCE_DESIGN, 0x5a3f1765f471df00ull, 150, 101481,
               "the spinning plate under a fast-forward hold, 30 ticks"),
     /* ── the 4 polar scenes ─────────────────────────────────────────── */
-    SCE_POLAR(polar_enable, SCE_DESIGN, 0x1cc201b9395554f7ull, 18, 120177,
+    SCE_POLAR(polar_enable, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "menu on, 10 ticks: the ring parks on a settled item 0"),
-    SCE_POLAR(polar_rotate, SCE_DESIGN, 0x72eae6312c3ed760ull, 18, 121111,
+    SCE_POLAR(polar_rotate, SCE_DESIGN, 0x322f3d6f2caa6daeull, 19, 145424,
               "the same picture as rotate_cw: the menu adds nothing here"),
-    SCE_POLAR(polar_settle, SCE_DESIGN, 0x72eae6312c3ed760ull, 18, 121111,
+    SCE_POLAR(polar_settle, SCE_DESIGN, 0x3caa2a3059affd29ull, 19, 145424,
               "120 idle ticks settle onto the park target: still no move"),
-    SCE_POLAR(polar_roundtrip, SCE_DESIGN, 0x08065edaaa294f20ull, 3, 46190,
+    SCE_POLAR(polar_roundtrip, SCE_DESIGN, 0xe7eacf34dc1bb1f0ull, 3, 46190,
               "menu off leaves no trace: the bare backdrop frame"),
     /* ── the frame pins, drawn by the gate named in column 2 ─────────── */
     SCE_PIN(home_clock, "frame-golden-home-clock", SCE_DESIGN,
-            0x6136f2eb5da0b539ull,
+            0xd70c3dff5eb64ff1ull,
             "HOME with the clock on the 17-degree arc, hint cleared"),
     SCE_PIN(playing_refusal, "frame-golden-playing-refusal", SCE_DESIGN,
-            0x5b834d934dffd3dcull,
+            0x5df06bce05a0cd3full,
             "PLAYING with NO CATALOG MAP in the centre: the densest text frame"),
     SCE_PIN(home_label_frame, "status-band-label-pin", SCE_DESIGN,
-            0xe72c329787bdee62ull,
+            0x588d1453f728a876ull,
             "HOME with the six lowercase sector words drawn on the wedge ring"),
     SCE_PIN(radial_armed_flash, "radial-armed-flash-golden", SCE_DESIGN,
-            0xdd65bfd5842229dfull,
+            0x4783ddeef3e079b2ull,
             "the bezel ring armed one tick: the flash's own accent ink"),
     SCE_PIN(radial_rest, "radial-shadow-off-golden", SCE_DESIGN,
-            0xb9b5580acfc66c95ull,
+            0xe848d4f72494b2bcull,
             "the settled ring, shadow off — also the armed-flash gate's rest frame"),
     SCE_PIN(radial_after_turn, "radial-shadow-off-golden", SCE_DESIGN,
-            0xe1b5b80b5b28379eull,
+            0x18b28a1a2e9a3dcdull,
             "one +1 turn plus a tick: the shadow is still OFF (unchanged frame)"),
     SCE_PIN(radial_settled, "radial-shadow-off-golden", SCE_DESIGN,
-            0xe1b5b80b5b28379eull,
+            0x18b28a1a2e9a3dcdull,
             "settled again after the turn: the same frame as after_turn"),
     SCE_PIN(radial_index_mode, "radial-shadow-off-golden", SCE_DESIGN,
             0x24ef5cc36d3cf705ull,
             "absolute index mode on the current selection: one arched sector"),
     SCE_PIN(radial_turned_back, "radial-shadow-off-golden", SCE_DESIGN,
-            0xcda51a37425be351ull,
+            0xcf1c82a88a605e2aull,
             "index mode off, two turns back, settled: the shadow-off frame"),
     /* THREE 77 rows pin NO number at all: the hub's mapping is recomputed from
      * the source bytes and the medallion (and its fallback) is checked field by
@@ -172,38 +187,55 @@ const sce_expect sce_expect_rows[] = {
      * id (CMakeLists.txt). The radial rows use the full ctest name because that
      * binary's gate ids ARE the row names. */
     SCE_PIN(pack_browse_placeholder, "no-mount-golden", SCE_DESIGN,
-            0xc07998f1d62f017bull,
-            "BROWSE with no pack mounted: the placeholder tiles and chrome"),
+            0xdf8738c14f240475ull,
+            "BROWSE with no pack mounted: the placeholder carousel and chrome"),
+    /* RE-PINNED with nowplay above: the unbound PLAYING placeholder and
+     * the core scene are the same picture (it moved for the upright
+     * time, nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94, and
+     * tests/test_browse_parity.c, test_history_parity.c,
+     * test_playlist_parity.c pin the same frame by name). */
     SCE_PIN(pack_playing_placeholder, "no-mount-golden", SCE_DESIGN,
-            0x444d03a30920cae5ull,
+            0xc7e4dfd184911c94ull,
             "PLAYING with no pack mounted: the BASE disc, rim and pip"),
     SCE_PIN(pack_browse_mounted, "mounted-frames", SCE_DESIGN,
-            0xcdb755a26b02048eull,
-            "BROWSE with the fixture pack mounted: nine tiles, captions, cursor"),
+            0xdc83dedc31c83eb7ull,
+            "BROWSE with the fixture pack mounted: the medallion centre, tile sides, cursor"),
     SCE_PIN(pack_playing_mounted, "mounted-frames", SCE_DESIGN,
-            0x1bc55eaac9f5357bull,
+            0x3a9c5c44446521a3ull,
             "PLAYING with the fixture pack mounted: the decoded medallion; "
             "re-based for the dither move (was 0x11d96cc9d77d0b56)"),
+    /* RE-PINNED for the upright time (angle 0 at (120, 170)): the
+     * band string `0:00/--:--` is no longer tangled on the 65-degree
+     * band pen, so both PLAYING synthetic frames moved (playing
+     * 0x9f75333d01f0b085 -> 0xca0feea4b4bf676c, paused
+     * 0x715de16595aa4697 -> 0xb0261f445b1ccebd, tests/test_core.c
+     * TEXTPLAYING hashes, same log, same synthetic face). */
     SCE_PIN(bound_playing_synthetic, "golden-frames-core", SCE_DESIGN,
-            0xc8292c57c34b9438ull,
+            0xca0feea4b4bf676cull,
             "the nowplay log with the SYNTHETIC face bound, playing"),
     SCE_PIN(bound_paused_synthetic, "golden-frames-core", SCE_DESIGN,
-            0x3be2b4445e706943ull,
+            0xb0261f445b1ccebdull,
             "the same core paused: the transport bit moves the frame"),
     /* node:text-playing draws these four on the PUBLISHED module with the real
      * baked Book face, so they are a different picture from the synthetic
      * pair above and are pinned separately. */
+    /* RE-PINNED for the upright time (angle 0 at (120, 170)), same
+     * reason as the synthetic pair above, on the rebuilt wasm
+     * module: bound_nowplay_book 0x023f1de03e199a15 ->
+     * 0x56f107d5448a2aad, bound_cd_hover_book 0xc0925e7b32258658 ->
+     * 0x89d74f753e225dcc (tests/leafos.test.mjs text-playing
+     * actuals on the rebuilt module). */
     SCE_PIN(bound_nowplay_book, "node:text-playing", SCE_DESIGN,
-            0x5cc6795805f460e8ull,
+            0x56f107d5448a2aadull,
             "bound PLAYING on the wasm module with the Book face: state + time"),
     SCE_PIN(bound_paused_book, "node:text-playing", SCE_DESIGN,
-            0xfd23b62e23b9ae7aull,
+            0x3c782e3da3ac3e45ull,
             "bound PAUSED on the wasm module: the transport bit, same rows"),
     SCE_PIN(bound_cd_hover_book, "node:text-playing", SCE_DESIGN,
-            0x6cd1256aa1e36538ull,
-            "bound cd_hover on the wasm module: the plate plus both text rows"),
+            0x89d74f753e225dccull,
+            "bound cd_hover on the wasm module: the plate plus the state row and the band time"),
     SCE_PIN(bound_cd_spin_book, "node:text-playing", SCE_DESIGN,
-            0xa0ed0b9ca51ad804ull,
+            0xe780747783bb3921ull,
             "bound cd_spin on the wasm module: the plate under a live seek arc"),
 };
 

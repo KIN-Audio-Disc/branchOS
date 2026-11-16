@@ -70,7 +70,11 @@
  * is never a screen test: PLAYLIST and HISTORY carry the same flags
  * and are two different screens. Their bit order is the doc's order,
  * so a new capability takes the next bit instead of renumbering the
- * word. */
+ * word.
+ * DISJOINT RING AND WEDGES: a tap resolves by zone, never both, and the
+ * vocabulary follows the drawn control. HOME (no WEDGES) resolves ring
+ * taps to menu sectors and swallows its medallion; PLAYING (WEDGES) is
+ * the only row whose spoke band may resolve to a wedge verb. */
 typedef enum {
   LK_CAP_MEDALLION = 1 << 0, /* the centred medallion is drawn */
   LK_CAP_WEDGES = 1 << 1,    /* the wedge band is a DRAWN control */
@@ -205,6 +209,8 @@ _Static_assert((int)LK_SCREEN_SETTINGS == 5,
 static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_HOME] =
         {
+            /* MENU ONLY: no WEDGES, so no wedge verb may resolve here.
+             * The ring is the six sectors; the medallion swallows. */
             .name = "HOME",
             .caps = LK_CAP_MEDALLION,
             .arc = LK_ARC_VOLUME,
@@ -231,6 +237,8 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
         },
     [LK_SCREEN_PLAYING] =
         {
+            /* TRANSPORT ONLY in the spoke band: the only WEDGES row, and
+             * therefore the only screen a wedge verb may resolve on. */
             .name = "PLAYING",
             .caps = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_BEZEL,
             .arc = LK_ARC_SEEK,

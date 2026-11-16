@@ -68,7 +68,7 @@ jobs:
     timeout-minutes: 20
     steps:
       # Two-step on purpose: `token:` on actions/checkout also authenticates the
-      # MAIN repo clone, and KIN_ENGINES_TOKEN is a fine-grained PAT scoped to
+      # MAIN repo clone, and CROSS_REPO_TOKEN is a fine-grained PAT scoped to
       # kin-engines alone — so a single-step form 403s on `leafos` itself. The
       # submodule is source, not a build artefact, and it is private, so it
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
@@ -81,9 +81,9 @@ jobs:
           fetch-depth: 0
       - name: Check out the pinned private submodule
         env:
-          KIN_ENGINES_TOKEN: ${{ secrets.KIN_ENGINES_TOKEN }}
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
-          git config --global url."https://x-access-token:${KIN_ENGINES_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           git submodule update --init --recursive --depth=1
       - name: Install cmake, ninja, clang, node
         run: |
@@ -131,7 +131,7 @@ jobs:
     timeout-minutes: 25
     steps:
       # Two-step on purpose: `token:` on actions/checkout also authenticates the
-      # MAIN repo clone, and KIN_ENGINES_TOKEN is a fine-grained PAT scoped to
+      # MAIN repo clone, and CROSS_REPO_TOKEN is a fine-grained PAT scoped to
       # kin-engines alone — so a single-step form 403s on `leafos` itself. The
       # submodule is source, not a build artefact, and it is private, so it
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
@@ -143,9 +143,9 @@ jobs:
           fetch-depth: 0
       - name: Check out the pinned private submodule
         env:
-          KIN_ENGINES_TOKEN: ${{ secrets.KIN_ENGINES_TOKEN }}
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
-          git config --global url."https://x-access-token:${KIN_ENGINES_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           git submodule update --init --recursive --depth=1
       - uses: actions/setup-node@v4
         with:

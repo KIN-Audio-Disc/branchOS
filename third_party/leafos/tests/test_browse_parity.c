@@ -4,8 +4,9 @@
  * WHY THIS FILE EXISTS. BROWSE's row in src/screens/table.h moved from the
  * legacy passes (`menu: lk_browse_draw`, sequenced by src/draw.c lk_draw) to
  * ONE `draw` hook, src/screens/browse/page.c lk_browse_page_draw, and NOT ONE
- * EMISSION CHANGED SUBSTRATE: the grid is still the exported painter
- * lk_browse_draw in src/browse.c, called and not rewritten, and the chrome
+ * EMISSION CHANGED SUBSTRATE: the exported painter lk_browse_draw in
+ * src/browse.c (a 3x3 grid then; the CoverFlow carousel now, src/coverflow.c,
+ * behind the same export) was called and not rewritten, and the chrome
  * around it is the layout's wash, cover site, scrim and status band — the same
  * four calls, in the same order. The claim was absolute (the FRAME DID NOT
  * MOVE) and it was proved the only way a pixel claim can be: BOTH sequences
@@ -30,9 +31,21 @@
  * zero differing positions in every state, so this row cannot be re-baselined
  * into agreeing with itself.
  *
- * THE STATES, unchanged from the parity row: an empty grid, one item, twelve
- * items, a cursor moved off the first row, the filter off, the filter on, the
- * cursor on the last item, the menu layer hidden, the polar-menu switch off —
+ * RE-BASELINED FOR THE GRID-TO-CAROUSEL CHANGE (the one change that means to
+ * move these pixels). lk_browse_draw now delegates to
+ * src/coverflow.c's carousel, so the item-carrying states (one, twelve,
+ * cursor_moved, filter_off, last_item, filter_on, scrim) moved and were
+ * re-measured from the BROWSEPIN printout; the item-less states (empty,
+ * layers_off, menu_off) were not — they paint no cover either way and
+ * still match the old constants, which is the confinement check that the
+ * move is the cover only. Unmounted the carousel's covers are all the
+ * same placeholder ink (labels draw nothing without a face bound), so the
+ * five item states now hash the same; the mounted pack's art-carrying
+ * twins are pinned in test_pack_bind.c.
+ *
+ * THE STATES, unchanged from the parity row: an empty catalogue, one item,
+ * twelve items, a moved cursor, the filter off, the filter on, the cursor
+ * on the last item, the menu layer hidden, the polar-menu switch off —
  * plus a touched frame, so the SCRIM is exercised at a non-zero alpha rather
  * than skipped as a no-op. They are built from the model's own verbs
  * (lk_screen_request, lk_browse_set/_step/_filter_set, lk_menu_polar_set,
@@ -47,13 +60,13 @@
  * of that claim is the compile's now, because the columns are gone.
  *
  * WHAT IS *NOT* PROVED HERE, stated rather than implied: the pack tile art
- * (lk_pack_draw_tile), the 52 px placeholder tiles and cursor frame (c_rect /
- * c_rect_outline) and the captions and crate identity handles
+ * (lk_pack_draw_tile), the medallion centre and the tilted side covers
+ * (src/coverflow.c) and the captions and crate identity handles
  * (lk_text_draw_styled, the MSDF façade) are all still canvas paint and all
- * still inside lk_browse_draw, which this change does not touch. The MOUNTED
+ * still inside lk_browse_draw, which still does not touch them. The MOUNTED
  * pack's BROWSE frame is pinned by value in tests/test_pack_bind.c
- * (BROWSE_PLACEHOLDER and the mounted-frames gate), and those pins are
- * unchanged by this deletion.
+ * (BROWSE_PLACEHOLDER and the mounted-frames gate), and those pins moved
+ * only for the carousel change named above.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -275,19 +288,19 @@ struct frame_pin {
 
 static const struct frame_pin k_pins[] = {
     {"empty", st_empty, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"one", st_one, 0x028c990b370e04f9ull, 0xe4bc0bd2999da2a9ull, 6, 47787, 291262},
-    {"twelve", st_twelve, 0x637faa5bdf71e718ull, 0x64ba66c25edc61d0ull, 14, 67787, 411982},
-    {"cursor_moved", st_cursor_moved, 0x18e93b812921a40eull, 0x73315229204cca16ull, 14, 67787,
-     411982},
-    {"filter_off", st_filter_off, 0x7f37980a3e13dc10ull, 0x1b10175d9bded5b0ull, 14, 67787,
-     411982},
-    {"filter_on", st_filter_on, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"last_item", st_last_item, 0x01592e4fba23ffb7ull, 0xaaf6c6cab97b9424ull, 11, 60287,
-     366712},
+    {"one", st_one, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498, 374518},
+    {"twelve", st_twelve, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498, 374518},
+    {"cursor_moved", st_cursor_moved, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498,
+     374518},
+    {"filter_off", st_filter_off, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498,
+     374518},
+    {"filter_on", st_filter_on, 0xb2d11e442c4bfd8bull, 0x7cc7d69a759a3b14ull, 6, 46626, 284296},
+    {"last_item", st_last_item, 0xb22e875c05829e29ull, 0xab40245dba4b4ce2ull, 17, 61498,
+     374518},
     {"layers_off", st_layers_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287,
      276172},
     {"menu_off", st_menu_off, 0x1575bfa9ad6e1f75ull, 0x697af58a67909c7dull, 5, 45287, 276172},
-    {"scrim", st_scrim, 0x81807eb47a400b4full, 0xd1ff3fd8260e19a5ull, 15, 113010, 683410},
+    {"scrim", st_scrim, 0xb195f5137d235348ull, 0xe8d231953b99b1b2ull, 18, 74351, 451726},
 };
 
 static void gate_frame_pins(void) {
@@ -420,7 +433,7 @@ static void gate_confinement(void) {
   printf("BROWSEHOME boot frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  CHECK(lk_frame_hash(h) == 0x1cc201b9395554f7ull,
+  CHECK(lk_frame_hash(h) == 0xc5aab6fba0e70ed6ull,
         "HOME's boot frame moved: the BROWSE port leaked into another page");
   CHECK(h->cc.gfx_ops == 18, "HOME's gfx_ops moved from 18 (got %d)",
         h->cc.gfx_ops);
@@ -441,10 +454,11 @@ static void gate_confinement(void) {
   printf("BROWSEPLAYING settled frame=%016llx ops=%d touched=%d cycles=%d\n",
          (unsigned long long)lk_frame_hash(h), h->cc.gfx_ops,
          h->cc.touched_pixels, k != 0 ? k->cycles_est : -1);
-  /* 0x444d03a30920cae5 is ALSO the committed PLAYING placeholder pin in
+  /* 0x5ec01eb9adaa8362 is ALSO the committed PLAYING placeholder pin in
    * tests/test_pack_bind.c (PLAYING_PLACEHOLDER) — a second, independent
-   * witness that this frame is the tree's, not this test's invention. */
-  CHECK(lk_frame_hash(h) == 0x444d03a30920cae5ull,
+   * witness that this frame is the tree's, not this test's invention.
+   * (Re-pinned for the writer's dither 0: text now lands on exact levels.) */
+  CHECK(lk_frame_hash(h) == 0x5ec01eb9adaa8362ull,
         "PLAYING's settled frame moved: the BROWSE port leaked into the second "
         "port");
   CHECK(h->cc.gfx_ops == 72, "PLAYING's gfx_ops moved from 72 (got %d)",

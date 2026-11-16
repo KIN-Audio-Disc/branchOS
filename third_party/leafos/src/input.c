@@ -54,6 +54,10 @@ void lk_apply_param(lk_core *c, int32_t steps);
  * before the switch. */
 static void media_store(lk_core *c, uint32_t dur_raw, uint32_t pos_raw);
 
+/* Defined below with the tap/hold verbs: the volume/seek branches of
+ * lk_apply_param stamp it, so it needs the declaration before the switch. */
+static void scrim_touch(lk_core *c);
+
 /* The one rotation path: a signed step count reaching the odometer, and the
  * live polar reference mirroring nautilus/nt_polar_push. Both LK_EV_ROTATE and
  * the wheel's emitted steps go through THIS function, so a host can never get
@@ -119,6 +123,10 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * make large, and the clamp must see the true sum. */
     int64_t v = (int64_t)c->volume + (int64_t)steps * LK_ROT_GAIN;
     c->volume = lk_clamp((int32_t)v, 0, 255);
+    /* The wheel overlay fades ONLY here and in the seek branch below:
+     * wheel activity changing a continuous parameter. A cursor walk
+     * (BROWSE) and every tap/hold stamp nothing -- see scrim_touch. */
+    scrim_touch(c);
     return;
   }
 
@@ -158,7 +166,15 @@ void lk_apply_param(lk_core *c, int32_t steps) {
       lk_refuse(c, (int)LK_REASON_EMPTY_CRATE);
       return;
     }
-    cur = lk_browse_step(&c->browse, steps, (int32_t)n);
+    /* Slew-limit the cursor to one cell per input event: a fast wheel
+     * (desktop deltaY 100px = 12 steps at once) would jump 12 covers
+     * instantly and read as skipping. CoverFlow snaps one detent at a
+     * time; excess is dropped, not queued, so the next detent still
+     * feels immediate. */
+    int32_t clamped = steps;
+    if (clamped > 1) clamped = 1;
+    if (clamped < -1) clamped = -1;
+    cur = lk_browse_step(&c->browse, clamped, (int32_t)n);
     /* lk_browse_step's clamp keeps this in [0, n-1], and n <= LK_CRATE_MAX
      * (32) <= UINT8_MAX, so the cast is a narrowing of a value that is
      * already in range — the tap paths below write the same byte from the
@@ -179,6 +195,9 @@ void lk_apply_param(lk_core *c, int32_t steps) {
      * that gate's change, not this one. */
     c->param_ticks = LK_PARAM_TICKS;
     c->seek = (uint8_t)lk_clamp((int32_t)v, 0, LK_SEEK_MAX);
+    /* Wheel seek: the second and last fade driver (volume above, seek
+     * here). The cursor branch below stamps nothing on purpose. */
+    scrim_touch(c);
     /* The display follows the scrub: with a known duration the stored position
      * tracks the seek, so the time tab moves under the finger even before the
      * element answers with a new currentTime. Integer-only, like everything
@@ -274,7 +293,10 @@ static int classify_zone(const lk_core *c, int radius) {
    * no WEDGES because it draws no wedge band, yet kestrel still resolves its
    * spoke band to transport taps (views.c:70-83). Folding SETTINGS into the
    * ring zone here would change what a tap RESOLVES TO, which is step 4's
-   * decision, not this refactor's. So HOME's item ring stays keyed by id. */
+   * decision, not this refactor's. So HOME's item ring stays keyed by id.
+   * The medallion below is gated in lk_pointer_tap: kestrel falls a
+   * medallion-zone tap through to the wedge table on non-medallion screens,
+   * so HOME's disc would resolve to PLAYING's transport without the gate. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME)
     return (int)KESTREL_ZONE_RING;
   if (radius <= (int)LK_RADIAL_RING_OUT)
@@ -388,10 +410,12 @@ static void media_retrack(lk_core *c) {
   media_store(c, (uint32_t)LK_MEDIA_UNKNOWN_RAW, 0u);
 }
 
-/* Touch scrim (leafos_core.h: the medallion block): every landed control touch
- * stamps the tick; the layer alpha is derived from it (lk_scrim_alpha,
- * draw.c), never stored. Called wherever a touch sets the flash — a touch
- * that lands is a touch the scrim confirms. */
+/* Wheel overlay (leafos_core.h: the medallion block): ONLY a wheel turn
+ * that changes a continuous parameter stamps the tick -- volume on HOME,
+ * seek on PLAYING, both in lk_apply_param above. The layer alpha is
+ * derived from it (lk_scrim_alpha), never stored. No tap, hold, screen
+ * arrival or BROWSE cursor walk stamps it: a page load carries no fade,
+ * and scrolling the CoverFlow cursor is selection, not a parameter. */
 static void scrim_touch(lk_core *c) {
   if (c != 0)
     c->scrim_touch = c->tick + 1u;
@@ -472,7 +496,6 @@ static int playing_next_prev(lk_core *c, int dir) {
     media_retrack(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
   /* The cursor went nowhere: a one-track release under the default REPEAT
@@ -496,7 +519,6 @@ static int playing_next_prev(lk_core *c, int dir) {
     media_retrack(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
 }
@@ -529,7 +551,6 @@ static int wedge_tap(lk_core *c, uint16_t tap) {
     return -1; /* no tap verb on this wedge: no action, no refusal */
   }
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
   return 0;
 }
 
@@ -588,7 +609,6 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
   }
   c->param_ticks = LK_PARAM_TICKS;
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
   return 0;
 }
 
@@ -609,12 +629,10 @@ static int sector_link(lk_core *c, uint8_t sector) {
     }
     c->scrub_ticks = 0u;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
   lk_screen_request(c, target);
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
   return 0;
 }
 
@@ -670,7 +688,6 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       return -1;
     }
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return 0;
   }
   if (lk_screen_wheel_cursor(c) && !lk_screen_steps_rows(c)) {
@@ -722,14 +739,21 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
        * (leafos_user.h "WHICH record"). */
       lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
       c->flash_ticks = LK_FLASH_TICKS;
-      scrim_touch(c);
       return 0;
     }
   }
   /* The kestrel path: HOME's ring, the transport screens' wedges, every
    * bezel's back sector. The clock IS kestrel's angle — no conversion, no
-   * second table — and the radius only named the zone above. */
+   * second table — and the radius only named the zone above.
+   * The medallion is swallowed on every screen that draws no wedges:
+   * kestrel falls a medallion-zone tap through to the wedge table when the
+   * screen's medallion flag is 0, so without this HOME's disc resolves
+   * to back/next/select/prev — PLAYING's transport, at every angle, and
+   * the media controls are reachable on the menu screen. PLAYING keeps
+   * its medallion swallow inside kestrel (its flag is 1). */
   zone = classify_zone(c, radius);
+  if (zone == (int)KESTREL_ZONE_MEDALLION && !lk_screen_draws_wedges(c))
+    return -1;
   hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
   if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR) {
     /* HOME's item-ring selection — the same undeclared RING fact
@@ -751,6 +775,11 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       if (wedge_quad(hit.tap) == (int)LK_PLAYING_BACK)
         c->scrub_ticks = 0u;
     }
+    /* No drawn wedges, no wedge verb: a hit here arrived via the spoke
+     * band on a screen with no wedge glyphs (SETTINGS), and calling
+     * wedge_tap would toggle transport where no transport is drawn. */
+    if (!lk_screen_draws_wedges(c))
+      return -1;
     return wedge_tap(c, hit.tap);
   }
   return -1; /* swallowed medallion / unknown screen: no action, no refusal */
@@ -803,9 +832,15 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
  * (D3: visibly refused). */
 static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   if (c->menu_polar == 0) {
-    /* The dev escape hatch: no ring, so tap keeps its pre-ring meaning. */
-    c->playing = c->playing != 0 ? 0 : 1;
-    scrim_touch(c);
+    /* The dev escape hatch: no ring, so tap keeps its pre-ring meaning —
+     * the transport toggle, but only where the spoke band is a DRAWN
+     * control. On HOME the ring is the menu, so a menu-off tap must never
+     * toggle transport; it is refused by name instead. */
+    if (lk_screen_draws_wedges(c)) {
+      c->playing = c->playing != 0 ? 0 : 1;
+    } else {
+      lk_refuse(c, (int)LK_REASON_NO_RING);
+    }
     return;
   }
 
@@ -818,7 +853,6 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
   if (lk_screen_draws_wedges(c) && b == 0) {
     c->playing = c->playing != 0 ? 0 : 1;
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return;
   }
 
@@ -870,15 +904,19 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
     media_retrack(c);
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     c->flash_ticks = LK_FLASH_TICKS;
-    scrim_touch(c);
     return;
   }
 
   /* Wedge screens without a pointer (legacy wire): the transport is the
-   * only action. */
+   * only action. A screen that draws no wedges has no transport
+   * vocabulary, so it is refused by name rather than toggling a
+   * transport the screen does not offer. */
+  if (!lk_screen_draws_wedges(c)) {
+    lk_refuse(c, (int)LK_REASON_NO_RING);
+    return;
+  }
   c->playing = c->playing != 0 ? 0 : 1;
   c->flash_ticks = LK_FLASH_TICKS;
-  scrim_touch(c);
 }
 
 void lk_apply_event(lk_core *c, const lk_event *e) {

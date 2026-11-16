@@ -690,61 +690,62 @@ int lk_radial_sector_at(const lk_radial_t *r, int x, int y) {
 /* ── Colour ────────────────────────────────────────────────────────────── */
 
 /* Sector ink: TWO inks, because the product has THREE system colours and a
- * ring must not invent a fourth.
+ * ring must not invent a fourth. The SELECTED slice is the device SELECTION
+ * token, not a fixed colour, so a Look edit moves it. Unselected slices are
+ * the same token dimmed by LK_RADIAL_SLICE_DIM, spikes by LK_RADIAL_SPIKE_DIM.
  *
- * The SELECTED slice is the device SELECTION token (LK_TOKEN_SELECTION) at
- * full alpha, not a fixed colour: the Look presets have to be visible on the
- * panel, and a selection pinned to #FF5E00 is a second palette the host cannot
- * reach (owner directive, 2026-10-31; layers.c states the same rule).
- *
- * Every UNSELECTED slice is the same token at LK_RADIAL_SLICE_DIM — dark,
- * not black. Since v0.12.0 they were BASE at full alpha (shipped BASE is
- * black, so the ring was a black annulus with one lit slice); the approved
- * sp_rays ring (RADIAL_OS.md §10) reads as one dim physical surface with one
- * highlight instead. The dim factor scales with the gate's `alpha` so the
- * tiling gate's single-composite arithmetic still holds exactly.
- *
- * The separation the old tints were buying comes from GEOMETRY: the gaps and
- * the dim boundary spikes (below) separate the slices, each slice carries its
- * own tangential label, and the ring reads as ONE surface with ONE highlight
- * — the clickwheel metaphor (INTERACTION §1, "Jakob's law").
- *
- * Each pixel is painted ONCE (see TILING), so at alpha < 255 the picture is one
- * composite deep and the tiling gate can prove it by arithmetic. Unselected
- * slices still paint (with the dim ink) rather than being skipped: the
- * tiling gate's partition arithmetic is about paint count, not about visible
- * contrast, and skipping them would move that gate's meaning. */
+ * Both inks are returned OPAQUE at the nearest exact RGB222 level
+ * (0/85/170/255), never as a translucent token. A translucent ink is
+ * composited by c_point over the wash into a non-exact 888 value
+ * (unselected (14,24,44), spike (30,53,96), and even the selected token
+ * (80,140,255) verbatim), and the Bayer pass at dither 1 checkers every
+ * such value — selected and unselected alike. Snapping the blend to its
+ * exact level first — (0,0,85), (0,85,85), (85,170,255) for the default
+ * token — makes every slice flat under either dither setting. For a
+ * single composite it is the byte the dither-0 writer already printed;
+ * the HOME wedge's repeated composites no longer brighten a pixel, so
+ * those pixels flatten to the single-composite byte. eff alpha 0 still
+ * paints nothing. */
 /* Exposed for the kestrel HOME painter (layers.c): the approved sp_rays
  * ornament — two inks, gap and spike tests — has ONE implementation, in
  * this unit. The kestrel ring reads the same pixels through the same
  * predicates; only the boundary rays come from the table instead of the
  * nautilus grid. */
-lk_rgba lk_radial_sector_ink(const lk_core *c, int item, int sel, int alpha) {
+/* One channel of an ink: the token channel blended over the black wash
+ * at eff alpha, snapped to the nearest exact level (the dither-0
+ * quantise: (v*3+127)/255, times 85). Integer only. */
+static uint8_t ink_exact_ch(uint8_t v, unsigned eff_a) {
+  const uint32_t blended = ((uint32_t)v * eff_a + 127u) / 255u;
+  const uint32_t level = (blended * 3u + 127u) / 255u;
+  return (uint8_t)(level * 85u);
+}
+
+static lk_rgba exact_ink(const lk_core *c, unsigned eff_a) {
   lk_rgba o;
-  if (item == sel) {
-    o.a = (uint8_t)alpha;
-    o.r = c->reg.tokens.ac_r;
-    o.g = c->reg.tokens.ac_g;
-    o.b = c->reg.tokens.ac_b;
+  if (eff_a == 0u) {
+    o.r = o.g = o.b = 0u;
+    o.a = 0u;
     return o;
   }
-  o.a = (uint8_t)((LK_RADIAL_SLICE_DIM * alpha + 127) / 255);
-  o.r = c->reg.tokens.ac_r;
-  o.g = c->reg.tokens.ac_g;
-  o.b = c->reg.tokens.ac_b;
+  o.r = ink_exact_ch(c->reg.tokens.ac_r, eff_a);
+  o.g = ink_exact_ch(c->reg.tokens.ac_g, eff_a);
+  o.b = ink_exact_ch(c->reg.tokens.ac_b, eff_a);
+  o.a = 255u;
   return o;
 }
 
-/* Boundary spike ink: the SELECTION token at LK_RADIAL_SPIKE_DIM — dim, but
- * lighter than the unselected slices so the separators read against them.
- * Same alpha scaling as sector_ink, same single-composite arithmetic. */
+lk_rgba lk_radial_sector_ink(const lk_core *c, int item, int sel, int alpha) {
+  const unsigned a = (uint8_t)alpha;
+  if (item == sel)
+    return exact_ink(c, a);
+  return exact_ink(c, (LK_RADIAL_SLICE_DIM * a + 127u) / 255u);
+}
+
+/* Boundary spike ink: the SELECTION token dimmed by LK_RADIAL_SPIKE_DIM,
+ * lighter than the unselected slices, snapped exact like sector_ink. */
 lk_rgba lk_radial_spike_ink(const lk_core *c, int alpha) {
-  lk_rgba o;
-  o.a = (uint8_t)((LK_RADIAL_SPIKE_DIM * alpha + 127) / 255);
-  o.r = c->reg.tokens.ac_r;
-  o.g = c->reg.tokens.ac_g;
-  o.b = c->reg.tokens.ac_b;
-  return o;
+  const unsigned a = (uint8_t)alpha;
+  return exact_ink(c, (LK_RADIAL_SPIKE_DIM * a + 127u) / 255u);
 }
 
 /* The angular tests, both without angles and without roots (RADIAL_OS.md §1:
@@ -835,7 +836,9 @@ static lk_rgba sel_ink(const lk_core *c, int alpha) {
  * (ray 0 and ray n), in the indexing grid_ray uses; `n` is the sector count
  * and `only` >= 0 paints just that sector's pure slice pixels (the partition
  * probe), which is why the probe branch lives in the one walk rather than in
- * a second one. */
+ * a second one. The inks here are already exact levels (sector_ink),
+ * so no dither pass of their own is needed and the end-of-frame writer
+ * snaps them verbatim at either dither setting. */
 int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
                         int32_t ex, int32_t ey, int n, int sel, int only,
                         int alpha) {
@@ -958,7 +961,8 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
  * any interior sample.
  *
  * THE SNAPSHOT IS UNDITHERED AT RGB444, AND THE DITHER HAPPENS HERE, AT THE
- * DESTINATION PIXEL. The texels are box averages at four bits per channel
+ * DESTINATION PIXEL (always ordered: dither 1 — the frame writer itself
+ * runs dither 0 so ring and text are exact-level; see draw.c). The texels are box averages at four bits per channel
  * (draw.c lk_cover_resample for the cover, pack.c snapshot_load for the mount)
  * — precision the RGB222 panel does not have, kept because THIS walk is the
  * one place that knows where a texel lands. A rotation cannot dither "at the
@@ -989,10 +993,11 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
   tex = lk_image_new(snap, LK_MEDALLION_D, LK_MEDALLION_D, LK_FMT_RGB444, 0);
   if (tex.px == 0)
     return 0;
-  /* The frame writer's own dither flag: the token c_quantize_frame is driven
-   * with, not a parameter, so a medallion cannot disagree with the frame it
-   * lands in. */
-  dither = c->reg.tokens.dither != 0 ? 1 : 0;
+  /* Photographic art: always the ordered dither (dither 1). The frame
+   * writer (draw.c lk_draw) quantizes with dither 0 so the ring and text
+   * snap to exact levels; this medallion (and image.c's draws) pre-
+   * quantize here and the writer snaps the exact levels through. */
+  dither = 1;
 
   dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
   dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
@@ -1235,8 +1240,11 @@ int lk_radial_draw_labels(lk_core *c, lk_radial_t *r) {
 
 /* ── The status band's pen: the ring band's free-arc line ─────────────────
  *
- * The three overlays lk_layer_ind owns (refusal, back hint, tick clock)
- * used to print axis-aligned across the medallion (pen CX, CY + 22): over
+ * The transient overlays lk_layer_ind owns (refusal, back hint) ride the
+ * band through this pen. The media time does NOT: it is upright, centred at
+ * (CX, CY + 50) with angle 0 (src/screens/layout.c), so it never calls this
+ * pen. The three overlays used to print axis-aligned across the medallion
+ * (pen CX, CY + 22): over
  * the art on HOME and PLAYING, and through row 3 on HISTORY and PLAYLIST
  * (the suppression test was cover_src != 0, and only a host-bound cover
  * sets it — a pack medallion or the list faces never did). They now ride

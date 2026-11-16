@@ -582,13 +582,15 @@ typedef enum {
  * the path; the end-of-frame pass then snaps its exact levels through
  * unchanged.
  *
- * THE SCRIM is the touch state: touching a control (any tap/hold that lands
- * an action, input.c) stamps scrim_touch with the tick, and lk_scrim_alpha
- * derives a full-screen 50%-black layer from the tick difference — 0 before
- * any touch, ramping 32/64/96/128 over the first 4 ticks, holding 128, then
- * fading linearly to 0 over the last 32 of 180 idle ticks. It is a pure
- * function of (touch tick, now tick): no per-tick counter, no clock, no
- * heap. lk_draw paints it ABOVE the face (wash, sectors, medallion art) and
+ * THE SCRIM is the wheel state: a wheel turn that changes volume (HOME) or
+ * seek (PLAYING) stamps scrim_touch with the tick (lk_apply_param, input.c),
+ * and lk_scrim_alpha derives a 50%-black MEDALLION disc from the tick
+ * difference — 0 before any such turn, ramping 32/64/96/128 over the first
+ * 4 ticks, holding 128, then fading linearly to 0 over the last 32 of 180
+ * idle ticks. The disc is r88 at (120,120), r64 on BROWSE's CoverFlow
+ * centre; it never covers the whole screen. No tap, hold, screen arrival
+ * or BROWSE cursor walk stamps it. It is a pure function of (stamp tick,
+ * now tick): no per-tick counter, no clock, no heap. lk_draw paints it ABOVE the face (wash, sectors, medallion art) and
  * BELOW the controls (labels, glyphs, dividers, bezel, status), so glyphs
  * and dividers stay bright. It is visual only: taps during the scrim still
  * fire (input.c never reads it). Outside the save blob: a moment, not state
@@ -994,8 +996,9 @@ typedef struct lk_core {
   uint8_t text_row[LK_TEXT_ROW_BYTES];
   gfx_stats last_cstats;
   lk_cost cost;
-  /* Touch scrim (see the medallion block above): the tick index + 1 of the
-   * last control touch, 0 = none yet. The alpha is DERIVED from it
+  /* Wheel overlay scrim (see the medallion block above): the tick index + 1
+   * of the last wheel turn that changed volume/seek, 0 = none yet. The
+   * alpha is DERIVED from it
    * (lk_scrim_alpha), so this field is the whole state — nothing decays it,
    * and a frame stays a pure function of (events, tick). Appended at the end
    * so every existing offset (and the save-blob shape) is untouched; outside
@@ -1862,9 +1865,10 @@ int lk_cover_blit_medallion(lk_core *c, int cx, int cy, int r);
  * allocation. */
 void lk_cover_resample(lk_core *c);
 /* The scrim's composite alpha, 0..LK_SCRIM_MAX, derived from
- * (scrim_touch, tick): 0 with no touch, 32/64/96/128 over the first four
- * ticks after one, 128 held, then a linear fade to 0 at LK_SCRIM_IDLE_TICKS
- * of inactivity. Pure read: no render, no tick, no allocation. */
+ * (scrim_touch, tick): 0 with no wheel turn, 32/64/96/128 over the first
+ * four ticks after one, 128 held, then a linear fade to 0 at
+ * LK_SCRIM_IDLE_TICKS of inactivity. Pure read: no render, no tick, no
+ * allocation. */
 int lk_scrim_alpha(const lk_core *c);
 
 #endif /* LEAFOS_CORE_H */

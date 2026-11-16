@@ -1,6 +1,9 @@
 /* screens/home/page.c — HOME's page: the whole picture, in ONE draw(), and the
  * twelve ring ops it owns:
  *   wash -> cover -> ring ops -> flush -> medallion -> scrim -> labels -> band
+ * MENU ONLY: this page draws no wedge glyphs, so no wedge hit region exists
+ * for input.c to resolve — the ring sectors are the only controls, and the
+ * medallion swallows (docs/SCREEN.md, 'HOME ring, PLAYING wedges').
  * The order is the interaction contract (INTERACTION.md §4c); the ring's geometry,
  * its gap, its ink authority and the two gates on its face are docs/SCREEN.md,
  * "HOME's ring: clock BAM into arc BAM, and the gap that came back" and "The frame
@@ -228,8 +231,11 @@ void lk_home_draw(lk_core *c) {
       (void)home_label(c, i, sel);
   }
 
-  /* 4/5 + 5/5: the band — clock, pip, battery arc and the value arc this row
-   * declares (LK_ARC_VOLUME). The bezel block inside it draws nothing here (the
+  /* 4/5 + 5/5: the band — the unified elapsed/total time (X:XX/X:XX at the
+   * band pen, 11 px CENTRE, src/screens/layout.c), pip, battery arc and the
+   * value arc this row declares (LK_ARC_VOLUME). HOME paints no hub-local
+   * time row of its own: the hub's time IS the band's string, the same
+   * string PLAYING shows. The bezel block inside it draws nothing here (the
    * back bar belongs to the five non-HOME screens), and the page paints no second
    * value arc: the declaration owns it. */
   lk_layer_ind(c);

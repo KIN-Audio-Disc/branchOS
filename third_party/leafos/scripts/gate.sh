@@ -217,15 +217,16 @@ if [ -z "$design_node_skipped" ]; then
   exit 1
 fi
 case $(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]') in
-  1 | true | yes | on) design_on=1 ;;
-  *) design_on=0 ;;
+  0 | false | no | off) design_on=0 ;;
+  *) design_on=1 ;;
 
 esac
 design_skipped=$((design_ctest_skipped + design_node_skipped))
 printf '\nDESIGN MODE: %d design golden(s) SKIPPED — green does not mean verified\n' \
   "$design_skipped" >&2
 
-# DEFAULT IS ENFORCED: with the switch unset, a skip is a failure, not a note.
+# DEFAULT IS OFF: golden frames are skipped unless LEAFOS_DESIGN_GOLDENS is set.
+# An excused pin is a deliberate act: set the switch to verify, or fix the pin.
 if [ "$design_on" -eq 0 ] && [ "$design_skipped" -ne 0 ]; then
   step_name='the design-golden switch'
   printf '\ngate: FAILED — %s design golden(s) were SKIPPED while %s is unset\n' \

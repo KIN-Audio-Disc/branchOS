@@ -45,12 +45,12 @@ jobs:
           git clone https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git /tmp/leafos
           cd /tmp/leafos && git checkout ${{ github.event.client_payload.tag }}
 
-      - name: Update pins
+      - name: Re-pin leafos
         run: python3 tools/update_pins.py --leafos-tag ${{ github.event.client_payload.tag }} --leafos-source /tmp/leafos
 
-      - name: Re-vendor from source
-        run: python3 tools/check_pins.py --write --source leafos=/tmp/leafos
-
+      # update_pins.py already re-vendors the bytes and regenerates the manifest
+      # (check_pins.py --write --only leafos); this step is the independent
+      # re-read. It is not redundant: --write regenerates, verify recomputes.
       - name: Verify
         run: |
           make check-pins
@@ -60,6 +60,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add third_party/PINS.json third_party/leafos third_party/kin-engines
-          git commit -m "revendor: leafos ${{ github.event.client_payload.tag }}"
-          git push
+          git add third_party/PINS.json third_party/leafos tools/check_pins.py
+          if git diff --cached --quiet; then
+            echo "::notice::already pinned to ${{ github.event.client_payload.tag }}; nothing to commit"
+          else
+            git commit -m "revendor: leafos ${{ github.event.client_payload.tag }}"
+            git push
+          fi
