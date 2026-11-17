@@ -9,6 +9,13 @@ on:
 permissions:
   contents: write
 
+# One revendor at a time. Unlike the website's ingest, this one is NOT
+# cancel-in-progress: it commits a re-vendored tree, and cancelling it midway
+# through the commit window is how a tree gets half-pinned. A later tag waits.
+concurrency:
+  group: revendor-leafos
+  cancel-in-progress: false
+
 jobs:
   revendor:
     runs-on: ubuntu-24.04
