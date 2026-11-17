@@ -13,6 +13,14 @@ permissions:
 
 jobs:
   release:
+    # This workflow pushes the tag it was triggered by (the tag has to name the
+    # commit whose tree carries the pin, and that commit only exists once the
+    # wasm is built). A push made with CROSS_REPO_TOKEN is attributed to
+    # github-actions[bot], and GitHub suppresses workflow recursion only for
+    # GITHUB_TOKEN -- so without this guard the job re-triggers itself, stamps a
+    # new pin commit every round, and the tag never settles. Observed
+    # 2026-11-16: eight self-triggered runs of v0.12.26 in twenty minutes.
+    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -85,19 +93,50 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
           git add dist/leafos-core.pin.json
-          git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
-          git tag -f ${{ github.ref_name }}
-          git push origin ${{ github.ref_name }} --force
+          if git diff --cached --quiet; then
+            echo "::notice::pin already names this tree; not re-stamping"
+          else
+            git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
+          fi
+          # The pin is the record of the LATEST release, and the ecosystem identity
+          # reads it out of main — not out of the tag. A release whose commits exist
+          # only as a tag therefore leaves the identity naming the previous release,
+          # which is precisely what kept the site gate's provenance row red: main
+          # still carried v0.12.27's pin while the tag carried the artefact. So the
+          # commits reach main too. Rejected rather than forced: if main has moved, a
+          # tag cut from an older commit is wrong and should fail loudly.
+          git push origin "HEAD:refs/heads/main"
+          # Move the tag onto the pin commit, so that a consumer who clones at
+          # the tag gets the manifest and the bytes from ONE tree. This is the
+          # only force-push in the pipeline; the job-level guard is what keeps
+          # it from re-triggering itself.
+          git tag -f "${{ github.ref_name }}"
+          git push origin "refs/tags/${{ github.ref_name }}" --force
+          echo "PIN_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # The consumers clone AT THE TAG and read the pin and the wasm from that
+      # one tree (AGENTS.md §7 commits the pin one step AFTER the tag, so an
+      # unmoved tag carries the previous release's pin). This step is the
+      # contract, proved against the published ref instead of assumed from the
+      # working tree that produced it. Downstream never sees a tag that fails.
+      - name: Prove the published tag carries a pin that hashes its own wasm
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
+          node scripts/check-release-tag.mjs --tag "${{ github.ref_name }}" --remote origin
 
       - name: Trigger downstream consumers
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
+          # -f so a rejected dispatch fails the job instead of printing
+          # "Triggered" over a 404 that nobody reads.
           for repo in plentynights-store ap510dl-template; do
-            curl -s -X POST \
+            curl -sSf -X POST \
               -H "Authorization: token $CROSS_REPO_TOKEN" \
               -H "Accept: application/vnd.github.v3+json" \
               https://api.github.com/repos/two1zero3/$repo/dispatches \
-              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ github.ref_name }}","commit":"${{ github.sha }}"}}'
-            echo "Triggered $repo"
+              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ github.ref_name }}","commit":"${{ env.PIN_COMMIT }}"}}'
+            echo "Triggered $repo at ${{ env.PIN_COMMIT }}"
           done

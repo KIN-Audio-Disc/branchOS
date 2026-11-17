@@ -5,15 +5,15 @@
   "pins": {
     "leafos": {
       "repo": "https://github.com/two1zero3/leafos.git",
-      "commit": "6239664c34e1f38c7e6feb52edecee22f42ed2e3",
-      "tag": "v0.12.26",
+      "commit": "07970a893508d90cef1483daaf63b2d623257b17",
+      "tag": "v0.12.28",
       "vendoredAt": "third_party/leafos",
-      "fileCount": 180,
+      "fileCount": 181,
       "manifest": {
-        "sha256": "163c50f2c2ea9400047526b5a66245f86b115df4c7c185e307d9c587cdccc8af",
+        "sha256": "f12a07735b124f49ca4e4f9a98c8b7e468cd62b23860478028217168c412dda6",
         "lines": [
           "5173ed7a3119205c34ed4e152db62091cde281e3  .github/workflows/gates.yml",
-          "cbc65a2df594416bad7ab27b068c07ee9d735df7  .github/workflows/release.yml",
+          "7a80a3b458c0d1fe9dcd022cf147112be3179981  .github/workflows/release.yml",
           "7155a8be6eae29482c11c526f7d24dbf00991ac4  .gitignore",
           "fd4553346fa50a764fabb2860d0050a6ac63ad03  .gitmodules",
           "f01d276ffdcf107850d8944ecbf8875308557abe  .pi/APPEND_SYSTEM.md",
@@ -26,7 +26,7 @@
           "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391  cmake/.gitkeep",
           "44437d9a1184f4eb57864af71543abe6fa01a9e7  cmake/arm-none-eabi-toolchain.cmake",
           "04839b046c96c170215282e91a4d20e7013ed6b4  cmake/wasm32-toolchain.cmake",
-          "94d10c8387e127189f3106c5ae30d4761500725b  dist/leafos-core.pin.json",
+          "9d10080876993e77516080628f4379e58b8ac994  dist/leafos-core.pin.json",
           "df241eab8625703a213487478d138d2fbffefb37  dist/leafos-core.wasm",
           "66f8c73e1bb2e463fc5e70c0908f8ad7ca482bd6  docs/ABI.md",
           "ea79ab4f8b503cb8cac4451e791dc6f28dff9cd6  docs/ADR/0001-the-wire-is-the-interface.md",
@@ -78,6 +78,7 @@
           "95d7ce5232164727f1fcc88c2d048dff19a367fc  package.json",
           "daf0319cec7c89564c1097b96fb3ad4b71e550bf  runtime/README.md",
           "81bb570fea46c7577093c91c7c6de29c0d016624  scripts/build-leafos-wasm.mjs",
+          "ad7a4ee4a06f0c8705d0ecb641139edea6602ac4  scripts/check-release-tag.mjs",
           "98744226f35878e1bec93c40cc71799886663d37  scripts/gate.sh",
           "ee167be0a2c48edda5e8d3a09eae686ab25e9c7c  scripts/install-kin-face.mjs",
           "f6f27826774d99f401aec1adfac21036b773d131  scripts/publish-pin.mjs",
