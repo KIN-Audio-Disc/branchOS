@@ -723,3 +723,92 @@ int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t 
   return GFX_OP_OK;
 }
 
+int gfx_emit_line_rgba(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_LINE_RGBA_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_LINE_RGBA;
+  gfxi_put_i16(p + 1U + 0U, x0);
+  gfxi_put_i16(p + 1U + 2U, y0);
+  gfxi_put_i16(p + 1U + 4U, x1);
+  gfxi_put_i16(p + 1U + 6U, y1);
+  gfxi_put_u8(p + 1U + 8U, r);
+  gfxi_put_u8(p + 1U + 9U, g);
+  gfxi_put_u8(p + 1U + 10U, b);
+  gfxi_put_u8(p + 1U + 11U, a);
+  return GFX_OP_OK;
+}
+
+int gfx_emit_rect_outline_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t t, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_RECT_OUTLINE_RGBA;
+  gfxi_put_i16(p + 1U + 0U, x);
+  gfxi_put_i16(p + 1U + 2U, y);
+  gfxi_put_u16(p + 1U + 4U, w);
+  gfxi_put_u16(p + 1U + 6U, h);
+  gfxi_put_u8(p + 1U + 8U, t);
+  gfxi_put_u8(p + 1U + 9U, r);
+  gfxi_put_u8(p + 1U + 10U, g);
+  gfxi_put_u8(p + 1U + 11U, b);
+  gfxi_put_u8(p + 1U + 12U, a);
+  return GFX_OP_OK;
+}
+
+int gfx_emit_point_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_POINT_RGBA_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_POINT_RGBA;
+  gfxi_put_i16(p + 1U + 0U, x);
+  gfxi_put_i16(p + 1U + 2U, y);
+  gfxi_put_u8(p + 1U + 4U, r);
+  gfxi_put_u8(p + 1U + 5U, g);
+  gfxi_put_u8(p + 1U + 6U, b);
+  gfxi_put_u8(p + 1U + 7U, a);
+  return GFX_OP_OK;
+}
+
+int gfx_emit_coverage_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t stride, uint16_t n, uint8_t r, uint8_t g, uint8_t b, uint8_t a, const uint8_t *cov) {
+  uint8_t *p;
+  size_t blob = 0U;
+  size_t i;
+
+  blob = (size_t)n * 1U;
+  if (blob != 0U && cov == NULL) {
+    return GFX_OP_BAD_ARG;
+  }
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_COVERAGE_BLIT_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_COVERAGE_BLIT;
+  gfxi_put_i16(p + 1U + 0U, x);
+  gfxi_put_i16(p + 1U + 2U, y);
+  gfxi_put_u16(p + 1U + 4U, w);
+  gfxi_put_u16(p + 1U + 6U, h);
+  gfxi_put_u16(p + 1U + 8U, stride);
+  gfxi_put_u16(p + 1U + 10U, n);
+  gfxi_put_u8(p + 1U + 12U, r);
+  gfxi_put_u8(p + 1U + 13U, g);
+  gfxi_put_u8(p + 1U + 14U, b);
+  gfxi_put_u8(p + 1U + 15U, a);
+  for (i = 0U; i < blob; ++i) {
+    p[1U + GFX_OP_COVERAGE_BLIT_PAYLOAD + i] = cov[i];
+  }
+  return GFX_OP_OK;
+}
+

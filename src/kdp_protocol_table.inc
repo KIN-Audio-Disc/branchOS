@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * f61416249f7bae1a633929fba9ec9845501b1077 (third_party/PINS.json), and from nothing
+ * 8a2666931b32d0f86d73119c63f8911b43e28024 (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   gyrfalcon/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: f61416249f7b - 42 wire ops.
+ * Pin: 8a2666931b32 - 46 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -95,6 +95,10 @@ typedef enum {
     KDP_OP_TEXT_ANGLE = 0xC2,     /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8 */
     KDP_OP_TEXT_STYLED = 0xC3,    /* i16 x, i16 y, u8 font, u8 size, u8 align, u8 slot, u16 colour, u8 len, blob utf8 */
     KDP_OP_PALETTE_SET = 0xC4,    /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
+    KDP_OP_LINE_RGBA = 0xC5,      /* i16 x0, i16 y0, i16 x1, i16 y1, u8 r, u8 g, u8 b, u8 a */
+    KDP_OP_RECT_OUTLINE_RGBA = 0xC6, /* i16 x, i16 y, u16 w, u16 h, u8 t, u8 r, u8 g, u8 b, u8 a */
+    KDP_OP_POINT_RGBA = 0xC7,     /* i16 x, i16 y, u8 r, u8 g, u8 b, u8 a */
+    KDP_OP_COVERAGE_BLIT = 0xC8,  /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 r, u8 g, u8 b, u8 a, blob cov */
 
 } kdp_opcode_t;
 

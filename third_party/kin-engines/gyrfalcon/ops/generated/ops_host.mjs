@@ -48,6 +48,10 @@ export const OPS = [
   {"name": "text_angle", "opcode": 194, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u16 colour", "i16 angle_bam16", "u8 n", "blob utf8"]},
   {"name": "text_styled", "opcode": 195, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u8 align", "u8 slot", "u16 colour", "u8 len", "blob utf8"]},
   {"name": "palette_set", "opcode": 196, "kind": "state", "wasm": null, "sig": null, "wire": ["u8 r0", "u8 g0", "u8 b0", "u8 r1", "u8 g1", "u8 b1", "u8 r2", "u8 g2", "u8 b2"]},
+  {"name": "line_rgba", "opcode": 197, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "u8 r", "u8 g", "u8 b", "u8 a"]},
+  {"name": "rect_outline_rgba", "opcode": 198, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u8 t", "u8 r", "u8 g", "u8 b", "u8 a"]},
+  {"name": "point_rgba", "opcode": 199, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 r", "u8 g", "u8 b", "u8 a"]},
+  {"name": "coverage_blit", "opcode": 200, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 stride", "u16 n", "u8 r", "u8 g", "u8 b", "u8 a", "blob cov"]},
   {"name": "log_i32", "opcode": null, "kind": "debug", "wasm": "log_i32", "sig": "(i)", "wire": []},
 ];
 

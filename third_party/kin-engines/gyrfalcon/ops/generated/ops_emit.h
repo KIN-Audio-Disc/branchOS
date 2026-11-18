@@ -73,5 +73,13 @@ int gfx_emit_text_styled(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t fo
                          const uint8_t *utf8);
 int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2,
                          uint8_t b2);
+int gfx_emit_line_rgba(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t r, uint8_t g, uint8_t b,
+                       uint8_t a);
+int gfx_emit_rect_outline_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t t, uint8_t r, uint8_t g, uint8_t b,
+                               uint8_t a);
+int gfx_emit_point_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b,
+                        uint8_t a);
+int gfx_emit_coverage_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t stride, uint16_t n, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
+                           const uint8_t *cov);
 
 #endif /* GFX_OPS_EMIT_H */

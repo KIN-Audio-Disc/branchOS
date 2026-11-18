@@ -29,8 +29,8 @@ morpho/
 | Concern | Owner |
 |---|---|
 | Per-frame state, preset tuples, phase lock, tick advance | **morpho** (this repo, this library) |
-| Per-pixel maths: Stam projection, Bruton bands, tent envelope, dome Fresnel, groove hash, zone fill | **gyrfalcon** `c_cd_disc` (`src/prims_disc.c`) |
-| BAM16 sine/cosine | **gyrfalcon** `lk_bam_sincos` (`src/bam.c`) |
+| Per-pixel maths: Stam projection, Bruton bands, tent envelope, dome Fresnel, groove hash, zone fill | **gyrfalcon** `c_cd_disc` (`gyrfalcon/src/cd_plate.c`) |
+| BAM16 sine/cosine | **gyrfalcon** `lk_bam_sincos` (`gyrfalcon/src/cd_spectrum.c`) |
 | Frame writer / quantise / dirty lines | **gyrfalcon** (`c_quantize_*`) and the host |
 | Panel size, face geometry, layer order, wash, blend | **the consumer** — never morpho |
 
@@ -68,8 +68,8 @@ ctest --test-dir build/host-debug
 `tests/CMakeLists.txt` compiles the suite with `-UNDEBUG`, because a Release
 build that compiles every `assert()` away is a green run that measured nothing.
 
-The suite starts with the six **gyrfalcon** gates in a vendored build (see
-below). That is deliberate: the dependency proves itself on the same sources
+The suite starts with the **gyrfalcon** gates in a vendored build (see below),
+not a hand-picked subset: the dependency proves itself on the same sources
 before the effect built on it reports pass.
 
 ## Dependency: gyrfalcon

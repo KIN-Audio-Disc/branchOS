@@ -123,7 +123,7 @@ file list is closed), the kestrel pattern.
 ## What this library does not own
 
 - **The catalog format.** That is pica's, wire-frozen in
-  `pica/docs/FORMAT_V2.md`; weaver never edits it and never re-parses it.
+  `pica/docs/CATALOG.md`; weaver never edits it and never re-parses it.
 - **What a queue is for.** Screens, gestures, artwork and audio belong to
   leafOS and the engines; weaver answers "which release and track now", "what is
   next under these modes", and "do these 400 bytes come back the same".

@@ -58,10 +58,12 @@ are non-negotiable.
 
 ## Open decision: float
 
-`AGENTS.md` places nautilus under "integer math, no heap, no RNG".
-`docs/NAUTILUS_ARCHITECTURE.md` says "float is fine (per noctilio decision 4)".
-The code ships `cosf`, `sinf`, `atan2f` and `expf` in the ring decode and the
-polar settle.
+`AGENTS.md` names the integer-only surfaces (gesture, wheel and polar-i paths)
+without settling the float question for ring decode; the open decision is
+tracked as `kin-engines.nautilus-float-ring`. `docs/NAUTILUS_ARCHITECTURE.md`
+still records the older "float is fine (per noctilio decision 4)" position,
+and the code ships `cosf`, `sinf`, `atan2f` and `expf` in the ring decode and
+the polar settle.
 
 These cannot both be true, and the answer changes how the library is written:
 
@@ -467,8 +469,9 @@ cmake --preset host-debug   && cmake --build --preset host-debug   && ctest --pr
 cmake --preset host-release && cmake --build --preset host-release && ctest --preset host-release
 ```
 
-Twenty tests in each preset: the nine that predate `nt_scroll` (7 + the two
-integer-polar gates) and its eleven. Both lanes compile
+Twenty CTest entries in each preset: seven core binaries, nine `scroll-*`
+entries, three `*_no_alloc` binaries and `scroll-no-alloc` (`tests/CMakeLists.txt`).
+Both lanes compile
 the tests with `-UNDEBUG`, because a Release build defines `NDEBUG` and would
 otherwise compile every assertion away — a test lane that measured nothing.
 

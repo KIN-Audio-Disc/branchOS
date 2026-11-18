@@ -45,6 +45,10 @@
 #define GFX_OP_TEXT_ANGLE            0xC2U
 #define GFX_OP_TEXT_STYLED           0xC3U
 #define GFX_OP_PALETTE_SET           0xC4U
+#define GFX_OP_LINE_RGBA             0xC5U
+#define GFX_OP_RECT_OUTLINE_RGBA     0xC6U
+#define GFX_OP_POINT_RGBA            0xC7U
+#define GFX_OP_COVERAGE_BLIT         0xC8U
 
 /* GFX_OP_ROW(name, ident, opcode, kind, wasm, sig, engine)
  * wasm/sig/engine are NULL when the op has no such surface. */
@@ -90,6 +94,10 @@ GFX_OP_ROW(input_state, GFX_OP_INPUT_STATE, 0xC1U, input, NULL, NULL, NULL)
 GFX_OP_ROW(text_angle, GFX_OP_TEXT_ANGLE, 0xC2U, draw, NULL, NULL, NULL)
 GFX_OP_ROW(text_styled, GFX_OP_TEXT_STYLED, 0xC3U, draw, NULL, NULL, "c_text")
 GFX_OP_ROW(palette_set, GFX_OP_PALETTE_SET, 0xC4U, state, NULL, NULL, NULL)
+GFX_OP_ROW(line_rgba, GFX_OP_LINE_RGBA, 0xC5U, draw, NULL, NULL, "c_line")
+GFX_OP_ROW(rect_outline_rgba, GFX_OP_RECT_OUTLINE_RGBA, 0xC6U, draw, NULL, NULL, "c_rect_outline")
+GFX_OP_ROW(point_rgba, GFX_OP_POINT_RGBA, 0xC7U, draw, NULL, NULL, "c_point")
+GFX_OP_ROW(coverage_blit, GFX_OP_COVERAGE_BLIT, 0xC8U, draw, NULL, NULL, "c_blit_a8")
 GFX_OP_ROW(log_i32, GFX_OP_LOG_I32, 0xFFU, debug, "log_i32", "(i)", NULL)
 
 /* Wire field schema. GFX_FIELD_ROW(op, type, name, bytes, signed) */
@@ -257,4 +265,38 @@ GFX_FIELD_ROW(palette_set, u8, b1, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, r2, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, g2, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, b2, 1U, 0U)
+GFX_FIELD_ROW(line_rgba, i16, x0, 2U, 1U)
+GFX_FIELD_ROW(line_rgba, i16, y0, 2U, 1U)
+GFX_FIELD_ROW(line_rgba, i16, x1, 2U, 1U)
+GFX_FIELD_ROW(line_rgba, i16, y1, 2U, 1U)
+GFX_FIELD_ROW(line_rgba, u8, r, 1U, 0U)
+GFX_FIELD_ROW(line_rgba, u8, g, 1U, 0U)
+GFX_FIELD_ROW(line_rgba, u8, b, 1U, 0U)
+GFX_FIELD_ROW(line_rgba, u8, a, 1U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, i16, x, 2U, 1U)
+GFX_FIELD_ROW(rect_outline_rgba, i16, y, 2U, 1U)
+GFX_FIELD_ROW(rect_outline_rgba, u16, w, 2U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, u16, h, 2U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, u8, t, 1U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, u8, r, 1U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, u8, g, 1U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, u8, b, 1U, 0U)
+GFX_FIELD_ROW(rect_outline_rgba, u8, a, 1U, 0U)
+GFX_FIELD_ROW(point_rgba, i16, x, 2U, 1U)
+GFX_FIELD_ROW(point_rgba, i16, y, 2U, 1U)
+GFX_FIELD_ROW(point_rgba, u8, r, 1U, 0U)
+GFX_FIELD_ROW(point_rgba, u8, g, 1U, 0U)
+GFX_FIELD_ROW(point_rgba, u8, b, 1U, 0U)
+GFX_FIELD_ROW(point_rgba, u8, a, 1U, 0U)
+GFX_FIELD_ROW(coverage_blit, i16, x, 2U, 1U)
+GFX_FIELD_ROW(coverage_blit, i16, y, 2U, 1U)
+GFX_FIELD_ROW(coverage_blit, u16, w, 2U, 0U)
+GFX_FIELD_ROW(coverage_blit, u16, h, 2U, 0U)
+GFX_FIELD_ROW(coverage_blit, u16, stride, 2U, 0U)
+GFX_FIELD_ROW(coverage_blit, u16, n, 2U, 0U)
+GFX_FIELD_ROW(coverage_blit, u8, r, 1U, 0U)
+GFX_FIELD_ROW(coverage_blit, u8, g, 1U, 0U)
+GFX_FIELD_ROW(coverage_blit, u8, b, 1U, 0U)
+GFX_FIELD_ROW(coverage_blit, u8, a, 1U, 0U)
+GFX_FIELD_ROW(coverage_blit, blob, cov, 0U, 0U)
 

@@ -5,8 +5,10 @@
 > vocabulary that every consumer (firmware, browser emulator, desktop
 > mirror, iOS mirror, host tests) draws with.
 
-Status: **live** (noctilio, nautilus) · **gyrfalcon promoted 2026-10-20**
-(the software rasteriser moved here from `plentynights-store/packages/gyrfalcon`).
+Status: **live** — seven gated engines (gyrfalcon, noctilio, nautilus, pica,
+weaver, kestrel, morpho); arachnid, luscinia and sepia remain specifications.
+Gyrfalcon was promoted on 2026-10-20 from
+`plentynights-store/packages/gyrfalcon`.
 
 ## What is in here
 
@@ -18,6 +20,10 @@ Status: **live** (noctilio, nautilus) · **gyrfalcon promoted 2026-10-20**
 | `arachnid/` | eight legs → eight debug subsystems | debug, logging and statistics engine | reserved (scope set) |
 | `luscinia/` | nightingale → song | synthesizer: oscillators, envelopes, voice allocation, per-voice filter | **reserved (spec only)** |
 | `sepia/` | cuttlefish ink → text | font engine: host-side baker (TTF/OTF → Bézier flatten → coverage atlas), no parser on device | **reserved (spec only)** |
+| `pica/` | magpie → catalog | catalog/art format and pack tooling: authoritative `CATALOG.md`, ingest, art decode and byte-identity fixtures | live |
+| `weaver/` | loom → queue | playback queue and save-image format; consumes pica's catalog format, never re-parses it | live |
+| `kestrel/` | falcon → navigation | screen stack, view table and pointer resolution; consumer-agnostic | live |
+| `morpho/` | butterfly → effects | CD effect model with a versioned public dependency on gyrfalcon | live |
 
 `gyrfalcon/ops/ops.json` is the op-table **spec**: the wire vocabulary the
 mirror implements. Edit it, then run `python3 gyrfalcon/tools/genops/genops.py`
@@ -50,7 +56,7 @@ This repository is a **leaf**: it knows nothing about leafOS, the wire
 transport, the platform, or any consumer. `leafos` pins this repository at
 a commit — normally the one a `gyrfalcon-v*` tag names, otherwise a commit whose
 gate was measured green, named in the pin together with that measurement; the
-entire surface of that dependency is the op table.
+wire authority of that dependency is the op table; the generated ops-out stream is the second surface derived from it.
 
 ```
 kin-engines   (gyrfalcon · nautilus · noctilio · arachnid)

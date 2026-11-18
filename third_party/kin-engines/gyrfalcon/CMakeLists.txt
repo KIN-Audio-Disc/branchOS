@@ -345,6 +345,16 @@ else()
       GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v2_core.hex")
     target_link_libraries(gyrfalcon-ops-tests PRIVATE gyrfalcon)
     add_test(NAME ops-stream COMMAND gyrfalcon-ops-tests)
+
+    # The four native extension-range wire ops (0xC5..0xC8) are ADDITIVE: each
+    # one must reach the engine verb it names and paint byte-for-byte the same
+    # work pixels as the direct c_line / c_rect_outline / c_point / c_blit_a8
+    # call, with the same cost record. Their r/g/b/a are four u8 fields, so a
+    # non-565 token (80,140,255) and a half-coverage alpha must survive all the
+    # way to the work buffer. Claims: ops/ops.json line_rgba / rect_outline_rgba
+    # / point_rgba / coverage_blit, gyrfalcon_color.h's four verb contracts.
+    gyrfalcon_gate(gyrfalcon-wire-rgbaops-tests test_wire_rgbaops.c
+                   wire-rgbaops-byte-identity)
   endif()
 
   # ── Install / CMake package ───────────────────────────────────────────────

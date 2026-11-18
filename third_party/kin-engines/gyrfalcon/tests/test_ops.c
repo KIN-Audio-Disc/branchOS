@@ -520,14 +520,17 @@ static void test_classification(void) {
    * also resolves a committed atlas before the built-in face). */
   /* 35 -> 37 when text_styled (0xC3) and palette_set (0xC4) gave a p5-shaped
    * call site alignment and 8-bit palette slots without changing `text` (0x06).
-   * The styled run calls the SAME c_text verb; the palette is frame state. */
-  CHECK(supported == 37,
-        "exactly thirty-seven opcodes are drawable: end_frame, clear, "
+   * The styled run calls the SAME c_text verb; the palette is frame state.
+   * 37 -> 41 when the four native RGB888 ops (0xC5..0xC8) reached c_line,
+   * c_rect_outline, c_point and c_blit_a8 with exact 8-bit ink. Additive only. */
+  CHECK(supported == 41,
+        "exactly forty-one opcodes are drawable: end_frame, clear, "
         "fill_rect, round_rect, circle, line, text, blit, triangle, cd_disc, "
         "clip, clip_reset, blend_mode, transform, transform_reset, push, pop, "
         "fill, no_fill, stroke, no_stroke, ring, arc, ellipse, polygon, curve, "
         "pen_alpha, pen_rect, pen_disc, pen_rgb888, res_declare, res_chunk, "
-        "res_commit, res_evict, font_face, text_styled, palette_set");
+        "res_commit, res_evict, font_face, text_styled, palette_set, "
+        "line_rgba, rect_outline_rgba, point_rgba, coverage_blit");
 
   /* Reverse direction: nothing is classified that the table does not define.
    * 0xFF is a legal opcode value the table must NOT contain. */
@@ -592,11 +595,12 @@ static void test_resource_wire_is_frozen(void) {
   gfx_op_writer w;
   size_t i;
 
-  CHECK(gfx_op_layout_count() == 42,
-        "the table has the 39 rows 001614e generated plus the THREE additive "
-        "ops since (text_angle 0xC2, text_styled 0xC3, palette_set 0xC4): "
-        "nothing existing was added, removed or renumbered, so a budget change "
-        "still cannot buy itself a wire change");
+  CHECK(gfx_op_layout_count() == 46,
+        "the table has the 39 rows 001614e generated plus the SEVEN additive "
+        "ops since (text_angle 0xC2, text_styled 0xC3, palette_set 0xC4, "
+        "line_rgba 0xC5, rect_outline_rgba 0xC6, point_rgba 0xC7, "
+        "coverage_blit 0xC8): nothing existing was added, removed or "
+        "renumbered, so a budget change still cannot buy itself a wire change");
   for (i = 0U; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     const gfx_op_layout *layout = gfx_op_layout_find(rows[i].opcode);
     CHECK(layout != NULL, "the resource row is in the table");
@@ -754,10 +758,14 @@ static void test_text_angle_is_named_skip(void) {
               row->opcode == (uint8_t)GFX_OP_INPUT_STATE ||
               row->opcode == (uint8_t)GFX_OP_TEXT_ANGLE ||
               row->opcode == (uint8_t)GFX_OP_TEXT_STYLED ||
-              row->opcode == (uint8_t)GFX_OP_PALETTE_SET,
+              row->opcode == (uint8_t)GFX_OP_PALETTE_SET ||
+              row->opcode == (uint8_t)GFX_OP_LINE_RGBA ||
+              row->opcode == (uint8_t)GFX_OP_RECT_OUTLINE_RGBA ||
+              row->opcode == (uint8_t)GFX_OP_POINT_RGBA ||
+              row->opcode == (uint8_t)GFX_OP_COVERAGE_BLIT,
           "the only opcodes above font_face are the extension ops the table "
-          "names: input_desc, input_state, text_angle, text_styled and "
-          "palette_set");
+          "names: input_desc, input_state, text_angle, text_styled, "
+          "palette_set and the four native RGB888 ops");
   }
 }
 
@@ -792,6 +800,8 @@ static const extent_row k_extent[] = {
     {"text", GFX_OP_TEXT},            {"cd_disc", GFX_OP_CD_DISC},
     {"blit", GFX_OP_BLIT},            {"pen_rect", GFX_OP_PEN_RECT},
     {"pen_disc", GFX_OP_PEN_DISC},
+    {"rect_outline_rgba", GFX_OP_RECT_OUTLINE_RGBA},
+    {"coverage_blit", GFX_OP_COVERAGE_BLIT},
 };
 
 #define EXTENT_COUNT (sizeof(k_extent) / sizeof(k_extent[0]))
@@ -815,8 +825,15 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
     return gfx_emit_blit(w, 10, 10, 2, 2, 7, 255);
   case 7:
     return gfx_emit_pen_rect(w, 40, 40, 60, 50);
-  default:
+  case 8:
     return gfx_emit_pen_disc(w, 70, 70, 20);
+  case 9:
+    return gfx_emit_rect_outline_rgba(w, 40, 40, 60, 50, 4, 80, 140, 255, 173);
+  default: {
+    static const uint8_t cov[8] = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
+    return gfx_emit_coverage_blit(w, 40, 40, 4, 2, 4, (uint16_t)sizeof(cov),
+                                  80, 140, 255, 173, cov);
+  }
   }
 }
 

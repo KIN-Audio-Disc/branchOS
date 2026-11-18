@@ -132,6 +132,19 @@
  * setter, through the same gfx_rgb565_to_rgba pen_paint used to call, and
  * 565 -> channels -> 565 is an exact identity over all 65,536 words.
  *
+ * THE FOUR NATIVE 8-BIT OPS (0xC5..0xC8: line_rgba, rect_outline_rgba,
+ * point_rgba, coverage_blit) carry alpha and RGB888 in their payloads and
+ * paint through c_line, c_rect_outline, c_point and c_blit_a8 respectively.
+ * They are ADDITIVE: no existing opcode, payload, vector or engine verb moved.
+ * Their ink is four u8 fields read into an lk_rgba once, at the op boundary —
+ * no gfx_rgb565_from_rgba/to_rgba round trip, because a 565 word changes an
+ * 8-bit token such as (80,140,255) into (82,142,255) and those low bits decide
+ * dither decisions on the RGB222 panel. The work pixels are therefore exactly
+ * what a direct call to the named verb paints. These are native wire ops, not
+ * sketch imports and not new rasterisers: rect_outline is still the engine's
+ * four-bar fold, the coverage mask still goes through c_plot and the clip and
+ * dirty bookkeeping the verb already owns.
+ *
  * THE RESOURCE STORE (opcodes 0x80..0x84: res_declare, res_chunk, res_commit,
  * res_evict, font_face) is the newest addition, and it REPLACES a refusal.
  * Those five rows used to read "resource streaming belongs to the host, not the
@@ -252,6 +265,10 @@ static const op_class g_class[] = {
      "does not rotate its glyph path, so a host-side consumer renders it"},
     {GFX_OP_TEXT_STYLED, 1, NULL}, /* c_text, plus aligned width from the face */
     {GFX_OP_PALETTE_SET, 1, NULL}, /* three 8-bit slots in per-frame state */
+    {GFX_OP_LINE_RGBA, 1, NULL}, /* c_line, with an exact 8-bit lk_rgba */
+    {GFX_OP_RECT_OUTLINE_RGBA, 1, NULL}, /* c_rect_outline's four-bar fold */
+    {GFX_OP_POINT_RGBA, 1, NULL}, /* c_point, with an exact 8-bit lk_rgba */
+    {GFX_OP_COVERAGE_BLIT, 1, NULL}, /* c_blit_a8, with a frame-local mask */
 };
 
 #define CLASS_COUNT (sizeof(g_class) / sizeof(g_class[0]))
@@ -376,6 +393,11 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
       return NULL;
     }
     return "text: a non-identity transform is not applied to a glyph box";
+  case GFX_OP_COVERAGE_BLIT:
+    if (identity) {
+      return NULL;
+    }
+    return "coverage_blit: a non-identity transform is not applied to an extent";
   case GFX_OP_BLIT:
     /* New to this list because blit became DRAWABLE: an image is w x h packed
      * rows, which is the same axis-aligned extent a fill_rect is, and the
@@ -392,6 +414,11 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
       return NULL;
     }
     return "cd_disc: a non-identity transform is not applied to an extent";
+  case GFX_OP_RECT_OUTLINE_RGBA:
+    if (identity) {
+      return NULL;
+    }
+    return "rect_outline_rgba: a non-identity transform is not applied to an extent";
   case GFX_OP_RING:
     if (lk_xform_is_translation(m)) {
       return NULL; /* the centre is a vertex; r and the angles are invariant */
@@ -403,6 +430,8 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
     }
     return "arc: the transform matrix is not a pure translation";
   case GFX_OP_LINE:
+  case GFX_OP_LINE_RGBA:
+  case GFX_OP_POINT_RGBA:
   case GFX_OP_TRIANGLE:
   case GFX_OP_POLYGON:
   case GFX_OP_CURVE:
@@ -484,6 +513,18 @@ static int styled_text_x(int x, int width, uint8_t align) {
     return x - width;
   }
   return x;
+}
+
+/* The four native 8-bit ops carry their ink in this order: r, g, b, a.
+ * One helper, so a channel cannot be swapped in one of the four cases, and
+ * no widening through RGB565 exists anywhere on the path. */
+static lk_rgba wire_rgba(const uint8_t *p, size_t r_off) {
+  lk_rgba ink;
+  ink.r = gfxi_get_u8(p + r_off);
+  ink.g = gfxi_get_u8(p + r_off + 1U);
+  ink.b = gfxi_get_u8(p + r_off + 2U);
+  ink.a = gfxi_get_u8(p + r_off + 3U);
+  return ink;
 }
 
 /* Draw one op. Returns 1 when it reached the canvas, 0 when it must be skipped
@@ -717,6 +758,68 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
       state->palette[i].b = gfxi_get_u8(p + off[i] + 2U);
       state->palette[i].a = 255U;
     }
+    return 1;
+  }
+
+  case GFX_OP_LINE_RGBA: {
+    /* Both endpoints are vertices: the matrix maps them once each, and at the
+     * identity lk_xform_map_* answers the input exactly, so this is the same
+     * c_line call a direct producer makes. The 565-widening `line` (0x05) is
+     * untouched; this row carries the four channels the word would have lost. */
+    int x0 = (int)gfxi_get_i16(p + GFX_OP_LINE_RGBA_X0_OFF);
+    int y0 = (int)gfxi_get_i16(p + GFX_OP_LINE_RGBA_Y0_OFF);
+    int x1 = (int)gfxi_get_i16(p + GFX_OP_LINE_RGBA_X1_OFF);
+    int y1 = (int)gfxi_get_i16(p + GFX_OP_LINE_RGBA_Y1_OFF);
+    lk_rgba ink = wire_rgba(p, GFX_OP_LINE_RGBA_R_OFF);
+    c_line(c, lk_xform_map_x(m, x0, y0), lk_xform_map_y(m, x0, y0),
+           lk_xform_map_x(m, x1, y1), lk_xform_map_y(m, x1, y1),
+           lk_cpaint_solid(ink));
+    return 1;
+  }
+
+  case GFX_OP_RECT_OUTLINE_RGBA:
+    /* The verb owns the four bars, the t*2 overlap fold and the clip; t and
+     * the ink are passed through, never clamped or quantised here. */
+    c_rect_outline(c, (int)gfxi_get_i16(p + GFX_OP_RECT_OUTLINE_RGBA_X_OFF),
+                   (int)gfxi_get_i16(p + GFX_OP_RECT_OUTLINE_RGBA_Y_OFF),
+                   (int)gfxi_get_u16(p + GFX_OP_RECT_OUTLINE_RGBA_W_OFF),
+                   (int)gfxi_get_u16(p + GFX_OP_RECT_OUTLINE_RGBA_H_OFF),
+                   (int)gfxi_get_u8(p + GFX_OP_RECT_OUTLINE_RGBA_T_OFF),
+                   lk_cpaint_solid(wire_rgba(p, GFX_OP_RECT_OUTLINE_RGBA_R_OFF)));
+    return 1;
+
+  case GFX_OP_POINT_RGBA: {
+    /* One vertex, one shared-plot pixel, with the exact lk_rgba the verb
+     * takes — not an lk_cpaint and not a 565 word. */
+    int x = (int)gfxi_get_i16(p + GFX_OP_POINT_RGBA_X_OFF);
+    int y = (int)gfxi_get_i16(p + GFX_OP_POINT_RGBA_Y_OFF);
+    c_point(c, lk_xform_map_x(m, x, y), lk_xform_map_y(m, x, y),
+            wire_rgba(p, GFX_OP_POINT_RGBA_R_OFF));
+    return 1;
+  }
+
+  case GFX_OP_COVERAGE_BLIT: {
+    /* A frame-local coverage blob, not a resource: the mask bytes begin at
+     * the fixed payload's end and the row's `n` was already proved present by
+     * pass 1. stride is the verb's own row pitch; cov == 0 skips a pixel in
+     * c_blit_a8 exactly as it does for a direct caller. The only gate here is
+     * the blob bound the verb cannot know about: without it a malformed frame
+     * could make c_blit_a8 read past the bytes this op owns. */
+    const uint16_t w = gfxi_get_u16(p + GFX_OP_COVERAGE_BLIT_W_OFF);
+    const uint16_t h = gfxi_get_u16(p + GFX_OP_COVERAGE_BLIT_H_OFF);
+    const uint16_t stride = gfxi_get_u16(p + GFX_OP_COVERAGE_BLIT_STRIDE_OFF);
+    const uint16_t n = gfxi_get_u16(p + GFX_OP_COVERAGE_BLIT_N_OFF);
+    if (w > 0U && h > 0U && (size_t)stride >= (size_t)w) {
+      const size_t need = (size_t)(h - 1U) * (size_t)stride + (size_t)w;
+      if ((size_t)n < need) {
+        *why = "coverage_blit: the coverage blob is shorter than the box's rows";
+        return 0;
+      }
+    }
+    c_blit_a8(c, (int)gfxi_get_i16(p + GFX_OP_COVERAGE_BLIT_X_OFF),
+              (int)gfxi_get_i16(p + GFX_OP_COVERAGE_BLIT_Y_OFF), (int)w, (int)h,
+              p + GFX_OP_COVERAGE_BLIT_PAYLOAD, (int)stride,
+              lk_cpaint_solid(wire_rgba(p, GFX_OP_COVERAGE_BLIT_R_OFF)));
     return 1;
   }
 

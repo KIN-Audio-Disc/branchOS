@@ -71,6 +71,10 @@
 #define GFX_OP_TEXT_ANGLE                0xC2U
 #define GFX_OP_TEXT_STYLED               0xC3U
 #define GFX_OP_PALETTE_SET               0xC4U
+#define GFX_OP_LINE_RGBA                 0xC5U
+#define GFX_OP_RECT_OUTLINE_RGBA         0xC6U
+#define GFX_OP_POINT_RGBA                0xC7U
+#define GFX_OP_COVERAGE_BLIT             0xC8U
 
 /* Fixed payload bytes per op; the blob (when declared) is extra. */
 #define GFX_OP_END_FRAME_PAYLOAD         2U
@@ -115,6 +119,10 @@
 #define GFX_OP_TEXT_ANGLE_PAYLOAD        11U
 #define GFX_OP_TEXT_STYLED_PAYLOAD       11U
 #define GFX_OP_PALETTE_SET_PAYLOAD       9U
+#define GFX_OP_LINE_RGBA_PAYLOAD         12U
+#define GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
+#define GFX_OP_POINT_RGBA_PAYLOAD        8U
+#define GFX_OP_COVERAGE_BLIT_PAYLOAD     16U
 
 /* Field offsets within the payload. A decoder spells these, never a
  * literal: reordering or inserting a field in ops.json moves the macro,
@@ -270,5 +278,38 @@
 #define GFX_OP_PALETTE_SET_R2_OFF        6U
 #define GFX_OP_PALETTE_SET_G2_OFF        7U
 #define GFX_OP_PALETTE_SET_B2_OFF        8U
+#define GFX_OP_LINE_RGBA_X0_OFF          0U
+#define GFX_OP_LINE_RGBA_Y0_OFF          2U
+#define GFX_OP_LINE_RGBA_X1_OFF          4U
+#define GFX_OP_LINE_RGBA_Y1_OFF          6U
+#define GFX_OP_LINE_RGBA_R_OFF           8U
+#define GFX_OP_LINE_RGBA_G_OFF           9U
+#define GFX_OP_LINE_RGBA_B_OFF           10U
+#define GFX_OP_LINE_RGBA_A_OFF           11U
+#define GFX_OP_RECT_OUTLINE_RGBA_X_OFF   0U
+#define GFX_OP_RECT_OUTLINE_RGBA_Y_OFF   2U
+#define GFX_OP_RECT_OUTLINE_RGBA_W_OFF   4U
+#define GFX_OP_RECT_OUTLINE_RGBA_H_OFF   6U
+#define GFX_OP_RECT_OUTLINE_RGBA_T_OFF   8U
+#define GFX_OP_RECT_OUTLINE_RGBA_R_OFF   9U
+#define GFX_OP_RECT_OUTLINE_RGBA_G_OFF   10U
+#define GFX_OP_RECT_OUTLINE_RGBA_B_OFF   11U
+#define GFX_OP_RECT_OUTLINE_RGBA_A_OFF   12U
+#define GFX_OP_POINT_RGBA_X_OFF          0U
+#define GFX_OP_POINT_RGBA_Y_OFF          2U
+#define GFX_OP_POINT_RGBA_R_OFF          4U
+#define GFX_OP_POINT_RGBA_G_OFF          5U
+#define GFX_OP_POINT_RGBA_B_OFF          6U
+#define GFX_OP_POINT_RGBA_A_OFF          7U
+#define GFX_OP_COVERAGE_BLIT_X_OFF       0U
+#define GFX_OP_COVERAGE_BLIT_Y_OFF       2U
+#define GFX_OP_COVERAGE_BLIT_W_OFF       4U
+#define GFX_OP_COVERAGE_BLIT_H_OFF       6U
+#define GFX_OP_COVERAGE_BLIT_STRIDE_OFF  8U
+#define GFX_OP_COVERAGE_BLIT_N_OFF       10U
+#define GFX_OP_COVERAGE_BLIT_R_OFF       12U
+#define GFX_OP_COVERAGE_BLIT_G_OFF       13U
+#define GFX_OP_COVERAGE_BLIT_B_OFF       14U
+#define GFX_OP_COVERAGE_BLIT_A_OFF       15U
 
 #endif /* GFX_OPS_WIRE_H */

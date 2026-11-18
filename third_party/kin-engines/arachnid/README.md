@@ -42,9 +42,8 @@ exists at all rather than being scattered `printf`s:
 - **No vendor SDK code here.** The HAL surfaces it observes arrive through the
   platform layer, behind shims, exactly as `gyrfalcon` and `noctilio` do.
 - **One source of truth for cost.** `gyrfalcon` already reports `dirty_lines`
-  and `touched_pixels`; `noctilio` already reports frame cost and
-  `realtime_load`. Arachnid's job is to receive those numbers, not to
-  re-derive them.
+  and `touched_pixels`; `noctilio` exposes `realtime_load`. Arachnid's job is to
+  receive those numbers, not to re-derive them.
 
 ## What it is not
 
@@ -57,7 +56,9 @@ exists at all rather than being scattered `printf`s:
 
 ## Versioning
 
-Arachnid is expected to be the first engine that *depends on* clean versions of
-the others: it reports what it is instrumenting. See `docs/VERSIONING.md` — the
+Arachnid will consume versioned engine interfaces: it reports what it is
+instrumenting, and morpho already shows the pattern with its public dependency
+on gyrfalcon (`morpho/README.md`, `morpho/cmake/morphoConfig.cmake.in`). See
+`docs/VERSIONING.md` — the
 per-library version macros exist so that a log entry can name the exact engine
 build it came from.

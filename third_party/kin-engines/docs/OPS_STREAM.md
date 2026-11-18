@@ -130,7 +130,7 @@ clip installed before the frame survives it.
 
 ## 5. What it draws, and what it refuses to fake
 
-Thirty-five opcodes are drawable today:
+Forty-one opcodes are drawable today:
 
 | opcode | op | engine verb |
 |---|---|---|
@@ -164,10 +164,17 @@ Thirty-five opcodes are drawable today:
 | `0x82` | `res_commit` | `gfx_res_commit` (the drawable barrier, `KDP.md` §4 rule 2) |
 | `0x83` | `res_evict` | `gfx_res_evict` (`KDP.md` §4 rule 4) |
 | `0x84` | `font_face` | `gfx_res_font_face` (a face, its atlas flag, its fallback) |
+| `0xC3` | `text_styled` | `c_text` (aligned width from the face) |
+| `0xC4` | `palette_set` | three 8-bit slots in frame state |
+| `0xC5` | `line_rgba` | `c_line` (exact RGB888 + alpha, no 565 round trip) |
+| `0xC6` | `rect_outline_rgba` | `c_rect_outline` (the engine's four-bar fold) |
+| `0xC7` | `point_rgba` | `c_point` (an exact `lk_rgba` at one pixel) |
+| `0xC8` | `coverage_blit` | `c_blit_a8` (frame-local 8-bit mask in an 8-bit ink) |
 
 Five opcodes are classified unsupported **with a reason**, and the gate pins
 that set: `gradient_linear` (`0x09`), `gradient_radial` (`0x0A`), `input_desc`
-(`0xC0`), `input_state` (`0xC1`) and `log_i32` (`0xFF`). The rule behind it:
+(`0xC0`), `input_state` (`0xC1`) and `text_angle` (`0xC2`). `log_i32` is a wasm
+import with no wire op, so it is not an opcode at all. The rule behind it:
 
 > An op with no engine verb is reported, not approximated.
 
@@ -258,11 +265,13 @@ rasteriser does not have.
 | `text` | a non-identity transform is not applied to a glyph box | the box is an extent; glyph cells are axis-aligned |
 | `cd_disc` | a non-identity transform is not applied to an extent | the same centre-and-radius shape as `circle` |
 | `blit` | a non-identity transform is not applied to an extent | an image is w × h packed rows with no vertices |
+| `rect_outline_rgba` | a non-identity transform is not applied to an extent | the same w × h extent as `fill_rect`, with a bar thickness |
+| `coverage_blit` | a non-identity transform is not applied to an extent | a mask is w × h packed rows, like `blit` |
 | `pen_rect` | a non-identity transform is not applied to an extent | exactly `fill_rect`'s shape and wire convention |
 | `pen_disc` | a non-identity transform is not applied to an extent | exactly `circle`'s shape and wire convention |
 | `ring` | the transform matrix is not a pure translation | scale/rotation needs an ellipse or a moved angle |
 | `arc` | the transform matrix is not a pure translation | as `ring`, plus rotated BAM16 angles |
-| `line`, `triangle`, `polygon`, `curve` | the transform matrix is singular (determinant 0): the vertex set has no interior | legal state, undrawable content: every vertex collapses onto a line or a point |
+| `line`, `line_rgba`, `point_rgba`, `triangle`, `polygon`, `curve` | the transform matrix is singular (determinant 0): the vertex set has no interior | legal state, undrawable content: every vertex collapses onto a line or a point (`line_rgba` maps both endpoints; `point_rgba` maps its one vertex) |
 
 A singular matrix is NOT refused at `transform`: an animation that scales to
 zero passes through it, so it is legal canvas state. What it makes undrawable
@@ -303,6 +312,11 @@ counted skip with a reason in `first_skipped_reason`; the frame continues.
 - **A draw that needs a pen which is off** (`no_fill`, `no_stroke`), or whose
   stroke weight is 0. Legal state — the wire can say it — and it draws nothing;
   the reason says which pen is missing.
+- **`coverage_blit` whose mask blob is shorter than its box's rows.** The
+  payload declares `n` bytes, and `c_blit_a8` has no length and would walk row
+  `yy` from `cov + yy*stride`; without this bound a malformed frame could read
+  past the bytes the op owns. `stride < w` is left to the verb's own guard, so
+  that degenerate input stays byte-identical to a direct call.
 - **Caps that are structural:** a polygon with fewer than three vertices has no
   interior; a polygon or curve past `C_POLY_MAX_VERTICES` / `C_CURVE_MAX_POINTS`
   is refused whole rather than clipped; and the curve tessellator's own reason
@@ -321,15 +335,46 @@ parent commit and on this one, with the module's sections read back out of the
 `.wasm`. The rule to keep is that a new reason is
 `name: missing thing`, and the explanation goes in this section.
 
+### 5.4 The four native RGB888 ops
+
+`line_rgba` (`0xC5`), `rect_outline_rgba` (`0xC6`), `point_rgba` (`0xC7`) and
+`coverage_blit` (`0xC8`) are additive wire ops: no existing opcode, payload,
+vector or engine verb moved. Each one calls the verb its `ops.json` row names
+— `c_line`, `c_rect_outline`, `c_point`, `c_blit_a8` — so the work pixels are
+exactly what a direct call paints, including the shared clip, aperture, dirty
+lines, `gfx_ops` and `touched_pixels`. `wire-rgbaops-byte-identity` compares all
+of those, one op per frame and all four in z-order.
+
+Why they exist: the four colour-bearing legacy draws carry `u16 colour` =
+RGB565, and a host token chosen at 8 bits does not survive that word. The
+accent `(80,140,255)` comes back as `(82,142,255)`, and on an RGB222 panel with
+error diffusion those low bits move dither decisions and pixels. These rows
+carry `r`, `g`, `b`, `a` as four `u8` fields instead, build one `lk_rgba` at the
+executor boundary and hand it to the verb. There is no new quantiser: the
+work buffer is still RGB888 and the panel is still quantised once, by the
+existing frame path. `rect_outline_rgba`'s thickness `t` is the verb's own
+four-bar fold (including `t*2 >= w/h`), and `coverage_blit` is a frame-local
+8-bit mask with the verb's `(paint.a * cov + 127)/255` rule — not a resource
+LOD and not a new image format.
+
+They are native wire ops, not sketch imports: like `text_styled` and
+`palette_set`, they add no wasm signature and no ABI declaration. The
+transform split in §5.2 applies unchanged — the line's endpoints and the
+point's coordinate are vertices, the outline's box and the mask's box are
+extents. Hard blits and dithering stay on the C path; rotation and quantiser
+work are deliberately not part of this change.
+
 ## 6. What the gates prove
 
-`ops-stream` (`gyrfalcon/tests/test_ops.c`), eight CTest entries in total:
+`ops-stream` (`gyrfalcon/tests/test_ops.c`) and the companion
+`wire-rgbaops-byte-identity` entry (`gyrfalcon/tests/test_wire_rgbaops.c`) are
+two CTest entries; the table below names the claims proved by the ops-stream binary:
 
 | claim | proof |
 |---|---|
 | writer + executor == direct engine calls | the canonical scene (twelve opcodes) renders into two canvases, compared byte-for-byte on `work`, plus `gfx_ops`, `touched_pixels` and `dirty_lines`; a second scene proves `blend_mode` against `c_blend_mode` the same way |
 | a rejected frame paints nothing | eight rejection cases (short, bad version, unknown opcode, truncated payload, blob overrun, trailing bytes, bad CRC, NULL frame), each compared against a snapshot |
-| nothing is skipped silently | the classification is enumerated and compared to the layout table in **both** directions — a missing row cannot hide behind the "not in the table" fallback; the supported count is pinned at 35, and a reserved `blend_mode` byte is the negative control for "a skip writes nothing" |
+| nothing is skipped silently | the classification is enumerated and compared to the layout table in **both** directions — a missing row cannot hide behind the "not in the table" fallback; the supported count is pinned at 41, and a reserved `blend_mode` byte is the negative control for "a skip writes nothing" |
 | the emitter cannot drift from the wire | the runtime layout row, the generated `GFX_OP_<OP>_PAYLOAD` macro and the row's own size agree for every opcode; `gfx_op_payload_size` is read back for each; the decoder's field offsets are generated macros; a committed 107-byte vector pins a whole frame |
 | clip is frame-scoped | an unbalanced frame reports `clip_unwound` and leaves the depth where it found it; a later frame still draws outside it; a host-installed clip survives a balanced frame |
 | the CRC and the colour conversions are exact | CRC known-answer `0x29B1`; `from_rgba(to_rgba(v)) == v` for all 65,536 RGB565 words |

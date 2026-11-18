@@ -82,11 +82,11 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="f61416249f7bae1a633929fba9ec9845501b1077",
+        commit="8a2666931b32d0f86d73119c63f8911b43e28024",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "untagged; the nearest is gyrfalcon-v0.9.0-22-gf614162, "
+            "untagged; the nearest is gyrfalcon-v0.9.0-24-g8a26669, "
             "which is a git describe, not a tag on this commit. 0c490d6 turned "
             "gyrfalcon's two unreachable vertex-count guards into "
             "_Static_asserts, which is what lets the renderer compile for "
@@ -95,7 +95,9 @@ PINS = [
             "instead of dying on M_PI before the firmware links anything; "
             "118c1f4 adds the canonical JPEG cover decoder and f614162 adds "
             "the text_styled (0xC3) and palette_set (0xC4) wire ops that "
-            "leafos's playlist page emits"
+            "leafos's playlist page emits; 8a26669 adds line_rgba (0xC5), "
+            "rect_outline_rgba (0xC6), point_rgba (0xC7) and coverage_blit "
+            "(0xC8) so leafos components can stop calling the engine directly"
         ),
     ),
 ]

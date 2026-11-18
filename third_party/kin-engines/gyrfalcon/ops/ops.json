@@ -571,6 +571,42 @@
       "doc": "Three RGB888 palette slots in ONE state op: nine bytes, no consumer token names and no alpha field - the executor stores each slot as an lk_rgba with alpha 255. Slots 0/1/2 are generic indices consumed by `text_styled` (0xC3); this op writes no pixel, and it is frame-scoped like the rest of the executor's state. It is a NEW opcode rather than an extra field on any frozen draw op, and it carries 8-bit channels rather than an RGB565 word because a 565 round trip changes tokens a host chose at 8 bits (see `pen_rgb888`). A client is free to map its own roles onto the three slots; the wire names positions, not roles."
     },
     {
+      "name": "line_rgba",
+      "opcode": 197,
+      "kind": "draw",
+      "engine": "c_line",
+      "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "u8 r", "u8 g", "u8 b", "u8 a"],
+      "doc": "A one-pixel Bresenham line whose ink is CARRIED, not quantised: r, g, b and a are the four 8-bit channels of an lk_rgba, so the executor builds lk_cpaint_solid directly and calls c_line - the exact verb `line` (0x05) calls at width 1 - with no gfx_rgb565_from_rgba/to_rgba round trip. This closes the half of the line vocabulary the frozen 565 row cannot express: a host token such as (80,140,255) becomes (82,142,255) through a 565 word, and those low bits decide dither thresholds on the RGB222 panel. ADDITIVE: no existing opcode, payload, vector or engine verb moves; 0xC5 is the next free extension opcode after palette_set (0xC4). The two endpoints are VERTICES, so a transform maps them once each (the identity is exact) and a singular matrix refuses this op by name like `line`. There is no width field: c_line owns the one-pixel rule, and a thick line still has no engine verb."
+    },
+    {
+      "name": "rect_outline_rgba",
+      "opcode": 198,
+      "kind": "draw",
+      "engine": "c_rect_outline",
+      "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u8 t", "u8 r", "u8 g", "u8 b", "u8 a"],
+      "doc": "Four `t`-pixel bars inside the w x h box, through c_rect_outline itself - not four c_rect calls and not a second span walk. The engine folds t*2 >= w or t*2 >= h to a plain fill of the box; that is its rule, and the executor passes t through untouched. Ink is four 8-bit channels (r, g, b, a) carried in the payload and handed to lk_cpaint_solid with no RGB565 conversion, so an 8-bit host token reaches the work buffer unchanged. ADDITIVE at 0xC6: nothing existing is re-baselined. Defined by an axis-aligned EXTENT like fill_rect, so a non-identity transform is a counted, named refusal rather than a picture drawn untransformed."
+    },
+    {
+      "name": "point_rgba",
+      "opcode": 199,
+      "kind": "draw",
+      "engine": "c_point",
+      "wire": ["i16 x", "i16 y", "u8 r", "u8 g", "u8 b", "u8 a"],
+      "doc": "One work-buffer pixel painted by c_point with the exact 8-bit lk_rgba carried in the payload (r, g, b, a) - no 565 word, no palette lookup and no new plot path. alpha 0 is legal state: c_point still visits the pixel through the shared writer, exactly as a direct call does. ADDITIVE at 0xC7. The coordinate is a vertex, so a transform maps it once (identity is exact) and a singular matrix refuses by name with the other vertex-defined draws."
+    },
+    {
+      "name": "coverage_blit",
+      "opcode": 200,
+      "kind": "draw",
+      "engine": "c_blit_a8",
+      "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 stride", "u16 n", "u8 r", "u8 g", "u8 b", "u8 a", "blob cov"],
+      "blob": {
+        "len_field": "n",
+        "unit": 1
+      },
+      "doc": "An 8-bit coverage mask composited in a carried 8-bit ink through the engine's c_blit_a8 - the same verb antialiased producers already use, with the same (paint.a * cov + 127)/255 modulation, source-skip for cov == 0, shared clipping/dirty/touched accounting and the same stride convention (row yy starts at cov + yy*stride). The blob is `n` bytes, so a decoder computes the payload size from `n` without reading a mask byte; an origin/w/h/stride/coverage block that does not fit inside those `n` bytes is a counted, named refusal rather than an out-of-blob read. `stride < w` is left to the verb's own guard, so a direct c_blit_a8 and the wire op agree even on that degenerate input. Alpha and RGB are four u8 fields: no RGB565 round trip and no new resource format - this is a coverage blob INSIDE the frame, not an image LOD in the store. ADDITIVE at 0xC8. The destination is an axis-aligned extent, so a non-identity transform is a counted, named refusal like `blit`; rotation/quantiser work remains out of scope."
+    },
+    {
       "name": "log_i32",
       "kind": "debug",
       "wasm": "log_i32",

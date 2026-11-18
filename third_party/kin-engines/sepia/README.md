@@ -85,7 +85,7 @@ engine exists to confront, is in [`docs/SEPIA_ARCHITECTURE.md`](docs/SEPIA_ARCHI
 | Font parsing (TrueType/OpenType), outline extraction, curve flattening | **specified, not implemented** |
 | Deterministic scanline rasterisation, 4-bit coverage | **specified, not implemented** |
 | Advance widths, side bearings, kerning from the font's pair table | **specified, not implemented** |
-| Baking to an atlas plus descriptor tables, emitted as a C header | **specified, not implemented** |
+| Baking to an atlas plus descriptor tables, emitted as a C header | **implemented on the host** (`sepia/tools/fontbake/`, emits `sepia_metrics.h`, `atlas.png`, `atlas.json` and a manifest) |
 | Text shaping (ligatures, contextual forms, GSUB/GPOS substitution) | **not in scope** — see §3 of the architecture |
 | Bidirectional text, complex scripts | **not in scope** — permanently |
 | Runtime font parsing on the device | **not in scope** — that is the point of baking |
@@ -109,10 +109,12 @@ engine exists to confront, is in [`docs/SEPIA_ARCHITECTURE.md`](docs/SEPIA_ARCHI
 
 ## The gate (proposed)
 
-No build target exists yet, so the first gate is the generator's own:
+No device build target exists yet; the host compiler has its own gate:
 
 ```
-python3 sepia/tools/bake/bake.py --check     # committed artefact == regenerated
+python3 sepia/tools/fontbake/fontbake.py --font F --out DIR --licence-id ID --attribution TEXT
+python3 sepia/tools/fontbake/fontbake.py --font F --out DIR --licence-id ID --attribution TEXT --check
+python3 sepia/tools/fontbake/selftest.py
 ```
 
 Once the emitted header lands, the gate set in §16 of the architecture document

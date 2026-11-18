@@ -18,10 +18,11 @@ tree is the vendored MP3 decoder (minimp3, CC0, `third_party/`) — private to
   allocator allowlist over every object in the archive: the only symbols the
   lifecycle objects reference are malloc/free in the arena's heap branch).
   Scope: the vocoder, the file codec and the spectrogram engine still
-  allocate on the control path — `docs/ARENA.md` §9 names each one — and the
-  wasm source lists still need the one-line `src/core/arena.c` registration
-  (`docs/ARENA.md` §10).
-- Build: `cmake -B build -G Ninja && cmake --build build && ctest --test-dir build`
+  allocate on the control path — `docs/ARENA.md` §9 names each one. `src/core/arena.c`
+  is registered in the shared source list used by CMake, the wasm build and the
+  parity harness (`scripts/engine-sources.mjs`).
+- Build: `cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests`
+  (`host-sse`, `host-neon` and `host-tools` presets also exist).
 - `apps/CassettePlayer/` is the Swift host showcase: the deck drives BOTH
   halves of this engine — the spectral tile pyramid (`noctilio_spectro_*`)
   for the zoomable spectrogram and waveform lane, and the playback engine

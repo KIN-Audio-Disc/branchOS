@@ -1,9 +1,9 @@
 # gyrfalcon — the colour rasteriser
 
 Gyrfalcon renders the V1 round panel: the Sharp LS012B7DD06, 240×240, 64 colours
-(RGB 2-2-2) on a 6-bit parallel bus. It is the software reference implementation
-for that display and nothing else — the 1-bit mono rasteriser that once shared
-this tree has been retired.
+(RGB 2-2-2) on a 6-bit parallel bus. It is both the native rasteriser for that
+panel and the executor behind ops-out: the same op bytes are the mirror wire.
+The 1-bit mono rasteriser that once shared this tree has been retired.
 
 Freestanding, integer-only, allocation-free: no float, no heap, no RNG, no
 clock. A frame is a pure function of its draw calls, so identical inputs produce
@@ -139,19 +139,19 @@ floating-point curve maths.
 cmake --preset host-debug && cmake --build build/host-debug && ctest --preset host-debug
 ```
 
-Seven CTest entries. `colour-goldens` renders every scene in
+The host gate registers one CTest entry per documented claim (see
+`gyrfalcon/CMakeLists.txt` and `docs/TEST_SUITES.md`). `colour-goldens` renders every scene in
 `tests/scenes_color.c` twice, compares the RGB222 frames byte-for-byte
 (determinism), and checks the committed FNV-1a hashes plus the clip-stack,
 `c_init` and CD-parity gates. The other five exist because a hash mismatch
-says "something moved" but not *which documented property broke* — each one
-is named after the claim it proves, and its failure message quotes the doc
+says "something moved" but not *which documented property broke* — each is
+named after the claim it proves, and its failure message quotes the doc
 section:
 
 | entry | proves |
 |---|---|
 | `colour-goldens` | determinism + the 13 committed hashes (3 packings) + the palette-LUT identity equivalence (11 scenes), 64-code coverage, both masks |
 | `geometry-conventions` | disc lattice counts, ring ink-set, ring-vs-disc per radius, gap-free 8-adjacency at every radius, arc endpoint/wrap/negative start |
-| `compositing-and-packings` | source-over across all 256 alphas, the documented `170 vs 123` blend, the single-writer rule, dither inert outside RGB222 |
 | `blit-and-text` | 1/2/**4**-bpp MSB-first paletted blit, `trans_idx`, all 96 glyphs position-exact; `c_image`'s RGB222 round-trip identity, reserved bits, stride independence, clip/`c_rect` equality and dirty accounting; `c_blit_a8`'s full-coverage `c_rect` equivalence (6 paints), the `cov == 0` source skip, the `(paint.a*cov+127)/255` ramp, stride, clipping and degenerate inputs |
 | `shared-surface-seams` | `lk_bam_sincos` quadrants/table/scale, the Q1.15 sine table, `gfx_hash_frame` against published FNV-1a vectors, clip-index clamp, dirty-record arithmetic |
 | `library-purity` | the freestanding claim as a property: no heap/RNG/clock/libm/stdio symbol reaches the library, and no floating-point type appears in it |
