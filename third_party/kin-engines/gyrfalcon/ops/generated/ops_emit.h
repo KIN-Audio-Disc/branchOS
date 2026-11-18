@@ -69,5 +69,9 @@ int gfx_emit_input_state(gfx_op_writer *writer, uint8_t enc, int16_t position, u
                          uint8_t last_btn_seq);
 int gfx_emit_text_angle(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, int16_t angle_bam16, uint8_t n,
                         const uint8_t *utf8);
+int gfx_emit_text_styled(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint8_t align, uint8_t slot, uint16_t colour, uint8_t len,
+                         const uint8_t *utf8);
+int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2,
+                         uint8_t b2);
 
 #endif /* GFX_OPS_EMIT_H */

@@ -532,6 +532,45 @@
       "doc": "Rotated UTF-8 run: the frozen `text` payload plus `i16 angle_bam16` (BAM16, LK_TURN per turn, 0 = upright). The engine has NO rotated-text verb - `engine` is null - so the executor reports this op UNSUPPORTED by name, counts it skipped and continues the frame; a host-side consumer may render it. ADDITIVE: `text` (0x06) is untouched and nothing is renumbered, so an older decoder still reads every upright run, and a decoder that knows this row skips it with the layout the table publishes (11 + n bytes)."
     },
     {
+      "name": "text_styled",
+      "opcode": 195,
+      "kind": "draw",
+      "engine": "c_text",
+      "wire": [
+        "i16 x",
+        "i16 y",
+        "u8 font",
+        "u8 size",
+        "u8 align",
+        "u8 slot",
+        "u16 colour",
+        "u8 len",
+        "blob utf8"
+      ],
+      "blob": {
+        "len_field": "len",
+        "unit": 1
+      },
+      "doc": "UTF-8 run that names its ink and its alignment, for p5/Swift-style call sites that would otherwise compute a text width locally. ADDITIVE: `text` (0x06) keeps its exact payload and behaviour; this is 0xC3, the next free extension opcode. INK: slot < 3 reads the matching entry of the last `palette_set` (0xC4), whose slots are GENERIC indices and carry no consumer token names; slot >= 3 ignores the palette and widens payload `colour` from RGB565, so the op works with no palette state at all. ALIGN: 0 LEFT (no shift), 1 CENTRE (x -= width/2), 2 RIGHT (x -= width), where width is `len` times the face's cell width - the committed atlas view's cell width when a committed atlas resolves for this font, else 6 for the built-in 6x8 face. The face-resolution chain and the no-substitute-glyph rule are exactly `text`'s: a committed glyph atlas draws its own table, an unmapped code point advances and draws nothing, and the built-in face is the only system face. There is NO new rasteriser and NO new font table; `size` keeps `text`'s one drawable value 1, and every other size is a counted, named skip. The payload is `text`'s with align and slot inserted before colour (11 + len bytes); a decoder that knows only the old vocabulary treats it like the other extension opcodes."
+    },
+    {
+      "name": "palette_set",
+      "opcode": 196,
+      "kind": "state",
+      "wire": [
+        "u8 r0",
+        "u8 g0",
+        "u8 b0",
+        "u8 r1",
+        "u8 g1",
+        "u8 b1",
+        "u8 r2",
+        "u8 g2",
+        "u8 b2"
+      ],
+      "doc": "Three RGB888 palette slots in ONE state op: nine bytes, no consumer token names and no alpha field - the executor stores each slot as an lk_rgba with alpha 255. Slots 0/1/2 are generic indices consumed by `text_styled` (0xC3); this op writes no pixel, and it is frame-scoped like the rest of the executor's state. It is a NEW opcode rather than an extra field on any frozen draw op, and it carries 8-bit channels rather than an RGB565 word because a 565 round trip changes tokens a host chose at 8 bits (see `pen_rgb888`). A client is free to map its own roles onto the three slots; the wire names positions, not roles."
+    },
+    {
       "name": "log_i32",
       "kind": "debug",
       "wasm": "log_i32",

@@ -43,6 +43,8 @@
 #define GFX_OP_INPUT_DESC            0xC0U
 #define GFX_OP_INPUT_STATE           0xC1U
 #define GFX_OP_TEXT_ANGLE            0xC2U
+#define GFX_OP_TEXT_STYLED           0xC3U
+#define GFX_OP_PALETTE_SET           0xC4U
 
 /* GFX_OP_ROW(name, ident, opcode, kind, wasm, sig, engine)
  * wasm/sig/engine are NULL when the op has no such surface. */
@@ -86,6 +88,8 @@ GFX_OP_ROW(font_face, GFX_OP_FONT_FACE, 0x84U, resource, NULL, NULL, NULL)
 GFX_OP_ROW(input_desc, GFX_OP_INPUT_DESC, 0xC0U, input, NULL, NULL, NULL)
 GFX_OP_ROW(input_state, GFX_OP_INPUT_STATE, 0xC1U, input, NULL, NULL, NULL)
 GFX_OP_ROW(text_angle, GFX_OP_TEXT_ANGLE, 0xC2U, draw, NULL, NULL, NULL)
+GFX_OP_ROW(text_styled, GFX_OP_TEXT_STYLED, 0xC3U, draw, NULL, NULL, "c_text")
+GFX_OP_ROW(palette_set, GFX_OP_PALETTE_SET, 0xC4U, state, NULL, NULL, NULL)
 GFX_OP_ROW(log_i32, GFX_OP_LOG_I32, 0xFFU, debug, "log_i32", "(i)", NULL)
 
 /* Wire field schema. GFX_FIELD_ROW(op, type, name, bytes, signed) */
@@ -235,4 +239,22 @@ GFX_FIELD_ROW(text_angle, u16, colour, 2U, 0U)
 GFX_FIELD_ROW(text_angle, i16, angle_bam16, 2U, 1U)
 GFX_FIELD_ROW(text_angle, u8, n, 1U, 0U)
 GFX_FIELD_ROW(text_angle, blob, utf8, 0U, 0U)
+GFX_FIELD_ROW(text_styled, i16, x, 2U, 1U)
+GFX_FIELD_ROW(text_styled, i16, y, 2U, 1U)
+GFX_FIELD_ROW(text_styled, u8, font, 1U, 0U)
+GFX_FIELD_ROW(text_styled, u8, size, 1U, 0U)
+GFX_FIELD_ROW(text_styled, u8, align, 1U, 0U)
+GFX_FIELD_ROW(text_styled, u8, slot, 1U, 0U)
+GFX_FIELD_ROW(text_styled, u16, colour, 2U, 0U)
+GFX_FIELD_ROW(text_styled, u8, len, 1U, 0U)
+GFX_FIELD_ROW(text_styled, blob, utf8, 0U, 0U)
+GFX_FIELD_ROW(palette_set, u8, r0, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, g0, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, b0, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, r1, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, g1, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, b1, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, r2, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, g2, 1U, 0U)
+GFX_FIELD_ROW(palette_set, u8, b2, 1U, 0U)
 

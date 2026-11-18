@@ -46,6 +46,8 @@ export const OPS = [
   {"name": "input_desc", "opcode": 192, "kind": "input", "wasm": null, "sig": null, "wire": ["u8 encoders", "u8 buttons", "u8 flags", "u16 encoder_resolution"]},
   {"name": "input_state", "opcode": 193, "kind": "input", "wasm": null, "sig": null, "wire": ["u8 enc", "i16 position", "u8 pressed_mask", "u8 last_btn_seq"]},
   {"name": "text_angle", "opcode": 194, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u16 colour", "i16 angle_bam16", "u8 n", "blob utf8"]},
+  {"name": "text_styled", "opcode": 195, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u8 align", "u8 slot", "u16 colour", "u8 len", "blob utf8"]},
+  {"name": "palette_set", "opcode": 196, "kind": "state", "wasm": null, "sig": null, "wire": ["u8 r0", "u8 g0", "u8 b0", "u8 r1", "u8 g1", "u8 b1", "u8 r2", "u8 g2", "u8 b2"]},
   {"name": "log_i32", "opcode": null, "kind": "debug", "wasm": "log_i32", "sig": "(i)", "wire": []},
 ];
 

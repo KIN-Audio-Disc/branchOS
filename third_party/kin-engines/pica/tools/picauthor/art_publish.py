@@ -203,7 +203,7 @@ def entry_for(release_id, release, kind, edge, payload, cover_sha256):
         "fmt": pk.ART_FMT_RGB444,
         "fmt_name": "RGB444",
         "source_sha256": cover_sha256,
-        "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve",
+        "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows",
     }
 
 

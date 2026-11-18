@@ -250,6 +250,8 @@ static const op_class g_class[] = {
     {GFX_OP_TEXT_ANGLE, 0,
      "the engine has no rotated-text verb: c_text draws upright and this build "
      "does not rotate its glyph path, so a host-side consumer renders it"},
+    {GFX_OP_TEXT_STYLED, 1, NULL}, /* c_text, plus aligned width from the face */
+    {GFX_OP_PALETTE_SET, 1, NULL}, /* three 8-bit slots in per-frame state */
 };
 
 #define CLASS_COUNT (sizeof(g_class) / sizeof(g_class[0]))
@@ -301,6 +303,10 @@ typedef struct {
    * `text` uses the built-in face and `blit` draws nothing — both of which are
    * exactly what docs/KDP.md §4 rule 3 asks for when a resource is absent. */
   gfx_res_store *res;
+  /* Three generic RGB slots, written by palette_set (0xC4) and read by
+   * text_styled (0xC3). Frame-scoped and alpha 255: a state op in one frame
+   * cannot tint the next, and a palette word carries no coverage. */
+  lk_rgba palette[3];
   int base_clip_depth;
   int pushed;
   int base_state_depth;
@@ -463,6 +469,21 @@ static void xform_map_pairs(const lk_xform *m, int16_t *xy, int count) {
 static lk_cpaint pen_paint(const lk_ccanvas *c, lk_rgba ink) {
   ink.a = (uint8_t)c_pen_alpha(c);
   return lk_cpaint_solid(ink);
+}
+
+/* text_styled's origin. The width is the run's byte length times the RESOLVED
+ * face's cell width, so the arithmetic stays with the caller's alignment enum
+ * instead of being hand-computed at every call site. align 0 (and anything
+ * outside the enum) leaves x alone; 1 halves the last cell's pixel; 2 moves
+ * the whole run to the left of x. */
+static int styled_text_x(int x, int width, uint8_t align) {
+  if (align == 1U) {
+    return x - width / 2;
+  }
+  if (align == 2U) {
+    return x - width;
+  }
+  return x;
 }
 
 /* Draw one op. Returns 1 when it reached the canvas, 0 when it must be skipped
@@ -631,6 +652,71 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     c_text(c, (int)gfxi_get_i16(p + GFX_OP_TEXT_X_OFF),
            (int)gfxi_get_i16(p + GFX_OP_TEXT_Y_OFF), LK_FONT_6X8, text, ink,
            transparent, 0);
+    return 1;
+  }
+
+  case GFX_OP_TEXT_STYLED: {
+    char text[GFX_OPS_TEXT_CAP + 1];
+    gfx_res_view atlas;
+    lk_rgba transparent;
+    lk_rgba ink;
+    uint8_t font = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_FONT_OFF);
+    uint8_t size = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_SIZE_OFF);
+    uint8_t align = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_ALIGN_OFF);
+    uint8_t slot = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_SLOT_OFF);
+    uint8_t len = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_LEN_OFF);
+    int x = (int)gfxi_get_i16(p + GFX_OP_TEXT_STYLED_X_OFF);
+    int y = (int)gfxi_get_i16(p + GFX_OP_TEXT_STYLED_Y_OFF);
+    int width;
+    uint8_t i;
+
+    if (size != 1U) {
+      *why = "text_styled: `size` other than 1 has no engine verb";
+      return 0;
+    }
+    for (i = 0U; i < len; ++i) {
+      text[i] = (char)p[GFX_OP_TEXT_STYLED_PAYLOAD + i];
+    }
+    text[len] = '\0';
+    /* A slot below three names the palette; everything else falls back to
+     * the inline 565 word, so a styled run needs no state at all. The palette
+     * keeps full 8-bit tokens - the same reason pen_rgb888 exists. */
+    ink = (slot < 3U) ? state->palette[slot]
+                      : gfx_rgb565_to_rgba(
+                            gfxi_get_u16(p + GFX_OP_TEXT_STYLED_COLOUR_OFF));
+
+    /* The face chain is `text`'s, verbatim: committed atlas first, built-in
+     * 6x8 otherwise, with no substitute glyph in an atlas it does not map. */
+    if (gfx_res_view_atlas(state->res, font, &atlas)) {
+      width = (int)len * (int)atlas.data[0];
+      gfx_res_draw_text(c, styled_text_x(x, width, align), y, &atlas, text,
+                        ink);
+      return 1;
+    }
+    width = (int)len * 6;
+    transparent.r = 0U;
+    transparent.g = 0U;
+    transparent.b = 0U;
+    transparent.a = 0U;
+    c_text(c, styled_text_x(x, width, align), y, LK_FONT_6X8, text, ink,
+           transparent, 0);
+    return 1;
+  }
+
+  case GFX_OP_PALETTE_SET: {
+    /* State, not a draw: three exact RGB888 triples become three opaque
+     * lk_rgba slots. The indices are generic; the executor knows no consumer
+     * token names and adds no conversion here. */
+    static const uint8_t off[3] = {
+        GFX_OP_PALETTE_SET_R0_OFF, GFX_OP_PALETTE_SET_R1_OFF,
+        GFX_OP_PALETTE_SET_R2_OFF};
+    uint8_t i;
+    for (i = 0U; i < 3U; ++i) {
+      state->palette[i].r = gfxi_get_u8(p + off[i]);
+      state->palette[i].g = gfxi_get_u8(p + off[i] + 1U);
+      state->palette[i].b = gfxi_get_u8(p + off[i] + 2U);
+      state->palette[i].a = 255U;
+    }
     return 1;
   }
 
@@ -1398,6 +1484,15 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
    * live frames (docs/KDP.md §4), so the LOD committed in frame N is what frame
    * N+5's `blit` draws. NULL is a host that streams nothing. */
   state.res = res;
+  {
+    size_t i;
+    for (i = 0U; i < 3U; ++i) {
+      state.palette[i].r = 0U;
+      state.palette[i].g = 0U;
+      state.palette[i].b = 0U;
+      state.palette[i].a = 255U;
+    }
+  }
   state.base_clip_depth = (canvas != NULL) ? canvas->clip_depth : 0;
   state.pushed = 0;
   state.base_state_depth = (canvas != NULL) ? canvas->state_depth : 0;

@@ -69,6 +69,8 @@
 #define GFX_OP_INPUT_DESC                0xC0U
 #define GFX_OP_INPUT_STATE               0xC1U
 #define GFX_OP_TEXT_ANGLE                0xC2U
+#define GFX_OP_TEXT_STYLED               0xC3U
+#define GFX_OP_PALETTE_SET               0xC4U
 
 /* Fixed payload bytes per op; the blob (when declared) is extra. */
 #define GFX_OP_END_FRAME_PAYLOAD         2U
@@ -111,6 +113,8 @@
 #define GFX_OP_INPUT_DESC_PAYLOAD        5U
 #define GFX_OP_INPUT_STATE_PAYLOAD       5U
 #define GFX_OP_TEXT_ANGLE_PAYLOAD        11U
+#define GFX_OP_TEXT_STYLED_PAYLOAD       11U
+#define GFX_OP_PALETTE_SET_PAYLOAD       9U
 
 /* Field offsets within the payload. A decoder spells these, never a
  * literal: reordering or inserting a field in ops.json moves the macro,
@@ -249,5 +253,22 @@
 #define GFX_OP_TEXT_ANGLE_COLOUR_OFF     6U
 #define GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF 8U
 #define GFX_OP_TEXT_ANGLE_N_OFF          10U
+#define GFX_OP_TEXT_STYLED_X_OFF         0U
+#define GFX_OP_TEXT_STYLED_Y_OFF         2U
+#define GFX_OP_TEXT_STYLED_FONT_OFF      4U
+#define GFX_OP_TEXT_STYLED_SIZE_OFF      5U
+#define GFX_OP_TEXT_STYLED_ALIGN_OFF     6U
+#define GFX_OP_TEXT_STYLED_SLOT_OFF      7U
+#define GFX_OP_TEXT_STYLED_COLOUR_OFF    8U
+#define GFX_OP_TEXT_STYLED_LEN_OFF       10U
+#define GFX_OP_PALETTE_SET_R0_OFF        0U
+#define GFX_OP_PALETTE_SET_G0_OFF        1U
+#define GFX_OP_PALETTE_SET_B0_OFF        2U
+#define GFX_OP_PALETTE_SET_R1_OFF        3U
+#define GFX_OP_PALETTE_SET_G1_OFF        4U
+#define GFX_OP_PALETTE_SET_B1_OFF        5U
+#define GFX_OP_PALETTE_SET_R2_OFF        6U
+#define GFX_OP_PALETTE_SET_G2_OFF        7U
+#define GFX_OP_PALETTE_SET_B2_OFF        8U
 
 #endif /* GFX_OPS_WIRE_H */

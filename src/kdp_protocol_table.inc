@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * 473676993637b2649ccb63e6237da27d7ef5aa01 (third_party/PINS.json), and from nothing
+ * f61416249f7bae1a633929fba9ec9845501b1077 (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   gyrfalcon/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: 473676993637 - 40 wire ops.
+ * Pin: f61416249f7b - 42 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -94,6 +94,8 @@ typedef enum {
     KDP_OP_INPUT_DESC = 0xC0,     /* u8 encoders, u8 buttons, u8 flags, u16 encoder_resolution */
     KDP_OP_INPUT_STATE = 0xC1,    /* u8 enc, i16 position, u8 pressed_mask, u8 last_btn_seq */
     KDP_OP_TEXT_ANGLE = 0xC2,     /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8 */
+    KDP_OP_TEXT_STYLED = 0xC3,    /* i16 x, i16 y, u8 font, u8 size, u8 align, u8 slot, u16 colour, u8 len, blob utf8 */
+    KDP_OP_PALETTE_SET = 0xC4,    /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
 
 } kdp_opcode_t;
 

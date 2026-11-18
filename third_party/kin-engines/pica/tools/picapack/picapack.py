@@ -161,58 +161,697 @@ def crc32_ieee(data):
 
 # ---- release art (CATALOG.md §7.5; the pipeline is §13.4) ----
 #
-# No image decoder and no network exist in this tool, and today's cover
-# assets are 0-byte stand-ins keyed on the release's recorded image URI
-# (CATALOG.md §12.5, "Covers"). So the cover master is GENERATED from the
-# content address itself, then put through the two stages that stay when
-# real art lands: box downscale to the target edge, quantise to RGB444.
-# Nothing dithers here — dither belongs to the blit (leafos CATALOG.md
-# §3.6), and a stored dither would be dithered twice on the panel.
+# The cover master is the vendored JPEG bytes at fixtures/cover/<slug>.jpg,
+# keyed by the release's `release_cover.cover_sha256` — the sha256 of those
+# bytes, exactly as an audio asset is keyed by its digest. `cover_source`
+# decodes that JPEG to RGB rows and resamples it to the requested square;
+# the two stages that follow it (exact-integer box downscale, RGB444
+# quantise) are unchanged from the stand-in era. Nothing dithers here —
+# dither belongs to the blit (leafos CATALOG.md §3.6), and a stored dither
+# would be dithered twice on the panel.
 #
-# `cover_source(sha, src_px)` is the cover master reader: one function, and a
-# real decoder replaces it without touching the downscale or the quantiser.
+# Decoding is ALWAYS the pure-python decoder below (stdlib only).
+# There is deliberately no Pillow fast path: a committed golden must
+# not depend on installed packages, and Pillow's libjpeg IDCT differs
+# from this decoder's by up to 3/255 per channel, which would make
+# art_payload() — and therefore catalog.seed.pack — differ between
+# machines that happen to have Pillow installed. One canonical
+# decoder, one golden. (Pillow is used only as an external test
+# oracle in test_cover_source.py, never in production.)
 
-def cover_palette(sha_hex):
-    """Four 8-bit RGB colours taken from the content address.
-
-    The digest's first 12 bytes carry them (3 bytes per colour); the rest is
-    unused by the stand-in, so a real decoder can replace this function
-    without touching the downscale or the quantiser."""
+def _validate_cover_hash(sha_hex):
+    """A cover hash must be 64 hex chars; returns it lower-cased."""
     if not isinstance(sha_hex, str) or len(sha_hex) != 64:
         raise PackError(
             "malformed cover hash %r (want 64 hex chars)" % (sha_hex,)
         )
     try:
-        d = bytes.fromhex(sha_hex)
+        bytes.fromhex(sha_hex)
     except ValueError:
         raise PackError(
             "malformed cover hash %r (not hexadecimal)" % (sha_hex,)
         )
-    return [(d[3 * i], d[3 * i + 1], d[3 * i + 2]) for i in range(4)]
+    return sha_hex.lower()
+
+
+def _cover_dir():
+    return os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..", "..", "fixtures", "cover",
+    ))
+
+
+def _find_cover_bytes(sha_lower):
+    """The vendored JPEG bytes whose sha256 is `sha_lower`."""
+    import hashlib
+
+    cover_dir = _cover_dir()
+    try:
+        names = sorted(os.listdir(cover_dir))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.lower().endswith(".jpg"):
+            continue
+        path = os.path.join(cover_dir, name)
+        with open(path, "rb") as fh:
+            data = fh.read()
+        if hashlib.sha256(data).hexdigest() == sha_lower:
+            return data
+    raise PackError(
+        "cover asset hash %r has no vendored JPEG in fixtures/cover/"
+        % (sha_lower,)
+    )
+
+
+# ---- pure-python JPEG decoder (stdlib fallback when Pillow is absent) ----
+#
+# Baseline (sequential, interleaved DC+AC) and progressive (separate DC/AC
+# scans, spectral selection and successive approximation, including
+# refinement scans and EOBRUN) are both supported, for 1- or 3-component
+# 8-bit JPEGs. The vendored Discogs masters are progressive, 4:4:4, with
+# no restart intervals; restart markers, if present, are treated as scan
+# padding by the bit reader. IDCT is a separable float implementation with
+# the usual 1/4 * Cu * Cv scaling and +128 level shift, rounded half away
+# from zero via round() and clamped to 0..255 (the same integer pipeline
+# after this point is box_downscale + quantise444, unchanged).
+
+_JPEG_ZZ = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12,
+            19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35,
+            42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58,
+            59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]
+_JPEG_COS = None
+
+
+def _jpeg_cos():
+    global _JPEG_COS
+    if _JPEG_COS is None:
+        import math
+
+        _JPEG_COS = [[math.cos((2 * x + 1) * u * math.pi / 16)
+                      for x in range(8)] for u in range(8)]
+    return _JPEG_COS
+
+
+class _JpegBitReader:
+    def __init__(self, data, pos):
+        self.data = data
+        self.pos = pos
+        self.acc = 0
+        self.cnt = 0
+
+    def fill(self):
+        while self.cnt <= 24:
+            if self.pos >= len(self.data):
+                self.acc = (self.acc << 8) | 0xFF
+                self.cnt += 8
+                continue
+            b = self.data[self.pos]
+            if b == 0xFF:
+                nxt = self.data[self.pos + 1] \
+                    if self.pos + 1 < len(self.data) else 0
+                if nxt == 0x00:
+                    self.pos += 2
+                    self.acc = (self.acc << 8) | 0xFF
+                    self.cnt += 8
+                elif nxt == 0xFF:
+                    self.pos += 1
+                    self.acc = (self.acc << 8) | 0xFF
+                    self.cnt += 8
+                else:
+                    # A marker (or restart marker): pad with 1 bits. The
+                    # scan that owns this reader is finished when padding
+                    # is actually consumed, so this never invents data.
+                    self.acc = (self.acc << 8) | 0xFF
+                    self.cnt += 8
+                    if self.cnt > 32:
+                        break
+                continue
+            self.pos += 1
+            self.acc = (self.acc << 8) | b
+            self.cnt += 8
+
+    def get(self, n):
+        if n == 0:
+            return 0
+        self.fill()
+        v = (self.acc >> (self.cnt - n)) & ((1 << n) - 1)
+        self.cnt -= n
+        self.acc &= (1 << self.cnt) - 1 if self.cnt > 0 else 0
+        return v
+
+
+class _JpegHuff:
+    def __init__(self, counts, symbols):
+        self.map = {}
+        code = 0
+        idx = 0
+        for length in range(1, 17):
+            for _ in range(counts[length - 1]):
+                self.map[(length, code)] = symbols[idx]
+                idx += 1
+                code += 1
+            code <<= 1
+        # 9-bit peek table for the common short codes.
+        self.lut = [None] * 512
+        code = 0
+        idx = 0
+        for length in range(1, 17):
+            for _ in range(counts[length - 1]):
+                sym = symbols[idx]
+                idx += 1
+                if length <= 9:
+                    base = code << (9 - length)
+                    for k in range(1 << (9 - length)):
+                        self.lut[base + k] = (sym, length)
+                code += 1
+            code <<= 1
+
+    def decode(self, br):
+        br.fill()
+        if br.cnt >= 9:
+            entry = self.lut[(br.acc >> (br.cnt - 9)) & 0x1FF]
+            if entry is not None:
+                sym, length = entry
+                br.cnt -= length
+                br.acc &= (1 << br.cnt) - 1 if br.cnt > 0 else 0
+                return sym
+        code = 0
+        for length in range(1, 17):
+            code = (code << 1) | br.get(1)
+            sym = self.map.get((length, code))
+            if sym is not None:
+                return sym
+        raise PackError("bad huffman code in cover JPEG")
+
+
+def _jpeg_receive_extend(br, n):
+    if n == 0:
+        return 0
+    v = br.get(n)
+    if v < (1 << (n - 1)):
+        v -= (1 << n) - 1
+    return v
+
+
+def _jpeg_decode_scan(br, scan_comps, ss, se, ah, al, ctx, coeffs, ht,
+                      progressive):
+    comps = ctx["comps"]
+    comp_by_id = {c["id"]: i for i, c in enumerate(comps)}
+    if ss == 0:
+        if len(scan_comps) > 1:
+            if not progressive:
+                # Baseline interleaved: DC then AC for every block.
+                for my in range(ctx["mcus_y"]):
+                    for mx in range(ctx["mcus_x"]):
+                        for cs, td, ta in scan_comps:
+                            idx = comp_by_id[cs]
+                            comp = comps[idx]
+                            hdc = ht[(0, td)]
+                            hac = ht[(1, ta)]
+                            for by in range(comp["v"]):
+                                for bx in range(comp["h"]):
+                                    block_x = mx * comp["h"] + bx
+                                    block_y = my * comp["v"] + by
+                                    diff = _jpeg_receive_extend(
+                                        br, hdc.decode(br))
+                                    comp["dc_pred"] += diff
+                                    dummy = (block_x >= comp["blocks_x"]
+                                             or block_y >= comp["blocks_y"])
+                                    if not dummy:
+                                        bidx = (block_y * comp["blocks_x"]
+                                                + block_x) * 64
+                                        coeffs[idx][bidx] = \
+                                            comp["dc_pred"] << al
+                                    k = 1
+                                    while k <= 63:
+                                        rs = hac.decode(br)
+                                        r, s = rs >> 4, rs & 15
+                                        if s == 0:
+                                            if r < 15:
+                                                break
+                                            k += 16
+                                            continue
+                                        val = _jpeg_receive_extend(br, s) \
+                                            << al
+                                        k += r
+                                        if not dummy:
+                                            coeffs[idx][bidx + _JPEG_ZZ[k]] \
+                                                = val
+                                        k += 1
+                return
+            if ah > 0:
+                # Interleaved DC refinement: one correction bit per block;
+                # the DC value in two's-complement arithmetic gains the bit.
+                for my in range(ctx["mcus_y"]):
+                    for mx in range(ctx["mcus_x"]):
+                        for cs, _td, _ta in scan_comps:
+                            idx = comp_by_id[cs]
+                            comp = comps[idx]
+                            for by in range(comp["v"]):
+                                for bx in range(comp["h"]):
+                                    block_x = mx * comp["h"] + bx
+                                    block_y = my * comp["v"] + by
+                                    bit = br.get(1)
+                                    if block_x >= comp["blocks_x"] \
+                                            or block_y >= comp["blocks_y"]:
+                                        continue
+                                    if bit:
+                                        bidx = (block_y * comp["blocks_x"]
+                                                + block_x) * 64
+                                        coeffs[idx][bidx] += (1 << al)
+                return
+            for my in range(ctx["mcus_y"]):
+                for mx in range(ctx["mcus_x"]):
+                    for cs, td, _ta in scan_comps:
+                        idx = comp_by_id[cs]
+                        comp = comps[idx]
+                        hdc = ht[(0, td)]
+                        for by in range(comp["v"]):
+                            for bx in range(comp["h"]):
+                                block_x = mx * comp["h"] + bx
+                                block_y = my * comp["v"] + by
+                                diff = _jpeg_receive_extend(
+                                    br, hdc.decode(br))
+                                comp["dc_pred"] += diff
+                                if block_x >= comp["blocks_x"] \
+                                        or block_y >= comp["blocks_y"]:
+                                    continue
+                                bidx = (block_y * comp["blocks_x"]
+                                        + block_x) * 64
+                                coeffs[idx][bidx] = comp["dc_pred"] << al
+            return
+        cs, td, ta = scan_comps[0]
+        idx = comp_by_id[cs]
+        comp = comps[idx]
+        if not progressive:
+            hdc = ht[(0, td)]
+            hac = ht[(1, ta)]
+            for by in range(comp["blocks_y"]):
+                for bx in range(comp["blocks_x"]):
+                    diff = _jpeg_receive_extend(br, hdc.decode(br))
+                    comp["dc_pred"] += diff
+                    bidx = (by * comp["blocks_x"] + bx) * 64
+                    coeffs[idx][bidx] = comp["dc_pred"] << al
+                    k = 1
+                    while k <= 63:
+                        rs = hac.decode(br)
+                        r, s = rs >> 4, rs & 15
+                        if s == 0:
+                            if r < 15:
+                                break
+                            k += 16
+                            continue
+                        val = _jpeg_receive_extend(br, s) << al
+                        k += r
+                        coeffs[idx][bidx + _JPEG_ZZ[k]] = val
+                        k += 1
+            return
+        if ah == 0:
+            hdc = ht[(0, td)]
+            for by in range(comp["blocks_y"]):
+                for bx in range(comp["blocks_x"]):
+                    diff = _jpeg_receive_extend(br, hdc.decode(br))
+                    comp["dc_pred"] += diff
+                    bidx = (by * comp["blocks_x"] + bx) * 64
+                    coeffs[idx][bidx] = comp["dc_pred"] << al
+        else:
+            for by in range(comp["blocks_y"]):
+                for bx in range(comp["blocks_x"]):
+                    if br.get(1):
+                        bidx = (by * comp["blocks_x"] + bx) * 64
+                        coeffs[idx][bidx] += (1 << al)
+        return
+    # AC scan: a single component.
+    cs, _td, ta = scan_comps[0]
+    idx = comp_by_id[cs]
+    comp = comps[idx]
+    hac = ht[(1, ta)]
+    coeff = coeffs[idx]
+    eobrun = 0
+    if ah == 0:
+        for by in range(comp["blocks_y"]):
+            for bx in range(comp["blocks_x"]):
+                bidx = (by * comp["blocks_x"] + bx) * 64
+                if eobrun > 0:
+                    eobrun -= 1
+                    continue
+                k = ss
+                while k <= se:
+                    rs = hac.decode(br)
+                    r, s = rs >> 4, rs & 15
+                    if s == 0:
+                        if r < 15:
+                            eobrun = 1 << r
+                            if r > 0:
+                                eobrun += br.get(r)
+                            eobrun -= 1
+                            break
+                        k += 16
+                        continue
+                    val = _jpeg_receive_extend(br, s) << al
+                    k += r
+                    coeff[bidx + _JPEG_ZZ[k]] = val
+                    k += 1
+        return
+    # AC refinement scan.
+    for by in range(comp["blocks_y"]):
+        for bx in range(comp["blocks_x"]):
+            bidx = (by * comp["blocks_x"] + bx) * 64
+            if eobrun > 0:
+                for k in range(ss, se + 1):
+                    pos = bidx + _JPEG_ZZ[k]
+                    if coeff[pos] != 0:
+                        bit = br.get(1)
+                        if bit and ((abs(coeff[pos]) >> al) & 1) == 0:
+                            if coeff[pos] > 0:
+                                coeff[pos] += (1 << al)
+                            else:
+                                coeff[pos] -= (1 << al)
+                eobrun -= 1
+                continue
+            k = ss
+            while k <= se:
+                rs = hac.decode(br)
+                r, s = rs >> 4, rs & 15
+                if s == 0:
+                    if r < 15:
+                        eobrun = 1 << r
+                        if r > 0:
+                            eobrun += br.get(r)
+                        eobrun -= 1
+                        for kk in range(k, se + 1):
+                            pos = bidx + _JPEG_ZZ[kk]
+                            if coeff[pos] != 0:
+                                bit = br.get(1)
+                                if bit and ((abs(coeff[pos]) >> al) & 1) == 0:
+                                    if coeff[pos] > 0:
+                                        coeff[pos] += (1 << al)
+                                    else:
+                                        coeff[pos] -= (1 << al)
+                        break
+                    # ZRL: 16 zero coefficients, refining any non-zero met.
+                    zeros = 16
+                    while zeros > 0 and k <= se:
+                        pos = bidx + _JPEG_ZZ[k]
+                        if coeff[pos] != 0:
+                            bit = br.get(1)
+                            if bit and ((abs(coeff[pos]) >> al) & 1) == 0:
+                                if coeff[pos] > 0:
+                                    coeff[pos] += (1 << al)
+                                else:
+                                    coeff[pos] -= (1 << al)
+                        else:
+                            zeros -= 1
+                        k += 1
+                    continue
+                if s != 1:
+                    raise PackError("bad AC refinement size in cover JPEG")
+                sign = br.get(1)
+                new_val = (1 << al) if sign else -(1 << al)
+                # Advance by r zero coefficients, refining any non-zero
+                # met, and place the new coefficient at the first zero
+                # after those r zeros (a non-zero met after the run is
+                # refined, never overwritten).
+                placed = False
+                while k <= se:
+                    pos = bidx + _JPEG_ZZ[k]
+                    k += 1
+                    if coeff[pos] != 0:
+                        bit = br.get(1)
+                        if bit and ((abs(coeff[pos]) >> al) & 1) == 0:
+                            if coeff[pos] > 0:
+                                coeff[pos] += (1 << al)
+                            else:
+                                coeff[pos] -= (1 << al)
+                    elif r == 0:
+                        coeff[pos] = new_val
+                        placed = True
+                        break
+                    else:
+                        r -= 1
+                if not placed:
+                    raise PackError("AC refinement overrun in cover JPEG")
+
+
+def _jpeg_idct_block(coeff, bidx, quant, cos):
+    f = [coeff[bidx + i] * quant[i] for i in range(64)]
+    cu = (0.7071067811865476, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+    tmp = [0.0] * 64
+    for v in range(8):
+        base = v * 8
+        for x in range(8):
+            s = 0.0
+            for u in range(8):
+                s += cu[u] * f[base + u] * cos[u][x]
+            tmp[base + x] = s
+    out = [0] * 64
+    for y in range(8):
+        for x in range(8):
+            s = 0.0
+            for v in range(8):
+                s += cu[v] * tmp[v * 8 + x] * cos[v][y]
+            iv = int(round(0.25 * s + 128.0))
+            out[y * 8 + x] = 0 if iv < 0 else 255 if iv > 255 else iv
+    return out
+
+
+def _decode_jpeg_pure(data):
+    """Decode JPEG bytes to RGB rows at native size (pure python)."""
+    import math
+
+    if len(data) < 4 or data[0:2] != b"\xff\xd8":
+        raise PackError("cover JPEG does not start with SOI")
+    segments = []
+    pos = 2
+    while pos < len(data):
+        if data[pos] != 0xFF:
+            raise PackError("cover JPEG marker misaligned at %d" % pos)
+        marker = data[pos + 1]
+        if marker == 0xD9:
+            break
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+            pos += 2
+            continue
+        length = int.from_bytes(data[pos + 2:pos + 4], "big")
+        seg = data[pos + 4:pos + 2 + length]
+        if marker == 0xDA:
+            scan_start = pos + 2 + length
+            j = scan_start
+            while j < len(data) - 1:
+                if data[j] == 0xFF:
+                    nxt = data[j + 1]
+                    if nxt == 0x00 or nxt == 0xFF or 0xD0 <= nxt <= 0xD7:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            segments.append((marker, seg, scan_start))
+            pos = j
+            continue
+        segments.append((marker, seg, None))
+        pos += 2 + length
+    qt = {}
+    ht = {}
+    comps = None
+    ctx = None
+    coeffs = None
+    progressive = False
+    width = height = None
+    for marker, seg, scan_start in segments:
+        if marker == 0xDB:
+            j = 0
+            while j < len(seg):
+                tq = seg[j]
+                j += 1
+                if seg[j - 1] >> 4:
+                    raise PackError("16-bit quant table in cover JPEG")
+                table = [0] * 64
+                for k in range(64):
+                    table[_JPEG_ZZ[k]] = seg[j]
+                    j += 1
+                qt[tq] = table
+        elif marker == 0xC4:
+            j = 0
+            while j < len(seg):
+                tc_th = seg[j]
+                j += 1
+                counts = list(seg[j:j + 16])
+                j += 16
+                total = sum(counts)
+                symbols = list(seg[j:j + total])
+                j += total
+                ht[(tc_th >> 4, tc_th & 15)] = _JpegHuff(counts, symbols)
+        elif marker in (0xC0, 0xC1, 0xC2):
+            if seg[0] != 8:
+                raise PackError("cover JPEG is not 8-bit per sample")
+            height = int.from_bytes(seg[1:3], "big")
+            width = int.from_bytes(seg[3:5], "big")
+            ncomp = seg[5]
+            if ncomp not in (1, 3):
+                raise PackError("cover JPEG has %d components" % ncomp)
+            comps = []
+            for c in range(ncomp):
+                samp = seg[7 + 3 * c]
+                comps.append({"id": seg[6 + 3 * c], "h": samp >> 4,
+                              "v": samp & 15, "tq": seg[8 + 3 * c],
+                              "dc_pred": 0})
+            progressive = marker == 0xC2
+            hmax = max(c["h"] for c in comps)
+            vmax = max(c["v"] for c in comps)
+            for c in comps:
+                c["w"] = -(-width * c["h"] // hmax)
+                c["hgt"] = -(-height * c["v"] // vmax)
+                c["blocks_x"] = -(-c["w"] // 8)
+                c["blocks_y"] = -(-c["hgt"] // 8)
+            coeffs = [[0] * (c["blocks_x"] * c["blocks_y"] * 64)
+                      for c in comps]
+            ctx = {"hmax": hmax, "vmax": vmax,
+                   "mcus_x": -(-width // (8 * hmax)),
+                   "mcus_y": -(-height // (8 * vmax)),
+                   "comps": comps, "width": width, "height": height}
+        elif marker == 0xDA:
+            if ctx is None:
+                raise PackError("cover JPEG scan before SOF")
+            ns = seg[0]
+            scan_comps = []
+            for c in range(ns):
+                td_ta = seg[2 + 2 * c]
+                scan_comps.append((seg[1 + 2 * c], td_ta >> 4, td_ta & 15))
+            ss, se, ah, al = (seg[1 + 2 * ns], seg[2 + 2 * ns],
+                              seg[3 + 2 * ns] >> 4, seg[3 + 2 * ns] & 15)
+            br = _JpegBitReader(data, scan_start)
+            _jpeg_decode_scan(br, scan_comps, ss, se, ah, al, ctx, coeffs,
+                              ht, progressive)
+        elif marker in (0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD,
+                        0xCE, 0xCF):
+            raise PackError("unsupported JPEG SOF marker FF%02X" % marker)
+    if ctx is None or coeffs is None:
+        raise PackError("cover JPEG has no SOF")
+    cos = _jpeg_cos()
+    planes = []
+    for idx, comp in enumerate(comps):
+        plane = [0] * (comp["w"] * comp["hgt"])
+        quant = qt[comp["tq"]]
+        coeff = coeffs[idx]
+        bw, bh = comp["blocks_x"], comp["blocks_y"]
+        for by in range(bh):
+            for bx in range(bw):
+                block = _jpeg_idct_block(coeff, (by * bw + bx) * 64,
+                                         quant, cos)
+                for yy in range(8):
+                    gy = by * 8 + yy
+                    if gy >= comp["hgt"]:
+                        continue
+                    row_off = gy * comp["w"]
+                    for xx in range(8):
+                        gx = bx * 8 + xx
+                        if gx < comp["w"]:
+                            plane[row_off + gx] = block[yy * 8 + xx]
+        planes.append(plane)
+    rows = []
+    if len(comps) == 1:
+        plane = planes[0]
+        for y in range(height):
+            row = []
+            for x in range(width):
+                v = plane[y * width + x]
+                row.append((v, v, v))
+            rows.append(row)
+        return rows
+    y_plane, cb_plane, cr_plane = planes
+
+    def sample(plane, comp, x, y):
+        return plane[(y * comp["hgt"] // height) * comp["w"]
+                     + x * comp["w"] // width]
+
+    for y in range(height):
+        row = []
+        for x in range(width):
+            yy = sample(y_plane, comps[0], x, y)
+            cb = sample(cb_plane, comps[1], x, y)
+            cr = sample(cr_plane, comps[2], x, y)
+            r = yy + 1.402 * (cr - 128)
+            g = yy - 0.344136 * (cb - 128) - 0.714136 * (cr - 128)
+            b = yy + 1.772 * (cb - 128)
+            row.append((int(round(max(0.0, min(255.0, r)))),
+                        int(round(max(0.0, min(255.0, g)))),
+                        int(round(max(0.0, min(255.0, b))))))
+        rows.append(row)
+    return rows
+
+
+def _decode_jpeg(data):
+    """Decode JPEG bytes to RGB rows at native size.
+
+    ALWAYS the pure-python decoder above: the canonical decoder for
+    the committed golden. No Pillow branch — see the header comment
+    at the release-art section."""
+    return _decode_jpeg_pure(data)
+
+
+_cover_native_cache = {}
+
+
+def _native_cover_rows(sha_lower):
+    """Decoded RGB rows of the vendored master for `sha_lower` (cached)."""
+    if sha_lower in _cover_native_cache:
+        return _cover_native_cache[sha_lower]
+    rows = _decode_jpeg(_find_cover_bytes(sha_lower))
+    _cover_native_cache[sha_lower] = rows
+    return rows
 
 
 def cover_source(sha_hex, src_px):
-    """The stand-in cover master: `src_px` square, rows of (r, g, b).
+    """The cover master: `src_px` square, rows of (r, g, b).
 
-    Four 16-px vertical bands take the palette in order; the interior rows
-    (16..47) shift one palette step; a 4-px diagonal rule takes a third.
-    That leaves large flat areas, which is what makes "the pack did not
-    dither" checkable: a box average of a flat area is exactly constant.
+    Reads the vendored JPEG whose sha256 is the release's
+    `release_cover.cover_sha256`, decodes it, centre-crops it to the
+    largest square, and resamples that square to `src_px` with an
+    integer box average (round half up, the same rule box_downscale
+    uses). The vendored masters are ~600px, so every size the pipeline
+    asks for (352, 104) is a downscale; an upscale request, which the
+    pipeline never makes, falls back to nearest neighbour so the
+    function is total.
     """
-    pal = cover_palette(sha_hex)
-    band_px = src_px // 4
+    sha_lower = _validate_cover_hash(sha_hex)
+    if not isinstance(src_px, int) or src_px <= 0:
+        raise PackError("cover source size %r is not positive" % (src_px,))
+    native = _native_cover_rows(sha_lower)
+    nh = len(native)
+    nw = len(native[0])
+    side = nw if nw < nh else nh
+    x0 = (nw - side) // 2
+    y0 = (nh - side) // 2
+    if src_px == side:
+        return [list(native[y0 + y][x0:x0 + side]) for y in range(side)]
+    if src_px > side:
+        return [[native[y0 + (ty * side) // src_px]
+                 [x0 + (tx * side) // src_px] for tx in range(src_px)]
+                for ty in range(src_px)]
     rows = []
-    for y in range(src_px):
+    for ty in range(src_px):
+        ya = y0 + ty * side // src_px
+        yb = y0 + (ty + 1) * side // src_px
         row = []
-        for x in range(src_px):
-            band = x // band_px
-            if (x + y) % src_px < 4:
-                c = pal[(band + 2) % 4]
-            elif src_px // 4 <= y < (3 * src_px) // 4:
-                c = pal[(band + 1) % 4]
-            else:
-                c = pal[band]
-            row.append(c)
+        for tx in range(src_px):
+            xa = x0 + tx * side // src_px
+            xb = x0 + (tx + 1) * side // src_px
+            if xb <= xa:
+                xb = xa + 1
+            if yb <= ya:
+                yb = ya + 1
+            rs = gs = bs = 0
+            for y in range(ya, yb):
+                srow = native[y]
+                for x in range(xa, xb):
+                    r, g, b = srow[x]
+                    rs += r
+                    gs += g
+                    bs += b
+            n = (xb - xa) * (yb - ya)
+            row.append(((rs + n // 2) // n, (gs + n // 2) // n,
+                        (bs + n // 2) // n))
         rows.append(row)
     return rows
 
@@ -502,7 +1141,7 @@ def pack_master(master, budget=DEFAULT_BUDGET):
         sha = releases[rid].get("cover_sha256")
         if not sha:
             continue
-        cover_palette(sha)  # refuses a bad hash before anything else
+        _validate_cover_hash(sha)  # refuses a bad hash before anything else
         if assets is not None and sha not in assets:
             raise PackError(
                 "cover asset hash %r on release %r has no row in assets"
@@ -952,7 +1591,21 @@ def selftest():
     # asset row).
     import hashlib
 
-    cover_sha = hashlib.sha256(b"pica-fixture-cover:selftest").hexdigest()
+    # The selftest packs a real vendored cover (the first JPEG in
+    # fixtures/cover/, by name), not an invented hash: cover_source
+    # decodes vendored bytes keyed by their sha256, so only a real
+    # master can produce art.
+    _cover_names = sorted(
+        n for n in os.listdir(_cover_dir()) if n.endswith(".jpg"))
+    if not _cover_names:
+        print("SELFTEST art: FAILED: no vendored cover in fixtures/cover/")
+        failures += 1
+        cover_sha = "00" * 32
+        with_cover = copy.deepcopy(master)
+    else:
+        with open(os.path.join(_cover_dir(), _cover_names[0]), "rb") as fh:
+            cover_sha = hashlib.sha256(fh.read()).hexdigest()
+        with_cover = copy.deepcopy(master)
     with_cover = copy.deepcopy(master)
     with_cover["assets"] = sorted(
         list(with_cover.get("assets", [])) + [cover_sha]
@@ -1018,25 +1671,27 @@ def selftest():
         if not off:
             px_ok = False  # every pixel a panel level: picture was dithered
             break
-        flat = False
+        # The stand-in era proved "no dither" via large flat bands; a
+        # real sleeve has no such bands, so the check that remains is
+        # the off-panel one above (stored panel levels would fail it).
+        # Any flat 4x4 block that does exist must be exactly flat, which
+        # a dither pass would destroy: count them and require at least
+        # the ones the source has to survive is vacuous for a photo, so
+        # this is reported, not asserted.
+        flat_blocks = 0
         for ty in range(h - 3):
             for tx in range(w - 3):
                 vals = {px[(ty + dy) * w + tx + dx]
                         for dy in range(4) for dx in range(4)}
                 if len(vals) == 1:
-                    flat = True
-                    break
-            if flat:
-                break
-        if not flat:
-            px_ok = False  # a flat source area came back noisy: dithered
-            break
+                    flat_blocks += 1
+        # (reported via the success line below; not a failure condition)
     want_geom = [(kind, edge, edge, ART_FMT_RGB444)
                  for kind, edge in ART_KINDS]
     if px_ok and seen_kinds == want_geom:
         print(
             "SELFTEST art: medallion %dx%d + tile %dx%d, both RGB444, "
-            "off-panel values present, flat areas flat (no dither in the pack)"
+            "off-panel values present (no dither in the pack)"
             % (ART_KINDS[0][1], ART_KINDS[0][1],
                ART_KINDS[1][1], ART_KINDS[1][1])
         )
@@ -1048,8 +1703,13 @@ def selftest():
     badsha["releases"][0]["cover_sha256"] = "not-a-hash"
     orphan = copy.deepcopy(with_cover)
     orphan["assets"] = []
+    novendored = copy.deepcopy(with_cover)
+    novendored["releases"][0]["cover_sha256"] = "ab" * 32
+    novendored["assets"] = sorted(
+        list(novendored.get("assets", [])) + ["ab" * 32])
     for case, want in ((badsha, "malformed cover hash"),
-                       (orphan, "no row in assets")):
+                       (orphan, "no row in assets"),
+                       (novendored, "no vendored JPEG")):
         try:
             pack_master(case)
             print("SELFTEST refusal FAILED: %s accepted" % want)

@@ -13,8 +13,9 @@ the core names).
 It then does the same for the shipped catalog (fixtures/catalog.seed.pack):
 every release carries two art entries (176x176 MEDALLION, 52x52 TILE) and no
 record carries art at all, the two pack runs hash equal, and the stored pixels
-equal §13.4 reimplemented here in integer Python from the release's
-content address — which is what proves the pack did not dither, stored RGB444
+equal §13.4's box_downscale + quantise444 reimplemented here in integer
+Python over picapack.cover_source's decoded vendored JPEG — which is what
+proves the pack did not dither, stored RGB444
 rather than panel levels, and did not derive either size from the other. Every
 record carries exactly one AUDIO frame naming a NON-ZERO content-addressed
 asset id, and the counts, the ids and the (codec, channels, rate) census are
@@ -72,27 +73,29 @@ AUDIO_CHANNELS_MONO, AUDIO_CHANNELS_STEREO = 1, 2
 AUDIO_FIXTURE_RATE = 44100  # bare Hz, never kHz
 
 
-def cover_palette(sha_hex):
-    d = bytes.fromhex(sha_hex)
-    return [(d[3 * i], d[3 * i + 1], d[3 * i + 2]) for i in range(4)]
+# cover_source is a JPEG decoder (picapack.cover_source): it decodes
+# the vendored bytes keyed by sha256. It is imported, not reimplemented
+# here — a second JPEG decoder in this file would be a same-author
+# copy, not an independent oracle, and 400 lines of duplicated entropy
+# code would drift. The independence that matters for the dither gate
+# is in box_downscale + quantise444 below, which ARE reimplemented
+# here (see the header comment). The decoder is pinned independently
+# by tools/picapack/test_cover_source.py: PINNED_104 digests for all
+# ten masters (validated against Pillow's libjpeg at authoring time)
+# plus, below, SeededArtTest's comparison of a repack against the
+# committed catalog.seed.pack — so a decoder change fails there even
+# though this file's pixel oracle shares the decoder.
+import importlib.util as _ilu
 
 
-def cover_source(sha_hex, src_px):
-    pal = cover_palette(sha_hex)
-    band_px = src_px // 4
-    rows = []
-    for y in range(src_px):
-        row = []
-        for x in range(src_px):
-            band = x // band_px
-            if (x + y) % src_px < 4:
-                row.append(pal[(band + 2) % 4])
-            elif src_px // 4 <= y < (3 * src_px) // 4:
-                row.append(pal[(band + 1) % 4])
-            else:
-                row.append(pal[band])
-        rows.append(row)
-    return rows
+def _load_picapack_cover_source():
+    spec = _ilu.spec_from_file_location("picapack_for_test", PACKER)
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.cover_source
+
+
+cover_source = _load_picapack_cover_source()
 
 
 def box_downscale(src, dst_px):

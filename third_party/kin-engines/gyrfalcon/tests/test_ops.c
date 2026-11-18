@@ -518,13 +518,16 @@ static void test_classification(void) {
    * of which was a refusal with a reason until the store existed; no opcode,
    * argument order or width moved, and `text` was already supported (it now
    * also resolves a committed atlas before the built-in face). */
-  CHECK(supported == 35,
-        "exactly thirty-five opcodes are drawable: end_frame, clear, "
+  /* 35 -> 37 when text_styled (0xC3) and palette_set (0xC4) gave a p5-shaped
+   * call site alignment and 8-bit palette slots without changing `text` (0x06).
+   * The styled run calls the SAME c_text verb; the palette is frame state. */
+  CHECK(supported == 37,
+        "exactly thirty-seven opcodes are drawable: end_frame, clear, "
         "fill_rect, round_rect, circle, line, text, blit, triangle, cd_disc, "
         "clip, clip_reset, blend_mode, transform, transform_reset, push, pop, "
         "fill, no_fill, stroke, no_stroke, ring, arc, ellipse, polygon, curve, "
         "pen_alpha, pen_rect, pen_disc, pen_rgb888, res_declare, res_chunk, "
-        "res_commit, res_evict, font_face");
+        "res_commit, res_evict, font_face, text_styled, palette_set");
 
   /* Reverse direction: nothing is classified that the table does not define.
    * 0xFF is a legal opcode value the table must NOT contain. */
@@ -589,10 +592,11 @@ static void test_resource_wire_is_frozen(void) {
   gfx_op_writer w;
   size_t i;
 
-  CHECK(gfx_op_layout_count() == 40,
-        "the table has the 39 rows 001614e generated plus the ONE additive op "
-        "added since (text_angle, 0xC2): nothing existing was added, removed or "
-        "renumbered, so a budget change still cannot buy itself a wire change");
+  CHECK(gfx_op_layout_count() == 42,
+        "the table has the 39 rows 001614e generated plus the THREE additive "
+        "ops since (text_angle 0xC2, text_styled 0xC3, palette_set 0xC4): "
+        "nothing existing was added, removed or renumbered, so a budget change "
+        "still cannot buy itself a wire change");
   for (i = 0U; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     const gfx_op_layout *layout = gfx_op_layout_find(rows[i].opcode);
     CHECK(layout != NULL, "the resource row is in the table");
@@ -742,15 +746,18 @@ static void test_text_angle_is_named_skip(void) {
   CHECK(result.stats.gfx_ops == plain.stats.gfx_ops,
         "and it costs the engine nothing: the op count matches the control");
 
-  /* 5. Nothing above 0x84 but this one: the extension range stayed sparse. */
+  /* 5. Nothing above 0x84 but the named extension ops. */
   for (i = 0U; i < gfx_op_layout_count(); ++i) {
     const gfx_op_layout *row = gfx_op_layout_at(i);
     CHECK(row == NULL || row->opcode <= (uint8_t)GFX_OP_FONT_FACE ||
               row->opcode == (uint8_t)GFX_OP_INPUT_DESC ||
               row->opcode == (uint8_t)GFX_OP_INPUT_STATE ||
-              row->opcode == (uint8_t)GFX_OP_TEXT_ANGLE,
+              row->opcode == (uint8_t)GFX_OP_TEXT_ANGLE ||
+              row->opcode == (uint8_t)GFX_OP_TEXT_STYLED ||
+              row->opcode == (uint8_t)GFX_OP_PALETTE_SET,
           "the only opcodes above font_face are the extension ops the table "
-          "names: input_desc, input_state and text_angle");
+          "names: input_desc, input_state, text_angle, text_styled and "
+          "palette_set");
   }
 }
 

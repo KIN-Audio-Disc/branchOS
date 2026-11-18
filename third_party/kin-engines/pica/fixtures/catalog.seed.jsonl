@@ -19,25 +19,25 @@
 {"row": {"id": 147, "iswc": null, "title": "Never Going Back Again"}, "table": "work"}
 {"row": {"id": 187, "iswc": null, "title": "Jazz (We've Got)"}, "table": "work"}
 {"row": {"id": 193, "iswc": null, "title": "It's Not Up To You"}, "table": "work"}
+{"row": {"bytes": 104490, "path": "fixtures/cover/the-low-end-theory.jpg", "sha256": "07946cbdf1eb6f9e6d0e2b2617c4ca902136e72998a6e1058d11e90061bf20ad"}, "table": "asset"}
 {"row": {"bytes": 5584814, "path": "fixtures/audio/mp3/2a7500a0cb95bed4a45604662e5c45e483195703cea9856ce68bde8834d3dbc8.mp3", "sha256": "2a7500a0cb95bed4a45604662e5c45e483195703cea9856ce68bde8834d3dbc8"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/bitches-brew.jpg", "sha256": "2b06cc545ebaa239e183ed944586795d79fbe1f6de6e231329b03153fa274041"}, "table": "asset"}
+{"row": {"bytes": 103051, "path": "fixtures/cover/remain-in-light.jpg", "sha256": "45a935a68cb8f00f701036199c0a683dd988af52b4b6b5d0ca9e4df542510d16"}, "table": "asset"}
 {"row": {"bytes": 4115688, "path": "fixtures/audio/mp3/4b0be4e1cfd195d5d1814d815b49f085043bcb853e97d373a1edf0eb8aaf8935.mp3", "sha256": "4b0be4e1cfd195d5d1814d815b49f085043bcb853e97d373a1edf0eb8aaf8935"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/the-low-end-theory.jpg", "sha256": "524594e8235a9484673a50703d1273d40b11ff3f983806bc6514580fa5e2f752"}, "table": "asset"}
+{"row": {"bytes": 140687, "path": "fixtures/cover/innervisions.jpg", "sha256": "566be8bf678d5a3eeae7dc2d7e210a1bed22278a316f86eb9a5bd2e8ad09505b"}, "table": "asset"}
 {"row": {"bytes": 4864253, "path": "fixtures/audio/mp3/569d7d14cae19d3aecf5776cdb02167e44a1c38bf85b41b01e8a64d1f5a55dc3.mp3", "sha256": "569d7d14cae19d3aecf5776cdb02167e44a1c38bf85b41b01e8a64d1f5a55dc3"}, "table": "asset"}
 {"row": {"bytes": 4946272, "path": "fixtures/audio/mp3/5900eee7e227883fb72abb3747bd1a58c5c2fa9aaf9837cd5c64eb926e3c6171.mp3", "sha256": "5900eee7e227883fb72abb3747bd1a58c5c2fa9aaf9837cd5c64eb926e3c6171"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/ok-computer.jpg", "sha256": "6bbfa7a04c9c6b330b13504b5fd3b345f1f45046e126b9ae9375aa271f279b77"}, "table": "asset"}
+{"row": {"bytes": 81380, "path": "fixtures/cover/a-love-supreme.jpg", "sha256": "5add1800efe46374edc3cc7593a0a074d04196e5c797e8dd4e111bfa0528bfc9"}, "table": "asset"}
+{"row": {"bytes": 104936, "path": "fixtures/cover/ok-computer.jpg", "sha256": "5ddc563b2f8d64c1c2d9010b5b639c3989327ebfe6daa2bdfa0c5f31af0505be"}, "table": "asset"}
+{"row": {"bytes": 49854, "path": "fixtures/cover/dummy.jpg", "sha256": "63ae1b05ed1598dedf5facda33c0399f13de1ea72c1b6485ed45d0d4ed809020"}, "table": "asset"}
+{"row": {"bytes": 55503, "path": "fixtures/cover/rumours.jpg", "sha256": "7e68677609f38daf29369ea731d3e5ced408829721b751b43056f362945ce667"}, "table": "asset"}
 {"row": {"bytes": 13461255, "path": "fixtures/audio/mp3/83c730427c604769178f341a9a6ae3d00956d52d46e908769c5a7a3e661f8391.mp3", "sha256": "83c730427c604769178f341a9a6ae3d00956d52d46e908769c5a7a3e661f8391"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/innervisions.jpg", "sha256": "84935c74b5509af3f1079b6fb17768049640037d5668f1f4a2b3483b451ebe31"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/dummy.jpg", "sha256": "93d06787dd01e2866ecff3cb0510f2b59defadec6a49144d1694b3a2a1b8d124"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/vespertine.jpg", "sha256": "a4a3817bc33b48daf5de3ff5e46c6a5335b2f6aebfc01c398a74a7361059dc87"}, "table": "asset"}
 {"row": {"bytes": 2109902, "path": "fixtures/audio/mp3/b2e7330a1d44c60b8192af1b584675b0e734e798670b35f9e765ee30cb7115ba.mp3", "sha256": "b2e7330a1d44c60b8192af1b584675b0e734e798670b35f9e765ee30cb7115ba"}, "table": "asset"}
 {"row": {"bytes": 7407116, "path": "fixtures/audio/mp3/b4cb8d142a11cd0530d97de0102f9ea485bad0ee40200076b50d982e1456ee94.mp3", "sha256": "b4cb8d142a11cd0530d97de0102f9ea485bad0ee40200076b50d982e1456ee94"}, "table": "asset"}
+{"row": {"bytes": 149525, "path": "fixtures/cover/vespertine.jpg", "sha256": "beec76f1ff4feb338350fbbceee6d4bfb6119217d5226b95f8083c6b80c0dd60"}, "table": "asset"}
 {"row": {"bytes": 4558724, "path": "fixtures/audio/mp3/c30010a162356292b66a7d3e52815d2fa883d5da565ab99986c15a044e5eeab9.mp3", "sha256": "c30010a162356292b66a7d3e52815d2fa883d5da565ab99986c15a044e5eeab9"}, "table": "asset"}
 {"row": {"bytes": 6282388, "path": "fixtures/audio/mp3/c9fde6c404232bcc2eb6d9db1172a88a4611dbe5c75683c7f2b227db9988d927.mp3", "sha256": "c9fde6c404232bcc2eb6d9db1172a88a4611dbe5c75683c7f2b227db9988d927"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/remain-in-light.jpg", "sha256": "d08ba03265b21dae08394429fb84d05120c868b0b4f9a2fb6b2180a7f5c304c9"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/a-love-supreme.jpg", "sha256": "d3134fb819e3b5cd2ad134ba47fd61b8f12b2d6e90206e549d57db396a7d2cfb"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/rumours.jpg", "sha256": "d754a9dd904f6e2885467249f8baa24b4e0d74de2bc75b4532cfee8950a1dc84"}, "table": "asset"}
-{"row": {"bytes": 0, "path": "fixture/cover/london-calling.jpg", "sha256": "e7bb9470e80b22789ddd579b326ae363710ef0fe1bc68496b8749a85acf44444"}, "table": "asset"}
+{"row": {"bytes": 143727, "path": "fixtures/cover/london-calling.jpg", "sha256": "dd2997815357c03e3874e6096c0908f4491fa6116fd9f977230c03a0bd547520"}, "table": "asset"}
+{"row": {"bytes": 127655, "path": "fixtures/cover/bitches-brew.jpg", "sha256": "ee9be6a17da6fe6e98d23336a63fdab48cb060eeda3eca1476c098b7d98344af"}, "table": "asset"}
 {"row": {"bytes": 3353330, "path": "fixtures/audio/mp3/f4adc0942f9dd65360518a74d764e78d9a6cec8ef83118b32de3b0a2f3962dd6.mp3", "sha256": "f4adc0942f9dd65360518a74d764e78d9a6cec8ef83118b32de3b0a2f3962dd6"}, "table": "asset"}
 {"row": {"name": "abstract"}, "table": "tag"}
 {"row": {"name": "alternative rock"}, "table": "tag"}
@@ -124,16 +124,16 @@
 {"row": {"id": 149, "recording_id": 149, "release_id": 16, "track_no": 3}, "table": "release_track"}
 {"row": {"id": 189, "recording_id": 189, "release_id": 18, "track_no": 11}, "table": "release_track"}
 {"row": {"id": 195, "recording_id": 195, "release_id": 19, "track_no": 3}, "table": "release_track"}
-{"row": {"cover_sha256": "d3134fb819e3b5cd2ad134ba47fd61b8f12b2d6e90206e549d57db396a7d2cfb", "release_id": 1}, "table": "release_cover"}
-{"row": {"cover_sha256": "2b06cc545ebaa239e183ed944586795d79fbe1f6de6e231329b03153fa274041", "release_id": 3}, "table": "release_cover"}
-{"row": {"cover_sha256": "93d06787dd01e2866ecff3cb0510f2b59defadec6a49144d1694b3a2a1b8d124", "release_id": 6}, "table": "release_cover"}
-{"row": {"cover_sha256": "84935c74b5509af3f1079b6fb17768049640037d5668f1f4a2b3483b451ebe31", "release_id": 9}, "table": "release_cover"}
-{"row": {"cover_sha256": "e7bb9470e80b22789ddd579b326ae363710ef0fe1bc68496b8749a85acf44444", "release_id": 11}, "table": "release_cover"}
-{"row": {"cover_sha256": "6bbfa7a04c9c6b330b13504b5fd3b345f1f45046e126b9ae9375aa271f279b77", "release_id": 13}, "table": "release_cover"}
-{"row": {"cover_sha256": "d08ba03265b21dae08394429fb84d05120c868b0b4f9a2fb6b2180a7f5c304c9", "release_id": 15}, "table": "release_cover"}
-{"row": {"cover_sha256": "d754a9dd904f6e2885467249f8baa24b4e0d74de2bc75b4532cfee8950a1dc84", "release_id": 16}, "table": "release_cover"}
-{"row": {"cover_sha256": "524594e8235a9484673a50703d1273d40b11ff3f983806bc6514580fa5e2f752", "release_id": 18}, "table": "release_cover"}
-{"row": {"cover_sha256": "a4a3817bc33b48daf5de3ff5e46c6a5335b2f6aebfc01c398a74a7361059dc87", "release_id": 19}, "table": "release_cover"}
+{"row": {"cover_sha256": "5add1800efe46374edc3cc7593a0a074d04196e5c797e8dd4e111bfa0528bfc9", "release_id": 1}, "table": "release_cover"}
+{"row": {"cover_sha256": "ee9be6a17da6fe6e98d23336a63fdab48cb060eeda3eca1476c098b7d98344af", "release_id": 3}, "table": "release_cover"}
+{"row": {"cover_sha256": "63ae1b05ed1598dedf5facda33c0399f13de1ea72c1b6485ed45d0d4ed809020", "release_id": 6}, "table": "release_cover"}
+{"row": {"cover_sha256": "566be8bf678d5a3eeae7dc2d7e210a1bed22278a316f86eb9a5bd2e8ad09505b", "release_id": 9}, "table": "release_cover"}
+{"row": {"cover_sha256": "dd2997815357c03e3874e6096c0908f4491fa6116fd9f977230c03a0bd547520", "release_id": 11}, "table": "release_cover"}
+{"row": {"cover_sha256": "5ddc563b2f8d64c1c2d9010b5b639c3989327ebfe6daa2bdfa0c5f31af0505be", "release_id": 13}, "table": "release_cover"}
+{"row": {"cover_sha256": "45a935a68cb8f00f701036199c0a683dd988af52b4b6b5d0ca9e4df542510d16", "release_id": 15}, "table": "release_cover"}
+{"row": {"cover_sha256": "7e68677609f38daf29369ea731d3e5ced408829721b751b43056f362945ce667", "release_id": 16}, "table": "release_cover"}
+{"row": {"cover_sha256": "07946cbdf1eb6f9e6d0e2b2617c4ca902136e72998a6e1058d11e90061bf20ad", "release_id": 18}, "table": "release_cover"}
+{"row": {"cover_sha256": "beec76f1ff4feb338350fbbceee6d4bfb6119217d5226b95f8083c6b80c0dd60", "release_id": 19}, "table": "release_cover"}
 {"row": {"recording_id": 1, "tag": "free jazz"}, "table": "recording_tag"}
 {"row": {"recording_id": 1, "tag": "hard bop"}, "table": "recording_tag"}
 {"row": {"recording_id": 1, "tag": "jazz"}, "table": "recording_tag"}

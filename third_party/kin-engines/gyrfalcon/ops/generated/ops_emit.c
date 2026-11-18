@@ -674,3 +674,52 @@ int gfx_emit_text_angle(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t fon
   return GFX_OP_OK;
 }
 
+int gfx_emit_text_styled(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint8_t align, uint8_t slot, uint16_t colour, uint8_t len, const uint8_t *utf8) {
+  uint8_t *p;
+  size_t blob = 0U;
+  size_t i;
+
+  blob = (size_t)len * 1U;
+  if (blob != 0U && utf8 == NULL) {
+    return GFX_OP_BAD_ARG;
+  }
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_TEXT_STYLED_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_TEXT_STYLED;
+  gfxi_put_i16(p + 1U + 0U, x);
+  gfxi_put_i16(p + 1U + 2U, y);
+  gfxi_put_u8(p + 1U + 4U, font);
+  gfxi_put_u8(p + 1U + 5U, size);
+  gfxi_put_u8(p + 1U + 6U, align);
+  gfxi_put_u8(p + 1U + 7U, slot);
+  gfxi_put_u16(p + 1U + 8U, colour);
+  gfxi_put_u8(p + 1U + 10U, len);
+  for (i = 0U; i < blob; ++i) {
+    p[1U + GFX_OP_TEXT_STYLED_PAYLOAD + i] = utf8[i];
+  }
+  return GFX_OP_OK;
+}
+
+int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2, uint8_t b2) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_PALETTE_SET_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_PALETTE_SET;
+  gfxi_put_u8(p + 1U + 0U, r0);
+  gfxi_put_u8(p + 1U + 1U, g0);
+  gfxi_put_u8(p + 1U + 2U, b0);
+  gfxi_put_u8(p + 1U + 3U, r1);
+  gfxi_put_u8(p + 1U + 4U, g1);
+  gfxi_put_u8(p + 1U + 5U, b1);
+  gfxi_put_u8(p + 1U + 6U, r2);
+  gfxi_put_u8(p + 1U + 7U, g2);
+  gfxi_put_u8(p + 1U + 8U, b2);
+  return GFX_OP_OK;
+}
+

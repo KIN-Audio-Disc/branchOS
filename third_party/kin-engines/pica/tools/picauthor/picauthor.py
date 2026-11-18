@@ -348,12 +348,30 @@ def primary_image_uri(data):
 
 
 def fixture_cover_sha256(uri):
-    """Stand-in content key for a cover: keyed on the recorded image URI
-    (same fixture-hash convention as fixture audio). Replaced, with bytes
-    and path, when real art binaries are vendored (SEEDING.md)."""
+    """Stand-in content key for a cover with no vendored JPEG.
+
+    Keyed on the recorded image URI (the fixture-hash convention). Used
+    only where fixtures/cover/<slug>.jpg does not exist: the shipped
+    ten have real vendored bytes and never take this path (see
+    vendored_cover)."""
     return hashlib.sha256(
         ("pica-fixture-cover:" + uri).encode("utf-8")
     ).hexdigest()
+
+
+def vendored_cover(slug):
+    """(sha256, bytes, path) for a vendored cover, or None if absent.
+
+    The hash is the sha256 of the JPEG bytes themselves, exactly as
+    picapack.cover_source keys them: release_cover.cover_sha256 names
+    real bytes, not a URI."""
+    path = os.path.join(PICA_ROOT, "fixtures", "cover", slug + ".jpg")
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return (hashlib.sha256(data).hexdigest(), len(data),
+            "fixtures/cover/%s.jpg" % slug)
 
 
 def split_shares(n):
@@ -580,11 +598,16 @@ def seed_release(conn, data, cover_slug=None):
         uri = primary_image_uri(data)
         if uri is not None:
             slug = cover_slug or ("discogs-%d" % discogs_id)
-            sha = fixture_cover_sha256(uri)
+            vendored = vendored_cover(slug)
+            if vendored is not None:
+                sha, nbytes, asset_path = vendored
+            else:
+                sha = fixture_cover_sha256(uri)
+                nbytes, asset_path = 0, "fixture/cover/%s.jpg" % slug
             conn.execute(
                 "INSERT OR IGNORE INTO asset (sha256, path, bytes)"
                 " VALUES (?, ?, ?)",
-                (sha, "fixture/cover/%s.jpg" % slug, 0),
+                (sha, asset_path, nbytes),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO release_cover"
@@ -1846,7 +1869,10 @@ def selftest():
         sdb = os.path.join(td, "synth.db")
         sconn = connect(sdb)
         migrate(sconn)
-        seed_release(sconn, synth, cover_slug="synth-test")
+        # cover_slug names a vendored JPEG (dummy), so the cover asset
+        # is the real bytes' hash, not a stand-in: pack_master must be
+        # able to decode it, which is the positive art case below.
+        seed_release(sconn, synth, cover_slug="dummy")
         upc = sconn.execute(
             "SELECT upc FROM release").fetchone()["upc"]
         check(upc == "012345678905",
@@ -1868,9 +1894,9 @@ def selftest():
         cov = sconn.execute(
             "SELECT c.cover_sha256, a.path, a.bytes FROM release_cover c"
             " JOIN asset a ON a.sha256 = c.cover_sha256").fetchone()
-        check(cov is not None and cov["path"].endswith("synth-test.jpg")
-              and cov["bytes"] == 0,
-              "map: cover stand-in asset linked",
+        check(cov is not None and cov["path"].endswith("dummy.jpg")
+              and cov["bytes"] > 0,
+              "map: vendored cover asset linked",
               "map: cover link wrong: %r" % (cov,))
         nrt = sconn.execute(
             "SELECT COUNT(*) AS n FROM release_track").fetchone()["n"]
@@ -1911,7 +1937,7 @@ def selftest():
                     if 0x0009 in ids]
         check(len(entries) == 1 and got == want and undithered
               and with_art == [],
-              "map: cover stand-in -> %d art entry (%dx%d + %dx%d RGB444, "
+              "map: vendored cover -> %d art entry (%dx%d + %dx%d RGB444, "
               "not panel levels) shared by %d record(s)"
               % (len(entries), pp.ART_KINDS[0][1], pp.ART_KINDS[0][1],
                  pp.ART_KINDS[1][1], pp.ART_KINDS[1][1], nrt),
@@ -1923,7 +1949,7 @@ def selftest():
         with open(os.path.join(td, "s1.jsonl"), "rb") as fh:
             syn1 = fh.read()
         sconn = connect(sdb)
-        seed_release(sconn, synth, cover_slug="synth-test")
+        seed_release(sconn, synth, cover_slug="dummy")
         export_jsonl(sconn, os.path.join(td, "s2.jsonl"))
         sconn.close()
         with open(os.path.join(td, "s2.jsonl"), "rb") as fh:

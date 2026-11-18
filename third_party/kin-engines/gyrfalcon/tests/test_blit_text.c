@@ -53,6 +53,7 @@
 #include "gate.h"
 #include "gyrfalcon_color.h"
 #include "gyrfalcon_internal.h"
+#include "gyrfalcon_ops.h"
 
 static uint8_t g_work[LK_COLOR_WORK_BYTES];
 static uint8_t g_fb[LK_COLOR_FB_BYTES];
@@ -232,6 +233,104 @@ static int a8_expect_ch(int d, int s, int a) {
 
 static int a8_expect_alpha(int paint_alpha, int cov) {
   return (paint_alpha * cov + 127) / 255;
+}
+
+/* ---- 8. text_styled (0xC3) + palette_set (0xC4) ------------------------
+ *
+ * No frozen whole-frame golden: the claim is three pixel identities against
+ * the SAME c_text verb the legacy text op calls. A palette slot must paint
+ * the exact 8-bit token, a slot past the palette must use the 565 payload,
+ * and RIGHT must land the run six pixels per cell to the left of x. Each is
+ * checked in the work buffer, so a wrong colour or origin cannot hide in a
+ * hash. */
+static uint8_t g_ops_frame[512];
+static size_t g_ops_len;
+
+static void fresh_work(lk_ccanvas *c, uint8_t *work) {
+  for (size_t i = 0; i < LK_COLOR_WORK_BYTES; ++i)
+    work[i] = 0;
+  c_init(c, work, NULL, LK_COLOR_W, LK_COLOR_H);
+}
+
+static void styled_frame(uint8_t slot, uint8_t align, int x, uint16_t colour,
+                         const char *s, uint8_t n) {
+  gfx_op_writer w;
+  CHECK(gfx_op_begin(&w, g_ops_frame, sizeof(g_ops_frame), 1U) == GFX_OP_OK,
+        "the styled frame opens");
+  CHECK(gfx_emit_palette_set(&w, 1U, 2U, 3U, 4U, 5U, 6U, 80U, 140U,
+                             255U) == GFX_OP_OK,
+        "three generic palette slots emitted, with the accent in slot 2");
+  CHECK(gfx_emit_text_styled(&w, (int16_t)x, 40, 0U, 1U, align, slot, colour,
+                             n, (const uint8_t *)s) == GFX_OP_OK,
+        "the styled run emitted with the table's field order");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the styled frame closes");
+  g_ops_len = gfx_op_frame_len(&w);
+}
+
+static gfx_exec_result run_styled(lk_ccanvas *c) {
+  return gfx_exec_frame(c, g_ops_frame, g_ops_len);
+}
+
+static void test_styled_text_ops(void) {
+  lk_ccanvas via_ops;
+  lk_ccanvas direct;
+  gfx_exec_result r;
+  const lk_rgba accent = {80U, 140U, 255U, 255U};
+  const lk_rgba payload = {10U, 20U, 30U, 255U};
+  const lk_rgba none = {0U, 0U, 0U, 0U};
+  uint16_t word = gfx_rgb565_from_rgba(payload);
+  lk_rgba widened = gfx_rgb565_to_rgba(word);
+
+  CHECK((unsigned)GFX_OP_TEXT_STYLED == 0xC3U &&
+            (unsigned)GFX_OP_TEXT_STYLED_PAYLOAD == 11U &&
+            (unsigned)GFX_OP_PALETTE_SET == 0xC4U &&
+            (unsigned)GFX_OP_PALETTE_SET_PAYLOAD == 9U,
+        "the two new ops are the next additive opcodes with 11+len and 9 "
+        "payload bytes");
+  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_STYLED) == 1 &&
+            gfx_op_supported((uint8_t)GFX_OP_PALETTE_SET) == 1,
+        "both new ops are classified supported: c_text and frame state exist");
+
+  /* Slot 2: the palette entry, not the 565 word carried beside it. */
+  fresh_work(&via_ops, g_work);
+  styled_frame(2U, 0U, 100, 0U, "A", 1U);
+  r = run_styled(&via_ops);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0 && r.ops_drawn == 2,
+        "palette_set + text_styled execute with no skip");
+  fresh_work(&direct, g_work_ref);
+  c_text(&direct, 100, 40, LK_FONT_6X8, "A", accent, none, 0);
+  CHECK(same_bytes(g_work, g_work_ref, LK_COLOR_WORK_BYTES),
+        "slot 2 paints the exact palette token, byte-identical to c_text");
+
+  /* Slot 3: no such slot, so the inline colour wins over slot 2's token. */
+  fresh_work(&via_ops, g_work);
+  styled_frame(3U, 0U, 100, word, "A", 1U);
+  r = run_styled(&via_ops);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
+        "a slot past the palette still executes");
+  fresh_work(&direct, g_work_ref);
+  c_text(&direct, 100, 40, LK_FONT_6X8, "A", widened, none, 0);
+  CHECK(same_bytes(g_work, g_work_ref, LK_COLOR_WORK_BYTES),
+        "slot 3 falls back to the payload's RGB565 word");
+  CHECK(widened.r != accent.r || widened.g != accent.g ||
+            widened.b != accent.b,
+        "the fallback test is not a coincidence: the payload is not the "
+        "palette token");
+
+  /* RIGHT: four cells at 6 px each, so x 100 becomes 76. */
+  fresh_work(&via_ops, g_work);
+  styled_frame(2U, 2U, 100, 0U, "ABCD", 4U);
+  r = run_styled(&via_ops);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
+        "a right-aligned run executes");
+  fresh_work(&direct, g_work_ref);
+  c_text(&direct, 76, 40, LK_FONT_6X8, "ABCD", accent, none, 0);
+  CHECK(same_bytes(g_work, g_work_ref, LK_COLOR_WORK_BYTES),
+        "RIGHT shifts the ink by len * cell width (4 * 6 = 24 px)");
+  fresh_work(&direct, g_save);
+  c_text(&direct, 100, 40, LK_FONT_6X8, "ABCD", accent, none, 0);
+  CHECK(!same_bytes(g_work, g_save, LK_COLOR_WORK_BYTES),
+        "the run is not still left-aligned at x: the shift is observable");
 }
 
 int main(void) {
@@ -1005,5 +1104,6 @@ int main(void) {
           "overflow");
   }
 
+  test_styled_text_ops();
   return gate_finish("blit-and-text");
 }

@@ -53,7 +53,7 @@ commands that reproduce the section table, and `shasum -a 256` the digest).
 
 ```
 fixtures/catalog.seed.pack        676,888 B
-sha256 (the pack)                 6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488
+sha256 (the pack)                 59a9af3d6270d9ff57f4772db08285496f682572b465cb690d80ee4b734ea29c
 records                           10
 releases with art                 10   (10 MEDALLIONs + 10 TILEs = 20 artefacts)
 header                            48 B
@@ -740,7 +740,7 @@ Shipped ten-song golden (what is committed today):
   `tests/test_audio_authoring.py::test_committed_master_equals_the_pipeline`
   runs it, with the download's effect replayed from
   `fixtures/audio/provenance.json` (the only step that needs the network).
-- `sha256 6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488`
+- `sha256 59a9af3d6270d9ff57f4772db08285496f682572b465cb690d80ee4b734ea29c`
   for the pack, identical from independent packs, and
   `picapack check fixtures/catalog.seed.jsonl fixtures/catalog.seed.pack`
   reproduces the committed **676,888 bytes** byte for byte.
@@ -1048,7 +1048,7 @@ pica pack section sizes (bytes):
 - The audio itself is NOT here: 10 assets, 56.7 MB, referenced by content
   address (`audio/<sha256>.mp3`) and never inlined. The pack pays 14 B per
   record to name the id and nothing for the bytes.
-- `sha256 6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488`
+- `sha256 59a9af3d6270d9ff57f4772db08285496f682572b465cb690d80ee4b734ea29c`
   — identical from independent packs (two `picapack` runs on the JSONL in
   `tests/test_pack.py` plus the committed file, so three hashes; and the
   `--check` path re-derives it).

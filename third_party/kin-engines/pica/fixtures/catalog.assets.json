@@ -184,9 +184,9 @@
   ],
   "art": [
     {
-      "id": 740046038,
-      "sha256": "2c1c34d6b4aa0beaf51fb911c4750d1d63af61b072cd668171dc175cb5b1fce7",
-      "key": "art/2c1c34d6b4aa0beaf51fb911c4750d1d63af61b072cd668171dc175cb5b1fce7.rgb444",
+      "id": 1180812555,
+      "sha256": "4661c50b8c304082fc20f05949eb0018b045da57012b518f87bf8490e6da2a16",
+      "key": "art/4661c50b8c304082fc20f05949eb0018b045da57012b518f87bf8490e6da2a16.rgb444",
       "bytes": 61952,
       "release": "A Love Supreme",
       "release_id": 1,
@@ -196,13 +196,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "d3134fb819e3b5cd2ad134ba47fd61b8f12b2d6e90206e549d57db396a7d2cfb",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "5add1800efe46374edc3cc7593a0a074d04196e5c797e8dd4e111bfa0528bfc9",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3717559969,
-      "sha256": "dd9576a148898b9e3fd22095b5f9bce746ba8643821706e8db4c4adc8678d3fd",
-      "key": "art/dd9576a148898b9e3fd22095b5f9bce746ba8643821706e8db4c4adc8678d3fd.rgb444",
+      "id": 3898339300,
+      "sha256": "e85befe448d120470a605111dc0d6991f2626bdb636fd7985064097ff12a2688",
+      "key": "art/e85befe448d120470a605111dc0d6991f2626bdb636fd7985064097ff12a2688.rgb444",
       "bytes": 5408,
       "release": "A Love Supreme",
       "release_id": 1,
@@ -212,13 +212,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "d3134fb819e3b5cd2ad134ba47fd61b8f12b2d6e90206e549d57db396a7d2cfb",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "5add1800efe46374edc3cc7593a0a074d04196e5c797e8dd4e111bfa0528bfc9",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3233367884,
-      "sha256": "c0b9474ce0179860f9efdf2b740f320fd40e13aae2e6c60e535ad1cb22b23bd3",
-      "key": "art/c0b9474ce0179860f9efdf2b740f320fd40e13aae2e6c60e535ad1cb22b23bd3.rgb444",
+      "id": 4015854545,
+      "sha256": "ef5d13d162476dc6bb9195255c7c05f8f52eabb9d9eefdb75002e6083a9b5230",
+      "key": "art/ef5d13d162476dc6bb9195255c7c05f8f52eabb9d9eefdb75002e6083a9b5230.rgb444",
       "bytes": 61952,
       "release": "Bitches Brew",
       "release_id": 3,
@@ -228,13 +228,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "2b06cc545ebaa239e183ed944586795d79fbe1f6de6e231329b03153fa274041",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "ee9be6a17da6fe6e98d23336a63fdab48cb060eeda3eca1476c098b7d98344af",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 458440451,
-      "sha256": "1b533f0313a1cb6eb1d8dffb8cf6df8b764a134f3750e00ae7a7f2da158874e2",
-      "key": "art/1b533f0313a1cb6eb1d8dffb8cf6df8b764a134f3750e00ae7a7f2da158874e2.rgb444",
+      "id": 3382161779,
+      "sha256": "c997b17335c6df5de179be330f8e1d9fa653bbfe2825a0dc10381404c494a1e2",
+      "key": "art/c997b17335c6df5de179be330f8e1d9fa653bbfe2825a0dc10381404c494a1e2.rgb444",
       "bytes": 5408,
       "release": "Bitches Brew",
       "release_id": 3,
@@ -244,13 +244,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "2b06cc545ebaa239e183ed944586795d79fbe1f6de6e231329b03153fa274041",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "ee9be6a17da6fe6e98d23336a63fdab48cb060eeda3eca1476c098b7d98344af",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3681497815,
-      "sha256": "db6f32d730638891dd51880ca2165092c4d62d4bc7f4a11f6d096a8288322682",
-      "key": "art/db6f32d730638891dd51880ca2165092c4d62d4bc7f4a11f6d096a8288322682.rgb444",
+      "id": 2339542892,
+      "sha256": "8b72976c33adf6a40b088630f72646da887451d9c42654433e10327d2512b0ca",
+      "key": "art/8b72976c33adf6a40b088630f72646da887451d9c42654433e10327d2512b0ca.rgb444",
       "bytes": 61952,
       "release": "Dummy",
       "release_id": 6,
@@ -260,13 +260,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "93d06787dd01e2866ecff3cb0510f2b59defadec6a49144d1694b3a2a1b8d124",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "63ae1b05ed1598dedf5facda33c0399f13de1ea72c1b6485ed45d0d4ed809020",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 2333540391,
-      "sha256": "8b170027b88bc6faca2f6121efbe8f4186d329f03ed71fc7acdc8e992d570e75",
-      "key": "art/8b170027b88bc6faca2f6121efbe8f4186d329f03ed71fc7acdc8e992d570e75.rgb444",
+      "id": 3260833309,
+      "sha256": "c25c5e1d47176360a1a7efb054cc26d727c4a65dfef08cd3268ae80d4acc140d",
+      "key": "art/c25c5e1d47176360a1a7efb054cc26d727c4a65dfef08cd3268ae80d4acc140d.rgb444",
       "bytes": 5408,
       "release": "Dummy",
       "release_id": 6,
@@ -276,13 +276,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "93d06787dd01e2866ecff3cb0510f2b59defadec6a49144d1694b3a2a1b8d124",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "63ae1b05ed1598dedf5facda33c0399f13de1ea72c1b6485ed45d0d4ed809020",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3691083119,
-      "sha256": "dc01756ff6ac2ac7cb0eef7a265ae123f9ac9767f124e9c79adc11ff07047ea6",
-      "key": "art/dc01756ff6ac2ac7cb0eef7a265ae123f9ac9767f124e9c79adc11ff07047ea6.rgb444",
+      "id": 2947668607,
+      "sha256": "afb1da7ffe525edb7fa14948bbc01c779adae655f26cb692c78f3ee08befe10f",
+      "key": "art/afb1da7ffe525edb7fa14948bbc01c779adae655f26cb692c78f3ee08befe10f.rgb444",
       "bytes": 61952,
       "release": "Innervisions",
       "release_id": 9,
@@ -292,13 +292,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "84935c74b5509af3f1079b6fb17768049640037d5668f1f4a2b3483b451ebe31",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "566be8bf678d5a3eeae7dc2d7e210a1bed22278a316f86eb9a5bd2e8ad09505b",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 337213758,
-      "sha256": "1419793e94d3d426bac6aa0561b2344dd3bc25811261f2884f25ec5271664f81",
-      "key": "art/1419793e94d3d426bac6aa0561b2344dd3bc25811261f2884f25ec5271664f81.rgb444",
+      "id": 3714591966,
+      "sha256": "dd682cde90057f98640976b4a24db7823ae2fe8b7ac1ec277247d88a94cbb20f",
+      "key": "art/dd682cde90057f98640976b4a24db7823ae2fe8b7ac1ec277247d88a94cbb20f.rgb444",
       "bytes": 5408,
       "release": "Innervisions",
       "release_id": 9,
@@ -308,13 +308,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "84935c74b5509af3f1079b6fb17768049640037d5668f1f4a2b3483b451ebe31",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "566be8bf678d5a3eeae7dc2d7e210a1bed22278a316f86eb9a5bd2e8ad09505b",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 231024082,
-      "sha256": "0dc525d262a78b1771ccdc386cd7f6ded4007b85eab8a9069ebec57399b752da",
-      "key": "art/0dc525d262a78b1771ccdc386cd7f6ded4007b85eab8a9069ebec57399b752da.rgb444",
+      "id": 1563448791,
+      "sha256": "5d3055d7ad9330a8c7b42c89f0f8ff18564b79f41da04a74135f811ba9c7ce49",
+      "key": "art/5d3055d7ad9330a8c7b42c89f0f8ff18564b79f41da04a74135f811ba9c7ce49.rgb444",
       "bytes": 61952,
       "release": "London Calling",
       "release_id": 11,
@@ -324,13 +324,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "e7bb9470e80b22789ddd579b326ae363710ef0fe1bc68496b8749a85acf44444",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "dd2997815357c03e3874e6096c0908f4491fa6116fd9f977230c03a0bd547520",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 2334708567,
-      "sha256": "8b28d357adfdaf19cffc1f4905d906abf1ec0d203bccb556f397ebaf07b936b6",
-      "key": "art/8b28d357adfdaf19cffc1f4905d906abf1ec0d203bccb556f397ebaf07b936b6.rgb444",
+      "id": 3132858990,
+      "sha256": "babba26e07c90137593cee0e83d5741fcfe29512fc43538fe1c2485b25ae8609",
+      "key": "art/babba26e07c90137593cee0e83d5741fcfe29512fc43538fe1c2485b25ae8609.rgb444",
       "bytes": 5408,
       "release": "London Calling",
       "release_id": 11,
@@ -340,13 +340,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "e7bb9470e80b22789ddd579b326ae363710ef0fe1bc68496b8749a85acf44444",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "dd2997815357c03e3874e6096c0908f4491fa6116fd9f977230c03a0bd547520",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 1881993381,
-      "sha256": "702cf0a50216800a11f8da08310246ec383b584699c9b187d0938164ea8976cd",
-      "key": "art/702cf0a50216800a11f8da08310246ec383b584699c9b187d0938164ea8976cd.rgb444",
+      "id": 694783282,
+      "sha256": "29698d32d6404e3df39b9608db4a9eb450350bf8887fa6bdabe47530e345dcf2",
+      "key": "art/29698d32d6404e3df39b9608db4a9eb450350bf8887fa6bdabe47530e345dcf2.rgb444",
       "bytes": 61952,
       "release": "OK Computer",
       "release_id": 13,
@@ -356,13 +356,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "6bbfa7a04c9c6b330b13504b5fd3b345f1f45046e126b9ae9375aa271f279b77",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "5ddc563b2f8d64c1c2d9010b5b639c3989327ebfe6daa2bdfa0c5f31af0505be",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 4255038845,
-      "sha256": "fd9ebd7d2941c36d1df7126d8c1fa25abb6c20181f4ed0562e56fedd7786c44c",
-      "key": "art/fd9ebd7d2941c36d1df7126d8c1fa25abb6c20181f4ed0562e56fedd7786c44c.rgb444",
+      "id": 4218060207,
+      "sha256": "fb6a7daf37562809c73508df297f338d1ce39f6ecf7fdd26b82a1f993df8bdaf",
+      "key": "art/fb6a7daf37562809c73508df297f338d1ce39f6ecf7fdd26b82a1f993df8bdaf.rgb444",
       "bytes": 5408,
       "release": "OK Computer",
       "release_id": 13,
@@ -372,13 +372,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "6bbfa7a04c9c6b330b13504b5fd3b345f1f45046e126b9ae9375aa271f279b77",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "5ddc563b2f8d64c1c2d9010b5b639c3989327ebfe6daa2bdfa0c5f31af0505be",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3682201264,
-      "sha256": "db79eeb04fbaa7cd6c4ee7518923b9657c1f589efe5e16f8bd8eba0c3a52d751",
-      "key": "art/db79eeb04fbaa7cd6c4ee7518923b9657c1f589efe5e16f8bd8eba0c3a52d751.rgb444",
+      "id": 1479817940,
+      "sha256": "58343ad46022e5125ee961b4f10098ce49088d1bdc79cd96991735f5cbca455a",
+      "key": "art/58343ad46022e5125ee961b4f10098ce49088d1bdc79cd96991735f5cbca455a.rgb444",
       "bytes": 61952,
       "release": "Remain In Light",
       "release_id": 15,
@@ -388,13 +388,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "d08ba03265b21dae08394429fb84d05120c868b0b4f9a2fb6b2180a7f5c304c9",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "45a935a68cb8f00f701036199c0a683dd988af52b4b6b5d0ca9e4df542510d16",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 788631231,
-      "sha256": "2f018ebf1015a43fae6c002feed6a2b198536d5bdde269162179c7c9885996f9",
-      "key": "art/2f018ebf1015a43fae6c002feed6a2b198536d5bdde269162179c7c9885996f9.rgb444",
+      "id": 2749206688,
+      "sha256": "a3dd90a0cfad8836014dd2087e05b6112ca61386045773849c8637d1c9494076",
+      "key": "art/a3dd90a0cfad8836014dd2087e05b6112ca61386045773849c8637d1c9494076.rgb444",
       "bytes": 5408,
       "release": "Remain In Light",
       "release_id": 15,
@@ -404,13 +404,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "d08ba03265b21dae08394429fb84d05120c868b0b4f9a2fb6b2180a7f5c304c9",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "45a935a68cb8f00f701036199c0a683dd988af52b4b6b5d0ca9e4df542510d16",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3818996074,
-      "sha256": "e3a1416a8777ddaef828c18e79b1c0614fe56bcb9c20939068354cd38fc0eb42",
-      "key": "art/e3a1416a8777ddaef828c18e79b1c0614fe56bcb9c20939068354cd38fc0eb42.rgb444",
+      "id": 4256558062,
+      "sha256": "fdb5ebee6c58c68d2769d498c59242fe549e1b33dbd703de8c4a88d5a7182be8",
+      "key": "art/fdb5ebee6c58c68d2769d498c59242fe549e1b33dbd703de8c4a88d5a7182be8.rgb444",
       "bytes": 61952,
       "release": "Rumours",
       "release_id": 16,
@@ -420,13 +420,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "d754a9dd904f6e2885467249f8baa24b4e0d74de2bc75b4532cfee8950a1dc84",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "7e68677609f38daf29369ea731d3e5ced408829721b751b43056f362945ce667",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 4080724653,
-      "sha256": "f33aeaad9810df1784c9ca9c754fed9bc4f97b79a124ad01ce7a04ab7f50e43b",
-      "key": "art/f33aeaad9810df1784c9ca9c754fed9bc4f97b79a124ad01ce7a04ab7f50e43b.rgb444",
+      "id": 4229712334,
+      "sha256": "fc1c49ce519581a66afc6a517331c049562ec5e258d5a459150e1526676632e8",
+      "key": "art/fc1c49ce519581a66afc6a517331c049562ec5e258d5a459150e1526676632e8.rgb444",
       "bytes": 5408,
       "release": "Rumours",
       "release_id": 16,
@@ -436,13 +436,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "d754a9dd904f6e2885467249f8baa24b4e0d74de2bc75b4532cfee8950a1dc84",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "7e68677609f38daf29369ea731d3e5ced408829721b751b43056f362945ce667",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3523537314,
-      "sha256": "d204e9a2e0884184051a1110534e8c799ac8849ddfddd6546c51d8401e42a767",
-      "key": "art/d204e9a2e0884184051a1110534e8c799ac8849ddfddd6546c51d8401e42a767.rgb444",
+      "id": 2543591636,
+      "sha256": "979c20d44564f4c7aac6a8939dba20fe3e12309ec7da53ad801798ec733b7cda",
+      "key": "art/979c20d44564f4c7aac6a8939dba20fe3e12309ec7da53ad801798ec733b7cda.rgb444",
       "bytes": 61952,
       "release": "The Low End Theory",
       "release_id": 18,
@@ -452,13 +452,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "524594e8235a9484673a50703d1273d40b11ff3f983806bc6514580fa5e2f752",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "07946cbdf1eb6f9e6d0e2b2617c4ca902136e72998a6e1058d11e90061bf20ad",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 151758132,
-      "sha256": "090ba534e41a3285e389e6f224badfdfb96fddb6b0aaa37fe60cdf7632884949",
-      "key": "art/090ba534e41a3285e389e6f224badfdfb96fddb6b0aaa37fe60cdf7632884949.rgb444",
+      "id": 494799320,
+      "sha256": "1d7e09d80673bef5434cb89b7a5314848008a1482be9d7a657a2fdcf11ff1598",
+      "key": "art/1d7e09d80673bef5434cb89b7a5314848008a1482be9d7a657a2fdcf11ff1598.rgb444",
       "bytes": 5408,
       "release": "The Low End Theory",
       "release_id": 18,
@@ -468,13 +468,13 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "524594e8235a9484673a50703d1273d40b11ff3f983806bc6514580fa5e2f752",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "07946cbdf1eb6f9e6d0e2b2617c4ca902136e72998a6e1058d11e90061bf20ad",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 1628980217,
-      "sha256": "611843f97328c00f008aa59d52d6f3c550481b05ecca8a6e19ceb532d269b3e4",
-      "key": "art/611843f97328c00f008aa59d52d6f3c550481b05ecca8a6e19ceb532d269b3e4.rgb444",
+      "id": 941278346,
+      "sha256": "381ac48a9709c8b043a1f987ca26216a23b62c65375c0a2fb7beb35fed6c772d",
+      "key": "art/381ac48a9709c8b043a1f987ca26216a23b62c65375c0a2fb7beb35fed6c772d.rgb444",
       "bytes": 61952,
       "release": "Vespertine",
       "release_id": 19,
@@ -484,13 +484,13 @@
       "h": 176,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "a4a3817bc33b48daf5de3ff5e46c6a5335b2f6aebfc01c398a74a7361059dc87",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "beec76f1ff4feb338350fbbceee6d4bfb6119217d5226b95f8083c6b80c0dd60",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3753657672,
-      "sha256": "dfbc4548881464492bc33915b51d8416996852d61ff16acf3a3bbc5cda021fd6",
-      "key": "art/dfbc4548881464492bc33915b51d8416996852d61ff16acf3a3bbc5cda021fd6.rgb444",
+      "id": 780242236,
+      "sha256": "2e818d3cca77ee56151c4b7130dae493367d25a065b2af80b161d487a2b708ed",
+      "key": "art/2e818d3cca77ee56151c4b7130dae493367d25a065b2af80b161d487a2b708ed.rgb444",
       "bytes": 5408,
       "release": "Vespertine",
       "release_id": 19,
@@ -500,8 +500,8 @@
       "h": 52,
       "fmt": 1,
       "fmt_name": "RGB444",
-      "source_sha256": "a4a3817bc33b48daf5de3ff5e46c6a5335b2f6aebfc01c398a74a7361059dc87",
-      "resolved_via": "picapack cover_source: hash-derived stand-in, not a sleeve"
+      "source_sha256": "beec76f1ff4feb338350fbbceee6d4bfb6119217d5226b95f8083c6b80c0dd60",
+      "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     }
   ]
 }
