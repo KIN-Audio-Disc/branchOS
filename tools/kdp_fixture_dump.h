@@ -98,7 +98,7 @@ __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capaci
                 used = kdp_dump_append(out, capacity, used, "CLEAR colour=%u",
                                        (unsigned)(p[0] | (p[1] << 8)));
                 break;
-            case KDP_OP_RECT:
+            case KDP_OP_FILL_RECT:
                 used = kdp_dump_append(out, capacity, used,
                                        "RECT x=%d y=%d w=%u h=%u colour=%u",
                                        (int)(int16_t)(p[0] | (p[1] << 8)),
@@ -107,7 +107,7 @@ __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capaci
                                        (unsigned)(p[6] | (p[7] << 8)),
                                        (unsigned)(p[8] | (p[9] << 8)));
                 break;
-            case KDP_OP_RECT_ROUND:
+            case KDP_OP_ROUND_RECT:
                 used = kdp_dump_append(out, capacity, used,
                                        "RECT_ROUND x=%d y=%d w=%u h=%u colour=%u radius=%u",
                                        (int)(int16_t)(p[0] | (p[1] << 8)),

@@ -912,18 +912,16 @@ class KdpTableGeneratorTests(unittest.TestCase):
             self.assertIn("GENERATED from tools/", text, msg=rel)
 
     def test_c_enum_matches_the_pinned_table(self):
-        # Every op the PIN carries must be in the C table at the pinned value,
-        # and this repository's two historical spellings must alias the pinned
-        # name rather than restate the number (a restated value is how the two
-        # tables drifted apart in the first place).
+        # Every op the PIN carries must be in the C table at the pinned value.
+        # There are no local KDP_OP_* aliases: the pin's spelling is the only one.
         text = (ROOT / "src" / "kdp_protocol_table.inc").read_text(encoding="utf-8")
         pinned = check_generated.rows()
         self.assertTrue(pinned)
         for row in pinned:
             self.assertIn(f"KDP_OP_{row.name.upper()} = 0x{row.opcode:02X}", text, msg=row.name)
         self.assertIn(f"KDP_OP_EXTENSION_FIRST = 0x{check_generated.EXTENSION_FIRST:02X}", text)
-        for legacy, pinned_name in check_generated.LEGACY_NAMES.items():
-            self.assertIn(f"#define KDP_OP_{legacy} KDP_OP_{pinned_name}", text, msg=legacy)
+        self.assertNotIn("#define KDP_OP_RECT ", text)
+        self.assertNotIn("#define KDP_OP_RECT_ROUND ", text)
 
     def test_generated_copies_match_the_pin(self):
         # The wire table, the guest ABI header and both conformance vectors are

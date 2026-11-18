@@ -26,8 +26,7 @@
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
- * GFX_OP_CD_DISC and nothing else), plus the two historical spellings at the
- * end of the enum, which alias the pinned name rather than restating it.
+ * GFX_OP_CD_DISC and nothing else).
  * #included by src/kdp_protocol.h (firmware), desktop/kdp_v2_decoder.h
  * (desktop client) and tests/test_kdp_v2_fixtures.c (the conformance oracle).
  *
@@ -98,16 +97,6 @@ typedef enum {
     KDP_OP_PALETTE_SET = 0xC4,    /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
 
 } kdp_opcode_t;
-
-/*
- * Historical spellings. Two of the names this repository's sources use
- * predate the pinned table; they are the same opcodes and the same bytes,
- * so they alias the pinned name instead of becoming a second table. The
- * pinned spelling is the authority (and the one in the walk below); these
- * lines are generated, so neither side can drift silently.
- */
-#define KDP_OP_RECT KDP_OP_FILL_RECT
-#define KDP_OP_RECT_ROUND KDP_OP_ROUND_RECT
 
 /* The pinned extension-range rows above are carried for their opcode values and names;
  * their payloads are walked by the length-prefixed channel below (see the header). */

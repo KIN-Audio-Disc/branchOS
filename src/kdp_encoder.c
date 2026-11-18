@@ -120,7 +120,7 @@ bool kdp_encode_rect(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
     if (!reserve(encoder, 11U)) {
         return false;
     }
-    put_u8(encoder, (uint8_t)KDP_OP_RECT);
+    put_u8(encoder, (uint8_t)KDP_OP_FILL_RECT);
     put_i16(encoder, x);
     put_i16(encoder, y);
     put_u16(encoder, width);
@@ -134,7 +134,7 @@ bool kdp_encode_rect_round(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_
     if (!reserve(encoder, 12U)) {
         return false;
     }
-    put_u8(encoder, (uint8_t)KDP_OP_RECT_ROUND);
+    put_u8(encoder, (uint8_t)KDP_OP_ROUND_RECT);
     put_i16(encoder, x);
     put_i16(encoder, y);
     put_u16(encoder, width);

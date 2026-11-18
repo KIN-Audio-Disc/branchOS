@@ -37,11 +37,8 @@ header), and this gate stays red until `--write` re-derives the copies.
 Dialect. The pin spells its opcodes `GFX_OP_*`; this repository's C sources
 spell them `KDP_OP_*`. That is a rename, generated from the pin's own table
 names, not a second table: `KDP_OP_CD_DISC` is `GFX_OP_CD_DISC` and nothing
-else. The only two names that do NOT map by identity are this repository's
-historical spellings `KDP_OP_RECT` / `KDP_OP_RECT_ROUND`, which the pin calls
-`FILL_RECT` / `ROUND_RECT`; they are emitted as aliases of the pinned name at
-the end of the enum, so the call sites keep compiling and the pinned spelling
-is the one in the table.
+else. Every name maps by identity, including `KDP_OP_FILL_RECT` and
+`KDP_OP_ROUND_RECT`; there are no local aliases.
 
 Known divergence, reported rather than papered over (the extension channel).
 `ops/ops.json` defines three extension-range ops with FIXED payloads
@@ -87,13 +84,6 @@ VECTOR_SOURCES = {
 # pin's idea: see the module docstring.
 EXTENSION_FIRST = 0xC0
 EXTENSION_LAST = 0xFF
-
-# Opcodes this repository spelled differently before the pin owned the table.
-# Values are the pinned names; the pinned name is the one in the enum.
-LEGACY_NAMES = {
-    "RECT": "FILL_RECT",
-    "RECT_ROUND": "ROUND_RECT",
-}
 
 BLOB_NONE, BLOB_LEN8, BLOB_LEN16, BLOB_CONST = 0, 1, 2, 3
 
@@ -313,21 +303,6 @@ def _emit_enum(all_rows):
     return lines
 
 
-def _emit_legacy_aliases():
-    lines = [
-        "/*",
-        " * Historical spellings. Two of the names this repository's sources use",
-        " * predate the pinned table; they are the same opcodes and the same bytes,",
-        " * so they alias the pinned name instead of becoming a second table. The",
-        " * pinned spelling is the authority (and the one in the walk below); these",
-        " * lines are generated, so neither side can drift silently.",
-        " */",
-    ]
-    for legacy, pinned in LEGACY_NAMES.items():
-        lines.append(f"#define KDP_OP_{legacy} KDP_OP_{pinned}")
-    return lines
-
-
 def _emit_length_walk(all_rows):
     lines = [
         "/*",
@@ -455,8 +430,7 @@ def derive_ops_inc():
         " *",
         " * The pinned table spells its opcodes GFX_OP_*; this repository spells them",
         " * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is",
-        " * GFX_OP_CD_DISC and nothing else), plus the two historical spellings at the",
-        " * end of the enum, which alias the pinned name rather than restating it.",
+        " * GFX_OP_CD_DISC and nothing else).",
         " * #included by src/kdp_protocol.h (firmware), desktop/kdp_v2_decoder.h",
         " * (desktop client) and tests/test_kdp_v2_fixtures.c (the conformance oracle).",
         " *",
@@ -475,7 +449,7 @@ def derive_ops_inc():
         "#include <stdint.h>",
         "",
     ]
-    body = _emit_enum(all_rows) + [""] + _emit_legacy_aliases() + [""]
+    body = _emit_enum(all_rows) + [""]
     if extension:
         body.append(
             "/* The pinned extension-range rows above are carried for their opcode"

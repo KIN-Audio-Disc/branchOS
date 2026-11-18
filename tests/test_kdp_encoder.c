@@ -144,7 +144,7 @@ static void test_extension_opcodes_are_rejected_outside_their_range(void) {
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     /* A core opcode must not be smuggled through the extension path. */
-    assert(!kdp_encode_extension(&encoder, (uint8_t)KDP_OP_RECT, payload, sizeof payload));
+    assert(!kdp_encode_extension(&encoder, (uint8_t)KDP_OP_FILL_RECT, payload, sizeof payload));
     assert(!kdp_encoder_ok(&encoder));
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);

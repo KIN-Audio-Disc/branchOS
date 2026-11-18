@@ -91,9 +91,12 @@ def _emit_kdp_include_block() -> str:
 
 
 def _emit_desktop_block() -> str:
+    # The desktop namespace keeps its historical KDP_V2_* spellings; the target
+    # enum name is always the pin's own (no KDP_OP_* aliases exist any more).
+    pinned_name = {"RECT": "FILL_RECT", "RECT_ROUND": "ROUND_RECT"}
     aliases = []
     for name, _opcode, _rule, _layout in kdp_table.CORE_OPS:
-        aliases.append(f"#define KDP_V2_OP_{name} KDP_OP_{name}")
+        aliases.append(f"#define KDP_V2_OP_{name} KDP_OP_{pinned_name.get(name, name)}")
     aliases.append("#define KDP_V2_OP_EXTENSION_FIRST KDP_OP_EXTENSION_FIRST")
     body = [
         DESKTOP_C_BEGIN,
