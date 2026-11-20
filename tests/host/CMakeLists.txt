@@ -952,7 +952,12 @@ kin_host_test(port_contract test_port_contract core)
 
 # ── The AS creative-template device lane ──────────────────────────────────
 # Isolated: WAMR's runtime_lib.cmake appends -std=gnu99 to directory flags.
-add_subdirectory(wamr "${CMAKE_CURRENT_BINARY_DIR}/wamr-host")
+# The site integration view filters out WAMR's .in files and the vendored
+# leafOS tree, so only a full checkout registers this gate. In a view the
+# configure continues to the pre-existing, declared Cordio gap.
+if(EXISTS "${PROJECT_ROOT}/third_party/wamr/core/version.h.in" AND
+   EXISTS "${PROJECT_ROOT}/third_party/leafos/CMakeLists.txt")
+  add_subdirectory(wamr "${CMAKE_CURRENT_BINARY_DIR}/wamr-host")
 
 set(LEAFOS_HOST_TOOLS ON CACHE BOOL "" FORCE)
 # We link leafos_core, not its own host suites: those have their own gate and
@@ -978,3 +983,6 @@ kin_host_test(creative_as test_creative_as kdp)
 add_test(NAME creative_as_artifacts
          COMMAND python3 "${PROJECT_ROOT}/tests/test_creative_as_artifacts.py")
 set_tests_properties(creative_as_artifacts PROPERTIES LABELS "kdp")
+else()
+  message(STATUS "creative AS host gate needs full vendored WAMR/leafOS trees; not registered in a filtered view")
+endif()
