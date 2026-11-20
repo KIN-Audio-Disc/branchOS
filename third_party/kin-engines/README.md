@@ -1,12 +1,13 @@
 # kin-engines — KIN device engines
 
-> The renderer and the HID/audio models for the KIN device. **This repository
-> owns the op table** — the single source of truth for the primitive
-> vocabulary that every consumer (firmware, browser emulator, desktop
-> mirror, iOS mirror, host tests) draws with.
+> The renderer, the KDP protocol and the HID/audio models for the KIN device.
+> **This repository owns the op table** — the single source of truth for the
+> primitive vocabulary that every consumer (firmware, browser emulator, desktop
+> mirror, iOS mirror, host tests) draws with. Since KDP v0.0.1 that authority
+> lives in `kdp/ops/ops.json`; gyrfalcon's copy is a gated mirror.
 
-Status: **live** — seven gated engines (gyrfalcon, noctilio, nautilus, pica,
-weaver, kestrel, morpho); arachnid, luscinia and sepia remain specifications.
+Status: **live** — eight gated engines (kdp, gyrfalcon, noctilio, nautilus,
+pica, weaver, kestrel, morpho); arachnid, luscinia and sepia remain specifications.
 Gyrfalcon was promoted on 2026-10-20 from
 `plentynights-store/packages/gyrfalcon`.
 
@@ -14,7 +15,8 @@ Gyrfalcon was promoted on 2026-10-20 from
 
 | Folder | Animal | Role | Status |
 |---|---|---|---|
-| `gyrfalcon/` | falcon eyes → graphics | 240×240 RGB222 colour rasteriser + the op-table **spec** (`gyrfalcon/ops/`) + the op stream that writes and executes it (`gyrfalcon_ops.h`) | live |
+| `kdp/` | kingfisher → protocol | KDP v0.0.1: op table authority, frame writer/decoder, generated wire artefacts and the compatibility mirror generator | live |
+| `gyrfalcon/` | falcon eyes → graphics | 240×240 RGB222 colour rasteriser + the op stream that writes and executes it (`gyrfalcon_ops.h`); `gyrfalcon/ops/` is the gated mirror of the KDP authority | live |
 | `nautilus/` | spiral shell → touch wheel | input, animation and HID: 96-grid cursor, ring decode, slider front-end with detent quantisation + reversal hysteresis + velocity (`nt_wheel`, runtime detent counts), polar menu, tap/long-press/drag/flick gestures (flick disabled pending an owner threshold); animation/HID to come | live |
 | `noctilio/` | bats → sound | audio DSP (scalar/sse/neon/mve backends) | live |
 | `arachnid/` | eight legs → eight debug subsystems | debug, logging and statistics engine | reserved (scope set) |
@@ -25,10 +27,15 @@ Gyrfalcon was promoted on 2026-10-20 from
 | `kestrel/` | falcon → navigation | screen stack, view table and pointer resolution; consumer-agnostic | live |
 | `morpho/` | butterfly → effects | CD effect model with a versioned public dependency on gyrfalcon | live |
 
-`gyrfalcon/ops/ops.json` is the op-table **spec**: the wire vocabulary the
-mirror implements. Edit it, then run `python3 gyrfalcon/tools/genops/genops.py`
-to regenerate the committed artefacts (`ops/generated/**`) and `--check` to
-verify they agree. The library has two surfaces: the C API in
+`kdp/ops/ops.json` is the op-table **spec**: the wire vocabulary the mirror
+implements. Edit it, then run `python3 kdp/tools/genops/genops.py` to regenerate
+the committed artefacts (`kdp/ops/generated/**`) and `--check` to verify they
+agree. `gyrfalcon/ops/*` is a byte-identical compatibility mirror written by
+the same generator with `--mirror`; its `genops.py` forwards here, and both
+`--check` commands gate the same authority. KDP's framing and its two walks
+(CLOSED core and generated-length extensions selected by `flags` bit 0) are in
+[`kdp/README.md`](kdp/README.md) and [docs/OPS_STREAM.md](docs/OPS_STREAM.md).
+The renderer has two surfaces: the C API in
 `include/gyrfalcon_color.h`, and the op stream in `include/gyrfalcon_ops.h`
 (writer + executor, generated from the same table).
 
@@ -59,7 +66,7 @@ gate was measured green, named in the pin together with that measurement; the
 wire authority of that dependency is the op table; the generated ops-out stream is the second surface derived from it.
 
 ```
-kin-engines   (gyrfalcon · nautilus · noctilio · arachnid)
+kin-engines   (kdp · gyrfalcon · nautilus · noctilio · arachnid)
      ▲ pinned
    leafos      (deterministic core, ports, SDK)
      ▲ pinned

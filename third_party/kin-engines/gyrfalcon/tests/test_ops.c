@@ -522,15 +522,24 @@ static void test_classification(void) {
    * call site alignment and 8-bit palette slots without changing `text` (0x06).
    * The styled run calls the SAME c_text verb; the palette is frame state.
    * 37 -> 41 when the four native RGB888 ops (0xC5..0xC8) reached c_line,
-   * c_rect_outline, c_point and c_blit_a8 with exact 8-bit ink. Additive only. */
-  CHECK(supported == 41,
-        "exactly forty-one opcodes are drawable: end_frame, clear, "
+   * c_rect_outline, c_point and c_blit_a8 with exact 8-bit ink. Additive only.
+   * 41 -> 42 when `sprite` (0xC9) reached the ONE RGB444 art loop behind the
+   * medallion rotation, the 1:1 tile and the mirrored/faded reflection. It is
+   * a new draw row with a bounded flag/dither enum and the LOD's own box; no
+   * existing opcode, payload or engine verb moved.
+   * 42 -> 43 when `image` (0xCA) added source-size-aware scaling: the same
+   * ONE integer RGB444 loop for leafOS's scaled tile and reflected floor, with
+   * explicit reverse/row-fade/footprint selectors and no scaler in the old
+   * `blit`/`sprite` rows. Additive again: nothing existing moved. */
+  CHECK(supported == 43,
+        "exactly forty-three opcodes are drawable: end_frame, clear, "
         "fill_rect, round_rect, circle, line, text, blit, triangle, cd_disc, "
         "clip, clip_reset, blend_mode, transform, transform_reset, push, pop, "
         "fill, no_fill, stroke, no_stroke, ring, arc, ellipse, polygon, curve, "
         "pen_alpha, pen_rect, pen_disc, pen_rgb888, res_declare, res_chunk, "
         "res_commit, res_evict, font_face, text_styled, palette_set, "
-        "line_rgba, rect_outline_rgba, point_rgba, coverage_blit");
+        "line_rgba, rect_outline_rgba, point_rgba, coverage_blit, sprite, "
+        "image");
 
   /* Reverse direction: nothing is classified that the table does not define.
    * 0xFF is a legal opcode value the table must NOT contain. */
@@ -595,12 +604,13 @@ static void test_resource_wire_is_frozen(void) {
   gfx_op_writer w;
   size_t i;
 
-  CHECK(gfx_op_layout_count() == 46,
-        "the table has the 39 rows 001614e generated plus the SEVEN additive "
+  CHECK(gfx_op_layout_count() == 48,
+        "the table has the 39 rows 001614e generated plus the NINE additive "
         "ops since (text_angle 0xC2, text_styled 0xC3, palette_set 0xC4, "
         "line_rgba 0xC5, rect_outline_rgba 0xC6, point_rgba 0xC7, "
-        "coverage_blit 0xC8): nothing existing was added, removed or "
-        "renumbered, so a budget change still cannot buy itself a wire change");
+        "coverage_blit 0xC8, sprite 0xC9, image 0xCA): nothing existing was added, "
+        "removed or renumbered, so a budget change still cannot buy itself a "
+        "wire change");
   for (i = 0U; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     const gfx_op_layout *layout = gfx_op_layout_find(rows[i].opcode);
     CHECK(layout != NULL, "the resource row is in the table");
@@ -639,9 +649,11 @@ static void test_resource_wire_is_frozen(void) {
  * ops.json `text_angle` (0xC2) is ADDITIVE: the frozen `text` op (0x06) keeps
  * its opcode and its payload, so an older decoder still reads every upright
  * run, and this op carries an `i16 angle_bam16` the engine has no verb for.
- * The claim gated here is the executor's half, quoted from ops.json: the op is
- * "reported UNSUPPORTED by name, counted skipped and continues the frame" —
- * not approximated by an upright draw, and not a MALFORMED frame either. */
+ * The claim gated here is the executor's half: the executor reports this op
+ * UNSUPPORTED by name, counts it skipped and continues the frame — not
+ * approximated by an upright draw. The wire stays CLOSED: a decoder that knows
+ * 0xC2 uses the table's fixed payload plus n to step over it; one that does not
+ * know the opcode refuses the frame as MALFORMED. */
 static void test_text_angle_is_named_skip(void) {
   static const uint8_t run[] = "turn";
   lk_ccanvas c;
@@ -674,7 +686,8 @@ static void test_text_angle_is_named_skip(void) {
   CHECK((uint8_t)GFX_OP_TEXT == 0x06U && GFX_OP_TEXT_PAYLOAD == 9U,
         "the frozen text op (0x06) keeps its opcode and its 9-byte payload");
 
-  /* 2. The layout function computes fixed + n, so a decoder can skip it. */
+  /* 2. The layout function computes fixed + n from the table, so a decoder
+   *    that KNOWS opcode 0xC2 can step over it; an older one refuses the frame. */
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 21U) == GFX_OP_OK,
         "the text_angle frame opens");
   CHECK(gfx_emit_text_angle(&w, 40, 90, 0, 2, 0xFFFF, 8192, 4U, run) ==
@@ -698,8 +711,8 @@ static void test_text_angle_is_named_skip(void) {
   CHECK(gfx_op_payload_size(layout, g_frame + payload_at,
                             (size_t)FRAME_CAP - payload_at) ==
             (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + 4U,
-        "the layout computes 11 + n, so a decoder can skip the op without "
-        "understanding it");
+        "the layout computes 11 + n from the table, so a decoder that knows "
+        "0xC2 can step over it; an older decoder refuses the frame");
   CHECK(GFX_OP_TEXT_ANGLE_PAYLOAD == GFX_OP_TEXT_PAYLOAD + 2U,
         "the payload is the frozen text payload plus exactly one i16 angle");
 
@@ -762,10 +775,12 @@ static void test_text_angle_is_named_skip(void) {
               row->opcode == (uint8_t)GFX_OP_LINE_RGBA ||
               row->opcode == (uint8_t)GFX_OP_RECT_OUTLINE_RGBA ||
               row->opcode == (uint8_t)GFX_OP_POINT_RGBA ||
-              row->opcode == (uint8_t)GFX_OP_COVERAGE_BLIT,
+              row->opcode == (uint8_t)GFX_OP_COVERAGE_BLIT ||
+              row->opcode == (uint8_t)GFX_OP_SPRITE ||
+              row->opcode == (uint8_t)GFX_OP_IMAGE,
           "the only opcodes above font_face are the extension ops the table "
           "names: input_desc, input_state, text_angle, text_styled, "
-          "palette_set and the four native RGB888 ops");
+          "palette_set, the four native RGB888 ops, sprite and image");
   }
 }
 
@@ -802,6 +817,8 @@ static const extent_row k_extent[] = {
     {"pen_disc", GFX_OP_PEN_DISC},
     {"rect_outline_rgba", GFX_OP_RECT_OUTLINE_RGBA},
     {"coverage_blit", GFX_OP_COVERAGE_BLIT},
+    {"sprite", GFX_OP_SPRITE},
+    {"image", GFX_OP_IMAGE},
 };
 
 #define EXTENT_COUNT (sizeof(k_extent) / sizeof(k_extent[0]))
@@ -829,6 +846,14 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
     return gfx_emit_pen_disc(w, 70, 70, 20);
   case 9:
     return gfx_emit_rect_outline_rgba(w, 40, 40, 60, 50, 4, 80, 140, 255, 173);
+  case 11:
+    /* The sprite has its own inverse rotation but is still an extent-defined
+     * draw: under the scale it must refuse by name, not paint untransformed. */
+    return gfx_emit_sprite(w, 7U, 60, 60, 8U, 8U, 8192U, 0U, 1U, 255U);
+  case 12:
+    /* The scaled image loop has its own edge-to-edge map, but the box is
+     * still an extent: under a scale it must refuse by name, not draw. */
+    return gfx_emit_image(w, 7U, 60, 60, 8U, 8U, 0U, 1U, 255U);
   default: {
     static const uint8_t cov[8] = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
     return gfx_emit_coverage_blit(w, 40, 40, 4, 2, 4, (uint16_t)sizeof(cov),

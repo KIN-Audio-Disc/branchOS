@@ -52,6 +52,8 @@ export const OPS = [
   {"name": "rect_outline_rgba", "opcode": 198, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u8 t", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "point_rgba", "opcode": 199, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "coverage_blit", "opcode": 200, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 stride", "u16 n", "u8 r", "u8 g", "u8 b", "u8 a", "blob cov"]},
+  {"name": "sprite", "opcode": 201, "kind": "draw", "wasm": null, "sig": null, "wire": ["u16 res", "i16 x", "i16 y", "u16 w", "u16 h", "u16 angle", "u8 flags", "u8 dither", "u8 alpha"]},
+  {"name": "image", "opcode": 202, "kind": "draw", "wasm": null, "sig": null, "wire": ["u16 res", "i16 x", "i16 y", "u16 w", "u16 h", "u8 flags", "u8 dither", "u8 alpha"]},
   {"name": "log_i32", "opcode": null, "kind": "debug", "wasm": "log_i32", "sig": "(i)", "wire": []},
 ];
 

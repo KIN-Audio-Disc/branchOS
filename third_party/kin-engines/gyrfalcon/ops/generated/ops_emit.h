@@ -81,5 +81,9 @@ int gfx_emit_point_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t r, 
                         uint8_t a);
 int gfx_emit_coverage_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t stride, uint16_t n, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
                            const uint8_t *cov);
+int gfx_emit_sprite(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t angle, uint8_t flags, uint8_t dither,
+                    uint8_t alpha);
+int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
+                   uint8_t alpha);
 
 #endif /* GFX_OPS_EMIT_H */

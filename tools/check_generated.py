@@ -40,16 +40,19 @@ names, not a second table: `KDP_OP_CD_DISC` is `GFX_OP_CD_DISC` and nothing
 else. Every name maps by identity, including `KDP_OP_FILL_RECT` and
 `KDP_OP_ROUND_RECT`; there are no local aliases.
 
-Known divergence, reported rather than papered over (the extension channel).
-`ops/ops.json` defines three extension-range ops with FIXED payloads
-(0xC0 input_desc 5 B, 0xC1 input_state 5 B, 0xC2 text_angle 11 B + n), whereas
-this repository's extension channel (src/kdp_encoder.h `kdp_encode_extension`,
-docs/KDP.md) frames EVERY opcode >= 0xC0 as opcode + u8 length + payload. The
-generated walk below keeps this repository's channel -- changing it would change
-what the device ships, which is not this tool's call -- so a frame carrying
-0xC0/0xC1/0xC2 is stepped over by 1 + payload[0] here and by the pinned fixed
-size upstream. `_check_local_table_agrees()` below therefore pins the range it
-CAN pin (the core 0x00-0xBF) and stays silent about the extension range.
+KDP v0.0.1 resolves the old extension-channel divergence in the PIN, not by
+hand-editing a copy here. `kdp/ops/ops.json` now declares two walks: core
+0x00-0xBF always takes its fixed payload length from the table, while header
+flags bit 0 selects a self-describing walk for 0xC0+ (opcode, generated u8
+payload length, payload). A known extension's declared length is checked
+against the same table row; an unknown extension is skipped by that length.
+`gyrfalcon/ops/*` is still a byte-identical compatibility mirror at this pin,
+so the checked-in vectors below keep their gyrfalcon path and their bytes.
+The generated table carries both walks: `kdp_op_payload_length_dialect()` takes
+the header flags, and `kdp_frame_op_payload_length()` reads flags from the
+pinned header byte. The legacy four-argument `kdp_op_payload_length()` keeps
+the template's original flagged channel for callers that cannot change here;
+`_check_local_table_agrees()` still pins the core range they share.
 """
 
 import argparse
@@ -62,10 +65,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS_PATH = REPO_ROOT / "third_party" / "PINS.json"
 PIN_NAME = "kin-engines"
 
-OPS_JSON = "gyrfalcon/ops/ops.json"
-OPS_LAYOUT = "gyrfalcon/ops/generated/ops_layout.inc"
-OPS_WIRE = "gyrfalcon/ops/generated/ops_wire.h"
-OPS_ABI = "gyrfalcon/ops/generated/ops_abi.h"
+# KDP v0.0.1 makes `kdp/ops` the authority. The gyrfalcon copies are a
+# byte-identical mirror at the pinned commit, but reading the mirror would make
+# this tool follow the shim instead of the engine that owns the wire.
+OPS_JSON = "kdp/ops/ops.json"
+OPS_LAYOUT = "kdp/ops/generated/ops_layout.inc"
+OPS_WIRE = "kdp/ops/generated/ops_wire.h"
+OPS_ABI = "kdp/ops/generated/ops_abi.h"
 
 OPS_INC = REPO_ROOT / "src" / "kdp_protocol_table.inc"
 PLAYER_API = REPO_ROOT / "platform" / "wasm" / "player_api.h"
@@ -80,8 +86,8 @@ VECTOR_SOURCES = {
     VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v2_scene.hex",
 }
 
-# The extension range is this repository's length-prefixed channel, not the
-# pin's idea: see the module docstring.
+# The pin declares the same boundary in kdp/ops/generated/ops_wire.h
+# (GFX_KDP_EXT_MIN_OPCODE); wire_constants() cross-checks it at every run.
 EXTENSION_FIRST = 0xC0
 EXTENSION_LAST = 0xFF
 
@@ -95,7 +101,7 @@ class PinUnusable(Exception):
 class Row:
     """One pinned wire-op layout row (ops_layout.inc) joined to its ops.json row."""
 
-    def __init__(self, name, ident, opcode, fixed, blob, unit, len_off, wire):
+    def __init__(self, name, ident, opcode, fixed, blob, unit, len_off, wire, range_name):
         self.name = name
         self.ident = ident
         self.opcode = opcode
@@ -104,6 +110,7 @@ class Row:
         self.unit = unit
         self.len_off = len_off
         self.wire = wire
+        self.range_name = range_name
 
     @property
     def enum_name(self):
@@ -169,6 +176,60 @@ def pin_text(relative):
         raise PinUnusable(f"{path.relative_to(REPO_ROOT)}: cannot read the pin: {error}") from error
 
 
+def wire_constants():
+    """Framing constants, read from the pinned KDP wire header, not guessed.
+
+    `ops.json` is the table authority; `ops_wire.h` is generated from it and
+    declares the flag bit and the extension boundary the decoder must use.
+    Cross-checking both directions makes a hand-edit of either pinned artefact
+    a named failure rather than a different wire contract.
+    """
+    header = pin_text(OPS_WIRE)
+    macros = {
+        "GFX_WIRE_VERSION": r"(\d+)U",
+        "GFX_WIRE_HEADER_BYTES": r"(\d+)U",
+        "GFX_WIRE_HDR_FLAGS": r"(\d+)U",
+        "GFX_KDP_EXT_FLAG": r"0x([0-9A-Fa-f]+)U",
+        "GFX_KDP_EXT_MIN_OPCODE": r"0x([0-9A-Fa-f]+)U",
+    }
+    values = {}
+    for name, pattern in macros.items():
+        match = re.search(rf"^#define\s+{name}\s+{pattern}\s*$", header, re.MULTILINE)
+        if match is None:
+            raise PinUnusable(f"{OPS_WIRE}: no #define for {name}")
+        values[name] = int(match.group(1), 16 if pattern.startswith("0x") else 10)
+
+    try:
+        wire = json.loads(pin_text(OPS_JSON))["wire"]
+    except (ValueError, KeyError) as error:
+        raise PinUnusable(f"{OPS_JSON}: cannot read wire framing: {error}") from error
+    if values["GFX_WIRE_VERSION"] != wire["version"]:
+        raise PinUnusable(
+            f"{OPS_WIRE}: wire version {values['GFX_WIRE_VERSION']} != "
+            f"{OPS_JSON} version {wire['version']}"
+        )
+    if values["GFX_WIRE_HEADER_BYTES"] != wire["header_bytes"]:
+        raise PinUnusable(
+            f"{OPS_WIRE}: header {values['GFX_WIRE_HEADER_BYTES']} B != "
+            f"{OPS_JSON} header {wire['header_bytes']} B"
+        )
+    try:
+        flags_offset = wire["header"].index("u8 flags")
+    except ValueError as error:
+        raise PinUnusable(f"{OPS_JSON}: header has no flags byte") from error
+    if values["GFX_WIRE_HDR_FLAGS"] != flags_offset:
+        raise PinUnusable(
+            f"{OPS_WIRE}: flags offset {values['GFX_WIRE_HDR_FLAGS']} != "
+            f"{OPS_JSON} flags offset {flags_offset}"
+        )
+    if values["GFX_KDP_EXT_MIN_OPCODE"] != EXTENSION_FIRST:
+        raise PinUnusable(
+            f"{OPS_WIRE}: extension boundary "
+            f"0x{values['GFX_KDP_EXT_MIN_OPCODE']:02X} != 0x{EXTENSION_FIRST:02X}"
+        )
+    return values
+
+
 def rows():
     """Every pinned wire op, in the pin's own order, with ops.json's field list.
 
@@ -208,6 +269,7 @@ def rows():
             unit=int(unit),
             len_off=int(len_off, 16),
             wire=by_opcode.get(int(opcode, 16), {}).get("wire", []),
+            range_name=by_opcode.get(int(opcode, 16), {}).get("range"),
         )
         if defines.get(ident) != row.opcode:
             seen = f"0x{defines[ident]:02X}" if ident in defines else "absent"
@@ -222,6 +284,12 @@ def rows():
             raise PinUnusable(
                 f"{OPS_JSON}: opcode 0x{row.opcode:02X} is {source['name']!r} but "
                 f"{OPS_LAYOUT} calls it {name!r}"
+            )
+        want_range = "extension" if row.is_extension else "core"
+        if source.get("range") != want_range:
+            raise PinUnusable(
+                f"{OPS_JSON}: {name} declares range {source.get('range')!r}, "
+                f"but opcode 0x{row.opcode:02X} is {want_range}"
             )
         fixed_sum = sum(FIELD_BYTES.get(spec.split()[0], 0) for spec in row.wire)
         if fixed_sum != row.fixed:
@@ -293,7 +361,7 @@ def _emit_enum(all_rows):
         if lo == EXTENSION_FIRST:
             entry = f"    KDP_OP_EXTENSION_FIRST = 0x{EXTENSION_FIRST:02X},"
             pad = max(1, 34 - len(entry))
-            lines.append(f"{entry}{' ' * pad}/* start of the length-prefixed extension range */")
+            lines.append(f"{entry}{' ' * pad}/* range selected by header flags bit 0 */")
         for row in group:
             entry = f"    {row.enum_name} = 0x{row.opcode:02X},"
             pad = max(1, 34 - len(entry))
@@ -303,37 +371,38 @@ def _emit_enum(all_rows):
     return lines
 
 
-def _emit_length_walk(all_rows):
+def _extension_length_expr(row):
+    """C expression for a known extension's pinned payload byte count."""
+    if row.blob == BLOB_NONE:
+        return f"{row.fixed}U"
+    if row.blob == BLOB_CONST:
+        return f"{row.total_fixed}U"
+    if row.blob == BLOB_LEN8:
+        count = f"(size_t)payload[{row.len_off}]"
+    else:
+        count = f"((size_t)payload[{row.len_off}] | ((size_t)payload[{row.len_off + 1}] << 8))"
+    if row.unit != 1:
+        count = f"{row.unit}U * {count}"
+    return f"{row.fixed}U + {count}"
+
+
+def _emit_core_length_walk(all_rows):
+    """The fixed 0x00-0xBF walk. Every case comes from a pinned layout row."""
     lines = [
         "/*",
-        " * Payload length of an opcode, given the bytes that follow it.",
+        " * Payload length of a CORE opcode (0x00-0xBF), given the bytes after it.",
         " *",
         " * `payload` points just past the opcode byte and `available` is how many bytes",
         " * remain. Returns false when the opcode is unknown, or when `available` is too",
-        " * small to determine the length of a variable-length opcode. Extension opcodes",
-        " * (>= KDP_OP_EXTENSION_FIRST) report the length stored in their first payload",
-        " * byte, plus that byte itself.",
-        " *",
-        " * Every core case below is generated from the pinned layout row, so this walk",
-        " * and the pinned decoder cannot disagree about a payload size: a re-pin that",
-        " * changes one retypes this table or turns tools/check_generated.py red.",
+        " * small to determine the length of a variable-length opcode. Core payloads are",
+        " * fixed by the pinned table in BOTH dialect walks, so their bytes are unchanged.",
         " */",
-        "static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload,",
-        "                                         size_t available, size_t *out_length) {",
+        "static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *payload,",
+        "                                              size_t available, size_t *out_length) {",
         "    size_t length;",
         "",
         "    if (out_length == NULL) {",
         "        return false;",
-        "    }",
-        "",
-        "    /* Extension opcodes report the length stored in their first payload byte,",
-        "     * plus that byte itself (1 + payload[0]). */",
-        "    if (opcode >= (uint8_t)KDP_OP_EXTENSION_FIRST) {",
-        "        if (payload == NULL || available < 1U) {",
-        "            return false;",
-        "        }",
-        "        *out_length = (size_t)payload[0] + 1U;",
-        "        return true;",
         "    }",
         "",
         "    switch (opcode) {",
@@ -390,6 +459,188 @@ def _emit_length_walk(all_rows):
             "    *out_length = length;",
             "    return true;",
             "}",
+            "",
+        ]
+    )
+    return lines
+
+
+def _emit_extension_helpers(extension):
+    """Known-op recognition and table payload sizes for the 0xC0+ walk."""
+    lines = [
+        "/*",
+        " * A KNOWN extension opcode is one the pinned table declares. The table's own",
+        " * payload byte count is recomputed from its layout row below; the generated u8",
+        " * length on the wire is checked against it, never trusted in its place.",
+        " */",
+        "static inline bool kdp_extension_is_known(uint8_t opcode) {",
+        "    switch (opcode) {",
+    ]
+    for row in extension:
+        lines.append(f"    case {row.enum_name}:")
+    lines.extend(
+        [
+            "        break;",
+            "    default:",
+            "        return false;",
+            "    }",
+            "    return true;",
+            "}",
+            "",
+            "/* Table payload bytes for a known extension. `payload` starts just after the",
+            " * opcode (and, in the flagged walk, just after its generated length byte). */",
+            "static inline bool kdp_extension_table_length(uint8_t opcode,",
+            "                                              const uint8_t *payload,",
+            "                                              size_t available, size_t *out_length) {",
+            "    if (out_length == NULL) {",
+            "        return false;",
+            "    }",
+            "",
+            "    switch (opcode) {",
+        ]
+    )
+    # Rows sharing an expression share one arm: consecutive identical arms are
+    # a clang-tidy bugprone-branch-clone error, and one arm is a truer statement
+    # of the table's single length rule for that group.
+    groups = {}
+    for row in extension:
+        groups.setdefault(
+            (row.blob != BLOB_NONE, row.needed, _extension_length_expr(row)), []
+        ).append(row)
+    for (_variable, needed, expression), group in groups.items():
+        for row in group:
+            lines.append(f"    case {row.enum_name}: /* {row.layout_comment} */")
+        if _variable:
+            lines.append(
+                f"        /* The length field at payload[{group[0].len_off}] needs "
+                f"{needed} byte(s). */"
+            )
+            lines.append(f"        if (payload == NULL || available < {needed}U) {{")
+            lines.append("            return false;")
+            lines.append("        }")
+        lines.append(f"        *out_length = {expression};")
+        lines.append("        return true;")
+    lines.extend(
+        [
+            "    default:",
+            "        return false;",
+            "    }",
+            "}",
+            "",
+        ]
+    )
+    return lines
+
+
+def _emit_length_walk(all_rows, constants, extension):
+    """Both KDP v0.0.1 walks, plus the legacy single-walk export."""
+    version = constants["GFX_WIRE_VERSION"]
+    header_bytes = constants["GFX_WIRE_HEADER_BYTES"]
+    flags_offset = constants["GFX_WIRE_HDR_FLAGS"]
+    flag = constants["GFX_KDP_EXT_FLAG"]
+    lines = [
+        "/*",
+        " * KDP v0.0.1 framing, from the pinned kdp/ops/generated/ops_wire.h:",
+        f" * wire version {version}, {header_bytes}-byte header, flags byte at offset",
+        f" * {flags_offset}, bit 0 (0x{flag:02X}) selects the self-describing extension walk.",
+        " * The header is outside the CRC; every payload byte, including any generated",
+        " * extension length byte, is inside it. A flag-blind decoder refuses a flagged",
+        " * frame by name rather than guessing which walk it carries.",
+        " */",
+        f"#define KDP_WIRE_VERSION {version}U",
+        f"#define KDP_WIRE_HEADER_BYTES {header_bytes}U",
+        f"#define KDP_WIRE_HDR_FLAGS {flags_offset}U",
+        f"#define KDP_FLAG_EXTENSIONS 0x{flag:02X}U",
+        "",
+    ]
+    lines += _emit_core_length_walk(all_rows)
+    lines += _emit_extension_helpers(extension)
+    lines.extend(
+        [
+            "/*",
+            " * Legacy single-walk export, kept byte-for-byte for this template's existing",
+            " * clients (desktop decoder, fixture dump, encoder tests). They emit and read the",
+            " * flagged channel, so 0xC0+ still means opcode + u8 length + payload here.",
+            " * New frame decoders must use kdp_op_payload_length_dialect() with the header",
+            " * flags, or kdp_frame_op_payload_length() which reads the header for them.",
+            " */",
+            "static inline bool kdp_op_payload_length(uint8_t opcode, const uint8_t *payload,",
+            "                                         size_t available, size_t *out_length) {",
+            "    if (out_length == NULL) {",
+            "        return false;",
+            "    }",
+            "",
+            "    if (opcode >= (uint8_t)KDP_OP_EXTENSION_FIRST) {",
+            "        if (payload == NULL || available < 1U) {",
+            "            return false;",
+            "        }",
+            "        *out_length = (size_t)payload[0] + 1U;",
+            "        return true;",
+            "    }",
+            "",
+            "    return kdp_op_payload_length_core(opcode, payload, available, out_length);",
+            "}",
+            "",
+            "/*",
+            " * Flag-aware payload length. Core 0x00-0xBF is fixed in either dialect.",
+            " * With flags bit 0 clear the extension range is CLOSED: a known op takes its",
+            " * table payload bytes and an unknown op is refused. With the bit set an",
+            " * extension carries a generated u8 length; a known op's declared length must",
+            " * equal the table's payload bytes, while an unknown op is skipped by that",
+            " * length. `payload` points just past the opcode byte in both cases.",
+            " */",
+            "static inline bool kdp_op_payload_length_dialect(uint8_t opcode,",
+            "                                                 const uint8_t *payload,",
+            "                                                 size_t available, uint8_t flags,",
+            "                                                 size_t *out_length) {",
+            "    if (out_length == NULL) {",
+            "        return false;",
+            "    }",
+            "",
+            "    if (opcode < (uint8_t)KDP_OP_EXTENSION_FIRST) {",
+            "        return kdp_op_payload_length_core(opcode, payload, available, out_length);",
+            "    }",
+            "",
+            "    if ((flags & (uint8_t)KDP_FLAG_EXTENSIONS) == 0U) {",
+            "        return kdp_extension_table_length(opcode, payload, available, out_length);",
+            "    }",
+            "",
+            "    if (payload == NULL || available < 1U) {",
+            "        return false;",
+            "    }",
+            "    size_t declared = (size_t)payload[0];",
+            "    if (available < 1U + declared) {",
+            "        return false;",
+            "    }",
+            "    if (kdp_extension_is_known(opcode)) {",
+            "        size_t expected = 0U;",
+            "        if (!kdp_extension_table_length(opcode, payload + 1U, available - 1U,",
+            "                                        &expected) || expected != declared) {",
+            "            return false; /* table mismatch or unvalidatable known extension */",
+            "        }",
+            "    }",
+            "    *out_length = 1U + declared; /* unknown extensions are skippable */",
+            "    return true;",
+            "}",
+            "",
+            "/* Convenience for a frame decoder holding the pinned 6-byte header: read the",
+            " * frame's own flags byte instead of assuming every 0xC0+ op is length-prefixed.",
+            " * `opcode_offset` indexes the opcode inside `frame`; END_FRAME is handled by",
+            " * the caller as a core opcode with its two CRC bytes.",
+            " */",
+            "static inline bool kdp_frame_op_payload_length(const uint8_t *frame,",
+            "                                               size_t frame_length,",
+            "                                               size_t opcode_offset,",
+            "                                               size_t *out_length) {",
+            f"    if (frame == NULL || frame_length < {header_bytes}U ||",
+            "        opcode_offset >= frame_length) {",
+            "        return false;",
+            "    }",
+            "    return kdp_op_payload_length_dialect(frame[opcode_offset],",
+            "                                         frame + opcode_offset + 1U,",
+            "                                         frame_length - opcode_offset - 1U,",
+            f"                                         frame[{flags_offset}U], out_length);",
+            "}",
         ]
     )
     return lines
@@ -399,6 +650,7 @@ def derive_ops_inc():
     """src/kdp_protocol_table.inc, from the pin."""
     commit, vendored = pin_identity()
     all_rows = rows()
+    constants = wire_constants()
     short = commit[:12]
     extension = extension_rows(all_rows)
     head = [
@@ -413,10 +665,10 @@ def derive_ops_inc():
         f" *   {OPS_JSON}",
         f" *   {OPS_LAYOUT}",
         " *",
-        " * cross-checked against the GFX_OP_* opcodes in",
-        f" * {OPS_WIRE}. Upstream generates that layout file from the",
-        " * same ops.json, so this file is a projection of the pinned table, never a",
-        " * second opinion about it.",
+        " * cross-checked against the GFX_OP_* opcodes and framing constants in",
+        f" * {OPS_WIRE}. Upstream generates that header from the",
+        " * same ops.json, so this file is a projection of the pinned KDP authority,",
+        " * never a second opinion about it.",
         " *",
         " * Regenerate with:",
         " *",
@@ -434,12 +686,14 @@ def derive_ops_inc():
         " * #included by src/kdp_protocol.h (firmware), desktop/kdp_v2_decoder.h",
         " * (desktop client) and tests/test_kdp_v2_fixtures.c (the conformance oracle).",
         " *",
-        " * Core opcodes 0x00-0xBF have frozen lengths from the pinned layout rows;",
-        " * extension opcodes 0xC0-0xFF are this repository's length-prefixed channel",
-        " * (opcode, u8 payload length, payload), so any decoder can step over them",
-        " * blind. The pin frames its three extension ops with fixed payloads instead;",
-        " * that divergence is documented in tools/check_generated.py and in",
-        " * docs/KDP.md, and reconciling it is an encoder change, not a table one.",
+        " * Core opcodes 0x00-0xBF keep their frozen lengths in both dialect walks.",
+        " * KDP v0.0.1 declares the extension walk in the pin: header flags bit 0 makes",
+        " * 0xC0+ ops carry a generated u8 payload length, checked against the table for",
+        " * a known op and used to skip an unknown one. With the bit clear the extension",
+        " * range is CLOSED. kdp_op_payload_length_dialect() implements both walks;",
+        " * kdp_frame_op_payload_length() reads the flag from a 6-byte frame header.",
+        " * The four-argument kdp_op_payload_length() is the legacy flagged-channel",
+        " * wrapper this template's existing clients still call.",
         " */",
         "#ifndef AP510_KDP_PROTOCOL_TABLE_INC",
         "#define AP510_KDP_PROTOCOL_TABLE_INC",
@@ -452,13 +706,13 @@ def derive_ops_inc():
     body = _emit_enum(all_rows) + [""]
     if extension:
         body.append(
-            "/* The pinned extension-range rows above are carried for their opcode"
-            " values and names;\n"
-            " * their payloads are walked by the length-prefixed channel below (see"
-            " the header). */"
+            "/* The pinned extension-range rows above are the table half of the"
+            " flag-aware\n"
+            " * walk below: their payload bytes are the lengths a flagged frame must"
+            " declare. */"
         )
         body.append("")
-    body += _emit_length_walk(all_rows)
+    body += _emit_length_walk(all_rows, constants, extension)
     body += ["", "#endif"]
     return "\n".join(head + body) + "\n"
 

@@ -1,8 +1,11 @@
 # The op stream — ops-out
 
-Status: **implemented** (`gyrfalcon` 0.6.0). Surface:
-`include/gyrfalcon_ops.h`. Wire authority: `gyrfalcon/ops/ops.json`, rendered
-to `gyrfalcon/ops/generated/**`. This document supersedes the 2026-10-21
+Status: **implemented** (`gyrfalcon` 0.6.0) with KDP v0.0.1 framing owned by
+`kdp/`. Surface: `gyrfalcon/include/gyrfalcon_ops.h` for execution and
+`kdp/include/kdp_frame.h` for writing/decoding frames. Wire authority:
+`kdp/ops/ops.json`, rendered to `kdp/ops/generated/**`; `gyrfalcon/ops/**` is a
+gated byte-identical compatibility mirror written by the same generator. This
+document supersedes the 2026-10-21
 "the library implements only the C API" decision at the bottom of `README.md`;
 §2 records exactly what changed and why the earlier judgement was still right
 about the code it deleted.
@@ -45,7 +48,7 @@ it was correct as a mechanical check rather than a good intention:
 
 | then | now |
 |---|---|
-| 15 of 16 `engine` symbols were phantom names (`gfx_prim_*`) | `tools/genops/genops.py` fails the build if an op's `engine` is not declared in a public header; every surviving name resolves (`c_clear`, `c_rect`, `c_disc`, `c_line`, `c_text`, `c_cd_disc`, `c_clip_push`, `c_clip_pop`) |
+| 15 of 16 `engine` symbols were phantom names (`gfx_prim_*`) | `kdp/tools/genops/genops.py` fails the build if an op's `engine` is not declared in a public header; every surviving name resolves (`c_clear`, `c_rect`, `c_disc`, `c_line`, `c_text`, `c_cd_disc`, `c_clip_push`, `c_clip_pop`) |
 | the codec was hand-written against the table's prose | payload sizes, field order and emit bodies are **generated** from `ops.json`; `genops.py --check` regenerates and compares every committed artefact |
 | nothing consumed the table, so nothing could catch drift | the executor drives the real colour API, and the `ops-stream` gate proves writer+executor is byte-identical to calling those verbs directly |
 | no consumer existed to disagree with | the executor classifies **every** opcode, and the gate proves the classification covers the table in both directions |
@@ -61,7 +64,9 @@ avoid.
 
 ## 3. The wire
 
-Authority: `ops/ops.json` → `wire`, rendered into `ops/generated/ops_wire.h`.
+Authority: `kdp/ops/ops.json` → `wire`, rendered into
+`kdp/ops/generated/ops_wire.h` and mirrored byte-for-byte into
+`gyrfalcon/ops/generated/ops_wire.h`.
 
 ```
 frame  := header(6)  op*  END_FRAME(opcode + u16 crc16)
@@ -78,16 +83,43 @@ op     := u8 opcode, payload fields in table order, blob when the op declares on
   reflection, no final xor) over the payload: everything after the 6-byte header
   up to and excluding the `END_FRAME` opcode. Known answer: `0x29B1` for
   `"123456789"`, asserted by the gate.
-* **There is no per-op length prefix.** An op's payload size comes from the
-  generated layout table: `fixed` bytes, plus for a blob either `len_field ×
-  unit` read out of the op's own payload or a constant. That is enough for a
-  decoder to walk a frame without interpreting a single value.
-* **The wire is closed.** Because length is not self-describing, an unknown
-  opcode cannot be skipped; the executor reports `GFX_EXEC_MALFORMED` rather
-  than guessing a length and desynchronising the rest of the frame. Adding an
-  op is therefore a decoder-visible change — a cost paid deliberately at pin
-  time, where the guest module and its host are bound to each other by sha256,
-  instead of being discovered at run time.
+* **The flag-clear walk has no per-op length prefix.** An op's payload size
+  comes from the generated layout table: `fixed` bytes, plus for a blob either
+  `len_field × unit` read out of the op's own payload or a constant. That is
+  enough for a decoder to walk a frame without interpreting a single value.
+* **The flag-clear walk is closed.** Because length is not self-describing, an
+  unknown opcode cannot be skipped; the executor reports `GFX_EXEC_MALFORMED`
+  rather than guessing a length and desynchronising the rest of the frame.
+  Adding an op is therefore a decoder-visible change — a cost paid
+  deliberately at pin time, where the guest module and its host are bound to
+  each other by sha256, instead of being discovered at run time.
+
+### 3.1 Two walks, one table (KDP v0.0.1)
+
+The six-byte header is unchanged; bit 0 of `flags` selects the walk and byte 0
+stays version 2. Core opcodes `0x00–0xBF` are fixed-walk in **both** dialects,
+which is why every committed flag-clear vector and every golden frame is
+untouched. When the bit is set, an extension opcode `0xC0+` is emitted as
+`opcode, u8 n, payload[n]`; `n` comes from the generated
+`GFX_OP_<OP>_EXT_LENGTH` macro, never from a hand-written literal. A known
+extension's `n` must equal the table's payload bytes: `kdp_frame_decode`
+refuses a mismatch or an extension too short to table-check by name and hands
+nothing to the consumer. An unknown extension is skipped and named
+(`KDP_UNKNOWN_EXTENSION_SKIPPED`), so a newer sketch cannot desynchronise an
+older mirror. The CRC covers the length bytes; the header is outside it, so a
+flag-blind decoder refuses every flagged frame by name
+(`KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME`) instead of guessing a walk. See
+`docs/KDP_V0.0.1_ADR.md` for the accepted decision and `kdp/README.md` for the
+gate rows.
+
+`frame-dialect` pins the committed vectors, the CRC known answer `0x29B1`,
+flagged extension vectors, the two named refusals and the unknown-op skip.
+`cross-engine-byte-identity` emits a flagged **core-only** frame with kdp,
+executes it with gyrfalcon's `gfx_exec_frame_res`, and compares work buffer,
+`gfx_stats`, touched pixels, packed pixels and frame hashes against the same
+picture emitted directly. Keeping extension ops out of that frame is
+intentional: gyrfalcon remains flag-blind and its pixel sources do not move;
+a flag-blind decoder must never be asked to read a length-prefixed extension.
 * **Chunking is the transport's, not the codec's.** `chunk_index`/`chunk_count`
   describe a transport slice; the CRC covers the whole frame payload, so a
   receiver reassembles first and verifies once. A transport that slices bytes
@@ -130,7 +162,7 @@ clip installed before the frame survives it.
 
 ## 5. What it draws, and what it refuses to fake
 
-Forty-one opcodes are drawable today:
+Forty-three opcodes are drawable today:
 
 | opcode | op | engine verb |
 |---|---|---|
@@ -170,13 +202,17 @@ Forty-one opcodes are drawable today:
 | `0xC6` | `rect_outline_rgba` | `c_rect_outline` (the engine's four-bar fold) |
 | `0xC7` | `point_rgba` | `c_point` (an exact `lk_rgba` at one pixel) |
 | `0xC8` | `coverage_blit` | `c_blit_a8` (frame-local 8-bit mask in an 8-bit ink) |
+| `0xC9` | `sprite` | `gfx_res_draw_sprite` (one RGB444 art loop: rotate / 1:1 / mirror-fade) |
+| `0xCA` | `image` | `gfx_res_draw_image_scaled` (one RGB444 art loop: source-size-aware scaling into any box) |
 
 Five opcodes are classified unsupported **with a reason**, and the gate pins
 that set: `gradient_linear` (`0x09`), `gradient_radial` (`0x0A`), `input_desc`
 (`0xC0`), `input_state` (`0xC1`) and `text_angle` (`0xC2`). `log_i32` is a wasm
 import with no wire op, so it is not an opcode at all. The rule behind it:
 
-> An op with no engine verb is reported, not approximated.
+> An op the executor cannot draw is reported, not approximated. `g_class`
+> in `src/ops_exec.c` is the authority for that decision; a state op can be
+> fully supported without naming a single engine draw symbol in `ops.json`.
 
 A rounded rect built from a rect plus four discs, a thick line built from
 parallel runs, a gradient built from bands — each is a rasteriser in disguise,
@@ -191,9 +227,11 @@ RESERVED mode bytes (`0` SRC, `2` SRC_IN — Porter-Duff operators that need a
 destination alpha the working buffer does not store). Each is skipped with a
 reason, never drawn as something else.
 
-Consequence worth stating plainly: **the supported list is the engine's
-capability list.** If a producer needs a radial gradient, the answer is an
-engine verb and a golden, not an op-level workaround.
+Consequence worth stating plainly: **the supported list is the executor's
+capability list, as classified by `g_class`.** Pen and state ops are supported
+without a named draw verb; the ops that really are unsupported have a reason
+in that table. If a producer needs a radial gradient, the answer is an engine
+verb and a golden, not an op-level workaround.
 
 ### 5.1 The resource store
 
@@ -265,6 +303,7 @@ rasteriser does not have.
 | `text` | a non-identity transform is not applied to a glyph box | the box is an extent; glyph cells are axis-aligned |
 | `cd_disc` | a non-identity transform is not applied to an extent | the same centre-and-radius shape as `circle` |
 | `blit` | a non-identity transform is not applied to an extent | an image is w × h packed rows with no vertices |
+| `image` | a non-identity transform is not applied to an extent | the scaled image's box and source rows have no vertices |
 | `rect_outline_rgba` | a non-identity transform is not applied to an extent | the same w × h extent as `fill_rect`, with a bar thickness |
 | `coverage_blit` | a non-identity transform is not applied to an extent | a mask is w × h packed rows, like `blit` |
 | `pen_rect` | a non-identity transform is not applied to an extent | exactly `fill_rect`'s shape and wire convention |
@@ -361,8 +400,84 @@ They are native wire ops, not sketch imports: like `text_styled` and
 `palette_set`, they add no wasm signature and no ABI declaration. The
 transform split in §5.2 applies unchanged — the line's endpoints and the
 point's coordinate are vertices, the outline's box and the mask's box are
-extents. Hard blits and dithering stay on the C path; rotation and quantiser
-work are deliberately not part of this change.
+extents. Hard blits and dithering stay on the C path; §5.5 adds the ONE art
+loop that owns rotation and destination dithering.
+
+### 5.5 The RGB444 sprite
+
+`sprite` (`0xC9`) is a new DRAW row, additive after `coverage_blit`: no opcode,
+payload, vector or engine verb moved. It carries a resource id, a destination
+`x/y/w/h`, a BAM16 `angle`, two flag bits, a `dither` mode and a base `alpha`
+(15 bytes). Its resource must be `GFX_RES_FMT_RGB444` (format 4, tight
+2 B/texel, `(r << 8) | (g << 4) | b` little-endian): declared and byte-counted
+at `RES_DECLARE`/`RES_COMMIT` like every other IMAGE LOD, and drawable at 1:1
+by `blit` as well as by this op. A committed LOD in another format is a named
+refusal, not an accidental 565 expansion.
+
+It exists because leafOS paints three photographic blits with direct c_point
+loops: the inverse-rotated medallion (`medallion.c` lk_radial_blit_medallion),
+the 1:1 RGB444 tile with destination Bayer (`image.c` lk_image_draw) and the
+mirrored, row-faded reflection (`image.c` lk_image_draw_reflect). One integer
+loop in `src/sprite.c` covers all three. With `angle == 0`, (x, y) is the
+top-left corner and the walk is exactly w x h, 1:1; with a non-zero angle,
+(x, y) is the centre of the inclusive dx in [-w/2, w/2], dy in [-h/2, h/2]
+square (the medallion's -r..r for a 2r x 2r resource), and each destination
+pixel is inverse-mapped with the fused Q16 rule `(dx*cos + dy*sin + 32768) >>
+16` / `(-dx*sin + dy*cos + 32768) >> 16`, clamped into the source box. The
++32768 is load-bearing: `lk_bam_sincos` answers twice its Q15 table, so cos 0
+is 65534 and a truncating shift would shrink every offset. The FOOTPRINT is
+part of that rule, evaluated before a source byte or a Bayer threshold is read:
+a non-zero angle paints only the medallion DISC `dx*dx + dy*dy <= (w/2)^2`
+(`medallion.c:342`), never the square's corners; an angle-0 square centred on
+the panel is that medallion square and gets the same disc (`image.c:349`),
+while a tile elsewhere keeps its corners; and MIRROR-Y + ROW-FADE directly
+below the centre gets the disc mirrored about its foot, with `R = y - 120`
+(`image.c:428`). `MIRROR-Y` reverses source rows; `ROW-FADE` sets each row's
+alpha to `base*(h-1-j)/(h-1)` with a zero row skipped. Both are the two bits of
+a bounded flags enum; `dither` is
+the bounded pair 0 EXACT / 1 ORDERED, where 1 quantises at the DESTINATION
+pixel through the existing Bayer 4x4 table, so the phase is the panel's and
+never the art's. Unknown bits, unknown dither, a non-RGB444 LOD, a box that is
+not the LOD's own box and a non-identity canvas matrix are each counted,
+NAMED refusals that move no pixel. There is no scaler, no second rasteriser,
+no second transform path and no float. `sprite-blit-leafos-parity` compares the
+work buffer byte-for-byte with an independently coded reference of that
+integer arithmetic and all three leafOS footprints, over several angles,
+sizes, mirror/fade and dither modes, and checks every refusal leaves the frame
+unchanged.
+
+### 5.6 The scalable RGB444 image
+
+`image` (`0xCA`) is the additive sibling of `sprite`, not a change to it.
+`blit` (7) insists the box is the LOD's own box and `sprite` (0xC9) does too;
+leafOS's BROWSE art instead scales source tiles into destination boxes
+(`image.c` `lk_image_draw` and `lk_image_draw_reflect`). This row carries the
+resource id, destination `x/y/w/h`, bounded flags, a dither mode and a base
+alpha (13 bytes), and reads the SOURCE width/height only from the highest
+committed RGB444 LOD the store answers — no second hand-mirrored size table.
+
+The mapping is leafOS's integer map, not an approximation: `sx = w==1 ? 0 :
+i*(sw-1)/(w-1)`, `sy = h==1 ? 0 : j*(sh-1)/(h-1)`, and REVERSE-Y takes
+`(sh-1) - j*(sh-1)/(h-1)` (with `h == 1` keeping `sh-1`). ROW-FADE uses
+`base*(h-1-j)/(h-1)` (`h == 1` keeps `base`), skipping rows that round to zero.
+Quantisation is ONCE at the DESTINATION pixel through `lk_color_quant_px`, so
+the Bayer phase is the panel's; one nested integer loop writes through
+`c_plot`, the engine's one work writer. Unknown flags, a non-RGB444 LOD, a
+missing/uncommitted LOD, a zero extent, an unaddressable source and a
+non-identity canvas matrix are counted, NAMED refusals that move no pixel.
+
+Unlike `sprite`, which infers its three footprints from angle/box/flags, the
+two clip predicates here are EXPLICIT producer selectors: `CLIP-MEDALLION`
+applies the destination disc `dx*dx + dy*dy <= 88^2` about the panel centre
+(the style's `LEAFOS_STYLE_MEDALLION_R` behind `image.c:338-340`), and
+`CLIP-REFLECT` applies `rel*rel + (R-j)^2 <= R^2` with `R = w/2` and
+`rel = dx-CX` (`image.c:425-432`). Both are evaluated before a source read or
+a quantiser call: an excluded pixel is not drawn. There is no float, no
+allocation, no second rasteriser and no second transform path.
+`image-draw-leafos-parity` compares the whole work buffer against an
+independently coded reference of those leafOS loops across scaled-up/down
+boxes, 1-pixel axes, both clips, both dither modes and panel-edge clipping,
+and checks that every named refusal changes no pixel.
 
 ## 6. What the gates prove
 
@@ -374,11 +489,13 @@ two CTest entries; the table below names the claims proved by the ops-stream bin
 |---|---|
 | writer + executor == direct engine calls | the canonical scene (twelve opcodes) renders into two canvases, compared byte-for-byte on `work`, plus `gfx_ops`, `touched_pixels` and `dirty_lines`; a second scene proves `blend_mode` against `c_blend_mode` the same way |
 | a rejected frame paints nothing | eight rejection cases (short, bad version, unknown opcode, truncated payload, blob overrun, trailing bytes, bad CRC, NULL frame), each compared against a snapshot |
-| nothing is skipped silently | the classification is enumerated and compared to the layout table in **both** directions — a missing row cannot hide behind the "not in the table" fallback; the supported count is pinned at 41, and a reserved `blend_mode` byte is the negative control for "a skip writes nothing" |
+| nothing is skipped silently | the classification is enumerated and compared to the layout table in **both** directions — a missing row cannot hide behind the "not in the table" fallback; the supported count is pinned at 43, and a reserved `blend_mode` byte is the negative control for "a skip writes nothing" |
 | the emitter cannot drift from the wire | the runtime layout row, the generated `GFX_OP_<OP>_PAYLOAD` macro and the row's own size agree for every opcode; `gfx_op_payload_size` is read back for each; the decoder's field offsets are generated macros; a committed 107-byte vector pins a whole frame |
 | clip is frame-scoped | an unbalanced frame reports `clip_unwound` and leaves the depth where it found it; a later frame still draws outside it; a host-installed clip survives a balanced frame |
 | the CRC and the colour conversions are exact | CRC known-answer `0x29B1`; `from_rgba(to_rgba(v)) == v` for all 65,536 RGB565 words |
 | a refusal is its NAME plus ONE clause | every extent op is driven under a non-identity matrix, and each reason must begin with the primitive's name and carry no second clause (no `, so `, no `; `, no definitional preamble) — the pin that stops the §5.3 essays growing back into the module |
+| the RGB444 sprite matches the leafOS loops | `sprite-blit-leafos-parity` (`tests/test_sprite_blit.c`) drives the op through `gfx_exec_frame_res` and compares whole work buffers with an independent integer reference across rotations, sizes, mirror/fade, both dither modes and clipped origins; bad format, flags, dither and box are named refusals with no pixel moved |
+| the generic image matches the leafOS scaled loops | `image-draw-leafos-parity` (`tests/test_image_draw.c`) drives `0xCA` through `gfx_exec_frame_res` and memcmps the whole work buffer against an independently coded direct reference of `image.c`'s scaled/reversed/faded clip math, over scaled-up/down boxes, `w==1`/`h==1`, both footprint selectors, both dither modes and panel edges; bad format, flags, dither, box and missing LOD are named refusals with no pixel moved |
 
 The vector, `gyrfalcon/ops/vectors/kdp_v2_scene.hex`, is the cross-repo
 conformance artefact. Any host that emits KDP v2 — a platform encoder, a
@@ -427,9 +544,14 @@ before emitting, rather than discovering it as a counted skip.
   rasteriser in the engine, and the atlas is one-bit cells at a fixed size.
   There is also no *producer* for such an atlas yet (`sepia` is spec-only), so
   in practice `text` still draws the built-in 6×8 face.
-* **No image decoder and no scaler.** `blit` draws a committed RGB565/RGB565A
-  LOD at 1:1; jpeg/png payloads are stored and refused by name, and a wire box
-  that differs from the LOD's own box is refused rather than stretched.
+* **No image decoder; one integer scaler.** `blit` draws a committed
+  RGB565/RGB565A/RGB444 LOD at 1:1; jpeg/png payloads are stored and refused
+  by name, and a wire box that differs from the LOD's own box is refused there.
+  `sprite` (§5.5) rotates or mirrors that same box with ONE integer loop and
+  still does not scale it. `image` (§5.6) is the ONE loop that scales a
+  committed RGB444 LOD into an arbitrary box, with the leafOS integer map and
+  explicit footprint selectors; it does not decode jpeg/png or apply a canvas
+  matrix.
 * **No retained scene graph.** What outlives a frame is the clip stack and the
   state stack, and both are restored at `END_FRAME` (§4); the resource store is
   the ONE thing a host keeps across frames on purpose, and it is the caller's

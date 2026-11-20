@@ -812,3 +812,44 @@ int gfx_emit_coverage_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t
   return GFX_OP_OK;
 }
 
+int gfx_emit_sprite(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t angle, uint8_t flags, uint8_t dither, uint8_t alpha) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_SPRITE_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_SPRITE;
+  gfxi_put_u16(p + 1U + 0U, res);
+  gfxi_put_i16(p + 1U + 2U, x);
+  gfxi_put_i16(p + 1U + 4U, y);
+  gfxi_put_u16(p + 1U + 6U, w);
+  gfxi_put_u16(p + 1U + 8U, h);
+  gfxi_put_u16(p + 1U + 10U, angle);
+  gfxi_put_u8(p + 1U + 12U, flags);
+  gfxi_put_u8(p + 1U + 13U, dither);
+  gfxi_put_u8(p + 1U + 14U, alpha);
+  return GFX_OP_OK;
+}
+
+int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t flags, uint8_t dither, uint8_t alpha) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_IMAGE_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_IMAGE;
+  gfxi_put_u16(p + 1U + 0U, res);
+  gfxi_put_i16(p + 1U + 2U, x);
+  gfxi_put_i16(p + 1U + 4U, y);
+  gfxi_put_u16(p + 1U + 6U, w);
+  gfxi_put_u16(p + 1U + 8U, h);
+  gfxi_put_u8(p + 1U + 10U, flags);
+  gfxi_put_u8(p + 1U + 11U, dither);
+  gfxi_put_u8(p + 1U + 12U, alpha);
+  return GFX_OP_OK;
+}
+

@@ -5,8 +5,8 @@
 # Nothing in this workflow builds for hardware, and nothing commits anything.
 #
 # Lanes:
-#   * default   — push / pull_request: gyrfalcon, noctilio (scalar + SSE),
-#                 nautilus, op-table regeneration, source-set audit.
+#   * default   — push / pull_request: kdp, gyrfalcon, noctilio (scalar + SSE),
+#                 nautilus, both genops checks, source-set audit.
 #   * ARM64     — the noctilio NEON leg, on an ARM runner only; the arch guard
 #                 lives on the steps and a non-ARM runner writes a SKIPPED note
 #                 to the run summary, so the skip is never silent.
@@ -32,6 +32,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ── Job 0 — kdp (protocol engine, table authority) ────────────────────
+  # The frame-dialect, cross-engine, purity and genops-authority rows all run
+  # from kdp's own preset; the cross-engine row links gyrfalcon as a sibling.
+  kdp:
+    name: kdp · host-debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cmake + ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build build-essential
+      - name: cmake configure / build / ctest
+        working-directory: kdp
+        run: |
+          cmake --preset host-debug
+          cmake --build --preset host-debug
+          ctest --preset host-debug
+
   # ── Job 1 — gyrfalcon ───────────────────────────────────────────────────
   # host-debug enables GYRFALCON_SANITIZE (ASan + UBSan); host-release proves
   # the optimised path. Same configure/build/ctest triple a human runs.
@@ -212,9 +233,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Verify committed op artefacts match ops/ops.json
+      - name: Verify both committed op surfaces match the kdp authority
         run: |
           python3 --version
+          python3 kdp/tools/genops/genops.py --check
           python3 gyrfalcon/tools/genops/genops.py --check
 
   # ── Job 5 — source-set audit (the 3c0daec defect class) ─────────────────
@@ -256,12 +278,13 @@ jobs:
             done < <(cd "$lib" && find src -name '*.c' -type f | sort)
             echo "$lib: $checked source file(s) audited against $list"
           }
+          audit kdp
           audit gyrfalcon
           audit nautilus
           if [ "$rc" -ne 0 ]; then
             echo "source-set audit FAILED: a library source file is missing from its CMake target"
           else
-            echo "source-set audit OK: gyrfalcon + nautilus CMakeLists name every src/*.c"
+            echo "source-set audit OK: kdp + gyrfalcon + nautilus CMakeLists name every src/*.c"
           fi
           exit "$rc"
       - name: noctilio — noc_link_all target + test_link_all_sources CTest entry
@@ -277,6 +300,6 @@ jobs:
           {
             echo "### source-set audit"
             echo ""
-            echo "- gyrfalcon, nautilus: grep of every \`src/*.c\` against CMakeLists (no link-all target exists)"
+            echo "- kdp, gyrfalcon, nautilus: grep of every \`src/*.c\` against CMakeLists (no link-all target exists)"
             echo "- noctilio: repo's own \`noc_link_all\` target + \`test_link_all_sources\` CTest entry (not duplicated here)"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

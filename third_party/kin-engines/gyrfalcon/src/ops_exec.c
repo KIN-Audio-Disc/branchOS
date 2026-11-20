@@ -269,6 +269,8 @@ static const op_class g_class[] = {
     {GFX_OP_RECT_OUTLINE_RGBA, 1, NULL}, /* c_rect_outline's four-bar fold */
     {GFX_OP_POINT_RGBA, 1, NULL}, /* c_point, with an exact 8-bit lk_rgba */
     {GFX_OP_COVERAGE_BLIT, 1, NULL}, /* c_blit_a8, with a frame-local mask */
+    {GFX_OP_SPRITE, 1, NULL}, /* one RGB444 sprite loop; bad fields skip by name */
+    {GFX_OP_IMAGE, 1, NULL},   /* one scaled RGB444 image loop; bad fields skip by name */
 };
 
 #define CLASS_COUNT (sizeof(g_class) / sizeof(g_class[0]))
@@ -398,6 +400,24 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
       return NULL;
     }
     return "coverage_blit: a non-identity transform is not applied to an extent";
+  case GFX_OP_SPRITE:
+    /* The sprite has its OWN inverse rotation inside the committed w x h
+     * box — it is not a canvas transform. An affine matrix in force is a
+     * second transform path, so the op is refused by name like `blit` rather
+     * than drawn as if the matrix were not there. */
+    if (identity) {
+      return NULL;
+    }
+    return "sprite: a non-identity transform is not applied to an extent";
+  case GFX_OP_IMAGE:
+    /* A scaled destination box is still an axis-aligned extent, and the
+     * source box has no vertices to move. The loop's edge-to-edge map is its
+     * own integer mapping, not a canvas matrix: a second transform path is
+     * refused by name as it is for blit/sprite. */
+    if (identity) {
+      return NULL;
+    }
+    return "image: a non-identity transform is not applied to an extent";
   case GFX_OP_BLIT:
     /* New to this list because blit became DRAWABLE: an image is w x h packed
      * rows, which is the same axis-aligned extent a fill_rect is, and the
@@ -865,6 +885,98 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
                             &image, alpha)) {
       *why = "blit: the committed LOD cannot be drawn (no decoder for "
              "jpeg/png)";
+      return 0;
+    }
+    return 1;
+  }
+
+  case GFX_OP_SPRITE: {
+    /* The one RGB444 art loop (src/sprite.c) behind the three leafOS blits:
+     * rotated medallion, 1:1 tile and mirrored row-faded reflection. The wire
+     * fields are bounded enums and the box is the LOD's own box; every bad
+     * field is a COUNTED, NAMED skip through the one channel this file already
+     * has, never a silently ignored flag or a stretched picture. */
+    gfx_res_view image;
+    uint16_t res = gfxi_get_u16(p + GFX_OP_SPRITE_RES_OFF);
+    uint16_t angle = gfxi_get_u16(p + GFX_OP_SPRITE_ANGLE_OFF);
+    uint8_t flags = gfxi_get_u8(p + GFX_OP_SPRITE_FLAGS_OFF);
+    uint8_t dither = gfxi_get_u8(p + GFX_OP_SPRITE_DITHER_OFF);
+    uint8_t alpha = gfxi_get_u8(p + GFX_OP_SPRITE_ALPHA_OFF);
+    int w = (int)gfxi_get_u16(p + GFX_OP_SPRITE_W_OFF);
+    int h = (int)gfxi_get_u16(p + GFX_OP_SPRITE_H_OFF);
+
+    if (!gfx_res_view_highest(state->res, res, &image)) {
+      *why = "sprite: the resource has no committed LOD";
+      return 0;
+    }
+    if (image.fmt != GFX_RES_FMT_RGB444) {
+      *why = "sprite: the committed LOD is not RGB444";
+      return 0;
+    }
+    if ((flags & ~(uint8_t)GFX_SPRITE_FLAG_KNOWN) != 0U) {
+      *why = "sprite: `flags` sets a bit the wire does not define";
+      return 0;
+    }
+    if (dither > (uint8_t)GFX_SPRITE_DITHER_ORDERED) {
+      *why = "sprite: `dither` is not 0 exact or 1 ordered";
+      return 0;
+    }
+    if (w != (int)image.w || h != (int)image.h) {
+      *why = "sprite: the box is not the committed LOD's own box (no scaler)";
+      return 0;
+    }
+    if (c == NULL) {
+      return 1; /* validation-only walk: the fields are checked, no pixel due */
+    }
+    if (!gfx_res_draw_sprite(c, (int)gfxi_get_i16(p + GFX_OP_SPRITE_X_OFF),
+                             (int)gfxi_get_i16(p + GFX_OP_SPRITE_Y_OFF), w, h,
+                             &image, angle, flags, dither, alpha)) {
+      *why = "sprite: the committed LOD cannot be addressed as RGB444";
+      return 0;
+    }
+    return 1;
+  }
+
+  case GFX_OP_IMAGE: {
+    /* The one source-size-aware art loop (src/image_draw.c): the leafOS
+     * scaled tile and reflected floor, driven by the committed LOD's OWN
+     * width/height. Every bounded field is checked here so a bad emission is
+     * a counted, NAMED skip rather than a stretched or half-drawn picture. */
+    gfx_res_view image;
+    uint16_t res = gfxi_get_u16(p + GFX_OP_IMAGE_RES_OFF);
+    uint8_t flags = gfxi_get_u8(p + GFX_OP_IMAGE_FLAGS_OFF);
+    uint8_t dither = gfxi_get_u8(p + GFX_OP_IMAGE_DITHER_OFF);
+    uint8_t alpha = gfxi_get_u8(p + GFX_OP_IMAGE_ALPHA_OFF);
+    int w = (int)gfxi_get_u16(p + GFX_OP_IMAGE_W_OFF);
+    int h = (int)gfxi_get_u16(p + GFX_OP_IMAGE_H_OFF);
+
+    if (!gfx_res_view_highest(state->res, res, &image)) {
+      *why = "image: the resource has no committed LOD";
+      return 0;
+    }
+    if (image.fmt != GFX_RES_FMT_RGB444) {
+      *why = "image: the committed LOD is not RGB444";
+      return 0;
+    }
+    if ((flags & ~(uint8_t)GFX_IMAGE_FLAG_KNOWN) != 0U) {
+      *why = "image: `flags` sets a bit the wire does not define";
+      return 0;
+    }
+    if (dither > (uint8_t)GFX_IMAGE_DITHER_ORDERED) {
+      *why = "image: `dither` is not 0 exact or 1 ordered";
+      return 0;
+    }
+    if (w == 0 || h == 0 || image.w == 0U || image.h == 0U) {
+      *why = "image: the box or the committed LOD has a zero extent";
+      return 0;
+    }
+    if (c == NULL) {
+      return 1; /* validation-only walk: the fields are checked, no pixel due */
+    }
+    if (!gfx_res_draw_image_scaled(c, (int)gfxi_get_i16(p + GFX_OP_IMAGE_X_OFF),
+                                   (int)gfxi_get_i16(p + GFX_OP_IMAGE_Y_OFF),
+                                   w, h, &image, flags, dither, alpha)) {
+      *why = "image: the committed LOD cannot be addressed as RGB444";
       return 0;
     }
     return 1;

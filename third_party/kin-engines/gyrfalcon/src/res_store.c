@@ -123,7 +123,7 @@ const char *gfx_res_declare(gfx_res_store *store, uint16_t id, int kind,
     return "res_declare: `kind` is not IMAGE (0) or GLYPH_ATLAS (1)";
   }
   if (fmt < 0 || fmt >= GFX_RES_FMT_COUNT) {
-    return "res_declare: `fmt` is not 0 rgb565, 1 rgb565a, 2 jpeg or 3 png";
+    return "res_declare: `fmt` is not 0 rgb565, 1 rgb565a, 2 jpeg, 3 png or 4 rgb444";
   }
   if (w <= 0 || h <= 0) {
     return "res_declare: a LOD must declare a non-zero box";
@@ -293,6 +293,12 @@ static const char *res_validate_payload(const gfx_res_lod *record,
       required = (uint64_t)record->w * (uint64_t)record->h * 2U;
     } else if (record->fmt == GFX_RES_FMT_RGB565A) {
       required = (uint64_t)record->w * (uint64_t)record->h * 3U;
+    } else if (record->fmt == GFX_RES_FMT_RGB444) {
+      /* Tight 2 B/texel, the art format the sprite reads. The same declared
+       * box is now checkable at the same barrier as RGB565: a stream that
+       * promises a 32x32 RGB444 image but carries 2 KiB cannot become
+       * drawable and then read past its window. */
+      required = (uint64_t)record->w * (uint64_t)record->h * 2U;
     } else {
       /* JPEG and PNG are declared and stored but have no decoder in this
        * build; their payload is opaque here, so nothing can be validated and
@@ -606,7 +612,7 @@ int gfx_res_draw_image(lk_ccanvas *c, int x, int y, int w, int h,
   if ((uint32_t)w > (uint32_t)image->w || (uint32_t)h > (uint32_t)image->h) {
     return 0;
   }
-  if (image->fmt == GFX_RES_FMT_RGB565) {
+  if (image->fmt == GFX_RES_FMT_RGB565 || image->fmt == GFX_RES_FMT_RGB444) {
     bytes_per_pixel = 2;
   } else if (image->fmt == GFX_RES_FMT_RGB565A) {
     bytes_per_pixel = 3;
@@ -634,8 +640,18 @@ int gfx_res_draw_image(lk_ccanvas *c, int x, int y, int w, int h,
         image->data + (size_t)row * (size_t)stride * (size_t)bytes_per_pixel;
     for (col = 0; col < w; ++col) {
       const uint8_t *px = src + (size_t)col * (size_t)bytes_per_pixel;
-      lk_rgba colour = gfx_rgb565_to_rgba(gfxi_get_u16(px));
+      lk_rgba colour;
       int a;
+      if (image->fmt == GFX_RES_FMT_RGB444) {
+        /* The art's own nibble * 17 expansion, byte 0 = green/blue, byte 1 =
+         * red, exactly as leafOS lk_image_at reads a little-endian RGB444
+         * texel. Full 0..255 levels, not a 5/6-bit approximation. */
+        colour.r = (uint8_t)((uint32_t)(px[1] & 0x0FU) * 17U);
+        colour.g = (uint8_t)((uint32_t)(px[0] >> 4) * 17U);
+        colour.b = (uint8_t)((uint32_t)(px[0] & 0x0FU) * 17U);
+      } else {
+        colour = gfx_rgb565_to_rgba(gfxi_get_u16(px));
+      }
       if (bytes_per_pixel == 3) {
         /* Coverage modulates the source alpha with c_blit_a8's rounding, which
          * for an opaque (255) wire alpha is the alpha itself. */

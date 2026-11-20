@@ -43,12 +43,13 @@ endif()
 # Order is the order the summaries print in, not a build dependency: the engines
 # are independent roots, and each one builds the sibling source it needs itself
 # (weaver compiles ../pica/src, morpho builds ../gyrfalcon).
-set(KIN_GATE_ENGINES "gyrfalcon;noctilio;nautilus;pica;weaver;kestrel;morpho"
+set(KIN_GATE_ENGINES "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;kestrel;morpho"
     CACHE STRING "Engines the root gate configures, builds and tests")
 
 # engine -> the CTest preset that engine itself uses for this lane. Every engine
 # but noctilio reuses its configure preset name; noctilio's suite has always been
 # named host-tests (docs/CI.md §1).
+set(_kin_test_preset_kdp       host-debug)
 set(_kin_test_preset_gyrfalcon host-debug)
 set(_kin_test_preset_noctilio  host-tests)
 set(_kin_test_preset_nautilus  host-debug)

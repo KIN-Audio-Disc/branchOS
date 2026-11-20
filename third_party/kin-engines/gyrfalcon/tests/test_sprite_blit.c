@@ -1,0 +1,415 @@
+/* test_sprite_blit.c — gate `sprite-blit-leafos-parity`.
+ *
+ * Claim (ops/ops.json `sprite`, 0xC9): the wire op is ONE integer RGB444 blit
+ * whose pixels are byte-for-byte what leafOS's three direct c_point loops paint
+ * — the fused-Q16 inverse rotation (medallion.c lk_radial_blit_medallion), the
+ * 1:1 destination-Bayer tile (image.c lk_image_draw) and the mirrored,
+ * row-faded reflection (image.c lk_image_draw_reflect). Each loop's FOOTPRINT
+ * is part of the contract: the rotated disc (medallion.c:342), the medallion
+ * square's disc (image.c:349) and the mirrored reflection's disc (image.c:428).
+ * The reference below is coded independently: it walks the raw art bytes,
+ * uses its OWN copy of the Bayer matrix and its OWN integer quantiser
+ * arithmetic, re-derives those three clips from the destination geometry, and
+ * plots with the public c_point. It never calls gfx_res_draw_sprite or reads
+ * the resource store, so a shared bug in the verb and its caller cannot make
+ * this gate green.
+ *
+ * Also pinned: bad format, flags, dither and box are counted, named refusals
+ * that move no pixel, and the RGB444 resource really goes through the wire's
+ * RES_DECLARE / RES_CHUNK / RES_COMMIT before the sprite reads it.
+ *
+ * Hosted test code: stdio/string are allowed here and nowhere in src/.
+ */
+#include <string.h>
+
+#include "gate.h"
+#include "gyrfalcon_ops.h"
+#include "gyrfalcon_res.h"
+
+#define FRAME_CAP 4096
+#define ART_W 32
+#define ART_H 16
+#define ART_BYTES (ART_W * ART_H * 2U) /* the largest case's tight texels */
+#define RES_ID 17U
+
+static gfx_res_store g_store; /* 257 KiB: static, never on the stack */
+static lk_ccanvas g_wire;
+static lk_ccanvas g_ref;
+static uint8_t g_work_wire[LK_COLOR_WORK_BYTES];
+static uint8_t g_work_ref[LK_COLOR_WORK_BYTES];
+static uint8_t g_frame[FRAME_CAP];
+static uint8_t g_art[ART_BYTES];
+static uint8_t g_seq = 1U;
+
+/* ---- The independent reference ---------------------------------------- */
+
+/* A COPY of the committed 4x4 matrix, not gyrfalcon's gfx_bayer4. Values are
+ * the Bayer CELL index 0..15, exactly what lk_color_quant_px multiplies by 17. */
+static const uint8_t ref_bayer[4][4] = {{0, 8, 2, 10},
+                                        {12, 4, 14, 6},
+                                        {3, 11, 1, 9},
+                                        {15, 7, 13, 5}};
+
+/* The pre-LUT arithmetic from the quantiser's own header comment, recoded so
+ * the gate does not share a table with the code it tests. */
+static uint32_t ref_quant_ch(uint32_t v, unsigned cell, int dither) {
+  uint32_t q3 = v * 3U;
+  uint32_t base = q3 / 255U;
+  uint32_t rem = q3 % 255U;
+  if (dither == 0) {
+    return (q3 + 127U) / 255U;
+  }
+  if (rem == 0U) {
+    return base; /* exact levels snap under dither too */
+  }
+  if (rem + cell * 17U >= 255U) {
+    base++;
+  }
+  return base > 3U ? 3U : base;
+}
+
+static uint8_t ref_quant(uint32_t r, uint32_t g, uint32_t b, int x, int y,
+                         int dither) {
+  unsigned cell = ref_bayer[(unsigned)y & 3U][(unsigned)x & 3U];
+  return (uint8_t)((ref_quant_ch(r, cell, dither) << 4) |
+                   (ref_quant_ch(g, cell, dither) << 2) |
+                   ref_quant_ch(b, cell, dither));
+}
+
+static lk_rgba ref_texel(int sx, int sy, int stride, int a) {
+  const uint8_t *p = g_art + (size_t)sy * (size_t)stride * 2U + (size_t)sx * 2U;
+  lk_rgba o;
+  o.r = (uint8_t)((uint32_t)(p[1] & 0x0FU) * 17U);
+  o.g = (uint8_t)((uint32_t)(p[0] >> 4) * 17U);
+  o.b = (uint8_t)((uint32_t)(p[0] & 0x0FU) * 17U);
+  o.a = (uint8_t)a;
+  return o;
+}
+
+/* The direct loop: leafOS's math, but written here without looking at
+ * src/sprite.c. Each destination pixel is quantised at ITS OWN panel
+ * coordinate and handed to c_point with an exact RGB222 level, which is what
+ * the frame writer's later dither-0 pass snaps through unchanged. */
+static void ref_draw(int x, int y, int w, int h, uint16_t angle, uint8_t flags,
+                     uint8_t dither, uint8_t alpha) {
+  int rotated = angle != 0U;
+  int mirror = (flags & (uint8_t)GFX_SPRITE_FLAG_MIRROR_Y) != 0;
+  int fade = (flags & (uint8_t)GFX_SPRITE_FLAG_ROW_FADE) != 0;
+  int32_t s = 0;
+  int32_t co = 0;
+  int y0, y1, x0, x1;
+  int dy, dx;
+  int disc_clip = 0, box_clip = 0, floor_clip = 0;
+  int64_t rr = 0, floor_r = 0;
+
+  if (fade && alpha == 0U) {
+    return;
+  }
+  if (rotated) {
+    lk_bam_sincos((int)angle, &s, &co);
+    x0 = -w / 2;
+    x1 = w / 2;
+    y0 = -h / 2;
+    y1 = h / 2;
+    disc_clip = 1;
+    rr = (int64_t)(w / 2) * (int64_t)(w / 2);
+  } else {
+    x0 = 0;
+    x1 = w - 1;
+    y0 = 0;
+    y1 = h - 1;
+    if (w == h && x == (int)LK_COLOR_CX - w / 2 &&
+        y == (int)LK_COLOR_CY - h / 2) {
+      box_clip = 1;
+      rr = (int64_t)(w / 2) * (int64_t)(w / 2);
+    }
+    if (mirror && fade && y > (int)LK_COLOR_CY &&
+        x == (int)LK_COLOR_CX - w / 2) {
+      floor_clip = 1;
+      floor_r = (int64_t)y - (int64_t)LK_COLOR_CY;
+    }
+  }
+  for (dy = y0; dy <= y1; ++dy) {
+    int j = rotated ? dy + h / 2 : dy;
+    int a = (int)alpha;
+    if (j < 0) {
+      j = 0;
+    } else if (j >= h) {
+      j = h - 1;
+    }
+    if (fade) {
+      a = (h == 1) ? (int)alpha : ((int)alpha * (h - 1 - j)) / (h - 1);
+      if (a <= 0) {
+        continue;
+      }
+    }
+    for (dx = x0; dx <= x1; ++dx) {
+      int sx, sy, px, py;
+      lk_rgba t;
+      uint8_t q;
+      if (rotated) {
+        int64_t rx, ry, u, v;
+        /* FUSE the Q16 product and the +32768 bias: lk_bam_sincos is twice
+         * the Q15 table, so a truncating shift would move every sample. */
+        rx = ((int64_t)dx * (int64_t)co + (int64_t)dy * (int64_t)s + 32768) >>
+             16;
+        ry = (-(int64_t)dx * (int64_t)s + (int64_t)dy * (int64_t)co + 32768) >>
+             16;
+        u = rx + (int64_t)(w / 2);
+        v = ry + (int64_t)(h / 2);
+        if (u < 0) {
+          u = 0;
+        } else if (u > (int64_t)(w - 1)) {
+          u = (int64_t)(w - 1);
+        }
+        if (v < 0) {
+          v = 0;
+        } else if (v > (int64_t)(h - 1)) {
+          v = (int64_t)(h - 1);
+        }
+        sx = (int)u;
+        sy = (int)v;
+        px = x + dx;
+        py = y + dy;
+      } else {
+        sx = dx;
+        sy = mirror ? (h - 1 - j) : j;
+        px = x + dx;
+        py = y + dy;
+      }
+      if (rotated && mirror) {
+        sy = h - 1 - sy;
+      }
+      /* The leafOS clips are applied to the DESTINATION, before any source
+       * read or quantisation. A pixel outside the footprint is not a drawn
+       * transparent pixel: it is not drawn at all. */
+      if (disc_clip && (int64_t)dx * (int64_t)dx + (int64_t)dy * (int64_t)dy > rr)
+        continue;
+      if (box_clip) {
+        int64_t mx = (int64_t)px - (int64_t)LK_COLOR_CX;
+        int64_t my = (int64_t)py - (int64_t)LK_COLOR_CY;
+        if (mx * mx + my * my > rr) continue;
+      }
+      if (floor_clip) {
+        int64_t rel = (int64_t)px - (int64_t)LK_COLOR_CX;
+        int64_t off = floor_r - (int64_t)j;
+        if (rel * rel + off * off > floor_r * floor_r) continue;
+      }
+      t = ref_texel(sx, sy, w, a);
+      q = ref_quant(t.r, t.g, t.b, px, py, (int)dither);
+      c_point(&g_ref, px, py, lk_rgba_from222(q, t.a));
+    }
+  }
+}
+
+/* ---- The wire drive ---------------------------------------------------- */
+
+static void make_art(void) {
+  unsigned i;
+  for (i = 0U; i < ART_BYTES; ++i) {
+    /* Two different strides in one byte stream: a wrong row pitch or a
+     * swapped green/blue nibble changes the quantiser's threshold decisions. */
+    g_art[i] = (uint8_t)((i * 37U + (i / ART_W) * 11U + (i & 3U) * 19U) &
+                         0xFFU);
+  }
+}
+
+static void reset_canvases(void) {
+  memset(g_work_wire, 0, sizeof(g_work_wire));
+  memset(g_work_ref, 0, sizeof(g_work_ref));
+  c_init(&g_wire, g_work_wire, NULL, LK_COLOR_W, LK_COLOR_H);
+  c_init(&g_ref, g_work_ref, NULL, LK_COLOR_W, LK_COLOR_H);
+}
+
+/* Declare, stream and commit the LOD in the SAME frame as the draw — the
+ * store is the caller's and the executor drives both halves, so this one call
+ * exercises the RGB444 format end to end before the sprite reads it. */
+static gfx_exec_result run_wire(uint16_t res, int x, int y, int w, int h,
+                                uint16_t angle, uint8_t flags, uint8_t dither,
+                                uint8_t alpha) {
+  gfx_op_writer fw;
+  gfx_exec_result r;
+  uint32_t bytes = (uint32_t)(w * h * 2);
+
+  CHECK(gfx_op_begin(&fw, g_frame, FRAME_CAP, g_seq++) == GFX_OP_OK,
+        "the sprite frame opens");
+  CHECK(gfx_emit_res_declare(&fw, res, (uint8_t)GFX_RES_KIND_IMAGE, 0U,
+                             (uint16_t)w, (uint16_t)h,
+                             (uint8_t)GFX_RES_FMT_RGB444, bytes) == GFX_OP_OK,
+        "RGB444 RES_DECLARE emitted");
+  CHECK(gfx_emit_res_chunk(&fw, res, 0U, (uint16_t)bytes, g_art) == GFX_OP_OK,
+        "the tight payload emitted as one chunk");
+  CHECK(gfx_emit_res_commit(&fw, res, 0U) == GFX_OP_OK,
+        "RES_COMMIT emitted");
+  CHECK(gfx_emit_sprite(&fw, res, (int16_t)x, (int16_t)y, (uint16_t)w,
+                        (uint16_t)h, angle, flags, dither, alpha) == GFX_OP_OK,
+        "the sprite op emitted");
+  CHECK(gfx_op_end(&fw) == GFX_OP_OK, "the sprite frame closes");
+  r = gfx_exec_frame_res(&g_wire, &g_store, g_frame, gfx_op_frame_len(&fw));
+  CHECK(r.status == GFX_EXEC_OK, "the sprite frame executes");
+  return r;
+}
+
+typedef struct {
+  int w, h, x, y;
+  uint16_t angle;
+  uint8_t flags, dither, alpha;
+} sprite_case;
+
+#define M (uint8_t)GFX_SPRITE_FLAG_MIRROR_Y
+#define F (uint8_t)GFX_SPRITE_FLAG_ROW_FADE
+#define O (uint8_t)GFX_SPRITE_DITHER_ORDERED
+#define E (uint8_t)GFX_SPRITE_DITHER_EXACT
+
+/* Several angles, sizes, mirror/fade combinations and BOTH dither modes.
+ * The odd-sized boxes exercise the source/x dest mapping; the even 2r boxes
+ * exercise the medallion's inclusive -r..r rotation walk. */
+static const sprite_case k_cases[] = {
+    {4, 4, 118, 118, 0, 0, O, 255},
+    {7, 5, 100, 100, 0, M, O, 173},
+    {5, 7, 60, 80, 0, F, O, 200},
+    {8, 8, 120, 120, 0, (uint8_t)(M | F), O, 255},
+    {16, 16, 120, 120, 0, 0, E, 128},
+    {16, 16, 120, 120, 256, 0, O, 255},
+    {16, 16, 120, 120, 4096, 0, O, 255},
+    {16, 16, 120, 120, 16384, 0, O, 255},
+    {16, 16, 120, 120, 32768, M, O, 255},
+    {16, 16, 120, 120, 49152, F, O, 128},
+    {16, 16, 120, 120, 65535, (uint8_t)(M | F), O, 200},
+    {32, 16, 120, 120, 0, (uint8_t)(M | F), E, 255},
+    {32, 16, 120, 120, 8192, M, O, 64},
+    {4, 4, 0, 120, 0, 0, O, 255}, /* on the aperture's left rim */
+    {16, 16, 200, 200, 8192, 0, O, 255},
+    {7, 5, -3, 120, 0, (uint8_t)(M | F), O, 128}, /* negative origin, clipped */
+    {16, 8, 112, 124, 0, (uint8_t)(M | F), O, 200}, /* reflection footprint */
+    {16, 16, 60, 60, 8192, 0, O, 255}, /* rotated disc away from panel centre */
+};
+
+static void test_parity(void) {
+  size_t i;
+
+  CHECK((uint8_t)GFX_OP_SPRITE == 0xC9U, "sprite is the additive opcode 0xC9");
+  CHECK(GFX_OP_SPRITE_PAYLOAD == 15U,
+        "the payload is res, x, y, w, h, angle, flags, dither, alpha (15 B)");
+  CHECK(gfx_op_supported((uint8_t)GFX_OP_SPRITE) != 0 &&
+            gfx_op_unsupported_reason((uint8_t)GFX_OP_SPRITE) == NULL,
+        "sprite is classified supported with no reason");
+  CHECK(gfx_op_layout_find((uint8_t)GFX_OP_SPRITE) != NULL &&
+            strcmp(gfx_op_layout_find((uint8_t)GFX_OP_SPRITE)->name,
+                   "sprite") == 0,
+        "the generated layout knows the row by name");
+
+  for (i = 0U; i < sizeof(k_cases) / sizeof(k_cases[0]); ++i) {
+    const sprite_case *t = &k_cases[i];
+    gfx_exec_result r;
+    int nonblack = 0;
+    int k;
+
+    printf("sprite-blit case %u: %dx%d angle %u flags %u dither %u alpha %u\n",
+           (unsigned)i, t->w, t->h, (unsigned)t->angle, (unsigned)t->flags,
+           (unsigned)t->dither, (unsigned)t->alpha);
+    gfx_res_init(&g_store);
+    reset_canvases();
+    r = run_wire((uint16_t)(RES_ID + i), t->x, t->y, t->w, t->h, t->angle,
+                 t->flags, t->dither, t->alpha);
+    CHECK(r.ops_seen == 4 && r.ops_drawn == 4 && r.ops_skipped == 0,
+          "declare, chunk, commit and sprite all execute in the frame");
+
+    ref_draw(t->x, t->y, t->w, t->h, t->angle, t->flags, t->dither, t->alpha);
+    CHECK(memcmp(g_work_wire, g_work_ref, sizeof(g_work_wire)) == 0,
+          "the wire sprite paints BYTE-IDENTICAL work pixels to the direct "
+          "leafOS integer loop");
+    for (k = 0; k < (int)sizeof(g_work_wire); ++k) {
+      if (g_work_wire[k] != 0U) {
+        nonblack++;
+      }
+    }
+    CHECK(nonblack > 0,
+          "the reference actually drew pixels (two empty buffers pass memcmp)");
+  }
+}
+
+/* ---- Named refusals ---------------------------------------------------- */
+
+static gfx_exec_result run_refusal(int stream, uint8_t fmt, int draw_w,
+                                   int draw_h, uint8_t flags, uint8_t dither) {
+  gfx_op_writer fw;
+  static const uint8_t plain[8 * 8 * 2] = {0};
+  uint32_t bytes = (uint32_t)(8 * 8 * 2);
+
+  CHECK(gfx_op_begin(&fw, g_frame, FRAME_CAP, g_seq++) == GFX_OP_OK,
+        "the refusal frame opens");
+  if (stream != 0) {
+    CHECK(gfx_emit_res_declare(&fw, RES_ID, (uint8_t)GFX_RES_KIND_IMAGE, 0U,
+                               8U, 8U, fmt, bytes) == GFX_OP_OK,
+          "the LOD is declared for the refusal case");
+    CHECK(gfx_emit_res_chunk(&fw, RES_ID, 0U, (uint16_t)bytes, plain) ==
+              GFX_OP_OK,
+          "its payload is streamed");
+    CHECK(gfx_emit_res_commit(&fw, RES_ID, 0U) == GFX_OP_OK,
+          "and committed");
+  }
+  CHECK(gfx_emit_sprite(&fw, RES_ID, 120, 120, (uint16_t)draw_w,
+                        (uint16_t)draw_h, 0U, flags, dither, 255U) ==
+            GFX_OP_OK,
+        "the malformed sprite op is emitted");
+  CHECK(gfx_op_end(&fw) == GFX_OP_OK, "the refusal frame closes");
+  return gfx_exec_frame_res(&g_wire, &g_store, g_frame, gfx_op_frame_len(&fw));
+}
+
+static void check_refusal(const char *name, gfx_exec_result r,
+                          const char *needle) {
+  int changed = 0;
+  int k;
+
+  printf("sprite-blit refusal: %s\n", name);
+  for (k = 0; k < (int)sizeof(g_work_wire); ++k) {
+    if (g_work_wire[k] != 0U) {
+      changed++;
+    }
+  }
+  CHECK(changed == 0, "a refused sprite moved no pixel");
+  CHECK(r.status == GFX_EXEC_OK, "the refusal frame is still accepted");
+  CHECK(r.ops_skipped == 1 &&
+            r.first_skipped_opcode == (uint8_t)GFX_OP_SPRITE,
+        "the bad sprite is ONE counted refusal named by its opcode");
+  CHECK(r.first_skipped_reason != NULL &&
+            strstr(r.first_skipped_reason, needle) != NULL,
+        "the refusal names the field that was wrong");
+}
+
+static void test_refusals(void) {
+  gfx_exec_result r;
+
+  gfx_res_init(&g_store);
+  reset_canvases();
+  r = run_refusal(0, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0U, O);
+  check_refusal("no committed LOD", r, "no committed LOD");
+
+  gfx_res_init(&g_store);
+  reset_canvases();
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB565, 8, 8, 0U, O);
+  check_refusal("wrong format", r, "not RGB444");
+
+  gfx_res_init(&g_store);
+  reset_canvases();
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0x04U, O);
+  check_refusal("unknown flag", r, "`flags`");
+
+  gfx_res_init(&g_store);
+  reset_canvases();
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0U, 2U);
+  check_refusal("unknown dither", r, "`dither`");
+
+  gfx_res_init(&g_store);
+  reset_canvases();
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 9, 8, 0U, O);
+  check_refusal("mismatched box", r, "box");
+}
+
+int main(void) {
+  make_art();
+  test_parity();
+  test_refusals();
+  return gate_finish("sprite-blit-leafos-parity");
+}

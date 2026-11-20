@@ -1380,6 +1380,102 @@ static int emit_refusal_case(gfx_op_writer *w, int which) {
   }
 }
 
+/* ---- 11. RGB444 is a real resource format, not a sprite-only hack ------
+ *
+ * Format 4 is tight 2 B/texel: byte 0's high/low nibbles are green/blue and
+ * byte 1's low nibble is red, expanded by nibble * 17 to the SAME 0..255
+ * levels leafOS lk_image_at answers. It is validated at DECLARE (the enum),
+ * at COMMIT (w x h x 2 bytes) and drawn by `blit` at 1:1 through c_plot, like
+ * every other drawable IMAGE format. */
+static void test_rgb444_resource_format(void) {
+  /* red, green, blue, white as little-endian (r << 8) | (g << 4) | b. */
+  static const uint8_t art444[8] = {0x00U, 0x0FU, 0xF0U, 0x00U,
+                                    0x0FU, 0x00U, 0xFFU, 0xFFU};
+  gfx_op_writer w;
+  gfx_exec_result r;
+  lk_rgba px;
+
+  printf("CASE rgb444-resource-format\n");
+  CHECK(GFX_RES_FMT_RGB444 == 4U && GFX_RES_FMT_COUNT == 5U,
+        "RGB444 is the appended format 4; the enum now has five values");
+
+  gfx_res_init(&g_store);
+  canvas_reset(&g_canvas, g_work_a);
+  CHECK(frame_open(&w, 180U) == 1, "the RGB444 stream frame opens");
+  CHECK(gfx_emit_res_declare(&w, 44U, (uint8_t)GFX_RES_KIND_IMAGE, 0U, 2U, 2U,
+                             (uint8_t)GFX_RES_FMT_RGB444,
+                             (uint32_t)sizeof(art444)) == GFX_OP_OK,
+        "a 2x2 RGB444 LOD is declared");
+  CHECK(gfx_emit_res_chunk(&w, 44U, 0U, (uint16_t)sizeof(art444), art444) ==
+            GFX_OP_OK,
+        "its eight tight bytes are streamed");
+  CHECK(gfx_emit_res_commit(&w, 44U, gfx_res_crc32(art444, sizeof(art444))) ==
+            GFX_OP_OK,
+        "and committed");
+  r = run_frame(&w, &g_canvas, &g_store);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
+        "declare, chunk and commit accept the appended format");
+
+  CHECK(frame_open(&w, 181U) == 1, "the RGB444 blit frame opens");
+  CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
+  CHECK(gfx_emit_blit(&w, 100, 100, 2U, 2U, 44U, 255U) == GFX_OP_OK,
+        "the RGB444 LOD is blitted like any other IMAGE");
+  r = run_frame(&w, &g_canvas, &g_store);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
+        "the RGB444 blit draws, it is not refused as an undecoded format");
+  px = c_get(&g_canvas, 100, 100);
+  CHECK(px.r == 255U && px.g == 0U && px.b == 0U,
+        "texel 0 expands nibble * 17 to full-scale red");
+  px = c_get(&g_canvas, 101, 100);
+  CHECK(px.r == 0U && px.g == 255U && px.b == 0U,
+        "texel 1's high byte-0 nibble is green");
+  px = c_get(&g_canvas, 100, 101);
+  CHECK(px.r == 0U && px.g == 0U && px.b == 255U,
+        "texel 2's low byte-0 nibble is blue");
+  px = c_get(&g_canvas, 101, 101);
+  CHECK(px.r == 255U && px.g == 255U && px.b == 255U,
+        "texel 3 is white");
+
+  /* The commit barrier checks the tight byte count: a 2x2 RGB444 LOD that
+   * declares six bytes cannot become drawable, so a following blit keeps the
+   * previous frame's pixels and the refusal is counted and named. */
+  gfx_res_init(&g_store);
+  CHECK(frame_open(&w, 182U) == 1, "the short RGB444 stream frame opens");
+  CHECK(gfx_emit_res_declare(&w, 45U, (uint8_t)GFX_RES_KIND_IMAGE, 0U, 2U, 2U,
+                             (uint8_t)GFX_RES_FMT_RGB444, 6U) == GFX_OP_OK,
+        "a short RGB444 LOD is declared");
+  CHECK(gfx_emit_res_chunk(&w, 45U, 0U, 6U, art444) == GFX_OP_OK,
+        "all six declared bytes arrive");
+  CHECK(gfx_emit_res_commit(&w, 45U, 0U) == GFX_OP_OK, "commit emitted");
+  r = run_frame(&w, &g_canvas, &g_store);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
+            r.first_skipped_opcode == (uint8_t)GFX_OP_RES_COMMIT &&
+            r.first_skipped_reason != NULL &&
+            strstr(r.first_skipped_reason, "cannot hold w x h pixels") != NULL,
+        "COMMIT refuses a payload too short for w x h at 2 B/texel BY NAME");
+
+  CHECK(frame_open(&w, 183U) == 1, "the missing LOD blit frame opens");
+  CHECK(gfx_emit_blit(&w, 100, 100, 2U, 2U, 45U, 255U) == GFX_OP_OK,
+        "the refused LOD is blitted");
+  r = run_frame(&w, &g_canvas, &g_store);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
+            r.first_skipped_opcode == (uint8_t)GFX_OP_BLIT,
+        "and it stays invisible: the blit is a counted, named skip");
+
+  /* The DECLARE enum is extended but still closed: 5 is not a format. */
+  gfx_res_init(&g_store);
+  CHECK(frame_open(&w, 184U) == 1, "the unknown-format frame opens");
+  CHECK(gfx_emit_res_declare(&w, 46U, (uint8_t)GFX_RES_KIND_IMAGE, 0U, 2U, 2U,
+                             (uint8_t)GFX_RES_FMT_COUNT, 8U) == GFX_OP_OK,
+        "format 5 can be put on the wire");
+  r = run_frame(&w, &g_canvas, &g_store);
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
+            r.first_skipped_opcode == (uint8_t)GFX_OP_RES_DECLARE &&
+            r.first_skipped_reason != NULL &&
+            strstr(r.first_skipped_reason, "`fmt`") != NULL,
+        "an unknown format is refused at DECLARE, never stored as a guess");
+}
+
 static void test_refusal_reason_shape(void) {
   gfx_op_writer w;
   gfx_exec_result r;
@@ -1442,6 +1538,7 @@ int main(void) {
   test_never_arriving_resource_is_survivable();
   test_budget_carries_the_medallion();
   test_budget_carries_the_glyph_atlas();
+  test_rgb444_resource_format();
   test_refusal_reason_shape();
   return gate_finish("resource-store");
 }

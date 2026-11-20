@@ -6,22 +6,29 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.12.25`, commit `676e5c83fffc8ffa2003649ea3cfc186d912cc52` | 168 | `a31c3bf5efe25057c0d549b58d80912e5e91c2ad208f79429b363bcc138d34fe` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged, commit `473676993637b2649ccb63e6237da27d7ef5aa01` | 406 | `4c89b4095930ad38a968d9cd73f457e7fed56e60c38a3b33875a2c9206b82d91` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.12.28`, commit `07970a893508d90cef1483daaf63b2d623257b17` | 181 | `f12a07735b124f49ca4e4f9a98c8b7e468cd62b23860478028217168c412dda6` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `kdp-v0.0.1`, commit `31c188e449ef1c629e7ae0c5221562a0c99fb53c` | 442 | `bcbad5a286dde09821cad437d54ece5918fdd7ed53e7e8f5b5ec177d813f86a7` |
 
-Tracked size: 13,015,245 bytes (12.41 MiB) — leafos 4,222,584, kin-engines
-8,792,661. `kin-engines` has ten engine directories (`gyrfalcon`, `nautilus`,
-`noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`, `pica`,
-`arachnid`) and only some are reachable from leafos, but the whole *tracked*
-tree is well under the point where a subset would be worth the divergence, so
-all of it is vendored: what leafos's own `.gitmodules` pins is the whole
-repository, and a subset would mean a manifest that no longer answers "is this
-the commit?".
+Tracked size: 14,687,979 bytes (14.01 MiB) — leafos 4,375,496, kin-engines
+10,312,483. `kin-engines` has eleven engine directories (`gyrfalcon`,
+`nautilus`, `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`,
+`pica`, `arachnid`, and the new protocol engine `kdp`) and only some are
+reachable from leafos, but the whole *tracked* tree is well under the point
+where a subset would be worth the divergence, so all of it is vendored: what
+leafos's own `.gitmodules` pins is the whole repository, and a subset would
+mean a manifest that no longer answers "is this the commit?".
+
+`kdp-v0.0.1` is an annotated tag pointing at the pinned commit; the source
+tree's `docs/KDP_V0.0.1_ADR.md` records the two wire walks. `kdp/ops/ops.json`
+is now the op-table authority and `gyrfalcon/ops/*` is a byte-identical
+compatibility mirror, which `tools/check_generated.py` reads from `kdp/ops/`.
 
 `leafos` records `kin-engines` as a submodule at `third_party/kin-engines`
-pinned to `4736769` — the same commit vendored here. That gitlink is *not*
-materialised inside the leafos tree (it would duplicate 8.4 MiB); `check_pins.py`
-skips gitlinks, and the two trees sit side by side instead.
+pinned to `473676993637b2649ccb63e6237da27d7ef5aa01` — an older commit than
+the one vendored here, which is fine because the template chooses its own
+source pin. That gitlink is *not* materialised inside the leafos tree (it would
+duplicate 10 MiB); `check_pins.py` skips gitlinks, and the two trees sit side
+by side instead.
 
 `third_party/PINS.json` is generated and holds, per library, the commit, the tag
 (or nothing), the vendored path, the file count and a manifest: one

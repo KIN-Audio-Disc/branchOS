@@ -2,8 +2,8 @@
 
 | Directory | Source | Version/pin | Purpose |
 | --- | --- | --- | --- |
-| `leafos/` | `two1zero3/leafos` | tag `v0.12.24`, commit `08fff83b41cc685d30b42de505bc2ca5158c30a3` | The deterministic OS core the platform provides ports to |
-| `kin-engines/` | `two1zero3/kin-engines` | commit `73564e50021d2f8fcab8e5d83d0611d7959690f7` (untagged) | Colour rasteriser (gyrfalcon) and the KDP wire op table |
+| `leafos/` | `two1zero3/leafos` | tag `v0.12.28`, commit `07970a893508d90cef1483daaf63b2d623257b17` | The deterministic OS core the platform provides ports to |
+| `kin-engines/` | `two1zero3/kin-engines` | tag `kdp-v0.0.1`, commit `31c188e449ef1c629e7ae0c5221562a0c99fb53c` | Colour rasteriser (gyrfalcon) and the KDP v0.0.1 protocol engine / wire op table |
 | `ThinkSi/` | AmbiqSuite 5.1.0 supplied with this project | Apollo510 NemaGFX archive and HAL | GPU rendering |
 | `tinyusb/` | AmbiqSuite 5.1.0 supplied with this project | Ambiq Apollo5 snapshot | Future composite UAC2 + vendor transport |
 | `wamr/` | Bytecode Alliance `wasm-micro-runtime` | WAMR 2.4.5, commit `25bd7eb63e828e4bd242cc9b38d260b4b31c6605` | Embedded WASM interpreter |

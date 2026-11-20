@@ -147,7 +147,34 @@
 #define GFX_RES_FMT_RGB565A 1 /* 3 B/px: u16 5-6-5 then u8 alpha */
 #define GFX_RES_FMT_JPEG 2    /* declared, stored, NOT drawable: no decoder */
 #define GFX_RES_FMT_PNG 3     /* declared, stored, NOT drawable: no decoder */
-#define GFX_RES_FMT_COUNT 4
+#define GFX_RES_FMT_RGB444 4  /* 2 B/px: little-endian `(r << 8) | (g << 4) | b` */
+#define GFX_RES_FMT_COUNT 5
+
+/* The sprite op's bounded flags and dither enum (ops.json `sprite`). The wire
+ * u8 IS these constants: no mapping table, and a bit or a mode outside them is
+ * a counted, named refusal at the executor rather than an ignored field. */
+#define GFX_SPRITE_FLAG_MIRROR_Y 0x01u
+#define GFX_SPRITE_FLAG_ROW_FADE 0x02u
+#define GFX_SPRITE_FLAG_KNOWN \
+  (GFX_SPRITE_FLAG_MIRROR_Y | GFX_SPRITE_FLAG_ROW_FADE)
+#define GFX_SPRITE_DITHER_EXACT 0u
+#define GFX_SPRITE_DITHER_ORDERED 1u
+
+/* The generic image op's bounded flags (ops.json `image`, 0xCA). The wire u8
+ * IS these constants: no mapping table, and a bit outside GFX_IMAGE_FLAG_KNOWN
+ * is a counted, named refusal at the executor. REVERSE-Y and ROW-FADE reproduce
+ * leafOS's reflection; the two CLIP bits are EXPLICIT producers' selectors for
+ * the medallion disc (image.c:338-340) and the mirrored foot (image.c:425-432),
+ * never bits inferred from a box's position. */
+#define GFX_IMAGE_FLAG_REVERSE_Y 0x01u
+#define GFX_IMAGE_FLAG_ROW_FADE 0x02u
+#define GFX_IMAGE_FLAG_CLIP_MEDALLION 0x04u
+#define GFX_IMAGE_FLAG_CLIP_REFLECT 0x08u
+#define GFX_IMAGE_FLAG_KNOWN                                                   \
+  (GFX_IMAGE_FLAG_REVERSE_Y | GFX_IMAGE_FLAG_ROW_FADE |                        \
+   GFX_IMAGE_FLAG_CLIP_MEDALLION | GFX_IMAGE_FLAG_CLIP_REFLECT)
+#define GFX_IMAGE_DITHER_EXACT 0u
+#define GFX_IMAGE_DITHER_ORDERED 1u
 
 #define GFX_FONT_FLAG_ITALIC 0x01u
 #define GFX_FONT_FLAG_MONOSPACE 0x02u
@@ -336,14 +363,57 @@ uint32_t gfx_res_crc32(const uint8_t *data, size_t len);
  * never committed. */
 
 /* Draw `w x h` of an IMAGE view at (x, y), 1:1, in `alpha` coverage (0..255).
- * fmt 0/1 only: RGB565 / RGB565A are decoded to lk_rgba with the wire's own
- * expander and written through c_plot, the engine's single work writer, so the
- * clip stack, the aperture, the dirty record and the touched count are the
- * shared ones. fmt 2/3 (JPEG/PNG) draw NOTHING here — a decoder is not this
- * layer's business — and the caller refuses them by name instead of drawing a
- * placeholder. Returns 1 when it drew, 0 when it drew nothing. */
+ * fmt 0/1/4: RGB565 / RGB565A / RGB444 are decoded to lk_rgba with the wire's
+ * own expander and written through c_plot, the engine's single work writer, so
+ * the clip stack, the aperture, the dirty record and the touched count are the
+ * shared ones. RGB444's tight 2 B/texel is expanded nibble * 17 exactly as the
+ * art's own class does: byte 0's high nibble is green, byte 0's low nibble is
+ * blue and byte 1's low nibble is red, all full-scale 0..255 levels. fmt 2/3
+ * (JPEG/PNG) draw NOTHING here — a decoder is not this layer's business — and
+ * the caller refuses them by name instead of drawing a placeholder. Returns 1
+ * when it drew, 0 when it drew nothing. */
 int gfx_res_draw_image(lk_ccanvas *c, int x, int y, int w, int h,
                        const gfx_res_view *image, int alpha);
+
+/* The sprite verb (ops.json `sprite`, src/sprite.c): ONE integer RGB444 blit
+ * over a committed IMAGE view. `angle` is BAM16; 0 is the plain 1:1 draw from
+ * (x, y) as top-left, and a non-zero angle makes (x, y) the centre of the
+ * inclusive [-w/2, w/2] x [-h/2, h/2] destination square and inverse-maps each
+ * pixel with the fused Q16 +32768 rule, clamping the source to the LOD box.
+ * `flags` carries GFX_SPRITE_FLAG_MIRROR_Y and GFX_SPRITE_FLAG_ROW_FADE;
+ * `dither` is GFX_SPRITE_DITHER_EXACT or GFX_SPRITE_DITHER_ORDERED. Both are
+ * bounded enums checked by the caller (the executor) before this verb runs;
+ * this function draws nothing and returns 0 for an RGB444 view it cannot
+ * address. The leafOS FOOTPRINTS are enforced here before any texel is read:
+ * the rotated medallion disc, the centred medallion square's disc and the
+ * mirrored reflection's disc (ops.json `sprite`). Every painted pixel goes
+ * through c_plot — never a second writer — after ONE destination-pixel
+ * quantisation through the existing Bayer quantiser. Returns 1 when it reached
+ * the canvas, 0 otherwise. */
+int gfx_res_draw_sprite(lk_ccanvas *c, int x, int y, int w, int h,
+                        const gfx_res_view *image, uint16_t angle,
+                        uint8_t flags, uint8_t dither, uint8_t alpha);
+
+/* The generic image verb (ops.json `image`, src/image_draw.c): ONE integer
+ * loop that scales a committed RGB444 IMAGE LOD into an ARBITRARY w x h box.
+ * Unlike gfx_res_draw_image (1:1) and gfx_res_draw_sprite (the LOD's own box),
+ * this one maps the destination edge-to-edge into the SOURCE SIZE THE VIEW
+ * CARRIES: `sx = w==1 ? 0 : i*(sw-1)/(w-1)`, `sy = h==1 ? 0 :
+ * j*(sh-1)/(h-1)`, with REVERSE-Y taking `(sh-1) - j*(sh-1)/(h-1)` (and the
+ * h == 1 fold keeping sh-1). ROW-FADE is `base*(h-1-j)/(h-1)` (h == 1 keeps
+ * base) and skips a row that rounds to zero. `flags` carries the two row bits
+ * plus the two explicit footprint selectors GFX_IMAGE_FLAG_CLIP_MEDALLION and
+ * GFX_IMAGE_FLAG_CLIP_REFLECT; those predicates are evaluated before a texel
+ * is read or a Bayer threshold is taken. `dither` is
+ * GFX_IMAGE_DITHER_EXACT/ORDERED and quantises ONCE through lk_color_quant_px
+ * at the DESTINATION (x+i, y+j). Every pixel goes through c_plot, so clip,
+ * aperture, dirty mask and touched count are the shared ones. No float, no
+ * allocation, no second rasteriser and no second transform path: the executor
+ * refuses a non-identity matrix by name. Returns 1 when it reached the canvas,
+ * 0 for a view/box/field it cannot draw (no pixel moved). */
+int gfx_res_draw_image_scaled(lk_ccanvas *c, int x, int y, int w, int h,
+                              const gfx_res_view *image, uint8_t flags,
+                              uint8_t dither, uint8_t alpha);
 
 /* Draw the run `s` in `ink` from a GLYPH_ATLAS view at (x, y), advancing by the
  * atlas' own cell width. A code point outside [first, first + count) advances

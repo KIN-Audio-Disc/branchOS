@@ -49,6 +49,8 @@
 #define GFX_OP_RECT_OUTLINE_RGBA     0xC6U
 #define GFX_OP_POINT_RGBA            0xC7U
 #define GFX_OP_COVERAGE_BLIT         0xC8U
+#define GFX_OP_SPRITE                0xC9U
+#define GFX_OP_IMAGE                 0xCAU
 
 /* GFX_OP_ROW(name, ident, opcode, kind, wasm, sig, engine)
  * wasm/sig/engine are NULL when the op has no such surface. */
@@ -59,7 +61,7 @@ GFX_OP_ROW(round_rect, GFX_OP_ROUND_RECT, 0x03U, draw, "fill_rounded_rect", "(ii
 GFX_OP_ROW(circle, GFX_OP_CIRCLE, 0x04U, draw, "circle", "(iiii)", "c_disc")
 GFX_OP_ROW(line, GFX_OP_LINE, 0x05U, draw, "line", "(iiiiii)", "c_line")
 GFX_OP_ROW(text, GFX_OP_TEXT, 0x06U, draw, "text", "(iiiii*~)", "c_text")
-GFX_OP_ROW(blit, GFX_OP_BLIT, 0x07U, draw, "blit", "(iiiiii)", NULL)
+GFX_OP_ROW(blit, GFX_OP_BLIT, 0x07U, draw, "blit", "(iiiiii)", "gfx_res_draw_image")
 GFX_OP_ROW(triangle, GFX_OP_TRIANGLE, 0x08U, draw, "triangle", "(iiiiiii)", "c_triangle")
 GFX_OP_ROW(gradient_linear, GFX_OP_GRADIENT_LINEAR, 0x09U, draw, "linear_gradient", "(iiiii*~)", NULL)
 GFX_OP_ROW(gradient_radial, GFX_OP_GRADIENT_RADIAL, 0x0AU, draw, "radial_gradient", "(iiii*~)", NULL)
@@ -98,6 +100,8 @@ GFX_OP_ROW(line_rgba, GFX_OP_LINE_RGBA, 0xC5U, draw, NULL, NULL, "c_line")
 GFX_OP_ROW(rect_outline_rgba, GFX_OP_RECT_OUTLINE_RGBA, 0xC6U, draw, NULL, NULL, "c_rect_outline")
 GFX_OP_ROW(point_rgba, GFX_OP_POINT_RGBA, 0xC7U, draw, NULL, NULL, "c_point")
 GFX_OP_ROW(coverage_blit, GFX_OP_COVERAGE_BLIT, 0xC8U, draw, NULL, NULL, "c_blit_a8")
+GFX_OP_ROW(sprite, GFX_OP_SPRITE, 0xC9U, draw, NULL, NULL, "gfx_res_draw_sprite")
+GFX_OP_ROW(image, GFX_OP_IMAGE, 0xCAU, draw, NULL, NULL, "gfx_res_draw_image_scaled")
 GFX_OP_ROW(log_i32, GFX_OP_LOG_I32, 0xFFU, debug, "log_i32", "(i)", NULL)
 
 /* Wire field schema. GFX_FIELD_ROW(op, type, name, bytes, signed) */
@@ -299,4 +303,21 @@ GFX_FIELD_ROW(coverage_blit, u8, g, 1U, 0U)
 GFX_FIELD_ROW(coverage_blit, u8, b, 1U, 0U)
 GFX_FIELD_ROW(coverage_blit, u8, a, 1U, 0U)
 GFX_FIELD_ROW(coverage_blit, blob, cov, 0U, 0U)
+GFX_FIELD_ROW(sprite, u16, res, 2U, 0U)
+GFX_FIELD_ROW(sprite, i16, x, 2U, 1U)
+GFX_FIELD_ROW(sprite, i16, y, 2U, 1U)
+GFX_FIELD_ROW(sprite, u16, w, 2U, 0U)
+GFX_FIELD_ROW(sprite, u16, h, 2U, 0U)
+GFX_FIELD_ROW(sprite, u16, angle, 2U, 0U)
+GFX_FIELD_ROW(sprite, u8, flags, 1U, 0U)
+GFX_FIELD_ROW(sprite, u8, dither, 1U, 0U)
+GFX_FIELD_ROW(sprite, u8, alpha, 1U, 0U)
+GFX_FIELD_ROW(image, u16, res, 2U, 0U)
+GFX_FIELD_ROW(image, i16, x, 2U, 1U)
+GFX_FIELD_ROW(image, i16, y, 2U, 1U)
+GFX_FIELD_ROW(image, u16, w, 2U, 0U)
+GFX_FIELD_ROW(image, u16, h, 2U, 0U)
+GFX_FIELD_ROW(image, u8, flags, 1U, 0U)
+GFX_FIELD_ROW(image, u8, dither, 1U, 0U)
+GFX_FIELD_ROW(image, u8, alpha, 1U, 0U)
 

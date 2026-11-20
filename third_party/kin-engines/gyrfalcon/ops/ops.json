@@ -1,20 +1,20 @@
 {
   "schema": 1,
-  "note": "THE op table. Single source for the primitive header, the sketch imports, the KDP wire codec, the host bindings and the doc tables. Edit this file, then run tools/genops/genops.py; CI runs it with --check and fails if the committed artefacts differ. See docs/ADR/0001-the-wire-is-the-interface.md.\n\nTwo conventions this table enforces mechanically:\n  * `engine` names the REAL C symbol that draws the op, and it must be declared in a public header — genops.py resolves it and fails otherwise. `null` means the engine has no verb for this op (the executor reports it UNSUPPORTED). The gfx_prim_* spellings this table used to carry were 15 phantom symbols; naming them was how a codec for a model the renderer did not have got written in the first place.\n  * `blob` describes any variable-length payload: either a length field inside the op's own payload (len_field x unit) or a constant size (fixed). A blob op without it is a table error, not a guess.",
+  "note": "THE op table. KDP v0.0.1 moves this authority to kdp/ops/ops.json; gyrfalcon/ops/* is a gated, byte-identical compatibility mirror. Single source for the primitive header, the sketch imports, the KDP wire codec, the host bindings and the doc tables. Edit this file, then run kdp/tools/genops/genops.py; CI runs it with --check and fails if the committed artefacts or the gyrfalcon mirror differ. See docs/ADR/0001-the-wire-is-the-interface.md and docs/KDP_V0.0.1_ADR.md.\n\nTwo conventions this table enforces mechanically:\n  * `engine` names the REAL C symbol that draws the op, and it must be declared in a public header — genops.py resolves it and fails otherwise. `null` means this table names no single engine draw symbol for the op; support is decided by `g_class` in `src/ops_exec.c`, and a state op with no named verb can still be fully supported. genops checks that every row doc's UNSUPPORTED claim agrees with that table. The gfx_prim_* spellings this table used to carry were 15 phantom symbols; naming them was how a codec for a model the renderer did not have got written in the first place.\n  * `blob` describes any variable-length payload: either a length field inside the op's own payload (len_field x unit) or a constant size (fixed). A blob op without it is a table error, not a guess.",
   "wire": {
     "version": 2,
     "header_bytes": 6,
     "header": ["u8 version", "u8 frame_seq", "u8 chunk_index", "u8 chunk_count", "u8 flags", "u8 reserved"],
     "encoding": {
       "byte_order": "Little-endian for every multi-byte field; a one-byte field has no byte order. Encoders and decoders write and read field by field, never by casting a struct at the buffer, so the wire is host-endianness independent.",
-      "op_layout": "One byte opcode, then the payload fields in table order, then the op's blob when it has one. There is no per-op length prefix.",
+      "op_layout": "One byte opcode, then the payload fields in table order, then the op's blob when it has one. Two walks share this table: with header flags bit 0 clear the fixed walk has no per-op length prefix for any opcode; with the bit set the extension walk adds a generated u8 payload-length byte after the opcode of every 0xC0+ op. Core opcodes 0x00-0xBF are always fixed-walk, in either dialect.",
       "variable_payload": "An op with a blob declares it in `blob`: either a length field inside the op's own payload (len_field, multiplied by unit) or a constant size (fixed). The decoder reads the length field at len_off and can therefore compute every payload size without decoding values.",
-      "crc16": "CRC-16/CCITT-FALSE over the frame payload: poly 0x1021, init 0xFFFF, no input reflection, no output reflection, no final xor. It covers every payload byte from the one immediately after the 6-byte header up to and excluding the END_FRAME opcode itself, and END_FRAME carries it little-endian. Known-answer: CRC-16/CCITT-FALSE of the ASCII string 123456789 is 0x29B1.",
-      "closed": "The wire is CLOSED for decoders: an unknown opcode cannot be skipped, because payload length is not self-describing. Adding an op is therefore a decoder-visible change. That cost is paid deliberately at pin time (the guest module and the host are pinned to each other by sha256), and the executor reports it as MALFORMED rather than guessing a length and desynchronising the rest of the frame.",
+      "crc16": "CRC-16/CCITT-FALSE over the frame payload: poly 0x1021, init 0xFFFF, no input reflection, no output reflection, no final xor. It covers every payload byte from the one immediately after the 6-byte header up to and excluding the END_FRAME opcode itself, including every generated extension length byte, and END_FRAME carries it little-endian. The 6-byte header is outside the CRC. Known-answer: CRC-16/CCITT-FALSE of the ASCII string 123456789 is 0x29B1.",
+      "closed": "The flag-clear walk is CLOSED for decoders: an unknown opcode cannot be skipped, because payload length is not self-describing, and the executor reports it as MALFORMED rather than guessing a length and desynchronising the rest of the frame. A flagged frame opens the extension range: 0xC0+ ops carry a generated u8 length, known lengths are checked against this table, and unknown extension ops are skipped BY NAME. A flag-blind decoder refuses a flagged frame by name instead of guessing.",
       "chunking": "Chunking is the transport's business, not the codec's. chunk_index/chunk_count describe the slice the transport built; the CRC covers the whole frame payload, not one chunk. A receiver reassembles, then verifies once.",
       "validation_order": "A frame is validated before it draws: pass 1 walks the op list computing payload sizes and nothing else, the CRC is then checked, and only a frame that passes both draws a pixel. A truncated or corrupt frame can therefore never paint a partial scene."
     },
-    "note": "KDP v2. Header: version, frame_seq, chunk_index, chunk_count, flags, reserved."
+    "note": "KDP v2 framing, engine version 0.0.1. Header: version, frame_seq, chunk_index, chunk_count, flags, reserved. Header byte 0 stays 2; bit 0 of flags selects the extension walk; reserved stays 0."
   },
   "wasm": {
     "module": "player",
@@ -70,6 +70,7 @@
   "ops": [
     {
       "name": "end_frame",
+      "range": "core",
       "opcode": 0,
       "kind": "control",
       "emit": false,
@@ -78,6 +79,7 @@
     },
     {
       "name": "clear",
+      "range": "core",
       "opcode": 1,
       "kind": "draw",
       "wasm": "clear",
@@ -89,6 +91,7 @@
     },
     {
       "name": "fill_rect",
+      "range": "core",
       "opcode": 2,
       "kind": "draw",
       "wasm": "fill_rect",
@@ -101,6 +104,7 @@
     },
     {
       "name": "round_rect",
+      "range": "core",
       "opcode": 3,
       "kind": "draw",
       "wasm": "fill_rounded_rect",
@@ -112,6 +116,7 @@
     },
     {
       "name": "circle",
+      "range": "core",
       "opcode": 4,
       "kind": "draw",
       "wasm": "circle",
@@ -123,6 +128,7 @@
     },
     {
       "name": "line",
+      "range": "core",
       "opcode": 5,
       "kind": "draw",
       "wasm": "line",
@@ -134,6 +140,7 @@
     },
     {
       "name": "text",
+      "range": "core",
       "opcode": 6,
       "kind": "draw",
       "wasm": "text",
@@ -149,18 +156,20 @@
     },
     {
       "name": "blit",
+      "range": "core",
       "opcode": 7,
       "kind": "draw",
       "wasm": "blit",
       "sig": "(iiiiii)",
       "params": ["int32 x", "int32 y", "int32 w", "int32 h", "int32 res", "int32 alpha"],
       "abi_params": ["int32 x", "int32 y", "int32 width", "int32 height", "int32 resource_id", "int32 alpha"],
-      "engine": null,
+      "engine": "gfx_res_draw_image",
       "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 res", "u8 alpha"],
-      "doc": "Draws a registered resource by id. A missing resource draws nothing rather than faulting. No engine verb: the renderer has no resource store, so the executor reports it UNSUPPORTED."
+      "doc": "Draws a registered resource by id through the resource store's gfx_res_draw_image. A missing committed LOD draws nothing rather than faulting; the box must be the LOD's own (no scaler), and jpeg/png payloads have no decoder here. Supported by g_class: draw misses are named skips, not an unsupported opcode."
     },
     {
       "name": "triangle",
+      "range": "core",
       "opcode": 8,
       "kind": "draw",
       "wasm": "triangle",
@@ -172,6 +181,7 @@
     },
     {
       "name": "gradient_linear",
+      "range": "core",
       "opcode": 9,
       "kind": "draw",
       "wasm": "linear_gradient",
@@ -187,6 +197,7 @@
     },
     {
       "name": "gradient_radial",
+      "range": "core",
       "opcode": 10,
       "kind": "draw",
       "wasm": "radial_gradient",
@@ -202,6 +213,7 @@
     },
     {
       "name": "cd_disc",
+      "range": "core",
       "opcode": 11,
       "kind": "draw",
       "wasm": "cd_disc",
@@ -213,6 +225,7 @@
     },
     {
       "name": "clip",
+      "range": "core",
       "opcode": 64,
       "kind": "state",
       "wasm": "clip",
@@ -224,6 +237,7 @@
     },
     {
       "name": "clip_reset",
+      "range": "core",
       "opcode": 65,
       "kind": "state",
       "wasm": "clip_reset",
@@ -234,6 +248,7 @@
     },
     {
       "name": "blend_mode",
+      "range": "core",
       "opcode": 66,
       "kind": "state",
       "wasm": "blend_mode",
@@ -245,6 +260,7 @@
     },
     {
       "name": "transform",
+      "range": "core",
       "opcode": 67,
       "kind": "state",
       "wasm": "transform",
@@ -259,6 +275,7 @@
     },
     {
       "name": "transform_reset",
+      "range": "core",
       "opcode": 68,
       "kind": "state",
       "wasm": "transform_reset",
@@ -269,26 +286,29 @@
     },
     {
       "name": "push",
+      "range": "core",
       "opcode": 69,
       "kind": "state",
       "wasm": "push",
       "sig": "()",
       "engine": null,
       "wire": [],
-      "doc": "Opens a state scope: state ops after it write the new scope until the matching pop restores what was saved. push/pop is a PAIR, not one op with a depth field, so a mirror replaying the wire does no arithmetic to know whether state changed - one push is one scope. The scope holds the pen (fill enabled + colour, stroke enabled + colour + weight), the blend mode, the clip rect and the transform matrix, and rect/ellipse mode once that lands. Frame-scoped like the clip stack: depth GFX_STATE_MAX (8, matching GFX_CLIP_MAX), and a ninth push and a push left unbalanced at end_frame both unwind to the frame base and are COUNTED in the frame result the way clip_unwound is - silent truncation is not acceptable on a fixed-memory device. No engine verb yet; the executor reports it UNSUPPORTED."
+      "doc": "Opens a state scope: state ops after it write the new scope until the matching pop restores what was saved. push/pop is a PAIR, not one op with a depth field, so a mirror replaying the wire does no arithmetic to know whether state changed - one push is one scope. The scope holds the pen (fill enabled + colour, stroke enabled + colour + weight), the blend mode, the clip rect and the transform matrix, and rect/ellipse mode once that lands. Frame-scoped like the clip stack: depth GFX_STATE_MAX (8, matching GFX_CLIP_MAX), and a ninth push and a push left unbalanced at end_frame both unwind to the frame base and are COUNTED in the frame result the way clip_unwound is - silent truncation is not acceptable on a fixed-memory device. g_class classifies this op as supported: the executor implements the scope itself (src/pstate.c), so no single engine draw symbol is named here."
     },
     {
       "name": "pop",
+      "range": "core",
       "opcode": 70,
       "kind": "state",
       "wasm": "pop",
       "sig": "()",
       "engine": null,
       "wire": [],
-      "doc": "Closes the scope opened by push and restores exactly the state that push saved - one op, one depth, no operand to get wrong. A pop with no open scope is refused and counted as an underflow; it never reads below the frame's base depth, so a frame cannot unbalance state it did not open. No engine verb yet; the executor reports it UNSUPPORTED."
+      "doc": "Closes the scope opened by push and restores exactly the state that push saved - one op, one depth, no operand to get wrong. A pop with no open scope is refused and counted as an underflow; it never reads below the frame's base depth, so a frame cannot unbalance state it did not open. g_class classifies this op as supported: the executor restores the scope itself (src/pstate.c), so no single engine draw symbol is named here."
     },
     {
       "name": "fill",
+      "range": "core",
       "opcode": 71,
       "kind": "state",
       "wasm": "fill",
@@ -296,20 +316,22 @@
       "params": ["uint32 rgba"],
       "engine": null,
       "wire": ["u16 colour"],
-      "doc": "Sets the pen's fill: enabled, with this colour, for every following draw that fills until the next fill/no_fill. This is state, not a per-draw argument - the colour is remembered, so a run of pen-driven draws carries it once. No engine verb yet; the executor reports it UNSUPPORTED."
+      "doc": "Sets the pen's fill: enabled, with this colour, for every following draw that fills until the next fill/no_fill. This is state, not a per-draw argument - the colour is remembered, so a run of pen-driven draws carries it once. g_class classifies this op as supported: the executor writes the pen state directly (src/pstate.c), so no single engine draw symbol is named here."
     },
     {
       "name": "no_fill",
+      "range": "core",
       "opcode": 72,
       "kind": "state",
       "wasm": "no_fill",
       "sig": "()",
       "engine": null,
       "wire": [],
-      "doc": "Disables the pen's fill. A draw that can only fill (the rect/ellipse mode ops to come) draws NOTHING while fill is off; it does not fall back to the stroke colour or to a default. The fill colour itself is kept, so the next fill op may set only what changed. No engine verb yet; the executor reports it UNSUPPORTED."
+      "doc": "Disables the pen's fill. A draw that can only fill (the rect/ellipse mode ops to come) draws NOTHING while fill is off; it does not fall back to the stroke colour or to a default. The fill colour itself is kept, so the next fill op may set only what changed. g_class classifies this op as supported: the executor updates the pen state directly (src/pstate.c), so no single engine draw symbol is named here."
     },
     {
       "name": "stroke",
+      "range": "core",
       "opcode": 73,
       "kind": "state",
       "wasm": "stroke",
@@ -317,20 +339,22 @@
       "params": ["uint32 rgba", "int32 weight"],
       "engine": null,
       "wire": ["u16 colour", "u8 weight"],
-      "doc": "Sets the pen's stroke: enabled, with this colour and this width in whole pixels, for every following draw that strokes until the next stroke/no_stroke. The ring and arc rows below carry no colour and no thickness because they read them from here. No engine verb yet; the executor reports it UNSUPPORTED."
+      "doc": "Sets the pen's stroke: enabled, with this colour and this width in whole pixels, for every following draw that strokes until the next stroke/no_stroke. The ring and arc rows below carry no colour and no thickness because they read them from here. g_class classifies this op as supported: the executor writes the pen state directly (src/pstate.c), so no single engine draw symbol is named here."
     },
     {
       "name": "no_stroke",
+      "range": "core",
       "opcode": 74,
       "kind": "state",
       "wasm": "no_stroke",
       "sig": "()",
       "engine": null,
       "wire": [],
-      "doc": "Disables the pen's stroke. A stroking draw - ring, arc, and any outline op added later - draws NOTHING while the stroke is off or before any stroke op has run: no pixels, never a default colour and never the fill colour borrowed to make the op visible. The stroke colour and weight are kept, ready for the next stroke op. No engine verb yet; the executor reports it UNSUPPORTED."
+      "doc": "Disables the pen's stroke. A stroking draw - ring, arc, and any outline op added later - draws NOTHING while the stroke is off or before any stroke op has run: no pixels, never a default colour and never the fill colour borrowed to make the op visible. The stroke colour and weight are kept, ready for the next stroke op. g_class classifies this op as supported: the executor updates the pen state directly (src/pstate.c), so no single engine draw symbol is named here."
     },
     {
       "name": "ring",
+      "range": "core",
       "opcode": 75,
       "kind": "draw",
       "wasm": "ring",
@@ -338,10 +362,11 @@
       "params": ["int32 cx", "int32 cy", "int32 r"],
       "engine": "c_ring",
       "wire": ["i16 cx", "i16 cy", "u16 r"],
-      "doc": "Full ring of radius r about (cx,cy), drawn by the engine's integer rule (gyrfalcon_color.h c_ring). It carries NO colour and NO thickness: the draw consumes the pen's stroke colour and weight, which is why there is nothing here to disagree with the stroke op. With no stroke set it draws nothing (see no_stroke) - it does not borrow the fill. This row also pins the rule for every draw op that follows: a NEW draw op takes no colour; a COLOUR-BEARING op is legacy - clear, fill_rect, round_rect, circle, line, text, triangle, cd_disc - and may only be extended in place, never copied into a new opcode. The verb exists (gyrfalcon_color.h c_ring, src/prims_ring.c); the executor is not wired to it yet, so it reports UNSUPPORTED."
+      "doc": "Full ring of radius r about (cx,cy), drawn by the engine's integer rule (gyrfalcon_color.h c_ring). It carries NO colour and NO thickness: the draw consumes the pen's stroke colour and weight, which is why there is nothing here to disagree with the stroke op. With no stroke set it draws nothing (see no_stroke) - it does not borrow the fill. This row also pins the rule for every draw op that follows: a NEW draw op takes no colour; a COLOUR-BEARING op is legacy - clear, fill_rect, round_rect, circle, line, text, triangle, cd_disc - and may only be extended in place, never copied into a new opcode. The verb exists (gyrfalcon_color.h c_ring, src/prims_ring.c) and g_class classifies this op as supported: the executor draws it through c_ring in the pen's stroke."
     },
     {
       "name": "arc",
+      "range": "core",
       "opcode": 76,
       "kind": "draw",
       "wasm": "arc",
@@ -349,10 +374,11 @@
       "params": ["int32 cx", "int32 cy", "int32 r", "int32 ang0_bam", "int32 ang1_bam"],
       "engine": "c_arc",
       "wire": ["i16 cx", "i16 cy", "u16 r", "u16 ang0", "u16 ang1"],
-      "doc": "Partial ring sweeping from ang0 to ang1 in BAM16 angle (0 = +x/3 o'clock, increasing angle runs towards +y on the y-down screen), radius r about (cx,cy); the sweep is (ang1 - ang0) mod one turn, ang1 == ang0 is exactly one radial spoke, and a full turn is NOT expressible here - that is ring, which is exactly the full sweep. Same pen rule as ring (do not re-derive it): no colour and no thickness on the wire, the stroke state supplies both, and no stroke set means no pixels. The verb exists (src/prims_ring.c); the executor is not wired to it yet, so it reports UNSUPPORTED."
+      "doc": "Partial ring sweeping from ang0 to ang1 in BAM16 angle (0 = +x/3 o'clock, increasing angle runs towards +y on the y-down screen), radius r about (cx,cy); the sweep is (ang1 - ang0) mod one turn, ang1 == ang0 is exactly one radial spoke, and a full turn is NOT expressible here - that is ring, which is exactly the full sweep. Same pen rule as ring (do not re-derive it): no colour and no thickness on the wire, the stroke state supplies both, and no stroke set means no pixels. The verb exists (src/prims_ring.c) and g_class classifies this op as supported: the executor draws it through c_arc in the pen's stroke."
     },
     {
       "name": "ellipse",
+      "range": "core",
       "opcode": 77,
       "kind": "draw",
       "wasm": "ellipse",
@@ -364,6 +390,7 @@
     },
     {
       "name": "polygon",
+      "range": "core",
       "opcode": 78,
       "kind": "draw",
       "wasm": "polygon",
@@ -379,6 +406,7 @@
     },
     {
       "name": "curve",
+      "range": "core",
       "opcode": 79,
       "kind": "draw",
       "wasm": "curve",
@@ -407,6 +435,7 @@
     },
     {
       "name": "pen_alpha",
+      "range": "core",
       "opcode": 80,
       "kind": "state",
       "wasm": "pen_alpha",
@@ -418,6 +447,7 @@
     },
     {
       "name": "pen_rect",
+      "range": "core",
       "opcode": 81,
       "kind": "draw",
       "wasm": "pen_rect",
@@ -429,6 +459,7 @@
     },
     {
       "name": "pen_disc",
+      "range": "core",
       "opcode": 82,
       "kind": "draw",
       "wasm": "pen_disc",
@@ -440,6 +471,7 @@
     },
     {
       "name": "pen_rgb888",
+      "range": "core",
       "opcode": 83,
       "kind": "state",
       "wasm": "pen_rgb888",
@@ -451,6 +483,7 @@
     },
     {
       "name": "res_declare",
+      "range": "core",
       "opcode": 128,
       "kind": "resource",
       "wasm": "resource_register",
@@ -458,10 +491,11 @@
       "params": ["int32 res", "int32 kind", "int32 format", "int32 lod_count", "ptr lods"],
       "abi_params": ["int32 resource_id", "int32 kind", "int32 format", "int32 lod_count", "lod_ptr lods"],
       "wire": ["u16 res", "u8 kind", "u8 lod", "u16 w", "u16 h", "u8 fmt", "u32 bytes"],
-      "doc": "Declares one LOD of a resource. Kinds: 0 image, 1 glyph_atlas. Formats: 0 rgb565, 1 rgb565a, 2 jpeg, 3 png."
+      "doc": "Declares one LOD of a resource. Kinds: 0 image, 1 glyph_atlas. Formats: 0 rgb565, 1 rgb565a, 2 jpeg, 3 png, 4 rgb444 (tight 2 B/texel, little-endian `(r << 8) | (g << 4) | b`; drawn by `blit` at 1:1 and by `sprite`)."
     },
     {
       "name": "res_chunk",
+      "range": "core",
       "opcode": 129,
       "kind": "resource",
       "wire": ["u16 res", "u32 offset", "u16 n", "blob data"],
@@ -473,6 +507,7 @@
     },
     {
       "name": "res_commit",
+      "range": "core",
       "opcode": 130,
       "kind": "resource",
       "wire": ["u16 res", "u32 crc32"],
@@ -480,6 +515,7 @@
     },
     {
       "name": "res_evict",
+      "range": "core",
       "opcode": 131,
       "kind": "resource",
       "wire": ["u16 res"],
@@ -487,6 +523,7 @@
     },
     {
       "name": "font_face",
+      "range": "core",
       "opcode": 132,
       "kind": "resource",
       "wire": ["u8 font", "u8 flags", "u16 weight", "u8 fallback", "u8 n", "blob name"],
@@ -498,20 +535,23 @@
     },
     {
       "name": "input_desc",
+      "range": "extension",
       "opcode": 192,
       "kind": "input",
       "wire": ["u8 encoders", "u8 buttons", "u8 flags", "u16 encoder_resolution"],
-      "doc": "Extension op describing the attached input hardware."
+      "doc": "Extension op describing the attached input hardware. Input belongs to the host: g_class classifies this op as unsupported, so the executor reports this op UNSUPPORTED by name and changes no pixel."
     },
     {
       "name": "input_state",
+      "range": "extension",
       "opcode": 193,
       "kind": "input",
       "wire": ["u8 enc", "i16 position", "u8 pressed_mask", "u8 last_btn_seq"],
-      "doc": "Extension op carrying input state. Note: ring input reaches a sketch as exports, not imports - see docs/ABI.md."
+      "doc": "Extension op carrying input state. Note: ring input reaches a sketch as exports, not imports - see docs/ABI.md. Input belongs to the host: g_class classifies this op as unsupported, so the executor reports this op UNSUPPORTED by name and changes no pixel."
     },
     {
       "name": "text_angle",
+      "range": "extension",
       "opcode": 194,
       "kind": "draw",
       "engine": null,
@@ -529,10 +569,11 @@
         "len_field": "n",
         "unit": 1
       },
-      "doc": "Rotated UTF-8 run: the frozen `text` payload plus `i16 angle_bam16` (BAM16, LK_TURN per turn, 0 = upright). The engine has NO rotated-text verb - `engine` is null - so the executor reports this op UNSUPPORTED by name, counts it skipped and continues the frame; a host-side consumer may render it. ADDITIVE: `text` (0x06) is untouched and nothing is renumbered, so an older decoder still reads every upright run, and a decoder that knows this row skips it with the layout the table publishes (11 + n bytes)."
+      "doc": "Rotated UTF-8 run: the frozen `text` payload plus `i16 angle_bam16` (BAM16, LK_TURN per turn, 0 = upright). The engine has NO rotated-text verb - `engine` is null - so the executor reports this op UNSUPPORTED by name, counts it skipped and continues the frame; a host-side consumer may render it. ADDITIVE: `text` (0x06) is untouched and nothing is renumbered, so an older decoder still reads every upright run. The wire is CLOSED: this op has a fixed 11-byte payload plus `n` bytes taken from its own length field, so a decoder that knows opcode 0xC2 can step over it by that table layout; a decoder that knows only the old vocabulary refuses the frame as MALFORMED rather than length-skipping an extension opcode."
     },
     {
       "name": "text_styled",
+      "range": "extension",
       "opcode": 195,
       "kind": "draw",
       "engine": "c_text",
@@ -551,10 +592,11 @@
         "len_field": "len",
         "unit": 1
       },
-      "doc": "UTF-8 run that names its ink and its alignment, for p5/Swift-style call sites that would otherwise compute a text width locally. ADDITIVE: `text` (0x06) keeps its exact payload and behaviour; this is 0xC3, the next free extension opcode. INK: slot < 3 reads the matching entry of the last `palette_set` (0xC4), whose slots are GENERIC indices and carry no consumer token names; slot >= 3 ignores the palette and widens payload `colour` from RGB565, so the op works with no palette state at all. ALIGN: 0 LEFT (no shift), 1 CENTRE (x -= width/2), 2 RIGHT (x -= width), where width is `len` times the face's cell width - the committed atlas view's cell width when a committed atlas resolves for this font, else 6 for the built-in 6x8 face. The face-resolution chain and the no-substitute-glyph rule are exactly `text`'s: a committed glyph atlas draws its own table, an unmapped code point advances and draws nothing, and the built-in face is the only system face. There is NO new rasteriser and NO new font table; `size` keeps `text`'s one drawable value 1, and every other size is a counted, named skip. The payload is `text`'s with align and slot inserted before colour (11 + len bytes); a decoder that knows only the old vocabulary treats it like the other extension opcodes."
+      "doc": "UTF-8 run that names its ink and its alignment, for p5/Swift-style call sites that would otherwise compute a text width locally. ADDITIVE: `text` (0x06) keeps its exact payload and behaviour; this is 0xC3, the next free extension opcode. INK: slot < 3 reads the matching entry of the last `palette_set` (0xC4), whose slots are GENERIC indices and carry no consumer token names; slot >= 3 ignores the palette and widens payload `colour` from RGB565, so the op works with no palette state at all. ALIGN: 0 LEFT (no shift), 1 CENTRE (x -= width/2), 2 RIGHT (x -= width), where width is `len` times the face's cell width - the committed atlas view's cell width when a committed atlas resolves for this font, else 6 for the built-in 6x8 face. The face-resolution chain and the no-substitute-glyph rule are exactly `text`'s: a committed glyph atlas draws its own table, an unmapped code point advances and draws nothing, and the built-in face is the only system face. There is NO new rasteriser and NO new font table; `size` keeps `text`'s one drawable value 1, and every other size is a counted, named skip. The payload is `text`'s with align and slot inserted before colour: a fixed 11 bytes plus `len` from the table's own length field. The wire is CLOSED, so only a decoder that knows opcode 0xC3 can step over it by that layout; a decoder that knows only the old vocabulary refuses the frame as MALFORMED rather than length-skipping an extension opcode."
     },
     {
       "name": "palette_set",
+      "range": "extension",
       "opcode": 196,
       "kind": "state",
       "wire": [
@@ -572,6 +614,7 @@
     },
     {
       "name": "line_rgba",
+      "range": "extension",
       "opcode": 197,
       "kind": "draw",
       "engine": "c_line",
@@ -580,6 +623,7 @@
     },
     {
       "name": "rect_outline_rgba",
+      "range": "extension",
       "opcode": 198,
       "kind": "draw",
       "engine": "c_rect_outline",
@@ -588,6 +632,7 @@
     },
     {
       "name": "point_rgba",
+      "range": "extension",
       "opcode": 199,
       "kind": "draw",
       "engine": "c_point",
@@ -596,6 +641,7 @@
     },
     {
       "name": "coverage_blit",
+      "range": "extension",
       "opcode": 200,
       "kind": "draw",
       "engine": "c_blit_a8",
@@ -607,7 +653,45 @@
       "doc": "An 8-bit coverage mask composited in a carried 8-bit ink through the engine's c_blit_a8 - the same verb antialiased producers already use, with the same (paint.a * cov + 127)/255 modulation, source-skip for cov == 0, shared clipping/dirty/touched accounting and the same stride convention (row yy starts at cov + yy*stride). The blob is `n` bytes, so a decoder computes the payload size from `n` without reading a mask byte; an origin/w/h/stride/coverage block that does not fit inside those `n` bytes is a counted, named refusal rather than an out-of-blob read. `stride < w` is left to the verb's own guard, so a direct c_blit_a8 and the wire op agree even on that degenerate input. Alpha and RGB are four u8 fields: no RGB565 round trip and no new resource format - this is a coverage blob INSIDE the frame, not an image LOD in the store. ADDITIVE at 0xC8. The destination is an axis-aligned extent, so a non-identity transform is a counted, named refusal like `blit`; rotation/quantiser work remains out of scope."
     },
     {
+      "name": "sprite",
+      "range": "extension",
+      "opcode": 201,
+      "kind": "draw",
+      "engine": "gfx_res_draw_sprite",
+      "wire": [
+        "u16 res",
+        "i16 x",
+        "i16 y",
+        "u16 w",
+        "u16 h",
+        "u16 angle",
+        "u8 flags",
+        "u8 dither",
+        "u8 alpha"
+      ],
+      "doc": "One integer RGB444 sprite blit over a committed IMAGE LOD, ADDITIVE at 0xC9: no existing opcode, payload, vector or engine verb moved. The resource format MUST be 4 (RGB444, tight 2 B/texel); a committed LOD in another format is a counted, named refusal, never a silent expansion of a 565 image. The destination box must be the LOD's own w x h: no scaler here any more than in `blit`, and a box that differs is counted and named. `angle` is a BAM16 rotation of the SNAPSHOT into the destination: 0 is the plain 1:1 blit, where (x, y) is the top-left corner and destination pixel (x+i, y+j) reads source (i, j); a non-zero angle makes (x, y) the CENTRE of the destination square and walks the inclusive offsets dx in [-w/2, w/2], dy in [-h/2, h/2] (the medallion's -r..r for a 2r x 2r resource), inverse-mapping each destination pixel with the leafOS rule `rx = (dx*cos + dy*sin + 32768) >> 16`, `ry = (-dx*sin + dy*cos + 32768) >> 16` in 64-bit integers and clamping u = rx + w/2, v = ry + h/2 into the resource. The +32768 is load-bearing: lk_bam_sincos answers TWICE its Q15 table (cos 0 is 65534), so a truncating shift shrinks every offset. The fused product is never split into Q16 multiplies. FOOTPRINTS are part of the verbatim contract and are evaluated before any source read or quantisation: a NON-ZERO angle paints only the medallion DISC `dx*dx + dy*dy <= (w/2)^2` (medallion.c:342), never the square's corners; an angle-0 box that is a square centred on the panel centre is that same medallion square and gets the same disc (image.c:349), while a tile elsewhere keeps its corners; and MIRROR-Y + ROW-FADE on a box sitting directly below the panel centre gets the disc mirrored about its foot, `rel*rel + (R-j)^2 <= R^2` with `R = y - 120` (image.c:428). These are integer shape tests, not a second rasteriser and not a mask over a finished pass. `flags` is a bounded two-bit enum: 0x01 MIRROR-Y (destination row j reads source row h-1-j in the plain blit) and 0x02 ROW-FADE (per-row alpha is `base*(h-1-j)/(h-1)`, with h == 1 keeping `base` and a zero row skipped) - the vertical reflection leafOS draws with `lk_image_draw_reflect`. Any other bit is a counted, named refusal, never an ignored flag. `dither` is 0 EXACT (the engine's non-dithered quantiser) or 1 ORDERED (the engine's Bayer 4x4 quantiser at the DESTINATION pixel, so the phase is the panel's and never the art's); any other value is a counted, named refusal. Photographic art passes 1, which is what leafOS's medallion and tile blits do. `alpha` is the base coverage 0..255, whole field, clamped nowhere; with flags 0 and alpha 255 this op is the leafOS 1:1 RGB444 tile draw. ONE integer loop, ONE expansion of the RGB444 nibble triple (`r = byte1 low nibble * 17`, `g = byte0 high nibble * 17`, `b = byte0 low nibble * 17`), ONE pre-quantisation through the existing lk_color_quant_px, and ONE c_plot per painted pixel: clip, the round aperture, the dirty mask and touched_pixels are the shared ones, and there is no second rasteriser, no allocation, no float and no second transform path. Defined by an axis-aligned EXTENT like `blit`, so a non-identity matrix refuses this op by name (ops.json `transform`) instead of drawing it untransformed. A missing resource draws NOTHING, is counted and is named (docs/KDP.md §4 rule 3)."
+    },
+    {
+      "name": "image",
+      "range": "extension",
+      "opcode": 202,
+      "kind": "draw",
+      "engine": "gfx_res_draw_image_scaled",
+      "wire": [
+        "u16 res",
+        "i16 x",
+        "i16 y",
+        "u16 w",
+        "u16 h",
+        "u8 flags",
+        "u8 dither",
+        "u8 alpha"
+      ],
+      "doc": "One integer RGB444 image draw through a committed IMAGE LOD into an ARBITRARY destination box, ADDITIVE at 0xCA: no existing opcode, payload, vector, engine verb or frozen golden moved. Where `blit` (7) and `sprite` (0xC9) require the box to BE the LOD's own box, this row scales the committed LOD into w x h with the leafOS edge-to-edge integer map from image.c lk_image_draw / lk_image_draw_reflect: `sx = w==1 ? 0 : i*(sw-1)/(w-1)`, normal `sy = h==1 ? 0 : j*(sh-1)/(h-1)`, REVERSE-Y `sy = h==1 ? sh-1 : (sh-1) - j*(sh-1)/(h-1)`. Source width/height come ONLY from the highest committed LOD the resource store answers — there is no second hand-mirrored size table and no second source of truth. `flags` is a bounded four-bit enum declared in include/gyrfalcon_res.h: 0x01 REVERSE-Y (reflect source rows), 0x02 ROW-FADE (row alpha `h==1 ? base : base*(h-1-j)/(h-1)`, a row that rounds to zero is skipped whole), 0x04 CLIP-MEDALLION (the producer selects the destination disc `dx*dx + dy*dy <= 88^2` about the panel centre, image.c:338-340), 0x08 CLIP-REFLECT (the reflected-foot disc `rel*rel + (R-j)^2 <= R^2`, `R = w/2`, `rel = dx-CX`, image.c:425-432). Clips are explicit SELECTORS, never inferred from a box position, and are evaluated BEFORE any source read or quantisation: an excluded pixel is not drawn at all. Any other flag bit is a counted, named refusal. The resource format MUST be 4 (RGB444, tight 2 B/texel, byte 0 high nibble green / low nibble blue, byte 1 low nibble red, nibble * 17 to full 8-bit levels); a committed LOD in another format, a missing/uncommitted LOD, a zero destination extent, a source box the payload cannot address, unknown flags, an out-of-enum `dither` and a non-identity canvas transform are all counted, NAMED refusals that move no pixel. `dither` is the bounded pair 0 EXACT / 1 ORDERED, quantising ONCE at the DESTINATION pixel through the existing lk_color_quant_px, so the Bayer phase is the panel's and never the art's. `alpha` is the whole u8 base coverage; opaque 255 with flags 0 and a 1:1 box is the leafOS tile. ONE nested integer loop, ONE work writer (c_plot) and ONE quantiser: clip, round aperture, dirty mask and touched count are the shared ones, with no float, no allocation, no second rasteriser and no second transform path. Defined by an axis-aligned EXTENT like blit/sprite, so a non-identity matrix refuses this op by name (ops.json `transform`)."
+    },
+    {
       "name": "log_i32",
+      "range": "abi",
       "kind": "debug",
       "wasm": "log_i32",
       "sig": "(i)",

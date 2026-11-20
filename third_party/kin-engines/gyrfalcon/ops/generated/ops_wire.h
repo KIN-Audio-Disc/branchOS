@@ -75,6 +75,8 @@
 #define GFX_OP_RECT_OUTLINE_RGBA         0xC6U
 #define GFX_OP_POINT_RGBA                0xC7U
 #define GFX_OP_COVERAGE_BLIT             0xC8U
+#define GFX_OP_SPRITE                    0xC9U
+#define GFX_OP_IMAGE                     0xCAU
 
 /* Fixed payload bytes per op; the blob (when declared) is extra. */
 #define GFX_OP_END_FRAME_PAYLOAD         2U
@@ -123,6 +125,8 @@
 #define GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
 #define GFX_OP_POINT_RGBA_PAYLOAD        8U
 #define GFX_OP_COVERAGE_BLIT_PAYLOAD     16U
+#define GFX_OP_SPRITE_PAYLOAD            15U
+#define GFX_OP_IMAGE_PAYLOAD             13U
 
 /* Field offsets within the payload. A decoder spells these, never a
  * literal: reordering or inserting a field in ops.json moves the macro,
@@ -311,5 +315,41 @@
 #define GFX_OP_COVERAGE_BLIT_G_OFF       13U
 #define GFX_OP_COVERAGE_BLIT_B_OFF       14U
 #define GFX_OP_COVERAGE_BLIT_A_OFF       15U
+#define GFX_OP_SPRITE_RES_OFF            0U
+#define GFX_OP_SPRITE_X_OFF              2U
+#define GFX_OP_SPRITE_Y_OFF              4U
+#define GFX_OP_SPRITE_W_OFF              6U
+#define GFX_OP_SPRITE_H_OFF              8U
+#define GFX_OP_SPRITE_ANGLE_OFF          10U
+#define GFX_OP_SPRITE_FLAGS_OFF          12U
+#define GFX_OP_SPRITE_DITHER_OFF         13U
+#define GFX_OP_SPRITE_ALPHA_OFF          14U
+#define GFX_OP_IMAGE_RES_OFF             0U
+#define GFX_OP_IMAGE_X_OFF               2U
+#define GFX_OP_IMAGE_Y_OFF               4U
+#define GFX_OP_IMAGE_W_OFF               6U
+#define GFX_OP_IMAGE_H_OFF               8U
+#define GFX_OP_IMAGE_FLAGS_OFF           10U
+#define GFX_OP_IMAGE_DITHER_OFF          11U
+#define GFX_OP_IMAGE_ALPHA_OFF           12U
+
+/* Extension dialect — header flags bit 0. The u8 length after an
+ * 0xC0+ opcode is emitted from these table-derived macros; a decoder
+ * compares it with the same payload rule and refuses a mismatch by
+ * name. Flags bit 0 clear keeps the fixed walk and these bytes absent. */
+#define GFX_KDP_EXT_FLAG       0x01U
+#define GFX_KDP_EXT_MIN_OPCODE 0xC0U
+
+#define GFX_OP_INPUT_DESC_EXT_LENGTH     5U
+#define GFX_OP_INPUT_STATE_EXT_LENGTH    5U
+#define GFX_OP_TEXT_ANGLE_EXT_LENGTH(n)  (GFX_OP_TEXT_ANGLE_PAYLOAD + (unsigned)(n) * 1U)
+#define GFX_OP_TEXT_STYLED_EXT_LENGTH(len) (GFX_OP_TEXT_STYLED_PAYLOAD + (unsigned)(len) * 1U)
+#define GFX_OP_PALETTE_SET_EXT_LENGTH    9U
+#define GFX_OP_LINE_RGBA_EXT_LENGTH      12U
+#define GFX_OP_RECT_OUTLINE_RGBA_EXT_LENGTH 13U
+#define GFX_OP_POINT_RGBA_EXT_LENGTH     8U
+#define GFX_OP_COVERAGE_BLIT_EXT_LENGTH(n) (GFX_OP_COVERAGE_BLIT_PAYLOAD + (unsigned)(n) * 1U)
+#define GFX_OP_SPRITE_EXT_LENGTH         15U
+#define GFX_OP_IMAGE_EXT_LENGTH          13U
 
 #endif /* GFX_OPS_WIRE_H */

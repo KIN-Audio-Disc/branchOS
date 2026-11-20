@@ -206,6 +206,8 @@ static void test_wire_channels(void) {
             (uint8_t)GFX_OP_POINT_RGBA == 0xC7U &&
             (uint8_t)GFX_OP_COVERAGE_BLIT == 0xC8U,
         "the four ops are the additive extension opcodes 0xC5..0xC8");
+  CHECK((uint8_t)GFX_OP_SPRITE == 0xC9U && GFX_OP_SPRITE_PAYLOAD == 15U,
+        "sprite is the NEXT additive row (0xC9), not a renumbering of these");
   CHECK(GFX_OP_LINE_RGBA_PAYLOAD == 12U &&
             GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD == 13U &&
             GFX_OP_POINT_RGBA_PAYLOAD == 8U &&

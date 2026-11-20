@@ -65,6 +65,7 @@ set(GYRFALCON_SOURCES
   src/ctext.c
   src/font_6x8.c
   src/hash.c
+  src/image_draw.c
   src/ops_exec.c
   src/ops_wire.c
   src/pstate.c
@@ -79,6 +80,7 @@ set(GYRFALCON_SOURCES
   src/prims_tri.c
   src/rgb222.c
   src/res_store.c
+  src/sprite.c
   src/support.c
   src/xform.c
   ops/generated/ops_emit.c
@@ -355,6 +357,29 @@ else()
     # / point_rgba / coverage_blit, gyrfalcon_color.h's four verb contracts.
     gyrfalcon_gate(gyrfalcon-wire-rgbaops-tests test_wire_rgbaops.c
                    wire-rgbaops-byte-identity)
+
+    # The RGB444 sprite (wire opcode 0xC9) is the ONE integer art blit behind
+    # leafOS's rotated medallion, 1:1 tile and mirrored/faded reflection. Its
+    # gate drives the op through gfx_exec_frame_res and compares the work
+    # buffer byte-for-byte with an independently coded direct reference of the
+    # same inverse-rotation, Bayer and row-fade arithmetic, over several angles,
+    # sizes, flag combinations and dither modes. Named refusals for a bad
+    # format, flags, dither or box must move no pixel. Claims: ops/ops.json
+    # sprite / res_declare / res_commit / blit, include/gyrfalcon_res.h.
+    gyrfalcon_gate(gyrfalcon-sprite-blit-tests test_sprite_blit.c
+                   sprite-blit-leafos-parity)
+
+    # The generic image (wire opcode 0xCA) is the scaled sibling of sprite:
+    # ONE integer RGB444 loop over the committed LOD's own source size, with
+    # explicit reverse/row-fade/footprint selectors. Its gate drives the op
+    # through gfx_exec_frame_res and memcmps the WHOLE work buffer against an
+    # independent direct reference of leafOS's image.c scaling and clip math,
+    # over scaled boxes, 1-pixel axes, both clips, both dither modes and panel
+    # edges. Named refusals for bad format, flags, dither and box move no
+    # pixel. Claims: ops/ops.json image / res_declare / res_commit,
+    # include/gyrfalcon_res.h, leafos/src/image.c.
+    gyrfalcon_gate(gyrfalcon-image-draw-tests test_image_draw.c
+                   image-draw-leafos-parity)
   endif()
 
   # ── Install / CMake package ───────────────────────────────────────────────
