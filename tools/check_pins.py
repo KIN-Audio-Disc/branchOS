@@ -24,6 +24,7 @@ recomputes each vendored file's git blob sha and compares against PINS.json.
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -96,6 +97,13 @@ PINS = [
             "docs/KDP_V0.0.1_ADR.md in the source tree"
         ),
     ),
+    Pin(
+        name="wamr",
+        repo="https://github.com/wasm-micro-runtime/wasm-micro-runtime",
+        commit="0fa421193212b3fb45c7f59ec53662cc2851fcc7",
+        tag="WAMR-2.4.6",
+        vendored="third_party/wamr",
+    ),
 ]
 
 
@@ -115,13 +123,22 @@ def manifest_line(sha, path):
 
 
 def vendored_files(pin):
-    """Relative posix path -> blob sha for every regular file in the tree."""
+    """Relative posix path -> blob sha for every file in the tree.
+
+    A symlink's git blob is its target path bytes, not the contents of the
+    file it points at: WAMR 2.4.6 vendors language-bindings/python/LICENSE
+    as a symlink to ../../LICENSE. Following it would hash the wrong blob.
+    """
     found = {}
     for path in sorted(pin.root.rglob("*")):
-        if path.is_dir():
+        if path.is_symlink():
+            data = os.fsencode(os.readlink(path))
+        elif path.is_dir():
             continue
+        else:
+            data = path.read_bytes()
         relative = path.relative_to(pin.root).as_posix()
-        found[relative] = blob_sha(path.read_bytes())
+        found[relative] = blob_sha(data)
     return found
 
 

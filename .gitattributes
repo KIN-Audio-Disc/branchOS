@@ -6,6 +6,7 @@
 # its blob sha and fail the gate in a way that looks like tampering.
 third_party/leafos/** -text
 third_party/kin-engines/** -text
+third_party/wamr/** -text
 
 *.bat text eol=crlf
 *.cmd text eol=crlf

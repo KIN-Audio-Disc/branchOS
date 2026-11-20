@@ -1,6 +1,6 @@
 # Vendored library pins
 
-The template is the device platform: it *consumes* two libraries. Both are
+The template is the device platform: it *consumes* three libraries. All are
 vendored copies under `third_party/` at a pinned commit, verified byte-for-byte
 by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
@@ -8,9 +8,10 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.12.28`, commit `07970a893508d90cef1483daaf63b2d623257b17` | 181 | `f12a07735b124f49ca4e4f9a98c8b7e468cd62b23860478028217168c412dda6` |
 | `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `kdp-v0.0.1`, commit `31c188e449ef1c629e7ae0c5221562a0c99fb53c` | 442 | `bcbad5a286dde09821cad437d54ece5918fdd7ed53e7e8f5b5ec177d813f86a7` |
+| `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 
-Tracked size: 14,687,979 bytes (14.01 MiB) — leafos 4,375,496, kin-engines
-10,312,483. `kin-engines` has eleven engine directories (`gyrfalcon`,
+Tracked size: 35,180,982 bytes (33.55 MiB) — leafos 4,375,496, kin-engines
+10,312,483, wamr 20,493,003. `kin-engines` has eleven engine directories (`gyrfalcon`,
 `nautilus`, `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`,
 `pica`, `arachnid`, and the new protocol engine `kdp`) and only some are
 reachable from leafos, but the whole *tracked* tree is well under the point
@@ -29,6 +30,12 @@ the one vendored here, which is fine because the template chooses its own
 source pin. That gitlink is *not* materialised inside the leafos tree (it would
 duplicate 10 MiB); `check_pins.py` skips gitlinks, and the two trees sit side
 by side instead.
+
+`WAMR-2.4.6` is the tag on the pinned upstream commit. Its tree is vendored with
+`git archive` from that commit, not from a checkout: 85 upstream text blobs
+contain CRLF, and `third_party/wamr/** -text` in `.gitattributes` keeps git from
+normalising them on the way into the index. The manifest therefore hashes the
+upstream bytes, and a fresh checkout reproduces it exactly.
 
 `third_party/PINS.json` is generated and holds, per library, the commit, the tag
 (or nothing), the vendored path, the file count and a manifest: one
@@ -58,7 +65,8 @@ against the manifest, then checks the manifest's own sha256. It fails, naming th
 path, on a **modified** file, a **missing** file and an **extra** file, and it
 fails by name if a recorded commit in `PINS.json` differs from the pin identity
 in the tool — so a hand-edited hash cannot pass. It is content-only: file modes
-(the executable bit) are not part of the manifest.
+(the executable bit) are not part of the manifest. A symlink is hashed as its
+git blob (the target path bytes), never followed.
 
 `--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
 from each source repository (default `~/Desktop/FIRMWARE/<name>`, override with
@@ -87,10 +95,10 @@ against it before exiting.
 
 ## The one hard rule
 
-**Never edit a file under `third_party/leafos/` or `third_party/kin-engines/`.**
-A local patch is invisible upstream, breaks the pin, and is lost the next time
-the tree is re-vendored. Change it in `leafos` or `kin-engines`, then re-vendor
-and update the pin. If a patch really must exist before upstream can take it,
+**Never edit a file under `third_party/leafos/`, `third_party/kin-engines/` or
+`third_party/wamr/`.** A local patch is invisible upstream, breaks the pin, and
+is lost the next time the tree is re-vendored. Change it upstream, then
+re-vendor and update the pin. If a patch really must exist before upstream can take it,
 put it in `patches/` as a reviewable diff against the pin — never in the
 vendored bytes.
 

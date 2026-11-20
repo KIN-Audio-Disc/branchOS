@@ -104,8 +104,10 @@ desktop/build/
 # The pinned vendored libraries (docs/PINS.md) are byte-verified against
 # third_party/PINS.json, so their content must be tracked exactly as committed
 # upstream. The broad *.bin / *.wasm / *.hex rules above would silently drop
-# five of those files -- leafos's core wasm and fixture plus kin-engines' KDP
-# wire vectors and a golden tile -- and the next re-vendor would then fail
-# check-pins with a "missing file" nobody could explain.
+# pinned inputs -- leafos's core wasm and fixture, kin-engines' KDP wire vectors
+# and a golden tile, and WAMR's malformed-module wasm corpus -- and the next
+# re-vendor would then fail check-pins with a "missing file" nobody could
+# explain.
 !/third_party/leafos/**
 !/third_party/kin-engines/**
+!/third_party/wamr/**

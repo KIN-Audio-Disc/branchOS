@@ -10,7 +10,7 @@ codec, microphones, storage, and USB product hardware exist.
 | --- | --- | --- |
 | Cortex-M55 RTOS | Builds | FreeRTOS 11.1.0, configured in `config/FreeRTOSConfig.h` |
 | Native/VM boundary | Builds and is host-tested | `src/native_mailbox.*` |
-| WASM engine | Builds | WAMR 2.4.5 fast interpreter with a fixed 224 KiB arena |
+| WASM engine | Builds | WAMR 2.4.6 fast interpreter with a fixed 224 KiB arena |
 | WASM rollback | Implemented | A new module is validated and instantiated before the old one is unloaded |
 | WASM hot reload | Implemented | `make WASM=path/to/sketch.wasm wasm-reload` over J-Link |
 | GPU UI | Builds | NemaGFX, RGB565, 240×240, 30 Hz target |
