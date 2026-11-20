@@ -1,0 +1,32 @@
+# Host-only WAMR build for the creative-template gate. Kept in its own
+# directory because WAMR's runtime_lib.cmake appends -std=gnu99 to directory
+# flags; leaking that into the main host suite breaks its C11 _Static_asserts.
+cmake_minimum_required(VERSION 3.24)
+
+get_filename_component(TEMPLATE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(WAMR_ROOT_DIR "${TEMPLATE_ROOT}/third_party/wamr")
+if(APPLE AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64|ARM64")
+    set(WAMR_BUILD_TARGET "AARCH64")
+else()
+    set(WAMR_BUILD_TARGET "X86_64")
+endif()
+set(WAMR_BUILD_PLATFORM "${CMAKE_HOST_SYSTEM_NAME}")
+set(WAMR_BUILD_INTERP 1)
+set(WAMR_BUILD_FAST_INTERP 1)
+set(WAMR_BUILD_AOT 0)
+set(WAMR_BUILD_FAST_JIT 0)
+set(WAMR_BUILD_JIT 0)
+set(WAMR_BUILD_LIBC_BUILTIN 1)
+set(WAMR_BUILD_LIBC_WASI 0)
+set(WAMR_BUILD_MULTI_MODULE 0)
+set(WAMR_BUILD_LIB_PTHREAD 0)
+set(WAMR_BUILD_THREAD_MGR 0)
+set(WAMR_BUILD_SIMD 0)
+set(WAMR_BUILD_REF_TYPES 0)
+set(WAMR_BUILD_BULK_MEMORY 1)
+set(WAMR_BUILD_SHARED_MEMORY 0)
+include("${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake")
+
+add_library(host_wamr STATIC ${WAMR_RUNTIME_LIB_SOURCE})
+target_include_directories(host_wamr PUBLIC "${WAMR_ROOT_DIR}/core/iwasm/include")
+target_compile_options(host_wamr PRIVATE -w)

@@ -17,7 +17,8 @@ set(WAMR_BUILD_LIB_PTHREAD 0)
 set(WAMR_BUILD_THREAD_MGR 0)
 set(WAMR_BUILD_SIMD 0)
 set(WAMR_BUILD_REF_TYPES 0)
-set(WAMR_BUILD_BULK_MEMORY 0)
+# The pinned AS module has a data-count section; WAMR 2.4.6 refuses it with bulk memory off.
+set(WAMR_BUILD_BULK_MEMORY 1)
 set(WAMR_BUILD_SHARED_MEMORY 0)
 set(SHARED_PLATFORM_CONFIG
     "${CMAKE_CURRENT_LIST_DIR}/../platform/wasm/wamr/shared_platform.cmake")

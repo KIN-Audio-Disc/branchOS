@@ -111,3 +111,8 @@ desktop/build/
 !/third_party/leafos/**
 !/third_party/kin-engines/**
 !/third_party/wamr/**
+
+# The pinned creative AS module is template-owned INPUT (not a `make sketch`
+# output): assets/creative/leafos-creative.pin.json records its bytes, hash
+# and exports, and both generated C bytes and host tests derive from it.
+!/assets/creative/**

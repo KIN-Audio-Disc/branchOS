@@ -18,6 +18,10 @@ now derived, never edited:
         The guest sketch ABI. The pinned `gyrfalcon/ops/generated/ops_abi.h`,
         copied verbatim, with this template's additions spliced in from the
         hand-written `platform/wasm/player_api.local.inc`.
+  * src/generated/creative_wasm.inc
+        The pinned creative AS module as C bytes, derived from
+        assets/creative/leafos-creative.wasm and its pin JSON. The device flash
+        and the host WAMR tests must instantiate the same 45,989 B.
   * tests/vectors/kdp_v2_core.hex, tests/vectors/kdp_v2_scene.hex
         The conformance vectors, copied verbatim from the pinned
         `gyrfalcon/ops/vectors/`, under a provenance header. A stale copy of
@@ -56,6 +60,7 @@ the template's original flagged channel for callers that cannot change here;
 """
 
 import argparse
+import hashlib
 import json
 import pathlib
 import re
@@ -81,6 +86,14 @@ VECTORS = (
     REPO_ROOT / "tests" / "vectors" / "kdp_v2_scene.hex",
 )
 # Where each committed vector comes from, inside the pinned kin-engines tree.
+# The pinned creative AS module is template-owned INPUT, not a build output.
+# Its pin JSON records the bytes, hash and exports; the generated C array below
+# is derived from BOTH, so a swapped wasm or a stale pin fails this gate by name.
+CREATIVE_DIR = REPO_ROOT / "assets" / "creative"
+CREATIVE_WASM = CREATIVE_DIR / "leafos-creative.wasm"
+CREATIVE_PIN = CREATIVE_DIR / "leafos-creative.pin.json"
+CREATIVE_INC = REPO_ROOT / "src" / "generated" / "creative_wasm.inc"
+
 VECTOR_SOURCES = {
     VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v2_core.hex",
     VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v2_scene.hex",
@@ -804,6 +817,55 @@ def derive_vector(path):
 
 
 # ---------------------------------------------------------------------------
+# src/generated/creative_wasm.inc
+# ---------------------------------------------------------------------------
+def derive_creative_wasm():
+    """Embed the pinned creative module as C bytes, verified against its pin.
+
+    The device cannot open a file, and it must not fetch an unpinned sketch at
+    boot: the same bytes the host tests instantiate are the bytes flashed in
+    the image. Nothing here edits the wasm; it is copied verbatim into the
+    generated array from the pin-named file (docs/PINS.md's rule, applied to a
+    template-owned asset rather than third_party/).
+    """
+    try:
+        blob = CREATIVE_WASM.read_bytes()
+        pin = json.loads(CREATIVE_PIN.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise PinUnusable(f"assets/creative: {error}") from error
+    digest = hashlib.sha256(blob).hexdigest()
+    if len(blob) != pin.get("wasmBytes") or digest != pin.get("wasmSha256"):
+        raise PinUnusable(
+            "assets/creative/leafos-creative.wasm disagrees with its pin: "
+            f"{len(blob)} B / {digest}, pin says {pin.get('wasmBytes')} B / "
+            f"{pin.get('wasmSha256')}"
+        )
+    rows = []
+    for at in range(0, len(blob), 16):
+        rows.append("    " + ", ".join(f"0x{byte:02X}U" for byte in blob[at : at + 16]) + ",")
+    header = [
+        "/* GENERATED from tools/check_generated.py - do not edit by hand. */",
+        "/* Provenance: assets/creative/leafos-creative.pin.json, source commit",
+        f" * {pin['sourceCommit']}; sha256 {digest}. */",
+        "#ifndef AP510_GENERATED_CREATIVE_WASM_INC",
+        "#define AP510_GENERATED_CREATIVE_WASM_INC",
+        "",
+        "#include <stdint.h>",
+        "",
+        f"#define CREATIVE_WASM_BYTES {len(blob)}U",
+        f'#define CREATIVE_WASM_SHA256 "{digest}"',
+        "",
+        "static const uint8_t g_creative_wasm[CREATIVE_WASM_BYTES] = {",
+        *rows,
+        "};",
+        "",
+        "#endif /* AP510_GENERATED_CREATIVE_WASM_INC */",
+        "",
+    ]
+    return "\n".join(header)
+
+
+# ---------------------------------------------------------------------------
 # Derivation table, and the local-table cross-check.
 # ---------------------------------------------------------------------------
 def derivations():
@@ -812,6 +874,7 @@ def derivations():
         (PLAYER_API, derive_player_api),
         (VECTORS[0], lambda: derive_vector(VECTORS[0])),
         (VECTORS[1], lambda: derive_vector(VECTORS[1])),
+        (CREATIVE_INC, derive_creative_wasm),
     ]
 
 

@@ -949,3 +949,32 @@ kin_host_test(storage_nand_geometry test_storage_nand_geometry core)
 kin_host_test(storage_emmc test_storage_emmc core)
 kin_host_test(asset_store test_asset_store core)
 kin_host_test(port_contract test_port_contract core)
+
+# ── The AS creative-template device lane ──────────────────────────────────
+# Isolated: WAMR's runtime_lib.cmake appends -std=gnu99 to directory flags.
+add_subdirectory(wamr "${CMAKE_CURRENT_BINARY_DIR}/wamr-host")
+
+set(LEAFOS_HOST_TOOLS ON CACHE BOOL "" FORCE)
+# We link leafos_core, not its own host suites: those have their own gate and
+# fixture cwd. Registering them here would make a template gate answer leafos
+# questions from the wrong directory.
+set(LEAFOS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LEAFOS_KIN_ENGINES_DIR "${PROJECT_ROOT}/third_party/kin-engines" CACHE PATH "" FORCE)
+add_subdirectory("${PROJECT_ROOT}/third_party/leafos"
+                 "${CMAKE_CURRENT_BINARY_DIR}/leafos-host")
+
+add_executable(test_creative_as
+    "${PROJECT_ROOT}/src/creative_as_bridge.c"
+    "${PROJECT_ROOT}/src/creative_world.c"
+    "${PROJECT_ROOT}/tests/test_creative_as.c"
+)
+target_include_directories(test_creative_as PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/third_party/leafos/include"
+)
+target_link_libraries(test_creative_as PRIVATE leafos_core host_wamr)
+kin_host_test(creative_as test_creative_as kdp)
+
+add_test(NAME creative_as_artifacts
+         COMMAND python3 "${PROJECT_ROOT}/tests/test_creative_as_artifacts.py")
+set_tests_properties(creative_as_artifacts PROPERTIES LABELS "kdp")

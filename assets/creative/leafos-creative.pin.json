@@ -1,0 +1,27 @@
+{
+	"note": "The creative-template module is the AS glue ring, not a second rasteriser. Its only output is an ops stream for the one gyrfalcon host; the /kin panelHost is its only WebAssembly owner. Built from leafos as/entry.ts with the stub runtime and pinned by source commit, bytes and exports.",
+	"repo": "two1zero3/leafos",
+	"sourceCommit": "a38b1439edfb097206536bfbec2aed5f71ab036e",
+	"worldBytes": 64,
+	"worldVersion": 1,
+	"wasmBytes": 45989,
+	"wasmSha256": "db62cf3c3ea2f304f926c43f4a7d5c6f08f901da559fbdd35f972d03a72c5884",
+	"exports": [
+		"active_sketch",
+		"draw",
+		"drawPage",
+		"drawWorld",
+		"input_cap",
+		"input_ptr",
+		"memory",
+		"ops_len",
+		"ops_ptr",
+		"ops_segments",
+		"overflow",
+		"present",
+		"presented_ticks",
+		"world_cap",
+		"world_ptr",
+		"world_screen"
+	]
+}

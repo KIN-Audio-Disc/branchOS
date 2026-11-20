@@ -32,26 +32,40 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
 # (src/ui_source.h), and it is a cache STRING rather than a pair of booleans so
 # "neither" and "both" are unrepresentable:
 #
-#   legacy  (DEFAULT) src/ui_source_legacy.c — the WASM sketch runtime, no
-#                     leafOS core linked at all. This is the shipping image.
+#   as     (DEFAULT) src/ui_source_as.c — the pinned AS module feeds its ops
+#                     stream into the ONE leafOS core at 30 Hz; the core is the
+#                     only renderer. Folds AP510_ENABLE_LEAFOS and
+#                     AP510_ENABLE_WASM ON (see below).
+#   legacy            src/ui_source_legacy.c — the legacy WASM sketch runtime,
+#                     no leafOS core linked at all. Still buildable.
 #   leafos            src/ui_source_leafos.c — the pinned leafOS core ticks the
-#                     frame. Folds AP510_ENABLE_LEAFOS ON (see below).
-set(AP510_UI_SOURCE "legacy" CACHE STRING
-    "UI layer that produces the frame: 'legacy' (WASM sketch runtime, the shipping image) or 'leafos' (the pinned leafOS core)")
-set_property(CACHE AP510_UI_SOURCE PROPERTY STRINGS legacy leafos)
-if(NOT AP510_UI_SOURCE STREQUAL "legacy" AND NOT AP510_UI_SOURCE STREQUAL "leafos")
+#                     frame. Folds AP510_ENABLE_LEAFOS ON (see below). Still
+#                     buildable.
+set(AP510_UI_SOURCE "as" CACHE STRING
+    "UI layer that produces the frame: 'as' (AS ops into one leafOS core), 'legacy' (WASM sketch runtime) or 'leafos' (native leafOS core)")
+set_property(CACHE AP510_UI_SOURCE PROPERTY STRINGS as legacy leafos)
+if(NOT AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_UI_SOURCE STREQUAL "legacy"
+   AND NOT AP510_UI_SOURCE STREQUAL "leafos")
     message(FATAL_ERROR
-        "AP510_UI_SOURCE='${AP510_UI_SOURCE}' is not a UI source. Valid values: legacy, leafos.")
+        "AP510_UI_SOURCE='${AP510_UI_SOURCE}' is not a UI source. Valid values: as, legacy, leafos.")
 endif()
-# AP510_UI_SOURCE=leafos is the leafOS core in the image by definition, so the UI
+# A leafOS-backed UI is the leafOS core in the image by definition, so the UI
 # choice folds the step-5 option ON here rather than asking for it twice. The
 # reverse is NOT true and is deliberately left alone: AP510_ENABLE_LEAFOS=ON with
 # the legacy UI keeps working exactly as it did (one arena, one tick, one frame
 # hash from main.c) — that is the measurement build.
-if(AP510_UI_SOURCE STREQUAL "leafos" AND NOT AP510_ENABLE_LEAFOS)
+if((AP510_UI_SOURCE STREQUAL "as" OR AP510_UI_SOURCE STREQUAL "leafos")
+   AND NOT AP510_ENABLE_LEAFOS)
     set(AP510_ENABLE_LEAFOS ON CACHE BOOL
-        "Link the leafOS core (forced ON by AP510_UI_SOURCE=leafos)" FORCE)
-    message(STATUS "AP510_UI_SOURCE=leafos: AP510_ENABLE_LEAFOS forced ON")
+        "Link the leafOS core (forced ON by the leafOS-backed UI source)" FORCE)
+    message(STATUS "AP510_UI_SOURCE=${AP510_UI_SOURCE}: AP510_ENABLE_LEAFOS forced ON")
+endif()
+# The AS bridge instantiates WAMR; an image with WAMR disabled cannot silently
+# fall back to a renderer it did not ask for.
+if(AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_ENABLE_WASM)
+    set(AP510_ENABLE_WASM ON CACHE BOOL
+        "Build the WAMR creative-code runtime (forced ON by AP510_UI_SOURCE=as)" FORCE)
+    message(STATUS "AP510_UI_SOURCE=as: AP510_ENABLE_WASM forced ON")
 endif()
 
 # ---- storage layout: THE ONE GEOMETRY SOURCE (src/storage_emmc.h) ----
@@ -231,7 +245,7 @@ list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
 if(AP510_ENABLE_BLE)
     # The BLE compatibility image is bare metal and owns SysTick: no FreeRTOS,
     # no creative runtime, and therefore no UI source. It exists as a switch, so
-    # a combination that would silently ignore AP510_UI_SOURCE=leafos is refused
+    # a combination that would silently ignore a leafOS-backed UI is refused
     # instead.
     if(NOT AP510_UI_SOURCE STREQUAL "legacy")
         message(FATAL_ERROR
@@ -524,7 +538,20 @@ else()
     # The UI layer, behind src/ui_source.h: exactly one implementation is
     # compiled. `legacy` must not link leafos_core and `leafos` must not compile
     # the sketch source, so the choice is made here rather than with an #ifdef.
-    if(AP510_UI_SOURCE STREQUAL "leafos")
+    if(AP510_UI_SOURCE STREQUAL "as")
+        target_sources(ap510dl_template PRIVATE
+            src/ui_source_as.c
+            src/creative_as_bridge.c
+            src/creative_world.c
+            # The device's input authority (src/kin_input.h): this source drains
+            # its encoder position and press latch into lk_event records, as the
+            # native-leafos source does. The legacy image has no consumer.
+            src/kin_input.c
+        )
+        # The bridge and the AS source place their arenas in Shared SRAM instead
+        # of DTCM; the host build leaves the macro undefined and uses .bss.
+        target_compile_definitions(ap510dl_template PRIVATE AP510_AS_BRIDGE_FIRMWARE=1)
+    elseif(AP510_UI_SOURCE STREQUAL "leafos")
         target_sources(ap510dl_template PRIVATE
             src/ui_source_leafos.c
             # The device's input authority (src/kin_input.h): the leafOS source
