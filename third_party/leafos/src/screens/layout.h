@@ -1,6 +1,6 @@
 /* layout.h — the chrome every screen gets, drawn once, plus the page table's
  * facts read by name. Arguments: docs/SCREEN.md, "The chrome, verb by verb".
- * Bodies: src/screens/layout.c. */
+ * Bodies: src/components/chrome.c (the shared-chrome component). */
 #ifndef LK_LAYOUT_H
 #define LK_LAYOUT_H
 

@@ -49,9 +49,10 @@
  * = 17 int32 on the tested ABIs; src/wheel.c static-asserts size AND
  * alignment, so a nautilus change that outgrows this fails the build rather
  * than truncating silently). The context is stored as words because this
- * header must stay compilable WITHOUT the nautilus include path —
- * tests/leafos-wasm-parity.test.mjs syntax-checks a TU that includes it with
- * only the gfx include dir. */
+ * header must stay compilable WITHOUT the nautilus include path, with only
+ * the gfx include dir. That is a contract of the freestanding surface, not
+ * a test: no gate here re-checks the include closure.
+ */
 #define LK_WHEEL_CTX_WORDS 17
 
 /* The HOME ring (docs/RADIAL_OS.md §3, INTERACTION.md §2). The home ring is
@@ -86,8 +87,7 @@
  * alignment, so a nautilus change that outgrows this fails the build rather
  * than truncating silently). Stored as words for the same reason as
  * LK_WHEEL_CTX_WORDS: this header must stay compilable WITHOUT the nautilus
- * include path — tests/leafos-wasm-parity.test.mjs syntax-checks a TU that
- * includes it with only the gfx include dir. */
+ * include path, with only the gfx include dir (see above). */
 #define LK_POLAR_CTX_WORDS 8
 
 /* ── Text drop shadow (v1: the single-tap distance-field shadow) ───────────
@@ -200,7 +200,8 @@ typedef struct {
  * lives inside lk_core: 96 runs x 14 B = 1344 B of it. src/draw.c
  * static-asserts that sizeof(lk_core) + work + fb + snapshot still fits this
  * number. The snapshot is the area-averaged, UNDITHERED medallion cover at
- * RGB444 (LK_MEDALLION_SMALL_BYTES, draw.c — two bytes per texel, because the
+ * RGB444 (LK_MEDALLION_SMALL_BYTES, src/components/medallion.c — two bytes per
+ * texel, because the
  * dither belongs at the destination pixel, not to the art): per-core arena
  * state, not a struct member, so it costs headroom and no ABI.
  *
@@ -210,7 +211,7 @@ typedef struct {
  *
  *   [0, aligned sizeof)  lk_core
  *   + work, + fb
- *   + LK_MEDALLION_SMALL_BYTES   the medallion snapshot (draw.c)
+ *   + LK_MEDALLION_SMALL_BYTES   the medallion snapshot (components/medallion.c)
  *   + LK_PACK_ARENA_BYTES        the mounted catalog (pack.c, leafos_pack.h)
  *   + LK_USER_ARENA_BYTES        the user image (user.c, leafos_user.h)
  *   + LK_SKETCH_ARENA_BYTES      the sketch producer (sketch.c, leafos_sketch.h)
@@ -564,20 +565,23 @@ typedef enum {
  * constant, so no sector band starts inside it; the hit test on every
  * screen refuses input inside it (the cover owns it: HOME, BROWSE and
  * PLAYING alike); and the art fills it. Every screen draws its centre
- * through lk_medallion_draw (layers.c) instead of owning centre code, and
- * every centre pixel goes through lk_medallion_inside (draw.c) — the one
+ * through lk_medallion_draw (src/components/medallion.c) instead of owning
+ * centre code, and every centre pixel goes through lk_medallion_inside (the
+ * same component) — the one
  * circle clip — so prims painted inside the medallion can never leak past
  * radius 88.
  *
  * DEFAULT CONTENT is the currently playing cover, ROTATING one small step
  * per second: the medallion angle is ((tick / 60) % 64) * LK_MEDALLION_STEP_BAM
- * (lk_medallion_angle, draw.c) — a whole-second step of 1024 BAM (5.625 deg,
+ * (lk_medallion_angle, components/medallion.c) — a whole-second step of 1024
+ * BAM (5.625 deg,
  * a full turn in 64 s), advanced exactly every 60 ticks, deterministic, and
  * driven by the tick counter, never a clock. The sampler reads the
- * area-averaged, UNDITHERED medallion snapshot at RGB444 (draw.c
+ * area-averaged, UNDITHERED medallion snapshot at RGB444 (components/medallion.c
  * lk_cover_resample), never the bound full-size source, and quantises each
  * destination pixel with the frame writer's own Bayer dither at its PANEL
- * coordinate (radial.c lk_radial_blit_medallion) — so the dither phase is the
+ * coordinate (components/medallion.c lk_radial_blit_medallion) — so the dither
+ * phase is the
  * panel's and does not rotate with the art. That quantise is the only one in
  * the path; the end-of-frame pass then snaps its exact levels through
  * unchanged.
@@ -610,9 +614,10 @@ typedef enum {
  * DECISION about one panel cell, and the snapshot does not know which panel
  * cell it will land on (the medallion rotates). RGB444 keeps the box average
  * at four bits per channel — the precision the averaging computed — and
- * radial.c quantises it at the destination pixel, where a Bayer phase means
- * something. The snapshot lives in the arena TAIL, past work + fb (draw.c
- * lk_med_small): it is per-core arena state like work and fb, but it is NOT a
+ * the medallion component quantises it at the destination pixel, where a Bayer
+ * phase means something. The snapshot lives in the arena TAIL, past work + fb
+ * (lk_med_small in this header): it is per-core arena state like work and fb,
+ * but it is NOT a
  * member of lk_core, so sizeof(lk_core) does not move and the headroom gate
  * keeps its exact-size claim. lk_init (tick.c) does not carve it — the address
  * is base + aligned sizeof + work + fb, recomputed in one place (lk_med_small)
@@ -662,7 +667,8 @@ typedef enum {
  * the liked bit. A left/right HOLD additionally arms the scrub window
  * (LK_PLAYING_SCRUB_TICKS): while it lives the face shows the CD plate
  * instead of the cover — the CD is the flip side of the cover, revealed at
- * scrub moments — and returns to the cover when it expires (layers.c).
+ * scrub moments — and returns to the cover when it expires (the centre
+ * composer in src/components/medallion.c).
  *
  * LIKED STATE. There is ONE store: the USER IMAGE's LIKED bitset
  * (`leafos_user.h`, 256 bits over RECORD index, persisted, and the thing the
@@ -694,11 +700,12 @@ typedef enum {
  * the flip rule (cover at rest, CD on scrub) are unchanged and still decided. */
 #define LK_PLAYING_DEAD_R LK_MEDALLION_R
 /* The centre medallion's cover fills the medallion: radius 88, drawn centred
- * through the rotating medallion sampler (draw.c lk_cover_blit_medallion) —
- * the SAME sampler family and the SAME end-of-frame dither as the 240x240
+ * through the rotating medallion sampler (src/components/medallion.c
+ * lk_cover_blit_medallion) — the SAME sampler family and the SAME end-of-frame
+ * dither as the 240x240
  * frame, never a second rasteriser. The quadrant dividers start outside it.
  * Unbound, the medallion is an intentional dark disc with a SELECTION rim
- * and a TEXT pip (layers.c lk_medallion_draw), never garbage. */
+ * and a TEXT pip (src/components/medallion.c lk_medallion_draw), never garbage. */
 #define LK_PLAYING_COVER_R LK_MEDALLION_R
 /* The scrub window: a rewind / fast-forward HOLD shows the CD plate (the flip
  * side of the cover) for this many ticks after the hold event, then the face
@@ -710,7 +717,8 @@ typedef enum {
  * state to resume.
  *
  * STYLE NON-ADOPTION (T2): 60 is also LEAFOS_STYLE_COVER_ROTATE_TICKS, but
- * that token is the rotating art's step cadence (draw.c lk_medallion_angle)
+ * that token is the rotating art's step cadence (components/medallion.c
+ * lk_medallion_angle)
  * while this is the plate's visibility window — two concepts sharing one
  * number. Deriving this from the cover token would let a rotation-cadence
  * edit silently change scrub timing, so they stay separate homes. */
@@ -954,17 +962,16 @@ typedef struct lk_core {
    * blob for the same reason: it is a cache of a binding, re-established
    * by rebinding.
    *
-   * THE MEDALLION PIPELINE (RADIAL_OS §10.2, draw.c). The bound source is
-   * accepted at its own stride/height and AREA-AVERAGED (box filter,
-   * integer) down to the medallion's own 2r resolution at BIND time
-   * (lk_cover_bind -> lk_cover_resample), then DITHERED at that resolution
-   * with the frame writer's own ordered dither (the same Bayer matrix and
-   * the same exact-level snap c_quantize_frame uses). The per-frame
-   * rotation (lk_cover_blit_medallion) samples ONLY the snapshot, never
-   * the full-size source — so the art is averaged once at full precision
-   * and dithered once at its own resolution: not point-sampled, and not
-   * pre-quantised before the downscale (the average runs on the expanded
-   * RGB888 channels, rounding half up, before the single quantise). */
+   * THE MEDALLION PIPELINE (RADIAL_OS §10.2, src/components/medallion.c).
+   * The bound source is accepted at its own stride/height and AREA-AVERAGED
+   * (box filter, integer) down to the medallion's own 2r resolution at BIND
+   * time (lk_cover_bind -> lk_cover_resample), stored UNDITHERED as RGB444.
+   * The per-frame rotation (lk_cover_blit_medallion, through the shared
+   * lk_radial_blit_medallion walk) samples ONLY the snapshot, never the
+   * full-size source, and quantises with the frame writer's ordered dither at
+   * the DESTINATION pixel — so the art is averaged once at full precision and
+   * dithered once per panel pixel: not point-sampled, and not pre-quantised
+   * before the downscale. */
   const uint8_t *cover_src;
   int cover_stride;
   int cover_h;
@@ -1070,6 +1077,10 @@ uint32_t lk_tick_index(const lk_core *c);
  * different change with a different gate. The field is an int and the settings
  * blob persists it as i16 (save.c:22) in place and unchanged in size, so the
  * 46-byte blob keeps its shape.
+ *
+ * Both screens' row, cursor, tap and label verbs are owned by their pages
+ * (src/screens/playlist/page.c and src/screens/history/page.c), beside the
+ * face each one paints. The names below are the frozen public surface.
  *
  * The PLAYLIST screen has TWO panes and encodes both of them in that one int:
  *
@@ -1195,9 +1206,6 @@ int32_t lk_playlist_row_len(const lk_core *c, int32_t row);
  * name rather than guessed, and the row still shows its real count. */
 int32_t lk_playlist_load_row(lk_core *c, int32_t row, struct weaver_queue *q,
                              int32_t *entries);
-/* The PLAYLIST screen's face: title, rows, the accent on the cursor row. */
-void lk_playlist_draw(lk_core *c);
-
 /* HISTORY: rows (0..63, newest first), the cursor, and a step. A tap selects a
  * row and nothing else: a recorded session has no verb. */
 int32_t lk_history_rows(const lk_core *c);
@@ -1209,6 +1217,7 @@ int32_t lk_history_tap(lk_core *c, int32_t row);
 /* The ROW a PANEL y lands on (the draw's own layout constants). -1 between
  * rows, outside the block, or with no sessions recorded. */
 int32_t lk_history_row_at(const lk_core *c, int py);
+/* The timeline painter, owned by src/screens/history/page.c. */
 void lk_history_draw(lk_core *c);
 
 /* ── Power + volume readback (v0.12.0) ─────────────────────────────────────
@@ -1754,8 +1763,8 @@ int lk_home_select_bam(lk_core *c, int32_t clock_bam);
  * reached the LIKED row — two stores, one gesture, one of them dead. The flag
  * is the USER IMAGE's now (leafos_user.h LIKED): the hold toggles
  * `lk_liked(c, lk_record_current(c))` and every reader (the PLAYING pip in
- * layers.c, the LIKED row in screens_playlist.c, the wasm readbacks) reads the
- * same bit. `lk_record_current` returns -1 when no record has been NAMED, and
+ * layers.c, the LIKED row in screens/playlist/page.c, the wasm readbacks)
+ * reads the same bit. `lk_record_current` returns -1 when no record has been NAMED, and
  * the hold refuses LK_REASON_NO_CATALOG rather than guessing one. */
 /* The scrub readback: 1 while the rewind / fast-forward hold window owns the
  * PLAYING centre (the CD plate is showing), 0 otherwise (the cover is). Pure
@@ -1767,13 +1776,26 @@ void lk_transition_tick(lk_core *c);
 void lk_draw(lk_core *c);
 void lk_cost_fill(lk_core *c);
 void lk_layer_ind(lk_core *c);
+/* The chrome component's paint seam (src/components/chrome.c): its rect and
+ * ellipse helpers emit the wire's fill + pen_rect / ellipse and close the
+ * segment; the others carry an exact paint the wire cannot express (RGB565
+ * line, rect outline, per-pixel ink, flash ring). Pages and the ring call
+ * these instead of the renderer's c_* verbs. NULL core paints nothing. */
+void lk_chrome_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink);
+void lk_chrome_ellipse(lk_core *c, int cx, int cy, int rx, int ry, lk_rgba ink);
+void lk_chrome_line(lk_core *c, int x0, int y0, int x1, int y1, lk_rgba ink);
+void lk_chrome_rect_outline(lk_core *c, int x, int y, int w, int h, int t,
+                            lk_rgba ink);
+void lk_chrome_point(lk_core *c, int x, int y, lk_rgba ink);
+void lk_chrome_ring(lk_core *c, int cx, int cy, int r, int t, lk_rgba ink);
 /* The status line's free arc (clock-frame BAM, radial.h LK_STATUS_*_BAM)
  * and whether a refusal keeps the centre on this screen (HOME, PLAYING:
  * no arc fits the longest refusal). layers.c owns the screen → angle
  * choice; the gates read the same placement the layer draws. */
 int32_t lk_status_arc_bam(const lk_core *c);
 int lk_status_refusal_centre(const lk_core *c);
-/* The one centre composer (layers.c): the rotating cover by default, the CD
+/* The one centre composer (src/components/medallion.c): the rotating cover by
+ * default, the CD
  * plate while a rewind / fast-forward hold is live on PLAYING, the dark
  * disc + rim + pip unbound. Every screen's centre goes through here instead
  * of owning centre code. Returns 1 when cover art is showing, 0 otherwise. */
@@ -1782,16 +1804,17 @@ int lk_medallion_draw(lk_core *c);
  * Pure read: no render, no tick, no allocation. 0 for a NULL core. */
 int32_t lk_medallion_angle(const lk_core *c);
 /* The one circle clip: 1 when (dx, dy) is inside the medallion, 0 outside.
- * draw.c's blit, layers.c's composer and the rect below all test THIS, so
+ * The component's blit, composer and the rect below all test THIS, so
  * "the medallion clips" is one predicate, not three agreeing circles. */
 int lk_medallion_inside(int dx, int dy);
 /* Freeform clipped surface: paint the rect (x, y, w, h) with `px`, clipped
  * to the medallion circle — pixels outside radius 88 are never touched.
  * Integer-only, no allocation, no state outside lk_core. */
 void lk_medallion_rect(lk_core *c, int x, int y, int w, int h, lk_rgba px);
-/* The medallion snapshot: the bound cover area-averaged and dithered to the
- * medallion's own 2r resolution (LK_MEDALLION_D x LK_MEDALLION_D RGB222
- * bytes, row-major) in the arena tail past work + fb. NULL for a NULL core.
+/* The medallion snapshot: the bound cover area-averaged and stored
+ * UNDITHERED at the medallion's own 2r resolution (LK_MEDALLION_D x
+ * LK_MEDALLION_D RGB444, 2 B/texel, row-major) in the arena tail past work +
+ * fb. NULL for a NULL core.
  * A pure address: no render, no tick, no allocation. The address is derived
  * from the lk_init carve (tick.c: aligned sizeof + work + fb), recomputed
  * here rather than stored so sizeof(lk_core) does not move. Unbound cores
@@ -1852,14 +1875,16 @@ static inline uint8_t *lk_sketch_mem(lk_core *c) {
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of
  * radius `r` centred on (cx, cy), clipped by it. It samples ONLY the
- * snapshot, never the bound full-size source — the area average and the
- * dither happened at bind time (lk_cover_resample, draw.c), so the rotation
- * moves dithered texels instead of re-averaging the source. Same guards and
+ * snapshot, never the bound full-size source — the area average happened at
+ * bind time (lk_cover_resample) and the ordered dither happens at each
+ * destination pixel (lk_radial_blit_medallion); the rotation moves undithered
+ * texels instead of re-averaging the source. Same guards and
  * return contract as lk_cover_blit_hub (rows painted). lk_cover_blit_hub
  * itself is unchanged (its gate pins the unrotated direct map). */
 int lk_cover_blit_medallion(lk_core *c, int cx, int cy, int r);
-/* Refresh the medallion snapshot from the current binding (draw.c):
- * area-average + dither, per the pipeline above. Called by lk_cover_bind on
+/* Refresh the medallion snapshot from the current binding
+ * (src/components/medallion.c): area-average to RGB444, per the pipeline
+ * above. Called by lk_cover_bind on
  * every accepted bind; a host that rewrites the source bytes calls it again
  * (or simply rebinds). Same guards as the bind; integer-only, no
  * allocation. */

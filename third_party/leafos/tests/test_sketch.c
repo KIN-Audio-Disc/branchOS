@@ -866,6 +866,130 @@ static void check_text_shares_writer(void) {
          res.ops_skipped);
 }
 
+/* ── the four native 8-bit draws: pinned opcodes, exact payloads, exact pixels
+ *
+ * Each verb is measured on its own frame: the coverage blit deliberately
+ * closes its own segment per row, so a four-op frame would not exist. The
+ * reference is built by hand from the pin's generated emitters and the pixels
+ * are compared against a DIRECT c_* call with the same lk_rgba — the migration
+ * claim is byte identity, not a similar-looking picture. */
+static void check_native_rgba_bytes(void) {
+  static const lk_rgba ink = {80u, 140u, 255u, 173u};
+  static const uint8_t cov[12] = {0u,   32u,  64u,  128u, 200u, 255u,
+                                  255u, 200u, 128u, 64u,  32u,  0u};
+  static const int16_t x = 40, y = 60, x1 = 70, y1 = 90;
+  static const uint16_t w = 12, h = 9, t = 2;
+  static const uint16_t cw = 6, ch = 2, stride = 6, n = 12;
+  gfx_op_writer wr;
+  const uint8_t *frame;
+  size_t len = 0;
+  lk_core *c;
+  lk_core *direct;
+  int k;
+
+  CHECK((uint8_t)GFX_OP_LINE_RGBA == 0xC5u &&
+            (uint8_t)GFX_OP_RECT_OUTLINE_RGBA == 0xC6u &&
+            (uint8_t)GFX_OP_POINT_RGBA == 0xC7u &&
+            (uint8_t)GFX_OP_COVERAGE_BLIT == 0xC8u,
+        "the four verbs are the pinned extension opcodes 0xC5..0xC8");
+
+  for (k = 0; k < 4; k++) {
+    uint8_t want;
+    size_t i, first_diff = (size_t)-1;
+
+    c = fresh(arena_a);
+    if (c == 0)
+      return;
+    if (k == 0) {
+      want = (uint8_t)GFX_OP_LINE_RGBA;
+      CHECK(lk_line_rgba(c, x, y, x1, y1, ink) == GFX_OP_OK, "lk_line_rgba");
+      CHECK(lk_sketch_flush(c) == GFX_OP_OK, "line frame closes");
+    } else if (k == 1) {
+      want = (uint8_t)GFX_OP_RECT_OUTLINE_RGBA;
+      CHECK(lk_rect_outline_rgba(c, x, y, w, h, (uint8_t)t, ink) == GFX_OP_OK,
+            "lk_rect_outline_rgba");
+      CHECK(lk_sketch_flush(c) == GFX_OP_OK, "outline frame closes");
+    } else if (k == 2) {
+      want = (uint8_t)GFX_OP_POINT_RGBA;
+      CHECK(lk_point_rgba(c, x, y, ink) == GFX_OP_OK, "lk_point_rgba");
+      CHECK(lk_sketch_flush(c) == GFX_OP_OK, "point frame closes");
+    } else {
+      want = (uint8_t)GFX_OP_COVERAGE_BLIT;
+      CHECK(lk_coverage_blit(c, x, y, cw, ch, stride, n, ink, cov) ==
+                GFX_OP_OK,
+            "lk_coverage_blit");
+    }
+    frame = lk_sketch_frame(c, &len);
+    CHECK(frame != 0 && len > (size_t)GFX_WIRE_HEADER_BYTES,
+          "native frame %d is readable", k);
+    if (frame == 0 || len <= (size_t)GFX_WIRE_HEADER_BYTES)
+      return;
+    CHECK(frame[GFX_WIRE_HEADER_BYTES] == want,
+          "native op %d is 0x%02X (got 0x%02X)", k, (unsigned)want,
+          (unsigned)frame[GFX_WIRE_HEADER_BYTES]);
+
+    memset(ops_ref, 0, sizeof(ops_ref));
+    CHECK(gfx_op_begin(&wr, ops_ref, sizeof(ops_ref), frame[1]) == GFX_OP_OK,
+          "native reference opens");
+    if (k == 0)
+      CHECK(gfx_emit_line_rgba(&wr, x, y, x1, y1, ink.r, ink.g, ink.b,
+                               ink.a) == GFX_OP_OK, "reference line_rgba");
+    else if (k == 1)
+      CHECK(gfx_emit_rect_outline_rgba(&wr, x, y, w, h, (uint8_t)t, ink.r,
+                                       ink.g, ink.b, ink.a) == GFX_OP_OK,
+            "reference rect_outline_rgba");
+    else if (k == 2)
+      CHECK(gfx_emit_point_rgba(&wr, x, y, ink.r, ink.g, ink.b, ink.a) ==
+                GFX_OP_OK,
+            "reference point_rgba");
+    else
+      CHECK(gfx_emit_coverage_blit(&wr, x, y, cw, ch, stride, n, ink.r,
+                                   ink.g, ink.b, ink.a, cov) == GFX_OP_OK,
+            "reference coverage_blit");
+    CHECK(gfx_op_end(&wr) == GFX_OP_OK, "native reference closes");
+    CHECK(len == gfx_op_frame_len(&wr),
+          "native frame %d length: sketch %u, hand %u", k, (unsigned)len,
+          (unsigned)gfx_op_frame_len(&wr));
+    if (len == gfx_op_frame_len(&wr)) {
+      for (i = 0; i < len; i++) {
+        if (frame[i] != ops_ref[i]) {
+          first_diff = i;
+          break;
+        }
+      }
+      CHECK(first_diff == (size_t)-1,
+            "native frame %d byte %u differs: 0x%02X vs 0x%02X", k,
+            (unsigned)first_diff,
+            first_diff == (size_t)-1 ? 0u : frame[first_diff],
+            first_diff == (size_t)-1 ? 0u : ops_ref[first_diff]);
+    }
+
+    direct = fresh(arena_b);
+    if (direct == 0)
+      return;
+    if (k == 0)
+      c_line(&direct->cc, x, y, x1, y1, lk_cpaint_solid(ink));
+    else if (k == 1)
+      c_rect_outline(&direct->cc, x, y, w, h, t, lk_cpaint_solid(ink));
+    else if (k == 2)
+      c_point(&direct->cc, x, y, ink);
+    else
+      c_blit_a8(&direct->cc, x, y, cw, ch, cov, stride, lk_cpaint_solid(ink));
+    {
+      uint64_t a = 0;
+      uint64_t b = 0;
+      size_t j;
+      for (j = 0; j < (size_t)LK_COLOR_WORK_BYTES; j++) {
+        a = a * 1099511628211ull + c->work[j];
+        b = b * 1099511628211ull + direct->work[j];
+      }
+      CHECK(a == b, "native op %d has the direct verb's exact pixels (%llu vs %llu)",
+            k, (unsigned long long)a, (unsigned long long)b);
+    }
+    printf("NATIVEBYTES op=%d len=%u identical\n", k, (unsigned)len);
+  }
+}
+
 int main(void) {
   check_bytes();
   check_flush_order();
@@ -875,6 +999,7 @@ int main(void) {
   check_box_and_line_bytes();
   check_band_segment();
   check_text_shares_writer();
+  check_native_rgba_bytes();
 
   if (failures != 0) {
     printf("sketch-ops: FAIL (%d check(s))\n", failures);

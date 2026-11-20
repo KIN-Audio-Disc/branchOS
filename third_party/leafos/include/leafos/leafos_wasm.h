@@ -103,6 +103,17 @@ LK_WASM_EXPORT uint32_t lk_wasm_sketch(void);
 LK_WASM_EXPORT int32_t lk_wasm_sketch_len(void);
 LK_WASM_EXPORT int32_t lk_wasm_sketch_seq(void);
 
+/* Ops IN: replay a host-written AS segment stream through the ONE gyrfalcon
+ * rasteriser. `ptr` is a byte offset into this module's linear memory and
+ * `len` is the exact stream length; the framing is the same
+ * [u16 segment length][wire frame] form lk_wasm_sketch exposes. A malformed
+ * stream is refused before any pixel is drawn. Returns 0 on success, negative
+ * on refusal. The replay writes cc.work, c_quantize_frame packs the panel and
+ * lk_cost_fill refreshes the same stats lk_tick publishes — so the host reads
+ * the result through lk_wasm_frame/lk_wasm_work/lk_wasm_hash_* exactly as it
+ * does after a C draw. */
+LK_WASM_EXPORT int32_t lk_wasm_replay_ops(uint32_t ptr, int32_t len);
+
 /* FNV-1a of the current framebuffer, split for i32-only hosts. */
 LK_WASM_EXPORT uint32_t lk_wasm_hash_lo(void);
 LK_WASM_EXPORT uint32_t lk_wasm_hash_hi(void);
@@ -596,7 +607,8 @@ LK_WASM_EXPORT int32_t lk_wasm_hint_ticks(void);
  * A 240x240 RGB222 cover is 57600 B; the arena's headroom is ~13 KiB, so the
  * bytes NEVER enter core state. The host writes them into linear memory and
  * hands the core an address; the core stores a pointer and two ints and
- * blits row by row in place (src/draw.c: lk_cover_bind / lk_cover_blit_rows).
+ * blits row by row in place (src/components/medallion.c: lk_cover_bind /
+ * lk_cover_blit_rows).
  * All three entries are integer-only and allocate nothing. */
 
 /* Offset (into linear memory) of the first byte the host may write without

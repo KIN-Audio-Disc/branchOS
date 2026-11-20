@@ -56,6 +56,12 @@
  *   lk_cd_disc(...8 args)   cd_disc   11  (an effect: no pen state, no colour)
  *   lk_line(...)            line       5  (colour AND width live in the op:
  *                                          no pen state, no alpha)
+ *   lk_line_rgba(...)       line_rgba  0xC5 (exact RGB888 + alpha, 1 px)
+ *   lk_rect_outline_rgba()  rect_outline_rgba 0xC6 (four bars, exact ink)
+ *   lk_point_rgba(...)      point_rgba 0xC7 (one exact-ink pixel)
+ *   lk_coverage_blit(...)   coverage_blit 0xC8 (frame-local 8-bit mask)
+ *   lk_sketch_sprite(...)   sprite    0xC9 (committed RGB444 LOD, one box)
+ *   lk_sketch_image(...)    image     0xCA (committed RGB444 LOD, scaled)
  *   lk_ellipse(cx,cy,rx,ry) ellipse   77
  *   lk_polygon(xy,n)        polygon   78  (ONE op, one vertex blob)
  *   lk_sketch_flush(c)      end_frame 0 (the CRC) + gfx_exec_frame into c->cc
@@ -159,8 +165,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "leafos_core.h" /* lk_core */
-#include "leafos_pen.h"  /* lk_sketch_pen, gfx_op_writer, gfx_emit_*, GFX_OP_* */
+#include "gyrfalcon_res.h" /* gfx_res_store: the caller's KDP payload store */
+#include "leafos_core.h"   /* lk_core */
+#include "leafos_pen.h"    /* lk_sketch_pen, gfx_op_writer, gfx_emit_*, GFX_OP_* */
 
 #ifdef __cplusplus
 extern "C" {
@@ -271,6 +278,28 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h);
 int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
             uint8_t width, lk_rgba ink);
 
+/* The four native 8-bit draws: the op CARRIES all four channels of `ink`, so
+ * unlike `lk_line` none of them quantises through RGB565 and none reads pen
+ * state. The executor hands each payload to the same engine verb its name
+ * says (c_line, c_rect_outline, c_point, c_blit_a8), at the point the caller
+ * flushes. `line_rgba` is the one-pixel Bresenham line (no width field, the
+ * engine's own rule); `rect_outline_rgba` passes `t` and the box through to
+ * the engine's four-bar fold; `point_rgba` visits exactly one work pixel.
+ * `coverage_blit` takes `n` coverage bytes at `stride` per row for a w x h box
+ * and the exact 8-bit ink; it is a frame-local mask, not a resource, and
+ * `cov` must stay alive for the emit. It closes its frame after the emit, so
+ * one row lands at the point a direct blit did and a long run of rows cannot
+ * fill one segment. As with every verb here, a FULL emit flushes and retries
+ * once. */
+int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                 lk_rgba ink);
+int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint8_t t, lk_rgba ink);
+int lk_point_rgba(lk_core *c, int16_t x, int16_t y, lk_rgba ink);
+int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
+                     uint16_t stride, uint16_t n, lk_rgba ink,
+                     const uint8_t *cov);
+
 /* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
  * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8
  * domain (255); fewer than 3 vertices is emitted and skipped by name. The
@@ -367,6 +396,23 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
 int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
                    uint16_t colour, const uint8_t *utf8, uint8_t n);
 
+/* palette(three): emit `palette_set` (0xC4), three 8-bit RGB slots in one
+ * state op. Alpha is ignored: the executor stores every slot as opaque. The
+ * slots are GENERIC (0, 1, 2); this verb names no token role, so a page maps
+ * its own registry row onto them. NULL core or NULL `three` is BAD_ARG. */
+int lk_sketch_palette_set(lk_core *c, const lk_rgba *three);
+
+/* text_styled(...): emit `text_styled` (0xC3) directly, with font 1 and the
+ * caller's size, align, slot and inline RGB565 fallback. `align` is one of
+ * LK_TEXT_ALIGN_LEFT/CENTRE/RIGHT; the executor applies the shift, so a page
+ * never measures a run itself. A slot below 3 reads the palette set above,
+ * any other slot uses `colour`. `size` is the engine's only drawable value 1;
+ * other values are emitted and refused by name. NULL core, NULL `utf8` or
+ * `n == 0` is BAD_ARG. */
+int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                          uint8_t align, uint8_t slot, uint16_t colour,
+                          const uint8_t *utf8, uint8_t n);
+
 /* The same run, ROTATED: `text_angle` (0xC2) carrying `angle_bam16` in the
  * table's own field order (i16 x, i16 y, u8 font, u8 size, u16 colour, i16
  * angle_bam16, u8 n, u8[n] utf8). `size` is the emitter's, `font` is 1, and
@@ -406,12 +452,66 @@ int lk_sketch_text_reset(lk_core *c);
  * a no-op: GFX_OP_OK. */
 int lk_sketch_flush(lk_core *c);
 
+/* Replay a CLOSED segment stream WITHOUT producing it from a C page. The
+ * host-written AS ops stream uses the same [u16 length][wire frame] framing
+ * as lk_sketch_flush's capture door, and executes through the SAME resource
+ * store and the SAME gfx_exec_frame_res. This is a second INPUT door, not a
+ * second rasteriser: no pixel verb is added and no frame buffer is copied. */
+int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len);
+
 /* frame(&len): the bytes of the last CLOSED segment — the KDP / mirror surface
  * — and its length through `len` (set to 0 when nothing has been closed).
  * Returns NULL for a NULL core or when no segment has been closed yet. The
  * bytes are the core's ops buffer, NOT a copy: they stay valid until the next
  * verb reopens a segment. */
 const uint8_t *lk_sketch_frame(lk_core *c, size_t *len);
+
+/* ── THE CAPTURE DOOR (the byte-identity test's recorder) ─────────────────
+ *
+ * A caller-owned buffer that records EVERY segment closed by lk_sketch_flush
+ * as [u16 LE length][wire frame bytes]. It copies no pixel and changes no op:
+ * the executor still receives the same frame, and the mirror surface above is
+ * still `lk_sketch_frame`. The buffer must outlive the draws being captured;
+ * an overflow sets a sticky flag and writes nothing past the capacity.
+ *
+ * Installing a door also starts a NEW numbered stream: frame_seq is reset to
+ * 0 and the capture length to 0, so a test that drives a real page from a fresh
+ * core sees its first segment at seq 0, exactly as the AssemblyScript writer
+ * does. Call it at a segment boundary (lk_init and lk_draw both leave one).
+ * Passing NULL detaches the door; it does not change the sketch's seq.
+ */
+int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap);
+size_t lk_sketch_capture_len(const lk_core *c);
+int lk_sketch_capture_overflow(const lk_core *c);
+
+/* ── THE RESOURCE DOOR ─────────────────────────────────────────────────
+ *
+ * A caller-owned `gfx_res_store` (263,168 B) installed on the sketch, never
+ * embedded in lk_core: the flush passes it to gfx_exec_frame_res, and without
+ * one the flush keeps calling gfx_exec_frame. Installing starts no new frame,
+ * so an open segment is allowed (unlike the capture door); NULL detaches it.
+ * gfx_res_init runs
+ * on install, so the store starts with every slot free. lk_sketch_res_get is
+ * the read side; lk_sketch_res_for binds the host build's per-core default
+ * when no caller installed one (NULL outside a host build).
+ *
+ * sprite (0xC9) and image (0xCA) name a committed resource id, not payload
+ * bytes: the 1,536 B wire arena never carries art. Both verbs close their
+ * frame after the emit so the pixels land at the point of the call.
+ */
+int lk_sketch_res_store(lk_core *c, gfx_res_store *store);
+gfx_res_store *lk_sketch_res_get(lk_core *c);
+gfx_res_store *lk_sketch_res_for(lk_core *c);
+
+/* The pin's field order; flags/dither are the bounded enums in gyrfalcon_res.h.
+ * sprite requires the destination box to BE the LOD's box; image scales it.
+ */
+int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                     uint16_t w, uint16_t h, uint16_t angle, uint8_t flags,
+                     uint8_t dither, uint8_t alpha);
+int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                    uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
+                    uint8_t alpha);
 
 #ifdef __cplusplus
 }

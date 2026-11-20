@@ -30,11 +30,43 @@
  */
 #include "leafos_core.h"
 
+#include "gyrfalcon_res.h" /* the caller-owned RGB444 LOD store */
 #include "leafos_coverflow.h" /* LK_COVERFLOW_CENTER_*: the centre reflection's
                                * rect, whose disc it mirrors */
 #include "leafos_image.h"
+#include "leafos_sketch.h" /* lk_sketch_res_for + the 0xCA emitter */
 
 #include "radial.h" /* LK_RADIAL_CX / LK_RADIAL_CY: the medallion's centre */
+
+/* The tile id is high so it cannot name a font atlas; one LOD is committed
+ * at a time and evicted before the next artist's bytes replace it. */
+#define LK_IMAGE_RES_ID 0xE001u
+
+/* Register tight-or-strided caller RGB444 bytes as ONE LOD. No pixel travels
+ * through the wire arena; the chunk copy lands in the store's own pool. */
+static int lk_image_resource(lk_core *c, lk_image img) {
+  gfx_res_store *res = lk_sketch_res_for(c);
+  const uint32_t bytes = (uint32_t)img.w * (uint32_t)img.h * 2u;
+  int row;
+  const char *why;
+
+  if (res == 0 || img.format != LK_FMT_RGB444 ||
+      bytes > (uint32_t)GFX_RES_LOD_BYTES)
+    return 0;
+  gfx_res_evict(res, LK_IMAGE_RES_ID);
+  if (gfx_res_declare(res, LK_IMAGE_RES_ID, GFX_RES_KIND_IMAGE, 0,
+                      img.w, img.h, GFX_RES_FMT_RGB444, bytes) != 0)
+    return 0;
+  for (row = 0; row < (int)img.h; row++) {
+    why = gfx_res_chunk(res, LK_IMAGE_RES_ID,
+                        (uint32_t)((size_t)row * (size_t)img.w * 2u),
+                        img.px + (size_t)row * (size_t)img.stride,
+                        (uint16_t)((uint32_t)img.w * 2u));
+    if (why != 0)
+      return 0;
+  }
+  return gfx_res_commit(res, LK_IMAGE_RES_ID, 0u) == 0;
+}
 
 /* ── Formats ─────────────────────────────────────────────────────────────
  *
@@ -333,6 +365,32 @@ int lk_image_draw(struct lk_core *canvas, lk_image img, int x, int y, int w,
                x == LK_RADIAL_CX - LK_MEDALLION_R &&
                y == LK_RADIAL_CY - LK_MEDALLION_R);
 
+  /* THE WIRE PATH: 0xCA reads sw/sh from the committed LOD, applies the same
+   * edge-to-edge sx/sy map and takes the explicit medallion footprint when
+   * this box IS the medallion square. The return value is the same count the
+   * direct loop would report; only gfx_ops moves (one op, not one c_point
+   * per pixel). */
+  if (lk_image_resource(canvas, img)) {
+    uint8_t flags = medallion ? GFX_IMAGE_FLAG_CLIP_MEDALLION : 0u;
+    if (lk_sketch_image(canvas, LK_IMAGE_RES_ID, (int16_t)x, (int16_t)y,
+                        (uint16_t)w, (uint16_t)h, flags,
+                        GFX_IMAGE_DITHER_ORDERED, (uint8_t)opacity) ==
+        GFX_OP_OK) {
+      int count = 0;
+      for (j = 0; j < h; j++) {
+        const int dy = y + j;
+        for (i = 0; i < w; i++) {
+          const int dx = x + i;
+          if (medallion && !lk_medallion_inside(dx - LK_RADIAL_CX,
+                                                dy - LK_RADIAL_CY))
+            continue;
+          count += 1;
+        }
+      }
+      return count;
+    }
+  }
+
   for (j = 0; j < h; j++) {
     const int dy = y + j;
     const int64_t sy = (h == 1) ? 0 : (int64_t)j * (int64_t)(sh - 1) /
@@ -373,8 +431,8 @@ int lk_image_draw(struct lk_core *canvas, lk_image img, int x, int y, int w,
  * and the panel clip/aperture/dirty-line rules are the canvas's, not this
  * loop's: a caller passes a rect that runs off the panel and only panel
  * pixels are plotted. When the rect is the CoverFlow centre reflection
- * (x = CX - 64, w = 128, y = CY + R, i.e. coverflow.c's medallion
- * footprint below the r64 disc), each pixel is additionally clipped by
+ * (x = CX - 64, w = 128, y = CY + R, i.e. BROWSE's medallion footprint
+ * below the r64 disc), each pixel is additionally clipped by
  * the disc mirrored about the rect's top edge (the reflection axis):
  * pixel (dx, j) below the axis is inside iff dx^2 + (R - j)^2 <= R^2
  * (j = rows below the foot), so the floor carries the circle's footprint
@@ -384,7 +442,7 @@ int lk_image_draw_reflect(struct lk_core *canvas, lk_image img, int x, int y,
                           int w, int h, int base_opacity) {
   const int sw = (int)img.w;
   const int sh = (int)img.h;
-  /* The one centre reflection: coverflow.c's medallion strip. */
+  /* The one centre reflection: BROWSE's medallion strip. */
   const int centre_reflect =
       (w == LK_COVERFLOW_CENTER_D &&
        x == LK_COVERFLOW_CX - LK_COVERFLOW_CENTER_R &&
@@ -403,6 +461,39 @@ int lk_image_draw_reflect(struct lk_core *canvas, lk_image img, int x, int y,
     base_opacity = 255;
   if (base_opacity == 0)
     return 0;
+
+  /* THE WIRE PATH: REVERSE-Y + ROW-FADE are 0xCA's explicit bits, and the
+   * reflected-foot disc is the CLIP-REFLECT selector — the same predicates
+   * as the loops below, evaluated before any texel or Bayer threshold. */
+  if (lk_image_resource(canvas, img)) {
+    uint8_t flags = GFX_IMAGE_FLAG_REVERSE_Y | GFX_IMAGE_FLAG_ROW_FADE;
+    if (centre_reflect)
+      flags |= GFX_IMAGE_FLAG_CLIP_REFLECT;
+    if (lk_sketch_image(canvas, LK_IMAGE_RES_ID, (int16_t)x, (int16_t)y,
+                        (uint16_t)w, (uint16_t)h, flags,
+                        GFX_IMAGE_DITHER_ORDERED, (uint8_t)base_opacity) ==
+        GFX_OP_OK) {
+      int count = 0;
+      for (j = 0; j < h; j++) {
+        const int alpha = (h == 1) ? base_opacity
+                                   : (base_opacity * (h - 1 - j)) / (h - 1);
+        if (alpha <= 0)
+          continue;
+        for (i = 0; i < w; i++) {
+          const int dx = x + i;
+          if (centre_reflect) {
+            const int off = LK_COVERFLOW_CENTER_R - j;
+            const int rel = dx - LK_COVERFLOW_CX;
+            if (rel * rel + off * off >
+                LK_COVERFLOW_CENTER_R * LK_COVERFLOW_CENTER_R)
+              continue;
+          }
+          count += 1;
+        }
+      }
+      return count;
+    }
+  }
 
   for (j = 0; j < h; j++) {
     const int dy = y + j;

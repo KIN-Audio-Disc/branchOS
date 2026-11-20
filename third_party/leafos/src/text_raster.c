@@ -5,10 +5,11 @@
  * and emits glyph runs; this unit owns PIXELS: it takes each run, finds the
  * glyph's cell in the bound atlas, inverse-maps the destination box into cell
  * space, bilinearly samples the three distance channels, and hands one row of
- * 8-bit coverage at a time to gyrfalcon's `c_blit_a8`. Text therefore rides the
- * ONE work writer (`c_plot`): clip stack, round aperture, alpha composite,
- * dirty-line bits and `touched_pixels` all behave exactly as for a `c_rect` of
- * the same area, and text can be drawn BETWEEN other elements at a call site.
+ * 8-bit coverage at a time through op `coverage_blit` (0xC8), whose payload
+ * carries the exact 8-bit ink. Text therefore rides the ONE work writer
+ * (`c_plot`): clip stack, round aperture, alpha composite, dirty-line bits and
+ * `touched_pixels` all behave exactly as for a `c_rect` of the same area, and
+ * text can be drawn BETWEEN other elements at a call site.
  *
  * ── Integer only, and why every formula looks like that ──────────────────
  *
@@ -102,9 +103,11 @@
  *      by text-raster-alpha-ramp.
  *
  *   6. EMIT. One row of coverage at a time (LK_TEXT_ROW_BYTES in lk_core, not
- *      on the wasm stack) into `c_blit_a8`. Pixels the sampler rejects stay 0,
- *      and `cov == 0` is c_blit_a8's source-skip: an uninked pixel is never
- *      even visited, so an empty cell costs no plot and marks nothing dirty.
+ *      on the wasm stack) into a `coverage_blit` op that closes its own frame,
+ *      so each row lands where a direct blit used to. Pixels the sampler
+ *      rejects stay 0, and `cov == 0` is c_blit_a8's source-skip: an uninked
+ *      pixel is never even visited, so an empty cell costs no plot and marks
+ *      nothing dirty.
  *
  *   7. SHADOW (v0.10.0, the drop-shadow contract in leafos_core.h). A shadow
  *      is a SECOND PASS of this same sampler, drawn before the glyph pass: the
@@ -528,7 +531,7 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint,
   if (bx1 - bx0 > (int64_t)LK_TEXT_ROW_BYTES)
     return 0;
 
-  /* 5+6. per row: fill the coverage row, hand it to c_blit_a8. */
+  /* 5+6. per row: fill the coverage row, hand it to coverage_blit. */
   for (int64_t py = by0; py < by1; py++) {
     int n = 0;
     int64_t dy_q16 = (py * LK_TX_ONE_Q16 + 32768) - pen_y_q16;
@@ -602,7 +605,8 @@ static int draw_run(lk_core *c, const lk_glyph_run_t *r, lk_cpaint paint,
       n += 1;
     }
     if (n > 0) {
-      c_blit_a8(&c->cc, (int)bx0, (int)py, n, 1, c->text_row, n, paint);
+      (void)lk_coverage_blit(c, (int16_t)bx0, (int16_t)py, (uint16_t)n, 1u,
+                             (uint16_t)n, (uint16_t)n, paint.solid, c->text_row);
       row_count += 1;
     }
   }
@@ -857,12 +861,6 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
   runs = lk_text_layout_styled(c, s, len, x, y, em_px, angle_bam16, color, st);
   if (runs <= 0)
     return 0;
-  /* THE WIRE, from the runs the layout just placed: the segment this frame is
-   * already building gains one op per run — `text` when the run is upright,
-   * `text_angle` when it is not — and the face that declares them. No call
-   * site changes — a page draws text, and the frame now both pixels it and
-   * STATES it. */
-  wire_runs(c, (const uint8_t *)s, len, runs, &ink);
   for (i = 0; i < runs; i++) {
     const lk_glyph_run_t *r = &c->text_runs[i];
     /* The shadow FIRST, so the glyph composites on top of it: z-order is call
@@ -882,5 +880,12 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
     if (draw_run(c, r, paint, 0))
       drawn += 1;
   }
+  /* The INTENT is emitted AFTER the rows, into its own segment: a draw's
+   * coverages close one frame each at the point a direct blit used to paint,
+   * and the last frame of the draw is the face + one op per run. */
+  wire_runs(c, (const uint8_t *)s, len, runs, &ink);
+  /* Close the intent segment; the rows already closed theirs at the point
+   * each direct blit used to paint. */
+  (void)lk_sketch_flush(c);
   return drawn;
 }

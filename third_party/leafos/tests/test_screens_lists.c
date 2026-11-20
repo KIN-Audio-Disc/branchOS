@@ -1,5 +1,6 @@
 /* test_screens_lists.c — the two LIST screens: PLAYLIST and LISTENING HISTORY
- * (src/screens_playlist.c, src/screens_history.c; contract in
+ * (models, faces and row geometry in src/screens/playlist/page.c and
+ * src/screens/history/page.c; contract in
  * include/leafos/leafos_core.h "The two LIST screens" and leafos_user.h).
  *
  * THE CLAIMS THIS GATE EXISTS FOR, one named CASE each so a red run says which

@@ -65,9 +65,9 @@
  * exact levels while the art keeps its Bayer pattern.
  *
  * Integer only, no heap, no float, no RNG, no clock. The only buffer is
- * the module art scratch below it — a static 52x52 RGB444 buffer reused
- * per cover, filled by lk_pack_art immediately before the draw that reads
- * it, exactly pack.c's tile scratch discipline: a buffer, not state.
+ * BROWSE's page scratch (src/screens/browse/page.c) — a static 52x52 RGB444
+ * buffer reused per cover, filled by lk_pack_art immediately before the draw
+ * that reads it, exactly pack.c's tile scratch discipline: a buffer, not state.
  */
 #ifndef LEAFOS_COVERFLOW_H
 #define LEAFOS_COVERFLOW_H
@@ -124,7 +124,7 @@ int lk_coverflow_cover_geom(int32_t dist, int32_t *w, int32_t *h,
  * medallion circle, +-1..+-5 on the side cover rects, and the function
  * returns 1. Off the carousel entirely (wash, shadow, bezel) it returns 0
  * and writes nothing. The returned offset is relative to the CENTRED
- * index: the caller adds it to the cursor (browse.c lk_browse_cell_at).
+ * index: the caller adds it to the cursor (the page's lk_browse_cell_at).
  * Y is checked against the rects, so a pixel in the shadow ellipse below
  * the centre is not a cover. */
 int lk_coverflow_offset_at(int px, int py, int32_t *offset_out);
@@ -137,10 +137,10 @@ int lk_coverflow_offset_at(int px, int py, int32_t *offset_out);
 int lk_image_draw_reflect(struct lk_core *canvas, lk_image img,
                           int x, int y, int w, int h, int base_opacity);
 
-/* The carousel paint (coverflow.c): the whole BROWSE face — sides far to
- * near, shadow, centre — in the page's order (wash and scrim are the
- * layout's). Reads the crate / release list and the browse cursor; writes
- * no model state. lk_browse_draw delegates here, so the page and the
+/* The carousel paint (src/screens/browse/page.c): the whole BROWSE face —
+ * sides far to near, shadow, centre — in the page's order (wash and scrim
+ * are the layout's). Reads the crate / release list and the browse cursor;
+ * writes no model state. lk_browse_draw delegates here, so the page and the
  * table keep naming lk_browse_draw. */
 void lk_coverflow_draw(struct lk_core *c);
 

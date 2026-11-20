@@ -5,8 +5,9 @@
  * The order, what the port changed substrate and what it deliberately left on the
  * canvas are docs/SCREEN.md, "PLAYING is the second row on `draw`" — including the
  * measured cost of migrating the 1-px strokes (252 work-buffer positions and 22
- * panel bytes on a resting frame), which is why the divider lines are still
- * c_line: `line` (5) carries a frozen RGB565 word and no alpha.
+ * panel bytes on a resting frame), which is why the divider lines still use
+ * the chrome component's exact-ink helper: `line` (5) carries a frozen RGB565
+ * word and no alpha.
  * Integer only, allocation-free, no clock in the draw path (AGENTS.md §2). */
 #include "leafos_core.h"
 
@@ -64,22 +65,24 @@ static lk_rgba tok(const lk_core *c, int which, int alpha) {
  * read as a hairline next to the 6 px glyph bars.
  *
  * THESE LINES ARE THE ONE PART OF THE PICTURE THE WIRE CANNOT CARRY: `line` (5)
- * carries an RGB565 word with no `pen_rgb888` companion and no alpha, so the
+ * carries an RGB565 word with no `pen_rgb888` companion and no alpha: the
  * SELECTION token (80,140,255) lands as (82,142,255) and the RGB222 diffusion
  * flips the dither decision at one Bayer cell in four rows — 22 panel bytes of
- * every frame (tests/test_playing_parity.c's teeth arm classifies every one). */
+ * every frame. The page therefore calls lk_chrome_line (chrome.c) for the exact
+ * paint. The measurement that classified those bytes lived in the old
+ * parity row; it is gone with the frame pins. */
 static void lk_playing_dividers(lk_core *c) {
   static const int8_t k_dir[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
-  const lk_cpaint ink =
-      lk_cpaint_solid(tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA));
+  const lk_rgba ink = tok(c, LK_TOKEN_SELECTION, LEAFOS_STYLE_ACCENT_ALPHA);
   int q;
   int w;
   for (q = 0; q < 4; q++) {
     int dx = (int)k_dir[q][0];
     int dy = (int)k_dir[q][1];
     for (w = 0; w < 3; w++)
-      c_line(&c->cc, LK_RADIAL_CX + dx * 63 + w, LK_RADIAL_CY + dy * 63,
-             LK_RADIAL_CX + dx * 83 + w, LK_RADIAL_CY + dy * 83, ink);
+      lk_chrome_line(c, LK_RADIAL_CX + dx * 63 + w, LK_RADIAL_CY + dy * 63,
+                     LK_RADIAL_CX + dx * 83 + w, LK_RADIAL_CY + dy * 83,
+                     ink);
   }
 }
 
@@ -199,7 +202,7 @@ static void lk_playing_text_state(lk_core *c) {
 }
 
 /* NO TIME ROW HERE, BY DESIGN. The elapsed/total time is the status
- * band's ONE string (src/screens/layout.c lk_layer_ind, docs/SCREEN.md
+ * band's ONE string (src/components/chrome.c lk_layer_ind, docs/SCREEN.md
  * "The status band's placement policy"): X:XX/X:XX upright at
  * (CX, CY + 50), angle 0, 11 px, CENTRE, on every screen. PLAYING used
  * to carry a second copy

@@ -58,12 +58,21 @@ measurement:
 
 Both behaviours are correct for an arc STROKE and both violate §8's "exactly
 once at alpha 255". So the item band is a **scanline with an exact integer
-angular ownership test** (`src/radial.c`), one `c_point` per pixel: n−1 boundary
+angular ownership test** (`src/radial.c`), one exact per-pixel ink through
+`lk_chrome_point` (`src/components/chrome.c`, the chrome component) per pixel: n−1 boundary
 rays at `edge + k*spacing`, and `owner(p) = |{k : rel(b_k) <= rel(p)}|`, which is
 the number of boundaries at or before the pixel's direction in the linear frame
 whose origin is the ring's leading edge. The boundaries are strictly increasing,
 so a binary search is exact (4 comparisons at the 16-item ceiling). `c_arc` is
 still the verb for the bezel's outline; it is not the verb for a pie fill.
+
+**The ring model owns no renderer verb.** Its per-pixel band ink and its
+transient tap-flash ring are painted through `src/components/chrome.c`'s named
+helpers (`lk_chrome_point`, `lk_chrome_ring`); the same component owns the
+status band's chrome for every screen (`lk_layer_ind`, `lk_layout_bezel`,
+`lk_layout_wash`, `lk_layout_scrim`). The helpers keep the exact RGB888 ink and
+alpha the wire's RGB565 half would move, so the ring's frame bytes did not
+change when the direct `c_*` calls left `src/radial.c`.
 
 Consequence to respect rather than fight: **text is not horizontal**. A label in
 a sector is rotated to its sector's bisector, which is why the text engine
@@ -173,8 +182,9 @@ in screen space (see `docs/INTERACTION.md` §2).
   fast-forward hold is live (`LK_PLAYING_SCRUB_TICKS`): the CD is the flip
   side of the cover, revealed at scrub moments at medallion scale
   (LK_CD_SCRUB_R, confined to the cover circle, never panel scale), and the
-  face returns to the cover when the window expires (layers.c
-  `lk_medallion_draw`). A quiet 2 px SELECTION rim at r 89..90 edges the
+  face returns to the cover when the window expires
+  (`src/components/medallion.c`, `lk_medallion_draw`). A quiet 2 px SELECTION
+  rim at r 89..90 edges the
   medallion, and a quiet 2 px SELECTION rim at r 118..119 edges every PLAYING
   frame, rest or scrub, so the panel keeps its silhouette with the plate
   gone. The screen itself was renamed PLAYING (was NOW PLAY) in v0.13.0.
@@ -233,7 +243,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
 | window/seam/damped angle/settle (standalone renderer only, not the shipped ring) | `nautilus/nt_polar_i` |
-| BROWSE cursor, filter, cell geometry, tiles | `leafos/browse.c` (`leafos_browse.h`) |
+| BROWSE cursor, filter, cell geometry | `leafos/browse.c` (`leafos_browse.h`); the face is `leafos/screens/browse/page.c` over `leafos/coverflow.c` |
 | glyph runs, tracking, alignment | `leafos/text.c` |
 | coverage, sectors, rings, compositing, quantise | `gyrfalcon` |
 | what an item *is*, what tap does, click volume | `leafos` / platform |
@@ -347,9 +357,10 @@ The hub label and the index-mode glyph are NOT shadowed (§3: the hub is the
 quiet band), and slice-SHAPE shadows are out of v1: the atlas carries glyphs,
 not wedges, so a shape shadow needs an SDF bake per slice.
 
-Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row each)
-plus the wasm half of `radial-frame-determinism` in
-`tests/leafos-radial.test.mjs`. Two notes on what the gates forced:
+Implemented as `tests/test_radial.c` (eight `--gate` entries, one CTest row
+each). The old wasm half of `radial-frame-determinism` built a separate,
+unpublished module; it is gone, and the published module's native-vs-wasm
+determinism is checked in the release lane. Two notes on what the gates forced:
 
 - **Dirty LINES cannot prove "the ring band, not the hub"** on a round panel:
   the item+bezel band spans 237 of the 240 rows, because a disc's rows are
@@ -419,8 +430,9 @@ gates live in `tests/test_pack_bind.c` (five rows) and are described in
 
 ### 8.3 The centre's content: pack, then cover, then placeholder
 
-Every screen's centre goes through ONE composer (`layers.c`
-`lk_medallion_draw`), and its content is a precedence, not a mode:
+Every screen's centre goes through ONE composer
+(`src/components/medallion.c`, `lk_medallion_draw`), and its content is a
+precedence, not a mode:
 
 1. **the mounted catalog's MEDALLION** for the CURRENT release — the BROWSE
    cursor clamped into the release list — when a pack is mounted and that
@@ -430,7 +442,7 @@ Every screen's centre goes through ONE composer (`layers.c`
    never in a draw body) and rotated there by the same 1 Hz step the cover uses.
    The dither happens in the rotation, at the destination pixel.
 2. **the host-bound cover**, area-averaged into the same snapshot
-   (`draw.c` `lk_cover_resample`, RGB444, undithered), when no pack medallion
+   (`src/components/medallion.c` `lk_cover_resample`, RGB444, undithered), when no pack medallion
    is live. This is the pre-pack behaviour, minus the pre-quantise.
 3. **the placeholder disc**: BASE at the ground alpha, the SELECTION rim and
    the TEXT pip. Never garbage, never a blank.
@@ -737,8 +749,9 @@ corners are dead.
 **The hub shows the selected item's label** (one line, em capped at 14) when
 labels are on, and the index glyph when index mode is on. If a COVER is bound,
 the medallion is instead the WHOLE cover AREA-AVERAGED into the 176x176
-snapshot and ROTATED one small step a second (layers.c `lk_medallion_draw` →
-draw.c `lk_cover_blit_medallion`): the disc and the repeated label are skipped,
+snapshot and ROTATED one small step a second (src/components/medallion.c:
+`lk_medallion_draw` → `lk_cover_blit_medallion`): the disc and the repeated
+label are skipped,
 because the medallion is the album. The step is `((tick / 60) % 64) * 1024`
 BAM — one 5.625° step exactly every 60 ticks, deterministic, driven by the
 tick counter, never a clock. The pipeline is box-filter average at bind time
@@ -787,9 +800,9 @@ context (`lk_radial_t`, 56 B: the 32 B `nt_polar_i_t` word overlay + label
 pointers + em/mode/arm/index) is now embedded BY VALUE in `lk_core`. The
 retired polar context (32 B) and its last-input word (4 B) are gone, so the net
 struct cost after alignment is 32 B — headroom 12,032 → 11,760 B, still > 0 and
-still asserted by `text-raster-headroom`. The renderer's wasm parity half keeps
-its own core + context in the unpublished `leafos-radial.wasm`; the shipped
-module is the one that draws the HOME ring (`lk_layer_menu`).
+still asserted by `text-raster-headroom`. The renderer's wasm parity is now
+checked on the shipped module in the release lane; the HOME ring is drawn by
+`lk_layer_menu` in that same module.
 
 ## 10.2 The hub cover's depth constraint (decided 2026-11-01; order half shipped)
 
@@ -959,8 +972,9 @@ the aperture.
   face is now **armed at init** (`lk_init`, HOVER preset — one revolution per
   tick, so it costs nothing per frame). Since the medallion flip the armed face
   is a SCRUB moment, not the ground: at rest `lk_cd_draw` is not called and the
-  decided look is the whole picture (layers.c `lk_medallion_draw` +
-  `lk_playing_ctrl`) — the ONE 88 px medallion (the averaged rotating cover
+  decided look is the whole picture (src/components/medallion.c
+  `lk_medallion_draw` + `lk_playing_ctrl`) — the ONE 88 px medallion (the
+  averaged rotating cover
   bound, the dark disc unbound, the CD plate on a hold), 3 px SELECTION
   divider rays on the quadrant boundaries from r 89.1, one glyph per quadrant
   centred on its mid radius (back chevron, play/pause, next/prev, the touched
@@ -1176,7 +1190,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    on PLAYLIST the refusal rides the band's bottom arc (it keeps the band
    wherever the band has room). Close: export
    `struct weaver_queue *lk_transport_queue(lk_core *c)` from `src/pack.c` and pass
-   it in `src/screens_playlist.c` `tap_list`.
+   it in `src/screens/playlist/page.c` `tap_edit`.
 2. **LIKED cannot be turned into entries.** The image's LIKED is a bitset over
    RECORD index and a weaver entry is `(release_id, track_no)`; the map needs the
    pica reader, which is behind `src/pack.c` (`pica_record_at`). So the LIKED row
@@ -1193,7 +1207,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    PLAYING moved a flag the LIKED playlist never saw, and a save carried the
    empty one. `playing_liked` is deleted (`leafos_core.h`); the hold toggles
    `lk_liked(c, lk_record_current(c))` and every reader — the PLAYING pip
-   (`layers.c`), the LIKED row (`screens_playlist.c`), the wasm readbacks
+   (`layers.c`), the LIKED row (`screens/playlist/page.c`), the wasm readbacks
    (`wasm_bridge.c`) — reads that ONE bit.
 
    **The one thing this release could not close inside its own contract, said
@@ -1336,7 +1350,7 @@ product fork for the owner, not a fixture.
 (2026-01-11 01:00 UTC), `9/8 → 19/3` (2026-01-10), `18/11` (2026-01-09), `6/4`
 (2026-01-08), `11/5 → 13/2` (2026-01-07), `3/5` (2026-01-06) and `UNTIMED`
 (oldest, the session that opened before any host clock). Four rows fit the
-inscribed square at a time (`screens_history.c`), so the screen opens on the
+inscribed square at a time (`screens/history/page.c`), so the screen opens on the
 newest four and the wheel walks the rest (`lk_wasm_history_step` clamps at the
 last row). Two rows show a session that MOVED between releases, and no row is an
 empty slot: the untimed one is FLAGGED, not blank.

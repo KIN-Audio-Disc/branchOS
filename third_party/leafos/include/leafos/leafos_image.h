@@ -101,7 +101,8 @@
  * lk_pack_draw_tile): read the source pixel, expand it, quantise ONCE at the
  * destination pixel with lk_color_quant_px and the frame writer's own Bayer
  * matrix, and hand the exact level to c_point. The scaling rule is
- * lk_cover_blit_hub's (draw.c): sx = u * (w - 1) / (dst_w - 1), floor, edge to
+ * lk_cover_blit_hub's (src/components/medallion.c): sx = u * (w - 1) /
+ * (dst_w - 1), floor, edge to
  * edge. The gate proves the medallion case is byte-identical to what the
  * mounted pack's sampler draws from the same bytes (tests/test_image.c gate d).
  *
@@ -275,7 +276,8 @@ int lk_image_touch(struct lk_core *canvas, lk_image img, int x, int y, int w,
 /* ── Draw it (p5's image()) ─────────────────────────────────────────────
  *
  * Draws `img` into the destination rect (x, y, w, h) on the core's canvas,
- * scaled by the tree's ONE nearest-neighbour rule (draw.c lk_cover_blit_hub):
+ * scaled by the tree's ONE nearest-neighbour rule (components/medallion.c
+ * lk_cover_blit_hub):
  *
  *   sx = i * (img.w - 1) / (w - 1)      floor, edge to edge
  *   sy = j * (img.h - 1) / (h - 1)      (0 when the destination is 1 px wide)

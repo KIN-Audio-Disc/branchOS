@@ -148,8 +148,9 @@ _Static_assert(LK_RADIAL_GAP_HALF_BAM == 109,
 _Static_assert(LK_RADIAL_SPIKE_HALF_BAM == 473,
                "radial: spike half-width derives to 473 BAM");
 
-/* PLAYING's centre medallion (layers.c lk_medallion_draw) reuses draw.c's
- * rotating medallion sampler (`lk_cover_blit_medallion`) at these
+/* PLAYING's centre medallion (src/components/medallion.c lk_medallion_draw)
+ * reuses the component's rotating medallion sampler (`lk_cover_blit_medallion`)
+ * at these
  * panel-centre coordinates with `LK_PLAYING_COVER_R` (leafos_core.h) — the
  * same sampler family the HOME hub uses, so one surface serves both screens
  * and the end-of-frame dither is the only quantiser in the path. The
@@ -493,8 +494,9 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
  * destination offset (dx, dy) by the core's medallion angle, clamps into a
  * LK_MEDALLION_D snapshot, QUANTISES AT THE DESTINATION PIXEL and composites
  * one c_point per pixel. `snap` is the caller's 176x176 UNDITHERED RGB444
- * snapshot (2 B/texel: draw.c lk_cover_resample for the cover, pack.c
- * snapshot_load for the mount) and the caller keeps its own readiness guard;
+ * snapshot (2 B/texel: src/components/medallion.c lk_cover_resample for the
+ * cover, pack.c snapshot_load for the mount) and the caller keeps its own
+ * readiness guard;
  * the angle, the arithmetic and the dither's coordinates are this walk's.
  *
  * The dither belongs HERE and not at snapshot time: (u, v) is art space, so a
@@ -502,11 +504,12 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
  * panel's lattice. Quantising after the inverse rotation keeps the phase on the
  * panel — the same single quantise lk_image_draw and the tile blit make.
  *
- * Both medallion painters call it — draw.c lk_cover_blit_medallion (the
- * host-bound cover) and pack.c lk_pack_draw_medallion (the mounted release) —
- * so the rounding, the clamp, the clip and the dither are one fact, not two
- * agreeing copies. The fused `(dx*cos + dy*sin + 32768) >> 16` is deliberate;
- * see the comment on the definition in radial.c before touching it. Returns the
+ * Both medallion painters call it — src/components/medallion.c
+ * lk_cover_blit_medallion (the host-bound cover) and pack.c
+ * lk_pack_draw_medallion (the mounted release) — so the rounding, the clamp,
+ * the clip and the dither are one fact, not two agreeing copies. The fused
+ * `(dx*cos + dy*sin + 32768) >> 16` is deliberate; see the comment on the
+ * definition in src/components/medallion.c before touching it. Returns the
  * number of destination rows that painted at least one pixel.
  *
  * NOT lk_image_draw's job, and this is why: that verb's map is a RECTANGLE of
@@ -570,7 +573,7 @@ int lk_radial_label_pen(const lk_radial_t *r, int item, int *pen_x, int *pen_y,
 /* ── The status band's pen: the ring band's free-arc line ────────────────
  *
  * The three overlays the status band owns (refusal, back hint, tick clock;
- * src/screens/layout.c lk_layer_ind) ride the item band TANGENTIALLY, placed
+ * src/components/chrome.c lk_layer_ind) ride the item band TANGENTIALLY, placed
  * through this pen: the anchor at
  * the band's mid radius (LK_RADIAL_MID_R) for a CLOCK-frame angle
  * (kestrel's: 0 = 12 o'clock, clockwise — the same units as

@@ -66,9 +66,6 @@
 
 #include "kestrel/kestrel.h"
 #include "views.h"
-#include "leafos_image.h" /* lk_image_at: the snapshot's RGB444 expansion, defined
-                             once (each texel is 4 bits per channel; the dither
-                             is decided at the destination pixel, below) */
 #include "leafos_math.h" /* lk_clamp, lk_q16_mul: the kit, not a local copy */
 #include "nautilus/nt_polar_i.h"
 
@@ -881,7 +878,7 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
             lk_radial_in_gap(dx, dy, r2, rax, ray) ||
             lk_radial_in_gap(dx, dy, r2, rbx, rby))
           continue;
-        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, alpha));
+        lk_chrome_point(c, x, y, lk_radial_sector_ink(c, k, sel, alpha));
         painted += 1;
         continue;
       }
@@ -889,11 +886,11 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
        * (short stubs in the 88..91 annulus, thin separators inside the
        * gaps), the slice annulus below SLICE_IN stays wash, the gap stays
        * out of the slices, and everything else is the sector's ink. ONE
-       * c_point per pixel: the shared c_plot path (clip, round aperture,
-       * source-over, dirty-bit, cost counters), and never a second composite
-       * of the same pixel. */
+       * exact ink per pixel through lk_chrome_point (chrome.c): the shared
+       * c_plot path (clip, round aperture, source-over, dirty-bit, cost
+       * counters), and never a second composite of the same pixel. */
       if (spike) {
-        c_point(&c->cc, x, y, lk_radial_spike_ink(c, alpha));
+        lk_chrome_point(c, x, y, lk_radial_spike_ink(c, alpha));
         painted += 1;
       } else if (r2 <= r_slice2) {
         continue;
@@ -901,7 +898,7 @@ int lk_radial_band_fill(lk_core *c, const int32_t *bx, const int32_t *by,
                  lk_radial_in_gap(dx, dy, r2, rbx, rby)) {
         continue;
       } else {
-        c_point(&c->cc, x, y, lk_radial_sector_ink(c, k, sel, alpha));
+        lk_chrome_point(c, x, y, lk_radial_sector_ink(c, k, sel, alpha));
         painted += 1;
       }
     }
@@ -922,129 +919,6 @@ int lk_radial_fill_sectors(lk_core *c, lk_radial_t *r, int only, int alpha) {
   boundary_rays(r, bx, by, &ex, &ey, n);
   return lk_radial_band_fill(c, bx, by, ex, ey, n, (int)model_c(r)->sel, only,
                              alpha);
-}
-
-/* ── The medallion: ONE rotated walk, TWO snapshots ──────────────────────
- *
- * The inverse map is written ONCE, here, and both medallion painters hand it
- * the snapshot they own:
- *   draw.c lk_cover_blit_medallion  the host-bound cover's (lk_cover_resample)
- *   pack.c lk_pack_draw_medallion   the mounted release's MEDALLION
- * pack.c used to carry a second copy of this loop; the two differed only in
- * whose snapshot they read and in the guard that decides there IS one — which
- * is exactly the interface here. The angle is the core's own
- * (lk_medallion_angle, draw.c): one LK_MEDALLION_STEP_BAM step a second,
- * derived from the tick, never from a clock.
- *
- * THE ARITHMETIC IS FUSED ON PURPOSE. `(dx*cos + dy*sin + 32768) >> 16` is
- * load-bearing: lk_bam_sincos is twice the Q15 table (cos 0 is 65534, not
- * 65536), so a truncating shift would shrink every offset by a pixel and the
- * unrotated frame would not match the snapshot. The +32768 is the half-up
- * bias polar_point documents, the sum is int64 so no offset the panel can
- * hold overflows, and the shift is 16 because both operands are Q16.16. Do
- * NOT split it into lk_q16_mul calls: the earlier math migration left this
- * expression fused because the committed frame pins move if the rounding does
- * (tests/test_layers.c HOME_LABEL_FRAME_PIN, tests/test_pack_bind.c
- * BROWSE_PACK_PIN and PLAYING_PACK_PIN).
- *
- * The destination square is walked CLIPPED to the panel, so a medallion that
- * hangs off the panel still paints only panel pixels and a medallion entirely
- * off the panel walks nothing; the circle is the clip (dx^2 + dy^2 <= r^2), so
- * the hub stays round and the ring's inner lattice pixel is never touched; and
- * every pixel goes through ONE c_point, so clip, aperture, dirty-line mask and
- * cost counter stay gyrfalcon's.
- *
- * THE MAP IS INVERSE, hence no holes: the destination offset is rotated
- * BACKWARD by the angle and the result is read out of the snapshot. Rotation
- * preserves the norm, so (u, v) stay inside [0, 2r] up to one pixel of integer
- * rounding at the exact rim, and the clamp below absorbs that without moving
- * any interior sample.
- *
- * THE SNAPSHOT IS UNDITHERED AT RGB444, AND THE DITHER HAPPENS HERE, AT THE
- * DESTINATION PIXEL (always ordered: dither 1 — the frame writer itself
- * runs dither 0 so ring and text are exact-level; see draw.c). The texels are box averages at four bits per channel
- * (draw.c lk_cover_resample for the cover, pack.c snapshot_load for the mount)
- * — precision the RGB222 panel does not have, kept because THIS walk is the
- * one place that knows where a texel lands. A rotation cannot dither "at the
- * snapshot cell" and be right: (u, v) is ART space, and every angle maps one
- * texel onto a different panel cell, so a pattern fixed there turns with the
- * disc. (cx + dx, y) is the panel's own lattice, so quantising after the
- * inverse rotation pins the Bayer phase to the PANEL — the rule lk_image_draw
- * (image.c) and the tile blit (pack.c) have always kept. ONE quantiser, moved:
- * no second matrix, no second snapshot format, and the end-of-frame writer
- * then snaps these exact levels through unchanged. Returns the number of
- * destination ROWS that painted at least one pixel. */
-int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
-                             int r) {
-  const int64_t rr = (int64_t)r * (int64_t)r;
-  lk_image tex;
-  int dither;
-  int32_t ang, sin_q16, cos_q16;
-  int64_t dy0, dy1, dy;
-  int rows = 0;
-
-  if (c == 0 || snap == 0 || r <= 0)
-    return 0;
-
-  ang = lk_medallion_angle(c);
-  lk_bam_sincos(ang, &sin_q16, &cos_q16);
-  /* The snapshot is one tight RGB444 surface (2 B/texel), so the class owns the
-   * nibble * 17 expansion — exactly as it does for the pack's wire art. */
-  tex = lk_image_new(snap, LK_MEDALLION_D, LK_MEDALLION_D, LK_FMT_RGB444, 0);
-  if (tex.px == 0)
-    return 0;
-  /* Photographic art: always the ordered dither (dither 1). The frame
-   * writer (draw.c lk_draw) quantizes with dither 0 so the ring and text
-   * snap to exact levels; this medallion (and image.c's draws) pre-
-   * quantize here and the writer snaps the exact levels through. */
-  dither = 1;
-
-  dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
-  dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)
-            ? (int64_t)r
-            : (int64_t)(LK_COLOR_H - 1 - cy);
-  for (dy = dy0; dy <= dy1; dy++) {
-    const int y = cy + (int)dy;
-    int64_t dx0, dx1, dx;
-    int painted = 0;
-
-    dx0 = (int64_t)(-r) > -(int64_t)cx ? (int64_t)(-r) : -(int64_t)cx;
-    dx1 = (int64_t)r < (int64_t)(LK_COLOR_W - 1 - cx)
-              ? (int64_t)r
-              : (int64_t)(LK_COLOR_W - 1 - cx);
-    for (dx = dx0; dx <= dx1; dx++) {
-      int64_t rx, ry, u, v;
-      if (dx * dx + dy * dy > rr)
-        continue;
-      rx = (dx * (int64_t)cos_q16 + dy * (int64_t)sin_q16 + 32768) >> 16;
-      ry = (-dx * (int64_t)sin_q16 + dy * (int64_t)cos_q16 + 32768) >> 16;
-      u = rx + (int64_t)LK_MEDALLION_R;
-      v = ry + (int64_t)LK_MEDALLION_R;
-      if (u < 0)
-        u = 0;
-      else if (u > (int64_t)LK_MEDALLION_D - 1)
-        u = (int64_t)LK_MEDALLION_D - 1;
-      if (v < 0)
-        v = 0;
-      else if (v > (int64_t)LK_MEDALLION_D - 1)
-        v = (int64_t)LK_MEDALLION_D - 1;
-      /* Snapshot texel (u, v): expanded to 8-bit RGB444 levels by the class,
-       * then quantised ONCE at the DESTINATION pixel — the panel coordinate —
-       * so the Bayer phase is the panel's and never the art's. The value is an
-       * exact quantiser level, so the frame writer keeps it byte for byte
-       * (readable back from the frame for the pipeline gate). */
-      {
-        const int x = cx + (int)dx;
-        const lk_rgba t = lk_image_at(tex, (int)u, (int)v);
-        const uint8_t q = lk_color_quant_px(t.r, t.g, t.b, x, y, dither);
-        c_point(&c->cc, x, y, lk_rgba_from222(q, (uint8_t)255u));
-      }
-      painted += 1;
-    }
-    if (painted > 0)
-      rows += 1;
-  }
-  return rows;
 }
 
 /* ── Labels ────────────────────────────────────────────────────────────── */
@@ -1505,9 +1379,10 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
    * exactly. The colour field is the reason. The measurement, the other four
    * sites and which of them the goldens DO catch are written up at
    * lk_playing_face (src/layers.c, the panel rim ring). This site keeps its
-   * inline paint until the wire's pen carries a colour that round-trips. */
-  c_ring(&c->cc, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
-         lk_cpaint_solid(sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA)));
+   * exact paint through lk_chrome_ring (src/components/chrome.c) until the
+   * wire's pen carries a colour that round-trips. */
+  lk_chrome_ring(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
+                 sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA));
 }
 
 void lk_radial_draw_face(lk_core *c, lk_radial_t *r, unsigned bands) {

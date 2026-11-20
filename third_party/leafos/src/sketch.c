@@ -37,7 +37,8 @@
  */
 #include "leafos_sketch.h"
 
-#include "leafos_pack.h" /* LK_PACK_ARENA_BYTES — the tail sum below */
+#include "gyrfalcon_res.h" /* gfx_res_init: the door's caller-owned store */
+#include "leafos_pack.h"   /* LK_PACK_ARENA_BYTES — the tail sum below */
 
 /* A short signature that no region content can plausibly carry: the low word
  * of 'SKET' XORed with the region's own address (see the header comment). The
@@ -59,9 +60,12 @@ typedef struct {
   uint32_t back;   /* ~magic */
   gfx_op_writer writer; /* the segment being built */
   lk_sketch_pen pen;    /* the pen bound to it, once */
-  uint32_t seq;    /* frame_seq for the next begin */
-  uint32_t closed; /* committed bytes of the last CLOSED segment (0 = none) */
-  uint32_t cap;    /* the ops buffer's capacity in bytes */
+  /* The three narrow fields and their padding shared 16 B; seq u8 and the
+   * two lengths u16 (the cap is 1,528 B) keep the header's size unchanged
+   * when the resource door's pointer is added below. */
+  uint8_t seq;     /* frame_seq for the next begin */
+  uint16_t closed; /* committed bytes of the last CLOSED segment (0 = none) */
+  uint16_t cap;    /* the ops buffer's capacity in bytes */
   uint8_t *buf;    /* the ops buffer */
   /* THE TEXT SEAM's accounting (leafos_sketch.h, "text on the wire"). The
    * two counters are the FRAME's and lk_draw resets them; `face` is the
@@ -72,6 +76,13 @@ typedef struct {
   uint32_t txt_ops;
   uint32_t txt_dropped;
   uint8_t face;
+  /* THE CAPTURE DOOR (leafos_sketch.h): a caller-owned recorder of closed
+   * segments. No allocation, no second writer, no pixel path. */
+  uint8_t *cap_buf;
+  size_t cap_cap;
+  size_t cap_len;
+  uint8_t cap_over;
+  gfx_res_store *res; /* the caller's KDP store, or NULL */
 } lk_sketch;
 
 /* The header must leave room for the largest legal op with margin — 1,025 B is
@@ -142,8 +153,13 @@ static lk_sketch *sketch(lk_core *c) {
   s->txt_ops = 0u;
   s->txt_dropped = 0u;
   s->face = 0u;
-  s->cap = (uint32_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
+  s->cap = (uint16_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
   s->buf = mem + off;
+  s->cap_buf = 0;
+  s->cap_cap = 0u;
+  s->cap_len = 0u;
+  s->cap_over = 0u;
+  s->res = 0;
   /* The pen's writer pointer is a stable address for the core's lifetime, so
    * it is bound once and every reopen reuses it. */
   lk_pen_init(&s->pen, &s->writer);
@@ -401,6 +417,78 @@ int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
   return rc;
 }
 
+/* THE FOUR NATIVE 8-BIT DRAWS (0xC5..0xC8). Each op CARRIES the caller's
+ * four channels, so no RGB565 word and no pen state stands between this verb
+ * and the engine's own c_line / c_rect_outline / c_point / c_blit_a8. The
+ * generated emitter is the only arithmetic here: it writes the pin's field
+ * order, and the executor calls the same engine verb a direct producer calls. */
+int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                 lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_line_rgba(s->pen.writer, x0, y0, x1, y1,
+                                           ink.r, ink.g, ink.b, ink.a));
+  return rc;
+}
+
+int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint8_t t, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline_rgba(
+                            s->pen.writer, x, y, w, h, t, ink.r, ink.g, ink.b,
+                            ink.a));
+  return rc;
+}
+
+int lk_point_rgba(lk_core *c, int16_t x, int16_t y, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_point_rgba(s->pen.writer, x, y, ink.r, ink.g,
+                                            ink.b, ink.a));
+  return rc;
+}
+
+/* A frame-local coverage mask: `cov` has `n` bytes at `stride` per row, and
+ * the ink travels in the op, not in a resource or a pen. The caller keeps the
+ * mask alive until the emit returns (the emitter copies it into the segment).
+ * This verb closes its frame after the emit: a glyph can be hundreds of rows,
+ * and a segment that accumulated them could be FULL before END_FRAME could be
+ * appended. One row per frame also lands the pixels exactly where a direct
+ * blit used to. */
+int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
+                     uint16_t stride, uint16_t n, lk_rgba ink,
+                     const uint8_t *cov) {
+  lk_sketch *s = sketch(c);
+  int rc;
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_coverage_blit(s->pen.writer, x, y, w, h, stride, n,
+                                         ink.r, ink.g, ink.b, ink.a, cov));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
+}
+
 int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -506,6 +594,44 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   return GFX_OP_OK;
 }
 
+/* DIRECT WIRE CALLS for a p5-shaped page: no face declaration and no local
+ * wrapper in the caller. The new executor owns the palette and the alignment,
+ * so this file only transports the caller's values in the generated order. */
+int lk_sketch_palette_set(lk_core *c, const lk_rgba *three) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || three == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(
+      c, s, gfx_emit_palette_set(s->pen.writer, three[0].r, three[0].g,
+                                 three[0].b, three[1].r, three[1].g,
+                                 three[1].b, three[2].r, three[2].g,
+                                 three[2].b));
+  return rc;
+}
+
+int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
+                          uint8_t align, uint8_t slot, uint16_t colour,
+                          const uint8_t *utf8, uint8_t n) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || utf8 == 0 || n == 0u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_text_styled(&s->writer, x, y, 1u, size,
+                                             align, slot, colour, n, utf8));
+  if (rc == GFX_OP_OK)
+    s->txt_ops += 1u;
+  return rc;
+}
+
 int lk_sketch_text_lost(lk_core *c, uint16_t dropped) {
   lk_sketch *s = sketch(c);
 
@@ -553,6 +679,23 @@ int lk_sketch_flush(lk_core *c) {
   if (rc != GFX_OP_OK)
     return rc;
   len = gfx_op_frame_len(&s->writer);
+  /* Record the CLOSED segment before anything else can touch the buffer.
+   * The door is all-or-nothing: an overflow is sticky and never writes a
+   * partial length, so the recorded stream is always a whole number of
+   * frames. No copy happens without an installed door. */
+  if (s->cap_buf != 0) {
+    size_t i;
+    if (s->cap_over != 0u || len > 0xFFFFu ||
+        s->cap_len + 2u + len > s->cap_cap) {
+      s->cap_over = 1u;
+    } else {
+      s->cap_buf[s->cap_len] = (uint8_t)(len & 0xFFu);
+      s->cap_buf[s->cap_len + 1u] = (uint8_t)((len >> 8) & 0xFFu);
+      for (i = 0u; i < len; i++)
+        s->cap_buf[s->cap_len + 2u + i] = s->buf[i];
+      s->cap_len += 2u + len;
+    }
+  }
   /* An EMPTY segment is closed and not executed: there is nothing to draw and
    * nothing to pay. It is not reported as the mirror surface either — a
    * consumer asking for "the last frame" means a frame with content in it. */
@@ -560,9 +703,83 @@ int lk_sketch_flush(lk_core *c) {
     s->closed = 0u;
     return GFX_OP_OK;
   }
-  (void)gfx_exec_frame(&c->cc, s->buf, len);
-  s->closed = (uint32_t)len;
+  /* A store is a door, not a canvas field: gfx_exec_frame_res with NULL is
+   * exactly gfx_exec_frame, so a producer without resources pays nothing. */
+  (void)gfx_exec_frame_res(&c->cc, s->res, s->buf, len);
+  s->closed = (uint16_t)len;
   return GFX_OP_OK;
+}
+
+/* The host-written AS ops stream arrives as the SAME segment framing the
+ * capture door records. Every segment is validated before it executes, so a
+ * truncated or corrupt stream cannot paint half a picture. The resource store
+ * is the one this core already owns; a second renderer is not involved. */
+int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len) {
+  lk_sketch *s = sketch(c);
+  size_t at = 0u;
+
+  if (s == 0 || stream == 0)
+    return GFX_OP_BAD_ARG;
+  while (at < len) {
+    size_t n;
+    gfx_exec_result rc;
+    if (len - at < 2u)
+      return GFX_OP_BAD_ARG;
+    n = (size_t)stream[at] | ((size_t)stream[at + 1u] << 8);
+    at += 2u;
+    if (n < (size_t)GFX_WIRE_HEADER_BYTES || n > len - at)
+      return GFX_OP_BAD_ARG;
+    rc = gfx_exec_frame_res(&c->cc, s->res, stream + at, n);
+    if (rc.status != GFX_EXEC_OK)
+      return -3;
+    at += n;
+  }
+  return GFX_OP_OK;
+}
+
+int lk_sketch_capture_set(lk_core *c, uint8_t *buf, size_t cap) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  if (buf != 0 && cap < 2u)
+    return GFX_OP_BAD_ARG;
+  if (s->writer.open != 0) {
+    /* A door is installed at a segment boundary. Refuse mid-segment rather
+     * than silently discarding a frame the caller may still be drawing. */
+    return GFX_OP_NOT_OPEN;
+  }
+  if (buf == 0) {
+    /* DETACH is only a door removal: the writer and its frame sequence belong
+     * to the sketch, not to the recorder. Rewinding seq here would make the
+     * next real frame reuse a number the mirror already handed a host. */
+    s->cap_buf = 0;
+    s->cap_cap = 0u;
+    s->cap_len = 0u;
+    s->cap_over = 0u;
+    return GFX_OP_OK;
+  }
+  s->cap_buf = buf;
+  s->cap_cap = cap;
+  s->cap_len = 0u;
+  s->cap_over = 0u;
+  /* A fresh numbered stream: OPEN the first segment at seq 0 so the page's
+   * first verb does not pay the reopen increment. The next verb after a flush
+   * still advances seq, exactly as it does in every other frame. */
+  s->seq = 0u;
+  return gfx_op_begin(&s->writer, s->buf, (size_t)s->cap, 0u);
+}
+
+size_t lk_sketch_capture_len(const lk_core *c) {
+  lk_sketch *s = sketch((lk_core *)c);
+
+  return (s == 0) ? 0u : s->cap_len;
+}
+
+int lk_sketch_capture_overflow(const lk_core *c) {
+  lk_sketch *s = sketch((lk_core *)c);
+
+  return (s == 0 || s->cap_over != 0u) ? 1 : 0;
 }
 
 const uint8_t *lk_sketch_frame(lk_core *c, size_t *len) {
@@ -576,4 +793,105 @@ const uint8_t *lk_sketch_frame(lk_core *c, size_t *len) {
   if (len != 0)
     *len = (size_t)s->closed;
   return s->buf;
+}
+
+/* ── THE RESOURCE DOOR ──────────────────────────────────────────────────
+ *
+ * The store is never in lk_core (its 263,168 B would triple the arena) and
+ * never in a file-scope static on the device: a caller installs its own. The
+ * HOST build also owns a small per-core bank so the native runner and the C
+ * gates get the migrated wire path; the bank is keyed by core address, so two
+ * cores in one process cannot overwrite each other's committed art.
+ */
+#if LEAFOS_HOST_RESOURCE_STORE
+#define LK_HOST_RES_CORES 4
+static gfx_res_store g_host_res[LK_HOST_RES_CORES];
+static lk_core *g_host_core[LK_HOST_RES_CORES];
+#endif
+
+int lk_sketch_res_store(lk_core *c, gfx_res_store *store) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  /* Unlike the capture door this starts no new frame: it changes only which
+   * executor the next flush calls, so an open segment is not a refusal. */
+  if (store != 0)
+    gfx_res_init(store);
+  s->res = store;
+  return GFX_OP_OK;
+}
+
+gfx_res_store *lk_sketch_res_get(lk_core *c) {
+  lk_sketch *s = sketch(c);
+
+  return (s == 0) ? 0 : s->res;
+}
+
+gfx_res_store *lk_sketch_res_for(lk_core *c) {
+  gfx_res_store *res;
+#if LEAFOS_HOST_RESOURCE_STORE
+  int i;
+  int free_slot = -1;
+#endif
+
+  if (c == 0)
+    return 0;
+  res = lk_sketch_res_get(c);
+  if (res != 0)
+    return res;
+#if LEAFOS_HOST_RESOURCE_STORE
+  for (i = 0; i < LK_HOST_RES_CORES; i++) {
+    if (g_host_core[i] == c)
+      return &g_host_res[i];
+    if (free_slot < 0 && g_host_core[i] == 0)
+      free_slot = i;
+  }
+  if (free_slot < 0)
+    return 0;
+  gfx_res_init(&g_host_res[free_slot]);
+  g_host_core[free_slot] = c;
+  if (lk_sketch_res_store(c, &g_host_res[free_slot]) != GFX_OP_OK)
+    return 0;
+  return &g_host_res[free_slot];
+#else
+  return 0;
+#endif
+}
+
+int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                     uint16_t w, uint16_t h, uint16_t angle, uint8_t flags,
+                     uint8_t dither, uint8_t alpha) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_sprite(s->pen.writer, res, x, y, w, h, angle,
+                                  flags, dither, alpha));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
+}
+
+int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
+                    uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
+                    uint8_t alpha) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_image(s->pen.writer, res, x, y, w, h,
+                                       flags, dither, alpha));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
 }

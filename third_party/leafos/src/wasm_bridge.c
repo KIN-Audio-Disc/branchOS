@@ -271,6 +271,27 @@ int32_t lk_wasm_sketch_seq(void) {
   return (int32_t)seg[GFX_WIRE_HDR_FRAME_SEQ];
 }
 
+/* The AS creative template's input door. The caller writes ops into this
+ * module's linear memory (above lk_wasm_heap_base) and names the byte range;
+ * nothing is copied into the core. lk_sketch_replay validates the segment
+ * framing and executes through the core's own resource store, so this is a
+ * second INPUT to the same renderer, never a second renderer. */
+int32_t lk_wasm_replay_ops(uint32_t ptr, int32_t len) {
+  int rc;
+
+  if (g_core == 0 || ptr == 0u || len <= 0)
+    return -1;
+  c_dirty_reset(&g_core->cc);
+  (void)lk_sketch_text_reset(g_core);
+  rc = lk_sketch_replay(g_core, (const uint8_t *)(uintptr_t)ptr, (size_t)len);
+  if (rc != GFX_OP_OK)
+    return -2;
+  c_quantize_frame(&g_core->cc, 0);
+  lk_cost_fill(g_core);
+  g_colour_mode = 0;
+  return 0;
+}
+
 uint32_t lk_wasm_hash_lo(void) {
   uint64_t h;
   if (g_core == 0)

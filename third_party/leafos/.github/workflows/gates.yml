@@ -93,6 +93,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install the dev toolchain (asc for the AS parity row)
+        # The lockfile is committed: `npm ci` is the same install a desk gets.
+        # The parity test compiles as/entry.ts with the local asc and needs no
+        # network at test time; without this step `npm test` and the new ctest
+        # row would fail on a clean checkout for an install reason, not code.
+        run: npm ci
       - name: The submodule is at the recorded pin, not ahead of it
         # A `+` prefix means the checkout is ahead of what this repo records
         # (a pin nobody committed); `-` means uninitialised. Both are failures:

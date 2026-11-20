@@ -2,7 +2,7 @@
 
 | Directory | Source | Version/pin | Purpose |
 | --- | --- | --- | --- |
-| `leafos/` | `two1zero3/leafos` | tag `v0.12.28`, commit `07970a893508d90cef1483daaf63b2d623257b17` | The deterministic OS core the platform provides ports to |
+| `leafos/` | `two1zero3/leafos` | tag `v0.13.0`, commit `dc502f70b36a8b5c866a2663f32e15eb602212e9` | The deterministic OS core the platform provides ports to |
 | `kin-engines/` | `two1zero3/kin-engines` | tag `kdp-v0.0.1`, commit `31c188e449ef1c629e7ae0c5221562a0c99fb53c` | Colour rasteriser (gyrfalcon) and the KDP v0.0.1 protocol engine / wire op table |
 | `ThinkSi/` | AmbiqSuite 5.1.0 supplied with this project | Apollo510 NemaGFX archive and HAL | GPU rendering |
 | `tinyusb/` | AmbiqSuite 5.1.0 supplied with this project | Ambiq Apollo5 snapshot | Future composite UAC2 + vendor transport |

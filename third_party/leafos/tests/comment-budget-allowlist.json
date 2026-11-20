@@ -24,13 +24,13 @@
 		},
 		{
 			"file": "include/leafos/leafos_sketch.h",
-			"ratio": 7.48,
+			"ratio": 6.48,
 			"reason": "The header is the rename docs/API.md promised (pen becomes implicit), so it carries the argument for the shape once, plus one line of why per verb; the argument moves to docs/API.md when the header is written down."
 		},
 		{
 			"file": "include/leafos/leafos_coverflow.h",
-			"ratio": 5.81,
-			"reason": "The carousel's geometry contract (the wrap rule, the centre/side split, the falloff outcome, the draw order, the shadow) is stated once here and only here: the table lives in the body, so the numbers a tap and a paint must agree on have no other home."
+			"ratio": 5.43,
+			"reason": "The carousel's geometry contract (the wrap rule, the centre/side split, the falloff outcome, the draw order, the shadow) is stated once here and only here: the table lives in BROWSE's page, so the numbers a tap and a paint must agree on have no other home."
 		},
 		{
 			"file": "include/leafos/leafos_pack.h",
@@ -69,8 +69,8 @@
 		},
 		{
 			"file": "include/leafos/leafos_browse.h",
-			"ratio": 3.11,
-			"reason": "Cursor semantics (row-end wrap, unbounded rows, liked-only filter) are arithmetic rules a caller cannot infer from the signatures, and the model is deliberately pixel-free and angle-free — which is the fact the prose carries."
+			"ratio": 3.89,
+			"reason": "Cursor semantics (row-end wrap, unbounded rows, liked-only filter) are arithmetic rules a caller cannot infer from the signatures, and the model is deliberately pixel-free and angle-free — the fact the prose carries even though BROWSE's page now defines the model beside its face."
 		},
 		{
 			"file": "src/cd.h",
@@ -88,19 +88,9 @@
 			"reason": "Marginal — 0.02 over. The header is the shape a font compiler emits, deliberately separate from leafos_core.h, and says why that separation exists; it is on the list because 2.02 > 2.0, not because it is a problem."
 		},
 		{
-			"file": "src/layers.c",
-			"ratio": 1.7,
-			"reason": "The file header recounts what moved out of this file (the six page bodies) and where; that is a migration narrative whose home is docs/SCREEN.md, and it moves with the same trim."
-		},
-		{
 			"file": "src/ease_q16.c",
 			"ratio": 1.29,
 			"reason": "The smallest file in the tree (7 code lines) and the header is the alpha derivation the host must reproduce once at init; a 9-line file cannot carry a derivation and stay under 1.0 without deleting the derivation."
-		},
-		{
-			"file": "src/draw.c",
-			"ratio": 1.06,
-			"reason": "Just over the line. The header states the frame BRACKET and that the order lives in the six pages — the anti-duplication claim for the whole screens refactor, and load-bearing until the port narration is gone."
 		},
 		{
 			"file": "src/wheel.c",

@@ -1,7 +1,8 @@
 /* test_browse.c — BROWSE carousel + kestrel navigation gates.
  *
- * BROWSE is the catalogue cursor (include/leafos/leafos_browse.h,
- * src/browse.c) with a CoverFlow face (leafos_coverflow.h, src/coverflow.c):
+ * BROWSE is the catalogue cursor (include/leafos/leafos_browse.h) and its
+ * CoverFlow face (leafos_coverflow.h), both defined in
+ * src/screens/browse/page.c:
  * row-major cursor, wrap at the row end, virtual (unbounded) rows, a
  * liked-only filter, cell geometry for the pointer path, tiles in the
  * inscribed square with the cursor accented — and the save round-trip where
@@ -164,7 +165,7 @@ static int gate_cell(void) {
 }
 
 /* ── gate: browse-render ──────────────────────────────────────────────────
- * The render contract (coverflow.c): the centred cursor cover is inked at
+ * The render contract (the page's painter): the centred cursor cover is inked at
  * full SELECTION, the side covers in dim ink, and off the carousel the
  * wash is untouched. No font is bound, so labels draw nothing — this gate
  * is about the covers, not the ink. Unmounted, the centre is the 52 px

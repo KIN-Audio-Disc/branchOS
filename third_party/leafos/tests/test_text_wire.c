@@ -637,6 +637,11 @@ static void gate_execute(void) {
 
 /* ── gate: text-wire-face ───────────────────────────────────────────────── */
 
+/* A draw's COVERAGE now rides its own 0xC8 frames (one per row, emitted at
+ * the row's place in the frame), so the last readable segment after a draw is
+ * the draw's INTENT frame again. The two-segment arm builds its intent with
+ * the seam's own verbs, which isolates "one face per segment" from the rows
+ * the sampler paints. */
 static void gate_face(void) {
   lk_core *a = fresh(g_arena_a);
   lk_core *b = fresh(g_arena_b);
@@ -704,7 +709,12 @@ static void gate_face(void) {
       return;
     (void)lk_sketch_text_reset(two);
     CHECK(lk_ring(two, 120, 120, 60) == GFX_OP_OK, "the ring emits");
-    (void)lk_text_draw(two, 10, 60, "EL", 2, 18, 0, (uint8_t)LK_TOKEN_TEXT);
+    CHECK(lk_sketch_text(two, 10, 60, 18u, token_colour(two, LK_TOKEN_TEXT),
+                         (const uint8_t *)"E", 1u) == GFX_OP_OK,
+          "the first run emits");
+    CHECK(lk_sketch_text(two, 26, 60, 18u, token_colour(two, LK_TOKEN_TEXT),
+                         (const uint8_t *)"L", 1u) == GFX_OP_OK,
+          "the second run emits");
     CHECK(lk_sketch_flush(two) == GFX_OP_OK, "the FIRST segment closes");
     f = lk_sketch_frame(two, &l1);
     CHECK(f != 0 && l1 > 0 && l1 <= sizeof(seg1),
@@ -713,7 +723,12 @@ static void gate_face(void) {
       return;
     memcpy(seg1, f, l1);
 
-    (void)lk_text_draw(two, 10, 90, "AL", 2, 18, 0, (uint8_t)LK_TOKEN_TEXT);
+    CHECK(lk_sketch_text(two, 10, 90, 18u, token_colour(two, LK_TOKEN_TEXT),
+                         (const uint8_t *)"A", 1u) == GFX_OP_OK,
+          "the second segment's first run emits");
+    CHECK(lk_sketch_text(two, 26, 90, 18u, token_colour(two, LK_TOKEN_TEXT),
+                         (const uint8_t *)"L", 1u) == GFX_OP_OK,
+          "the second segment's second run emits");
     CHECK(lk_sketch_flush(two) == GFX_OP_OK, "the SECOND segment closes");
     f = lk_sketch_frame(two, &l2);
     CHECK(f != 0 && l2 > 0 && l2 <= sizeof(seg2),
@@ -810,21 +825,26 @@ static void gate_losses(void) {
     }
   }
 
-  /* (2) A RUN THE ARENA CANNOT HOLD IS COUNTED, NOT SILENTLY LOST. Two 96-run
-   * lines (LK_TEXT_MAX_RUNS) overflow the 1,536 B sketch arena: every run is
-   * either an op or a counted drop, and the frame still frames and CRCs. */
-  (void)lk_sketch_text_reset(c);
+  /* (2) A RUN THE ARENA CANNOT HOLD IS COUNTED, NOT SILENTLY LOST. The draw's
+   * rows now have one frame each, so the overflow is measured on the INTENT
+   * segment: two 96-run lines (LK_TEXT_MAX_RUNS) in one segment exceed the
+   * 1,536 B sketch arena. Every run is either an op or a counted drop, and the
+   * frame still frames and CRCs. */
   {
-    char line[97];
-    for (i = 0; i < 96; i++)
-      line[i] = 'A';
-    line[96] = '\0';
-    (void)lk_text_draw(c, 0, 60, line, 96, 12, 0, (uint8_t)LK_TOKEN_TEXT);
-    (void)lk_text_draw(c, 0, 80, line, 96, 12, 0, (uint8_t)LK_TOKEN_TEXT);
+    uint16_t dropped = 0u;
+    uint16_t colour = token_colour(c, LK_TOKEN_TEXT);
+    (void)lk_sketch_text_reset(c);
+    for (i = 0; i < 192; i++) {
+      if (lk_sketch_text(c, (int16_t)(i % 96), (int16_t)(i < 96 ? 60 : 80),
+                         12u, colour, (const uint8_t *)"A", 1u) != GFX_OP_OK)
+        dropped += 1u;
+    }
+    CHECK(lk_sketch_text_lost(c, dropped) == GFX_OP_OK,
+          "the refusals are reported as losses");
   }
   CHECK(lk_sketch_text_stats_get(c, &st) == GFX_OP_OK, "stats readable");
   CHECK(st.ops + st.dropped == 192u,
-        "every run of the second line is an op or a counted drop: %u + %u != 192",
+        "every run of both lines is an op or a counted drop: %u + %u != 192",
         (unsigned)st.ops, (unsigned)st.dropped);
   CHECK(st.dropped > 0u, "the arena really was too small: dropped is %u",
         (unsigned)st.dropped);
@@ -876,7 +896,6 @@ static void gate_segment(void) {
   size_t ring_len = 0;
   wire_op ops[64];
   int n;
-  int glyph_draws;
 
   CHECK(ring_only != 0 && with_text != 0, "two arenas init");
   if (ring_only == 0 || with_text == 0)
@@ -888,17 +907,19 @@ static void gate_segment(void) {
   CHECK(lk_sketch_frame(ring_only, &ring_len) != 0 && ring_len > 0,
         "the ring's frame is readable");
 
-  /* The ring, then a text draw, on the OTHER core: the text must join the
-   * segment the ring opened — one frame, the ring first. */
+  /* The ring, then the draw's INTENT through the seam's own verbs: both ride
+   * the segment the ring opened — one frame, the ring first. The sampler's
+   * rows are separate coverage_blit frames, measured at the end of this gate. */
   (void)lk_sketch_text_reset(with_text);
   CHECK(lk_ring(with_text, 120, 120, 60) == GFX_OP_OK, "the ring emits");
-  glyph_draws = with_text->cc.gfx_ops;
-  (void)lk_text_draw(with_text, 60, 120, "AL", 2, 16, 0, (uint8_t)LK_TOKEN_TEXT);
-  /* THE TWO HALVES, named: the text's PIXELS come from the sampler (two glyph
-   * runs, each a row of c_blit_a8 calls) — the wire's text ops add none. */
-  CHECK(with_text->cc.gfx_ops > glyph_draws,
-        "the sampler paints the glyphs (%d draw calls after the ring)",
-        with_text->cc.gfx_ops - glyph_draws);
+  CHECK(lk_sketch_text(with_text, 60, 120, 16u,
+                       token_colour(with_text, LK_TOKEN_TEXT),
+                       (const uint8_t *)"A", 1u) == GFX_OP_OK,
+        "the first run emits");
+  CHECK(lk_sketch_text(with_text, 76, 120, 16u,
+                       token_colour(with_text, LK_TOKEN_TEXT),
+                       (const uint8_t *)"L", 1u) == GFX_OP_OK,
+        "the second run emits");
   CHECK(lk_sketch_flush(with_text) == GFX_OP_OK, "ONE segment closes");
   {
     const uint8_t *f = lk_sketch_frame(with_text, &len);
@@ -971,6 +992,24 @@ static void gate_segment(void) {
     CHECK(mixed_skip == ring_skip + 3,
           "the three text ops of the mixed frame are counted refusals (%d vs %d)",
           mixed_skip, ring_skip);
+  }
+
+  /* The OTHER half: a real draw paints its rows through coverage_blit at
+   * call time. Its cost record gains a draw call per row, while the intent
+   * frame above still paints nothing. */
+  {
+    lk_core *draw = fresh(g_arena_a);
+    int before;
+    CHECK(draw != 0, "the coverage arena inits");
+    if (draw == 0)
+      return;
+    before = draw->cc.gfx_ops;
+    CHECK(lk_text_draw(draw, 60, 120, "AL", 2, 16, 0,
+                       (uint8_t)LK_TOKEN_TEXT) == 2,
+          "the draw inks both runs");
+    CHECK(draw->cc.gfx_ops > before,
+          "the sampler's coverage rows reached the canvas (%d draw calls)",
+          draw->cc.gfx_ops - before);
   }
 }
 

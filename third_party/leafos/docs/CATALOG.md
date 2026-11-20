@@ -1136,7 +1136,7 @@ Three levels, each with its own refusal, and none of them repairs anything:
 
 | Level | When | On refusal |
 |---|---|---|
-| **the file** (`attach`) | header, identity, size table, section arithmetic | negative code, **nothing bound, previous handle intact** — the same failure-atomic rule as `lk_load` (`src/save.c:86-104`) and the same "a rejection must not bind, and must not silently unbind either" rule as `lk_cover_bind` (`src/draw.c:74-82`) |
+| **the file** (`attach`) | header, identity, size table, section arithmetic | negative code, **nothing bound, previous handle intact** — the same failure-atomic rule as `lk_load` (`src/save.c:86-104`) and the same "a rejection must not bind, and must not silently unbind either" rule as `lk_cover_bind` (`src/components/medallion.c`) |
 | **the window** (`row`, `window`, `find`) | one record's fields — string bounds, NUL at `off+len`, UTF-8 well-formedness, ASCII-only folds, the empty-fold rule and the `-3` cases of §3.3, descriptor arithmetic, `raw_len`, alignment, sortedness within the window | the whole window is refused: nothing is written, nothing is drawn, `cat_fault` set for an I/O failure; a *content* refusal returns `-3` (bad field) or `-4` (bad descriptor) and the caller draws no catalog content |
 | **the image** (`image_line`) | codec known, `comp_len`/`raw_len` bounds, decode progressing, mask flag legal for the blit | negative, no pixels for that line; lines already blitted stay (which is the argument for O22) |
 
@@ -1684,7 +1684,7 @@ pixel is quantised with `lk_color_quant_px` at its PANEL coordinate as it is
 painted, so the Bayer matrix is the frame's, not the pack's. The medallion is
 quantised once into the medallion snapshot at 176x176 — the same pipeline, the
 same matrix and the same exact-level snap the host-bound cover gets
-(`draw.c` `lk_cover_resample`) — and the end-of-frame pass leaves those exact
+(`src/components/medallion.c` `lk_cover_resample`) — and the end-of-frame pass leaves those exact
 levels alone. Both artefacts are read per release, never per record.
 
 **The caption is the lead track's title, and that is a wire limit.**

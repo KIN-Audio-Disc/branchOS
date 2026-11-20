@@ -307,7 +307,7 @@ static int classify_zone(const lk_core *c, int radius) {
 /* The PLAYING liked readbacks that used to live here (`lk_playing_is_liked`,
  * `lk_playing_liked_mask`) are GONE with the bitset they read: the store is the
  * USER IMAGE's LIKED (leafos_user.h) and every reader asks it directly — the
- * pip in layers.c, the LIKED row in screens_playlist.c, the wasm readbacks in
+ * pip in layers.c, the LIKED row in screens/playlist/page.c, the wasm readbacks in
  * wasm_bridge.c. Keeping a second accessor here would be the second authority
  * this change exists to delete. */
 

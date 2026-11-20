@@ -29,11 +29,11 @@
  * writer's ONE ordered dither (lk_color_quant_px, the same Bayer matrix and
  * exact-level snap c_quantize_frame uses) at the destination pixel. The tile
  * is quantised at panel coordinates as it is blitted; the medallion's wire
- * bytes ARE the medallion snapshot, written there unconverted, and radial.c
- * lk_radial_blit_medallion dithers them at the destination pixel after the
- * inverse rotation — the same rule the host-bound cover's snapshot gets
- * (draw.c lk_cover_resample), and the end-of-frame pass then snaps its exact
- * levels through.
+ * bytes ARE the medallion snapshot, written there unconverted, and the
+ * medallion component's lk_radial_blit_medallion dithers them at the
+ * destination pixel after the inverse rotation — the same rule the
+ * host-bound cover's snapshot gets (components/medallion.c lk_cover_resample),
+ * and the end-of-frame pass then snaps its exact levels through.
  *
  * REFUSALS ARE NAMED. Every mount failure returns one of the LK_PACK_ERR_*
  * codes below, whose text lk_pack_status_name() prints and the panel shows
@@ -302,8 +302,9 @@ uint32_t lk_pack_load_reads(const struct lk_core *c);
  *
  * lk_pack_draw_medallion: the snapshotted MEDALLION, rotated by the medallion
  * angle and clipped to the one centre circle — the same inverse map, the same
- * rounding and the same clamp the host-bound cover uses (draw.c
- * lk_cover_blit_medallion), applied to the pack's snapshot instead of the
+ * rounding and the same clamp the host-bound cover uses
+ * (src/components/medallion.c lk_cover_blit_medallion), applied to the pack's
+ * snapshot instead of the
  * cover's. Returns the destination rows painted (0 = nothing to draw).
  *
  * Both no-op on an unmounted core, and neither allocates. */

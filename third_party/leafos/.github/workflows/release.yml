@@ -1,30 +1,79 @@
 name: release
 
-# Publishes a leafos release: builds wasm, stamps the pin, commits it, tags,
-# and triggers downstream consumers (website ingest, template re-vendor).
-# Triggered by pushing a version tag (v*).
+# Publishes a leafos release: builds wasm, stamps the pin, commits it, TAGS THAT
+# EXACT COMMIT, and triggers downstream consumers (website ingest, template
+# re-vendor).
+#
+# WHY THIS IS DISPATCHED AND NOT TRIGGERED BY A TAG PUSH. A release has to build
+# the artefact before it can write the pin that describes it, so at the moment a
+# human would push a tag, the commit the tag must name does not exist yet. The
+# previous shape therefore watched tag pushes and then MOVED the tag onto the pin
+# commit it had just made -- a force-push of a published ref, fired from a
+# workflow, which re-triggers that same workflow. Two attempts to stop the loop
+# failed for different reasons and both are worth remembering:
+#   · GitHub suppresses workflow recursion for GITHUB_TOKEN, but this job needs a
+#     PAT (CROSS_REPO_TOKEN) to push and dispatch, so no suppression applied;
+#   · guarding on `github.actor != 'github-actions[bot]'` does not help, because a
+#     push made with a FINE-GRAINED PAT is attributed to the PAT's OWNER, not to
+#     the bot. Measured 2026-11-17: triggering_actor=two1zero3 on the self-made run.
+# Naming the version up front removes the whole class: the tag is created once, on
+# the pin commit, and no published ref is ever rewritten.
+#
+#   gh workflow run release.yml -f tag=v0.12.29
+#
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.12.29). It must not exist yet.'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
+# One release at a time. Two dispatches would otherwise race to push their dist
+# and pin commits to main and only the second would win the branch, leaving the
+# first's tag naming a commit main never got. `cancel-in-progress: false` is
+# deliberate: a release that has begun should finish, and a queued one waits
+# rather than dying mid-build.
+concurrency:
+  group: release-leafos
+  cancel-in-progress: false
+
 jobs:
   release:
-    # This workflow pushes the tag it was triggered by (the tag has to name the
-    # commit whose tree carries the pin, and that commit only exists once the
-    # wasm is built). A push made with CROSS_REPO_TOKEN is attributed to
-    # github-actions[bot], and GitHub suppresses workflow recursion only for
-    # GITHUB_TOKEN -- so without this guard the job re-triggers itself, stamps a
-    # new pin commit every round, and the tag never settles. Observed
-    # 2026-11-16: eight self-triggered runs of v0.12.26 in twenty minutes.
-    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
+      - name: Refuse a tag that already exists
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "${{ inputs.tag }}" in
+            v[0-9]*) ;;
+            *) echo "::error::inputs.tag must look like vX.Y.Z, got '${{ inputs.tag }}'"; exit 1 ;;
+          esac
+          existing=$(git ls-remote --tags https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git "refs/tags/${{ inputs.tag }}" | wc -l)
+          if [ "$existing" != "0" ]; then
+            echo "::error::${{ inputs.tag }} is already published. A release tag is created once, on the pin commit, and is never moved — pick the next version."
+            exit 1
+          fi
+          # A version must INCREASE, not merely be unused. Without this, a typo
+          # publishes v0.11.0 after v0.12.28 and every `sort -V | tail -1` in the
+          # ecosystem then disagrees about which release is the latest.
+          latest=$(git ls-remote --tags --refs https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git 'refs/tags/v*' \
+                   | awk -F/ '{print $NF}' | sort -V | tail -1)
+          if [ -n "$latest" ]; then
+            newest=$(printf '%s\n%s\n' "$latest" "${{ inputs.tag }}" | sort -V | tail -1)
+            if [ "$newest" != "${{ inputs.tag }}" ]; then
+              echo "::error::${{ inputs.tag }} does not sort above the latest published tag $latest — a version has to increase."
+              exit 1
+            fi
+            echo "versioning: $latest -> ${{ inputs.tag }}"
+          fi
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,13 +125,27 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
           git add dist/leafos-core.wasm
-          git diff --cached --quiet || git commit -m "build: wasm for ${{ github.ref_name }}"
+          git diff --cached --quiet || git commit -m "build: wasm for ${{ inputs.tag }}"
 
       - name: Publish pin
-        run: node scripts/publish-pin.mjs --tag ${{ github.ref_name }}
+        run: node scripts/publish-pin.mjs --tag ${{ inputs.tag }}
 
-      - name: Run gate (verification only, non-blocking)
-        run: ./scripts/gate.sh || echo "GATE FAILED — tracked in queue, not blocking publish"
+      # DESIGN MODE, DELIBERATELY. The UI is still being shaped, so pinning the
+      # shipped COMPOSITION's pixels to a release would freeze design decisions in
+      # a pipeline step: every redesign would require a re-baseline before anything
+      # could ship. LEAFOS_DESIGN_GOLDENS excuses exactly the SCE_DESIGN rows and
+      # never the SCE_CORRECT ones (parity, byte drift, op surface, pack integrity),
+      # and gate.sh prints the count it excused rather than reporting a quiet green.
+      #
+      # Still non-blocking, and that is now a bounded debt rather than an excuse:
+      # measured 2026-11-17 in design mode, 16 design goldens are excused and 10
+      # correctness rows are red (queue item leafos.gate-ctest-red). When those ten
+      # are green, delete continue-on-error — but block on THIS mode, never on the
+      # full gate, or design work stops being possible.
+      - name: Run gate in design mode (correctness rows are real, composition is in flight)
+        env:
+          LEAFOS_DESIGN_GOLDENS: "1"
+        run: ./scripts/gate.sh || echo "GATE FAILED — tracked in queue (leafos.gate-ctest-red), not blocking publish"
         continue-on-error: true
 
       - name: Commit pin
@@ -96,7 +159,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "::notice::pin already names this tree; not re-stamping"
           else
-            git commit -m "pin: ${{ github.ref_name }} (sourceCommit $(git rev-parse HEAD))"
+            git commit -m "pin: ${{ inputs.tag }} (sourceCommit $(git rev-parse HEAD))"
           fi
           # The pin is the record of the LATEST release, and the ecosystem identity
           # reads it out of main — not out of the tag. A release whose commits exist
@@ -106,12 +169,11 @@ jobs:
           # commits reach main too. Rejected rather than forced: if main has moved, a
           # tag cut from an older commit is wrong and should fail loudly.
           git push origin "HEAD:refs/heads/main"
-          # Move the tag onto the pin commit, so that a consumer who clones at
-          # the tag gets the manifest and the bytes from ONE tree. This is the
-          # only force-push in the pipeline; the job-level guard is what keeps
-          # it from re-triggering itself.
-          git tag -f "${{ github.ref_name }}"
-          git push origin "refs/tags/${{ github.ref_name }}" --force
+          # The tag is CREATED here, on the pin commit, and never moved: a plain
+          # `git tag` fails when the name exists (the first step already refused
+          # that), and nothing in this pipeline force-pushes a published ref.
+          git tag "${{ inputs.tag }}"
+          git push origin "refs/tags/${{ inputs.tag }}"
           echo "PIN_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       # The consumers clone AT THE TAG and read the pin and the wasm from that
@@ -124,7 +186,7 @@ jobs:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
           git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
-          node scripts/check-release-tag.mjs --tag "${{ github.ref_name }}" --remote origin
+          node scripts/check-release-tag.mjs --tag "${{ inputs.tag }}" --remote origin
 
       - name: Trigger downstream consumers
         env:
@@ -137,6 +199,23 @@ jobs:
               -H "Authorization: token $CROSS_REPO_TOKEN" \
               -H "Accept: application/vnd.github.v3+json" \
               https://api.github.com/repos/two1zero3/$repo/dispatches \
-              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ github.ref_name }}","commit":"${{ env.PIN_COMMIT }}"}}'
+              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ inputs.tag }}","commit":"${{ env.PIN_COMMIT }}"}}'
             echo "Triggered $repo at ${{ env.PIN_COMMIT }}"
           done
+
+      # GitHub mails the actor on a failed run, and the actor here is the PAT's
+      # owner — so this step is not a notification, it is the sentence the next
+      # reader needs when they open the run. The chain's two hard edges are named
+      # because they are the two that have actually broken.
+      - name: Say what to check when it fails
+        if: failure()
+        run: |
+          {
+            echo "## release ${{ inputs.tag }} failed"
+            echo ""
+            echo "- if this is the build or the gate: the artefact was not published, so nothing downstream moved."
+            echo "- if this is the tag proof: scripts/check-release-tag.mjs refused the published ref, and NO consumer was dispatched."
+            echo "- if this is the dispatch: the tag is published and provable; re-run the consumer with"
+            echo "  `gh api -X POST repos/two1zero3/<repo>/dispatches -f event_type=leafos-released -f client_payload[tag]=${{ inputs.tag }} -f client_payload[commit]=...`"
+          } >> "$GITHUB_STEP_SUMMARY"
+

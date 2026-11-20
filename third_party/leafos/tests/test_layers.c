@@ -285,7 +285,7 @@ static int check_band_confined(const uint8_t *ink, const char *tag) {
   return n;
 }
 
-/* The committed HISTORY row band (screens_history.c: HI_ROW_TOP 48,
+/* The committed HISTORY row band (screens/history/page.c: HI_ROW_TOP 48,
  * HI_ROW_STEP 30, 4 rows; stamp caps end ~top+13) plus the title row
  * (baseline 30, em 12). Status ink must stay below all of it. */
 static void check_clear_history(const uint8_t *ink, const char *tag) {
@@ -305,7 +305,7 @@ static void check_clear_history(const uint8_t *ink, const char *tag) {
   CHECK(bad == 0, "no status pixel intersects the HISTORY row band");
 }
 
-/* The committed PLAYLIST row band (screens_playlist.c: PL_ROW_TOP 52,
+/* The committed PLAYLIST row band (screens/playlist/page.c: PL_ROW_TOP 52,
  * PL_ROW_STEP 16, 6 rows -> ink y 42..~136) plus the title. */
 static void check_clear_playlist(const uint8_t *ink, const char *tag) {
   int x, y, bad = 0, miny = 999;

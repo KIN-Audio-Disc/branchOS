@@ -6,11 +6,11 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.12.28`, commit `07970a893508d90cef1483daaf63b2d623257b17` | 181 | `f12a07735b124f49ca4e4f9a98c8b7e468cd62b23860478028217168c412dda6` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.13.0`, commit `dc502f70b36a8b5c866a2663f32e15eb602212e9` | 223 | `9d0b0889cb3c5f24793199e6b16ec8da078b6efb375f56d4bd6b1fdb521e7aee` |
 | `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `kdp-v0.0.1`, commit `31c188e449ef1c629e7ae0c5221562a0c99fb53c` | 442 | `bcbad5a286dde09821cad437d54ece5918fdd7ed53e7e8f5b5ec177d813f86a7` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 
-Tracked size: 35,180,982 bytes (33.55 MiB) — leafos 4,375,496, kin-engines
+Tracked size: 35,682,366 bytes (34.03 MiB) — leafos 4,876,880, kin-engines
 10,312,483, wamr 20,493,003. `kin-engines` has eleven engine directories (`gyrfalcon`,
 `nautilus`, `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`,
 `pica`, `arachnid`, and the new protocol engine `kdp`) and only some are
@@ -25,11 +25,11 @@ is now the op-table authority and `gyrfalcon/ops/*` is a byte-identical
 compatibility mirror, which `tools/check_generated.py` reads from `kdp/ops/`.
 
 `leafos` records `kin-engines` as a submodule at `third_party/kin-engines`
-pinned to `473676993637b2649ccb63e6237da27d7ef5aa01` — an older commit than
-the one vendored here, which is fine because the template chooses its own
-source pin. That gitlink is *not* materialised inside the leafos tree (it would
-duplicate 10 MiB); `check_pins.py` skips gitlinks, and the two trees sit side
-by side instead.
+pinned to `31c188e449ef1c629e7ae0c5221562a0c99fb53c` — the same commit this
+template vendors. It also records `external/references/p5js` at
+`da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised
+inside the vendored leafos tree (that would duplicate 10 MiB);
+`check_pins.py` skips gitlinks, and the two trees sit side by side instead.
 
 `WAMR-2.4.6` is the tag on the pinned upstream commit. Its tree is vendored with
 `git archive` from that commit, not from a checkout: 85 upstream text blobs
