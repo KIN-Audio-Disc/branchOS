@@ -2,6 +2,11 @@ name: firmware-ci
 
 on:
   push:
+    # dev-* tags have their own software-only lane (dev-ci.yml). Without this
+    # filter one tag starts BOTH workflows: the full firmware gate and the
+    # fast snapshot check, paying the Arm toolchain download twice.
+    tags-ignore:
+      - 'dev-*'
   pull_request:
 
 permissions:
@@ -117,10 +122,11 @@ jobs:
       - name: Run the complete quality gate
         run: make ci
 
-      - name: Validate Debug and Release presets
-        run: |
-          make build-debug
-          make build-release
+      # `make ci` already runs `build`, which is `build-debug` with a warm
+      # configure. Build only the preset it does NOT cover; repeating the
+      # debug link here was pure CI tax (measured 2026-11-21).
+      - name: Validate Release preset
+        run: make build-release
 
       # miniBLE is the shipping host, so `make ci` (which runs size-ble) and
       # this step both build it. The legacy Cordio host is removed (P3).
