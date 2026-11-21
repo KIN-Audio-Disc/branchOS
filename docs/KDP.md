@@ -90,10 +90,13 @@ that is truncated or corrupt must leave the framebuffer byte-identical —
 "rejected" and "half drawn" are indistinguishable to a user looking at a panel.
 
 The authoritative op table is **not** in this repository: it is
-`gyrfalcon/ops/ops.json` in `kin-engines`, with a committed byte vector at
-`gyrfalcon/ops/vectors/`. `tests/vectors/kdp_v2_core.hex` here is a copy, and
-`tests/test_kdp_encoder.c` builds the same scene with this encoder and requires
-the exact same bytes.
+`kdp/ops/ops.json` in `kin-engines`, with the generated layout and wire header
+under `kdp/ops/generated/`. `gyrfalcon/ops/ops.json` is the gated compatibility
+mirror at the pinned commit: `tools/check_generated.py` reads the `kdp/ops/`
+copy, so a mirror that drifts cannot silently become the authority here. A
+committed byte vector lives at `gyrfalcon/ops/vectors/`. `tests/vectors/kdp_v2_core.hex`
+here is a copy, and `tests/test_kdp_encoder.c` builds the same scene with this
+encoder and requires the exact same bytes.
 
 ### 3.1 Opcodes
 

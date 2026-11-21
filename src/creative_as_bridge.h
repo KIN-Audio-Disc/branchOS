@@ -57,6 +57,11 @@ typedef struct {
     uint32_t last_presented;
     uint32_t presented;
     size_t stream_len;
+    /* Cumulative microseconds since init: WAMR World/draw/ops-copy, replay,
+     * and the bridge's own frame quantise + cost fill. Read via getters. */
+    uint32_t draw_us;
+    uint32_t op_us;
+    uint32_t quant_us;
     /* WAMR's loader writes into the load buffer: the generated C array is
      * const, so the bridge keeps its own writable copy for the module's life. */
     uint8_t module_bytes[CREATIVE_AS_MODULE_BYTES];
@@ -76,8 +81,11 @@ bool creative_as_bridge_init(creative_as_bridge_t *bridge, const struct lk_core 
 creative_as_status_t creative_as_bridge_tick(creative_as_bridge_t *bridge, struct lk_core *core,
                                              uint32_t tick);
 
-/* Diagnostics for logs and host tests; both are pure reads. */
+/* Diagnostics for logs and host tests; all are pure reads. */
 size_t creative_as_bridge_ops_len(const creative_as_bridge_t *bridge);
 uint32_t creative_as_bridge_presented(const creative_as_bridge_t *bridge);
+uint32_t creative_as_bridge_draw_us(const creative_as_bridge_t *bridge);
+uint32_t creative_as_bridge_op_us(const creative_as_bridge_t *bridge);
+uint32_t creative_as_bridge_quant_us(const creative_as_bridge_t *bridge);
 
 #endif /* AP510_CREATIVE_AS_BRIDGE_H */

@@ -37,6 +37,13 @@ contain CRLF, and `third_party/wamr/** -text` in `.gitattributes` keeps git from
 normalising them on the way into the index. The manifest therefore hashes the
 upstream bytes, and a fresh checkout reproduces it exactly.
 
+WAMR 2.4.6 AS-path timing is measured by the one `[INFO] AS: ... draw_us=...
+cycles=...` boot line emitted on the first presented frame by
+`src/ui_source_as.c` (counter in `src/as_timing.h`). Its `budget_us=33300` is a
+**device** measurement of the 30 Hz panel present budget; host tests only prove
+the instrumentation runs with a monotonic host clock and must never be read as
+a device budget pass.
+
 `third_party/PINS.json` is generated and holds, per library, the commit, the tag
 (or nothing), the vendored path, the file count and a manifest: one
 `<git-blob-sha>  <path>` line per file, sorted, plus the sha256 over those lines.

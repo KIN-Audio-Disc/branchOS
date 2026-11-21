@@ -23,6 +23,7 @@
 
 #include <leafos/leafos_core.h>
 
+#include "as_timing.h"
 #include "creative_as_bridge.h"
 #include "display_service.h"
 #include "kin_input.h"
@@ -106,17 +107,35 @@ void ui_source_tick(uint32_t frame_number) {
     int event_count;
     uint32_t tick;
     creative_as_status_t status;
+    uint32_t draw_before;
+    uint32_t op_before;
+    uint32_t bridge_quant_before;
+    uint32_t tick_start;
+    uint32_t tick_end;
+    uint32_t bridge_start;
+    uint32_t bridge_end;
+    uint32_t panel_start;
+    uint32_t panel_end;
 
     (void)frame_number;
     event_count = collect_events(events);
 
-    /* Two logical core ticks per 30 Hz panel frame. Input is delivered once:
-     * replaying the same press in the second tick would toggle twice. */
+    /* Two logical 60 Hz core ticks per 30 Hz panel frame. Input is delivered
+     * once: replaying the same press in the second tick would toggle twice. */
+    tick_start = ap510_as_timing_now_cycles();
     lk_tick(g_core, event_count > 0 ? events : NULL, event_count);
     lk_tick(g_core, NULL, 0);
+    tick_end = ap510_as_timing_now_cycles();
 
     tick = lk_tick_index(g_core);
+    /* The bridge counters are cumulative; snapshot them so this boot line
+     * reports the presented panel frame, not the preceding odd logical tick. */
+    draw_before = creative_as_bridge_draw_us(&g_as_bridge);
+    op_before = creative_as_bridge_op_us(&g_as_bridge);
+    bridge_quant_before = creative_as_bridge_quant_us(&g_as_bridge);
+    bridge_start = ap510_as_timing_now_cycles();
     status = creative_as_bridge_tick(&g_as_bridge, g_core, tick);
+    bridge_end = ap510_as_timing_now_cycles();
     if (status != CREATIVE_AS_OK && status != CREATIVE_AS_NOT_PRESENT) {
         printf("[ERROR] AS: bridge refused tick %u (%d)\r\n", (unsigned int)tick, (int)status);
     }
@@ -124,19 +143,38 @@ void ui_source_tick(uint32_t frame_number) {
     /* The one panel frame: gyrfalcon's own RGB565 writer takes the core's
      * canvas, which the AS ops just replayed into, and the existing display
      * service does the present (KDP tap, mirror, round mask). */
+    panel_start = ap510_as_timing_now_cycles();
     uint16_t *panel = display_service_frame_target();
     if (panel != NULL) {
         c_quantize_to(&g_core->cc, LK_PACK_RGB565, (uint8_t *)panel,
                       (size_t)DISPLAY_WIDTH * DISPLAY_BYTES_PER_PIXEL, 0);
     }
     display_service_present();
+    panel_end = ap510_as_timing_now_cycles();
 
-    if (!g_first_frame_reported) {
+    if (!g_first_frame_reported && status == CREATIVE_AS_OK) {
+        const uint32_t panel_us = ap510_as_timing_elapsed_us(panel_start, panel_end);
+        const uint32_t bridge_quant_us =
+            creative_as_bridge_quant_us(&g_as_bridge) - bridge_quant_before;
+        const uint32_t draw_us = creative_as_bridge_draw_us(&g_as_bridge) - draw_before;
+        const uint32_t op_us = creative_as_bridge_op_us(&g_as_bridge) - op_before;
+        const uint32_t tick_us = ap510_as_timing_elapsed_us(tick_start, tick_end);
+        const uint32_t quant_us = bridge_quant_us + panel_us;
+        const uint32_t total_us = draw_us + op_us + quant_us + tick_us;
+        const uint32_t frame_cycles = ap510_as_timing_elapsed_cycles(tick_start, tick_end) +
+                                      ap510_as_timing_elapsed_cycles(bridge_start, bridge_end) +
+                                      ap510_as_timing_elapsed_cycles(panel_start, panel_end);
+
         g_first_frame_reported = true;
-        printf("[INFO] AS: frame %u hash %016llx ops %u presented %u\r\n", (unsigned int)tick,
-               (unsigned long long)lk_frame_hash(g_core),
+        printf("[INFO] AS: frame %u hash %016llx ops %u presented %u "
+               "draw_us=%u op_us=%u quant_us=%u tick_us=%u total_us=%u "
+               "budget_us=33300 clock_hz=%u cycles=%u\r\n",
+               (unsigned int)tick, (unsigned long long)lk_frame_hash(g_core),
                (unsigned int)creative_as_bridge_ops_len(&g_as_bridge),
-               (unsigned int)creative_as_bridge_presented(&g_as_bridge));
+               (unsigned int)creative_as_bridge_presented(&g_as_bridge), (unsigned int)draw_us,
+               (unsigned int)op_us, (unsigned int)quant_us, (unsigned int)tick_us,
+               (unsigned int)total_us, (unsigned int)ap510_as_timing_freq_hz(),
+               (unsigned int)frame_cycles);
     }
 }
 

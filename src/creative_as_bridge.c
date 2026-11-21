@@ -24,6 +24,7 @@
 #include <leafos/leafos_core.h>
 #include <leafos/leafos_sketch.h>
 
+#include "as_timing.h"
 #include "creative_world.h"
 #include "generated/creative_wasm.inc"
 
@@ -213,6 +214,10 @@ creative_as_status_t creative_as_bridge_tick(creative_as_bridge_t *bridge, struc
                                              uint32_t tick) {
     int32_t result;
     creative_as_status_t status;
+    uint32_t wasm_start;
+    uint32_t wasm_end;
+    uint32_t phase_start;
+    uint32_t phase_end;
 
     if (bridge == NULL || !bridge->ready || core == NULL) {
         return CREATIVE_AS_ERR_ARG;
@@ -220,7 +225,13 @@ creative_as_status_t creative_as_bridge_tick(creative_as_bridge_t *bridge, struc
     if (tick <= bridge->last_presented) {
         return CREATIVE_AS_REFUSED_REPEAT;
     }
+
+    /* World write, WAMR call and bounded ops copy are one timing phase. The
+     * replay and the core's own quantise/cost fill are separate phases below,
+     * so the boot line can say where a slow frame spent its budget. */
+    wasm_start = ap510_as_timing_now_cycles();
     if (!write_world(bridge, core, tick)) {
+        bridge->draw_us += ap510_as_timing_elapsed_us(wasm_start, ap510_as_timing_now_cycles());
         return CREATIVE_AS_ERR_WASM;
     }
 
@@ -229,29 +240,40 @@ creative_as_status_t creative_as_bridge_tick(creative_as_bridge_t *bridge, struc
          * odd tick, so no segment reaches the core. -5 is that named refusal. */
         result = (int32_t)CREATIVE_WORLD_BYTES;
         if (!call_i32(bridge, bridge->draw_world, 1U, &result) || result >= 0) {
+            bridge->draw_us += ap510_as_timing_elapsed_us(wasm_start, ap510_as_timing_now_cycles());
             return CREATIVE_AS_ERR_WASM;
         }
         status = take_ops(bridge);
+        bridge->draw_us += ap510_as_timing_elapsed_us(wasm_start, ap510_as_timing_now_cycles());
         return status == CREATIVE_AS_OK ? CREATIVE_AS_NOT_PRESENT : status;
     }
 
     result = (int32_t)tick;
     if (!call_i32(bridge, bridge->present, 1U, &result) || result < 0) {
+        bridge->draw_us += ap510_as_timing_elapsed_us(wasm_start, ap510_as_timing_now_cycles());
         return CREATIVE_AS_ERR_WASM;
     }
     status = take_ops(bridge);
+    wasm_end = ap510_as_timing_now_cycles();
+    bridge->draw_us += ap510_as_timing_elapsed_us(wasm_start, wasm_end);
     if (status != CREATIVE_AS_OK) {
         return status;
     }
     if (bridge->stream_len != 0U) {
         c_dirty_reset(&core->cc);
+        phase_start = ap510_as_timing_now_cycles();
         if (lk_sketch_replay(core, bridge->ops, bridge->stream_len) != 0) {
             return CREATIVE_AS_ERR_REPLAY;
         }
+        phase_end = ap510_as_timing_now_cycles();
+        bridge->op_us += ap510_as_timing_elapsed_us(phase_start, phase_end);
         /* The replay writes cc.work; the panel and the cost readbacks are
          * published by the SAME closing bracket lk_draw uses. */
+        phase_start = ap510_as_timing_now_cycles();
         c_quantize_frame(&core->cc, 0);
         lk_cost_fill(core);
+        phase_end = ap510_as_timing_now_cycles();
+        bridge->quant_us += ap510_as_timing_elapsed_us(phase_start, phase_end);
     }
     bridge->last_presented = tick;
     ++bridge->presented;
@@ -264,4 +286,16 @@ size_t creative_as_bridge_ops_len(const creative_as_bridge_t *bridge) {
 
 uint32_t creative_as_bridge_presented(const creative_as_bridge_t *bridge) {
     return bridge == NULL ? 0U : bridge->presented;
+}
+
+uint32_t creative_as_bridge_draw_us(const creative_as_bridge_t *bridge) {
+    return bridge == NULL ? 0U : bridge->draw_us;
+}
+
+uint32_t creative_as_bridge_op_us(const creative_as_bridge_t *bridge) {
+    return bridge == NULL ? 0U : bridge->op_us;
+}
+
+uint32_t creative_as_bridge_quant_us(const creative_as_bridge_t *bridge) {
+    return bridge == NULL ? 0U : bridge->quant_us;
 }
