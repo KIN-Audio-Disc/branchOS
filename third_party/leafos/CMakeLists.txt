@@ -251,22 +251,11 @@ set(LEAFOS_CORE_SOURCES
   # src/screens/layout.h is still its header for the screen verbs and is on
   # this target's include path below (internal, not part of include/leafos/).
   src/components/chrome.c
-  # THE SCREEN PAGES (docs/SCREEN.md, 'Move one page at a time'). A page's own
-  # cells live in its directory, src/screens/<dir>/page.c, and its row in
-  # src/screens/table.h names its hooks: the table is one static const array of
-  # designated initialisers beside the accessor that reads it, so a page is a
-  # file here and not a static body of a layer. The moved body is byte-identical
-  # — the goldens are what say so. BROWSE's page owns the frame's SEQUENCE,
-  # its face (the exported lk_browse_draw, delegating to lk_coverflow_draw in
-  # the same page) and the cursor model / carousel geometry those painters
-  # read. PLAYLIST's and HISTORY's pages own their face AND their row/tap/
-  # label verbs, so no screen needs a second source file.
-  src/screens/browse/page.c
-  src/screens/home/page.c
-  src/screens/playing/page.c
-  src/screens/playlist/page.c
-  src/screens/history/page.c
-  src/screens/settings/page.c
+  # The C screen pages were RETIRED after the AS cutover (docs/GRAPHICS_API.md
+  # §7). Only their state/cursor verbs remain in the shipped core; the AS
+  # World sketch owns the picture through lk_wasm_replay_ops. Host-only frame
+  # proof painters live in src/screens/frame_proof.c for the committed goldens.
+  src/screens/state.c
   src/save.c
   src/cost.c
   src/wheel.c
@@ -281,6 +270,13 @@ set(LEAFOS_CORE_SOURCES
 add_library(leafos_core STATIC
   ${LEAFOS_CORE_SOURCES}
 )
+
+# Retired C painters survive ONLY in host builds to replay the committed frame
+# goldens byte-for-byte. The shipped wasm core never compiles this file.
+if(LEAFOS_HOST_TOOLS AND NOT LEAFOS_CORE_WASM)
+  target_sources(leafos_core PRIVATE src/screens/frame_proof.c)
+  target_compile_definitions(leafos_core PRIVATE LEAFOS_HOST_FRAME_PROOF=1)
+endif()
 
 # The radial HOME menu (docs/RADIAL_OS.md) is part of LEAFOS_CORE_SOURCES:
 # lk_layer_menu draws it on HOME and lk_tick/lk_apply_event feed it. It is
@@ -1067,128 +1063,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   target_link_libraries(leafos-screens-tests PRIVATE leafos_core)
   add_test(NAME test_screens_lists COMMAND leafos-screens-tests)
 
-  # ── THE ASSEMBLYSCRIPT PAGE-PARITY HARNESS ──────────────────────────────
-  # One native binary with two modes. With a temp dir it DRIVES THE REAL C
-  # PAGE through lk_draw and records its closed wire segments through the
-  # sketch capture door (the only sketch-file change this gate makes).
-  # With `verify <dir>` it executes the C and AS captures on two fresh cores
-  # and compares lk_frame_hash. The node row compiles the AS module, supplies
-  # the same packed input, then calls verify; adding this CTest row means a
-  # plain `ctest` runs the whole parity proof, not just the C half.
-  add_executable(leafos-as-playlist-tests tests/test_as_playlist.c)
-  target_include_directories(leafos-as-playlist-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-as-playlist-tests PRIVATE leafos_core)
-  add_test(NAME as-playlist-parity
-    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-playlist.test.mjs")
-
-  # ── THE TEXT-SEAM PAGE-PARITY HARNESS ──────────────────────────────────
-  # The same three modes, one screen further in: the native binary reads the
-  # real C SETTINGS page through the capture door and turns its 0xC8 rows,
-  # 0x06/0xC2 intent and per-segment 0x84 face into STRUCTURED packed fields;
-  # the node row compiles the AS page, writes only those fields back to ops,
-  # mutates one and checks exactly one payload follows, then calls verify.
-  add_executable(leafos-as-text-tests tests/test_as_text_seam.c)
-  target_include_directories(leafos-as-text-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-as-text-tests PRIVATE leafos_core)
-  add_test(NAME as-text-parity
-    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-text.test.mjs")
-
-  # ── THE HISTORY PAGE-FACT HARNESS ──────────────────────────────────────
-  # The third front-end page, second with the page-fact shape. The native
-  # driver loads the COMMITTED synthetic user image with lk_user_load, drives
-  # lk_history_page_draw itself (two cursors: a top window and a scrolled one)
-  # and interprets its closed capture into line facts, exact RGBA, cursor and
-  # window facts, named strings, run intents and C coverage rows. The node row
-  # compiles the AS page, compares every op byte and frame hash, and mutates
-  # one packed fact to prove the seam is facts rather than frame bytes.
-  add_executable(leafos-as-history-tests tests/test_as_history.c)
-  target_include_directories(leafos-as-history-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_compile_definitions(leafos-as-history-tests PRIVATE
-    LEAFOS_FIXTURES_DIR_BUILD="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
-  )
-  target_link_libraries(leafos-as-history-tests PRIVATE leafos_core)
-  add_test(NAME as-history-parity
-    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-history.test.mjs")
-
-  # ── THE PLAYING PAGE-FACT HARNESS ───────────────────────────────────────
-  # The fourth front-end page, first with REAL cover art. The native driver
-  # generates the deterministic RGB222 cover, binds it through lk_cover_bind
-  # into a caller-owned resource store, drives lk_playing_draw itself and
-  # interprets its closed capture into page facts: tokens and alphas, the
-  # layer/finger gates, rim and sprite geometry, twelve exact lines, five KIN
-  # glyph strings, the LIKED pip and the state row with its C coverage rows.
-  # No RGB444 payload, opcode or frame byte crosses into the AS page. The node
-  # row compiles the module, compares every byte and calls the native verifier,
-  # which replays both streams with the same committed snapshot before hashing.
-  add_executable(leafos-as-playing-tests tests/test_as_playing.c)
-  target_include_directories(leafos-as-playing-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-as-playing-tests PRIVATE leafos_core)
-  add_test(NAME as-playing-parity
-    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-playing.test.mjs")
-
-  # ── THE HOME PAGE-FACT HARNESS ──────────────────────────────────────────
-  # The fifth front-end page, second with a bound cover and first with the
-  # six wedged ring sectors. The native driver binds the deterministic cover,
-  # fixes the modal gates, enables a non-zero ring_shadow, drives lk_home_draw
-  # and interprets its capture into wedge/spoke geometry, medallion facts and
-  # shadowed text rows with their run intents. The node row compiles the AS
-  # page, compares every byte and frame hash, then mutates one wedge fact.
-  add_executable(leafos-as-home-tests tests/test_as_home.c)
-  target_include_directories(leafos-as-home-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-as-home-tests PRIVATE leafos_core)
-  add_test(NAME as-home-parity
-    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-home.test.mjs")
-
-  # ── THE BROWSE PAGE-FACT HARNESS ─────────────────────────────────────────
-  # The sixth and last front-end page, third with real art. The native driver
-  # mounts the PINNED catalog pack, binds the same face/atlas as test_pack_bind,
-  # drives lk_browse_page_draw itself and interprets its capture into the ten
-  # side-cover image/reflection facts, the dim ground ellipse, the medallion
-  # footprint and centre foot, plus any caption and rect facts. The node row
-  # compiles the AS page, compares every byte and frame hash, and mutates one
-  # packed image flag to show exactly its payload follows. No C page or pin
-  # moves: the real page is the oracle.
-  add_executable(leafos-as-browse-tests tests/test_as_browse.c)
-  target_include_directories(leafos-as-browse-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/fonts/ppneuemontreal-book"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
-  )
-  target_compile_definitions(leafos-as-browse-tests PRIVATE
-    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-as-browse-tests PRIVATE leafos_core)
-  add_test(NAME as-browse-parity
-    COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/leafos-as-browse.test.mjs")
+  # The six C/AS page-parity harnesses were retired with the C pages. The
+  # live World runtime is proven by tests/leafos-as-world.test.mjs and the
+  # replay door by tests/leafos-replay-export.test.mjs.
 
   # ── ONE LIKED, NOT TWO (v0.16.1) ────────────────────────────────────────
   # The PLAYING hold and the PLAYLIST screen's LIKED row used to count two

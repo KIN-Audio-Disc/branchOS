@@ -1,14 +1,14 @@
 /* draw.c — the frame bracket (LEAFOS S2).
  *
- * lk_draw resets the per-frame counters, calls the page's one `draw` hook,
- * closes the sketch segment the page left open, and writes the panel once.
- * The frame's ORDER lives in the six pages (docs/SCREEN.md); the cover and
- * medallion pixel work lives in src/components/medallion.c. Alpha never
- * survives quantise — it is resolved in work by construction.
+ * lk_draw resets the per-frame counters, then has no C page to call: the six
+ * pages and their table hook were retired after the AS World cutover. Host
+ * builds compile the frame-proof seam so the committed C-frame gates still
+ * measure the same pixels; the shipped core accepts ops through
+ * lk_sketch_replay / lk_wasm_replay_ops. Alpha never survives quantise.
  */
 #include "leafos_core.h"
 
-#include "layout.h" /* lk_screen_draw_whole — the page table's `draw` seam */
+#include "layout.h" /* the host-only frame-proof seam, when compiled in */
 #include "leafos_sketch.h" /* lk_sketch_flush: the segment a page left open */
 
 /* The arena's whole claim as one compile-time fact: lk_core plus the two
@@ -36,12 +36,13 @@ void lk_draw(lk_core *c) {
   c_dirty_reset(&c->cc);
   (void)lk_sketch_text_reset(c);
 
-  /* The page's whole frame, then one flush. A page may flush mid-picture on
-   * purpose; closing an already-empty segment is a no-op (src/sketch.c).
-   * lk_screen_draw_whole (src/layers.c) reads the table's one row, so an id
-   * with no row draws nothing instead of crashing. */
-  if (lk_screen_draw_whole(c) != 0)
+  /* No C page in the shipped core. A host build that opts into the frame
+   * proof composes the retired frame through frame_proof.c and flushes its
+   * segment here; an unknown id is refused with no pixels touched. */
+#ifdef LEAFOS_HOST_FRAME_PROOF
+  if (lk_frame_proof_draw(c) != 0)
     (void)lk_sketch_flush(c);
+#endif
 
   /* Dither 0: art blits pre-quantize with the ordered dither, so exact levels
    * pass through and ring/text/chrome snap crisp. reg.tokens.dither is

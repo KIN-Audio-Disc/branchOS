@@ -8,12 +8,6 @@
  */
 import { OpWriter, frameChecksum, HEADER_BYTES, OP_END_FRAME } from "./wire";
 import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "./graphics";
-import { PlaylistInput, drawPlaylist, INPUT_MAGIC as PLAYLIST_MAGIC } from "./screens/playlist";
-import { SettingsInput, drawSettings, SETTINGS_MAGIC } from "./screens/settings";
-import { HistoryInput, drawHistory, HISTORY_MAGIC } from "./screens/history";
-import { PlayingInput, drawPlaying, PLAYING_MAGIC } from "./screens/playing";
-import { HomeInput, drawHome, HOME_MAGIC } from "./screens/home";
-import { BrowseInput, drawBrowse, BROWSE_MAGIC } from "./screens/browse";
 import { World, WORLD_BYTES } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 
@@ -79,12 +73,6 @@ class PageWriter extends OpWriter {
 const writer = new PageWriter(frameBytes, opsBytes);
 const diffs = new StyleDiffStack(diffKeys, diffPrev, diffBase, diffParents);
 const graphics = new Graphics(writer, diffs, shapeBytes);
-const playlist = new PlaylistInput();
-const settings = new SettingsInput();
-const history = new HistoryInput();
-const playing = new PlayingInput();
-const home = new HomeInput();
-const browse = new BrowseInput();
 const liveWorld = new World();
 const router = new KestrelRouter();
 const presentation = new PresentationLoop(router);
@@ -115,52 +103,15 @@ function beginFrame(): void {
   writer.begin();
 }
 
-/* The playlist shim keeps its name and its one-page contract. */
+/* The capture-derived page doors remain in the export surface for ABI
+ * stability, but the C pages and their AS ports were retired. They refuse by
+ * name; only drawWorld/present draw. */
 export function draw(len: i32): i32 {
-  if (len < 0 || len > INPUT_CAP) return -2;
-  beginFrame();
-  if (!playlist.parse(inputBytes, len)) return -1;
-  drawPlaylist(graphics, playlist);
-  return writer.outLen;
+  return len < 0 || len > INPUT_CAP ? -2 : -1;
 }
 
-/* Generic page dispatch: the packed input's magic names the page. Unrecognised
- * magic is a refusal, never a best guess at another screen's fields. */
 export function drawPage(len: i32): i32 {
-  if (len < 0 || len > INPUT_CAP) return -2;
-  beginFrame();
-  const magic: i32 = len > 0 ? <i32>inputBytes[0] : -1;
-  if (magic == <i32>PLAYLIST_MAGIC) {
-    if (!playlist.parse(inputBytes, len)) return -1;
-    drawPlaylist(graphics, playlist);
-    return writer.outLen;
-  }
-  if (magic == <i32>SETTINGS_MAGIC) {
-    if (!settings.parse(inputBytes, len)) return -1;
-    drawSettings(graphics, settings);
-    return writer.outLen;
-  }
-  if (magic == <i32>HISTORY_MAGIC) {
-    if (!history.parse(inputBytes, len)) return -1;
-    drawHistory(graphics, history);
-    return writer.outLen;
-  }
-  if (magic == <i32>PLAYING_MAGIC) {
-    if (!playing.parse(inputBytes, len)) return -1;
-    drawPlaying(graphics, playing);
-    return writer.outLen;
-  }
-  if (magic == <i32>HOME_MAGIC) {
-    if (!home.parse(inputBytes, len)) return -1;
-    drawHome(graphics, home);
-    return writer.outLen;
-  }
-  if (magic == <i32>BROWSE_MAGIC) {
-    if (!browse.parse(inputBytes, len)) return -1;
-    drawBrowse(graphics, browse);
-    return writer.outLen;
-  }
-  return -1;
+  return len < 0 || len > INPUT_CAP ? -2 : -1;
 }
 
 /* Parse a host-written World block and present it on that block's logical

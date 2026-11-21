@@ -382,12 +382,14 @@ target front end is one AssemblyScript creative template in that glue ring:
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.
 
-Today's `as/screens/<name>` pages prove that each screen's picture can be
-expressed by ops byte-for-byte. The template replaces capture-derived facts
-with a live `World` provider and component state; it must still emit only
-`ops.json` ops into the single gyrfalcon rasteriser. The website's `/kin` host
-is the first place to run it because it instantiates Wasm natively. Device
-WAMR remains a separate decision; 30 Hz presentation is already recorded.
+The six `as/screens/<name>` ports and their C page oracles were the
+compatibility proof during the transition and have now been RETIRED. The
+template is the only sketch path: a live `World` provider and component state
+emit only `ops.json` ops into the single gyrfalcon rasteriser. `/kin` runs the
+module natively and replays its ops through `lk_wasm_replay_ops`; the device
+runs the same module under pinned WAMR and replays through `lk_sketch_replay`.
+Host-only retired painters in `src/screens/frame_proof.c` keep the committed
+frame goldens reproducible without shipping a C page in the core.
 
 ### Implemented seam
 

@@ -73,6 +73,9 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
 
   const x = (await WebAssembly.instantiate(coreModule, {})).exports;
   assert.equal(x.lk_wasm_init(), 1, "the core initialised");
+  /* Give the panel a known non-AS baseline; the C page proof no longer runs
+   * in the wasm build after the C-page retirement. */
+  assert.equal(x.lk_wasm_color_scene(0), 0, "a colour scene established the baseline");
   const before = hash(x);
   const ptr = x.lk_wasm_heap_base() >>> 0;
   assert.ok(ptr > 0, "the heap base is a usable linear-memory offset");

@@ -1,9 +1,8 @@
-/* layers.c — the page table's fact readers and the whole-frame seam.
+/* layers.c — the screen table's fact readers.
  *
- * What a screen IS lives in src/screens/table.h; its body and the frame's
- * order live in src/screens/<dir>/page.c (docs/SCREEN.md). The centre composer
- * lives in src/components/medallion.c; src/draw.c is the bracket around the
- * seam at the bottom of this file. Nothing here names a screen or paints a
+ * What a screen IS lives in src/screens/table.h (docs/SCREEN.md). The six C
+ * pages and their draw hooks are retired; the shipped frame comes from AS
+ * World ops through lk_sketch_replay. Nothing here names a screen or paints a
  * pixel: a seventh screen is one row in the table, not an edit here.
  */
 #include "leafos_core.h"
@@ -86,20 +85,4 @@ int32_t lk_screen_cursor(const lk_core *c) {
   if (p != 0 && p->cursor != 0)
     return p->cursor(c);
   return c->selection;
-}
-
-/* `draw` is the row's only frame slot: this seam runs it and reports whether
- * the row had one. 1 = the hook ran (possibly to no visible effect); 0 = no
- * row or no hook, so the screen draws nothing. The flush stays in draw.c's
- * bracket, so a page cannot leave ops unexecuted. `lk_page` is the table's
- * one reader: lk_draw cannot read page->draw without a second table. */
-int lk_screen_draw_whole(lk_core *c) {
-  const lk_screen_page *page;
-  if (c == 0)
-    return 0;
-  page = lk_page(c->screen);
-  if (page == 0 || page->draw == 0)
-    return 0;
-  page->draw(c);
-  return 1;
 }
