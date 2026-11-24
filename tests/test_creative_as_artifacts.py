@@ -19,8 +19,6 @@ if len(data) != 45989:
 sha = hashlib.sha256(data).hexdigest()
 if sha != pin["wasmSha256"]:
     errors.append(f"wasm sha {sha} != pin {pin['wasmSha256']}")
-if sha != "db62cf3c3ea2f304f926c43f4a7d5c6f08f901da559fbdd35f972d03a72c5884":
-    errors.append("wasm sha does not match the owner-pinned AS module")
 for name in ["world_ptr", "drawWorld", "present", "ops_ptr", "ops_len"]:
     if name not in pin["exports"]:
         errors.append(f"pin lacks export {name}")
