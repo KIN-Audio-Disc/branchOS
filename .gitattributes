@@ -1,5 +1,14 @@
 * text=auto eol=lf
 
+# Host scripts are CRLF in the working tree. These rules MUST stay above the
+# vendored -text rules below: gitattributes is last-match-wins, and a `.bat`
+# rule placed after `third_party/wamr/** -text` re-enables normalisation for
+# vendored batch files. On 2026-11-21 that turned 7 pinned WAMR blobs into
+# CRLF versions on the runner and left firmware-ci red while `make ci` was
+# green on a checkout made before the rule was added.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 # Vendored library pins are byte-verified (tools/check_pins.py hashes each
 # file's git blob sha against third_party/PINS.json), so git must not
 # normalise them: a CRLF-bearing file rewritten to LF on checkout would change
@@ -7,9 +16,6 @@
 third_party/leafos/** -text
 third_party/kin-engines/** -text
 third_party/wamr/** -text
-
-*.bat text eol=crlf
-*.cmd text eol=crlf
 
 *.a binary
 *.bin binary
