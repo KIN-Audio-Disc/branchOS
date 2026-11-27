@@ -5,6 +5,10 @@ on:
     # dev-* tags have their own software-only lane (dev-ci.yml). Without this
     # filter one tag starts BOTH workflows: the full firmware gate and the
     # fast snapshot check, paying the Arm toolchain download twice.
+    # `branches` must be explicit: with only tags-ignore, GitHub excludes
+    # branch pushes as well, so a green desk gate never reaches the runner.
+    branches:
+      - main
     tags-ignore:
       - 'dev-*'
   pull_request:
