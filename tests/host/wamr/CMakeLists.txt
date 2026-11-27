@@ -10,7 +10,11 @@ if(APPLE AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64|ARM64")
 else()
     set(WAMR_BUILD_TARGET "X86_64")
 endif()
-set(WAMR_BUILD_PLATFORM "${CMAKE_HOST_SYSTEM_NAME}")
+# Upstream's vendored platform directories are lowercase. Passing CMake's
+# raw system name works on a case-insensitive macOS desk ("Darwin" finds
+# "darwin"), but a Linux runner is case-sensitive and "Linux" finds nothing.
+# Lowercase here, as upstream's own CMakeLists.txt does.
+string(TOLOWER "${CMAKE_HOST_SYSTEM_NAME}" WAMR_BUILD_PLATFORM)
 set(WAMR_BUILD_INTERP 1)
 set(WAMR_BUILD_FAST_INTERP 1)
 set(WAMR_BUILD_AOT 0)
