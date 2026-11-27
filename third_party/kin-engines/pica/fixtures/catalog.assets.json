@@ -184,9 +184,9 @@
   ],
   "art": [
     {
-      "id": 1180812555,
-      "sha256": "4661c50b8c304082fc20f05949eb0018b045da57012b518f87bf8490e6da2a16",
-      "key": "art/4661c50b8c304082fc20f05949eb0018b045da57012b518f87bf8490e6da2a16.rgb444",
+      "id": 1313350163,
+      "sha256": "4e48221341a5a52bead5c5bb76ea6a3a8b60d28abb9b1d6117e0245d219ac915",
+      "key": "art/4e48221341a5a52bead5c5bb76ea6a3a8b60d28abb9b1d6117e0245d219ac915.rgb444",
       "bytes": 61952,
       "release": "A Love Supreme",
       "release_id": 1,
@@ -200,9 +200,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3898339300,
-      "sha256": "e85befe448d120470a605111dc0d6991f2626bdb636fd7985064097ff12a2688",
-      "key": "art/e85befe448d120470a605111dc0d6991f2626bdb636fd7985064097ff12a2688.rgb444",
+      "id": 51641748,
+      "sha256": "0313fd9493208d4ffa7101e1fee354b61b393cbd5744ce1c8dfa5176a937e0c2",
+      "key": "art/0313fd9493208d4ffa7101e1fee354b61b393cbd5744ce1c8dfa5176a937e0c2.rgb444",
       "bytes": 5408,
       "release": "A Love Supreme",
       "release_id": 1,
@@ -216,9 +216,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 4015854545,
-      "sha256": "ef5d13d162476dc6bb9195255c7c05f8f52eabb9d9eefdb75002e6083a9b5230",
-      "key": "art/ef5d13d162476dc6bb9195255c7c05f8f52eabb9d9eefdb75002e6083a9b5230.rgb444",
+      "id": 2445397227,
+      "sha256": "91c1cceb3730b658cf39111b20a80316bc7b2b2dc32d9ddb69b693f2a5dbb38b",
+      "key": "art/91c1cceb3730b658cf39111b20a80316bc7b2b2dc32d9ddb69b693f2a5dbb38b.rgb444",
       "bytes": 61952,
       "release": "Bitches Brew",
       "release_id": 3,
@@ -232,9 +232,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3382161779,
-      "sha256": "c997b17335c6df5de179be330f8e1d9fa653bbfe2825a0dc10381404c494a1e2",
-      "key": "art/c997b17335c6df5de179be330f8e1d9fa653bbfe2825a0dc10381404c494a1e2.rgb444",
+      "id": 820239988,
+      "sha256": "30e3de74031b5f0fc730d2f3b18f679750185addc941308c491dca726a23cdc1",
+      "key": "art/30e3de74031b5f0fc730d2f3b18f679750185addc941308c491dca726a23cdc1.rgb444",
       "bytes": 5408,
       "release": "Bitches Brew",
       "release_id": 3,
@@ -248,9 +248,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 2339542892,
-      "sha256": "8b72976c33adf6a40b088630f72646da887451d9c42654433e10327d2512b0ca",
-      "key": "art/8b72976c33adf6a40b088630f72646da887451d9c42654433e10327d2512b0ca.rgb444",
+      "id": 1996725767,
+      "sha256": "77039e07ebdd11d7728745df97c1604c9765956d2a2e87e9b8aca1d5fd4148ef",
+      "key": "art/77039e07ebdd11d7728745df97c1604c9765956d2a2e87e9b8aca1d5fd4148ef.rgb444",
       "bytes": 61952,
       "release": "Dummy",
       "release_id": 6,
@@ -264,9 +264,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3260833309,
-      "sha256": "c25c5e1d47176360a1a7efb054cc26d727c4a65dfef08cd3268ae80d4acc140d",
-      "key": "art/c25c5e1d47176360a1a7efb054cc26d727c4a65dfef08cd3268ae80d4acc140d.rgb444",
+      "id": 1438003706,
+      "sha256": "55b631fab5c58a34ca436cc4686448102f0609826600c544927e39e7ae335c92",
+      "key": "art/55b631fab5c58a34ca436cc4686448102f0609826600c544927e39e7ae335c92.rgb444",
       "bytes": 5408,
       "release": "Dummy",
       "release_id": 6,
@@ -280,9 +280,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 2947668607,
-      "sha256": "afb1da7ffe525edb7fa14948bbc01c779adae655f26cb692c78f3ee08befe10f",
-      "key": "art/afb1da7ffe525edb7fa14948bbc01c779adae655f26cb692c78f3ee08befe10f.rgb444",
+      "id": 685097232,
+      "sha256": "28d5c110ec74d51a3979daeebd9d494389c6bf8282520bc24b5271ddd1dd1326",
+      "key": "art/28d5c110ec74d51a3979daeebd9d494389c6bf8282520bc24b5271ddd1dd1326.rgb444",
       "bytes": 61952,
       "release": "Innervisions",
       "release_id": 9,
@@ -296,9 +296,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3714591966,
-      "sha256": "dd682cde90057f98640976b4a24db7823ae2fe8b7ac1ec277247d88a94cbb20f",
-      "key": "art/dd682cde90057f98640976b4a24db7823ae2fe8b7ac1ec277247d88a94cbb20f.rgb444",
+      "id": 1375840890,
+      "sha256": "5201aa7ac0abfbcd380f194f1ec884680919b4fb50bc69faef756fb78817c546",
+      "key": "art/5201aa7ac0abfbcd380f194f1ec884680919b4fb50bc69faef756fb78817c546.rgb444",
       "bytes": 5408,
       "release": "Innervisions",
       "release_id": 9,
@@ -312,9 +312,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 1563448791,
-      "sha256": "5d3055d7ad9330a8c7b42c89f0f8ff18564b79f41da04a74135f811ba9c7ce49",
-      "key": "art/5d3055d7ad9330a8c7b42c89f0f8ff18564b79f41da04a74135f811ba9c7ce49.rgb444",
+      "id": 463861630,
+      "sha256": "1ba5f77e37680974cc694baa07d055dde1b7a1608e21666d8cd9f2459ef23ec4",
+      "key": "art/1ba5f77e37680974cc694baa07d055dde1b7a1608e21666d8cd9f2459ef23ec4.rgb444",
       "bytes": 61952,
       "release": "London Calling",
       "release_id": 11,
@@ -328,9 +328,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 3132858990,
-      "sha256": "babba26e07c90137593cee0e83d5741fcfe29512fc43538fe1c2485b25ae8609",
-      "key": "art/babba26e07c90137593cee0e83d5741fcfe29512fc43538fe1c2485b25ae8609.rgb444",
+      "id": 305592776,
+      "sha256": "1236f9c8af19e70575782f14d06d82d148d1574e7a5dbc4fde21da0b04cc8ed0",
+      "key": "art/1236f9c8af19e70575782f14d06d82d148d1574e7a5dbc4fde21da0b04cc8ed0.rgb444",
       "bytes": 5408,
       "release": "London Calling",
       "release_id": 11,
@@ -344,9 +344,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 694783282,
-      "sha256": "29698d32d6404e3df39b9608db4a9eb450350bf8887fa6bdabe47530e345dcf2",
-      "key": "art/29698d32d6404e3df39b9608db4a9eb450350bf8887fa6bdabe47530e345dcf2.rgb444",
+      "id": 696294365,
+      "sha256": "29809bdd12ca1294df801800909ff482bcac02fa05b9bef71cec2100d690d660",
+      "key": "art/29809bdd12ca1294df801800909ff482bcac02fa05b9bef71cec2100d690d660.rgb444",
       "bytes": 61952,
       "release": "OK Computer",
       "release_id": 13,
@@ -360,9 +360,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 4218060207,
-      "sha256": "fb6a7daf37562809c73508df297f338d1ce39f6ecf7fdd26b82a1f993df8bdaf",
-      "key": "art/fb6a7daf37562809c73508df297f338d1ce39f6ecf7fdd26b82a1f993df8bdaf.rgb444",
+      "id": 4105140585,
+      "sha256": "f4af7969b25219ebe01d91156902ccd7cfaaec84eeb2d41011cdd2ac5795d809",
+      "key": "art/f4af7969b25219ebe01d91156902ccd7cfaaec84eeb2d41011cdd2ac5795d809.rgb444",
       "bytes": 5408,
       "release": "OK Computer",
       "release_id": 13,
@@ -376,9 +376,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 1479817940,
-      "sha256": "58343ad46022e5125ee961b4f10098ce49088d1bdc79cd96991735f5cbca455a",
-      "key": "art/58343ad46022e5125ee961b4f10098ce49088d1bdc79cd96991735f5cbca455a.rgb444",
+      "id": 4176993596,
+      "sha256": "f8f7dd3c34e1cfc12d28d608af84a0cc2b5ab2114ce387d441ba194c5a7f81bc",
+      "key": "art/f8f7dd3c34e1cfc12d28d608af84a0cc2b5ab2114ce387d441ba194c5a7f81bc.rgb444",
       "bytes": 61952,
       "release": "Remain In Light",
       "release_id": 15,
@@ -392,9 +392,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 2749206688,
-      "sha256": "a3dd90a0cfad8836014dd2087e05b6112ca61386045773849c8637d1c9494076",
-      "key": "art/a3dd90a0cfad8836014dd2087e05b6112ca61386045773849c8637d1c9494076.rgb444",
+      "id": 2231270660,
+      "sha256": "84fe7d04da7f2ec89fd80c806e45649225bb820d41875a06ef735f1d164aff2d",
+      "key": "art/84fe7d04da7f2ec89fd80c806e45649225bb820d41875a06ef735f1d164aff2d.rgb444",
       "bytes": 5408,
       "release": "Remain In Light",
       "release_id": 15,
@@ -408,9 +408,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 4256558062,
-      "sha256": "fdb5ebee6c58c68d2769d498c59242fe549e1b33dbd703de8c4a88d5a7182be8",
-      "key": "art/fdb5ebee6c58c68d2769d498c59242fe549e1b33dbd703de8c4a88d5a7182be8.rgb444",
+      "id": 3820057563,
+      "sha256": "e3b173dbd52301e5bac7da0af1cbe7d784854b5c874a88d40839351841603b26",
+      "key": "art/e3b173dbd52301e5bac7da0af1cbe7d784854b5c874a88d40839351841603b26.rgb444",
       "bytes": 61952,
       "release": "Rumours",
       "release_id": 16,
@@ -424,9 +424,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 4229712334,
-      "sha256": "fc1c49ce519581a66afc6a517331c049562ec5e258d5a459150e1526676632e8",
-      "key": "art/fc1c49ce519581a66afc6a517331c049562ec5e258d5a459150e1526676632e8.rgb444",
+      "id": 1145870121,
+      "sha256": "444c97299f36f87e560c6f4355a10d840751412791fa5cfb86ba79be882eab8c",
+      "key": "art/444c97299f36f87e560c6f4355a10d840751412791fa5cfb86ba79be882eab8c.rgb444",
       "bytes": 5408,
       "release": "Rumours",
       "release_id": 16,
@@ -440,9 +440,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 2543591636,
-      "sha256": "979c20d44564f4c7aac6a8939dba20fe3e12309ec7da53ad801798ec733b7cda",
-      "key": "art/979c20d44564f4c7aac6a8939dba20fe3e12309ec7da53ad801798ec733b7cda.rgb444",
+      "id": 3020077930,
+      "sha256": "b402bb6a7164a8e51043118bff123dd9af06510021753ef02a4eba1f4b5ae3b5",
+      "key": "art/b402bb6a7164a8e51043118bff123dd9af06510021753ef02a4eba1f4b5ae3b5.rgb444",
       "bytes": 61952,
       "release": "The Low End Theory",
       "release_id": 18,
@@ -456,9 +456,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 494799320,
-      "sha256": "1d7e09d80673bef5434cb89b7a5314848008a1482be9d7a657a2fdcf11ff1598",
-      "key": "art/1d7e09d80673bef5434cb89b7a5314848008a1482be9d7a657a2fdcf11ff1598.rgb444",
+      "id": 3684841213,
+      "sha256": "dba236fda527fd97386a349634765bf17b066bb245b32daa071c1e44ded86f1f",
+      "key": "art/dba236fda527fd97386a349634765bf17b066bb245b32daa071c1e44ded86f1f.rgb444",
       "bytes": 5408,
       "release": "The Low End Theory",
       "release_id": 18,
@@ -472,9 +472,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 941278346,
-      "sha256": "381ac48a9709c8b043a1f987ca26216a23b62c65375c0a2fb7beb35fed6c772d",
-      "key": "art/381ac48a9709c8b043a1f987ca26216a23b62c65375c0a2fb7beb35fed6c772d.rgb444",
+      "id": 716976618,
+      "sha256": "2abc31eae47995e0cdfc0281f7e728e4d73a6f4519a5d8facd4a54ed7c741055",
+      "key": "art/2abc31eae47995e0cdfc0281f7e728e4d73a6f4519a5d8facd4a54ed7c741055.rgb444",
       "bytes": 61952,
       "release": "Vespertine",
       "release_id": 19,
@@ -488,9 +488,9 @@
       "resolved_via": "picapack cover_source: vendored JPEG decoded to RGB rows"
     },
     {
-      "id": 780242236,
-      "sha256": "2e818d3cca77ee56151c4b7130dae493367d25a065b2af80b161d487a2b708ed",
-      "key": "art/2e818d3cca77ee56151c4b7130dae493367d25a065b2af80b161d487a2b708ed.rgb444",
+      "id": 3588604676,
+      "sha256": "d5e5c3045a1c49ef290041aa0c61fb1451a1ab2bde2d8b42644689262682095a",
+      "key": "art/d5e5c3045a1c49ef290041aa0c61fb1451a1ab2bde2d8b42644689262682095a.rgb444",
       "bytes": 5408,
       "release": "Vespertine",
       "release_id": 19,

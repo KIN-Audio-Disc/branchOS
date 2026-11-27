@@ -1,0 +1,16 @@
+{
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.arguments": [
+    "--background-index",
+    "--compile-commands-dir=${workspaceFolder}/gyrfalcon/build/host-debug"
+  ],
+  "cmake.configureOnOpen": false,
+  "cmake.configurePreset": "host-debug",
+  "cmake.buildPreset": "host-debug",
+  "cmake.testPreset": "host-debug",
+  "editor.formatOnSave": true,
+  "files.associations": {
+    "*.yml": "yaml"
+  },
+  "python.defaultInterpreterPath": "/usr/bin/python3"
+}

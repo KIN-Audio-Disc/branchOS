@@ -7,11 +7,11 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.14.0`, commit `1e8093453f17b0aea2dbd2950eae48736b6a99d5` | 189 | `808e1d09eb3b412387e412ae4e4a2976f4beffd0e016f03331f75a5491ae3070` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `kdp-v0.0.1`, commit `31c188e449ef1c629e7ae0c5221562a0c99fb53c` | 442 | `bcbad5a286dde09821cad437d54ece5918fdd7ed53e7e8f5b5ec177d813f86a7` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `dev-2026-11-27-16`, commit `4dd16874220f69153b321d5873c56fdedda2ccb4` | 445 | `a89f63a3b0d0c3b346082d6cc67da2db1ee81fd882600591539083edb4f345a0` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 
-Tracked size: 35,273,801 bytes (33.64 MiB) — leafos 4,468,315, kin-engines
-10,312,483, wamr 20,493,003. `kin-engines` has eleven engine directories (`gyrfalcon`,
+Tracked size: 35,215,141 bytes (33.58 MiB) — leafos 4,468,315, kin-engines
+10,253,823, wamr 20,493,003. `kin-engines` has eleven engine directories (`gyrfalcon`,
 `nautilus`, `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`,
 `pica`, `arachnid`, and the new protocol engine `kdp`) and only some are
 reachable from leafos, but the whole *tracked* tree is well under the point

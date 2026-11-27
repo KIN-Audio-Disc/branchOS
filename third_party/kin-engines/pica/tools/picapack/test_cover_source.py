@@ -96,29 +96,23 @@ class CoverSourceTest(unittest.TestCase):
             picapack.cover_source("ab" * 32, 32)
         self.assertIn("no vendored JPEG", str(caught.exception))
 
-    # Pinned digests of cover_source(slug, 104), sha256 of the RGB
-    # bytes in row-major order. These are the INDEPENDENT golden for
-    # the decoder: they were validated against Pillow's libjpeg at
-    # authoring time (all ten masters: max per-channel diff 3/255,
-    # mean < 0.08, run 2026-11-15) and then committed as literals.
-    # test_pack.py's pixel oracle imports picapack.cover_source, so
-    # without this pin a decoder bug present when catalog.seed.pack
-    # was generated would be self-consistent and pass there; with it,
-    # any crop/channel/refinement change moves these digests and
-    # fails here even if test_pack passes. Regenerating them requires
-    # re-validating against an independent decoder, not just re-running
-    # the packer.
+    # Pinned digests of cover_source(slug, 104), sha256 of the RGB bytes in
+    # row-major order, re-derived from the declared Pillow/libjpeg version in
+    # requirements.txt. They pin the crop/resample step independently of the
+    # packer: any change to the chain moves these digests even if the pack
+    # still looks plausible. Regenerate only by re-deriving from that pinned
+    # decoder, never by copying the packer's own output.
     PINNED_104 = {
-        "a-love-supreme": "12d93da78f3bd5ac9c7e3bdde3867ef1165757bb255a82aae34e4300780a3846",
-        "bitches-brew": "062b3b713d39cff014ba3f1eea00627d1f946e00981d8f82e59d9f4833e20ff8",
-        "dummy": "b8ec193416c2a84bf4201c5774602853c20492f0e1de69b54d88ef749c794d91",
-        "innervisions": "eee0ea4db850a67143f66f84e0d9144a15434ee97e0707ee867615d1a7e2251e",
-        "london-calling": "17b98cadeca1e2f299c82700e86a1858970906fef5100036d60d6a4b914ebb6d",
-        "ok-computer": "bf3d67101db1757bee5f025940da9aca52c445db1020961ac26640f69ce0ebea",
-        "remain-in-light": "4f7d4258bb5ad43d6e9ba51f132a26df8167a165373d0675ed6964637b38e717",
-        "rumours": "8b42300a194549909cbd5c7245c6c61f2bca00b9388bdc3453da31951ad4ab6a",
-        "the-low-end-theory": "cc67da1a1a654a1c28c2dc3773054a69bdaf4fce9c76eb022aca8c8f82656d77",
-        "vespertine": "fefa81f85601232950aede88c8a06845b45993374a4771d8ec839cda4849530c",
+        "a-love-supreme": "8cf74a19e7137b21ccfed18a481407ddfb122252e02f71f882b447ecb28a48fc",
+        "bitches-brew": "2950fe448f439355c3bfe80032b32b52fba3ef85e6c50e0efd47773d153f1f01",
+        "dummy": "5d1634783625da6f37d5ed2a4d6e01547f7ed542539273b59da57436364f9348",
+        "innervisions": "5ddff2d3c0e0756e6186b8d216eda77a138e1b9b17e3a69bbe8073cee07d33be",
+        "london-calling": "ea4901c3eca300459dba2c020f78ee10f4403a568ddd4e5b504c7f5227351dc7",
+        "ok-computer": "c6b4cc819f99ce7916ae2d4adfdb0f13458451afd921ef2b38a4d24fe6a6146f",
+        "remain-in-light": "37b5f782abd86542f6b795adf4635746b0297f05fe906fec2fed65e105a333c9",
+        "rumours": "43ea9224ae6cbc7cddca5b456c4c3fb89fab1c854e3ddda6e6b4157e2d74ee8d",
+        "the-low-end-theory": "a0ba88b6c22e365542b914db647da026c93c64d6c531ad4ca6c020774c66ba50",
+        "vespertine": "0dc53b192a81dd20b4610e615a00dec0131bca40cae7720a155c2f864926f456",
     }
 
     def test_cover_source_output_is_pinned(self):
@@ -128,37 +122,6 @@ class CoverSourceTest(unittest.TestCase):
                 bytes(v for row in rows for px in row for v in px)
             ).hexdigest()
             self.assertEqual(got, want, slug)
-
-    def test_pure_decoder_matches_pillow_when_available(self):
-        # Pillow is an external oracle here (libjpeg), never the
-        # production path: picapack._decode_jpeg is always pure, so
-        # this test must call PIL directly, not picapack._decode_jpeg.
-        try:
-            from PIL import Image
-            import io
-        except ImportError:
-            self.skipTest("Pillow not available")
-        with open(os.path.join(COVER_DIR, "dummy.jpg"), "rb") as fh:
-            data = fh.read()
-        pure = picapack._decode_jpeg_pure(data)
-        im = Image.open(io.BytesIO(data)).convert("RGB")
-        w, h = im.size
-        px = im.load()
-        via_pillow = [[px[x, y] for x in range(w)] for y in range(h)]
-        self.assertEqual((len(pure), len(pure[0])),
-                         (len(via_pillow), len(via_pillow[0])))
-        max_diff = 0
-        total = 0
-        n = 0
-        for y in range(len(pure)):
-            for x in range(len(pure[0])):
-                for c in range(3):
-                    d = abs(pure[y][x][c] - via_pillow[y][x][c])
-                    max_diff = max(max_diff, d)
-                    total += d
-                    n += 1
-        self.assertLessEqual(max_diff, 3)
-        self.assertLess(total / n, 0.5)
 
 
 if __name__ == "__main__":

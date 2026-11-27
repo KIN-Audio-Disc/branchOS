@@ -28,6 +28,11 @@
             "displayName": "Run every engine's own CTest suite",
             "configurePreset": "host-debug",
             "output": { "outputOnFailure": true }
+        },
+        {
+            "name": "host-debug",
+            "inherits": "host-tests",
+            "displayName": "Run every engine's own CTest suite (host-debug alias)"
         }
     ]
 }

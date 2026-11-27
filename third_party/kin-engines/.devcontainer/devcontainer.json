@@ -1,0 +1,18 @@
+{
+  "name": "kin-engines (host-debug)",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "runArgs": [
+    "--platform=linux/amd64"
+  ],
+  "postCreateCommand": "cmake --preset host-debug",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cmake-tools"
+      ]
+    }
+  }
+}

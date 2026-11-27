@@ -53,7 +53,7 @@ commands that reproduce the section table, and `shasum -a 256` the digest).
 
 ```
 fixtures/catalog.seed.pack        676,888 B
-sha256 (the pack)                 59a9af3d6270d9ff57f4772db08285496f682572b465cb690d80ee4b734ea29c
+sha256 (the pack)                 0220035df81bf2a1f3c526fd5fc1de9af76bf329525cec425ba5f4336b490b4a
 records                           10
 releases with art                 10   (10 MEDALLIONs + 10 TILEs = 20 artefacts)
 header                            48 B
@@ -740,7 +740,7 @@ Shipped ten-song golden (what is committed today):
   `tests/test_audio_authoring.py::test_committed_master_equals_the_pipeline`
   runs it, with the download's effect replayed from
   `fixtures/audio/provenance.json` (the only step that needs the network).
-- `sha256 59a9af3d6270d9ff57f4772db08285496f682572b465cb690d80ee4b734ea29c`
+- `sha256 0220035df81bf2a1f3c526fd5fc1de9af76bf329525cec425ba5f4336b490b4a`
   for the pack, identical from independent packs, and
   `picapack check fixtures/catalog.seed.jsonl fixtures/catalog.seed.pack`
   reproduces the committed **676,888 bytes** byte for byte.
@@ -960,13 +960,12 @@ Consequences, all of them deliberate:
   detail the medallion exists to show) and because it would make the second
   size a lie about its own resolution.
 
-The pipeline is `art_payload()` in `tools/picapack/picapack.py`: integer-only,
-no float, no RNG, no clock, no image decoder. Stage 1 is the stand-in source
-generator (`cover_source`, reading the release's 32-byte content address —
-every cover asset in this tree is a 0-byte stand-in, §12.5, "Covers"); stage 2
-is the exact-integer box downscale; stage 3 is `(v * 15 + 127) // 255` per
-channel. When real cover binaries are vendored, stage 1 is the only stage that
-changes, and the wire does not move.
+The pipeline is `art_payload()` in `tools/picapack/picapack.py`: stage 1 decodes
+the vendored JPEG with declared Pillow/libjpeg (`requirements.txt`); stages 2
+and 3 are integer-only — exact box downscale and `(v * 15 + 127) // 255` per
+channel, no float, no RNG, no clock. The decoder version is pinned, so the
+committed art bytes are re-derivable; changing it is a deliberate re-baseline
+of `catalog.seed.pack` and the published art files.
 
 Determinism: the whole pipeline is a pure function of the 32-byte hash, the
 entry order is `release_id` ascending, and within an entry the kinds are
@@ -1048,7 +1047,7 @@ pica pack section sizes (bytes):
 - The audio itself is NOT here: 10 assets, 56.7 MB, referenced by content
   address (`audio/<sha256>.mp3`) and never inlined. The pack pays 14 B per
   record to name the id and nothing for the bytes.
-- `sha256 59a9af3d6270d9ff57f4772db08285496f682572b465cb690d80ee4b734ea29c`
+- `sha256 0220035df81bf2a1f3c526fd5fc1de9af76bf329525cec425ba5f4336b490b4a`
   — identical from independent packs (two `picapack` runs on the JSONL in
   `tests/test_pack.py` plus the committed file, so three hashes; and the
   `--check` path re-derives it).

@@ -116,8 +116,11 @@ in its own build tree (a gate runner, not a superbuild — see
 [`docs/CI.md`](docs/CI.md) §2):
 
 ```bash
-cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests
+cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-debug
 ```
+
+A dev container with the same CMake/Ninja/clang toolchain is in `.devcontainer/`;
+its VS Code tasks run the three commands above.
 
 An engine on its own, with its own presets:
 

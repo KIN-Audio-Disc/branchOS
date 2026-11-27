@@ -75,16 +75,14 @@ AUDIO_FIXTURE_RATE = 44100  # bare Hz, never kHz
 
 # cover_source is a JPEG decoder (picapack.cover_source): it decodes
 # the vendored bytes keyed by sha256. It is imported, not reimplemented
-# here — a second JPEG decoder in this file would be a same-author
-# copy, not an independent oracle, and 400 lines of duplicated entropy
-# code would drift. The independence that matters for the dither gate
-# is in box_downscale + quantise444 below, which ARE reimplemented
-# here (see the header comment). The decoder is pinned independently
-# by tools/picapack/test_cover_source.py: PINNED_104 digests for all
-# ten masters (validated against Pillow's libjpeg at authoring time)
-# plus, below, SeededArtTest's comparison of a repack against the
-# committed catalog.seed.pack — so a decoder change fails there even
-# though this file's pixel oracle shares the decoder.
+# here — a second JPEG decoder would be a same-author copy, not an
+# independent oracle. The independence that matters for the dither gate
+# is in box_downscale + quantise444 below, which ARE reimplemented here
+# (see the header comment). The declared libjpeg decoder is pinned by
+# tools/picapack/test_cover_source.py's PINNED_104 digests for all ten
+# masters, plus SeededArtTest's comparison of a repack against the
+# committed catalog.seed.pack — so a decoder change fails even though
+# this file's pixel oracle shares the decoder.
 import importlib.util as _ilu
 
 

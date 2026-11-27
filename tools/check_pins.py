@@ -83,18 +83,15 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="31c188e449ef1c629e7ae0c5221562a0c99fb53c",
-        tag="kdp-v0.0.1",
+        commit="4dd16874220f69153b321d5873c56fdedda2ccb4",
+        tag="dev-2026-11-27-16",
         vendored="third_party/kin-engines",
         tag_note=(
-            "kdp-v0.0.1 is the annotated tag on this commit and is published "
-            "to origin. It introduces the kdp/ protocol engine: the op table "
-            "authority moves to kdp/ops/ops.json, gyrfalcon/ops/* stays a "
-            "byte-identical compatibility mirror, and the frame codec reads "
-            "header flags bit 0 to select the generated u8 extension-length "
-            "walk for 0xC0+ ops. The wire version stays 2 and the core "
-            "0x00-0xBF payloads and vectors are unchanged. See "
-            "docs/KDP_V0.0.1_ADR.md in the source tree"
+            "Dev tag, not a release: kdp-v0.0.1 stays on the published commit. "
+            "This pin changes only cover-art authoring — libjpeg through "
+            "declared Pillow replaces the pure-Python decoder, re-deriving "
+            "catalog.seed.pack and the art fixtures. The wire stays KDP v2 "
+            "with the same op table and vector semantics."
         ),
     ),
     Pin(
