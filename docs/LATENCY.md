@@ -5,36 +5,39 @@ Goal: lowest achievable *perceived* latency on three paths — input→display
 document records the budget, the levers, and the decision taken 2026-08-14.
 
 **The master clock is the 33 ms frame tick.** `DISPLAY_TARGET_FPS 30U`
-(`src/display_service.h:14`) → `UI_FRAME_PERIOD_MS` → a FreeRTOS software timer
-(`g_frame_timer`, `frame_timer_callback` → `vTaskNotifyGiveFromISR`
-`src/app_runtime.c`) that wakes `display_task` (priority 5). Every visual
-update is quantised to that tick, so it dominates input→display latency and
-sets the floor on mirror latency.
+(`src/display_service.h:14`) → `UI_FRAME_PERIOD_MS` in
+`src/creative_runtime.c:36`; its `ui_task` (priority 3, `:62`) calls
+`ui_source_tick(frame_number)` then `vTaskDelayUntil(..., UI_FRAME_PERIOD_MS)`
+(`:41-49`). Every visual update is quantised to that tick, so it dominates
+input→display latency and sets the floor on mirror latency. The older
+`g_frame_timer` / `display_task` design below is historical: that runtime is
+no longer in the tree.
 
 ## Budget (measured against the actual pipeline)
 
 | Path | Chain | Contributors |
 |---|---|---|
-| Input → display | input → `kin_input_*` state → next 30 Hz tick → `render_frame()` → `display_service_present()` → panel | BLE conn interval 15–30 ms (`s_connection_config.connIntervalMin=12/Max=24` ×1.25 ms, `src/ble_peripheral.c:192`) **+ 0–33 ms frame quantisation** |
+| Input → display | input → `kin_input_*` state → next 30 Hz `ui_task` tick → `ui_source_tick()` → `display_service_present()` → panel | BLE conn interval (now owned by `src/ble_mini_host.c`) **+ 0–33 ms frame quantisation** |
 | State parity (mirror) | `present()` → KDP encode (~200 B) → notify (`AP510_KDP_NOTIFY_PERIOD_MS 10U`) → conn event → phone decode | one frame (33 ms) + one conn interval (15–30 ms) ≈ 50–65 ms one-way |
-| Audio | `audio_task` (pri 6) I2S → decode → codec, 2.67 ms/event (`src/app_runtime.c:176-191`) | underrun-bound, not latency-bound |
+| Audio | `audio_service` on the native task (pri 6, `src/system_tasks.c:54-67,140`) → `i2s_out` → codec | underrun-bound, not latency-bound |
 
-Task priority `audio(6) > display(5) > ble(4)` (`src/app_runtime.c:50-60`):
-audio may preempt render, render may preempt BLE. Correct ordering.
+The live task set is `native/audio(6) > usb(4) > ui(3) > library(1)`
+(`src/system_tasks.c:45,140-148`, `src/creative_runtime.c:62`). The old
+`audio(6) > display(5) > ble(4)` ordering is historical, not the current map.
 
 ## 1. Input → display (priority)
 
 There is no physical thumb-ring yet — `src/kin_input.h`: *"Until the real
 machined encoder exists, the phone is the encoder."* The current path is
-phone → BLE → `ble_task` → `kin_input_handle_message` → next frame tick.
+phone → BLE → `kdp_uplink_apply` (`ports/miniBLE/miniBLE.c:225`) → `kin_input` state → next frame tick.
 
 Dominant cost is **frame quantisation** (avg 16.5 ms, worst 33 ms) on top of the
 BLE round-trip. Levers, in impact order:
 
-1. **Event-driven re-render (chosen).** A detent wakes the display task
-   immediately (`vTaskNotifyGiveFromISR`), decoupling input from the 30 Hz
-   tick. Collapses the 33 ms quantisation to ~0 for a detent. Requires a
-   tearing/rate-limit strategy (§Implementation).
+1. **Event-driven re-render (proposed, not wired).** A detent would wake the
+   renderer immediately, collapsing the 33 ms quantisation to ~0; the live
+   `ui_task` is a plain `vTaskDelayUntil` loop with no input notification.
+   Requires a tearing/rate-limit strategy (§Implementation sketch).
 2. **60 Hz frame rate.** Halves quantisation everywhere (input *and* mirror) at
    2× render + KDP + power. Blocked on confirming the 240×240 panel can refresh
    at 60 Hz — do not promise it before that is known.
@@ -64,24 +67,29 @@ panel, which is backwards.
 ## 3. Audio
 
 For an offline music player, audio latency is a non-goal; **underrun is the
-enemy.** `audio_task` at pri 6 with a 2.67 ms I2S budget is the right shape.
-Only track-change/seek → first-sound matters, and <100 ms is fine. Do not shrink
-buffers for latency — that invites underruns.
+enemy.** Audio events run on the native task at pri 6
+(`src/system_tasks.c:54-67,140`) and feed the `i2s_out` ring; keep the ring
+large enough that scheduling jitter cannot starve it. Only track-change/seek
+→ first-sound matters, and <100 ms is fine. Do not shrink buffers for latency
+— that invites underruns.
 
 ## Cross-cutting
 
-Keep the WASM sketch thin. `wasm_engine_tick()` runs on `display_task` inside
-the 33 ms budget; a heavy sketch inflates every path above. DSP/decode stay
-native (heliaAOT / CMSIS-DSP); the sketch is state machine + draw calls. The
-`render_frame` heartbeat log (`src/app_runtime.c`) already surfaces render cost
-as the one silent budget inflator.
+Keep the WASM sketch thin. The default AS source calls `lk_tick()` twice
+(logical 60 Hz) inside each 33 ms `ui_task` frame and replays World ops under
+WAMR, then quantises to the panel (`src/ui_source_as.c:110-152`); a heavy
+sketch inflates every path above. The first-frame `AS:` boot line
+(`src/ui_source_as.c:140-152`) reports measured cost at a real core clock;
+on hardware that number is still unrecorded.
 
-## Decision (2026-08-14)
+## Decision (2026-08-14, status)
 
-**Event-driven re-render (input-priority).** Chosen over 60 Hz (panel max
-refresh unknown) and over a doc-only pause.
+**Event-driven re-render (input-priority) was chosen** over 60 Hz (panel max
+refresh unknown) and over a doc-only pause. It was NOT implemented: the live
+loop is the 30 Hz `ui_task` in `src/creative_runtime.c`. Treat the section
+below as a proposal, not a description of the firmware.
 
-### Implementation sketch (schedule after the P0 BLE build-switch lands)
+### Implementation sketch (NOT implemented — schedule after the P0 BLE build-switch lands)
 
 The mechanism is encoder-agnostic, so it can be built against the *phone*
 encoder today and automatically serves the future physical encoder — both land
@@ -90,10 +98,10 @@ in the same `kin_input` state (`kin_input_set_encoder_position` /
 
 1. **Seam.** After `kin_input` applies a change (new detent / press edge),
    signal the renderer: a `kin_input` "dirty" callback, or a task notification
-   to `g_display_task_handle` from the write site.
-2. **Wake.** `display_task` waits on `ulTaskNotifyTake` for *either* the frame
-   timer *or* the input edge; the 30 Hz timer remains the backstop (idle
-   re-render, KDP resource pacing).
+   to the render task from the write site.
+2. **Wake.** The proposed `display_task` would wait on `ulTaskNotifyTake` for
+   *either* the frame timer *or* the input edge; the 30 Hz timer remains the
+   backstop (idle re-render, KDP resource pacing).
 3. **Rate-limit / tearing.** Coalesce: render at most once per
    `UI_FRAME_PERIOD_MS` (a fast spin already coalesces to "latest state wins").
    Tearing strategy: accept it for the simple rect/circle UI (RGB565, no
@@ -103,6 +111,6 @@ in the same `kin_input` state (`kin_input_set_encoder_position` /
    detent haptic *before* the re-render so the motor precedes the pixel — the
    crisp-feel pairing (§1.3).
 
-The item count stays display-task-owned (`sync_input_item_count`,
-`src/app_runtime.c`); the input edge only adds an early wake, it does not
-introduce a second writer of selection/position.
+The item count would stay display-task-owned (`sync_input_item_count`); the
+input edge would only add an early wake, not a second writer of
+selection/position.

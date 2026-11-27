@@ -85,7 +85,7 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
   the source, no duplication)
 - Both sides keep a local baked copy, always in sync
 
-**KDP protocol** ✅ v1 running on HW; **KDP v2 + Gyrfalcon** ✅ DONE (2026-08-12/13)
+**KDP protocol** ✅ v1 running on HW; **KDP v2** ✅ DONE; **Gyrfalcon** code ready but not enabled as the default renderer in the current build (see below)
 - v1: Swift/C protocol carrying GPU-level draw instructions, retrieves
   front-end interactions over low-latency BLE. Inspiration: RDP/VNC — but
   lighter because we control the full stack. Two endpoints: KINView.swift (iOS
@@ -95,17 +95,19 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
   client state, gradient/triangle/transform/blend ops, bidirectional input
   uplink (encoder state-sync + button events), 2M PHY + max MTU. **Shipped**: wire
   frozen at `KDP_VERSION 2` (`src/kdp_protocol.h:54`); encoder/transport/stream/
-  uplink compiled into the image and wired (`src/kdp_uplink.c`, dispatched from
-  `src/ble_peripheral.c` and `src/app_runtime.c`); v2 fixtures + parity gate green;
+  uplink compiled into the image and wired (`src/kdp_uplink.c`, applied from
+  `ports/miniBLE/miniBLE.c:225`); v2 fixtures + parity gate green;
   live desktop mirror and device→client uplink running. Desktop shipped first; the
   iOS mirror is the last client to land (the remaining stretch). Contract:
   `docs/KDP_V2.md`.
 - **Gyrfalcon (replaces NemaGFX):** our own graphics stack — fixed-point
   software rasteriser (identical pixels on device/desktop/iOS), NemaP GPU as
   optional accelerator, immaculate font pipeline (VG/TTF block), WASM-facing
-  SDK. Contract: `docs/GYRFALCON.md`. **Default renderer since 2026-08-12**
-  (`AP510_RENDERER_GYRFALCON=ON`); NemaGFX is a rollback lever until the panel
-  confirms, then removed (P4 gate).
+  SDK. Contract: `docs/GYRFALCON.md`. **Decision recorded 2026-08-12, not the
+  current build:** `AP510_ENABLE_NEMAGFX` is ON (`CMakeLists.txt:19`) and
+  `AP510_RENDERER_GYRFALCON` is never defined, so `src/display_service.c:9`
+  takes the NemaGFX path. Hardware confirmation (P2.5) and NemaGFX removal
+  (P4) are still open.
 
 **JPEG codec for KDP covers** ✅ DONE (v1, host-verified)
 - `kdp_jpeg_decode.c` — baseline JPEG decoder (Huffman, DCT, chroma
@@ -146,7 +148,7 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
 `docs/BEAT_SYNC_ENGINE.md` (beat-matched crossfades).
 
 **M1 — On-device mixtapes** ✅ storage + engines in (host-tested); sequencer
-  wired into `app_runtime.c`; the UI surface lands in the WASM UI playground
+  wired into the native service path; the UI surface lands in the WASM UI playground
 - [x] `mixtape_format.c/h` — header (128 B, incl. `entry_offset` index) +
       entry (16 B) on-disk formats, dual-slot commit (Option B from spec)
 - [x] `mixtape_store.c/h` + `mixtape_store_fatfs.c` — FatFs-backed store,

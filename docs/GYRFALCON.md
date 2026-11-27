@@ -156,19 +156,20 @@ wire).
 
 ## 8. Migration (NemaGFX removal)
 
-**Decision (2026-08-12):** Gyrfalcon is the renderer — `AP510_RENDERER_GYRFALCON`
-defaults ON. There is no A/B parity campaign against NemaGFX: the ground truth
-is the golden fixture corpus (which Gyrfalcon and every client already render
-pixel-identically), not the vendor binary we are removing. NemaGFX remains only
-as a compile-time rollback lever until the first hardware confirmation, then is
-deleted. The hardware gate that remains is real-time (30 Hz on the M55) and
-panel appearance — both hardware-only.
+**Decision (2026-08-12, not yet active in the build):** Gyrfalcon is intended
+to be the renderer, but `AP510_RENDERER_GYRFALCON` is NOT defined by CMake;
+`AP510_ENABLE_NEMAGFX` is ON (`CMakeLists.txt:19,606-608`) and
+`src/display_service.c:9` defaults Gyrfalcon OFF. There is no A/B parity
+campaign against NemaGFX: the ground truth is the golden fixture corpus, not
+the vendor binary. NemaGFX is the live path and the intended rollback lever
+until the first hardware confirmation. The remaining gates are real-time
+(30 Hz on the M55) and panel appearance — both hardware-only.
 
 | Phase | Content | Gate |
 |---|---|---|
 | P0 | Gyrfalcon layers 0–2 (core, raster, primitives) host-tested; KDP v2 wire + fixtures | `make test` green — **DONE** |
 | P1 | Compositor + round mask; desktop decoder renders fixtures pixel-identically to the software rasteriser | parity runner green — **DONE** |
-| P2 | Gyrfalcon is the default on-device renderer (`AP510_RENDERER_GYRFALCON=ON`); WASM surface on Gyrfalcon; sketches run unmodified | firmware builds; host suite green — **DONE** |
+| P2 | Gyrfalcon is the default on-device renderer (`AP510_RENDERER_GYRFALCON=ON`); WASM surface on Gyrfalcon; sketches run unmodified | firmware builds; host suite green — **code ready, flag not enabled in the current build** |
 | P2.5 | Hardware confirmation: Gyrfalcon holds 30 Hz on the real M55; panel renders the KIN scene + a sketch correctly; corner bezel black under the round mask | EVB + J-Link (outside sandbox) |
 | P3 | NemaP accelerator backend; immaculate font pipeline on the VG/TTF block | software vs GPU parity on the full fixture corpus |
 | P4 | Remove NemaGFX: `nema_*` includes, `lib_nema_apollo510_nemagfx.a`, `cmake/NemaGFX.cmake`, `AP510_ENABLE_NEMAGFX` | P2.5 confirmed + `ble-hil-test` green |
