@@ -55,12 +55,12 @@ kdp_v2_decode_result_t kdp_v2_decode_frame(const uint8_t *frame, size_t length,
   `RES_CHUNK=8+n` (`n` at payload[6..7]), `RES_COMMIT=6`, `RES_EVICT=2`,
   `FONT_FACE=6+n` (`n` at payload[5]); `0xC0–0xFF` = `payload[0]+1`.
 - **Chunk header** — 6 bytes (`version=2`, `frame_seq`, `chunk_index`,
-  `chunk_count`, `flags` bit0 FINAL / bit1 CHECKPOINT / bit2 RESYNC,
+  `chunk_count`, `flags` bit0 EXTENSIONS / other bits reserved 0,
   `reserved`). Structurally invalid headers (version ≠ 2, `chunk_count == 0`,
   `index >= count`) are rejected as `BAD_INPUT`.
-- **CRC-16** — `END_FRAME` carries CRC-16/ARC (a.k.a. CRC-16/IBM): reflected
-  poly `0xA001`, init `0x0000`, no final XOR (check value "123456789" =
-  0xBB3D), matching `src/kdp_protocol.h` `kdp_crc16()`. A mismatch drops the
+- **CRC-16** — `END_FRAME` carries CRC-16/CCITT-FALSE: poly `0x1021`, init
+  `0xFFFF`, no reflection or final XOR (check value "123456789" = 0x29B1),
+  matching `src/kdp_encoder.c` `kdp_crc16()`. A mismatch drops the
   frame whole and requests a checkpoint. Only the FINAL `END_FRAME` of a
   frame is validated; a CHECKPOINT payload concatenates frames' ops, each
   still carrying its own historical END_FRAME, and its final END_FRAME CRC

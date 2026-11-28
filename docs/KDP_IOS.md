@@ -76,7 +76,7 @@ byte stripped, so the payload is exactly what the emitter intended to send.
 ### KDPTransport — drop-stale reassembly
 
 Each BLE notification is `[u8 frame_seq][u8 chunk_index][u8 chunk_count]
-[u8 flags (b0 = FINAL)] + payload`. `KDPTransport.receive(_:)` accumulates
+[u8 flags (b0 = EXTENSIONS)] + payload`. `KDPTransport.receive(_:)` accumulates
 chunks for one `frame_seq`; a chunk with a different seq discards the partial
 frame immediately (§3.3). A frame is emitted only when the FINAL chunk
 completes the promised `chunk_count`. A FINAL that arrives short of

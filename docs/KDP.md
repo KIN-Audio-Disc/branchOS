@@ -173,7 +173,7 @@ link is the transport's business and uses its own 4-byte per-notification header
 u8 frame_seq     increments per frame, wraps
 u8 chunk_index   0-based
 u8 chunk_count   known up front; the encoder completes a frame before any of it ships
-u8 flags         bit 0 = FINAL
+u8 flags         bit 0 = EXTENSIONS (KDP v2 authority); other bits reserved 0
 ```
 
 Two layers, two counters: the transport's `frame_seq` is authoritative for

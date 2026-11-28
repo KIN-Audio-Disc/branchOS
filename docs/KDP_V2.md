@@ -86,57 +86,33 @@ u8 frame_seq      increments per frame, wraps; a client seeing a different seq
                   discards any partial frame in hand (drop-stale, v1 rule)
 u8 chunk_index    0-based position within the frame
 u8 chunk_count    known up front; the encoder completes a frame before it ships
-u8 flags          bit0 FINAL · bit1 CHECKPOINT · bit2 RESYNC (answer)
+u8 flags          bit0 EXTENSIONS; all other bits reserved 0
 u8 reserved       = 0
 ```
 
-- Render only on `FINAL`. A frame without trailing `END_FRAME` is incomplete
-  and discarded.
-- **`CHECKPOINT`** marks an absolute resync frame (periodic every 30 frames, or
-  in answer to a `RESYNC_REQUEST`). It replays the last `KDP_CHECKPOINT_DEPTH`
-  frames of ops (default 8) + the current frame, so a late join or a detected
-  gap catches up in one frame.
-- **`RESYNC`** marks a checkpoint sent in answer to a client request (client
-  also gets one on connect, before any live frames).
+Completeness is transport state (`chunk_index` / `chunk_count`), not a header
+flag. A frame is discarded unless every promised chunk arrived and its
+`END_FRAME` CRC verifies. A checkpoint is an ordinary full frame that replays
+recent ops; it carries no special flag.
 
 ### 3.2 Opcodes
 
-Core range is the Gyrfalcon op set; lengths are fixed and frozen for v2 (same
-rule as v1: never add to the core, never change a length, never reuse a retired
-opcode — additions go to the extension range).
+Opcodes, payload fields and lengths are **not** tabulated here. The one
+authority is `kin-engines/kdp/ops/ops.json`; its generated projection is
+vendored at `third_party/kin-engines/kdp/ops/generated/ops_wire.h` and
+`ops_layout.inc`, and `tools/check_generated.py` re-derives the local artefacts
+from that pin. Do not add a second opcode table to this document.
 
-| Op | Name | Len | Payload |
-|---|---|---:|---|
-| `0x00` | `END_FRAME` | 2 | `u16` crc16 of the frame payload (excl. header) |
-| `0x01` | `CLEAR` | 2 | `u16` colour |
-| `0x02` | `RECT` | 10 | `i16` x, y · `u16` w, h, colour |
-| `0x03` | `RECT_ROUND` | 11 | as `RECT` + `u8` r |
-| `0x04` | `CIRCLE` | 8 | `i16` cx, cy · `u16` r, colour |
-| `0x05` | `LINE` | 11 | `i16` x0, y0, x1, y1 · `u8` width · `u16` colour |
-| `0x06` | `TEXT` | 9+n | `i16` x, y · `u8` font, size · `u16` colour · `u8` n · `u8[n]` utf8 |
-| `0x07` | `BLIT` | 11 | `i16` x, y · `u16` w, h, res · `u8` alpha |
-| `0x08` | `TRIANGLE` | 14 | `i16` x0,y0,x1,y1,x2,y2 · `u16` colour |
-| `0x09` | `GRADIENT_LINEAR` | 10+3n | `i16` x0,y0,x1,y1 · `u8` n · stops `(u8 pos, u16 colour)` × n |
-| `0x0A` | `GRADIENT_RADIAL` | 8+3n | `i16` cx,cy · `u16` r · `u8` n · stops × n |
-| `0x40` | `CLIP` | 8 | `i16` x, y · `u16` w, h |
-| `0x41` | `CLIP_RESET` | 0 | — |
-| `0x42` | `BLEND_MODE` | 1 | `u8` mode (0 = SRC, 1 = SRC_OVER, 2 = SRC_IN, …) |
-| `0x43` | `TRANSFORM` | 36 | 3×3 16.16 fixed matrix (18 × `i16`) |
-| `0x44` | `TRANSFORM_RESET` | 0 | — |
-| `0x80` | `RES_DECLARE` | 13 | `u16` res · `u8` kind, lod · `u16` w, h · `u8` fmt · `u32` bytes |
-| `0x81` | `RES_CHUNK` | 8+n | `u16` res · `u32` offset · `u16` n · `u8[n]` data |
-| `0x82` | `RES_COMMIT` | 6 | `u16` res · `u32` crc32 |
-| `0x83` | `RES_EVICT` | 2 | `u16` res |
-| `0x84` | `FONT_FACE` | 6+n | `u8` font, flags · `u16` weight · `u8` fallback · `u8` n · `char[n]` family |
-| `0xC0`–`0xFF` | *extension* | 1+n | `u8` n · `u8[n]` payload |
+Flag clear is the CLOSED fixed walk: core payload sizes come from the generated
+table and an unknown opcode is refused. Bit 0 of `flags` opens the extension
+walk: a `0xC0+` op carries a generated u8 length byte after its opcode, known
+lengths are checked against the table, and unknown extensions are skipped by
+name. Core ops never carry a length byte, in either dialect.
 
-Reserved for v2.1: `PATH`/Bézier as an extension op with draft layout
-`i16 x0,y0 · u8 n · u8 kind (L/Q/C) · segment data` — pinned in the extension
-range, safe for any v2 decoder to skip.
-
-**Integrity:** `END_FRAME` carries a CRC-16 of the frame payload. A client
-that computes a mismatch discards the frame and requests a checkpoint (it does
-not try to repair partial state).
+**Integrity:** `END_FRAME` carries CRC-16/CCITT-FALSE (poly `0x1021`, init
+`0xFFFF`, known answer `0x29B1` for `123456789`) over the payload, including
+generated length bytes but excluding the 6-byte header. A mismatch discards
+the frame whole; no partial state is repaired.
 
 ### 3.3 Resources
 

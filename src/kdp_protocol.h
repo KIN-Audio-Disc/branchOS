@@ -29,15 +29,15 @@
  *   * Opcodes 0x00-0xBF are CORE. Their payload lengths are fixed by
  *     kdp_op_payload_length() and this table is FROZEN. Never add to it, never
  *     change a length, never reuse a retired opcode.
- *   * Opcodes 0xC0-0xFF are EXTENSION. They carry an explicit u8 payload length
- *     immediately after the opcode, so any decoder can skip them without
- *     knowing what they mean.
+ *   * Opcodes 0xC0-0xFF are EXTENSION. The flag-clear dialect uses the
+ *     generated table like core ops; only flags bit 0 puts a u8 length byte
+ *     after the opcode, so a flagged decoder can skip unknown extensions.
  *
  * All future additions go in the extension range. That rule is what keeps a v1
  * client working against a v5 device.
  *
- * KDP v2 (the authoritative op table lives in the kin-engines repository,
- * `gyrfalcon/ops/ops.json`) changes the FRAMING only, and this is what makes a
+ * KDP v2 (authority: kin-engines `kdp/ops/ops.json`, mirrored byte-for-byte
+ * into `gyrfalcon/ops/ops.json`) changes the FRAMING only, and this is what makes a
  * frame self-describing instead of relying on both ends agreeing out of band:
  *
  *   frame := header(6) op* END_FRAME(u16 crc16)
