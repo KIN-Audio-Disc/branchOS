@@ -77,8 +77,8 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
 scripts/gate.sh                           # the C gate — configure, clean build, ctest, then the node suite (its own summary is where the design-golden skip count comes from; docs/SCREEN.md, 'The design-goldens switch'); its header says why never by hand
-node scripts/release.mjs --tag vX.Y.Z     # the RELEASE: rebuild, tree check, dist commit, tag, pin, pin
-                                          # commit — then four proofs. It never pushes.
+node scripts/release.mjs --tag vX.Y.Z     # the RELEASE: rebuild, tree check, dist commit, local name,
+                                          # pin, pin commit, move tag — then five proofs. It never pushes.
 ```
 
 `node scripts/build-leafos-wasm.mjs` is not missing from that list: it is step 1
@@ -89,29 +89,33 @@ typing it by hand produced a pin that named a commit which did not hold the
 bytes.** `scripts/publish-pin.mjs` derives `sourceCommit` from
 `git rev-parse HEAD`, so it must run ON the dist commit — the commit that holds
 `dist/leafos-core.wasm` — and run one command later it stamps a pin for a module
-no commit contains, which the consumer dereferences and rejects. The tag is made
-BEFORE the pin for the same reason: created after the pin commit it would name
-the pin commit, and the pin's `sourceCommit` would then be the tag's parent. So
-the command refuses a tree that is not the commit it will name (anything dirty
-except the artefact it just rebuilt and the pin it is about to write, listed by
-path), refuses a tag that already exists, and refuses to commit a pin that does
-not dereference to the bytes it hashes. `tests/leafos-release.test.mjs` drives
-every one of those refusals in a scratch repository.
+no commit contains, which the consumer dereferences and rejects. The tag made
+before that derivation is only a LOCAL NAME: step 6 moves it to the pin commit,
+while it is still unpublished, because consumers clone AT THE TAG and must read
+a pin that hashes the wasm in that same tree. `sourceCommit` still names the
+dist commit (the tag's parent), and `scripts/check-release-tag.mjs` proves the
+published ref against that contract. So the command refuses a tree that is not
+the commit it will name (anything dirty except the artefact it just rebuilt and
+the pin it is about to write, listed by path), refuses a tag that already exists,
+and refuses to commit a pin that does not dereference to the bytes it hashes.
+`tests/leafos-release.test.mjs` drives every one of those refusals in a scratch
+repository.
 
 **The gate cannot be green until the pin commit exists**, which is why the
 release does not run it: until step 6 commits the new pin, the pin on disk still
 names the previous release, so `tests/leafos-pin.test.mjs` is red across the two
 commits the release makes. Run `scripts/gate.sh --clean-first` and `npm test`
-over what it committed — the four proofs it printed are the evidence for the
+over what it committed — the five proofs it printed are the evidence for the
 dist commits themselves.
 
 **Publishing stays the owner's** (§4). The release prints the push command and
 the website lane's copy commands and runs neither; the website is a separate
 lane.
 
-The wasm artefact must stay freestanding with **zero imports** —
-`tests/leafos-radial.test.mjs` asserts it — because it is dropped into a WAMR
-host that supplies nothing. A new import is a design change, not a build fix.
+The wasm artefact must stay freestanding with **zero imports** — the artefact
+lane (`tests/artifact/leafos-wasm.test.mjs`) asserts it — because it is dropped
+into a WAMR host that supplies nothing. A new import is a design change, not a
+build fix.
 
 ## 8. A comment earns its line, and the budget is measured
 

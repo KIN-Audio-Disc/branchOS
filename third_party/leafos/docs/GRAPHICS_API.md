@@ -1,24 +1,53 @@
 # GRAPHICS API — wire, operations, renderer, sketch
 
-The front end of leafOS has four layers. Keeping them separate is the whole
-design: a page reads like a p5 sketch (C today, AssemblyScript in `as/`), the
-wire stays a frozen byte contract, and gyrfalcon is the one rasteriser.
+## 0. The pages (read this first)
+
+There is **one named p5-shaped sketch per screen**. The six C page painters
+and their six capture-derived AS parity ports were retired in `9f59ac4`; the
+named sketches were restored in the current shape in `as/pages/`:
+
+```sh
+cd ~/Desktop/FIRMWARE/leafos
+git ls-files as/pages as/pages.ts
+node --test tests/leafos-as-pages.test.mjs
+```
+
+| `LK_SCREEN_*` | Sketch | Reads |
+|---|---|---|
+| `HOME` | `as/pages/home.ts` | ring, medallion, cover, label |
+| `BROWSE` | `as/pages/browse.ts` | sector tiles, bound cover id, label |
+| `PLAYING` | `as/pages/playing.ts` | playing flag, media position/duration, label |
+| `PLAYLIST` | `as/pages/playlist.ts` | selection, sector count, label |
+| `HISTORY` | `as/pages/history.ts` | pack count, token colours, label |
+| `SETTINGS` | `as/pages/settings.ts` | four layer gates, token colours, label |
+
+`as/pages/interface.ts` names the one contract: `draw(g: Graphics, world:
+World, tick: i32): void`. `as/pages.ts` is the single registry, indexed in
+`leafos_core.h` screen order. `as/runtime.ts` selects a page and owns the
+30 Hz presentation gate; no page owns a second clock, rasteriser or capture.
+
+`as/entry.ts` is the only module entry. `as/components.ts` holds reusable
+widgets the sketches compose; `as/world.ts` owns the 64-byte fact record. The
+compiled module is named `leafos-creative.wasm` in its website/template pins.
+It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
+replay door. Routing reads `world.screen` only; `inputType`, `inputCode`,
+`reason`, `battery` and `packStatus` are parsed but unused, and `LK_EV_SWIPE`
+is a stub. The retired doors and unsupported visual verbs are named refusals
+(§§5–6), never silent fallbacks.
 
 ```
- SKETCH (page.c today; as/screens/playlist/ is the proven AssemblyScript page)
-   calls fill(), stroke(), rect(), circle(), text(), background(), push()
+ SKETCH (as/pages/<name>.ts; one p5 draw per screen, World facts in)
         |
         v
- OPERATIONS (the p5-shaped API: style state + typed drawing commands)
-   resolves rectMode/colourMode, holds fill/stroke/text state,
-   decides which wire ops express the command
+ OPERATIONS (as/graphics.ts StyleDiffStack + as/components.ts widgets)
+   resolves style state and decides which KDP ops express a draw
         |
         v  ops bytes into a bounded arena
- WIRE (kin-engines/gyrfalcon/ops/ops.json, generated emit/layout/wire files)
-   opcode + payload fields + CRC + END_FRAME; the mirror and golden artefact
+ WIRE (kin-engines/kdp/ops/ops.json is the authority; gyrfalcon/ops is the gated mirror)
+   opcode + payload fields + CRC + END_FRAME
         |
-        v  gfx_exec_frame()
- RENDERER (gyrfalcon executor + c_* verbs, one work buffer)
+        v  gfx_exec_frame() / lk_sketch_replay()
+ RENDERER (gyrfalcon executor + leafos core c_* verbs, one work buffer)
    clip, aperture, alpha, dirty lines, dither, quantise to RGB222 panel frame
 ```
 
@@ -26,10 +55,10 @@ wire stays a frozen byte contract, and gyrfalcon is the one rasteriser.
 
 | Layer | Owns | Does NOT own | Authority |
 |---|---|---|---|
-| **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/gyrfalcon/ops/ops.json` |
+| **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/kdp/ops/ops.json` (gyrfalcon mirror is gated) |
 | **Operations** | style record, `push`/`pop`, modes, colour conversion, command names, op selection | pixels, framing, CRC | this document + the AS/C API |
 | **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
-| **Sketch** | the picture: constants, state-to-commands, draw order | op bytes, pixels | `screens/<name>/page.c` |
+| **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/pages/<name>.ts` via `as/pages.ts` |
 
 A wire op is a byte-level verb, e.g. `0x51 pen_rect` or `0xC3 text_styled`.
 An operation is a front-end call, e.g. `rect(30, 20, 55, 40, 8)` or
@@ -113,11 +142,14 @@ and no shape name — only resolved numbers.
 
 ## 5. AssemblyScript surface (implemented)
 
-The operations layer is `as/wire.ts` + `as/graphics.ts`;
-`as/screens/playlist/`, `as/screens/settings/`, `as/screens/history/`,
-`as/screens/playing/`, `as/screens/home/` and `as/screens/browse/` are the
-ported pages and `as/entry.ts` is the bounded hosted entry. `draw(len)` stays the PLAYLIST
-shim; `drawPage(len)` dispatches on the packed record's magic. Compile
+The operations layer is `as/wire.ts` + `as/graphics.ts`; the six shipped pages
+are `as/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
+and `settings.ts`; `as/pages/interface.ts` is their one contract, `as/pages.ts`
+the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
+entry. The old capture-derived page tree and C `page.c` painters were retired
+in `9f59ac4` (`git show 9f59ac4`); neither exists here. `draw(len)` and
+`drawPage(len)` are named refusals (`-1` for a valid length, `-2` for a bad
+one, `as/entry.ts:88-95`); `drawWorld`/`present` are the live doors. Compile
 with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
@@ -140,9 +172,9 @@ for the opcodes named in `ops.json` and listed in `as/wire.ts`; there is no
 second rasteriser and no DOM.
 
 The text seam adds four general verbs without changing `text()`'s text_styled
-path: `fontFace` declares a face (the caller decides how often — SETTINGS has
-one declaration at the head of its text segment), `textRun` emits the unchanged
-0x06 run, `textRunAngle` emits the additive 0xC2 run in `ops.json` field order
+path: `fontFace` declares a face (the caller decides how often), `textRun`
+emits the unchanged 0x06 run, `textRunAngle` emits the additive 0xC2 run in
+`ops.json` field order
 (`i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8`),
 and `coverageRow` emits one 0xC8 row in the pin's order. There is no public
 coverage accessor and no second rasteriser: a page replays rows the real C
@@ -151,162 +183,19 @@ rasteriser produced. All blob emitters refuse a short caller buffer BEFORE
 The optional `from` argument hands over one field inside a packed buffer
 without allocating a subarray view.
 
-Migration rule: a page moves from `page.c` to AssemblyScript only when its op
-bytes and resulting frame hash are byte-identical to the C page. Proof for
-PLAYLIST is `npm run test:as-parity`: the real C page's closed segments are
-captured in `lk_sketch_flush`, the AS page is fed the same packed inputs, the
-streams are compared byte for byte, and both are executed through
-`gfx_exec_frame` on fresh cores before `lk_frame_hash` is compared. The device
-still executes the wire through gyrfalcon; the WAMR glue question
-(`template.wasm-glue`) remains a separate owner decision. The website can run
-the same AS module directly because it consumes the same wire. New style ops
-(shadow, HSL gradients) remain out of scope until they are rows in `ops.json`.
-
-Proof for SETTINGS is `npm run test:as-text`: the native fixture driver binds
-a synthetic face, drives the real C page with no pack and no cover, reads its
-closed segments through `lk_sketch_capture_set` and DERIVES PAGE FACTS from
-the ops — the registry's token channels and the four pen alphas, the packed
-medallion centre and radius, the two menu gates, the uppercased screen name,
-the once-per-segment face, each run intent (x, y, font, size, colour, angle
-and a named UTF-8 slice of that name) and each coverage row the C rasteriser
-produced (x, y, w, h, stride, n, ink, cov). No opcode, frame header, CRC,
-segment boundary or payload byte range is packed.
-
-`as/screens/settings/page.ts` is then a p5-shaped sketch over those facts, not
-an op-record replay: `fill(background) + rect(0,0,240,240) + flush` for the
-wash, `fill(accent) + circle(cx,cy,2*(r+2)) + flush` for the rim, the
-unbound placeholder's two filled circles and flush behind both menu gates,
-one `coverageRow` and flush per C row, one `fontFace` declaration, the
-upright or rotated `textRun` calls, and the final flush. The verbs own the
-wire; the page owns only the picture and its order. The test mutates ONE page
-fact — a name byte used by a single run — shows that exactly the matching op
-payload changes, and restores it to recover every byte. The same C natively
-drives emitter field order from the generated pin emitters and replays both
-streams on fresh cores before comparing `lk_frame_hash`.
-
-Proof for HISTORY is `npm run test:history`: the native driver loads the
-COMMITTED synthetic user image (`tests/fixtures/history.synthetic.bin`) with
-`lk_user_load`, binds a deterministic face, fixes the tokens and both menu
-gates, and drives **lk_history_page_draw** itself for two cursors — one top
-window and one scrolled window (first visible row 2). It interprets the real
-page's closed segments into more page facts: the registry token channels and
-the wash/hairline/accent alphas, the stored and clamped cursor, the first-row
-window and row count, each line's four coordinates plus exact RGBA, each C
-raster row's box/ink/coverage, the once-per-segment face, every run intent
-(x, y, font, size, colour, angle, align and a byte slice) and **one named blob
-per string**: `TITLE`, `STAMP0..3` and `ENTRY0..3`, not one screen-name slice.
-No opcode, frame header, CRC, segment boundary or payload byte range crosses
-the seam.
-
-`as/screens/history/page.ts` draws those facts with direct verbs in the C
-page's order: the wash (`fill` + `rect` + `flush`), then each visible row's
-hairline rule and the selected row's eleven accent bars, then each string's
-coverage rows (one flush each), its once-per-segment `fontFace` and its
-`textRun` intents, then the final flush. There is no op-tag switch. HISTORY's
-line ink carries an exact alpha that the p5 pen state cannot supply without
-emitting pen ops the C page never emits, so `Graphics.lineRgba` is an ADDITIONAL
-verb that writes one `line_rgba` with no state change; no existing verb's bytes
-changed. HISTORY also closes over a thousand segments (one per C raster row
-and line), so `as/entry.ts` uses one `PageWriter` subclass with the same
-framing, checksum and seq wrap as the frozen `OpWriter` and only a higher
-record ceiling — `as/wire.ts` is untouched.
-
-The test compares every op byte and replays both streams through
-`gfx_exec_frame` before comparing `lk_frame_hash` for both cursors. It then
-mutates two single facts in turn: one byte of a named title blob changes only
-that glyph's `text` payload, and one line fact's `x0` byte changes only that
-`line_rgba` payload; restoring the facts restores every byte. The proof is
-therefore about reconstructed facts, not a copy of the C frame.
-
-Proof for PLAYING is `npm run test:playing`: the first page with REAL cover art.
-The native driver generates the deterministic RGB222 cover with `cover_fill`,
-binds it with `lk_cover_bind` into a CALLER-OWNED `gfx_res_store`, fixes the
-tokens, the two layer gates (band and scrim off), the playing/flash/touch facts
-and the LIKED pip, and drives `lk_playing_draw` through the capture door. It
-interprets the closed segments into the page's facts: token channels and pen
-alphas, rim and medallion geometry, the medallion sprite fields (resource id
-`0xE000`, box, angle, flags, dither, alpha), twelve exact-ink control lines,
-the LIKED pip, and **one named blob per string** — five KIN transport glyphs
-and the state row — with every coverage row, once-per-segment face and run
-intent. The RGB444 snapshot stays in the caller's store: no payload byte,
-opcode, frame header, CRC or segment boundary enters the packed input, and the
-AssemblyScript page emits only the `sprite` verb naming the committed id.
-
-`as/screens/playing/page.ts` is a p5-shaped sketch over those facts, with no
-op-tag switch: wash (`fill` + `rect` + `flush`), the rim and medallion ground in
-the C page's one segment (`strokeWeight`, `stroke`, the general `ring` verb,
-`fill`, `circle`, `flush`), the sprite and its flush, twelve `lineRgba` calls
-(one segment each), each string's coverage rows and its face/run segment, the
-pip, and the state row. The status band's gate is off in the fixture, and the
-scrim is absent, so neither draws a byte; scrub is off, so no CD disc verb is
-in scope. `Graphics.ring` is the general p5-shaped outline circle over the
-writer's existing `ring` (0x4B) emitter — no new opcode, no changed emitter.
-
-The test compares every op byte, seeds the same RGB444 snapshot on two fresh
-cores before replaying both streams through `gfx_exec_frame_res` and comparing
-`lk_frame_hash`, then changes ONE line fact's `x0` byte: exactly one
-`line_rgba` payload follows, and restoring the byte restores every op byte.
-`npm run test:playing` prints `PLAYING_PARITY identical=1 hash_equal=1`.
-
-Proof for HOME is `npm run test:home`: the second page with real cover art and
-the first with the wedged ring. The native driver binds the deterministic
-cover through `lk_cover_bind`, fixes the tokens, the two menu gates,
-`home_sel`, the logical tick and a NON-ZERO `ring_shadow`, and drives
-`lk_home_draw` through `lk_sketch_capture_set`. It interprets the closed
-segments into page facts: the wash channels/alpha, six wedge facts (centre,
-radius, weight, panel-BAM `a0`/`a1`, exact ink), six separator-spoke arc facts,
-the medallion rim/ground disc and the sprite (id, box, angle, flags, dither,
-alpha), the hub text fact and the six sector labels with every coverage row,
-once-per-segment face and run intent. A bound cover gates the hub line off in
-C, so its fact is present with zero rows and zero intents; the shadow pass is
-visible as exact BASE-ink coverage rows ahead of the TEXT-coloured glyph rows.
-No RGB444 payload, opcode, frame header, CRC or segment boundary crosses in.
-
-`as/screens/home/page.ts` is a p5-shaped sketch over those facts, with no
-op-tag switch: the wash (`fill` + `rect` + `flush`); six wedges composed from
-`strokeWeight` + `stroke` + `arc` — a thick stroked arc IS a sector, so there
-is no new wedge op; six separator arcs AFTER all six wedges so a neighbour
-cannot fill the boundary gap; one flush; the rim/ground disc and the sprite;
-then the hub fact and the six shadowed labels, where shadow coverage precedes
-glyph coverage, upright runs use `textRun` and tangential runs use
-`textRunAngle`, each intent segment declares its face once and every C row
-gets its own `coverageRow` + flush. The band and scrim gates are zero in this
-fixture, so neither draws a byte. `npm run test:home` prints
-`HOME_PARITY identical=1 hash_equal=1`; changing one wedge's packed `a0` byte
-changes exactly that one `arc` payload and restoring it restores every byte.
-The shadow remains a C rasteriser fact carried as coverage rows — this change
-adds no shadow style op.
-
-Proof for BROWSE is `npm run test:browse`, the sixth and last front-end page.
-The native driver mounts the pinned `pica/fixtures/catalog.seed.pack` through
-the same macro and reader as `test_pack_bind.c`, binds that test's sepia metrics
-and 232x232 atlas, fixes the tokens, sets `screen = BROWSE`, `layers[2].visible
-= 1`, `menu_polar = 1`, browse cursor 1 and filter 0, leaves `layers[3] = 0`
-and `scrim_touch = 0`, and drives `lk_browse_page_draw` itself through
-`lk_sketch_capture_set`. It interprets the closed capture into page facts: the
-token channels and pen alphas; all ten side covers' exact `image` boxes with
-flags 0 (tile) / `REVERSE_Y|ROW_FADE` (floor reflection), dither and alpha; the
-dim shadow ellipse; the medallion's committed id, footprint, angle, dither and
-alpha; the `+CLIP_REFLECT` centre foot; and generic placeholder/outline rect
-and caption coverage/face/run records (zero in this mounted frame, which draws
-no centre tile and no caption). No RGB444 payload, opcode, frame header, CRC
-or segment boundary is packed. A separate host-only seed file names the release
-whose tile the verifier streams into a caller-owned store before each replayed
-segment; it is never an AS input.
-
-`as/screens/browse/page.ts` is a p5-shaped sketch over those facts with no
-op-tag switch: the wash; side covers far -> near, each tile and its reflection
-closing their own segment; the ground ellipse; the medallion sprite when a
-captured page emits one; its clipped reflected foot; centre rects; caption
-coverage rows and face/run intents; the final flush. The sprite fact is packed
-with `emit = 0` in this fixture because C's 128 px centre (r 64) takes the
-direct rotation walk — `lk_radial_blit_medallion`'s 0xC9 path needs the 88 px
-snapshot radius — so emitting a sprite would add a byte the C page never
-writes. The page keeps the existing `sprite` verb for a capture that does emit
-one; no C page, wire row or pin changed. `npm run test:browse` prints
-`BROWSE_PARITY identical=1 hash_equal=1`; flipping one packed side-cover flag
-changes exactly that cover's `0xCA` payload, and restoring it restores every
-byte.
+The old migration rule required a page to move from `page.c` to AssemblyScript
+only when its op bytes and frame hash were byte-identical to the C page. The
+per-page capture suites (`test:as-parity`, `test:as-text`, `test:history`,
+`test:playing`, `test:home`, `test:browse`) and their C page oracles were retired
+with the pages in `9f59ac4`; their measurements are in git history
+(`git show 9f59ac4^`), not in the live tree. The live proof is
+`npm run test:as-world` and `node --test tests/leafos-as-pages.test.mjs`.
+Three verbs introduced for those ports remain part of the surface:
+`Graphics.lineRgba` writes one exact-alpha `line_rgba` with no pen-state change,
+`Graphics.ring` is the general p5-shaped outline circle over the existing 0x4B
+emitter, and shadow stays a C rasteriser fact carried as coverage rows — there
+is no shadow style op. New style ops (shadow, HSL gradients) remain out of
+scope until they are rows in `ops.json`.
 
 ## 5.1 Resource-backed art (gyrfalcon 0.12.0)
 
@@ -382,23 +271,29 @@ target front end is one AssemblyScript creative template in that glue ring:
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.
 
-The six `as/screens/<name>` ports and their C page oracles were the
-compatibility proof during the transition and have now been RETIRED. The
-template is the only sketch path: a live `World` provider and component state
-emit only `ops.json` ops into the single gyrfalcon rasteriser. `/kin` runs the
-module natively and replays its ops through `lk_wasm_replay_ops`; the device
-runs the same module under pinned WAMR and replays through `lk_sketch_replay`.
-Host-only retired painters in `src/screens/frame_proof.c` keep the committed
-frame goldens reproducible without shipping a C page in the core.
+The capture-derived ports and their C page oracles were the compatibility proof
+during the transition and were retired in `9f59ac4`; their detail is in git
+history (`git show 9f59ac4^`). The NAMED pages are back in `as/pages/`, but as
+World-fact sketches rather than capture parsers: one p5-shaped
+`draw(g, world, tick)` per screen, registered in `as/pages.ts` and selected by
+`as/runtime.ts`. They emit only `ops.json` ops into the single gyrfalcon
+rasteriser. `/kin` runs the module natively and replays its ops through
+`lk_wasm_replay_ops`; the device runs the same module under pinned WAMR and
+replays through `lk_sketch_replay`. There is no `src/screens/frame_proof.c` in
+this tree: the optional `LEAFOS_HOST_FRAME_PROOF` hook in `src/draw.c` is a
+host-supplied proof, not a live sketch path.
 
 ### Implemented seam
 
-The additive runtime lives in `as/world.ts` (the authority for the fixed
-64-byte World ABI), `as/components.ts` (the typed class library),
-`as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the `drawWorld` /
-`present` exports in `as/entry.ts`. `present(tick)` re-reads the World block on
-every call, presents on even logical ticks only, and refuses an odd or repeated
-tick; the host owns the 60 Hz clock. `drawPage` and the six byte-identity suites
-are unchanged. `npm run test:as-world` proves a live-fact sketch emits ops, that
-one World field changes one payload byte (plus its CRC), and that 41
-presentations neither grow linear memory nor change the output.
+The runtime lives in `as/world.ts` (the authority for the fixed 64-byte World
+ABI), `as/components.ts` (the typed widget library), `as/pages/*.ts` (the six
+named sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and
+the `drawWorld` / `present` exports in `as/entry.ts`. `present(tick)` re-reads
+the World block on every call, presents on even logical ticks only, and refuses
+an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
+exports are named refusals and the six capture byte-identity suites were
+retired with their page oracles in `9f59ac4`. `npm run test:as-world` proves a
+live-fact sketch emits ops, that one World field changes one payload byte (plus
+its CRC), and that 41 presentations neither grow linear memory nor change the
+output. `node --test tests/leafos-as-pages.test.mjs` proves the six named pages
+route from World facts and emit six distinct frames.

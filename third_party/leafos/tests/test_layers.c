@@ -35,11 +35,12 @@
  * Exit non-zero on any failure. CTest row: status-band-placement.
  *
  * AND THE SIX HOME SECTOR WORDS ARE PINNED (case 0 below): their (px, py, run)
- * against a committed table, a committed frame hash of a labelled HOME frame,
- * and the anti-vacuity check that each word INKS — the shipped vocabulary is
- * lowercase and this binary's uppercase-only face drew none of them, so the
- * overlap assertion in check_clear_home was true for the wrong reason. Case 0
- * runs through a lowercase-capable TEST face for exactly that reason. */
+ * against a committed table and the anti-vacuity check that each word INKS —
+ * the shipped vocabulary is lowercase and this binary's uppercase-only face
+ * drew none of them, so the overlap assertion in check_clear_home was true for
+ * the wrong reason. Case 0 runs through a lowercase-capable TEST face for
+ * exactly that reason. The labelled HOME FRAME pin was a C-page picture and
+ * was retired with the host-only painter; no frame was re-baselined. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,8 @@
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
 #include "radial.h"
-/* THE ONE TABLE: the single composition pin below is a row there. */
+/* The expectation table is still linked into this binary; no row in it is
+ * compared here after the HOME frame pin was retired. */
 #include "scenes_expect.h"
 #include "kestrel/kestrel.h"
 #include "views.h"
@@ -65,38 +67,9 @@ static int g_failures = 0;
     }                                                                          \
   } while (0)
 
-/* ══ THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ═════════════════════
- *
- * The same switch, the same tokens, as tests/test_frame_golden.c,
- * tests/test_core.c, tests/test_radial.c, tests/test_pack_bind.c and
- * tests/leafos.test.mjs; docs/SCREEN.md states the convention once, for all of
- * them and for scripts/gate.sh.
- *
- * WHAT IT EXCUSES HERE: exactly ONE pin — the composed HOME frame with the six
- * sector words in it (check_home_label_pins below), which is the SCE_DESIGN row
- * "home_label_frame" in tests/scenes_expect.c. That is a composition pin, so a
- * redesign moves it.
- *
- * WHAT IT NEVER EXCUSES: every model proof in this binary — the arc mapping
- * per screen, the refusal-centre rule, the pens, band confinement, the
- * runs/disjointness of each placed string. They live in `--gate status`, which
- * has no SKIP_RETURN_CODE and never reads this switch.
- *
- * HOW IT IS VISIBLE: ctest's own skip primitive — `--gate design` returns
- * LK_DESIGN_SKIP_EXIT, the row carries SKIP_RETURN_CODE 77 in CMakeLists.txt,
- * and ctest's DEFAULT summary names and counts it without -V. */
-#define LK_DESIGN_SKIP_EXIT 77
-
-/* The token parser AND the per-row/per-gate answers live in
- * tests/scenes_expect.c (sce_design_goldens_on, sce_gate_skippable): a
- * SCE_DESIGN row may be excused, a SCE_CORRECT one never. */
-
-static int design_goldens_skip(const char *gate) {
-  printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", gate);
-  printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
-         "verified\n");
-  return LK_DESIGN_SKIP_EXIT;
-}
+/* NO DESIGN SWITCH HERE ANY MORE. The only pin this binary had was the
+ * labelled HOME frame, a C-page picture retired with its host-only painter;
+ * the pens and their ink are enforced in both rows and in every mode. */
 
 /* ── The test face: A-Z, 0-9, ':', space ──────────────────────────────────
  * Every status string the layer draws is uppercase + space + digits + colon
@@ -604,15 +577,9 @@ static void home_label_set(int sector, uint8_t ink[240 * 240]) {
  * dim spike in a wash gap instead of a hairline of the sector's own ink
  * (docs/RADIAL_OS.md §10, measured by tests/test_home_band_parity.c).
  */
-/* THE NUMBER IS THE ROW "home_label_frame" IN tests/scenes_expect.c. This
- * file used to carry it as HOME_LABEL_FRAME_PIN; the name stays, the copy does
- * not. */
-#define HOME_LABEL_FRAME_PIN sce_expect_frame("home_label_frame")
-
-/* `pins` 1 = compare the row's frame (the DESIGN pin, its own ctest row);
- * 0 = every placement/ink assertion in here and NOT the pin (--gate status, so
- * the pin is never compared twice). */
-static void check_home_label_pins(int pins) {
+/* The frame pin (formerly the row "home_label_frame") is gone with the C
+ * page; only the pen table and the ink check remain. */
+static void check_home_label_pins(void) {
   /* The committed table: {px, py, run_bam} for back, browse, play, playlist,
    * history, settings — the pen layers.c home_label hands to
    * lk_text_draw_shadowed for each of the six sectors. */
@@ -629,7 +596,6 @@ static void check_home_label_pins(int pins) {
   lk_core *c;
   int s, px, py, y, x, n;
   int32_t run;
-  uint64_t h;
 
   for (s = 0; s < 6; s++) {
     sector_label_pen(s, &px, &py, &run);
@@ -661,13 +627,6 @@ static void check_home_label_pins(int pins) {
   CHECK(lk_text_bind_atlas(c, g_lcatlas, LCATLAS_W, LCATLAS_H) != 0,
         "the lowercase atlas binds");
   lk_draw(c);
-  h = lk_frame_hash(c);
-  printf("HOMELABEL frame=0x%016llx pin=0x%016llx\n",
-         (unsigned long long)h, (unsigned long long)HOME_LABEL_FRAME_PIN);
-  if (pins != 0)
-    CHECK(h == (uint64_t)HOME_LABEL_FRAME_PIN,
-          "the labelled HOME frame is the committed pin: moving ONE sector word "
-          "ONE pixel cannot pass");
 }
 
 static int near_spike30(int x, int y) {
@@ -869,10 +828,8 @@ int main(int argc, char **argv) {
   int i;
   uint16_t ang;
 
-  /* TWO ROWS OUT OF ONE BINARY. `--gate design` is the HOME_LABEL_FRAME_PIN
-   * row and carries SKIP_RETURN_CODE 77, so LEAFOS_DESIGN_GOLDENS can have
-   * ctest record it Skipped and count it. `--gate status` is every model proof
-   * in this file and has no skip code and no branch on the switch. */
+  /* TWO ROWS OUT OF ONE BINARY. Both check the pens and their ink; neither
+   * has a frame pin, a skip code, or a branch on LEAFOS_DESIGN_GOLDENS. */
   for (i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--gate") == 0 && i + 1 < argc) {
       if (strcmp(argv[i + 1], "design") == 0)
@@ -893,23 +850,18 @@ int main(int argc, char **argv) {
   build_lc_face();
 
   if (pins_only) {
-    /* The table decides: every row this gate owns is SCE_DESIGN (that is what
-     * sce_gate_skippable asks), so a correctness pin filed here would keep the
-     * row enforced instead of quietly skipping with it. */
-    if (sce_gate_skippable("status-band-label-pin"))
-      return design_goldens_skip("HOME_LABEL_FRAME_PIN");
-    check_home_label_pins(1);
+    check_home_label_pins();
     if (g_failures != 0) {
       printf("FAILURES %d\n", g_failures);
       return 1;
     }
-    printf("OK status-band-label-pin\n");
+    printf("OK status-band-label-pin (frame pin retired; pens enforced)\n");
     return 0;
   }
 
-  /* ── 0. the six HOME sector words: their pens, and a pinned frame ──── */
+  /* ── 0. the six HOME sector words: their pens and ink ──────────────── */
   printf("HOME LABELS:\n");
-  check_home_label_pins(0);
+  check_home_label_pins();
 
   /* ── 1. the placement mapping (the layer's own functions) ─────────── */
   {

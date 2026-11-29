@@ -1,0 +1,86 @@
+# wasm-artifact.yml — the source ↔ published-bytes lane.
+#
+# Path-filtered on purpose. This gate rebuilds wasm from source and compares
+# the result with dist/leafos-core.wasm; it exists to catch "edited C, forgot
+# to rebuild the artefact", which is a supply-chain fault, not a UI check.
+# It has no business running on a docs or style edit, so GitHub only schedules
+# it when an INPUT TO THE BYTES changes. The path list is the dependency
+# declaration: miss a path and drift through it goes unchecked.
+#
+# There is no native runner, no frame comparison and no pin publication here.
+# The release job runs determinism; this lane runs artefactidentity.
+name: wasm artefact
+
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'CMakeLists.txt'
+      - 'third_party/kin-engines'
+      - 'scripts/build-leafos-wasm.mjs'
+      - 'dist/leafos-core.wasm'
+      - 'dist/leafos-core.pin.json'
+      - 'tests/artifact/**'
+      - 'tests/release/**'
+      - '.gitmodules'
+      - '.github/workflows/wasm-artifact.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'CMakeLists.txt'
+      - 'third_party/kin-engines'
+      - 'scripts/build-leafos-wasm.mjs'
+      - 'dist/leafos-core.wasm'
+      - 'dist/leafos-core.pin.json'
+      - 'tests/artifact/**'
+      - 'tests/release/**'
+      - '.gitmodules'
+      - '.github/workflows/wasm-artifact.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-artifact-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  artefact:
+    name: artefact · source ↔ dist
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the pinned private submodule
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --recursive --depth=1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install emsdk
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.61
+      - name: Locate a wasm32-capable clang
+        # The gate compares EXPORTS here: emsdk's toolchain differs from the
+        # pinned macOS clang, so byte equality is not defined for this lane.
+        # Byte drift is still enforced locally where PINNED_CLANG exists.
+        run: |
+          if command -v wasm32-clang >/dev/null 2>&1; then
+            CLANG="$(command -v wasm32-clang)"
+          elif [ -n "${EMSDK:-}" ] && [ -x "$EMSDK/upstream/bin/clang" ]; then
+            CLANG="$EMSDK/upstream/bin/clang"
+          else
+            echo "::error::no wasm32-capable clang found"
+            exit 1
+          fi
+          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
+          "$CLANG" --version
+      - name: source ↔ published artefact
+        run: node --test tests/artifact/leafos-wasm.test.mjs

@@ -9,6 +9,10 @@
 import { Graphics } from "./graphics";
 import { rgb565 } from "./wire";
 import { World } from "./world";
+import {
+  I32, BAM16, Colour565, EmPx, FontId,
+  u8Wrap, i32FromU16
+} from "./types";
 
 export class Component {
   visible: bool = true;
@@ -44,7 +48,7 @@ export class Medallion extends Component {
     if (!this.visible || world.layer(0) == 0) return;
     g.fill(g.color(
       world.token(2, 0), world.token(2, 1), world.token(2, 2), world.token(2, 3)));
-    const d: i32 = this.baseDiameter + <i32>(world.selection & 7);
+    const d: I32 = this.baseDiameter + (i32FromU16(world.selection) & 7);
     g.circle(this.cx, this.cy, d);
   }
 }
@@ -61,8 +65,8 @@ export class KestrelRing extends Component {
     if (!this.visible || world.ringOn == 0 || world.sectorCount == 0) return;
     g.stroke(g.color(
       world.token(0, 0), world.token(0, 1), world.token(0, 2), world.token(0, 3)));
-    const step: i32 = 65536 / <i32>world.sectorCount;
-    const first: i32 = <i32>world.selection * step;
+    const step: BAM16 = 65536 / i32FromU16(world.sectorCount);
+    const first: BAM16 = i32FromU16(world.selection) * step;
     g.arc(this.cx, this.cy, this.diameter, this.diameter, first, first + step);
   }
 }
@@ -76,23 +80,22 @@ export class Coverflow extends Component {
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.coverId == 0 || world.layer(1) == 0) return;
-    g.image(<i32>world.coverId, this.x, this.y, this.w, this.h, 255);
+    g.image(i32FromU16(world.coverId), this.x, this.y, this.w, this.h, 255);
   }
 }
 
 /* A short label from the World block. The bytes are UTF-8 and stay in the
- * host-written arena: textRun takes a from-offset instead of a copy. */
+ * host-written arena: text() takes a from-offset instead of a copy. */
 export class TextLabel extends Component {
   x: i32 = 12;
   y: i32 = 220;
-  font: i32 = 1;
-  size: i32 = 12;
+  font: FontId = 1;
+  size: EmPx = 12;
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.labelLen <= 0 || world.layer(2) == 0) return;
-    const colour: u16 = rgb565(
-      <u8>world.token(2, 0), <u8>world.token(2, 1), <u8>world.token(2, 2));
-    g.textRun(this.x, this.y, this.font, this.size, colour,
-              world.bytes, world.labelLen, world.labelAt);
+    const colour: Colour565 = rgb565(
+      u8Wrap(world.token(2, 0)), u8Wrap(world.token(2, 1)), u8Wrap(world.token(2, 2)));
+    g.text(world.bytes, this.x, this.y, this.size, world.labelLen, 0, colour, world.labelAt);
   }
 }

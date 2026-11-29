@@ -12,8 +12,9 @@
 // commit that holds the bytes). A tag made that way carries the PREVIOUS
 // release's pin, so a consumer pairing the manifest from the tag with the
 // artefact from the tag gets a sha mismatch that reads as that consumer's bug.
-// It is the tag's. The release workflow therefore moves the tag onto the pin
-// commit, and this check is what proves the move landed and stayed put.
+// It is the tag's. Both scripts/release.mjs (step 6) and the release workflow
+// therefore move the tag onto the pin commit before publishing, and this check
+// is what proves the move landed and stayed put on the remote ref.
 //
 // Usage:
 //   node scripts/check-release-tag.mjs --tag v0.12.26

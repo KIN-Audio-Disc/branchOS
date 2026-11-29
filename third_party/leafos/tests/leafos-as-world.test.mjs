@@ -5,9 +5,8 @@
  * capture-derived page input at all. It compiles the same as/entry.ts with the
  * same stub runtime, instantiates with {} imports, writes a 64-byte World block
  * and reads only ops_ptr()/ops_len(). It also proves the 30 Hz contract and a
- * one-field mutation: changing World.selection from 2 to 4 changes exactly the
- * medallion disc's radius payload byte (and the END_FRAME CRC that covers it)
- * when the ring is gated off.
+ * one-field mutation: changing World.tick from 2 to 4 moves the text_angle's
+ * two angle bytes (and the END_FRAME CRC that covers them) by four bytes.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -32,8 +31,10 @@ function run(command, args) {
 const OP_LEN = {
   0x00: 3, 0x01: 3, 0x03: 12,
   0x06: -1, 0x07: 12,
-  0x47: 3, 0x49: 4, 0x4b: 7, 0x4c: 11,
-  0x50: 2, 0x52: 7, 0x53: 5,
+  0x47: 3, 0x48: 1, 0x49: 4, 0x4a: 1, 0x4b: 7, 0x4c: 11,
+  0x50: 2, 0x52: 7, 0x53: 5, 0x84: 23, /* font_face: 7 B + 16 B family */
+  0xc2: -11, /* text_angle: 11 B + u8 n at +10 */
+  0xc6: 14,
 };
 
 function opSpans(bytes) {
@@ -49,7 +50,8 @@ function opSpans(bytes) {
       const op = bytes[q];
       const fixed = OP_LEN[op];
       assert.ok(fixed !== undefined, `unexpected opcode 0x${op.toString(16)} at ${q}`);
-      const len = fixed < 0 ? 10 + bytes[q + 9] : fixed;
+      const len =
+        fixed === -1 ? 10 + bytes[q + 9] : fixed === -11 ? 12 + bytes[q + 11] : fixed;
       assert.ok(q + len <= end, `op 0x${op.toString(16)} overruns its segment`);
       spans.push({ op, start: q, len });
       q += len;
@@ -84,6 +86,9 @@ function writeWorld(view, ptr, opts = {}) {
   view.setUint32(ptr + 28, opts.mediaDur ?? 180, true);
   view.setUint8(ptr + 32, opts.reason ?? 0);
   view.setUint8(ptr + 33, opts.hint ?? 1);
+  view.setUint16(ptr + 34, opts.frameCount ?? ((opts.tick ?? 0) >> 1), true);
+  const bg = opts.bg ?? [0, 0, 0, 255];
+  for (let i = 0; i < 4; i++) view.setUint8(ptr + 40 + i, bg[i]); /* slot 1 = base */
   for (let i = 0; i < 4; i++) view.setUint8(ptr + 48 + i, 1); /* four layer gates on */
   view.setUint16(ptr + 52, 3, true);
   new Uint8Array(view.buffer, ptr + 56, 3).set([0x4b, 0x49, 0x4e]); /* KIN */
@@ -112,11 +117,8 @@ test("World-bound sketch draws from live facts, 30 Hz, with a one-field mutation
   const view = new DataView(x.memory.buffer);
   const wptr = x.world_ptr();
 
-  /* A full route: ring, medallion, cover and label all read live facts. */
-  writeWorld(view, wptr, { ringOn: 1, selection: 2, tick: 0 });
-  assert.equal(view.getUint16(wptr + 22, true), 7, 'cover id was written');
-  assert.equal(view.getUint8(wptr + 49), 1, 'layer gates were written');
-  assert.equal(view.getUint16(wptr + 52, true), 3, 'label length was written');
+  /* The minimal HOME: a clear, one upright text run, and END_FRAME. */
+  writeWorld(view, wptr, { tick: 0 });
   const fullLen = x.drawWorld(64);
   assert.ok(fullLen > 0, `drawWorld returned ${fullLen}`);
   assert.equal(x.overflow(), 0, "the World sketch did not overflow");
@@ -127,9 +129,10 @@ test("World-bound sketch draws from live facts, 30 Hz, with a one-field mutation
   const full = Buffer.from(memory.slice(opsPtr, opsPtr + fullLen));
   const fullOps = opSpans(full);
   const seen = new Set(fullOps.map((s) => s.op));
-  for (const op of [0x01, 0x47, 0x03, 0x52, 0x4c, 0x07, 0x06]) {
+  for (const op of [0x01, 0xc2, 0x00]) {
     assert.ok(seen.has(op), `the World sketch emitted opcode 0x${op.toString(16)}; saw ${[...seen].map((v) => v.toString(16)).join(',')}`);
   }
+  assert.equal(seen.size, 3, "HOME draws nothing but clear, text_angle and END_FRAME");
   assert.ok(!seen.has(0x57) && !seen.has(0xc8),
             "no page-capture magic or coverage blob entered the op stream");
 
@@ -137,36 +140,38 @@ test("World-bound sketch draws from live facts, 30 Hz, with a one-field mutation
   assert.equal(x.present(1), -5, "an odd logical tick is not a presentation tick");
   assert.equal(x.presented_ticks(), 1, "a refused tick is not counted");
 
-  writeWorld(view, wptr, { ringOn: 0, selection: 2, tick: 2 });
+  writeWorld(view, wptr, { tick: 2 });
   const baseLen = x.present(2);
   assert.ok(baseLen > 0, `present(2) returned ${baseLen}`);
   assert.equal(x.presented_ticks(), 2, "tick 2 was presented");
   assert.equal(x.present(2), -5, "a repeated tick is refused");
   const base = Buffer.from(memory.slice(opsPtr, opsPtr + baseLen));
 
-  writeWorld(view, wptr, { ringOn: 0, selection: 4, tick: 4 });
+  // One 30 Hz presentation later the glyph angle moves; the frame shape does not.
+  writeWorld(view, wptr, { tick: 4 });
   const changedLen = x.present(4);
-  assert.equal(changedLen, baseLen, "one selection field does not resize the frame");
+  assert.equal(changedLen, baseLen, "the rotation does not resize the frame");
   const changed = Buffer.from(memory.slice(opsPtr, opsPtr + changedLen));
   const diffs = [];
   for (let i = 0; i < base.length; i++) if (base[i] !== changed[i]) diffs.push(i);
   const spans = opSpans(base);
-  const disc = spans.find((s) => s.op === 0x52);
+  const angleOp = spans.find((s) => s.op === 0xc2);
   const end = spans.find((s) => s.op === 0x00);
-  assert.ok(disc, "the medallion emitted a pen_disc op");
+  assert.ok(angleOp, "the text_angle op exists");
   assert.ok(end, "the frame closed with END_FRAME");
-  assert.equal(diffs.length, 3,
-               `one payload byte plus the two CRC bytes should change, got ${diffs}`);
-  assert.ok(diffs.includes(disc.start + 5),
-               "the changed payload byte is the disc radius field");
+  assert.equal(diffs.length, 4,
+               `the angle's two bytes plus two CRC bytes should change, got ${diffs}`);
+  for (const at of [9, 10]) {
+    assert.ok(diffs.includes(angleOp.start + at), `the changed byte is the angle at +${at}`);
+  }
   assert.ok(diffs.includes(end.start + 1) && diffs.includes(end.start + 2),
-               "the other two changed bytes are END_FRAME's CRC");
+            "the other two changed bytes are END_FRAME's CRC");
 
   /* The stub runtime must not grow across 40 more presentations: the host's
    * Uint8Array view stays attached and facts never allocate a picture. */
   const bufferBefore = x.memory.buffer;
   for (let tick = 6; tick < 86; tick += 2) {
-    writeWorld(view, wptr, { ringOn: 0, selection: 4, tick });
+    writeWorld(view, wptr, { tick });
     assert.equal(x.present(tick), changedLen, `presentation at tick ${tick} is stable`);
   }
   assert.equal(x.memory.buffer, bufferBefore, "present never grows linear memory");

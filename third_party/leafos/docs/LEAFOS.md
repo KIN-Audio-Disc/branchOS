@@ -50,13 +50,13 @@ A frame is reproducible iff these hold; each is enforced by code or a test.
 | D2  | No floating point in the core or Gyrfalcon. Geometry and animation are Q16.16. `-Werror=float-conversion` makes a float regression a build error. | `src/ease_q16.c`, `gyrfalcon/CMakeLists.txt`  |
 | D3  | No allocation during a tick. `lk_init` carves one arena (`LK_CORE_ARENA_BYTES`) and never grows it.                                               | `src/tick.c`, `include/leafos/leafos_core.h`  |
 | D4  | All randomness is the core-owned xorshift32 seeded at init. Never `rand()` / `Math.random()`.                                                     | `src/prng.c`                                           |
-| D5  | Identical `(registry, input log, tick count)` ⇒ byte-identical framebuffer, native and wasm.                                                      | `tests/leafos-wasm-parity.test.mjs`, `tests/leafos.test.mjs`           |
+| D5  | Identical `(registry, input log, tick count)` ⇒ byte-identical framebuffer, native and wasm.                                                      | `tests/release/leafos-wasm.test.mjs` (release), `tests/leafos.test.mjs` |
 | D6  | The logical tick rate is fixed at 60 Hz (`LK_TICK_HZ`); panel refresh is a profile property, never a simulation input.                            | `include/leafos/leafos_core.h`                                |
 
 `tests/leafos.test.mjs` builds `leafos` and runs the native runner
 twice, asserting all 14 scenes, byte-identical runs, and the transfer identity
-per scene. `tests/leafos-wasm-parity.test.mjs` asserts the same input log renders
-byte-identically native vs wasm. The committed core scene hashes are live again
+per scene. `tests/release/leafos-wasm.test.mjs` asserts the same input log renders
+byte-identically native vs wasm, and runs only at release. The committed core scene hashes are live again
 (the HOME pie paints, so its hashes are the new baseline); the colour goldens
 still hold.
 

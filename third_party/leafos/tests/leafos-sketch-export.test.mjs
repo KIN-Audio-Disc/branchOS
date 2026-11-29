@@ -11,12 +11,12 @@
 // producer to draw what the device drew. So the claim here is the C file's
 // claim taken THROUGH THE DOOR:
 //
-//   1. THE BYTES DECODE TO THE OPS THE VERBS EMITTED, for a real frame. One
-//      `lk_wasm_tick()` on HOME closes the status band's segment through
-//      `lk_fill` + `lk_box` (71/83/80 then 81) and `lk_stroke` + `lk_arc`
-//      (73/83/80 then 76) — src/screens/layout.c, "the status band". The list
-//      below is those two verb groups and nothing else; an op appended,
-//      dropped, reordered or mis-sized by the door fails here by name.
+//   1. RETIRED WITH THE C PAGES. The three rows that decoded a C HOME segment,
+//      advanced its sequence and replayed it twice are gone: after 9f59ac4 the
+//      shipped core emits no C sketch segment at all. Their last-inch claim is
+//      now proved by tests/leafos-replay-export.test.mjs, which feeds live AS
+//      ops through lk_wasm_replay_ops into the one rasteriser. No frame or
+//      op list was re-baselined.
 //
 //   2. THE SEGMENT IS A COHERENT KDP v2 FRAME, not a byte window: the header
 //      is version 2 / chunk 0 of 1 / flags 0, the body ends at END_FRAME, the
@@ -25,19 +25,9 @@
 //      independent implementation of the pin's checksum, so "it decodes" is
 //      not this test agreeing with itself.
 //
-//   3. THE SEQUENCE IS THE TEAR DETECTOR. The buffer is the core's and the next
-//      verb reopens it at byte 0; a host that copies at the wrong moment must
-//      be able to tell. HOME redraws the same picture every tick, so the
-//      segment's ops are IDENTICAL across two frames while the sequence byte
-//      moves — the two facts together are the proof: it is the sequence, and
-//      only the sequence, that tells a stale copy from a fresh one.
-//
 //   4. NOTHING, BEFORE THERE IS A SEGMENT: 0 / 0 / -1 on a module that has not
 //      been inited, and the sequence answers -1 rather than 0 because 0 is a
 //      real first segment.
-//
-//   5. DETERMINISM (AGENTS.md §2): two fresh instances driven with the same
-//      calls hand over the same bytes and the same sequence.
 //
 //   6. THE DECODER'S TABLE IS THE PIN'S. The payload lengths above are a copy of
 //      ops_wire.h, and a copy nothing checks is a second authority: the last
@@ -50,13 +40,13 @@
 // run and one text_angle op per rotated run (measured natively, and by
 // tests/test_text_wire.c), which is why the op vocabulary above is already
 // widened: the release's rebuilt bytes are what the fresh-vs-committed byte-drift
-// row in tests/leafos-wasm-parity.test.mjs reports, and this file must not be the
-// thing that reddens when it lands.
+// row in tests/artifact/leafos-wasm.test.mjs reports, and this file must not be
+// the thing that reddens when it lands.
 //
 // The module under test is `dist/leafos-core.wasm` — the bytes the consumer
 // pins and the host actually instantiates — not a fresh build: a door that
 // exists only in a build nobody ships is not a door. The fresh-vs-committed
-// byte-drift row in tests/leafos-wasm-parity.test.mjs is what keeps those bytes
+// byte-drift row in tests/artifact/leafos-wasm.test.mjs is what keeps those bytes
 // honest against the source, and this file must not duplicate it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -184,109 +174,6 @@ test('the module exports the three sketch entries, and they answer nothing befor
 	assert.equal(before.seq, -1, 'an uninited module answers -1, because 0 is a real first segment');
 });
 
-test('a HOME frame decodes, through the export, to the ops the verbs emitted', () => {
-	const exports = instance();
-	assert.equal(exports.lk_wasm_init(), 1, 'lk_wasm_init must carve the arena');
-	exports.lk_wasm_tick();
-
-	const { ptr, len, seq, bytes } = readSegment(exports);
-	assert.ok(ptr > 0, 'a ticked HOME frame must have a closed segment to point at');
-	assert.ok(len > 0, 'a ticked HOME frame must have a segment length');
-	assert.ok(bytes, 'the pointer and the length must describe the same buffer');
-	assert.ok(seq >= 0, 'a closed segment must carry a sequence number');
-
-	// The header is the wire's, and the sequence the export reports is the one
-	// IN the segment — not a number the bridge kept beside it.
-	assert.equal(bytes[0], WIRE_VERSION, 'KDP v2 header: version');
-	assert.equal(bytes[HEADER_FRAME_SEQ], seq, 'lk_wasm_sketch_seq must be the segment own frame_seq byte');
-	assert.equal(bytes[2], 0, 'KDP v2 header: chunk 0');
-	assert.equal(bytes[3], 1, 'KDP v2 header: of 1');
-	assert.equal(bytes[4], 0, 'KDP v2 header: flags');
-	assert.equal(bytes[5], 0, 'KDP v2 header: reserved');
-
-	const { ops, consumed } = decode(bytes, len);
-	assert.equal(consumed, len, 'the decoded ops must consume the length EXACTLY — a trailing byte is a framing bug');
-
-	// The band's two verb groups, in the order src/screens/layout.c draws them:
-	//   lk_fill(selection, 255)      -> fill (0x47) + pen_rgb888 (0x53, FILL) + pen_alpha (0x50)
-	//   lk_box(98, 139, 5, 5)        -> pen_rect (0x51)   [the play-state pip: CX-22, CY+19, 5x5]
-	//   lk_stroke(selection, 2)      -> stroke (0x49) + pen_rgb888 (0x53, STROKE) + pen_alpha (0x50)
-	//   lk_arc(120, 120, 117, ...)   -> arc (0x4c)
-	// then END_FRAME (0x00) with its u16 CRC. The values are the ones the verbs
-	// were handed; the ink 0x547f is the wire's 565 word for the 80/140/255
-	// triple op 0x53 then restores.
-	assert.deepEqual(
-		ops.map((o) => o.text),
-		[
-			'0x47 7f 54',
-			'0x53 00 50 8c ff',
-			'0x50 ff',
-			'0x51 62 00 8b 00 05 00 05 00',
-			'0x49 7f 54 02',
-			'0x53 01 50 8c ff',
-			'0x50 ff',
-			'0x4c 78 00 78 00 75 00 00 c0 80 40',
-			'0x00 71 5d'
-		],
-		'the exported segment must decode to the ops lk_fill + lk_box + lk_stroke + lk_arc emitted'
-	);
-
-	// The frame is coherent, not a byte window: END_FRAME is last and its CRC is
-	// the checksum of everything between the header and that opcode byte.
-	const endFrameAt = len - 3; // opcode + u16 CRC are the last three bytes
-	assert.equal(ops.at(-1).op, END_FRAME, 'the last op of a closed segment is END_FRAME');
-	assert.equal(bytes[endFrameAt], END_FRAME, 'END_FRAME must be the last three bytes of the segment');
-	assert.equal(
-		bytes[endFrameAt + 1] | (bytes[endFrameAt + 2] << 8),
-		crc16(bytes.subarray(HEADER_BYTES, endFrameAt)),
-		'the CRC in the exported segment must be the CRC of the exported body'
-	);
-});
-
-test('the sequence moves when the buffer does — across two frames, and around a copy', () => {
-	const exports = instance();
-	assert.equal(exports.lk_wasm_init(), 1);
-	const seqAfterInit = exports.lk_wasm_sketch_seq();
-	exports.lk_wasm_tick();
-
-	const first = readSegment(exports);
-	// The pair a host takes around its copy: equal means the copy is whole.
-	const seqAroundCopy = exports.lk_wasm_sketch_seq();
-	assert.equal(seqAroundCopy, first.seq, 'no verb ran during the copy, so the sequence must not have moved');
-
-	exports.lk_wasm_tick();
-	const second = readSegment(exports);
-
-	// THE BUFFER IS THE CORE'S: one per core, so its address does not move.
-	assert.equal(second.ptr, first.ptr, 'the segment buffer is arena-carved once, so the pointer is stable');
-	assert.ok(second.seq !== first.seq, 'the next frame reopens the segment, so the sequence must advance');
-
-	// HOW FAR IT MOVES is the core's business and it is a pure function of the
-	// calls: one HOME frame closes the same number of segments every time (the
-	// band, the ring, the medallion and the scrim — four, counted here rather
-	// than typed in, so a picture that closes a different number is measured
-	// rather than asserted from memory). Both frames must agree on the step.
-	const step = (from, to) => (to - from + 256) % 256;
-	const firstStep = step(seqAfterInit, first.seq);
-	const secondStep = step(first.seq, second.seq);
-	assert.ok(firstStep > 0, 'a frame that draws closes at least one segment');
-	assert.equal(secondStep, firstStep, 'two HOME frames close the same number of segments');
-
-	// HOME redraws the same picture: the ops are identical, and the ONLY byte
-	// that differs is the sequence. That is the tear detector doing its job —
-	// without it a stale copy of an identical frame is indistinguishable.
-	assert.deepEqual(
-		decode(second.bytes, second.len).ops.map((o) => o.text),
-		decode(first.bytes, first.len).ops.map((o) => o.text),
-		'two HOME frames are the same ops (the picture is redrawn, not changed)'
-	);
-	assert.deepEqual(
-		[...first.bytes].map((b, i) => (b === second.bytes[i] ? -1 : i)).filter((i) => i >= 0),
-		[HEADER_FRAME_SEQ],
-		'the sequence byte is the only byte that moved — the sequence is what tells a host its copy went stale'
-	);
-});
-
 test('every payload length in this decoder is the one ops_wire.h declares', () => {
 	// THE COPY IS CHECKED. `PAYLOAD` above is a hand-spelling of the pin's
 	// generated table, and there is exactly one reason it can be trusted: this
@@ -366,17 +253,3 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 	assert.equal(blobBytes(0x84, [1, 0, 0x90, 0x01, 0xff, 15]), 15, 'font_face: LEN8 is the family length');
 });
 
-test('the same calls give the same segment twice: the door is not state of its own', () => {
-	const drive = () => {
-		const exports = instance();
-		assert.equal(exports.lk_wasm_init(), 1);
-		exports.lk_wasm_tick();
-		exports.lk_wasm_tick();
-		return readSegment(exports);
-	};
-	const a = drive();
-	const b = drive();
-	assert.equal(b.ptr, a.ptr, 'two fresh instances carve the same arena, so the same offset');
-	assert.equal(b.seq, a.seq, 'the sequence is the core own counter, so the same calls reach the same number');
-	assert.deepEqual([...b.bytes], [...a.bytes], 'the same call sequence must hand over the same bytes');
-});

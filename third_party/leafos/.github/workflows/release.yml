@@ -112,10 +112,22 @@ jobs:
       - name: Build wasm
         run: node scripts/build-leafos-wasm.mjs
 
-      - name: Build native colour runner
-        run: |
-          cmake -S . -B build -G Ninja
-          cmake --build build -j --target gyrfalcon-color-tests
+      # Configure the native build once, with Ninja, before the contract gate:
+      # its runner builds leafos-core-tests into this same directory. The old
+      # release job also built gyrfalcon-color-tests here for five committed
+      # colour goldens; those were frozen numbers of the old UI and are gone.
+      - name: Configure native build
+        run: cmake -S . -B build -G Ninja
+
+      # D5 determinism: one input log, identical frame and work counters on
+      # native and wasm, plus a negative control so it cannot pass vacuously.
+      # Source ↔ artefact checks are deliberately NOT here: this job has just
+      # rebuilt dist/, so comparing it to a fresh build would prove nothing.
+      # They live in the path-filtered wasm-artifact.yml push lane instead.
+      # Runs AFTER the Ninja configure above: configuring build/ with a default
+      # generator first would leave the next step with a generator mismatch.
+      - name: wasm determinism gate (with negative control)
+        run: node --test tests/release/leafos-wasm.test.mjs
 
       - name: Commit rebuilt wasm
         env:
@@ -137,16 +149,20 @@ jobs:
       # never the SCE_CORRECT ones (parity, byte drift, op surface, pack integrity),
       # and gate.sh prints the count it excused rather than reporting a quiet green.
       #
-      # Still non-blocking, and that is now a bounded debt rather than an excuse:
-      # measured 2026-11-17 in design mode, 16 design goldens are excused and 10
-      # correctness rows are red (queue item leafos.gate-ctest-red). When those ten
-      # are green, delete continue-on-error — but block on THIS mode, never on the
-      # full gate, or design work stops being possible.
+      # This gate is a HARD STOP. The switch excuses exactly 16 SCE_DESIGN rows and
+      # prints the count; SCE_CORRECT and property rows are never excused. Measured
+      # 2026-11-21 at 24278b8 in design mode: ctest 124/125 (image-gate is the one
+      # failure), node 58/63 with 5 skips and 0 failures. Releases therefore FAIL
+      # until image-gate is fixed. That is deliberate: an advisory
+      # gate let published run 44023538090 report success while its host and wasm
+      # jobs failed. No advisory continuation or `|| echo` fallback: a red gate
+      # publishes no pin, cuts no tag and dispatches no consumer. Fix the rows;
+      # never re-baseline a pixel golden or widen the design exemption to make
+      # this green.
       - name: Run gate in design mode (correctness rows are real, composition is in flight)
         env:
           LEAFOS_DESIGN_GOLDENS: "1"
-        run: ./scripts/gate.sh || echo "GATE FAILED — tracked in queue (leafos.gate-ctest-red), not blocking publish"
-        continue-on-error: true
+        run: ./scripts/gate.sh
 
       - name: Commit pin
         env:

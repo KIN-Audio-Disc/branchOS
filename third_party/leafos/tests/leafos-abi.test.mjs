@@ -9,8 +9,8 @@
 // `dist/leafos-core.wasm` is what this repo PUBLISHES (the consumer pins
 // it by sha256), so a stale module breaks consumers at runtime when the
 // host calls the missing function.
-// tests/leafos-wasm-parity.test.mjs compares rendered FRAMES and cannot
-// see this class of drift — hence this gate, which parses declarations
+// The release-only wasm gate compares rendered FRAMES and cannot see this
+// class of drift — hence this gate, which parses declarations
 // as plain text, compiles the committed artifact, and asserts
 // consistency in both directions. Needs only node (no C toolchain:
 // CI has no pinned wasm clang).

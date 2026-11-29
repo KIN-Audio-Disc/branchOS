@@ -26,6 +26,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,7 +135,12 @@ function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
 	git(seed, ['commit', '-q', '-m', 'engines seed']);
 	const kinSha = git(seed, ['rev-parse', 'HEAD']).trim();
 	git(dir, ['init', '-q', '--bare', kinRemote]);
-	git(seed, ['push', '-q', kinRemote, 'HEAD:refs/heads/main']);
+	if (gitlink === 'tag') {
+		git(seed, ['tag', '-a', 'engines-v1', '-m', 'engines v1']);
+		git(seed, ['push', '-q', kinRemote, 'refs/tags/engines-v1']);
+	} else {
+		git(seed, ['push', '-q', kinRemote, 'HEAD:refs/heads/main']);
+	}
 
 	git(dir, ['init', '-q', '-b', 'main', work]);
 	write(join(work, '.gitmodules'),
@@ -149,7 +155,7 @@ function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
 	// The engines gitlink. `remote` is the commit the bare remote carries;
 	// `absent` is a well-formed sha no ref there points at — the state a pin
 	// reaches when the engines were pinned before they were pushed.
-	const pinned = gitlink === 'remote' ? kinSha : 'f'.repeat(40);
+	const pinned = gitlink === 'absent' ? 'f'.repeat(40) : kinSha;
 	mkdirSync(join(work, 'third_party', 'kin-engines'), { recursive: true });
 	git(work, ['update-index', '--add', '--cacheinfo', `160000,${pinned},third_party/kin-engines`]);
 	git(work, ['add', '--', '.gitmodules', 'scripts', 'dist', 'src']);
@@ -206,14 +212,14 @@ test('a release with no --tag is a usage error, and only --tag/-m are accepted',
 });
 
 // ── THE HAPPY PATH, PROVED AS VALUES ──────────────────────────────────────
-test('a clean tree releases: two commits, the tag on the first, four proofs printed', () => {
+test('a clean tree releases: two commits, the tag on the pin commit, five proofs printed', () => {
 	const s = scratch();
 	bumpSource(s.work, 'v2');
 
 	const r = release(s.work, ['--tag', 'v0.1.1']);
 	assert.equal(r.code, 0, `the release refused a clean tree:\n${r.stderr}\n${r.stdout}`);
 
-	// The four proofs, as VALUES. A prose "verified" would pass this test with
+	// The five proofs, as VALUES. A prose "verified" would pass this test with
 	// a wrong sha; these regexps are the values themselves.
 	assert.match(r.stdout, /1\. tag -> dist commit\n\s+v0\.1\.1 -> [0-9a-f]{40} /,
 		'the tag proof does not print the commit the tag dereferences to');
@@ -223,12 +229,14 @@ test('a clean tree releases: two commits, the tag on the first, four proofs prin
 		'the artefact proof does not print the sha it hashed');
 	assert.match(r.stdout, new RegExp(`4\\. pinned kin-engines on the remote\\n\\s+${s.pinned} is on .* \\(1 ref\\(s\\): refs/heads/main\\)`),
 		'the engines proof does not print the sha and the ref it found it on');
+	assert.match(r.stdout, /5\. tag tree holds its own pin\n\s+v0\.1\.1 \([0-9a-f]{7,40}\) -> dist\/leafos-core\.pin\.json \(tag v0\.1\.1, source [0-9a-f]{7,40}\) \+ dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}/,
+		'the tag-tree proof does not print both files read from the tag');
 
 	// The two commits, in the order that makes the pin nameable.
 	const pinCommit = git(s.work, ['rev-parse', 'HEAD']).trim();
 	const distCommit = git(s.work, ['rev-parse', 'HEAD^']).trim();
-	assert.equal(git(s.work, ['rev-parse', 'v0.1.1^{commit}']).trim(), distCommit,
-		'the tag must name the commit that holds the artefact, not the pin commit');
+	assert.equal(git(s.work, ['rev-parse', 'v0.1.1^{commit}']).trim(), pinCommit,
+		'the tag must name the pin commit: consumers clone the tag and read the pin from its tree');
 	assert.equal(git(s.work, ['show', '--name-only', '--format=', distCommit]).trim(), WASM_REL,
 		'the dist commit must carry the artefact and nothing else');
 	assert.equal(git(s.work, ['show', '--name-only', '--format=', pinCommit]).trim(), PIN_REL,
@@ -240,6 +248,16 @@ test('a clean tree releases: two commits, the tag on the first, four proofs prin
 	assert.equal(pin.tag, 'v0.1.1');
 	assert.equal(git(s.work, ['show', `${pin.sourceCommit}:${WASM_REL}`]).trim(), 'LEAFOS-WASM v2',
 		'the commit the pin names must hold the bytes the pin describes');
+
+	// The consumer's view: both files come FROM THE TAG, not from HEAD.
+	const taggedPin = JSON.parse(git(s.work, ['show', `v0.1.1:${PIN_REL}`]));
+	const taggedWasm = git(s.work, ['show', `v0.1.1:${WASM_REL}`], { encoding: 'buffer' });
+	assert.equal(taggedPin.tag, 'v0.1.1');
+	assert.equal(taggedPin.sourceCommit, distCommit,
+		"the tag's pin must still name the dist commit");
+	assert.equal(taggedPin.wasmBytes, taggedWasm.length);
+	assert.equal(taggedPin.wasmSha256, createHash('sha256').update(taggedWasm).digest('hex'),
+		"the pin in the tag's tree must hash the wasm in the same tree");
 
 	// A release leaves nothing behind, and it never pushes.
 	assert.equal(git(s.work, ['status', '--porcelain']).trim(), '',
@@ -253,7 +271,7 @@ test('a clean tree releases: two commits, the tag on the first, four proofs prin
 	assert.match(r.stdout, /git push origin HEAD --follow-tags/);
 });
 
-test('a second release with no new bytes tags the commit that already holds them', () => {
+test('a second release with no new bytes tags its own pin commit', () => {
 	const s = scratch();
 	assert.equal(release(s.work, ['--tag', 'v0.1.1']).code, 0);
 
@@ -271,7 +289,10 @@ test('a second release with no new bytes tags the commit that already holds them
 	assert.match(r.stdout, /nothing to commit: HEAD [0-9a-f]{7} already holds sha256/);
 	const pin = JSON.parse(git(s.work, ['show', `HEAD:${PIN_REL}`]));
 	assert.equal(pin.sourceCommit, before, 'the pin must name the commit that already held the bytes');
-	assert.equal(git(s.work, ['rev-parse', 'v0.1.2^{commit}']).trim(), before);
+	assert.equal(git(s.work, ['rev-parse', 'v0.1.2^{commit}']).trim(), git(s.work, ['rev-parse', 'HEAD']).trim(),
+		'the new tag must name the pin commit, not the commit that already held the bytes');
+	assert.equal(git(s.work, ['show', `v0.1.2:${PIN_REL}`]).includes('v0.1.2'), true,
+		'the tag tree must carry the pin for THIS release');
 });
 
 // ── THE REFUSALS ──────────────────────────────────────────────────────────
@@ -353,14 +374,44 @@ test('a tag that does not resolve refuses instead of printing a proof it cannot 
 	assert.match(r.stderr, /fix: git tag -d v0\.1\.1/, 'the refusal must name the fixing command');
 });
 
+test('a pinned engines commit named only by an annotated tag is reachable', () => {
+	const s = scratch({ gitlink: 'tag' });
+	bumpSource(s.work, 'v2');
+
+	const r = release(s.work, ['--tag', 'v0.1.1']);
+	assert.equal(r.code, 0, `an annotated tag must prove reachability:\n${r.stderr}\n${r.stdout}`);
+	assert.match(r.stdout, /4\. pinned kin-engines on the remote/);
+});
+
 test('a pinned engines commit that no ref on the remote carries refuses', () => {
 	const s = scratch({ gitlink: 'absent' });
 	bumpSource(s.work, 'v2');
 
 	const r = release(s.work, ['--tag', 'v0.1.1']);
 	assert.notEqual(r.code, 0, 'a pin whose engines commit is unreachable must refuse');
-	assert.match(r.stderr, /the pinned third_party\/kin-engines commit f{40} is not a ref tip on/,
+	assert.match(r.stderr, /the pinned third_party\/kin-engines commit f{40} is not reachable from any ref on/,
 		'the refusal must name the commit and the remote it looked at');
 	assert.match(r.stderr, new RegExp(`git ls-remote lists 1 ref\\(s\\)`));
 	assert.match(r.stderr, /pushing is not done here|git -C third_party\/kin-engines push/);
+});
+
+// ── THE PUBLISHED WORKFLOW ───────────────────────────────────────────────
+// The local command above is only half the contract: releases actually ship
+// through release.yml. A hard gate in the script with an advisory gate here
+// would still publish a red tree, so the workflow is part of this test.
+test('the release workflow blocks on correctness and names the design exemption', () => {
+	const yml = readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+
+	assert.equal((yml.match(/continue-on-error/g) ?? []).length, 0,
+		'the release gate must be a hard stop: no continue-on-error anywhere');
+	assert.doesNotMatch(yml, /\|\| echo "GATE FAILED/,
+		'an || echo fallback would print a red gate and keep publishing');
+	assert.match(yml, /LEAFOS_DESIGN_GOLDENS:\s*"1"/,
+		'the design-only exemption must stay explicit');
+
+	const gate = yml.indexOf('Run gate in design mode');
+	const pin = yml.indexOf('name: Commit pin');
+	const dispatch = yml.indexOf('Trigger downstream consumers');
+	assert.ok(gate > 0 && gate < pin && pin < dispatch,
+		`the hard gate must run before the pin commit and the dispatch (positions ${gate}, ${pin}, ${dispatch})`);
 });

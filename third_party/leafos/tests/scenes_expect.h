@@ -18,7 +18,8 @@
  *   owner     the gate that compares it (a ctest row, or `node:<test>`)
  *   kind      SCE_DESIGN or SCE_CORRECT — see below
  *   frame     the 16-hex RGB222 FNV-1a of the committed frame (0 = the row
- *             asserts no pixel identity)
+ *             asserts no pixel identity); for the 14 scene rows this is now
+ *             HISTORICAL — see below
  *   gfx_ops   / touched_pixels: the scene's work numbers (scenes only, -1 for
  *             a bare pin: a pin has no op stream to cost)
  *   steps     the op stream, a readable list of SCE_* steps (scenes only)
@@ -35,6 +36,14 @@
  * loudly rather than half-skipping. Before this file the answer to "is this pin
  * excusable?" was "which file does it live in", which is not a property of the
  * expectation at all.
+ *
+ * HISTORICAL SCENE VALUES. The frame, gfx_ops and touched_pixels of the 14
+ * scene rows were captured from the retired C pages. Those pages and their
+ * host-only frame-proof painters are deleted, so the gates no longer assert
+ * those numbers: the rows remain with their op streams as the record of what
+ * those scenes drew. Do not re-baseline them to the blank host frame; they are
+ * history, not a live pin. SCE_CORRECT rows and the live radial pins are still
+ * asserted in enforced mode (the radial pins stay excusable in design mode).
  */
 #ifndef LEAFOS_SCENES_EXPECT_H
 #define LEAFOS_SCENES_EXPECT_H

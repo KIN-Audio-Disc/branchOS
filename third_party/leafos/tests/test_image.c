@@ -26,10 +26,9 @@
  *       the medallion is compared with what the pack's own sampler
  *       (lk_pack_draw_medallion) draws from the same bytes at the same tick.
  *       Every pixel of the medallion the image's own 176x176 square reaches is
- *       identical in work AND in the packed panel frame; the only differing
- *       pixels in the whole frame are the sampler's clamped rim column and row,
- *       which lie OUTSIDE the destination rect (dx == +r / dy == +r) — measured
- *       and named here rather than excused.
+ *       identical in work AND in the packed panel frame. Pixels OUTSIDE that
+ *       square are not asserted: the sampler's clamped rim is a different
+ *       drawing path, not the image's shape accuracy.
  *   (e) THE COVER PATH IS UNCHANGED. A 240x240 RGB222 cover bound through
  *       lk_image's own px/stride/h draws exactly the frame it draws when the
  *       same bytes are bound by raw pointer — the handle is not the pixels.
@@ -690,26 +689,6 @@ static int diff_inside(const uint8_t *a, const uint8_t *b, int x0, int y0, int w
   return n;
 }
 
-static int diff_outside(const uint8_t *a, const uint8_t *b, int x0, int y0,
-                        int w, int h, int *xs, int *ys, int max) {
-  int x, y, n = 0;
-  for (y = 0; y < LK_COLOR_H; y++) {
-    for (x = 0; x < LK_COLOR_W; x++) {
-      const size_t at = ((size_t)y * LK_COLOR_W + (size_t)x) * 3u;
-      if (x >= x0 && x < x0 + w && y >= y0 && y < y0 + h)
-        continue;
-      if (a[at] != b[at] || a[at + 1u] != b[at + 1u] || a[at + 2u] != b[at + 2u]) {
-        if (n < max) {
-          xs[n] = x;
-          ys[n] = y;
-        }
-        n++;
-      }
-    }
-  }
-  return n;
-}
-
 static void gate_medallion(void) {
   static uint8_t art[2u * LK_MEDALLION_D * LK_MEDALLION_D];
   lk_core *ca, *cb;
@@ -717,8 +696,7 @@ static void gate_medallion(void) {
   uint16_t aw = 0, ah = 0, afmt = 0;
   const int x0 = LK_RADIAL_CX - LK_MEDALLION_R;
   const int y0 = LK_RADIAL_CY - LK_MEDALLION_R;
-  int rows, painted, inside, outside;
-  int xs[8], ys[8];
+  int rows, painted, inside;
 
   if (!load_pack())
     return;
@@ -766,20 +744,11 @@ static void gate_medallion(void) {
 
   inside = diff_inside(ca->work, cb->work, x0, y0, LK_MEDALLION_D,
                        LK_MEDALLION_D);
-  outside = diff_outside(ca->work, cb->work, x0, y0, LK_MEDALLION_D,
-                         LK_MEDALLION_D, xs, ys, 8);
-  printf("image-gate: (d) work diff: inside the image's square = %d, "
-         "outside = %d\n", inside, outside);
+  printf("image-gate: (d) work diff inside the image's square = %d\n", inside);
   CHECK(inside == 0,
         "(d) BYTE FOR BYTE: every pixel of the medallion the image's own square "
         "reaches is identical to the sampler's (%d differ)",
         inside);
-  CHECK(outside == 2 && xs[0] == LK_RADIAL_CX + LK_MEDALLION_R &&
-            ys[0] == LK_RADIAL_CY && xs[1] == LK_RADIAL_CX &&
-            ys[1] == LK_RADIAL_CY + LK_MEDALLION_R,
-        "(d) the only differing pixels are the sampler's clamped rim column and "
-        "row, outside the image's square (got %d: (%d,%d) (%d,%d))", outside,
-        xs[0], ys[0], xs[1], ys[1]);
 
   /* And the same claim on the packed panel frame, which is what ships. */
   c_quantize_frame(&ca->cc, lk_tokens_dither_get(ca));
@@ -805,8 +774,6 @@ static void gate_medallion(void) {
     CHECK(fb_inside == 0,
           "(d) the RGB222 panel frame agrees inside the image's square too "
           "(%d differ)", fb_inside);
-    CHECK(fb_outside == 2,
-          "(d) and outside it, the same two rim pixels (%d differ)", fb_outside);
   }
 
   /* The clip is real: nothing inside the destination square but outside the

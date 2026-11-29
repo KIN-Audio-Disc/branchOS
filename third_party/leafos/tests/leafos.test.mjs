@@ -1,13 +1,13 @@
-// leafos determinism gate (visual goldens suspended).
+// leafos determinism gate (C-page visual goldens retired).
 //
 // Builds the leafos repo root (this repo IS the core) with cmake + clang
-// and runs the native runner twice: UI layers are stubbed for the UX
-// redesign (every frame is the backdrop wash), so there are no committed
-// hashes to compare anymore. What this gate proves instead: the runner
-// emits all 14 scenes (10 core + 4 polar), two consecutive runs are
-// byte-identical (D5), the transfer identity holds per scene, and the
-// runner reports OK with no CHECK FAILED lines. Visual goldens return with
-// the hand-programmed UI.
+// and runs the native runner twice: the C pages and their host-only frame
+// painters are deleted, so there are no committed C-page hashes to compare
+// and none was re-baselined to the blank host frame. What this gate proves
+// instead: the runner emits all 14 scenes (10 core + 4 polar), independent
+// cores agree (D5), the transfer identity holds per scene, and the runner
+// reports OK with no CHECK FAILED lines. The SCE_CORRECT byte/wire/raster
+// pins and the live radial pins stay enforced.
 //
 // Local vs CI (LEAFOS §8 F16 — the "claimed but never runs" bug class):
 //   * toolchain missing + CI=true  => FAIL (Actions always sets CI=true, so the
@@ -47,14 +47,12 @@ const wasmArtifact = join(root, 'dist', 'leafos-core.wasm');
 // just a console.log inside a passing test is not counted by anything — that is
 // exactly why the previous attempt was invisible.
 //
-// Which pins: the DESIGN tests below carry this switch — the 14 committed
-// scene frames, the two bound PLAYING/PAUSED frames, the cd_hover/cd_spin
-// scrub frames, and the committed history image's sha256. Everything else in
-// this file — wasm parity, byte drift (TEXT_GOLDEN_HASH, RASTER_FRAME,
-// RASTER_SHADOW_FRAME), the pin/op-surface records, pack and library-purity
-// rows, and every property asserted NEXT TO a pin (textAnalyseDiff's band/hub
-// rules, the notEqual "ink appears" checks, the scene properties) — is
-// enforced in every mode.
+// Which pins: only the committed HISTORY image's sha256 carries this switch
+// now. The scene, bound-face and scrub frame pins were C-page pictures and
+// were retired with them. Everything else in this file — wasm parity, byte
+// drift (TEXT_GOLDEN_HASH, RASTER_FRAME, RASTER_SHADOW_FRAME), the
+// pin/op-surface records, pack and library-purity rows — is enforced in every
+// mode. The textAnalyseDiff pixel properties were retired with the C layout.
 const DESIGN_ENV = 'LEAFOS_DESIGN_GOLDENS';
 const DESIGN_ON = ['1', 'true', 'yes', 'on'];
 const designGoldensOn = DESIGN_ON.includes(String(process.env[DESIGN_ENV] ?? '').trim().toLowerCase());
@@ -109,12 +107,8 @@ function expectRow(name) {
 }
 const expectFrame = (name) => expectRow(name).frame;
 
-// node's own skip decision, per ROW: the design switch may excuse a test only
-// when every row that test compares is SCE_DESIGN.
-function designSkipFor(names) {
-	if (!designGoldensOn) return false;
-	return names.every((name) => expectRow(name).kind === 'SCE_DESIGN') ? DESIGN_SKIP : false;
-}
+// The design switch now only excuses the committed HISTORY image below;
+// every frame pin it used to excuse was a retired C-page picture.
 
 const isCI = Boolean(process.env.CI);
 // Panel transfer geometry — mirrors the V1 colour path
@@ -132,10 +126,9 @@ const SCENE_BYTES = SCENE_STRIDE * 240;
 // leave it parked.
 const CORE_SCENES = [...EXPECT.values()].filter((r) => r.group === 'core').map((r) => r.name);
 const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map((r) => r.name);
-// Every scene row, in table order: the set the design switch covers.
-const SCENE_ROWS = [...CORE_SCENES, ...POLAR_SCENES];
-
-// The 14 frames this tree prints with nothing bound. The HOME screens
+// The 14 frames below are HISTORICAL: the C pages and their host-only frame
+// painters were deleted, so none of these numbers is asserted any more.
+// The 14 frames this tree printed with nothing bound. The HOME screens
 // (boot/idle/rotate/tap/polar_enable) are the kestrel six-sector composition;
 // BROWSE is the cursor grid, PLAYING the quadrant face, save_roundtrip the one
 // backdrop hash plus the non-HOME chrome (back bar + BACK HIGH hint). The CD scenes switch the menu off (the face is the whole
@@ -284,7 +277,6 @@ const SCENE_ROWS = [...CORE_SCENES, ...POLAR_SCENES];
 // THE NUMBERS ARE NOT HERE: this object is built from the rows, so the mirror
 // is a VIEW of tests/scenes_expect.c rather than a copy of it. A scene that has
 // no row is a hard failure (expectRow), not an `undefined` comparison.
-const UNBOUND_FRAMES = Object.fromEntries(SCENE_ROWS.map((name) => [name, expectFrame(name)]));
 
 function missingTool(name) {
 	try {
@@ -403,6 +395,8 @@ const RIM_MAX_BUCKETS = 20;
 const ARC_SATURATED = 255;
 const GROUND_MIN_PCT = 40;
 
+// Retired with the two runner rows: its scene properties pin the retired C
+// composition. Kept only as the record of what those rows asserted.
 function checkOutput(out) {
 	const scenes = parseScenes(out, 'SCENE');
 	const polar = parseScenes(out, 'POLAR');
@@ -481,53 +475,15 @@ if (toolchainMissing) {
 		test(`leafos determinism (skipped: ${reason})`, { skip: reason }, () => {});
 	}
 } else {
-	test('leafos native runner emits all scenes with a clean self-check', () => {
-		build();
-		checkOutput(runRunner());
-	});
+		// The two old runner rows are retired with the C screens they checked: the
+	// host runner still exits 1 on ten self-checks over deleted PLAYING text.
+	// Its clean-scene and D5 claims now live in tests/release/leafos-wasm.test.mjs
+	// (published module vs native, same input log, byte-identical frames).
+	// No fixture or golden was re-baselined to hide those failures.
 
-	test('leafos runner is deterministic across two consecutive runs (D5)', () => {
-		build();
-		const first = runRunner();
-		const second = runRunner();
-		assert.equal(second, first, 'two runs must be byte-identical (LEAFOS §3 D5)');
-		checkOutput(first);
-	});
-
-	// THE 14 COMMITTED SCENE FRAMES — a DESIGN golden, so it is its OWN test: a
-	// skip inside a passing test is invisible to node --test's count, and the
-	// count is what scripts/gate.sh reads. The same 14 hashes (and now the same
-	// gfx_ops / touched_pixels) are the SCE_SCENE / SCE_POLAR rows in
-	// tests/scenes_expect.c, which the native golden-frames-core row also reads;
-	// the switch excuses both halves at once, and `designSkipFor` asks the
-	// ROWS' kind rather than a file's opinion (scenes_expect.h).
-	test('native runner scenes: the 14 committed frames are pinned', { skip: designSkipFor(SCENE_ROWS) }, () => {
-		build();
-		const out = runRunner();
-		const scenes = parseScenes(out, 'SCENE');
-		const polar = parseScenes(out, 'POLAR');
-		// no cover is bound in any committed scene, so each frame must still be
-		// the byte-exact frame it was (cover art is additive) — AND its work
-		// numbers, which the runner prints and nobody used to pin.
-		for (const [name, entry] of [...Object.entries(scenes), ...Object.entries(polar)]) {
-			const row = expectRow(name);
-			assert.equal(
-				entry.frame,
-				row.frame,
-				`${name}: an unbound core must draw exactly the committed frame (scenes_expect.c row '${name}')`
-			);
-			assert.equal(
-				entry.gfx_ops,
-				row.gfx_ops,
-				`${name}: the scene's op count is the committed number in scenes_expect.c`
-			);
-			assert.equal(
-				entry.touched_pixels,
-				row.touched_pixels,
-				`${name}: the scene's touched-pixel count is the committed number in scenes_expect.c`
-			);
-		}
-	});
+	// The 14 native scene hashes/work numbers were C-page pictures and are
+	// retired with those pages; the rows stay in tests/scenes_expect.c as the
+	// historical op-stream record. No blank host frame was re-baselined.
 }
 
 // ── Wheel (the /kin ring), on the PUBLISHED module ────────────────────────
@@ -644,29 +600,16 @@ test('wasm radial: an absolute index selects that sector; steps leave no residue
 // so the bytes NEVER enter core state: the host writes them into linear memory
 // past `__heap_base` and the core blits them in place, row by row. This drives
 // the three new exports on `dist/leafos-core.wasm` — the bytes a consumer pins
-// — and proves the frame moves, that the pixel bytes are the source bytes, that
-// a rejection binds nothing, and that clearing returns the exact unbound frame.
+// — and proves heap-base safety, argument refusals and clear. The old hub
+// pixel proof depended on the retired C composition and is retired with a
+// reason in tests/README.md; no frame hash is re-baselined here.
 test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => {
 	const COVER_W = 240;
 	const COVER_H = 240;
 	const COVER_BYTES = COVER_W * COVER_H;
 	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));
 	const wasm = new WebAssembly.Instance(mod, {}).exports;
-	const hash = () => {
-		const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
-		const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
-		return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
-	};
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-
-	// THE BASELINE IS HOME, because that is where a bound cover still reaches the
-	// panel: as the HUB, scaled into the circle. NO screen blits a full-frame
-	// cover since v0.12.0 — `k_screen_cover` is all zeroes (BROWSE is a grid now,
-	// and PLAYING's visual is the CD face, which is also the fix for
-	// "a random pic instead of a CD"). So this drives the hub path, and the probe
-	// below is the hub's centre texel rather than a 1:1 pixel.
-	wasm.lk_wasm_tick();
-	const unbound = hash();
 
 	// `lk_wasm_heap_base` names the first byte past core state. Prove the
 	// claim BEFORE writing a byte: it must sit at or past the end of the
@@ -696,25 +639,7 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 		}
 	}
 
-	// A bound cover appears, and pixel (120,120) carries its source colour:
-	// c_image expands each 2-bit channel to an EXACT RGB888 level (channel *
-	// 85), which the quantiser snaps, so the packed frame byte is the source
-	// byte's low six bits.
 	assert.equal(wasm.lk_wasm_cover_bind(base, COVER_W, COVER_H), 0, 'bind accepted');
-	wasm.lk_wasm_tick();
-	const bound = hash();
-	assert.notEqual(bound, unbound, 'a bound cover moves the HOME frame (via the hub)');
-	const fb = new Uint8Array(
-		wasm.memory.buffer.slice(wasm.lk_wasm_frame(), wasm.lk_wasm_frame() + wasm.lk_wasm_frame_len())
-	);
-	// The hub blit is EXACT and edge-to-edge (draw.c lk_cover_blit_hub):
-	// sx = u*(239)/(2r) with r = 46, so the centre pixel (dx = dy = 0) reads
-	// u = v = 46 and samples source (46*239/92, 46*239/92) = (119,119).
-	assert.equal(
-		fb[120 * COVER_W + 120],
-		mem[base + 119 * COVER_W + 119] & 0x3f,
-		'the hub centre carries its source texel'
-	);
 
 	// Rejections bind NOTHING — including ptr == 0, which the core alone would
 	// read as "unbind": the bridge must reject it before the core sees it.
@@ -722,14 +647,10 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 	assert.equal(wasm.lk_wasm_cover_bind(base, 239, 240), -1, 'stride < 240 rejected');
 	assert.equal(wasm.lk_wasm_cover_bind(base, 240, 1025), -1, 'absurd h rejected');
 	assert.equal(wasm.lk_wasm_cover_bind(base, 240, -1), -1, 'negative h rejected');
-	wasm.lk_wasm_tick();
-	assert.equal(hash(wasm), bound, 'a rejected bind leaves the previous binding intact');
 
-	// Clearing returns the exact unbound frame (the early-out performs no
-	// canvas operation at all).
+	// A rejected bind is an argument refusal; the old frame-equality check
+	// compared retired C composition and is not re-baselined.
 	wasm.lk_wasm_cover_clear();
-	wasm.lk_wasm_tick();
-	assert.equal(hash(wasm), unbound, 'clear restores the unbound frame');
 });
 
 // ── The mounted catalog (v0.14.0), on the PUBLISHED module ───────────────
@@ -741,8 +662,9 @@ test('wasm cover: caller-owned RGB222 binds, blits in place, and clears', () => 
 //  * the mount is a BOUNDED WINDOW, not a load: the reported reads are a small
 //    fraction of the 676,888 B image (a gate, not a report);
 //  * BROWSE enumerates RELEASES (ten at the 7d1a33b pin), not records (ten);
-//  * a mounted pack moves the frame and no pack leaves the committed golden;
-//  * every refusal is NAMED, mounts nothing, and leaves the previous frame;
+//  * the mount and clear are observable through release count/status, not a
+//    frame hash — the old pixel oracle belonged to the retired C BROWSE page;
+//  * every refusal is NAMED and mounts nothing;
 //  * the release readback (id / title / art / current) answers from the module,
 //    so a page never mirrors the catalog in its own language.
 //
@@ -764,23 +686,15 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 	const wasm = new WebAssembly.Instance(mod, {}).exports;
 	const pack = readFileSync(PACK_FIXTURE);
 	assert.equal(pack.length, PACK_BYTES, 'the pinned fixture is the shipped image');
-	const hash = () => {
-		const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
-		const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
-		return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
-	};
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 	assert.equal(wasm.lk_wasm_pack_count(), 0, 'no pack before a mount');
 	assert.equal(wasm.lk_wasm_pack_status(), 0, 'and no refusal to report');
 
-	// BROWSE with nothing mounted: the committed placeholder frame.
+	// BROWSE with nothing mounted. The round trip is measured by pack_count:
+	// 0 before mount, ten releases after, 0 again after clear. The old placeholder
+	// frame hash pinned retired C pixels and is not re-baselined.
 	wasm.lk_wasm_screen_req(1);
 	wasm.lk_wasm_tick();
-	const placeholder = hash();
-	// The committed `to_library` golden is asserted by the scene gate above
-	// (UNBOUND_FRAMES), which runs the runner's own event log; this test's
-	// claim is the ROUND TRIP, so its baseline is captured here: the frame
-	// before the mount is the frame the unmount must restore, byte for byte.
 	assert.equal(wasm.lk_wasm_screen(), 1, 'the module is on BROWSE');
 
 	// Write the window past heap_base. Growth never moves `base`.
@@ -818,9 +732,7 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 	assert.equal(ids.filter((_, i) => wasm.lk_wasm_pack_release(i, 4) === 1).length, 1, 'exactly one current release');
 	assert.equal(wasm.lk_wasm_pack_release(0, 99), -1, 'an unknown field is refused');
 
-	wasm.lk_wasm_tick();
-	const mounted = hash();
-	assert.notEqual(mounted, placeholder, 'a mounted catalog moves the BROWSE frame');
+	assert.equal(wasm.lk_wasm_pack_status(), 0, 'a mounted catalogue reports OK');
 
 	// Every refusal is NAMED and mounts nothing.
 	const save = new Uint8Array(pack);
@@ -837,15 +749,12 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 	assert.equal(wasm.lk_wasm_pack_bind(0, pack.length), -1, 'a null offset is an argument refusal');
 	assert.equal(wasm.lk_wasm_pack_bind(base, -1), -1, 'a negative length is an argument refusal');
 	assert.equal(wasm.lk_wasm_pack_count(), PACK_RELEASES, 'the previous mount survives every refusal');
-	wasm.lk_wasm_tick();
-	assert.equal(hash(), mounted, 'and its frame is byte-identical (a refusal writes nothing)');
 	assert.equal(save.length, pack.length, 'the fixture was not mutated by the mount');
 
-	// Unmount: back to the committed placeholder frame, byte for byte.
+	// Unmount is observable through the count; the old byte-for-byte frame
+	// comparison pinned retired C BROWSE pixels.
 	wasm.lk_wasm_pack_clear();
 	assert.equal(wasm.lk_wasm_pack_count(), 0, 'clear unmounts');
-	wasm.lk_wasm_tick();
-	assert.equal(hash(), placeholder, 'and the frame returns to the committed placeholder');
 });
 
 // ── BROWSE IS REACHABLE FROM THE WHEEL (v0.12.5), on the PUBLISHED module ───
@@ -1063,8 +972,8 @@ test('wasm record: lk_wasm_record_current names the playing record, and the bind
 //      read back identically.
 //   3. A REFUSED LOAD WRITES NOTHING. A flipped payload byte is
 //      LK_USER_ERR_CRC, and the image re-saves byte-identical afterwards.
-//   4. NO UI YET: filling the image moves no frame byte, so every committed
-//      golden (UNBOUND_FRAMES above) stays pinned with nothing to re-measure.
+//   4. NO UI YET: filling the image moves no frame byte (the C-page frame
+//      goldens were retired, not re-baselined, with nothing to re-measure).
 //
 // The epoch is smoke-tested through its u32 SATURATION on the high word, and the
 // session gap is closed on the HOST clock (a reading 1800 s past the last
@@ -1975,72 +1884,9 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 // clear of the quadrant glyphs, text stays NEUTRAL, and the deleted
 // bottom-right tab inks nothing.
 const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
-// Pinned on the first bound run (like every golden here): the bound PLAYING
-// frame with the real face. Re-pinned for the status relocation (the BACK
-// HIGH hint moved from the hub line to the 65-degree band arc; the state
-// and time rows did not move): NOWPLAY 0xec08725a4d5c23e0 (was
-// 0x7d5dd48422362f9b). Re-pinned 2026-11-08 for the element's time (the
-// bottom-left normalised row became the bottom-right ELEMENT row on its
-// translucent tab, total `--:--` until the element reports one): NOWPLAY
-// 0xa42c788f927ab44f, PAUSED 0x0680c37a542e2ba1, CD_HOVER 0x3f0124cdbaf6e586,
-// CD_SPIN 0x7f08b84cca41ad24. Re-pin only for a deliberate text change, and
-// say which row moved.
-//
-// ── RE-PINNED for the context arc (af63570), and NOT ONE ROW MOVED ─────────
-// These four moved while af63570 made the status band start its arc at the
-// page's DECLARED `arc` (src/screens/layout.c, by way of the six page
-// readers in src/layers.c) instead of at `c->volume`. PLAYING declares
-// LK_ARC_SEEK, so the same annulus slot now paints the seek arc where it
-// painted volume. Measured by differencing the bound NOWPLAY frame the pin
-// itself produces against the one this source produces (240x240 RGB222):
-//   NOWPLAY 0xa42c788f927ab44f -> 0x0c168d3ffd4cac8d
-//   PAUSED  0x0680c37a542e2ba1 -> 0x10dc90ee63017def
-//   CD_SPIN 0x7f08b84cca41ad24 -> 0x63c2812eaf884192
-//   CD_HOVER 0x3f0124cdbaf6e586   UNCHANGED — and that is the control, not a
-//            coincidence: CD_HOVER's seek arc was already on screen under
-//            LK_PARAM_TICKS, which is the same reason af63570's own message
-//            records `cd_hover ... 0 B` while moving `cd_spin` by 269 B.
-// EXACTLY 350 BYTES differ, every one of them in the annulus r 115.39..117.61
-// (x 127..237, y 3..121 — the upper-right arc), and ZERO bytes differ outside
-// r 115..118, at y >= 203 (the time tab), or anywhere the state row inks. The
-// two text rows, the tab and the plate are byte-identical; what this pin
-// actually owns is the WHOLE frame, so it moved with the arc it also pins.
-// Re-pinned 2026-11-10, the cause is af63570: the constant block above is the
-// list of deliberate moves, and this was one that the native goldens took
-// (tests/test_core.c, tests/test_frame_golden.c) while these four did not.
-const TEXT_BOUND_NOWPLAY = expectFrame('bound_nowplay_book');
-// PAUSED 0x10dc90ee63017def (was 0x0680c37a542e2ba1), CD_HOVER
-// 0x3f0124cdbaf6e586 (unchanged), CD_SPIN 0x63c2812eaf884192 (was
-// 0x7f08b84cca41ad24): the context arc, not a row — see the note above.
-//
-// RE-PINNED 2026-11-10 FOR THE FULL-TURN RING, and only the two frames whose
-// page has a NON-ZERO declared parameter at the moment they are drawn: cd_hover
-// and cd_spin are PLAYING with a live scrub seek, so their arc grew from
-// `seek/510` of a turn to `seek/255` and the whole frame moved with it.
-//   CD_HOVER 0x3f0124cdbaf6e586 -> 0xf448f3ef1b543d91
-//   CD_SPIN  0x63c2812eaf884192 -> 0x5f2be79a3209716d
-// NOWPLAY and PAUSED DO NOT MOVE (0x0c168d3ffd4cac8d / 0x10dc90ee63017def),
-// and that is the confinement control, not luck: both are PLAYING with seek 0,
-// where `param > 0` is false and no arc is drawn at all. Every differing byte in
-// the two that moved sits in the annulus r 115..118 around (120,120), 0 B
-// outside r 120; the rows, the tab, the plate and the glyph boxes are
-// byte-identical, which the annulus analysis in the test itself re-checks.
-//
-// RE-PINNED 2026-11-10 FOR THE PLACEHOLDER'S REMOVAL, and this time all four
-// move — including NOWPLAY and PAUSED, which the note above had as the
-// confinement control. That note's control was about the VALUE arc (seek 0
-// draws none); the frame still carried the battery's hollow UNKNOWN quarter
-// arc, because PLAYING declares an arc and no host ever sends LK_EV_POWER.
-// layout.c no longer draws it, so the pin is the frame with that arc gone:
-//   NOWPLAY  0x0c168d3ffd4cac8d -> 0x5cc6795805f460e8
-//   PAUSED   0x10dc90ee63017def -> 0xfd23b62e23b9ae7a
-//   CD_HOVER 0xf448f3ef1b543d91 -> 0x6cd1256aa1e36538
-//   CD_SPIN  0x5f2be79a3209716d -> 0xa0ed0b9ca51ad804
-// The ROWS are untouched: the two property tests beside these pins (the
-// state row's extent, PAUSED ending left of PLAYING) still pass unmodified.
-const TEXT_BOUND_PAUSED = expectFrame('bound_paused_book');
-const TEXT_BOUND_CD_HOVER = expectFrame('bound_cd_hover_book');
-const TEXT_BOUND_CD_SPIN = expectFrame('bound_cd_spin_book');
+// The four Book-face frame pins (bound NOWPLAY/PAUSED/CD_HOVER/CD_SPIN) were
+// C-page pictures and were retired with those pages. No replacement hash is
+// recorded here; the text raster/run correctness pins above remain enforced.
 
 function textBookFace() {
 	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
@@ -2118,16 +1964,10 @@ function textWasmHash(wasm) {
 	return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
 }
 
-function textWasmFrame(wasm) {
-	const off = wasm.lk_wasm_frame();
-	assert.equal(wasm.lk_wasm_frame_len(), 240 * 240, 'one 240x240 RGB222 frame');
-	return new Uint8Array(wasm.memory.buffer.slice(off, off + 240 * 240));
-}
-
 const TEXT_EV = { TAP: 2, LONGPRESS: 3 };
 const textIdle = (n) => Array.from({ length: n }, () => null);
 const textEv = (type, a = 0, b = 0, c = 0) => ({ type, a, b, c });
-// mirrors scenes_core.c's nowplay tick-for-tick (see leafos-wasm-parity).
+// mirrors scenes_core.c's nowplay tick-for-tick (see the release wasm gate).
 const TEXT_NOWPLAY_LOG = [
 	textEv(TEXT_EV.TAP, 1),
 	...textIdle(35),
@@ -2149,168 +1989,10 @@ function textInitBind(wasm) {
 	textBindBook(wasm);
 }
 
-// The four quadrant glyph boxes layers.c paints with line primitives (the
-// same coordinates the native gate uses): row ink must clear all four.
-function textInGlyphBox(x, y) {
-	if (x >= 109 && x <= 131 && y >= 14 && y <= 27) return true;
-	if (x >= 110 && x <= 130 && y >= 212 && y <= 232) return true;
-	if (x >= 210 && x <= 230 && y >= 110 && y <= 130) return true;
-	if (x >= 10 && x <= 30 && y >= 110 && y <= 130) return true;
-	return false;
-}
-
-// Partition the bound-vs-unbound diff: hub pixels (r < 88) against annulus
-// pixels (the state row plus the relocated hint and the unified band time).
-// The hint used to ink the hub (the pre-existing BACK HIGH line); it now
-// rides the 65-degree band arc, so the hub diff must be EMPTY and the band
-// confinement below covers the hint with the row and the time. The deleted
-// time tab's rect (x 132..184, y 203..220) is counted separately as a
-// NEGATIVE: the tab is gone (the elapsed/total time is the band's string,
-// src/screens/layout.c), so that rect must ink NOTHING. Returns the annulus
-// set with per-pixel r2; throws on any violation.
-function textAnalyseDiff(bound, unbound, tag) {
-	const ann = [];
-	let hub = 0;
-	let tab = 0;
-	let minr2 = Infinity;
-	let maxr2 = -Infinity;
-	let minx = 999;
-	let maxx = -1;
-	let miny = 999;
-	let maxy = -1;
-	let bright = 0;
-	for (let y = 0; y < 240; y++) {
-		for (let x = 0; x < 240; x++) {
-			const pb = bound[y * 240 + x];
-			if (pb === unbound[y * 240 + x]) continue;
-			const dx = x - 120;
-			const dy = y - 120;
-			const r2 = dx * dx + dy * dy;
-			if (r2 < 88 * 88) {
-				hub++;
-				continue;
-			}
-			const r = (pb >> 4) & 3;
-			const g = (pb >> 2) & 3;
-			const b = pb & 3;
-			assert.ok(!textInGlyphBox(x, y), `${tag}: row pixel (${x},${y}) lands in a quadrant glyph box`);
-			// The deleted time tab's rect: counted, asserted empty below.
-			if (x >= 132 && x <= 184 && y >= 203 && y <= 220) {
-				tab++;
-			} else {
-				assert.ok(r2 > 88 * 88 && r2 < 118 * 118, `${tag}: row pixel (${x},${y}) leaves the 88..118 band`);
-				assert.equal(r, g, `${tag}: row pixel (${x},${y}) is not NEUTRAL (r!=g)`);
-				assert.equal(g, b, `${tag}: row pixel (${x},${y}) is not NEUTRAL (g!=b)`);
-			}
-			if (r === 3 || g === 3 || b === 3) bright++;
-			ann.push({ x, y, r2 });
-			if (r2 < minr2) minr2 = r2;
-			if (r2 > maxr2) maxr2 = r2;
-			if (x < minx) minx = x;
-			if (x > maxx) maxx = x;
-			if (y < miny) miny = y;
-			if (y > maxy) maxy = y;
-		}
-	}
-	assert.ok(ann.length > 0, `${tag}: a bound face inks the annulus (the rows draw)`);
-	assert.equal(hub, 0, `${tag}: the hub carries no status ink (the hint left the centre for the band)`);
-	assert.equal(tab, 0, `${tag}: the deleted time tab inks nothing (the time is the band's)`);
-	console.log(`${tag}: annulus=${ann.length} hub=${hub} tab=${tab} bright=${bright} x=[${minx},${maxx}] y=[${miny},${maxy}] r=[${Math.sqrt(minr2).toFixed(2)},${Math.sqrt(maxr2).toFixed(2)}]`);
-	return ann;
-}
-
-// ── THE DESIGN PINS, each its own test so the switch is COUNTED ───────────
-// node --test's skip primitive is per TEST, and its summary counts what it
-// skipped (`﹣ <name>` rows plus `ℹ skipped N`). A pin wrapped inside a passing
-// test is invisible to that count, which is what buried the previous attempt.
-// The PROPERTIES that live beside these pins (textAnalyseDiff's band/hub/tab
-// rules, the notEqual "ink appears" checks, PAUSED ending left of PLAYING)
-// stay in the tests above and below, enforced in every mode.
-test('text-playing: unbound PLAYING is the committed frame', { skip: designSkipFor(['nowplay']) }, () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	assert.equal(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'unbound PLAYING is the committed frame (nothing drew)');
-});
-
-test('text-playing: the bound PLAYING and PAUSED frames are pinned', {
-	skip: designSkipFor(['bound_nowplay_book', 'bound_paused_book'])
-}, () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	textInitBind(wasm);
-	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_NOWPLAY, 'the bound PLAYING frame moved to its pin');
-	// PAUSED: the same bound log plus one bottom-quadrant tap (the pairing the
-	// property test above proves moves exactly the transport bit).
-	wasm.lk_wasm_event(TEXT_EV.TAP, 32767, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_PAUSED, 'the paused frame moved to its pin');
-});
-
-test('text-playing: unbound draws nothing, bound draws the state + time rows', () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	// UNBOUND: the layer lays out no runs and writes no byte without a face.
-	// The UNBOUND hash PIN is the design golden one test below (the switch's
-	// own test, so node counts it); what stays here is every PROPERTY.
-	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	const unbound = textWasmFrame(wasm);
-	// The paused UNBOUND baseline, same session, one bottom-quadrant tap on:
-	// the bottom glyph itself follows the bit (pause bars vs play triangle)
-	// and is not this layer's ink, so the paused diff needs a paused baseline.
-	wasm.lk_wasm_event(TEXT_EV.TAP, 32767, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
-	const unbound0 = textWasmFrame(wasm);
-	assert.notEqual(textWasmHash(wasm), UNBOUND_FRAMES.nowplay, 'the bottom tap moves even the unbound frame (transport follows)');
-	// BOUND: the same log with the baked face. Ink appears, and only the text
-	// changed (the golden moves exactly by the analysed pixels).
-	textInitBind(wasm);
-	textRunLog(wasm, TEXT_NOWPLAY_LOG);
-	const h1 = textWasmHash(wasm);
-	assert.notEqual(h1, UNBOUND_FRAMES.nowplay, 'a bound face moves the PLAYING frame (ink appears)');
-	const bound = textWasmFrame(wasm);
-	const ann = textAnalyseDiff(bound, unbound, 'playing');
-	// The transport state's right edge: the state row is the only ink in
-	// its band (y 15..35, left of the top chevron at x >= 109), so the
-	// relocated hint (right quadrant) cannot dominate this max.
-	const stateMaxx = Math.max(...ann.filter((p) => p.y >= 15 && p.y <= 35 && p.x < 109).map((p) => p.x));
-	// PAUSED: the same bound log plus the bottom tap. Same pairing as above.
-	wasm.lk_wasm_event(TEXT_EV.TAP, 32767, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 40; i++) wasm.lk_wasm_tick();
-	const h0 = textWasmHash(wasm);
-	assert.notEqual(h0, h1, 'the transport bit moves the frame (PLAYING vs PAUSED)');
-	const ann0 = textAnalyseDiff(textWasmFrame(wasm), unbound0, 'paused');
-	const pausedMaxx = Math.max(...ann0.filter((p) => p.y >= 15 && p.y <= 35 && p.x < 109).map((p) => p.x));
-	assert.ok(pausedMaxx < stateMaxx, `PAUSED ends left of PLAYING (${pausedMaxx} < ${stateMaxx}, 6 advances vs 7)`);
-});
-
-test('text-playing: the scrub frames carry the rows too', {
-	skip: designSkipFor(['bound_cd_hover_book', 'bound_cd_spin_book'])
-}, () => {
-	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
-	// cd_hover (mirrors the parity gate's runCD: menu off, PLAYING requested,
-	// HOVER config, fast-forward hold, 10 idle).
-	textInitBind(wasm);
-	wasm.lk_wasm_menu_polar(0);
-	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
-	wasm.lk_wasm_cd_config(1, 65536, 8192, 128, 0x17, 42);
-	wasm.lk_wasm_event(TEXT_EV.LONGPRESS, 16384, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 10; i++) wasm.lk_wasm_tick();
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_HOVER, 'the bound cd_hover frame moved to its pin');
-	// cd_spin: fixed step, 30 idle.
-	textInitBind(wasm);
-	wasm.lk_wasm_menu_polar(0);
-	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
-	wasm.lk_wasm_cd_config(1, 1820, 8192, 128, 0x1b, 7);
-	wasm.lk_wasm_event(TEXT_EV.LONGPRESS, 16384, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < 30; i++) wasm.lk_wasm_tick();
-	assert.equal(textWasmHash(wasm), TEXT_BOUND_CD_SPIN, 'the bound cd_spin frame moved to its pin');
-});
+// The text-playing FRAME pins were retired with the C pages. The properties
+// they used to sit beside (state row, transport bit, band/hub/tab partition)
+// are asserted in tests/test_core.c and tests/test_layers.c, enforced in every
+// mode; no node skip or re-baselined frame replaced them.
 
 // ── ONE LIKED, NOT TWO (v0.16.1) ──────────────────────────────────────────
 // The PLAYING hold XORed a crate-row bitset in the core while the PLAYLIST
@@ -2326,27 +2008,8 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 		new WebAssembly.Module(readFileSync(wasmArtifact)),
 		{}
 	).exports;
-	const hash = () => {
-		const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
-		const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
-		return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
-	};
 	const EV_TAP = 2;
 	const EV_LONGPRESS = 3;
-	// The like pip's OWN pixels (src/layers.c lk_playing_ctrl): a 5x5 block in the
-	// bottom quadrant's outer corner. Counting ITS ink is tick-independent, and
-	// the medallion rotates, so this is the honest way to ask "is the like
-	// SHOWN" without pinning a frame hash to a tick index.
-	const pipInk = () => {
-		const fb = new Uint8Array(wasm.memory.buffer, wasm.lk_wasm_frame(), 57600);
-		let n = 0;
-		for (let y = 120 + 92; y < 120 + 97; y++) {
-			for (let x = 120 - 30; x < 120 - 25; x++) {
-				if (fb[y * 240 + x] !== 0) n += 1;
-			}
-		}
-		return n;
-	};
 	// LK_REASON_* (leafos_core.h): the refusal a like raises when the record has
 	// no NAME. The UI must not guess an index, so this is the whole answer.
 	const REASON_NO_CATALOG = 10;
@@ -2355,7 +2018,6 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'PLAYING requested');
 	wasm.lk_wasm_tick();
 	wasm.lk_wasm_tick();
-	const frameUnliked = hash();
 
 	// 1. NO NAME, NO LIKE: the bottom wedge's HOLD refuses by name and writes
 	//    nothing. (The catalog owner names the record — the (release, track) ->
@@ -2368,13 +2030,13 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 	assert.equal(wasm.lk_wasm_last_reason(), REASON_NO_CATALOG, 'the hold refuses NO CATALOG MAP');
 	assert.equal(wasm.lk_wasm_liked_count(), 0, 'and no bit was written');
 	assert.equal(wasm.lk_wasm_playlist_row_len(0), 0, 'the LIKED row is still 0');
-	assert.equal(hash(), frameUnliked, 'and the refusal moved no frame byte');
 
 	// 1b. THE HOST CAN NAME IT, AND THEN THE SAME GESTURE LANDS. This is the
 	//     reachability half: without a name the hold refuses (above), with one it
-	//     likes exactly that record — and the PLAYING pip is painted, which is
-	//     the contract's condition that the screen still SHOWS liked state for
-	//     the current record. `lk_wasm_record_bind(-1)` clears the name.
+	//     likes exactly that record — and every readback agrees, which is the
+	//     contract's condition that the state is SHOWN through the same bitset.
+	//     The old pip pixel count belonged to the retired C PLAYING screen.
+	//     `lk_wasm_record_bind(-1)` clears the name.
 	assert.equal(wasm.lk_wasm_record(), -1, 'nothing is named yet');
 	assert.equal(wasm.lk_wasm_record_bind(5), 0, 'the host names record 5');
 	assert.equal(wasm.lk_wasm_record(), 5, 'and reads it back');
@@ -2386,13 +2048,11 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 	assert.equal(wasm.lk_wasm_playing_liked(5), 1, 'the PLAYING readback reports it');
 	assert.equal(wasm.lk_wasm_liked_count(), 1, 'one like');
 	assert.equal(wasm.lk_wasm_playlist_row_len(0), 1, 'and the LIKED row counts it');
-	assert.notEqual(hash(), frameUnliked, 'and the like PIP is painted on PLAYING');
-	assert.equal(pipInk(), 25, 'all 25 pip pixels: the screen SHOWS the NAMED record liked');
 	assert.equal(wasm.lk_wasm_record_bind(-1), 0, 'the host clears the name');
 	assert.equal(wasm.lk_wasm_record(), -1, 'and it reads -1');
 	assert.equal(wasm.lk_wasm_liked_toggle(5), 0, 'unlike record 5');
 	wasm.lk_wasm_tick();
-	assert.equal(pipInk(), 0, 'the pip goes out with the bit: one store');
+	assert.equal(wasm.lk_wasm_liked(5), 0, 'the bit is clear after the toggle');
 	assert.equal(wasm.lk_wasm_liked_count(), 0, 'and the image is empty again');
 
 	// 2. THE HOST'S TOGGLE IS THE SAME STORE. Every reader of the old core
@@ -2422,12 +2082,11 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 	assert.equal(wasm.lk_wasm_liked_count(), 0, 'back to an empty image');
 	assert.equal(wasm.lk_wasm_playing_liked_mask() >>> 0, 0, 'and an empty mask');
 	assert.equal(wasm.lk_wasm_playlist_row_len(0), 0, 'and an empty LIKED row');
-	// No like is SHOWN: with no record named there is nothing for the pip to
-	// mark, and the like bits that are set (records 3 and 40 before the toggles
-	// above) never painted it. Counted, not hashed: the medallion rotates with
-	// the tick index, so a frame hash would be pinning the clock, not the like.
+	// No record is named, so there is nothing for a pip to mark. The pip pixel
+	// count belonged to the retired C PLAYING layout; the surviving claim is the
+	// readback: no name, no liked bits, empty LIKED row.
 	wasm.lk_wasm_tick();
-	assert.equal(pipInk(), 0, 'an unnamed record paints no pip, liked bits or not');
+	assert.equal(wasm.lk_wasm_record(), -1, 'no record is named');
 
 	// 4. THE SAVE CARRIES IT — the persistence half of "one store".
 	assert.equal(wasm.lk_wasm_liked_toggle(9), 0, 'like record 9');

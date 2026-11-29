@@ -817,17 +817,13 @@ static lk_rgba sel_ink(const lk_core *c, int alpha) {
 
 /* ── The item band: n sectors, each pixel painted exactly once ────────────
  *
- * ONE WALK, TWO GEOMETRIES (the fold). The band's per-pixel decision — which
- * sector owns the pixel, whether it is on a boundary spike, inside the gap,
- * below the slice start, and which of the two inks it takes — is written
- * ONCE, here, and each painter hands it its own boundary rays:
- *   lk_radial_fill_sectors   the nautilus grid's (boundary_rays, below)
- *   layers.c home_ring_face  the kestrel table's (lk_kestrel_rays)
- * The kestrel painter used to carry a second copy of this loop in layers.c;
- * the copy differed only in where the rays came from and in whose selection
- * byte it highlighted, which is exactly the interface here. `sel` is the
- * highlighted sector of whichever geometry called (the model's `sel` for the
- * grid, the core's `home_sel` for HOME).
+ * ONE WALK, ONE GEOMETRY (after the C-page retirement). The band's per-pixel
+ * decision — which sector owns the pixel, whether it is on a boundary spike,
+ * inside the gap, below the slice start, and which of the two inks it takes —
+ * is written ONCE, here, with the grid's boundary rays. The former second
+ * copy in layers.c is gone; the shipped HOME ring is the AS World's
+ * KestrelRing (as/components.ts), which draws from the same sector count and
+ * selection. `sel` is this painter's highlighted sector.
  *
  * `bx[1..n-1]` are the interior boundaries and (ex, ey) the angular ORIGIN
  * (ray 0 and ray n), in the indexing grid_ray uses; `n` is the sector count
@@ -1364,23 +1360,11 @@ static void band_bezel(lk_core *c, lk_radial_t *r) {
    * without carrying a permanent frame. Nothing is drawn in the rim at rest. */
   if (flash == 0)
     return;
-  /* NOT MIGRATED TO THE PEN — AND THIS IS THE ONE OF THE FIVE THE GATE CANNOT
-   * SEE. A trial migration of exactly this call (lk_pen_alpha +
-   * lk_pen_stroke(colour565, 1) + lk_pen_ring + gfx_exec_frame into this
-   * canvas) leaves ./scripts/gate.sh 100% GREEN — 105 of 105 — while 47 RGB222
-   * panel bytes of the ring move: the pen's colour field is RGB565 and this ink
-   * is the 8-bit SELECTION token, so 80,140,255 becomes 82,142,255, and the
-   * green channel's dither threshold differs between 140 and 142. No committed
-   * golden arms a tap flash, and frame-golden-status' flash check compares a
-   * live core against a twin that carries the same moved bytes.
-   *
-   * The alpha is NOT the reason: gyrfalcon 0.9.0 added pen_alpha (op 80) and
-   * leafos_pen.h exposes it as lk_pen_alpha, so this site's 255 round-trips
-   * exactly. The colour field is the reason. The measurement, the other four
-   * sites and which of them the goldens DO catch are written up at
-   * lk_playing_face (src/layers.c, the panel rim ring). This site keeps its
-   * exact paint through lk_chrome_ring (src/components/chrome.c) until the
-   * wire's pen carries a colour that round-trips. */
+  /* The flash ring goes through lk_chrome_ring -> lk_stroke + lk_ring, so the
+   * 8-bit SELECTION ink is emitted by pen_rgb888 (op 83) with pen_alpha.
+   * The old trial-migration note measured a 47-byte panel shift when the
+   * pen's colour field was RGB565; op 83 removed that shift, and the tap flash
+   * has a live pin in tests/test_radial.c. */
   lk_chrome_ring(c, LK_RADIAL_CX, LK_RADIAL_CY, LK_RADIAL_BEZEL_OUT, 1,
                  sel_ink(c, LEAFOS_STYLE_ACCENT_ALPHA));
 }

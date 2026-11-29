@@ -253,8 +253,8 @@ set(LEAFOS_CORE_SOURCES
   src/components/chrome.c
   # The C screen pages were RETIRED after the AS cutover (docs/GRAPHICS_API.md
   # §7). Only their state/cursor verbs remain in the shipped core; the AS
-  # World sketch owns the picture through lk_wasm_replay_ops. Host-only frame
-  # proof painters live in src/screens/frame_proof.c for the committed goldens.
+  # World sketch owns the picture through lk_wasm_replay_ops. No host-only
+  # C page painters remain: UI frames are no longer byte-pinned here.
   src/screens/state.c
   src/save.c
   src/cost.c
@@ -270,13 +270,6 @@ set(LEAFOS_CORE_SOURCES
 add_library(leafos_core STATIC
   ${LEAFOS_CORE_SOURCES}
 )
-
-# Retired C painters survive ONLY in host builds to replay the committed frame
-# goldens byte-for-byte. The shipped wasm core never compiles this file.
-if(LEAFOS_HOST_TOOLS AND NOT LEAFOS_CORE_WASM)
-  target_sources(leafos_core PRIVATE src/screens/frame_proof.c)
-  target_compile_definitions(leafos_core PRIVATE LEAFOS_HOST_FRAME_PROOF=1)
-endif()
 
 # The radial HOME menu (docs/RADIAL_OS.md) is part of LEAFOS_CORE_SOURCES:
 # lk_layer_menu draws it on HOME and lk_tick/lk_apply_event feed it. It is
@@ -618,20 +611,6 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   )
   target_link_libraries(leafos-transport-wire-tests PRIVATE leafos_core)
 
-  # The re-baselined frame goldens for the same move: font-bound per-screen
-  # frames pinned after the relocation (centre -> ring band), plus the
-  # frame-level proof that the old centre line is empty on band screens
-  # and inked on the two centre-kept refusals.
-  add_executable(leafos-frame-golden-tests tests/test_frame_golden.c
-                 tests/scenes_expect.c)
-  target_include_directories(leafos-frame-golden-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-frame-golden-tests PRIVATE leafos_core)
-
   # The mounted catalog (leafos_pack.h, src/pack.c): the bind, the release
   # enumeration, the two draw sites and every refusal. It reads the PINNED
   # fixture pack (the pin's fixtures/catalog.seed.pack, committed above it in
@@ -690,16 +669,13 @@ endif()
 
 enable_testing()
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
-  # ── the composition pins and everything else, as TWO rows ──────────────
-  # golden-frames-core owns ONLY the pins (the 14 unbound scene hashes and
-  # the bound PLAYING/PAUSED frames), so LEAFOS_DESIGN_GOLDENS can excuse them
-  # through ctest's own skip primitive: the binary returns 77, SKIP_RETURN_CODE
-  # records the row Skipped, and the DEFAULT summary counts it without -V.
-  # core-gate owns every property and invariant and has no skip code and no
-  # branch on the switch, so it is enforced in every mode.
+  # ── the old golden row and everything else, as TWO rows ────────────────
+  # golden-frames-core now runs only the D5 checks: its 14 scene hashes and
+  # the bound PLAYING/PAUSED pins were C-page pictures and were retired with
+  # those pages. The row has no skip code and is enforced in every mode.
+  # core-gate owns every property and invariant and also has no skip code.
   add_test(NAME golden-frames-core COMMAND leafos-core-tests --gate design)
   add_test(NAME core-gate COMMAND leafos-core-tests --gate status)
-  set_tests_properties(golden-frames-core PROPERTIES SKIP_RETURN_CODE 77)
   # THE TABLE'S OWN ROW. Every committed frame in this tree is now ONE row in
   # tests/scenes_expect.c, so the table can be wrong in ways no single gate
   # would notice: a duplicate name, an unanswered number, a scene with no op
@@ -764,24 +740,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME text-wire-determinism COMMAND leafos-text-wire-tests --gate
                    text-wire-determinism)
 
-  # HOME's BAND PARITY (tests/test_home_band_parity.c): the reference band
-  # painter (radial.c lk_radial_band_fill, §10's sp_rays ornament) and the
-  # shipped wedge path (src/screens/home/page.c lk_home_ring, twelve sketch ops)
-  # run over the SAME model on the same core, and their frames are diffed pixel
-  # by pixel over the annulus. It is its own binary because it is the only row
-  # that runs two painters of one band and reports the differing pixels by
-  # location: a red says whether the gap, the separator ink or the slice cut is
-  # what moved, which no frame hash can. It needs src/ on the include path (the
-  # reference painter's header) and leafos_core for the canvas.
-  add_executable(leafos-band-parity-tests tests/test_home_band_parity.c)
-  target_include_directories(leafos-band-parity-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-band-parity-tests PRIVATE leafos_core)
-  add_test(NAME home-band-parity COMMAND leafos-band-parity-tests)
+  # HOME's band parity is gone with the retired C page painter: it needed
+  # lk_home_ring, which only frame_proof.c defined. The engine's shape-drawing
+  # scenes remain proven in gyrfalcon's own suite.
 
   # THE FIVE WHOLE-FRAME PARITY ROWS ARE GONE. They were written to prove the
   # SCREEN page migration moved no pixel; when the legacy pass pipeline was
@@ -880,11 +841,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
            COMMAND leafos-radial-tests --gate radial-scroll-inert)
   add_test(NAME radial-scroll-budget
            COMMAND leafos-radial-tests --gate radial-scroll-budget)
-  # The status band's CLOCK is the only indicator whose ink comes from the text
-  # engine, so "it draws" needs a fixture with DIGITS; it lives in the radial unit
-  # for that reason (v0.12.0).
-  add_test(NAME status-band-clock
-           COMMAND leafos-radial-tests --gate status-band-clock)
+  # status-band-clock was retired with the C HOME layout: it probed band and
+  # hub pixels for a clock string that the AS World path now owns. The reason
+  # is recorded in tests/README.md; no frame was re-baselined.
   # The hold-to-return hint: armed by arrival, expired by itself, beaten by a
   # refusal for the hub's one spare line (v0.12.0).
   add_test(NAME status-band-hint
@@ -906,32 +865,16 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # exactly once, visible on the panel and addressable by the finger. This is
   # the row the defect (cell 9 unreachable with ten releases) would have failed.
   add_test(NAME browse-reach COMMAND leafos-reach-tests)
-  # The status line's ring-band placement: model proof (placement, runs,
-  # band/disc/row/content disjointness, armed-vs-cleared wiring) and the
-  # re-baselined frame goldens (what moved: centre -> ring band).
-  add_test(NAME status-band-placement COMMAND leafos-layers-tests --gate status)
-  # Its ONE composition pin (HOME composed with the six sector words), split
-  # into its own row so the switch can excuse it without excusing the model
-  # proofs in the row above — which has no SKIP_RETURN_CODE and never reads
-  # the switch.
+  # status-band-placement was retired with the C screen compositions it
+  # measured (band/disc/row disjointness on fourteen frames). Reason in
+  # tests/README.md; no frame was re-baselined.
+  # Its ONE composition pin (HOME composed with the six sector words) was a
+  # C-page frame and is gone with the host-only painter: the row now checks
+  # the pens and their ink, with no skip code. The frame-golden binary and its
+  # three CTest rows are gone for the same reason. The radial SKIP_RETURN_CODE
+  # rows remain and still make LEAFOS_DESIGN_GOLDENS visible through ctest's
+  # own summary; no C page frame was re-baselined here.
   add_test(NAME status-band-label-pin COMMAND leafos-layers-tests --gate design)
-  set_tests_properties(status-band-label-pin PROPERTIES SKIP_RETURN_CODE 77)
-  add_test(NAME frame-golden-status COMMAND leafos-frame-golden-tests --gate status)
-  # THE DESIGN PINS ARE THEIR OWN ROWS, and that is what makes
-  # LEAFOS_DESIGN_GOLDENS visible instead of merely true. ctest's own skip
-  # primitive is SKIP_RETURN_CODE: a switched-on run has the binary return 77,
-  # ctest records the row as Skipped, and its DEFAULT summary counts it
-  # ("***Skipped" per row, then "The following tests did not run:") — no -V,
-  # no stdout archaeology. A passing row's stdout is discarded by ctest, which
-  # is exactly why the previous attempt's DESIGN SKIP lines were invisible.
-  # The properties stay in frame-golden-status above, which has NO
-  # SKIP_RETURN_CODE and no branch on the switch: a switched-on run still
-  # proves the aperture, the flush edge, the rim, the tap flash, the
-  # determinism memcmp and the centre-line relocation.
-  add_test(NAME frame-golden-home-clock COMMAND leafos-frame-golden-tests --golden home_clock)
-  add_test(NAME frame-golden-playing-refusal COMMAND leafos-frame-golden-tests --golden playing_refusal)
-  set_tests_properties(frame-golden-home-clock frame-golden-playing-refusal
-    PROPERTIES SKIP_RETURN_CODE 77)
   # Kestrel as the single navigation authority: every sector and every
   # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
   # pop at root is refused. The resolver test lives in the browse binary so
@@ -947,7 +890,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   add_test(NAME pack-no-mount-golden COMMAND leafos-pack-tests --gate no-mount-golden)
   add_test(NAME pack-mount COMMAND leafos-pack-tests --gate mount)
   add_test(NAME pack-refusals COMMAND leafos-pack-tests --gate refusals)
-  add_test(NAME pack-tiles COMMAND leafos-pack-tests --gate tiles)
+  # pack-tiles was retired with the C BROWSE carousel it measured (side slivers,
+  # medallion signatures, source-text adoption check). Release enumeration and
+  # cursor readbacks survive in browse-pack. Reason in tests/README.md.
   add_test(NAME pack-tile-fallback COMMAND leafos-pack-tests --gate tile-fallback)
   add_test(NAME pack-medallion COMMAND leafos-pack-tests --gate medallion)
   # The centre's three rungs (pack -> cover -> disc) and the grid's
@@ -966,13 +911,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # bound, and PLAYING's decoded medallion), plus the teeth that a single
   # refused TILE/MEDALLION descriptor moves each pin.
   add_test(NAME pack-mounted-frames COMMAND leafos-pack-tests --gate mounted-frames)
-  # The four PACK rows that pin a rendered frame: the unmounted placeholder, the
-  # decoded medallion and its fallback, and a mounted pack's full frames. They
-  # are composition, so the design switch may excuse them; pack integrity
-  # (mount, refusals, tiles, tile-fallback, reach, remount) is NOT here and has
-  # no skip code.
-  set_tests_properties(pack-no-mount-golden pack-medallion
-    pack-medallion-fallback pack-mounted-frames PROPERTIES SKIP_RETURN_CODE 77)
+  # The four PACK rows that pinned a rendered C-page frame (the unmounted
+  # placeholder, the decoded medallion and its fallback, and a mounted pack's
+  # full frames) no longer have frame pins or skip codes. Pack integrity —
+  # mount, state and refusals — stays enforced in every mode.
 
   # ── the transport the pips drive (input.c + media time) ────────────────
   # The PLAYING wedges through the event wire: play/pause toggles, NEXT/PREV

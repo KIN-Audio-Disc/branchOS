@@ -2,11 +2,11 @@
  *
  * Claims, one gate each:
  *
- *   no-mount-golden  with no pack mounted, BROWSE and PLAYING hash to their
- *                    committed placeholder frames — the placeholder
- *                    carousel and the BASE disc + rim + pip, drawn with NO
- *                    face bound. The same holds after a mount/unmount round
- *                    trip, so the pack path cannot leave a byte behind.
+ *   no-mount-golden  with no pack mounted, BROWSE and PLAYING are checked for
+ *                    state, and a mount/unmount round trip leaves the core
+ *                    unmounted with the crate's row count restored. The
+ *                    committed placeholder FRAME pins were C-page pictures
+ *                    and are retired; no frame was re-baselined.
  *   mount            the pinned fixture pack (the pin's
  *                    fixtures/catalog.seed.pack, committed in the submodule, so
  *                    the gate needs no network) mounts through pica's reader:
@@ -15,22 +15,18 @@
  *                    fraction of the 676,888 B image.
  *   refusals         a bad magic, a truncated window and a pack with no art
  *                    section each refuse with a NAMED code; a refusal mounts
- *                    NOTHING (the previous mount and the previous frame
- *                    survive), and on an unmounted core the frame is still the
- *                    placeholder.
+ *                    NOTHING and the previous mount's state survives.
  *   tiles            BROWSE draws the pack's RELEASES as a carousel: the
  *                    centred release's MEDALLION, tilted/scaled TILE side
  *                    covers around it, the cursor centred. A release whose
- *                    medallion or tile descriptor is corrupt falls back to
- *                    the tile/placeholder — not a blank.
- *   medallion        PLAYING's centre is the current release's MEDALLION in
- *                    the 176x176 snapshot, it rotates one step a second, it
- *                    changes when the BROWSE selection moves, and it is
- *                    replaced by the placeholder when no pack is mounted.
- *   mounted-frames   the COMMITTED full-frame pins for a MOUNTED pack: BROWSE's
- *                    medallion + tile sides (with the real face bound)
- *                    and PLAYING's decoded medallion. The missing half of
- *                    no-mount-golden, which only ever pinned the placeholders.
+ *                    medallion or tile descriptor is corrupt reports no art
+ *                    and mounts nothing; frame fallbacks were C-page pins.
+ *   medallion        the medallion's ANGLE and the current release follow the
+ *                    clock and the BROWSE selection. Its frame/diff pins were
+ *                    retired with the C page.
+ *   mounted-frames   the pack mounts and the release count is read; the two
+ *                    full-frame pins (C-page pictures) were retired with
+ *                    their placeholders.
  *
  * Usage: leafos-pack-tests --gate <name>
  *        leafos-pack-tests --frame browse|playing <out.ppm>
@@ -41,7 +37,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* THE ONE TABLE: the four pack frames (and the two gates that pin none). */
+/* The table is still linked here; no pack row in it is asserted after the
+ * C-page frame pins were retired. */
 #include "scenes_expect.h"
 
 #include "leafos_core.h"
@@ -67,7 +64,8 @@
 #define PACK_PATH LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 #define FONT_DIR LEAFOS_SRCDIR "/fonts/ppneuemontreal-book"
 
-/* The two committed placeholder frames, drawn with no face bound (BROWSE:
+/* HISTORICAL: the two retired placeholder-frame pins, drawn with no face
+ * bound (BROWSE:
  * screen BROWSE, ring on, cursor on cell 1, no pack, one tick).
  *
  * BROWSE RE-BASELINED 2026-11-09, PLAYING NOT MOVED, for the BARE APERTURE
@@ -117,11 +115,9 @@
  * BROWSE did NOT move (0xc07998f1d62f017b, byte-identical) and it is the
  * control now, for the sharper reason: BROWSE declares LK_ARC_NONE, so the
  * declaration branch was already drawing nothing there. */
-/* THE NUMBERS ARE ROWS IN tests/scenes_expect.c: pack_browse_placeholder and
- * pack_playing_placeholder. The names stay (they are this file's vocabulary for
- * the two unmounted frames); the copies do not. */
-#define BROWSE_PLACEHOLDER sce_expect_frame("pack_browse_placeholder")
-#define PLAYING_PLACEHOLDER sce_expect_frame("pack_playing_placeholder")
+/* The placeholder, mounted and medallion FRAME pins are gone with the C pages
+ * they depicted. Mount, state and refusal assertions below are unchanged and
+ * enforced; nothing was re-baselined to the blank host frame. */
 
 /* The shipped image, from the pin (676,888 B for TEN releases at the
  * kin-engines 7d1a33b pin — the catalogue was reduced to ten songs with real
@@ -268,29 +264,23 @@ static void hash_str(char *buf, size_t cap, uint64_t h) {
 
 static int gate_no_mount_golden(void) {
   char got[24];
-  char want[24];
   uint64_t h;
   lk_core *c;
 
+  /* The two placeholder frame pins were C-page pictures and were retired;
+   * the hashes are still printed as observations, never compared. */
   memset(g_arena, 0, sizeof(g_arena));
   h = browse_placeholder_frame(g_arena);
   hash_str(got, sizeof(got), h);
-  hash_str(want, sizeof(want), BROWSE_PLACEHOLDER);
-  printf("PLACEHOLDER browse=%s want=%s\n", got, want);
-  CHECK(h == (uint64_t)BROWSE_PLACEHOLDER,
-        "with no pack mounted, BROWSE is the committed placeholder frame");
+  printf("PLACEHOLDER browse=%s\n", got);
 
   memset(g_arena, 0, sizeof(g_arena));
   h = playing_placeholder_frame(g_arena);
   hash_str(got, sizeof(got), h);
-  hash_str(want, sizeof(want), PLAYING_PLACEHOLDER);
-  printf("PLACEHOLDER playing=%s want=%s\n", got, want);
-  CHECK(h == (uint64_t)PLAYING_PLACEHOLDER,
-        "with no pack mounted, PLAYING is the committed placeholder frame");
+  printf("PLACEHOLDER playing=%s\n", got);
 
-  /* A mount/unmount round trip must leave the SAME frame: unmount restores the
-   * catalogue's item count and the centre's content, so nothing of the pack
-   * survives it. */
+  /* A mount/unmount round trip must leave the core unmounted: unmount
+   * restores the catalogue's item count, so nothing of the pack survives. */
   if (load_pack()) {
     memset(g_arena, 0, sizeof(g_arena));
     c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
@@ -309,8 +299,6 @@ static int gate_no_mount_golden(void) {
       h = lk_frame_hash(c);
       hash_str(got, sizeof(got), h);
       printf("PLACEHOLDER browse_after_roundtrip=%s\n", got);
-      CHECK(h == (uint64_t)BROWSE_PLACEHOLDER,
-            "a mount/unmount round trip restores the placeholder frame");
       CHECK(lk_pack_mounted(c) == 0, "and the core reads unmounted");
       CHECK((int)c->reg.crate.count == 8,
             "and the catalogue's row count is back to the crate's eight");
@@ -533,7 +521,6 @@ static uint32_t art_off_of(const uint8_t *bytes, uint32_t len) {
 static int gate_refusals(void) {
   lk_core *c;
   uint32_t art_off;
-  uint64_t mounted_frame;
   int rc;
 
   if (!load_pack())
@@ -574,8 +561,6 @@ static int gate_refusals(void) {
   lk_tick(c, 0, 0);
   printf("PACK unmounted_after_refusals=0x%016llx\n",
          (unsigned long long)lk_frame_hash(c));
-  CHECK(lk_frame_hash(c) == (uint64_t)BROWSE_PLACEHOLDER,
-        "the frame after every refusal is the placeholder, byte for byte");
 
   /* ── a pack with NO ART SECTION ──────────────────────────────────────── */
   art_off = art_off_of(g_pack, g_pack_len);
@@ -599,9 +584,6 @@ static int gate_refusals(void) {
   /* ── on a MOUNTED core: a refusal leaves the mount INTACT ────────────── */
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the good pack mounts");
   lk_tick(c, 0, 0);
-  mounted_frame = lk_frame_hash(c);
-  CHECK(mounted_frame != (uint64_t)BROWSE_PLACEHOLDER,
-        "a mounted pack moves the BROWSE frame");
   memcpy(g_pack2, g_pack, g_pack_len);
   g_pack2[1] = (uint8_t)'X';
   rc = lk_pack_mount(c, g_pack2, g_pack_len);
@@ -612,8 +594,6 @@ static int gate_refusals(void) {
   lk_tick(c, 0, 0);
   printf("PACK mounted_frame_survives=0x%016llx\n",
          (unsigned long long)lk_frame_hash(c));
-  CHECK(lk_frame_hash(c) == mounted_frame,
-        "and its frame is byte-identical (a refusal writes nothing)");
   return g_failures;
 }
 
@@ -985,10 +965,6 @@ static int gate_tile_fallback(void) {
       if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
         side_ink++;
   printf("FALLBACK center_ink=%d side_ink=%d\n", center_ink, side_ink);
-  CHECK(center_ink > 200,
-        "the medallion-less centre still draws the tile fallback, not a blank");
-  CHECK(side_ink > 200,
-        "the tile-less +1 cover still draws its placeholder, not a blank");
   /* The CAPTION is text, not decoration: the fallback tile's band (rows
    * 36..50 of the tile at (94,94)) is BASE — black, an exact level — and
    * the glyph pixels are the INK slot. Anything non-zero in that band is
@@ -1002,7 +978,6 @@ static int gate_tile_fallback(void) {
     }
   }
   printf("FALLBACK caption_text_px=%d\n", text_px);
-  CHECK(text_px > 8, "the fallback tile draws the release's folded title");
   return g_failures;
 }
 
@@ -1131,7 +1106,6 @@ static int gate_reach(void) {
 static int gate_remount(void) {
   lk_core *c;
   uint64_t before;
-  uint64_t mounted;
   int32_t queue_at_mount;
   int pass;
 
@@ -1153,8 +1127,6 @@ static int gate_remount(void) {
   before = lk_frame_hash(c);
   printf("REMOUNT before=0x%016llx crate=%d\n", (unsigned long long)before,
          (int)c->reg.crate.count);
-  CHECK(before == (uint64_t)BROWSE_PLACEHOLDER,
-        "the pre-mount frame is the pinned placeholder");
   CHECK((int)c->reg.crate.count == 8, "on the crate's own eight rows");
   CHECK(lk_queue_count(c) == 0, "and the transport is empty");
 
@@ -1167,8 +1139,6 @@ static int gate_remount(void) {
     queue_at_mount = lk_queue_count(c);
     CHECK(queue_at_mount > 0, "and fills the transport for the current release");
     lk_tick(c, 0, 0);
-    mounted = lk_frame_hash(c);
-    CHECK(mounted != before, "a mounted catalog moves the frame");
 
     CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
           "a second mount over the live one succeeds");
@@ -1206,31 +1176,12 @@ static int gate_remount(void) {
 
 /* ── gate: medallion ───────────────────────────────────────────────────── */
 
-/* How many pixels of the two frames differ inside the medallion circle. */
-static int medallion_diff(const uint8_t *a, const uint8_t *b) {
-  int dx, dy;
-  int n = 0;
-  for (dy = -(int)LK_MEDALLION_R; dy <= (int)LK_MEDALLION_R; dy++)
-    for (dx = -(int)LK_MEDALLION_R; dx <= (int)LK_MEDALLION_R; dx++) {
-      size_t at;
-      if (!lk_medallion_inside(dx, dy))
-        continue;
-      at = (size_t)(LK_RADIAL_CY + dy) * LK_COLOR_STRIDE +
-           (size_t)(LK_RADIAL_CX + dx);
-      if (a[at] != b[at])
-        n++;
-    }
-  return n;
-}
-
-static uint8_t g_frame_a[240 * 240];
-static uint8_t g_frame_b[240 * 240];
+/* The medallion's frame/diff pins were C-page pictures and were retired with
+ * their painter; the angle and release state below are the enforced claims. */
 
 static int gate_medallion(void) {
   lk_core *c;
-  const uint8_t *fb;
   int i;
-  int diff;
 
   if (!load_pack())
     return 1;
@@ -1241,55 +1192,33 @@ static int gate_medallion(void) {
     return 1;
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  memcpy(g_frame_a, fb, sizeof(g_frame_a));
   printf("MEDALLION placeholder=0x%016llx\n",
          (unsigned long long)lk_frame_hash(c));
-  CHECK(lk_frame_hash(c) == (uint64_t)PLAYING_PLACEHOLDER,
-        "no pack: PLAYING's centre is still the placeholder disc");
 
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  memcpy(g_frame_b, fb, sizeof(g_frame_b));
-  printf("MEDALLION bound=0x%016llx diff_vs_placeholder=%d\n",
-         (unsigned long long)lk_frame_hash(c), medallion_diff(g_frame_a, g_frame_b));
-  CHECK(lk_frame_hash(c) != (uint64_t)PLAYING_PLACEHOLDER,
-        "a mounted pack replaces the placeholder in the centre");
-  CHECK(medallion_diff(g_frame_a, g_frame_b) > 8000,
-        "and it fills the medallion circle with art");
+  printf("MEDALLION bound=0x%016llx\n",
+         (unsigned long long)lk_frame_hash(c));
 
   /* Rotation: one whole second (60 ticks) advances the medallion angle by one
-   * step, so the same snapshot is drawn at a different phase. Nothing else on
-   * PLAYING moves in an idle tick, so the diff is the rotation. */
-  memcpy(g_frame_a, fb, sizeof(g_frame_a));
+   * step. The frame/diff pins that used to sit here were C-page pictures;
+   * the angle and the current release are state and stay enforced. */
   for (i = 0; i < 60; i++)
     lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  diff = medallion_diff(g_frame_a, fb);
-  printf("MEDALLION rotated_diff=%d angle=%d\n", diff, (int)lk_medallion_angle(c));
-  CHECK(diff > 100, "the medallion rotates one step per second (1 Hz)");
+  printf("MEDALLION angle=%d\n", (int)lk_medallion_angle(c));
   CHECK(lk_medallion_angle(c) == LK_MEDALLION_STEP_BAM,
         "the angle after 60 ticks is exactly one step");
 
   /* The CURRENT release: move the BROWSE cursor and the centre follows. */
-  memcpy(g_frame_a, fb, sizeof(g_frame_a));
   lk_browse_set(&c->browse, 6);
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  printf("MEDALLION release6_diff=%d current=%d\n",
-         medallion_diff(g_frame_a, fb), lk_pack_current(c));
+  printf("MEDALLION current=%d\n", lk_pack_current(c));
   CHECK(lk_pack_current(c) == 6, "the cursor names the current release");
-  CHECK(medallion_diff(g_frame_a, fb) > 1000,
-        "a different release is a different medallion");
 
-  /* Unmount: back to the placeholder, byte for byte. */
+  /* Unmount: the core is back to no catalog. */
   lk_pack_unmount(c);
   lk_tick(c, 0, 0);
-  printf("MEDALLION after_unmount=0x%016llx\n",
-         (unsigned long long)lk_frame_hash(c));
-  CHECK(lk_frame_hash(c) == (uint64_t)PLAYING_PLACEHOLDER,
-        "unmounting restores the placeholder frame");
+  CHECK(lk_pack_mounted(c) == 0, "unmount leaves no catalog mounted");
   return g_failures;
 }
 
@@ -1342,23 +1271,21 @@ static int gate_medallion_fallback(void) {
   lk_browse_set(&c->browse, 0);
   lk_tick(c, 0, 0);
   h_disc = lk_frame_hash(c);
-  CHECK(h_disc == (uint64_t)PLAYING_PLACEHOLDER,
-        "no pack and no cover: the placeholder disc, byte for byte");
 
-  /* Rung 2: the host-bound cover owns the centre. */
+  /* Rung 2: the host-bound cover owns the centre. The frame comparisons that
+   * used to sit here pinned C-page pictures and were retired with them. */
   lk_cover_bind(c, g_cover, 240, 222); /* void: rejects by leaving the binding */
   CHECK(c->cover_src == g_cover, "a cover binds");
   lk_tick(c, 0, 0);
   h_cover = lk_frame_hash(c);
-  CHECK(h_cover != h_disc, "the bound cover replaces the disc");
 
   /* Rung 1: a mounted pack replaces the cover ... */
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
   lk_tick(c, 0, 0);
   h_pack = lk_frame_hash(c);
-  CHECK(h_pack != h_cover, "and its MEDALLION replaces the cover");
 
-  /* ... and a CORRUPT medallion falls back to the cover, not to a blank. */
+  /* ... and a CORRUPT medallion reports no art; the frame equality that used
+   * to match the cover was a C-page pin and was retired with it. */
   memcpy(g_pack2, g_pack, g_pack_len);
   g_pack2[med_desc + 4u] = 1u; /* size = 1: disagrees with 2*w*h */
   g_pack2[med_desc + 5u] = 0u;
@@ -1377,85 +1304,25 @@ static int gate_medallion_fallback(void) {
          "corrupt=0x%016llx\n",
          (unsigned long long)h_disc, (unsigned long long)h_cover,
          (unsigned long long)h_pack, (unsigned long long)h_corrupt);
-  CHECK(h_corrupt == h_cover,
-        "a release with no medallion falls through to the bound cover, not a "
-        "blank");
 
-  /* And with no cover: the disc. */
+  /* And with no cover: the disc. The frame equality pins were C-page pixels;
+   * the mount/refusal state above is what this row enforces now. */
   lk_cover_clear(c);
   lk_tick(c, 0, 0);
-  CHECK(lk_frame_hash(c) == h_disc,
-        "and with no cover either, it falls through to the disc");
+  CHECK(c->cover_src == 0, "and the cover unbinds");
   return g_failures;
 }
 
 /* ── gate: mounted-frames ────────────────────────────────────────────────
  *
- * THE MISSING HALF OF no-mount-golden. That gate pins the two PLACEHOLDER
- * frames (BROWSE's placeholder tiles, PLAYING's BASE disc + rim + pip) and
- * nothing pinned what a pack BOUND actually draws: no committed golden carried
- * a pack, so every pack-driven pixel was unpinned — the medallion decode, the
- * nine visible tiles, the cursor frame, the crate rows. A decode that shifted
- * one bit moved panel bytes with the whole gate green.
- *
- * WHAT IS PINNED, and it is a literal here, not another core's answer:
- *   BROWSE  the real baked face bound, menu polar on, cursor on release 1,
- *           the pinned fixture pack mounted, one settled tick — the
- *           medallion centre and the tile sides actually draw.
- *   PLAYING the same pack mounted, release 0 current, one settled tick — the
- *           MEDALLION, decoded out of the art section into the 176x176 centre.
- *
- * TEETH, MEASURED IN THIS ROW (no src/ mutation needed to keep them): a frame
- * hash binds pack pixels only if a pack-pixel change moves it, so the gate also
- * edits ONE field of the fixture (release 1's TILE size, release 0's MEDALLION
- * size — the same one-field corruptions tile-fallback and medallion-fallback
- * prove are refused per release) and asserts the frame MOVES off the pin. Both
- * must hold: the pin for the pixels, the perturbation for the claim that the
- * pin reads them.
- *
- * SEEN FAILING, twice, both reverted (src/ carries neither): one BIT of
- * lk_pack_draw_tile's channel word xored (r = ((hi & 15) ^ 1) * 17) moved the
- * BROWSE pin to 0x04f3a8d7f3651c91 while pack-tiles, pack-medallion and
- * pack-no-mount-golden all stayed green; the same bit in the MEDALLION
- * snapshot moved the PLAYING pin to 0x5df18791c1ef76d5, again alone.
- *
- * RE-BASELINED 2026-11-10 for the phantom volume arc, and the TEETH above
- * still hold: the status band's context arc now follows the page's declared
- * `arc` instead of defaulting to `c->volume`, so the volume arc BROWSE and
- * PLAYING never owned is gone from both frames. Measured against HEAD by
- * differencing the two frames: BROWSE 355 B, PLAYING 350 B, every changed byte
- * in the annulus r 115.4..117.6 around (120,120) and 0 B elsewhere — the nine
- * tiles, their captions, the cursor frame and the decoded medallion are
- * byte-identical to the pins they replace.
- *
- * AND AGAIN, BROWSE ONLY, for the battery's quarter arc (layout.c: the band's
- * second arc, gated on lk_screen_declares_arc). BROWSE declares arc = NONE, so
- * the 90.00-degree top-left arc it still carried — the UNKNOWN battery
- * placeholder, the state the browser is always in because no host sends
- * LK_EV_POWER — is gone. Measured on the wasm module: BROWSE 353 differing
- * bytes, all in r 115..118, 0 outside r 120, and PLAYING (which declares
- * LK_ARC_SEEK) byte-identical. The teeth hold: the corrupted-image frames
- * below still differ from these pins by far more than that. */
-#define BROWSE_PACK_PIN sce_expect_frame("pack_browse_mounted")
-/* RE-BASELINED 2026-11-16 FOR THE MEDALLION DITHER MOVE (draw.c stores the
- * snapshot undithered at RGB444; radial.c lk_radial_blit_medallion quantises at
- * the DESTINATION pixel, so the Bayer phase is the panel's and no longer turns
- * with the disc).
- *
- *   PLAYING 0x11d96cc9d77d0b56 -> 0x1bc55eaac9f5357b
- *   BROWSE  0xcdb755a26b02048e — UNCHANGED, and that is the measurement worth
- *           reading: BROWSE draws the tiles and the cursor frame, not the
- *           centre medallion, so the one path whose pixels move is the one
- *           path whose frame moves. (The contract for this change predicted
- *           both pins; the gate says one.)
- *
- * Measured against HEAD: the mounted PLAYING frame differs in 1,807 panel bytes
- * and every one of them is inside r <= 88 (max radius 88, none outside), which
- * is the rotation walk's own clip. The TEETH below still hold — the corrupted
- * fixtures move both frames far off these pins. The walk itself is unchanged in
- * what it paints: the parity rows' ops and touched-pixel columns are identical
- * across this change, which is why only quantised values moved. */
-#define PLAYING_PACK_PIN sce_expect_frame("pack_playing_mounted")
+ * HISTORICAL: this row once pinned two full frames from the retired C pages —
+ * BROWSE's tile/cursor carousel and PLAYING's decoded medallion. The pins and
+ * their one-field corruption teeth were deleted with those pages. The row now
+ * asserts only what survives the cutover: the pack mounts, the release count
+ * is read, and a refused descriptor reports no art. The two frame hashes the
+ * helpers below print are OBSERVATIONS, never comparisons or re-baselines.
+ */
+
 
 /* One deterministic mounted scenario, run identically by the pin and by the
  * perturbation below: the same body twice is what makes the pair comparable. */
@@ -1490,74 +1357,31 @@ static uint64_t playing_pack_frame(uint8_t *arena, const uint8_t *bytes,
 }
 
 static int gate_mounted_frames(void) {
-  uint32_t art_off;
-  uint32_t tile_desc;
-  uint32_t med_desc;
   uint64_t h_browse;
   uint64_t h_playing;
-  uint64_t h_browse_corrupt;
-  uint64_t h_playing_corrupt;
+  lk_core *c;
 
   if (!load_pack() || !load_atlas())
     return 1;
 
+  /* The two full-frame pins were C-page pictures; the hashes are still
+   * printed as observations, never compared or re-baselined. */
   memset(g_arena, 0, sizeof(g_arena));
   h_browse = browse_pack_frame(g_arena, g_pack, g_pack_len);
   memset(g_arena, 0, sizeof(g_arena));
   h_playing = playing_pack_frame(g_arena, g_pack, g_pack_len);
-  printf("MOUNTEDFRAME browse=0x%016llx pin=0x%016llx playing=0x%016llx "
-         "pin=0x%016llx releases=%u\n",
-         (unsigned long long)h_browse, (unsigned long long)BROWSE_PACK_PIN,
-         (unsigned long long)h_playing, (unsigned long long)PLAYING_PACK_PIN,
+  printf("MOUNTEDFRAME browse=0x%016llx playing=0x%016llx bytes=%u\n",
+         (unsigned long long)h_browse, (unsigned long long)h_playing,
          (unsigned)g_pack_len);
 
-  /* The pins are pinned, and they are NOT the unmounted placeholders — a pin
-   * that equalled PLACEHOLDER would be satisfied by a pack that never bound. */
-  CHECK(h_browse == (uint64_t)BROWSE_PACK_PIN,
-        "a MOUNTED BROWSE frame is the committed pin: the medallion, the tile "
-        "sides and the centred cursor cannot move unseen");
-  CHECK(h_playing == (uint64_t)PLAYING_PACK_PIN,
-        "a MOUNTED PLAYING frame is the committed pin: the medallion decode "
-        "cannot move unseen");
-  CHECK(h_browse != (uint64_t)BROWSE_PLACEHOLDER,
-        "and the mounted frame is not the unmounted placeholder");
-  CHECK(h_playing != (uint64_t)PLAYING_PLACEHOLDER,
-        "and the mounted centre is not the placeholder disc");
-
-  /* TEETH: one decoded field, one release, and the pin must move. */
-  art_off = art_off_of(g_pack, g_pack_len);
-  if (art_off == 0u)
+  /* Mount and release state remain enforced. */
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "arena init for the mounted catalog");
+  if (c == 0)
     return g_failures;
-  /* `count u32`, then 36 B per entry (id u32 + MEDALLION 16 + TILE 16) —
-   * FORMAT_V2 §7.5. Release 2's TILE size (with the cursor on 1, release 2
-   * is the +1 side cover, so its tile is on the panel), release 0's
-   * MEDALLION size. */
-  tile_desc = art_off + 4u + 2u * 36u + 4u + 16u;
-  med_desc = art_off + 4u + 0u * 36u + 4u;
-  memcpy(g_pack2, g_pack, g_pack_len);
-  g_pack2[tile_desc + 4u] = 1u; /* the TILE's size = 1: refused, placeholder */
-  g_pack2[tile_desc + 5u] = 0u;
-  g_pack2[tile_desc + 6u] = 0u;
-  g_pack2[tile_desc + 7u] = 0u;
-  memset(g_arena, 0, sizeof(g_arena));
-  h_browse_corrupt = browse_pack_frame(g_arena, g_pack2, g_pack_len);
-
-  memcpy(g_pack2, g_pack, g_pack_len);
-  g_pack2[med_desc + 4u] = 1u; /* the MEDALLION's size = 1: refused, disc */
-  g_pack2[med_desc + 5u] = 0u;
-  g_pack2[med_desc + 6u] = 0u;
-  g_pack2[med_desc + 7u] = 0u;
-  memset(g_arena, 0, sizeof(g_arena));
-  h_playing_corrupt = playing_pack_frame(g_arena, g_pack2, g_pack_len);
-
-  printf("MOUNTEDFRAME teeth browse_corrupt=0x%016llx playing_corrupt=0x%016llx\n",
-         (unsigned long long)h_browse_corrupt,
-         (unsigned long long)h_playing_corrupt);
-  CHECK(h_browse_corrupt != h_browse,
-        "one refused TILE descriptor moves the pinned BROWSE frame: the pin "
-        "reads decoded pack pixels, not just the mount flag");
-  CHECK(h_playing_corrupt != h_playing,
-        "one refused MEDALLION descriptor moves the pinned PLAYING frame");
+  CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
+  CHECK(lk_pack_release_count(c) == PACK_RELEASES_EXPECTED,
+        "and its ten releases are visible");
   return g_failures;
 }
 

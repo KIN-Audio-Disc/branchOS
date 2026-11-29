@@ -1,19 +1,18 @@
 /* scenes_expect.c — the committed expectations, one row each. READ THIS FIRST.
  *
- * The numbers here were CAPTURED from the tree as it stood before this table
- * replaced the eight local copies (tests/test_core.c, tests/test_frame_golden.c,
- * tests/test_layers.c, tests/test_radial.c, tests/test_text_raster.c,
- * tests/test_pack_bind.c, tests/leafos.test.mjs and tests/scenes_core.c's
- * imperative scene bodies). Every one of them is the value the runner printed
- * on that tree — none is arithmetic, none is a re-baseline. A row that moves is
- * a failure that names the scene, not a number to paste over.
+ * The 14 scene rows were CAPTURED from the C-page tree before this table
+ * replaced the local copies. After the AS World cutover those pages (and the
+ * host-only frame-proof painters) were deleted, so their frames and work
+ * numbers are HISTORICAL DATA: kept with their op streams for the record, no
+ * longer asserted by any gate. Nothing here was re-baselined to the blank host
+ * frame. The pin rows that remain are the live radial pins and the SCE_CORRECT
+ * byte/wire records.
  *
  * The rows below carry, in order: the name, the gate that owns it, whether the
  * design switch may excuse it (SCE_DESIGN) or never may (SCE_CORRECT), the
  * 16-hex frame, and — for a scene — its op stream and its two work numbers
  * (gfx_ops, touched_pixels) plus ONE line saying why the frame is what it is.
- * tests/scenes_expect.h explains why the kind is a field and not "which file
- * the hash sat in".
+ * tests/scenes_expect.h states which of those numbers are still asserted.
  *
  * See docs/SCREEN.md for LEAFOS_DESIGN_GOLDENS and tests/leafos.test.mjs for
  * the node half, which parses this file rather than keeping a second copy.
@@ -129,15 +128,9 @@ const sce_expect sce_expect_rows[] = {
     SCE_POLAR(polar_roundtrip, SCE_DESIGN, 0xe7eacf34dc1bb1f0ull, 3, 46190,
               "menu off leaves no trace: the bare backdrop frame"),
     /* ── the frame pins, drawn by the gate named in column 2 ─────────── */
-    SCE_PIN(home_clock, "frame-golden-home-clock", SCE_DESIGN,
-            0xd70c3dff5eb64ff1ull,
-            "HOME with the clock on the 17-degree arc, hint cleared"),
-    SCE_PIN(playing_refusal, "frame-golden-playing-refusal", SCE_DESIGN,
-            0x5df06bce05a0cd3full,
-            "PLAYING with NO CATALOG MAP in the centre: the densest text frame"),
-    SCE_PIN(home_label_frame, "status-band-label-pin", SCE_DESIGN,
-            0x588d1453f728a876ull,
-            "HOME with the six lowercase sector words drawn on the wedge ring"),
+    /* The frame-golden and HOME-label pin rows were retired with the C pages:
+     * their host-only painters and goldens are deleted, and no blank host frame
+     * replaced any of these numbers. */
     SCE_PIN(radial_armed_flash, "radial-armed-flash-golden", SCE_DESIGN,
             0x4783ddeef3e079b2ull,
             "the bezel ring armed one tick: the flash's own accent ink"),
@@ -156,21 +149,15 @@ const sce_expect sce_expect_rows[] = {
     SCE_PIN(radial_turned_back, "radial-shadow-off-golden", SCE_DESIGN,
             0xcf1c82a88a605e2aull,
             "index mode off, two turns back, settled: the shadow-off frame"),
-    /* THREE 77 rows pin NO number at all: the hub's mapping is recomputed from
-     * the source bytes and the medallion (and its fallback) is checked field by
-     * field, so there is no frame hash to own. They appear here anyway, with frame 0, because the
-     * design switch's list of excusable gates is read from this table — a
-     * second static string array per binary is exactly the duplication this
-     * file removes. */
+    /* ONE 77 row pins NO number at all: the hub's mapping is recomputed from
+     * the source bytes, so there is no frame hash to own. It appears here
+     * anyway, with frame 0, because the design switch's list of excusable gates
+     * is read from this table — a second static string array per binary is
+     * exactly the duplication this file removes. The two pack rows that used
+     * to sit beside it were C-page pictures and were retired with them. */
     SCE_PIN(radial_cover_hub_none, "radial-cover-hub", SCE_DESIGN,
             0x0000000000000000ull,
             "no committed frame: the hub's texels are recomputed, not pinned"),
-    SCE_PIN(pack_medallion_none, "medallion", SCE_DESIGN,
-            0x0000000000000000ull,
-            "no committed frame: the medallion is checked field by field"),
-    SCE_PIN(pack_medallion_fallback_none, "medallion-fallback", SCE_DESIGN,
-            0x0000000000000000ull,
-            "no committed frame: the three centre rungs are checked by rung"),
     /* The three node-side BACKEND pins: parity and byte drift, never pixels of
      * a design. The switch must not touch them, which is what SCE_CORRECT is. */
     SCE_PIN(text_run_golden, "text-run-golden", SCE_CORRECT,
@@ -182,61 +169,12 @@ const sce_expect sce_expect_rows[] = {
     SCE_PIN(text_raster_shadow_frame, "text-shadow-determinism", SCE_CORRECT,
             0x7d35b3dd38f7200cull,
             "the same draw with every shadow field exercised: byte drift"),
-    /* OWNER = THE BINARY'S OWN --gate id, because tests/test_pack_bind.c asks
-     * the table with the name CMake hands it; its ctest row is "pack-" + that
-     * id (CMakeLists.txt). The radial rows use the full ctest name because that
-     * binary's gate ids ARE the row names. */
-    SCE_PIN(pack_browse_placeholder, "no-mount-golden", SCE_DESIGN,
-            0xdf8738c14f240475ull,
-            "BROWSE with no pack mounted: the placeholder carousel and chrome"),
-    /* RE-PINNED with nowplay above: the unbound PLAYING placeholder and
-     * the core scene are the same picture (it moved for the upright
-     * time, nowplay 0x5ec01eb9adaa8362 -> 0xc7e4dfd184911c94, and
-     * tests/test_browse_parity.c, test_history_parity.c,
-     * test_playlist_parity.c pin the same frame by name). */
-    SCE_PIN(pack_playing_placeholder, "no-mount-golden", SCE_DESIGN,
-            0xc7e4dfd184911c94ull,
-            "PLAYING with no pack mounted: the BASE disc, rim and pip"),
-    SCE_PIN(pack_browse_mounted, "mounted-frames", SCE_DESIGN,
-            0xdc83dedc31c83eb7ull,
-            "BROWSE with the fixture pack mounted: the medallion centre, tile sides, cursor"),
-    SCE_PIN(pack_playing_mounted, "mounted-frames", SCE_DESIGN,
-            0x3a9c5c44446521a3ull,
-            "PLAYING with the fixture pack mounted: the decoded medallion; "
-            "re-based for the dither move (was 0x11d96cc9d77d0b56)"),
-    /* RE-PINNED for the upright time (angle 0 at (120, 170)): the
-     * band string `0:00/--:--` is no longer tangled on the 65-degree
-     * band pen, so both PLAYING synthetic frames moved (playing
-     * 0x9f75333d01f0b085 -> 0xca0feea4b4bf676c, paused
-     * 0x715de16595aa4697 -> 0xb0261f445b1ccebd, tests/test_core.c
-     * TEXTPLAYING hashes, same log, same synthetic face). */
-    SCE_PIN(bound_playing_synthetic, "golden-frames-core", SCE_DESIGN,
-            0xca0feea4b4bf676cull,
-            "the nowplay log with the SYNTHETIC face bound, playing"),
-    SCE_PIN(bound_paused_synthetic, "golden-frames-core", SCE_DESIGN,
-            0xb0261f445b1ccebdull,
-            "the same core paused: the transport bit moves the frame"),
-    /* node:text-playing draws these four on the PUBLISHED module with the real
-     * baked Book face, so they are a different picture from the synthetic
-     * pair above and are pinned separately. */
-    /* RE-PINNED for the upright time (angle 0 at (120, 170)), same
-     * reason as the synthetic pair above, on the rebuilt wasm
-     * module: bound_nowplay_book 0x023f1de03e199a15 ->
-     * 0x56f107d5448a2aad, bound_cd_hover_book 0xc0925e7b32258658 ->
-     * 0x89d74f753e225dcc (tests/leafos.test.mjs text-playing
-     * actuals on the rebuilt module). */
-    SCE_PIN(bound_nowplay_book, "node:text-playing", SCE_DESIGN,
-            0x56f107d5448a2aadull,
-            "bound PLAYING on the wasm module with the Book face: state + time"),
-    SCE_PIN(bound_paused_book, "node:text-playing", SCE_DESIGN,
-            0x3c782e3da3ac3e45ull,
-            "bound PAUSED on the wasm module: the transport bit, same rows"),
-    SCE_PIN(bound_cd_hover_book, "node:text-playing", SCE_DESIGN,
-            0x89d74f753e225dccull,
-            "bound cd_hover on the wasm module: the plate plus the state row and the band time"),
-    SCE_PIN(bound_cd_spin_book, "node:text-playing", SCE_DESIGN,
-            0xe780747783bb3921ull,
-            "bound cd_spin on the wasm module: the plate under a live seek arc"),
+    /* The four pack frame pins (placeholder and mounted BROWSE/PLAYING) were
+     * C-page pictures; mount, state and refusal assertions remain in
+     * tests/test_pack_bind.c. No pack frame was re-baselined here. */
+    /* The synthetic-face pair (golden-frames-core) and the four Book-face
+     * node pins were C-page pictures; they are retired with those pages, not
+     * re-baselined to the blank host frame. */
 };
 
 const int sce_expect_total =

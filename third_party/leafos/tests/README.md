@@ -25,12 +25,12 @@ The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) are CTest rows driven by
 `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 `radial-selection-moves`, `radial-seam`, `radial-labels-rotated`,
 `radial-frame-determinism`, `radial-budget`, and (v0.10.0)
-`radial-shadow-off-golden`. The wasm half of
-`radial-frame-determinism` lives in `tests/leafos-radial.test.mjs`: it builds a
-**separate, unpublished** module (`leafos-radial.wasm`, zero imports) from the
-same sources and compares the five frame hashes the C gate prints, because
-`dist/leafos-core.wasm` is pinned and the radial renderer is not wired into
-`lk_draw` yet.
+`radial-shadow-off-golden`. There is no wasm half of
+`radial-frame-determinism` any more: the separate, unpublished
+`leafos-radial.wasm` module and its four node-side rows were removed. The C gate
+still asserts two fresh cores agree byte for byte, and the release-only
+determinism gate (`tests/release/leafos-wasm.test.mjs`) compares the PUBLISHED
+module against native over the HOME ring scenes.
 
 The MSDF drop shadow's gates (`docs/GLYPH_RUN.md` §5) are the same shape: one
 CTest row per claim — `text-shadow-offset`, `text-shadow-spread`,
@@ -40,6 +40,59 @@ exist to protect is that shadow OFF is the PRE-shadow renderer byte for byte
 (`text-shadow-offset` pins the pre-shadow golden hash, `radial-shadow-off-golden`
 pins the five polar frames), because the ring's labels ride the shadow path on
 every frame.
+
+## Retired gates
+
+`leafos-transport-time-row.test.mjs` is gone with the C screen pages it read:
+`src/screens/layout.c` and `src/screens/playing/page.c` no longer exist, so the
+test could only fail on `ENOENT`. Its claim — one UNKNOWN time string, owned by
+the status band, with no second PLAYING row — is now a fact of the live World
+path, not a source-text inspection. No pixel golden or committed fixture was
+re-baselined by this retirement.
+
+`leafos-runner-baseline.test.mjs` and its two stdout fixtures are also gone. They
+pinned the exact transcript — including `CHECK FAILED` lines from retired C
+screens — of a runner over scenes the AS cutover deleted. Its real claim,
+determinism over the same inputs, survives in the replay-determinism row; the
+exact old transcript is not a contract. No fixture hash was refreshed.
+
+The pixel-only halves of `wasm cover`, `wasm liked` and `wasm pack` were removed
+from `tests/leafos.test.mjs`: hub texel, like-pip ink and BROWSE placeholder
+frame hashes all described the retired C composition. Heap-base safety, bind
+refusals, bitset/readback agreement, bounded pack reads and enumerated releases
+are still asserted. No frame hash was re-baselined.
+
+The `text-playing` property row and its `textAnalyseDiff` helper are gone: they
+partitioned a bound-vs-unbound diff into annulus, hub and deleted time-tab ink
+for the retired C PLAYING layout. The design pin rows for bound PLAYING/PAUSED
+remain, switched by `LEAFOS_DESIGN_GOLDENS`; no pixel pin was refreshed.
+
+The two `leafos.test.mjs` native-runner rows (`emits all scenes` and `D5`) are
+retired: their runner still exits 1 on ten self-checks over deleted PLAYING text,
+and scene/rim properties pinned the retired C composition. The clean-scene and
+determinism claims survive in `tests/release/leafos-wasm.test.mjs`, which
+compares the published module against native over one input log. No committed
+stdout fixture was re-baselined.
+
+The `transport-wire` CTest row keeps its wire and media-fact assertions; its
+65-degree band-arc pixel scan and whole-frame tab comparison were removed as
+retired C PLAYING layout. `tests/test_transport_wire.c` now checks the UNKNOWN
+media sentinel directly. No frame was re-baselined.
+
+Four CTest rows/checks were retired with the C compositions they measured:
+`status-band-clock` (band/hub digit ink), `status-band-placement`
+(band/disc/row disjointness), `pack-tiles` (side-sliver signatures and the
+source-text adoption check), and the C PLAYING quadrant/flip pixel checks inside
+`core-gate`. `core-gate` keeps its pack, wheel, transport and determinism rows;
+transport-wire now checks the UNKNOWN media sentinel directly. No committed
+frame or signature was refreshed.
+
+Three `leafos-sketch-export.test.mjs` rows are retired: they decoded a C HOME
+sketch segment, watched its tear sequence and replayed it twice. The shipped
+core no longer emits a C sketch segment; the last-inch claim now belongs to
+`leafos-replay-export.test.mjs`, which drives live AS ops through the replay
+door. The export-presence and decoder-table rows stay. No op list was
+re-baselined.
 
 ## Rules
 

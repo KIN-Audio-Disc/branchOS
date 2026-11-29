@@ -384,9 +384,11 @@ determinism is checked in the release lane. Two notes on what the gates forced:
 - `browse-cell` — 52 px tiles at (42,42), 3 columns x 3 visible rows; the
   viewport follows the cursor with one row of context; outside the square
   is -1.
-- `browse-render` — the cursor tile inks full SELECTION, the rest dimmed,
-  empty cells stay wash, and a far cursor scrolls the demo rows out
-  (virtual extent on the panel, not just in the model).
+- `browse-render` — off-carousel panel pixels stay the backdrop wash. The
+  cursor-tile ink, dim side covers and far-cursor wrap pixels belonged to the
+  retired C carousel and are no longer asserted here; the cursor model and its
+  virtual extent are pinned by `browse-cursor`, `browse-pack` and
+  `browse-reach`.
 - `browse-save` — the cursor persists in the save blob in place of
   `crate.selected` (same byte 36): move, snapshot, drift, restore.
 - `browse-pack` — the grid's ITEM SOURCE follows a mounted catalog

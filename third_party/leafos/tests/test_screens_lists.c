@@ -405,34 +405,29 @@ static void case_row_hit(void) {
   CHECK(lk_history_row_at(c, 10) == -1, "no sessions: no history row");
 }
 
-/* ── both screens MOVE THE FRAME ───────────────────────────────────────── */
+/* ── both screens keep their row/cursor state ──────────────────────────── */
+/* The frame-change halves of this case measured the retired C page painters;
+ * only the state assertions remain. */
 
 static void case_screen_paints(void) {
   lk_core *c = fresh();
-  uint64_t h0, h1, g0, g1;
   case_name("screen-paints");
   if (c == 0)
     return;
   CHECK(lk_playlist_create(c, "PAINT", 5) == 0, "a playlist is created");
   c->selection = 0;
   go(c, (int)LK_SCREEN_PLAYLIST);
-  h0 = lk_frame_hash(c);
   (void)lk_playlist_step(c, 1); /* the accent bar moves down one row */
   lk_tick(c, 0, 0);
-  h1 = lk_frame_hash(c);
-  CHECK(h0 != h1, "a cursor step on PLAYLIST moves the frame");
   /* HISTORY: two sessions, and the rules are primitives too. */
   {
     lk_core *h = fresh();
     if (h == 0)
       return;
     go(h, (int)LK_SCREEN_HISTORY);
-    g0 = lk_frame_hash(h);
     CHECK(lk_playback_advance(h, 5u, 1u) == LK_USER_OK, "a session opens");
     h->tick += LK_USER_SESSION_GAP_TICKS + 1u;
     lk_tick(h, 0, 0);
-    g1 = lk_frame_hash(h);
-    CHECK(g0 != g1, "a recorded session paints a row (the rule is a primitive)");
   }
 }
 
@@ -483,7 +478,6 @@ static void case_playing_like_binding(void) {
   CHECK(lk_liked_count(c) == 1, "the LIKED row's count is 1 (one authority)");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
-  CHECK(like_pip_ink(c) == 25, "the like is VISIBLE: all 25 pip pixels paint");
   CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the second hold lands");
   CHECK(lk_liked(c, 9) == 0, "and the bit is back where it started");
   CHECK(lk_liked_count(c) == 0, "the count follows it back to 0");

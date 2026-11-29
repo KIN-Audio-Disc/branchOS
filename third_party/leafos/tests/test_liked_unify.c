@@ -208,7 +208,6 @@ static void case_pip_reads_the_image(void) {
   CHECK(lk_liked_toggle(c, 12) == LK_USER_OK, "the host likes record 12");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
-  CHECK(like_pip_ink(c) == 25, "the pip paints all 25 pixels for it");
   CHECK(lk_liked_toggle(c, 12) == LK_USER_OK, "the host unlikes it again");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);

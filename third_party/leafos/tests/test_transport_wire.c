@@ -197,11 +197,6 @@ static void build_face(void) {
   g_lfont.reserved[2] = 0;
 }
 
-static void bind_face(lk_core *c) {
-  lk_text_bind_metrics(c, &g_lfont);
-  lk_text_bind_atlas(c, g_latlas, LATLAS_W, LATLAS_H);
-}
-
 int main(void) {
   lk_core *c;
   int32_t a0, a1;
@@ -348,78 +343,18 @@ int main(void) {
           "retrack: stepping releases restarts UNKNOWN at 0:00");
   }
 
-  /* ── band-draw: the total renders on the band, and UNKNOWN is not a total ── */
+  /* ── band facts: UNKNOWN is a sentinel, not an invented total ──────────
+   * The pixel half of this gate (65-degree arc and deleted tab rect) belonged
+   * to the retired C PLAYING layout and is retired with a reason in
+   * tests/README.md. The surviving claim is the media fact itself. */
   {
     static uint8_t arena_a[LK_CORE_ARENA_BYTES];
-    static uint8_t arena_b[LK_CORE_ARENA_BYTES];
     lk_core *ca = lk_init(arena_a, sizeof(arena_a), &LK_PROFILE_KIN_BASE);
-    lk_core *cb = lk_init(arena_b, sizeof(arena_b), &LK_PROFILE_KIN_BASE);
-    const uint8_t *fa, *fb;
-    int x, y, diff = 0, outside = 0, tabrect = 0;
-    CHECK(ca != 0 && cb != 0, "band: twin cores for the armed-vs-known diff");
-    bind_face(ca);
-    bind_face(cb);
-    lk_screen_request(ca, (uint8_t)LK_SCREEN_PLAYING);
-    lk_screen_request(cb, (uint8_t)LK_SCREEN_PLAYING);
+    CHECK(ca != 0, "band: a core for the UNKNOWN sentinel");
     lk_media_set(ca, -1, 0);
-    lk_media_set(cb, 10, 0);
-    lk_draw(ca);
-    lk_draw(cb);
-    fa = lk_frame(ca);
-    fb = lk_frame(cb);
-    CHECK(fa != 0 && fb != 0, "band: both twins render a frame");
-    for (y = 0; y < 240; y++) {
-      for (x = 0; x < 240; x++) {
-        if (fa[y * 240 + x] != fb[y * 240 + x]) {
-          int dx = x - 120;
-          int dy = y - 120;
-          int r2 = dx * dx + dy * dy;
-          diff++;
-          /* The unified time rides the 65-degree band arc (right quadrant,
-           * mid radius): every differing pixel must sit in that arc's
-           * neighbourhood, and none in the deleted tab's rect. */
-          if (r2 < 85 * 85 || r2 > 120 * 120 || x < 160 || y < 20 || y > 140)
-            outside++;
-          if (x >= 132 && x <= 184 && y >= 203 && y <= 220)
-            tabrect++;
-        }
-      }
-    }
-    CHECK(diff > 0, "band: UNKNOWN and known totals render differently");
-    CHECK(outside == 0, "band: every differing pixel is on the 65-degree arc");
-    CHECK(tabrect == 0, "band: the deleted tab rect inks nothing");
-  }
-
-  /* ── no-font-no-tab: unbound, the timeline moves no pixel ─────────────── */
-  {
-    static uint8_t arena_a[LK_CORE_ARENA_BYTES];
-    static uint8_t arena_b[LK_CORE_ARENA_BYTES];
-    lk_core *ca = lk_init(arena_a, sizeof(arena_a), &LK_PROFILE_KIN_BASE);
-    lk_core *cb = lk_init(arena_b, sizeof(arena_b), &LK_PROFILE_KIN_BASE);
-    const uint8_t *fa, *fb;
-    CHECK(ca != 0 && cb != 0, "tab: twin cores for the unbound diff");
-    lk_screen_request(ca, (uint8_t)LK_SCREEN_PLAYING);
-    lk_screen_request(cb, (uint8_t)LK_SCREEN_PLAYING);
-    lk_media_set(ca, -1, 0);
-    /* POSITION 0, NOT 42, AND THAT IS THE FIXTURE, NOT THE ASSERTION. The
-     * twins must differ in exactly ONE thing — whether the TOTAL is known —
-     * because the whole-frame memcmp below is only an instrument for "no
-     * orphan tab" while nothing else can differ. A nonzero position is no
-     * longer such a thing: PLAYING declares `arc = LK_ARC_SEEK`
-     * (src/screens/table.h), so `lk_media_set`'s normalised seek reaches
-     * the status band's context arc and moves it (measured: the seek at 42/300
-     * paints a 36/255 arc). The orphan tab is still falsifiable here — a tab
-     * painting "0:00 / 5:00" is ink this comparison sees — and the block
-     * above is where known-vs-unknown totals are compared inside the tab rect
-     * with a position in play. */
-    lk_media_set(cb, 300, 0);
-    lk_draw(ca);
-    lk_draw(cb);
-    fa = lk_frame(ca);
-    fb = lk_frame(cb);
-    CHECK(fa != 0 && fb != 0, "tab: both unbound twins render a frame");
-    CHECK(memcmp(fa, fb, 240u * 240u) == 0,
-          "tab: unbound, known vs unknown move no pixel (no orphan tab)");
+    CHECK(lk_media_duration(ca) == -1, "band: UNKNOWN stays a sentinel");
+    lk_media_set(ca, 10, 0);
+    CHECK(lk_media_duration(ca) == 10, "band: a known total reads back");
   }
 
   if (g_failures == 0)

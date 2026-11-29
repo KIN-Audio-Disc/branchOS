@@ -8,9 +8,10 @@
 //
 //   1. node scripts/build-leafos-wasm.mjs        (new bytes in dist/)
 //   2. git add dist/leafos-core.wasm && git commit
-//   3. git tag vX.Y.Z                           (FIRST)
+//   3. git tag vX.Y.Z                           (temporary, on the dist commit)
 //   4. node scripts/publish-pin.mjs --tag vX.Y.Z
 //   5. git add dist/leafos-core.pin.json && git commit
+//   6. git tag -f -a vX.Y.Z <pin commit>        (the tag consumers actually clone)
 //
 // Typing them by hand failed in a way no test could see: `publish-pin.mjs`
 // derives `sourceCommit` from `git rev-parse HEAD`, so run one commit too late
@@ -26,14 +27,16 @@
 // to change. The tree check is SECOND and tolerates exactly the two files this
 // command owns — the artefact it just wrote and the pin it is about to
 // re-derive — and nothing else, so an unrelated edit cannot ride into the dist
-// commit. The dist commit is THIRD so that the tag has a commit to name. The
-// tag is FOURTH, before the pin, and that is not a preference: created after
-// the pin commit it would name the PIN commit, and the pin's `sourceCommit`
-// would then be the tag's parent — a pin whose tag does not hold its bytes,
-// which is precisely the defect the v0.12.22 release had to be hand-verified
-// against. The pin is FIFTH, on the dist commit, and the pin commit SIXTH and
-// alone, so a pin commit can never carry artefact bytes and the two are
-// separable in `git log`.
+// commit. The dist commit is THIRD, and the pin is derived ON it in step 5:
+// `publish-pin.mjs` stamps `sourceCommit` from `rev-parse HEAD`, so deriving it
+// one commit later names bytes no commit contains — which is the defect the
+// dereference proof catches. The tag made in step 4 is only a local NAME for
+// that in-flight release; it is moved to the pin commit in step 6, while it is
+// still unpublished, because consumers clone AT THE TAG and must read a pin
+// that hashes the wasm in that same tree. The pin commit carries only the pin,
+// so sourceCommit still names the dist commit (the tag's parent) and the two
+// remain separable in `git log`. `check-release-tag.mjs` proves the published
+// ref, not this working tree.
 //
 // ── WHAT IT WILL NOT DO ───────────────────────────────────────────────────
 // It never pushes (AGENTS.md §4: publishing is the owner's), and it never
@@ -270,8 +273,8 @@ function main() {
 		distCommit = git(['rev-parse', 'HEAD']).trim();
 	}
 
-	// ── 4/6 tag FIRST ──────────────────────────────────────────────────────
-	step(`tag the artefact commit (${tag} -> ${short(distCommit)}), before the pin`);
+	// ── 4/6 name the dist commit locally; the tag is moved in step 6 ───────
+	step(`name the artefact commit locally (${tag} -> ${short(distCommit)}); moved to the pin in step 6`);
 	const existing = gitOrNull(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);
 	if (existing) {
 		fail([
@@ -328,7 +331,16 @@ function main() {
 	// made, not about the object this process happens to hold.
 	const committedPin = JSON.parse(readFileSync(join(root, PIN_REL), 'utf8'));
 	const proofs = prove({ tag, distCommit, pin: committedPin, bytes, artifactSha });
-	console.log('\n  THE FOUR PROOFS (values, re-derived after the pin commit):');
+
+	// The consumer's tag does not exist until NOW. Move the local tag off the
+	// dist commit and onto the pin commit, then prove the tree it names carries
+	// both files. Nothing is pushed here, so this never rewrites a published ref.
+	stepName = `move ${tag} to the pin commit (${short(pinCommit)}) and prove its tree`;
+	console.log(`\n== release 6/6 (continued): ${stepName}`);
+	moveTag(tag, pinCommit, note, bytes, artifactSha);
+	proofs.push(proveTagTree({ tag, pinCommit, distCommit, pin: committedPin, bytes, artifactSha }));
+
+	console.log('\n  THE FIVE PROOFS (values, re-derived after the pin commit):');
 	for (const proof of proofs) console.log(`    ${proof.name}\n      ${proof.value}`);
 
 	// ── THE WEBSITE LANE, PRINTED AND NOT RUN ──────────────────────────────
@@ -340,7 +352,7 @@ function main() {
 	console.log('\n  NOT DONE HERE — publishing is the owner\'s (AGENTS.md §4):');
 	console.log(`    git log --oneline ${short(distCommit)}..HEAD   # the two dist commits, in order`);
 	console.log(`    git push origin HEAD --follow-tags            # when the owner chooses to publish`);
-	console.log(`\nrelease: done — ${tag} -> ${short(distCommit)}, pin ${short(pinCommit)}, nothing pushed.`);
+	console.log(`\nrelease: done — ${tag} -> ${short(pinCommit)} (pin commit), pin sourceCommit ${short(distCommit)}, nothing pushed.`);
 }
 
 function commit(messageLines, fix) {
@@ -357,10 +369,10 @@ function commitTag(tag, note, bytes, artifactSha, distCommit) {
 	const body = note ?? [
 		`${tag}: artefact ${bytes.length} B / sha256 ${artifactSha}`,
 		'',
-		`Tagged by scripts/release.mjs step 4/6 on the commit that holds the bytes.`,
-		'The pin for this artefact is derived on this commit in the commit that',
-		`follows, so sourceCommit is ${short(distCommit)} and this tag names it.`,
-		'Replace this note with the release note with `git tag -d … && git tag -a …`'
+		`Named by scripts/release.mjs step 4/6 on the commit that holds the bytes.`,
+		'This is a temporary local name. Step 6 moves it to the pin commit, whose',
+		`tree carries the pin and the bytes. The pin's sourceCommit stays ${short(distCommit)}.`,
+		'Replace this note with the release note with `git tag -f -a …`'
 	].join('\n');
 	try {
 		git(['tag', '-a', tag, distCommit, '-m', body]);
@@ -373,7 +385,82 @@ function commitTag(tag, note, bytes, artifactSha, distCommit) {
 		fail([`${tag} dereferences to ${tagged ?? '(nothing)'}, not the dist commit ${distCommit}`],
 			`git tag -d ${tag}   # then re-run`);
 	}
-	console.log(`   ${tag} -> ${short(tagged)} (annotated)`);
+	console.log(`   ${tag} -> ${short(tagged)} (temporary, annotated)`);
+}
+
+// The tag is moved locally, never pushed from here. `-f` is safe only because
+// step 4 just created this name and nothing in this command contacts a remote;
+// check-release-tag.mjs is the proof that the published ref has this shape.
+function moveTag(tag, pinCommit, note, bytes, artifactSha) {
+	const body = note ?? [
+		`${tag}: artefact ${bytes.length} B / sha256 ${artifactSha}`,
+		'',
+		`Moved by scripts/release.mjs step 6/6 to the pin commit ${short(pinCommit)}.`,
+		'The tag tree now holds BOTH dist/leafos-core.pin.json and the wasm it',
+		'hashes, which is what every consumer clones and dereferences.',
+		'Replace this note with the release note with `git tag -f -a …`'
+	].join('\n');
+	try {
+		git(['tag', '-f', '-a', tag, pinCommit, '-m', body]);
+	} catch (e) {
+		fail([`git tag -f -a ${tag} ${short(pinCommit)} exited ${e.status ?? '?'}: ${String(e.stderr ?? e.message).trim()}`],
+			`git tag -f -a ${tag} ${short(pinCommit)} -m "<release note>"   # local only; nothing is pushed here`);
+	}
+	const tagged = gitOrNull(['rev-parse', `refs/tags/${tag}^{commit}`]);
+	if (tagged !== pinCommit) {
+		fail([`${tag} dereferences to ${tagged ?? '(nothing)'}, not the pin commit ${pinCommit}`],
+			`git tag -f -a ${tag} ${short(pinCommit)}   # then re-run`);
+	}
+	console.log(`   ${tag} -> ${short(tagged)} (pin commit, annotated)`);
+}
+
+// Proof 5 is the consumer's contract: read both files FROM THE TAG, not from
+// HEAD or the working tree. A tag whose own tree lacks either file, or whose
+// pin hashes different bytes, is the defect that used to need a manual retag.
+function proveTagTree({ tag, pinCommit, distCommit, pin, bytes, artifactSha }) {
+	const ref = `refs/tags/${tag}`;
+	const tagged = gitOrNull(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+	if (tagged !== pinCommit) {
+		fail([`${tag} dereferences to ${tagged ?? '(it does not resolve)'}, not the pin commit ${pinCommit}`],
+			`git tag -f -a ${tag} ${short(pinCommit)}   # then re-run`);
+	}
+	let taggedPin;
+	let taggedWasm;
+	try {
+		taggedPin = JSON.parse(git(['cat-file', 'blob', `${ref}:${PIN_REL}`], { encoding: 'utf8' }));
+	} catch (e) {
+		fail([`${ref}:${PIN_REL} is not readable JSON (${String(e.stderr ?? e.message).trim()})`],
+			`git cat-file blob ${ref}:${PIN_REL}   # move the tag to the pin commit`);
+	}
+	try {
+		taggedWasm = git(['cat-file', 'blob', `${ref}:${WASM_REL}`], { encoding: 'buffer' });
+	} catch (e) {
+		fail([`${ref}:${WASM_REL} does not exist (${String(e.stderr ?? e.message).trim()})`],
+			`git cat-file -t ${ref}:${WASM_REL}   # move the tag to the pin commit`);
+	}
+	if (taggedPin.tag !== tag || taggedPin.sourceCommit !== distCommit) {
+		fail([`the pin in ${tag}'s tree names tag ${JSON.stringify(taggedPin.tag)} and sourceCommit ${JSON.stringify(taggedPin.sourceCommit)}`,
+			`the release names ${tag} and the dist commit ${distCommit}`],
+			`node scripts/publish-pin.mjs --tag ${tag}   # on ${short(distCommit)}`);
+	}
+	const taggedSha = sha256(taggedWasm);
+	if (taggedWasm.length !== taggedPin.wasmBytes || taggedSha !== taggedPin.wasmSha256) {
+		fail([`the wasm in ${tag}'s tree is ${taggedWasm.length} B / sha256 ${taggedSha}`,
+			`its pin claims            ${taggedPin.wasmBytes} B / sha256 ${taggedPin.wasmSha256}`],
+			`git tag -f -a ${tag} ${short(pinCommit)}   # the tag must name the pin commit`);
+	}
+	if (bytes.length !== taggedWasm.length || artifactSha !== taggedSha) {
+		fail(['the tag tree and the rebuilt artefact disagree', `${artifactSha} / ${bytes.length} B vs ${taggedSha} / ${taggedWasm.length} B`],
+			`node scripts/build-leafos-wasm.mjs   # then re-run the release`);
+	}
+	// `pin` is passed in so the on-disk manifest must be the one in the tag tree.
+	if (pin.wasmSha256 !== taggedPin.wasmSha256 || pin.sourceCommit !== taggedPin.sourceCommit) {
+		fail(['the on-disk pin is not the pin in the tag tree'], `git show ${ref}:${PIN_REL}`);
+	}
+	return {
+		name: '5. tag tree holds its own pin',
+		value: `${tag} (${short(pinCommit)}) -> ${PIN_REL} (tag ${taggedPin.tag}, source ${short(taggedPin.sourceCommit)}) + ${WASM_REL} ${taggedWasm.length} B / sha256 ${taggedSha}`
+	};
 }
 
 function commitPin(tag, distCommit, artifactSha) {
@@ -493,11 +580,13 @@ function proveGitlink() {
 	for (const line of listing.split('\n')) {
 		const m = /^([0-9a-f]{40})\t(.+)$/.exec(line.trim());
 		if (!m || m[1] !== pinned) continue;
-		if (!m[2].endsWith('^{}')) refs.push(m[2]);
+		// An annotated tag's peeled ref IS the commit consumers clone by sha.
+		// Discarding it made a published, reachable pin look unpushed.
+		refs.push(m[2].endsWith('^{}') ? m[2].slice(0, -3) : m[2]);
 	}
 	if (refs.length === 0) {
 		fail([
-			`the pinned ${GITLINK_REL} commit ${pinned} is not a ref tip on ${url}`,
+			`the pinned ${GITLINK_REL} commit ${pinned} is not reachable from any ref on ${url}`,
 			`git ls-remote lists ${listing.split('\n').filter(Boolean).length} ref(s) and none of them is that commit`,
 			'a consumer that clones the engines cannot reach the commit this pin names'
 		], `git -C third_party/kin-engines push   # then move the pin here and re-run`);

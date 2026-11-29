@@ -12,7 +12,7 @@
 # tests/test_frame_golden.c for the two coarse frame pins — and this gate ends
 # with ONE line saying how many were excused:
 #
-#   DESIGN MODE: 6 design golden(s) SKIPPED — green does not mean verified
+#   DESIGN MODE: 16 design golden(s) SKIPPED [mode=design, source=LEAFOS_DESIGN_GOLDENS=1] — green does not mean verified
 #
 # THE NUMBER IS NOT A LIST. It is the sum of the two runners' OWN skipped
 # counts: ctest's, read from the JUnit report it writes for its own summary
@@ -24,14 +24,17 @@
 #
 # That is why the node suite is a step here and not only `npm test` beside it:
 # node's skipped count exists only after node has run. Cost, measured on this
-# box: ~24 s (the history fixture regenerates, 12.6 s of it). `npm test` after
-# the gate is then a second opinion, not the first.
+# box 2026-11-21: ~140 s end to end, of which pack-layout alone was ~121 s;
+# after the declared-libjpeg switch the same 50 tests run in ~21 s. `npm test`
+# after the gate is then a second opinion, not the first.
 #
-# DEFAULT IS ENFORCED, AND THE GATE SAYS SO: with the switch unset the summed
-# count must be 0, and a non-zero count is a FAILURE here rather than a note —
-# an excused pin nobody asked to excuse. (A gate run needs cmake and node; the
-# only other node skips in this tree, TEXT_SKIP, fire when the toolchain is
-# missing, which fails the build step long before this line.)
+# DEFAULT IS ENFORCED, AND THE GATE SAYS SO: only 1/true/yes/on turns design
+# mode on. Unset, empty and every other token leave it off, so the summed skip
+# count must be 0 unless somebody opted in explicitly. The mode and the source
+# of the decision are printed on the same line as the count: a green run must
+# say WHICH contract it proved. (A gate run needs cmake and node; the only
+# other node skips in this tree, TEXT_SKIP, fire when the toolchain is missing,
+# which fails the build step long before this line.)
 #
 # ── THE PIN-SURFACE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
@@ -109,12 +112,25 @@
 # single-file edit. --clean-first prevents the condition instead of guessing
 # at it.
 #
+# ── HOST CONFIGURE AND THE CTEST ROW FLOOR ──────────────────────────────────
+# Every add_test row is registered only when LEAFOS_BUILD_TESTS is ON and the
+# build is hosted (CMakeLists.txt §49-56 and §671). A cached cross configure,
+# or a cache with tests turned off, registered ZERO rows while ctest still
+# wrote a parseable JUnit saying tests="0" and the PASS line said
+# "ctest 0 test(s)" in green (reproduced on this tree). This is a HOST gate:
+# it refuses a cached or CMAKE_TOOLCHAIN_FILE cross/system configure, forces
+# -DLEAFOS_BUILD_TESTS=ON and -DLEAFOS_CORE_WASM=OFF at configure, and requires
+# a parseable JUnit with at least 100 testcase rows before EITHER PASS line.
+# 100 is a floor, not a pin: this tree registered 121 rows on 2026-11-28.
+# The floor counts registered rows, not passing rows: KNOWN_RED still runs
+# and names its declared failures, and design mode still reports its skips.
+#
 # ── KNOWN_RED IS EMPTY ─────────────────────────────────────────────────────
-# It was red by owner decision on six goldens (golden-frames-core,
-# radial-shadow-off-golden, frame-golden-status, pack-no-mount-golden,
-# pack-refusals, pack-remount) while a permanent 1 px rim outline at r 118 was
+# It was red by owner decision on these goldens (golden-frames-core,
+# radial-shadow-off-golden, pack-no-mount-golden, pack-refusals,
+# pack-remount) while a permanent 1 px rim outline at r 118 was
 # removed from the aperture edge and the goldens still pinned the old pixels.
-# Those six were re-baselined in the change that emptied this list — every one
+# Those were re-baselined in the change that emptied this list — every one
 # of them now pins the bare edge, and ctest is green with no exemptions.
 #
 # ── HOW THE GATE TREATS THE LIST ───────────────────────────────────────────
@@ -149,6 +165,14 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build="$root/build"
 step_name='startup'
 
+# The gate inherits the developer's environment. Re-baselining is a separate
+# command, never an env switch that can turn an assertion into a file write.
+if [ -n "${UPDATE_GOLDEN:-}" ]; then
+  step_name='the golden-override guard'
+  printf 'gate: FAILED — UPDATE_GOLDEN is set; re-baseline with node scripts/update-as-wire-golden.mjs and unset it before the gate\n' >&2
+  exit 2
+fi
+
 on_exit() {
   rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -165,8 +189,28 @@ step() {
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
-step 'configure'
-cmake -S "$root" -B "$build"
+step 'generated AS writer (pinned ops.json -> as/wire.generated.ts)'
+python3 "$root/tools/genops-as/genops_as.py" --check
+python3 "$root/tools/genops-as/genops_as.py" --selftest
+
+step 'configure (host tests forced on; cross configure refused)'
+env_toolchain=${CMAKE_TOOLCHAIN_FILE:-}
+cache_toolchain=
+cache_system=
+cache_core_wasm=
+if [ -f "$build/CMakeCache.txt" ]; then
+  cache_toolchain=$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:FILEPATH=//p' "$build/CMakeCache.txt")
+  cache_system=$(sed -n 's/^CMAKE_SYSTEM_NAME:STRING=//p' "$build/CMakeCache.txt")
+  cache_core_wasm=$(sed -n 's/^LEAFOS_CORE_WASM:BOOL=//p' "$build/CMakeCache.txt")
+fi
+toolchain=${env_toolchain:-$cache_toolchain}
+if [ -n "$toolchain" ] || [ -n "$cache_system" ] || [ "$cache_core_wasm" = ON ]; then
+  step_name='the host-configure guard'
+  printf '\ngate: FAILED — this is not a host test configure (toolchain=%s, system=%s, core_wasm=%s); use a separate build dir for cross builds\n' \
+    "${toolchain:-none}" "${cache_system:-host}" "${cache_core_wasm:-OFF}" >&2
+  exit 1
+fi
+cmake -S "$root" -B "$build" -DLEAFOS_BUILD_TESTS=ON -DLEAFOS_CORE_WASM=OFF
 
 step 'build (--clean-first: no object survives into the test run)'
 cmake --build "$build" --clean-first -j
@@ -174,8 +218,8 @@ cmake --build "$build" --clean-first -j
 step 'ctest'
 
 # The declared known-red set: EMPTY. Keep it in step with the workspace queue's
-# session.knownRed for leafos/ctest (count 0). The six goldens that used to be
-# listed here (golden-frames-core, radial-shadow-off-golden, frame-golden-status,
+# session.knownRed for leafos/ctest (count 0). The goldens that used to be
+# listed here (golden-frames-core, radial-shadow-off-golden,
 # pack-no-mount-golden, pack-refusals, pack-remount) were re-baselined for the
 # bare aperture edge in the same change that emptied this list. Do not add a
 # name here to make a run go green.
@@ -193,6 +237,41 @@ set +e
 ctest --test-dir "$build" --output-on-failure --output-junit "$junit"
 ctest_rc=$?
 set -e
+
+# Parseable JUnit and a hard floor on REGISTERED rows, before any PASS. Python
+# is already a gate dependency (the AS generator check above); ElementTree
+# rejects a truncated or hand-edited report that grep would happily count.
+ctest_min_rows=100
+step 'ctest JUnit proof (parseable XML, registered-row floor)'
+ctest_summary=$(python3 - "$junit" "$ctest_min_rows" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+path, floor = sys.argv[1], int(sys.argv[2])
+try:
+    root = ET.parse(path).getroot()
+except FileNotFoundError:
+    sys.exit(f'gate: FAILED — ctest wrote no JUnit report at {path}')
+except ET.ParseError as exc:
+    sys.exit(f'gate: FAILED — ctest JUnit at {path} is not parseable: {exc}')
+if root.tag != 'testsuite':
+    sys.exit(f'gate: FAILED — ctest JUnit root is <{root.tag}>, expected <testsuite>')
+try:
+    total = int(root.attrib['tests'])
+    failed = int(root.attrib['failures'])
+except (KeyError, ValueError):
+    sys.exit(f'gate: FAILED — ctest JUnit has no numeric tests/failures attributes: {root.attrib!r}')
+cases = root.findall('testcase')
+if len(cases) != total:
+    sys.exit(f'gate: FAILED — ctest JUnit says {total} row(s) but has {len(cases)} testcase element(s)')
+if total < floor:
+    sys.exit(f'gate: FAILED — ctest recorded {total} row(s), below the host-gate floor of {floor}; this is not a host test configure')
+print(f'gate: ctest JUnit: {total} row(s), floor {floor} ({path})', file=sys.stderr)
+print(total, failed)
+PY
+)
+ctest_total=${ctest_summary%% *}
+ctest_failed=${ctest_summary##* }
 
 # ── THE NODE SUITE: the second half of the design-golden count ────────────
 # Its own summary is the authority ("skipped N"), and its exit code is the
@@ -216,25 +295,40 @@ if [ -z "$design_node_skipped" ]; then
   printf 'so the design-golden count cannot be derived from it (a reporter change is not a skip)\n' >&2
   exit 1
 fi
-case $(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]') in
-  0 | false | no | off) design_on=0 ;;
-  *) design_on=1 ;;
-
+design_token=$(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]')
+case $design_token in
+  1 | true | yes | on) design_on=1 ;;
+  *) design_on=0 ;;
 esac
+if [ "$design_on" -eq 1 ]; then
+  design_mode=design
+  design_source="LEAFOS_DESIGN_GOLDENS=${LEAFOS_DESIGN_GOLDENS}"
+else
+  design_mode=enforced
+  if [ -z "$design_token" ]; then
+    design_source='default (LEAFOS_DESIGN_GOLDENS unset)'
+  else
+    design_source="LEAFOS_DESIGN_GOLDENS=${LEAFOS_DESIGN_GOLDENS} (not an opt-in token)"
+  fi
+fi
 design_skipped=$((design_ctest_skipped + design_node_skipped))
-printf '\nDESIGN MODE: %d design golden(s) SKIPPED — green does not mean verified\n' \
-  "$design_skipped" >&2
+printf '\nDESIGN MODE: %d design golden(s) SKIPPED [mode=%s, source=%s] — green does not mean verified\n' \
+  "$design_skipped" "$design_mode" "$design_source" >&2
 
-# DEFAULT IS OFF: golden frames are skipped unless LEAFOS_DESIGN_GOLDENS is set.
-# An excused pin is a deliberate act: set the switch to verify, or fix the pin.
+# Enforced is the default. An excused pin is a deliberate act: only an explicit
+# opt-in token may produce skips here, and the mode line above names that token.
 if [ "$design_on" -eq 0 ] && [ "$design_skipped" -ne 0 ]; then
   step_name='the design-golden switch'
-  printf '\ngate: FAILED — %s design golden(s) were SKIPPED while %s is unset\n' \
-    "$design_skipped" LEAFOS_DESIGN_GOLDENS >&2
+  printf '\ngate: FAILED — %s design golden(s) were SKIPPED in enforced mode (%s)\n' \
+    "$design_skipped" "$design_source" >&2
   printf '(%s ctest row(s) from %s, %s node test(s) from %s).\n' \
     "$design_ctest_skipped" "$junit" "$design_node_skipped" "$node_log" >&2
   printf 'An excused pin is a deliberate act: set the switch, or fix the pin.\n' >&2
   exit 1
+fi
+if [ "$design_on" -eq 1 ] && [ "$design_skipped" -eq 0 ]; then
+  printf 'gate: note — design mode was requested (%s) but no golden was excused\n' \
+    "$design_source" >&2
 fi
 
 if [ "$node_rc" -ne 0 ]; then
@@ -251,14 +345,12 @@ fi
 # for weeks behind exactly that kind of line). ctest's come from the JUnit it
 # already writes, the same file the skip count above reads; node's from its own
 # summary in $node_log. A count that cannot be read prints `?`, not a guess.
-ctest_total=$(grep -o 'tests="[0-9][0-9]*"' "$junit" 2>/dev/null | head -1 | tr -dc '0-9')
-ctest_failed=$(grep -o 'failures="[0-9][0-9]*"' "$junit" 2>/dev/null | head -1 | tr -dc '0-9')
 node_total=$(grep -o 'tests [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
 node_passed=$(grep -o 'pass [0-9][0-9]*' "$node_log" | tail -1 | tr -dc '0-9')
 
 if [ "$ctest_rc" -eq 0 ]; then
-  printf '\ngate: PASS — ctest %s test(s), %s failed and node %s/%s passed — both halves ran; KNOWN_RED is empty and can be trimmed\n' \
-    "${ctest_total:-?}" "${ctest_failed:-?}" "${node_passed:-?}" "${node_total:-?}" >&2
+  printf '\ngate: PASS [mode=%s] — ctest %s test(s), %s failed and node %s/%s passed — both halves ran; KNOWN_RED is empty and can be trimmed\n' \
+    "$design_mode" "${ctest_total:-?}" "${ctest_failed:-?}" "${node_passed:-?}" "${node_total:-?}" >&2
   exit 0
 fi
 
@@ -293,6 +385,6 @@ for k in $KNOWN_RED; do
     printf 'gate: note — declared known-red %s passed; the owner decision landed, trim KNOWN_RED\n' "$k" >&2
 done
 
-printf '\ngate: PASS — ctest %s test(s) failed and every one is declared known-red; node %s/%s passed; no seventh\n' \
-  "$(wc -l < "$failed_log" | tr -d ' ')" "${node_passed:-?}" "${node_total:-?}" >&2
+printf '\ngate: PASS [mode=%s] — ctest %s test(s) failed and every one is declared known-red; node %s/%s passed; no seventh\n' \
+  "$design_mode" "$(wc -l < "$failed_log" | tr -d ' ')" "${node_passed:-?}" "${node_total:-?}" >&2
 exit 0

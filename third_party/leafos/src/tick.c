@@ -17,7 +17,8 @@
 /* Kestrel navigation + BROWSE grid init (this file owns the product policy:
  * the root stack, the HOME selection default, the grid park). The standalone
  * polar renderer (src/radial.c) no longer has core state: HOME's ring is
- * kestrel's table, drawn in layers.c. */
+ * kestrel's table, drawn in the shipped path by the AS World's KestrelRing
+ * (as/components.ts); the C-page painters in layers.c are retired. */
 #include "kestrel/kestrel.h"
 #include "views.h"
 

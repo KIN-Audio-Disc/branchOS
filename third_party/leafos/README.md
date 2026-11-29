@@ -52,9 +52,13 @@ CMake refuses to configure without it, and says so.
 ## Build
 
 ```bash
+scripts/gate.sh --clean-first     # the enforced host gate; clean build, ctest + node suite
 cmake -S . -B build && cmake --build build -j
-ctest --test-dir build            # golden-frames-core + the pinned renderer's goldens
+ctest --test-dir build
 ```
+
+A dev container with the host gate's toolchain is in `.devcontainer/`; its VS
+Code tasks run the gate and `npm test`.
 
 ### The wasm artefact
 

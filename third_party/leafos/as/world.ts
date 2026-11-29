@@ -17,11 +17,13 @@
  *  20  u16 packCount              22  u16 coverId
  *  24  u32 mediaPosition          28  u32 mediaDuration
  *  32  u8 reason                  33  u8 hint
- *  34  u8 reserved[2]             36  rgba fg
+ *  34  u16 frameCount            36  rgba fg
  *  40  rgba bg                    44  rgba accent
  *  48  u8 layerMask[4]            52  u16 labelLen
  *  54  u16 reserved               56  u8 label[8]
  */
+import { U8, U16, U32, I32, Slot, Byte, FrameCount, i32FromU8, i32FromU16 } from "./types";
+
 export const WORLD_MAGIC: u16 = 0x574c;
 export const WORLD_VERSION: u8 = 1;
 export const WORLD_BYTES: i32 = 64;
@@ -47,6 +49,7 @@ const O_MEDIA_POS: i32 = 24;
 const O_MEDIA_DUR: i32 = 28;
 const O_REASON: i32 = 32;
 const O_HINT: i32 = 33;
+const O_FRAME_COUNT: i32 = 34;
 const O_FG: i32 = 36;
 const O_BG: i32 = 40;
 const O_ACCENT: i32 = 44;
@@ -58,40 +61,41 @@ const O_LABEL: i32 = 56;
  * caches a picture. Reused across draws: parse() overwrites these fields. */
 export class World {
   bytes: Uint8Array = new Uint8Array(0);
-  screen: u8 = 0;
-  menuPolar: u8 = 0;
-  menuLayer: u8 = 0;
-  playing: u8 = 0;
-  ringOn: u8 = 0;
-  inputType: u8 = 0;
-  inputCode: u8 = 0;
-  selection: u16 = 0;
-  sectorCount: u16 = 0;
-  tick: u32 = 0;
-  battery: u8 = 0;
-  packStatus: u8 = 0;
-  packCount: u16 = 0;
-  coverId: u16 = 0;
-  mediaPos: u32 = 0;
-  mediaDur: u32 = 0;
-  reason: u8 = 0;
-  hint: u8 = 0;
-  labelLen: i32 = 0;
-  labelAt: i32 = O_LABEL;
+  screen: U8 = 0;
+  menuPolar: U8 = 0;
+  menuLayer: U8 = 0;
+  playing: U8 = 0;
+  ringOn: U8 = 0;
+  inputType: U8 = 0;
+  inputCode: U8 = 0;
+  selection: U16 = 0;
+  sectorCount: U16 = 0;
+  tick: U32 = 0;
+  battery: U8 = 0;
+  packStatus: U8 = 0;
+  packCount: U16 = 0;
+  coverId: U16 = 0;
+  mediaPos: U32 = 0;
+  mediaDur: U32 = 0;
+  reason: U8 = 0;
+  hint: U8 = 0;
+  frameCount: FrameCount = 0;
+  labelLen: I32 = 0;
+  labelAt: I32 = O_LABEL;
 
-  private u8at(b: Uint8Array, at: i32): i32 {
+  private u8at(b: Uint8Array, at: I32): I32 {
     if (at < 0 || at >= b.length) return -1;
-    return <i32>b[at];
+    return i32FromU8(b[at]);
   }
 
-  private u16at(b: Uint8Array, at: i32): i32 {
+  private u16at(b: Uint8Array, at: I32): I32 {
     const lo = this.u8at(b, at);
     const hi = this.u8at(b, at + 1);
     if (lo < 0 || hi < 0) return -1;
     return lo | (hi << 8);
   }
 
-  private u32at(b: Uint8Array, at: i32): i32 {
+  private u32at(b: Uint8Array, at: I32): I32 {
     const lo = this.u16at(b, at);
     const hi = this.u16at(b, at + 2);
     if (lo < 0 || hi < 0) return -1;
@@ -99,11 +103,12 @@ export class World {
   }
 
   /* Refuse a short or malformed block by name. A guessed World is worse than
-   * no frame: the router would draw a picture from facts nobody supplied. */
+   * no frame: the router would draw a picture from facts nobody supplied.
+   * The literal field casts below are the host pin's ABI table: keep their shape. */
   parse(b: Uint8Array, len: i32): bool {
     if (len != WORLD_BYTES || b.length < WORLD_BYTES) return false;
-    if (this.u16at(b, O_MAGIC) != <i32>WORLD_MAGIC) return false;
-    if (this.u8at(b, O_VERSION) != <i32>WORLD_VERSION) return false;
+    if (this.u16at(b, O_MAGIC) != i32FromU16(WORLD_MAGIC)) return false;
+    if (this.u8at(b, O_VERSION) != i32FromU8(WORLD_VERSION)) return false;
     const labelLen = this.u16at(b, O_LABEL_LEN);
     if (labelLen < 0 || labelLen > LABEL_CAP) return false;
     const tick = this.u32at(b, O_TICK);
@@ -129,18 +134,19 @@ export class World {
     this.mediaDur = <u32>dur;
     this.reason = <u8>this.u8at(b, O_REASON);
     this.hint = <u8>this.u8at(b, O_HINT);
+    this.frameCount = <u16>this.u16at(b, O_FRAME_COUNT);
     this.labelLen = labelLen;
     this.labelAt = O_LABEL;
     return true;
   }
 
-  token(slot: i32, part: i32): i32 {
+  token(slot: Slot, part: Byte): I32 {
     const base = O_FG + slot * 4 + part;
     const v = this.u8at(this.bytes, base);
     return v < 0 ? 0 : v;
   }
 
-  layer(slot: i32): i32 {
+  layer(slot: Slot): I32 {
     const v = this.u8at(this.bytes, O_LAYERS + slot);
     return v < 0 ? 0 : v;
   }

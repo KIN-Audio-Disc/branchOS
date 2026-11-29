@@ -1,12 +1,12 @@
 /* leafos_pen.h — lk_pen: the drawing pen as WIRE STATE, not a draw argument.
  *
- * WHY THIS EXISTS. There are 26 call sites in this tree that build a paint
- * inline as `lk_cpaint_solid(ink)` and hand it to a verb as an argument:
+ * WHY THIS EXISTS. Paint used to be a per-call argument (26 sites when this
+ * was written; the C-page painters are retired — see THE STROKING FIVE):
  *
  *   c_line(&c->cc, x0, top, x1, top, lk_cpaint_solid(rule_ink));
  *   c_ring(&c->cc, cx, cy, r, t, lk_cpaint_solid(sel_ink(c, ALPHA)));
  *
- * That shape is why the sketch layer has no stroke, no weight and no state
+ * That shape is why the sketch layer had no stroke, no weight and no state
  * scoping: a colour that is per-call cannot be a state, and a state that is
  * not on the wire cannot be replayed. The KDP v2 op table (gyrfalcon 0.7.0)
  * carries the pen as STATE ops — push/pop/fill/no_fill/stroke/no_stroke at
@@ -51,11 +51,10 @@
  * RGB565 expansion (gfx_rgb565_from_rgba then gfx_rgb565_to_rgba answers
  * 82,142,255). `pen_rgb888` (op 83, lk_pen_rgb888 below) closes that: the
  * pin's pen now STORES r/g/b channels, and op 83 writes them directly, so the
- * token reaches the paint unchanged. What is left is a DECISION rather than a
- * capability: the five stroking sites stay inline until moving them is
- * re-baselined on purpose — their 2-unit colour shift moves 84 RGB222 panel
- * bytes under the shipped dither (measured at the pin, ops/ops.json
- * `pen_rgb888`). See "THE STROKING FIVE" at the end of this file.
+ * token reaches the paint unchanged. The five stroking sites therefore moved
+ * to the wire through lk_stroke/lk_ring/lk_arc (src/components/chrome.c) with
+ * no frame re-baseline. See "THE STROKING FIVE" for the one pen-state limit
+ * that remains.
  *
  * The frame is the caller's, exactly as for the bare writer: gfx_op_begin(),
  * a clear (gfx_emit_clear — a legacy colour-bearing op, not a pen op), the
@@ -134,34 +133,20 @@
  * a pure function of them (the pen gate runs the sequence twice and compares
  * both the op bytes and the pixels).
  *
- * THE 26-SITE MIGRATION is a SEPARATE item and not this file's job: it must
- * be a no-op frame for frame, which the 565 colour field makes a real design
- * question (an lk_rgba token like 0xAA cannot round-trip through RGB565 —
- * gfx_rgb565_from_rgba then gfx_rgb565_to_rgba moves it to 0xAD). That
- * question belongs to the migration, with the goldens in front of it. This kit
- * is the vocabulary; nothing in src/draw.c, src/radial.c or src/layers.c is
- * touched by it.
+ * THE STROKING FIVE are no longer pending work. The five sites were c_ring at
+ * the panel rim and band_bezel, and c_arc three times in the status band. The
+ * C-page retirement removed the rim and bezel painters by name; the shipped
+ * paints are lk_stroke + lk_ring/lk_arc in src/components/chrome.c, with the
+ * tap flash going through lk_chrome_ring. lk_stroke emits stroke (565),
+ * pen_rgb888 and pen_alpha in that order (src/sketch.c), so the 8-bit
+ * SELECTION token reaches the rasteriser unchanged — the 2-unit RGB565 shift
+ * and the 84 panel bytes it used to move are historical, and no golden was
+ * re-baselined.
  *
- * THE STROKING FIVE, and why op 80 did not move them. Five sites in this tree
- * feed a stroking verb — c_ring at src/layers.c lk_playing_face and at
- * src/radial.c band_bezel, c_arc three times in lk_layer_ind — and they are the
- * only paint sites pen state can ever carry. 0.9.0's pen_alpha removes the
- * ALPHA half of the old blocker (their 96, 128 and 255 all round-trip exactly
- * through op 80, proved by c_pen_alpha reading each back) but not the COLOUR
- * half: their ink is the 8-bit SELECTION token (80,140,255) and the pen's
- * colour field is RGB565, which decodes that back as 82,142,255. A pen-driven
- * version of any of them therefore moves the RGB888 work buffer, and three of
- * the five move RGB222 panel bytes under the shipped dither. Re-measured at
- * the 0.9.0 pin: migrating all five turns eight committed ctest rows red (both
- * coarse hashes plus the pack goldens), so the gate DOES cover four of the
- * five; the known-battery arc (no test arms battery_known) and band_bezel's
- * flash ring (no golden arms a tap flash) stay green while their pixels move.
- * The full write-up, with the byte counts, is at src/layers.c lk_playing_face
- * and src/radial.c band_bezel. Op 83 supplies the colour that round-trips
- * (lk_pen_rgb888), so what remains is the GOLDENS — 84 RGB222 panel bytes
- * under the shipped dither — and re-baselining them is an owner-level
- * decision, not a wire question. So these five stay inline on purpose, and no
- * draw site was migrated in the change that added the verb. */
+ * One limit is real and measured, not a migration blocker: lk_pen_weight()
+ * after pen_rgb888(stroke, ...) re-emits `stroke` with the mirrored 565 word
+ * and OVERWRITES the 8-bit ink (tests/test_pen_rgb888.c). A caller changing
+ * the weight must re-issue pen_rgb888 afterwards. */
 #ifndef LEAFOS_PEN_H
 #define LEAFOS_PEN_H
 

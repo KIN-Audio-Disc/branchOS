@@ -1,0 +1,17 @@
+{
+	"name": "leafos",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"test": "node --test tests/*.test.mjs",
+		"test:as-world": "node --test tests/leafos-as-world.test.mjs",
+		"test:replay-export": "node --test tests/leafos-replay-export.test.mjs",
+		"test:runner-baseline": "node --test tests/leafos-runner-baseline.test.mjs",
+		"build": "cmake -S . -B build && cmake --build build -j",
+		"wasm": "node scripts/build-leafos-wasm.mjs",
+		"pin": "node scripts/publish-pin.mjs"
+	},
+	"devDependencies": {
+		"assemblyscript": "^0.28.20"
+	}
+}

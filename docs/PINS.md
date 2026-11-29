@@ -6,7 +6,7 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.14.0`, commit `1e8093453f17b0aea2dbd2950eae48736b6a99d5` | 189 | `808e1d09eb3b412387e412ae4e4a2976f4beffd0e016f03331f75a5491ae3070` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.15.0`, commit `1a5eb3c99f95825049209c6c616b1c74aeebdada` | 201 | `7b1b157a24c22f1e79187e229d180438ad76808617352f30bdf28d69650a1637` |
 | `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `dev-2026-11-27-16`, commit `4dd16874220f69153b321d5873c56fdedda2ccb4` | 445 | `a89f63a3b0d0c3b346082d6cc67da2db1ee81fd882600591539083edb4f345a0` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 

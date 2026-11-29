@@ -128,6 +128,13 @@
 			"optical_bold": 1
 		}
 	},
+	"host": {
+		"comment": "Owner tune (wheel feel), not a core or ABI constant: scripts/gen-host-pin.mjs is the only consumer. tools/genstyles excludes this namespace from the compiled style mirrors.",
+		"wheel": {
+			"period": 4080,
+			"detents": 24
+		}
+	},
 	"metrics": {
 		"comment": "Appearance, not structure (STYLE-SYSTEM.md 3.3). Angular widths are decidegrees (tenths of a degree) so the table and every artefact stay integer-only: 12 means 1.2 deg. aperture-r is the bound the range asserts need (panel half-width, src/radial.h LK_RADIAL_APERTURE_R).",
 		"medallion-r": 88,

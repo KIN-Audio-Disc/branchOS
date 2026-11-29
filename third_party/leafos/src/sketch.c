@@ -37,6 +37,7 @@
  */
 #include "leafos_sketch.h"
 
+#include "gyrfalcon_ops.h" /* op layout walk: text_angle's MSDF seam */
 #include "gyrfalcon_res.h" /* gfx_res_init: the door's caller-owned store */
 #include "leafos_pack.h"   /* LK_PACK_ARENA_BYTES — the tail sum below */
 
@@ -710,6 +711,71 @@ int lk_sketch_flush(lk_core *c) {
   return GFX_OP_OK;
 }
 
+/* `text_angle` (0xC2) is WIRE INTENT: gyrfalcon classifies it as unsupported
+ * and skips it by name. leafOS is the host-side consumer the op table names,
+ * so replay renders it here through the core's own MSDF sampler — the same
+ * `lk_text_draw_styled` the direct host API uses, with no second rasteriser.
+ * The u16 wire colour names one of the three token rows by its RGB565 value;
+ * a colour that names none falls to slot 0 (fg).
+ */
+static uint16_t replay_token_565(const lk_core *c, int slot) {
+  const lk_tokens *t = &c->reg.tokens;
+  uint8_t r;
+  uint8_t g;
+  uint8_t b;
+  switch (slot) {
+  case 0: r = t->fg_r; g = t->fg_g; b = t->fg_b; break;
+  case 1: r = t->bg_r; g = t->bg_g; b = t->bg_b; break;
+  default: r = t->ac_r; g = t->ac_g; b = t->ac_b; break;
+  }
+  return (uint16_t)(((uint16_t)(r >> 3) << 11) |
+                    ((uint16_t)(g >> 2) << 5) | (uint16_t)(b >> 3));
+}
+
+static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
+  size_t at = (size_t)GFX_WIRE_HEADER_BYTES;
+  while (at < len) {
+    const gfx_op_layout *layout;
+    const uint8_t *payload;
+    size_t available;
+    size_t size;
+    uint8_t opcode = frame[at];
+    if (opcode == (uint8_t)GFX_OP_END_FRAME)
+      return;
+    layout = gfx_op_layout_find(opcode);
+    if (layout == 0)
+      return; /* the executor already refused the frame; draw nothing */
+    payload = frame + at + 1u;
+    available = len - at - 1u;
+    size = gfx_op_payload_size(layout, payload, available);
+    if (size == SIZE_MAX)
+      return;
+    if (opcode == (uint8_t)GFX_OP_TEXT_ANGLE &&
+        size >= (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD) {
+      uint8_t n = payload[GFX_OP_TEXT_ANGLE_N_OFF];
+      if (n > 0u && size >= (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + n) {
+        uint16_t ink = gfxi_get_u16(payload + GFX_OP_TEXT_ANGLE_COLOUR_OFF);
+        uint8_t slot = 0u;
+        int s;
+        for (s = 0; s < 3; s++) {
+          if (replay_token_565(c, s) == ink) {
+            slot = (uint8_t)s;
+            break;
+          }
+        }
+        (void)lk_text_draw_styled(
+            c, (int)gfxi_get_i16(payload + GFX_OP_TEXT_ANGLE_X_OFF),
+            (int)gfxi_get_i16(payload + GFX_OP_TEXT_ANGLE_Y_OFF),
+            (const char *)(payload + GFX_OP_TEXT_ANGLE_PAYLOAD), (int)n,
+            (int)payload[GFX_OP_TEXT_ANGLE_SIZE_OFF],
+            gfxi_get_u16(payload + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF),
+            slot, 0);
+      }
+    }
+    at += 1u + size;
+  }
+}
+
 /* The host-written AS ops stream arrives as the SAME segment framing the
  * capture door records. Every segment is validated before it executes, so a
  * truncated or corrupt stream cannot paint half a picture. The resource store
@@ -732,6 +798,7 @@ int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len) {
     rc = gfx_exec_frame_res(&c->cc, s->res, stream + at, n);
     if (rc.status != GFX_EXEC_OK)
       return -3;
+    replay_msdf_text(c, stream + at, n);
     at += n;
   }
   return GFX_OP_OK;

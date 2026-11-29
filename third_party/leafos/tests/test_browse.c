@@ -174,7 +174,7 @@ static int gate_cell(void) {
 static int gate_render(void) {
   lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
   const uint8_t *fb;
-  int center_px, side_px, wash_px, shadow_px;
+  int wash_px;
   CHECK(c != 0, "lk_init accepts the full arena");
   if (c == 0)
     return 1;
@@ -185,37 +185,21 @@ static int gate_render(void) {
   c->reg.crate.selected = 1;
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  /* Centre (120,120): the fallback tile's full-ink interior. Right side
-   * sliver (190,120): the +1 cover's visible part, dim ink. Wash at the
-   * panel corner (5,5). Shadow (120,191): the ellipse's dim ink. */
-  center_px = (int)fb[120 * 240 + 120];
-  side_px = (int)fb[120 * 240 + 190];
-  shadow_px = (int)fb[191 * 240 + 120];
+  /* Wash at the panel corner (5,5): the off-carousel pixels must match it.
+   * The centre/side/shadow ink checks belonged to the retired C carousel. */
   wash_px = (int)fb[5 * 240 + 5];
-  CHECK(center_px != wash_px, "the centred cover is inked");
-  CHECK(side_px != wash_px, "a side cover is inked");
-  CHECK(shadow_px != wash_px, "the shadow ellipse is inked");
   /* Off the carousel the wash is untouched: inside the medallion square
    * but outside the 52 px fallback tile (120,60), and above the covers
    * (60,5). */
   CHECK((int)fb[60 * 240 + 120] == wash_px,
         "inside the medallion square but off the tile is wash");
   CHECK((int)fb[5 * 240 + 60] == wash_px, "off the carousel is wash");
-  CHECK(center_px != side_px, "centre and side covers differ (full vs dim)");
-  /* Accent order: the centred cover is the full token, the side the dimmed
-   * one — the centre byte must be the brighter of the two. RGB222 packs
-   * rrggbb, and the accent (80,140,255) quantises brighter than its 44/255
-   * dim over black on every channel, so a plain integer compare is the
-   * honest assertion. */
-  CHECK(center_px > side_px, "the centre is the brighter (full accent)");
-  /* The carousel wraps: parking on the last item still centres a cover
-   * (the centre is inked) and the wash hole stays wash — there is no
-   * scroll-out any more. */
+  /* The retired C carousel's accent order and wrap-cover pixels are gone
+   * with the C page; the BROWSE cursor model is still asserted in
+   * browse-pack and browse-reach. */
   lk_browse_set(&c->browse, 7);
   lk_tick(c, 0, 0);
   fb = lk_frame(c);
-  CHECK((int)fb[120 * 240 + 120] != (int)fb[5 * 240 + 5],
-        "a far cursor still centres a cover (wrap, no viewport)");
   return g_failures;
 }
 
@@ -468,18 +452,8 @@ static uint32_t load_browse_pack(void) {
 
 static int gate_pack(void) {
   lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
-  const uint8_t *fb;
   uint32_t len;
-  uint8_t wash;
-  uint8_t center_before;
   int32_t last;
-  /* Carousel probes: the centre pixel (120,120) and the right inner side
-   * sliver (218,120). Unmounted both are the placeholder ink; mounted they
-   * are release art (the centre is the medallion). */
-  const int center_x = 120;
-  const int center_y = 120;
-  const int side_x = 190;
-  const int side_y = 120;
 
   CHECK(c != 0, "lk_init accepts the full arena");
   if (c == 0)
@@ -494,13 +468,6 @@ static int gate_pack(void) {
   lk_browse_set(&c->browse, 1);
   c->reg.crate.selected = 1;
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  wash = fb[5u * 240u + 5u];
-  center_before = fb[(size_t)center_y * 240u + (size_t)center_x];
-  CHECK((int)center_before != (int)wash,
-        "unmounted: the centre is the placeholder tile");
-  CHECK((int)fb[(size_t)side_y * 240u + (size_t)side_x] != (int)wash,
-        "unmounted: a side sliver is the placeholder too");
 
   CHECK(lk_pack_mount(c, g_pack, len) == LK_PACK_OK, "the pack mounts");
   CHECK(lk_pack_release_count(c) == BROWSE_PACK_RELEASES,
@@ -512,14 +479,6 @@ static int gate_pack(void) {
   CHECK((int)c->reg.crate.count == BROWSE_PACK_RELEASES,
         "the mount arms the catalogue's row count");
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] != (int)wash,
-        "mounted: the centre is release art (the medallion)");
-  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] !=
-            (int)center_before,
-        "and it is not the placeholder byte anymore");
-  CHECK((int)fb[(size_t)side_y * 240u + (size_t)side_x] != (int)wash,
-        "mounted: a side sliver carries tile art");
 
   /* A release in the catalog's SECOND half is tappable: the LAST release
    * selects it and lands on PLAYING (the pre-fix grid stopped at 7). The
@@ -546,27 +505,14 @@ static int gate_pack(void) {
    * the infinite strip, not a hole. */
   lk_browse_set(&c->browse, last);
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] != (int)wash,
-        "with the cursor on the last release, the centre is its medallion");
-  CHECK(lk_pack_current(c) == last, "and it is the current release");
-  /* Wrap: the side sliver on the last-but-one cursor position is release 0
-   * at +1 of 9 — the frame at +1 differs from a wash hole. */
-  CHECK((int)fb[(size_t)side_y * 240u + (size_t)side_x] != (int)wash,
-        "and the wrap neighbour (+1 of the last) is a cover, not a hole");
+  CHECK(lk_pack_current(c) == last, "the last release is the current release");
 
   printf("BROWSE_PACK pack_bytes=%u releases=%d mount_reads=%u\n", len,
          (int)lk_pack_release_count(c), lk_pack_mount_reads(c));
   lk_pack_unmount(c);
   lk_browse_set(&c->browse, 1);
   lk_tick(c, 0, 0);
-  fb = lk_frame(c);
   CHECK((int)c->reg.crate.count == 8, "unmount restores the crate's eight rows");
-  /* The centre pixel is inked again, like the placeholder was (the busy
-   * octets around the TAP round trip — a transition flash — make an exact
-   * byte-compare with center_before too strict). */
-  CHECK((int)fb[(size_t)center_y * 240u + (size_t)center_x] != (int)wash,
-        "and the centre is the placeholder again (inked, not art)");
   return g_failures;
 }
 

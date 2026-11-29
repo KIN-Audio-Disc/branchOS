@@ -1,0 +1,542 @@
+{
+	"repo": "two1zero3/leafos",
+	"sourceCommit": "f7f5a15009d16e118dfe92bd2224c6a513a2e931",
+	"contractVersion": 1,
+	"panel": {
+		"width": 240,
+		"height": 240
+	},
+	"bands": {
+		"hub": 88,
+		"item": 116,
+		"bezel": 118,
+		"rim": 120
+	},
+	"wheel": {
+		"period": 4080,
+		"detents": 24,
+		"reversal": 170,
+		"holdTicks": 30
+	},
+	"world": {
+		"bytes": 64,
+		"magic": 22348,
+		"version": 1,
+		"labelCap": 8,
+		"fields": [
+			{
+				"name": "screen",
+				"offset": 3,
+				"width": 1
+			},
+			{
+				"name": "menuPolar",
+				"offset": 4,
+				"width": 1
+			},
+			{
+				"name": "menuLayer",
+				"offset": 5,
+				"width": 1
+			},
+			{
+				"name": "playing",
+				"offset": 6,
+				"width": 1
+			},
+			{
+				"name": "ringOn",
+				"offset": 7,
+				"width": 1
+			},
+			{
+				"name": "inputType",
+				"offset": 8,
+				"width": 1
+			},
+			{
+				"name": "inputCode",
+				"offset": 9,
+				"width": 1
+			},
+			{
+				"name": "selection",
+				"offset": 10,
+				"width": 2
+			},
+			{
+				"name": "sectorCount",
+				"offset": 12,
+				"width": 2
+			},
+			{
+				"name": "tick",
+				"offset": 14,
+				"width": 4
+			},
+			{
+				"name": "battery",
+				"offset": 18,
+				"width": 1
+			},
+			{
+				"name": "packStatus",
+				"offset": 19,
+				"width": 1
+			},
+			{
+				"name": "packCount",
+				"offset": 20,
+				"width": 2
+			},
+			{
+				"name": "coverId",
+				"offset": 22,
+				"width": 2
+			},
+			{
+				"name": "mediaPos",
+				"offset": 24,
+				"width": 4
+			},
+			{
+				"name": "mediaDur",
+				"offset": 28,
+				"width": 4
+			},
+			{
+				"name": "reason",
+				"offset": 32,
+				"width": 1
+			},
+			{
+				"name": "hint",
+				"offset": 33,
+				"width": 1
+			},
+			{
+				"name": "frameCount",
+				"offset": 34,
+				"width": 2
+			},
+			{
+				"name": "fg",
+				"offset": 36,
+				"width": 4
+			},
+			{
+				"name": "bg",
+				"offset": 40,
+				"width": 4
+			},
+			{
+				"name": "accent",
+				"offset": 44,
+				"width": 4
+			},
+			{
+				"name": "layers",
+				"offset": 48,
+				"width": 4
+			},
+			{
+				"name": "labelLen",
+				"offset": 52,
+				"width": 2
+			},
+			{
+				"name": "label",
+				"offset": 56,
+				"width": 8
+			}
+		]
+	},
+	"tokens": {
+		"shifts": [
+			24,
+			16,
+			8,
+			0
+		],
+		"slots": [
+			"fg",
+			"bg",
+			"accent"
+		]
+	},
+	"shadow": {
+		"fields": [
+			"enable",
+			"colour",
+			"opacity",
+			"reserved",
+			"angle_bam16",
+			"distance_q8",
+			"blur_q8",
+			"grow_q8"
+		],
+		"opacityMax": 255
+	},
+	"cd": {
+		"spec": "cd-effect",
+		"version": 1,
+		"status": "accepted-effect-contract",
+		"note": "Machine-readable contract for the CD data-side face (op cd_disc). Every parameter carries its fixed-point format and range; every retired three.js feature carries a HARD verdict with the reason. Cost numbers cite the dirty-line/cycles model (kin-base) plus a static integer-op audit of the pixel path. File:line evidence for each claim lives in the report, not here.",
+		"op": {
+			"name": "cd_disc",
+			"opcode": 11,
+			"kind": "draw",
+			"wasm": "cd_disc",
+			"sig": "(iiiiiiii)",
+			"wire": [
+				"i16 cx",
+				"i16 cy",
+				"u16 radius",
+				"u16 phase",
+				"u16 light",
+				"u8 gain",
+				"u8 flags",
+				"u8 seed"
+			],
+			"wire_scalars": 8,
+			"wire_scalar_ceiling": 8,
+			"engine": "c_cd_disc",
+			"engine_note": "The gfx_prim_* spellings elsewhere in ops.json are historic; this row names the real symbol (grep shows no gfx_prim_ definition anywhere).",
+			"abi_surface": "sketch import only (ops_abi.h unchanged by design: round_rect/circle/line precedent — the core calls the engine entry directly, sketches are not the consumer here)."
+		},
+		"params": [
+			{
+				"name": "cx",
+				"format": "int32 px",
+				"range": "any (clipped)",
+				"default": 120,
+				"note": "face centre x"
+			},
+			{
+				"name": "cy",
+				"format": "int32 px",
+				"range": "any (clipped)",
+				"default": 120,
+				"note": "face centre y"
+			},
+			{
+				"name": "radius",
+				"format": "int32 px",
+				"range": "8..128 (else no-op)",
+				"default": 119,
+				"note": "face radius; 119 = full-aperture data side"
+			},
+			{
+				"name": "phase_bam",
+				"format": "BAM16 (masked to 16 bits)",
+				"range": "0..65535",
+				"default": 0,
+				"note": "grating rotation; RPM phase-lock advances it per tick"
+			},
+			{
+				"name": "light_bam",
+				"format": "BAM16 azimuth (masked)",
+				"range": "0..65535 (0=+x, 16384=+y y-down)",
+				"default": 8192,
+				"note": "key-light azimuth; single light (see rig verdict)"
+			},
+			{
+				"name": "gain",
+				"format": "u8 (128 = 1.0)",
+				"range": "0..255 clamped",
+				"default": 128,
+				"note": "spectral gain, applied post-order-sum with headroom shift"
+			},
+			{
+				"name": "flags",
+				"format": "u8 bitfield",
+				"range": "order[1:0]=1..3 (0 decodes 1), wear[3:2]=0..3, groove[4], lod[6:5]=0..3, bit7 reserved",
+				"default": "0x17",
+				"note": "0x17 = order3|wear1|groove|LOD0"
+			},
+			{
+				"name": "seed",
+				"format": "u8",
+				"range": "0..255 masked (release id mod 97 in practice)",
+				"default": 42,
+				"note": "per-disc wear seed; identical seed = identical wear"
+			}
+		],
+		"fixed_geometry": {
+			"note": "Pressing geometry, not parameters (SIMPLIFY): zones are fractions of radius, not uniforms.",
+			"hub": "r_px/r < 0.15 (rr*400 < r2*9)",
+			"mirror": "r_px/r < 0.32 (rr*625 < r2*64)",
+			"data": "r_px/r <= 0.97 (rr*100 <= r2*94)",
+			"lip": "remainder",
+			"pitch_nm": 1600,
+			"groove_rings": 360,
+			"skew_q14": 2458,
+			"fresnel_f0_q8": 10
+		},
+		"pipeline": [
+			{
+				"stage": "bbox+clip",
+				"ops": "per-pixel dx,dy,rr; rr>r2 reject (rr*625 etc. stay < 2^31)",
+				"cost": "6 integer ops"
+			},
+			{
+				"stage": "radius-walk",
+				"ops": "exact floor(sqrt(rr)) by incremental walk (~0-2 iterations amortised); LUT-index guard at rr==0 (hub branch)",
+				"cost": "~5 integer ops amortised"
+			},
+			{
+				"stage": "zones",
+				"ops": "3 rr-vs-r2 compares (squared fractions, no sqrt)",
+				"cost": "3 ops"
+			},
+			{
+				"stage": "dome+fresnel",
+				"ops": "t16 = rr/r2 in Q12 via ONE frame reciprocal; (1-n)^5 in 4 integer mults; F0=10/256",
+				"cost": "1 mult + 4 mults"
+			},
+			{
+				"stage": "tangent+rotate+project",
+				"ops": "T=(-dy,dx)/r_px Q14 via reciprocal LUT; rot by phase (lk_bam_sincos Q16 folded to Q14); u=T.H Q14",
+				"cost": "9 mults, 0 divisions"
+			},
+			{
+				"stage": "orders",
+				"ops": "per m=1..order: lambda=|u|*1600/m (integer nm, /m by exact shift or 43691/2^17 trick); integer Bruton (falls to 0 outside 380..780nm); per-order tent envelope (1 mult); 1/m weight without division",
+				"cost": "~20 integer ops per order"
+			},
+			{
+				"stage": "groove",
+				"ops": "track = rr*360/r2 via frame reciprocal; cd_hash2 track jitter; gmix 141..255",
+				"cost": "~11 ops (flag-gated)"
+			},
+			{
+				"stage": "wear-grade",
+				"ops": "dim = 255-wear*40; lift wear*6; hash-gated glitter",
+				"cost": "~8 ops"
+			},
+			{
+				"stage": "coat",
+				"ops": "radial = rot90(tangent) FREE; anisotropic axes (track /16); skew-biased H; linear falloff; coat*F white",
+				"cost": "~12 ops"
+			},
+			{
+				"stage": "assemble",
+				"ops": "base + spectral*(1-F)*zone + mirror bounce + coat*F + lift; 255 clamps; c_plot (clip+aperture+dirty)",
+				"cost": "~35 ops"
+			}
+		],
+		"pixel_path_totals": {
+			"data_zone_full_orders": "~170 integer ops, 0 divisions, 0 sqrt, 0 FP",
+			"frame_worst_case": "44469 px * ~170 = ~7.5M integer ops",
+			"m33_estimate": "~25-31 ms at 240 MHz single-issue (see report for the audit)"
+		},
+		"verdicts": [
+			{
+				"feature": "Stam diffraction orders (u=T.H, m=1..3)",
+				"verdict": "KEEP",
+				"reason": "The structure IS the look (bands appear/disappear per order exactly like the real grating equation); integer projection via LUT reciprocal, order loop capped at 3 by the wire word."
+			},
+			{
+				"feature": "Gaussian envelope",
+				"verdict": "SIMPLIFY",
+				"reason": "exp() is the cost centre (series or table per pixel per order). Replaced by per-order tent falloffs centred on each order's band region (band-centred property kept, exp form cut): 1 multiply, 0 divisions."
+			},
+			{
+				"feature": "Bruton wavelength->RGB",
+				"verdict": "KEEP",
+				"reason": "Transcribed band-for-band in integer (0..255 + Q8 edge falloff); the 380..780nm cutoffs are what make orders appear/disappear, and they survive exactly."
+			},
+			{
+				"feature": "dielectric Fresnel clear coat",
+				"verdict": "KEEP",
+				"reason": "The (1-n)^5 form is intact (4 integer mults). SIMPLIFY note: n comes from a radial dome surrogate (head-on panel has no view-angle field); F0 = 10/256."
+			},
+			{
+				"feature": "groove jitter (track-coherent)",
+				"verdict": "KEEP",
+				"reason": "Track-indexed hash (rings ARE grooves) — coherent along the groove like a pressed defect, O(1) per pixel."
+			},
+			{
+				"feature": "pitch distortion (radial breathing)",
+				"verdict": "DROP",
+				"reason": "A tweak knob, not physics (pitch is fixed at the true 1600nm). 2 ops/px saved and one param slot not spent."
+			},
+			{
+				"feature": "normal micro-jitter",
+				"verdict": "SIMPLIFY",
+				"reason": "Full normal perturbation needs a perturbed basis per pixel; kept as hash-gated white glitter (the minority-of-pixel sparkle), gated by wear."
+			},
+			{
+				"feature": "anisotropic coating",
+				"verdict": "KEEP",
+				"reason": "Decoupled axes survive (track axis stretched 4x); only the exp falloff linearised."
+			},
+			{
+				"feature": "tangential skew",
+				"verdict": "SIMPLIFY",
+				"reason": "Kept structurally (coat vs grating read oppositely biased H, 2 adds) at fixed 0.15 magnitude — not a live knob."
+			},
+			{
+				"feature": "grease, scratches, fingerprints (WEAR set)",
+				"verdict": "DROP (geometry) / KEEP (grading)",
+				"reason": "HARD verdict, argued from the cost model (see wear_verdict): 6 scratch arcs need per-pixel polar angle (atan-equivalent ~30 ops search) + taper + halo, 8 gaussian splats need exp each — ~300 ops/px ~= 13M cycles/frame ~= 2 panel periods. Wear survives as 2-bit grading (dim + lift + glitter), O(1)."
+			},
+			{
+				"feature": "six-tap forward polar smear",
+				"verdict": "DROP",
+				"reason": "6x the spectral cost (6x divisions in the old form, 6x everything here: ~+500 cycles/px). Unnecessary under phase-lock: HOVER/DRIFT are near-frozen (nothing to smear), REVERSE drifts slowly (sharp bands read as time-lapse). The old u_smear knob maps to nothing."
+			},
+			{
+				"feature": "twin-disc flip side",
+				"verdict": "KEEP (as composition)",
+				"reason": "Per ADR consequence 4 the label face is cover art = the existing blit op, not a new primitive. The effect is several primitives only where it genuinely is several: cd_disc + blit."
+			},
+			{
+				"feature": "five-light rig",
+				"verdict": "SIMPLIFY to 1+fill",
+				"reason": "HARD verdict, argued from the cost model (see rig_verdict): 5 lights x (coat + 3 orders) ~= +100 cycles/px ~= 22M cycles. One key light (azimuth param) + baked zone fill (mirror neutral bounce, lip edge) reads as the same object at 1/5 the cost."
+			},
+			{
+				"feature": "RPM phase-lock + HOVER/DRIFT/REVERSE/SHOWCASE",
+				"verdict": "KEEP",
+				"reason": "Lives in the driver (per-frame integer k-capture, +/-3%, cubic detune), not the pixel path. Presets are coherent tuples; HOVER step = exactly 65536 (whole-turn identity, proven by the hover-theorem test)."
+			},
+			{
+				"feature": "groove count/depth sliders, zones, exposure",
+				"verdict": "SIMPLIFY/DROP",
+				"reason": "Groove count fixed 360, depth folded into gmix; zones are pressing geometry (fixed fractions); exposure is a compositor concern (ADR 4: tone mapping lives in the consumer, never the wire)."
+			}
+		],
+		"wear_verdict": {
+			"question": "Is the WEAR set expressible as ops at all, and what does it cost per frame?",
+			"expressible": "yes-but-not-as-one-op: arcs need per-pixel angle + 6x per-arc state (no param room; would be several ops), splats need exp per splat per pixel.",
+			"cost_per_pixel": "~315 integer ops (6 arcs x ~35 for angle-search+taper+halo + 8 splats x ~12 + whorl ridges ~10)",
+			"cost_per_frame": "~315 x 44469 ~= 14M cycles ~= 58 ms at 240 MHz (kin-base)",
+			"budget_comparison": "blows the 30.3 ms panel floor alone (before wash, layers, transfer); 3.5x the 60 Hz tick budget (4M cycles)",
+			"verdict": "DROP the geometry; KEEP wear as 2-bit grading (flags wear[3:2]): spectral dim (255-wear*40), black lift (wear*6), hash glitter. Cost O(1) (~8 ops/px). Same seed = same wear (deterministic history per record)."
+		},
+		"rig_verdict": {
+			"question": "Five lights per pixel is the classic fixed-function killer. What is the cheapest rig that still reads as the same object?",
+			"old_cost_per_pixel": "~100 integer ops (5 x (coat ~20 + 3 orders x ~7)) + 5x divisions in the old form",
+			"old_cost_per_frame": "~100 x 44469 ~= 4.4M ops ~= 22M cycles with divisions ~= 90 ms at 240 MHz",
+			"cheapest_rig": "ONE key light (light_bam azimuth param, full Stam path) + BAKED zone fill: mirror neutral bounce (F*0.6 grey), lip edge, hub dome lift. No per-light loop anywhere.",
+			"new_cost": "1x spectral path; fill is ~6 ops (compares already paid by zones)",
+			"verdict": "SIMPLIFY to 1+fill. The object reads the same because the rainbow comes from ONE grating equation evaluated against ONE halfway vector; extra lights only added white, which the baked fill replaces."
+		},
+		"presets": [
+			{
+				"name": "HOVER",
+				"rpm": 3600,
+				"eye_hz": 60,
+				"detune_q16": 0,
+				"step_bam": 65536,
+				"note": "k=1 capture: exactly one rev/tick, displayed disc frozen",
+				"id": 0
+			},
+			{
+				"name": "DRIFT",
+				"rpm": 3600,
+				"eye_hz": 60,
+				"detune_q16": 13107,
+				"step_bam": 65667,
+				"note": "slow forward creep (+131 BAM16/tick)",
+				"id": 1
+			},
+			{
+				"name": "REVERSE",
+				"rpm": 3600,
+				"eye_hz": 60,
+				"detune_q16": -26214,
+				"step_bam": 64487,
+				"note": "backward time-lapse",
+				"id": 2
+			},
+			{
+				"name": "SHOWCASE",
+				"rpm": 0,
+				"eye_hz": 60,
+				"detune_q16": 0,
+				"step_bam": 0,
+				"note": "strobe off: op not emitted (idle turntable needs no pixels)",
+				"id": 3
+			}
+		],
+		"scenes": [
+			{
+				"name": "cd_hover",
+				"config": "HOVER preset, gain 128, flags 0x17 (order3|wear1|groove|LOD0), seed 42, 10 ticks",
+				"note": "hover-theorem partner: renders identical to a parked disc"
+			},
+			{
+				"name": "cd_spin",
+				"config": "step 1820/tick, light 8192, gain 128, flags 0x1B (order3|wear2|groove|LOD0), seed 7, 30 ticks",
+				"note": "visible travel through envelope + groove + wear paths"
+			}
+		],
+		"budgets": {
+			"panel_floor": "30.3 ms (fV max 33 Hz) — leafos_gfx_color.h",
+			"tick": "60 Hz = 16.6 ms = 4M cycles @ 240 MHz kin-base — tick.c LK_PROFILE_KIN_BASE",
+			"sketch_currency": "audio_margin = 5400 - touched/64 > 0 (two full work buffers) — cost.c",
+			"transfer": "panel_bytes = dirty_lines * 240 <= 57600 — leafos_gfx_color.h",
+			"measured_cd_spin": "touched 44469 (op alone) / 89692 (with wash); dirty_lines 240; panel_bytes 57360; audio_margin 3998",
+			"model_cycles_est": "base 4000 + 89692*6 + 2*90 (kin-base per_px 6, per_op 90) — passes every model gate"
+		},
+		"lod": [
+			{
+				"level": 0,
+				"flags": "lod=0",
+				"effect": "orders as set (<=3), groove on",
+				"use": "stills / showcase captures (30 Hz cadence)"
+			},
+			{
+				"level": 1,
+				"flags": "lod=1",
+				"effect": "orders <= 2 (~-12% ALU)",
+				"use": "default MOTION"
+			},
+			{
+				"level": 2,
+				"flags": "lod=2",
+				"effect": "order 1, groove off (~-30% ALU)",
+				"use": "low-power / fast spin"
+			},
+			{
+				"level": 3,
+				"flags": "driver frame-cache",
+				"effect": "skip wash+layers+quantize when CD frozen and tick-row static",
+				"use": "HOVER (zero per-frame cost)",
+				"status": "OPEN (designed, not implemented — see report)"
+			}
+		],
+		"parity": {
+			"native_vs_wasm": "byte-identical frames + counters on all 10 core scenes (same-code-same-inputs; renderer compiled into both targets)",
+			"determinism": "two consecutive runs byte-identical (native runner twice; wasm config twice)",
+			"negative_control": "LK_CD_PERTURB=1 (Bruton input +1nm) changes BOTH CD frames and NO other scene; perturbed-native != wasm == normal-native",
+			"goldens": "no committed CD hashes (suspended-golden policy like the stub era); parity + determinism + negative control are the gate"
+		},
+		"open": [
+			"LOD3 frame-cache (predicate designed, not implemented: interacts with the always-redraw wash + mono tick row; needs skipped-frame stat pins)",
+			"pin.json republish (orchestrator step: dist/leafos-core.wasm rebuilt here; leafos-core.pin.json must be republished by publish-pin.mjs)",
+			"third_party/kin-engines content sync (done by hand in the worktree for verification; the orchestrator's pin publish makes it official)",
+			"fixed-function port (the op is the porting contract; admission needs a golden fixture proving byte-identical output per ADR consequence 5)"
+		]
+	},
+	"font": {
+		"face": "pp-neue-montreal-book",
+		"atlas": {
+			"bytes": 161472,
+			"sha256": "b6af895aaa53b486500bde68b523b454d86e5974e26cd677e6d37c401ff3434d"
+		},
+		"metrics": {
+			"bytes": 92790,
+			"sha256": "5252f892a2200c88dbf38863dbe60c90f4dc6534fd95a3ba62e6f233cc7dcf20"
+		},
+		"licence": {
+			"id": "PangramPangram-PPNeueMontreal-commercial",
+			"attribution": "PP Neue Montreal (c) Pangram Pangram Foundry Ltd. https://pangrampangram.com/",
+			"embedded_grant_acknowledged": false,
+			"subset_emitted": false,
+			"note": "no subset: the redistribution question is not settled (pass --licence-embedded once it is)"
+		}
+	}
+}

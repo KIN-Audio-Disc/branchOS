@@ -12,8 +12,9 @@
  * Constraints (LEAFOS §3 D2/D3): integer-only, no allocation after the
  * static arena is carved at first init, and no RNG of its own.
  * The export list is minimal on purpose: tick / input in, framebuffer /
- * cost out. Colour-scene + save/load entries exist for the parity gate
- * (tests/leafos-wasm-parity.test.mjs), not for the /kin panel path.
+ * cost out. Colour-scene + save/load entries exist for the wasm gates —
+ * release determinism (tests/release/leafos-wasm.test.mjs) and the
+ * path-filtered artefact lane — not for the /kin panel path.
  *
  * Memory model: one static arena (LK_CORE_ARENA_BYTES) carved by lk_init;
  * the colour scenes render into the SAME core work/fb buffers (a full

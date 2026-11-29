@@ -9,8 +9,7 @@
  * Why an adapter at all: the driver state is a morpho `mg_cd_state` held as
  * opaque words in lk_core (LK_CD_CTX_WORDS) — the same arena-storage pattern
  * as the nautilus wheel and polar contexts. That keeps leafos_core.h
- * compilable with ONLY the gfx include path (tests/leafos-wasm-parity.test.mjs
- * syntax-checks a TU that includes it that way), while morpho stays the one
+ * compilable with ONLY the gfx include path, while morpho stays the one
  * owner of the state.
  *
  * There is deliberately no motion-tuple type here any more. The tuple is
@@ -32,7 +31,7 @@
  * panel's repository. LK_CD_SCRUB_R is at the cover radius
  * (LK_PLAYING_COVER_R, leafos_core.h): the plate is the medallion's flip
  * side, confined to the cover circle, and the rest of the panel keeps the
- * quiet quadrant surface (layers.c lk_playing_face). */
+ * quiet quadrant surface (screens/playing/page.c lk_playing_draw). */
 #define LK_CD_CX 120
 #define LK_CD_CY 120
 #define LK_CD_R 119

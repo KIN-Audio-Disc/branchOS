@@ -1,7 +1,11 @@
-# gates.yml — the host gate suite for leafos.
+# gates.yml — the host gate authority for leafos.
 #
 # Same rule as kin-engines' gates.yml: every step here is a command a human
 # runs at a desk, nothing builds for hardware, nothing commits anything.
+#
+# The host job has ONE test step: scripts/gate.sh --clean-first. It owns the
+# clean build, ctest, the node suite and their design-skip accounting; this
+# workflow only prepares the desk the script runs at.
 #
 # Why this file exists. This repo had NO CI, and the cost showed up twice:
 #
@@ -57,13 +61,15 @@ jobs:
       - name: pin integrity + ABI surface
         run: node --test tests/leafos-pin.test.mjs tests/leafos-abi.test.mjs
 
-  # ── Job 2 — the host gates, from the PINNED submodule ───────────────────
-  # `submodules: recursive` is the whole point: this job proves the recorded
-  # pin configures and builds on a clean checkout, with no
-  # LEAFOS_KIN_ENGINES_DIR pointing anywhere else. The native golden frames and
-  # the pinned renderer's own gates run here.
+  # ── Job 2 — the ONE host gate, from the PINNED submodule ────────────────
+  # The private recursive submodule checkout is the whole point: this job
+  # proves the recorded pin configures and builds on a clean checkout, with no
+  # LEAFOS_KIN_ENGINES_DIR pointing anywhere else. Its only test step is
+  # scripts/gate.sh --clean-first: the C rows, the node suite and their shared
+  # design-skip accounting are that script's authority, not two runner shapes
+  # re-declared here.
   host:
-    name: host · cmake + ctest (pinned submodule)
+    name: host · gate.sh --clean-first (pinned submodule)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -73,9 +79,10 @@ jobs:
       # submodule is source, not a build artefact, and it is private, so it
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
       # URL for that one clone instead of widening the token's reach.
-      # FULL HISTORY: this job also runs the pin row, which dereferences the
-      # pin's sourceCommit (see job 1). A depth-1 clone has no such commit, so
-      # the row would fail for the checkout's reason rather than the code's.
+      # FULL HISTORY: the host gate's node suite includes the pin row, which
+      # dereferences the pin's sourceCommit (see job 1). A depth-1 clone has no
+      # such commit, so the row would fail for the checkout's reason rather
+      # than the code's.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -85,19 +92,19 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           git submodule update --init --recursive --depth=1
-      - name: Install cmake, ninja, clang, node
+      - name: Install cmake, ninja, clang, lld, node
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build build-essential clang
+            cmake ninja-build build-essential clang lld
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Install the dev toolchain (asc for the AS parity row)
         # The lockfile is committed: `npm ci` is the same install a desk gets.
         # The parity test compiles as/entry.ts with the local asc and needs no
-        # network at test time; without this step `npm test` and the new ctest
-        # row would fail on a clean checkout for an install reason, not code.
+        # network at test time; without this step the host gate would fail on a
+        # clean checkout for an install reason, not code.
         run: npm ci
       - name: The submodule is at the recorded pin, not ahead of it
         # A `+` prefix means the checkout is ahead of what this repo records
@@ -109,75 +116,38 @@ jobs:
             echo "::error::submodule is not at the recorded commit"
             exit 1
           fi
-      - name: cmake configure / build / ctest
+      - name: Install the packer's declared Python decoder
+        run: python3 -m pip install -r third_party/kin-engines/pica/tools/picapack/requirements.txt
+      - name: Locate a wasm32-capable clang for the replay-export row
+        # The host gate's node suite is not wasm-free:
+        # leafos-replay-export.test.mjs builds a module with
+        # scripts/build-leafos-wasm.mjs, whose default was the macOS-only
+        # /opt/homebrew/bin/wasm32-clang. Give the runner an explicit
+        # compiler; the build script probes wasm32 before using it.
+        # No emsdk and no pin ceremony here — byte provenance stays in the
+        # dedicated wasm-artifact and release lanes.
         run: |
-          cmake --version
-          cmake -S . -B build
-          cmake --build build -j
-          ctest --test-dir build --output-on-failure
-      - name: native runner + pin, as node sees them
-        run: node --test tests/leafos.test.mjs tests/leafos-pin.test.mjs
-
-  # ── Job 3 — the wasm lane: cross-target identity ────────────────────────
-  # The byte-drift gate, native↔wasm frame parity and the seam/wheel tests only
-  # exist here, because they need the pinned wasm clang (Apple clang cannot
-  # target wasm32, which is why the compiler is a pinned path and not `clang`).
-  #
-  # CAVEAT, stated rather than hidden: the pin's manifest records the toolchain
-  # that produced the shipped bytes (`emscripten 6.0.9 wasm32-clang`). This job
-  # installs whatever emsdk gives it, so on a runner whose emsdk differs, the
-  # byte-drift gate can fail for a toolchain reason rather than a code reason —
-  # and that is a TRUE finding, not noise: the pin claims a toolchain, so a
-  # different one producing different bytes is exactly what a consumer cannot
-  # verify for themselves. Fix it by pinning the emsdk version here to the one
-  # in the manifest, or by republishing the pin.
-  wasm:
-    name: wasm · parity + byte drift
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      # Two-step on purpose: `token:` on actions/checkout also authenticates the
-      # MAIN repo clone, and CROSS_REPO_TOKEN is a fine-grained PAT scoped to
-      # kin-engines alone — so a single-step form 403s on `leafos` itself. The
-      # submodule is source, not a build artefact, and it is private, so it
-      # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
-      # URL for that one clone instead of widening the token's reach.
-      # FULL HISTORY: `npm test` here includes tests/leafos-pin.test.mjs, whose
-      # last row dereferences the pin's sourceCommit (see job 1).
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check out the pinned private submodule
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git submodule update --init --recursive --depth=1
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install emsdk
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 3.1.61
-      - name: Locate a wasm32-capable clang
-        # LEAFOS_WASM_CLANG overrides scripts/build-leafos-wasm.mjs's pinned
-        # path. Prefer the emscripten wrapper if the distro ships one, else the
-        # emsdk upstream clang, which targets wasm32 the same way.
-        run: |
-          # Bind to a SHELL variable first: $GITHUB_ENV applies to LATER steps,
-          # not the current one, so using it here expanded to the empty string
-          # and the step died with "line 10: : command not found" (exit 127).
           if command -v wasm32-clang >/dev/null 2>&1; then
             CLANG="$(command -v wasm32-clang)"
-          elif [ -n "${EMSDK:-}" ] && [ -x "$EMSDK/upstream/bin/clang" ]; then
-            CLANG="$EMSDK/upstream/bin/clang"
+          elif command -v clang >/dev/null 2>&1; then
+            CLANG="$(command -v clang)"
           else
-            echo "::error::no wasm32-capable clang found"
+            echo "::error::no clang found for the replay-export row"
             exit 1
           fi
           echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
-          echo "using $CLANG"
           "$CLANG" --version
-      - name: node suite (parity, drift, seam, wheel)
-        run: npm test
+      - name: the one host gate (clean build, ctest, node suite)
+        # Single authority: gate.sh runs the clean configure/build, full ctest,
+        # the full node suite (every tests/*.test.mjs row) and the design-skip
+        # accounting. No duplicate cmake/ctest or `npm test` step belongs here;
+        # real wasm byte gates stay in the dedicated lanes described below.
+        run: ./scripts/gate.sh --clean-first
+
+  # ── There is no general wasm job in push CI ────────────────────────────
+  # The old job rebuilt wasm and the native runner on EVERY push to compare
+  # frames whose design was still being decided. It is replaced by:
+  #   · wasm-artifact.yml — path-filtered; byte drift with the pinned compiler,
+  #     ABI export surface with emsdk; catches a stale or broken published wasm;
+  #   · release.yml — native-vs-wasm determinism plus a negative control.
+  # The pin/ABI checks that apply to every artefact change stay in job 1 above.

@@ -56,30 +56,32 @@ a segment.
 | `lk_wasm_sketch_len()` | its length in bytes; 0 when there is none |
 | `lk_wasm_sketch_seq()` | the segment's own wire `frame_seq` (0..255), the number that moves on every reopen; -1 when there is no closed segment (0 is a real first segment) |
 
-## 3. The PLAYING face: quadrants over the CD ground
+## 3. The PLAYING sketch: World facts over the CD ground
 
-`lk_layer_gfx` draws the PLAYING face **only** when
-`c->screen == LK_SCREEN_PLAYING` (screen 2, renamed from NOW PLAY 2026-11-06;
-leafos v0.6.0). The CD effect is its ground — never a global overlay, and the
-dashboard must not present it as one: preview it by requesting screen 2,
-arm/park it through `lk_wasm_cd_preset`/`lk_wasm_cd_config`, and read the armed
-state back through `lk_wasm_cd_get`. The face can never cover HOME or LIBRARY.
-Over the disc, the layer draws the decided screen (layers.c `lk_playing_face`):
-the BASE dead-zone medallion, SELECTION divider rays on the quadrant boundaries,
-one TEXT glyph per quadrant (back chevron top, play triangle / pause bars bottom,
-next/prev bars left/right — no font needed), and the bound cover as the 64 px
-centre medallion through the same scaled sampler the HOME hub uses
-(`lk_cover_blit_hub` at `LK_PLAYING_COVER_R`). Unbound, the medallion is a dark
-disc with a SELECTION rim and a TEXT pip — intentional, never garbage. The liked
-state the bottom hold sets reads back through `lk_wasm_playing_liked(_mask)`.
+AS routing reads `world.screen` only; there is no C `lk_layer_gfx` dispatch and
+no `screens/playing/page.c`. `KestrelRouter` in `as/runtime.ts` selects
+`as/pages/playing.ts` from the `as/pages.ts` registry. That sketch reads
+`playing`, `mediaPos`/`mediaDur`, `selection` and the token/cover facts from the
+World block and emits `Graphics` ops (the shared `pageWash`, medallion, cover
+and a progress line); gyrfalcon still owns every pixel. The quadrant face it
+replaced belongs to the retired C composition — see `git show 9f59ac4`.
+
+The CD effect is still previewed only on screen 2 (`LK_SCREEN_PLAYING`, renamed
+from NOW PLAY 2026-11-06), never as a global overlay: arm/park it through
+`lk_wasm_cd_preset`/`lk_wasm_cd_config` and read the armed state back through
+`lk_wasm_cd_get`. The liked state reads back through
+`lk_wasm_playing_liked(_mask)` (§2); it is a host readback, not an AS sketch
+input.
 
 ## 4. Pin and gates
 
 `dist/leafos-core.wasm` + `dist/leafos-core.pin.json` are the only artefacts the
-website keeps (v0.11.0, 45,752 B, `sha256 accd5482…`). v0.13.0 adds two state-only
-readbacks (`lk_wasm_playing_liked`, `lk_wasm_playing_liked_mask`, §2) and moves
-the three PLAYING goldens for the quadrant face (§3); everything else in the
-pin is carried forward. v0.11.0 changes NO ABI
+website keeps; the current tag, byte count and sha256 are in
+`dist/leafos-core.pin.json` (derived by `scripts/publish-pin.mjs`, never
+restated here). v0.13.0 adds two state-only readbacks
+(`lk_wasm_playing_liked`, `lk_wasm_playing_liked_mask`, §2) and moved the
+then-current PLAYING goldens (historical: the C quadrant face is retired);
+everything else in the pin is carried forward. v0.11.0 changes NO ABI
 (the export list is the v0.10.0 list): it names the THREE SYSTEM COLOURS in
 `leafos_core.h` (`LK_TOKEN_TEXT` = 0 = fg, `LK_TOKEN_BASE` = 1 = bg,
 `LK_TOKEN_SELECTION` = 2 = ac — the same three names the Look page edits, see
@@ -160,6 +162,11 @@ no near-white/ink branch any more) and stores them at `kin.dash.look.v2`. **Them
 
 ## 7. The hub shows the whole cover (v0.11.0)
 
+**Historical (retired C composition).** The hub mapping and the
+`radial-cover-hub` gate below describe the pre-`9f59ac4` renderer. The shipped
+AS pages read World facts and emit `Graphics` ops (§3); none blits a full-frame
+cover.
+
 A bound cover on HOME used to be a 1:1 centre crop inside the 92 px hub, which
 read as a ~2.6x zoom because the dead zone is much smaller than the display. The
 hub now shows the WHOLE image, scaled into the hub's diameter and clipped by its
@@ -167,9 +174,10 @@ circle (`lk_cover_blit_hub`, draw.c; RADIAL_OS.md §3 has the mapping). It is
 nearest-neighbour, integer, edge to edge — `sx = u * 239 / (2r)`,
 `sy = v * (cover_h - 1) / (2r)` — so the cover's first and last row/column are
 reachable inside the hub and no destination pixel can read outside the source.
-No screen blits a full-frame cover (`k_screen_cover` is all zeroes): LIBRARY is
-the crate ring, and PLAYING carries only its 64 px centre medallion, scaled
-through the same verb (`lk_cover_blit_hub` at `LK_PLAYING_COVER_R`).
+The retired C row `k_screen_cover` was all zeroes: LIBRARY was the crate ring,
+and the old PLAYING face carried only its 64 px centre medallion, scaled through
+the same verb (`lk_cover_blit_hub` at `LK_PLAYING_COVER_R`). No LIBRARY screen
+exists now.
 
 `radial-cover-hub` measures the scaling from the work buffer: every hub pixel is
 the texel the mapping names, the four rim pixels are the cover's edges, the set

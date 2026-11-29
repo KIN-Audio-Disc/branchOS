@@ -25,11 +25,7 @@ int lk_screen_draws_wedges(const lk_core *c); /* LK_CAP_WEDGES: a drawn control 
 /* The cursor readback: the unit that writes an encoding decodes it, as stored. */
 int32_t lk_screen_cursor(const lk_core *c);
 
-/* The abandoned C page hook is gone; there is no row `draw` to call.
- * lk_frame_proof_draw is the HOST-ONLY frame-proof seam (frame_proof.c):
- * the shipped core never compiles it, so lk_draw has no C page path. */
-#ifdef LEAFOS_HOST_FRAME_PROOF
-int lk_frame_proof_draw(lk_core *c);
-#endif
+/* The C page hook is gone; there is no row `draw` to call and no host-only
+ * frame-proof seam. lk_draw quantizes the AS/ops path instead. */
 
 #endif /* LK_LAYOUT_H */

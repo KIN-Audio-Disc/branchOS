@@ -26,45 +26,50 @@
  * lk_fill + lk_box pair and this API produce the same bytes.
  */
 import { OpWriter, Color, rgb565, PEN_FILL, PEN_STROKE } from "./wire";
+import {
+  U8, U32, I32, BAM16, Colour565, EmPx, Slot,
+  RectMode, EllipseMode, ImageMode, AlignMode, ColourMode, FontId,
+  u8Wrap, u32Wrap, i32FromU8, i32FromU32
+} from "./types";
 
 /* p5's modes are strings on the reference; these are the wire-local enum. The
  * order matches modeAdjust's if-chain so a mode number is never guessed. */
-export const CORNER: u8 = 0;
-export const CORNERS: u8 = 1;
-export const RADIUS: u8 = 2;
-export const CENTER: u8 = 3;
+export const CORNER: RectMode = 0;
+export const CORNERS: RectMode = 1;
+export const RADIUS: RectMode = 2;
+export const CENTER: EllipseMode = 3;
 
-export const LEFT: u8 = 0;
-export const CENTRE: u8 = 1;
-export const RIGHT: u8 = 2;
+export const LEFT: AlignMode = 0;
+export const CENTRE: AlignMode = 1;
+export const RIGHT: AlignMode = 2;
 
-export const RGB: u8 = 0;
-export const HSB: u8 = 1;
-export const HSL: u8 = 2;
+export const RGB: ColourMode = 0;
+export const HSB: ColourMode = 1;
+export const HSL: ColourMode = 2;
 
-export const DIFF_DEPTH: i32 = 8;
-export const DIFF_KEYS: i32 = 14;
+export const DIFF_DEPTH: I32 = 8;
+export const DIFF_KEYS: I32 = 14;
 
-const KEY_FILL: i32 = 0;
-const KEY_FILL_SET: i32 = 1;
-const KEY_STROKE: i32 = 2;
-const KEY_STROKE_SET: i32 = 3;
-const KEY_WEIGHT: i32 = 4;
-const KEY_RECT_MODE: i32 = 5;
-const KEY_ELLIPSE_MODE: i32 = 6;
-const KEY_IMAGE_MODE: i32 = 7;
-const KEY_TEXT_FONT: i32 = 8;
-const KEY_TEXT_SIZE: i32 = 9;
-const KEY_TEXT_ALIGN: i32 = 10;
-const KEY_TINT: i32 = 11;
-const KEY_COLOUR_MODE: i32 = 12;
-const KEY_TEXT_SLOT: i32 = 13;
+const KEY_FILL: I32 = 0;
+const KEY_FILL_SET: I32 = 1;
+const KEY_STROKE: I32 = 2;
+const KEY_STROKE_SET: I32 = 3;
+const KEY_WEIGHT: I32 = 4;
+const KEY_RECT_MODE: I32 = 5;
+const KEY_ELLIPSE_MODE: I32 = 6;
+const KEY_IMAGE_MODE: I32 = 7;
+const KEY_TEXT_FONT: I32 = 8;
+const KEY_TEXT_SIZE: I32 = 9;
+const KEY_TEXT_ALIGN: I32 = 10;
+const KEY_TINT: I32 = 11;
+const KEY_COLOUR_MODE: I32 = 12;
+const KEY_TEXT_SLOT: I32 = 13;
 
 export class Box {
-  x: i32 = 0;
-  y: i32 = 0;
-  w: i32 = 0;
-  h: i32 = 0;
+  x: I32 = 0;
+  y: I32 = 0;
+  w: I32 = 0;
+  h: I32 = 0;
 }
 
 /* Writes into a caller-owned Box. A draw must not allocate: a fresh Box per
@@ -94,15 +99,15 @@ export function modeAdjust(a: i32, b: i32, c: i32, d: i32, mode: u8,
   }
 }
 
-function pack(c: Color): u32 {
+function pack(c: Color): U32 {
   return <u32>c.r | ((<u32>c.g) << 8) | ((<u32>c.b) << 16) | ((<u32>c.a) << 24);
 }
 
-function unpackInto(dst: Color, v: u32): void {
-  dst.r = <u8>(v & 0xff);
-  dst.g = <u8>((v >> 8) & 0xff);
-  dst.b = <u8>((v >> 16) & 0xff);
-  dst.a = <u8>((v >> 24) & 0xff);
+function unpackInto(dst: Color, v: U32): void {
+  dst.r = u8Wrap(v & 0xff);
+  dst.g = u8Wrap((v >> 8) & 0xff);
+  dst.b = u8Wrap((v >> 16) & 0xff);
+  dst.a = u8Wrap((v >> 24) & 0xff);
 }
 
 function copyColor(dst: Color, src: Color): void {
@@ -115,18 +120,18 @@ export class States {
   strokeColor: Color = new Color(0, 0, 0, 255);
   fillSet: bool = true;
   strokeSet: bool = true;
-  strokeWeight: u8 = 1;
-  rectMode: u8 = CORNER;
-  ellipseMode: u8 = CENTER;
-  imageMode: u8 = CORNER;
-  textFont: u8 = 1;
-  textSize: u8 = 1;
-  textAlign: u8 = LEFT;
+  strokeWeight: U8 = 1;
+  rectMode: RectMode = CORNER;
+  ellipseMode: EllipseMode = CENTER;
+  imageMode: ImageMode = CORNER;
+  textFont: FontId = 1;
+  textSize: EmPx = 1;
+  textAlign: AlignMode = LEFT;
   tint: Color = new Color(255, 255, 255, 255);
   /* leafOS additions: colourMode is an operation-layer conversion, and the
    * text slot is the palette index text_styled names. */
-  colourMode: u8 = RGB;
-  textSlot: u8 = 0;
+  colourMode: ColourMode = RGB;
+  textSlot: Slot = 0;
 }
 
 /* Fixed-depth key + previous-value stack, with the same "mark once per scope"
@@ -144,9 +149,9 @@ export class StyleDiffStack {
   private previous: Uint32Array;
   private bases: Uint32Array;
   private parents: Uint32Array;
-  private length: i32 = 0;
-  private depth: i32 = 0;
-  private dirty: u32 = 0;
+  private length: I32 = 0;
+  private depth: I32 = 0;
+  private dirty: U32 = 0;
   overflow: bool = false;
 
   constructor(keys: Uint8Array, previous: Uint32Array,
@@ -157,19 +162,19 @@ export class StyleDiffStack {
     this.parents = parents;
   }
 
-  mark(key: i32, current: u32): void {
-    const bit: u32 = (<u32>1) << key;
+  mark(key: I32, current: U32): void {
+    const bit: U32 = (<u32>1) << key;
     if ((this.dirty & bit) != 0) return;
     this.dirty |= bit;
     if (this.length >= this.keys.length) { this.overflow = true; return; }
-    this.keys[this.length] = <u8>key;
+    this.keys[this.length] = u8Wrap(key);
     this.previous[this.length] = current;
     this.length += 1;
   }
 
   push(): bool {
     if (this.depth >= this.bases.length) { this.overflow = true; return false; }
-    this.bases[this.depth] = <u32>this.length;
+    this.bases[this.depth] = u32Wrap(this.length);
     this.parents[this.depth] = this.dirty; /* takeDiff */
     this.depth += 1;
     this.dirty = 0;
@@ -179,10 +184,10 @@ export class StyleDiffStack {
   pop(g: Graphics): bool {
     if (this.depth == 0) { this.overflow = true; return false; }
     this.depth -= 1;
-    const base: i32 = <i32>this.bases[this.depth];
-    const end: i32 = this.length;
-    for (let i: i32 = base; i < end; i++) {
-      g.restore(<i32>this.keys[i], this.previous[i]);
+    const base: I32 = i32FromU32(this.bases[this.depth]);
+    const end: I32 = this.length;
+    for (let i: I32 = base; i < end; i++) {
+      g.restore(i32FromU8(this.keys[i]), this.previous[i]);
     }
     this.length = base;
     this.dirty = this.parents[this.depth]; /* applyDiff: the parent's map again */
@@ -208,35 +213,35 @@ export class Graphics {
     this.verts = verts;
   }
 
-  private mark(key: i32, current: u32): void { this.diffs.mark(key, current); }
+  private mark(key: I32, current: U32): void { this.diffs.mark(key, current); }
 
-  restore(key: i32, value: u32): void {
+  restore(key: I32, value: U32): void {
     const s: States = this.states;
     switch (key) {
       case KEY_FILL: unpackInto(s.fillColor, value); break;
       case KEY_FILL_SET: s.fillSet = value != 0; break;
       case KEY_STROKE: unpackInto(s.strokeColor, value); break;
       case KEY_STROKE_SET: s.strokeSet = value != 0; break;
-      case KEY_WEIGHT: s.strokeWeight = <u8>value; break;
-      case KEY_RECT_MODE: s.rectMode = <u8>value; break;
-      case KEY_ELLIPSE_MODE: s.ellipseMode = <u8>value; break;
-      case KEY_IMAGE_MODE: s.imageMode = <u8>value; break;
-      case KEY_TEXT_FONT: s.textFont = <u8>value; break;
-      case KEY_TEXT_SIZE: s.textSize = <u8>value; break;
-      case KEY_TEXT_ALIGN: s.textAlign = <u8>value; break;
+      case KEY_WEIGHT: s.strokeWeight = u8Wrap(value); break;
+      case KEY_RECT_MODE: s.rectMode = u8Wrap(value); break;
+      case KEY_ELLIPSE_MODE: s.ellipseMode = u8Wrap(value); break;
+      case KEY_IMAGE_MODE: s.imageMode = u8Wrap(value); break;
+      case KEY_TEXT_FONT: s.textFont = u8Wrap(value); break;
+      case KEY_TEXT_SIZE: s.textSize = u8Wrap(value); break;
+      case KEY_TEXT_ALIGN: s.textAlign = u8Wrap(value); break;
       case KEY_TINT: unpackInto(s.tint, value); break;
-      case KEY_COLOUR_MODE: s.colourMode = <u8>value; break;
-      case KEY_TEXT_SLOT: s.textSlot = <u8>value; break;
+      case KEY_COLOUR_MODE: s.colourMode = u8Wrap(value); break;
+      case KEY_TEXT_SLOT: s.textSlot = u8Wrap(value); break;
     }
   }
 
   flush(): void { this.w.flush(); }
 
   /* ── colour ──────────────────────────────────────────────────────────── */
-  color(r: i32, g: i32, b: i32, a: i32 = 255): Color {
+  color(r: I32, g: I32, b: I32, a: I32 = 255): Color {
     const out: Color = this.scratch;
     if (this.states.colourMode == RGB) {
-      out.r = <u8>r; out.g = <u8>g; out.b = <u8>b; out.a = <u8>a;
+      out.r = u8Wrap(r); out.g = u8Wrap(g); out.b = u8Wrap(b); out.a = u8Wrap(a);
     } else if (this.states.colourMode == HSB) {
       hsbToRgb(r, g, b, a, out);
     } else {
@@ -245,7 +250,7 @@ export class Graphics {
     return out;
   }
 
-  colorMode(mode: u8): void {
+  colorMode(mode: ColourMode): void {
     this.mark(KEY_COLOUR_MODE, <u32>this.states.colourMode);
     this.states.colourMode = mode;
   }
@@ -286,37 +291,37 @@ export class Graphics {
     this.w.noStroke();
   }
 
-  strokeWeight(weight: i32): void {
+  strokeWeight(weight: I32): void {
     this.mark(KEY_WEIGHT, <u32>this.states.strokeWeight);
-    this.states.strokeWeight = <u8>weight;
+    this.states.strokeWeight = u8Wrap(weight);
   }
 
-  rectMode(mode: u8): void {
+  rectMode(mode: RectMode): void {
     this.mark(KEY_RECT_MODE, <u32>this.states.rectMode);
     this.states.rectMode = mode;
   }
 
-  ellipseMode(mode: u8): void {
+  ellipseMode(mode: EllipseMode): void {
     this.mark(KEY_ELLIPSE_MODE, <u32>this.states.ellipseMode);
     this.states.ellipseMode = mode;
   }
 
-  imageMode(mode: u8): void {
+  imageMode(mode: ImageMode): void {
     this.mark(KEY_IMAGE_MODE, <u32>this.states.imageMode);
     this.states.imageMode = mode;
   }
 
-  textFont(font: u8): void {
+  textFont(font: FontId): void {
     this.mark(KEY_TEXT_FONT, <u32>this.states.textFont);
     this.states.textFont = font;
   }
 
-  textSize(size: u8): void {
+  textSize(size: EmPx): void {
     this.mark(KEY_TEXT_SIZE, <u32>this.states.textSize);
     this.states.textSize = size;
   }
 
-  textAlign(align: u8): void {
+  textAlign(align: AlignMode): void {
     this.mark(KEY_TEXT_ALIGN, <u32>this.states.textAlign);
     this.states.textAlign = align;
   }
@@ -328,7 +333,7 @@ export class Graphics {
 
   /* The text_styled slot is not a p5 style; it is the leafOS palette index a
    * page names explicitly, so it joins the same scope stack. */
-  textSlot(slot: u8): void {
+  textSlot(slot: Slot): void {
     this.mark(KEY_TEXT_SLOT, <u32>this.states.textSlot);
     this.states.textSlot = slot;
   }
@@ -383,11 +388,12 @@ export class Graphics {
 
   /* Angles are wire BAM16 here (0 = +x, increasing towards +y). No radians
    * conversion in the operations layer: no float may enter the hot path. */
-  arc(cx: i32, cy: i32, w: i32, h: i32, ang0: i32, ang1: i32): void {
+  arc(cx: I32, cy: I32, w: I32, h: I32,
+      startAngle: BAM16, stopAngle: BAM16): void {
     const b: Box = this.box;
     modeAdjust(cx, cy, w, h, this.states.ellipseMode, b);
-    const r: i32 = b.w > b.h ? b.w / 2 : b.h / 2;
-    this.w.arc(b.x + b.w / 2, b.y + b.h / 2, r, ang0, ang1);
+    const r: I32 = b.w > b.h ? b.w / 2 : b.h / 2;
+    this.w.arc(b.x + b.w / 2, b.y + b.h / 2, r, startAngle, stopAngle);
   }
 
   line(x0: i32, y0: i32, x1: i32, y1: i32): void {
@@ -428,10 +434,10 @@ export class Graphics {
   vertex(x: i32, y: i32): void {
     if (this.vertexCount >= 255 || this.vertexCount * 4 + 4 > this.verts.length) return;
     const a: i32 = this.vertexCount * 4;
-    this.verts[a] = <u8>x;
-    this.verts[a + 1] = <u8>(x >> 8);
-    this.verts[a + 2] = <u8>y;
-    this.verts[a + 3] = <u8>(y >> 8);
+    this.verts[a] = u8Wrap(x);
+    this.verts[a + 1] = u8Wrap(x >> 8);
+    this.verts[a + 2] = u8Wrap(y);
+    this.verts[a + 3] = u8Wrap(y >> 8);
     this.vertexCount += 1;
   }
 
@@ -455,14 +461,14 @@ export class Graphics {
     this.w.fontFace(font, flags, weight, fallback, name, n, from);
   }
 
-  textRun(x: i32, y: i32, font: i32, size: i32, colour: u16,
-          utf8: Uint8Array, n: i32, from: i32 = 0): void {
+  textRun(x: I32, y: I32, font: FontId, size: EmPx, colour: Colour565,
+          utf8: Uint8Array, n: I32, from: I32 = 0): void {
     this.w.text(x, y, font, size, colour, utf8, n, from);
   }
 
-  textRunAngle(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32,
-               utf8: Uint8Array, n: i32, from: i32 = 0): void {
-    this.w.textAngle(x, y, font, size, colour, angle, utf8, n, from);
+  textRunAngle(x: I32, y: I32, font: FontId, size: EmPx, colour: Colour565,
+               angleBam16: BAM16, utf8: Uint8Array, n: I32, from: I32 = 0): void {
+    this.w.textAngle(x, y, font, size, colour, angleBam16, utf8, n, from);
   }
 
   coverageRow(x: i32, y: i32, w: i32, h: i32, stride: i32, c: Color,
@@ -470,12 +476,18 @@ export class Graphics {
     this.w.coverageBlit(x, y, w, h, stride, n, c, cov, from);
   }
 
-  /* UTF-8 bytes, not an allocated JS string: a page's labels are static. */
-  text(utf8: Uint8Array, x: i32, y: i32, n: i32 = -1): void {
-    const len: i32 = n < 0 ? utf8.length : n;
+  /* UTF-8 bytes, not an allocated JS string: a page's labels are static.
+   * ONE text verb for every AS page: `text_angle` (0xC2), which leafOS's
+   * replay seam paints through the core's MSDF sampler. Angle 0 is upright;
+   * the `from` offset lets a caller draw a slice of a shared byte arena.
+   * textRun/textRunAngle remain ONLY as low-level wire verbs for fixtures.
+   */
+  text(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
+       angleBam16: BAM16 = 0, colour: Colour565 = 0xffff, from: I32 = 0): void {
+    const len: I32 = n < 0 ? utf8.length - from : n;
     const s: States = this.states;
-    this.w.textStyled(x, y, s.textFont, s.textSize, s.textAlign, s.textSlot,
-                      0, utf8, len);
+    const em: I32 = size >= 0 ? size : s.textSize;
+    this.w.textAngle(x, y, s.textFont, u8Wrap(em), colour, angleBam16, utf8, len, from);
   }
 
   image(res: i32, x: i32, y: i32, w: i32, h: i32, alpha: i32 = 255): void {
@@ -512,9 +524,9 @@ export class Graphics {
   /* sprite 0xC9 draws the LOD's own box (rotation, mirror and row fade come
    * from flags); imageScaled 0xCA maps it edge to edge into any box with the
    * explicit medallion/reflect footprint selectors. */
-  sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32,
-         flags: i32, dither: i32, alpha: i32): void {
-    this.w.sprite(res, x, y, w, h, angle, flags, dither, alpha);
+  sprite(res: I32, x: I32, y: I32, w: I32, h: I32,
+         angleBam16: BAM16, flags: I32, dither: I32, alpha: I32): void {
+    this.w.sprite(res, x, y, w, h, angleBam16, flags, dither, alpha);
   }
 
   imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32,
@@ -543,10 +555,10 @@ function hueChannel(h: i32, s: i32, v: i32): i32 {
 }
 
 function hsbToRgb(r: i32, g: i32, b: i32, a: i32, out: Color): void {
-  out.r = <u8>hueChannel(r, g, b);
-  out.g = <u8>hueChannel((r + 256 - 43) & 255, g, b);
-  out.b = <u8>hueChannel((r + 256 - 85) & 255, g, b);
-  out.a = <u8>a;
+  out.r = u8Wrap(hueChannel(r, g, b));
+  out.g = u8Wrap(hueChannel((r + 256 - 43) & 255, g, b));
+  out.b = u8Wrap(hueChannel((r + 256 - 85) & 255, g, b));
+  out.a = u8Wrap(a);
 }
 
 function hslChannel(p: i32, q: i32, hue: i32): i32 {
@@ -564,8 +576,8 @@ function hslToRgb(r: i32, g: i32, b: i32, a: i32, out: Color): void {
   const q: i32 = l <= 127 ? (l + (l * s + 127) / 255)
                           : (l + s - (l * (255 - s) + 127) / 255);
   const p: i32 = 2 * l - q;
-  out.r = <u8>hslChannel(p, q, r);
-  out.g = <u8>hslChannel(p, q, (r + 256 - 43) & 255);
-  out.b = <u8>hslChannel(p, q, (r + 256 - 85) & 255);
-  out.a = <u8>a;
+  out.r = u8Wrap(hslChannel(p, q, r));
+  out.g = u8Wrap(hslChannel(p, q, (r + 256 - 43) & 255));
+  out.b = u8Wrap(hslChannel(p, q, (r + 256 - 85) & 255));
+  out.a = u8Wrap(a);
 }

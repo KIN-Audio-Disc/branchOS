@@ -5,3 +5,4 @@ build/
 
 # clangd index cache (1.7 MB of derived data, regenerated on demand)
 .cache/
+

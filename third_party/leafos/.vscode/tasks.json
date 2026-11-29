@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "leafos: gate (clean, enforced)",
+      "type": "shell",
+      "command": "env -u LEAFOS_DESIGN_GOLDENS ./scripts/gate.sh --clean-first",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "leafos: test (npm)",
+      "type": "shell",
+      "command": "npm test",
+      "group": "test"
+    }
+  ]
+}

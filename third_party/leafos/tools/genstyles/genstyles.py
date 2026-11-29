@@ -111,6 +111,11 @@ def validate(doc):
         if not isinstance(ticks, int) or ticks <= 0:
             raise SystemExit("genstyles: motion %r must be a positive tick count"
                              % name)
+    wheel = doc.get("host", {}).get("wheel", {})
+    for name in ("period", "detents"):
+        if not isinstance(wheel.get(name), int) or wheel[name] <= 0:
+            raise SystemExit("genstyles: host.wheel %r must be a positive integer"
+                             % name)
 
 
 def emit_header(doc):
@@ -203,7 +208,10 @@ def emit_header(doc):
 
 
 def emit_mjs(doc):
-    body = json.dumps(doc, indent="\t", sort_keys=False)
+    # The host-only namespace is a JS consumer's input, not a style value:
+    # keeping it out of the mirror leaves the compiled artefacts byte-stable.
+    mirror = {k: v for k, v in doc.items() if k != "host"}
+    body = json.dumps(mirror, indent="\t", sort_keys=False)
     return (BANNER_JS
             + "export const LEAFOS_STYLES = "
             + body
