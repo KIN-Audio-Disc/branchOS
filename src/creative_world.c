@@ -10,7 +10,7 @@
  *   9 u8 inputCode 10 u16 selection 12 u16 sectorCount 14 u32 tick
  *  18 u8 battery  19 u8 packStatus 20 u16 packCount 22 u16 coverId
  *  24 u32 mediaPosition 28 u32 mediaDuration 32 u8 reason 33 u8 hint
- *  36 rgba fg 40 rgba bg 44 rgba accent 48 u8 layerMask[4]
+ *  34 u16 frameCount 36 rgba fg 40 rgba bg 44 rgba accent 48 u8 layerMask[4]
  *  52 u16 labelLen 54 u16 reserved 56 u8 label[8]
  *
  * What cannot be known is written as zero, by name:
@@ -53,6 +53,7 @@ enum {
     OFFSET_MEDIA_DUR = 28,
     OFFSET_REASON = 32,
     OFFSET_HINT = 33,
+    OFFSET_FRAME_COUNT = 34,
     OFFSET_FG = 36,
     OFFSET_BG = 40,
     OFFSET_ACCENT = 44,
@@ -134,6 +135,8 @@ void creative_world_write(uint8_t *out, const struct lk_core *core, uint32_t log
     }
     out[OFFSET_REASON] = byte_clamp(lk_reason(core));
     out[OFFSET_HINT] = lk_hint_ticks(core) > 0 ? 1U : 0U;
+    /* One presented frame per two 60 Hz logical ticks (AS runtime gate). */
+    put_u16(out, OFFSET_FRAME_COUNT, (uint16_t)(logical_tick >> 1));
 
     put_u32(out, OFFSET_FG, lk_tokens_get(core, 0));
     put_u32(out, OFFSET_BG, lk_tokens_get(core, 1));

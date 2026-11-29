@@ -154,6 +154,111 @@ static void test_extension_opcodes_are_rejected_outside_their_range(void) {
     assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 6U);
 }
 
+/* Field readers for the wire-list assertions below: every multi-byte field is
+ * little-endian (ops.json wire.encoding.byte_order), never a struct cast. */
+static uint16_t le_u16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static int16_t le_i16(const uint8_t *p) {
+    return (int16_t)le_u16(p);
+}
+
+static uint32_t le_u32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+/*
+ * The length walk below only proves op boundaries. These field checks pin the
+ * order AND value of every field in the four ops the audit's field-swap mutant
+ * relied on. Layouts come from the authoritative wire lists in
+ * third_party/kin-engines/kdp/ops/ops.json:
+ *   gradient_linear [i16 x0, i16 y0, i16 x1, i16 y1, u8 count, u8 reserved,
+ *                    stops stops]
+ *   gradient_radial [i16 cx, i16 cy, u16 r, u8 count, u8 reserved, stops stops]
+ *   transform       [blob matrix36] (9 row-major LE i32 values)
+ *   font_face       [u8 font, u8 flags, u16 weight, u8 fallback, u8 n,
+ *                    blob name]
+ * Distinctive, asymmetric values make a swapped pair fail by value, not just
+ * by length.
+ */
+static void test_wire_field_order_matches_the_ops_table(void) {
+    uint8_t buffer[256];
+    const kdp_gradient_stop_t stops[3] = {
+        {17U, 0x1234U},
+        {128U, 0x7FFFU},
+        {255U, 0xBEEFU},
+    };
+    const int32_t matrix[9] = {0x00010000,
+                               -2,
+                               0x7FFFFFFF,
+                               3,
+                               -4,
+                               5,
+                               6,
+                               -7,
+                               8};
+    const char family[] = "KIN face";
+    const uint8_t *p;
+    kdp_encoder_t encoder;
+    size_t i;
+
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    assert(kdp_encode_gradient_linear(&encoder, -123, 456, 789, -321, stops, 3U));
+    p = &buffer[KDP_FRAME_HEADER_SIZE];
+    assert(p[0] == (uint8_t)KDP_OP_GRADIENT_LINEAR);
+    assert(le_i16(p + 1U) == -123);
+    assert(le_i16(p + 3U) == 456);
+    assert(le_i16(p + 5U) == 789); /* x1: swapping it with y1 must fail here */
+    assert(le_i16(p + 7U) == -321);
+    assert(p[9U] == 3U);            /* count at payload[8] */
+    assert(p[10U] == 0U);           /* reserved */
+    for (i = 0U; i < 3U; ++i) {
+        assert(p[11U + 3U * i] == stops[i].pos);
+        assert(le_u16(p + 12U + 3U * i) == stops[i].colour);
+    }
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 20U);
+
+    kdp_encoder_reset(&encoder);
+    assert(kdp_encode_gradient_radial(&encoder, -50, 120, 0xF123U, stops, 2U));
+    p = &buffer[KDP_FRAME_HEADER_SIZE];
+    assert(p[0] == (uint8_t)KDP_OP_GRADIENT_RADIAL);
+    assert(le_i16(p + 1U) == -50);
+    assert(le_i16(p + 3U) == 120);
+    assert(le_u16(p + 5U) == 0xF123U);
+    assert(p[7U] == 2U); /* count at payload[6] */
+    assert(p[8U] == 0U); /* reserved */
+    for (i = 0U; i < 2U; ++i) {
+        assert(p[9U + 3U * i] == stops[i].pos);
+        assert(le_u16(p + 10U + 3U * i) == stops[i].colour);
+    }
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 15U);
+
+    kdp_encoder_reset(&encoder);
+    assert(kdp_encode_transform(&encoder, matrix));
+    p = &buffer[KDP_FRAME_HEADER_SIZE];
+    assert(p[0] == (uint8_t)KDP_OP_TRANSFORM);
+    for (i = 0U; i < 9U; ++i) {
+        assert(le_u32(p + 1U + 4U * i) == (uint32_t)matrix[i]);
+    }
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 37U);
+
+    kdp_encoder_reset(&encoder);
+    assert(kdp_encode_font_face(&encoder, 3U, KDP_FONT_FLAG_MONOSPACE, 0x1234U, 0xFEU, family,
+                                sizeof(family) - 1U));
+    p = &buffer[KDP_FRAME_HEADER_SIZE];
+    assert(p[0] == (uint8_t)KDP_OP_FONT_FACE);
+    assert(p[1U] == 3U); /* font_id: swapping it with flags must fail here */
+    assert(p[2U] == KDP_FONT_FLAG_MONOSPACE);
+    assert(le_u16(p + 3U) == 0x1234U);
+    assert(p[5U] == 0xFEU); /* fallback */
+    assert(p[6U] == sizeof(family) - 1U);
+    assert(memcmp(p + 7U, family, sizeof(family) - 1U) == 0);
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 7U + sizeof(family) - 1U);
+    assert(kdp_encoder_ok(&encoder));
+}
+
 /*
  * Walk an encoded frame the way a decoder does, using only
  * kdp_op_payload_length(). Reaching END_FRAME exactly at the buffer end proves
@@ -454,6 +559,7 @@ int main(void) {
     test_overflow_is_sticky_and_leaves_the_buffer_short();
     test_text_is_clamped_and_self_describing();
     test_extension_opcodes_are_rejected_outside_their_range();
+    test_wire_field_order_matches_the_ops_table();
     test_decoder_can_walk_every_opcode();
     test_frame_header_is_on_the_wire();
     test_end_frame_crc_covers_the_payload();

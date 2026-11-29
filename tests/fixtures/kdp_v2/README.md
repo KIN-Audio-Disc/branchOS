@@ -134,16 +134,16 @@ semantics:
 
 ## CRC-16 polynomial (must match the device encoder)
 
-`END_FRAME` carries **CRC-16/ARC** (a.k.a. CRC-16/IBM): polynomial `0x8005`,
-reflected `0xA001`, init `0x0000`, no final XOR, LSB-first loop. Check value
-for the ASCII string `"123456789"` is `0xBB3D`; the C test verifies it, so any
-port that disagrees fails immediately. The CRC covers the frame payload
-**excluding** the END_FRAME op itself (all bytes before the `0x00` opcode).
+`END_FRAME` carries **CRC-16/CCITT-FALSE**: polynomial `0x1021`, init
+`0xFFFF`, no input/output reflection, no final XOR. Check value for the ASCII
+string `"123456789"` is `0x29B1`; the C test verifies it, so any port that
+disagrees fails immediately. The CRC covers the frame payload **excluding**
+the END_FRAME op itself (all bytes before the `0x00` opcode).
 
-Decision record: `docs/KDP_V2.md` §3.2 says only "CRC-16" without a variant.
-The repo's existing checksums (`kdp_resource_sender_crc32`,
-`bond_store_format.c`) are the IEEE-802.3 reflected family, so the 16-bit
-companion is the same reflected family.
+Authority: `third_party/kin-engines/kdp/ops/ops.json`
+(`wire.encoding.crc16`) and `docs/KDP_V2.md` §3.2. This corpus previously used
+CRC-16/ARC (reflected `0xA001`, check `0xBB3D`), which is a different wire; the
+fixtures were regenerated to the pinned CCITT-FALSE variant.
 
 ## Resolved spec ambiguities (decision records)
 
@@ -178,8 +178,8 @@ python3 tools/kdp_v2_fixtures.py
 ```
 
 This rewrites all 7 `.bin` fixtures and all 10 golden PPMs. Determinism is
-self-checked: the generator asserts the CRC-16/ARC check value, and the
-outputs are byte-stable across runs. Do **not** hand-edit the binaries; edit
+self-checked: the generator asserts the CRC-16/CCITT-FALSE check value, and
+the outputs are byte-stable across runs. Do **not** hand-edit the binaries; edit
 the generator (and the expected-op tables in `tests/test_kdp_v2_fixtures.c`)
 instead, then regenerate.
 

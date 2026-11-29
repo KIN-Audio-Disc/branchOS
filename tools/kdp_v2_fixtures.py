@@ -94,26 +94,24 @@ FONT_FALLBACK_SYSTEM = 0xFF
 
 
 # ---------------------------------------------------------------------------
-# CRC-16/ARC (a.k.a. CRC-16/IBM): poly 0x8005, reflected 0xA001, init 0x0000,
-# no final XOR, no reflection of the input beyond the LSB-first loop.
+# CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no input/output reflection,
+# no final XOR. Check value for the ASCII string "123456789" is 0x29B1.
 #
-# Decision record (docs/KDP_V2.md section 3.2 says only "CRC-16", no variant):
-# the repo's existing checksums (kdp_resource_sender_crc32,
-# bond_store_format.c) are the IEEE-802.3 reflected family, so the 16-bit
-# companion is the same reflected family: CRC-16/ARC. Check value for the
-# ASCII string "123456789" is 0xBB3D. The device encoder MUST use this exact
-# variant; the conformance test verifies the check value, so any port that
-# disagrees fails immediately.
+# Authority: third_party/kin-engines/kdp/ops/ops.json (wire.encoding.crc16)
+# and docs/KDP_V2.md section 3.2. The earlier reflected ARC choice here was
+# wrong; it produced a different wire from the device encoder and desktop
+# decoder. The C conformance test checks the known answer, so any port using
+# another variant fails immediately.
 # ---------------------------------------------------------------------------
-def crc16_arc(data: bytes) -> int:
-    crc = 0x0000
+def crc16_ccitt_false(data: bytes) -> int:
+    crc = 0xFFFF
     for byte in data:
-        crc ^= byte
+        crc ^= byte << 8
         for _ in range(8):
-            if crc & 1:
-                crc = (crc >> 1) ^ 0xA001
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
             else:
-                crc >>= 1
+                crc = (crc << 1) & 0xFFFF
     return crc & 0xFFFF
 
 
@@ -258,9 +256,9 @@ def op_font_face(font: int, flags: int, weight: int, fallback: int, family: str)
 
 
 def end_frame(ops_without_end: bytes) -> bytes:
-    """END_FRAME carries CRC-16/ARC of the frame payload EXCLUDING the
-    END_FRAME op itself (everything before the 0x00 opcode byte)."""
-    crc = crc16_arc(ops_without_end)
+    """END_FRAME carries CRC-16/CCITT-FALSE of the frame payload EXCLUDING
+    the END_FRAME op itself (everything before the 0x00 opcode byte)."""
+    crc = crc16_ccitt_false(ops_without_end)
     return bytes([OP_END_FRAME]) + struct.pack("<H", crc)
 
 
@@ -1148,7 +1146,7 @@ def build_crc_bad():
         op_rect(10, 10, 50, 50, 0x07E0),
     ]
     payload = b"".join(ops)
-    crc = crc16_arc(payload) ^ 0xFFFF  # deliberately wrong
+    crc = crc16_ccitt_false(payload) ^ 0xFFFF  # deliberately wrong
     frame = payload + bytes([OP_END_FRAME]) + struct.pack("<H", crc)
     return split_frame(9, frame), []
 
@@ -1222,8 +1220,8 @@ FIXTURES = {
 
 
 def main():
-    if crc16_arc(b"123456789") != 0xBB3D:
-        print("FATAL: CRC-16/ARC self-check failed", file=sys.stderr)
+    if crc16_ccitt_false(b"123456789") != 0x29B1:
+        print("FATAL: CRC-16/CCITT-FALSE self-check failed", file=sys.stderr)
         return 1
 
     OUT.mkdir(parents=True, exist_ok=True)

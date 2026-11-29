@@ -81,11 +81,10 @@
  * table, the offsets above and the byte sums all agree. A decoder MUST skip
  * the frozen table length, i.e. 10+3n / 8+3n per op.
  *
- * CRC decision record: docs/KDP_V2.md says only "CRC-16" without a variant.
- * The repo's existing checksums are the IEEE-802.3 reflected family, so the
- * 16-bit companion is CRC-16/ARC (a.k.a. CRC-16/IBM): polynomial 0x8005,
- * reflected 0xA001, init 0x0000, no final XOR. Check value for the ASCII
- * string "123456789" is 0xBB3D; the device encoder MUST use this variant.
+ * CRC authority: third_party/kin-engines/kdp/ops/ops.json
+ * (wire.encoding.crc16) and docs/KDP_V2.md section 3.2 pin CRC-16/CCITT-FALSE:
+ * polynomial 0x1021, init 0xFFFF, no reflection, no final XOR. Check value
+ * for the ASCII string "123456789" is 0x29B1; every port must use this variant.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -155,19 +154,19 @@
 #define MAX_FRAME_BYTES 8192U
 #define MAX_COMPLETED_FRAMES 16U
 
-/* ---- CRC-16/ARC, the frozen integrity check (section 3.2) ---------------- */
+/* ---- CRC-16/CCITT-FALSE, the frozen integrity check (section 3.2) ------- */
 
 static uint16_t kdp_v2_crc16(const uint8_t *data, size_t length) {
-    uint16_t crc = 0x0000U;
+    uint16_t crc = 0xFFFFU;
     size_t i;
     for (i = 0U; i < length; i++) {
         unsigned bit;
-        crc ^= data[i];
+        crc ^= (uint16_t)((uint16_t)data[i] << 8);
         for (bit = 0U; bit < 8U; bit++) {
-            if ((crc & 1U) != 0U) {
-                crc = (uint16_t)((crc >> 1) ^ 0xA001U);
+            if ((crc & 0x8000U) != 0U) {
+                crc = (uint16_t)((crc << 1) ^ 0x1021U);
             } else {
-                crc >>= 1;
+                crc = (uint16_t)(crc << 1);
             }
         }
     }
@@ -865,12 +864,13 @@ int main(void) {
         return 1;
     }
 
-    /* CRC-16/ARC self-check: every port must reproduce 0xBB3D. */
+    /* CRC-16/CCITT-FALSE self-check: every port must reproduce 0x29B1. */
     {
         static const char check[] = "123456789";
         uint16_t crc = kdp_v2_crc16((const uint8_t *)check, sizeof(check) - 1U);
-        if (crc != 0xBB3DU) {
-            fprintf(stderr, "CRC-16/ARC self-check failed: got 0x%04x, expected 0xBB3D\n", crc);
+        if (crc != 0x29B1U) {
+            fprintf(stderr,
+                    "CRC-16/CCITT-FALSE self-check failed: got 0x%04x, expected 0x29B1\n", crc);
             return 1;
         }
     }
@@ -960,8 +960,8 @@ int main(void) {
         printf("kdp_v2 fixtures: %zu fixtures, %zu completed frames walked with the shared "
                "length table\n",
                fixture_count, total);
-        printf("  END_FRAME CRC-16/ARC verified, drop-stale + checkpoint replay-depth rules "
-               "verified\n");
+        printf("  END_FRAME CRC-16/CCITT-FALSE verified, drop-stale + checkpoint replay-depth "
+               "rules verified\n");
     }
     return 0;
 }

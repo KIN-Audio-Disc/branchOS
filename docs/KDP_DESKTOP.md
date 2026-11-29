@@ -251,10 +251,11 @@ the device software rasteriser means identical PPMs.
    byte** immediately after `n` (stops at payload offset 10 / 8). This is
    confirmed by the landed firmware header (`src/kdp_protocol.h`) and the
    fixture corpus; parity passes.
-2. **CRC-16 polynomial.** Pinned by the landed firmware as **CRC-16/ARC**
-   (a.k.a. CRC-16/IBM): reflected poly `0xA001`, init `0x0000`, no final XOR
-   (check value "123456789" = 0xBB3D). `kdp_v2_crc16()` matches
-   `src/kdp_protocol.h` `kdp_crc16()` byte-for-byte.
+2. **CRC-16 polynomial.** Pinned by `kin-engines/kdp/ops/ops.json`
+   (`wire.encoding.crc16`) and `docs/KDP_V2.md` §3.2 as **CRC-16/CCITT-FALSE**:
+   poly `0x1021`, init `0xFFFF`, no reflection, no final XOR (check value
+   "123456789" = 0x29B1). `kdp_v2_crc16()` matches `src/kdp_protocol.h`
+   `kdp_crc16()` byte-for-byte.
 3. **TRANSFORM serialisation.** "3×3 16.16 fixed matrix (18 × i16)" is 36
    bytes = 9 little-endian 32-bit 16.16 entries (the "(18 × i16)" is a
    byte-count shorthand), row-major, confirmed by `src/kdp_protocol.h`.
