@@ -21,7 +21,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
+    # The repository_dispatch payload is untrusted. It crosses into the shell
+    # ONLY through this env var, never via ${{ }} interpolation in a run: block.
+    env:
+      LEAFOS_TAG: ${{ github.event.client_payload.tag }}
+
     steps:
+      - name: Validate the dispatch tag
+        run: |
+          set -euo pipefail
+          # leafos release.yml dispatches a validated anchored semver. Re-check
+          # here because client_payload.tag is untrusted and flows into
+          # git checkout and a python argument; an option-like value must
+          # never be executed. Same strict regex as the release workflow.
+          SEMVER_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$LEAFOS_TAG" =~ $SEMVER_RE ]]; then
+            echo "::error::client_payload.tag must be an anchored semver like v0.12.29 (optional -suffix), got '$LEAFOS_TAG'"
+            exit 1
+          fi
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,11 +66,11 @@ jobs:
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
-          git clone https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git /tmp/leafos
-          cd /tmp/leafos && git checkout ${{ github.event.client_payload.tag }}
+          git clone "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git" /tmp/leafos
+          cd /tmp/leafos && git checkout "$LEAFOS_TAG"
 
       - name: Re-pin leafos
-        run: python3 tools/update_pins.py --leafos-tag ${{ github.event.client_payload.tag }} --leafos-source /tmp/leafos
+        run: python3 tools/update_pins.py --leafos-tag "$LEAFOS_TAG" --leafos-source /tmp/leafos
 
       # update_pins.py already re-vendors the bytes and regenerates the manifest
       # (check_pins.py --write --only leafos); this step is the independent
@@ -69,8 +86,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add third_party/PINS.json third_party/leafos tools/check_pins.py
           if git diff --cached --quiet; then
-            echo "::notice::already pinned to ${{ github.event.client_payload.tag }}; nothing to commit"
+            echo "::notice::already pinned to $LEAFOS_TAG; nothing to commit"
           else
-            git commit -m "revendor: leafos ${{ github.event.client_payload.tag }}"
+            git commit -m "revendor: leafos $LEAFOS_TAG"
             git push
           fi
