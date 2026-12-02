@@ -285,6 +285,27 @@ node_rc=$?
 set -e
 cat "$node_log"
 
+# ── THE RELEASE PARITY ROW ─────────────────────────────────────────────
+# Does the workflow still contain the mechanical spine the rehearsal mirrors?
+# It sits outside tests/*.test.mjs on purpose (that glob is the suite's own rows;
+# this one reads .github/workflows/release.yml), and it runs HERE rather than
+# only in the release lane, because a parity check that first runs during a
+# release is one you discover is broken while you are already publishing — which
+# is the exact cost this row exists to remove. Its own log, so the design-golden
+# count below stays derived from the suite's single "skipped N" line.
+step 'release parity (the workflow still runs what the rehearsal mirrors)'
+parity_log="$build/release-parity.log"
+set +e
+( cd "$root" && node --test tests/release/release-parity.test.mjs ) > "$parity_log" 2>&1
+parity_rc=$?
+set -e
+cat "$parity_log"
+if [ "$parity_rc" -ne 0 ]; then
+  printf '\ngate: FAILED — release parity exited %s: the release workflow and the\n' "$parity_rc" >&2
+  printf 'rehearsal in scripts/release.mjs no longer run the same steps\n' >&2
+  exit 1
+fi
+
 # ── THE DESIGN MODE LINE ─────────────────────────────────────────────────
 # One line, two runners' counts, no list. See the header.
 design_ctest_skipped=$(grep -c '<skipped' "$junit" 2>/dev/null) || design_ctest_skipped=0

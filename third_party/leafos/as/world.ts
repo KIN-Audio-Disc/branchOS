@@ -1,153 +1,153 @@
-/* world.ts — the one live fact record the creative template reads.
+/* world.ts — the typed view over the core's OWN state record.
  *
- * A World block is NOT a page capture. The host writes the C core's current
- * state into this fixed 64-byte ABI every logical tick; sketches and components
- * read it directly. No opcode, frame header, coverage row, art blob or
- * capture-derived page fact is allowed in here. The block is allocated once at
- * module init, so a draw never grows linear memory.
+ * There is no block to mirror any more. The core emits the pin's `state_core`
+ * TLV record (0xC9) in every tick and the shell appends `state_host` (0xCB) at
+ * its tail; the host copies both lanes into this module and `parse` reads them
+ * through as/state.generated.ts, which knows the ids and widths because the
+ * pinned table does. A field this build does not know is skipped by its
+ * declared width, so the record can grow without moving this file.
  *
- * Layout (little endian, all offsets from block start):
- *   0  u16 magic (0x574c "WL")      2  u8 version
- *   3  u8 screen                   4  u8 menuPolar
- *   5  u8 menuLayer                6  u8 playing
- *   7  u8 ringOn                   8  u8 inputType
- *   9  u8 inputCode               10  u16 selection
- *  12  u16 sectorCount            14  u32 logical tick
- *  18  u8 battery                 19  u8 packStatus
- *  20  u16 packCount              22  u16 coverId
- *  24  u32 mediaPosition          28  u32 mediaDuration
- *  32  u8 reason                  33  u8 hint
- *  34  u16 frameCount            36  rgba fg
- *  40  rgba bg                    44  rgba accent
- *  48  u8 layerMask[4]            52  u16 labelLen
- *  54  u16 reserved               56  u8 label[8]
+ * NO STATE IS A NAMED ANSWER, not a zero: `parse` reports it, and the fields
+ * then hold the DOCUMENTED DEFAULTS below rather than last tick's facts. A
+ * page that cannot tell "no record" from "screen 0" would draw HOME from
+ * numbers nobody supplied.
+ *
+ * Nothing here allocates after init: the Colour fields are reused, and the
+ * bytes stay in the host-written buffer, so a draw never grows memory.
  */
-import { U8, U16, U32, I32, Slot, Byte, FrameCount, i32FromU8, i32FromU16 } from "./types";
+import { U8, U16, U32, I32, Slot, i32FromU8 } from "./types";
+import { Colour } from "./sketch.generated";
+import * as st from "./state.generated";
 
-export const WORLD_MAGIC: u16 = 0x574c;
-export const WORLD_VERSION: u8 = 1;
-export const WORLD_BYTES: i32 = 64;
+/* The label is a str8 field, so its extent is the wire's own width byte; this
+ * is the cap a PAGE draws within, not a wire limit. */
 export const LABEL_CAP: i32 = 8;
 
-const O_MAGIC: i32 = 0;
-const O_VERSION: i32 = 2;
-const O_SCREEN: i32 = 3;
-const O_MENU_POLAR: i32 = 4;
-const O_MENU_LAYER: i32 = 5;
-const O_PLAYING: i32 = 6;
-const O_RING: i32 = 7;
-const O_INPUT_TYPE: i32 = 8;
-const O_INPUT_CODE: i32 = 9;
-const O_SELECTION: i32 = 10;
-const O_SECTORS: i32 = 12;
-const O_TICK: i32 = 14;
-const O_BATTERY: i32 = 18;
-const O_PACK_STATUS: i32 = 19;
-const O_PACK_COUNT: i32 = 20;
-const O_COVER: i32 = 22;
-const O_MEDIA_POS: i32 = 24;
-const O_MEDIA_DUR: i32 = 28;
-const O_REASON: i32 = 32;
-const O_HINT: i32 = 33;
-const O_FRAME_COUNT: i32 = 34;
-const O_FG: i32 = 36;
-const O_BG: i32 = 40;
-const O_ACCENT: i32 = 44;
-const O_LAYERS: i32 = 48;
-const O_LABEL_LEN: i32 = 52;
-const O_LABEL: i32 = 56;
+/* THE DOCUMENTED DEFAULTS. The panel keeps its two universal inks (white on
+ * black), every layer stays ON so no page silently disappears, and there is no
+ * label: nothing here is a guess about the device, and none of it is state a
+ * previous tick left behind. A host word packs r in the LOW byte (the wire's
+ * one packing), so black opaque is 0xff000000 and white is 0xffffffff. */
+const DEFAULT_FG: u32 = 0xffffffff;
+const DEFAULT_BG: u32 = 0xff000000;
+const DEFAULT_ACCENT: u32 = 0xffffffff;
+const DEFAULT_LAYERS: u32 = 0x01010101;
 
-/* The typed view. Every field is a named fact the host owns; nothing here
- * caches a picture. Reused across draws: parse() overwrites these fields. */
 export class World {
   bytes: Uint8Array = new Uint8Array(0);
+  len: I32 = 0;
+  /* The named "no state_core lane this tick" answer (state.generated.ts
+   * statePresent). Pages branch on it; it is never inferred from a value. */
+  present: bool = false;
+
+  /* state_core: the core's facts. */
   screen: U8 = 0;
-  menuPolar: U8 = 0;
-  menuLayer: U8 = 0;
   playing: U8 = 0;
-  ringOn: U8 = 0;
-  inputType: U8 = 0;
-  inputCode: U8 = 0;
   selection: U16 = 0;
-  sectorCount: U16 = 0;
-  tick: U32 = 0;
-  battery: U8 = 0;
-  packStatus: U8 = 0;
-  packCount: U16 = 0;
-  coverId: U16 = 0;
   mediaPos: U32 = 0;
-  mediaDur: U32 = 0;
-  reason: U8 = 0;
-  hint: U8 = 0;
-  frameCount: FrameCount = 0;
+  mediaDur: I32 = -1;
+  packCount: U16 = 0;
+
+  /* state_host: the shell's facts, parsed into reused scratch inks. No draw
+   * allocates a Colour; C's colour door stays the normaliser at the Graphics
+   * boundary and these are the bytes it starts from. */
+  fg: Colour = new Colour();
+  bg: Colour = new Colour();
+  accent: Colour = new Colour();
+  layers: U32 = DEFAULT_LAYERS;
   labelLen: I32 = 0;
-  labelAt: I32 = O_LABEL;
+  labelAt: I32 = -1;
+  /* state_host.cover: the image RESOURCE handle the SHELL bound for this tick,
+   * 0 = nothing bound. It is a handle the shell owns, not state_core's
+   * cover_id (which is core prose: none / host-bound / pack medallion), so a
+   * page that blits this repeats the shell's binding instead of naming a
+   * resource nobody declared. */
+  cover: I32 = 0;
 
-  private u8at(b: Uint8Array, at: I32): I32 {
-    if (at < 0 || at >= b.length) return -1;
-    return i32FromU8(b[at]);
+  private setInk(out: Colour, word: I32): void {
+    if (word == st.STATE_ABSENT) {
+      out.r = 0;
+      out.g = 0;
+      out.b = 0;
+      out.a = 255;
+      return;
+    }
+    out.r = <u8>(word & 0xff);
+    out.g = <u8>((word >> 8) & 0xff);
+    out.b = <u8>((word >> 16) & 0xff);
+    out.a = <u8>((word >> 24) & 0xff);
   }
 
-  private u16at(b: Uint8Array, at: I32): I32 {
-    const lo = this.u8at(b, at);
-    const hi = this.u8at(b, at + 1);
-    if (lo < 0 || hi < 0) return -1;
-    return lo | (hi << 8);
-  }
-
-  private u32at(b: Uint8Array, at: I32): I32 {
-    const lo = this.u16at(b, at);
-    const hi = this.u16at(b, at + 2);
-    if (lo < 0 || hi < 0) return -1;
-    return lo | (hi << 16);
-  }
-
-  /* Refuse a short or malformed block by name. A guessed World is worse than
-   * no frame: the router would draw a picture from facts nobody supplied.
-   * The literal field casts below are the host pin's ABI table: keep their shape. */
+  /* Read both lanes. `len` is what the host copied, so a short buffer is a
+   * refusal here rather than a read past its end. */
   parse(b: Uint8Array, len: i32): bool {
-    if (len != WORLD_BYTES || b.length < WORLD_BYTES) return false;
-    if (this.u16at(b, O_MAGIC) != i32FromU16(WORLD_MAGIC)) return false;
-    if (this.u8at(b, O_VERSION) != i32FromU8(WORLD_VERSION)) return false;
-    const labelLen = this.u16at(b, O_LABEL_LEN);
-    if (labelLen < 0 || labelLen > LABEL_CAP) return false;
-    const tick = this.u32at(b, O_TICK);
-    const pos = this.u32at(b, O_MEDIA_POS);
-    const dur = this.u32at(b, O_MEDIA_DUR);
-    if (tick < 0 || pos < 0 || dur < 0) return false;
     this.bytes = b;
-    this.screen = <u8>this.u8at(b, O_SCREEN);
-    this.menuPolar = <u8>this.u8at(b, O_MENU_POLAR);
-    this.menuLayer = <u8>this.u8at(b, O_MENU_LAYER);
-    this.playing = <u8>this.u8at(b, O_PLAYING);
-    this.ringOn = <u8>this.u8at(b, O_RING);
-    this.inputType = <u8>this.u8at(b, O_INPUT_TYPE);
-    this.inputCode = <u8>this.u8at(b, O_INPUT_CODE);
-    this.selection = <u16>this.u16at(b, O_SELECTION);
-    this.sectorCount = <u16>this.u16at(b, O_SECTORS);
-    this.tick = <u32>tick;
-    this.battery = <u8>this.u8at(b, O_BATTERY);
-    this.packStatus = <u8>this.u8at(b, O_PACK_STATUS);
-    this.packCount = <u16>this.u16at(b, O_PACK_COUNT);
-    this.coverId = <u16>this.u16at(b, O_COVER);
-    this.mediaPos = <u32>pos;
-    this.mediaDur = <u32>dur;
-    this.reason = <u8>this.u8at(b, O_REASON);
-    this.hint = <u8>this.u8at(b, O_HINT);
-    this.frameCount = <u16>this.u16at(b, O_FRAME_COUNT);
-    this.labelLen = labelLen;
-    this.labelAt = O_LABEL;
+    this.len = len;
+    this.present = st.statePresent(b, len);
+    if (!this.present) {
+      /* The defaults, field by field: a stale record is worse than none. */
+      this.setInk(this.fg, DEFAULT_FG);
+      this.setInk(this.bg, DEFAULT_BG);
+      this.setInk(this.accent, DEFAULT_ACCENT);
+      this.layers = DEFAULT_LAYERS;
+      this.labelLen = 0;
+      this.labelAt = -1;
+      this.cover = 0;
+      this.screen = 0;
+      this.playing = 0;
+      this.selection = 0;
+      this.mediaPos = 0;
+      this.mediaDur = -1;
+      this.packCount = 0;
+      return false;
+    }
+    /* A field the table dropped reads ABSENT, so it takes the default rather
+     * than a sentinel a page would draw. */
+    const screen: i32 = st.stateCoreScreen(b, len);
+    this.screen = <u8>(screen == st.STATE_ABSENT ? 0 : screen & 0xff);
+    const playing: i32 = st.stateCorePlaying(b, len);
+    this.playing = <u8>(playing == st.STATE_ABSENT ? 0 : (playing != 0 ? 1 : 0));
+    const selection: i32 = st.stateCoreSelection(b, len);
+    this.selection = <u16>(selection == st.STATE_ABSENT ? 0 : selection & 0xffff);
+    const pos: i32 = st.stateCoreMediaPos(b, len);
+    this.mediaPos = <u32>(pos == st.STATE_ABSENT ? 0 : pos);
+    const dur: i32 = st.stateCoreMediaDur(b, len);
+    this.mediaDur = dur == st.STATE_ABSENT ? -1 : dur;
+    const packs: i32 = st.stateCorePackCount(b, len);
+    this.packCount = <u16>(packs == st.STATE_ABSENT ? 0 : packs & 0xffff);
+    this.setInk(this.fg, st.stateHostFg(b, len));
+    this.setInk(this.bg, st.stateHostBg(b, len));
+    this.setInk(this.accent, st.stateHostAccent(b, len));
+    const layers: i32 = st.stateHostLayers(b, len);
+    this.layers = layers == st.STATE_ABSENT ? DEFAULT_LAYERS : <u32>layers;
+    const labelAt: i32 = st.stateHostLabelAt(b, len);
+    const labelLen: i32 = st.stateHostLabelLen(b, len);
+    /* The label is drawn from THIS buffer, so its offset is the guest offset
+     * the generated walk found — never a copy, and never past the cap a page
+     * draws within. */
+    this.labelAt = labelAt > 0 && labelLen >= 0 && labelLen <= LABEL_CAP ? labelAt : -1;
+    this.labelLen = this.labelAt > 0 ? labelLen : 0;
+    /* Absent takes 0, not the sentinel: `image` takes the handle itself, and
+     * handle 0 is the shell's own "nothing bound", so the page draws its tile
+     * bare instead of blitting whatever 0 would have meant. */
+    const cover: i32 = st.stateHostCover(b, len);
+    this.cover = cover == st.STATE_ABSENT ? 0 : cover;
     return true;
   }
 
-  token(slot: Slot, part: Byte): I32 {
-    const base = O_FG + slot * 4 + part;
-    const v = this.u8at(this.bytes, base);
-    return v < 0 ? 0 : v;
+  /* 0/1/2 name the three host ink words. A slot outside that range is a page
+   * bug, not a fourth ABI word: default to fg, the panel's foreground, rather
+   * than guess. The returned value is a reused field, never a copy. */
+  ink(slot: Slot): Colour {
+    if (slot == 1) return this.bg;
+    if (slot == 2) return this.accent;
+    return this.fg;
   }
 
+  /* The four layer gates, packed by the shell into ONE u32 word: byte `slot`,
+   * 0 = hidden. A slot outside 0..3 is hidden, not layer 0. */
   layer(slot: Slot): I32 {
-    const v = this.u8at(this.bytes, O_LAYERS + slot);
-    return v < 0 ? 0 : v;
+    if (slot > 3) return 0;
+    return i32FromU8(<u8>((this.layers >> (slot * 8)) & 0xff));
   }
 }

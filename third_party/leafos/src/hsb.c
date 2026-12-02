@@ -233,3 +233,61 @@ lk_rgba lk_lerp_color_hsb(lk_rgba a, lk_rgba b, int32_t t_q16) {
     return lk_hsb_to_rgba(h, s, v, alpha);
   }
 }
+
+/* One sixth of a turn: the HSL ramp width. HSB uses the same wheel, so a hue
+ * named in leafos_hsb.h names the same colour in both spaces. */
+#define LK_HSL_SECTOR (LK_TURN / 6)
+
+/* The standard HSL channel ramp, taking p (low) and q (high) and the channel's
+ * OWN hue. A channel is high across the middle third of the turn and low for
+ * the last sixth, with linear ramps at the two ends — that is what puts red,
+ * yellow, green, cyan, blue and magenta on the HSB wheel's six angles. */
+static int32_t hsl_channel(int32_t p, int32_t q, int32_t t_q16) {
+  int32_t t = wrap_turn(t_q16);
+
+  if (t < LK_HSL_SECTOR)
+    return p + (int32_t)(((int64_t)(q - p) * t) / LK_HSL_SECTOR);
+  if (t < LK_TURN / 2)
+    return q;
+  if (t < (2 * LK_TURN) / 3)
+    return p + (int32_t)(((int64_t)(q - p) * ((2 * LK_TURN) / 3 - t)) /
+                         LK_HSL_SECTOR);
+  return p;
+}
+
+lk_rgba lk_hsl_to_rgba(int32_t h_q16, int32_t s_q16, int32_t l_q16, uint8_t a) {
+  const int32_t hue = wrap_turn(h_q16);
+  const int32_t sat = lk_clamp(s_q16, 0, LK_TURN);
+  const int32_t light = lk_clamp(l_q16, 0, LK_TURN);
+  /* Clamp q and p to the Q16 axis: at l = 65536 the unclamped formula would
+   * ask for q > 65536 and a p below white, which would make white depend on
+   * hue. The clamps are the standard HSL endpoint rule, not extra rounding. */
+  const int32_t q = lk_clamp((light <= LK_TURN / 2)
+                                 ? light + q16_mul(light, sat)
+                                 : light + sat - q16_mul(LK_TURN - light, sat),
+                             0, LK_TURN);
+  const int32_t p = lk_clamp(2 * light - q, 0, LK_TURN);
+  lk_rgba out;
+
+  /* Red sees the hue a third of a turn ahead, green sees it as-is and blue a
+   * third behind. Wrapping is the channel's, not a special case at the seam. */
+  out.r = q16_to_byte(hsl_channel(p, q, hue + LK_TURN / 3));
+  out.g = q16_to_byte(hsl_channel(p, q, hue));
+  out.b = q16_to_byte(hsl_channel(p, q, hue + LK_TURN - LK_TURN / 3));
+  out.a = a;
+  return out;
+}
+
+/* 0..255 -> [0, 65536], rounded once so 255 is the full Q16 axis. Hue is the
+ * 256-step p5 byte axis, one quarter of a degree per step after the widening. */
+static int32_t byte_to_q16(uint8_t v) {
+  return (int32_t)((((int64_t)v * LK_TURN) + 127) / 255);
+}
+
+lk_rgba lk_hsb_to_rgba_byte(uint8_t h, uint8_t s, uint8_t b, uint8_t a) {
+  return lk_hsb_to_rgba((int32_t)h << 8, byte_to_q16(s), byte_to_q16(b), a);
+}
+
+lk_rgba lk_hsl_to_rgba_byte(uint8_t h, uint8_t s, uint8_t l, uint8_t a) {
+  return lk_hsl_to_rgba((int32_t)h << 8, byte_to_q16(s), byte_to_q16(l), a);
+}

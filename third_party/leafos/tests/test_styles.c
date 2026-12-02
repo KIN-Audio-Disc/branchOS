@@ -110,11 +110,9 @@ _Static_assert(LEAFOS_STYLE_HAIRLINE_ALPHA <= 255,
  *                                 number on a tick-field store
  *                                 (flash/param/scrub/hint/reason/radial_last/
  *                                 scrim_touch)
- *     src/layers.c                tok() alpha args, lk_radial_em() args,
- *                                 lk_text_draw_styled() em args
- *     src/radial.c                token()/sel_ink() alpha args,
- *                                 lk_radial_fill_sectors() numeric args,
- *                                 `em > N` / `em = N`, one LK_RADIAL_ define
+ *     src/layers.c                tok() alpha args, lk_text_draw_styled() em args
+ *   The src/radial.c scan (token()/sel_ink() alphas, fill_sectors numbers,
+ *   `em > N` / `em = N` and one LK_RADIAL_ define) was retired with that file.
  *   NOT covered (out of contract scope or not a style concept): everything
  *   else — draw.c/tick.c/cd.c internals, coordinates, loop counters, bit
  *   masks (0x..), identifiers that merely contain digits (Q8, DEG_X10).
@@ -586,59 +584,8 @@ static void gate_scan_file(const char *file, char *text) {
         }
     } else if (strcmp(file, "src/layers.c") == 0) {
         gate_scan_calls(file, text, "tok", 2, 0, 0);
-        gate_scan_calls(file, text, "lk_radial_em", 1, 0, 0);
         gate_scan_calls(file, text, "lk_text_draw_styled", 5, 0, 1);
         gate_scan_calls(file, text, "lk_text_draw_shadowed", 5, 0, 1);
-    } else if (strcmp(file, "src/radial.c") == 0) {
-        char *line = text;
-        gate_scan_calls(file, text, "token", 2, 0, 0);
-        gate_scan_calls(file, text, "sel_ink", 1, 0, 0);
-        gate_scan_calls(file, text, "lk_radial_fill_sectors", -1, 1, 0);
-        while (*line != '\0') {
-            char *eol = strchr(line, '\n');
-            size_t n = eol != 0 ? (size_t)(eol - line) : strlen(line);
-            char tmp[512];
-            if (n >= sizeof(tmp))
-                n = sizeof(tmp) - 1u;
-            memcpy(tmp, line, n);
-            tmp[n] = '\0';
-            if (n >= 8u && strncmp(tmp, "#define ", 8) == 0 &&
-                strncmp(tmp + 8, "LK_RADIAL_", 10) == 0 &&
-                gate_line_has_number(tmp)) {
-                gate_push(file, line, n);
-            } else {
-                /* `em > N` / `em = N`: the only bare-size stores left. */
-                const char *p = tmp;
-                while ((p = strstr(p, "em")) != 0) {
-                    const char *q;
-                    if ((p > tmp && gate_isalnum_(p[-1])) ||
-                        gate_isalnum_(p[2])) {
-                        p += 2;
-                        continue;
-                    }
-                    q = p + 2;
-                    while (*q == ' ' || *q == '\t')
-                        q++;
-                    if (*q == '>' || *q == '=') {
-                        if (*q == '=' && q[1] == '=') {
-                            p += 2;
-                            continue;
-                        }
-                        q++;
-                        while (*q == ' ' || *q == '\t')
-                            q++;
-                        if (*q >= '0' && *q <= '9') {
-                            gate_push(file, line, n);
-                            break;
-                        }
-                    }
-                    p += 2;
-                }
-            }
-            if (eol == 0)
-                break;
-            line = eol + 1;
-        }
     }
 }
 
@@ -797,7 +744,7 @@ static char *gate_file_text(const char *srcdir, const char *file) {
 
 static const char *const gate_files[] = {
     "src/radial.h", "include/leafos/leafos_core.h", "src/input.c",
-    "src/layers.c", "src/radial.c", 0};
+    "src/layers.c", 0};
 
 static int gate_collect(const char *srcdir) {
     int i;

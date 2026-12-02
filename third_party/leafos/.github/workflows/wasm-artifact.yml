@@ -60,13 +60,15 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           git submodule update --init --recursive --depth=1
-      - uses: actions/setup-node@v4
+      # ONE toolchain definition for every lane: .github/actions/toolchain. This
+      # lane used to pin its own node and emsdk and nothing else, which is how the
+      # three copies diverged. Node 22 is passed because this lane deliberately
+      # pins it; emsdk 3.1.61 is the action's default. The action also installs
+      # apt build tools and asc this lane does not use: that is the price of one
+      # definition, and it is cheaper than a fourth copy drifting.
+      - uses: ./.github/actions/toolchain
         with:
           node-version: "22"
-      - name: Install emsdk
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 3.1.61
       - name: Locate a wasm32-capable clang
         # The gate compares EXPORTS here: emsdk's toolchain differs from the
         # pinned macOS clang, so byte equality is not defined for this lane.

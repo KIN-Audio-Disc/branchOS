@@ -137,7 +137,7 @@
  * the panel rim and band_bezel, and c_arc three times in the status band. The
  * C-page retirement removed the rim and bezel painters by name; the shipped
  * paints are lk_stroke + lk_ring/lk_arc in src/components/chrome.c, with the
- * tap flash going through lk_chrome_ring. lk_stroke emits stroke (565),
+ * tap flash goes through the same pen. lk_stroke emits stroke (565),
  * pen_rgb888 and pen_alpha in that order (src/sketch.c), so the 8-bit
  * SELECTION token reaches the rasteriser unchanged — the 2-unit RGB565 shift
  * and the 84 panel bytes it used to move are historical, and no golden was

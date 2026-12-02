@@ -214,8 +214,7 @@ static int decode(const uint8_t *frame, size_t len, wire_op *ops, int max) {
     size_t blob = 0u;
     switch (op) {
     case GFX_OP_END_FRAME: fixed = GFX_OP_END_FRAME_PAYLOAD; break;
-    case GFX_OP_TEXT: fixed = GFX_OP_TEXT_PAYLOAD; break;
-    case GFX_OP_TEXT_ANGLE: fixed = GFX_OP_TEXT_ANGLE_PAYLOAD; break;
+    case GFX_OP_TEXT_RUN: fixed = GFX_OP_TEXT_RUN_PAYLOAD; break;
     case GFX_OP_FONT_FACE: fixed = GFX_OP_FONT_FACE_PAYLOAD; break;
     case GFX_OP_FILL: fixed = GFX_OP_FILL_PAYLOAD; break;
     case GFX_OP_NO_FILL: fixed = GFX_OP_NO_FILL_PAYLOAD; break;
@@ -223,16 +222,14 @@ static int decode(const uint8_t *frame, size_t len, wire_op *ops, int max) {
     case GFX_OP_NO_STROKE: fixed = GFX_OP_NO_STROKE_PAYLOAD; break;
     case GFX_OP_RING: fixed = GFX_OP_RING_PAYLOAD; break;
     case GFX_OP_PEN_ALPHA: fixed = GFX_OP_PEN_ALPHA_PAYLOAD; break;
-    case GFX_OP_PEN_RECT: fixed = GFX_OP_PEN_RECT_PAYLOAD; break;
+    case GFX_OP_FILL_RECT: fixed = GFX_OP_FILL_RECT_PAYLOAD; break;
     case GFX_OP_PEN_RGB888: fixed = GFX_OP_PEN_RGB888_PAYLOAD; break;
     default: return -1;
     }
     if (i + 1u + fixed > len)
       return -1;
-    if (op == GFX_OP_TEXT)
-      blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_TEXT_LEN_OFF);
-    else if (op == GFX_OP_TEXT_ANGLE)
-      blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_TEXT_ANGLE_N_OFF);
+    if (op == GFX_OP_TEXT_RUN)
+      blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_TEXT_RUN_N_OFF);
     else if (op == GFX_OP_FONT_FACE)
       blob = (size_t)rd_u8(frame + i + 1u + GFX_OP_FONT_FACE_N_OFF);
     if (i + 1u + fixed + blob > len)
@@ -361,38 +358,38 @@ static void gate_ops(void) {
   for (i = 0; i < 3; i++) {
     const wire_op *o = &ops[1 + i];
     const lk_glyph_run_t *r = &c->text_runs[i];
-    CHECK(o->op == GFX_OP_TEXT, "run %d is a text op (got 0x%02x)", i,
+    CHECK(o->op == GFX_OP_TEXT_RUN, "run %d is a text op (got 0x%02x)", i,
           (unsigned)o->op);
-    CHECK(rd_i16(o->body + GFX_OP_TEXT_X_OFF) == r->x,
+    CHECK(rd_i16(o->body + GFX_OP_TEXT_RUN_X_OFF) == r->x,
           "run %d x is the run's pen (%d vs %d)", i,
-          (int)rd_i16(o->body + GFX_OP_TEXT_X_OFF), (int)r->x);
-    CHECK(rd_i16(o->body + GFX_OP_TEXT_Y_OFF) == r->y,
+          (int)rd_i16(o->body + GFX_OP_TEXT_RUN_X_OFF), (int)r->x);
+    CHECK(rd_i16(o->body + GFX_OP_TEXT_RUN_Y_OFF) == r->y,
           "run %d y is the run's pen (%d vs %d)", i,
-          (int)rd_i16(o->body + GFX_OP_TEXT_Y_OFF), (int)r->y);
-    CHECK(rd_u8(o->body + GFX_OP_TEXT_FONT_OFF) == 1u, "run %d font id 1", i);
-    CHECK(rd_u8(o->body + GFX_OP_TEXT_SIZE_OFF) == 24u,
+          (int)rd_i16(o->body + GFX_OP_TEXT_RUN_Y_OFF), (int)r->y);
+    CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_FONT_OFF) == 1u, "run %d font id 1", i);
+    CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_SIZE_OFF) == 24u,
           "run %d size is the run's em (got %u)", i,
-          (unsigned)rd_u8(o->body + GFX_OP_TEXT_SIZE_OFF));
-    CHECK(rd_u8(o->body + GFX_OP_TEXT_SIZE_OFF) != 1u,
+          (unsigned)rd_u8(o->body + GFX_OP_TEXT_RUN_SIZE_OFF));
+    CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_SIZE_OFF) != 1u,
           "run %d size must never be 1: that is the one op the executor DRAWS",
           i);
-    CHECK(rd_u16(o->body + GFX_OP_TEXT_COLOUR_OFF) ==
+    CHECK(rd_u16(o->body + GFX_OP_TEXT_RUN_COLOUR_OFF) ==
               token_colour(c, (uint8_t)LK_TOKEN_TEXT),
           "run %d colour is the text token's 565 word (got 0x%04x)", i,
-          (unsigned)rd_u16(o->body + GFX_OP_TEXT_COLOUR_OFF));
-    CHECK(rd_u8(o->body + GFX_OP_TEXT_LEN_OFF) == 1u,
+          (unsigned)rd_u16(o->body + GFX_OP_TEXT_RUN_COLOUR_OFF));
+    CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_N_OFF) == 1u,
           "run %d carries its own scalar", i);
-    CHECK(memcmp(o->body + GFX_OP_TEXT_PAYLOAD, &k_text[i], 1) == 0,
+    CHECK(memcmp(o->body + GFX_OP_TEXT_RUN_PAYLOAD, &k_text[i], 1) == 0,
           "run %d carries '%c' (got '%c')", i, k_text[i],
-          (char)o->body[GFX_OP_TEXT_PAYLOAD]);
+          (char)o->body[GFX_OP_TEXT_RUN_PAYLOAD]);
   }
 
-  /* (3) THE FRAME IS A COHERENT KDP v2 FRAME with a valid CRC. */
+  /* (3) THE FRAME IS A COHERENT KDP FRAME with a valid CRC. */
   CHECK(ops[n - 1].op == 0x00u, "the last op is END_FRAME");
   CHECK(crc_ok(frame, len), "the CRC is the CRC of the frame's own body");
-  CHECK(rd_u8(frame + 0) == 2u, "KDP v2 header: version");
+  CHECK(rd_u8(frame + 0) == 4u, "the header carries the current version");
   CHECK(rd_u8(frame + 2) == 0u && rd_u8(frame + 3) == 1u,
-        "KDP v2 header: chunk 0 of 1");
+        "the header names chunk 0 of 1");
 
   /* (3b) THE PAIRING SURVIVES A SCALAR THE TABLE DOES NOT CARRY. A run array
    * and a string are not the same length: the layout emits no run for a code
@@ -419,15 +416,15 @@ static void gate_ops(void) {
           n2);
     if (n2 != 4)
       return;
-    CHECK(ops2[1].op == GFX_OP_TEXT && ops2[2].op == GFX_OP_TEXT,
+    CHECK(ops2[1].op == GFX_OP_TEXT_RUN && ops2[2].op == GFX_OP_TEXT_RUN,
           "two text ops for two glyphs");
-    CHECK(ops2[1].body[GFX_OP_TEXT_PAYLOAD] == 'A',
+    CHECK(ops2[1].body[GFX_OP_TEXT_RUN_PAYLOAD] == 'A',
           "the first run carries 'A' (got '%c')",
-          (char)ops2[1].body[GFX_OP_TEXT_PAYLOAD]);
-    CHECK(ops2[2].body[GFX_OP_TEXT_PAYLOAD] == 'L',
+          (char)ops2[1].body[GFX_OP_TEXT_RUN_PAYLOAD]);
+    CHECK(ops2[2].body[GFX_OP_TEXT_RUN_PAYLOAD] == 'L',
           "the second run carries 'L', not the byte the table skipped (got "
           "'%c')",
-          (char)ops2[2].body[GFX_OP_TEXT_PAYLOAD]);
+          (char)ops2[2].body[GFX_OP_TEXT_RUN_PAYLOAD]);
   }
 
   /* (4) THE SEAM'S OWN ACCOUNTING agrees with the frame. */
@@ -513,7 +510,7 @@ static void gate_execute(void) {
     CHECK(r.ops_skipped == 3, "the three runs are refused (got %d skipped)",
           r.ops_skipped);
     CHECK(r.ops_seen == 4, "four content ops seen (got %d)", r.ops_seen);
-    CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT,
+    CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_RUN,
           "the first refusal is the text op (got 0x%02x)",
           (unsigned)r.first_skipped_opcode);
     CHECK(r.first_skipped_reason != 0 &&
@@ -555,48 +552,53 @@ static void gate_execute(void) {
     CHECK(rn == 5, "face + three rotated runs + END_FRAME (got %d)", rn);
     if (rn != 5)
       return;
-    CHECK(count_op(rops, rn, GFX_OP_TEXT_ANGLE) == 3,
-          "every rotated run is a text_angle op (got %d)",
-          count_op(rops, rn, GFX_OP_TEXT_ANGLE));
-    CHECK(count_op(rops, rn, GFX_OP_TEXT) == 0,
-          "and not one of them rides the frozen upright op (got %d)",
-          count_op(rops, rn, GFX_OP_TEXT));
+    /* Wire v4: ONE text op, and a rotated run is that op with a nonzero angle -
+     * so the old "not one rides the upright op" assertion has no meaning and is
+     * replaced by the assertion that CARRIES the same intent: every run states
+     * the angle it means, and the rotated ones state a nonzero one. */
+    CHECK(count_op(rops, rn, GFX_OP_TEXT_RUN) == 3,
+          "every run is the one text op (got %d)",
+          count_op(rops, rn, GFX_OP_TEXT_RUN));
+    for (i = 0; i < 3; i++) {
+      CHECK(rd_i16(rops[1 + i].body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) != 0,
+            "run %d states a NONZERO angle, which is what makes it rotated", i);
+    }
     for (i = 0; i < 3; i++) {
       const wire_op *o = &rops[1 + i];
       const lk_glyph_run_t *r = &ra->text_runs[i];
-      CHECK(o->op == GFX_OP_TEXT_ANGLE, "run %d is text_angle (got 0x%02x)", i,
+      CHECK(o->op == GFX_OP_TEXT_RUN, "run %d is text_angle (got 0x%02x)", i,
             (unsigned)o->op);
-      CHECK(o->payload == (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + 1u,
+      CHECK(o->payload == (size_t)GFX_OP_TEXT_RUN_PAYLOAD + 1u,
             "run %d is eleven fixed bytes plus its one UTF-8 byte (got %u)", i,
             (unsigned)o->payload);
-      CHECK(rd_i16(o->body + GFX_OP_TEXT_ANGLE_X_OFF) == r->x &&
-                rd_i16(o->body + GFX_OP_TEXT_ANGLE_Y_OFF) == r->y,
+      CHECK(rd_i16(o->body + GFX_OP_TEXT_RUN_X_OFF) == r->x &&
+                rd_i16(o->body + GFX_OP_TEXT_RUN_Y_OFF) == r->y,
             "run %d carries the run's own pen (%d,%d vs %d,%d)", i,
-            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_X_OFF),
-            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_Y_OFF), (int)r->x,
+            (int)rd_i16(o->body + GFX_OP_TEXT_RUN_X_OFF),
+            (int)rd_i16(o->body + GFX_OP_TEXT_RUN_Y_OFF), (int)r->x,
             (int)r->y);
-      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_FONT_OFF) == 1u,
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_FONT_OFF) == 1u,
             "run %d font id 1", i);
-      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_SIZE_OFF) == 20u,
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_SIZE_OFF) == 20u,
             "run %d size is the run's em (got %u)", i,
-            (unsigned)rd_u8(o->body + GFX_OP_TEXT_ANGLE_SIZE_OFF));
-      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_SIZE_OFF) != 1u,
+            (unsigned)rd_u8(o->body + GFX_OP_TEXT_RUN_SIZE_OFF));
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_SIZE_OFF) != 1u,
             "run %d size must never be 1: the op is refused for the VERB, and "
             "a size of 1 would confuse that with the upright rule",
             i);
-      CHECK(rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) ==
+      CHECK(rd_i16(o->body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) ==
                 (int16_t)r->angle_bam16,
             "run %d carries the run's own BAM16 angle (got %d, run has %d)", i,
-            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF),
+            (int)rd_i16(o->body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF),
             (int)r->angle_bam16);
-      CHECK(rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) == 8192,
+      CHECK(rd_i16(o->body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) == 8192,
             "and the angle on the wire is the 8192 the draw asked for (got %d)",
-            (int)rd_i16(o->body + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF));
-      CHECK(rd_u16(o->body + GFX_OP_TEXT_ANGLE_COLOUR_OFF) ==
+            (int)rd_i16(o->body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF));
+      CHECK(rd_u16(o->body + GFX_OP_TEXT_RUN_COLOUR_OFF) ==
                 token_colour(ra, (uint8_t)LK_TOKEN_TEXT),
             "run %d colour is the text token's 565 word (got 0x%04x)", i,
-            (unsigned)rd_u16(o->body + GFX_OP_TEXT_ANGLE_COLOUR_OFF));
-      CHECK(rd_u8(o->body + GFX_OP_TEXT_ANGLE_N_OFF) == 1u,
+            (unsigned)rd_u16(o->body + GFX_OP_TEXT_RUN_COLOUR_OFF));
+      CHECK(rd_u8(o->body + GFX_OP_TEXT_RUN_N_OFF) == 1u,
             "run %d carries its own scalar", i);
     }
     CHECK(crc_ok(rf, rlen), "the rotated frame's CRC is its own body's");
@@ -620,7 +622,7 @@ static void gate_execute(void) {
       CHECK(r.ops_skipped == 3,
             "ops_skipped grew by the ROTATED run count (got %d)",
             r.ops_skipped);
-      CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_ANGLE,
+      CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_RUN,
             "the first refusal is text_angle (got 0x%02x)",
             (unsigned)r.first_skipped_opcode);
       CHECK(r.first_skipped_reason != 0 &&
@@ -666,8 +668,8 @@ static void gate_face(void) {
   n = decode(frame, len, ops, 64);
   CHECK(count_op(ops, n, GFX_OP_FONT_FACE) == 1,
         "one face per segment (got %d)", count_op(ops, n, GFX_OP_FONT_FACE));
-  CHECK(count_op(ops, n, GFX_OP_TEXT) == 2, "two runs (got %d)",
-        count_op(ops, n, GFX_OP_TEXT));
+  CHECK(count_op(ops, n, GFX_OP_TEXT_RUN) == 2, "two runs (got %d)",
+        count_op(ops, n, GFX_OP_TEXT_RUN));
 
   /* The face's declaration is IDEMPOTENT IN THE PIN'S STORE: twelve executions
    * of the same frame must keep succeeding, not fill GFX_RES_FACES (8) and
@@ -678,10 +680,10 @@ static void gate_face(void) {
     gfx_exec_result r = gfx_exec_frame_res(&copy, &g_store, frame, len);
     CHECK(r.ops_drawn == 1, "execution %d: the face draws (got %d)", i,
           r.ops_drawn);
-    CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT,
+    CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_RUN,
           "execution %d: the refusal is still the size rule (got 0x%02x)", i,
           (unsigned)r.first_skipped_opcode);
-    if (r.ops_drawn == 1 && r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT)
+    if (r.ops_drawn == 1 && r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_RUN)
       drew += 1;
   }
   CHECK(drew == 12, "twelve re-declarations of font 1 reuse its slot (got %d)",
@@ -753,11 +755,11 @@ static void gate_face(void) {
           "the second declares it once MORE — per segment, not per frame "
           "(got %d)",
           count_op(o2, n2, GFX_OP_FONT_FACE));
-    CHECK(count_op(o1, n1, GFX_OP_TEXT) == 2 && count_op(o2, n2, GFX_OP_TEXT) == 2,
+    CHECK(count_op(o1, n1, GFX_OP_TEXT_RUN) == 2 && count_op(o2, n2, GFX_OP_TEXT_RUN) == 2,
           "two upright runs in each segment (%d and %d)",
-          count_op(o1, n1, GFX_OP_TEXT), count_op(o2, n2, GFX_OP_TEXT));
-    CHECK(rd_u8(seg1 + 0) == 2u && rd_u8(seg2 + 0) == 2u,
-          "both are KDP v2 frames");
+          count_op(o1, n1, GFX_OP_TEXT_RUN), count_op(o2, n2, GFX_OP_TEXT_RUN));
+    CHECK(rd_u8(seg1 + 0) == 4u && rd_u8(seg2 + 0) == 4u,
+          "both carry the current wire version");
     CHECK(rd_u8(seg1 + 1) != rd_u8(seg2 + 1),
           "and two DIFFERENT segments, not one read twice (frame_seq %u vs %u)",
           (unsigned)rd_u8(seg1 + 1), (unsigned)rd_u8(seg2 + 1));
@@ -779,7 +781,7 @@ static void gate_losses(void) {
     return;
 
   /* (1) A ROTATED RUN IS EMITTED, NOT LOST. This is the HOME shape: the status
-   * band draws its one line TANGENTIALLY through lk_status_band_pen, so every
+   * band draws its one line TANGENTIALLY, so every
    * run of it carries a non-zero angle. Before 0xC2 that line was a named gap
    * and this counter carried it; now it is one text_angle op per run behind one
    * face, and the loss counter stays at zero — rotation is not a loss any more,
@@ -804,12 +806,13 @@ static void gate_losses(void) {
       if (n == 5) {
         CHECK(ops[0].op == (uint8_t)GFX_OP_FONT_FACE,
               "the face is still first (got 0x%02x)", (unsigned)ops[0].op);
-        CHECK(count_op(ops, n, GFX_OP_TEXT_ANGLE) == 3,
-              "all three rotated runs are on the wire as 0xC2 (got %d)",
-              count_op(ops, n, GFX_OP_TEXT_ANGLE));
-        CHECK(count_op(ops, n, GFX_OP_TEXT) == 0,
-              "and none rides the frozen upright op (got %d)",
-              count_op(ops, n, GFX_OP_TEXT));
+        CHECK(count_op(ops, n, GFX_OP_TEXT_RUN) == 3,
+              "all three rotated runs ride the one text op (got %d)",
+              count_op(ops, n, GFX_OP_TEXT_RUN));
+        for (i = 0; i < 3; i++) {
+          CHECK(rd_i16(ops[1 + i].body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) != 0,
+                "run %d keeps its own angle on the wire", i);
+        }
         CHECK(crc_ok(frame, len), "the rotated frame's CRC is valid");
       }
     }
@@ -857,14 +860,17 @@ static void gate_losses(void) {
     int n = decode(frame, len, ops, 160);
     CHECK(n > 0, "the frame decodes after the drops (got %d)", n);
     CHECK(crc_ok(frame, len), "the CRC is valid after the drops");
-    CHECK(count_op(ops, n, GFX_OP_TEXT) == (int)st.ops,
+    CHECK(count_op(ops, n, GFX_OP_TEXT_RUN) == (int)st.ops,
           "the ops in the frame are the ops the counter counted (%d vs %u)",
-          count_op(ops, n, GFX_OP_TEXT), (unsigned)st.ops);
+          count_op(ops, n, GFX_OP_TEXT_RUN), (unsigned)st.ops);
     CHECK(count_op(ops, n, GFX_OP_FONT_FACE) == 1,
           "one face, even when runs were dropped");
-    CHECK(count_op(ops, n, GFX_OP_TEXT_ANGLE) == 0,
-          "and no rotated op leaked into an upright draw (got %d)",
-          count_op(ops, n, GFX_OP_TEXT_ANGLE));
+    for (i = 0; i < n; i++) {
+      if (ops[i].op != GFX_OP_TEXT_RUN)
+        continue;
+      CHECK(rd_i16(ops[i].body + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF) == 0,
+            "an upright draw states angle 0 (op %d)", i);
+    }
     /* Nothing in it draws: the losses cannot move a pixel either way. */
     {
       uint64_t before = work_hash(c->work);
@@ -940,7 +946,7 @@ static void gate_segment(void) {
           "the face precedes the first text op (got 0x%02x)",
           (unsigned)ops[1].op);
     CHECK(count_op(ops, n, GFX_OP_FONT_FACE) == 1, "and there is one of it");
-    CHECK(count_op(ops, n, GFX_OP_TEXT) == 2, "two upright runs");
+    CHECK(count_op(ops, n, GFX_OP_TEXT_RUN) == 2, "two upright runs");
   }
 
   /* AND THE TEXT OPS IN IT PAINT NOTHING: the same mixed frame executed into a

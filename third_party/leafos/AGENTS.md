@@ -77,40 +77,80 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
 scripts/gate.sh                           # the C gate — configure, clean build, ctest, then the node suite (its own summary is where the design-golden skip count comes from; docs/SCREEN.md, 'The design-goldens switch'); its header says why never by hand
-node scripts/release.mjs --tag vX.Y.Z     # the RELEASE: rebuild, tree check, dist commit, local name,
-                                          # pin, pin commit, move tag — then five proofs. It never pushes.
+node scripts/release.mjs --tag vX.Y.Z --dry-run   # the REHEARSAL: rebuild, tree check, BOTH pins
+                                          # derived and checked against the artefact, the determinism
+                                          # row, then the git argv PRINTED. It commits, tags and
+                                          # pushes nothing, and it says it did not run the gate.
 ```
 
 `node scripts/build-leafos-wasm.mjs` is not missing from that list: it is step 1
-of the release (`node scripts/release.mjs --help` prints the six).
+of both the workflow and the rehearsal (`node scripts/release.mjs --help` prints
+the six).
 
-**The release is one command because its order IS the correctness argument, and
-typing it by hand produced a pin that named a commit which did not hold the
-bytes.** `scripts/publish-pin.mjs` derives `sourceCommit` from
-`git rev-parse HEAD`, so it must run ON the dist commit — the commit that holds
-`dist/leafos-core.wasm` — and run one command later it stamps a pin for a module
-no commit contains, which the consumer dereferences and rejects. The tag made
-before that derivation is only a LOCAL NAME: step 6 moves it to the pin commit,
-while it is still unpublished, because consumers clone AT THE TAG and must read
-a pin that hashes the wasm in that same tree. `sourceCommit` still names the
-dist commit (the tag's parent), and `scripts/check-release-tag.mjs` proves the
-published ref against that contract. So the command refuses a tree that is not
-the commit it will name (anything dirty except the artefact it just rebuilt and
-the pin it is about to write, listed by path), refuses a tag that already exists,
-and refuses to commit a pin that does not dereference to the bytes it hashes.
-`tests/leafos-release.test.mjs` drives every one of those refusals in a scratch
-repository.
+**The RELEASE is `.github/workflows/release.yml`, and the rehearsal trains on
+it.** Dispatch it with `gh workflow run release.yml -f tag=vX.Y.Z`. CI's clang
+builds the bytes that actually ship (a local build differs in size — measured),
+which is why the publisher cannot be a laptop command: the workflow rebuilds,
+runs the determinism row, writes both pins, commits the artefact and the pins as
+ONE commit, tags that commit, runs the gate after the tag, publishes the asset
+with a signed provenance attestation, and dispatches the consumers.
+`node scripts/release.mjs --tag vX.Y.Z` (without `--dry-run`) runs that same
+spine locally and stops before pushing; `--dry-run` is the mode that cannot burn
+a tag, and it is the point of the file. There is ONE release implementation and
+one rehearsal of it — two publishers with one definition each is how this lane
+once took six dispatches to publish a release, five of them failing on the same
+fault, where one copy of a definition had drifted.
 
-**The gate cannot be green until the pin commit exists**, which is why the
-release does not run it: until step 6 commits the new pin, the pin on disk still
-names the previous release, so `tests/leafos-pin.test.mjs` is red across the two
-commits the release makes. Run `scripts/gate.sh --clean-first` and `npm test`
-over what it committed — the five proofs it printed are the evidence for the
-dist commits themselves.
+**The release is one commit and one tag because its order IS the correctness
+argument, and typing it by hand produced a pin that named a commit which did not
+hold the bytes.** The pin states `(tag, wasmSha256, wasmBytes)`; the commit is
+derived from the tag by `scripts/pin-identity.mjs` when a consumer needs it. It
+used to also carry `sourceCommit: git rev-parse HEAD`, and that field is why a
+release took two commits and then MOVED the tag: a manifest cannot name the
+commit it is committed in, so the wasm went in first, the pin was derived ON it,
+the pin was committed second, and the tag was re-pointed onto that second commit.
+Moving a published ref is a force-push, which this workspace refuses — so the
+field was redundant with the tag it already carried, and it is gone for new pins.
+Legacy pins keep it and stay checkable. The host pin is derived from the core pin
+and inherits its tag, so `scripts/publish-pin.mjs` writes BOTH in one call: a
+second command run by hand left the host pin naming the previous release while
+the core pin had already moved.
 
-**Publishing stays the owner's** (§4). The release prints the push command and
-the website lane's copy commands and runs neither; the website is a separate
-lane.
+What that buys: the wasm and the manifests that describe it are ONE commit, the
+tag is created once on that commit and never moved, and the release therefore
+cannot produce a tag whose tree holds another release's pin. The command refuses
+a tree that is not the commit it will tag (anything dirty except the three files
+the release itself writes, listed by path), refuses a tag that already exists,
+refuses a pin that still carries `sourceCommit`, and refuses a pin whose digest
+is not the artefact's. `scripts/check-release-tag.mjs` proves a PUBLISHED tag
+against the same contract, and `tests/leafos-release.test.mjs` drives every one
+of those refusals in a scratch repository.
+
+Distribution is not this repository's job any more: `.github/workflows/release.yml`
+publishes the wasm as a release ASSET on the immutable tag and attests it with
+`actions/attest-build-provenance`, so "which commit produced these bytes" is
+signed by the platform instead of typed into JSON. Consumers verify with
+`gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
+`tests/release/release-parity.test.mjs` asserts the workflow still contains the
+spine the rehearsal mirrors — `scripts/publish-pin.mjs`, the commit of the
+artefact and BOTH pin files, the annotated tag and its push,
+`scripts/check-release-tag.mjs`, and `gh release create` — by parsing the `run:`
+blocks, so it reads the COMMANDS and not the step headings.
+
+**The gate cannot be green until the pin commit exists**, which is why neither
+the workflow nor the rehearsal runs it before the tag: until the release commit
+exists, the pin on disk names a tag that does not exist yet, so
+`tests/leafos-pin.test.mjs` is red by construction — it dereferences the released
+commit through the pin's own tag. The workflow therefore runs `./scripts/gate.sh`
+AFTER the tag, over the commit that actually shipped; the rehearsal does not run
+it at all, and prints that it did not, naming the rows that are tag-blocked
+rather than reporting coverage it does not have. Afterwards, run
+`scripts/gate.sh --clean-first` and `npm test` over what the release committed —
+the proofs it printed are the evidence for the tagged commit itself.
+
+**Publishing stays the owner's** (§4). The rehearsal prints the push command and
+the website lane's copy commands and runs neither; the workflow pushes only when
+the owner dispatches it. The website is a separate lane.
 
 The wasm artefact must stay freestanding with **zero imports** — the artefact
 lane (`tests/artifact/leafos-wasm.test.mjs`) asserts it — because it is dropped

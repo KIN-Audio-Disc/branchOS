@@ -104,6 +104,145 @@ LK_WASM_EXPORT uint32_t lk_wasm_sketch(void);
 LK_WASM_EXPORT int32_t lk_wasm_sketch_len(void);
 LK_WASM_EXPORT int32_t lk_wasm_sketch_seq(void);
 
+/* Scalar sketch IN (the import spike): i32-only doors onto the SAME verbs in
+ * leafos_sketch.h, for a guest whose only host calls are these three imports.
+ * No struct or pointer crosses the ABI — the bridge clamps each i32 to the
+ * wire's u8 / i16 / u16 field. Each returns GFX_OP_OK (0), or GFX_OP_BAD_ARG
+ * before lk_wasm_init; the frame the calls drew is read back above. */
+LK_WASM_EXPORT int32_t lk_wasm_fill(int32_t r, int32_t g, int32_t b,
+                                    int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_box(int32_t x, int32_t y, int32_t w,
+                                   int32_t h);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_flush(void);
+
+/* ── THE SHIPPED SCALAR SKETCH IMPORT SURFACE ──────────────────────────────
+ * Every entry below is i32 in / i32 out (one u32 pointer or colour word where
+ * the payload needs it) and calls the SAME leafos_sketch.h verb. Nothing here
+ * owns style, mode, colour conversion or a writer: the core's sketch region
+ * is the only p5 state. The bridge clamps i32 to the wire's u8/i16/u16 before
+ * the call, so a second narrowing rule never appears in a guest.
+ *
+ * Blob verbs take (ptr, len) naming the CORE SCRATCH below, never a guest
+ * address: the Node host copies the guest bytes there first. The same scratch
+ * takes the capture door that reopens the stream at seq 0 for a frame. Shape
+ * accumulation uses its own fixed region, so a half-emitted polygon cannot
+ * overwrite a text run still sitting in the scratch.
+ */
+LK_WASM_EXPORT uint32_t lk_wasm_sketch_scratch_ptr(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_scratch_cap(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_capture_set(uint32_t ptr, int32_t len);
+/* The recorder has its OWN buffer, not the blob scratch: a resourceChunk that
+ * stages 6 bytes there would otherwise overwrite the first segment's header.
+ * Readback covers every [u16 length][wire frame] record, not just the last
+ * segment; a sticky overflow refuses a partial copy. */
+LK_WASM_EXPORT uint32_t lk_wasm_sketch_capture_ptr(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_capture_cap(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_capture_len(void);
+LK_WASM_EXPORT int32_t lk_wasm_sketch_capture_overflow(void);
+
+/* Style setters are state-only; color returns packed RGBA (r | g<<8 | b<<16 |
+ * a<<24) after the core's HSB/HSL conversion. push/pop save the same style
+ * the pen saves, so no guest-side diff stack can disagree with the wire. */
+LK_WASM_EXPORT uint32_t lk_wasm_sketch_color(int32_t r, int32_t g, int32_t b,
+                                             int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_rect_mode(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_ellipse_mode(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_image_mode(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_colour_mode(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_text_font(int32_t font);
+LK_WASM_EXPORT int32_t lk_wasm_text_size(int32_t size);
+LK_WASM_EXPORT int32_t lk_wasm_text_align(int32_t align);
+LK_WASM_EXPORT int32_t lk_wasm_text_slot(int32_t slot);
+LK_WASM_EXPORT int32_t lk_wasm_tint(int32_t r, int32_t g, int32_t b,
+                                    int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_push(void);
+LK_WASM_EXPORT int32_t lk_wasm_pop(void);
+
+/* Pen verbs. The byte-exact RGBA verbs carry their ink; line/point/outline
+ * use the wire's own exact-ink ops, not a lossy RGB565 mirror. */
+LK_WASM_EXPORT int32_t lk_wasm_no_fill(void);
+LK_WASM_EXPORT int32_t lk_wasm_stroke(int32_t r, int32_t g, int32_t b,
+                                      int32_t a, int32_t weight);
+LK_WASM_EXPORT int32_t lk_wasm_no_stroke(void);
+LK_WASM_EXPORT int32_t lk_wasm_ring(int32_t cx, int32_t cy, int32_t r);
+LK_WASM_EXPORT int32_t lk_wasm_arc(int32_t cx, int32_t cy, int32_t r,
+                                   int32_t a0, int32_t a1);
+LK_WASM_EXPORT int32_t lk_wasm_arc_p5(int32_t cx, int32_t cy, int32_t w,
+                                      int32_t h, int32_t a0, int32_t a1);
+LK_WASM_EXPORT int32_t lk_wasm_ellipse(int32_t cx, int32_t cy, int32_t rx,
+                                       int32_t ry);
+LK_WASM_EXPORT int32_t lk_wasm_circle_d(int32_t cx, int32_t cy, int32_t d);
+LK_WASM_EXPORT int32_t lk_wasm_rect(int32_t x, int32_t y, int32_t w,
+                                    int32_t h, int32_t radius);
+LK_WASM_EXPORT int32_t lk_wasm_line(int32_t x0, int32_t y0, int32_t x1,
+                                    int32_t y1);
+LK_WASM_EXPORT int32_t lk_wasm_triangle(int32_t x0, int32_t y0,
+                                        int32_t x1, int32_t y1,
+                                        int32_t x2, int32_t y2);
+LK_WASM_EXPORT int32_t lk_wasm_background(int32_t r, int32_t g, int32_t b,
+                                          int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_line_rgba(int32_t x0, int32_t y0,
+                                         int32_t x1, int32_t y1,
+                                         int32_t r, int32_t g, int32_t b,
+                                         int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_point(int32_t x, int32_t y,
+                                     int32_t r, int32_t g, int32_t b,
+                                     int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_rect_outline(int32_t x, int32_t y,
+                                            int32_t w, int32_t h,
+                                            int32_t t,
+                                            int32_t r, int32_t g,
+                                            int32_t b, int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
+                                        int32_t x, int32_t y,
+                                        int32_t w, int32_t h,
+                                        int32_t stride, int32_t n,
+                                        int32_t r, int32_t g,
+                                        int32_t b, int32_t a);
+
+/* Text, resources and shapes. Blob verbs name scratch bytes; the scalar
+ * text_run doors emit the generated text op without forcing a face
+ * declaration, which is what the page-facing p5 text() contract needs. */
+LK_WASM_EXPORT int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len,
+                                       int32_t x, int32_t y, int32_t size,
+                                       int32_t n, int32_t angle,
+                                       int32_t colour);
+LK_WASM_EXPORT int32_t lk_wasm_font_face(uint32_t ptr, int32_t len,
+                                         int32_t font, int32_t flags,
+                                         int32_t weight, int32_t fallback);
+LK_WASM_EXPORT int32_t lk_wasm_text_run(uint32_t ptr, int32_t len,
+                                        int32_t x, int32_t y, int32_t size,
+                                        int32_t font, int32_t colour);
+LK_WASM_EXPORT int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len,
+                                              int32_t x, int32_t y,
+                                              int32_t size, int32_t font,
+                                              int32_t colour, int32_t angle);
+LK_WASM_EXPORT int32_t lk_wasm_res_declare(int32_t res, int32_t kind,
+                                           int32_t lod, int32_t w,
+                                           int32_t h, int32_t fmt,
+                                           uint32_t bytes);
+LK_WASM_EXPORT int32_t lk_wasm_res_chunk(uint32_t ptr, int32_t len,
+                                         int32_t res, uint32_t offset);
+LK_WASM_EXPORT int32_t lk_wasm_res_commit(int32_t res, uint32_t crc32);
+LK_WASM_EXPORT int32_t lk_wasm_res_evict(int32_t res);
+LK_WASM_EXPORT int32_t lk_wasm_shape_begin(void);
+LK_WASM_EXPORT int32_t lk_wasm_shape_vertex(int32_t x, int32_t y);
+LK_WASM_EXPORT int32_t lk_wasm_shape_end(int32_t kind);
+
+/* Image doors: sprite/image_scaled are the committed-resource verbs;
+ * blit is the legacy exact-resource op the six capture-derived pages emit.
+ * All three transport scalars only, and share the sketch's one writer. */
+LK_WASM_EXPORT int32_t lk_wasm_sprite(int32_t res, int32_t x, int32_t y,
+                                      int32_t w, int32_t h,
+                                      int32_t angle, int32_t flags,
+                                      int32_t dither, int32_t alpha);
+LK_WASM_EXPORT int32_t lk_wasm_image_scaled(int32_t res, int32_t x,
+                                            int32_t y, int32_t w,
+                                            int32_t h, int32_t flags,
+                                            int32_t dither, int32_t alpha);
+LK_WASM_EXPORT int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y,
+                                    int32_t w, int32_t h, int32_t alpha);
+
 /* Ops IN: replay a host-written AS segment stream through the ONE gyrfalcon
  * rasteriser. `ptr` is a byte offset into this module's linear memory and
  * `len` is the exact stream length; the framing is the same
@@ -134,6 +273,29 @@ LK_WASM_EXPORT int32_t lk_wasm_tick_index(void);
 LK_WASM_EXPORT int32_t lk_wasm_playing(void);
 LK_WASM_EXPORT int32_t lk_wasm_selection(void);
 LK_WASM_EXPORT int32_t lk_wasm_screen(void);
+
+/* Phase 3a navigation fact readback: one HIT or SCROLL fact per input event,
+ * owned by the core (not a guest-side buffer). Fields, all i32 answers:
+ *   0  sequence (u16, wraps)
+ *   1  hit kind (0 none / 1 ring sector / 2 wedge / 3 medallion)
+ *   2  sector (0 when the hit was a wedge)
+ *   3  action id (0 when the hit was a sector)
+ *   4  zone (KESTREL_ZONE_*)
+ *   5  target (page id or KESTREL_LINK_POP)
+ *   6  hit angle, BAM16 (clock frame)
+ *   7  scroll steps (signed, last rotate / wheel delta)
+ *   8  scroll tick (u32 tick index that delta was recorded on)
+ * An unknown field answers -1. Before lk_wasm_init every field answers 0.
+ * The record is session state and never enters the 46-byte save blob. */
+LK_WASM_EXPORT int32_t lk_wasm_nav_event(int32_t field);
+
+/* Motion shim (nautilus/nt_motion.h): one pure Q16 sample. The guest owns the
+ * tween's elapsed time; the core owns no extra state and this call changes
+ * nothing. Curves: 0 linear, 1 smoothstep; unknown curves answer linear. */
+LK_WASM_EXPORT int32_t lk_wasm_motion_ease(int32_t from_q16, int32_t to_q16,
+                                            int32_t elapsed, int32_t duration,
+                                            int32_t curve);
+
 LK_WASM_EXPORT void lk_wasm_menu_polar(int32_t on);
 
 /* ── State readback (v0.7.0): the read side of verbs that had no way back ──
@@ -577,6 +739,63 @@ LK_WASM_EXPORT int32_t lk_wasm_media_duration(void);
 LK_WASM_EXPORT int32_t lk_wasm_media_position(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_pct(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
+
+/* ── THE STATE CHANNEL (leafos_core.h, src/state.c) ───────────────────────
+ *
+ * The core emits its own state as the pin's `state_core` TLV record (0xC9),
+ * frame-locked and rebuilt in every tick, so a consumer no longer hand-mirrors
+ * a byte block of lk_core's fields. The bytes are the pin's wire record —
+ * repeated (id u8, width u8, value[width]) — in a LANE: opcode, payload
+ * length, record. `state_host` (0xCB) is the SHELL's record in the same shape
+ * and sits at the core lane's tail, so a reader walks two lanes and skips any
+ * id it does not know by that id's declared width.
+ *
+ * `lk_wasm_state_ptr` is a linear-memory offset (the arena-carved channel) and
+ * `lk_wasm_state_len` is what is PRESENT in this tick: the core lane alone,
+ * plus the shell's only after lk_wasm_state_host below. A tick rebuilds the
+ * core lane and takes the shell's away, so a record never outlives the state
+ * it describes — the shell appends once per tick, after the tick. */
+LK_WASM_EXPORT uint32_t lk_wasm_state_ptr(void);
+LK_WASM_EXPORT int32_t lk_wasm_state_len(void);
+/* The TAIL OFFSET: the core lane's own byte count, and the boundary the
+ * shell's append cannot cross. 0 = no core lane (before init). */
+LK_WASM_EXPORT int32_t lk_wasm_state_core_len(void);
+/* THE SHELL'S APPEND: `ptr`/`len` name the shell's state_host TLV record in
+ * linear memory (payload only — no opcode, no length byte; this writes both)
+ * and it is copied to the core lane's tail. Returns the total present length,
+ * or by name: LK_STATE_REFUSED (no core, no core lane, or a ptr inside the
+ * channel), LK_STATE_MALFORMED (not a well-formed walk) and LK_STATE_FULL
+ * (255 B cap or the region — refused, never truncated). */
+LK_WASM_EXPORT int32_t lk_wasm_state_host(uint32_t ptr, int32_t len);
+
+/* ── The transport verbs a sketch could not reach (v0.28.0) ─────────────────
+ *
+ * The pages could only move the transport by synthesising a pointer tap with
+ * no address, which the core routes BY SCREEN: correct on PLAYING, REFUSED
+ * everywhere else. These name the same verbs the gesture path calls (raw 0 /
+ * -1 results, the core's own return contracts), so a sketch owns the transport
+ * wherever it draws. None draws a pixel and none allocates.
+ *
+ * `lk_wasm_queue_index` / _track / _release answer -1 with no queue entry
+ * under the cursor; `_next` / `_prev` answer 0 when the entry moved and -1
+ * when it could not (repeat OFF at an edge — the entry that was playing keeps
+ * playing, and the core has already armed its refusal); `_set_repeat` IGNORES
+ * a mode outside OFF/ALL/ONE, so a host reads `_repeat` back rather than
+ * assuming. `lk_wasm_seek_take` hands the USER's scrub back exactly once (0..255
+ * is a real seek, so -1 alone means nothing is pending) and
+ * `lk_wasm_toggle_play` flips the transport with no screen in the way, answering
+ * the state it left (1 playing, 0 paused, -1 before init). */
+LK_WASM_EXPORT int32_t lk_wasm_queue_count(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_index(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_track(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_release(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_next(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_prev(void);
+LK_WASM_EXPORT int32_t lk_wasm_queue_repeat(void);
+LK_WASM_EXPORT void lk_wasm_queue_set_repeat(int32_t mode);
+LK_WASM_EXPORT int32_t lk_wasm_playing_scrub(void);
+LK_WASM_EXPORT int32_t lk_wasm_seek_take(void);
+LK_WASM_EXPORT int32_t lk_wasm_toggle_play(void);
 
 /* ── PLAYING liked state (v0.13.0) ────────────────────────────────────────
  * The read side of the bottom-hold "like" (input.c lk_pointer_hold): one bit

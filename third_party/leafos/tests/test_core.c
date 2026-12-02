@@ -252,7 +252,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
  *
  * RE-PINNED 2026-11-10 FOR THE BATTERY'S QUARTER ARC, and only to_library. The
  * band's SECOND arc — the battery, 12 o'clock counter-clockwise, a quarter
- * turn, layout.c lk_layer_ind — was unconditional, so a row declaring
+ * turn, drawn by the retired C indicator — was unconditional, so a row declaring
  * LK_ARC_NONE still carried a 90.00-degree arc at r 117 even after af63570
  * removed the 90.35-degree volume one (WITH NO BATTERY SAMPLE, which is what
  * the browser has: no LK_EV_POWER, so the level is UNKNOWN and the hollow
@@ -3620,8 +3620,7 @@ int main(int argc, char **argv) {
   /* ── ONE medallion on every screen (LK_MEDALLION_R = 88) ───────────────
    * The contract (leafos_core.h: the medallion block): a single constant
    * defines the clipped draw area; the ring's inner radius equals it; the
-   * the back sector owns 12 o'clock on every non-HOME screen; and prims painted
-   * inside it are clipped to the circle (draw.c lk_medallion_inside). */
+   * the back sector owns 12 o'clock on every non-HOME screen. */
   {
     static uint8_t m1[LK_CORE_ARENA_BYTES];
     static uint8_t m3[LK_CORE_ARENA_BYTES];
@@ -3638,32 +3637,6 @@ int main(int argc, char **argv) {
             "the PLAYING hit-test radius IS the medallion radius");
       CHECK(LK_PLAYING_COVER_R == LK_MEDALLION_R,
             "the PLAYING art radius IS the medallion radius");
-      /* (2) No sector band starts inside it: BASE off the clear plane, fill
-       * every sector, and require every painted pixel outside 52. */
-      {
-        lk_radial_t r;
-        int x, y, inside = 0, painted = 0;
-        lk_tokens_bg_set(c, 64, 64, 64, 255);
-        lk_radial_init(&r, 8);
-        c_dirty_reset(&c->cc);
-        c_clear(&c->cc, (lk_rgba){0u, 0u, 0u, 255u});
-        (void)lk_radial_fill_sectors(c, &r, -1, 255);
-        for (y = 0; y < LK_COLOR_H; y++) {
-          for (x = 0; x < LK_COLOR_W; x++) {
-            const uint8_t *p =
-                &c->cc.work[((size_t)y * LK_COLOR_STRIDE + (size_t)x) * 3u];
-            int dx = x - LK_RADIAL_CX, dy = y - LK_RADIAL_CY;
-            if (p[0] == 0u && p[1] == 0u && p[2] == 0u)
-              continue;
-            painted += 1;
-            if (dx * dx + dy * dy <= LK_MEDALLION_R * LK_MEDALLION_R)
-              inside += 1;
-          }
-        }
-        CHECK(painted > 0, "the sector fill paints");
-        CHECK(inside == 0, "no sector pixel starts inside the medallion");
-        printf("MEDALLION ring painted=%d inside=%d\n", painted, inside);
-      }
       /* (3) The medallion swallows input on all three screens: a pointer
        * the medallion swallows r < 88 on the medallion screen (kestrel's
        * own rule), the grid covers the centre on BROWSE, and HOME's centre

@@ -27,9 +27,10 @@ that executes is the host adapter in §7.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `include/leafos/leafos_core.h`         | the only public core surface (+ `leafos_core_events.h`, `leafos_core_registry.h`)                 |
 | `src/`                          | tick, input, prng, registry, screens, layers, transition, ease_q16, draw, save, cost, wasm_bridge |
+| `src/playback.c`                | the transport state machine: `playing`, the entry step, the seek nudge, the media timeline (`src/playback.h`) |
 | `host/sim_input.h`              | header-only host shim: browser + IQS7222C input maps, seam unwrap                                 |
 | `tests/`                        | `scenes_core.c` + `test_core.c` — the 12-scene determinism runner                                 |
-| `tools/kin-emu-core/`           | lookable dump host (`--ppm` / `--ansi`)                                                           |
+| `tools/kin-emu-core/`           | lookable dump host + `--repl` driver (`--ppm` / `--ansi` / `--repl`)                              |
 | `gyrfalcon/include/leafos_gfx.h`       | the 1-bit draw API (`lk_paint`, `lk_canvas`, `gfx_stats`)                                         |
 | `gyrfalcon/include/leafos_gfx_color.h` | the V1 colour API (RGB888 working buffer → RGB222 frame)                                          |
 | `gyrfalcon/src/`                       | canvas, color, color_dither, paint, line, rect, disc, ring, bitmap, font_6x8, text, hash, support |
@@ -70,7 +71,9 @@ and the state readers. The wasm module exports a minimal subset, declared in
 `CMakeLists.txt` (`LEAFOS_WASM_EXPORTS`): tick/input in;
 framebuffer/cost/state out; the C wheel (`lk_wasm_wheel_*`) and the HOME pie's
 absolute selection (`lk_wasm_radial_select`, v0.9.0) beside its grid-step input
-(`lk_wasm_radial_steps`, kept for the wheel's click cadence); the glyph-run text
+(`lk_wasm_radial_steps`, kept for the wheel's click cadence). Those radial host
+exports survive the C-page retirement: AS World owns the shipped picture, and
+the wasm bridge keeps the radial host API. The glyph-run text
 wire
 (`lk_wasm_text_*` / `lk_wasm_atlas_bind`); colour-scene + save/load for the
 parity gate. v0.7.0 adds the state readbacks the dashboard needs — token_get,
@@ -154,6 +157,16 @@ into the core.
   control (`lk_screen_back`), never a gesture. `P` / `1` / `2` / `M` in the page
   map onto the transport and the screen requests. Hold timing is counted in
   ticks (`LK_EV_TICK_HOLD`), matching `lk_iqs_hold`.
+- **The transport** is four facts and no enum — the `playing` byte, the queue
+  cursor, the media timeline (duration + position, from which the seek follows)
+  and the scrub window — owned by `src/playback.c`; `src/input.c` only routes a
+  gesture to one of its verbs. NEXT/PREV step the queue cursor and step the
+  RELEASE when the cursor cannot move; a FF/REWIND hold nudges the seek and arms
+  the scrub window; `lk_media_set` is the element's clock coming in and
+  `lk_wasm_seek` the tab's normalised position going out. There is no ENDED
+  state: nothing in the core advances on position reaching duration, so a host
+  that plays a track to its end leaves the cursor parked until a gesture moves
+  it.
 
 The HOME pie menu and the rotation/tap/long-press meanings are **live**; the
 other three layer bodies still paint nothing (§9).
@@ -172,13 +185,15 @@ other three layer bodies still paint nothing (§9).
 
 Claims that were aspirational, kept here so they are not mistaken for code:
 
-- **The remaining draw layers** (`src/layers.c`): `lk_layer_menu` is LIVE (the
-  HOME pie and the LIBRARY crate ring); `lk_layer_gfx` draws the PLAYING
-  quadrant face (the CD ground plus the token delineation and the 64 px centre
-  medallion — the screen gate keeps it off HOME/LIBRARY); `lk_layer_text`
-  is a stub and `lk_layer_ind` is the always-on status band (clock,
-  play-state, volume/seek arcs, battery, refusal/hint lines) — each keeps its
-  visibility check and a documented contract.
+- **The retired draw layers** (`src/layers.c`): in the C composition
+  `lk_layer_menu` was LIVE (the HOME pie and the LIBRARY crate ring);
+  `lk_layer_gfx` drew the PLAYING quadrant face (the CD ground plus the token
+  delineation and the 64 px centre medallion — the screen gate kept it off
+  HOME/LIBRARY); `lk_layer_text`
+  was a stub and `lk_layer_ind` was the always-on status band (clock,
+  play-state, volume/seek arcs, battery, refusal/hint lines) — each kept its
+  visibility check and a documented contract. None of these names a live draw
+  layer now; the wasm radial exports remain.
 - **Gesture meanings** (`src/input.c`): ROTATE/WHEEL_POS, TAP and LONGPRESS are
   live (the pie, transport and HOME return); SWIPE is still a documented stub.
 - **The HAL ports** (`port_panel_flush`, `port_audio_push`, `port_input_poll`,

@@ -23,12 +23,27 @@
  *                         leaves the seek alone; clamps hold.
  *   wheel-drives-position the PLAYING wheel writes the seek AND the stored
  *                         position, so the band time moves under the finger.
+ *   seek-take             the USER's scrub — the wheel turn and the FF/REWIND
+ *                         hold — comes back exactly ONCE through
+ *                         lk_seek_take, and 0xFF comes back as a seek rather
+ *                         than as the "nothing pending" -1.
+ *   seek-take-retrack     a track change drops a pending scrub instead of
+ *                         seeking the next track with the old one's.
  *   retrack-on-step       every entry move restarts the timeline (position 0,
  *                         total UNKNOWN) — no frame shows stale time.
  *   tab-draw              with a bound face, known vs unknown totals differ
  *                         ONLY on the 65-degree band arc (the unified time);
  *                         unbound, known vs unknown are byte-identical (no
  *                         orphan time, no unbound churn).
+ *   transition-table      THE MACHINE, EXECUTABLY: one row per transition —
+ *                         the four toggle paths (the play pip, the addressless
+ *                         legacy tap, and the HOME ring OFF on a wedge screen
+ *                         vs on a screen that draws no wedges), the queue and
+ *                         release steps with both refusals, the seek nudge and
+ *                         its two clamps, the scrub window's arm and its length,
+ *                         the BROWSE entry's new timeline — plus the invariant
+ *                         behind all of them: a REFUSED action moves neither the
+ *                         transport nor flash_ticks.
  *
  * Fixture: the pinned fixture pack (the pin's fixtures/catalog.seed.pack, the
  * same image the pack/weaver/BROWSE gates mount), so the asset walk needs no
@@ -42,6 +57,7 @@
 #include "leafos_core_events.h"
 #include "leafos_pack.h"
 #include "radial.h"
+#include "weaver/weaver.h" /* the entry set's own API: a multi-track queue */
 
 #ifndef LEAFOS_SRCDIR
 #define LEAFOS_SRCDIR "."
@@ -197,6 +213,169 @@ static void build_face(void) {
   g_lfont.reserved[2] = 0;
 }
 
+/* ── transition-table: the transport machine, one row per transition ───────
+ *
+ * src/playback.c is the ONE writer of the transport's four facts — the playing
+ * byte, the queue cursor, the media timeline and the scrub window — and
+ * src/input.c only routes a gesture to the verb that owns it. `rows[]` below
+ * states that machine executably: a NAME, the scene it is sent from, the event,
+ * and what must be true afterwards, so adding a transition is one line and a red
+ * run names the transition instead of a number.
+ *
+ * THREE COLUMNS ARE THE CONTRACT, not decoration:
+ *   seek   the wheel's number (0..LK_SEEK_MAX). The element's seconds are the
+ *          authority and derive it; a FF/REWIND hold moves the number and
+ *          leaves the stored position alone (playback.c lk_pb_scrub).
+ *   scrub  `scrub_ticks` remaining, cross-checked through lk_playing_scrub. A
+ *          row reads the window's LITERAL 60 less the driver's own ticks — the
+ *          constant here, not LK_PLAYING_SCRUB_TICKS, so shortening the window
+ *          fails a row instead of moving both sides of the comparison. The
+ *          driver spends two: one to apply the event, one for a release step to
+ *          reload its queue.
+ *   flash  the activation ring: LK_FLASH_TICKS less those same two ticks when the
+ *          action LANDED, and 0 when it must not look like it happened — a
+ *          refusal, and the ring-off dev path, which playback.h hands to the
+ *          CALLER with no flash while every other toggle arms one.
+ *
+ * THE INVARIANT behind every row whose `reason` is not NONE: a REFUSED action
+ * moves NOTHING — not the transport bit, the seek, the window, the queue entry or
+ * flash_ticks. A lit ring after a failed action is a documented lie (leafos_core.h,
+ * the refusal contract), so it is asserted against the whole before/after
+ * snapshot and a refusal that touches one field fails under its own name.
+ */
+#define TR_ROW_TICKS 2 /* the driver's own ticks — see `scrub` above */
+
+typedef enum {
+  TR_PLAYING,          /* mounted, PLAYING, playing, every transient drained */
+  TR_PLAYING_PAUSED,   /* the same, transport paused by the play pip */
+  TR_PLAYING_MEDIA,    /* ... with the element at 4 s of 10 (seek 102) */
+  TR_PLAYING_SEEK_50,  /* ... seek 50, no timeline */
+  TR_PLAYING_SEEK_250, /* ... seek 250: one FF step past the top */
+  TR_PLAYING_MULTI,    /* a second track appended: the QUEUE cursor can move */
+  TR_PLAYING_LAST,     /* parked on the catalogue's last release, seek 102 */
+  TR_PLAYING_SCRUB,    /* a FF hold's window, still live */
+  TR_PLAYING_EMPTY,    /* PLAYING with no pack mounted at all */
+  TR_PLAYING_RING_OFF, /* the dev path: HOME ring OFF, still on the wedge screen */
+  TR_BROWSE_MEDIA,     /* BROWSE with a live timeline to restart */
+  TR_BROWSE_RING_OFF   /* BROWSE with the HOME ring OFF: no wedges, no transport */
+} tr_scene;
+
+typedef struct {
+  const char *name; /* the transition, named: every failing row prints it */
+  tr_scene scene;
+  uint16_t ev; /* LK_EV_TAP, or LK_EV_LONGPRESS for a wedge hold */
+  int16_t a;   /* the event's own fields: clock BAM + radius px */
+  int16_t b;
+  int screen; /* expected lk_screen() */
+  int playing; /* expected lk_playing() */
+  int seek;    /* expected lk_seek() */
+  int scrub;   /* expected c->scrub_ticks */
+  int dur;     /* expected lk_media_duration() */
+  int pos;     /* expected lk_media_position() */
+  int entry;   /* 1 = the (release, track) entry must MOVE, 0 = must not */
+  int reason;  /* expected lk_reason() */
+  int flash;   /* 1 = the activation ring is lit, 0 = it stays dark */
+} transition_row;
+
+static char g_row_msg[192];
+static int g_scene_ok = 0;
+
+/* Labels a CHECK with the row it belongs to; reads `row` from the enclosing
+ * loop, so a red run says WHICH transition broke. */
+#define ROW_CHECK(cond, what)                                                  \
+  do {                                                                         \
+    snprintf(g_row_msg, sizeof(g_row_msg), "%s — %s", row->name, (what));      \
+    CHECK((cond), g_row_msg);                                                  \
+  } while (0)
+
+static void settle(lk_core *c) {
+  int i;
+  for (i = 0; i < 2 * (int)LK_FLASH_TICKS; i++)
+    lk_tick(c, 0, 0);
+}
+
+/* The scene a row is sent from. Built FRESH per row, so no row can lean on the
+ * one above it, and every builder ends quiet (flash 0, no refusal) — which is
+ * what lets `flash` and `reason` be absolute numbers in the table. */
+static lk_core *build_scene(tr_scene s) {
+  lk_core *c = fresh();
+  int i, n;
+  g_scene_ok = 0;
+  if (c == 0)
+    return 0;
+  if (s == TR_PLAYING_EMPTY) {
+    /* No pack at all: the transport screen exists, nothing is on it. */
+    lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+  } else {
+    if (mount_fixture(c) != LK_PACK_OK)
+      return 0;
+    if (s == TR_BROWSE_MEDIA || s == TR_BROWSE_RING_OFF) {
+      lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+    } else {
+      goto_playing(c);
+      if (lk_screen(c) != (int)LK_SCREEN_PLAYING)
+        return 0;
+    }
+  }
+  switch (s) {
+  case TR_PLAYING_MEDIA:
+  case TR_BROWSE_MEDIA:
+    lk_media_set(c, 10, 4); /* seek 102: a live timeline to restart or scrub */
+    break;
+  case TR_PLAYING_SEEK_50:
+    lk_seek_set(c, 50);
+    break;
+  case TR_PLAYING_SEEK_250:
+    lk_seek_set(c, 250);
+    break;
+  case TR_PLAYING_MULTI: {
+    /* THE FIXTURE HOLDS ONE SONG PER RELEASE, so the queue cursor cannot move
+     * inside a release unless a second track is appended through the queue's
+     * own API; the entry the cursor sits on stays the catalog's real one. */
+    struct weaver_queue *q = lk_transport_queue(c);
+    int32_t rel = lk_queue_release(c);
+    if (q == 0 || rel <= 0 || weaver_append(q, (uint32_t)rel, 2u) != WEAVER_OK)
+      return 0;
+    lk_media_set(c, 10, 4);
+    break;
+  }
+  case TR_PLAYING_LAST:
+    /* Walk to the catalogue's own end through the wire, then give it a live
+     * timeline so the next step's restart is measurable. */
+    n = (int)lk_pack_release_count(c);
+    if (n < 2)
+      return 0;
+    for (i = 0; i < n - 1; i++)
+      send_tap(c, TAP_NEXT_A, TAP_R);
+    if (lk_browse_cursor(&c->browse) != (int32_t)(n - 1))
+      return 0;
+    lk_media_set(c, 10, 4);
+    break;
+  case TR_PLAYING_SCRUB:
+    /* The window the BACK row must kill has to be LIVE, or that row would
+     * prove nothing: one FF hold, through the same verb the wedge calls. */
+    (void)lk_pointer_hold(c, TAP_NEXT_A, TAP_R);
+    if (lk_playing_scrub(c) != 1)
+      return 0;
+    break;
+  case TR_PLAYING_PAUSED:
+    send_tap(c, TAP_PLAY_A, TAP_R);
+    break;
+  default:
+    break;
+  }
+  /* The dev escape hatch, set AFTER the arrival: with the ring off a legacy tap
+   * on HOME could not reach the transport at all (LK_REASON_NO_RING). */
+  if (s == TR_PLAYING_RING_OFF || s == TR_BROWSE_RING_OFF)
+    lk_menu_polar_set(c, 0);
+  settle(c);
+  /* A scene that starts dirty would make its row's absolutes lie. */
+  if (c->flash_ticks != 0u || lk_reason(c) != (int)LK_REASON_NONE)
+    return 0;
+  g_scene_ok = 1;
+  return c;
+}
+
 int main(void) {
   lk_core *c;
   int32_t a0, a1;
@@ -315,6 +494,81 @@ int main(void) {
     CHECK(lk_media_duration(c) == 10, "wheel: the scrub never un-knows the total");
   }
 
+  /* ── seek-take: the USER's scrub reaches the host ──────────────────────
+   * The defect this closes: the wheel's seek branch and the FF/REWIND hold
+   * moved `seek` and the tab followed, but nothing told the page that the
+   * USER moved it, so `<audio>.currentTime` could only follow by polling and
+   * diffing. `lk_seek_take` is that other direction, read-and-clear. -1 is
+   * the "nothing pending" answer because a seek is never negative — 0xFF
+   * itself is a LEGAL seek (LK_SEEK_MAX is 255) and must survive. */
+  {
+    lk_event e;
+    c = fresh();
+    lk_media_set(c, 10, 0);
+    lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+    CHECK(lk_seek_take(c) == -1, "take: a fresh core has nothing pending");
+    lk_seek_set(c, 40);
+    CHECK(lk_seek_take(c) == -1, "take: the host's own lk_seek_set arms nothing");
+    lk_seek_set(c, 0);
+    e.type = (uint16_t)LK_EV_ROTATE;
+    e.a = 34;
+    e.b = 34;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) == 102, "take: the wheel scrubs the seek to 102");
+    CHECK(lk_seek_take(c) == 102, "take: the wheel's scrub comes back exactly once");
+    CHECK(lk_seek_take(c) == -1, "take: the second take reports nothing pending");
+    CHECK(lk_seek(c) == 102, "take: taking the fact does not move the seek");
+    /* The top of the range is a SEEK, not the sentinel: a turn that saturates
+     * must answer 255, never -1. */
+    e.a = 200;
+    e.b = 200;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) == LK_SEEK_MAX, "take: a saturated turn tops out at 255");
+    CHECK(lk_seek_take(c) == LK_SEEK_MAX,
+          "take: 0xFF comes back as a seek, not as nothing pending");
+    CHECK(lk_seek_take(c) == -1, "take: and 0xFF is consumed exactly once too");
+    /* FF: the right wedge at radius 100 carries the hold. */
+    lk_seek_set(c, 0);
+    CHECK(lk_seek_take(c) == -1, "take: the host's reset arms nothing either");
+    e.type = (uint16_t)LK_EV_LONGPRESS;
+    e.a = TAP_NEXT_A;
+    e.b = TAP_R;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) > 0, "take: a fast-forward hold scrubs the seek");
+    CHECK(lk_seek_take(c) == lk_seek(c),
+          "take: the ff hold's scrub comes back exactly once");
+    CHECK(lk_seek_take(c) == -1, "take: the ff hold is taken once, not twice");
+    /* REWIND is the other direction and the same fact, and seek 0 is a VALUE:
+     * the sentinel is -1, so the bottom of the range is not "nothing". */
+    e.a = TAP_PREV_A;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek(c) == 0, "take: the rewind hold walks the seek back to 0");
+    CHECK(lk_seek_take(c) == 0,
+          "take: seek 0 comes back as a value, not as nothing pending");
+    CHECK(lk_seek_take(c) == -1, "take: the rewind hold is taken once");
+  }
+
+  /* ── seek-take-retrack: a new track drops the old track's scrub ───────── */
+  {
+    lk_event e;
+    c = fresh();
+    CHECK(mount_fixture(c) == LK_PACK_OK, "take: the fixture pack mounts for the retrack case");
+    goto_playing(c);
+    lk_media_set(c, 10, 0);
+    e.type = (uint16_t)LK_EV_ROTATE;
+    e.a = 34;
+    e.b = 34;
+    e.c = 0;
+    lk_tick(c, &e, 1);
+    CHECK(lk_seek_take(c) == 102, "take: a scrub on the first track is pending");
+    lk_tick(c, &e, 1); /* arm a second, unconsumed scrub */
+    send_tap(c, TAP_NEXT_A, TAP_R);
+    CHECK(lk_seek_take(c) == -1,
+          "take: stepping to the next track drops the pending scrub");
+  }
+
   /* ── retrack-on-step: BROWSE entry restarts the timeline too ──────────── */
   {
     lk_event e;
@@ -355,6 +609,157 @@ int main(void) {
     CHECK(lk_media_duration(ca) == -1, "band: UNKNOWN stays a sentinel");
     lk_media_set(ca, 10, 0);
     CHECK(lk_media_duration(ca) == 10, "band: a known total reads back");
+  }
+
+  /* ── transition-table: the machine, one row per transition ────────────────
+   * Where the blocks above walk ONE path with a story, these rows are the
+   * table: every transition states its own before and after. */
+  {
+    static const transition_row rows[] = {
+        /* ── the four transport-toggle paths ────────────────────────────────
+         * On PLAYING the play pip IS the bottom wedge (kestrel play.bottom:
+         * tap play_pause), so these rows pin both DIRECTIONS of the one toggle
+         * rather than two mechanisms.
+         * a = -32768 is the bottom wedge's clock, 0 the top (back), 16384 the
+         * right (next + FF) and -16384 the left (prev + rewind); r = 100 sits
+         * on the wedge band's centre. */
+        {"wedge-play-pause-tap-pauses", TR_PLAYING, LK_EV_TAP, TAP_PLAY_A,
+         TAP_R, LK_SCREEN_PLAYING, 0, 0, 0, -1, 0, 0, LK_REASON_NONE, 1},
+        {"pointer-tap-on-the-play-pip-resumes", TR_PLAYING_PAUSED, LK_EV_TAP,
+         TAP_PLAY_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 0,
+         LK_REASON_NONE, 1},
+        {"legacy-addressless-tap-toggles", TR_PLAYING, LK_EV_TAP, -1, 0,
+         LK_SCREEN_PLAYING, 0, 0, 0, -1, 0, 0, LK_REASON_NONE, 1},
+        /* The dev path: no ring, so the tap is the transport and nothing else —
+         * and it arms NO flash (playback.h: the caller owns the flash). */
+        {"ring-off-tap-on-the-wedge-screen-toggles-dark", TR_PLAYING_RING_OFF,
+         LK_EV_TAP, 0, 0, LK_SCREEN_PLAYING, 0, 0, 0, -1, 0, 0,
+         LK_REASON_NONE, 0},
+        {"ring-off-tap-on-a-no-wedge-screen-refuses", TR_BROWSE_RING_OFF,
+         LK_EV_TAP, 0, 0, LK_SCREEN_BROWSE, 1, 0, 0, -1, 0, 0,
+         LK_REASON_NO_RING, 0},
+        /* ── NEXT / PREV: the queue cursor, then the release ───────────────── */
+        {"next-moves-the-queue-cursor", TR_PLAYING_MULTI, LK_EV_TAP,
+         TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 1,
+         LK_REASON_NONE, 1},
+        {"next-steps-the-release-when-the-cursor-cannot-move", TR_PLAYING_MEDIA,
+         LK_EV_TAP, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 1,
+         LK_REASON_NONE, 1},
+        {"prev-steps-the-release-back", TR_PLAYING_LAST, LK_EV_TAP, TAP_PREV_A,
+         TAP_R, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 1, LK_REASON_NONE, 1},
+        {"prev-at-the-first-release-refuses", TR_PLAYING_MEDIA, LK_EV_TAP,
+         TAP_PREV_A, TAP_R, LK_SCREEN_PLAYING, 1, 102, 0, 10, 4, 0,
+         LK_REASON_QUEUE_END, 0},
+        {"next-at-the-last-release-refuses", TR_PLAYING_LAST, LK_EV_TAP,
+         TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, 102, 0, 10, 4, 0,
+         LK_REASON_QUEUE_END, 0},
+        {"next-with-no-pack-mounted-refuses", TR_PLAYING_EMPTY, LK_EV_TAP,
+         TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 0,
+         LK_REASON_EMPTY_CRATE, 0},
+        /* ── FF / REWIND holds: the seek, its clamps, the window ───────────── */
+        {"ff-hold-nudges-the-seek-and-arms-the-window", TR_PLAYING,
+         LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, 32,
+         60 - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
+        {"ff-hold-clamps-at-the-seek-top", TR_PLAYING_SEEK_250,
+         LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1, LK_SEEK_MAX,
+         60 - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
+        {"rewind-hold-clamps-at-the-seek-bottom", TR_PLAYING, LK_EV_LONGPRESS,
+         TAP_PREV_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 60 - TR_ROW_TICKS, -1, 0, 0,
+         LK_REASON_NONE, 1},
+        {"rewind-hold-nudges-the-seek-back", TR_PLAYING_SEEK_50,
+         LK_EV_LONGPRESS, TAP_PREV_A, TAP_R, LK_SCREEN_PLAYING, 1,
+         50 - 32, 60 - TR_ROW_TICKS, -1, 0, 0, LK_REASON_NONE, 1},
+        /* The hold moves the NUMBER; the element answers on its next
+         * lk_media_set, so the position must still read the old 4 s. */
+        {"ff-hold-does-not-re-derive-the-position", TR_PLAYING_MEDIA,
+         LK_EV_LONGPRESS, TAP_NEXT_A, TAP_R, LK_SCREEN_PLAYING, 1,
+         102 + 32, 60 - TR_ROW_TICKS, 10, 4, 0, LK_REASON_NONE, 1},
+        /* ── the entry step from BROWSE, and the window a tap kills ───────── */
+        /* A new release is a new timeline AND a new position: lk_pb_retrack
+         * zeroes both, so a seek left over from the release the user left
+         * cannot open the new one already scrubbed. */
+        {"browse-entry-restarts-the-timeline-and-the-seek", TR_BROWSE_MEDIA,
+         LK_EV_TAP, 0, 0, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 0,
+         LK_REASON_NONE, 1},
+        /* Leaving the transport is the one thing outside playback.c that kills
+         * the window (input.c's BACK wedge): a tap never arms one, and it must
+         * not leave a live one behind either. */
+        {"back-wedge-leaves-playing-and-kills-the-window", TR_PLAYING_SCRUB,
+         LK_EV_TAP, 0, TAP_R, LK_SCREEN_HOME, 1, 32, 0, -1, 0,
+         0, LK_REASON_NONE, 1},
+    };
+    int r;
+
+    /* The window's LENGTH, pinned once: the verb arms it at 60
+     * (playback.c lk_pb_scrub) and only the tick counts it down, so every armed
+     * row above reads that literal less the driver's two ticks. */
+    c = build_scene(TR_PLAYING);
+    CHECK(c != 0 && lk_pointer_hold(c, TAP_NEXT_A, TAP_R) == 0,
+          "table: the FF hold lands on the wedge");
+    CHECK(c != 0 && (int)c->scrub_ticks == 60,
+          "table: a FF hold arms the window at its FULL length");
+
+    for (r = 0; r < (int)(sizeof(rows) / sizeof(rows[0])); r++) {
+      const transition_row *row = &rows[r];
+      lk_event e;
+      int32_t w_rel, w_trk, w_asset;
+      int w_screen, w_playing, w_seek, w_scrub, w_count;
+      uint16_t w_flash;
+
+      c = build_scene(row->scene);
+      if (g_scene_ok == 0 || c == 0) {
+        snprintf(g_row_msg, sizeof(g_row_msg), "%s — the scene must build",
+                 row->name);
+        CHECK(0, g_row_msg);
+        continue;
+      }
+      w_rel = lk_queue_release(c);
+      w_trk = lk_queue_track(c);
+      w_asset = current_asset(c);
+      w_screen = lk_screen(c);
+      w_playing = lk_playing(c);
+      w_seek = lk_seek(c);
+      w_scrub = (int)c->scrub_ticks;
+      w_count = lk_queue_count(c);
+      w_flash = c->flash_ticks;
+
+      e.type = row->ev;
+      e.a = row->a;
+      e.b = row->b;
+      e.c = 0;
+      lk_tick(c, &e, 1);
+      lk_tick(c, 0, 0); /* the row's second tick: a release step loads on it */
+
+      ROW_CHECK(lk_screen(c) == row->screen, "the row lands on its screen");
+      ROW_CHECK(lk_playing(c) == row->playing,
+                "the transport bit is the row's");
+      ROW_CHECK(lk_seek(c) == row->seek, "the seek is the row's");
+      ROW_CHECK((int)c->scrub_ticks == row->scrub,
+                "the scrub window is the row's");
+      ROW_CHECK(lk_playing_scrub(c) == (row->scrub > 0 ? 1 : 0),
+                "lk_playing_scrub reads that window back");
+      ROW_CHECK(lk_media_duration(c) == row->dur,
+                "the timeline's total is the row's");
+      ROW_CHECK(lk_media_position(c) == row->pos,
+                "the timeline's position is the row's");
+      ROW_CHECK(lk_reason(c) == row->reason,
+                "the refusal is the row's (a landing names none)");
+      ROW_CHECK((int)c->flash_ticks ==
+                    (row->flash != 0 ? (int)LK_FLASH_TICKS - TR_ROW_TICKS : 0),
+                "the activation ring is lit exactly where the row says");
+      if (row->entry != 0)
+        ROW_CHECK(lk_queue_release(c) != w_rel || lk_queue_track(c) != w_trk,
+                  "the entry MOVED");
+      else
+        ROW_CHECK(lk_queue_release(c) == w_rel && lk_queue_track(c) == w_trk,
+                  "the entry did NOT move");
+      if (row->reason != (int)LK_REASON_NONE)
+        ROW_CHECK(lk_screen(c) == w_screen && lk_playing(c) == w_playing &&
+                      lk_seek(c) == w_seek && (int)c->scrub_ticks == w_scrub &&
+                      lk_queue_count(c) == w_count &&
+                      current_asset(c) == w_asset && c->flash_ticks == w_flash,
+                  "a REFUSED action moves NOTHING (no lit ring, no moved entry)");
+    }
   }
 
   if (g_failures == 0)

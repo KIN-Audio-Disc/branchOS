@@ -78,6 +78,14 @@ A sketch never knows which side it is on. The browser runs the same C through
 wasm against the same op model, so "works in the browser, fails on the device"
 reduces to a difference in a port, not a difference in the sketch.
 
+It does not know what it is reading from either: the facts a page draws arrive
+as the CORE'S OWN state record, `state_core` (`0xC9`) emitted in every tick,
+with the shell's `state_host` (`0xCB`) appended at its tail. Both are the pin's
+TLV records and both are read through one generated walk (`as/state.generated.ts`),
+so a host supplies facts instead of writing a byte layout — and a field the
+record appends later is skipped by its declared width rather than misread. The
+doors are named in `docs/API.md` ("The state channel").
+
 ## 8. Versioning
 
 The op surface is data, generated and gated. A change to the table is a wire

@@ -2,79 +2,87 @@
  *
  * The old page suites pinned byte identity against C captures. Those pages
  * are gone. This suite pins the shape that replaced them: six AS page classes
- * under as/pages/, indexed in core-screen order, each drawing from the World
- * block alone. It compiles the same export surface, writes one World per
- * screen and proves the router selects that page and emits a distinct frame.
+ * under as/pages/, indexed in core-screen order, each drawing from the CORE'S
+ * OWN state record through the C façade. The shipped module is an IMPORTING
+ * guest: its import set is asserted exactly, the core stays freestanding, and
+ * the host binds only the discovered imports. The screen is a CORE fact — the
+ * test drives lk_wasm_screen_req and reads the record the tick emitted — so a
+ * page can never be handed a fact the core does not hold. Distinct frames
+ * still prove six distinct page classes, not merely six successful calls.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  compileSketch, buildCore, createCore, instantiateSketch, assertCoreFreestanding,
+  assertShippedImportSet, appendStateHost, frameBytes, rgba
+} from "../tools/sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const asc = path.join(root, "node_modules", ".bin", "asc");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-as-pages-"));
 const PAGES = ["home", "browse", "playing", "playlist", "history", "settings"];
 
-function writeWorld(view, ptr, screen, tick) {
-  for (let i = 0; i < 64; i++) view.setUint8(ptr + i, 0);
-  view.setUint16(ptr + 0, 0x574c, true);
-  view.setUint8(ptr + 2, 1);
-  view.setUint8(ptr + 3, screen);
-  view.setUint8(ptr + 4, 1);  /* menuPolar */
-  view.setUint8(ptr + 5, 1);  /* menuLayer */
-  view.setUint8(ptr + 6, 1);  /* playing */
-  view.setUint8(ptr + 7, 1);  /* ringOn */
-  view.setUint16(ptr + 10, 2 + screen, true);
-  view.setUint16(ptr + 12, 6, true);
-  view.setUint32(ptr + 14, tick, true);
-  view.setUint8(ptr + 18, 72);
-  view.setUint8(ptr + 19, 1);
-  view.setUint16(ptr + 20, 20, true);
-  view.setUint16(ptr + 22, 7, true);
-  view.setUint32(ptr + 24, 12, true);
-  view.setUint32(ptr + 28, 180, true);
-  view.setUint8(ptr + 33, 1);
-  for (let i = 0; i < 4; i++) view.setUint8(ptr + 48 + i, 1);
-  view.setUint16(ptr + 52, 3, true);
-  new Uint8Array(view.buffer, ptr + 56, 3).set([0x4b, 0x49, 0x4e]);
-}
+/* Pages name ink and angles semantically. Transport widths belong to
+ * graphics.ts/world.ts, at the C boundary, never to sketch source. */
+const FORBIDDEN_PAGE_TOKENS = [
+  "BAM16", "Colour565", "bam16", "rgb565", "u8Wrap", "i32FromU16", "world.token("
+];
 
-test("six named AS pages route from World facts and draw distinct frames", async () => {
+test("page code carries no wire-shaped casts", () => {
+  const dir = path.join(root, "as/pages");
+  const files = fs.readdirSync(dir)
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => path.join(dir, name))
+    .concat([path.join(root, "as/components.ts")]);
+  assert.ok(files.length >= 7, "the page scan must cover six pages and components");
+  for (const file of files) {
+    const src = fs.readFileSync(file, "utf8");
+    for (const token of FORBIDDEN_PAGE_TOKENS) {
+      const at = src.indexOf(token);
+      const line = at < 0 ? 0 : src.slice(0, at).split("\n").length;
+      assert.equal(at, -1, `${path.relative(root, file)}:${line} uses ${token}`);
+    }
+  }
+});
+
+test("six named AS pages route from the core's record and draw distinct frames", async () => {
   for (const name of PAGES) {
     assert.ok(fs.existsSync(path.join(root, "as/pages", `${name}.ts`)),
               `as/pages/${name}.ts is missing`);
   }
   assert.ok(fs.existsSync(path.join(root, "as/pages.ts")), "the page registry is missing");
-  assert.ok(fs.existsSync(asc), `${asc} is missing: run npm ci`);
 
-  const wasm = path.join(tmp, "pages.wasm");
-  const compiled = spawnSync(asc, ["as/entry.ts", "--outFile", wasm,
-                                   "--runtime", "stub", "--use", "abort=", "--use", "trace="],
-                             { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  assert.equal(compiled.status, 0, `asc failed:\n${compiled.stdout}\n${compiled.stderr}`);
+  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "pages");
+  const module = new WebAssembly.Module(fs.readFileSync(wasm));
+  assertShippedImportSet(module);
 
-  const module = await WebAssembly.compile(fs.readFileSync(wasm));
-  assert.deepEqual(WebAssembly.Module.imports(module), [], "no host imports");
-  const x = (await WebAssembly.instantiate(module, {})).exports;
-  const view = new DataView(x.memory.buffer);
-  const ptr = x.world_ptr();
+  /* A core built from THIS SOURCE: the state channel is not in the committed
+   * artefact until the release publishes it. */
+  const core = await createCore(buildCore());
+  assertCoreFreestanding(core.module);
+  const sketch = await instantiateSketch(module, core);
+  const x = sketch.exports;
   const hashes = new Set();
 
   for (let screen = 0; screen < PAGES.length; screen++) {
-    writeWorld(view, ptr, screen, screen * 2);
-    const len = x.drawWorld(64);
+    /* The SCREEN is a core fact, so the test drives the core's own verb and
+     * then reads the record the tick emitted — the page never gets a fact the
+     * core does not hold. */
+    assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} requested`);
+    core.exports.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: "KIN" });
+    const len = x.present(screen * 2);
     assert.ok(len > 0, `${PAGES[screen]} emitted no ops`);
     assert.equal(x.overflow(), 0, `${PAGES[screen]} overflowed the op arena`);
-    assert.equal(x.world_screen(), screen, `the router read screen ${screen}`);
+    assert.equal(x.state_present(), 1, `${PAGES[screen]} read a live record`);
+    assert.equal(x.screen(), core.exports.lk_wasm_screen(), `the router read screen ${screen}`);
     assert.equal(x.active_sketch(), screen, `LK_SCREEN_${screen} selected ${PAGES[screen]}`);
-    const bytes = Buffer.from(new Uint8Array(x.memory.buffer, x.ops_ptr(), len));
+    const bytes = frameBytes(sketch, len);
     hashes.add(createHash("sha256").update(bytes).digest("hex"));
   }
   assert.equal(hashes.size, PAGES.length, "each named page emitted a distinct frame");
-  console.log(`AS_PAGES ok=${PAGES.length} distinct=${hashes.size} exports=${Object.keys(x).length}`);
+  console.log(`AS_PAGES ok=${PAGES.length} distinct=${hashes.size} imports=${sketch.imports.length} ` +
+              `crossings=${sketch.crossings.total} exports=${Object.keys(x).length}`);
 });

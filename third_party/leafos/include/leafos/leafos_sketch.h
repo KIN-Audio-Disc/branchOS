@@ -24,7 +24,7 @@
  * ground, the placeholder disc and the centre pip (src/layers.c
  * lk_medallion_draw), which is what replaced the 180x180 c_point ring that used
  * to be there. `lk_box` and `lk_line` land with the status band's chrome
- * (src/screens/layout.c lk_layer_ind / lk_layout_bezel): the 13x3 back bar and
+ * (the retired C-page chrome): the 13x3 back bar and
  * the 5x5 play-state pip are `lk_fill` + `lk_box`, and the battery's charging
  * stub is one `lk_line`. Before them no leafOS screen painted a filled
  * rectangle or a line through the wire, which is why neither verb existed here
@@ -313,10 +313,10 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
  * `lk_text_draw*` (src/text_raster.c) PIXELS the glyph runs; this is the same
  * draw stating what it MEANT, so a mirror or a KDP transport receives the text
  * instead of only the coverage. Four functions, and NO CALL SITE CHANGED:
- * every existing `lk_text_draw*` / `lk_radial_*` / page label emits through
+ * every existing `lk_text_draw*` call emits through
  * them, and no page or layout file changed. A page states a rotated run by
- * DRAWING it at a run angle (src/screens/layout.c's status band, placed by
- * `lk_status_band_pen`, and src/radial.c's polar labels), and this seam picks
+ * DRAWING it at a run angle (the retired status band and polar C labels), and
+ * this seam picks
  * `text_angle` for that run by its own `angle_bam16` — no page names an
  * opcode, and no page needed a new call.
  *
@@ -456,7 +456,19 @@ int lk_sketch_flush(lk_core *c);
  * host-written AS ops stream uses the same [u16 length][wire frame] framing
  * as lk_sketch_flush's capture door, and executes through the SAME resource
  * store and the SAME gfx_exec_frame_res. This is a second INPUT door, not a
- * second rasteriser: no pixel verb is added and no frame buffer is copied. */
+ * second rasteriser: no pixel verb is added and no frame buffer is copied.
+ *
+ * The wire is CLOSED: a flagged segment is a counted, named skip BEFORE any
+ * segment in the stream executes, so a flagged tail cannot leave earlier
+ * segments' pixels behind. The sanctioned writer emits flags 0. */
+#define LK_SKETCH_REPLAY_REFUSED_FLAGGED (-4)
+#define LK_SKETCH_REPLAY_FLAGGED_REASON "KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME"
+typedef struct {
+  uint32_t flagged;   /* flagged segments refused before any pixel moved */
+  const char *reason; /* last named replay refusal, or NULL */
+} lk_sketch_replay_stats;
+
+int lk_sketch_replay_stats_get(const lk_core *c, lk_sketch_replay_stats *out);
 int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len);
 
 /* frame(&len): the bytes of the last CLOSED segment — the KDP / mirror surface
@@ -512,6 +524,125 @@ int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
 int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
                     uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
                     uint8_t alpha);
+
+/* ── THE p5 SURFACE (additive; the verbs above keep their bytes) ──────────
+ *
+ * These verbs give C the shape Graphics already has in AssemblyScript. They
+ * emit ONLY the generated emitters named here; no opcode, no signature and no
+ * page call site changes. Geometry arguments are i32 and are resolved with
+ * lk_mode_adjust (leafos_math.h) BEFORE narrowing to the wire's i16/u16, so
+ * mode is a producer decision and never a renderer one. The pen-colour mirror
+ * is updated by the existing fill/stroke verbs, so a triangle, a round rect or
+ * a line reads the same state the pen ops on the wire describe.
+ */
+#define LK_SKETCH_CORNER 0u
+#define LK_SKETCH_CORNERS 1u
+#define LK_SKETCH_RADIUS 2u
+#define LK_SKETCH_CENTER 3u
+#define LK_SKETCH_LEFT 0u
+#define LK_SKETCH_CENTRE 1u
+#define LK_SKETCH_RIGHT 2u
+#define LK_SKETCH_RGB 0u
+#define LK_SKETCH_HSB 1u
+#define LK_SKETCH_HSL 2u
+
+/* Style setters store state only: ZERO ops. Modes and align are validated
+ * against the numbers above (an invalid value is GFX_OP_BAD_ARG); font, size,
+ * slot and tint take their whole byte/byte4 domain. NULL core is BAD_ARG.
+ * tint is held for a future wire op and emits nothing today. */
+int lk_sketch_rect_mode(lk_core *c, uint8_t mode);
+int lk_sketch_ellipse_mode(lk_core *c, uint8_t mode);
+int lk_sketch_image_mode(lk_core *c, uint8_t mode);
+int lk_sketch_colour_mode(lk_core *c, uint8_t mode);
+int lk_sketch_text_font(lk_core *c, uint8_t font);
+int lk_sketch_text_size(lk_core *c, uint8_t size);
+int lk_sketch_text_align(lk_core *c, uint8_t align);
+int lk_sketch_text_slot(lk_core *c, uint8_t slot);
+int lk_sketch_tint(lk_core *c, lk_rgba tint);
+
+/* push/pop emit the wire's 0x45/0x46 through lk_pen_push/lk_pen_pop and save
+ * or restore the non-wire style bytes in an 8-slot stack in the core's region.
+ * A style push past depth 8 or a pop below 0 is BAD_ARG and emits no op, so
+ * the wire stack and the style stack cannot drift apart.
+ */
+int lk_sketch_push(lk_core *c);
+int lk_sketch_pop(lk_core *c);
+
+/* color(r,g,b,a): BYTE domain (0..255 channels and hue), converted in RGB,
+ * HSB or HSL by the current colour mode. The conversion lives in hsb.c; a
+ * NULL core returns opaque black, the one value with no error channel here.
+ */
+lk_rgba lk_sketch_color(const lk_core *c, uint8_t r, uint8_t g, uint8_t b,
+                        uint8_t a);
+
+/* Every verb below emits ONE op, retried once on FULL like the older verbs.
+ * rect: modeAdjust then round_rect (0x03, fill's RGB565 + u8 radius) when
+ * radius > 0, pen_rect (0x51) while the fill is set, rect_outline_rgba (0xC6)
+ * while only the stroke is set, and nothing when neither is. circle_d takes
+ * a DIAMETER: pen_disc (0x52) at d/2 in CENTER mode, otherwise the mode's box
+ * (a disc when square, an ellipse when not). ellipse/arc take w+h extents and
+ * emit 0x4D/0x4C; arc's angles are wire BAM16. line emits line_rgba (0xC5)
+ * from the stroke colour when the stroke is set, else the fill colour.
+ * triangle emits colour-bearing triangle (0x08) in the fill; background
+ * emits clear (0x00). No verb writes a new field into an existing op. */
+int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   int32_t radius);
+int lk_sketch_circle_d(lk_core *c, int32_t cx, int32_t cy, int32_t d);
+int lk_sketch_ellipse(lk_core *c, int32_t cx, int32_t cy, int32_t w,
+                      int32_t h);
+int lk_sketch_arc(lk_core *c, int32_t cx, int32_t cy, int32_t w, int32_t h,
+                  uint16_t a0_bam, uint16_t a1_bam);
+int lk_sketch_line(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
+                   int32_t y1);
+int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
+                       int32_t y1, int32_t x2, int32_t y2);
+int lk_sketch_background(lk_core *c, lk_rgba ink);
+
+/* text_p5 is the canonical p5 text(): ONE text_run (0xCC) op, in the same
+ * field order AS Graphics.text writes, with the style's font and a size that
+ * falls back to text_size when negative. The run carries align 0 and slot
+ * 0xFF so its inline RGB565 word stays authoritative; the legacy 0x06/0xC2/0xC3
+ * doors remain for their own seams. n must be 0..GFX_OP_TEXT_RUN_N_MAX (242:
+ * 13+n must fit the extension walk's u8 length), which is generated from the
+ * table rather than restated here; the legacy 0xC2/0xC3 doors are bounded the
+ * same way by GFX_OP_TEXT_ANGLE_N_MAX / GFX_OP_TEXT_STYLED_N_MAX (244). A NULL
+ * core or a NULL non-empty utf8 is BAD_ARG.
+ * font_face emits one 0x84 op with the caller's
+ * fields. */
+int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
+                      int32_t size, int32_t n, int32_t angle_bam,
+                      uint16_t colour);
+int lk_sketch_font_face(lk_core *c, uint8_t font, uint8_t flags,
+                        uint16_t weight, uint8_t fallback,
+                        const uint8_t *name, uint8_t n);
+
+/* The four resource ops (0x80..0x83) in the pin's field order, one op each.
+ * res_declare/res_commit/res_evict take no blob; a NULL chunk with n > 0 is
+ * BAD_ARG. These are wire transports, not a second resource store. */
+int lk_sketch_res_declare(lk_core *c, uint16_t res, uint8_t kind, uint8_t lod,
+                          uint16_t w, uint16_t h, uint8_t fmt,
+                          uint32_t bytes);
+int lk_sketch_res_chunk(lk_core *c, uint16_t res, uint32_t offset, uint16_t n,
+                        const uint8_t *data);
+int lk_sketch_res_commit(lk_core *c, uint16_t res, uint32_t crc32);
+int lk_sketch_res_evict(lk_core *c, uint16_t res);
+
+/* The vertex accumulator is CALLER-OWNED, like gfx_res_store: 255 i16 pairs
+ * and a count, no static state and no arena growth. begin clears the count.
+ * vertex past 255 is ignored, as in AS Graphics.vertex. end with count 0 emits
+ * nothing; kind 0 emits polygon (0x4E), any other kind emits curve (0x4F)
+ * with closed 0 and tolerance 2, exactly AS endShape. The count resets after
+ * the emit, successful or not. */
+#define LK_SKETCH_VERTEX_MAX 255u
+typedef struct {
+  int16_t xy[LK_SKETCH_VERTEX_MAX * 2u];
+  uint8_t count;
+} lk_sketch_shape;
+
+int lk_sketch_shape_begin(lk_core *c, lk_sketch_shape *shape);
+int lk_sketch_shape_vertex(lk_core *c, lk_sketch_shape *shape, int16_t x,
+                           int16_t y);
+int lk_sketch_shape_end(lk_core *c, lk_sketch_shape *shape, uint8_t kind);
 
 #ifdef __cplusplus
 }

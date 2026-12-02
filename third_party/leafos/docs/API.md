@@ -205,6 +205,41 @@ a second pen and disagree with the frame. The layout's chrome verbs (wash,
 cover site, scrim, `lk_layer_ind`) are CALLED by the page in the order its
 picture needs; a page that names `draw` names none of the legacy five passes.
 
+## The state channel: what a page READS
+
+A page draws from facts, not from a copy of them. The core emits the pin's
+`state_core` record (`0xC9`) into its arena in every tick and the shell appends
+`state_host` (`0xCB`) at its tail; both are TLV records — repeated
+`(id u8, width u8, value[width])` — so a reader skips an id it does not know by
+that id's declared width, and a field appended later is non-breaking.
+
+| door | what it answers |
+|---|---|
+| `lk_wasm_state_ptr` | the channel's linear-memory offset (arena-carved) |
+| `lk_wasm_state_len` | bytes PRESENT this tick: the core lane, plus the shell's |
+| `lk_wasm_state_core_len` | the core lane's own bytes — the tail offset the shell appends at |
+| `lk_wasm_state_host(ptr, len)` | the shell's append: validates the walk, copies to the tail, returns the new total, or `LK_STATE_REFUSED` / `_MALFORMED` / `_FULL` |
+
+The shell's lane cannot reach the core's: the append writes at
+`lk_wasm_state_core_len()` and refuses a source that overlaps the channel, and
+the next tick clears the shell's lane and rebuilds the core's — so a record
+never outlives the state it describes, and the shell appends once per tick,
+after the tick.
+
+`as/state.generated.ts` is that reader, generated from the pinned table
+(`node tools/gen-sketch-bindings.mjs --check`); `as/world.ts` is the typed view
+over it. **No record is a NAMED answer** (`statePresent`), not a zero: the pages
+then draw the documented defaults (white ink on black, every layer on, no
+label, no cover) rather than last tick's facts.
+
+The transport verbs a sketch needs have their own doors, because the
+addressless pointer tap is routed BY SCREEN: `lk_wasm_toggle_play` (play/pause
+anywhere), `lk_wasm_queue_next` / `_prev` (the queue cursor, the release when
+it cannot move, `-1` when nothing moved), `lk_wasm_queue_index` / `_track` /
+`_release` / `_count`, `lk_wasm_queue_repeat` / `_set_repeat`,
+`lk_wasm_playing_scrub` and `lk_wasm_seek_take` (the user's scrub, exactly
+once).
+
 ## The C guarantees we do not spend
 
 p5's ergonomics come from a language with garbage collection, dynamic typing,

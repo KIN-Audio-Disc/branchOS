@@ -7,8 +7,19 @@
 // keeps raw `clang` as its default, so this script passes the override
 // explicitly (see <kin-engines>/gyrfalcon/cmake/wasm32-toolchain.cmake).
 //
-// Usage: node scripts/build-leafos-wasm.mjs [--clang <path>] [--out <dir>]
-//                                    [--kin-engines <path>]
+// Usage: `node scripts/build-leafos-wasm.mjs [flags]`, and `--help` prints the
+// flags. They are the FLAGS table below, which the PARSER reads and the help is
+// generated FROM — one definition, so the help cannot advertise a flag the
+// parser refuses or hide one it takes. `--help` exits 0 and builds NOTHING: it
+// must not need a compiler or the kin-engines checkout, and it must never write
+// <out>. That is a fixed defect, not a nicety — a tool probing this script with
+// `--help` was IGNORED and ran a full build, rewriting the shipped
+// dist/leafos-core.wasm (measured: 145000 -> 144386 B), and a typo like
+// `--otu=/tmp` exited 0 with the artefact in a directory nobody asked for.
+// So argv is strict: an unknown flag, a flag without its value or a positional
+// argument exits 2 and names the token, before anything is compiled.
+// Exit codes: 0 built (or helped), 1 build failure, 2 usage error.
+//
 // Emits <out>/leafos-core.wasm and prints its sha256 — the value the
 // consumer pins (the website keeps the artefact and checks this hash).
 // Env: LEAFOS_WASM_CLANG overrides the pinned compiler path;
@@ -31,7 +42,7 @@
 // and an unpinned module matches neither.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -45,19 +56,98 @@ const leafosDir = root;
 
 const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
 
-function arg(name) {
-	const i = process.argv.indexOf(name);
-	return i !== -1 ? process.argv[i + 1] : undefined;
+// ── THE INTERFACE, IN ONE PLACE ───────────────────────────────────────────
+// Every flag takes a value, because a flag that takes none is the shape that
+// was silently ignored: `--otu=/tmp` looked accepted and the build ran with
+// defaults. `flag` is what the parser matches and what the help prints.
+const FLAGS = [
+	{ flag: '--clang', value: '<path>', doc: 'the wasm32-capable clang to build with' },
+	{ flag: '--out', value: '<dir>', doc: 'where leafos-core.wasm lands (default: dist/)' },
+	{ flag: '--kin-engines', value: '<path>', doc: 'build against this checkout instead of the pin' }
+];
+
+const CMD = 'node scripts/build-leafos-wasm.mjs';
+const USAGE_LINE = `usage: ${CMD} [flags]`;
+
+function usageError(message, hint) {
+	console.error(`build-leafos-wasm: ${message}`);
+	if (hint) console.error(`  ${hint}`);
+	console.error(`${USAGE_LINE} — \`${CMD} --help\` prints the interface`);
+	process.exit(2);
+}
+
+// Strict argv, and no second acceptance path: a token is either `--help`/`-h`,
+// a flag from FLAGS with a value (`--out <dir>` or `--out=<dir>`), or an error.
+function parseArgs(argv) {
+	const given = new Map();
+	let help = false;
+	for (let i = 0; i < argv.length; i += 1) {
+		const token = argv[i];
+		if (token === '--help' || token === '-h') {
+			help = true;
+			continue;
+		}
+		if (!token.startsWith('-')) {
+			usageError(`unexpected argument: ${token}`, 'every argument is a flag, and a value belongs to the flag before it');
+		}
+		const eq = token.indexOf('=');
+		const name = eq === -1 ? token : token.slice(0, eq);
+		const spec = FLAGS.find((f) => f.flag === name);
+		if (spec === undefined) {
+			usageError(`unknown flag: ${token}`, `the flags are ${FLAGS.map((f) => f.flag).join(', ')}, plus --help`);
+		}
+		const value = eq !== -1 ? token.slice(eq + 1) : argv[i + 1];
+		if (value === undefined || value === '' || (eq === -1 && value.startsWith('-'))) {
+			usageError(`${spec.flag} needs a value: ${spec.value}`, `write \`${spec.flag} ${spec.value}\` or \`${spec.flag}=${spec.value}\``);
+		}
+		if (eq === -1) i += 1;
+		given.set(spec.flag, value);
+	}
+	return { given, help };
+}
+
+// The help is GENERATED from FLAGS: a hand-written copy is the drift this
+// script is being fixed for, one level up.
+function helpText() {
+	const row = (left, doc) => `  ${left}`.padEnd(28) + doc;
+	return [
+		'build-leafos-wasm — the pinned S3 wasm build (LEAFOS S3).',
+		'',
+		USAGE_LINE,
+		'',
+		'flags:',
+		...FLAGS.map((f) => row(`${f.flag} ${f.value}`, f.doc)),
+		row('--help, -h', 'print this help and exit; builds nothing, writes nothing, needs no toolchain'),
+		'',
+		'A value follows its flag: `--out <dir>` or `--out=<dir>`. With no flags, the build',
+		'runs on the defaults above. A non-default --kin-engines builds an UNPINNED module:',
+		'local integration only, not for publishing.',
+		'',
+		'env:',
+		'  LEAFOS_WASM_CLANG        the compiler path --clang falls back to',
+		'  LEAFOS_KIN_ENGINES_DIR   the checkout --kin-engines falls back to',
+		'',
+		'exit: 0 built (or helped), 1 build failure, 2 usage error'
+	].join('\n');
+}
+
+const { given, help } = parseArgs(process.argv.slice(2));
+// Help BEFORE anything reads the filesystem: this path must not need a compiler
+// or the kin-engines checkout, and must not create <out>. writeSync keeps the
+// exit from truncating the block on a pipe.
+if (help) {
+	writeSync(1, `${helpText()}\n`);
+	process.exit(0);
 }
 
 const pinnedKinEngines = join(root, 'third_party', 'kin-engines');
-const kinArg = arg('--kin-engines') ?? process.env.LEAFOS_KIN_ENGINES_DIR;
+const kinArg = given.get('--kin-engines') ?? process.env.LEAFOS_KIN_ENGINES_DIR;
 const kinEnginesDir = kinArg ? resolve(kinArg) : pinnedKinEngines;
 const unpinned = kinEnginesDir !== resolve(pinnedKinEngines);
 const toolchain = join(kinEnginesDir, 'gyrfalcon', 'cmake', 'wasm32-toolchain.cmake');
 
-const clang = resolve(arg('--clang') ?? process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG);
-const outDir = resolve(arg('--out') ?? join(root, 'dist'));
+const clang = resolve(given.get('--clang') ?? process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG);
+const outDir = resolve(given.get('--out') ?? join(root, 'dist'));
 
 function sh(cmd, args, opts = {}) {
 	execFileSync(cmd, args, { stdio: 'inherit', ...opts });

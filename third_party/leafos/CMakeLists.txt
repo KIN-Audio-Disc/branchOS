@@ -206,6 +206,7 @@ set(LEAFOS_CORE_SOURCES
   src/tick.c
   src/pack.c
   src/input.c
+  src/playback.c
   src/prng.c
   src/registry.c
   src/screens.c
@@ -232,6 +233,12 @@ set(LEAFOS_CORE_SOURCES
   # invent a second pen, and the buffer is per-core like the canvas itself.
   # src/sketch.c static-asserts the whole arena tail.
   src/sketch.c
+  # THE STATE CHANNEL (src/state.c): the pin's state_core (0xC9) TLV record,
+  # built from lk_core in every tick, plus the shell's state_host (0xCB) lane
+  # at its tail. In the core and not in the bridge because the record is a
+  # function of lk_core — two cores in one process must not share a lane — and
+  # because the bytes a sketch reads must describe the state the frame drew.
+  src/state.c
   # lk_image (include/leafos/leafos_image.h): p5.Image's object model as a C
   # handle — a BORROWED buffer, w/h/format/stride describing it, and the four
   # verbs the cover path needs (at/put/region/touch/draw). In the core rather
@@ -244,13 +251,6 @@ set(LEAFOS_CORE_SOURCES
   # the one centre composer. Moved verbatim out of draw.c, layers.c and
   # radial.c; the declarations and every frame byte stayed where they were.
   src/components/medallion.c
-  # THE CHROME COMPONENT: the backdrop wash, the 1:1 cover site, the touch
-  # scrim, the bezel and the status band, plus the exact-ink paint helpers the
-  # pages and the ring call. Moved out of src/screens/layout.c, which is gone;
-  # the declarations and every frame byte stayed where they were.
-  # src/screens/layout.h is still its header for the screen verbs and is on
-  # this target's include path below (internal, not part of include/leafos/).
-  src/components/chrome.c
   # The C screen pages were RETIRED after the AS cutover (docs/GRAPHICS_API.md
   # §7). Only their state/cursor verbs remain in the shipped core; the AS
   # World sketch owns the picture through lk_wasm_replay_ops. No host-only
@@ -260,10 +260,8 @@ set(LEAFOS_CORE_SOURCES
   src/cost.c
   src/wheel.c
   src/cd.c
-  src/radial.c
   src/text.c
   src/text_raster.c
-  src/kin_icons.c
   src/user.c
 )
 
@@ -271,19 +269,11 @@ add_library(leafos_core STATIC
   ${LEAFOS_CORE_SOURCES}
 )
 
-# The radial HOME menu (docs/RADIAL_OS.md) is part of LEAFOS_CORE_SOURCES:
-# lk_layer_menu draws it on HOME and lk_tick/lk_apply_event feed it. It is
-# therefore in the published module. Its wasm build is the same object list
-# as the core, so radial.c must NOT be added a second time (duplicate symbols).
-set_source_files_properties(src/radial.c PROPERTIES COMPILE_OPTIONS
-  "-fno-strict-aliasing")
 target_include_directories(leafos_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  # src/screens, for layout.h: src/draw.c and src/layers.c call the layout's
-  # chrome verbs out of it. A code unit's own directory is not an include path
-  # here (draw.c's sibling radial.h is found by the quoted-include rule), but
-  # screens/ is a subdirectory, so the path has to be named.
+  # src/screens, for layout.h: live sources such as src/layers.c still include
+  # it. screens/ is a subdirectory, so the path has to be named.
   "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
 )
 # gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
@@ -312,6 +302,72 @@ endif()
 set_source_files_properties(src/wheel.c PROPERTIES COMPILE_OPTIONS
   "-fno-strict-aliasing")
 
+# ── HOW A HOSTED TEST TARGET IS DECLARED: two calls, each one line ────────
+# A test binary used to cost four commands here (add_executable, the include
+# dirs, the compile definitions, the link libraries) copied per target, and
+# the copy could drift — one suite's include list stopping one path short of
+# its twin's and nothing saying so. Now the shape is stated once, and a
+# target that differs from it says HOW it differs and nothing else.
+#
+# The rows are still registered in the second region, because `ctest -N`
+# numbering is the order of the add_test calls and the suites are grouped by
+# subject there, not by where their binary is declared. leafos_gate_suite()
+# is the shape that repeats (a suite registers one row per `--gate <name>`);
+# a row that is not that shape stays a plain add_test, next to its comment.
+#
+# INCLUDES ARE SOURCE-ROOT RELATIVE. Every target names the same four words
+# (`tests include include/leafos src`), so a call site says those and the
+# helper prefixes them; this runs in the CALLER's scope, so
+# ${CMAKE_CURRENT_SOURCE_DIR} is the directory this file is in.
+#
+# DEFINES ARE EXPANDED BY THE CALLER. Arguments are evaluated at the call
+# site, so `LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"` is the
+# pin's path, baked in by the caller, and not a function-local re-derivation.
+# That is the CMake scoping trap this avoids: a function body sees only its
+# own scope plus the parent's, so everything a target needs arrives in ARGV
+# and NOTHING is read implicitly. An unrecognised argument is a hard error —
+# `INCLUDE` instead of `INCLUDES` must not build a target with no paths.
+function(leafos_test name)
+  cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;INCLUDES;DEFINES;LIBS")
+  if(arg_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "leafos_test(${name}): unrecognised argument(s) '${arg_UNPARSED_ARGUMENTS}'"
+      " — expected SOURCES, INCLUDES, DEFINES, LIBS")
+  endif()
+  if(NOT arg_SOURCES)
+    message(FATAL_ERROR "leafos_test(${name}): SOURCES is required")
+  endif()
+  add_executable(${name} ${arg_SOURCES})
+  if(arg_INCLUDES)
+    set(dirs "")
+    foreach(inc IN LISTS arg_INCLUDES)
+      list(APPEND dirs "${CMAKE_CURRENT_SOURCE_DIR}/${inc}")
+    endforeach()
+    target_include_directories(${name} PRIVATE ${dirs})
+  endif()
+  if(arg_DEFINES)
+    target_compile_definitions(${name} PRIVATE ${arg_DEFINES})
+  endif()
+  if(arg_LIBS)
+    target_link_libraries(${name} PRIVATE ${arg_LIBS})
+  endif()
+endfunction()
+
+# leafos_gate_suite(<target> [PREFIX <p>] <gate> ...) — the row shape that
+# repeats: `add_test(NAME <p><gate> COMMAND <target> --gate <gate>)`. PREFIX
+# exists for the pack gate alone, whose rows are named `pack-<gate>` while the
+# binary's gate word is `<gate>`; that exception is stated at the call site
+# instead of being guessed here. Rows keep the order they are named in, which
+# is the ctest numbering.
+function(leafos_gate_suite target)
+  cmake_parse_arguments(PARSE_ARGV 1 arg "" "PREFIX" "")
+  if(NOT arg_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "leafos_gate_suite(${target}): no gate names given")
+  endif()
+  foreach(gate IN LISTS arg_UNPARSED_ARGUMENTS)
+    add_test(NAME ${arg_PREFIX}${gate} COMMAND ${target} --gate ${gate})
+  endforeach()
+endfunction()
+
 # Native golden-frame runner (the thing tests/leafos.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
@@ -319,20 +375,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # freestanding image must not carry 263 KiB of resource payload. A real
   # caller installs its own store through lk_sketch_res_store.
   target_compile_definitions(leafos_core PUBLIC LEAFOS_HOST_RESOURCE_STORE=1)
-  add_executable(leafos-core-tests tests/test_core.c tests/scenes_core.c
-                   tests/scenes_expect.c)
-  target_include_directories(leafos-core-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/host"
-  )
-  # The pack-state check inside the runner reads the PIN's fixture image.
-  target_compile_definitions(leafos-core-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-core-tests PRIVATE leafos_core)
+  # host/ is here and on no other target: the runner links the host clock.
+  # The pack-state check inside it reads the PIN's fixture image.
+  leafos_test(leafos-core-tests
+    SOURCES tests/test_core.c tests/scenes_core.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src host
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
 
   # kin-emu-core: lookable dump host for core frames (new dir — the S1
   # dumper under gyrfalcon/tools/kin-emu is untouched by this slice).
@@ -346,27 +395,6 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     "${CMAKE_CURRENT_SOURCE_DIR}/host"
   )
   target_link_libraries(kin-emu-core PRIVATE leafos_core)
-
-  # The radial gates: one binary, one CTest entry per claim (RADIAL_OS.md §8).
-  add_executable(leafos-radial-tests tests/test_radial.c tests/scenes_expect.c)
-  target_include_directories(leafos-radial-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-radial-tests PRIVATE leafos_core)
-
-  # tools/radialpreview: the "look at it" host program for the pie menu. Host
-  # only (tools/README.md rule 1), and deliberately NOT a test: it writes PPMs
-  # a human looks at and prints hashes and timings beside them.
-  add_executable(radialpreview tools/radialpreview/main.c)
-  target_include_directories(radialpreview PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(radialpreview PRIVATE leafos_core)
 
   # tools/textpreview: the "look at it" host program for the MSDF sampler.
   # Host-only by rule (tools/README.md rule 1: never linked into firmware),
@@ -382,22 +410,17 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # The text gates: one binary per surface. The ABI gate needs its own TU
   # (it compiles a generated table beside lk_text_metrics.h); the raster gates
   # share one binary and are registered one per CTest entry below.
-  add_executable(leafos-text-abi-tests tests/test_text_abi.c)
-  target_include_directories(leafos-text-abi-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-text-abi-tests PRIVATE leafos_core)
+  leafos_test(leafos-text-abi-tests
+    SOURCES tests/test_text_abi.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
 
   # The spring primitive: second-order motion, and the first-order defect it
   # replaces. Standalone so it needs no core state — it is pure arithmetic.
-  add_executable(leafos-spring-tests tests/test_spring.c)
-  target_include_directories(leafos-spring-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-spring-tests PRIVATE leafos_core)
+  leafos_test(leafos-spring-tests
+    SOURCES tests/test_spring.c
+    INCLUDES include include/leafos
+    LIBS leafos_core)
 
   # The integer math kit: clamp / lerp / norm / map / isqrt / fract / atan2 /
   # lerp_color / 1-D noise. Standalone like the spring suite — it is pure
@@ -405,12 +428,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # share one implementation and one proof. atan2 comes here because it is
   # implemented AGAINST lk_bam_sincos (the renderer's one sine table), so the
   # inverse cannot disagree with the forward transform.
-  add_executable(leafos-math-tests tests/test_math.c)
-  target_include_directories(leafos-math-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-math-tests PRIVATE leafos_core)
+  leafos_test(leafos-math-tests
+    SOURCES tests/test_math.c
+    INCLUDES include include/leafos
+    LIBS leafos_core)
 
   # HSB colour (docs: include/leafos/leafos_hsb.h): the six-sector projection,
   # its inverse, and the HUE-AWARE lerp. Standalone like the math and spring
@@ -419,12 +440,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # proves the one claim lk_lerp_color cannot make: a two-colour fade travels
   # through HUE (red -> 64000 at t=0.5 lands near the turn, not at the linear
   # midpoint 32000) instead of through grey.
-  add_executable(leafos-hsb-tests tests/test_hsb.c)
-  target_include_directories(leafos-hsb-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-hsb-tests PRIVATE leafos_core)
+  leafos_test(leafos-hsb-tests
+    SOURCES tests/test_hsb.c
+    INCLUDES include include/leafos
+    LIBS leafos_core)
 
   # The Q16 2-D vector kit (include/leafos/leafos_vec2.h): add/sub/scale/dot,
   # mag via lk_isqrt, heading via lk_atan2_bam, rotate via lk_bam_sincos, lerp
@@ -433,12 +452,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # it OWNS no arithmetic of its own: every square root, sine, angle and Q16
   # multiply it uses is the math kit's, which is why vec2-gate measures the
   # round-trip error it actually meets instead of restating the table's bound.
-  add_executable(leafos-vec2-tests tests/test_vec2.c)
-  target_include_directories(leafos-vec2-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-vec2-tests PRIVATE leafos_core)
+  leafos_test(leafos-vec2-tests
+    SOURCES tests/test_vec2.c
+    INCLUDES include include/leafos
+    LIBS leafos_core)
 
   # lk_pen (include/leafos/leafos_pen.h, src/pen.c): the drawing pen as WIRE
   # STATE. It links leafos_core because the pen's whole job is to call the pin's
@@ -447,13 +464,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # place the pen's "emits, does not simulate" claim is measured. gyrfalcon's
   # include dirs (including ops/generated) travel through leafos_core's PUBLIC
   # dependency, so no path is restated here.
-  add_executable(leafos-pen-tests tests/test_pen.c)
-  target_include_directories(leafos-pen-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-pen-tests PRIVATE leafos_core)
+  leafos_test(leafos-pen-tests
+    SOURCES tests/test_pen.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
 
   # THE 8-BIT PEN COLOUR (leafos_pen.h lk_pen_rgb888, the wire's pen_rgb888 op
   # 83). A SECOND binary, not a gate inside the suite above, because its claim
@@ -463,13 +477,20 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # same reason the pen suite does: gyrfalcon's include dirs (ops/generated
   # included) travel through leafos_core's PUBLIC dependency, so no path is
   # restated here.
-  add_executable(leafos-pen-rgb888-tests tests/test_pen_rgb888.c)
-  target_include_directories(leafos-pen-rgb888-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-pen-rgb888-tests PRIVATE leafos_core)
+  leafos_test(leafos-pen-rgb888-tests
+    SOURCES tests/test_pen_rgb888.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
+
+  # THE STATE CHANNEL (leafos_core.h, src/state.c): the record the core emits
+  # in every tick, and the shell's lane at its tail. It walks the bytes with the
+  # PIN's own gfx_record_* readers (gyrfalcon_ops.h travels through
+  # leafos_core's PUBLIC dependency), so "the record is the wire's" is measured
+  # against one implementation rather than against a second decoder here.
+  leafos_test(leafos-state-tests
+    SOURCES tests/test_state.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
 
   # lk_sketch (include/leafos/leafos_sketch.h, src/sketch.c): the p5-shaped
   # verbs over the pen's wire ops. It links leafos_core because the sketch's
@@ -478,13 +499,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # the claim this binary measures, and neither exists without a core. It needs
   # no gyrfalcon include path restated: those travel through leafos_core's
   # PUBLIC dependency.
-  add_executable(leafos-sketch-tests tests/test_sketch.c)
-  target_include_directories(leafos-sketch-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-sketch-tests PRIVATE leafos_core)
+  leafos_test(leafos-sketch-tests
+    SOURCES tests/test_sketch.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
 
   # text-wire (tests/test_text_wire.c): the text façade's WIRE half — one
   # `text` op (0x06) per upright glyph run, one `text_angle` (0xC2) per rotated
@@ -495,25 +513,17 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # core (the seam writes into the core's sketch region and the atlas/metrics
   # binding is the core's) and no src/ include path: every symbol it reads is a
   # published one.
-  add_executable(leafos-text-wire-tests tests/test_text_wire.c)
-  target_include_directories(leafos-text-wire-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
-  target_link_libraries(leafos-text-wire-tests PRIVATE leafos_core)
+  leafos_test(leafos-text-wire-tests
+    SOURCES tests/test_text_wire.c
+    INCLUDES tests include include/leafos
+    LIBS leafos_core)
 
-  add_executable(leafos-text-raster-tests tests/test_text_raster.c
-                 tests/scenes_expect.c)
-  target_include_directories(leafos-text-raster-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    # tests/scenes_expect.c names the CD preset the cd_hover row arms
-    # (src/cd.h), the same way every other test target sees src/.
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-text-raster-tests PRIVATE leafos_core)
+  # tests/scenes_expect.c names the CD preset the cd_hover row arms (src/cd.h),
+  # the same way every other test target sees src/.
+  leafos_test(leafos-text-raster-tests
+    SOURCES tests/test_text_raster.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src
+    LIBS leafos_core)
 
   # The style surface (styles/leafos.styles.json, tools/genstyles): T1 is
   # additive — no screen reads the generated header yet (that migration is
@@ -525,19 +535,21 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # The BROWSE grid gates: one binary for the cursor-grid model, the
   # save round-trip in place of crate.selected, and the render contract
   # (52 px tiles in the inscribed square, cursor accented).
-  add_executable(leafos-browse-tests tests/test_browse.c)
-  target_include_directories(leafos-browse-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  # The pack gate reads the PIN's fixture image (committed in the submodule, no
-  # network), so the checkout path is baked in like the no-magic gate's root.
-  target_compile_definitions(leafos-browse-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-browse-tests PRIVATE leafos_core)
+  # The pack gate inside it reads the PIN's fixture image (committed in the
+  # submodule, no network), so the checkout path is baked in like the no-magic
+  # gate's root.
+  leafos_test(leafos-browse-tests
+    SOURCES tests/test_browse.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
+
+  # The generated page/link table's own gate: the C side consumes kestrel's
+  # pages and links while kestrel_resolve/kestrel_stack stay the router.
+  leafos_test(leafos-nav-tests
+    SOURCES tests/test_nav.c
+    INCLUDES tests include include/leafos src
+    LIBS leafos_core)
 
   # The REACH gate (v0.12.5): the one BROWSE suite that MOVES the cursor
   # instead of setting it. Every gate above parks the cursor with
@@ -550,31 +562,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # 4-cell grid and a 13-cell odd tail, plus the unmounted and empty crates.
   # It reads the pinned image for the same reason the pack gate does: the
   # shipped count must be the fixture's answer, not a literal.
-  add_executable(leafos-reach-tests tests/test_browse_reach.c)
-  target_include_directories(leafos-reach-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_compile_definitions(leafos-reach-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-reach-tests PRIVATE leafos_core)
-
-  # The status line's ring-band placement (contract: centre collision on
-  # HOME/PLAYING/HISTORY/PLAYLIST): the model-level proof — the per-screen
-  # free arc mapping, the placed strings' runs, the band/disc/row/content
-  # disjointness, and the armed-vs-cleared frame diffs. Own binary (not a
-  # gate inside the radial suite) because it owns its own face + screens.
-  add_executable(leafos-layers-tests tests/test_layers.c tests/scenes_expect.c)
-  target_include_directories(leafos-layers-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-layers-tests PRIVATE leafos_core)
+  leafos_test(leafos-reach-tests
+    SOURCES tests/test_browse_reach.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
 
   # THE SCREEN PAGE TABLE'S OWN GATE (tests/test_screen_table.c): every
   # LK_SCREEN_* id has a row through `lk_page`, every row carries a name and its
@@ -585,53 +577,36 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # than a gate inside another suite because the table is the subject and its
   # one accessor is the whole surface. It includes screens/table.h, so it needs
   # the src/ include path below.
-  add_executable(leafos-screen-table-tests tests/test_screen_table.c)
-  target_include_directories(leafos-screen-table-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-screen-table-tests PRIVATE leafos_core)
+  leafos_test(leafos-screen-table-tests
+    SOURCES tests/test_screen_table.c
+    INCLUDES tests include include/leafos src
+    LIBS leafos_core)
   add_test(NAME screen-table COMMAND leafos-screen-table-tests)
 
-  add_executable(leafos-transport-wire-tests tests/test_transport_wire.c)
-  target_include_directories(leafos-transport-wire-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
   # The fixture pack lives in the pin, the atlas is synthetic (built in the
-  # test): the only baked path is the repo root, so the binary works from
-  # any working directory.
-  target_compile_definitions(leafos-transport-wire-tests PRIVATE
-    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-transport-wire-tests PRIVATE leafos_core)
+  # test): the only baked paths are the repo root and the pin, so the binary
+  # works from any working directory.
+  leafos_test(leafos-transport-wire-tests
+    SOURCES tests/test_transport_wire.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+            LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
 
   # The mounted catalog (leafos_pack.h, src/pack.c): the bind, the release
   # enumeration, the two draw sites and every refusal. It reads the PINNED
   # fixture pack (the pin's fixtures/catalog.seed.pack, committed above it in
   # the submodule) so the gate runs with no network, and it binds the real
   # baked face (fonts/ppneuemontreal-book) only for the two review frames.
-  add_executable(leafos-pack-tests tests/test_pack_bind.c tests/scenes_expect.c)
-  target_include_directories(leafos-pack-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/fonts/ppneuemontreal-book"
-  )
   # Paths are baked from the source root so the binary works from any working
   # directory: the fixture pack lives in the pin, the face and atlas in this
   # repo (both committed).
-  target_compile_definitions(leafos-pack-tests PRIVATE
-    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-pack-tests PRIVATE leafos_core)
+  leafos_test(leafos-pack-tests
+    SOURCES tests/test_pack_bind.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src fonts/ppneuemontreal-book
+    DEFINES LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+            LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
 
   # lk_image (include/leafos/leafos_image.h, src/image.c): the handle, the pixel,
   # the rectangle and the draw. One row, five claims named in its CHECK text —
@@ -642,29 +617,20 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # cover binding through the handle exactly as it binds by raw pointer. It
   # mounts the same PINNED fixture pack the pack gate does (committed in the
   # submodule, no network), so "the same bytes" means the shipped art.
-  add_executable(leafos-image-tests tests/test_image.c)
-  target_include_directories(leafos-image-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_compile_definitions(leafos-image-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-image-tests PRIVATE leafos_core)
+  leafos_test(leafos-image-tests
+    SOURCES tests/test_image.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
 
-  add_executable(leafos-styles-tests tests/test_styles.c)
-  target_include_directories(leafos-styles-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-  )
   # The no-magic gate reads the tree at runtime: the source root is baked in
   # so the binary works from any working directory, and ctest also runs it
-  # from the source root (the allowlist path is resolved the same way).
-  target_compile_definitions(leafos-styles-tests PRIVATE
-    LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
-  )
+  # from the source root (the allowlist path is resolved the same way). No
+  # LIBS: this suite is header-only and links nothing.
+  leafos_test(leafos-styles-tests
+    SOURCES tests/test_styles.c
+    INCLUDES include include/leafos
+    DEFINES LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
 enable_testing()
@@ -716,6 +682,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # (which, r, g, b), and measures the two limits the op has: it enables
   # nothing, and the stroke mirror does not hold an 8-bit ink.
   add_test(NAME pen-rgb888-identical COMMAND leafos-pen-rgb888-tests)
+  # state-gate: the core emits the pin's state_core lane itself, the values are
+  # the core's own readers, and the shell's state_host lane cannot reach the
+  # core's half.
+  add_test(NAME state-gate COMMAND leafos-state-tests)
   # sketch-ops: the p5-shaped verbs emit EXACTLY the bytes the pen kit emits for
   # the same picture (compared against a writer built by hand, not against
   # themselves), a segment with no content ops costs nothing, an immediate draw
@@ -728,17 +698,9 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # entry so a red names the half that broke — the emitted ops, the executor's
   # counted refusal, the face declaration, the two counted losses, the segment
   # the text joined, or determinism.
-  add_test(NAME text-wire-ops COMMAND leafos-text-wire-tests --gate text-wire-ops)
-  add_test(NAME text-wire-execute COMMAND leafos-text-wire-tests --gate
-                   text-wire-execute)
-  add_test(NAME text-wire-face COMMAND leafos-text-wire-tests --gate
-                   text-wire-face)
-  add_test(NAME text-wire-losses COMMAND leafos-text-wire-tests --gate
-                   text-wire-losses)
-  add_test(NAME text-wire-segment COMMAND leafos-text-wire-tests --gate
-                   text-wire-segment)
-  add_test(NAME text-wire-determinism COMMAND leafos-text-wire-tests --gate
-                   text-wire-determinism)
+  leafos_gate_suite(leafos-text-wire-tests
+    text-wire-ops text-wire-execute text-wire-face
+    text-wire-losses text-wire-segment text-wire-determinism)
 
   # HOME's band parity is gone with the retired C page painter: it needed
   # lk_home_ring, which only frame_proof.c defined. The engine's shape-drawing
@@ -762,155 +724,93 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   set_tests_properties(style-no-magic PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  add_test(NAME text-atlas-bind COMMAND leafos-text-raster-tests --gate text-atlas-bind)
-  add_test(NAME text-raster-full-coverage COMMAND leafos-text-raster-tests --gate text-raster-full-coverage)
-  add_test(NAME text-raster-alpha-ramp COMMAND leafos-text-raster-tests --gate text-raster-alpha-ramp)
-  add_test(NAME text-raster-golden COMMAND leafos-text-raster-tests --gate text-raster-golden)
-  add_test(NAME text-raster-rotation COMMAND leafos-text-raster-tests --gate text-raster-rotation)
-  add_test(NAME text-raster-determinism COMMAND leafos-text-raster-tests --gate text-raster-determinism)
-  add_test(NAME text-raster-headroom COMMAND leafos-text-raster-tests --gate text-raster-headroom)
-  # Sub-pixel pen, tracking, alignment and optical weight (GLYPH_RUN §2.1,
-  # §2.6, §2.7): one entry per claim, so a red gate names what broke.
-  add_test(NAME text-subpixel-jitter COMMAND leafos-text-raster-tests --gate text-subpixel-jitter)
-  add_test(NAME text-subpixel-monotone COMMAND leafos-text-raster-tests --gate text-subpixel-monotone)
-  add_test(NAME text-tracking-exact COMMAND leafos-text-raster-tests --gate text-tracking-exact)
-  add_test(NAME text-word-space COMMAND leafos-text-raster-tests --gate text-word-space)
-  add_test(NAME text-align COMMAND leafos-text-raster-tests --gate text-align)
-  add_test(NAME text-tracking-zero-identity COMMAND leafos-text-raster-tests --gate text-tracking-zero-identity)
-  add_test(NAME text-optical-weight COMMAND leafos-text-raster-tests --gate text-optical-weight)
-  # ── the drop shadow (v0.10.0, leafos_core.h lk_text_shadow_t) ──────────
-  # One extra tap in the SAME sampler: no second renderer, no blurred copy,
-  # no CSS. Shadow-off is byte-identical by construction, which the offset gate
-  # pins against the pre-shadow golden hash.
-  add_test(NAME text-shadow-offset COMMAND leafos-text-raster-tests --gate text-shadow-offset)
-  add_test(NAME text-shadow-spread COMMAND leafos-text-raster-tests --gate text-shadow-spread)
-  add_test(NAME text-shadow-ramp COMMAND leafos-text-raster-tests --gate text-shadow-ramp)
-  add_test(NAME text-shadow-determinism COMMAND leafos-text-raster-tests --gate text-shadow-determinism)
-  add_test(NAME text-shadow-headroom COMMAND leafos-text-raster-tests --gate text-shadow-headroom)
-  # ── the three SYSTEM COLOURS (v0.11.0, leafos_core.h LK_TOKEN_*) ───────
-  # text = fg = slot 0, base = bg = slot 1, selection = ac = slot 2: the
-  # constants the Look page's roles and the sampler's slots must share.
-  add_test(NAME text-palette-tokens COMMAND leafos-text-raster-tests --gate text-palette-tokens)
-  # ── the polar OS skeleton (docs/RADIAL_OS.md §8) ───────────────────────
-  add_test(NAME radial-sectors-tile COMMAND leafos-radial-tests --gate radial-sectors-tile)
-  add_test(NAME radial-selection-moves COMMAND leafos-radial-tests --gate radial-selection-moves)
-  # A clockwise finger must reach a HIGHER index: the wheel path and the
-  # absolute/geometry path have to name the same item (radial.c turn_steps
-  # negates into phi for exactly this reason).
-  add_test(NAME radial-wheel-direction COMMAND leafos-radial-tests --gate radial-wheel-direction)
-  # The ring is an ABSOLUTE slider (owner directive 2026-10-31): an index is
-  # SET, not accumulated, and the highlight is measured to follow it.
-  add_test(NAME radial-select-absolute COMMAND leafos-radial-tests --gate radial-select-absolute)
-  # A bound cover owns the hub as the WHOLE image SCALED into its circle
-  # (v0.11.0: not a 1:1 crop — the mapping reaches both cover edges).
-  add_test(NAME radial-cover-hub COMMAND leafos-radial-tests --gate radial-cover-hub)
-  add_test(NAME radial-seam COMMAND leafos-radial-tests --gate radial-seam)
-  add_test(NAME radial-labels-rotated COMMAND leafos-radial-tests --gate radial-labels-rotated)
-  add_test(NAME radial-frame-determinism COMMAND leafos-radial-tests --gate radial-frame-determinism)
-  # THE ARMED FLASH'S OWN PIXELS. RDLEDGE above proves the bezel ring is lit in
-  # every clock bucket while the flash lives; it does not pin the ring's INK, so
-  # a pen migration that moved 47 RGB222 panel bytes there stayed 105/105 green.
-  # This row compares the armed frame against a COMMITTED hash constant.
-  add_test(NAME radial-armed-flash-golden
-           COMMAND leafos-radial-tests --gate radial-armed-flash-golden)
-  add_test(NAME radial-budget COMMAND leafos-radial-tests --gate radial-budget)
-  # The sector labels' drop shadow is OFF by default, so the five polar goldens
-  # are byte-identical to the pre-shadow renderer. This gate pins those hashes
-  # AND shows the shadow changes the frame when armed (teeth).
-  add_test(NAME radial-shadow-off-golden
-           COMMAND leafos-radial-tests --gate radial-shadow-off-golden)
-  # The three COMPOSITION pins in the radial binary: the medallion hub's rim
-  # geometry, the armed flash's frames and the shadow-off polar goldens. They
-  # pin the shipped pixels, so LEAFOS_DESIGN_GOLDENS may excuse them — and the
-  # excuse is recorded by ctest itself through SKIP_RETURN_CODE (the binary
-  # returns 77), which is what its DEFAULT summary counts without -V.
-  set_tests_properties(radial-cover-hub radial-armed-flash-golden
-    radial-shadow-off-golden PROPERTIES SKIP_RETURN_CODE 77)
-  # ── the staged wheel path: nt_scroll drives selection and the collapse ──
-  # (RADIAL_OS.md §4/§5/§10, nautilus NT_SCROLL.md). One entry per claim, so a
-  # red gate names what broke.
-  add_test(NAME radial-scroll-slow-exact
-           COMMAND leafos-radial-tests --gate radial-scroll-slow-exact)
-  add_test(NAME radial-scroll-accelerates
-           COMMAND leafos-radial-tests --gate radial-scroll-accelerates)
-  add_test(NAME radial-scroll-index-trigger
-           COMMAND leafos-radial-tests --gate radial-scroll-index-trigger)
-  add_test(NAME radial-scroll-index-dwell
-           COMMAND leafos-radial-tests --gate radial-scroll-index-dwell)
-  add_test(NAME radial-scroll-inert
-           COMMAND leafos-radial-tests --gate radial-scroll-inert)
-  add_test(NAME radial-scroll-budget
-           COMMAND leafos-radial-tests --gate radial-scroll-budget)
-  # status-band-clock was retired with the C HOME layout: it probed band and
-  # hub pixels for a clock string that the AS World path now owns. The reason
-  # is recorded in tests/README.md; no frame was re-baselined.
-  # The hold-to-return hint: armed by arrival, expired by itself, beaten by a
-  # refusal for the hub's one spare line (v0.12.0).
-  add_test(NAME status-band-hint
-           COMMAND leafos-radial-tests --gate status-band-hint)
+  leafos_gate_suite(leafos-text-raster-tests
+    text-atlas-bind
+    text-raster-full-coverage
+    text-raster-alpha-ramp
+    text-raster-golden
+    text-raster-rotation
+    text-raster-determinism
+    text-raster-headroom
+    # Sub-pixel pen, tracking, alignment and optical weight (GLYPH_RUN §2.1,
+    # §2.6, §2.7): one entry per claim, so a red gate names what broke.
+    text-subpixel-jitter
+    text-subpixel-monotone
+    text-tracking-exact
+    text-word-space
+    text-align
+    text-tracking-zero-identity
+    text-optical-weight
+    # ── the drop shadow (v0.10.0, leafos_core.h lk_text_shadow_t) ──────────
+    # One extra tap in the SAME sampler: no second renderer, no blurred copy,
+    # no CSS. Shadow-off is byte-identical by construction, which the offset
+    # gate pins against the pre-shadow golden hash.
+    text-shadow-offset
+    text-shadow-spread
+    text-shadow-ramp
+    text-shadow-determinism
+    text-shadow-headroom
+    # ── the three SYSTEM COLOURS (v0.11.0, leafos_core.h LK_TOKEN_*) ───────
+    # text = fg = slot 0, base = bg = slot 1, selection = ac = slot 2: the
+    # constants the Look page's roles and the sampler's slots must share.
+    text-palette-tokens
+  )
+  # The polar renderer and its status-band C-page gates are retired;
+  # no CTest rows remain for that layer.
   # ── BROWSE: the cursor grid (leafos_browse.h) ──────────────────────────
   # Row-major cursor, wrap at the row end, virtual rows, liked-only filter,
   # the cell geometry, the render contract, and the save round-trip where
   # the cursor persists in place of crate.selected.
-  add_test(NAME browse-cursor COMMAND leafos-browse-tests --gate browse-cursor)
-  add_test(NAME browse-filter COMMAND leafos-browse-tests --gate browse-filter)
-  add_test(NAME browse-cell COMMAND leafos-browse-tests --gate browse-cell)
-  add_test(NAME browse-render COMMAND leafos-browse-tests --gate browse-render)
-  add_test(NAME browse-save COMMAND leafos-browse-tests --gate browse-save)
-  # The grid's item source follows the mounted catalog: one cell per RELEASE
-  # (16), not per record (165) — and the unmounted frame stays the placeholder.
-  add_test(NAME browse-pack COMMAND leafos-browse-tests --gate browse-pack)
+  leafos_gate_suite(leafos-browse-tests
+    browse-cursor browse-filter browse-cell browse-render browse-save
+    # The grid's item source follows the mounted catalog: one cell per RELEASE
+    # (16), not per record (165) — and the unmounted frame stays the placeholder.
+    browse-pack
+  )
   # The REACH gate: the cursor is MOVED one detent at a time (LK_EV_ROTATE
   # through lk_tick), never set, and every cell 0..count-1 must be reached
   # exactly once, visible on the panel and addressable by the finger. This is
   # the row the defect (cell 9 unreachable with ten releases) would have failed.
   add_test(NAME browse-reach COMMAND leafos-reach-tests)
-  # status-band-placement was retired with the C screen compositions it
-  # measured (band/disc/row disjointness on fourteen frames). Reason in
-  # tests/README.md; no frame was re-baselined.
-  # Its ONE composition pin (HOME composed with the six sector words) was a
-  # C-page frame and is gone with the host-only painter: the row now checks
-  # the pens and their ink, with no skip code. The frame-golden binary and its
-  # three CTest rows are gone for the same reason. The radial SKIP_RETURN_CODE
-  # rows remain and still make LEAFOS_DESIGN_GOLDENS visible through ctest's
-  # own summary; no C page frame was re-baselined here.
-  add_test(NAME status-band-label-pin COMMAND leafos-layers-tests --gate design)
-  # Kestrel as the single navigation authority: every sector and every
-  # PLAYING wedge resolves through kestrel_resolve, back is the stack, and
-  # pop at root is refused. The resolver test lives in the browse binary so
-  # the navigation cut has one home (it needs a core + the generated table).
-  add_test(NAME kestrel-resolve COMMAND leafos-browse-tests --gate kestrel-resolve)
-  add_test(NAME kestrel-back COMMAND leafos-browse-tests --gate kestrel-back)
-  add_test(NAME kestrel-agree COMMAND leafos-browse-tests --gate kestrel-agree)
+  # kestrel-resolve/back are NOT C-page gates: they prove the pin's resolver
+  # and stack, which remain the navigation authority. kestrel-agree's helper
+  # lived in the retired radial renderer, so that row went with it.
+  leafos_gate_suite(leafos-browse-tests kestrel-resolve kestrel-back)
+  leafos_gate_suite(leafos-nav-tests
+    nav-generated-table
+    # Phase 3a: the core's own record (not a guest buffer) after a tap and a
+    # rotate; the generated links are the expected hit fields.
+    nav-record nav-ring-hold nav-action-target
+  )
+  # status-band-placement was retired with the C composition.
   # ── the mounted catalog (leafos_pack.h, src/pack.c) ────────────────────
   # One entry per claim, so a red gate names what broke: the no-pack frame
   # (the pre-pack golden, unmounted), the mount and its bounded window, the
   # named refusals, the release tiles with their art and captions, and the
   # rotating medallion.
-  add_test(NAME pack-no-mount-golden COMMAND leafos-pack-tests --gate no-mount-golden)
-  add_test(NAME pack-mount COMMAND leafos-pack-tests --gate mount)
-  add_test(NAME pack-refusals COMMAND leafos-pack-tests --gate refusals)
-  # pack-tiles was retired with the C BROWSE carousel it measured (side slivers,
-  # medallion signatures, source-text adoption check). Release enumeration and
-  # cursor readbacks survive in browse-pack. Reason in tests/README.md.
-  add_test(NAME pack-tile-fallback COMMAND leafos-pack-tests --gate tile-fallback)
-  add_test(NAME pack-medallion COMMAND leafos-pack-tests --gate medallion)
-  # The centre's three rungs (pack -> cover -> disc) and the grid's
-  # operability: every one of the 16 releases selectable, and the unmounted
-  # grid refusing cell 8 again.
-  add_test(NAME pack-medallion-fallback
-           COMMAND leafos-pack-tests --gate medallion-fallback)
-  add_test(NAME pack-reach COMMAND leafos-pack-tests --gate reach)
-  # A SECOND successful mount must not corrupt the unmount baseline: mount,
-  # mount, unmount returns the crate's eight AND the pre-mount frame (a page
-  # that re-binds through lk_wasm_pack_bind is the real case). Not covered by
-  # `pack-mount` (one success) or `pack-no-mount-golden` (one round trip).
-  add_test(NAME pack-remount COMMAND leafos-pack-tests --gate remount)
-  # THE MISSING HALF OF the placeholder golden: committed full-frame pins for a
-  # MOUNTED pack (BROWSE's nine tiles + captions + cursor with the real face
-  # bound, and PLAYING's decoded medallion), plus the teeth that a single
-  # refused TILE/MEDALLION descriptor moves each pin.
-  add_test(NAME pack-mounted-frames COMMAND leafos-pack-tests --gate mounted-frames)
+  # The rows are `pack-<gate>` while the binary's gate word is `<gate>`, which is
+  # what PREFIX names: the catalogue's rows are named for the surface they prove.
+  leafos_gate_suite(leafos-pack-tests PREFIX pack-
+    no-mount-golden mount refusals
+    # pack-tiles was retired with the C BROWSE carousel it measured (side slivers,
+    # medallion signatures, source-text adoption check). Release enumeration and
+    # cursor readbacks survive in browse-pack. Reason in tests/README.md.
+    tile-fallback medallion
+    # The centre's three rungs (pack -> cover -> disc) and the grid's
+    # operability: every one of the 16 releases selectable, and the unmounted
+    # grid refusing cell 8 again.
+    medallion-fallback reach
+    # A SECOND successful mount must not corrupt the unmount baseline: mount,
+    # mount, unmount returns the crate's eight AND the pre-mount frame (a page
+    # that re-binds through lk_wasm_pack_bind is the real case). Not covered by
+    # `pack-mount` (one success) or `pack-no-mount-golden` (one round trip).
+    remount
+    # THE MISSING HALF OF the placeholder golden: committed full-frame pins for a
+    # MOUNTED pack (BROWSE's nine tiles + captions + cursor with the real face
+    # bound, and PLAYING's decoded medallion), plus the teeth that a single
+    # refused TILE/MEDALLION descriptor moves each pin.
+    mounted-frames
+  )
   # The four PACK rows that pinned a rendered C-page frame (the unmounted
   # placeholder, the decoded medallion and its fallback, and a mounted pack's
   # full frames) no longer have frame pins or skip codes. Pack integrity —
@@ -931,17 +831,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # claim against a pack whose audio is real (fixtures/audio/mp3/*.mp3). The
   # refusals are the same-shape ones: no mount, and an entry that names no
   # record — both return 0 and write nothing.
-  add_executable(leafos-audio-desc-tests tests/test_audio_desc.c)
-  target_include_directories(leafos-audio-desc-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_compile_definitions(leafos-audio-desc-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-audio-desc-tests PRIVATE leafos_core)
+  leafos_test(leafos-audio-desc-tests
+    SOURCES tests/test_audio_desc.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
   add_test(NAME test_audio_desc COMMAND leafos-audio-desc-tests)
 
   # ── PLAYING's transport queue (weaver, leafos_core.h) ──────────────────
@@ -950,17 +844,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # repeat outcomes, and the two ways the old crate.count arithmetic leaked
   # into the transport (an empty queue now refuses instead of modulo-ing, and
   # a step never moves the release).
-  add_executable(leafos-queue-tests tests/test_weaver_queue.c)
-  target_include_directories(leafos-queue-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_compile_definitions(leafos-queue-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-queue-tests PRIVATE leafos_core)
+  leafos_test(leafos-queue-tests
+    SOURCES tests/test_weaver_queue.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
   add_test(NAME test_weaver_queue COMMAND leafos-queue-tests)
 
   # ── The user image (leafos_user.h, src/user.c) ─────────────────────────
@@ -972,14 +860,10 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # playlist op and its refusal, the host-clock event (saturating, monotonic,
   # and UNTIMED rather than epoch 0 when no host time arrives), and the
   # 30-minute session gap driven in ticks.
-  add_executable(leafos-user-tests tests/test_user_image.c)
-  target_include_directories(leafos-user-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_link_libraries(leafos-user-tests PRIVATE leafos_core)
+  leafos_test(leafos-user-tests
+    SOURCES tests/test_user_image.c
+    INCLUDES tests include include/leafos src
+    LIBS leafos_core)
   add_test(NAME test_user_image COMMAND leafos-user-tests)
 
   # THE TWO LIST SCREENS (v0.16.0): PLAYLIST (make / load / edit over the user
@@ -988,21 +872,15 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # screen modules, so they are linked against the same core the device gets:
   # the rows are the model's (leafos_user.h) and the render is the ONE text
   # pipeline. tests/test_screens_lists.c carries one named CASE per claim.
-  add_executable(leafos-screens-tests tests/test_screens_lists.c)
-  target_include_directories(leafos-screens-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
   # ADD appends the TRANSPORT'S current entry, so the append path and the
   # "PLAYLIST FULL" refusal need a mounted catalog: the same PINNED fixture the
   # weaver gate mounts (pica/fixtures/catalog.seed.pack), never a hand-built
   # queue. Without a mount the gate still runs — it asserts the EMPTY refusal.
-  target_compile_definitions(leafos-screens-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-screens-tests PRIVATE leafos_core)
+  leafos_test(leafos-screens-tests
+    SOURCES tests/test_screens_lists.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
   add_test(NAME test_screens_lists COMMAND leafos-screens-tests)
 
   # The six C/AS page-parity harnesses were retired with the C pages. The
@@ -1024,17 +902,11 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # mounted cases — the same image the weaver and screens gates mount, never a
   # hand-built queue — because "the (release, track) -> record map is missing"
   # is only a real claim against a real catalog.
-  add_executable(leafos-liked-tests tests/test_liked_unify.c)
-  target_include_directories(leafos-liked-tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  )
-  target_compile_definitions(leafos-liked-tests PRIVATE
-    LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
-  )
-  target_link_libraries(leafos-liked-tests PRIVATE leafos_core)
+  leafos_test(leafos-liked-tests
+    SOURCES tests/test_liked_unify.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
   add_test(NAME test_liked_unify COMMAND leafos-liked-tests)
 
   # ── THE SYNTHETIC HISTORY FIXTURE (docs/RADIAL_OS.md §14) ────────────────
@@ -1078,9 +950,9 @@ if(LEAFOS_CORE_WASM)
   target_include_directories(leafos_core_wasm PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"
-    # src/screens/layout.h: LEAFOS_CORE_SOURCES still carries the pages that
-    # include it (the chrome bodies moved to src/components/chrome.c) — the
-    # wasm object list must see the same include path the hosted build gets.
+    # src/screens/layout.h: LEAFOS_CORE_SOURCES still carries sources that
+    # include it, so the wasm object list must see the path the hosted build
+    # gets.
     "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own
@@ -1135,6 +1007,7 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_NAUTILUS_DIR}/src/nt_wheel.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_polar_i.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_scroll.c"
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_motion.c"
   )
   target_include_directories(nautilus_wasm PUBLIC
     "${LEAFOS_NAUTILUS_DIR}/include"
@@ -1193,7 +1066,7 @@ if(LEAFOS_CORE_WASM)
   # the end are the glyph-run surface + the sampler (docs/GLYPH_RUN.md §1.1,
   # §4).
   set(LEAFOS_WASM_EXPORTS
-    lk_wasm_init lk_wasm_event lk_wasm_tick
+    lk_wasm_init lk_wasm_event lk_wasm_tick lk_wasm_motion_ease
     lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
     # The sketch segment out (leafos_sketch.h, src/sketch.c): the OPS a frame
     # drew, in the same shape as the pixel readers above — offset, length, and
@@ -1201,6 +1074,28 @@ if(LEAFOS_CORE_WASM)
     # answer; these three are the host's door to it, and the buffer lasts only
     # until the next verb.
     lk_wasm_sketch lk_wasm_sketch_len lk_wasm_sketch_seq
+    # Scalar sketch IN: every i32-only door the shipped AS module imports,
+    # linked explicitly or wasm-ld dead-strips them from the published module.
+    # The three spike verbs stay by name; the rest are the full p5 surface.
+    lk_wasm_fill lk_wasm_box lk_wasm_sketch_flush
+    lk_wasm_sketch_scratch_ptr lk_wasm_sketch_scratch_cap
+    lk_wasm_sketch_capture_set lk_wasm_sketch_capture_ptr
+    lk_wasm_sketch_capture_cap lk_wasm_sketch_capture_len
+    lk_wasm_sketch_capture_overflow lk_wasm_sketch_color
+    lk_wasm_rect_mode lk_wasm_ellipse_mode lk_wasm_image_mode
+    lk_wasm_colour_mode lk_wasm_text_font lk_wasm_text_size
+    lk_wasm_text_align lk_wasm_text_slot lk_wasm_tint
+    lk_wasm_push lk_wasm_pop lk_wasm_no_fill lk_wasm_stroke
+    lk_wasm_no_stroke lk_wasm_ring lk_wasm_arc lk_wasm_arc_p5
+    lk_wasm_ellipse
+    lk_wasm_circle_d lk_wasm_rect lk_wasm_line lk_wasm_triangle
+    lk_wasm_background lk_wasm_line_rgba lk_wasm_point
+    lk_wasm_rect_outline lk_wasm_coverage
+    lk_wasm_text_p5 lk_wasm_font_face lk_wasm_text_run
+    lk_wasm_text_run_angle lk_wasm_res_declare lk_wasm_res_chunk
+    lk_wasm_res_commit lk_wasm_res_evict
+    lk_wasm_shape_begin lk_wasm_shape_vertex lk_wasm_shape_end
+    lk_wasm_sprite lk_wasm_image_scaled lk_wasm_blit
     # AS ops IN (the creative template): the same gyrfalcon executor, driven
     # by a host-written segment stream instead of a C page. Added to the
     # explicit export list or wasm-ld dead-strips it.
@@ -1209,6 +1104,8 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_dirty_lines lk_wasm_panel_bytes lk_wasm_gfx_ops
     lk_wasm_touched_pixels lk_wasm_cycles lk_wasm_audio_margin lk_wasm_power
     lk_wasm_tick_index lk_wasm_playing lk_wasm_selection lk_wasm_screen
+    # Phase 3a: the core's one HIT / SCROLL fact, read as scalar fields.
+    lk_wasm_nav_event
     lk_wasm_menu_polar lk_wasm_menu_polar_get
     # v0.7.0 state readback (the read side of every write-only control):
     # sticky overflow + its acknowledge verb, the entry transition by field,
@@ -1296,6 +1193,22 @@ if(LEAFOS_CORE_WASM)
     # assumes a release index is a record ordinal. These three are in the header
     # after leafos_wasm.h's audio accessor.
     lk_wasm_record_bind lk_wasm_record lk_wasm_record_current
+    # v0.28.0: THE STATE CHANNEL — the record the core now emits itself
+    # (leafos_core.h, src/state.c) replaces the hand-mirrored 64-byte block a
+    # consumer used to parse. Two lanes in one arena-carved channel: the core's
+    # state_core (0xC9) and the shell's state_host (0xCB) at its tail. ptr/len
+    # are the read side; core_len is the tail offset the shell appends at, and
+    # state_host is the one door that can write there — it cannot reach the
+    # core half, and the next tick clears the shell's lane.
+    lk_wasm_state_ptr lk_wasm_state_len lk_wasm_state_core_len
+    lk_wasm_state_host
+    # The transport verbs a SKETCH could not reach: the queue's cursor and
+    # entries, the repeat mode, the user's scrub, and a toggle with no screen
+    # in the way (the addressless tap is REFUSED off PLAYING).
+    lk_wasm_queue_count lk_wasm_queue_index lk_wasm_queue_track
+    lk_wasm_queue_release lk_wasm_queue_next lk_wasm_queue_prev
+    lk_wasm_queue_repeat lk_wasm_queue_set_repeat
+    lk_wasm_playing_scrub lk_wasm_seek_take lk_wasm_toggle_play
   )
   set(LEAFOS_WASM_EXPORT_FLAGS "")
   foreach(sym IN LISTS LEAFOS_WASM_EXPORTS)
@@ -1331,10 +1244,4 @@ if(LEAFOS_CORE_WASM)
     RUNTIME_OUTPUT_DIRECTORY "${LEAFOS_WASM_OUT}"
   )
   message(STATUS "LEAFOS_CORE_WASM=ON — module links to ${LEAFOS_WASM_OUT}/leafos-core.wasm")
-
-  # There is no second, unpublished radial wasm module. It existed only so
-  # the four radial-wasm node rows could compare a real wasm frame with the
-  # native one; the native ctest rows already own the radial assertions and
-  # this release's determinism gate compares the PUBLISHED module. src/radial.c
-  # is in the core objects above, so nothing extra is linked here.
 endif()

@@ -35,8 +35,9 @@
  * not the pack's. The medallion's wire bytes ARE the medallion snapshot at its
  * own 176x176 resolution, undithered and at the wire's own RGB444 — one
  * snapshot format, one sampler, and not one pixel re-encoded on the way in —
- * and radial.c lk_radial_blit_medallion
- * quantises it at the DESTINATION pixel after the inverse rotation, so the
+ * and the lk_radial_blit_medallion walk (formerly radial.c, now in
+ * components/medallion.c) quantises it at the DESTINATION pixel after the
+ * inverse rotation, so the
  * Bayer phase is the panel's there too (the host-bound cover takes the same
  * path: draw.c lk_cover_resample stores RGB444, the same walk dithers).
  * Neither path scales anything: pica's reader has no scaler and neither does
@@ -429,8 +430,9 @@ static int enumerate_releases(lk_pack_state *st) {
  * and this verb hands it the snapshot, so no pixel is expanded and re-quantised
  * on the way in. That is lossless because put(at(v)) == v for every RGB444
  * value (tests/test_image.c proves it over all 4,096), which is why no
- * conversion belongs on this path at all. The dither is radial.c
- * lk_radial_blit_medallion's, applied at the DESTINATION pixel after the
+ * conversion belongs on this path at all. The dither belongs to
+ * lk_radial_blit_medallion (formerly radial.c, now components/medallion.c),
+ * applied at the DESTINATION pixel after the
  * inverse rotation — the same rule lk_cover_resample's snapshot gets (draw.c),
  * because a rotation HAS destination coordinates and a Bayer phase fixed to
  * the art would turn with the disc. One snapshot format, one quantiser, moved.
@@ -1006,8 +1008,9 @@ int lk_pack_draw_tile(lk_core *c, int32_t idx, int x, int y) {
 
 /* ── The MEDALLION: the snapshot, rotated into the one centre circle ─────
  *
- * The rotation is ONE walk (radial.c lk_radial_blit_medallion): the inverse
- * map, the fused rounding and the clamp are the host-bound cover's too
+ * The rotation is ONE walk (lk_radial_blit_medallion, formerly radial.c,
+ * now in components/medallion.c): the inverse map, the fused rounding and
+ * the clamp are the host-bound cover's too
  * (draw.c lk_cover_blit_medallion), because both painters call the same
  * function. This verb owns only the pack's readiness — `medallion_ready` says
  * the snapshot holds this release's art — and hands over the snapshot.

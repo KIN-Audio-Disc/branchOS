@@ -1,8 +1,18 @@
 name: release
 
-# Publishes a leafos release: builds wasm, stamps the pin, commits it, TAGS THAT
-# EXACT COMMIT, and triggers downstream consumers (website ingest, template
-# re-vendor).
+# Publishes a leafos release: builds wasm, stamps the pin, commits the PAIR, tags
+# that one commit, PUBLISHES THE ARTEFACT AS A RELEASE ASSET with a signed
+# provenance attestation, and triggers downstream consumers.
+#
+# WHAT REPLACED THE HAND-ROLLED DISTRIBUTION. The release used to distribute
+# itself by committing a 142 KB wasm plus two hand-derived JSON manifests into
+# every consumer repo. That is what made a version bump a twenty-file change across
+# four repositories, and it is where the drift bugs lived. The artefact now ships
+# as a GitHub RELEASE ASSET on an immutable tag, and consumers pin (tag, sha256) —
+# a pair GitHub itself records on the asset, so it is checkable without trusting
+# this file. actions/attest-build-provenance would add digest -> workflow -> commit
+# on top of that, but it only works for public or org-owned repositories, so it
+# runs CONDITIONALLY (see the attestation steps) instead of being assumed here.
 #
 # WHY THIS IS DISPATCHED AND NOT TRIGGERED BY A TAG PUSH. A release has to build
 # the artefact before it can write the pin that describes it, so at the moment a
@@ -31,6 +41,10 @@ on:
 
 permissions:
   contents: write
+  # attest-build-provenance signs a statement binding the artefact digest to this
+  # workflow run and commit. Without these two the attestation step fails closed.
+  id-token: write
+  attestations: write
 
 # One release at a time. Two dispatches would otherwise race to push their dist
 # and pin commits to main and only the second would win the branch, leaving the
@@ -46,33 +60,43 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
+    # inputs.tag is untrusted (workflow_dispatch). It crosses into the shell
+    # ONLY through this env var, never via ${{ }} interpolation in a run: block.
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+
     steps:
       - name: Refuse a tag that already exists
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          case "${{ inputs.tag }}" in
-            v[0-9]*) ;;
-            *) echo "::error::inputs.tag must look like vX.Y.Z, got '${{ inputs.tag }}'"; exit 1 ;;
-          esac
-          existing=$(git ls-remote --tags https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git "refs/tags/${{ inputs.tag }}" | wc -l)
+          # Strict, anchored semver BEFORE the tag is used in any command, ref
+          # or message. inputs.tag is untrusted: it used to be interpolated
+          # straight into shell (and JSON), where ;, $(), quotes and newlines
+          # were executable. It now arrives only via env: and is always quoted.
+          SEMVER_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$RELEASE_TAG" =~ $SEMVER_RE ]]; then
+            echo "::error::inputs.tag must be an anchored semver like v0.12.29 (optional -suffix), got '$RELEASE_TAG'"
+            exit 1
+          fi
+          existing=$(git ls-remote --tags "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git" "refs/tags/$RELEASE_TAG" | wc -l)
           if [ "$existing" != "0" ]; then
-            echo "::error::${{ inputs.tag }} is already published. A release tag is created once, on the pin commit, and is never moved — pick the next version."
+            echo "::error::$RELEASE_TAG is already published. A release tag is created once, on the pin commit, and is never moved — pick the next version."
             exit 1
           fi
           # A version must INCREASE, not merely be unused. Without this, a typo
           # publishes v0.11.0 after v0.12.28 and every `sort -V | tail -1` in the
           # ecosystem then disagrees about which release is the latest.
-          latest=$(git ls-remote --tags --refs https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git 'refs/tags/v*' \
+          latest=$(git ls-remote --tags --refs "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git" 'refs/tags/v*' \
                    | awk -F/ '{print $NF}' | sort -V | tail -1)
           if [ -n "$latest" ]; then
-            newest=$(printf '%s\n%s\n' "$latest" "${{ inputs.tag }}" | sort -V | tail -1)
-            if [ "$newest" != "${{ inputs.tag }}" ]; then
-              echo "::error::${{ inputs.tag }} does not sort above the latest published tag $latest — a version has to increase."
+            newest=$(printf '%s\n%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -1)
+            if [ "$newest" != "$RELEASE_TAG" ]; then
+              echo "::error::$RELEASE_TAG does not sort above the latest published tag $latest — a version has to increase."
               exit 1
             fi
-            echo "versioning: $latest -> ${{ inputs.tag }}"
+            echo "versioning: $latest -> $RELEASE_TAG"
           fi
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,20 +105,21 @@ jobs:
           submodules: recursive
           token: ${{ secrets.CROSS_REPO_TOKEN }}
 
-      - name: Install host build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes cmake gcc ninja-build python3-venv
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      # ONE toolchain definition for every lane: .github/actions/toolchain. These
+      # four steps (apt, Node, asc, emsdk) plus the decoder install used to be
+      # inline here, in gates.yml and in wasm-artifact.yml, and they drifted. THIS
+      # copy was the one missing asc and Pillow, so every gate row that compiles
+      # as/entry.ts or imports PIL failed with "asc is missing: run npm ci" and
+      # "No module named 'PIL'" — five of the six failed release dispatches, on
+      # commits the push lane had already proven. Both versions are pinned HERE
+      # rather than inherited from the action: this lane builds the bytes that
+      # ship, and the emsdk version is part of what those bytes are. A bump to the
+      # action's defaults must not be able to move this lane silently — it takes a
+      # second, visible edit in the file that produces the artefact.
+      - uses: ./.github/actions/toolchain
         with:
-          node-version: 24
-
-      - name: Install emsdk
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 3.1.61
+          node-version: "24"
+          emsdk-version: "3.1.61"
 
       - name: Locate a wasm32-capable clang
         run: |
@@ -116,8 +141,13 @@ jobs:
       # its runner builds leafos-core-tests into this same directory. The old
       # release job also built gyrfalcon-color-tests here for five committed
       # colour goldens; those were frozen numbers of the old UI and are gone.
-      - name: Configure native build
-        run: cmake -S . -B build -G Ninja
+      # publish-pin does not READ this tree, it RUNS the pinned renderer's colour
+      # runner (build/gyrfalcon-color-tests) to collect the golden hashes it pins.
+      # That build used to happen as a side effect of the determinism test's
+      # nativeRunner(); the native half retired with the C renderer, so the
+      # dependency is stated here instead of hiding inside a test.
+      - name: Configure and build the native colour runner (publish-pin runs it)
+        run: cmake -S . -B build -G Ninja && cmake --build build -j
 
       # D5 determinism: one input log, identical frame and work counters on
       # native and wasm, plus a negative control so it cannot pass vacuously.
@@ -129,94 +159,148 @@ jobs:
       - name: wasm determinism gate (with negative control)
         run: node --test tests/release/leafos-wasm.test.mjs
 
-      - name: Commit rebuilt wasm
+      - name: Publish the pins (tag + digest; the commit is derived from the tag)
+        # ONE WRITER FOR BOTH PINS. publish-pin.mjs writes dist/leafos-core.pin.json
+        # and dist/leafos-host.pin.json in this single call, because the host pin
+        # is DERIVED from the core pin and inherits its tag. The second writer this
+        # step used to run (scripts/gen-host-pin.mjs) was a second chance to write
+        # the PREVIOUS release's tag into the host pin — two writers deriving the
+        # same fact is how it came to be stale by construction. The three files are
+        # still committed together, by path, in the step below.
+        run: node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
+
+      - name: Commit the pair, tag it, and prove the published tag
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
-          git add dist/leafos-core.wasm
-          git diff --cached --quiet || git commit -m "build: wasm for ${{ inputs.tag }}"
+          git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
+          # The wasm and the manifest that hashes it are ONE commit, and the tag
+          # names it, so the tag never has to move onto a later pin commit. A
+          # release over unchanged bytes still commits, because the manifest names
+          # the new tag.
+          # THREE files, because the host pin is derived from the core pin and inherits
+          # its tag: committing the pair alone left the host pin naming the previous
+          # release on disk, where the gate correctly refused it.
+          git add dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json
+          if git diff --cached --quiet; then
+            echo "::notice::nothing to commit; the tag will name the current commit"
+          else
+            git commit -m "release: $RELEASE_TAG"
+          fi
+          # main carries the released tree: the ecosystem identity reads the pin
+          # out of main, not out of the tag.
+          git push origin "HEAD:refs/heads/main"
+          # Created once, on the commit that holds both files. Nothing in this
+          # pipeline force-pushes or re-points a published ref.
+          git tag -a "$RELEASE_TAG" -m "$RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
+          echo "RELEASE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          node scripts/check-release-tag.mjs --tag "$RELEASE_TAG" --remote origin
 
-      - name: Publish pin
-        run: node scripts/publish-pin.mjs --tag ${{ inputs.tag }}
-
-      # DESIGN MODE, DELIBERATELY. The UI is still being shaped, so pinning the
-      # shipped COMPOSITION's pixels to a release would freeze design decisions in
-      # a pipeline step: every redesign would require a re-baseline before anything
-      # could ship. LEAFOS_DESIGN_GOLDENS excuses exactly the SCE_DESIGN rows and
-      # never the SCE_CORRECT ones (parity, byte drift, op surface, pack integrity),
-      # and gate.sh prints the count it excused rather than reporting a quiet green.
+      # DESIGN MODE, DELIBERATELY — and it runs HERE, after the tag, for the reason
+      # AGENTS.md §7 states: two pin rows derive their answer from the tag, so until
+      # the tag exists the pin on disk names a release that has not happened and the
+      # gate is red by construction. It used to sit between the pin and the tag,
+      # where it could never pass; it now measures the commit and tag this release
+      # actually produced, which is what the published artefact is.
       #
-      # This gate is a HARD STOP. The switch excuses exactly 16 SCE_DESIGN rows and
-      # prints the count; SCE_CORRECT and property rows are never excused. Measured
-      # 2026-11-21 at 24278b8 in design mode: ctest 124/125 (image-gate is the one
-      # failure), node 58/63 with 5 skips and 0 failures. Releases therefore FAIL
-      # until image-gate is fixed. That is deliberate: an advisory
-      # gate let published run 44023538090 report success while its host and wasm
-      # jobs failed. No advisory continuation or `|| echo` fallback: a red gate
-      # publishes no pin, cuts no tag and dispatches no consumer. Fix the rows;
-      # never re-baseline a pixel golden or widen the design exemption to make
-      # this green.
+      # WHAT A RED GATE DOES NOW: the tag exists and is never moved, but no asset is
+      # published and no consumer is dispatched. Recovery is a NEW tag, never a moved
+      # one. That is the trade for gating the commit that shipped rather than one
+      # that only might.
+      #
+      # The switch excuses exactly the SCE_DESIGN rows and never the SCE_CORRECT ones
+      # (parity, byte drift, op surface, pack integrity), and gate.sh prints the count
+      # it excused rather than reporting a quiet green. No advisory continuation and
+      # no `|| echo` fallback: an advisory gate once let published run 44023538090
+      # report success while its host and wasm jobs failed.
       - name: Run gate in design mode (correctness rows are real, composition is in flight)
+        # `id: gate` is not decoration: the dispatch at the end reads this step's
+        # OUTCOME, so a red gate still stops consumers while a platform constraint
+        # on a LATER step cannot. The hard stop itself is unchanged: this step
+        # still tolerates no error and has no `|| echo` fallback.
+        # tests/leafos-release.test.mjs counts the tolerant-error spelling in this
+        # file and requires zero, so do not write that token in a comment here.
+        id: gate
         env:
           LEAFOS_DESIGN_GOLDENS: "1"
         run: ./scripts/gate.sh
 
-      - name: Commit pin
+      # THE DISTRIBUTION STEP. The asset is the artefact consumers vendor, and the
+      # attestation is what lets them check it without trusting this repository's
+      # wording: `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
+      - name: Publish the release asset
+        id: asset
         env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+          RELEASE_COMMIT: ${{ env.RELEASE_COMMIT }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
-          git add dist/leafos-core.pin.json
-          if git diff --cached --quiet; then
-            echo "::notice::pin already names this tree; not re-stamping"
-          else
-            git commit -m "pin: ${{ inputs.tag }} (sourceCommit $(git rev-parse HEAD))"
-          fi
-          # The pin is the record of the LATEST release, and the ecosystem identity
-          # reads it out of main — not out of the tag. A release whose commits exist
-          # only as a tag therefore leaves the identity naming the previous release,
-          # which is precisely what kept the site gate's provenance row red: main
-          # still carried v0.12.27's pin while the tag carried the artefact. So the
-          # commits reach main too. Rejected rather than forced: if main has moved, a
-          # tag cut from an older commit is wrong and should fail loudly.
-          git push origin "HEAD:refs/heads/main"
-          # The tag is CREATED here, on the pin commit, and never moved: a plain
-          # `git tag` fails when the name exists (the first step already refused
-          # that), and nothing in this pipeline force-pushes a published ref.
-          git tag "${{ inputs.tag }}"
-          git push origin "refs/tags/${{ inputs.tag }}"
-          echo "PIN_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            dist/leafos-core.wasm dist/leafos-core.pin.json \
+            --repo two1zero3/leafos \
+            --target "$RELEASE_COMMIT" \
+            --title "$RELEASE_TAG" \
+            --notes "leafos $RELEASE_TAG — artefact $(sha256sum dist/leafos-core.wasm | cut -d' ' -f1)"
 
-      # The consumers clone AT THE TAG and read the pin and the wasm from that
-      # one tree (AGENTS.md §7 commits the pin one step AFTER the tag, so an
-      # unmoved tag carries the previous release's pin). This step is the
-      # contract, proved against the published ref instead of assumed from the
-      # working tree that produced it. Downstream never sees a tag that fails.
-      - name: Prove the published tag carries a pin that hashes its own wasm
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+      # ATTESTATION IS NOT AVAILABLE TO THIS REPOSITORY, AND A SKIP MUST NOT BE
+      # SILENT. GitHub persists build provenance only for public or org-owned
+      # repositories; this one is user-owned and private, so
+      # actions/attest-build-provenance fails with "Feature not available for
+      # user-owned private repositories". It used to run unconditionally AFTER the
+      # asset was already published, which failed the run and — because the
+      # dispatch came after it — meant no consumer was ever triggered: a platform
+      # constraint on provenance silently cost the ecosystem its release.
+      # The condition is on the REPOSITORY, not on this run, so the same file
+      # attests automatically the day the repository is made public or moved under
+      # an org, with no edit here.
+      - name: Record why no attestation is published (user-owned private repository)
+        if: ${{ github.event.repository.private }}
         run: |
-          git remote set-url origin https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git
-          node scripts/check-release-tag.mjs --tag "${{ inputs.tag }}" --remote origin
+          echo "::warning::no build-provenance attestation is published: GitHub persists attestations only for public or org-owned repositories, and this repository is user-owned and private (\"Feature not available for user-owned private repositories\"). Options: (1) make the repository public, (2) move it under an organisation, or (3) accept tag+digest provenance and verify the tag with scripts/check-release-tag.mjs. The published asset's sha256 is still recorded by GitHub itself — the release asset's own digest in the API, and the digest printed into this release's notes — so the bytes stay attributable to the immutable tag without an attestation."
 
+      - name: Attest the artefact’s provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/leafos-core.wasm
+
+      # DECOUPLED FROM ATTESTATION, STILL BEHIND THE GATE. `!cancelled()` lets this
+      # step be CONSIDERED after a later step failed — the attestation constraint
+      # above must not be able to withhold a release from consumers — and the two
+      # outcome checks then require the gate and the publish to have actually
+      # succeeded. A failed gate, a failed tag proof or a failed publish still
+      # dispatches nothing, which is the behaviour the design-mode comment above
+      # promises.
       - name: Trigger downstream consumers
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' && steps.asset.outcome == 'success' }}
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+          # Written to GITHUB_ENV by "Commit the pair, tag it, and prove the
+          # published tag", which exports RELEASE_COMMIT. This read PIN_COMMIT,
+          # which NOTHING ever set, so jq --arg below sent an empty commit and the
+          # consumer was handed `client_payload.commit == ""` even on a dispatch
+          # that otherwise succeeded. Pass the GitHub env value through env: too,
+          # so no ${{ }} reaches the shell here either.
+          RELEASE_COMMIT: ${{ env.RELEASE_COMMIT }}
         run: |
+          set -euo pipefail
           # -f so a rejected dispatch fails the job instead of printing
           # "Triggered" over a 404 that nobody reads.
+          # Build the JSON with jq --arg: tag and commit are DATA, never shell
+          # text, so a crafted tag cannot close a quote or inject a field.
+          payload=$(jq -n --arg tag "$RELEASE_TAG" --arg commit "$RELEASE_COMMIT" \
+            '{event_type:"leafos-released", client_payload:{tag:$tag, commit:$commit}}')
           for repo in plentynights-store ap510dl-template; do
             curl -sSf -X POST \
               -H "Authorization: token $CROSS_REPO_TOKEN" \
               -H "Accept: application/vnd.github.v3+json" \
-              https://api.github.com/repos/two1zero3/$repo/dispatches \
-              -d '{"event_type":"leafos-released","client_payload":{"tag":"${{ inputs.tag }}","commit":"${{ env.PIN_COMMIT }}"}}'
-            echo "Triggered $repo at ${{ env.PIN_COMMIT }}"
+              "https://api.github.com/repos/two1zero3/$repo/dispatches" \
+              -d "$payload"
+            echo "Triggered $repo at $RELEASE_COMMIT"
           done
 
       # GitHub mails the actor on a failed run, and the actor here is the PAT's
@@ -227,11 +311,11 @@ jobs:
         if: failure()
         run: |
           {
-            echo "## release ${{ inputs.tag }} failed"
+            echo "## release $RELEASE_TAG failed"
             echo ""
             echo "- if this is the build or the gate: the artefact was not published, so nothing downstream moved."
             echo "- if this is the tag proof: scripts/check-release-tag.mjs refused the published ref, and NO consumer was dispatched."
             echo "- if this is the dispatch: the tag is published and provable; re-run the consumer with"
-            echo "  `gh api -X POST repos/two1zero3/<repo>/dispatches -f event_type=leafos-released -f client_payload[tag]=${{ inputs.tag }} -f client_payload[commit]=...`"
+            printf '  gh api -X POST repos/two1zero3/<repo>/dispatches -f event_type=leafos-released -f client_payload[tag]=%s -f client_payload[commit]=...\n' "$RELEASE_TAG"
           } >> "$GITHUB_STEP_SUMMARY"
 

@@ -71,10 +71,10 @@
  * a choice and the route to PLAYING ran through the LIBRARY crate ring. The
  * six-sector ring replaces both the count macro and the crate ring — BROWSE
  * is a cursor grid now (leafos_browse.h), and PLAYING is reached from it. */
-/* Finger-recency window: 100 ms at 60 Hz. Kept for the standalone polar
- * renderer (src/radial.c, tools/radialpreview): the shipped HOME ring no
+/* Finger-recency window: 100 ms at 60 Hz. It was kept for the standalone
+ * polar renderer and its preview (both retired): the shipped HOME ring no
  * longer runs the nautilus follow/park tick, so nothing in the core reads
- * this — the renderer and its gates still do.
+ * this.
  *
  * STYLE REFUSAL (T2): LEAFOS_STYLE_HOLD_TICKS is 30, not 6. The style's
  * hold is the press-and-hold threshold; this was the follow/park recency
@@ -83,9 +83,9 @@
 #define LK_POLAR_HOLD_TICKS 6u
 
 /* Opaque word count for the nautilus polar context (nt_polar_i_t is 8 int32
- * = 32 bytes on the tested ABIs; src/radial.c static-asserts size AND
- * alignment, so a nautilus change that outgrows this fails the build rather
- * than truncating silently). Stored as words for the same reason as
+ * = 32 bytes on the tested ABIs; the retired polar renderer static-asserted
+ * size AND alignment, so a nautilus change that outgrew it failed the build
+ * rather than truncating silently). Stored as words for the same reason as
  * LK_WHEEL_CTX_WORDS: this header must stay compilable WITHOUT the nautilus
  * include path, with only the gfx include dir (see above). */
 #define LK_POLAR_CTX_WORDS 8
@@ -153,11 +153,10 @@ typedef struct {
 #define LK_TEXT_SHADOW_NONE                                                    \
   { 0u, 0u, 0u, 0u, 0u, 0, 0u, 0 }
 
-/* The radial home context (src/radial.h owns the renderer and its verbs).
- * It is caller-owned state, held BY VALUE in lk_core so the core has exactly
- * one writer and no file-scope mutable state. The fields are the renderer's
- * own `lk_radial_t`, moved here because lk_core embeds it and this header
- * cannot include src/radial.h (which includes this header). */
+/* The retired radial renderer's context, held BY VALUE in lk_core with the
+ * same size and fields as before: live code uses the type only as a size
+ * unit, and removing it would move sizeof(lk_core). This header cannot
+ * include src/radial.h (which includes this header). */
 typedef struct {
   int32_t polar[LK_POLAR_CTX_WORDS]; /* nt_polar_i_t overlay */
   const char *const *labels;         /* caller-owned strings, never copies */
@@ -166,10 +165,9 @@ typedef struct {
   uint8_t label_mode;
   uint8_t armed;      /* 0 = every renderer entry point draws nothing */
   int16_t index_glyph; /* -1 = labels; >= 0 = index mode on item i */
-  /* The sector labels' drop shadow (src/radial.c: lk_radial_shadow). It is
-   * OFF by default — an all-zero record — so every committed polar golden is
-   * byte-identical until a host arms one. 12 B, and it is a render parameter,
-   * not layout state: the 14 B glyph run is untouched. */
+  /* The sector labels' drop shadow (formerly set by lk_radial_shadow). It
+   * is OFF by default — an all-zero record. 12 B, and it is a render
+   * parameter, not layout state: the 14 B glyph run is untouched. */
   lk_text_shadow_t shadow;
 } lk_radial_t;
 
@@ -776,19 +774,48 @@ typedef struct {
   int32_t step_q16;
 } lk_transition;
 
+/* Phase 3a navigation fact: one HIT (pointer) and one SCROLL (wheel) fact.
+ * The kind codes are leafos's, NOT kestrel's KESTREL_HIT_* numbering: 1 is a
+ * ring sector, 2 a wedge, 3 a swallowed medallion. seq wraps at 16 bits.
+ * Field order keeps this 12-byte record 2-aligned so it fits the old pad
+ * before browse without moving sizeof(lk_core) (pinned to 4120 by gates). */
+#define LK_NAV_HIT_NONE 0u
+#define LK_NAV_HIT_SECTOR 1u
+#define LK_NAV_HIT_WEDGE 2u
+#define LK_NAV_HIT_MEDALLION 3u
+/* A hold on a ring sector whose declaration carries the hold gesture. */
+#define LK_NAV_HIT_SECTOR_HOLD 4u
+
+typedef struct {
+  uint8_t kind;
+  uint8_t sector;
+  uint8_t action;
+  uint8_t zone;
+  uint8_t target;
+  uint8_t _hit_pad;
+  uint16_t angle_bam16;
+  int16_t scroll_steps;
+  uint16_t seq;
+} lk_nav_hit_t;
+
 typedef struct lk_core {
   const lk_profile *prof;
   uint32_t tick;
   uint32_t prng;
-  int overflow;
   uint32_t held_ticks;
-  int32_t detent_rem;
-  int playing;
-  int volume;
-  int selection;
+  int32_t volume;
+  int32_t selection;
   uint8_t screen;
   uint8_t prev_screen;
   uint8_t menu_polar; /* kestrel HOME ring ON, default ON (1) */
+  uint8_t overflow;   /* sticky flag; lk_overflow reads it as int */
+  uint8_t playing;    /* 0/1 transport state */
+  /* THE USER MOVED THE SEEK: armed by the wheel's seek branch and by the
+   * FF/REWIND hold, TAKEN by lk_seek_take. It is the old `detent_rem` byte —
+   * dead since reg.motion took the real remainder — so `sizeof(lk_core)` does
+   * not move. Live session state, outside the save blob: a scrub already
+   * answered must not replay after a resume. */
+  uint8_t seek_pending;
   /* The navigation stack IS kestrel's (kestrel_stack_t: 8 ids + depth =
    * 9 B, KESTREL_STACK_DEPTH == LK_NAV_DEPTH — static-asserted in
    * screens.c, which overlays the type). Stored as raw bytes so this header
@@ -801,6 +828,9 @@ typedef struct lk_core {
    * and by the sector-link dispatcher; read by the ring painter and by
    * lk_selection. Live input state, outside the save blob. */
   uint8_t home_sel;
+  /* The navigation fact lives HERE, in the core: two cores in one process
+   * never share a hit, and none of it enters the 46-byte save blob. */
+  lk_nav_hit_t nav_hit;
   /* BROWSE's cursor grid model (leafos_browse.h). The cursor persists in
    * the save blob in place of crate.selected (same byte); the filter is
    * live state, outside it. */
@@ -818,7 +848,7 @@ typedef struct lk_core {
   /* POWER: the one indicator with no state behind it before v0.12.0.
    * `power_est` in the cost report is a RELATIVE CPU score (`dirty lines +
    * gfx_ops`), not a battery level, and nothing in this tree ever held one —
-   * the `lk_layer_ind` stub said "battery shell + level steps from volume",
+   * the retired C indicator stub said "battery shell + level steps from volume",
    * which is a picture of a battery, not a reading. So: three fields and an
    * event.
    *
@@ -942,6 +972,9 @@ typedef struct lk_core {
    * explicitly-reserved pad (PLAYING like's old address, gone since v0.16.1),
    * and two int32s would have moved `cc` and every exact-size gate with it. */
   int32_t media_pack;
+  /* SCROLL fact: the tick index the wheel/rotate delta was recorded on.
+   * It uses the old 4-byte pad before cc, so the arena layout is unchanged. */
+  uint32_t nav_scroll_tick;
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;
@@ -1237,6 +1270,20 @@ void lk_volume_set(lk_core *c, int v);
  * PLAYING. `lk_seek_set` clamps. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
+
+/* THE OTHER DIRECTION: the seek the USER moved, read-and-clear — the wheel's
+ * seek branch and the FF/REWIND hold both move `seek`, and the tab follows
+ * because the derived position is stored, but until this existed nothing told
+ * a host that the gesture was the DEVICE's, so `<audio>.currentTime` could
+ * only follow it by polling `lk_seek` and diffing.
+ *
+ * Returns the pending seek, 0..LK_SEEK_MAX, and clears it; -1 when nothing is
+ * pending. -1 is the sentinel because a seek is never negative — 0xFF cannot
+ * mean "none", because LK_SEEK_MAX is 255 and every legal value must survive
+ * the trip. `lk_seek_set` deliberately arms nothing: that write is the HOST's
+ * own, and echoing it back would be a loop, not a fact. A track change drops a
+ * pending scrub instead of seeking the next track with it. */
+int lk_seek_take(lk_core *c);
 
 /* Media time (the element is the authority): the track's DURATION and the
  * element's POSITION, both in whole SECONDS, set together in one call.
@@ -1572,8 +1619,9 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
  * They ARE the registry's palette slot indices: the same numbers are
  * `lk_tokens_get`'s `slot`, `lk_text_draw`'s `color` and the shadow's
  * `colour`, so a call site names the SYSTEM COLOUR it means and the token row
- * stays the one palette. A tint is a blend of two of these (see radial.c's
- * `sector_ink` / `band_hub`); there is no second struct, no derived palette
+ * stays the one palette. A tint was a blend of two of these in the retired
+ * radial renderer (`sector_ink` / `band_hub`); there is no second struct, no
+ * derived palette
  * and no fixed colour anywhere in the frame.
  *
  * Theme (dashboard tab 9, `theme.ts`) is the SHELL / stage / PCB chrome and is
@@ -1775,25 +1823,6 @@ void lk_transition_start(lk_core *c, uint8_t from, uint8_t to, uint8_t kind);
 void lk_transition_tick(lk_core *c);
 void lk_draw(lk_core *c);
 void lk_cost_fill(lk_core *c);
-void lk_layer_ind(lk_core *c);
-/* The chrome component's paint seam (src/components/chrome.c): its rect and
- * ellipse helpers emit the wire's fill + pen_rect / ellipse and close the
- * segment; the others carry an exact paint the wire cannot express (RGB565
- * line, rect outline, per-pixel ink, flash ring). Pages and the ring call
- * these instead of the renderer's c_* verbs. NULL core paints nothing. */
-void lk_chrome_rect(lk_core *c, int x, int y, int w, int h, lk_rgba ink);
-void lk_chrome_ellipse(lk_core *c, int cx, int cy, int rx, int ry, lk_rgba ink);
-void lk_chrome_line(lk_core *c, int x0, int y0, int x1, int y1, lk_rgba ink);
-void lk_chrome_rect_outline(lk_core *c, int x, int y, int w, int h, int t,
-                            lk_rgba ink);
-void lk_chrome_point(lk_core *c, int x, int y, lk_rgba ink);
-void lk_chrome_ring(lk_core *c, int cx, int cy, int r, int t, lk_rgba ink);
-/* The status line's free arc (clock-frame BAM, radial.h LK_STATUS_*_BAM)
- * and whether a refusal keeps the centre on this screen (HOME, PLAYING:
- * no arc fits the longest refusal). layers.c owns the screen → angle
- * choice; the gates read the same placement the layer draws. */
-int32_t lk_status_arc_bam(const lk_core *c);
-int lk_status_refusal_centre(const lk_core *c);
 /* The one centre composer (src/components/medallion.c): the rotating cover by
  * default, the CD
  * plate while a rewind / fast-forward hold is live on PLAYING, the dark
@@ -1872,6 +1901,50 @@ static inline uint8_t *lk_sketch_mem(lk_core *c) {
     return 0;
   return p + (size_t)LK_USER_ARENA_BYTES;
 }
+/* The FIFTH arena-tail region: THE STATE CHANNEL (src/state.c) — the two
+ * TLV lanes a sketch reads, `state_core` then `state_host`. It sits past the
+ * sketch producer, so the channel costs sizeof(lk_core) nothing, and it is
+ * ZEROED BY lk_init (tick.c calls lk_state_emit). A caller never sees the
+ * layout — the lk_state_* verbs below and leafos_wasm.h's doors name it. */
+static inline uint8_t *lk_state_mem(lk_core *c) {
+  uint8_t *p = lk_sketch_mem(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_SKETCH_ARENA_BYTES;
+}
+
+/* ── THE STATE CHANNEL (src/state.c) ───────────────────────────────────────
+ *
+ * One lane per owner: lane = opcode u8, payload length u8, then the pin's TLV
+ * record (repeated id u8, width u8, value[width]) — the SAME three bytes the
+ * flagged walk puts in a frame, so a lane is the wire's own bytes and a reader
+ * that knows neither record SKIPS a field by its declared width. `state_core`
+ * (0xC9) is this core's, rebuilt in every tick from lk_core alone;
+ * `state_host` (0xCB) is the SHELL's and arrives through lk_state_host_append
+ * at the tail of the core's lane, so a host can never write over the core
+ * half. Neither lane is a struct: nothing here is a memory image of lk_core.
+ *
+ * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds both lanes at their
+ * worst case (core 56 B, host 34 B with an 8-byte label), and every verb
+ * refuses rather than truncates.
+ */
+#define LK_STATE_ARENA_BYTES 256u
+#define LK_STATE_CORE_LANE 0xC9u
+#define LK_STATE_HOST_LANE 0xCBu
+/* 0, or one of these: the append refuses rather than truncates. */
+#define LK_STATE_OK 0
+#define LK_STATE_REFUSED (-1)   /* NULL core, or no core lane to append to */
+#define LK_STATE_MALFORMED (-2) /* not a well-formed (id, width, value) walk */
+#define LK_STATE_FULL (-3)      /* the region cannot hold it */
+void lk_state_emit(lk_core *c);
+/* The lanes present NOW: the core's, the shell's, and their sum. 0 means the
+ * lane is absent — never a silent zero-length record. */
+size_t lk_state_core_len(const lk_core *c);
+size_t lk_state_host_len(const lk_core *c);
+size_t lk_state_len(const lk_core *c);
+/* The shell's one door: `rec` is its state_host TLV record, copied to the tail
+ * of the core's lane so the core half cannot be written by a host. */
+int lk_state_host_append(lk_core *c, const uint8_t *rec, size_t len);
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of
  * radius `r` centred on (cx, cy), clipped by it. It samples ONLY the

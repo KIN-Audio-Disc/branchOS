@@ -24,6 +24,8 @@ _Static_assert(LK_NAV_DEPTH == KESTREL_STACK_DEPTH,
                "screens: LK_NAV_DEPTH must be kestrel's stack depth");
 _Static_assert(KESTREL_SCREEN_COUNT == LK_SCREEN_COUNT,
                "screens: leafos screens mirror kestrel screens 1:1");
+_Static_assert(KESTREL_PAGE_COUNT == LK_SCREEN_COUNT,
+               "screens: generated pages mirror leafos screens 1:1");
 _Static_assert((int)KESTREL_SCREEN_HOME == (int)LK_SCREEN_HOME &&
                    (int)KESTREL_SCREEN_BROWSE == (int)LK_SCREEN_BROWSE &&
                    (int)KESTREL_SCREEN_PLAY == (int)LK_SCREEN_PLAYING &&

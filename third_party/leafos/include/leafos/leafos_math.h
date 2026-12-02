@@ -201,4 +201,20 @@ lk_rgba lk_lerp_color(lk_rgba a, lk_rgba b, int32_t t_q16);
 
 int32_t lk_noise_q16(uint32_t seed, int32_t index);
 
+/* The p5 modeAdjust numbers, resolved into a caller-owned box. Modes 0..3 are
+ * CORNER, CORNERS, RADIUS, CENTER (the names live in leafos_sketch.h); any
+ * other mode takes the CENTER branch, exactly as the reference's else does.
+ * Widths and heights are absolute in every branch, CENTER's odd dimension is
+ * truncated toward zero by integer division, and no intermediate leaves
+ * int32. The box must be non-NULL; all four fields are always written. */
+typedef struct {
+  int32_t x;
+  int32_t y;
+  int32_t w;
+  int32_t h;
+} lk_mode_box;
+
+void lk_mode_adjust(int32_t a, int32_t b, int32_t c, int32_t d, uint8_t mode,
+                    lk_mode_box *box);
+
 #endif /* LEAFOS_MATH_H */

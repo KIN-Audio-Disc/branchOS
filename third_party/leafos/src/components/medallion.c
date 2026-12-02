@@ -32,8 +32,7 @@
  * `c_image` already does the 1:1 pixel work (opaque, stride-aware, one c_plot
  * per source pixel). This unit owns the binding, the row band, the snapshot
  * resample and the rotating draw site. Where the 1:1 blit SITS in the frame —
- * and which screen's row allows it — is the layout's (src/screens/layout.c,
- * lk_layout_cover). */
+ * and which screen's row allows it — is the screen path's business. */
 
 void lk_cover_clear(lk_core *c) {
   if (c == 0)

@@ -1,91 +1,106 @@
-/* entry.ts — the hosted module's whole export surface.
+/* entry.ts — the hosted module's export surface, now an IMPORTING guest.
  *
- * `asc as/entry.ts --runtime stub --use abort= --use trace=` produces a module
- * that instantiates in Node with {} imports: no DOM, no WASI, no allocator
- * exports, no host functions. The host writes the packed input at input_ptr(),
- * calls draw(byteLength), then reads ops_ptr()/ops_len(). Ops are a sequence of
- * [u16 segment length][wire frame bytes], identical to the C capture door.
+ * asc with --runtime stub and the generated sketch bindings produces a module
+ * whose only host calls are the scalar sketch imports in as/sketch.generated.ts
+ * plus the two copy doors: the frame (sk.streamCopy, the WHOLE frame — see
+ * closeFrame) and the CORE'S STATE (sk.stateRead). A tick of the core emits
+ * its own state record, the host copies the lanes into this module, and the
+ * pages read them through as/state.generated.ts — no side block, no capture,
+ * no second model.
  */
-import { OpWriter } from "./wire";
-import { Graphics, StyleDiffStack, DIFF_DEPTH, DIFF_KEYS } from "./graphics";
-import { World, WORLD_BYTES } from "./world";
+import * as sk from "./sketch.generated";
+import { Graphics } from "./graphics";
+import { World } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
-import { I32, i32FromU8, i32FromU32 } from "./types";
+import { I32, i32FromU32 } from "./types";
 
-/* HISTORY's page facts carry every C raster row as a named blob: ~25 KB for
- * the synthetic image. One bounded input arena, allocated at module init. */
 const INPUT_CAP: i32 = 65536;
-const FRAME_CAP: i32 = 4096;
-/* HISTORY closes one segment per raster row and per exact line (well over a
- * thousand on the synthetic image), so the bounded op arena is larger. It is
- * still one allocation at module init: no draw grows linear memory. */
-const OPS_CAP: i32 = 131072;
-const SHAPE_CAP: i32 = 255 * 4;
-/* HISTORY closes one segment per C raster row and exact line (over a thousand).
- * This is a RECORD CAPACITY, not framing: wire.ts still emits every header,
- * CRC and length prefix. */
-const SEGMENT_CAP: i32 = 4096;
+/* The frame door's guest copy. The door carries every CLOSED segment, so the
+ * cap must cover the core's RECORDER, not one segment: it is 8,192 B
+ * (lk_wasm_sketch_capture_cap), and a smaller guest buffer would make the door
+ * refuse a whole frame the core is holding. */
+const FRAME_CAP: i32 = 8192;
+/* The state channel's guest copy: the core's own region (leafos_core.h
+ * LK_STATE_ARENA_BYTES), so both lanes always fit. */
+const STATE_CAP: i32 = 256;
 
 const inputBytes = new Uint8Array(INPUT_CAP);
 const frameBytes = new Uint8Array(FRAME_CAP);
-const opsBytes = new Uint8Array(OPS_CAP);
-const diffKeys = new Uint8Array(DIFF_DEPTH * DIFF_KEYS);
-const diffPrev = new Uint32Array(DIFF_DEPTH * DIFF_KEYS);
-const diffBase = new Uint32Array(DIFF_DEPTH);
-const diffParents = new Uint32Array(DIFF_DEPTH);
-const shapeBytes = new Uint8Array(SHAPE_CAP);
-/* The live World is a SEPARATE 64-byte host-written block. A page capture and
- * a World fact are deliberately different inputs: drawPage stays byte-proof,
- * drawWorld/present are the creative-template seam. */
-const worldBytes = new Uint8Array(WORLD_BYTES);
+const stateBytes = new Uint8Array(STATE_CAP);
 
-/* The generic writer's 256-segment ceiling is a PLAYLIST-era capacity bound.
- * A page needs more records; it does NOT need a second framing implementation.
- * The only difference is the constructor argument — every header, CRC, length
- * prefix and seq wrap comes from wire.ts, so the two paths cannot frame
- * differently. ops_segments() still reports the true count. */
-class PageWriter extends OpWriter {
-  constructor(frame: Uint8Array, out: Uint8Array) {
-    super(frame, out, SEGMENT_CAP);
-  }
-}
-
-const writer = new PageWriter(frameBytes, opsBytes);
-const diffs = new StyleDiffStack(diffKeys, diffPrev, diffBase, diffParents);
-const graphics = new Graphics(writer, diffs, shapeBytes);
+const graphics = new Graphics();
 const liveWorld = new World();
 const router = new KestrelRouter();
 const presentation = new PresentationLoop(router);
-let worldReady: bool = false;
+let stateLen: I32 = 0;
+let frameLen: I32 = 0;
 
 export function input_ptr(): I32 { return <i32>inputBytes.dataStart; }
 export function input_cap(): I32 { return INPUT_CAP; }
-export function ops_ptr(): I32 { return <i32>opsBytes.dataStart; }
-export function ops_len(): I32 { return writer.outLen; }
-export function ops_segments(): I32 { return writer.segments; }
-export function overflow(): I32 { return writer.overflow || diffs.overflow ? 1 : 0; }
+export function ops_ptr(): I32 { return <i32>frameBytes.dataStart; }
+export function ops_len(): I32 { return frameLen; }
+/* One record per segment the core CLOSED, walked by the stream's own [u16
+ * length] framing: a covered page's frame is several of them, and answering
+ * `1` for a multi-segment mirror would be the truncation again, in a count. */
+export function ops_segments(): I32 {
+  let at: I32 = 0;
+  let count: I32 = 0;
+  while (at + 2 <= frameLen) {
+    const size: I32 = <i32>frameBytes[at] | (<i32>frameBytes[at + 1] << 8);
+    /* A short or overrunning record is the door's refusal, never a prefix to
+     * walk off the end of. */
+    if (size <= 0 || at + 2 + size > frameLen) break;
+    at += 2 + size;
+    count += 1;
+  }
+  return count;
+}
+export function overflow(): I32 { return frameLen < 0 ? 1 : 0; }
 
-export function world_ptr(): I32 { return <i32>worldBytes.dataStart; }
-export function world_cap(): I32 { return WORLD_BYTES; }
-export function world_screen(): I32 { return worldReady ? i32FromU8(liveWorld.screen) : -1; }
+/* The state channel's guest side: the host copies what the core emitted into
+ * state_ptr(), which needs at most state_cap() bytes. */
+export function state_ptr(): I32 { return <i32>stateBytes.dataStart; }
+export function state_cap(): I32 { return STATE_CAP; }
+/* Bytes the host copied on the last call, and the named "the core emitted no
+ * record" answer — a page asks this rather than reading a zero as screen 0. */
+export function state_len(): I32 { return stateLen; }
+export function state_present(): I32 { return liveWorld.present ? 1 : 0; }
+export function screen(): I32 { return stateLen > 0 ? <i32>liveWorld.screen : -1; }
 export function active_sketch(): I32 { return router.active; }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
-/* Every draw starts a fresh numbered stream, exactly as the native capture
- * door does when a test installs it at a segment boundary. */
+/* Installing the core's capture door is the only public seq rewind: every
+ * frame starts at seq 0, exactly as the captured page frames did. The host
+ * binds begin() to that install, so the recorder this frame fills is a fresh
+ * one: nothing of the previous frame's mirror survives into this one. */
 function beginFrame(): void {
-  writer.outLen = 0;
-  writer.segments = 0;
-  writer.overflow = false;
-  writer.seq = 0;
-  writer.len = 0;
-  writer.open = false;
-  writer.begin();
+  frameLen = 0;
+  sk.begin();
 }
 
-/* The capture-derived page doors remain in the export surface for ABI
- * stability, but the C pages and their AS ports were retired. They refuse by
- * name; only drawWorld/present draw. */
+/* THE MIRROR IS THE WHOLE FRAME. A blit CLOSES its segment, so a covered page
+ * emits several and a one-segment door answers only the last of them — the
+ * ops AFTER the cover, not the cover. This door copies the recorder's closed
+ * records in the order the core closed them: the stream the executor itself
+ * replays, so the ops a mirror consumer reads are the ops that were run. */
+function closeFrame(): I32 {
+  const len: I32 = sk.streamCopy(<i32>frameBytes.dataStart, FRAME_CAP);
+  /* A refusal is -(need + 1) and is kept as the number it is: overflow() names
+   * it, and present() returns it rather than a frame that looks whole. */
+  frameLen = len;
+  return frameLen;
+}
+
+/* The host's copy of the core's state lanes, then the parse: absent is a
+ * NAMED answer and the pages draw the documented defaults. */
+function readState(): bool {
+  const len: I32 = sk.stateRead(<i32>stateBytes.dataStart, STATE_CAP);
+  stateLen = len > 0 ? len : 0;
+  return liveWorld.parse(stateBytes, stateLen);
+}
+
+/* The retired capture doors stay in the export surface for ABI stability;
+ * they refuse by name. Only present() draws. */
 export function draw(len: i32): i32 {
   return len < 0 || len > INPUT_CAP ? -2 : -1;
 }
@@ -94,21 +109,18 @@ export function drawPage(len: i32): i32 {
   return len < 0 || len > INPUT_CAP ? -2 : -1;
 }
 
-/* Parse a host-written World block and present it on that block's logical
- * tick. The block carries facts only — no capture, no op bytes, no art blob. */
 export function drawWorld(len: i32): i32 {
-  if (!liveWorld.parse(worldBytes, len)) return -4;
-  worldReady = true;
-  beginFrame();
-  if (presentation.draw(graphics, liveWorld, i32FromU32(liveWorld.tick)) < 0) return -5;
-  return writer.outLen;
+  /* It used to take the World block's length. The state is the core's now and
+   * the tick is an argument, so this name has nothing left to say: present()
+   * with the tick is the one drawing door. */
+  return -1;
 }
 
-/* The 60 Hz host calls present every tick; the loop presents on even ticks
- * and refuses repeats. The World stays whatever the last drawWorld supplied. */
+/* The host calls this once per logical 60 Hz tick with the core's tick index;
+ * the ring presents on even ticks only. */
 export function present(tick: i32): i32 {
-  if (!worldReady || !liveWorld.parse(worldBytes, WORLD_BYTES)) return -3;
+  readState();
   beginFrame();
   if (presentation.draw(graphics, liveWorld, tick) < 0) return -5;
-  return writer.outLen;
+  return closeFrame();
 }

@@ -29,10 +29,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -43,6 +43,12 @@ const WASM_REL = 'dist/leafos-core.wasm';
 const bytes = readFileSync(wasmPath);
 const pin = JSON.parse(readFileSync(pinPath, 'utf8'));
 const sha256 = createHash('sha256').update(bytes).digest('hex');
+
+// `git rev-parse`: the commit a pin names is DERIVED from its tag when the pin
+// does not store one, which is the current dialect (a legacy pin still stores it).
+function git(...args) {
+	return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
 
 // `git show <rev>:<path>` without the smudge/textconv step: the pin hashes the
 // BYTES IN THE COMMIT, so the check reads that blob raw and nothing else.
@@ -63,33 +69,39 @@ test('the shipped artefact is the artefact the manifest names', () => {
 
 // The dereference. If this is red, the pin is describing a commit that does not
 // hold the bytes it hashes — the consumer would reject it, here it only fails.
-test('the pin\u2019s sourceCommit holds the bytes the pin names (git show <sourceCommit>:dist/leafos-core.wasm)', () => {
+//
+// WHICH COMMIT is derived, not stored: a pin states (tag, digest) and the commit
+// is `git rev-parse <tag>^{commit}`. That is what lets the release commit the
+// artefact and the manifest together, and it is the same binding GitHub's build
+// attestation makes. A legacy pin states `sourceCommit` and still wins.
+test('the pin\u2019s commit holds the bytes the pin names (tag-or-sourceCommit : dist/leafos-core.wasm)', () => {
+	const source = pin.sourceCommit ?? git('rev-parse', `${pin.tag}^{commit}`).trim();
 	let committed;
 	try {
-		committed = blobAt(`${pin.sourceCommit}:${WASM_REL}`);
+		committed = blobAt(`${source}:${WASM_REL}`);
 	} catch (e) {
 		// Not a skip. An unresolvable sourceCommit is exactly the failure this
 		// row exists for; the most common cause is a shallow clone
 		// (fetch-depth: 1), and the fix belongs in the checkout, not here.
-		assert.fail(`git cat-file blob ${pin.sourceCommit}:${WASM_REL} failed, so the pin's ` +
-			`sourceCommit cannot be dereferenced at all. If this clone is shallow, fetch the ` +
+		assert.fail(`git cat-file blob ${source}:${WASM_REL} failed, so the commit the pin names ` +
+			`cannot be dereferenced at all. If this clone is shallow, fetch the ` +
 			`history (fetch-depth: 0 in .github/workflows/gates.yml). git said: ` +
 			String(e.stderr ?? e.message).trim());
 	}
 	const committedSha = createHash('sha256').update(committed).digest('hex');
 	assert.equal(committed.length, pin.wasmBytes,
-		`${pin.sourceCommit}:${WASM_REL} is ${committed.length} bytes, the pin names ${pin.wasmBytes}`);
+		`${source}:${WASM_REL} is ${committed.length} bytes, the pin names ${pin.wasmBytes}`);
 	assert.equal(committedSha, pin.wasmSha256,
-		`${pin.sourceCommit}:${WASM_REL} hashes to ${committedSha}, the pin names ${pin.wasmSha256} — ` +
+		`${source}:${WASM_REL} hashes to ${committedSha}, the pin names ${pin.wasmSha256} — ` +
 		`the pin names a commit that does not hold the bytes it describes`);
 });
 
-test('the manifest names a tag, a source commit and a toolchain', () => {
+test('the manifest names a tag, a resolvable commit and a toolchain', () => {
 	assert.match(pin.tag, /^v\d+\.\d+\.\d+$/, `tag looks wrong: ${pin.tag}`);
-	assert.match(pin.sourceCommit, /^[0-9a-f]{40}$/,
-		`sourceCommit is not a full sha: ${pin.sourceCommit}`);
-	// The pin's own commit is necessarily one behind the commit it names (a
-	// pin cannot name itself), so this asserts a shape, not an equality.
+	// Either dialect: a stored commit, or a tag this clone can resolve to one.
+	const source = pin.sourceCommit ?? git('rev-parse', '--verify', '--quiet', `${pin.tag}^{commit}`).trim();
+	assert.match(source ?? '', /^[0-9a-f]{40}$/,
+		`the pin names no resolvable commit (sourceCommit ${pin.sourceCommit}, tag ${pin.tag})`);
 	assert.match(pin.toolchain, /^emscripten \S+ wasm32-clang$/,
 		`toolchain is not the pinned form: ${pin.toolchain}`);
 });
@@ -156,6 +168,9 @@ function pinScratch() {
 
 	for (const sub of ['scripts', 'dist', 'styles', 'src']) mkdirSync(join(dir, sub), { recursive: true });
 	copyFileSync(join(root, 'scripts', 'publish-pin.mjs'), join(dir, 'scripts', 'publish-pin.mjs'));
+	// publish-pin IMPORTS the host derivation, so the scratch tree needs it too: the
+	// two pins are one command now, and a copy of half the command is not a test.
+	copyFileSync(join(root, 'scripts', 'gen-host-pin.mjs'), join(dir, 'scripts', 'gen-host-pin.mjs'));
 	// An 8-byte empty module: valid, so the run reaches the tree rule and then
 	// the runner, and cannot fail early on a malformed artefact.
 	writeFileSync(join(dir, 'dist', 'leafos-core.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
@@ -167,10 +182,10 @@ function pinScratch() {
 	git(['add', '--', 'scripts', 'dist', 'styles', 'src']);
 	git(['commit', '-q', '-m', 'initial']);
 
-	const run = () => {
+	const run = (tag = 'v0.0.1') => {
 		try {
 			const stdout = execFileSync(process.execPath,
-				[join(dir, 'scripts', 'publish-pin.mjs'), '--tag', 'v0.0.1'],
+				[join(dir, 'scripts', 'publish-pin.mjs'), '--tag', tag],
 				{ cwd: dir, encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
 			return { code: 0, stdout, stderr: '' };
 		} catch (e) {
@@ -208,4 +223,94 @@ test('publish-pin proceeds when the pin is the only dirty file', () => {
 	// It stops at the next thing it cannot do in a bare scratch tree (no build/,
 	// no emcc): the point is only that the tree rule let it through.
 	assert.match(r.stderr, /native colour runner missing under build\//);
+});
+
+// ── ONE CALL, BOTH PINS ───────────────────────────────────────────────────
+// The host pin is DERIVED from the core pin and inherits its tag, so writing it
+// from a SECOND command is the drift the release kept paying for: the core pin
+// moved, the host pin still named the previous release, and the gate refused the
+// pair one step too late. These rows drive the real script in a scratch tree that
+// can complete BOTH derivations — a stub colour runner (the only native
+// dependency) plus copies of the sources the host derivation reads — and assert
+// the two outcomes that matter: both files written with one tag, or NEITHER
+// written and a non-zero exit that says so.
+const HOST_SOURCES = [
+	'styles/leafos.styles.json',
+	'include/leafos/leafos_wasm.h',
+	'include/leafos/leafos_core.h',
+	'include/leafos/leafos_styles.h',
+	'third_party/kin-engines/kdp/ops/ops.json',
+	'docs/effects/cd-effect.json',
+	'fonts/ppneuemontreal-book/manifest.json',
+	'fonts/ppneuemontreal-book/atlas.rgb',
+	'fonts/ppneuemontreal-book/sepia_metrics.h'
+];
+
+function derivableScratch() {
+	const s = pinScratch();
+	for (const rel of HOST_SOURCES) {
+		mkdirSync(dirname(join(s.dir, rel)), { recursive: true });
+		copyFileSync(join(root, rel), join(s.dir, rel));
+	}
+	// The colour runner publish-pin RUNS. Its output is the only native thing the
+	// core pin needs; a stub keeps this row hermetic without changing what is
+	// asserted, which is that both pins exist afterwards.
+	const runner = join(s.dir, 'build', 'gyrfalcon-color-tests');
+	mkdirSync(dirname(runner), { recursive: true });
+	writeFileSync(runner,
+		'#!/bin/sh\nprintf "CSCENE boot frame=0x0123456789abcdef dirty_lines=0 gfx_ops=0 touched_pixels=0\\n"\n');
+	chmodSync(runner, 0o755);
+	// Committed, not merely present: an untracked source is a dirty tree, and the
+	// tree rule would (rightly) refuse before deriving anything.
+	s.git(['add', '--', '.']);
+	s.git(['commit', '-q', '-m', 'the sources the host pin derives from']);
+	return s;
+}
+
+test('publish-pin writes BOTH pins in one call, and the host pin inherits the tag', () => {
+	const s = derivableScratch();
+	const r = s.run('v0.9.9');
+	assert.equal(r.code, 0, `one call must write both pins:\n${r.stdout}\n${r.stderr}`);
+
+	const core = JSON.parse(readFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), 'utf8'));
+	const host = JSON.parse(readFileSync(join(s.dir, 'dist', 'leafos-host.pin.json'), 'utf8'));
+	assert.equal(core.tag, 'v0.9.9');
+	assert.equal(host.tag, 'v0.9.9', 'the host pin must inherit the core pin tag from the same call');
+	assert.equal(host.repo, core.repo, 'both pins describe one repository');
+	assert.match(r.stdout, /publish-pin: wrote .*leafos-host\.pin\.json/,
+		'the command must SAY it wrote the second file');
+
+	// The tree left behind is the release's own three files and nothing else: the
+	// pair is derived together, so no third path was touched.
+	assert.equal(
+		s.git(['status', '--porcelain']).trim().split('\n').map((line) => line.slice(3)).sort().join(','),
+		['dist/leafos-core.pin.json', 'dist/leafos-host.pin.json'].sort().join(',')
+	);
+});
+
+test('a host derivation that fails writes NEITHER pin and exits non-zero', () => {
+	const s = derivableScratch();
+	// The shadow struct the host pin reads from leafos_core.h is gone: the core
+	// pin can still be stamped, the host pin cannot, and that is the exact state a
+	// second-command flow leaves behind silently.
+	rmSync(join(s.dir, 'include/leafos/leafos_core.h'));
+	s.git(['add', '--', 'include/leafos/leafos_core.h']);
+	s.git(['commit', '-q', '-m', 'drop the header the host pin needs']);
+
+	const before = {
+		core: '{"stale": "core"}\n',
+		host: '{"stale": "host"}\n'
+	};
+	// The previous release's pair, on disk, as a released checkout holds it.
+	writeFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), before.core);
+	writeFileSync(join(s.dir, 'dist', 'leafos-host.pin.json'), before.host);
+
+	const r = s.run('v0.9.9');
+	assert.notEqual(r.code, 0, 'a missing host pin must not read as success');
+	assert.match(r.stderr, /the HOST pin could not be derived, so NEITHER pin was written/);
+	assert.match(r.stderr, /NEITHER/, 'the failure must say the pair was not written');
+	assert.equal(readFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), 'utf8'), before.core,
+		'the core pin must be restored: a new core pin beside an OLD host pin is the drift');
+	assert.equal(readFileSync(join(s.dir, 'dist', 'leafos-host.pin.json'), 'utf8'), before.host,
+		'the host pin must be left exactly as it was');
 });
