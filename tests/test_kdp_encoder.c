@@ -165,8 +165,7 @@ static int16_t le_i16(const uint8_t *p) {
 }
 
 static uint32_t le_u32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 /*
@@ -190,15 +189,7 @@ static void test_wire_field_order_matches_the_ops_table(void) {
         {128U, 0x7FFFU},
         {255U, 0xBEEFU},
     };
-    const int32_t matrix[9] = {0x00010000,
-                               -2,
-                               0x7FFFFFFF,
-                               3,
-                               -4,
-                               5,
-                               6,
-                               -7,
-                               8};
+    const int32_t matrix[9] = {0x00010000, -2, 0x7FFFFFFF, 3, -4, 5, 6, -7, 8};
     const char family[] = "KIN face";
     const uint8_t *p;
     kdp_encoder_t encoder;
@@ -212,8 +203,8 @@ static void test_wire_field_order_matches_the_ops_table(void) {
     assert(le_i16(p + 3U) == 456);
     assert(le_i16(p + 5U) == 789); /* x1: swapping it with y1 must fail here */
     assert(le_i16(p + 7U) == -321);
-    assert(p[9U] == 3U);            /* count at payload[8] */
-    assert(p[10U] == 0U);           /* reserved */
+    assert(p[9U] == 3U);  /* count at payload[8] */
+    assert(p[10U] == 0U); /* reserved */
     for (i = 0U; i < 3U; ++i) {
         assert(p[11U + 3U * i] == stops[i].pos);
         assert(le_u16(p + 12U + 3U * i) == stops[i].colour);

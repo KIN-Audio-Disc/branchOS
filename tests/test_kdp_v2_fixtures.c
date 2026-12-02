@@ -869,8 +869,8 @@ int main(void) {
         static const char check[] = "123456789";
         uint16_t crc = kdp_v2_crc16((const uint8_t *)check, sizeof(check) - 1U);
         if (crc != 0x29B1U) {
-            fprintf(stderr,
-                    "CRC-16/CCITT-FALSE self-check failed: got 0x%04x, expected 0x29B1\n", crc);
+            fprintf(stderr, "CRC-16/CCITT-FALSE self-check failed: got 0x%04x, expected 0x29B1\n",
+                    crc);
             return 1;
         }
     }
