@@ -21,11 +21,6 @@
 		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_SCRUB_TICKS 60", "reason": "NON-ADOPTION: plate visibility window; coincides with cover-rotate 60 but is visibility, not art cadence — separate homes on purpose."},
 		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_FF_STEP 32", "reason": "seek step per hold tick; no motion token carries it."},
 		{"file": "include/leafos/leafos_core.h", "match": "#define LK_PLAYING_RW_STEP 32", "reason": "seek step per hold tick; no motion token carries it."},
-		{"file": "src/input.c", "match": "#define LK_ROT_GAIN 3", "reason": "detent gain (steps*3 per grid step); coincides with the style slot count 3 but is a gain, a distinct concept."},
-		{"file": "src/radial.c", "match": "lk_radial_fill_sectors(c, r, -1, 255)", "reason": "full-strength composite 255 (-1 paints all sectors); strength, not ink — every role is 255 at full."},
-		{"file": "src/radial.c", "match": "#define LK_RADIAL_SCROLL_ITEMS_MAX 128", "reason": "scroll push clamp (128 items keeps the delta under the model bound); coincides with scrim alpha but is a count, a distinct concept."},
-		{"file": "src/radial.c", "match": "if (em > 14)", "reason": "hub-label cap test; no type step is 14 (kept distinct from TITLE 16)."},
-		{"file": "src/radial.c", "match": "em = 14;", "reason": "hub-label cap; no type step is 14 (kept distinct from TITLE 16)."},
-		{"file": "src/radial.c", "match": "em = 1;", "reason": "status-band pen em floor; 1 is the smallest drawable em, not a style token."}
+		{"file": "src/input.c", "match": "#define LK_ROT_GAIN 3", "reason": "detent gain (steps*3 per grid step); coincides with the style slot count 3 but is a gain, a distinct concept."}
 	]
 }

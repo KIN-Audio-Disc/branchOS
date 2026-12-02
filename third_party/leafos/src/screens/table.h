@@ -126,7 +126,7 @@ typedef enum {
  *
  * `name` is the screen's own name line as a fact. `ind` is NULL on every
  * row because the status band belongs to the layout
- * (screens/layout.c lk_layer_ind) and there is no per-screen indicator
+ * (retired with the C-page chrome) and there is no per-screen indicator
  * pass.
  */
 typedef struct lk_screen_page {

@@ -1,4 +1,5 @@
-// publish-pin.mjs — write dist/leafos-core.pin.json.
+// publish-pin.mjs — write BOTH pins: dist/leafos-core.pin.json and the host
+// pin derived from it, dist/leafos-host.pin.json.
 //
 // The pin is the cross-repo contract: the consumer (the website) keeps the
 // artefact and this manifest, and checks the two against each other. It
@@ -8,11 +9,26 @@
 // is hand-written, so the manifest cannot drift from what this repo builds.
 //
 // Usage: node scripts/publish-pin.mjs [--tag <tag>]
+//
+// ONE CALL WRITES BOTH FILES. The host pin inherits the tag from the core pin,
+// so a second command run after this one is the drift this repository kept
+// paying for: the core pin moved, the host pin still named the previous
+// release, and the next reader was a consumer checking a tag that never cut
+// those bytes. The derivation is the one in scripts/gen-host-pin.mjs — imported
+// and run here, not reimplemented — and if it fails this command exits non-zero
+// and puts BOTH files back as it found them, so a tree can never hold a core pin
+// whose host pin is missing or stale.
+//
+// `node scripts/gen-host-pin.mjs` still works alone (and its `--check` mode is
+// what tests/leafos-host-pin.test.mjs reads), but nothing in the release needs
+// it beside this command.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { derive as deriveHostPin, OUT_REL as HOST_PIN_REL } from './gen-host-pin.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wasmPath = join(root, 'dist', 'leafos-core.wasm');
@@ -64,24 +80,27 @@ if (!existsSync(wasmPath)) {
 }
 
 // ── THE TREE MUST BE THE COMMIT THE PIN WILL NAME ─────────────────────────
-// `sourceCommit` below is `git rev-parse HEAD`, and the pin's whole value is
-// that `<sourceCommit>:dist/leafos-core.wasm` re-derives `wasmSha256` and
-// `wasmBytes` on the consumer's side — tests/leafos-pin.test.mjs does that
-// dereference here, and the website does it there. Stamped from a DIRTY tree,
-// the pin describes bytes no commit contains, and nothing on this side notices:
-// every test loads whatever is on disk, so the manifest and the artefact keep
-// agreeing with each other while both disagree with history. The first evidence
-// was the v0.2.0 pin (sha256 a2d50568… / 30674 B), which read as verified.
+// The pin states (tag, wasmSha256, wasmBytes); the commit is DERIVED from the
+// tag by whoever verifies (scripts/pin-identity.mjs), so this command no longer
+// stamps `git rev-parse HEAD` and no longer needs a second commit to make that
+// stamp true. What it still needs is the guarantee that the bytes it hashes are
+// the bytes that will be in the tagged commit — which is why a dirty tree is
+// refused: the pin and the artefact are committed TOGETHER, in one commit, and
+// that commit is what the tag names.
 //
-// ONE ENTRY IS TOLERATED: dist/leafos-core.pin.json, the file this command
-// writes. The commit that follows a run is the pin and nothing else, so the
-// tree is legitimately dirty with it from the moment the previous release ran;
-// and the pin-only commit is exactly what a re-derivation at an existing
-// sourceCommit looks like.
+// THREE ENTRIES ARE TOLERATED because they are the release's own files:
+// dist/leafos-core.pin.json (this command writes it), dist/leafos-core.wasm (step
+// 1 of the release just rebuilt it) and dist/leafos-host.pin.json (this command
+// derives it too, from the core pin it just wrote). Anything else dirty means the
+// tagged tree would hold work nobody reviewed.
 //
-// scripts/release.mjs states this rule a second time, one file wider (it has
-// just rebuilt the artefact), and cannot import it from here because this
-// module executes on import. Each copy is driven by its own test —
+// `--source-commit` still exists for one purpose: re-deriving the manifest for
+// an ALREADY TAGGED legacy release, where history is fixed and the field must
+// keep pointing at the commit that introduced the bytes.
+//
+// scripts/release.mjs states the same three-entry rule a second time (it also
+// allows an unpopulated kin-engines gitlink), and cannot import it from here
+// because this module executes on import. Each copy is driven by its own test —
 // tests/leafos-pin.test.mjs and tests/leafos-release.test.mjs — so a drift
 // between them is a red row, not a silent difference.
 const PIN_REL = 'dist/leafos-core.pin.json';
@@ -110,21 +129,20 @@ try {
 	console.error('publish-pin: `git status --porcelain` failed, so the tree cannot be shown to be');
 	console.error('  the commit this pin will name.');
 	console.error(`  ${String(e.stderr ?? e.message).trim()}`);
-	console.error('  fix: run this from a git checkout of leafos — sourceCommit is read from git');
+	console.error('  fix: run this from a git checkout of leafos — the release tag is read from git');
 	process.exit(1);
 }
 
-const offending = treeStatus.filter((entry) => entry.file !== PIN_REL);
+const TOLERATED = new Set([PIN_REL, 'dist/leafos-core.wasm', 'dist/leafos-host.pin.json']);
+const offending = treeStatus.filter((entry) => !TOLERATED.has(entry.file));
 if (offending.length > 0) {
 	console.error('publish-pin: REFUSING to stamp a pin from a tree that is not the commit it names.');
 	console.error(`  ${offending.length} path(s) differ from HEAD:`);
 	for (const entry of offending) console.error(`    ${entry.code} ${entry.file}`);
 	console.error('');
-	console.error('  The pin records sourceCommit = `git rev-parse HEAD`, so the bytes it hashes must');
-	console.error('  be the bytes THAT commit holds. Otherwise it describes a module no commit');
-	console.error('  contains, and the consumer — which dereferences <sourceCommit>:dist/leafos-core.wasm');
-	console.error('  and nothing else — is the first place that shows.');
-	console.error(`  Only ${PIN_REL} is tolerated: this command writes it.`);
+	console.error('  The pin is committed TOGETHER with the artefact, and the tag names that one');
+	console.error('  commit, so anything else dirty would ride into a release nobody reviewed.');
+	console.error(`  Tolerated: ${[...TOLERATED].join(', ')} — the release's own files.`);
 	console.error('  fix: commit or discard those paths, then re-run: node scripts/publish-pin.mjs --tag vX.Y.Z');
 	process.exit(1);
 }
@@ -134,8 +152,8 @@ const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes))
 	.map((e) => e.name)
 	.sort();
 
-// Pin to THIS checkout: `sourceCommit` and `tag` are facts about the tree
-// `dist/` belongs to, not about whatever directory the command was typed in.
+// Pin to THIS checkout: `tag` is a fact about the tree `dist/` belongs to, not
+// about whatever directory the command was typed in.
 const git = (args) => {
 	try {
 		return sh('git', args, { cwd: root }).trim();
@@ -178,11 +196,11 @@ const bands = {
 const manifest = {
 	repo: 'two1zero3/leafos',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
-	// The commit whose TREE produced the artefact. It is one commit behind
-	// the manifest's own commit by construction (the manifest is written
-	// after the build) — the same one-commit lag as docs/STATE.md's
-	// generated block.
-	sourceCommit: git(['rev-parse', 'HEAD']),
+	// OMITTED by default: the tag is an immutable name for the commit, and
+	// `git rev-parse <tag>^{commit}` is the same answer computed later by
+	// whoever needs it (scripts/pin-identity.mjs). Stamping it here is what
+	// forced the artefact commit, the pin commit and the tag move.
+	...(arg('--source-commit') ? { sourceCommit: git(['rev-parse', 'HEAD']) } : {}),
 	wasmSha256: createHash('sha256').update(bytes).digest('hex'),
 	wasmBytes: bytes.length,
 	toolchain: 'emscripten 6.0.9 wasm32-clang',
@@ -193,10 +211,52 @@ const manifest = {
 };
 
 const outPath = join(root, 'dist', 'leafos-core.pin.json');
+const hostPath = join(root, HOST_PIN_REL);
+
+// Both files are captured BEFORE either is written so a failed host derivation
+// can put the pair back exactly as it was. A tree that keeps a NEW core pin
+// beside an OLD host pin is the defect this command exists to close, and it is
+// indistinguishable from a good tree to everything downstream.
+const previous = {
+	core: existsSync(outPath) ? readFileSync(outPath) : null,
+	host: existsSync(hostPath) ? readFileSync(hostPath) : null
+};
+
+function restore(pathname, bytes) {
+	if (bytes === null) {
+		rmSync(pathname, { force: true });
+		return;
+	}
+	writeFileSync(pathname, bytes);
+}
+
 writeFileSync(outPath, `${JSON.stringify(manifest, null, '\t')}\n`);
 console.log(`publish-pin: wrote ${outPath}`);
 console.log(`  tag      ${manifest.tag}`);
-console.log(`  commit   ${manifest.sourceCommit}`);
+console.log(`  commit   ${manifest.sourceCommit ?? `(derived from ${manifest.tag})`}`);
 console.log(`  sha256   ${manifest.wasmSha256}`);
 console.log(`  goldens  ${Object.keys(manifest.goldens).length} scenes`);
 console.log(`  host     ${manifest.host ? `${manifest.host.presets.length} presets, ${manifest.host.params.length} params` : 'none'}`);
+
+// ── THE HOST PIN, DERIVED FROM THE ONE JUST WRITTEN ───────────────────────
+// Order matters: the derivation reads the core pin FROM DISK and inherits its
+// tag, so it runs after the write above and before this command claims success.
+let hostPin;
+try {
+	hostPin = deriveHostPin(root);
+	if (hostPin.tag !== manifest.tag) {
+		throw new Error(`host pin tag ${JSON.stringify(hostPin.tag)} did not inherit the core pin's ${JSON.stringify(manifest.tag)}`);
+	}
+	writeFileSync(hostPath, `${JSON.stringify(hostPin, null, '\t')}\n`);
+} catch (error) {
+	restore(outPath, previous.core);
+	restore(hostPath, previous.host);
+	console.error('publish-pin: the HOST pin could not be derived, so NEITHER pin was written.');
+	console.error(`  ${String(error.message ?? error).trim()}`);
+	console.error(`  the core pin was restored to what it was; ${HOST_PIN_REL} is unchanged`);
+	console.error('  fix: node scripts/gen-host-pin.mjs --check   # names the first field that cannot be derived');
+	process.exit(1);
+}
+console.log(`publish-pin: wrote ${hostPath}`);
+console.log(`  tag      ${hostPin.tag} (inherited from the core pin)`);
+console.log(`  contract ${hostPin.contractVersion} · ${hostPin.state.core.fields.length}+${hostPin.state.host.fields.length} state fields · ${hostPin.font.face}`);

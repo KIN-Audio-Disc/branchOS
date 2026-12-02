@@ -39,6 +39,8 @@
 
 #include "gyrfalcon_ops.h" /* op layout walk: text_angle's MSDF seam */
 #include "gyrfalcon_res.h" /* gfx_res_init: the door's caller-owned store */
+#include "leafos_hsb.h"    /* the byte-facing HSB/HSL authority */
+#include "leafos_math.h"   /* lk_mode_adjust: p5 modes resolved before emit */
 #include "leafos_pack.h"   /* LK_PACK_ARENA_BYTES — the tail sum below */
 
 /* A short signature that no region content can plausibly carry: the low word
@@ -52,6 +54,27 @@
  * The ops arena must always be able to hold it, or the buffer is smaller than
  * the wire's own domain and a legal sketch could never emit a legal op. */
 #define LK_SKETCH_LARGEST_OP_BYTES (1u + 1u + 255u * 4u)
+
+/* The p5 style record, stored in the core's region (never in a static).
+ * fill/stroke are producer-side mirrors of the wire's pen state: round_rect,
+ * triangle and line need the exact 8-bit ink the pen's 565 word loses. */
+#define LK_SKETCH_SCOPE_MAX 8u
+typedef struct {
+  lk_rgba fill;
+  lk_rgba stroke;
+  lk_rgba tint;
+  uint8_t fill_on;
+  uint8_t stroke_on;
+  uint8_t stroke_weight;
+  uint8_t rect_mode;
+  uint8_t ellipse_mode;
+  uint8_t image_mode;
+  uint8_t colour_mode;
+  uint8_t text_font;
+  uint8_t text_size;
+  uint8_t text_align;
+  uint8_t text_slot;
+} lk_sketch_style;
 
 /* The region's header, at the START of the fourth tail region. The ops buffer
  * follows it, 8-byte aligned (every preceding region is a multiple of 8, so
@@ -77,6 +100,10 @@ typedef struct {
   uint32_t txt_ops;
   uint32_t txt_dropped;
   uint8_t face;
+  /* The replay door's named refusal, per core (never a static). It fits the
+   * padding already reserved before cap_buf, so the ops arena's capacity and
+   * its exact drop counts do not move. */
+  uint32_t replay_flagged;
   /* THE CAPTURE DOOR (leafos_sketch.h): a caller-owned recorder of closed
    * segments. No allocation, no second writer, no pixel path. */
   uint8_t *cap_buf;
@@ -84,6 +111,12 @@ typedef struct {
   size_t cap_len;
   uint8_t cap_over;
   gfx_res_store *res; /* the caller's KDP store, or NULL */
+  /* THE p5 STYLE RECORD. The fill/stroke mirrors are the exact bytes the pen
+   * verbs put on the wire; the modes and text fields are producer-only. An
+   * 8-slot snapshot keeps lk_sketch_push/pop in step with pen push/pop. */
+  lk_sketch_style style;
+  lk_sketch_style saved[LK_SKETCH_SCOPE_MAX];
+  uint8_t depth;
 } lk_sketch;
 
 /* The header must leave room for the largest legal op with margin — 1,025 B is
@@ -100,20 +133,21 @@ _Static_assert(LK_SKETCH_LARGEST_OP_BYTES <= 1025u,
 /* THE WHOLE ARENA TAIL, asserted once and by the last region to be carved: a
  * region added after this one must extend this sum, which is how the budget
  * stays a budget. The same sum appears in src/pack.c (pack) and src/user.c
- * (user); this is the end-to-end statement those two cannot make for a region
- * they do not know about. */
+ * (user); src/state.c (the state channel, the tail's fifth block) states the
+ * whole of it and is where the newest region keeps it honest. */
 _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
                        (size_t)LK_COLOR_WORK_BYTES +
                        (size_t)LK_COLOR_FB_BYTES +
                        (size_t)LK_MEDALLION_SMALL_BYTES +
                        (size_t)LK_PACK_ARENA_BYTES +
                        (size_t)LK_USER_ARENA_BYTES +
-                       (size_t)LK_SKETCH_ARENA_BYTES <=
+                       (size_t)LK_SKETCH_ARENA_BYTES +
+                       (size_t)LK_STATE_ARENA_BYTES <=
                    (size_t)LK_CORE_ARENA_BYTES,
                "sketch: lk_core + work + fb + medallion snapshot + pack state "
-               "+ user image + the sketch producer must fit "
-               "LK_CORE_ARENA_BYTES (the tail's slack is 3,048 B; the sketch "
-               "takes 1,536 of it)");
+               "+ user image + the sketch producer + the state channel must "
+               "fit LK_CORE_ARENA_BYTES (the tail's slack is 3,048 B; the "
+               "sketch takes 1,536 of it and the channel 256)");
 
 /* Freestanding: no libc, so the first-use clear is a loop of its own. */
 static void zero_bytes(uint8_t *p, size_t n) {
@@ -154,6 +188,7 @@ static lk_sketch *sketch(lk_core *c) {
   s->txt_ops = 0u;
   s->txt_dropped = 0u;
   s->face = 0u;
+  s->replay_flagged = 0u;
   s->cap = (uint16_t)((size_t)LK_SKETCH_ARENA_BYTES - off);
   s->buf = mem + off;
   s->cap_buf = 0;
@@ -161,6 +196,24 @@ static lk_sketch *sketch(lk_core *c) {
   s->cap_len = 0u;
   s->cap_over = 0u;
   s->res = 0;
+  /* The defaults match the canvas' pen (fill ON in black, stroke OFF) and
+   * the AS States record for the producer-only fields. Every byte is written
+   * here; no verb may read an unset style field on first use. */
+  s->style.fill = (lk_rgba){0u, 0u, 0u, 255u};
+  s->style.stroke = (lk_rgba){0u, 0u, 0u, 255u};
+  s->style.tint = (lk_rgba){255u, 255u, 255u, 255u};
+  s->style.fill_on = 1u;
+  s->style.stroke_on = 0u;
+  s->style.stroke_weight = 0u;
+  s->style.rect_mode = (uint8_t)LK_SKETCH_CORNER;
+  s->style.ellipse_mode = (uint8_t)LK_SKETCH_CENTER;
+  s->style.image_mode = (uint8_t)LK_SKETCH_CORNER;
+  s->style.colour_mode = (uint8_t)LK_SKETCH_RGB;
+  s->style.text_font = 1u;
+  s->style.text_size = 1u;
+  s->style.text_align = (uint8_t)LK_SKETCH_LEFT;
+  s->style.text_slot = 0u;
+  s->depth = 0u;
   /* The pen's writer pointer is a stable address for the core's lifetime, so
    * it is bound once and every reopen reuses it. */
   lk_pen_init(&s->pen, &s->writer);
@@ -249,6 +302,10 @@ int lk_fill(lk_core *c, lk_rgba ink) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, fill_once(s, ink));
+  if (rc == GFX_OP_OK) {
+    s->style.fill = ink;
+    s->style.fill_on = 1u;
+  }
   return rc;
 }
 
@@ -261,6 +318,8 @@ int lk_no_fill(lk_core *c) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, lk_pen_no_fill(&s->pen));
+  if (rc == GFX_OP_OK)
+    s->style.fill_on = 0u;
   return rc;
 }
 
@@ -273,6 +332,11 @@ int lk_stroke(lk_core *c, lk_rgba ink, uint8_t weight) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, stroke_once(s, ink, weight));
+  if (rc == GFX_OP_OK) {
+    s->style.stroke = ink;
+    s->style.stroke_on = 1u;
+    s->style.stroke_weight = weight;
+  }
   return rc;
 }
 
@@ -285,6 +349,8 @@ int lk_no_stroke(lk_core *c) {
   if (rc != GFX_OP_OK)
     return rc;
   LK_SKETCH_RETRY(c, s, lk_pen_no_stroke(&s->pen));
+  if (rc == GFX_OP_OK)
+    s->style.stroke_on = 0u;
   return rc;
 }
 
@@ -339,13 +405,17 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry) {
   return rc;
 }
 
-/* THE FILL PEN ON A DISC (op 82). Emitted through the writer the pen is
- * already bound to, because the pen kit has no lk_pen_disc and src/pen.c is not
- * this change's to edit: `gfx_emit_pen_disc` is the pin's own emitter, the same
- * one a lk_pen_* wrapper would call, and the pen's fill colour and alpha reach
- * it through the executor's one pen_paint exactly as `ellipse`'s do. No
- * geometry, no clamp, no predicate: the radius goes to the wire and c_disc owns
- * the lattice (include/leafos/leafos_sketch.h, lk_circle). */
+/* THE FILL ON A DISC. Wire v4 retired `pen_disc` (0x52) into `circle` (0x04),
+ * so this verb now carries the fill COLOUR the style record already holds
+ * instead of relying on the executor to read a pen. That moves the `no_fill`
+ * gate here, to the producer, which is where the style lives: the executor
+ * draws exactly what it is told, and a page that called no_fill emits nothing
+ * rather than emitting a draw it expects to be suppressed.
+ *
+ * Byte identity is kept by the executor, not here: circle passes the colour
+ * through the same pen_paint every pen draw used, so at the default alpha 255
+ * the pixels are the ones pen_disc produced. No geometry, no clamp, no
+ * predicate: the radius goes to the wire and c_disc owns the lattice. */
 int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -354,16 +424,18 @@ int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_pen_disc(s->pen.writer, cx, cy, r));
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* p5's fill is off: nothing to draw, nothing to emit */
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_circle(s->pen.writer, cx, cy, r,
+                                  gfx_rgb565_from_rgba(s->style.fill)));
   return rc;
 }
 
-/* THE FILL PEN ON A BOX (op 81). Same shape as lk_circle above and for the same
- * reason: `gfx_emit_pen_rect` is the pin's own emitter, the pen kit has no
- * lk_pen_rect and src/pen.c is not this change's to edit, and the rect's ink and
- * alpha reach the rasteriser through the executor's one pen_paint exactly as
- * ellipse's and pen_disc's do. The caller owns the fill state: this verb sets
- * none (leafos_sketch.h, lk_box). */
+/* THE FILL ON A BOX. Same collapse as lk_circle above: `pen_rect` (0x51) was
+ * retired into `fill_rect` (0x02) in wire v4, the style record supplies the
+ * colour, and the no_fill gate is producer-side. The caller still owns the fill
+ * STATE (leafos_sketch.h, lk_box) — this verb reads it, it does not change it. */
 int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -372,7 +444,11 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_pen_rect(s->pen.writer, x, y, w, h));
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_fill_rect(s->pen.writer, x, y, w, h,
+                                     gfx_rgb565_from_rgba(s->style.fill)));
   return rc;
 }
 
@@ -511,15 +587,15 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
  * carries text has to say which face it means before its first run — and the
  * counter for the runs it could not put on the wire.
  *
- * WHY THE TWO OPS ARE SAFE AND 0x06 IS NOT FREE. The pinned executor DRAWS a
- * `text` op whose size is 1 and refuses every other size BY NAME
- * (gyrfalcon src/ops_exec.c GFX_OP_TEXT), and it refuses `text_angle` at any
- * size because the op's `engine` is NULL — no rotated-text verb exists
- * (ops_exec.c GFX_OP_TEXT_ANGLE). Both refusals are counted and the frame
- * continues, which is what keeps this frame's pixels identical to the
- * pre-seam frame while the wire gains the runs. So the size-1 guard below
- * exists for 0x06 alone: it is the one value this build's executor WOULD
- * paint. No size of 0xC2 can paint here, so 0xC2 has no size guard.
+ * WHY THE OLD REFUSALS NO LONGER APPLY. Before wire v4 this seam had three
+ * text ops and had to reason about which of them the pinned executor would
+ * DRAW: `text` (0x06) painted only at size 1, `text_angle` (0xC2) never
+ * painted, and the size-1 guard below existed so a mirror's segment could not
+ * suddenly paint scaled text. v4 retired all three into `text_run` (0xCC),
+ * which the executor draws at size 1 and refuses BY NAME at every other size
+ * and at any nonzero angle. The guard stays: it is still the one value this
+ * build would paint, and it is cheap insurance against a pin that learns
+ * scaled text.
  *
  * THE FACE IS PER SEGMENT, NOT PER FRAME. A page that flushes mid-frame
  * (HOME, before its medallion) opens a SECOND segment, and a segment inherits
@@ -566,7 +642,10 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   rc = declare_face(s);
   if (rc != GFX_OP_OK)
     return rc;
-  rc = gfx_emit_text(&s->writer, x, y, 1u, size, colour, n, utf8);
+  /* wire v4: text_run is the ONE text op; angle 0, align LEFT, slot 0xFF (the
+   * inline colour this door already carries). */
+  rc = gfx_emit_text_run(&s->writer, x, y, 1u, size, colour, 0, 0u, 0xFFu, n,
+                         utf8);
   if (rc != GFX_OP_OK)
     return rc;
   s->txt_ops += 1u;
@@ -579,7 +658,7 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_RUN_N_MAX)
     return GFX_OP_BAD_ARG;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
@@ -587,8 +666,8 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   rc = declare_face(s);
   if (rc != GFX_OP_OK)
     return rc;
-  rc = gfx_emit_text_angle(&s->writer, x, y, 1u, size, colour, angle_bam16, n,
-                           utf8);
+  rc = gfx_emit_text_run(&s->writer, x, y, 1u, size, colour, angle_bam16, 0u,
+                         0xFFu, n, utf8);
   if (rc != GFX_OP_OK)
     return rc;
   s->txt_ops += 1u;
@@ -621,13 +700,13 @@ int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_RUN_N_MAX)
     return GFX_OP_BAD_ARG;
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_text_styled(&s->writer, x, y, 1u, size,
-                                             align, slot, colour, n, utf8));
+  LK_SKETCH_RETRY(c, s, gfx_emit_text_run(&s->writer, x, y, 1u, size, colour,
+                                          0, align, slot, n, utf8));
   if (rc == GFX_OP_OK)
     s->txt_ops += 1u;
   return rc;
@@ -711,12 +790,13 @@ int lk_sketch_flush(lk_core *c) {
   return GFX_OP_OK;
 }
 
-/* `text_angle` (0xC2) is WIRE INTENT: gyrfalcon classifies it as unsupported
- * and skips it by name. leafOS is the host-side consumer the op table names,
- * so replay renders it here through the core's own MSDF sampler — the same
- * `lk_text_draw_styled` the direct host API uses, with no second rasteriser.
- * The u16 wire colour names one of the three token rows by its RGB565 value;
- * a colour that names none falls to slot 0 (fg).
+/* `text_angle` (0xC2) and `text_run` (0xCC) are WIRE INTENT: gyrfalcon
+ * classifies both unsupported and skips them by name. leafOS is the host-side
+ * consumer, so replay renders both through the core's own MSDF sampler — the
+ * same `lk_text_draw_styled` the direct host API uses, with no second
+ * rasteriser. The u16 wire colour names a token row by its RGB565 value; a
+ * colour that names none falls to slot 0 (fg). Table offsets differ: 0xC2
+ * puts n at +10 and utf8 at +11, 0xCC puts them at +12 and +13.
  */
 static uint16_t replay_token_565(const lk_core *c, int slot) {
   const lk_tokens *t = &c->reg.tokens;
@@ -750,26 +830,43 @@ static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
     size = gfx_op_payload_size(layout, payload, available);
     if (size == SIZE_MAX)
       return;
-    if (opcode == (uint8_t)GFX_OP_TEXT_ANGLE &&
-        size >= (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD) {
-      uint8_t n = payload[GFX_OP_TEXT_ANGLE_N_OFF];
-      if (n > 0u && size >= (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + n) {
-        uint16_t ink = gfxi_get_u16(payload + GFX_OP_TEXT_ANGLE_COLOUR_OFF);
-        uint8_t slot = 0u;
-        int s;
-        for (s = 0; s < 3; s++) {
-          if (replay_token_565(c, s) == ink) {
-            slot = (uint8_t)s;
-            break;
+    if (opcode == (uint8_t)GFX_OP_TEXT_RUN) {
+      /* ONE text op since v4, so the offsets are not a choice any more. */
+      const size_t n_off = (size_t)GFX_OP_TEXT_RUN_N_OFF;
+      const size_t fixed = (size_t)GFX_OP_TEXT_RUN_PAYLOAD;
+      const size_t x_off = (size_t)GFX_OP_TEXT_RUN_X_OFF;
+      const size_t y_off = (size_t)GFX_OP_TEXT_RUN_Y_OFF;
+      const size_t size_off = (size_t)GFX_OP_TEXT_RUN_SIZE_OFF;
+      const size_t colour_off = (size_t)GFX_OP_TEXT_RUN_COLOUR_OFF;
+      const size_t angle_off = (size_t)GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF;
+      if (size >= fixed) {
+        uint8_t n = payload[n_off];
+        if (n > 0u && size >= fixed + n) {
+          uint16_t ink = gfxi_get_u16(payload + colour_off);
+          uint8_t slot = 0xffu;
+          int s;
+          for (s = 0; s < 3; s++) {
+            if (replay_token_565(c, s) == ink) {
+              slot = (uint8_t)s;
+              break;
+            }
           }
+          /* text_run's slot >= 3 means INLINE colour. This host replay can
+           * paint only the core's three token slots: an inline 565 word that
+           * matches none of them is a named skip, never palette[0]/fg. */
+          if (payload[GFX_OP_TEXT_RUN_SLOT_OFF] >= 3u && slot == 0xffu) {
+            at += 1u + size;
+            continue;
+          }
+          if (slot == 0xffu)
+            slot = 0u;
+          (void)lk_text_draw_styled(
+              c, (int)gfxi_get_i16(payload + x_off),
+              (int)gfxi_get_i16(payload + y_off),
+              (const char *)(payload + fixed), (int)n,
+              (int)payload[size_off], gfxi_get_u16(payload + angle_off),
+              slot, 0);
         }
-        (void)lk_text_draw_styled(
-            c, (int)gfxi_get_i16(payload + GFX_OP_TEXT_ANGLE_X_OFF),
-            (int)gfxi_get_i16(payload + GFX_OP_TEXT_ANGLE_Y_OFF),
-            (const char *)(payload + GFX_OP_TEXT_ANGLE_PAYLOAD), (int)n,
-            (int)payload[GFX_OP_TEXT_ANGLE_SIZE_OFF],
-            gfxi_get_u16(payload + GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF),
-            slot, 0);
       }
     }
     at += 1u + size;
@@ -780,12 +877,52 @@ static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
  * capture door records. Every segment is validated before it executes, so a
  * truncated or corrupt stream cannot paint half a picture. The resource store
  * is the one this core already owns; a second renderer is not involved. */
+static int replay_check_framing(lk_sketch *s, const uint8_t *stream,
+                                size_t len) {
+  size_t at = 0u;
+
+  while (at < len) {
+    size_t n;
+    if (len - at < 2u)
+      return GFX_OP_BAD_ARG;
+    n = (size_t)stream[at] | ((size_t)stream[at + 1u] << 8);
+    at += 2u;
+    if (n < (size_t)GFX_WIRE_HEADER_BYTES || n > len - at)
+      return GFX_OP_BAD_ARG;
+    /* KDP_FLAG_EXTENSIONS is bit 0. Refuse the whole stream by name before
+     * any frame executes: this host is flag-blind, and the header is outside
+     * the CRC, so a flipped flag is not covered by the frame's checksum. */
+    if ((stream[at + GFX_WIRE_HDR_FLAGS] & 0x01u) != 0u) {
+      s->replay_flagged += 1u;
+      return LK_SKETCH_REPLAY_REFUSED_FLAGGED;
+    }
+    at += n;
+  }
+  return GFX_OP_OK;
+}
+
+int lk_sketch_replay_stats_get(const lk_core *c, lk_sketch_replay_stats *out) {
+  lk_sketch *s = sketch((lk_core *)c);
+
+  if (s == 0 || out == 0)
+    return GFX_OP_BAD_ARG;
+  out->flagged = s->replay_flagged;
+  out->reason = (s->replay_flagged != 0u)
+                    ? LK_SKETCH_REPLAY_FLAGGED_REASON
+                    : 0;
+  return GFX_OP_OK;
+}
+
 int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len) {
   lk_sketch *s = sketch(c);
   size_t at = 0u;
+  int rc;
 
   if (s == 0 || stream == 0)
     return GFX_OP_BAD_ARG;
+  rc = replay_check_framing(s, stream, len);
+  if (rc != GFX_OP_OK)
+    return rc;
   while (at < len) {
     size_t n;
     gfx_exec_result rc;
@@ -937,9 +1074,12 @@ int lk_sketch_sprite(lk_core *c, uint16_t res, int16_t x, int16_t y,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  /* KDP v3: `sprite` (0xC9) retired into `image` (0xCA), which now carries the
+   * angle. The angle selects the sampler, so this emits the rotated branch at
+   * the LOD's own box — exactly what the sprite op drew before the merge. */
   LK_SKETCH_RETRY(c, s,
-                  gfx_emit_sprite(s->pen.writer, res, x, y, w, h, angle,
-                                  flags, dither, alpha));
+                  gfx_emit_image(s->pen.writer, res, x, y, w, h, angle,
+                                 flags, dither, alpha));
   if (rc != GFX_OP_OK)
     return rc;
   return lk_sketch_flush(c);
@@ -956,9 +1096,489 @@ int lk_sketch_image(lk_core *c, uint16_t res, int16_t x, int16_t y,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_image(s->pen.writer, res, x, y, w, h,
+  /* angle 0: the scaled branch. lk_sketch_sprite above is the rotated one. */
+  LK_SKETCH_RETRY(c, s, gfx_emit_image(s->pen.writer, res, x, y, w, h, 0u,
                                        flags, dither, alpha));
   if (rc != GFX_OP_OK)
     return rc;
   return lk_sketch_flush(c);
+}
+
+/* ── THE p5 SURFACE (additive) ──────────────────────────────────────────
+ *
+ * Every new verb below appends exactly one generated op. Mode resolution and
+ * narrowing live here, because the wire's i16/u16 fields must never inherit a
+ * p5 negative extent; no existing verb's bytes or call site change.
+ */
+
+static int16_t wire_i16(int32_t v) {
+  uint32_t u = (uint32_t)v;
+
+  /* Two's-complement narrowing without casting an out-of-range unsigned word
+   * to a signed type (which is implementation-defined in C). */
+  return (u & 0x8000u) ? (int16_t)((int32_t)(u & 0xFFFFu) - 0x10000)
+                      : (int16_t)(u & 0xFFFFu);
+}
+
+static uint16_t wire_u16(int32_t v) {
+  return (uint16_t)(uint32_t)v;
+}
+
+static int32_t extent_i32(int32_t v) {
+  int64_t m = (v < 0) ? -(int64_t)v : (int64_t)v;
+
+  return (int32_t)((m > INT32_MAX) ? (int64_t)INT32_MAX : m);
+}
+
+static int mode_ok(uint8_t mode) {
+  return mode <= (uint8_t)LK_SKETCH_CENTER;
+}
+
+/* The style setters are state-only: they never open or touch a segment. */
+int lk_sketch_rect_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || !mode_ok(mode))
+    return GFX_OP_BAD_ARG;
+  s->style.rect_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_ellipse_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || !mode_ok(mode))
+    return GFX_OP_BAD_ARG;
+  s->style.ellipse_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_image_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || !mode_ok(mode))
+    return GFX_OP_BAD_ARG;
+  s->style.image_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_colour_mode(lk_core *c, uint8_t mode) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || mode > (uint8_t)LK_SKETCH_HSL)
+    return GFX_OP_BAD_ARG;
+  s->style.colour_mode = mode;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_font(lk_core *c, uint8_t font) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.text_font = font;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_size(lk_core *c, uint8_t size) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.text_size = size;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_align(lk_core *c, uint8_t align) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || align > (uint8_t)LK_SKETCH_RIGHT)
+    return GFX_OP_BAD_ARG;
+  s->style.text_align = align;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_text_slot(lk_core *c, uint8_t slot) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.text_slot = slot;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_tint(lk_core *c, lk_rgba tint) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  s->style.tint = tint;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_push(lk_core *c) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || s->depth >= (uint8_t)LK_SKETCH_SCOPE_MAX)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, lk_pen_push(&s->pen));
+  if (rc != GFX_OP_OK)
+    return rc;
+  s->saved[s->depth] = s->style;
+  s->depth++;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_pop(lk_core *c) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || s->depth == 0u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, lk_pen_pop(&s->pen));
+  if (rc != GFX_OP_OK)
+    return rc;
+  s->depth--;
+  s->style = s->saved[s->depth];
+  return GFX_OP_OK;
+}
+
+lk_rgba lk_sketch_color(const lk_core *c, uint8_t r, uint8_t g, uint8_t b,
+                        uint8_t a) {
+  lk_sketch *s = sketch((lk_core *)c);
+  lk_rgba black = {0u, 0u, 0u, 255u};
+
+  if (s == 0)
+    return black;
+  if (s->style.colour_mode == (uint8_t)LK_SKETCH_HSB)
+    return lk_hsb_to_rgba_byte(r, g, b, a);
+  if (s->style.colour_mode == (uint8_t)LK_SKETCH_HSL)
+    return lk_hsl_to_rgba_byte(r, g, b, a);
+  black.r = r;
+  black.g = g;
+  black.b = b;
+  black.a = a;
+  return black;
+}
+
+int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
+                   int32_t radius) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  lk_mode_adjust(x, y, w, h, s->style.rect_mode, &box);
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  if (radius > 0) {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_round_rect(s->pen.writer, wire_i16(box.x),
+                                        wire_i16(box.y), wire_u16(box.w),
+                                        wire_u16(box.h),
+                                        gfx_rgb565_from_rgba(s->style.fill),
+                                        (uint8_t)radius));
+  } else if (s->style.fill_on != 0u) {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_fill_rect(s->pen.writer, wire_i16(box.x),
+                                       wire_i16(box.y), wire_u16(box.w),
+                                       wire_u16(box.h),
+                                       gfx_rgb565_from_rgba(s->style.fill)));
+  } else if (s->style.stroke_on != 0u) {
+    LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline_rgba(
+                              s->pen.writer, wire_i16(box.x), wire_i16(box.y),
+                              wire_u16(box.w), wire_u16(box.h),
+                              s->style.stroke_weight, s->style.stroke.r,
+                              s->style.stroke.g, s->style.stroke.b,
+                              s->style.stroke.a));
+  }
+  return rc;
+}
+
+int lk_sketch_circle_d(lk_core *c, int32_t cx, int32_t cy, int32_t d) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  if (s->style.ellipse_mode == (uint8_t)LK_SKETCH_CENTER) {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_circle(s->pen.writer, wire_i16(cx), wire_i16(cy),
+                                    wire_u16(extent_i32(d) / 2),
+                                    gfx_rgb565_from_rgba(s->style.fill)));
+    return rc;
+  }
+  lk_mode_adjust(cx, cy, d, d, s->style.ellipse_mode, &box);
+  if (box.w == box.h) {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_circle(s->pen.writer,
+                                    wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                    wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                    wire_u16(box.w / 2),
+                                    gfx_rgb565_from_rgba(s->style.fill)));
+  } else {
+    LK_SKETCH_RETRY(c, s,
+                    gfx_emit_ellipse(s->pen.writer,
+                                     wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                     wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                     wire_u16(box.w / 2), wire_u16(box.h / 2)));
+  }
+  return rc;
+}
+
+int lk_sketch_ellipse(lk_core *c, int32_t cx, int32_t cy, int32_t w,
+                      int32_t h) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  lk_mode_adjust(cx, cy, w, h, s->style.ellipse_mode, &box);
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_ellipse(s->pen.writer,
+                                   wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                   wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                   wire_u16(box.w / 2), wire_u16(box.h / 2)));
+  return rc;
+}
+
+int lk_sketch_arc(lk_core *c, int32_t cx, int32_t cy, int32_t w, int32_t h,
+                  uint16_t a0_bam, uint16_t a1_bam) {
+  lk_sketch *s = sketch(c);
+  lk_mode_box box;
+  int rc;
+  int32_t radius;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  lk_mode_adjust(cx, cy, w, h, s->style.ellipse_mode, &box);
+  radius = (box.w > box.h) ? box.w : box.h;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_arc(s->pen.writer,
+                               wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                               wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                               wire_u16(radius / 2), a0_bam, a1_bam));
+  return rc;
+}
+
+/* line reads the p5 pen state: the exact 8-bit stroke when the stroke is set,
+ * otherwise the fill. The pen's RGB565 mirror would lose channels here, so
+ * lk_stroke/lk_fill keep the byte twins beside it in the style record. */
+int lk_sketch_line(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
+                   int32_t y1) {
+  lk_sketch *s = sketch(c);
+  lk_rgba ink;
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  ink = (s->style.stroke_on != 0u) ? s->style.stroke : s->style.fill;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_line_rgba(s->pen.writer, wire_i16(x0),
+                                           wire_i16(y0), wire_i16(x1),
+                                           wire_i16(y1), ink.r, ink.g, ink.b,
+                                           ink.a));
+  return rc;
+}
+
+int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
+                       int32_t y1, int32_t x2, int32_t y2) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_triangle(s->pen.writer, wire_i16(x0), wire_i16(y0),
+                                    wire_i16(x1), wire_i16(y1), wire_i16(x2),
+                                    wire_i16(y2),
+                                    gfx_rgb565_from_rgba(s->style.fill)));
+  return rc;
+}
+
+int lk_sketch_background(lk_core *c, lk_rgba ink) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_clear(s->pen.writer,
+                                      gfx_rgb565_from_rgba(ink)));
+  return rc;
+}
+
+int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
+                      int32_t size, int32_t n, int32_t angle_bam,
+                      uint16_t colour) {
+  lk_sketch *s = sketch(c);
+  int32_t em;
+  int rc;
+
+  if (s == 0 || utf8 == 0 || n < 0 || n > (int32_t)GFX_OP_TEXT_RUN_N_MAX)
+    return GFX_OP_BAD_ARG;
+  em = (size >= 0) ? size : (int32_t)s->style.text_size;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  /* The p5 door is the ONE consolidated producer: LEFT/0 placement and slot
+   * 0xFF keep the carried RGB565 word authoritative; 13 + n fits the u8
+   * extension length because n was bounded above by the generated
+   * GFX_OP_TEXT_RUN_N_MAX, not by a literal. */
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_text_run(s->pen.writer, wire_i16(x), wire_i16(y),
+                                    s->style.text_font, (uint8_t)em, colour,
+                                    wire_i16(angle_bam), 0u, 0xFFu,
+                                    (uint8_t)n, utf8));
+  return rc;
+}
+
+int lk_sketch_font_face(lk_core *c, uint8_t font, uint8_t flags,
+                        uint16_t weight, uint8_t fallback,
+                        const uint8_t *name, uint8_t n) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || (n != 0u && name == 0))
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_font_face(s->pen.writer, font, flags, weight,
+                                           fallback, n, name));
+  return rc;
+}
+
+int lk_sketch_res_declare(lk_core *c, uint16_t res, uint8_t kind, uint8_t lod,
+                          uint16_t w, uint16_t h, uint8_t fmt,
+                          uint32_t bytes) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_declare(s->pen.writer, res, kind, lod, w,
+                                            h, fmt, bytes));
+  return rc;
+}
+
+int lk_sketch_res_chunk(lk_core *c, uint16_t res, uint32_t offset, uint16_t n,
+                        const uint8_t *data) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_chunk(s->pen.writer, res, offset, n,
+                                          data));
+  return rc;
+}
+
+int lk_sketch_res_commit(lk_core *c, uint16_t res, uint32_t crc32) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_commit(s->pen.writer, res, crc32));
+  return rc;
+}
+
+int lk_sketch_res_evict(lk_core *c, uint16_t res) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_res_evict(s->pen.writer, res));
+  return rc;
+}
+
+_Static_assert(sizeof(int16_t) == 2u,
+               "sketch: the shape stream is an i16 pair blob on the wire");
+
+int lk_sketch_shape_begin(lk_core *c, lk_sketch_shape *shape) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || shape == 0)
+    return GFX_OP_BAD_ARG;
+  shape->count = 0u;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_shape_vertex(lk_core *c, lk_sketch_shape *shape, int16_t x,
+                           int16_t y) {
+  lk_sketch *s = sketch(c);
+  uint16_t at;
+
+  if (s == 0 || shape == 0)
+    return GFX_OP_BAD_ARG;
+  if (shape->count >= (uint8_t)LK_SKETCH_VERTEX_MAX)
+    return GFX_OP_OK;
+  at = (uint16_t)shape->count * 2u;
+  shape->xy[at] = x;
+  shape->xy[at + 1u] = y;
+  shape->count++;
+  return GFX_OP_OK;
+}
+
+int lk_sketch_shape_end(lk_core *c, lk_sketch_shape *shape, uint8_t kind) {
+  lk_sketch *s = sketch(c);
+  const uint8_t *pts;
+  int rc = GFX_OP_OK;
+
+  if (s == 0 || shape == 0)
+    return GFX_OP_BAD_ARG;
+  if (shape->count == 0u)
+    return GFX_OP_OK;
+  pts = (const uint8_t *)(const void *)shape->xy;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  if (kind == 0u)
+    LK_SKETCH_RETRY(c, s, gfx_emit_polygon(s->pen.writer, shape->count, pts));
+  else
+    LK_SKETCH_RETRY(c, s, gfx_emit_curve(s->pen.writer, kind, 0u, 2u,
+                                         shape->count, pts));
+  shape->count = 0u;
+  return rc;
 }

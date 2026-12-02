@@ -133,4 +133,24 @@ void lk_rgba_to_hsb(lk_rgba c, int32_t *h_q16, int32_t *s_q16, int32_t *b_q16);
  *    never a wrapped channel. */
 lk_rgba lk_lerp_color_hsb(lk_rgba a, lk_rgba b, int32_t t_q16);
 
+/* HSL, the second cylindrical space p5's colorMode names. The Q16 domain is
+ * the HSB one: hue is a wrapped Q16 turn, saturation and lightness clamp to
+ * [0, 65536], and a is copied through. l = 0 is black and l = 65536 is white
+ * at EVERY hue and saturation; s = 0 is grey for every hue.
+ *
+ * q = l + l*s when l <= half, else l + s - (65536-l)*s; p = 2*l - q. The six
+ * hue sectors are one sixth of a turn each, so the primaries and secondaries
+ * sit at the same Q16 angles HSB uses (yellow 10923, green 21845, ...).
+ * All products are lk_q16_mul's rounded Q16 products; the final byte is
+ * rounded once, never floored twice. */
+lk_rgba lk_hsl_to_rgba(int32_t h_q16, int32_t s_q16, int32_t l_q16, uint8_t a);
+
+/* The byte-facing doors used by lk_sketch_color: hue 0..255 is 256 steps per
+ * turn (so 43 is roughly yellow and 171 roughly blue), s/b/l are 0..255,
+ * and a is copied. Each byte is widened onto the Q16/LK_TURN axis above and
+ * the existing HSB/HSL authority does the conversion — there is no second
+ * six-sector formula with its own rounding. */
+lk_rgba lk_hsb_to_rgba_byte(uint8_t h, uint8_t s, uint8_t b, uint8_t a);
+lk_rgba lk_hsl_to_rgba_byte(uint8_t h, uint8_t s, uint8_t l, uint8_t a);
+
 #endif /* LEAFOS_HSB_H */

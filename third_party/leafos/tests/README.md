@@ -21,27 +21,39 @@ ctest --preset host-release    # goldens + parity at optimisation level
 |---|---|---|
 | `unit/` | module contracts: tick semantics, registry, save round trip, event drain, quota | any assertion |
 | `golden/` | committed frames match, byte for byte | one byte differs |
-The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) are CTest rows driven by
-`tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
+The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) were CTest rows driven
+by the retired `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 `radial-selection-moves`, `radial-seam`, `radial-labels-rotated`,
 `radial-frame-determinism`, `radial-budget`, and (v0.10.0)
 `radial-shadow-off-golden`. There is no wasm half of
-`radial-frame-determinism` any more: the separate, unpublished
-`leafos-radial.wasm` module and its four node-side rows were removed. The C gate
-still asserts two fresh cores agree byte for byte, and the release-only
-determinism gate (`tests/release/leafos-wasm.test.mjs`) compares the PUBLISHED
-module against native over the HOME ring scenes.
+`radial-frame-determinism`: the separate, unpublished `leafos-radial.wasm`
+module and its four node-side rows were removed earlier. The release-only
+determinism gate (`tests/release/leafos-wasm.test.mjs`) replays ONE committed op
+segment through the PUBLISHED module — twice on one core and once on a fresh one
+— and a deliberately perturbed segment whose frame must differ. It compares the
+module against ITSELF, not against native: there is no native half to compare
+any more, because `lk_draw` paints nothing since the C pages retired (`src/draw.c`
+keeps only the quantise, and `frame_proof.c` is gone). That file's header states
+the measurement.
 
 The MSDF drop shadow's gates (`docs/GLYPH_RUN.md` §5) are the same shape: one
 CTest row per claim — `text-shadow-offset`, `text-shadow-spread`,
 `text-shadow-ramp`, `text-shadow-determinism`, `text-shadow-headroom` — plus the
 wasm half of `text-shadow-determinism` in `tests/leafos.test.mjs`. The claim they
 exist to protect is that shadow OFF is the PRE-shadow renderer byte for byte
-(`text-shadow-offset` pins the pre-shadow golden hash, `radial-shadow-off-golden`
-pins the five polar frames), because the ring's labels ride the shadow path on
-every frame.
+(`text-shadow-offset` pins the pre-shadow golden hash; the retired
+`radial-shadow-off-golden` gate pinned the five C-renderer polar frames), because
+the retired ring's labels rode the shadow path on every frame.
 
 ## Retired gates
+
+The `radial-*` rows (`radial-sectors-tile`, `radial-selection-moves`,
+`radial-select-absolute`, `radial-cover-hub`, `radial-seam`,
+`radial-labels-rotated`, `radial-frame-determinism`, `radial-budget`,
+`radial-scroll-*`, `radial-shadow-off-golden`) plus `status-band-hint`,
+`status-band-label-pin` and `kestrel-agree` were retired with the C-page layer:
+they pinned its ring, shadow, band-label and kestrel-agreement pictures. The wasm
+bridge keeps the radial host API, so no radial export was removed.
 
 `leafos-transport-time-row.test.mjs` is gone with the C screen pages it read:
 `src/screens/layout.c` and `src/screens/playing/page.c` no longer exist, so the
@@ -70,8 +82,10 @@ remain, switched by `LEAFOS_DESIGN_GOLDENS`; no pixel pin was refreshed.
 The two `leafos.test.mjs` native-runner rows (`emits all scenes` and `D5`) are
 retired: their runner still exits 1 on ten self-checks over deleted PLAYING text,
 and scene/rim properties pinned the retired C composition. The clean-scene and
-determinism claims survive in `tests/release/leafos-wasm.test.mjs`, which
-compares the published module against native over one input log. No committed
+determinism claims survive in `tests/release/leafos-wasm.test.mjs`, which replays
+one committed op segment through the published module and requires the same
+frame twice, plus a perturbed segment that must move it — a comparison with
+teeth, over a subject that still renders. No committed
 stdout fixture was re-baselined.
 
 The `transport-wire` CTest row keeps its wire and media-fact assertions; its

@@ -7,14 +7,15 @@
 // from that tree. So the assertion has to be made against the tag, not against
 // the commit the release job happened to build on.
 //
-// Why it is not free: leafos cuts its tag on the DIST commit and commits the
-// pin one step later (AGENTS.md §7 — the pin's sourceCommit has to name the
-// commit that holds the bytes). A tag made that way carries the PREVIOUS
-// release's pin, so a consumer pairing the manifest from the tag with the
-// artefact from the tag gets a sha mismatch that reads as that consumer's bug.
-// It is the tag's. Both scripts/release.mjs (step 6) and the release workflow
-// therefore move the tag onto the pin commit before publishing, and this check
-// is what proves the move landed and stayed put on the remote ref.
+// Why it is not free: the ABI this check enforces is "the tag's tree is
+// self-consistent", and a release can violate it in one way that looks fine
+// locally — tagging the artefact commit while the pin lands in the NEXT commit,
+// so the tag carries the PREVIOUS release's pin and a consumer pairing the
+// manifest from the tag with the artefact from the tag gets a sha mismatch that
+// reads as that consumer's bug. It is the tag's. Since the pin stopped carrying
+// sourceCommit, scripts/release.mjs commits the wasm and the pin TOGETHER and
+// tags that one commit, so the violation is unreachable — and this check is what
+// proves a published tag actually has that shape rather than assuming it.
 //
 // Usage:
 //   node scripts/check-release-tag.mjs --tag v0.12.26
@@ -25,6 +26,8 @@
 // unless --remote is given, in which case it fetches that single tag first.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+
+import { sourceCommitOf, verifyTagTree } from './pin-identity.mjs';
 
 const arg = (name) => {
 	const i = process.argv.indexOf(name);
@@ -84,51 +87,47 @@ if (wasmBytes === null) {
 const pin = JSON.parse(pinBytes.toString('utf8'));
 const wasmSha = createHash('sha256').update(wasmBytes).digest('hex');
 
-if (pin.tag !== tag) {
+const inTree = verifyTagTree(pin, wasmBytes, tag);
+if (!inTree.ok) {
 	blame(
-		'pin names its own release',
-		`the pin in ${tag}'s tree declares tag ${pin.tag}. The tag carries another release's pin: ` +
-			'this is the tag-carries-previous-pin defect, and a consumer who vendors this manifest ' +
-			'would pair it with this tree\'s wasm and see a sha mismatch.'
+		'the tag tree is self-consistent',
+		`${inTree.why}. A consumer who vendors this manifest would pair it with this ` +
+			"tree's wasm and see a sha mismatch."
 	);
 }
 
-if (wasmBytes.length !== pin.wasmBytes) {
+// A LEGACY pin carries sourceCommit; a new one derives the commit from its tag.
+// Either way the answer must be a commit that still holds these bytes, or the
+// pin cannot be dereferenced by anyone cloning this history.
+const sourceCommit = sourceCommitOf(pin, process.cwd());
+if (!sourceCommit) {
 	blame(
-		'wasm size',
-		`the wasm in ${tag}'s tree is ${wasmBytes.length} B, the pin in the same tree claims ${pin.wasmBytes} B`
+		'pin sourceCommit',
+		`the pin has no sourceCommit and its tag ${tag} does not resolve here, so nothing names the ` +
+			'commit that holds these bytes'
 	);
 }
-
-if (wasmSha !== pin.wasmSha256) {
-	blame(
-		'wasm sha256',
-		`the wasm in ${tag}'s tree hashes to ${wasmSha}, the pin in the same tree claims ${pin.wasmSha256}`
-	);
-}
-
-// The pin's sourceCommit is the commit that INTRODUCED the artefact, which for
-// a moved tag is the tag's parent rather than the tag itself. Whatever commit
-// it names must still hold those exact bytes, or the pin cannot be dereferenced.
 let sourceBytes;
 try {
-	sourceBytes = git('cat-file', 'blob', `${pin.sourceCommit}:dist/leafos-core.wasm`);
+	sourceBytes = git('cat-file', 'blob', `${sourceCommit}:dist/leafos-core.wasm`);
 } catch {
 	blame(
 		'pin sourceCommit dereferences',
-		`pin.sourceCommit ${pin.sourceCommit} does not hold dist/leafos-core.wasm in this repository ` +
-			'(unpushed or rewritten away), so nothing can check the bytes the pin names'
+		`${sourceCommit} does not hold dist/leafos-core.wasm in this repository (unpushed or ` +
+			'rewritten away), so nothing can check the bytes the pin names'
 	);
 }
 const sourceSha = createHash('sha256').update(sourceBytes).digest('hex');
 if (sourceSha !== pin.wasmSha256) {
 	blame(
 		'pin sourceCommit holds the pinned bytes',
-		`${pin.sourceCommit}:dist/leafos-core.wasm hashes to ${sourceSha}, the pin claims ${pin.wasmSha256}`
+		`${sourceCommit}:dist/leafos-core.wasm hashes to ${sourceSha}, the pin claims ${pin.wasmSha256}`
 	);
 }
 
 console.log(`[OK] ${tag} -> ${tagCommit}`);
 console.log(`     pin tag       ${pin.tag}`);
 console.log(`     wasm          ${wasmBytes.length} B  sha256 ${wasmSha}`);
-console.log(`     sourceCommit  ${pin.sourceCommit} holds the same bytes`);
+console.log(
+	`     sourceCommit  ${sourceCommit}${pin.sourceCommit ? '' : ` (derived from ${tag})`} holds the same bytes`
+);

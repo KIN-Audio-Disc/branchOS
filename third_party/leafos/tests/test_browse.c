@@ -270,6 +270,14 @@ static int gate_resolve(void) {
                  (unsigned)hc.target);
           g_failures++;
         }
+      } else if (i == (int)KESTREL_SECTOR_SETTINGS) {
+        /* HOME declared an @action target here: the resolver returns the
+         * no-navigation sentinel, not a page id. */
+        if (hc.target != (uint8_t)KESTREL_LINK_ACTION) {
+          printf("CHECK FAILED: settings target is %u, want ACTION\n",
+                 (unsigned)hc.target);
+          g_failures++;
+        }
       } else if (hc.target != (uint8_t)i) {
         printf("CHECK FAILED: sector %d target is %u, want %d\n", i,
                (unsigned)hc.target, i);
@@ -308,70 +316,16 @@ static int gate_resolve(void) {
     CHECK(h.kind == (uint8_t)KESTREL_HIT_NONE,
           "PLAY medallion resolves to no action");
   }
+  /* The per-gesture action table rides the same generated rows; BROWSE and
+   * HOME keep every slot empty, so only the opted-in page dispatches code. */
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_BROWSE][0][0], "") == 0,
+        "BROWSE has no gesture bindings");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][2],
+               "seekUp") == 0,
+        "SETTINGS binds motion to seekUp");
   printf("KESTREL sectors=%u screens=%u actions=%u\n",
          (unsigned)KESTREL_SECTOR_COUNT, (unsigned)KESTREL_SCREEN_COUNT,
          (unsigned)KESTREL_ACTION_COUNT);
-  return g_failures;
-}
-
-/* ── gate: kestrel-agree ──────────────────────────────────────────────────
- * The picture and the tap cannot disagree: the painter's owner
- * (lk_kestrel_owner over the runtime midpoint boundaries) names the same
- * sector kestrel_resolve names for the same direction. Proven at every
- * centre and one BAM on both sides of every boundary — a shifted table
- * (the off-by-one this gate was written against) fails loudly. */
-static int gate_agree(void) {
-  int32_t bx[6], by[6], ex, ey;
-  uint16_t b[6];
-  int i;
-  lk_kestrel_rays(bx, by, &ex, &ey);
-  lk_kestrel_bounds(b);
-  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
-    uint16_t centre = kestrel_sector_angles[i];
-    int px, py, o;
-    kestrel_hit_t h;
-    lk_kestrel_point(centre, 100, &px, &py);
-    o = lk_kestrel_owner(px - 120, py - 120, bx, by, ex, ey);
-    h = kestrel_resolve((uint8_t)KESTREL_SCREEN_HOME, centre,
-                         (uint8_t)KESTREL_ZONE_RING);
-    if (o != i || h.sector != (uint8_t)i) {
-      printf("CHECK FAILED: centre %d paints %d resolves %u\n", i, o,
-             (unsigned)h.sector);
-      g_failures++;
-    }
-  }
-  for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
-    /* 200 BAM before the boundary belongs to sector i, 200 after to sector
-     * (i+1) mod 6 — on both sides the painter and the resolver must agree
-     * with each other AND with the table order. 200, not 1: ownership is a
-     * PIXEL test (one pixel spans ~104 BAM at r 100), so a 1 BAM probe
-     * cannot survive rounding; 200 BAM is ~2 px, still inside the sector
-     * and outside the 109 BAM drawn gap. */
-    uint16_t lo = (uint16_t)((b[i] + 65536u - 200u) & 65535u);
-    uint16_t hi = (uint16_t)((b[i] + 200u) & 65535u);
-    int lx, ly, hx, hy;
-    int olo, ohi;
-    kestrel_hit_t hlo, hhi;
-    int want_lo = i;
-    int want_hi = (i + 1) % (int)KESTREL_SECTOR_COUNT;
-    lk_kestrel_point(lo, 100, &lx, &ly);
-    lk_kestrel_point(hi, 100, &hx, &hy);
-    olo = lk_kestrel_owner(lx - 120, ly - 120, bx, by, ex, ey);
-    ohi = lk_kestrel_owner(hx - 120, hy - 120, bx, by, ex, ey);
-    hlo = kestrel_resolve((uint8_t)KESTREL_SCREEN_HOME, lo,
-                          (uint8_t)KESTREL_ZONE_RING);
-    hhi = kestrel_resolve((uint8_t)KESTREL_SCREEN_HOME, hi,
-                          (uint8_t)KESTREL_ZONE_RING);
-    if (olo != want_lo || hlo.sector != (uint8_t)want_lo ||
-        ohi != want_hi || hhi.sector != (uint8_t)want_hi) {
-      printf("CHECK FAILED: boundary %d: paint %d/%d resolve %u/%u want "
-             "%d/%d\n",
-             i, olo, ohi, (unsigned)hlo.sector, (unsigned)hhi.sector,
-             want_lo, want_hi);
-      g_failures++;
-    }
-  }
-  printf("KESTREL_AGREE boundaries=6 sides=12\n");
   return g_failures;
 }
 
@@ -543,8 +497,6 @@ int main(int argc, char **argv) {
       return gate_resolve() != 0 ? 1 : 0;
     if (name_eq(argv[2], "kestrel-back"))
       return gate_back() != 0 ? 1 : 0;
-    if (name_eq(argv[2], "kestrel-agree"))
-      return gate_agree() != 0 ? 1 : 0;
     printf("unknown gate %s\n", argv[2]);
     return 2;
   }
@@ -557,7 +509,6 @@ int main(int argc, char **argv) {
   gate_save();
   gate_pack();
   gate_resolve();
-  gate_agree();
   gate_back();
   if (g_failures == 0)
     printf("BROWSEKESTREL all gates pass\n");

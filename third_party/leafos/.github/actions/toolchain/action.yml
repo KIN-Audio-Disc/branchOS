@@ -1,0 +1,102 @@
+# .github/actions/toolchain/action.yml — THE toolchain, defined once.
+#
+# WHY THIS EXISTS. Three workflows installed the same toolchain inline, and they
+# drifted. The release lane was the worse copy: it had no asc and no Pillow, so
+# every gate row that compiles `as/entry.ts` or imports PIL died with
+#   asc is missing: run npm ci
+#   ModuleNotFoundError: No module named 'PIL'
+# and five of six release dispatches failed that way on commits the push lane
+# (gates.yml) had already proven. gates.yml installed the decoder WITHOUT
+# --break-system-packages, which is the other half of the same drift: ubuntu-24.04
+# refuses an unmanaged pip environment, so the working incantation has to live in
+# one file or it comes back as a lane-specific failure.
+#
+# Composite actions may contain `uses:` steps, so setup-node and setup-emsdk are
+# normal steps here. Anything workflow-specific — locating a wasm32-capable clang,
+# checking the submodule pin — stays in the workflow: this action INSTALLS, it
+# does not assert.
+#
+# The calling job must have checked out the repository before this runs, and must
+# have initialised third_party/kin-engines unless it passes python-decoders:
+# false — `npm ci` reads package-lock.json from the workspace and the decoder
+# install reads the pinned submodule's requirements.txt.
+name: toolchain
+description: >-
+  Install the leafos gate toolchain: apt build tools, Node, asc, emsdk and the
+  packer's declared Python decoder. One definition for every lane.
+
+inputs:
+  node-version:
+    description: >-
+      Node major for actions/setup-node. The default is what the release lane
+      uses; the push lanes pass their own pinned major rather than silently
+      following this one.
+    required: false
+    default: "24"
+  emsdk-version:
+    description: emsdk release for mymindstorm/setup-emsdk.
+    required: false
+    default: "3.1.61"
+  python-decoders:
+    description: >-
+      Install the picapack Python decoder (Pillow) from the pinned submodule.
+      Set false only for a lane that never runs the pack/author rows AND does not
+      check out the submodule — the install reads that tree.
+    required: false
+    default: "true"
+  emsdk:
+    description: >-
+      Install emsdk. Set false for a lane that finds its wasm32 clang from the
+      distro clang/lld installed above: setup-emsdk unpacks a whole toolchain and
+      costs a minute or two on every run. The lane that must compile with the
+      exact compiler that produced the shipped bytes keeps it on.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install host build tools
+      shell: bash
+      # clang and lld are gate dependencies, not conveniences: the node suite's
+      # replay-export row compiles a wasm module through
+      # scripts/build-leafos-wasm.mjs, which PROBES the compiler for the wasm32
+      # target rather than reading a version banner, and links it with wasm-ld.
+      # `make` is here for the same reason: gate.sh configures with the DEFAULT
+      # generator (Unix Makefiles), not Ninja, so `cmake --build` needs it.
+      # python3-pip is listed because the decoder step below runs `python3 -m pip`
+      # and inheriting it from the runner image is the assumption class that made
+      # the release lane red six times.
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes cmake gcc make ninja-build python3-pip python3-venv clang lld
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # The gate compiles the SHIPPED sketch (`as/entry.ts`) in several rows, so it
+    # needs `node_modules/.bin/asc`. assemblyscript is this repo's only
+    # devDependency: one small cached install, not an app tree.
+    - name: Install the sketch toolchain (asc)
+      shell: bash
+      run: npm ci
+
+    - name: Install emsdk
+      if: ${{ inputs.emsdk == 'true' }}
+      uses: mymindstorm/setup-emsdk@v14
+      with:
+        version: ${{ inputs.emsdk-version }}
+
+    # BY PATH, never by name: the version lives with the tool that imports it
+    # (the pinned tree's picapack/requirements.txt), so moving the kin-engines pin
+    # moves the decoder with it instead of leaving Pillow pinned to nothing.
+    # --break-system-packages because the runner's python3 is externally managed
+    # and there is no venv to activate here; a per-lane venv is the drift again.
+    - name: Install the packer's declared Python decoder
+      if: ${{ inputs.python-decoders == 'true' }}
+      shell: bash
+      run: >-
+        python3 -m pip install --break-system-packages -q
+        -r third_party/kin-engines/pica/tools/picapack/requirements.txt

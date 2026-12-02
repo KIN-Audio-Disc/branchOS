@@ -26,6 +26,7 @@
  */
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "leafos_hsb.h"
 
@@ -88,7 +89,100 @@ static lk_rgba round_trip(lk_rgba c) {
   return lk_hsb_to_rgba(h, s, v, c.a);
 }
 
-int main(void) {
+/* ctest runs from build/, a direct host run from the source root. The table
+ * is shared with the AS golden test, so both runners must find the same file. */
+static FILE *open_corner_csv(char *path, size_t cap, const char *argv0) {
+  FILE *f = fopen("tests/fixtures/p5-colour-corners.csv", "r");
+  if (f != NULL) {
+    snprintf(path, cap, "tests/fixtures/p5-colour-corners.csv");
+    return f;
+  }
+  f = fopen("../tests/fixtures/p5-colour-corners.csv", "r");
+  if (f != NULL) {
+    snprintf(path, cap, "../tests/fixtures/p5-colour-corners.csv");
+    return f;
+  }
+  if (argv0 == NULL) return NULL;
+  {
+    const char *p = argv0;
+    const char *last = NULL;
+    while (*p != '\0') {
+      if (*p == '/') last = p;
+      p++;
+    }
+    if (last != NULL && (size_t)(last - argv0) + 48 < cap) {
+      int n = snprintf(path, cap, "%.*s/../tests/fixtures/p5-colour-corners.csv",
+                       (int)(last - argv0), argv0);
+      if (n > 0 && (size_t)n < cap) return fopen(path, "r");
+    }
+  }
+  return NULL;
+}
+
+/* The byte-facing C authorities against the table the AS stream emits. A
+ * missing or malformed table is a failure here, never a skipped section. */
+static void check_corner_csv(const char *argv0) {
+  static const int hues[6] = {0, 43, 85, 128, 171, 213};
+  char path[512];
+  char header[32];
+  char mode[8];
+  FILE *f = open_corner_csv(path, sizeof(path), argv0);
+  int rows = 0;
+  int ok = 1;
+
+  if (f == NULL) {
+    CHECK(0, "cross-language p5 colour corners: cannot open tests/fixtures/p5-colour-corners.csv");
+    return;
+  }
+  if (fscanf(f, "%31s", header) != 1 || strcmp(header, "mode,h,r,g,b,a") != 0) {
+    ok = 0;
+    printf("  p5 colour corners: bad header '%s'\n", header);
+  }
+  for (;;) {
+    int h, r, g, b, a;
+    int n = fscanf(f, " %7[^,],%d,%d,%d,%d,%d", mode, &h, &r, &g, &b, &a);
+    if (n == EOF) break;
+    if (n != 6) {
+      ok = 0;
+      printf("  p5 colour corners: row %d is malformed\n", rows + 1);
+      break;
+    }
+    rows++;
+    if (rows > 12) {
+      ok = 0;
+      printf("  p5 colour corners: more than twelve rows\n");
+      break;
+    }
+    {
+      const char *want_mode = rows <= 6 ? "HSB" : "HSL";
+      lk_rgba want;
+      lk_rgba got;
+      if (strcmp(mode, want_mode) != 0 || h != hues[(rows - 1) % 6] || a != 255 ||
+          r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+        ok = 0;
+        printf("  p5 colour corners: row %d is %s/%d/(%d,%d,%d,%d)\n", rows, mode, h, r, g,
+               b, a);
+        continue;
+      }
+      want.r = (uint8_t)r; want.g = (uint8_t)g; want.b = (uint8_t)b; want.a = (uint8_t)a;
+      got = strcmp(mode, "HSB") == 0
+              ? lk_hsb_to_rgba_byte((uint8_t)h, 255, 255, (uint8_t)a)
+              : lk_hsl_to_rgba_byte((uint8_t)h, 255, 128, (uint8_t)a);
+      if (!same_rgba(got, want)) {
+        ok = 0;
+        printf("  p5 colour corners: %s h=%d -> (%d,%d,%d,%d), want (%d,%d,%d,%d)\n",
+               mode, h, (int)got.r, (int)got.g, (int)got.b, (int)got.a,
+               (int)want.r, (int)want.g, (int)want.b, (int)want.a);
+      }
+    }
+  }
+  fclose(f);
+  CHECK(rows == 12 && ok, "cross-language p5 colour corners: %s must hold all twelve AS wheel rows",
+        path);
+  printf("p5 colour corners: %s -> twelve byte-facing C rows agree\n", path);
+}
+
+int main(int argc, char **argv) {
   int i;
 
   /* ---- 1. the wheel: six primaries/secondaries, byte exact --------------- */
@@ -398,8 +492,85 @@ int main(void) {
            "stable\n");
   }
 
+  /* ---- 7. the byte-facing doors (p5 / AS colour input domain) ----------- */
+  {
+    /* Hue is 256 steps per turn, so 43/85/128/171/213 name the six corners
+     * approximately; the exact Q16 wheel is pinned in section 1 above. */
+    static const struct {
+      const char *name;
+      uint8_t h;
+      uint8_t r, g, b;
+    } wheel[] = {
+        {"red", 0, 255, 0, 0},       {"yellow", 43, 253, 255, 0},
+        {"green", 85, 2, 255, 0},    {"cyan", 128, 0, 255, 255},
+        {"blue", 171, 2, 0, 255},    {"magenta", 213, 253, 0, 255},
+    };
+    int exact = 1;
+    int grey_hsl = 1;
+    int32_t h;
+    int k;
+
+    for (k = 0; k < (int)(sizeof(wheel) / sizeof(wheel[0])); k++) {
+      lk_rgba got = lk_hsb_to_rgba_byte(wheel[k].h, 255, 255, 255);
+      if (got.r != wheel[k].r || got.g != wheel[k].g || got.b != wheel[k].b) {
+        exact = 0;
+        printf("  HSB byte hue %d -> %d,%d,%d, want %d,%d,%d\n",
+               (int)wheel[k].h, (int)got.r, (int)got.g, (int)got.b,
+               (int)wheel[k].r, (int)wheel[k].g, (int)wheel[k].b);
+      }
+    }
+    CHECK(exact, "the byte-facing HSB wheel must land on the six byte corners");
+    CHECK(same_rgba(lk_hsb_to_rgba_byte(0, 0, 128, 77),
+                    ((lk_rgba){128, 128, 128, 77})),
+          "byte HSB sat 0 must be grey with the alpha copied");
+    CHECK(same_rgba(lk_hsb_to_rgba_byte(171, 255, 0, 255),
+                    ((lk_rgba){0, 0, 0, 255})),
+          "byte HSB brightness 0 must be black");
+
+    /* HSL: full saturation at lightness 128 is a full-chroma colour, lightness
+     * 0/255 are black/white, and saturation 0 is grey at every hue. */
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(0, 255, 128, 255),
+                    ((lk_rgba){255, 1, 1, 255})),
+          "HSL 0/255/128 must be red (byte 128 is just above half)");
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(43, 255, 128, 255),
+                    ((lk_rgba){253, 255, 1, 255})),
+          "HSL byte hue 43 must be yellow (253,255,1)");
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(85, 255, 128, 255),
+                    ((lk_rgba){3, 255, 1, 255})),
+          "HSL byte hue 85 must be green (3,255,1)");
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(128, 255, 128, 255),
+                    ((lk_rgba){1, 255, 255, 255})),
+          "HSL byte hue 128 must be cyan (1,255,255)");
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(171, 255, 128, 255),
+                    ((lk_rgba){3, 1, 255, 255})),
+          "HSL byte hue 171 must be blue (3,1,255)");
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(0, 255, 64, 255),
+                    ((lk_rgba){128, 0, 0, 255})),
+          "HSL lightness 64 halves the full red channel");
+    CHECK(same_rgba(lk_hsl_to_rgba_byte(0, 0, 128, 91),
+                    ((lk_rgba){128, 128, 128, 91})),
+          "HSL saturation 0 must be grey with the alpha copied");
+    for (h = 0; h < 256; h += 17) {
+      lk_rgba dark = lk_hsl_to_rgba_byte((uint8_t)h, 255, 0, 255);
+      lk_rgba light = lk_hsl_to_rgba_byte((uint8_t)h, 255, 255, 255);
+      lk_rgba grey = lk_hsl_to_rgba_byte((uint8_t)h, 0, 128, 255);
+      if (!same_rgba(dark, ((lk_rgba){0, 0, 0, 255})) ||
+          !same_rgba(light, ((lk_rgba){255, 255, 255, 255})) ||
+          grey.r != grey.g || grey.g != grey.b)
+        grey_hsl = 0;
+    }
+    CHECK(grey_hsl, "HSL l=0/l=255 are black/white and s=0 is grey at every hue");
+    CHECK(same_rgba(lk_hsl_to_rgba(10923, Q, Q / 2, 255),
+                    ((lk_rgba){255, 255, 0, 255})),
+          "the Q16 HSL authority must be byte-exact at yellow");
+    printf("byte doors: HSB and HSL both pinned on the six byte wheel corners\n");
+  }
+
+  /* ---- 8. the shared AS/C colour-corner table ------------------------- */
+  check_corner_csv(argc > 0 ? argv[0] : NULL);
+
   if (failures == 0) {
-    printf("hsb gate: OK — 6 property groups\n");
+    printf("hsb gate: OK — 8 property groups\n");
     return 0;
   }
   printf("hsb gate: %d failure(s)\n", failures);

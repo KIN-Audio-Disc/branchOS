@@ -77,14 +77,13 @@ function instance() {
 // header so the copy cannot drift.
 const HEADER_BYTES = 6;
 const HEADER_FRAME_SEQ = 1;
-const WIRE_VERSION = 2;
+const WIRE_VERSION = 4;
 const END_FRAME = 0x00;
 const PAYLOAD = {
 	0x00: 2, // end_frame        + u16 CRC
 	0x02: 10, // fill_rect
 	0x04: 8, // circle
 	0x05: 11, // line             (the one colour-bearing legacy op)
-	0x06: 9, // text             + LEN8 utf8 blob  (from the text seam)
 	0x47: 2, // fill             u16 565
 	0x48: 0, // no_fill
 	0x49: 3, // stroke           u16 565 + u8 weight
@@ -95,11 +94,9 @@ const PAYLOAD = {
 	0x4e: 1, // polygon          + LEN8 count * 4 (x, y i16 per vertex)
 	0x4f: 4, // curve
 	0x50: 1, // pen_alpha
-	0x51: 8, // pen_rect
-	0x52: 6, // pen_disc
 	0x53: 4, // pen_rgb888
 	0x84: 6, // font_face        + LEN8 family blob (from the text seam)
-	0xc2: 11 // text_angle      + LEN8 utf8 blob  (the rotated half of the seam)
+	0xcc: 13 // text_run         + LEN8 utf8 blob  (the ONE text op since wire v4)
 };
 
 // A payload longer than its fixed part is a blob. Four ops in this vocabulary
@@ -110,8 +107,7 @@ const PAYLOAD = {
 // says it is.
 const blobBytes = (op, payload) => {
 	if (op === 0x4e) return payload[0] * 4; // polygon: count * (x, y) i16
-	if (op === 0x06) return payload[8]; // text: LEN8 utf8 blob
-	if (op === 0xc2) return payload[10]; // text_angle: LEN8 utf8 blob, 2 B later
+	if (op === 0xcc) return payload[12]; // text_run: LEN8 utf8 blob
 	if (op === 0x84) return payload[5]; // font_face: LEN8 family blob
 	return 0;
 };
@@ -204,7 +200,6 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 		0x02: 'GFX_OP_FILL_RECT',
 		0x04: 'GFX_OP_CIRCLE',
 		0x05: 'GFX_OP_LINE',
-		0x06: 'GFX_OP_TEXT',
 		0x47: 'GFX_OP_FILL',
 		0x48: 'GFX_OP_NO_FILL',
 		0x49: 'GFX_OP_STROKE',
@@ -215,11 +210,9 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 		0x4e: 'GFX_OP_POLYGON',
 		0x4f: 'GFX_OP_CURVE',
 		0x50: 'GFX_OP_PEN_ALPHA',
-		0x51: 'GFX_OP_PEN_RECT',
-		0x52: 'GFX_OP_PEN_DISC',
 		0x53: 'GFX_OP_PEN_RGB888',
 		0x84: 'GFX_OP_FONT_FACE',
-		0xc2: 'GFX_OP_TEXT_ANGLE'
+		0xcc: 'GFX_OP_TEXT_RUN'
 	};
 	assert.deepEqual(
 		Object.keys(PAYLOAD).map(Number).sort((a, b) => a - b),
@@ -241,14 +234,13 @@ test('every payload length in this decoder is the one ops_wire.h declares', () =
 		assert.ok(m, `${name} must be declared in ops_wire.h`);
 		return Number(m[1]);
 	};
-	assert.equal(blobBytes(0x06, [0, 0, 0, 0, 0, 0, 0, 0, 7]), 7, 'text: the LEN8 byte is the blob length');
-	assert.equal(off('GFX_OP_TEXT_LEN_OFF'), 8, 'text: the LEN8 field is at 8');
-	assert.equal(off('GFX_OP_TEXT_ANGLE_N_OFF'), 10, 'text_angle: the LEN8 field is at 10, two past the u16 angle');
 	assert.equal(
-		blobBytes(0xc2, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]),
+		blobBytes(0xcc, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]),
 		7,
-		'text_angle: the LEN8 byte after the angle is the blob length'
+		'text_run: the LEN8 byte after align and slot is the blob length'
 	);
+	assert.equal(off('GFX_OP_TEXT_RUN_N_OFF'), 12, 'text_run: the LEN8 field is at 12');
+	assert.equal(off('GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF'), 8, 'text_run: the u16 angle is at 8');
 	assert.equal(off('GFX_OP_FONT_FACE_N_OFF'), 5, 'font_face: the LEN8 field is at 5');
 	assert.equal(blobBytes(0x84, [1, 0, 0x90, 0x01, 0xff, 15]), 15, 'font_face: LEN8 is the family length');
 });

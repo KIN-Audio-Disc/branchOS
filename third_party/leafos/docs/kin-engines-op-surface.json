@@ -1,15 +1,15 @@
 {
-  "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version stays 2 and flag bit 0 selects the extension walk.",
+  "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, the wire version is 4, flag bit 0 selects the extension walk, and the two `kind: \"state\"` records (state_core 0xC9, state_host 0xCB) carry leafOS's state channel.",
   "pin": {
-    "sha": "4dd16874220f69153b321d5873c56fdedda2ccb4",
-    "short": "4dd1687",
+    "sha": "f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4",
+    "short": "f6af400",
     "source": "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit"
   },
   "claims": {
     "gyrfalconVersion": "0.12.0",
-    "opTableVersion": 2,
-    "opCount": 49,
-    "wireOpCount": 48
+    "opTableVersion": 4,
+    "opCount": 45,
+    "wireOpCount": 44
   },
   "sources": [
     {
@@ -22,19 +22,25 @@
       "claims": "opTableVersion",
       "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
       "line": 5,
-      "text": "\"version\": 2,"
+      "text": "\"version\": 4,"
     },
     {
       "claims": "opCount, wireOpCount",
       "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
-      "line": 70,
+      "line": 118,
       "text": "\"ops\": ["
+    },
+    {
+      "claims": "opTableVersion",
+      "file": "third_party/kin-engines/gyrfalcon/ops/generated/ops_wire.h",
+      "line": 15,
+      "text": "#define GFX_WIRE_VERSION 4U"
     }
   ],
   "why": {
     "gyrfalconVersion": "GYRFALCON_VERSION_STRING in the pinned header; CMakeLists.txt reads the three numbers beside it, so a mismatch between them and the string is itself a defect the check names.",
     "opTableVersion": "KDP v0.0.1 moves the table authority to kdp/ops/ops.json; gyrfalcon/ops/ops.json is the gated byte-identical mirror this record reads. Its \"wire\".\"version\" is 2 and flag bit 0 selects the extension walk; ops/generated/ops_wire.h GFX_WIRE_VERSION is what the generator emitted, and the check requires the header to agree with the table as well as with this record.",
-    "opCount": "entries in ops.json \"ops\" — the whole table, which is what generates the sketch imports, the wire codec and the doc tables.",
+    "opCount": "entries in ops.json \"ops\" \u2014 the whole table, which is what generates the sketch imports, the wire codec and the doc tables.",
     "wireOpCount": "of those entries, the ones carrying an opcode: the KDP v2 opcode space. The difference is log_i32, which is a wasm import with no wire op (ops.json gives it \"wire\": null), and the check asserts that difference instead of assuming it."
   }
 }

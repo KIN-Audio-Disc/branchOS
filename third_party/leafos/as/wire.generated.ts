@@ -6,7 +6,7 @@
  * no op layout; as/wire.ts adds only the leafOS-specific colour/vocabulary
  * helpers and re-exports everything here. One rasteriser, one wire.
  */
-export const WIRE_VERSION: u8 = 2;
+export const WIRE_VERSION: u8 = 4;
 export const HEADER_BYTES: i32 = 6;
 export const MAX_SEGMENTS: i32 = 256;
 export const OP_END_FRAME: u8 = 0x00;
@@ -15,8 +15,6 @@ export const OP_FILL_RECT: u8 = 0x02;
 export const OP_ROUND_RECT: u8 = 0x03;
 export const OP_CIRCLE: u8 = 0x04;
 export const OP_LINE: u8 = 0x05;
-export const OP_TEXT: u8 = 0x06;
-export const OP_BLIT: u8 = 0x07;
 export const OP_TRIANGLE: u8 = 0x08;
 export const OP_PUSH: u8 = 0x45;
 export const OP_POP: u8 = 0x46;
@@ -30,23 +28,19 @@ export const OP_ELLIPSE: u8 = 0x4D;
 export const OP_POLYGON: u8 = 0x4E;
 export const OP_CURVE: u8 = 0x4F;
 export const OP_PEN_ALPHA: u8 = 0x50;
-export const OP_PEN_RECT: u8 = 0x51;
-export const OP_PEN_DISC: u8 = 0x52;
 export const OP_PEN_RGB888: u8 = 0x53;
 export const OP_RES_DECLARE: u8 = 0x80;
 export const OP_RES_CHUNK: u8 = 0x81;
 export const OP_RES_COMMIT: u8 = 0x82;
 export const OP_RES_EVICT: u8 = 0x83;
 export const OP_FONT_FACE: u8 = 0x84;
-export const OP_TEXT_ANGLE: u8 = 0xC2;
-export const OP_TEXT_STYLED: u8 = 0xC3;
 export const OP_PALETTE_SET: u8 = 0xC4;
 export const OP_LINE_RGBA: u8 = 0xC5;
 export const OP_RECT_OUTLINE_RGBA: u8 = 0xC6;
 export const OP_POINT_RGBA: u8 = 0xC7;
 export const OP_COVERAGE_BLIT: u8 = 0xC8;
-export const OP_SPRITE: u8 = 0xC9;
 export const OP_IMAGE: u8 = 0xCA;
+export const OP_TEXT_RUN: u8 = 0xCC;
 
 export function frameChecksum(bytes: Uint8Array, start: i32, count: i32): u16 {
   let sum: u32 = 0xffff;
@@ -205,32 +199,6 @@ export class OpWriter {
     this.u16(a + 10, <i32>colour);
   }
 
-  text(x: i32, y: i32, font: i32, size: i32, colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0): void {
-    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
-    const a: i32 = this.reserve(1 + 9 + n);
-    if (a < 0) return;
-    this.u8(a, OP_TEXT);
-    this.u16(a + 1, <i32>x);
-    this.u16(a + 3, <i32>y);
-    this.u8(a + 5, <i32>font);
-    this.u8(a + 6, <i32>size);
-    this.u16(a + 7, <i32>colour);
-    this.u8(a + 9, <i32>n);
-    this.blob(a + 10, utf8, n, from);
-  }
-
-  blit(x: i32, y: i32, w: i32, h: i32, res: i32, alpha: i32): void {
-    const a: i32 = this.reserve(1 + 11);
-    if (a < 0) return;
-    this.u8(a, OP_BLIT);
-    this.u16(a + 1, <i32>x);
-    this.u16(a + 3, <i32>y);
-    this.u16(a + 5, <i32>w);
-    this.u16(a + 7, <i32>h);
-    this.u16(a + 9, <i32>res);
-    this.u8(a + 11, <i32>alpha);
-  }
-
   triangle(x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, colour: u16): void {
     const a: i32 = this.reserve(1 + 14);
     if (a < 0) return;
@@ -341,25 +309,6 @@ export class OpWriter {
     this.u8(a + 1, <i32>alpha);
   }
 
-  penRect(x: i32, y: i32, w: i32, h: i32): void {
-    const a: i32 = this.reserve(1 + 8);
-    if (a < 0) return;
-    this.u8(a, OP_PEN_RECT);
-    this.u16(a + 1, <i32>x);
-    this.u16(a + 3, <i32>y);
-    this.u16(a + 5, <i32>w);
-    this.u16(a + 7, <i32>h);
-  }
-
-  penDisc(cx: i32, cy: i32, r: i32): void {
-    const a: i32 = this.reserve(1 + 6);
-    if (a < 0) return;
-    this.u8(a, OP_PEN_DISC);
-    this.u16(a + 1, <i32>cx);
-    this.u16(a + 3, <i32>cy);
-    this.u16(a + 5, <i32>r);
-  }
-
   penRgb888(which: i32, r: i32, g: i32, b: i32): void {
     const a: i32 = this.reserve(1 + 4);
     if (a < 0) return;
@@ -420,37 +369,6 @@ export class OpWriter {
     this.u8(a + 5, <i32>fallback);
     this.u8(a + 6, <i32>n);
     this.blob(a + 7, name, n, from);
-  }
-
-  textAngle(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, utf8: Uint8Array, n: i32, from: i32 = 0): void {
-    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
-    const a: i32 = this.reserve(1 + 11 + n);
-    if (a < 0) return;
-    this.u8(a, OP_TEXT_ANGLE);
-    this.u16(a + 1, <i32>x);
-    this.u16(a + 3, <i32>y);
-    this.u8(a + 5, <i32>font);
-    this.u8(a + 6, <i32>size);
-    this.u16(a + 7, <i32>colour);
-    this.u16(a + 9, <i32>angle);
-    this.u8(a + 11, <i32>n);
-    this.blob(a + 12, utf8, n, from);
-  }
-
-  textStyled(x: i32, y: i32, font: i32, size: i32, align: i32, slot: i32, colour: u16, utf8: Uint8Array, n: i32, from: i32 = 0): void {
-    if (n < 0 || n > 255 || !this.blobFits(utf8, n, from)) return;
-    const a: i32 = this.reserve(1 + 11 + n);
-    if (a < 0) return;
-    this.u8(a, OP_TEXT_STYLED);
-    this.u16(a + 1, <i32>x);
-    this.u16(a + 3, <i32>y);
-    this.u8(a + 5, <i32>font);
-    this.u8(a + 6, <i32>size);
-    this.u8(a + 7, <i32>align);
-    this.u8(a + 8, <i32>slot);
-    this.u16(a + 9, <i32>colour);
-    this.u8(a + 11, <i32>n);
-    this.blob(a + 12, utf8, n, from);
   }
 
   paletteSet(r0: i32, g0: i32, b0: i32, r1: i32, g1: i32, b1: i32, r2: i32, g2: i32, b2: i32): void {
@@ -527,10 +445,10 @@ export class OpWriter {
     this.blob(a + 17, cov, n, from);
   }
 
-  sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): void {
+  imageDraw(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): void {
     const a: i32 = this.reserve(1 + 15);
     if (a < 0) return;
-    this.u8(a, OP_SPRITE);
+    this.u8(a, OP_IMAGE);
     this.u16(a + 1, <i32>res);
     this.u16(a + 3, <i32>x);
     this.u16(a + 5, <i32>y);
@@ -542,18 +460,21 @@ export class OpWriter {
     this.u8(a + 15, <i32>alpha);
   }
 
-  imageDraw(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32): void {
-    const a: i32 = this.reserve(1 + 13);
+  textRun(x: i32, y: i32, font: i32, size: i32, colour: u16, angle: i32, align: i32, slot: i32, utf8: Uint8Array, n: i32, from: i32 = 0): void {
+    if (n < 0 || n > 255 || 13 + n > 255 || !this.blobFits(utf8, n, from)) return;
+    const a: i32 = this.reserve(1 + 13 + n);
     if (a < 0) return;
-    this.u8(a, OP_IMAGE);
-    this.u16(a + 1, <i32>res);
-    this.u16(a + 3, <i32>x);
-    this.u16(a + 5, <i32>y);
-    this.u16(a + 7, <i32>w);
-    this.u16(a + 9, <i32>h);
-    this.u8(a + 11, <i32>flags);
-    this.u8(a + 12, <i32>dither);
-    this.u8(a + 13, <i32>alpha);
+    this.u8(a, OP_TEXT_RUN);
+    this.u16(a + 1, <i32>x);
+    this.u16(a + 3, <i32>y);
+    this.u8(a + 5, <i32>font);
+    this.u8(a + 6, <i32>size);
+    this.u16(a + 7, <i32>colour);
+    this.u16(a + 9, <i32>angle);
+    this.u8(a + 11, <i32>align);
+    this.u8(a + 12, <i32>slot);
+    this.u8(a + 13, <i32>n);
+    this.blob(a + 14, utf8, n, from);
   }}
 
 export class Color {

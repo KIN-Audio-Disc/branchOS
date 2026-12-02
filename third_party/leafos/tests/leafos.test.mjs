@@ -183,8 +183,8 @@ const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map
 // change to either runner.
 //
 // THE HASHES STAY, AND THEY STAY IN STEP. This change moved the instrument for
-// the questions a hash answers badly (tests/test_frame_golden.c and
-// tests/test_radial.c now assert rim / flush / aperture / bisector / flash /
+// the questions a hash answers badly (the remaining gate binaries assert
+// flush / aperture / determinism as PROPERTIES);
 // determinism as PROPERTIES); the fourteen full-frame pins below are the coarse
 // drift guard and are UNCHANGED by it, so this mirror is unchanged with them.
 // What the mirror gains is the same properties: the native runner prints one

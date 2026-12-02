@@ -27,7 +27,7 @@ const SOURCES = [
 	'include/leafos/leafos_wasm.h',
 	'include/leafos/leafos_core.h',
 	'include/leafos/leafos_styles.h',
-	'as/world.ts',
+	'third_party/kin-engines/kdp/ops/ops.json',
 	'docs/effects/cd-effect.json',
 	'fonts/ppneuemontreal-book/manifest.json',
 	'fonts/ppneuemontreal-book/atlas.rgb',
@@ -55,8 +55,8 @@ test('one perturbed source in a /tmp copy makes --check fail by field name', () 
 		// live repository: any mismatch must come from the perturbed source,
 		// never from a different sourceCommit.
 		execFileSync('git', ['init', '-q', scratch], { stdio: 'ignore' });
-		writeFileSync(path.join(scratch, '.git', 'HEAD'), `${pin.sourceCommit}\n`);
-		assert.equal(execFileSync('git', ['-C', scratch, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), pin.sourceCommit);
+		// SOURCES already copied the core pin the host pin derives from.
+		writeFileSync(path.join(scratch, '.git', 'HEAD'), `${execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}\n`);
 
 		const stylePath = path.join(scratch, 'styles', 'leafos.styles.json');
 		const styles = JSON.parse(readFileSync(stylePath, 'utf8'));
@@ -73,7 +73,10 @@ test('one perturbed source in a /tmp copy makes --check fail by field name', () 
 });
 
 test('the artefact has no absolute paths and no AS visual-composition fields', () => {
-	const expectedKeys = ['repo', 'sourceCommit', 'contractVersion', 'panel', 'bands', 'wheel', 'world', 'tokens', 'shadow', 'cd', 'font'];
+	// `tag` replaces `sourceCommit`: the host pin names the release it was derived
+	// from, and the commit is derived from that tag — the field had to go for the
+	// release to commit all three files together.
+	const expectedKeys = ['repo', 'tag', 'contractVersion', 'panel', 'bands', 'wheel', 'state', 'tokens', 'shadow', 'cd', 'font'];
 	assert.deepStrictEqual(Object.keys(pin), expectedKeys);
 	assert.doesNotMatch(JSON.stringify(pin), /\/Users\/|\/home\/|\/tmp\/|\/private\/|[A-Za-z]:\\/);
 
@@ -92,8 +95,20 @@ test('the artefact has no absolute paths and no AS visual-composition fields', (
 	};
 	walk(pin);
 
-	const worldNames = ['screen', 'menuPolar', 'menuLayer', 'playing', 'ringOn', 'inputType', 'inputCode', 'selection', 'sectorCount', 'tick', 'battery', 'packStatus', 'packCount', 'coverId', 'mediaPos', 'mediaDur', 'reason', 'hint', 'frameCount', 'fg', 'bg', 'accent', 'layers', 'labelLen', 'label'];
-	assert.deepStrictEqual(pin.world.fields.map((field) => field.name), worldNames);
+	// THE STATE CHANNEL replaced the hand-mirrored block: the two records the
+	// pinned table declares, ids and widths included, so a consumer reads one
+	// table instead of a byte layout nobody could check.
+	const coreNames = ['screen', 'playing', 'selection', 'media_pos', 'media_dur',
+		'seek', 'scrub', 'volume', 'queue_index', 'queue_count', 'repeat',
+		'pack_status', 'pack_count', 'cover_id', 'reason'];
+	const hostNames = ['fg', 'bg', 'accent', 'layers', 'label', 'cover'];
+	assert.deepStrictEqual(pin.state.core.fields.map((field) => field.name), coreNames);
+	assert.deepStrictEqual(pin.state.host.fields.map((field) => field.name), hostNames);
+	const unique = (fields, from) => fields.map((field, i) => field.id === from + i);
+	assert.ok(unique(pin.state.core.fields, 1).every(Boolean), 'core ids are 1..15');
+	assert.ok(unique(pin.state.host.fields, 64).every(Boolean), 'host ids are 64..69');
+	assert.equal(pin.state.core.op, 0xC9, 'state_core is 0xC9');
+	assert.equal(pin.state.host.op, 0xCB, 'state_host is 0xCB');
 
 	assert.deepStrictEqual(pin.cd, JSON.parse(readFileSync(path.join(ROOT, 'docs', 'effects', 'cd-effect.json'), 'utf8')));
 	const manifest = JSON.parse(readFileSync(path.join(ROOT, 'fonts', 'ppneuemontreal-book', 'manifest.json'), 'utf8'));

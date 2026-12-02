@@ -27,12 +27,13 @@ World, tick: i32): void`. `as/pages.ts` is the single registry, indexed in
 30 Hz presentation gate; no page owns a second clock, rasteriser or capture.
 
 `as/entry.ts` is the only module entry. `as/components.ts` holds reusable
-widgets the sketches compose; `as/world.ts` owns the 64-byte fact record. The
+widgets the sketches compose; `as/world.ts` is the typed view over the core's
+own state record, and `as/state.generated.ts` (generated from the pinned op
+table) is the walk that reads it — there is no side block to mirror. The
 compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
-replay door. Routing reads `world.screen` only; `inputType`, `inputCode`,
-`reason`, `battery` and `packStatus` are parsed but unused, and `LK_EV_SWIPE`
-is a stub. The retired doors and unsupported visual verbs are named refusals
+replay door. Routing reads `world.screen` only; the rest of the record is
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The retired doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
@@ -120,6 +121,24 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
 
+A BLIT IS A SEGMENT BOUNDARY. `image` and every other resource verb close the
+segment they land in (`lk_sketch_image` in `src/sketch.c`), so a page that blits
+a bound cover produces a MULTI-SEGMENT frame. The core executes every segment
+into the one canvas, so the picture is complete — which is why a frame can draw
+correctly and still mirror short: `lk_wasm_sketch()` and `lk_wasm_sketch_len()`
+answer only the last CLOSED segment, and that is one record of several.
+**The mirror is the WHOLE frame**, so `as/entry.ts` publishes through the
+recorder instead: `begin()` installs it in the core's own capture buffer
+(`lk_wasm_sketch_capture_set`), `flush` records every closed segment there as
+`[u16 length][segment]` in the order the core closed them, and the host copies
+the whole recorder back (`lk_wasm_sketch_capture_ptr` /
+`lk_wasm_sketch_capture_len`) — the same framed stream `lk_wasm_replay_ops`
+executes, so the ops a mirror consumer reads are the ops that were run. The
+segment door stays bound for a consumer that asks for the last segment; a
+mirror built from it is truncated by every mid-frame blit
+(`tests/leafos-as-world.test.mjs`, "a BROWSE frame with cover art publishes the
+WHOLE frame").
+
 ## 4. Data structures
 
 The operations layer keeps four small records, all integer-only, allocation-free
@@ -149,8 +168,9 @@ the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
 entry. The old capture-derived page tree and C `page.c` painters were retired
 in `9f59ac4` (`git show 9f59ac4`); neither exists here. `draw(len)` and
 `drawPage(len)` are named refusals (`-1` for a valid length, `-2` for a bad
-one, `as/entry.ts:88-95`); `drawWorld`/`present` are the live doors. Compile
-with `asc as/entry.ts --outFile ... --runtime stub --use abort= --use trace=`;
+one, the `draw`/`drawPage` exports of `as/entry.ts`); `drawWorld`/`present` are
+the live doors. Compile with `asc as/entry.ts --outFile ... --runtime stub --use
+abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
 `Graphics` owns a p5-style `states` record (the field names above; AssemblyScript
@@ -199,8 +219,10 @@ scope until they are rows in `ops.json`.
 
 ## 5.1 Resource-backed art (gyrfalcon 0.12.0)
 
-The three hot C blits now state what they draw on the wire. `src/components/medallion.c`
-`lk_radial_blit_medallion` registers the 176x176 (61,952 B) RGB444 snapshot
+The three hot C blits state what they draw on the wire. The medallion path
+below survived the C-page retirement, and the wasm bridge keeps the radial
+host API. `src/components/medallion.c` `lk_radial_blit_medallion` (declared in
+`src/radial.h`) registers the 176x176 (61,952 B) RGB444 snapshot
 on the caller's bytes and emits sprite 0xC9: inverse rotation with the fused
 Q16 `+32768` round, the clamped source, the destination Bayer phase and the
 medallion disc are the pin's verb, not a second loop. Off-size radii keep the
@@ -285,12 +307,13 @@ host-supplied proof, not a live sketch path.
 
 ### Implemented seam
 
-The runtime lives in `as/world.ts` (the authority for the fixed 64-byte World
-ABI), `as/components.ts` (the typed widget library), `as/pages/*.ts` (the six
-named sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and
-the `drawWorld` / `present` exports in `as/entry.ts`. `present(tick)` re-reads
-the World block on every call, presents on even logical ticks only, and refuses
-an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
+The runtime lives in `as/world.ts` (the typed view over the core's state
+record), `as/state.generated.ts` (the generated reader for its two lanes),
+`as/components.ts` (the typed widget library), `as/pages/*.ts` (the six named
+sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the
+`present` export in `as/entry.ts`. `present(tick)` copies the record off the
+core on every call (`lk_wasm_state_read`), presents on even logical ticks only,
+and refuses an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
 exports are named refusals and the six capture byte-identity suites were
 retired with their page oracles in `9f59ac4`. `npm run test:as-world` proves a
 live-fact sketch emits ops, that one World field changes one payload byte (plus

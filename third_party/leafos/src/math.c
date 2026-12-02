@@ -268,3 +268,70 @@ int32_t lk_noise_q16(uint32_t seed, int32_t index) {
 int32_t lk_q16_mul(int32_t a, int32_t b) {
   return (int32_t)(((int64_t)a * (int64_t)b + 32768) >> 16);
 }
+
+/* Magnitude in int64, so negating INT32_MIN is arithmetic and not undefined.
+ * The one out-of-range magnitude is saturated: a 2-billion-unit extent is not
+ * a drawable box, and saturating is preferable to a wrapping negative width. */
+static int32_t extent32(int32_t v) {
+  int64_t m = (v < 0) ? -(int64_t)v : (int64_t)v;
+
+  if (m > INT32_MAX)
+    m = INT32_MAX;
+  return (int32_t)m;
+}
+
+static int32_t span32(int32_t a, int32_t b) {
+  int64_t d = (int64_t)b - (int64_t)a;
+
+  if (d < 0)
+    d = -d;
+  if (d > INT32_MAX)
+    d = INT32_MAX;
+  return (int32_t)d;
+}
+
+static int32_t widen32(int64_t v) {
+  if (v > INT32_MAX)
+    return INT32_MAX;
+  if (v < INT32_MIN)
+    return INT32_MIN;
+  return (int32_t)v;
+}
+
+/* Resolve the four p5 modes before a draw op is built. The extents are made
+ * absolute here so a negative width cannot reach the wire as a negative u16;
+ * CENTER's half-extent is integer division, i.e. truncation toward zero for
+ * the only case that can be negative (an already-absolute w/2 never is). */
+void lk_mode_adjust(int32_t a, int32_t b, int32_t c, int32_t d, uint8_t mode,
+                    lk_mode_box *box) {
+  int32_t w;
+  int32_t h;
+
+  if (mode == 0u) { /* CORNER */
+    box->x = a;
+    box->y = b;
+    box->w = extent32(c);
+    box->h = extent32(d);
+    return;
+  }
+  if (mode == 1u) { /* CORNERS */
+    box->x = (a < c) ? a : c;
+    box->y = (b < d) ? b : d;
+    box->w = span32(a, c);
+    box->h = span32(b, d);
+    return;
+  }
+  w = extent32(c);
+  h = extent32(d);
+  if (mode == 2u) { /* RADIUS */
+    box->x = widen32((int64_t)a - w);
+    box->y = widen32((int64_t)b - h);
+    box->w = widen32((int64_t)w * 2);
+    box->h = widen32((int64_t)h * 2);
+    return;
+  }
+  box->x = widen32((int64_t)a - w / 2); /* CENTER, and the unknown-mode else */
+  box->y = widen32((int64_t)b - h / 2);
+  box->w = w;
+  box->h = h;
+}

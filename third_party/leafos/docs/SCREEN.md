@@ -5,12 +5,12 @@ parity ports were retired in `9f59ac4`. What draws today is six World-fact
 sketches in `as/pages/*.ts`, registered in `as/pages.ts` and selected by
 `KestrelRouter` in `as/runtime.ts`. `src/screens/table.h:143-153` holds six
 no-op `draw` slots for ABI/build compatibility; `src/draw.c:31` only resets
-counters and quantises. `as/entry.ts:88-95` returns named refusals from the old
-`draw(len)`/`drawPage` doors; `drawWorld`/`present` are live. `Chrome`
-(`as/components.ts:21`) is dead code; `pageWash` is the shared chrome. Routing
-uses `world.screen` only — `inputType`, `inputCode`, `reason`, `battery` and
-`packStatus` are parsed but unused (`as/world.ts:119-131`), and `LK_EV_SWIPE`
-is a stub (`src/input.c:967`). Verbs with no engine support are named refusals
+counters and quantises. `as/entry.ts`'s own `draw`/`drawPage` return named
+refusals from the old `draw(len)`/`drawPage` doors; `present` is live (and
+`drawWorld` is a refusal). `pageWash` is the shared chrome. Routing uses
+`world.screen` only, read from the core's own state record (`as/world.ts`,
+`as/state.generated.ts`), and `LK_EV_SWIPE` is a stub (`src/input.c:967`).
+Verbs with no engine support are named refusals
 (`docs/GRAPHICS_API.md` §6), not silent fallbacks.
 
 The rest of this file is the **historical design record** of the retired C
@@ -68,14 +68,14 @@ LK_PAGE(settings, LK_SCREEN_SETTINGS,
 A page that draws its WHOLE picture names one hook instead of several:
 
 ```c
-/* screens/home/page.c — the ring, read top to bottom. */
+/* historical screens/home/page.c — the retired C ring, read top to bottom. */
 static void draw(lk_core *c) {
   lk_layout_wash(c);
   lk_wedge(c, 120, 120, 116, 26, a0, a1, ink);   /* the sector */
   lk_sketch_flush(c);                             /* ops -> pixels */
   (void)lk_medallion_draw(c);
   lk_layout_scrim(c);
-  lk_layer_ind(c);
+  lk_layer_ind(c);                    /* retired C band */
 }
 
 LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME",
@@ -176,8 +176,8 @@ medallion) → the panel rim as one stroked ring → `lk_medallion_draw`, the sh
 centre composer (rotating cover, the mounted pack's medallion, the dark disc,
 or the CD plate while a rewind / fast-forward hold is live — one op, flushed by
 `lk_cd_draw` itself so the scrim lands OVER it) → the touch scrim → the four
-dividers, the four glyphs and the pip → the two text rows → `lk_layer_ind`. The
-two layer gates are the ones the passes carried: `layers[0]` owns the face and
+dividers, the four glyphs and the pip → the two text rows → the retired
+`lk_layer_ind`. The two layer gates were the ones the passes carried: `layers[0]` owns the face and
 its controls, `layers[1]` the text rows; the menu switch owns nothing here,
 because this row never had a `menu` hook.
 
@@ -193,14 +193,14 @@ alpha; its round trip would move 252 work-buffer positions and 22 panel bytes
 on every PLAYING frame. That measurement is history, kept here as the reason
 the strokes waited for a native RGB888 line op.
 
-**BROWSE is the third row on `draw`, and the narrowest port of the three:
-NOTHING in it changed substrate.** The page (`screens/browse/page.c`,
-`lk_browse_page_draw`) owns the frame's SEQUENCE and the face — wash → the
+**BROWSE was the third row on `draw`, and the narrowest port of the three:
+nothing in it changed substrate.** The retired page (`screens/browse/page.c`,
+`lk_browse_page_draw`) owned the frame's SEQUENCE and the face — wash → the
 1:1 art site (a no-op on this row) → the carousel face → the touch scrim →
-`lk_layer_ind`. The face is still `lk_browse_draw`, the EXPORTED painter
-(`include/leafos/leafos_browse.h`), now DEFINED by this page and named by no
-row any more. `lk_browse_draw` delegates to `lk_coverflow_draw`, defined in
-this same page (`include/leafos/leafos_coverflow.h` names the geometry):
+the retired `lk_layer_ind`. The face was `lk_browse_draw`, the EXPORTED painter
+(`include/leafos/leafos_browse.h`), DEFINED by that page and named by no row
+any more. `lk_browse_draw` delegated to `lk_coverflow_draw`, defined in
+that same page (`include/leafos/leafos_coverflow.h` names the geometry):
 BROWSE's 3x3 grid (52 px tiles at (42,42)) is gone, replaced by the iPod
 CoverFlow carousel — the 128x128 medallion centred on the cursor, tilted and
 scaled 52 px tile covers at +-1..+-5 wrapping mod count, a real floor
@@ -235,17 +235,18 @@ MOUNTED frame's proof is `tests/test_pack_bind.c`'s committed BROWSE pins
 — a stronger statement about the tile-art path than a second parity arm,
 because a committed hash cannot be re-derived from the code under test.
 
-**PLAYLIST is the fourth row on `draw`, and its face now lives in that row.**
-The page (`screens/playlist/page.c`, `lk_playlist_page_draw`) owns the whole
+**PLAYLIST was the fourth row on `draw`, and its face lived in that row.**
+In the retired C composition the page (`screens/playlist/page.c`,
+`lk_playlist_page_draw`) owned the whole
 picture: wash → the 1:1 art site (a no-op on this row) → the three registry
 colours as generic palette slots → the 3 px SELECTION bars, flushed before the
 text → `text_styled` runs for the title, names and counts → the touch scrim →
-`lk_layer_ind`. There is no exported painter and no row/page split for this
-screen: the row/pane/tap/label model verbs are in this page beside the face,
-and so are the row geometry constants and `lk_playlist_row_at`. The two
-menu gates — `reg.layers[2].visible`, then `c->menu_polar`, which the deleted
-menu pass applied — are the page's now, in that order; off either, PLAYLIST is
-the wash, the scrim and the band.
+the retired `lk_layer_ind`. There was no exported painter and no row/page split
+for this screen: the row/pane/tap/label model verbs were in that page beside
+the face, and so were the row geometry constants and `lk_playlist_row_at`. The
+two menu gates — `reg.layers[2].visible`, then `c->menu_polar`, which the
+deleted menu pass applied — were the page's, in that order; off either,
+PLAYLIST was the wash, the scrim and the band.
 
 The old line-based bar and the MSDF façade are gone from this face. The bar is
 a `pen_rect` in the exact 8-bit accent (no RGB565 round trip), and the runs are
@@ -256,11 +257,11 @@ PACKED cursor encoding is still stated below: `lk_playlist_cursor_readback`
 answers the int as stored, never a decode; the page reads it only through the
 model verbs.
 
-**HISTORY is the fifth row on `draw`, and it is the third of the narrow ports:
-NOTHING in it changed substrate either.** The page
-(`screens/history/page.c`, `lk_history_page_draw`) owns the frame's SEQUENCE —
+**HISTORY was the fifth row on `draw`, and it was the third of the narrow
+ports: nothing in it changed substrate either.** The retired page
+(`screens/history/page.c`, `lk_history_page_draw`) owned the frame's SEQUENCE —
 wash → the 1:1 art site (a no-op on this row) → the timeline face →
-the touch scrim → `lk_layer_ind` — and the stamp, the row/tap verbs and the
+the touch scrim → the retired `lk_layer_ind` — and the stamp, the row/tap verbs and the
 timeline itself. The timeline is still `lk_history_draw`, the EXPORTED painter
 (`include/leafos/leafos_core.h`), now DEFINED by this page and named by no row
 any more. The hook is `lk_history_page_draw` and not `lk_history_draw` for exactly
@@ -306,12 +307,13 @@ wire: no new op, no opcode, no export. And the cursor encoding did not move
 either: `c->selection` is still a plain row index on this screen, the page
 neither reads nor writes it, and the readback still reports what is stored.
 
-**SETTINGS is the SIXTH and last row on `draw`, and it is the first port whose
-frame expresses the SCRIM'S POSITION rather than inheriting it.** The page
-(`screens/settings/page.c`, `lk_settings_page_draw`) owns the frame's sequence —
-wash → the 1:1 art site (a no-op on this row) → **the centre composer, BELOW the
-scrim**, under `reg.layers[2].visible && c->menu_polar` → the touch scrim →
-**the name line, ABOVE the scrim**, under the SAME two gates → `lk_layer_ind`.
+**SETTINGS was the SIXTH and last row on `draw`, and it was the first port whose
+frame expressed the SCRIM'S POSITION rather than inheriting it.** The retired
+page (`screens/settings/page.c`, `lk_settings_page_draw`) owned the frame's
+sequence — wash → the 1:1 art site (a no-op on this row) → **the centre
+composer, BELOW the scrim**, under `reg.layers[2].visible && c->menu_polar` →
+the touch scrim → **the name line, ABOVE the scrim**, under the SAME two gates
+→ the retired `lk_layer_ind`.
 The four ports before it drew a face below the scrim and had no `ctrl` hook at
 all (BROWSE, PLAYLIST, HISTORY) or owned both halves for other reasons
 (HOME, PLAYING); SETTINGS is the row whose whole picture is the split itself: a
@@ -431,10 +433,10 @@ it would land — it is not blocked by, and does not pre-empt, that choice.
 
 ### Declared, not obeyed — the historical state this table was in
 
-**Nothing reads `caps`, `arc` or `param`.** No predicate exists,
-`components/chrome.c` `lk_layer_ind` still paints its `param = c->volume`
-default, and `input.c` still
-switches on `c->screen`. Every frame in the gate is therefore byte-identical to
+**In that retired C code nothing read `caps`, `arc` or `param`.** No predicate
+existed, `components/chrome.c` `lk_layer_ind` still painted its
+`param = c->volume` default, and `input.c` still
+switched on `c->screen`. Every frame in the gate is therefore byte-identical to
 the commit before the fields appeared, and every golden hash is unmoved — which
 is the evidence that the capabilities were *named* and nothing was *redrawn*.
 The pixel move step 3 owes (below) has not happened, and re-baselining a frame
@@ -448,9 +450,9 @@ what the band is supposed to be showing.
 
 | row | caps | arc | param | read from |
 |---|---|---|---|---|
-| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; calls `lk_medallion_draw`); `input.c:100-106` (a turn adds to `c->volume`); `components/chrome.c` `lk_layer_ind` (the arc starts at `c->volume`) |
+| HOME | `MEDALLION` | `VOLUME` | `VOLUME` | `screens/home/page.c` `lk_home_draw` (the row's `draw` slot; called `lk_medallion_draw`); `input.c:100-106` (a turn added to `c->volume`); the retired `components/chrome.c` `lk_layer_ind` (the arc started at `c->volume`) |
 | BROWSE | `BEZEL` | `NONE` | `CURSOR` | `components/chrome.c` `lk_layout_bezel` (the back bar on every non-HOME screen); `input.c:108-148` (a detent is one item, catalogue order); `screens/browse/page.c` paints the medallion at the centre and the tile strip around it |
-| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; calls `lk_medallion_draw`; the four dividers and the glyphs ARE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); `components/chrome.c` `lk_layout_bezel`; `input.c:150-171`; `components/chrome.c` `lk_layer_ind` (the borrow) |
+| PLAYING | `MEDALLION \| WEDGES \| BEZEL` | `SEEK` | `SEEK` | `screens/playing/page.c` `lk_playing_draw` (the row's `draw` slot; called `lk_medallion_draw`; the four dividers and the glyphs WERE the drawn control and the hit region, drawn by `lk_playing_dividers`/`lk_playing_glyphs` inside it); the retired `components/chrome.c` `lk_layout_bezel`; `input.c:150-171`; the retired `components/chrome.c` `lk_layer_ind` (the borrow) |
 | PLAYLIST | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:181-184` (one detent is one row); `components/chrome.c` `lk_layout_bezel` |
 | HISTORY | `LIST \| BEZEL` | `NONE` | `CURSOR` | `input.c:185-188`; `components/chrome.c` `lk_layout_bezel` |
 | SETTINGS | `MEDALLION \| BEZEL` | `NONE` | `NONE` | `screens/settings/page.c` `lk_settings_menu` IS the composer, nothing else; `components/chrome.c` `lk_layout_bezel`; `input.c:190-194` (no screen claims the wheel, so a turn is refused as `LK_REASON_NO_RING`) |
@@ -468,9 +470,9 @@ pixel count, so it can be *wrong*; an id cannot.
 
 ### Where the declaration and the then-current paint disagreed
 
-Four rows declare `arc = NONE` while the shipped frame paints an arc on them.
-`components/chrome.c` `lk_layer_ind` starts `param` at `c->volume` and guards
-only `param > 0`, so
+Four rows declared `arc = NONE` while the then-current C frame painted an arc
+on them. The retired `components/chrome.c` `lk_layer_ind` started `param` at
+`c->volume` and guarded only `param > 0`, so
 BROWSE, PLAYLIST, HISTORY and SETTINGS each paint a 16,448 BAM (90.35°) volume
 indicator in the bezel band — `test_frame_golden.c:80-81` says so in as many
 words ("the status band's volume and battery arcs on EVERY screen"). The
@@ -482,11 +484,11 @@ a turn: the arc that follows the wheel is the capability, and the persistent
 volume arc under it is the same defect wearing the other value.
 
 **CLOSED, and this paragraph is kept as the measurement of what it cost.** Step
-3's wiring half landed with `leafos.phantom-volume-arc`: the value arc now reads
-the row's `arc` through `lk_screen_arc_value` and the battery is skipped where
-`lk_screen_declares_arc` is 0 (`src/components/chrome.c`, `lk_layer_ind`), so the
-default is NONE instead of the volume and the four rows this section counted
-paint no arc. The frames it moved were re-baselined by the change that names
+3's wiring half landed with `leafos.phantom-volume-arc`: the value arc then read
+the row's `arc` through `lk_screen_arc_value` and the battery was skipped where
+`lk_screen_declares_arc` was 0 (the retired `src/components/chrome.c`,
+`lk_layer_ind`), so the default became NONE instead of the volume and the four
+rows this section counted painted no arc. The frames it moved were re-baselined by the change that names
 that reason — "The status band's placement policy", below.
 
 ### The medallion: three answers, and which one this field carries
@@ -514,10 +516,11 @@ on one axis or the other. Input, however, no longer trusts kestrel's
 fallthrough: `src/input.c` swallows a medallion-zone tap on every screen that
 draws no wedges, so HOME's centre is no action rather than the top wedge
 (the old fallthrough is pinned by `tests/test_core.c` as a swallowed `-1`
-and nothing more). **The flag is therefore proposed and not wired**, and
-step 4 is where the hit axis gets its own consumer. `radial.c:1387`
-(`band_hub_face`) calls the same composer and is not a fourth answer: it is the
-standalone radial renderer, which never runs on a live screen.
+and nothing more). **The flag was therefore proposed and not wired**, and
+step 4 was where the hit axis was to get its own consumer. The retired
+`radial.c:1387` (`band_hub_face`) called the same composer and was not a fourth
+answer: it belonged to the standalone C renderer, which never ran on a live
+screen.
 
 ### HOME ring, PLAYING wedges: the disjoint resolution
 
@@ -549,10 +552,11 @@ for any of this; no golden moves.
 
 ### The dither split: art dithered, everything else exact
 
-The frame writer (`c_quantize_frame` in `src/draw.c`, `lk_draw`) quantizes
-with **dither 0**: text (`lk_text_draw_styled`, the MSDF sampler), the nav
-ring (`lk_radial_band_fill`), chrome and the scrim are raw token colour in
-the work buffer, and the writer snaps them to exact RGB222 levels — flat
+In the retired C composition the frame writer (`c_quantize_frame` in
+`src/draw.c`, `lk_draw`) quantized with **dither 0**: text
+(`lk_text_draw_styled`, the MSDF sampler), the nav ring
+(`lk_radial_band_fill`), chrome and the scrim were raw token colour in the
+work buffer, and the writer snapped them to exact RGB222 levels — flat
 glyphs and wedge edges instead of Bayer-banded ones. Photographic art
 keeps the ordered dither, but at the BLIT, not the writer: `lk_image_draw`
 and `lk_image_draw_reflect` (`src/image.c`) and `lk_radial_blit_medallion`
@@ -578,10 +582,10 @@ flipping it changes no frame.
   HOME volume, PLAYING seek, BROWSE cursor, each named by screen).
 - `arc` → `tests/test_frame_golden.c:80-81`, the measured statement that the
   volume arc is on every screen.
-- `BEZEL` → no screen test exists. The back bar's *geometry* is pinned
-  (`tests/test_layers.c:311`, `test_core.c:118`) and its per-screen rule is one
-  line at `components/chrome.c` `lk_layout_bezel`; the goldens are the only
-  witness that it is drawn on
+- `BEZEL` → no screen test existed. The back bar's *geometry* was pinned by
+  the retired `tests/test_layers.c:311` (`test_core.c:118`) and its per-screen
+  rule was one line in the retired `components/chrome.c` `lk_layout_bezel`;
+  the goldens were the only witness that it was drawn on
   five screens and not on HOME. A capability with no test of its own is exactly
   what a declared flag is for.
 - `COVER` → `tests/test_core.c:2372` ("HOME's cover is the medallion circle, not
@@ -623,13 +627,15 @@ now the compiler's or the gate's, and each says which it is:
 
 ### Inheritance, concretely
 
-**The page is the caller; the chrome component is the library.**
-`src/components/chrome.c` owns the chrome verbs and the status band — `lk_layout_wash`, `lk_layout_cover`,
-`lk_layout_scrim`, `lk_layout_bezel`, `lk_layer_ind` (declared in
+**In the retired C composition, the page was the caller; the chrome component
+was the library.**
+The retired `src/components/chrome.c` owned the chrome verbs and the status band — `lk_layout_wash`, `lk_layout_cover`,
+`lk_layout_scrim`, `lk_layout_bezel`, the retired `lk_layer_ind` (declared in
 `screens/layout.h` and, for the band, `include/leafos/leafos_core.h`) — and each
-page CALLS them in the order its picture needs:
+page CALLED them in the order its picture needed:
 
 ```c
+/* historical: the retired C page's draw sequence */
 void lk_playing_draw(lk_core *c) {
   lk_layout_wash(c);          /* 1  the backdrop */
   lk_layout_cover(c);         /* 2  the 1:1 art site, where the row allows it */
@@ -643,7 +649,7 @@ void lk_playing_draw(lk_core *c) {
     (void)lk_sketch_flush(c);
   }
   if (rows_on) { ... }        /* 6  the page's text rows */
-  lk_layer_ind(c);            /* 7  the bezel and status band */
+  lk_layer_ind(c);            /* 7  the retired bezel and status band */
 }
 ```
 
@@ -665,9 +671,9 @@ the order, and there is no pass list left that could impose one.
 gets were drawn inline, in the middle of two functions that also did other work:
 the wash, the 1:1 art site and the scrim sat inside `lk_draw` (`src/draw.c`, with
 `lk_scrim_alpha`'s curve beside them) and the bezel and the status band inside
-`lk_layer_ind` (`src/layers.c`, with its placement policy `lk_status_arc_bam` /
-`lk_status_refusal_centre`). They were cut out into the shared chrome (history:
-first in `screens/`, now `src/components/chrome.c`) with their bodies
+the retired `lk_layer_ind` (`src/layers.c`, with its placement policy
+`lk_status_arc_bam` / `lk_status_refusal_centre`). They were cut out into the
+shared chrome (history: first in `screens/`, then in the retired `src/components/chrome.c`) with their bodies
 unchanged, and every committed frame hash stayed where it was — which is the
 whole proof that it was a refactor. The palette reader `tok` travelled too, as
 a local copy: `src/layers.c`'s is static to that unit and exporting a four-line
@@ -681,15 +687,17 @@ what makes the move checkable.
 the bodies, on purpose: the scrim's position is an interaction decision
 (`INTERACTION.md` §4c), so `lk_draw` kept sequencing the passes and called these
 verbs in the frame's one order until each page took its frame over ("Move one
-page at a time", below). The verb set is what a page calls:
+page at a time", below). The verb set was what a retired page called:
 `lk_layout_wash`, `lk_layout_cover`, `lk_layout_scrim`, `lk_layout_bezel`, plus
-`lk_layer_ind` — which keeps its published name (`include/leafos/leafos_core.h`)
-because the hoist was a move, so renaming it would have been a second change with
-no pixel to show for it. The `ind` hook on every row is still NULL: a per-screen
-indicator pass does not exist and the hoist invented none.
+the retired `lk_layer_ind` — which kept its published name
+(`include/leafos/leafos_core.h`) because the hoist was a move, so renaming it
+would have been a second change with no pixel to show for it. The `ind` hook on
+every row was NULL: a per-screen indicator pass did not exist and the hoist
+invented none.
 
-**Who reaches the renderer.** Only `components/chrome.c` and the two renderer
-adapters (`src/image.c`, `src/text_raster.c`) call gyrfalcon's `c_*` verbs. A
+**Who reached the renderer.** In the retired C composition only
+`components/chrome.c` and the two renderer adapters (`src/image.c`,
+`src/text_raster.c`) called gyrfalcon's `c_*` verbs. A
 solid fill a page used to paint with `c_rect`/`c_ellipse` is now the wire's
 `fill` + `pen_rect`/`ellipse`, emitted and flushed by `lk_chrome_rect` /
 `lk_chrome_ellipse` at the same point in the frame; the scrim's dimmed disc is
@@ -842,10 +850,10 @@ emits ops for whatever calls it, because there is one implementation of it.
 
 ### The frame each page draws, and the gates on its face
 
-Six pages, one shape: `draw` is the row's only frame slot, the page calls the
-chrome verbs in the order its picture reads, and `lk_draw` brackets the single
-call (reset, hook, flush, quantise). The six sequences and the gates each face
-still carries:
+Six retired pages, one shape: `draw` was the row's only frame slot, the page
+called the chrome verbs in the order its picture read, and `lk_draw` bracketed
+the single call (reset, hook, flush, quantise). The six sequences and the gates
+each face carried:
 
 | page | the sequence it owns | the gates on its face |
 |---|---|---|
@@ -862,7 +870,7 @@ not at all. Off either, each of those four screens is the wash, the scrim and th
 band — the frame the layer switches pinned before the port. The other three
 passes (`gfx`, `ctrl`, `text`) are **not** gates a page forgot: a BROWSE,
 PLAYLIST or HISTORY row names none of them and never did, so there is nothing for
-them to draw, and `lk_layer_ind` is not a row hook at all.
+them to draw, and the retired `lk_layer_ind` was not a row hook at all.
 
 **The flush is a z-order fact per page, not housekeeping.** HOME flushes the
 ring's twelve ops before the scrim, because that is the point the ring becomes
@@ -872,8 +880,8 @@ execute on top of the status band at the frame's end. BROWSE, PLAYLIST and
 HISTORY take NO flush between the face and the scrim, and that is a fact about
 those pages rather than an omission: their faces are immediate canvas paint
 (`c_rect`, `c_line`, `lk_text_draw_styled`), so they open no segment that could
-land out of order, and the frame's one segment is the band's, which closes inside
-`lk_layer_ind`. SETTINGS takes none between its halves either: the composer
+land out of order, and the frame's one segment was the band's, which closed
+inside the retired `lk_layer_ind`. SETTINGS took none between its halves either: the composer
 flushes its own ground before the art and its own disc before the pip, and the
 name line is immediate paint. Whatever a page leaves open, `lk_draw` closes.
 
@@ -889,8 +897,8 @@ named a painter would make an exported body a row hook and the published
 signature a thing that can drift. SETTINGS' two
 bodies are frozen the same way: `lk_settings_menu` is a call to
 `lk_medallion_draw` and nothing else — the medallion IS the album-art surface, so
-a stub with a bound cover still shows the record, and the screen chrome (back bar,
-status, hint) lives in `lk_layer_ind`. Neither stub may invent an affordance the
+a stub with a bound cover still showed the record, and the screen chrome (back
+bar, status, hint) lived in the retired `lk_layer_ind`. Neither stub could invent an affordance the
 router does not dispatch: no glyphs, no ring, no grid. `lk_settings_ctrl`
 uppercases the registry row's own name (the table is lowercase vocabulary, case is
 presentation) into a stack buffer, centred in the hub at the label step capped at
@@ -910,12 +918,18 @@ shapes with the name line under the scrim moves 461 pixels.
 
 ### HOME's ring: clock BAM into arc BAM, and the gap that came back
 
-The ring is **kestrel's**, and its boundaries are DERIVED, never restated:
-`kestrel_sector_angles` gives six centres at 60°, and `lk_kestrel_bounds` gives
-the midpoint between consecutive centres — the same equidistant point
-`kestrel_resolve` compares on a tap. So `edge[0]` is the wrap boundary
-(settings | back) and `edge[i+1]` is the boundary between sectors `i` and `i+1`:
-one list, six sectors, six separators, no second copy of the geometry.
+The ring is **resolved by kestrel**, but its angles are **owned by the page**:
+`as/pages/home.ts` declares the six centres (copied to
+`kestrel_page_ring_angles`), and `lk_kestrel_bounds` derives each midpoint
+from that same row — the same equidistant point `kestrel_resolve` compares on
+a tap. So `edge[0]` is the wrap boundary (settings | back) and `edge[i+1]` is
+the boundary between sectors `i` and `i+1`: one list, six sectors, six
+separators, no second copy of the geometry. The AS page draws the same arcs
+through the reusable `RingComponent.draw(g, world, RING, style)`: `RingStyle`
+owns the band radii, stroke weight and a World ink slot, so a page passes a
+style rather than repeating arc geometry or baking a colour word. HOME's style
+keeps the shipped outer diameter, weight, stroke order and ink token, so its
+frame bytes are unchanged by the refactor.
 
 **TWO FRAMES, ONE CONVERSION.** A kestrel angle is CLOCK BAM (0 = up, increasing
 clockwise on the y-down panel: the unit vector is `(sin b, -cos b)`). An ARC
@@ -928,7 +942,7 @@ quarter turn apart:
 
 which is arithmetic on the table's numbers, not a second table.
 
-**THE BOUNDARY GAP IS BACK, and it is `RADIAL_OS.md` §10's `sp_rays` ornament.**
+**THE BOUNDARY GAP IS BACK, and it was `RADIAL_OS.md` §10's `sp_rays` ornament.**
 A thick stroked arc spans `a0..a1` **inclusive** at both ends and `arc` always
 emits its far endpoint so a sweep lands on `a1` (`gyrfalcon` `prims_ring.c`
 `c_arc_sweep`). With a wedge spanning `edge[i]..edge[i+1]` that meant the
@@ -941,28 +955,30 @@ the separators are then drawn at the boundary in `lk_radial_spike_ink`, over bot
 neighbours' gaps. The wedge keeps its outer radius and its 26 px weight
 (`RING_OUT - SLICE_IN + 1` = 116 - 91 + 1, the inclusive span of the annulus,
 because `arc`'s thickness walks INWARD from the outer radius), so the slice
-annulus below `LK_RADIAL_SLICE_IN` stays unpainted — which is what the band
-fill's `r2 <= r_slice2` skip leaves. `tests/test_home_band_parity.c` is the
-measurement: it runs `radial.c`'s reference walk (`lk_radial_band_fill`) and this
-painter over the same model and diffs the frames.
+annulus below `LK_RADIAL_SLICE_IN` stayed unpainted — which is what the band
+fill's `r2 <= r_slice2` skip left. The retired `tests/test_home_band_parity.c`
+was the measurement: it ran the retired `radial.c`'s reference walk
+(`lk_radial_band_fill`) and this painter over the same model and diffed the
+frames.
 
-**THE WEDGES ARE NOT A BAND FILL, and that is the design change.** The old face
-walked the annulus one `c_point` per pixel through `lk_radial_band_fill`: a gap
-at each boundary, a spike triangle over it, ~4,000 composites. A sector is now
-ONE op — a thick stroked arc, which is what `arc` (76) draws: its thickness walks
+**THE WEDGES ARE NOT A BAND FILL, and that was the design change.** The old C
+face walked the annulus one `c_point` per pixel through the retired
+`lk_radial_band_fill`: a gap at each boundary, a spike triangle over it,
+~4,000 composites. In that renderer a sector became ONE op — a thick stroked
+arc, which is what `arc` (76) draws: its thickness walks
 inward from the outer radius at `LK_TURN/(8r)` angular steps, so weight
 `OUT - IN + 1` is a gap-free annulus sector in the exact 8-bit ink
 (`include/leafos/leafos_sketch.h`, "WHY fill/stroke CARRY THREE OPS"). A filled
 sector is a thick STROKED arc; nothing here re-derives that.
 
-**THE INK IS STILL ONE AUTHORITY.** Sectors take `lk_radial_sector_ink`
+**THE INK WAS STILL ONE AUTHORITY.** Sectors took `lk_radial_sector_ink`
 (selected = full accent, unselected = the slice dim) and separators
 `lk_radial_spike_ink` (SELECTION at the spike dim) — the same two functions the
-band fill and the nautilus grid paint from, at alpha 255 — and no palette literal
-appears in the page. The kestrel tables and both ink functions stay `radial.c`'s
-(`lk_kestrel_bounds`, `lk_kestrel_point`, `lk_radial_sector_ink`,
-`lk_radial_spike_ink`): the page reads them and invents no second ink or angle
-authority. Both inks are opaque exact RGB222 levels — the dimmed blend snapped
+band fill and the nautilus grid painted from, at alpha 255 — and no palette
+literal appeared in the page. The kestrel tables and both ink functions stayed
+in the retired `radial.c` (`lk_kestrel_bounds`, `lk_kestrel_point`,
+`lk_radial_sector_ink`, `lk_radial_spike_ink`): the page read them and invented
+no second ink or angle authority. Both inks are opaque exact RGB222 levels — the dimmed blend snapped
 to its nearest level ((0,0,85) unselected, (0,85,85) spike, (85,170,255)
 selected for the default token) — because a translucent ink composites over the
 wash to a non-exact 888 (unselected (14,24,44), spike (30,53,96), and the
@@ -974,13 +990,13 @@ brighten a pixel, so wedge pixels that used to land on a brighter byte
 flatten to the single-composite byte (the 8 HOME scene hashes move —
 re-baselining them is outside this change). The one-off
 `tests/test_navbar_dither.c` audit was never wired into CMake or a gate and was
-removed in the 2026-11-21 consolidation; the live assertion is the HOME band
-parity row, not that orphan.
+removed in the 2026-11-21 consolidation; the HOME band parity row was itself
+retired with the C-page layer, not that orphan.
 
-**The twelve ops are ONE named function** (`lk_home_ring`) and not a block
-inside the draw, so the parity test drives the code that ships instead of a second
-spelling of the six `lk_wedge` calls. It emits ops and nothing else: no flush, no
-immediate draw, no ordering decision — `lk_home_draw` owns both.
+**The twelve ops were ONE named function** (`lk_home_ring`) and not a block
+inside the draw, so the retired parity test drove that code instead of a second
+spelling of the six `lk_wedge` calls. It emitted ops and nothing else: no flush,
+no immediate draw, no ordering decision — the retired `lk_home_draw` owned both.
 
 **The aperture edge carries NO outline.** There used to be a 1 px accent ring at
 r 118 and it read as a border painted on the glass: the panel already ends at
@@ -1017,10 +1033,10 @@ Two pixels rather than one, because one was invisible on a 240 px panel at a 2.6
 aperture scale (owner report: "I can't see any icons you claimed you added") —
 thickness is a WEIGHT, not a colour.
 
-**The transient status line rides the item band's free arc, tangentially** —
+**The transient status line rode the item band's free arc, tangentially** —
 mid radius, `LK_RADIAL_LABEL_CAP_Q8` cap, `lk_text_draw_styled` with an angle,
-through `lk_status_band_pen` (`src/radial.c`), the sector labels' own
-machinery. The media time is the exception: it is upright (angle 0) at
+through the retired `lk_status_band_pen` (`src/radial.c`), the sector labels'
+own machinery. The media time is the exception: it is upright (angle 0) at
 (`CX`, `CY + 50`), never through this pen. The angle
 is per screen because the band's occupants differ, and it is exposed for the gates
 (`lk_status_arc_bam`) rather than re-derived by them:
@@ -1054,8 +1070,9 @@ instead of trusting it; HIGH means the top bezel, where back lives now that
 long-press no longer navigates (2026-11-06).
 
 **THE ONE TIME STRING: elapsed/total `X:XX/X:XX`, at (120, 170) upright, on
-every screen.** The persistent line is the currently-playing time — elapsed
-`MM:SS` `/` total `MM:SS`, with NO spaces, drawn by `lk_layer_ind`
+every screen.** In the retired C composition the persistent line was the
+currently-playing time — elapsed
+`MM:SS` `/` total `MM:SS`, with NO spaces, drawn by the retired `lk_layer_ind`
 (`src/components/chrome.c`) directly at (`CX`, `CY + 50`) = (120, 170), angle 0,
 11 px, CENTRE, TEXT token — the same pen, em and align on HOME, PLAYING and
 every other screen. It never goes through `lk_status_band_pen`: no polar
@@ -1073,8 +1090,8 @@ clock is gone from the draw path; the tick still drives the medallion and the
 transient timers), and PLAYING's second copy in the bottom-right lobe
 (`lk_playing_text_time` in `src/screens/playing/page.c`: `m:ss / m:ss` on a
 translucent tab, label-small, LEFT, at (136,216)) — deleted, not moved, because
-the band string carries the identical elapsed/total and `lk_playing_draw` calls
-`lk_layer_ind`. There is no seek-% or progress-bar time row anywhere in
+the band string carried the identical elapsed/total and the retired
+`lk_playing_draw` called the retired `lk_layer_ind`. There is no seek-% or progress-bar time row anywhere in
 `src/screens/`: the seek itself is the row's declared arc
 (`LK_ARC_SEEK` on PLAYING), which is a ring, not a string. **11 px is the
 time's own row:** no type step is 11 (the steps are 9/12/13/16/22), so it stays
@@ -1168,10 +1185,11 @@ room for it.
   hint's dim 128 is a WEIGHT, not a fourth colour — the same rule the bezel's
   unselected ticks already use.)
 
-**The band's seam is the flush at the end of `lk_layer_ind`.** Every shape above
-is a sketch op, so closing the segment there executes them exactly where the
-canvas calls they replaced executed: after the status line, after the face and
-the scrim, before the frame is quantised. That is why the six screens' frames are
+**In the retired C composition the band's seam was the flush at the end of
+`lk_layer_ind`.** Every shape above was a sketch op, so closing the segment
+there executed them exactly where the canvas calls they replaced executed:
+after the status line, after the face and the scrim, before the frame was
+quantised. That is why the six screens' frames are
 byte-identical across the hoist, and why it is a seam rather than housekeeping —
 the sketch header says the flush is the caller's, and the band is the caller here.
 A band with nothing to draw (no declared arc, an unknown battery, no charging, no
@@ -1223,13 +1241,14 @@ step where pixels are MEANT to move, and it says which and why.
 1. **The table, over the existing functions.** The five hooks pointed at the
    then-existing draw functions (`home_ring_face`, `lk_browse_draw`, …);
    those C pages are retired now (the shipped frame is the AS World runtime).
-   `lk_layer_*` keep their bodies and read the table instead of switching. No
+   The retired `lk_layer_*` kept their bodies and read the table instead of switching. No
    pixel may move; this step only replaces the *decisions*. (It landed with the
    table emitted from a JSON declaration; the rows are C now — see "Why the table
    is C and not generated" — and the rows themselves are unmoved.)
 2. **Hoist the layout (history: its first home was `layout.c` under `screens/`).**
-   Move wash, cover, scrim, bezel and status band into the shared chrome
-   (`components/chrome.c`) and delete them from `lk_draw` and `lk_layer_ind`.
+   Historically, wash, cover, scrim, bezel and status band moved into the
+   retired shared chrome (`components/chrome.c`) and were deleted from
+   `lk_draw` and the retired `lk_layer_ind`.
    Still byte-identical. The bodies travelled verbatim and the ORDER did not
    travel with them — `lk_draw` still sequenced the passes, because the page
    hooks run between them and the scrim's position is an interaction decision —
@@ -1253,9 +1272,10 @@ step where pixels are MEANT to move, and it says which and why.
    value each row carries and the code it was read from); every frame hash is
    unmoved, which is what proves it was a declaration. The wiring half is the
    one that MOVES PIXELS, BY DESIGN: the phantom volume arc that four screens
-   paint because `param` starts at `c->volume` and is guarded only by `param > 0`
-   (`src/components/chrome.c`, `lk_layer_ind`) goes out with it, so the frames it
-   touched are re-baselined in the same change that names that reason — never to
+   paint because `param` started at `c->volume` and was guarded only by
+   `param > 0` (the retired `src/components/chrome.c`, `lk_layer_ind`) went out
+   with it, so the frames it touched were re-baselined in the same change that
+   named that reason — never to
    make a red run green. Do not re-baseline a frame while landing a declaration.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
    the page instead. This is where the interaction bugs die: the arc follows
@@ -1323,8 +1343,9 @@ what moved. `LEAFOS_DESIGN_GOLDENS` is the one switch that excuses them. It is
 **opt-in**: unset, empty, or any value outside `1,true,yes,on` is the enforced
 behaviour — exactly what every gate did before the switch existed — and the
 tokens are the same in all five C test binaries and in `tests/leafos.test.mjs`.
-Nothing was deleted to make room for it: each pin moved to where its runner can
-count a skip, and every property beside it stays where it was.
+Nothing was deleted to make room for it when it landed: each pin moved to where
+its runner could count a skip, and every property beside it stayed where it
+was. The radial and band rows it later excused went with the C-page layer.
 
 **How a skip is made visible (the part the first attempt got wrong).** Both
 runners have a skip primitive of their own, and both of them COUNT it:
@@ -1360,10 +1381,6 @@ hand-kept list.
 | ″ | bound PLAYING / PAUSED frames | `tests/test_core.c:1656`, `:1668` |
 | `frame-golden-home-clock` | HOME + clock frame | `tests/test_frame_golden.c:342` |
 | `frame-golden-playing-refusal` | PLAYING + refusal frame | `tests/test_frame_golden.c:343` |
-| `radial-cover-hub` | the medallion rim's exact r 89..90 geometry | `tests/test_radial.c:1287` |
-| `radial-armed-flash-golden` | armed-flash frame | `tests/test_radial.c:1822` |
-| `radial-shadow-off-golden` | five polar label frames | `tests/test_radial.c:2699` |
-| `status-band-label-pin` | HOME composed with the six sector words | `tests/test_layers.c:625` |
 | `pack-no-mount-golden` | unmounted BROWSE + PLAYING frames | `tests/test_pack_bind.c:106`, `:107` |
 | `pack-medallion`, `pack-medallion-fallback` | the decoded medallion frames | `tests/test_pack_bind.c:1008`, `:1095` |
 | `pack-mounted-frames` | a mounted pack's BROWSE + PLAYING frames | `tests/test_pack_bind.c:1218`, `:1219` |
@@ -1377,8 +1394,8 @@ hand-kept list.
 
 These rows carry no `SKIP_RETURN_CODE` and never read the variable, and where a
 pin shared a binary with them the binary was split in two (`core-gate` vs
-`golden-frames-core`, `status-band-placement` vs `status-band-label-pin`)
-rather than excusing the whole file:
+`golden-frames-core`, `status-band-placement` vs the now-retired
+`status-band-label-pin`) rather than excusing the whole file:
 
 - wasm determinism — `tests/release/leafos-wasm.test.mjs`: one input log, the
   same frame and work counters native and wasm, with a negative control; runs
@@ -1390,8 +1407,9 @@ rather than excusing the whole file:
   own gate step;
 - pack integrity — `pack-mount`, `pack-refusals`, `pack-tiles`,
   `pack-tile-fallback`, `pack-reach`, `pack-remount` (`tests/test_pack_bind.c`);
-- the work counts — `radial-budget`, `radial-scroll-budget`, and the scroll
-  rows' tick counts (`tests/test_radial.c`);
+- the work counts — the retired `radial-budget`, `radial-scroll-budget`, and
+  the scroll rows' tick counts (`tests/test_radial.c`) were correctness rows in
+  the C renderer, not design pins;
 - the glyph pins — `TEXT_GOLDEN_HASH`, `RASTER_FRAME`, `RASTER_SHADOW_FRAME`,
   and the `text-run-*` / `text-raster-*` / `text-shadow-*` rows: they pin a
   component's own output, which a composition change does not move;

@@ -7,22 +7,91 @@
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
-import { rgb565 } from "../wire";
 import { SketchPage } from "./interface";
-import { BAM16, Colour565, bam16, u8Wrap, i32FromU16 } from "../types";
+import { Angle, deg } from "../types";
+import { RingSector, RingActions, RingComponent, RingStyle } from "./ring";
+import { Motion, MOTION_SMOOTH } from "../motion";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
 LABEL[0] = 0x4b;
 LABEL[1] = 0x49;
 LABEL[2] = 0x4e;
 
-export class HomePage implements SketchPage {
-    draw(g: Graphics, world: World, tick: i32): void {
-        g.background(g.color(world.token(1, 0), world.token(1, 1), world.token(1, 2), 255));
+/* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
+ * `id` names the hit sector; `target` is where a tap leads (empty = stay);
+ * `gestures` names the behaviours this sector can bind. Change here, then run
+ * node tools/sync-page-rings.mjs and regenerate Kestrel. */
+export const RING: RingSector[] = [
+  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
+  { id: "browse", degrees: 60, target: "browse", gestures: ["tap", "motion"] },
+  { id: "play", degrees: 120, target: "play", gestures: ["tap", "hold"] },
+  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
+  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
+  { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"] }
+];
 
-        // One full turn per 30 Hz presentation: the runtime refuses odd ticks.
-        const angle: BAM16 = bam16((i32FromU16(world.frameCount) + 1) * 2184);
-        const ink: Colour565 = rgb565(u8Wrap(world.token(0, 0)), u8Wrap(world.token(0, 1)), u8Wrap(world.token(0, 2)));
-        g.text(LABEL, 120, 120, 96, LABEL.length, angle, ink);
+/* The band is a style, not a second geometry table: the arcs come from RING.
+ * Colours come from World ink slots, never from a packed pixel word. */
+const HOME_RING_STYLE: RingStyle = {
+  centerX: 120, centerY: 120,
+  innerRadius: 104, outerRadius: 116, weight: 3,
+  inkSlot: 0
+};
+
+/* HOME's bound state. The ring component calls these instead of the page
+ * switching on sector indices; changing a RING row changes which function
+ * runs without touching the router. */
+class HomeActions extends RingActions {
+    taps: i32 = 0;
+
+    tap(id: string, index: i32): void { this.taps++; }
+    hold(id: string, index: i32): void { this.taps += 2; }
+    motion(steps: i32): void { this.taps += steps; }
+    /* The settings sector's target: "@bump" runs this instead of navigating. */
+    run(name: string, id: string, index: i32): void {
+      if (name == "bump") this.taps += 7;
     }
+}
+
+export class HomePage implements SketchPage {
+    private actions: HomeActions = new HomeActions();
+    private ring: RingComponent = new RingComponent(RING, this.actions);
+    private motion: Motion = new Motion(1);
+
+    draw(g: Graphics, world: World, tick: i32): void {
+        const bg = world.bg;
+        g.background(g.color(bg.r, bg.g, bg.b, 255));
+
+        // The ring is DRAWN from this page's own declaration: each arc runs
+        // between the midpoints of neighbouring declared angles, so a change
+        // to RING moves both the picture and the tap sectors together.
+        this.ring.draw(g, world, RING, HOME_RING_STYLE);
+
+        // Twelve degrees per 30 Hz presentation: the runtime refuses odd ticks.
+        // deg(12) is the loop's historical 2184-unit step; multiplying the step
+        // keeps those exact angle bytes (deg of the running total would round up).
+        /* The TICK ARGUMENT is the clock: the record carries no frame count,
+         * and the runtime already refuses odd and repeated ticks. */
+        const angle: Angle = (deg(1) * (tick + 1)) & 0xffff;
+        g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
+
+        /* A visible SMOOTH effect: the bound action retargets a Q16 tween
+         * sampled through the nautilus shim. It is page state, not a device
+         * fact, and it interpolates between frames instead of jumping. */
+        this.motion.tick();
+        g.fill(world.fg);
+        g.rect(8, 8, ((this.motion.sample(0) >> 16) & 127) + 1, 4);
+    }
+
+    private retarget(): void {
+        const target = (this.actions.taps & 15) * 4096;
+        this.motion.to(0, this.motion.sample(0), target, 12, MOTION_SMOOTH);
+    }
+
+    onHit(kind: i32, sector: i32, action: i32, target: i32): void {
+        this.ring.hit(kind, sector);
+        this.retarget();
+    }
+    onHold(sector: i32): void { this.ring.hit(4, sector); this.retarget(); }
+    onScroll(steps: i32): void { this.ring.scroll(steps); this.retarget(); }
 }

@@ -501,17 +501,18 @@ typedef struct {            /* 12 B, alignment 2, static-asserted */
 cannot paint — the record's `colour` is a `LK_TOKEN_*` slot) skips the pass
 entirely — not "neutralises" it — so the frame is the frame the glyphs alone
 produce. `text-shadow-offset` pins that against the
-pre-shadow `text-raster-golden` hash, and `radial-shadow-off-golden` pins the
-five polar frames.
+pre-shadow `text-raster-golden` hash; the retired `radial-shadow-off-golden`
+gate pinned the five polar frames of the C renderer.
 
-Entry points:
+Entry points (the two `lk_radial_shadow*` C entry points belonged to the
+retired C renderer; the wasm mirrors below are the surviving host API):
 
 ```
 lk_text_draw_shadowed(c, x, y, str, len, em_px, angle_bam16, color,
                       const lk_text_style_t *st,
                       const lk_text_shadow_t *shadow)   -> int runs DRAWN
-lk_radial_shadow(lk_radial_t *r, const lk_text_shadow_t *sh)   -> void (NULL clears)
-lk_radial_shadow_get(const lk_radial_t *r, lk_text_shadow_t *out) -> int
+lk_radial_shadow(lk_radial_t *r, const lk_text_shadow_t *sh)   -> void (NULL clears)  [retired]
+lk_radial_shadow_get(const lk_radial_t *r, lk_text_shadow_t *out) -> int  [retired]
 ```
 
 wasm mirror (scalars only, never a struct):
@@ -528,8 +529,9 @@ lk_wasm_radial_shadow_get(field)                            -> value / -1 unknow
 ```
 
 The text shadow is a record the bridge holds (set once, used by the next draw);
-the radial shadow is written into the RENDERER's own `lk_radial_t.shadow`, so the
-ring and the wire cannot disagree. Readback field order: 0 enable, 1 angle_bam16,
+radial shadows were written into the retired renderer's `lk_radial_t.shadow`,
+while `lk_wasm_radial_shadow_*` now writes the core's ring-shadow record.
+Readback field order: 0 enable, 1 angle_bam16,
 2 distance_q8, 3 blur_q8, 4 grow_q8, 5 opacity, 6 colour. **Ranges are
 refusals, not truncations**, and a refusal leaves the previous record armed.
 
@@ -540,10 +542,10 @@ per shape, and shipping them as "shadow" would be a different feature wearing
 its name. A shadow colour IS reachable today: the Look page can make any of the
 three system colours any colour, and the shadow indexes that row.
 
-The hub label and the index-mode glyph on the ring are deliberately NOT
-shadowed: the hub is the quiet band (RADIAL_OS.md §3), and a shadow under a
-56 px initial would be a second visual weight in the one place that must not
-have one.
+In the retired C renderer the hub label and the index-mode glyph on the ring
+were deliberately NOT shadowed: the hub is the quiet band (RADIAL_OS.md §3), and
+a shadow under a 56 px initial would be a second visual weight in the one place
+that must not have one.
 
 **The style never crosses the ABI as a struct.** `lk_wasm_text_layout_styled`
 takes four scalars — `tracking_q8, word_q8, align, flags` — and the bridge

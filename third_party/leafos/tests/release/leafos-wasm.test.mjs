@@ -1,9 +1,26 @@
 // tests/release/leafos-wasm.test.mjs — D5 determinism, release-only.
 //
-// Two checks: one input log and tick count produce the same frame hash and
-// work counters on native and wasm, and a deliberately perturbed native build
-// MUST break that comparison so it cannot pass by comparing a buffer to itself.
-// The numbers are differential — no frame value is written down here.
+// THE NATIVE-VS-WASM FRAME ROW IS RETIRED HERE, AND THIS IS WHY. It compared
+// `leafos-core-tests --gate vectors` against this wasm module over one input
+// log. src/draw.c paints nothing unless LEAFOS_HOST_FRAME_PROOF is defined,
+// nothing defines it (the seam's frame_proof.c was retired with the C pages),
+// so BOTH sides hashed the same 57,600 zero bytes for all ten scenes —
+// measured, `frame=0xe64d5c93f6cd3725 dirty_lines=0 gfx_ops=0 touched_pixels=0`
+// — and the comparison passed on two empty buffers. Its LK_CD_PERTURB control
+// had no subject for the same reason: lk_cd_draw is reachable only from the
+// retired centre composer, and the AS pages draw no disc. A native-vs-wasm
+// FRAME row cannot be revived without a native renderer, and re-instating one
+// is not a test change.
+//
+// Pixel determinism still has rows that have a subject, and they are named
+// here so nobody has to guess: tests/leafos.test.mjs `text-raster-determinism`
+// (one draw native and the same draw in wasm hash to one pinned frame) and
+// `text-run-parity` (the run array), plus tests/leafos-replay-export.test.mjs
+// (one op segment through lk_wasm_replay_ops twice is the same frame hash, and
+// a size-1 text_run's own ink lands in the pixels). What THIS file owns is
+// determinism of the shipped ARTEFACT over a real op segment: the same segment
+// twice, and a perturbed segment that must move the frame — the negative
+// control, so this row cannot go vacuous the way the retired one did.
 //
 // Source ↔ artefact checks (byte drift, ABI surface) live in
 // tests/artifact/leafos-wasm.test.mjs, a path-filtered PUSH lane. Running them
@@ -13,9 +30,9 @@
 // Neither file freezes a picture: the UI is being rebuilt around op streams,
 // and a number that says "the picture looked like this in November" would
 // freeze the design. D5 in docs/LEAFOS.md is the contract this file enforces.
-// It lives in tests/release/ so `tests/*.test.mjs` does not pick it up: no
-// native runner or pin ceremony for an ordinary UI edit. release.yml runs it
-// explicitly, with LEAFOS_WASM_CLANG set by that job's compiler step.
+// It lives in tests/release/ so `tests/*.test.mjs` does not pick it up, and
+// release.yml runs it explicitly, with LEAFOS_WASM_CLANG set by that job's
+// compiler step.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -28,65 +45,20 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const committedWasm = join(root, 'dist', 'leafos-core.wasm');
 const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
 const WASM_CLANG = process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG;
-const isCI = Boolean(process.env.CI);
 
 // Event types — the lk_evtype vocabulary (leafos_core_events.h).
-const EV = { ROTATE: 1, TAP: 2, LONGPRESS: 3, SWIPE: 4, TICK_HOLD: 5, WHEEL_POS: 6 };
-const SWIPE_FLICK = 1;
-
-function unwrapSeq(raw, range = 96) {
-	const deltas = [];
-	let prev = 0;
-	let ready = false;
-	for (const cur of raw) {
-		if (!ready) {
-			prev = cur;
-			ready = true;
-			deltas.push(0);
-			continue;
-		}
-		let d = cur - prev;
-		while (d > range / 2) d -= range;
-		while (d < -(range / 2)) d += range;
-		deltas.push(d);
-		prev = cur;
-	}
-	return deltas;
-}
-
-const idle = (n) => Array.from({ length: n }, () => null);
-const ev = (type, a = 0, b = 0, c = 0) => ({ type, a, b, c });
-
-const CORE_LOGS = {
-	boot: idle(1),
-	idle_60: idle(60),
-	rotate_cw: Array.from({ length: 8 }, () => ev(EV.ROTATE, 12)),
-	rotate_seam: unwrapSeq([90, 95, 2, 10, 95]).map((d) => ev(EV.ROTATE, d)),
-	tap_toggle: [ev(EV.TAP, 0), ...idle(5), ev(EV.TAP, 0), ...idle(5)],
-	to_library: [ev(EV.TAP, 1), ...idle(40)],
-	nowplay: [ev(EV.TAP, 1), ...idle(35), ev(EV.TAP, 1), ...idle(40)]
-};
-
-const CD_CONFIGS = {
-	cd_hover: { enable: 1, step: 65536, light: 8192, gain: 128, flags: 0x17, seed: 42, ticks: 10 },
-	cd_spin: { enable: 1, step: 1820, light: 8192, gain: 128, flags: 0x1b, seed: 7, ticks: 30 }
-};
-const CD_NAMES = Object.keys(CD_CONFIGS);
-
-function runCD(wasm, name) {
-	const cd = CD_CONFIGS[name];
-	assert.ok(cd, `unknown CD scene ${name}`);
-	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	wasm.lk_wasm_menu_polar(0);
-	assert.equal(wasm.lk_wasm_screen_req(2), 0, 'NOWPLAY requested');
-	wasm.lk_wasm_cd_config(cd.enable, cd.step, cd.light, cd.gain, cd.flags, cd.seed);
-	wasm.lk_wasm_event(EV.LONGPRESS, 16384, 100, 0);
-	wasm.lk_wasm_tick();
-	for (let i = 0; i < cd.ticks; i++) wasm.lk_wasm_tick();
-}
+const EV = { ROTATE: 1 };
 
 function loadWasm(wasmPath) {
 	return new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmPath)), {}).exports;
+}
+
+// A core and nothing else: lk_wasm_init carves the static arena, so two of
+// these in one process are two independent cores (LEAFOS §2).
+function freshCore() {
+	const wasm = loadWasm(ensureModule());
+	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
+	return wasm;
 }
 
 function wasmHash(wasm) {
@@ -97,18 +69,88 @@ function wasmHash(wasm) {
 
 function wasmStats(wasm) {
 	return {
+		frame: wasmHash(wasm),
 		dirty_lines: wasm.lk_wasm_dirty_lines(),
 		gfx_ops: wasm.lk_wasm_gfx_ops(),
 		touched_pixels: wasm.lk_wasm_touched_pixels()
 	};
 }
 
-function runLog(wasm, log) {
-	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	for (const step of log) {
-		if (step !== null) wasm.lk_wasm_event(step.type, step.a, step.b, step.c);
-		wasm.lk_wasm_tick();
+// ── The segment replayed below, and where its bytes come from ─────────────
+// tests/fixtures/as-wire-emit.golden.json is the committed AS front-end
+// stream: tests/leafos-as-wire.test.mjs walks it, checks every segment CRC and
+// pins every byte against a fresh capture. Reusing it means this row replays
+// bytes another lane proves are the shipped writer's, instead of a blob
+// invented here. Its frames carry real draws (clear, fill_rect, circle,
+// polygon, text_run), so a replay that paints nothing is a finding.
+const GOLDEN = join(root, 'tests', 'fixtures', 'as-wire-emit.golden.json');
+// KDP v4 header: version, frame_seq, chunk index, chunk count, flags, reserved.
+const HEADER_BYTES = 6;
+// The stream's first frame opens with `clear` (0x01) and its 2-byte RGB565
+// colour rides at HEADER_BYTES + 1. That is the byte the negative control
+// moves: it changes the ink of every pixel without moving one op or one pixel
+// count.
+const FIRST_OP_CLEAR = 0x01;
+const CLEAR_COLOUR_OFF = HEADER_BYTES + 1;
+
+/* CRC-16/CCITT-FALSE over a frame's ops, and the end_frame seal that carries
+ * it (gyrfalcon ops_wire.h). Recomputed after a perturbation so the door still
+ * ACCEPTS the altered frame: a refusal would prove nothing about determinism. */
+function crc16(bytes, start, count) {
+	let sum = 0xffff;
+	for (let i = 0; i < count; i++) {
+		sum ^= bytes[start + i] << 8;
+		for (let bit = 0; bit < 8; bit++) {
+			sum = (sum & 0x8000) !== 0 ? ((sum << 1) ^ 0x1021) & 0xffff : (sum << 1) & 0xffff;
+		}
 	}
+	return sum;
+}
+
+function seal(frame) {
+	const out = Uint8Array.from(frame);
+	const crc = crc16(out, HEADER_BYTES, out.length - HEADER_BYTES - 3);
+	out[out.length - 2] = crc & 0xff;
+	out[out.length - 1] = (crc >> 8) & 0xff;
+	return out;
+}
+
+/* [u16 segment length][wire frame] per segment — the framing
+ * lk_wasm_replay_ops reads (leafos_wasm.h). The golden stores each frame
+ * WITHOUT its length prefix, which is the only thing added here. */
+function reframe(frames) {
+	const parts = [];
+	for (const frame of frames) {
+		const head = Buffer.alloc(2);
+		head.writeUInt16LE(frame.length, 0);
+		parts.push(head, Buffer.from(frame));
+	}
+	return Buffer.concat(parts);
+}
+
+/* `clearColour` is the negative control: undefined replays the committed
+ * stream, any number repaints the whole panel in that RGB565 word first. */
+function segment(clearColour) {
+	const golden = JSON.parse(readFileSync(GOLDEN, 'utf8'));
+	const frames = golden.graphics.frames.map((hex) => Uint8Array.from(Buffer.from(hex, 'hex')));
+	assert.ok(frames.length > 0, 'the golden carries at least one segment');
+	if (clearColour !== undefined) {
+		assert.equal(frames[0][HEADER_BYTES], FIRST_OP_CLEAR, 'the first frame opens by clearing');
+		frames[0][CLEAR_COLOUR_OFF] = clearColour & 0xff;
+		frames[0][CLEAR_COLOUR_OFF + 1] = (clearColour >> 8) & 0xff;
+		frames[0] = seal(frames[0]);
+	}
+	return reframe(frames);
+}
+
+// The stream goes into the module's own linear memory above the core's state
+// and the door names the byte range; nothing is copied into the core.
+function replaySegment(wasm, bytes) {
+	const ptr = wasm.lk_wasm_heap_base() >>> 0;
+	assert.ok(ptr > 0, 'the heap base is a usable linear-memory offset');
+	if (ptr + bytes.length > wasm.memory.buffer.byteLength) wasm.memory.grow(1);
+	new Uint8Array(wasm.memory.buffer).set(bytes, ptr);
+	assert.equal(wasm.lk_wasm_replay_ops(ptr, bytes.length), 0, 'the replay door accepted the segment');
 }
 
 function runSaveRoundtrip(wasm) {
@@ -154,115 +196,61 @@ function ensureModule() {
 	return wasmPath;
 }
 
-// One differential determinism check, with a negative control.
-function missingTool(name) {
-	try {
-		execFileSync(name, ['--version'], { stdio: 'ignore' });
-		return false;
-	} catch {
-		return true;
-	}
-}
+/* The artefact's determinism, with teeth on both sides. (a) One op segment
+ * replayed twice on one core, and once on a second core, must give the same
+ * frame and the same work counters — two cores in one process sharing state
+ * would break this. (b) The frame before any replay must DIFFER from the one
+ * after it: a replay that leaves the empty frame is exactly the vacuous
+ * comparison this row replaced, and it fails here by name. (c) The perturbed
+ * segment must move the frame while executing the same ops over the same
+ * pixels, so the difference is ink and not a counter. */
+test('wasm determinism: one op segment twice, and a perturbed segment that moves the frame', () => {
+	const bytes = segment();
 
-// cmake + a C compiler are enough; gcc is what the release job installs. The
-// native build uses CMake's default compiler, so checking for `clang` here
-// would demand a toolchain the build never asks for.
-const nativeMissing = missingTool('cmake') || missingTool('gcc');
-const CORE_TARGET = 'leafos-core-tests';
+	const wasm = freshCore();
+	const beforeAnyOp = wasmStats(wasm);
+	replaySegment(wasm, bytes);
+	const first = wasmStats(wasm);
+	assert.notEqual(
+		first.frame,
+		beforeAnyOp.frame,
+		'the segment must paint: a replay that leaves the pre-op frame is the vacuous comparison the retired native row made'
+	);
+	assert.ok(first.gfx_ops > 0, `the replay executed ops, got ${first.gfx_ops}`);
+	assert.ok(first.touched_pixels > 0, `the replay touched pixels, got ${first.touched_pixels}`);
+	assert.ok(first.dirty_lines > 0, `the replay dirtied lines, got ${first.dirty_lines}`);
 
-function buildNative(srcDir, buildDir, target) {
-	execFileSync('cmake', ['-S', srcDir, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release'], {
-		stdio: 'inherit'
-	});
-	execFileSync('cmake', ['--build', buildDir, '--target', target, '-j'], { stdio: 'inherit' });
-}
+	replaySegment(wasm, bytes);
+	assert.deepEqual(wasmStats(wasm), first, 'the same segment replayed twice must give the same frame and counters');
 
-function parseRunner(out, prefix) {
-	const scenes = {};
-	for (const line of out.split('\n')) {
-		const m = line.match(
-			new RegExp(`^${prefix} (\\S+) frame=(0x[0-9a-f]+) dirty_lines=(\\d+) gfx_ops=(\\d+) touched_pixels=(\\d+)$`)
-		);
-		if (!m) continue;
-		scenes[m[1]] = {
-			frame: m[2],
-			dirty_lines: Number(m[3]),
-			gfx_ops: Number(m[4]),
-			touched_pixels: Number(m[5])
-		};
-	}
-	return scenes;
-}
+	const secondCore = freshCore();
+	replaySegment(secondCore, bytes);
+	assert.deepEqual(wasmStats(secondCore), first, 'a second core replayed the same segment must agree');
 
-if (nativeMissing) {
-	const reason = 'cmake and a C compiler are required for the native-vs-wasm comparison';
-	if (isCI) {
-		test('native-vs-wasm determinism (CI requires the C toolchain)', () => {
-			assert.fail(`${reason} — under CI=true this gate must fail, never skip (LEAFOS §8 F16)`);
-		});
-	} else {
-		test(`native-vs-wasm determinism (skipped: ${reason})`, { skip: reason }, () => {});
-	}
-} else {
-	const leafosBuild = join(root, 'build');
-	// --gate vectors prints the ten SCENE lines only. The runner's default mode
-	// also runs the ten known-red correctness rows and exits 1 on them — those
-	// belong to the host gate, not to this differential comparison.
-	const nativeRunner = (env) => {
-		buildNative(root, leafosBuild, CORE_TARGET);
-		return parseRunner(
-			execFileSync(join(leafosBuild, CORE_TARGET), ['--gate', 'vectors'], {
-				encoding: 'utf8',
-				env: env ?? process.env
-			}),
-			'SCENE'
-		);
-	};
+	const perturbedCore = freshCore();
+	replaySegment(perturbedCore, segment(0x0000));
+	const perturbed = wasmStats(perturbedCore);
+	assert.notEqual(perturbed.frame, first.frame, 'a perturbed segment must move the frame');
+	assert.notEqual(perturbed.frame, beforeAnyOp.frame, 'a perturbed segment must paint something of its own');
+	assert.equal(perturbed.gfx_ops, first.gfx_ops, 'the perturbed segment executes the same ops');
+	assert.equal(
+		perturbed.touched_pixels,
+		first.touched_pixels,
+		'the perturbed segment touches the same pixels, so the frame difference is the ink'
+	);
 
-	test('native-vs-wasm determinism (same input log, byte-identical frames)', () => {
-		const wasm = loadWasm(ensureModule());
-		const native = nativeRunner();
-		assert.equal(Object.keys(native).length, 10, 'native core runner must emit all 10 scenes');
+	console.log(
+		`WASM_DETERMINISM ok=1 empty=${beforeAnyOp.frame} frame=${first.frame} ` +
+			`perturbed=${perturbed.frame} dirty_lines=${first.dirty_lines} ` +
+			`gfx_ops=${first.gfx_ops} touched_pixels=${first.touched_pixels}`
+	);
+});
 
-		for (const name of Object.keys(native)) {
-			if (CD_NAMES.includes(name)) {
-				runCD(wasm, name);
-			} else if (name === 'save_roundtrip') {
-				assert.equal(runSaveRoundtrip(wasm), true, 'save/load must restore the frame');
-			} else {
-				runLog(wasm, CORE_LOGS[name]);
-			}
-			assert.equal(wasmHash(wasm), native[name].frame, `${name}: wasm hash == native hash`);
-			const stats = wasmStats(wasm);
-			for (const key of ['dirty_lines', 'gfx_ops', 'touched_pixels']) {
-				assert.equal(stats[key], native[name][key], `${name}: wasm ${key} == native ${key}`);
-			}
-		}
-	});
-
-	test('determinism has teeth: a perturbed native build breaks the comparison', () => {
-		// LK_CD_PERTURB=1 shifts the Bruton input 1nm in c_cd_disc (one build
-		// only). If the comparison above passed vacuously this control fails.
-		const normal = nativeRunner();
-		const perturbed = nativeRunner({ ...process.env, LK_CD_PERTURB: '1' });
-		assert.equal(Object.keys(perturbed).length, 10, 'perturbed runner must emit all 10 scenes');
-
-		let differed = 0;
-		for (const name of Object.keys(normal)) {
-			if (CD_NAMES.includes(name)) {
-				assert.notEqual(perturbed[name].frame, normal[name].frame, `${name}: perturbation must be visible`);
-				differed++;
-			} else {
-				assert.equal(perturbed[name].frame, normal[name].frame, `${name}: non-CD scenes must be invariant`);
-			}
-		}
-		assert.equal(differed, CD_NAMES.length, `${CD_NAMES.join(' and ')} must differ under perturbation`);
-
-		const wasm = loadWasm(ensureModule());
-		for (const name of CD_NAMES) {
-			runCD(wasm, name);
-			assert.equal(wasmHash(wasm), normal[name].frame, `${name}: wasm == normal native`);
-			assert.notEqual(wasmHash(wasm), perturbed[name].frame, `${name}: wasm != perturbed native`);
-		}
-	});
-}
+/* OPEN: this row's equality is about the BLOB, not the picture. Nothing paints
+ * the panel on this path, so both hashes are the empty frame's and the forty
+ * ticks in between move no pixel — a save that wrote nothing would still pass.
+ * It is left as it is, deliberately, rather than widened here: the pixel claim
+ * belongs to the replay row above. */
+test('save_roundtrip: a saved blob loads back and the frame hash is unchanged', () => {
+	assert.equal(runSaveRoundtrip(freshCore()), true, 'save/load must restore the frame');
+});

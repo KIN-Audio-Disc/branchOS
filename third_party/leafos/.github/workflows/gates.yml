@@ -55,6 +55,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # THIS LANE DELIBERATELY DOES NOT USE .github/actions/toolchain, and the
+      # reason is the job's whole point: no C toolchain, no submodule, no emsdk,
+      # five minutes. The action's decoder install reads
+      # third_party/kin-engines, which this job never checks out, so calling it
+      # here would fail on a file that is not in the workspace — and paying for
+      # apt plus emsdk to run two node tests would make the cheap lane expensive.
+      # It is a node pin, not a toolchain: keep it a node pin.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -92,20 +99,20 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
           git submodule update --init --recursive --depth=1
-      - name: Install cmake, ninja, clang, lld, node
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build build-essential clang lld
-      - uses: actions/setup-node@v4
+      # ONE toolchain definition for every lane: .github/actions/toolchain. This
+      # job used to carry its own apt list, node pin, `npm ci` and a decoder
+      # install that omitted --break-system-packages — four chances to drift from
+      # the release lane, and the release lane is the copy that lost asc and
+      # Pillow. Node 22 is passed because this lane deliberately pins it, and emsdk
+      # is turned OFF: this lane has never installed it — its wasm32 clang is the
+      # distro clang/lld the action installs, found by the capability probe below —
+      # and setup-emsdk is a whole-toolchain download. That is a minute or two on
+      # every push to buy a compiler this lane does not use. Uniformity is worth a
+      # lot; it is not worth slowing the lane that runs most often.
+      - uses: ./.github/actions/toolchain
         with:
           node-version: "22"
-      - name: Install the dev toolchain (asc for the AS parity row)
-        # The lockfile is committed: `npm ci` is the same install a desk gets.
-        # The parity test compiles as/entry.ts with the local asc and needs no
-        # network at test time; without this step the host gate would fail on a
-        # clean checkout for an install reason, not code.
-        run: npm ci
+          emsdk: "false"
       - name: The submodule is at the recorded pin, not ahead of it
         # A `+` prefix means the checkout is ahead of what this repo records
         # (a pin nobody committed); `-` means uninitialised. Both are failures:
@@ -116,16 +123,15 @@ jobs:
             echo "::error::submodule is not at the recorded commit"
             exit 1
           fi
-      - name: Install the packer's declared Python decoder
-        run: python3 -m pip install -r third_party/kin-engines/pica/tools/picapack/requirements.txt
       - name: Locate a wasm32-capable clang for the replay-export row
         # The host gate's node suite is not wasm-free:
         # leafos-replay-export.test.mjs builds a module with
         # scripts/build-leafos-wasm.mjs, whose default was the macOS-only
         # /opt/homebrew/bin/wasm32-clang. Give the runner an explicit
         # compiler; the build script probes wasm32 before using it.
-        # No emsdk and no pin ceremony here — byte provenance stays in the
-        # dedicated wasm-artifact and release lanes.
+        # The compiler itself comes from the shared toolchain action (clang plus
+        # lld); this step only chooses one and exports it. Byte provenance is
+        # still not this lane's job — that stays in wasm-artifact and release.
         run: |
           if command -v wasm32-clang >/dev/null 2>&1; then
             CLANG="$(command -v wasm32-clang)"

@@ -3,6 +3,14 @@ build/
 *.o
 *.a
 
+# local package-manager install artefacts (never part of a release commit)
+node_modules/
+pnpm-lock.yaml
+
 # clangd index cache (1.7 MB of derived data, regenerated on demand)
 .cache/
 
+
+# Python bytecode from the generators (derived, never committed)
+__pycache__/
+*.pyc

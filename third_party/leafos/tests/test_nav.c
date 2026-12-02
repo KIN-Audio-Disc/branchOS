@@ -1,0 +1,307 @@
+/* test_nav.c — the generated page/link table as consumed by the C router.
+ *
+ * The pinned tables name the pages and the target of every action link;
+ * kestrel_resolve still classifies the finger and kestrel_stack still owns
+ * the back history. This gate proves the C side reads those tables instead
+ * of keeping a second count or a second back rule.
+ *
+ * Usage: leafos-nav-tests --gate nav-generated-table. Exit non-zero on any
+ * failure. No heap, no float, no platform headers.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "leafos_core.h"
+#include "kestrel/kestrel.h"
+#include "views.h"
+
+static uint8_t g_arena[LK_CORE_ARENA_BYTES];
+static int g_failures = 0;
+
+#define CHECK(cond, msg)                                                       \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      printf("CHECK FAILED: %s\n", (msg));                                     \
+      g_failures++;                                                            \
+    }                                                                          \
+  } while (0)
+
+/* The PLAYING spoke band's top wedge radius, as used by the core and liked
+ * input tests (their 100 px tap); 0 BAM is kestrel's 12 o'clock. */
+#define NAV_TOP_WEDGE_RADIUS 100
+
+static int gate_nav_generated_table(void) {
+  lk_core *c;
+  int i;
+
+  CHECK((int)KESTREL_PAGE_COUNT == (int)LK_SCREEN_COUNT,
+        "generated page count equals the leafos screen count");
+  for (i = 0; i < (int)KESTREL_PAGE_COUNT; i++)
+    CHECK(kestrel_page_ids[i] == (uint8_t)i,
+          "each generated page id equals its row index");
+
+  /* Gesture bindings are generated alongside the legacy links; only the
+   * SETTINGS row that opted in carries them. */
+  CHECK(KESTREL_GESTURE_SLOTS == 3U, "three fixed gesture slots");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][0],
+               "togglePlay") == 0, "SETTINGS tap names its action");
+  CHECK(kestrel_page_ring_actions[KESTREL_SCREEN_HOME][KESTREL_SECTOR_SETTINGS][0][0] == '\0',
+        "HOME's shipped ring has no gesture binding");
+
+  for (i = 0; i < (int)KESTREL_SCREEN_COUNT; i++)
+    CHECK(kestrel_action_links[i][KESTREL_ACTION_BACK] ==
+              (uint8_t)KESTREL_LINK_POP,
+          "BACK links to POP on every generated screen");
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "LK_PROFILE_KIN_BASE accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  CHECK(c->reg.n_screens == (uint8_t)KESTREL_PAGE_COUNT,
+        "the profile's registry reports the generated page count");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_HOME, "init parks at HOME");
+
+  lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
+  CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING, "a second screen is PLAYING");
+  CHECK(lk_pointer_tap(c, 0, NAV_TOP_WEDGE_RADIUS) == 0,
+        "the PLAYING top wedge tap lands");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+        "the generated BACK link pops to HOME");
+  CHECK(lk_nav_depth(c) == 1, "the stack is back at the root");
+
+  printf("NAV_GENERATED pages=%u screens=%d n_screens=%u after_back=%d\n",
+         (unsigned)KESTREL_PAGE_COUNT, (int)LK_SCREEN_COUNT,
+         (unsigned)c->reg.n_screens, lk_screen(c));
+  return g_failures;
+}
+
+/* Phase 3a: the record lives in lk_core, and the generated links are what
+ * its HIT fields must equal. SCROLL is recorded without navigating. */
+static int gate_nav_record(void) {
+  lk_core *c;
+  kestrel_hit_t expected;
+  lk_event ev;
+  uint32_t tick_before;
+  int screen_before;
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the record gate accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  CHECK(c->nav_hit.seq == 0 && c->nav_hit.kind == 0 &&
+            c->nav_hit.sector == 0 && c->nav_hit.action == 0 &&
+            c->nav_hit.zone == 0 && c->nav_hit.target == 0 &&
+            c->nav_hit.angle_bam16 == 0 && c->nav_hit.scroll_steps == 0 &&
+            c->nav_scroll_tick == 0,
+        "the navigation record starts zeroed");
+
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME,
+                             kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
+                             (uint8_t)KESTREL_ZONE_RING);
+  CHECK(expected.kind == (uint8_t)KESTREL_HIT_SECTOR,
+        "the known angle lands on a generated ring sector");
+  CHECK(lk_pointer_tap(c,
+                       (int32_t)kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
+                       NAV_TOP_WEDGE_RADIUS) == 0,
+        "the sector tap lands");
+  CHECK(c->nav_hit.seq == 1, "the HIT advances the sequence once");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR,
+        "the HIT kind is the leafos ring-sector code");
+  CHECK(c->nav_hit.sector == expected.sector,
+        "the HIT sector is kestrel_resolve's sector");
+  CHECK(c->nav_hit.action == 0, "a sector HIT has no action id");
+  CHECK(c->nav_hit.zone == (uint8_t)KESTREL_ZONE_RING,
+        "the HIT zone is the ring");
+  CHECK(c->nav_hit.target ==
+            kestrel_page_ring_links[(uint8_t)LK_SCREEN_HOME][expected.sector],
+        "the HIT target is HOME's own generated link");
+  CHECK(c->nav_hit.angle_bam16 ==
+            kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][2],
+        "the HIT angle is the clock angle BAM16");
+  CHECK(c->nav_hit.scroll_steps == 0, "a HIT is not a SCROLL");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_PLAYING,
+        "HOME's declared sector link still navigates");
+  CHECK(kestrel_page_ring_links[(uint8_t)LK_SCREEN_BROWSE][2]
+          == (uint8_t)LK_SCREEN_PLAYING,
+        "BROWSE keeps its own link to PLAY");
+
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_PLAYING, 32768u,
+                             (uint8_t)KESTREL_ZONE_WEDGES);
+  CHECK(expected.kind == (uint8_t)KESTREL_HIT_WEDGE,
+        "the known bottom angle lands on a generated wedge");
+  CHECK(lk_pointer_tap(c, 32768, NAV_TOP_WEDGE_RADIUS) == 0,
+        "the wedge tap lands");
+  CHECK(c->nav_hit.seq == 2, "the second HIT advances the sequence");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_WEDGE,
+        "the HIT kind is the leafos wedge code");
+  CHECK(c->nav_hit.action == (uint8_t)expected.tap,
+        "the HIT action is the generated wedge tap id");
+  CHECK(c->nav_hit.target ==
+            kestrel_action_links[(int)LK_SCREEN_PLAYING][expected.tap],
+        "the HIT target is the generated action link");
+
+  screen_before = lk_screen(c);
+  tick_before = lk_tick_index(c);
+  ev.type = (uint16_t)LK_EV_ROTATE;
+  ev.a = 5;
+  ev.b = 0;
+  ev.c = 0;
+  lk_tick(c, &ev, 1);
+  CHECK(c->nav_hit.seq == 3, "the SCROLL advances the sequence");
+  CHECK(c->nav_hit.scroll_steps == 5,
+        "the SCROLL holds the rotate odometer delta");
+  CHECK(c->nav_scroll_tick == tick_before,
+        "the SCROLL holds the tick index the event ran on");
+  CHECK(lk_screen(c) == screen_before, "a SCROLL never navigates");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_WEDGE,
+        "a SCROLL leaves the last HIT intact");
+
+  printf("NAV_RECORD seq=%u kind=%u action=%u steps=%d tick=%u screen=%d\n",
+         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
+         (unsigned)c->nav_hit.action, (int)c->nav_hit.scroll_steps,
+         (unsigned)c->nav_scroll_tick, lk_screen(c));
+  return g_failures;
+}
+
+/* Phase 4: the same eight-tick log the wasm side runs, one line per tick.
+ * The frame length comes from the public LK_COLOR_FB_BYTES constant: the
+ * core exposes lk_frame() but has no lk_frame_len() accessor. The hash is
+ * computed HERE, not through lk_frame_hash, so a toolchain-specific hash
+ * implementation cannot make the two sides agree by construction. */
+#define PARITY_RING_RADIUS 130
+#define PARITY_TOP_WEDGE_RADIUS 100
+
+static uint64_t parity_fnv1a(const uint8_t *p, size_t n) {
+  uint64_t h = 14695981039346656037ULL;
+  size_t i;
+  for (i = 0; i < n; i++) {
+    h ^= (uint64_t)p[i];
+    h *= 1099511628211ULL;
+  }
+  return h;
+}
+
+static int parity_log(void) {
+  static const lk_event steps[] = {
+    { (uint16_t)LK_EV_NONE, 0, 0, 0 },                       /* idle */
+    { (uint16_t)LK_EV_TAP, KESTREL_SECTOR_ANGLE_PLAY, PARITY_RING_RADIUS, 0 },
+    { (uint16_t)LK_EV_ROTATE, 5, 0, 0 },
+    { (uint16_t)LK_EV_LONGPRESS, 0, PARITY_TOP_WEDGE_RADIUS, 0 },
+    { (uint16_t)LK_EV_TAP, 0, PARITY_TOP_WEDGE_RADIUS, 0 },
+    { (uint16_t)LK_EV_NONE, 0, 0, 0 },
+    { (uint16_t)LK_EV_NONE, 0, 0, 0 },
+    { (uint16_t)LK_EV_TAP, 0, PARITY_RING_RADIUS, 0 }         /* pop at root */
+  };
+  lk_core *c;
+  size_t i;
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the parity log accepts the host arena");
+  if (c == 0)
+    return g_failures;
+
+  for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+    const uint8_t *fb;
+    uint64_t hash;
+    if (steps[i].type == (uint16_t)LK_EV_NONE)
+      lk_tick(c, 0, 0);
+    else
+      lk_tick(c, &steps[i], 1);
+    fb = lk_frame(c);
+    CHECK(fb != 0, "the parity log reads the public frame pointer");
+    if (fb == 0)
+      break;
+    hash = parity_fnv1a(fb, (size_t)LK_COLOR_FB_BYTES);
+    printf(
+        "PARITY tick=%u screen=%d depth=%d seq=%u kind=%u sector=%u "
+        "action=%u zone=%u target=%u angle=%u steps=%d rectick=%u "
+        "hash=%016llx\n",
+        (unsigned)lk_tick_index(c), lk_screen(c), lk_nav_depth(c),
+        (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.kind,
+        (unsigned)c->nav_hit.sector, (unsigned)c->nav_hit.action,
+        (unsigned)c->nav_hit.zone, (unsigned)c->nav_hit.target,
+        (unsigned)c->nav_hit.angle_bam16, (int)c->nav_hit.scroll_steps,
+        (unsigned)c->nav_scroll_tick, (unsigned long long)hash);
+  }
+  return g_failures;
+}
+
+/* Milestone 4: a ring hold is recorded only where the page declared it. */
+static int gate_ring_hold(void) {
+  lk_core *c;
+  kestrel_hit_t expected;
+  int32_t angle = (int32_t)kestrel_page_ring_angles[
+      (uint8_t)LK_SCREEN_HOME][KESTREL_SECTOR_PLAY];
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the hold gate accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)angle,
+                            (uint8_t)KESTREL_ZONE_RING);
+  CHECK(lk_pointer_hold(c, angle, NAV_TOP_WEDGE_RADIUS) == 0,
+        "a declared ring hold lands");
+  CHECK(c->nav_hit.kind == (uint8_t)LK_NAV_HIT_SECTOR_HOLD,
+        "a declared ring hold is recorded as a HOLD hit");
+  CHECK(c->nav_hit.sector == expected.sector,
+        "the hold names the resolved sector");
+  CHECK(c->nav_hit.target == expected.target,
+        "the hold carries the page's own target");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+        "a hold never navigates");
+  CHECK(lk_pointer_hold(c,
+        (int32_t)kestrel_page_ring_angles[(uint8_t)LK_SCREEN_HOME][KESTREL_SECTOR_BROWSE],
+        NAV_TOP_WEDGE_RADIUS) == -1,
+        "a sector without the hold gesture stays silent");
+  printf("NAV_HOLD seq=%u sector=%u target=%u screen=%d\n",
+         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.sector,
+         (unsigned)c->nav_hit.target, lk_screen(c));
+  return g_failures;
+}
+
+/* An @action target records the hit but does not navigate. */
+static int gate_action_target(void) {
+  lk_core *c;
+  int32_t angle = (int32_t)kestrel_page_ring_angles[
+      (uint8_t)LK_SCREEN_HOME][KESTREL_SECTOR_SETTINGS];
+  kestrel_hit_t expected;
+
+  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  CHECK(c != 0, "the action gate accepts the host arena");
+  if (c == 0)
+    return g_failures;
+  expected = kestrel_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)angle,
+                            (uint8_t)KESTREL_ZONE_RING);
+  CHECK(expected.target == (uint8_t)KESTREL_LINK_ACTION,
+        "the settings sector resolves to the action sentinel");
+  CHECK(lk_pointer_tap(c, angle, NAV_TOP_WEDGE_RADIUS) == 0,
+        "an action tap lands");
+  CHECK(c->nav_hit.target == (uint8_t)KESTREL_LINK_ACTION,
+        "the record carries the action sentinel");
+  CHECK(lk_screen(c) == (int)LK_SCREEN_HOME,
+        "an action tap never navigates");
+  printf("NAV_ACTION seq=%u sector=%u target=%u screen=%d\n",
+         (unsigned)c->nav_hit.seq, (unsigned)c->nav_hit.sector,
+         (unsigned)c->nav_hit.target, lk_screen(c));
+  return g_failures;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--parity-log") == 0)
+    return parity_log() != 0 ? 1 : 0;
+  if (argc == 3 && strcmp(argv[1], "--gate") == 0) {
+    if (strcmp(argv[2], "nav-generated-table") == 0)
+      return gate_nav_generated_table() != 0 ? 1 : 0;
+    if (strcmp(argv[2], "nav-record") == 0)
+      return gate_nav_record() != 0 ? 1 : 0;
+    if (strcmp(argv[2], "nav-ring-hold") == 0)
+      return gate_ring_hold() != 0 ? 1 : 0;
+    if (strcmp(argv[2], "nav-action-target") == 0)
+      return gate_action_target() != 0 ? 1 : 0;
+    printf("unknown gate %s\n", argv[2]);
+    return 2;
+  }
+  if (gate_nav_generated_table() == 0)
+    printf("NAV_GENERATED all gates pass\n");
+  return g_failures != 0 ? 1 : 0;
+}

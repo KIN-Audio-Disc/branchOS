@@ -412,8 +412,47 @@ int main(void) {
            (int)(max - min), differ);
   }
 
+  /* ---- 10. modeAdjust: the four p5 cases ------------------------------ */
+  {
+    lk_mode_box b;
+
+    lk_mode_adjust(10, 20, 30, 40, 0u, &b);
+    CHECK(b.x == 10 && b.y == 20 && b.w == 30 && b.h == 40,
+          "CORNER must pass x/y and take absolute extents, got %d/%d/%d/%d",
+          (int)b.x, (int)b.y, (int)b.w, (int)b.h);
+    lk_mode_adjust(10, 20, -30, -40, 0u, &b);
+    CHECK(b.w == 30 && b.h == 40, "CORNER must make negative extents positive");
+
+    lk_mode_adjust(40, 60, 10, 20, 1u, &b);
+    CHECK(b.x == 10 && b.y == 20 && b.w == 30 && b.h == 40,
+          "CORNERS must order both axes, got %d/%d/%d/%d", (int)b.x,
+          (int)b.y, (int)b.w, (int)b.h);
+    lk_mode_adjust(-20, 5, 8, -7, 1u, &b);
+    CHECK(b.x == -20 && b.y == -7 && b.w == 28 && b.h == 12,
+          "CORNERS with reversed ends must keep the low corner and span both ways");
+
+    lk_mode_adjust(100, 120, 15, 25, 2u, &b);
+    CHECK(b.x == 85 && b.y == 95 && b.w == 30 && b.h == 50,
+          "RADIUS must centre on a and double both half-extents");
+    lk_mode_adjust(100, 120, -15, -25, 2u, &b);
+    CHECK(b.x == 85 && b.y == 95 && b.w == 30 && b.h == 50,
+          "RADIUS must make half-extents positive before doubling");
+
+    lk_mode_adjust(100, 121, 7, 5, 3u, &b);
+    CHECK(b.x == 97 && b.y == 119 && b.w == 7 && b.h == 5,
+          "CENTER must truncate odd half-extents toward zero (97/119), got %d/%d",
+          (int)b.x, (int)b.y);
+    lk_mode_adjust(100, 121, -7, -5, 3u, &b);
+    CHECK(b.x == 97 && b.y == 119 && b.w == 7 && b.h == 5,
+          "CENTER must take the magnitude before truncating a negative extent");
+    lk_mode_adjust(100, 121, 7, 5, 99u, &b);
+    CHECK(b.x == 97 && b.y == 119 && b.w == 7 && b.h == 5,
+          "an unknown mode must take the reference's CENTER else branch");
+    printf("modeAdjust: CORNER/CORNERS/RADIUS/CENTER, odd CENTER truncates toward zero\n");
+  }
+
   if (failures == 0) {
-    printf("math gate: OK — 9 property groups, atan2 worst error %d BAM (%.2f deg) of a %d BAM turn\n",
+    printf("math gate: OK — 10 property groups, atan2 worst error %d BAM (%.2f deg) of a %d BAM turn\n",
            (int)atan_worst, (double)atan_worst * 360.0 / (double)LK_TURN, LK_TURN);
     return 0;
   }

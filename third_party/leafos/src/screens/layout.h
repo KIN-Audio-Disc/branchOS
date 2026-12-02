@@ -1,16 +1,9 @@
-/* layout.h — the chrome every screen gets, drawn once, plus the page table's
- * facts read by name. Arguments: docs/SCREEN.md, "The chrome, verb by verb".
- * Bodies: src/components/chrome.c (the shared-chrome component). */
+/* layout.h — the screen facts read by name. The C-page chrome verbs were
+ * retired with their painters; only the facts below remain. */
 #ifndef LK_LAYOUT_H
 #define LK_LAYOUT_H
 
 #include "leafos_core.h"
-
-void lk_layout_wash(lk_core *c);  /* 1/5 the backdrop: one flat BASE rect */
-void lk_layout_cover(lk_core *c); /* 2/5 the 1:1 art site; a no-op on every row */
-void lk_layout_scrim(lk_core *c); /* 3/5 the touch scrim; alpha 0 paints nothing */
-void lk_layout_bezel(lk_core *c); /* 4/5 the 13x3 back bar, 12 o'clock, non-HOME */
-/* 5/5 is lk_layer_ind, published surface, declared in leafos_core.h. */
 
 /* The row's own facts, read by name — never a screen test. NULL or an unknown
  * id declares NOTHING, so every reader answers 0. */

@@ -1,0 +1,2601 @@
+{
+  "version": 1,
+  "module": "leafos",
+  "authority": "include/leafos/leafos_sketch.h",
+  "constants": {
+    "CORNER": 0,
+    "CORNERS": 1,
+    "RADIUS": 2,
+    "CENTER": 3,
+    "LEFT": 0,
+    "CENTRE": 1,
+    "RIGHT": 2,
+    "RGB": 0,
+    "HSB": 1,
+    "HSL": 2,
+    "VERTEX_MAX": 255
+  },
+  "imports": [
+    {
+      "export": "lk_wasm_fill",
+      "c": "lk_fill",
+      "as": "fill",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "r, g, b, a",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_box",
+      "c": "lk_box",
+      "as": "box",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ]
+      ],
+      "call": "x, y, w, h",
+      "result": "i32",
+      "cArity": 5
+    },
+    {
+      "export": "lk_wasm_sketch_flush",
+      "c": "lk_sketch_flush",
+      "as": "flush",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_sketch_color",
+      "c": "lk_sketch_color",
+      "as": "colorInto",
+      "kind": "color",
+      "externParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "out",
+          "Colour"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "r, g, b, a",
+      "result": "i32",
+      "cArity": 5
+    },
+    {
+      "export": "lk_wasm_rect_mode",
+      "c": "lk_sketch_rect_mode",
+      "as": "rectMode",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_ellipse_mode",
+      "c": "lk_sketch_ellipse_mode",
+      "as": "ellipseMode",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_image_mode",
+      "c": "lk_sketch_image_mode",
+      "as": "imageMode",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_colour_mode",
+      "c": "lk_sketch_colour_mode",
+      "as": "colourMode",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_text_font",
+      "c": "lk_sketch_text_font",
+      "as": "textFont",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "font",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "font",
+          "i32"
+        ]
+      ],
+      "call": "font",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_text_size",
+      "c": "lk_sketch_text_size",
+      "as": "textSize",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "size",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "size",
+          "i32"
+        ]
+      ],
+      "call": "size",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_text_align",
+      "c": "lk_sketch_text_align",
+      "as": "textAlign",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "align",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "align",
+          "i32"
+        ]
+      ],
+      "call": "align",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_text_slot",
+      "c": "lk_sketch_text_slot",
+      "as": "textSlot",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ]
+      ],
+      "call": "slot",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_tint",
+      "c": "lk_sketch_tint",
+      "as": "tint",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "r, g, b, a",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_push",
+      "c": "lk_sketch_push",
+      "as": "push",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_pop",
+      "c": "lk_sketch_pop",
+      "as": "pop",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_no_fill",
+      "c": "lk_no_fill",
+      "as": "noFill",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_stroke",
+      "c": "lk_stroke",
+      "as": "stroke",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "weight",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "weight",
+          "i32"
+        ]
+      ],
+      "call": "r, g, b, a, weight",
+      "result": "i32",
+      "cArity": 3
+    },
+    {
+      "export": "lk_wasm_no_stroke",
+      "c": "lk_no_stroke",
+      "as": "noStroke",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_ring",
+      "c": "lk_ring",
+      "as": "ring",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ]
+      ],
+      "call": "cx, cy, r",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_arc",
+      "c": "lk_arc",
+      "as": "arcRaw",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "a0",
+          "i32"
+        ],
+        [
+          "a1",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "a0",
+          "i32"
+        ],
+        [
+          "a1",
+          "i32"
+        ]
+      ],
+      "call": "cx, cy, r, a0, a1",
+      "result": "i32",
+      "cArity": 6
+    },
+    {
+      "export": "lk_wasm_arc_p5",
+      "c": "lk_sketch_arc",
+      "as": "arc",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "a0",
+          "i32"
+        ],
+        [
+          "a1",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "a0",
+          "i32"
+        ],
+        [
+          "a1",
+          "i32"
+        ]
+      ],
+      "call": "cx, cy, w, h, a0, a1",
+      "result": "i32",
+      "cArity": 7
+    },
+    {
+      "export": "lk_wasm_ellipse",
+      "c": "lk_ellipse",
+      "as": "ellipseRaw",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "rx",
+          "i32"
+        ],
+        [
+          "ry",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "rx",
+          "i32"
+        ],
+        [
+          "ry",
+          "i32"
+        ]
+      ],
+      "call": "cx, cy, rx, ry",
+      "result": "i32",
+      "cArity": 5
+    },
+    {
+      "export": "lk_wasm_circle_d",
+      "c": "lk_sketch_circle_d",
+      "as": "circleD",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "d",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "cx",
+          "i32"
+        ],
+        [
+          "cy",
+          "i32"
+        ],
+        [
+          "d",
+          "i32"
+        ]
+      ],
+      "call": "cx, cy, d",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_rect",
+      "c": "lk_sketch_rect",
+      "as": "rect",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "radius",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "radius",
+          "i32"
+        ]
+      ],
+      "call": "x, y, w, h, radius",
+      "result": "i32",
+      "cArity": 6
+    },
+    {
+      "export": "lk_wasm_line",
+      "c": "lk_sketch_line",
+      "as": "line",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x0",
+          "i32"
+        ],
+        [
+          "y0",
+          "i32"
+        ],
+        [
+          "x1",
+          "i32"
+        ],
+        [
+          "y1",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x0",
+          "i32"
+        ],
+        [
+          "y0",
+          "i32"
+        ],
+        [
+          "x1",
+          "i32"
+        ],
+        [
+          "y1",
+          "i32"
+        ]
+      ],
+      "call": "x0, y0, x1, y1",
+      "result": "i32",
+      "cArity": 5
+    },
+    {
+      "export": "lk_wasm_triangle",
+      "c": "lk_sketch_triangle",
+      "as": "triangle",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x0",
+          "i32"
+        ],
+        [
+          "y0",
+          "i32"
+        ],
+        [
+          "x1",
+          "i32"
+        ],
+        [
+          "y1",
+          "i32"
+        ],
+        [
+          "x2",
+          "i32"
+        ],
+        [
+          "y2",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x0",
+          "i32"
+        ],
+        [
+          "y0",
+          "i32"
+        ],
+        [
+          "x1",
+          "i32"
+        ],
+        [
+          "y1",
+          "i32"
+        ],
+        [
+          "x2",
+          "i32"
+        ],
+        [
+          "y2",
+          "i32"
+        ]
+      ],
+      "call": "x0, y0, x1, y1, x2, y2",
+      "result": "i32",
+      "cArity": 7
+    },
+    {
+      "export": "lk_wasm_background",
+      "c": "lk_sketch_background",
+      "as": "background",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "r, g, b, a",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_line_rgba",
+      "c": "lk_line_rgba",
+      "as": "lineRgba",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x0",
+          "i32"
+        ],
+        [
+          "y0",
+          "i32"
+        ],
+        [
+          "x1",
+          "i32"
+        ],
+        [
+          "y1",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x0",
+          "i32"
+        ],
+        [
+          "y0",
+          "i32"
+        ],
+        [
+          "x1",
+          "i32"
+        ],
+        [
+          "y1",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "x0, y0, x1, y1, r, g, b, a",
+      "result": "i32",
+      "cArity": 6
+    },
+    {
+      "export": "lk_wasm_point",
+      "c": "lk_point_rgba",
+      "as": "point",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "x, y, r, g, b, a",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_rect_outline",
+      "c": "lk_rect_outline_rgba",
+      "as": "rectOutline",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "t",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "t",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "call": "x, y, w, h, t, r, g, b, a",
+      "result": "i32",
+      "cArity": 7
+    },
+    {
+      "export": "lk_wasm_coverage",
+      "c": "lk_coverage_blit",
+      "as": "coverage",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "stride",
+          "i32"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "stride",
+          "i32"
+        ],
+        [
+          "r",
+          "i32"
+        ],
+        [
+          "g",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "cov",
+          "Uint8Array"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "from",
+          "i32=0"
+        ]
+      ],
+      "call": "<i32>cov.dataStart + from, n, x, y, w, h, stride, n, r, g, b, a",
+      "result": "i32",
+      "cArity": 9
+    },
+    {
+      "export": "lk_wasm_text_p5",
+      "c": "lk_sketch_text_p5",
+      "as": "textP5",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "size",
+          "i32"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "angle",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "utf8",
+          "Uint8Array"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "size",
+          "i32"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "angle",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ],
+        [
+          "from",
+          "i32=0"
+        ]
+      ],
+      "call": "<i32>utf8.dataStart + from, n, x, y, size, n, angle, colour",
+      "result": "i32",
+      "cArity": 8
+    },
+    {
+      "export": "lk_wasm_font_face",
+      "c": "lk_sketch_font_face",
+      "as": "fontFace",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "font",
+          "i32"
+        ],
+        [
+          "flags",
+          "i32"
+        ],
+        [
+          "weight",
+          "i32"
+        ],
+        [
+          "fallback",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "font",
+          "i32"
+        ],
+        [
+          "flags",
+          "i32"
+        ],
+        [
+          "weight",
+          "i32"
+        ],
+        [
+          "fallback",
+          "i32"
+        ],
+        [
+          "name",
+          "Uint8Array"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "from",
+          "i32=0"
+        ]
+      ],
+      "call": "<i32>name.dataStart + from, n, font, flags, weight, fallback",
+      "result": "i32",
+      "cArity": 7
+    },
+    {
+      "export": "lk_wasm_text_run",
+      "c": "lk_wasm_text_run",
+      "as": "textRun",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "size",
+          "i32"
+        ],
+        [
+          "font",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "font",
+          "i32"
+        ],
+        [
+          "size",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ],
+        [
+          "utf8",
+          "Uint8Array"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "from",
+          "i32=0"
+        ]
+      ],
+      "call": "<i32>utf8.dataStart + from, n, x, y, size, font, colour",
+      "result": "i32",
+      "cArity": 7
+    },
+    {
+      "export": "lk_wasm_text_run_angle",
+      "c": "lk_wasm_text_run_angle",
+      "as": "textRunAngle",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "size",
+          "i32"
+        ],
+        [
+          "font",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ],
+        [
+          "angle",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "font",
+          "i32"
+        ],
+        [
+          "size",
+          "i32"
+        ],
+        [
+          "colour",
+          "i32"
+        ],
+        [
+          "angle",
+          "i32"
+        ],
+        [
+          "utf8",
+          "Uint8Array"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "from",
+          "i32=0"
+        ]
+      ],
+      "call": "<i32>utf8.dataStart + from, n, x, y, size, font, colour, angle",
+      "result": "i32",
+      "cArity": 8
+    },
+    {
+      "export": "lk_wasm_res_declare",
+      "c": "lk_sketch_res_declare",
+      "as": "resDeclare",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "kind",
+          "i32"
+        ],
+        [
+          "lod",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "fmt",
+          "i32"
+        ],
+        [
+          "bytes",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "kind",
+          "i32"
+        ],
+        [
+          "lod",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "fmt",
+          "i32"
+        ],
+        [
+          "bytes",
+          "u32"
+        ]
+      ],
+      "call": "res, kind, lod, w, h, fmt, <i32>bytes",
+      "result": "i32",
+      "cArity": 8
+    },
+    {
+      "export": "lk_wasm_res_chunk",
+      "c": "lk_sketch_res_chunk",
+      "as": "resChunk",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "offset",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "offset",
+          "u32"
+        ],
+        [
+          "data",
+          "Uint8Array"
+        ],
+        [
+          "n",
+          "i32"
+        ],
+        [
+          "from",
+          "i32=0"
+        ]
+      ],
+      "call": "<i32>data.dataStart + from, n, res, <i32>offset",
+      "result": "i32",
+      "cArity": 5
+    },
+    {
+      "export": "lk_wasm_res_commit",
+      "c": "lk_sketch_res_commit",
+      "as": "resCommit",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "crc32",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "crc32",
+          "u32"
+        ]
+      ],
+      "call": "res, <i32>crc32",
+      "result": "i32",
+      "cArity": 3
+    },
+    {
+      "export": "lk_wasm_res_evict",
+      "c": "lk_sketch_res_evict",
+      "as": "resEvict",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "res",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ]
+      ],
+      "call": "res",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_shape_begin",
+      "c": "lk_sketch_shape_begin",
+      "as": "shapeBegin",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_shape_vertex",
+      "c": "lk_sketch_shape_vertex",
+      "as": "shapeVertex",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ]
+      ],
+      "call": "x, y",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_shape_end",
+      "c": "lk_sketch_shape_end",
+      "as": "shapeEnd",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "kind",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "kind",
+          "i32"
+        ]
+      ],
+      "call": "kind",
+      "result": "i32",
+      "cArity": 3
+    },
+    {
+      "export": "lk_wasm_sprite",
+      "c": "lk_sketch_sprite",
+      "as": "sprite",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "angle",
+          "i32"
+        ],
+        [
+          "flags",
+          "i32"
+        ],
+        [
+          "dither",
+          "i32"
+        ],
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "angle",
+          "i32"
+        ],
+        [
+          "flags",
+          "i32"
+        ],
+        [
+          "dither",
+          "i32"
+        ],
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "call": "res, x, y, w, h, angle, flags, dither, alpha",
+      "result": "i32",
+      "cArity": 10
+    },
+    {
+      "export": "lk_wasm_image_scaled",
+      "c": "lk_sketch_image",
+      "as": "imageScaled",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "flags",
+          "i32"
+        ],
+        [
+          "dither",
+          "i32"
+        ],
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "flags",
+          "i32"
+        ],
+        [
+          "dither",
+          "i32"
+        ],
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "call": "res, x, y, w, h, flags, dither, alpha",
+      "result": "i32",
+      "cArity": 9
+    },
+    {
+      "export": "lk_wasm_blit",
+      "c": "lk_wasm_blit",
+      "as": "blit",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "res",
+          "i32"
+        ],
+        [
+          "x",
+          "i32"
+        ],
+        [
+          "y",
+          "i32"
+        ],
+        [
+          "w",
+          "i32"
+        ],
+        [
+          "h",
+          "i32"
+        ],
+        [
+          "alpha",
+          "i32"
+        ]
+      ],
+      "call": "res, x, y, w, h, alpha",
+      "result": "i32",
+      "cArity": 6
+    },
+    {
+      "export": "lk_wasm_nav_event",
+      "c": "lk_wasm_nav_event",
+      "as": "navEvent",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "field",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "field",
+          "i32"
+        ]
+      ],
+      "call": "field",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_event",
+      "c": "lk_wasm_event",
+      "as": "deviceEvent",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "type",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "c",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "type",
+          "i32"
+        ],
+        [
+          "a",
+          "i32"
+        ],
+        [
+          "b",
+          "i32"
+        ],
+        [
+          "c",
+          "i32"
+        ]
+      ],
+      "call": "type, a, b, c",
+      "result": "void",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_liked_toggle",
+      "c": "lk_wasm_liked_toggle",
+      "as": "likedToggle",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "record_index",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "record_index",
+          "i32"
+        ]
+      ],
+      "call": "record_index",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_seek_set",
+      "c": "lk_wasm_seek_set",
+      "as": "seekSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "value",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "value",
+          "i32"
+        ]
+      ],
+      "call": "value",
+      "result": "void",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_seek",
+      "c": "lk_wasm_seek",
+      "as": "seekValue",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_selection",
+      "c": "lk_wasm_selection",
+      "as": "deviceSelection",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_playing",
+      "c": "lk_wasm_playing",
+      "as": "devicePlaying",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_motion_ease",
+      "c": "lk_wasm_motion_ease",
+      "as": "motionEase",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "from",
+          "i32"
+        ],
+        [
+          "to",
+          "i32"
+        ],
+        [
+          "elapsed",
+          "i32"
+        ],
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "from",
+          "i32"
+        ],
+        [
+          "to",
+          "i32"
+        ],
+        [
+          "elapsed",
+          "i32"
+        ],
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "call": "from, to, elapsed, duration, curve",
+      "result": "i32",
+      "cArity": 5
+    },
+    {
+      "export": "lk_wasm_volume",
+      "c": "lk_wasm_volume",
+      "as": "volumeValue",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_volume_set",
+      "c": "lk_wasm_volume_set",
+      "as": "volumeSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "v",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "v",
+          "i32"
+        ]
+      ],
+      "call": "v",
+      "result": "void",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_media_set",
+      "c": "lk_wasm_media_set",
+      "as": "mediaSet",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "position",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "duration",
+          "i32"
+        ],
+        [
+          "position",
+          "i32"
+        ]
+      ],
+      "call": "duration, position",
+      "result": "void",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_media_duration",
+      "c": "lk_wasm_media_duration",
+      "as": "mediaDuration",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_media_position",
+      "c": "lk_wasm_media_position",
+      "as": "mediaPosition",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_playback_advance",
+      "c": "lk_wasm_playback_advance",
+      "as": "playbackAdvance",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "releaseId",
+          "i32"
+        ],
+        [
+          "trackNo",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "releaseId",
+          "i32"
+        ],
+        [
+          "trackNo",
+          "i32"
+        ]
+      ],
+      "call": "releaseId, trackNo",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_record_current",
+      "c": "lk_wasm_record_current",
+      "as": "recordCurrent",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_playing_liked",
+      "c": "lk_wasm_playing_liked",
+      "as": "playingLiked",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "recordIndex",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "recordIndex",
+          "i32"
+        ]
+      ],
+      "call": "recordIndex",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_playing_liked_mask",
+      "c": "lk_wasm_playing_liked_mask",
+      "as": "playingLikedMask",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "u32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_screen",
+      "c": "lk_wasm_screen",
+      "as": "deviceScreen",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_last_reason",
+      "c": "lk_wasm_last_reason",
+      "as": "deviceReason",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_audio_asset",
+      "c": "lk_wasm_audio_asset",
+      "as": "audioAsset",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_count",
+      "c": "lk_wasm_queue_count",
+      "as": "queueCount",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_index",
+      "c": "lk_wasm_queue_index",
+      "as": "queueIndex",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_track",
+      "c": "lk_wasm_queue_track",
+      "as": "queueTrack",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_release",
+      "c": "lk_wasm_queue_release",
+      "as": "queueRelease",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_next",
+      "c": "lk_wasm_queue_next",
+      "as": "queueNext",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_prev",
+      "c": "lk_wasm_queue_prev",
+      "as": "queuePrev",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_repeat",
+      "c": "lk_wasm_queue_repeat",
+      "as": "queueRepeat",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_queue_set_repeat",
+      "c": "lk_wasm_queue_set_repeat",
+      "as": "queueSetRepeat",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "mode",
+          "i32"
+        ]
+      ],
+      "call": "mode",
+      "result": "void",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_playing_scrub",
+      "c": "lk_wasm_playing_scrub",
+      "as": "playingScrub",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_seek_take",
+      "c": "lk_wasm_seek_take",
+      "as": "seekTake",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    },
+    {
+      "export": "lk_wasm_toggle_play",
+      "c": "lk_wasm_toggle_play",
+      "as": "togglePlay",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 0
+    }
+  ],
+  "hostImports": [
+    {
+      "export": "lk_wasm_sketch_begin",
+      "as": "begin",
+      "externParams": [],
+      "publicParams": [],
+      "call": ""
+    },
+    {
+      "export": "lk_wasm_sketch_frame",
+      "as": "frameCopy",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "call": "ptr, cap"
+    },
+    {
+      "export": "lk_wasm_sketch_capture_open",
+      "as": "captureOpen",
+      "externParams": [],
+      "publicParams": [],
+      "call": ""
+    },
+    {
+      "export": "lk_wasm_sketch_stream",
+      "as": "streamCopy",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "call": "ptr, cap"
+    },
+    {
+      "export": "lk_wasm_state_read",
+      "as": "stateRead",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ]
+      ],
+      "call": "ptr, cap"
+    }
+  ]
+}

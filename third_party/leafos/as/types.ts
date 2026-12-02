@@ -12,9 +12,14 @@ export type U16 = u16;
 export type U32 = u32;
 export type I32 = i32;
 
-/* One turn is 65536 BAM16 units; the wire angle is i32, not a float radian. */
+/* One turn is 65536 BAM16 units; the wire angle is i32, not a float radian.
+ * BAM16/Colour565 stay as NAMES for the transport fields the C verbs take.
+ * Pages name angles and ink semantically instead of naming those widths. */
 export type BAM16 = i32;
 export type Colour565 = u16;
+export type Angle = i32;
+export type Degrees = i32;
+export type Milliradians = i32;
 export type EmPx = u8;
 export type Slot = u8;
 export type Byte = u8;
@@ -50,3 +55,14 @@ export function i32FromU32(v: U32): I32 { return <i32>v; }
 /* BAM16 wraps a turn the way the wire does: 65536 is the same angle as 0. */
 @inline
 export function bam16(v: I32): BAM16 { return v & 0xffff; }
+
+/* Integer-only conversions. Truncating division is the contract: deg(12) is
+ * 2184, not a rounded 2185, and the same rule applies to turns and mrad. */
+@inline
+export function deg(v: I32): Angle { return (v * 65536 / 360) & 0xffff; }
+
+@inline
+export function turn(n: I32, d: I32): Angle { return (n * 65536 / d) & 0xffff; }
+
+@inline
+export function mrad(v: I32): Angle { return (v * 65536 / 6283) & 0xffff; }
