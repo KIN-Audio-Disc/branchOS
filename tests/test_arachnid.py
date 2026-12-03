@@ -924,7 +924,8 @@ class KdpTableGeneratorTests(unittest.TestCase):
         # the opcode of input_desc, so an enum member for it would put a
         # non-op inside the op enum and make the row count one larger than
         # the pin's op list. One member per pinned op, and nothing else.
-        self.assertIn(f"#define KDP_OP_EXTENSION_FIRST 0x{check_generated.EXTENSION_FIRST:02X}U", text)
+        boundary = f"#define KDP_OP_EXTENSION_FIRST 0x{check_generated.EXTENSION_FIRST:02X}U"
+        self.assertIn(boundary, text)
         self.assertEqual(
             len(re.findall(r"^    KDP_OP_\w+ = 0x", text, re.MULTILINE)),
             len(pinned),
