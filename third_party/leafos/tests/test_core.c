@@ -27,6 +27,8 @@
 #include "screens/layout.h"
 #include "leafos_math.h" /* lk_atan2_bam: the clock buckets below */
 #include "leafos_user.h"
+/* lk_wasm_abi: the E2 handshake number this runner pins beside sizeof(lk_core). */
+#include "leafos_wasm.h"
 #include "kestrel/kestrel.h"
 #include "views.h"
 
@@ -1876,6 +1878,28 @@ static void check_user_image_isolated(void) {
          (unsigned long long)h_after);
 }
 
+/* ── 0b. THE HANDSHAKE (E2) ───────────────────────────────────────────────
+ *
+ * The guest (as/entry.ts abi()) and the core (lk_wasm_abi()) answer ONE
+ * number from tools/sketch-api.json: the handshake version in the high half,
+ * the door count in the low half. It is pinned HERE, beside sizeof(lk_core) ==
+ * 4120 in check_pack_persists_nothing(), because both are claims the compiler
+ * cannot check: a layout change moves the struct a guest reads through, and a
+ * door-table change moves the surface a guest calls, so either one must bump
+ * this number in the same commit or this row is red.
+ *
+ * The row is NOT inside the pack check, which skips when the pin's fixture is
+ * absent: a handshake that can be skipped is not a handshake. */
+static void check_wasm_handshake(void) {
+  printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
+         (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
+         (int)(lk_wasm_abi() & 0xffff));
+  CHECK(lk_wasm_abi() == 65617,
+        "the handshake is 0x10051 (version 1, 81 doors) — a lk_core layout or "
+        "door-table change bumps tools/sketch-api.json abi, LK_WASM_ABI and "
+        "as/entry.ts ABI in the same commit");
+}
+
 int main(int argc, char **argv) {
   int i;
   int status_only = 0;
@@ -1926,10 +1950,14 @@ int main(int argc, char **argv) {
   cover_fill();
   check_unbound_baseline(getenv("LK_CD_PERTURB") != 0 ? 1 : 0);
 
-  /* 0b. A mounted catalog persists nothing and does not move the struct. */
+  /* 0b. THE HANDSHAKE (E2): one number the guest and the core both answer,
+   * pinned so a layout or door-surface change cannot go unrecorded. */
+  check_wasm_handshake();
+
+  /* 0c. A mounted catalog persists nothing and does not move the struct. */
   check_pack_persists_nothing();
 
-  /* 0c. The USER IMAGE (v0.15.0) is a SECOND image: filling it moves no
+  /* 0d. The USER IMAGE (v0.15.0) is a SECOND image: filling it moves no
    * settings-blob byte and no frame byte. */
   check_user_image_isolated();
 

@@ -983,6 +983,23 @@ kin_host_test(creative_as test_creative_as kdp)
 add_test(NAME creative_as_artifacts
          COMMAND python3 "${PROJECT_ROOT}/tests/test_creative_as_artifacts.py")
 set_tests_properties(creative_as_artifacts PROPERTIES LABELS "kdp")
+
+# The v4 creative GUEST (leafos v0.29.0): instantiated under WAMR, drawing
+# through DOORS into an ADOPTED core. It stands beside the v2 replay path above
+# and is not the default UI's yet; its gate proves the adoption contract — the
+# refused-door scan, the abi handshake, the frame bracket and the 2/2 fixed
+# memory — against the pinned module.
+add_executable(test_creative_guest
+    "${PROJECT_ROOT}/src/creative_guest.c"
+    "${PROJECT_ROOT}/src/generated/leafos_symbols.c"
+    "${PROJECT_ROOT}/tests/test_creative_guest.c"
+)
+target_include_directories(test_creative_guest PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/third_party/leafos/include"
+)
+target_link_libraries(test_creative_guest PRIVATE leafos_core host_wamr)
+kin_host_test(creative_guest test_creative_guest kdp)
 else()
   message(STATUS "creative AS host gate needs full vendored WAMR/leafOS trees; not registered in a filtered view")
 endif()

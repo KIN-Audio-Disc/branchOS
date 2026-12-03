@@ -1,6 +1,6 @@
 /* bench-import-spike.mjs — host-only timing for the option-B import path.
  *
- * Same setup as tests/leafos-import-spike.test.mjs: compile the standalone
+ * The setup is the option-B import path: compile the standalone
  * probe with the pinned asc flags, instantiate the committed core with ZERO
  * imports, bind its three scalar sketch exports, then time the guest's
  * emit_imports() (fill + box + flush = three wasm crossings per iteration).

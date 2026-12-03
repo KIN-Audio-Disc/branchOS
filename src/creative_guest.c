@@ -1,0 +1,703 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * creative_guest.c — the v4 creative GUEST (leafos v0.29.0) instantiated under
+ * WAMR, drawing through DOORS into the caller's lk_core.
+ *
+ * WHAT THIS IS. The pinned dist/leafos-creative.wasm of leafos v0.29.0 imports
+ * twenty-three doors from wasm module "leafos" and draws by CALLING them. No
+ * byte stream is replayed here: leafos v0.29.0 exposes lk_wasm_attach(lk_core *)
+ * — the doors bind to the CALLER's core, one slot, a second bind refused by
+ * name — and lk_wasm_abi(), the handshake number the guest answers from abi().
+ * The v2 path in src/creative_as_bridge.c is untouched and still the default
+ * UI's; this bridge stands beside it.
+ *
+ * THE FRAME BRACKET IS A NAMED OBLIGATION OF THIS FILE, not an implementation
+ * detail. lk_tick closes a frame with c_quantize_frame + lk_cost_fill. A guest
+ * that draws AFTER that tick writes cc.work and marks dirty lines, so without
+ * closing the bracket again the pixels are right and lk_cost / lk_frame_stats /
+ * lk_frame_hash still describe the tick BEFORE the guest drew — an empty tick,
+ * reported silently. Every tick here is therefore
+ *
+ *     caller:    lk_tick(core, events, n)          (the caller's, not this file's)
+ *     this file: c_dirty_reset(&core->cc)          before the guest
+ *     the guest: present(tick)                     draws through the doors
+ *     this file: c_quantize_frame + lk_cost_fill   the bracket closes
+ *
+ * NOT BOUND, AND THEREFORE BLANK ON THE DEVICE: text metrics and the atlas. No
+ * sepia metrics table is vendored in this repository and the reference atlas is
+ * 161,472 B, so lk_wasm_text_bind and lk_wasm_atlas_bind are refused doors and
+ * this guest cannot call them. Text runs it draws are EMPTY on the device. That
+ * is the status quo, stated rather than discovered on a panel.
+ *
+ * ONE BINDING, ONE INSTANCE. The doors are a static in leafos (g_core) and the
+ * copy-out doors below are statics here (g_active), so a second guest would be
+ * a second core behind one set of doors — refused by lk_wasm_attach's own
+ * one-slot rule and by this file's g_active.
+ */
+#include "creative_guest.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <leafos/leafos_core.h>
+#include <leafos/leafos_sketch.h>
+#include <leafos/leafos_wasm.h>
+
+/* The pin's state_host record (ids, widths and the walk) — the same generated
+ * table every other KDP producer here uses, so this file spells no record id. */
+#include "kdp_protocol_table.inc"
+
+/*
+ * THE SHELL'S HALF OF THE STATE CHANNEL, appended after the caller's lk_tick.
+ *
+ * The guest draws the page, but the INKS are the shell's: the core emits only
+ * its own `state_core` lane, and a page whose `state_host` lane is absent reads
+ * an ABSENT ink as opaque BLACK (as/world.ts setInk). With no host lane this
+ * guest therefore paints a black frame on a black panel — pixels written,
+ * nothing visible — which is why this is part of the tick and not a feature.
+ *
+ * The three inks and the four layer gates are the SAME facts the v2 path
+ * writes into its World block (src/creative_world.c): lk_tokens_get's three
+ * system colours and lk_layer_visible_get. Nothing is invented here, and the
+ * record is the pin's own `state_host` walk, encoded with the pin's own table
+ * (KDP_RECORD_STATE_HOST_ID_*), never with hand-typed ids.
+ *
+ * Deliberately ABSENT fields, each a named zero rather than a guess:
+ *   label  no release title is bound on this path yet, and an absent str8 is
+ *          "no label" — the guest's own documented default.
+ *   cover  no resource handle is bound, so a page blits nothing (its default).
+ */
+static void append_state_host(creative_guest_t *guest) {
+    uint8_t record[LK_STATE_ARENA_BYTES];
+    kdp_record_writer writer;
+    const kdp_record_field *fields;
+    size_t field_count = 0U;
+    uint32_t layers = 0U;
+    int32_t slot;
+
+    if (guest == NULL || guest->core == NULL) {
+        return;
+    }
+    fields = kdp_record_table(KDP_OP_STATE_HOST, &field_count);
+    if (fields == NULL || kdp_record_init(&writer, record, sizeof(record), fields, field_count) !=
+                              (int)KDP_RECORD_OK) {
+        return;
+    }
+    (void)kdp_record_put_u32(&writer, KDP_RECORD_STATE_HOST_ID_FG, lk_tokens_get(guest->core, 0));
+    (void)kdp_record_put_u32(&writer, KDP_RECORD_STATE_HOST_ID_BG, lk_tokens_get(guest->core, 1));
+    (void)kdp_record_put_u32(&writer, KDP_RECORD_STATE_HOST_ID_ACCENT,
+                             lk_tokens_get(guest->core, 2));
+    /* One byte per layer gate, in draw order (gfx, text, menu, ind). */
+    for (slot = 0; slot < 4; ++slot) {
+        if (lk_layer_visible_get(guest->core, slot) > 0) {
+            layers |= (uint32_t)1U << (8U * (uint32_t)slot);
+        }
+    }
+    (void)kdp_record_put_u32(&writer, KDP_RECORD_STATE_HOST_ID_LAYERS, layers);
+    /* A refusal is already a named answer from the core (LK_STATE_*); the tick
+     * does not fail on it, because a page can still draw its own defaults. */
+    (void)lk_state_host_append(guest->core, record, kdp_record_len(&writer));
+}
+
+/* The guest's 30 Hz presentation gate: present() answers -5 for a tick the
+ * loop did not present (odd, negative or repeated). It is the module's own
+ * number, named here rather than compared as a literal. */
+#define CREATIVE_GUEST_REFUSED_TICK (-5)
+
+/* The one guest the copy-out doors can reach. leafos's doors answer for one
+ * core (g_core); these five answer for one INSTANCE, and init refuses a second
+ * live guest for the same reason the binder does. */
+static creative_guest_t *g_active;
+static bool g_runtime_ready;
+static bool g_doors_registered;
+
+static void copy_text(char *dst, size_t cap, const char *src) {
+    size_t i = 0U;
+
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    if (src != NULL) {
+        while (i + 1U < cap && src[i] != '\0') {
+            dst[i] = src[i];
+            ++i;
+        }
+    }
+    dst[i] = '\0';
+}
+
+static size_t append_text(char *dst, size_t cap, size_t at, const char *src) {
+    if (src == NULL || cap == 0U) {
+        return at;
+    }
+    while (at + 1U < cap && *src != '\0') {
+        dst[at] = *src;
+        ++at;
+        ++src;
+    }
+    dst[at] = '\0';
+    return at;
+}
+
+static size_t append_u32(char *dst, size_t cap, size_t at, uint32_t value) {
+    char digits[10];
+    size_t count = 0U;
+
+    do {
+        digits[count] = (char)('0' + (char)(value % 10U));
+        value /= 10U;
+        ++count;
+    } while (value != 0U && count < sizeof(digits));
+    while (count > 0U && at + 1U < cap) {
+        --count;
+        dst[at] = digits[count];
+        ++at;
+    }
+    if (at < cap) {
+        dst[at] = '\0';
+    }
+    return at;
+}
+
+static void set_refusal(creative_guest_t *guest, const char *text) {
+    if (guest == NULL) {
+        return;
+    }
+    copy_text(guest->refusal, sizeof(guest->refusal), text);
+}
+
+static void set_prefixed_refusal(creative_guest_t *guest, const char *prefix, const char *name) {
+    size_t at;
+
+    if (guest == NULL) {
+        return;
+    }
+    at = append_text(guest->refusal, sizeof(guest->refusal), 0U, prefix);
+    (void)append_text(guest->refusal, sizeof(guest->refusal), at, name);
+}
+
+static void set_abi_refusal(creative_guest_t *guest, uint32_t guest_abi, uint32_t core_abi) {
+    size_t at;
+
+    if (guest == NULL) {
+        return;
+    }
+    at = append_text(guest->refusal, sizeof(guest->refusal), 0U, "ABI ");
+    at = append_u32(guest->refusal, sizeof(guest->refusal), at, guest_abi);
+    at = append_text(guest->refusal, sizeof(guest->refusal), at, " != ");
+    (void)append_u32(guest->refusal, sizeof(guest->refusal), at, core_abi);
+}
+
+/*
+ * Start WAMR and register the door table, ONCE.
+ *
+ * wasm_runtime_full_init is REFCOUNTED: a second call only increments the
+ * count and its arguments are IGNORED, so whichever bridge initialises first
+ * owns the allocator. In the shipping image creative_as_bridge_init() runs
+ * first with its bounded SRAM pool, which is the pool this guest then uses;
+ * the system allocator named here is the host test's, and a device that
+ * reached this line first would use the NSX heap rather than a second 224 KiB
+ * pool in SRAM. The door table is registered exactly once, after the runtime
+ * exists, because wasm_runtime_register_natives sorts the array in place and
+ * keeps the pointer for the life of the process.
+ */
+static bool runtime_init(void) {
+    RuntimeInitArgs args;
+
+    if (g_runtime_ready) {
+        return true;
+    }
+    memset(&args, 0, sizeof(args));
+    args.mem_alloc_type = Alloc_With_System_Allocator;
+    args.native_symbols = NULL;
+    args.n_native_symbols = 0U;
+    if (!wasm_runtime_full_init(&args)) {
+        return false;
+    }
+    if (!g_doors_registered) {
+        size_t count = 0U;
+        NativeSymbol *doors = leafos_door_table(&count);
+
+        if (doors == NULL || count == 0U) {
+            return false;
+        }
+        if (!wasm_runtime_register_natives(leafos_door_module(), doors, (uint32_t)count)) {
+            return false;
+        }
+        g_doors_registered = true;
+    }
+    g_runtime_ready = true;
+    return true;
+}
+
+static void release(creative_guest_t *guest) {
+    if (guest == NULL) {
+        return;
+    }
+    if (g_active == guest) {
+        g_active = NULL;
+    }
+    if (guest->env != NULL) {
+        wasm_runtime_destroy_exec_env(guest->env);
+        guest->env = NULL;
+    }
+    if (guest->instance != NULL) {
+        wasm_runtime_deinstantiate(guest->instance);
+        guest->instance = NULL;
+    }
+    if (guest->module != NULL) {
+        wasm_runtime_unload(guest->module);
+        guest->module = NULL;
+    }
+    if (guest->attached) {
+        (void)lk_wasm_detach();
+        guest->attached = false;
+    }
+    guest->present = NULL;
+    guest->abi = NULL;
+    guest->ready = false;
+}
+
+/*
+ * Refuse a device-incompatible guest BEFORE instantiate, by name.
+ *
+ * A REFUSED DOOR is one whose C implementation RETAINS a guest-supplied offset
+ * (cover_bind, text_bind, atlas_bind, pack_bind) or stages into bridge statics
+ * with no device consumer (sketch_capture_set). WAMR may move linear memory on
+ * growth, so a retained offset can go stale and the door would draw from the
+ * wrong bytes — a wrong picture instead of a refusal. The list is the pin's
+ * (sketch-api.json refusedDoors) and reaches this file through the generated
+ * table, so it cannot drift from the door surface.
+ *
+ * An import from any module other than "leafos", or one that is not a
+ * function, is refused by name too: the device binds one module and supplies
+ * no env.
+ */
+static bool imports_a_refused_door(creative_guest_t *guest, creative_guest_status_t *status) {
+    int32_t count;
+    int32_t i;
+
+    count = wasm_runtime_get_import_count(guest->module);
+    if (count < 0) {
+        set_refusal(guest, "IMPORT LIST");
+        *status = CREATIVE_GUEST_ERR_MODULE;
+        return true;
+    }
+    for (i = 0; i < count; ++i) {
+        wasm_import_t import_type;
+        const char *module;
+
+        memset(&import_type, 0, sizeof(import_type));
+        wasm_runtime_get_import_type(guest->module, i, &import_type);
+        module = import_type.module_name;
+        if (module == NULL || import_type.name == NULL) {
+            set_refusal(guest, "IMPORT NAME");
+            *status = CREATIVE_GUEST_ERR_MODULE;
+            return true;
+        }
+        if (import_type.kind != WASM_IMPORT_EXPORT_KIND_FUNC) {
+            set_prefixed_refusal(guest, "IMPORT KIND ", import_type.name);
+            *status = CREATIVE_GUEST_REFUSED_IMPORT;
+            return true;
+        }
+        if (strcmp(module, leafos_door_module()) != 0) {
+            set_prefixed_refusal(guest, "IMPORT MODULE ", module);
+            *status = CREATIVE_GUEST_REFUSED_IMPORT;
+            return true;
+        }
+        if (leafos_door_refused(import_type.name)) {
+            /* The name, and nothing else: the refusal IS the door. */
+            set_refusal(guest, import_type.name);
+            *status = CREATIVE_GUEST_REFUSED_DOOR;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool call_i32(creative_guest_t *guest, wasm_function_inst_t function, uint32_t argc,
+                     int32_t *value) {
+    uint32_t argv[2] = {0U, 0U};
+    uint32_t i;
+
+    if (function == NULL || argc > 2U || value == NULL) {
+        return false;
+    }
+    argv[0] = (uint32_t)*value;
+    for (i = 1U; i < argc; ++i) {
+        argv[i] = 0U;
+    }
+    if (!wasm_runtime_call_wasm(guest->env, function, argc, argv)) {
+        return false;
+    }
+    *value = (int32_t)argv[0];
+    return true;
+}
+
+bool creative_guest_init(creative_guest_t *guest, struct lk_core *core) {
+    return creative_guest_init_bytes(guest, core, g_leafos_adopt_wasm, LEAFOS_ADOPT_WASM_BYTES);
+}
+
+bool creative_guest_init_bytes(creative_guest_t *guest, struct lk_core *core, const uint8_t *bytes,
+                               uint32_t size) {
+    char error[CREATIVE_GUEST_ERROR_BYTES];
+    int32_t result = 0;
+    int32_t bound;
+
+    if (guest == NULL || core == NULL) {
+        return false;
+    }
+    memset(guest, 0, sizeof(*guest));
+    guest->core = core;
+    if (bytes == NULL || size == 0U || size > LEAFOS_ADOPT_WASM_BYTES) {
+        /* The load buffer is the pinned module's size: a larger candidate is a
+         * re-pin, not a probe. */
+        set_refusal(guest, "MODULE SIZE");
+        guest->status = CREATIVE_GUEST_ERR_ARG;
+        return false;
+    }
+    if (g_active != NULL && g_active != guest) {
+        /* One core behind one set of doors: a second live guest would have to
+         * share leafos's static binding, and the guest already bound owns it. */
+        set_refusal(guest, "GUEST ALREADY ACTIVE");
+        guest->status = CREATIVE_GUEST_ERR_ARG;
+        return false;
+    }
+    if (!runtime_init()) {
+        set_refusal(guest, "WAMR RUNTIME");
+        guest->status = CREATIVE_GUEST_ERR_MODULE;
+        return false;
+    }
+
+    /* WAMR's loader writes endian/patch bytes into the load buffer; the
+     * generated C array is const and must never be handed to it directly. */
+    memcpy(guest->module_bytes, bytes, (size_t)size);
+    memset(error, 0, sizeof(error));
+    guest->module = wasm_runtime_load(guest->module_bytes, size, error, sizeof(error));
+    if (guest->module == NULL) {
+        set_refusal(guest, error[0] != '\0' ? error : "MODULE");
+        guest->status = CREATIVE_GUEST_ERR_MODULE;
+        release(guest);
+        return false;
+    }
+    if (imports_a_refused_door(guest, &guest->status)) {
+        release(guest);
+        return false;
+    }
+
+    memset(error, 0, sizeof(error));
+    /* A ZERO heap: WAMR adds a requested host-managed heap to linear memory,
+     * which would grow this guest past its pinned 2/2 FIXED pages (see the
+     * header). The guest allocates nothing. */
+    guest->instance =
+        wasm_runtime_instantiate(guest->module, CREATIVE_GUEST_WAMR_STACK_BYTES,
+                                 CREATIVE_GUEST_WAMR_HEAP_BYTES, error, sizeof(error));
+    if (guest->instance == NULL) {
+        set_refusal(guest, error[0] != '\0' ? error : "INSTANTIATE");
+        guest->status = CREATIVE_GUEST_ERR_INSTANTIATE;
+        release(guest);
+        return false;
+    }
+    guest->env = wasm_runtime_create_exec_env(guest->instance, CREATIVE_GUEST_WAMR_STACK_BYTES);
+    if (guest->env == NULL) {
+        set_refusal(guest, "EXEC ENV");
+        guest->status = CREATIVE_GUEST_ERR_INSTANTIATE;
+        release(guest);
+        return false;
+    }
+    guest->present = wasm_runtime_lookup_function(guest->instance, "present");
+    guest->abi = wasm_runtime_lookup_function(guest->instance, "abi");
+    if (guest->present == NULL || guest->abi == NULL) {
+        set_refusal(guest, guest->abi == NULL ? "EXPORT abi" : "EXPORT present");
+        guest->status = CREATIVE_GUEST_ERR_EXPORT;
+        release(guest);
+        return false;
+    }
+
+    /* The doors bind to the CALLER's core. A second bind is refused by name by
+     * leafos itself (LK_WASM_BIND_BY_ATTACH / _BY_INIT), so this is the one
+     * place the adopted core is named. */
+    bound = lk_wasm_attach(core);
+    if (bound != (int32_t)LK_WASM_BIND_OK) {
+        set_refusal(guest, lk_wasm_bind_reason(bound));
+        guest->status = CREATIVE_GUEST_REFUSED_BIND;
+        release(guest);
+        return false;
+    }
+    guest->attached = true;
+
+    /* THE HANDSHAKE: the guest's abi() and lk_wasm_abi() answer one number, so a
+     * guest built against another door surface is refused before one door call
+     * can disagree about it. A mismatch detaches again (in release): the core is
+     * the caller's and a half-bound guest must not keep the slot. */
+    if (!call_i32(guest, guest->abi, 0U, &result)) {
+        set_refusal(guest, "ABI CALL");
+        guest->status = CREATIVE_GUEST_ERR_WASM;
+        release(guest);
+        return false;
+    }
+    guest->guest_abi = (uint32_t)result;
+    if (result != lk_wasm_abi()) {
+        set_abi_refusal(guest, guest->guest_abi, (uint32_t)lk_wasm_abi());
+        guest->status = CREATIVE_GUEST_REFUSED_ABI;
+        release(guest);
+        return false;
+    }
+
+    g_active = guest;
+    guest->status = CREATIVE_GUEST_OK;
+    guest->ready = true;
+    return true;
+}
+
+creative_guest_status_t creative_guest_tick(creative_guest_t *guest, uint32_t tick) {
+    int32_t result;
+
+    if (guest == NULL || !guest->ready || guest->core == NULL) {
+        return CREATIVE_GUEST_ERR_ARG;
+    }
+    /* A repeated or backwards tick is refused before any WASM call, so the
+     * guest's own presented counter cannot be double-driven. Tick 0 is a real
+     * tick, so the first-tick test is has_ticked, not last_presented. */
+    if (guest->has_ticked && tick <= guest->last_presented) {
+        return CREATIVE_GUEST_REFUSED_REPEAT;
+    }
+
+    /* THE BRACKET, opening half: the guest marks what it draws, and it must
+     * start from a clean dirty set or lk_frame_stats reports the tick's lines
+     * as if the guest had drawn them. */
+    c_dirty_reset(&guest->core->cc);
+
+    /* The shell's lane, after the caller's lk_tick built the core's: the inks
+     * a page draws with are the SHELL's, not the core's (see
+     * append_state_host). */
+    append_state_host(guest);
+
+    result = (int32_t)tick;
+    if (!call_i32(guest, guest->present, 1U, &result)) {
+        /* Even a failed call may have drawn through a door, so the bracket is
+         * closed here too: an open frame is a wrong frame hash, silently. */
+        c_quantize_frame(&guest->core->cc, 0);
+        lk_cost_fill(guest->core);
+        return CREATIVE_GUEST_ERR_WASM;
+    }
+
+    /* THE BRACKET, closing half. The guest wrote cc.work; the panel and the
+     * cost readbacks are published by the same two calls lk_draw ends with. */
+    c_quantize_frame(&guest->core->cc, 0);
+    lk_cost_fill(guest->core);
+
+    guest->last_presented = tick;
+    guest->has_ticked = true;
+    if (result < 0) {
+        /* The guest's own gate said "not a presentation tick": nothing was
+         * presented, so the counter does not move. */
+        return result == CREATIVE_GUEST_REFUSED_TICK ? CREATIVE_GUEST_NOT_PRESENT
+                                                     : CREATIVE_GUEST_ERR_WASM;
+    }
+    ++guest->presented;
+    return CREATIVE_GUEST_OK;
+}
+
+void creative_guest_shutdown(creative_guest_t *guest) {
+    if (guest == NULL) {
+        return;
+    }
+    release(guest);
+    guest->core = NULL;
+    guest->status = CREATIVE_GUEST_OK;
+}
+
+const char *creative_guest_refusal(const creative_guest_t *guest) {
+    return guest == NULL ? "" : guest->refusal;
+}
+
+creative_guest_status_t creative_guest_status(const creative_guest_t *guest) {
+    return guest == NULL ? CREATIVE_GUEST_ERR_ARG : guest->status;
+}
+
+uint32_t creative_guest_presented(const creative_guest_t *guest) {
+    return guest == NULL ? 0U : guest->presented;
+}
+
+uint32_t creative_guest_abi(const creative_guest_t *guest) {
+    return guest == NULL ? 0U : guest->guest_abi;
+}
+
+const char *creative_guest_status_name(creative_guest_status_t status) {
+    switch (status) {
+    case CREATIVE_GUEST_OK:
+        return "OK";
+    case CREATIVE_GUEST_NOT_PRESENT:
+        return "NOT PRESENT";
+    case CREATIVE_GUEST_REFUSED_REPEAT:
+        return "REFUSED REPEAT";
+    case CREATIVE_GUEST_ERR_ARG:
+        return "ERR ARG";
+    case CREATIVE_GUEST_ERR_MODULE:
+        return "ERR MODULE";
+    case CREATIVE_GUEST_REFUSED_DOOR:
+        return "REFUSED DOOR";
+    case CREATIVE_GUEST_REFUSED_IMPORT:
+        return "REFUSED IMPORT";
+    case CREATIVE_GUEST_REFUSED_ABI:
+        return "REFUSED ABI";
+    case CREATIVE_GUEST_REFUSED_BIND:
+        return "REFUSED BIND";
+    case CREATIVE_GUEST_ERR_INSTANTIATE:
+        return "ERR INSTANTIATE";
+    case CREATIVE_GUEST_ERR_EXPORT:
+        return "ERR EXPORT";
+    case CREATIVE_GUEST_ERR_WASM:
+        return "ERR WASM";
+    default:
+        return "";
+    }
+}
+
+/* ---- the five host helpers --------------------------------------------- */
+
+/* Install the whole-frame recorder in the bridge's OWN capture buffer.
+ *
+ * Never the blob scratch: text and resourceChunk staging write into that
+ * mid-frame and would cut a recorded segment's length field. The flush first is
+ * what makes the install legal — lk_sketch_capture_set refuses mid-segment, and
+ * the segment lk_init leaves open is EMPTY, so closing it paints and records
+ * nothing. An installed recorder also rewinds the frame sequence to 0, which is
+ * the one public seq rewind a page's frames are numbered by.
+ */
+static int32_t install_capture(creative_guest_t *guest) {
+    int32_t cap = 0;
+    uint8_t *buf;
+
+    if (guest == NULL || guest->core == NULL) {
+        return -1;
+    }
+    (void)lk_sketch_flush(guest->core);
+    buf = lk_wasm_data_write(LK_WASM_DATA_CAPTURE, &cap);
+    if (buf == NULL || cap < 2) {
+        return -1;
+    }
+    return (int32_t)lk_sketch_capture_set(guest->core, buf, (size_t)cap);
+}
+
+/* Copy `len` bytes of the core's into the GUEST's linear memory at `ptr`.
+ * A refusal is -(needed + 1): a prefix no reader could bound is never handed
+ * back, which is the pin's own rule for these doors. */
+static int32_t copy_to_guest(creative_guest_t *guest, int32_t ptr, int32_t cap, const uint8_t *src,
+                             int32_t len) {
+    uint8_t *dst;
+
+    if (len <= 0) {
+        return 0;
+    }
+    if (guest == NULL || guest->instance == NULL || src == NULL) {
+        return -(len + 1);
+    }
+    if (ptr < 0 || cap < len) {
+        return -(len + 1);
+    }
+    if (!wasm_runtime_validate_app_addr(guest->instance, (uint32_t)ptr, (uint32_t)len)) {
+        return -(len + 1);
+    }
+    dst = wasm_runtime_addr_app_to_native(guest->instance, (uint32_t)ptr);
+    if (dst == NULL) {
+        return -(len + 1);
+    }
+    memcpy(dst, src, (size_t)len);
+    return len;
+}
+
+int32_t lk_wasm_sketch_begin(void) {
+    return install_capture(g_active);
+}
+
+int32_t lk_wasm_sketch_capture_open(void) {
+    return install_capture(g_active);
+}
+
+int32_t lk_wasm_sketch_stream(int32_t ptr, int32_t cap) {
+    creative_guest_t *guest = g_active;
+    int32_t region = 0;
+    int32_t len;
+    uint8_t *buf;
+
+    if (guest == NULL || guest->core == NULL) {
+        return 0;
+    }
+    /* A sticky overflow refuses the copy instead of handing back a prefix. */
+    if (lk_sketch_capture_overflow(guest->core) != 0) {
+        return -1;
+    }
+    len = (int32_t)lk_sketch_capture_len(guest->core);
+    if (len <= 0) {
+        return 0;
+    }
+    buf = lk_wasm_data_write(LK_WASM_DATA_CAPTURE, &region);
+    if (buf == NULL || len > region) {
+        return -(len + 1);
+    }
+    return copy_to_guest(guest, ptr, cap, buf, len);
+}
+
+int32_t lk_wasm_state_read(int32_t ptr, int32_t cap) {
+    creative_guest_t *guest = g_active;
+    const uint8_t *buf;
+    int32_t region = 0;
+    int32_t len;
+
+    if (guest == NULL || guest->core == NULL) {
+        return 0;
+    }
+    /* What is PRESENT in this tick: the core's own lane, rebuilt by lk_tick.
+     * The doors answer for the bound core, so the length comes from the door
+     * and the base from the native region table. */
+    len = lk_wasm_state_len();
+    if (len <= 0) {
+        return 0;
+    }
+    buf = lk_wasm_data(LK_WASM_DATA_STATE, &region);
+    if (buf == NULL || len > region) {
+        return -(len + 1);
+    }
+    return copy_to_guest(guest, ptr, cap, buf, len);
+}
+
+int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap) {
+    creative_guest_t *guest = g_active;
+    const uint8_t *segment;
+    size_t len = 0U;
+    int32_t wire;
+    uint8_t *dst;
+
+    if (guest == NULL || guest->core == NULL || guest->instance == NULL) {
+        return 0;
+    }
+    segment = lk_sketch_frame(guest->core, &len);
+    if (segment == NULL || len == 0U) {
+        return 0;
+    }
+    if (len > 0xFFFFU) {
+        return -1;
+    }
+    /* The segment door carries the little-endian u16 size that
+     * lk_sketch_replay expects, so a mirror built from it is byte-identical to
+     * the stream the retired AS writer emitted. */
+    wire = (int32_t)len + 2;
+    if (ptr < 0 || cap < wire) {
+        return -(wire + 1);
+    }
+    if (!wasm_runtime_validate_app_addr(guest->instance, (uint32_t)ptr, (uint32_t)wire)) {
+        return -(wire + 1);
+    }
+    dst = wasm_runtime_addr_app_to_native(guest->instance, (uint32_t)ptr);
+    if (dst == NULL) {
+        return -(wire + 1);
+    }
+    dst[0] = (uint8_t)(len & 0xFFU);
+    dst[1] = (uint8_t)((len >> 8) & 0xFFU);
+    memcpy(dst + 2, segment, len);
+    return wire;
+}

@@ -11,8 +11,14 @@
  * it to the C verb that owns the wire's stroke state. Pages set it before
  * stroke(), which is the p5 order they already used. */
 import * as sk from "./sketch.generated";
-import { rgb565 } from "./wire";
 import { I32, Angle, BAM16, Colour565, FontId, EmPx, Slot } from "./types";
+
+/* RGB565 is the frozen scalar colour field of the transport's ops. The packer
+ * lives here, at the transport edge, because nothing below this line encodes
+ * bytes any more: the guest calls doors. */
+function rgb565(r: u8, g: u8, b: u8): u16 {
+  return <u16>(((<u16>r >> 3) << 11) | ((<u16>g >> 2) << 5) | (<u16>b >> 3));
+}
 
 export type Colour = sk.Colour;
 

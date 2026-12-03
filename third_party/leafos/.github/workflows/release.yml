@@ -1,8 +1,17 @@
 name: release
 
-# Publishes a leafos release: builds wasm, stamps the pin, commits the PAIR, tags
-# that one commit, PUBLISHES THE ARTEFACT AS A RELEASE ASSET with a signed
-# provenance attestation, and triggers downstream consumers.
+# Publishes a leafos release: builds BOTH artefacts (the freestanding core and the
+# v4 creative guest), stamps ALL THREE pins, commits the SET, tags that one
+# commit, PUBLISHES THE ARTEFACTS AS RELEASE ASSETS with a signed provenance
+# attestation, and triggers downstream consumers.
+#
+# ONE RELEASE CONTRACT, TWO ARTEFACTS (owner decision — not a second tag).
+# dist/leafos-core.wasm is the module a WAMR host loads with zero imports;
+# dist/leafos-creative.wasm is the AssemblyScript creative guest a device
+# instantiates beside it and drives through the adopted doors. They ship from one
+# tag because they are one API surface: the guest's 23 imports are the core's
+# exports, and a guest published against another release's core is a module that
+# binds to doors nobody promised it.
 #
 # WHAT REPLACED THE HAND-ROLLED DISTRIBUTION. The release used to distribute
 # itself by committing a 142 KB wasm plus two hand-derived JSON manifests into
@@ -137,6 +146,33 @@ jobs:
       - name: Build wasm
         run: node scripts/build-leafos-wasm.mjs
 
+      # ── THE SECOND ARTEFACT, ALREADY FIXED AND BUILT IN CI ───────────────
+      # One release contract, two artefacts: the CORE above and the v4 creative
+      # GUEST. The guest is built HERE, by asc from the repo's one compiler
+      # definition (tools/sketch-host.mjs ASC/ASC_BASE_ARGS plus the fixed
+      # --initialMemory/--maximumMemory pair), because the bytes that ship are
+      # CI's, not a laptop's — dist/leafos-creative.wasm is committed and is
+      # REBUILT here, and the pin below hashes what this job produced.
+      - name: Build the creative guest (asc, fixed linear memory)
+        run: node scripts/build-creative-guest.mjs
+
+      # THE GUEST'S DETERMINISM ROW: two builds, byte-identical. The guest is
+      # compiled by asc, which is a pinned npm dependency, so this row is the
+      # only thing that keeps its pin from naming one of two possible modules.
+      # The second build lands in $RUNNER_TEMP so it cannot be mistaken for the
+      # artefact this release ships.
+      - name: guest determinism (two builds, one digest)
+        run: |
+          set -euo pipefail
+          first=$(sha256sum dist/leafos-creative.wasm | cut -d' ' -f1)
+          node scripts/build-creative-guest.mjs --out "$RUNNER_TEMP/guest-again"
+          second=$(sha256sum "$RUNNER_TEMP/guest-again/leafos-creative.wasm" | cut -d' ' -f1)
+          if [ "$first" != "$second" ]; then
+            echo "::error::two builds of the guest differ ($first vs $second): the pin would describe one of them"
+            exit 1
+          fi
+          echo "guest determinism: $first (both builds)"
+
       # Configure the native build once, with Ninja, before the contract gate:
       # its runner builds leafos-core-tests into this same directory. The old
       # release job also built gyrfalcon-color-tests here for five committed
@@ -160,16 +196,19 @@ jobs:
         run: node --test tests/release/leafos-wasm.test.mjs
 
       - name: Publish the pins (tag + digest; the commit is derived from the tag)
-        # ONE WRITER FOR BOTH PINS. publish-pin.mjs writes dist/leafos-core.pin.json
-        # and dist/leafos-host.pin.json in this single call, because the host pin
-        # is DERIVED from the core pin and inherits its tag. The second writer this
-        # step used to run (scripts/gen-host-pin.mjs) was a second chance to write
-        # the PREVIOUS release's tag into the host pin — two writers deriving the
-        # same fact is how it came to be stale by construction. The three files are
-        # still committed together, by path, in the step below.
+        # ONE WRITER FOR ALL THREE PINS. publish-pin.mjs writes
+        # dist/leafos-core.pin.json, dist/leafos-host.pin.json and
+        # dist/leafos-creative.pin.json in this single call: the host pin is
+        # DERIVED from the core pin and inherits its tag, and the guest pin from
+        # the guest's own bytes with its abi from tools/sketch-api.json. The
+        # second writer this step used to run (scripts/gen-host-pin.mjs) was a
+        # second chance to write the PREVIOUS release's tag into the host pin —
+        # two writers deriving the same fact is how it came to be stale by
+        # construction. The five files are still committed together, by path, in
+        # the step below.
         run: node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
 
-      - name: Commit the pair, tag it, and prove the published tag
+      - name: Commit the set, tag it, and prove the published tag
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
@@ -177,14 +216,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
-          # The wasm and the manifest that hashes it are ONE commit, and the tag
+          # BOTH artefacts and ALL THREE manifests are ONE commit, and the tag
           # names it, so the tag never has to move onto a later pin commit. A
-          # release over unchanged bytes still commits, because the manifest names
-          # the new tag.
-          # THREE files, because the host pin is derived from the core pin and inherits
-          # its tag: committing the pair alone left the host pin naming the previous
-          # release on disk, where the gate correctly refused it.
-          git add dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json
+          # release over unchanged bytes still commits, because the manifests
+          # name the new tag.
+          # FIVE files: the two artefacts, the core pin, the guest pin (its own
+          # artefact's manifest) and the host pin derived from the core pin. A
+          # commit carrying only part of the set would tag a tree a consumer
+          # cannot verify, and the tag is immutable.
+          git add dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json \
+                  dist/leafos-creative.wasm dist/leafos-creative.pin.json
           if git diff --cached --quiet; then
             echo "::notice::nothing to commit; the tag will name the current commit"
           else
@@ -193,7 +234,7 @@ jobs:
           # main carries the released tree: the ecosystem identity reads the pin
           # out of main, not out of the tag.
           git push origin "HEAD:refs/heads/main"
-          # Created once, on the commit that holds both files. Nothing in this
+          # Created once, on the commit that holds both artefacts. Nothing in this
           # pipeline force-pushes or re-points a published ref.
           git tag -a "$RELEASE_TAG" -m "$RELEASE_TAG"
           git push origin "refs/tags/$RELEASE_TAG"
@@ -229,22 +270,26 @@ jobs:
           LEAFOS_DESIGN_GOLDENS: "1"
         run: ./scripts/gate.sh
 
-      # THE DISTRIBUTION STEP. The asset is the artefact consumers vendor, and the
-      # attestation is what lets them check it without trusting this repository's
+      # THE DISTRIBUTION STEP. The assets ARE the release: the two artefacts
+      # consumers vendor and the two manifests that hash them. 
+      # The attestation is what lets them check without trusting this repository's
       # wording: `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
-      - name: Publish the release asset
+      - name: Publish the release assets (both artefacts and their pins)
         id: asset
         env:
           GH_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
           RELEASE_COMMIT: ${{ env.RELEASE_COMMIT }}
         run: |
           set -euo pipefail
+          core=$(sha256sum dist/leafos-core.wasm | cut -d' ' -f1)
+          guest=$(sha256sum dist/leafos-creative.wasm | cut -d' ' -f1)
           gh release create "$RELEASE_TAG" \
             dist/leafos-core.wasm dist/leafos-core.pin.json \
+            dist/leafos-creative.wasm dist/leafos-creative.pin.json \
             --repo two1zero3/leafos \
             --target "$RELEASE_COMMIT" \
             --title "$RELEASE_TAG" \
-            --notes "leafos $RELEASE_TAG — artefact $(sha256sum dist/leafos-core.wasm | cut -d' ' -f1)"
+            --notes "leafos $RELEASE_TAG — core $core, guest $guest"
 
       # ATTESTATION IS NOT AVAILABLE TO THIS REPOSITORY, AND A SKIP MUST NOT BE
       # SILENT. GitHub persists build provenance only for public or org-owned
@@ -262,11 +307,13 @@ jobs:
         run: |
           echo "::warning::no build-provenance attestation is published: GitHub persists attestations only for public or org-owned repositories, and this repository is user-owned and private (\"Feature not available for user-owned private repositories\"). Options: (1) make the repository public, (2) move it under an organisation, or (3) accept tag+digest provenance and verify the tag with scripts/check-release-tag.mjs. The published asset's sha256 is still recorded by GitHub itself — the release asset's own digest in the API, and the digest printed into this release's notes — so the bytes stay attributable to the immutable tag without an attestation."
 
-      - name: Attest the artefact’s provenance
+      - name: Attest the artefacts’ provenance
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: dist/leafos-core.wasm
+          subject-path: |
+            dist/leafos-core.wasm
+            dist/leafos-creative.wasm
 
       # DECOUPLED FROM ATTESTATION, STILL BEHIND THE GATE. `!cancelled()` lets this
       # step be CONSIDERED after a later step failed — the attestation constraint
@@ -279,7 +326,7 @@ jobs:
         if: ${{ !cancelled() && steps.gate.outcome == 'success' && steps.asset.outcome == 'success' }}
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-          # Written to GITHUB_ENV by "Commit the pair, tag it, and prove the
+          # Written to GITHUB_ENV by "Commit the set, tag it, and prove the
           # published tag", which exports RELEASE_COMMIT. This read PIN_COMMIT,
           # which NOTHING ever set, so jq --arg below sent an empty commit and the
           # consumer was handed `client_payload.commit == ""` even on a dispatch

@@ -543,6 +543,14 @@ else()
             src/ui_source_as.c
             src/creative_as_bridge.c
             src/creative_world.c
+            # The v4 creative GUEST (leafos v0.29.0) and its generated door
+            # table: it draws through DOORS into an adopted core instead of
+            # replaying a byte stream. It stands ALONGSIDE the v2 bridge above
+            # and nothing in the UI calls it yet (E5), so --gc-sections drops
+            # both objects until the cutover references them. They are compiled
+            # here so the device build proves them, not only the host test.
+            src/creative_guest.c
+            src/generated/leafos_symbols.c
             # The device's input authority (src/kin_input.h): this source drains
             # its encoder position and press latch into lk_event records, as the
             # native-leafos source does. The legacy image has no consumer.

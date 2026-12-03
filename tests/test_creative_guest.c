@@ -1,0 +1,235 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * test_creative_guest.c — the v4 creative GUEST against an ADOPTED core.
+ *
+ * What this proves, in the order it proves it:
+ *
+ *   1. the pinned guest (assets/creative/leafos-adopt.wasm, leafos v0.29.0)
+ *      loads, passes the refused-door scan, instantiates, attaches to the
+ *      caller's core and answers the handshake;
+ *   2. the guest's linear memory is 2/2 pages FIXED — read from the running
+ *      instance, not from the pin's claim about it;
+ *   3. drawing through the guest changes the CALLER's core: after a caller
+ *      lk_tick and one guest tick the frame hash differs from the tick's and
+ *      the ops the guest drew are the ones lk_cost reports — which is also the
+ *      proof that the frame bracket closed (a bracket that did not close would
+ *      leave lk_cost describing the tick BEFORE the guest drew);
+ *   4. the shell's state_host lane landed, which is what gives the page its
+ *      inks (an absent host lane reads as opaque black and the guest would
+ *      paint a black frame on a black panel);
+ *   5. a module that imports a REFUSED door is refused BY NAME before it is
+ *      instantiated, and the core is never bound;
+ *   6. a module whose abi() disagrees with lk_wasm_abi() is refused BY NAME,
+ *      and the one-slot binder is released again.
+ *
+ * The two probe modules are hand-built wasm below, so both refusals are
+ * exercised without a compiler and without a second binary fixture.
+ */
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <wasm_export.h>
+
+#include <leafos/leafos_core.h>
+#include <leafos/leafos_wasm.h>
+
+#include "creative_guest.h"
+#include "generated/guest_wasm.inc"
+
+/* A wasm module that imports ONE door from module "leafos" and does nothing
+ * else:
+ *
+ *   00 61 73 6d 01 00 00 00            magic, version 1
+ *   01 05 01 60 00 01 7f               type 0: () -> i32
+ *   02 1d 01 06 "leafos" 12 "lk_wasm_cover_bind" 00 00
+ *                                      one import, kind func, type 0
+ *
+ * It is never instantiated: the refused-door scan runs on the LOADED module.
+ */
+static const uint8_t k_imports_refused_door[] = {
+    0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, /* \0asm, version 1 */
+    0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F,       /* type 0: () -> i32 */
+    0x02, 0x1D, 0x01,                               /* import section, 29 B, 1 */
+    0x06, 0x6C, 0x65, 0x61, 0x66, 0x6F, 0x73,       /* "leafos" */
+    0x12, 0x6C, 0x6B, 0x5F, 0x77, 0x61, 0x73, 0x6D, /* "lk_wasm_cover_bind" */
+    0x5F, 0x63, 0x6F, 0x76, 0x65, 0x72, 0x5F, 0x62, 0x69, 0x6E, 0x64, 0x00, /* kind: function */
+    0x00,                                                                   /* type 0 */
+};
+
+/* A wasm module that exports abi() -> i32 returning 1 (not 65617) and a
+ * present() that never draws. Both exports exist so the probe reaches the
+ * HANDSHAKE rather than failing on a missing export: the point of this fixture
+ * is the abi refusal and the detach that follows it.
+ *
+ *   00 61 73 6d 01 00 00 00                  magic, version 1
+ *   01 0a 02 60 00 01 7f 60 01 7f 01 7f      type 0: () -> i32, type 1: (i32) -> i32
+ *   03 03 02 00 01                           two functions, types 0 and 1
+ *   07 11 02 03 "abi" 00 00 07 "present" 00 01   export abi=0, present=1
+ *   0a 0b 02 04 00 41 01 0b 04 00 41 7f 0b   abi: i32.const 1; present: i32.const -1
+ */
+static const uint8_t k_abi_mismatch[] = {
+    0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,                   /* \0asm, version 1 */
+    0x01, 0x0A, 0x02, 0x60, 0x00, 0x01, 0x7F, 0x60,                   /* type 0, type 1 */
+    0x01, 0x7F, 0x01, 0x7F, 0x03, 0x03, 0x02, 0x00, 0x01,             /* two functions */
+    0x07, 0x11, 0x02, 0x03, 0x61, 0x62, 0x69, 0x00,                   /* export "abi" */
+    0x00, 0x07, 0x70, 0x72, 0x65, 0x73, 0x65, 0x6E,                   /* export "present" */
+    0x74, 0x00, 0x01, 0x0A, 0x0B, 0x02, 0x04, 0x00, 0x41, 0x01, 0x0B, /* abi: i32.const 1 */
+    0x04, 0x00, 0x41, 0x7F, 0x0B,                                     /* present: i32.const -1 */
+};
+
+static uint8_t s_arena[LK_CORE_ARENA_BYTES];
+/* The guest keeps a writable copy of the module bytes, so it is static here
+ * rather than 19 KiB of test stack. */
+static creative_guest_t s_guest;
+
+/* The INSTANCE's own memory: current and maximum pages. 2/2 means the guest
+ * cannot grow its linear memory, which is the fact the refused-door list rests
+ * on (a door that retains a guest offset is only unsafe if memory can MOVE). */
+static void assert_memory_is_fixed(const creative_guest_t *guest) {
+    wasm_memory_inst_t memory;
+
+    assert(guest->instance != NULL);
+    memory = wasm_runtime_get_default_memory(guest->instance);
+    assert(memory != NULL);
+    assert(wasm_memory_get_bytes_per_page(memory) == 65536U);
+    assert(wasm_memory_get_cur_page_count(memory) == (uint64_t)LEAFOS_ADOPT_MEMORY_PAGES);
+    assert(wasm_memory_get_max_page_count(memory) == (uint64_t)LEAFOS_ADOPT_MEMORY_MAX_PAGES);
+    /* The pin's own numbers, so a re-pin that grows the module fails here. */
+    assert(wasm_memory_get_cur_page_count(memory) == 2U);
+    assert(wasm_memory_get_max_page_count(memory) == 2U);
+}
+
+int main(void) {
+    lk_core *core;
+    uint64_t hash_before_guest;
+    uint64_t hash_after_guest;
+    gfx_stats stats;
+    const lk_cost *cost;
+    creative_guest_status_t status;
+    size_t door_count = 0U;
+    NativeSymbol *doors;
+
+    /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
+    assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
+                  "4a484d0df7b7bdd0ed103ecbd74b5e0191561150f4f00173c26c6f6377dd423c") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 18968U);
+    assert(LEAFOS_ADOPT_ABI == 65617U);
+    assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);
+    assert(LEAFOS_ADOPT_IMPORT_COUNT == 23U);
+    assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
+
+    /* The door table is the FULL surface (81), not the 23 the guest imports,
+     * and its abi is the pin's. */
+    doors = leafos_door_table(&door_count);
+    assert(doors != NULL);
+    assert(door_count == 81U);
+    assert(strcmp(leafos_door_module(), "leafos") == 0);
+    assert(leafos_door_abi() == (int32_t)LEAFOS_ADOPT_ABI);
+    assert(leafos_refused_count() == 5U);
+    assert(leafos_door_refused("lk_wasm_cover_bind"));
+    assert(leafos_door_refused("lk_wasm_sketch_capture_set"));
+    assert(!leafos_door_refused("lk_wasm_fill"));
+
+    core = lk_init(s_arena, sizeof(s_arena), &LK_PROFILE_KIN_BASE);
+    assert(core != NULL);
+    assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);
+
+    /* ---- 1. instantiate against the adopted core ------------------------ */
+    assert(creative_guest_init(&s_guest, core));
+    assert(s_guest.ready);
+    assert(creative_guest_status(&s_guest) == CREATIVE_GUEST_OK);
+    assert(creative_guest_refusal(&s_guest)[0] == '\0');
+    assert(creative_guest_presented(&s_guest) == 0U);
+    /* The handshake: the guest's abi(), the table's and the core's are one
+     * number. */
+    assert(creative_guest_abi(&s_guest) == LEAFOS_ADOPT_ABI);
+    assert(creative_guest_abi(&s_guest) == (uint32_t)lk_wasm_abi());
+    assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_ATTACH);
+
+    /* ---- 2. the guest's memory is 2/2 and fixed ------------------------- */
+    assert_memory_is_fixed(&s_guest);
+
+    /* ---- 3. drawing through the guest changes the CALLER's core --------- */
+    /* The caller ticks first: the guest reads the state lane the tick built. */
+    lk_tick(core, NULL, 0);
+    hash_before_guest = lk_frame_hash(core);
+    cost = lk_cost_get(core);
+    assert(cost != NULL);
+
+    status = creative_guest_tick(&s_guest, 0U);
+    assert(status == CREATIVE_GUEST_OK);
+    assert(creative_guest_presented(&s_guest) == 1U);
+
+    hash_after_guest = lk_frame_hash(core);
+    assert(hash_after_guest != hash_before_guest);
+
+    /* THE BRACKET: without c_quantize_frame + lk_cost_fill after the guest,
+     * these would still describe the tick before it — the pixels would be
+     * right and the numbers would be an empty tick. The ops counted are the
+     * guest's own (c_dirty_reset zeroed the tick's). */
+    stats = lk_frame_stats(core);
+    assert(stats.gfx_ops > 0);
+    assert(stats.dirty_lines > 0);
+    assert(cost->gfx_ops > 0);
+    assert(cost->dirty_lines > 0);
+    assert(cost->touched_pixels > 0);
+
+    /* ---- 4. the shell's lane landed -------------------------------------- */
+    /* The guest's inks are the SHELL's: the core emits state_core only, and an
+     * absent state_host ink reads as opaque black. A host lane of zero length
+     * here means the page drew black on black. */
+    assert(lk_state_host_len(core) > 0U);
+
+    /* An odd logical tick is the guest's own 30 Hz gate, not a failure: the
+     * bridge reports it as NOT PRESENT and no frame was presented. */
+    status = creative_guest_tick(&s_guest, 1U);
+    assert(status == CREATIVE_GUEST_NOT_PRESENT);
+    assert(creative_guest_presented(&s_guest) == 1U);
+
+    /* A repeated (or older) tick is refused before any WASM call. */
+    assert(creative_guest_tick(&s_guest, 1U) == CREATIVE_GUEST_REFUSED_REPEAT);
+    assert(creative_guest_tick(&s_guest, 0U) == CREATIVE_GUEST_REFUSED_REPEAT);
+
+    /* The next even tick presents again and still draws into the same core:
+     * the bracket reset the op count, so a non-zero one is the guest's. */
+    lk_tick(core, NULL, 0);
+    status = creative_guest_tick(&s_guest, 2U);
+    assert(status == CREATIVE_GUEST_OK);
+    assert(creative_guest_presented(&s_guest) == 2U);
+    assert(lk_frame_stats(core).gfx_ops > 0);
+
+    creative_guest_shutdown(&s_guest);
+    assert(!s_guest.ready);
+    assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);
+
+    /* ---- 5. a refused door is refused BY NAME, before instantiate ------- */
+    assert(!creative_guest_init_bytes(&s_guest, core, k_imports_refused_door,
+                                      (uint32_t)sizeof(k_imports_refused_door)));
+    assert(creative_guest_status(&s_guest) == CREATIVE_GUEST_REFUSED_DOOR);
+    assert(strcmp(creative_guest_refusal(&s_guest), "lk_wasm_cover_bind") == 0);
+    /* Nothing was bound: the refusal happened before the attach. */
+    assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);
+
+    /* ---- 6. an abi mismatch is refused BY NAME, and the slot released --- */
+    assert(!creative_guest_init_bytes(&s_guest, core, k_abi_mismatch,
+                                      (uint32_t)sizeof(k_abi_mismatch)));
+    assert(creative_guest_status(&s_guest) == CREATIVE_GUEST_REFUSED_ABI);
+    assert(strcmp(creative_guest_refusal(&s_guest), "ABI 1 != 65617") == 0);
+    /* The mismatch detaches: the core is the caller's and a half-bound guest
+     * must not keep the one slot. */
+    assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);
+
+    /* ---- 7. the shipped guest still loads after those refusals ---------- */
+    assert(creative_guest_init(&s_guest, core));
+    assert(s_guest.ready);
+    assert(creative_guest_abi(&s_guest) == LEAFOS_ADOPT_ABI);
+    creative_guest_shutdown(&s_guest);
+    assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);
+
+    printf("creative_guest: %u doors, abi %u, guest %u B, %u/%u pages fixed\n",
+           (unsigned)door_count, (unsigned)LEAFOS_ADOPT_ABI, (unsigned)LEAFOS_ADOPT_WASM_BYTES,
+           (unsigned)LEAFOS_ADOPT_MEMORY_PAGES, (unsigned)LEAFOS_ADOPT_MEMORY_MAX_PAGES);
+    return 0;
+}

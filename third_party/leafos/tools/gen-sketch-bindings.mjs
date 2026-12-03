@@ -34,6 +34,8 @@ const strict = argv.includes('--strict');
 
 const api = JSON.parse(readFileSync(mapPath, 'utf8'));
 const header = readFileSync(join(root, 'include', 'leafos', 'leafos_sketch.h'), 'utf8');
+const wasmHeader = readFileSync(join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');
+const entry = readFileSync(join(root, 'as', 'entry.ts'), 'utf8');
 const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
 const cmake = readFileSync(join(root, 'CMakeLists.txt'), 'utf8');
 
@@ -78,6 +80,72 @@ const names = all.map((e) => e.as);
 assert.equal(new Set(names).size, names.length, 'the mapping uses a generated name twice');
 assert.equal(new Set(all.map((e) => e.export)).size, all.length,
   'the mapping uses an export name twice');
+
+// ── THE HANDSHAKE AND THE REFUSAL LIST (E2) ───────────────────────────────
+// Two facts are DERIVED from this one table and are allowed no other home:
+//
+//   abi           the handshake version in the high half and the door COUNT in
+//                 the low half. The count comes from the same arrays the
+//                 façade is generated from, so a door added or removed without
+//                 bumping this number is an arithmetic disagreement here —
+//                 not a guest discovering it at the first call.
+//   refusedDoors  LK_WASM_EXPORT C symbols a guest must NOT be handed: four
+//                 that RETAIN a guest offset (WAMR may move linear memory on
+//                 growth, so the offset can go stale: cover_bind, text_bind,
+//                 atlas_bind, pack_bind) and sketch_capture_set, which stages
+//                 into bridge statics and is refused only because no device
+//                 consumer exists. They are C symbols, NOT AS façade entries:
+//                 emitting them would grow the façade (and invalidate
+//                 as/sketch.generated.ts) to publish doors a guest may not
+//                 call, so both are checked to stay out of `generated` below.
+const refused = api.refusedDoors;
+assert.ok(Array.isArray(refused) && refused.length > 0,
+  'the table declares no refusedDoors: an empty refusal list is a claim nothing checks');
+assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door twice');
+assert.equal(api.imports.length, 76,
+  `the door table has ${api.imports.length} core import(s), not the 76 the guest surface is built from`);
+assert.equal(api.hostImports.length, 5,
+  `the door table has ${api.hostImports.length} host helper(s), not the 5 the guest surface is built from`);
+
+// The export set as the two C authorities declare it. Comments are stripped:
+// prose that MENTIONS a symbol must not satisfy a check about linking one.
+const declaredExports = new Set(
+  [...uncomment(wasmHeader).matchAll(/LK_WASM_EXPORT\s+[A-Za-z_][\w\s*]*?\b(lk_wasm_\w+)\s*\(/g)]
+    .map((m) => m[1]));
+const exportBlock = cmake.slice(cmake.indexOf('set(LEAFOS_WASM_EXPORTS'),
+                                cmake.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS'))
+  .replace(/#[^\n]*/g, ' ');
+const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []);
+
+const doorExports = new Set(all.map((e) => e.export));
+for (const name of refused) {
+  assert.equal(typeof name, 'string', `refusedDoors entry ${JSON.stringify(name)} is not a name`);
+  assert.ok(declaredExports.has(name) || linkedExports.has(name),
+    `${name}: refusedDoors must name a real export (leafos_wasm.h LK_WASM_EXPORT or LEAFOS_WASM_EXPORTS)`);
+  assert.ok(!doorExports.has(name),
+    `${name}: a refused door cannot also be a door the guest is offered`);
+  assert.ok(!names.includes(name), `${name}: a refused door has no AS façade entry`);
+}
+
+const abi = api.abi;
+assert.ok(Number.isInteger(abi) && abi > 0 && abi <= 0x7fffffff,
+  `abi must be one positive i32, got ${JSON.stringify(api.abi)}`);
+assert.ok(abi >>> 16 >= 1, 'the abi high half is the handshake version and starts at 1');
+assert.equal(abi & 0xffff, all.length,
+  `the abi low half IS the door count: ${abi & 0xffff} in abi, ${all.length} in the table — a door added or removed bumps abi in the same edit`);
+
+// The number must reach BOTH live readers — the guest's abi() and the core's
+// lk_wasm_abi() — and must NOT reach the façade.
+const entryAbi = /const ABI:\s*i32\s*=\s*(\d+);/.exec(entry);
+assert.ok(entryAbi, 'as/entry.ts must carry `const ABI: i32 = <number>;` — the guest half of the handshake');
+assert.equal(Number(entryAbi[1]), abi, 'as/entry.ts ABI disagrees with tools/sketch-api.json');
+assert.ok(/export function abi\(\): i32 \{\s*return ABI;\s*\}/.test(entry),
+  'as/entry.ts must export abi(): i32 returning ABI');
+const declaredAbi = /#define LK_WASM_ABI (\d+)/.exec(wasmHeader);
+assert.ok(declaredAbi, 'include/leafos/leafos_wasm.h must define LK_WASM_ABI');
+assert.equal(Number(declaredAbi[1]), abi, 'LK_WASM_ABI disagrees with tools/sketch-api.json');
+assert.ok(/int32_t lk_wasm_abi\(void\)\s*\{\s*return LK_WASM_ABI;\s*\}/.test(bridge),
+  'src/wasm_bridge.c must define lk_wasm_abi() as LK_WASM_ABI');
 
 const params = (list) => list.map(([name, type]) => `${name}: ${type}`).join(', ');
 const lines = [];
@@ -136,6 +204,16 @@ for (const entry of all) {
 }
 
 const generated = `${lines.join('\n')}\n`;
+
+// The façade is the 76 imports + 5 host helpers and NOTHING else: the handshake
+// lives in as/entry.ts, and a refused door is not a door. Both are asserted on
+// the EMITTED text, so the new keys cannot move as/sketch.generated.ts.
+for (const name of refused) {
+  assert.ok(!generated.includes(name),
+    `${name} reached the AS façade: a refused door must never be offered to a guest`);
+}
+assert.ok(generated.split('@external("leafos",').length - 1 === all.length,
+  `the façade emits ${generated.split('@external("leafos",').length - 1} door(s), the table says ${all.length}`);
 
 // ── as/state.generated.ts: the pin's state records, and the walk a page reads
 // Opcodes, ids and widths come from the table's own `record` rows; nothing here
@@ -297,10 +375,12 @@ if (check) {
     'as/state.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
   const fields = lanes.reduce((n, lane) => n + lane.fields.length, 0);
   console.log(`sketch-bindings --check: ${api.imports.length} core imports + ${api.hostImports.length} host helpers match`);
+  console.log(`handshake --check: abi 0x${abi.toString(16)} (version ${abi >>> 16}, ${all.length} doors), ${refused.length} refused door(s) absent from the façade`);
   console.log(`state-bindings --check: ${lanes.length} record(s), ${fields} field(s) and their walk match the pinned table`);
 } else {
   writeFileSync(outPath, generated);
   writeFileSync(statePath, stateGenerated);
   console.log(`sketch-bindings: wrote ${outPath} (${api.imports.length} core imports, ${api.hostImports.length} host helpers)`);
+  console.log(`handshake: abi 0x${abi.toString(16)} (version ${abi >>> 16}, ${all.length} doors), ${refused.length} refused door(s) kept out of the façade`);
   console.log(`state-bindings: wrote ${statePath} (${lanes.length} records)`);
 }

@@ -263,6 +263,16 @@ set(LEAFOS_CORE_SOURCES
   src/text.c
   src/text_raster.c
   src/user.c
+  # THE WIRE DOORS (include/leafos/leafos_wasm.h, src/wasm_bridge.c): ONE TU for
+  # the module and for a native build, because the clamping and the refusal
+  # names must not exist twice. In the module it binds its own static arena
+  # (lk_wasm_init); natively it compiles WITHOUT that arena (the g_arena block
+  # and lk_wasm_init are behind __wasm__ inside the TU, and scripts/gate.sh
+  # proves the 307,712 B symbol is absent from this archive) and is bound to a
+  # CALLER's core by lk_wasm_attach. Listed once, here: the wasm object list
+  # below no longer names it, so the two builds cannot compile different
+  # subsets of the source lists.
+  src/wasm_bridge.c
 )
 
 add_library(leafos_core STATIC
@@ -419,6 +429,16 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # replaces. Standalone so it needs no core state — it is pure arithmetic.
   leafos_test(leafos-spring-tests
     SOURCES tests/test_spring.c
+    INCLUDES include include/leafos
+    LIBS leafos_core)
+
+  # E1 attach (tests/test_adopt.c): the wire doors bound to a CALLER's core.
+  # It links the NATIVE build of src/wasm_bridge.c — proving at link time that
+  # the TU compiles without its arena and without gyrfalcon's test-only colour
+  # scenes — and it is the only row that drives lk_wasm_attach/lk_wasm_detach,
+  # which are not wasm exports by design.
+  leafos_test(leafos-adopt-tests
+    SOURCES tests/test_adopt.c
     INCLUDES include include/leafos
     LIBS leafos_core)
 
@@ -663,6 +683,14 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # them and requires exactly those two).
   add_test(NAME image-gate COMMAND leafos-image-tests)
   add_test(NAME spring-gate COMMAND leafos-spring-tests)
+  # adopt-gate: one core per process. attach binds a caller's core and the doors
+  # draw into IT (the drawn segment is read back through the caller's own
+  # lk_sketch_frame pointer, and a wheel sweep moves the caller's odometer); a
+  # second attach, and an attach after the init path bound the slot, are refused
+  # BY NAME; detach leaves every compiled door refusing, with the core still the
+  # caller's. scripts/gate.sh's nm row is the other half: the native archive
+  # carries lk_wasm_attach and no g_arena/lk_wasm_init.
+  add_test(NAME adopt-gate COMMAND leafos-adopt-tests)
   add_test(NAME math-gate COMMAND leafos-math-tests)
   add_test(NAME hsb-gate COMMAND leafos-hsb-tests)
   add_test(NAME vec2-gate COMMAND leafos-vec2-tests)
@@ -942,9 +970,11 @@ endif()
 # driver into leafos-core.wasm. Hosted runners above stay behind
 # if(NOT LEAFOS_CORE_WASM) and never build under wasm.
 if(LEAFOS_CORE_WASM)
+  # src/wasm_bridge.c arrives through LEAFOS_CORE_SOURCES (it is the same TU for
+  # both builds); scenes_color.c does not, because it is gyrfalcon's test input
+  # and only the module's colour-scene entries name it.
   add_library(leafos_core_wasm OBJECT
     ${LEAFOS_CORE_SOURCES}
-    src/wasm_bridge.c
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/tests/scenes_color.c"
   )
   target_include_directories(leafos_core_wasm PUBLIC

@@ -69,7 +69,22 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
 ].map((name) => `${API.module}.${name}`).sort());
 export const EXPECTED_IMPORTS = EXPECTED_SHIPPED_IMPORTS;
 export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
-const ASC = join(root, 'node_modules', '.bin', 'asc');
+
+/* THE ONE asc DEFINITION for the shipped guest. `scripts/build-creative-guest.mjs`
+ * (the artefact build) and `compileSketch` below (the test builds) MUST compile
+ * with the same compiler and the same base flags: a second copy of this argv is
+ * how the guest a test proves and the guest that ships drift apart, and the
+ * artefact script's difference from these is exactly the two memory flags it
+ * appends (fixed linear memory — see that file).
+ *
+ * `--runtime stub` emits no runtime library and `--use abort=`/`--use trace=`
+ * leave those two runtime hooks unbound, so the module imports the 23 sketch
+ * doors and NOTHING from `env` — the difference between a guest a WAMR host can
+ * bind and one that needs a JS shim. */
+export const ASC = join(root, 'node_modules', '.bin', 'asc');
+export const ASC_BASE_ARGS = Object.freeze([
+  '--runtime', 'stub', '--use', 'abort=', '--use', 'trace='
+]);
 
 /* A core built from THIS SOURCE, for the gates that need the state channel:
  * the committed dist/leafos-core.wasm is the last RELEASE's bytes and cannot
@@ -88,8 +103,7 @@ export function compileSketch(source, label = 'sketch') {
   assert.ok(readFileSync, 'node fs is available');
   const dir = mkdtempSync(join(tmpdir(), `leafos-${label}-`));
   const out = join(dir, `${label}.wasm`);
-  const result = spawnSync(ASC, [source, '--outFile', out,
-                                 '--runtime', 'stub', '--use', 'abort=', '--use', 'trace='],
+  const result = spawnSync(ASC, [source, '--outFile', out, ...ASC_BASE_ARGS],
                            { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   assert.equal(result.status, 0, `asc failed for ${source}:\n${result.stdout}\n${result.stderr}`);
   return out;
