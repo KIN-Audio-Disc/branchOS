@@ -43,7 +43,7 @@ owner decision, not a port.
 
 ## Mandatory reading
 
-1. `docs/KDP_V2.md` — the whole wire format; §3.2 forward compatibility is a
+1. `docs/KDP.md` — the whole wire format; §3.2 forward compatibility is a
    hard contract, §3.3 framing, §4 progressive images, §5 fonts
 2. `src/kdp_protocol.h` — the C reference for the length table
 3. `tests/fixtures/kdp/README.md` — fixture format (created by @verification-hil)
@@ -92,7 +92,7 @@ task: "<your task>"
 creates: [desktop/kin_mirror.c, desktop/kin_mirror.h, tools/kdp_replay.py, docs/KDP_DESKTOP.md]
 modifies: [desktop/main.c, desktop/CMakeLists.txt]
 locks: []
-excludes: [src/**, tests/fixtures/**, docs/KDP_V2.md]
+excludes: [src/**, tests/fixtures/**, docs/KDP.md]
 deliverables: [replay tool renders fixtures headlessly, decoder matches fixtures, the app renders]
 ```
 
@@ -101,7 +101,7 @@ deliverables: [replay tool renders fixtures headlessly, decoder matches fixtures
 - NEVER commit (orchestrator commits)
 - NEVER run `make test` (orchestrator does); `make desktop` is yours and must
   pass
-- NEVER edit `docs/KDP_V2.md` or the fixture corpus — report discrepancies to
+- NEVER edit `docs/KDP.md` or the fixture corpus — report discrepancies to
   the orchestrator instead
 - NEVER recreate a Swift/iOS client; that tree was deleted by owner decision
 - Keep the mirror self-contained: no new runtime deps beyond raylib

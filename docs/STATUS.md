@@ -197,7 +197,7 @@ is focused on the KIN music player and audio DSP pipeline.
 
 ## Mirror robustness — 2026-08-12
 
-- **Encoder 0-stop fixed (device-side count authority).** The KDP v2 uplink
+- **Encoder 0-stop fixed (device-side count authority).** The KDP uplink
   carries no item count (frozen wire), so `kin_input` wrapped against its init
   default of 1 and selection was stuck at 0 for every position. The device now
   publishes its own list size (`kin_input_set_item_count()` — track list, or

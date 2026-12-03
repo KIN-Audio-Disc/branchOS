@@ -3,7 +3,7 @@
  * tools/ble_ids.py (docs/AUDIT_ARCH_DRAFT.md findings F-06/F-07). The miniBLE
  * library's include paths stop at ports/miniBLE + the transport, so this is a
  * relative include into src/ — the same reach the desktop decoder uses
- * (desktop/kdp_v2_decoder.h includes ../src/kdp_protocol_table.inc). */
+ * (desktop/kdp_decoder.h includes ../src/kdp_protocol_table.inc). */
 #include "miniBLE.h"
 #include "../src/ble_ids.h"
 #include "avdtp.h"
@@ -194,17 +194,17 @@ static int read_dis_value(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *
  * is linked in with the app (and with the host suite's included kdp sources). */
 void kdp_stream_set_mtu(uint16_t att_mtu);
 
-/* The KDP v2 uplink decoder/apply path (src/kdp_uplink.c) lives in the app
+/* The KDP uplink decoder/apply path (src/kdp_uplink.c) lives in the app
  * for the same reason as kdp_stream_set_mtu; the …1004 write handler below
  * mirrors src/ble_peripheral.c write_uplink() and reaches the app layer
  * through these two forward-declared entry points. */
 size_t kdp_uplink_message_length(uint8_t opcode);
 unsigned int kdp_uplink_apply(const uint8_t *data, size_t length);
 
-/* KDP v2 uplink write (…1004, handle 0x000B): mirror clients send encoder
- * position and button events back to the device (KDP_V2.md §3.4) — the
+/* KDP uplink write (…1004, handle 0x000B): mirror clients send encoder
+ * position and button events back to the device (KDP.md §3.4) — the
  * exact byte semantics the bridge/desktop tools encode
- * (tools/kdp_ble_bridge.py, desktop/kdp_v2_decoder.h). Mirrors the Cordio
+ * (tools/kdp_ble_bridge.py, desktop/kdp_decoder.h). Mirrors the Cordio
  * write_uplink() in src/ble_peripheral.c: the ATT write path does not carry
  * the received length, so the exact message length is derived from the first
  * byte (opcode) via kdp_uplink_message_length() and only that many bytes are

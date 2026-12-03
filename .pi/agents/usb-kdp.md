@@ -29,7 +29,7 @@ mirrors the 240×240 UI over BLE.
 
 ## Mandatory reading
 
-1. `docs/KDP_V2.md` — KDP v1 wire format and why (framebuffer is 30× over budget)
+1. `docs/KDP.md` — KDP v1 wire format and why (framebuffer is 30× over budget)
 2. `docs/DESKTOP_APP_SPEC.md` — the KIN Sync companion spec: CDC transport v2,
    sync engine, catalog v2, UI surface. **This is the contract for all
    desktop/CDC work; implement phases M0→M3 in order.**
@@ -56,7 +56,7 @@ mirrors the 240×240 UI over BLE.
 ### KDP
 - Display-list protocol: send drawing commands, not pixels
 - v1 wire format frozen; encoder, transport, stream implemented and unit-tested
-- Running on hardware over BLE — see `docs/KDP_V2.md` "Where this stands"
+- Running on hardware over BLE — see `docs/KDP.md` "Where this stands"
 - Two frame arenas for the transport's no-copy contract (see `kdp_stream.h`)
 
 ### Desktop app
@@ -78,7 +78,7 @@ task: "<your task>"
 creates: [docs/USB_*.md, docs/KDP_*.md, tests/test_kdp_*.c, tests/test_kin_catalog_format.c]
 modifies: [src/usb_*.c, src/cdc_protocol.c, src/kdp_*.c, src/kin_catalog*.c, desktop/*]
 locks: []
-reads: [docs/KDP_V2.md, docs/ARCHITECTURE.md]
+reads: [docs/KDP.md, docs/ARCHITECTURE.md]
 depends_on: [make build succeeds]
 excludes: [ports/*, ghidra/*, src/emmc_store.c]
 deliverables: [measurable outputs]

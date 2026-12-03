@@ -24,7 +24,7 @@ typedef struct {
 /*
  * One slot of the checkpoint history ring: the full display-list payload of a
  * completed frame, INCLUDING its trailing END_FRAME op. A checkpoint replay
- * (docs/KDP_V2.md §3.1, pinned by tests/fixtures/kdp_v2) concatenates the last
+ * (docs/KDP.md §3.1, pinned by tests/fixtures/kdp_v4) concatenates the last
  * N completed frames' full payloads byte-preserving, then appends the current
  * frame's ops without its END_FRAME, then one final END_FRAME whose CRC covers
  * the whole replayed prefix. The intermediate END_FRAME ops are historical
@@ -169,7 +169,7 @@ static void history_record(const uint8_t *payload, size_t length) {
  * END_FRAME), then a single END_FRAME + crc16 over the entire replayed prefix.
  * Returns the payload length. Callers must hold g_stream.lock and must not
  * call while a previous checkpoint is still in flight. This layout is pinned
- * byte-for-byte by tests/fixtures/kdp_v2/stream_checkpoint.bin.
+ * byte-for-byte by the pin-derived conformance vectors.
  */
 static size_t checkpoint_assemble(const uint8_t *current_ops, size_t current_ops_length) {
     size_t out = 0U;
@@ -344,7 +344,7 @@ bool kdp_stream_end_frame(void) {
              * transport writes that same header per chunk with the real
              * chunk_index/chunk_count/flags. So the stream carries OPS ONLY from
              * here on: skipping the encoded header is what keeps the wire at one
-             * six-byte header (KDP_V2.md section 3.1) instead of two, and it is
+             * six-byte header (KDP.md section 3.1) instead of two, and it is
              * what makes the recorded history a replayable ops prefix.
              */
             const size_t full_length = (encoded_length > (size_t)KDP_FRAME_HEADER_SIZE)

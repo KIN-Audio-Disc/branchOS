@@ -106,7 +106,7 @@ mini_ble_err_t mini_ble_force_disconnect(void);
 
 /* The attribute handle of the KDP uplink …1004 characteristic value (the
  * write target for mirror-client input: ENC_STATE / BTN_EVENT /
- * RESYNC_REQUEST, docs/KDP_V2.md §3.4). Stable per the P1 service layout:
+ * RESYNC_REQUEST, docs/KDP.md §3.4). Stable per the P1 service layout:
  * KDP service at 0x0001, uplink declaration at 0x000A, value at 0x000B.
  * Needed by host tests and any future write-path tooling to pin the handle. */
 uint16_t mini_ble_uplink_handle(void);

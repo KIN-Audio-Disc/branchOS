@@ -27,8 +27,8 @@
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
  * GFX_OP_CD_DISC and nothing else).
- * #included by src/kdp_protocol.h (firmware), desktop/kdp_v2_decoder.h
- * (desktop client) and tests/test_kdp_v2_fixtures.c (the conformance oracle).
+ * #included by src/kdp_protocol.h (firmware) and desktop/kdp_decoder.h
+ * (desktop client): one table, shared by both ends of the wire.
  *
  * Core opcodes 0x00-0xBF keep their frozen lengths in both dialect walks.
  * KDP v0.0.1 declares the extension walk in the pin: header flags bit 0 makes

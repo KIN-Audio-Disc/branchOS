@@ -2,7 +2,7 @@
 /*
  * Gyrfalcon layer 2 (primitives + state) host tests.
  *
- * The op surface mirrors KDP v2 1:1: geometry is transformed by the state
+ * The op surface mirrors KDP 1:1: geometry is transformed by the state
  * matrix (16.16, round-half-up), clip is device-space and cumulative,
  * blend/transform/clip reset at frame start. Goldens below reuse the
  * frozen raster semantics verified in test_gyrfalcon_raster.c, with the

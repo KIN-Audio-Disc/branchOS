@@ -151,9 +151,9 @@ void kin_input_reset_link(void);
 size_t kin_input_write_report(uint8_t *out, size_t capacity);
 
 /*
- * Device-side input authority: the KDP v2 uplink (remote mirror controls) and
+ * Device-side input authority: the KDP uplink (remote mirror controls) and
  * the physical thumb-ring both land here, so the panel and the mirror cannot
- * disagree about what was pressed (docs/KDP_V2.md §3.5).
+ * disagree about what was pressed (docs/KDP.md §3.5).
  *
  * These write the same state kin_input_handle_message() writes, without
  * sequence gating or message framing: an absolute encoder position IS the
@@ -168,8 +168,8 @@ void kin_input_set_pressed(bool pressed);
 /*
  * Device-side authority for the item count.
  *
- * The KDP v2 uplink carries only [enc][i16 position] — there is no count on
- * the wire (docs/KDP_V2.md §3.4, frozen) — so the DEVICE owns how many items
+ * The KDP uplink carries only [enc][i16 position] — there is no count on
+ * the wire (docs/KDP.md §3.4, frozen) — so the DEVICE owns how many items
  * its list shows. The demo scene and the music-player UI call this whenever
  * the list changes (track_list_count(), or a fixed demo count when no list
  * exists), so selection keeps wrapping against the list that is actually on

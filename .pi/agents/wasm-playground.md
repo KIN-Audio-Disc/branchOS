@@ -56,7 +56,7 @@ playground SDK" is the current next step).
 4. `sketches/starter/sketch.c` — the reference sketch
 5. `src/wasm_engine.c` — how imports are wired (sandboxed pointer validation,
    transactional reload)
-6. `docs/KDP_V2.md` — §6 sketch API relationship to the mirror; the mirror hooks
+6. `docs/KDP.md` — §6 sketch API relationship to the mirror; the mirror hooks
    emit KDP primitives for the display tap
 7. `docs/ARCHITECTURE.md` — memory budget rules (no malloc, 1.2 MiB SRAM,
    < 1.07 MiB app partition)
@@ -103,7 +103,7 @@ task: "<your task>"
 creates: [docs/PLAYGROUND_SDK.md, sketches/*, tests/test_sketch_api*.c]
 modifies: [platform/wasm/player_api.h, src/wasm_engine.c, src/wasm_engine.h, tools/wasm_hot_reload.py, tools/ui_preview.py, docs/CREATIVE_PLATFORM.md]
 locks: [wasm_engine.c import surface]
-reads: [docs/ROADMAP.md, docs/CREATIVE_PLATFORM.md, platform/wasm/player_api.h, sketches/starter/sketch.c, src/wasm_engine.c, docs/KDP_V2.md]
+reads: [docs/ROADMAP.md, docs/CREATIVE_PLATFORM.md, platform/wasm/player_api.h, sketches/starter/sketch.c, src/wasm_engine.c, docs/KDP.md]
 depends_on: [make build succeeds; WASI toolchain for sketch compilation]
 excludes: [src/app_runtime.c, src/display_service.c (structure), src/kdp_protocol.h, ports/*, ghidra/*]
 deliverables: [PLAYGROUND_SDK.md spec first, then import surface + example sketches + host tests]

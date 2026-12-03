@@ -9,7 +9,7 @@
   seams, so a guest that ran before or inside the tick would have its work
   wiped with no error raised. `src/creative_as_bridge.{c,h}` (the ops-stream
   replay bridge), `src/creative_world.{c,h}` (the 64-byte World writer),
-  `assets/creative/leafos-creative.{wasm,pin.json}` and its derived
+  the retired creative guest module and pin plus their derived
   `src/generated/creative_wasm.inc` are gone, so `tools/check_generated.py`
   derives 6 artefacts instead of 7 and `make size` records the change: MRAM
   image −11,984 B, Shared SRAM −158,048 B (the bridge struct's 177,063 B arena
@@ -19,14 +19,15 @@
   first time. `creative_as` was the gate's one red test and its subject is
   gone: `make ci` is 58/58 host tests plus 235 python tests, green.
 
-- **The iOS Swift client (`ios/KDPKit`, `ios/KINView`) is deleted, not ported.**
+- **The iOS Swift mirror client is deleted, not ported.**
   It was a macOS mirror-terminal experiment and KIN-CONNECT is the phone-facing
   path now, so there is no second client to keep in lockstep with the wire.
   `tools/gen_ble_ids.py` and `tools/gen_kdp_tables.py` lose their Swift
   emitters (no generator writes into a deleted directory); `tools/ble_ids.py`
-  is still the single source of truth miniBLE and `ble_probe.py` read, and
-  `tools/kdp_table.py` still drives the desktop aliases and the fixture
-  encoder. `docs/KDP_IOS.md` and its references are gone. The iOS entry named
+  is still the single source of truth miniBLE and `ble_probe.py` read.
+  The local KDP table and its fixture encoder have since been retired too:
+  the pin-derived table is the only authority.
+  `docs/KDP_IOS.md` and its references are gone. The iOS entry named
   in the older changelog notes below is that same deleted client.
 
 ### Changed
@@ -70,9 +71,9 @@
   (`kdp_encoder_set_frame_seq()` to align it with the transport);
   `kdp_crc16()` is shared so encoder and client cannot disagree by one constant.
   The op table is not this repository's: it lives in `kin-engines`
-  (`gyrfalcon/ops/ops.json`), and `tests/vectors/kdp_v2_core.hex` is a
+  (`gyrfalcon/ops/ops.json`), and `tests/vectors/kdp_v4_core.hex` is a
   byte-for-byte copy of that repository's vector which the encoder test must
-  reproduce exactly. See [KDP](docs/KDP.md) §3.0.
+  reproduce exactly. See [KDP](docs/KDP.md) §3.
 
 ### Added
 
@@ -153,8 +154,8 @@
   the panel. The starter sketch (`sketches/starter/sketch.c`) now registers a
   16×16 → 32×32 two-LOD logo and draws it, demonstrating the full
   DECLARE → CHUNK → COMMIT → LOD-escalate flow to a connected client.
-- Client-side resource rendering: `ios/KDPKit` (`KDPResources.swift`,
-  `KDPCanvas.swift`) and `desktop/kin_mirror.c` now accumulate RES_DECLARE /
+- Client-side resource rendering: the (since deleted) iOS mirror client
+  (`KDPResources.swift`, `KDPCanvas.swift`) and `desktop/kin_mirror.c` accumulated RES_DECLARE /
   RES_CHUNK / RES_COMMIT / RES_EVICT, verify the IEEE CRC-32 renderability
   barrier (`KDPCRC32`, `crc32_ieee` — same algorithm as the device's
   `kdp_resource_sender_crc32`), and draw BLIT of a committed RGB565/RGB565A
@@ -176,7 +177,7 @@
   connect, RESYNC answers to client requests, 8-frame replay depth
   (`KDP_CHECKPOINT_DEPTH`). New `src/kdp_uplink.{c,h}` decodes the uplink
   (ENC_STATE absolute encoder state-sync, BTN_EVENT sequenced button events,
-  RESYNC_REQUEST). Contract: `docs/KDP_V2.md`.
+  RESYNC_REQUEST). Contract: `docs/KDP.md`.
 - **Gyrfalcon graphics stack (layers 0–2)**: `src/gyrfalcon_core/raster/prim`
   — 16.16 fixed-point core, span software rasterisers (rect, rounded rect,
   circle, line, triangle, linear/radial gradient, glyph blit, RGB565A blit),
@@ -184,25 +185,26 @@
   (clip/blend/transform), static arenas, no malloc. Host-tested and proven
   pixel-identical against the KDP v2 golden corpus. Contract:
   `docs/GYRFALCON.md`; replaces NemaGFX once parity is proven (P4 gate).
-- **Desktop KDP v2 client**: `desktop/kdp_v2_decoder.{c,h}` (freestanding wire
-  walk), `desktop/kdp_v2_client.{c,h}` (mirror runtime: reassembly,
+- **Desktop KDP client**: `desktop/kdp_decoder.{c,h}` (freestanding wire
+  walk), `desktop/kdp_client.{c,h}` (mirror runtime: reassembly,
   checkpoint/resync, retained resources, fixed-point Gyrfalcon-mapped
-  rasteriser, uplink), raylib Mirror tab reworked to v2 with round mask +
-  virtual encoder/button, `desktop/kin_replay.c` headless PPM renderer.
-- **KDP v2 conformance fixtures + parity gate**:
-  `tests/fixtures/kdp_v2/` (7 fixtures, 10 golden PPMs),
-  `tools/kdp_v2_fixtures.py` (deterministic generator),
-  `tools/kdp_parity.py` (pixel-parity runner), `test_kdp_v2_fixtures`,
-  `test_gyrfalcon_core/raster/prim`, `test_kdp_v2_client_resource`.
-- v1-era wire tests ported to v2 (`test_kdp_transport`, `test_kdp_race`,
-  `test_kdp_encoder` — full 22-opcode walk, checkpoint validation);
-  `test_kdp_fixtures` and `test_kin_mirror_resource` retired (v1 wire/API
-  dead in the lockstep move; coverage preserved in the v2 tests).
+  rasteriser, uplink), raylib Mirror tab with round mask + virtual
+  encoder/button, `desktop/kin_replay.c` headless PPM renderer. The original
+  version-suffixed filenames were renamed; the wire behaviour is unchanged.
+- **KDP conformance inputs + parity gate**: `tests/vectors/kdp_v4_*.hex`
+  (from the pin), `tests/fixtures/kdp_v4/golden/` (10 committed PPMs; the
+  binary fixture corpus and its generator have since been retired),
+  `tools/kdp_parity.py` (pixel-parity runner),
+  `test_gyrfalcon_core/raster/prim`, `test_kdp_client_resource`.
+- v1-era wire tests ported to the newer wire (`test_kdp_transport`,
+  `test_kdp_race`, `test_kdp_encoder` — full opcode walk, checkpoint
+  validation); `test_kin_mirror_resource` retired with the v1 API and the
+  fixture test retired with its corpus.
 - **Gyrfalcon on-device render path (P2 A/B swap)**: `AP510_RENDERER_GYRFALCON`
   build flag (default OFF = current NemaGFX behaviour) switches
   `display_service` onto the Gyrfalcon rasteriser. New
   `src/gyrfalcon_compositor.{c,h}` (layer 3): frame assembly + inscribed-circle
-  round mask (compositor rule of GYRFALCON.md §3 / KDP_V2.md §3.2 note 6),
+  round mask (compositor rule of GYRFALCON.md §3 / KDP.md §3.2 note 6),
   host-tested pixel-identical to the golden corpus. New WASM host imports
   `fill_rounded_rect`, `line`, `triangle`, `linear_gradient`, `radial_gradient`,
   `clip`, `clip_reset`, `blend_mode`, `transform`, `transform_reset` — routed

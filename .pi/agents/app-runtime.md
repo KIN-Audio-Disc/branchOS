@@ -16,7 +16,7 @@ hot reload, the display service and Gyrfalcon (RGB565, 30 Hz, NemaGFX rollback),
 pointer-click input path with haptics, the native mailbox, and the on-device
 KDP encoder/transport (display-list protocol, ~200 bytes/frame).
 
-Read `docs/ROADMAP.md`, `docs/KDP_V2.md`, `docs/DEBUGGING.md`, and `AGENTS.md` on
+Read `docs/ROADMAP.md`, `docs/KDP.md`, `docs/DEBUGGING.md`, and `AGENTS.md` on
 demand. Coordinates: `display_service.c` text/blit tap is a single-writer
 resource shared with @kdp-device-media and @wasm-playground work — note locks
 in your contract.

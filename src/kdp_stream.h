@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 stream: the device-side tap that turns rendering into a wire stream.
+ * KDP stream: the device-side tap that turns rendering into a wire stream.
  *
  * Owns two frame arenas, one transport, and the checkpoint machinery. A sketch
  * draws exactly as it always has; display_service records each primitive here
@@ -12,7 +12,7 @@
  * the second arena the encoder would overwrite bytes the transport had not read
  * yet.
  *
- * v2 recovery (KDP_V2.md §3.1/§3.6): every completed frame is recorded into a
+ * v2 recovery (KDP.md §3.1/§3.6): every completed frame is recorded into a
  * ring of the last KDP_CHECKPOINT_DEPTH frames. The scheduler emits a
  * CHECKPOINT frame - the last N completed frames' full payloads (each with its
  * own END_FRAME) plus the frame being closed, under one frame_seq - every
@@ -130,7 +130,7 @@ void kdp_stream_request_checkpoint(void);
 
 /*
  * Schedule a CHECKPOINT|RESYNC on the next completed frame - the answer to a
- * client RESYNC_REQUEST (KDP_V2.md §3.6). Call from the uplink path when the
+ * client RESYNC_REQUEST (KDP.md §3.6). Call from the uplink path when the
  * decoder reports a RESYNC_REQUEST control write.
  */
 void kdp_stream_request_resync(void);

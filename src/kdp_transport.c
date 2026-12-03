@@ -101,7 +101,7 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
 
     final_chunk = (payload == remaining);
 
-    /* Six-byte header (KDP_V2.md §3.1): version, frame_seq, chunk_index,
+    /* Six-byte header (KDP.md §3.1): version, frame_seq, chunk_index,
      * chunk_count, flags, reserved.
      *
      * The flags byte is the CODEC's dialect byte, not a transport bitfield:

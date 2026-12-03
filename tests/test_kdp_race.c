@@ -16,8 +16,8 @@
  * drains chunks with no pacing, under the pthread implementation of the same
  * lock (KDP_LOCK_PTHREAD).  Every chunk is checked for:
  *
- *   * v2 chunk header (version, frame_seq, chunk_index, chunk_count, flags,
- *     reserved; KDP_V2.md §3.1),
+ *   * KDP chunk header (version, frame_seq, chunk_index, chunk_count, flags,
+ *     reserved; KDP.md §3.1),
  *   * chunk header consistency: chunk_index in order, chunk_count equal to the
  *     count the transport must compute for the frame, index < count,
  *   * payload bytes exactly equal to what the producer wrote for that frame
@@ -31,7 +31,7 @@
  * cannot reconstruct from its own observations (drop-stale may have skipped
  * recorded frames, and the replay includes frames that never reached the
  * wire). Those frames are validated structurally instead: the full reassembled
- * payload must walk with the frozen v2 length table, end in END_FRAME, and
+ * payload must walk with the pinned length table, end in END_FRAME, and
  * carry the CRC-16/ARC over everything before that trailing END_FRAME. That is
  * at least as strong a race detector as the byte compare - a torn checkpoint,
  * a frame pointer swapped mid-chunk, or an arena reused while the transport is
@@ -112,7 +112,7 @@ static void encode_body(kdp_encoder_t *encoder, uint8_t seq) {
  * `seq`.
  *
  * The encoder writes a six-byte frame header and the transport writes that same
- * six-byte header per chunk (KDP_V2.md section 3.1: one header on the wire), so
+ * six-byte header per chunk (KDP.md section 3.1: one header on the wire), so
  * kdp_stream_end_frame submits the ops AFTER the encoded header. The expected
  * payload is therefore the encoder buffer minus its first KDP_FRAME_HEADER_SIZE
  * bytes, which is what the chunk payloads after the header must reproduce. */
@@ -180,7 +180,7 @@ static bool g_checkpoint_active;
 static bool g_checkpoint_from_start; /* saw chunk 0: the frame is complete */
 
 /* Validate a fully reassembled checkpoint payload: it must walk with the
- * frozen v2 length table, end in END_FRAME, and carry the CRC-16/ARC over
+ * pinned length table, end in END_FRAME, and carry the CRC-16/ARC over
  * everything before that trailing END_FRAME. The intermediate END_FRAME ops
  * (each recorded frame keeps its own) are ordinary walk steps. A torn
  * checkpoint - a header from one frame and payload bytes from another, an
@@ -242,7 +242,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
     size_t expected_count;
     size_t offset;
 
-    /* 0. v2 wire invariants: fixed version, reserved byte zero. */
+    /* 0. KDP wire invariants: fixed version, reserved byte zero. */
     if (version != (uint8_t)KDP_VERSION || reserved != 0U) {
         fprintf(stderr, "[kdp_race] bad header version=%u reserved=%u (seq %u)\n",
                 (unsigned)version, (unsigned)reserved, (unsigned)seq);

@@ -101,7 +101,7 @@ Bluetooth settings and reconnect.
 
 **Cover flow moves, panel does not.** The uplink works and the downlink does
 not. `frames_dropped` climbing fast while connected means the renderer is
-outrunning the link — expected until MTU negotiation lands, see `docs/KDP_V2.md`
+outrunning the link — expected until MTU negotiation lands, see `docs/KDP.md`
 section 7.
 
 ## 5. Reading the device counters

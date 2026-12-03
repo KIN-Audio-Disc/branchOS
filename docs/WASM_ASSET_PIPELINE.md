@@ -77,9 +77,9 @@ protocol.
   (`src/wasm_engine.c:443-468`); WAMR bounds-checks guest pointers via `'*~'`
   (see `player_text` at `src/wasm_engine.c:73-96`).
 - KDP core opcodes + lengths are FROZEN (`src/kdp_protocol.h:89-100`); only the
-  extension range `0xC0–0xFF` (explicit u8 length) is open (`docs/KDP_V2.md
-  §3.2`), generated from `tools/kdp_table.py` (`src/kdp_protocol.h:94-101`,
-  regen `tools/gen_kdp_tables.py`).
+  extension range `0xC0–0xFF` (explicit u8 length) is open (`docs/KDP.md
+  §3.2`), generated from the pinned kin-engines op table into
+  `src/kdp_protocol_table.inc` (`tools/check_generated.py --write`).
 - Uplink (client→device) is a separate space on the …1004 write characteristic
   (`ports/miniBLE/miniBLE.c:819`, write cb `uplink_write` at `:217-228`),
   decoded by `src/kdp_uplink.c` — today only
@@ -95,8 +95,8 @@ protocol.
   A BLE task may never touch FatFs directly — same discipline the panic dump
   chose (`docs/PANIC_DUMP_SPEC.md §3`, option c).
 - Mirror clients: desktop decoder pins `INPUT_DESC 0xC0`/`INPUT_STATE 0xC1`
-  (`desktop/kdp_v2_decoder.h:112-114`) and owns the LOD commit gating
-  (`desktop/kdp_v2_client.c`). The iOS client that used to share this row is
+  (`desktop/kdp_decoder.h`) and owns the LOD commit gating
+  (`desktop/kdp_client.c`). The iOS client that used to share this row is
   gone with `ios/` (E6): iOS is not being ported, KIN multiplies its display
   through KIN-CONNECT.
 
@@ -231,10 +231,10 @@ streaming; the asset store is a separate, larger residency.
 ### 3.1 Auto-push: manifest delta (client→device)
 
 - On connect, the device sends its asset state via a new downlink **extension**
-  op (extension range is the sanctioned addition path, `docs/KDP_V2.md §3.2`,
+  op (extension range is the sanctioned addition path, `docs/KDP.md §3.2`,
   `src/kdp_protocol.h:97-99`):
   - `0xC2 ASSET_STATUS`: `u8 count` · per asset `u8 name_len · name[n] · u16
-    handle · u8 state`. (0xC0/0xC1 taken: `desktop/kdp_v2_decoder.h:112-114`.)
+    handle · u8 state`. (0xC0/0xC1 taken: `desktop/kdp_decoder.h`.)
 - KIN Sync (desktop, `desktop/kin_sync.c` — today a CDC transport; BLE push
   rides the existing …1004 write characteristic,
   `ports/miniBLE/miniBLE.c:819`) diffs `ASSET_STATUS` against the sketch's
@@ -277,17 +277,17 @@ streaming; the asset store is a separate, larger residency.
 ## 4. Mirror badge (kdp-clients)
 
 - **Frame metadata, not a side channel:** `ASSET_STATUS` (0xC2) rides the
-  existing notify stream inside the sequence-numbered frame (`docs/KDP_V2.md
+  existing notify stream inside the sequence-numbered frame (`docs/KDP.md
   §3.1` framing; the extension length byte keeps old decoders skippable).
   Per-asset `{name, handle, state}` maps 1:1 to the `BLIT` ops already in the
-  frame (`desktop/kdp_v2_decoder.h` BLIT `res` field,
+  frame (`desktop/kdp_decoder.h` IMAGE `res` field,
   `src/display_service.c:505-527` records BLIT on every renderer).
 - **Desktop (raylib):** `desktop/kin_mirror.c` keeps a `(handle → state)` map
   filled from 0xC2; for each BLIT whose handle is non-READY it draws the
   placeholder pattern and a status chip (coloured dot +
   `missing/streaming/ready/stale`) at the blit rect corner. Decoder additions
-  in `desktop/kdp_v2_decoder.h/.c` (EXT 0xC2/0xC3, `data`/`data_len` already
-  carried, `desktop/kdp_v2_decoder.h:215-217`).
+  in `desktop/kdp_decoder.h/.c` (EXT 0xC2/0xC3, `data`/`data_len` already
+  carried, `desktop/kdp_decoder.h`).
 - **iOS:** nothing. The Swift mirror client was deleted in E6 — iOS is not
   being ported, because KIN multiplies its display through KIN-CONNECT
   instead. This phase is desktop-only.
@@ -298,9 +298,9 @@ streaming; the asset store is a separate, larger residency.
 |---|---|---|---|---|---|
 | 1 | **Storage core** | storage-media | create `src/asset_store.c/h`, `src/asset_manifest.c/h`, `tests/test_asset_store.c`, `tests/test_asset_manifest.c` | host: manifest golden bytes + torn-record skip; blob round-trip via FatFs admin on host; hash-dedup (same bytes, one blob) | `make test` green; `tools/check_memory.py` shows the RAM index table within Shared SRAM budget; no change to `fs_storage.c`/`emmc_store.c` |
 | 2 | **WASM imports** | wasm-playground | modify `platform/wasm/player_api.h`, `src/wasm_engine.c` (import table + handlers), `tests/test_wasm_abi.c` (ABI pin, mirrors the 16-byte LOD descriptor precedent), `sketches/starter/sketch.c` (demo `preload`+`blit(handle)`) | host: `make sketch` + ABI static asserts; host ABI test; placeholder state returns for unknown names | sketch builds with `WASI_SDK_PATH`, hot-reloads (`make WASM=… wasm-reload`), ABI test green |
-| 3 | **Dev ingestion (RES_* manifest sync + auto-request)** | usb-kdp + kdp-device-media + storage-media | modify `src/kdp_uplink.h/.c` (0x03–0x06), `tools/kdp_table.py` + `tools/gen_kdp_tables.py` + regenerated table (EXT 0xC2/0xC3), `ports/miniBLE/miniBLE.c` (uplink write path), `desktop/kin_sync.c` (delta push), `tools/kin_sync.py` | kdp fixtures regenerated + parity gate (`tools/kdp_parity.py`); host test for `kdp_uplink_decode` of the new opcodes; HIL: push an asset over BLE → blob present on eMMC after library-task drain | fixtures + parity green; `ble-hil-test` push/commit round-trip passes; BLE task never calls FatFs (assert in HIL log) |
+| 3 | **Dev ingestion (RES_* manifest sync + auto-request)** | usb-kdp + kdp-device-media + storage-media | add EXT 0xC2/0xC3 in the pinned `kdp/ops/ops.json` (kin-engines), re-derive `src/kdp_protocol_table.inc` with `tools/check_generated.py --write`, then extend `src/kdp_uplink.h/.c`, `ports/miniBLE/miniBLE.c` (uplink write path) and `desktop/kin_sync.c` (delta push) | host test for `kdp_uplink_decode` of the new opcodes; HIL: push an asset over BLE → blob present on eMMC after library-task drain | generated table green; `ble-hil-test` push/commit round-trip passes; BLE task never calls FatFs (assert in HIL log) |
 | 4 | **Placeholder / LRU / pin** | kdp-device-media | create `src/asset_cache.c/h`, `tests/test_asset_cache.c`; modify `src/wasm_engine.c` (asset_state wiring), `src/display_service.c` (blit-by-handle placeholder tap) | host: LRU eviction order; pin immunity; evict; placeholder drawn for MISSING; arena budget enforcement | host tests green; `check_memory.py` ≤ 64 KiB arena; panel shows placeholder until push commits |
-| 5 | **Mirror badge** | kdp-clients | modify `desktop/kdp_v2_decoder.h/.c`, `desktop/kin_mirror.c` | fixture corpus with 0xC2/0xC3; desktop renders badge pixel-identically | `tools/kdp_parity.py` green; desktop fixture render matches |
+| 5 | **Mirror badge** | kdp-clients | modify `desktop/kdp_decoder.h/.c`, `desktop/kin_mirror.c` | pin-derived vector with 0xC2/0xC3; desktop renders badge pixel-identically | `tools/kdp_parity.py` green; desktop PPM matches the golden |
 | 6 | **Product ingestion (MSC)** | usb-kdp + storage-media | modify `src/app_runtime.c` (library-task rescan hook at `:634` — extend scan to `/MEDIA/ASSETS` + `/MEDIA/LIBRARY`), create `src/asset_library_scan.c/h` + `tests/test_asset_library_scan.c`; `desktop/kin_sync.c` library path | host scan-index test; HIL: drag-drop blob over MSC, unplug → `asset_list` shows it, `blit(handle)` draws it | `make test` + HIL remount test green; product path and dev path share one `asset_list` view |
 
 Order rationale: storage-core (P1) first so every later phase has a store;
@@ -333,7 +333,7 @@ ingestion path to the finished store.
   wire (BLIT) carries u16 `res`. The RAM index maps name→handle; confirm
   handle == resource id for KDP BLIT.
 - **Q7 — BLE push throughput:** downlink notify cadence is capped at 100
-  chunks/s (`AP510_KDP_NOTIFY_PERIOD_MS`, `docs/KDP_V2.md §3.7`); uplink
+  chunks/s (`AP510_KDP_NOTIFY_PERIOD_MS`, `docs/KDP.md §3.7`); uplink
   pushes are ATT-write paced — a full-res JPEG may take minutes. Acceptable
   for the dev loop; flag if product content must push over BLE.
 - **Q8 — BLE→library task drain:** staging arena size and back-pressure (drop
@@ -354,4 +354,4 @@ ingestion path to the finished store.
   64 KiB arena sits in the post-panic-page Shared SRAM window already verified
   collision-free, `docs/PANIC_DUMP_SPEC.md §8` Q1 resolution), the J-Link
   probe (only used as-is by `make hil-test`), and the KDP core wire table
-  (frozen — only the extension + uplink spaces, via `tools/gen_kdp_tables.py`).
+  (frozen — only the extension + uplink spaces, via the pin and `tools/check_generated.py`).

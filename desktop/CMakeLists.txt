@@ -7,26 +7,26 @@ pkg_check_modules(RAYLIB REQUIRED raylib)
 set(APP_NAME "KIN Sync")
 set(APP_BUNDLE_ID "com.kin.music.sync")
 
-# KDP v2 wire decoder: pure wire -> render-command translation, freestanding
+# KDP wire decoder: pure wire -> render-command translation, freestanding
 # C11 (no raylib, no heap). Strict warning set so the length table and the
 # frame walk cannot drift.
-add_library(kdp-v2-decoder OBJECT kdp_v2_decoder.c)
-target_include_directories(kdp-v2-decoder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_features(kdp-v2-decoder PRIVATE c_std_11)
-target_compile_options(kdp-v2-decoder PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_library(kdp-decoder OBJECT kdp_decoder.c)
+target_include_directories(kdp-decoder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(kdp-decoder PRIVATE c_std_11)
+target_compile_options(kdp-decoder PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-# KDP v2 mirror client runtime: transport reassembly, checkpoint/resync
+# KDP mirror client runtime: transport reassembly, checkpoint/resync
 # recovery, retained state, the Gyrfalcon-mapped software rasteriser and the
 # uplink encoder. Freestanding C11 like the decoder.
-add_library(kdp-v2-client OBJECT kdp_v2_client.c)
-target_include_directories(kdp-v2-client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_features(kdp-v2-client PRIVATE c_std_11)
-target_compile_options(kdp-v2-client PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_library(kdp-client OBJECT kdp_client.c)
+target_include_directories(kdp-client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(kdp-client PRIVATE c_std_11)
+target_compile_options(kdp-client PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-# Headless replay tool: plays a raw v2 byte stream from tests/fixtures/kdp_v2/
+# Headless replay tool: plays a raw KDP byte stream from tests/fixtures/kdp_v4/
 # through the decoder + client and dumps the framebuffer as PPM. No raylib.
-add_executable(kin-replay kin_replay.c $<TARGET_OBJECTS:kdp-v2-decoder>
-                                   $<TARGET_OBJECTS:kdp-v2-client>)
+add_executable(kin-replay kin_replay.c $<TARGET_OBJECTS:kdp-decoder>
+                                   $<TARGET_OBJECTS:kdp-client>)
 target_include_directories(kin-replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(kin-replay PRIVATE c_std_11)
 target_compile_options(kin-replay PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -65,7 +65,7 @@ set_target_properties(kin-sync PROPERTIES
 target_include_directories(kin-sync PRIVATE ${RAYLIB_INCLUDE_DIRS}
                                             ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_directories(kin-sync PRIVATE ${RAYLIB_LIBRARY_DIRS})
-target_link_libraries(kin-sync PRIVATE kin-mirror kdp-v2-client kdp-v2-decoder
+target_link_libraries(kin-sync PRIVATE kin-mirror kdp-client kdp-decoder
                                       ${RAYLIB_LIBRARIES})
 
 # The live mirror spawns tools/kdp_ble_bridge.py; resolve it relative to the
@@ -76,7 +76,7 @@ target_compile_definitions(kin-sync PRIVATE
 # Finder, getcwd() is "/" and a CWD walk-up finds nothing — bake the absolute
 # path so the Developer section (and demo mode) work from anywhere.
 target_compile_definitions(kin-sync PRIVATE
-    KIN_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/kdp_v2")
+    KIN_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/kdp_v4")
 # The bridge needs `bleak`, which lives in the repo venv — NOT in the bare
 # `python3` on PATH (when launched from Finder, PATH is minimal and the
 # Homebrew/system python has no bleak, so the bridge dies instantly and the

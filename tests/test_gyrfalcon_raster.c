@@ -3,12 +3,12 @@
  * Gyrfalcon layer 1 (software rasteriser) host tests.
  *
  * Every golden below was computed by hand from the frozen semantics of
- * tools/kdp_v2_fixtures.py and desktop/kdp_v2_client.c (doubled-pixel-
+ * the committed golden PPMs and desktop/kdp_client.c (doubled-pixel-
  * centre midpoint circles, integer Bresenham + parallel width offsets,
  * CCW edge functions at the doubled centre, truncating 16.16 gradient
  * stop stepping, per-channel truncating blend, nearest-neighbour blit).
  * The same formulas are also cross-checked against the golden PPM corpus
- * in tests/fixtures/kdp_v2 via the parity flow (P1 gate).
+ * in tests/fixtures/kdp_v4 via the parity flow (P1 gate).
  */
 #include <assert.h>
 #include <stdio.h>

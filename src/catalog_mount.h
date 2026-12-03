@@ -16,7 +16,7 @@
  * kind. Every output is written into a caller-owned struct or a
  * caller-supplied buffer (src/catalog_mount.c).
  *
- * Wire authority: pica's frozen v2 contract (kin-engines/pica/docs/
+ * Wire authority: pica's pinned contract (kin-engines/pica/docs/
  * FORMAT_V2.md). This repo never generates a pack — it is produced by pica's
  * packer (docs/CATALOG.md).
  *

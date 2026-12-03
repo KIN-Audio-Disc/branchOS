@@ -23,7 +23,7 @@ Three questions, one connection:
               checkpoint monopolises the stream.
 
   packets     Wire-level integrity, running the same state machine as
-              desktop/kdp_v2_client.c (docs/KDP_V2.md §3.6): reassemble chunks
+              desktop/kdp_client.c (docs/KDP.md §3.6): reassemble chunks
               into frames, verify the CRC-16/ARC, and count gaps, incomplete
               frames, wrap-aware stale drops and checkpoints. A silent stall
               shows up here as a stale-drop run, which is exactly the failure
@@ -101,7 +101,7 @@ STALL_EVENT_MS = 1000.0
 def crc16_arc(data):
     """CRC-16/ARC — reflected poly 0xA001, init 0, no final XOR.
 
-    Frozen for KDP v2 (src/kdp_protocol.h kdp_crc16). Check value for
+    Frozen for KDP (src/kdp_protocol.h kdp_crc16). Check value for
     b"123456789" is 0xBB3D; the unit suite pins that.
     """
     crc = 0x0000
@@ -140,9 +140,9 @@ def parse_chunk_header(data):
 
 
 class ChunkAudit:
-    """Wire-level integrity accounting for the live KDP v2 notify stream.
+    """Wire-level integrity accounting for the live KDP notify stream.
 
-    Deliberately runs the same state machine as desktop/kdp_v2_client.c so the
+    Deliberately runs the same state machine as desktop/kdp_client.c so the
     numbers are comparable with the mirror's own stats: if the mirror says
     incomplete=0 and this says incomplete=0, the loss is not on the air. Where
     they disagree, the bug is in one of the two implementations, and that is a
@@ -389,7 +389,7 @@ def packet_verdict(summary):
     if summary.get("frames_crc_mismatch", 0):
         return "CORRUPT"
     # A long stale run is the silent stall: no gap, no CRC error, no incomplete
-    # frame, every counter healthy, and the mirror frozen (docs/KDP_V2.md §3.6.6).
+    # frame, every counter healthy, and the mirror frozen (docs/KDP.md §3.6.6).
     if summary.get("worst_stale_streak", 0) >= 128:
         return "STALLED"
     # LOSSY outranks NO_FRAMES deliberately. Frames arriving damaged and frames

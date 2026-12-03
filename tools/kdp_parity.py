@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""KDP v2 pixel-parity runner (tests/fixtures/kdp_v2/ parity gate).
+"""KDP pixel-parity runner (generic fixture/golden comparison).
 
-Takes a KDP v2 fixture plus two renderer executables, runs both against the
+Takes a KDP fixture plus two renderer executables, runs both against the
 fixture, and compares their 240x240 PPM output byte-for-byte. This is the
 ground-truth gate that pins the Gyrfalcon parity bar (docs/GYRFALCON.md
 section 8): software rasteriser == NemaP backend == desktop decoder == iOS
@@ -23,14 +23,14 @@ as the final argument and executes it. The renderer MUST:
 Example (after the desktop replay tool and a host Gyrfalcon renderer exist):
 
     python3 tools/kdp_parity.py \\
-        --fixture tests/fixtures/kdp_v2/frames_basic.bin \\
+        --fixture <kdp-frame-stream.bin> \\
         --render-a ./desktop/kdp_replay \\
         --render-b ./build/host_gyrfalcon_render \\
         --mask-round
 
 Exit status: 0 = identical pixels, 1 = pixel diff, 2 = usage/runtime error.
 
-`--mask-round` applies the compositor's inscribed-circle mask (KDP_V2.md
+`--mask-round` applies the compositor's inscribed-circle mask (KDP.md
 section 3.2 note 6) to BOTH images before comparing: pixels whose centers lie
 outside the circle inscribed in the 240x240 canvas are zeroed. The circle is
 radius 120 centered at the canvas center (119.5, 119.5); the test is
@@ -39,7 +39,7 @@ integer-only for determinism (pixel centers are doubled to avoid halves):
     dx = 2*x - 238, dy = 2*y - 238; inside iff dx*dx + dy*dy <= 240*240
 
 `--golden <ppm>` additionally compares renderer A's output against a checked-
-in golden PPM (tests/fixtures/kdp_v2/golden/), so a brand-new renderer can be
+in a golden PPM (e.g. tests/fixtures/kdp_v4/golden/), so a renderer can be
 verified against the ground truth without needing a second renderer.
 """
 
@@ -82,7 +82,7 @@ def round_mask(pixels: bytes) -> bytes:
     """Zero pixels whose centers fall outside the inscribed circle.
 
     The mask is applied to BOTH images before comparison so the compositor's
-    round-panel clipping (KDP_V2.md section 3.2 note 6) cannot hide a
+    round-panel clipping (docs/KDP.md section 3.2) cannot hide a
     difference in the corners.
     """
     out = bytearray(pixels)
@@ -125,7 +125,7 @@ def compare(pixels_a: bytes, pixels_b: bytes, label: str) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="KDP v2 pixel-parity runner (byte-exact PPM comparison).",
+        description="KDP pixel-parity runner (byte-exact PPM comparison).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Renderer contract: the command is run with the fixture path "
@@ -133,7 +133,7 @@ def main() -> int:
             "(maxval 255, RGB565->RGB888 bit replication) to stdout."
         ),
     )
-    parser.add_argument("--fixture", required=True, help="KDP v2 fixture (.bin)")
+    parser.add_argument("--fixture", required=True, help="KDP fixture (.bin)")
     parser.add_argument("--render-a", required=True, help="renderer A shell command")
     parser.add_argument("--render-b", required=True, help="renderer B shell command")
     parser.add_argument(

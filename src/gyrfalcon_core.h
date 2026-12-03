@@ -7,11 +7,11 @@
  * integer math only: no float anywhere in the raster path, identical pixels
  * on AP510, desktop and iOS (same C source, compiled everywhere).
  *
- * The 16.16 convention matches the KDP v2 wire (src/kdp_protocol.h
+ * The 16.16 convention matches the KDP wire (src/kdp_protocol.h
  * TRANSFORM): matrix entries are s32 fixed point, coordinates are plain
  * integers. Rounding is round-half-up, exactly like the golden fixture
- * rasteriser (tools/kdp_v2_fixtures.py Rasteriser.xf) and the desktop
- * reference client (desktop/kdp_v2_client.c xf_x/xf_y).
+ * rasteriser (the retired fixture generator's Rasteriser.xf) and the desktop
+ * reference client (desktop/kdp_client.c xf_x/xf_y).
  *
  * This header is freestanding C11 (only <stddef.h>/<stdint.h>/<stdbool.h>)
  * so it compiles unchanged for the M55 firmware and the host test suite.

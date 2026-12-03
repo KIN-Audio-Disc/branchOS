@@ -238,8 +238,8 @@ void kin_input_set_pressed(bool pressed) {
 void kin_input_set_item_count(uint16_t count) {
     /*
      * Same validation and re-wrap semantics as the KIN_INPUT_SET_ITEM_COUNT
-     * wire message: the device owns the count because the KDP v2 uplink has
-     * no count field (docs/KDP_V2.md §3.4). Without a real count the uplink
+     * wire message: the device owns the count because the KDP uplink has
+     * no count field (docs/KDP.md §3.4). Without a real count the uplink
      * path wraps against the init default of 1 and selection is stuck at 0.
      */
     if (count == 0U || count > KIN_INPUT_MAX_ITEM_COUNT) {

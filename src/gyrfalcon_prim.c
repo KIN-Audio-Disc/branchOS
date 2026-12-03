@@ -2,8 +2,8 @@
 /*
  * Gyrfalcon layer 2 - primitives + state implementation.
  *
- * The op surface mirrors KDP v2 1:1. State (clip/blend/transform) is applied
- * exactly like the desktop reference client (desktop/kdp_v2_client.c):
+ * The op surface mirrors KDP 1:1. State (clip/blend/transform) is applied
+ * exactly like the desktop reference client (desktop/kdp_client.c):
  *
  *   * Geometry is transformed first (16.16, round-half-up); clip is
  *     device-space and never transformed; the rasteriser then runs on the

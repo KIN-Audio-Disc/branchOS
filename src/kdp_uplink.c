@@ -80,7 +80,7 @@ unsigned int kdp_uplink_decode(const uint8_t *data, size_t length, kdp_uplink_ca
  * Device-side wiring of the decoder into the input pipeline. The freestanding
  * decode core above is untouched; this section owns the per-connection button
  * seq state and the INPUT_DESC / INPUT_STATE payloads that make the mirror's
- * virtual controls agree with the panel (KDP_V2.md §3.4/§3.5).
+ * virtual controls agree with the panel (KDP.md §3.4/§3.5).
  *
  * All state is written from the BLE task (the uplink write handler and the
  * connect event) and read from the display task (the INPUT_STATE echo), the
@@ -158,7 +158,7 @@ static void uplink_consumer(kdp_uplink_event_t event, const void *payload, void 
 
     case KDP_UPLINK_EVENT_RESYNC_REQUEST:
         /* The recovery loop closes: the next completed frame answers with
-         * CHECKPOINT|RESYNC (KDP_V2.md §3.6). */
+         * CHECKPOINT|RESYNC (KDP.md §3.6). */
         kdp_stream_request_resync();
         break;
     }

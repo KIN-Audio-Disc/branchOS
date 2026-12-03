@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 Mirror tab (raylib) — implementation.
+ * KDP Mirror tab (raylib) — implementation.
  *
- * Replays v2 chunk streams (tests/fixtures/kdp_v2/, or a dropped file)
- * through kdp_v2_client_t at 30 Hz, draws the presented canvas with the
+ * Replays KDP chunk streams (a dropped file, or a configured fixture dir)
+ * through kdp_client_t at 30 Hz, draws the presented canvas with the
  * round mask, and hosts the virtual input surface + input echo readout.
  * Fixtures use the repo's stream-container convention: records of
  * [u16 LE chunk length][chunk bytes (6-byte v2 header + payload)].
@@ -12,7 +12,7 @@
 
 /* BLE device identity (device name), single-sourced from tools/ble_ids.py
  * (docs/AUDIT_ARCH_DRAFT.md finding F-06) via src/ble_ids.h. The desktop tree
- * is a separate build (desktop/CMakeLists.txt); like desktop/kdp_v2_decoder.h
+ * is a separate build (desktop/CMakeLists.txt); like desktop/kdp_decoder.h
  * it reaches the generated header by relative include. */
 #include "../src/ble_ids.h"
 
@@ -69,7 +69,7 @@ static int find_fixtures_dir(char *out, size_t cap) {
     }
     for (int up = 0; up < 6; up++) {
         char probe[1200];
-        snprintf(probe, sizeof(probe), "%s/tests/fixtures/kdp_v2", cwd);
+        snprintf(probe, sizeof(probe), "%s/tests/fixtures/kdp_v4", cwd);
         struct stat st;
         if (stat(probe, &st) == 0 && S_ISDIR(st.st_mode)) {
             snprintf(out, cap, "%s", probe);
@@ -151,11 +151,11 @@ static bool read_record(const unsigned char *data, size_t len, size_t *off, size
         return false;
     }
     uint16_t rec_len = (uint16_t)(data[*off] | ((unsigned int)data[*off + 1] << 8));
-    if (rec_len < KDP_V2_CHUNK_HEADER_SIZE || *off + 2U + rec_len > len) {
+    if (rec_len < KDP_CHUNK_HEADER_SIZE || *off + 2U + rec_len > len) {
         return false;
     }
-    kdp_v2_chunk_header_t h;
-    if (!kdp_v2_parse_chunk_header(data + *off + 2U, rec_len, &h)) {
+    kdp_chunk_header_t h;
+    if (!kdp_parse_chunk_header(data + *off + 2U, rec_len, &h)) {
         return false;
     }
     *chunk = data + *off + 2U;
@@ -172,12 +172,12 @@ static void mirror_ensure_texture(kin_mirror_tab_t *tab) {
     if (tab->tex_valid) {
         return;
     }
-    static uint8_t black[KDP_V2_CANVAS_PIXELS * 4];
+    static uint8_t black[KDP_CANVAS_PIXELS * 4];
     memset(black, 0, sizeof(black));
     Image img = {0};
     img.data = black;
-    img.width = KDP_V2_CANVAS_WIDTH;
-    img.height = KDP_V2_CANVAS_HEIGHT;
+    img.width = KDP_CANVAS_WIDTH;
+    img.height = KDP_CANVAS_HEIGHT;
     img.mipmaps = 1;
     img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
     tab->tex = LoadTextureFromImage(img);
@@ -190,11 +190,11 @@ static void mirror_ensure_texture(kin_mirror_tab_t *tab) {
  * inscribed circle (centre 120,120, radius 120) — the compositor rule of
  * docs/GYRFALCON.md §3 layer 3. */
 static void mirror_update_texture(kin_mirror_tab_t *tab) {
-    const uint16_t *cv = kdp_v2_client_canvas(&tab->client);
-    static uint8_t rgba[KDP_V2_CANVAS_PIXELS * 4];
-    for (int y = 0; y < (int)KDP_V2_CANVAS_HEIGHT; y++) {
-        for (int x = 0; x < (int)KDP_V2_CANVAS_WIDTH; x++) {
-            size_t i = (size_t)y * KDP_V2_CANVAS_WIDTH + (size_t)x;
+    const uint16_t *cv = kdp_client_canvas(&tab->client);
+    static uint8_t rgba[KDP_CANVAS_PIXELS * 4];
+    for (int y = 0; y < (int)KDP_CANVAS_HEIGHT; y++) {
+        for (int x = 0; x < (int)KDP_CANVAS_WIDTH; x++) {
+            size_t i = (size_t)y * KDP_CANVAS_WIDTH + (size_t)x;
             uint16_t p = cv[i];
             unsigned int r5 = (p >> 11) & 0x1F;
             unsigned int g6 = (p >> 5) & 0x3F;
@@ -222,7 +222,7 @@ static void mirror_restart(kin_mirror_tab_t *tab) {
     if (!tab->loaded) {
         return;
     }
-    kdp_v2_client_init(&tab->client);
+    kdp_client_init(&tab->client);
     tab->data_off = 0;
     tab->playing = 0;
     tab->error[0] = '\0';
@@ -309,16 +309,16 @@ static bool mirror_feed_one(kin_mirror_tab_t *tab) {
         const unsigned char *chunk = NULL;
         if (!read_record(tab->data, tab->data_len, &off, &chunk_len, &chunk)) {
             snprintf(tab->error, sizeof(tab->error),
-                     "bad record at offset %zu - expected [u16 len][v2 chunk] "
-                     "(tests/fixtures/kdp_v2 container)",
+                     "bad record at offset %zu - expected [u16 len][KDP chunk] "
+                     "(tests/fixtures/kdp_v4 container)",
                      tab->data_off);
             tab->playing = 0;
             return false;
         }
         tab->data_off = off;
-        kdp_v2_event_t ev = kdp_v2_client_feed_chunk(&tab->client, chunk, chunk_len);
-        if (ev != KDP_V2_EVENT_NONE) {
-            if (ev == KDP_V2_EVENT_FRAME_RENDERED || ev == KDP_V2_EVENT_CHECKPOINT_RENDERED) {
+        kdp_event_t ev = kdp_client_feed_chunk(&tab->client, chunk, chunk_len);
+        if (ev != KDP_EVENT_NONE) {
+            if (ev == KDP_EVENT_FRAME_RENDERED || ev == KDP_EVENT_CHECKPOINT_RENDERED) {
                 tab->tex_needs_update = true;
             }
             if (tab->data_off >= tab->data_len) {
@@ -363,8 +363,8 @@ static void uplink_append_hex(kin_mirror_tab_t *tab, const uint8_t *bytes, size_
  * This is a DIAGNOSTIC ONLY and must never consume the client's uplink
  * queues. kin_live_flush_uplink() (desktop/kin_live.c) is what actually
  * writes to the BLE write characteristic (…1004), and the encoders here are
- * destructive: kdp_v2_client_encode_btn_event() pops the next unacknowledged
- * button event and kdp_v2_client_poll_resync() CLEARS resync_pending.
+ * destructive: kdp_client_encode_btn_event() pops the next unacknowledged
+ * button event and kdp_client_poll_resync() CLEARS resync_pending.
  *
  * Calling them from the draw/input path raced the send path and quietly stole
  * messages off the wire. Buttons survived by luck — the client re-emits until
@@ -380,11 +380,11 @@ static void uplink_append_hex(kin_mirror_tab_t *tab, const uint8_t *bytes, size_
  */
 static void drain_uplink(kin_mirror_tab_t *tab) {
     uint8_t msg[8];
-    msg[0] = KDP_V2_UPLINK_OP_ENC_STATE;
+    msg[0] = KDP_UPLINK_OP_ENC_STATE;
     msg[1] = tab->client.enc_id;
     msg[2] = (uint8_t)((uint16_t)tab->client.enc_position & 0xFFU);
     msg[3] = (uint8_t)(((uint16_t)tab->client.enc_position >> 8) & 0xFFU);
-    uplink_append_hex(tab, msg, KDP_V2_UPLINK_ENC_STATE_LEN, "ENC ");
+    uplink_append_hex(tab, msg, KDP_UPLINK_ENC_STATE_LEN, "ENC ");
 }
 
 /* ------------------------------------------------------------------ */
@@ -397,8 +397,8 @@ static void drain_uplink(kin_mirror_tab_t *tab) {
  * number the device uses — there is deliberately no second fallback here.
  */
 static uint16_t mirror_encoder_resolution(const kin_mirror_tab_t *tab) {
-    const uint16_t res = kdp_v2_client_input_resolution(&tab->client);
-    return (res != 0U) ? res : KDP_V2_ENCODER_RESOLUTION_DEFAULT;
+    const uint16_t res = kdp_client_input_resolution(&tab->client);
+    return (res != 0U) ? res : KDP_ENCODER_RESOLUTION_DEFAULT;
 }
 
 /*
@@ -423,7 +423,7 @@ static void mirror_sync_encoder_from_device(kin_mirror_tab_t *tab, bool user_is_
     }
     uint8_t enc = 0U, pressed = 0U, last_seq = 0U;
     int16_t device_pos = 0;
-    kdp_v2_client_input_state(&tab->client, &enc, &device_pos, &pressed, &last_seq);
+    kdp_client_input_state(&tab->client, &enc, &device_pos, &pressed, &last_seq);
     /* The wire carries i16; the local position is kept in that same range
      * (see the wrap in input_encoder_wheel), so this compares like with like. */
     if ((int16_t)tab->encoder_pos == device_pos) {
@@ -432,7 +432,7 @@ static void mirror_sync_encoder_from_device(kin_mirror_tab_t *tab, bool user_is_
     tab->encoder_pos = device_pos;
     /* Re-seed the client so the next ENC_STATE agrees with what we now show
      * instead of immediately fighting the device back to the old value. */
-    kdp_v2_client_set_encoder(&tab->client, 0, device_pos);
+    kdp_client_set_encoder(&tab->client, 0, device_pos);
 }
 
 static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius) {
@@ -511,7 +511,7 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
      * would turn a free spinner into a hard-stopped dial. */
     if (tab->encoder_pos != before) {
         /*
-         * The wire carries i16 positions (KDP v2 ENC_STATE, frozen). Keep the
+         * The wire carries i16 positions (KDP ENC_STATE, frozen). Keep the
          * local position in that same range by wrapping modulo 65536: the
          * device's selection = pos mod item_count and the dial angle both
          * stay correct (the dial repeats every 65536/16 = 4096 revolutions),
@@ -520,7 +520,7 @@ static void input_encoder_wheel(kin_mirror_tab_t *tab, Vector2 pos, float radius
          * opposite-direction jump on the device.
          */
         tab->encoder_pos = (int32_t)(int16_t)tab->encoder_pos;
-        kdp_v2_client_set_encoder(&tab->client, 0, (int16_t)tab->encoder_pos);
+        kdp_client_set_encoder(&tab->client, 0, (int16_t)tab->encoder_pos);
         drain_uplink(tab);
     }
 }
@@ -530,15 +530,15 @@ static void input_button(kin_mirror_tab_t *tab, Rectangle rect) {
         if (!tab->btn_down) {
             tab->btn_down = true;
             tab->btn_down_time = GetTime();
-            kdp_v2_client_push_button(&tab->client, 0, KDP_V2_BTN_DOWN);
+            kdp_client_push_button(&tab->client, 0, KDP_BTN_STATE_DOWN);
             drain_uplink(tab);
         }
     }
     if (tab->btn_down && IsMouseButtonReleased(0)) {
         tab->btn_down = false;
-        kdp_v2_client_push_button(&tab->client, 0, KDP_V2_BTN_UP);
+        kdp_client_push_button(&tab->client, 0, KDP_BTN_STATE_UP);
         if (GetTime() - tab->btn_down_time < 0.25) {
-            kdp_v2_client_push_button(&tab->client, 0, KDP_V2_BTN_CLICK);
+            kdp_client_push_button(&tab->client, 0, KDP_BTN_STATE_CLICK);
         }
         drain_uplink(tab);
     }
@@ -550,7 +550,7 @@ static void input_button(kin_mirror_tab_t *tab, Rectangle rect) {
 
 void kin_mirror_tab_init(kin_mirror_tab_t *tab) {
     memset(tab, 0, sizeof(*tab));
-    kdp_v2_client_init(&tab->client);
+    kdp_client_init(&tab->client);
     scan_fixtures(tab);
     if (tab->fixture_count > 0) {
         mirror_load_index(tab, 0);
@@ -770,7 +770,7 @@ static void mirror_start_live(kin_mirror_tab_t *tab) {
         tab->state = MIRROR_STATE_SEARCHING;
         tab->state_changed_at = GetTime();
         tab->reconnect_attempts = 0;
-        kdp_v2_client_init(&tab->client);
+        kdp_client_init(&tab->client);
         mirror_restart(tab);
     } else {
         snprintf(tab->error, sizeof(tab->error), "Couldn't start the connection helper.");
@@ -927,7 +927,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
 
     if (tab->dev_open) {
         if (tab->fixture_count == 0) {
-            DrawText("No v2 fixtures found. Create tests/fixtures/kdp_v2/", x, y, 14, C_DIM);
+            DrawText("No KDP fixtures found. Set KDP_FIXTURES_DIR.", x, y, 14, C_DIM);
             y += 20;
             DrawText("(chunk-stream containers) or set $KDP_FIXTURES_DIR.", x, y, 14, C_DIM);
         } else {
@@ -1006,7 +1006,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     }
 
     /* Canvas with round mask. */
-    const kdp_v2_stats_t *st = kdp_v2_client_stats(&tab->client);
+    const kdp_stats_t *st = kdp_client_stats(&tab->client);
     Vector2 pos = {(float)(SIDE + 310), 70};
     DrawRectangle((int)pos.x - 4, (int)pos.y - 4, CANVAS_PX + 8, CANVAS_PX + 8, C_DARK);
     DrawRectangleLines((int)pos.x - 4, (int)pos.y - 4, CANVAS_PX + 8, CANVAS_PX + 8, C_LINE);
@@ -1046,7 +1046,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
     DrawCircleV(wheel_pos, 10, C_BLUE);
     /*
      * One angle, one divisor. The device turns its ring by
-     * 360/encoder_resolution degrees per detent (KDP_V2.md §3.8), and this
+     * 360/encoder_resolution degrees per detent (KDP.md §3.8), and this
      * needle must use the SAME number or the two dials visibly disagree —
      * which is exactly what a second, different fallback here used to cause.
      * mirror_encoder_resolution() is the only source of that value.
@@ -1073,7 +1073,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
                      "live %s  |  chunks %d  |  synced %s  |  presented %llu  incomplete %llu  "
                      "resync %llu",
                      kin_live_is_connected(&tab->live) ? "connected" : "connecting…",
-                     tab->live_fed_total, kdp_v2_client_synced(&tab->client) ? "yes" : "no",
+                     tab->live_fed_total, kdp_client_synced(&tab->client) ? "yes" : "no",
                      (unsigned long long)st->frames_presented,
                      (unsigned long long)st->frames_incomplete,
                      (unsigned long long)st->resync_requests);
@@ -1082,8 +1082,8 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
                      "%s  |  frame %llu  |  synced %s  |  presented %llu  chkpt %llu  "
                      "incomplete %llu  crc %llu  resync %llu  ops %llu",
                      tab->playing ? "playing" : "paused",
-                     (unsigned long long)kdp_v2_client_frame_index(&tab->client),
-                     kdp_v2_client_synced(&tab->client) ? "yes" : "no",
+                     (unsigned long long)kdp_client_frame_index(&tab->client),
+                     kdp_client_synced(&tab->client) ? "yes" : "no",
                      (unsigned long long)st->frames_presented,
                      (unsigned long long)st->checkpoints_rendered,
                      (unsigned long long)st->frames_incomplete,
@@ -1098,19 +1098,19 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
             sy += 42;
         }
 
-        /* Input echo readout (device INPUT_STATE, docs/KDP_V2.md §3.5). */
+        /* Input echo readout (device INPUT_STATE, docs/KDP.md §3.5). */
         uint8_t enc = 0, pressed = 0, last_seq = 0;
         int16_t pos16 = 0;
-        kdp_v2_client_input_state(&tab->client, &enc, &pos16, &pressed, &last_seq);
+        kdp_client_input_state(&tab->client, &enc, &pos16, &pressed, &last_seq);
         draw_wrapped_text(TextFormat("input echo: enc %u pos %d pressed 0x%02X last_seq %u",
                                      enc, pos16, pressed, last_seq),
                           sx, sy, UNDER_W, 12, 2);
         sy += 42;
         draw_wrapped_text(TextFormat("descriptor: encoders %u buttons %u flags 0x%02X res %u",
-                                     kdp_v2_client_input_encoders(&tab->client),
-                                     kdp_v2_client_input_buttons(&tab->client),
-                                     kdp_v2_client_input_flags(&tab->client),
-                                     kdp_v2_client_input_resolution(&tab->client)),
+                                     kdp_client_input_encoders(&tab->client),
+                                     kdp_client_input_buttons(&tab->client),
+                                     kdp_client_input_flags(&tab->client),
+                                     kdp_client_input_resolution(&tab->client)),
                           sx, sy, UNDER_W, 12, 2);
         sy += 42;
         if (tab->uplink_log[0]) {

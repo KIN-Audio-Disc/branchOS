@@ -48,7 +48,7 @@
  * committed RGB222 goldens are unaffected: nothing here writes `fb`.
  *
  * INPUT — WHAT kin_input ACTUALLY EXPOSES, AND NO MORE. src/kin_input.h is the
- * device's input authority (KDP v2 uplink + the thumb-ring land there). It
+ * device's input authority (KDP uplink + the thumb-ring land there). It
  * exposes exactly two usable signals, and both are used:
  *
  *   kin_input_encoder_position()  int32 detents, signed, FREE-RUNNING (it does

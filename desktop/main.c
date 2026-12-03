@@ -68,7 +68,7 @@ static void draw_popup(void) {
 typedef enum { TAB_DEVICES, TAB_LIBRARY, TAB_CATALOG, TAB_MIRROR } tab_t;
 static tab_t s_tab = TAB_DEVICES;
 
-/* KDP v2 Mirror tab state (see desktop/kin_mirror.{h,c}). */
+/* KDP Mirror tab state (see desktop/kin_mirror.{h,c}). */
 static kin_mirror_tab_t s_mirror_tab;
 
 static kin_device_t s_device;
@@ -609,7 +609,7 @@ int main(void) {
 
     memset(&s_device, 0, sizeof(s_device));
     s_device.fd = -1;
-    kin_mirror_tab_init(&s_mirror_tab); /* preloads the first v2 fixture */
+    kin_mirror_tab_init(&s_mirror_tab); /* preloads the first committed fixture */
 
     while (!WindowShouldClose()) {
         poll_connect();

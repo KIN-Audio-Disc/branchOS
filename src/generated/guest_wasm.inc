@@ -1,6 +1,6 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand. */
 /* Provenance: assets/creative/leafos-adopt.pin.json, the
- * leafos-creative.wasm of two1zero3/leafos v0.29.0; sha256 4a484d0df7b7bdd0ed103ecbd74b5e0191561150f4f00173c26c6f6377dd423c.
+ * adopted v4 guest module of two1zero3/leafos v0.29.0; sha256 4a484d0df7b7bdd0ed103ecbd74b5e0191561150f4f00173c26c6f6377dd423c.
  *
  * The v4 creative GUEST: it draws by CALLING DOORS on an adopted core, so
  * this array is instantiated (src/creative_guest.c), not replayed. It is

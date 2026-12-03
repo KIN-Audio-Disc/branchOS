@@ -226,7 +226,7 @@ last CLOSED segment — the KDP / mirror surface"
 port is ahead of leafOS too, and §8 records the one thing that is *not* bound
 between them.
 
-**The binding.** Out: one KDP v2 frame encoded by `kdp_stream` is drained in a
+**The binding.** Out: one KDP frame encoded by `kdp_stream` is drained in a
 single `ble_mini_kdp_drain` pass as ATT Handle Value Notifications on the KDP
 chunk characteristic, with a never-drop gate when there is no subscriber and
 back-pressure that keeps the remainder. In: `KDP_UPLINK_OP_ENC_STATE` (absolute

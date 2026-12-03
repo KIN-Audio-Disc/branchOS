@@ -2,7 +2,7 @@
 """Verify (or rewrite) every artefact this repository derives from its pins.
 
 The pinned kin-engines tree (`third_party/kin-engines`, commit recorded in
-`third_party/PINS.json`) OWNS the KDP v2 wire op table. This repository consumes
+`third_party/PINS.json`) OWNS the KDP wire op table. This repository consumes
 that table in three places and, before this gate existed, kept hand-made copies
 of all three; they went stale against the pin without anything noticing. Each is
 now derived, never edited:
@@ -28,8 +28,8 @@ now derived, never edited:
         one of these is exactly the bug this gate exists to catch: the repo
         shipped a v0.5.0 vector (87 payload bytes) against a pin whose vector
         is 114. The names carry the wire version because the bytes do: the pin
-        keeps only `kdp_v3_*`/`kdp_v4_*` vectors, and a `kdp_v2_*` name here
-        would assert a wire this repository no longer speaks.
+        keeps only versioned vectors, and an unversioned name here would
+        assert a wire this repository no longer speaks.
 
   python3 tools/check_generated.py            # verify; exit 1 on drift, by name
   python3 tools/check_generated.py --write    # regenerate from the pin
@@ -57,8 +57,7 @@ so the checked-in vectors below keep their gyrfalcon path and their bytes.
 The generated table carries both walks: `kdp_op_payload_length_dialect()` takes
 the header flags, and `kdp_frame_op_payload_length()` reads flags from the
 pinned header byte. The legacy four-argument `kdp_op_payload_length()` keeps
-the template's original flagged channel for callers that cannot change here;
-`_check_local_table_agrees()` still pins the core range they share.
+the template's original flagged channel for callers that cannot change here.
 """
 
 import argparse
@@ -189,9 +188,8 @@ class Row:
         """Bytes that must be available before the op's own length field is readable.
 
         That is the field's offset plus its width, which is the pre-existing
-        contract of this repository's walk (and of the freestanding oracle twin
-        in tests/test_kdp_v2_fixtures.c): an op whose length field cannot be read
-        refuses rather than guesses.
+        contract of this repository's generated walk: an op whose length field
+        cannot be read refuses rather than guesses.
         """
         if self.blob == BLOB_LEN8:
             return self.len_off + 1
@@ -1542,8 +1540,8 @@ def derive_ops_inc():
         " * The pinned table spells its opcodes GFX_OP_*; this repository spells them",
         " * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is",
         " * GFX_OP_CD_DISC and nothing else).",
-        " * #included by src/kdp_protocol.h (firmware), desktop/kdp_v2_decoder.h",
-        " * (desktop client) and tests/test_kdp_v2_fixtures.c (the conformance oracle).",
+        " * #included by src/kdp_protocol.h (firmware) and desktop/kdp_decoder.h",
+        " * (desktop client): one table, shared by both ends of the wire.",
         " *",
         " * Core opcodes 0x00-0xBF keep their frozen lengths in both dialect walks.",
         " * KDP v0.0.1 declares the extension walk in the pin: header flags bit 0 makes",
@@ -2356,47 +2354,10 @@ def derivations():
     ]
 
 
-def _check_local_table_agrees(all_rows):
-    """The legacy local table must not contradict the pin on a core opcode.
-
-    tools/kdp_table.py still drives the fixture encoder, the desktop
-    KDP_V2_OP_* aliases and the iOS enum, and it declares its own payload rules
-    for the 21 opcodes it knows. Nothing stops it drifting from the pin without
-    this: the shipped table (src/kdp_protocol_table.inc) no longer reads it.
-    Only the core range is compared -- see the module docstring's extension note
-    -- and only opcodes it actually declares.
-    """
-    tools_dir = REPO_ROOT / "tools"
-    if str(tools_dir) not in sys.path:
-        sys.path.insert(0, str(tools_dir))
-    import kdp_table  # noqa: PLC0415 - optional: the local table is not the authority
-
-    by_opcode = {row.opcode: row for row in all_rows if not row.is_extension}
-    probes = (0, 1, 5, 6, 7, 8, 9, 16, 31, 255)
-    problems = []
-    for name, opcode, _rule, _layout in kdp_table.CORE_OPS:
-        row = by_opcode.get(opcode)
-        if row is None:
-            continue
-        for available in probes:
-            payload = bytes((opcode + index * 7 + 3) & 0xFF for index in range(available))
-            want = payload_length(row, payload, available)
-            got, ok = kdp_table.payload_length(opcode, payload)
-            if (want is not None) != bool(ok) or (want is not None and want != got):
-                problems.append(
-                    f"tools/kdp_table.py: op 0x{opcode:02X} ({name}) disagrees with the pin "
-                    f"at {available} available byte(s): pin "
-                    f"{'refuses' if want is None else str(want)}B, local table "
-                    f"{str(got) + 'B' if ok else 'refuses'}"
-                )
-                break
-    return problems
-
-
 def check(write):
     """Verify (or rewrite) every derivation. Returns a process exit code."""
     try:
-        all_rows = rows()
+        rows()
     except PinUnusable as error:
         print(f"[FAIL] pin: {error}", file=sys.stderr)
         print("check_generated: the pinned inputs are unusable; nothing to verify", file=sys.stderr)
@@ -2445,10 +2406,6 @@ def check(write):
 
     if write:
         return 0
-
-    for problem in _check_local_table_agrees(all_rows):
-        print(f"[FAIL] {problem}", file=sys.stderr)
-        failures += 1
 
     if failures:
         print(f"check_generated: {failures} artefact(s) disagree with the pin", file=sys.stderr)

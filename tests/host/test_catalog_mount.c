@@ -6,7 +6,7 @@
  *
  * The pack is pica's seeded 16-release / 165-record image, packed elsewhere by
  * pica's packer. This repo never generates one; it is committed DATA, like
- * tests/vectors/kdp_v2_core.hex, so the mount is tested against the wire and
+ * tests/vectors/kdp_v4_core.hex, so the mount is tested against the wire and
  * not against a re-implementation of it.
  *
  * Pinned image (see docs/CATALOG.md "Provenance and ordering"): 1,103,671 B,

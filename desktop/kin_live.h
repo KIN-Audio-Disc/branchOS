@@ -1,26 +1,26 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KIN Sync — live BLE mirror source (KDP v2).
+ * KIN Sync — live BLE mirror source (KDP).
  *
  * Owns the connection to tools/kdp_ble_bridge.py: spawns the bridge (which
- * does the macOS BLE work), connects to its Unix socket, and feeds KDP v2
- * chunks into a kdp_v2_client_t. A background thread reads the socket; the
+ * does the macOS BLE work), connects to its Unix socket, and feeds KDP
+ * chunks into a kdp_client_t. A background thread reads the socket; the
  * main (raylib) thread drains the queue every frame so rendering stays on
  * the UI thread. Uplink (encoder state, button events, resync requests) is
  * flushed back to the bridge over the same socket and written by the bridge
  * to the BLE write characteristic (…1004).
  *
  * Wire protocol, bridge -> app (one message per send()):
- *   byte 0 = 'K' (0x4B)  -> KDP v2 transport chunk: u16 LE length, then that
+ *   byte 0 = 'K' (0x4B)  -> KDP transport chunk: u16 LE length, then that
  *         many bytes: the raw chunk exactly as shipped over BLE (6-byte v2
  *         header + payload). The length prefix exists because the v2 header
  *         does not carry the payload length and the socket is a byte stream,
  *         not a datagram; the chunk bytes themselves are forwarded unchanged
  *         from the notification. This reader parses the 6-byte header
- *         (version=2, frame_seq, chunk_index, chunk_count, flags
+ *         (version=KDP_VERSION, frame_seq, chunk_index, chunk_count, flags
  *         FINAL/CHECKPOINT/RESYNC, reserved) and rejects version-mismatch or
  *         structurally invalid chunks cleanly (dropped, never queued); valid
- *         chunks are fed verbatim to kdp_v2_client_feed_chunk(), which
+ *         chunks are fed verbatim to kdp_client_feed_chunk(), which
  *         applies the v1 drop-stale rule (a new frame_seq discards any
  *         partial frame in hand).
  *   byte 0 = 'D' (0x44)  -> diagnostics UTF-8 line, newline-terminated
@@ -28,9 +28,9 @@
  *
  * Wire protocol, app -> bridge (one message per send()):
  *   byte 0 = 'U' (0x55)  -> uplink packet: u8 length, then that many bytes
- *         of [opcode + payload] exactly as kdp_v2_client_encode_* produced
+ *         of [opcode + payload] exactly as kdp_client_encode_* produced
  *         (RESYNC 1 byte, ENC_STATE 4 bytes, BTN_EVENT 4 bytes; opcodes
- *         KDP_V2_UPLINK_OP_*). The bridge parses the opcode and writes the
+ *         KDP_UPLINK_OP_*). The bridge parses the opcode and writes the
  *         packet to the BLE …1004 characteristic — write-without-response
  *         for ENC_STATE/RESYNC, write-with-response for BTN_EVENT.
  *
@@ -49,7 +49,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "kdp_v2_client.h"
+#include "kdp_client.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -100,10 +100,10 @@ void kin_live_stop(kin_live_t *live);
  * bridge reports a connected BLE link, flushes the client's pending uplink
  * back to the bridge (encoder state-sync, unacknowledged button events,
  * resync requests) via kin_live_send_uplink. */
-int kin_live_poll(kin_live_t *live, kdp_v2_client_t *client);
+int kin_live_poll(kin_live_t *live, kdp_client_t *client);
 
 /* Send one uplink packet (opcode + payload, e.g. from
- * kdp_v2_client_encode_enc_state / encode_btn_event / encode_resync_request)
+ * kdp_client_encode_enc_state / encode_btn_event / encode_resync_request)
  * to the bridge, which writes it to the BLE …1004 characteristic. Returns 0
  * on success, -1 when the bridge socket is not open. While the bridge has no
  * device / no uplink characteristic it drops the packet and keeps the mirror

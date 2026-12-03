@@ -7,10 +7,10 @@ diagnostics line over a local Unix socket that the raylib app reads. This is
 the seam between the C11 desktop app and macOS's BLE stack: the app never
 touches CoreBluetooth, the bridge never touches the renderer.
 
-KDP v2 wire contract (docs/KDP_V2.md):
+KDP wire contract (docs/KDP.md):
 
 Downlink (device -> app), one message per BLE notification:
-  byte 0 = 0x4B ('K')  -> KDP v2 transport chunk: u16 LE length, then that
+  byte 0 = 0x4B ('K')  -> KDP transport chunk: u16 LE length, then that
          many bytes of the raw chunk exactly as shipped over BLE (6-byte v2
          header + payload). The chunk bytes are forwarded unchanged; the
          length prefix lets the C reader frame variable-length chunks on a
@@ -21,15 +21,15 @@ Downlink (device -> app), one message per BLE notification:
 Uplink (app -> device), one message per write:
   byte 0 = 0x55 ('U')  -> uplink packet: u8 length, then that many bytes of
          [opcode + payload] exactly as the desktop client encoded them
-         (kdp_v2_client_encode_enc_state / encode_btn_event /
+         (kdp_client_encode_enc_state / encode_btn_event /
          encode_resync_request). Opcodes are pinned by src/kdp_uplink.h and
-         desktop/kdp_v2_decoder.h:
+         desktop/kdp_decoder.h:
            0x00 RESYNC_REQUEST  (1 byte)       write-without-response
            0x01 ENC_STATE       (4 bytes)      write-without-response
            0x02 BTN_EVENT       (4 bytes)      write-with-response
          The bridge parses the opcode and writes the packet to the uplink
          write characteristic (…1004) with the matching BLE write mode
-         (docs/KDP_V2.md §3.4): state/control is lossy-ok, buttons are a
+         (docs/KDP.md §3.4): state/control is lossy-ok, buttons are a
          reliable, ATT-level-ACKed event stream.
 
 When no device is found, or the …1004 characteristic is absent or not
@@ -68,7 +68,7 @@ MSG_KDP = 0x4B  # 'K'
 MSG_DIAG = 0x44  # 'D'
 MSG_UPLINK = 0x55  # 'U'
 
-# Uplink opcodes (src/kdp_uplink.h, mirrored by desktop/kdp_v2_decoder.h).
+# Uplink opcodes (src/kdp_uplink.h, mirrored by desktop/kdp_decoder.h).
 UPLINK_RESYNC = 0x00
 UPLINK_ENC_STATE = 0x01
 UPLINK_BTN_EVENT = 0x02
@@ -177,7 +177,7 @@ class Bridge:
             pass
 
     def send_chunk(self, chunk):
-        """Send one KDP v2 transport chunk: [type 'K'][u16 LE length][chunk].
+        """Send one KDP transport chunk: [type 'K'][u16 LE length][chunk].
 
         The chunk bytes (6-byte v2 header + payload) are forwarded unchanged
         from the notification; the u16 length is envelope framing so the C
@@ -206,7 +206,7 @@ class Bridge:
             return  # downlink-only: no device / no uplink char
         op = payload[0]
         if op == UPLINK_BTN_EVENT:
-            # Reliable: write request, ATT-level ACK (docs/KDP_V2.md §3.4).
+            # Reliable: write request, ATT-level ACK (docs/KDP.md §3.4).
             response = True
         elif op in (UPLINK_ENC_STATE, UPLINK_RESYNC):
             # State-sync / control: write without response, lossy-ok.

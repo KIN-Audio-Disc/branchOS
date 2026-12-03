@@ -4,8 +4,8 @@
  *
  * All math is deterministic integer arithmetic. The rounding and conversion
  * rules below are pinned to the golden fixture rasteriser
- * (tools/kdp_v2_fixtures.py) and the desktop reference client
- * (desktop/kdp_v2_client.c), which the parity harness proved pixel-identical:
+ * (the committed golden PPMs) and the desktop reference client
+ * (desktop/kdp_client.c), which the parity harness proved pixel-identical:
  *
  *   * 16.16 round-half-up on fixed-point rounding: (v + 0x8000) >> 16.
  *   * C integer division (truncation toward zero) everywhere else, e.g.

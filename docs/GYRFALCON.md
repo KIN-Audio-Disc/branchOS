@@ -3,7 +3,7 @@
 **Status:** Design contract (2026-08-12). Gyrfalcon replaces NemaGFX as the
 firmware's graphics stack — the miniBLE move, for graphics: same silicon (the
 NemaP GPU core at `0x40090000`), our stack, no vendor black box. Its wire
-format is KDP v2 (see [KDP_V2.md](KDP_V2.md)); the two documents are one
+format is the pin-derived KDP wire (currently v4; see [KDP.md](KDP.md)); the two documents are one
 contract.
 
 **Strategic direction (decided 2026-08-12):** KIN owns the entire render
@@ -17,7 +17,7 @@ ecosystem. NemaGFX is removed once parity is proven.
 ## 1. Principles
 
 1. **One op model, four consumers.** Gyrfalcon's primitive/state ops ARE the
-   wire ops of KDP v2. The device GPU executes them, the device software
+   wire ops of the pin-derived KDP table. The device GPU executes them, the device software
    rasteriser executes them, and the desktop/iOS mirrors decode them. There is
    no second drawing path to drift from (extends v1's "one draw call, two
    consumers").
@@ -53,7 +53,7 @@ ecosystem. NemaGFX is removed once parity is proven.
 │                                              timelines   │
 │ 3. Compositor       gyrfalcon_compositor.{c,h}  round   │
 │                                              mask, 30Hz │
-│ 2. Primitives+state gyrfalcon_prim.{c,h}   = KDP v2 ops │
+│ 2. Primitives+state gyrfalcon_prim.{c,h}   = KDP ops │
 │ 1. Rasteriser       gyrfalcon_raster.{c,h}  software    │
 │                                              spans      │
 │ 0. Core             gyrfalcon_core.{c,h}   fixed-point, │
@@ -67,13 +67,13 @@ ecosystem. NemaGFX is removed once parity is proven.
 |---|---|---|
 | 0 Core | `src/gyrfalcon_core.{c,h}` | 16.16 fixed-point, pixel types (RGB565/RGB565A/ARGB8888), static arena allocator, colour conversion. Single conversion point for the whole system. |
 | 1 Rasteriser | `src/gyrfalcon_raster.{c,h}` | Span-based software rasterisers: fill rect, rounded rect, circle, line (width), triangle, linear/radial gradient, glyph blit, image blit with per-pixel alpha. Pure functions over a `gfx_framebuffer_t`. |
-| 2 Primitives + state | `src/gyrfalcon_prim.{c,h}` | The frozen op set — draw calls whose parameters mirror KDP v2 ops 1:1, plus a `gfx_state_t` (clip, blend mode, transform) that serialises 1:1 with KDP state ops. |
+| 2 Primitives + state | `src/gyrfalcon_prim.{c,h}` | The frozen op set — draw calls whose parameters mirror KDP ops 1:1, plus a `gfx_state_t` (clip, blend mode, transform) that serialises 1:1 with KDP state ops. |
 | 3 Compositor | `src/gyrfalcon_compositor.{c,h}` | Frame assembly, 240×240 round mask (clip to inscribed circle), 30 Hz pacing, software/GPU mixing barrier (replaces the `display_service_software_barrier()` logic). |
 | 4 Visual SDK | `src/gyrfalcon_vfx.{c,h}` | Easing curves, animation timeline, rotate/scale-around-pivot helpers — the p5/three-style conveniences sketches feel. |
 | 5 WASM surface | `src/gyrfalcon_wasm.{c,h}` | Stable C ABI compiled for WAMR; the sketch-facing host imports (see §6). |
 | Accel backend | `src/gyrfalcon_gpu_nemap.{c,h}` | NemaP backend: own command-list encoder + register HAL (replaces `nema_hal.c` + `lib_nema_apollo510_nemagfx.a`), D-cache flush, IRQ 28 completion, VG/TTF path. |
 
-## 3. Primitive + state op set (frozen with KDP v2)
+## 3. Primitive + state op set (frozen with KDP)
 
 | Op | Params | NemaP mapping (datasheet §24.1) |
 |---|---|---|
@@ -93,7 +93,7 @@ ecosystem. NemaGFX is removed once parity is proven.
 
 `gfx_state_t` holds clip, blend mode, transform. All draw ops carry their
 colour inline (principle 8). PATH/Bézier is reserved as a KDP extension op
-(draft layout in KDP_V2.md §3.2) and lands in v2.1.
+(draft layout in docs/KDP.md §3.2).
 
 ## 4. Software rasteriser
 
@@ -160,22 +160,22 @@ wire).
 to be the renderer, but `AP510_RENDERER_GYRFALCON` is NOT defined by CMake;
 `AP510_ENABLE_NEMAGFX` is ON (`CMakeLists.txt:19,606-608`) and
 `src/display_service.c:9` defaults Gyrfalcon OFF. There is no A/B parity
-campaign against NemaGFX: the ground truth is the golden fixture corpus, not
+campaign against NemaGFX: the ground truth is the committed golden PPMs, not
 the vendor binary. NemaGFX is the live path and the intended rollback lever
 until the first hardware confirmation. The remaining gates are real-time
 (30 Hz on the M55) and panel appearance — both hardware-only.
 
 | Phase | Content | Gate |
 |---|---|---|
-| P0 | Gyrfalcon layers 0–2 (core, raster, primitives) host-tested; KDP v2 wire + fixtures | `make test` green — **DONE** |
+| P0 | Gyrfalcon layers 0–2 (core, raster, primitives) host-tested; pin-derived KDP wire + conformance vectors | `make test` green — **DONE** |
 | P1 | Compositor + round mask; desktop decoder renders fixtures pixel-identically to the software rasteriser | parity runner green — **DONE** |
 | P2 | Gyrfalcon is the default on-device renderer (`AP510_RENDERER_GYRFALCON=ON`); WASM surface on Gyrfalcon; sketches run unmodified | firmware builds; host suite green — **code ready, flag not enabled in the current build** |
 | P2.5 | Hardware confirmation: Gyrfalcon holds 30 Hz on the real M55; panel renders the KIN scene + a sketch correctly; corner bezel black under the round mask | EVB + J-Link (outside sandbox) |
-| P3 | NemaP accelerator backend; immaculate font pipeline on the VG/TTF block | software vs GPU parity on the full fixture corpus |
+| P3 | NemaP accelerator backend; immaculate font pipeline on the VG/TTF block | software vs GPU parity on the committed golden PPMs |
 | P4 | Remove NemaGFX: `nema_*` includes, `lib_nema_apollo510_nemagfx.a`, `cmake/NemaGFX.cmake`, `AP510_ENABLE_NEMAGFX` | P2.5 confirmed + `ble-hil-test` green |
 
-Golden fixtures live in `tests/fixtures/kdp_v2/` (binary op streams + expected
-pixels, generated by the host suite, consumed by every client).
+Golden PPMs live in `tests/fixtures/kdp_v4/golden/`; they are committed raster
+output used by the compositor host test and the parity runner.
 
 ## 9. Acceptance criteria (non-negotiable)
 

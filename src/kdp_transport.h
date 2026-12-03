@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 frame transport: chunking, drop-stale, and checkpoint flags.
+ * KDP frame transport: chunking, drop-stale, and checkpoint flags.
  *
  * Splits a completed display list into MTU-sized chunks and hands them out one
  * at a time, so the caller can pace them against whatever the link will accept
  * (a GATT notification queue, a socket, a test harness).
  *
- * The chunk header is six bytes (KDP_V2.md §3.1): version, frame_seq,
+ * The chunk header is six bytes (KDP.md §3.1): version, frame_seq,
  * chunk_index, chunk_count, flags, reserved. The flags byte carries the codec
  * DIALECT (bit 0, KDP_FLAG_EXTENSIONS), never FINAL: a frame is complete when
  * chunk_index + 1 == chunk_count. CHECKPOINT / RESYNC ride bits 1-2 on every

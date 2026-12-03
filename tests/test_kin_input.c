@@ -290,7 +290,7 @@ static void test_report_round_trips_applied_state(void) {
 /*
  * Regression for the "encoder stops at 0" bug on the live mirror.
  *
- * The KDP v2 uplink path (docs/KDP_V2.md §3.4) sets the encoder position with
+ * The KDP uplink path (docs/KDP.md §3.4) sets the encoder position with
  * kin_input_set_encoder_position() and carries NO item count on the wire, so
  * the device must publish its list size with kin_input_set_item_count().
  * Without that call the item_count stays at the init default of 1 and

@@ -2013,7 +2013,7 @@ static void uplink_capture_cb(kdp_uplink_event_t event, const void *payload, voi
 }
 
 /* Pins the uplink opcode/length table (src/kdp_uplink.h, frozen to match
- * desktop/kdp_v2_decoder.h): RESYNC_REQUEST is a 1-byte control write,
+ * desktop/kdp_decoder.h): RESYNC_REQUEST is a 1-byte control write,
  * ENC_STATE and BTN_EVENT are 4 bytes, and every other opcode is unknown
  * (length 0 — never guessed past). Also pins the decoder's
  * never-partially-apply rule and the apply-side semantics the bridge/desktop
@@ -2076,7 +2076,7 @@ static void test_uplink_opcode_length_table(void) {
     ASSERT_EQ((int)kdp_uplink_decode(batch, sizeof(batch), NULL, NULL), 0);
 
     /* Apply side into the device's input pipeline (the same kin_input state
-     * the physical thumb-ring drives, docs/KDP_V2.md §3.5). */
+     * the physical thumb-ring drives, docs/KDP.md §3.5). */
     kin_input_init();
     ASSERT_EQ((int)kin_input_encoder_position(), 0);
 
@@ -2104,7 +2104,7 @@ static void test_uplink_opcode_length_table(void) {
 /* Audit F-03: the shipping miniBLE image must accept the uplink writes the
  * bridge/desktop tools actually send (tools/kdp_ble_bridge.py writes
  * ENC_STATE/BTN_EVENT/RESYNC_REQUEST to …1004; desktop kin_live encodes the
- * same bytes via kdp_v2_client_encode_*). Drives the ATT Write Request
+ * same bytes via kdp_client_encode_*). Drives the ATT Write Request
  * (0x12 — BTN_EVENT/RESYNC, the reliable ACKed path) and Write Command
  * (0x52 — ENC_STATE, the high-rate lossy-ok path) against
  * mini_ble_uplink_handle() and asserts the kdp_uplink apply path lands in
@@ -2166,7 +2166,7 @@ static void test_uplink_char_write_dispatch(void) {
     ASSERT_EQ((int)kin_input_encoder_position(), -5); /* unchanged */
 
     /* RESYNC_REQUEST: the next completed frame answers with CHECKPOINT|RESYNC
-     * (KDP_V2.md §3.6). kdp_stream_init clears any stale resync, so it runs
+     * (KDP.md §3.6). kdp_stream_init clears any stale resync, so it runs
      * before the control write. */
     kdp_stream_init(23);
     gatt_mini_process_acl(0x0042, resync_wr, sizeof(resync_wr));

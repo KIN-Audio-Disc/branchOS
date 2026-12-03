@@ -9,7 +9,7 @@
  * the compiler's idea of struct layout - the wire format is defined by this
  * file alone, not by an ABI.
  *
- * v2 (docs/KDP_V2.md): draw ops carry their colour inline (self-contained),
+ * v2 (docs/KDP.md): draw ops carry their colour inline (self-contained),
  * and every frame is terminated by END_FRAME carrying the CRC-16 of the
  * display list, so a client can detect a corrupt frame and request a
  * checkpoint rather than render garbage.
@@ -231,7 +231,7 @@ bool kdp_encode_gradient_linear(kdp_encoder_t *encoder, int16_t x0, int16_t y0, 
     put_i16(encoder, x1);
     put_i16(encoder, y1);
     put_u8(encoder, n);
-    put_u8(encoder, 0U); /* reserved; reconciles 10+3n (docs/KDP_V2.md §3.2) */
+    put_u8(encoder, 0U); /* reserved; reconciles 10+3n (docs/KDP.md §3.2) */
     for (i = 0U; i < (unsigned int)n; ++i) {
         put_u8(encoder, stops[i].pos);
         put_u16(encoder, stops[i].colour);
@@ -258,7 +258,7 @@ bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_
     put_i16(encoder, centre_y);
     put_u16(encoder, radius);
     put_u8(encoder, n);
-    put_u8(encoder, 0U); /* reserved; reconciles 8+3n (docs/KDP_V2.md §3.2) */
+    put_u8(encoder, 0U); /* reserved; reconciles 8+3n (docs/KDP.md §3.2) */
     for (i = 0U; i < (unsigned int)n; ++i) {
         put_u8(encoder, stops[i].pos);
         put_u16(encoder, stops[i].colour);

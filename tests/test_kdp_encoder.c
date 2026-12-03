@@ -8,10 +8,10 @@
  * from the first mismatched opcode, so the walk test below is the one that
  * really matters.
  *
- * Ported to the v2 wire (docs/KDP_V2.md §3.2): END_FRAME is no longer a bare
+ * Ported to the KDP wire (docs/KDP.md §3.2): END_FRAME is no longer a bare
  * opcode - it now carries the u16 CRC-16 of the display list written so far,
  * and the length table gained the v2 render-state and gradient ops. The walk
- * test exercises every opcode in the frozen v2 table.
+ * test exercises every opcode in the pinned table.
  */
 #include <assert.h>
 #include <stdio.h>
@@ -437,7 +437,7 @@ static void test_unknown_extension_dialects(void) {
     assert(length == (size_t)KDP_OP_IMAGE_PAYLOAD);
 }
 
-/* ---- KDP v2 framing ---------------------------------------------------- */
+/* ---- KDP framing ---------------------------------------------------- */
 
 static void test_frame_header_is_on_the_wire(void) {
     uint8_t buffer[32];

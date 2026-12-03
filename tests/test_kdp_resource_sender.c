@@ -98,8 +98,8 @@ static void test_single_chunk_sequence(void) {
     /* Further ticks are idle. */
     assert(kdp_resource_sender_tick(&sender, &encoder) == KDP_RES_TICK_IDLE);
 
-    /* The encoder writes the six-byte KDP v2 frame header and kdp_stream strips
-     * it before the transport writes the same header per chunk (KDP_V2.md
+    /* The encoder writes the six-byte KDP frame header and kdp_stream strips
+     * it before the transport writes the same header per chunk (KDP.md
      * section 3.1: one header on the wire), so the OPS start after it. */
     const uint8_t *const ops = &buffer[KDP_FRAME_HEADER_SIZE];
     const size_t ops_length = kdp_encoder_length(&encoder) - (size_t)KDP_FRAME_HEADER_SIZE;

@@ -1,30 +1,30 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 client resource tests.
+ * KDP client resource tests.
  *
- * Exercises the resource side of desktop/kdp_v2_client.c end to end:
+ * Exercises the resource side of desktop/kdp_client.c end to end:
  * RES_DECLARE / RES_CHUNK / RES_COMMIT / RES_EVICT accumulation in the
- * fixed-slot resource table (kdp_v2_resource_t with lods[] and
+ * fixed-slot resource table (kdp_resource_t with lods[] and
  * streaming_lod) and BLIT rendering of committed RGB565/RGB565A LODs
  * against the presented canvas. This is the v2 port of the former
  * tests/test_kin_mirror_resource.c: the v1 freestanding
  * desktop/kin_mirror.c API (kin_mirror_feed_frame / kin_mirror_feed_chunk)
- * is gone, and the resource pipeline it tested now lives in the v2 client
+ * is gone, and the resource pipeline it tested now lives in the client
  * with the same semantics (fixed-slot table, CRC-32 commit barrier, BLIT of
  * a missing/partial resource draws nothing).
  *
  * The client is freestanding C11 (no raylib, no heap); this test is the
- * same. Frames are hand-encoded with the frozen v2 wire layout
- * (docs/KDP_V2.md section 3.1 / 3.2): little-endian op payloads, END_FRAME
+ * same. Frames are hand-encoded with the frozen KDP wire layout
+ * (docs/KDP.md section 3.1 / 3.2): little-endian op payloads, END_FRAME
  * carries CRC-16/ARC over the frame prefix, RES_COMMIT carries IEEE CRC-32
  * over the resource bytes. Frames are fed through
- * kdp_v2_client_feed_frame (and once through kdp_v2_client_feed_chunk with
+ * kdp_client_feed_frame (and once through kdp_client_feed_chunk with
  * the 6-byte chunk header to exercise the transport path).
  *
- * Live frames are only presented after a CHECKPOINT (docs/KDP_V2.md
+ * Live frames are only presented after a CHECKPOINT (docs/KDP.md
  * section 3.6); these tests are about the resource pipeline, so each
  * feed_frame test marks the client synchronised with
- * kdp_v2_client_force_sync(). The transport test instead ships its frame
+ * kdp_client_force_sync(). The transport test instead ships its frame
  * with the CHECKPOINT flag so the real recovery path presents it.
  */
 #include <assert.h>
@@ -32,12 +32,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "kdp_v2_client.h" /* v2 client runtime + frozen opcode/kind/format */
+#include "kdp_client.h" /* client runtime + pin-derived opcode/kind/format */
 
 /* Defined below; fb_end needs it to append the END_FRAME CRC-16. */
 static uint16_t test_crc16(const uint8_t *data, size_t length);
 
-/* ── tiny wire encoder (little-endian, frozen KDP v2) ──────────────────── */
+/* ── tiny wire encoder (little-endian, frozen KDP) ──────────────────── */
 
 typedef struct {
     uint8_t bytes[4096];
@@ -87,18 +87,18 @@ static void fb_data(frame_t *f, const uint8_t *data, size_t n) {
 }
 
 static void fb_clear(frame_t *f, uint16_t colour) {
-    fb_op(f, KDP_V2_OP_CLEAR);
+    fb_op(f, KDP_OP_CLEAR);
     fb_u16(f, colour);
 }
 
 static void fb_blend_mode(frame_t *f, uint8_t mode) {
-    fb_op(f, KDP_V2_OP_BLEND_MODE);
+    fb_op(f, KDP_OP_BLEND_MODE);
     fb_u8(f, mode);
 }
 
 static void fb_res_declare(frame_t *f, uint16_t res, uint8_t kind, uint8_t lod, uint16_t w,
                            uint16_t h, uint8_t fmt, uint32_t bytes) {
-    fb_op(f, KDP_V2_OP_RES_DECLARE);
+    fb_op(f, KDP_OP_RES_DECLARE);
     fb_u16(f, res);
     fb_u8(f, kind);
     fb_u8(f, lod);
@@ -110,7 +110,7 @@ static void fb_res_declare(frame_t *f, uint16_t res, uint8_t kind, uint8_t lod, 
 
 static void fb_res_chunk(frame_t *f, uint16_t res, uint32_t offset, const uint8_t *data,
                          uint16_t len) {
-    fb_op(f, KDP_V2_OP_RES_CHUNK);
+    fb_op(f, KDP_OP_RES_CHUNK);
     fb_u16(f, res);
     fb_u32(f, offset);
     fb_u16(f, len);
@@ -118,13 +118,13 @@ static void fb_res_chunk(frame_t *f, uint16_t res, uint32_t offset, const uint8_
 }
 
 static void fb_res_commit(frame_t *f, uint16_t res, uint32_t crc) {
-    fb_op(f, KDP_V2_OP_RES_COMMIT);
+    fb_op(f, KDP_OP_RES_COMMIT);
     fb_u16(f, res);
     fb_u32(f, crc);
 }
 
 static void fb_res_evict(frame_t *f, uint16_t res) {
-    fb_op(f, KDP_V2_OP_RES_EVICT);
+    fb_op(f, KDP_OP_RES_EVICT);
     fb_u16(f, res);
 }
 
@@ -136,7 +136,7 @@ static void fb_res_evict(frame_t *f, uint16_t res) {
  */
 static void fb_image(frame_t *f, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h,
                      uint16_t angle, uint8_t flags, uint8_t dither, uint8_t alpha) {
-    fb_op(f, KDP_V2_OP_IMAGE);
+    fb_op(f, KDP_OP_IMAGE);
     fb_u16(f, res);
     fb_i16(f, x);
     fb_i16(f, y);
@@ -148,20 +148,20 @@ static void fb_image(frame_t *f, uint16_t res, int16_t x, int16_t y, uint16_t w,
     fb_u8(f, alpha);
 }
 
-/* END_FRAME: CRC-16/ARC over every frame byte before this op (docs/KDP_V2.md
+/* END_FRAME: CRC-16/ARC over every frame byte before this op (docs/KDP.md
  * section 3.2 "Integrity"), then the opcode + crc16 little-endian. */
 static void fb_end(frame_t *f) {
     uint16_t crc = test_crc16(f->bytes, f->len);
-    fb_op(f, KDP_V2_OP_END_FRAME);
+    fb_op(f, KDP_OP_END_FRAME);
     fb_u16(f, crc);
 }
 
-/* Pack one v2 transport chunk: 6-byte header (docs/KDP_V2.md section 3.1)
+/* Pack one v2 transport chunk: 6-byte header (docs/KDP.md section 3.1)
  * followed by the payload. */
 static void chunk_write(uint8_t out[6U + 4096U], uint8_t seq, uint8_t index, uint8_t count,
                         uint8_t flags, const uint8_t *payload, size_t len) {
     assert(len <= 4096U);
-    out[0] = KDP_V2_VERSION;
+    out[0] = KDP_VERSION;
     out[1] = seq;
     out[2] = index;
     out[3] = count;
@@ -174,8 +174,8 @@ static void chunk_write(uint8_t out[6U + 4096U], uint8_t seq, uint8_t index, uin
 
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no final XOR.
  * Check value for "123456789" is 0x29B1. Frozen by the kin-engines op table
- * (gyrfalcon/ops/ops.json wire.encoding.crc16), matched by kdp_v2_crc16(), and
- * carried byte-for-byte by tests/vectors/kdp_v2_core.hex. */
+ * (gyrfalcon/ops/ops.json wire.encoding.crc16), matched by kdp_decode_crc16(), and
+ * carried byte-for-byte by tests/vectors/kdp_v4_core.hex. */
 static uint16_t test_crc16(const uint8_t *data, size_t length) {
     uint16_t crc = 0xFFFFU;
     for (size_t i = 0U; i < length; i++) {
@@ -201,30 +201,30 @@ static uint32_t test_crc32(const uint8_t *data, size_t length) {
     return ~crc;
 }
 
-static uint16_t pixel(const kdp_v2_client_t *client, int x, int y) {
-    const uint16_t *canvas = kdp_v2_client_canvas(client);
+static uint16_t pixel(const kdp_client_t *client, int x, int y) {
+    const uint16_t *canvas = kdp_client_canvas(client);
     assert(canvas != NULL);
-    return canvas[(size_t)y * KDP_V2_CANVAS_WIDTH + (size_t)x];
+    return canvas[(size_t)y * KDP_CANVAS_WIDTH + (size_t)x];
 }
 
 /* ── tests ──────────────────────────────────────────────────────────────── */
 
 static void test_blit_committed_rgb565(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     /* 2x2 RGB565 little-endian: red, green, blue, white. */
     static const uint8_t pixels[8] = {0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00, 0xFF, 0xFF};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 2, 2, KDP_V2_RES_FMT_RGB565, 8);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 2, 2, KDP_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, pixels, 8);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_image(&f, 7, 0, 0, 2, 2, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.resources[7].in_use); /* RES_DECLARE created the slot */
     assert(m.resources[7].streaming_lod == 0U);
     assert(m.resources[7].lods[0].committed); /* RES_COMMIT passed the CRC barrier */
@@ -246,20 +246,20 @@ static void test_blit_committed_rgb565(void) {
  * can stop it.
  */
 static void test_rotated_image_is_skipped_and_counted(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[2] = {0x00, 0xF8}; /* 1x1 red, RGB565 */
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_image(&f, 7, 0, 0, 1, 1, 0x4000, 0, 0, 255); /* angle_bam16 != 0 */
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.resources[7].lods[0].committed);
     assert(m.stats.blits_rotated == 1U);
     assert(m.stats.blits_drawn == 0U);
@@ -268,19 +268,19 @@ static void test_rotated_image_is_skipped_and_counted(void) {
 }
 
 static void test_blit_uncommitted_draws_nothing(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[4] = {0x00, 0xF8, 0xE0, 0x07};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 2, KDP_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 0, pixels, 4);
     fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255); /* no RES_COMMIT yet */
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.resources[7].in_use);
     assert(m.stats.resources_committed == 0U);
     assert(m.stats.blits_missed == 1U);
@@ -289,20 +289,20 @@ static void test_blit_uncommitted_draws_nothing(void) {
 }
 
 static void test_commit_rejects_wrong_crc(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[4] = {0x00, 0xF8, 0xE0, 0x07};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 2, KDP_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 0, pixels, 4);
     fb_res_commit(&f, 7, 0xDEADBEEFU);
     fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resource_crc_mismatches == 1U);
     assert(m.stats.resources_committed == 0U);
     assert(m.stats.blits_missed == 1U);
@@ -310,20 +310,20 @@ static void test_commit_rejects_wrong_crc(void) {
 }
 
 static void test_commit_of_incomplete_lod_is_skipped(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t half[4] = {0x00, 0xF8, 0xE0, 0x07};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 4, KDP_V2_RES_FMT_RGB565, 8);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 4, KDP_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, half, 4); /* half the declared bytes */
     fb_res_commit(&f, 7, test_crc32(half, sizeof(half)));
     fb_image(&f, 7, 0, 0, 1, 4, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 0U);     /* partial LOD is not renderable */
     assert(m.stats.resource_crc_mismatches == 0U); /* incomplete != CRC mismatch */
     assert(m.stats.blits_missed == 1U);
@@ -332,20 +332,20 @@ static void test_commit_of_incomplete_lod_is_skipped(void) {
 /* The LOD-escalation regression: RES_CHUNK for LOD 1 must never overwrite the
  * committed LOD 0 the mirror is still showing. */
 static void test_streaming_lod_does_not_corrupt_committed_lod(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t lod0[4] = {0x00, 0xF8, 0xE0, 0x07}; /* 1x2 red/green */
     static const uint8_t lod1[4] = {0x1F, 0x00, 0xFF, 0xFF}; /* 1x2 blue/white */
     frame_t f;
     memset(&f, 0, sizeof(f));
 
     /* Frame 1: LOD 0 streams in and commits. */
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 2, KDP_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 0, lod0, 4);
     fb_res_commit(&f, 7, test_crc32(lod0, sizeof(lod0)));
     fb_end(&f);
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 1U);
 
     /* Frame 2: LOD 1 declared and chunked but NOT committed. A blit must
@@ -353,11 +353,11 @@ static void test_streaming_lod_does_not_corrupt_committed_lod(void) {
     frame_t g;
     memset(&g, 0, sizeof(g));
     fb_clear(&g, 0x0000);
-    fb_res_declare(&g, 7, KDP_V2_RES_KIND_IMAGE, 1, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
+    fb_res_declare(&g, 7, KDP_RES_KIND_IMAGE, 1, 1, 2, KDP_RES_FMT_RGB565, 4);
     fb_res_chunk(&g, 7, 0, lod1, 4);
     fb_image(&g, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&g);
-    assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, g.bytes, g.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.resources[7].streaming_lod == 1U);
     assert(m.stats.blits_drawn == 1U);
     assert(pixel(&m, 0, 0) == 0xF800); /* LOD 0 red must survive LOD 1's chunk */
@@ -370,16 +370,16 @@ static void test_streaming_lod_does_not_corrupt_committed_lod(void) {
     fb_res_commit(&h, 7, test_crc32(lod1, sizeof(lod1)));
     fb_image(&h, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&h);
-    assert(kdp_v2_client_feed_frame(&m, h.bytes, h.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, h.bytes, h.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 2U);
     assert(pixel(&m, 0, 0) == 0x001F); /* highest committed LOD (blue) wins */
     assert(pixel(&m, 0, 1) == 0xFFFF);
 }
 
 static void test_rgb565a_per_pixel_alpha(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     /* 1x1 RGB565A: red RGB565 + per-pixel alpha plane. */
     static const uint8_t transparent[3] = {0x00, 0xF8, 0x00};
     static const uint8_t opaque[3] = {0x00, 0xF8, 0xFF};
@@ -387,23 +387,23 @@ static void test_rgb565a_per_pixel_alpha(void) {
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 1, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565A, 3);
+    fb_res_declare(&f, 1, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565A, 3);
     fb_res_chunk(&f, 1, 0, transparent, 3);
     fb_res_commit(&f, 1, test_crc32(transparent, sizeof(transparent)));
-    fb_res_declare(&f, 2, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565A, 3);
+    fb_res_declare(&f, 2, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565A, 3);
     fb_res_chunk(&f, 2, 0, opaque, 3);
     fb_res_commit(&f, 2, test_crc32(opaque, sizeof(opaque)));
-    fb_res_declare(&f, 3, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565A, 3);
+    fb_res_declare(&f, 3, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565A, 3);
     fb_res_chunk(&f, 3, 0, half, 3);
     fb_res_commit(&f, 3, test_crc32(half, sizeof(half)));
     /* v2 SRC (default) ignores alpha, so request SRC_OVER for the blend. */
-    fb_blend_mode(&f, KDP_V2_BLEND_SRC_OVER);
+    fb_blend_mode(&f, KDP_BLEND_SRC_OVER);
     fb_image(&f, 1, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_image(&f, 2, 2, 0, 1, 1, 0, 0, 0, 255);
     fb_image(&f, 3, 4, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 3U);
     assert(m.stats.blits_drawn == 3U);
     assert(pixel(&m, 0, 0) == 0x0000); /* alpha 0 is fully transparent */
@@ -413,17 +413,17 @@ static void test_rgb565a_per_pixel_alpha(void) {
 }
 
 static void test_evict_drops_resource(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[2] = {0x00, 0xF8};
     frame_t f;
     memset(&f, 0, sizeof(f));
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_end(&f);
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.resources[7].in_use);
 
     frame_t g;
@@ -431,7 +431,7 @@ static void test_evict_drops_resource(void) {
     fb_clear(&g, 0x0000);
     fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&g);
-    assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, g.bytes, g.len) == KDP_EVENT_FRAME_RENDERED);
     assert(pixel(&m, 0, 0) == 0xF800); /* committed LOD draws */
 
     /* EVICT then a cleared frame: the slot is freed, the blit misses and the
@@ -442,16 +442,16 @@ static void test_evict_drops_resource(void) {
     fb_res_evict(&h, 7);
     fb_image(&h, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&h);
-    assert(kdp_v2_client_feed_frame(&m, h.bytes, h.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, h.bytes, h.len) == KDP_EVENT_FRAME_RENDERED);
     assert(!m.resources[7].in_use); /* RES_EVICT freed the slot */
     assert(m.stats.blits_missed == 1U);
     assert(pixel(&m, 0, 0) == 0x0000); /* evicted resource draws nothing */
 }
 
 static void test_chunk_before_declare_is_noop(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[2] = {0x00, 0xF8};
     frame_t f;
     memset(&f, 0, sizeof(f));
@@ -461,7 +461,7 @@ static void test_chunk_before_declare_is_noop(void) {
     fb_image(&f, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(!m.resources[7].in_use);
     assert(m.stats.resources_committed == 0U);
     assert(m.stats.resource_crc_mismatches == 0U);
@@ -470,36 +470,36 @@ static void test_chunk_before_declare_is_noop(void) {
 }
 
 static void test_chunk_out_of_bounds_is_ignored(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[4] = {0x00, 0xF8, 0xE0, 0x07};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 2, KDP_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 100, pixels, 4); /* offset past byte_length */
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 0U); /* the write was dropped, LOD stayed empty */
     assert(m.stats.blits_missed == 1U);
 }
 
 static void test_resource_persists_across_frames(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[2] = {0x00, 0xF8};
     frame_t f;
     memset(&f, 0, sizeof(f));
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_end(&f);
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
 
     /* A later frame blits the resource streamed in an earlier one. */
     frame_t g;
@@ -507,21 +507,21 @@ static void test_resource_persists_across_frames(void) {
     fb_clear(&g, 0x0000);
     fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&g);
-    assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, g.bytes, g.len) == KDP_EVENT_FRAME_RENDERED);
     assert(pixel(&m, 0, 0) == 0xF800);
 }
 
-/* Same resource flow through the transport path (kdp_v2_client_feed_chunk
+/* Same resource flow through the transport path (kdp_client_feed_chunk
  * with the 6-byte header). The final chunk carries CHECKPOINT so the real
  * recovery path presents the frame. */
 static void test_resource_via_transport_chunks(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
     static const uint8_t pixels[8] = {0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00, 0xFF, 0xFF};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 2, 2, KDP_V2_RES_FMT_RGB565, 8);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 2, 2, KDP_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, pixels, 8);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_image(&f, 7, 0, 0, 2, 2, 0, 0, 0, 255);
@@ -532,12 +532,11 @@ static void test_resource_via_transport_chunks(void) {
     uint8_t c0[6U + 4096U];
     uint8_t c1[6U + 4096U];
     chunk_write(c0, 1, 0, 2, 0U, f.bytes, split);
-    chunk_write(c1, 1, 1, 2, KDP_V2_CHUNK_FLAG_CHECKPOINT, f.bytes + split, f.len - split);
+    chunk_write(c1, 1, 1, 2, KDP_CHUNK_FLAG_CHECKPOINT, f.bytes + split, f.len - split);
 
-    assert(kdp_v2_client_feed_chunk(&m, c0, 6U + split) == KDP_V2_EVENT_NONE);
-    assert(kdp_v2_client_feed_chunk(&m, c1, 6U + (f.len - split)) ==
-           KDP_V2_EVENT_CHECKPOINT_RENDERED);
-    assert(kdp_v2_client_synced(&m));
+    assert(kdp_client_feed_chunk(&m, c0, 6U + split) == KDP_EVENT_NONE);
+    assert(kdp_client_feed_chunk(&m, c1, 6U + (f.len - split)) == KDP_EVENT_CHECKPOINT_RENDERED);
+    assert(kdp_client_synced(&m));
     assert(m.stats.resources_committed == 1U);
     assert(m.stats.blits_drawn == 1U);
     assert(pixel(&m, 1, 1) == 0xFFFF);
@@ -546,20 +545,20 @@ static void test_resource_via_transport_chunks(void) {
 /* Blit alpha semantics: v2 SRC (default) replaces ignoring alpha; SRC_OVER
  * blends with the canvas colour in 5/6/5. */
 static void test_blit_alpha_blends(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[2] = {0x00, 0xF8}; /* red */
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_image(&f, 7, 0, 0, 1, 1, 0, 0, 0, 128);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     /* Default SRC blend replaces, ignoring alpha: full red. */
     assert(pixel(&m, 0, 0) == 0xF800);
 
@@ -567,46 +566,46 @@ static void test_blit_alpha_blends(void) {
     frame_t g;
     memset(&g, 0, sizeof(g));
     fb_clear(&g, 0x0000);
-    fb_blend_mode(&g, KDP_V2_BLEND_SRC_OVER);
+    fb_blend_mode(&g, KDP_BLEND_SRC_OVER);
     fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 128);
     fb_end(&g);
-    assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, g.bytes, g.len) == KDP_EVENT_FRAME_RENDERED);
     assert(pixel(&m, 0, 0) == 0x7800);
     assert(m.stats.blits_drawn == 2U);
 }
 
 static void test_unknown_resource_blit_is_safe(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
     fb_image(&f, 999, 0, 0, 16, 16, 0, 0, 0, 255); /* never declared, >= MAX_RESOURCES */
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.blits_missed == 1U);
     assert(pixel(&m, 0, 0) == 0x0000); /* a missing resource must not blank or corrupt the frame */
 }
 
 /* A committed LOD in an unsupported (undecodable) format draws nothing and
- * bumps blits_undecoded rather than blits_missed (v2 client distinction). */
+ * bumps blits_undecoded rather than blits_missed (client distinction). */
 static void test_blit_undecoded_format(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t jpegish[4] = {0xFF, 0xD8, 0xFF, 0xE0}; /* JPEG SOI marker */
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_JPEG, 4);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 2, KDP_RES_FMT_JPEG, 4);
     fb_res_chunk(&f, 7, 0, jpegish, 4);
     fb_res_commit(&f, 7, test_crc32(jpegish, sizeof(jpegish)));
     fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&f);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 1U); /* CRC passed, resource exists */
     assert(m.stats.blits_undecoded == 1U);     /* JPEG not decodable -> no draw */
     assert(m.stats.blits_drawn == 0U);
@@ -615,29 +614,29 @@ static void test_blit_undecoded_format(void) {
 }
 
 /* END_FRAME CRC-16 gate: a frame whose crc16 does not match its payload is
- * discarded whole and requests a checkpoint (docs/KDP_V2.md section 3.2
+ * discarded whole and requests a checkpoint (docs/KDP.md section 3.2
  * "Integrity" + section 3.6.2). */
 static void test_end_frame_crc_gate(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
     static const uint8_t pixels[2] = {0x00, 0xF8};
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
+    fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
     fb_image(&f, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     /* END_FRAME with a deliberately wrong crc16. */
-    fb_op(&f, KDP_V2_OP_END_FRAME);
+    fb_op(&f, KDP_OP_END_FRAME);
     fb_u16(&f, 0x0000U);
 
-    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_CRC_MISMATCH);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_CRC_MISMATCH);
     assert(m.stats.frames_crc_mismatch == 1U);
     assert(m.stats.resources_committed == 0U); /* resource ops were not applied */
     assert(pixel(&m, 0, 0) == 0x0000);         /* nothing rendered */
-    assert(kdp_v2_client_poll_resync(&m));     /* resync requested */
+    assert(kdp_client_poll_resync(&m));        /* resync requested */
 }
 
 /*
@@ -650,9 +649,9 @@ static void test_end_frame_crc_gate(void) {
  * presentation keeps advancing.
  */
 static void test_frame_seq_wrap_does_not_stall(void) {
-    kdp_v2_client_t m;
-    kdp_v2_client_init(&m);
-    kdp_v2_client_force_sync(&m);
+    kdp_client_t m;
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
 
     frame_t f;
     uint8_t chunk[6U + 4096U];
@@ -664,8 +663,8 @@ static void test_frame_seq_wrap_does_not_stall(void) {
         fb_clear(&f, (uint16_t)(i & 0xFFFF));
         fb_end(&f);
         chunk_write(chunk, seq, 0, 1, 0U, f.bytes, f.len);
-        const kdp_v2_event_t ev = kdp_v2_client_feed_chunk(&m, chunk, 6U + f.len);
-        assert(ev == KDP_V2_EVENT_FRAME_RENDERED);
+        const kdp_event_t ev = kdp_client_feed_chunk(&m, chunk, 6U + f.len);
+        assert(ev == KDP_EVENT_FRAME_RENDERED);
         if (seq == 255U) {
             presented_at_255 = m.stats.frames_presented;
         }
@@ -678,7 +677,7 @@ static void test_frame_seq_wrap_does_not_stall(void) {
     assert(m.stats.frames_presented == 20U);
     assert(m.stats.stale_dropped == 0U);
     assert(presented_at_255 != 0U);
-    assert(kdp_v2_client_last_completed_seq(&m) == (int)((250U + 20U - 1U) & 0xFFU)); /* 13 */
+    assert(kdp_client_last_completed_seq(&m) == (int)((250U + 20U - 1U) & 0xFFU)); /* 13 */
 }
 
 int main(void) {
@@ -709,6 +708,6 @@ int main(void) {
     test_blit_undecoded_format();
     test_end_frame_crc_gate();
     test_frame_seq_wrap_does_not_stall();
-    printf("kdp_v2_client resource: 17 tests passed\n");
+    printf("kdp_client resource: 17 tests passed\n");
     return 0;
 }

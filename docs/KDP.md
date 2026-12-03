@@ -1,7 +1,12 @@
 # KDP — KIN Display Protocol
 
-**Status:** v1 wire format frozen. Encoder, transport and stream implemented and
-unit-tested. Not yet carried over BLE — see [Where this stands](#where-this-stands).
+**Status:** live contract. The device wire is currently version 4; its opcode
+table, payload layouts, header constants and CRC are projected from the pinned
+kin-engines `kdp/ops/ops.json` by `tools/check_generated.py` into
+`src/kdp_protocol_table.inc`. This document states the rules those bytes
+implement; the generated table is the only place their exact numbers live.
+The retired v2 companion contract was removed when the last v2-named client
+and fixtures went away.
 
 A display-list protocol for mirroring a 240×240 UI over a low-bandwidth link.
 The device sends the *drawing commands* a sketch already issues instead of the
@@ -58,141 +63,91 @@ little-endian keeps the decoder trivial and unambiguous on every target.
 Little-endian throughout. Colours are RGB565. Coordinates are signed 16-bit and
 may fall outside the canvas — clients clip, as the on-device GPU does.
 
-### 3.0 Frame header (v2)
+### 3.0 Frame header
 
-Every display list begins with a 6-byte header, and ends with an `END_FRAME`
-that carries a CRC over everything in between:
+Every display list begins with a 6-byte header and ends with an `END_FRAME`
+that carries a CRC over everything after the header:
 
 ```
-u8 version      2
-
-u8 frame_seq    the codec's frame counter (informational; see 3.3)
-u8 chunk_index  0 — the codec does not slice
-
-u8 chunk_count  1
-
-u8 flags        0
-
-u8 reserved     0
+u8 version       KDP_VERSION (currently 4, from the pinned op table)
+u8 frame_seq     the codec's frame counter (informational; see 3.3)
+u8 chunk_index   0 — the codec does not slice
+u8 chunk_count   1
+u8 flags         dialect bit 0; other bits reserved 0 here
+u8 reserved      0
 ```
 
-`version` is why this exists. Until v2 the version was a compile-time constant
-both ends had to agree on out of band, so a mismatched client misparsed byte 0
-of the first opcode with no way to notice. Now byte 0 says which wire this is.
+The version byte is on the wire so a mismatched client notices at byte 0
+instead of misparsing an opcode. The CRC is **CRC-16/CCITT-FALSE** (poly
+`0x1021`, init `0xFFFF`, no reflection, no final xor) over every payload byte
+from the end of the header up to and excluding the `END_FRAME` opcode. Known
+answer: `0x29B1` for `"123456789"`. `KDP_CRC_OFFSET(flags)` in the generated
+table names the CRC start; it depends on the dialect bit.
 
-The CRC is **CRC-16/CCITT-FALSE** (poly `0x1021`, init `0xFFFF`, no reflection,
-no final xor) over every payload byte from the end of the header up to and
-excluding the `END_FRAME` opcode. Known answer: `0x29B1` for `"123456789"`.
-
-**Validation order is part of the contract.** A client walks the op list computing
-payload sizes and draws nothing, checks the CRC, and only then renders. A frame
-that is truncated or corrupt must leave the framebuffer byte-identical —
-"rejected" and "half drawn" are indistinguishable to a user looking at a panel.
+**Validation order is part of the contract.** A client walks the op list
+computing payload sizes and draws nothing, checks the CRC, and only then
+renders. A truncated or corrupt frame must leave the framebuffer byte-identical.
 
 The authoritative op table is **not** in this repository: it is
-`kdp/ops/ops.json` in `kin-engines`, with the generated layout and wire header
-under `kdp/ops/generated/`. `gyrfalcon/ops/ops.json` is the gated compatibility
-mirror at the pinned commit: `tools/check_generated.py` reads the `kdp/ops/`
-copy, so a mirror that drifts cannot silently become the authority here. A
-committed byte vector lives at `gyrfalcon/ops/vectors/`. `tests/vectors/kdp_v2_core.hex`
-here is a copy, and `tests/test_kdp_encoder.c` builds the same scene with this
-encoder and requires the exact same bytes.
+`kdp/ops/ops.json` in `kin-engines`, with generated layout and wire header under
+`kdp/ops/generated/`. `gyrfalcon/ops/ops.json` is the gated compatibility mirror
+at the pinned commit; `tools/check_generated.py` reads the `kdp/ops/` copy, so a
+mirror that drifts cannot silently become the authority. The committed byte
+vectors `tests/vectors/kdp_v4_core.hex` and `kdp_v4_scene.hex` are verbatim
+copies of the pin's vectors, and `tests/test_kdp_encoder.c` must reproduce them.
 
 ### 3.1 Opcodes
 
-Payload lengths are given in bytes, excluding the opcode byte itself.
+Opcode numbers, names, payload layouts and lengths come from
+[`src/kdp_protocol_table.inc`](../src/kdp_protocol_table.inc), which is
+GENERATED from the pin — they are deliberately not duplicated in prose here.
+Every core op has a `KDP_OP_<NAME>_PAYLOAD` and a field-offset macro, so an
+encoder or decoder that spells a length itself is a bug the pin check catches.
 
-| Op | Name | Len | Payload |
-|---|---|---:|---|
-| `0x00` | `END_FRAME` | 2 | `u16` crc16 (see 3.0) |
-| `0x01` | `CLEAR` | 2 | `u16` colour |
-| `0x02` | `RECT` | 10 | `i16` x, y · `u16` w, h, colour |
-| `0x03` | `RECT_ROUND` | 11 | as `RECT` + `u8` radius |
-| `0x04` | `CIRCLE` | 8 | `i16` cx, cy · `u16` r, colour |
-| `0x05` | `LINE` | 11 | `i16` x0, y0, x1, y1 · `u8` width · `u16` colour |
-| `0x06` | `TEXT` | 9+n | `i16` x, y · `u8` font, size · `u16` colour · `u8` n · `u8[n]` UTF-8 |
-| `0x07` | `BLIT` | 11 | `i16` x, y · `u16` w, h, res · `u8` alpha |
-| `0x40` | `CLIP` | 8 | `i16` x, y · `u16` w, h |
-| `0x41` | `CLIP_RESET` | 0 | — |
-| `0x80` | `RES_DECLARE` | 13 | `u16` res · `u8` kind, lod · `u16` w, h · `u8` fmt · `u32` bytes |
-| `0x81` | `RES_CHUNK` | 8+n | `u16` res · `u32` offset · `u16` n · `u8[n]` data |
-| `0x82` | `RES_COMMIT` | 6 | `u16` res · `u32` crc32 |
-| `0x83` | `RES_EVICT` | 2 | `u16` res |
-| `0x84` | `FONT_FACE` | 6+n | `u8` font, flags · `u16` weight · `u8` fallback · `u8` n · `char[n]` family |
-| `0xC0`–`0xFF` | *extension* | 1+n | `u8` n · `u8[n]` payload |
-
-`CIRCLE` and `CLIP` are both 8 bytes but are not interchangeable: `CIRCLE`
-carries a colour, `CLIP` carries a height. Conflating them was a real bug caught
-by the round-trip test in `tests/test_kdp_encoder.c`, which is why that test
-walks every opcode rather than spot-checking a few.
+The core range `0x00`–`0xBF` is frozen. Two of its retired numbers, `0x06`
+(TEXT) and `0x07` (BLIT), stay unallocated: the live text and image rows are
+`TEXT_RUN` and `IMAGE` in the extension space, with different field layouts.
+A frame carrying a retired number is refused as malformed, never re-meant.
+`tests/test_kdp_encoder.c` walks every pinned op rather than spot-checking a
+few, which is how the CIRCLE/CLIP length confusion was caught.
 
 ### 3.2 Forward compatibility
 
-A decoder must be able to skip an opcode it does not understand, or one new
-primitive makes the whole stream undecodable for older clients.
+`0x00`–`0xBF` is the frozen core range: never add to it, never change a length,
+never reuse a retired opcode. `0xC0`–`0xFF` is the extension range, and header
+flags bit 0 selects how it is walked:
 
-- **`0x00`–`0xBF` is the core range. Its length table is frozen.** Never add to
-  it, never change a length, never reuse a retired opcode.
-- **`0xC0`–`0xFF` is the extension range.** These carry an explicit `u8` length
-  after the opcode, so any decoder can step over them blind.
+- **Flag set:** each extension op carries a generated `u8` payload length after
+  its opcode, so a decoder can step over an op it does not know.
+- **Flag clear:** the extension range is CLOSED. A known op takes the payload
+  bytes the pin declares; an unknown op is refused, not skipped by guessing
+  at its first payload byte.
 
-All additions after v1 go in the extension range. `kdp_op_payload_length()` in
-[`src/kdp_protocol.h`](../src/kdp_protocol.h) is the shared implementation of
-this walk and is the one function a client port must match exactly.
-
-> **OPEN — the extension range and the v2 table disagree (2026-11-02).** While
-> this document was being written the authoritative table (`ops.json` v2) claimed
-> `0xC0`/`0xC1` for `INPUT_DESC`/`INPUT_STATE`, and it also closed the wire: an
-> unknown opcode cannot be skipped, because payload length is not self-describing.
-> That is the opposite of the rule above. Both designs are defensible and they
-> cannot both be true:
->
-> 1. **Keep the extension range** and carve the input ops out of it (they move to
->    `0xC0`-as-`INPUT_*` only by convention, or to fresh opcodes above `0xC2`).
->    Cost: a decoder must still learn every op's length, so the range buys
->    forward-compatibility only for clients that were written to skip blind.
-> 2. **Adopt the closed wire** (the kin-engines rule): `0xC0`–`0xFF` stops being a
->    free space, adding an op becomes a decoder-visible change, and the version
->    byte becomes the only compatibility lever. Cost: a firmware update to the
->    mirror for every new primitive, which is cheap here because the browser host
->    ships with the firmware image.
->
-> Nothing in the shipped image emits an extension opcode (`kdp_encode_extension`
-> has no production caller), so this is a decision, not a migration. Until it is
-> made, this document is deliberately the only place the two rules are both
-> written down.
+`kdp_op_payload_length_dialect()` in the generated table implements both walks;
+`kdp_frame_op_payload_length()` reads the flag from the header. The legacy
+four-argument `kdp_op_payload_length()` keeps the flagged channel for callers
+that cannot change. Every live device frame uses the flag-clear dialect, and
+the desktop decoder walks it with `KDP_FRAME_FLAGS_CLEAR`.
 
 ### 3.3 Transport framing
 
-The frame header (3.0) describes the **codec's** view of one display list, which
-is never sliced: `chunk_index`/`chunk_count` are always `0`/`1`. Slicing for the
-link is the transport's business and uses its own 4-byte per-notification header,
-~1.6% of a 247-byte MTU:
+The header above is the codec's view of one display list, which is never
+sliced (`chunk_index`/`chunk_count` are always `0`/`1`). The transport rewrites
+those two fields as it slices the same header for notifications — one 6-byte
+header, not two (~2.4% of a 247-byte MTU). `version`, `frame_seq`, `flags` and
+`reserved` are unchanged by slicing.
 
-```
-u8 frame_seq     increments per frame, wraps
-u8 chunk_index   0-based
-u8 chunk_count   known up front; the encoder completes a frame before any of it ships
-u8 flags         bit 0 = EXTENSIONS (KDP v2 authority); other bits reserved 0
-```
-
-Two layers, two counters: the transport's `frame_seq` is authoritative for
-reassembly, and the frame header's copy is informational. A frame is accepted for
-shipping only if `kdp_encoder_ok()` — an overflowing arena drops the whole frame
-rather than sending a truncated display list.
-
-A client accumulates chunks for one `frame_seq`. **If a chunk arrives whose seq
-differs from the partial frame in hand, that partial frame is discarded.** That
-single rule is what makes a dropped chunk cost exactly one frame, and what makes
-the drop-stale policy safe: abandoned chunks can never blend into the next frame.
-
-Render only on `FINAL`. A frame without a trailing `END_FRAME` is incomplete and
-must be discarded — and in v2, so must a frame whose trailing CRC does not cover
-its payload.
+`frame_seq` is authoritative for reassembly. A chunk whose seq differs from the
+partial frame in hand discards that partial frame, so a dropped chunk costs
+exactly one frame and abandoned chunks cannot blend into the next one. There
+is no FINAL bit: a frame is complete when `chunk_index + 1 == chunk_count`.
+Bits 1–2 are this template's CHECKPOINT/RESYNC scheduling, not pin flags.
+A frame without `END_FRAME` is incomplete and is discarded; so is one whose
+CRC does not cover its payload under the active dialect.
 
 ## 4. Progressive images
 
-`BLIT` references a resource by id. Resources arrive out of band on the same
+`IMAGE` references a resource by id. Resources arrive out of band on the same
 stream and are versioned by level of detail:
 
 ```
@@ -210,7 +165,7 @@ Client rules:
 1. Render the **highest committed LOD** held for a resource.
 2. **Never render a partially received LOD.** `RES_COMMIT` is the barrier; until
    it arrives the new LOD does not exist as far as drawing is concerned.
-3. A `BLIT` of a resource with no committed LOD **draws nothing**. It must not
+3. An `IMAGE` of a resource with no committed LOD **draws nothing**. It must not
    blank the frame, substitute a placeholder, or stall the stream.
 4. `RES_EVICT` frees a resource. Clients may also evict under memory pressure;
    the device will re-send on the next `BLIT` that misses.
@@ -222,7 +177,7 @@ immediately, sharpening as bandwidth allows.
 
 `FONT_FACE` declares a face and its fallback. `fallback_font_id` chains to
 another declared face, or `KDP_FONT_FALLBACK_SYSTEM` (`0xFF`) to stop at the
-client's own system font. Resolution order for a `TEXT` op:
+client's own system font. Resolution order for a `TEXT_RUN` op:
 
 1. A committed glyph atlas for that `font_id`, if the face set
    `KDP_FONT_FLAG_HAS_ATLAS` and the atlas has arrived.
@@ -239,7 +194,9 @@ face; clients should re-layout on atlas commit rather than assume stability.
 
 | File | Role |
 |---|---|
-| [`src/kdp_protocol.h`](../src/kdp_protocol.h) | Wire definitions, length table, colour helpers. No dependencies. |
+| [`src/kdp_protocol.h`](../src/kdp_protocol.h) | Wire definitions, colour helpers and the include of the generated table. |
+| [`src/kdp_protocol_table.inc`](../src/kdp_protocol_table.inc) | GENERATED from the pin: opcode enum, payload lengths, field offsets, dialect walks. |
+| [`desktop/kdp_decoder.h`](../desktop/kdp_decoder.h), [`desktop/kdp_client.c`](../desktop/kdp_client.c) | Desktop wire translator and mirror runtime; the same bytes, no second table. |
 | [`src/kdp_encoder.c`](../src/kdp_encoder.c) | Display-list encoder into a caller-owned buffer. |
 | [`src/kdp_transport.c`](../src/kdp_transport.c) | Chunking and the drop-stale policy. |
 | [`src/kdp_stream.c`](../src/kdp_stream.c) | Double-buffered frame arenas + transport, wired into `display_service`. |
@@ -287,29 +244,15 @@ is what keeps a 1.05 MB image and a 200-byte frame from having to negotiate.
 
 ## 7. Where this stands
 
-Implemented and tested:
+Live: the pin-derived wire (v4), encoder, transport, stream, uplink, resource
+sender, host conformance vectors, the freestanding desktop decoder/client and
+the miniBLE carriage used by the mirror. Gyrfalcon is the software render half;
+the compositor applies the round mask. The desktop companion renders the
+device's own commands; the iOS mirror was deleted by owner decision and is not
+being ported.
 
-- Wire format, encoder, transport, stream, host tests (9/9 passing under
-  sanitizers), `display_service` tap, WASM host imports.
-- `circle` rasterises locally too — GPU via `nema_fill_circle`, otherwise a
-  scanline span fallback.
-
-Not yet done, in dependency order:
-
-1. **Catalog rows on screen.** The mount and the wire both exist and neither
-   calls the other yet: `src/catalog_mount.c` is wired into the host test target
-   only, not into `ap510dl_template` ([CATALOG.md](CATALOG.md) §7).
-2. **BLE carriage.** No GATT characteristic ships KDP chunks yet. `kdp_stream`
-   exposes `kdp_stream_next_chunk()` ready for a notify path.
-3. **Unified build.** *This is the blocker.* `CMakeLists.txt` puts
-   `AP510_ENABLE_BLE` and the creative runtime in an `if/else`, so BLE and
-   WASM/display cannot currently exist in one image — and KDP needs both by
-   definition. Resolving it means linking Cordio, NemaGFX, WAMR and FreeRTOS
-   together and re-checking the SRAM budget against the 2 KiB of arenas and the
-   115 KB framebuffer.
-4. **Client decoder.** A Swift port of `kdp_op_payload_length()` plus a
-   `Canvas` renderer.
-5. **On-device text and images.** `TEXT` and `BLIT` are mirrored to clients but
-   not rasterised on the panel; that needs a glyph store and an image decoder.
-6. **Resource sender.** The encoder can emit `RES_*`, but nothing yet chooses
-   what to send or drives LOD escalation.
+Remaining work is product wiring, not wire design: drive catalog rows onto the
+panel through `display_service`, finish the miniBLE transport swap in the
+firmware image, and keep the desktop mirror in lockstep with pin bumps. See
+[ROADMAP.md](ROADMAP.md) for the owned sequence and [GATES.md](GATES.md) for
+what each gate proves.

@@ -1,6 +1,6 @@
 {
 	"repo": "two1zero3/leafos",
-	"artefact": "leafos-creative.wasm",
+	"artefact": "adopted v4 guest module",
 	"tag": "v0.29.0",
 	"wasmSha256": "4a484d0df7b7bdd0ed103ecbd74b5e0191561150f4f00173c26c6f6377dd423c",
 	"wasmBytes": 18968,

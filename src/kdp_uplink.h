@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 uplink: client -> device input decoding.
+ * KDP uplink: client -> device input decoding.
  *
  * The mirror client sends input back to the device over a dedicated BLE write
- * characteristic (KDP_V2.md §3.4). Two sub-channels, chosen to match BLE
+ * characteristic (KDP.md §3.4). Two sub-channels, chosen to match BLE
  * semantics:
  *
  *   ENC_STATE      Write Without Response (high-rate, lossy-ok). The thumb-ring
@@ -11,7 +11,7 @@
  *                  change and periodically. Drop one, the next corrects it.
  *   BTN_EVENT      Write Request (reliable, ATT-level ACK). Discrete presses
  *                  are sequenced events; the device echoes applied seqs back
- *                  (KDP_V2.md §3.5) so the client can detect a lost write.
+ *                  (KDP.md §3.5) so the client can detect a lost write.
  *   RESYNC_REQUEST Control write: the client detected a frame gap, a CRC
  *                  mismatch, or an incomplete frame and wants a checkpoint.
  *
@@ -23,7 +23,7 @@
  * kdp_stream_request_resync() so the next frame answers with CHECKPOINT|RESYNC.
  *
  * The opcode values and button states are frozen here to match the desktop
- * client's pinning (desktop/kdp_v2_decoder.h) - the first client of KDP v2.
+ * client's pinning (desktop/kdp_decoder.h) - the live desktop client.
  * They live in their own characteristic, so the space is independent of the
  * downlink opcode table in kdp_protocol.h.
  */
@@ -72,7 +72,7 @@ typedef struct {
 typedef struct {
     uint8_t btn;   /* button index */
     uint8_t state; /* KDP_BTN_STATE_* */
-    uint8_t seq;   /* wraps; the device echoes applied seqs back (KDP_V2.md §3.5) */
+    uint8_t seq;   /* wraps; the device echoes applied seqs back (KDP.md §3.5) */
 } kdp_uplink_btn_event_t;
 
 /*
@@ -99,7 +99,7 @@ unsigned int kdp_uplink_decode(const uint8_t *data, size_t length, kdp_uplink_ca
  * (src/kin_input.c) and the KDP stream (src/kdp_stream.c) by the helpers
  * below. They are the Wave B "input pipeline" the header comment points at:
  * they own the per-connection button seq tracking and the INPUT_DESC /
- * INPUT_STATE downlink payloads (docs/KDP_V2.md §3.4/§3.5), and they are not
+ * INPUT_STATE downlink payloads (docs/KDP.md §3.4/§3.5), and they are not
  * part of the wire format, so they stay out of the frozen decoder core.
  */
 
@@ -107,7 +107,7 @@ unsigned int kdp_uplink_decode(const uint8_t *data, size_t length, kdp_uplink_ca
 #define KDP_UPLINK_MAX_MESSAGE_BYTES 4U
 
 /*
- * INPUT_DESC configuration (KDP_V2.md §3.4). The EVB's controls are virtual
+ * INPUT_DESC configuration (KDP.md §3.4). The EVB's controls are virtual
  * today - number and type of inputs is a descriptor, not a firmware constant -
  * so changing these describes a different panel layout without touching the
  * wire format. bit0 of the flags is set for virtual (mirror-provided) inputs.
@@ -164,7 +164,7 @@ size_t kdp_uplink_write_desc(uint8_t *out, size_t capacity);
  * Serialise the INPUT_STATE echo payload (u8 enc, i16 position, u8
  * pressed_mask, u8 last_btn_seq) from the device's true input state - the
  * client renders this (its virtual controls match the panel) and it doubles
- * as the button ACK channel (KDP_V2.md §3.5). Returns bytes written, or 0
+ * as the button ACK channel (KDP.md §3.5). Returns bytes written, or 0
  * when `capacity` is short of the 5-byte payload.
  */
 size_t kdp_uplink_write_state(uint8_t *out, size_t capacity);

@@ -13,7 +13,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "kdp_v2_decoder.h" /* KDP_V2_CHUNK_HEADER_SIZE */
+#include "kdp_decoder.h" /* KDP_CHUNK_HEADER_SIZE */
 
 /* ── queue (single-producer socket thread, single-consumer UI thread) ───── */
 
@@ -99,7 +99,7 @@ static void *socket_thread(void *arg) {
                     (strncmp(line, "STATE connected", 15) == 0);
             }
         } else if (type == KIN_LIVE_MSG_CHUNK) {
-            /* KDP v2 transport chunk: u16 LE length, then that many bytes of
+            /* KDP transport chunk: u16 LE length, then that many bytes of
              * the raw chunk exactly as shipped over BLE (6-byte v2 header +
              * payload). The length prefix is required because the v2 header
              * does not carry the payload length and the socket is a byte
@@ -107,7 +107,7 @@ static void *socket_thread(void *arg) {
             uint8_t lenb[2];
             if (read_exact(live->sock_fd, lenb, 2) != 0) break;
             uint16_t chunk_len = (uint16_t)(lenb[0] | ((uint16_t)lenb[1] << 8));
-            if (chunk_len < KDP_V2_CHUNK_HEADER_SIZE || chunk_len > KIN_LIVE_MAX_CHUNK) {
+            if (chunk_len < KDP_CHUNK_HEADER_SIZE || chunk_len > KIN_LIVE_MAX_CHUNK) {
                 /* Framing violation: cannot trust the stream any further. */
                 snprintf(live->diagnostics, sizeof(live->diagnostics),
                          "STATE bad-chunk-len %u", (unsigned)chunk_len);
@@ -116,13 +116,13 @@ static void *socket_thread(void *arg) {
             uint8_t chunk[KIN_LIVE_MAX_CHUNK];
             if (read_exact(live->sock_fd, chunk, chunk_len) != 0) break;
 
-            /* Parse the v2 6-byte header (version=2, frame_seq, chunk_index,
+            /* Parse the 6-byte KDP header (version=KDP_VERSION, frame_seq, chunk_index,
              * chunk_count, flags FINAL/CHECKPOINT/RESYNC, reserved) and
              * reject version-mismatch or structurally invalid chunks cleanly
              * before they reach the client's reassembly. The payload bytes
              * were already consumed, so the stream stays in sync. */
-            kdp_v2_chunk_header_t h;
-            if (!kdp_v2_parse_chunk_header(chunk, chunk_len, &h)) {
+            kdp_chunk_header_t h;
+            if (!kdp_parse_chunk_header(chunk, chunk_len, &h)) {
                 snprintf(live->diagnostics, sizeof(live->diagnostics),
                          "STATE bad-chunk v=%u", (unsigned)chunk[0]);
                 continue;
@@ -268,12 +268,12 @@ int kin_live_send_uplink(kin_live_t *live, const uint8_t *data, size_t len) {
     return n == (ssize_t)(2 + len) ? 0 : -1;
 }
 
-/* Push the client's pending uplink (docs/KDP_V2.md §3.4) back to the bridge
+/* Push the client's pending uplink (docs/KDP.md §3.4) back to the bridge
  * over the socket. Only called while the bridge reports a connected BLE link;
  * with no device the bridge stays downlink-only and the bytes stay queued in
  * the client. */
-static void kin_live_flush_uplink(kin_live_t *live, kdp_v2_client_t *client) {
-    uint8_t msg[KDP_V2_UPLINK_BTN_EVENT_LEN];
+static void kin_live_flush_uplink(kin_live_t *live, kdp_client_t *client) {
+    uint8_t msg[KDP_UPLINK_BTN_EVENT_LEN];
 
     /* Encoder state-sync (absolute position, lossy-ok): prefer the client's
      * encoder (it clears its dirty flag). The tab's diagnostic drain
@@ -281,16 +281,16 @@ static void kin_live_flush_uplink(kin_live_t *live, kdp_v2_client_t *client) {
      * before the next poll — so also compare the client's current encoder
      * position with the last one actually written to the wire: state-sync
      * means a re-send is always correct and the wire must see every change. */
-    size_t n = kdp_v2_client_encode_enc_state(client, msg);
+    size_t n = kdp_client_encode_enc_state(client, msg);
     if (n == 0U && (client->enc_id != live->uplink_enc_id ||
                     client->enc_position != live->uplink_enc_pos)) {
-        msg[0] = KDP_V2_UPLINK_OP_ENC_STATE;
+        msg[0] = KDP_UPLINK_OP_ENC_STATE;
         msg[1] = client->enc_id;
         msg[2] = (uint8_t)(client->enc_position & 0xFF);
         msg[3] = (uint8_t)(((uint16_t)client->enc_position >> 8) & 0xFF);
-        n = KDP_V2_UPLINK_ENC_STATE_LEN;
+        n = KDP_UPLINK_ENC_STATE_LEN;
     }
-    if (n == KDP_V2_UPLINK_ENC_STATE_LEN &&
+    if (n == KDP_UPLINK_ENC_STATE_LEN &&
         kin_live_send_uplink(live, msg, n) == 0) {
         live->uplink_enc_id = msg[1];
         live->uplink_enc_pos = (int16_t)((uint16_t)msg[2] | ((uint16_t)msg[3] << 8));
@@ -298,27 +298,27 @@ static void kin_live_flush_uplink(kin_live_t *live, kdp_v2_client_t *client) {
 
     /* Button events: a sequenced reliable stream; the client re-emits any
      * event not yet acknowledged by the device's INPUT_STATE echo (§3.5). */
-    n = kdp_v2_client_encode_btn_event(client, msg);
+    n = kdp_client_encode_btn_event(client, msg);
     if (n > 0U) {
         kin_live_send_uplink(live, msg, n);
     }
 
     /* Resync control: request a CHECKPOINT|RESYNC answer after any loss. */
-    if (kdp_v2_client_poll_resync(client)) {
-        n = kdp_v2_client_encode_resync_request(msg);
+    if (kdp_client_poll_resync(client)) {
+        n = kdp_client_encode_resync_request(msg);
         if (n > 0U) {
             kin_live_send_uplink(live, msg, n);
         }
     }
 }
 
-int kin_live_poll(kin_live_t *live, kdp_v2_client_t *client) {
+int kin_live_poll(kin_live_t *live, kdp_client_t *client) {
     int fed = 0;
     uint8_t chunk[KIN_LIVE_MAX_CHUNK];
     int len;
     while ((len = queue_pop(&live->queue, chunk, sizeof(chunk))) > 0) {
-        if ((size_t)len >= KDP_V2_CHUNK_HEADER_SIZE) {
-            kdp_v2_client_feed_chunk(client, chunk, (size_t)len);
+        if ((size_t)len >= KDP_CHUNK_HEADER_SIZE) {
+            kdp_client_feed_chunk(client, chunk, (size_t)len);
             fed++;
         }
     }

@@ -46,7 +46,7 @@ make catalog-ingest MUSIC=~/Music OUT=build/catalog
 unproven. §9 below is the summary of the same.
 
 The template's own job remains the read side, and it is tested against **two**
-real images, both committed DATA (like `tests/vectors/kdp_v2_core.hex`) and both
+real images, both committed DATA (like `tests/vectors/kdp_v4_core.hex`) and both
 host fixtures only. Neither is a live catalogue: a device reads `/catalog.pica`
 out of its own partition, and no fixture in this repository is shipped to one.
 

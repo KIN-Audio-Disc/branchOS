@@ -3,7 +3,7 @@
  * Gyrfalcon layer 1 - software rasteriser implementation.
  *
  * Every rasteriser below is a direct C port of the pixel semantics frozen
- * in tools/kdp_v2_fixtures.py (golden corpus) and desktop/kdp_v2_client.c
+ * in the committed golden PPM corpus and desktop/kdp_client.c
  * (reference client): same formulas, same integer widths, same loop
  * orientation. The parity harness proved the reference client pixel-identical
  * to the goldens; these functions reproduce the reference client exactly.

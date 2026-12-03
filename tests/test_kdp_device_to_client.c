@@ -2,7 +2,7 @@
 /*
  * KDP end-to-end: the REAL device stream driven into the REAL mirror client.
  *
- * Every other KDP test exercises one side. test_kdp_v2_client_resource feeds
+ * Every other KDP test exercises one side. test_kdp_client_resource feeds
  * the client hand-written chunks; test_kdp_checkpoint_priority drives the
  * device and inspects the transport. Nothing ran the device's own encoder,
  * transport and checkpoint scheduler into the client's reassembly and stale
@@ -30,16 +30,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kdp_client.h"
 #include "kdp_protocol.h"
 #include "kdp_stream.h"
 #include "kdp_uplink.h"
-#include "kdp_v2_client.h"
 
 #define TEST_MTU 247U
 /* Comfortably past the 256-frame wrap, so a stall cannot hide behind it. */
 #define TEST_FRAMES 900
 
-static kdp_v2_client_t g_client;
+static kdp_client_t g_client;
 
 /* One frame of device-side drawing. kdp_stream_end_frame() appends END_FRAME
  * and the CRC itself, so the encoder must not. */
@@ -54,14 +54,14 @@ static void encode_frame(uint16_t colour) {
  * exactly as the BLE notify path plus the bridge would. Returns the number of
  * chunks fed.
  */
-static int pump(kdp_v2_client_t *client) {
+static int pump(kdp_client_t *client) {
     uint8_t chunk[KDP_CHUNK_HEADER_SIZE + TEST_MTU];
     size_t length = 0U;
     int fed = 0;
 
     while (kdp_stream_pending()) {
         assert(kdp_stream_next_chunk(chunk, sizeof(chunk), &length));
-        (void)kdp_v2_client_feed_chunk(client, chunk, length);
+        (void)kdp_client_feed_chunk(client, chunk, length);
         fed++;
     }
     return fed;
@@ -70,7 +70,7 @@ static int pump(kdp_v2_client_t *client) {
 /* Produce one frame on the device and deliver it, honouring the device's
  * checkpoint priority (end_frame returns false when the frame was dropped so
  * an in-flight checkpoint can finish draining). */
-static void frame_through(kdp_v2_client_t *client, uint16_t colour) {
+static void frame_through(kdp_client_t *client, uint16_t colour) {
     if (kdp_stream_begin_frame(0x0000U)) {
         encode_frame(colour);
         (void)kdp_stream_end_frame();
@@ -85,21 +85,21 @@ static void frame_through(kdp_v2_client_t *client, uint16_t colour) {
  */
 static void test_survives_frame_seq_wrap(void) {
     kdp_stream_init(TEST_MTU);
-    kdp_v2_client_init(&g_client);
+    kdp_client_init(&g_client);
 
     uint64_t presented_at_wrap = 0U;
     for (int i = 0; i < TEST_FRAMES; ++i) {
         frame_through(&g_client, (uint16_t)(i & 0xFFFFU));
         /* Around the first wrap (256 submitted frames), snapshot progress. */
         if (i == 300) {
-            presented_at_wrap = kdp_v2_client_stats(&g_client)->frames_presented;
+            presented_at_wrap = kdp_client_stats(&g_client)->frames_presented;
         }
     }
 
-    const kdp_v2_stats_t *s = kdp_v2_client_stats(&g_client);
+    const kdp_stats_t *s = kdp_client_stats(&g_client);
 
     /* Synced via the device's own connect checkpoint — no force_sync here. */
-    assert(kdp_v2_client_synced(&g_client));
+    assert(kdp_client_synced(&g_client));
     /* The mirror is still alive well past the wrap: presentation kept going
      * after the snapshot, which is precisely what the stall killed. */
     assert(presented_at_wrap > 0U);
@@ -123,14 +123,14 @@ static void test_survives_frame_seq_wrap(void) {
  */
 static void test_recovers_when_device_seq_restarts(void) {
     kdp_stream_init(TEST_MTU);
-    kdp_v2_client_init(&g_client);
+    kdp_client_init(&g_client);
 
     /* Run far enough that last_completed_seq is a large value. */
     for (int i = 0; i < 200; ++i) {
         frame_through(&g_client, 0x1234U);
     }
-    assert(kdp_v2_client_synced(&g_client));
-    const uint64_t before = kdp_v2_client_stats(&g_client)->frames_presented;
+    assert(kdp_client_synced(&g_client));
+    const uint64_t before = kdp_client_stats(&g_client)->frames_presented;
     assert(before > 0U);
 
     /* The MTU update mid-session: device seq goes back to 0. */
@@ -142,7 +142,7 @@ static void test_recovers_when_device_seq_restarts(void) {
     for (int i = 0; i < 10; ++i) {
         frame_through(&g_client, 0x4321U);
     }
-    const uint64_t after = kdp_v2_client_stats(&g_client)->frames_presented;
+    const uint64_t after = kdp_client_stats(&g_client)->frames_presented;
     assert(after > before);
 }
 
@@ -155,12 +155,12 @@ static void test_recovers_when_device_seq_restarts(void) {
  */
 static void test_checkpoint_is_never_dropped_as_stale(void) {
     kdp_stream_init(TEST_MTU);
-    kdp_v2_client_init(&g_client);
+    kdp_client_init(&g_client);
 
     for (int i = 0; i < 120; ++i) {
         frame_through(&g_client, 0x0F0FU);
     }
-    const uint64_t checkpoints_before = kdp_v2_client_stats(&g_client)->checkpoints_rendered;
+    const uint64_t checkpoints_before = kdp_client_stats(&g_client)->checkpoints_rendered;
     assert(checkpoints_before > 0U);
 
     /* Restart the device's seq, then ask for a resync checkpoint straight
@@ -169,8 +169,8 @@ static void test_checkpoint_is_never_dropped_as_stale(void) {
     kdp_stream_request_resync();
     frame_through(&g_client, 0x00FFU);
 
-    assert(kdp_v2_client_stats(&g_client)->checkpoints_rendered > checkpoints_before);
-    assert(kdp_v2_client_synced(&g_client));
+    assert(kdp_client_stats(&g_client)->checkpoints_rendered > checkpoints_before);
+    assert(kdp_client_synced(&g_client));
 }
 
 /*
@@ -186,13 +186,13 @@ static void test_checkpoint_is_never_dropped_as_stale(void) {
  * same position produced two completely different angles.
  */
 static void test_encoder_resolution_matches_the_device(void) {
-    kdp_v2_client_init(&g_client);
+    kdp_client_init(&g_client);
 
     /* The seeded default is the device's constant — not a placeholder.
      * Both sides are compile-time constants, so pin it at build time. */
-    _Static_assert(KDP_V2_ENCODER_RESOLUTION_DEFAULT == KDP_UPLINK_DESC_ENCODER_RESOLUTION,
+    _Static_assert(KDP_ENCODER_RESOLUTION_DEFAULT == KDP_UPLINK_DESC_ENCODER_RESOLUTION,
                    "client default must equal the wire descriptor constant");
-    assert(kdp_v2_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
+    assert(kdp_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
 
     /* And a real INPUT_DESC over the wire agrees with it rather than changing
      * it — i.e. the descriptor confirms the default instead of repairing it. */
@@ -208,7 +208,7 @@ static void test_encoder_resolution_matches_the_device(void) {
     (void)kdp_stream_end_frame();
     (void)pump(&g_client);
 
-    assert(kdp_v2_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
+    assert(kdp_client_input_resolution(&g_client) == KDP_UPLINK_DESC_ENCODER_RESOLUTION);
 }
 
 int main(void) {

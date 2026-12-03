@@ -69,7 +69,7 @@ bool display_service_resource_register(const kdp_resource_job_t *lods, uint8_t l
 void display_service_resource_clear(void);
 
 /*
- * Gyrfalcon v2 ops (docs/GYRFALCON.md section 3, mirroring the KDP v2 wire
+ * Gyrfalcon v2 ops (docs/GYRFALCON.md section 3, mirroring the KDP wire
  * ops 1:1 - src/kdp_protocol.h). Each op is recorded to the KDP stream on
  * EVERY renderer so the mirror always receives it; the local rasterisation
  * happens only when the Gyrfalcon path is active (AP510_RENDERER_GYRFALCON).

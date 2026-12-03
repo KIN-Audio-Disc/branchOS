@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 headless replay tool (desktop/kin_replay.c).
+ * KDP headless replay tool (desktop/kin_replay.c).
  *
- * Plays a raw v2 byte stream from tests/fixtures/kdp_v2/ through the
- * freestanding decoder + client runtime (kdp_v2_decoder.c, kdp_v2_client.c)
+ * Plays a raw KDP byte stream through the
+ * freestanding decoder + client runtime (kdp_decoder.c, kdp_client.c)
  * into the client's 240x240 RGB565 framebuffer and dumps it as a P6 PPM for
  * pixel comparison — this is how parity with the device's Gyrfalcon software
  * rasteriser is verified without hardware.
@@ -36,14 +36,14 @@
  * Deterministic: fixed order, no timing, no sleeps, no randomness. Exit 0
  * on a clean run, 1 on input/parse errors, 2 on usage errors.
  *
- * Build: linked only against kdp_v2_decoder.c + kdp_v2_client.c — no raylib.
+ * Build: linked only against kdp_decoder.c + kdp_client.c — no raylib.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "kdp_v2_client.h"
-#include "kdp_v2_decoder.h"
+#include "kdp_client.h"
+#include "kdp_decoder.h"
 
 typedef struct {
     const char *input;
@@ -68,7 +68,7 @@ static void usage(const char *argv0) {
 /* ------------------------------------------------------------------ */
 
 /* RGB565 -> RGB888 via bit replication, the fixture corpus convention
- * (tests/fixtures/kdp_v2/README.md "Golden generation method"). */
+ * (docs/KDP_DESKTOP.md, "Golden replay"). */
 static void rgb565_to_rgb888(uint8_t out[3], uint16_t p) {
     unsigned int r5 = (p >> 11) & 0x1F;
     unsigned int g6 = (p >> 5) & 0x3F;
@@ -87,10 +87,10 @@ static int write_ppm(const char *path, const uint16_t *canvas, bool round_mask) 
         fprintf(stderr, "cannot open %s\n", path);
         return -1;
     }
-    fprintf(f, "P6\n%u %u\n255\n", KDP_V2_CANVAS_WIDTH, KDP_V2_CANVAS_HEIGHT);
-    for (int y = 0; y < (int)KDP_V2_CANVAS_HEIGHT; y++) {
-        for (int x = 0; x < (int)KDP_V2_CANVAS_WIDTH; x++) {
-            size_t i = (size_t)y * KDP_V2_CANVAS_WIDTH + (size_t)x;
+    fprintf(f, "P6\n%u %u\n255\n", KDP_CANVAS_WIDTH, KDP_CANVAS_HEIGHT);
+    for (int y = 0; y < (int)KDP_CANVAS_HEIGHT; y++) {
+        for (int x = 0; x < (int)KDP_CANVAS_WIDTH; x++) {
+            size_t i = (size_t)y * KDP_CANVAS_WIDTH + (size_t)x;
             uint8_t rgb[3];
             if (round_mask) {
                 int dx = x - 120;
@@ -133,12 +133,12 @@ static int next_chunk(stream_t *s, const uint8_t **chunk, size_t *chunk_len) {
     }
     if (s->chunk_payload > 0) {
         /* Raw fixed-capacity mode: header then payload. */
-        if (s->off + KDP_V2_CHUNK_HEADER_SIZE > s->len) {
+        if (s->off + KDP_CHUNK_HEADER_SIZE > s->len) {
             return -1;
         }
         const uint8_t *hdr = s->data + s->off;
-        kdp_v2_chunk_header_t h;
-        if (!kdp_v2_parse_chunk_header(hdr, s->len - s->off, &h)) {
+        kdp_chunk_header_t h;
+        if (!kdp_parse_chunk_header(hdr, s->len - s->off, &h)) {
             return -1;
         }
         size_t payload;
@@ -146,13 +146,13 @@ static int next_chunk(stream_t *s, const uint8_t **chunk, size_t *chunk_len) {
             payload = (size_t)s->chunk_payload;
         } else {
             /* Final chunk: payload runs to the next header or EOF. */
-            payload = s->len - s->off - KDP_V2_CHUNK_HEADER_SIZE;
+            payload = s->len - s->off - KDP_CHUNK_HEADER_SIZE;
         }
-        if (s->off + KDP_V2_CHUNK_HEADER_SIZE + payload > s->len) {
+        if (s->off + KDP_CHUNK_HEADER_SIZE + payload > s->len) {
             return -1;
         }
         *chunk = hdr;
-        *chunk_len = KDP_V2_CHUNK_HEADER_SIZE + payload;
+        *chunk_len = KDP_CHUNK_HEADER_SIZE + payload;
         s->off += *chunk_len;
         return 1;
     }
@@ -161,11 +161,11 @@ static int next_chunk(stream_t *s, const uint8_t **chunk, size_t *chunk_len) {
         return -1;
     }
     uint16_t rec_len = (uint16_t)(s->data[s->off] | ((unsigned int)s->data[s->off + 1] << 8));
-    if (rec_len < KDP_V2_CHUNK_HEADER_SIZE || s->off + 2U + rec_len > s->len) {
+    if (rec_len < KDP_CHUNK_HEADER_SIZE || s->off + 2U + rec_len > s->len) {
         return -1;
     }
-    kdp_v2_chunk_header_t h;
-    if (!kdp_v2_parse_chunk_header(s->data + s->off + 2U, rec_len, &h)) {
+    kdp_chunk_header_t h;
+    if (!kdp_parse_chunk_header(s->data + s->off + 2U, rec_len, &h)) {
         return -1;
     }
     *chunk = s->data + s->off + 2U;
@@ -210,12 +210,12 @@ static int run(const options_t *opt) {
     s.off = 0;
     s.chunk_payload = opt->chunk_payload;
 
-    kdp_v2_client_t client;
-    kdp_v2_client_init(&client);
+    kdp_client_t client;
+    kdp_client_init(&client);
     /* A replay tool renders every frame that completes; the pre-sync gate
      * is a live-link behaviour. (--no-presync-gate is accepted and is the
      * default here.) */
-    kdp_v2_client_force_sync(&client);
+    kdp_client_force_sync(&client);
 
     const uint8_t *chunk = NULL;
     size_t chunk_len = 0;
@@ -226,9 +226,9 @@ static int run(const options_t *opt) {
     int rc = 0;
     while ((r = next_chunk(&s, &chunk, &chunk_len)) > 0) {
         chunks++;
-        kdp_v2_event_t ev = kdp_v2_client_feed_chunk(&client, chunk, chunk_len);
-        if (ev == KDP_V2_EVENT_FRAME_RENDERED || ev == KDP_V2_EVENT_CHECKPOINT_RENDERED) {
-            if (ev == KDP_V2_EVENT_CHECKPOINT_RENDERED) {
+        kdp_event_t ev = kdp_client_feed_chunk(&client, chunk, chunk_len);
+        if (ev == KDP_EVENT_FRAME_RENDERED || ev == KDP_EVENT_CHECKPOINT_RENDERED) {
+            if (ev == KDP_EVENT_CHECKPOINT_RENDERED) {
                 checkpoints++;
             }
             presented++;
@@ -236,7 +236,7 @@ static int run(const options_t *opt) {
                 char path[1024];
                 snprintf(path, sizeof(path), "%s/frame_%llu.ppm", opt->every_dir,
                          (unsigned long long)presented);
-                if (write_ppm(path, kdp_v2_client_canvas(&client), opt->round) != 0) {
+                if (write_ppm(path, kdp_client_canvas(&client), opt->round) != 0) {
                     rc = 1;
                     break;
                 }
@@ -244,7 +244,7 @@ static int run(const options_t *opt) {
             if (opt->verbose) {
                 fprintf(stderr, "  frame %llu rendered: %llu ops\n",
                         (unsigned long long)presented,
-                        (unsigned long long)kdp_v2_client_stats(&client)->ops_decoded);
+                        (unsigned long long)kdp_client_stats(&client)->ops_decoded);
             }
             if (opt->frames_limit > 0 && (int)presented >= opt->frames_limit) {
                 break;
@@ -259,21 +259,21 @@ static int run(const options_t *opt) {
 
     /* Final canvas: stdout by default (parity-runner contract), else --out. */
     if (rc == 0) {
-        if (write_ppm(opt->out, kdp_v2_client_canvas(&client), opt->round) != 0) {
+        if (write_ppm(opt->out, kdp_client_canvas(&client), opt->round) != 0) {
             rc = 1;
         } else if (opt->out != NULL) {
             fprintf(stderr, "%s: wrote %s\n", opt->input, opt->out);
         }
     }
 
-    const kdp_v2_stats_t *st = kdp_v2_client_stats(&client);
+    const kdp_stats_t *st = kdp_client_stats(&client);
     fprintf(stderr, "%s: chunks=%llu presented=%llu checkpoints=%llu incomplete=%llu crc=%llu "
                     "resync=%llu ops=%llu%s\n",
             opt->input, (unsigned long long)chunks, (unsigned long long)presented,
             (unsigned long long)checkpoints, (unsigned long long)st->frames_incomplete,
             (unsigned long long)st->frames_crc_mismatch,
             (unsigned long long)st->resync_requests, (unsigned long long)st->ops_decoded,
-            kdp_v2_client_synced(&client) ? " synced" : " NOT-synced");
+            kdp_client_synced(&client) ? " synced" : " NOT-synced");
     free(data);
     return rc;
 }

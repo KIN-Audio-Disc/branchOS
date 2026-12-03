@@ -2,9 +2,9 @@
 /*
  * Gyrfalcon layer 2 - primitives + state (docs/GYRFALCON.md section 3).
  *
- * The frozen op set as C calls mirroring KDP v2 1:1 (src/kdp_protocol.h):
+ * The frozen op set as C calls mirroring KDP 1:1 (src/kdp_protocol.h):
  * every gfx_prim_* draw call takes the same parameters as its wire op, so a
- * KDP v2 frame can be executed on the device by decoding it straight into
+ * KDP frame can be executed on the device by decoding it straight into
  * these calls. The gfx_state_t (clip, blend mode, 3x3 16.16 transform)
  * serialises 1:1 with the KDP state ops:
  *
@@ -41,7 +41,7 @@ extern "C" {
 #endif
 
 /* ------------------------------------------------------------------ */
-/* State (serialises 1:1 with the KDP v2 state ops)                    */
+/* State (serialises 1:1 with the KDP state ops)                    */
 /* ------------------------------------------------------------------ */
 
 typedef struct {
@@ -76,7 +76,7 @@ void gfx_prim_set_framebuffer(const gfx_framebuffer_t *fb);
 const gfx_state_t *gfx_prim_state(void);
 
 /* ------------------------------------------------------------------ */
-/* Draw ops (parameters mirror KDP v2 1:1)                             */
+/* Draw ops (parameters mirror KDP 1:1)                             */
 /* ------------------------------------------------------------------ */
 
 /* CLEAR: fill the whole canvas regardless of clip. */
@@ -119,7 +119,7 @@ void gfx_prim_text(int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t co
 void gfx_prim_blit(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t res, uint8_t alpha);
 
 /* ------------------------------------------------------------------ */
-/* State ops (serialise 1:1 with the KDP v2 state ops)                 */
+/* State ops (serialise 1:1 with the KDP state ops)                 */
 /* ------------------------------------------------------------------ */
 
 /* CLIP: intersect the new clip with the current one (reference client

@@ -9,7 +9,7 @@
  * mask at compositor time so they show identical round frames.
  *
  * The mask rule is the exact rule pinned by tools/kdp_parity.py round_mask()
- * and documented in tests/fixtures/kdp_v2/README.md (KDP_V2.md section 3.2
+ * and documented in docs/KDP.md section 3.2
  * note 6): the circle has radius 120 centred at the canvas centre
  * (119.5, 119.5); a pixel's centre is doubled to stay integer, giving
  *

@@ -73,7 +73,7 @@ UUID_TABLE = (
 )
 
 # C macro prefix for the generated header (mirrors C_ENUM_PREFIX in
-# tools/kdp_table.py).
+# the pin-derived KDP wire table).
 C_MACRO_PREFIX = "AP510_BLE_UUID_"
 
 

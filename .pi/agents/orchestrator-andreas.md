@@ -154,7 +154,7 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 - Catalog manager (records on FAT32/eMMC volume)
 - Desktop sync app (raylib, three-tab UI)
 - KDP encoder/transport/stream — v1 wire format frozen, running on HW over BLE;
-  frame pacing + MTU negotiation done (docs/KDP_V2.md §7)
+  frame pacing + MTU negotiation done (docs/KDP.md §7)
 - KDP client wave 1 — desktop kin_mirror + kdp_replay.py (wire format frozen;
   client built). The iOS half of this wave was deleted in E6, not ported.
 - KDP JPEG codec — baseline encode/decode, host-verified roundtrip

@@ -3,7 +3,7 @@
  * creative_guest.c — the v4 creative GUEST (leafos v0.29.0) instantiated under
  * WAMR, drawing through DOORS into the caller's lk_core.
  *
- * WHAT THIS IS. The pinned dist/leafos-creative.wasm of leafos v0.29.0 imports
+ * WHAT THIS IS. The pinned adopted v4 guest module of leafos v0.29.0 imports
  * twenty-three doors from wasm module "leafos" and draws by CALLING them. No
  * byte stream is replayed here: leafos v0.29.0 exposes lk_wasm_attach(lk_core *)
  * — the doors bind to the CALLER's core, one slot, a second bind refused by

@@ -6,7 +6,7 @@
  * link costs frames rather than latency, that an abandoned frame cannot bleed
  * into the next one, and that a malformed frame cannot disturb a good one.
  *
- * Ported to the v2 wire (docs/KDP_V2.md §3.1): the chunk header is six bytes
+ * Ported to the KDP wire (docs/KDP.md §3.1): the chunk header is six bytes
  * (version, frame_seq, chunk_index, chunk_count, flags, reserved), submit()
  * takes a KDP_CHUNK_FLAG_* set that rides every chunk of the frame, and a
  * checkpoint frame stamps CHECKPOINT on every one of its chunks.
@@ -38,7 +38,7 @@ static void test_single_chunk_frame_is_final_immediately(void) {
 
     assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
     assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
-    assert(chunk[0] == (uint8_t)KDP_VERSION); /* v2 wire version */
+    assert(chunk[0] == (uint8_t)KDP_VERSION); /* KDP wire version */
     assert(chunk[2] == 0U);                   /* chunk_index */
     assert(chunk[3] == 1U);                   /* chunk_count, one chunk */
     assert(chunk[4] == 0U);                   /* flags: live frame is flag-clear */
@@ -304,7 +304,7 @@ static void test_abort_counts_a_drop_and_clears_the_frame(void) {
 }
 
 /*
- * The v2 recovery contract (KDP_V2.md §3.1): the flags byte passed to submit
+ * The v2 recovery contract (KDP.md §3.1): the flags byte passed to submit
  * rides every chunk of the frame, so a checkpoint frame is recognisable from
  * its first chunk and a client can start applying it before it has fully
  * arrived. A live frame must never carry the checkpoint flag.

@@ -42,7 +42,7 @@ current work.
 
 ## Mandatory reading
 
-1. `docs/KDP_V2.md` — §4 progressive images (LOD rules are the contract),
+1. `docs/KDP.md` — §4 progressive images (LOD rules are the contract),
    §5 fonts (fallback resolution is the contract), §6 sketch API
 2. `src/kdp_protocol.h` — RES_* opcode layouts
 3. `src/display_service.c` — the mirror tap to extend

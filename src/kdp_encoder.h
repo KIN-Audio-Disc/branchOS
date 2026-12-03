@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP v2 display-list encoder.
+ * KDP display-list encoder.
  *
  * Serialises drawing primitives into a caller-owned buffer. No allocation, no
  * hardware dependencies, no knowledge of BLE - which keeps it fully testable on
- * the host and reusable by anything that wants to emit a KDP v2 stream.
+ * the host and reusable by anything that wants to emit a KDP stream.
  *
  * Overflow is sticky. Once a write does not fit, every subsequent write is a
  * no-op and kdp_encoder_ok() stays false for the rest of the frame. The caller
@@ -25,7 +25,7 @@
  *
  * In v2 every completed frame is terminated by KDP_OP_END_FRAME carrying the
  * CRC-16 (kdp_crc16) of the display list written so far. A client that computes
- * a mismatch discards the frame and requests a checkpoint (KDP_V2.md §3.2).
+ * a mismatch discards the frame and requests a checkpoint (KDP.md §3.2).
  */
 #ifndef AP510_KDP_ENCODER_H
 #define AP510_KDP_ENCODER_H
@@ -51,7 +51,7 @@ typedef struct {
  */
 void kdp_encoder_init(kdp_encoder_t *encoder, uint8_t *buffer, size_t capacity);
 
-/* Rewind and start a new frame: writes the KDP v2 6-byte header (version,
+/* Rewind and start a new frame: writes the KDP 6-byte header (version,
  * frame_seq, chunk 0 of 1, flags 0, reserved 0) and advances `frame_seq`.
  * Clears the sticky overflow flag. A capacity smaller than the header leaves
  * the encoder permanently in overflow, exactly as a NULL buffer does. */
@@ -166,7 +166,7 @@ bool kdp_encode_blend_mode(kdp_encoder_t *encoder, uint8_t mode);
  * Set the current transform to a 3x3 16.16 fixed-point matrix. `matrix` holds
  * 9 int32_t values in row-major order (m00, m01, m02, m10, ... m22); each is
  * written as four little-endian bytes, so the wire payload is exactly 36 bytes
- * (KDP_V2.md §3.2). Returns false (without poisoning the frame) if `matrix` is
+ * (KDP.md §3.2). Returns false (without poisoning the frame) if `matrix` is
  * NULL - a dropped transform op loses only that state, which the client
  * re-syncs on the next checkpoint.
  */

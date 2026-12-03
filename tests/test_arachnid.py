@@ -35,8 +35,6 @@ import check_generated  # noqa: E402
 import cm4_readmem  # noqa: E402
 import devtools  # noqa: E402
 import kdp_ble_bridge  # noqa: E402
-import kdp_table  # noqa: E402
-import kdp_v2_fixtures  # noqa: E402
 import run_jlink  # noqa: E402
 
 
@@ -309,7 +307,7 @@ class CrcAndSequenceTests(unittest.TestCase):
 
 
 class ChunkAuditTests(unittest.TestCase):
-    """The wire-integrity state machine, mirroring desktop/kdp_v2_client.c."""
+    """The wire-integrity state machine, mirroring desktop/kdp_client.c."""
 
     def test_clean_frame_is_counted_complete(self):
         audit = ble_probe.ChunkAudit()
@@ -868,28 +866,24 @@ class GdbserverLockTests(unittest.TestCase):
 
 
 class KdpTableGeneratorTests(unittest.TestCase):
-    """Single-source wire tables (the pinned op table, tools/kdp_table.py).
+    """Single-source wire tables (the pinned op table).
 
-    The KDP v2 opcode/length table has ONE definition and it is not in this
+    The KDP opcode/length table has ONE definition and it is not in this
     repository: it is the vendored kin-engines `gyrfalcon/ops/ops.json` at the
     commit third_party/PINS.json records. src/kdp_protocol_table.inc, the guest
     ABI header and both conformance vectors are DERIVED from that pin by
-    tools/check_generated.py; tools/kdp_table.py keeps only the legacy alias
-    surface (desktop KDP_V2_* names, the fixture encoder) and may
-    not contradict the pin. The KINCAT catalog layout that used to have its own
-    single source (tools/catalog_format.py) is gone: the catalogue wire here is
-    pica v2, frozen in kin-engines and read by src/catalog_mount.c, and nothing
-    in this repository generates a catalog artifact any more. Regeneration must
-    be a fixed point (idempotent)
-    and every generated artifact must carry the GENERATED marker, so a hand-edit
-    anywhere is caught by the dry-runs below or by the byte-for-byte fixture
-    regeneration.
+    tools/check_generated.py. The retired local table, fixture encoder and
+    fixture corpus no longer exist, so there is no second table to compare:
+    tools/gen_kdp_tables.py only emits the two include/shim sites that expose
+    the pin to firmware and desktop. Regeneration must be a fixed point and
+    every generated artifact must carry the GENERATED marker, so a hand-edit
+    is caught by the dry-runs below or by the byte-for-byte pin comparison.
     """
 
     GENERATED_FILES = (
         "src/kdp_protocol_table.inc",
         "src/kdp_protocol.h",
-        "desktop/kdp_v2_decoder.h",
+        "desktop/kdp_decoder.h",
     )
 
     @staticmethod
@@ -937,6 +931,16 @@ class KdpTableGeneratorTests(unittest.TestCase):
         self.assertNotIn("#define KDP_OP_RECT ", text)
         self.assertNotIn("#define KDP_OP_RECT_ROUND ", text)
 
+    def test_desktop_walk_uses_the_pinned_dialect(self):
+        # Replaces the retired fixture-walk probe: the desktop client now calls
+        # the generated dialect walk directly, with no local length table to
+        # drift from the pin.
+        text = (ROOT / "desktop" / "kdp_decoder.h").read_text(encoding="utf-8")
+        self.assertIn('include "../src/kdp_protocol_table.inc"', text)
+        self.assertIn(
+            "kdp_op_payload_length_dialect(opcode, payload, available, flags, out_length)", text
+        )
+
     def test_generated_copies_match_the_pin(self):
         # The wire table, the guest ABI header and both conformance vectors are
         # re-derived from the pin and compared: a hand-edit of any of them, or a
@@ -949,37 +953,6 @@ class KdpTableGeneratorTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
         self.assertIn("match the pin", result.stdout)
-
-    def test_fixture_tree_regenerates_to_zero_diff(self):
-        # The fixture encoder imports the same table the C/Swift sides are
-        # generated from, so re-running it must reproduce the committed
-        # fixture tree byte-for-byte (idempotency + drift tooth together).
-        def snapshot():
-            tree = {}
-            for path in sorted((ROOT / "tests" / "fixtures" / "kdp_v2").rglob("*")):
-                if path.is_file():
-                    tree[str(path.relative_to(ROOT))] = path.read_bytes()
-            return tree
-
-        before = snapshot()
-        try:
-            self.assertEqual(kdp_v2_fixtures.main(), 0)
-        finally:
-            after = snapshot()
-        self.assertEqual(after, before)
-
-    def test_payload_length_matches_the_fixture_walk(self):
-        # kdp_v2_fixtures.kdp_v2_op_length() delegates to
-        # kdp_table.payload_length(); a hand-edit of the wrapper signature or
-        # return contract shows up here as a mismatch at every probe.
-        payload = bytes(range(40))
-        for opcode, start in [(kdp_table.OP_TEXT, 1), (kdp_table.OP_RES_CHUNK, 0)]:
-            fixed, ok = kdp_v2_fixtures.kdp_v2_op_length(opcode, payload, start, len(payload))
-            self.assertTrue(ok)
-            self.assertEqual((fixed, ok), kdp_table.payload_length(opcode, payload[start:]))
-        unknown, ok = kdp_v2_fixtures.kdp_v2_op_length(0x20, payload, 0, len(payload))
-        self.assertFalse(ok)
-        self.assertEqual((unknown, ok), kdp_table.payload_length(0x20, payload))
 
 
 class BleIdsGeneratorTests(unittest.TestCase):

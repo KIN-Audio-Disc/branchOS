@@ -36,7 +36,7 @@
  * All future additions go in the extension range. That rule is what keeps a v1
  * client working against a v5 device.
  *
- * KDP v2 (authority: kin-engines `kdp/ops/ops.json`, mirrored byte-for-byte
+ * KDP (authority: kin-engines `kdp/ops/ops.json`, mirrored byte-for-byte
  * into `gyrfalcon/ops/ops.json`) changes the FRAMING only, and this is what makes a
  * frame self-describing instead of relying on both ends agreeing out of band:
  *
@@ -56,8 +56,8 @@
  * slices. The six-byte header is therefore written once on the wire: the encoder
  * owns it, the transport fills in the real chunking.
  *
- * Cross-repo conformance: `tests/vectors/kdp_v2_core.hex` and
- * `tests/vectors/kdp_v2_scene.hex` are byte-for-byte copies of the kin-engines
+ * Cross-repo conformance: `tests/vectors/kdp_v4_core.hex` and
+ * `tests/vectors/kdp_v4_scene.hex` are byte-for-byte copies of the kin-engines
  * vectors of the same names (tools/check_generated.py proves the copies against
  * the pin), and the encoder test reproduces both exactly. If this file and
  * those disagree, one of them is wrong and the test says so.
@@ -72,7 +72,7 @@
 /* Bumped only for a breaking change. Additive changes use extension opcodes.
  *
  * v2: every frame now carries the 6-byte header below and an END_FRAME CRC. A
- * v1 decoder cannot read a v2 frame (it would treat the version byte as an
+ * v1 decoder cannot read a KDP frame (it would treat the version byte as an
  * opcode), which is exactly why the version is now on the wire.
  *
  * The value is NOT typed here any more: it is the pinned wire version, projected
@@ -107,7 +107,7 @@
 #define KDP_CANVAS_HEIGHT 240U
 
 /*
- * Checkpoint/recovery constants (KDP_V2.md §3.1/§3.6). Both sides of the link
+ * Checkpoint/recovery constants (KDP.md §3.1/§3.6). Both sides of the link
  * need these: the device schedules CHECKPOINT frames on this cadence, and a
  * client keeps the last KDP_CHECKPOINT_DEPTH complete frames so it can apply a
  * checkpoint replay without a state dump.
@@ -119,7 +119,7 @@
  * immediately on connect.
  *
  * This is a scheduling policy, not a wire constant - unlike
- * KDP_CHECKPOINT_DEPTH it is not pinned by tests/fixtures/kdp_v2 - and it
+ * KDP_CHECKPOINT_DEPTH it is not pinned by tests/fixtures/kdp_v4 - and it
  * trades recovery latency against how often the live stream stalls. A
  * checkpoint is ~39 chunks where a live frame is one, and a live frame may
  * never supersede an in-flight checkpoint (kdp_stream.c), so every checkpoint
@@ -139,9 +139,9 @@
 /*
  * Opcodes.
  *
- * The frozen KDP v2 opcode table and its payload-length walk are GENERATED from
+ * The frozen KDP opcode table and its payload-length walk are GENERATED from
  * the op table, which is not this repository's: it lives in `kin-engines`
- * (`gyrfalcon/ops/ops.json`, docs/KDP_V2.md §3.2), vendored at a pinned commit
+ * (`gyrfalcon/ops/ops.json`, docs/KDP.md §3.2), vendored at a pinned commit
  * under third_party/. The generated text is src/kdp_protocol_table.inc, kept
  * beside this header so the firmware, the desktop decoder and the tests all read
  * one table: all 40 pinned wire ops, including the ones this template's
@@ -155,7 +155,7 @@
  */
 /* >>> GENERATED from the kin-engines op table - do not edit by hand. */
 /*
- * The v2 opcode enum (kdp_opcode_t) and the payload-length walk
+ * The opcode enum (kdp_opcode_t) and the payload-length walk
  * (kdp_op_payload_length()) come from the pinned kin-engines op
  * table, and that file is GENERATED from tools/check_generated.py -
  * not from this one. Regenerate it with:
@@ -224,7 +224,7 @@ typedef struct {
 } kdp_gradient_stop_t;
 
 /*
- * Transport framing (KDP_V2.md §3.1): ONE six-byte header per chunk, ~2.4% of a
+ * Transport framing (KDP.md §3.1): ONE six-byte header per chunk, ~2.4% of a
  * 247-byte ATT MTU, carrying everything a client needs to reassemble without a
  * handshake:
  *
@@ -247,7 +247,7 @@ typedef struct {
  * header above describes, which is why the two are one header on the wire and
  * not two: the encoder owns the header (that is what makes the CRC boundary -
  * "everything after the six-byte header" - decidable, and what
- * tests/vectors/kdp_v2_core.hex pins byte-for-byte), and the transport rewrites
+ * tests/vectors/kdp_v4_core.hex pins byte-for-byte), and the transport rewrites
  * chunk_index/chunk_count only as it slices: the byte at out[4] is the frame's
  * dialect byte (bit 0) plus this template's CHECKPOINT/RESYNC scheduling bits
  * (bits 1-2, decision D3 - not pin flags), and completeness is stated by
@@ -275,7 +275,7 @@ typedef struct {
 /*
  * CRC-16/CCITT-FALSE over a frame payload: poly 0x1021, init 0xFFFF, no input
  * or output reflection, no final xor. This is the CRC that END_FRAME carries in
- * KDP v2, and it is defined by the wire's authoritative table
+ * KDP, and it is defined by the wire's authoritative table
  * (gyrfalcon/ops/ops.json, `wire.encoding.crc16` in kin-engines) rather than by
  * this header — the known-answer vector is CRC("123456789") == 0x29B1.
  *
