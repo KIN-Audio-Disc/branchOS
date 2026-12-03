@@ -34,6 +34,7 @@ SCENARIOS = (
     "text_fallback",
     "multi_chunk",
     "progressive",
+    "checkpoint",
     "extension_skip",
     "drop_stale",
 )

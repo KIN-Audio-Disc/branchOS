@@ -24,8 +24,9 @@
  * Live frames are only presented after a CHECKPOINT (docs/KDP.md
  * section 3.6); these tests are about the resource pipeline, so each
  * feed_frame test marks the client synchronised with
- * kdp_client_force_sync(). The transport test instead ships its frame
- * with the CHECKPOINT flag so the real recovery path presents it.
+ * kdp_client_force_sync(). The transport test instead puts the CHECKPOINT op
+ * (a reserved FONT_FACE row) first in its payload so the real recovery path
+ * presents it; the chunk header stays dialect-clear.
  */
 #include <assert.h>
 #include <stdint.h>
@@ -89,6 +90,18 @@ static void fb_data(frame_t *f, const uint8_t *data, size_t n) {
 static void fb_clear(frame_t *f, uint16_t colour) {
     fb_op(f, KDP_OP_CLEAR);
     fb_u16(f, colour);
+}
+
+/* The recovery signal: pin FONT_FACE 0x84 with the reserved font id and sync
+ * bits in its defined flags field (bits 0-2 keep their pin meanings). It is a
+ * real op in the payload, so END_FRAME's CRC covers it. */
+static void fb_sync_op(frame_t *f, uint8_t flags) {
+    fb_op(f, KDP_OP_FONT_FACE);
+    fb_u8(f, KDP_SYNC_FONT_ID);
+    fb_u8(f, flags);
+    fb_u16(f, 0U); /* weight */
+    fb_u8(f, KDP_FONT_FALLBACK_SYSTEM);
+    fb_u8(f, 0U); /* empty family */
 }
 
 static void fb_blend_mode(frame_t *f, uint8_t mode) {
@@ -512,14 +525,15 @@ static void test_resource_persists_across_frames(void) {
 }
 
 /* Same resource flow through the transport path (kdp_client_feed_chunk
- * with the 6-byte header). The final chunk carries CHECKPOINT so the real
- * recovery path presents the frame. */
+ * with the 6-byte header). The frame opens with the CHECKPOINT sync op so
+ * the real recovery path presents it; no header bit is involved. */
 static void test_resource_via_transport_chunks(void) {
     kdp_client_t m;
     kdp_client_init(&m);
     static const uint8_t pixels[8] = {0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00, 0xFF, 0xFF};
     frame_t f;
     memset(&f, 0, sizeof(f));
+    fb_sync_op(&f, KDP_FONT_FLAG_CHECKPOINT);
     fb_clear(&f, 0x0000);
     fb_res_declare(&f, 7, KDP_RES_KIND_IMAGE, 0, 2, 2, KDP_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, pixels, 8);
@@ -532,7 +546,7 @@ static void test_resource_via_transport_chunks(void) {
     uint8_t c0[6U + 4096U];
     uint8_t c1[6U + 4096U];
     chunk_write(c0, 1, 0, 2, 0U, f.bytes, split);
-    chunk_write(c1, 1, 1, 2, KDP_CHUNK_FLAG_CHECKPOINT, f.bytes + split, f.len - split);
+    chunk_write(c1, 1, 1, 2, 0U, f.bytes + split, f.len - split);
 
     assert(kdp_client_feed_chunk(&m, c0, 6U + split) == KDP_EVENT_NONE);
     assert(kdp_client_feed_chunk(&m, c1, 6U + (f.len - split)) == KDP_EVENT_CHECKPOINT_RENDERED);

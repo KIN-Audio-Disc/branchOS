@@ -141,7 +141,10 @@ header, not two (~2.4% of a 247-byte MTU). `version`, `frame_seq`, `flags` and
 partial frame in hand discards that partial frame, so a dropped chunk costs
 exactly one frame and abandoned chunks cannot blend into the next one. There
 is no FINAL bit: a frame is complete when `chunk_index + 1 == chunk_count`.
-Bits 1–2 are this template's CHECKPOINT/RESYNC scheduling, not pin flags.
+`flags` is dialect-only (bit 0 is `KDP_FLAG_EXTENSIONS`); CHECKPOINT/RESYNC
+travel as bits in the defined `u8 flags` field of a `FONT_FACE` op placed first
+in the payload, inside the CRC. The pin's frame reader refuses any other header
+bit, and 0x84 is a core opcode so both dialects walk it identically.
 A frame without `END_FRAME` is incomplete and is discarded; so is one whose
 CRC does not cover its payload under the active dialect.
 

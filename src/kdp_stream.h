@@ -18,10 +18,13 @@
  * own END_FRAME) plus the frame being closed, under one frame_seq - every
  * KDP_CHECKPOINT_INTERVAL frames, immediately after a connect
  * (kdp_stream_set_mtu), and in answer to a client RESYNC_REQUEST
- * (kdp_stream_request_resync, feeding CHECKPOINT|RESYNC). A checkpoint is a
- * replay of recent frames, never a state dump: clients retain resources and
- * re-render the replayed ops. Each frame payload carries a CRC-16 in its
- * trailing END_FRAME so a client can detect corruption and ask for a resync.
+ * (kdp_stream_request_resync, feeding CHECKPOINT|RESYNC). The signal is the
+ * first op of the checkpoint payload - a FONT_FACE op with sync flag bits -
+ * never a header bit: the pin refuses any header flag except the dialect bit.
+ * A checkpoint is a replay of recent frames, never a state dump: clients
+ * retain resources and re-render the replayed ops. Each frame payload carries
+ * a CRC-16 in its trailing END_FRAME so a client can detect corruption and ask
+ * for a resync.
  *
  * SRAM note: besides the two live arenas (2 * KDP_STREAM_ARENA_BYTES), this
  * holds KDP_CHECKPOINT_DEPTH * KDP_STREAM_ARENA_BYTES of history plus
@@ -139,10 +142,10 @@ void kdp_stream_request_resync(void);
  * Pull the next chunk for transmission, typically from the BLE send path.
  *
  * Serialised against begin_frame/end_frame by the stream lock, so the chunk
- * header (version, frame_seq, chunk_index, chunk_count, flags) and the payload
- * are always read from one consistent frame and the arena it references is
- * never re-encoded mid-chunk.  Safe to call from any task context; see
- * src/kdp_lock.c.
+ * header (version, frame_seq, chunk_index, chunk_count, dialect-only flags)
+ * and the payload are always read from one consistent frame and the arena it
+ * references is never re-encoded mid-chunk. Safe to call from any task
+ * context; see src/kdp_lock.c.
  */
 bool kdp_stream_next_chunk(uint8_t *out, size_t capacity, size_t *length);
 

@@ -64,9 +64,24 @@ KDP_CHUNK_HEADER_SIZE = 6
 # is the codec DIALECT (KDP_FLAG_EXTENSIONS), never FINAL. There is no FINAL
 # flag on the wire; a frame is complete when chunk_index + 1 == chunk_count.
 KDP_CHUNK_FLAG_FINAL = 0x01
-KDP_CHUNK_FLAG_CHECKPOINT = 0x02
-KDP_CHUNK_FLAG_RESYNC = 0x04
 KDP_OP_END_FRAME = 0x00
+# The recovery signal is a real op: KDP_OP_FONT_FACE (0x84) with the reserved
+# sync font id and sync bits in its defined flags field. It is the first op of
+# a checkpoint payload, before END_FRAME and inside its CRC. Mirrors
+# src/kdp_protocol.h and the generated KDP_OP_FONT_FACE_*_OFF macros.
+KDP_OP_FONT_FACE = 0x84
+KDP_SYNC_FONT_ID = 0xFF
+FONT_FLAG_CHECKPOINT = 0x08
+FONT_FLAG_RESYNC = 0x10
+SYNC_FLAG_MASK = FONT_FLAG_CHECKPOINT | FONT_FLAG_RESYNC
+
+
+def sync_flags_from_payload(payload):
+    """Read the op-level recovery signal from the start of a frame payload."""
+    if len(payload) <= 2 or payload[0] != KDP_OP_FONT_FACE or payload[1] != KDP_SYNC_FONT_ID:
+        return 0
+    return payload[2] & SYNC_FLAG_MASK
+
 
 # src/kdp_uplink.h
 UPLINK_RESYNC_REQUEST = 0x00
@@ -165,6 +180,7 @@ class ChunkAudit:
         self.worst_stale_streak = 0
         self.checkpoints = 0
         self.resync_flags = 0
+        self.frame_sync_flags = 0
         self.frame_bytes = []
         self.last_completed_seq = None
         self.first_checkpoint_at = None
@@ -176,6 +192,7 @@ class ChunkAudit:
         self.chunk_count = 0
         self.next_chunk_index = 0
         self.frame_gapped = False
+        self.frame_sync_flags = 0
         self.buffer = bytearray()
 
     def feed(self, data, now=None):
@@ -191,9 +208,14 @@ class ChunkAudit:
             return "bad-version"
 
         seq = header["frame_seq"]
-        flags = header["flags"]
-        checkpoint = bool(flags & KDP_CHUNK_FLAG_CHECKPOINT)
-        if flags & KDP_CHUNK_FLAG_RESYNC:
+        # The header's flags byte is dialect-only. The signal is the first op
+        # of the payload; later chunks inherit it from frame_sync_flags.
+        payload_sync = sync_flags_from_payload(payload) if header["chunk_index"] == 0 else 0
+        frame_sync = payload_sync
+        if self.frame_pending and seq == self.frame_seq:
+            frame_sync |= self.frame_sync_flags
+        checkpoint = bool(frame_sync & FONT_FLAG_CHECKPOINT)
+        if payload_sync & FONT_FLAG_RESYNC:
             self.resync_flags += 1
 
         # The stale gate, with the checkpoint exemption the mirror needs: a
@@ -220,18 +242,20 @@ class ChunkAudit:
             self.frame_seq = seq
             self.chunk_count = header["chunk_count"]
             self.next_chunk_index = 0
+            self.frame_sync_flags = payload_sync
 
         if header["chunk_index"] != self.next_chunk_index:
             self.chunk_gaps += 1
             self.frame_gapped = True
         self.next_chunk_index = header["chunk_index"] + 1
+        self.frame_sync_flags |= payload_sync
         self.buffer.extend(payload)
 
         if self.next_chunk_index == self.chunk_count:
-            return self._finish_frame(seq, checkpoint, now)
+            return self._finish_frame(seq, now)
         return "chunk"
 
-    def _finish_frame(self, seq, checkpoint, now):
+    def _finish_frame(self, seq, now):
         self.frame_pending = False
         previous = self.last_completed_seq
         self.last_completed_seq = seq
@@ -256,7 +280,7 @@ class ChunkAudit:
 
         self.frames_complete += 1
         self.frame_bytes.append(len(payload))
-        if checkpoint:
+        if sync_flags_from_payload(payload) & FONT_FLAG_CHECKPOINT:
             self.checkpoints += 1
             if self.first_checkpoint_at is None:
                 self.first_checkpoint_at = now

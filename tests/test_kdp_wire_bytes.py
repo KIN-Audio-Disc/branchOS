@@ -12,6 +12,12 @@ that used to be wrong *only here* are worth a test of their own:
     not there on IMAGE 0xCA / TEXT_RUN 0xCC. Completeness is now stated only by
     chunk_index + 1 == chunk_count.
 
+  * the recovery signal. CHECKPOINT/RESYNC used to ride header bits 1-2, which
+    the pin's frame reader refuses before decoding an op. The signal now lives
+    in the first op of a checkpoint payload (FONT_FACE 0x84 with the reserved
+    font id and sync flag bits), before END_FRAME and inside its CRC. Every
+    stream's flags byte is asserted to carry no bits outside the dialect bit.
+
   * TEXT_RUN's `size`. The pin keeps text's ONE drawable value 1 and counts any
     other ordinal as a named skip; the fixture builder used to emit 24, a v2
     pixel height that no longer means anything on the wire.
@@ -42,12 +48,22 @@ STREAMS = FIXTURES / "streams"
 KDP_VERSION = 4
 CHUNK_HEADER_SIZE = 6
 FLAG_EXTENSIONS = 0x01
-# src/kdp_protocol_table.inc: KDP_OP_END_FRAME.
+# src/kdp_protocol_table.inc: KDP_OP_END_FRAME, KDP_OP_FONT_FACE and its
+# generated field offsets; src/kdp_protocol.h: the sync bits and font id.
 END_FRAME_OPCODE = 0x00
+FONT_FACE_OPCODE = 0x84
+FONT_FACE_FONT_OFF = 0
+FONT_FACE_FLAGS_OFF = 1
+FONT_FACE_N_OFF = 5
+SYNC_OP_LENGTH = 7  # opcode + KDP_OP_FONT_FACE_PAYLOAD (6, with n=0)
+SYNC_FONT_ID = 0xFF
+FONT_FLAG_CHECKPOINT = 0x08
+FONT_FLAG_RESYNC = 0x10
+NON_PIN_FLAGS = FONT_FLAG_CHECKPOINT | FONT_FLAG_RESYNC
 
 # Every scenario whose whole frame is flag-clear (the encoder writes flags 0 and
 # the transport no longer stamps anything into the byte).
-CLEAR_STREAMS = ("shapes", "text_fallback", "multi_chunk", "progressive")
+CLEAR_STREAMS = ("shapes", "text_fallback", "multi_chunk", "progressive", "checkpoint")
 # The one corpus frame that declares the extension dialect: kdp_encode_extension
 # emits the flagged 1+n shape, and the frame header says so.
 FLAGGED_STREAMS = ("extension_skip",)
@@ -142,9 +158,9 @@ class CorpusShapesTests(unittest.TestCase):
                 self.assertEqual(version, KDP_VERSION, f"{path.name}: wire version")
                 self.assertEqual(reserved, 0, f"{path.name}: reserved byte")
                 self.assertEqual(
-                    flags & ~(FLAG_EXTENSIONS | 0x02 | 0x04),
+                    flags & ~FLAG_EXTENSIONS,
                     0,
-                    f"{path.name}: no undefined bits in the flags byte",
+                    f"{path.name}: bit 0 is the only legal flags bit",
                 )
 
     def test_chunk_index_and_count_describe_the_frame(self):
@@ -170,6 +186,16 @@ class CorpusShapesTests(unittest.TestCase):
 
 class ChunkFlagDialectTests(unittest.TestCase):
     """Bit 0 is the dialect, and only the flagged frame may assert it."""
+
+    def test_no_live_frame_carries_checkpoint_or_resync_header_bits(self):
+        for path in sorted(STREAMS.glob("*.kdp")):
+            for _v, _s, index, count, flags, _r, _p in parse_stream(path):
+                self.assertEqual(
+                    flags & NON_PIN_FLAGS,
+                    0,
+                    f"{path.name}: chunk {index}/{count} carries non-pin header bits "
+                    f"0x{flags:02x}; a conformant peer returns KDP_FRAME_BAD_FLAGS",
+                )
 
     def test_live_streams_are_flag_clear(self):
         for name in CLEAR_STREAMS:
@@ -202,6 +228,40 @@ class ChunkFlagDialectTests(unittest.TestCase):
                     expected,
                     f"drop_stale: seq {seq} chunk {index}/{count} flags 0x{flags:02x}",
                 )
+
+
+class RecoverySignalOpTests(unittest.TestCase):
+    """The checkpoint/resync signal is decoded op bytes, inside the frame CRC."""
+
+    def test_checkpoint_frame_carries_the_signal_as_an_op(self):
+        chunks = parse_stream(STREAMS / "checkpoint.kdp")
+        self.assertTrue(chunks)
+        frame = reassembled_frame(chunks)
+        payload = frame[CHUNK_HEADER_SIZE:]
+
+        # Header is dialect-clear: no CHECKPOINT/RESYNC bit anywhere on the wire.
+        for _v, _s, index, count, flags, _r, _p in chunks:
+            self.assertEqual(flags, 0, f"checkpoint: chunk {index}/{count} header flags")
+
+        # First op is the pin's FONT_FACE row, with the reserved sync font id,
+        # both sync bits set and no pinned font attribute bits. Offsets are the
+        # generated KDP_OP_FONT_FACE_*_OFF values.
+        self.assertEqual(payload[0], FONT_FACE_OPCODE, "checkpoint: first opcode")
+        self.assertEqual(payload[1 + FONT_FACE_FONT_OFF], SYNC_FONT_ID, "sync font id")
+        self.assertEqual(
+            payload[1 + FONT_FACE_FLAGS_OFF],
+            FONT_FLAG_CHECKPOINT | FONT_FLAG_RESYNC,
+            "checkpoint: sync bits in the FONT_FACE flags field",
+        )
+        self.assertEqual(payload[1 + FONT_FACE_N_OFF], 0, "empty font family")
+
+        # The 7 signal bytes are part of the CRC'd payload, not an out-of-band
+        # hint: dropping them changes the CRC a pin-conformant peer computes.
+        stored = frame[-2] | (frame[-1] << 8)
+        with_signal = crc16_ccitt_false(payload[:-3])
+        without_signal = crc16_ccitt_false(payload[SYNC_OP_LENGTH:-3])
+        self.assertEqual(stored, with_signal, "CRC covers the signal op")
+        self.assertNotEqual(stored, without_signal, "signal op is inside the CRC")
 
 
 class StoredCrcTests(unittest.TestCase):

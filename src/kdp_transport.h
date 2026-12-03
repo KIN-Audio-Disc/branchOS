@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * KDP frame transport: chunking, drop-stale, and checkpoint flags.
+ * KDP frame transport: chunking, drop-stale, and the frame dialect.
  *
  * Splits a completed display list into MTU-sized chunks and hands them out one
  * at a time, so the caller can pace them against whatever the link will accept
@@ -8,10 +8,11 @@
  *
  * The chunk header is six bytes (KDP.md §3.1): version, frame_seq,
  * chunk_index, chunk_count, flags, reserved. The flags byte carries the codec
- * DIALECT (bit 0, KDP_FLAG_EXTENSIONS), never FINAL: a frame is complete when
- * chunk_index + 1 == chunk_count. CHECKPOINT / RESYNC ride bits 1-2 on every
- * chunk of a checkpoint frame (the stream decides which frames are checkpoints);
- * they are this template's scheduling, not pin flags (decision D3).
+ * DIALECT (bit 0, KDP_FLAG_EXTENSIONS), never FINAL and never a scheduling
+ * bitfield: a frame is complete when chunk_index + 1 == chunk_count. CHECKPOINT
+ * / RESYNC are a FONT_FACE op inside the frame payload (src/kdp_protocol.h),
+ * so the transport copies no other flag onto the wire: the pin's frame reader
+ * refuses bits 1-2 with KDP_FRAME_BAD_FLAGS before it decodes an op.
  *
  * Why drop-stale
  * --------------
@@ -56,9 +57,9 @@ typedef struct {
     uint8_t frame_seq;
     uint8_t chunk_index;
     uint8_t chunk_count;
-    /* The frame header's flags byte (the codec dialect plus this template's
-     * scheduling bits). Live frames pass 0; checkpoints pass CHECKPOINT /
-     * RESYNC pending D3. It is not a FINAL set. */
+    /* The frame header's flags byte: codec dialect only. The transport masks
+     * the submit argument with KDP_FLAG_EXTENSIONS; it is not a FINAL set and
+     * carries no checkpoint/resync scheduling. */
     uint8_t flags;
     bool active;
 
@@ -90,11 +91,10 @@ void kdp_transport_init(kdp_transport_t *transport, uint16_t payload_capacity);
 /*
  * Offer a completed display list.
  *
- * `flags` is the frame header's flags byte, written verbatim into every chunk:
- * normally 0 for a live frame, or KDP_CHUNK_FLAG_CHECKPOINT (optionally OR'd
- * with KDP_CHUNK_FLAG_RESYNC) for a checkpoint frame. Bit 0 is the codec
- * DIALECT; there is no FINAL bit, and completeness is chunk_index + 1 ==
- * chunk_count.
+ * `flags` is the frame header's dialect byte: 0 for a flag-clear frame, or
+ * KDP_FLAG_EXTENSIONS when the frame's own ops declare the extension walk.
+ * Bits other than bit 0 are masked off here, never stamped on the wire; there
+ * is no FINAL bit, and completeness is chunk_index + 1 == chunk_count.
  *
  * Returns true if the frame was accepted. A frame is rejected when it is empty
  * or would need more than KDP_MAX_CHUNKS_PER_FRAME chunks; rejection leaves any

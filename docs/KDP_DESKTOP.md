@@ -51,7 +51,8 @@ const char *kdp_decode_op_name(uint8_t opcode);
   by guessing at its first byte.
 - **Chunk header** — six bytes from `kdp_chunk_header_t`: `version` must equal
   `KDP_VERSION` (from the pin), `frame_seq`, `chunk_index`, `chunk_count`,
-  `flags` (dialect bit + CHECKPOINT/RESYNC scheduling bits) and `reserved`.
+  `flags` (dialect bit only — CHECKPOINT/RESYNC are bits in the first
+  `FONT_FACE` op's `u8 flags` field, not header bits) and `reserved`.
   A structurally invalid header is `KDP_EVENT_BAD_INPUT`.
 - **Integrity** — END_FRAME carries CRC-16/CCITT-FALSE over the bytes after
   the header up to (not including) the END_FRAME opcode. A frame is decoded

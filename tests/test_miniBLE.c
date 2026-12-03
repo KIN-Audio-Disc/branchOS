@@ -2180,8 +2180,18 @@ static void test_uplink_char_write_dispatch(void) {
     uint8_t scratch[MINI_BLE_MTU_MAX];
     size_t n = 0;
     ASSERT(kdp_stream_next_chunk(scratch, sizeof(scratch), &n));
-    ASSERT((scratch[4] & (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
-    ASSERT((scratch[4] & (uint8_t)KDP_CHUNK_FLAG_RESYNC) != 0U);
+    /* The answer is a decoded op, not a header bit: the pin would refuse a
+     * frame carrying CHECKPOINT/RESYNC in byte 4 before decoding any op. */
+    ASSERT_EQ(scratch[4], 0U);
+    ASSERT(n > (size_t)KDP_CHUNK_HEADER_SIZE);
+    ASSERT_EQ(scratch[KDP_CHUNK_HEADER_SIZE], (uint8_t)KDP_OP_FONT_FACE);
+    ASSERT_EQ(scratch[KDP_CHUNK_HEADER_SIZE + 1U + KDP_OP_FONT_FACE_FONT_OFF],
+              (uint8_t)KDP_SYNC_FONT_ID);
+    ASSERT_EQ(scratch[KDP_CHUNK_HEADER_SIZE + 1U + KDP_OP_FONT_FACE_FLAGS_OFF],
+              (uint8_t)(KDP_FONT_FLAG_CHECKPOINT | KDP_FONT_FLAG_RESYNC));
+    ASSERT((kdp_sync_flags_from_payload(scratch + KDP_CHUNK_HEADER_SIZE,
+                                        n - (size_t)KDP_CHUNK_HEADER_SIZE) &
+            (uint8_t)KDP_FONT_FLAG_RESYNC) != 0U);
 }
 
 /* ========== MAIN ========== */

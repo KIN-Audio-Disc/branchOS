@@ -7,9 +7,10 @@
  * into the next one, and that a malformed frame cannot disturb a good one.
  *
  * Ported to the KDP wire (docs/KDP.md §3.1): the chunk header is six bytes
- * (version, frame_seq, chunk_index, chunk_count, flags, reserved), submit()
- * takes a KDP_CHUNK_FLAG_* set that rides every chunk of the frame, and a
- * checkpoint frame stamps CHECKPOINT on every one of its chunks.
+ * (version, frame_seq, chunk_index, chunk_count, flags, reserved). The flags
+ * byte is the codec dialect only; submit() masks away anything else so a
+ * scheduling bit can never reach a pin that refuses it. CHECKPOINT/RESYNC are
+ * op bytes in the payload, which the transport copies verbatim.
  */
 #include <assert.h>
 #include <stdio.h>
@@ -304,12 +305,13 @@ static void test_abort_counts_a_drop_and_clears_the_frame(void) {
 }
 
 /*
- * The v2 recovery contract (KDP.md §3.1): the flags byte passed to submit
- * rides every chunk of the frame, so a checkpoint frame is recognisable from
- * its first chunk and a client can start applying it before it has fully
- * arrived. A live frame must never carry the checkpoint flag.
+ * The flags byte is the CODEC's dialect and nothing else. Even a caller that
+ * passes the old scheduling bits must not put them on the wire: the pin's
+ * frame reader returns KDP_FRAME_BAD_FLAGS before decoding a single op. The
+ * recovery signal is op bytes in the payload, which ride every chunk by the
+ * ordinary payload copy; completeness is chunk_index + 1 == chunk_count.
  */
-static void test_checkpoint_flags_propagate_to_every_chunk(void) {
+static void test_header_flags_are_dialect_only(void) {
     kdp_transport_t transport;
     uint8_t frame[100];
     uint8_t chunk[CHUNK_BUFFER];
@@ -320,39 +322,37 @@ static void test_checkpoint_flags_propagate_to_every_chunk(void) {
     fill(frame, sizeof frame, 0x40U);
     kdp_transport_init(&transport, 30U); /* -> 4 chunks */
 
-    /* A live frame carries no checkpoint flag on any chunk. */
+    /* A live frame is dialect-clear on every chunk. */
     assert(kdp_transport_submit(&transport, frame, sizeof frame, 0U));
     while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
-        assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) == 0U);
+        assert(chunk[4] == 0U);
         chunks_seen++;
     }
     assert(chunks_seen == 4U);
 
-    /* A checkpoint frame stamps CHECKPOINT on every chunk, including the
-     * last one; completeness is chunk_index + 1 == chunk_count, never a bit. */
+    /* The legacy CHECKPOINT|RESYNC bits are masked at submit: a checkpoint's
+     * op bytes are still copied intact, but no non-pin bit reaches byte 4. */
     chunks_seen = 0U;
     seen_final = false;
-    assert(kdp_transport_submit(&transport, frame, sizeof frame, KDP_CHUNK_FLAG_CHECKPOINT));
+    assert(kdp_transport_submit(&transport, frame, sizeof frame,
+                                (uint8_t)(KDP_FONT_FLAG_CHECKPOINT | KDP_FONT_FLAG_RESYNC)));
     while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
-        assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
-        assert((chunk[4] & KDP_CHUNK_FLAG_RESYNC) == 0U);
+        assert(chunk[4] == 0U);
         if (chunk[2] + 1U == chunk[3]) {
             seen_final = true;
-            assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U); /* rides the last chunk */
         }
         chunks_seen++;
     }
     assert(chunks_seen == 4U);
     assert(seen_final);
 
-    /* RESYNC may be OR'd in alongside CHECKPOINT; it must ride every chunk. */
+    /* Bit 0 genuinely belongs to the codec: a frame using the extension walk
+     * declares it on every chunk, including the last one. */
     chunks_seen = 0U;
     seen_final = false;
-    assert(kdp_transport_submit(&transport, frame, sizeof frame,
-                                (uint8_t)(KDP_CHUNK_FLAG_CHECKPOINT | KDP_CHUNK_FLAG_RESYNC)));
+    assert(kdp_transport_submit(&transport, frame, sizeof frame, (uint8_t)KDP_FLAG_EXTENSIONS));
     while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
-        assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
-        assert((chunk[4] & KDP_CHUNK_FLAG_RESYNC) != 0U);
+        assert(chunk[4] == (uint8_t)KDP_FLAG_EXTENSIONS);
         if (chunk[2] + 1U == chunk[3]) {
             seen_final = true;
         }
@@ -374,7 +374,7 @@ int main(void) {
     test_undersized_buffer_never_splits_a_frame();
     test_short_tail_fits_a_small_buffer();
     test_abort_counts_a_drop_and_clears_the_frame();
-    test_checkpoint_flags_propagate_to_every_chunk();
+    test_header_flags_are_dialect_only();
     printf("kdp_transport: all tests passed\n");
     return 0;
 }

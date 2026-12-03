@@ -137,6 +137,30 @@ static int build_progressive(scenario_t *s) {
     return 0;
 }
 
+/*
+ * The recovery signal lives in an op, not in the chunk header. This fixture
+ * is the wire shape the device emits for a CHECKPOINT|RESYNC answer: the
+ * reserved FONT_FACE op first, then ordinary ops, then END_FRAME. Its header
+ * flags stay 0, so the signal bytes are inside the payload-only CRC.
+ */
+static int build_checkpoint(scenario_t *s) {
+    kdp_encoder_t enc;
+    const uint8_t sync_flags =
+        (uint8_t)(KDP_FONT_FLAG_CHECKPOINT | KDP_FONT_FLAG_RESYNC);
+
+    kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    kdp_encode_font_face(&enc, KDP_SYNC_FONT_ID, sync_flags, 0U, KDP_FONT_FALLBACK_SYSTEM, "",
+                         0U);
+    kdp_encode_clear(&enc, kdp_rgb565(0x10, 0x20, 0x30));
+    kdp_encode_rect(&enc, 12, 12, 100, 100, kdp_rgb565(0xFF, 0x00, 0x80));
+    kdp_encode_end_frame(&enc);
+    if (!kdp_encoder_ok(&enc)) {
+        return 1;
+    }
+    s->frame_length = kdp_encoder_length(&enc);
+    return 0;
+}
+
 static int build_extension_skip(scenario_t *s, uint8_t frame_seq) {
     kdp_encoder_t enc;
     static const uint8_t ext_payload[] = {0xDE, 0xAD, 0xBE, 0xEF};
@@ -275,20 +299,21 @@ int main(int argc, char **argv) {
         out_root = argv[1];
     }
 
-    static scenario_t scenarios[5];
+    static scenario_t scenarios[6];
     size_t scenario_count = 0;
 
     if (build_shapes(&scenarios[0]) || build_text_fallback(&scenarios[1]) ||
         build_multi_chunk(&scenarios[2]) || build_progressive(&scenarios[3]) ||
+        build_checkpoint(&scenarios[4]) ||
         /* A fresh transport stamps seq 1 into the first frame it submits, so
          * extension_skip's own stream carries it at seq 1. */
-        build_extension_skip(&scenarios[4], 1U)) {
+        build_extension_skip(&scenarios[5], 1U)) {
         fprintf(stderr, "scenario encode failed\n");
         return 1;
     }
-    scenario_count = 5;
-    static const char *scenario_names[5] = {"shapes", "text_fallback", "multi_chunk",
-                                            "progressive", "extension_skip"};
+    scenario_count = 6;
+    static const char *scenario_names[6] = {"shapes",          "text_fallback", "multi_chunk",
+                                            "progressive",    "checkpoint",    "extension_skip"};
     for (size_t i = 0; i < scenario_count; i++) {
         scenarios[i].name = scenario_names[i];
     }

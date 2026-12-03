@@ -54,6 +54,18 @@ static void frame_without_draining(uint16_t colour) {
     }
 }
 
+/* The recovery signal is the first op of a checkpoint frame's payload. Only
+ * chunk 0 carries it; later chunks of the same frame inherit the decision in
+ * a receiver. This helper keeps the tests on the wire, not on a header bit. */
+static bool chunk_is_checkpoint(const uint8_t *chunk, size_t length) {
+    if (length <= (size_t)KDP_CHUNK_HEADER_SIZE) {
+        return false;
+    }
+    return (kdp_sync_flags_from_payload(chunk + KDP_CHUNK_HEADER_SIZE,
+                                        length - (size_t)KDP_CHUNK_HEADER_SIZE) &
+            (uint8_t)KDP_FONT_FLAG_CHECKPOINT) != 0U;
+}
+
 static void drain_all(void) {
     uint8_t chunk[KDP_CHUNK_HEADER_SIZE + 256];
     size_t length = 0U;
@@ -129,7 +141,7 @@ static void test_history_keeps_recording_while_nobody_drains(void) {
     bool saw_checkpoint = false;
     while (kdp_stream_pending()) {
         assert(kdp_stream_next_chunk(chunk, sizeof(chunk), &length));
-        if ((chunk[4] & (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT) != 0U) {
+        if (chunk_is_checkpoint(chunk, length)) {
             saw_checkpoint = true;
             checkpoint_bytes += length - (size_t)KDP_CHUNK_HEADER_SIZE;
         }
@@ -166,7 +178,8 @@ static void test_a_draining_checkpoint_is_still_protected(void) {
     size_t length = 0U;
     assert(kdp_stream_pending());
     assert(kdp_stream_next_chunk(chunk, sizeof(chunk), &length));
-    assert((chunk[4] & (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
+    assert(chunk_is_checkpoint(chunk, length));
+    const uint8_t checkpoint_seq = chunk[1];
 
     const uint32_t before = kdp_stream_frames_dropped_for_checkpoint();
     const uint32_t abandoned_before = kdp_stream_frames_abandoned_undrained();
@@ -177,13 +190,16 @@ static void test_a_draining_checkpoint_is_still_protected(void) {
     assert(kdp_stream_frames_dropped_for_checkpoint() == before + 1U);
     assert(kdp_stream_frames_abandoned_undrained() == abandoned_before);
 
-    /* The rest of the checkpoint is still there, intact. */
-    bool still_checkpoint = false;
+    /* The rest of the checkpoint is still there, intact. The signal op was
+     * in chunk 0 (already consumed), so continuity is proved by the frame's
+     * own seq, in-order indexes and dialect-clear header bytes. */
+    bool still_checkpoint = kdp_stream_pending();
+    uint8_t expected_index = 1U;
     while (kdp_stream_pending()) {
         assert(kdp_stream_next_chunk(chunk, sizeof(chunk), &length));
-        if ((chunk[4] & (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT) != 0U) {
-            still_checkpoint = true;
-        }
+        still_checkpoint = still_checkpoint && chunk[1] == checkpoint_seq &&
+                           chunk[2] == expected_index && chunk[4] == 0U;
+        expected_index++;
     }
     assert(still_checkpoint);
 }
@@ -210,7 +226,7 @@ static void test_a_checkpoint_follows_the_resumed_drain(void) {
     for (int i = 0; i < 40 && !saw_checkpoint; ++i) {
         while (kdp_stream_pending()) {
             assert(kdp_stream_next_chunk(chunk, sizeof(chunk), &length));
-            if ((chunk[4] & (uint8_t)KDP_CHUNK_FLAG_CHECKPOINT) != 0U) {
+            if (chunk_is_checkpoint(chunk, length)) {
                 saw_checkpoint = true;
             }
         }

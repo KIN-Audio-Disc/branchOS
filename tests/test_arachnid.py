@@ -243,8 +243,29 @@ class BridgeProtocolTests(unittest.TestCase):
         self.assertEqual(kdp_ble_bridge.decode_msg(b""), (None, None, 0))
 
 
-def build_frame_payload(ops=b"\x10\x20\x30"):
-    """A frame body the way the device encoder builds one: ops, END_FRAME, CRC."""
+def sync_op(flags=0):
+    """The reserved FONT_FACE op that carries CHECKPOINT/RESYNC in a payload."""
+    return bytes(
+        [
+            ble_probe.KDP_OP_FONT_FACE,
+            ble_probe.KDP_SYNC_FONT_ID,
+            flags,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]
+    )
+
+
+def build_frame_payload(ops=b"\x10\x20\x30", sync_flags=0):
+    """A frame body the way the device encoder builds one: ops, END_FRAME, CRC.
+
+    A recovery frame opens with the sync op so its signal is inside the CRC.
+    """
+    if sync_flags:
+        ops = sync_op(sync_flags) + ops
     crc = ble_probe.crc16_arc(ops)
     return ops + bytes([ble_probe.KDP_OP_END_FRAME, crc & 0xFF, (crc >> 8) & 0xFF])
 
@@ -252,8 +273,7 @@ def build_frame_payload(ops=b"\x10\x20\x30"):
 def chunkify(payload, seq, flags=0, per_chunk=4, version=None):
     """Split a frame payload into chunks exactly as kdp_transport does.
 
-    The last chunk is NOT stamped with anything: the chunk header's flags byte
-    is the codec dialect (bit 0) plus the template's checkpoint bits, so
+    The chunk header's flags byte is the codec dialect (bit 0) only:
     completeness is chunk_index + 1 == chunk_count and nothing else.
     """
     version = ble_probe.KDP_VERSION if version is None else version
@@ -266,10 +286,13 @@ def chunkify(payload, seq, flags=0, per_chunk=4, version=None):
     return chunks
 
 
-def feed_frame(audit, seq, flags=0, ops=b"\x10\x20\x30", per_chunk=4, drop_index=None):
+def feed_frame(
+    audit, seq, flags=0, ops=b"\x10\x20\x30", per_chunk=4, drop_index=None, sync_flags=0
+):
     """Push one whole frame through the audit; drop_index omits a chunk."""
     last = None
-    for index, chunk in enumerate(chunkify(build_frame_payload(ops), seq, flags, per_chunk)):
+    payload = build_frame_payload(ops, sync_flags)
+    for index, chunk in enumerate(chunkify(payload, seq, flags, per_chunk)):
         if index == drop_index:
             continue
         last = audit.feed(chunk, now=0.0)
@@ -364,7 +387,7 @@ class ChunkAuditTests(unittest.TestCase):
         # one as "old" throws away the frame that would unstick the mirror.
         audit = ble_probe.ChunkAudit()
         feed_frame(audit, seq=200)
-        event = feed_frame(audit, seq=3, flags=ble_probe.KDP_CHUNK_FLAG_CHECKPOINT)
+        event = feed_frame(audit, seq=3, sync_flags=ble_probe.FONT_FLAG_CHECKPOINT)
         self.assertEqual(event, "checkpoint")
         self.assertEqual(audit.checkpoints, 1)
         self.assertEqual(audit.stale_dropped, 0)

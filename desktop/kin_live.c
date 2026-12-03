@@ -116,8 +116,8 @@ static void *socket_thread(void *arg) {
             uint8_t chunk[KIN_LIVE_MAX_CHUNK];
             if (read_exact(live->sock_fd, chunk, chunk_len) != 0) break;
 
-            /* Parse the 6-byte KDP header (version=KDP_VERSION, frame_seq, chunk_index,
-             * chunk_count, flags FINAL/CHECKPOINT/RESYNC, reserved) and
+            /* Parse the 6-byte KDP header (version=KDP_VERSION, frame_seq,
+             * chunk_index, chunk_count, dialect-only flags, reserved) and
              * reject version-mismatch or structurally invalid chunks cleanly
              * before they reach the client's reassembly. The payload bytes
              * were already consumed, so the stream stays in sync. */

@@ -190,11 +190,29 @@ typedef enum {
 #define KDP_LOD_FULL 1U
 #define KDP_LOD_MAX 3U
 
-/* Font flags for KDP_OP_FONT_FACE. */
+/* Font flags for KDP_OP_FONT_FACE. Bits 0-2 are the pin's face attributes. */
 #define KDP_FONT_FLAG_ITALIC 0x01U
 #define KDP_FONT_FLAG_MONOSPACE 0x02U
 /* The device is streaming a glyph atlas for this face; prefer it once committed. */
 #define KDP_FONT_FLAG_HAS_ATLAS 0x04U
+
+/*
+ * Recovery signal, carried in the pin's KDP_OP_FONT_FACE `flags` field (not in
+ * the chunk header). A checkpoint frame starts with one FONT_FACE op whose
+ * font id is KDP_SYNC_FONT_ID, empty family, and these flag bits; it is the
+ * first op in the payload, before END_FRAME and inside the CRC. The client
+ * consumes the op and does not register it as a real font. Bits 0-2 keep their
+ * pin meanings, so this re-means no pinned bit. There is no new opcode: the
+ * generated table still projects only the pin's rows. FONT_FACE is 0x84, i.e.
+ * CORE, and the pin's `op_layout` says a core opcode is fixed-walk in BOTH
+ * dialects, so the same seven bytes parse identically with flags bit 0 clear
+ * or set (third_party/kin-engines/kdp/ops/ops.json).
+ */
+#define KDP_FONT_FLAG_CHECKPOINT 0x08U
+#define KDP_FONT_FLAG_RESYNC 0x10U
+#define KDP_FONT_FLAG_SYNC_MASK (KDP_FONT_FLAG_CHECKPOINT | KDP_FONT_FLAG_RESYNC)
+/* Reserved font id: no real face may claim this slot. */
+#define KDP_SYNC_FONT_ID 0xFFU
 
 /* Terminates a font fallback chain: resolve against the client's system face. */
 #define KDP_FONT_FALLBACK_SYSTEM 0xFFU
@@ -238,9 +256,11 @@ typedef struct {
  *                frame before the transport sends any of it.
  *   flags        the frame's DIALECT byte. Bit 0 is KDP_FLAG_EXTENSIONS (the
  *                pin's own), and it selects the opcode walk and the CRC start
- *                (KDP_CRC_OFFSET); bits 1-2 are this template's CHECKPOINT /
- *                RESYNC scheduling, not pin flags. There is no FINAL bit:
- *                completeness is chunk_index + 1 == chunk_count.
+ *                (KDP_CRC_OFFSET). Nothing else is legal here; the pin's frame
+ *                reader refuses any other bit (KDP_FRAME_BAD_FLAGS). There is
+ *                no FINAL bit: completeness is chunk_index + 1 == chunk_count.
+ *                CHECKPOINT/RESYNC ride the FONT_FACE op defined above, inside
+ *                the frame payload and its CRC.
  *   reserved     = 0.
  *
  * `frame := header(6) op* END_FRAME(u16 crc16)` - the same six fields the frame
@@ -249,16 +269,11 @@ typedef struct {
  * "everything after the six-byte header" - decidable, and what
  * tests/vectors/kdp_v4_core.hex pins byte-for-byte), and the transport rewrites
  * chunk_index/chunk_count only as it slices: the byte at out[4] is the frame's
- * dialect byte (bit 0) plus this template's CHECKPOINT/RESYNC scheduling bits
- * (bits 1-2, decision D3 - not pin flags), and completeness is stated by
+ * dialect byte (bit 0 only), and completeness is stated by
  * chunk_index + 1 == chunk_count, never by a flag. kdp_stream.c therefore
  * submits the ops after the encoded header, not the header twice.
  */
 #define KDP_CHUNK_HEADER_SIZE 6U
-/* A resync frame: replays the last KDP_CHECKPOINT_DEPTH frames + the current. */
-#define KDP_CHUNK_FLAG_CHECKPOINT 0x02U
-/* A checkpoint sent in answer to a client RESYNC_REQUEST (or on connect). */
-#define KDP_CHUNK_FLAG_RESYNC 0x04U
 
 typedef struct {
     uint8_t version;
@@ -268,6 +283,22 @@ typedef struct {
     uint8_t flags;
     uint8_t reserved;
 } kdp_chunk_header_t;
+
+/*
+ * Read the recovery signal from the FIRST op of a reassembled frame payload.
+ * The producer puts it there, so the first chunk already carries the decision
+ * while the rest of a checkpoint may still be in flight. A non-signal op, a
+ * real font face, or a short payload reads as 0. Both dialect walks agree on
+ * where a core op's fields are, so no header flags argument is needed.
+ */
+static inline uint8_t kdp_sync_flags_from_payload(const uint8_t *ops, size_t length) {
+    if (ops == NULL || length <= (size_t)KDP_OP_FONT_FACE_FLAGS_OFF + 1U ||
+        ops[0] != (uint8_t)KDP_OP_FONT_FACE ||
+        ops[1U + (size_t)KDP_OP_FONT_FACE_FONT_OFF] != (uint8_t)KDP_SYNC_FONT_ID) {
+        return 0U;
+    }
+    return ops[1U + (size_t)KDP_OP_FONT_FACE_FLAGS_OFF] & (uint8_t)KDP_FONT_FLAG_SYNC_MASK;
+}
 
 /* chunk_count is a u8, so this bounds a single frame. */
 #define KDP_MAX_CHUNKS_PER_FRAME 255U

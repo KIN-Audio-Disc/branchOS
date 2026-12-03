@@ -29,6 +29,18 @@
 
 #define TEST_MTU 247U
 
+/* CHECKPOINT/RESYNC are a FONT_FACE op at the start of the payload, inside the
+ * CRC - not header bits. The signal op is in chunk 0, so one chunk is enough
+ * to identify the frame while the rest of it is still draining. */
+static bool chunk_is_checkpoint(const uint8_t *chunk, size_t length) {
+    if (length <= (size_t)KDP_CHUNK_HEADER_SIZE) {
+        return false;
+    }
+    return (kdp_sync_flags_from_payload(chunk + KDP_CHUNK_HEADER_SIZE,
+                                        length - (size_t)KDP_CHUNK_HEADER_SIZE) &
+            (uint8_t)KDP_FONT_FLAG_CHECKPOINT) != 0U;
+}
+
 static void encode_frame(void) {
     kdp_encoder_t *encoder = kdp_stream_encoder();
     assert(encoder != NULL);
@@ -85,7 +97,7 @@ int main(void) {
     while (kdp_stream_pending()) {
         assert(kdp_stream_next_chunk(chunk, sizeof(chunk), &length));
         assert(length >= KDP_CHUNK_HEADER_SIZE);
-        if ((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U) {
+        if (chunk_is_checkpoint(chunk, length)) {
             saw_checkpoint = true;
         }
     }

@@ -10,7 +10,11 @@ static void begin_frame(kdp_transport_t *transport, const uint8_t *frame, size_t
     transport->offset = 0U;
     transport->chunk_index = 0U;
     transport->chunk_count = (uint8_t)chunks;
-    transport->flags = flags;
+    /* The header byte is the CODEC's dialect, nothing else. Mask even a
+     * caller that still passes a scheduling bit: a peer that accepts only
+     * KDP_FLAG_EXTENSIONS rejects every frame whose flags byte carries 0x02 or
+     * 0x04 before it reaches the op carrying that signal. */
+    transport->flags = (uint8_t)(flags & (uint8_t)KDP_FLAG_EXTENSIONS);
     transport->active = true;
     transport->frame_seq++;
 }
@@ -109,8 +113,8 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
      * selects both the opcode walk and the CRC start from it
      * (KDP_CRC_OFFSET(flags)). It is never a completeness bit - which chunk is
      * last is stated by chunk_index + 1 == chunk_count, and the header defines
-     * no FINAL flag at all. Bits 1-2 are this template's CHECKPOINT/RESYNC
-     * scheduling (decision D3), not pin flags. */
+     * no FINAL flag at all. No other bit may be set: CHECKPOINT/RESYNC are a
+     * FONT_FACE op in the payload, inside this frame's CRC. */
     out[0] = (uint8_t)KDP_VERSION;
     out[1] = transport->frame_seq;
     out[2] = transport->chunk_index;

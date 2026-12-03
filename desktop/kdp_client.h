@@ -185,7 +185,8 @@ typedef struct {
     int last_completed_seq; /* -1 = none yet; rejects stale FINAL chunks */
     uint8_t next_chunk_index;
     uint8_t chunk_count;
-    uint8_t pending_flags;  /* OR of the flags of every chunk of the frame */
+    uint8_t frame_sync_flags; /* CHECKPOINT/RESYNC op bits seen for this frame;
+                               * the chunk header's flags are dialect-only */
     bool frame_pending;
     bool frame_gapped;
 
@@ -202,7 +203,8 @@ typedef struct {
      * CRC-valid frame payloads, oldest first in accessor order. */
     uint8_t history[KDP_CHECKPOINT_DEPTH][KDP_MAX_FRAME_BYTES];
     uint8_t history_seq[KDP_CHECKPOINT_DEPTH];
-    uint8_t history_flags[KDP_CHECKPOINT_DEPTH];
+    uint8_t history_flags[KDP_CHECKPOINT_DEPTH]; /* op-level sync bits, not the
+                                                  * chunk header's dialect byte */
     size_t history_len[KDP_CHECKPOINT_DEPTH];
     uint8_t history_head;  /* next slot to write */
     uint8_t history_count; /* entries held */
@@ -260,8 +262,9 @@ void kdp_client_init(kdp_client_t *client);
 
 /*
  * Feed one transport chunk: [u8 version][u8 frame_seq][u8 chunk_index]
- * [u8 chunk_count][u8 flags b0=FINAL b1=CHECKPOINT b2=RESYNC][u8 reserved]
- * followed by payload bytes (docs/KDP.md §3.1). Reassembly follows the
+ * [u8 chunk_count][u8 flags b0=DIALECT][u8 reserved]
+ * followed by payload bytes (docs/KDP.md §3.1). The recovery signal is a
+ * FONT_FACE op in the payload, not a header bit. Reassembly follows the
  * v1 drop-stale rule: a chunk whose seq differs from the partial frame in
  * hand discards that partial frame. When the FINAL chunk of a frame arrives
  * the frame is decoded (length table + END_FRAME CRC-16) and, if valid,
@@ -274,8 +277,8 @@ void kdp_client_init(kdp_client_t *client);
 kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
                                         size_t length);
 
-/* Decode a raw frame payload directly (no transport framing). Treated as a
- * live frame (a CHECKPOINT needs the header flags). */
+/* Decode a raw frame payload directly (no transport framing). A CHECKPOINT
+ * is recognised from its leading sync op, not from header flags. */
 kdp_event_t kdp_client_feed_frame(kdp_client_t *client, const uint8_t *frame,
                                         size_t length);
 

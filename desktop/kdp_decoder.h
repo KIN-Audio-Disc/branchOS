@@ -108,9 +108,8 @@ static inline bool kdp_decode_op_payload_length(uint8_t opcode, const uint8_t *p
  *     of its own and has no flags byte to read.
  *   * src/kdp_transport.c no longer ORs a FINAL bit into the chunk header's
  *     flags byte. That byte is the codec's DIALECT (bit 0 = KDP_FLAG_EXTENSIONS)
- *     plus this template's CHECKPOINT/RESYNC scheduling (bits 1-2), and it is
- *     never a completeness bit: a frame is complete when
- *     chunk_index + 1 == chunk_count.
+ *     only; CHECKPOINT/RESYNC are a FONT_FACE op in the payload (inside the
+ *     CRC), and a frame is complete when chunk_index + 1 == chunk_count.
  *   * Every live op this device emits is a KNOWN row of the pinned table, so
  *     clear is the correct live dialect, not a mask over a mismatch.
  *

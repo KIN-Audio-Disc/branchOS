@@ -237,7 +237,21 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
     const uint8_t count = chunk[3];
     const uint8_t flags = chunk[4];
     const uint8_t reserved = chunk[5];
-    const bool is_checkpoint = (flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U;
+    /* The recovery signal is an op at the start of a checkpoint payload.
+     * Only chunk 0 carries it; subsequent chunks of that frame inherit the
+     * decision from the reassembly state (no scheduling bits on the wire).
+     * A changed seq always starts a new decision: frame_seq wraps at 256, so
+     * an unfinished checkpoint from an earlier lap must not claim a live frame
+     * that happens to reuse the number. */
+    const bool signal_now = (kdp_sync_flags_from_payload(chunk + KDP_CHUNK_HEADER_SIZE,
+                                                         length - (size_t)KDP_CHUNK_HEADER_SIZE) &
+                             (uint8_t)KDP_FONT_FLAG_CHECKPOINT) != 0U;
+    const bool new_frame = !g_frame_active || seq != g_active_seq;
+    if (new_frame) {
+        g_checkpoint_active = false;
+    }
+    const bool is_checkpoint =
+        signal_now || (!new_frame && g_checkpoint_active && seq == g_checkpoint_seq);
     const size_t payload_len = length - KDP_CHUNK_HEADER_SIZE;
     size_t expected_count;
     size_t offset;
@@ -246,6 +260,11 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
     if (version != (uint8_t)KDP_VERSION || reserved != 0U) {
         fprintf(stderr, "[kdp_race] bad header version=%u reserved=%u (seq %u)\n",
                 (unsigned)version, (unsigned)reserved, (unsigned)seq);
+        g_failures++;
+    }
+    if ((flags & (uint8_t)~KDP_FLAG_EXTENSIONS) != 0U) {
+        fprintf(stderr, "[kdp_race] non-dialect header flags 0x%02x (seq %u)\n", (unsigned)flags,
+                (unsigned)seq);
         g_failures++;
     }
 
@@ -263,7 +282,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
      * 1. Frame tracking.  The consumer may join mid-frame (the transport has
      * no handshake), so a new or changed seq starts at the index we actually
      * see; within a frame, indexes must arrive strictly in order. */
-    if (!g_frame_active || seq != g_active_seq) {
+    if (new_frame) {
         g_active_seq = seq;
         g_frame_active = true;
         g_next_index = index;

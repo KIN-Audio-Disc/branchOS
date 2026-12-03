@@ -937,6 +937,26 @@ static void handle_resource_evict(kdp_client_t *client, const kdp_cmd_t *cmd) {
     client->resources[cmd->res].in_use = false;
 }
 
+/* The CHECKPOINT/RESYNC bits ride a real FONT_FACE op (src/kdp_protocol.h).
+ * A client renders that op as a no-op; only the recovery path consumes it. */
+static bool is_sync_font_face(const kdp_cmd_t *cmd) {
+    return cmd->opcode == (uint8_t)KDP_OP_FONT_FACE &&
+           cmd->font == (uint8_t)KDP_SYNC_FONT_ID &&
+           (cmd->flags & (uint8_t)KDP_FONT_FLAG_SYNC_MASK) != 0U;
+}
+
+static uint8_t decoded_sync_flags(const kdp_client_t *client) {
+    uint8_t flags = 0U;
+
+    for (size_t i = 0U; i < client->last_decode.op_count; ++i) {
+        const kdp_cmd_t *cmd = &client->cmds[i];
+        if (is_sync_font_face(cmd)) {
+            flags |= cmd->flags & (uint8_t)KDP_FONT_FLAG_SYNC_MASK;
+        }
+    }
+    return flags;
+}
+
 static void handle_font_face(kdp_client_t *client, const kdp_cmd_t *cmd) {
     for (size_t i = 0U; i < KDP_MAX_FONTS; i++) {
         kdp_font_t *face = &client->fonts[i];
@@ -1063,7 +1083,9 @@ static void render_cmds(kdp_client_t *client, size_t ncmds) {
             handle_resource_evict(client, cmd);
             break;
         case KDP_OP_FONT_FACE:
-            handle_font_face(client, cmd);
+            if (!is_sync_font_face(cmd)) {
+                handle_font_face(client, cmd);
+            }
             break;
         case KDP_OP_END_FRAME:
             break; /* no-op; a checkpoint concatenates frames' ops */
@@ -1154,7 +1176,7 @@ static kdp_event_t present_frame(kdp_client_t *client, bool checkpoint) {
 /* Public API: feed                                                    */
 /* ------------------------------------------------------------------ */
 
-static kdp_event_t finish_frame(kdp_client_t *client, uint8_t seq, uint8_t flags) {
+static kdp_event_t finish_frame(kdp_client_t *client, uint8_t seq) {
     client->frame_pending = false;
 
     /* Whole-frame gap: the seq jumped over at least one completed frame
@@ -1200,10 +1222,14 @@ static kdp_event_t finish_frame(kdp_client_t *client, uint8_t seq, uint8_t flags
         return KDP_EVENT_FRAME_DECODE_ERR;
     }
 
-    /* Complete, CRC-valid frame: retain it for recovery/verification. */
-    history_push(client, client->frame_buffer, client->frame_length, seq, flags);
+    /* Complete, CRC-valid frame: retain it for recovery/verification. The
+     * flags kept with it are the op-level recovery bits, recovered from the
+     * decoded frame, so a replay can still tell an absolute frame from a live
+     * one. The chunk header's flags byte is dialect-only. */
+    const uint8_t sync_flags = decoded_sync_flags(client);
+    history_push(client, client->frame_buffer, client->frame_length, seq, sync_flags);
 
-    bool checkpoint = (flags & KDP_CHUNK_FLAG_CHECKPOINT) != 0U;
+    bool checkpoint = (sync_flags & KDP_FONT_FLAG_CHECKPOINT) != 0U;
     if (checkpoint) {
         client->synced = true;
         client->resync_pending = false;
@@ -1267,9 +1293,18 @@ kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
      * away the very frame that would put the two back in step, and the mirror
      * stays frozen until the device's seq climbs past the client's again.
      * Accepting it re-baselines last_completed_seq (finish_frame stores the
-     * seq unconditionally) and recovery is immediate. */
-    if (client->last_completed_seq >= 0 &&
-        (h.flags & KDP_CHUNK_FLAG_CHECKPOINT) == 0U &&
+     * seq unconditionally) and recovery is immediate. The signal is the first
+     * op in the payload, so chunk 0 already tells the gate this is a checkpoint;
+     * later chunks inherit that decision from frame_sync_flags. */
+    const uint8_t payload_sync_flags =
+        (h.chunk_index == 0U) ? kdp_sync_flags_from_payload(payload, payload_length) : 0U;
+    uint8_t frame_sync_flags = payload_sync_flags;
+    if (client->frame_pending && h.frame_seq == client->frame_seq) {
+        frame_sync_flags |= client->frame_sync_flags;
+    }
+    const bool payload_is_checkpoint =
+        (frame_sync_flags & KDP_FONT_FLAG_CHECKPOINT) != 0U;
+    if (client->last_completed_seq >= 0 && !payload_is_checkpoint &&
         (int8_t)((uint8_t)h.frame_seq - (uint8_t)client->last_completed_seq) <= 0) {
         client->stats.stale_dropped++;
         client->last_event = KDP_EVENT_STALE_DROPPED;
@@ -1305,9 +1340,9 @@ kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
         client->frame_length = 0U;
         client->next_chunk_index = h.chunk_index;
         client->chunk_count = h.chunk_count;
-        client->pending_flags = h.flags;
+        client->frame_sync_flags = payload_sync_flags;
     } else {
-        client->pending_flags |= h.flags;
+        client->frame_sync_flags |= payload_sync_flags;
     }
 
     if (h.chunk_index < client->next_chunk_index) {
@@ -1329,7 +1364,7 @@ kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
     client->next_chunk_index = h.chunk_index + 1U;
 
     client->last_event = (h.chunk_index + 1U == h.chunk_count)
-                             ? finish_frame(client, h.frame_seq, client->pending_flags)
+                             ? finish_frame(client, h.frame_seq)
                              : client->last_event;
     return client->last_event;
 }
@@ -1348,7 +1383,7 @@ kdp_event_t kdp_client_feed_frame(kdp_client_t *client, const uint8_t *frame,
     memcpy(client->frame_buffer, frame, length);
     client->frame_length = length;
     client->frame_pending = false;
-    client->last_event = finish_frame(client, (uint8_t)client->frame_index, 0U);
+    client->last_event = finish_frame(client, (uint8_t)client->frame_index);
     return client->last_event;
 }
 
