@@ -511,7 +511,7 @@ run; neither implies the other.
 ## 8. Reproducing this
 
 ```
-cd ~/Desktop/FIRMWARE/AP510DL_TEMPLATE
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
 cmake --preset host-debug
 cmake --build --preset host-debug
 ctest --preset host-debug

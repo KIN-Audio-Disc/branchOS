@@ -15,7 +15,8 @@ manifest, never hand-edited.
   python3 tools/check_pins.py --write    # regenerate PINS.json from the sources
 
 `--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
-from each source repository (default ~/Desktop/FIRMWARE/<name>, override with
+from each source repository (default: the sibling of this checkout, i.e.
+<workspace>/FIRMWARE/<name>, override with
 --source <name>=<path>) so the manifest is what the commit contains, not what
 the working tree happens to hold. Verification reads neither git nor network: it
 recomputes each vendored file's git blob sha and compares against PINS.json.
@@ -50,7 +51,12 @@ class Pin:
         return REPO_ROOT / self.vendored
 
     def default_source(self):
-        return pathlib.Path.home() / "Desktop" / "FIRMWARE" / self.name
+        # The sibling source repositories, wherever the workspace actually lives.
+        # This was Path.home() / "Desktop" / "FIRMWARE" / name, and the workspace
+        # moved onto a volume: --write then looked in a directory that no longer
+        # existed. REPO_ROOT is .../FIRMWARE/<template>, so its parent is the
+        # directory that holds every pinned source, by construction.
+        return REPO_ROOT.parent / self.name
 
     def record(self, manifest_lines):
         entry = {
@@ -329,7 +335,7 @@ def main():
         action="append",
         default=[],
         metavar="NAME=PATH",
-        help="source repository for --write (default ~/Desktop/FIRMWARE/<NAME>)",
+        help="source repository for --write (default: the sibling of this checkout)",
     )
     args = parser.parse_args()
 

@@ -12,7 +12,7 @@ The mirror lagging the cover flow by a frame is the round trip being visible.
 ## 1. Flash the device
 
 ```bash
-cd ~/Desktop/FIRMWARE/KIN_Apollo510D_Lite_Template
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
 make hil-test
 ```
 

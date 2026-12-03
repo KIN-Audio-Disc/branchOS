@@ -317,7 +317,7 @@ of probing changes that; it needs a transport, not a measurement.
 ## 6. Reproducing the host evidence
 
 ```
-cd ~/Desktop/FIRMWARE/AP510DL_TEMPLATE
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
 cmake --preset host-debug && cmake --build --preset host-debug
 ctest --preset host-debug -R storage_emmc --output-on-failure
 ```

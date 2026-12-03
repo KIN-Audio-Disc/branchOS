@@ -76,7 +76,7 @@ in the tool — so a hand-edited hash cannot pass. It is content-only: file mode
 git blob (the target path bytes), never followed.
 
 `--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
-from each source repository (default `~/Desktop/FIRMWARE/<name>`, override with
+from each source repository (default `/Volumes/KIN/FIRMWARE/<name>`, override with
 `--source leafos=/path`), writes the manifest from what that commit contains —
 not from whatever the working tree holds — then verifies the vendored tree
 against it before exiting.
@@ -90,7 +90,7 @@ against it before exiting.
 
        rm -rf third_party/leafos
        mkdir -p third_party/leafos
-       git -C ~/Desktop/FIRMWARE/leafos archive <commit> | tar -x -C third_party/leafos
+       git -C /Volumes/KIN/FIRMWARE/leafos archive <commit> | tar -x -C third_party/leafos
 
 4. Regenerate the manifest and take the tree with it, in one commit:
 
