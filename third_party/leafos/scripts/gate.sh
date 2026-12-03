@@ -1,8 +1,19 @@
 #!/bin/sh
 # scripts/gate.sh — the leafos host gate (AGENTS.md §7).
 #
-# Five steps, no skip path. A step that cannot run is a failure, not a
+# No step has a skip path. A step that cannot run is a failure, not a
 # warning: a gate that can skip is not a gate.
+#
+# ── THE NATIVE BRIDGE ROW, AND WHY IT SITS RIGHT AFTER THE BUILD ───────────
+# src/wasm_bridge.c is in the native core archive now (one TU for the module and
+# a caller-core build), and what it must NOT put there is as important as what
+# it must: the module's own 307,712 B arena and the init entry that binds it,
+# plus the u32 OFFSET doors that would truncate a 64-bit pointer. A __wasm__
+# branch is a claim about the source; this row is the claim about the OBJECT,
+# read with nm, and it also sums the door TU's own .bss against a ceiling that
+# was MEASURED when E1 landed (22,702 B) rather than estimated. It sits here
+# because the build above is what produced the archive, and nothing later in the
+# gate rebuilds it.
 #
 # ── THE DESIGN MODE LINE, AND WHY THE GATE RUNS NODE ───────────────────────
 # While the composition is being redesigned the DESIGN goldens (the pins that
@@ -169,7 +180,7 @@ step_name='startup'
 # command, never an env switch that can turn an assertion into a file write.
 if [ -n "${UPDATE_GOLDEN:-}" ]; then
   step_name='the golden-override guard'
-  printf 'gate: FAILED — UPDATE_GOLDEN is set; re-baseline with node scripts/update-as-wire-golden.mjs and unset it before the gate\n' >&2
+  printf 'gate: FAILED — UPDATE_GOLDEN is set; re-baseline with an explicit command and unset it before the gate\n' >&2
   exit 2
 fi
 
@@ -188,10 +199,6 @@ step() {
 
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
-
-step 'generated AS writer (pinned ops.json -> as/wire.generated.ts)'
-python3 "$root/tools/genops-as/genops_as.py" --check
-python3 "$root/tools/genops-as/genops_as.py" --selftest
 
 step 'configure (host tests forced on; cross configure refused)'
 env_toolchain=${CMAKE_TOOLCHAIN_FILE:-}
@@ -214,6 +221,104 @@ cmake -S "$root" -B "$build" -DLEAFOS_BUILD_TESTS=ON -DLEAFOS_CORE_WASM=OFF
 
 step 'build (--clean-first: no object survives into the test run)'
 cmake --build "$build" --clean-first -j
+
+# ── THE NATIVE BRIDGE ROW (E1 attach, item 4) ──────────────────────────────
+# src/wasm_bridge.c is compiled into libleafos_core.a for the NATIVE build, and
+# the whole point of that is what is NOT in the archive: g_arena (307,712 B of
+# .bss the module carves for itself) and lk_wasm_init (the entry that binds it).
+# Both live behind __wasm__ inside the TU, and a preprocessor branch is not
+# evidence until something reads the object — so this row reads the archive
+# with nm: attach/detach/bind present, the arena, the init door and the u32
+# OFFSET doors that would truncate a 64-bit pointer ABSENT.
+#
+# The .bss budget is the door TU's own, and it is measured, not assumed. The
+# plan for this stage estimated ~22.7 KiB (23,245 B) from the static
+# declarations; the first measured build read 22,702 B for __DATA,__bss, so the
+# MEASUREMENT is the number below and the ceiling keeps 338 B of room. It is a
+# ceiling and not a pin: a change that needs more states a new number and why.
+#
+# nm -S cannot answer this on every host: on Mach-O it prints a size of 0 for
+# every symbol (`warning: sizes with --print-size for Mach-O files are always
+# zero`, measured), while GNU nm -S prints real sizes. So the sum comes from
+# nm -S when it reports sizes and from `size`'s own section table otherwise, and
+# the row says which tool it used. Either reader is reading the same object.
+step 'native bridge (nm: attach in, arena/init/offset-doors out; door TU .bss under its ceiling)'
+bridge_archive="$build/libleafos_core.a"
+bridge_obj="$build/CMakeFiles/leafos_core.dir/src/wasm_bridge.c.o"
+bridge_bss_ceiling=23040
+if [ ! -f "$bridge_archive" ] || [ ! -f "$bridge_obj" ]; then
+  printf '\ngate: FAILED — the native core archive or the bridge object is missing\n' >&2
+  printf '  (%s, %s): the row cannot read what was not built\n' "$bridge_archive" "$bridge_obj" >&2
+  exit 1
+fi
+bridge_syms=$(nm "$bridge_archive" 2>/dev/null) || {
+  printf '\ngate: FAILED — nm could not read %s\n' "$bridge_archive" >&2
+  exit 1
+}
+for want in lk_wasm_attach lk_wasm_detach lk_wasm_bind lk_wasm_bind_reason \
+            lk_wasm_data lk_wasm_data_write; do
+  if ! printf '%s\n' "$bridge_syms" | grep -Eq "[[:space:]]_?${want}$"; then
+    printf '\ngate: FAILED — %s is not in the native archive: a caller-core build\n' "$want" >&2
+    printf 'cannot bind a core without it (src/wasm_bridge.c, CMakeLists.txt)\n' >&2
+    exit 1
+  fi
+done
+for unwanted in g_arena lk_wasm_init lk_wasm_frame lk_wasm_work lk_wasm_sketch \
+                lk_wasm_blob lk_wasm_user_blob lk_wasm_list_text lk_wasm_runs_ptr \
+                lk_wasm_state_ptr lk_wasm_reason_text lk_wasm_heap_base; do
+  if printf '%s\n' "$bridge_syms" | grep -Eq "[[:space:]]_?${unwanted}$"; then
+    printf '\ngate: FAILED — %s IS in the native archive.\n' "$unwanted" >&2
+    printf '  g_arena and lk_wasm_init are behind __wasm__ (no 307,712 B arena in a\n' >&2
+    printf '  caller-core build), and the u32 offset doors are the module%s only: on a\n' "'s" >&2
+    printf '  64-bit host a pointer truncated to uint32_t is a DIFFERENT address, and\n' >&2
+    printf '  lk_wasm_data/lk_wasm_data_write answer those regions by address instead.\n' >&2
+    exit 1
+  fi
+done
+# The .bss sum: nm -S first (GNU prints sizes), then the section table (`size`),
+# which is what a Mach-O host needs. A sum that cannot be read is a FAILED row.
+bridge_bss=0
+bridge_bss_tool='nm -S'
+while read -r bss_size bss_type bss_name; do
+  case ${bss_type:-} in
+    b | B) ;;
+    *) continue ;;
+  esac
+  case ${bss_size:-} in
+    '' | *[!0-9a-fA-F]*) continue ;;
+  esac
+  bridge_bss=$((bridge_bss + 0x$bss_size))
+done <<EOF
+$(nm -S --defined-only "$bridge_obj" 2>/dev/null | awk '$2 != "" { print $2, $3 }')
+EOF
+if [ "$bridge_bss" -eq 0 ]; then
+  bridge_bss=$(size -m "$bridge_obj" 2>/dev/null |
+    sed -n 's/.*Section (__DATA, __bss): \([0-9][0-9]*\).*/\1/p')
+  bridge_bss_tool='size -m (nm -S prints 0-byte sizes for Mach-O)'
+fi
+if [ -z "${bridge_bss:-}" ]; then
+  bridge_bss=$(size -A -d "$bridge_obj" 2>/dev/null | awk '$1 == ".bss" { print $2 }')
+  bridge_bss_tool='size -A (nm -S prints 0-byte sizes for Mach-O)'
+fi
+case ${bridge_bss:-} in
+  '' | *[!0-9]*)
+    printf '\ngate: FAILED — the door TU%s .bss size could not be read from nm or size,\n' "'s" >&2
+    printf 'so this row has no measurement to report (a reading that cannot be taken\n' >&2
+    printf 'is not a reading that passed).\n' >&2
+    exit 1
+    ;;
+esac
+if [ "$bridge_bss" -gt "$bridge_bss_ceiling" ]; then
+  printf '\ngate: FAILED — the door TU%s .bss is %s B, over its %s B ceiling.\n' \
+    "'s" "$bridge_bss" "$bridge_bss_ceiling" >&2
+  printf '  The static declarations in src/wasm_bridge.c are the budget: E1 MEASURED\n' >&2
+  printf '  22,702 B when this row landed. A change that needs more states the new\n' >&2
+  printf '  number and why, here.\n' >&2
+  exit 1
+fi
+printf 'gate: native bridge: lk_wasm_attach/detach/bind present; g_arena and lk_wasm_init\n' >&2
+printf '  absent; door TU .bss %s B of %s B (%s)\n' "$bridge_bss" "$bridge_bss_ceiling" "$bridge_bss_tool" >&2
+printf '  (E1 MEASURED 22,702 B — the plan%s ~22.7 KiB ESTIMATE was 543 B high; the measurement wins)\n' "'s" >&2
 
 step 'ctest'
 

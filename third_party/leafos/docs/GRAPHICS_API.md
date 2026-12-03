@@ -7,7 +7,7 @@ and their six capture-derived AS parity ports were retired in `9f59ac4`; the
 named sketches were restored in the current shape in `as/pages/`:
 
 ```sh
-cd ~/Desktop/FIRMWARE/leafos
+cd /Volumes/KIN/FIRMWARE/leafos
 git ls-files as/pages as/pages.ts
 node --test tests/leafos-as-pages.test.mjs
 ```
@@ -153,7 +153,7 @@ States { fillColor: Color, strokeColor: Color, fillSet: bool, strokeSet: bool,
 Color { r: u8, g: u8, b: u8, a: u8 }  // wire always RGB888 + alpha
 StateDiff { key: u8, previous: u32 }  // key + packed previous, fixed depth 8
 
-Graphics { states: States, w: OpWriter }
+Graphics { scratch: Color, weight: u8 }  // every method is one door call
 ```
 
 A frame is `States` + an op stream. The wire carries no colour mode, no p5 mode
@@ -161,7 +161,8 @@ and no shape name — only resolved numbers.
 
 ## 5. AssemblyScript surface (implemented)
 
-The operations layer is `as/wire.ts` + `as/graphics.ts`; the six shipped pages
+The operations layer is `as/graphics.ts` over the generated scalar doors in
+`as/sketch.generated.ts`; the six shipped pages
 are `as/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
 and `settings.ts`; `as/pages/interface.ts` is their one contract, `as/pages.ts`
 the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
@@ -185,11 +186,11 @@ optional explicit length), not an allocated string; `arc` angles are wire BAM16
 so no float enters the path. `modeAdjust` follows the v2.4.0 reference's four
 modes; p5's odd-dimension `x.5` is truncated toward zero to fit the wire's i16.
 `push`/`pop` emit 0x45/0x46 and keep a fixed-depth (8) key + previous-value diff
-stack, applied on pop. `resourceEvict(res)` is the missing 0x83 row: `OpWriter`
-writes opcode + u16 res in the pinned `ops.json` field order and `Graphics`
-forwards it unchanged; no existing emitter's bytes move. Emitters exist only
-for the opcodes named in `ops.json` and listed in `as/wire.ts`; there is no
-second rasteriser and no DOM.
+stack, applied on pop. `resourceEvict(res)` is the missing 0x83 row: the C
+bridge writes opcode + u16 res in the pinned `ops.json` field order and
+`Graphics` forwards it unchanged; no existing emitter's bytes move. Emitters
+exist only in the C bridge, for the opcodes named in `ops.json`; the guest
+calls doors and encodes no bytes, and there is no second rasteriser and no DOM.
 
 The text seam adds four general verbs without changing `text()`'s text_styled
 path: `fontFace` declares a face (the caller decides how often), `textRun`

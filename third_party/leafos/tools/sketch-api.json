@@ -2,6 +2,14 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
+  "abi": 65617,
+  "refusedDoors": [
+    "lk_wasm_cover_bind",
+    "lk_wasm_text_bind",
+    "lk_wasm_atlas_bind",
+    "lk_wasm_pack_bind",
+    "lk_wasm_sketch_capture_set"
+  ],
   "constants": {
     "CORNER": 0,
     "CORNERS": 1,

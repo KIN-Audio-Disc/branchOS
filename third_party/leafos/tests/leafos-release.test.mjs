@@ -17,6 +17,17 @@
 // the invariants that replace it: a new pin must NOT carry the field, and the
 // tag's own tree must hold both files.
 //
+// ── ONE RELEASE CONTRACT, TWO ARTEFACTS ───────────────────────────────────
+// The release carries the freestanding CORE and the v4 creative GUEST in ONE
+// commit and ONE tag (owner decision: not a second tag), so the release's file
+// set is FIVE paths, not three. Every row below that used to count three counts
+// five, and the two refusals that could only exist on a partial set are driven
+// here: a commit carrying the core pair and no guest pin, and a guest pin that
+// describes bytes the guest artefact does not have. The fixed-memory contract
+// (min == max, so the guest cannot be relocated) is asserted on the SHIPPED
+// bytes, read from the same memory-section reader scripts/build-creative-guest.mjs
+// refuses with and scripts/gen-guest-pin.mjs states.
+//
 // HERMETIC, ON PURPOSE. Nothing here needs the network, a C toolchain, emcc or
 // the colour runner: the scratch repo carries stub copies of the two leafos
 // commands the release calls, and a bare repository on disk stands in for the
@@ -26,19 +37,30 @@
 // Cost: seconds (git only). Runs under `npm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const RELEASE = join(root, 'scripts', 'release.mjs');
 const PIN_IDENTITY = join(root, 'scripts', 'pin-identity.mjs');
+// The guest pin's ONE derivation, imported the way scripts/publish-pin.mjs
+// imports it: the way to ask "what does this artefact's pin say" against the
+// bytes the build script just produced, with no fixture in between.
+const { derive: deriveGuestPin, memoryLimits } =
+	await import(pathToFileURL(join(root, 'scripts', 'gen-guest-pin.mjs')).href);
 
 const WASM_REL = 'dist/leafos-core.wasm';
 const PIN_REL = 'dist/leafos-core.pin.json';
+const HOST_PIN_REL = 'dist/leafos-host.pin.json';
+const GUEST_WASM_REL = 'dist/leafos-creative.wasm';
+const GUEST_PIN_REL = 'dist/leafos-creative.pin.json';
+// The release's own file set — the five paths the release commit must carry, and
+// the only five the tree rule tolerates.
+const RELEASE_FILES = [WASM_REL, PIN_REL, HOST_PIN_REL, GUEST_WASM_REL, GUEST_PIN_REL].sort();
 
 // No user config, no signing, no hooks: a scratch repo must behave the same on
 // a developer's box (where commit.gpgsign may be on) and in CI.
@@ -79,7 +101,9 @@ function write(path, text) {
 
 // The stub build: the artefact's bytes are a function of src/version.txt, so a
 // "source change" is one committed line and the rebuild then produces genuinely
-// new bytes.
+// new bytes. The GUEST's stub is the same shape (and honours `--out`, because the
+// rehearsal builds the guest a SECOND time into a scratch directory for its
+// determinism row), so a partial set can be driven by simply not writing one.
 const STUB_BUILD = `// selftest stub for scripts/build-leafos-wasm.mjs — see tests/leafos-release.test.mjs
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -91,12 +115,36 @@ writeFileSync(join(root, 'dist', 'leafos-core.wasm'), 'LEAFOS-WASM ' + version +
 console.log('stub build: LEAFOS-WASM ' + version);
 `;
 
+// The guest stub, shaped like the real one and honouring `--out` (the rehearsal
+// builds the guest a SECOND time into a scratch directory for its determinism
+// row). `write: false` is the build that produces NOTHING and exits 0 — the
+// partial set a release must refuse, because a stage that silently ships one
+// artefact of two is how a consumer ends up pinning a guest no tag describes.
+function STUB_GUEST({ write = true, bytes = "readFileSync(join(root, 'src', 'version.txt'), 'utf8').trim()" } = {}) {
+	return `// selftest stub for scripts/build-creative-guest.mjs — see tests/leafos-release.test.mjs
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('..', import.meta.url));
+const at = process.argv.indexOf('--out');
+const outDir = at === -1 ? join(root, 'dist') : process.argv[at + 1];
+const version = ${bytes};
+mkdirSync(outDir, { recursive: true });
+${write ? "writeFileSync(join(outDir, 'leafos-creative.wasm'), 'LEAFOS-GUEST ' + version + '\\n');" : '/* writes nothing on purpose: the partial set */'}
+console.log('stub guest build: LEAFOS-GUEST ' + version);
+`;
+}
+
 // The stub pin writer, shaped like the real one: it states (tag, digest) and
 // OMITS sourceCommit. `source` re-adds the field — that is the defect a stale
-// script produces, and the release must refuse it by name. It writes BOTH pins,
-// because the real command does: `host: false` is a writer that leaves the host
-// pin behind, which is the drift the one-call contract exists to prevent.
-function STUB_PIN({ source = null, tag = "arg('--tag')", tamper = false, host = true } = {}) {
+// script produces, and the release must refuse it by name. It writes ALL THREE
+// pins, because the real command does: `host: false` is a writer that leaves the
+// host pin behind and `guest: false` one that leaves the guest pin behind, which
+// are the two ways this release can carry half of itself.
+//
+// `guestTamper` hashes bytes the guest artefact does not have, and `guestTag`
+// names another release: each is a manifest that LOOKS derived and is not.
+function STUB_PIN({ source = null, tag = "arg('--tag')", tamper = false, host = true, guest = true, guestTamper = false, guestTag = null } = {}) {
 	return `// selftest stub for scripts/publish-pin.mjs — see tests/leafos-release.test.mjs
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -117,6 +165,19 @@ writeFileSync(join(root, 'dist', 'leafos-core.pin.json'), JSON.stringify(manifes
 console.log('stub pin: ' + manifest.tag + ' ' + manifest.wasmSha256);
 ${host ? `writeFileSync(join(root, 'dist', 'leafos-host.pin.json'), JSON.stringify({ effect: 'cd-effect', tag: manifest.tag }, null, String.fromCharCode(9)) + String.fromCharCode(10));
 console.log('stub host pin: ' + manifest.tag);
+` : ''}${guest ? `{
+	const guestBytes = readFileSync(join(root, 'dist', 'leafos-creative.wasm'));
+	const guestHashed = ${guestTamper ? 'Buffer.from(guestBytes).fill(0x7a, 0, 1)' : 'guestBytes'};
+	const guestPin = {
+		tag: ${guestTag ?? 'manifest.tag'},
+		wasmSha256: createHash('sha256').update(guestHashed).digest('hex'),
+		wasmBytes: guestHashed.length,
+		abi: 65617,
+		imports: ['leafos.lk_wasm_fill']
+	};
+	writeFileSync(join(root, 'dist', 'leafos-creative.pin.json'), JSON.stringify(guestPin, null, String.fromCharCode(9)) + String.fromCharCode(10));
+	console.log('stub guest pin: ' + guestPin.tag);
+}
 ` : ''}`;
 }
 
@@ -138,7 +199,7 @@ test('the rehearsal reached the determinism row', () => {
 //                           engines gitlink must be found on
 //   <tmp>/leafos-origin.git bare, EMPTY — an origin the release must never push
 //   <tmp>/leafos            the checkout, committed once, ready to release
-function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
+function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUEST(), initial: true } } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'leafos-release-'));
 	const kinRemote = join(dir, 'kin-engines.git');
 	const origin = join(dir, 'leafos-origin.git');
@@ -164,10 +225,15 @@ function scratch({ pinWriter = {}, gitlink = 'remote' } = {}) {
 		`[submodule "third_party/kin-engines"]\n\tpath = third_party/kin-engines\n\turl = ${kinRemote}\n`);
 	write(join(work, 'src', 'version.txt'), 'v1\n');
 	write(join(work, 'dist', 'leafos-core.wasm'), 'LEAFOS-WASM v1\n');
+	// `initial: false` is the tree before the guest ever shipped: no artefact to
+	// rebuild over, which is what a release whose guest build produces nothing
+	// looks like.
+	if (guest.initial !== false) write(join(work, 'dist', 'leafos-creative.wasm'), 'LEAFOS-GUEST v1\n');
 	mkdirSync(join(work, 'scripts'), { recursive: true });
 	copyFileSync(RELEASE, join(work, 'scripts', 'release.mjs'));
 	copyFileSync(PIN_IDENTITY, join(work, 'scripts', 'pin-identity.mjs'));
 	write(join(work, 'scripts', 'build-leafos-wasm.mjs'), STUB_BUILD);
+	write(join(work, 'scripts', 'build-creative-guest.mjs'), guest.build);
 	write(join(work, 'scripts', 'publish-pin.mjs'), STUB_PIN(pinWriter));
 	write(join(work, 'tests', 'release', 'leafos-wasm.test.mjs'), STUB_DETERMINISM);
 
@@ -215,8 +281,16 @@ function bumpSource(work, version) {
 // ── THE COMMAND'S OWN SURFACE ─────────────────────────────────────────────
 test('--help names the steps, the rehearsal mode and the workflow that publishes', () => {
 	const out = execFileSync(process.execPath, [RELEASE, '--help'], { encoding: 'utf8' });
-	assert.match(out, /^\s*1\s+rebuild the artefact/m);
+	assert.match(out, /^\s*1\s+rebuild the artefacts/m);
 	assert.match(out, /^\s*5\s+tag that commit/m);
+	// The widened contract, in the command's own words: both build scripts, both
+	// artefacts and the one tag they share.
+	assert.match(out, /node scripts\/build-leafos-wasm\.mjs/);
+	assert.match(out, /node scripts\/build-creative-guest\.mjs/,
+		'the help must name the second artefact\'s build');
+	assert.match(out, /dist\/leafos-creative\.wasm/);
+	assert.match(out, /TWO ARTEFACTS and ONE TAG/,
+		'the help must say a release carries two artefacts under one tag');
 	assert.match(out, /never moved/);
 	assert.match(out, /Neither mode pushes/, 'the rehearsal must say it publishes nothing');
 	assert.match(out, /--dry-run/, 'the rehearsal mode is the point of the file and must be documented');
@@ -249,11 +323,11 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 		'the tag proof does not print the commit the tag dereferences to');
 	assert.match(
 		r.stdout,
-		/2\. the tag tree holds a pin and the wasm it hashes\n\s+v0\.1\.1 -> dist\/leafos-core\.pin\.json \(tag v0\.1\.1\) \+ dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}/,
-		'the tag-tree proof does not print both files read FROM the tag'
+		/2\. the tag tree holds both pins and the two wasm files they hash\n\s+v0\.1\.1 -> dist\/leafos-core\.pin\.json \(tag v0\.1\.1\) \+ dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}\n\s+dist\/leafos-creative\.pin\.json \(tag v0\.1\.1, abi \d+\) \+ dist\/leafos-creative\.wasm \d+ B \/ sha256 [0-9a-f]{64}/,
+		'the tag-tree proof does not print BOTH artefact/pin pairs read FROM the tag'
 	);
-	assert.match(r.stdout, /3\. the artefact on disk is the tagged artefact\n\s+dist\/leafos-core\.wasm -> \d+ B \/ sha256 [0-9a-f]{64}/,
-		'the artefact proof does not print the sha it hashed');
+	assert.match(r.stdout, /3\. both artefacts on disk are the tagged artefacts\n\s+dist\/leafos-core\.wasm -> \d+ B \/ sha256 [0-9a-f]{64}\n\s+dist\/leafos-creative\.wasm -> \d+ B \/ sha256 [0-9a-f]{64}/,
+		'the artefact proof does not print the shas it hashed');
 	const sha = s.pinned.slice(0, 7);
 	assert.match(
 		r.stdout,
@@ -274,8 +348,8 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 	// them is the drift the old hand-run `gen-host-pin` step used to cause.
 	assert.deepEqual(
 		git(s.work, ['show', '--name-only', '--format=', releaseCommit]).trim().split('\n').sort(),
-		[PIN_REL, WASM_REL, 'dist/leafos-host.pin.json'].sort(),
-		'the release commit must carry the artefact, the core pin and the host pin'
+		RELEASE_FILES,
+		'the release commit must carry BOTH artefacts and ALL THREE pins — one tag, one commit'
 	);
 
 	// The pin states (tag, digest) and NOT the commit: the commit is derived.
@@ -325,11 +399,13 @@ test('a second release with no new bytes tags the commit that already holds them
 		'a second release adds exactly one commit');
 	assert.deepEqual(
 		git(s.work, ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(),
-		[PIN_REL, 'dist/leafos-host.pin.json'].sort(),
-		'with unchanged bytes the second release commits only the two manifests'
+		[PIN_REL, 'dist/leafos-host.pin.json', GUEST_PIN_REL].sort(),
+		'with unchanged bytes the second release commits only the three manifests'
 	);
 	const taggedPin = JSON.parse(git(s.work, ['show', `v0.1.2:${PIN_REL}`]));
 	assert.equal(taggedPin.tag, 'v0.1.2', 'the tag tree must carry the pin for THIS release');
+	assert.equal(JSON.parse(git(s.work, ['show', `v0.1.2:${GUEST_PIN_REL}`])).tag, 'v0.1.2',
+		'the guest pin in the tag tree must name THIS release too — one tag, both artefacts');
 });
 
 // ── THE REHEARSAL: A DRY RUN THAT CANNOT BURN A TAG ───────────────────────
@@ -358,19 +434,30 @@ test('--dry-run rehearses to the printed argv and writes no git state', () => {
 
 	// The git argv it would run, as values — copy-pasteable and complete.
 	assert.match(r.stdout, /THE GIT ARGV IT WOULD RUN/);
-	assert.match(r.stdout,
-		/git add -- dist\/leafos-core\.wasm dist\/leafos-core\.pin\.json dist\/leafos-host\.pin\.json/,
-		'the printed add must stage all three files the release owns');
+	const addLine = r.stdout.split('\n').find((line) => line.includes('git add --'));
+	assert.ok(addLine, 'the rehearsal must print the `git add` it would run');
+	// Compared as a SET: git lists modified paths before untracked ones, so the
+	// order is git's, not the release's — what must hold is that all five are there.
+	assert.deepEqual(
+		addLine.trim().split(/\s+/).slice(3).sort(),
+		[...RELEASE_FILES],
+		'the printed add must stage ALL FIVE files the release owns — both artefacts and all three pins'
+	);
 	assert.match(r.stdout, /git commit -m 'release: v0\.1\.1'/);
 	assert.match(r.stdout, /git tag -a v0\.1\.1 <the commit the line above makes>/);
 	assert.match(r.stdout, /git push origin HEAD --follow-tags/);
 	assert.match(r.stdout,
-		/gh release create v0\.1\.1 dist\/leafos-core\.wasm dist\/leafos-core\.pin\.json dist\/leafos-host\.pin\.json/,
-		'the printed release must name the files it would publish');
+		/gh release create v0\.1\.1 dist\/leafos-core\.wasm dist\/leafos-core\.pin\.json dist\/leafos-creative\.wasm dist\/leafos-creative\.pin\.json dist\/leafos-host\.pin\.json/,
+		'the printed release must name EVERY file it would publish, both artefacts included');
 	assert.match(r.stdout, /--repo two1zero3\/leafos/);
 
-	// The pins ARE these bytes: the digest it printed is the artefact's.
+	// The pins ARE these bytes: the digests it printed are the artefacts'.
 	assert.match(r.stdout, /the pins ARE these bytes: dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}/);
+	assert.match(r.stdout, /dist\/leafos-creative\.wasm \d+ B \/ sha256 [0-9a-f]{64}/,
+		'the rehearsal must print the guest digest it derived the pin from');
+	// The determinism rows are RUN, not described: the guest's is two builds.
+	assert.match(r.stdout, /guest determinism row: two builds, one digest — [0-9a-f]{64}/,
+		'the rehearsal must build the guest twice and say the digests matched');
 
 	// (c) The coverage it does NOT have, stated in its own words.
 	assert.match(r.stdout, /The gate \(\.\/scripts\/gate\.sh\) was NOT run/,
@@ -385,8 +472,8 @@ test('--dry-run rehearses to the printed argv and writes no git state', () => {
 		git(s.work, ['status', '--porcelain']).split('\n').filter(Boolean)
 			.map((line) => line.replace(/^..\s+/, ''))
 			.sort(),
-		[WASM_REL, PIN_REL, 'dist/leafos-host.pin.json'].sort(),
-		'the rehearsal must leave exactly the three derived files modified'
+		RELEASE_FILES,
+		'the rehearsal must leave exactly the five derived files modified'
 	);
 	assert.match(r.stdout, /REGENERATED, UNCOMMITTED: dist\/leafos-core\.wasm/);
 	assert.match(r.stdout, /Nothing was staged, committed, tagged or pushed/);
@@ -490,6 +577,105 @@ test('a pin writer that leaves the HOST pin behind refuses at step 3', () => {
 	assert.equal(gitOrNull(s.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
 });
 
+// ── THE WIDENED SET: TWO ARTEFACTS, ONE TAG ──────────────────────────────
+// Everything above drives ONE artefact's refusals. These rows drive the second
+// half of the contract: a release commit must carry BOTH artefacts and ALL THREE
+// pins, and a stage that quietly drops one of them has to be refused by name
+// rather than committed and tagged.
+test('a release that would stage only PART of the set is refused at the step that lost it', () => {
+	// (a) The guest build produces nothing: the release must refuse at step 1,
+	// naming the path — a tag over one artefact of two is the defect the widened
+	// contract exists to stop.
+	const empty = scratch({ guest: { build: STUB_GUEST({ write: false }), initial: false } });
+	const base = bumpSource(empty.work, 'v2');
+	const r1 = release(empty.work, ['--tag', 'v0.1.1']);
+	assert.notEqual(r1.code, 0, 'a release with no guest artefact must refuse');
+	assert.match(r1.stderr, /FAILED at step 1\/6/);
+	assert.match(r1.stderr, /dist\/leafos-creative\.wasm is not on disk after the rebuild/,
+		'the refusal must name the artefact that was not produced');
+	assert.equal(git(empty.work, ['rev-parse', 'HEAD']).trim(), base, 'a refused release commits nothing');
+	assert.equal(gitOrNull(empty.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null,
+		'a refused release tags nothing');
+
+	// (b) The guest artefact is there but its PIN was never written: the core pair
+	// would be committed and the tag would name a tree a consumer cannot verify.
+	const noPin = scratch({ pinWriter: { guest: false } });
+	bumpSource(noPin.work, 'v2');
+	const r2 = release(noPin.work, ['--tag', 'v0.1.1']);
+	assert.notEqual(r2.code, 0, 'a release whose guest pin was never written must refuse');
+	assert.match(r2.stderr, /FAILED at step 3\/6/);
+	assert.match(r2.stderr, /dist\/leafos-creative\.pin\.json is not readable JSON after publish-pin/);
+	assert.match(r2.stderr, /HALF a release/, 'the refusal must name the contract it broke');
+	assert.equal(gitOrNull(noPin.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
+});
+
+test('each pin must describe ITS OWN artefact — a guest pin is checked like the core one', () => {
+	// Same refusal shape as the core pin's two digest rows, one artefact over: a
+	// manifest whose digest is a lie, and a manifest naming another release.
+	const liar = scratch({ pinWriter: { guestTamper: true } });
+	bumpSource(liar.work, 'v2');
+	const r1 = release(liar.work, ['--tag', 'v0.1.1']);
+	assert.notEqual(r1.code, 0, 'a guest pin whose digest does not match the guest must refuse');
+	assert.match(r1.stderr, /FAILED at step 3\/6/, 'the refusal must be at the pin step');
+	assert.match(r1.stderr, /the artefact hashes to [0-9a-f]{64}, the pin claims [0-9a-f]{64}/,
+		'the refusal must print the real digest next to the claim');
+	assert.equal(gitOrNull(liar.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
+
+	const foreign = scratch({ pinWriter: { guestTag: "'v0.0.0'" } });
+	bumpSource(foreign.work, 'v2');
+	const r2 = release(foreign.work, ['--tag', 'v0.1.1']);
+	assert.notEqual(r2.code, 0, 'a guest pin naming another release must refuse');
+	assert.match(r2.stderr, /the guest pin names tag "v0\.0\.0", not v0\.1\.1/);
+	assert.equal(gitOrNull(foreign.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
+});
+
+// ── THE SHIPPED GUEST'S OWN PROPERTIES, READ FROM THE BYTES ──────────────
+// The rows above prove the CONTRACT. This one proves the ARTEFACT the contract
+// describes: the module the build script produces has a FIXED memory section
+// (min == max, so it cannot be relocated under a host that holds an offset into
+// it) and the pin derived from it states the door table's abi — never a typed
+// number. The build goes to a scratch directory, because the release path
+// (dist/) refuses a working tree and this row must run before the artefact is
+// committed; the bytes are the same bytes, from the same one asc definition.
+test('the guest is built with FIXED linear memory, and its pin states the door table abi', () => {
+	const outDir = mkdtempSync(join(tmpdir(), 'leafos-guest-selftest-'));
+	const built = spawnSync(process.execPath, [join(root, 'scripts', 'build-creative-guest.mjs'), '--out', outDir], {
+		cwd: root,
+		encoding: 'utf8',
+		maxBuffer: 16 * 1024 * 1024
+	});
+	assert.equal(built.status, 0, `the guest build failed:\n${built.stdout}\n${built.stderr}`);
+	assert.match(built.stdout, /memory\s+2\/2 page\(s\) .*FIXED: min == max/,
+		'the build must SAY the memory is fixed, not only do it');
+
+	const wasm = readFileSync(join(outDir, 'leafos-creative.wasm'));
+
+	// (1) THE MEMORY SECTION, read from the bytes: one memory, min == max.
+	const limits = memoryLimits(wasm);
+	assert.ok(limits && limits.length === 1, 'the guest has no readable memory section');
+	assert.equal(limits[0].max, limits[0].min,
+		`the guest linear memory can GROW (min ${limits[0].min}, max ${limits[0].max}): a host holding an offset into guest memory would write to the old address`);
+	assert.equal(limits[0].min, 2, 'the fixed size is the MEASURED two pages (see GUEST_MEMORY_PAGES)');
+
+	// (2) THE PIN, derived from those bytes: the abi is the door table's, and the
+	// import list is the module's own — asc tree-shakes the façade, so the module's
+	// set is the contract, not the generated source.
+	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+	const pin = deriveGuestPin(root, 'v0.0.0-selftest', { wasmPath: join(outDir, 'leafos-creative.wasm') });
+	assert.equal(pin.abi, api.abi, 'the guest pin abi must be tools/sketch-api.json abi');
+	assert.equal(pin.module, api.module);
+	assert.equal(pin.tag, 'v0.0.0-selftest');
+	assert.equal(pin.memory.fixed, true);
+	assert.equal(pin.imports.length, 23, `the guest imports ${pin.imports.length} doors, not the shipped 23`);
+	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
+	for (const name of pin.imports) {
+		assert.ok(name.startsWith(`${api.module}.`), `import ${name} is not from ${api.module}`);
+		assert.ok(declared.has(name.slice(api.module.length + 1)),
+			`import ${name} is not a door in tools/sketch-api.json`);
+	}
+	assert.equal(pin.exports.includes('memory'), true, 'the guest must export its memory');
+	assert.equal(pin.exports.includes('abi'), true, 'the guest must export the handshake answer');
+});
 // ── THE PUBLISHED WORKFLOW ───────────────────────────────────────────────
 // The local command above is only half the contract: releases actually ship
 // through release.yml. A hard gate in the script with an advisory gate here

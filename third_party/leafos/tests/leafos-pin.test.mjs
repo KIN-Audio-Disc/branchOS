@@ -146,6 +146,30 @@ test('the host contract still describes the effect the module drives', () => {
 // does not. The rule has exactly one tolerated entry: the pin file itself,
 // because the commit that follows a run is that file alone.
 //
+// The guest stand-in: a minimal module with ONE `leafos` import, an exported
+// memory whose section says min == max == 2 pages, and an exported `abi`.
+// Base64 rather than a hex wall; the row below re-reads all three facts from the
+// bytes, so a typo here fails by name instead of producing a silent stub.
+const STUB_GUEST_WASM = Buffer.from(
+	'AGFzbQEAAAABBAFgAAACFwEGbGVhZm9zDGxrX3dhc21fZmlsbAAAAwIBAAUEAQECAgcQAgZtZW1vcnkCAANhYmkAAAoHAQUAQQAaCw==',
+	'base64'
+);
+
+test('the guest stand-in is a module the pin derivation can describe', () => {
+	const module = new WebAssembly.Module(STUB_GUEST_WASM);
+	assert.deepEqual(
+		WebAssembly.Module.imports(module).map((entry) => `${entry.module}.${entry.name}`),
+		['leafos.lk_wasm_fill']
+	);
+	assert.deepEqual(
+		WebAssembly.Module.exports(module).map((entry) => entry.name).sort(),
+		['abi', 'memory']
+	);
+	// min == max == 2 pages: the memory section is what makes a guest pinnable.
+	const at = STUB_GUEST_WASM.indexOf(Buffer.from([5, 4, 1, 1, 2, 2]));
+	assert.ok(at > 0, 'the stand-in has no fixed 2-page memory section');
+});
+
 // Driven against the REAL script, in a scratch git repository: the artefact
 // exists, so the tree rule is the first thing that can refuse. The tolerated
 // case cannot be taken all the way to a written pin here (that needs the
@@ -168,18 +192,29 @@ function pinScratch() {
 
 	for (const sub of ['scripts', 'dist', 'styles', 'src']) mkdirSync(join(dir, sub), { recursive: true });
 	copyFileSync(join(root, 'scripts', 'publish-pin.mjs'), join(dir, 'scripts', 'publish-pin.mjs'));
-	// publish-pin IMPORTS the host derivation, so the scratch tree needs it too: the
-	// two pins are one command now, and a copy of half the command is not a test.
+	// publish-pin IMPORTS both derivations, so the scratch tree needs them too: the
+	// three pins are one command now, and a copy of half the command is not a test.
 	copyFileSync(join(root, 'scripts', 'gen-host-pin.mjs'), join(dir, 'scripts', 'gen-host-pin.mjs'));
+	copyFileSync(join(root, 'scripts', 'gen-guest-pin.mjs'), join(dir, 'scripts', 'gen-guest-pin.mjs'));
 	// An 8-byte empty module: valid, so the run reaches the tree rule and then
 	// the runner, and cannot fail early on a malformed artefact.
 	writeFileSync(join(dir, 'dist', 'leafos-core.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+	// THE GUEST'S STAND-IN and the door table its pin is derived against. The
+	// module is a REAL 76-byte wasm: one import from `leafos`, an exported memory
+	// with min == max == 2 pages, and an exported `abi` — exactly the three facts
+	// scripts/gen-guest-pin.mjs derives the second artefact's pin from. What is
+	// under test here is the pin WRITER, so the artefact only has to be a module
+	// that satisfies the derivation; the shipped one is asserted in
+	// tests/leafos-release.test.mjs.
+	writeFileSync(join(dir, 'dist', 'leafos-creative.wasm'), STUB_GUEST_WASM);
+	mkdirSync(join(dir, 'tools'), { recursive: true });
+	copyFileSync(join(root, 'tools', 'sketch-api.json'), join(dir, 'tools', 'sketch-api.json'));
 	writeFileSync(join(dir, 'styles', 'leafos.styles.json'), JSON.stringify({
 		metrics: { 'medallion-r': 88, 'slice-band-in': 40, 'slice-band-out': 60, 'aperture-r': 118 }
 	}));
 	writeFileSync(join(dir, 'src', 'math.c'), '/* committed */\n');
 	git(['init', '-q', '-b', 'main', '.']);
-	git(['add', '--', 'scripts', 'dist', 'styles', 'src']);
+	git(['add', '--', 'scripts', 'dist', 'styles', 'src', 'tools']);
 	git(['commit', '-q', '-m', 'initial']);
 
 	const run = (tag = 'v0.0.1') => {
@@ -267,7 +302,7 @@ function derivableScratch() {
 	return s;
 }
 
-test('publish-pin writes BOTH pins in one call, and the host pin inherits the tag', () => {
+test('publish-pin writes ALL THREE pins in one call, and the host pin inherits the tag', () => {
 	const s = derivableScratch();
 	const r = s.run('v0.9.9');
 	assert.equal(r.code, 0, `one call must write both pins:\n${r.stdout}\n${r.stderr}`);
@@ -280,15 +315,16 @@ test('publish-pin writes BOTH pins in one call, and the host pin inherits the ta
 	assert.match(r.stdout, /publish-pin: wrote .*leafos-host\.pin\.json/,
 		'the command must SAY it wrote the second file');
 
-	// The tree left behind is the release's own three files and nothing else: the
-	// pair is derived together, so no third path was touched.
+	// The tree left behind is the release's own THREE pin files and nothing else:
+	// they are derived together, so no fourth path was touched. (The artefacts
+	// are already at those bytes, so the writer moves none of them.)
 	assert.equal(
 		s.git(['status', '--porcelain']).trim().split('\n').map((line) => line.slice(3)).sort().join(','),
-		['dist/leafos-core.pin.json', 'dist/leafos-host.pin.json'].sort().join(',')
+		['dist/leafos-core.pin.json', 'dist/leafos-host.pin.json', 'dist/leafos-creative.pin.json'].sort().join(',')
 	);
 });
 
-test('a host derivation that fails writes NEITHER pin and exits non-zero', () => {
+test('a host derivation that fails writes NO pin and exits non-zero', () => {
 	const s = derivableScratch();
 	// The shadow struct the host pin reads from leafos_core.h is gone: the core
 	// pin can still be stamped, the host pin cannot, and that is the exact state a
@@ -307,8 +343,10 @@ test('a host derivation that fails writes NEITHER pin and exits non-zero', () =>
 
 	const r = s.run('v0.9.9');
 	assert.notEqual(r.code, 0, 'a missing host pin must not read as success');
-	assert.match(r.stderr, /the HOST pin could not be derived, so NEITHER pin was written/);
-	assert.match(r.stderr, /NEITHER/, 'the failure must say the pair was not written');
+	assert.match(r.stderr, /the HOST pin could not be derived, so NO pin was written/);
+	assert.match(r.stderr, /NO pin was written/, 'the failure must say nothing was written');
+	assert.match(r.stderr, /dist\/leafos-creative\.pin\.json are unchanged/,
+		'the failure must name the guest pin as untouched too — all three are one command');
 	assert.equal(readFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), 'utf8'), before.core,
 		'the core pin must be restored: a new core pin beside an OLD host pin is the drift');
 	assert.equal(readFileSync(join(s.dir, 'dist', 'leafos-host.pin.json'), 'utf8'), before.host,

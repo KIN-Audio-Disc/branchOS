@@ -1,33 +1,51 @@
-// release.mjs — the REHEARSAL for a leafos release: build, pin, commit, tag, prove.
+// release.mjs — the REHEARSAL for a leafos release: build both artefacts, pin
+// them, commit, tag, prove.
 //
 // ── THIS FILE DOES NOT PUBLISH. .github/workflows/release.yml DOES. ───────
 // CI's clang builds the bytes that actually ship (a local build differs in
-// size, measured), so the workflow is the authoritative release: it rebuilds,
-// writes both pins, commits the artefact and the pins in ONE commit, tags that
-// commit, runs the gate after the tag, publishes the asset (with a provenance
-// attestation where the platform allows one) and dispatches the consumers.
-// Keeping a second publisher here was a lie of omission: two implementations of
-// one release, and only one of them ever ran against the bytes that shipped.
+// size, measured), so the workflow is the authoritative release: it rebuilds
+// both artefacts, writes all three pins, commits the artefacts and the pins in
+// ONE commit, tags that commit, runs the gate after the tag, publishes the
+// assets (with a provenance attestation where the platform allows one) and
+// dispatches the consumers. Keeping a second publisher here was a lie of
+// omission: two implementations of one release, and only one of them ever ran
+// against the bytes that shipped.
 //
 // What this command IS, then, is that workflow's mechanical spine, runnable on
 // a laptop: the same steps in the same order, so every refusal can be driven and
 // the order rehearsed before an immutable tag is at stake. `--dry-run` is the
-// point of the file — it runs the build, both pin derivations, the digest check
-// against the artefact and the determinism row, then PRINTS the git argv it would
-// run and stops. A rehearsal that cannot burn a tag is cheap enough to run on
-// every change to this lane; the release pipeline once took six dispatches to
-// publish one release, five of them failing on one fault — a definition that
-// lives in two places where one copy had drifted — and each of those cost an
-// immutable tag to learn something a rehearsal prints for free.
+// point of the file — it runs both builds, all three pin derivations, the digest
+// checks against both artefacts and the determinism rows, then PRINTS the git
+// argv it would run and stops. A rehearsal that cannot burn a tag is cheap
+// enough to run on every change to this lane; the release pipeline once took six
+// dispatches to publish one release, five of them failing on one fault — a
+// definition that lives in two places where one copy had drifted — and each of
+// those cost an immutable tag to learn something a rehearsal prints for free.
+//
+// ── WHAT A RELEASE CARRIES: TWO ARTEFACTS, ONE TAG ────────────────────────
+// One release contract, two artefacts (owner decision — not a second tag):
+//
+//   dist/leafos-core.wasm        the freestanding CORE (zero imports), pinned
+//                                by dist/leafos-core.pin.json, which the HOST
+//                                pin (dist/leafos-host.pin.json) is derived from
+//   dist/leafos-creative.wasm     the v4 creative GUEST (AssemblyScript, the
+//                                23-door import set, FIXED linear memory),
+//                                pinned by dist/leafos-creative.pin.json
+//
+// Five files, ONE commit, ONE tag. A commit carrying only part of that set is
+// refused, because a tag whose tree holds a core pin and no guest — or a guest
+// artefact with no pin to check it against — is a release a consumer cannot
+// verify, and the tag is immutable so there is no second chance to fix it.
 //
 // ── WHY THE ORDER IS THE ARGUMENT ────────────────────────────────────────
-// A release is four commands in an order where the order IS the correctness
+// A release is a few commands in an order where the order IS the correctness
 // argument, so the order lives in one reviewed program instead of in an
 // operator's memory:
 //
-//   1. node scripts/build-leafos-wasm.mjs          new bytes in dist/
-//   2. node scripts/publish-pin.mjs --tag vX.Y.Z    BOTH manifests for THOSE bytes
-//   3. git commit                                    the wasm AND the pins, together
+//   1. node scripts/build-leafos-wasm.mjs          the core's new bytes in dist/
+//      node scripts/build-creative-guest.mjs       the guest's new bytes in dist/
+//   2. node scripts/publish-pin.mjs --tag vX.Y.Z    ALL THREE manifests for THOSE bytes
+//   3. git commit                                    the artefacts AND the pins, together
 //   4. git tag -a vX.Y.Z                             on that commit
 //
 // The pin states (tag, wasmSha256, wasmBytes). It used to also state
@@ -60,7 +78,8 @@
 //       fix · 2 usage error.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -70,6 +89,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 
 const WASM_REL = 'dist/leafos-core.wasm';
 const PIN_REL = 'dist/leafos-core.pin.json';
+const GUEST_WASM_REL = 'dist/leafos-creative.wasm';
+const GUEST_PIN_REL = 'dist/leafos-creative.pin.json';
 const GITLINK_REL = 'third_party/kin-engines';
 const STEPS = 6;
 // A rehearsal stops where the release would start writing history: its last step
@@ -78,16 +99,17 @@ const REHEARSAL_STEPS = 5;
 const RELEASE_WORKFLOW = '.github/workflows/release.yml';
 
 // ── THE TREE RULE ─────────────────────────────────────────────────────────
-// The release's OWN FILES are tolerated and nothing else: the artefact step 1
-// just rebuilt, and the two manifests step 3 writes (the host pin is DERIVED from
-// the core pin, so it is a release file like the other two). Those three become
-// one commit, and the tag names it, so any other dirty path would ride into a
-// release nobody reviewed. scripts/publish-pin.mjs states the same three (this
-// copy additionally allows an unpopulated kin-engines gitlink, which is what a
-// fresh clone has); each copy is driven by its own test, so a drift is a red row
-// rather than a silent difference.
+// The release's OWN FILES are tolerated and nothing else: the two artefacts the
+// two build steps just rebuilt, and the three manifests step 4 writes (the host
+// pin is DERIVED from the core pin, the guest pin from the guest's bytes). Those
+// five become one commit, and the tag names it, so any other dirty path would
+// ride into a release nobody reviewed. scripts/publish-pin.mjs and
+// scripts/build-creative-guest.mjs state the same five (this copy additionally
+// allows an unpopulated kin-engines gitlink, which is what a fresh clone has);
+// each copy is driven by its own test, so a drift is a red row rather than a
+// silent difference.
 const HOST_PIN_REL = 'dist/leafos-host.pin.json';
-const TOLERATED = new Set([WASM_REL, PIN_REL, HOST_PIN_REL]);
+const TOLERATED = new Set([WASM_REL, PIN_REL, HOST_PIN_REL, GUEST_WASM_REL, GUEST_PIN_REL]);
 
 // `git status --porcelain -z`: NUL-separated, root-relative paths. A rename or
 // copy entry is followed by its ORIGINAL path in the next field — the other half
@@ -159,35 +181,44 @@ function usage() {
 
 Usage: node scripts/release.mjs --tag vX.Y.Z [-m <tag message>] [--dry-run]
 
-  --dry-run   rehearse: build, derive BOTH pins, check them against the artefact,
-              run the determinism row, PRINT the git argv, exit 0. Never commits,
-              tags or pushes. This is the point of the command.
+  --dry-run   rehearse: build BOTH artefacts, derive ALL THREE pins, check them
+              against the bytes, run the determinism rows, PRINT the git argv,
+              exit 0. Never commits, tags or pushes. This is the point of the
+              command.
 
 PUBLISHING HAPPENS IN CI. ${RELEASE_WORKFLOW} is the release: CI's clang
 builds the bytes that ship, and that workflow commits, tags, runs the gate after
-the tag, publishes the asset and dispatches the consumers. This command runs the
-same steps locally so a defect costs a minute instead of an immutable tag.
+the tag, publishes the assets and dispatches the consumers. This command runs
+the same steps locally so a defect costs a minute instead of an immutable tag.
+
+A release carries TWO ARTEFACTS and ONE TAG (owner decision: one release
+contract, not a second tag): the freestanding CORE and the v4 creative GUEST.
 
 A release (no --dry-run) is six steps in an order that is the argument:
 
-  1  rebuild the artefact    node scripts/build-leafos-wasm.mjs
+  1  rebuild the artefacts   node scripts/build-leafos-wasm.mjs
+                             node scripts/build-creative-guest.mjs
   2  refuse a dirty tree     anything dirty except ${WASM_REL},
-                             ${PIN_REL} and ${HOST_PIN_REL} is refused, by path
+                             ${PIN_REL}, ${HOST_PIN_REL},
+                             ${GUEST_WASM_REL} and ${GUEST_PIN_REL} is refused, by path
   3  derive the pins         node scripts/publish-pin.mjs --tag vX.Y.Z — ONE call,
-                             which writes the core pin AND the host pin derived
-                             from it (it hashes the bytes step 1 wrote)
-  4  commit the pair         ONE commit carrying the wasm and both manifests
+                             which writes the core pin, the host pin derived
+                             from it AND the guest pin (it hashes the bytes
+                             step 1 wrote)
+  4  commit the set          ONE commit carrying both artefacts and all three
+                             manifests
   5  tag that commit         git tag -a vX.Y.Z — made once, never moved
-  6  prove it                four values, re-derived from git objects:
+  6  prove it                the values, re-derived from git objects, for BOTH
+                             artefacts:
                              · <tag>^{commit} is the commit step 4 made
-                             · the tag's tree holds the pins AND the wasm
-                             · that wasm hashes to the pin's wasmSha256/bytes
+                             · the tag's tree holds the pins AND the two wasm files
+                             · each wasm hashes to its pin's wasmSha256/bytes
                              · the pinned kin-engines gitlink is on its remote
 
---dry-run runs steps 1-3, then the determinism row, then PRINTS steps 4-5 as git
+--dry-run runs steps 1-3, then the determinism rows, then PRINTS steps 4-5 as git
 argv. It does NOT run the gate, and says so: two gate rows derive their answer
 from the tag, so the gate is tag-blocked until CI runs it after the tag
-(AGENTS.md §7). It leaves the regenerated pins on disk, uncommitted, and prints
+(AGENTS.md §7). It leaves the regenerated files on disk, uncommitted, and prints
 what to commit.
 
 The pin no longer carries sourceCommit: a tag is an immutable name for a commit,
@@ -255,8 +286,21 @@ function main() {
 		], `git tag -d ${tag}   # only if it is yours to move, then re-run`);
 	}
 
-	// ── 1/6 rebuild ────────────────────────────────────────────────────────
-	step('rebuild the artefact (dist/leafos-core.wasm, pinned compiler)');
+	// ── 1/6 rebuild BOTH artefacts ─────────────────────────────────────────
+	step(`rebuild the artefacts (${WASM_REL} and ${GUEST_WASM_REL}, pinned compilers)`);
+	/* THE GUEST IS BUILT FIRST, and not for its own sake: its script is the one
+	 * that refuses a dirty tree (naming the same five tolerated paths the tree
+	 * rule in step 2 states), so running it first means a release from the wrong
+	 * tree costs a second instead of the core's whole rebuild. */
+	try {
+		execFileSync('node', ['scripts/build-creative-guest.mjs'], { cwd: root, stdio: 'inherit' });
+	} catch (e) {
+		fail([`node scripts/build-creative-guest.mjs exited ${e.status ?? '?'}`],
+			'node scripts/build-creative-guest.mjs   # and read its own refusal');
+	}
+	if (!existsSync(join(root, GUEST_WASM_REL))) {
+		fail([`${GUEST_WASM_REL} is not on disk after the rebuild`], 'node scripts/build-creative-guest.mjs');
+	}
 	try {
 		execFileSync('node', ['scripts/build-leafos-wasm.mjs'], { cwd: root, stdio: 'inherit' });
 	} catch (e) {
@@ -268,7 +312,10 @@ function main() {
 	}
 	const bytes = readFileSync(join(root, WASM_REL));
 	const artifactSha = sha256(bytes);
+	const guestBytes = readFileSync(join(root, GUEST_WASM_REL));
+	const guestSha = sha256(guestBytes);
 	console.log(`   ${WASM_REL}  ${bytes.length} B  sha256 ${artifactSha}`);
+	console.log(`   ${GUEST_WASM_REL}  ${guestBytes.length} B  sha256 ${guestSha}`);
 
 	// ── 2/6 the tree rule ──────────────────────────────────────────────────
 	step('refuse a tree that is not the commit the tag will name');
@@ -291,7 +338,7 @@ function main() {
 		fail([
 			`${offending.length} path(s) differ from HEAD and the release would carry them into the tagged tree:`,
 			...offending.map((entry) => `    ${entry.code} ${entry.file}`),
-			`the only tolerated entries are ${WASM_REL}, ${PIN_REL} and ${HOST_PIN_REL} — the release's own files, committed together in step 4`
+			`the only tolerated entries are ${[...TOLERATED].join(', ')} — the release's own files, committed together in step 4`
 		], 'commit or discard those paths, then re-run this command unchanged');
 	}
 	const toleratedNow = entries
@@ -300,10 +347,12 @@ function main() {
 	console.log(`   clean apart from: ${toleratedNow.length ? toleratedNow.join(', ') : '(nothing)'}`);
 
 	// ── 3/6 derive the pins ─────────────────────────────────────────────────
-	step(`derive the pins for ${tag} (core pin + the host pin derived from it, from the bytes step 1 wrote)`);
-	/* ONE call writes BOTH pins (scripts/publish-pin.mjs), because the host pin is
-	 * derived from the core pin and inherits its tag: a second command here is how
-	 * the core pin once moved while the host pin kept naming the previous release. */
+	step(`derive the pins for ${tag} (core pin, the host pin derived from it, and the guest pin — from the bytes step 1 wrote)`);
+	/* ONE call writes ALL THREE pins (scripts/publish-pin.mjs): the host pin is
+	 * derived from the core pin and inherits its tag, and the guest pin is derived
+	 * from the guest's own bytes. A second command here is how the core pin once
+	 * moved while the host pin kept naming the previous release — and the guest
+	 * pin is that same defect one artefact over. */
 	try {
 		execFileSync('node', ['scripts/publish-pin.mjs', '--tag', tag], { cwd: root, stdio: 'inherit' });
 	} catch (e) {
@@ -357,16 +406,62 @@ function main() {
 	}
 	console.log(`   host pin tag ${hostPin.tag} · ${HOST_PIN_REL} (tag inherited from the core pin)`);
 
+	/* The guest pin is the SECOND ARTEFACT's half of the release, and it is
+	 * asserted the same way the host pin is — as a value read back from disk, not
+	 * trusted to the writer's prose. A release whose commit carried the core pair
+	 * and no guest pin would tag a tree a consumer cannot verify, and the tag is
+	 * immutable: there is no later step that could fix it. */
+	let guestPin;
+	try {
+		guestPin = JSON.parse(readFileSync(join(root, GUEST_PIN_REL), 'utf8'));
+	} catch (e) {
+		fail([
+			`${GUEST_PIN_REL} is not readable JSON after publish-pin: ${e.message}`,
+			'publish-pin writes ALL THREE pins in one call; a core pair with no guest pin is HALF a release'
+		], `node scripts/publish-pin.mjs --tag ${tag}   # read its own refusal`);
+	}
+	if (guestPin.tag !== tag) {
+		fail([
+			`the guest pin names tag ${JSON.stringify(guestPin.tag)}, not ${tag}`,
+			'one tag carries both artefacts, so a guest pin naming another release is a release nobody cut'
+		], `node scripts/publish-pin.mjs --tag ${tag}`);
+	}
+	const guestCheck = verifyTagTree(guestPin, guestBytes, tag);
+	if (!guestCheck.ok) {
+		fail([guestCheck.why], `node scripts/publish-pin.mjs --tag ${tag}`);
+	}
+	console.log(`   guest pin tag ${guestPin.tag} · ${guestPin.wasmBytes} B · sha256 ${guestPin.wasmSha256} · abi ${guestPin.abi} · ${guestPin.imports.length} imports`);
+
 	if (dryRun) {
-		step('rehearse the release determinism row (node --test tests/release/leafos-wasm.test.mjs)');
+		step('rehearse the release determinism rows (the core row, then the guest built twice)');
 		try {
 			execFileSync('node', ['--test', 'tests/release/leafos-wasm.test.mjs'], { cwd: root, stdio: 'inherit' });
 		} catch (e) {
 			fail([`node --test tests/release/leafos-wasm.test.mjs exited ${e.status ?? '?'}`],
 				'node --test tests/release/leafos-wasm.test.mjs   # and read the failing row');
 		}
+		/* THE GUEST'S ROW, rehearsed as the workflow runs it: a SECOND build into a
+		 * scratch directory must produce byte-identical output. A guest that
+		 * compiled differently twice would make its pin a lottery ticket, and the
+		 * workflow's own row is the same two builds — rehearsed here so the cost of
+		 * learning it is a second, not a tag. */
+		const secondDir = mkdtempSync(join(tmpdir(), 'leafos-guest-determinism-'));
+		try {
+			execFileSync('node', ['scripts/build-creative-guest.mjs', '--out', secondDir], { cwd: root, stdio: 'inherit' });
+		} catch (e) {
+			fail([`node scripts/build-creative-guest.mjs --out ${secondDir} exited ${e.status ?? '?'}`],
+				'node scripts/build-creative-guest.mjs   # read its own refusal');
+		}
+		const secondSha = sha256(readFileSync(join(secondDir, 'leafos-creative.wasm')));
+		if (secondSha !== guestSha) {
+			fail([
+				'two builds of the guest are not byte-identical, so its pin would describe ONE of them',
+				`${guestSha} (${GUEST_WASM_REL}) vs ${secondSha} (${secondDir})`
+			], 'node scripts/build-creative-guest.mjs   # after finding what is non-deterministic');
+		}
+		console.log(`   guest determinism row: two builds, one digest — ${secondSha}`);
 		step('print the git argv this release would run — and stop');
-		rehearse({ tag, note, bytes, artifactSha, pin, hostPin });
+		rehearse({ tag, note, bytes, artifactSha, pin, hostPin, guestBytes, guestSha, guestPin });
 		process.exit(0);
 	}
 
@@ -397,14 +492,14 @@ function main() {
 			fail([`the staged set is ${JSON.stringify(staged)}, not exactly ${JSON.stringify(want)}`],
 				'git restore --staged <paths>   # then re-run this command');
 		}
-		commit(releaseMessage({ tag, bytes, artifactSha, pin }), 'git status');
+		commit(releaseMessage({ tag, bytes, artifactSha, pin, guestBytes, guestSha, guestPin }), 'git status');
 		releaseCommit = git(['rev-parse', 'HEAD']).trim();
 	}
 	console.log(`   release commit ${short(releaseCommit)}`);
 
 	// ── 5/6 tag it ─────────────────────────────────────────────────────────
 	step(`tag that commit (${tag} -> ${short(releaseCommit)}), once`);
-	const body = note ?? tagBody({ tag, bytes, artifactSha });
+	const body = note ?? tagBody({ tag, bytes, artifactSha, guestBytes, guestSha });
 	try {
 		git(['tag', '-a', tag, releaseCommit, '-m', body]);
 	} catch (e) {
@@ -419,8 +514,8 @@ function main() {
 	console.log(`   ${tag} -> ${short(tagged)} (annotated, immutable)`);
 
 	// ── 6/6 prove, from git objects ────────────────────────────────────────
-	step('prove the tag tree, the bytes and the pin');
-	const proofs = proveTag({ tag, releaseCommit, bytes, artifactSha, pin });
+	step('prove the tag tree, the bytes and the pins');
+	const proofs = proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, guestSha, guestPin });
 
 	console.log('\n  THE PROOFS (values, read back from the tag, not from this process):');
 	for (const proof of proofs) console.log(`    ${proof.name}\n      ${proof.value}`);
@@ -428,7 +523,7 @@ function main() {
 	// ── THE TWO PUBLISHING LANES, PRINTED AND NOT RUN ──────────────────────
 	console.log('\n  GITHUB (what makes this distributable — run when publishing):');
 	console.log(`    git push origin HEAD --follow-tags                # the tag is the release name`);
-	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${HOST_PIN_REL} \\`);
+	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HOST_PIN_REL} \\`);
 	console.log(`        --title "${tag}" --notes "<release note>"      # the assets ARE the release`);
 	console.log('    # .github/workflows/release.yml does the same on a dispatch, and adds');
 	console.log('    #   actions/attest-build-provenance, so a consumer can run');
@@ -447,25 +542,28 @@ function main() {
 // Shared so the rehearsal PRINTS the message the release would COMMIT, not a
 // paraphrase of it: a printed argv that differs from the real one is a rehearsal
 // of something else.
-function releaseMessage({ tag, bytes, artifactSha, pin }) {
+function releaseMessage({ tag, bytes, artifactSha, pin, guestBytes, guestSha, guestPin }) {
 	return [
 		`release: ${tag}`,
 		'',
-		`Artefact: ${bytes.length} B / sha256 ${artifactSha}`,
-		`Pin: tag ${tag}, ${Object.keys(pin.exports ?? {}).length || (pin.exports ?? []).length} exports, ${Object.keys(pin.goldens ?? {}).length} goldens`,
+		`Core artefact: ${bytes.length} B / sha256 ${artifactSha}`,
+		`Guest artefact: ${guestBytes.length} B / sha256 ${guestSha}`,
+		`Pins: tag ${tag} — core ${(pin.exports ?? []).length} exports / ${Object.keys(pin.goldens ?? {}).length} goldens, host (derived from the core pin), guest abi ${guestPin.abi} / ${guestPin.imports.length} imports`,
 		'',
-		'The wasm and its manifests are ONE commit so the tag can name both: the pin',
+		'One release contract, two artefacts: the core and the creative guest ship in',
+		'ONE commit with the pins that describe them, so the tag can name both. Each pin',
 		'states (tag, digest) and the commit is derived from the tag, which is what',
 		'replaces the old dist-commit/pin-commit/tag-move sequence.'
 	];
 }
 
-function tagBody({ tag, bytes, artifactSha }) {
+function tagBody({ tag, bytes, artifactSha, guestBytes, guestSha }) {
 	return [
-		`${tag}: artefact ${bytes.length} B / sha256 ${artifactSha}`,
+		`${tag}: core ${bytes.length} B / sha256 ${artifactSha}`,
+		`          guest ${guestBytes.length} B / sha256 ${guestSha}`,
 		'',
-		'Tagged by scripts/release.mjs on the commit that holds BOTH the wasm and',
-		'the pins that describe it. This tag is not moved afterwards: the pin derives',
+		'Tagged by scripts/release.mjs on the commit that holds BOTH artefacts and',
+		'the pins that describe them. This tag is not moved afterwards: the pins derive',
 		'the commit from it, not the other way round.'
 	].join('\n');
 }
@@ -484,23 +582,26 @@ const shellArgv = (argv) => argv.map(shellArg).join(' ');
  *      rehearsal cannot quietly pass while the release would fail;
  *   2. it states what it did NOT verify — the gate is tag-blocked, so claiming
  *      it was covered would be worse than not running it. */
-function rehearse({ tag, note, bytes, artifactSha, pin, hostPin }) {
+function rehearse({ tag, note, bytes, artifactSha, pin, hostPin, guestBytes, guestSha, guestPin }) {
 	const entries = treeEntries();
 	const dirty = entries
 		.filter((entry) => TOLERATED.has(entry.file) && entry.code !== ' D')
 		.map((entry) => entry.file);
-	const message = releaseMessage({ tag, bytes, artifactSha, pin });
-	const body = note ?? tagBody({ tag, bytes, artifactSha });
+	const message = releaseMessage({ tag, bytes, artifactSha, pin, guestBytes, guestSha, guestPin });
+	const body = note ?? tagBody({ tag, bytes, artifactSha, guestBytes, guestSha });
 
 	console.log(`   the pins ARE these bytes: ${WASM_REL} ${bytes.length} B / sha256 ${artifactSha}`);
-	console.log(`\n  THE FILES THIS RELEASE WOULD PUBLISH (the GitHub release assets):`);
+	console.log(`                             ${GUEST_WASM_REL} ${guestBytes.length} B / sha256 ${guestSha}`);
+	console.log(`\n  THE FILES THIS RELEASE WOULD COMMIT (one commit; the first four are the assets):`);
 	console.log(`    ${WASM_REL}  ${bytes.length} B / sha256 ${artifactSha}`);
 	console.log(`    ${PIN_REL}  tag ${pin.tag} · ${pin.wasmBytes} B / sha256 ${pin.wasmSha256}`);
+	console.log(`    ${GUEST_WASM_REL}  ${guestBytes.length} B / sha256 ${guestSha}`);
+	console.log(`    ${GUEST_PIN_REL}  tag ${guestPin.tag} · ${guestPin.wasmBytes} B / sha256 ${guestPin.wasmSha256} · abi ${guestPin.abi} · ${guestPin.imports.length} imports`);
 	console.log(`    ${HOST_PIN_REL}  tag ${hostPin.tag} (inherited from the core pin)`);
 
 	console.log('\n  THE GIT ARGV IT WOULD RUN, IN ORDER (printed, not run):');
 	if (dirty.length === 0) {
-		console.log(`    (nothing to commit: HEAD ${short(git(['rev-parse', 'HEAD']).trim())} already holds this pair, so the tag would name HEAD)`);
+		console.log(`    (nothing to commit: HEAD ${short(git(['rev-parse', 'HEAD']).trim())} already holds this set, so the tag would name HEAD)`);
 	} else {
 		console.log(`    ${shellArgv(['git', 'add', '--', ...dirty])}`);
 		console.log(`    ${shellArgv(['git', 'commit', ...message.flatMap((line) => ['-m', line])])}`);
@@ -508,7 +609,7 @@ function rehearse({ tag, note, bytes, artifactSha, pin, hostPin }) {
 	console.log(`    git tag -a ${tag} <the commit the line above makes> -m ${shellArg(body)}`);
 	console.log('    # the release resolves that target as `git rev-parse HEAD` after its commit');
 	console.log('    git push origin HEAD --follow-tags    # the tag is the release name — the OWNER runs this');
-	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${HOST_PIN_REL} \\`);
+	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HOST_PIN_REL} \\`);
 	console.log(`        --repo two1zero3/leafos --target <that commit> --title "${tag}" --notes "<release note>"`);
 
 	console.log('\n  WHAT THIS REHEARSAL DID NOT VERIFY — read this before trusting the run:');
@@ -523,12 +624,11 @@ function rehearse({ tag, note, bytes, artifactSha, pin, hostPin }) {
 	console.log('    that only the workflow performs.');
 
 	console.log('\n  THE TREE, NOW — the state this rehearsal leaves behind:');
-	console.log(`    REGENERATED, UNCOMMITTED: ${dirty.length ? dirty.join(', ') : '(nothing — the pins and bytes already match HEAD)'}`);
-	console.log('    Nothing was staged, committed, tagged or pushed: the index, `git tag -l` and HEAD');
+	console.log(`    REGENERATED, UNCOMMITTED: ${dirty.length ? dirty.join(', ') : '(nothing — the pins and bytes already match HEAD)'}`);	console.log('    Nothing was staged, committed, tagged or pushed: the index, `git tag -l` and HEAD');
 	console.log('    are exactly as this rehearsal found them. There is no half-tagged state to undo.');
 	if (dirty.length) {
 		console.log(`    to keep them:  git add -- ${dirty.join(' ')}`);
-		console.log(`    to drop them:  git checkout -- ${dirty.join(' ')}   (all three are derived; the`);
+		console.log(`    to drop them:  git checkout -- ${dirty.join(' ')}   (all five are derived; the`);
 		console.log('                   release, or this rehearsal, rewrites them)');
 	}
 	console.log(`\nrehearsal: done — ${tag} rehearsed up to the point where the release writes history.`);
@@ -548,7 +648,7 @@ function commit(messageLines, fix) {
 /* The consumer contract, asserted against the tag's OWN tree: this is what a
  * clone at the tag sees, and the only thing that can catch a tag pointing at a
  * commit whose tree holds a different release's pin. */
-function proveTag({ tag, releaseCommit, bytes, artifactSha, pin }) {
+function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, guestSha, guestPin }) {
 	const ref = `refs/tags/${tag}`;
 	const proofs = [];
 
@@ -576,9 +676,37 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin }) {
 	if (!inTree.ok) {
 		fail([inTree.why], `git show ${ref}:${PIN_REL}`);
 	}
+
+	/* THE GUEST'S HALF of the same proof. One tag carries two artefacts, so the
+	 * tag tree has to hold BOTH pins and BOTH modules, and each pin has to hash
+	 * the module beside it — a tree with the guest but no guest pin (or the other
+	 * way round) is a release a consumer cannot verify, and the tag cannot be
+	 * moved to fix it afterwards. */
+	let taggedGuestPin;
+	let taggedGuestWasm;
+	try {
+		taggedGuestPin = JSON.parse(git(['cat-file', 'blob', `${ref}:${GUEST_PIN_REL}`], { encoding: 'utf8' }));
+	} catch (e) {
+		fail([`${ref}:${GUEST_PIN_REL} is not readable JSON (${String(e.stderr ?? e.message).trim()})`,
+			'the released tree must hold BOTH pins: one tag carries both artefacts'],
+			`git cat-file blob ${ref}:${GUEST_PIN_REL}`);
+	}
+	try {
+		taggedGuestWasm = git(['cat-file', 'blob', `${ref}:${GUEST_WASM_REL}`], { encoding: 'buffer' });
+	} catch (e) {
+		fail([`${ref}:${GUEST_WASM_REL} does not exist (${String(e.stderr ?? e.message).trim()})`,
+			'the released tree must hold BOTH artefacts: one tag carries both'],
+			`git cat-file -t ${ref}:${GUEST_WASM_REL}`);
+	}
+	const guestInTree = verifyTagTree(taggedGuestPin, taggedGuestWasm, tag);
+	if (!guestInTree.ok) {
+		fail([guestInTree.why], `git show ${ref}:${GUEST_PIN_REL}`);
+	}
+
 	proofs.push({
-		name: '2. the tag tree holds a pin and the wasm it hashes',
-		value: `${tag} -> ${PIN_REL} (tag ${taggedPin.tag}) + ${WASM_REL} ${taggedWasm.length} B / sha256 ${inTree.sha}`
+		name: '2. the tag tree holds both pins and the two wasm files they hash',
+		value: `${tag} -> ${PIN_REL} (tag ${taggedPin.tag}) + ${WASM_REL} ${taggedWasm.length} B / sha256 ${inTree.sha}\n` +
+			`               ${GUEST_PIN_REL} (tag ${taggedGuestPin.tag}, abi ${taggedGuestPin.abi}) + ${GUEST_WASM_REL} ${taggedGuestWasm.length} B / sha256 ${guestInTree.sha}`
 	});
 
 	if (taggedWasm.length !== bytes.length || sha256(taggedWasm) !== artifactSha) {
@@ -587,13 +715,23 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin }) {
 			`${artifactSha} / ${bytes.length} B (disk) vs ${sha256(taggedWasm)} / ${taggedWasm.length} B (tag)`
 		], 'node scripts/build-leafos-wasm.mjs   # then re-run the release');
 	}
+	if (taggedGuestWasm.length !== guestBytes.length || sha256(taggedGuestWasm) !== guestSha) {
+		fail([
+			'the tagged guest bytes and the rebuilt guest disagree',
+			`${guestSha} / ${guestBytes.length} B (disk) vs ${sha256(taggedGuestWasm)} / ${taggedGuestWasm.length} B (tag)`
+		], 'node scripts/build-creative-guest.mjs   # then re-run the release');
+	}
 	proofs.push({
-		name: '3. the artefact on disk is the tagged artefact',
-		value: `${WASM_REL} -> ${bytes.length} B / sha256 ${artifactSha}`
+		name: '3. both artefacts on disk are the tagged artefacts',
+		value: `${WASM_REL} -> ${bytes.length} B / sha256 ${artifactSha}\n` +
+			`               ${GUEST_WASM_REL} -> ${guestBytes.length} B / sha256 ${guestSha}`
 	});
 
 	if (taggedPin.wasmSha256 !== pin.wasmSha256) {
 		fail(['the on-disk pin is not the pin in the tag tree'], `git show ${ref}:${PIN_REL}`);
+	}
+	if (taggedGuestPin.wasmSha256 !== guestPin.wasmSha256) {
+		fail(['the on-disk guest pin is not the guest pin in the tag tree'], `git show ${ref}:${GUEST_PIN_REL}`);
 	}
 	if (taggedPin.sourceCommit !== undefined) {
 		fail([

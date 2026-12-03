@@ -59,11 +59,144 @@
 extern "C" {
 #endif
 
+/* ── ONE CORE PER PROCESS: WHOSE CORE THE DOORS DRAW INTO ─────────────────
+ *
+ * The doors below answer for ONE core, held in one static. Two paths bind it:
+ * lk_wasm_init carves the module's own arena, and lk_wasm_attach binds a
+ * CALLER's core so the same clamping, the same scratch and the same session
+ * records serve a core this module does not own (the device's wire-v4 creative
+ * guest, the website's native build). A native build does not compile init at
+ * all: its 307,712 B arena has no business in a caller's address space.
+ *
+ * Both paths reach ONE binder and ONE slot, and a second binding is REFUSED BY
+ * NAME — LK_WASM_BIND_BY_INIT or LK_WASM_BIND_BY_ATTACH, with the words
+ * lk_wasm_bind_reason returns — because every door writes g_core, the scratch
+ * and the session records, and AGENTS.md §2's determinism claim is per-core.
+ * Two cores behind one set of doors is refused, not shared. lk_wasm_bound says
+ * WHICH path holds the slot, so a refusal can name what to release.
+ * Re-init is the one allowed rebind: it binds the SAME arena, so it is one
+ * core behind one binding, which is what lk_wasm_init documents.
+ *
+ * lk_wasm_detach releases the slot, and every door then answers the way it
+ * answers before a bind — a named refusal, never a dereference — so a caller
+ * that recycles its core's memory cannot be read through a stale pointer.
+ * Detach does not touch the core (it is the caller's) and does not unbind the
+ * bytes a door was handed (lk_cover_bind and friends store the caller's
+ * pointer, not a copy, so their lifetime is the caller's too).
+ *
+ * Neither entry carries LK_WASM_EXPORT and neither is in LEAFOS_WASM_EXPORTS:
+ * the module's published surface is frozen, and this is a C-side seam. */
+/* The core, by TAG: leafos_core.h defines the same type, and this header stays
+ * a wire header rather than including it. */
+struct lk_core;
+
+typedef enum {
+  LK_WASM_BIND_OK = 0,    /* the core is bound; the doors answer for it    */
+  LK_WASM_BIND_NO_CORE,   /* the binder was handed no core                */
+  LK_WASM_BIND_BY_ATTACH, /* refused: lk_wasm_attach already holds the slot */
+  LK_WASM_BIND_BY_INIT,   /* refused: lk_wasm_init already holds it       */
+  LK_WASM_BIND_BAD_OWNER  /* refused: not a binder this build knows       */
+} lk_wasm_bind_status;
+
+/* Who holds the slot. INIT is the module's own arena; ATTACH is a caller's
+ * core; NONE is "no core" — every door refuses. */
+typedef enum {
+  LK_WASM_OWNER_NONE = 0,
+  LK_WASM_OWNER_INIT,
+  LK_WASM_OWNER_ATTACH
+} lk_wasm_owner;
+
+/* Bind a caller's core. Returns LK_WASM_BIND_OK, or the refusal by name. */
+int32_t lk_wasm_attach(struct lk_core *c);
+
+/* Release the binding. Returns 1 when one was released, 0 when none was bound.
+ * After it every door refuses until the next bind. */
+int32_t lk_wasm_detach(void);
+
+/* Which path holds the slot (lk_wasm_owner), 0 when none does. */
+int32_t lk_wasm_bound(void);
+
+/* THE BINDER. lk_wasm_init and lk_wasm_attach are two callers of it, and it is
+ * the one place the one-slot rule is stated. It is also how a native test
+ * drives the INIT half of that rule, because init's arena is wasm-only: the
+ * call is the same function with the same owner tag, not a simulation. */
+int32_t lk_wasm_bind(struct lk_core *c, int32_t owner);
+
+/* The words for a lk_wasm_bind_status, so a host log and a test name the same
+ * refusal with the same string. Unknown codes answer "". */
+const char *lk_wasm_bind_reason(int32_t status);
+
+/* ── THE HANDSHAKE: ONE NUMBER, AND WHAT IT COUNTS ─────────────────────────
+ *
+ * A guest that draws into a caller's core and the core itself must agree on
+ * the door surface BEFORE the first call: a guest built against one door table
+ * calling into a core that publishes another would fail at a call, not at a
+ * bind, and the failure would be a wrong picture rather than a refusal.
+ * LK_WASM_ABI carries the handshake version in its high half and the door
+ * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
+ * door added or removed moves the number by arithmetic rather than by memory.
+ * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
+ * core's half.
+ *
+ * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
+ * surface is frozen, and this is the seam a caller-core build links against,
+ * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
+ * sizeof(lk_core): a layout or door-table change bumps it in the same commit
+ * or that row is red. */
+#define LK_WASM_ABI 65617
+
+/* The handshake number. No state and no core, so it answers before a bind and
+ * after a detach — which is when a host has to decide whether to bind. */
+int32_t lk_wasm_abi(void);
+
+/* ── NATIVE COPY-OUT: THE REGIONS, BY ADDRESS ──────────────────────────────
+ *
+ * Every byte region a door hands out has two readers. In the module a pointer
+ * IS a 32-bit offset into linear memory, so the doors below answer offsets
+ * (lk_wasm_frame, lk_wasm_blob, lk_wasm_state_ptr, …). A native build has no
+ * linear memory and no single 32-bit address space: a host pointer truncated
+ * to uint32_t is not a shorter address, it is a different one, so those doors
+ * are not compiled there (the 64-bit host build is what catches it) and these
+ * two accessors answer the SAME regions by address instead, with the length
+ * the door would have named. `len` is written 0 on every refusal and may be
+ * NULL; an unknown region, or an unbound core for a core region, answers NULL.
+ *
+ * WRITE answers only the transport scratches (the ones a caller stages bytes
+ * into before a door reads them); the READ regions belong to the core.
+ *
+ * A (ptr, len) door is unaffected: natively its offset is measured from the
+ * region the door names — the base these accessors return — so the same bounds
+ * rule rejects anything that would leave the region, in both builds. */
+typedef enum {
+  LK_WASM_DATA_FRAME = 0,  /* the 57,600 B RGB222 framebuffer          */
+  LK_WASM_DATA_WORK,       /* the 172,800 B pre-dither RGB888 buffer   */
+  LK_WASM_DATA_SKETCH,     /* the last CLOSED sketch segment           */
+  LK_WASM_DATA_RUNS,       /* the glyph-run array (14 B per run)       */
+  LK_WASM_DATA_STATE,      /* the state channel (core lane first)      */
+  LK_WASM_DATA_LIST_TEXT,  /* the list screens' label/stamp scratch    */
+  LK_WASM_DATA_PACK_TITLE, /* the last folded release title            */
+  LK_WASM_DATA_REASON_TEXT,/* the active refusal's words               */
+  LK_WASM_DATA_BLOB,       /* the LK01 settings scratch                */
+  LK_WASM_DATA_USER,       /* the LU01 user-image scratch              */
+  LK_WASM_DATA_SCRATCH,    /* the sketch blob scratch                  */
+  LK_WASM_DATA_CAPTURE,    /* the capture recorder's scratch           */
+  LK_WASM_DATA_COUNT
+} lk_wasm_data_kind;
+
+#if !defined(__wasm__) && !defined(__wasm32__)
+const uint8_t *lk_wasm_data(int32_t region, int32_t *len);
+uint8_t *lk_wasm_data_write(int32_t region, int32_t *len);
+#endif
+
 /* Carve the static arena and init the core on the kin-base profile.
  * Returns 1 on success, 0 when the arena is short (never: the static
  * arena is exactly LK_CORE_ARENA_BYTES). Re-inits cleanly (parity gate
- * re-inits per scene; the panel path inits once). */
+ * re-inits per scene; the panel path inits once) — and a native build has no
+ * arena, so it does not compile this: bind a caller's core with
+ * lk_wasm_attach instead. */
+#if defined(__wasm__) || defined(__wasm32__)
 LK_WASM_EXPORT int32_t lk_wasm_init(void);
+#endif
 
 /* Queue one input event for the NEXT tick (type/a/b/c are the lk_event
  * fields verbatim; SWIPE with c == LK_EV_SWIPE_FLICK rides through —

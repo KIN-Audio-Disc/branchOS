@@ -14,6 +14,12 @@ import { World } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
+/* THE HANDSHAKE (tools/sketch-api.json "abi"): the high half is the version,
+ * the low half the door count, and lk_wasm_abi() answers the same number. A
+ * host compares the two before it binds, so a guest built against another door
+ * surface is refused instead of drawing into a core that lacks a verb. */
+const ABI: i32 = 65617;
+
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the
  * cap must cover the core's RECORDER, not one segment: it is 8,192 B
@@ -34,6 +40,10 @@ const router = new KestrelRouter();
 const presentation = new PresentationLoop(router);
 let stateLen: I32 = 0;
 let frameLen: I32 = 0;
+
+/* The handshake answer. The guest's one symbol; the C side's one is
+ * lk_wasm_abi(), and both read the number from the ONE table. */
+export function abi(): i32 { return ABI; }
 
 export function input_ptr(): I32 { return <i32>inputBytes.dataStart; }
 export function input_cap(): I32 { return INPUT_CAP; }

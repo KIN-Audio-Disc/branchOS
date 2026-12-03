@@ -125,9 +125,48 @@ if (sourceSha !== pin.wasmSha256) {
 	);
 }
 
+/* ── THE SECOND ARTEFACT OF THE SAME TAG ─────────────────────────────────
+ * One release carries TWO artefacts under ONE tag: the core proved above, and
+ * the v4 creative guest (dist/leafos-creative.wasm) with its own pin. A tag
+ * whose tree holds one of that pair and not the other is a release a consumer
+ * cannot verify, so it is refused here — in the workflow, AFTER the tag, which
+ * is the only place a published tree can be judged.
+ *
+ * LEGACY TAGS ARE NOT RE-TAGGED INTO FAILURE. A release cut before this
+ * contract carries neither file, and that is reported as what it is. What is
+ * never tolerated is HALF the pair: the artefact with no pin to check it
+ * against, or a pin whose bytes the tree does not hold. */
+const guestWasm = readFromTag('dist/leafos-creative.wasm');
+const guestPinBytes = readFromTag('dist/leafos-creative.pin.json');
+let guestLine = '     guest         (none: this tag predates the two-artefact contract)';
+if (guestWasm !== null || guestPinBytes !== null) {
+	if (guestWasm === null) {
+		blame(`tag ${tag}`, 'tree holds dist/leafos-creative.pin.json but no dist/leafos-creative.wasm to check it against');
+	}
+	if (guestPinBytes === null) {
+		blame(`tag ${tag}`, 'tree holds dist/leafos-creative.wasm but no dist/leafos-creative.pin.json, so the guest cannot be pinned');
+	}
+	let guestPin;
+	try {
+		guestPin = JSON.parse(guestPinBytes.toString('utf8'));
+	} catch (error) {
+		blame('guest pin parses', `dist/leafos-creative.pin.json is not JSON: ${String(error.message ?? error)}`);
+	}
+	const guestInTree = verifyTagTree(guestPin, guestWasm, tag);
+	if (!guestInTree.ok) {
+		blame(
+			'the guest half of the tag tree is self-consistent',
+			`${guestInTree.why}. A consumer who vendors this guest manifest would pair it with this ` +
+				"tree's module and see a sha mismatch."
+		);
+	}
+	guestLine = `     guest         ${guestWasm.length} B  sha256 ${guestInTree.sha}  (abi ${guestPin.abi}, ${(guestPin.imports ?? []).length} imports)`;
+}
+
 console.log(`[OK] ${tag} -> ${tagCommit}`);
 console.log(`     pin tag       ${pin.tag}`);
 console.log(`     wasm          ${wasmBytes.length} B  sha256 ${wasmSha}`);
+console.log(guestLine);
 console.log(
 	`     sourceCommit  ${sourceCommit}${pin.sourceCommit ? '' : ` (derived from ${tag})`} holds the same bytes`
 );

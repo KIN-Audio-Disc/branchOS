@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  compileSketch, buildCore, createCore, instantiateSketch,
+  API, compileSketch, buildCore, createCore, instantiateSketch,
   assertCoreFreestanding, assertShippedImportSet, appendStateHost,
   decodeStateCore, decodeRecord, frameBytes, rgba, RECORDS
 } from "../tools/sketch-host.mjs";
@@ -97,9 +97,12 @@ test("the core emits its own state record and the sketch draws from it", async (
   for (const name of ["present", "draw", "drawPage", "input_ptr", "ops_ptr",
                       "ops_len", "state_ptr", "state_cap", "state_len",
                       "state_present", "screen", "active_sketch",
-                      "presented_ticks", "memory"]) {
+                      "presented_ticks", "abi", "memory"]) {
     assert.ok(x[name], `the module exports ${name}`);
   }
+  /* The handshake is the COMPILED guest's answer, not a source literal: the
+   * host compares this number with lk_wasm_abi() before it binds. */
+  assert.equal(x.abi(), API.abi, "the guest abi() is the door table's abi");
   /* The channel is one region: both lanes always fit, so the guest buffer is
    * the core's own capacity and never a guess. */
   assert.equal(x.state_cap(), 256, "the state channel's capacity is LK_STATE_ARENA_BYTES");

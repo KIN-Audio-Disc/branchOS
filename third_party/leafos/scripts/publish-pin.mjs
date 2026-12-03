@@ -1,23 +1,35 @@
-// publish-pin.mjs — write BOTH pins: dist/leafos-core.pin.json and the host
-// pin derived from it, dist/leafos-host.pin.json.
+// publish-pin.mjs — write the release's THREE manifests: dist/leafos-core.pin.json,
+// the host pin derived from it (dist/leafos-host.pin.json), and the guest pin
+// (dist/leafos-creative.pin.json) for the v4 creative guest module.
 //
 // The pin is the cross-repo contract: the consumer (the website) keeps the
 // artefact and this manifest, and checks the two against each other. It
 // never builds this repository. Everything in the manifest is DERIVED here
 // — the goldens come from the reference implementation's own runner, the
-// hash from the artefact bytes, the exports from the module itself. Nothing
-// is hand-written, so the manifest cannot drift from what this repo builds.
+// hash from the artefact bytes, the exports from the module itself, and the
+// guest's abi and module name from the door table (tools/sketch-api.json).
+// Nothing is hand-written, so the manifest cannot drift from what this repo
+// builds.
+//
+// TWO ARTEFACTS, ONE RELEASE (owner decision: one contract, two artefacts, not a
+// second tag). The core is the freestanding module consumers drop into a WAMR
+// host; the guest (dist/leafos-creative.wasm, scripts/build-creative-guest.mjs)
+// is the AssemblyScript creative template a device instantiates beside that core
+// and drives through the adopted doors. They ship in ONE release commit and ONE
+// tag, so their manifests are written by ONE command, for the same reason the
+// host pin is.
 //
 // Usage: node scripts/publish-pin.mjs [--tag <tag>]
 //
-// ONE CALL WRITES BOTH FILES. The host pin inherits the tag from the core pin,
-// so a second command run after this one is the drift this repository kept
+// ONE CALL WRITES ALL THREE FILES. The host pin inherits the tag from the core
+// pin, so a second command run after this one is the drift this repository kept
 // paying for: the core pin moved, the host pin still named the previous
 // release, and the next reader was a consumer checking a tag that never cut
-// those bytes. The derivation is the one in scripts/gen-host-pin.mjs — imported
-// and run here, not reimplemented — and if it fails this command exits non-zero
-// and puts BOTH files back as it found them, so a tree can never hold a core pin
-// whose host pin is missing or stale.
+// those bytes. The guest pin is the same argument one artefact over. The host
+// derivation is the one in scripts/gen-host-pin.mjs — imported and run here, not
+// reimplemented — and if anything fails this command exits non-zero and puts ALL
+// THREE files back as it found them, so a tree can never hold a core pin whose
+// host pin is missing or stale, or a core pair with no guest beside it.
 //
 // `node scripts/gen-host-pin.mjs` still works alone (and its `--check` mode is
 // what tests/leafos-host-pin.test.mjs reads), but nothing in the release needs
@@ -28,10 +40,18 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { derive as deriveGuestPin, OUT_REL as GUEST_PIN_REL, GUEST_WASM_REL } from './gen-guest-pin.mjs';
 import { derive as deriveHostPin, OUT_REL as HOST_PIN_REL } from './gen-host-pin.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wasmPath = join(root, 'dist', 'leafos-core.wasm');
+// THE GUEST ARTEFACT and the door table its pin is derived against
+// (scripts/gen-guest-pin.mjs owns that derivation). Both are pre-flight
+// requirements stated at the top, so a release cannot write a core pin and then
+// discover at the end that half of the release is missing.
+const guestWasmPath = join(root, GUEST_WASM_REL);
+const guestPinPath = join(root, GUEST_PIN_REL);
+const apiPath = join(root, 'tools', 'sketch-api.json');
 // The colour runner is a target of the PINNED renderer, so CMake puts it in
 // the sub-build tree (build/gfx-build/…), not at the top of build/. The
 // target is `gyrfalcon-color-tests` (it was `leafos-gfx-tests-color` before
@@ -78,6 +98,19 @@ if (!existsSync(wasmPath)) {
 	console.error('  Build it first: node scripts/build-leafos-wasm.mjs');
 	process.exit(1);
 }
+if (!existsSync(guestWasmPath)) {
+	console.error(`publish-pin: guest artefact missing: ${guestWasmPath}`);
+	console.error('  Build it first: node scripts/build-creative-guest.mjs');
+	console.error('  It is HALF THE RELEASE: one tag carries both artefacts, so a manifest for');
+	console.error('  the core alone describes a release this repository did not cut.');
+	process.exit(1);
+}
+if (!existsSync(apiPath)) {
+	console.error(`publish-pin: door table missing: ${apiPath}`);
+	console.error('  It is where the guest pin\'s abi and module name come from — a hand-typed');
+	console.error('  copy is the drift tools/sketch-api.json exists to stop.');
+	process.exit(1);
+}
 
 // ── THE TREE MUST BE THE COMMIT THE PIN WILL NAME ─────────────────────────
 // The pin states (tag, wasmSha256, wasmBytes); the commit is DERIVED from the
@@ -88,21 +121,22 @@ if (!existsSync(wasmPath)) {
 // refused: the pin and the artefact are committed TOGETHER, in one commit, and
 // that commit is what the tag names.
 //
-// THREE ENTRIES ARE TOLERATED because they are the release's own files:
-// dist/leafos-core.pin.json (this command writes it), dist/leafos-core.wasm (step
-// 1 of the release just rebuilt it) and dist/leafos-host.pin.json (this command
-// derives it too, from the core pin it just wrote). Anything else dirty means the
-// tagged tree would hold work nobody reviewed.
+// FIVE ENTRIES ARE TOLERATED because they are the release's own files:
+// dist/leafos-core.pin.json and dist/leafos-creative.pin.json (this command
+// writes them), dist/leafos-core.wasm and dist/leafos-creative.wasm (the two
+// artefact steps of the release just rebuilt them) and dist/leafos-host.pin.json
+// (this command derives it too, from the core pin it just wrote). Anything else
+// dirty means the tagged tree would hold work nobody reviewed.
 //
 // `--source-commit` still exists for one purpose: re-deriving the manifest for
 // an ALREADY TAGGED legacy release, where history is fixed and the field must
 // keep pointing at the commit that introduced the bytes.
 //
-// scripts/release.mjs states the same three-entry rule a second time (it also
-// allows an unpopulated kin-engines gitlink), and cannot import it from here
-// because this module executes on import. Each copy is driven by its own test —
-// tests/leafos-pin.test.mjs and tests/leafos-release.test.mjs — so a drift
-// between them is a red row, not a silent difference.
+// scripts/release.mjs and scripts/build-creative-guest.mjs state the same
+// five-entry rule, and neither can import it from here because this module
+// executes on import. Each copy is driven by its own test —
+// tests/leafos-pin.test.mjs, tests/leafos-release.test.mjs — so a drift between
+// them is a red row, not a silent difference.
 const PIN_REL = 'dist/leafos-core.pin.json';
 
 // `git status --porcelain -z`: NUL-separated, root-relative paths. A rename or
@@ -133,7 +167,13 @@ try {
 	process.exit(1);
 }
 
-const TOLERATED = new Set([PIN_REL, 'dist/leafos-core.wasm', 'dist/leafos-host.pin.json']);
+const TOLERATED = new Set([
+	PIN_REL,
+	GUEST_PIN_REL,
+	'dist/leafos-core.wasm',
+	'dist/leafos-creative.wasm',
+	'dist/leafos-host.pin.json'
+]);
 const offending = treeStatus.filter((entry) => !TOLERATED.has(entry.file));
 if (offending.length > 0) {
 	console.error('publish-pin: REFUSING to stamp a pin from a tree that is not the commit it names.');
@@ -213,13 +253,15 @@ const manifest = {
 const outPath = join(root, 'dist', 'leafos-core.pin.json');
 const hostPath = join(root, HOST_PIN_REL);
 
-// Both files are captured BEFORE either is written so a failed host derivation
-// can put the pair back exactly as it was. A tree that keeps a NEW core pin
-// beside an OLD host pin is the defect this command exists to close, and it is
-// indistinguishable from a good tree to everything downstream.
+// All THREE files are captured BEFORE any is written so a failed derivation can
+// put the release back exactly as it was. A tree that keeps a NEW core pin
+// beside an OLD host pin — or a core pair with no guest pin beside it — is the
+// defect this command exists to close, and it is indistinguishable from a good
+// tree to everything downstream.
 const previous = {
 	core: existsSync(outPath) ? readFileSync(outPath) : null,
-	host: existsSync(hostPath) ? readFileSync(hostPath) : null
+	host: existsSync(hostPath) ? readFileSync(hostPath) : null,
+	guest: existsSync(guestPinPath) ? readFileSync(guestPinPath) : null
 };
 
 function restore(pathname, bytes) {
@@ -228,6 +270,12 @@ function restore(pathname, bytes) {
 		return;
 	}
 	writeFileSync(pathname, bytes);
+}
+
+function restoreAll() {
+	restore(outPath, previous.core);
+	restore(hostPath, previous.host);
+	restore(guestPinPath, previous.guest);
 }
 
 writeFileSync(outPath, `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -249,14 +297,38 @@ try {
 	}
 	writeFileSync(hostPath, `${JSON.stringify(hostPin, null, '\t')}\n`);
 } catch (error) {
-	restore(outPath, previous.core);
-	restore(hostPath, previous.host);
-	console.error('publish-pin: the HOST pin could not be derived, so NEITHER pin was written.');
+	restoreAll();
+	console.error('publish-pin: the HOST pin could not be derived, so NO pin was written.');
 	console.error(`  ${String(error.message ?? error).trim()}`);
-	console.error(`  the core pin was restored to what it was; ${HOST_PIN_REL} is unchanged`);
+	console.error(`  the core pin was restored to what it was; ${HOST_PIN_REL} and ${GUEST_PIN_REL} are unchanged`);
 	console.error('  fix: node scripts/gen-host-pin.mjs --check   # names the first field that cannot be derived');
 	process.exit(1);
 }
 console.log(`publish-pin: wrote ${hostPath}`);
 console.log(`  tag      ${hostPin.tag} (inherited from the core pin)`);
 console.log(`  contract ${hostPin.contractVersion} · ${hostPin.state.core.fields.length}+${hostPin.state.host.fields.length} state fields · ${hostPin.font.face}`);
+
+// ── THE GUEST PIN, DERIVED FROM THE GUEST'S OWN BYTES ─────────────────────
+// The second artefact of the one release. The derivation is scripts/
+// gen-guest-pin.mjs — imported and run here, never reimplemented — for the same
+// reason the host pin's is: one definition of what a guest pin says, reached by
+// the writer, by the artefact build (which refuses a growable module with the
+// SAME memory reader) and by tests/leafos-release.test.mjs, which derives it
+// from the committed bytes without writing a file.
+try {
+	const guest = deriveGuestPin(root, manifest.tag);
+	writeFileSync(guestPinPath, `${JSON.stringify(guest, null, '\t')}\n`);
+	console.log(`publish-pin: wrote ${guestPinPath}`);
+	console.log(`  tag      ${guest.tag}`);
+	console.log(`  sha256   ${guest.wasmSha256} · ${guest.wasmBytes} B`);
+	console.log(`  abi      ${guest.abi} (tools/sketch-api.json) · ${guest.imports.length} imports · ${guest.exports.length} exports`);
+	console.log(`  memory   ${guest.memory.initialPages}/${guest.memory.maximumPages} page(s), fixed: min == max`);
+} catch (error) {
+	restoreAll();
+	console.error('publish-pin: the GUEST pin could not be derived, so NO pin was written.');
+	console.error(`  ${String(error.message ?? error).trim()}`);
+	console.error(`  ${GUEST_PIN_REL} is the second artefact of this release: one tag carries both,`);
+	console.error('  so a core pair without it is half a release and is refused rather than written.');
+	console.error('  fix: node scripts/build-creative-guest.mjs   # then re-run this command');
+	process.exit(1);
+}

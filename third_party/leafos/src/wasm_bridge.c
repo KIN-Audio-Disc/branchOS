@@ -38,18 +38,30 @@
  * the same verb the gesture does rather than inventing a second flip. */
 #include "playback.h"
 
-/* Same-code colour scenes as the native S1b runner (read-only input). */
+/* Same-code colour scenes as the native S1b runner (read-only input). Only
+ * the module has them: gyrfalcon's tests/scenes_color.c is a wasm-gate compile
+ * input, so a native build has no such symbol to name. */
+#if defined(__wasm__) || defined(__wasm32__)
 void scene_color_render(int idx, uint8_t *work, uint8_t *fb,
                         gfx_stats *stats);
 extern const int scene_color_total;
+#endif
 
 /* (Design-token setters are declared in leafos_core.h next to the other
  * host-facing setters — declared here rather than in a header was a
  * needless blind spot: the signatures could drift from registry.c with no
  * compile-time check.) */
-/* One static arena: struct + work + fb + mono, carved once by lk_init. */
+/* The module's own arena: struct + work + fb + mono, carved once by lk_init.
+ * MODULE ONLY — a native build is handed a core (lk_wasm_attach), and linking
+ * 307,712 B of .bss into every caller would be the very slab this seam exists
+ * to stop duplicating. */
+#if defined(__wasm__) || defined(__wasm32__)
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
+#endif
+/* The ONE core every door draws into, and WHICH path bound it. Both statics
+ * are written only by lk_wasm_bind/lk_wasm_detach (the one-slot rule). */
 static lk_core *g_core = 0;
+static int32_t g_owner = LK_WASM_OWNER_NONE;
 
 /* Pending input for the next tick (the core owns the 16-event drop). */
 static lk_event g_pending[LK_WASM_PENDING_MAX];
@@ -100,14 +112,17 @@ static sepia_font_t g_text_font;
  * "shadow off", leafos_core.h). */
 static lk_text_shadow_t g_text_shadow = LK_TEXT_SHADOW_NONE;
 
-int32_t lk_wasm_init(void) {
-  g_core = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+/* The session records above name memory that belongs to the page of ONE
+ * session: the font and shadow binding records point INTO it, and the blob,
+ * user-image, title and label scratches are copies of its bytes. A bind (init
+ * or attach) and a detach both start with no page, so this is the one reset —
+ * written once instead of per path, so a host that re-binds without binding a
+ * font cannot lay text out with a font from the session before it. */
+static void session_reset(void) {
+  int i;
+
   g_npending = 0;
   g_colour_mode = 0;
-  /* A metrics binding names host memory that belongs to the PREVIOUS session's
-   * page; the re-inited core starts unbound (lk_init zeroed text_metrics) and
-   * this record must not outlive it, or a host that re-inits without binding
-   * would lay text out with a font it never handed over. */
   g_text_font.glyphs = 0;
   g_text_font.kerns = 0;
   g_text_font.glyph_count = 0;
@@ -130,29 +145,90 @@ int32_t lk_wasm_init(void) {
   g_text_shadow.blur_q8 = 0u;
   g_text_shadow.grow_q8 = 0;
   g_pack_status = LK_PACK_OK;
-  {
-    int i;
-    for (i = 0; i < (int)LK_PACK_TITLE_MAX; i++)
-      g_pack_title[i] = 0u;
-  }
-  /* The user-image transport buffer belongs to the PREVIOUS session's page; a
-   * host that re-inits without saving must not read it back as if it were the
-   * freshly-inited core's image. (The core's own region is zeroed by lk_init's
-   * lk_user_reset.) */
-  {
-    int i;
-    for (i = 0; i < (int)LK_USER_IMAGE_BYTES; i++)
-      g_user[i] = 0u;
-  }
-  /* Same rule for the list screens' label/stamp scratch: it belongs to the
-   * previous session's page and reads 0 bytes until a row fills it. */
-  {
-    int i;
-    for (i = 0; i < (int)sizeof(g_list_text); i++)
-      g_list_text[i] = 0u;
-  }
-  return g_core != 0 ? 1 : 0;
+  for (i = 0; i < (int)LK_PACK_TITLE_MAX; i++)
+    g_pack_title[i] = 0u;
+  for (i = 0; i < (int)LK_USER_IMAGE_BYTES; i++)
+    g_user[i] = 0u;
+  for (i = 0; i < (int)sizeof(g_list_text); i++)
+    g_list_text[i] = 0u;
 }
+
+/* THE BINDER (leafos_wasm.h). One slot, two paths, one rule: a second core is
+ * refused and the refusal names the path already holding it. The ONE exception
+ * is a re-init of the arena init already bound — the same core behind the same
+ * binding, which is the "re-inits cleanly" lk_wasm_init documents — and it is
+ * written as a condition rather than as a second binder, so the slot is still
+ * only ever written here. */
+int32_t lk_wasm_bind(lk_core *c, int32_t owner) {
+  if (c == 0)
+    return LK_WASM_BIND_NO_CORE;
+  if (owner != LK_WASM_OWNER_INIT && owner != LK_WASM_OWNER_ATTACH)
+    return LK_WASM_BIND_BAD_OWNER;
+  if (g_core != 0) {
+    if (g_owner == LK_WASM_OWNER_INIT && owner == LK_WASM_OWNER_INIT &&
+        g_core == c) {
+      session_reset();
+      return LK_WASM_BIND_OK;
+    }
+    return g_owner == LK_WASM_OWNER_INIT ? LK_WASM_BIND_BY_INIT
+                                        : LK_WASM_BIND_BY_ATTACH;
+  }
+  g_core = c;
+  g_owner = owner;
+  session_reset();
+  return LK_WASM_BIND_OK;
+}
+
+int32_t lk_wasm_attach(lk_core *c) {
+  return lk_wasm_bind(c, LK_WASM_OWNER_ATTACH);
+}
+
+/* g_core first, then the records: an interrupt-free single-threaded core is
+ * the whole model here, and every door tests g_core before it touches a byte,
+ * so the released binding can never be dereferenced after this returns. */
+int32_t lk_wasm_detach(void) {
+  if (g_core == 0)
+    return 0;
+  g_core = 0;
+  g_owner = LK_WASM_OWNER_NONE;
+  session_reset();
+  return 1;
+}
+
+int32_t lk_wasm_bound(void) { return g_owner; }
+
+const char *lk_wasm_bind_reason(int32_t status) {
+  switch (status) {
+  case LK_WASM_BIND_OK:
+    return "BOUND";
+  case LK_WASM_BIND_NO_CORE:
+    return "NO CORE";
+  case LK_WASM_BIND_BY_ATTACH:
+    return "CORE ALREADY ATTACHED";
+  case LK_WASM_BIND_BY_INIT:
+    return "CORE ALREADY INITED";
+  case LK_WASM_BIND_BAD_OWNER:
+    return "UNKNOWN BINDER";
+  default:
+    return "";
+  }
+}
+
+/* THE HANDSHAKE (leafos_wasm.h): the guest's abi() and this answer the same
+ * number, so a host refuses a guest built against another door surface before
+ * one door call can disagree about it. Deliberately reads nothing — a host
+ * asks before a bind and after a detach, when no core is there to read. */
+int32_t lk_wasm_abi(void) { return LK_WASM_ABI; }
+
+#if defined(__wasm__) || defined(__wasm32__)
+int32_t lk_wasm_init(void) {
+  lk_core *c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+
+  if (lk_wasm_bind(c, LK_WASM_OWNER_INIT) != LK_WASM_BIND_OK)
+    return 0;
+  return 1;
+}
+#endif
 
 /* ABI-seam saturation: guest callers pass int32, the wire/panel fields
  * are narrower — a bare cast wraps ((int16_t)70000 == 4464, and 65537
@@ -202,6 +278,12 @@ void lk_wasm_tick(void) {
   g_colour_mode = 0;
 }
 
+/* MODULE ONLY. A pointer that rides as a uint32_t is an offset into linear
+ * memory there and a TRUNCATED address in a 64-bit host, so a native build
+ * does not compile these doors at all and answers the same regions by address
+ * through lk_wasm_data (leafos_wasm.h, "NATIVE COPY-OUT"). The length twins
+ * stay in both builds: a length is not an address. */
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_frame(void) {
   const uint8_t *fb;
   if (g_core == 0)
@@ -213,9 +295,11 @@ uint32_t lk_wasm_frame(void) {
    * adds this offset to its memory view. */
   return (uint32_t)(uintptr_t)fb;
 }
+#endif
 
 int32_t lk_wasm_frame_len(void) { return LK_WASM_FRAME_BYTES; }
 
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_work(void) {
   if (g_core == 0)
     return 0;
@@ -225,6 +309,7 @@ uint32_t lk_wasm_work(void) {
     return 0;
   return (uint32_t)(uintptr_t)g_core->cc.work;
 }
+#endif
 
 int32_t lk_wasm_work_len(void) { return LK_WASM_WORK_BYTES; }
 
@@ -234,6 +319,7 @@ int32_t lk_wasm_work_len(void) { return LK_WASM_WORK_BYTES; }
  * behaviour: an offset, a length, a sequence. The core owns the buffer, its
  * capacity and its lifetime; nothing here copies it, which is why the header
  * has to say the bytes last only until the next verb. */
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_sketch(void) {
   const uint8_t *seg;
   size_t len = 0u;
@@ -247,6 +333,7 @@ uint32_t lk_wasm_sketch(void) {
    * offset the host adds to its view — exactly like lk_wasm_frame above. */
   return (uint32_t)(uintptr_t)seg;
 }
+#endif
 
 int32_t lk_wasm_sketch_len(void) {
   size_t len = 0u;
@@ -326,38 +413,79 @@ static lk_sketch_shape g_sketch_shape;
 #define LK_WASM_SKETCH_CAPTURE_BYTES 8192
 static uint8_t g_sketch_capture[LK_WASM_SKETCH_CAPTURE_BYTES];
 
+/* MODULE ONLY, for the same reason as the frame doors above: these two ARE
+ * addresses. Natively the same two buffers are named by
+ * lk_wasm_data_write(LK_WASM_DATA_CAPTURE / _SCRATCH). */
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_sketch_capture_ptr(void) {
   return (uint32_t)(uintptr_t)g_sketch_capture;
 }
+#endif
 
 int32_t lk_wasm_sketch_capture_cap(void) {
   return (int32_t)sizeof(g_sketch_capture);
 }
 
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_sketch_scratch_ptr(void) {
   return (uint32_t)(uintptr_t)g_sketch_scratch;
 }
+#endif
 
 int32_t lk_wasm_sketch_scratch_cap(void) {
   return (int32_t)sizeof(g_sketch_scratch);
 }
 
-static uint8_t *sketch_bytes(uint32_t ptr, int32_t len) {
-  uint32_t base = lk_wasm_sketch_scratch_ptr();
+/* A (ptr, len) blob door names bytes in the bridge's OWN scratch. In the module
+ * that scratch is in linear memory, so the guest's offset IS the address;
+ * natively there is no single address space to offset into, so the same number
+ * is measured from the region's own base — which is exactly the pointer
+ * lk_wasm_data_write hands a native caller. Either way the ONE rule below is
+ * the contract (leafos_wasm.h): an offset that would reach outside the region
+ * is refused, so a door never reads or writes what it does not own. */
+static uint8_t *region_bytes(uint8_t *base, int32_t cap, uint32_t ptr,
+                            int32_t len) {
+  uintptr_t at;
 
-  if (g_core == 0 || len < 0 || ptr < base ||
-      (int64_t)ptr + len > (int64_t)base + LK_WASM_SKETCH_SCRATCH_BYTES)
+  if (g_core == 0 || len < 0)
     return 0;
-  return (uint8_t *)(uintptr_t)ptr;
+#if defined(__wasm__) || defined(__wasm32__)
+  at = (uintptr_t)ptr;
+#else
+  at = (uintptr_t)base + (uintptr_t)ptr;
+#endif
+  if (at < (uintptr_t)base || (int64_t)(at - (uintptr_t)base) + len > cap)
+    return 0;
+  return (uint8_t *)at;
+}
+
+static uint8_t *sketch_bytes(uint32_t ptr, int32_t len) {
+  return region_bytes(g_sketch_scratch, LK_WASM_SKETCH_SCRATCH_BYTES, ptr,
+                      len);
 }
 
 static uint8_t *capture_bytes(uint32_t ptr, int32_t len) {
-  uint32_t base = lk_wasm_sketch_capture_ptr();
+  return region_bytes(g_sketch_capture, LK_WASM_SKETCH_CAPTURE_BYTES, ptr,
+                      len);
+}
 
-  if (g_core == 0 || len < 0 || ptr < base ||
-      (int64_t)ptr + len > (int64_t)base + LK_WASM_SKETCH_CAPTURE_BYTES)
-    return 0;
-  return (uint8_t *)(uintptr_t)ptr;
+/* A WIRE ADDRESS: the `ptr` of every door that names bytes this module does not
+ * own (a page, a pack image, a metrics table, a string). In the module it is an
+ * offset into linear memory, so the number IS the address. A native build has
+ * no linear memory, and a host pointer cannot ride in 32 bits: there is no page
+ * to resolve against, so it answers NULL and the door refuses the way it
+ * already refuses a null pointer, instead of dereferencing whatever the low 32
+ * bits happen to name. A native caller owns its bytes, so it calls the core's
+ * own pointer verb (lk_cover_bind, lk_pack_mount, lk_text_bind_metrics, …) —
+ * the conversion this door exists for is the module's, and a native build has
+ * nothing to convert. */
+static const uint8_t *wire_bytes(uint32_t at) {
+#if defined(__wasm__) || defined(__wasm32__)
+  return (const uint8_t *)(uintptr_t)at;
+#else
+  (void)at;
+  return 0;
+#endif
 }
 
 /* Installing a non-NULL capture door is the only public way to rewind the
@@ -762,13 +890,14 @@ int32_t lk_wasm_image_scaled(int32_t res, int32_t x, int32_t y,
  * framing and executes through the core's own resource store, so this is a
  * second INPUT to the same renderer, never a second renderer. */
 int32_t lk_wasm_replay_ops(uint32_t ptr, int32_t len) {
+  const uint8_t *ops = wire_bytes(ptr);
   int rc;
 
-  if (g_core == 0 || ptr == 0u || len <= 0)
+  if (g_core == 0 || ops == 0 || len <= 0)
     return -1;
   c_dirty_reset(&g_core->cc);
   (void)lk_sketch_text_reset(g_core);
-  rc = lk_sketch_replay(g_core, (const uint8_t *)(uintptr_t)ptr, (size_t)len);
+  rc = lk_sketch_replay(g_core, ops, (size_t)len);
   if (rc != GFX_OP_OK)
     return -2;
   c_quantize_frame(&g_core->cc, 0);
@@ -1059,6 +1188,7 @@ int32_t lk_wasm_token_dither_get(void) {
   return lk_tokens_dither_get(g_core);
 }
 
+#if defined(__wasm__) || defined(__wasm32__)
 int32_t lk_wasm_color_scene(int32_t idx) {
   gfx_stats s;
   if (g_core == 0)
@@ -1073,6 +1203,7 @@ int32_t lk_wasm_color_scene(int32_t idx) {
   g_colour_mode = 1;
   return 0;
 }
+#endif
 
 int32_t lk_wasm_save(void) {
   size_t n;
@@ -1090,9 +1221,11 @@ int32_t lk_wasm_load(int32_t len) {
   return lk_load(g_core, g_blob, (size_t)len);
 }
 
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_blob(void) {
   return (uint32_t)(uintptr_t)g_blob;
 }
+#endif
 
 int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }
 
@@ -1146,8 +1279,11 @@ int32_t lk_wasm_user_load(int32_t len) {
   return lk_user_load(g_core, g_user, (uint32_t)len);
 }
 
-/* Offset of the user-image scratch in linear memory. */
+/* Offset of the user-image scratch in linear memory. Module only: natively the
+ * same bytes are lk_wasm_data_write(LK_WASM_DATA_USER, &n). */
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_user_blob(void) { return (uint32_t)(uintptr_t)g_user; }
+#endif
 
 /* ── The two LIST screens (v0.16.0, leafos_core.h) ────────────────────────
  *
@@ -1159,7 +1295,9 @@ uint32_t lk_wasm_user_blob(void) { return (uint32_t)(uintptr_t)g_user; }
  * bytes land in g_list_text and the host copies them out from
  * lk_wasm_list_text().
  */
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_list_text(void) { return (uint32_t)(uintptr_t)g_list_text; }
+#endif
 
 int32_t lk_wasm_playlist_rows(void) {
   return g_core == 0 ? 0 : lk_playlist_rows(g_core);
@@ -1287,12 +1425,15 @@ int32_t lk_wasm_liked_toggle(int32_t record_index) {
  * LK_USER_ERR_* (LK_USER_ERR_DUP for a name already in use, LK_USER_ERR_FULL
  * when all eight slots are live). */
 int32_t lk_wasm_playlist_create(int32_t name_ptr, int32_t len) {
+  const uint8_t *name = wire_bytes((uint32_t)name_ptr);
+
   if (g_core == 0)
     return LK_USER_ERR_ARG;
   if (name_ptr <= 0 || len <= 0)
     return LK_USER_ERR_ARG;
-  return lk_playlist_create(g_core, (const char *)(uintptr_t)(uint32_t)name_ptr,
-                            (uint32_t)len);
+  if (name == 0)
+    return LK_USER_ERR_ARG;
+  return lk_playlist_create(g_core, (const char *)name, (uint32_t)len);
 }
 
 int32_t lk_wasm_playlist_delete(int32_t idx) {
@@ -1392,29 +1533,34 @@ int32_t lk_wasm_history_field(int32_t idx, int32_t field) {
  * Contract for `ptr`: an OFFSET into linear memory, exactly like
  * lk_wasm_frame / lk_wasm_work / lk_wasm_blob, because wasm32 pointers are
  * 32-bit offsets. */
+#if defined(__wasm__) || defined(__wasm32__)
 extern unsigned char __heap_base;
 
 uint32_t lk_wasm_heap_base(void) {
   /* The address of a linker-defined symbol is the one value that provably
-   * cannot overlap static state: everything the module owns lives below it. */
+   * cannot overlap static state: everything the module owns lives below it.
+   * MODULE ONLY — `__heap_base` is wasm-ld's, and a native build has no
+   * linear-memory heap to name; it is handed cores and regions instead. */
   return (uint32_t)(uintptr_t)&__heap_base;
 }
+#endif
 
 int32_t lk_wasm_cover_bind(int32_t ptr, int32_t stride, int32_t h) {
+  const uint8_t *src = wire_bytes((uint32_t)ptr);
+
   if (g_core == 0)
     return -1;
   /* Validate HERE, before the core sees anything: lk_cover_bind treats a NULL
    * src as "unbind", so a rejected ptr == 0 must never reach it — a
    * rejection must not bind or unbind anything. A negative offset is not an
-   * address either. */
-  if (ptr <= 0)
+   * address either, and neither is an address this build cannot resolve. */
+  if (ptr <= 0 || src == 0)
     return -1;
   if (stride < LK_COLOR_W)
     return -1;
   if (h < 0 || h > 1024)
     return -1;
-  lk_cover_bind(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr, (int)stride,
-                (int)h);
+  lk_cover_bind(g_core, src, (int)stride, (int)h);
   return 0;
 }
 
@@ -1440,15 +1586,17 @@ void lk_wasm_cover_clear(void) {
  * screen and the host's log agree about the class of failure. */
 
 int32_t lk_wasm_pack_bind(int32_t ptr, int32_t len) {
+  const uint8_t *bytes = wire_bytes((uint32_t)ptr);
   int rc;
+
   if (g_core == 0)
     return LK_PACK_ERR_ARG;
   /* A rejected offset must never reach the mount: ptr <= 0 is not an address
-   * (the cover entry makes the same refusal for the same reason). */
-  if (ptr <= 0 || len <= 0)
+   * (the cover entry makes the same refusal for the same reason), and neither
+   * is an address this build cannot resolve. */
+  if (ptr <= 0 || len <= 0 || bytes == 0)
     return LK_PACK_ERR_ARG;
-  rc = lk_pack_mount(g_core, (const uint8_t *)(uintptr_t)(uint32_t)ptr,
-                     (uint32_t)len);
+  rc = lk_pack_mount(g_core, bytes, (uint32_t)len);
   g_pack_status = rc;
   if (rc != LK_PACK_OK) {
     lk_refuse(g_core, (int)LK_REASON_PACK);
@@ -1558,9 +1706,11 @@ int32_t lk_wasm_pack_title(int32_t idx) {
   return (int32_t)n;
 }
 
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_pack_title_ptr(void) {
   return (uint32_t)(uintptr_t)g_pack_title;
 }
+#endif
 
 /* ── Wheel (the IQS7222A absolute slider) ──────────────────────────────
  * Four entries, all state-only: they never render and never move a frame, so
@@ -1669,9 +1819,15 @@ int32_t lk_wasm_last_reason(void) {
   return (int32_t)lk_reason(g_core);
 }
 
-int32_t lk_wasm_reason_text(void) {
+/* The COPY, shared by the module's offset door and the native accessor so the
+ * bytes a host reads are the same bytes the panel drew. Answers the length;
+ * writes nothing before a bind, so a reader cannot see a previous session's
+ * words. */
+static int32_t reason_text_copy(void) {
   const char *txt;
   int n = 0;
+
+  g_reason_buf[0] = '\0';
   if (g_core == 0)
     return 0;
   txt = lk_reason_text(lk_reason(g_core));
@@ -1680,8 +1836,17 @@ int32_t lk_wasm_reason_text(void) {
     n += 1;
   }
   g_reason_buf[n] = '\0';
+  return n;
+}
+
+#if defined(__wasm__) || defined(__wasm32__)
+int32_t lk_wasm_reason_text(void) {
+  if (g_core == 0)
+    return 0;
+  (void)reason_text_copy();
   return (int32_t)(uintptr_t)g_reason_buf;
 }
+#endif
 
 int32_t lk_wasm_reason_ticks(void) {
   if (g_core == 0)
@@ -1955,6 +2120,12 @@ int32_t lk_wasm_text_bind(int32_t glyphs_ptr, int32_t glyph_count,
     return -1;
   if (kern_count > 0 && kerns_ptr <= 0)
     return -1;
+  /* An address this build cannot resolve binds NOTHING (the cover rule): a
+   * native build has no page, and a truncated pointer is not the table. */
+  if (wire_bytes((uint32_t)glyphs_ptr) == 0)
+    return -1;
+  if (kern_count > 0 && wire_bytes((uint32_t)kerns_ptr) == 0)
+    return -1;
   /* Same divisor bound the core enforces (leafos_core.h): 0 is a division by
    * zero, and a grid finer than 65536 units/em drops below the Q16 quantum.
    * Checked here so the return value is honest — the core would refuse the
@@ -1966,9 +2137,12 @@ int32_t lk_wasm_text_bind(int32_t glyphs_ptr, int32_t glyph_count,
    * the record (the bake size), so the wire checks the same range. */
   if (bake_px < 1 || bake_px > 255)
     return -1;
-  g_text_font.glyphs = (const sepia_glyph_t *)(uintptr_t)(uint32_t)glyphs_ptr;
+  g_text_font.glyphs = (const sepia_glyph_t *)(const void *)wire_bytes(
+      (uint32_t)glyphs_ptr);
   g_text_font.kerns =
-      kern_count > 0 ? (const sepia_kern_t *)(uintptr_t)(uint32_t)kerns_ptr : 0;
+      kern_count > 0
+          ? (const sepia_kern_t *)(const void *)wire_bytes((uint32_t)kerns_ptr)
+          : 0;
   g_text_font.glyph_count = (uint32_t)glyph_count;
   g_text_font.kern_count = (uint32_t)kern_count;
   g_text_font.upm = upm;
@@ -1997,7 +2171,9 @@ int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
     return 0;
   if (color < 0 || color > 255)
     return 0;
-  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  if (s == 0)
+    return 0;
   /* The angle is MODULAR, not saturating: BAM16 is one turn to 65536, so a
    * wrapped value is the honest reading of the same angle. */
   return lk_text_layout(g_core, s, (int)len, (int)x, (int)y, (int)em_px,
@@ -2034,7 +2210,9 @@ int32_t lk_wasm_text_layout_styled(
     return 0;
   if (flags < 0 || flags > 255)
     return 0;
-  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  if (s == 0)
+    return 0;
   st.tracking_q8 = (int16_t)tracking_q8;
   st.word_q8 = (int16_t)word_q8;
   st.align = (uint8_t)align;
@@ -2069,8 +2247,10 @@ int32_t lk_wasm_atlas_bind(int32_t rgb_ptr, int32_t w, int32_t h) {
    * atlas is not a device-budget artefact. */
   if ((int64_t)w * (int64_t)h > (int64_t)512 * 512)
     return -1;
-  if (lk_text_bind_atlas(g_core, (const uint8_t *)(uintptr_t)(uint32_t)rgb_ptr,
-                        (int)w, (int)h) == 0)
+  if (wire_bytes((uint32_t)rgb_ptr) == 0)
+    return -1;
+  if (lk_text_bind_atlas(g_core, wire_bytes((uint32_t)rgb_ptr), (int)w,
+                        (int)h) == 0)
     return -1;
   return 0;
 }
@@ -2091,7 +2271,9 @@ int32_t lk_wasm_text_draw(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
     return 0;
   if (color < 0 || color > 255)
     return 0;
-  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  if (s == 0)
+    return 0;
   return lk_text_draw(g_core, (int)x, (int)y, s, (int)len, (int)em_px,
                       (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu),
                       (uint8_t)color);
@@ -2123,7 +2305,9 @@ int32_t lk_wasm_text_draw_styled(int32_t str_ptr, int32_t len, int32_t x,
     return 0;
   if (flags < 0 || flags > 255)
     return 0;
-  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  if (s == 0)
+    return 0;
   st.tracking_q8 = (int16_t)tracking_q8;
   st.word_q8 = (int16_t)word_q8;
   st.align = (uint8_t)align;
@@ -2133,6 +2317,7 @@ int32_t lk_wasm_text_draw_styled(int32_t str_ptr, int32_t len, int32_t x,
       (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
 }
 
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_runs_ptr(void) {
   const lk_glyph_run_t *r;
   if (g_core == 0)
@@ -2142,6 +2327,7 @@ uint32_t lk_wasm_runs_ptr(void) {
     return 0;
   return (uint32_t)(uintptr_t)r;
 }
+#endif
 
 int32_t lk_wasm_runs_count(void) {
   if (g_core == 0)
@@ -2261,7 +2447,9 @@ int32_t lk_wasm_text_draw_shadowed(int32_t str_ptr, int32_t len, int32_t x,
     return 0;
   if (flags < 0 || flags > 255)
     return 0;
-  s = (const char *)(uintptr_t)(uint32_t)str_ptr;
+  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  if (s == 0)
+    return 0;
   st.tracking_q8 = (int16_t)tracking_q8;
   st.word_q8 = (int16_t)word_q8;
   st.align = (uint8_t)align;
@@ -2355,6 +2543,7 @@ int32_t lk_wasm_radial_shadow_get(int32_t field) {
  * (the core lane's own bytes), and it is also the boundary the shell's door
  * cannot cross, which is what makes it impossible for a host to overwrite the
  * core half. */
+#if defined(__wasm__) || defined(__wasm32__)
 uint32_t lk_wasm_state_ptr(void) {
   uint8_t *buf;
 
@@ -2367,6 +2556,7 @@ uint32_t lk_wasm_state_ptr(void) {
    * view — the same answer lk_wasm_frame gives for the framebuffer. */
   return (uint32_t)(uintptr_t)buf;
 }
+#endif
 
 int32_t lk_wasm_state_len(void) {
   if (g_core == 0)
@@ -2392,24 +2582,24 @@ int32_t lk_wasm_state_core_len(void) {
  * A record that already landed is replaced, not appended twice, because the
  * lane's own length byte says where it ends. State-only: no tick, no draw. */
 int32_t lk_wasm_state_host(uint32_t ptr, int32_t len) {
-  uintptr_t at = (uintptr_t)ptr;
+  const uint8_t *src = wire_bytes(ptr);
+  uintptr_t at;
   uintptr_t base;
   int rc;
 
-  if (g_core == 0)
+  if (g_core == 0 || len < 0)
     return LK_STATE_REFUSED;
-  if (len < 0)
+  if (len != 0 && (ptr == 0u || src == 0))
     return LK_STATE_REFUSED;
+  at = (uintptr_t)src;
   base = (uintptr_t)lk_state_mem(g_core);
-  if (len != 0 && ptr == 0u)
-    return LK_STATE_REFUSED;
   /* The source may not overlap the channel it is copied into: a shell that
    * staged its record at the tail could otherwise write over the core half
    * with its own copy, which is the one thing this lane split exists to make
    * impossible. */
   if (len != 0 && at + (uintptr_t)len > base && at < base + LK_STATE_ARENA_BYTES)
     return LK_STATE_REFUSED;
-  rc = lk_state_host_append(g_core, (const uint8_t *)at, (size_t)len);
+  rc = lk_state_host_append(g_core, src, (size_t)len);
   if (rc != LK_STATE_OK)
     return (int32_t)rc;
   return (int32_t)lk_state_len(g_core);
@@ -2505,3 +2695,101 @@ int32_t lk_wasm_toggle_play(void) {
   lk_pb_toggle(g_core);
   return (int32_t)(lk_playing(g_core) != 0 ? 1 : 0);
 }
+
+/* ── NATIVE COPY-OUT (leafos_wasm.h, "NATIVE COPY-OUT: THE REGIONS") ──────
+ *
+ * The module hands a byte region to its host as an OFFSET, because there a
+ * pointer is a 32-bit offset into linear memory. Natively that round trip is
+ * the bug this build exists to catch: `(uint32_t)(uintptr_t)p` is not a shorter
+ * address, it is a different one, so the offset doors are not compiled there
+ * (see each one) and these two answer the same regions by ADDRESS. One table,
+ * so a region cannot be named twice with two lengths — the length here is the
+ * one the door would have answered (`lk_wasm_frame_len` and friends). */
+#if !defined(__wasm__) && !defined(__wasm32__)
+const uint8_t *lk_wasm_data(int32_t region, int32_t *len) {
+  const uint8_t *bytes = 0;
+  size_t n = 0u;
+
+  if (len != 0)
+    *len = 0;
+  if (g_core == 0)
+    return 0;
+  switch (region) {
+  case LK_WASM_DATA_FRAME:
+    bytes = lk_frame(g_core);
+    n = (size_t)LK_WASM_FRAME_BYTES;
+    break;
+  case LK_WASM_DATA_WORK:
+    bytes = g_core->cc.work;
+    n = (size_t)LK_WASM_WORK_BYTES;
+    break;
+  case LK_WASM_DATA_SKETCH:
+    bytes = lk_sketch_frame(g_core, &n);
+    break;
+  case LK_WASM_DATA_RUNS:
+    bytes = (const uint8_t *)(const void *)lk_text_runs(g_core);
+    n = (size_t)lk_text_run_count(g_core) * sizeof(lk_glyph_run_t);
+    break;
+  case LK_WASM_DATA_STATE:
+    bytes = lk_state_mem(g_core);
+    if (bytes != 0)
+      n = (size_t)lk_state_len(g_core);
+    break;
+  case LK_WASM_DATA_LIST_TEXT:
+    bytes = g_list_text;
+    n = sizeof(g_list_text);
+    break;
+  case LK_WASM_DATA_PACK_TITLE:
+    bytes = g_pack_title;
+    n = sizeof(g_pack_title);
+    break;
+  case LK_WASM_DATA_REASON_TEXT:
+    n = (size_t)reason_text_copy();
+    bytes = (const uint8_t *)g_reason_buf;
+    break;
+  default:
+    /* A WRITE-only scratch (blob, user, scratch, capture): lk_wasm_data_write
+     * names it, and a reader that wants the transport's bytes gets nothing
+     * rather than a stale session's copy. */
+    return 0;
+  }
+  if (bytes == 0)
+    return 0;
+  if (len != 0)
+    *len = (int32_t)n;
+  return bytes;
+}
+
+uint8_t *lk_wasm_data_write(int32_t region, int32_t *len) {
+  uint8_t *bytes;
+  size_t n;
+
+  if (len != 0)
+    *len = 0;
+  switch (region) {
+  case LK_WASM_DATA_BLOB:
+    bytes = g_blob;
+    n = sizeof(g_blob);
+    break;
+  case LK_WASM_DATA_USER:
+    bytes = g_user;
+    n = sizeof(g_user);
+    break;
+  case LK_WASM_DATA_SCRATCH:
+    bytes = g_sketch_scratch;
+    n = sizeof(g_sketch_scratch);
+    break;
+  case LK_WASM_DATA_CAPTURE:
+    bytes = g_sketch_capture;
+    n = sizeof(g_sketch_capture);
+    break;
+  default:
+    /* Everything else is filled by the core (or belongs to it) and is a READ:
+     * a caller that wants those bytes does not stage them. */
+    return 0;
+  }
+  if (len != 0)
+    *len = (int32_t)n;
+  return bytes;
+}
+#endif

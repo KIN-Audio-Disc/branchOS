@@ -39,9 +39,17 @@ concurrency:
 
 jobs:
   # ── Job 1 — the pin, artefact against manifest ──────────────────────────
-  # No C toolchain, no submodule, no network: reads dist/ and the header. This
-  # is the lane that would have caught the stale v0.2.0 pin on the day it went
-  # stale, and it stays fast enough to run on every push.
+  # No C toolchain and no emsdk. This is the lane that would have caught the
+  # stale v0.2.0 pin on the day it went stale, and it stays fast enough to run
+  # on every push.
+  #
+  # It DOES need the pinned submodule, and saying otherwise was the bug: since
+  # the release commit started carrying the HOST pin too, publish-pin derives
+  # that half from `third_party/kin-engines/kdp/ops/ops.json`, and the node row
+  # that exercises it copies that file. Without the submodule the row failed on
+  # a missing path — red for the checkout's reason, on every push since v0.28.3,
+  # while the host job that does check the submodule passed. One shallow private
+  # clone is cheaper than a lane that cannot run its own test.
   pin:
     name: pin · artefact ↔ manifest
     runs-on: ubuntu-latest
@@ -55,13 +63,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The pinned submodule, shallow: HOST_SOURCES in tests/leafos-pin.test.mjs
+      # reads third_party/kin-engines/kdp/ops/ops.json, and the submodule is
+      # private, so the default GITHUB_TOKEN cannot fetch it.
+      - name: Check out the pinned private submodule
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --recursive --depth=1
       # THIS LANE DELIBERATELY DOES NOT USE .github/actions/toolchain, and the
-      # reason is the job's whole point: no C toolchain, no submodule, no emsdk,
-      # five minutes. The action's decoder install reads
-      # third_party/kin-engines, which this job never checks out, so calling it
-      # here would fail on a file that is not in the workspace — and paying for
-      # apt plus emsdk to run two node tests would make the cheap lane expensive.
-      # It is a node pin, not a toolchain: keep it a node pin.
+      # reason is the job's whole point: no C toolchain, no emsdk, five minutes.
+      # The action's decoder install would pay for apt plus emsdk to run two
+      # node tests, and this is a node pin, not a toolchain: keep it a node pin.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

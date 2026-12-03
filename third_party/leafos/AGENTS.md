@@ -91,8 +91,9 @@ the six).
 it.** Dispatch it with `gh workflow run release.yml -f tag=vX.Y.Z`. CI's clang
 builds the bytes that actually ship (a local build differs in size — measured),
 which is why the publisher cannot be a laptop command: the workflow rebuilds,
-runs the determinism row, writes both pins, commits the artefact and the pins as
-ONE commit, tags that commit, runs the gate after the tag, publishes the asset
+runs the determinism row, writes all three pins, commits both artefacts and the
+pins as ONE commit, tags that commit, runs the gate after the tag, publishes
+both assets
 with a signed provenance attestation, and dispatches the consumers.
 `node scripts/release.mjs --tag vX.Y.Z` (without `--dry-run`) runs that same
 spine locally and stops before pushing; `--dry-run` is the mode that cannot burn
@@ -119,7 +120,7 @@ the core pin had already moved.
 What that buys: the wasm and the manifests that describe it are ONE commit, the
 tag is created once on that commit and never moved, and the release therefore
 cannot produce a tag whose tree holds another release's pin. The command refuses
-a tree that is not the commit it will tag (anything dirty except the three files
+a tree that is not the commit it will tag (anything dirty except the five files
 the release itself writes, listed by path), refuses a tag that already exists,
 refuses a pin that still carries `sourceCommit`, and refuses a pin whose digest
 is not the artefact's. `scripts/check-release-tag.mjs` proves a PUBLISHED tag
