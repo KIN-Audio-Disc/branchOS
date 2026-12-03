@@ -919,7 +919,17 @@ class KdpTableGeneratorTests(unittest.TestCase):
         self.assertTrue(pinned)
         for row in pinned:
             self.assertIn(f"KDP_OP_{row.name.upper()} = 0x{row.opcode:02X}", text, msg=row.name)
-        self.assertIn(f"KDP_OP_EXTENSION_FIRST = 0x{check_generated.EXTENSION_FIRST:02X}", text)
+        # The extension-range boundary is a wire constant, not an op: the pin
+        # spells it `#define GFX_KDP_EXT_MIN_OPCODE 0xC0U` and 0xC0 is already
+        # the opcode of input_desc, so an enum member for it would put a
+        # non-op inside the op enum and make the row count one larger than
+        # the pin's op list. One member per pinned op, and nothing else.
+        self.assertIn(f"#define KDP_OP_EXTENSION_FIRST 0x{check_generated.EXTENSION_FIRST:02X}U", text)
+        self.assertEqual(
+            len(re.findall(r"^    KDP_OP_\w+ = 0x", text, re.MULTILINE)),
+            len(pinned),
+            msg="the C opcode enum must have exactly one row per pinned op",
+        )
         self.assertNotIn("#define KDP_OP_RECT ", text)
         self.assertNotIn("#define KDP_OP_RECT_ROUND ", text)
 

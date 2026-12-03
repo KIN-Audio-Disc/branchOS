@@ -197,4 +197,4 @@ The generator enforces two things the previous hand-written codec could not:
 op carrying a blob must declare how its length is derived. The wire, the
 supported-op set and the reasoning are written up in
 [`../docs/OPS_STREAM.md`](../docs/OPS_STREAM.md); the cross-repo byte vector is
-`ops/vectors/kdp_v2_scene.hex`.
+`ops/vectors/kdp_v3_scene.hex`.

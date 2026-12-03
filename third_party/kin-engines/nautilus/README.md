@@ -10,13 +10,13 @@ see [Scroll](#scroll-velocity-staging)), and — as it grows — the
 animation and HID surfaces that the rest of the system drives.
 
 Scope is deliberately broad, because this engine sits between everything:
-gestures arrive from the touch controller, animation state is consumed by the
+wheel steps arrive from the touch controller, animation state is consumed by the
 renderer, and HID events leave for the host. That breadth is the reason the
 requirements below are stricter here than anywhere else in the repository.
 
 ```
 nautilus/
-  include/nautilus/   public headers (cursor, wheel, scroll, ring, polar, polar_i, gesture)
+  include/nautilus/   public headers (cursor, wheel, scroll, ring, polar, polar_i, motion)
   src/                implementations (C11, no heap)
   tests/              CTest suite mirroring the web tuning rig
   docs/               architecture decision record
@@ -30,8 +30,9 @@ nautilus/
 | Polar menu, integer twin (BAM16, no libm) | implemented, 2 tests (`test_polar_i`, `test_polar_i_no_alloc`) — same model, integer representation; see [Polar](#polar-two-representations-one-model) |
 | Slider front-end: absolute position, runtime detents, hysteresis, velocity | implemented, 2 tests (`test_wheel`, `test_wheel_no_alloc`); **shipped inert** until the owner supplies the sensor's Slider Resolution — see [Wheel](#wheel) |
 | Velocity staging: doubling gear ladder, ¾ hysteresis, carry, index mode, click cadence | implemented, 11 gates (`test_scroll` + the nine `scroll-*` gates of §7 + `scroll-no-alloc`); **every threshold is provisional and unmeasured** — see [Scroll](#scroll-velocity-staging) |
-| Gestures: tap, long-press, drag, flick | implemented, 2 tests (`test_gesture`, `test_gesture_no_alloc`); **flick ships disabled** pending an owner-set threshold — see [Gestures](#gestures) |
-| Animation: easing, timelines, transitions, interruptible state | **not implemented** |
+| Gestures | owned by leafOS page declarations and Kestrel hit resolution, not by this C library — see [Gestures](#gestures) |
+| Motion: Q16 sampler (linear/smoothstep), BAM16 angular sampler + bounded tween registry | implemented, `test_motion`; pure integer, no heap/clock |
+| Animation: timelines built on the motion sampler | **not implemented** |
 | HID: event mapping for the consumer stack | **not implemented** |
 
 Nautilus is expected to interact with every other engine: `gyrfalcon` renders
@@ -58,7 +59,7 @@ are non-negotiable.
 
 ## Open decision: float
 
-`AGENTS.md` names the integer-only surfaces (gesture, wheel and polar-i paths)
+`AGENTS.md` names the integer-only surfaces (wheel and polar-i paths)
 without settling the float question for ring decode; the open decision is
 tracked as `kin-engines.nautilus-float-ring`. `docs/NAUTILUS_ARCHITECTURE.md`
 still records the older "float is fine (per noctilio decision 4)" position,
@@ -85,8 +86,8 @@ the float twin stays the tuning reference and nothing forces a caller to
 migrate. The question that remains open is which representation ring decode
 takes, and whether the float surfaces stay in the library at all.
 
-Two further surfaces already stand outside it. The gesture path is integer-only
-(decision 11), and **`nt_wheel` is integer-only too and needs no trig at all**
+One further surface stands outside it: **`nt_wheel` is integer-only and needs
+no trig at all**
 — seam unwrap, detent quantisation, hysteresis and velocity are all exact
 integer arithmetic, so the wheel does not inherit the float decision either
 (decision 14). What it does inherit is a hardware fact: the IQS7222A **already
@@ -94,112 +95,33 @@ filters the slider position on-chip**, speed-dependently (§6.1), so `nt_wheel`
 deliberately applies **no smoothing** of its own. A second low-pass would fight
 the chip's curve and add a tick of lag on top of it.
 
+## Motion
+
+`nt_motion.h` is the integer motion core for smooth effects. `nt_motion_ease_q16`
+is a pure Q16 sampler (linear or smoothstep) with exact endpoints; `nt_motion_t`
+is a caller-owned 16-slot registry with `to`, `tick`, `value`, `settled` and
+`cancel`. Retargeting continues from the current value, so an interrupted tween
+never snaps back to its old origin. No float, heap, clock or RNG. A guest can
+own its own registry and call the pure sampler through a wasm shim; the maths
+stays in one place.
+
+`nt_motion_ease_bam16` handles angles on the 16-bit clock (BAM16: 65536 = one
+turn). The straight difference is **folded at half a turn** into
+`[-32768, 32767]`: a gap larger than half a turn travels the other way round,
+and an exact half turn travels backwards. The folded signed delta is sampled
+with the same curve, added to the unwrapped origin and **wrapped back to
+`[0, 65535]`**; so `65500 -> 100` is a `+136` trip across zero, not `-65400`.
+Endpoints are exact and time clamps at the duration. leafOS's `AngularTween`
+performs the same fold in AssemblyScript integer maths and samples only the
+magnitude through the C shim, so the curve stays owned here.
+
 ## Gestures
 
-`nt_gesture.h` classifies tap / long-press / drag / flick for the Touch Ring.
-It is the one surface in this library that is integer-only end to end, and it
-is the only one with a runtime no-heap gate (`test_gesture_no_alloc`).
-
-### Input contract
-
-One sample per logical tick — not a point, and not cursor/ring/polar state:
-
-```c
-typedef struct {
-        int16_t dsteps; /* signed, host-unwrapped wheel steps since the last tick */
-        uint8_t down;   /* 1 while the ring reports contact */
-        uint8_t valid;  /* 0 = no sample this tick (transport gap) */
-} nt_gesture_sample_t;
-
-nt_gesture_event_t nt_gesture_tick(nt_gesture_t *g,
-                                   const nt_gesture_sample_t *s,
-                                   uint16_t dt_ticks);
-```
-
-- **The grid is the shared one.** `dsteps` is on the same 96-steps-per-turn
-  grid as `nt_cursor` (`NT_WHEEL_RANGE`). The host owns the 0°/360° seam and
-  hands over an already-unwrapped signed delta; nothing here unwraps a seam or
-  converts pixels or degrees.
-- **A delta beyond half a turn is clamped** to ±48 steps. Past half a turn the
-  direction on a circular grid is ambiguous, so a seam-unaware caller cannot
-  fabricate a flick out of a 0°/360° fold. The clamp is a defence, not a fix:
-  the contract is that the delta arrives unwrapped.
-- **`valid == 0` freezes the machine.** No time advances, so a bus gap
-  fabricates neither a release nor a hold. On resync, call
-  `nt_gesture_reset()`.
-- **Time is ticks, never milliseconds.** `dt_ticks` is normally 1 at the 60 Hz
-  tick fixed by `AGENTS.md` §2; `0` is treated as 1, and a coalesced 30 Hz host
-  may pass 2 (the velocity window stores ticks, so a coalesced call is not a
-  faster gesture). A port that changes the tick rate must retune, deliberately.
-- **One contact per context.** `nt_gesture_t` is 26 caller-owned bytes, so
-  routing contacts stays the host's job; two contexts can be interleaved in one
-  process and do not interact. The ring has one contact today.
-
-### Tunables
-
-| Field | Shipped default | Meaning |
-|---|---|---|
-| `hold_ticks` | **30** (500 ms) | `LONG_PRESS` fires when `held_ticks >= hold_ticks` — the 30th held tick, exactly 500 ms, not one tick later. A release before it is a `TAP`. |
-| `slop_steps` | **2** (7.5°) | Net displacement beyond slop turns the press into a `DRAG`, which can never become a `LONG_PRESS`. 2 steps ≈ 26 px of arc; 1 step is ordinary contact wobble. |
-| `flick_min_steps` | **0 — disabled** | Minimum motion over the 6-tick velocity window (`NT_GESTURE_FLICK_WINDOW`, 100 ms). `0` is the disable sentinel: releases emit `DRAG_END` and never `FLICK`. |
-
-`FLICK` is fully implemented and covered by the suite, but it ships **disabled**:
-the threshold is a UX policy, not a derivation, and it is owner-gated
-(`docs/GYRFALCON_NAUTILUS.md` O-N2 — "flick thresholds: named tunables, default
-off; owner supplies numbers"). The proposed value, if that sign-off happens, is
-**8** over the 6-tick window: 1.33 steps/tick = 80 steps/s = 300°/s at 60 Hz,
-about 2.5× a deliberate detent-by-detent scroll (~120°/s), so ordinary scrolling
-would not classify. Until then a caller that wants flick assigns
-`flick_min_steps` explicitly — which is exactly what the tests do.
-
-The release test is exact integer arithmetic, no division:
-
-```
-|sum_d| * NT_GESTURE_FLICK_WINDOW >= flick_min_steps * sum_dt
-```
-
-### Events
-
-One event at most per call; `NT_GESTURE_NONE` is the zero value, so a zeroed
-event means "nothing happened".
-
-| Event | Emitted when | `dsteps` | `total_steps` | `window_ticks` | `held_ticks` |
-|---|---|---|---|---|---|
-| `NT_GESTURE_TAP` | release from a press | 0 | net drift (≤ slop) | 0 | duration |
-| `NT_GESTURE_LONG_PRESS` | the hold is reached while still down, once | 0 | net drift at the threshold | 0 | exactly `hold_ticks` |
-| `NT_GESTURE_DRAG` | any moving down sample, after slop was crossed | that sample's delta | net since down | 0 | duration |
-| `NT_GESTURE_DRAG_END` | release from a drag, no flick | 0 | net since down | 0 | duration |
-| `NT_GESTURE_FLICK` | release from a drag over the velocity threshold | signed window sum | net since down | ticks in the window | duration |
-
-**Events classify; they do not replay motion.** The caller already applied the
-per-tick delta, so a `DRAG`/`FLICK` `dsteps` must not be applied a second time.
-
-Deliberate, documented behaviour — each one pinned by `test_gesture`:
-
-- **Motion is evaluated before time.** A tick that both crosses slop and reaches
-  the hold threshold is a `DRAG`, never a `LONG_PRESS`.
-- **Movement past slop cancels a pending long press** (and the tap). `DRAG` never
-  returns to `PRESS`, so a finger that wanders and comes back still drags.
-- **`LONG_PRESS` latches.** Movement after it fires produces no `DRAG` and no
-  `FLICK` until release.
-- **The rising edge anchors the press.** Its `dsteps` is ignored, and it enters
-  the velocity window as a zero-delta entry — which dilutes a first-sample flick
-  slightly. Conservative on purpose.
-- **A release sample's `dsteps` is ignored.** Motion must be reported on a down
-  sample; a host that coalesces the last move into the release loses it.
-- **A motionless tail kills a flick,** and so does a reversal.
-
-### Limits
-
-- **One contact, one axis.** The ring is a single-contact circular slider: there
-  is no x/y to report and no second contact, so 2-D swipe and pinch are out of
-  scope by hardware rather than by choice.
-- **Not here:** long-press auto-repeat, double-tap, momentum/inertia, animation,
-  HID usage mapping, tap-target selection. `FLICK` exposes enough velocity
-  (`dsteps` over `window_ticks`) for a consumer to build momentum.
-- **The float decision below is untouched.** Gestures are integer-only; ring
-  decode and polar settle still use libm trig, and this module does not settle
-  or depend on that question.
+Gesture classification is no longer a C library surface here. leafOS declares each
+page's ring sectors (`id`, `degrees`, `target`, `gestures`) in its AssemblyScript page
+files; Kestrel resolves a pointer into a sector or wedge with `kestrel_resolve`, and
+the core records hit and scroll facts. Contact timing (down/up, hold) stays with the
+host event loop. The former `nt_gesture` recognizer was unused and has been removed.
 
 ## Polar: two representations, one model
 

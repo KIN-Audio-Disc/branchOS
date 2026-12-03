@@ -312,7 +312,7 @@ static uint64_t clear_then_blit(gfx_res_store *res_store,
   canvas_reset(c, work);
   CHECK(frame_open(&w, 2U) == 1, "the blit frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_blit(&w, x, y, (uint16_t)IMG_W, (uint16_t)IMG_H, res, alpha) ==
+  CHECK(gfx_emit_image(&w, res, x, y, (uint16_t)IMG_W, (uint16_t)IMG_H, 0u, 0u, 0u, alpha) ==
             GFX_OP_OK,
         "blit emitted");
   r = run_frame(&w, c, res_store);
@@ -343,7 +343,7 @@ static void test_uncommitted_blit_draws_nothing(void) {
         "§4 rule 3: a blit of a resource that has never arrived leaves the "
         "frame hash IDENTICAL (nothing is drawn, the frame is not blanked)");
   CHECK(r.ops_skipped == 1, "and the op is COUNTED as a skip");
-  CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_BLIT,
+  CHECK(r.first_skipped_opcode == (uint8_t)GFX_OP_IMAGE,
         "and NAMED: blit is the first skipped opcode");
   CHECK(r.first_skipped_reason != NULL, "with a reason a producer can act on");
   if (r.first_skipped_reason != NULL) {
@@ -661,7 +661,7 @@ static uint64_t clear_then_text(gfx_res_store *store, uint8_t font,
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 20U) == 1, "the text frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text(&w, 118, 118, font, 1U, TEXT_INK, 1U, run) == GFX_OP_OK,
+  CHECK(gfx_emit_text_run(&w, 118, 118, font, 1U, TEXT_INK, 0, 0u, 255u, 1U, run) == GFX_OP_OK,
         "text emitted");
   r = run_frame(&w, &g_canvas, store);
   CHECK(r.status == GFX_EXEC_OK, "the text frame is accepted");
@@ -719,7 +719,7 @@ static void test_text_resolution_order(void) {
     gfx_res_init(&g_store);
     CHECK(frame_open(&w, 21U) == 1, "the reference frame opens");
     CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-    CHECK(gfx_emit_text(&w, 118, 118, 0U, 1U, TEXT_INK, 1U, run) == GFX_OP_OK,
+    CHECK(gfx_emit_text_run(&w, 118, 118, 0U, 1U, TEXT_INK, 0, 0u, 255u, 1U, run) == GFX_OP_OK,
           "text emitted");
     CHECK(gfx_op_end(&w) == GFX_OP_OK, "the reference frame closes");
     r = gfx_exec_frame(&g_canvas, g_frame, gfx_op_frame_len(&w));
@@ -847,8 +847,7 @@ static void test_resource_pixels_use_the_shared_gate(void) {
   CHECK(frame_open(&w, 32U) == 1, "the clipped blit frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
   CHECK(gfx_emit_clip(&w, 118, 118, 1, 1) == GFX_OP_OK, "clip emitted");
-  CHECK(gfx_emit_blit(&w, 118, 118, (uint16_t)IMG_W, (uint16_t)IMG_H,
-                      (uint16_t)RES_ID, 255U) == GFX_OP_OK,
+  CHECK(gfx_emit_image(&w, (uint16_t)RES_ID, 118, 118, (uint16_t)IMG_W, (uint16_t)IMG_H, 0u, 0u, 0u, 255U) == GFX_OP_OK,
         "blit emitted");
   CHECK(gfx_emit_clip_reset(&w) == GFX_OP_OK, "clip_reset emitted");
   r = run_frame(&w, &g_canvas, &g_store);
@@ -999,9 +998,7 @@ static void test_never_arriving_resource_is_survivable(void) {
     CHECK(frame_open(&w, (uint8_t)(80 + frame_index)) == 1,
           "a blit-only frame opens");
     CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-    CHECK(gfx_emit_blit(&w, 10, 10, (uint16_t)IMG_W, (uint16_t)IMG_H,
-                        (uint16_t)(200 + (frame_index % GFX_RES_SLOTS)),
-                        255U) == GFX_OP_OK,
+    CHECK(gfx_emit_image(&w, (uint16_t)(200 + (frame_index % GFX_RES_SLOTS)), 10, 10, (uint16_t)IMG_W, (uint16_t)IMG_H, 0u, 0u, 0u, 255U) == GFX_OP_OK,
           "blit emitted");
     r = run_frame(&w, &g_canvas, &g_store);
     CHECK(r.status == GFX_EXEC_OK, "the frame is accepted");
@@ -1095,8 +1092,7 @@ static void test_budget_carries_the_medallion(void) {
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 80U) == 1, "the medallion blit frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_blit(&w, MEDALLION_X, MEDALLION_Y, (uint16_t)MEDALLION_W,
-                      (uint16_t)MEDALLION_H, (uint16_t)MEDALLION_ID, 255U) ==
+  CHECK(gfx_emit_image(&w, (uint16_t)MEDALLION_ID, MEDALLION_X, MEDALLION_Y, (uint16_t)MEDALLION_W, (uint16_t)MEDALLION_H, 0u, 0u, 0u, 255U) ==
             GFX_OP_OK,
         "blit emitted");
   r = run_frame(&w, &g_canvas, &g_store);
@@ -1179,7 +1175,7 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas_b, g_work_b);
   CHECK(frame_open(&w, 90U) == 1, "the system-face frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, 1U, TEXT_INK, 2U, run) ==
+  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, 1U, TEXT_INK, 0, 0u, 255u, 2U, run) ==
             GFX_OP_OK,
         "text emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the system-face frame closes");
@@ -1217,8 +1213,7 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 145U) == 1, "the atlas text frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 2U,
-                      run) == GFX_OP_OK,
+  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 0, 0u, 255u, 2U, run) == GFX_OP_OK,
         "text emitted");
   r = run_frame(&w, &g_canvas, &g_store);
   CHECK(r.status == GFX_EXEC_OK, "the atlas text frame is accepted");
@@ -1258,8 +1253,7 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 146U) == 1, "the empty-glyph frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 1U,
-                      only_b) == GFX_OP_OK,
+  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 0, 0u, 255u, 1U, only_b) == GFX_OP_OK,
         "text emitted");
   r = run_frame(&w, &g_canvas, &g_store);
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
@@ -1274,12 +1268,10 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 150U) == 1, "the combined frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_blit(&w, MEDALLION_X, MEDALLION_Y, (uint16_t)MEDALLION_W,
-                      (uint16_t)MEDALLION_H, (uint16_t)MEDALLION_ID, 255U) ==
+  CHECK(gfx_emit_image(&w, (uint16_t)MEDALLION_ID, MEDALLION_X, MEDALLION_Y, (uint16_t)MEDALLION_W, (uint16_t)MEDALLION_H, 0u, 0u, 0u, 255U) ==
             GFX_OP_OK,
         "the medallion blit emitted");
-  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 2U,
-                      run) == GFX_OP_OK,
+  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 0, 0u, 255u, 2U, run) == GFX_OP_OK,
         "the atlas text emitted over it");
   r = run_frame(&w, &g_canvas, &g_store);
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
@@ -1418,7 +1410,7 @@ static void test_rgb444_resource_format(void) {
 
   CHECK(frame_open(&w, 181U) == 1, "the RGB444 blit frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_blit(&w, 100, 100, 2U, 2U, 44U, 255U) == GFX_OP_OK,
+  CHECK(gfx_emit_image(&w, 44U, 100, 100, 2U, 2U, 0u, 0u, 0u, 255U) == GFX_OP_OK,
         "the RGB444 LOD is blitted like any other IMAGE");
   r = run_frame(&w, &g_canvas, &g_store);
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
@@ -1455,11 +1447,11 @@ static void test_rgb444_resource_format(void) {
         "COMMIT refuses a payload too short for w x h at 2 B/texel BY NAME");
 
   CHECK(frame_open(&w, 183U) == 1, "the missing LOD blit frame opens");
-  CHECK(gfx_emit_blit(&w, 100, 100, 2U, 2U, 45U, 255U) == GFX_OP_OK,
+  CHECK(gfx_emit_image(&w, 45U, 100, 100, 2U, 2U, 0u, 0u, 0u, 255U) == GFX_OP_OK,
         "the refused LOD is blitted");
   r = run_frame(&w, &g_canvas, &g_store);
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
-            r.first_skipped_opcode == (uint8_t)GFX_OP_BLIT,
+            r.first_skipped_opcode == (uint8_t)GFX_OP_IMAGE,
         "and it stays invisible: the blit is a counted, named skip");
 
   /* The DECLARE enum is extended but still closed: 5 is not a format. */

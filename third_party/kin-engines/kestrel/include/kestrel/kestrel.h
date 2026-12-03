@@ -1,11 +1,15 @@
 /* kestrel.h — Kestrel: the KIN navigation view table, owned in C.
  *
- * Kestrel owns the navigation view: six ring sectors at 60 degrees from
- * 12 o'clock, per-screen spoke wedges with tap/hold actions, the sector
- * links between screens, a fixed-capacity screen stack, and the integer
- * hit-test that turns a (BAM16 angle, zone) pointer into an action.
- * The table itself lives in views/views.json; views/generated/views.h is the
- * generated half of this surface (sector/screen/action enums plus the rows).
+ * Kestrel owns the navigation view: six named ring sectors, per-screen spoke
+ * wedges with tap/hold actions, each page's own sector angles and links, a
+ * fixed-capacity screen stack, and the integer hit-test that turns a
+ * (BAM16 angle, zone) pointer into an action. Sector names, screens and
+ * wedges live in views/views.json; per-page angles, targets and per-gesture
+ * @action bindings are copied from the AS page files into
+ * views/page-rings.generated.json. The generated half (enums plus rows) is
+ * views/generated/views.h. Bindings are metadata for the AS caller: Kestrel
+ * resolves links from `target` alone, so a page target navigates even when a
+ * gesture is bound; an empty target is how a page binds code only.
  *
  * Kestrel names no pixels: the table carries structure only (a medallion is
  * present or it is not). Radii — the ring band, medallion-r — live in the
@@ -67,11 +71,11 @@ typedef struct {
 #define KESTREL_ZONE_WEDGES 1
 #define KESTREL_ZONE_RING 2
 
-/* Resolve a pointer: RING names the sector under the angle (plus that
- * sector's link target on this screen); WEDGES names the wedge whose spoke
- * region holds the angle; MEDALLION is swallowed (no action) on a screen
- * with a medallion and falls through to the wedge band elsewhere. An
- * unknown screen resolves to no action. */
+/* Resolve a pointer: RING names the sector under the angle using THIS
+ * page's generated angles and returns THIS page's link target for it;
+ * WEDGES names the wedge whose spoke region holds the angle; MEDALLION is
+ * swallowed (no action) on a screen with a medallion and falls through to
+ * the wedge band elsewhere. An unknown screen resolves to no action. */
 kestrel_hit_t kestrel_resolve(uint8_t screen, uint16_t angle_bam, uint8_t zone);
 
 /* Structural fact: 1 where the screen carries a centred medallion (play

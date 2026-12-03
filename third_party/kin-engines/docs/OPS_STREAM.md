@@ -106,24 +106,41 @@ extension's `n` must equal the table's payload bytes: `kdp_frame_decode`
 refuses a mismatch or an extension too short to table-check by name and hands
 nothing to the consumer. An unknown extension is skipped and named
 (`KDP_UNKNOWN_EXTENSION_SKIPPED`), so a newer sketch cannot desynchronise an
-older mirror. The CRC covers the length bytes; the header is outside it, so a
-flag-blind decoder refuses every flagged frame by name
-(`KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME`) instead of guessing a walk. See
+older mirror. The CRC covers the length bytes AND, for a flagged frame, the
+6-byte header: the flag picks the walk, so leaving it outside the CRC would let
+one flipped header bit re-parse a frame that already passed its CRC into a
+different picture. A flag-clear frame keeps the payload-only range, which is why
+no frame ever produced changes a byte. A flag-blind decoder refuses every
+flagged frame by name (`KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME`) instead of
+guessing a walk. leafOS replay is that flag-blind consumer: a flagged frame is a
+counted, named skip before any segment paints.
+
+`text` (`0x06`) is a CORE op, so it never carries a length byte and has no u8
+ceiling — its text is bounded by the frame, not by a dialect byte. The two
+extension text rows do have one, because their whole payload must fit the
+generated u8: `text_angle` (`0xC2`) and `text_styled` (`0xC3`) have an 11-byte
+fixed part, so their ceiling is `n <= 244`; `text_run` (`0xCC`) has 13 bytes and
+its ceiling is `n <= 242`. Those are the generated `GFX_OP_*_N_MAX` macros
+(`GFX_WIRE_EXT_PAYLOAD_MAX - fixed`), not numbers a writer may restate. See
 `docs/KDP_V0.0.1_ADR.md` for the accepted decision and `kdp/README.md` for the
 gate rows.
 
 `frame-dialect` pins the committed vectors, the CRC known answer `0x29B1`,
 flagged extension vectors, the two named refusals and the unknown-op skip.
-`cross-engine-byte-identity` emits a flagged **core-only** frame with kdp,
-executes it with gyrfalcon's `gfx_exec_frame_res`, and compares work buffer,
-`gfx_stats`, touched pixels, packed pixels and frame hashes against the same
-picture emitted directly. Keeping extension ops out of that frame is
-intentional: gyrfalcon remains flag-blind and its pixel sources do not move;
-a flag-blind decoder must never be asked to read a length-prefixed extension.
-* **Chunking is the transport's, not the codec's.** `chunk_index`/`chunk_count`
-  describe a transport slice; the CRC covers the whole frame payload, so a
-  receiver reassembles first and verifies once. A transport that slices bytes
-  changes nothing about this file.
+`cross-engine-byte-identity` emits a flagged core-only frame, then a second
+flagged frame with a known extension, an unknown extension and a core op.
+Both execute with gyrfalcon's `gfx_exec_frame_res`; work buffer, `gfx_stats`,
+touched pixels, packed pixels and frame hashes match the same pictures emitted
+directly. The known extension's u8 length is checked against the generated
+table, the unknown extension is skipped and named, and no pixel source moves.
+* **Chunking is declared and refused, not silently ignored.** `chunk_index` and
+  `chunk_count` are carried by the header and reassembled by NOTHING: both
+  decoders refuse a frame that declares a split (`KDP_FRAME_CHUNKED_UNSUPPORTED`
+  / `GFX_EXEC_CHUNKED_UNSUPPORTED`) and only the default chunk 0 of 1 is
+  expressible. Drawing a fragment would paint a truncated scene that still looks
+  like a frame, which is the one failure mode validation order exists to
+  prevent. If a transport ever needs slices, reassembly lands with its own test
+  or not at all.
 * **Validate before drawing.** The executor walks the op list once computing
   payload sizes (touching no pixel), checks the CRC, and only then draws. A
   truncated or corrupt frame leaves the canvas byte-identical, which the gate
@@ -205,10 +222,11 @@ Forty-three opcodes are drawable today:
 | `0xC9` | `sprite` | `gfx_res_draw_sprite` (one RGB444 art loop: rotate / 1:1 / mirror-fade) |
 | `0xCA` | `image` | `gfx_res_draw_image_scaled` (one RGB444 art loop: source-size-aware scaling into any box) |
 
-Five opcodes are classified unsupported **with a reason**, and the gate pins
+Six opcodes are classified unsupported **with a reason**, and the gate pins
 that set: `gradient_linear` (`0x09`), `gradient_radial` (`0x0A`), `input_desc`
-(`0xC0`), `input_state` (`0xC1`) and `text_angle` (`0xC2`). `log_i32` is a wasm
-import with no wire op, so it is not an opcode at all. The rule behind it:
+(`0xC0`), `input_state` (`0xC1`), `text_angle` (`0xC2`) and `text_run` (`0xCC`).
+`log_i32` is a wasm import with no wire op, so it is not an opcode at all.
+The rule behind it:
 
 > An op the executor cannot draw is reported, not approximated. `g_class`
 > in `src/ops_exec.c` is the authority for that decision; a state op can be
@@ -218,8 +236,9 @@ A rounded rect built from a rect plus four discs, a thick line built from
 parallel runs, a gradient built from bands — each is a rasteriser in disguise,
 and a second mirror would not share it. The moment two mirrors disagree about a
 decomposition, the panel and the browser disagree about pixels, which is the
-exact failure this whole layer exists to prevent. So the two gradients and the
-five conditional payloads are named and refused. Payload-conditional support:
+exact failure this whole layer exists to prevent. So the two gradients, the
+two input rows, `text_angle` and `text_run` are named and refused, alongside
+the conditional payloads below. Payload-conditional support:
 `line` width other than 1; `text` at a size other than 1; `blit` whose box is
 not the committed LOD's own box (no scaler) or whose format is jpeg/png (no
 decoder); `res_*` past a store bound; and `blend_mode` with one of its two
@@ -497,8 +516,8 @@ two CTest entries; the table below names the claims proved by the ops-stream bin
 | the RGB444 sprite matches the leafOS loops | `sprite-blit-leafos-parity` (`tests/test_sprite_blit.c`) drives the op through `gfx_exec_frame_res` and compares whole work buffers with an independent integer reference across rotations, sizes, mirror/fade, both dither modes and clipped origins; bad format, flags, dither and box are named refusals with no pixel moved |
 | the generic image matches the leafOS scaled loops | `image-draw-leafos-parity` (`tests/test_image_draw.c`) drives `0xCA` through `gfx_exec_frame_res` and memcmps the whole work buffer against an independently coded direct reference of `image.c`'s scaled/reversed/faded clip math, over scaled-up/down boxes, `w==1`/`h==1`, both footprint selectors, both dither modes and panel edges; bad format, flags, dither, box and missing LOD are named refusals with no pixel moved |
 
-The vector, `gyrfalcon/ops/vectors/kdp_v2_scene.hex`, is the cross-repo
-conformance artefact. Any host that emits KDP v2 — a platform encoder, a
+The vector, `gyrfalcon/ops/vectors/kdp_v3_scene.hex`, is the cross-repo
+conformance artefact. Any host that emits KDP v3 — a platform encoder, a
 browser mirror, a desktop viewer — reproduces those 107 bytes or finds out why
 not. Regenerate deliberately with:
 

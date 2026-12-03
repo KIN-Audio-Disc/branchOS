@@ -89,15 +89,16 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="4dd16874220f69153b321d5873c56fdedda2ccb4",
-        tag="dev-2026-11-27-16",
+        commit="f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4",
+        tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "Dev tag, not a release: kdp-v0.0.1 stays on the published commit. "
-            "This pin changes only cover-art authoring — libjpeg through "
-            "declared Pillow replaces the pure-Python decoder, re-deriving "
-            "catalog.seed.pack and the art fixtures. The wire stays KDP v2 "
-            "with the same op table and vector semantics."
+            "Untagged identity commit, 31 commits past dev-2026-11-27-16: this "
+            "is the commit leafos v0.28.3 pins as its own kin-engines "
+            "submodule, so it is the only commit both trees agree on. It "
+            "moves the KDP wire to version 4 (45 ops, the six duplicate "
+            "opcodes retired, TLV state_core/state_host records) and is the "
+            "first commit whose kestrel views export KESTREL_PAGE_COUNT."
         ),
     ),
     Pin(

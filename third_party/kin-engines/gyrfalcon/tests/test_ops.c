@@ -26,7 +26,7 @@
  *     cross-checked against each other, `gfx_op_payload_size` is read back for
  *     every opcode, every field the decoder reads is named by a generated
  *     `_OFF` macro rather than a literal, and the committed byte vector
- *     (ops/vectors/kdp_v2_scene.hex) pins a whole frame so any other host — the
+ *     (ops/vectors/kdp_v3_scene.hex) pins a whole frame so any other host — the
  *     platform's KDP encoder, a browser mirror — can prove it produces the same
  *     bytes. Regenerate it deliberately with:
  *
@@ -50,10 +50,10 @@
 #include "gyrfalcon_res.h" /* GFX_RES_LOD_BYTES: the window the wire must address */
 
 #ifndef GYRFALCON_VECTOR_PATH
-#define GYRFALCON_VECTOR_PATH "ops/vectors/kdp_v2_scene.hex"
+#define GYRFALCON_VECTOR_PATH "ops/vectors/kdp_v4_scene.hex"
 #endif
 #ifndef GYRFALCON_VECTOR_CORE_PATH
-#define GYRFALCON_VECTOR_CORE_PATH "ops/vectors/kdp_v2_core.hex"
+#define GYRFALCON_VECTOR_CORE_PATH "ops/vectors/kdp_v4_core.hex"
 #endif
 
 #define FRAME_CAP 4096
@@ -94,7 +94,7 @@ static const wire_row k_wire[] = {
  *
  * `with_cd` selects the PORTABLE variant: the same scene minus `cd_disc`, the
  * one supported op that is specific to this engine's effects tier. That second
- * scene is what ops/vectors/kdp_v2_core.hex pins, so a host that emits KDP v2
+ * scene is what ops/vectors/kdp_v4_core.hex pins, so a host that emits KDP v4
  * but does not carry the CD face can still prove byte-for-byte conformance
  * against the same table.
  */
@@ -111,8 +111,8 @@ static int build_scene_kind(gfx_op_writer *w, int with_cd) {
   ok += (gfx_emit_triangle(w, 60, 60, 180, 60, 120, 170, 0xF81F) == GFX_OP_OK);
   ok += (gfx_emit_round_rect(w, 150, 20, 60, 40, 0x07FF, 12) == GFX_OP_OK);
   ok += (gfx_emit_line(w, 10, 10, 200, 100, 1, 0x001F) == GFX_OP_OK);
-  ok += (gfx_emit_text(w, 20, 200, 0, 1, 0xFFFF, (uint8_t)(sizeof(text) - 1U),
-                       text) == GFX_OP_OK);
+  ok += (gfx_emit_text_run(w, 20, 200, 0, 1, 0xFFFF, 0, 0U, 255U,
+                           (uint8_t)(sizeof(text) - 1U), text) == GFX_OP_OK);
   if (with_cd != 0) {
     ok += (gfx_emit_cd_disc(w, 120, 120, 60, 0x2000, 0x1000, 128, 0x01, 7) ==
            GFX_OP_OK);
@@ -282,15 +282,18 @@ static void test_rejections(void) {
   expect_reject("a truncated op payload is MALFORMED", g_frame, len - 4U,
                 GFX_EXEC_MALFORMED);
 
-  /* A text op whose len field claims more bytes than the frame carries. */
+  /* A text op whose n field claims more bytes than the frame carries. Wire v4
+   * has ONE text op, `text_run` (0xCC): `text`, `text_angle` and `text_styled`
+   * were retired into it, and its blob length field is byte 12 of the payload
+   * (GFX_OP_TEXT_RUN_N_OFF) rather than the retired text's byte 8. */
   memcpy(g_frame2, g_frame, len);
   for (i = GFX_WIRE_HEADER_BYTES; i + 1U < len; ++i) {
-    if (g_frame2[i] == (uint8_t)GFX_OP_TEXT) {
-      g_frame2[i + 1U + 8U] = 0xFFU; /* len */
+    if (g_frame2[i] == (uint8_t)GFX_OP_TEXT_RUN) {
+      g_frame2[i + 1U + GFX_OP_TEXT_RUN_N_OFF] = 0xFFU; /* n */
       break;
     }
   }
-  CHECK(i + 1U < len, "the canonical scene contains a text op to corrupt");
+  CHECK(i + 1U < len, "the canonical scene contains a text_run op to corrupt");
   expect_reject("a blob longer than the frame is MALFORMED", g_frame2, len,
                 GFX_EXEC_MALFORMED);
 
@@ -320,6 +323,12 @@ static void test_payload_layout(void) {
           "GFX_OP_<OP>_PAYLOAD (what the emitters use) equals the row's fixed "
           "size — the decoder reads generated _OFF macros, so a reordered or "
           "inserted field moves both together");
+    if (layout->blob == GFX_BLOB_TLV) {
+      /* A RECORD row's extent comes from OUTSIDE its payload (the flagged
+       * walk's u8 length byte), so a zeroed probe is not a size this row
+       * answers at all: it is answered against a REAL record below. */
+      continue;
+    }
     memset(probe, 0, sizeof(probe));
     expected = (size_t)layout->fixed;
     if (layout->blob == GFX_BLOB_CONST) {
@@ -330,11 +339,11 @@ static void test_payload_layout(void) {
   }
   /* A blob op's size grows by exactly len_field * unit. */
   memset(probe, 0, sizeof(probe));
-  probe[GFX_OP_TEXT_LEN_OFF] = 7U;
-  CHECK(gfx_op_payload_size(gfx_op_layout_find(GFX_OP_TEXT), probe,
+  probe[GFX_OP_TEXT_RUN_N_OFF] = 7U;
+  CHECK(gfx_op_payload_size(gfx_op_layout_find(GFX_OP_TEXT_RUN), probe,
                             sizeof(probe)) ==
-            (size_t)GFX_OP_TEXT_PAYLOAD + 7U,
-        "a text payload is fixed + len bytes");
+            (size_t)GFX_OP_TEXT_RUN_PAYLOAD + 7U,
+        "a text_run payload is fixed + n bytes");
 }
 
 /* ---- 3b. skips are counted and named, never silent --------------------- */
@@ -456,6 +465,267 @@ static void test_blend_mode_wire(void) {
         "lands verbatim");
 }
 
+/* ---- 3d. the state channel: a TLV record inside the frame --------------
+ *
+ * state_core (0xC9) and state_host (0xCB) carry a record instead of fixed
+ * fields: repeated (id u8, width u8, value[width]), little-endian, its extent
+ * being the flagged walk's u8 length byte. Three claims from ops.json
+ * `records` are gated here, and each of them is a claim a consumer depends on:
+ *
+ *   1. the GENERATED walk and the shared payload arithmetic agree on the
+ *      extent, which is the number the length byte has to carry;
+ *   2. a reader SKIPS an id its table does not declare by that id's own width
+ *      and still reports the record's END, which is what makes a field
+ *      appended to ops.json later non-breaking;
+ *   3. the executor CONSUMES a record op with no pixel written, and a record
+ *      that is not a whole (id, width, value) walk is MALFORMED in pass 1, so
+ *      a truncated record can never paint a partial scene.
+ */
+
+/* Six-byte header, a `clear`, the record op behind its u8 length byte, and
+ * END_FRAME + CRC. The CRC covers the header too in a flagged frame
+ * (GFX_CRC_OFFSET), which is what an extension-dialect producer must compute. */
+static size_t build_record_frame(uint8_t *frame, const uint8_t *record,
+                                 size_t len) {
+  size_t at = (size_t)GFX_WIRE_HEADER_BYTES;
+  uint16_t crc;
+
+  if (len > 255U) {
+    return 0U;
+  }
+  frame[GFX_WIRE_HDR_VERSION] = (uint8_t)GFX_WIRE_VERSION;
+  frame[GFX_WIRE_HDR_FRAME_SEQ] = 1U;
+  frame[GFX_WIRE_HDR_CHUNK_INDEX] = 0U;
+  frame[GFX_WIRE_HDR_CHUNK_COUNT] = 1U;
+  frame[GFX_WIRE_HDR_FLAGS] = (uint8_t)GFX_KDP_EXT_FLAG;
+  frame[GFX_WIRE_HDR_RESERVED] = 0U;
+  frame[at] = (uint8_t)GFX_OP_CLEAR;
+  frame[at + 1U] = 0U;
+  frame[at + 2U] = 0U;
+  at += 3U;
+  frame[at] = (uint8_t)GFX_OP_STATE_CORE;
+  frame[at + 1U] = (uint8_t)len;
+  if (len != 0U) {
+    memcpy(frame + at + 2U, record, len);
+  }
+  at += 2U + len;
+  crc = gfx_crc16(frame + GFX_CRC_OFFSET((uint8_t)GFX_KDP_EXT_FLAG),
+                  at - GFX_CRC_OFFSET((uint8_t)GFX_KDP_EXT_FLAG));
+  frame[at] = (uint8_t)GFX_OP_END_FRAME;
+  frame[at + 1U] = (uint8_t)(crc & 0xFFU);
+  frame[at + 2U] = (uint8_t)((crc >> 8) & 0xFFU);
+  return at + 3U;
+}
+
+static void test_state_records(void) {
+  static uint8_t record[256];
+  static uint8_t wide[256];
+  lk_ccanvas via_ops;
+  lk_ccanvas direct;
+  gfx_record_writer rw;
+  gfx_record_reader rr;
+  gfx_record_reader scan;
+  gfx_op_writer w;
+  gfx_exec_result result;
+  const gfx_record_field *field;
+  const uint8_t *value;
+  uint8_t width;
+  size_t len;
+  size_t wide_len;
+  size_t end = 0U;
+  size_t plain_len;
+  size_t i;
+  int rc;
+  uint32_t got_screen = 0U;
+  uint32_t got_pos = 0U;
+  int32_t got_selection = 0;
+  int32_t got_duration = 0;
+  uint32_t got_fg = 0U;
+  int known = 0;
+  int unknown = 0;
+
+  /* ---- 1. encode from the generated table: ids are macros, never numbers -- */
+  CHECK(gfx_record_begin_state_core(&rw, record, sizeof(record)) ==
+            GFX_RECORD_OK,
+        "a state_core record opens on the generated field table");
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_SCREEN, 2U) == GFX_RECORD_OK,
+        "a u8 field encodes by its generated id");
+  CHECK(gfx_record_put_i16(&rw, GFX_OP_STATE_CORE_ID_SELECTION, -7) ==
+            GFX_RECORD_OK,
+        "an i16 field encodes by its generated id");
+  CHECK(gfx_record_put_u32(&rw, GFX_OP_STATE_CORE_ID_MEDIA_POS, 123456U) ==
+            GFX_RECORD_OK,
+        "a u32 field encodes by its generated id");
+  CHECK(gfx_record_put_i32(&rw, GFX_OP_STATE_CORE_ID_MEDIA_DUR, -1) ==
+            GFX_RECORD_OK,
+        "media_dur carries lk_media_duration's -1 = unknown sentinel");
+  len = gfx_record_len(&rw);
+  CHECK(len == (2U + 1U) + (2U + 2U) + (2U + 4U) + (2U + 4U),
+        "every field is its (id, width) header plus the width field_types "
+        "declares for the type, derived and not restated");
+  CHECK(record[0] == (uint8_t)GFX_OP_STATE_CORE_ID_SCREEN && record[1] == 1U &&
+            record[2] == 2U,
+        "the first field is (id, width, value) with the id and the width from "
+        "the table");
+  CHECK(record[3] == (uint8_t)GFX_OP_STATE_CORE_ID_SELECTION &&
+            record[4] == 2U && record[5] == 0xF9U && record[6] == 0xFFU,
+        "an i16 value is little-endian and two's complement (-7 = F9 FF)");
+  CHECK(record[len - 6U] == (uint8_t)GFX_OP_STATE_CORE_ID_MEDIA_DUR &&
+            record[len - 5U] == 4U && record[len - 4U] == 0xFFU &&
+            record[len - 3U] == 0xFFU && record[len - 2U] == 0xFFU &&
+            record[len - 1U] == 0xFFU,
+        "and -1 is four 0xFF bytes: the sentinel survives the wire");
+
+  /* A caller that guesses an id, or writes a type the table does not declare
+   * for that id, gets a refusal and no bytes: the table is the authority. */
+  CHECK(gfx_record_put_u8(&rw, 200U, 1U) == GFX_RECORD_BAD_ARG,
+        "an id the record does not declare is refused, not written");
+  CHECK(gfx_record_put_u16(&rw, GFX_OP_STATE_CORE_ID_SCREEN, 1U) ==
+            GFX_RECORD_BAD_ARG,
+        "a width the table does not declare for that id is refused too");
+  CHECK(gfx_record_len(&rw) == len, "a refused field wrote nothing at all");
+
+  /* ---- 2. the walk and the shared payload arithmetic agree ---------------- */
+  CHECK(gfx_op_layout_find(GFX_OP_STATE_CORE)->blob == GFX_BLOB_TLV &&
+            gfx_op_layout_find(GFX_OP_STATE_CORE)->fixed == 0U,
+        "a record row declares the TLV blob kind and no fixed payload part");
+  CHECK(gfx_op_payload_size(gfx_op_layout_find(GFX_OP_STATE_CORE), record,
+                            len) == len,
+        "gfx_op_payload_size answers a record's own walk extent -- the number "
+        "the flagged walk's u8 length byte must carry");
+  CHECK(gfx_record_span(record, len, &end) == GFX_RECORD_OK && end == len,
+        "the walk reports the record's END, and it is exactly its extent");
+
+  CHECK(gfx_record_open(&rr, record, len) == GFX_RECORD_OK,
+        "the record opens as a whole (id, width, value[width]) walk");
+  scan = rr;
+  while ((rc = gfx_record_next(&scan, gfx_record_state_core_fields,
+                               GFX_RECORD_STATE_CORE_COUNT, &field, &value,
+                               &width)) == 1) {
+    CHECK(field != NULL, "every id here is one the record declares");
+    if (field == NULL) {
+      continue;
+    }
+    if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_SCREEN) {
+      got_screen = gfx_record_get_u(value, width);
+    } else if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_SELECTION) {
+      got_selection = gfx_record_get_i(value, width);
+    } else if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_MEDIA_POS) {
+      got_pos = gfx_record_get_u(value, width);
+    } else if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_MEDIA_DUR) {
+      got_duration = gfx_record_get_i(value, width);
+    }
+  }
+  CHECK(rc == 0 && scan.at == len,
+        "the walk ends exactly at the record's extent");
+  CHECK(got_screen == 2U && got_selection == -7 && got_pos == 123456U &&
+            got_duration == -1,
+        "every field reads back at its own width, and -1 sign-extends from the "
+        "i32 exactly as lk_media_duration says unknown");
+
+  /* ---- 3. an id this build has no field for is SKIPPED, not fatal --------- */
+  CHECK(gfx_record_begin_state_host(&rw, wide, sizeof(wide)) == GFX_RECORD_OK,
+        "a state_host record opens on its own generated table");
+  CHECK(gfx_record_put_u32(&rw, GFX_OP_STATE_HOST_ID_FG, 0x11223344U) ==
+            GFX_RECORD_OK,
+        "a host u32 field encodes");
+  CHECK(gfx_record_put_str8(&rw, GFX_OP_STATE_HOST_ID_LABEL, "kdp", 3U) ==
+            GFX_RECORD_OK,
+        "a str8 field encodes: the width byte IS the byte count");
+  wide_len = gfx_record_len(&rw);
+  CHECK(wide[wide_len - 5U] == (uint8_t)GFX_OP_STATE_HOST_ID_LABEL &&
+            wide[wide_len - 4U] == 3U && wide[wide_len - 3U] == 'k' &&
+            wide[wide_len - 2U] == 'd' && wide[wide_len - 1U] == 'p',
+        "the label is (68, 3, \"kdp\"): the length rides in the width byte, so "
+        "any reader can skip it without knowing the label's meaning");
+  /* Append a field NO version of this build declares: id 200, width 3. */
+  wide[wide_len] = 200U;
+  wide[wide_len + 1U] = 3U;
+  wide[wide_len + 2U] = 0xAAU;
+  wide[wide_len + 3U] = 0xBBU;
+  wide[wide_len + 4U] = 0xCCU;
+  wide_len += 5U;
+  CHECK(gfx_record_span(wide, wide_len, &end) == GFX_RECORD_OK &&
+            end == wide_len,
+        "a record carrying an id this build does not know still parses whole");
+  CHECK(gfx_record_open(&rr, wide, wide_len) == GFX_RECORD_OK,
+        "and it opens for reading");
+  scan = rr;
+  while ((rc = gfx_record_next(&scan, gfx_record_state_host_fields,
+                               GFX_RECORD_STATE_HOST_COUNT, &field, &value,
+                               &width)) == 1) {
+    if (field == NULL) {
+      unknown++;
+      CHECK(width == 3U, "the unknown id is skipped BY ITS OWN WIDTH");
+      continue;
+    }
+    known++;
+    if (field->id == (uint8_t)GFX_OP_STATE_HOST_ID_FG) {
+      got_fg = gfx_record_get_u(value, width);
+    }
+  }
+  CHECK(rc == 0 && known == 2 && unknown == 1,
+        "both declared fields are read and the undeclared one is skipped: a "
+        "field added later does not break a consumer built before it");
+  CHECK(got_fg == 0x11223344U,
+        "and the fields around the unknown id still read back correctly");
+
+  /* A truncated record is MALFORMED, never a shorter one. */
+  CHECK(gfx_record_span(wide, 1U, &end) == GFX_RECORD_MALFORMED,
+        "a record that ends inside a field header is malformed");
+  wide[0] = (uint8_t)GFX_OP_STATE_HOST_ID_FG;
+  wide[1] = 4U; /* a 4-byte value that is not there */
+  CHECK(gfx_record_span(wide, 3U, &end) == GFX_RECORD_MALFORMED,
+        "a width that overruns the record is malformed, never a truncated read");
+
+  /* ---- 4. the executor CONSUMES a record op and writes no pixel ----------- */
+  plain_len = build_record_frame(g_frame, NULL, 0U);
+  CHECK(plain_len != 0U, "the control frame (clear + an empty record) builds");
+  reset_canvas(&direct, g_work_b);
+  CHECK(gfx_exec_frame(&direct, g_frame, plain_len).status == GFX_EXEC_OK,
+        "the control frame executes");
+
+  i = build_record_frame(g_frame2, record, len);
+  CHECK(i != 0U, "the state_core frame builds");
+  reset_canvas(&via_ops, g_work_a);
+  result = gfx_exec_frame(&via_ops, g_frame2, i);
+  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 0,
+        "a frame carrying a state_core record executes and skips nothing");
+  CHECK(result.ops_drawn == 2,
+        "both ops are CONSUMED -- clear and the state record -- exactly as "
+        "palette_set is: state, not a draw");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
+        "and the record wrote NO pixel: the work buffer is byte-identical to "
+        "the same frame with an empty record");
+
+  /* ---- 5. a malformed record is MALFORMED in pass 1 ----------------------- */
+  result = gfx_exec_frame(&via_ops, g_frame2, i - 4U);
+  CHECK(result.status == GFX_EXEC_MALFORMED,
+        "cutting the frame inside the record is MALFORMED");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
+        "and the rejected frame painted nothing (validation precedes drawing)");
+
+  /* A record op in the FLAG-CLEAR dialect: 0xC0+ ops carry no length byte
+   * there, so the extent is unknowable and the op is MALFORMED by name rather
+   * than guessed at from the bytes that follow it. */
+  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 9U) == GFX_OP_OK,
+        "a flag-clear frame opens");
+  {
+    uint8_t *slot = gfx_op_reserve(&w, 0U);
+    CHECK(slot != NULL, "a raw op reserves its opcode byte");
+    if (slot != NULL) {
+      slot[0] = (uint8_t)GFX_OP_STATE_CORE;
+    }
+  }
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "and closes");
+  CHECK(gfx_exec_frame(&via_ops, g_frame2, gfx_op_frame_len(&w)).status ==
+            GFX_EXEC_MALFORMED,
+        "state_core 0xC9 in a flag-clear frame is MALFORMED: a record's extent "
+        "is the extension walk's length byte, and that walk has none");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
+        "and nothing was painted");
+}
+
 /* ---- 4. the classification covers the table exactly -------------------- */
 
 static void test_classification(void) {
@@ -531,15 +801,119 @@ static void test_classification(void) {
    * ONE integer RGB444 loop for leafOS's scaled tile and reflected floor, with
    * explicit reverse/row-fade/footprint selectors and no scaler in the old
    * `blit`/`sprite` rows. Additive again: nothing existing moved. */
-  CHECK(supported == 43,
-        "exactly forty-three opcodes are drawable: end_frame, clear, "
-        "fill_rect, round_rect, circle, line, text, blit, triangle, cd_disc, "
-        "clip, clip_reset, blend_mode, transform, transform_reset, push, pop, "
-        "fill, no_fill, stroke, no_stroke, ring, arc, ellipse, polygon, curve, "
-        "pen_alpha, pen_rect, pen_disc, pen_rgb888, res_declare, res_chunk, "
-        "res_commit, res_evict, font_face, text_styled, palette_set, "
-        "line_rgba, rect_outline_rgba, point_rgba, coverage_blit, sprite, "
-        "image");
+  /* wire v3: sprite (0xC9) is gone and `image` carries its angle field, so the
+   * drawable count falls by exactly one.
+   *
+   * wire v4: SIX opcodes were RETIRED into survivors and exactly one row became
+   * drawable, so the count falls by five. `pen_rect` (81) became `fill_rect`
+   * (2) and `pen_disc` (82) became `circle` (4) — the survivors already carried
+   * a wire colour and now pass it through pen_paint, so a second colourless
+   * opcode for the same verb was a second place for coverage to drift. `blit`
+   * (7) became `image` (0xCA), which already had the scalar, the rotator and
+   * (new) the retired 1:1 any-format loop at the LOD's own box. `text` (6),
+   * `text_angle` (0xC2) and `text_styled` (0xC3) became `text_run` (0xCC), which
+   * had existed since v3 as a reserved row encoding exactly their union — so
+   * the one opcode that gained support is the one that had been waiting for it.
+   * 42 -> 38. */
+  {
+    /* THE CENSUS, as a NAMED ROW PER SUPPORTED OPCODE rather than a number
+     * beside a string no compiler reads. The count is checked against the
+     * generated table in BOTH directions below: every opcode the table marks
+     * supported must be named here exactly once, and every name here must be a
+     * supported table opcode. That is what would have caught the v3 census
+     * still listing `text`, `blit`, `text_styled`, `pen_rect` and `pen_disc` as
+     * drawable after wire v4 had retired all five. 38 is the count the
+     * classification in src/ops_exec.c carries; the table itself has 42 rows
+     * (python3 -c "import json;print(len([o for o in json.load(open('kdp/ops/
+     * ops.json'))['ops'] if o.get('opcode') is not None]))" answers 42), the
+     * other four being the two gradient ops and the two input ops, each of
+     * which names the engine feature it is missing. */
+    static const struct {
+      const char *name;
+      uint8_t opcode;
+    } k_supported[] = {
+        {"end_frame", GFX_OP_END_FRAME},
+        {"clear", GFX_OP_CLEAR},
+        {"fill_rect", GFX_OP_FILL_RECT},
+        {"round_rect", GFX_OP_ROUND_RECT},
+        {"circle", GFX_OP_CIRCLE},
+        {"line", GFX_OP_LINE},
+        {"triangle", GFX_OP_TRIANGLE},
+        {"cd_disc", GFX_OP_CD_DISC},
+        {"clip", GFX_OP_CLIP},
+        {"clip_reset", GFX_OP_CLIP_RESET},
+        {"blend_mode", GFX_OP_BLEND_MODE},
+        {"transform", GFX_OP_TRANSFORM},
+        {"transform_reset", GFX_OP_TRANSFORM_RESET},
+        {"push", GFX_OP_PUSH},
+        {"pop", GFX_OP_POP},
+        {"fill", GFX_OP_FILL},
+        {"no_fill", GFX_OP_NO_FILL},
+        {"stroke", GFX_OP_STROKE},
+        {"no_stroke", GFX_OP_NO_STROKE},
+        {"ring", GFX_OP_RING},
+        {"arc", GFX_OP_ARC},
+        {"ellipse", GFX_OP_ELLIPSE},
+        {"polygon", GFX_OP_POLYGON},
+        {"curve", GFX_OP_CURVE},
+        {"pen_alpha", GFX_OP_PEN_ALPHA},
+        {"pen_rgb888", GFX_OP_PEN_RGB888},
+        {"res_declare", GFX_OP_RES_DECLARE},
+        {"res_chunk", GFX_OP_RES_CHUNK},
+        {"res_commit", GFX_OP_RES_COMMIT},
+        {"res_evict", GFX_OP_RES_EVICT},
+        {"font_face", GFX_OP_FONT_FACE},
+        {"palette_set", GFX_OP_PALETTE_SET},
+        {"line_rgba", GFX_OP_LINE_RGBA},
+        {"rect_outline_rgba", GFX_OP_RECT_OUTLINE_RGBA},
+        {"point_rgba", GFX_OP_POINT_RGBA},
+        {"coverage_blit", GFX_OP_COVERAGE_BLIT},
+        {"image", GFX_OP_IMAGE},
+        {"text_run", GFX_OP_TEXT_RUN},
+        {"state_core", GFX_OP_STATE_CORE},
+        {"state_host", GFX_OP_STATE_HOST},
+    };
+    const size_t named = sizeof(k_supported) / sizeof(k_supported[0]);
+    size_t j;
+
+    CHECK(supported == 40,
+          "exactly forty opcodes are drawable: the v3 forty-two, minus text, "
+          "blit, text_styled, pen_rect and pen_disc (retired into text_run, "
+          "image, text_run, fill_rect and circle), plus text_run itself, which "
+          "stopped being a reserved union row and became the one text op, plus "
+          "the two state-record ops (0xC9, 0xCB), which are supported and "
+          "consume their record with no pixel written");
+    CHECK(named == (size_t)supported,
+          "the census names exactly as many opcodes as the table marks "
+          "supported - a name missing or a retired name left behind is red");
+    for (j = 0U; j < named; ++j) {
+      CHECK(gfx_op_layout_find(k_supported[j].opcode) != NULL,
+            "every opcode the census names is a row in the layout table");
+      CHECK(gfx_op_supported(k_supported[j].opcode) == 1,
+            "every opcode the census names is supported by the executor");
+      if (j > 0U) {
+        CHECK(k_supported[j - 1U].opcode != k_supported[j].opcode,
+              "and no opcode is named twice");
+      }
+    }
+    /* The other direction: nothing supported is missing from the census. */
+    for (i = 0U; i < count; ++i) {
+      const gfx_op_layout *layout = gfx_op_layout_at(i);
+      int listed = 0;
+      if (layout == NULL || gfx_op_supported(layout->opcode) == 0) {
+        continue;
+      }
+      for (j = 0U; j < named; ++j) {
+        if (k_supported[j].opcode == layout->opcode) {
+          listed = 1;
+          break;
+        }
+      }
+      CHECK(listed != 0,
+            "every supported table opcode appears in the census: adding an op "
+            "to ops.json and the class table without naming it here is red");
+    }
+  }
 
   /* Reverse direction: nothing is classified that the table does not define.
    * 0xFF is a legal opcode value the table must NOT contain. */
@@ -594,7 +968,6 @@ static void test_resource_wire_is_frozen(void) {
     uint16_t fixed;
     const char *name;
   } rows[] = {
-      {GFX_OP_BLIT, 11U, "blit"},
       {GFX_OP_RES_DECLARE, 13U, "res_declare"},
       {GFX_OP_RES_CHUNK, 8U, "res_chunk"},
       {GFX_OP_RES_COMMIT, 6U, "res_commit"},
@@ -604,13 +977,25 @@ static void test_resource_wire_is_frozen(void) {
   gfx_op_writer w;
   size_t i;
 
-  CHECK(gfx_op_layout_count() == 48,
-        "the table has the 39 rows 001614e generated plus the NINE additive "
-        "ops since (text_angle 0xC2, text_styled 0xC3, palette_set 0xC4, "
-        "line_rgba 0xC5, rect_outline_rgba 0xC6, point_rgba 0xC7, "
-        "coverage_blit 0xC8, sprite 0xC9, image 0xCA): nothing existing was added, "
-        "removed or renumbered, so a budget change still cannot buy itself a "
-        "wire change");
+  /* A row count that moves is a wire change: it must be stated here, not
+   * absorbed silently. 39 rows 001614e generated + the eleven additive ops
+   * since, MINUS sprite 0xC9 which v3 folded into image, MINUS the six wire v4
+   * retired into survivors (text 0x06, blit 0x07, pen_rect 0x51, pen_disc 0x52,
+   * text_angle 0xC2, text_styled 0xC3) = 42. `blit`'s 11-byte row is gone, so
+   * it is no longer pinned below; its job at the LOD's own box is `image`'s, and
+   * gfx_op_layout_find(0x07) now answers NULL. */
+  CHECK(gfx_op_layout_count() == 44,
+        "the table has 44 wire rows: the 39 rows 001614e generated, plus "
+        "text_angle 0xC2, text_styled 0xC3, palette_set 0xC4, line_rgba 0xC5, "
+        "rect_outline_rgba 0xC6, point_rgba 0xC7, coverage_blit 0xC8, "
+        "image 0xCA, text_run 0xCC and the two input rows, MINUS sprite 0xC9 "
+        "(wire v3 folded it into image) and MINUS the six rows wire v4 "
+        "retired into survivors, PLUS the two additive state-record rows "
+        "state_core 0xC9 (unallocated since v3 folded sprite into image) and "
+        "state_host 0xCB");
+  CHECK(gfx_op_layout_find(0x07U) == NULL && gfx_op_layout_find(0x06U) == NULL,
+        "and the two retired core opcodes are rows the table no longer has: "
+        "`text` 0x06 and `blit` 0x07 are wire v4 history");
   for (i = 0U; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     const gfx_op_layout *layout = gfx_op_layout_find(rows[i].opcode);
     CHECK(layout != NULL, "the resource row is in the table");
@@ -644,110 +1029,148 @@ static void test_resource_wire_is_frozen(void) {
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the declare frame closes");
 }
 
-/* ---- 4c. text_angle: a NAMED, counted skip that does not stop the frame --
+/* ---- 4c. text_run is THE ONE TEXT OP, and its two refusals are named ----
  *
- * ops.json `text_angle` (0xC2) is ADDITIVE: the frozen `text` op (0x06) keeps
- * its opcode and its payload, so an older decoder still reads every upright
- * run, and this op carries an `i16 angle_bam16` the engine has no verb for.
- * The claim gated here is the executor's half: the executor reports this op
- * UNSUPPORTED by name, counts it skipped and continues the frame — not
- * approximated by an upright draw. The wire stays CLOSED: a decoder that knows
- * 0xC2 uses the table's fixed payload plus n to step over it; one that does not
- * know the opcode refuses the frame as MALFORMED. */
-static void test_text_angle_is_named_skip(void) {
-  static const uint8_t run[] = "turn";
+ * ops.json `text_run` (0xCC) is the union row that wire v3 reserved and wire v4
+ * made the only text op: `text` (0x06), `text_angle` (0xC2) and `text_styled`
+ * (0xC3) were all RETIRED into it. Three claims are gated here, and the third
+ * is the one a consolidation is most likely to get wrong by "helpfully"
+ * approximating:
+ *
+ *  1. The retirement is complete: none of the three retired opcodes is a table
+ *     row, 0xCC is, its payload is the union (text_angle's prefix + align + slot
+ *     + n), and an upright run draws the pixels `text` used to draw — compared
+ *     byte for byte against the direct c_text call, so the merge is a wire change
+ *     and NOT a change to the glyph path.
+ *
+ *  2. A non-1 `size` is a NAMED, counted skip, not a scaled draw. This engine's
+ *     upright text verb has one size; "text_run: `size` other than 1 has no
+ *     engine verb". The refusal is deliberate and this gate must not be relaxed
+ *     into an approximation — a gate that accepted size 2 would be a frame that
+ *     lies about a font size it does not have.
+ *
+ *  3. A nonzero `angle_bam16` is a NAMED, counted skip: "text_run: the engine
+ *     has no rotated-text verb". Same rule: never an upright draw where a
+ *     rotated run was asked for.
+ *
+ * In every skip case the frame CONTINUES (ops_seen counts every op, the op after
+ * the skip lands its pixels) and the work buffer is byte-identical to the same
+ * frame without the skipped op. */
+static void test_text_run_is_the_one_text_op(void) {
+  static const uint8_t run[] = "run";
   lk_ccanvas c;
+  lk_ccanvas direct;
   gfx_op_writer w;
   gfx_exec_result result;
   gfx_exec_result plain;
   const gfx_op_layout *layout;
-  const char *reason;
-  size_t payload_at;
-  uint8_t opcode;
+  const char *why;
   lk_rgba probe;
   size_t i;
 
-  /* 1. It is IN the table, at 0xC2, and it is NOT supported. */
-  layout = gfx_op_layout_find(GFX_OP_TEXT_ANGLE);
-  CHECK(layout != NULL, "text_angle (0xC2) is a row in the layout table");
-  CHECK((uint8_t)GFX_OP_TEXT_ANGLE == 0xC2U,
-        "its opcode is 0xC2, in the extension range input_desc/input_state use");
-  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_ANGLE) == 0,
-        "the engine has no rotated-text verb: engine is null, so it is not "
-        "supported");
-  reason = gfx_op_unsupported_reason((uint8_t)GFX_OP_TEXT_ANGLE);
-  CHECK(reason != NULL && reason[0] != '\0',
-        "and it carries a non-empty reason, never a silent no-op");
-  CHECK(reason != NULL && strstr(reason, "rotated-text") != NULL,
-        "the reason NAMES what is missing (a rotated-text verb), rather than "
-        "falling back to the 'not in the KDP v2 table' mislabel");
+  /* 1. The retirement, and the union row that replaced it. */
+  CHECK(gfx_op_layout_find(0x06U) == NULL && gfx_op_layout_find(0xC2U) == NULL &&
+            gfx_op_layout_find(0xC3U) == NULL,
+        "none of the three RETIRED text opcodes (text 0x06, text_angle 0xC2, "
+        "text_styled 0xC3) is a row in the layout table any more");
+  layout = gfx_op_layout_find(GFX_OP_TEXT_RUN);
+  CHECK(layout != NULL, "text_run is a row in the layout table");
+  CHECK((uint8_t)GFX_OP_TEXT_RUN == 0xCCU,
+        "and it keeps the additive extension opcode 0xCC v3 gave the union row");
+  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_RUN) == 1,
+        "wire v4 makes it SUPPORTED: it is the one text op, so an upright run "
+        "draws instead of being skipped");
+  CHECK(gfx_op_unsupported_reason((uint8_t)GFX_OP_TEXT_RUN) == NULL,
+        "a supported opcode carries no reason string");
+  CHECK(GFX_OP_TEXT_RUN_PAYLOAD == 13U && GFX_OP_TEXT_RUN_X_OFF == 0U &&
+            GFX_OP_TEXT_RUN_Y_OFF == 2U && GFX_OP_TEXT_RUN_FONT_OFF == 4U &&
+            GFX_OP_TEXT_RUN_SIZE_OFF == 5U && GFX_OP_TEXT_RUN_COLOUR_OFF == 6U &&
+            GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF == 8U &&
+            GFX_OP_TEXT_RUN_ALIGN_OFF == 10U &&
+            GFX_OP_TEXT_RUN_SLOT_OFF == 11U && GFX_OP_TEXT_RUN_N_OFF == 12U &&
+            GFX_OP_TEXT_RUN_EXT_LENGTH(4U) == 17U,
+        "the union payload keeps the text_angle prefix (x, y, font, size, "
+        "colour, angle) and appends align/slot/n at 10/11/12, so a run carries "
+        "its ink, angle, alignment and palette slot on one opcode");
 
-  /* The frozen UPRIGHT op did not move: same opcode, same 9-byte payload. */
-  CHECK((uint8_t)GFX_OP_TEXT == 0x06U && GFX_OP_TEXT_PAYLOAD == 9U,
-        "the frozen text op (0x06) keeps its opcode and its 9-byte payload");
-
-  /* 2. The layout function computes fixed + n from the table, so a decoder
-   *    that KNOWS opcode 0xC2 can step over it; an older one refuses the frame. */
-  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 21U) == GFX_OP_OK,
-        "the text_angle frame opens");
-  CHECK(gfx_emit_text_angle(&w, 40, 90, 0, 2, 0xFFFF, 8192, 4U, run) ==
-            GFX_OP_OK,
-        "a text_angle op is emitted with its i16 angle and its blob");
-  opcode = g_frame[GFX_WIRE_HEADER_BYTES];
-  CHECK(opcode == (uint8_t)GFX_OP_TEXT_ANGLE,
-        "the wire carries the opcode byte the table names");
-  CHECK(gfxi_get_i16(g_frame + GFX_WIRE_HEADER_BYTES + 1U +
-                     GFX_OP_TEXT_ANGLE_X_OFF) == 40 &&
-            gfxi_get_i16(g_frame + GFX_WIRE_HEADER_BYTES + 1U +
-                         GFX_OP_TEXT_ANGLE_Y_OFF) == 90,
-        "the payload starts at the offset the generated macro publishes");
-  CHECK(gfxi_get_i16(g_frame + GFX_WIRE_HEADER_BYTES + 1U +
-                     GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF) == 8192,
-        "angle_bam16 is a little-endian i16 at its own generated offset");
-  CHECK(gfxi_get_u8(g_frame + GFX_WIRE_HEADER_BYTES + 1U +
-                    GFX_OP_TEXT_ANGLE_N_OFF) == 4U,
-        "n is the length field the blob spec names");
-  payload_at = GFX_WIRE_HEADER_BYTES + 1U;
-  CHECK(gfx_op_payload_size(layout, g_frame + payload_at,
-                            (size_t)FRAME_CAP - payload_at) ==
-            (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + 4U,
-        "the layout computes 11 + n from the table, so a decoder that knows "
-        "0xC2 can step over it; an older decoder refuses the frame");
-  CHECK(GFX_OP_TEXT_ANGLE_PAYLOAD == GFX_OP_TEXT_PAYLOAD + 2U,
-        "the payload is the frozen text payload plus exactly one i16 angle");
-
-  /* 3. In a real frame: counted, named, and the frame CONTINUES. */
-  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 22U) == GFX_OP_OK,
-        "the mixed frame opens");
+  /* An upright run draws the pixels `text` drew: the merge moved the WIRE, not
+   * the glyph path. */
+  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 23U) == GFX_OP_OK,
+        "the upright text_run frame opens");
   CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_angle(&w, 40, 90, 0, 2, 0xFFFF, 8192, 4U, run) ==
+  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 1, 0xFFFF, 0, 0U, 255U, 3U, run) ==
             GFX_OP_OK,
-        "text_angle emitted between two drawable ops");
-  CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
-        "a drawable op AFTER the unsupported one");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the mixed frame closes");
+        "one upright text_run op is emitted");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the upright text_run frame closes");
 
   reset_canvas(&c, g_work_a);
   result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
+  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 0,
+        "an upright run at size 1 executes and skips nothing");
+
+  reset_canvas(&direct, g_work_b);
+  c_clear(&direct, gfx_rgb565_to_rgba(0x0000));
+  c_text(&direct, 40, 90, LK_FONT_6X8, "run", gfx_rgb565_to_rgba(0xFFFF),
+         k_transparent, 0);
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
+        "and it is BYTE-IDENTICAL to the direct c_text call the retired `text` "
+        "op made: wire v4 consolidated the opcode, not the rasteriser");
+
+  /* 2. size != 1 is a NAMED, counted skip. */
+  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 24U) == GFX_OP_OK,
+        "the scaled-run frame opens");
+  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
+  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 2, 0xFFFF, 0, 0U, 255U, 3U, run) ==
+            GFX_OP_OK,
+        "a run at `size` 2 is emitted: the wire carries the size, the engine "
+        "does not have it");
+  CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
+        "a drawable op AFTER the unsupported one");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the scaled-run frame closes");
+  reset_canvas(&c, g_work_a);
+  result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
   CHECK(result.status == GFX_EXEC_OK,
-        "a supported-by-table, unsupported-by-engine op is NOT an error");
-  CHECK(result.ops_seen == 3,
-        "all three ops are walked: the skipped one is not a desync");
-  CHECK(result.ops_skipped == 1, "text_angle is counted as skipped");
-  CHECK(result.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_ANGLE,
-        "and it is NAMED by opcode");
+        "a refused size is NOT a frame error: it is a counted skip");
+  CHECK(result.ops_seen == 3 && result.ops_skipped == 1,
+        "all three ops are walked and exactly the scaled run is skipped");
+  CHECK(result.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_RUN,
+        "the skip is NAMED by opcode");
   CHECK(result.first_skipped_reason != NULL &&
-            result.first_skipped_reason[0] != '\0',
-        "with the reason the classification carries");
-  CHECK(result.ops_drawn == 2,
-        "the clear and the fill_rect were both drawn — the frame continued");
+            strcmp(result.first_skipped_reason,
+                   "text_run: `size` other than 1 has no engine verb") == 0,
+        "and its reason is the engine's own sentence: \"text_run: `size` other "
+        "than 1 has no engine verb\" - the refusal is deliberate, not a scaled "
+        "approximation");
+  CHECK(result.ops_drawn == 2, "clear and fill_rect still draw");
   probe = c_get(&c, 105, 105);
   CHECK(probe.r > 100 && probe.g < 60 && probe.b < 60,
-        "the fill_rect scheduled AFTER text_angle landed its pixels, so a "
-        "skip does not truncate the frame");
+        "the fill_rect after the skipped run lands its pixels: a skip does not "
+        "truncate the frame");
 
-  /* 4. And the skip wrote nothing: same frame without it, same pixels. */
-  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 22U) == GFX_OP_OK,
+  /* 3. angle != 0 is a NAMED, counted skip. */
+  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 25U) == GFX_OP_OK,
+        "the rotated-run frame opens");
+  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
+  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 1, 0xFFFF, 8192, 0U, 255U, 3U, run) ==
+            GFX_OP_OK,
+        "a run with a nonzero angle_bam16 is emitted");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the rotated-run frame closes");
+  reset_canvas(&c, g_work_a);
+  result = gfx_exec_frame(&c, g_frame2, gfx_op_frame_len(&w));
+  CHECK(result.status == GFX_EXEC_OK, "a rotated run is a skip, not an error");
+  CHECK(result.ops_skipped == 1 && result.ops_drawn == 1,
+        "the rotated run is counted skipped and the clear still draws");
+  why = result.first_skipped_reason;
+  CHECK(why != NULL &&
+            strcmp(why, "text_run: the engine has no rotated-text verb") == 0,
+        "and it NAMES what is missing (\"text_run: the engine has no "
+        "rotated-text verb\") rather than falling back to a mislabel");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) != 0,
+        "the rotated run changed no glyph pixel: the canvas is the clear, not "
+        "an upright approximation of the run");
+
+  /* 4. A skipped op changes no pixel: the same frame without it is identical. */
+  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 24U) == GFX_OP_OK,
         "the control frame opens");
   CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "control clear emitted");
   CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
@@ -757,30 +1180,45 @@ static void test_text_angle_is_named_skip(void) {
   plain = gfx_exec_frame(&c, g_frame2, gfx_op_frame_len(&w));
   CHECK(plain.status == GFX_EXEC_OK && plain.ops_skipped == 0,
         "the control frame skips nothing");
+  /* Re-run the scaled-run frame into g_work_a for the comparison. */
+  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 24U) == GFX_OP_OK,
+        "the scaled-run frame reopens for the comparison");
+  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
+  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 2, 0xFFFF, 0, 0U, 255U, 3U, run) ==
+            GFX_OP_OK,
+        "the same scaled run is emitted");
+  CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
+        "the same fill_rect is emitted");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the frame closes");
+  reset_canvas(&c, g_work_a);
+  CHECK(gfx_exec_frame(&c, g_frame2, gfx_op_frame_len(&w)).status ==
+            GFX_EXEC_OK,
+        "the scaled-run frame executes");
   CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
-        "the unsupported op changes no pixel: the work buffer is "
-        "byte-identical to the same frame without it");
-  CHECK(result.stats.gfx_ops == plain.stats.gfx_ops,
-        "and it costs the engine nothing: the op count matches the control");
+        "a skipped text_run changes no pixel: the work buffer is byte-identical "
+        "to the same frame without it");
 
-  /* 5. Nothing above 0x84 but the named extension ops. */
+  /* 5. The extension opcodes above font_face are the ones the table names. The
+   * three retired text rows are NOT among them: this loop is what would have
+   * caught a stale whitelist. */
   for (i = 0U; i < gfx_op_layout_count(); ++i) {
     const gfx_op_layout *row = gfx_op_layout_at(i);
     CHECK(row == NULL || row->opcode <= (uint8_t)GFX_OP_FONT_FACE ||
               row->opcode == (uint8_t)GFX_OP_INPUT_DESC ||
               row->opcode == (uint8_t)GFX_OP_INPUT_STATE ||
-              row->opcode == (uint8_t)GFX_OP_TEXT_ANGLE ||
-              row->opcode == (uint8_t)GFX_OP_TEXT_STYLED ||
+              row->opcode == (uint8_t)GFX_OP_TEXT_RUN ||
               row->opcode == (uint8_t)GFX_OP_PALETTE_SET ||
               row->opcode == (uint8_t)GFX_OP_LINE_RGBA ||
               row->opcode == (uint8_t)GFX_OP_RECT_OUTLINE_RGBA ||
               row->opcode == (uint8_t)GFX_OP_POINT_RGBA ||
               row->opcode == (uint8_t)GFX_OP_COVERAGE_BLIT ||
-              row->opcode == (uint8_t)GFX_OP_SPRITE ||
-              row->opcode == (uint8_t)GFX_OP_IMAGE,
+              row->opcode == (uint8_t)GFX_OP_IMAGE ||
+              row->opcode == (uint8_t)GFX_OP_STATE_CORE ||
+              row->opcode == (uint8_t)GFX_OP_STATE_HOST,
           "the only opcodes above font_face are the extension ops the table "
-          "names: input_desc, input_state, text_angle, text_styled, "
-          "palette_set, the four native RGB888 ops, sprite and image");
+          "names: input_desc, input_state, text_run, palette_set, the four "
+          "native RGB888 ops, image (which carries sprite's angle field) and "
+          "the two state-record ops");
   }
 }
 
@@ -812,12 +1250,9 @@ typedef struct {
 static const extent_row k_extent[] = {
     {"fill_rect", GFX_OP_FILL_RECT},  {"round_rect", GFX_OP_ROUND_RECT},
     {"circle", GFX_OP_CIRCLE},        {"ellipse", GFX_OP_ELLIPSE},
-    {"text", GFX_OP_TEXT},            {"cd_disc", GFX_OP_CD_DISC},
-    {"blit", GFX_OP_BLIT},            {"pen_rect", GFX_OP_PEN_RECT},
-    {"pen_disc", GFX_OP_PEN_DISC},
+    {"text_run", GFX_OP_TEXT_RUN},    {"cd_disc", GFX_OP_CD_DISC},
     {"rect_outline_rgba", GFX_OP_RECT_OUTLINE_RGBA},
     {"coverage_blit", GFX_OP_COVERAGE_BLIT},
-    {"sprite", GFX_OP_SPRITE},
     {"image", GFX_OP_IMAGE},
 };
 
@@ -835,31 +1270,26 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
   case 3:
     return gfx_emit_ellipse(w, 70, 70, 20, 10);
   case 4:
-    return gfx_emit_text(w, 10, 10, 0, 1, 0xFFFF, 2, run);
+    /* Wire v4: `text` (0x06), `text_angle` (0xC2) and `text_styled` (0xC3) were
+     * retired into `text_run` (0xCC), so the one text row is what an extent
+     * refusal must name now. */
+    return gfx_emit_text_run(w, 10, 10, 0, 1, 0xFFFF, 0, 0U, 255U, 2U, run);
   case 5:
     return gfx_emit_cd_disc(w, 70, 70, 20, 0, 0xFFFF, 128, 0, 1);
   case 6:
-    return gfx_emit_blit(w, 10, 10, 2, 2, 7, 255);
-  case 7:
-    return gfx_emit_pen_rect(w, 40, 40, 60, 50);
-  case 8:
-    return gfx_emit_pen_disc(w, 70, 70, 20);
-  case 9:
     return gfx_emit_rect_outline_rgba(w, 40, 40, 60, 50, 4, 80, 140, 255, 173);
-  case 11:
-    /* The sprite has its own inverse rotation but is still an extent-defined
-     * draw: under the scale it must refuse by name, not paint untransformed. */
-    return gfx_emit_sprite(w, 7U, 60, 60, 8U, 8U, 8192U, 0U, 1U, 255U);
-  case 12:
-    /* The scaled image loop has its own edge-to-edge map, but the box is
-     * still an extent: under a scale it must refuse by name, not draw. */
-    return gfx_emit_image(w, 7U, 60, 60, 8U, 8U, 0U, 1U, 255U);
-  default: {
+  case 7: {
     static const uint8_t cov[8] = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
     return gfx_emit_coverage_blit(w, 40, 40, 4, 2, 4, (uint16_t)sizeof(cov),
                                   80, 140, 255, 173, cov);
   }
+  case 8:
+    /* The image owns sprite's rotation since wire v3 (angle 0 here). Either
+     * branch is an extent-defined draw: under a scale it must refuse by name,
+     * not paint untransformed. */
+    return gfx_emit_image(w, 7U, 60, 60, 8U, 8U, 0U, 0U, 1U, 255U);
   }
+  return GFX_OP_BAD_ARG; /* unreachable: EXTENT_COUNT matches the cases above */
 }
 
 /* A reason is one clause when it carries none of the essay's joints. ", so "
@@ -1006,7 +1436,13 @@ static void test_writer(void) {
   CHECK(g_frame[GFX_WIRE_HDR_FLAGS] == 0U &&
             g_frame[GFX_WIRE_HDR_RESERVED] == 0U,
         "flags and reserved are zero");
-  CHECK(gfx_op_set_chunk(&w, 1U, 3U) == GFX_OP_OK, "a transport may set a chunk");
+  /* Nothing reassembles a split frame, so a chunk declaration is expressible
+   * only as the default. This row used to assert the opposite (a transport may
+   * set a chunk) — a capability the header advertised and no decoder had. */
+  CHECK(gfx_op_set_chunk(&w, 1U, 3U) == GFX_OP_BAD_ARG,
+        "a chunk split is refused: no decoder reassembles one");
+  CHECK(gfx_op_set_chunk(&w, 0U, 1U) == GFX_OP_OK,
+        "the default chunk 0 of 1 stays expressible");
   CHECK(gfx_op_set_chunk(&w, 3U, 3U) == GFX_OP_BAD_ARG,
         "a chunk index outside the count is rejected");
   CHECK(gfx_op_set_chunk(&w, 0U, 0U) == GFX_OP_BAD_ARG,
@@ -1038,14 +1474,17 @@ static void test_writer(void) {
   /* A NULL blob with a nonzero length is an argument error, not a read. */
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 0U) == GFX_OP_OK,
         "frame opens for the blob cases");
-  CHECK(gfx_emit_text(&w, 0, 0, 0, 1, 0xFFFF, 4U, NULL) == GFX_OP_BAD_ARG,
-        "a NULL text blob with len 4 is BAD_ARG");
-  CHECK(gfx_emit_text(&w, 0, 0, 0, 1, 0xFFFF, 0U, NULL) == GFX_OP_OK,
-        "an empty text blob is legal");
+  CHECK(gfx_emit_text_run(&w, 0, 0, 0, 1, 0xFFFF, 0, 0U, 255U, 4U, NULL) ==
+            GFX_OP_BAD_ARG,
+        "a NULL text_run blob with n 4 is BAD_ARG");
+  CHECK(gfx_emit_text_run(&w, 0, 0, 0, 1, 0xFFFF, 0, 0U, 255U, 0U, NULL) ==
+            GFX_OP_OK,
+        "an empty text_run blob is legal");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "frame closes after the blob cases");
   len_via_helper = gfx_op_frame_len(&w);
-  CHECK(len_via_helper == GFX_WIRE_HEADER_BYTES + 10U + 3U,
-        "header + text(1+9) + END_FRAME(1+2) is the whole frame");
+  CHECK(len_via_helper == GFX_WIRE_HEADER_BYTES + 14U + 3U,
+        "header + text_run(1+13) + END_FRAME(1+2) is the whole frame: wire v4's "
+        "one text op is the retired text_angle's 11 bytes plus align/slot/n");
 }
 
 /* ---- 7. CRC and wire colour -------------------------------------------- */
@@ -1157,11 +1596,11 @@ static void test_vector(int emit, int which) {
     CHECK(handle != NULL, "the vector file can be written");
     if (handle != NULL) {
       fprintf(handle,
-              "# KDP v2 conformance vector — generated by `gyrfalcon-ops-tests"
+              "# KDP v4 conformance vector — generated by `gyrfalcon-ops-tests"
               " --emit`.\n"
               "# Scene: %s.\n"
-              "# Any host that emits KDP v2 must reproduce these bytes exactly.\n"
-              "# Wire authority: ops/ops.json (v2), header 6 B, "
+              "# Any host that emits KDP v4 must reproduce these bytes exactly.\n"
+              "# Wire authority: ops/ops.json (v4), header 6 B, "
               "CRC-16/CCITT-FALSE.\n",
               (which != 0) ? "portable core scene (no cd_disc)"
                            : "full scene (every supported op)");
@@ -1200,10 +1639,11 @@ int main(int argc, char **argv) {
 
   test_primitives();
   test_payload_layout();
+  test_state_records();
   test_writer();
   test_classification();
   test_resource_wire_is_frozen();
-  test_text_angle_is_named_skip();
+  test_text_run_is_the_one_text_op();
   test_reason_is_name_plus_one_clause();
   test_identity();
   test_clip_scope();

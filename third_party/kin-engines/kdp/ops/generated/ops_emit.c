@@ -86,50 +86,6 @@ int gfx_emit_line(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int
   return GFX_OP_OK;
 }
 
-int gfx_emit_text(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, uint8_t len, const uint8_t *utf8) {
-  uint8_t *p;
-  size_t blob = 0U;
-  size_t i;
-
-  blob = (size_t)len * 1U;
-  if (blob != 0U && utf8 == NULL) {
-    return GFX_OP_BAD_ARG;
-  }
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_TEXT_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_TEXT;
-  gfxi_put_i16(p + 1U + 0U, x);
-  gfxi_put_i16(p + 1U + 2U, y);
-  gfxi_put_u8(p + 1U + 4U, font);
-  gfxi_put_u8(p + 1U + 5U, size);
-  gfxi_put_u16(p + 1U + 6U, colour);
-  gfxi_put_u8(p + 1U + 8U, len);
-  for (i = 0U; i < blob; ++i) {
-    p[1U + GFX_OP_TEXT_PAYLOAD + i] = utf8[i];
-  }
-  return GFX_OP_OK;
-}
-
-int gfx_emit_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t res, uint8_t alpha) {
-  uint8_t *p;
-  size_t blob = 0U;
-
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_BLIT_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_BLIT;
-  gfxi_put_i16(p + 1U + 0U, x);
-  gfxi_put_i16(p + 1U + 2U, y);
-  gfxi_put_u16(p + 1U + 4U, w);
-  gfxi_put_u16(p + 1U + 6U, h);
-  gfxi_put_u16(p + 1U + 8U, res);
-  gfxi_put_u8(p + 1U + 10U, alpha);
-  return GFX_OP_OK;
-}
-
 int gfx_emit_triangle(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t colour) {
   uint8_t *p;
   size_t blob = 0U;
@@ -474,37 +430,6 @@ int gfx_emit_pen_alpha(gfx_op_writer *writer, uint8_t alpha) {
   return GFX_OP_OK;
 }
 
-int gfx_emit_pen_rect(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h) {
-  uint8_t *p;
-  size_t blob = 0U;
-
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_PEN_RECT_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_PEN_RECT;
-  gfxi_put_i16(p + 1U + 0U, x);
-  gfxi_put_i16(p + 1U + 2U, y);
-  gfxi_put_u16(p + 1U + 4U, w);
-  gfxi_put_u16(p + 1U + 6U, h);
-  return GFX_OP_OK;
-}
-
-int gfx_emit_pen_disc(gfx_op_writer *writer, int16_t cx, int16_t cy, uint16_t r) {
-  uint8_t *p;
-  size_t blob = 0U;
-
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_PEN_DISC_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_PEN_DISC;
-  gfxi_put_i16(p + 1U + 0U, cx);
-  gfxi_put_i16(p + 1U + 2U, cy);
-  gfxi_put_u16(p + 1U + 4U, r);
-  return GFX_OP_OK;
-}
-
 int gfx_emit_pen_rgb888(gfx_op_writer *writer, uint8_t which, uint8_t r, uint8_t g, uint8_t b) {
   uint8_t *p;
   size_t blob = 0U;
@@ -647,61 +572,6 @@ int gfx_emit_input_state(gfx_op_writer *writer, uint8_t enc, int16_t position, u
   return GFX_OP_OK;
 }
 
-int gfx_emit_text_angle(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, int16_t angle_bam16, uint8_t n, const uint8_t *utf8) {
-  uint8_t *p;
-  size_t blob = 0U;
-  size_t i;
-
-  blob = (size_t)n * 1U;
-  if (blob != 0U && utf8 == NULL) {
-    return GFX_OP_BAD_ARG;
-  }
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_TEXT_ANGLE_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_TEXT_ANGLE;
-  gfxi_put_i16(p + 1U + 0U, x);
-  gfxi_put_i16(p + 1U + 2U, y);
-  gfxi_put_u8(p + 1U + 4U, font);
-  gfxi_put_u8(p + 1U + 5U, size);
-  gfxi_put_u16(p + 1U + 6U, colour);
-  gfxi_put_i16(p + 1U + 8U, angle_bam16);
-  gfxi_put_u8(p + 1U + 10U, n);
-  for (i = 0U; i < blob; ++i) {
-    p[1U + GFX_OP_TEXT_ANGLE_PAYLOAD + i] = utf8[i];
-  }
-  return GFX_OP_OK;
-}
-
-int gfx_emit_text_styled(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint8_t align, uint8_t slot, uint16_t colour, uint8_t len, const uint8_t *utf8) {
-  uint8_t *p;
-  size_t blob = 0U;
-  size_t i;
-
-  blob = (size_t)len * 1U;
-  if (blob != 0U && utf8 == NULL) {
-    return GFX_OP_BAD_ARG;
-  }
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_TEXT_STYLED_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_TEXT_STYLED;
-  gfxi_put_i16(p + 1U + 0U, x);
-  gfxi_put_i16(p + 1U + 2U, y);
-  gfxi_put_u8(p + 1U + 4U, font);
-  gfxi_put_u8(p + 1U + 5U, size);
-  gfxi_put_u8(p + 1U + 6U, align);
-  gfxi_put_u8(p + 1U + 7U, slot);
-  gfxi_put_u16(p + 1U + 8U, colour);
-  gfxi_put_u8(p + 1U + 10U, len);
-  for (i = 0U; i < blob; ++i) {
-    p[1U + GFX_OP_TEXT_STYLED_PAYLOAD + i] = utf8[i];
-  }
-  return GFX_OP_OK;
-}
-
 int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2, uint8_t b2) {
   uint8_t *p;
   size_t blob = 0U;
@@ -812,28 +682,7 @@ int gfx_emit_coverage_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t
   return GFX_OP_OK;
 }
 
-int gfx_emit_sprite(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t angle, uint8_t flags, uint8_t dither, uint8_t alpha) {
-  uint8_t *p;
-  size_t blob = 0U;
-
-  p = gfx_op_reserve(writer, (size_t)GFX_OP_SPRITE_PAYLOAD + blob);
-  if (p == NULL) {
-    return GFX_OP_FULL;
-  }
-  p[0] = GFX_OP_SPRITE;
-  gfxi_put_u16(p + 1U + 0U, res);
-  gfxi_put_i16(p + 1U + 2U, x);
-  gfxi_put_i16(p + 1U + 4U, y);
-  gfxi_put_u16(p + 1U + 6U, w);
-  gfxi_put_u16(p + 1U + 8U, h);
-  gfxi_put_u16(p + 1U + 10U, angle);
-  gfxi_put_u8(p + 1U + 12U, flags);
-  gfxi_put_u8(p + 1U + 13U, dither);
-  gfxi_put_u8(p + 1U + 14U, alpha);
-  return GFX_OP_OK;
-}
-
-int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t flags, uint8_t dither, uint8_t alpha) {
+int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t angle, uint8_t flags, uint8_t dither, uint8_t alpha) {
   uint8_t *p;
   size_t blob = 0U;
 
@@ -847,9 +696,39 @@ int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, ui
   gfxi_put_i16(p + 1U + 4U, y);
   gfxi_put_u16(p + 1U + 6U, w);
   gfxi_put_u16(p + 1U + 8U, h);
-  gfxi_put_u8(p + 1U + 10U, flags);
-  gfxi_put_u8(p + 1U + 11U, dither);
-  gfxi_put_u8(p + 1U + 12U, alpha);
+  gfxi_put_u16(p + 1U + 10U, angle);
+  gfxi_put_u8(p + 1U + 12U, flags);
+  gfxi_put_u8(p + 1U + 13U, dither);
+  gfxi_put_u8(p + 1U + 14U, alpha);
+  return GFX_OP_OK;
+}
+
+int gfx_emit_text_run(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, int16_t angle_bam16, uint8_t align, uint8_t slot, uint8_t n, const uint8_t *utf8) {
+  uint8_t *p;
+  size_t blob = 0U;
+  size_t i;
+
+  blob = (size_t)n * 1U;
+  if (blob != 0U && utf8 == NULL) {
+    return GFX_OP_BAD_ARG;
+  }
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_TEXT_RUN_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_TEXT_RUN;
+  gfxi_put_i16(p + 1U + 0U, x);
+  gfxi_put_i16(p + 1U + 2U, y);
+  gfxi_put_u8(p + 1U + 4U, font);
+  gfxi_put_u8(p + 1U + 5U, size);
+  gfxi_put_u16(p + 1U + 6U, colour);
+  gfxi_put_i16(p + 1U + 8U, angle_bam16);
+  gfxi_put_u8(p + 1U + 10U, align);
+  gfxi_put_u8(p + 1U + 11U, slot);
+  gfxi_put_u8(p + 1U + 12U, n);
+  for (i = 0U; i < blob; ++i) {
+    p[1U + GFX_OP_TEXT_RUN_PAYLOAD + i] = utf8[i];
+  }
   return GFX_OP_OK;
 }
 

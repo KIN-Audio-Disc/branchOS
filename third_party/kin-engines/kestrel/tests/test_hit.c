@@ -16,6 +16,7 @@
  * over the public API.
  */
 #include <stdio.h>
+#include <string.h>
 
 #include "kestrel/kestrel.h"
 
@@ -29,12 +30,8 @@ static int g_failures = 0;
     }                                                                          \
   } while (0)
 
-/* Six sector centres at 60 degrees from 12 o'clock (65536 / 6 rounded). */
-static const uint16_t kSectorAngles[6] = {0U, 10923U, 21845U, 32768U, 43691U, 54613U};
-static const uint8_t kLinkTargets[6] = {
-  KESTREL_LINK_POP, KESTREL_SCREEN_BROWSE, KESTREL_SCREEN_PLAY,
-  KESTREL_SCREEN_PLAYLIST, KESTREL_SCREEN_HISTORY, KESTREL_SCREEN_SETTINGS
-};
+/* Ring angles and targets come from the generated per-page table, so a page
+ * changing its own declaration changes what this test asks the resolver. */
 static const uint8_t kAllScreens[6] = {
   KESTREL_SCREEN_HOME, KESTREL_SCREEN_BROWSE, KESTREL_SCREEN_PLAY,
   KESTREL_SCREEN_PLAYLIST, KESTREL_SCREEN_HISTORY, KESTREL_SCREEN_SETTINGS
@@ -98,27 +95,61 @@ int main(void) {
   CHECK(hit.tap == KESTREL_ACTION_PREV && hit.hold == KESTREL_ACTION_REWIND,
         "wedge: play left wedge taps prev and holds rewind");
 
-  /* Each sector: centre angle on the ring names the sector and its link. */
-  for (i = 0; i < KESTREL_SECTOR_COUNT; i++) {
-    hit = kestrel_resolve(KESTREL_SCREEN_HOME, kSectorAngles[i], KESTREL_ZONE_RING);
-    CHECK(hit.kind == KESTREL_HIT_SECTOR, "sector: ring resolves to a sector");
-    CHECK(hit.sector == i, "sector: ring resolves the sector under the angle");
-    CHECK(hit.target == kLinkTargets[i],
-          "sector: ring resolves the sector link target screen");
-  }
-  /* Back sits at 12 o'clock on the ring of every screen and always pops. */
+  /* Each sector of each page: the page's own angle names its sector and the
+   * resolver returns the page's own target. */
   for (s = 0; s < 6; s++) {
-    hit = kestrel_resolve(kAllScreens[s], 0U, KESTREL_ZONE_RING);
-    CHECK(hit.kind == KESTREL_HIT_SECTOR && hit.sector == KESTREL_SECTOR_BACK,
-          "sector: back is at 12 o'clock on every screen");
-    CHECK(hit.target == KESTREL_LINK_POP, "sector: back pops one screen, never jumps home");
+    for (i = 0; i < KESTREL_SECTOR_COUNT; i++) {
+      uint8_t screen = kAllScreens[s];
+      hit = kestrel_resolve(screen, kestrel_page_ring_angles[screen][i],
+                            KESTREL_ZONE_RING);
+      CHECK(hit.kind == KESTREL_HIT_SECTOR, "sector: ring resolves to a sector");
+      CHECK(hit.sector == i, "sector: ring resolves the sector under a page's angle");
+      CHECK(hit.target == kestrel_page_ring_links[screen][i],
+            "sector: resolver carries the page's own link target");
+      CHECK((kestrel_page_ring_gestures[screen][i] & (uint8_t)KESTREL_GESTURE_TAP) != 0,
+            "gesture: every declared sector carries the tap capability");
+    }
+    if (kAllScreens[s] == (uint8_t)KESTREL_SCREEN_HOME) {
+      CHECK((kestrel_page_ring_gestures[KESTREL_SCREEN_HOME][KESTREL_SECTOR_PLAY] &
+             (uint8_t)KESTREL_GESTURE_HOLD) != 0,
+            "gesture: HOME's play sector declares hold");
+      CHECK((kestrel_page_ring_gestures[KESTREL_SCREEN_HOME][KESTREL_SECTOR_BROWSE] &
+             (uint8_t)KESTREL_GESTURE_MOTION) != 0,
+            "gesture: HOME's browse sector declares motion");
+    }
+    hit = kestrel_resolve(kAllScreens[s],
+                          kestrel_page_ring_angles[kAllScreens[s]][KESTREL_SECTOR_BACK],
+                          KESTREL_ZONE_RING);
+    CHECK(hit.sector == KESTREL_SECTOR_BACK && hit.target == KESTREL_LINK_POP,
+          "sector: back always pops, on every page");
   }
+  /* HOME owns its ring: its current browse declaration is read from HOME's
+   * row, not borrowed from another page's table. */
+  CHECK(kestrel_page_ring_links[KESTREL_SCREEN_HOME][KESTREL_SECTOR_BROWSE]
+          == KESTREL_SCREEN_BROWSE,
+        "sector: HOME's browse sector is declared by HOME itself");
+  CHECK(kestrel_page_ring_links[KESTREL_SCREEN_BROWSE][KESTREL_SECTOR_BROWSE]
+          == KESTREL_SCREEN_BROWSE,
+        "sector: BROWSE keeps its own ring link");
 
   /* An unknown screen resolves to no action, never a wild read. */
   hit = kestrel_resolve(KESTREL_SCREEN_COUNT, 0U, KESTREL_ZONE_WEDGES);
   CHECK(hit.kind == KESTREL_HIT_NONE, "unknown screen resolves to no action");
   hit = kestrel_resolve(KESTREL_SCREEN_COUNT, 0U, KESTREL_ZONE_RING);
   CHECK(hit.kind == KESTREL_HIT_NONE, "unknown screen resolves to no action on the ring");
+
+  /* The generated action table has three fixed gesture slots per sector.
+   * Only SETTINGS' opted-in row binds them; every legacy row stays unbound. */
+  CHECK(KESTREL_GESTURE_SLOTS == 3U, "the action table has exactly three gesture slots");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][0],
+               "togglePlay") == 0,
+        "SETTINGS binds tap to @togglePlay");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][1],
+               "like") == 0, "SETTINGS binds hold to @like");
+  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][2],
+               "seekUp") == 0, "SETTINGS binds motion to @seekUp");
+  CHECK(kestrel_page_ring_actions[KESTREL_SCREEN_HOME][KESTREL_SECTOR_SETTINGS][0][0] == '\0',
+        "HOME keeps its legacy @bump target and no gesture binding");
 
   if (g_failures != 0) {
     printf("FAILURES: %d (gate pointer-resolution)\n", g_failures);

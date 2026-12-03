@@ -241,7 +241,7 @@ static gfx_exec_result run_wire(uint16_t res, int x, int y, int w, int h,
         "the tight payload emitted as one chunk");
   CHECK(gfx_emit_res_commit(&fw, res, 0U) == GFX_OP_OK,
         "RES_COMMIT emitted");
-  CHECK(gfx_emit_sprite(&fw, res, (int16_t)x, (int16_t)y, (uint16_t)w,
+  CHECK(gfx_emit_image(&fw, res, (int16_t)x, (int16_t)y, (uint16_t)w,
                         (uint16_t)h, angle, flags, dither, alpha) == GFX_OP_OK,
         "the sprite op emitted");
   CHECK(gfx_op_end(&fw) == GFX_OP_OK, "the sprite frame closes");
@@ -265,38 +265,40 @@ typedef struct {
  * The odd-sized boxes exercise the source/x dest mapping; the even 2r boxes
  * exercise the medallion's inclusive -r..r rotation walk. */
 static const sprite_case k_cases[] = {
-    {4, 4, 118, 118, 0, 0, O, 255},
-    {7, 5, 100, 100, 0, M, O, 173},
-    {5, 7, 60, 80, 0, F, O, 200},
-    {8, 8, 120, 120, 0, (uint8_t)(M | F), O, 255},
-    {16, 16, 120, 120, 0, 0, E, 128},
+    /* ROTATED ROWS ONLY. Since wire v3 the ANGLE SELECTS THE SAMPLER: angle 0
+     * is the axis-aligned scaler, which test_image_draw owns with its own
+     * independent reference, and any rotation is this loop. Keeping angle-0
+     * rows here would compare the scaler against a reimplementation of the
+     * rotation loop's identity case, which is not the claim either suite makes.
+     *
+     * Several angles, sizes, mirror/fade combinations and BOTH dither modes.
+     * The odd-sized boxes exercise the source/x dest mapping; the even 2r boxes
+     * exercise the medallion's inclusive -r..r rotation walk. */
     {16, 16, 120, 120, 256, 0, O, 255},
     {16, 16, 120, 120, 4096, 0, O, 255},
     {16, 16, 120, 120, 16384, 0, O, 255},
     {16, 16, 120, 120, 32768, M, O, 255},
     {16, 16, 120, 120, 49152, F, O, 128},
     {16, 16, 120, 120, 65535, (uint8_t)(M | F), O, 200},
-    {32, 16, 120, 120, 0, (uint8_t)(M | F), E, 255},
     {32, 16, 120, 120, 8192, M, O, 64},
-    {4, 4, 0, 120, 0, 0, O, 255}, /* on the aperture's left rim */
     {16, 16, 200, 200, 8192, 0, O, 255},
-    {7, 5, -3, 120, 0, (uint8_t)(M | F), O, 128}, /* negative origin, clipped */
-    {16, 8, 112, 124, 0, (uint8_t)(M | F), O, 200}, /* reflection footprint */
     {16, 16, 60, 60, 8192, 0, O, 255}, /* rotated disc away from panel centre */
 };
 
 static void test_parity(void) {
   size_t i;
 
-  CHECK((uint8_t)GFX_OP_SPRITE == 0xC9U, "sprite is the additive opcode 0xC9");
-  CHECK(GFX_OP_SPRITE_PAYLOAD == 15U,
+  /* wire v3: sprite's row is retired and `image` (0xCA) carries its angle, so
+   * this suite now exercises the rotated branch of the image door. */
+  CHECK((uint8_t)GFX_OP_IMAGE == 0xCAU, "image is opcode 0xCA");
+  CHECK(GFX_OP_IMAGE_PAYLOAD == 15U,
         "the payload is res, x, y, w, h, angle, flags, dither, alpha (15 B)");
-  CHECK(gfx_op_supported((uint8_t)GFX_OP_SPRITE) != 0 &&
-            gfx_op_unsupported_reason((uint8_t)GFX_OP_SPRITE) == NULL,
+  CHECK(gfx_op_supported((uint8_t)GFX_OP_IMAGE) != 0 &&
+            gfx_op_unsupported_reason((uint8_t)GFX_OP_IMAGE) == NULL,
         "sprite is classified supported with no reason");
-  CHECK(gfx_op_layout_find((uint8_t)GFX_OP_SPRITE) != NULL &&
-            strcmp(gfx_op_layout_find((uint8_t)GFX_OP_SPRITE)->name,
-                   "sprite") == 0,
+  CHECK(gfx_op_layout_find((uint8_t)GFX_OP_IMAGE) != NULL &&
+            strcmp(gfx_op_layout_find((uint8_t)GFX_OP_IMAGE)->name,
+                   "image") == 0,
         "the generated layout knows the row by name");
 
   for (i = 0U; i < sizeof(k_cases) / sizeof(k_cases[0]); ++i) {
@@ -332,7 +334,8 @@ static void test_parity(void) {
 /* ---- Named refusals ---------------------------------------------------- */
 
 static gfx_exec_result run_refusal(int stream, uint8_t fmt, int draw_w,
-                                   int draw_h, uint8_t flags, uint8_t dither) {
+                                   int draw_h, uint8_t flags, uint8_t dither,
+                                   uint16_t angle) {
   gfx_op_writer fw;
   static const uint8_t plain[8 * 8 * 2] = {0};
   uint32_t bytes = (uint32_t)(8 * 8 * 2);
@@ -349,10 +352,10 @@ static gfx_exec_result run_refusal(int stream, uint8_t fmt, int draw_w,
     CHECK(gfx_emit_res_commit(&fw, RES_ID, 0U) == GFX_OP_OK,
           "and committed");
   }
-  CHECK(gfx_emit_sprite(&fw, RES_ID, 120, 120, (uint16_t)draw_w,
-                        (uint16_t)draw_h, 0U, flags, dither, 255U) ==
+  CHECK(gfx_emit_image(&fw, RES_ID, 120, 120, (uint16_t)draw_w,
+                        (uint16_t)draw_h, angle, flags, dither, 255U) ==
             GFX_OP_OK,
-        "the malformed sprite op is emitted");
+        "the malformed image op is emitted");
   CHECK(gfx_op_end(&fw) == GFX_OP_OK, "the refusal frame closes");
   return gfx_exec_frame_res(&g_wire, &g_store, g_frame, gfx_op_frame_len(&fw));
 }
@@ -371,7 +374,7 @@ static void check_refusal(const char *name, gfx_exec_result r,
   CHECK(changed == 0, "a refused sprite moved no pixel");
   CHECK(r.status == GFX_EXEC_OK, "the refusal frame is still accepted");
   CHECK(r.ops_skipped == 1 &&
-            r.first_skipped_opcode == (uint8_t)GFX_OP_SPRITE,
+            r.first_skipped_opcode == (uint8_t)GFX_OP_IMAGE,
         "the bad sprite is ONE counted refusal named by its opcode");
   CHECK(r.first_skipped_reason != NULL &&
             strstr(r.first_skipped_reason, needle) != NULL,
@@ -383,28 +386,36 @@ static void test_refusals(void) {
 
   gfx_res_init(&g_store);
   reset_canvases();
-  r = run_refusal(0, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0U, O);
+  r = run_refusal(0, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0U, O, 0U);
   check_refusal("no committed LOD", r, "no committed LOD");
 
   gfx_res_init(&g_store);
   reset_canvases();
-  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB565, 8, 8, 0U, O);
-  check_refusal("wrong format", r, "not RGB444");
+  /* v4 absorbed blit, so an RGB565 LOD DRAWS at its own box. What is still
+   * refused is asking that format to rotate: the rotator is RGB444 only, and a
+   * refusal that names the missing sampler is the honest answer. */
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB565, 8, 8, O, 0U, 8192U);
+  check_refusal("non-RGB444 asked to rotate", r, "no rotated sampler");
 
   gfx_res_init(&g_store);
   reset_canvases();
-  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0x04U, O);
+  /* `image` accepts a wider flag set than `sprite` did (it adds the two clip
+   * selectors), so the unknown bit has to be outside THAT set: 0x10. */
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0x10U, O, 0U);
   check_refusal("unknown flag", r, "`flags`");
 
   gfx_res_init(&g_store);
   reset_canvases();
-  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0U, 2U);
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 8, 8, 0U, 2U, 0U);
   check_refusal("unknown dither", r, "`dither`");
 
   gfx_res_init(&g_store);
   reset_canvases();
-  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 9, 8, 0U, O);
-  check_refusal("mismatched box", r, "box");
+  /* A mismatched box at angle 0 is no longer a refusal: it is the scaler's
+   * job, which is why `image` absorbed this op. What IS refused is asking for
+   * that box AND a rotation, because the engine has no rotated scaler. */
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB444, 9, 8, 0U, O, 8192U);
+  check_refusal("rotated non-native box", r, "own box");
 }
 
 int main(void) {

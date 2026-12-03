@@ -343,8 +343,8 @@ else()
     target_include_directories(gyrfalcon-ops-tests PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_definitions(gyrfalcon-ops-tests PRIVATE
-      GYRFALCON_VECTOR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v2_scene.hex"
-      GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v2_core.hex")
+      GYRFALCON_VECTOR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v4_scene.hex"
+      GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v4_core.hex")
     target_link_libraries(gyrfalcon-ops-tests PRIVATE gyrfalcon)
     add_test(NAME ops-stream COMMAND gyrfalcon-ops-tests)
 

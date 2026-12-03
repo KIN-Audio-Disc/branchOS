@@ -260,8 +260,8 @@ static void styled_frame(uint8_t slot, uint8_t align, int x, uint16_t colour,
   CHECK(gfx_emit_palette_set(&w, 1U, 2U, 3U, 4U, 5U, 6U, 80U, 140U,
                              255U) == GFX_OP_OK,
         "three generic palette slots emitted, with the accent in slot 2");
-  CHECK(gfx_emit_text_styled(&w, (int16_t)x, 40, 0U, 1U, align, slot, colour,
-                             n, (const uint8_t *)s) == GFX_OP_OK,
+  CHECK(gfx_emit_text_run(&w, (int16_t)x, 40, 0U, 1U, colour, 0, align, slot, n,
+                              (const uint8_t *)s) == GFX_OP_OK,
         "the styled run emitted with the table's field order");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the styled frame closes");
   g_ops_len = gfx_op_frame_len(&w);
@@ -281,15 +281,17 @@ static void test_styled_text_ops(void) {
   uint16_t word = gfx_rgb565_from_rgba(payload);
   lk_rgba widened = gfx_rgb565_to_rgba(word);
 
-  CHECK((unsigned)GFX_OP_TEXT_STYLED == 0xC3U &&
-            (unsigned)GFX_OP_TEXT_STYLED_PAYLOAD == 11U &&
+  /* v4: text_run is the ONLY text op and keeps its own opcode 0xCC; the
+   * payload is 13 fixed bytes plus the run (x, y, font, size, colour, angle,
+   * align, slot, n). */
+  CHECK((unsigned)GFX_OP_TEXT_RUN == 0xCCU &&
+            (unsigned)GFX_OP_TEXT_RUN_PAYLOAD == 13U &&
             (unsigned)GFX_OP_PALETTE_SET == 0xC4U &&
             (unsigned)GFX_OP_PALETTE_SET_PAYLOAD == 9U,
-        "the two new ops are the next additive opcodes with 11+len and 9 "
-        "payload bytes");
-  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_STYLED) == 1 &&
+        "text_run is 0xCC with 13+len bytes; palette_set stays 0xC4 with 9");
+  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_RUN) == 1 &&
             gfx_op_supported((uint8_t)GFX_OP_PALETTE_SET) == 1,
-        "both new ops are classified supported: c_text and frame state exist");
+        "both ops are classified supported: text_run draws upright, palette is state");
 
   /* Slot 2: the palette entry, not the 565 word carried beside it. */
   fresh_work(&via_ops, g_work);

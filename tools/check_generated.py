@@ -22,12 +22,14 @@ now derived, never edited:
         The pinned creative AS module as C bytes, derived from
         assets/creative/leafos-creative.wasm and its pin JSON. The device flash
         and the host WAMR tests must instantiate the same 45,989 B.
-  * tests/vectors/kdp_v2_core.hex, tests/vectors/kdp_v2_scene.hex
+  * tests/vectors/kdp_v4_core.hex, tests/vectors/kdp_v4_scene.hex
         The conformance vectors, copied verbatim from the pinned
         `gyrfalcon/ops/vectors/`, under a provenance header. A stale copy of
         one of these is exactly the bug this gate exists to catch: the repo
         shipped a v0.5.0 vector (87 payload bytes) against a pin whose vector
-        is 114.
+        is 114. The names carry the wire version because the bytes do: the pin
+        keeps only `kdp_v3_*`/`kdp_v4_*` vectors, and a `kdp_v2_*` name here
+        would assert a wire this repository no longer speaks.
 
   python3 tools/check_generated.py            # verify; exit 1 on drift, by name
   python3 tools/check_generated.py --write    # regenerate from the pin
@@ -82,8 +84,8 @@ OPS_INC = REPO_ROOT / "src" / "kdp_protocol_table.inc"
 PLAYER_API = REPO_ROOT / "platform" / "wasm" / "player_api.h"
 PLAYER_API_ADDENDUM = REPO_ROOT / "platform" / "wasm" / "player_api.local.inc"
 VECTORS = (
-    REPO_ROOT / "tests" / "vectors" / "kdp_v2_core.hex",
-    REPO_ROOT / "tests" / "vectors" / "kdp_v2_scene.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v4_core.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v4_scene.hex",
 )
 # Where each committed vector comes from, inside the pinned kin-engines tree.
 # The pinned creative AS module is template-owned INPUT, not a build output.
@@ -95,8 +97,8 @@ CREATIVE_PIN = CREATIVE_DIR / "leafos-creative.pin.json"
 CREATIVE_INC = REPO_ROOT / "src" / "generated" / "creative_wasm.inc"
 
 VECTOR_SOURCES = {
-    VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v2_core.hex",
-    VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v2_scene.hex",
+    VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v4_core.hex",
+    VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v4_scene.hex",
 }
 
 # The pin declares the same boundary in kdp/ops/generated/ops_wire.h
@@ -598,16 +600,21 @@ def _dash_line(title, lo, hi):
 
 
 def _emit_enum(all_rows):
+    """The opcode enum: exactly the pin's op rows, one member each.
+
+    The extension range boundary is NOT a member. The pin declares it as
+    `#define GFX_KDP_EXT_MIN_OPCODE 0xC0U`, a boundary value, not an op; a
+    member for it here would make this enum one row larger than the pin's op
+    table and would sit a non-op next to the op that happens to share 0xC0
+    (input_desc). It is emitted as `KDP_OP_EXTENSION_FIRST` with the other
+    wire constants instead.
+    """
     lines = ["typedef enum {"]
     for title, lo, hi in SECTIONS:
         group = [row for row in all_rows if lo <= row.opcode <= hi]
         if not group:
             continue
         lines.append(_dash_line(title, lo, hi))
-        if lo == EXTENSION_FIRST:
-            entry = f"    KDP_OP_EXTENSION_FIRST = 0x{EXTENSION_FIRST:02X},"
-            pad = max(1, 34 - len(entry))
-            lines.append(f"{entry}{' ' * pad}/* range selected by header flags bit 0 */")
         for row in group:
             entry = f"    {row.enum_name} = 0x{row.opcode:02X},"
             pad = max(1, 34 - len(entry))
@@ -1373,6 +1380,7 @@ def _emit_length_walk(all_rows, constants, extension, record_rows):
     header_bytes = constants["GFX_WIRE_HEADER_BYTES"]
     flags_offset = constants["GFX_WIRE_HDR_FLAGS"]
     flag = constants["GFX_KDP_EXT_FLAG"]
+    ext_min = constants["GFX_KDP_EXT_MIN_OPCODE"]
     lines = [
         "/*",
         " * KDP v0.0.1 framing, from the pinned kdp/ops/generated/ops_wire.h:",
@@ -1386,6 +1394,11 @@ def _emit_length_walk(all_rows, constants, extension, record_rows):
         f"#define KDP_WIRE_HEADER_BYTES {header_bytes}U",
         f"#define KDP_WIRE_HDR_FLAGS {flags_offset}U",
         f"#define KDP_FLAG_EXTENSIONS 0x{flag:02X}U",
+        "/* The range boundary, spelled as the pin spells it (GFX_KDP_EXT_MIN_OPCODE)\n"
+        " * and deliberately NOT an enum member: the opcode enum above is exactly the\n"
+        " * pin's op rows, and 0xC0 is already an op (input_desc). A boundary that\n"
+        " * shared an enum row with an op would make 'count the rows' unanswerable. */",
+        f"#define KDP_OP_EXTENSION_FIRST 0x{ext_min:02X}U",
         "/* The CRC's first covered byte is selected by that same flag, so the flag bit",
         " * cannot be flipped under a CRC-valid frame: a flagged frame's CRC covers the",
         " * 6-byte header as well, a flag-clear frame's CRC covers the payload only. That",

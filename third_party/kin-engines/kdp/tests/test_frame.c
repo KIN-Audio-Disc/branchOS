@@ -8,7 +8,9 @@
  *  3. a table length mismatch, and extension bytes too short to table-check,
  *     refuse the WHOLE frame by name with no op handed to the consumer;
  *  4. an unknown extension is skipped by name and the rest of the frame runs;
- *  5. a flag-blind decoder refuses every flagged frame by name, not by guess.
+ *  5. a flag-blind decoder refuses every flagged frame by name, not by guess;
+ *  6. one flipped CRC-covered payload byte is refused by name, with no op
+ *     delivered, even though the frame's layout is otherwise unchanged.
  */
 #include <stdio.h>
 #include <string.h>
@@ -28,44 +30,46 @@ static int failures = 0;
     }                                                                         \
   } while (0)
 
-/* Verbatim payload lines of gyrfalcon/ops/vectors/kdp_v2_core.hex and
- * kdp_v2_scene.hex. These bytes are a committed conformance pin: only the
+/* Verbatim payload lines of gyrfalcon/ops/vectors/kdp_v3_core.hex and
+ * kdp_v3_scene.hex. These bytes are a committed conformance pin: only the
  * harness that generated them may rewrite them. */
 static const char k_core_hex[] =
-    "02 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
+    "04 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
     "28 00 00 f8 04 78 00 78 00 28 00 e0 07 08 3c 00 "
     "3c 00 b4 00 3c 00 78 00 aa 00 1f f8 03 96 00 14 "
     "00 3c 00 28 00 ff 07 0c 05 0a 00 0a 00 c8 00 64 "
-    "00 01 1f 00 06 14 00 c8 00 00 01 ff ff 07 4b 49 "
-    "4e 20 6f 70 73 40 00 00 00 00 78 00 78 00 02 00 "
-    "00 00 00 f0 00 f0 00 08 42 41 02 c8 00 c8 00 14 "
-    "00 14 00 e0 ff 00 8a 03";
+    "00 01 1f 00 cc 14 00 c8 00 00 01 ff ff 00 00 00 "
+    "ff 07 4b 49 4e 20 6f 70 73 40 00 00 00 00 78 00 "
+    "78 00 02 00 00 00 00 f0 00 f0 00 08 42 41 02 c8 "
+    "00 c8 00 14 00 14 00 e0 ff 00 e2 a2 ";;
 
 static const char k_scene_hex[] =
-    "02 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
+    "04 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
     "28 00 00 f8 04 78 00 78 00 28 00 e0 07 08 3c 00 "
     "3c 00 b4 00 3c 00 78 00 aa 00 1f f8 03 96 00 14 "
     "00 3c 00 28 00 ff 07 0c 05 0a 00 0a 00 c8 00 64 "
-    "00 01 1f 00 06 14 00 c8 00 00 01 ff ff 07 4b 49 "
-    "4e 20 6f 70 73 0b 78 00 78 00 3c 00 00 20 00 10 "
-    "80 01 07 40 00 00 00 00 78 00 78 00 02 00 00 00 "
-    "00 f0 00 f0 00 08 42 41 02 c8 00 c8 00 14 00 14 "
-    "00 e0 ff 00 4a 78";
+    "00 01 1f 00 cc 14 00 c8 00 00 01 ff ff 00 00 00 "
+    "ff 07 4b 49 4e 20 6f 70 73 0b 78 00 78 00 3c 00 "
+    "00 20 00 10 80 01 07 40 00 00 00 00 78 00 78 00 "
+    "02 00 00 00 00 f0 00 f0 00 08 42 41 02 c8 00 c8 "
+    "00 14 00 14 00 e0 ff 00 78 b5 ";;
 
 /* Known-answer flagged frames. The length byte after 0xC7 is the generated
- * GFX_OP_POINT_RGBA_EXT_LENGTH (8); the CRC covers it. */
+ * GFX_OP_POINT_RGBA_EXT_LENGTH (8); the CRC covers it. A flagged frame's CRC
+ * also covers the 6-byte header (KDP_CRC_OFFSET): the flag picks the walk, so
+ * leaving it outside would let one flipped bit re-parse a CRC-valid frame. */
 static const char k_flagged_ext_hex[] =
-    "02 07 00 01 01 00 01 41 08 c7 08 0a 00 14 00 ff "
-    "00 00 80 00 8d e5";
+    "04 07 00 01 01 00 01 41 08 c7 08 0a 00 14 00 ff "
+    "00 00 80 00 f2 c0 ";;
 static const char k_unknown_skip_hex[] =
-    "02 08 00 01 01 00 c7 08 0a 00 14 00 ff 00 00 80 "
+    "04 08 00 01 01 00 c7 08 0a 00 14 00 ff 00 00 80 "
     "fe 03 de ad be 02 1e 00 1e 00 14 00 1e 00 f8 07 "
-    "00 3f e4";
+    "00 ba b5 ";;
 static const char k_bad_length_hex[] =
-    "02 09 00 01 01 00 01 41 08 c7 07 0a 00 14 00 ff "
-    "00 00 80 00 d9 7d";
+    "04 09 00 01 01 00 01 41 08 c7 07 0a 00 14 00 ff "
+    "00 00 80 00 2d a9 ";;
 static const char k_unvalidatable_hex[] =
-    "02 0a 00 01 01 00 c2 01 00 00 3a b7";
+    "04 0a 00 01 01 00 cc 01 00 00 b7 9a ";;
 
 static size_t parse_hex(const char *text, uint8_t *out, size_t cap) {
   size_t n = 0U;
@@ -144,7 +148,7 @@ static void check_committed_vector(const char *what, const char *hex,
     return;
   }
   CHECK(frame[KDP_HDR_VERSION] == (uint8_t)KDP_WIRE_VERSION,
-        "the committed vector is wire version 2");
+        "the committed vector is the current wire version");
   CHECK(frame[KDP_HDR_FLAGS] == 0U,
         "the committed vector has flags bit 0 clear");
 
@@ -164,19 +168,24 @@ static void check_committed_vector(const char *what, const char *hex,
   CHECK(kdp_frame_flag_blind(frame, len) == NULL,
         "a flag-blind decoder accepts a flag-clear frame");
 
-  /* The header is outside the CRC: flipping only the flag keeps the same
-   * bytes valid, and a core-only flagged frame is legal (owner decision 3). */
+  /* The dialect flag is INSIDE the CRC for a flagged frame: flipping only the
+   * flag makes the decoder verify a range the stored CRC was not computed over,
+   * so the frame is refused instead of re-parsed. Before this row existed, the
+   * flip kept the bytes valid and a corrupted flag silently changed the walk. */
   memcpy(flagged, frame, len);
   flagged[KDP_HDR_FLAGS] = (uint8_t)KDP_FLAG_EXTENSIONS;
   memset(&seen, 0, sizeof(seen));
   flagged_result = kdp_frame_decode(flagged, len, note_op, &seen);
-  CHECK(flagged_result.status == KDP_FRAME_OK,
-        "a flagged frame carrying only core ops stays valid");
-  CHECK(flagged_result.flags == KDP_FLAG_EXTENSIONS &&
-        flagged_result.ext_ops == 0 &&
-        flagged_result.ops_seen == expected_ops &&
-        flagged_result.ops_handed == expected_ops,
-        "the fixed walk covers core ops in either dialect");
+  /* A flipped flag must never re-parse into a different picture. Since v4 the
+   * core vector carries text_run (0xCC), an EXTENSION op, so the extended walk
+   * reads a length byte the flag-clear frame never wrote and refuses sooner
+   * than the CRC — a named refusal either way, and the CRC still covers the
+   * header when the walk does survive to it. The invariant is unchanged: no op
+   * reaches the consumer. */
+  CHECK(flagged_result.status != KDP_FRAME_OK && flagged_result.reason != NULL,
+        "a flipped dialect flag is refused, not silently re-parsed");
+  CHECK(seen.count == 0,
+        "a refused flag flip hands no op to the consumer");
   CHECK(strcmp(kdp_frame_flag_blind(flagged, len),
                "KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME") == 0,
         "a flag-blind decoder refuses a flagged frame BY NAME");
@@ -207,7 +216,7 @@ static void test_flagged_frame(void) {
   CHECK(GFX_OP_POINT_RGBA_EXT_LENGTH == 8U,
         "the pinned extension length is 8 bytes");
   CHECK(GFX_OP_INPUT_DESC_EXT_LENGTH == 5U &&
-        GFX_OP_TEXT_ANGLE_EXT_LENGTH(3U) == 14U,
+        GFX_OP_TEXT_RUN_EXT_LENGTH(3U) == 16U,
         "the generator derives fixed and blob extension lengths from the table");
 
   memset(&seen, 0, sizeof(seen));
@@ -265,6 +274,10 @@ static void expect_named_refusal(const char *what, const char *hex,
   memset(&seen, 0, sizeof(seen));
   result = kdp_frame_decode(frame, len, note_op, &seen);
   CHECK(result.status == want, what);
+  if (result.reason == NULL || strcmp(result.reason, reason) != 0) {
+    fprintf(stderr, "  refusal name for [%s]: got `%s`, want `%s`\n", what,
+            result.reason == NULL ? "(null)" : result.reason, reason);
+  }
   CHECK(result.reason != NULL && strcmp(result.reason, reason) == 0,
         "the refusal carries its own name");
   CHECK(strcmp(kdp_frame_status_name(result.status), status_name) == 0,
@@ -282,6 +295,141 @@ static void test_refusals(void) {
       "extension bytes too short for a table length check are refused",
       k_unvalidatable_hex, KDP_FRAME_EXT_UNVALIDATABLE,
       "KDP_FRAME_EXT_UNVALIDATABLE", "KDP_EXT_LENGTH_UNVALIDATABLE");
+
+  /* The rest of the vocabulary. Each name is implemented; before these rows a
+   * frame could take the wrong branch and still paint, because only the two
+   * extension-length names above were asserted.
+   *
+   * A MINIMUM frame is 9 bytes: header + END_FRAME + CRC. */
+  expect_named_refusal("fewer bytes than a frame is refused",
+                       "04 07 00 01 00 00 00 00",
+                       KDP_FRAME_TOO_SHORT, "KDP_FRAME_TOO_SHORT",
+                       "KDP_FRAME_TOO_SHORT");
+  expect_named_refusal("a version that is not the wire version is refused",
+                       "02 07 00 01 00 00 00 00 00",
+                       KDP_FRAME_BAD_VERSION, "KDP_FRAME_BAD_VERSION",
+                       "KDP_FRAME_BAD_VERSION");
+  expect_named_refusal("a flag bit outside bit 0 is refused",
+                       "04 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
+  expect_named_refusal("a nonzero reserved byte is refused",
+                       "04 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
+  expect_named_refusal("a frame declaring a chunk split is refused",
+                       "04 07 00 02 00 00 00 00 00",
+                       KDP_FRAME_CHUNKED_UNSUPPORTED,
+                       "KDP_FRAME_CHUNKED_UNSUPPORTED",
+                       "KDP_FRAME_CHUNKED_UNSUPPORTED");
+  expect_named_refusal("a nonzero chunk index is refused",
+                       "04 07 01 02 00 00 00 00 00",
+                       KDP_FRAME_CHUNKED_UNSUPPORTED,
+                       "KDP_FRAME_CHUNKED_UNSUPPORTED",
+                       "KDP_FRAME_CHUNKED_UNSUPPORTED");
+  expect_named_refusal("bytes after END_FRAME are refused",
+                       "04 07 00 01 00 00 00 00 00 41",
+                       KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
+                       "KDP_END_FRAME_NOT_LAST");
+  expect_named_refusal(
+      "a flagged extension with no length byte is refused",
+      "04 07 00 01 01 00 01 41 08 c2", KDP_FRAME_MALFORMED,
+      "KDP_FRAME_MALFORMED", "KDP_EXT_MISSING_LENGTH");
+  expect_named_refusal("an unknown extension longer than the frame is refused",
+                       "04 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
+                       "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_EXT_TRUNCATED");
+  expect_named_refusal("an unallocated core opcode is refused",
+                       "04 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
+                       "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_CORE_OPCODE");
+  expect_named_refusal("a payload that runs past the frame is refused",
+                       /* gradient_linear 0x09 is the surviving core op with text's old 7-byte
+       * fixed payload, so the same truncated tail still proves the walk refuses
+       * a payload that runs past the frame instead of reading the CRC as ink. */
+      "04 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
+                       KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
+                       "KDP_TRUNCATED_PAYLOAD");
+  expect_named_refusal("a frame without END_FRAME is refused",
+                       "04 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
+                       "KDP_FRAME_MALFORMED", "KDP_MISSING_END_FRAME");
+}
+
+/* The one refusal that belongs to the WRITER: a flagged frame's length byte is a
+ * u8, so an op whose whole payload needs more than 255 bytes cannot be
+ * described and is dropped whole rather than emitted truncated. */
+static void test_ext_too_long(void) {
+  uint8_t frame[CAP];
+  uint8_t payload[256];
+  kdp_frame_writer w;
+
+  memset(payload, 'A', sizeof(payload));
+  CHECK(kdp_frame_begin(&w, frame, sizeof(frame), 11u,
+                        KDP_FLAG_EXTENSIONS) == KDP_FRAME_OK,
+        "a flagged frame begins");
+  /* text_run's fixed part is 13 bytes and its length field is byte 12, so a
+   * WELL-FORMED 245-byte payload says 232 there and a 256-byte one says 243 -
+   * both derived from GFX_OP_TEXT_RUN_PAYLOAD, never typed as a constant. */
+  payload[GFX_OP_TEXT_RUN_N_OFF] =
+      (uint8_t)(245u - GFX_OP_TEXT_RUN_PAYLOAD);
+  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_TEXT_RUN, payload, 245u) ==
+            KDP_FRAME_OK,
+        "an extension payload of 245 bytes still fits the u8 length");
+  payload[GFX_OP_TEXT_RUN_N_OFF] =
+      (uint8_t)(256u - GFX_OP_TEXT_RUN_PAYLOAD);
+  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_TEXT_RUN, payload, 256u) ==
+            KDP_FRAME_EXT_TOO_LONG,
+        "a 256-byte extension payload is refused as too long for the u8");
+  CHECK(kdp_frame_set_chunk(&w, 1u, 2u) == KDP_FRAME_CHUNKED_UNSUPPORTED,
+        "a writer cannot declare a chunk split nothing reassembles");
+  CHECK(kdp_frame_set_chunk(&w, 0u, 1u) == KDP_FRAME_OK,
+        "the default chunk 0 of 1 is still expressible");
+}
+
+/* The CRC is the only guard against a payload changed in transit. Emit a
+ * valid frame, flip exactly one byte that the CRC covers (the first CLEAR
+ * payload byte, after the 6-byte header and the opcode), and prove the decoder
+ * refuses by status AND by name with no callback. */
+static void test_bad_crc(void) {
+  uint8_t frame[CAP];
+  uint8_t clear_payload[GFX_OP_CLEAR_PAYLOAD] = {0x41U, 0x08U};
+  const size_t flip_at = KDP_WIRE_HEADER_BYTES + 1U;
+  kdp_frame_writer w;
+  size_t len;
+  kdp_frame_result clean;
+  kdp_frame_result corrupt;
+  seen_ops seen;
+
+  CHECK(kdp_frame_begin(&w, frame, sizeof(frame), 0x0BU, 0U) == KDP_FRAME_OK,
+        "the CRC negative row begins a flag-clear frame");
+  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_CLEAR, clear_payload,
+                         sizeof(clear_payload)) == KDP_FRAME_OK,
+        "the CRC negative row appends one fixed core op");
+  CHECK(kdp_frame_end(&w) == KDP_FRAME_OK, "the CRC negative row closes");
+  len = kdp_frame_len(&w);
+  CHECK(len > (size_t)KDP_FRAME_MIN_BYTES, "the emitted frame is longer than a bare frame");
+  if (len <= (size_t)KDP_FRAME_MIN_BYTES) {
+    return;
+  }
+  CHECK(flip_at < len - 3U,
+        "the flipped byte lies in the CRC-covered payload, not the CRC");
+  if (flip_at >= len - 3U) {
+    return;
+  }
+
+  clean = kdp_frame_decode(frame, len, NULL, NULL);
+  CHECK(clean.status == KDP_FRAME_OK,
+        "the emitted frame decodes before any byte is flipped");
+
+  frame[flip_at] ^= 0x5AU;
+  memset(&seen, 0, sizeof(seen));
+  corrupt = kdp_frame_decode(frame, len, note_op, &seen);
+  CHECK(corrupt.status == KDP_FRAME_BAD_CRC,
+        "a flipped CRC-covered payload byte is refused as KDP_FRAME_BAD_CRC");
+  CHECK(corrupt.reason != NULL &&
+            strcmp(corrupt.reason, "KDP_FRAME_BAD_CRC") == 0,
+        "the CRC refusal carries its own reason name KDP_FRAME_BAD_CRC");
+  CHECK(strcmp(kdp_frame_status_name(corrupt.status),
+               "KDP_FRAME_BAD_CRC") == 0,
+        "the status name agrees with the named CRC refusal");
+  CHECK(corrupt.ops_handed == 0 && seen.count == 0,
+        "a CRC-refused frame hands no op to the consumer");
 }
 
 /* ---- 5. unknown extension skip ---------------------------------------- */
@@ -308,6 +456,141 @@ static void test_unknown_skip(void) {
         "skipping the unknown op keeps the rest of the frame in step");
 }
 
+/* ---- 7. the state channel: a TLV record travels IN the frame -----------
+ *
+ * state_core (0xC9) and state_host (0xCB) carry a record instead of fixed
+ * fields, and its extent IS the flagged walk's u8 length byte. The generator
+ * emits both the field table and the walk (ops/ops.json `record` ->
+ * gfx_record_begin_* / gfx_record_put_* / gfx_record_span), so this row proves
+ * the three things a producer and a consumer actually meet:
+ *
+ *   - the length byte a writer emits is the RECORD's own extent, not a number
+ *     anyone typed;
+ *   - the decoder hands the consumer the record bytes and validates them as a
+ *     whole (id, width, value[width]) walk, so a truncated record is refused by
+ *     name before any op is delivered;
+ *   - a record op in the FLAG-CLEAR dialect — where 0xC0+ ops have no length
+ *     byte — is refused by name on both sides rather than guessed at.
+ */
+static void test_state_record(void) {
+  static uint8_t frame[CAP];
+  static uint8_t record[128];
+  kdp_frame_writer writer;
+  gfx_record_writer rw;
+  kdp_frame_result result;
+  seen_ops seen;
+  size_t record_len;
+  size_t payload_at;
+  uint8_t length_byte;
+
+  CHECK(gfx_record_begin_state_core(&rw, record, sizeof(record)) ==
+            GFX_RECORD_OK,
+        "a state_core record opens on the generated field table");
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_SCREEN, 2U) == GFX_RECORD_OK,
+        "screen encodes by its generated id");
+  CHECK(gfx_record_put_i16(&rw, GFX_OP_STATE_CORE_ID_QUEUE_INDEX, -1) ==
+            GFX_RECORD_OK,
+        "queue_index carries lk_queue_index's -1 = none sentinel");
+  record_len = gfx_record_len(&rw);
+  CHECK(record_len == 7U,
+        "two fields: (id,width,value) twice, 3 + 4 bytes, with the widths "
+        "derived from field_types");
+
+  /* The writer emits the length byte from the table's payload rule for this
+   * row; for a record row that rule IS the record's extent. */
+  CHECK(kdp_frame_begin(&writer, frame, sizeof(frame), 7U,
+                        (uint8_t)KDP_FLAG_EXTENSIONS) == KDP_FRAME_OK,
+        "a flagged frame opens");
+  CHECK(kdp_frame_append(&writer, (uint8_t)GFX_OP_STATE_CORE, record,
+                         record_len) == KDP_FRAME_OK,
+        "a state_core record is appended whole");
+  CHECK(kdp_frame_end(&writer) == KDP_FRAME_OK, "the frame closes");
+
+  payload_at = (size_t)KDP_WIRE_HEADER_BYTES + 1U;
+  length_byte = frame[payload_at];
+  CHECK(length_byte == (uint8_t)record_len,
+        "the extension length byte IS the record's extent: no producer typed it");
+
+  memset(&seen, 0, sizeof(seen));
+  result = kdp_frame_decode(frame, kdp_frame_len(&writer), note_op, &seen);
+  CHECK(result.status == KDP_FRAME_OK,
+        "a flagged frame carrying a state record decodes");
+  CHECK(result.ext_ops == 1 && result.ext_validated == 1 && seen.count == 1,
+        "the record op is validated against the table, not skipped as unknown");
+  CHECK(seen.opcodes[0] == (uint8_t)GFX_OP_STATE_CORE &&
+            seen.lengths[0] == record_len,
+        "and the consumer receives exactly the record's bytes");
+
+  /* A record whose declared width overruns it is refused BY NAME, whole. */
+  record[0] = (uint8_t)GFX_OP_STATE_CORE_ID_SCREEN;
+  record[1] = 4U; /* claims four value bytes that are not there */
+  CHECK(kdp_frame_begin(&writer, frame, sizeof(frame), 8U,
+                        (uint8_t)KDP_FLAG_EXTENSIONS) == KDP_FRAME_OK,
+        "the malformed-record frame opens");
+  CHECK(kdp_frame_append(&writer, (uint8_t)GFX_OP_STATE_CORE, record, 3U) ==
+            KDP_FRAME_BAD_ARG,
+        "the WRITER refuses a payload that is not a whole record walk");
+  /* Hand-assemble the same bytes, because a corrupt producer is exactly the
+   * case the decoder has to survive. */
+  {
+    uint16_t crc;
+    size_t at;
+    size_t op_at = (size_t)KDP_WIRE_HEADER_BYTES;
+
+    CHECK(kdp_frame_append_unknown_ext(&writer, (uint8_t)GFX_OP_STATE_CORE,
+                                       record, 3U) == KDP_FRAME_BAD_ARG,
+          "append_unknown_ext is for opcodes the table does NOT know; a record "
+          "op is the table's, so it goes through the table-checked append");
+    /* Build it by hand: header, 0xC9 0x03 0x01 0x04 0x00, END_FRAME + CRC. */
+    frame[KDP_HDR_VERSION] = (uint8_t)KDP_WIRE_VERSION;
+    frame[KDP_HDR_FRAME_SEQ] = 9U;
+    frame[KDP_HDR_CHUNK_INDEX] = 0U;
+    frame[KDP_HDR_CHUNK_COUNT] = 1U;
+    frame[KDP_HDR_FLAGS] = (uint8_t)KDP_FLAG_EXTENSIONS;
+    frame[KDP_HDR_RESERVED] = 0U;
+    at = op_at;
+    frame[at] = (uint8_t)GFX_OP_STATE_CORE;
+    frame[at + 1U] = 3U;
+    frame[at + 2U] = (uint8_t)GFX_OP_STATE_CORE_ID_SCREEN;
+    frame[at + 3U] = 4U;
+    frame[at + 4U] = 0U;
+    at += 5U;
+    crc = kdp_crc16(frame + KDP_CRC_OFFSET((uint8_t)KDP_FLAG_EXTENSIONS),
+                    at - KDP_CRC_OFFSET((uint8_t)KDP_FLAG_EXTENSIONS));
+    frame[at] = (uint8_t)KDP_OP_END_FRAME;
+    frame[at + 1U] = (uint8_t)(crc & 0xFFU);
+    frame[at + 2U] = (uint8_t)((crc >> 8) & 0xFFU);
+    at += 3U;
+
+    memset(&seen, 0, sizeof(seen));
+    result = kdp_frame_decode(frame, at, note_op, &seen);
+    CHECK(result.status == KDP_FRAME_MALFORMED,
+          "a record that is not a whole walk is MALFORMED");
+    CHECK(result.reason != NULL &&
+              strcmp(result.reason, "KDP_EXT_RECORD_MALFORMED") == 0,
+          "and the refusal is NAMED, not a generic malformed frame");
+    CHECK(seen.count == 0,
+          "no op reaches the consumer: a bad record is refused whole");
+
+    /* The length byte is the record's extent, so a frame that ends before it
+     * is TRUNCATED: refused before a byte past the end is read, which is the
+     * read the other blob kinds get from the `available` argument. */
+    frame[op_at + 1U] = 200U; /* the length byte: it claims 200, 3 are there */
+    crc = kdp_crc16(frame + KDP_CRC_OFFSET((uint8_t)KDP_FLAG_EXTENSIONS),
+                    at - 3U - KDP_CRC_OFFSET((uint8_t)KDP_FLAG_EXTENSIONS));
+    frame[at - 2U] = (uint8_t)(crc & 0xFFU);
+    frame[at - 1U] = (uint8_t)((crc >> 8) & 0xFFU);
+    memset(&seen, 0, sizeof(seen));
+    result = kdp_frame_decode(frame, at, note_op, &seen);
+    CHECK(result.status == KDP_FRAME_MALFORMED &&
+              result.reason != NULL &&
+              strcmp(result.reason, "KDP_EXT_RECORD_TRUNCATED") == 0,
+          "a length byte that overruns the frame is TRUNCATED by name, before "
+          "the record walk reads past the end");
+    CHECK(seen.count == 0, "and again no op reaches the consumer");
+  }
+}
+
 int main(void) {
   test_crc();
   check_committed_vector("the portable core vector decodes unchanged",
@@ -316,7 +599,10 @@ int main(void) {
                          k_scene_hex, 12);
   test_flagged_frame();
   test_refusals();
+  test_ext_too_long();
+  test_bad_crc();
   test_unknown_skip();
+  test_state_record();
   if (failures != 0) {
     printf("FAILURES: %d (gate frame-dialect)\n", failures);
     return 1;

@@ -8,6 +8,7 @@ wrapper around this script. The op table is the single source for:
   * the primitive header the engine and apps call
   * the sketch's wasm import surface
   * the KDP wire codec's field schema
+  * the TLV record schema and walk a `kind: "state"` record op carries
   * the host bindings (browser / desktop / iOS)
   * the op tables printed into the docs
 
@@ -67,6 +68,7 @@ def load():
         if "bytes" not in field_type:
             raise SystemExit("genops: a field type is missing its size")
     check_ranges(doc)
+    check_records(doc)
     for op in wire_ops(doc):
         validate_blob(doc, op)
     check_engines(doc)
@@ -108,8 +110,15 @@ def emit_ops(doc):
     before it, so only `gfx_op_end` — which knows the whole frame — can write
     it. A public emitter for it could only produce a frame the decoder rejects
     (two terminators) or one whose CRC the caller cannot compute.
+
+    A record op is excluded for a second, structural reason: its payload is a
+    TLV record whose extent is the flagged walk's u8 length byte, and the
+    writer's fixed walk emits no such byte. Its bytes come from the generated
+    record writer below (gfx_record_begin_<name> + gfx_record_put_*), which is
+    the only place that knows the record's extent.
     """
-    return [op for op in wire_ops(doc) if op.get("emit") is not False]
+    return [op for op in wire_ops(doc)
+            if op.get("emit") is not False and not op.get("record")]
 
 
 def c_ident(name):
@@ -136,6 +145,11 @@ BLOB_NONE = 0
 BLOB_LEN8 = 1
 BLOB_LEN16 = 2
 BLOB_CONST = 3
+# A TLV RECORD: the payload has no length field of its own, so its extent IS
+# the flagged extension walk's u8 length byte. It is a separate kind rather than
+# a fourth length convention because the size comes from OUTSIDE the payload,
+# which is exactly what the other three kinds cannot express.
+BLOB_TLV = 4
 NO_LEN_OFF = 0xFF
 
 
@@ -150,6 +164,123 @@ def field_name(field):
 def is_blob_field(doc, field):
     """A wire field whose type is not a sized scalar is a blob."""
     return field_type(field) not in doc["field_types"]
+
+
+def record_ops(doc):
+    return [op for op in doc["ops"] if op.get("record")]
+
+
+def parse_record_field(text, opname):
+    """'15 u8 reason' -> (15, 'u8', 'reason').
+
+    The 'type name' spelling is the one `wire` already uses; a record field adds
+    its id in front, because an id IS the field's identity on this channel and a
+    reader has to name it to skip it.
+    """
+    parts = text.split()
+    if len(parts) != 3:
+        raise SystemExit(
+            "genops: %r record entry %r is not '<id> <type> <name>'" % (opname, text))
+    try:
+        field_id = int(parts[0], 10)
+    except ValueError:
+        raise SystemExit("genops: %r record id %r is not a decimal integer"
+                         % (opname, parts[0]))
+    if field_id < 1 or field_id > 255:
+        raise SystemExit("genops: %r record id %d is outside 1..255"
+                         % (opname, field_id))
+    if not re.match(r"^[a-z][a-z0-9_]*$", parts[2]):
+        raise SystemExit("genops: %r record name %r is not a C identifier"
+                         % (opname, parts[2]))
+    return field_id, parts[1], parts[2]
+
+
+def record_rows(doc, op):
+    """[{id, name, type, width, variable}] for one record op.
+
+    The on-wire width is DERIVED from field_types exactly as a fixed wire
+    field's width is (payload_layout above); a variable-width type gets 0, which
+    means "self-describing: the record's own width byte is the length". Restating
+    a width here would be the second authority this generator exists to remove.
+    """
+    rows = []
+    for text in op["record"]:
+        field_id, field_type, field_name = parse_record_field(text, op["name"])
+        spec = doc["field_types"].get(field_type)
+        if spec is None:
+            raise SystemExit(
+                "genops: %r record field %r uses type %r, which field_types does"
+                " not declare" % (op["name"], field_name, field_type))
+        variable = bool(spec.get("variable"))
+        rows.append({
+            "id": field_id,
+            "name": field_name,
+            "type": field_type,
+            "width": 0 if variable else int(spec["bytes"]),
+            "variable": variable,
+        })
+    return rows
+
+
+def check_records(doc):
+    """A record row is legal exactly when the wire can carry it.
+
+    The extent of a record comes from the flagged extension walk's u8 length
+    byte, so a record op without an extension opcode would be a payload no
+    decoder can size. It also cannot carry fixed `wire` fields (the record IS
+    the payload), a `blob` spec (that would be a second length convention on one
+    op) or an emitter (the fixed-walk writer emits no length byte, so a
+    generated emitter for one of these could only build a frame the decoder
+    refuses). All four are checked, because each of them is a shape someone will
+    reach for.
+    """
+    for op in doc["ops"]:
+        rows = op.get("record")
+        if not rows:
+            if "record" in op:
+                raise SystemExit("genops: %r has an empty 'record'" % op["name"])
+            continue
+        code = op.get("opcode")
+        if code is None:
+            raise SystemExit("genops: %r carries a record but has no opcode" % op["name"])
+        if op.get("range") != "extension":
+            raise SystemExit(
+                "genops: %r carries a record but is opcode 0x%02X, outside the"
+                " extension range: only the flagged walk has the u8 length byte"
+                " a record's extent comes from" % (op["name"], code))
+        if op.get("wire"):
+            raise SystemExit(
+                "genops: %r carries a record AND fixed wire fields" % op["name"])
+        if op.get("blob"):
+            raise SystemExit(
+                "genops: %r carries a record AND a 'blob' spec (one length"
+                " convention per op)" % op["name"])
+        if op.get("emit") is not False:
+            raise SystemExit(
+                "genops: %r carries a record and must declare 'emit': false: the"
+                " writer's fixed walk emits no length byte" % op["name"])
+        previous = 0
+        names = {}
+        for row in record_rows(doc, op):
+            if row["id"] <= previous:
+                raise SystemExit(
+                    "genops: %r record ids must ascend and not repeat (%d after %d)"
+                    % (op["name"], row["id"], previous))
+            previous = row["id"]
+            if row["name"] in names:
+                raise SystemExit("genops: %r record names %r twice"
+                                 % (op["name"], row["name"]))
+            names[row["name"]] = True
+    # A variable-width type is a record's, not a fixed field list's: in `wire`
+    # it would need a length this generator cannot derive.
+    for op in doc["ops"]:
+        for field in op.get("wire") or []:
+            spec = doc["field_types"].get(field_type(field))
+            if spec is not None and spec.get("variable"):
+                raise SystemExit(
+                    "genops: %r wire field %r uses the variable-width type %r,"
+                    " which is only legal in a record"
+                    % (op["name"], field_name(field), field_type(field)))
 
 
 def payload_layout(doc, op):
@@ -168,6 +299,11 @@ def payload_layout(doc, op):
 
 def blob_row(doc, op):
     """(kind, unit, len_off) — how a decoder learns the variable part's size."""
+    if op.get("record"):
+        # A record has no length field to read: its extent is the flagged walk's
+        # u8 length byte, so there is nothing in the payload to multiply and no
+        # offset to read. unit 0 and NO_LEN_OFF say exactly that.
+        return BLOB_TLV, 0, NO_LEN_OFF
     spec = op.get("blob")
     if not spec:
         return BLOB_NONE, 0, NO_LEN_OFF
@@ -333,7 +469,7 @@ def check_classification(doc):
 
 def gen_wire_header(doc):
     """Standalone wire constants: framing, opcodes, payload sizes, blob kinds."""
-    out = [BANNER, "\n", "#ifndef GFX_OPS_WIRE_H\n#define GFX_OPS_WIRE_H\n\n#include <stdint.h>\n\n"]
+    out = [BANNER, "\n", "#ifndef GFX_OPS_WIRE_H\n#define GFX_OPS_WIRE_H\n\n#include <stddef.h>\n#include <stdint.h>\n\n"]
     out.append(
         "/* KDP v%d framing. Every multi-byte field is little-endian and is\n"
         " * written and read byte by byte (gfxi_put_* / gfxi_get_*), never by\n"
@@ -349,14 +485,24 @@ def gen_wire_header(doc):
     out.append("#define GFX_BLOB_LEN8  1U /* payload + get_u8(len_off) * unit */\n")
     out.append("#define GFX_BLOB_LEN16 2U /* payload + get_u16(len_off) * unit */\n")
     out.append("#define GFX_BLOB_CONST 3U /* payload + unit bytes */\n")
+    out.append("#define GFX_BLOB_TLV   4U /* payload IS a TLV record: its extent is the\n"
+               "                          * flagged walk's u8 length byte */\n")
     out.append("#define GFX_WIRE_NO_LEN_OFF 0xFFU\n\n")
     out.append("/* Wire opcodes — the frozen KDP v2 opcode space. */\n")
     for op in wire_ops(doc):
         out.append("#define %-32s 0x%02XU\n" % (c_ident(op["name"]), op["opcode"]))
+    out.append(
+        "\n/* Op KINDS, straight from the table: a `draw` op writes pixels and a\n"
+        " * `state` op writes none, which is what a consumer reads before it\n"
+        " * decides whether an op changes the picture. */\n"
+    )
+    for op in wire_ops(doc):
+        out.append('#define %-32s "%s"\n' % (c_ident(op["name"]) + "_KIND", op["kind"]))
     out.append("\n/* Fixed payload bytes per op; the blob (when declared) is extra. */\n")
     for op in wire_ops(doc):
         fixed, _, _ = payload_layout(doc, op)
-        out.append("#define %-32s %dU\n" % (c_ident(op["name"]) + "_PAYLOAD", fixed))
+        note = (" /* 0: the TLV record IS the payload */" if op.get("record") else "")
+        out.append("#define %-32s %dU%s\n" % (c_ident(op["name"]) + "_PAYLOAD", fixed, note))
     out.append(
         "\n/* Field offsets within the payload. A decoder spells these, never a\n"
         " * literal: reordering or inserting a field in ops.json moves the macro,\n"
@@ -375,7 +521,9 @@ def gen_wire_header(doc):
                 % (c_ident(op["name"]) + "_" + field_name(field).upper() + "_OFF",
                    offsets[field_name(field)])
             )
+    out.extend(gen_record_ids(doc))
     out.extend(gen_extension_lengths(doc))
+    out.extend(gen_record_block(doc))
     out.append("\n#endif /* GFX_OPS_WIRE_H */\n")
     return "".join(out)
 
@@ -387,6 +535,10 @@ def gen_extension_lengths(doc):
     in its own declared len field, so an emitter still cannot hand-write a
     length: it calls the generated macro with the field the table names. The
     decoder checks the byte it receives against the same table row.
+
+    A record op gets NO macro and the block says why: its extent is the record
+    itself, so the only thing that can declare it is the walk that built it
+    (gfx_record_len).
     """
     out = []
     rows = [op for op in wire_ops(doc) if op["range"] == "extension"]
@@ -399,12 +551,34 @@ def gen_extension_lengths(doc):
         " * name. Flags bit 0 clear keeps the fixed walk and these bytes absent. */\n"
     )
     out.append("#define GFX_KDP_EXT_FLAG       0x01U\n")
-    out.append("#define GFX_KDP_EXT_MIN_OPCODE 0xC0U\n\n")
+    out.append("#define GFX_KDP_EXT_MIN_OPCODE 0xC0U\n")
+    out.append(
+        "\n/* The flagged walk's length byte is a u8, so a payload it describes can\n"
+        " * never exceed 255 bytes. That single fact is the only wire-level cap on\n"
+        " * a variable-length op, and it is DERIVED per row below rather than\n"
+        " * restated at each producer: a writer that hard-codes 242 or 244 is\n"
+        " * guessing a number this table already knows. Core ops have no length\n"
+        " * byte, so they have no such cap. */\n"
+    )
+    out.append("#define GFX_WIRE_EXT_PAYLOAD_MAX 255U\n\n")
     for op in rows:
         ident = c_ident(op["name"])
         fixed, offsets, _ = payload_layout(doc, op)
         kind, unit, len_off = blob_row(doc, op)
         macro = ident + "_EXT_LENGTH"
+        if kind == BLOB_TLV:
+            # The record IS the payload: its extent is not derivable here, and
+            # inventing a macro for it would be a second place a length lives.
+            out.append(
+                "/* %s: no _EXT_LENGTH macro - the TLV record is the payload,\n"
+                " * so its extent comes from gfx_record_len() and is checked\n"
+                " * against the u8 length byte by the walk itself. */\n"
+                % op["name"]
+            )
+            continue
+        if kind == BLOB_LEN8:
+            out.append("#define %-32s (GFX_WIRE_EXT_PAYLOAD_MAX - %dU)\n"
+                       % (ident + "_N_MAX", fixed))
         if kind in (BLOB_NONE, BLOB_CONST):
             total = fixed + (unit if kind == BLOB_CONST else 0)
             out.append("#define %-32s %dU\n" % (macro, total))
@@ -419,6 +593,523 @@ def gen_extension_lengths(doc):
             op["name"].upper(), len_field, unit)
         out.append("#define %-32s %s\n" % (macro + "(" + len_field + ")", expr))
     return out
+
+
+RECORD_BITS_C = {
+    "u8": "uint8_t",
+    "i16": "uint16_t",
+    "u16": "uint16_t",
+    "u32": "uint32_t",
+    "i32": "uint32_t",
+}
+
+RECORD_HEAD = """\n/* ---- TLV records: the state channel ----------------------------------
+ *
+ * A record op's payload is repeated
+ *
+ *   id u8, width u8, value[width]
+ *
+ * little-endian, field by field, never a struct cast. The record's extent IS
+ * the flagged extension walk's u8 payload length, so the payload carries no
+ * length of its own and NO GLOBAL VERSION BYTE exists: an id plus its width
+ * identify a field, and a reader SKIPS an unknown id by that width. Nothing
+ * here allocates, and there is no floating point on the path.
+ */
+typedef struct {
+  uint8_t id;
+  uint8_t width; /* declared value bytes; 0 = self-describing, i.e. the wire's
+                  * own width byte is the value's length (str8) */
+  const char *name;
+} gfx_record_field;
+
+enum {
+  GFX_RECORD_OK = 0,
+  GFX_RECORD_BAD_ARG,   /* an id the record does not declare, or a width that
+                         * disagrees with the type the caller wrote */
+  GFX_RECORD_FULL,      /* the caller's buffer cannot hold it: nothing written */
+  GFX_RECORD_MALFORMED  /* not a well-formed (id, width, value) walk */
+};
+
+typedef struct {
+  uint8_t *buf; /* caller-owned, >= cap bytes */
+  size_t cap;
+  size_t len; /* record bytes committed so far */
+  const gfx_record_field *fields;
+  size_t count;
+} gfx_record_writer;
+
+typedef struct {
+  const uint8_t *buf;
+  size_t len; /* the record's extent, never more */
+  size_t at;  /* walk position; at == len at the record's end */
+} gfx_record_reader;
+
+/* A field row by id, or NULL when the table does not declare it. */
+static inline const gfx_record_field *gfx_record_find(
+    const gfx_record_field *fields, size_t count, uint8_t id) {
+  size_t i;
+
+  if (fields == NULL) {
+    return NULL;
+  }
+  for (i = 0U; i < count; ++i) {
+    if (fields[i].id == id) {
+      return &fields[i];
+    }
+  }
+  return NULL;
+}
+
+static inline int gfx_record_init(gfx_record_writer *w, uint8_t *buf, size_t cap,
+                                  const gfx_record_field *fields,
+                                  size_t count) {
+  if (w == NULL || buf == NULL || fields == NULL || count == 0U) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  w->buf = buf;
+  w->cap = cap;
+  w->len = 0U;
+  w->fields = fields;
+  w->count = count;
+  return GFX_RECORD_OK;
+}
+
+/* The record's byte count: the number the extension walk's u8 length byte must
+ * carry, so no producer computes it by hand. */
+static inline size_t gfx_record_len(const gfx_record_writer *w) {
+  return (w == NULL) ? 0U : w->len;
+}
+
+/* One field's (id, width) header. An id the record does not declare, or a
+ * width the table does not have for it, is refused with NOTHING written. */
+static inline int gfx_record_head(gfx_record_writer *w, uint8_t id,
+                                 uint8_t width) {
+  const gfx_record_field *field;
+
+  if (w == NULL || w->buf == NULL) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  field = gfx_record_find(w->fields, w->count, id);
+  if (field == NULL || field->width != width) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  if (w->cap < w->len || w->cap - w->len < 2U + (size_t)width) {
+    return GFX_RECORD_FULL;
+  }
+  w->buf[w->len] = id;
+  w->buf[w->len + 1U] = width;
+  w->len += 2U;
+  return GFX_RECORD_OK;
+}
+"""
+
+RECORD_WALK = """
+/* Walk one field. Returns 1 when a field was consumed (*field is NULL for an id
+ * the table does not declare - the walk still SKIPS it by the wire's own
+ * width), 0 when the record ended exactly here, and -1 when the bytes are not
+ * a well-formed (id, width, value[width]) walk. */
+static inline int gfx_record_next(gfx_record_reader *r,
+                                  const gfx_record_field *fields, size_t count,
+                                  const gfx_record_field **field,
+                                  const uint8_t **value, uint8_t *width) {
+  size_t left;
+  uint8_t declared;
+
+  if (r == NULL || r->at > r->len) {
+    return -1;
+  }
+  if (field != NULL) {
+    *field = NULL;
+  }
+  if (value != NULL) {
+    *value = NULL;
+  }
+  if (width != NULL) {
+    *width = 0U;
+  }
+  left = r->len - r->at;
+  if (left == 0U) {
+    return 0;
+  }
+  if (left < 2U) {
+    return -1;
+  }
+  declared = r->buf[r->at + 1U];
+  if (left - 2U < (size_t)declared) {
+    return -1;
+  }
+  if (value != NULL) {
+    *value = r->buf + r->at + 2U;
+  }
+  if (width != NULL) {
+    *width = declared;
+  }
+  if (field != NULL) {
+    *field = gfx_record_find(fields, count, r->buf[r->at]);
+  }
+  r->at += 2U + (size_t)declared;
+  return 1;
+}
+
+/* Validate a whole record and report ITS END: the extent the walk consumed,
+ * which is the number the extension walk's u8 length byte must carry. A partial
+ * triple, or a width that overruns the record, is MALFORMED - never a guessed
+ * length. */
+static inline int gfx_record_span(const uint8_t *buf, size_t len, size_t *end) {
+  gfx_record_reader r;
+  int rc;
+
+  if (buf == NULL && len != 0U) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  r.buf = buf;
+  r.len = len;
+  r.at = 0U;
+  do {
+    rc = gfx_record_next(&r, NULL, 0U, NULL, NULL, NULL);
+  } while (rc == 1);
+  if (rc != 0) {
+    return GFX_RECORD_MALFORMED;
+  }
+  if (end != NULL) {
+    *end = r.at;
+  }
+  return GFX_RECORD_OK;
+}
+
+/* Open a record for reading: OK only when the WHOLE span is a well-formed walk,
+ * so a caller cannot read past a truncated record. */
+static inline int gfx_record_open(gfx_record_reader *r, const uint8_t *buf,
+                                  size_t len) {
+  if (r == NULL) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  r->buf = buf;
+  r->len = len;
+  r->at = 0U;
+  return gfx_record_span(buf, len, NULL);
+}
+
+/* A field's value as an integer: little-endian, 1..4 bytes, byte by byte and
+ * never a cast of a wider object at the buffer. `width` is the record's own
+ * width byte, so an unknown id can be read without any table. */
+static inline uint32_t gfx_record_get_u(const uint8_t *value, uint8_t width) {
+  uint32_t out = 0U;
+  uint8_t i;
+
+  if (value == NULL || width == 0U || width > 4U) {
+    return 0U;
+  }
+  for (i = 0U; i < width; ++i) {
+    out |= (uint32_t)value[i] << (8U * i);
+  }
+  return out;
+}
+
+/* The same bytes as a SIGNED value of that width: the top bit of the last byte
+ * is sign-extended, so a u16 0xFFFF reads as -1 and not as 65535. */
+static inline int32_t gfx_record_get_i(const uint8_t *value, uint8_t width) {
+  uint32_t raw;
+
+  if (value == NULL || width == 0U || width > 4U) {
+    return 0;
+  }
+  raw = gfx_record_get_u(value, width);
+  if (width < 4U && (raw & ((uint32_t)1U << (8U * width - 1U))) != 0U) {
+    raw |= ~((((uint32_t)1U) << (8U * width)) - 1U);
+  }
+  return (int32_t)raw;
+}
+"""
+
+
+def record_put_block(doc):
+    """The per-type encode helpers, one per fixed-width field type.
+
+    Each body's width and byte offsets are derived from field_types, so a type
+    cannot be written at the wrong width in one function and the right one in
+    another.
+    """
+    out = []
+    for type_name, c_type in WIRE_C_TYPES.items():
+        spec = doc["field_types"][type_name]
+        width = int(spec["bytes"])
+        bits_type = RECORD_BITS_C[type_name]
+        # Continuation lines align under the open paren, measured from the line
+        # itself rather than assumed, so a longer type name cannot skew them.
+        pad = " " * len("static inline int gfx_record_put_%s(" % type_name)
+        out.append(
+            "\n/* One %s field: %d wire byte%s. */\n"
+            "static inline int gfx_record_put_%s(gfx_record_writer *w, uint8_t id,\n"
+            "%s%s value) {\n"
+            "  int rc;\n"
+            "  %s bits = (%s)value;\n"
+            "\n"
+            "  rc = gfx_record_head(w, id, %dU);\n"
+            "  if (rc != GFX_RECORD_OK) {\n"
+            "    return rc;\n"
+            "  }\n"
+            % (type_name, width, "" if width == 1 else "s", type_name, pad,
+               c_type, bits_type, bits_type, width)
+        )
+        for index in range(width):
+            if index == 0:
+                out.append("  w->buf[w->len] = (uint8_t)(bits & 0xFFU);\n")
+            else:
+                out.append("  w->buf[w->len + %dU] = (uint8_t)((bits >> %d) & 0xFFU);\n"
+                           % (index, 8 * index))
+        out.append("  w->len += %dU;\n" % width)
+        out.append("  return GFX_RECORD_OK;\n}\n")
+    return "".join(out)
+
+
+def record_variable_block(doc):
+    """The encode helper for a self-describing field type (str8).
+
+    The wire's width byte IS the value's length, so there is nothing for the
+    table to declare beyond \"this id is self-describing\"; a value the u8 cannot
+    express is refused whole.
+    """
+    out = []
+    for type_name, spec in doc["field_types"].items():
+        if not spec.get("variable"):
+            continue
+        pad = " " * len("static inline int gfx_record_put_%s(" % type_name)
+        out.append(
+            "\n/* One %s field: the wire's width byte IS the byte count, so the\n"
+            " * value is exactly those bytes (UTF-8 for a label, no NUL needed).\n"
+            " * A length the u8 cannot express, or one the buffer cannot hold, is\n"
+            " * refused whole with nothing written. */\n"
+            "static inline int gfx_record_put_%s(gfx_record_writer *w, uint8_t id,\n"
+            "%sconst char *bytes,\n"
+            "%ssize_t count) {\n"
+            "  const gfx_record_field *field;\n"
+            "  size_t i;\n"
+            "\n"
+            "  if (w == NULL || w->buf == NULL || (bytes == NULL && count != 0U)) {\n"
+            "    return GFX_RECORD_BAD_ARG;\n"
+            "  }\n"
+            "  field = gfx_record_find(w->fields, w->count, id);\n"
+            "  if (field == NULL || field->width != 0U) {\n"
+            "    return GFX_RECORD_BAD_ARG;\n"
+            "  }\n"
+            "  if (count > 255U) {\n"
+            "    return GFX_RECORD_FULL;\n"
+            "  }\n"
+            "  if (w->cap < w->len || w->cap - w->len < 2U + count) {\n"
+            "    return GFX_RECORD_FULL;\n"
+            "  }\n"
+            "  w->buf[w->len] = id;\n"
+            "  w->buf[w->len + 1U] = (uint8_t)count;\n"
+            "  w->len += 2U;\n"
+            "  for (i = 0U; i < count; ++i) {\n"
+            "    w->buf[w->len + i] = (uint8_t)bytes[i];\n"
+            "  }\n"
+            "  w->len += count;\n"
+            "  return GFX_RECORD_OK;\n"
+            "}\n"
+            % (type_name, type_name, pad, pad)
+        )
+    return "".join(out)
+
+
+def gen_record_ids(doc):
+    """A record op's field ids as macros, so no caller types a number."""
+    rows = record_ops(doc)
+    out = []
+    if not rows:
+        return out
+    out.append(
+        "\n/* ---- Record field ids -----------------------------------------------\n"
+        " * A record op (kind \"state\", extension range) carries a TLV record\n"
+        " * instead of fixed fields; these are its ids, named. A reader SKIPS an\n"
+        " * id it does not know by that id's declared width, so a field appended\n"
+        " * later is non-breaking and there is no global version byte. */\n"
+    )
+    for op in rows:
+        fields = record_rows(doc, op)
+        out.append("\n/* %s (0x%02X) - %d fields, ids %d..%d */\n"
+                   % (op["name"], op["opcode"], len(fields),
+                      fields[0]["id"], fields[-1]["id"]))
+        prefix = c_ident(op["name"])
+        for field in fields:
+            # <OP>_ID_<FIELD>: the id belongs to the OP, so the macro reads
+            # "state_core's id for screen" and a field called `cover_id` does
+            # not come out as COVER_ID_ID.
+            out.append("#define %-40s %dU\n"
+                       % (prefix + "_ID_" + field["name"].upper(), field["id"]))
+        out.append("#define %-40s %dU\n" % (prefix + "_FIELD_COUNT", len(fields)))
+    return out
+
+
+def gen_record_block(doc):
+    """The generated TLV walk: one field table per record, plus the codec.
+
+    Allocation-free and integer-only, because this header is compiled into the
+    same freestanding archive as the rasteriser (gyrfalcon's library-purity gate
+    scans it as library source). The ENCODE side accepts only an id the table
+    declares; the DECODE side skips an unknown id by the wire's own width, which
+    is what makes a field appended to ops.json later non-breaking for a consumer
+    built before it existed.
+    """
+    rows = record_ops(doc)
+    if not rows:
+        return []
+    out = [RECORD_HEAD, record_put_block(doc), record_variable_block(doc),
+           RECORD_WALK]
+    for op in rows:
+        fields = record_rows(doc, op)
+        name = op["name"]
+        out.append("\n/* %s (0x%02X): the generated field table. width 0 is a\n"
+                   " * self-describing field, whose wire width byte is its length. */\n"
+                   "static const gfx_record_field gfx_record_%s_fields[] = {\n"
+                   % (name, op["opcode"], name))
+        for field in fields:
+            out.append('  {%dU, %dU, "%s"},\n'
+                       % (field["id"], field["width"], field["name"]))
+        out.append("};\n")
+        out.append("\n#define GFX_RECORD_%s_COUNT \\\n"
+                   "  (sizeof(gfx_record_%s_fields) / sizeof(gfx_record_%s_fields[0]))\n"
+                   % (name.upper(), name, name))
+        out.append("\n/* The field row for one id, or NULL when this record does not\n"
+                   " * declare it: a consumer skips what it does not know. */\n"
+                   "static inline const gfx_record_field *gfx_record_%s(uint8_t id) {\n"
+                   "  return gfx_record_find(gfx_record_%s_fields,\n"
+                   "                         GFX_RECORD_%s_COUNT, id);\n"
+                   "}\n"
+                   % (name, name, name.upper()))
+        out.append("\n/* Start a %s record in the caller's buffer: the walk below is\n"
+                   " * the only thing that knows this record's ids and widths. */\n"
+                   "static inline int gfx_record_begin_%s(gfx_record_writer *w,\n"
+                   "%suint8_t *buf, size_t cap) {\n"
+                   "  return gfx_record_init(w, buf, cap, gfx_record_%s_fields,\n"
+                   "%sGFX_RECORD_%s_COUNT);\n"
+                   "}\n"
+                   % (name, name,
+                      " " * len("static inline int gfx_record_begin_%s(" % name),
+                      name,
+                      " " * len("  return gfx_record_init(w, buf, cap, "),
+                      name.upper()))
+    return out
+
+
+def gen_core_inc(doc):
+    """The two pieces of wire logic that used to exist twice.
+
+    `kdp/src/frame.c` and `gyrfalcon/src/ops_wire.c` each carried their own
+    copy of the payload-size arithmetic and their own CRC loop. They agreed by
+    inspection, not by construction, and the executor trusts a size computed by
+    the other copy. The bodies live here now, generated once, and each engine
+    includes this file with its own type and function names defined. The mirror
+    stays byte-identical because the file itself names neither engine.
+
+    The includer defines, before the include:
+      OPS_LAYOUT_T        the layout row type
+      OPS_PAYLOAD_FN      payload-size function name
+      OPS_PAYLOAD_LINKAGE `static` or empty
+      OPS_CRC_FN          CRC function name
+      OPS_GET_U16         the engine's little-endian u16 reader
+    """
+    return "".join([
+        BANNER, "\n",
+        "/* Shared wire core. Include it with these defined:\n"
+        " *   OPS_LAYOUT_T OPS_PAYLOAD_FN OPS_PAYLOAD_LINKAGE OPS_CRC_FN OPS_GET_U16\n"
+        " * The payload arithmetic and the CRC live here ONCE: the decoder, the\n"
+        " * executor and every writer in both engines compile this same body, so a\n"
+        " * size or CRC cannot drift between them. */\n",
+        "\n#ifndef OPS_LAYOUT_T\n",
+        "#error \"ops_core.inc: define OPS_LAYOUT_T and the rest before including\"\n",
+        "#endif\n\n",
+        "/* Total payload bytes for one row, or SIZE_MAX when the buffer cannot\n"
+        " * hold what the row declares. The fixed part is checked FIRST: a blob's\n"
+        " * length field may not even be present, and reading it anyway is how a\n"
+        " * truncated frame becomes an out-of-bounds read. The multiplication is\n"
+        " * widened to size_t before it happens, so a u16 length times a unit\n"
+        " * cannot wrap. The exception is GFX_BLOB_TLV, whose extent comes from\n"
+        " * OUTSIDE the payload (the flagged walk's u8 length byte) because a\n"
+        " * record carries no length of its own: the answer there is that extent\n"
+        " * when the bytes parse as a whole record, and malformed otherwise. */\n",
+        "OPS_PAYLOAD_LINKAGE size_t OPS_PAYLOAD_FN(const OPS_LAYOUT_T *layout,\n",
+        "                                          const uint8_t *payload,\n",
+        "                                          size_t available) {\n",
+        "  size_t total;\n",
+        "\n",
+        "  if (layout == NULL || payload == NULL) {\n",
+        "    return SIZE_MAX;\n",
+        "  }\n",
+        "  total = (size_t)layout->fixed;\n",
+        "  if (available < total) {\n",
+        "    return SIZE_MAX;\n",
+        "  }\n",
+        "  switch (layout->blob) {\n",
+        "  case GFX_BLOB_NONE:\n",
+        "    break;\n",
+        "  case GFX_BLOB_LEN8:\n",
+        "    if ((size_t)layout->len_off >= total) {\n",
+        "      return SIZE_MAX;\n",
+        "    }\n",
+        "    total += (size_t)payload[layout->len_off] * (size_t)layout->unit;\n",
+        "    break;\n",
+        "  case GFX_BLOB_LEN16: {\n",
+        "    size_t need = (size_t)layout->len_off + 2U;\n",
+        "    if (need > total) {\n",
+        "      return SIZE_MAX;\n",
+        "    }\n",
+        "    total += (size_t)OPS_GET_U16(payload + layout->len_off) *\n",
+        "             (size_t)layout->unit;\n",
+        "    break;\n",
+        "  }\n",
+        "  case GFX_BLOB_CONST:\n",
+        "    total += (size_t)layout->unit;\n",
+        "    break;\n",
+        "  case GFX_BLOB_TLV: {\n",
+        "    /* A SELF-DESCRIBING record: there is no length field inside it, so\n",
+        "     * the caller hands in its extent (the flagged walk's u8 length\n",
+        "     * byte) and the answer is that extent when every byte parses as a\n",
+        "     * complete (id, width, value[width]) triple. A partial triple, or a\n",
+        "     * width that overruns the record, is MALFORMED: SIZE_MAX, never a\n",
+        "     * guessed length, and nothing is allocated. */\n",
+        "    size_t at = 0U;\n",
+        "    while (at < available) {\n",
+        "      size_t declared;\n",
+        "      if (available - at < 2U) {\n",
+        "        return SIZE_MAX;\n",
+        "      }\n",
+        "      declared = (size_t)payload[at + 1U];\n",
+        "      if (available - at - 2U < declared) {\n",
+        "        return SIZE_MAX;\n",
+        "      }\n",
+        "      at += 2U + declared;\n",
+        "    }\n",
+        "    return at;\n",
+        "  }\n",
+        "  default:\n",
+        "    /* A blob kind the generator never emits: malformed, never a guess. */\n",
+        "    return SIZE_MAX;\n",
+        "  }\n",
+        "  if (total > available) {\n",
+        "    return SIZE_MAX;\n",
+        "  }\n",
+        "  return total;\n",
+        "}\n",
+        "\n/* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no final\n"
+        " * xor. Table-free and byte-wise, so it is host-endianness independent.\n"
+        " * Known answer for \"123456789\": 0x29B1. */\n",
+        "uint16_t OPS_CRC_FN(const uint8_t *bytes, size_t count) {\n",
+        "  uint16_t crc = 0xFFFFU;\n",
+        "  size_t i;\n",
+        "\n",
+        "  for (i = 0U; i < count; ++i) {\n",
+        "    unsigned bit;\n",
+        "    crc ^= (uint16_t)((uint16_t)bytes[i] << 8);\n",
+        "    for (bit = 0U; bit < 8U; ++bit) {\n",
+        "      crc = ((crc & 0x8000U) != 0U) ? (uint16_t)((crc << 1) ^ 0x1021U)\n",
+        "                                    : (uint16_t)(crc << 1);\n",
+        "    }\n",
+        "  }\n",
+        "  return crc;\n",
+        "}\n",
+    ])
 
 
 def gen_layout_inc(doc):
@@ -557,6 +1248,20 @@ def gen_table_inc(doc):
                     "GFX_FIELD_ROW(%s, %s, %s, %dU, %dU)\n"
                     % (op["name"], field_type, field_name, spec["bytes"], 1 if spec["signed"] else 0)
                 )
+    out.append("\n")
+    out.append(
+        "/* TLV record schema, for a consumer that binds state generically.\n"
+        " * GFX_RECORD_ROW(op, id, name, type, bytes, self_describing)\n"
+        " * bytes is 0U when self_describing is 1: that field's wire width byte IS\n"
+        " * its byte length, so nothing about it is fixed. */\n"
+    )
+    for op in record_ops(doc):
+        for row in record_rows(doc, op):
+            out.append(
+                'GFX_RECORD_ROW(%s, %dU, "%s", %s, %dU, %dU)\n'
+                % (op["name"], row["id"], row["name"], row["type"], row["width"],
+                   1 if row["variable"] else 0)
+            )
     out.append("\n")
     return "".join(out)
 
@@ -760,6 +1465,12 @@ def gen_host_bindings(doc):
             "sig": op.get("sig"),
             "wire": op.get("wire") or [],
         }
+        if op.get("record"):
+            entry["record"] = [
+                {"id": row["id"], "name": row["name"], "type": row["type"],
+                 "width": row["width"]}
+                for row in record_rows(doc, op)
+            ]
         lines.append("  %s,\n" % json.dumps(entry, separators=(", ", ": ")))
     lines.append("];\n\n")
     lines.append(
@@ -776,7 +1487,137 @@ def gen_host_bindings(doc):
         "  return total;\n"
         "}\n"
     )
+    lines.extend(gen_host_records(doc))
     return "".join(lines)
+
+
+HOST_RECORD_TAIL = """
+/**
+ * One record's declared field row by id, or null when the record does not
+ * declare it: a reader SKIPS an unknown id by its width instead of guessing.
+ */
+export function recordField(name, id) {
+  const fields = RECORDS[name];
+  if (!fields) return null;
+  for (const f of fields) if (f.id === id) return f;
+  return null;
+}
+
+/** The bytes one field contributes as its value (no id, no width byte). */
+function recordValue(field, value) {
+  const out = new Uint8Array(field.width === 0 ? 0 : field.width);
+  switch (field.type) {
+    case 'u8':
+      out[0] = value & 0xff;
+      return out;
+    case 'u16':
+    case 'i16':
+      out[0] = value & 0xff;
+      out[1] = (value >> 8) & 0xff;
+      return out;
+    case 'u32':
+    case 'i32':
+      out[0] = value & 0xff;
+      out[1] = (value >> 8) & 0xff;
+      out[2] = (value >> 16) & 0xff;
+      out[3] = (value >> 24) & 0xff;
+      return out;
+    case 'str8':
+      /* The width byte IS the byte length, so the value is exactly those
+       * bytes: a string arrives UTF-8 encoded, never truncated. */
+      return new TextEncoder().encode(String(value));
+    default:
+      throw new Error(`recordValue: unknown field type ${field.type}`);
+  }
+}
+
+/**
+ * Encode one record from generated code, so a host never types an id:
+ * repeated (id u8, width u8, value[width]). Values are named by the table's
+ * field names; a name the record does not declare is REFUSED rather than
+ * silently dropped, exactly as the C encoder refuses an undeclared id.
+ */
+export function encodeRecord(name, values) {
+  const fields = RECORDS[name];
+  if (!fields) throw new Error(`encodeRecord: no record named ${name}`);
+  const parts = [];
+  let total = 0;
+  for (const field of fields) {
+    const value = values[field.name];
+    if (value === undefined || value === null) continue;
+    const body = recordValue(field, value);
+    if (body.length > 255) {
+      throw new Error(`encodeRecord: ${name}.${field.name} is longer than the wire's u8 width`);
+    }
+    const part = new Uint8Array(2 + body.length);
+    part[0] = field.id;
+    part[1] = body.length;
+    part.set(body, 2);
+    parts.push(part);
+    total += part.length;
+  }
+  for (const key of Object.keys(values)) {
+    if (values[key] === undefined || values[key] === null) continue;
+    if (!fields.some((f) => f.name === key)) {
+      throw new Error(`encodeRecord: ${name} has no field '${key}'`);
+    }
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/**
+ * Walk a record's bytes: declared fields by name, unknown ids kept apart, and
+ * `end` — the record's extent, which is the frame's u8 length byte.
+ */
+export function decodeRecord(name, bytes) {
+  const fields = RECORDS[name];
+  if (!fields) throw new Error(`decodeRecord: no record named ${name}`);
+  const known = {};
+  const unknown = [];
+  let at = 0;
+  while (at < bytes.length) {
+    if (bytes.length - at < 2) throw new Error(`decodeRecord: ${name} ends inside a field header`);
+    const id = bytes[at];
+    const width = bytes[at + 1];
+    if (bytes.length - at - 2 < width) throw new Error(`decodeRecord: ${name} ends inside field ${id}`);
+    const value = bytes.subarray(at + 2, at + 2 + width);
+    const field = recordField(name, id);
+    if (field) known[field.name] = value; else unknown.push({ id, width, value });
+    at += 2 + width;
+  }
+  return { fields: known, unknown, end: at };
+}
+"""
+
+
+def gen_host_records(doc):
+    """The record tables and codec a JS host imports instead of hand-writing.
+
+    Same shape as the C walk: generated field tables, an encoder that takes
+    field NAMES (never ids) and refuses one the record does not declare, and a
+    decoder that skips an unknown id by its declared width and reports the
+    record's end.
+    """
+    rows = record_ops(doc)
+    if not rows:
+        return []
+    lines = ["\n/** TLV record layouts, generated from ops/ops.json. */\n",
+             "export const RECORDS = {\n"]
+    for op in rows:
+        lines.append("  %s: [\n" % op["name"])
+        for row in record_rows(doc, op):
+            lines.append('    { id: %d, name: %r, type: %r, width: %d },\n'
+                         % (row["id"], row["name"], row["type"], row["width"]))
+        lines.append("  ],\n")
+    lines.append("};\n")
+    lines.append(HOST_RECORD_TAIL)
+    return lines
 
 
 def gen_markdown(doc):
@@ -787,7 +1628,12 @@ def gen_markdown(doc):
            "|---|---|---|---|---|---|---|\n"]
     for op in doc["ops"]:
         opcode = "0x%02X" % op["opcode"] if op.get("opcode") is not None else "-"
-        payload = ", ".join(op["wire"]) if op.get("wire") else ("-" if op.get("opcode") is not None else "none")
+        if op.get("record"):
+            payload = "record, %d fields (TLV)" % len(record_rows(doc, op))
+        elif op.get("wire"):
+            payload = ", ".join(op["wire"])
+        else:
+            payload = "-" if op.get("opcode") is not None else "none"
         out.append(
             "| `%s` | %s | %s | %s | `%s` | %s | %s |\n"
             % (
@@ -803,10 +1649,41 @@ def gen_markdown(doc):
     out.append("\n## Notes\n\n")
     for op in doc["ops"]:
         out.append("- **`%s`** - %s\n" % (op["name"], op["doc"]))
-    out.append("\n## Field types\n\n| type | bytes | signed |\n|---|---|---|\n")
+    out.append("\n## Field types\n\n| type | bytes | signed | self-describing |\n|---|---|---|---|\n")
     for name, spec in doc["field_types"].items():
-        out.append("| `%s` | %d | %s |\n" % (name, spec["bytes"], "yes" if spec["signed"] else "no"))
+        out.append("| `%s` | %d | %s | %s |\n"
+                   % (name, spec["bytes"], "yes" if spec["signed"] else "no",
+                      "yes" if spec.get("variable") else "no"))
+    if record_ops(doc):
+        out.append(
+            "\n## Records\n\n"
+            "A `kind: \"state\"` extension op may carry a RECORD instead of fixed\n"
+            "fields: its payload is repeated `(id u8, width u8, value[width])`,\n"
+            "little-endian, field by field, never a struct cast. The record's extent\n"
+            "IS the flagged extension walk's u8 payload length, so it carries no\n"
+            "inner length byte and there is NO GLOBAL VERSION BYTE: a reader SKIPS\n"
+            "an `id` it does not know by that `id`'s declared width, which is what\n"
+            "makes a field appended later non-breaking. A width of `-` below is a\n"
+            "self-describing field: the wire's width byte is the value's byte length.\n"
+        )
+        for op in record_ops(doc):
+            out.append("\n### `%s` (0x%02X)\n\n| id | name | type | wire width |\n|---|---|---|---|\n"
+                       % (op["name"], op["opcode"]))
+            for row in record_rows(doc, op):
+                width = "-" if row["variable"] else str(row["width"])
+                out.append("| %d | `%s` | `%s` | %s |\n"
+                           % (row["id"], row["name"], row["type"], width))
     return "".join(out)
+
+
+def _unexpected(outdir, label):
+    """Files in a generated directory that GENERATORS does not produce."""
+    try:
+        present = sorted(os.listdir(outdir))
+    except FileNotFoundError:
+        return []
+    return [os.path.join(label, name) + " (not generated)" for name in present
+            if name not in GENERATORS]
 
 
 GENERATORS = {
@@ -819,6 +1696,7 @@ GENERATORS = {
     # layout, and one emit function per wire op.
     "ops_wire.h": gen_wire_header,
     "ops_layout.inc": gen_layout_inc,
+    "ops_core.inc": gen_core_inc,
     "ops_emit.h": gen_emit_header,
     "ops_emit.c": gen_emit_source,
 }
@@ -833,7 +1711,11 @@ def main():
     args = parser.parse_args()
 
     doc = load()
-    os.makedirs(OUTDIR, exist_ok=True)
+    # A --check must not touch the tree it is checking: creating the directory
+    # is a write, and a check that writes can turn a missing-artefact failure
+    # into a silent pass on the next run.
+    if not args.check:
+        os.makedirs(OUTDIR, exist_ok=True)
     with open(TABLE, "rb") as handle:
         table_bytes = handle.read()
 
@@ -870,6 +1752,16 @@ def main():
         if mirror is not None:
             put(os.path.join(mirror, "ops", "generated", filename), data,
                 os.path.join(os.path.basename(mirror), "ops", "generated", filename))
+
+    # --check compares the KEYS it knows about, so an artefact dropped from
+    # GENERATORS (or a stray file committed beside them) would pass silently:
+    # the committed copy stays, nothing regenerates it, and no row notices.
+    # Enumerate the directory instead of trusting the dict to be complete.
+    if args.check:
+        stale.extend(_unexpected(OUTDIR, "ops/generated"))
+        if mirror is not None:
+            stale.extend(_unexpected(os.path.join(mirror, "ops", "generated"),
+                                     os.path.join(os.path.basename(mirror), "ops", "generated")))
 
     # The only copy verified here is the explicit --mirror of this authority.
     # A consumer checkout is not named by this repository; the old

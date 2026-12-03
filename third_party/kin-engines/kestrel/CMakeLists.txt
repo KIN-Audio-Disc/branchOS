@@ -65,6 +65,19 @@ if(KESTREL_BUILD_TESTS)
   target_link_libraries(kestrel-hit-tests PRIVATE kestrel)
   add_test(NAME pointer-resolution COMMAND kestrel-hit-tests)
 
+  # README.md promises both checks in CI; a check that can skip is not a check.
+  # REQUIRED makes a missing interpreter a configure failure, and each command
+  # fails the named CTest row on drift or a corrupt table.
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME genviews-check
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/genviews/genviews.py --check
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME genviews-selftest
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/genviews/genviews.py --selftest
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
   # "Freestanding, integer-only, allocation-free: no float, no heap, no RNG, no
   # clock" (README.md, kin-engines AGENTS.md §2) is a *link* fact, so this gate
   # inspects the archive the build just produced: every undefined symbol must be

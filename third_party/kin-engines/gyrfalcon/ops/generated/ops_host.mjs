@@ -2,7 +2,7 @@
 // Regenerate: python3 tools/genops/genops.py
 
 /** Op descriptors, generated from ops/ops.json. */
-export const WIRE_VERSION = 2;
+export const WIRE_VERSION = 4;
 export const WASM_MODULE = 'player';
 
 export const OPS = [
@@ -12,8 +12,6 @@ export const OPS = [
   {"name": "round_rect", "opcode": 3, "kind": "draw", "wasm": "fill_rounded_rect", "sig": "(iiiiii)", "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 colour", "u8 radius"]},
   {"name": "circle", "opcode": 4, "kind": "draw", "wasm": "circle", "sig": "(iiii)", "wire": ["i16 cx", "i16 cy", "u16 r", "u16 colour"]},
   {"name": "line", "opcode": 5, "kind": "draw", "wasm": "line", "sig": "(iiiiii)", "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "u8 width", "u16 colour"]},
-  {"name": "text", "opcode": 6, "kind": "draw", "wasm": "text", "sig": "(iiiii*~)", "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u16 colour", "u8 len", "blob utf8"]},
-  {"name": "blit", "opcode": 7, "kind": "draw", "wasm": "blit", "sig": "(iiiiii)", "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 res", "u8 alpha"]},
   {"name": "triangle", "opcode": 8, "kind": "draw", "wasm": "triangle", "sig": "(iiiiiii)", "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "i16 x2", "i16 y2", "u16 colour"]},
   {"name": "gradient_linear", "opcode": 9, "kind": "draw", "wasm": "linear_gradient", "sig": "(iiiii*~)", "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "u8 count", "u8 reserved", "stops stops"]},
   {"name": "gradient_radial", "opcode": 10, "kind": "draw", "wasm": "radial_gradient", "sig": "(iiii*~)", "wire": ["i16 cx", "i16 cy", "u16 r", "u8 count", "u8 reserved", "stops stops"]},
@@ -35,8 +33,6 @@ export const OPS = [
   {"name": "polygon", "opcode": 78, "kind": "draw", "wasm": "polygon", "sig": "(i*~)", "wire": ["u8 count", "blob verts"]},
   {"name": "curve", "opcode": 79, "kind": "draw", "wasm": "curve", "sig": "(iiii*~)", "wire": ["u8 kind", "u8 closed", "u8 tol", "u8 count", "blob pts"]},
   {"name": "pen_alpha", "opcode": 80, "kind": "state", "wasm": "pen_alpha", "sig": "(i)", "wire": ["u8 alpha"]},
-  {"name": "pen_rect", "opcode": 81, "kind": "draw", "wasm": "pen_rect", "sig": "(iiii)", "wire": ["i16 x", "i16 y", "u16 w", "u16 h"]},
-  {"name": "pen_disc", "opcode": 82, "kind": "draw", "wasm": "pen_disc", "sig": "(iii)", "wire": ["i16 cx", "i16 cy", "u16 r"]},
   {"name": "pen_rgb888", "opcode": 83, "kind": "state", "wasm": "pen_rgb888", "sig": "(iiii)", "wire": ["u8 which", "u8 r", "u8 g", "u8 b"]},
   {"name": "res_declare", "opcode": 128, "kind": "resource", "wasm": "resource_register", "sig": "(iiii*)", "wire": ["u16 res", "u8 kind", "u8 lod", "u16 w", "u16 h", "u8 fmt", "u32 bytes"]},
   {"name": "res_chunk", "opcode": 129, "kind": "resource", "wasm": null, "sig": null, "wire": ["u16 res", "u32 offset", "u16 n", "blob data"]},
@@ -45,15 +41,15 @@ export const OPS = [
   {"name": "font_face", "opcode": 132, "kind": "resource", "wasm": null, "sig": null, "wire": ["u8 font", "u8 flags", "u16 weight", "u8 fallback", "u8 n", "blob name"]},
   {"name": "input_desc", "opcode": 192, "kind": "input", "wasm": null, "sig": null, "wire": ["u8 encoders", "u8 buttons", "u8 flags", "u16 encoder_resolution"]},
   {"name": "input_state", "opcode": 193, "kind": "input", "wasm": null, "sig": null, "wire": ["u8 enc", "i16 position", "u8 pressed_mask", "u8 last_btn_seq"]},
-  {"name": "text_angle", "opcode": 194, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u16 colour", "i16 angle_bam16", "u8 n", "blob utf8"]},
-  {"name": "text_styled", "opcode": 195, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u8 align", "u8 slot", "u16 colour", "u8 len", "blob utf8"]},
   {"name": "palette_set", "opcode": 196, "kind": "state", "wasm": null, "sig": null, "wire": ["u8 r0", "u8 g0", "u8 b0", "u8 r1", "u8 g1", "u8 b1", "u8 r2", "u8 g2", "u8 b2"]},
   {"name": "line_rgba", "opcode": 197, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "rect_outline_rgba", "opcode": 198, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u8 t", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "point_rgba", "opcode": 199, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "coverage_blit", "opcode": 200, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 stride", "u16 n", "u8 r", "u8 g", "u8 b", "u8 a", "blob cov"]},
-  {"name": "sprite", "opcode": 201, "kind": "draw", "wasm": null, "sig": null, "wire": ["u16 res", "i16 x", "i16 y", "u16 w", "u16 h", "u16 angle", "u8 flags", "u8 dither", "u8 alpha"]},
-  {"name": "image", "opcode": 202, "kind": "draw", "wasm": null, "sig": null, "wire": ["u16 res", "i16 x", "i16 y", "u16 w", "u16 h", "u8 flags", "u8 dither", "u8 alpha"]},
+  {"name": "image", "opcode": 202, "kind": "draw", "wasm": null, "sig": null, "wire": ["u16 res", "i16 x", "i16 y", "u16 w", "u16 h", "u16 angle", "u8 flags", "u8 dither", "u8 alpha"]},
+  {"name": "text_run", "opcode": 204, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u16 colour", "i16 angle_bam16", "u8 align", "u8 slot", "u8 n", "blob utf8"]},
+  {"name": "state_core", "opcode": 201, "kind": "state", "wasm": null, "sig": null, "wire": [], "record": [{"id": 1, "name": "screen", "type": "u8", "width": 1}, {"id": 2, "name": "playing", "type": "u8", "width": 1}, {"id": 3, "name": "selection", "type": "i16", "width": 2}, {"id": 4, "name": "media_pos", "type": "u32", "width": 4}, {"id": 5, "name": "media_dur", "type": "i32", "width": 4}, {"id": 6, "name": "seek", "type": "u8", "width": 1}, {"id": 7, "name": "scrub", "type": "u8", "width": 1}, {"id": 8, "name": "volume", "type": "u8", "width": 1}, {"id": 9, "name": "queue_index", "type": "i16", "width": 2}, {"id": 10, "name": "queue_count", "type": "u16", "width": 2}, {"id": 11, "name": "repeat", "type": "u8", "width": 1}, {"id": 12, "name": "pack_status", "type": "u8", "width": 1}, {"id": 13, "name": "pack_count", "type": "u16", "width": 2}, {"id": 14, "name": "cover_id", "type": "u16", "width": 2}, {"id": 15, "name": "reason", "type": "u8", "width": 1}]},
+  {"name": "state_host", "opcode": 203, "kind": "state", "wasm": null, "sig": null, "wire": [], "record": [{"id": 64, "name": "fg", "type": "u32", "width": 4}, {"id": 65, "name": "bg", "type": "u32", "width": 4}, {"id": 66, "name": "accent", "type": "u32", "width": 4}, {"id": 67, "name": "layers", "type": "u32", "width": 4}, {"id": 68, "name": "label", "type": "str8", "width": 0}, {"id": 69, "name": "cover", "type": "u32", "width": 4}]},
   {"name": "log_i32", "opcode": null, "kind": "debug", "wasm": "log_i32", "sig": "(i)", "wire": []},
 ];
 
@@ -68,4 +64,135 @@ export function fixedPayloadSize(op) {
     total += sizes[kind];
   }
   return total;
+}
+
+/** TLV record layouts, generated from ops/ops.json. */
+export const RECORDS = {
+  state_core: [
+    { id: 1, name: 'screen', type: 'u8', width: 1 },
+    { id: 2, name: 'playing', type: 'u8', width: 1 },
+    { id: 3, name: 'selection', type: 'i16', width: 2 },
+    { id: 4, name: 'media_pos', type: 'u32', width: 4 },
+    { id: 5, name: 'media_dur', type: 'i32', width: 4 },
+    { id: 6, name: 'seek', type: 'u8', width: 1 },
+    { id: 7, name: 'scrub', type: 'u8', width: 1 },
+    { id: 8, name: 'volume', type: 'u8', width: 1 },
+    { id: 9, name: 'queue_index', type: 'i16', width: 2 },
+    { id: 10, name: 'queue_count', type: 'u16', width: 2 },
+    { id: 11, name: 'repeat', type: 'u8', width: 1 },
+    { id: 12, name: 'pack_status', type: 'u8', width: 1 },
+    { id: 13, name: 'pack_count', type: 'u16', width: 2 },
+    { id: 14, name: 'cover_id', type: 'u16', width: 2 },
+    { id: 15, name: 'reason', type: 'u8', width: 1 },
+  ],
+  state_host: [
+    { id: 64, name: 'fg', type: 'u32', width: 4 },
+    { id: 65, name: 'bg', type: 'u32', width: 4 },
+    { id: 66, name: 'accent', type: 'u32', width: 4 },
+    { id: 67, name: 'layers', type: 'u32', width: 4 },
+    { id: 68, name: 'label', type: 'str8', width: 0 },
+    { id: 69, name: 'cover', type: 'u32', width: 4 },
+  ],
+};
+
+/**
+ * One record's declared field row by id, or null when the record does not
+ * declare it: a reader SKIPS an unknown id by its width instead of guessing.
+ */
+export function recordField(name, id) {
+  const fields = RECORDS[name];
+  if (!fields) return null;
+  for (const f of fields) if (f.id === id) return f;
+  return null;
+}
+
+/** The bytes one field contributes as its value (no id, no width byte). */
+function recordValue(field, value) {
+  const out = new Uint8Array(field.width === 0 ? 0 : field.width);
+  switch (field.type) {
+    case 'u8':
+      out[0] = value & 0xff;
+      return out;
+    case 'u16':
+    case 'i16':
+      out[0] = value & 0xff;
+      out[1] = (value >> 8) & 0xff;
+      return out;
+    case 'u32':
+    case 'i32':
+      out[0] = value & 0xff;
+      out[1] = (value >> 8) & 0xff;
+      out[2] = (value >> 16) & 0xff;
+      out[3] = (value >> 24) & 0xff;
+      return out;
+    case 'str8':
+      /* The width byte IS the byte length, so the value is exactly those
+       * bytes: a string arrives UTF-8 encoded, never truncated. */
+      return new TextEncoder().encode(String(value));
+    default:
+      throw new Error(`recordValue: unknown field type ${field.type}`);
+  }
+}
+
+/**
+ * Encode one record from generated code, so a host never types an id:
+ * repeated (id u8, width u8, value[width]). Values are named by the table's
+ * field names; a name the record does not declare is REFUSED rather than
+ * silently dropped, exactly as the C encoder refuses an undeclared id.
+ */
+export function encodeRecord(name, values) {
+  const fields = RECORDS[name];
+  if (!fields) throw new Error(`encodeRecord: no record named ${name}`);
+  const parts = [];
+  let total = 0;
+  for (const field of fields) {
+    const value = values[field.name];
+    if (value === undefined || value === null) continue;
+    const body = recordValue(field, value);
+    if (body.length > 255) {
+      throw new Error(`encodeRecord: ${name}.${field.name} is longer than the wire's u8 width`);
+    }
+    const part = new Uint8Array(2 + body.length);
+    part[0] = field.id;
+    part[1] = body.length;
+    part.set(body, 2);
+    parts.push(part);
+    total += part.length;
+  }
+  for (const key of Object.keys(values)) {
+    if (values[key] === undefined || values[key] === null) continue;
+    if (!fields.some((f) => f.name === key)) {
+      throw new Error(`encodeRecord: ${name} has no field '${key}'`);
+    }
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/**
+ * Walk a record's bytes: declared fields by name, unknown ids kept apart, and
+ * `end` — the record's extent, which is the frame's u8 length byte.
+ */
+export function decodeRecord(name, bytes) {
+  const fields = RECORDS[name];
+  if (!fields) throw new Error(`decodeRecord: no record named ${name}`);
+  const known = {};
+  const unknown = [];
+  let at = 0;
+  while (at < bytes.length) {
+    if (bytes.length - at < 2) throw new Error(`decodeRecord: ${name} ends inside a field header`);
+    const id = bytes[at];
+    const width = bytes[at + 1];
+    if (bytes.length - at - 2 < width) throw new Error(`decodeRecord: ${name} ends inside field ${id}`);
+    const value = bytes.subarray(at + 2, at + 2 + width);
+    const field = recordField(name, id);
+    if (field) known[field.name] = value; else unknown.push({ id, width, value });
+    at += 2 + width;
+  }
+  return { fields: known, unknown, end: at };
 }

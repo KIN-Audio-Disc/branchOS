@@ -1,4 +1,4 @@
-/* kdp_frame.h — the KDP v2 frame writer, decoder and dialect refusals.
+/* kdp_frame.h — the KDP v3 frame writer, decoder and dialect refusals.
  *
  * KDP v0.0.1 owns the op table (ops/ops.json) and the framing; gyrfalcon owns
  * every pixel verb. This header is protocol only: a decoder calls back with
@@ -22,9 +22,15 @@
  * CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, no reflection, no final xor)
  * covers all payload bytes after the header, including generated length
  * bytes, up to but excluding END_FRAME. Known answer for "123456789": 0x29B1.
- * The header is outside it, so a flipped flag cannot be detected by CRC: a
- * flagged frame whose extension bytes cannot be table-validated is refused
- * by name, and a flag-blind older decoder refuses every flagged frame by
+ *
+ * ── THE HEADER IS INSIDE THE CRC WHEN THE DIALECT FLAG IS SET ───────────
+ * The flag picks the walk, and the two walks disagree about where every
+ * extension field starts. A flag outside the CRC therefore lets one flipped
+ * header bit re-parse a frame that already passed its CRC into a different
+ * picture: same bytes, same CRC, different geometry. So a flagged frame's CRC
+ * covers the 6-byte header too (KDP_CRC_OFFSET). A flag-clear frame keeps the
+ * historical payload-only range, which is why no frame ever produced changes
+ * a byte. A flag-blind older decoder still refuses every flagged frame by
  * name instead of guessing a walk.
  */
 #ifndef KDP_FRAME_H
@@ -34,8 +40,13 @@
 #include <stdint.h>
 
 #include "kdp_version.h"
+/* The wire version is DERIVED, never restated: genops emits it from ops.json into
+ * ops/generated/ops_wire.h, which is the same table every other artefact comes
+ * from. A hand-written copy here is how v3 survived a v4 bump in the first
+ * place. */
+#include "ops_wire.h"
 
-#define KDP_WIRE_VERSION       2U
+#define KDP_WIRE_VERSION       GFX_WIRE_VERSION
 #define KDP_WIRE_HEADER_BYTES  6U
 #define KDP_FRAME_MIN_BYTES    9U /* header + END_FRAME opcode + CRC */
 
@@ -56,6 +67,13 @@ enum {
  * emitted op. */
 #define KDP_OP_END_FRAME       0x00U
 
+/* Where a frame's CRC starts. The dialect flag decides the walk, so a flagged
+ * frame's CRC must cover the header that declares it; a flag-clear frame keeps
+ * the payload-only range every frame in the field was written with. Both the
+ * writer and the decoder call this, so they cannot disagree. */
+#define KDP_CRC_OFFSET(flags)                                            \
+  (((flags) & KDP_FLAG_EXTENSIONS) != 0U ? 0U : (size_t)KDP_WIRE_HEADER_BYTES)
+
 typedef enum {
   KDP_FRAME_OK = 0,
   KDP_FRAME_BAD_ARG,
@@ -68,7 +86,8 @@ typedef enum {
   KDP_FRAME_BAD_CRC,
   KDP_FRAME_EXT_LENGTH_MISMATCH,
   KDP_FRAME_EXT_UNVALIDATABLE,
-  KDP_FRAME_EXT_TOO_LONG
+  KDP_FRAME_EXT_TOO_LONG,
+  KDP_FRAME_CHUNKED_UNSUPPORTED
 } kdp_frame_status;
 
 /* Stable refusal names, for logs and for named-refusal gates. */
@@ -95,7 +114,11 @@ typedef struct {
 kdp_frame_status kdp_frame_begin(kdp_frame_writer *writer, uint8_t *buf,
                                  size_t cap, uint8_t frame_seq, uint8_t flags);
 
-/* Transport chunk fields are carried by the header but not owned by it. */
+/* The header carries transport chunk fields, but NO decoder reassembles them:
+ * a frame is one complete picture or it is refused. A declared split is
+ * `KDP_FRAME_CHUNKED_UNSUPPORTED` by name on both sides, because the
+ * alternative — drawing whatever arrived — paints a truncated scene and calls
+ * it a frame. The default a writer begins with is chunk 0 of 1. */
 kdp_frame_status kdp_frame_set_chunk(kdp_frame_writer *writer,
                                      uint8_t chunk_index, uint8_t chunk_count);
 
@@ -103,7 +126,16 @@ kdp_frame_status kdp_frame_set_chunk(kdp_frame_writer *writer,
  * opcode and without an extension length). The length byte, when the dialect
  * needs one, comes from the generated layout row in ops/generated/ops_layout.inc;
  * a caller cannot supply it. The payload size is checked against that row, so
- * a field-order drift cannot produce a frame the decoder misreads. */
+ * a field-order drift cannot produce a frame the decoder misreads.
+ *
+ * A RECORD op (state_core 0xC9, state_host 0xCB) is the one row whose payload
+ * size is not a constant: its bytes are a TLV record, its extent is the record
+ * itself, and that extent is what the extension length byte carries. Build the
+ * bytes with the generated walk (gfx_record_begin_state_core +
+ * gfx_record_put_*, gfx_record_len) and pass them here with a flagged writer;
+ * the rows are checked by the same walk, so a truncated record is refused here
+ * rather than on arrival, and a record in a flag-clear frame is refused because
+ * that walk has no length byte to give it an extent. */
 kdp_frame_status kdp_frame_append(kdp_frame_writer *writer, uint8_t opcode,
                                   const uint8_t *payload, size_t payload_len);
 
@@ -154,7 +186,11 @@ kdp_frame_result kdp_frame_decode(const uint8_t *frame, size_t len,
 const char *kdp_frame_flag_blind(const uint8_t *frame, size_t len);
 
 /* Table-derived payload size for one op, from the generated layout row.
- * Returns SIZE_MAX for an unknown opcode or a truncated variable payload. */
+ * Returns SIZE_MAX for an unknown opcode or a truncated variable payload.
+ * A RECORD op (state_core 0xC9, state_host 0xCB) has no length field inside
+ * its payload, so pass its extent in `available`: the answer is that extent
+ * when the bytes are a whole (id, width, value[width]) walk and SIZE_MAX when
+ * they are not. */
 size_t kdp_op_payload_size(uint8_t opcode, const uint8_t *payload,
                            size_t available);
 

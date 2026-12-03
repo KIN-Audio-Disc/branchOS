@@ -9,8 +9,6 @@
 #define GFX_OP_ROUND_RECT            0x03U
 #define GFX_OP_CIRCLE                0x04U
 #define GFX_OP_LINE                  0x05U
-#define GFX_OP_TEXT                  0x06U
-#define GFX_OP_BLIT                  0x07U
 #define GFX_OP_TRIANGLE              0x08U
 #define GFX_OP_GRADIENT_LINEAR       0x09U
 #define GFX_OP_GRADIENT_RADIAL       0x0AU
@@ -32,8 +30,6 @@
 #define GFX_OP_POLYGON               0x4EU
 #define GFX_OP_CURVE                 0x4FU
 #define GFX_OP_PEN_ALPHA             0x50U
-#define GFX_OP_PEN_RECT              0x51U
-#define GFX_OP_PEN_DISC              0x52U
 #define GFX_OP_PEN_RGB888            0x53U
 #define GFX_OP_RES_DECLARE           0x80U
 #define GFX_OP_RES_CHUNK             0x81U
@@ -42,15 +38,15 @@
 #define GFX_OP_FONT_FACE             0x84U
 #define GFX_OP_INPUT_DESC            0xC0U
 #define GFX_OP_INPUT_STATE           0xC1U
-#define GFX_OP_TEXT_ANGLE            0xC2U
-#define GFX_OP_TEXT_STYLED           0xC3U
 #define GFX_OP_PALETTE_SET           0xC4U
 #define GFX_OP_LINE_RGBA             0xC5U
 #define GFX_OP_RECT_OUTLINE_RGBA     0xC6U
 #define GFX_OP_POINT_RGBA            0xC7U
 #define GFX_OP_COVERAGE_BLIT         0xC8U
-#define GFX_OP_SPRITE                0xC9U
 #define GFX_OP_IMAGE                 0xCAU
+#define GFX_OP_TEXT_RUN              0xCCU
+#define GFX_OP_STATE_CORE            0xC9U
+#define GFX_OP_STATE_HOST            0xCBU
 
 /* GFX_OP_ROW(name, ident, opcode, kind, wasm, sig, engine)
  * wasm/sig/engine are NULL when the op has no such surface. */
@@ -60,8 +56,6 @@ GFX_OP_ROW(fill_rect, GFX_OP_FILL_RECT, 0x02U, draw, "fill_rect", "(iiiii)", "c_
 GFX_OP_ROW(round_rect, GFX_OP_ROUND_RECT, 0x03U, draw, "fill_rounded_rect", "(iiiiii)", "c_round_rect")
 GFX_OP_ROW(circle, GFX_OP_CIRCLE, 0x04U, draw, "circle", "(iiii)", "c_disc")
 GFX_OP_ROW(line, GFX_OP_LINE, 0x05U, draw, "line", "(iiiiii)", "c_line")
-GFX_OP_ROW(text, GFX_OP_TEXT, 0x06U, draw, "text", "(iiiii*~)", "c_text")
-GFX_OP_ROW(blit, GFX_OP_BLIT, 0x07U, draw, "blit", "(iiiiii)", "gfx_res_draw_image")
 GFX_OP_ROW(triangle, GFX_OP_TRIANGLE, 0x08U, draw, "triangle", "(iiiiiii)", "c_triangle")
 GFX_OP_ROW(gradient_linear, GFX_OP_GRADIENT_LINEAR, 0x09U, draw, "linear_gradient", "(iiiii*~)", NULL)
 GFX_OP_ROW(gradient_radial, GFX_OP_GRADIENT_RADIAL, 0x0AU, draw, "radial_gradient", "(iiii*~)", NULL)
@@ -83,8 +77,6 @@ GFX_OP_ROW(ellipse, GFX_OP_ELLIPSE, 0x4DU, draw, "ellipse", "(iiii)", "c_ellipse
 GFX_OP_ROW(polygon, GFX_OP_POLYGON, 0x4EU, draw, "polygon", "(i*~)", "c_polygon")
 GFX_OP_ROW(curve, GFX_OP_CURVE, 0x4FU, draw, "curve", "(iiii*~)", "c_curve")
 GFX_OP_ROW(pen_alpha, GFX_OP_PEN_ALPHA, 0x50U, state, "pen_alpha", "(i)", "c_pen_set_alpha")
-GFX_OP_ROW(pen_rect, GFX_OP_PEN_RECT, 0x51U, draw, "pen_rect", "(iiii)", "c_rect")
-GFX_OP_ROW(pen_disc, GFX_OP_PEN_DISC, 0x52U, draw, "pen_disc", "(iii)", "c_disc")
 GFX_OP_ROW(pen_rgb888, GFX_OP_PEN_RGB888, 0x53U, state, "pen_rgb888", "(iiii)", "c_pen_set_rgb888")
 GFX_OP_ROW(res_declare, GFX_OP_RES_DECLARE, 0x80U, resource, "resource_register", "(iiii*)", NULL)
 GFX_OP_ROW(res_chunk, GFX_OP_RES_CHUNK, 0x81U, resource, NULL, NULL, NULL)
@@ -93,15 +85,15 @@ GFX_OP_ROW(res_evict, GFX_OP_RES_EVICT, 0x83U, resource, NULL, NULL, NULL)
 GFX_OP_ROW(font_face, GFX_OP_FONT_FACE, 0x84U, resource, NULL, NULL, NULL)
 GFX_OP_ROW(input_desc, GFX_OP_INPUT_DESC, 0xC0U, input, NULL, NULL, NULL)
 GFX_OP_ROW(input_state, GFX_OP_INPUT_STATE, 0xC1U, input, NULL, NULL, NULL)
-GFX_OP_ROW(text_angle, GFX_OP_TEXT_ANGLE, 0xC2U, draw, NULL, NULL, NULL)
-GFX_OP_ROW(text_styled, GFX_OP_TEXT_STYLED, 0xC3U, draw, NULL, NULL, "c_text")
 GFX_OP_ROW(palette_set, GFX_OP_PALETTE_SET, 0xC4U, state, NULL, NULL, NULL)
 GFX_OP_ROW(line_rgba, GFX_OP_LINE_RGBA, 0xC5U, draw, NULL, NULL, "c_line")
 GFX_OP_ROW(rect_outline_rgba, GFX_OP_RECT_OUTLINE_RGBA, 0xC6U, draw, NULL, NULL, "c_rect_outline")
 GFX_OP_ROW(point_rgba, GFX_OP_POINT_RGBA, 0xC7U, draw, NULL, NULL, "c_point")
 GFX_OP_ROW(coverage_blit, GFX_OP_COVERAGE_BLIT, 0xC8U, draw, NULL, NULL, "c_blit_a8")
-GFX_OP_ROW(sprite, GFX_OP_SPRITE, 0xC9U, draw, NULL, NULL, "gfx_res_draw_sprite")
 GFX_OP_ROW(image, GFX_OP_IMAGE, 0xCAU, draw, NULL, NULL, "gfx_res_draw_image_scaled")
+GFX_OP_ROW(text_run, GFX_OP_TEXT_RUN, 0xCCU, draw, NULL, NULL, NULL)
+GFX_OP_ROW(state_core, GFX_OP_STATE_CORE, 0xC9U, state, NULL, NULL, NULL)
+GFX_OP_ROW(state_host, GFX_OP_STATE_HOST, 0xCBU, state, NULL, NULL, NULL)
 GFX_OP_ROW(log_i32, GFX_OP_LOG_I32, 0xFFU, debug, "log_i32", "(i)", NULL)
 
 /* Wire field schema. GFX_FIELD_ROW(op, type, name, bytes, signed) */
@@ -128,19 +120,6 @@ GFX_FIELD_ROW(line, i16, x1, 2U, 1U)
 GFX_FIELD_ROW(line, i16, y1, 2U, 1U)
 GFX_FIELD_ROW(line, u8, width, 1U, 0U)
 GFX_FIELD_ROW(line, u16, colour, 2U, 0U)
-GFX_FIELD_ROW(text, i16, x, 2U, 1U)
-GFX_FIELD_ROW(text, i16, y, 2U, 1U)
-GFX_FIELD_ROW(text, u8, font, 1U, 0U)
-GFX_FIELD_ROW(text, u8, size, 1U, 0U)
-GFX_FIELD_ROW(text, u16, colour, 2U, 0U)
-GFX_FIELD_ROW(text, u8, len, 1U, 0U)
-GFX_FIELD_ROW(text, blob, utf8, 0U, 0U)
-GFX_FIELD_ROW(blit, i16, x, 2U, 1U)
-GFX_FIELD_ROW(blit, i16, y, 2U, 1U)
-GFX_FIELD_ROW(blit, u16, w, 2U, 0U)
-GFX_FIELD_ROW(blit, u16, h, 2U, 0U)
-GFX_FIELD_ROW(blit, u16, res, 2U, 0U)
-GFX_FIELD_ROW(blit, u8, alpha, 1U, 0U)
 GFX_FIELD_ROW(triangle, i16, x0, 2U, 1U)
 GFX_FIELD_ROW(triangle, i16, y0, 2U, 1U)
 GFX_FIELD_ROW(triangle, i16, x1, 2U, 1U)
@@ -204,13 +183,6 @@ GFX_FIELD_ROW(curve, u8, tol, 1U, 0U)
 GFX_FIELD_ROW(curve, u8, count, 1U, 0U)
 GFX_FIELD_ROW(curve, blob, pts, 0U, 0U)
 GFX_FIELD_ROW(pen_alpha, u8, alpha, 1U, 0U)
-GFX_FIELD_ROW(pen_rect, i16, x, 2U, 1U)
-GFX_FIELD_ROW(pen_rect, i16, y, 2U, 1U)
-GFX_FIELD_ROW(pen_rect, u16, w, 2U, 0U)
-GFX_FIELD_ROW(pen_rect, u16, h, 2U, 0U)
-GFX_FIELD_ROW(pen_disc, i16, cx, 2U, 1U)
-GFX_FIELD_ROW(pen_disc, i16, cy, 2U, 1U)
-GFX_FIELD_ROW(pen_disc, u16, r, 2U, 0U)
 GFX_FIELD_ROW(pen_rgb888, u8, which, 1U, 0U)
 GFX_FIELD_ROW(pen_rgb888, u8, r, 1U, 0U)
 GFX_FIELD_ROW(pen_rgb888, u8, g, 1U, 0U)
@@ -243,23 +215,6 @@ GFX_FIELD_ROW(input_state, u8, enc, 1U, 0U)
 GFX_FIELD_ROW(input_state, i16, position, 2U, 1U)
 GFX_FIELD_ROW(input_state, u8, pressed_mask, 1U, 0U)
 GFX_FIELD_ROW(input_state, u8, last_btn_seq, 1U, 0U)
-GFX_FIELD_ROW(text_angle, i16, x, 2U, 1U)
-GFX_FIELD_ROW(text_angle, i16, y, 2U, 1U)
-GFX_FIELD_ROW(text_angle, u8, font, 1U, 0U)
-GFX_FIELD_ROW(text_angle, u8, size, 1U, 0U)
-GFX_FIELD_ROW(text_angle, u16, colour, 2U, 0U)
-GFX_FIELD_ROW(text_angle, i16, angle_bam16, 2U, 1U)
-GFX_FIELD_ROW(text_angle, u8, n, 1U, 0U)
-GFX_FIELD_ROW(text_angle, blob, utf8, 0U, 0U)
-GFX_FIELD_ROW(text_styled, i16, x, 2U, 1U)
-GFX_FIELD_ROW(text_styled, i16, y, 2U, 1U)
-GFX_FIELD_ROW(text_styled, u8, font, 1U, 0U)
-GFX_FIELD_ROW(text_styled, u8, size, 1U, 0U)
-GFX_FIELD_ROW(text_styled, u8, align, 1U, 0U)
-GFX_FIELD_ROW(text_styled, u8, slot, 1U, 0U)
-GFX_FIELD_ROW(text_styled, u16, colour, 2U, 0U)
-GFX_FIELD_ROW(text_styled, u8, len, 1U, 0U)
-GFX_FIELD_ROW(text_styled, blob, utf8, 0U, 0U)
 GFX_FIELD_ROW(palette_set, u8, r0, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, g0, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, b0, 1U, 0U)
@@ -303,21 +258,51 @@ GFX_FIELD_ROW(coverage_blit, u8, g, 1U, 0U)
 GFX_FIELD_ROW(coverage_blit, u8, b, 1U, 0U)
 GFX_FIELD_ROW(coverage_blit, u8, a, 1U, 0U)
 GFX_FIELD_ROW(coverage_blit, blob, cov, 0U, 0U)
-GFX_FIELD_ROW(sprite, u16, res, 2U, 0U)
-GFX_FIELD_ROW(sprite, i16, x, 2U, 1U)
-GFX_FIELD_ROW(sprite, i16, y, 2U, 1U)
-GFX_FIELD_ROW(sprite, u16, w, 2U, 0U)
-GFX_FIELD_ROW(sprite, u16, h, 2U, 0U)
-GFX_FIELD_ROW(sprite, u16, angle, 2U, 0U)
-GFX_FIELD_ROW(sprite, u8, flags, 1U, 0U)
-GFX_FIELD_ROW(sprite, u8, dither, 1U, 0U)
-GFX_FIELD_ROW(sprite, u8, alpha, 1U, 0U)
 GFX_FIELD_ROW(image, u16, res, 2U, 0U)
 GFX_FIELD_ROW(image, i16, x, 2U, 1U)
 GFX_FIELD_ROW(image, i16, y, 2U, 1U)
 GFX_FIELD_ROW(image, u16, w, 2U, 0U)
 GFX_FIELD_ROW(image, u16, h, 2U, 0U)
+GFX_FIELD_ROW(image, u16, angle, 2U, 0U)
 GFX_FIELD_ROW(image, u8, flags, 1U, 0U)
 GFX_FIELD_ROW(image, u8, dither, 1U, 0U)
 GFX_FIELD_ROW(image, u8, alpha, 1U, 0U)
+GFX_FIELD_ROW(text_run, i16, x, 2U, 1U)
+GFX_FIELD_ROW(text_run, i16, y, 2U, 1U)
+GFX_FIELD_ROW(text_run, u8, font, 1U, 0U)
+GFX_FIELD_ROW(text_run, u8, size, 1U, 0U)
+GFX_FIELD_ROW(text_run, u16, colour, 2U, 0U)
+GFX_FIELD_ROW(text_run, i16, angle_bam16, 2U, 1U)
+GFX_FIELD_ROW(text_run, u8, align, 1U, 0U)
+GFX_FIELD_ROW(text_run, u8, slot, 1U, 0U)
+GFX_FIELD_ROW(text_run, u8, n, 1U, 0U)
+GFX_FIELD_ROW(text_run, blob, utf8, 0U, 0U)
+GFX_FIELD_ROW(state_core, none, -, 0U, 0U)
+GFX_FIELD_ROW(state_host, none, -, 0U, 0U)
+
+/* TLV record schema, for a consumer that binds state generically.
+ * GFX_RECORD_ROW(op, id, name, type, bytes, self_describing)
+ * bytes is 0U when self_describing is 1: that field's wire width byte IS
+ * its byte length, so nothing about it is fixed. */
+GFX_RECORD_ROW(state_core, 1U, "screen", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 2U, "playing", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 3U, "selection", i16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 4U, "media_pos", u32, 4U, 0U)
+GFX_RECORD_ROW(state_core, 5U, "media_dur", i32, 4U, 0U)
+GFX_RECORD_ROW(state_core, 6U, "seek", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 7U, "scrub", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 8U, "volume", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 9U, "queue_index", i16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 10U, "queue_count", u16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 11U, "repeat", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 12U, "pack_status", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 13U, "pack_count", u16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 14U, "cover_id", u16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 15U, "reason", u8, 1U, 0U)
+GFX_RECORD_ROW(state_host, 64U, "fg", u32, 4U, 0U)
+GFX_RECORD_ROW(state_host, 65U, "bg", u32, 4U, 0U)
+GFX_RECORD_ROW(state_host, 66U, "accent", u32, 4U, 0U)
+GFX_RECORD_ROW(state_host, 67U, "layers", u32, 4U, 0U)
+GFX_RECORD_ROW(state_host, 68U, "label", str8, 0U, 1U)
+GFX_RECORD_ROW(state_host, 69U, "cover", u32, 4U, 0U)
 

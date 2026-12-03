@@ -380,7 +380,7 @@ static int emit_every_primitive(gfx_op_writer *w) {
   ok += (gfx_emit_line(w, 12, 200, 226, 24, 1, C_RED) == GFX_OP_OK);
   ok += (gfx_emit_triangle(w, 30, 30, 210, 50, 110, 200, C_RED) == GFX_OP_OK);
   ok += (gfx_emit_ellipse(w, 60, 190, 30, 18) == GFX_OP_OK);
-  ok += (gfx_emit_text(w, 20, 220, 0, 1, C_WHITE, 2, text) == GFX_OP_OK);
+  ok += (gfx_emit_text_run(w, 20, 220, 0, 1, C_WHITE, 0, 0u, 255u, 2, text) == GFX_OP_OK);
   ok += (gfx_emit_cd_disc(w, 190, 70, 24, 0, 0, 8, 0, 7) == GFX_OP_OK);
   ok += (gfx_emit_polygon(w, 4, blob) == GFX_OP_OK);
   ok += (emit_curve(w, 0, 0) == GFX_OP_OK);
@@ -875,7 +875,7 @@ static const char *const g_extent_name[EP_COUNT] = {
     "text",      "cd_disc",    "ring",   "arc"};
 static const uint8_t g_extent_opcode[EP_COUNT] = {
     GFX_OP_FILL_RECT, GFX_OP_ROUND_RECT, GFX_OP_CIRCLE, GFX_OP_ELLIPSE,
-    GFX_OP_TEXT,     GFX_OP_CD_DISC,    GFX_OP_RING,   GFX_OP_ARC};
+    GFX_OP_TEXT_RUN,     GFX_OP_CD_DISC,    GFX_OP_RING,   GFX_OP_ARC};
 
 static int emit_extent_op(gfx_op_writer *w, int which) {
   static const uint8_t text[] = "xf";
@@ -889,7 +889,7 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
   case EP_ELLIPSE:
     return gfx_emit_ellipse(w, 120, 120, 30, 20);
   case EP_TEXT:
-    return gfx_emit_text(w, 60, 60, 0, 1, C_WHITE, 2, text);
+    return gfx_emit_text_run(w, 60, 60, 0, 1, C_WHITE, 0, 0u, 255u, 2, text);
   case EP_CD_DISC:
     return gfx_emit_cd_disc(w, 120, 120, 26, 0, 0, 8, 0, 7);
   case EP_RING:

@@ -38,55 +38,6 @@ static const kdp_op_layout *find_layout(uint8_t opcode) {
   return NULL;
 }
 
-/* Table payload bytes, given the bytes AFTER the opcode (and, for a known
- * extension under the flagged walk, AFTER its length byte). */
-static size_t layout_payload_size(const kdp_op_layout *layout,
-                                  const uint8_t *payload, size_t available) {
-  size_t total;
-
-  if (layout == NULL || payload == NULL) {
-    return SIZE_MAX;
-  }
-  total = (size_t)layout->fixed;
-  if (available < total) {
-    return SIZE_MAX;
-  }
-  switch (layout->blob) {
-  case GFX_BLOB_NONE:
-    break;
-  case GFX_BLOB_LEN8:
-    if ((size_t)layout->len_off >= total) {
-      return SIZE_MAX;
-    }
-    total += (size_t)payload[layout->len_off] * (size_t)layout->unit;
-    break;
-  case GFX_BLOB_LEN16: {
-    size_t need = (size_t)layout->len_off + 2U;
-    if (need > total) {
-      return SIZE_MAX;
-    }
-    total += (size_t)((uint16_t)payload[layout->len_off] |
-                      (uint16_t)((uint16_t)payload[layout->len_off + 1U] << 8)) *
-             (size_t)layout->unit;
-    break;
-  }
-  case GFX_BLOB_CONST:
-    total += (size_t)layout->unit;
-    break;
-  default:
-    return SIZE_MAX;
-  }
-  if (total > available) {
-    return SIZE_MAX;
-  }
-  return total;
-}
-
-size_t kdp_op_payload_size(uint8_t opcode, const uint8_t *payload,
-                           size_t available) {
-  return layout_payload_size(find_layout(opcode), payload, available);
-}
-
 const char *kdp_frame_status_name(kdp_frame_status status) {
   switch (status) {
   case KDP_FRAME_OK:                   return "KDP_FRAME_OK";
@@ -101,29 +52,12 @@ const char *kdp_frame_status_name(kdp_frame_status status) {
   case KDP_FRAME_EXT_LENGTH_MISMATCH:  return "KDP_FRAME_EXT_LENGTH_MISMATCH";
   case KDP_FRAME_EXT_UNVALIDATABLE:    return "KDP_FRAME_EXT_UNVALIDATABLE";
   case KDP_FRAME_EXT_TOO_LONG:         return "KDP_FRAME_EXT_TOO_LONG";
+  case KDP_FRAME_CHUNKED_UNSUPPORTED:  return "KDP_FRAME_CHUNKED_UNSUPPORTED";
   default:                             return "KDP_FRAME_UNKNOWN_STATUS";
   }
 }
 
 /* ---- CRC ---------------------------------------------------------------- */
-
-uint16_t kdp_crc16(const uint8_t *bytes, size_t count) {
-  uint16_t crc = 0xFFFFU;
-  size_t i;
-  int bit;
-
-  for (i = 0U; i < count; ++i) {
-    crc ^= (uint16_t)((uint16_t)bytes[i] << 8);
-    for (bit = 0; bit < 8; ++bit) {
-      if ((crc & 0x8000U) != 0U) {
-        crc = (uint16_t)((uint16_t)(crc << 1) ^ 0x1021U);
-      } else {
-        crc = (uint16_t)(crc << 1);
-      }
-    }
-  }
-  return crc;
-}
 
 static void put_u16(uint8_t *dst, uint16_t v) {
   dst[0] = (uint8_t)(v & 0xFFU);
@@ -139,6 +73,26 @@ static void copy_bytes(uint8_t *dst, const uint8_t *src, size_t count) {
   for (i = 0U; i < count; ++i) {
     dst[i] = src[i];
   }
+}
+
+/* The payload arithmetic and the CRC are GENERATED, not written here: both
+ * engines compile ops_core.inc so the decoder's idea of an op's size and the
+ * executor's cannot drift apart. Only the names differ. */
+#define OPS_LAYOUT_T kdp_op_layout
+#define OPS_PAYLOAD_FN kdp_layout_payload_size
+#define OPS_PAYLOAD_LINKAGE static
+#define OPS_CRC_FN kdp_crc16
+#define OPS_GET_U16 get_u16
+#include "ops_core.inc"
+#undef OPS_LAYOUT_T
+#undef OPS_PAYLOAD_FN
+#undef OPS_PAYLOAD_LINKAGE
+#undef OPS_CRC_FN
+#undef OPS_GET_U16
+
+size_t kdp_op_payload_size(uint8_t opcode, const uint8_t *payload,
+                           size_t available) {
+  return kdp_layout_payload_size(find_layout(opcode), payload, available);
 }
 
 /* ---- Writer ------------------------------------------------------------- */
@@ -190,6 +144,12 @@ kdp_frame_status kdp_frame_set_chunk(kdp_frame_writer *writer,
       chunk_count == 0U || chunk_index >= chunk_count) {
     return KDP_FRAME_BAD_ARG;
   }
+  /* Nothing reassembles a split frame, so a writer that asks for one is asking
+   * for a picture no decoder will draw. Refuse at the producer rather than
+   * emit a frame whose fragments are each refused on arrival. */
+  if (chunk_count != 1U || chunk_index != 0U) {
+    return KDP_FRAME_CHUNKED_UNSUPPORTED;
+  }
   writer->buf[KDP_HDR_CHUNK_INDEX] = chunk_index;
   writer->buf[KDP_HDR_CHUNK_COUNT] = chunk_count;
   return KDP_FRAME_OK;
@@ -213,12 +173,18 @@ kdp_frame_status kdp_frame_append(kdp_frame_writer *writer, uint8_t opcode,
      * way onto the wire for them, and only in the extension dialect. */
     return KDP_FRAME_BAD_ARG;
   }
-  expected = layout_payload_size(layout, payload, payload_len);
+  expected = kdp_layout_payload_size(layout, payload, payload_len);
   if (expected != payload_len) {
     return KDP_FRAME_BAD_ARG;
   }
   flagged_ext = ((writer->flags & KDP_FLAG_EXTENSIONS) != 0U &&
                  opcode >= (uint8_t)KDP_EXT_MIN_OPCODE);
+  if (layout->blob == GFX_BLOB_TLV && !flagged_ext) {
+    /* A record's extent is the flag-set walk's u8 length byte. Without that
+     * byte the frame carries bytes no decoder can size, so the producer is
+     * refused HERE rather than having its frame refused on arrival. */
+    return KDP_FRAME_BAD_ARG;
+  }
   if (flagged_ext && payload_len > 255U) {
     /* The generated u8 length cannot express it; refuse the op whole. */
     return KDP_FRAME_EXT_TOO_LONG;
@@ -275,8 +241,8 @@ kdp_frame_status kdp_frame_end(kdp_frame_writer *writer) {
     return KDP_FRAME_FULL;
   }
   writer->ops--; /* framing, not content */
-  payload_len = (writer->len - 3U) - (size_t)KDP_WIRE_HEADER_BYTES;
-  crc = kdp_crc16(writer->buf + KDP_WIRE_HEADER_BYTES, payload_len);
+  payload_len = (writer->len - 3U) - KDP_CRC_OFFSET(writer->flags);
+  crc = kdp_crc16(writer->buf + KDP_CRC_OFFSET(writer->flags), payload_len);
   p[0] = (uint8_t)KDP_OP_END_FRAME;
   put_u16(p + 1U, crc);
   writer->open = 0;
@@ -332,6 +298,15 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
     result.offset = (size_t)KDP_HDR_FLAGS;
     return result;
   }
+  /* Chunk fields are declared in the header and reassembled by nothing. A frame
+   * that claims to be one part of several is refused by name before a byte is
+   * walked, because drawing a fragment is the failure mode this prevents. */
+  if (frame[KDP_HDR_CHUNK_COUNT] != 1U || frame[KDP_HDR_CHUNK_INDEX] != 0U) {
+    result.status = KDP_FRAME_CHUNKED_UNSUPPORTED;
+    result.reason = "KDP_FRAME_CHUNKED_UNSUPPORTED";
+    result.offset = (size_t)KDP_HDR_CHUNK_INDEX;
+    return result;
+  }
 
   offset = (size_t)KDP_WIRE_HEADER_BYTES;
   while (offset < len) {
@@ -374,9 +349,31 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
       n = frame[offset + 1U];
       result.ext_ops++;
       if (layout != NULL) {
-        expected = layout_payload_size(layout, frame + offset + 2U,
-                                       len - offset - 2U);
+        /* A TLV RECORD (state_core 0xC9, state_host 0xCB) carries no length
+         * field inside its payload: the u8 length byte IS its extent, so that
+         * byte is the bound the walk is given. It has to be proved inside the
+         * frame FIRST — for the other blob kinds the `available` argument below
+         * is what bounds the read, and a record has no such argument — so a
+         * frame that ends inside a record is refused before a byte past its end
+         * is touched. The walk then answers that same extent when the bytes are
+         * a whole (id, width, value[width]) sequence, so a record that ends
+         * inside a field header or inside a value is MALFORMED by name rather
+         * than silently shortened. */
+        if (layout->blob == GFX_BLOB_TLV && len - offset - 2U < (size_t)n) {
+          result.status = KDP_FRAME_MALFORMED;
+          result.reason = "KDP_EXT_RECORD_TRUNCATED";
+          return result;
+        }
+        size_t bound = (layout->blob == GFX_BLOB_TLV)
+                           ? (size_t)n
+                           : len - offset - 2U;
+        expected = kdp_layout_payload_size(layout, frame + offset + 2U, bound);
         if (expected == SIZE_MAX) {
+          if (layout->blob == GFX_BLOB_TLV) {
+            result.status = KDP_FRAME_MALFORMED;
+            result.reason = "KDP_EXT_RECORD_MALFORMED";
+            return result;
+          }
           result.status = KDP_FRAME_EXT_UNVALIDATABLE;
           result.reason = "KDP_EXT_LENGTH_UNVALIDATABLE";
           return result;
@@ -411,7 +408,15 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
         result.reason = "KDP_UNKNOWN_CORE_OPCODE";
         return result;
       }
-      expected = layout_payload_size(layout, frame + offset + 1U,
+      if (layout->blob == GFX_BLOB_TLV) {
+        /* A record's extent is the flag-set walk's u8 length byte, and this
+         * walk has none. Deriving one from the bytes that follow would swallow
+         * the rest of the frame, so the op is MALFORMED here. */
+        result.status = KDP_FRAME_MALFORMED;
+        result.reason = "KDP_EXT_RECORD_WITHOUT_LENGTH";
+        return result;
+      }
+      expected = kdp_layout_payload_size(layout, frame + offset + 1U,
                                      len - offset - 1U);
       if (expected == SIZE_MAX) {
         result.status = KDP_FRAME_MALFORMED;
@@ -438,8 +443,8 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
     return result;
   }
   if (get_u16(frame + frame_end + 1U) !=
-      kdp_crc16(frame + KDP_WIRE_HEADER_BYTES,
-                frame_end - (size_t)KDP_WIRE_HEADER_BYTES)) {
+      kdp_crc16(frame + KDP_CRC_OFFSET(flags),
+                frame_end - KDP_CRC_OFFSET(flags))) {
     result.status = KDP_FRAME_BAD_CRC;
     result.reason = "KDP_FRAME_BAD_CRC";
     result.opcode = (uint8_t)KDP_OP_END_FRAME;

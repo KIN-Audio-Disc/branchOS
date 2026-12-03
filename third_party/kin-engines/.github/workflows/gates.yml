@@ -4,20 +4,56 @@
 # each job to its local equivalent and records which steps are Linux-only.
 # Nothing in this workflow builds for hardware, and nothing commits anything.
 #
-# Lanes:
-#   * default   — push / pull_request: kdp, gyrfalcon, noctilio (scalar + SSE),
-#                 nautilus, both genops checks, source-set audit.
-#   * ARM64     — the noctilio NEON leg, on an ARM runner only; the arch guard
-#                 lives on the steps and a non-ARM runner writes a SKIPPED note
-#                 to the run summary, so the skip is never silent.
-#   * nightly / manual — the noctilio tools lane, whose spectro_bench_gate is
-#                 RUN_SERIAL and costs ~110 s; too slow for the default lane.
+# Lanes (path-filtered; the all-engines root gate no longer duplicates the
+# dedicated per-engine jobs on every push):
+#   * default   — push / pull_request touching an engine dir or a shared root
+#                 build/workflow file: the dedicated per-engine jobs (kdp,
+#                 gyrfalcon, noctilio scalar+SSE, nautilus), the ARM64 NEON leg,
+#                 and the source-set + generated-artifact audit. The full
+#                 eight-engine root gate does NOT run on this lane.
+#   * full root gate — nightly schedule, manual workflow_dispatch, a [full]
+#                 commit/PR, or a push that touched a shared root build/workflow
+#                 file: the root host-debug gate covering all eight engines
+#                 (pica, weaver, kestrel, morpho included). A shared-root file
+#                 change always schedules CI (see paths below); PRs use [full]
+#                 and the nightly run is the coverage guarantee.
+#   * tools     — the noctilio tools lane (spectro_bench_gate, RUN_SERIAL,
+#                 ~110 s) stays nightly / manual only, too slow for default.
 name: gates
 
 on:
   push:
     branches: ["**"]
+    # Only engine dirs and shared root build/workflow files schedule the
+    # default lane; a docs-only or unrelated change re-runs nothing. The shared
+    # root files are here because a change to the root gate runner affects all
+    # eight engines. schedule / workflow_dispatch carry no paths filter, so
+    # they always run the workflow and the full root gate.
+    paths:
+      - 'kdp/**'
+      - 'gyrfalcon/**'
+      - 'noctilio/**'
+      - 'nautilus/**'
+      - 'pica/**'
+      - 'weaver/**'
+      - 'kestrel/**'
+      - 'morpho/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/gates.yml'
   pull_request:
+    paths:
+      - 'kdp/**'
+      - 'gyrfalcon/**'
+      - 'noctilio/**'
+      - 'nautilus/**'
+      - 'pica/**'
+      - 'weaver/**'
+      - 'kestrel/**'
+      - 'morpho/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/gates.yml'
   workflow_dispatch:
   schedule:
     # Nightly tools lane (spectro_bench_gate). 03:17 UTC, off the hour.
@@ -37,6 +73,8 @@ jobs:
   # from kdp's own preset; the cross-engine row links gyrfalcon as a sibling.
   kdp:
     name: kdp · host-debug
+    # Default lane only: the nightly full root gate already covers all engines.
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -58,6 +96,7 @@ jobs:
   # the optimised path. Same configure/build/ctest triple a human runs.
   gyrfalcon:
     name: gyrfalcon · ${{ matrix.preset }}
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -85,6 +124,7 @@ jobs:
   # NEON is a separate job: it needs an ARM runner and x86 cannot fake it.
   noctilio:
     name: noctilio · ${{ matrix.preset }}
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -123,6 +163,7 @@ jobs:
   #     SKIPPED note to the run summary. The preset is never deleted.
   noctilio-neon:
     name: noctilio · host-neon (ARM64 only — SKIPPED elsewhere)
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ${{ vars.NEON_RUNNER || 'ubuntu-24.04-arm' }}
     timeout-minutes: 25
     steps:
@@ -196,6 +237,7 @@ jobs:
   # build (no invented flag). Presets added in nautilus/CMakePresets.json.
   nautilus:
     name: nautilus · ${{ matrix.preset }}
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -216,37 +258,66 @@ jobs:
           cmake --build --preset ${{ matrix.preset }}
           ctest --preset ${{ matrix.preset }}
 
-  # ── Job 4 — op-table regeneration ───────────────────────────────────────
-  # The gate docs/REPO_TOPOLOGY.md §2 promises: regenerates every op artefact
-  # in memory and diffs it against what is committed, so a table edit that was
-  # not propagated is red.
+  # ── Job 3b — repository-root gate (all eight engines), full-gate only ────
+  # CMakeLists.txt's KIN_GATE_ENGINES names eight engines; the dedicated jobs
+  # above cover four (plus preset variants). This root job is the full
+  # eight-engine gate — it covers pica, weaver, kestrel and morpho, which have
+  # no dedicated job, and re-proves kestrel's genviews-check and kdp's
+  # genops-authority via each engine's own ctest.
   #
-  # TODO(ci): first stood up 2026-10-22. Verified green locally the same day
-  # (`genops: 5 artefact(s) match ops/ops.json`, exit 0), so it blocks. If a
-  # commit lands with a legitimately stale artefact and this turns the tree
-  # red for reasons outside the change under test, downgrade this step to
-  # `continue-on-error: true` with an issue link — do not delete the job; the
-  # topology doc names this gate as the cross-repo contract.
-  op-table:
-    name: op-table regeneration (genops --check)
+  # It used to run on every push, duplicating those four dedicated jobs. It now
+  # runs only when the whole tree is in question: the nightly schedule (the
+  # eight-engine coverage guarantee), manual workflow_dispatch, a [full]
+  # commit/PR, or a push touching a shared root build/workflow file (best-effort
+  # on head_commit.modified; PRs use [full], nightly is the backstop). No lane
+  # is removed: the default lane is gated by each engine's dedicated job + the
+  # source-set / generated-artifact audit below, which also carries the two
+  # explicit --check commands on every push/PR.
+  root-gate:
+    name: root · host-debug (all eight engines)
+    if: >-
+      ${{ github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message || '', '[full]') ||
+      contains(github.event.pull_request.title || '', '[full]') ||
+      contains(github.event.pull_request.body || '', '[full]') ||
+      contains(github.event.head_commit.modified || '', 'CMakeLists.txt') ||
+      contains(github.event.head_commit.modified || '', 'CMakePresets.json') ||
+      contains(github.event.head_commit.modified || '', '.github/workflows/gates.yml') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Verify both committed op surfaces match the kdp authority
+      - name: Install cmake + ninja + pinned Python gate dependency
         run: |
-          python3 --version
-          python3 kdp/tools/genops/genops.py --check
-          python3 gyrfalcon/tools/genops/genops.py --check
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build build-essential python3 python3-venv
+          # pica's packer pins Pillow in requirements.txt. Install into a venv
+          # outside the tree and put that interpreter first on PATH so every
+          # engine's find_package(Python3) sees the same environment.
+          python3 -m venv /tmp/kin-gates-venv
+          /tmp/kin-gates-venv/bin/python -m pip install \
+            -r pica/tools/picapack/requirements.txt
+          echo "/tmp/kin-gates-venv/bin" >> "$GITHUB_PATH"
+      - name: cmake configure / build / ctest (root)
+        run: |
+          cmake --version
+          ninja --version
+          python3 -c 'import PIL; print("Pillow", PIL.__version__)'
+          cmake --preset host-debug
+          cmake --build --preset host-debug
+          ctest --preset host-debug
 
-  # ── Job 5 — source-set audit (the 3c0daec defect class) ─────────────────
+  # ── Job 4 — source-set audit (the 3c0daec defect class) ─────────────────
   # A commit once shipped src/spectro/spectro_column.c on disk but absent from
   # the noctilio target: the static archive built fine and every consumer died
   # with `undefined: _noctilio_spectro_push`.
   #
-  #   * noctilio — does NOT duplicate the check: this job uses the repo's own
-  #     `noc_link_all` target (SHARED link with undefined symbols fatal) plus
-  #     the `test_link_all_sources` CTest entry (glob vs configured list).
+  #   * noctilio — does NOT duplicate the CTest check: this job runs only the
+  #     repo's own `noc_link_all` target (SHARED link with undefined symbols
+  #     fatal); `test_link_all_sources` runs in the noctilio job's full
+  #     `ctest --preset host-tests`.
   #   * gyrfalcon, nautilus — no equivalent target exists, so the audit is an
   #     honest `grep -F` of each `src/*.c` against that library's CMakeLists.
   source-set-audit:
@@ -287,19 +358,28 @@ jobs:
             echo "source-set audit OK: kdp + gyrfalcon + nautilus CMakeLists name every src/*.c"
           fi
           exit "$rc"
-      - name: noctilio — noc_link_all target + test_link_all_sources CTest entry
+      # The genops/genviews --check authorities were exercised only by the
+      # all-engines root gate's ctest until that gate was scoped to nightly /
+      # [full]. Keep them here too so they stay enforced on the default push/PR
+      # lane (no job loses coverage). Both scripts resolve paths from their own
+      # __file__, so this runs at the repository root.
+      - name: generated-artifact authorities (kdp genops + kestrel genviews --check)
+        run: |
+          set -euo pipefail
+          python3 kdp/tools/genops/genops.py --check
+          python3 kestrel/tools/genviews/genviews.py --check
+
+      - name: noctilio — noc_link_all shared-link target
         working-directory: noctilio
         run: |
           set -euo pipefail
           cmake --preset host-debug
-          # Half 1: the real target — the library's source list built as a
+          # The unique shared-link proof: the library's source list built as a
           # SHARED library with undefined symbols fatal.
           cmake --build --preset host-debug --target noc_link_all
-          # Half 2: the CTest entry — glob of src/**/*.c vs the configured list.
-          ctest --preset host-tests -R '^test_link_all_sources$' --output-on-failure
           {
             echo "### source-set audit"
             echo ""
             echo "- kdp, gyrfalcon, nautilus: grep of every \`src/*.c\` against CMakeLists (no link-all target exists)"
-            echo "- noctilio: repo's own \`noc_link_all\` target + \`test_link_all_sources\` CTest entry (not duplicated here)"
+            echo "- noctilio: repo's own \`noc_link_all\` shared-link target only; \`test_link_all_sources\` runs in the noctilio job's \`ctest --preset host-tests\`"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

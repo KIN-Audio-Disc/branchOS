@@ -3,7 +3,7 @@
  * Provenance: everything outside the LOCAL ADDITIONS markers is the pinned
  * kin-engines guest ABI header kdp/ops/generated/ops_abi.h,
  * copied verbatim from third_party/kin-engines/ at commit
- * 4dd16874220f69153b321d5873c56fdedda2ccb4 (third_party/PINS.json).
+ * f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4 (third_party/PINS.json).
  *
  * The hand-written block inside the markers comes from
  * platform/wasm/player_api.local.inc: this template's additions to the
@@ -38,10 +38,6 @@ void player_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint3
 
 PLAYER_IMPORT("player", "log_i32")
 void player_log_i32(int32_t value);
-
-PLAYER_IMPORT("player", "blit")
-void player_blit(int32_t x, int32_t y, int32_t width, int32_t height, int32_t resource_id,
-                 int32_t alpha);
 
 /*
  * Resource streaming (KDP RES_DECLARE/CHUNK/COMMIT). `lods` points at

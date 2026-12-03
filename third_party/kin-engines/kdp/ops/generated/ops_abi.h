@@ -18,10 +18,6 @@ void player_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint3
 PLAYER_IMPORT("player", "log_i32")
 void player_log_i32(int32_t value);
 
-PLAYER_IMPORT("player", "blit")
-void player_blit(int32_t x, int32_t y, int32_t width, int32_t height, int32_t resource_id,
-                 int32_t alpha);
-
 /*
  * Resource streaming (KDP RES_DECLARE/CHUNK/COMMIT). `lods` points at
  * `lod_count` descriptors, LOD 0 first; each descriptor's payload lives in

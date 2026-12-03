@@ -43,52 +43,20 @@ const gfx_op_layout *gfx_op_layout_find(uint8_t opcode) {
   return NULL;
 }
 
-size_t gfx_op_payload_size(const gfx_op_layout *layout, const uint8_t *payload,
-                           size_t available) {
-  size_t total;
-
-  if (layout == NULL || payload == NULL) {
-    return SIZE_MAX;
-  }
-  total = (size_t)layout->fixed;
-  if (available < total) {
-    /* The fixed part itself is truncated: the length field (if any) may not
-     * even be present, so there is nothing safe to read. */
-    return SIZE_MAX;
-  }
-
-  switch (layout->blob) {
-  case GFX_BLOB_NONE:
-    break;
-  case GFX_BLOB_LEN8:
-    if ((size_t)layout->len_off >= total) {
-      return SIZE_MAX;
-    }
-    total += (size_t)payload[layout->len_off] * (size_t)layout->unit;
-    break;
-  case GFX_BLOB_LEN16: {
-    size_t need = (size_t)layout->len_off + 2U;
-    if (need > total) {
-      return SIZE_MAX;
-    }
-    total += (size_t)gfxi_get_u16(payload + layout->len_off) *
-             (size_t)layout->unit;
-    break;
-  }
-  case GFX_BLOB_CONST:
-    total += (size_t)layout->unit;
-    break;
-  default:
-    /* A blob kind the generator never emits: treat as malformed rather than
-     * guess a length, because a guess desynchronises the rest of the frame. */
-    return SIZE_MAX;
-  }
-
-  if (total > available) {
-    return SIZE_MAX;
-  }
-  return total;
-}
+/* The payload arithmetic and the CRC are GENERATED, not written here: both
+ * engines compile ops_core.inc so the executor's idea of an op's size and the
+ * reference decoder's cannot drift apart. Only the names differ. */
+#define OPS_LAYOUT_T gfx_op_layout
+#define OPS_PAYLOAD_FN gfx_op_payload_size
+#define OPS_PAYLOAD_LINKAGE
+#define OPS_CRC_FN gfx_crc16
+#define OPS_GET_U16 gfxi_get_u16
+#include "ops_core.inc"
+#undef OPS_LAYOUT_T
+#undef OPS_PAYLOAD_FN
+#undef OPS_PAYLOAD_LINKAGE
+#undef OPS_CRC_FN
+#undef OPS_GET_U16
 
 /* ---- Byte-wise little-endian field IO ----------------------------------- */
 
@@ -129,23 +97,6 @@ int32_t gfxi_get_i32(const uint8_t *src) { return (int32_t)gfxi_get_u32(src); }
 
 /* ---- CRC ---------------------------------------------------------------- */
 
-uint16_t gfx_crc16(const uint8_t *bytes, size_t count) {
-  uint16_t crc = 0xFFFFU;
-  size_t i;
-  int bit;
-
-  for (i = 0U; i < count; ++i) {
-    crc ^= (uint16_t)((uint16_t)bytes[i] << 8);
-    for (bit = 0; bit < 8; ++bit) {
-      if ((crc & 0x8000U) != 0U) {
-        crc = (uint16_t)((uint16_t)(crc << 1) ^ 0x1021U);
-      } else {
-        crc = (uint16_t)(crc << 1);
-      }
-    }
-  }
-  return crc;
-}
 
 /* ---- Wire colour -------------------------------------------------------- */
 
@@ -204,6 +155,10 @@ int gfx_op_set_chunk(gfx_op_writer *writer, uint8_t chunk_index,
       chunk_count == 0U || chunk_index >= chunk_count) {
     return GFX_OP_BAD_ARG;
   }
+  /* Nothing reassembles a split frame, so only the default is expressible. */
+  if (chunk_count != 1U || chunk_index != 0U) {
+    return GFX_OP_BAD_ARG;
+  }
   writer->buf[GFX_WIRE_HDR_CHUNK_INDEX] = chunk_index;
   writer->buf[GFX_WIRE_HDR_CHUNK_COUNT] = chunk_count;
   return GFX_OP_OK;
@@ -249,8 +204,15 @@ int gfx_op_end(gfx_op_writer *writer) {
   /* END_FRAME is framing, not content: `ops` counts what a renderer draws. */
   writer->ops--;
 
-  payload_len = (writer->len - 3U) - (size_t)GFX_WIRE_HEADER_BYTES;
-  crc = gfx_crc16(writer->buf + GFX_WIRE_HEADER_BYTES, payload_len);
+  /* The CRC covers what the frame DECLARES, read back from its own header, so
+   * this writer cannot disagree with the executor about the range even if a
+   * later caller learns to open a flagged frame. `gfx_op_begin` writes flags 0
+   * today, which is the historical payload-only range. */
+  {
+    size_t crc_at = GFX_CRC_OFFSET(writer->buf[GFX_WIRE_HDR_FLAGS]);
+    payload_len = (writer->len - 3U) - crc_at;
+    crc = gfx_crc16(writer->buf + crc_at, payload_len);
+  }
 
   p[0] = (uint8_t)GFX_OP_END_FRAME;
   gfxi_put_u16(p + 1U, crc);

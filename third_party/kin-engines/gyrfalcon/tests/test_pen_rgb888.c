@@ -29,10 +29,17 @@
  *     classified supported with a NULL reason, and it writes no pixel.
  *
  *  2. THE PROPERTY: every registry token survives 8-bit -> wire -> engine ->
- *     paint EXACTLY, on BOTH halves of the pen — the fill (pen_rect, pen_disc,
- *     ellipse) and the stroke (ring, arc) — proved in the WORK BUFFER, not by
- *     reading a field back. The accent (80,140,255) is the case that fails on
- *     every path except this one.
+ *     paint EXACTLY, on BOTH halves of the pen — the fill (ellipse) and the
+ *     stroke (ring, arc) — proved in the WORK BUFFER, not by reading a field
+ *     back. The accent (80,140,255) is the case that fails on every path except
+ *     this one. THE PROBE CHANGED IN WIRE v4, and it HAD to: `pen_rect` (81)
+ *     and `pen_disc` (82) were retired into `fill_rect` (2) and `circle` (4),
+ *     which carry their own wire colour, so pen_paint now takes that word's
+ *     RGB and only the ALPHA from the pen — an 8-bit fill token can no longer
+ *     reach a rect or a disc. `ellipse` (77) is the op that reads the pen's
+ *     FILL colour, so it is the only correct probe for this property. Using
+ *     fill_rect here would have made the gate compare a 565 word against
+ *     itself and pass while proving nothing.
  *
  *  3. THE LEGACY PATH IS UNCHANGED, deliberately lossy: a frame that sets the
  *     pen through `fill`/`stroke` (u16 RGB565) still paints
@@ -125,9 +132,9 @@ static void test_wire_row(void) {
   const gfx_op_layout *layout = gfx_op_layout_find((uint8_t)GFX_OP_PEN_RGB888);
 
   CHECK((unsigned)GFX_OP_PEN_RGB888 == 83U,
-        "pen_rgb888 is wire opcode 83: the next free number after pen_disc "
-        "(82), so this is purely additive and no existing opcode or payload "
-        "width moved");
+        "pen_rgb888 is wire opcode 83, the number it kept from v3: wire v4 "
+        "retired pen_disc (82) but did not re-number anything, so 83 is still "
+        "where the op was and its payload width did not move");
   CHECK(layout != NULL, "the generated layout table carries the pen_rgb888 row");
   CHECK((unsigned)GFX_OP_PEN_RGB888_PAYLOAD == 4U,
         "the payload is four u8 — which + r + g + b — and nothing else: a "
@@ -146,8 +153,12 @@ static void test_wire_row(void) {
 
 /* ---- 2. THE PROPERTY: every registry token survives, on both halves --- */
 
-/* A fill frame: clear, the 8-bit fill ink through the wire, then the three
- * fill-driven shapes this build paints. The probe pixel is inside the rect. */
+/* A fill frame: clear, the 8-bit fill ink through the wire, then the one
+ * fill-driven shape that reads the pen's COLOUR. `ellipse` is that shape since
+ * wire v4: fill_rect and circle carry their ink on the wire (retired
+ * pen_rect/pen_disc), so they consume the pen's ALPHA only and cannot witness
+ * this property. The probe pixel (60,60) is inside the ellipse's lattice
+ * (dx,dy = -60,-60 -> 7200 <= 100*100) and away from the panel's rim. */
 static void build_fill_frame(gfx_op_writer *w, int index, uint8_t seq) {
   CHECK(gfx_op_begin(w, g_frame, FRAME_CAP, seq) == GFX_OP_OK,
         "the fill frame opens");
@@ -157,10 +168,9 @@ static void build_fill_frame(gfx_op_writer *w, int index, uint8_t seq) {
                             (int32_t)k_registry[index].g,
                             (int32_t)k_registry[index].b) == GFX_OP_OK,
         "pen_rgb888(fill, token) emitted");
-  CHECK(gfx_emit_pen_rect(w, 40, 40, 160, 160) == GFX_OP_OK,
-        "the probe pen_rect emitted");
-  CHECK(gfx_emit_pen_disc(w, 120, 120, 40) == GFX_OP_OK, "pen_disc emitted");
-  CHECK(gfx_emit_ellipse(w, 120, 120, 20, 20) == GFX_OP_OK, "ellipse emitted");
+  CHECK(gfx_emit_ellipse(w, 120, 120, 100, 100) == GFX_OP_OK,
+        "the probe ellipse emitted: it reads the pen's FILL colour, which is "
+        "the property under test");
   CHECK(gfx_op_end(w) == GFX_OP_OK, "the fill frame closes");
 }
 
@@ -273,8 +283,8 @@ static void test_legacy_path_unchanged(void) {
           "the legacy fill frame opens");
     CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
     CHECK(gfx_emit_fill(&w, word) == GFX_OP_OK, "fill(u16) emitted");
-    CHECK(gfx_emit_pen_rect(&w, 40, 40, 160, 160) == GFX_OP_OK,
-          "the probe pen_rect emitted");
+    CHECK(gfx_emit_ellipse(&w, 120, 120, 100, 100) == GFX_OP_OK,
+          "the probe ellipse emitted (the fill-pen shape since wire v4)");
     CHECK(gfx_op_end(&w) == GFX_OP_OK, "the legacy fill frame closes");
     r = gfx_exec_frame(&via_ops, g_frame, gfx_op_frame_len(&w));
     CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
@@ -284,7 +294,7 @@ static void test_legacy_path_unchanged(void) {
      * exactly what this build painted before opcode 83 existed. */
     fresh(&direct, g_work_b);
     c_clear(&direct, gfx_rgb565_to_rgba(C_BACK));
-    c_rect(&direct, 40, 40, 160, 160, lk_cpaint_solid(widened));
+    c_ellipse(&direct, 120, 120, 100, 100, lk_cpaint_solid(widened));
     CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
           "a frame that sets the pen through `fill` is BYTE-IDENTICAL to the "
           "same verb called directly with gfx_rgb565_to_rgba(word): storing "
@@ -427,7 +437,12 @@ static void test_enables_nothing(void) {
         "and it draws NO pixel: an 8-bit colour is not an enable (the frame "
         "equals its own clear)");
 
-  /* The fill half, same claim, through pen_disc. */
+  /* The fill half, same claim, through the op that owns it: `ellipse` is the
+   * fill-pen draw, and it is the ONLY place `no_fill` still gates a draw. Wire
+   * v4 retired pen_disc into `circle`, and `circle` carries its own wire
+   * colour, so it draws after `no_fill` (the gate for those two ops moved to
+   * the producer); `ellipse` reads the pen's fill, so the executor still
+   * refuses it, counted and named. */
   fresh(&c, g_work_b);
   CHECK(gfx_op_begin(&w, g_frame_b, FRAME_CAP, 42U) == GFX_OP_OK,
         "the fill-off frame opens");
@@ -436,12 +451,14 @@ static void test_enables_nothing(void) {
   CHECK(gfx_emit_pen_rgb888(&w, (int32_t)LK_PEN_INK_FILL, 80, 140, 255) ==
             GFX_OP_OK,
         "pen_rgb888(fill) emitted after no_fill");
-  CHECK(gfx_emit_pen_disc(&w, 120, 120, 60) == GFX_OP_OK, "pen_disc emitted");
+  CHECK(gfx_emit_ellipse(&w, 120, 120, 60, 60) == GFX_OP_OK,
+        "the fill-driven ellipse emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the fill-off frame closes");
   r = gfx_exec_frame(&c, g_frame_b, gfx_op_frame_len(&w));
   CHECK(r.status == GFX_EXEC_OK, "the fill-off frame executes");
   CHECK(r.ops_skipped == 1 && r.first_skipped_reason != NULL,
-        "the pen_disc after no_fill + pen_rgb888 is counted and named");
+        "the ellipse after no_fill + pen_rgb888 is counted and named: "
+        "\"no fill pen is set: a fill-driven op draws nothing (no_fill)\"");
   CHECK(hash_of(g_work_b) == clear_only,
         "and it draws no pixel either: the colour waits for its enable, "
         "exactly as no_fill/no_stroke keep the 565 colours");
@@ -467,8 +484,8 @@ static void test_bad_which(void) {
         "the reference frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
   CHECK(gfx_emit_fill(&w, 0xF800U) == GFX_OP_OK, "fill emitted");
-  CHECK(gfx_emit_pen_rect(&w, 40, 40, 160, 160) == GFX_OP_OK,
-        "pen_rect emitted");
+  CHECK(gfx_emit_ellipse(&w, 120, 120, 100, 100) == GFX_OP_OK,
+        "the probe ellipse emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the reference frame closes");
   r = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
@@ -485,8 +502,8 @@ static void test_bad_which(void) {
   CHECK(gfx_emit_pen_rgb888(&w, 2, 80, 140, 255) == GFX_OP_OK,
         "pen_rgb888 with which = 2 emitted (the EMIT succeeds: the refusal is "
         "the executor's, counted and named, never a silent bridge answer)");
-  CHECK(gfx_emit_pen_rect(&w, 40, 40, 160, 160) == GFX_OP_OK,
-        "pen_rect emitted");
+  CHECK(gfx_emit_ellipse(&w, 120, 120, 100, 100) == GFX_OP_OK,
+        "the probe ellipse emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the bad-which frame closes");
   r = gfx_exec_frame(&c, g_frame_b, gfx_op_frame_len(&w));
   CHECK(r.status == GFX_EXEC_OK, "the frame still executes: a bad selector is "
@@ -516,19 +533,19 @@ static void test_push_pop(void) {
   gfx_op_writer w;
   gfx_exec_result r;
 
-  /* plain: black fill, two rects */
+  /* plain: black fill, two discs (the fill-pen probe since wire v4) */
   fresh(&a, g_work_a);
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 60U) == GFX_OP_OK,
         "the plain frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_pen_rect(&w, 20, 20, 60, 60) == GFX_OP_OK, "rect emitted");
-  CHECK(gfx_emit_pen_rect(&w, 160, 160, 60, 60) == GFX_OP_OK, "rect emitted");
+  CHECK(gfx_emit_ellipse(&w, 50, 50, 30, 30) == GFX_OP_OK, "disc emitted");
+  CHECK(gfx_emit_ellipse(&w, 190, 190, 30, 30) == GFX_OP_OK, "disc emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the plain frame closes");
   r = gfx_exec_frame(&a, g_frame, gfx_op_frame_len(&w));
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
         "the plain frame executes and skips nothing");
 
-  /* scoped: push, 8-bit ink, one rect inside, pop, one rect outside */
+  /* scoped: push, 8-bit ink, one disc inside, pop, one disc outside */
   fresh(&b, g_work_b);
   CHECK(gfx_op_begin(&w, g_frame_b, FRAME_CAP, 61U) == GFX_OP_OK,
         "the scoped frame opens");
@@ -537,11 +554,11 @@ static void test_push_pop(void) {
   CHECK(gfx_emit_pen_rgb888(&w, (int32_t)LK_PEN_INK_FILL, 80, 140, 255) ==
             GFX_OP_OK,
         "pen_rgb888 inside the scope emitted");
-  CHECK(gfx_emit_pen_rect(&w, 20, 20, 60, 60) == GFX_OP_OK,
-        "the in-scope rect emitted");
+  CHECK(gfx_emit_ellipse(&w, 50, 50, 30, 30) == GFX_OP_OK,
+        "the in-scope disc emitted");
   CHECK(gfx_emit_pop(&w) == GFX_OP_OK, "pop emitted");
-  CHECK(gfx_emit_pen_rect(&w, 160, 160, 60, 60) == GFX_OP_OK,
-        "the out-of-scope rect emitted");
+  CHECK(gfx_emit_ellipse(&w, 190, 190, 30, 30) == GFX_OP_OK,
+        "the out-of-scope disc emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the scoped frame closes");
   r = gfx_exec_frame(&b, g_frame_b, gfx_op_frame_len(&w));
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
@@ -551,7 +568,7 @@ static void test_push_pop(void) {
   {
     lk_rgba inside = c_get(&b, 40, 40);
     CHECK(rgb_eq(inside, 80, 140, 255),
-          "the in-scope rect paints the 8-bit ink (so the restore below is "
+          "the in-scope disc paints the 8-bit ink (so the restore below is "
           "proved by a scope that really changed something)");
   }
   {
@@ -560,7 +577,7 @@ static void test_push_pop(void) {
     outside = c_get(&b, 180, 180);
     outside_plain = c_get(&a, 180, 180);
     CHECK(rgb_eq(outside, 0, 0, 0),
-          "the out-of-scope rect paints the RESTORED colour (black, the "
+          "the out-of-scope disc paints the RESTORED colour (black, the "
           "c_init default): c_state_pop brought the whole pen back, colour "
           "included — lk_pen holds it, so the verbatim struct copy carries "
           "it");
@@ -593,7 +610,7 @@ static void test_determinism(void) {
         "pen_rgb888(fill) emitted");
   CHECK(gfx_emit_pen_alpha(&w, 128U) == GFX_OP_OK, "pen_alpha emitted");
   CHECK(gfx_emit_ring(&w, 120, 120, 70) == GFX_OP_OK, "ring emitted");
-  CHECK(gfx_emit_pen_rect(&w, 50, 50, 60, 60) == GFX_OP_OK, "pen_rect emitted");
+  CHECK(gfx_emit_ellipse(&w, 80, 80, 30, 30) == GFX_OP_OK, "ellipse emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the determinism frame closes");
   r = gfx_exec_frame(&a, g_frame, gfx_op_frame_len(&w));
   CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,

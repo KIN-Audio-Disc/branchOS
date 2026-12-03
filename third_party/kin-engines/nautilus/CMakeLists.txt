@@ -23,9 +23,9 @@ add_library(nautilus
   src/nt_ring.c
   src/nt_polar.c
   src/nt_polar_i.c
-  src/nt_gesture.c
   src/nt_wheel.c
   src/nt_scroll.c
+  src/nt_motion.c
 )
 # Split include dirs: the build tree keeps the source path (tests and any
 # add_subdirectory consumer), the exported package gets a prefix-relative path
@@ -46,7 +46,7 @@ target_include_directories(nautilus PUBLIC
 
 # nt_polar.c / nt_ring.c call sinf/cosf; a STATIC archive cannot carry libm in
 # its own link step, so the dependency travels with the exported target.
-# nt_gesture.c, nt_wheel.c, nt_polar_i.c and nt_scroll.c are integer-only and
+# nt_wheel.c, nt_polar_i.c and nt_scroll.c are integer-only and
 # need none of it (decisions 9-13, 14, 19 and 20).
 if(UNIX)
   target_link_libraries(nautilus PUBLIC m)

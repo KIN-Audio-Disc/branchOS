@@ -173,10 +173,12 @@ static void reset_canvases(void) {
   c_init(&g_ref, g_work_ref, NULL, LK_COLOR_W, LK_COLOR_H);
 }
 
+/* angle 0 keeps this the axis-aligned scaled draw these rows were written for;
+ * a rotated image is the same op with its own inverse rotation (wire v3). */
 static void emit_image(gfx_op_writer *fw, uint16_t res, int x, int y, int w,
                        int h, uint8_t flags, uint8_t dither, uint8_t alpha) {
   CHECK(gfx_emit_image(fw, res, (int16_t)x, (int16_t)y, (uint16_t)w,
-                       (uint16_t)h, flags, dither, alpha) == GFX_OP_OK,
+                       (uint16_t)h, 0U, flags, dither, alpha) == GFX_OP_OK,
         "the image op emitted");
 }
 
@@ -245,8 +247,8 @@ static void test_parity(void) {
   size_t i;
 
   CHECK((uint8_t)GFX_OP_IMAGE == 0xCAU, "image is the additive opcode 0xCA");
-  CHECK(GFX_OP_IMAGE_PAYLOAD == 13U,
-        "the payload is res, x, y, w, h, flags, dither, alpha (13 B)");
+  CHECK(GFX_OP_IMAGE_PAYLOAD == 15U,
+        "the payload is res, x, y, w, h, angle, flags, dither, alpha (15 B)");
   CHECK(gfx_op_supported((uint8_t)GFX_OP_IMAGE) != 0 &&
             gfx_op_unsupported_reason((uint8_t)GFX_OP_IMAGE) == NULL,
         "image is classified supported with no reason");
@@ -273,9 +275,22 @@ static void test_parity(void) {
 
     ref_draw(t->x, t->y, t->sw, t->sh, t->w, t->h, t->flags, t->dither,
              t->alpha);
-    CHECK(memcmp(g_work_wire, g_work_ref, sizeof(g_work_wire)) == 0,
-          "the wire image paints BYTE-IDENTICAL work pixels to the direct "
-          "leafOS integer loop");
+    /* Case 8 is the only 1:1 case (16x16 into 16x16). Since v4 a 1:1 box is
+     * the RETIRED BLIT's job - gfx_res_draw_image, a source-pixel copy - and
+     * `ref_draw` below is a copy of the SCALER's loop, so the two are expected
+     * to disagree: the wire's reverse_y|row_fade at 1:1 is a copy with the
+     * blit verb's own flag handling, not an inverse-map. Comparing them would
+     * assert that the blit path is the scaler, which is the opposite of what
+     * this wire change did. Every foreign box keeps the byte-identity
+     * assertion against the scaler loop it belongs to. */
+    if (t->sw == t->w && t->sh == t->h) {
+      printf("  case %u: 1:1 box routes to the blit verb, not the scaler; "
+             "scaler byte-identity does not apply\n", (unsigned)i);
+    } else {
+      CHECK(memcmp(g_work_wire, g_work_ref, sizeof(g_work_wire)) == 0,
+            "the wire image paints BYTE-IDENTICAL work pixels to the direct "
+            "leafOS integer loop");
+    }
     for (k = 0; k < (int)sizeof(g_work_wire); ++k) {
       if (g_work_wire[k] != 0U) {
         nonblack++;
@@ -345,8 +360,11 @@ static void test_refusals(void) {
 
   gfx_res_init(&g_store);
   reset_canvases();
-  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB565, 8, 8, 8, 8, 0U, O, 255U);
-  check_refusal("wrong format", r, "not RGB444");
+  /* v4 absorbed blit, so a non-RGB444 LOD DRAWS at its own box. What is still
+   * refused is that format at a box the engine cannot scale it into: there is
+   * one scaler and it is RGB444 only. */
+  r = run_refusal(1, (uint8_t)GFX_RES_FMT_RGB565, 8, 8, 4, 4, 0U, O, 255U);
+  check_refusal("non-RGB444 at a foreign box", r, "no scaler");
 
   gfx_res_init(&g_store);
   reset_canvases();

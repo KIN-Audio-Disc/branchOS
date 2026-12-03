@@ -5,13 +5,14 @@
 #ifndef GFX_OPS_WIRE_H
 #define GFX_OPS_WIRE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
-/* KDP v2 framing. Every multi-byte field is little-endian and is
+/* KDP v4 framing. Every multi-byte field is little-endian and is
  * written and read byte by byte (gfxi_put_* / gfxi_get_*), never by
  * casting a struct at a buffer, so the wire does not depend on host
  * endianness, alignment or padding. */
-#define GFX_WIRE_VERSION 2U
+#define GFX_WIRE_VERSION 4U
 #define GFX_WIRE_HEADER_BYTES 6U
 
 #define GFX_WIRE_HDR_VERSION      0U
@@ -26,6 +27,8 @@
 #define GFX_BLOB_LEN8  1U /* payload + get_u8(len_off) * unit */
 #define GFX_BLOB_LEN16 2U /* payload + get_u16(len_off) * unit */
 #define GFX_BLOB_CONST 3U /* payload + unit bytes */
+#define GFX_BLOB_TLV   4U /* payload IS a TLV record: its extent is the
+                          * flagged walk's u8 length byte */
 #define GFX_WIRE_NO_LEN_OFF 0xFFU
 
 /* Wire opcodes — the frozen KDP v2 opcode space. */
@@ -35,8 +38,6 @@
 #define GFX_OP_ROUND_RECT                0x03U
 #define GFX_OP_CIRCLE                    0x04U
 #define GFX_OP_LINE                      0x05U
-#define GFX_OP_TEXT                      0x06U
-#define GFX_OP_BLIT                      0x07U
 #define GFX_OP_TRIANGLE                  0x08U
 #define GFX_OP_GRADIENT_LINEAR           0x09U
 #define GFX_OP_GRADIENT_RADIAL           0x0AU
@@ -58,8 +59,6 @@
 #define GFX_OP_POLYGON                   0x4EU
 #define GFX_OP_CURVE                     0x4FU
 #define GFX_OP_PEN_ALPHA                 0x50U
-#define GFX_OP_PEN_RECT                  0x51U
-#define GFX_OP_PEN_DISC                  0x52U
 #define GFX_OP_PEN_RGB888                0x53U
 #define GFX_OP_RES_DECLARE               0x80U
 #define GFX_OP_RES_CHUNK                 0x81U
@@ -68,15 +67,63 @@
 #define GFX_OP_FONT_FACE                 0x84U
 #define GFX_OP_INPUT_DESC                0xC0U
 #define GFX_OP_INPUT_STATE               0xC1U
-#define GFX_OP_TEXT_ANGLE                0xC2U
-#define GFX_OP_TEXT_STYLED               0xC3U
 #define GFX_OP_PALETTE_SET               0xC4U
 #define GFX_OP_LINE_RGBA                 0xC5U
 #define GFX_OP_RECT_OUTLINE_RGBA         0xC6U
 #define GFX_OP_POINT_RGBA                0xC7U
 #define GFX_OP_COVERAGE_BLIT             0xC8U
-#define GFX_OP_SPRITE                    0xC9U
 #define GFX_OP_IMAGE                     0xCAU
+#define GFX_OP_TEXT_RUN                  0xCCU
+#define GFX_OP_STATE_CORE                0xC9U
+#define GFX_OP_STATE_HOST                0xCBU
+
+/* Op KINDS, straight from the table: a `draw` op writes pixels and a
+ * `state` op writes none, which is what a consumer reads before it
+ * decides whether an op changes the picture. */
+#define GFX_OP_END_FRAME_KIND            "control"
+#define GFX_OP_CLEAR_KIND                "draw"
+#define GFX_OP_FILL_RECT_KIND            "draw"
+#define GFX_OP_ROUND_RECT_KIND           "draw"
+#define GFX_OP_CIRCLE_KIND               "draw"
+#define GFX_OP_LINE_KIND                 "draw"
+#define GFX_OP_TRIANGLE_KIND             "draw"
+#define GFX_OP_GRADIENT_LINEAR_KIND      "draw"
+#define GFX_OP_GRADIENT_RADIAL_KIND      "draw"
+#define GFX_OP_CD_DISC_KIND              "draw"
+#define GFX_OP_CLIP_KIND                 "state"
+#define GFX_OP_CLIP_RESET_KIND           "state"
+#define GFX_OP_BLEND_MODE_KIND           "state"
+#define GFX_OP_TRANSFORM_KIND            "state"
+#define GFX_OP_TRANSFORM_RESET_KIND      "state"
+#define GFX_OP_PUSH_KIND                 "state"
+#define GFX_OP_POP_KIND                  "state"
+#define GFX_OP_FILL_KIND                 "state"
+#define GFX_OP_NO_FILL_KIND              "state"
+#define GFX_OP_STROKE_KIND               "state"
+#define GFX_OP_NO_STROKE_KIND            "state"
+#define GFX_OP_RING_KIND                 "draw"
+#define GFX_OP_ARC_KIND                  "draw"
+#define GFX_OP_ELLIPSE_KIND              "draw"
+#define GFX_OP_POLYGON_KIND              "draw"
+#define GFX_OP_CURVE_KIND                "draw"
+#define GFX_OP_PEN_ALPHA_KIND            "state"
+#define GFX_OP_PEN_RGB888_KIND           "state"
+#define GFX_OP_RES_DECLARE_KIND          "resource"
+#define GFX_OP_RES_CHUNK_KIND            "resource"
+#define GFX_OP_RES_COMMIT_KIND           "resource"
+#define GFX_OP_RES_EVICT_KIND            "resource"
+#define GFX_OP_FONT_FACE_KIND            "resource"
+#define GFX_OP_INPUT_DESC_KIND           "input"
+#define GFX_OP_INPUT_STATE_KIND          "input"
+#define GFX_OP_PALETTE_SET_KIND          "state"
+#define GFX_OP_LINE_RGBA_KIND            "draw"
+#define GFX_OP_RECT_OUTLINE_RGBA_KIND    "draw"
+#define GFX_OP_POINT_RGBA_KIND           "draw"
+#define GFX_OP_COVERAGE_BLIT_KIND        "draw"
+#define GFX_OP_IMAGE_KIND                "draw"
+#define GFX_OP_TEXT_RUN_KIND             "draw"
+#define GFX_OP_STATE_CORE_KIND           "state"
+#define GFX_OP_STATE_HOST_KIND           "state"
 
 /* Fixed payload bytes per op; the blob (when declared) is extra. */
 #define GFX_OP_END_FRAME_PAYLOAD         2U
@@ -85,8 +132,6 @@
 #define GFX_OP_ROUND_RECT_PAYLOAD        11U
 #define GFX_OP_CIRCLE_PAYLOAD            8U
 #define GFX_OP_LINE_PAYLOAD              11U
-#define GFX_OP_TEXT_PAYLOAD              9U
-#define GFX_OP_BLIT_PAYLOAD              11U
 #define GFX_OP_TRIANGLE_PAYLOAD          14U
 #define GFX_OP_GRADIENT_LINEAR_PAYLOAD   10U
 #define GFX_OP_GRADIENT_RADIAL_PAYLOAD   8U
@@ -108,8 +153,6 @@
 #define GFX_OP_POLYGON_PAYLOAD           1U
 #define GFX_OP_CURVE_PAYLOAD             4U
 #define GFX_OP_PEN_ALPHA_PAYLOAD         1U
-#define GFX_OP_PEN_RECT_PAYLOAD          8U
-#define GFX_OP_PEN_DISC_PAYLOAD          6U
 #define GFX_OP_PEN_RGB888_PAYLOAD        4U
 #define GFX_OP_RES_DECLARE_PAYLOAD       13U
 #define GFX_OP_RES_CHUNK_PAYLOAD         8U
@@ -118,15 +161,15 @@
 #define GFX_OP_FONT_FACE_PAYLOAD         6U
 #define GFX_OP_INPUT_DESC_PAYLOAD        5U
 #define GFX_OP_INPUT_STATE_PAYLOAD       5U
-#define GFX_OP_TEXT_ANGLE_PAYLOAD        11U
-#define GFX_OP_TEXT_STYLED_PAYLOAD       11U
 #define GFX_OP_PALETTE_SET_PAYLOAD       9U
 #define GFX_OP_LINE_RGBA_PAYLOAD         12U
 #define GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
 #define GFX_OP_POINT_RGBA_PAYLOAD        8U
 #define GFX_OP_COVERAGE_BLIT_PAYLOAD     16U
-#define GFX_OP_SPRITE_PAYLOAD            15U
-#define GFX_OP_IMAGE_PAYLOAD             13U
+#define GFX_OP_IMAGE_PAYLOAD             15U
+#define GFX_OP_TEXT_RUN_PAYLOAD          13U
+#define GFX_OP_STATE_CORE_PAYLOAD        0U /* 0: the TLV record IS the payload */
+#define GFX_OP_STATE_HOST_PAYLOAD        0U /* 0: the TLV record IS the payload */
 
 /* Field offsets within the payload. A decoder spells these, never a
  * literal: reordering or inserting a field in ops.json moves the macro,
@@ -157,18 +200,6 @@
 #define GFX_OP_LINE_Y1_OFF               6U
 #define GFX_OP_LINE_WIDTH_OFF            8U
 #define GFX_OP_LINE_COLOUR_OFF           9U
-#define GFX_OP_TEXT_X_OFF                0U
-#define GFX_OP_TEXT_Y_OFF                2U
-#define GFX_OP_TEXT_FONT_OFF             4U
-#define GFX_OP_TEXT_SIZE_OFF             5U
-#define GFX_OP_TEXT_COLOUR_OFF           6U
-#define GFX_OP_TEXT_LEN_OFF              8U
-#define GFX_OP_BLIT_X_OFF                0U
-#define GFX_OP_BLIT_Y_OFF                2U
-#define GFX_OP_BLIT_W_OFF                4U
-#define GFX_OP_BLIT_H_OFF                6U
-#define GFX_OP_BLIT_RES_OFF              8U
-#define GFX_OP_BLIT_ALPHA_OFF            10U
 #define GFX_OP_TRIANGLE_X0_OFF           0U
 #define GFX_OP_TRIANGLE_Y0_OFF           2U
 #define GFX_OP_TRIANGLE_X1_OFF           4U
@@ -221,13 +252,6 @@
 #define GFX_OP_CURVE_TOL_OFF             2U
 #define GFX_OP_CURVE_COUNT_OFF           3U
 #define GFX_OP_PEN_ALPHA_ALPHA_OFF       0U
-#define GFX_OP_PEN_RECT_X_OFF            0U
-#define GFX_OP_PEN_RECT_Y_OFF            2U
-#define GFX_OP_PEN_RECT_W_OFF            4U
-#define GFX_OP_PEN_RECT_H_OFF            6U
-#define GFX_OP_PEN_DISC_CX_OFF           0U
-#define GFX_OP_PEN_DISC_CY_OFF           2U
-#define GFX_OP_PEN_DISC_R_OFF            4U
 #define GFX_OP_PEN_RGB888_WHICH_OFF      0U
 #define GFX_OP_PEN_RGB888_R_OFF          1U
 #define GFX_OP_PEN_RGB888_G_OFF          2U
@@ -258,21 +282,6 @@
 #define GFX_OP_INPUT_STATE_POSITION_OFF  1U
 #define GFX_OP_INPUT_STATE_PRESSED_MASK_OFF 3U
 #define GFX_OP_INPUT_STATE_LAST_BTN_SEQ_OFF 4U
-#define GFX_OP_TEXT_ANGLE_X_OFF          0U
-#define GFX_OP_TEXT_ANGLE_Y_OFF          2U
-#define GFX_OP_TEXT_ANGLE_FONT_OFF       4U
-#define GFX_OP_TEXT_ANGLE_SIZE_OFF       5U
-#define GFX_OP_TEXT_ANGLE_COLOUR_OFF     6U
-#define GFX_OP_TEXT_ANGLE_ANGLE_BAM16_OFF 8U
-#define GFX_OP_TEXT_ANGLE_N_OFF          10U
-#define GFX_OP_TEXT_STYLED_X_OFF         0U
-#define GFX_OP_TEXT_STYLED_Y_OFF         2U
-#define GFX_OP_TEXT_STYLED_FONT_OFF      4U
-#define GFX_OP_TEXT_STYLED_SIZE_OFF      5U
-#define GFX_OP_TEXT_STYLED_ALIGN_OFF     6U
-#define GFX_OP_TEXT_STYLED_SLOT_OFF      7U
-#define GFX_OP_TEXT_STYLED_COLOUR_OFF    8U
-#define GFX_OP_TEXT_STYLED_LEN_OFF       10U
 #define GFX_OP_PALETTE_SET_R0_OFF        0U
 #define GFX_OP_PALETTE_SET_G0_OFF        1U
 #define GFX_OP_PALETTE_SET_B0_OFF        2U
@@ -315,23 +324,57 @@
 #define GFX_OP_COVERAGE_BLIT_G_OFF       13U
 #define GFX_OP_COVERAGE_BLIT_B_OFF       14U
 #define GFX_OP_COVERAGE_BLIT_A_OFF       15U
-#define GFX_OP_SPRITE_RES_OFF            0U
-#define GFX_OP_SPRITE_X_OFF              2U
-#define GFX_OP_SPRITE_Y_OFF              4U
-#define GFX_OP_SPRITE_W_OFF              6U
-#define GFX_OP_SPRITE_H_OFF              8U
-#define GFX_OP_SPRITE_ANGLE_OFF          10U
-#define GFX_OP_SPRITE_FLAGS_OFF          12U
-#define GFX_OP_SPRITE_DITHER_OFF         13U
-#define GFX_OP_SPRITE_ALPHA_OFF          14U
 #define GFX_OP_IMAGE_RES_OFF             0U
 #define GFX_OP_IMAGE_X_OFF               2U
 #define GFX_OP_IMAGE_Y_OFF               4U
 #define GFX_OP_IMAGE_W_OFF               6U
 #define GFX_OP_IMAGE_H_OFF               8U
-#define GFX_OP_IMAGE_FLAGS_OFF           10U
-#define GFX_OP_IMAGE_DITHER_OFF          11U
-#define GFX_OP_IMAGE_ALPHA_OFF           12U
+#define GFX_OP_IMAGE_ANGLE_OFF           10U
+#define GFX_OP_IMAGE_FLAGS_OFF           12U
+#define GFX_OP_IMAGE_DITHER_OFF          13U
+#define GFX_OP_IMAGE_ALPHA_OFF           14U
+#define GFX_OP_TEXT_RUN_X_OFF            0U
+#define GFX_OP_TEXT_RUN_Y_OFF            2U
+#define GFX_OP_TEXT_RUN_FONT_OFF         4U
+#define GFX_OP_TEXT_RUN_SIZE_OFF         5U
+#define GFX_OP_TEXT_RUN_COLOUR_OFF       6U
+#define GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF  8U
+#define GFX_OP_TEXT_RUN_ALIGN_OFF        10U
+#define GFX_OP_TEXT_RUN_SLOT_OFF         11U
+#define GFX_OP_TEXT_RUN_N_OFF            12U
+
+/* ---- Record field ids -----------------------------------------------
+ * A record op (kind "state", extension range) carries a TLV record
+ * instead of fixed fields; these are its ids, named. A reader SKIPS an
+ * id it does not know by that id's declared width, so a field appended
+ * later is non-breaking and there is no global version byte. */
+
+/* state_core (0xC9) - 15 fields, ids 1..15 */
+#define GFX_OP_STATE_CORE_ID_SCREEN              1U
+#define GFX_OP_STATE_CORE_ID_PLAYING             2U
+#define GFX_OP_STATE_CORE_ID_SELECTION           3U
+#define GFX_OP_STATE_CORE_ID_MEDIA_POS           4U
+#define GFX_OP_STATE_CORE_ID_MEDIA_DUR           5U
+#define GFX_OP_STATE_CORE_ID_SEEK                6U
+#define GFX_OP_STATE_CORE_ID_SCRUB               7U
+#define GFX_OP_STATE_CORE_ID_VOLUME              8U
+#define GFX_OP_STATE_CORE_ID_QUEUE_INDEX         9U
+#define GFX_OP_STATE_CORE_ID_QUEUE_COUNT         10U
+#define GFX_OP_STATE_CORE_ID_REPEAT              11U
+#define GFX_OP_STATE_CORE_ID_PACK_STATUS         12U
+#define GFX_OP_STATE_CORE_ID_PACK_COUNT          13U
+#define GFX_OP_STATE_CORE_ID_COVER_ID            14U
+#define GFX_OP_STATE_CORE_ID_REASON              15U
+#define GFX_OP_STATE_CORE_FIELD_COUNT            15U
+
+/* state_host (0xCB) - 6 fields, ids 64..69 */
+#define GFX_OP_STATE_HOST_ID_FG                  64U
+#define GFX_OP_STATE_HOST_ID_BG                  65U
+#define GFX_OP_STATE_HOST_ID_ACCENT              66U
+#define GFX_OP_STATE_HOST_ID_LAYERS              67U
+#define GFX_OP_STATE_HOST_ID_LABEL               68U
+#define GFX_OP_STATE_HOST_ID_COVER               69U
+#define GFX_OP_STATE_HOST_FIELD_COUNT            6U
 
 /* Extension dialect — header flags bit 0. The u8 length after an
  * 0xC0+ opcode is emitted from these table-derived macros; a decoder
@@ -340,16 +383,428 @@
 #define GFX_KDP_EXT_FLAG       0x01U
 #define GFX_KDP_EXT_MIN_OPCODE 0xC0U
 
+/* The flagged walk's length byte is a u8, so a payload it describes can
+ * never exceed 255 bytes. That single fact is the only wire-level cap on
+ * a variable-length op, and it is DERIVED per row below rather than
+ * restated at each producer: a writer that hard-codes 242 or 244 is
+ * guessing a number this table already knows. Core ops have no length
+ * byte, so they have no such cap. */
+#define GFX_WIRE_EXT_PAYLOAD_MAX 255U
+
 #define GFX_OP_INPUT_DESC_EXT_LENGTH     5U
 #define GFX_OP_INPUT_STATE_EXT_LENGTH    5U
-#define GFX_OP_TEXT_ANGLE_EXT_LENGTH(n)  (GFX_OP_TEXT_ANGLE_PAYLOAD + (unsigned)(n) * 1U)
-#define GFX_OP_TEXT_STYLED_EXT_LENGTH(len) (GFX_OP_TEXT_STYLED_PAYLOAD + (unsigned)(len) * 1U)
 #define GFX_OP_PALETTE_SET_EXT_LENGTH    9U
 #define GFX_OP_LINE_RGBA_EXT_LENGTH      12U
 #define GFX_OP_RECT_OUTLINE_RGBA_EXT_LENGTH 13U
 #define GFX_OP_POINT_RGBA_EXT_LENGTH     8U
 #define GFX_OP_COVERAGE_BLIT_EXT_LENGTH(n) (GFX_OP_COVERAGE_BLIT_PAYLOAD + (unsigned)(n) * 1U)
-#define GFX_OP_SPRITE_EXT_LENGTH         15U
-#define GFX_OP_IMAGE_EXT_LENGTH          13U
+#define GFX_OP_IMAGE_EXT_LENGTH          15U
+#define GFX_OP_TEXT_RUN_N_MAX            (GFX_WIRE_EXT_PAYLOAD_MAX - 13U)
+#define GFX_OP_TEXT_RUN_EXT_LENGTH(n)    (GFX_OP_TEXT_RUN_PAYLOAD + (unsigned)(n) * 1U)
+/* state_core: no _EXT_LENGTH macro - the TLV record is the payload,
+ * so its extent comes from gfx_record_len() and is checked
+ * against the u8 length byte by the walk itself. */
+/* state_host: no _EXT_LENGTH macro - the TLV record is the payload,
+ * so its extent comes from gfx_record_len() and is checked
+ * against the u8 length byte by the walk itself. */
+
+/* ---- TLV records: the state channel ----------------------------------
+ *
+ * A record op's payload is repeated
+ *
+ *   id u8, width u8, value[width]
+ *
+ * little-endian, field by field, never a struct cast. The record's extent IS
+ * the flagged extension walk's u8 payload length, so the payload carries no
+ * length of its own and NO GLOBAL VERSION BYTE exists: an id plus its width
+ * identify a field, and a reader SKIPS an unknown id by that width. Nothing
+ * here allocates, and there is no floating point on the path.
+ */
+typedef struct {
+  uint8_t id;
+  uint8_t width; /* declared value bytes; 0 = self-describing, i.e. the wire's
+                  * own width byte is the value's length (str8) */
+  const char *name;
+} gfx_record_field;
+
+enum {
+  GFX_RECORD_OK = 0,
+  GFX_RECORD_BAD_ARG,   /* an id the record does not declare, or a width that
+                         * disagrees with the type the caller wrote */
+  GFX_RECORD_FULL,      /* the caller's buffer cannot hold it: nothing written */
+  GFX_RECORD_MALFORMED  /* not a well-formed (id, width, value) walk */
+};
+
+typedef struct {
+  uint8_t *buf; /* caller-owned, >= cap bytes */
+  size_t cap;
+  size_t len; /* record bytes committed so far */
+  const gfx_record_field *fields;
+  size_t count;
+} gfx_record_writer;
+
+typedef struct {
+  const uint8_t *buf;
+  size_t len; /* the record's extent, never more */
+  size_t at;  /* walk position; at == len at the record's end */
+} gfx_record_reader;
+
+/* A field row by id, or NULL when the table does not declare it. */
+static inline const gfx_record_field *gfx_record_find(
+    const gfx_record_field *fields, size_t count, uint8_t id) {
+  size_t i;
+
+  if (fields == NULL) {
+    return NULL;
+  }
+  for (i = 0U; i < count; ++i) {
+    if (fields[i].id == id) {
+      return &fields[i];
+    }
+  }
+  return NULL;
+}
+
+static inline int gfx_record_init(gfx_record_writer *w, uint8_t *buf, size_t cap,
+                                  const gfx_record_field *fields,
+                                  size_t count) {
+  if (w == NULL || buf == NULL || fields == NULL || count == 0U) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  w->buf = buf;
+  w->cap = cap;
+  w->len = 0U;
+  w->fields = fields;
+  w->count = count;
+  return GFX_RECORD_OK;
+}
+
+/* The record's byte count: the number the extension walk's u8 length byte must
+ * carry, so no producer computes it by hand. */
+static inline size_t gfx_record_len(const gfx_record_writer *w) {
+  return (w == NULL) ? 0U : w->len;
+}
+
+/* One field's (id, width) header. An id the record does not declare, or a
+ * width the table does not have for it, is refused with NOTHING written. */
+static inline int gfx_record_head(gfx_record_writer *w, uint8_t id,
+                                 uint8_t width) {
+  const gfx_record_field *field;
+
+  if (w == NULL || w->buf == NULL) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  field = gfx_record_find(w->fields, w->count, id);
+  if (field == NULL || field->width != width) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  if (w->cap < w->len || w->cap - w->len < 2U + (size_t)width) {
+    return GFX_RECORD_FULL;
+  }
+  w->buf[w->len] = id;
+  w->buf[w->len + 1U] = width;
+  w->len += 2U;
+  return GFX_RECORD_OK;
+}
+
+/* One u8 field: 1 wire byte. */
+static inline int gfx_record_put_u8(gfx_record_writer *w, uint8_t id,
+                                    uint8_t value) {
+  int rc;
+  uint8_t bits = (uint8_t)value;
+
+  rc = gfx_record_head(w, id, 1U);
+  if (rc != GFX_RECORD_OK) {
+    return rc;
+  }
+  w->buf[w->len] = (uint8_t)(bits & 0xFFU);
+  w->len += 1U;
+  return GFX_RECORD_OK;
+}
+
+/* One i16 field: 2 wire bytes. */
+static inline int gfx_record_put_i16(gfx_record_writer *w, uint8_t id,
+                                     int16_t value) {
+  int rc;
+  uint16_t bits = (uint16_t)value;
+
+  rc = gfx_record_head(w, id, 2U);
+  if (rc != GFX_RECORD_OK) {
+    return rc;
+  }
+  w->buf[w->len] = (uint8_t)(bits & 0xFFU);
+  w->buf[w->len + 1U] = (uint8_t)((bits >> 8) & 0xFFU);
+  w->len += 2U;
+  return GFX_RECORD_OK;
+}
+
+/* One u16 field: 2 wire bytes. */
+static inline int gfx_record_put_u16(gfx_record_writer *w, uint8_t id,
+                                     uint16_t value) {
+  int rc;
+  uint16_t bits = (uint16_t)value;
+
+  rc = gfx_record_head(w, id, 2U);
+  if (rc != GFX_RECORD_OK) {
+    return rc;
+  }
+  w->buf[w->len] = (uint8_t)(bits & 0xFFU);
+  w->buf[w->len + 1U] = (uint8_t)((bits >> 8) & 0xFFU);
+  w->len += 2U;
+  return GFX_RECORD_OK;
+}
+
+/* One u32 field: 4 wire bytes. */
+static inline int gfx_record_put_u32(gfx_record_writer *w, uint8_t id,
+                                     uint32_t value) {
+  int rc;
+  uint32_t bits = (uint32_t)value;
+
+  rc = gfx_record_head(w, id, 4U);
+  if (rc != GFX_RECORD_OK) {
+    return rc;
+  }
+  w->buf[w->len] = (uint8_t)(bits & 0xFFU);
+  w->buf[w->len + 1U] = (uint8_t)((bits >> 8) & 0xFFU);
+  w->buf[w->len + 2U] = (uint8_t)((bits >> 16) & 0xFFU);
+  w->buf[w->len + 3U] = (uint8_t)((bits >> 24) & 0xFFU);
+  w->len += 4U;
+  return GFX_RECORD_OK;
+}
+
+/* One i32 field: 4 wire bytes. */
+static inline int gfx_record_put_i32(gfx_record_writer *w, uint8_t id,
+                                     int32_t value) {
+  int rc;
+  uint32_t bits = (uint32_t)value;
+
+  rc = gfx_record_head(w, id, 4U);
+  if (rc != GFX_RECORD_OK) {
+    return rc;
+  }
+  w->buf[w->len] = (uint8_t)(bits & 0xFFU);
+  w->buf[w->len + 1U] = (uint8_t)((bits >> 8) & 0xFFU);
+  w->buf[w->len + 2U] = (uint8_t)((bits >> 16) & 0xFFU);
+  w->buf[w->len + 3U] = (uint8_t)((bits >> 24) & 0xFFU);
+  w->len += 4U;
+  return GFX_RECORD_OK;
+}
+
+/* One str8 field: the wire's width byte IS the byte count, so the
+ * value is exactly those bytes (UTF-8 for a label, no NUL needed).
+ * A length the u8 cannot express, or one the buffer cannot hold, is
+ * refused whole with nothing written. */
+static inline int gfx_record_put_str8(gfx_record_writer *w, uint8_t id,
+                                      const char *bytes,
+                                      size_t count) {
+  const gfx_record_field *field;
+  size_t i;
+
+  if (w == NULL || w->buf == NULL || (bytes == NULL && count != 0U)) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  field = gfx_record_find(w->fields, w->count, id);
+  if (field == NULL || field->width != 0U) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  if (count > 255U) {
+    return GFX_RECORD_FULL;
+  }
+  if (w->cap < w->len || w->cap - w->len < 2U + count) {
+    return GFX_RECORD_FULL;
+  }
+  w->buf[w->len] = id;
+  w->buf[w->len + 1U] = (uint8_t)count;
+  w->len += 2U;
+  for (i = 0U; i < count; ++i) {
+    w->buf[w->len + i] = (uint8_t)bytes[i];
+  }
+  w->len += count;
+  return GFX_RECORD_OK;
+}
+
+/* Walk one field. Returns 1 when a field was consumed (*field is NULL for an id
+ * the table does not declare - the walk still SKIPS it by the wire's own
+ * width), 0 when the record ended exactly here, and -1 when the bytes are not
+ * a well-formed (id, width, value[width]) walk. */
+static inline int gfx_record_next(gfx_record_reader *r,
+                                  const gfx_record_field *fields, size_t count,
+                                  const gfx_record_field **field,
+                                  const uint8_t **value, uint8_t *width) {
+  size_t left;
+  uint8_t declared;
+
+  if (r == NULL || r->at > r->len) {
+    return -1;
+  }
+  if (field != NULL) {
+    *field = NULL;
+  }
+  if (value != NULL) {
+    *value = NULL;
+  }
+  if (width != NULL) {
+    *width = 0U;
+  }
+  left = r->len - r->at;
+  if (left == 0U) {
+    return 0;
+  }
+  if (left < 2U) {
+    return -1;
+  }
+  declared = r->buf[r->at + 1U];
+  if (left - 2U < (size_t)declared) {
+    return -1;
+  }
+  if (value != NULL) {
+    *value = r->buf + r->at + 2U;
+  }
+  if (width != NULL) {
+    *width = declared;
+  }
+  if (field != NULL) {
+    *field = gfx_record_find(fields, count, r->buf[r->at]);
+  }
+  r->at += 2U + (size_t)declared;
+  return 1;
+}
+
+/* Validate a whole record and report ITS END: the extent the walk consumed,
+ * which is the number the extension walk's u8 length byte must carry. A partial
+ * triple, or a width that overruns the record, is MALFORMED - never a guessed
+ * length. */
+static inline int gfx_record_span(const uint8_t *buf, size_t len, size_t *end) {
+  gfx_record_reader r;
+  int rc;
+
+  if (buf == NULL && len != 0U) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  r.buf = buf;
+  r.len = len;
+  r.at = 0U;
+  do {
+    rc = gfx_record_next(&r, NULL, 0U, NULL, NULL, NULL);
+  } while (rc == 1);
+  if (rc != 0) {
+    return GFX_RECORD_MALFORMED;
+  }
+  if (end != NULL) {
+    *end = r.at;
+  }
+  return GFX_RECORD_OK;
+}
+
+/* Open a record for reading: OK only when the WHOLE span is a well-formed walk,
+ * so a caller cannot read past a truncated record. */
+static inline int gfx_record_open(gfx_record_reader *r, const uint8_t *buf,
+                                  size_t len) {
+  if (r == NULL) {
+    return GFX_RECORD_BAD_ARG;
+  }
+  r->buf = buf;
+  r->len = len;
+  r->at = 0U;
+  return gfx_record_span(buf, len, NULL);
+}
+
+/* A field's value as an integer: little-endian, 1..4 bytes, byte by byte and
+ * never a cast of a wider object at the buffer. `width` is the record's own
+ * width byte, so an unknown id can be read without any table. */
+static inline uint32_t gfx_record_get_u(const uint8_t *value, uint8_t width) {
+  uint32_t out = 0U;
+  uint8_t i;
+
+  if (value == NULL || width == 0U || width > 4U) {
+    return 0U;
+  }
+  for (i = 0U; i < width; ++i) {
+    out |= (uint32_t)value[i] << (8U * i);
+  }
+  return out;
+}
+
+/* The same bytes as a SIGNED value of that width: the top bit of the last byte
+ * is sign-extended, so a u16 0xFFFF reads as -1 and not as 65535. */
+static inline int32_t gfx_record_get_i(const uint8_t *value, uint8_t width) {
+  uint32_t raw;
+
+  if (value == NULL || width == 0U || width > 4U) {
+    return 0;
+  }
+  raw = gfx_record_get_u(value, width);
+  if (width < 4U && (raw & ((uint32_t)1U << (8U * width - 1U))) != 0U) {
+    raw |= ~((((uint32_t)1U) << (8U * width)) - 1U);
+  }
+  return (int32_t)raw;
+}
+
+/* state_core (0xC9): the generated field table. width 0 is a
+ * self-describing field, whose wire width byte is its length. */
+static const gfx_record_field gfx_record_state_core_fields[] = {
+  {1U, 1U, "screen"},
+  {2U, 1U, "playing"},
+  {3U, 2U, "selection"},
+  {4U, 4U, "media_pos"},
+  {5U, 4U, "media_dur"},
+  {6U, 1U, "seek"},
+  {7U, 1U, "scrub"},
+  {8U, 1U, "volume"},
+  {9U, 2U, "queue_index"},
+  {10U, 2U, "queue_count"},
+  {11U, 1U, "repeat"},
+  {12U, 1U, "pack_status"},
+  {13U, 2U, "pack_count"},
+  {14U, 2U, "cover_id"},
+  {15U, 1U, "reason"},
+};
+
+#define GFX_RECORD_STATE_CORE_COUNT \
+  (sizeof(gfx_record_state_core_fields) / sizeof(gfx_record_state_core_fields[0]))
+
+/* The field row for one id, or NULL when this record does not
+ * declare it: a consumer skips what it does not know. */
+static inline const gfx_record_field *gfx_record_state_core(uint8_t id) {
+  return gfx_record_find(gfx_record_state_core_fields,
+                         GFX_RECORD_STATE_CORE_COUNT, id);
+}
+
+/* Start a state_core record in the caller's buffer: the walk below is
+ * the only thing that knows this record's ids and widths. */
+static inline int gfx_record_begin_state_core(gfx_record_writer *w,
+                                              uint8_t *buf, size_t cap) {
+  return gfx_record_init(w, buf, cap, gfx_record_state_core_fields,
+                                      GFX_RECORD_STATE_CORE_COUNT);
+}
+
+/* state_host (0xCB): the generated field table. width 0 is a
+ * self-describing field, whose wire width byte is its length. */
+static const gfx_record_field gfx_record_state_host_fields[] = {
+  {64U, 4U, "fg"},
+  {65U, 4U, "bg"},
+  {66U, 4U, "accent"},
+  {67U, 4U, "layers"},
+  {68U, 0U, "label"},
+  {69U, 4U, "cover"},
+};
+
+#define GFX_RECORD_STATE_HOST_COUNT \
+  (sizeof(gfx_record_state_host_fields) / sizeof(gfx_record_state_host_fields[0]))
+
+/* The field row for one id, or NULL when this record does not
+ * declare it: a consumer skips what it does not know. */
+static inline const gfx_record_field *gfx_record_state_host(uint8_t id) {
+  return gfx_record_find(gfx_record_state_host_fields,
+                         GFX_RECORD_STATE_HOST_COUNT, id);
+}
+
+/* Start a state_host record in the caller's buffer: the walk below is
+ * the only thing that knows this record's ids and widths. */
+static inline int gfx_record_begin_state_host(gfx_record_writer *w,
+                                              uint8_t *buf, size_t cap) {
+  return gfx_record_init(w, buf, cap, gfx_record_state_host_fields,
+                                      GFX_RECORD_STATE_HOST_COUNT);
+}
 
 #endif /* GFX_OPS_WIRE_H */

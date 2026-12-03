@@ -21,10 +21,6 @@ int gfx_emit_round_rect(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w,
 int gfx_emit_circle(gfx_op_writer *writer, int16_t cx, int16_t cy, uint16_t r, uint16_t colour);
 int gfx_emit_line(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width,
                   uint16_t colour);
-int gfx_emit_text(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, uint8_t len,
-                  const uint8_t *utf8);
-int gfx_emit_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t res,
-                  uint8_t alpha);
 int gfx_emit_triangle(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2,
                       uint16_t colour);
 int gfx_emit_gradient_linear(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t count, uint8_t reserved,
@@ -52,8 +48,6 @@ int gfx_emit_polygon(gfx_op_writer *writer, uint8_t count, const uint8_t *verts)
 int gfx_emit_curve(gfx_op_writer *writer, uint8_t kind, uint8_t closed, uint8_t tol, uint8_t count,
                    const uint8_t *pts);
 int gfx_emit_pen_alpha(gfx_op_writer *writer, uint8_t alpha);
-int gfx_emit_pen_rect(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h);
-int gfx_emit_pen_disc(gfx_op_writer *writer, int16_t cx, int16_t cy, uint16_t r);
 int gfx_emit_pen_rgb888(gfx_op_writer *writer, uint8_t which, uint8_t r, uint8_t g, uint8_t b);
 int gfx_emit_res_declare(gfx_op_writer *writer, uint16_t res, uint8_t kind, uint8_t lod, uint16_t w, uint16_t h, uint8_t fmt,
                          uint32_t bytes);
@@ -67,10 +61,6 @@ int gfx_emit_input_desc(gfx_op_writer *writer, uint8_t encoders, uint8_t buttons
                         uint16_t encoder_resolution);
 int gfx_emit_input_state(gfx_op_writer *writer, uint8_t enc, int16_t position, uint8_t pressed_mask,
                          uint8_t last_btn_seq);
-int gfx_emit_text_angle(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, int16_t angle_bam16, uint8_t n,
-                        const uint8_t *utf8);
-int gfx_emit_text_styled(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint8_t align, uint8_t slot, uint16_t colour, uint8_t len,
-                         const uint8_t *utf8);
 int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2,
                          uint8_t b2);
 int gfx_emit_line_rgba(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t r, uint8_t g, uint8_t b,
@@ -81,9 +71,9 @@ int gfx_emit_point_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t r, 
                         uint8_t a);
 int gfx_emit_coverage_blit(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t stride, uint16_t n, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
                            const uint8_t *cov);
-int gfx_emit_sprite(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t angle, uint8_t flags, uint8_t dither,
-                    uint8_t alpha);
-int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t flags, uint8_t dither,
+int gfx_emit_image(gfx_op_writer *writer, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t angle, uint8_t flags, uint8_t dither,
                    uint8_t alpha);
+int gfx_emit_text_run(gfx_op_writer *writer, int16_t x, int16_t y, uint8_t font, uint8_t size, uint16_t colour, int16_t angle_bam16, uint8_t align, uint8_t slot, uint8_t n,
+                      const uint8_t *utf8);
 
 #endif /* GFX_OPS_EMIT_H */

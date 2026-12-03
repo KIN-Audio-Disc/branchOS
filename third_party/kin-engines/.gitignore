@@ -27,6 +27,9 @@ sepia/tools/fontbake/.venv/
 __pycache__/
 *.pyc
 
+# clangd's local index under gyrfalcon: workstation cache, not library source.
+gyrfalcon/.cache/
+
 # ── catalog audio fixtures ────────────────────────────────────────────────
 # The fetched masters themselves: ~50 MB of MP3, content-addressed by sha256.
 # They are REGENERABLE (tools/picauthor/audio_fetch.py) and are a development

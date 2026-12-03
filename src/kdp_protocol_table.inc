@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * 4dd16874220f69153b321d5873c56fdedda2ccb4 (third_party/PINS.json), and from nothing
+ * f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4 (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: 4dd16874220f - 48 wire ops.
+ * Pin: f6af4006bce0 - 44 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -68,8 +68,6 @@ typedef enum {
     KDP_OP_ROUND_RECT = 0x03,     /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 radius */
     KDP_OP_CIRCLE = 0x04,         /* i16 cx, i16 cy, u16 r, u16 colour */
     KDP_OP_LINE = 0x05,           /* i16 x0, i16 y0, i16 x1, i16 y1, u8 width, u16 colour */
-    KDP_OP_TEXT = 0x06,           /* i16 x, i16 y, u8 font, u8 size, u16 colour, u8 len, blob utf8 */
-    KDP_OP_BLIT = 0x07,           /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha */
     KDP_OP_TRIANGLE = 0x08,       /* i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, u16 colour */
     KDP_OP_GRADIENT_LINEAR = 0x09, /* i16 x0, i16 y0, i16 x1, i16 y1, u8 count, u8 reserved, stops stops */
     KDP_OP_GRADIENT_RADIAL = 0x0A, /* i16 cx, i16 cy, u16 r, u8 count, u8 reserved, stops stops */
@@ -93,8 +91,6 @@ typedef enum {
     KDP_OP_POLYGON = 0x4E,        /* u8 count, blob verts */
     KDP_OP_CURVE = 0x4F,          /* u8 kind, u8 closed, u8 tol, u8 count, blob pts */
     KDP_OP_PEN_ALPHA = 0x50,      /* u8 alpha */
-    KDP_OP_PEN_RECT = 0x51,       /* i16 x, i16 y, u16 w, u16 h */
-    KDP_OP_PEN_DISC = 0x52,       /* i16 cx, i16 cy, u16 r */
     KDP_OP_PEN_RGB888 = 0x53,     /* u8 which, u8 r, u8 g, u8 b */
 
     /* --- resource streaming, 0x80-0xBF ------------------------------------------------------- */
@@ -105,18 +101,17 @@ typedef enum {
     KDP_OP_FONT_FACE = 0x84,      /* u8 font, u8 flags, u16 weight, u8 fallback, u8 n, blob name */
 
     /* --- extension range, 0xC0-0xFF ---------------------------------------------------------- */
-    KDP_OP_EXTENSION_FIRST = 0xC0, /* range selected by header flags bit 0 */
     KDP_OP_INPUT_DESC = 0xC0,     /* u8 encoders, u8 buttons, u8 flags, u16 encoder_resolution */
     KDP_OP_INPUT_STATE = 0xC1,    /* u8 enc, i16 position, u8 pressed_mask, u8 last_btn_seq */
-    KDP_OP_TEXT_ANGLE = 0xC2,     /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8 */
-    KDP_OP_TEXT_STYLED = 0xC3,    /* i16 x, i16 y, u8 font, u8 size, u8 align, u8 slot, u16 colour, u8 len, blob utf8 */
     KDP_OP_PALETTE_SET = 0xC4,    /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
     KDP_OP_LINE_RGBA = 0xC5,      /* i16 x0, i16 y0, i16 x1, i16 y1, u8 r, u8 g, u8 b, u8 a */
     KDP_OP_RECT_OUTLINE_RGBA = 0xC6, /* i16 x, i16 y, u16 w, u16 h, u8 t, u8 r, u8 g, u8 b, u8 a */
     KDP_OP_POINT_RGBA = 0xC7,     /* i16 x, i16 y, u8 r, u8 g, u8 b, u8 a */
     KDP_OP_COVERAGE_BLIT = 0xC8,  /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 r, u8 g, u8 b, u8 a, blob cov */
-    KDP_OP_SPRITE = 0xC9,         /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
-    KDP_OP_IMAGE = 0xCA,          /* u16 res, i16 x, i16 y, u16 w, u16 h, u8 flags, u8 dither, u8 alpha */
+    KDP_OP_IMAGE = 0xCA,          /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
+    KDP_OP_TEXT_RUN = 0xCC,       /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 align, u8 slot, u8 n, blob utf8 */
+    KDP_OP_STATE_CORE = 0xC9,     /* no payload */
+    KDP_OP_STATE_HOST = 0xCB,     /* no payload */
 
 } kdp_opcode_t;
 
@@ -135,8 +130,6 @@ typedef enum {
 #define KDP_OP_ROUND_RECT_PAYLOAD 11U
 #define KDP_OP_CIRCLE_PAYLOAD 8U
 #define KDP_OP_LINE_PAYLOAD 11U
-#define KDP_OP_TEXT_PAYLOAD 9U
-#define KDP_OP_BLIT_PAYLOAD 11U
 #define KDP_OP_TRIANGLE_PAYLOAD 14U
 #define KDP_OP_GRADIENT_LINEAR_PAYLOAD 10U
 #define KDP_OP_GRADIENT_RADIAL_PAYLOAD 8U
@@ -158,8 +151,6 @@ typedef enum {
 #define KDP_OP_POLYGON_PAYLOAD 1U
 #define KDP_OP_CURVE_PAYLOAD 4U
 #define KDP_OP_PEN_ALPHA_PAYLOAD 1U
-#define KDP_OP_PEN_RECT_PAYLOAD 8U
-#define KDP_OP_PEN_DISC_PAYLOAD 6U
 #define KDP_OP_PEN_RGB888_PAYLOAD 4U
 #define KDP_OP_RES_DECLARE_PAYLOAD 13U
 #define KDP_OP_RES_CHUNK_PAYLOAD 8U
@@ -168,15 +159,15 @@ typedef enum {
 #define KDP_OP_FONT_FACE_PAYLOAD 6U
 #define KDP_OP_INPUT_DESC_PAYLOAD 5U
 #define KDP_OP_INPUT_STATE_PAYLOAD 5U
-#define KDP_OP_TEXT_ANGLE_PAYLOAD 11U
-#define KDP_OP_TEXT_STYLED_PAYLOAD 11U
 #define KDP_OP_PALETTE_SET_PAYLOAD 9U
 #define KDP_OP_LINE_RGBA_PAYLOAD 12U
 #define KDP_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
 #define KDP_OP_POINT_RGBA_PAYLOAD 8U
 #define KDP_OP_COVERAGE_BLIT_PAYLOAD 16U
-#define KDP_OP_SPRITE_PAYLOAD 15U
-#define KDP_OP_IMAGE_PAYLOAD 13U
+#define KDP_OP_IMAGE_PAYLOAD 15U
+#define KDP_OP_TEXT_RUN_PAYLOAD 13U
+#define KDP_OP_STATE_CORE_PAYLOAD 0U
+#define KDP_OP_STATE_HOST_PAYLOAD 0U
 
 /* The flagged walk's length byte is a u8, so a payload it describes can never
  * exceed this. It is the only wire-level cap on a variable payload, and it
@@ -213,18 +204,6 @@ typedef enum {
 #define KDP_OP_LINE_Y1_OFF 6U
 #define KDP_OP_LINE_WIDTH_OFF 8U
 #define KDP_OP_LINE_COLOUR_OFF 9U
-#define KDP_OP_TEXT_X_OFF 0U
-#define KDP_OP_TEXT_Y_OFF 2U
-#define KDP_OP_TEXT_FONT_OFF 4U
-#define KDP_OP_TEXT_SIZE_OFF 5U
-#define KDP_OP_TEXT_COLOUR_OFF 6U
-#define KDP_OP_TEXT_LEN_OFF 8U
-#define KDP_OP_BLIT_X_OFF 0U
-#define KDP_OP_BLIT_Y_OFF 2U
-#define KDP_OP_BLIT_W_OFF 4U
-#define KDP_OP_BLIT_H_OFF 6U
-#define KDP_OP_BLIT_RES_OFF 8U
-#define KDP_OP_BLIT_ALPHA_OFF 10U
 #define KDP_OP_TRIANGLE_X0_OFF 0U
 #define KDP_OP_TRIANGLE_Y0_OFF 2U
 #define KDP_OP_TRIANGLE_X1_OFF 4U
@@ -277,13 +256,6 @@ typedef enum {
 #define KDP_OP_CURVE_TOL_OFF 2U
 #define KDP_OP_CURVE_COUNT_OFF 3U
 #define KDP_OP_PEN_ALPHA_ALPHA_OFF 0U
-#define KDP_OP_PEN_RECT_X_OFF 0U
-#define KDP_OP_PEN_RECT_Y_OFF 2U
-#define KDP_OP_PEN_RECT_W_OFF 4U
-#define KDP_OP_PEN_RECT_H_OFF 6U
-#define KDP_OP_PEN_DISC_CX_OFF 0U
-#define KDP_OP_PEN_DISC_CY_OFF 2U
-#define KDP_OP_PEN_DISC_R_OFF 4U
 #define KDP_OP_PEN_RGB888_WHICH_OFF 0U
 #define KDP_OP_PEN_RGB888_R_OFF 1U
 #define KDP_OP_PEN_RGB888_G_OFF 2U
@@ -314,21 +286,6 @@ typedef enum {
 #define KDP_OP_INPUT_STATE_POSITION_OFF 1U
 #define KDP_OP_INPUT_STATE_PRESSED_MASK_OFF 3U
 #define KDP_OP_INPUT_STATE_LAST_BTN_SEQ_OFF 4U
-#define KDP_OP_TEXT_ANGLE_X_OFF 0U
-#define KDP_OP_TEXT_ANGLE_Y_OFF 2U
-#define KDP_OP_TEXT_ANGLE_FONT_OFF 4U
-#define KDP_OP_TEXT_ANGLE_SIZE_OFF 5U
-#define KDP_OP_TEXT_ANGLE_COLOUR_OFF 6U
-#define KDP_OP_TEXT_ANGLE_ANGLE_BAM16_OFF 8U
-#define KDP_OP_TEXT_ANGLE_N_OFF 10U
-#define KDP_OP_TEXT_STYLED_X_OFF 0U
-#define KDP_OP_TEXT_STYLED_Y_OFF 2U
-#define KDP_OP_TEXT_STYLED_FONT_OFF 4U
-#define KDP_OP_TEXT_STYLED_SIZE_OFF 5U
-#define KDP_OP_TEXT_STYLED_ALIGN_OFF 6U
-#define KDP_OP_TEXT_STYLED_SLOT_OFF 7U
-#define KDP_OP_TEXT_STYLED_COLOUR_OFF 8U
-#define KDP_OP_TEXT_STYLED_LEN_OFF 10U
 #define KDP_OP_PALETTE_SET_R0_OFF 0U
 #define KDP_OP_PALETTE_SET_G0_OFF 1U
 #define KDP_OP_PALETTE_SET_B0_OFF 2U
@@ -371,23 +328,57 @@ typedef enum {
 #define KDP_OP_COVERAGE_BLIT_G_OFF 13U
 #define KDP_OP_COVERAGE_BLIT_B_OFF 14U
 #define KDP_OP_COVERAGE_BLIT_A_OFF 15U
-#define KDP_OP_SPRITE_RES_OFF 0U
-#define KDP_OP_SPRITE_X_OFF 2U
-#define KDP_OP_SPRITE_Y_OFF 4U
-#define KDP_OP_SPRITE_W_OFF 6U
-#define KDP_OP_SPRITE_H_OFF 8U
-#define KDP_OP_SPRITE_ANGLE_OFF 10U
-#define KDP_OP_SPRITE_FLAGS_OFF 12U
-#define KDP_OP_SPRITE_DITHER_OFF 13U
-#define KDP_OP_SPRITE_ALPHA_OFF 14U
 #define KDP_OP_IMAGE_RES_OFF 0U
 #define KDP_OP_IMAGE_X_OFF 2U
 #define KDP_OP_IMAGE_Y_OFF 4U
 #define KDP_OP_IMAGE_W_OFF 6U
 #define KDP_OP_IMAGE_H_OFF 8U
-#define KDP_OP_IMAGE_FLAGS_OFF 10U
-#define KDP_OP_IMAGE_DITHER_OFF 11U
-#define KDP_OP_IMAGE_ALPHA_OFF 12U
+#define KDP_OP_IMAGE_ANGLE_OFF 10U
+#define KDP_OP_IMAGE_FLAGS_OFF 12U
+#define KDP_OP_IMAGE_DITHER_OFF 13U
+#define KDP_OP_IMAGE_ALPHA_OFF 14U
+#define KDP_OP_TEXT_RUN_X_OFF 0U
+#define KDP_OP_TEXT_RUN_Y_OFF 2U
+#define KDP_OP_TEXT_RUN_FONT_OFF 4U
+#define KDP_OP_TEXT_RUN_SIZE_OFF 5U
+#define KDP_OP_TEXT_RUN_COLOUR_OFF 6U
+#define KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF 8U
+#define KDP_OP_TEXT_RUN_ALIGN_OFF 10U
+#define KDP_OP_TEXT_RUN_SLOT_OFF 11U
+#define KDP_OP_TEXT_RUN_N_OFF 12U
+
+/* ---- Record field ids ---------------------------------------------
+ * A record op carries a TLV record instead of fixed fields; these are its
+ * ids, named. A reader SKIPS an id it does not know by that id's declared
+ * width, so a field appended later is non-breaking: there is no global
+ * version byte, and adding an id is a re-pin, never a C change here. */
+/* state_core (0xC9) - 15 field(s) */
+#define KDP_RECORD_STATE_CORE_ID_SCREEN 1U
+#define KDP_RECORD_STATE_CORE_ID_PLAYING 2U
+#define KDP_RECORD_STATE_CORE_ID_SELECTION 3U
+#define KDP_RECORD_STATE_CORE_ID_MEDIA_POS 4U
+#define KDP_RECORD_STATE_CORE_ID_MEDIA_DUR 5U
+#define KDP_RECORD_STATE_CORE_ID_SEEK 6U
+#define KDP_RECORD_STATE_CORE_ID_SCRUB 7U
+#define KDP_RECORD_STATE_CORE_ID_VOLUME 8U
+#define KDP_RECORD_STATE_CORE_ID_QUEUE_INDEX 9U
+#define KDP_RECORD_STATE_CORE_ID_QUEUE_COUNT 10U
+#define KDP_RECORD_STATE_CORE_ID_REPEAT 11U
+#define KDP_RECORD_STATE_CORE_ID_PACK_STATUS 12U
+#define KDP_RECORD_STATE_CORE_ID_PACK_COUNT 13U
+#define KDP_RECORD_STATE_CORE_ID_COVER_ID 14U
+#define KDP_RECORD_STATE_CORE_ID_REASON 15U
+#define KDP_OP_STATE_CORE_FIELD_COUNT 15U
+
+/* state_host (0xCB) - 6 field(s) */
+#define KDP_RECORD_STATE_HOST_ID_FG 64U
+#define KDP_RECORD_STATE_HOST_ID_BG 65U
+#define KDP_RECORD_STATE_HOST_ID_ACCENT 66U
+#define KDP_RECORD_STATE_HOST_ID_LAYERS 67U
+#define KDP_RECORD_STATE_HOST_ID_LABEL 68U
+#define KDP_RECORD_STATE_HOST_ID_COVER 69U
+#define KDP_OP_STATE_HOST_FIELD_COUNT 6U
+
 
 /* ---- TLV records: the state channel -----------------------------------
  *
@@ -705,6 +696,121 @@ static inline int32_t kdp_record_get_i(const uint8_t *value, uint8_t width) {
     return (int32_t)raw;
 }
 
+/* state_core (0xC9): the generated field table. width 0 is a
+ * self-describing field, whose wire width byte is its length. */
+static const kdp_record_field kdp_record_state_core_fields[] = {
+    {1U, 1U, "screen"},
+    {2U, 1U, "playing"},
+    {3U, 2U, "selection"},
+    {4U, 4U, "media_pos"},
+    {5U, 4U, "media_dur"},
+    {6U, 1U, "seek"},
+    {7U, 1U, "scrub"},
+    {8U, 1U, "volume"},
+    {9U, 2U, "queue_index"},
+    {10U, 2U, "queue_count"},
+    {11U, 1U, "repeat"},
+    {12U, 1U, "pack_status"},
+    {13U, 2U, "pack_count"},
+    {14U, 2U, "cover_id"},
+    {15U, 1U, "reason"},
+};
+
+#define KDP_RECORD_STATE_CORE_COUNT \
+    (sizeof(kdp_record_state_core_fields) / sizeof(kdp_record_state_core_fields[0]))
+
+/* The field row for one id, or NULL when this record does not declare
+ * it: a consumer skips what it does not know. */
+static inline const kdp_record_field *kdp_record_state_core(uint8_t id) {
+    return kdp_record_find(kdp_record_state_core_fields, KDP_RECORD_STATE_CORE_COUNT, id);
+}
+
+/* Start a record in the caller's buffer. The walk below is the only
+ * thing that knows this record's ids and widths. */
+static inline int kdp_record_begin_state_core(kdp_record_writer *w,
+                                              uint8_t *buf, size_t cap) {
+    return kdp_record_init(w, buf, cap, kdp_record_state_core_fields, KDP_RECORD_STATE_CORE_COUNT);
+}
+
+/* state_host (0xCB): the generated field table. width 0 is a
+ * self-describing field, whose wire width byte is its length. */
+static const kdp_record_field kdp_record_state_host_fields[] = {
+    {64U, 4U, "fg"},
+    {65U, 4U, "bg"},
+    {66U, 4U, "accent"},
+    {67U, 4U, "layers"},
+    {68U, 0U, "label"},
+    {69U, 4U, "cover"},
+};
+
+#define KDP_RECORD_STATE_HOST_COUNT \
+    (sizeof(kdp_record_state_host_fields) / sizeof(kdp_record_state_host_fields[0]))
+
+/* The field row for one id, or NULL when this record does not declare
+ * it: a consumer skips what it does not know. */
+static inline const kdp_record_field *kdp_record_state_host(uint8_t id) {
+    return kdp_record_find(kdp_record_state_host_fields, KDP_RECORD_STATE_HOST_COUNT, id);
+}
+
+/* Start a record in the caller's buffer. The walk below is the only
+ * thing that knows this record's ids and widths. */
+static inline int kdp_record_begin_state_host(kdp_record_writer *w,
+                                              uint8_t *buf, size_t cap) {
+    return kdp_record_init(w, buf, cap, kdp_record_state_host_fields, KDP_RECORD_STATE_HOST_COUNT);
+}
+
+/* A TLV record opcode's payload IS the record: no fixed fields and no
+ * in-payload length, so only a flagged frame can carry one. */
+static inline bool kdp_extension_is_tlv(uint8_t opcode) {
+    switch (opcode) {
+    case KDP_OP_STATE_CORE:
+    case KDP_OP_STATE_HOST:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The generated field table for a record opcode, or NULL when the opcode
+ * carries fixed fields instead. `count` receives this record's field count. */
+static inline const kdp_record_field *kdp_record_table(uint8_t opcode,                                                        size_t *count) {
+    if (count != NULL) {
+        *count = 0U;
+    }
+    switch (opcode) {
+    case KDP_OP_STATE_CORE:
+        if (count != NULL) {
+            *count = KDP_RECORD_STATE_CORE_COUNT;
+        }
+        return kdp_record_state_core_fields;
+    case KDP_OP_STATE_HOST:
+        if (count != NULL) {
+            *count = KDP_RECORD_STATE_HOST_COUNT;
+        }
+        return kdp_record_state_host_fields;
+    default:
+        return NULL;
+    }
+}
+
+/* Well-formedness of a record op's payload over exactly `len` bytes: every
+ * field is a known id at the width the table declares (or an unknown id, which
+ * is SKIPPED by its own width) and the walk lands exactly on the extent, so a
+ * truncated triple is refused rather than length-skipped.
+ */
+static inline bool kdp_record_span_ok(uint8_t opcode, const uint8_t *buf,                                           size_t len) {
+    const kdp_record_field *fields;
+    size_t count = 0U;
+    size_t end = 0U;
+
+    fields = kdp_record_table(opcode, &count);
+    if (fields == NULL) {
+        return false;
+    }
+    return kdp_record_span(buf, len, fields, count, &end) == (int)KDP_RECORD_OK &&
+           end == len;
+}
+
 /*
  * The pin's own name for an opcode, or NULL when the table declares none.
  * Derived from the layout rows' name column, so a renamed row renames here and a
@@ -724,10 +830,6 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "circle";
     case KDP_OP_LINE:
         return "line";
-    case KDP_OP_TEXT:
-        return "text";
-    case KDP_OP_BLIT:
-        return "blit";
     case KDP_OP_TRIANGLE:
         return "triangle";
     case KDP_OP_GRADIENT_LINEAR:
@@ -770,10 +872,6 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "curve";
     case KDP_OP_PEN_ALPHA:
         return "pen_alpha";
-    case KDP_OP_PEN_RECT:
-        return "pen_rect";
-    case KDP_OP_PEN_DISC:
-        return "pen_disc";
     case KDP_OP_PEN_RGB888:
         return "pen_rgb888";
     case KDP_OP_RES_DECLARE:
@@ -790,10 +888,6 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "input_desc";
     case KDP_OP_INPUT_STATE:
         return "input_state";
-    case KDP_OP_TEXT_ANGLE:
-        return "text_angle";
-    case KDP_OP_TEXT_STYLED:
-        return "text_styled";
     case KDP_OP_PALETTE_SET:
         return "palette_set";
     case KDP_OP_LINE_RGBA:
@@ -804,10 +898,14 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "point_rgba";
     case KDP_OP_COVERAGE_BLIT:
         return "coverage_blit";
-    case KDP_OP_SPRITE:
-        return "sprite";
     case KDP_OP_IMAGE:
         return "image";
+    case KDP_OP_TEXT_RUN:
+        return "text_run";
+    case KDP_OP_STATE_CORE:
+        return "state_core";
+    case KDP_OP_STATE_HOST:
+        return "state_host";
     default:
         return NULL;
     }
@@ -815,16 +913,21 @@ static inline const char *kdp_op_name(uint8_t opcode) {
 
 /*
  * KDP v0.0.1 framing, from the pinned kdp/ops/generated/ops_wire.h:
- * wire version 2, 6-byte header, flags byte at offset
+ * wire version 4, 6-byte header, flags byte at offset
  * 4, bit 0 (0x01) selects the self-describing extension walk.
  * The header is outside the CRC; every payload byte, including any generated
  * extension length byte, is inside it. A flag-blind decoder refuses a flagged
  * frame by name rather than guessing which walk it carries.
  */
-#define KDP_WIRE_VERSION 2U
+#define KDP_WIRE_VERSION 4U
 #define KDP_WIRE_HEADER_BYTES 6U
 #define KDP_WIRE_HDR_FLAGS 4U
 #define KDP_FLAG_EXTENSIONS 0x01U
+/* The range boundary, spelled as the pin spells it (GFX_KDP_EXT_MIN_OPCODE)
+ * and deliberately NOT an enum member: the opcode enum above is exactly the
+ * pin's op rows, and 0xC0 is already an op (input_desc). A boundary that
+ * shared an enum row with an op would make 'count the rows' unanswerable. */
+#define KDP_OP_EXTENSION_FIRST 0xC0U
 /* The CRC's first covered byte is selected by that same flag, so the flag bit
  * cannot be flipped under a CRC-valid frame: a flagged frame's CRC covers the
  * 6-byte header as well, a flag-clear frame's CRC covers the payload only. That
@@ -883,7 +986,6 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
         break;
 
     case KDP_OP_RING: /* i16 cx, i16 cy, u16 r */
-    case KDP_OP_PEN_DISC: /* i16 cx, i16 cy, u16 r */
     case KDP_OP_RES_COMMIT: /* u16 res, u32 crc32 */
         length = 6U;
         break;
@@ -891,7 +993,6 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
     case KDP_OP_CIRCLE: /* i16 cx, i16 cy, u16 r, u16 colour */
     case KDP_OP_CLIP: /* i16 x, i16 y, u16 w, u16 h */
     case KDP_OP_ELLIPSE: /* i16 cx, i16 cy, u16 rx, u16 ry */
-    case KDP_OP_PEN_RECT: /* i16 x, i16 y, u16 w, u16 h */
         length = 8U;
         break;
 
@@ -902,7 +1003,6 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
 
     case KDP_OP_ROUND_RECT: /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 radius */
     case KDP_OP_LINE: /* i16 x0, i16 y0, i16 x1, i16 y1, u8 width, u16 colour */
-    case KDP_OP_BLIT: /* i16 x, i16 y, u16 w, u16 h, u16 res, u8 alpha */
         length = 11U;
         break;
 
@@ -917,14 +1017,6 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
 
     case KDP_OP_TRANSFORM: /* blob matrix36 (36 constant bytes) */
         length = 36U;
-        break;
-
-    case KDP_OP_TEXT: /* i16 x, i16 y, u8 font, u8 size, u16 colour, u8 len, blob utf8 */
-        /* The length field at payload[8] must be readable: 9 byte(s) including it. */
-        if (payload == NULL || available < 9U) {
-            return false;
-        }
-        length = 9U + (size_t)payload[8];
         break;
 
     case KDP_OP_GRADIENT_LINEAR: /* i16 x0, i16 y0, i16 x1, i16 y1, u8 count, u8 reserved, stops stops */
@@ -992,15 +1084,15 @@ static inline bool kdp_extension_is_known(uint8_t opcode) {
     switch (opcode) {
     case KDP_OP_INPUT_DESC:
     case KDP_OP_INPUT_STATE:
-    case KDP_OP_TEXT_ANGLE:
-    case KDP_OP_TEXT_STYLED:
     case KDP_OP_PALETTE_SET:
     case KDP_OP_LINE_RGBA:
     case KDP_OP_RECT_OUTLINE_RGBA:
     case KDP_OP_POINT_RGBA:
     case KDP_OP_COVERAGE_BLIT:
-    case KDP_OP_SPRITE:
     case KDP_OP_IMAGE:
+    case KDP_OP_TEXT_RUN:
+    case KDP_OP_STATE_CORE:
+    case KDP_OP_STATE_HOST:
         break;
     default:
         return false;
@@ -1022,14 +1114,6 @@ static inline bool kdp_extension_table_length(uint8_t opcode,
     case KDP_OP_INPUT_STATE: /* u8 enc, i16 position, u8 pressed_mask, u8 last_btn_seq */
         *out_length = 5U;
         return true;
-    case KDP_OP_TEXT_ANGLE: /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8 */
-    case KDP_OP_TEXT_STYLED: /* i16 x, i16 y, u8 font, u8 size, u8 align, u8 slot, u16 colour, u8 len, blob utf8 */
-        /* The length field at payload[10] needs 11 byte(s). */
-        if (payload == NULL || available < 11U) {
-            return false;
-        }
-        *out_length = 11U + (size_t)payload[10];
-        return true;
     case KDP_OP_PALETTE_SET: /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
         *out_length = 9U;
         return true;
@@ -1037,7 +1121,6 @@ static inline bool kdp_extension_table_length(uint8_t opcode,
         *out_length = 12U;
         return true;
     case KDP_OP_RECT_OUTLINE_RGBA: /* i16 x, i16 y, u16 w, u16 h, u8 t, u8 r, u8 g, u8 b, u8 a */
-    case KDP_OP_IMAGE: /* u16 res, i16 x, i16 y, u16 w, u16 h, u8 flags, u8 dither, u8 alpha */
         *out_length = 13U;
         return true;
     case KDP_OP_POINT_RGBA: /* i16 x, i16 y, u8 r, u8 g, u8 b, u8 a */
@@ -1050,9 +1133,25 @@ static inline bool kdp_extension_table_length(uint8_t opcode,
         }
         *out_length = 16U + ((size_t)payload[10] | ((size_t)payload[11] << 8));
         return true;
-    case KDP_OP_SPRITE: /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
+    case KDP_OP_IMAGE: /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
         *out_length = 15U;
         return true;
+    case KDP_OP_TEXT_RUN: /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 align, u8 slot, u8 n, blob utf8 */
+        /* The length field at payload[12] needs 13 byte(s). */
+        if (payload == NULL || available < 13U) {
+            return false;
+        }
+        *out_length = 13U + (size_t)payload[12];
+        return true;
+    case KDP_OP_STATE_CORE: /* no payload */
+    case KDP_OP_STATE_HOST: /* no payload */
+        /* A record has no length field inside it: its extent IS the flagged
+         * walk's u8 length byte, so this (flag-clear) walk cannot compute it.
+         * Refused by name rather than guessed, which is what keeps the rest of
+         * the frame in sync. */
+        (void)payload;
+        (void)available;
+        return false;
     default:
         return false;
     }
@@ -1112,6 +1211,15 @@ static inline bool kdp_op_payload_length_dialect(uint8_t opcode,
     size_t declared = (size_t)payload[0];
     if (available < 1U + declared) {
         return false;
+    }
+    if (kdp_extension_is_tlv(opcode)) {
+        /* The record's extent is this length byte, so the walk must land
+         * exactly on it: a truncated triple is refused, never skipped. */
+        if (!kdp_record_span_ok(opcode, payload + 1U, declared)) {
+            return false;
+        }
+        *out_length = 1U + declared;
+        return true;
     }
     if (kdp_extension_is_known(opcode)) {
         size_t expected = 0U;

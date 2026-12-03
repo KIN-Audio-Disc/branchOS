@@ -57,14 +57,14 @@ ctest --preset host-debug
 | CTest row | Claim |
 |---|---|
 | `frame-dialect` | committed core vectors unchanged; CRC known answer; generated extension lengths; table mismatch and unvalidatable refusals; unknown-op skip; named flag-blind refusal |
-| `cross-engine-byte-identity` | kdp emit → gyrfalcon `gfx_exec_frame_res`, compared with the same picture emitted directly: work buffer, `gfx_stats`, touched pixels, packed pixels and both frame hashes |
+| `cross-engine-byte-identity` | kdp emit → gyrfalcon `gfx_exec_frame_res`: flagged core-only frame and flagged frame with known/unknown extensions, compared with the same pictures emitted directly: work buffer, `gfx_stats`, touched pixels, packed pixels and both frame hashes |
 | `library-purity` | static archive has no external symbol, heap, clock or random source |
 | `genops-authority` | both the authority and the gyrfalcon mirror match the table |
 
-The cross-engine frame is flagged but carries core ops only: a flag-blind
-executor can read it without changing gyrfalcon's decoder or a single pixel
-source. The length-prefixed walk is proved in `frame-dialect`, where a decoder
-is flag-aware.
+The first cross-engine frame is flagged but core-only; the second carries a
+known extension and an unknown one. Both are executed by the same gyrfalcon
+rasteriser, so the length-prefixed walk is proved end to end without a second
+decoder or pixel source.
 
 Version `0.0.1` is the engine identity; no tag, pin, push or release is part of
 this change.

@@ -1,4 +1,4 @@
-/* ops_exec.c — decode a KDP v2 op stream and drive the colour rasteriser.
+/* ops_exec.c — decode a KDP v4 op stream and drive the colour rasteriser.
  *
  * The consumer half of ops-out. It exists so that ONE rasteriser in native
  * integer C produces the pixels, and the same bytes that describe those pixels
@@ -101,25 +101,28 @@
  * byte would shift every following field of every frame that uses them — a
  * wire version break for a purely additive capability. It reaches the engine
  * as a full lk_rgba through pen_paint below, the SINGLE place a pen becomes a
- * paint, so every pen-consuming draw (ring, arc, ellipse, polygon, curve,
- * pen_rect, pen_disc) picks it up and none can read it by a second path.
- * `pen_alpha` enables NOTHING: it does not turn the fill or the stroke on, and
- * no_fill/no_stroke keep the value stored for the next enable exactly as they
- * keep the colours.
+ * paint, so every pen-consuming draw (ring, arc, ellipse, polygon, curve, and
+ * the two colour-bearing survivors fill_rect and circle) picks it up and none
+ * can read it by a second path. `pen_alpha` enables NOTHING: it does not turn
+ * the fill or the stroke on, and no_fill/no_stroke keep the value stored for
+ * the next enable exactly as they keep the colours.
  *
- * `pen_rect` (81) and `pen_disc` (82) close the other half of that gap: the
- * pen used to reach only ellipse, polygon, curve, ring and arc, while rect,
- * disc and line kept their colour at fixed payload offsets
- * (FILL_RECT_COLOUR_OFF, CIRCLE_COLOUR_OFF, LINE_COLOUR_OFF) and never
- * consulted it — so the shapes a sketch paints most were exactly the ones that
- * could not move to the pen. Both new ops carry NO colour and call the SAME
- * verb the legacy op calls (c_rect, c_disc), with payloads that follow
- * fill_rect's and circle's wire conventions exactly (i16 x, i16 y, u16 w, u16
- * h / i16 cx, i16 cy, u16 r): one rect rasteriser, one disc rule, no second
- * span loop and no second answer about the edge pixels. `line` is deliberately
- * NOT among them — c_line's width semantics differ from the pen weight's, so
- * that is a third change, reported as a follow-up rather than smuggled in
- * beside these two.
+ * WIRE v4 (this file's current shape) retires the pen's own RECT and DISC into
+ * the ops that already carried their geometry: `pen_rect` (0x51) -> fill_rect
+ * (0x02) and `pen_disc` (0x52) -> circle (0x04). The reason they existed at
+ * all was that c_rect and c_disc read their colour at a fixed payload offset
+ * (FILL_RECT_COLOUR_OFF, CIRCLE_COLOUR_OFF) and never consulted the pen, so a
+ * pen-driven producer had no way to paint the two shapes a sketch paints most.
+ * The fix is the same fix and it now lives on the survivor: those two cases
+ * hand their wire colour to pen_paint, so the pen's ALPHA reaches c_rect and
+ * c_disc without a second opcode, a second verb or a second answer about the
+ * edge pixel. At the default alpha 255 the frames are byte-identical to v3's;
+ * at 128 the same box composites at half coverage. What the survivors do NOT
+ * inherit is pen_rect/pen_disc's `no_fill` gate: they carry their own ink, so a
+ * fill_rect or a circle after `no_fill` still draws, exactly as in v3.
+ * `line` is deliberately still not pen-driven — c_line's width semantics differ
+ * from the pen weight's, so that is a separate change, reported as a follow-up
+ * rather than smuggled in beside these.
  *
  * `pen_rgb888` (83) closes the COLOUR half of the pen, and it is the last one
  * that was missing: fill and stroke carry an RGB565 word, which is lossy
@@ -156,8 +159,8 @@
  *
  * The store is the CALLER'S, not the canvas': `gfx_exec_frame` keeps its
  * signature and passes no store, so every existing caller sees byte-identical
- * behaviour (a blit with no store draws nothing, which is §4 rule 3 anyway,
- * and a text with no store uses the built-in face exactly as before), while
+ * behaviour (an image with no store draws nothing, which is §4 rule 3 anyway,
+ * and a text run with no store uses the built-in face exactly as before), while
  * `gfx_exec_frame_res` takes one and makes the resources reachable. It is
  * allocated by the caller rather than embedded in lk_ccanvas for a measured
  * reason stated in the header: leafOS embeds lk_ccanvas by value in lk_core and
@@ -215,8 +218,6 @@ static const op_class g_class[] = {
     {GFX_OP_ROUND_RECT, 1, NULL}, /* c_round_rect: a true rounded rect */
     {GFX_OP_CIRCLE, 1, NULL},
     {GFX_OP_LINE, 1, NULL}, /* width 1; a wider line skips at run time */
-    {GFX_OP_TEXT, 1, NULL}, /* a committed glyph atlas, else the built-in 6x8 */
-    {GFX_OP_BLIT, 1, NULL}, /* a committed IMAGE LOD, 1:1; a miss draws nothing */
     {GFX_OP_TRIANGLE, 1, NULL}, /* c_triangle: top-left rule, see the header */
     {GFX_OP_GRADIENT_LINEAR, 0,
      "the engine's gradient paint is axis-aligned with two endpoints, so an "
@@ -245,8 +246,6 @@ static const op_class g_class[] = {
     {GFX_OP_POLYGON, 1, NULL}, /* c_polygon: triangle's top-left rule, one vertex blob */
     {GFX_OP_CURVE, 1, NULL}, /* c_curve: tessellates, then fills THROUGH c_polygon */
     {GFX_OP_PEN_ALPHA, 1, NULL}, /* c_pen_set_alpha: enables nothing, draws no pixel */
-    {GFX_OP_PEN_RECT, 1, NULL}, /* c_rect in the pen's fill (fill off = no pixels) */
-    {GFX_OP_PEN_DISC, 1, NULL}, /* c_disc in the pen's fill (fill off = no pixels) */
     {GFX_OP_PEN_RGB888, 1, NULL}, /* c_pen_set_rgb888: a `which` outside 0/1 skips */
     {GFX_OP_RES_DECLARE, 1, NULL}, /* src/res_store.c; over budget = named skip */
     {GFX_OP_RES_CHUNK, 1, NULL},   /* contiguous, inside the declared size */
@@ -255,22 +254,29 @@ static const op_class g_class[] = {
     {GFX_OP_FONT_FACE, 1, NULL},   /* KDP §5: a face, its atlas flag, fallback */
     {GFX_OP_INPUT_DESC, 0, "input is the host's, and it does not affect pixels"},
     {GFX_OP_INPUT_STATE, 0, "input is the host's, and it does not affect pixels"},
-    /* Rotated text is a HOST-side capability: the engine's only text verb is
-     * c_text, which draws an upright run through the MSDF/glyph path, and the
-     * owner's decision keeps that path for its own pixels. So this op is
-     * recognised, named and skipped — never approximated by an upright draw,
-     * which would put unrotated glyphs where a rotated run was asked for. */
-    {GFX_OP_TEXT_ANGLE, 0,
-     "the engine has no rotated-text verb: c_text draws upright and this build "
-     "does not rotate its glyph path, so a host-side consumer renders it"},
-    {GFX_OP_TEXT_STYLED, 1, NULL}, /* c_text, plus aligned width from the face */
+    /* THE ONE TEXT OP (wire v4): text, text_angle and text_styled were retired
+     * into it, so a run carries its ink, angle, alignment and palette slot on
+     * one opcode. Upright runs draw through the retired text_styled body below;
+     * a rotated run is a counted, named skip — never approximated by an upright
+     * draw, which would put unrotated glyphs where a rotated run was asked
+     * for. */
+    {GFX_OP_TEXT_RUN, 1, NULL}, /* c_text / a committed atlas, upright only */
     {GFX_OP_PALETTE_SET, 1, NULL}, /* three 8-bit slots in per-frame state */
     {GFX_OP_LINE_RGBA, 1, NULL}, /* c_line, with an exact 8-bit lk_rgba */
     {GFX_OP_RECT_OUTLINE_RGBA, 1, NULL}, /* c_rect_outline's four-bar fold */
     {GFX_OP_POINT_RGBA, 1, NULL}, /* c_point, with an exact 8-bit lk_rgba */
     {GFX_OP_COVERAGE_BLIT, 1, NULL}, /* c_blit_a8, with a frame-local mask */
-    {GFX_OP_SPRITE, 1, NULL}, /* one RGB444 sprite loop; bad fields skip by name */
-    {GFX_OP_IMAGE, 1, NULL},   /* one scaled RGB444 image loop; bad fields skip by name */
+    {GFX_OP_IMAGE, 1, NULL},   /* 1:1 any format, the scaler, or the rotator */
+    /* THE STATE CHANNEL (wire v4, additive): a TLV record in the frame instead
+     * of a hand-mirrored side buffer. Supported and no pixel, like palette_set:
+     * the fields are the CORE's (state_core) or the SHELL's (state_host) and
+     * the rasteriser owns neither, so the executor's part is the one thing it
+     * is entitled to do — the structure is checked in pass 1 (a record that is
+     * not a whole (id, width, value[width]) walk is MALFORMED, never a guessed
+     * extent) and nothing is applied. Input state is deliberately NOT in either
+     * record: input_state (0xC1) already carries it. */
+    {GFX_OP_STATE_CORE, 1, NULL}, /* lk_core state, TLV record, no pixel */
+    {GFX_OP_STATE_HOST, 1, NULL}, /* shell facts, TLV record, no pixel */
 };
 
 #define CLASS_COUNT (sizeof(g_class) / sizeof(g_class[0]))
@@ -293,7 +299,7 @@ int gfx_op_supported(uint8_t opcode) {
 const char *gfx_op_unsupported_reason(uint8_t opcode) {
   const op_class *entry = classify(opcode);
   if (entry == NULL) {
-    return "opcode is not in the KDP v2 table";
+    return "opcode is not in the KDP v4 table";
   }
   return entry->reason;
 }
@@ -302,7 +308,7 @@ size_t gfx_op_class_count(void) { return CLASS_COUNT; }
 
 uint8_t gfx_op_class_opcode(size_t index) {
   if (index >= CLASS_COUNT) {
-    return 0xFFU; /* not a KDP v2 opcode: the caller asked past the table */
+    return 0xFFU; /* not a KDP v4 opcode: the caller asked past the table */
   }
   return g_class[index].opcode;
 }
@@ -323,8 +329,9 @@ typedef struct {
    * exactly what docs/KDP.md §4 rule 3 asks for when a resource is absent. */
   gfx_res_store *res;
   /* Three generic RGB slots, written by palette_set (0xC4) and read by
-   * text_styled (0xC3). Frame-scoped and alpha 255: a state op in one frame
-   * cannot tint the next, and a palette word carries no coverage. */
+   * text_run (0xCC) through its `slot` field, which is what text_styled (0xC3)
+   * used to be the only reader of. Frame-scoped and alpha 255: a state op in
+   * one frame cannot tint the next, and a palette word carries no coverage. */
   lk_rgba palette[3];
   int base_clip_depth;
   int pushed;
@@ -378,57 +385,32 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
       return NULL;
     }
     return "ellipse: a non-identity transform is not applied to an extent";
-  case GFX_OP_PEN_RECT:
+  case GFX_OP_TEXT_RUN:
+    /* THE ONE TEXT OP: text, text_angle and text_styled were retired into it,
+     * and they were all glyph boxes — an extent with no vertices to move — so
+     * the merged row inherits `text`'s refusal rather than gaining a mapping
+     * its rasteriser does not have. */
     if (identity) {
       return NULL;
     }
-    /* The same shape, the same wire conventions and therefore the same scope
-     * answer as fill_rect: an axis-aligned extent has no vertices to move. */
-    return "pen_rect: a non-identity transform is not applied to an extent";
-  case GFX_OP_PEN_DISC:
-    if (identity) {
-      return NULL;
-    }
-    return "pen_disc: a non-identity transform is not applied to an extent";
-  case GFX_OP_TEXT:
-    if (identity) {
-      return NULL;
-    }
-    return "text: a non-identity transform is not applied to a glyph box";
+    return "text_run: a non-identity transform is not applied to a glyph box";
   case GFX_OP_COVERAGE_BLIT:
     if (identity) {
       return NULL;
     }
     return "coverage_blit: a non-identity transform is not applied to an extent";
-  case GFX_OP_SPRITE:
-    /* The sprite has its OWN inverse rotation inside the committed w x h
-     * box — it is not a canvas transform. An affine matrix in force is a
-     * second transform path, so the op is refused by name like `blit` rather
-     * than drawn as if the matrix were not there. */
-    if (identity) {
-      return NULL;
-    }
-    return "sprite: a non-identity transform is not applied to an extent";
   case GFX_OP_IMAGE:
     /* A scaled destination box is still an axis-aligned extent, and the
      * source box has no vertices to move. The loop's edge-to-edge map is its
      * own integer mapping, not a canvas matrix: a second transform path is
-     * refused by name as it is for blit/sprite. */
+     * refused by name here as it is for every other extent. A rotated image
+     * carries its own
+     * inverse rotation inside the committed box, which is also not the
+     * canvas matrix, so the refusal covers both branches. */
     if (identity) {
       return NULL;
     }
     return "image: a non-identity transform is not applied to an extent";
-  case GFX_OP_BLIT:
-    /* New to this list because blit became DRAWABLE: an image is w x h packed
-     * rows, which is the same axis-aligned extent a fill_rect is, and the
-     * source payload has no vertices to move. Under a rotation its rows become
-     * sheared spans, i.e. inverse mapping, so it is refused by name rather than
-     * drawn as if the matrix were not there — the rule text and cd_disc
-     * already follow. */
-    if (identity) {
-      return NULL;
-    }
-    return "blit: a non-identity transform is not applied to an extent";
   case GFX_OP_CD_DISC:
     if (identity) {
       return NULL;
@@ -491,7 +473,8 @@ static void xform_map_pairs(const lk_xform *m, int16_t *xy, int count) {
 /* THE ONE PLACE A PEN BECOMES A PAINT.
  *
  * Every pen-consuming draw goes through here — ring and arc (stroke), ellipse,
- * polygon, curve, pen_rect and pen_disc (fill) — so the pen's ALPHA is applied
+ * polygon, curve (fill), and the two colour-bearing survivors fill_rect and
+ * circle (their wire colour, the pen's alpha) — so the pen's ALPHA is applied
  * once, in one expression, and there is no draw that can quietly skip it. A
  * second `gfx_rgb565_to_rgba(...)` call in a new case is exactly how an alpha
  * gets dropped on one shape while its neighbours composite properly, which is
@@ -568,12 +551,22 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
 
   case GFX_OP_FILL_RECT:
+    /* THE p5 RECT (wire v4): `pen_rect` (0x51) was retired into this row, so
+     * the rect a pen-driven producer emits carries the p5 fill colour here and
+     * takes its COVERAGE from the pen. The ink is therefore built by
+     * pen_paint, the one place a pen becomes a paint: at the default alpha 255
+     * that is byte-identical to the lk_cpaint_solid call this case used to
+     * make, and at 128 the same box composites at half coverage, which is what
+     * p5's fill() means. The wire colour stays authoritative: this op carries
+     * its own ink, so the pen's fill ENABLE bit is not a gate here (that bit
+     * gates the colourless draws — ellipse, polygon, curve, ring, arc), and a
+     * fill_rect after `no_fill` still draws, exactly as it did in v3. */
     colour = gfx_rgb565_to_rgba(gfxi_get_u16(p + GFX_OP_FILL_RECT_COLOUR_OFF));
     c_rect(c, (int)gfxi_get_i16(p + GFX_OP_FILL_RECT_X_OFF),
            (int)gfxi_get_i16(p + GFX_OP_FILL_RECT_Y_OFF),
            (int)gfxi_get_u16(p + GFX_OP_FILL_RECT_W_OFF),
            (int)gfxi_get_u16(p + GFX_OP_FILL_RECT_H_OFF),
-           lk_cpaint_solid(colour));
+           pen_paint(c, colour));
     return 1;
 
   case GFX_OP_ROUND_RECT:
@@ -614,10 +607,17 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
   }
 
   case GFX_OP_CIRCLE:
+    /* THE p5 CIRCLE (wire v4): `pen_disc` (0x52) was retired into this row, and
+     * the disc rule did not move — c_disc is still the engine's one integer
+     * lattice (dx*dx + dy*dy <= r*r, docs/DISPLAY.md 8.1). What the merged row
+     * gains is the pen's alpha, applied by pen_paint exactly as fill_rect does:
+     * 255 reproduces v3's frame byte for byte, 128 half-covers it, and r 0 is
+     * still not a skip — the verb keeps its own unit pixel. Like fill_rect this
+     * op carries its own ink, so the pen's fill enable bit does not gate it. */
     colour = gfx_rgb565_to_rgba(gfxi_get_u16(p + GFX_OP_CIRCLE_COLOUR_OFF));
     c_disc(c, (int)gfxi_get_i16(p + GFX_OP_CIRCLE_CX_OFF),
            (int)gfxi_get_i16(p + GFX_OP_CIRCLE_CY_OFF),
-           (int)gfxi_get_u16(p + GFX_OP_CIRCLE_R_OFF), lk_cpaint_solid(colour));
+           (int)gfxi_get_u16(p + GFX_OP_CIRCLE_R_OFF), pen_paint(c, colour));
     return 1;
 
   case GFX_OP_LINE:
@@ -644,33 +644,27 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     }
     return 1;
 
-  case GFX_OP_TEXT: {
-    char text[GFX_OPS_TEXT_CAP + 1];
-    gfx_res_view atlas;
-    lk_rgba transparent;
-    lk_rgba ink;
-    uint8_t font = gfxi_get_u8(p + GFX_OP_TEXT_FONT_OFF);
-    uint8_t size = gfxi_get_u8(p + GFX_OP_TEXT_SIZE_OFF);
-    uint8_t len = gfxi_get_u8(p + GFX_OP_TEXT_LEN_OFF);
-    uint8_t i;
-
-    if (size != 1U) {
-      *why = "text: `size` other than 1 has no engine verb";
-      return 0;
-    }
-    /* The blob always begins immediately after the fixed payload. */
-    for (i = 0U; i < len; ++i) {
-      text[i] = (char)p[GFX_OP_TEXT_PAYLOAD + i];
-    }
-    text[len] = '\0';
-    ink = gfx_rgb565_to_rgba(gfxi_get_u16(p + GFX_OP_TEXT_COLOUR_OFF));
-
-    /* THE FACE, resolved in docs/KDP.md §5's order. (1) A committed glyph
+  case GFX_OP_TEXT_RUN: {
+    /* THE ONE TEXT OP (wire v4). `text` (0x06), `text_angle` (0xC2) and
+     * `text_styled` (0xC3) were retired into this row, and this body is the
+     * retired text_styled case re-addressed to TEXT_RUN's generated offsets —
+     * x 0, y 2, font 4, size 5, colour 6, angle 8, align 10, slot 11, n 12,
+     * payload 13 — so the upright run keeps the pixels it always had.
+     *
+     * THE ANGLE IS A NAMED SKIP, not an approximation. The engine has no
+     * rotated-text verb: c_text and the committed-atlas loop both draw upright
+     * glyph runs, and this build does not rotate its glyph path. Drawing
+     * upright glyphs where a rotated run was asked for would be a picture that
+     * lies, so a nonzero angle is counted, named, and changes no pixel,
+     * palette slot or canvas state — the frame continues, which is the same
+     * channel every other undoable emission in this file uses.
+     *
+     * THE FACE is resolved in docs/KDP.md §5's order. (1) A committed glyph
      * atlas for this font id, when its FONT_FACE set HAS_ATLAS — and then (3)
      * the same for the face its `fallback_font_id` names, walked as a chain.
      * gfx_res_view_atlas answers 0 when that chain ends, which is the cue for
-     * (4) the system face, and the system face here is the built-in 6x8 table
-     * below. Step (2), "a local font matching family + weight + flags", has no
+     * (4) the system face, and the system face here is the built-in 6x8 table.
+     * Step (2), "a local font matching family + weight + flags", has no
      * registry in this engine: its only local face IS that system face, so a
      * match there could only shadow a streamed atlas.
      *
@@ -679,86 +673,67 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
      * format), and the run is plotted by the same `c_plot` per inked pixel that
      * c_text uses for font_6x8 — ONE coverage rule, two tables. An unmapped
      * code point advances and draws nothing: no '?' is invented, because the
-     * substitute glyph belongs to the other face. */
-    if (gfx_res_view_atlas(state->res, font, &atlas)) {
-      gfx_res_draw_text(c, (int)gfxi_get_i16(p + GFX_OP_TEXT_X_OFF),
-                        (int)gfxi_get_i16(p + GFX_OP_TEXT_Y_OFF), &atlas, text,
-                        ink);
-      return 1;
-    }
-    /* Steps (2) and (4) of the §5 order COLLAPSE onto the same face in this
-     * engine: its one local face is the built-in 6x8 table, and that table is
-     * also its system face. So a font id with no committed atlas — and no
-     * fallback that has one — resolves to the SYSTEM face and is DRAWN with it,
-     * which is what docs/KDP.md §5 step 4 orders ("Text is therefore legible on
-     * the very first frame, using a substitute face, and sharpens if an atlas
-     * arrives later"). Metrics differ between substitute and final face, and
-     * §5 already tells clients to re-layout on atlas commit.
+     * substitute glyph belongs to the other face.
      *
-     * This WIDENS what a font id draws: one that used to be a named skip
-     * ("only font 0 exists in the engine") now draws the substitute face. No
-     * committed frame moved — no scene or vector in this tree emits a text op
-     * with a font id above 0 — and the substitute is the face the spec names,
-     * not an invented default.
-     *
-     * The requested id is NOT passed to c_text: the verb has one face, and
-     * handing it an id it would refuse is how the refusal got here in the first
-     * place. */
-    transparent.r = 0U;
-    transparent.g = 0U;
-    transparent.b = 0U;
-    transparent.a = 0U;
-    /* Unset glyph cells composite nothing (opaque == 0): the wire carries one
-     * colour, so text is drawn as ink, not as an opaque box. */
-    c_text(c, (int)gfxi_get_i16(p + GFX_OP_TEXT_X_OFF),
-           (int)gfxi_get_i16(p + GFX_OP_TEXT_Y_OFF), LK_FONT_6X8, text, ink,
-           transparent, 0);
-    return 1;
-  }
-
-  case GFX_OP_TEXT_STYLED: {
+     * `size` keeps text's one drawable value 1 and every other size is a
+     * counted, named skip; `align` outside {0,1,2} leaves x alone, as
+     * text_styled always did. */
     char text[GFX_OPS_TEXT_CAP + 1];
     gfx_res_view atlas;
     lk_rgba transparent;
     lk_rgba ink;
-    uint8_t font = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_FONT_OFF);
-    uint8_t size = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_SIZE_OFF);
-    uint8_t align = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_ALIGN_OFF);
-    uint8_t slot = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_SLOT_OFF);
-    uint8_t len = gfxi_get_u8(p + GFX_OP_TEXT_STYLED_LEN_OFF);
-    int x = (int)gfxi_get_i16(p + GFX_OP_TEXT_STYLED_X_OFF);
-    int y = (int)gfxi_get_i16(p + GFX_OP_TEXT_STYLED_Y_OFF);
+    uint8_t font = gfxi_get_u8(p + GFX_OP_TEXT_RUN_FONT_OFF);
+    uint8_t size = gfxi_get_u8(p + GFX_OP_TEXT_RUN_SIZE_OFF);
+    uint8_t align = gfxi_get_u8(p + GFX_OP_TEXT_RUN_ALIGN_OFF);
+    uint8_t slot = gfxi_get_u8(p + GFX_OP_TEXT_RUN_SLOT_OFF);
+    uint8_t len = gfxi_get_u8(p + GFX_OP_TEXT_RUN_N_OFF);
+    int16_t angle = gfxi_get_i16(p + GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF);
+    int x = (int)gfxi_get_i16(p + GFX_OP_TEXT_RUN_X_OFF);
+    int y = (int)gfxi_get_i16(p + GFX_OP_TEXT_RUN_Y_OFF);
     int width;
     uint8_t i;
 
+    if (angle != 0) {
+      *why = "text_run: the engine has no rotated-text verb";
+      return 0;
+    }
     if (size != 1U) {
-      *why = "text_styled: `size` other than 1 has no engine verb";
+      *why = "text_run: `size` other than 1 has no engine verb";
       return 0;
     }
     for (i = 0U; i < len; ++i) {
-      text[i] = (char)p[GFX_OP_TEXT_STYLED_PAYLOAD + i];
+      text[i] = (char)p[GFX_OP_TEXT_RUN_PAYLOAD + i];
     }
     text[len] = '\0';
     /* A slot below three names the palette; everything else falls back to
-     * the inline 565 word, so a styled run needs no state at all. The palette
+     * the inline 565 word, so a run needs no state at all. The palette
      * keeps full 8-bit tokens - the same reason pen_rgb888 exists. */
     ink = (slot < 3U) ? state->palette[slot]
                       : gfx_rgb565_to_rgba(
-                            gfxi_get_u16(p + GFX_OP_TEXT_STYLED_COLOUR_OFF));
+                            gfxi_get_u16(p + GFX_OP_TEXT_RUN_COLOUR_OFF));
 
-    /* The face chain is `text`'s, verbatim: committed atlas first, built-in
-     * 6x8 otherwise, with no substitute glyph in an atlas it does not map. */
+    /* The face chain is the retired `text` op's, verbatim: committed atlas
+     * first, built-in 6x8 otherwise, with no substitute glyph in an atlas it
+     * does not map. */
     if (gfx_res_view_atlas(state->res, font, &atlas)) {
       width = (int)len * (int)atlas.data[0];
       gfx_res_draw_text(c, styled_text_x(x, width, align), y, &atlas, text,
                         ink);
       return 1;
     }
+    /* Steps (2) and (4) of the §5 order COLLAPSE onto the same face in this
+     * engine: its one local face is the built-in 6x8 table, and that table is
+     * also its system face, so a font id with no committed atlas — and no
+     * fallback that has one — is DRAWN with the system face. Metrics differ
+     * between substitute and final face, and §5 already tells clients to
+     * re-layout on atlas commit. */
     width = (int)len * 6;
     transparent.r = 0U;
     transparent.g = 0U;
     transparent.b = 0U;
     transparent.a = 0U;
+    /* Unset glyph cells composite nothing (opaque == 0): the wire carries one
+     * colour, so text is drawn as ink, not as an opaque box. */
     c_text(c, styled_text_x(x, width, align), y, LK_FONT_6X8, text, ink,
            transparent, 0);
     return 1;
@@ -780,6 +755,20 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     }
     return 1;
   }
+
+  case GFX_OP_STATE_CORE:
+  case GFX_OP_STATE_HOST:
+    /* THE STATE CHANNEL: a frame-locked TLV record whose field roster belongs
+     * to the CORE (state_core, 0xC9) or to the SHELL (state_host, 0xCB), not to
+     * this rasteriser — so there is nothing to apply and no pixel to write,
+     * exactly as palette_set above. What the executor does own it has already
+     * done in pass 1: the record is walked as (id, width, value[width]) there,
+     * and a partial triple or a width that overruns the record is MALFORMED
+     * before a pixel moves. An id this build does not know is NOT an error — a
+     * consumer skipping it by its declared width is the point of the channel —
+     * so no field is read here and no record byte is interpreted. Input state
+     * is in neither record: input_state (0xC1) already carries it. */
+    return 1;
 
   case GFX_OP_LINE_RGBA: {
     /* Both endpoints are vertices: the matrix maps them once each, and at the
@@ -843,105 +832,47 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
   }
 
-  case GFX_OP_BLIT: {
-    /* THE RESOURCE DRAW, and the four rules of docs/KDP.md §4 in one case.
-     *
-     * Rule 1 is gfx_res_view_highest: the HIGHEST COMMITTED LOD, never the
-     * last one announced. Rule 2 is why a partially received LOD is invisible
-     * here — it never got a `committed` flag, so a view cannot return it. Rule
-     * 3 is the miss: NO committed LOD draws NOTHING. Not a placeholder, not a
-     * blank rectangle, not a cleared frame — this case returns 0, so the op is
-     * counted in `ops_skipped` and NAMED, and the pixels that were already on
-     * the canvas are exactly the pixels that remain. Rule 4 (evict) needs no
-     * code here: the store drops the slot and this lookup misses.
-     *
-     * The destination box must BE the LOD's box. BLIT carries w/h and the LOD
-     * declares its own; a box that differs would need a scaler this build does
-     * not have, and drawing it 1:1 into the wrong box would be a picture that
-     * looks right while the op is a lie — so it is a named refusal instead.
-     *
-     * The alpha is the wire's u8 coverage and reaches the source-over
-     * composite through c_plot; 0 is LEGAL (an invisible blit), exactly as the
-     * pen's alpha 0 is legal state and not a refusal. */
-    gfx_res_view image;
-    uint16_t res = gfxi_get_u16(p + GFX_OP_BLIT_RES_OFF);
-    int w = (int)gfxi_get_u16(p + GFX_OP_BLIT_W_OFF);
-    int h = (int)gfxi_get_u16(p + GFX_OP_BLIT_H_OFF);
-    int alpha = (int)gfxi_get_u8(p + GFX_OP_BLIT_ALPHA_OFF);
-
-    if (!gfx_res_view_highest(state->res, res, &image)) {
-      *why = "blit: the resource has no committed LOD";
-      return 0;
-    }
-    if (w != (int)image.w || h != (int)image.h) {
-      *why = "blit: the box is not the committed LOD's own box (no scaler)";
-      return 0;
-    }
-    if (c == NULL) {
-      return 1; /* validation-only walk: the op is classified, no pixel is due */
-    }
-    if (!gfx_res_draw_image(c, (int)gfxi_get_i16(p + GFX_OP_BLIT_X_OFF),
-                            (int)gfxi_get_i16(p + GFX_OP_BLIT_Y_OFF), w, h,
-                            &image, alpha)) {
-      *why = "blit: the committed LOD cannot be drawn (no decoder for "
-             "jpeg/png)";
-      return 0;
-    }
-    return 1;
-  }
-
-  case GFX_OP_SPRITE: {
-    /* The one RGB444 art loop (src/sprite.c) behind the three leafOS blits:
-     * rotated medallion, 1:1 tile and mirrored row-faded reflection. The wire
-     * fields are bounded enums and the box is the LOD's own box; every bad
-     * field is a COUNTED, NAMED skip through the one channel this file already
-     * has, never a silently ignored flag or a stretched picture. */
-    gfx_res_view image;
-    uint16_t res = gfxi_get_u16(p + GFX_OP_SPRITE_RES_OFF);
-    uint16_t angle = gfxi_get_u16(p + GFX_OP_SPRITE_ANGLE_OFF);
-    uint8_t flags = gfxi_get_u8(p + GFX_OP_SPRITE_FLAGS_OFF);
-    uint8_t dither = gfxi_get_u8(p + GFX_OP_SPRITE_DITHER_OFF);
-    uint8_t alpha = gfxi_get_u8(p + GFX_OP_SPRITE_ALPHA_OFF);
-    int w = (int)gfxi_get_u16(p + GFX_OP_SPRITE_W_OFF);
-    int h = (int)gfxi_get_u16(p + GFX_OP_SPRITE_H_OFF);
-
-    if (!gfx_res_view_highest(state->res, res, &image)) {
-      *why = "sprite: the resource has no committed LOD";
-      return 0;
-    }
-    if (image.fmt != GFX_RES_FMT_RGB444) {
-      *why = "sprite: the committed LOD is not RGB444";
-      return 0;
-    }
-    if ((flags & ~(uint8_t)GFX_SPRITE_FLAG_KNOWN) != 0U) {
-      *why = "sprite: `flags` sets a bit the wire does not define";
-      return 0;
-    }
-    if (dither > (uint8_t)GFX_SPRITE_DITHER_ORDERED) {
-      *why = "sprite: `dither` is not 0 exact or 1 ordered";
-      return 0;
-    }
-    if (w != (int)image.w || h != (int)image.h) {
-      *why = "sprite: the box is not the committed LOD's own box (no scaler)";
-      return 0;
-    }
-    if (c == NULL) {
-      return 1; /* validation-only walk: the fields are checked, no pixel due */
-    }
-    if (!gfx_res_draw_sprite(c, (int)gfxi_get_i16(p + GFX_OP_SPRITE_X_OFF),
-                             (int)gfxi_get_i16(p + GFX_OP_SPRITE_Y_OFF), w, h,
-                             &image, angle, flags, dither, alpha)) {
-      *why = "sprite: the committed LOD cannot be addressed as RGB444";
-      return 0;
-    }
-    return 1;
-  }
-
   case GFX_OP_IMAGE: {
-    /* The one source-size-aware art loop (src/image_draw.c): the leafOS
-     * scaled tile and reflected floor, driven by the committed LOD's OWN
-     * width/height. Every bounded field is checked here so a bad emission is
-     * a counted, NAMED skip rather than a stretched or half-drawn picture. */
+    /* THE ONE IMAGE OP (wire v4): `blit` (0x07) was retired into this row, so
+     * this case now carries the WHOLE art surface — three samplers selected by
+     * (angle, box, format), none of them new:
+     *
+     *   angle != 0                    -> gfx_res_draw_sprite, the native-box
+     *                                    rotator (src/sprite.c), RGB444 only
+     *   angle == 0 && box == LOD box   -> gfx_res_draw_image, the retired blit
+     *                                    path (src/res_store.c), ANY committed
+     *                                    format this build has a decoder for
+     *                                    (RGB565, RGB565A, RGB444)
+     *   angle == 0 && box != LOD box   -> gfx_res_draw_image_scaled, the
+     *                                    axis-aligned scaler (src/image_draw.c),
+     *                                    which exists over RGB444 only
+     *
+     * WHY the 1:1 branch is not just "the scaler with w == sw": the scaler is
+     * an edge-to-edge inverse map into an RGB444 texel. It refuses every other
+     * format, and even at 1:1 its arithmetic is not the source-pixel copy a
+     * blit is. Routing the LOD's own box to the blit verb is what makes a
+     * non-RGB444 image DRAW again, which is the whole point of the retirement:
+     * a v3 producer's blit and a v4 producer's image at the same box produce
+     * the same pixels because they reach the same function.
+     *
+     * WHY the scaler stays RGB444-only: it is the one scaler that exists. A
+     * foreign box on another format would need a second one, and the honest
+     * answer to a request for a picture the engine cannot produce is a counted,
+     * NAMED refusal rather than a stretched approximation or an unrotated draw
+     * that looks right while the op is a lie. Three such refusals, each naming
+     * the rule it breaks:
+     *
+     *   - a non-RGB444 LOD at a box that is not its own: no scaler for that
+     *     format;
+     *   - a non-RGB444 LOD asked for rotation: no rotated sampler for it;
+     *   - any rotated image at a foreign box: a rotation is only defined inside
+     *     the LOD's own box.
+     *
+     * The rotated branch keeps sprite's `flags`/`dither` meaning; the 1:1 and
+     * scaled branches keep image's. One bounded-enum check up front covers both
+     * because image's known-mask is the superset (it adds the two explicit
+     * footprint bits); sprite re-checks its own pair and its refusal surfaces
+     * below by name. */
     gfx_res_view image;
     uint16_t res = gfxi_get_u16(p + GFX_OP_IMAGE_RES_OFF);
     uint8_t flags = gfxi_get_u8(p + GFX_OP_IMAGE_FLAGS_OFF);
@@ -949,13 +880,12 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     uint8_t alpha = gfxi_get_u8(p + GFX_OP_IMAGE_ALPHA_OFF);
     int w = (int)gfxi_get_u16(p + GFX_OP_IMAGE_W_OFF);
     int h = (int)gfxi_get_u16(p + GFX_OP_IMAGE_H_OFF);
+    int x = (int)gfxi_get_i16(p + GFX_OP_IMAGE_X_OFF);
+    int y = (int)gfxi_get_i16(p + GFX_OP_IMAGE_Y_OFF);
+    uint16_t angle = gfxi_get_u16(p + GFX_OP_IMAGE_ANGLE_OFF);
 
     if (!gfx_res_view_highest(state->res, res, &image)) {
       *why = "image: the resource has no committed LOD";
-      return 0;
-    }
-    if (image.fmt != GFX_RES_FMT_RGB444) {
-      *why = "image: the committed LOD is not RGB444";
       return 0;
     }
     if ((flags & ~(uint8_t)GFX_IMAGE_FLAG_KNOWN) != 0U) {
@@ -970,13 +900,61 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
       *why = "image: the box or the committed LOD has a zero extent";
       return 0;
     }
+    /* The box rule is checked before the format rule because it is a property
+     * of the REQUEST rather than of the resource: a rotation outside the LOD's
+     * own box is undefined for every format, so it is the more specific
+     * answer when both faults are present. */
+    if (angle != 0U && (w != (int)image.w || h != (int)image.h)) {
+      *why = "image: a rotated image must use the LOD's own box";
+      return 0;
+    }
+    if (angle != 0U && image.fmt != GFX_RES_FMT_RGB444) {
+      *why = "image: no rotated sampler for a committed LOD that is not RGB444";
+      return 0;
+    }
+    if (angle == 0U && (w != (int)image.w || h != (int)image.h) &&
+        image.fmt != GFX_RES_FMT_RGB444) {
+      *why = "image: no scaler for a committed LOD that is not RGB444: a box "
+             "that is not the LOD's own box needs an RGB444 scaler";
+      return 0;
+    }
     if (c == NULL) {
       return 1; /* validation-only walk: the fields are checked, no pixel due */
     }
-    if (!gfx_res_draw_image_scaled(c, (int)gfxi_get_i16(p + GFX_OP_IMAGE_X_OFF),
-                                   (int)gfxi_get_i16(p + GFX_OP_IMAGE_Y_OFF),
-                                   w, h, &image, flags, dither, alpha)) {
-      *why = "image: the committed LOD cannot be addressed as RGB444";
+    if (angle != 0U) {
+      /* The native-box rotator. Its own late refusals (a sprite flag this row
+       * does not define, a row-fade at alpha 0) are named rather than folded
+       * into "nothing happened". */
+      if (!gfx_res_draw_sprite(c, x, y, w, h, &image, angle, flags, dither,
+                               alpha)) {
+        *why = "image: the rotated path refused this run (flags, dither, or a "
+               "row-fade at alpha 0)";
+        return 0;
+      }
+      return 1;
+    }
+    if (w == (int)image.w && h == (int)image.h && flags == 0U) {
+      /* THE RETIRED BLIT: the LOD's own box, 1:1, any format with a decoder, and
+       * the row is only entered when `flags` is zero because zero is the whole
+       * of blit's vocabulary. A clip selector (the medallion disc, the mirrored
+       * foot) belongs to the SCALER, which honours it; handing a clipped draw to
+       * a verb that has never heard of clipping would paint the square corners
+       * the clip exists to suppress.
+       * gfx_res_draw_image (src/res_store.c) is the verb blit called, unchanged
+       * and unreplaced — it decodes RGB565, RGB565A and RGB444 through c_plot
+       * and answers 0 for jpeg/png, which is the named refusal below. */
+      if (!gfx_res_draw_image(c, x, y, w, h, &image, (int)alpha)) {
+        *why = "image: the committed LOD cannot be drawn (no decoder in this "
+               "build for jpeg/png)";
+        return 0;
+      }
+      return 1;
+    }
+    /* A foreign box at angle 0: the RGB444 scaler, unchanged. */
+    if (!gfx_res_draw_image_scaled(c, x, y, w, h, &image, flags, dither,
+                                   alpha)) {
+      *why = "image: the scaled path refused this run (flags, dither, or a "
+             "row-fade at alpha 0)";
       return 0;
     }
     return 1;
@@ -1209,64 +1187,19 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
   }
 
-  case GFX_OP_PEN_RECT: {
-    /* THE FILL PEN, ON A RECT. No colour on the wire, and the geometry is
-     * handed to the SAME verb fill_rect uses (c_rect) rather than walked by a
-     * span loop here: the coverage rule — "x..x+w-1 inclusive of the near
-     * edge, exclusive of the far one" (ops.json `fill_rect`) — exists once, in
-     * src/prims_rect.c, and a second implementation of a rect is exactly how
-     * two answers to the edge pixel appear. The payload follows fill_rect's
-     * wire conventions field for field (i16 x, i16 y, u16 w, u16 h), so the two
-     * ops cannot disagree about a coordinate's type either, and the frame
-     * comparison in tests/test_pen_draw.c is byte-identical at alpha 255 AND at
-     * alpha 128 (the second is the one that proves the alpha reached the
-     * rasteriser instead of being dropped on the way).
-     *
-     * The gate is the same one ellipse/polygon/curve make, counted and named:
-     * with the fill OFF the op draws NOTHING — it never borrows the stroke
-     * colour and never invents a default (ops.json `no_fill`). The geometry's
-     * own refusals stay the verb's: w or h 0, or a box past C_RECT_MAX_SIDE,
-     * reaches c_rect and draws nothing there, exactly as fill_rect does. */
-    if (c == NULL) {
-      return 1; /* validation-only walk: no pen to read, no pixel either way */
-    }
-    if (!c_pen_fill_enabled(c)) {
-      *why = "no fill pen is set: a fill-driven op draws nothing (no_fill)";
-      return 0;
-    }
-    c_rect(c, (int)gfxi_get_i16(p + GFX_OP_PEN_RECT_X_OFF),
-           (int)gfxi_get_i16(p + GFX_OP_PEN_RECT_Y_OFF),
-           (int)gfxi_get_u16(p + GFX_OP_PEN_RECT_W_OFF),
-           (int)gfxi_get_u16(p + GFX_OP_PEN_RECT_H_OFF),
-           pen_paint(c, c_pen_fill_rgba(c)));
-    return 1;
-  }
-
-  case GFX_OP_PEN_DISC: {
-    /* The same shape one radius down: the fill pen on a DISC, through c_disc
-     * — the engine's ONE integer lattice (dx*dx + dy*dy <= r*r, and
-     * c_ellipse(r, r) is the same rule), not a span walk of its own. Payload
-     * follows circle's wire conventions exactly (i16 cx, i16 cy, u16 r), so
-     * pen_disc and circle cannot disagree about a pixel at the rim either.
-     *
-     * r 0 is NOT a skip: the op reached the verb and the verb applied its own
-     * rule, exactly as circle does — the lattice predicate keeps the single
-     * centre pixel at r 0 (the unit pixel gyrfalcon_color.h c_ellipse names),
-     * and this case never second-guesses a radius the verb owns. Fill off IS a
-     * skip, counted and named, like pen_rect above. */
-    if (c == NULL) {
-      return 1; /* validation-only walk: no pen to read, no pixel either way */
-    }
-    if (!c_pen_fill_enabled(c)) {
-      *why = "no fill pen is set: a fill-driven op draws nothing (no_fill)";
-      return 0;
-    }
-    c_disc(c, (int)gfxi_get_i16(p + GFX_OP_PEN_DISC_CX_OFF),
-           (int)gfxi_get_i16(p + GFX_OP_PEN_DISC_CY_OFF),
-           (int)gfxi_get_u16(p + GFX_OP_PEN_DISC_R_OFF),
-           pen_paint(c, c_pen_fill_rgba(c)));
-    return 1;
-  }
+  /* `pen_rect` (0x51) and `pen_disc` (0x52) are GONE as opcodes in wire v4:
+   * they were retired into fill_rect (0x02) and circle (0x04), which are the
+   * cases above. Nothing was dropped with them. Their two contributions moved
+   * verbatim into the survivors: the SAME verb (c_rect / c_disc — one rect
+   * coverage rule, one disc lattice), the pen's alpha through pen_paint (the
+   * half of their behaviour that made the frames differ), and their payload
+   * conventions, which were fill_rect's and circle's already field for field.
+   * What deliberately did NOT move is their `no_fill` gate: pen_rect drew
+   * nothing with the fill pen off, while fill_rect carries its own ink on the
+   * wire and draws after `no_fill` exactly as it did in v3 (ops.json
+   * `fill_rect`). The pen's fill ENABLE bit therefore gates the COLOURLESS
+   * draws only — ellipse, polygon, curve — and never overrides a colour the
+   * wire stated. */
 
   case GFX_OP_RING:
   case GFX_OP_ARC: {
@@ -1602,6 +1535,76 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
   }
 }
 
+/* One walk for both passes. With flags bit 0 set, a 0xC0+ op's u8 length byte
+ * sits between the opcode and its payload; core ops never carry it. The table
+ * still decides a known extension's size — the byte is a check, not a second
+ * authority. Unknown extensions get their length from the byte alone and are
+ * skipped by name in pass 2, exactly as the KDP decoder does. */
+static size_t exec_op_payload(const uint8_t *frame, size_t len, size_t offset,
+                              uint8_t opcode, const gfx_op_layout *layout,
+                              int flagged, size_t *prefix,
+                              const uint8_t **payload, int *unknown_ext) {
+  size_t available = len - offset;
+  size_t expected;
+
+  if (flagged && opcode >= (uint8_t)GFX_KDP_EXT_MIN_OPCODE) {
+    uint8_t n;
+    if (available < 2U) {
+      return SIZE_MAX;
+    }
+    n = frame[offset + 1U];
+    if (available - 2U < (size_t)n) {
+      return SIZE_MAX;
+    }
+    if (layout != NULL) {
+      /* A TLV RECORD (state_core 0xC9, state_host 0xCB) has no length field
+       * inside its payload: the u8 length byte IS its extent, so that byte is
+       * the bound the walk is given (already proved to fit in the frame above).
+       * The walk answers that same extent when the bytes are a whole
+       * (id, width, value[width]) sequence and SIZE_MAX when they are not, so
+       * a malformed record is MALFORMED here, in pass 1, before a pixel moves. */
+      size_t bound = (layout->blob == GFX_BLOB_TLV)
+                         ? (size_t)n
+                         : available - 2U;
+      expected = gfx_op_payload_size(layout, frame + offset + 2U, bound);
+      if (expected == SIZE_MAX || expected != (size_t)n) {
+        return SIZE_MAX;
+      }
+      if (payload != NULL) {
+        *payload = frame + offset + 2U;
+      }
+    } else {
+      if (unknown_ext != NULL) {
+        *unknown_ext = 1;
+      }
+      if (payload != NULL) {
+        *payload = NULL;
+      }
+    }
+    *prefix = 2U;
+    return (size_t)n;
+  }
+
+  if (layout == NULL) {
+    return SIZE_MAX;
+  }
+  if (layout->blob == GFX_BLOB_TLV) {
+    /* A record's extent is the flag-set walk's u8 length byte, and THIS walk
+     * has none. Reading an extent out of the bytes that follow it would be a
+     * guess that swallows the rest of the frame, so the op is MALFORMED here. */
+    return SIZE_MAX;
+  }
+  expected = gfx_op_payload_size(layout, frame + offset + 1U, available - 1U);
+  if (expected == SIZE_MAX) {
+    return SIZE_MAX;
+  }
+  *prefix = 1U;
+  if (payload != NULL) {
+    *payload = frame + offset + 1U;
+  }
+  return expected;
+}
+
 gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
                                   const uint8_t *frame, size_t len) {
   gfx_exec_result result;
@@ -1610,7 +1613,10 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
   size_t frame_end = 0U;
   int saw_end = 0;
   uint8_t opcode;
+  uint8_t flags;
+  int flagged;
   const gfx_op_layout *layout;
+  size_t prefix;
   size_t payload_size;
 
   result.status = GFX_EXEC_OK;
@@ -1640,6 +1646,23 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
     result.opcode = frame[GFX_WIRE_HDR_VERSION];
     return result;
   }
+  flags = frame[GFX_WIRE_HDR_FLAGS];
+  if ((flags & (uint8_t)~GFX_KDP_EXT_FLAG) != 0U ||
+      frame[GFX_WIRE_HDR_RESERVED] != 0U) {
+    result.status = GFX_EXEC_BAD_FLAGS;
+    result.offset = (size_t)GFX_WIRE_HDR_FLAGS;
+    return result;
+  }
+  flagged = (flags & (uint8_t)GFX_KDP_EXT_FLAG) != 0U;
+  /* Chunk fields are declared in the header and reassembled by nothing. A frame
+   * that claims to be one part of several is refused by name before a byte is
+   * walked, because drawing a fragment is the failure this prevents. */
+  if (frame[GFX_WIRE_HDR_CHUNK_COUNT] != 1U ||
+      frame[GFX_WIRE_HDR_CHUNK_INDEX] != 0U) {
+    result.status = GFX_EXEC_CHUNKED_UNSUPPORTED;
+    result.offset = (size_t)GFX_WIRE_HDR_CHUNK_INDEX;
+    return result;
+  }
 
   /* ---- Pass 1: layout only. No pixel is touched here. ---- */
   offset = (size_t)GFX_WIRE_HEADER_BYTES;
@@ -1660,21 +1683,15 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
       break;
     }
     layout = gfx_op_layout_find(opcode);
-    if (layout == NULL) {
-      result.status = GFX_EXEC_MALFORMED;
-      result.opcode = opcode;
-      result.offset = offset;
-      return result;
-    }
-    payload_size =
-        gfx_op_payload_size(layout, frame + offset + 1U, len - offset - 1U);
+    payload_size = exec_op_payload(frame, len, offset, opcode, layout,
+                                   flagged, &prefix, NULL, NULL);
     if (payload_size == SIZE_MAX) {
       result.status = GFX_EXEC_MALFORMED;
       result.opcode = opcode;
       result.offset = offset;
       return result;
     }
-    offset += 1U + payload_size;
+    offset += prefix + payload_size;
   }
   if (!saw_end) {
     result.status = GFX_EXEC_MALFORMED;
@@ -1684,8 +1701,8 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
 
   /* ---- CRC, before anything is drawn ---- */
   if (gfxi_get_u16(frame + frame_end + 1U) !=
-      gfx_crc16(frame + GFX_WIRE_HEADER_BYTES,
-                frame_end - (size_t)GFX_WIRE_HEADER_BYTES)) {
+      gfx_crc16(frame + GFX_CRC_OFFSET(flags),
+                frame_end - GFX_CRC_OFFSET(flags))) {
     result.status = GFX_EXEC_BAD_CRC;
     result.opcode = (uint8_t)GFX_OP_END_FRAME;
     result.offset = frame_end;
@@ -1717,16 +1734,18 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
   offset = (size_t)GFX_WIRE_HEADER_BYTES;
   while (offset < frame_end) {
     const char *why = NULL;
+    const uint8_t *payload = NULL;
+    int unknown_ext = 0;
     int drawn = 0;
 
     opcode = frame[offset];
     layout = gfx_op_layout_find(opcode);
-    payload_size =
-        gfx_op_payload_size(layout, frame + offset + 1U, len - offset - 1U);
+    payload_size = exec_op_payload(frame, frame_end, offset, opcode, layout,
+                                   flagged, &prefix, &payload, &unknown_ext);
     if (payload_size == SIZE_MAX) {
       /* Pass 1 proved this cannot happen for the same bytes. It is kept so a
        * future edit to either pass degrades into a refusal instead of an
-       * `offset += 1 + SIZE_MAX` wrap and an unbounded walk of untrusted
+       * `offset += prefix + SIZE_MAX` wrap and an unbounded walk of untrusted
        * memory. */
       result.status = GFX_EXEC_MALFORMED;
       result.opcode = opcode;
@@ -1735,8 +1754,11 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
     }
     result.ops_seen++;
 
-    if (gfx_op_supported(opcode)) {
-      drawn = draw_op(&state, opcode, frame + offset + 1U, &why);
+    if (unknown_ext != 0) {
+      drawn = 0;
+      why = "GFX_UNKNOWN_EXTENSION_SKIPPED";
+    } else if (gfx_op_supported(opcode)) {
+      drawn = draw_op(&state, opcode, payload, &why);
     } else {
       why = gfx_op_unsupported_reason(opcode);
     }
@@ -1750,7 +1772,7 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
       }
       result.ops_skipped++;
     }
-    offset += 1U + payload_size;
+    offset += prefix + payload_size;
   }
 
   /* Clip is frame-scoped, and this is the epilogue that makes it true. A frame

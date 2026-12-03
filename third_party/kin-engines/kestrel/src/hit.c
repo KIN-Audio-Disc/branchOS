@@ -41,13 +41,16 @@ kestrel_hit_t kestrel_resolve(uint8_t screen, uint16_t angle_bam, uint8_t zone) 
     return hit;
   }
   if (zone == KESTREL_ZONE_RING) {
-    /* Sectors tile the turn uniformly: pick the nearest center. The scan is
-     * over the generated row so the resolver follows the table, and the
-     * first row wins an exact boundary so ties stay deterministic. */
+    /* Each page owns its ring: angles and targets come from the generated
+     * per-screen row, so changing one page's declaration cannot move another
+     * page's sectors. Pick the nearest centre; first row wins a tie. */
+    n = kestrel_page_ring_counts[screen];
+    if (n == 0U || n > (uint8_t)KESTREL_MAX_SECTORS)
+      return hit;
     sector = 0;
-    best = bam_distance(angle_bam, kestrel_sector_angles[0]);
-    for (i = 1; i < KESTREL_SECTOR_COUNT; i++) {
-      uint16_t d = bam_distance(angle_bam, kestrel_sector_angles[i]);
+    best = bam_distance(angle_bam, kestrel_page_ring_angles[screen][0]);
+    for (i = 1; i < n; i++) {
+      uint16_t d = bam_distance(angle_bam, kestrel_page_ring_angles[screen][i]);
       if (d < best) {
         best = d;
         sector = i;
@@ -55,7 +58,7 @@ kestrel_hit_t kestrel_resolve(uint8_t screen, uint16_t angle_bam, uint8_t zone) 
     }
     hit.kind = KESTREL_HIT_SECTOR;
     hit.sector = sector;
-    hit.target = kestrel_screen_links[screen][sector];
+    hit.target = kestrel_page_ring_links[screen][sector];
     return hit;
   }
   if (zone == KESTREL_ZONE_MEDALLION && kestrel_screen_medallion[screen]) {

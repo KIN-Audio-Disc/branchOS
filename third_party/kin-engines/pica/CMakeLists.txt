@@ -78,16 +78,27 @@ if(PICA_BUILD_TESTS)
       -DINC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_purity.cmake)
 
+  # Python is a required gate dependency, not an optional extra: a configure
+  # without it must fail rather than silently drop the pack and authoring rows.
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
   # Packer: byte-identical repack + named refusals + budget (§7 gates).
   add_test(NAME pack-determinism
-    COMMAND ${CMAKE_COMMAND} -E env
-      python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/picapack/picapack.py --selftest)
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/picapack/picapack.py --selftest)
 
   # Spec-level parse of the real packer output (struct only, no packer code).
-  find_package(Python3 COMPONENTS Interpreter)
-  if(Python3_FOUND)
-    add_test(NAME pack-layout
-      COMMAND ${Python3_EXECUTABLE} -m unittest -v test_pack
+  add_test(NAME pack-layout
+    COMMAND ${Python3_EXECUTABLE} -m unittest -v test_pack
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
+  # Authoring gates: the picauthor selftest, AUDIO descriptor seed/wire path,
+  # and the published art manifest. They were manual-only (`cd tests &&
+  # python3 -m unittest -v ...`); now they run from that same directory in CI,
+  # using the interpreter CMake found. No `if(Python3_FOUND)` skip path.
+  foreach(_module IN ITEMS test_author test_audio_authoring test_art_manifest)
+    add_test(NAME ${_module}
+      COMMAND ${Python3_EXECUTABLE} -m unittest -v ${_module}
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-  endif()
+  endforeach()
 endif()

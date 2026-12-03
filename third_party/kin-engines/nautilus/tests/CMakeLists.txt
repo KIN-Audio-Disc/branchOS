@@ -12,7 +12,7 @@ else()
   add_compile_options(/UNDEBUG)
 endif()
 
-foreach(t test_cursor test_ring test_polar test_polar_i test_gesture test_wheel test_scroll)
+foreach(t test_cursor test_motion test_ring test_polar test_polar_i test_wheel test_scroll)
   add_executable(${t} ${t}.c)
   target_link_libraries(${t} PRIVATE nautilus m)
   add_test(NAME ${t} COMMAND ${t})
@@ -47,7 +47,7 @@ endforeach()
 # would intercept that binary's allocations too. The test proves the hook is live
 # before it asserts a zero count, and exits 77 (SKIP) where no mechanism
 # exists rather than passing without measuring.
-foreach(t test_gesture_no_alloc test_wheel_no_alloc test_polar_i_no_alloc)
+foreach(t test_wheel_no_alloc test_polar_i_no_alloc)
   add_executable(${t} ${t}.c nt_alloc_hook.c)
   target_link_libraries(${t} PRIVATE nautilus m)
   add_test(NAME ${t} COMMAND ${t})

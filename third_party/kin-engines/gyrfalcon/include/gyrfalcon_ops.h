@@ -30,6 +30,23 @@
  *             u8 flags, u8 reserved
  *   op     := u8 opcode, payload fields in table order, blob when declared
  *
+ * THE STATE CHANNEL (wire v4, additive): two `kind: "state"` extension ops
+ * carry a TLV RECORD instead of fixed fields — state_core (0xC9, emitted by
+ * the core) and state_host (0xCB, emitted by the shell). The payload is
+ * repeated `id u8, width u8, value[width]`, its extent is the extension
+ * walk's u8 length byte, and there is NO global version byte: a reader skips
+ * an id it does not know by that id's width. The field tables, the ids and the
+ * encode/decode walk are generated into ops/generated/ops_wire.h
+ * (gfx_record_begin_<op>, gfx_record_put_*, gfx_record_open/next/span), so no
+ * consumer types an id and none can disagree with ops/ops.json about a width.
+ *
+ * Bit 0 of `flags` selects the extension walk: core opcodes 0x00-0xBF are
+ * always fixed-walk; a flagged 0xC0+ opcode carries a generated u8 payload
+ * length after its opcode. Known extension lengths are checked against the
+ * table; unknown extensions are skipped and named. A flag-clear frame remains
+ * CLOSED — an unknown core opcode cannot be skipped, because its length is not
+ * self-describing. Other flag bits and a nonzero reserved byte are refused.
+ *
  * All multi-byte fields are little-endian and are written/read byte by byte
  * (gfxi_put_* / gfxi_get_*), never by casting a struct at the buffer: the wire
  * is host-endianness and alignment independent, which is what lets the same
@@ -39,8 +56,16 @@
  * final xor) over the payload bytes — everything after the 6-byte header up to
  * and excluding the END_FRAME opcode. Known-answer 0x29B1 for "123456789".
  *
- * The wire is CLOSED for decoders: there is no per-op length prefix, so an
- * unknown opcode cannot be skipped. Adding an op is a decoder-visible change,
+ * THE DIALECT FLAG IS INSIDE THE CRC. The flag picks the walk, and the two
+ * walks disagree about where every extension field starts, so a flag outside
+ * the CRC lets one flipped header bit re-parse a frame that already passed its
+ * CRC into a different picture — same bytes, same CRC, different geometry. A
+ * flagged frame's CRC therefore covers the 6-byte header as well
+ * (GFX_CRC_OFFSET); a flag-clear frame keeps the payload-only range, which is
+ * why no frame ever produced changes a byte.
+ *
+ * The flag-clear wire is CLOSED for decoders; the flagged extension walk is
+ * self-describing for 0xC0+ ops. Adding a core op is a decoder-visible change,
  * paid at pin time (the guest module and its host are pinned to each other by
  * sha256), never discovered at run time as a desynchronised frame.
  *
@@ -103,10 +128,12 @@ int gfx_op_begin(gfx_op_writer *writer, uint8_t *buf, size_t cap,
  * drop ops and retry, or abandon the frame). */
 int gfx_op_end(gfx_op_writer *writer);
 
-/* Transport chunking is not the codec's business, but the header carries it,
- * so a transport that slices a frame sets it here. `chunk_count` 0 is
- * rejected (`gfx_op_set_chunk` returns GFX_OP_BAD_ARG and writes nothing);
- * the default is chunk 0 of 1. */
+/* The header carries transport chunk fields, and NO decoder reassembles them:
+ * a frame is one complete picture or it is refused. `gfx_op_set_chunk`
+ * therefore accepts only the default chunk 0 of 1 and returns GFX_OP_BAD_ARG
+ * for anything else, and the executor refuses a frame whose header declares a
+ * split (GFX_EXEC_CHUNKED_UNSUPPORTED). Drawing whatever arrived is how a
+ * fragment becomes a truncated scene that still looks like a frame. */
 int gfx_op_set_chunk(gfx_op_writer *writer, uint8_t chunk_index,
                      uint8_t chunk_count);
 
@@ -149,6 +176,13 @@ int32_t gfxi_get_i32(const uint8_t *src);
 
 /* CRC-16/CCITT-FALSE (see the header comment). Deterministic, table-free. */
 uint16_t gfx_crc16(const uint8_t *bytes, size_t count);
+
+/* Where a frame's CRC starts: 0 for a flagged frame (the header that declares
+ * the dialect is authenticated), GFX_WIRE_HEADER_BYTES for a flag-clear one
+ * (the historical range, so existing frames and captures stay valid). The
+ * writer and the executor both call this, so they cannot disagree. */
+#define GFX_CRC_OFFSET(flags)                                            \
+  (((flags) & GFX_KDP_EXT_FLAG) != 0U ? 0U : (size_t)GFX_WIRE_HEADER_BYTES)
 
 /* Wire colour is a little-endian RGB565 word — the packing the mirror format
  * has always used (see lk_color_pack_t in gyrfalcon_color.h: "RGB565 ... The
@@ -207,7 +241,9 @@ typedef enum {
   GFX_EXEC_TOO_SHORT,   /* fewer bytes than header + END_FRAME + CRC */
   GFX_EXEC_BAD_VERSION, /* header version is not GFX_WIRE_VERSION */
   GFX_EXEC_MALFORMED,   /* unknown opcode, truncated payload, trailing bytes */
-  GFX_EXEC_BAD_CRC      /* END_FRAME's CRC does not cover the payload */
+  GFX_EXEC_BAD_CRC,     /* END_FRAME's CRC does not cover the payload */
+  GFX_EXEC_BAD_FLAGS,   /* flag bits outside bit 0, or reserved byte not zero */
+  GFX_EXEC_CHUNKED_UNSUPPORTED /* the frame declares a split nothing reassembles */
 } gfx_exec_status;
 
 /* What happened. `status` is the first failure or OK; `opcode`/`offset` locate

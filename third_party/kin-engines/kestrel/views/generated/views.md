@@ -6,16 +6,20 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 
 ## Ring sectors
 
-| # | sector | angle (BAM16) | degrees |
-|---|---|---|---|
-| 0 | `back` | 0 | 0 |
-| 1 | `browse` | 10923 | 60 |
-| 2 | `play` | 21845 | 120 |
-| 3 | `playlist` | 32768 | 180 |
-| 4 | `history` | 43691 | 240 |
-| 5 | `settings` | 54613 | 300 |
+Each page owns its sector ids, angles, targets and gestures in
+`as/pages/<module>.ts`, copied here through `page-rings.generated.json`.
 
-`back` is fixed at 12 o'clock (angle 0) and every screen links it.
+| # | HOME id | angle (BAM16) | target | gestures | bindings |
+|---|---|---|---|---|---|
+| 0 | `back` | 0 | `pop` | `tap` | - |
+| 1 | `browse` | 10923 | `browse` | `tap`, `motion` | - |
+| 2 | `play` | 21845 | `play` | `tap`, `hold` | - |
+| 3 | `playlist` | 32768 | `playlist` | `tap` | - |
+| 4 | `history` | 43691 | `history` | `tap` | - |
+| 5 | `settings` | 54613 | `@bump` | `tap` | - |
+
+Every page declares exactly one `pop` sector; ids, counts and targets
+otherwise belong to the page.
 
 ## Screens
 
@@ -28,14 +32,14 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 | bottom | 32768 | 8192 | `select` | - |
 | left | 49152 | 8192 | `prev` | - |
 
-| sector | target screen |
-|---|---|
-| `back` | `pop` |
-| `browse` | `browse` |
-| `play` | `play` |
-| `playlist` | `playlist` |
-| `history` | `history` |
-| `settings` | `settings` |
+| sector | angle (BAM16) | target screen | gestures | bindings |
+|---|---|---|---|---|
+| `back` | 0 | `pop` | `tap` | - |
+| `browse` | 10923 | `browse` | `tap`, `motion` | - |
+| `play` | 21845 | `play` | `tap`, `hold` | - |
+| `playlist` | 32768 | `playlist` | `tap` | - |
+| `history` | 43691 | `history` | `tap` | - |
+| `settings` | 54613 | `@bump` | `tap` | - |
 
 ### `browse` (medallion: absent)
 
@@ -46,14 +50,14 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 | bottom | 32768 | 8192 | `select` | - |
 | left | 49152 | 8192 | `prev` | - |
 
-| sector | target screen |
-|---|---|
-| `back` | `pop` |
-| `browse` | `browse` |
-| `play` | `play` |
-| `playlist` | `playlist` |
-| `history` | `history` |
-| `settings` | `settings` |
+| sector | angle (BAM16) | target screen | gestures | bindings |
+|---|---|---|---|---|
+| `back` | 0 | `pop` | `tap` | - |
+| `browse` | 10923 | `browse` | `tap` | - |
+| `play` | 21845 | `play` | `tap` | - |
+| `playlist` | 32768 | `playlist` | `tap` | - |
+| `history` | 43691 | `history` | `tap` | - |
+| `settings` | 54613 | `settings` | `tap` | - |
 
 ### `play` (medallion: present)
 
@@ -64,14 +68,14 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 | bottom | 32768 | 8192 | `play_pause` | `like` |
 | left | 49152 | 8192 | `prev` | `rewind` |
 
-| sector | target screen |
-|---|---|
-| `back` | `pop` |
-| `browse` | `browse` |
-| `play` | `play` |
-| `playlist` | `playlist` |
-| `history` | `history` |
-| `settings` | `settings` |
+| sector | angle (BAM16) | target screen | gestures | bindings |
+|---|---|---|---|---|
+| `back` | 0 | `pop` | `tap` | - |
+| `browse` | 10923 | `browse` | `tap` | - |
+| `play` | 21845 | `play` | `tap` | - |
+| `playlist` | 32768 | `playlist` | `tap` | - |
+| `history` | 43691 | `history` | `tap` | - |
+| `settings` | 54613 | `settings` | `tap` | - |
 
 ### `playlist` (medallion: absent)
 
@@ -82,14 +86,14 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 | bottom | 32768 | 8192 | `select` | - |
 | left | 49152 | 8192 | `prev` | - |
 
-| sector | target screen |
-|---|---|
-| `back` | `pop` |
-| `browse` | `browse` |
-| `play` | `play` |
-| `playlist` | `playlist` |
-| `history` | `history` |
-| `settings` | `settings` |
+| sector | angle (BAM16) | target screen | gestures | bindings |
+|---|---|---|---|---|
+| `back` | 0 | `pop` | `tap` | - |
+| `browse` | 10923 | `browse` | `tap` | - |
+| `play` | 21845 | `play` | `tap` | - |
+| `playlist` | 32768 | `playlist` | `tap` | - |
+| `history` | 43691 | `history` | `tap` | - |
+| `settings` | 54613 | `settings` | `tap` | - |
 
 ### `history` (medallion: absent)
 
@@ -100,14 +104,14 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 | bottom | 32768 | 8192 | `select` | - |
 | left | 49152 | 8192 | `prev` | - |
 
-| sector | target screen |
-|---|---|
-| `back` | `pop` |
-| `browse` | `browse` |
-| `play` | `play` |
-| `playlist` | `playlist` |
-| `history` | `history` |
-| `settings` | `settings` |
+| sector | angle (BAM16) | target screen | gestures | bindings |
+|---|---|---|---|---|
+| `back` | 0 | `pop` | `tap` | - |
+| `browse` | 10923 | `browse` | `tap` | - |
+| `play` | 21845 | `play` | `tap` | - |
+| `playlist` | 32768 | `playlist` | `tap` | - |
+| `history` | 43691 | `history` | `tap` | - |
+| `settings` | 54613 | `settings` | `tap` | - |
 
 ### `settings` (medallion: absent)
 
@@ -118,14 +122,14 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 | bottom | 32768 | 8192 | `select` | - |
 | left | 49152 | 8192 | `prev` | - |
 
-| sector | target screen |
-|---|---|
-| `back` | `pop` |
-| `browse` | `browse` |
-| `play` | `play` |
-| `playlist` | `playlist` |
-| `history` | `history` |
-| `settings` | `settings` |
+| sector | angle (BAM16) | target screen | gestures | bindings |
+|---|---|---|---|---|
+| `back` | 0 | `pop` | `tap` | - |
+| `togglePlay` | 10923 | `settings` | `tap`, `hold`, `motion` | `tap=togglePlay`, `hold=like`, `motion=seekUp` |
+| `like` | 21845 | `@like` | `tap` | - |
+| `seekUp` | 32768 | `@seekUp` | `tap` | - |
+| `seekDown` | 43691 | `@seekDown` | `tap` | - |
+| `settings` | 54613 | `settings` | `tap` | - |
 
 ## Actions
 
@@ -138,3 +142,27 @@ BAM16 navigation angles: **0 is 12 o'clock**, values grow clockwise; a full turn
 - `play_pause` (6)
 - `like` (7)
 - `rewind` (8)
+
+## Pages
+
+| id | screen | module |
+|---|---|---|
+| 0 | `home` | `home` |
+| 1 | `browse` | `browse` |
+| 2 | `play` | `play` |
+| 3 | `playlist` | `playlist` |
+| 4 | `history` | `history` |
+| 5 | `settings` | `settings` |
+
+`pop` links use `KESTREL_LINK_POP` (255); an action with no declared wedge link stays on its own page.
+
+## Declarative wedge links
+
+| screen | `none` | `back` | `next` | `select` | `prev` | `ff` | `play_pause` | `like` | `rewind` |
+|---|---|---|---|---|---|---|---|---|---|
+| `home` | `home` | `pop` | `home` | `home` | `home` | `home` | `home` | `home` | `home` |
+| `browse` | `browse` | `pop` | `browse` | `browse` | `browse` | `browse` | `browse` | `browse` | `browse` |
+| `play` | `play` | `pop` | `play` | `play` | `play` | `play` | `play` | `play` | `play` |
+| `playlist` | `playlist` | `pop` | `playlist` | `playlist` | `playlist` | `playlist` | `playlist` | `playlist` | `playlist` |
+| `history` | `history` | `pop` | `history` | `history` | `history` | `history` | `history` | `history` | `history` |
+| `settings` | `settings` | `pop` | `settings` | `settings` | `settings` | `settings` | `settings` | `settings` | `settings` |

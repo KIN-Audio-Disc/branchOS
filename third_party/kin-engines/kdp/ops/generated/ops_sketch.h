@@ -28,12 +28,6 @@ void player_circle(int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
 GFX_IMPORT("player", "line")
 void player_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t width, uint32_t rgba);
 
-GFX_IMPORT("player", "text")
-void player_text(int32_t x, int32_t y, int32_t font, int32_t size, uint32_t rgba, const void *text, int32_t text_len);
-
-GFX_IMPORT("player", "blit")
-void player_blit(int32_t x, int32_t y, int32_t w, int32_t h, int32_t res, int32_t alpha);
-
 GFX_IMPORT("player", "triangle")
 void player_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t rgba);
 
@@ -96,12 +90,6 @@ void player_curve(int32_t kind, int32_t closed, int32_t tol, int32_t count, cons
 
 GFX_IMPORT("player", "pen_alpha")
 void player_pen_alpha(int32_t alpha);
-
-GFX_IMPORT("player", "pen_rect")
-void player_pen_rect(int32_t x, int32_t y, int32_t w, int32_t h);
-
-GFX_IMPORT("player", "pen_disc")
-void player_pen_disc(int32_t cx, int32_t cy, int32_t r);
 
 GFX_IMPORT("player", "pen_rgb888")
 void player_pen_rgb888(int32_t which, int32_t r, int32_t g, int32_t b);

@@ -1,9 +1,12 @@
 # kestrel — the KIN navigation view table
 
 Kestrel owns the KIN navigation view: six ring sectors, per-screen spoke
-wedges, the links between screens, and the actions both can trigger. The table
-is declared once in `views/views.json` and generated to C by
-`tools/genviews/genviews.py`; `src/` is the pure integer core that reads it.
+wedges, and the resolver that turns (screen, angle, zone) into a hit. Sector
+names, screens and wedges are declared in `views/views.json`; each page's ring
+angles and targets are declared in its AssemblyScript page file and copied to
+`views/page-rings.generated.json` by leafos. `tools/genviews/genviews.py`
+generates the C/AS tables from both inputs; `src/` is the pure integer core
+that reads them.
 
 Kestrel names no pixels: the table carries structure only (a medallion is
 present or it is not). Radii — the ring band, medallion-r — live in the
@@ -23,25 +26,49 @@ off a clock, not a framebuffer.
 
 ## The view table (`views/views.json`)
 
-- **sectors**: the six ring sectors at 60° spacing from 12 o'clock — back,
-  browse, play, playlist, history, settings (BAM16 0, 10923, 21845,
-  32768, 43691, 54613). `back` is fixed at 12 o'clock and every screen
-  links it. mix, eq and sleep are gone from the table: mixing lives in a
-  settings row and sleep in a PLAYING mode, not in the ring.
-- **screens**: six (home, browse, play, playlist, history,
-  settings). Each declares wedges tiling the full turn, a medallion flag
-  (present or absent — structure, not px), and one link per sector naming
-  the target screen.
+- **sectors**: the six ring sector names in clock order — back, browse,
+  play, playlist, history, settings. Kestrel owns the names and indices;
+  each page declares its own BAM16 angles, so a page may move a sector.
+  Every page's `back` target is `pop`; mix, eq and sleep are absent.
+- **screens**: six (home, browse, play, playlist, history, settings). Each
+  declares wedges tiling the full turn and a medallion flag (structure, not
+  px), plus a stable `id` equal to its position (home 0 … settings 5) and a
+  lowercase `module` matching its screen name.
+- **page rings** (`views/page-rings.generated.json`): generated from
+  `leafos/as/pages/<module>.ts` `RING` declarations by
+  `leafos/tools/sync-page-rings.mjs`. Each row names a screen and one
+  `{id, angle, target, gestures}` per sector. `gestures` names what the
+  sector can bind (`tap`, `hold`, `motion`) and is emitted as a bitmask table.
+  A target is a page id, `pop`, or `@action` — the latter emits
+  `KESTREL_LINK_ACTION`, which the caller dispatches to a named page function
+  without navigating. The resolver reads this row, so changing one page cannot
+  move another's. A row may also carry `on`, a fixed three-slot table of action
+  names (tap, hold, motion; `""` when unbound) for gestures the AS component
+  dispatches as code. The C core reads only `target`: a page target still
+  navigates even when a gesture is bound, so a tap that must ONLY call code
+  declares an empty target.
+- **wedge links**: a wedge may add `tap_link` / `hold_link`, either `pop`
+  (`KESTREL_LINK_POP`) or a declared screen name. They become the
+  `kestrel_action_links[screen][action]` target table. An action without a
+  declared wedge link stays on its own screen.
 - **PLAYING** (`play`): four 90° wedges — top back, bottom play_pause (hold
   like), left prev (hold rewind), right next (hold ff) — plus a centred
   medallion that swallows input. Leafos applies medallion-r from the style
   surface.
 
 Regenerate: `python3 tools/genviews/genviews.py` (writes
-`views/generated/views.{h,c,md}`). CI verifies with `python3
-tools/genviews/genviews.py --check`, which fails if a committed artefact
-differs. `python3 tools/genviews/genviews.py --selftest` proves the validator
-rejects a dangling link and a duplicate sector angle.
+`views/generated/views.{h,c,md}` and the AssemblyScript-compatible
+`views/generated/pages.generated.ts`: page entries, per-page `RING_ANGLES` /
+`RING_TARGETS`, `RING_ACTIONS`, and the action link table; ids match the C
+enums). The C table is `kestrel_page_ring_actions[screen][sector][gesture]`
+with `KESTREL_GESTURE_SLOTS` fixed slots. CI verifies
+with `python3 tools/genviews/genviews.py --check`, which fails if any
+committed artefact differs from either input. `python3
+tools/genviews/genviews.py --selftest` proves the validator rejects dangling
+ring/wedge links, duplicate sector angles, duplicate or non-dense screen ids,
+duplicate module names, unknown gesture keys and malformed action bindings.
+leafos proves the page declarations match this
+checked-in generated input with `node tools/sync-page-rings.mjs --check`.
 
 ## The C API (`include/kestrel/kestrel.h`)
 

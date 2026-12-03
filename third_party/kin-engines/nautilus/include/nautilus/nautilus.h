@@ -3,7 +3,7 @@
 /* nautilus.h — umbrella header for the KIN touch HID library. */
 
 #include "nt_cursor.h"
-#include "nt_gesture.h"
+#include "nt_motion.h"
 #include "nt_polar.h"
 #include "nt_polar_i.h"
 #include "nt_ring.h"
