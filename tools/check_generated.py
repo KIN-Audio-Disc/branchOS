@@ -104,17 +104,39 @@ VECTOR_SOURCES = {
 EXTENSION_FIRST = 0xC0
 EXTENSION_LAST = 0xFF
 
-BLOB_NONE, BLOB_LEN8, BLOB_LEN16, BLOB_CONST = 0, 1, 2, 3
+BLOB_NONE, BLOB_LEN8, BLOB_LEN16, BLOB_CONST, BLOB_TLV = 0, 1, 2, 3, 4
+BLOB_KINDS = (BLOB_NONE, BLOB_LEN8, BLOB_LEN16, BLOB_CONST, BLOB_TLV)
+# The flagged walk's generated length byte is a u8, so no variable payload it
+# describes can exceed 255 bytes. One fact, derived from the wire itself.
+EXT_PAYLOAD_MAX = (1 << 8) - 1
+# A record field type the pin marks `variable` (str8): its wire width byte IS
+# the value's byte count, so the generated C table declares width 0.
+VARIABLE_WIDTH = 0
 
 
 class PinUnusable(Exception):
     """The pinned inputs cannot produce the artefacts: report, never repair."""
 
 
+class RecordField:
+    """One field of a TLV record op, from an ops.json `record` entry.
+
+    `width` is the value's wire byte count, derived from the pin's own
+    `field_types`; `width == 0` is a self-describing field (str8), whose wire
+    width byte is the value's length instead of a fixed count.
+    """
+
+    def __init__(self, ident, ftype, name, width):
+        self.ident = ident
+        self.ftype = ftype
+        self.name = name
+        self.width = width
+
+
 class Row:
     """One pinned wire-op layout row (ops_layout.inc) joined to its ops.json row."""
 
-    def __init__(self, name, ident, opcode, fixed, blob, unit, len_off, wire, range_name):
+    def __init__(self, name, ident, opcode, fixed, blob, unit, len_off, wire, range_name, widths):
         self.name = name
         self.ident = ident
         self.opcode = opcode
@@ -124,6 +146,8 @@ class Row:
         self.len_off = len_off
         self.wire = wire
         self.range_name = range_name
+        self.widths = widths
+        self.record = []
 
     @property
     def enum_name(self):
@@ -132,6 +156,30 @@ class Row:
     @property
     def is_extension(self):
         return self.opcode >= EXTENSION_FIRST
+
+    @property
+    def is_record(self):
+        """True when the payload IS a TLV record instead of fixed fields."""
+        return self.blob == BLOB_TLV
+
+    @property
+    def field_offsets(self):
+        """(FIELD_NAME, offset) for every fixed field, in the pin's own order.
+
+        The pin's field names, upper-cased: `u16 angle` in the image row is the
+        macro KDP_OP_IMAGE_ANGLE_OFF. A blob entry (stops, verts, utf8, ...) has
+        no width in `field_types`, so it takes no offset and moves nothing.
+        """
+        offsets = []
+        at = 0
+        for spec in self.wire:
+            parts = spec.split()
+            width = self.widths.get(parts[0])
+            if width is None:
+                continue
+            offsets.append((parts[1].upper(), at))
+            at += width
+        return offsets
 
     @property
     def total_fixed(self):
@@ -267,6 +315,8 @@ def rows():
         if match:
             defines[match.group(1)] = int(match.group(2), 16)
 
+    widths = pin_field_widths(table)
+
     found = []
     for line in pin_text(OPS_LAYOUT).splitlines():
         match = ROW_RE.search(line)
@@ -283,6 +333,7 @@ def rows():
             len_off=int(len_off, 16),
             wire=by_opcode.get(int(opcode, 16), {}).get("wire", []),
             range_name=by_opcode.get(int(opcode, 16), {}).get("range"),
+            widths=widths,
         )
         if defines.get(ident) != row.opcode:
             seen = f"0x{defines[ident]:02X}" if ident in defines else "absent"
@@ -304,12 +355,19 @@ def rows():
                 f"{OPS_JSON}: {name} declares range {source.get('range')!r}, "
                 f"but opcode 0x{row.opcode:02X} is {want_range}"
             )
-        fixed_sum = sum(FIELD_BYTES.get(spec.split()[0], 0) for spec in row.wire)
+        if row.blob not in BLOB_KINDS:
+            listed = ", ".join(str(kind) for kind in BLOB_KINDS)
+            raise PinUnusable(
+                f"{OPS_LAYOUT}: {name} declares blob kind {row.blob}, "
+                f"and this projection knows only {listed}"
+            )
+        fixed_sum = sum(widths.get(spec.split()[0], 0) for spec in row.wire)
         if fixed_sum != row.fixed:
             raise PinUnusable(
                 f"{OPS_JSON}: {name}: the wire fields sum to {fixed_sum} bytes but "
                 f"{OPS_LAYOUT} declares {row.fixed} fixed bytes"
             )
+        row.record = record_fields(source, row, widths)
         found.append(row)
 
     if not found:
@@ -338,6 +396,10 @@ def payload_length(row, payload, available):
         return row.fixed
     if row.blob == BLOB_CONST:
         return row.total_fixed
+    if row.blob == BLOB_TLV:
+        # A record has no length field inside it: its extent IS the flagged
+        # walk's u8 length byte, so the flag-clear walk cannot compute it.
+        return None
     if available < row.needed or len(payload) < row.needed:
         return None
     if row.blob == BLOB_LEN8:
@@ -346,6 +408,177 @@ def payload_length(row, payload, available):
         count = payload[row.len_off] | (payload[row.len_off + 1] << 8)
         return row.fixed + row.unit * count
     raise PinUnusable(f"{row.name}: unknown blob kind {row.blob}")
+
+
+# ---------------------------------------------------------------------------
+# The pin's own generator output, cross-checked name by name
+# ---------------------------------------------------------------------------
+# ops_wire.h IS the pinned authority's own projection of ops.json. This tool
+# derives the same numbers from the layout rows; if the two disagree, the
+# disagreement is the finding, not something to write down. Every macro family
+# this repository projects is compared, by name, in both directions.
+# A trailing `/* ... */` is the pin's own annotation (GFX_OP_STATE_CORE_PAYLOAD
+# carries one), so it is part of the line, not a reason to stop reading it.
+PIN_MACRO_RE = re.compile(
+    r"^#define\s+(GFX_OP_\w+(?:_PAYLOAD|_OFF|_FIELD_COUNT)|GFX_OP_\w+_ID_\w+)"
+    r"\s+(\d+)U(?:\s*/\*.*\*/)?\s*$",
+    re.MULTILINE,
+)
+
+
+def pin_field_widths(table):
+    """Field type -> wire bytes, from ops.json's own `field_types` map.
+
+    A `variable` type (str8) has no fixed width: its wire width byte is the
+    value's length, so it projects as 0. The widths this repository assumed by
+    hand are checked against the pin's declaration here, so a pin that narrows
+    u16 to u8 fails by name instead of silently re-laying every offset.
+    """
+    declared = table.get("field_types")
+    if not isinstance(declared, dict) or not declared:
+        raise PinUnusable(f"{OPS_JSON}: no `field_types` map to derive widths from")
+    widths = {}
+    for name, spec in declared.items():
+        if not isinstance(spec, dict) or "bytes" not in spec:
+            raise PinUnusable(f"{OPS_JSON}: field type {name!r} declares no byte width")
+        if spec.get("variable"):
+            widths[name] = VARIABLE_WIDTH
+            continue
+        if FIELD_BYTES.get(name) != spec["bytes"]:
+            raise PinUnusable(
+                f"{OPS_JSON}: field type {name!r} is {spec['bytes']} byte(s) at the pin "
+                f"but {FIELD_BYTES.get(name)!r} here"
+            )
+        widths[name] = spec["bytes"]
+    return widths
+
+
+def record_fields(source, row, widths):
+    """The TLV record fields an ops.json row declares, ids and widths derived.
+
+    `record` entries use the table's existing 'type name' convention with a
+    leading id ('15 u8 reason'), so the on-wire width comes from field_types
+    exactly as a fixed wire field's does: no consumer types a number. A record
+    is only legal on an extension-range op, because a record carries no length
+    of its own and the flag-clear walk would have no way to find its extent.
+    """
+    declared = source.get("record") or []
+    if row.is_record != bool(declared):
+        if row.is_record:
+            raise PinUnusable(
+                f"{OPS_JSON}: {row.name} is laid out as a TLV record (blob kind "
+                f"{BLOB_TLV}) but declares no `record` fields"
+            )
+        raise PinUnusable(
+            f"{OPS_JSON}: {row.name} declares `record` fields but its layout blob "
+            f"kind is {row.blob}, not {BLOB_TLV}"
+        )
+    if not declared:
+        return []
+    if not row.is_extension:
+        raise PinUnusable(
+            f"{OPS_JSON}: {row.name} carries a record at opcode 0x{row.opcode:02X}, "
+            "and only an extension-range op may: the flag-clear walk has no length "
+            "to find its extent by"
+        )
+    fields = []
+    seen = {}
+    for spec in declared:
+        parts = spec.split()
+        if len(parts) != 3:
+            raise PinUnusable(f"{OPS_JSON}: {row.name} record entry {spec!r} is not 'id type name'")
+        ident, ftype, name = int(parts[0], 0), parts[1], parts[2]
+        if not 1 <= ident <= 255:
+            raise PinUnusable(f"{OPS_JSON}: {row.name} record id {ident} does not fit its u8")
+        if ident in seen:
+            raise PinUnusable(
+                f"{OPS_JSON}: {row.name} declares record id {ident} twice ({seen[ident]}, {name})"
+            )
+        if ftype not in widths:
+            raise PinUnusable(
+                f"{OPS_JSON}: {row.name} record field {name!r} has type {ftype!r}, "
+                "which field_types does not declare"
+            )
+        seen[ident] = name
+        fields.append(RecordField(ident, ftype, name, widths[ftype]))
+    return fields
+
+
+def projected_macros(all_rows):
+    """The GFX_OP_* macro names and values this projection derives per row.
+
+    Named in the pin's spelling so the comparison below is name for name: a
+    KDP_ macro here is a GFX_ macro there, and nothing else.
+    """
+    projected = {}
+    for row in all_rows:
+        upper = row.name.upper()
+        projected[f"GFX_OP_{upper}_PAYLOAD"] = row.fixed
+        for field_name, offset in row.field_offsets:
+            projected[f"GFX_OP_{upper}_{field_name}_OFF"] = offset
+        if row.is_record:
+            projected[f"GFX_OP_{upper}_FIELD_COUNT"] = len(row.record)
+            for field in row.record:
+                projected[f"GFX_OP_{upper}_ID_{field.name.upper()}"] = field.ident
+    return projected
+
+
+def cross_check_pin_macros(all_rows):
+    """Fail by name unless the pin's own generator published what we derive.
+
+    Every payload length, field offset, record id and field count is compared
+    against ops_wire.h, in both directions, and the record families are made
+    non-vacuous: a pin that declares records must publish their _ID_ macros, and
+    a pin that publishes _ID_ macros must declare the records they belong to.
+    """
+    pinned = {}
+    for match in PIN_MACRO_RE.finditer(pin_text(OPS_WIRE)):
+        pinned[match.group(1)] = int(match.group(2))
+    if not pinned:
+        raise PinUnusable(
+            f"{OPS_WIRE}: publishes no GFX_OP_*_PAYLOAD/_OFF/_FIELD_COUNT/_ID_* macro "
+            "to cross-check this projection against"
+        )
+    projected = projected_macros(all_rows)
+    problems = []
+    for name in sorted(set(projected) - set(pinned)):
+        problems.append(
+            f"this projection derives {name} = {projected[name]}, and {OPS_WIRE} does not "
+            "declare it"
+        )
+    for name in sorted(set(pinned) - set(projected)):
+        problems.append(f"{OPS_WIRE} declares {name} = {pinned[name]}, and no layout row here")
+    for name in sorted(set(projected) & set(pinned)):
+        if projected[name] != pinned[name]:
+            problems.append(
+                f"{name}: the pin's generator says {pinned[name]} and the layout rows "
+                f"derive {projected[name]}"
+            )
+    declared = sorted(row.name for row in all_rows if row.is_record)
+    published = sorted({name.split("_ID_")[0] + "_ID_*" for name in pinned if "_ID_" in name})
+    if declared and not published:
+        problems.append(
+            f"{OPS_JSON} declares record op(s) {', '.join(declared)} and {OPS_WIRE} "
+            "publishes no GFX_OP_*_ID_* macro: the id space would be unpinned"
+        )
+    if published and not declared:
+        problems.append(
+            f"{OPS_WIRE} publishes {', '.join(published)} and {OPS_JSON} declares no "
+            "`record` for any op"
+        )
+    length_cap = re.search(
+        r"^#define\s+GFX_WIRE_EXT_PAYLOAD_MAX\s+(\d+)U\s*$", pin_text(OPS_WIRE), re.MULTILINE
+    )
+    if length_cap is not None and int(length_cap.group(1)) != EXT_PAYLOAD_MAX:
+        problems.append(
+            f"GFX_WIRE_EXT_PAYLOAD_MAX: the pin says {length_cap.group(1)} and the flagged "
+            f"walk's u8 length byte derives {EXT_PAYLOAD_MAX}"
+        )
+    if problems:
+        listed = "\n  ".join(problems)
+        raise PinUnusable(
+            f"the projection disagrees with the pin's own generator by name:\n  {listed}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -384,12 +617,560 @@ def _emit_enum(all_rows):
     return lines
 
 
+def _emit_payload_table(all_rows):
+    """One payload macro per pinned row, at the pin's own fixed byte count.
+
+    This is the table half of the layout: a producer reserves this many bytes and
+    a decoder steps them, so neither spells a literal that a re-pin can move.
+    """
+    lines = [
+        "/*",
+        " * Fixed payload bytes per wire op, exactly as the pin's own generator declares",
+        " * them (its GFX_OP_<NAME>_PAYLOAD macros). The op's blob, when it has one, is",
+        " * EXTRA. A producer that reserves or a decoder that steps one of these instead of",
+        " * a literal follows the table: a row that grows moves the macro, not the caller.",
+        " */",
+    ]
+    for row in all_rows:
+        lines.append(f"#define {row.enum_name}_PAYLOAD {row.fixed}U")
+    lines.extend(
+        [
+            "",
+            "/* The flagged walk's length byte is a u8, so a payload it describes can never",
+            " * exceed this. It is the only wire-level cap on a variable payload, and it",
+            " * comes from the wire's own length byte rather than a producer's guess: a",
+            " * comment bounded by it (a record's extent, a text run's byte count) is capped",
+            " * by the same number the wire is. */",
+            f"#define KDP_WIRE_EXT_PAYLOAD_MAX {EXT_PAYLOAD_MAX}U",
+        ]
+    )
+    lines.append("")
+    return lines
+
+
+def _emit_field_offsets(all_rows):
+    """One offset macro per pinned layout field, at its payload byte offset.
+
+    Named from the pin's own field names, so a decoder writes
+    payload[KDP_OP_IMAGE_ANGLE_OFF] rather than payload[10] and follows an
+    inserted field instead of reading the wrong bytes.
+    """
+    lines = [
+        "/*",
+        " * A fixed field's byte offset inside its op's payload, one macro per layout",
+        " * field, in the pin's own field-name spelling. A blob entry (stops, verts, utf8,",
+        " * ...) has no fixed width and takes no offset.",
+        " */",
+    ]
+    for row in all_rows:
+        for field_name, offset in row.field_offsets:
+            lines.append(f"#define {row.enum_name}_{field_name}_OFF {offset}U")
+    lines.append("")
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# The generic TLV record walk. Emitted unconditionally and INERT until the pin
+# declares a `record`: every function takes the field table as an argument, so a
+# new record (IMU, world state, ...) is a re-pin with no C change here.
+# ---------------------------------------------------------------------------
+RECORD_MACHINERY = """/* ---- TLV records: the state channel -----------------------------------
+ *
+ * A record op's payload is repeated
+ *
+ *   id u8, width u8, value[width]
+ *
+ * little-endian, field by field, never a struct cast. The record's extent IS the
+ * flagged extension walk's u8 payload length, so the payload carries no length
+ * of its own and NO GLOBAL VERSION BYTE exists: an id plus its width identifies
+ * a field, and a reader SKIPS an id it does not know by that width, which is
+ * what makes a field appended later non-breaking. Nothing here allocates, and
+ * there is no floating point on the path.
+ */
+typedef struct {
+    uint8_t id;
+    uint8_t width; /* declared value bytes; 0 = self-describing, i.e. the wire's
+                    * own width byte is the value's length (str8) */
+    const char *name;
+} kdp_record_field;
+
+enum {
+    KDP_RECORD_OK = 0,
+    KDP_RECORD_BAD_ARG,   /* an id the record does not declare, or a width that
+                           * disagrees with the type the caller wrote */
+    KDP_RECORD_FULL,      /* the caller's buffer cannot hold it: nothing written */
+    KDP_RECORD_MALFORMED  /* not a well-formed (id, width, value) walk */
+};
+
+typedef struct {
+    uint8_t *buf; /* caller-owned, >= cap bytes */
+    size_t cap;
+    size_t len; /* record bytes committed so far */
+    const kdp_record_field *fields;
+    size_t count;
+} kdp_record_writer;
+
+typedef struct {
+    const uint8_t *buf;
+    size_t len; /* the record's extent, never more */
+    size_t at;  /* walk position; at == len at the record's end */
+} kdp_record_reader;
+
+/* A field row by id, or NULL when the table does not declare it. */
+static inline const kdp_record_field *kdp_record_find(const kdp_record_field *fields,
+                                                      size_t count, uint8_t id) {
+    size_t i;
+
+    if (fields == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < count; ++i) {
+        if (fields[i].id == id) {
+            return &fields[i];
+        }
+    }
+    return NULL;
+}
+
+static inline int kdp_record_init(kdp_record_writer *w, uint8_t *buf, size_t cap,
+                                  const kdp_record_field *fields, size_t count) {
+    if (w == NULL || buf == NULL || fields == NULL || count == 0U) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    w->buf = buf;
+    w->cap = cap;
+    w->len = 0U;
+    w->fields = fields;
+    w->count = count;
+    return (int)KDP_RECORD_OK;
+}
+
+/* The record's byte count: the number the extension walk's u8 length byte must
+ * carry, so no producer computes it by hand. */
+static inline size_t kdp_record_len(const kdp_record_writer *w) {
+    return (w == NULL) ? 0U : w->len;
+}
+
+/* One field's (id, width) header. An id the record does not declare, or a width
+ * the table does not have for it, is refused with NOTHING written. */
+static inline int kdp_record_head(kdp_record_writer *w, uint8_t id, uint8_t width) {
+    const kdp_record_field *field;
+
+    if (w == NULL || w->buf == NULL) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    field = kdp_record_find(w->fields, w->count, id);
+    if (field == NULL || field->width != width) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    if (w->cap < w->len || w->cap - w->len < 2U + (size_t)width) {
+        return (int)KDP_RECORD_FULL;
+    }
+    w->buf[w->len] = id;
+    w->buf[w->len + 1U] = width;
+    w->len += 2U;
+    return (int)KDP_RECORD_OK;
+}
+
+/* One u8 field: 1 wire byte. */
+static inline int kdp_record_put_u8(kdp_record_writer *w, uint8_t id, uint8_t value) {
+    int rc = kdp_record_head(w, id, 1U);
+
+    if (rc != (int)KDP_RECORD_OK) {
+        return rc;
+    }
+    w->buf[w->len] = (uint8_t)(value & 0xFFU);
+    w->len += 1U;
+    return (int)KDP_RECORD_OK;
+}
+
+/* One i16 field: 2 wire bytes, little-endian, byte by byte. */
+static inline int kdp_record_put_i16(kdp_record_writer *w, uint8_t id, int16_t value) {
+    uint16_t bits = (uint16_t)value;
+    int rc = kdp_record_head(w, id, 2U);
+
+    if (rc != (int)KDP_RECORD_OK) {
+        return rc;
+    }
+    w->buf[w->len] = (uint8_t)(bits & 0xFFU);
+    w->buf[w->len + 1U] = (uint8_t)((bits >> 8) & 0xFFU);
+    w->len += 2U;
+    return (int)KDP_RECORD_OK;
+}
+
+/* One u16 field: 2 wire bytes. */
+static inline int kdp_record_put_u16(kdp_record_writer *w, uint8_t id, uint16_t value) {
+    int rc = kdp_record_head(w, id, 2U);
+
+    if (rc != (int)KDP_RECORD_OK) {
+        return rc;
+    }
+    w->buf[w->len] = (uint8_t)(value & 0xFFU);
+    w->buf[w->len + 1U] = (uint8_t)((value >> 8) & 0xFFU);
+    w->len += 2U;
+    return (int)KDP_RECORD_OK;
+}
+
+/* One u32 field: 4 wire bytes. */
+static inline int kdp_record_put_u32(kdp_record_writer *w, uint8_t id, uint32_t value) {
+    int rc = kdp_record_head(w, id, 4U);
+
+    if (rc != (int)KDP_RECORD_OK) {
+        return rc;
+    }
+    w->buf[w->len] = (uint8_t)(value & 0xFFU);
+    w->buf[w->len + 1U] = (uint8_t)((value >> 8) & 0xFFU);
+    w->buf[w->len + 2U] = (uint8_t)((value >> 16) & 0xFFU);
+    w->buf[w->len + 3U] = (uint8_t)((value >> 24) & 0xFFU);
+    w->len += 4U;
+    return (int)KDP_RECORD_OK;
+}
+
+/* One i32 field: 4 wire bytes. */
+static inline int kdp_record_put_i32(kdp_record_writer *w, uint8_t id, int32_t value) {
+    return kdp_record_put_u32(w, id, (uint32_t)value);
+}
+
+/* One str8 field: the wire's width byte IS the byte count, so the value is
+ * exactly those bytes (UTF-8 for a label, no NUL needed). A length the u8 cannot
+ * express, or one the buffer cannot hold, is refused whole with nothing
+ * written. */
+static inline int kdp_record_put_str8(kdp_record_writer *w, uint8_t id,
+                                      const char *bytes, size_t count) {
+    const kdp_record_field *field;
+    size_t i;
+
+    if (w == NULL || w->buf == NULL || (bytes == NULL && count != 0U)) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    field = kdp_record_find(w->fields, w->count, id);
+    if (field == NULL || field->width != 0U) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    if (count > 255U) {
+        return (int)KDP_RECORD_FULL;
+    }
+    if (w->cap < w->len || w->cap - w->len < 2U + count) {
+        return (int)KDP_RECORD_FULL;
+    }
+    w->buf[w->len] = id;
+    w->buf[w->len + 1U] = (uint8_t)count;
+    w->len += 2U;
+    for (i = 0U; i < count; ++i) {
+        w->buf[w->len + i] = (uint8_t)bytes[i];
+    }
+    w->len += count;
+    return (int)KDP_RECORD_OK;
+}
+
+/* Walk one field. Returns 1 when a field was consumed (an id the table does not
+ * declare is STILL consumed, skipped by the wire's own declared width), 0 when
+ * the record ended exactly here, and -1 when the bytes are not a well-formed
+ * (id, width, value[width]) walk. A known id whose declared width disagrees with
+ * the table is malformed; a declared width of 0 is self-describing, so any width
+ * is accepted for it. */
+static inline int kdp_record_next(kdp_record_reader *r, const kdp_record_field *fields,
+                                  size_t count, uint8_t *id, uint8_t *width,
+                                  const uint8_t **value) {
+    size_t left;
+    uint8_t declared;
+    const kdp_record_field *field;
+
+    if (id != NULL) {
+        *id = 0U;
+    }
+    if (width != NULL) {
+        *width = 0U;
+    }
+    if (value != NULL) {
+        *value = NULL;
+    }
+    if (r == NULL || r->at > r->len) {
+        return -1;
+    }
+    left = r->len - r->at;
+    if (left == 0U) {
+        return 0;
+    }
+    if (r->buf == NULL || left < 2U) {
+        return -1;
+    }
+    declared = r->buf[r->at + 1U];
+    if (left - 2U < (size_t)declared) {
+        return -1;
+    }
+    field = kdp_record_find(fields, count, r->buf[r->at]);
+    if (field != NULL && field->width != 0U && field->width != declared) {
+        return -1;
+    }
+    if (id != NULL) {
+        *id = r->buf[r->at];
+    }
+    if (width != NULL) {
+        *width = declared;
+    }
+    if (value != NULL) {
+        *value = r->buf + r->at + 2U;
+    }
+    r->at += 2U + (size_t)declared;
+    return 1;
+}
+
+/* Validate a whole record and report ITS END: the extent the walk consumed,
+ * which must equal the extent the caller declared. A partial triple, or a width
+ * that overruns the record, is MALFORMED - never a guessed length. */
+static inline int kdp_record_span(const uint8_t *buf, size_t len,
+                                  const kdp_record_field *fields, size_t count,
+                                  size_t *end) {
+    kdp_record_reader r;
+    int rc;
+
+    if (buf == NULL && len != 0U) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    r.buf = buf;
+    r.len = len;
+    r.at = 0U;
+    do {
+        rc = kdp_record_next(&r, fields, count, NULL, NULL, NULL);
+    } while (rc == 1);
+    if (rc != 0) {
+        return (int)KDP_RECORD_MALFORMED;
+    }
+    if (end != NULL) {
+        *end = r.at;
+    }
+    return (int)KDP_RECORD_OK;
+}
+
+/* Open a record for reading: OK only when the WHOLE span is a well-formed walk,
+ * so a caller cannot read past a truncated record. */
+static inline int kdp_record_open(kdp_record_reader *r, const uint8_t *buf, size_t len,
+                                  const kdp_record_field *fields, size_t count) {
+    int rc;
+
+    if (r == NULL) {
+        return (int)KDP_RECORD_BAD_ARG;
+    }
+    r->buf = buf;
+    r->len = len;
+    r->at = 0U;
+    rc = kdp_record_span(buf, len, fields, count, NULL);
+    return rc;
+}
+
+/* A field's value as an integer: little-endian, 1..4 bytes, byte by byte and
+ * never a cast of a wider object at the buffer. `width` is the record's own
+ * width byte, so an unknown id can be read without any table. */
+static inline uint32_t kdp_record_get_u(const uint8_t *value, uint8_t width) {
+    uint32_t out = 0U;
+    uint8_t i;
+
+    if (value == NULL || width == 0U || width > 4U) {
+        return 0U;
+    }
+    for (i = 0U; i < width; ++i) {
+        out |= (uint32_t)value[i] << (8U * i);
+    }
+    return out;
+}
+
+/* The same bytes as a SIGNED value of that width: the top bit of the last byte
+ * is sign-extended, so a 2-byte 0xFFFF reads as -1 and not as 65535. */
+static inline int32_t kdp_record_get_i(const uint8_t *value, uint8_t width) {
+    uint32_t raw;
+
+    if (value == NULL || width == 0U || width > 4U) {
+        return 0;
+    }
+    raw = kdp_record_get_u(value, width);
+    if (width < 4U && (raw & ((uint32_t)1U << (8U * width - 1U))) != 0U) {
+        raw |= ~((((uint32_t)1U) << (8U * width)) - 1U);
+    }
+    return (int32_t)raw;
+}
+"""
+
+
+def _emit_record_machinery():
+    """The generic record walk: always emitted, inert without a declared record."""
+    return RECORD_MACHINERY.rstrip("\n").splitlines() + [""]
+
+
+def _emit_record_ids(record_rows):
+    """Record field ids and field counts, one family per record op.
+
+    Inert (nothing emitted) until the pin declares a `record` for some op: the
+    ids, the widths and the counts are the pin's, so an id appended later is a
+    re-pin with no C change here.
+    """
+    if not record_rows:
+        return []
+    lines = [
+        "/* ---- Record field ids ---------------------------------------------",
+        " * A record op carries a TLV record instead of fixed fields; these are its",
+        " * ids, named. A reader SKIPS an id it does not know by that id's declared",
+        " * width, so a field appended later is non-breaking: there is no global",
+        " * version byte, and adding an id is a re-pin, never a C change here. */",
+    ]
+    for row in record_rows:
+        lines.append(f"/* {row.name} (0x{row.opcode:02X}) - {len(row.record)} field(s) */")
+        for field in row.record:
+            macro = f"KDP_RECORD_{row.name.upper()}_ID_{field.name.upper()}"
+            lines.append(f"#define {macro} {field.ident}U")
+        lines.append(f"#define {row.enum_name}_FIELD_COUNT {len(row.record)}U")
+        lines.append("")
+    lines.append("")
+    return lines
+
+
+def _emit_op_names(all_rows):
+    """The pin's own name per opcode, so no caller invents a local alias."""
+    lines = [
+        "/*",
+        " * The pin's own name for an opcode, or NULL when the table declares none.",
+        " * Derived from the layout rows' name column, so a renamed row renames here and a",
+        " * decoder that prints an opcode prints the wire's name.",
+        " */",
+        "static inline const char *kdp_op_name(uint8_t opcode) {",
+        "    switch (opcode) {",
+    ]
+    for row in all_rows:
+        lines.append(f"    case {row.enum_name}:")
+        lines.append(f'        return "{row.name}";')
+    lines.extend(["    default:", "        return NULL;", "    }", "}", ""])
+    return lines
+
+
+def _emit_record_tables(record_rows):
+    """The generated field tables, per-record lookups and record-opcode routing.
+
+    Inert until the pin declares records: with none, nothing here is emitted.
+    """
+    if not record_rows:
+        return []
+    lines = []
+    for row in record_rows:
+        upper = row.name.upper()
+        table = f"kdp_record_{row.name}_fields"
+        count = f"KDP_RECORD_{upper}_COUNT"
+        lines.extend(
+            [
+                f"/* {row.name} (0x{row.opcode:02X}): the generated field table. width 0 is a",
+                " * self-describing field, whose wire width byte is its length. */",
+                f"static const kdp_record_field {table}[] = {{",
+            ]
+        )
+        for field in row.record:
+            lines.append(f'    {{{field.ident}U, {field.width}U, "{field.name}"}},')
+        lines.extend(
+            [
+                "};",
+                "",
+                f"#define {count} \\",
+                f"    (sizeof({table}) / sizeof({table}[0]))",
+                "",
+                "/* The field row for one id, or NULL when this record does not declare",
+                " * it: a consumer skips what it does not know. */",
+                f"static inline const kdp_record_field *kdp_record_{row.name}(uint8_t id) {{",
+                f"    return kdp_record_find({table}, {count}, id);",
+                "}",
+                "",
+                "/* Start a record in the caller's buffer. The walk below is the only",
+                " * thing that knows this record's ids and widths. */",
+                f"static inline int kdp_record_begin_{row.name}(kdp_record_writer *w,",
+                "                                              uint8_t *buf, size_t cap) {",
+                f"    return kdp_record_init(w, buf, cap, {table}, {count});",
+                "}",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "/* A TLV record opcode's payload IS the record: no fixed fields and no",
+            " * in-payload length, so only a flagged frame can carry one. */",
+            "static inline bool kdp_extension_is_tlv(uint8_t opcode) {",
+            "    switch (opcode) {",
+        ]
+    )
+    for row in record_rows:
+        lines.append(f"    case {row.enum_name}:")
+    lines.extend(
+        [
+            "        return true;",
+            "    default:",
+            "        return false;",
+            "    }",
+            "}",
+            "",
+        ]
+    )
+    lines.extend(
+        [
+            "/* The generated field table for a record opcode, or NULL when the opcode",
+            " * carries fixed fields instead. `count` receives this record's field count. */",
+            "static inline const kdp_record_field *kdp_record_table(uint8_t opcode,"
+            "                                                        size_t *count) {",
+            "    if (count != NULL) {",
+            "        *count = 0U;",
+            "    }",
+            "    switch (opcode) {",
+        ]
+    )
+    for row in record_rows:
+        upper = row.name.upper()
+        lines.extend(
+            [
+                f"    case {row.enum_name}:",
+                "        if (count != NULL) {",
+                f"            *count = KDP_RECORD_{upper}_COUNT;",
+                "        }",
+                f"        return kdp_record_{row.name}_fields;",
+            ]
+        )
+    lines.extend(["    default:", "        return NULL;", "    }", "}", ""])
+    lines.extend(
+        [
+            "/* Well-formedness of a record op's payload over exactly `len` bytes: every",
+            " * field is a known id at the width the table declares (or an unknown id, which",
+            " * is SKIPPED by its own width) and the walk lands exactly on the extent, so a",
+            " * truncated triple is refused rather than length-skipped.",
+            " */",
+            "static inline bool kdp_record_span_ok(uint8_t opcode, const uint8_t *buf,"
+            "                                           size_t len) {",
+            "    const kdp_record_field *fields;",
+            "    size_t count = 0U;",
+            "    size_t end = 0U;",
+            "",
+            "    fields = kdp_record_table(opcode, &count);",
+            "    if (fields == NULL) {",
+            "        return false;",
+            "    }",
+            "    return kdp_record_span(buf, len, fields, count, &end) == (int)KDP_RECORD_OK &&",
+            "           end == len;",
+            "}",
+            "",
+        ]
+    )
+    return lines
+
+
 def _extension_length_expr(row):
-    """C expression for a known extension's pinned payload byte count."""
+    """C expression for a known extension's pinned payload byte count.
+
+    A TLV record row has no such expression: its extent is not inside the payload
+    at all, so asking for one is the out-of-bounds read this projection refuses
+    rather than writes.
+    """
     if row.blob == BLOB_NONE:
         return f"{row.fixed}U"
     if row.blob == BLOB_CONST:
         return f"{row.total_fixed}U"
+    if row.blob == BLOB_TLV:
+        raise PinUnusable(
+            f"{row.name}: a TLV record payload carries no length field, and its extent "
+            "comes from the flagged walk's length byte, not from a payload offset"
+        )
     if row.blob == BLOB_LEN8:
         count = f"(size_t)payload[{row.len_off}]"
     else:
@@ -478,7 +1259,7 @@ def _emit_core_length_walk(all_rows):
     return lines
 
 
-def _emit_extension_helpers(extension):
+def _emit_extension_helpers(extension, record_rows):
     """Known-op recognition and table payload sizes for the 0xC0+ walk."""
     lines = [
         "/*",
@@ -517,12 +1298,31 @@ def _emit_extension_helpers(extension):
     # of the table's single length rule for that group.
     groups = {}
     for row in extension:
-        groups.setdefault(
-            (row.blob != BLOB_NONE, row.needed, _extension_length_expr(row)), []
-        ).append(row)
-    for (_variable, needed, expression), group in groups.items():
+        key = (
+            "tlv"
+            if row.is_record
+            else (row.blob != BLOB_NONE, row.needed, _extension_length_expr(row))
+        )
+        groups.setdefault(key, []).append(row)
+    for key, group in groups.items():
         for row in group:
             lines.append(f"    case {row.enum_name}: /* {row.layout_comment} */")
+        if key == "tlv":
+            lines.append(
+                "        /* A record has no length field inside it: its extent IS the flagged"
+            )
+            lines.append(
+                "         * walk's u8 length byte, so this (flag-clear) walk cannot compute it."
+            )
+            lines.append(
+                "         * Refused by name rather than guessed, which is what keeps the rest of"
+            )
+            lines.append("         * the frame in sync. */")
+            lines.append("        (void)payload;")
+            lines.append("        (void)available;")
+            lines.append("        return false;")
+            continue
+        _variable, needed, expression = key
         if _variable:
             lines.append(
                 f"        /* The length field at payload[{group[0].len_off}] needs "
@@ -545,7 +1345,29 @@ def _emit_extension_helpers(extension):
     return lines
 
 
-def _emit_length_walk(all_rows, constants, extension):
+def _tlv_guard(record_rows):
+    """The record arm of the flagged walk: emitted only when records exist.
+
+    A record's extent IS the length byte just read, so the walk is verified to
+    land exactly on it instead of trusting the byte for a value's length. The
+    table check below stays for fixed-payload extension ops.
+    """
+    if not record_rows:
+        return []
+    return [
+        "    if (kdp_extension_is_tlv(opcode)) {",
+        "        /* The record's extent is this length byte, so the walk must land",
+        "         * exactly on it: a truncated triple is refused, never skipped. */",
+        "        if (!kdp_record_span_ok(opcode, payload + 1U, declared)) {",
+        "            return false;",
+        "        }",
+        "        *out_length = 1U + declared;",
+        "        return true;",
+        "    }",
+    ]
+
+
+def _emit_length_walk(all_rows, constants, extension, record_rows):
     """Both KDP v0.0.1 walks, plus the legacy single-walk export."""
     version = constants["GFX_WIRE_VERSION"]
     header_bytes = constants["GFX_WIRE_HEADER_BYTES"]
@@ -564,10 +1386,20 @@ def _emit_length_walk(all_rows, constants, extension):
         f"#define KDP_WIRE_HEADER_BYTES {header_bytes}U",
         f"#define KDP_WIRE_HDR_FLAGS {flags_offset}U",
         f"#define KDP_FLAG_EXTENSIONS 0x{flag:02X}U",
+        "/* The CRC's first covered byte is selected by that same flag, so the flag bit",
+        " * cannot be flipped under a CRC-valid frame: a flagged frame's CRC covers the",
+        " * 6-byte header as well, a flag-clear frame's CRC covers the payload only. That",
+        " * supersedes 'the header is outside the CRC' above, which is the flag-clear",
+        " * rule. The receiver canonicalises chunk_index/chunk_count to (0, 1) on the",
+        " * reassembled frame before verifying, because chunking is the transport's and",
+        " * the CRC is the codec's.",
+        " */",
+        "#define KDP_CRC_OFFSET(flags) \\",
+        "    (((flags) & (uint8_t)KDP_FLAG_EXTENSIONS) != 0U ? 0U : (size_t)KDP_WIRE_HEADER_BYTES)",
         "",
     ]
     lines += _emit_core_length_walk(all_rows)
-    lines += _emit_extension_helpers(extension)
+    lines += _emit_extension_helpers(extension, record_rows)
     lines.extend(
         [
             "/*",
@@ -625,6 +1457,7 @@ def _emit_length_walk(all_rows, constants, extension):
             "    if (available < 1U + declared) {",
             "        return false;",
             "    }",
+            *_tlv_guard(record_rows),
             "    if (kdp_extension_is_known(opcode)) {",
             "        size_t expected = 0U;",
             "        if (!kdp_extension_table_length(opcode, payload + 1U, available - 1U,",
@@ -666,6 +1499,10 @@ def derive_ops_inc():
     constants = wire_constants()
     short = commit[:12]
     extension = extension_rows(all_rows)
+    record_rows = [row for row in all_rows if row.is_record]
+    # Before deriving a single line: the numbers this projection would write must
+    # be the ones the pin's own generator published, name for name.
+    cross_check_pin_macros(all_rows)
     head = [
         "/* SPDX-License-Identifier: BSD-3-Clause */",
         "/* GENERATED from tools/check_generated.py - do not edit by hand.",
@@ -707,6 +1544,20 @@ def derive_ops_inc():
         " * kdp_frame_op_payload_length() reads the flag from a 6-byte frame header.",
         " * The four-argument kdp_op_payload_length() is the legacy flagged-channel",
         " * wrapper this template's existing clients still call.",
+        " *",
+        " * No C source in this repository spells a payload length, a field offset, a CRC",
+        " * range, a record id or a wire version: they are projected from the same rows",
+        " * (KDP_OP_<NAME>_PAYLOAD, KDP_OP_<NAME>_<FIELD>_OFF, KDP_CRC_OFFSET,",
+        " * KDP_RECORD_<NAME>_ID_<FIELD> and KDP_OP_<NAME>_FIELD_COUNT), and each of",
+        " * them is cross-checked name by name against the pin's own GFX_OP_*_PAYLOAD /",
+        " * _OFF / _FIELD_COUNT / _ID_* macros, so a derivation that disagrees with the",
+        " * pin's generator fails by name instead of writing a different wire.",
+        " *",
+        " * A record op (blob kind TLV: `state_core`, `state_host`, and whatever carries",
+        " * an IMU or a world state later) has no fixed fields and no in-payload length:",
+        " * its extent IS the flagged walk's u8 length byte. kdp_record_next() walks",
+        " * it, skips an id the table does not declare by that id's own width, and",
+        " * refuses a known id whose declared width disagrees with the table.",
         " */",
         "#ifndef AP510_KDP_PROTOCOL_TABLE_INC",
         "#define AP510_KDP_PROTOCOL_TABLE_INC",
@@ -725,7 +1576,14 @@ def derive_ops_inc():
             " declare. */"
         )
         body.append("")
-    body += _emit_length_walk(all_rows, constants, extension)
+    body += _emit_payload_table(all_rows)
+    body += _emit_field_offsets(all_rows)
+    body += _emit_record_ids(record_rows)
+    body += _emit_record_machinery()
+    if record_rows:
+        body += _emit_record_tables(record_rows)
+    body += _emit_op_names(all_rows)
+    body += _emit_length_walk(all_rows, constants, extension, record_rows)
     body += ["", "#endif"]
     return "\n".join(head + body) + "\n"
 
