@@ -485,16 +485,33 @@ uint16_t kdp_crc16(const uint8_t *bytes, size_t count) {
 }
 
 bool kdp_encode_end_frame(kdp_encoder_t *encoder) {
-    size_t payload_length;
+    size_t crc_offset;
     uint16_t crc;
 
     if (encoder == NULL || encoder->overflow) {
         return false;
     }
-    /* The CRC covers what is already in the frame, after the header. Computed
-     * before the reserve so a rejected write cannot fold its own opcode in. */
-    payload_length = encoder->length - (size_t)KDP_FRAME_HEADER_SIZE;
-    crc = kdp_crc16(&encoder->buffer[KDP_FRAME_HEADER_SIZE], payload_length);
+    /*
+     * The CRC covers what is already in the frame, starting at the offset the
+     * generated table names for the dialect the frame actually declares:
+     * KDP_CRC_OFFSET(flags) is the payload (offset 6) for a flag-clear frame and
+     * the 6-byte header too (offset 0) for a flagged one - the same expression
+     * the pin's decoder CRCs from (the walk behind kdp_frame_decode(),
+     * third_party/kin-engines/kdp/src/frame.c). Deriving the offset from
+     * KDP_FRAME_HEADER_SIZE instead produced the right VALUE for the one
+     * dialect this encoder writes and the wrong RULE for every other, which is
+     * exactly how a flagged fixture came to store a payload-only CRC under a
+     * header that says otherwise.
+     *
+     * Computed before the reserve so a rejected write cannot fold its own
+     * opcode in; and from the flags byte IN the buffer, not a caller argument,
+     * so a dialect declared in the header is the dialect CRC'd. length is at
+     * least KDP_FRAME_HEADER_SIZE here (kdp_encoder_reset() flags a smaller
+     * buffer as overflow) and KDP_CRC_OFFSET() only ever returns 0 or the
+     * header size, so the span cannot underflow.
+     */
+    crc_offset = KDP_CRC_OFFSET(encoder->buffer[KDP_FRAME_HDR_FLAGS]);
+    crc = kdp_crc16(&encoder->buffer[crc_offset], encoder->length - crc_offset);
 
     if (!reserve(encoder, 3U)) {
         return false;

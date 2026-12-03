@@ -137,10 +137,43 @@ static int build_progressive(scenario_t *s) {
     return 0;
 }
 
-static int build_extension_skip(scenario_t *s) {
+static int build_extension_skip(scenario_t *s, uint8_t frame_seq) {
     kdp_encoder_t enc;
     static const uint8_t ext_payload[] = {0xDE, 0xAD, 0xBE, 0xEF};
     kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
+    /*
+     * The frame's OWN header must be the header that ships, byte for byte,
+     * because a flagged frame's CRC covers those six bytes. That includes
+     * frame_seq: the transport stamps its own counter into byte 1 of every
+     * chunk header (src/kdp_transport.c), so the encoder is told the seq this
+     * frame will be carried at - the documented use of
+     * kdp_encoder_set_frame_seq(), which applies to the next reset().
+     *
+     * This is what the pin's writer does too: kdp_frame_begin(writer, buf, cap,
+     * frame_seq, flags) takes the seq as an argument because the header the
+     * writer CRCs from is the header the frame ships with
+     * (third_party/kin-engines/kdp/include/kdp_frame.h).
+     */
+    kdp_encoder_set_frame_seq(&enc, frame_seq);
+    kdp_encoder_reset(&enc);
+    /*
+     * This is the one fixture whose frame declares the extension dialect.
+     * kdp_encode_extension() emits the flagged 1+n shape, so the frame header
+     * must say so or the flag-clear walk refuses the 0xE7 row by name.
+     *
+     * The flags byte is written BEFORE kdp_encode_end_frame(), not after, and
+     * that ordering is the whole point: the END_FRAME CRC starts at
+     * KDP_CRC_OFFSET(header flags), i.e. 6 for a flag-clear frame and 0 for a
+     * flagged one, so a flagged frame's CRC covers its 6-byte header too.
+     * Stamping 0x01 into the header after the CRC was computed stored the
+     * flag-clear (payload-only) CRC 0xC6E0 under a header claiming the flagged
+     * walk, where a pin-conformant peer computes 0x004A and rejects the frame
+     * KDP_FRAME_BAD_CRC. s->frame is the encoder's buffer
+     * (kdp_encoder_init(&enc, s->frame, ...)), so this is the header byte the
+     * encoder CRCs from; the encoder has no dialect setter and this is the one
+     * caller that needs one.
+     */
+    s->frame[KDP_FRAME_HDR_FLAGS] = (uint8_t)KDP_FLAG_EXTENSIONS;
     kdp_encode_clear(&enc, kdp_rgb565(0x00, 0x00, 0x00));
     /*
      * Unknown opcodes only: 0xE7 with a payload and 0xF2 empty. A KNOWN
@@ -157,15 +190,6 @@ static int build_extension_skip(scenario_t *s) {
         return 1;
     }
     s->frame_length = kdp_encoder_length(&enc);
-    /*
-     * This is the one fixture whose frame declares the extension dialect.
-     * kdp_encode_extension() emits the flagged 1+n shape, so the frame header
-     * must say so or the flag-clear walk refuses the 0xE7 row by name. Patching
-     * the header byte after encoding is safe: kdp_encode_end_frame() CRCs from
-     * KDP_FRAME_HEADER_SIZE, i.e. the payload only, so the header is outside
-     * the CRC by construction.
-     */
-    s->frame[KDP_FRAME_HDR_FLAGS] = (uint8_t)KDP_FLAG_EXTENSIONS;
     return 0;
 }
 
@@ -256,7 +280,9 @@ int main(int argc, char **argv) {
 
     if (build_shapes(&scenarios[0]) || build_text_fallback(&scenarios[1]) ||
         build_multi_chunk(&scenarios[2]) || build_progressive(&scenarios[3]) ||
-        build_extension_skip(&scenarios[4])) {
+        /* A fresh transport stamps seq 1 into the first frame it submits, so
+         * extension_skip's own stream carries it at seq 1. */
+        build_extension_skip(&scenarios[4], 1U)) {
         fprintf(stderr, "scenario encode failed\n");
         return 1;
     }
@@ -314,11 +340,24 @@ int main(int argc, char **argv) {
      * rule "seq mismatch discards the partial frame": only B completes. */
     {
         scenario_t *a = &scenarios[2]; /* multi_chunk, 2+ chunks */
-        scenario_t *b = &scenarios[4]; /* extension_skip, 1 chunk */
+        /* extension_skip is carried HERE at seq 2, not at the seq 1 it has in
+         * its own stream, so it is encoded again for this use: a flagged
+         * frame's CRC covers the header, frame_seq included, so the seq-2 copy
+         * differs from scenarios[4] in exactly that header byte and the two CRC
+         * bytes. Reusing the seq-1 bytes here would ship a frame whose CRC only
+         * verifies if the client canonicalises the seq - which no pin-conformant
+         * peer does (third_party/kin-engines/kdp/src/frame.c CRCs from
+         * KDP_CRC_OFFSET(flags) over the header it was handed). */
+        static scenario_t b_at_seq_2;
+        scenario_t *b = &b_at_seq_2;
         stream_chunk_t ca[8], cb[8];
         size_t na = 0, nb = 0;
         kdp_transport_t tx;
         kdp_transport_init(&tx, 240);
+        if (build_extension_skip(b, 2U)) {
+            fprintf(stderr, "drop_stale flagged frame encode failed\n");
+            return 1;
+        }
         size_t a_ops_length = 0U;
         size_t b_ops_length = 0U;
         const uint8_t *a_ops = ops_of(a, &a_ops_length);
@@ -328,6 +367,11 @@ int main(int argc, char **argv) {
             !kdp_transport_submit(&tx, b_ops, b_ops_length, b->frame[KDP_FRAME_HDR_FLAGS]) ||
             drain_transport(&tx, cb, &nb) || nb < 1) {
             fprintf(stderr, "drop_stale chunking failed\n");
+            return 1;
+        }
+        /* The corpus's frame file for this scenario is B as it actually ships
+         * (seq 2 + its own CRC), which is the completed frame clients decode. */
+        if (write_file("frames/drop_stale.kdp", b_ops, b_ops_length)) {
             return 1;
         }
         stream_chunk_t mix[16];

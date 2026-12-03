@@ -139,11 +139,10 @@ def main() -> int:
             print(f"missing dump for {scenario}")
             return 1
         # The oracle's byte-exact payload is the COMPLETED frame: for
-        # drop_stale that is the extension_skip frame (seq 2).
-        if scenario == "drop_stale":
-            frame_path = FIXTURES / "frames" / "extension_skip.kdp"
-        else:
-            frame_path = FIXTURES / "frames" / f"{scenario}.kdp"
+        # drop_stale that is the flagged frame as it ships at seq 2, which the
+        # builder writes to its own frames file (a flagged frame's CRC covers
+        # the header, frame_seq included, so it is bound to the seq it ships at).
+        frame_path = FIXTURES / "frames" / f"{scenario}.kdp"
         frame_bytes = frame_path.read_bytes()
         oracle = dump_to_json(dump_path.read_text(encoding="utf-8"), scenario, frame_bytes)
         json_path = FIXTURES / f"{scenario}.json"
