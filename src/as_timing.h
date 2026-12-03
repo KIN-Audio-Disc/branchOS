@@ -2,7 +2,7 @@
 /*
  * as_timing.h — header-only timestamps for the AS/WAMR presentation path.
  *
- * Firmware (AP510_AS_BRIDGE_FIRMWARE, or an explicit
+ * Firmware (AP510_AS_UI_FIRMWARE, or an explicit
  * AP510_AS_TIMING_FIRMWARE): use the Cortex-M55 DWT cycle counter. Trace and
  * CYCCNT are enabled here and probed by reading twice around a short spin; if
  * the counter does not advance, now() returns 0 and freq_hz() reports 0.
@@ -21,8 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#if defined(AP510_AS_BRIDGE_FIRMWARE) ||                                                           \
-    (defined(AP510_AS_TIMING_FIRMWARE) && AP510_AS_TIMING_FIRMWARE)
+#if defined(AP510_AS_UI_FIRMWARE) || (defined(AP510_AS_TIMING_FIRMWARE) && AP510_AS_TIMING_FIRMWARE)
 #define AP510_AS_TIMING_IS_FIRMWARE 1
 /* This target header supplies DWT/CoreDebug and SystemCoreClock. */
 #include "apollo510L.h"

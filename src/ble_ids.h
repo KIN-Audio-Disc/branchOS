@@ -5,9 +5,9 @@
  *
  * The BLE device identity constants (advertised local names + the KDP /
  * Device Information UUIDs) previously hand-mirrored across the firmware,
- * host tools, desktop mirror and iOS client (docs/AUDIT_ARCH_DRAFT.md
- * findings F-06/F-07). Everything below is derived from the single table
- * in tools/ble_ids.py; the 16-byte wire arrays are the little-endian
+ * host tools and the desktop mirror (docs/AUDIT_ARCH_DRAFT.md findings
+ * F-06/F-07). Everything below is derived from the single table in
+ * tools/ble_ids.py; the 16-byte wire arrays are the little-endian
  * byte-reverse of the canonical strings (BT Core Spec Vol 3 Part C
  * §11.1), matching ns_ble_char2uuid() and the gatt_mini.c serialisation.
  *

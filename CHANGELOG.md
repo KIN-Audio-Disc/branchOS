@@ -1,5 +1,34 @@
 ## Unreleased
 
+### Removed
+
+- **E6: the v2 creative path is deleted, and the adopted v4 guest is the
+  default UI.** `src/ui_source_as.c` now ticks the core twice (60 Hz), then
+  calls `creative_guest_tick()` (30 Hz), then quantises the panel — the
+  ordering is the contract, because `lk_draw` resets the dirty set and the text
+  seams, so a guest that ran before or inside the tick would have its work
+  wiped with no error raised. `src/creative_as_bridge.{c,h}` (the ops-stream
+  replay bridge), `src/creative_world.{c,h}` (the 64-byte World writer),
+  `assets/creative/leafos-creative.{wasm,pin.json}` and its derived
+  `src/generated/creative_wasm.inc` are gone, so `tools/check_generated.py`
+  derives 6 artefacts instead of 7 and `make size` records the change: MRAM
+  image −11,984 B, Shared SRAM −158,048 B (the bridge struct's 177,063 B arena
+  minus the guest's own 19,076 B; the 224 KiB WAMR pool moved to
+  `src/creative_guest.c` and did not shrink), and DTCM static +24,032 B — the
+  leafos sketch recorder that the guest's copy-out doors reference for the
+  first time. `creative_as` was the gate's one red test and its subject is
+  gone: `make ci` is 58/58 host tests plus 235 python tests, green.
+
+- **The iOS Swift client (`ios/KDPKit`, `ios/KINView`) is deleted, not ported.**
+  It was a macOS mirror-terminal experiment and KIN-CONNECT is the phone-facing
+  path now, so there is no second client to keep in lockstep with the wire.
+  `tools/gen_ble_ids.py` and `tools/gen_kdp_tables.py` lose their Swift
+  emitters (no generator writes into a deleted directory); `tools/ble_ids.py`
+  is still the single source of truth miniBLE and `ble_probe.py` read, and
+  `tools/kdp_table.py` still drives the desktop aliases and the fixture
+  encoder. `docs/KDP_IOS.md` and its references are gone. The iOS entry named
+  in the older changelog notes below is that same deleted client.
+
 ### Changed
 
 - **Pinned `leafos` moves to `v0.12.25` (`676e5c8`), frame-neutral.**

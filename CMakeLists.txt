@@ -32,17 +32,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
 # (src/ui_source.h), and it is a cache STRING rather than a pair of booleans so
 # "neither" and "both" are unrepresentable:
 #
-#   as     (DEFAULT) src/ui_source_as.c — the pinned AS module feeds its ops
-#                     stream into the ONE leafOS core at 30 Hz; the core is the
-#                     only renderer. Folds AP510_ENABLE_LEAFOS and
-#                     AP510_ENABLE_WASM ON (see below).
+#   as     (DEFAULT) src/ui_source_as.c — the pinned v4 creative guest draws
+#                     through the leafOS doors into the ONE leafOS core at
+#                     30 Hz; the core is the only renderer. Folds
+#                     AP510_ENABLE_LEAFOS and AP510_ENABLE_WASM ON (see below).
 #   legacy            src/ui_source_legacy.c — the legacy WASM sketch runtime,
 #                     no leafOS core linked at all. Still buildable.
 #   leafos            src/ui_source_leafos.c — the pinned leafOS core ticks the
 #                     frame. Folds AP510_ENABLE_LEAFOS ON (see below). Still
 #                     buildable.
 set(AP510_UI_SOURCE "as" CACHE STRING
-    "UI layer that produces the frame: 'as' (AS ops into one leafOS core), 'legacy' (WASM sketch runtime) or 'leafos' (native leafOS core)")
+    "UI layer that produces the frame: 'as' (the v4 guest draws into one leafOS core), 'legacy' (WASM sketch runtime) or 'leafos' (native leafOS core)")
 set_property(CACHE AP510_UI_SOURCE PROPERTY STRINGS as legacy leafos)
 if(NOT AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_UI_SOURCE STREQUAL "legacy"
    AND NOT AP510_UI_SOURCE STREQUAL "leafos")
@@ -60,8 +60,8 @@ if((AP510_UI_SOURCE STREQUAL "as" OR AP510_UI_SOURCE STREQUAL "leafos")
         "Link the leafOS core (forced ON by the leafOS-backed UI source)" FORCE)
     message(STATUS "AP510_UI_SOURCE=${AP510_UI_SOURCE}: AP510_ENABLE_LEAFOS forced ON")
 endif()
-# The AS bridge instantiates WAMR; an image with WAMR disabled cannot silently
-# fall back to a renderer it did not ask for.
+# The AS UI source instantiates WAMR (the guest); an image with WAMR disabled
+# cannot silently fall back to a renderer it did not ask for.
 if(AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_ENABLE_WASM)
     set(AP510_ENABLE_WASM ON CACHE BOOL
         "Build the WAMR creative-code runtime (forced ON by AP510_UI_SOURCE=as)" FORCE)
@@ -541,14 +541,12 @@ else()
     if(AP510_UI_SOURCE STREQUAL "as")
         target_sources(ap510dl_template PRIVATE
             src/ui_source_as.c
-            src/creative_as_bridge.c
-            src/creative_world.c
             # The v4 creative GUEST (leafos v0.29.0) and its generated door
-            # table: it draws through DOORS into an adopted core instead of
-            # replaying a byte stream. It stands ALONGSIDE the v2 bridge above
-            # and nothing in the UI calls it yet (E5), so --gc-sections drops
-            # both objects until the cutover references them. They are compiled
-            # here so the device build proves them, not only the host test.
+            # table: it draws through DOORS into an adopted core. The UI source
+            # above calls creative_guest_init()/creative_guest_tick(), which is
+            # what keeps these two objects in the image past --gc-sections —
+            # before the E6 cutover nothing referenced them and the linker
+            # dropped both.
             src/creative_guest.c
             src/generated/leafos_symbols.c
             # The device's input authority (src/kin_input.h): this source drains
@@ -556,9 +554,9 @@ else()
             # native-leafos source does. The legacy image has no consumer.
             src/kin_input.c
         )
-        # The bridge and the AS source place their arenas in Shared SRAM instead
-        # of DTCM; the host build leaves the macro undefined and uses .bss.
-        target_compile_definitions(ap510dl_template PRIVATE AP510_AS_BRIDGE_FIRMWARE=1)
+        # The arena, the guest and the WAMR pool sit in Shared SRAM instead of
+        # DTCM; the host build leaves the macro undefined and uses .bss.
+        target_compile_definitions(ap510dl_template PRIVATE AP510_AS_UI_FIRMWARE=1)
     elseif(AP510_UI_SOURCE STREQUAL "leafos")
         target_sources(ap510dl_template PRIVATE
             src/ui_source_leafos.c

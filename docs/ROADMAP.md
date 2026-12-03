@@ -88,8 +88,9 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 **KDP protocol** ✅ v1 running on HW; **KDP v2** ✅ DONE; **Gyrfalcon** code ready but not enabled as the default renderer in the current build (see below)
 - v1: Swift/C protocol carrying GPU-level draw instructions, retrieves
   front-end interactions over low-latency BLE. Inspiration: RDP/VNC — but
-  lighter because we control the full stack. Two endpoints: KINView.swift (iOS
-  mirror terminal) and raylib desktop app. Wire frozen, running on HW.
+  lighter because we control the full stack. Two endpoints: the raylib desktop
+  app and the Swift iOS mirror terminal (the latter deleted in E6 — iOS is not
+  being ported; KIN-CONNECT is the phone-facing path). Wire frozen, running on HW.
 - **v2 (lockstep, desktop first, iOS last):** stateful-but-recoverable GPU
   instruction stream — sequence-numbered frames, checkpoint/resync, retained
   client state, gradient/triangle/transform/blend ops, bidirectional input
@@ -172,8 +173,8 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
   standalone tool. The same SDK surface on both platforms also carries music
   sync (load/edit/delete tracks), firmware update, and the KDP mirror — one
   wire contract (USB CDC + BLE KDP), two clients.
-- Desktop (raylib) and iPhone (Swift) share `docs/DESKTOP_APP_SPEC.md` /
-  `docs/KDP_IOS.md` as the contract
+- Desktop (raylib) and iPhone (KIN-CONNECT) share `docs/DESKTOP_APP_SPEC.md`
+  as the contract; the deleted Swift client's notes went with `ios/` in E6.
 **M3 — Recording** (mic capture → MP3 → append to mixtape; `is_recording`
   flag supported in the format from day one)
 

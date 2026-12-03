@@ -21,7 +21,7 @@ Heaven runs on three surfaces:
 |---|---|---|
 | **On-device** | Playback + recording + basic editing | Firmware (WASM UI playground) |
 | **Desktop** | Full mixtape editor | raylib (KIN Sync) |
-| **Mobile** | Full mixtape editor | Swift (KINView) |
+| **Mobile** | Full mixtape editor | KIN-CONNECT (the Swift mirror terminal was deleted in E6) |
 
 The device is the source of truth. Desktop and mobile are editors that talk
 to the device over CDC. There is no cloud.

@@ -3,11 +3,12 @@
  * creative_guest.h — the v4 creative GUEST (leafos v0.29.0) instantiated under
  * WAMR, drawing through DOORS into the CALLER's core.
  *
- * The v2 module beside it (creative_as_bridge.h) EMITS a KDP byte stream that
- * the host replays. This guest does not: it imports twenty-three doors from
- * wasm module "leafos" and draws by CALLING them, so leafos v0.29.0's
- * lk_wasm_attach(core) binds those doors to a core this file does not own and
- * lk_wasm_abi() is the handshake the guest's abi() must answer.
+ * This guest does not EMIT a byte stream for the host to replay: it imports
+ * twenty-three doors from wasm module "leafos" and draws by CALLING them, so
+ * leafos v0.29.0's lk_wasm_attach(core) binds those doors to a core this file
+ * does not own and lk_wasm_abi() is the handshake the guest's abi() must answer.
+ * Since E6 this is the default UI's renderer (src/ui_source_as.c): the v2 module
+ * and its replay bridge are deleted.
  *
  * TWO OBLIGATIONS OF THE CALLER, both named here because neither can fail
  * loudly (see src/creative_guest.c):

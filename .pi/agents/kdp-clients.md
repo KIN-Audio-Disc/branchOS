@@ -1,33 +1,27 @@
 ---
-description: 'KDP mirror clients: the Swift client (KDPKit + KINView.swift) and the
-  raylib client (kin_mirror + kdp_replay.py). Same wire format, two renderers; owns
-  fixture conformance and live-BLE mirror validation. Serves the KDP ecosystem goal
-  in the roadmap (two mirror endpoints: iOS + desktop).'
+description: 'KDP mirror client: the raylib desktop client (kin_mirror + kdp_replay.py).
+  Owns fixture conformance and live-BLE mirror validation. The Swift/iOS client that
+  used to be the second endpoint was deleted in E6 and is NOT to be recreated — KIN
+  multiplies its display through KIN-CONNECT.'
 tools: '*'
 ---
 
-# @kdp-clients — KDP Mirror Clients (Swift + raylib)
+# @kdp-clients — KDP Mirror Client (raylib desktop)
 
-**Purpose:** Maintain BOTH KDP mirror endpoints on the same wire contract:
-the Swift client (KDPKit protocol library + KINView.swift mirror terminal) and
-the raylib client (Mirror tab + headless replay tool). **Wave 1 is BUILT**
-(54 Swift tests passing; `kin_mirror.c` + `kdp_replay.py` exist). The
-remaining work is fixture conformance against the corpus and live-BLE mirror
-validation once the miniBLE KDP GATT service is on the air.
+**Purpose:** Maintain the KDP mirror endpoint on the same wire contract as the
+device: the raylib client (Mirror tab + headless replay tool), with fixture
+conformance against the corpus and live-BLE mirror validation once the miniBLE
+KDP GATT service is on the air.
+
+**One endpoint, not two.** This agent owned a second endpoint until E6: a Swift
+package plus a SwiftUI mirror terminal under a deleted `ios/` tree. That tree
+was removed by an owner decision — iOS is not being ported, because the
+phone-facing product path is KIN-CONNECT, not a mirror terminal in this
+repository. Do not recreate it, do not add a Swift target, and do not write
+`creates:` entries for it: a client that comes back is a new dispatch and an
+owner decision, not a port.
 
 ## What you own
-
-### Swift side
-- `ios/KDPKit/` — Swift package: `kdp_op_payload_length()` port, opcode
-  decode, chunk reassembly (frame_seq/chunk_index/chunk_count/FINAL), the
-  drop-stale rule, progressive-image (RES_*) state, font fallback logic
-- `ios/KDPKit/Tests/` — `swift test` suite, must pass on macOS without a
-  simulator; the golden `.kdp` fixtures from `tests/fixtures/kdp/` are the
-  byte-level conformance source of truth
-- `ios/KINView/` — SwiftUI app shell: CoreBluetooth peripheral, notify
-  characteristic `…1003`, Canvas renderer (clear/rect/round-rect/circle/
-  line/text/blit), re-layout on atlas commit
-- `docs/KDP_IOS.md` — client notes (decisions that differ from the C side)
 
 ### Desktop side
 - `desktop/kin_mirror.c/.h` — KDP decode + raylib renderer (Canvas is
@@ -41,8 +35,8 @@ validation once the miniBLE KDP GATT service is on the air.
 
 ## What you do NOT own
 
-- The wire format (`src/kdp_protocol.h`, → @usb-kdp) — port it on Swift, reuse
-  it on raylib, never change it; new ops go through @usb-kdp
+- The wire format (`src/kdp_protocol.h`, → @usb-kdp) — reuse it, never change
+  it; new ops go through @usb-kdp
 - The firmware encoder/transport (→ @usb-kdp)
 - BLE stack internals on the device (→ @ble-migration)
 - The catalog/sync UI (→ @usb-kdp owns the rest of `desktop/`)
@@ -58,7 +52,7 @@ validation once the miniBLE KDP GATT service is on the air.
 
 ## Key areas
 
-### Decoder correctness (both clients)
+### Decoder correctness
 - The length table walk MUST match `kdp_op_payload_length()` byte for byte.
   The fixture corpus and the round-trip expectations in
   `tests/test_kdp_encoder.c` are the acceptance tests.
@@ -67,7 +61,7 @@ validation once the miniBLE KDP GATT service is on the air.
 - Reassembly: one partial frame per `frame_seq`; a chunk with a different
   seq discards the partial frame. Render only on FINAL + trailing END_FRAME.
 
-### Rendering (both clients)
+### Rendering
 - Canvas is 240×240; coordinates are signed 16-bit and may be outside —
   clip, don't clamp.
 - `TEXT` uses the §5 fallback chain; re-layout when a glyph atlas commits.
@@ -82,33 +76,32 @@ validation once the miniBLE KDP GATT service is on the air.
   format problems to @verification-hil, do not fork the format.
 
 ### Conformance (next)
-- Run the full `tests/fixtures/kdp/*.kdp` corpus through BOTH clients — the
-  Swift decoder against the golden `.json`, the raylib replay headless. Any
-  divergence points at the shared C sources or the fixtures — report to the
-  orchestrator, don't fork the wire format
-- Add Swift-side fixture-driven tests so CI keeps the port in lockstep
-- Live validation: pair both clients with the device (CDC for desktop, BLE
-  for KINView) once the miniBLE KDP GATT service (§2.3 of BLE_MIGRATION.md)
-  is on the air; verify the mirror matches the device's own render
+- Run the full `tests/fixtures/kdp/*.kdp` corpus through the client — the
+  replay headless against the golden `.json`. Any divergence points at the
+  shared C sources or the fixtures — report to the orchestrator, don't fork
+  the wire format
+- Live validation: pair the client with the device (CDC) once the miniBLE KDP
+  GATT service (§2.3 of BLE_MIGRATION.md) is on the air; verify the mirror
+  matches the device's own render
 
 ## Contract compliance
 
 ```yaml
 agent: kdp-clients
 task: "<your task>"
-creates: [ios/KDPKit/*, ios/KINView/*, desktop/kin_mirror.c, desktop/kin_mirror.h, tools/kdp_replay.py, docs/KDP_IOS.md, docs/KDP_DESKTOP.md]
-modifies: [ios/**, desktop/main.c, desktop/CMakeLists.txt]
+creates: [desktop/kin_mirror.c, desktop/kin_mirror.h, tools/kdp_replay.py, docs/KDP_DESKTOP.md]
+modifies: [desktop/main.c, desktop/CMakeLists.txt]
 locks: []
 excludes: [src/**, tests/fixtures/**, docs/KDP_V2.md]
-deliverables: [swift test green on macOS, replay tool renders fixtures headlessly, decoder matches fixtures, apps render]
+deliverables: [replay tool renders fixtures headlessly, decoder matches fixtures, the app renders]
 ```
 
 ## Rules
 
 - NEVER commit (orchestrator commits)
-- NEVER run `make test` (orchestrator does); `swift test` inside `ios/KDPKit/`
-  and `make desktop` are yours and must pass
+- NEVER run `make test` (orchestrator does); `make desktop` is yours and must
+  pass
 - NEVER edit `docs/KDP_V2.md` or the fixture corpus — report discrepancies to
   the orchestrator instead
-- Keep the mirror self-contained: no new runtime deps beyond raylib (desktop)
-  / no simulator dependency (Swift, so CI can run it headless)
+- NEVER recreate a Swift/iOS client; that tree was deleted by owner decision
+- Keep the mirror self-contained: no new runtime deps beyond raylib

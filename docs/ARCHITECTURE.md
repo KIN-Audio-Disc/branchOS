@@ -12,7 +12,7 @@ The product is eight systems, each with one owner agent in `.pi/agents/` and
 | 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v2/golden/` | kdp-device-media |
 | 4 | **FreeRTOS** | scheduler + the system services (audio, storage, catalog, radio, USB) | task topology in `src/creative_runtime.c` (three tasks: `native` 6, `ui` 3, `library` 1); the pre-port duplicate `src/app_runtime.c` was deleted 2026-11-17 — it was compiled by nothing and defined 0 `T` symbols in the image | `vendor/freertos` v10.5.1 | app-runtime |
 | 5 | **MiniBLE** | BLE HCI host (the shipping one) | `ports/miniBLE/` | `docs/BLE_MIGRATION.md` parity table | ble-migration |
-| 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `ios/KDPKit` | `tools/kdp_table.py` + generator (single-sourced) | kdp-clients |
+| 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `desktop/kin_mirror.c` | `tools/kdp_table.py` + generator (single-sourced) | kdp-clients |
 | 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
 | 8 | **CMSIS-DSP** | audio DSP on M55/Helium | `src/audio_dsp.c`, `aic3204_dsp.c` | `modules/ns-cmsis-dsp` (vendored) | audio-service |
 

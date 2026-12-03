@@ -17,7 +17,7 @@
  * plus the characteristic properties the spec requires.
  *
  * This table is the oracle for tests/test_ble_gatt.c and for any port
- * (miniBLE builders, KINView, desktop) that registers or parses these
+ * (miniBLE builders, desktop) that registers or parses these
  * services. Update only from the SIG assigned numbers.
  */
 #ifndef LE_AUDIO_GATT_SERVICES_H

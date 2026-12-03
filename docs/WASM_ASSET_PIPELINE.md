@@ -41,9 +41,9 @@ INGESTION                         STORE                          WASM SURFACE   
                          │  kin_sync.c — CDC today; BLE    │   │ ASSET_STATUS ext op 0xC2  │
                          │  push over …1004 next)          │──▶│ badge overlay: missing/   │
                          └─────────────────────────────────┘   │ streaming/ready/stale     │
-                                                               │ desktop kin_mirror.c +    │
-                                                               │ ios/KDPKit (KDPProtocol,  │
-                                                               │ KDPResources)              │
+                                                               │ desktop kin_mirror.c    │
+                                                               │ (KDPProtocol,           │
+                                                               │ KDPResources)            │
                                                                └───────────────────────────┘
 ```
 
@@ -51,7 +51,7 @@ INGESTION                         STORE                          WASM SURFACE   
 RES_*/asset wire protocol, image decode, glyph store, resource sender =
 **kdp-device-media**; eMMC layout, FAT admin, catalog/library index =
 **storage-media**; WASM import surface, sketch SDK, `display_service` taps =
-**wasm-playground**; desktop raylib + iOS KDPKit mirrors = **kdp-clients**.
+**wasm-playground**; desktop raylib mirror = **kdp-clients**.
 
 **Reuse, don't invent (the contract's core ask):** the resident-decode
 machinery the RES_* path already uses is `src/kdp_images.c:10-35` (fixed 8-slot
@@ -95,8 +95,10 @@ protocol.
   A BLE task may never touch FatFs directly — same discipline the panic dump
   chose (`docs/PANIC_DUMP_SPEC.md §3`, option c).
 - Mirror clients: desktop decoder pins `INPUT_DESC 0xC0`/`INPUT_STATE 0xC1`
-  (`desktop/kdp_v2_decoder.h:112-114`); iOS KDPKit implements LOD commit gating
-  (`docs/KDP_IOS.md`, KDPResources).
+  (`desktop/kdp_v2_decoder.h:112-114`) and owns the LOD commit gating
+  (`desktop/kdp_v2_client.c`). The iOS client that used to share this row is
+  gone with `ios/` (E6): iOS is not being ported, KIN multiplies its display
+  through KIN-CONNECT.
 
 ## 2. API contract
 
@@ -286,12 +288,9 @@ streaming; the asset store is a separate, larger residency.
   `missing/streaming/ready/stale`) at the blit rect corner. Decoder additions
   in `desktop/kdp_v2_decoder.h/.c` (EXT 0xC2/0xC3, `data`/`data_len` already
   carried, `desktop/kdp_v2_decoder.h:215-217`).
-- **iOS:** `ios/KDPKit/Sources/KDPKit/KDPProtocol.swift` gains the two
-  extension ops (byte-exact port discipline per `docs/KDP_IOS.md`);
-  `KDPResources.swift` already tracks commit state — extend it with the status
-  map; `KINView.swift` `MirrorCanvasView` overlays the same chip with SwiftUI.
-  The glyph-atlas caveat (`docs/KDP_IOS.md`, "atlas ↔ font_id not on the wire")
-  is unchanged.
+- **iOS:** nothing. The Swift mirror client was deleted in E6 — iOS is not
+  being ported, because KIN multiplies its display through KIN-CONNECT
+  instead. This phase is desktop-only.
 
 ## 5. Phasing (numbered, owner, files, tests, gate)
 
@@ -301,7 +300,7 @@ streaming; the asset store is a separate, larger residency.
 | 2 | **WASM imports** | wasm-playground | modify `platform/wasm/player_api.h`, `src/wasm_engine.c` (import table + handlers), `tests/test_wasm_abi.c` (ABI pin, mirrors the 16-byte LOD descriptor precedent), `sketches/starter/sketch.c` (demo `preload`+`blit(handle)`) | host: `make sketch` + ABI static asserts; host ABI test; placeholder state returns for unknown names | sketch builds with `WASI_SDK_PATH`, hot-reloads (`make WASM=… wasm-reload`), ABI test green |
 | 3 | **Dev ingestion (RES_* manifest sync + auto-request)** | usb-kdp + kdp-device-media + storage-media | modify `src/kdp_uplink.h/.c` (0x03–0x06), `tools/kdp_table.py` + `tools/gen_kdp_tables.py` + regenerated table (EXT 0xC2/0xC3), `ports/miniBLE/miniBLE.c` (uplink write path), `desktop/kin_sync.c` (delta push), `tools/kin_sync.py` | kdp fixtures regenerated + parity gate (`tools/kdp_parity.py`); host test for `kdp_uplink_decode` of the new opcodes; HIL: push an asset over BLE → blob present on eMMC after library-task drain | fixtures + parity green; `ble-hil-test` push/commit round-trip passes; BLE task never calls FatFs (assert in HIL log) |
 | 4 | **Placeholder / LRU / pin** | kdp-device-media | create `src/asset_cache.c/h`, `tests/test_asset_cache.c`; modify `src/wasm_engine.c` (asset_state wiring), `src/display_service.c` (blit-by-handle placeholder tap) | host: LRU eviction order; pin immunity; evict; placeholder drawn for MISSING; arena budget enforcement | host tests green; `check_memory.py` ≤ 64 KiB arena; panel shows placeholder until push commits |
-| 5 | **Mirror badge** | kdp-clients | modify `desktop/kdp_v2_decoder.h/.c`, `desktop/kin_mirror.c`; `ios/KDPKit/KDPProtocol.swift`, `KDPResources.swift`; `ios/KINView/KINView.swift` | fixture corpus with 0xC2/0xC3; desktop renders badge pixel-identically; `swift test` in `ios/KDPKit` | `tools/kdp_parity.py` green; desktop fixture render matches; iOS kit tests green |
+| 5 | **Mirror badge** | kdp-clients | modify `desktop/kdp_v2_decoder.h/.c`, `desktop/kin_mirror.c` | fixture corpus with 0xC2/0xC3; desktop renders badge pixel-identically | `tools/kdp_parity.py` green; desktop fixture render matches |
 | 6 | **Product ingestion (MSC)** | usb-kdp + storage-media | modify `src/app_runtime.c` (library-task rescan hook at `:634` — extend scan to `/MEDIA/ASSETS` + `/MEDIA/LIBRARY`), create `src/asset_library_scan.c/h` + `tests/test_asset_library_scan.c`; `desktop/kin_sync.c` library path | host scan-index test; HIL: drag-drop blob over MSC, unplug → `asset_list` shows it, `blit(handle)` draws it | `make test` + HIL remount test green; product path and dev path share one `asset_list` view |
 
 Order rationale: storage-core (P1) first so every later phase has a store;

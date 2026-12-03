@@ -23,7 +23,7 @@ can't explain which goal a task serves, don't dispatch it.
 ### 1. The repo will rot without guardrails
 
 Agents can create files anywhere, and nobody enforces structure. We keep
-`src/`, `tests/`, `tools/`, `docs/`, `ghidra/`, `ports/`, `desktop/`, `ios/`,
+`src/`, `tests/`, `tools/`, `docs/`, `ghidra/`, `ports/`, `desktop/`,
 and `sketches/` as the canonical top-level directories. Before an agent creates
 a file, it must say which directory it lands in. If it doesn't fit, it's debt.
 
@@ -85,7 +85,7 @@ leave it as-is and add a TODO comment. Tag functions (`ble`, `radio`,
 ### 8. The app firmware and the BLE controller are two different targets
 
 - App firmware: Apollo510L (Cortex-M55, MVE), built by `make`, flashed to the
-  EVB. Lives in `src/`, `ports/`, `desktop/`, `ios/`, `sketches/`.
+  EVB. Lives in `src/`, `ports/`, `desktop/`, `sketches/`.
 - BLE controller: CM4 raw binary, analyzed only in Ghidra (`ap510l_cm4`), not
   built by this repo. The two connect over OpenAMP/RPMsg static vrings (Cordio
   today; register-level RPMsg in `radio_mini.c` after the migration).
@@ -113,8 +113,9 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
    → @ble-migration (owner), @verification-hil (HIL regressions + Cordio
    caretaker gate), @ghidra-evidence (validate RPMsg magic and dispatch
    framing against the RE'd CM4 tables)
-2. **KDP client conformance** — iOS KDPKit (54 tests passing) and desktop
-   kin_mirror + kdp_replay.py are BUILT. Remaining: end-to-end conformance
+2. **KDP client conformance** — desktop kin_mirror + kdp_replay.py are BUILT
+   (the iOS client was deleted in E6 and is not being ported). Remaining:
+   end-to-end conformance
    against the fixture corpus and live-BLE mirror validation (→ @kdp-clients,
    @verification-hil)
 3. **KDP device media** — `kdp_images.c` exists; `kdp_glyphs.c` (glyph store /
@@ -138,7 +139,7 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 | @ghidra-evidence | CM4 BLE controller evidence consultant (ap510l_cm4) | RE complete 2026-08-08 — 1748/1748 named, 0 `FUN_*`; answers controller-behavior questions with addresses, validates migration claims |
 | @ble-migration | miniBLE migration lead: Cordio→miniBLE, GATT, LE Audio wiring | migration in progress; `radio_mini.c` HCI transport is the highest-risk gap |
 | @usb-kdp | USB CDC/MSC, KDP protocol, desktop sync | working; desktop v2 per spec phases M0→M3 |
-| @kdp-clients | KDP mirror clients: KDPKit + KINView.swift (Swift) AND kin_mirror + kdp_replay.py (raylib) | built — 54 Swift tests passing; needs fixture conformance + live-BLE validation |
+| @kdp-clients | KDP mirror client: kin_mirror + kdp_replay.py (raylib); the Swift client was deleted in E6 | built; needs fixture conformance + live-BLE validation |
 | @kdp-device-media | on-device TEXT/BLIT, glyph store, image decode, LOD sender | partial — kdp_images.c done; glyph store + resource sender pending |
 | @storage-media | eMMC store, FS, bond store, catalog, ID3, mixtape store | working |
 | @audio-service | audio player/service | working |
@@ -154,8 +155,8 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 - Desktop sync app (raylib, three-tab UI)
 - KDP encoder/transport/stream — v1 wire format frozen, running on HW over BLE;
   frame pacing + MTU negotiation done (docs/KDP_V2.md §7)
-- KDP client wave 1 — iOS KDPKit + KINView.swift, desktop kin_mirror +
-  kdp_replay.py (wire format frozen; clients built, 54 Swift tests passing)
+- KDP client wave 1 — desktop kin_mirror + kdp_replay.py (wire format frozen;
+  client built). The iOS half of this wave was deleted in E6, not ported.
 - KDP JPEG codec — baseline encode/decode, host-verified roundtrip
 - heliaAOT wiring — models/ + modules/audio_cmd_aot, `make model-aot`
 - miniBLE and Cordio ports in `ports/`; miniBLE LE Audio + classic BR/EDR host

@@ -8,8 +8,8 @@
  * byte stream is replayed here: leafos v0.29.0 exposes lk_wasm_attach(lk_core *)
  * — the doors bind to the CALLER's core, one slot, a second bind refused by
  * name — and lk_wasm_abi(), the handshake number the guest answers from abi().
- * The v2 path in src/creative_as_bridge.c is untouched and still the default
- * UI's; this bridge stands beside it.
+ * Since E6 this file IS the default UI's renderer (src/ui_source_as.c); the v2
+ * module and its replay bridge are gone.
  *
  * THE FRAME BRACKET IS A NAMED OBLIGATION OF THIS FILE, not an implementation
  * detail. lk_tick closes a frame with c_quantize_frame + lk_cost_fill. A guest
@@ -50,6 +50,26 @@
 #include "kdp_protocol_table.inc"
 
 /*
+ * THE WAMR ALLOCATOR POOL.
+ *
+ * wasm_runtime_full_init takes ONE allocator for the life of the process (it is
+ * refcounted; a later caller's arguments are ignored), so the bounded pool
+ * belongs beside the code that starts the runtime. On the device it is 224 KiB
+ * of Shared SRAM, not DTCM: DTCM is already spent on the core arena and the
+ * panel's RGB565 frame. It lived in the deleted v2 bridge (E6) and moved here,
+ * where the one remaining runtime user is — the number did not move with it.
+ *
+ * The host test uses the system allocator: this guest instantiates two 64 KiB
+ * pages and a fixed host pool is not a host constraint.
+ */
+#define CREATIVE_GUEST_WAMR_POOL_BYTES (224U * 1024U)
+
+#if defined(AP510_AS_UI_FIRMWARE)
+#include "nsx_mem.h"
+static NSX_MEM_SRAM_BSS _Alignas(8) uint8_t g_guest_wamr_pool[CREATIVE_GUEST_WAMR_POOL_BYTES];
+#endif
+
+/*
  * THE SHELL'S HALF OF THE STATE CHANNEL, appended after the caller's lk_tick.
  *
  * The guest draws the page, but the INKS are the shell's: the core emits only
@@ -58,11 +78,10 @@
  * guest therefore paints a black frame on a black panel — pixels written,
  * nothing visible — which is why this is part of the tick and not a feature.
  *
- * The three inks and the four layer gates are the SAME facts the v2 path
- * writes into its World block (src/creative_world.c): lk_tokens_get's three
- * system colours and lk_layer_visible_get. Nothing is invented here, and the
- * record is the pin's own `state_host` walk, encoded with the pin's own table
- * (KDP_RECORD_STATE_HOST_ID_*), never with hand-typed ids.
+ * The three inks and the four layer gates are the SAME facts the shell owns:
+ * lk_tokens_get's three system colours and lk_layer_visible_get. Nothing is
+ * invented here, and the record is the pin's own `state_host` walk, encoded with
+ * the pin's own table (KDP_RECORD_STATE_HOST_ID_*), never with hand-typed ids.
  *
  * Deliberately ABSENT fields, each a named zero rather than a guess:
  *   label  no release title is bound on this path yet, and an absent str8 is
@@ -194,14 +213,13 @@ static void set_abi_refusal(creative_guest_t *guest, uint32_t guest_abi, uint32_
  * Start WAMR and register the door table, ONCE.
  *
  * wasm_runtime_full_init is REFCOUNTED: a second call only increments the
- * count and its arguments are IGNORED, so whichever bridge initialises first
- * owns the allocator. In the shipping image creative_as_bridge_init() runs
- * first with its bounded SRAM pool, which is the pool this guest then uses;
- * the system allocator named here is the host test's, and a device that
- * reached this line first would use the NSX heap rather than a second 224 KiB
- * pool in SRAM. The door table is registered exactly once, after the runtime
- * exists, because wasm_runtime_register_natives sorts the array in place and
- * keeps the pointer for the life of the process.
+ * count and its arguments are IGNORED, so whoever initialises first owns the
+ * allocator. On the device that is this file with the bounded pool above; the
+ * system allocator named here is the host test's, and a device that reached
+ * this line first would use the NSX heap rather than a second 224 KiB pool in
+ * SRAM. The door table is registered exactly once, after the runtime exists,
+ * because wasm_runtime_register_natives sorts the array in place and keeps the
+ * pointer for the life of the process.
  */
 static bool runtime_init(void) {
     RuntimeInitArgs args;
@@ -210,7 +228,13 @@ static bool runtime_init(void) {
         return true;
     }
     memset(&args, 0, sizeof(args));
+#if defined(AP510_AS_UI_FIRMWARE)
+    args.mem_alloc_type = Alloc_With_Pool;
+    args.mem_alloc_option.pool.heap_buf = g_guest_wamr_pool;
+    args.mem_alloc_option.pool.heap_size = (uint32_t)sizeof(g_guest_wamr_pool);
+#else
     args.mem_alloc_type = Alloc_With_System_Allocator;
+#endif
     args.native_symbols = NULL;
     args.n_native_symbols = 0U;
     if (!wasm_runtime_full_init(&args)) {

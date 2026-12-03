@@ -105,7 +105,7 @@ modifies: [platform/wasm/player_api.h, src/wasm_engine.c, src/wasm_engine.h, too
 locks: [wasm_engine.c import surface]
 reads: [docs/ROADMAP.md, docs/CREATIVE_PLATFORM.md, platform/wasm/player_api.h, sketches/starter/sketch.c, src/wasm_engine.c, docs/KDP_V2.md]
 depends_on: [make build succeeds; WASI toolchain for sketch compilation]
-excludes: [src/app_runtime.c, src/display_service.c (structure), src/kdp_protocol.h, ports/*, ghidra/*, ios/**]
+excludes: [src/app_runtime.c, src/display_service.c (structure), src/kdp_protocol.h, ports/*, ghidra/*]
 deliverables: [PLAYGROUND_SDK.md spec first, then import surface + example sketches + host tests]
 ```
 

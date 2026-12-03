@@ -79,7 +79,7 @@ task: "<your task>"
 creates: [src/kdp_resources.c, src/kdp_resources.h, src/kdp_glyphs.c, src/kdp_glyphs.h, src/kdp_images.c, src/kdp_images.h, docs/KDP_DEVICE.md]
 modifies: [src/display_service.c, src/wasm_engine.c, CMakeLists.txt, third_party/**]
 locks: [display_service.c text/blit tap]
-excludes: [src/kdp_protocol.h, src/kdp_encoder.c, src/kdp_transport.c, src/kdp_stream.c, desktop/**, ios/**]
+excludes: [src/kdp_protocol.h, src/kdp_encoder.c, src/kdp_transport.c, src/kdp_stream.c, desktop/**]
 deliverables: [TEXT and BLIT rasterise on panel, LOD sender emits DECLARE/CHUNK/COMMIT, host tests for stores]
 ```
 

@@ -6,9 +6,13 @@ wired into the firmware image, and running: `KDP_VERSION 2U`
 dispatched from `src/ble_peripheral.c` and `src/app_runtime.c`, v2 fixtures +
 parity gate green, live desktop mirror and device→client uplink running.
 The iOS mirror is the last client to land. This document remains the frozen
-wire contract for the lockstep v2 move — device + desktop + iOS migrate
-together; the v1 decoder dies in the same release. Desktop landed first, iOS
-last.
+wire contract for the lockstep v2 move — the clients migrated together; the v1
+decoder dies in the same release. Desktop landed first, iOS
+last — and iOS never landed: the Swift client was deleted in E6, deliberately
+not ported (KIN multiplies its display through KIN-CONNECT instead). The wire
+half of that statement is unchanged: everything left in this repository that
+speaks v2 is the device, the desktop mirror and the tools, and it still speaks
+it byte-for-byte as written below.
 
 KDP v2 is the wire half of Gyrfalcon (see [GYRFALCON.md](GYRFALCON.md)): a
 **packet-loss-resistant, stateful-but-recoverable GPU instruction stream** over
@@ -382,8 +386,9 @@ notify path, which is a different bug.
   - `src/kdp_transport.c` — 6-byte header, checkpoint/resync
   - `src/kdp_stream.c` — frame arenas, checkpoint scheduler
   - `src/kdp_uplink.c/.h` (new) — encoder/button decode → input pipeline
-  - `desktop/` — v2 decoder + mirror (first client)
-  - `ios/KDPKit` — v2 decoder (last client, after desktop parity)
+  - `desktop/` — v2 decoder + mirror (first client, and since E6 the only one)
+  - ~~the Swift v2 decoder~~ — never landed; the whole Swift client was deleted
+    in E6 and is not being ported
 
 ## 5. Acceptance criteria (non-negotiable)
 

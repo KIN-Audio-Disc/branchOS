@@ -3,8 +3,8 @@
  * leafos-creative.wasm of two1zero3/leafos v0.29.0; sha256 4a484d0df7b7bdd0ed103ecbd74b5e0191561150f4f00173c26c6f6377dd423c.
  *
  * The v4 creative GUEST: it draws by CALLING DOORS on an adopted core, so
- * this array is instantiated (src/creative_guest.c), not replayed. The v2
- * module in creative_wasm.inc is still the default UI's and is not this.
+ * this array is instantiated (src/creative_guest.c), not replayed. It is
+ * the DEFAULT UI's module (src/ui_source_as.c) since the E6 cutover.
  *
  * The abi, the page count and the import count below are re-derived from
  * these bytes on every check_generated run, so a swapped module and a

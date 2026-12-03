@@ -16,8 +16,9 @@ binary this repo reverse-engineers in Ghidra (the legacy Cordio host was removed
 in P3, 2026-08-16). KDP is a display-list protocol
 that streams the 240×240 UI over BLE (~200 bytes/frame, not the 115 KB a
 framebuffer would need) — a development mirror, not a product feature.
-Development companions: **KIN Sync** (raylib desktop app) and **KINView**
-(iOS mirror terminal) for watching what the device draws.
+Development companion: **KIN Sync** (raylib desktop app) for watching what the
+device draws. The iOS mirror terminal that used to be the second companion was
+deleted in E6 — iOS is not being ported; KIN-CONNECT is the phone-facing path.
 
 **UX and art direction.** The display is a circle and the interface is built
 for it. Interaction is physical: the thumb-ring + pointer-click are the only

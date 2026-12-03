@@ -14,9 +14,12 @@ generator emits the hand-written copies that used to drift:
                                                       peripheral, the miniBLE
                                                       host header and the
                                                       desktop mirror)
-  * ios/KDPKit/Sources/KDPKit/KDPDeviceIdentity.swift KDPDeviceIdentity enum:
-                                                      names + canonical UUID
-                                                      strings + LE byte arrays
+
+The iOS client that used to be a second target (a Swift identity enum) was
+deleted with the ios/ tree in E6 — iOS is not being ported, KIN multiplies its
+display through KIN-CONNECT instead. src/ble_ids.h is now the only emitted
+artifact, and tools/ble_ids.py is still the single source of truth that miniBLE
+and tools/ble_probe.py read.
 
 Run from the repo root:
 
@@ -41,12 +44,9 @@ import ble_ids  # noqa: E402  (same tools/ dir when run as a script)
 # Targets and markers.
 # ---------------------------------------------------------------------------
 BLE_IDS_H = ROOT / "src" / "ble_ids.h"
-SWIFT_FILE = ROOT / "ios" / "KDPKit" / "Sources" / "KDPKit" / "KDPDeviceIdentity.swift"
 
 C_BEGIN = "/* >>> GENERATED from tools/ble_ids.py — do not edit by hand. */"
 C_END = "/* <<< END GENERATED (tools/ble_ids.py) */"
-SWIFT_BEGIN = "// >>> GENERATED from tools/ble_ids.py — do not edit by hand."
-SWIFT_END = "// <<< END GENERATED (tools/ble_ids.py)"
 
 _GENERATED_NOTE = "GENERATED from tools/ble_ids.py — do not edit by hand."
 
@@ -83,9 +83,9 @@ def _emit_c_header() -> str:
         " *",
         " * The BLE device identity constants (advertised local names + the KDP /",
         " * Device Information UUIDs) previously hand-mirrored across the firmware,",
-        " * host tools, desktop mirror and iOS client (docs/AUDIT_ARCH_DRAFT.md",
-        " * findings F-06/F-07). Everything below is derived from the single table",
-        " * in tools/ble_ids.py; the 16-byte wire arrays are the little-endian",
+        " * host tools and the desktop mirror (docs/AUDIT_ARCH_DRAFT.md findings",
+        " * F-06/F-07). Everything below is derived from the single table in",
+        " * tools/ble_ids.py; the 16-byte wire arrays are the little-endian",
         " * byte-reverse of the canonical strings (BT Core Spec Vol 3 Part C",
         " * §11.1), matching ns_ble_char2uuid() and the gatt_mini.c serialisation.",
         " *",
@@ -121,86 +121,17 @@ def _emit_c_header() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Swift helpers.
-# ---------------------------------------------------------------------------
-def _swift_member(name: str) -> str:
-    parts = [part.lower() for part in name.split("_")]
-    return parts[0] + "".join(part.capitalize() for part in parts[1:])
-
-
-def _swift_bytes(bytes_le: bytes) -> str:
-    return "[" + ", ".join(f"0x{b:02X}" for b in bytes_le) + "]"
-
-
-def _emit_swift() -> str:
-    """ios/KDPKit KDPDeviceIdentity.swift — pure-Swift identity constants."""
-    members: list[str] = []
-    for name, canonical, prose in ble_ids.UUID_TABLE:
-        member = _swift_member(name)
-        members.append(f"    /// {prose} — {canonical}.")
-        members.append(f'    public static let {member}UUIDString = "{canonical}"')
-    members.append("")
-    for name, canonical, _prose in ble_ids.UUID_TABLE:
-        member = _swift_member(name)
-        members.append(
-            f"    /// 16-byte little-endian wire order of {member}UUIDString "
-            f"(what the firmware advertises)."
-        )
-        members.append(
-            f"    public static let {member}UUIDBytes: [UInt8] = "
-            f"{_swift_bytes(ble_ids.uuid_bytes_le(canonical))}"
-        )
-    body = [
-        "//",
-        "// KDPDeviceIdentity.swift — BLE device identity constants for KIN clients.",
-        "//",
-        SWIFT_BEGIN,
-        f"// {_GENERATED_NOTE}",
-        "// Regenerate with: python3 tools/gen_ble_ids.py",
-        "//",
-        "// The advertised device names and the KDP / Device Information UUIDs are",
-        "// the single-source tools/ble_ids.py table, emitted byte-for-byte (the",
-        "// 16-byte arrays are the little-endian wire order). KINView's scan filter",
-        "// accepts every name in deviceNames — the firmware advertises",
-        '// "KIN Media", never the historical "AP510DL-BLE" alternate.',
-        "//",
-        "// This file imports nothing beyond Foundation and stays pure Swift.",
-        "",
-        "import Foundation",
-        "",
-        "/// BLE device identity constants for the KIN peripheral.",
-        "public enum KDPDeviceIdentity {",
-        "    /// Primary advertised local name (both the Cordio and miniBLE hosts).",
-        f'    public static let deviceName = "{ble_ids.DEVICE_NAME}"',
-        "",
-        "    /// Historical alternate name, kept for scan compatibility.",
-        f'    public static let deviceNameAlternate = "{ble_ids.DEVICE_NAME_ALT}"',
-        "",
-        "    /// Every name the firmware may advertise; scan filters match this set.",
-        f"    public static let deviceNames: Set<String> = "
-        f'["{ble_ids.DEVICE_NAME}", "{ble_ids.DEVICE_NAME_ALT}"]',
-        "",
-        "    // MARK: - UUIDs (canonical strings)",
-        *members,
-        SWIFT_END,
-        "}",
-    ]
-    return "\n".join(body) + "\n"
-
-
-# ---------------------------------------------------------------------------
 # Whole-file assembly.
 # ---------------------------------------------------------------------------
 def generate_all() -> dict[pathlib.Path, str]:
     """{path: full desired contents} for every generated artifact.
 
-    Both targets are written whole (like src/kdp_protocol_table.inc), so
+    The header is written whole (like src/kdp_protocol_table.inc), so
     regeneration is a fixed point and never grows or shrinks surrounding
     content — which is what tests/test_arachnid.py pins.
     """
     return {
         BLE_IDS_H: _emit_c_header(),
-        SWIFT_FILE: _emit_swift(),
     }
 
 

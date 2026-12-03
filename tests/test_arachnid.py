@@ -875,7 +875,7 @@ class KdpTableGeneratorTests(unittest.TestCase):
     commit third_party/PINS.json records. src/kdp_protocol_table.inc, the guest
     ABI header and both conformance vectors are DERIVED from that pin by
     tools/check_generated.py; tools/kdp_table.py keeps only the legacy alias
-    surface (desktop KDP_V2_* names, the iOS enum, the fixture encoder) and may
+    surface (desktop KDP_V2_* names, the fixture encoder) and may
     not contradict the pin. The KINCAT catalog layout that used to have its own
     single source (tools/catalog_format.py) is gone: the catalogue wire here is
     pica v2, frozen in kin-engines and read by src/catalog_mount.c, and nothing
@@ -890,7 +890,6 @@ class KdpTableGeneratorTests(unittest.TestCase):
         "src/kdp_protocol_table.inc",
         "src/kdp_protocol.h",
         "desktop/kdp_v2_decoder.h",
-        "ios/KDPKit/Sources/KDPKit/KDPProtocol.swift",
     )
 
     @staticmethod
@@ -987,20 +986,16 @@ class BleIdsGeneratorTests(unittest.TestCase):
     """BLE device identity single source (tools/ble_ids.py).
 
     The advertised device names and the KDP / Device Information UUIDs have
-    one definition (tools/ble_ids.py); the C header (src/ble_ids.h) and the
-    Swift client constants (KDPDeviceIdentity.swift) are generated from it
-    and the host tools import it directly (docs/AUDIT_ARCH_DRAFT.md findings
-    F-06/F-07). The byte order is the load-bearing contract: the 16-byte
-    arrays are the little-endian wire reverse of the canonical strings, and
-    a byte-order bug here is exactly what made KINView invisible. These tests
-    pin the string<->byte-array equivalence for every UUID, the name-set
+    one definition (tools/ble_ids.py); the C header (src/ble_ids.h) is generated
+    from it and the host tools import it directly (docs/AUDIT_ARCH_DRAFT.md
+    findings F-06/F-07). The byte order is the load-bearing contract: the 16-byte
+    arrays are the little-endian wire reverse of the canonical strings, and a
+    byte-order bug here is exactly what made the iOS scan miss the device. These
+    tests pin the string<->byte-array equivalence for every UUID, the name-set
     equality across header/python, and the idempotency of regeneration.
     """
 
-    GENERATED_FILES = (
-        "src/ble_ids.h",
-        "ios/KDPKit/Sources/KDPKit/KDPDeviceIdentity.swift",
-    )
+    GENERATED_FILES = ("src/ble_ids.h",)
 
     @staticmethod
     def _run_generator(*args):
@@ -1026,7 +1021,7 @@ class BleIdsGeneratorTests(unittest.TestCase):
     def test_uuid_string_matches_le_byte_array(self):
         # The 16-byte arrays the firmware advertises are the byte-reverse of
         # the canonical hex string (BT Core Spec Vol 3 Part C §11.1). Pin the
-        # derivation and the emitted C/Swift copies against it for every row.
+        # derivation and the emitted header against it for every row.
         for name, canonical, _prose in ble_ids.UUID_TABLE:
             expected = bytes.fromhex(canonical.replace("-", ""))[::-1]
             self.assertEqual(len(expected), 16, msg=name)
@@ -1040,12 +1035,6 @@ class BleIdsGeneratorTests(unittest.TestCase):
             )
             c_bytes = ", ".join(f"0x{b:02X}" for b in expected)
             self.assertIn(f"{{{c_bytes}}}", header, msg=name)
-
-            swift = (
-                ROOT / "ios" / "KDPKit" / "Sources" / "KDPKit" / "KDPDeviceIdentity.swift"
-            ).read_text(encoding="utf-8")
-            self.assertIn(f'UUIDString = "{canonical}"', swift, msg=name)
-            self.assertIn(f"UUIDBytes: [UInt8] = [{c_bytes}]", swift, msg=name)
 
     def test_kdp_service_adv_bytes_are_frozen(self):
         # The P0 advertising data carries the KDP service UUID in this exact
@@ -1078,13 +1067,9 @@ class BleIdsGeneratorTests(unittest.TestCase):
 
     def test_name_set_equality_across_header_and_python(self):
         header = (ROOT / "src" / "ble_ids.h").read_text(encoding="utf-8")
-        swift = (
-            ROOT / "ios" / "KDPKit" / "Sources" / "KDPKit" / "KDPDeviceIdentity.swift"
-        ).read_text(encoding="utf-8")
         self.assertEqual(set(ble_ids.DEVICE_NAMES), {ble_ids.DEVICE_NAME, ble_ids.DEVICE_NAME_ALT})
         for name in ble_ids.DEVICE_NAMES:
             self.assertIn(f'"{name}"', header, msg=name)
-            self.assertIn(f'"{name}"', swift, msg=name)
         # No stray name literal in the header's device-name defines.
         defines = re.findall(r'#define AP510_BLE_DEVICE_NAME(?:_ALT)? "([^"]+)"', header)
         self.assertEqual(set(defines), set(ble_ids.DEVICE_NAMES))
@@ -1109,14 +1094,6 @@ class BleIdsGeneratorTests(unittest.TestCase):
         # text so it cannot drift back to a literal.
         arachnid_text = (ROOT / "tools" / "arachnid.py").read_text(encoding="utf-8")
         self.assertIn('gt.add_argument("--name", default=ble_ids.DEVICE_NAME)', arachnid_text)
-
-    def test_kinview_scan_filter_accepts_both_names(self):
-        # F-06 regression tooth: KINView filters on the identity set, not on
-        # the "AP510DL-BLE" literal no firmware advertises.
-        text = (ROOT / "ios" / "KINView" / "KINView.swift").read_text(encoding="utf-8")
-        self.assertIn("KDPDeviceIdentity.deviceNames.contains(name)", text)
-        self.assertNotIn("guard peripheral.name == Self.deviceName", text)
-        self.assertNotIn('deviceName = "AP510DL-BLE"', text)
 
 
 class BleHostFixedTests(unittest.TestCase):

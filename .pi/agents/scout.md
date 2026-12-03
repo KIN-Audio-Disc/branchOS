@@ -12,7 +12,7 @@ oriented, compressed context so other agents (and the orchestrator) don't have
 to re-read the whole repo.
 
 Canonical top-level dirs: `src/`, `tests/`, `tools/`, `docs/`, `ghidra/`,
-`ports/`, `desktop/`, `ios/`, `sketches/`. App firmware is Cortex-M55
+`ports/`, `desktop/`, `sketches/`. App firmware is Cortex-M55
 (FreeRTOS, Gyrfalcon, WAMR); the BLE controller (`ap510l_cm4`) is a CM4 raw
 binary analyzed only in Ghidra at
 `/Users/andreasabbaszadeh/Desktop/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`

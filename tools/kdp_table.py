@@ -6,12 +6,13 @@ in four places:
 
   * src/kdp_protocol.h           (firmware enum + kdp_op_payload_length())
   * desktop/kdp_v2_decoder.h     (desktop C port of the same walk)
-  * ios/.../KDPProtocol.swift    (Swift KDPOpcode + KDPProtocolLength)
   * tools/kdp_v2_fixtures.py     (fixture encoder + rasteriser walk)
 
-Every one of those is now generated from this module (tools/gen_kdp_tables.py),
-and tools/kdp_v2_fixtures.py imports the OP_* constants and the length walk
-directly. Do not hand-edit a generated artifact: edit this file and run
+The fourth (a Swift `KDPOpcode` enum in the iOS client) went with the ios/ tree
+in E6 — iOS is not being ported. Every remaining copy is generated from this
+module (tools/gen_kdp_tables.py), and tools/kdp_v2_fixtures.py imports the OP_*
+constants and the length walk directly. Do not hand-edit a generated artifact:
+edit this file and run
 
     python3 tools/gen_kdp_tables.py
 

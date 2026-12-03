@@ -1,6 +1,5 @@
 # Build systems and generated firmware
 /build*/
-ios/KDPKit/.build/
 out/
 CMakeUserPresets.json
 compile_commands.json
@@ -112,7 +111,7 @@ desktop/build/
 !/third_party/kin-engines/**
 !/third_party/wamr/**
 
-# The pinned creative AS module is template-owned INPUT (not a `make sketch`
-# output): assets/creative/leafos-creative.pin.json records its bytes, hash
-# and exports, and both generated C bytes and host tests derive from it.
+# The pinned creative guest module is template-owned INPUT (not a `make sketch`
+# output): assets/creative/leafos-adopt.pin.json records its bytes, hash and
+# exports, and both the generated C bytes and the host tests derive from it.
 !/assets/creative/**
