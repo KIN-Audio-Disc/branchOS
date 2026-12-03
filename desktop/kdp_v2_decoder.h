@@ -64,7 +64,6 @@ extern "C" {
 
 /* Transport framing (docs/KDP_V2.md §3.1). */
 #define KDP_V2_CHUNK_HEADER_SIZE 6U
-#define KDP_V2_CHUNK_FLAG_FINAL 0x01U       /* last chunk of the frame */
 #define KDP_V2_CHUNK_FLAG_CHECKPOINT 0x02U  /* absolute resync frame */
 #define KDP_V2_CHUNK_FLAG_RESYNC 0x04U      /* checkpoint sent as a resync answer */
 #define KDP_V2_MAX_CHUNKS_PER_FRAME 255U
@@ -139,37 +138,49 @@ static inline bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *paylo
 #define KDP_V2_OP_IMAGE KDP_OP_IMAGE       /* 0xCA: res, x, y, w, h, angle, flags, dither, alpha */
 #define KDP_V2_OP_TEXT_RUN KDP_OP_TEXT_RUN /* 0xCC: x, y, font, size, colour, angle, align, slot, n, utf8 */
 
+/* The pin's one drawable text size (ops.json ops.text_run: "`size` keeps
+ * `text`'s one drawable value 1; every other size is a counted, named skip").
+ * Mirrors src/kdp_encoder.h KDP_TEXT_SIZE_DRAWABLE, which the device producer
+ * and the conformance fixture builder put on the wire; the #ifndef lets a TU
+ * that includes both headers agree instead of colliding. */
+#ifndef KDP_TEXT_SIZE_DRAWABLE
+#define KDP_TEXT_SIZE_DRAWABLE 1U
+#endif
+
 /*
- * The frame flags this decoder walks with: none, i.e. the CLOSED flag-clear
+ * The frame flags this decoder walks with: 0, i.e. the CLOSED flag-clear
  * dialect, where a 0xC0+ op takes its generated table payload bytes and an
  * unknown extension is refused by name.
  *
  * It is a named constant rather than a literal 0 because the value is a claim
- * about the wire, and the claim is currently forced:
+ * about the wire, and the claim is now simply true:
  *
- *   * The device encoder emits FLAGS = 0 (src/kdp_encoder.c kdp_encoder_reset),
- *     and src/kdp_stream.c strips that six-byte header before submitting ops.
- *   * The op stream handed to kdp_v2_decode_frame() therefore carries no frame
- *     header at all, so it has no flags byte of its own to read.
- *   * The only flags byte a client holds is the transport header's, and this
- *     template's transport puts FINAL in bit 0 (KDP_CHUNK_FLAG_FINAL), while
- *     the pin puts EXTENSIONS in bit 0 (KDP_FLAG_EXTENSIONS). Feeding that byte
- *     here would make the last chunk of every frame look length-prefixed and
- *     mis-step the first 0xCA/0xCC row - the same class of bug as trusting
- *     payload[0] as a length.
+ *   * The device encoder emits FLAGS = 0 (src/kdp_encoder.c kdp_encoder_reset)
+ *     and src/kdp_stream.c strips that six-byte header before submitting ops,
+ *     so the op stream handed to kdp_v2_decode_frame() carries no frame header
+ *     of its own and has no flags byte to read.
+ *   * src/kdp_transport.c no longer ORs a FINAL bit into the chunk header's
+ *     flags byte. That byte is the codec's DIALECT (bit 0 = KDP_FLAG_EXTENSIONS)
+ *     plus this template's CHECKPOINT/RESYNC scheduling (bits 1-2), and it is
+ *     never a completeness bit: a frame is complete when
+ *     chunk_index + 1 == chunk_count.
+ *   * Every live op this device emits is a KNOWN row of the pinned table, so
+ *     clear is the correct live dialect, not a mask over a mismatch.
  *
- * When flagged record frames (state_core/state_host, IMU) become a real dialect
- * step, the frame header must be carried where the decoder can read it and this
- * constant becomes the argument at that call site, not a fixed value.
+ * If a flagged record frame (state_core/state_host, IMU) ever ships, the
+ * honest fix is to plumb the chunk header's dialect (& KDP_FLAG_EXTENSIONS)
+ * into this argument where the frame header can be read - not to extend this
+ * constant or to trust payload[0] as a length.
  */
 #define KDP_V2_FRAME_FLAGS_CLEAR 0U
 
 /* Extension opcodes pinned for the desktop client (invisible to the length
- * walk; see ambiguity #4 above). */
-#define KDP_V2_EXT_INPUT_DESC 0xC0U   /* u8 encoders, u8 buttons, u8 flags,
-                                       * u16 encoder_resolution (downlink) */
-#define KDP_V2_EXT_INPUT_STATE 0xC1U  /* u8 enc, i16 position, u8 pressed_mask,
-                                       * u8 last_btn_seq (downlink echo) */
+ * walk; see ambiguity #4 above). Both come from the generated table, so a pin
+ * renumber lands here too instead of in a hand-typed literal. */
+#define KDP_V2_EXT_INPUT_DESC KDP_OP_INPUT_DESC   /* u8 encoders, u8 buttons, u8 flags,
+                                                   * u16 encoder_resolution (downlink) */
+#define KDP_V2_EXT_INPUT_STATE KDP_OP_INPUT_STATE /* u8 enc, i16 position, u8 pressed_mask,
+                                                   * u8 last_btn_seq (downlink echo) */
 
 /* Resource kinds and formats for RES_DECLARE (unchanged from v1). */
 typedef enum {
@@ -225,7 +236,9 @@ typedef enum {
  *                   any partial frame in hand (drop-stale, v1 rule)
  *   u8 chunk_index  0-based position within the frame
  *   u8 chunk_count  known up front; the encoder completes a frame before shipping
- *   u8 flags        bit0 FINAL, bit1 CHECKPOINT, bit2 RESYNC (answer)
+ *   u8 flags        bit0 EXTENSIONS (the codec DIALECT; must be 0 on live frames);
+ *                   bit1/bit2 CHECKPOINT/RESYNC are this template's scheduling,
+ *                   not pin flags; completeness is chunk_index + 1 == chunk_count
  *   u8 reserved     = 0
  */
 typedef struct {
@@ -264,8 +277,11 @@ typedef struct {
     uint8_t font, size;     /* TEXT_RUN font id and size ORDINAL (not pixels) */
     uint16_t colour;        /* RGB565 */
 
-    /* IMAGE / TEXT_RUN */
-    uint16_t angle_bam16;   /* TEXT_RUN angle / IMAGE angle (u16 wire field, 0 = upright) */
+    /* IMAGE / TEXT_RUN angles. The wire widths differ, so the fields do too:
+     * TEXT_RUN carries i16 angle_bam16 (src/kdp_protocol_table.inc), IMAGE
+     * carries u16 angle. */
+    int16_t text_angle_bam16; /* TEXT_RUN angle (i16, 0 = upright) */
+    uint16_t img_angle_bam16; /* IMAGE angle (u16, 0 = upright, no rotator) */
     uint8_t img_flags;      /* IMAGE flags (the `flags` field above is FONT_FACE's) */
     uint8_t dither;         /* IMAGE dither mode */
     uint8_t align;          /* TEXT_RUN alignment (0 = LEFT) */

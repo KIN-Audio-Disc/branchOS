@@ -23,17 +23,20 @@ Fixture format (see docs/KDP_DESKTOP.md):
 
   frames/<name>.kdp      one raw KDP frame payload (opcodes incl. END_FRAME)
   streams/<name>.kdp     transport chunk stream: repeated
-                         [u8 frame_seq][u8 chunk_index][u8 chunk_count]
-                         [u8 flags b0=FINAL][payload]
+                         [u16 len][u8 version][u8 frame_seq][u8 chunk_index]
+                         [u8 chunk_count][u8 flags (bit0 = DIALECT)][u8 reserved]
+                         [payload]
   <name>.json            oracle: {"ops":[...], "decoded_payload_bytes":N,
                          "frames":[...], "chunk_payload":N}
 
 Stream chunks are the output of src/kdp_transport.c: within a frame every
-non-final chunk carries the fixture's payload capacity (the negotiated MTU
-minus overhead), and the FINAL chunk carries the remainder. The parser takes
-the capacity from the oracle's optional "chunk_payload" field, or infers it
-from the first frame that spans multiple chunks; a single-record stream (one
-frame, one chunk) needs no capacity at all.
+non-last chunk carries the fixture's payload capacity (the negotiated MTU
+minus overhead), and the LAST chunk carries the remainder. Which chunk is last
+is stated by chunk_index + 1 == chunk_count; the header has no FINAL flag, and
+its flags byte carries the codec dialect (bit 0), never completeness. The
+parser takes the capacity from the oracle's optional "chunk_payload" field, or
+infers it from the first frame that spans multiple chunks; a single-record
+stream (one frame, one chunk) needs no capacity at all.
 """
 
 import argparse

@@ -252,14 +252,18 @@ def build_frame_payload(ops=b"\x10\x20\x30"):
 
 
 def chunkify(payload, seq, flags=0, per_chunk=4, version=None):
-    """Split a frame payload into chunks exactly as kdp_transport does."""
+    """Split a frame payload into chunks exactly as kdp_transport does.
+
+    The last chunk is NOT stamped with anything: the chunk header's flags byte
+    is the codec dialect (bit 0) plus the template's checkpoint bits, so
+    completeness is chunk_index + 1 == chunk_count and nothing else.
+    """
     version = ble_probe.KDP_VERSION if version is None else version
     pieces = [payload[i : i + per_chunk] for i in range(0, len(payload), per_chunk)] or [b""]
     count = len(pieces)
     chunks = []
     for index, piece in enumerate(pieces):
-        final = ble_probe.KDP_CHUNK_FLAG_FINAL if index == count - 1 else 0
-        header = bytes([version, seq & 0xFF, index, count, flags | final, 0])
+        header = bytes([version, seq & 0xFF, index, count, flags, 0])
         chunks.append(header + piece)
     return chunks
 

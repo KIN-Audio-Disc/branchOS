@@ -7,9 +7,11 @@
  * (a GATT notification queue, a socket, a test harness).
  *
  * The chunk header is six bytes (KDP_V2.md §3.1): version, frame_seq,
- * chunk_index, chunk_count, flags, reserved. The flags byte carries
- * FINAL on the last chunk of a frame, and CHECKPOINT / RESYNC on every chunk
- * of a checkpoint frame (the stream decides which frames are checkpoints).
+ * chunk_index, chunk_count, flags, reserved. The flags byte carries the codec
+ * DIALECT (bit 0, KDP_FLAG_EXTENSIONS), never FINAL: a frame is complete when
+ * chunk_index + 1 == chunk_count. CHECKPOINT / RESYNC ride bits 1-2 on every
+ * chunk of a checkpoint frame (the stream decides which frames are checkpoints);
+ * they are this template's scheduling, not pin flags (decision D3).
  *
  * Why drop-stale
  * --------------
@@ -54,7 +56,9 @@ typedef struct {
     uint8_t frame_seq;
     uint8_t chunk_index;
     uint8_t chunk_count;
-    /* Flags carried on every chunk of the current frame (KDP_CHUNK_FLAG_*). */
+    /* The frame header's flags byte (the codec dialect plus this template's
+     * scheduling bits). Live frames pass 0; checkpoints pass CHECKPOINT /
+     * RESYNC pending D3. It is not a FINAL set. */
     uint8_t flags;
     bool active;
 
@@ -86,9 +90,11 @@ void kdp_transport_init(kdp_transport_t *transport, uint16_t payload_capacity);
 /*
  * Offer a completed display list.
  *
- * `flags` is the KDP_CHUNK_FLAG_* set carried on every chunk of this frame -
+ * `flags` is the frame header's flags byte, written verbatim into every chunk:
  * normally 0 for a live frame, or KDP_CHUNK_FLAG_CHECKPOINT (optionally OR'd
- * with KDP_CHUNK_FLAG_RESYNC) for a checkpoint frame.
+ * with KDP_CHUNK_FLAG_RESYNC) for a checkpoint frame. Bit 0 is the codec
+ * DIALECT; there is no FINAL bit, and completeness is chunk_index + 1 ==
+ * chunk_count.
  *
  * Returns true if the frame was accepted. A frame is rejected when it is empty
  * or would need more than KDP_MAX_CHUNKS_PER_FRAME chunks; rejection leaves any
@@ -104,8 +110,9 @@ bool kdp_transport_submit(kdp_transport_t *transport, const uint8_t *frame, size
  *
  * Returns false when there is nothing to send or `out` is too small. On success
  * `*out_length` receives the bytes written, always at least
- * KDP_CHUNK_HEADER_SIZE. The frame is complete once this has returned the chunk
- * carrying KDP_CHUNK_FLAG_FINAL, after which the transport goes idle.
+ * KDP_CHUNK_HEADER_SIZE. The frame is complete once the chunk with
+ * chunk_index + 1 == chunk_count has been returned, after which the transport
+ * goes idle.
  */
 bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t out_capacity,
                               size_t *out_length);

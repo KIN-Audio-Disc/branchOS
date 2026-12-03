@@ -236,7 +236,11 @@ typedef struct {
  *   chunk_index  0-based position within the frame.
  *   chunk_count  total chunks, known up front because the encoder completes a
  *                frame before the transport sends any of it.
- *   flags        see KDP_CHUNK_FLAG_*.
+ *   flags        the frame's DIALECT byte. Bit 0 is KDP_FLAG_EXTENSIONS (the
+ *                pin's own), and it selects the opcode walk and the CRC start
+ *                (KDP_CRC_OFFSET); bits 1-2 are this template's CHECKPOINT /
+ *                RESYNC scheduling, not pin flags. There is no FINAL bit:
+ *                completeness is chunk_index + 1 == chunk_count.
  *   reserved     = 0.
  *
  * `frame := header(6) op* END_FRAME(u16 crc16)` - the same six fields the frame
@@ -244,11 +248,13 @@ typedef struct {
  * not two: the encoder owns the header (that is what makes the CRC boundary -
  * "everything after the six-byte header" - decidable, and what
  * tests/vectors/kdp_v2_core.hex pins byte-for-byte), and the transport rewrites
- * chunk_index/chunk_count/flags per chunk as it slices. kdp_stream.c therefore
+ * chunk_index/chunk_count only as it slices: the byte at out[4] is the frame's
+ * dialect byte (bit 0) plus this template's CHECKPOINT/RESYNC scheduling bits
+ * (bits 1-2, decision D3 - not pin flags), and completeness is stated by
+ * chunk_index + 1 == chunk_count, never by a flag. kdp_stream.c therefore
  * submits the ops after the encoded header, not the header twice.
  */
 #define KDP_CHUNK_HEADER_SIZE 6U
-#define KDP_CHUNK_FLAG_FINAL 0x01U
 /* A resync frame: replays the last KDP_CHECKPOINT_DEPTH frames + the current. */
 #define KDP_CHUNK_FLAG_CHECKPOINT 0x02U
 /* A checkpoint sent in answer to a client RESYNC_REQUEST (or on connect). */

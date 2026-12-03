@@ -730,12 +730,18 @@ static void draw_text_atlas(kdp_v2_client_t *client, const kdp_v2_cmd_t *cmd,
 }
 
 /* Substitute face (no committed atlas): the v1 5x7 bitmap font. This is the
- * "system face" fallback of docs/KDP.md §5; it has no golden coverage. */
+ * "system face" fallback of docs/KDP.md §5; it has no golden coverage.
+ *
+ * The wire carries ONE drawable size (the pin: `size` keeps text's one drawable
+ * value 1). Any other ordinal is a counted, named skip - never scaled and never
+ * silently drawn at native size, because a scaler here would be a v2 meaning
+ * the wire no longer carries. */
 static void draw_text_substitute(kdp_v2_client_t *client, const kdp_v2_cmd_t *cmd) {
-    int scale = ((int)cmd->size + 3) / 7;
-    if (scale < 1) {
-        scale = 1;
+    if (cmd->size != KDP_TEXT_SIZE_DRAWABLE) {
+        client->stats.text_size_skipped++;
+        return;
     }
+    const int scale = 1;
     for (size_t i = 0U; i < cmd->data_len; i++) {
         uint8_t byte = cmd->data[i];
         int ox = (int)cmd->x0 + (int)i * 6 * scale;
@@ -771,7 +777,7 @@ static void draw_blit(kdp_v2_client_t *client, const kdp_v2_cmd_t *cmd) {
      * wrong-by-silence frame. Branch (2) of the row - what the device's blit
      * door emits - leaves all three zero.
      */
-    if (cmd->angle_bam16 != 0U || cmd->img_flags != 0U || cmd->dither != 0U) {
+    if (cmd->img_angle_bam16 != 0U || cmd->img_flags != 0U || cmd->dither != 0U) {
         client->stats.blits_rotated++;
         return;
     }
@@ -1322,11 +1328,9 @@ kdp_v2_event_t kdp_v2_client_feed_chunk(kdp_v2_client_t *client, const uint8_t *
     client->frame_length += payload_length;
     client->next_chunk_index = h.chunk_index + 1U;
 
-    if ((h.flags & KDP_V2_CHUNK_FLAG_FINAL) == 0U) {
-        return client->last_event;
-    }
-
-    client->last_event = finish_frame(client, h.frame_seq, client->pending_flags);
+    client->last_event = (h.chunk_index + 1U == h.chunk_count)
+                             ? finish_frame(client, h.frame_seq, client->pending_flags)
+                             : client->last_event;
     return client->last_event;
 }
 

@@ -1922,8 +1922,11 @@ static void test_kdp_batched_notify(void) {
         ASSERT_EQ((unsigned int)p->data[7], KDP_VERSION); /* chunk header: version */
         ASSERT_EQ(p->data[9], (uint8_t)i);                /* chunk_index */
         ASSERT_EQ(p->data[10], (uint8_t)chunks);          /* chunk_count */
-        ASSERT_EQ((unsigned int)p->data[11],
-                  (unsigned int)(i == chunks - 1 ? KDP_CHUNK_FLAG_FINAL : 0));
+        ASSERT_EQ((unsigned int)p->data[11], 0U);         /* flags: dialect clear, no FINAL bit */
+        if (i == chunks - 1) {
+            /* Completeness is transport state: chunk_index + 1 == chunk_count. */
+            ASSERT_EQ((unsigned int)p->data[9] + 1U, (unsigned int)chunks);
+        }
     }
 
     /* The frame is fully drained: no chunks remain in the stream. */

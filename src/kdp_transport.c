@@ -102,12 +102,20 @@ bool kdp_transport_next_chunk(kdp_transport_t *transport, uint8_t *out, size_t o
     final_chunk = (payload == remaining);
 
     /* Six-byte header (KDP_V2.md §3.1): version, frame_seq, chunk_index,
-     * chunk_count, flags, reserved. */
+     * chunk_count, flags, reserved.
+     *
+     * The flags byte is the CODEC's dialect byte, not a transport bitfield:
+     * bit 0 is KDP_FLAG_EXTENSIONS (src/kdp_protocol_table.inc), and the pin
+     * selects both the opcode walk and the CRC start from it
+     * (KDP_CRC_OFFSET(flags)). It is never a completeness bit - which chunk is
+     * last is stated by chunk_index + 1 == chunk_count, and the header defines
+     * no FINAL flag at all. Bits 1-2 are this template's CHECKPOINT/RESYNC
+     * scheduling (decision D3), not pin flags. */
     out[0] = (uint8_t)KDP_VERSION;
     out[1] = transport->frame_seq;
     out[2] = transport->chunk_index;
     out[3] = transport->chunk_count;
-    out[4] = (uint8_t)(transport->flags | (final_chunk ? (uint8_t)KDP_CHUNK_FLAG_FINAL : 0U));
+    out[4] = transport->flags;
     out[5] = 0U;
     memcpy(&out[KDP_CHUNK_HEADER_SIZE], &transport->frame[transport->offset], payload);
 

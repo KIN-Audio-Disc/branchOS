@@ -35,7 +35,9 @@ WIDTH = 240
 HEIGHT = 240
 PIXELS = WIDTH * HEIGHT
 KDP_CHUNK_HEADER_SIZE = 4
-KDP_CHUNK_FLAG_FINAL = 0x01
+# No FINAL flag exists: bit 0 of a chunk header's flags byte is the codec
+# DIALECT (KDP_FLAG_EXTENSIONS), and completeness is chunk_index + 1 ==
+# chunk_count. src/kdp_transport.c no longer stamps bit 0 on last chunks.
 
 # kin_mirror_event_t (must match desktop/kin_mirror.h)
 EV_FRAME_RENDERED = 1

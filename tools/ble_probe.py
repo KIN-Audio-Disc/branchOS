@@ -60,6 +60,9 @@ DEVICE_NAMES = ble_ids.DEVICE_NAMES
 # the PIN, and it must move with it.
 KDP_VERSION = 4
 KDP_CHUNK_HEADER_SIZE = 6
+# LEGACY, for reading pre-fix captures only: bit 0 of a chunk header's flags byte
+# is the codec DIALECT (KDP_FLAG_EXTENSIONS), never FINAL. There is no FINAL
+# flag on the wire; a frame is complete when chunk_index + 1 == chunk_count.
 KDP_CHUNK_FLAG_FINAL = 0x01
 KDP_CHUNK_FLAG_CHECKPOINT = 0x02
 KDP_CHUNK_FLAG_RESYNC = 0x04
@@ -224,7 +227,7 @@ class ChunkAudit:
         self.next_chunk_index = header["chunk_index"] + 1
         self.buffer.extend(payload)
 
-        if flags & KDP_CHUNK_FLAG_FINAL:
+        if self.next_chunk_index == self.chunk_count:
             return self._finish_frame(seq, checkpoint, now)
         return "chunk"
 

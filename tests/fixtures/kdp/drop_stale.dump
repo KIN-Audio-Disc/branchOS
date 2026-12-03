@@ -8,4 +8,4 @@
     00 END_FRAME
 # stream seq=1 chunks=2 complete=0
 # stream seq=2 chunks=1 complete=1
-# drop_stale: A0 (seq 1, partial) arrives, B0 (seq 2) discards it, B1 FINAL completes, trailing A1 (seq 1) is stale
+# drop_stale: A0 (seq 1, partial) arrives, B0 (seq 2) discards it, B's last chunk (seq 2) completes, trailing A1 (seq 1) is stale

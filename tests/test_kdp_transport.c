@@ -41,7 +41,8 @@ static void test_single_chunk_frame_is_final_immediately(void) {
     assert(chunk[0] == (uint8_t)KDP_VERSION); /* v2 wire version */
     assert(chunk[2] == 0U);                   /* chunk_index */
     assert(chunk[3] == 1U);                   /* chunk_count, one chunk */
-    assert(chunk[4] == KDP_CHUNK_FLAG_FINAL); /* flags (live frame) */
+    assert(chunk[4] == 0U);                   /* flags: live frame is flag-clear */
+    assert(chunk[2] + 1U == chunk[3]);        /* completeness: no FINAL bit exists */
     assert(chunk[5] == 0U);                   /* reserved */
     assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], frame, sizeof frame) == 0);
 
@@ -76,11 +77,12 @@ static void test_multi_chunk_frame_reassembles_in_order(void) {
         assert(chunk[2] == expected_index);
         assert(chunk[3] == 4U);
         assert(chunk[5] == 0U); /* reserved */
+        assert(chunk[4] == 0U); /* a live frame's dialect bit is clear */
         memcpy(&rebuilt[rebuilt_length], &chunk[KDP_CHUNK_HEADER_SIZE],
                length - KDP_CHUNK_HEADER_SIZE);
         rebuilt_length += length - KDP_CHUNK_HEADER_SIZE;
         expected_index++;
-        seen_final = (chunk[4] & KDP_CHUNK_FLAG_FINAL) != 0U;
+        seen_final = (chunk[2] + 1U == chunk[3]);
     }
 
     assert(seen_final);
@@ -123,7 +125,8 @@ static void test_submit_while_busy_drops_the_stale_frame(void) {
 
     /* The abandoned frame's remaining chunks are never emitted. */
     assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
-    assert((chunk[4] & KDP_CHUNK_FLAG_FINAL) != 0U);
+    assert(chunk[4] == 0U);            /* still flag-clear */
+    assert(chunk[2] + 1U == chunk[3]); /* and this is the last chunk */
     assert(!kdp_transport_busy(&transport));
     assert(transport.frames_completed == 1U);
 }
@@ -173,7 +176,8 @@ static void test_malformed_frames_cannot_disturb_one_in_flight(void) {
     /* The good frame is still going out untouched. */
     assert(kdp_transport_busy(&transport));
     assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
-    assert((chunk[4] & KDP_CHUNK_FLAG_FINAL) != 0U);
+    assert(chunk[4] == 0U);            /* flag-clear dialect */
+    assert(chunk[2] + 1U == chunk[3]); /* last chunk of the frame */
     assert(memcmp(&chunk[KDP_CHUNK_HEADER_SIZE], &frame[20], 20U) == 0);
 }
 
@@ -202,9 +206,10 @@ static void test_output_buffer_smaller_than_mtu_is_refused(void) {
     assert(kdp_transport_next_chunk(&transport, full, sizeof full, &length));
     assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
     assert(full[0] == (uint8_t)KDP_VERSION);
-    assert(full[2] == 0U);                   /* chunk_index */
-    assert(full[3] == 1U);                   /* chunk_count */
-    assert(full[4] == KDP_CHUNK_FLAG_FINAL); /* flags */
+    assert(full[2] == 0U);           /* chunk_index */
+    assert(full[3] == 1U);           /* chunk_count */
+    assert(full[4] == 0U);           /* flags: flag-clear live frame */
+    assert(full[2] + 1U == full[3]); /* completeness */
     assert(memcmp(&full[KDP_CHUNK_HEADER_SIZE], frame, sizeof frame) == 0);
     assert(!kdp_transport_busy(&transport));
 }
@@ -233,16 +238,17 @@ static void test_undersized_buffer_never_splits_a_frame(void) {
     assert(kdp_transport_busy(&transport));
 
     /* With MTU-sized buffers every index stays below the header count and
-     * FINAL lands exactly on the last claimed chunk. */
+     * the last claimed chunk is the one where chunk_index + 1 == chunk_count. */
     while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
         assert(chunk[2] == expected_index);
         assert(chunk[2] < chunk[3]);
         assert(chunk[3] == 4U);
+        assert(chunk[4] == 0U); /* every live chunk is dialect-clear */
         memcpy(&rebuilt[rebuilt_length], &chunk[KDP_CHUNK_HEADER_SIZE],
                length - KDP_CHUNK_HEADER_SIZE);
         rebuilt_length += length - KDP_CHUNK_HEADER_SIZE;
         expected_index++;
-        if ((chunk[4] & KDP_CHUNK_FLAG_FINAL) != 0U) {
+        if (chunk[2] + 1U == chunk[3]) {
             assert(!seen_final);
             seen_final = true;
         } else {
@@ -270,9 +276,10 @@ static void test_short_tail_fits_a_small_buffer(void) {
      * the single claimed chunk - no split, no refusal. */
     assert(kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length));
     assert(length == KDP_CHUNK_HEADER_SIZE + sizeof frame);
-    assert(chunk[2] == 0U);                   /* chunk_index */
-    assert(chunk[3] == 1U);                   /* chunk_count */
-    assert(chunk[4] == KDP_CHUNK_FLAG_FINAL); /* flags */
+    assert(chunk[2] == 0U); /* chunk_index */
+    assert(chunk[3] == 1U); /* chunk_count */
+    assert(chunk[4] == 0U); /* flags: flag-clear live frame */
+    assert(chunk[2] + 1U == chunk[3]);
     assert(!kdp_transport_busy(&transport));
 }
 
@@ -322,15 +329,16 @@ static void test_checkpoint_flags_propagate_to_every_chunk(void) {
     assert(chunks_seen == 4U);
 
     /* A checkpoint frame stamps CHECKPOINT on every chunk, including the
-     * final one, which carries CHECKPOINT | FINAL. */
+     * last one; completeness is chunk_index + 1 == chunk_count, never a bit. */
     chunks_seen = 0U;
     seen_final = false;
     assert(kdp_transport_submit(&transport, frame, sizeof frame, KDP_CHUNK_FLAG_CHECKPOINT));
     while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
         assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
-        if ((chunk[4] & KDP_CHUNK_FLAG_FINAL) != 0U) {
+        assert((chunk[4] & KDP_CHUNK_FLAG_RESYNC) == 0U);
+        if (chunk[2] + 1U == chunk[3]) {
             seen_final = true;
-            assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U); /* OR'd, not replaced */
+            assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U); /* rides the last chunk */
         }
         chunks_seen++;
     }
@@ -345,7 +353,7 @@ static void test_checkpoint_flags_propagate_to_every_chunk(void) {
     while (kdp_transport_next_chunk(&transport, chunk, sizeof chunk, &length)) {
         assert((chunk[4] & KDP_CHUNK_FLAG_CHECKPOINT) != 0U);
         assert((chunk[4] & KDP_CHUNK_FLAG_RESYNC) != 0U);
-        if ((chunk[4] & KDP_CHUNK_FLAG_FINAL) != 0U) {
+        if (chunk[2] + 1U == chunk[3]) {
             seen_final = true;
         }
         chunks_seen++;

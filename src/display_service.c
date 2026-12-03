@@ -493,10 +493,11 @@ void display_service_text(int32_t x, int32_t y, uint8_t font_id, uint8_t size_px
 
     kdp_encoder_t *stream = kdp_stream_encoder();
     if (stream != NULL) {
-        /* `size_px` goes out verbatim as the wire's size ORDINAL; this encoder
-         * does no pixel-to-ordinal mapping (see kdp_encode_text_run). */
-        (void)kdp_encode_text_run(stream, (int16_t)x, (int16_t)y, font_id, size_px, colour, utf8,
-                                  bytes);
+        /* The wire carries the pin's ONE drawable text ordinal
+         * (KDP_TEXT_SIZE_DRAWABLE), never a pixel size: `size_px` stays the
+         * panel's local raster height below (decision D2). */
+        (void)kdp_encode_text_run(stream, (int16_t)x, (int16_t)y, font_id,
+                                  (uint8_t)KDP_TEXT_SIZE_DRAWABLE, colour, utf8, bytes);
     }
 
     display_service_software_barrier();

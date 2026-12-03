@@ -532,8 +532,7 @@ static void test_resource_via_transport_chunks(void) {
     uint8_t c0[6U + 4096U];
     uint8_t c1[6U + 4096U];
     chunk_write(c0, 1, 0, 2, 0U, f.bytes, split);
-    chunk_write(c1, 1, 1, 2, KDP_V2_CHUNK_FLAG_FINAL | KDP_V2_CHUNK_FLAG_CHECKPOINT,
-                f.bytes + split, f.len - split);
+    chunk_write(c1, 1, 1, 2, KDP_V2_CHUNK_FLAG_CHECKPOINT, f.bytes + split, f.len - split);
 
     assert(kdp_v2_client_feed_chunk(&m, c0, 6U + split) == KDP_V2_EVENT_NONE);
     assert(kdp_v2_client_feed_chunk(&m, c1, 6U + (f.len - split)) ==
@@ -664,7 +663,7 @@ static void test_frame_seq_wrap_does_not_stall(void) {
         memset(&f, 0, sizeof(f));
         fb_clear(&f, (uint16_t)(i & 0xFFFF));
         fb_end(&f);
-        chunk_write(chunk, seq, 0, 1, KDP_V2_CHUNK_FLAG_FINAL, f.bytes, f.len);
+        chunk_write(chunk, seq, 0, 1, 0U, f.bytes, f.len);
         const kdp_v2_event_t ev = kdp_v2_client_feed_chunk(&m, chunk, 6U + f.len);
         assert(ev == KDP_V2_EVENT_FRAME_RENDERED);
         if (seq == 255U) {

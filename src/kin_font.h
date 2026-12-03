@@ -6,8 +6,12 @@
  * mirror and (via the same table) every future client render identically
  * without a runtime font file or a host font library. The table is the
  * public-domain "font8x5" 5x7 face that desktop/kin_mirror.c already renders
- * with, and the layout rules below are copied from that renderer so the panel
- * paints exactly the pixels the mirror does:
+ * with, and the layout rules below are copied from that renderer so, for the
+ * wire's single drawable size (kin_font_scale(1) = 1), the panel paints exactly
+ * the pixels the mirror does. A sketch asking for larger pixels (size_px) moves
+ * the PANEL only: the wire carries the pin's one drawable ordinal 1, so that
+ * enlargement is not a client-visible promise (decision D2). The layout rules,
+ * applied at whatever scale the panel asks for:
  *
  *   scale = max(1, (size_px + 3) / 7)
  *   advance per byte = 6 * scale
@@ -38,9 +42,11 @@
 #define KIN_FONT_ASCII_LAST 0x7EU
 
 /*
- * Scale factor for a requested pixel size, matching every client renderer:
- * the 7-pixel face is scaled up by whole integers so a glyph stays crisp.
- * Returns 1 for any size below 7 (including 0).
+ * Scale factor for a requested pixel size, matching the client renderer: the
+ * 7-pixel face is scaled up by whole integers so a glyph stays crisp. Returns 1
+ * for any size below 7 (including 0), which is the wire's one drawable size.
+ * The scale is a PANEL raster decision only - it never reaches the wire, which
+ * carries the ordinal 1 (kdp_encoder.h KDP_TEXT_SIZE_DRAWABLE, D2).
  */
 uint8_t kin_font_scale(uint8_t size_px);
 

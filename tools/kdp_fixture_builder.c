@@ -87,8 +87,8 @@ static int build_text_fallback(scenario_t *s) {
     kdp_encoder_init(&enc, s->frame, sizeof(s->frame));
     kdp_encode_font_face(&enc, 0, KDP_FONT_FLAG_HAS_ATLAS, 700, KDP_FONT_FALLBACK_SYSTEM, family,
                          sizeof(family) - 1);
-    kdp_encode_text_run(&enc, 12, 200, 0, 24, kdp_rgb565(0xFF, 0xFF, 0xFF), label,
-                        sizeof(label) - 1);
+    kdp_encode_text_run(&enc, 12, 200, 0, (uint8_t)KDP_TEXT_SIZE_DRAWABLE,
+                        kdp_rgb565(0xFF, 0xFF, 0xFF), label, sizeof(label) - 1);
     kdp_encode_end_frame(&enc);
     if (!kdp_encoder_ok(&enc)) {
         return 1;
@@ -220,14 +220,13 @@ static const uint8_t *ops_of(const scenario_t *s, size_t *length) {
     return s->frame + KDP_FRAME_HEADER_SIZE;
 }
 
-static int chunk_frame(const uint8_t *ops, size_t length, uint8_t seq, stream_chunk_t *out,
+static int chunk_frame(const uint8_t *ops, size_t length, uint8_t flags, stream_chunk_t *out,
                        size_t *out_count) {
     kdp_transport_t tx;
     kdp_transport_init(&tx, 240);
-    if (!kdp_transport_submit(&tx, ops, length, 0U)) {
+    if (!kdp_transport_submit(&tx, ops, length, flags)) {
         return 1;
     }
-    (void)seq;
     return drain_transport(&tx, out, out_count);
 }
 
@@ -286,15 +285,19 @@ int main(int argc, char **argv) {
 
         stream_chunk_t chunks[8];
         size_t chunk_count = 0;
-        if (chunk_frame(ops, ops_length, (uint8_t)i, chunks, &chunk_count)) {
+        if (chunk_frame(ops, ops_length, s->frame[KDP_FRAME_HDR_FLAGS], chunks, &chunk_count)) {
             fprintf(stderr, "chunking failed for %s\n", s->name);
             return 1;
         }
         /* Stream meta from the wire bytes themselves: seq/count from the
-         * first chunk header, completeness from the last chunk's FINAL. */
+         * first chunk header, completeness from chunk_index + 1 == chunk_count
+         * on the last chunk (the header has no FINAL bit). */
         dump_used = kdp_dump_append(dump, sizeof(dump), dump_used, "# stream seq=%u chunks=%u complete=%u\n",
                                     chunks[0].chunk[1], chunks[0].chunk[3],
-                                    chunks[chunk_count - 1].chunk[4] & KDP_CHUNK_FLAG_FINAL ? 1 : 0);
+                                    chunks[chunk_count - 1].chunk[2] + 1U ==
+                                            chunks[chunk_count - 1].chunk[3]
+                                        ? 1
+                                        : 0);
         if (write_file(dump_path, (const uint8_t *)dump, dump_used)) {
             return 1;
         }
@@ -307,7 +310,7 @@ int main(int argc, char **argv) {
 
     /* drop_stale: both frames come from ONE transport so the wire seqs
      * differ (submit increments frame_seq): A -> seq 1, B -> seq 2. The
-     * interleave A0(1) B0(2) B1(2,FINAL) A1(1) exercises the reassembly
+     * interleave A0(1) B0(2) B1(2) A1(1) exercises the reassembly
      * rule "seq mismatch discards the partial frame": only B completes. */
     {
         scenario_t *a = &scenarios[2]; /* multi_chunk, 2+ chunks */
@@ -320,9 +323,9 @@ int main(int argc, char **argv) {
         size_t b_ops_length = 0U;
         const uint8_t *a_ops = ops_of(a, &a_ops_length);
         const uint8_t *b_ops = ops_of(b, &b_ops_length);
-        if (!kdp_transport_submit(&tx, a_ops, a_ops_length, 0U) ||
+        if (!kdp_transport_submit(&tx, a_ops, a_ops_length, a->frame[KDP_FRAME_HDR_FLAGS]) ||
             drain_transport(&tx, ca, &na) || na < 2 ||
-            !kdp_transport_submit(&tx, b_ops, b_ops_length, 0U) ||
+            !kdp_transport_submit(&tx, b_ops, b_ops_length, b->frame[KDP_FRAME_HDR_FLAGS]) ||
             drain_transport(&tx, cb, &nb) || nb < 1) {
             fprintf(stderr, "drop_stale chunking failed\n");
             return 1;
@@ -348,7 +351,7 @@ int main(int argc, char **argv) {
                                     cb[0].chunk[1], cb[0].chunk[3]);
         dump_used = kdp_dump_append(dump, sizeof(dump), dump_used,
                                     "# drop_stale: A0 (seq 1, partial) arrives, B0 (seq 2) discards it, "
-                                    "B1 FINAL completes, trailing A1 (seq 1) is stale\n");
+                                    "B's last chunk (seq 2) completes, trailing A1 (seq 1) is stale\n");
         if (write_file("drop_stale.dump", (const uint8_t *)dump, dump_used)) {
             return 1;
         }

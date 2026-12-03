@@ -195,7 +195,7 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_v2_cmd_t *cmd) {
         cmd->font = p[KDP_OP_TEXT_RUN_FONT_OFF];
         cmd->size = p[KDP_OP_TEXT_RUN_SIZE_OFF];
         cmd->colour = rd_u16(p + KDP_OP_TEXT_RUN_COLOUR_OFF);
-        cmd->angle_bam16 = rd_u16(p + KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF);
+        cmd->text_angle_bam16 = rd_i16(p + KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF);
         cmd->align = p[KDP_OP_TEXT_RUN_ALIGN_OFF];
         cmd->slot = p[KDP_OP_TEXT_RUN_SLOT_OFF];
         cmd->data_len = p[KDP_OP_TEXT_RUN_N_OFF];
@@ -209,7 +209,7 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_v2_cmd_t *cmd) {
         cmd->y0 = rd_i16(p + KDP_OP_IMAGE_Y_OFF);
         cmd->w = rd_u16(p + KDP_OP_IMAGE_W_OFF);
         cmd->h = rd_u16(p + KDP_OP_IMAGE_H_OFF);
-        cmd->angle_bam16 = rd_u16(p + KDP_OP_IMAGE_ANGLE_OFF);
+        cmd->img_angle_bam16 = rd_u16(p + KDP_OP_IMAGE_ANGLE_OFF);
         cmd->img_flags = p[KDP_OP_IMAGE_FLAGS_OFF];
         cmd->dither = p[KDP_OP_IMAGE_DITHER_OFF];
         cmd->alpha = p[KDP_OP_IMAGE_ALPHA_OFF];
@@ -288,21 +288,28 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_v2_cmd_t *cmd) {
         cmd->data = (cmd->data_len > 0U) ? (p + 6) : NULL;
         break;
     default:
-        /* Extension range: payload after the explicit length byte. The two
-         * desktop-pinned extensions are decoded here; everything else is
-         * skipped by the walk and exposed raw. */
-        cmd->data_len = (p[0] > 0U) ? (size_t)p[0] : 0U;
-        cmd->data = (cmd->data_len > 0U) ? (p + 1) : NULL;
-        if (cmd->opcode == KDP_V2_EXT_INPUT_DESC && cmd->data_len >= 5U) {
-            cmd->input_encoders = cmd->data[0];
-            cmd->input_buttons = cmd->data[1];
-            cmd->input_flags = cmd->data[2];
-            cmd->input_resolution = rd_u16(cmd->data + 3);
-        } else if (cmd->opcode == KDP_V2_EXT_INPUT_STATE && cmd->data_len >= 5U) {
-            cmd->input_encoders = cmd->data[0];
-            cmd->input_position = rd_i16(cmd->data + 1);
-            cmd->input_pressed = cmd->data[3];
-            cmd->input_last_seq = cmd->data[4];
+        /* Extension range. The two desktop-pinned rows are FIXED table payloads
+         * in the flag-clear walk, so every field is read from its generated
+         * offset and the payload length is the table's own - never p[0], which
+         * for INPUT_DESC is the encoder count. Any other extension row keeps
+         * the explicit length byte + raw bytes treatment. */
+        if (cmd->opcode == KDP_V2_EXT_INPUT_DESC) {
+            cmd->data = p;
+            cmd->data_len = KDP_OP_INPUT_DESC_PAYLOAD;
+            cmd->input_encoders = p[KDP_OP_INPUT_DESC_ENCODERS_OFF];
+            cmd->input_buttons = p[KDP_OP_INPUT_DESC_BUTTONS_OFF];
+            cmd->input_flags = p[KDP_OP_INPUT_DESC_FLAGS_OFF];
+            cmd->input_resolution = rd_u16(p + KDP_OP_INPUT_DESC_ENCODER_RESOLUTION_OFF);
+        } else if (cmd->opcode == KDP_V2_EXT_INPUT_STATE) {
+            cmd->data = p;
+            cmd->data_len = KDP_OP_INPUT_STATE_PAYLOAD;
+            cmd->input_encoders = p[KDP_OP_INPUT_STATE_ENC_OFF];
+            cmd->input_position = rd_i16(p + KDP_OP_INPUT_STATE_POSITION_OFF);
+            cmd->input_pressed = p[KDP_OP_INPUT_STATE_PRESSED_MASK_OFF];
+            cmd->input_last_seq = p[KDP_OP_INPUT_STATE_LAST_BTN_SEQ_OFF];
+        } else {
+            cmd->data_len = (p[0] > 0U) ? (size_t)p[0] : 0U;
+            cmd->data = (cmd->data_len > 0U) ? (p + 1) : NULL;
         }
         break;
     }

@@ -287,7 +287,7 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
     if (is_checkpoint) {
         /* 2b. Checkpoint frames cannot be byte-compared (their payload replays
          * history the consumer may never have seen), so reassemble the frame
-         * and validate it structurally on FINAL. */
+         * and validate it structurally on its last chunk. */
         if (!g_checkpoint_active || seq != g_checkpoint_seq) {
             g_checkpoint_active = true;
             g_checkpoint_seq = seq;
@@ -300,8 +300,9 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
         }
 
         if (g_checkpoint_from_start) {
-            /* The transport fills every non-final chunk to capacity. */
-            if ((flags & KDP_CHUNK_FLAG_FINAL) == 0U && payload_len != g_payload_capacity) {
+            /* The transport fills every non-last chunk to capacity. */
+            if ((unsigned int)index + 1U != (unsigned int)count &&
+                payload_len != g_payload_capacity) {
                 fprintf(stderr, "[kdp_race] checkpoint chunk %u underfilled (%zu of %zu)\n",
                         (unsigned)index, payload_len, g_payload_capacity);
                 g_failures++;
@@ -316,13 +317,9 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
             }
         }
 
-        if ((flags & KDP_CHUNK_FLAG_FINAL) != 0U) {
-            /* A final chunk must be the last chunk of its frame. */
-            if ((unsigned int)index + 1U != (unsigned int)count) {
-                fprintf(stderr, "[kdp_race] final chunk at index %u of %u (seq %u)\n",
-                        (unsigned)index, (unsigned)count, (unsigned)seq);
-                g_failures++;
-            }
+        if ((unsigned int)index + 1U == (unsigned int)count) {
+            /* chunk_index + 1 == chunk_count is the only completeness signal:
+             * the header has no FINAL bit. */
             if (g_checkpoint_from_start) {
                 bool ok = false;
 
@@ -366,13 +363,9 @@ static void validate_chunk(const uint8_t *chunk, size_t length) {
         g_failures++;
     }
 
-    if ((flags & KDP_CHUNK_FLAG_FINAL) != 0U) {
-        /* A final chunk must be the last chunk of its frame. */
-        if ((unsigned int)index + 1U != (unsigned int)count) {
-            fprintf(stderr, "[kdp_race] final chunk at index %u of %u (seq %u)\n", (unsigned)index,
-                    (unsigned)count, (unsigned)seq);
-            g_failures++;
-        }
+    if ((unsigned int)index + 1U == (unsigned int)count) {
+        /* chunk_index + 1 == chunk_count completes the frame; no FINAL bit
+         * exists on the wire. */
         g_frame_active = false;
     }
     g_next_index = (unsigned int)index + 1U;
