@@ -94,10 +94,6 @@ const char *kdp_v2_op_name(uint8_t opcode) {
         return "CIRCLE";
     case KDP_V2_OP_LINE:
         return "LINE";
-    case KDP_V2_OP_TEXT:
-        return "TEXT";
-    case KDP_V2_OP_BLIT:
-        return "BLIT";
     case KDP_V2_OP_TRIANGLE:
         return "TRIANGLE";
     case KDP_V2_OP_GRADIENT_LINEAR:
@@ -124,6 +120,10 @@ const char *kdp_v2_op_name(uint8_t opcode) {
         return "RES_EVICT";
     case KDP_V2_OP_FONT_FACE:
         return "FONT_FACE";
+    case KDP_V2_OP_IMAGE:
+        return "IMAGE";
+    case KDP_V2_OP_TEXT_RUN:
+        return "TEXT_RUN";
     default:
         break;
     }
@@ -187,22 +187,32 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_v2_cmd_t *cmd) {
         cmd->width = p[8];
         cmd->colour = rd_u16(p + 9);
         break;
-    case KDP_V2_OP_TEXT:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->font = p[4];
-        cmd->size = p[5];
-        cmd->colour = rd_u16(p + 6);
-        cmd->data_len = p[8];
-        cmd->data = (cmd->data_len > 0U) ? (p + 9) : NULL;
+    case KDP_V2_OP_TEXT_RUN:
+        /* Every offset below is the generated KDP_OP_TEXT_RUN_<FIELD>_OFF:
+         * no field position is typed here. */
+        cmd->x0 = rd_i16(p + KDP_OP_TEXT_RUN_X_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_TEXT_RUN_Y_OFF);
+        cmd->font = p[KDP_OP_TEXT_RUN_FONT_OFF];
+        cmd->size = p[KDP_OP_TEXT_RUN_SIZE_OFF];
+        cmd->colour = rd_u16(p + KDP_OP_TEXT_RUN_COLOUR_OFF);
+        cmd->angle_bam16 = rd_u16(p + KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF);
+        cmd->align = p[KDP_OP_TEXT_RUN_ALIGN_OFF];
+        cmd->slot = p[KDP_OP_TEXT_RUN_SLOT_OFF];
+        cmd->data_len = p[KDP_OP_TEXT_RUN_N_OFF];
+        cmd->data = (cmd->data_len > 0U)
+                        ? (p + KDP_OP_TEXT_RUN_N_OFF + 1U)
+                        : NULL;
         break;
-    case KDP_V2_OP_BLIT:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->w = rd_u16(p + 4);
-        cmd->h = rd_u16(p + 6);
-        cmd->res = rd_u16(p + 8);
-        cmd->alpha = p[10];
+    case KDP_V2_OP_IMAGE:
+        cmd->res = rd_u16(p + KDP_OP_IMAGE_RES_OFF);
+        cmd->x0 = rd_i16(p + KDP_OP_IMAGE_X_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_IMAGE_Y_OFF);
+        cmd->w = rd_u16(p + KDP_OP_IMAGE_W_OFF);
+        cmd->h = rd_u16(p + KDP_OP_IMAGE_H_OFF);
+        cmd->angle_bam16 = rd_u16(p + KDP_OP_IMAGE_ANGLE_OFF);
+        cmd->img_flags = p[KDP_OP_IMAGE_FLAGS_OFF];
+        cmd->dither = p[KDP_OP_IMAGE_DITHER_OFF];
+        cmd->alpha = p[KDP_OP_IMAGE_ALPHA_OFF];
         break;
     case KDP_V2_OP_TRIANGLE:
         cmd->x0 = rd_i16(p);
@@ -332,7 +342,7 @@ kdp_v2_decode_result_t kdp_v2_decode_frame(const uint8_t *frame, size_t length,
             return result;
         }
         if (!kdp_v2_op_payload_length(opcode, frame + off + 1U, length - off - 1U,
-                                      &payload_bytes)) {
+                                      KDP_V2_FRAME_FLAGS_CLEAR, &payload_bytes)) {
             result.status = KDP_V2_DECODE_UNKNOWN_OP;
             return result;
         }

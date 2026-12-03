@@ -27,7 +27,7 @@ static void test_null_encoder_is_refused_not_dereferenced(void) {
     assert(!kdp_encode_clear(NULL, 0U));
     assert(!kdp_encode_rect(NULL, 0, 0, 1U, 1U, 0U));
     assert(!kdp_encode_circle(NULL, 0, 0, 1U, 0U));
-    assert(!kdp_encode_text(NULL, 0, 0, 0U, 8U, 0U, "hi", 2U));
+    assert(!kdp_encode_text_run(NULL, 0, 0, 0U, 8U, 0U, "hi", 2U));
     assert(!kdp_encode_extension(NULL, 0xC5U, payload, sizeof payload));
     assert(!kdp_encoder_ok(NULL));
     assert(kdp_encoder_length(NULL) == 0U);
@@ -120,21 +120,84 @@ static void test_text_is_clamped_and_self_describing(void) {
     static char oversized[400];
     uint8_t buffer[512];
     kdp_encoder_t encoder;
+    /* Derived, never typed: the flagged walk's u8 length caps the whole
+     * TEXT_RUN payload, so the blob cap is the wire cap minus the fixed row. */
+    const size_t clamp = (size_t)KDP_WIRE_EXT_PAYLOAD_MAX - (size_t)KDP_OP_TEXT_RUN_PAYLOAD;
 
     memset(oversized, 'x', sizeof oversized);
 
-    /* Layout: op[0] x[1..2] y[3..4] font[5] size[6] colour[7..8] len[9].
-     * The length byte therefore sits at payload offset 8, which is exactly
-     * where kdp_op_payload_length() reads it. */
+    /* Layout: opcode, then the generated row - x, y, font, size, colour,
+     * angle_bam16, align, slot, n - then the blob. The byte count n is therefore
+     * at KDP_OP_TEXT_RUN_N_OFF inside the payload, which is exactly where
+     * kdp_op_payload_length_core() reads it. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(kdp_encode_text(&encoder, 10, 20, 0U, 16U, 0U, oversized, sizeof oversized));
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 9U] == 255U);
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 10U + 255U);
+    assert(kdp_encode_text_run(&encoder, 10, 20, 0U, 16U, 0U, oversized, sizeof oversized));
+    assert(buffer[KDP_FRAME_HEADER_SIZE] == (uint8_t)KDP_OP_TEXT_RUN);
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U + KDP_OP_TEXT_RUN_N_OFF] == (uint8_t)clamp);
+    assert(kdp_encoder_length(&encoder) ==
+           KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD + clamp);
 
     kdp_encoder_reset(&encoder);
-    assert(kdp_encode_text(&encoder, 0, 0, 0U, 8U, 0U, NULL, 99U));
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 9U] == 0U);
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 10U);
+    assert(kdp_encode_text_run(&encoder, 0, 0, 0U, 8U, 0U, NULL, 99U));
+    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U + KDP_OP_TEXT_RUN_N_OFF] == 0U);
+    assert(kdp_encoder_length(&encoder) ==
+           KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD);
+}
+
+/*
+ * The two ports that replaced retired rows, checked as whole byte arrays built
+ * from the generated offsets. These are the defaults a caller cannot supply:
+ * angle 0, align LEFT, slot 0xFF (inline RGB565) for TEXT_RUN, and the field
+ * order IMAGE inherits from its row - `res` first, which is the field that moved
+ * when the narrow blit shape was widened to the row.
+ */
+static void test_text_run_and_image_bytes_match_their_rows(void) {
+    uint8_t buffer[128];
+    uint8_t wanted[128];
+    kdp_encoder_t encoder;
+    const size_t text_op = (size_t)KDP_FRAME_HEADER_SIZE;
+    const uint8_t *p;
+
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    assert(kdp_encode_text_run(&encoder, 20, 200, 3U, 1U, 0xF81FU, "KIN", 3U));
+    p = &buffer[text_op];
+    assert(p[0] == (uint8_t)KDP_OP_TEXT_RUN);
+    p++;
+    memset(wanted, 0, sizeof wanted);
+    wanted[KDP_OP_TEXT_RUN_X_OFF] = 20U;
+    wanted[KDP_OP_TEXT_RUN_Y_OFF] = 200U;
+    wanted[KDP_OP_TEXT_RUN_FONT_OFF] = 3U;
+    wanted[KDP_OP_TEXT_RUN_SIZE_OFF] = 1U;
+    wanted[KDP_OP_TEXT_RUN_COLOUR_OFF] = 0x1FU;
+    wanted[KDP_OP_TEXT_RUN_COLOUR_OFF + 1U] = 0xF8U;
+    wanted[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF] = 0U;
+    wanted[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF + 1U] = 0U;
+    wanted[KDP_OP_TEXT_RUN_ALIGN_OFF] = 0U;
+    wanted[KDP_OP_TEXT_RUN_SLOT_OFF] = 0xFFU;
+    wanted[KDP_OP_TEXT_RUN_N_OFF] = 3U;
+    memcpy(&wanted[KDP_OP_TEXT_RUN_N_OFF + 1U], "KIN", 3U);
+    assert(memcmp(p, wanted, (size_t)KDP_OP_TEXT_RUN_PAYLOAD + 3U) == 0);
+    assert(kdp_encoder_length(&encoder) == text_op + 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD + 3U);
+
+    kdp_encoder_reset(&encoder);
+    assert(kdp_encode_image(&encoder, 7U, 8, 9, 32U, 33U, 0x4000U, 0x02U, 1U, 200U));
+    p = &buffer[KDP_FRAME_HEADER_SIZE];
+    assert(p[0] == (uint8_t)KDP_OP_IMAGE);
+    p++;
+    memset(wanted, 0, sizeof wanted);
+    wanted[KDP_OP_IMAGE_RES_OFF] = 7U; /* the field that moved to payload offset 0 */
+    wanted[KDP_OP_IMAGE_X_OFF] = 8U;
+    wanted[KDP_OP_IMAGE_Y_OFF] = 9U;
+    wanted[KDP_OP_IMAGE_W_OFF] = 32U;
+    wanted[KDP_OP_IMAGE_H_OFF] = 33U;
+    wanted[KDP_OP_IMAGE_ANGLE_OFF] = 0x00U;
+    wanted[KDP_OP_IMAGE_ANGLE_OFF + 1U] = 0x40U;
+    wanted[KDP_OP_IMAGE_FLAGS_OFF] = 0x02U;
+    wanted[KDP_OP_IMAGE_DITHER_OFF] = 1U;
+    wanted[KDP_OP_IMAGE_ALPHA_OFF] = 200U;
+    assert(memcmp(p, wanted, (size_t)KDP_OP_IMAGE_PAYLOAD) == 0);
+    assert(kdp_encoder_length(&encoder) ==
+           (size_t)KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_IMAGE_PAYLOAD);
 }
 
 static void test_extension_opcodes_are_rejected_outside_their_range(void) {
@@ -251,22 +314,25 @@ static void test_wire_field_order_matches_the_ops_table(void) {
 }
 
 /*
- * Walk an encoded frame the way a decoder does, using only
- * kdp_op_payload_length(). Reaching END_FRAME exactly at the buffer end proves
- * encoder and length table agree for every opcode exercised here - including
- * an extension opcode the "decoder" has never seen.
+ * Walk an encoded frame the way a decoder does, using only the generated
+ * flag-aware walk. Reaching END_FRAME exactly at the buffer end proves encoder
+ * and length table agree for every opcode exercised here.
+ *
+ * This frame is FLAG-CLEAR (the encoder never sets KDP_FRAME_HDR_FLAGS), so the
+ * extension range is closed: a known extension (IMAGE 0xCA, TEXT_RUN 0xCC) takes
+ * its table payload bytes and an unknown one is refused. An unknown extension
+ * would have to ride a flagged frame, which is what
+ * test_unknown_extension_dialects() covers instead.
  *
  * Every opcode this encoder can emit is encoded, including the pinned
  * CD_DISC (0x0B) whose 13-byte payload the table carries and the encoder
  * gained with the re-pin: the draw primitives, the render-state ops
- * (BLEND_MODE, TRANSFORM, TRANSFORM_RESET), the resource ops and an extension
- * opcode the table does not know. END_FRAME terminates with its 2-byte CRC-16
- * payload.
+ * (BLEND_MODE, TRANSFORM, TRANSFORM_RESET) and the resource ops. END_FRAME
+ * terminates with its 2-byte CRC-16 payload.
  */
 static void test_decoder_can_walk_every_opcode(void) {
     uint8_t buffer[1024];
     uint8_t resource[16];
-    uint8_t extension[3] = {9U, 9U, 9U};
     const kdp_gradient_stop_t stops[3] = {
         {0U, 0x0000U},
         {128U, 0x7FFFU},
@@ -287,8 +353,8 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(kdp_encode_rect_round(&encoder, 1, 2, 3U, 4U, 5U, 6U));
     assert(kdp_encode_circle(&encoder, 7, 8, 9U, 10U));
     assert(kdp_encode_line(&encoder, 0, 0, 10, 10, 2U, 0xFFFFU));
-    assert(kdp_encode_text(&encoder, 4, 4, 1U, 12U, 0xFFFFU, "KIN", 3U));
-    assert(kdp_encode_blit(&encoder, 0, 0, 64U, 64U, 7U, 255U));
+    assert(kdp_encode_text_run(&encoder, 4, 4, 1U, 12U, 0xFFFFU, "KIN", 3U));
+    assert(kdp_encode_image(&encoder, 7U, 0, 0, 64U, 64U, 0U, 0U, 0U, 255U));
     assert(kdp_encode_triangle(&encoder, 0, 0, 20, 0, 0, 20, 0x1234U));
     assert(kdp_encode_cd_disc(&encoder, 120, 120, 100U, 0x4000U, 0x2000U, 128U, 0x03U, 9U));
     assert(kdp_encode_gradient_linear(&encoder, 0, 0, 240, 0, stops, 3U));
@@ -305,19 +371,20 @@ static void test_decoder_can_walk_every_opcode(void) {
     assert(kdp_encode_res_evict(&encoder, 7U));
     assert(kdp_encode_font_face(&encoder, 1U, KDP_FONT_FLAG_MONOSPACE, 600U,
                                 KDP_FONT_FALLBACK_SYSTEM, "Berkeley Mono", 13U));
-    assert(kdp_encode_extension(&encoder, 0xF0U, extension, sizeof extension));
     assert(kdp_encode_end_frame(&encoder));
     assert(kdp_encoder_ok(&encoder));
 
     total = kdp_encoder_length(&encoder);
-    /* The header is not an op: a decoder steps over it before walking. */
+    /* The header is not an op: a decoder steps over it before walking. The walk
+     * reads the frame's own flags byte, exactly like kdp_frame_op_payload_length
+     * does, so an emitted frame is walked by the dialect it was encoded in. */
     cursor = KDP_FRAME_HEADER_SIZE;
     while (cursor < total) {
         uint8_t opcode = buffer[cursor];
         size_t payload_length = 0U;
 
-        assert(kdp_op_payload_length(opcode, &buffer[cursor + 1U], total - cursor - 1U,
-                                     &payload_length));
+        assert(kdp_op_payload_length_dialect(opcode, &buffer[cursor + 1U], total - cursor - 1U,
+                                             buffer[KDP_FRAME_HDR_FLAGS], &payload_length));
         cursor += 1U + payload_length;
         ops_seen++;
         if (opcode == (uint8_t)KDP_OP_END_FRAME) {
@@ -328,7 +395,46 @@ static void test_decoder_can_walk_every_opcode(void) {
 
     assert(saw_end);
     assert(cursor == total);
-    assert(ops_seen == 23U);
+    /* One op per call above, END_FRAME included and no extension op: every
+     * opcode this encoder can emit, walked exactly once. */
+    assert(ops_seen == 22U);
+}
+
+/*
+ * The two dialects of the extension range, side by side. A flag-clear frame
+ * CLOSES 0xC0-0xFF: a known row takes its table payload bytes and an unknown
+ * opcode is refused by name, which is what keeps the following ops in sync. A
+ * flagged frame carries a generated u8 length per extension and is skipped by
+ * that length. Neither walk may ever read the first payload byte as a length in
+ * a flag-clear frame - for IMAGE that byte is the low byte of `res`.
+ */
+static void test_unknown_extension_dialects(void) {
+    uint8_t buffer[64];
+    kdp_encoder_t encoder;
+    size_t length = 0U;
+
+    kdp_encoder_init(&encoder, buffer, sizeof buffer);
+    /* 0xE7 is not a table row, and kdp_encode_extension emits the flagged 1+n
+     * shape: opcode, u8 length, payload. */
+    assert(kdp_encode_extension(&encoder, 0xE7U, (const uint8_t *)"\xDE\xAD", 2U));
+    assert(kdp_encode_end_frame(&encoder));
+    assert(kdp_encoder_ok(&encoder));
+
+    /* Flag-clear: refused, so a decoder stops before mis-stepping. */
+    assert(!kdp_op_payload_length_dialect(0xE7U, &buffer[KDP_FRAME_HEADER_SIZE + 1U], 8U, 0U,
+                                          &length));
+    /* Flagged: skipped by the length byte it carries (1 + 2 + the byte itself). */
+    assert(kdp_op_payload_length_dialect(0xE7U, &buffer[KDP_FRAME_HEADER_SIZE + 1U], 8U,
+                                         (uint8_t)KDP_FLAG_EXTENSIONS, &length));
+    assert(length == 3U);
+
+    /* A known row is length-checked against the table in the flagged walk: a
+     * declared length that disagrees with the row is refused, never trusted. */
+    kdp_encoder_reset(&encoder);
+    assert(kdp_encode_image(&encoder, 9U, 0, 0, 1U, 1U, 0U, 0U, 0U, 0U));
+    assert(kdp_op_payload_length_dialect((uint8_t)KDP_OP_IMAGE, &buffer[KDP_FRAME_HEADER_SIZE + 1U],
+                                         (size_t)KDP_OP_IMAGE_PAYLOAD, 0U, &length));
+    assert(length == (size_t)KDP_OP_IMAGE_PAYLOAD);
 }
 
 /* ---- KDP v2 framing ---------------------------------------------------- */
@@ -339,10 +445,11 @@ static void test_frame_header_is_on_the_wire(void) {
     kdp_encoder_t encoder;
     kdp_encoder_t small;
 
-    /* v1 kept the version out of band; v2 puts it in byte 0, where a decoder
-     * that does not recognise the wire can see it before misparsing an opcode. */
+    /* v1 kept the version out of band; v2 put it in byte 0, where a decoder
+     * that does not recognise the wire can see it before misparsing an opcode.
+     * The value is the pin's, projected into KDP_WIRE_VERSION. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(buffer[KDP_FRAME_HDR_VERSION] == 2U);
+    assert(buffer[KDP_FRAME_HDR_VERSION] == (uint8_t)KDP_WIRE_VERSION);
     assert(buffer[KDP_FRAME_HDR_VERSION] == (uint8_t)KDP_VERSION);
     assert(buffer[KDP_FRAME_HDR_FRAME_SEQ] == 0U);
     assert(buffer[KDP_FRAME_HDR_CHUNK_INDEX] == 0U);
@@ -396,23 +503,23 @@ static void test_end_frame_crc_covers_the_payload(void) {
 
 /* ---- Cross-repo conformance --------------------------------------------
  *
- * tests/vectors/kdp_v2_core.hex and tests/vectors/kdp_v2_scene.hex are
+ * tests/vectors/kdp_v4_core.hex and tests/vectors/kdp_v4_scene.hex are
  * byte-for-byte copies of the kin-engines vectors of the same names (that
  * repository owns the op table; tools/check_generated.py proves the copies
  * against the vendored pin). Each builder below emits the SAME scene with THIS
  * encoder and requires the SAME bytes; if the two ever disagree, one of the wire
  * implementations is wrong and this fails here rather than on a panel.
  *
- * The two vectors differ by exactly the ops the pin carries and this template's
- * old copy did not: the core scene gained TRIANGLE (0x08) and ROUND_RECT (0x03),
- * and the full scene adds CD_DISC (0x0B), the one op the encoder could not emit
- * at all before KDP_OP_CD_DISC existed here.
+ * The v4 vectors carry the text row as TEXT_RUN (0xCC) with size = 1 - the
+ * ordinal the scene builder passes - plus angle 0, align 0 and slot 0xFF, which
+ * is exactly what kdp_encode_text_run writes for a caller that supplies none of
+ * them. The full scene adds CD_DISC (0x0B).
  */
 #ifndef KDP_VECTOR_PATH
-#define KDP_VECTOR_PATH "tests/vectors/kdp_v2_core.hex"
+#define KDP_VECTOR_PATH "tests/vectors/kdp_v4_core.hex"
 #endif
 #ifndef KDP_SCENE_VECTOR_PATH
-#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v2_scene.hex"
+#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v4_scene.hex"
 #endif
 
 static int hex_digit(char ch) {
@@ -466,7 +573,7 @@ static void build_core_scene(kdp_encoder_t *encoder) {
     assert(kdp_encode_triangle(encoder, 60, 60, 180, 60, 120, 170, 0xF81FU));
     assert(kdp_encode_rect_round(encoder, 150, 20, 60U, 40U, 0x07FFU, 12U));
     assert(kdp_encode_line(encoder, 10, 10, 200, 100, 1U, 0x001FU));
-    assert(kdp_encode_text(encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
+    assert(kdp_encode_text_run(encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
     assert(kdp_encode_clip(encoder, 0, 0, 120U, 120U));
     assert(kdp_encode_rect(encoder, 0, 0, 240U, 240U, 0x4208U));
     assert(kdp_encode_clip_reset(encoder));
@@ -481,7 +588,7 @@ static void build_full_scene(kdp_encoder_t *encoder) {
     assert(kdp_encode_triangle(encoder, 60, 60, 180, 60, 120, 170, 0xF81FU));
     assert(kdp_encode_rect_round(encoder, 150, 20, 60U, 40U, 0x07FFU, 12U));
     assert(kdp_encode_line(encoder, 10, 10, 200, 100, 1U, 0x001FU));
-    assert(kdp_encode_text(encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
+    assert(kdp_encode_text_run(encoder, 20, 200, 0U, 1U, 0xFFFFU, "KIN ops", 7U));
     assert(kdp_encode_cd_disc(encoder, 120, 120, 60U, 0x2000U, 0x1000U, 128U, 0x01U, 7U));
     assert(kdp_encode_clip(encoder, 0, 0, 120U, 120U));
     assert(kdp_encode_rect(encoder, 0, 0, 240U, 240U, 0x4208U));
@@ -549,9 +656,11 @@ int main(void) {
     test_little_endian_field_order();
     test_overflow_is_sticky_and_leaves_the_buffer_short();
     test_text_is_clamped_and_self_describing();
+    test_text_run_and_image_bytes_match_their_rows();
     test_extension_opcodes_are_rejected_outside_their_range();
     test_wire_field_order_matches_the_ops_table();
     test_decoder_can_walk_every_opcode();
+    test_unknown_extension_dialects();
     test_frame_header_is_on_the_wire();
     test_end_frame_crc_covers_the_payload();
     test_frame_matches_the_engine_vector();

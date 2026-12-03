@@ -1,5 +1,6 @@
 # shapes
-# frame_bytes=58
+# frame_bytes=60
+# flags=0x00
     01 CLEAR colour=0
     40 CLIP x=4 y=4 w=232 h=232
     02 RECT x=10 y=10 w=80 h=40 colour=64000

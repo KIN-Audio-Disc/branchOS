@@ -266,8 +266,22 @@ bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_
     return true;
 }
 
-bool kdp_encode_text(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id, uint8_t size_px,
-                     uint16_t colour, const char *utf8, size_t bytes) {
+/*
+ * The two asserts below are the only place in this file that states a field
+ * width sum. They recompute the generated payload byte count from the widths
+ * this encoder writes, so a pin that changed a field width fails at compile
+ * time here instead of emitting a run the generated walk cannot step over.
+ * Written field order: x(2) y(2) font(1) size(1) colour(2) angle_bam16(2)
+ * align(1) slot(1) n(1).
+ */
+_Static_assert(2U + 2U + 1U + 1U + 2U + 2U + 1U + 1U + 1U == KDP_OP_TEXT_RUN_PAYLOAD,
+               "kdp_encode_text_run field widths must sum to KDP_OP_TEXT_RUN_PAYLOAD");
+/* res(2) x(2) y(2) w(2) h(2) angle(2) flags(1) dither(1) alpha(1). */
+_Static_assert(2U + 2U + 2U + 2U + 2U + 2U + 1U + 1U + 1U == KDP_OP_IMAGE_PAYLOAD,
+               "kdp_encode_image field widths must sum to KDP_OP_IMAGE_PAYLOAD");
+
+bool kdp_encode_text_run(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id,
+                         uint8_t size, uint16_t colour, const char *utf8, size_t bytes) {
     uint8_t length;
 
     if (utf8 == NULL) {
@@ -275,31 +289,47 @@ bool kdp_encode_text(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_
     }
     length = (bytes > KDP_TEXT_MAX_BYTES) ? (uint8_t)KDP_TEXT_MAX_BYTES : (uint8_t)bytes;
 
-    if (!reserve(encoder, 10U + (size_t)length)) {
+    if (!reserve(encoder, 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD + (size_t)length)) {
         return false;
     }
-    put_u8(encoder, (uint8_t)KDP_OP_TEXT);
+    put_u8(encoder, (uint8_t)KDP_OP_TEXT_RUN);
     put_i16(encoder, x);
     put_i16(encoder, y);
     put_u8(encoder, font_id);
-    put_u8(encoder, size_px);
+    put_u8(encoder, size); /* wire ordinal, forwarded verbatim */
     put_u16(encoder, colour);
+    /* Defaults for a caller that supplies neither align nor slot: LEFT, and
+     * slot 0xFF = inline RGB565 from the payload colour. This producer never
+     * emits palette_set (0xC4), so a slot < 3 would name palette state the peer
+     * never received. No rotated-text verb exists, so angle is 0. */
+    put_i16(encoder, 0);    /* angle_bam16 */
+    put_u8(encoder, 0U);    /* align: 0 = LEFT */
+    put_u8(encoder, 0xFFU); /* slot: 0xFF = inline colour */
     put_u8(encoder, length);
     put_bytes(encoder, utf8, length);
     return true;
 }
 
-bool kdp_encode_blit(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height,
-                     uint16_t resource_id, uint8_t alpha) {
-    if (!reserve(encoder, 12U)) {
+/*
+ * `resource_id` is wire offset 0, so it leads. The argument order after it is
+ * the wire order, which makes a mis-ordered call site visible where it is
+ * written rather than only in a byte diff.
+ */
+bool kdp_encode_image(kdp_encoder_t *encoder, uint16_t resource_id, int16_t x, int16_t y,
+                      uint16_t width, uint16_t height, uint16_t angle, uint8_t flags,
+                      uint8_t dither, uint8_t alpha) {
+    if (!reserve(encoder, 1U + (size_t)KDP_OP_IMAGE_PAYLOAD)) {
         return false;
     }
-    put_u8(encoder, (uint8_t)KDP_OP_BLIT);
+    put_u8(encoder, (uint8_t)KDP_OP_IMAGE);
+    put_u16(encoder, resource_id);
     put_i16(encoder, x);
     put_i16(encoder, y);
     put_u16(encoder, width);
     put_u16(encoder, height);
-    put_u16(encoder, resource_id);
+    put_u16(encoder, angle);
+    put_u8(encoder, flags);
+    put_u8(encoder, dither);
     put_u8(encoder, alpha);
     return true;
 }
@@ -474,6 +504,16 @@ bool kdp_encode_end_frame(kdp_encoder_t *encoder) {
     return true;
 }
 
+/*
+ * Escape hatch for a row this encoder does not model. It emits the LEGACY 1+n
+ * shape: an extension opcode followed by a u8 payload length and the payload.
+ *
+ * That is the shape a FLAGGED frame carries (header KDP_FLAG_EXTENSIONS set), so
+ * the frame this lands in must have that bit set: the strict flag-clear walk
+ * closes the 0xC0-0xFF range and refuses an unknown extension by name rather
+ * than guessing. No shipped path calls it; tools/kdp_fixture_builder.c is the one
+ * caller, and only to build the extension_skip fixture.
+ */
 bool kdp_encode_extension(kdp_encoder_t *encoder, uint8_t opcode, const uint8_t *payload,
                           size_t length) {
     if (opcode < (uint8_t)KDP_OP_EXTENSION_FIRST || length > 255U) {

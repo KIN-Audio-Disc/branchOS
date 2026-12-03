@@ -764,6 +764,18 @@ static void draw_text_substitute(kdp_v2_client_t *client, const kdp_v2_cmd_t *cm
 }
 
 static void draw_blit(kdp_v2_client_t *client, const kdp_v2_cmd_t *cmd) {
+    /*
+     * The client has no rotator and this firmware never emits one: an IMAGE
+     * with angle, flags or dither set is a named, counted skip rather than an
+     * upright redraw, because drawing a rotated picture unrotated is a
+     * wrong-by-silence frame. Branch (2) of the row - what the device's blit
+     * door emits - leaves all three zero.
+     */
+    if (cmd->angle_bam16 != 0U || cmd->img_flags != 0U || cmd->dither != 0U) {
+        client->stats.blits_rotated++;
+        return;
+    }
+
     /* Highest committed LOD; a miss or a non-IMAGE draws nothing. */
     kdp_v2_lod_t *best = NULL;
     if (cmd->res < KDP_V2_MAX_RESOURCES && client->resources[cmd->res].in_use) {
@@ -1019,7 +1031,7 @@ static void render_cmds(kdp_v2_client_t *client, size_t ncmds) {
         case KDP_V2_OP_GRADIENT_RADIAL:
             draw_gradient_radial(client, cmd);
             break;
-        case KDP_V2_OP_TEXT: {
+        case KDP_V2_OP_TEXT_RUN: {
             client->stats.text_runs++;
             const kdp_v2_lod_t *atlas = find_atlas(client, cmd->font);
             if (atlas != NULL) {
@@ -1029,7 +1041,7 @@ static void render_cmds(kdp_v2_client_t *client, size_t ncmds) {
             }
             break;
         }
-        case KDP_V2_OP_BLIT:
+        case KDP_V2_OP_IMAGE:
             draw_blit(client, cmd);
             break;
         case KDP_V2_OP_RES_DECLARE:

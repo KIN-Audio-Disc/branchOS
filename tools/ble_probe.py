@@ -55,8 +55,10 @@ KDP_UUID = ble_ids.KDP_UUID
 UPLINK_UUID = ble_ids.UPLINK_UUID
 DEVICE_NAMES = ble_ids.DEVICE_NAMES
 
-# src/kdp_protocol.h — the wire contract, mirrored not guessed.
-KDP_VERSION = 2
+# src/kdp_protocol.h — the wire contract, mirrored not guessed. The firmware
+# takes the value from the pinned table (KDP_WIRE_VERSION), so this mirror is of
+# the PIN, and it must move with it.
+KDP_VERSION = 4
 KDP_CHUNK_HEADER_SIZE = 6
 KDP_CHUNK_FLAG_FINAL = 0x01
 KDP_CHUNK_FLAG_CHECKPOINT = 0x02

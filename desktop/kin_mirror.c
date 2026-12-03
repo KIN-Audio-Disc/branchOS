@@ -1120,11 +1120,12 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
         }
 
         /* Button/encoder telemetry. */
-        draw_wrapped_text(TextFormat("blits %llu miss %llu undec %llu  |  res %llu crc %llu  |  "
+        draw_wrapped_text(TextFormat("blits %llu miss %llu undec %llu rot %llu  |  res %llu crc %llu  |  "
                                      "btn %llu ack %llu retry %llu",
                                      (unsigned long long)st->blits_drawn,
                                      (unsigned long long)st->blits_missed,
                                      (unsigned long long)st->blits_undecoded,
+                                     (unsigned long long)st->blits_rotated,
                                      (unsigned long long)st->resources_committed,
                                      (unsigned long long)st->resource_crc_mismatches,
                                      (unsigned long long)st->uplink_btn_sent,

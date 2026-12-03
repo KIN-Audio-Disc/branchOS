@@ -1,5 +1,6 @@
 # multi_chunk
-# frame_bytes=279
+# frame_bytes=281
+# flags=0x00
     01 CLEAR colour=4358
     02 RECT x=0 y=0 w=60 h=40 colour=528
     02 RECT x=9 y=7 w=60 h=40 colour=2576

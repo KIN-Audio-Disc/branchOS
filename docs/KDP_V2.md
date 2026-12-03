@@ -81,7 +81,7 @@ Little-endian throughout, as v1.
 BLE notification header, 6 bytes (~2.4% of a 247-byte ATT MTU):
 
 ```
-u8 version        = 2
+u8 version        = 4   (the pinned wire version, GFX_WIRE_VERSION)
 u8 frame_seq      increments per frame, wraps; a client seeing a different seq
                   discards any partial frame in hand (drop-stale, v1 rule)
 u8 chunk_index    0-based position within the frame

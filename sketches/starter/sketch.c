@@ -7,8 +7,13 @@
  * A tiny KIN "logo": a disc with a pink core and ring on a dark field,
  * generated deterministically at setup(). Registered as a two-LOD RGB565
  * resource, so a connected client streams the 16x16 thumbnail (LOD 0) first
- * and then escalates to the 32x32 full LOD (KDP.md §4). The same payload is
- * registered in the on-device image store, so blit() draws it on the panel.
+ * and then escalates to the 32x32 full LOD (KDP.md §4).
+ *
+ * The sketch does NOT draw it: the pinned guest ABI publishes no picture door
+ * (KDP_OP_IMAGE 0xCA is a wire-only row, ops.json abi.ops lists clear,
+ * fill_rect, log_i32 and res_declare), so a sketch-side blit would be an
+ * import the owner's pin never declared. The resource still streams, which is
+ * what this sketch demonstrates.
  */
 #define LOGO_RESOURCE_ID 1
 #define LOGO_LOD0_SIZE 16
@@ -79,9 +84,6 @@ __attribute__((export_name("draw"))) void draw(uint32_t elapsed_ms) {
     player_clear(0x10141CFFU);
     player_fill_rect(x, 88, 64, 64, 0x36D6FFFFU);
     player_fill_rect(96, 196, 48, 8, 0xFF4F8BFFU);
-
-    /* The registered logo, drawn from the on-device image store. */
-    player_blit(104, 32, 32, 32, LOGO_RESOURCE_ID, 255);
 
     x += velocity;
     if (x <= 0 || x >= 176) {

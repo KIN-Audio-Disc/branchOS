@@ -493,8 +493,10 @@ void display_service_text(int32_t x, int32_t y, uint8_t font_id, uint8_t size_px
 
     kdp_encoder_t *stream = kdp_stream_encoder();
     if (stream != NULL) {
-        (void)kdp_encode_text(stream, (int16_t)x, (int16_t)y, font_id, size_px, colour, utf8,
-                              bytes);
+        /* `size_px` goes out verbatim as the wire's size ORDINAL; this encoder
+         * does no pixel-to-ordinal mapping (see kdp_encode_text_run). */
+        (void)kdp_encode_text_run(stream, (int16_t)x, (int16_t)y, font_id, size_px, colour, utf8,
+                                  bytes);
     }
 
     display_service_software_barrier();
@@ -512,8 +514,16 @@ void display_service_blit(int32_t x, int32_t y, int32_t width, int32_t height, u
 
     kdp_encoder_t *stream = kdp_stream_encoder();
     if (stream != NULL) {
-        (void)kdp_encode_blit(stream, (int16_t)x, (int16_t)y, (uint16_t)width, (uint16_t)height,
-                              resource_id, alpha);
+        /*
+         * A committed-resource draw is KDP_OP_IMAGE branch (2): angle 0, flags
+         * 0, no dither, and the destination box equal to the committed LOD's
+         * own w x h. A stretched box is the RGB444 scaler, and a non-RGB444
+         * source there is a named refusal at a v4 peer - so a v4 peer matches
+         * the local kdp_images_blit only when the caller passes the LOD's own
+         * dimensions.
+         */
+        (void)kdp_encode_image(stream, resource_id, (int16_t)x, (int16_t)y, (uint16_t)width,
+                               (uint16_t)height, 0U, 0U, 0U, alpha);
     }
 
     /*

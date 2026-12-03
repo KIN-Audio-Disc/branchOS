@@ -118,21 +118,35 @@ bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_
                                 uint16_t radius, const kdp_gradient_stop_t *stops, size_t count);
 
 /*
- * UTF-8 text. `bytes` is a byte count, not a character count, and is clamped to
- * KDP_TEXT_MAX_BYTES. The caller is responsible for not splitting a multi-byte
- * sequence; a client renders whatever it is given and substitutes U+FFFD for
- * malformed input rather than rejecting the frame.
+ * UTF-8 text run (KDP_OP_TEXT_RUN). `bytes` is a byte count, not a character
+ * count, and is clamped to KDP_TEXT_MAX_BYTES. The caller is responsible for
+ * not splitting a multi-byte sequence; a client renders whatever it is given
+ * and substitutes U+FFFD for malformed input rather than rejecting the frame.
+ *
+ * `size` is a wire ORDINAL, not a pixel height, and is forwarded verbatim: the
+ * encoder does no pixel-to-ordinal mapping. A v4 peer draws only size == 1 and
+ * counts any other ordinal as a named skip, which is why the on-device
+ * rasteriser (kin_font_rasterize) supplies the pixels for the panel while the
+ * wire carries the caller's ordinal unchanged.
+ *
+ * The producer supplies neither `align` nor `slot`, so the encoder writes the
+ * only correct pair for a producer that never emits PALETTE_SET (0xC4):
+ * align 0 (LEFT) and slot 0xFF (inline RGB565 from this op's colour). Angle is
+ * 0 - the wire has a rotation field but this firmware never rotates text.
  */
-bool kdp_encode_text(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id, uint8_t size_px,
-                     uint16_t colour, const char *utf8, size_t bytes);
+bool kdp_encode_text_run(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id,
+                         uint8_t size, uint16_t colour, const char *utf8, size_t bytes);
 
 /*
- * Draw a previously declared resource. If the client has no committed LOD for
+ * Draw a previously declared resource (KDP_OP_IMAGE): res, x, y, w, h, angle,
+ * flags, dither, alpha - the argument order is the wire order, `resource_id`
+ * first because it is wire offset 0. If the client has no committed LOD for
  * `resource_id` yet it draws nothing and the rest of the frame still renders -
  * missing artwork must never blank a screen.
  */
-bool kdp_encode_blit(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height,
-                     uint16_t resource_id, uint8_t alpha);
+bool kdp_encode_image(kdp_encoder_t *encoder, uint16_t resource_id, int16_t x, int16_t y,
+                      uint16_t width, uint16_t height, uint16_t angle, uint8_t flags,
+                      uint8_t dither, uint8_t alpha);
 
 bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width, uint16_t height);
 bool kdp_encode_clip_reset(kdp_encoder_t *encoder);

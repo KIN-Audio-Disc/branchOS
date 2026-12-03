@@ -805,13 +805,51 @@ static int check_checkpoint_depth(const char *name, const replay_t *replay) {
  * the same input, including the too-short, NULL-payload and unknown-opcode
  * failure paths - so a hand-edit of either side is caught.
  */
+/*
+ * The four core rows KDP v4 retired, and the row that replaced each one.
+ *
+ * The table in this file is FREESTANDING and frozen at the v2 corpus: it must
+ * keep matching the v2 bytes under tests/fixtures/kdp_v2, so it still knows
+ * these opcodes. The generated table projects the vendored pin at v4, which no
+ * longer declares them, so it refuses them by name. That disagreement is the
+ * whole content of this list: it is exact, and every other opcode must still
+ * agree byte for byte.
+ *
+ * The numbers are unallocated, not re-meant. A v4 frame that carries 0x06, 0x07,
+ * 0x51 or 0x52 is MALFORMED and refused; nothing may ever assign them a second
+ * meaning, which is why the survivors below are different numbers.
+ */
+static const struct {
+    uint8_t opcode;
+    const char *name;
+    const char *survivor;
+} kRetiredInV4[] = {
+    {KDP_V2_OP_TEXT, "TEXT", "TEXT_RUN (0xCC)"},
+    {KDP_V2_OP_BLIT, "BLIT", "IMAGE (0xCA)"},
+    {KDP_V2_OP_PEN_RECT, "PEN_RECT", "FILL_RECT (0x02)"},
+    {KDP_V2_OP_PEN_DISC, "PEN_DISC", "CIRCLE (0x04)"},
+};
+
+/* Name of the retired row `opcode` is, or NULL when v4 still declares it. */
+static const char *retired_in_v4(uint8_t opcode) {
+    for (size_t i = 0U; i < sizeof(kRetiredInV4) / sizeof(kRetiredInV4[0]); i++) {
+        if (kRetiredInV4[i].opcode == opcode) {
+            return kRetiredInV4[i].name;
+        }
+    }
+    return NULL;
+}
+
 static int check_length_table_parity(void) {
     static const size_t probes[] = {0U, 1U, 5U, 6U, 7U, 8U, 9U, 16U, 31U, 255U};
     uint8_t payload[512];
     size_t failed = 0U;
+    size_t retired_seen = 0U;
 
     for (unsigned opcode = 0U; opcode <= 0xFFU; opcode++) {
         size_t pi;
+        const char *retired = retired_in_v4((uint8_t)opcode);
+        bool retired_known = false;
 
         for (pi = 0U; pi < sizeof(probes) / sizeof(probes[0]); pi++) {
             size_t available = probes[pi];
@@ -825,6 +863,23 @@ static int check_length_table_parity(void) {
             }
             free_ok = kdp_v2_op_payload_length((uint8_t)opcode, payload, available, &free_len);
             gen_ok = kdp_op_payload_length((uint8_t)opcode, payload, available, &gen_len);
+            if (retired != NULL) {
+                /* CLASSIFIED, not excused: the freestanding v2 walk must still
+                 * know the row (at least one length it can resolve) and the
+                 * generated v4 walk must refuse it at EVERY length. A change in
+                 * either direction fails here. */
+                retired_known = retired_known || free_ok;
+                if (gen_ok) {
+                    fprintf(stderr,
+                            "length parity: retired %s (0x%02x) avail %zu: the generated v4"
+                            " walk answered len %zu; a retired opcode is refused, never re-meant\n",
+                            retired, opcode, available, gen_len);
+                    if (++failed >= 10U) {
+                        return 1;
+                    }
+                }
+                continue;
+            }
             if (free_ok != gen_ok || (free_ok && free_len != gen_len)) {
                 fprintf(stderr,
                         "length parity: opcode 0x%02x avail %zu: freestanding %s%zu"
@@ -835,6 +890,19 @@ static int check_length_table_parity(void) {
                     return 1;
                 }
             }
+        }
+        if (retired != NULL) {
+            if (!retired_known) {
+                fprintf(stderr,
+                        "length parity: retired %s (0x%02x) is unknown to the freestanding v2"
+                        " walk too; the frozen corpus could not have carried it\n",
+                        retired, opcode);
+                if (++failed >= 10U) {
+                    return 1;
+                }
+            }
+            retired_seen++;
+            continue; /* the NULL-payload probe is covered below for the rest */
         }
         /* NULL payload: the variable ops must refuse it at every length. */
         {
@@ -850,8 +918,14 @@ static int check_length_table_parity(void) {
             }
         }
     }
+    if (retired_seen != sizeof(kRetiredInV4) / sizeof(kRetiredInV4[0])) {
+        fprintf(stderr, "length parity: %zu retired opcode(s) swept, %zu listed\n", retired_seen,
+                sizeof(kRetiredInV4) / sizeof(kRetiredInV4[0]));
+        return 1;
+    }
     printf("length-table parity: freestanding walk == generated kdp_op_payload_length()"
-           " over all 256 opcodes\n");
+           " over all 256 opcodes, with the %zu v4-retired rows classified by name\n",
+           retired_seen);
     return failed == 0U ? 0 : 1;
 }
 

@@ -9,8 +9,9 @@
  *
  *   - tools/kdp_fixture_builder.c uses kdp_dump_full() to write the
  *     checked-in <scenario>.dump files,
- *   - tests/test_kdp_fixtures.c uses kdp_dump_ops_only() to re-walk
- *     reassembled frames and compare byte-for-byte against those dumps,
+ *   - a decoder port re-walks the frames/<scenario>.kdp bytes with
+ *     kdp_dump_ops_only() and compares byte-for-byte against those dumps
+ *     (the desktop mirror is checked that way through tools/kdp_replay.py),
  *   - tools/kdp_fixtures.py derives the <scenario>.json oracles from the
  *     dumps for non-C clients (Swift, desktop).
  *
@@ -67,17 +68,25 @@ static uint32_t kdp_dump_u32le(const uint8_t *p) {
            ((uint32_t)p[3] << 24);
 }
 
-/* Renders every op line of `frame` (no leading '#' lines). Returns the
- * number of bytes written; the buffer is always NUL-terminated. */
+/* Renders every op line of `frame` (no leading '#' lines). `frame` is the
+ * encoder's buffer: the pinned six-byte frame header followed by the ops. The
+ * header is not an op and gets no line; it is where the walk reads the frame's
+ * own flags byte from, which is what selects the dialect. Returns the number of
+ * bytes written; the buffer is always NUL-terminated. */
 __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capacity, const uint8_t *frame, size_t length) {
     size_t used = 0;
-    size_t offset = 0;
+    size_t offset = (length > (size_t)KDP_FRAME_HEADER_SIZE) ? (size_t)KDP_FRAME_HEADER_SIZE : length;
 
     while (offset < length) {
         uint8_t opcode = frame[offset];
         size_t payload = 0;
 
-        if (!kdp_op_payload_length(opcode, frame + offset + 1, length - offset - 1, &payload)) {
+        /* The walk is the generated convenience that reads the frame's own
+         * header flags byte: a flag-clear 0xCA/0xCC row takes its table payload
+         * bytes, a flagged frame takes its generated u8 length. The legacy 1+n
+         * kdp_op_payload_length() would treat the low byte of IMAGE's `res` as
+         * a length and mis-step every op after the first picture. */
+        if (!kdp_frame_op_payload_length(frame, length, offset, &payload)) {
             used = kdp_dump_append(out, capacity, used, "ERROR unknown or truncated 0x%02x\n",
                                    opcode);
             return used;
@@ -132,23 +141,39 @@ __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capaci
                                        (int)(int16_t)(p[6] | (p[7] << 8)), (unsigned)p[8],
                                        (unsigned)(p[9] | (p[10] << 8)));
                 break;
-            case KDP_OP_TEXT:
+            case KDP_OP_TEXT_RUN:
                 used = kdp_dump_append(out, capacity, used,
-                                       "TEXT x=%d y=%d font=%u size=%u colour=%u bytes=%u text=",
-                                       (int)(int16_t)(p[0] | (p[1] << 8)),
-                                       (int)(int16_t)(p[2] | (p[3] << 8)), (unsigned)p[4],
-                                       (unsigned)p[5], (unsigned)(p[6] | (p[7] << 8)),
-                                       (unsigned)p[8]);
-                kdp_dump_text(out, capacity, &used, p + 9, p[8]);
+                                       "TEXT_RUN x=%d y=%d font=%u size=%u colour=%u angle=%d "
+                                       "align=%u slot=%u bytes=%u text=",
+                                       (int)(int16_t)(p[KDP_OP_TEXT_RUN_X_OFF] |
+                                                      (p[KDP_OP_TEXT_RUN_X_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_TEXT_RUN_Y_OFF] |
+                                                      (p[KDP_OP_TEXT_RUN_Y_OFF + 1U] << 8)),
+                                       (unsigned)p[KDP_OP_TEXT_RUN_FONT_OFF],
+                                       (unsigned)p[KDP_OP_TEXT_RUN_SIZE_OFF],
+                                       (unsigned)(p[KDP_OP_TEXT_RUN_COLOUR_OFF] |
+                                                  (p[KDP_OP_TEXT_RUN_COLOUR_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF] |
+                                                      (p[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF + 1U] << 8)),
+                                       (unsigned)p[KDP_OP_TEXT_RUN_ALIGN_OFF],
+                                       (unsigned)p[KDP_OP_TEXT_RUN_SLOT_OFF],
+                                       (unsigned)p[KDP_OP_TEXT_RUN_N_OFF]);
+                kdp_dump_text(out, capacity, &used, p + KDP_OP_TEXT_RUN_N_OFF + 1U,
+                              p[KDP_OP_TEXT_RUN_N_OFF]);
                 break;
-            case KDP_OP_BLIT:
-                used = kdp_dump_append(out, capacity, used,
-                                       "BLIT x=%d y=%d w=%u h=%u res=%u alpha=%u",
-                                       (int)(int16_t)(p[0] | (p[1] << 8)),
-                                       (int)(int16_t)(p[2] | (p[3] << 8)),
-                                       (unsigned)(p[4] | (p[5] << 8)),
-                                       (unsigned)(p[6] | (p[7] << 8)),
-                                       (unsigned)(p[8] | (p[9] << 8)), (unsigned)p[10]);
+            case KDP_OP_IMAGE:
+                used = kdp_dump_append(
+                    out, capacity, used, "IMAGE res=%u x=%d y=%d w=%u h=%u angle=%u flags=%u "
+                                         "dither=%u alpha=%u",
+                    (unsigned)(p[KDP_OP_IMAGE_RES_OFF] | (p[KDP_OP_IMAGE_RES_OFF + 1U] << 8)),
+                    (int)(int16_t)(p[KDP_OP_IMAGE_X_OFF] | (p[KDP_OP_IMAGE_X_OFF + 1U] << 8)),
+                    (int)(int16_t)(p[KDP_OP_IMAGE_Y_OFF] | (p[KDP_OP_IMAGE_Y_OFF + 1U] << 8)),
+                    (unsigned)(p[KDP_OP_IMAGE_W_OFF] | (p[KDP_OP_IMAGE_W_OFF + 1U] << 8)),
+                    (unsigned)(p[KDP_OP_IMAGE_H_OFF] | (p[KDP_OP_IMAGE_H_OFF + 1U] << 8)),
+                    (unsigned)(p[KDP_OP_IMAGE_ANGLE_OFF] |
+                               (p[KDP_OP_IMAGE_ANGLE_OFF + 1U] << 8)),
+                    (unsigned)p[KDP_OP_IMAGE_FLAGS_OFF], (unsigned)p[KDP_OP_IMAGE_DITHER_OFF],
+                    (unsigned)p[KDP_OP_IMAGE_ALPHA_OFF]);
                 break;
             case KDP_OP_CLIP:
                 used = kdp_dump_append(out, capacity, used, "CLIP x=%d y=%d w=%u h=%u",
@@ -207,12 +232,20 @@ __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capaci
     return used;
 }
 
-/* Full canonical dump: '# <scenario>', '# frame_bytes=<n>', then op lines. */
+/* Full canonical dump: '# <scenario>', '# frame_bytes=<n>', '# flags=0xNN',
+ * then op lines. `<n>` counts the ops only (the frame header is wire framing,
+ * not display-list bytes) and `<NN>` is that header's flags byte, i.e. which
+ * walk the op lines were produced by: 0x00 is the closed flag-clear walk, and
+ * 0x01 declares the generated extension dialect. */
 __attribute__((unused)) static size_t kdp_dump_full(char *out, size_t capacity, const uint8_t *frame, size_t length,
                             const char *scenario) {
     size_t used = 0;
+    size_t ops_length =
+        (length > (size_t)KDP_FRAME_HEADER_SIZE) ? (length - (size_t)KDP_FRAME_HEADER_SIZE) : 0U;
+    uint8_t flags = (length > (size_t)KDP_FRAME_HDR_FLAGS) ? frame[KDP_FRAME_HDR_FLAGS] : 0U;
     used = kdp_dump_append(out, capacity, used, "# %s\n", scenario);
-    used = kdp_dump_append(out, capacity, used, "# frame_bytes=%zu\n", length);
+    used = kdp_dump_append(out, capacity, used, "# frame_bytes=%zu\n", ops_length);
+    used = kdp_dump_append(out, capacity, used, "# flags=0x%02x\n", (unsigned)flags);
     used += kdp_dump_ops_only(out + used, capacity - used, frame, length);
     if (used > 0 && out[used - 1] == '\0') {
         used--;

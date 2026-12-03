@@ -58,9 +58,11 @@
     255,
     255,
     65,
-    0
+    0,
+    137,
+    143
   ],
-  "decoded_payload_length": 58,
+  "decoded_payload_length": 60,
   "ops": [
     {
       "op": "CLEAR",

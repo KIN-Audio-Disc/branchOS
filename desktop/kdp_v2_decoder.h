@@ -50,8 +50,11 @@
 extern "C" {
 #endif
 
-/* The v2 wire version carried in every chunk header (docs/KDP_V2.md §3.1). */
-#define KDP_V2_VERSION 2U
+/* The wire version carried in every chunk header, taken from the pinned table
+ * (KDP_WIRE_VERSION, projected from ops.json by tools/check_generated.py) rather
+ * than typed here: a client that greets a device on a different version must
+ * disagree about the pin, not about a copy of a number. */
+#define KDP_V2_VERSION KDP_WIRE_VERSION
 
 /* Panel geometry the protocol is specified against. Consumers scale to fit
  * and apply the round mask at compositor time. */
@@ -78,10 +81,20 @@ extern "C" {
  * GENERATED from tools/kdp_table.py — do not edit by hand.
  *
  * The desktop decoder uses the generated v2 table (src/kdp_protocol_table.inc)
- * under its historical KDP_V2_* spellings; the length walk is the generated
- * kdp_op_payload_length(). Regenerate with:
+ * under its historical KDP_V2_* spellings. The walk is the generated
+ * kdp_op_payload_length_dialect(), so it takes the frame header's flags byte:
+ * a flag-clear frame CLOSES the 0xC0-0xFF range (a known extension takes its
+ * table payload bytes, an unknown one is refused), while a flagged frame
+ * carries a generated u8 length per extension. Assuming the flagged shape for
+ * every extension is what mis-steps an IMAGE row, whose first payload byte is
+ * the low byte of `res`, not a length. Regenerate with:
  *
  *     python3 tools/gen_kdp_tables.py
+ *
+ * v4 retired these rows, so no alias is emitted for them:
+ *   TEXT 0x06 -> KDP_OP_TEXT_RUN (0xCC)
+ *   BLIT 0x07 -> KDP_OP_IMAGE (0xCA)
+ * Their numbers stay unallocated; the generated walk refuses them by name.
  */
 #include "../src/kdp_protocol_table.inc"
 
@@ -92,8 +105,6 @@ typedef kdp_opcode_t kdp_v2_opcode_t;
 #define KDP_V2_OP_RECT_ROUND KDP_OP_ROUND_RECT
 #define KDP_V2_OP_CIRCLE KDP_OP_CIRCLE
 #define KDP_V2_OP_LINE KDP_OP_LINE
-#define KDP_V2_OP_TEXT KDP_OP_TEXT
-#define KDP_V2_OP_BLIT KDP_OP_BLIT
 #define KDP_V2_OP_TRIANGLE KDP_OP_TRIANGLE
 #define KDP_V2_OP_GRADIENT_LINEAR KDP_OP_GRADIENT_LINEAR
 #define KDP_V2_OP_GRADIENT_RADIAL KDP_OP_GRADIENT_RADIAL
@@ -110,10 +121,48 @@ typedef kdp_opcode_t kdp_v2_opcode_t;
 #define KDP_V2_OP_EXTENSION_FIRST KDP_OP_EXTENSION_FIRST
 
 static inline bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload,
-                                            size_t available, size_t *out_length) {
-    return kdp_op_payload_length(opcode, payload, available, out_length);
+                                            size_t available, uint8_t flags,
+                                            size_t *out_length) {
+    return kdp_op_payload_length_dialect(opcode, payload, available, flags, out_length);
 }
 /* <<< END GENERATED (tools/kdp_table.py) */
+
+/*
+ * The two v4 rows the retired TEXT/BLIT names map onto, spelled in this
+ * namespace's historical style. These are ORDINARY defines, not generated ones:
+ * tools/kdp_table.py is frozen at the v2 wire (it also drives the iOS Swift
+ * enum), so it cannot name a v4 row. KDP_V2_OP_TEXT (0x06) and KDP_V2_OP_BLIT
+ * (0x07) are deliberately absent rather than re-pointed - a re-pointed alias
+ * would make a v3 byte mean a v4 op, and the generated walk already refuses
+ * both numbers by name.
+ */
+#define KDP_V2_OP_IMAGE KDP_OP_IMAGE       /* 0xCA: res, x, y, w, h, angle, flags, dither, alpha */
+#define KDP_V2_OP_TEXT_RUN KDP_OP_TEXT_RUN /* 0xCC: x, y, font, size, colour, angle, align, slot, n, utf8 */
+
+/*
+ * The frame flags this decoder walks with: none, i.e. the CLOSED flag-clear
+ * dialect, where a 0xC0+ op takes its generated table payload bytes and an
+ * unknown extension is refused by name.
+ *
+ * It is a named constant rather than a literal 0 because the value is a claim
+ * about the wire, and the claim is currently forced:
+ *
+ *   * The device encoder emits FLAGS = 0 (src/kdp_encoder.c kdp_encoder_reset),
+ *     and src/kdp_stream.c strips that six-byte header before submitting ops.
+ *   * The op stream handed to kdp_v2_decode_frame() therefore carries no frame
+ *     header at all, so it has no flags byte of its own to read.
+ *   * The only flags byte a client holds is the transport header's, and this
+ *     template's transport puts FINAL in bit 0 (KDP_CHUNK_FLAG_FINAL), while
+ *     the pin puts EXTENSIONS in bit 0 (KDP_FLAG_EXTENSIONS). Feeding that byte
+ *     here would make the last chunk of every frame look length-prefixed and
+ *     mis-step the first 0xCA/0xCC row - the same class of bug as trusting
+ *     payload[0] as a length.
+ *
+ * When flagged record frames (state_core/state_host, IMU) become a real dialect
+ * step, the frame header must be carried where the decoder can read it and this
+ * constant becomes the argument at that call site, not a fixed value.
+ */
+#define KDP_V2_FRAME_FLAGS_CLEAR 0U
 
 /* Extension opcodes pinned for the desktop client (invisible to the length
  * walk; see ambiguity #4 above). */
@@ -203,17 +252,24 @@ typedef struct {
     uint8_t opcode;
 
     /* geometry (wire values; may be off-canvas) */
-    int16_t x0, y0, x1, y1; /* RECT/RECT_ROUND/BLIT origin + extent corners,
+    int16_t x0, y0, x1, y1; /* RECT/RECT_ROUND/IMAGE origin + extent corners,
                              * LINE endpoints, TRIANGLE p0,p1, GRADIENT_LINEAR axis */
     int16_t cx, cy;         /* CIRCLE / GRADIENT_RADIAL centre */
     int16_t x2, y2;         /* TRIANGLE p2 */
-    uint16_t w, h;          /* RECT/RECT_ROUND/BLIT size */
+    uint16_t w, h;          /* RECT/RECT_ROUND/IMAGE size */
     uint16_t r;             /* CIRCLE radius */
     uint8_t radius;         /* RECT_ROUND corner radius */
     uint8_t width;          /* LINE width */
-    uint8_t alpha;          /* BLIT alpha */
-    uint8_t font, size;     /* TEXT font id and size px */
+    uint8_t alpha;          /* IMAGE alpha (a BLIT's alpha, same field) */
+    uint8_t font, size;     /* TEXT_RUN font id and size ORDINAL (not pixels) */
     uint16_t colour;        /* RGB565 */
+
+    /* IMAGE / TEXT_RUN */
+    uint16_t angle_bam16;   /* TEXT_RUN angle / IMAGE angle (u16 wire field, 0 = upright) */
+    uint8_t img_flags;      /* IMAGE flags (the `flags` field above is FONT_FACE's) */
+    uint8_t dither;         /* IMAGE dither mode */
+    uint8_t align;          /* TEXT_RUN alignment (0 = LEFT) */
+    uint8_t slot;           /* TEXT_RUN palette slot (0xFF = inline RGB565 colour) */
 
     /* resources */
     uint16_t res;           /* BLIT res, RES_DECLARE/CHUNK/COMMIT/EVICT res */
@@ -243,7 +299,7 @@ typedef struct {
     uint8_t input_pressed;    /* INPUT_STATE */
     uint8_t input_last_seq;   /* INPUT_STATE */
 
-    /* variable data (TEXT utf8, RES_CHUNK data, FONT_FACE family, extension
+    /* variable data (TEXT_RUN utf8, RES_CHUNK data, FONT_FACE family, extension
      * payload after the length byte) */
     const uint8_t *data;
     size_t data_len;

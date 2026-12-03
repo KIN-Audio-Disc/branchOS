@@ -1,12 +1,13 @@
 # progressive
-# frame_bytes=97
+# frame_bytes=107
+# flags=0x00
     01 CLEAR colour=0
     80 RES_DECLARE res=7 kind=0 lod=0 w=32 h=32 fmt=0 bytes=8
     81 RES_CHUNK res=7 offset=0 length=8 data=00f00fffaa5511ee
     82 RES_COMMIT res=7 crc32=305419896
-    07 BLIT x=8 y=8 w=32 h=32 res=7 alpha=255
+    ca IMAGE res=7 x=8 y=8 w=32 h=32 angle=0 flags=0 dither=0 alpha=255
     80 RES_DECLARE res=7 kind=0 lod=1 w=240 h=240 fmt=2 bytes=18000
     81 RES_CHUNK res=7 offset=0 length=8 data=0123456789abcdef
-    07 BLIT x=8 y=8 w=32 h=32 res=7 alpha=255
+    ca IMAGE res=7 x=8 y=8 w=32 h=32 angle=0 flags=0 dither=0 alpha=255
     00 END_FRAME
 # stream seq=1 chunks=1 complete=1

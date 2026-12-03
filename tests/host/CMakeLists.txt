@@ -108,8 +108,8 @@ target_include_directories(test_kdp_encoder PRIVATE "${PROJECT_ROOT}/src")
 # the pin by tools/check_generated.py), so the test needs their paths at compile
 # time (CTest runs from the build dir).
 target_compile_definitions(test_kdp_encoder PRIVATE
-    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v2_core.hex"
-    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v2_scene.hex")
+    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v4_core.hex"
+    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v4_scene.hex")
 add_executable(test_kdp_transport
     "${PROJECT_ROOT}/src/kdp_transport.c"
     "${PROJECT_ROOT}/tests/test_kdp_transport.c"

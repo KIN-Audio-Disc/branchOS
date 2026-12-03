@@ -128,14 +128,23 @@ static void fb_res_evict(frame_t *f, uint16_t res) {
     fb_u16(f, res);
 }
 
-static void fb_blit(frame_t *f, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t res,
-                    uint8_t alpha) {
-    fb_op(f, KDP_V2_OP_BLIT);
+/*
+ * IMAGE (0xCA): res first, because that is wire offset 0, then x, y, w, h,
+ * angle, flags, dither, alpha - the argument order IS the wire order. A plain
+ * committed-resource draw is angle 0, flags 0, dither 0 (branch 2 of the row),
+ * which is exactly what the firmware's blit door emits.
+ */
+static void fb_image(frame_t *f, uint16_t res, int16_t x, int16_t y, uint16_t w, uint16_t h,
+                     uint16_t angle, uint8_t flags, uint8_t dither, uint8_t alpha) {
+    fb_op(f, KDP_V2_OP_IMAGE);
+    fb_u16(f, res);
     fb_i16(f, x);
     fb_i16(f, y);
     fb_u16(f, w);
     fb_u16(f, h);
-    fb_u16(f, res);
+    fb_u16(f, angle);
+    fb_u8(f, flags);
+    fb_u8(f, dither);
     fb_u8(f, alpha);
 }
 
@@ -212,7 +221,7 @@ static void test_blit_committed_rgb565(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 2, 2, KDP_V2_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, pixels, 8);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
-    fb_blit(&f, 0, 0, 2, 2, 7, 255);
+    fb_image(&f, 7, 0, 0, 2, 2, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -229,6 +238,35 @@ static void test_blit_committed_rgb565(void) {
     assert(m.stats.resource_crc_mismatches == 0U);
 }
 
+/*
+ * The client has no rotator, so an IMAGE with a non-zero angle (or flags, or
+ * dither) is a counted, named skip rather than an upright redraw: silently
+ * drawing a rotated picture unrotated is a wrong-by-silence frame. The
+ * committed resource is present and otherwise drawable here, so only the guard
+ * can stop it.
+ */
+static void test_rotated_image_is_skipped_and_counted(void) {
+    kdp_v2_client_t m;
+    kdp_v2_client_init(&m);
+    kdp_v2_client_force_sync(&m);
+    static const uint8_t pixels[2] = {0x00, 0xF8}; /* 1x1 red, RGB565 */
+    frame_t f;
+    memset(&f, 0, sizeof(f));
+    fb_clear(&f, 0x0000);
+    fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
+    fb_res_chunk(&f, 7, 0, pixels, 2);
+    fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
+    fb_image(&f, 7, 0, 0, 1, 1, 0x4000, 0, 0, 255); /* angle_bam16 != 0 */
+    fb_end(&f);
+
+    assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
+    assert(m.resources[7].lods[0].committed);
+    assert(m.stats.blits_rotated == 1U);
+    assert(m.stats.blits_drawn == 0U);
+    assert(m.stats.blits_missed == 0U); /* the resource was there; the guard fired */
+    assert(pixel(&m, 0, 0) == 0x0000);  /* never drawn upright */
+}
+
 static void test_blit_uncommitted_draws_nothing(void) {
     kdp_v2_client_t m;
     kdp_v2_client_init(&m);
@@ -239,7 +277,7 @@ static void test_blit_uncommitted_draws_nothing(void) {
     fb_clear(&f, 0x0000);
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 0, pixels, 4);
-    fb_blit(&f, 0, 0, 1, 2, 7, 255); /* no RES_COMMIT yet */
+    fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255); /* no RES_COMMIT yet */
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -261,7 +299,7 @@ static void test_commit_rejects_wrong_crc(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 0, pixels, 4);
     fb_res_commit(&f, 7, 0xDEADBEEFU);
-    fb_blit(&f, 0, 0, 1, 2, 7, 255);
+    fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -282,7 +320,7 @@ static void test_commit_of_incomplete_lod_is_skipped(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 4, KDP_V2_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, half, 4); /* half the declared bytes */
     fb_res_commit(&f, 7, test_crc32(half, sizeof(half)));
-    fb_blit(&f, 0, 0, 1, 4, 7, 255);
+    fb_image(&f, 7, 0, 0, 1, 4, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -317,7 +355,7 @@ static void test_streaming_lod_does_not_corrupt_committed_lod(void) {
     fb_clear(&g, 0x0000);
     fb_res_declare(&g, 7, KDP_V2_RES_KIND_IMAGE, 1, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
     fb_res_chunk(&g, 7, 0, lod1, 4);
-    fb_blit(&g, 0, 0, 1, 2, 7, 255);
+    fb_image(&g, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&g);
     assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
     assert(m.resources[7].streaming_lod == 1U);
@@ -330,7 +368,7 @@ static void test_streaming_lod_does_not_corrupt_committed_lod(void) {
     memset(&h, 0, sizeof(h));
     fb_clear(&h, 0x0000);
     fb_res_commit(&h, 7, test_crc32(lod1, sizeof(lod1)));
-    fb_blit(&h, 0, 0, 1, 2, 7, 255);
+    fb_image(&h, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&h);
     assert(kdp_v2_client_feed_frame(&m, h.bytes, h.len) == KDP_V2_EVENT_FRAME_RENDERED);
     assert(m.stats.resources_committed == 2U);
@@ -360,9 +398,9 @@ static void test_rgb565a_per_pixel_alpha(void) {
     fb_res_commit(&f, 3, test_crc32(half, sizeof(half)));
     /* v2 SRC (default) ignores alpha, so request SRC_OVER for the blend. */
     fb_blend_mode(&f, KDP_V2_BLEND_SRC_OVER);
-    fb_blit(&f, 0, 0, 1, 1, 1, 255);
-    fb_blit(&f, 2, 0, 1, 1, 2, 255);
-    fb_blit(&f, 4, 0, 1, 1, 3, 255);
+    fb_image(&f, 1, 0, 0, 1, 1, 0, 0, 0, 255);
+    fb_image(&f, 2, 2, 0, 1, 1, 0, 0, 0, 255);
+    fb_image(&f, 3, 4, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -391,7 +429,7 @@ static void test_evict_drops_resource(void) {
     frame_t g;
     memset(&g, 0, sizeof(g));
     fb_clear(&g, 0x0000);
-    fb_blit(&g, 0, 0, 1, 1, 7, 255);
+    fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&g);
     assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
     assert(pixel(&m, 0, 0) == 0xF800); /* committed LOD draws */
@@ -402,7 +440,7 @@ static void test_evict_drops_resource(void) {
     memset(&h, 0, sizeof(h));
     fb_clear(&h, 0x0000);
     fb_res_evict(&h, 7);
-    fb_blit(&h, 0, 0, 1, 1, 7, 255);
+    fb_image(&h, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&h);
     assert(kdp_v2_client_feed_frame(&m, h.bytes, h.len) == KDP_V2_EVENT_FRAME_RENDERED);
     assert(!m.resources[7].in_use); /* RES_EVICT freed the slot */
@@ -420,7 +458,7 @@ static void test_chunk_before_declare_is_noop(void) {
     fb_clear(&f, 0x0000);
     fb_res_chunk(&f, 7, 0, pixels, 2); /* no RES_DECLARE seen */
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
-    fb_blit(&f, 0, 0, 1, 1, 7, 255);
+    fb_image(&f, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -442,7 +480,7 @@ static void test_chunk_out_of_bounds_is_ignored(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_RGB565, 4);
     fb_res_chunk(&f, 7, 100, pixels, 4); /* offset past byte_length */
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
-    fb_blit(&f, 0, 0, 1, 2, 7, 255);
+    fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -467,7 +505,7 @@ static void test_resource_persists_across_frames(void) {
     frame_t g;
     memset(&g, 0, sizeof(g));
     fb_clear(&g, 0x0000);
-    fb_blit(&g, 0, 0, 1, 1, 7, 255);
+    fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_end(&g);
     assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
     assert(pixel(&m, 0, 0) == 0xF800);
@@ -486,7 +524,7 @@ static void test_resource_via_transport_chunks(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 2, 2, KDP_V2_RES_FMT_RGB565, 8);
     fb_res_chunk(&f, 7, 0, pixels, 8);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
-    fb_blit(&f, 0, 0, 2, 2, 7, 255);
+    fb_image(&f, 7, 0, 0, 2, 2, 0, 0, 0, 255);
     fb_end(&f);
 
     /* Split the frame at a byte boundary; neither half is aligned to an op. */
@@ -519,7 +557,7 @@ static void test_blit_alpha_blends(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
-    fb_blit(&f, 0, 0, 1, 1, 7, 128);
+    fb_image(&f, 7, 0, 0, 1, 1, 0, 0, 0, 128);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -531,7 +569,7 @@ static void test_blit_alpha_blends(void) {
     memset(&g, 0, sizeof(g));
     fb_clear(&g, 0x0000);
     fb_blend_mode(&g, KDP_V2_BLEND_SRC_OVER);
-    fb_blit(&g, 0, 0, 1, 1, 7, 128);
+    fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 128);
     fb_end(&g);
     assert(kdp_v2_client_feed_frame(&m, g.bytes, g.len) == KDP_V2_EVENT_FRAME_RENDERED);
     assert(pixel(&m, 0, 0) == 0x7800);
@@ -545,7 +583,7 @@ static void test_unknown_resource_blit_is_safe(void) {
     frame_t f;
     memset(&f, 0, sizeof(f));
     fb_clear(&f, 0x0000);
-    fb_blit(&f, 0, 0, 16, 16, 999, 255); /* never declared, >= MAX_RESOURCES */
+    fb_image(&f, 999, 0, 0, 16, 16, 0, 0, 0, 255); /* never declared, >= MAX_RESOURCES */
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -566,7 +604,7 @@ static void test_blit_undecoded_format(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 2, KDP_V2_RES_FMT_JPEG, 4);
     fb_res_chunk(&f, 7, 0, jpegish, 4);
     fb_res_commit(&f, 7, test_crc32(jpegish, sizeof(jpegish)));
-    fb_blit(&f, 0, 0, 1, 2, 7, 255);
+    fb_image(&f, 7, 0, 0, 1, 2, 0, 0, 0, 255);
     fb_end(&f);
 
     assert(kdp_v2_client_feed_frame(&m, f.bytes, f.len) == KDP_V2_EVENT_FRAME_RENDERED);
@@ -591,7 +629,7 @@ static void test_end_frame_crc_gate(void) {
     fb_res_declare(&f, 7, KDP_V2_RES_KIND_IMAGE, 0, 1, 1, KDP_V2_RES_FMT_RGB565, 2);
     fb_res_chunk(&f, 7, 0, pixels, 2);
     fb_res_commit(&f, 7, test_crc32(pixels, sizeof(pixels)));
-    fb_blit(&f, 0, 0, 1, 1, 7, 255);
+    fb_image(&f, 7, 0, 0, 1, 1, 0, 0, 0, 255);
     /* END_FRAME with a deliberately wrong crc16. */
     fb_op(&f, KDP_V2_OP_END_FRAME);
     fb_u16(&f, 0x0000U);
@@ -656,6 +694,7 @@ int main(void) {
     }
 
     test_blit_committed_rgb565();
+    test_rotated_image_is_skipped_and_counted();
     test_blit_uncommitted_draws_nothing();
     test_commit_rejects_wrong_crc();
     test_commit_of_incomplete_lod_is_skipped();
@@ -671,6 +710,6 @@ int main(void) {
     test_blit_undecoded_format();
     test_end_frame_crc_gate();
     test_frame_seq_wrap_does_not_stall();
-    printf("kdp_v2_client resource: 16 tests passed\n");
+    printf("kdp_v2_client resource: 17 tests passed\n");
     return 0;
 }

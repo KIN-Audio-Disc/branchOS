@@ -117,8 +117,9 @@ typedef struct {
     uint64_t ops_skipped_extension;
     uint64_t text_runs;
     uint64_t blits_drawn;
-    uint64_t blits_missed;     /* BLIT of a resource with no committed LOD */
+    uint64_t blits_missed;     /* IMAGE of a resource with no committed LOD */
     uint64_t blits_undecoded;  /* committed LOD in an unsupported format (JPEG/PNG) */
+    uint64_t blits_rotated;    /* IMAGE with angle/flags/dither: no rotator, counted skip */
     uint64_t resources_committed;
     uint64_t resource_crc_mismatches;
     uint64_t font_faces;

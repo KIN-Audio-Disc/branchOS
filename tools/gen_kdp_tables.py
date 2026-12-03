@@ -90,13 +90,43 @@ def _emit_kdp_include_block() -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# Opcodes tools/kdp_table.py still carries that KDP v4 retired.
+#
+# tools/kdp_table.py is frozen at the v2 wire (it also drives the iOS Swift enum,
+# which this template's v4 port does not touch). The pinned v4 table no longer
+# declares these five names, so emitting a KDP_V2_OP_* alias for them would
+# point at an enum member that does not exist - and re-pointing the alias at the
+# successor would make a v2 byte mean a v4 op. They are filtered out of the
+# generated desktop block instead, each with the row that replaced it. The
+# numbers stay unallocated: a frame carrying one is refused as MALFORMED by the
+# generated walk, never re-meant.
+RETIRED_IN_V4 = {
+    "TEXT": "KDP_OP_TEXT_RUN (0xCC)",
+    "BLIT": "KDP_OP_IMAGE (0xCA)",
+}
+# The other two retired core numbers, 0x51 (pen rect) and 0x52 (pen disc), have
+# no row in tools/kdp_table.py at all, so there is nothing to filter for them; the
+# survivors named in the pin are FILL_RECT (0x02) and CIRCLE (0x04).
+
+
 def _emit_desktop_block() -> str:
     # The desktop namespace keeps its historical KDP_V2_* spellings; the target
     # enum name is always the pin's own (no KDP_OP_* aliases exist any more).
     pinned_name = {"RECT": "FILL_RECT", "RECT_ROUND": "ROUND_RECT"}
     aliases = []
-    for name, _opcode, _rule, _layout in kdp_table.CORE_OPS:
+    retired = []
+    for name, opcode, _rule, _layout in kdp_table.CORE_OPS:
+        if name in RETIRED_IN_V4:
+            retired.append((name, opcode, RETIRED_IN_V4[name]))
+            continue
         aliases.append(f"#define KDP_V2_OP_{name} KDP_OP_{pinned_name.get(name, name)}")
+    retired_note = [
+        " *",
+        " * v4 retired these rows, so no alias is emitted for them:",
+        *[f" *   {name} 0x{opcode:02X} -> {survivor}" for name, opcode, survivor in retired],
+        " * Their numbers stay unallocated; the generated walk refuses them by name.",
+    ]
     aliases.append("#define KDP_V2_OP_EXTENSION_FIRST KDP_OP_EXTENSION_FIRST")
     body = [
         DESKTOP_C_BEGIN,
@@ -104,10 +134,16 @@ def _emit_desktop_block() -> str:
         f" * {_GENERATED_NOTE}",
         " *",
         " * The desktop decoder uses the generated v2 table (src/kdp_protocol_table.inc)",
-        " * under its historical KDP_V2_* spellings; the length walk is the generated",
-        " * kdp_op_payload_length(). Regenerate with:",
+        " * under its historical KDP_V2_* spellings. The walk is the generated",
+        " * kdp_op_payload_length_dialect(), so it takes the frame header's flags byte:",
+        " * a flag-clear frame CLOSES the 0xC0-0xFF range (a known extension takes its",
+        " * table payload bytes, an unknown one is refused), while a flagged frame",
+        " * carries a generated u8 length per extension. Assuming the flagged shape for",
+        " * every extension is what mis-steps an IMAGE row, whose first payload byte is",
+        " * the low byte of `res`, not a length. Regenerate with:",
         " *",
         " *     python3 tools/gen_kdp_tables.py",
+        *retired_note,
         " */",
         '#include "../src/kdp_protocol_table.inc"',
         "",
@@ -115,8 +151,9 @@ def _emit_desktop_block() -> str:
         *aliases,
         "",
         "static inline bool kdp_v2_op_payload_length(uint8_t opcode, const uint8_t *payload,",
-        "                                            size_t available, size_t *out_length) {",
-        "    return kdp_op_payload_length(opcode, payload, available, out_length);",
+        "                                            size_t available, uint8_t flags,",
+        "                                            size_t *out_length) {",
+        "    return kdp_op_payload_length_dialect(opcode, payload, available, flags, out_length);",
         "}",
         DESKTOP_C_END,
     ]

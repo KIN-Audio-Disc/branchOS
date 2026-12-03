@@ -73,8 +73,16 @@
  *
  * v2: every frame now carries the 6-byte header below and an END_FRAME CRC. A
  * v1 decoder cannot read a v2 frame (it would treat the version byte as an
- * opcode), which is exactly why the version is now on the wire. */
-#define KDP_VERSION 2U
+ * opcode), which is exactly why the version is now on the wire.
+ *
+ * The value is NOT typed here any more: it is the pinned wire version, projected
+ * by tools/check_generated.py from ops.json into KDP_WIRE_VERSION in
+ * src/kdp_protocol_table.inc. A hand-typed 2U sat here while the vendored pin
+ * said 4, which made the version byte the one wire fact this template got from
+ * its own memory rather than from the authority - and it is why the pinned
+ * conformance vector could not be reproduced byte for byte.
+ */
+#define KDP_VERSION KDP_WIRE_VERSION
 
 /* Frame header, at the start of every display list:
  *
@@ -191,8 +199,16 @@ typedef enum {
 /* Terminates a font fallback chain: resolve against the client's system face. */
 #define KDP_FONT_FALLBACK_SYSTEM 0xFFU
 
-/* Longest UTF-8 byte string a single KDP_OP_TEXT can carry. */
-#define KDP_TEXT_MAX_BYTES 255U
+/*
+ * Longest UTF-8 byte string a single KDP_OP_TEXT_RUN can carry.
+ *
+ * Derived, not typed: the flagged walk's length byte is a u8, so the whole
+ * payload - the fixed row plus the blob - is capped by
+ * KDP_WIRE_EXT_PAYLOAD_MAX. A 255-byte clamp (the retired TEXT row's budget)
+ * would emit a run the generated walk cannot step. Both macros come from the
+ * generated table include above, which is why this one sits after it.
+ */
+#define KDP_TEXT_MAX_BYTES (KDP_WIRE_EXT_PAYLOAD_MAX - KDP_OP_TEXT_RUN_PAYLOAD)
 
 /*
  * Gradient stop for KDP_OP_GRADIENT_LINEAR / KDP_OP_GRADIENT_RADIAL.

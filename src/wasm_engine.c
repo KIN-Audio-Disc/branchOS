@@ -133,15 +133,6 @@ static void player_text(wasm_exec_env_t execution_environment, int32_t x, int32_
                          (size_t)bytes);
 }
 
-static void player_blit(wasm_exec_env_t execution_environment, int32_t x, int32_t y, int32_t width,
-                        int32_t height, int32_t resource_id, int32_t alpha) {
-    (void)execution_environment;
-    if (width <= 0 || height <= 0) {
-        return;
-    }
-    display_service_blit(x, y, width, height, saturate_u16(resource_id), saturate_u8(alpha));
-}
-
 /*
  * Gyrfalcon v2 sketch ops (docs/GYRFALCON.md section 6), added on the P2
  * WASM surface. Each import routes to the matching display_service op, which
@@ -475,7 +466,6 @@ static NativeSymbol g_player_symbols[] = {
     {"fill_rect", (void *)player_fill_rect, "(iiiii)", NULL},
     {"circle", (void *)player_circle, "(iiii)", NULL},
     {"text", (void *)player_text, "(iiiii*~)", NULL},
-    {"blit", (void *)player_blit, "(iiiiii)", NULL},
     {"resource_register", (void *)player_resource_register, "(iiii*)", NULL},
     {"log_i32", (void *)player_log_i32, "(i)", NULL},
     /* Gyrfalcon v2 sketch ops (docs/GYRFALCON.md section 6). Pointer params

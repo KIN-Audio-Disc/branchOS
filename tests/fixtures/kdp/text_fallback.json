@@ -16,7 +16,7 @@
     97,
     110,
     115,
-    6,
+    204,
     12,
     0,
     200,
@@ -24,6 +24,10 @@
     0,
     24,
     255,
+    255,
+    0,
+    0,
+    0,
     255,
     7,
     75,
@@ -33,9 +37,11 @@
     226,
     153,
     171,
-    0
+    0,
+    134,
+    182
   ],
-  "decoded_payload_length": 33,
+  "decoded_payload_length": 39,
   "ops": [
     {
       "op": "FONT_FACE",
@@ -50,15 +56,18 @@
       }
     },
     {
-      "op": "TEXT",
-      "name": "0x06",
-      "opcode": 6,
+      "op": "TEXT_RUN",
+      "name": "0xcc",
+      "opcode": 204,
       "fields": {
         "x": 12,
         "y": 200,
         "font": 0,
         "size": 24,
         "colour": 65535,
+        "angle": 0,
+        "align": 0,
+        "slot": 255,
         "bytes": 7,
         "text": "KIN \\xe2\\x99\\xab"
       }

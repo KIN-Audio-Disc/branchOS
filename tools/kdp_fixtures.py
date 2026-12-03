@@ -14,9 +14,9 @@ Output (all under tests/fixtures/kdp/):
   <name>.dump           canonical text dump from the C reference walk
   <name>.json           the same dump as a machine-readable oracle
 
-The .dump files are the single source of truth; tests/test_kdp_fixtures.c
-compares its own walk against them, and the .json files are derived from
-them so every client shares one oracle.
+The .dump files are the single source of truth: a client port compares its own
+walk against them, and the .json files are derived from them so every client
+shares one oracle (tools/kdp_replay.py is that comparison for the desktop).
 """
 
 import json
