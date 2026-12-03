@@ -978,7 +978,14 @@ target_include_directories(test_creative_as PRIVATE
     "${PROJECT_ROOT}/third_party/leafos/include"
 )
 target_link_libraries(test_creative_as PRIVATE leafos_core host_wamr)
-kin_host_test(creative_as test_creative_as kdp)
+# Registered under the TARGET's name, unusually for this file: this is the one
+# known-red host test (the pinned creative wasm is a wire-v2 module and emits a
+# retired KDP opcode), so the software gate excludes it by name with
+# `ctest -E test_creative_as`. A name that differed from the target's made that
+# exclusion match nothing, which turned the exclusion into a silent no-op and
+# the gate red for a reason nobody intended. The test still runs when selected
+# (`ctest -R '^test_creative_as$'`), and `make ci` still runs it deliberately.
+kin_host_test(test_creative_as test_creative_as kdp)
 
 add_test(NAME creative_as_artifacts
          COMMAND python3 "${PROJECT_ROOT}/tests/test_creative_as_artifacts.py")
