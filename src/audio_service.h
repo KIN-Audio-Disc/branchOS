@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "aic3204_i2c.h"
+#include "audio_dsp.h"
 #include "i2s_out.h"
 #include "native_mailbox.h"
 
@@ -96,6 +97,9 @@ typedef struct {
     const aic3204_i2c_hal_t *codec_i2c;
     bool codec_initialised;
     bool started;
+    /* Preset applied by output_init through aic3204_eq_apply_preset(). The
+     * authority is src/audio_dsp.c; no register bytes are duplicated here. */
+    audio_dsp_preset_id_t eq_preset;
 } aic3204_output_ctx_t;
 
 typedef struct {
@@ -132,7 +136,14 @@ void audio_service_bind_aic3204_output(audio_service_t *service,
 audio_service_status_t audio_service_attach_i2s_output(audio_service_t *service, i2s_out_t *ring,
                                                        const aic3204_i2c_hal_t *codec_i2c);
 
-/* Bring the bound output path up (codec sequence, then the I2S ring). */
+/* Choose the EQ preset the next output_init() writes to the codec. Flat is
+ * the default; an invalid id is refused without changing the choice or
+ * touching the bus. Applying the registers themselves happens in start. */
+audio_service_status_t audio_service_set_output_eq_preset(audio_service_t *service,
+                                                          audio_dsp_preset_id_t preset);
+
+/* Bring the bound output path up (codec sequence, EQ frames, then the I2S
+ * ring). */
 audio_service_status_t audio_service_start_output(audio_service_t *service);
 
 void audio_service_process_native_event(audio_service_t *service, const native_event_t *event);

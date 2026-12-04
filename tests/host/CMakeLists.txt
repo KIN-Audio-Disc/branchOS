@@ -152,11 +152,19 @@ target_include_directories(test_aic3204_regs PRIVATE "${PROJECT_ROOT}/src")
 add_executable(test_i2s_ring
     "${PROJECT_ROOT}/src/i2s_out.c"
     "${PROJECT_ROOT}/src/aic3204_i2c.c"
+    # audio_service's output init applies the EQ authority through the codec
+    # vtable, so these four travel with it here as they do in the image.
+    "${PROJECT_ROOT}/src/aic3204_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/src/audio_dsp.c"
+    "${PROJECT_ROOT}/src/audio_eq.c"
     "${PROJECT_ROOT}/src/audio_service.c"
     "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
     "${PROJECT_ROOT}/tests/host/test_i2s_ring.c"
 )
 target_include_directories(test_i2s_ring PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_i2s_ring PRIVATE m)
 
 add_executable(test_catalog_mount
     "${PROJECT_ROOT}/src/catalog_mount.c"
@@ -217,6 +225,18 @@ add_executable(test_ble_recovery
     "${PROJECT_ROOT}/tests/test_ble_recovery.c"
 )
 target_include_directories(test_ble_recovery PRIVATE "${PROJECT_ROOT}/src")
+# SR1120 fake-SPI framing (docs/SR1120.md): the same driver source a board
+# would bind through an injected SPI interface, driven here by a transaction
+# fake. No hardware, RF, FIFO-depth, throughput or ranging claims are tested.
+add_executable(test_sr1120_fake_spi
+    "${PROJECT_ROOT}/src/sr1120.c"
+    "${PROJECT_ROOT}/tests/host/fakes/sr1120_spi_fake.c"
+    "${PROJECT_ROOT}/tests/host/test_sr1120_fake_spi.c"
+)
+target_include_directories(test_sr1120_fake_spi PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/fakes"
+)
 add_executable(test_id3
     "${PROJECT_ROOT}/src/id3.c"
     "${PROJECT_ROOT}/tests/test_id3.c"
@@ -366,6 +386,24 @@ add_executable(test_audio_dsp
 target_include_directories(test_audio_dsp PRIVATE "${PROJECT_ROOT}/src")
 # aic3204_peq.c / aic3204_djm_eq.c use libm (pow/sin/cos/log10/lround).
 target_link_libraries(test_audio_dsp PRIVATE m)
+
+# Preset -> AIC3204 register frames, replayed through a recording fake I2C.
+# audio_service is linked too: one test must show the live path calls the
+# bridge while the AUDA1777 binding stays registered.
+add_executable(test_audio_eq_wiring
+    "${PROJECT_ROOT}/src/audio_eq.c"
+    "${PROJECT_ROOT}/src/audio_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_dsp.c"
+    "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/src/audio_service.c"
+    "${PROJECT_ROOT}/src/aic3204_i2c.c"
+    "${PROJECT_ROOT}/src/i2s_out.c"
+    "${PROJECT_ROOT}/src/native_mailbox.c"
+    "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
+    "${PROJECT_ROOT}/tests/host/test_audio_eq_wiring.c"
+)
+target_include_directories(test_audio_eq_wiring PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_audio_eq_wiring PRIVATE m)
 add_executable(test_audio_pipeline
     "${PROJECT_ROOT}/src/audio_service.c"
     # audio_service.c is this line's (the AUDIO port's): its built-in output
@@ -374,6 +412,8 @@ add_executable(test_audio_pipeline
     "${PROJECT_ROOT}/src/aic3204_i2c.c"
     "${PROJECT_ROOT}/src/aic3204_dsp.c"
     "${PROJECT_ROOT}/src/aic3204_peq.c"
+    "${PROJECT_ROOT}/src/audio_dsp.c"
+    "${PROJECT_ROOT}/src/audio_eq.c"
     "${PROJECT_ROOT}/src/aic3204_djm_eq.c"
     "${PROJECT_ROOT}/src/native_mailbox.c"
     "${PROJECT_ROOT}/tests/host/stubs/aic3204_dac_stub.c"
@@ -748,6 +788,7 @@ set(HOST_TEST_TARGETS
     test_panic_replay
     test_bond_store_format
     test_bond_store_host
+    test_sr1120_fake_spi
     test_native_mailbox
     test_library_manager
     test_kdp_encoder
@@ -878,6 +919,7 @@ kin_host_test(rtt_ring test_rtt_ring core)
 kin_host_test(rtt_unblock test_rtt_unblock core)
 kin_host_test(bond_store_format test_bond_store_format core)
 kin_host_test(bond_store_host test_bond_store_host core)
+kin_host_test(sr1120_fake_spi test_sr1120_fake_spi core)
 kin_host_test(native_mailbox test_native_mailbox core)
 kin_host_test(library_manager test_library_manager core)
 kin_host_test(kdp_encoder test_kdp_encoder kdp)
@@ -923,6 +965,7 @@ kin_host_test(cdc_protocol test_cdc_protocol core)
 # tests/run_suite.sh's "every registered test carries a category label" rule
 # holds for them too.
 kin_host_test(aic3204_regs test_aic3204_regs audio)
+kin_host_test(audio_eq_wiring test_audio_eq_wiring audio)
 kin_host_test(i2s_ring test_i2s_ring audio)
 kin_host_test(catalog_mount test_catalog_mount core)
 kin_host_test(wsf_timer test_wsf_timer ble)

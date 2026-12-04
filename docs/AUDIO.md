@@ -14,6 +14,7 @@ signal that enters the ring is whatever the application writes.
 | I2S0 clock plan and register words | [`src/i2s_out.c`](../src/i2s_out.c) | `tests/host/test_i2s_ring.c` |
 | Frame ring, half/full events, underruns | [`src/i2s_out.c`](../src/i2s_out.c) | `tests/host/test_i2s_ring.c` |
 | Backend binding and readiness | [`src/audio_service.c`](../src/audio_service.c) | `tests/host/test_i2s_ring.c` |
+| Preset → AIC3204 register bridge | [`src/audio_eq.c`](../src/audio_eq.c) | `tests/host/test_audio_eq_wiring.c` |
 
 ## Codec
 
@@ -51,8 +52,10 @@ exactly enough for PRB_P11 (six biquads plus a first-order IIR), and
 `5 * 50 / 32 = 7` is not. At 46 875 Hz the class-8 path is still available —
 `aic3204_plan_dividers(12 MHz, 46 875)` returns NDAC 1 / MDAC 4 / DOSR 64 and
 PRB_P11 (`tests/host/test_aic3204_regs.c`, `test_v1_rate_would_have_kept_class_eight`).
-Choosing 48 kHz therefore means choosing PRB_P1. If the EQ paths are wanted
-back, that is a deliberate trade to make later, not an accident to fix here.
+Choosing 48 kHz therefore means choosing PRB_P1. The live EQ bridge reaffirms
+that P1 value and writes coefficient frames; it does not select P11 and makes
+no claim that the six-biquad block is running. Re-enabling P11 remains a
+separate clock/PRB decision, not an accident to fix here.
 
 The divider search itself is `aic3204_plan_dividers()`
 (`src/aic3204_i2c.c:231-310`): it enumerates NDAC 1..8, MDAC 1..16, keeps only
@@ -250,6 +253,48 @@ if it fails, the ring is never started and readiness stays false. The host test
 proves false before bind, false after bind but before start, true after a
 successful start, false again after stop, and false when the codec NAKs.
 
+## Live EQ wiring
+
+The live path now applies an EQ register image between the cold-start sequence
+and the I2S ring start. There is still **one** preset authority: the
+flat/warm/bright curves in `src/audio_dsp.c`, re-derived through
+`aic3204_peq_build()`. `src/audio_eq.c` only packs that plan into codec frames;
+it adds no curve, band or gain of its own.
+
+The call chain is:
+
+```
+audio_service_set_output_eq_preset(service, id)   # default: FLAT
+  -> audio_service_start_output()
+     -> output_init()
+        -> aic3204_i2c_init()          # cold start (P0R3C = PRB_P1)
+        -> aic3204_eq_apply_preset()   # EQ frames
+        -> i2s_out_start()
+```
+
+`aic3204_eq_apply_preset()` validates the id and the vtable before the first
+bus call, so an unknown id leaves no partial image. It then emits 183 register
+steps: one P0R3C write reaffirming the cold-start P1, six stereo biquads × five
+Q23 coefficients × three bytes into coefficient buffer A, and the two makeup
+gain registers P0R41/R42. Buffer A and the page cache start from a known state
+on every call; there is no adaptive-buffer toggle, so re-applying the same id
+is byte-identical. With the page selects the wire log is 188 writes for each
+apply. No PRB or clock value changes here: the resource-class trade above stays
+where it is.
+
+This is **register-level proof only**. The tests replay the frames through a
+recording `aic3204_i2c_hal_t` fake; they do not flash hardware, run the DSP, or
+claim anything about audible sound. The host test also binds the AUDA1777
+backend and checks its vtable survives: the other codec family is intentionally
+still registered, not removed or disabled.
+
+The ARM build compiles these sources into the image target, but no device I2C
+HAL binds the output backend yet (`config/image-symbols.json` records
+`aic3204_i2c_init` as absent), so `--gc-sections` currently drops the EQ
+functions from the final ELF. That pre-existing gap is unchanged here: the
+wiring is real in `audio_service.c` and host-proven, not a claim about a
+running board.
+
 ## Not proven without hardware
 
 This stage is host-proven, not hardware-proven. The following are explicitly
@@ -290,8 +335,12 @@ open, and none of them are asserted anywhere in the code or tests:
 ## Gate
 
 ```
-cd AP510DL_TEMPLATE && cmake --preset host-debug && \
-  cmake --build --preset host-debug && ctest --preset host-debug
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE && make check-pins
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE && make test-c
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE && make build-debug
 ```
 
-11 tests, including `aic3204_regs` and `i2s_ring`.
+`make test-c` is the host suite (including `aic3204_regs`, `audio_eq_wiring`
+and `i2s_ring`); `make build-debug` configures and builds the `gcc-debug` image
+target so the EQ bridge sources compile with the firmware, not just the host.
+No flashing target is part of this gate.

@@ -3,6 +3,8 @@
 
 #include <string.h>
 
+#include "audio_eq.h"
+
 /* ─── built-in AIC3204 + I2S0 output backend ──────────────────────────────
  *
  * This is the backend that actually binds on this board: it owns no state of
@@ -22,6 +24,12 @@ static audio_service_status_t output_init(void *context) {
     ctx->started = false;
 
     if (aic3204_i2c_init(ctx->codec_i2c, NULL) != AIC3204_OK) {
+        return AUDIO_SERVICE_BACKEND_ERROR;
+    }
+    /* The live path applies the authority's preset after cold start and before
+     * the ring moves. Both codec register phases must succeed before the path
+     * can report itself ready. */
+    if (aic3204_eq_apply_preset(ctx->codec_i2c, ctx->eq_preset, NULL) != AIC3204_OK) {
         return AUDIO_SERVICE_BACKEND_ERROR;
     }
     ctx->codec_initialised = true;
@@ -130,6 +138,15 @@ audio_service_status_t audio_service_attach_i2s_output(audio_service_t *service,
     backend.ready = output_ready;
     backend.context = &service->output_ctx;
     audio_service_bind_aic3204_output(service, &backend);
+    return AUDIO_SERVICE_OK;
+}
+
+audio_service_status_t audio_service_set_output_eq_preset(audio_service_t *service,
+                                                          audio_dsp_preset_id_t preset) {
+    if (service == NULL || preset >= AUDIO_DSP_PRESET_COUNT) {
+        return AUDIO_SERVICE_BAD_ARGUMENT;
+    }
+    service->output_ctx.eq_preset = preset;
     return AUDIO_SERVICE_OK;
 }
 

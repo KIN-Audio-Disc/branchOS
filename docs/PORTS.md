@@ -194,16 +194,23 @@ future work, not a binding that can be described as present.
 board's I2C driver and calls `aic3204_i2c_init`; `AIC3204_MCLK_HZ` (12 MHz,
 `src/aic3204_i2c.h:45`) is the same clock §4's register words program on
 `I2S0_MCLK_OUT`, and the codec's DAC modulator limits (`:52-53`) are what the
-divider plan is searched against. That shared clock is the whole coupling
-between §4 and §5, and it is a constant on both sides rather than a negotiated
-value.
+divider plan is searched against. The live output init then calls
+`aic3204_eq_apply_preset()` (`src/audio_eq.c`) with the id chosen by
+`audio_service_set_output_eq_preset()`: one authority (`src/audio_dsp.c`) and
+one register-frame builder, no second EQ curve. That shared clock is still the
+whole coupling between §4 and §5, and it is a constant on both sides rather
+than a negotiated value.
 
 **Proven by.** `aic3204_regs` (`tests/host/test_aic3204_regs.c` — the sequence
 replayed in order against a fake I2C, decoded into a register file, the divider
 tables checked against the arithmetic, a failed write stopping the sequence,
 unreachable rates reported not hidden), `audio_dsp`
 (`tests/test_audio_dsp.c` — PEQ/DJM coefficient builders), `audio_pipeline`
-(`tests/test_audio_pipeline.c` — the codec as the service's output backend).
+(`tests/test_audio_pipeline.c` — the codec as the service's output backend),
+`audio_eq_wiring` (`tests/host/test_audio_eq_wiring.c` — known preset frames,
+unknown id with zero writes, byte-identical re-apply, live init emitting the
+same frames with the AUDA1777 backend still bound). Register-level proof only:
+no hardware or audible claim.
 
 ## 6. `ble_mini_host` — the transport (KDP mirror + input uplink)
 

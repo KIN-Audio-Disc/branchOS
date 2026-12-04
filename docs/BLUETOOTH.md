@@ -1,7 +1,14 @@
 # Bluetooth LE
 
 This template contains a complete bare-metal BLE peripheral path for the
-Apollo510D Lite:
+Apollo510D Lite. miniBLE is the shipping host; `make build-ble`, `flash-ble`,
+`ble-hil-test` and `size-ble` all use that bare-metal image (the Cordio tree is
+preserved but is not the shipping target).
+
+The SR1120 LE-UWB radio is a separate driver/protocol slice, not this BLE
+controller path. Its fake-SPI host test covers framing only — see
+[SR1120.md](SR1120.md) for what is proven and what the contradictory datasheet
+leaves unverified (no range, throughput or ranging claims).
 
 ```text
 application GATT service

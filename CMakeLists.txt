@@ -522,6 +522,15 @@ if(AP510_ENABLE_BLE)
 else()
     target_sources(ap510dl_template PRIVATE
         src/aic3204_i2c.c
+        # The EQ authority and its one register bridge are sources of the live
+        # image target: output_init() applies the chosen preset between cold
+        # start and I2S start. Until a device I2C HAL binds that backend,
+        # --gc-sections can still drop these functions from the final ELF.
+        # aic3204.c stays a separate owner-gated hardware driver.
+        src/aic3204_dsp.c
+        src/aic3204_peq.c
+        src/audio_dsp.c
+        src/audio_eq.c
         src/audio_service.c
         src/creative_runtime.c
         src/default_sketch.c

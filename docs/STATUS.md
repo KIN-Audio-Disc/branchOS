@@ -73,6 +73,7 @@ Trained weights and WER baseline are pending.
 | MP3 decode + output | **DONE** | `dr_mp3` decoder in `audio_player.c`; integer Q8 dB volume ramp, F32→S16 output to codec backend |
 | Tape-start effect | **DONE** | `tape_start.c` — linear NCO divider ramp from 5× to 1× over 800 ms, 16 steps, integer-only |
 | EQ preset system | **DONE** | `audio_dsp.c` — flat/warm/bright presets + advanced 6-band mode; all converge on `aic3204_peq_build()` |
+| EQ live-path bridge | **DONE (register-level)** | `audio_eq.c` — the chosen preset's frames are applied by `output_init()` between codec cold start and I2S start; host-proven by `audio_eq_wiring`, no audible claim |
 | EQ coefficient math | **DONE** | `aic3204_dsp.c`, `aic3204_peq.c`, `aic3204_djm_eq.c` — ported from FIRMWARE_0, pure math, host-tested |
 | **DSP chain** (FIR, limiter, mixer) | **PENDING** | EQ is live; FIR, dynamics, mixing not yet in the signal chain |
 | GPU-accelerated FFT visualization | **PENDING** | Display service exists, no audio viz |
