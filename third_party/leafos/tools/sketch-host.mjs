@@ -3,7 +3,12 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in twenty-three.
+ * then asserts that the shipped guest's set is the checked-in twenty-six:
+ * twenty-three legacy `leafos` doors plus three `albatross` doors used by
+ * the PLAYING page (duration, position and the play/pause toggle). The second
+ * module is deliberate: those doors need a host
+ * that bound noctilio's authority and are not part of the 81-door `leafos`
+ * handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -56,7 +61,9 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  *                         so what a mirror consumer reads is what was run.
  * The transport READS left earlier, for the same reason as this change: they
  * come from the record, which the core rebuilds in every tick, so a sketch has
- * ONE answer to each fact. */
+ * ONE answer to each fact. The three Albatross doors are the exception:
+ * they name the host's projection directly, in their own import module.
+ */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_background', 'lk_wasm_circle_d',
   'lk_wasm_fill', 'lk_wasm_image_scaled', 'lk_wasm_liked_toggle',
@@ -65,8 +72,21 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_stroke',
-  'lk_wasm_text_p5', 'lk_wasm_toggle_play'
-].map((name) => `${API.module}.${name}`).sort());
+  'lk_wasm_text_p5', 'lk_wasm_toggle_play',
+  'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
+  'albatross.alb_as_toggle'
+].map((name) => name.startsWith('albatross.') ? name : `${API.module}.${name}`).sort());
+export const ALBATROSS_SHIPPED_IMPORTS = Object.freeze(
+  EXPECTED_SHIPPED_IMPORTS.filter((name) => name.startsWith('albatross.')).sort());
+/* An unbound host still answers the three doors honestly: UNKNOWN duration,
+ * a zero position the page refuses as a pair, and the named control refusal
+ * (-1) instead of inventing a flip. A host that bound the authority supplies
+ * its own map. */
+export const UNBOUND_ALBATROSS = Object.freeze({
+  alb_as_media_duration: () => -1,
+  alb_as_media_position: () => 0,
+  alb_as_toggle: () => -1
+});
 export const EXPECTED_IMPORTS = EXPECTED_SHIPPED_IMPORTS;
 export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
 
@@ -135,7 +155,7 @@ export function importNames(module) {
  * with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the expected 23 sketch verbs');
+    'the shipped AS module must import exactly the 23 sketch doors and the 3 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -156,10 +176,15 @@ function openCaptureStream(core, door) {
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
- * `expected` defaults to the shipped twenty-three; pass a different list for a
- * deliberately narrower probe. `crossings` counts every host call, so the
- * bench reports the real crossing count instead of guessing from source text. */
-export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_SHIPPED_IMPORTS) {
+ * `expected` defaults to the shipped twenty-six; pass a different list for a
+ * deliberately narrower probe. `extraImports.albatross` binds the host's
+ * authority for a caller test; without it the doors answer UNKNOWN and the
+ * control door returns the named refusal. `crossings`
+ * counts every host call, so the bench reports the real crossing count instead
+ * of guessing from source text. */
+export async function instantiateSketch(moduleOrPath, core,
+                                        expected = EXPECTED_SHIPPED_IMPORTS,
+                                        extraImports = {}) {
   const module = typeof moduleOrPath === 'string'
     ? new WebAssembly.Module(readFileSync(moduleOrPath))
     : moduleOrPath;
@@ -183,7 +208,7 @@ export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_
     .map((entry) => [entry.export, entry]));
 
   for (const i of discovered) {
-    assert.equal(i.module, API.module, `unexpected import module ${i.module}`);
+    if (i.module !== API.module) continue;
     assert.equal(Object.hasOwn(host, i.name), false, `duplicate import ${i.name}`);
     const entry = mapped.get(i.name);
     assert.ok(entry, `no sketch-api.json mapping for ${i.module}.${i.name}`);
@@ -295,7 +320,26 @@ export async function instantiateSketch(moduleOrPath, core, expected = EXPECTED_
     }
   }
 
-  const instance = await WebAssembly.instantiate(module, { [API.module]: host });
+  /* The second namespace is only for the deliberate Albatross doors. Its
+   * names come from the module's own imports, never from the mapping table, so
+   * a guest that imports an unlisted door fails here instead of binding a stub. */
+  const albatross = {};
+  const supplied = extraImports.albatross ?? UNBOUND_ALBATROSS;
+  for (const i of discovered) {
+    if (i.module !== 'albatross') continue;
+    const name = `albatross.${i.name}`;
+    assert.ok(ALBATROSS_SHIPPED_IMPORTS.includes(name),
+      `no shipped Albatross door named ${name}`);
+    const fn = supplied[i.name];
+    assert.equal(typeof fn, 'function', `${name}: no host binding`);
+    albatross[i.name] = (...args) => {
+      count(i.name);
+      return fn(...args);
+    };
+  }
+
+  const instance = await WebAssembly.instantiate(module,
+    { [API.module]: host, albatross });
   guest = instance.exports;
   assert.equal(typeof guest.memory, 'object', 'the guest has no linear memory');
   return { module, exports: guest, imports, crossings, host };

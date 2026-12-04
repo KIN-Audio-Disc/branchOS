@@ -1,0 +1,55 @@
+# The 26-door leafOS guest on this device
+
+The default UI instantiates a GUEST beside a native leafOS core. The guest does
+not emit a frame for the host to replay: it calls doors into the caller's core.
+The pinned module is built from the clean committed leafOS tree
+`2b46d7d7cf3fbaef915f7f4e7c9b2b409ed5cab2` (untagged, one commit past
+`v0.29.0`) by leafOS's own `scripts/build-creative-guest.mjs`; its pin is
+derived by that tree's `scripts/gen-guest-pin.mjs`. Nothing here hand-writes the
+module or its manifest.
+
+## What the module imports
+
+`assets/creative/leafos-adopt.pin.json` names **26** function imports, and the
+host test reads WAMR's own import table to assert the same split:
+
+| module | count | what it is |
+| --- | --- | --- |
+| `leafos` | 23 | the 23 legacy sketch doors, bound to the caller's core by `lk_wasm_attach()` |
+| `albatross` | 3 | `alb_as_media_duration`, `alb_as_media_position`, `alb_as_toggle` |
+
+There is no third import module. The `leafos` table in
+`src/generated/leafos_symbols.c` stays at 81 doors (76 core + 5 host helpers);
+the three Albatross doors are in their own generated table,
+`src/generated/albatross_symbols.c`, and do not move `LK_WASM_ABI` (65617).
+`tools/check_generated.py --write` derives both tables and the C byte array from
+the pinned module; `tools/check_pins.py --write --only leafos` regenerates
+`third_party/PINS.json`.
+
+## What is bound, and what is honest refusal
+
+`src/creative_guest.c` registers both tables with WAMR before instantiation and
+refuses any other module or any fourth name by name. This firmware image does
+**not** compile noctilio's transport or an Albatross projection, so the three
+host answers are the authority's own sentinels, not device playback:
+
+| door | answer | meaning |
+| --- | --- | --- |
+| `alb_as_media_duration` | `-1` | NOCTILIO UNKNOWN milliseconds: the page shows `--:--` / falls back |
+| `alb_as_media_position` | `0` | not a measured position; the guest refuses it as a pair with UNKNOWN |
+| `alb_as_toggle` | `-1` | `NO_AUTHORITY`: no transport exists here to flip |
+
+The two time reads are the signed-seconds projection leafOS's
+`tools/sketch-host.mjs` uses for an unbound host; the control door's `-1` is
+named, never `0` (paused) or `1` (playing). Binding a real transport later
+replaces these three C functions and leaves the generated tables and the guest
+bytes alone.
+
+Everything else stays as before: the caller ticks the core first, the guest
+presents on even ticks, and the host closes the frame bracket after the guest.
+Text metrics and the reference atlas are still absent, so the five refused
+`lk_wasm_*` doors remain refused by name.
+
+Verified 2026-12-04 with `make check-pins`, `make test-c` (the `creative_guest`
+test instantiates the 26-door module and asserts the exact 23/3 split and all
+three names) and `make build-debug`.

@@ -335,6 +335,7 @@ console.log(`  module   ${outPath}`);
 console.log(`  bytes    ${bytes.length} (${(bytes.length / 1024).toFixed(1)} KiB, ${Math.ceil(bytes.length / PAGE_BYTES)} wasm page(s) of CODE+DATA)`);
 console.log(`  sha256   ${sha256}`);
 console.log(`  memory   ${memory.min}/${memory.max} page(s) = ${memory.min * PAGE_BYTES} B, FIXED: min == max, memory.grow is illegal`);
-console.log(`  imports  ${imports.length} (the door table — tools/sketch-api.json)`);
+console.log(`  imports  ${imports.length} (${imports.filter((i) => i.module === 'leafos').length} door-table doors + ` +
+            `${imports.filter((i) => i.module === 'albatross').length} Albatross doors)`);
 console.log(`  exports  ${exports.length}`);
 console.log(`build-creative-guest: OK — ${outPath} is ${bytes.length} B / sha256 ${sha256}`);

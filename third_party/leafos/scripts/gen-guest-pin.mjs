@@ -133,10 +133,22 @@ export function derive(root, tag, { wasmPath = join(root, GUEST_WASM_REL) } = {}
 	if (imports.length === 0) {
 		throw new Error(`${GUEST_WASM_REL} imports nothing — the door set IS the contract, so an empty list is a failure`);
 	}
-	const stray = WebAssembly.Module.imports(module).filter((entry) => entry.module !== api.module);
+	/* The shipped PLAYING page deliberately calls the three host-projection
+	 * doors (two reads and the transport toggle) in their own module. They are
+	 * NOT in the 81-door leafos handshake
+	 * table, so they are the named exception to the one-module rule; every
+	 * other foreign module is still a host shim the device does not have. */
+	const ALBATROSS_MODULE = 'albatross';
+	const ALBATROSS_GUEST_IMPORTS = [
+		'alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle'
+	];
+	const stray = WebAssembly.Module.imports(module).filter((entry) =>
+		entry.module !== api.module &&
+		!(entry.module === ALBATROSS_MODULE && ALBATROSS_GUEST_IMPORTS.includes(entry.name)));
 	if (stray.length > 0) {
 		throw new Error(
-			`${GUEST_WASM_REL} imports from ${stray.map((entry) => entry.module).join(', ')}, not ${api.module}: ` +
+			`${GUEST_WASM_REL} imports from ${stray.map((entry) => `${entry.module}.${entry.name}`).join(', ')}, not ${api.module} ` +
+			`(the only named exception is ${ALBATROSS_MODULE}.${ALBATROSS_GUEST_IMPORTS.join(', ' + ALBATROSS_MODULE + '.')}): ` +
 			'a module import is a host shim the device does not have'
 		);
 	}

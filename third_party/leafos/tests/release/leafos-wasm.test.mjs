@@ -78,12 +78,17 @@ function wasmStats(wasm) {
 
 // ── The segment replayed below, and where its bytes come from ─────────────
 // tests/fixtures/as-wire-emit.golden.json is a committed capture of the AS
-// front-end stream taken while the guest still owned a wire writer. That writer
-// and the row that pinned the golden against it are GONE (afb4bcb): the guest
-// calls doors now, so nothing in this tree can re-derive these bytes. The file
-// stays as a frozen replay corpus — it carries real draws (clear, fill_rect,
-// circle, polygon, text_run), so a replay that paints nothing is a finding —
-// and this row is the only thing that still reads it.
+// front-end stream taken while the guest still owned a wire writer. That writer,
+// its generator, its byte-oracle test and the row that pinned the golden against
+// it are GONE (afb4bcb, f9b79b5): the guest calls doors now, so nothing in this
+// tree can re-derive these bytes. The file stays as a FROZEN replay corpus —
+// 32 opcodes in `writer`, 28 in `graphics`, including real draws (clear,
+// fill_rect, circle, polygon, text_run), so a replay that paints nothing is a
+// finding — and this is the only lane that replays it. The host row
+// tests/leafos-as-wire-golden.test.mjs pins the corpus against the pinned op
+// table. Ten table opcodes (0x09, 0x0a, 0x0b, 0x40-0x44, 0xc0, 0xc1) are absent:
+// no live AS writer can add them, so the old "11-opcode AS_WRITER_GAP" sweep
+// claim named a gate that was deleted with that writer, not a live gap.
 const GOLDEN = join(root, 'tests', 'fixtures', 'as-wire-emit.golden.json');
 // KDP v4 header: version, frame_seq, chunk index, chunk count, flags, reserved.
 const HEADER_BYTES = 6;

@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * creative_guest.c — the v4 creative GUEST (leafos v0.29.0) instantiated under
+ * creative_guest.c — the v4 creative GUEST (leafos 2b46d7d) instantiated under
  * WAMR, drawing through DOORS into the caller's lk_core.
  *
- * WHAT THIS IS. The pinned adopted v4 guest module of leafos v0.29.0 imports
- * twenty-three doors from wasm module "leafos" and draws by CALLING them. No
- * byte stream is replayed here: leafos v0.29.0 exposes lk_wasm_attach(lk_core *)
- * — the doors bind to the CALLER's core, one slot, a second bind refused by
+ * WHAT THIS IS. The pinned adopted v4 guest module of the committed leafOS tree
+ * imports twenty-three doors from wasm module "leafos" and draws by CALLING
+ * them. No byte stream is replayed here: leafos exposes lk_wasm_attach(lk_core
+ * *) — the doors bind to the CALLER's core, one slot, a second bind refused by
  * name — and lk_wasm_abi(), the handshake number the guest answers from abi().
+ * The same module imports three more doors from module "albatross" (two time
+ * reads and one play/pause flip); this image has no noctilio transport, so
+ * those three answer with the authority's own UNKNOWN/NO_AUTHORITY sentinels.
  * Since E6 this file IS the default UI's renderer (src/ui_source_as.c); the v2
  * module and its replay bridge are gone.
  *
@@ -210,6 +213,27 @@ static void set_abi_refusal(creative_guest_t *guest, uint32_t guest_abi, uint32_
 }
 
 /*
+ * THE THREE ALBATROSS DOORS, answered without a transport.
+ *
+ * noctilio's wire says -1 is UNKNOWN milliseconds and the control door's -1
+ * is NO_AUTHORITY. leafOS has no UNKNOWN POSITION, so a zero here is NOT a
+ * timestamp: the guest pairs it with the UNKNOWN duration and falls back to
+ * the core's own picture. None of these functions claims that a device track
+ * is playing, and none touches the core's transport state.
+ */
+int32_t alb_as_media_duration(void) {
+    return ALB_UNKNOWN_MS;
+}
+
+int32_t alb_as_media_position(void) {
+    return ALB_UNKNOWN_POSITION;
+}
+
+int32_t alb_as_toggle(void) {
+    return ALB_NO_AUTHORITY;
+}
+
+/*
  * Start WAMR and register the door table, ONCE.
  *
  * wasm_runtime_full_init is REFCOUNTED: a second call only increments the
@@ -243,11 +267,20 @@ static bool runtime_init(void) {
     if (!g_doors_registered) {
         size_t count = 0U;
         NativeSymbol *doors = leafos_door_table(&count);
+        size_t albatross_count = 0U;
+        NativeSymbol *albatross = albatross_door_table(&albatross_count);
 
         if (doors == NULL || count == 0U) {
             return false;
         }
         if (!wasm_runtime_register_natives(leafos_door_module(), doors, (uint32_t)count)) {
+            return false;
+        }
+        if (albatross == NULL || albatross_count == 0U) {
+            return false;
+        }
+        if (!wasm_runtime_register_natives(albatross_door_module(), albatross,
+                                           (uint32_t)albatross_count)) {
             return false;
         }
         g_doors_registered = true;
@@ -296,8 +329,10 @@ static void release(creative_guest_t *guest) {
  * table, so it cannot drift from the door surface.
  *
  * An import from any module other than "leafos", or one that is not a
- * function, is refused by name too: the device binds one module and supplies
- * no env.
+ * function, is refused by name too. The ONE exception is the named trio from
+ * module "albatross", bound by src/generated/albatross_symbols.c to the
+ * honest unbound answers above. A fourth name or a second foreign module is
+ * still a refusal — there is no generic env shim on this device.
  */
 static bool imports_a_refused_door(creative_guest_t *guest, creative_guest_status_t *status) {
     int32_t count;
@@ -325,6 +360,14 @@ static bool imports_a_refused_door(creative_guest_t *guest, creative_guest_statu
             set_prefixed_refusal(guest, "IMPORT KIND ", import_type.name);
             *status = CREATIVE_GUEST_REFUSED_IMPORT;
             return true;
+        }
+        if (strcmp(module, albatross_door_module()) == 0) {
+            if (!albatross_door_named(import_type.name)) {
+                set_prefixed_refusal(guest, "ALBATROSS DOOR ", import_type.name);
+                *status = CREATIVE_GUEST_REFUSED_IMPORT;
+                return true;
+            }
+            continue;
         }
         if (strcmp(module, leafos_door_module()) != 0) {
             set_prefixed_refusal(guest, "IMPORT MODULE ", module);

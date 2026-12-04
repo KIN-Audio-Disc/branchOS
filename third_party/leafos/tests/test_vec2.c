@@ -148,7 +148,6 @@ int main(void) {
     for (i = 0; i < 64; i++) {
       lk_vec2 a;
       lk_vec2 b;
-      lk_vec2 c;
       lk_vec2 la;
       lk_vec2 lb;
       lk_vec2 lc;
@@ -159,8 +158,6 @@ int main(void) {
       a.y = lcg_q16(120);
       b.x = lcg_q16(120);
       b.y = lcg_q16(120);
-      c.x = lcg_q16(120);
-      c.y = lcg_q16(120);
       /* Small stand-ins for the linearity check: dot(a, b+c) needs |b+c| too, and
        * 170 px + 170 px would leave the domain. 40 px per component keeps
        * |a|*|b+c| at 6400 px^2, a factor of 200 inside the ceiling. */

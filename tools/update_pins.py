@@ -175,7 +175,11 @@ def regenerate(source):
 
 def main():
     parser = argparse.ArgumentParser(description="Re-pin the template's vendored leafos")
-    parser.add_argument("--leafos-tag", required=True, help="leafos tag (e.g., v0.12.26)")
+    parser.add_argument("--leafos-tag", help="leafos release tag (e.g., v0.12.26)")
+    parser.add_argument(
+        "--leafos-commit",
+        help="explicit leafos commit for an untagged tree; re-vendors bytes without a release tag",
+    )
     parser.add_argument(
         "--leafos-source",
         required=True,
@@ -183,31 +187,44 @@ def main():
         "because every repository here is private)",
     )
     args = parser.parse_args()
+    if bool(args.leafos_tag) == bool(args.leafos_commit):
+        parser.error("pass exactly one of --leafos-tag or --leafos-commit")
 
     source = Path(args.leafos_source).expanduser().resolve()
     if not (source / ".git").exists():
         refuse(1, f"--leafos-source {source} is not a git checkout")
 
-    commit = resolve_tag(source, args.leafos_tag)
-    pin = published_pin(source, args.leafos_tag, commit)
+    if args.leafos_commit:
+        commit = git(source, "rev-parse", "--verify", f"{args.leafos_commit}^{{commit}}")
+        if not commit:
+            refuse(2, f"commit {args.leafos_commit} does not resolve in {source}")
+        tag = None
+        pin = {}
+        label = "untagged"
+    else:
+        commit = resolve_tag(source, args.leafos_tag)
+        pin = published_pin(source, args.leafos_tag, commit)
+        tag = args.leafos_tag
+        label = tag
 
     old_commit, old_tag = pinned_now()
     print(
         f"update_pins: {PIN_NAME} {old_tag or 'untagged'} ({str(old_commit)[:12]}) "
-        f"-> {args.leafos_tag} ({commit[:12]})"
+        f"-> {label} ({commit[:12]})"
     )
-    if old_commit == commit and old_tag == args.leafos_tag:
+    if old_commit == commit and old_tag == tag:
         print("update_pins: already pinned here; re-vendoring the bytes anyway")
-    rewrite_literal(commit, args.leafos_tag)
+    rewrite_literal(commit, tag)
     print(f"update_pins: rewrote the {PIN_NAME} Pin in {CHECK_PINS.relative_to(ROOT)}")
 
     vendor(source, commit)
     print(f"update_pins: vendored {commit[:12]} into {VENDORED.relative_to(ROOT)}")
 
     regenerate(source)
+    source_commit = pin.get("sourceCommit") or commit
     print(
-        f"update_pins: DONE — {PIN_NAME} {args.leafos_tag} at {commit[:12]}, "
-        f"pin sourceCommit {pin.get('sourceCommit', '?')[:12]}"
+        f"update_pins: DONE — {PIN_NAME} {label} at {commit[:12]}, "
+        f"pin sourceCommit {str(source_commit)[:12]}"
     )
     print("update_pins: next — make check-pins && make check-generated, then commit")
 

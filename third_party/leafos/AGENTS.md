@@ -57,10 +57,9 @@ only, never a kin-engines clone elsewhere.
 
 ## 4. Git
 
-Commits and tags are the agent's: stage explicit paths, run the gate first, and
-commit only what the gate covered. Publishing is the owner's — never `git push`,
-force-push or delete a remote ref. The git guard in `KIN-AGENTS/extensions/git/`
-blocks that half mechanically.
+Commits, tags and publishing follow `KIN-AGENTS/constraints.json` (generated view
+in `.pi/APPEND_SYSTEM.md`); this section adds no second git rule. Section numbers
+stay stable because source comments and docs cite them by number.
 
 ## 5. Evidence: cite it, or mark it OPEN
 

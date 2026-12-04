@@ -666,10 +666,18 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.module, api.module);
 	assert.equal(pin.tag, 'v0.0.0-selftest');
 	assert.equal(pin.memory.fixed, true);
-	assert.equal(pin.imports.length, 23, `the guest imports ${pin.imports.length} doors, not the shipped 23`);
+	/* 23 legacy doors + the two time doors and the control door the PLAYING
+	 * page now calls. The second module is a named, deliberate exception to the
+	 * freestanding core's door table, never a silent host shim. */
+	assert.equal(pin.imports.length, 26, `the guest imports ${pin.imports.length} doors, not the shipped 26`);
+	const leafosImports = pin.imports.filter((name) => name.startsWith(`${api.module}.`));
+	assert.equal(leafosImports.length, 23, `the legacy leafos surface moved to ${leafosImports.length} doors`);
+	assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')).sort(),
+		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
+			'albatross.alb_as_toggle'],
+		'the guest must name exactly the two time doors and the one control door');
 	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
-	for (const name of pin.imports) {
-		assert.ok(name.startsWith(`${api.module}.`), `import ${name} is not from ${api.module}`);
+	for (const name of leafosImports) {
 		assert.ok(declared.has(name.slice(api.module.length + 1)),
 			`import ${name} is not a door in tools/sketch-api.json`);
 	}

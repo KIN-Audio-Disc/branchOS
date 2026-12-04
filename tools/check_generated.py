@@ -1682,18 +1682,22 @@ def derive_vector(path):
 
 
 # ---------------------------------------------------------------------------
-# The v4 creative GUEST (leafos v0.29.0): src/generated/guest_wasm.inc and
-# src/generated/leafos_symbols.c
+# The v4 creative GUEST (leafos 2b46d7d): src/generated/guest_wasm.inc,
+# src/generated/leafos_symbols.c and src/generated/albatross_symbols.c
 #
 # The guest draws by CALLING DOORS on an adopted core; it does not emit a byte
-# stream the host replays. Two artefacts come out of ONE pinned table:
+# stream the host replays. Three artefacts come out of ONE pinned module:
 #
-#   guest_wasm.inc    the guest's bytes as C, plus the abi and the memory limits
-#                     the derivation reads out of those same bytes.
-#   leafos_symbols.c  the NativeSymbol[] WAMR binds module "leafos" with: 81
-#                     doors (76 core imports + 5 host helpers) and the refused
-#                     names. The table is the full SURFACE; the module decides
-#                     which of it it needs (the shipped guest imports 23).
+#   guest_wasm.inc        the guest's bytes as C, plus the abi and the memory
+#                         limits the derivation reads out of those same bytes.
+#   leafos_symbols.c      the NativeSymbol[] WAMR binds module "leafos" with:
+#                         81 doors (76 core imports + 5 host helpers) and the
+#                         refused names. The shipped guest imports 23 of them.
+#   albatross_symbols.c   the three host-projection doors the shipped PLAYING
+#                         page imports from module "albatross" instead: the two
+#                         signed-seconds reads and the one play/pause flip. They
+#                         stay out of the 81-door handshake table so a guest that
+#                         does not use them keeps the same ABI.
 #
 # Nothing here trusts a download. The guest bytes are checked against the pin
 # JSON's own size and sha256; the pin's abi, memory limits and import list are
@@ -1709,9 +1713,21 @@ ADOPT_WASM = CREATIVE_DIR / "leafos-adopt.wasm"
 ADOPT_PIN = CREATIVE_DIR / "leafos-adopt.pin.json"
 ADOPT_INC = REPO_ROOT / "src" / "generated" / "guest_wasm.inc"
 SYMBOLS_C = REPO_ROOT / "src" / "generated" / "leafos_symbols.c"
-# This template's own header: it declares the five host helpers the guest
-# imports, because leafos does not define them.
+ALBATROSS_SYMBOLS_C = REPO_ROOT / "src" / "generated" / "albatross_symbols.c"
+# This template's own header: it declares the five leafos host helpers and the
+# three albatross doors the guest imports, because leafos does not define them.
 CREATIVE_GUEST_H = REPO_ROOT / "src" / "creative_guest.h"
+
+# The ONLY non-leafos import module the device binds. leafos's own
+# tools/sketch-host.mjs names the same three doors as its unbound host map; the
+# generator refuses every other name and every other foreign module.
+ALBATROSS_MODULE = "albatross"
+ALBATROSS_DOORS = (
+    "alb_as_media_duration",
+    "alb_as_media_position",
+    "alb_as_toggle",
+)
+ALBATROSS_SIGNATURE = "()i"
 
 # wasm's value types in WAMR's signature letters (wasm_export.h: 'i' i32,
 # 'I' i64, 'f' f32, 'F' f64). A door argument that is none of these has no
@@ -2095,9 +2111,26 @@ def derive_guest_wasm():
         )
     by_name = {name: signature for name, signature, _kind, _result in table["doors"]}
     refused = set(table["refused"])
+    albatross_seen = []
     for module, name, signature in facts["imports"]:
+        if module == ALBATROSS_MODULE:
+            if name not in ALBATROSS_DOORS:
+                raise PinUnusable(
+                    f"guest wasm: imports {module}.{name}, which is not one of the "
+                    f"three named Albatross doors {ALBATROSS_DOORS}"
+                )
+            if signature != ALBATROSS_SIGNATURE:
+                raise PinUnusable(
+                    f"guest wasm: imports {module}.{name} as {signature}, the host "
+                    f"projection declares {ALBATROSS_SIGNATURE}"
+                )
+            albatross_seen.append(name)
+            continue
         if module != table["module"]:
-            raise PinUnusable(f"guest wasm: imports from module {module!r}, not the pin's")
+            raise PinUnusable(
+                f"guest wasm: imports from module {module!r}, not {table['module']!r} "
+                f"or the one named exception {ALBATROSS_MODULE!r}"
+            )
         if name in refused:
             raise PinUnusable(
                 f"guest wasm: imports the REFUSED door {name}; a guest that binds by "
@@ -2110,6 +2143,11 @@ def derive_guest_wasm():
                 f"guest wasm: imports {name} as {signature}, the door table declares "
                 f"{by_name[name]}"
             )
+    if sorted(albatross_seen) != sorted(ALBATROSS_DOORS):
+        raise PinUnusable(
+            f"guest wasm: Albatross imports {sorted(albatross_seen)}, the shipped "
+            f"player declares {sorted(ALBATROSS_DOORS)}"
+        )
     initial, maximum = facts["memory"]
     rows = []
     for at in range(0, len(blob), 16):
@@ -2340,6 +2378,128 @@ def derive_leafos_symbols():
     )
 
 
+def _albatross_door_facts():
+    """The three named doors, with signatures read from the pinned module."""
+    blob, _pin, facts = _adopted_guest()
+    found = [
+        (name, signature)
+        for module, name, signature in facts["imports"]
+        if module == ALBATROSS_MODULE
+    ]
+    if sorted(name for name, _signature in found) != sorted(ALBATROSS_DOORS):
+        raise PinUnusable(
+            f"guest wasm: Albatross imports {[name for name, _ in found]}, the "
+            f"host binds exactly {list(ALBATROSS_DOORS)}"
+        )
+    for name, signature in found:
+        if signature != ALBATROSS_SIGNATURE:
+            raise PinUnusable(
+                f"{name}: the pinned module imports it as {signature}, the host "
+                f"projection declares {ALBATROSS_SIGNATURE}"
+            )
+    return blob, sorted(found)
+
+
+def derive_albatross_symbols():
+    """src/generated/albatross_symbols.c: the three host-projection doors.
+
+    The shipped leafOS PLAYING page imports these from module "albatross",
+    outside the 81-door leafos handshake table. WAMR resolves them by field
+    name from their OWN module, and their signatures come from the very module
+    bytes that guest_wasm.inc carries. The answers are this device's honest
+    unbound answers (src/creative_guest.c); no noctilio transport is compiled
+    into the firmware image. A fourth name or a second foreign module fails
+    this derivation instead of silently gaining a binding.
+    """
+    blob, doors = _albatross_door_facts()
+    digest = hashlib.sha256(blob).hexdigest()
+    wrappers = []
+    rows = []
+    for name, signature in doors:
+        wrapper = f"wasm_door_{name}"
+        wrappers.extend(
+            [
+                "/* src/creative_guest.c: honest unbound answer */",
+                f"static int32_t {wrapper}(wasm_exec_env_t exec_env) {{",
+                "    (void)exec_env;",
+                f"    return {name}();",
+                "}",
+                "",
+            ]
+        )
+        rows.append(
+            f'    {{"{name}", (void *)(uintptr_t){wrapper}, "{signature}", NULL}},'
+        )
+    count = len(doors)
+    return "\n".join(
+        [
+            "/* SPDX-License-Identifier: BSD-3-Clause */",
+            "/* GENERATED from tools/check_generated.py - do not edit by hand.",
+            " *",
+            " * Provenance: assets/creative/leafos-adopt.pin.json, the adopted guest",
+            f" * of two1zero3/leafos 2b46d7d; sha256 {digest}.",
+            " * The three doors below are the guest's ONLY imports outside module",
+            ' * "leafos". Their C answers are declared in src/creative_guest.h and',
+            " * implemented there as named refusals, not as a device transport.",
+            " *",
+            " * ONE WRAPPER PER DOOR: WAMR passes exec_env first, while the signature",
+            " * string describes only the wasm parameters. The wrapper is that shift.",
+            " *",
+            " * Regenerate: python3 tools/check_generated.py --write",
+            " * Verify:     python3 tools/check_generated.py",
+            " */",
+            "#include <stdbool.h>",
+            "#include <stddef.h>",
+            "#include <stdint.h>",
+            "#include <string.h>",
+            "",
+            "#include <wasm_export.h>",
+            "",
+            '#include "creative_guest.h"',
+            "",
+            f'#define ALBATROSS_DOOR_MODULE "{ALBATROSS_MODULE}"',
+            f"#define ALBATROSS_DOOR_COUNT {count}U",
+            "",
+            *wrappers,
+            "/* One row per import, in the pin's sorted order. WAMR sorts this array. */",
+            "/*",
+            " * NOLINTBEGIN(performance-no-int-to-ptr): NativeSymbol.func_ptr is a void *",
+            " * and a function pointer reaches it through uintptr_t, because a direct",
+            " * function-to-object pointer cast is not ISO C and the device build compiles",
+            " * with -Wpedantic -Werror.",
+            " */",
+            "static NativeSymbol g_albatross_doors[ALBATROSS_DOOR_COUNT] = {",
+            *rows,
+            "};",
+            "/* NOLINTEND(performance-no-int-to-ptr) */",
+            "",
+            "NativeSymbol *albatross_door_table(size_t *count) {",
+            "    if (count != NULL) {",
+            "        *count = (size_t)ALBATROSS_DOOR_COUNT;",
+            "    }",
+            "    return g_albatross_doors;",
+            "}",
+            "",
+            "const char *albatross_door_module(void) { return ALBATROSS_DOOR_MODULE; }",
+            "",
+            "bool albatross_door_named(const char *name) {",
+            "    size_t i;",
+            "",
+            "    if (name == NULL) {",
+            "        return false;",
+            "    }",
+            "    for (i = 0U; i < (size_t)ALBATROSS_DOOR_COUNT; ++i) {",
+            "        if (strcmp(g_albatross_doors[i].symbol, name) == 0) {",
+            "            return true;",
+            "        }",
+            "    }",
+            "    return false;",
+            "}",
+            "",
+        ]
+    )
+
+
 # ---------------------------------------------------------------------------
 # Derivation table, and the local-table cross-check.
 # ---------------------------------------------------------------------------
@@ -2351,6 +2511,7 @@ def derivations():
         (VECTORS[1], lambda: derive_vector(VECTORS[1])),
         (ADOPT_INC, derive_guest_wasm),
         (SYMBOLS_C, derive_leafos_symbols),
+        (ALBATROSS_SYMBOLS_C, derive_albatross_symbols),
     ]
 
 

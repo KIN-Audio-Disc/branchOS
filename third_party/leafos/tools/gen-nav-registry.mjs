@@ -93,9 +93,13 @@ pages.forEach((p) => {
     `gen-nav: ${file} targets differ from the pinned Kestrel table`);
   assert.deepEqual(declared.gestures, ringGestures[p.id],
     `gen-nav: ${file} gestures differ from the pinned Kestrel table`);
-  const bound = declared.bindings[p.id];
-  assert.deepEqual([bound.tap, bound.hold, bound.motion], ringActions[p.id][0],
-    `gen-nav: ${file} bindings differ from the pinned Kestrel table`);
+  /* Every sector has its own fixed slots: comparing one row picked by the
+   * PAGE id let a bound sector drift past this check unnoticed. */
+  declared.ids.forEach((_sectorId, index) => {
+    const bound = declared.bindings[index];
+    assert.deepEqual([bound.tap, bound.hold, bound.motion], ringActions[p.id][index],
+      `gen-nav: ${file} sector ${index} bindings differ from the pinned Kestrel table`);
+  });
 });
 
 const classFor = (module) =>

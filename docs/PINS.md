@@ -6,7 +6,7 @@ by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.15.0`, commit `1a5eb3c99f95825049209c6c616b1c74aeebdada` | 201 | `7b1b157a24c22f1e79187e229d180438ad76808617352f30bdf28d69650a1637` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `2b46d7d7cf3fbaef915f7f4e7c9b2b409ed5cab2` (one past `v0.29.0`) | 240 | `03daf29d27e5436b196c956bd317fa384170593e8ce7f9659ddf071d3fd5ecc3` |
 | `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `dev-2026-11-27-16`, commit `4dd16874220f69153b321d5873c56fdedda2ccb4` | 445 | `a89f63a3b0d0c3b346082d6cc67da2db1ee81fd882600591539083edb4f345a0` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 
@@ -24,9 +24,19 @@ tree's `docs/KDP_V0.0.1_ADR.md` records the two wire walks. `kdp/ops/ops.json`
 is now the op-table authority and `gyrfalcon/ops/*` is a byte-identical
 compatibility mirror, which `tools/check_generated.py` reads from `kdp/ops/`.
 
-`leafos` records `kin-engines` as a submodule at `third_party/kin-engines`
-pinned to `31c188e449ef1c629e7ae0c5221562a0c99fb53c` — the same commit this
-template vendors. It also records `external/references/p5js` at
+The leafOS pin is an untagged committed tree, not a release: `2b46d7d` adds the
+shipped PLAYING page's three Albatross doors to the guest without changing the
+81-door core surface or its ABI. `tools/update_pins.py` still refuses an untagged
+commit whose own pin names another tag, so this re-vendor followed the manual
+steps below with `check_pins.py --write --only leafos`; the guest bytes and pin
+were rebuilt by leafOS's `scripts/build-creative-guest.mjs` and
+`scripts/gen-guest-pin.mjs`. See docs/GUEST_BINDING.md.
+
+`leafos` at the pinned commit records `kin-engines` as a submodule at
+`third_party/kin-engines` pinned to `f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4`
+— the same commit this template vendors (read from `git ls-tree HEAD
+third_party/kin-engines` in the source tree). It also records
+`external/references/p5js` at
 `da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised
 inside the vendored leafos tree (that would duplicate 10 MiB);
 `check_pins.py` skips gitlinks, and the two trees sit side by side instead.

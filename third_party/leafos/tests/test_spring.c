@@ -37,8 +37,8 @@ int main(void) {
   lk_spring s;
   int i;
   int32_t prev;
-  int32_t first_delta;
-  int32_t second_delta;
+  int32_t first_delta = 0;
+  int32_t second_delta = 0;
   int arrived = -1;
   int within_1px = -1;
   int overshot = 0;

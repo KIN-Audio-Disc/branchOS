@@ -32,6 +32,20 @@
 
 ### Changed
 
+- **The adopted leafOS guest moves to the 26-door committed tree `2b46d7d`.**
+  `third_party/leafos/` is re-vendored from the untagged commit one past
+  `v0.29.0`; the guest bytes and pin are rebuilt by leafOS's own scripts and
+  `tools/check_generated.py --write` derives the byte array plus two door
+  tables. The 81-door `leafos` handshake and ABI 65617 are unchanged. The
+  shipped PLAYING page now also imports three `albatross` doors; the device has
+  no noctilio transport, so `alb_as_media_duration` answers -1 (UNKNOWN),
+  `alb_as_media_position` answers 0 (a pair the guest refuses) and
+  `alb_as_toggle` answers -1 (`NO_AUTHORITY`). No third import module is bound.
+  `tests/test_creative_guest.c` instantiates the module and asserts the exact
+  23/3 split and all three names; `docs/GUEST_BINDING.md` records the surface.
+  Verified 2026-12-04: `make check-pins`, `make test-c` (59/59), `make
+  build-debug`.
+
 - **Pinned `leafos` moves to `v0.12.25` (`676e5c8`), frame-neutral.**
   `third_party/leafos/` is re-vendored from tag `v0.12.25` (168 files, manifest
   sha256 `a31c3bf5efe25057c0d549b58d80912e5e91c2ad208f79429b363bcc138d34fe`,

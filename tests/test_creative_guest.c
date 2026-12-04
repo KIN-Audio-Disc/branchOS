@@ -4,9 +4,13 @@
  *
  * What this proves, in the order it proves it:
  *
- *   1. the pinned guest (assets/creative/leafos-adopt.wasm, leafos v0.29.0)
- *      loads, passes the refused-door scan, instantiates, attaches to the
- *      caller's core and answers the handshake;
+ *   1. the pinned 26-door guest (assets/creative/leafos-adopt.wasm, leafOS
+ *      2b46d7d) loads, passes the refused-door scan, instantiates, attaches to
+ *      the caller's core and answers the handshake; its import table is exactly
+ *      23 leafos doors plus the three named albatross doors — no third module;
+ *   1b. the three albatross doors answer the authority's sentinels: UNKNOWN
+ *       duration (-1), a zero position the guest refuses as a pair, and the
+ *       named NO_AUTHORITY (-1) for the play/pause flip;
  *   2. the guest's linear memory is 2/2 pages FIXED — read from the running
  *      instance, not from the pin's claim about it;
  *   3. drawing through the guest changes the CALLER's core: after a caller
@@ -109,19 +113,30 @@ int main(void) {
     const lk_cost *cost;
     creative_guest_status_t status;
     size_t door_count = 0U;
+    size_t albatross_count = 0U;
     NativeSymbol *doors;
+    NativeSymbol *albatross_doors;
+    const char *const expected_albatross[3] = {"alb_as_media_duration",
+                                              "alb_as_media_position", "alb_as_toggle"};
+    int32_t import_count;
+    int32_t i;
+    size_t slot;
+    size_t leafos_imports = 0U;
+    size_t albatross_imports = 0U;
+    int seen_albatross[3] = {0, 0, 0};
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "4a484d0df7b7bdd0ed103ecbd74b5e0191561150f4f00173c26c6f6377dd423c") == 0);
-    assert(LEAFOS_ADOPT_WASM_BYTES == 18968U);
+                  "93c21b4787f2f26671e86de42769d4790c74997645e94f07a0a8caeadac688a0") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 19428U);
     assert(LEAFOS_ADOPT_ABI == 65617U);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);
-    assert(LEAFOS_ADOPT_IMPORT_COUNT == 23U);
+    assert(LEAFOS_ADOPT_IMPORT_COUNT == 26U);
     assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
 
-    /* The door table is the FULL surface (81), not the 23 the guest imports,
-     * and its abi is the pin's. */
+    /* The leafos table is the FULL surface (81), not the 23 the guest imports,
+     * and its abi is the pin's. The albatross table is the exact three doors
+     * the shipped player imports, kept outside the handshake surface. */
     doors = leafos_door_table(&door_count);
     assert(doors != NULL);
     assert(door_count == 81U);
@@ -131,6 +146,22 @@ int main(void) {
     assert(leafos_door_refused("lk_wasm_cover_bind"));
     assert(leafos_door_refused("lk_wasm_sketch_capture_set"));
     assert(!leafos_door_refused("lk_wasm_fill"));
+    albatross_doors = albatross_door_table(&albatross_count);
+    assert(albatross_doors != NULL);
+    assert(albatross_count == 3U);
+    assert(strcmp(albatross_door_module(), "albatross") == 0);
+    for (slot = 0U; slot < albatross_count; ++slot) {
+        assert(albatross_door_named(expected_albatross[slot]));
+    }
+    assert(!albatross_door_named("alb_as_load"));
+    assert(!albatross_door_named("lk_wasm_fill"));
+    /* The honest unbound answers: no device playback is claimed here. */
+    assert(alb_as_media_duration() == ALB_UNKNOWN_MS);
+    assert(alb_as_media_duration() == -1);
+    assert(alb_as_media_position() == ALB_UNKNOWN_POSITION);
+    assert(alb_as_media_position() == 0);
+    assert(alb_as_toggle() == ALB_NO_AUTHORITY);
+    assert(alb_as_toggle() == -1);
 
     core = lk_init(s_arena, sizeof(s_arena), &LK_PROFILE_KIN_BASE);
     assert(core != NULL);
@@ -147,6 +178,48 @@ int main(void) {
     assert(creative_guest_abi(&s_guest) == LEAFOS_ADOPT_ABI);
     assert(creative_guest_abi(&s_guest) == (uint32_t)lk_wasm_abi());
     assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_ATTACH);
+
+    /* ---- 1b. the MODULE's import table, read from the loaded module ------ */
+    /* The generated count is checked against WAMR's own view of the bytes, so
+     * a pin edited to say 26 without a 26-door module cannot pass. */
+    import_count = wasm_runtime_get_import_count(s_guest.module);
+    assert(import_count == (int32_t)LEAFOS_ADOPT_IMPORT_COUNT);
+    for (i = 0; i < import_count; ++i) {
+        wasm_import_t import_type;
+        const char *module;
+
+        memset(&import_type, 0, sizeof(import_type));
+        wasm_runtime_get_import_type(s_guest.module, i, &import_type);
+        module = import_type.module_name;
+        assert(module != NULL && import_type.name != NULL);
+        assert(import_type.kind == WASM_IMPORT_EXPORT_KIND_FUNC);
+        if (strcmp(module, leafos_door_module()) == 0) {
+            assert(!leafos_door_refused(import_type.name));
+            ++leafos_imports;
+        } else if (strcmp(module, albatross_door_module()) == 0) {
+            int found = 0;
+
+            for (slot = 0U; slot < 3U; ++slot) {
+                if (strcmp(import_type.name, expected_albatross[slot]) == 0) {
+                    assert(seen_albatross[slot] == 0);
+                    seen_albatross[slot] = 1;
+                    found = 1;
+                    break;
+                }
+            }
+            assert(found); /* no fourth albatross door, and no duplicate */
+            ++albatross_imports;
+        } else {
+            /* There is no third import module: fail by name, not silently. */
+            fprintf(stderr, "creative_guest: unexpected import module %s\n", module);
+            assert(0);
+        }
+    }
+    assert(leafos_imports == 23U);
+    assert(albatross_imports == 3U);
+    for (slot = 0U; slot < 3U; ++slot) {
+        assert(seen_albatross[slot] == 1);
+    }
 
     /* ---- 2. the guest's memory is 2/2 and fixed ------------------------- */
     assert_memory_is_fixed(&s_guest);
@@ -228,8 +301,10 @@ int main(void) {
     creative_guest_shutdown(&s_guest);
     assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);
 
-    printf("creative_guest: %u doors, abi %u, guest %u B, %u/%u pages fixed\n",
-           (unsigned)door_count, (unsigned)LEAFOS_ADOPT_ABI, (unsigned)LEAFOS_ADOPT_WASM_BYTES,
-           (unsigned)LEAFOS_ADOPT_MEMORY_PAGES, (unsigned)LEAFOS_ADOPT_MEMORY_MAX_PAGES);
+    printf("creative_guest: %u leafos doors + %u albatross doors, abi %u, "
+           "guest %u B, %u/%u pages fixed\n",
+           (unsigned)door_count, (unsigned)albatross_count, (unsigned)LEAFOS_ADOPT_ABI,
+           (unsigned)LEAFOS_ADOPT_WASM_BYTES, (unsigned)LEAFOS_ADOPT_MEMORY_PAGES,
+           (unsigned)LEAFOS_ADOPT_MEMORY_MAX_PAGES);
     return 0;
 }

@@ -52,9 +52,15 @@ function bindingFor(sector: RingSector, gesture: string): string {
   return "";
 }
 
+/* Actions are named without the declaration's '@': that prefix marks an
+ * action link, not part of the verb a page handles. Both `target: "@name"`
+ * and `on: { tap: "@name" }` therefore reach `run("name", ...)` the same
+ * way, and a handler can compare one bare name. */
 function runBinding(actions: RingActions, name: string,
                     sector: RingSector, index: i32): void {
-  actions.run(name, sector.id, index);
+  const bare = name.length > 0 && name.charAt(0) == '@'
+    ? name.substring(1) : name;
+  actions.run(bare, sector.id, index);
 }
 
 export function hasGesture(sector: RingSector, gesture: string): bool {

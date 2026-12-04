@@ -36,6 +36,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compileSketch, importNames, EXPECTED_SHIPPED_IMPORTS } from '../tools/sketch-host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
@@ -164,4 +165,36 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
   });
   assert.equal(run.status, 0,
     `gen-sketch-bindings --check refused the table:\n${run.stdout ?? ''}${run.stderr ?? ''}`);
+});
+
+/* THE SHIPPED GUEST'S IMPORT SET IS NOW 26, not 23: the PLAYING page reads the
+ * two Albatross time doors and binds its ring tap to the control door.
+ * `albatross` is deliberately a SEPARATE import
+ * module and is not folded into the legacy `leafos` façade/ABI: the 81-door
+ * table is a handshake with a freestanding core, while these three doors need
+ * a host that actually bound noctilio's one authority. A host that has not
+ * bound it must supply the UNKNOWN answers and the named refusal (or use an
+ * older guest) instead of pretending the core's 81-door surface grew. */
+const SHIPPED_LEAFOS_IMPORTS = 23;
+const SHIPPED_ALBATROSS_IMPORTS = 3;
+const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
+
+test('shipped guest: 23 leafos doors + 3 albatross doors, in their own module', () => {
+  const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
+  const module = new WebAssembly.Module(readFileSync(wasm));
+  const names = importNames(module);
+
+  assert.equal(names.length, SHIPPED_GUEST_IMPORTS,
+    `the compiled guest imports ${names.length} door(s), not ${SHIPPED_GUEST_IMPORTS}`);
+  assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
+    'the pinned guest set and the compiled module must agree on the count');
+  assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface stays at 23 doors');
+  assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
+    ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
+      'albatross.alb_as_toggle'],
+    'PLAYING must import exactly the two time doors and the one control door');
+  assert.equal(names.filter((name) => !name.startsWith('leafos.') &&
+    !name.startsWith('albatross.')).length, 0,
+    'no third import module crossed the shipped guest boundary');
 });

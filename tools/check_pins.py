@@ -82,9 +82,15 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="55cf7ed9ed16d005663f184dccf9e63df9619b53",
-        tag="v0.29.0",
+        commit="0c791454cca5a4d1817cba8618c049686ccf7c9c",
+        tag=None,
         vendored="third_party/leafos",
+        tag_note=(
+            "Untagged committed tree two commits past v0.29.0: this ships the "
+            "PLAYING page's 26-door guest (23 leafos doors plus three albatross "
+            "doors) and the frozen AS-wire golden coverage row. The core door "
+            "table and ABI are unchanged from v0.29.0."
+        ),
     ),
     Pin(
         name="kin-engines",

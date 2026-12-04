@@ -1,20 +1,27 @@
 // leafos-nav.test.mjs — the AS page registry is generated, not hand-maintained.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { parsePageRing } from '../tools/parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+/* The pin is the default, but a sibling kin-engines checkout is the local
+ * integration lane for a page-ring change that has not been pinned yet — the
+ * same override build-leafos-wasm.mjs and the C gates honour. Without the
+ * sibling, the checked-in pin is the only source and remains the authority. */
+const sibling = join(root, '..', 'kin-engines');
 const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
-            join(root, 'third_party', 'kin-engines');
+  (existsSync(join(sibling, 'kestrel', 'views', 'generated', 'pages.generated.ts'))
+    ? sibling : join(root, 'third_party', 'kin-engines'));
+const kinEnv = { ...process.env, LEAFOS_KIN_ENGINES_DIR: kin };
 
 test('generated page registry and pages.ts match the Kestrel table', () => {
   const out = execFileSync('node',
     [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
-    { cwd: root, encoding: 'utf8', env: process.env });
+    { cwd: root, encoding: 'utf8', env: kinEnv });
   assert.match(out, /6 pages from /);
 
   const table = readFileSync(
@@ -81,7 +88,7 @@ test('each AS page owns its ring and the generated table carries it', () => {
   }
   const check = execFileSync('node',
     [join(root, 'tools', 'sync-page-rings.mjs'), '--check'],
-    { cwd: root, encoding: 'utf8', env: process.env });
+    { cwd: root, encoding: 'utf8', env: kinEnv });
   assert.match(check, /6 page\(s\)/);
 });
 

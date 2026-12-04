@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * creative_guest.h — the v4 creative GUEST (leafos v0.29.0) instantiated under
+ * creative_guest.h — the v4 creative GUEST (leafos 2b46d7d) instantiated under
  * WAMR, drawing through DOORS into the CALLER's core.
  *
  * This guest does not EMIT a byte stream for the host to replay: it imports
  * twenty-three doors from wasm module "leafos" and draws by CALLING them, so
- * leafos v0.29.0's lk_wasm_attach(core) binds those doors to a core this file
- * does not own and lk_wasm_abi() is the handshake the guest's abi() must answer.
+ * the committed leafOS tree's lk_wasm_attach(core) binds those doors to a core
+ * this file does not own and lk_wasm_abi() is the handshake the guest's abi()
+ * must answer. The same module imports three more doors from module
+ * "albatross" for the PLAYING page's time reads and one play/pause flip; they
+ * are bound below as NAMED REFUSALS, not as device playback.
  * Since E6 this is the default UI's renderer (src/ui_source_as.c): the v2 module
  * and its replay bridge are deleted.
  *
@@ -130,12 +133,17 @@ creative_guest_status_t creative_guest_status(const creative_guest_t *guest);
 uint32_t creative_guest_presented(const creative_guest_t *guest);
 uint32_t creative_guest_abi(const creative_guest_t *guest);
 
-/* ---- the generated door table (src/generated/leafos_symbols.c) ----------
+/* ---- the generated door tables ------------------------------------------
  *
- * 81 doors: the 76 core imports leafos publishes (defined in its own
- * wasm_bridge.c, compiled into leafos_core) and the 5 host helpers below. The
- * table is the FULL surface; the guest decides which doors it needs. It is
- * writable static storage because WAMR sorts it in place.
+ * src/generated/leafos_symbols.c: 81 doors — the 76 core imports leafos
+ * publishes (defined in its own wasm_bridge.c, compiled into leafos_core) and
+ * the 5 host helpers below. The table is the FULL surface; the guest decides
+ * which doors it needs. It is writable static storage because WAMR sorts it
+ * in place.
+ *
+ * src/generated/albatross_symbols.c: exactly the three doors the shipped guest
+ * imports from module "albatross". They stay out of the 81-door handshake so
+ * a guest that does not use them keeps the same ABI.
  */
 NativeSymbol *leafos_door_table(size_t *count);
 const char *leafos_door_module(void);
@@ -143,6 +151,10 @@ int32_t leafos_door_abi(void);
 size_t leafos_refused_count(void);
 const char *leafos_refused_name(size_t index);
 bool leafos_door_refused(const char *name);
+
+NativeSymbol *albatross_door_table(size_t *count);
+const char *albatross_door_module(void);
+bool albatross_door_named(const char *name);
 
 /* ---- the five HOST HELPERS ----------------------------------------------
  *
@@ -161,5 +173,22 @@ int32_t lk_wasm_sketch_capture_open(void);               /* the same install, na
 int32_t lk_wasm_sketch_stream(int32_t ptr, int32_t cap); /* the recorded frame */
 int32_t lk_wasm_state_read(int32_t ptr, int32_t cap);    /* the state lane */
 int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap);  /* the last segment */
+
+/* ---- the three Albatross doors (src/generated/albatross_symbols.c) -------
+ *
+ * This image has NO noctilio transport compiled in. The answers are the
+ * authority's own sentinels, not device playback: -1 is UNKNOWN milliseconds,
+ * 0 is a position the guest refuses when paired with an unknown duration, and
+ * NO_AUTHORITY is the control door's named refusal (never a claimed flip).
+ * A host that later binds noctilio can replace these three functions without
+ * changing the generated table or the guest's import wire.
+ */
+#define ALB_UNKNOWN_MS (-1)
+#define ALB_UNKNOWN_POSITION 0
+#define ALB_NO_AUTHORITY (-1)
+
+int32_t alb_as_media_duration(void); /* UNKNOWN, never a fake 0: --:-- */
+int32_t alb_as_media_position(void); /* 0, refused as a measured pair */
+int32_t alb_as_toggle(void);         /* NO_AUTHORITY: no transport to flip */
 
 #endif /* AP510_CREATIVE_GUEST_H */

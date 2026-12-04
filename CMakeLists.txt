@@ -568,14 +568,14 @@ else()
     if(AP510_UI_SOURCE STREQUAL "as")
         target_sources(ap510dl_template PRIVATE
             src/ui_source_as.c
-            # The v4 creative GUEST (leafos v0.29.0) and its generated door
-            # table: it draws through DOORS into an adopted core. The UI source
+            # The v4 creative GUEST (leafos 2b46d7d) and its generated door
+            # tables: it draws through DOORS into an adopted core. The UI source
             # above calls creative_guest_init()/creative_guest_tick(), which is
-            # what keeps these two objects in the image past --gc-sections —
-            # before the E6 cutover nothing referenced them and the linker
-            # dropped both.
+            # what keeps these objects in the image past --gc-sections — before
+            # the E6 cutover nothing referenced them and the linker dropped both.
             src/creative_guest.c
             src/generated/leafos_symbols.c
+            src/generated/albatross_symbols.c
             # The device's input authority (src/kin_input.h): this source drains
             # its encoder position and press latch into lk_event records, as the
             # native-leafos source does. The legacy image has no consumer.
