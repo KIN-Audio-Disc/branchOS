@@ -57,12 +57,21 @@ jobs:
           # Idempotent: the cache step above restores /opt/arm-gnu-toolchain-*
           # on a warm key, in which case skip the download and just re-export
           # the bin dir to PATH (a cache hit never skips the PATH setup).
-          toolchain=/opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+          # BOTH host architectures are pinned by SHA-256 from the same 15.2.Rel1
+          # release. The aarch64 pin lets an arm64 runner (and the dev-env image
+          # on Apple Silicon) build natively — no Rosetta, no x86_64 ruff wheel
+          # segfaulting under emulation. Unknown runners fail instead of falling
+          # back silently.
+          case "$(uname -m)" in
+            x86_64) triplet=x86_64; expected=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16 ;;
+            aarch64|arm64) triplet=aarch64; expected=d061559d814b205ed30c5b7c577c03317ec447ca51cd5a159d26b12a5bbeb20c ;;
+            *) echo "no Arm GNU Toolchain pin for $(uname -m)" >&2; exit 1 ;;
+          esac
+          toolchain="/opt/arm-gnu-toolchain-15.2.rel1-${triplet}-arm-none-eabi"
           if [ ! -x "$toolchain/bin/arm-none-eabi-gcc" ]; then
-            archive=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
+            archive="arm-gnu-toolchain-15.2.rel1-${triplet}-arm-none-eabi.tar.xz"
             base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
             curl --fail --location --output "/tmp/$archive" "$base/$archive"
-            expected=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
             echo "$expected  /tmp/$archive" | sha256sum --check
             sudo tar -xJf "/tmp/$archive" -C /opt
           fi
