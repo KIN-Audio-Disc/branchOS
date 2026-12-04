@@ -5,7 +5,11 @@ cmake_minimum_required(VERSION 3.24)
 
 get_filename_component(TEMPLATE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 set(WAMR_ROOT_DIR "${TEMPLATE_ROOT}/third_party/wamr")
-if(APPLE AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64|ARM64")
+if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64|ARM64|aarch64|AARCH64")
+    # Key on the PROCESSOR, not on APPLE. The original condition required
+    # APPLE, so a Linux arm64 container (the dev-env image on Apple Silicon)
+    # fell through to X86_64 and WAMR's posix_memmap.c reached MAP_32BIT,
+    # which does not exist on aarch64. Linux CI runners need this too.
     set(WAMR_BUILD_TARGET "AARCH64")
 else()
     set(WAMR_BUILD_TARGET "X86_64")
