@@ -12,7 +12,9 @@ if(AP510_HOST_TESTS)
     return()
 endif()
 
-project(ap510dl_template LANGUAGES C CXX ASM)
+# The platform's version authority: tools/verify-versions.mjs reads this project()
+# and derives versions.json; no second template version is typed anywhere.
+project(ap510dl_template VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
 option(AP510_ENABLE_BLE "Build the bare-metal miniBLE application path" OFF)
