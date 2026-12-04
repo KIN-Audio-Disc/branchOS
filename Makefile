@@ -135,10 +135,15 @@ check-dev-tools: dev-tools
 # without this leg a green `make ci` says nothing about whether the platform has
 # drifted from the tree it claims to consume. The check is offline and needs no
 # git: it recomputes each vendored file's git blob sha against
-# third_party/PINS.json. It fails on a modified, missing or extra file; the fix
-# is never to edit third_party/ -- change it upstream and re-vendor.
+# third_party/PINS.json, then re-renders the marked fields in docs/PINS.md from
+# that manifest and the pin identity in tools/check_pins.py. It fails on a
+# modified, missing or extra file and on a stale generated doc value; the fix
+# is never to hand-edit third_party/ or docs/PINS.md -- change it upstream,
+# re-vendor and run `python3 tools/check_pins.py --write`. The second leg is a
+# negative control: a one-byte drift in a scratch doc must be rejected.
 check-pins:
 	$(PYTHON) tools/check_pins.py
+	$(PYTHON) tools/check_pins.py --selftest
 
 # check-pins proves the vendored trees are the pinned commits. This proves the
 # artefacts this repo COPIES out of them are still those bytes: the frozen KDP

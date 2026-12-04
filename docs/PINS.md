@@ -4,14 +4,26 @@ The template is the device platform: it *consumes* three libraries. All are
 vendored copies under `third_party/` at a pinned commit, verified byte-for-byte
 by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
+The release table, the tracked-size line and the values inside the marked
+`PIN:` spans are generated from `third_party/PINS.json` and the pin identity in
+`tools/check_pins.py`. Do not edit those values by hand: run
+`python3 tools/check_pins.py --write-doc` (or `--write` after a re-vendor).
+A stale generated value fails `make check-pins` just like a modified vendored
+file. The prose around them is hand-written and stays.
+
+<!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `2b46d7d7cf3fbaef915f7f4e7c9b2b409ed5cab2` (one past `v0.29.0`) | 240 | `03daf29d27e5436b196c956bd317fa384170593e8ce7f9659ddf071d3fd5ecc3` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | tag `dev-2026-11-27-16`, commit `4dd16874220f69153b321d5873c56fdedda2ccb4` | 445 | `a89f63a3b0d0c3b346082d6cc67da2db1ee81fd882600591539083edb4f345a0` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `0c791454cca5a4d1817cba8618c049686ccf7c9c` | 241 | `55cdc81f4dd5a0c63d575e950208b493f1f131c1d62b82c41490836a25e90690` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4` | 451 | `f8fdcc6fc554660367dbdbc6523dbb30a2fda5117490c299d85034e346c6353b` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
+<!-- END GENERATED PIN TABLE -->
 
-Tracked size: 35,215,141 bytes (33.58 MiB) — leafos 4,468,315, kin-engines
-10,253,823, wamr 20,493,003. `kin-engines` has eleven engine directories (`gyrfalcon`,
+<!-- BEGIN GENERATED VENDORED SIZE -->
+Tracked size: 35,409,068 bytes (33.77 MiB) — leafos 4,519,552, kin-engines 10,396,513, wamr 20,493,003.
+<!-- END GENERATED VENDORED SIZE -->
+
+`kin-engines` has eleven engine directories (`gyrfalcon`,
 `nautilus`, `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`,
 `pica`, `arachnid`, and the new protocol engine `kdp`) and only some are
 reachable from leafos, but the whole *tracked* tree is well under the point
@@ -24,7 +36,8 @@ tree's `docs/KDP_V0.0.1_ADR.md` records the two wire walks. `kdp/ops/ops.json`
 is now the op-table authority and `gyrfalcon/ops/*` is a byte-identical
 compatibility mirror, which `tools/check_generated.py` reads from `kdp/ops/`.
 
-The leafOS pin is an untagged committed tree, not a release: `2b46d7d` adds the
+The leafOS pin is an untagged committed tree, not a release:
+<!-- PIN:leafos.commit.short -->`0c79145`<!-- /PIN --> adds the
 shipped PLAYING page's three Albatross doors to the guest without changing the
 81-door core surface or its ABI. `tools/update_pins.py` still refuses an untagged
 commit whose own pin names another tag, so this re-vendor followed the manual
@@ -33,7 +46,8 @@ were rebuilt by leafOS's `scripts/build-creative-guest.mjs` and
 `scripts/gen-guest-pin.mjs`. See docs/GUEST_BINDING.md.
 
 `leafos` at the pinned commit records `kin-engines` as a submodule at
-`third_party/kin-engines` pinned to `f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4`
+`third_party/kin-engines` pinned to
+<!-- PIN:kin-engines.commit -->`f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4`<!-- /PIN -->
 — the same commit this template vendors (read from `git ls-tree HEAD
 third_party/kin-engines` in the source tree). It also records
 `external/references/p5js` at
@@ -41,18 +55,19 @@ third_party/kin-engines` in the source tree). It also records
 inside the vendored leafos tree (that would duplicate 10 MiB);
 `check_pins.py` skips gitlinks, and the two trees sit side by side instead.
 
-`WAMR-2.4.6` is the tag on the pinned upstream commit. Its tree is vendored with
+<!-- PIN:wamr.tag -->`WAMR-2.4.6`<!-- /PIN --> is the tag on the pinned upstream
+commit. Its tree is vendored with
 `git archive` from that commit, not from a checkout: 85 upstream text blobs
 contain CRLF, and `third_party/wamr/** -text` in `.gitattributes` keeps git from
 normalising them on the way into the index. The manifest therefore hashes the
 upstream bytes, and a fresh checkout reproduces it exactly.
 
-WAMR 2.4.6 AS-path timing is measured by the one `[INFO] AS: ... draw_us=...
-cycles=...` boot line emitted on the first presented frame by
-`src/ui_source_as.c` (counter in `src/as_timing.h`). Its `budget_us=33300` is a
-**device** measurement of the 30 Hz panel present budget; host tests only prove
-the instrumentation runs with a monotonic host clock and must never be read as
-a device budget pass.
+WAMR <!-- PIN:wamr.tag.version -->2.4.6<!-- /PIN --> AS-path timing is measured
+by the one `[INFO] AS: ... draw_us=... cycles=...` boot line emitted on the first
+presented frame by `src/ui_source_as.c` (counter in `src/as_timing.h`). Its
+`budget_us=33300` is a **device** measurement of the 30 Hz panel present budget;
+host tests only prove the instrumentation runs with a monotonic host clock and
+must never be read as a device budget pass.
 
 `third_party/PINS.json` is generated and holds, per library, the commit, the tag
 (or nothing), the vendored path, the file count and a manifest: one
@@ -73,23 +88,29 @@ here.
 
 ## How the check works
 
-    python3 tools/check_pins.py            # verify: offline, no git, no network
-    python3 tools/check_pins.py --write    # regenerate PINS.json from the sources
+    python3 tools/check_pins.py             # verify: offline, no git, no network
+    python3 tools/check_pins.py --check-doc  # verify docs/PINS.md's generated fields only
+    python3 tools/check_pins.py --write      # regenerate PINS.json and the doc from the sources
+    python3 tools/check_pins.py --write-doc  # regenerate the doc's fields from the manifest
+    python3 tools/check_pins.py --selftest   # prove a one-byte doc drift fails
 
-Verification reads only `third_party/PINS.json` and the vendored bytes. For each
-file it recomputes git's blob sha (`sha1(b"blob <len>\0" + bytes)`) and compares
-against the manifest, then checks the manifest's own sha256. It fails, naming the
-path, on a **modified** file, a **missing** file and an **extra** file, and it
-fails by name if a recorded commit in `PINS.json` differs from the pin identity
-in the tool — so a hand-edited hash cannot pass. It is content-only: file modes
-(the executable bit) are not part of the manifest. A symlink is hashed as its
-git blob (the target path bytes), never followed.
+Verification reads only `third_party/PINS.json`, the vendored bytes and the
+generated fields in `docs/PINS.md`. For each file it recomputes git's blob sha
+(`sha1(b"blob <len>\0" + bytes)`) and compares against the manifest, then checks
+the manifest's own sha256. It fails, naming the path, on a **modified** file, a
+**missing** file and an **extra** file, and it fails by name if a recorded commit
+in `PINS.json` differs from the pin identity in the tool or if a generated value
+in `docs/PINS.md` is stale — so a hand-edited hash cannot pass. It is
+content-only: file modes (the executable bit) are not part of the manifest. A
+symlink is hashed as its git blob (the target path bytes), never followed.
+The tracked-size line sums the git blob lengths of those same verified bytes.
 
 `--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
 from each source repository (default `/Volumes/KIN/FIRMWARE/<name>`, override with
 `--source leafos=/path`), writes the manifest from what that commit contains —
-not from whatever the working tree holds — then verifies the vendored tree
-against it before exiting.
+not from whatever the working tree holds — regenerates the doc's generated
+fields from that manifest, then verifies everything before exiting. `--write-doc`
+does the doc half offline; `--selftest` mutates only a scratch copy of the doc.
 
 ## How to update a pin
 
@@ -102,13 +123,15 @@ against it before exiting.
        mkdir -p third_party/leafos
        git -C /Volumes/KIN/FIRMWARE/leafos archive <commit> | tar -x -C third_party/leafos
 
-4. Regenerate the manifest and take the tree with it, in one commit:
+4. Regenerate the manifest and the generated doc fields, and take the tree with
+   them in one commit:
 
        python3 tools/check_pins.py --write
 
-5. Commit `third_party/<name>/`, `third_party/PINS.json` and
-   `tools/check_pins.py` together — they are one pin, and a commit that carries
-   only some of them fails `make check-pins` for everyone else.
+5. Commit `third_party/<name>/`, `third_party/PINS.json`,
+   `docs/PINS.md` and `tools/check_pins.py` together — they are one pin, and a
+   commit that carries only some of them fails `make check-pins` for everyone
+   else.
 
 ## The one hard rule
 

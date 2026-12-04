@@ -9,17 +9,23 @@ and a hash is the dialect this repository speaks. See docs/PINS.md.
 
 The pin identity (commit, tag, repository) lives in PINS below; the recorded
 bytes live in third_party/<name>/. third_party/PINS.json is the generated
-manifest, never hand-edited.
+manifest, never hand-edited. The release table and the marked values in
+docs/PINS.md are generated from that manifest plus this pin identity; they are
+not a second authority and a hand-edit of one fails the gate.
 
-  python3 tools/check_pins.py            # verify, offline, no git needed
-  python3 tools/check_pins.py --write    # regenerate PINS.json from the sources
+  python3 tools/check_pins.py             # verify pins, bytes and doc (offline)
+  python3 tools/check_pins.py --check-doc  # verify only the generated doc fields
+  python3 tools/check_pins.py --write      # regenerate PINS.json and the doc
+  python3 tools/check_pins.py --write-doc  # regenerate the doc from the manifest
+  python3 tools/check_pins.py --selftest   # one-byte doc drift must fail
 
 `--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
 from each source repository (default: the sibling of this checkout, i.e.
 <workspace>/FIRMWARE/<name>, override with
 --source <name>=<path>) so the manifest is what the commit contains, not what
 the working tree happens to hold. Verification reads neither git nor network: it
-recomputes each vendored file's git blob sha and compares against PINS.json.
+recomputes each vendored file's git blob sha and compares against PINS.json,
+then re-renders the generated fields in docs/PINS.md and compares them too.
 """
 
 import argparse
@@ -27,12 +33,34 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
+import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS_PATH = REPO_ROOT / "third_party" / "PINS.json"
+DOC_PATH = REPO_ROOT / "docs" / "PINS.md"
 MANIFEST_VERSION = 1
+
+# Prose in docs/PINS.md is hand-owned. Only these spans are generated.
+TABLE_BEGIN = "<!-- BEGIN GENERATED PIN TABLE -->"
+TABLE_END = "<!-- END GENERATED PIN TABLE -->"
+SIZE_BEGIN = "<!-- BEGIN GENERATED VENDORED SIZE -->"
+SIZE_END = "<!-- END GENERATED VENDORED SIZE -->"
+INLINE_MARKER_RE = re.compile(r"<!-- PIN:([A-Za-z0-9.-]+) -->.*?<!-- /PIN -->", re.DOTALL)
+# Exactly these spans must be present in the doc. Extra values in inline_values()
+# are available for future prose, but deleting one of these markers is drift.
+DOC_INLINE_KEYS = (
+    "leafos.commit.short",
+    "kin-engines.commit",
+    "wamr.tag",
+    "wamr.tag.version",
+)
+
+
+class DocError(Exception):
+    """The doc cannot be rendered from the manifest and pin identity."""
 
 
 class Pin:
@@ -132,6 +160,157 @@ def manifest_line(sha, path):
     return f"{sha}  {path}"
 
 
+def vendored_byte_counts():
+    """Per-pin git blob byte counts, summed from the vendored trees.
+
+    PINS.json records blob shas, not lengths, so the tracked-size line is the
+    one generated value derived from the bytes themselves. They are the same
+    bytes problems_for() verifies against the manifest: a tampered tree fails
+    there even if someone rewrote the size line to match it.
+    """
+    counts = {}
+    for pin in PINS:
+        if not pin.root.is_dir():
+            raise DocError(f"{pin.vendored}/ is missing; cannot regenerate docs/PINS.md")
+        total = 0
+        for path in pin.root.rglob("*"):
+            if path.is_symlink():
+                total += len(os.fsencode(os.readlink(path)))
+            elif path.is_file():
+                total += path.stat().st_size
+        counts[pin.name] = total
+    return counts
+
+
+def inline_values():
+    """Values allowed inside `<!-- PIN:name -->...<!-- /PIN -->` spans."""
+    values = {}
+    for pin in PINS:
+        values[f"{pin.name}.commit"] = f"`{pin.commit}`"
+        values[f"{pin.name}.commit.short"] = f"`{pin.commit[:7]}`"
+        values[f"{pin.name}.repo"] = f"`{pin.repo}`"
+        if pin.tag:
+            values[f"{pin.name}.tag"] = f"`{pin.tag}`"
+    wamr = next(pin for pin in PINS if pin.name == "wamr")
+    if wamr.tag and wamr.tag.startswith("WAMR-"):
+        values["wamr.tag.version"] = wamr.tag[len("WAMR-") :]
+    return values
+
+
+def render_table(recorded):
+    """The release table: tree/repo/commit/tag from the tool, counts/sha from the manifest."""
+    pins = recorded.get("pins") or {}
+    lines = [
+        "| Vendored tree | Source | Pin | Files | Manifest sha256 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for pin in PINS:
+        entry = pins.get(pin.name)
+        if not isinstance(entry, dict):
+            raise DocError(f"no recorded pin {pin.name} to render docs/PINS.md")
+        try:
+            count = entry["fileCount"]
+            sha = entry["manifest"]["sha256"]
+        except (KeyError, TypeError):
+            raise DocError(f"pin {pin.name} has no fileCount or manifest sha256") from None
+        pin_cell = (
+            f"tag `{pin.tag}`, commit `{pin.commit}`"
+            if pin.tag
+            else f"untagged commit `{pin.commit}`"
+        )
+        lines.append(f"| `{pin.vendored}/` | `{pin.repo}` | {pin_cell} | {count} | `{sha}` |")
+    return "\n".join(lines)
+
+
+def render_size():
+    """The tracked-size sentence; one number per pin, in pin order."""
+    counts = vendored_byte_counts()
+    total = sum(counts.values())
+    detail = ", ".join(f"{pin.name} {counts[pin.name]:,}" for pin in PINS)
+    return f"Tracked size: {total:,} bytes ({total / 1048576:.2f} MiB) — {detail}."
+
+
+def replace_block(text, begin, end, content):
+    """Replace exactly one marked block, refusing a missing or duplicated marker."""
+    if text.count(begin) != 1 or text.count(end) != 1:
+        raise DocError(f"docs/PINS.md must hold exactly one {begin} / {end} pair")
+    start = text.index(begin) + len(begin)
+    stop = text.index(end, start)
+    return f"{text[:start]}\n{content}\n{text[stop:]}"
+
+
+def render_doc(recorded, text=None):
+    """Rebuild doc/PINS.md from the manifest, pin identity and hand-owned prose.
+
+    The prose is read from the existing document, so a wording edit is legal;
+    only the marked spans are replaced. A missing, duplicated or unexpected
+    marker is a failure, never something this tool silently repairs.
+    """
+    if text is None:
+        try:
+            text = DOC_PATH.read_text(encoding="utf-8")
+        except OSError as error:
+            raise DocError(f"cannot read {DOC_PATH}: {error}") from error
+    text = replace_block(text, TABLE_BEGIN, TABLE_END, render_table(recorded))
+    text = replace_block(text, SIZE_BEGIN, SIZE_END, render_size())
+    values = inline_values()
+    absent = sorted(set(DOC_INLINE_KEYS) - set(values))
+    if absent:
+        raise DocError(f"no generated value for inline PIN spans {absent}")
+    found = INLINE_MARKER_RE.findall(text)
+    if sorted(found) != sorted(DOC_INLINE_KEYS):
+        missing = sorted(set(DOC_INLINE_KEYS) - set(found))
+        unexpected = sorted(set(found) - set(DOC_INLINE_KEYS))
+        duplicated = sorted({name for name in found if found.count(name) != 1})
+        raise DocError(
+            f"inline PIN spans drifted (missing={missing}, unexpected={unexpected}, "
+            f"duplicated={duplicated})"
+        )
+
+    def substitute(match):
+        key = match.group(1)
+        return f"<!-- PIN:{key} -->{values[key]}<!-- /PIN -->"
+
+    return INLINE_MARKER_RE.sub(substitute, text)
+
+
+def doc_label(path):
+    try:
+        return path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def check_doc(doc_path=DOC_PATH, recorded=None):
+    """Every difference between the doc's generated fields and their authority."""
+    if recorded is None:
+        recorded = load_recorded() or {}
+    label = doc_label(doc_path)
+    try:
+        actual = doc_path.read_text(encoding="utf-8")
+        expected = render_doc(recorded, text=actual)
+    except (DocError, OSError) as error:
+        return [f"{label}: {error}"]
+    if actual == expected:
+        return []
+    actual_lines = actual.splitlines()
+    expected_lines = expected.splitlines()
+    for number in range(max(len(actual_lines), len(expected_lines))):
+        left = actual_lines[number] if number < len(actual_lines) else "<missing>"
+        right = expected_lines[number] if number < len(expected_lines) else "<missing>"
+        if left != right:
+            column = next(
+                (index for index, (a, b) in enumerate(zip(left, right, strict=False)) if a != b),
+                min(len(left), len(right)),
+            )
+            start = max(0, column - 24)
+            return [
+                f"{label}:{number + 1}:{column + 1}: generated value drift: "
+                f"{left[start : column + 24]!r} != {right[start : column + 24]!r}"
+            ]
+    return [f"{label}: generated fields differ"]
+
+
 def vendored_files(pin):
     """Relative posix path -> blob sha for every file in the tree.
 
@@ -189,6 +368,10 @@ def problems_for(pin, recorded):
         problems.append(
             f"{pin.name}: recorded commit {recorded.get('commit')} != pinned commit {pin.commit}"
         )
+    if recorded.get("repo") != pin.repo:
+        problems.append(
+            f"{pin.name}: recorded repo {recorded.get('repo')} != pinned repo {pin.repo}"
+        )
     if recorded.get("tag") != pin.tag:
         problems.append(f"{pin.name}: recorded tag {recorded.get('tag')} != pinned tag {pin.tag}")
     if recorded.get("vendoredAt") != pin.vendored:
@@ -244,7 +427,7 @@ def load_recorded():
 
 
 def verify():
-    """Offline gate: the pin identity plus the vendored bytes. Exit status."""
+    """Offline gate: pin identity, vendored bytes and the derived doc. Exit status."""
     recorded = load_recorded()
     if recorded is None:
         print(f"ERROR: {PINS_PATH.relative_to(REPO_ROOT)} is missing; run --write")
@@ -266,13 +449,110 @@ def verify():
     for name in sorted(set(recorded_pins) - {pin.name for pin in PINS}):
         print(f"FAIL {name}: recorded pin is not one of the pinned libraries")
         failures += 1
+    doc_problems = check_doc(recorded=recorded)
+    for problem in doc_problems:
+        print(f"FAIL {problem}")
+    failures += len(doc_problems)
+    if not doc_problems:
+        print("[OK] docs/PINS.md: generated fields match PINS.json and pin identity")
     if failures:
         print(
             f"check_pins: {failures} problem(s); "
-            "never edit third_party/, re-vendor instead (docs/PINS.md)"
+            "never edit third_party/ or the generated fields in docs/PINS.md, "
+            "re-vendor and run --write instead"
         )
         return 1
-    print("check_pins: vendored trees match their pins")
+    print("check_pins: vendored trees and their published doc match their pins")
+    return 0
+
+
+def verify_doc():
+    """Doc-only leg, for inspecting a stale doc without hiding pin failures."""
+    problems = check_doc()
+    for problem in problems:
+        print(f"FAIL {problem}")
+    if problems:
+        print("check_pins: docs/PINS.md is stale; run --write-doc")
+        return 1
+    print("[OK] docs/PINS.md: generated fields match PINS.json and pin identity")
+    return 0
+
+
+def write_doc(recorded=None):
+    """Regenerate the doc's marked fields from the manifest; keep the prose."""
+    if recorded is None:
+        recorded = load_recorded()
+        if recorded is None:
+            print(f"ERROR: {PINS_PATH.relative_to(REPO_ROOT)} is missing; run --write")
+            return 1
+    try:
+        text = render_doc(recorded)
+    except DocError as error:
+        print(f"ERROR: {error}")
+        return 1
+    DOC_PATH.write_text(text, encoding="utf-8")
+    print(f"wrote {DOC_PATH.relative_to(REPO_ROOT)}")
+    return verify_doc()
+
+
+def flip_one_byte(text):
+    """Change one alphanumeric byte, for the doc-drift negative control."""
+    for index, char in enumerate(text):
+        if char.isalnum():
+            return text[:index] + ("1" if char != "1" else "0") + text[index + 1 :]
+    raise DocError(f"nothing to flip in {text!r}")
+
+
+def selftest():
+    """Negative control: one-byte drift in each generated span must fail.
+
+    The working doc is only read; every drifted copy lives in a temp directory.
+    The clean doc is also compared against a full render, which proves the
+    generator is deterministic on the checked-in prose.
+    """
+    recorded = load_recorded()
+    if recorded is None:
+        print(f"SELFTEST FAIL: {PINS_PATH.relative_to(REPO_ROOT)} is missing; run --write")
+        return 1
+    try:
+        clean = DOC_PATH.read_text(encoding="utf-8")
+        if render_doc(recorded, text=clean) != clean:
+            print("SELFTEST FAIL: docs/PINS.md is already stale; run --write-doc")
+            return 1
+        cases = []
+        digest = recorded["pins"][PINS[0].name]["manifest"]["sha256"]
+        if digest not in clean:
+            raise DocError("the generated table does not hold the pinned manifest sha256")
+        cases.append(("generated table", clean.replace(digest, flip_one_byte(digest), 1)))
+        short = inline_values()["leafos.commit.short"]
+        if short not in clean:
+            raise DocError("the leafos.commit.short PIN span is missing")
+        cases.append(("inline commit span", clean.replace(short, flip_one_byte(short), 1)))
+    except (DocError, OSError, KeyError, TypeError) as error:
+        print(f"SELFTEST FAIL: {error}")
+        return 1
+
+    print("SELFTEST PASS: clean docs/PINS.md equals a deterministic render")
+    failures = 0
+    for label, drifted in cases:
+        changed = sum(left != right for left, right in zip(clean, drifted, strict=False))
+        if len(drifted) != len(clean) or changed != 1:
+            print(f"SELFTEST FAIL: {label} drift was not exactly one byte")
+            failures += 1
+            continue
+        with tempfile.TemporaryDirectory(prefix="check-pins-doc-selftest-") as directory:
+            path = pathlib.Path(directory) / "PINS.md"
+            path.write_text(drifted, encoding="utf-8")
+            problems = check_doc(path, recorded)
+        if problems:
+            print(f"SELFTEST PASS: one-byte {label} drift rejected ({problems[0]})")
+        else:
+            print(f"SELFTEST FAIL: one-byte {label} drift was accepted")
+            failures += 1
+    if failures:
+        print(f"SELFTEST: {failures} failure(s)")
+        return 1
+    print("SELFTEST: doc drift checks pass; working docs/PINS.md untouched")
     return 0
 
 
@@ -315,8 +595,17 @@ def write(sources, only=()):
         "vendoredAt": "third_party/",
         "pins": pins,
     }
+    # Render before touching either file: a malformed doc must not leave a
+    # half-updated manifest behind. Both writes use one in-memory snapshot.
+    try:
+        rendered = render_doc(document)
+    except DocError as error:
+        print(f"ERROR: {error}")
+        return 1
     PINS_PATH.write_text(json.dumps(document, indent=2, sort_keys=False) + "\n")
     print(f"wrote {PINS_PATH.relative_to(REPO_ROOT)}")
+    DOC_PATH.write_text(rendered, encoding="utf-8")
+    print(f"wrote {DOC_PATH.relative_to(REPO_ROOT)}")
     return verify()
 
 
@@ -344,6 +633,21 @@ def main():
         metavar="NAME=PATH",
         help="source repository for --write (default: the sibling of this checkout)",
     )
+    parser.add_argument(
+        "--check-doc",
+        action="store_true",
+        help="verify the generated fields in docs/PINS.md without checking the trees",
+    )
+    parser.add_argument(
+        "--write-doc",
+        action="store_true",
+        help="regenerate the generated fields in docs/PINS.md from third_party/PINS.json",
+    )
+    parser.add_argument(
+        "--selftest",
+        action="store_true",
+        help="prove a one-byte doc drift fails, using a scratch copy of the doc",
+    )
     args = parser.parse_args()
 
     sources = {}
@@ -359,10 +663,22 @@ def main():
         parser.error(f"--only wants one of {sorted(known)}, got {sorted(unknown)}")
     if args.only and not args.write:
         parser.error("--only changes what --write regenerates; pass --write too")
+    if sum((args.write, args.check_doc, args.write_doc, args.selftest)) > 1:
+        parser.error("choose one of --write, --check-doc, --write-doc, --selftest")
 
-    if args.write:
-        return write(sources, set(args.only))
-    return verify()
+    try:
+        if args.selftest:
+            return selftest()
+        if args.write:
+            return write(sources, set(args.only))
+        if args.write_doc:
+            return write_doc()
+        if args.check_doc:
+            return verify_doc()
+        return verify()
+    except DocError as error:
+        print(f"ERROR: {error}")
+        return 1
 
 
 if __name__ == "__main__":
