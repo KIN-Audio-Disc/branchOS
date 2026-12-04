@@ -17,7 +17,7 @@ COVERAGE_BUILD_DIR ?= build/coverage
 BLE_CONTROLLER_OTA ?=
 # miniBLE is the shipping host (docs/BLE_MIGRATION.md); the legacy Cordio
 # host was removed in P3 (2026-08-16). The BLE image builds into its own tree.
-BLE_BUILD_DIR ?= build/gcc-release-ble
+BLE_BUILD_DIR ?= build/gcc-release-ble-miniBLE
 # preflight fans its four arms out to this many parallel jobs. The arms touch
 # disjoint build dirs (lint reads compile DBs, test-c and test-c-gcc build
 # host-tests vs host-tests-gcc), so this is pure wall-clock win, not
@@ -74,7 +74,7 @@ endif
 	model-aot kdp-fixtures catalog-ingest \
 	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
-	build-release configure-ble build-ble flash-ble desktop \
+	build-release configure-ble build-ble build-ble-miniBLE flash-ble desktop \
 	flash view run hil-test ble-hil-test probes size size-ble \
 	arachnid arachnid-ble stack-usage \
 	test test-c test-c-gcc test-python test-suite coverage preflight \
@@ -331,10 +331,27 @@ configure-ble:
 		-DCMAKE_TOOLCHAIN_FILE='$(BLE_TOOLCHAIN_FILE)' \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-		-DAP510_ENABLE_BLE=ON
+		-DAP510_ENABLE_BLE=ON \
+		-DAP510_UI_SOURCE=legacy
 
-build-ble: configure-ble
+# The linked image is the gate, not a source-list grep. These assertions
+# prove miniBLE reached the ELF, that no FreeRTOS/Cordio runtime did, and
+# that objcopy produced a flashable image. No assertion here is skippable.
+build-ble-miniBLE: configure-ble
 	cmake --build $(BLE_BUILD_DIR) $(if $(strip $(JOBS)),--parallel $(JOBS),)
+	@echo 'miniBLE ELF symbols:'
+	@for sym in g_mini_ble_health ble_mini_host_poll mini_ble_idle; do \
+		arm-none-eabi-nm $(BLE_FLASH_ELF) | grep -Eq "[[:space:]]$${sym}$$" || \
+			{ echo "FAIL: required symbol $${sym} missing from $(BLE_FLASH_ELF)"; exit 1; }; \
+	done
+	@if arm-none-eabi-nm $(BLE_FLASH_ELF) | grep -Eq '[[:space:]](xTask|vTask|pvPortMalloc|vPortFree|NSX_CORDIO|hciEvtStats)'; then \
+		echo 'FAIL: FreeRTOS/Cordio symbol in the BLE image'; exit 1; \
+	fi
+	@test -s '$(BLE_FLASH_BINARY)' || \
+		{ echo 'FAIL: $(BLE_FLASH_BINARY) is missing or empty'; exit 1; }
+	@echo 'miniBLE image: required symbols present, forbidden symbols absent, .bin non-empty'
+
+build-ble: build-ble-miniBLE
 
 flash-ble: build-ble dev-tools
 	JLINK_ROOT='$(JLINK_ROOT)' ARM_PACK_ROOT='$(ARM_PACK_ROOT)' \

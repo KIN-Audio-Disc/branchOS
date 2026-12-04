@@ -1,0 +1,111 @@
+# BLE migration authority — Cordio → miniBLE
+
+Status: shipped runtime decision for `AP510_ENABLE_BLE=ON`. `docs/BLUETOOTH.md`
+points here for the migration contract; this document is the authority for the
+bare-metal image, not a plan for a future port.
+
+## 1. Runtime rule: bare metal, no FreeRTOS
+
+The BLE application image is bare metal. `miniBLE` replaces the legacy Cordio
+host in that image; it does **not** add a second scheduler. The M55 owns
+SysTick, drains cooperative work from its main loop, and sleeps with
+`mini_ble_idle()`. No `FreeRTOS.h`, `task.h`, `xTask*`, `vTask*`,
+`pvPortMalloc`, `vPortFree`, Cordio WSF or `NSX_CORDIO` object may be linked
+into the BLE image. `HOST-ONLY` is a hardware-test boundary, never a substitute
+for a linked image.
+
+The build enforces this on the linked ELF, not on source text:
+`make build-ble-miniBLE` configures/builds `build/gcc-release-ble-miniBLE`,
+requires `g_mini_ble_health`, `ble_mini_host_poll()` and `mini_ble_idle()` in
+`arm-none-eabi-nm` output, rejects the forbidden symbols above, and requires a
+non-empty `.bin`. `xTaskGetTickCount()` call sites in the shared app layer are
+compiled to a CMSIS/DWT millisecond tick for this image; no FreeRTOS symbol is
+defined to satisfy them.
+
+`ports/miniBLE/libmetal_baremetal/` carries repo-owned shadow libmetal headers
+and `libmetal_baremetal.c` (cooperative single-owner mutex, CMSIS PRIMASK IRQ
+helpers, `nsx_delay_us()` sleep, system/cache/IO hooks). The pinned OpenAMP and
+radio trees are compiled unmodified; none of their FreeRTOS system-port files
+are linked. `ports/miniBLE/kdp_lock_baremetal.c` supplies the KDP critical
+section with `__disable_irq()`/`__enable_irq()` in place of the FreeRTOS
+variant.
+
+## 2. Transport: reuse OpenAMP and static vrings
+
+The HCI path stays the proven one: `am_devices_510L_radio.c` over the OpenAMP
+static-vring RPMsg backend and the Apollo510L IPC mailbox. `radio_mini.c`
+adapts miniBLE's H4 framing onto that driver; it calls
+`am_devices_510L_radio_poll()` and `am_devices_510L_radio_work_pending()`
+rather than yielding to an RTOS task. The shared-memory window remains the
+MPU-mapped, non-cacheable `AM_SHARED_RW` vring buffer. No raw vring
+reimplementation, no FreeRTOS IPC task, and no Cordio WSF/HCI sources are
+linked (`cmake/Bluetooth.cmake` owns the `ap510_ble_transport` source list).
+
+## 3. Runtime scope: LE only
+
+The shipping host is LE-only: legacy advertising, scanning, connection,
+ATT/GATT, the KDP mirror characteristics, and legacy SMP Just Works pairing
+with persisted bonds. The controller is dual-mode and LE Audio capable, but
+host-tested LE Audio (ISO/CIS, PACS/ASCS, LC3) and the classic BR/EDR
+components in `ports/miniBLE/` are exploration surfaces, not a firmware data
+plane. Extended/periodic advertising, PAST/CTE, vendor HCI, PAwR and a BR/EDR
+host remain out of scope for this image.
+
+## 4. Bond store is an on-disk contract
+
+`0x00590000..0x00594000` is the application-owned MRAM reserve. Two
+alternating 1 KiB slots at `0x00590000` and `0x00592000` carry a generation,
+payload length, CRC32 and commit marker; the commit word is programmed last so
+an interrupted write leaves the previous generation usable. The journal's
+addresses, local LTK/IRK/CSRK and up to three peer records (keys, security
+level, CCC, address resolution, signing counter) are the on-disk format the
+migration keeps. `src/bond_store.c`, `src/bond_store_core.c` and
+`src/bond_store_format.c` are compiled into the miniBLE image;
+`ble_mini_host_init()` restores the snapshot before advertising and serves
+`MINI_BLE_EVT_LTK_REQUEST` from it. A malformed journal is reported, not
+silently erased.
+
+## 5. Controller requirement
+
+The installed controller is the signed type-3 **BTDM v1.4.0** image
+(`artifacts/radio/cm4_btdm_v1p4p0_raw.bin`, reverse-engineered in the
+`ap510l_cm4` Ghidra project). v1.4.0 is the requirement for this host path;
+the older v1.1.0 floor in `docs/BLUETOOTH.md` is not a substitute. The host
+keeps the fail-closed RSS opmode transition and the real HCI reset sequence.
+Installing a controller OTA is a hardware action:
+
+```sh
+make BLE_CONTROLLER_OTA=/absolute/path/cm4_btdm_v1p4p0_ota.bin ble-controller-install
+make ble-controller-check
+```
+
+## 6. Gates and hardware-only checks
+
+Software gate (no probe):
+
+```sh
+cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
+make check-generated
+make test-c                 # test_miniBLE must pass
+make build-ble-miniBLE      # link + symbol assertions
+make size-ble
+make ci
+```
+
+`node dev-env/kin-gate.mjs template` runs the container rows, including
+`make build-ble-miniBLE && make size-ble`; hardware rows stay `HOST-ONLY`.
+
+Hardware completion needs a connected J-Link and a host BLE central, and is
+never claimed by a container result:
+
+```sh
+make flash-ble
+make ble-hil-test           # advertising, GATT, encrypted command, bond reconnect
+make arachnid-ble ARGS="health"
+python3 tools/ble_radio_health.py ...
+make ble-controller-check
+```
+
+`ble_radio_health.py` / `arachnid-ble ARGS="health"` and all flash/debug
+targets require elevated hardware access; a sandbox failure to open the probe
+is not a firmware verdict.

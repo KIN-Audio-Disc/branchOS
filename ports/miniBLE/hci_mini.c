@@ -14,13 +14,17 @@ __attribute__((always_inline)) static inline void sync_delay_ms(uint32_t ms) {
     usleep(ms * 1000);
 }
 #else
-#include "FreeRTOS.h"
-#include "task.h"
-/* Blocking delay: yields to the scheduler so the timer daemon (pri 3) can
- * deliver the deferred D2M RX event bit to ipc_rx_task (pri 4). A busy-wait
- * here starves the HCI command-complete path (see hci_send_cmd_sync). */
+#include "nsx_core.h"
+/* Bare metal: poll the radio driver between bounded hardware waits. The D2M
+ * mailbox ISR sets pending work; radio_mini_poll() drains it before each
+ * delay so the HCI command-complete path cannot be starved by a task that
+ * does not exist in this image (see hci_send_cmd_sync). */
+#define SYNC_DELAY_MAX_MS 10U
 __attribute__((always_inline)) static inline void sync_delay_ms(uint32_t ms) {
-    vTaskDelay(pdMS_TO_TICKS(ms));
+    const uint32_t bounded = (ms > SYNC_DELAY_MAX_MS) ? SYNC_DELAY_MAX_MS : ms;
+    if (bounded != 0U) {
+        nsx_delay_us(bounded * 1000U);
+    }
 }
 #endif
 

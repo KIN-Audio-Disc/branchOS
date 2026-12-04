@@ -13,8 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "FreeRTOS.h"
-#include "task.h"
+#include "am_mcu_apollo.h"
 
 #include "am_devices_510L_radio.h"
 #include "am_hal_cachectrl.h"
@@ -112,16 +111,17 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
 }
 
 void radio_mini_poll(void) {
-    /* RX is ISR/task-driven inside the Ambiq driver (ipc_rx_task, priority 4
-     * — same as ble_task). Yield so that task can run and deliver the RX
-     * callback; a busy sync-wait (hci_send_cmd_sync) otherwise starves it and
-     * the command-complete never arrives. */
-    taskYIELD();
+    /* Bare metal: the D2M mailbox ISR only marks work pending. The driver's
+     * cooperative poll drains the mailbox and its RX queue here, calling the
+     * registered callback above. hci_send_cmd_sync() calls this between its
+     * bounded nsx_delay_us() waits so command-complete events are delivered. */
+    am_devices_510L_radio_poll();
 }
 
 bool radio_mini_work_pending(void) {
-    /* No host-side queue to drain; the D2M mailbox ISR wakes the CPU on RX. */
-    return false;
+    /* Ask the driver, not a phantom RTOS task: the main loop must not enter
+     * WFI while mailbox or RX-queue work is outstanding. */
+    return am_devices_510L_radio_work_pending();
 }
 
 int radio_mini_hci_send(const uint8_t *data, uint16_t len) {

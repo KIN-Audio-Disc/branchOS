@@ -14,11 +14,11 @@
 #include "storage_emmc.h"
 
 #if defined(AP510_ENABLE_BLE)
-#include "ble_peripheral.h"
+#include "ble_mini_host.h"
+#include "miniBLE.h"
 #define HIL_FAILURE_REPORT_COUNT 30U
 #define HIL_FAILURE_REPORT_PERIOD_US 1000000U
 
-extern volatile uint32_t g_ns_ble_radio_boot_status;
 extern volatile uint32_t g_ui32IpcNotifyCalls;
 extern volatile uint32_t g_ui32IpcNotifyRetries;
 extern volatile uint32_t g_ui32IpcNotifyFailures;
@@ -251,28 +251,29 @@ int main(void) {
     printf("[INFO] CMSIS-NN smoke test: PASS\r\n");
 
 #if defined(AP510_ENABLE_BLE)
-    const ap510_ble_status_t ble_status = ap510_ble_init();
-    if (ble_status != AP510_BLE_OK) {
-        printf("[ERROR] BLE initialization failed: %u\r\n", (unsigned int)ble_status);
+    const int ble_status = ble_mini_host_init();
+    if (ble_status != 0) {
+        printf("[ERROR] miniBLE initialization failed: %d\r\n", ble_status);
         for (uint32_t report = 0; report < HIL_FAILURE_REPORT_COUNT; ++report) {
-            printf("[HIL] FAIL: BLE initialization status=%u radio_boot_status=%lu "
+            printf("[HIL] FAIL: miniBLE init status=%d "
                    "ipc_notify_calls=%lu retries=%lu failures=%lu last_status=%lu "
                    "ipc_mbox_irqs=%lu ipc_rx_packets=%lu ipc_sync_responses=%lu "
                    "rss_opmode_req_status=%lu\r\n",
-                   (unsigned int)ble_status, (unsigned long)g_ns_ble_radio_boot_status,
-                   (unsigned long)g_ui32IpcNotifyCalls, (unsigned long)g_ui32IpcNotifyRetries,
-                   (unsigned long)g_ui32IpcNotifyFailures, (unsigned long)g_ui32IpcNotifyLastStatus,
-                   (unsigned long)g_ui32IpcMboxIrqCalls, (unsigned long)g_ui32IpcRxPackets,
-                   (unsigned long)g_ui32IpcSyncResponses, (unsigned long)g_ui32RssOpmodeReqStatus);
+                   ble_status, (unsigned long)g_ui32IpcNotifyCalls,
+                   (unsigned long)g_ui32IpcNotifyRetries, (unsigned long)g_ui32IpcNotifyFailures,
+                   (unsigned long)g_ui32IpcNotifyLastStatus, (unsigned long)g_ui32IpcMboxIrqCalls,
+                   (unsigned long)g_ui32IpcRxPackets, (unsigned long)g_ui32IpcSyncResponses,
+                   (unsigned long)g_ui32RssOpmodeReqStatus);
             nsx_delay_us(HIL_FAILURE_REPORT_PERIOD_US);
         }
         nsx_core_fail_loop();
     }
-    printf("[INFO] BLE stack initialized (bare metal)\r\n");
+    printf("[INFO] miniBLE stack initialized (bare metal)\r\n");
 
     while (1) {
-        ap510_ble_poll();
-        ap510_ble_idle();
+        mini_ble_poll();
+        ble_mini_host_poll();
+        mini_ble_idle();
     }
 #else
     printf("[INFO] BLE excluded from this build (preserved behind AP510_ENABLE_BLE)\r\n");

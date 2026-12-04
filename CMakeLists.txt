@@ -15,7 +15,7 @@ endif()
 project(ap510dl_template LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
-option(AP510_ENABLE_BLE "Build the preserved Cordio BLE application path" OFF)
+option(AP510_ENABLE_BLE "Build the bare-metal miniBLE application path" OFF)
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
@@ -411,9 +411,18 @@ endif()
 target_link_libraries(ap510_littlefs PUBLIC nsx::board_flags)
 
 if(AP510_ENABLE_BLE)
+    add_subdirectory(ports/miniBLE)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
+    # miniBLE's radio adapter includes the Apollo510L driver header, which in
+    # turn includes libmetal headers. The transport's PUBLIC include path
+    # puts the repo-owned bare-metal shadows first for those sources too.
+    target_link_libraries(miniBLE PUBLIC ap510_ble_transport)
+    # miniBLE.c single-sources the BLE identity via "../src/ble_ids.h";
+    # the app's src/ include directory makes that path resolve as it does
+    # in the host test build (tests/host/CMakeLists.txt).
+    target_include_directories(miniBLE PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
     message(STATUS
-        "AP510_ENABLE_BLE=ON selects the preserved bare-metal BLE application; "
+        "AP510_ENABLE_BLE=ON selects the bare-metal miniBLE application; "
         "creative-runtime feature options are not linked")
 else()
     if(AP510_ENABLE_NEMAGFX)
@@ -496,7 +505,16 @@ target_compile_definitions(ap510dl_template PRIVATE
 
 if(AP510_ENABLE_BLE)
     target_sources(ap510dl_template PRIVATE
-        src/ble_peripheral.c
+        src/ble_mini_host.c
+        src/ble_mini_kdp.c
+        src/ble_recovery.c
+        src/kdp_stream.c
+        src/kdp_encoder.c
+        src/kdp_transport.c
+        src/kdp_uplink.c
+        src/kin_input.c
+        # Bare-metal KDP critical section: PRIMASK, not FreeRTOS.
+        ports/miniBLE/kdp_lock_baremetal.c
         src/bond_store.c
         src/bond_store_core.c
         src/bond_store_format.c
@@ -599,11 +617,18 @@ target_link_libraries(ap510dl_template PRIVATE
 target_compile_definitions(ap510dl_template PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
 
 if(AP510_ENABLE_BLE)
-    target_link_libraries(ap510dl_template PRIVATE ap510_ble_stack)
+    target_link_libraries(ap510dl_template PRIVATE miniBLE ap510_ble_transport)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1)
-    target_compile_options(ap510dl_template PRIVATE
-        -include
-        "${CMAKE_CURRENT_LIST_DIR}/ports/cordio/nsx_ble_compat.h"
+    # The shared app layer's recovery watchdogs ask for a millisecond tick.
+    # In the bare-metal image that is the CMSIS/DWT counter, never a
+    # FreeRTOS symbol; no stub definition of xTaskGetTickCount() is linked.
+    target_compile_definitions(ap510dl_template PRIVATE
+        xTaskGetTickCount=ap510_baremetal_tick_ms
+        # No storage owner/library task exists in this image to flush a panic
+        # page, so use panic_dump.h's compile-out stubs rather than linking a
+        # capture backend that can never drain. The header defaults to ON in
+        # builds without NDEBUG, hence the explicit OFF here.
+        AP510_ENABLE_PANIC_DUMP=0
     )
 else()
     target_link_libraries(ap510dl_template PRIVATE nsx::freertos)
