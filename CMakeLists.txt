@@ -618,6 +618,8 @@ endif()
 target_include_directories(ap510dl_template PRIVATE
     src
     third_party/kin-engines/arachnid/include
+    third_party/kin-engines/gyrfalcon/include
+    third_party/kin-engines/gyrfalcon/ops/generated
 )
 
 target_link_libraries(ap510dl_template PRIVATE
