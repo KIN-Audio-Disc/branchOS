@@ -7,10 +7,11 @@ is [docs/KDP_V0.0.1_ADR.md](../docs/KDP_V0.0.1_ADR.md).
 ## Authority and mirrors
 
 `ops/ops.json` is THE op table: opcode, fields, blob rule, `range`, wasm/ABI
-surface. `tools/genops/genops.py` regenerates nine artefacts into
-`ops/generated/`. The generator also emits the extension dialect's u8 length
-macros (`GFX_OP_<OP>_EXT_LENGTH`) from the very same payload rows, so no
-producer hand-writes a KDP length.
+surface, and now `wire.retired` (the seven reserved legacy ids).
+`tools/genops/genops.py` regenerates ten artefacts into `ops/generated/`. The
+generator also emits the extension dialect's u8 length macros
+(`GFX_OP_<OP>_EXT_LENGTH`) and `GFX_RETIRED_OPS` from the same authority, so no
+producer hand-writes a KDP length and no decoder guesses a retired number.
 
 ```sh
 python3 kdp/tools/genops/genops.py                         # regenerate authority
@@ -18,15 +19,26 @@ python3 kdp/tools/genops/genops.py --check                 # check authority
 python3 kdp/tools/genops/genops.py --mirror ../gyrfalcon --check   # check both
 ```
 
+The generated view of the table also feeds the opcode sweep:
+`ops/generated/ops_table.inc`, `ops/generated/ops_layout.inc` and
+`ops/generated/ops_wire.h` are the source for `tools/opsweep/opsweep.py` and
+for the compiled row list in `tests/test_op_sweep.c`. See
+[docs/OPCODE_SWEEP.md](docs/OPCODE_SWEEP.md).
+
 `gyrfalcon/ops/ops.json` and `gyrfalcon/ops/generated/**` are byte-identical
 **compatibility mirrors** written by the same generator with `--mirror`.
 `gyrfalcon/tools/genops/genops.py` forwards to this generator and checks both
 trees; it contains no table of its own. Both `--check` paths print
-`genops: 9 artefact(s) match ops/ops.json`.
+`genops: 10 artefact(s) match ops/ops.json`. A wire change must regenerate both
+trees in the same change; a mirror left at the old version makes
+`genops-authority` and `cross-engine-byte-identity` fail.
 
 ## Framing
 
-The six-byte header stays version **2**; `flags` bit 0 selects the walk:
+The six-byte header is version **5** (it was 4 before the legacy-opcode drop).
+This is a deliberate wire-version change: older frames are refused as
+`KDP_FRAME_BAD_VERSION`, never re-read under the new opcode meanings. `flags`
+bit 0 selects the walk:
 
 - bit clear — today's CLOSED fixed walk. Core payload sizes come from the
   generated table, and an unknown opcode is MALFORMED. All committed
@@ -45,21 +57,51 @@ guessing a walk; `kdp_frame_flag_blind` is that refusal, not a decoder.
 no renderer. Decoding hands ops to a callback; rasterisation stays in
 gyrfalcon.
 
+## Wire v5 migration — seven retired ids, none reissued
+
+The seven rows below were dropped by wire v3/v4. Wire v5 **reserves** their
+numbers: both walks refuse them with status `KDP_FRAME_RETIRED_OPCODE` and
+reason `KDP_RETIRED_OPCODE`, and the writer refuses them too. They are never
+unknown-extension skips. `state_core` moved from 0xC9 to 0xCD in v5 because
+0xC9 is sprite's retired number.
+
+| retired id | name | replacement | v5 refusal |
+|---|---|---|---|
+| 0x06 | `text` | `text_run` 0xCC | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0x07 | `blit` | `image` 0xCA | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0x51 | `pen_rect` | `fill_rect` 0x02 | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0x52 | `pen_disc` | `circle` 0x04 | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0xC2 | `text_angle` | `text_run` 0xCC | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0xC3 | `text_styled` | `text_run` 0xCC | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0xC9 | `sprite` | `image` 0xCA | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+
+The names and ids come from the pre-v3/v4 authoritative catalogue and are
+generated into `ops/generated/ops_wire.h` (`GFX_RETIRED_OP_*`,
+`GFX_RETIRED_OPS`). `tests/test_retired_opcode.c` asserts all seven rows, in
+both dialects, against the generated view and against the active `GFX_OP_ROW`
+list. See [docs/OPCODE_SWEEP.md](docs/OPCODE_SWEEP.md).
+
 ## Gates
 
 ```sh
-cd kdp
-cmake --preset host-debug
-cmake --build --preset host-debug
-ctest --preset host-debug
+cd /Volumes/KIN/FIRMWARE/kin-engines/kdp && cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests
+cd /Volumes/KIN/FIRMWARE/kin-engines/kdp && python3 tools/opsweep/opsweep.py --check
+cd /Volumes/KIN/FIRMWARE/kin-engines && cmake --preset host-debug && ctest --preset host-tests
 ```
+
+`host-tests` is kdp's local alias of the `host-debug` test preset; the golden
+check also runs on its own with the second command above. The third command is
+the repository-root gate across all engines.
 
 | CTest row | Claim |
 |---|---|
 | `frame-dialect` | committed core vectors unchanged; CRC known answer; generated extension lengths; table mismatch and unvalidatable refusals; unknown-op skip; named flag-blind refusal |
 | `cross-engine-byte-identity` | kdp emit → gyrfalcon `gfx_exec_frame_res`: flagged core-only frame and flagged frame with known/unknown extensions, compared with the same pictures emitted directly: work buffer, `gfx_stats`, touched pixels, packed pixels and both frame hashes |
 | `library-purity` | static archive has no external symbol, heap, clock or random source |
-| `genops-authority` | both the authority and the gyrfalcon mirror match the table |
+| `genops-authority` | both the authority and the gyrfalcon mirror match the table, including `wire.version` and the retired rows |
+| `op-sweep-byte-identity` | every generated `GFX_OP_ROW` is emitted through both dialect walks, compared with the golden bytes and decoded back; the nine extension-length rows and the two TLV rows assert their named differences |
+| `retired-opcode-refusal` | all seven reserved ids are refused by name in both walks by writer and decoder; no active row reuses their numbers; `state_core` is 0xCD |
+| `op-sweep-golden-check` | `opsweep.py --check` re-derives `tests/fixtures/op-sweep.golden.txt` from the generated table and fails on drift |
 
 The first cross-engine frame is flagged but core-only; the second carries a
 known extension and an unknown one. Both are executed by the same gyrfalcon

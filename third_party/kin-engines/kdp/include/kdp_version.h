@@ -1,10 +1,12 @@
 /* kdp_version.h — the KDP protocol engine's own pin identity.
  *
- * The wire header byte is 3 as of this engine: v3 added `angle` to `image`
- * (0xCA) and removed `sprite` (0xC9), whose payload image now carries. That is
- * a payload change, not a dialect choice, so it needed a version byte — a v2
- * frame's image payload would read angle as flags. The frame DIALECT is still
- * selected by flags bit 0. See docs/KDP_V0.0.1_ADR.md and its v3 amendment.
+ * The engine version stays 0.0.1; the WIRE header byte is derived from
+ * ops/ops.json (currently 5). v3 gave `image` (0xCA) sprite's angle, v4 folded
+ * the seven legacy rows into their survivors, and v5 RESERVES those seven ids
+ * and moves `state_core` off sprite's old 0xC9 to 0xCD. Those are payload and
+ * opcode-meaning changes, not dialect choices, so each needed a new header
+ * byte: a producer from an older version must be refused, never re-read. The
+ * frame DIALECT is still selected by flags bit 0.
  */
 #ifndef KDP_VERSION_H
 #define KDP_VERSION_H

@@ -3,6 +3,7 @@
 // as/state.generated.ts.
 //
 // Usage: node tools/gen-sketch-bindings.mjs [--check] [--strict]
+//        LEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines node tools/gen-sketch-bindings.mjs --check
 //
 // sketch.generated.ts is the sketch import mapping, checked against three
 // authorities: the C semantic authority (include/leafos/leafos_sketch.h), the
@@ -11,8 +12,8 @@
 // export comparison; the gate's binding test runs it, so a wrapper that is not
 // actually linked into the artefact cannot pass as "generated".
 //
-// state.generated.ts is the READER for the pin's two state records (state_core
-// 0xC9, state_host 0xCB). Its opcodes, field ids and widths are the pinned
+// state.generated.ts is the READER for the table's two state records (state_core
+// and state_host). Its opcodes, field ids and widths are the table's
 // table's, and each is cross-checked against the generated ops_wire.h the C
 // emitter compiles against — so the reader and the producer cannot disagree
 // about a number.
@@ -25,9 +26,12 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const mapPath = join(root, 'tools', 'sketch-api.json');
 const outPath = join(root, 'as', 'sketch.generated.ts');
 const statePath = join(root, 'as', 'state.generated.ts');
-const opsPath = join(root, 'third_party', 'kin-engines', 'kdp', 'ops', 'ops.json');
-const wirePath = join(root, 'third_party', 'kin-engines', 'kdp', 'ops',
-                      'generated', 'ops_wire.h');
+/* The pin is the default; the LOCAL OVERRIDE lets the one generator prove an
+ * additive table change before the owner moves the pin. */
+const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
+            join(root, 'third_party', 'kin-engines');
+const opsPath = join(kin, 'kdp', 'ops', 'ops.json');
+const wirePath = join(kin, 'kdp', 'ops', 'generated', 'ops_wire.h');
 const argv = process.argv.slice(2);
 const check = argv.includes('--check');
 const strict = argv.includes('--strict');
@@ -102,8 +106,8 @@ const refused = api.refusedDoors;
 assert.ok(Array.isArray(refused) && refused.length > 0,
   'the table declares no refusedDoors: an empty refusal list is a claim nothing checks');
 assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door twice');
-assert.equal(api.imports.length, 76,
-  `the door table has ${api.imports.length} core import(s), not the 76 the guest surface is built from`);
+assert.equal(api.imports.length, 77,
+  `the door table has ${api.imports.length} core import(s), not the 77 the guest surface is built from`);
 assert.equal(api.hostImports.length, 5,
   `the door table has ${api.hostImports.length} host helper(s), not the 5 the guest surface is built from`);
 
@@ -205,7 +209,7 @@ for (const entry of all) {
 
 const generated = `${lines.join('\n')}\n`;
 
-// The façade is the 76 imports + 5 host helpers and NOTHING else: the handshake
+// The façade is the 77 imports + 5 host helpers and NOTHING else: the handshake
 // lives in as/entry.ts, and a refused door is not a door. Both are asserted on
 // the EMITTED text, so the new keys cannot move as/sketch.generated.ts.
 for (const name of refused) {

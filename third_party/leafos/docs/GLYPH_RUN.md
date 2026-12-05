@@ -198,12 +198,16 @@ build fact, not a promise.
    change; a backend must not cache runs across a layout invalidation unless it
    also tracks the generation counter in §4.
 
-## 2.5 The sampler: runs -> coverage (`src/text_raster.c`)
+## 2.5 The sampler: runs -> coverage (Sepia, via `src/text_raster.c`)
 
-Layout owns positions; the sampler owns pixels. It samples the MSDF atlas
-through `c_blit_a8`, i.e. through the one `c_plot` writer, so clip, the round
-aperture, alpha, dirty lines and the cost counters are shared with every other
-draw — text is an ordinary draw at a call site, not a second renderer.
+Layout owns positions; Sepia owns pixels and the sampling math. leafOS's
+`src/text_raster.c` is the thin adapter: it binds the atlas, resolves system
+colours and hands each run to `sepia_draw_run` with a coverage sink. The sink
+emits each row through `coverage_blit` (0xC8), i.e. through the one `c_plot`
+writer, so clip, the round aperture, alpha, dirty lines and the cost counters
+are shared with every other draw — text is an ordinary draw at a call site,
+not a second renderer. The ABI and arithmetic live in the Sepia engine's
+runtime document; nothing is duplicated in this core.
 
 All of it is **integer** (`int64_t` intermediates, Q16.16/Q8, no `long`, no
 float, no libm, no heap), because the wasm module is `-nostdlib` with zero
@@ -441,11 +445,11 @@ wasm mirror: `lk_wasm_runs_ptr()`, `lk_wasm_runs_count()`, `lk_wasm_text_gen()`,
 
 ### 4.1 The drop shadow (v0.10.0)
 
-Sepia has **no runtime**: `sepia/tools/fontbake` emits the MSDF atlas and the
-only consumer is the sampler. A drop shadow is therefore a **second sample in
-that one sampler** (`src/text_raster.c`, `draw_run`) — never a CSS filter, never
-a blurred copy of the bitmap, never a second renderer. A shadow pixel needs only
-its own distance sample, so the pass is **single-tap and adds 0 B of state**.
+Sepia emits the MSDF atlas AND owns the sampler: `sepia_draw_run` runs the
+glyph pass and the shadow pass over the same field. A drop shadow is therefore
+a **second sample in that one sampler** — never a CSS filter, never a blurred
+copy of the bitmap, never a second renderer. A shadow pixel needs only its own
+distance sample, so the pass is **single-tap and adds 0 B of state**.
 
 ```
                   device field            unit            mapped to

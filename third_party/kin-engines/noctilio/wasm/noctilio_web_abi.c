@@ -17,6 +17,7 @@
 #include "noctilio_web_abi.h"
 
 #include "noctilio/noctilio.h"
+#include "noctilio/noctilio_transport.h"
 
 #include <string.h>
 
@@ -30,6 +31,25 @@ static unsigned char nw_scratch[NOCTILIO_WEB_ABI_SCRATCH_BYTES];
 
 /** Copy of a caller-supplied path, always NUL-terminated. */
 static char nw_path[NOCTILIO_WEB_ABI_MAX_PATH];
+
+/** The ONE Albatross value: no second state machine, no heap, no clock. */
+static noctilio_transport_state_t nw_transport_state = {
+    (uint8_t)NOCTILIO_TRANSPORT_IDLE,
+    0u,
+    0u,
+    {0u, 0u},
+    NOCTILIO_TRANSPORT_UNKNOWN_MS,
+    NOCTILIO_TRANSPORT_UNKNOWN_MS,
+};
+
+/** signed int64 ms -> signed int32 ms, clamped (never wrapped) at the ABI. */
+static int32_t nw_transport_ms(int64_t ms) {
+    if (ms > (int64_t)INT32_MAX)
+        return INT32_MAX;
+    if (ms < (int64_t)INT32_MIN)
+        return INT32_MIN;
+    return (int32_t)ms;
+}
 
 /* ── Lifecycle ────────────────────────────────────────────────────────── */
 
@@ -157,4 +177,102 @@ int32_t nw_levels(uint32_t out_f32x4_ptr) {
     o = (float *)(uintptr_t)out_f32x4_ptr;
     /* RMS-dBFS L/R then sample peaks L/R, over the post-bus output. */
     return (int32_t)noctilio_bus_levels(&o[0], &o[1], &o[2], &o[3]);
+}
+
+/* ── Albatross transport: int32-only forwarding over the pure verbs ───── */
+/*
+ * The validation below is the ONLY logic in this section. Legal arguments
+ * go straight to the C reducer and the returned state is assigned to the
+ * one static value. Illegal transport transitions stay OK no-ops (that is
+ * the state machine's contract); nonsense arguments answer PARAM without
+ * touching the state. See wasm/noctilio_web_abi.h and docs/ALBATROSS.md.
+ */
+
+int32_t nw_transport_init(void) {
+    nw_transport_state = noctilio_transport_init();
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_load(int32_t release_id, int32_t track_no, int32_t duration_ms) {
+    noctilio_track_key_t track;
+    if (release_id < 0 || track_no < 1 || track_no > (int32_t)UINT16_MAX ||
+        duration_ms < NOCTILIO_TRANSPORT_UNKNOWN_MS)
+        return (int32_t)NOCTILIO_ERR_PARAM;
+    track.release_id = (uint32_t)release_id;
+    track.track_no = (uint16_t)track_no;
+    nw_transport_state =
+        noctilio_transport_load(nw_transport_state, track, (int64_t)duration_ms);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_play(void) {
+    nw_transport_state = noctilio_transport_play(nw_transport_state);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_pause(void) {
+    nw_transport_state = noctilio_transport_pause(nw_transport_state);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_stop(void) {
+    nw_transport_state = noctilio_transport_stop(nw_transport_state);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_tick(int32_t delta_ms) {
+    if (delta_ms < 0)
+        return (int32_t)NOCTILIO_ERR_PARAM;
+    nw_transport_state = noctilio_transport_tick(nw_transport_state, (int64_t)delta_ms);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_seek(int32_t position_ms) {
+    if (position_ms < 0)
+        return (int32_t)NOCTILIO_ERR_PARAM;
+    nw_transport_state = noctilio_transport_seek(nw_transport_state, (int64_t)position_ms);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_report_duration(int32_t duration_ms) {
+    if (duration_ms < NOCTILIO_TRANSPORT_UNKNOWN_MS)
+        return (int32_t)NOCTILIO_ERR_PARAM;
+    nw_transport_state =
+        noctilio_transport_report_duration(nw_transport_state, (int64_t)duration_ms);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_unavailable(int32_t error) {
+    if (error < 0 || error > (int32_t)UINT16_MAX)
+        return (int32_t)NOCTILIO_ERR_PARAM;
+    nw_transport_state = noctilio_transport_unavailable(nw_transport_state, (uint16_t)error);
+    return (int32_t)NOCTILIO_OK;
+}
+
+int32_t nw_transport_status(void) {
+    return (int32_t)noctilio_transport_status(&nw_transport_state);
+}
+
+int32_t nw_transport_has_track(void) {
+    return noctilio_transport_has_track(&nw_transport_state) ? 1 : 0;
+}
+
+int32_t nw_transport_release_id(void) {
+    return (int32_t)nw_transport_state.track.release_id;
+}
+
+int32_t nw_transport_track_no(void) {
+    return (int32_t)nw_transport_state.track.track_no;
+}
+
+int32_t nw_transport_position_ms(void) {
+    return nw_transport_ms(nw_transport_state.position_ms);
+}
+
+int32_t nw_transport_duration_ms(void) {
+    return nw_transport_ms(nw_transport_state.duration_ms);
+}
+
+int32_t nw_transport_error(void) {
+    return (int32_t)nw_transport_state.error;
 }

@@ -1,8 +1,11 @@
 # arachnid — debug, logging and statistics
 
-**Status: reserved, not implemented.** The scope is decided; the code is not
-written. Do not use it without recording the change of reservation in
-`docs/ARCHITECTURE.md` first.
+**Status: the logging leg (3) is implemented and host-gated; the other seven
+legs remain reserved.** The fixed-capacity record ring, `ARACHNID_LOG` switch
+(default off), integer-only records and hosted tests are in place. This is a
+freestanding core only: no RTT sink is wired and no board run is claimed. The
+RTT channel 0 sink is the consumer's job — this engine hands it sequence-
+ordered records and does not know how they leave the device.
 
 ## Why the name
 
@@ -44,6 +47,21 @@ exists at all rather than being scattered `printf`s:
 - **One source of truth for cost.** `gyrfalcon` already reports `dirty_lines`
   and `touched_pixels`; `noctilio` exposes `realtime_load`. Arachnid's job is to
   receive those numbers, not to re-derive them.
+
+## What landed (leg 3)
+
+`include/arachnid/arachnid.h` is the public surface: `ARACHNID_ENABLED` (0 by
+default, so a call site emits nothing), `ARACHNID_LOG_CAPACITY` (64 by default,
+power of two) and a fixed 16-byte record `{seq, module, level, code, arg0,
+arg1}`. Producers claim a sequence with one atomic fetch_add, fill their slot
+and publish with release semantics; one consumer drains with acquire loads in
+sequence order, stopping at unpublished gaps and counting overwritten records
+as drops. The library has no heap, float, clock, locks, stdio or vendor SDK.
+`ARACHNID_BUILD_TESTS=ON` builds the two hosted tests and the library-purity
+gate: `cmake --preset host-debug && cmake --build --preset host-debug &&
+ctest --preset host-debug`. Version 0.1.0 is in
+`include/arachnid/arachnid_version.h`. Device wiring and re-vendoring are not
+part of this change.
 
 ## What it is not
 

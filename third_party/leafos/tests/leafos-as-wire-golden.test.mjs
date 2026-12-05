@@ -106,7 +106,7 @@ function checkSection(name, section, doc) {
 	const seen = new Set();
 	for (const frame of frames) {
 		assert.ok(frame.length >= 9, `${name}: truncated frame`);
-		assert.equal(frame[0], doc.wire.version, `${name}: frame version is not the pinned wire version`);
+		assert.equal(frame[0], section.wireVersion ?? doc.wire.version, `${name}: frame version is not the corpus' declared wire version`);
 		assert.equal(frame[4] & 1, 0, `${name}: golden frames use the flag-clear dialect`);
 		assert.equal(frame[frame.length - 3], 0, `${name}: END_FRAME is not last`);
 		assert.equal(frame.readUInt16LE(frame.length - 2), crc16(frame), `${name}: frame CRC mismatch`);
@@ -144,7 +144,11 @@ function checkCoverage(writerCodes, doc) {
 test('as-wire golden: frozen replay corpus, declared opcodes only, coverage pinned', () => {
 	const doc = opsDoc();
 	const corpus = golden();
-	assert.equal(doc.wire.version, 4, 'the corpus was captured against wire v4');
+	/* The corpus is a FROZEN v4 capture. Its active opcodes are still checked
+	 * against the current table; its framing version is checked against the
+	 * corpus' own declaration, not silently rewritten to today's wire. */
+	assert.equal(corpus.writer.wireVersion, 4, 'writer corpus wire version');
+	assert.equal(corpus.graphics.wireVersion, 4, 'graphics corpus wire version');
 	assert.equal(corpus.writer.sha256, SHA.writer, 'writer corpus bytes changed');
 	assert.equal(corpus.graphics.sha256, SHA.graphics, 'graphics corpus bytes changed');
 

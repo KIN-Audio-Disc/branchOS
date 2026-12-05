@@ -15,12 +15,12 @@
  * legitimately 0, and a page that cannot tell "no state" from "screen 0"
  * draws HOME from facts nobody supplied. */
 
-export const STATE_CORE_OP: u8 = 0xC9;
+export const STATE_CORE_OP: u8 = 0xCD;
 export const STATE_HOST_OP: u8 = 0xCB;
 /* No such field in this tick (or no lane at all). */
 export const STATE_ABSENT: i32 = 0x7fffffff;
 
-/* state_core (0xC9) field ids. */
+/* state_core (0xCD) field ids. */
 export const STATE_CORE_ID_SCREEN: i32 = 1;
 export const STATE_CORE_ID_PLAYING: i32 = 2;
 export const STATE_CORE_ID_SELECTION: i32 = 3;
@@ -36,6 +36,11 @@ export const STATE_CORE_ID_PACK_STATUS: i32 = 12;
 export const STATE_CORE_ID_PACK_COUNT: i32 = 13;
 export const STATE_CORE_ID_COVER_ID: i32 = 14;
 export const STATE_CORE_ID_REASON: i32 = 15;
+export const STATE_CORE_ID_NAV_SCREEN: i32 = 16;
+export const STATE_CORE_ID_NAV_ZONE: i32 = 17;
+export const STATE_CORE_ID_NAV_ANGLE_BAM16: i32 = 18;
+export const STATE_CORE_ID_NAV_SEQ: i32 = 19;
+export const STATE_CORE_ID_NAV_RADIUS: i32 = 20;
 
 /* state_host (0xCB) field ids. */
 export const STATE_HOST_ID_FG: i32 = 64;
@@ -210,6 +215,46 @@ export function stateCoreReason(b: Uint8Array, len: i32): i32 {
   const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_REASON);
   if (at < 0) return STATE_ABSENT;
   const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_screen: u8, 1 wire byte(s). */
+export function stateCoreNavScreen(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_SCREEN);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_zone: u8, 1 wire byte(s). */
+export function stateCoreNavZone(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_ZONE);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_angle_bam16: u16, 2 wire byte(s). */
+export function stateCoreNavAngleBam16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_ANGLE_BAM16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* state_core.nav_seq: u16, 2 wire byte(s). */
+export function stateCoreNavSeq(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_SEQ);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* state_core.nav_radius: u16, 2 wire byte(s). */
+export function stateCoreNavRadius(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_RADIUS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
   return v;
 }
 

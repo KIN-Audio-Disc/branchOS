@@ -100,14 +100,15 @@ test('the artefact has no absolute paths and no AS visual-composition fields', (
 	// table instead of a byte layout nobody could check.
 	const coreNames = ['screen', 'playing', 'selection', 'media_pos', 'media_dur',
 		'seek', 'scrub', 'volume', 'queue_index', 'queue_count', 'repeat',
-		'pack_status', 'pack_count', 'cover_id', 'reason'];
+		'pack_status', 'pack_count', 'cover_id', 'reason',
+		'nav_screen', 'nav_zone', 'nav_angle_bam16', 'nav_seq', 'nav_radius'];
 	const hostNames = ['fg', 'bg', 'accent', 'layers', 'label', 'cover'];
 	assert.deepStrictEqual(pin.state.core.fields.map((field) => field.name), coreNames);
 	assert.deepStrictEqual(pin.state.host.fields.map((field) => field.name), hostNames);
 	const unique = (fields, from) => fields.map((field, i) => field.id === from + i);
-	assert.ok(unique(pin.state.core.fields, 1).every(Boolean), 'core ids are 1..15');
+	assert.ok(unique(pin.state.core.fields, 1).every(Boolean), 'core ids are 1..20');
 	assert.ok(unique(pin.state.host.fields, 64).every(Boolean), 'host ids are 64..69');
-	assert.equal(pin.state.core.op, 0xC9, 'state_core is 0xC9');
+	assert.equal(pin.state.core.op, 0xCD, 'state_core is 0xCD in KDP v5');
 	assert.equal(pin.state.host.op, 0xCB, 'state_host is 0xCB');
 
 	assert.deepStrictEqual(pin.cd, JSON.parse(readFileSync(path.join(ROOT, 'docs', 'effects', 'cd-effect.json'), 'utf8')));

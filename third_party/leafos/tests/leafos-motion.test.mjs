@@ -2,7 +2,7 @@
  *
  * A standalone fixture (tests/fixtures/as-motion-probe.ts) instantiates the
  * shipped Tween and AngularTween against the published core's existing
- * motion-ease door. Nothing in as/entry.ts or the 23-import shipped contract
+ * motion-ease door. Nothing in as/entry.ts or the 24-import shipped contract
  * changes: the probe's one import is that same verb, and its exports are all
  * integer scalars. Intermediate frames — not just endpoints — are what prove
  * sampling, wrap and retarget continuity actually happen.

@@ -206,10 +206,12 @@ static void test_wire_channels(void) {
             (uint8_t)GFX_OP_POINT_RGBA == 0xC7U &&
             (uint8_t)GFX_OP_COVERAGE_BLIT == 0xC8U,
         "the four ops are the additive extension opcodes 0xC5..0xC8");
-  /* wire v3: 0xC9 is retired (sprite folded into image), so the next additive
-   * row is 0xCA and its payload grew by the u16 angle it took over. */
-  CHECK((uint8_t)GFX_OP_IMAGE == 0xCAU && GFX_OP_IMAGE_PAYLOAD == 15U,
-        "image is 0xCA with sprite's angle field, and 0xC9 is unallocated");
+  /* Wire v3 folded sprite into image; wire v5 RESERVES sprite's old number, so
+   * GFX_OP_IMAGE is the next row and its payload grew by the u16 angle it took
+   * over. */
+  CHECK((uint8_t)GFX_OP_IMAGE != (uint8_t)GFX_RETIRED_OP_SPRITE &&
+            GFX_OP_IMAGE_PAYLOAD == 15U,
+        "image carries sprite's angle field, and the sprite id is reserved");
   CHECK(GFX_OP_LINE_RGBA_PAYLOAD == 12U &&
             GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD == 13U &&
             GFX_OP_POINT_RGBA_PAYLOAD == 8U &&

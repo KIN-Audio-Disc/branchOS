@@ -2,7 +2,7 @@
 // Regenerate: python3 tools/genops/genops.py
 
 /** Op descriptors, generated from ops/ops.json. */
-export const WIRE_VERSION = 4;
+export const WIRE_VERSION = 5;
 export const WASM_MODULE = 'player';
 
 export const OPS = [
@@ -48,7 +48,7 @@ export const OPS = [
   {"name": "coverage_blit", "opcode": 200, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u16 stride", "u16 n", "u8 r", "u8 g", "u8 b", "u8 a", "blob cov"]},
   {"name": "image", "opcode": 202, "kind": "draw", "wasm": null, "sig": null, "wire": ["u16 res", "i16 x", "i16 y", "u16 w", "u16 h", "u16 angle", "u8 flags", "u8 dither", "u8 alpha"]},
   {"name": "text_run", "opcode": 204, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 font", "u8 size", "u16 colour", "i16 angle_bam16", "u8 align", "u8 slot", "u8 n", "blob utf8"]},
-  {"name": "state_core", "opcode": 201, "kind": "state", "wasm": null, "sig": null, "wire": [], "record": [{"id": 1, "name": "screen", "type": "u8", "width": 1}, {"id": 2, "name": "playing", "type": "u8", "width": 1}, {"id": 3, "name": "selection", "type": "i16", "width": 2}, {"id": 4, "name": "media_pos", "type": "u32", "width": 4}, {"id": 5, "name": "media_dur", "type": "i32", "width": 4}, {"id": 6, "name": "seek", "type": "u8", "width": 1}, {"id": 7, "name": "scrub", "type": "u8", "width": 1}, {"id": 8, "name": "volume", "type": "u8", "width": 1}, {"id": 9, "name": "queue_index", "type": "i16", "width": 2}, {"id": 10, "name": "queue_count", "type": "u16", "width": 2}, {"id": 11, "name": "repeat", "type": "u8", "width": 1}, {"id": 12, "name": "pack_status", "type": "u8", "width": 1}, {"id": 13, "name": "pack_count", "type": "u16", "width": 2}, {"id": 14, "name": "cover_id", "type": "u16", "width": 2}, {"id": 15, "name": "reason", "type": "u8", "width": 1}]},
+  {"name": "state_core", "opcode": 205, "kind": "state", "wasm": null, "sig": null, "wire": [], "record": [{"id": 1, "name": "screen", "type": "u8", "width": 1}, {"id": 2, "name": "playing", "type": "u8", "width": 1}, {"id": 3, "name": "selection", "type": "i16", "width": 2}, {"id": 4, "name": "media_pos", "type": "u32", "width": 4}, {"id": 5, "name": "media_dur", "type": "i32", "width": 4}, {"id": 6, "name": "seek", "type": "u8", "width": 1}, {"id": 7, "name": "scrub", "type": "u8", "width": 1}, {"id": 8, "name": "volume", "type": "u8", "width": 1}, {"id": 9, "name": "queue_index", "type": "i16", "width": 2}, {"id": 10, "name": "queue_count", "type": "u16", "width": 2}, {"id": 11, "name": "repeat", "type": "u8", "width": 1}, {"id": 12, "name": "pack_status", "type": "u8", "width": 1}, {"id": 13, "name": "pack_count", "type": "u16", "width": 2}, {"id": 14, "name": "cover_id", "type": "u16", "width": 2}, {"id": 15, "name": "reason", "type": "u8", "width": 1}, {"id": 16, "name": "nav_screen", "type": "u8", "width": 1}, {"id": 17, "name": "nav_zone", "type": "u8", "width": 1}, {"id": 18, "name": "nav_angle_bam16", "type": "u16", "width": 2}, {"id": 19, "name": "nav_seq", "type": "u16", "width": 2}, {"id": 20, "name": "nav_radius", "type": "u16", "width": 2}]},
   {"name": "state_host", "opcode": 203, "kind": "state", "wasm": null, "sig": null, "wire": [], "record": [{"id": 64, "name": "fg", "type": "u32", "width": 4}, {"id": 65, "name": "bg", "type": "u32", "width": 4}, {"id": 66, "name": "accent", "type": "u32", "width": 4}, {"id": 67, "name": "layers", "type": "u32", "width": 4}, {"id": 68, "name": "label", "type": "str8", "width": 0}, {"id": 69, "name": "cover", "type": "u32", "width": 4}]},
   {"name": "log_i32", "opcode": null, "kind": "debug", "wasm": "log_i32", "sig": "(i)", "wire": []},
 ];
@@ -84,6 +84,11 @@ export const RECORDS = {
     { id: 13, name: 'pack_count', type: 'u16', width: 2 },
     { id: 14, name: 'cover_id', type: 'u16', width: 2 },
     { id: 15, name: 'reason', type: 'u8', width: 1 },
+    { id: 16, name: 'nav_screen', type: 'u8', width: 1 },
+    { id: 17, name: 'nav_zone', type: 'u8', width: 1 },
+    { id: 18, name: 'nav_angle_bam16', type: 'u16', width: 2 },
+    { id: 19, name: 'nav_seq', type: 'u16', width: 2 },
+    { id: 20, name: 'nav_radius', type: 'u16', width: 2 },
   ],
   state_host: [
     { id: 64, name: 'fg', type: 'u32', width: 4 },

@@ -3,10 +3,11 @@
  * @brief Noctilio web ABI — the pinned Stage-A surface for noctilio.wasm.
  *
  * A thin, wasm-friendly wrapper over the existing C DSP
- * ("noctilio/noctilio.h"). It adds NO new signal processing: every entry
- * point below forwards to a public engine/DSP function documented in the
- * umbrella header. The DSP semantics live in src/ and are untouched by
- * this layer.
+ * ("noctilio/noctilio.h") and the Albatross transport
+ * ("noctilio/noctilio_transport.h"). It adds NO new signal processing and
+ * NO second state machine: every entry point below forwards to a public
+ * engine/DSP/transport function documented in its own header. The DSP and
+ * transport semantics live in src/ and are untouched by this layer.
  *
  * WASM CONTRACT (read before calling from JS):
  *  - All pointers are byte offsets into the module's single exported
@@ -152,6 +153,72 @@ int32_t nw_correlation(uint32_t out_f32_ptr);
  * when no frames accumulated since reset.
  */
 int32_t nw_levels(uint32_t out_f32x4_ptr);
+
+/* ── Albatross transport (int32-only web surface) ───────────────────────
+ *
+ * One module-level transport value backs every nw_transport_* call. These
+ * verbs forward to the pure noctilio_transport_* reducers; the six statuses
+ * and their transitions are defined by docs/ALBATROSS.md, not here. Status
+ * readback is the numeric noctilio_transport_status_t value: 0 idle,
+ * 1 loading, 2 playing, 3 paused, 4 ended, 5 unavailable.
+ *
+ * Arguments and return values are int32_t only. Time is signed ms with
+ * -1 = unknown. A value above INT32_MAX is reported as INT32_MAX (clamped,
+ * never wrapped). Mutators return NOCTILIO_OK (0) after forwarding — an
+ * illegal transport transition is a no-op, NOT an ABI error. A mutator
+ * returns NOCTILIO_ERR_PARAM (2) and leaves the state untouched for
+ * nonsense arguments:
+ *  - load: release_id < 0, track_no < 1 or > UINT16_MAX, duration_ms < -1
+ *    (only -1 means unknown; every other negative duration is refused)
+ *  - tick: delta_ms < 0; seek: position_ms < 0
+ *  - report_duration: duration_ms < -1
+ *  - unavailable: error < 0 or > UINT16_MAX
+ * play/pause/stop and init take no arguments and always answer OK. Zero is
+ * a legal tick (an explicit no-op) but not a legal track_no. nw_init and
+ * nw_shutdown own the audio engine only; they never reset the transport —
+ * call nw_transport_init for that.
+ *
+ * Readbacks never fail. nw_transport_error() answers the transport's own
+ * refusal code (state.error), NOT the return code of the last ABI call.
+ * Before the first nw_transport_init the static value is already the
+ * documented zero state: IDLE, no track, unknown duration, no error.
+ */
+
+/** Reset the one transport value to IDLE. Returns NOCTILIO_OK. */
+int32_t nw_transport_init(void);
+
+/** Install (release_id, track_no) and move to LOADING. */
+int32_t nw_transport_load(int32_t release_id, int32_t track_no, int32_t duration_ms);
+
+/** Legal from LOADING/PAUSED, and from ENDED at position 0. */
+int32_t nw_transport_play(void);
+
+/** Legal from PLAYING only. */
+int32_t nw_transport_pause(void);
+
+/** Clear to IDLE from any status other than IDLE. */
+int32_t nw_transport_stop(void);
+
+/** Advance while PLAYING by delta_ms; -1 is unknown duration, not delta. */
+int32_t nw_transport_tick(int32_t delta_ms);
+
+/** Move within the loaded track; a scrub never silently starts audio. */
+int32_t nw_transport_seek(int32_t position_ms);
+
+/** Report the element's duration (-1 = unknown) into the transport. */
+int32_t nw_transport_report_duration(int32_t duration_ms);
+
+/** Enter UNAVAILABLE with a consumer-defined refusal code. */
+int32_t nw_transport_unavailable(int32_t error);
+
+/** Readbacks: status 0..5, has_track 0/1, then the owned track/time/error. */
+int32_t nw_transport_status(void);
+int32_t nw_transport_has_track(void);
+int32_t nw_transport_release_id(void);
+int32_t nw_transport_track_no(void);
+int32_t nw_transport_position_ms(void);
+int32_t nw_transport_duration_ms(void);
+int32_t nw_transport_error(void);
 
 #ifdef __cplusplus
 }

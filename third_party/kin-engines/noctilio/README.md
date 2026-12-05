@@ -7,6 +7,7 @@ tree is the vendored MP3 decoder (minimp3, CC0, `third_party/`) — private to
 `libnoctilio`, no heap and no stdio in its decode path.
 
 - Full contract: `docs/NOCTILIO_ARCHITECTURE.md`
+- Albatross transport: `include/noctilio/noctilio_transport.h` and `docs/ALBATROSS.md` — a pure six-state playback transport above the track primitives; it owns status/time/key, never the queue, storage, art or a sink.
 - Embedded MP3 decoder (device path: caller-supplied instance and read
   callback, interleaved S16 out, no stdio, no heap): `docs/MP3_EMBEDDED.md`
 - Static-arena variant (host owns the scratch: no heap at init, render or

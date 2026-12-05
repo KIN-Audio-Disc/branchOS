@@ -56,7 +56,7 @@ endif()
 message(STATUS "leafos: host tools ${LEAFOS_HOST_TOOLS} (tests ${LEAFOS_BUILD_TESTS}, cross ${CMAKE_CROSSCOMPILING})")
 
 # FORWARD THE FLAG TO EVERY ENGINE. Each engine's suite is switchable
-# (GYRFALCON_/NAUTILUS_/MORPHO_/PICA_/WEAVER_/KESTREL_BUILD_TESTS, kin-engines
+# (GYRFALCON_/NAUTILUS_/MORPHO_/PICA_/WEAVER_BUILD_TESTS, kin-engines
 # 9db6624, docs/TEST_SUITES.md there), and a nested engine is NOT covered by our
 # LEAFOS_HOST_TOOLS gate: it registers its own add_test rows. Without this, an `arm`
 # or `wasm32` configure builds most of the tree and then dies linking a host-only test
@@ -73,7 +73,6 @@ if(NOT LEAFOS_HOST_TOOLS)
   set(MORPHO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(PICA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(WEAVER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-  set(KESTREL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 endif()
 
 # Read-only Gyrfalcon dependency: the kin-engines PIN. Override with
@@ -97,6 +96,19 @@ if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
 endif()
 add_subdirectory("${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon" "${CMAKE_BINARY_DIR}/gfx-build")
 
+# Sepia — the pinned MSDF runtime. leafOS is a CONSUMER: it compiles Sepia's
+# two freestanding TUs into the same core source list (the wasm module cannot
+# link a static archive here, so one list serves both builds), owns no second
+# sampler and never edits the engine. The pin is the same kin-engines commit;
+# the local override is the documented one, never a submodule edit.
+set(LEAFOS_SEPIA_DIR "${LEAFOS_KIN_ENGINES_DIR}/sepia")
+if(NOT EXISTS "${LEAFOS_SEPIA_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR
+    "kin-engines pin missing sepia: ${LEAFOS_SEPIA_DIR}/CMakeLists.txt not found.\n"
+    "  Fetch the pin:  git submodule update --init --recursive\n"
+    "  Or point at a checkout:  -DLEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines")
+endif()
+
 # The same pin's input-model library: nautilus owns nt_wheel, the IQS7222A
 # absolute-slider front-end the wheel path runs on (src/wheel.c). Read-only,
 # same rule as gyrfalcon. A dependency's own test suite is not a consumer's
@@ -113,20 +125,10 @@ endif()
 set(NAUTILUS_BUILD_TESTS OFF)
 add_subdirectory("${LEAFOS_NAUTILUS_DIR}" "${CMAKE_BINARY_DIR}/nautilus-build")
 
-# kestrel — the KIN navigation view (the single navigation authority).
-# Read-only, same rule as gyrfalcon and nautilus: pulled in by pin from the
-# kin-engines submodule, never vendored, never edited here. leafos links the
-# `kestrel` archive natively and compiles its three integer-only TUs as
-# OBJECTs under wasm (same archive reason as nautilus_wasm: this toolchain's
-# ar cannot index wasm objects). The table (views/views.json) is compiled in
-# via views/generated/views.c — generated code, but the pin's, not leafos's.
-set(LEAFOS_KESTREL_DIR "${LEAFOS_KIN_ENGINES_DIR}/kestrel")
-if(NOT EXISTS "${LEAFOS_KESTREL_DIR}/CMakeLists.txt")
-  message(FATAL_ERROR
-    "kin-engines pin missing kestrel: ${LEAFOS_KESTREL_DIR}/CMakeLists.txt not found.\n"
-    "  Fetch the pin:  git submodule update --init --recursive")
-endif()
-add_subdirectory("${LEAFOS_KESTREL_DIR}" "${CMAKE_BINARY_DIR}/kestrel-build")
+# The navigation view is leafos-owned: as/pages/*.ts is the authority and
+# tools/gen-nav-registry.mjs generates include/leafos/leafos_nav.h and
+# src/nav.generated.c from it. No submodule directory or include path is
+# needed for routing any more; the gate regenerates and checks both files.
 
 # morpho — the effects engine (the CD face is its first member). Its tests
 # belong to its own repo: leafos runs the effect through its own scenes.
@@ -239,6 +241,11 @@ set(LEAFOS_CORE_SOURCES
   # function of lk_core — two cores in one process must not share a lane — and
   # because the bytes a sketch reads must describe the state the frame drew.
   src/state.c
+  # The C compatibility view: tables generated from the AS page declarations,
+  # plus the integer resolver/stack that reads them. Native hosts keep the
+  # same bytes; the AS router owns the decision when a guest is attached.
+  src/nav.generated.c
+  src/nav.c
   # lk_image (include/leafos/leafos_image.h): p5.Image's object model as a C
   # handle — a BORROWED buffer, w/h/format/stride describing it, and the four
   # verbs the cover path needs (at/put/region/touch/draw). In the core rather
@@ -262,6 +269,9 @@ set(LEAFOS_CORE_SOURCES
   src/cd.c
   src/text.c
   src/text_raster.c
+  # Sepia's own runtime: metrics lookup/validation and the MSDF sampler.
+  "${LEAFOS_SEPIA_DIR}/src/sepia_atlas.c"
+  "${LEAFOS_SEPIA_DIR}/src/sepia_raster.c"
   src/user.c
   # THE WIRE DOORS (include/leafos/leafos_wasm.h, src/wasm_bridge.c): ONE TU for
   # the module and for a native build, because the clamping and the refusal
@@ -285,13 +295,13 @@ target_include_directories(leafos_core PUBLIC
   # src/screens, for layout.h: live sources such as src/layers.c still include
   # it. screens/ is a subdirectory, so the path has to be named.
   "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+  "${LEAFOS_SEPIA_DIR}/include"
 )
 # gyrfalcon (renderer) + nautilus (nt_wheel: the absolute-slider front-end,
-# nt_polar_i: the standalone polar model) + morpho (the CD face effect) +
-# kestrel (the navigation view: sectors, wedges, links, stack). All four
-# travel with their include dirs, so this is also how src/*.c sees
-# <kestrel/kestrel.h>, <nautilus/nt_wheel.h> and <morpho/mg_cd_effect.h>.
-target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus morpho kestrel)
+# nt_polar_i: the standalone polar model) + morpho (the CD face effect).
+# They travel with their include dirs, so this is also how src/*.c sees
+# <nautilus/nt_wheel.h> and <morpho/mg_cd_effect.h>. Navigation is local now.
+target_link_libraries(leafos_core PUBLIC gyrfalcon nautilus morpho)
 # pica travels with its include dir, so src/pack.c sees <pica/pica.h>. Under
 # wasm this archive cannot be linked at all (this toolchain's ranlib cannot
 # index wasm objects — see the nautilus note below), so the module compiles
@@ -564,8 +574,8 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
     LIBS leafos_core)
 
-  # The generated page/link table's own gate: the C side consumes kestrel's
-  # pages and links while kestrel_resolve/kestrel_stack stay the router.
+  # The generated page/link table's own gate: the C side consumes the rows
+  # generated from the AS pages while lk_nav_resolve/lk_nav_stack read them.
   leafos_test(leafos-nav-tests
     SOURCES tests/test_nav.c
     INCLUDES tests include include/leafos src
@@ -800,15 +810,15 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # exactly once, visible on the panel and addressable by the finger. This is
   # the row the defect (cell 9 unreachable with ten releases) would have failed.
   add_test(NAME browse-reach COMMAND leafos-reach-tests)
-  # kestrel-resolve/back are NOT C-page gates: they prove the pin's resolver
-  # and stack, which remain the navigation authority. kestrel-agree's helper
+  # nav-resolve/nav-back are NOT C-page gates: they prove the generated
+  # compatibility resolver and stack, which back native hosts. The old helper
   # lived in the retired radial renderer, so that row went with it.
-  leafos_gate_suite(leafos-browse-tests kestrel-resolve kestrel-back)
+  leafos_gate_suite(leafos-browse-tests nav-resolve nav-back)
   leafos_gate_suite(leafos-nav-tests
     nav-generated-table
     # Phase 3a: the core's own record (not a guest buffer) after a tap and a
     # rotate; the generated links are the expected hit fields.
-    nav-record nav-ring-hold nav-action-target
+    nav-record nav-ring-hold nav-action-target nav-guest-owner
   )
   # status-band-placement was retired with the C composition.
   # ── the mounted catalog (leafos_pack.h, src/pack.c) ────────────────────
@@ -984,6 +994,7 @@ if(LEAFOS_CORE_WASM)
     # include it, so the wasm object list must see the path the hosted build
     # gets.
     "${CMAKE_CURRENT_SOURCE_DIR}/src/screens"
+    "${LEAFOS_SEPIA_DIR}/include"
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/include"
     # gyrfalcon's ops/generated is part of its PUBLIC surface (gyrfalcon's own
     # CMakeLists says so): gyrfalcon_ops.h includes ops_wire.h and ops_emit.h
@@ -995,24 +1006,13 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/ops/generated"
     "${LEAFOS_NAUTILUS_DIR}/include"
     "${LEAFOS_MORPHO_DIR}/include"
-    "${LEAFOS_KESTREL_DIR}/include"
-    "${LEAFOS_KESTREL_DIR}/views/generated"
     "${LEAFOS_PICA_DIR}/include"
     "${LEAFOS_WEAVER_DIR}/include"
   )
 
-  # kestrel in the module: OBJECT for the same archive reason, and it is
-  # three integer-only TUs with no libm symbol (kestrel's own purity gate
-  # proves it), so they compile freestanding like the rest of this module.
-  add_library(kestrel_wasm OBJECT
-    "${LEAFOS_KESTREL_DIR}/src/stack.c"
-    "${LEAFOS_KESTREL_DIR}/src/hit.c"
-    "${LEAFOS_KESTREL_DIR}/views/generated/views.c"
-  )
-  target_include_directories(kestrel_wasm PUBLIC
-    "${LEAFOS_KESTREL_DIR}/include"
-    "${LEAFOS_KESTREL_DIR}/views/generated"
-  )
+  # The navigation C view is in LEAFOS_CORE_SOURCES, so the module compiles the
+  # same generated rows and integer resolver as the native archive (no extra
+  # object library or include dirs).
 
   # nautilus in the module: OBJECT (never the `nautilus` archive) and the
   # INTEGER-ONLY TUs only. Both halves are measured, not assumed:
@@ -1260,7 +1260,6 @@ if(LEAFOS_CORE_WASM)
     $<TARGET_OBJECTS:gyrfalcon_wasm>
     $<TARGET_OBJECTS:nautilus_wasm>
     $<TARGET_OBJECTS:morpho_wasm>
-    $<TARGET_OBJECTS:kestrel_wasm>
     $<TARGET_OBJECTS:pica_wasm>
     $<TARGET_OBJECTS:weaver_wasm>
   )

@@ -1,40 +1,40 @@
 #!/usr/bin/env node
-// sync-page-rings.mjs — carry each AS page's ring declaration into Kestrel.
+// sync-page-rings.mjs — carry each AS page's ring declaration into a leafOS-owned view.
 //
 // Usage: node tools/sync-page-rings.mjs [--check]
-//        LEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines node tools/sync-page-rings.mjs
 //
 // The page files are the source of truth for their own clock angles and link
-// targets. This tool only COPIES that declaration into kin-engines as a
-// checked-in generated input; it is not a leafos build step and kin-engines
-// never reads leafos. Commit the result in kin-engines first, then move the
-// leafos submodule pin to that commit.
+// targets. Kestrel is retired: this tool now writes a generated VIEW inside
+// leafOS so the declaration has a byte-checkable mirror without a cross-repo
+// hop. Both the C compatibility view and as/nav.generated.ts are generated
+// from the same page files by gen-nav-registry.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parsePageRing } from './parse-page-ring.mjs';
+import { parsePageMeta, parsePageRing } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
-            join(root, 'third_party', 'kin-engines');
-const pagesSource = join(kin, 'kestrel', 'views', 'generated', 'pages.generated.ts');
-const tableSource = join(kin, 'kestrel', 'views', 'views.json');
-const out = join(kin, 'kestrel', 'views', 'page-rings.generated.json');
+const out = join(root, 'as', 'nav-rings.generated.json');
 const check = process.argv.includes('--check');
 
-const generated = readFileSync(pagesSource, 'utf8');
 const MAX_SECTORS = 12;
-const pages = [...generated.matchAll(
-  /\{\s*id:\s*(\d+),\s*screen:\s*"([^"]+)",\s*module:\s*"([^"]+)"\s*\}/g)]
-  .map((m) => ({ id: Number(m[1]), screen: m[2], module: m[3] }));
-assert.ok(pages.length > 0, 'sync: no pages in the Kestrel table');
+const pageDir = join(root, 'as', 'pages');
+const pageFiles = readdirSync(pageDir)
+  .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');
+const pages = pageFiles.map((file) => {
+  const source = readFileSync(join(pageDir, file), 'utf8');
+  return parsePageMeta(source, file);
+}).sort((a, b) => a.id - b.id);
+assert.ok(pages.length > 0, 'sync: no AS page declarations');
 pages.forEach((p, i) => assert.equal(p.id, i, `sync: page ${p.module} has non-dense id ${p.id}`));
 const screenNames = pages.map((p) => p.screen);
-const fileFor = (module) => module === 'play' ? 'playing' : module;
 
-const screens = pages.map((p, id) => {
-  const file = join(root, 'as', 'pages', `${fileFor(p.module)}.ts`);
+const screens = pages.map((p) => {
+  const file = join(pageDir, pageFiles.find((name) => {
+    const source = readFileSync(join(pageDir, name), 'utf8');
+    return new RegExp(`screen: "${p.screen}"`).test(source);
+  }));
   const ring = parsePageRing(readFileSync(file, 'utf8'), file);
   const { angles, targets, ids, gestures, bindings } = ring;
   assert.ok(ids.length >= 1 && ids.length <= MAX_SECTORS,
@@ -63,7 +63,7 @@ const content = JSON.stringify({
   meta: {
     generated_by: 'leafos/tools/sync-page-rings.mjs',
     source: 'leafos/as/pages/<module>.ts RING declarations',
-    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; genviews.py owns the C/AS artefacts derived from this input.'
+    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; gen-nav-registry.mjs derives the C and AS views from the same declarations.'
   },
   screens
 }, null, 2) + '\n';

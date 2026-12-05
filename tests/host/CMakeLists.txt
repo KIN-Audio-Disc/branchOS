@@ -108,8 +108,8 @@ target_include_directories(test_kdp_encoder PRIVATE "${PROJECT_ROOT}/src")
 # the pin by tools/check_generated.py), so the test needs their paths at compile
 # time (CTest runs from the build dir).
 target_compile_definitions(test_kdp_encoder PRIVATE
-    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v4_core.hex"
-    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v4_scene.hex")
+    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v5_core.hex"
+    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v5_scene.hex")
 add_executable(test_kdp_transport
     "${PROJECT_ROOT}/src/kdp_transport.c"
     "${PROJECT_ROOT}/tests/test_kdp_transport.c"
@@ -236,6 +236,19 @@ add_executable(test_sr1120_fake_spi
 target_include_directories(test_sr1120_fake_spi PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/tests/host/fakes"
+)
+# Consumer-owned arachnid RTT syntax: the same sink source the image uses,
+# driven by an injected write callback and the pinned library's ring.
+add_executable(test_arachnid_sink
+    "${PROJECT_ROOT}/src/arachnid_sink.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/arachnid/src/log.c"
+    "${PROJECT_ROOT}/tests/host/fakes/arachnid_rtt_fake.c"
+    "${PROJECT_ROOT}/tests/host/test_arachnid_sink.c"
+)
+target_include_directories(test_arachnid_sink PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/tests/host/fakes"
+    "${PROJECT_ROOT}/third_party/kin-engines/arachnid/include"
 )
 add_executable(test_id3
     "${PROJECT_ROOT}/src/id3.c"
@@ -789,6 +802,7 @@ set(HOST_TEST_TARGETS
     test_bond_store_format
     test_bond_store_host
     test_sr1120_fake_spi
+    test_arachnid_sink
     test_native_mailbox
     test_library_manager
     test_kdp_encoder
@@ -920,6 +934,7 @@ kin_host_test(rtt_unblock test_rtt_unblock core)
 kin_host_test(bond_store_format test_bond_store_format core)
 kin_host_test(bond_store_host test_bond_store_host core)
 kin_host_test(sr1120_fake_spi test_sr1120_fake_spi core)
+kin_host_test(arachnid_sink test_arachnid_sink core)
 kin_host_test(native_mailbox test_native_mailbox core)
 kin_host_test(library_manager test_library_manager core)
 kin_host_test(kdp_encoder test_kdp_encoder kdp)

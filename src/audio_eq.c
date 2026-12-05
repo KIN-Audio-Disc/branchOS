@@ -40,8 +40,7 @@ static int32_t coeff_value(const aic3204_dac_biquad_t *bq, aic3204_biquad_coeff_
     }
 }
 
-aic3204_status_t aic3204_eq_apply_preset(const aic3204_i2c_hal_t *hal,
-                                         audio_dsp_preset_id_t preset,
+aic3204_status_t aic3204_eq_apply_preset(const aic3204_i2c_hal_t *hal, audio_dsp_preset_id_t preset,
                                          aic3204_init_report_t *report) {
     eq_report_reset(report);
 
@@ -86,12 +85,11 @@ aic3204_status_t aic3204_eq_apply_preset(const aic3204_i2c_hal_t *hal,
                     !aic3204_dac_coeff_location(AIC3204_DAC_COEFF_BUFFER_A, coeff_index, &loc)) {
                     return AIC3204_ERR_ARG;
                 }
-                aic3204_dac_pack_coeff24(coeff_value(&plan->biquads[band],
-                                                     (aic3204_biquad_coeff_t)c),
-                                         packed);
+                aic3204_dac_pack_coeff24(
+                    coeff_value(&plan->biquads[band], (aic3204_biquad_coeff_t)c), packed);
                 for (uint8_t b = 0U; b < 3U; ++b) {
-                    steps[count++] = (aic3204_reg_step_t){loc.page, (uint8_t)(loc.reg + b),
-                                                          packed[b]};
+                    steps[count++] =
+                        (aic3204_reg_step_t){loc.page, (uint8_t)(loc.reg + b), packed[b]};
                 }
             }
         }

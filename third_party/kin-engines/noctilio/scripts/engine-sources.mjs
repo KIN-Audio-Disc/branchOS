@@ -26,6 +26,7 @@ export const ENGINE_SOURCES = [
   "src/core/crossfade.c",
   "src/core/mixer.c",
   "src/core/bus.c",
+  "src/core/transport.c",
   "src/dsp/fft.c",
   "src/dsp/filter.c",
   "src/dsp/resample.c",

@@ -21,6 +21,7 @@
 #include "noctilio/noctilio_arena.h"
 #include "noctilio/noctilio_dsp.h"
 #include "noctilio/noctilio_playback.h"
+#include "noctilio/noctilio_transport.h"
 #include "noctilio/noctilio_codec.h"
 #include "noctilio/noctilio_mp3.h"
 

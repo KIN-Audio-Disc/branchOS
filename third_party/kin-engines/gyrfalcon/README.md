@@ -156,7 +156,8 @@ section:
 | `shared-surface-seams` | `lk_bam_sincos` quadrants/table/scale, the Q1.15 sine table, `gfx_hash_frame` against published FNV-1a vectors, clip-index clamp, dirty-record arithmetic |
 | `library-purity` | the freestanding claim as a property: no heap/RNG/clock/libm/stdio symbol reaches the library, and no floating-point type appears in it |
 | `compositing-and-packings` | source-over across all 256 alphas, per-mode pixel truth for every `LK_BLEND_*` (both writers), the blend identities and extremes, the mode as canvas state, COPY/DESTINATION_OUT, the documented `170 vs 123` blend, the single-writer rule, dither inert outside RGB222 |
-| `ops-stream` | writer+executor is byte-identical to calling the same engine verbs directly (including a `blend_mode` frame); eight rejection cases paint no pixel; the classification is compared to the layout table in both directions; clip is frame-scoped; the committed 107-byte KDP v2 vector; CRC-16 known-answer and the RGB565 wire round-trip |
+| `ops-stream` | writer+executor is byte-identical to calling the same engine verbs directly (including a `blend_mode` frame); rejection cases paint no pixel; the classification is compared to the layout table in both directions; clip is frame-scoped; the committed KDP v5 vectors; CRC-16 known-answer and the RGB565 wire round-trip |
+| `retired-opcode-refusal` | all seven reserved v3/v4 ids are named from the generated table, refused in both dialect walks with KDP's reason and paint no pixel; no active op reuses their numbers and `state_core` is `GFX_OP_STATE_CORE` |
 
 Tests share the `CHECK` harness in `tests/gate.h` — deliberately not
 `assert`, so no preset can compile the checks away. `kin-emu --scene NAME
@@ -172,9 +173,12 @@ wall clock never fails a gate.
 
 ## `ops/` — the op table, and the op stream
 
-`ops/ops.json` is the op-table **spec**: the frozen KDP v2 vocabulary. Edit it,
-then run `python3 tools/genops/genops.py` to regenerate `ops/generated/**`;
-`--check` regenerates in memory and fails if any committed artefact differs.
+`ops/ops.json` is a byte-identical mirror of `kdp/ops/ops.json`, the op-table
+**authority** (wire v5: the seven retired ids are reserved and `state_core`
+moved to `GFX_OP_STATE_CORE`). Regenerate both trees from `kin-engines/kdp`
+with `python3 tools/genops/genops.py --mirror ../gyrfalcon`; `--check`
+regenerates in memory and fails if any committed artefact differs. Never edit
+a generated file by hand.
 
 The table has two consumers inside this library, and they are the second half
 of the engine's public surface (`include/gyrfalcon_ops.h`):
@@ -196,5 +200,5 @@ The generator enforces two things the previous hand-written codec could not:
 `gfx_prim_*` names that killed the 2026-10-21 codec now fail the build), and any
 op carrying a blob must declare how its length is derived. The wire, the
 supported-op set and the reasoning are written up in
-[`../docs/OPS_STREAM.md`](../docs/OPS_STREAM.md); the cross-repo byte vector is
-`ops/vectors/kdp_v3_scene.hex`.
+[`../docs/OPS_STREAM.md`](../docs/OPS_STREAM.md); the cross-repo byte vectors are
+`ops/vectors/kdp_v5_scene.hex` and `ops/vectors/kdp_v5_core.hex`.

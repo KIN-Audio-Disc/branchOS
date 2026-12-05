@@ -6,9 +6,10 @@
 > mirror, iOS mirror, host tests) draws with. Since KDP v0.0.1 that authority
 > lives in `kdp/ops/ops.json`; gyrfalcon's copy is a gated mirror.
 
-Status: **live** — eight gated engines (kdp, gyrfalcon, noctilio, nautilus,
-pica, weaver, kestrel, morpho); arachnid, luscinia and sepia remain specifications.
-Gyrfalcon was promoted on 2026-10-20 from
+Status: **live** — ten gated engines (kdp, gyrfalcon, noctilio, nautilus,
+pica, weaver, morpho, arachnid, sepia, catalog); luscinia remains a specification.
+Arachnid's logging core is implemented and host-gated; its other seven legs
+remain reserved. Gyrfalcon was promoted on 2026-10-20 from
 `plentynights-store/packages/gyrfalcon`.
 
 ## What is in here
@@ -19,12 +20,12 @@ Gyrfalcon was promoted on 2026-10-20 from
 | `gyrfalcon/` | falcon eyes → graphics | 240×240 RGB222 colour rasteriser + the op stream that writes and executes it (`gyrfalcon_ops.h`); `gyrfalcon/ops/` is the gated mirror of the KDP authority | live |
 | `nautilus/` | spiral shell → touch wheel | input, animation and HID: 96-grid cursor, ring decode, slider front-end with detent quantisation + reversal hysteresis + velocity (`nt_wheel`, runtime detent counts), polar menu, tap/long-press/drag/flick gestures (flick disabled pending an owner threshold); animation/HID to come | live |
 | `noctilio/` | bats → sound | audio DSP (scalar/sse/neon/mve backends) | live |
-| `arachnid/` | eight legs → eight debug subsystems | debug, logging and statistics engine | reserved (scope set) |
+| `arachnid/` | eight legs → eight debug subsystems | debug, logging and statistics engine | logging core landed (host-gated); other seven legs reserved |
 | `luscinia/` | nightingale → song | synthesizer: oscillators, envelopes, voice allocation, per-voice filter | **reserved (spec only)** |
-| `sepia/` | cuttlefish ink → text | font engine: host-side baker (TTF/OTF → Bézier flatten → coverage atlas), no parser on device | **reserved (spec only)** |
+| `sepia/` | cuttlefish ink → text | font engine: host-side baker (TTF/OTF → MSDF atlas + metric ABI) and the integer MSDF runtime (lookup, validation, sampling, coverage rows, glyph/shadow passes) | **live** (host-gated); no parser on device |
 | `pica/` | magpie → catalog | catalog/art format and pack tooling: authoritative `CATALOG.md`, ingest, art decode and byte-identity fixtures | live |
+| `catalog/` | release/song → canonical model | `kin-release-song/1` authority: schema, dependency-free validator, golden fixture; Pica v2 is only a projection | live (host-gated) |
 | `weaver/` | loom → queue | playback queue and save-image format; consumes pica's catalog format, never re-parses it | live |
-| `kestrel/` | falcon → navigation | screen stack, view table and pointer resolution; consumer-agnostic | live |
 | `morpho/` | butterfly → effects | CD effect model with a versioned public dependency on gyrfalcon | live |
 
 `kdp/ops/ops.json` is the op-table **spec**: the wire vocabulary the mirror
@@ -152,8 +153,8 @@ cmake --preset host-release && cmake --build --preset host-release && ctest --pr
 
 Every engine registers its CTest suite behind an option named after itself
 (`GYRFALCON_BUILD_TESTS`, `PICA_BUILD_TESTS`, `WEAVER_BUILD_TESTS`,
-`KESTREL_BUILD_TESTS`, `NAUTILUS_BUILD_TESTS`, `MORPHO_BUILD_TESTS`,
-`NOCTILIO_BUILD_TESTS`), default `ON`. A cross configure passes
+`NAUTILUS_BUILD_TESTS`, `MORPHO_BUILD_TESTS`, `NOCTILIO_BUILD_TESTS`),
+default `ON`. A cross configure passes
 `-D<ENGINE>_BUILD_TESTS=OFF` and gets the library without the hosted test,
 bench and preview binaries it could not link. The convention, the flags and the
 per-engine entry counts are in [`docs/TEST_SUITES.md`](docs/TEST_SUITES.md) —

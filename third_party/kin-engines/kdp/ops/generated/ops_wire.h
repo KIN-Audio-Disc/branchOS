@@ -8,11 +8,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* KDP v4 framing. Every multi-byte field is little-endian and is
+/* KDP v5 framing. Every multi-byte field is little-endian and is
  * written and read byte by byte (gfxi_put_* / gfxi_get_*), never by
  * casting a struct at a buffer, so the wire does not depend on host
  * endianness, alignment or padding. */
-#define GFX_WIRE_VERSION 4U
+#define GFX_WIRE_VERSION 5U
 #define GFX_WIRE_HEADER_BYTES 6U
 
 #define GFX_WIRE_HDR_VERSION      0U
@@ -31,7 +31,7 @@
                           * flagged walk's u8 length byte */
 #define GFX_WIRE_NO_LEN_OFF 0xFFU
 
-/* Wire opcodes — the frozen KDP v2 opcode space. */
+/* Wire opcodes — the frozen KDP opcode space. */
 #define GFX_OP_END_FRAME                 0x00U
 #define GFX_OP_CLEAR                     0x01U
 #define GFX_OP_FILL_RECT                 0x02U
@@ -74,8 +74,42 @@
 #define GFX_OP_COVERAGE_BLIT             0xC8U
 #define GFX_OP_IMAGE                     0xCAU
 #define GFX_OP_TEXT_RUN                  0xCCU
-#define GFX_OP_STATE_CORE                0xC9U
+#define GFX_OP_STATE_CORE                0xCDU
 #define GFX_OP_STATE_HOST                0xCBU
+
+/* RETIRED opcodes — RESERVED. These numbers are never reissued: a
+ * v5 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE
+ * / KDP_RETIRED_OPCODE. Generated from wire.retired, not prose. */
+#define GFX_RETIRED_OP_TEXT              0x06U
+#define GFX_RETIRED_OP_TEXT_NAME         "text"
+#define GFX_RETIRED_OP_TEXT_REPLACEMENT  "text_run"
+#define GFX_RETIRED_OP_BLIT              0x07U
+#define GFX_RETIRED_OP_BLIT_NAME         "blit"
+#define GFX_RETIRED_OP_BLIT_REPLACEMENT  "image"
+#define GFX_RETIRED_OP_PEN_RECT          0x51U
+#define GFX_RETIRED_OP_PEN_RECT_NAME     "pen_rect"
+#define GFX_RETIRED_OP_PEN_RECT_REPLACEMENT "fill_rect"
+#define GFX_RETIRED_OP_PEN_DISC          0x52U
+#define GFX_RETIRED_OP_PEN_DISC_NAME     "pen_disc"
+#define GFX_RETIRED_OP_PEN_DISC_REPLACEMENT "circle"
+#define GFX_RETIRED_OP_TEXT_ANGLE        0xC2U
+#define GFX_RETIRED_OP_TEXT_ANGLE_NAME   "text_angle"
+#define GFX_RETIRED_OP_TEXT_ANGLE_REPLACEMENT "text_run"
+#define GFX_RETIRED_OP_TEXT_STYLED       0xC3U
+#define GFX_RETIRED_OP_TEXT_STYLED_NAME  "text_styled"
+#define GFX_RETIRED_OP_TEXT_STYLED_REPLACEMENT "text_run"
+#define GFX_RETIRED_OP_SPRITE            0xC9U
+#define GFX_RETIRED_OP_SPRITE_NAME       "sprite"
+#define GFX_RETIRED_OP_SPRITE_REPLACEMENT "image"
+#define GFX_RETIRED_OPS \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT, GFX_RETIRED_OP_TEXT_NAME, GFX_RETIRED_OP_TEXT_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_BLIT, GFX_RETIRED_OP_BLIT_NAME, GFX_RETIRED_OP_BLIT_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_PEN_RECT, GFX_RETIRED_OP_PEN_RECT_NAME, GFX_RETIRED_OP_PEN_RECT_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_PEN_DISC, GFX_RETIRED_OP_PEN_DISC_NAME, GFX_RETIRED_OP_PEN_DISC_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT_ANGLE, GFX_RETIRED_OP_TEXT_ANGLE_NAME, GFX_RETIRED_OP_TEXT_ANGLE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT_STYLED, GFX_RETIRED_OP_TEXT_STYLED_NAME, GFX_RETIRED_OP_TEXT_STYLED_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_SPRITE, GFX_RETIRED_OP_SPRITE_NAME, GFX_RETIRED_OP_SPRITE_REPLACEMENT)
+
 
 /* Op KINDS, straight from the table: a `draw` op writes pixels and a
  * `state` op writes none, which is what a consumer reads before it
@@ -349,7 +383,7 @@
  * id it does not know by that id's declared width, so a field appended
  * later is non-breaking and there is no global version byte. */
 
-/* state_core (0xC9) - 15 fields, ids 1..15 */
+/* state_core (0xCD) - 20 fields, ids 1..20 */
 #define GFX_OP_STATE_CORE_ID_SCREEN              1U
 #define GFX_OP_STATE_CORE_ID_PLAYING             2U
 #define GFX_OP_STATE_CORE_ID_SELECTION           3U
@@ -365,7 +399,12 @@
 #define GFX_OP_STATE_CORE_ID_PACK_COUNT          13U
 #define GFX_OP_STATE_CORE_ID_COVER_ID            14U
 #define GFX_OP_STATE_CORE_ID_REASON              15U
-#define GFX_OP_STATE_CORE_FIELD_COUNT            15U
+#define GFX_OP_STATE_CORE_ID_NAV_SCREEN          16U
+#define GFX_OP_STATE_CORE_ID_NAV_ZONE            17U
+#define GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16     18U
+#define GFX_OP_STATE_CORE_ID_NAV_SEQ             19U
+#define GFX_OP_STATE_CORE_ID_NAV_RADIUS          20U
+#define GFX_OP_STATE_CORE_FIELD_COUNT            20U
 
 /* state_host (0xCB) - 6 fields, ids 64..69 */
 #define GFX_OP_STATE_HOST_ID_FG                  64U
@@ -740,7 +779,7 @@ static inline int32_t gfx_record_get_i(const uint8_t *value, uint8_t width) {
   return (int32_t)raw;
 }
 
-/* state_core (0xC9): the generated field table. width 0 is a
+/* state_core (0xCD): the generated field table. width 0 is a
  * self-describing field, whose wire width byte is its length. */
 static const gfx_record_field gfx_record_state_core_fields[] = {
   {1U, 1U, "screen"},
@@ -758,6 +797,11 @@ static const gfx_record_field gfx_record_state_core_fields[] = {
   {13U, 2U, "pack_count"},
   {14U, 2U, "cover_id"},
   {15U, 1U, "reason"},
+  {16U, 1U, "nav_screen"},
+  {17U, 1U, "nav_zone"},
+  {18U, 2U, "nav_angle_bam16"},
+  {19U, 2U, "nav_seq"},
+  {20U, 2U, "nav_radius"},
 };
 
 #define GFX_RECORD_STATE_CORE_COUNT \

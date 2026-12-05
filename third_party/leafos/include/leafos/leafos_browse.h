@@ -1,4 +1,4 @@
-/* leafos_browse.h — BROWSE: the catalogue cursor (leafos navigation, kestrel era).
+/* leafos_browse.h — BROWSE: the catalogue cursor (leafos navigation).
  *
  * BROWSE is the crate as a carousel, not a grid and not a ring: one linear
  * cursor over the items, and the DRAW (src/screens/browse/page.c,
@@ -7,7 +7,7 @@
  * arithmetic over the cursor index — no pixels, no angles, no second
  * navigation table; pointer resolution on this screen is the carousel's
  * own geometry (lk_browse_cell_at), sector/wedge resolution everywhere
- * else is kestrel's (kestrel_resolve, input.c).
+ * else is the generated view (lk_nav_resolve, input.c).
  *
  * THE MODEL AND THE FACE SHARE ONE CURSOR. lk_browse_move / lk_browse_step
  * keep their v0.12.5 semantics (two axes, one shipped — see below); the

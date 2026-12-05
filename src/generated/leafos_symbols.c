@@ -2,20 +2,20 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: third_party/leafos/tools/sketch-api.json, the door surface of
- * leafos untagged at commit 0c791454cca5a4d1817cba8618c049686ccf7c9c
+ * leafos untagged at commit 2513e9e68142f214e31b5812b0a05712792f5462
  * (third_party/PINS.json), with every signature cross-checked against
  * third_party/leafos/as/sketch.generated.ts (what the guest
  * compiled against) and third_party/leafos/include/leafos/leafos_wasm.h
  * (the C function WAMR calls).
  *
- * 81 doors: 76 core imports (leafos's own lk_wasm_* wire doors,
+ * 82 doors: 77 core imports (leafos's own lk_wasm_* wire doors,
  * compiled into leafos_core) plus
  * 5 HOST HELPERS this device implements (src/creative_guest.c),
  * because a guest cannot read the core's memory: the two copy-out doors and
  * the three recorder doors a sketch calls to read the core's state and the
  * frame it just drew.
  *
- * abi 65617: the low half IS this count, so a door added or removed
+ * abi 131154: the low half IS this count, so a door added or removed
  * moves the handshake number in the same edit.
  *
  * ONE WRAPPER PER DOOR. WAMR's native ABI puts the exec_env pointer first
@@ -42,7 +42,7 @@
 #include "creative_guest.h"
 
 #define LEAFOS_DOOR_MODULE "leafos"
-#define LEAFOS_DOOR_COUNT 81U
+#define LEAFOS_DOOR_COUNT 82U
 #define LEAFOS_REFUSED_COUNT 5U
 
 /* leafos_wasm.h */
@@ -501,6 +501,12 @@ static int32_t wasm_door_lk_wasm_toggle_play(wasm_exec_env_t exec_env) {
     return lk_wasm_toggle_play();
 }
 
+/* leafos_wasm.h */
+static int32_t wasm_door_lk_wasm_screen_req(wasm_exec_env_t exec_env, uint32_t arg0) {
+    (void)exec_env;
+    return lk_wasm_screen_req((int32_t)arg0);
+}
+
 /* src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_begin(wasm_exec_env_t exec_env) {
     (void)exec_env;
@@ -618,6 +624,7 @@ static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
     {"lk_wasm_playing_scrub", (void *)(uintptr_t)wasm_door_lk_wasm_playing_scrub, "()i", NULL},
     {"lk_wasm_seek_take", (void *)(uintptr_t)wasm_door_lk_wasm_seek_take, "()i", NULL},
     {"lk_wasm_toggle_play", (void *)(uintptr_t)wasm_door_lk_wasm_toggle_play, "()i", NULL},
+    {"lk_wasm_screen_req", (void *)(uintptr_t)wasm_door_lk_wasm_screen_req, "(i)i", NULL},
     {"lk_wasm_sketch_begin", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_begin, "()i", NULL},
     {"lk_wasm_sketch_frame", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_frame, "(ii)i", NULL},
     {"lk_wasm_sketch_capture_open", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_capture_open, "()i", NULL},
@@ -649,7 +656,7 @@ NativeSymbol *leafos_door_table(size_t *count) {
 
 const char *leafos_door_module(void) { return LEAFOS_DOOR_MODULE; }
 
-int32_t leafos_door_abi(void) { return 65617; }
+int32_t leafos_door_abi(void) { return 131154; }
 
 size_t leafos_refused_count(void) { return (size_t)LEAFOS_REFUSED_COUNT; }
 

@@ -33,6 +33,32 @@ export class RingSector {
   on: RingBindings = new RingBindings();
 }
 
+/* Page identity and spoke geometry are ALSO page-owned. The generators read
+ * these two declarations without an AS compiler, so their shape stays a flat
+ * row of literals: no methods, no computed fields, no imported constants. */
+export class PageDecl {
+  id: u8 = 0;
+  screen: string = "";
+  module: string = "";
+  medallion: bool = false;
+}
+
+export class WedgeDecl {
+  slot: string = "top";
+  center: u16 = 0;
+  halfWidth: u16 = 0;
+  tap: string = "";
+  hold: string = "";
+  tapLink: string = "";
+}
+
+/* The two NAVIGATION boundaries are flat literals here so the generator can
+ * emit them to both AS and C; drawing edges in RingStyle stay page paint facts.
+ * `radius < medallion` is the hub, `<= wedgesOut` the spoke band, above it the
+ * ring — AS and C classify from these same generated numbers. */
+export const NAV_MEDALLION_R: i32 = 88;
+export const NAV_WEDGES_OUT_R: i32 = 116;
+
 /* A reusable drawing contract: the band's edges and stroke weight are page
  * style, and the colour is a World ink slot (0 fg, 1 bg, 2 accent), never a
  * packed pixel word. */

@@ -488,6 +488,12 @@ export function togglePlay(): i32 {
   return raw_togglePlay();
 }
 
+@external("leafos", "lk_wasm_screen_req")
+declare function raw_screenReq(id: i32): i32;
+export function screenReq(id: i32): i32 {
+  return raw_screenReq(id);
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {

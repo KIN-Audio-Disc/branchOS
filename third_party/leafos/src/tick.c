@@ -17,10 +17,9 @@
 /* Kestrel navigation + BROWSE grid init (this file owns the product policy:
  * the root stack, the HOME selection default, the grid park). The standalone
  * polar renderer (src/radial.c) no longer has core state: HOME's ring is
- * kestrel's table, drawn in the shipped path by the AS World's KestrelRing
+ * the generated view's table, drawn in the shipped path by the AS World's KestrelRing
  * (as/components.ts); the C-page painters in layers.c are retired. */
-#include "kestrel/kestrel.h"
-#include "views.h"
+#include "leafos_nav.h"
 
 /* What the current screen DECLARES (caps/arc/param): the readers in
  * src/screens/layout.h, so this file asks a capability question instead of
@@ -81,22 +80,22 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->selection = 0;
   c->screen = 0;
   c->prev_screen = 0;
-  /* Nav stack (kestrel native: the stack names where the finger IS, so init
+  /* Nav stack (the generated view native: the stack names where the finger IS, so init
    * parks the root) + PLAYING liked bits + HOME selection + BROWSE cursor:
    * live session state, zeroed with the arena (same rule as the wheel) and
    * deliberately outside the save blob — except the browse cursor, which
    * persists in place of crate.selected (save.c). */
-  kestrel_stack_init((kestrel_stack_t *)(void *)c->nav_ids,
+  lk_nav_stack_init((lk_nav_stack_t *)(void *)c->nav_ids,
                       (uint8_t)LK_SCREEN_HOME);
   c->nav_depth = 1u;
   /* The PLAYING like is NOT here any more (v0.16.1): the flag is the USER
    * IMAGE's and its address is the user region's, both established by
    * lk_user_reset below (leafos_user.h "WHICH record"). */
-  /* The kestrel HOME ring IS the landing screen: armed on init, parked on
+  /* The the generated view HOME ring IS the landing screen: armed on init, parked on
    * the play sector, so the first frame is the six-sector ring and a host
    * that never touches the wheel still sees it. */
   c->menu_polar = 1;
-  c->home_sel = (uint8_t)KESTREL_SECTOR_PLAY;
+  c->home_sel = (uint8_t)LK_NAV_SECTOR_PLAY;
   /* The navigation fact is a session fact, not save state: every field is
    * established here, so a re-init cannot inherit a previous hit or scroll. */
   c->nav_hit.kind = (uint8_t)LK_NAV_HIT_NONE;
@@ -108,6 +107,7 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
   c->nav_hit.angle_bam16 = 0u;
   c->nav_hit.scroll_steps = 0;
   c->nav_hit.seq = 0u;
+  c->nav_hit.radius = 0u;
   c->nav_scroll_tick = 0u;
   lk_browse_init(&c->browse);
   c->ring_shadow = (lk_text_shadow_t)LK_TEXT_SHADOW_NONE;
@@ -231,7 +231,7 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   lk_cost_fill(c);
 }
 
-/* The kestrel HOME ring flag. The TABLE lives in the pin (kestrel/views.h:
+/* The the generated view HOME ring flag. The TABLE lives in the pin (the generated view/views.h:
  * six sectors, four wedges per screen, the links, the stack): what stays in
  * this core is the product policy — the selection byte, the dispatcher in
  * input.c, the painters in layers.c. */
@@ -317,19 +317,19 @@ int lk_home_selection(const lk_core *c) {
 /* HOME's sector count and absolute angle select (see leafos_core.h).
  * Implemented HERE — next to the dispatcher — so the wasm bridge (which
  * the parity gate syntax-checks with only the gfx include dir) never
- * includes a kestrel header: the table stays behind the core API. */
-int lk_home_sector_count(void) { return (int)KESTREL_SECTOR_COUNT; }
+ * includes a the generated view header: the table stays behind the core API. */
+int lk_home_sector_count(void) { return (int)LK_NAV_SECTOR_COUNT; }
 
 int lk_home_select_bam(lk_core *c, int32_t clock_bam) {
-  kestrel_hit_t hit;
+  lk_nav_resolve_hit_t hit;
   int32_t w = clock_bam % 65536;
   if (c == 0)
     return -1;
   if (w < 0)
     w += 65536;
-  hit = kestrel_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)w,
-                         (uint8_t)KESTREL_ZONE_RING);
-  if (hit.kind != (uint8_t)KESTREL_HIT_SECTOR)
+  hit = lk_nav_resolve((uint8_t)LK_SCREEN_HOME, (uint16_t)w,
+                         (uint8_t)LK_NAV_ZONE_RING);
+  if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR)
     return (int)c->home_sel;
   c->home_sel = hit.sector;
   return (int)c->home_sel;

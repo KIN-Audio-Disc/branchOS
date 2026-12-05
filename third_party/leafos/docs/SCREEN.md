@@ -23,7 +23,7 @@ Authority split in that historical design (superseded by the status above):
 
 | question | authority |
 |---|---|
-| where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`kestrel_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
+| where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`lk_nav_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
 | what a screen IS — its name line, its capabilities, which hooks draw it | **historical:** the row of `screens/table.h`; today: `as/pages/*.ts` via `as/pages.ts` |
 | the frame's order — wash, cover, scrim, chrome, page, quantise | **historical:** `lk_draw` (`src/draw.c`) and `components/chrome.c`; today: each sketch's op order plus the router's `g.flush()` |
 | what a pixel is | `DISPLAY.md` |
@@ -499,10 +499,10 @@ Historically three, and they are not the same question:
    `screens/home/page.c` `lk_home_draw`, `screens/playing/page.c`
    `lk_playing_draw`, `screens/settings/page.c` `lk_settings_menu` (which is the
    composer and nothing else). **Three.**
-2. **Hit** — is a touch in the centre zone swallowed? `kestrel_screen_medallion`
-   (`third_party/kin-engines/kestrel/views/generated/views.c:46-53`, consumed at
-   `third_party/kin-engines/kestrel/src/hit.c:27` and `:61`) is 1 for PLAY and 0
-   for the rest, and `input.c:238-244` feeds it every screen's centre. **One.**
+2. **Hit** — is a touch in the centre zone swallowed? `lk_nav_screen_medallion`
+   (`include/leafos/leafos_nav.h`, generated from the AS page declarations,
+   consumed at `src/nav.c` and `src/input.c`) is 1 for PLAY and 0
+   for the rest, and `input.c` feeds it every screen's centre. **One.**
 3. **None** — no row anywhere said a screen *lacks* a medallion, which is how the
    flag came to exist with zero adopters.
 
@@ -524,7 +524,7 @@ screen.
 
 ### HOME ring, PLAYING wedges: the disjoint resolution
 
-One physical press must resolve to exactly one vocabulary. Kestrel's table
+One physical press must resolve to exactly one vocabulary. The AS page declarations
 shares four wedge positions across every screen (`views.c:70-83`), and its
 resolver falls a medallion-zone tap through to that table whenever the
 screen's medallion flag is 0 (`hit.c:61`), so without a gate HOME's whole
@@ -574,7 +574,7 @@ flipping it changes no frame.
 - `MEDALLION` → `tests/test_core.c:3492-3580` ("ONE medallion on every screen",
   whose item 3 probes HOME/BROWSE/PLAYING by hand) and the per-screen face
   prose in `tests/test_frame_golden.c:746-757`.
-- `WEDGES` → `tests/test_core.c:3028` ("PLAYING wedges: kestrel's table") and
+- `WEDGES` → `tests/test_core.c:3028` ("PLAYING wedges: the AS page declarations") and
   `tests/test_browse.c:287` (zone `WEDGES` resolved for PLAY).
 - `LIST` → `tests/test_screens_lists.c:624` ("the input wiring: the wheel is the
   cursor, the surface is the rows").
@@ -920,8 +920,8 @@ shapes with the name line under the scrim moves 461 pixels.
 
 The ring is **resolved by kestrel**, but its angles are **owned by the page**:
 `as/pages/home.ts` declares the six centres (copied to
-`kestrel_page_ring_angles`), and `lk_kestrel_bounds` derives each midpoint
-from that same row — the same equidistant point `kestrel_resolve` compares on
+`lk_nav_page_ring_angles`), and `lk_kestrel_bounds` derives each midpoint
+from that same row — the same equidistant point `lk_nav_resolve` compares on
 a tap. So `edge[0]` is the wrap boundary (settings | back) and `edge[i+1]` is
 the boundary between sectors `i` and `i+1`: one list, six sectors, six
 separators, no second copy of the geometry. The AS page draws the same arcs
@@ -1013,7 +1013,7 @@ caps sit ABOVE it, so the baseline is `cap` on the glyph side of the anchor:
 local `(0, cap)` rotated by the RUN angle. In clock terms the run angle is the
 sector's centre itself (panel tangent = centre + a quarter turn + the y-down
 frame's quarter turn = centre mod one turn). The vocabulary is
-`kestrel_sector_names` verbatim, lowercase — case is the table's, not the
+`lk_nav_sector_names` verbatim, lowercase — case is the table's, not the
 painter's. The selected sector reads BASE on the accent and every other label
 reads TEXT, shadowed through the core's ring record (off by default,
 byte-identical until armed). The hub's line keeps em capped at 14 so it never
@@ -1215,7 +1215,7 @@ Counted in the tree before this architecture, not estimated:
   left-lobe copies (`lk_playing_text_state` and the PLAYLIST/HISTORY hub name
   lines, now in their pages), and **BROWSE had none**.
 - **Three disagreeing answers about the medallion**: the engine's
-  `kestrel_screen_has_medallion()` says one screen, the renderer drew it on three,
+  `lk_nav_screen_has_medallion()` says one screen, the renderer drew it on three,
   `draw.c`'s table said none, and the engine function had **zero adopters**.
 - **Two disagreeing answers about wedges**: the renderer said PLAYING only, the
   input path said every screen except HOME and BROWSE — so SETTINGS was live
@@ -1279,8 +1279,8 @@ step where pixels are MEANT to move, and it says which and why.
    make a red run green. Do not re-baseline a frame while landing a declaration.
 4. **Delete the switches in `input.c` and `tick.c`**, reading `param`/`caps` from
    the page instead. This is where the interaction bugs die: the arc follows
-   `arc`, the medallion follows `caps`, and `kestrel_screen_has_medallion` — which
-   exists in the pin, `third_party/kin-engines/kestrel/include/kestrel/kestrel.h`,
+   `arc`, the medallion follows `caps`, and `lk_nav_screen_has_medallion` — which
+   exists in the generated view, `include/leafos/leafos_nav.h`,
    with zero adopters in leafOS — gets its first adopter or is deleted as wrong.
    It changes what a tap resolves to, not what the frame paints.
 

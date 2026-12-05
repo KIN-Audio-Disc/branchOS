@@ -1,11 +1,11 @@
 /* input.c — the event sink (LEAFOS S2): rotation, TAP and LONGPRESS are LIVE.
  *
- * Single navigation source: kestrel. There is NO leafos sector-angle table
+ * Single navigation source: the generated leafos nav view. There is NO second sector-angle table
  * and NO quadrant-angle logic in this file (deleted: lk_playing_quadrant,
  * the crate-sector helper, the bezel back-hit): a pointer is a clock-frame
  * angle plus a radius, the radius classifies the ZONE from the style radii
- * (medallion / wedges / ring — the classification kestrel leaves to the
- * caller that owns the pixels), and kestrel_resolve names the action.
+ * (medallion / wedges / ring — the classification the generated view leaves to the
+ * caller that owns the pixels), and lk_nav_resolve names the action.
  * BROWSE is the one exception, and it is not an angle table either: the
  * grid cell is pure cell geometry (lk_browse_cell_at).
  *
@@ -15,7 +15,7 @@
  * on PLAYING — docs/INTERACTION.md §2). TAP is absolute (sector / cell /
  * wedge under the finger, immediate activation). LONGPRESS is the HOLD side
  * of the wedge on the transport screens. Back is the back SECTOR (12
- * o'clock, KESTREL_LINK_POP), never a gesture. SWIPE is still a documented
+ * o'clock, LK_NAV_LINK_POP), never a gesture. SWIPE is still a documented
  * stub, and v0.12.5 kept it that way deliberately: BROWSE's rows became
  * reachable by the WHEEL instead (one detent = one linear cell,
  * lk_browse_step), which needs no new event and fixes the website's wheel by
@@ -30,8 +30,8 @@
 
 #include "leafos_user.h" /* LK_USER_OK and the statuses the row verbs return */
 
-#include "kestrel/kestrel.h"
-#include "views.h"
+#include "leafos_nav.h"
+#include "nav_owner.h" /* who owns navigation for a recorded hit */
 
 #include "radial.h" /* zone radii only; the ring renderer is retired */
 
@@ -252,7 +252,7 @@ static void lk_apply_rotation(lk_core *c, int32_t steps) {
   nav_record_scroll(c, delta);
 }
 
-/* ── Clock frame (kestrel's frame: 0 = 12 o'clock, clockwise) ─────────────
+/* ── Clock frame (the generated view's frame: 0 = 12 o'clock, clockwise) ─────────────
  *
  * The event's int16 `a` carries the clock's low 16 bits (a host with the full
  * angle wraps it: (int16_t)clock); the core reinterprets the bits, so the full
@@ -271,6 +271,7 @@ static int32_t wrap_clock(int32_t bam) {
  * a turn never rewrites a hit and never navigates. */
 static void nav_record_scroll(lk_core *c, int64_t steps) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
+  c->nav_hit.radius = 0u; /* a wheel turn has no pointer geometry */
   if (steps > (int64_t)INT16_MAX)
     steps = (int64_t)INT16_MAX;
   if (steps < (int64_t)INT16_MIN)
@@ -280,42 +281,44 @@ static void nav_record_scroll(lk_core *c, int64_t steps) {
 }
 
 /* One HIT fact per resolved pointer. The kind codes are leafos's mapping,
- * not kestrel's enum; a swallowed medallion is a HIT with no action. */
-static void nav_record_hold(lk_core *c, const kestrel_hit_t *hit,
-                            int32_t clock_bam) {
+ * not the generated view's enum; a swallowed medallion is a HIT with no action. */
+static void nav_record_hold(lk_core *c, const lk_nav_resolve_hit_t *hit,
+                            int32_t clock_bam, int radius) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
   c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR_HOLD;
   c->nav_hit.sector = hit->sector;
   c->nav_hit.action = 0u;
-  c->nav_hit.zone = (uint8_t)KESTREL_ZONE_RING;
+  c->nav_hit.zone = (uint8_t)LK_NAV_ZONE_RING;
   c->nav_hit.target = hit->target;
   c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
   c->nav_hit.scroll_steps = 0;
+  c->nav_hit.radius = (uint16_t)lk_clamp(radius, 0, 65535);
 }
 
-static void nav_record_hit(lk_core *c, const kestrel_hit_t *hit,
+static void nav_record_hit(lk_core *c, const lk_nav_resolve_hit_t *hit,
                            uint8_t zone, int32_t clock_bam,
-                           uint8_t target) {
+                           uint8_t target, int radius) {
   c->nav_hit.seq = (uint16_t)(c->nav_hit.seq + 1u);
-  if (zone == (uint8_t)KESTREL_ZONE_MEDALLION &&
-      hit->kind == (uint8_t)KESTREL_HIT_NONE)
+  if (zone == (uint8_t)LK_NAV_ZONE_MEDALLION &&
+      hit->kind == (uint8_t)LK_NAV_RESOLVE_NONE)
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_MEDALLION;
-  else if (hit->kind == (uint8_t)KESTREL_HIT_SECTOR)
+  else if (hit->kind == (uint8_t)LK_NAV_RESOLVE_SECTOR)
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_SECTOR;
-  else if (hit->kind == (uint8_t)KESTREL_HIT_WEDGE)
+  else if (hit->kind == (uint8_t)LK_NAV_RESOLVE_WEDGE)
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_WEDGE;
   else
     c->nav_hit.kind = (uint8_t)LK_NAV_HIT_NONE;
-  c->nav_hit.sector = hit->kind == (uint8_t)KESTREL_HIT_SECTOR
+  c->nav_hit.sector = hit->kind == (uint8_t)LK_NAV_RESOLVE_SECTOR
                           ? hit->sector
                           : 0u;
-  c->nav_hit.action = hit->kind == (uint8_t)KESTREL_HIT_WEDGE
+  c->nav_hit.action = hit->kind == (uint8_t)LK_NAV_RESOLVE_WEDGE
                           ? (uint8_t)hit->tap
                           : 0u;
   c->nav_hit.zone = zone;
   c->nav_hit.target = target;
   c->nav_hit.angle_bam16 = (uint16_t)wrap_clock(clock_bam);
   c->nav_hit.scroll_steps = 0;
+  c->nav_hit.radius = (uint16_t)lk_clamp(radius, 0, 65535);
 }
 
 /* Clock -> panel pixel (the ONE frame conversion in the input path). Panel
@@ -332,29 +335,29 @@ static void clock_to_panel(int32_t clock_bam, int radius, int *px, int *py) {
   *py = LK_RADIAL_CY + (int)lk_q16_mul(radius, s);
 }
 
-/* The zone classifier: radius only, from the style radii. kestrel names no
- * pixels, so the caller — which owns radii via the style surface — says
- * whether the touch is on the medallion, in the spoke band, or on the ring
- * BEFORE resolving. HOME's whole face outside the medallion is the ring;
- * the transport screens split spoke band (wedges) from bezel (ring). */
+/* The zone classifier: radius only, from the GENERATED navigation radii.
+ * Paint radii in leafos_styles.h stay the style's; these two boundaries are
+ * the AS page layer's routing contract, emitted into leafos_nav.h by the
+ * generator. HOME's whole face outside the medallion is the ring; other
+ * screens split spoke band (wedges) from bezel (ring). */
 static int classify_zone(const lk_core *c, int radius) {
-  if (radius < (int)LK_MEDALLION_R)
-    return (int)KESTREL_ZONE_MEDALLION;
+  if (radius < (int)LK_NAV_RADIUS_MEDALLION)
+    return (int)LK_NAV_ZONE_MEDALLION;
   /* HOME IS THE ONE SCREEN ID LEFT IN THIS FILE, and it is a declared gap, not
    * a shortcut: the page table has no RING capability (src/screens/layout.h
    * names it), and LK_CAP_WEDGES cannot answer it either — SETTINGS declares
-   * no WEDGES because it draws no wedge band, yet kestrel still resolves its
+   * no WEDGES because it draws no wedge band, yet the generated navigation view still resolves its
    * spoke band to transport taps (views.c:70-83). Folding SETTINGS into the
    * ring zone here would change what a tap RESOLVES TO, which is step 4's
    * decision, not this refactor's. So HOME's item ring stays keyed by id.
-   * The medallion below is gated in lk_pointer_tap: kestrel falls a
+   * The medallion below is gated in lk_pointer_tap: the generated navigation view falls a
    * medallion-zone tap through to the wedge table on non-medallion screens,
    * so HOME's disc would resolve to PLAYING's transport without the gate. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME)
-    return (int)KESTREL_ZONE_RING;
-  if (radius <= (int)LK_RADIAL_RING_OUT)
-    return (int)KESTREL_ZONE_WEDGES;
-  return (int)KESTREL_ZONE_RING;
+    return (int)LK_NAV_ZONE_RING;
+  if (radius <= (int)LK_NAV_RADIUS_WEDGES_OUT)
+    return (int)LK_NAV_ZONE_WEDGES;
+  return (int)LK_NAV_ZONE_RING;
 }
 
 /* The PLAYING liked readbacks that used to live here (`lk_playing_is_liked`,
@@ -389,36 +392,40 @@ int lk_scrim_alpha(const lk_core *c) {
 }
 
 /* Wedge action -> face highlight slot (top/right/bottom/left). Render noun
- * only: the geometry was kestrel's, this only says which glyph the face
+ * only: the geometry was the generated view's, this only says which glyph the face
  * accents while the touch is fresh. */
 static int wedge_quad(uint16_t tap) {
   switch (tap) {
-  case KESTREL_ACTION_BACK:
+  case LK_NAV_ACTION_BACK:
     return (int)LK_PLAYING_BACK;
-  case KESTREL_ACTION_NEXT:
+  case LK_NAV_ACTION_NEXT:
     return (int)LK_PLAYING_NEXT;
-  case KESTREL_ACTION_PLAY_PAUSE:
-  case KESTREL_ACTION_SELECT:
+  case LK_NAV_ACTION_PLAY_PAUSE:
+  case LK_NAV_ACTION_SELECT:
     return (int)LK_PLAYING_PLAY;
-  case KESTREL_ACTION_PREV:
+  case LK_NAV_ACTION_PREV:
     return (int)LK_PLAYING_PREV;
   default:
     return (int)LK_PLAYING_NONE;
   }
 }
 
-/* One wedge TAP through the table's vocabulary (kestrel/views.h
- * kestrel_action_t). SELECT is the transport toggle on the wedge screens
+/* One wedge TAP through the table's vocabulary (the generated navigation view/views.h
+ * lk_nav_action_t). SELECT is the transport toggle on the wedge screens
  * (their bottom wedge); on BROWSE the bottom wedge never fires — the grid
  * cell selects (lk_pointer_tap's BROWSE path) — so SELECT here always means
  * the transport. PLAY/PAUSE is the same toggle on PLAYING. */
 static int wedge_tap(lk_core *c, uint16_t tap) {
   switch (tap) {
-  case KESTREL_ACTION_BACK: {
-    /* The generated link decides: POP is kestrel's stack, a page id is a
-     * request, and a self-link leaves the transport screen alone. */
-    uint8_t target = kestrel_action_links[c->screen][tap];
-    if (target == (uint8_t)KESTREL_LINK_POP) {
+  case LK_NAV_ACTION_BACK: {
+    /* The generated link decides: POP is the generated view's stack, a page id is a
+     * request, and a self-link leaves the transport screen alone. A guest
+     * router resolves the same hit and calls screenReq itself; navigating
+     * here too would push/pop twice for one finger. */
+    uint8_t target = lk_nav_action_links[c->screen][tap];
+    if (lk_wasm_guest_routing())
+      break;
+    if (target == (uint8_t)LK_NAV_LINK_POP) {
       if (lk_screen_back(c) != 0) {
         lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
         return -1;
@@ -429,16 +436,16 @@ static int wedge_tap(lk_core *c, uint16_t tap) {
     }
     break;
   }
-  case KESTREL_ACTION_NEXT:
+  case LK_NAV_ACTION_NEXT:
     return lk_pb_step(c, 1);
-  case KESTREL_ACTION_PREV:
+  case LK_NAV_ACTION_PREV:
     return lk_pb_step(c, -1);
-  case KESTREL_ACTION_PLAY_PAUSE:
-  case KESTREL_ACTION_SELECT:
+  case LK_NAV_ACTION_PLAY_PAUSE:
+  case LK_NAV_ACTION_SELECT:
     /* A plain tap only toggles the transport. It never touches liked. */
     lk_pb_toggle(c);
     break;
-  case KESTREL_ACTION_NONE:
+  case LK_NAV_ACTION_NONE:
   default:
     return -1; /* no tap verb on this wedge: no action, no refusal */
   }
@@ -453,16 +460,16 @@ static int wedge_tap(lk_core *c, uint16_t tap) {
  * not in a screen switch. */
 static int wedge_hold(lk_core *c, uint16_t hold) {
   switch (hold) {
-  case KESTREL_ACTION_FF:
+  case LK_NAV_ACTION_FF:
     /* THE FLIP: a fast-forward hold arms the scrub window, so the face shows
      * the CD plate instead of the cover until it expires (layers.c). */
     lk_pb_scrub(c, 1);
     break;
-  case KESTREL_ACTION_REWIND:
+  case LK_NAV_ACTION_REWIND:
     /* THE FLIP, rewind side: same window as fast-forward. */
     lk_pb_scrub(c, -1);
     break;
-  case KESTREL_ACTION_LIKE: {
+  case LK_NAV_ACTION_LIKE: {
     /* Bottom hold likes exactly once per activation — ONCE, in ONE store.
      *
      * It used to XOR a crate row of `playing_liked`, a core bitset the PLAYLIST
@@ -489,7 +496,7 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
     }
     break;
   }
-  case KESTREL_ACTION_NONE:
+  case LK_NAV_ACTION_NONE:
   default:
     return -1;
   }
@@ -498,16 +505,24 @@ static int wedge_hold(lk_core *c, uint16_t hold) {
   return 0;
 }
 
-/* One RING sector through the target kestrel resolved for THIS page. POP
+/* One RING sector through the target the generated navigation view resolved for THIS page. POP
  * pops one screen; any other link IS a screen id (the 1:1 mirror screens.c
  * asserts) and navigates there. A self-link reaches lk_screen_request's
  * early return, so a page can leave a sector inert by declaring itself. */
 static int sector_link(lk_core *c, uint8_t sector, uint8_t target) {
-  if (sector >= kestrel_page_ring_counts[c->screen]) {
+  if (sector >= lk_nav_page_ring_counts[c->screen]) {
     lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
     return -1;
   }
-  if (target == (uint8_t)KESTREL_LINK_POP) {
+  /* ONE navigation per hit. With a bound guest the hit is a FACT only: the
+   * guest resolves the generated target and calls the one screenReq door.
+   * The core still records the hit and flashes the face. A host with no
+   * guest keeps the fallback below, byte-for-byte with the native history. */
+  if (lk_wasm_guest_routing()) {
+    c->flash_ticks = LK_FLASH_TICKS;
+    return 0;
+  }
+  if (target == (uint8_t)LK_NAV_LINK_POP) {
     if (lk_screen_back(c) != 0) {
       lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
       return -1;
@@ -516,7 +531,7 @@ static int sector_link(lk_core *c, uint8_t sector, uint8_t target) {
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;
   }
-  if (target == (uint8_t)KESTREL_LINK_ACTION) {
+  if (target == (uint8_t)LK_NAV_LINK_ACTION) {
     /* The page's @action target: the hit is recorded and flashed, but the
      * core does not navigate. The guest dispatches the named action. */
     c->flash_ticks = LK_FLASH_TICKS;
@@ -528,30 +543,30 @@ static int sector_link(lk_core *c, uint8_t sector, uint8_t target) {
 }
 
 int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
-  kestrel_hit_t hit;
+  lk_nav_resolve_hit_t hit;
   int zone;
   if (c == 0)
     return -1;
   clock_bam = wrap_clock(clock_bam);
   /* THE LIST SCREENS (v0.16.0): the surface IS the options, and the bezel band
    * is still the ring, exactly the BROWSE rule one branch below — so back stays
-   * the 12 o'clock sector (KESTREL_LINK_POP), and no wedge verb is invented
-   * where kestrel's table declares none (its PLAYLIST/HISTORY holds are NONE).
+   * the 12 o'clock sector (LK_NAV_LINK_POP), and no wedge verb is invented
+   * where the generated view's table declares none (its PLAYLIST/HISTORY holds are NONE).
    * A row is resolved by the y under the finger against the SAME layout
    * constants the draw uses (ROW_TOP + i * ROW_STEP), so "the picture" and "the
    * tap" cannot disagree about where a row is — the ring's own invariant. */
   if (lk_screen_steps_rows(c)) {
     int px, py;
     int32_t row, rc;
-    if (radius > (int)LK_RADIAL_RING_OUT) {
-      hit = kestrel_resolve(c->screen, (uint16_t)clock_bam,
-                            (uint8_t)KESTREL_ZONE_RING);
-      if (hit.kind != (uint8_t)KESTREL_HIT_SECTOR) {
+    if (radius > (int)LK_NAV_RADIUS_WEDGES_OUT) {
+      hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam,
+                            (uint8_t)LK_NAV_ZONE_RING);
+      if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
         lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
         return -1;
       }
-      nav_record_hit(c, &hit, (uint8_t)KESTREL_ZONE_RING, clock_bam,
-                     hit.target);
+      nav_record_hit(c, &hit, (uint8_t)LK_NAV_ZONE_RING, clock_bam,
+                     hit.target, radius);
       return sector_link(c, hit.sector, hit.target);
     }
     clock_to_panel(clock_bam, radius, &px, &py);
@@ -588,15 +603,15 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
      * bezel band resolving as the ring so back stays at the top everywhere.
      * A radius inside the medallion is still a cell — the grid covers the
      * centre (it has no dead zone); the bezel is chrome. */
-    if (radius > (int)LK_RADIAL_RING_OUT) {
-      hit = kestrel_resolve((uint8_t)LK_SCREEN_BROWSE,
-                            (uint16_t)clock_bam, (uint8_t)KESTREL_ZONE_RING);
-      if (hit.kind != (uint8_t)KESTREL_HIT_SECTOR) {
+    if (radius > (int)LK_NAV_RADIUS_WEDGES_OUT) {
+      hit = lk_nav_resolve((uint8_t)LK_SCREEN_BROWSE,
+                            (uint16_t)clock_bam, (uint8_t)LK_NAV_ZONE_RING);
+      if (hit.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR) {
         lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
         return -1;
       }
-      nav_record_hit(c, &hit, (uint8_t)KESTREL_ZONE_RING, clock_bam,
-                     hit.target);
+      nav_record_hit(c, &hit, (uint8_t)LK_NAV_ZONE_RING, clock_bam,
+                     hit.target, radius);
       return sector_link(c, hit.sector, hit.target);
     }
     {
@@ -637,42 +652,42 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
       return 0;
     }
   }
-  /* The kestrel path: HOME's ring, the transport screens' wedges, every
-   * bezel's back sector. The clock IS kestrel's angle — no conversion, no
+  /* The the generated navigation view path: HOME's ring, the transport screens' wedges, every
+   * bezel's back sector. The clock IS the generated view's angle — no conversion, no
    * second table — and the radius only named the zone above.
    * The medallion is swallowed on every screen that draws no wedges:
-   * kestrel falls a medallion-zone tap through to the wedge table when the
+   * the generated navigation view falls a medallion-zone tap through to the wedge table when the
    * screen's medallion flag is 0, so without this HOME's disc resolves
    * to back/next/select/prev — PLAYING's transport, at every angle, and
    * the media controls are reachable on the menu screen. PLAYING keeps
-   * its medallion swallow inside kestrel (its flag is 1). */
+   * its medallion swallow inside the generated navigation view (its flag is 1). */
   zone = classify_zone(c, radius);
-  if (zone == (int)KESTREL_ZONE_MEDALLION && !lk_screen_draws_wedges(c)) {
-    kestrel_hit_t swallowed;
-    swallowed.kind = (uint8_t)KESTREL_HIT_NONE;
+  if (zone == (int)LK_NAV_ZONE_MEDALLION && !lk_screen_draws_wedges(c)) {
+    lk_nav_resolve_hit_t swallowed;
+    swallowed.kind = (uint8_t)LK_NAV_RESOLVE_NONE;
     swallowed.sector = 0u;
-    swallowed.tap = (uint16_t)KESTREL_ACTION_NONE;
+    swallowed.tap = (uint16_t)LK_NAV_ACTION_NONE;
     swallowed.target = c->screen;
-    nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen);
+    nav_record_hit(c, &swallowed, (uint8_t)zone, clock_bam, c->screen, radius);
     return -1;
   }
-  hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
-  if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR) {
+  hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
+  if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR) {
     /* HOME's item-ring selection — the same undeclared RING fact
      * classify_zone above names. */
-    nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target);
+    nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, hit.target, radius);
     if (c->screen == (uint8_t)LK_SCREEN_HOME)
       c->home_sel = hit.sector;
     return sector_link(c, hit.sector, hit.target);
   }
-  if (hit.kind == (uint8_t)KESTREL_HIT_WEDGE) {
+  if (hit.kind == (uint8_t)LK_NAV_RESOLVE_WEDGE) {
     /* The wedge's target is the generated action link, never a second
      * screen-id switch: the table owns where an action can lead. */
     {
       uint8_t target = c->screen;
-      if (hit.tap < (uint16_t)KESTREL_ACTION_COUNT)
-        target = kestrel_action_links[hit.screen][hit.tap];
-      nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, target);
+      if (hit.tap < (uint16_t)LK_NAV_ACTION_COUNT)
+        target = lk_nav_action_links[hit.screen][hit.tap];
+      nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, target, radius);
     }
     /* Every landed tap names its wedge for the face: the touched glyph
      * carries the SELECTION token while the flash lives (layers.c). A tap
@@ -695,12 +710,13 @@ int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius) {
   }
   /* A swallowed medallion (or an unknown screen) is a HIT fact too: no
    * action, no refusal, but one recorded pointer event. */
-  nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, (uint8_t)c->screen);
+  nav_record_hit(c, &hit, (uint8_t)zone, clock_bam, (uint8_t)c->screen,
+                 radius);
   return -1; /* swallowed medallion / unknown screen: no action, no refusal */
 }
 
 int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
-  kestrel_hit_t hit;
+  lk_nav_resolve_hit_t hit;
   int zone;
   if (c == 0)
     return -1;
@@ -710,24 +726,24 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
   /* A ring hold is a fact, not navigation: only a sector that declared the
    * hold gesture records one. The page's binding layer decides what it does. */
   zone = classify_zone(c, radius);
-  if (zone == (int)KESTREL_ZONE_RING) {
-    hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
-    if (hit.kind == (uint8_t)KESTREL_HIT_SECTOR &&
-        (kestrel_page_ring_gestures[c->screen][hit.sector] &
-         (uint8_t)KESTREL_GESTURE_HOLD) != 0u) {
-      nav_record_hold(c, &hit, clock_bam);
+  if (zone == (int)LK_NAV_ZONE_RING) {
+    hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
+    if (hit.kind == (uint8_t)LK_NAV_RESOLVE_SECTOR &&
+        (lk_nav_page_ring_gestures[c->screen][hit.sector] &
+         (uint8_t)LK_NAV_GESTURE_HOLD) != 0u) {
+      nav_record_hold(c, &hit, clock_bam, radius);
       return 0;
     }
     return -1;
   }
   /* The medallion swallows holds; the wedge band carries PLAYING's ff/like/
    * rewind. The hold clock is cleared by the caller. */
-  if (zone != (int)KESTREL_ZONE_WEDGES)
+  if (zone != (int)LK_NAV_ZONE_WEDGES)
     return -1;
-  hit = kestrel_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
-  if (hit.kind != (uint8_t)KESTREL_HIT_WEDGE)
+  hit = lk_nav_resolve(c->screen, (uint16_t)clock_bam, (uint8_t)zone);
+  if (hit.kind != (uint8_t)LK_NAV_RESOLVE_WEDGE)
     return -1;
-  if (hit.hold == (uint16_t)KESTREL_ACTION_NONE)
+  if (hit.hold == (uint16_t)LK_NAV_ACTION_NONE)
     return -1;
   if (lk_screen_draws_wedges(c))
     c->play_touch = (uint8_t)wedge_quad(hit.tap);
@@ -735,7 +751,7 @@ int lk_pointer_hold(lk_core *c, int32_t clock_bam, int radius) {
 }
 
 /* TAP: absolute, one gesture, immediate activation (owner directive
- * 2026-11-01, extended 2026-11-06 with the pointer, re-homed on kestrel).
+ * 2026-11-01, extended 2026-11-06 with the pointer, re-homed on the generated navigation view).
  *
  * Two shapes share this event so the int16 wire needs no new type:
  *   b == 0                       legacy tap: `a` is the sector index on HOME
@@ -793,19 +809,19 @@ static void lk_apply_tap(lk_core *c, int32_t a, int32_t b) {
    * vocabulary and not the volume parameter's, so the id stays. */
   if (c->screen == (uint8_t)LK_SCREEN_HOME) {
     int sel = a >= 0 ? (int)a : (int)c->home_sel;
-    if (sel < 0 || sel >= (int)kestrel_page_ring_counts[c->screen]) {
+    if (sel < 0 || sel >= (int)lk_nav_page_ring_counts[c->screen]) {
       /* Refused: moves nothing, flashes nothing, and SAYS SO. */
       lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
       return;
     }
     /* Absolute: the sector under the finger selects AND its link fires —
      * the ring is discrete, so one gesture is select-then-activate. The
-     * target comes from the page's own ring, through kestrel. */
+     * target comes from the page's own ring, through the generated navigation view. */
     {
-      kestrel_hit_t h = kestrel_resolve(
+      lk_nav_resolve_hit_t h = lk_nav_resolve(
           c->screen,
-          kestrel_page_ring_angles[c->screen][(uint8_t)sel],
-          (uint8_t)KESTREL_ZONE_RING);
+          lk_nav_page_ring_angles[c->screen][(uint8_t)sel],
+          (uint8_t)LK_NAV_ZONE_RING);
       c->home_sel = (uint8_t)sel;
       (void)sector_link(c, (uint8_t)sel, h.target);
     }
@@ -886,13 +902,13 @@ void lk_apply_event(lk_core *c, const lk_event *e) {
     lk_apply_tap(c, (int32_t)e->a, (int32_t)e->b);
     break;
   case LK_EV_LONGPRESS:
-    /* Long-press navigates nowhere (2026-11-06, kestrel era: back is the
+    /* Long-press navigates nowhere (2026-11-06, the generated navigation view era: back is the
      * back SECTOR). A hold only means something on a wedge screen, where it
      * is the hold side of the wedge (PLAYING: fast-forward / like /
      * rewind). Anywhere else the hold clock is simply cleared. */
     c->held_ticks = 0;
     /* A hold only means something on a screen whose spoke band is a DRAWN
-     * control: LK_CAP_WEDGES. kestrel's table gives every screen four wedges,
+     * control: LK_CAP_WEDGES. the generated view's table gives every screen four wedges,
      * but their HOLD column is NONE on all six rows but PLAYING
      * (views.c:70-83), so this capability is the same set the old
      * "not HOME and not BROWSE" pair named — and it says why. */

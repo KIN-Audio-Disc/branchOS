@@ -32,7 +32,8 @@ silently, it is a statement that the API may still grow.
   millisecond timing in the gesture API would be major, while a new event type
   or a new tunable is minor. Animation and HID remain unshipped; the coordinate
   and detent models keep the same rules when they move.
-- **arachnid** — not yet implemented; versioning applies from its first line.
+- **arachnid** — versioning applies from its first line: the logging core is
+  0.1.0; the other seven legs are reserved.
 
 ## Tags
 

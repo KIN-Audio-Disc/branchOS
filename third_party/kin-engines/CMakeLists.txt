@@ -43,8 +43,19 @@ endif()
 # Order is the order the summaries print in, not a build dependency: the engines
 # are independent roots, and each one builds the sibling source it needs itself
 # (weaver compiles ../pica/src, morpho builds ../gyrfalcon).
-set(KIN_GATE_ENGINES "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;kestrel;morpho"
+set(KIN_GATE_ENGINES "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;morpho;arachnid;sepia;catalog"
     CACHE STRING "Engines the root gate configures, builds and tests")
+
+# A cached list from before a new engine was added would silently green the
+# root gate without that engine. Fail loudly instead of trusting stale state.
+set(_kin_declared_engines "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;morpho;arachnid;sepia;catalog")
+foreach(_engine IN LISTS _kin_declared_engines)
+  if(NOT _engine IN_LIST KIN_GATE_ENGINES)
+    message(FATAL_ERROR
+      "KIN_GATE_ENGINES is stale: '${_engine}' is missing. Remove the root "
+      "build tree and reconfigure so the gate proves every engine.")
+  endif()
+endforeach()
 
 # engine -> the CTest preset that engine itself uses for this lane. Every engine
 # but noctilio reuses its configure preset name; noctilio's suite has always been
@@ -55,8 +66,10 @@ set(_kin_test_preset_noctilio  host-tests)
 set(_kin_test_preset_nautilus  host-debug)
 set(_kin_test_preset_pica      host-debug)
 set(_kin_test_preset_weaver    host-debug)
-set(_kin_test_preset_kestrel   host-debug)
 set(_kin_test_preset_morpho    host-debug)
+set(_kin_test_preset_arachnid  host-debug)
+set(_kin_test_preset_sepia     host-debug)
+set(_kin_test_preset_catalog   host-debug)
 
 enable_testing()
 

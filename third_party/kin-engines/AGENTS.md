@@ -41,9 +41,9 @@
 
 ## 3. Clean tree, and who owns what
 
-- Commits and annotated tags are the agent's — explicit paths only, and only once
-  this repo's gate has passed. Publishing — `git push`, a force-push, deleting a
-  remote ref — is the owner's, always.
+- Commits, tags and publishing follow `KIN-AGENTS/constraints.json` (generated
+  view in `.pi/APPEND_SYSTEM.md`); this repo adds no second git policy. Annotated
+  tags remain the version boundary (§4).
 - Never flash hardware or drive a debug probe; that needs the physical probe and
   the owner.
 - Never commit `build/`, `.build/`, or other generated output (see `.gitignore`).

@@ -9,7 +9,7 @@ Supersedes the "one monorepo" reading of `KIN-v2` and the website's ownership of
 | Repository | Owns | Consumes | Never holds |
 |---|---|---|---|
 | **`leafos`** | the deterministic OS core · the sketch lifecycle contract · the SDK surface a sketch is written against | `kin-engines` (pinned) | device drivers, vendor SDKs, the wire, product UI |
-| **`kin-engines`** | `gyrfalcon` (colour renderer + the op-table spec) · `nautilus` (input, animation, HID) · `noctilio` (audio DSP) · `arachnid` (debug, logging and statistics — reserved) | nothing — nothing back-references it | any OS state, any KIN product UI |
+| **`kin-engines`** | `gyrfalcon` (colour renderer + the op-table spec) · `nautilus` (input, animation, HID) · `noctilio` (audio DSP) · `arachnid` (debug, logging and statistics — logging core landed and host-gated, other legs reserved) | nothing — nothing back-references it | any OS state, any KIN product UI |
 | **`ap510dl-template`** | the platform and the device application: drivers, transport, scheduler, vendor SDKs | `leafos` + `kin-engines` (pinned) | library sources — only pins |
 | **`plentynights`** (website) | storefront, admin, and the browser emulator | `leafos` + `kin-engines` (pinned, built to wasm) | library sources — only pins |
 

@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4 (third_party/PINS.json), and from nothing
+ * 4ebe6f9d5ef605bec9d64893c2b4b5e92aebdc43 (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: f6af4006bce0 - 44 wire ops.
+ * Pin: 4ebe6f9d5ef6 - 44 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -110,7 +110,7 @@ typedef enum {
     KDP_OP_COVERAGE_BLIT = 0xC8,  /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 r, u8 g, u8 b, u8 a, blob cov */
     KDP_OP_IMAGE = 0xCA,          /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
     KDP_OP_TEXT_RUN = 0xCC,       /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 align, u8 slot, u8 n, blob utf8 */
-    KDP_OP_STATE_CORE = 0xC9,     /* no payload */
+    KDP_OP_STATE_CORE = 0xCD,     /* no payload */
     KDP_OP_STATE_HOST = 0xCB,     /* no payload */
 
 } kdp_opcode_t;
@@ -352,7 +352,7 @@ typedef enum {
  * ids, named. A reader SKIPS an id it does not know by that id's declared
  * width, so a field appended later is non-breaking: there is no global
  * version byte, and adding an id is a re-pin, never a C change here. */
-/* state_core (0xC9) - 15 field(s) */
+/* state_core (0xCD) - 20 field(s) */
 #define KDP_RECORD_STATE_CORE_ID_SCREEN 1U
 #define KDP_RECORD_STATE_CORE_ID_PLAYING 2U
 #define KDP_RECORD_STATE_CORE_ID_SELECTION 3U
@@ -368,7 +368,12 @@ typedef enum {
 #define KDP_RECORD_STATE_CORE_ID_PACK_COUNT 13U
 #define KDP_RECORD_STATE_CORE_ID_COVER_ID 14U
 #define KDP_RECORD_STATE_CORE_ID_REASON 15U
-#define KDP_OP_STATE_CORE_FIELD_COUNT 15U
+#define KDP_RECORD_STATE_CORE_ID_NAV_SCREEN 16U
+#define KDP_RECORD_STATE_CORE_ID_NAV_ZONE 17U
+#define KDP_RECORD_STATE_CORE_ID_NAV_ANGLE_BAM16 18U
+#define KDP_RECORD_STATE_CORE_ID_NAV_SEQ 19U
+#define KDP_RECORD_STATE_CORE_ID_NAV_RADIUS 20U
+#define KDP_OP_STATE_CORE_FIELD_COUNT 20U
 
 /* state_host (0xCB) - 6 field(s) */
 #define KDP_RECORD_STATE_HOST_ID_FG 64U
@@ -696,7 +701,7 @@ static inline int32_t kdp_record_get_i(const uint8_t *value, uint8_t width) {
     return (int32_t)raw;
 }
 
-/* state_core (0xC9): the generated field table. width 0 is a
+/* state_core (0xCD): the generated field table. width 0 is a
  * self-describing field, whose wire width byte is its length. */
 static const kdp_record_field kdp_record_state_core_fields[] = {
     {1U, 1U, "screen"},
@@ -714,6 +719,11 @@ static const kdp_record_field kdp_record_state_core_fields[] = {
     {13U, 2U, "pack_count"},
     {14U, 2U, "cover_id"},
     {15U, 1U, "reason"},
+    {16U, 1U, "nav_screen"},
+    {17U, 1U, "nav_zone"},
+    {18U, 2U, "nav_angle_bam16"},
+    {19U, 2U, "nav_seq"},
+    {20U, 2U, "nav_radius"},
 };
 
 #define KDP_RECORD_STATE_CORE_COUNT \
@@ -913,13 +923,13 @@ static inline const char *kdp_op_name(uint8_t opcode) {
 
 /*
  * KDP v0.0.1 framing, from the pinned kdp/ops/generated/ops_wire.h:
- * wire version 4, 6-byte header, flags byte at offset
+ * wire version 5, 6-byte header, flags byte at offset
  * 4, bit 0 (0x01) selects the self-describing extension walk.
  * The header is outside the CRC; every payload byte, including any generated
  * extension length byte, is inside it. A flag-blind decoder refuses a flagged
  * frame by name rather than guessing which walk it carries.
  */
-#define KDP_WIRE_VERSION 4U
+#define KDP_WIRE_VERSION 5U
 #define KDP_WIRE_HEADER_BYTES 6U
 #define KDP_WIRE_HDR_FLAGS 4U
 #define KDP_FLAG_EXTENSIONS 0x01U

@@ -2,7 +2,7 @@
  *
  * leafOS used to hand a consumer a 64-byte side buffer it parsed itself, so
  * every host that wanted "is it playing" kept a second, hand-mirrored copy of
- * lk_core's own facts. The pin grew a better door: `state_core` (0xC9) and
+ * lk_core's own facts. The pin grew a better door: `state_core` and
  * `state_host` (0xCB) are TLV records, and an id plus its width is enough to
  * read one — a field appended later is skipped, not misread. This TU is the
  * ONE emitter, and the ONE reader of the two lanes a sketch sees.
@@ -35,8 +35,8 @@ _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
 /* The two records' bytes are the pin's, so this file computes neither: the
  * writer refuses an id the table does not declare and a width that disagrees
  * with the field's type, and the sum below is the table's own worst case. */
-_Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 15u,
-               "state: the core record is the table's fifteen fields");
+_Static_assert(GFX_OP_STATE_CORE_FIELD_COUNT == 20u,
+               "state: the core record is the table's twenty fields");
 _Static_assert(GFX_OP_STATE_HOST_FIELD_COUNT == 6u,
                "state: the host record is the table's six fields");
 
@@ -125,6 +125,20 @@ void lk_state_emit(lk_core *c) {
                            state_cover_id(c));
   rc |= gfx_record_put_u8(&w, GFX_OP_STATE_CORE_ID_REASON,
                           (uint8_t)lk_reason(c));
+  /* ids 16..20 (pinned ops.json) carry the CORE's observed nav input for this
+   * tick: lk_screen and c->nav_hit. Not raw input_state, not an AS decision;
+   * seq 0 means no hit and radius 0 means no pointer geometry. AS classifies
+   * the zone from the radius and its own generated boundaries. */
+  rc |= gfx_record_put_u8(&w, GFX_OP_STATE_CORE_ID_NAV_SCREEN,
+                          (uint8_t)lk_screen(c));
+  rc |= gfx_record_put_u8(&w, GFX_OP_STATE_CORE_ID_NAV_ZONE,
+                          c->nav_hit.zone);
+  rc |= gfx_record_put_u16(&w, GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16,
+                           c->nav_hit.angle_bam16);
+  rc |= gfx_record_put_u16(&w, GFX_OP_STATE_CORE_ID_NAV_SEQ,
+                           c->nav_hit.seq);
+  rc |= gfx_record_put_u16(&w, GFX_OP_STATE_CORE_ID_NAV_RADIUS,
+                           c->nav_hit.radius);
   if (rc != GFX_RECORD_OK)
     return;
   buf[1] = (uint8_t)gfx_record_len(&w);

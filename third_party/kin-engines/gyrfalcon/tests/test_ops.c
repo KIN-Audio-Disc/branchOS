@@ -26,7 +26,7 @@
  *     cross-checked against each other, `gfx_op_payload_size` is read back for
  *     every opcode, every field the decoder reads is named by a generated
  *     `_OFF` macro rather than a literal, and the committed byte vector
- *     (ops/vectors/kdp_v3_scene.hex) pins a whole frame so any other host — the
+ *     (ops/vectors/kdp_v5_scene.hex) pins a whole frame so any other host — the
  *     platform's KDP encoder, a browser mirror — can prove it produces the same
  *     bytes. Regenerate it deliberately with:
  *
@@ -50,10 +50,10 @@
 #include "gyrfalcon_res.h" /* GFX_RES_LOD_BYTES: the window the wire must address */
 
 #ifndef GYRFALCON_VECTOR_PATH
-#define GYRFALCON_VECTOR_PATH "ops/vectors/kdp_v4_scene.hex"
+#define GYRFALCON_VECTOR_PATH "ops/vectors/kdp_v5_scene.hex"
 #endif
 #ifndef GYRFALCON_VECTOR_CORE_PATH
-#define GYRFALCON_VECTOR_CORE_PATH "ops/vectors/kdp_v4_core.hex"
+#define GYRFALCON_VECTOR_CORE_PATH "ops/vectors/kdp_v5_core.hex"
 #endif
 
 #define FRAME_CAP 4096
@@ -94,7 +94,7 @@ static const wire_row k_wire[] = {
  *
  * `with_cd` selects the PORTABLE variant: the same scene minus `cd_disc`, the
  * one supported op that is specific to this engine's effects tier. That second
- * scene is what ops/vectors/kdp_v4_core.hex pins, so a host that emits KDP v4
+ * scene is what ops/vectors/kdp_v5_core.hex pins, so a host that emits KDP v5
  * but does not carry the CD face can still prove byte-for-byte conformance
  * against the same table.
  */
@@ -282,8 +282,9 @@ static void test_rejections(void) {
   expect_reject("a truncated op payload is MALFORMED", g_frame, len - 4U,
                 GFX_EXEC_MALFORMED);
 
-  /* A text op whose n field claims more bytes than the frame carries. Wire v4
-   * has ONE text op, `text_run` (0xCC): `text`, `text_angle` and `text_styled`
+  /* A text op whose n field claims more bytes than the frame carries. Wire v5
+   * has ONE text op, GFX_OP_TEXT_RUN: the retired text, text_angle and
+   * text_styled rows
    * were retired into it, and its blob length field is byte 12 of the payload
    * (GFX_OP_TEXT_RUN_N_OFF) rather than the retired text's byte 8. */
   memcpy(g_frame2, g_frame, len);
@@ -467,7 +468,7 @@ static void test_blend_mode_wire(void) {
 
 /* ---- 3d. the state channel: a TLV record inside the frame --------------
  *
- * state_core (0xC9) and state_host (0xCB) carry a record instead of fixed
+ * GFX_OP_STATE_CORE and GFX_OP_STATE_HOST carry a record instead of fixed
  * fields: repeated (id u8, width u8, value[width]), little-endian, its extent
  * being the flagged walk's u8 length byte. Three claims from ops.json
  * `records` are gated here, and each of them is a claim a consumer depends on:
@@ -720,7 +721,7 @@ static void test_state_records(void) {
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "and closes");
   CHECK(gfx_exec_frame(&via_ops, g_frame2, gfx_op_frame_len(&w)).status ==
             GFX_EXEC_MALFORMED,
-        "state_core 0xC9 in a flag-clear frame is MALFORMED: a record's extent "
+        "state_core in a flag-clear frame is MALFORMED: a record's extent "
         "is the extension walk's length byte, and that walk has none");
   CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
         "and nothing was painted");
@@ -788,12 +789,12 @@ static void test_classification(void) {
    * of which was a refusal with a reason until the store existed; no opcode,
    * argument order or width moved, and `text` was already supported (it now
    * also resolves a committed atlas before the built-in face). */
-  /* 35 -> 37 when text_styled (0xC3) and palette_set (0xC4) gave a p5-shaped
-   * call site alignment and 8-bit palette slots without changing `text` (0x06).
+  /* 35 -> 37 when text_styled and palette_set gave a p5-shaped
+   * call site alignment and 8-bit palette slots without changing `text`.
    * The styled run calls the SAME c_text verb; the palette is frame state.
    * 37 -> 41 when the four native RGB888 ops (0xC5..0xC8) reached c_line,
    * c_rect_outline, c_point and c_blit_a8 with exact 8-bit ink. Additive only.
-   * 41 -> 42 when `sprite` (0xC9) reached the ONE RGB444 art loop behind the
+   * 41 -> 42 when `sprite` reached the ONE RGB444 art loop behind the
    * medallion rotation, the 1:1 tile and the mirrored/faded reflection. It is
    * a new draw row with a bounded flag/dither enum and the LOD's own box; no
    * existing opcode, payload or engine verb moved.
@@ -801,17 +802,18 @@ static void test_classification(void) {
    * ONE integer RGB444 loop for leafOS's scaled tile and reflected floor, with
    * explicit reverse/row-fade/footprint selectors and no scaler in the old
    * `blit`/`sprite` rows. Additive again: nothing existing moved. */
-  /* wire v3: sprite (0xC9) is gone and `image` carries its angle field, so the
+  /* wire v3: sprite (now a reserved id) is gone and `image` carries its angle
+   * field, so the
    * drawable count falls by exactly one.
    *
    * wire v4: SIX opcodes were RETIRED into survivors and exactly one row became
-   * drawable, so the count falls by five. `pen_rect` (81) became `fill_rect`
-   * (2) and `pen_disc` (82) became `circle` (4) — the survivors already carried
+   * drawable, so the count falls by five. `pen_rect` became `fill_rect`
+   * and `pen_disc` became `circle` — the survivors already carried
    * a wire colour and now pass it through pen_paint, so a second colourless
    * opcode for the same verb was a second place for coverage to drift. `blit`
-   * (7) became `image` (0xCA), which already had the scalar, the rotator and
-   * (new) the retired 1:1 any-format loop at the LOD's own box. `text` (6),
-   * `text_angle` (0xC2) and `text_styled` (0xC3) became `text_run` (0xCC), which
+   * became `image`, which already had the scalar, the rotator and
+   * (new) the retired 1:1 any-format loop at the LOD's own box. `text`,
+   * `text_angle` and `text_styled` became `text_run`, which
    * had existed since v3 as a reserved row encoding exactly their union — so
    * the one opcode that gained support is the one that had been waiting for it.
    * 42 -> 38. */
@@ -881,7 +883,8 @@ static void test_classification(void) {
           "blit, text_styled, pen_rect and pen_disc (retired into text_run, "
           "image, text_run, fill_rect and circle), plus text_run itself, which "
           "stopped being a reserved union row and became the one text op, plus "
-          "the two state-record ops (0xC9, 0xCB), which are supported and "
+          "the two state-record ops (GFX_OP_STATE_CORE, GFX_OP_STATE_HOST), "
+          "which are supported and "
           "consume their record with no pixel written");
     CHECK(named == (size_t)supported,
           "the census names exactly as many opcodes as the table marks "
@@ -925,7 +928,7 @@ static void test_classification(void) {
   /* The classification is ENUMERATED and compared to the table in both
    * directions. Without this, deleting an unsupported row leaves the gate
    * green: classify() would return NULL, gfx_op_supported() 0, and the fallback
-   * reason "opcode is not in the KDP v2 table" is non-NULL, so the xor check
+   * reason "opcode is not in the KDP v5 table" is non-NULL, so the xor check
    * above passes while the executor tells a lie about a table op. */
   CHECK(gfx_op_class_count() == count,
         "one classification row per wire opcode — a new op in ops.json without "
@@ -979,23 +982,23 @@ static void test_resource_wire_is_frozen(void) {
 
   /* A row count that moves is a wire change: it must be stated here, not
    * absorbed silently. 39 rows 001614e generated + the eleven additive ops
-   * since, MINUS sprite 0xC9 which v3 folded into image, MINUS the six wire v4
-   * retired into survivors (text 0x06, blit 0x07, pen_rect 0x51, pen_disc 0x52,
-   * text_angle 0xC2, text_styled 0xC3) = 42. `blit`'s 11-byte row is gone, so
-   * it is no longer pinned below; its job at the LOD's own box is `image`'s, and
-   * gfx_op_layout_find(0x07) now answers NULL. */
+   * since, MINUS sprite which v3 folded into image, MINUS the six wire v4
+   * retired rows (text, blit, pen_rect, pen_disc, text_angle, text_styled)
+   * = 42. `blit`'s 11-byte row is gone, so it is no longer pinned below; its
+   * job at the LOD's own box is `image`'s, and gfx_op_layout_find can no
+   * longer find any retired id. */
   CHECK(gfx_op_layout_count() == 44,
         "the table has 44 wire rows: the 39 rows 001614e generated, plus "
-        "text_angle 0xC2, text_styled 0xC3, palette_set 0xC4, line_rgba 0xC5, "
-        "rect_outline_rgba 0xC6, point_rgba 0xC7, coverage_blit 0xC8, "
-        "image 0xCA, text_run 0xCC and the two input rows, MINUS sprite 0xC9 "
+        "text_angle, text_styled, palette_set, line_rgba, "
+        "rect_outline_rgba, point_rgba, coverage_blit, "
+        "image, text_run and the two input rows, MINUS sprite "
         "(wire v3 folded it into image) and MINUS the six rows wire v4 "
         "retired into survivors, PLUS the two additive state-record rows "
-        "state_core 0xC9 (unallocated since v3 folded sprite into image) and "
-        "state_host 0xCB");
-  CHECK(gfx_op_layout_find(0x07U) == NULL && gfx_op_layout_find(0x06U) == NULL,
+        "state_core (GFX_OP_STATE_CORE in wire v5) and state_host");
+  CHECK(gfx_op_layout_find(GFX_RETIRED_OP_BLIT) == NULL &&
+            gfx_op_layout_find(GFX_RETIRED_OP_TEXT) == NULL,
         "and the two retired core opcodes are rows the table no longer has: "
-        "`text` 0x06 and `blit` 0x07 are wire v4 history");
+        "`text` and `blit` are retired catalogue names, not wire rows");
   for (i = 0U; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     const gfx_op_layout *layout = gfx_op_layout_find(rows[i].opcode);
     CHECK(layout != NULL, "the resource row is in the table");
@@ -1031,9 +1034,9 @@ static void test_resource_wire_is_frozen(void) {
 
 /* ---- 4c. text_run is THE ONE TEXT OP, and its two refusals are named ----
  *
- * ops.json `text_run` (0xCC) is the union row that wire v3 reserved and wire v4
- * made the only text op: `text` (0x06), `text_angle` (0xC2) and `text_styled`
- * (0xC3) were all RETIRED into it. Three claims are gated here, and the third
+ * GFX_OP_TEXT_RUN is the union row that wire v3 reserved and wire v4
+ * made the only text op: the retired text, text_angle and text_styled rows
+ * were all folded into it. Three claims are gated here, and the third
  * is the one a consolidation is most likely to get wrong by "helpfully"
  * approximating:
  *
@@ -1069,14 +1072,13 @@ static void test_text_run_is_the_one_text_op(void) {
   size_t i;
 
   /* 1. The retirement, and the union row that replaced it. */
-  CHECK(gfx_op_layout_find(0x06U) == NULL && gfx_op_layout_find(0xC2U) == NULL &&
-            gfx_op_layout_find(0xC3U) == NULL,
-        "none of the three RETIRED text opcodes (text 0x06, text_angle 0xC2, "
-        "text_styled 0xC3) is a row in the layout table any more");
+  CHECK(gfx_op_layout_find(GFX_RETIRED_OP_TEXT) == NULL &&
+            gfx_op_layout_find(GFX_RETIRED_OP_TEXT_ANGLE) == NULL &&
+            gfx_op_layout_find(GFX_RETIRED_OP_TEXT_STYLED) == NULL,
+        "none of the three RETIRED text opcodes is a row in the layout table "
+        "any more");
   layout = gfx_op_layout_find(GFX_OP_TEXT_RUN);
   CHECK(layout != NULL, "text_run is a row in the layout table");
-  CHECK((uint8_t)GFX_OP_TEXT_RUN == 0xCCU,
-        "and it keeps the additive extension opcode 0xCC v3 gave the union row");
   CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_RUN) == 1,
         "wire v4 makes it SUPPORTED: it is the one text op, so an upright run "
         "draws instead of being skipped");
@@ -1270,8 +1272,8 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
   case 3:
     return gfx_emit_ellipse(w, 70, 70, 20, 10);
   case 4:
-    /* Wire v4: `text` (0x06), `text_angle` (0xC2) and `text_styled` (0xC3) were
-     * retired into `text_run` (0xCC), so the one text row is what an extent
+    /* Wire v4 folded the retired `text`, `text_angle` and `text_styled` into
+     * GFX_OP_TEXT_RUN, so the one text row is what an extent
      * refusal must name now. */
     return gfx_emit_text_run(w, 10, 10, 0, 1, 0xFFFF, 0, 0U, 255U, 2U, run);
   case 5:
@@ -1483,7 +1485,7 @@ static void test_writer(void) {
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "frame closes after the blob cases");
   len_via_helper = gfx_op_frame_len(&w);
   CHECK(len_via_helper == GFX_WIRE_HEADER_BYTES + 14U + 3U,
-        "header + text_run(1+13) + END_FRAME(1+2) is the whole frame: wire v4's "
+        "header + text_run(1+13) + END_FRAME(1+2) is the whole frame: the merged "
         "one text op is the retired text_angle's 11 bytes plus align/slot/n");
 }
 
@@ -1596,11 +1598,11 @@ static void test_vector(int emit, int which) {
     CHECK(handle != NULL, "the vector file can be written");
     if (handle != NULL) {
       fprintf(handle,
-              "# KDP v4 conformance vector — generated by `gyrfalcon-ops-tests"
+              "# KDP v5 conformance vector — generated by `gyrfalcon-ops-tests"
               " --emit`.\n"
               "# Scene: %s.\n"
-              "# Any host that emits KDP v4 must reproduce these bytes exactly.\n"
-              "# Wire authority: ops/ops.json (v4), header 6 B, "
+              "# Any host that emits KDP v5 must reproduce these bytes exactly.\n"
+              "# Wire authority: ops/ops.json (v5), header 6 B, "
               "CRC-16/CCITT-FALSE.\n",
               (which != 0) ? "portable core scene (no cd_disc)"
                            : "full scene (every supported op)");

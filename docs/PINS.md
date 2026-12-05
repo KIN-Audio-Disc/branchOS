@@ -14,32 +14,34 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `0c791454cca5a4d1817cba8618c049686ccf7c9c` | 241 | `55cdc81f4dd5a0c63d575e950208b493f1f131c1d62b82c41490836a25e90690` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4` | 451 | `f8fdcc6fc554660367dbdbc6523dbb30a2fda5117490c299d85034e346c6353b` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `2513e9e68142f214e31b5812b0a05712792f5462` | 247 | `6b868354a480629c3debcb74201f538a746bdd866cc9a7955fca26b3abfb7551` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `4ebe6f9d5ef605bec9d64893c2b4b5e92aebdc43` | 486 | `28f42a03072173fb08ec6d36ce9b1296d415b3b8c786df2bb37c333582621bd7` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 35,409,068 bytes (33.77 MiB) — leafos 4,519,552, kin-engines 10,396,513, wamr 20,493,003.
+Tracked size: 35,694,653 bytes (34.04 MiB) — leafos 4,575,010, kin-engines 10,626,640, wamr 20,493,003.
 <!-- END GENERATED VENDORED SIZE -->
 
 `kin-engines` has eleven engine directories (`gyrfalcon`,
-`nautilus`, `noctilio`, `morpho`, `weaver`, `kestrel`, `sepia`, `luscinia`,
-`pica`, `arachnid`, and the new protocol engine `kdp`) and only some are
+`nautilus`, `noctilio`, `morpho`, `weaver`, `sepia`, `luscinia`,
+`pica`, `arachnid`, `catalog` and the protocol engine `kdp`); `kestrel` was
+retired upstream and only some are
 reachable from leafos, but the whole *tracked* tree is well under the point
 where a subset would be worth the divergence, so all of it is vendored: what
 leafos's own `.gitmodules` pins is the whole repository, and a subset would
 mean a manifest that no longer answers "is this the commit?".
 
-`kdp-v0.0.1` is an annotated tag pointing at the pinned commit; the source
-tree's `docs/KDP_V0.0.1_ADR.md` records the two wire walks. `kdp/ops/ops.json`
-is now the op-table authority and `gyrfalcon/ops/*` is a byte-identical
-compatibility mirror, which `tools/check_generated.py` reads from `kdp/ops/`.
+The pinned commit is untagged; `kdp-v0.0.1` is an older annotated tag, not the
+pin. The source tree's `docs/KDP_V0.0.1_ADR.md` records the historical wire
+walks. `kdp/ops/ops.json` is the op-table authority and `gyrfalcon/ops/*` is a
+byte-identical compatibility mirror, which `tools/check_generated.py` reads
+from `kdp/ops/`.
 
 The leafOS pin is an untagged committed tree, not a release:
-<!-- PIN:leafos.commit.short -->`0c79145`<!-- /PIN --> adds the
-shipped PLAYING page's three Albatross doors to the guest without changing the
-81-door core surface or its ABI. `tools/update_pins.py` still refuses an untagged
+<!-- PIN:leafos.commit.short -->`2513e9e`<!-- /PIN --> adds the
+AS-owned router, nav fields and the screen-request door, moving the core surface
+to 82 doors and ABI 131154. `tools/update_pins.py` still refuses an untagged
 commit whose own pin names another tag, so this re-vendor followed the manual
 steps below with `check_pins.py --write --only leafos`; the guest bytes and pin
 were rebuilt by leafOS's `scripts/build-creative-guest.mjs` and
@@ -47,7 +49,7 @@ were rebuilt by leafOS's `scripts/build-creative-guest.mjs` and
 
 `leafos` at the pinned commit records `kin-engines` as a submodule at
 `third_party/kin-engines` pinned to
-<!-- PIN:kin-engines.commit -->`f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4`<!-- /PIN -->
+<!-- PIN:kin-engines.commit -->`4ebe6f9d5ef605bec9d64893c2b4b5e92aebdc43`<!-- /PIN -->
 — the same commit this template vendors (read from `git ls-tree HEAD
 third_party/kin-engines` in the source tree). It also records
 `external/references/p5js` at

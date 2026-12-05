@@ -13,8 +13,7 @@
 #include "leafos_user.h"
 #include "leafos_math.h"
 #include "../radial.h"
-#include "kestrel/kestrel.h"
-#include "views.h"
+#include "leafos_nav.h"
 
 
 /* ── from the retired browse page ─────────────────────────────── */

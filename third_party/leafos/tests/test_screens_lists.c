@@ -297,9 +297,10 @@ static void case_pane_encoding(void) {
   case_name("pane-encoding");
   if (c == 0)
     return;
-  CHECK(sizeof(lk_core) == 4120u,
+  CHECK(sizeof(lk_core) == 4128u,
         "the list cursor costs lk_core NOTHING (the exact-size gate's number; "
-        "4120 not 3592: 0.7.0 put the pen and its 8-deep state stack inside "
+        "4128 = 4120 + 8 (nav_hit radius and realignment); 4120 not 3592: "
+        "0.7.0 put the pen and its 8-deep state stack inside "
         "lk_ccanvas (+272), 0.8.0 added the transform matrix — 24 live plus 24 "
         "in each of the eight snapshots (+216) — and 0.9.0-2 (73bb690) made "
         "lk_pen 8 -> 10 B for pen_rgb888, in nine copies (+40), which lk_core "

@@ -1,13 +1,13 @@
 /* registry.c — arena-only defaults for the closed set (LEAFOS §2.1).
  *
  * Six data-driven screens (home / browse / playing / playlist / history /
- * settings — kestrel's screen table 1:1), four layer
+ * settings — the generated screen table 1:1), four layer
  * kinds, the token set, one preset row, motion / look trims, and a demo
  * crate of identity handles (no URLs, no host paths — the port resolves
  * art_id to bytes). Fixed capacities; the tick never grows anything. */
 #include "leafos_core.h"
 
-#include "views.h"
+#include "leafos_nav.h"
 
 static void copy_name(char *dst, const char *src) {
   int i = 0;
@@ -66,7 +66,7 @@ void lk_registry_init(lk_registry *r) {
   r->screens[5].n_layers = 4;
   r->screens[5].tr = (uint8_t)LK_TR_VISIBLE;
   copy_name(r->screens[5].name, "settings");
-  r->n_screens = (uint8_t)KESTREL_PAGE_COUNT;
+  r->n_screens = (uint8_t)LK_NAV_PAGE_COUNT;
 
   /* The four draw layers exist on every screen (data, not code). */
   r->layers[0].kind = (uint8_t)LK_LAYER_GFX;

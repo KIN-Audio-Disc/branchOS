@@ -1,7 +1,7 @@
 /* radial.h — the ring's panel geometry and the shared medallion walk.
  *
  * The standalone C ring renderer and its preview tool are retired: the
- * shipped HOME ring is kestrel's table, painted through the AS World path.
+ * shipped HOME ring is the generated nav view, painted through the AS World path.
  * What remains here are the constants that live readers still use and the
  * declaration of lk_radial_blit_medallion, whose one implementation is in
  * src/components/medallion.c. The derivations stay beside the numbers: a

@@ -33,7 +33,7 @@ table) is the walk that reads it — there is no side block to mirror. The
 compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
-there for the page that needs it, and `LK_EV_SWIPE` is a stub. The retired doors and unsupported visual verbs are named refusals
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 131154 (version 2 after the layout change). The retired doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
@@ -286,10 +286,10 @@ target front end is one AssemblyScript creative template in that glue ring:
   60 Hz and is not conflated with panel cadence;
 - a reusable class library for the components — chrome, medallion, text, the
   kestrel ring and coverflow — each with explicit props and owned state;
-- **kestrel as the sketch router**: one active sketch per screen, selected from
-  live leafOS navigation state, not six page binaries. `kestrel_resolve` in C is
-  a pure hit lookup; leafOS applies it to events. The AS ring reads the result,
-  it does not replace the C state machine or its back stack;
+- **the AS page layer as the sketch router**: one active sketch per screen,
+  selected from `world.screen`, not six page binaries. The C view's
+  `lk_nav_resolve` is the native hit lookup; the guest resolves the same
+  generated rows from `state_core` and owns navigation through `screenReq`;
 - one always-present `World` record for leafOS (tokens, layer gates, input,
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.

@@ -3,11 +3,11 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in twenty-six:
- * twenty-three legacy `leafos` doors plus three `albatross` doors used by
+ * then asserts that the shipped guest's set is the checked-in twenty-seven:
+ * twenty-four legacy `leafos` doors plus three `albatross` doors used by
  * the PLAYING page (duration, position and the play/pause toggle). The second
  * module is deliberate: those doors need a host
- * that bound noctilio's authority and are not part of the 81-door `leafos`
+ * that bound noctilio's authority and are not part of the 82-door `leafos`
  * handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
@@ -37,7 +37,7 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these twenty-three verbs. The
+/* The shipped as/entry.ts closes over exactly these twenty-four verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.
@@ -55,6 +55,8 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  *   - lk_wasm_sketch_frame the SEGMENT door: a blit closes its segment, so a
  *                         covered frame is several and this one answered the
  *                         LAST of them. The mirror is the WHOLE frame now.
+ *   + lk_wasm_screen_req    the one new shipped door: AS resolves page targets
+ *                         from the core's nav record and requests them here.
  *   + lk_wasm_sketch_stream the recorder door: every CLOSED segment, framed
  *                         [u16 length][wire] in the order the core closed
  *                         them — the same stream lk_wasm_replay_ops executes,
@@ -69,7 +71,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_fill', 'lk_wasm_image_scaled', 'lk_wasm_liked_toggle',
   'lk_wasm_line', 'lk_wasm_motion_ease', 'lk_wasm_nav_event',
   'lk_wasm_no_fill', 'lk_wasm_no_stroke', 'lk_wasm_record_current',
-  'lk_wasm_rect', 'lk_wasm_seek', 'lk_wasm_seek_set',
+  'lk_wasm_rect', 'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_stroke',
   'lk_wasm_text_p5', 'lk_wasm_toggle_play',
@@ -98,7 +100,7 @@ export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
  * appends (fixed linear memory — see that file).
  *
  * `--runtime stub` emits no runtime library and `--use abort=`/`--use trace=`
- * leave those two runtime hooks unbound, so the module imports the 23 sketch
+ * leave those two runtime hooks unbound, so the module imports the 24 sketch
  * doors and NOTHING from `env` — the difference between a guest a WAMR host can
  * bind and one that needs a JS shim. */
 export const ASC = join(root, 'node_modules', '.bin', 'asc');
@@ -151,11 +153,11 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped twenty-three or the test fails by name
+ * the module either imports the shipped twenty-four or the test fails by name
  * with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the 23 sketch doors and the 3 Albatross doors');
+    'the shipped AS module must import exactly the 24 sketch doors and the 3 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -176,7 +178,7 @@ function openCaptureStream(core, door) {
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
- * `expected` defaults to the shipped twenty-six; pass a different list for a
+ * `expected` defaults to the shipped twenty-seven; pass a different list for a
  * deliberately narrower probe. `extraImports.albatross` binds the host's
  * authority for a caller test; without it the doors answer UNKNOWN and the
  * control door returns the named refusal. `crossings`

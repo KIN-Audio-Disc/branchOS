@@ -1,4 +1,4 @@
-/* ops_exec.c — decode a KDP v4 op stream and drive the colour rasteriser.
+/* ops_exec.c — decode a KDP v5 op stream and drive the colour rasteriser.
  *
  * The consumer half of ops-out. It exists so that ONE rasteriser in native
  * integer C produces the pixels, and the same bytes that describe those pixels
@@ -107,9 +107,10 @@
  * the fill or the stroke on, and no_fill/no_stroke keep the value stored for
  * the next enable exactly as they keep the colours.
  *
- * WIRE v4 (this file's current shape) retires the pen's own RECT and DISC into
- * the ops that already carried their geometry: `pen_rect` (0x51) -> fill_rect
- * (0x02) and `pen_disc` (0x52) -> circle (0x04). The reason they existed at
+ * WIRE v4 established the shape this file still draws: it retired the pen's
+ * own RECT and DISC into the ops that already carried their geometry —
+ * `pen_rect` into GFX_OP_FILL_RECT and `pen_disc` into GFX_OP_CIRCLE.
+ * The reason they existed at
  * all was that c_rect and c_disc read their colour at a fixed payload offset
  * (FILL_RECT_COLOUR_OFF, CIRCLE_COLOUR_OFF) and never consulted the pen, so a
  * pen-driven producer had no way to paint the two shapes a sketch paints most.
@@ -123,6 +124,14 @@
  * `line` is deliberately still not pen-driven — c_line's width semantics differ
  * from the pen weight's, so that is a separate change, reported as a follow-up
  * rather than smuggled in beside these.
+ *
+ * WIRE v5 does not change a pixel or an active payload. It RESERVES the seven
+ * ids v3/v4 dropped, so none can be reissued as a fresh opcode, and it moves
+ * `state_core` off sprite's retired number. The retired catalogue is generated
+ * into ops/generated/ops_wire.h (GFX_RETIRED_OPS); this file is the one place
+ * that turns those rows into a refusal. A retired id is refused in BOTH dialect
+ * walks before a length byte is read, with KDP's own reason string, so it can
+ * never become an unknown-extension skip in a flagged frame.
  *
  * `pen_rgb888` (83) closes the COLOUR half of the pen, and it is the last one
  * that was missing: fill and stroke carry an RGB565 word, which is lossy
@@ -254,7 +263,8 @@ static const op_class g_class[] = {
     {GFX_OP_FONT_FACE, 1, NULL},   /* KDP §5: a face, its atlas flag, fallback */
     {GFX_OP_INPUT_DESC, 0, "input is the host's, and it does not affect pixels"},
     {GFX_OP_INPUT_STATE, 0, "input is the host's, and it does not affect pixels"},
-    /* THE ONE TEXT OP (wire v4): text, text_angle and text_styled were retired
+    /* THE ONE TEXT OP (wire v4; reserved ids since v5): text, text_angle and
+     * text_styled were retired
      * into it, so a run carries its ink, angle, alignment and palette slot on
      * one opcode. Upright runs draw through the retired text_styled body below;
      * a rotated run is a counted, named skip — never approximated by an upright
@@ -267,7 +277,8 @@ static const op_class g_class[] = {
     {GFX_OP_POINT_RGBA, 1, NULL}, /* c_point, with an exact 8-bit lk_rgba */
     {GFX_OP_COVERAGE_BLIT, 1, NULL}, /* c_blit_a8, with a frame-local mask */
     {GFX_OP_IMAGE, 1, NULL},   /* 1:1 any format, the scaler, or the rotator */
-    /* THE STATE CHANNEL (wire v4, additive): a TLV record in the frame instead
+    /* THE STATE CHANNEL (wire v4, additive; re-numbered in v5): a TLV record in
+     * the frame instead
      * of a hand-mirrored side buffer. Supported and no pixel, like palette_set:
      * the fields are the CORE's (state_core) or the SHELL's (state_host) and
      * the rasteriser owns neither, so the executor's part is the one thing it
@@ -280,6 +291,46 @@ static const op_class g_class[] = {
 };
 
 #define CLASS_COUNT (sizeof(g_class) / sizeof(g_class[0]))
+
+/* The RESERVED ids, not a second classification table: a retired opcode is
+ * refused by name before either dialect walk reads a payload length, so a
+ * flagged frame cannot downgrade it to an unknown-extension skip. Every row is
+ * generated from ops.json wire.retired; neither the numbers nor the names are
+ * retyped here. */
+typedef struct {
+  uint8_t opcode;
+  const char *name;
+  const char *replacement;
+} retired_op;
+
+static const retired_op g_retired[] = {
+#define GFX_RETIRED_ROW(ident, name, replacement) \
+  {(uint8_t)(ident), name, replacement},
+GFX_RETIRED_OPS
+#undef GFX_RETIRED_ROW
+};
+
+#define RETIRED_COUNT (sizeof(g_retired) / sizeof(g_retired[0]))
+
+static const retired_op *find_retired(uint8_t opcode) {
+  size_t i;
+  for (i = 0U; i < RETIRED_COUNT; ++i) {
+    if (g_retired[i].opcode == opcode) {
+      return &g_retired[i];
+    }
+  }
+  return NULL;
+}
+
+const char *gfx_op_retired_name(uint8_t opcode) {
+  const retired_op *row = find_retired(opcode);
+  return (row != NULL) ? row->name : NULL;
+}
+
+const char *gfx_op_retired_replacement(uint8_t opcode) {
+  const retired_op *row = find_retired(opcode);
+  return (row != NULL) ? row->replacement : NULL;
+}
 
 static const op_class *classify(uint8_t opcode) {
   size_t i;
@@ -298,8 +349,13 @@ int gfx_op_supported(uint8_t opcode) {
 
 const char *gfx_op_unsupported_reason(uint8_t opcode) {
   const op_class *entry = classify(opcode);
+  if (find_retired(opcode) != NULL) {
+    /* KDP's reason, byte for byte: a producer sees the same refusal whether
+     * the frame was decoded by kdp_frame_decode or by this executor. */
+    return GFX_EXEC_RETIRED_REASON;
+  }
   if (entry == NULL) {
-    return "opcode is not in the KDP v4 table";
+    return "opcode is not in the KDP v5 table";
   }
   return entry->reason;
 }
@@ -308,7 +364,7 @@ size_t gfx_op_class_count(void) { return CLASS_COUNT; }
 
 uint8_t gfx_op_class_opcode(size_t index) {
   if (index >= CLASS_COUNT) {
-    return 0xFFU; /* not a KDP v4 opcode: the caller asked past the table */
+    return 0xFFU; /* not a KDP v5 opcode: the caller asked past the table */
   }
   return g_class[index].opcode;
 }
@@ -328,9 +384,10 @@ typedef struct {
    * `text` uses the built-in face and `blit` draws nothing — both of which are
    * exactly what docs/KDP.md §4 rule 3 asks for when a resource is absent. */
   gfx_res_store *res;
-  /* Three generic RGB slots, written by palette_set (0xC4) and read by
-   * text_run (0xCC) through its `slot` field, which is what text_styled (0xC3)
-   * used to be the only reader of. Frame-scoped and alpha 255: a state op in
+  /* Three generic RGB slots, written by GFX_OP_PALETTE_SET and read by
+   * GFX_OP_TEXT_RUN through its `slot` field, which is what the retired
+   * text_styled row used to be the only reader of. Frame-scoped and alpha 255:
+   * a state op in
    * one frame cannot tint the next, and a palette word carries no coverage. */
   lk_rgba palette[3];
   int base_clip_depth;
@@ -551,7 +608,7 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
 
   case GFX_OP_FILL_RECT:
-    /* THE p5 RECT (wire v4): `pen_rect` (0x51) was retired into this row, so
+    /* THE p5 RECT (wire v4): the retired pen_rect was folded into this row, so
      * the rect a pen-driven producer emits carries the p5 fill colour here and
      * takes its COVERAGE from the pen. The ink is therefore built by
      * pen_paint, the one place a pen becomes a paint: at the default alpha 255
@@ -607,7 +664,8 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
   }
 
   case GFX_OP_CIRCLE:
-    /* THE p5 CIRCLE (wire v4): `pen_disc` (0x52) was retired into this row, and
+    /* THE p5 CIRCLE (wire v4): the retired pen_disc was folded into this row,
+     * and
      * the disc rule did not move — c_disc is still the engine's one integer
      * lattice (dx*dx + dy*dy <= r*r, docs/DISPLAY.md 8.1). What the merged row
      * gains is the pen's alpha, applied by pen_paint exactly as fill_rect does:
@@ -645,8 +703,8 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
 
   case GFX_OP_TEXT_RUN: {
-    /* THE ONE TEXT OP (wire v4). `text` (0x06), `text_angle` (0xC2) and
-     * `text_styled` (0xC3) were retired into this row, and this body is the
+    /* THE ONE TEXT OP (wire v4). The retired text, text_angle and text_styled
+     * rows were folded into this one, and this body is the
      * retired text_styled case re-addressed to TEXT_RUN's generated offsets —
      * x 0, y 2, font 4, size 5, colour 6, angle 8, align 10, slot 11, n 12,
      * payload 13 — so the upright run keeps the pixels it always had.
@@ -759,7 +817,7 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
   case GFX_OP_STATE_CORE:
   case GFX_OP_STATE_HOST:
     /* THE STATE CHANNEL: a frame-locked TLV record whose field roster belongs
-     * to the CORE (state_core, 0xC9) or to the SHELL (state_host, 0xCB), not to
+     * to the CORE (GFX_OP_STATE_CORE) or to the SHELL (GFX_OP_STATE_HOST), not to
      * this rasteriser — so there is nothing to apply and no pixel to write,
      * exactly as palette_set above. What the executor does own it has already
      * done in pass 1: the record is walked as (id, width, value[width]) there,
@@ -833,7 +891,7 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
   }
 
   case GFX_OP_IMAGE: {
-    /* THE ONE IMAGE OP (wire v4): `blit` (0x07) was retired into this row, so
+    /* THE ONE IMAGE OP (wire v4): the retired blit was folded into this row, so
      * this case now carries the WHOLE art surface — three samplers selected by
      * (angle, box, format), none of them new:
      *
@@ -1187,8 +1245,8 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
   }
 
-  /* `pen_rect` (0x51) and `pen_disc` (0x52) are GONE as opcodes in wire v4:
-   * they were retired into fill_rect (0x02) and circle (0x04), which are the
+  /* The retired pen_rect and pen_disc are GONE as opcodes since wire v4:
+   * they were folded into GFX_OP_FILL_RECT and GFX_OP_CIRCLE, which are the
    * cases above. Nothing was dropped with them. Their two contributions moved
    * verbatim into the survivors: the SAME verb (c_rect / c_disc — one rect
    * coverage rule, one disc lattice), the pen's alpha through pen_paint (the
@@ -1557,7 +1615,8 @@ static size_t exec_op_payload(const uint8_t *frame, size_t len, size_t offset,
       return SIZE_MAX;
     }
     if (layout != NULL) {
-      /* A TLV RECORD (state_core 0xC9, state_host 0xCB) has no length field
+      /* A TLV RECORD (state_core GFX_OP_STATE_CORE, state_host GFX_OP_STATE_HOST)
+       * has no length field
        * inside its payload: the u8 length byte IS its extent, so that byte is
        * the bound the walk is given (already proved to fit in the frame above).
        * The walk answers that same extent when the bytes are a whole
@@ -1616,6 +1675,7 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
   uint8_t flags;
   int flagged;
   const gfx_op_layout *layout;
+  const retired_op *retired;
   size_t prefix;
   size_t payload_size;
 
@@ -1681,6 +1741,16 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
       frame_end = offset;
       saw_end = 1;
       break;
+    }
+    /* A reserved id is a WHOLE-FRAME refusal, before any walk reads a length
+     * byte: no pixel is drawn, no op is handed on and no extension skip is
+     * attempted, whichever dialect the header declares. */
+    retired = find_retired(opcode);
+    if (retired != NULL) {
+      result.status = GFX_EXEC_RETIRED_OPCODE;
+      result.opcode = opcode;
+      result.offset = offset;
+      return result;
     }
     layout = gfx_op_layout_find(opcode);
     payload_size = exec_op_payload(frame, len, offset, opcode, layout,

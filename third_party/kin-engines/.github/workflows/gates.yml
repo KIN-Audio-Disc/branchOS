@@ -10,11 +10,11 @@
 #                 build/workflow file: the dedicated per-engine jobs (kdp,
 #                 gyrfalcon, noctilio scalar+SSE, nautilus), the ARM64 NEON leg,
 #                 and the source-set + generated-artifact audit. The full
-#                 eight-engine root gate does NOT run on this lane.
+#                 ten-engine root gate does NOT run on this lane.
 #   * full root gate — nightly schedule, manual workflow_dispatch, a [full]
 #                 commit/PR, or a push that touched a shared root build/workflow
-#                 file: the root host-debug gate covering all eight engines
-#                 (pica, weaver, kestrel, morpho included). A shared-root file
+#                 file: the root host-debug gate covering all ten engines
+#                 (pica, weaver, morpho, arachnid and sepia included). A shared-root file
 #                 change always schedules CI (see paths below); PRs use [full]
 #                 and the nightly run is the coverage guarantee.
 #   * tools     — the noctilio tools lane (spectro_bench_gate, RUN_SERIAL,
@@ -27,7 +27,7 @@ on:
     # Only engine dirs and shared root build/workflow files schedule the
     # default lane; a docs-only or unrelated change re-runs nothing. The shared
     # root files are here because a change to the root gate runner affects all
-    # eight engines. schedule / workflow_dispatch carry no paths filter, so
+    # nine engines. schedule / workflow_dispatch carry no paths filter, so
     # they always run the workflow and the full root gate.
     paths:
       - 'kdp/**'
@@ -36,7 +36,6 @@ on:
       - 'nautilus/**'
       - 'pica/**'
       - 'weaver/**'
-      - 'kestrel/**'
       - 'morpho/**'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
@@ -49,7 +48,6 @@ on:
       - 'nautilus/**'
       - 'pica/**'
       - 'weaver/**'
-      - 'kestrel/**'
       - 'morpho/**'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
@@ -258,23 +256,23 @@ jobs:
           cmake --build --preset ${{ matrix.preset }}
           ctest --preset ${{ matrix.preset }}
 
-  # ── Job 3b — repository-root gate (all eight engines), full-gate only ────
-  # CMakeLists.txt's KIN_GATE_ENGINES names eight engines; the dedicated jobs
+  # ── Job 3b — repository-root gate (all ten engines), full-gate only ────
+  # CMakeLists.txt's KIN_GATE_ENGINES names ten engines; the dedicated jobs
   # above cover four (plus preset variants). This root job is the full
-  # eight-engine gate — it covers pica, weaver, kestrel and morpho, which have
-  # no dedicated job, and re-proves kestrel's genviews-check and kdp's
-  # genops-authority via each engine's own ctest.
+  # ten-engine gate — it covers pica, weaver, morpho, arachnid, sepia and
+  # catalog, which
+  # have no dedicated job, and re-proves kdp's genops-authority via its own ctest.
   #
   # It used to run on every push, duplicating those four dedicated jobs. It now
   # runs only when the whole tree is in question: the nightly schedule (the
-  # eight-engine coverage guarantee), manual workflow_dispatch, a [full]
+  # nine-engine coverage guarantee), manual workflow_dispatch, a [full]
   # commit/PR, or a push touching a shared root build/workflow file (best-effort
   # on head_commit.modified; PRs use [full], nightly is the backstop). No lane
   # is removed: the default lane is gated by each engine's dedicated job + the
-  # source-set / generated-artifact audit below, which also carries the two
-  # explicit --check commands on every push/PR.
+  # source-set / generated-artifact audit below, which also carries its
+  # explicit genops --check command on every push/PR.
   root-gate:
-    name: root · host-debug (all eight engines)
+    name: root · host-debug (all ten engines)
     if: >-
       ${{ github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
@@ -358,16 +356,15 @@ jobs:
             echo "source-set audit OK: kdp + gyrfalcon + nautilus CMakeLists name every src/*.c"
           fi
           exit "$rc"
-      # The genops/genviews --check authorities were exercised only by the
+      # The genops --check authority was exercised only by the
       # all-engines root gate's ctest until that gate was scoped to nightly /
-      # [full]. Keep them here too so they stay enforced on the default push/PR
-      # lane (no job loses coverage). Both scripts resolve paths from their own
+      # [full]. Keep it here too so it stays enforced on the default push/PR
+      # lane (no job loses coverage). The script resolves paths from its own
       # __file__, so this runs at the repository root.
-      - name: generated-artifact authorities (kdp genops + kestrel genviews --check)
+      - name: generated-artifact authority (kdp genops --check)
         run: |
           set -euo pipefail
           python3 kdp/tools/genops/genops.py --check
-          python3 kestrel/tools/genviews/genviews.py --check
 
       - name: noctilio — noc_link_all shared-link target
         working-directory: noctilio

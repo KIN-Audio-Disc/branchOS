@@ -62,6 +62,11 @@ static uint8_t g_arena[LK_CORE_ARENA_BYTES];
  * are written only by lk_wasm_bind/lk_wasm_detach (the one-slot rule). */
 static lk_core *g_core = 0;
 static int32_t g_owner = LK_WASM_OWNER_NONE;
+/* A guest router has announced itself: an attached caller core, or the one
+ * shipped screenReq door used by the embedded AS guest. It is a session fact,
+ * cleared with the other bridge session records. The input path asks this
+ * before following a nav_hit so the guest's screenReq is the ONLY navigation. */
+static int g_guest_routing = 0;
 
 /* Pending input for the next tick (the core owns the 16-event drop). */
 static lk_event g_pending[LK_WASM_PENDING_MAX];
@@ -122,6 +127,7 @@ static void session_reset(void) {
   int i;
 
   g_npending = 0;
+  g_guest_routing = 0;
   g_colour_mode = 0;
   g_text_font.glyphs = 0;
   g_text_font.kerns = 0;
@@ -176,6 +182,8 @@ int32_t lk_wasm_bind(lk_core *c, int32_t owner) {
   g_core = c;
   g_owner = owner;
   session_reset();
+  if (owner == LK_WASM_OWNER_ATTACH)
+    g_guest_routing = 1;
   return LK_WASM_BIND_OK;
 }
 
@@ -196,6 +204,10 @@ int32_t lk_wasm_detach(void) {
 }
 
 int32_t lk_wasm_bound(void) { return g_owner; }
+
+/* Internal, not a wasm export: the C input path uses it to hand navigation of
+ * a recorded hit to the guest. A core that never bound a guest answers 0. */
+int lk_wasm_guest_routing(void) { return g_guest_routing; }
 
 const char *lk_wasm_bind_reason(int32_t status) {
   switch (status) {
@@ -1138,6 +1150,12 @@ int32_t lk_wasm_cd_get(int32_t field) {
 int32_t lk_wasm_screen_req(int32_t id) {
   if (g_core == 0)
     return -1;
+  /* In the module, the one shipped door is also the embedded guest's
+   * announcement: from this call on the core records hits but never
+   * navigates from them itself. A native host with no bound guest (owner
+   * NONE) keeps the C fallback even when it drives screens through here. */
+  if (g_owner == LK_WASM_OWNER_INIT)
+    g_guest_routing = 1;
   if (id < 0 || id >= (int32_t)g_core->reg.n_screens) {
     /* The bridge guards before the core, so the refusal has to be named HERE or
      * it never exists: a host that asked for a screen the registry does not have
@@ -1145,7 +1163,10 @@ int32_t lk_wasm_screen_req(int32_t id) {
     lk_refuse(g_core, (int)LK_REASON_OUT_OF_RANGE);
     return -1;
   }
-  lk_screen_request(g_core, (uint8_t)id);
+  if (g_guest_routing)
+    lk_screen_sink(g_core, (uint8_t)id); /* AS owns the stack; C only displays */
+  else
+    lk_screen_request(g_core, (uint8_t)id); /* native fallback keeps its stack */
   return 0;
 }
 
@@ -2032,7 +2053,7 @@ int32_t lk_wasm_radial_count(void) {
 
 /* Select by ANGLE, not by index. `bam` is the CLOCK angle (kestrel's frame:
  * 0 = 12 o'clock, clockwise) — the physical quantity the sensor reports.
- * The core resolves it through kestrel_resolve on the RING zone, the same
+ * The core resolves it through lk_nav_resolve on the RING zone, the same
  * table the painter reads, so the host never holds a copy of the ring's
  * geometry. Select-only (no link fires — a drag sample must not navigate);
  * the tap event is the activating gesture.

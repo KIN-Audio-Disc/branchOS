@@ -17,8 +17,9 @@ import { I32, i32FromU32 } from "./types";
 /* THE HANDSHAKE (tools/sketch-api.json "abi"): the high half is the version,
  * the low half the door count, and lk_wasm_abi() answers the same number. A
  * host compares the two before it binds, so a guest built against another door
- * surface is refused instead of drawing into a core that lacks a verb. */
-const ABI: i32 = 65617;
+ * surface or lk_core layout is refused instead of drawing into a core that
+ * lacks a verb. Version 2: the nav_hit radius field moved the core to 4128 B. */
+const ABI: i32 = 131154;
 
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the
@@ -77,6 +78,17 @@ export function state_len(): I32 { return stateLen; }
 export function state_present(): I32 { return liveWorld.present ? 1 : 0; }
 export function screen(): I32 { return stateLen > 0 ? <i32>liveWorld.screen : -1; }
 export function active_sketch(): I32 { return router.active; }
+/* The one new door: the AS router will resolve page targets from the core's
+ * nav record and call this; Phase 1 ships the binding, not that decision. */
+export function requestScreen(id: i32): I32 { return sk.screenReq(id); }
+/* The AS-owned history, readable and probeable without a C nav export. The
+ * router, not the core, answers push/pop; -1 is the named refusal. */
+export function navDepth(): I32 { return router.stack.depth; }
+export function navCurrent(): I32 { return router.stack.current(); }
+export function navZone(): I32 { return router.nav.lastZone; }
+export function navPush(id: i32): I32 { return router.stack.push(id); }
+export function navPop(): I32 { return router.stack.pop(); }
+export function navReset(): void { router.stack.reset(0); }
 export function presented_ticks(): I32 { return i32FromU32(presentation.presented); }
 
 /* Installing the core's capture door is the only public seq rewind: every

@@ -1,5 +1,6 @@
 {
   "writer": {
+    "wireVersion": 4,
     "bytes": 411,
     "segments": 1,
     "opcodes": [
@@ -42,6 +43,7 @@
     ]
   },
   "graphics": {
+    "wireVersion": 4,
     "bytes": 721,
     "segments": 5,
     "opcodes": [

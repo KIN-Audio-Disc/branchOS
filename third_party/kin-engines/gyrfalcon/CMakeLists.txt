@@ -343,10 +343,18 @@ else()
     target_include_directories(gyrfalcon-ops-tests PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_definitions(gyrfalcon-ops-tests PRIVATE
-      GYRFALCON_VECTOR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v4_scene.hex"
-      GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v4_core.hex")
+      GYRFALCON_VECTOR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v5_scene.hex"
+      GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v5_core.hex")
     target_link_libraries(gyrfalcon-ops-tests PRIVATE gyrfalcon)
     add_test(NAME ops-stream COMMAND gyrfalcon-ops-tests)
+
+    # Wire v5 RESERVES the seven ids retired by v3/v4. The generated
+    # GFX_RETIRED_OPS rows are the authority; this gate proves the executor
+    # refuses every one in BOTH dialect walks with KDP's reason, names it, and
+    # paints nothing, and that no active op reuses the number. state_core is
+    # GFX_OP_STATE_CORE, not sprite's old number.
+    gyrfalcon_gate(gyrfalcon-retired-ops-tests test_retired_ops.c
+                   retired-opcode-refusal)
 
     # The four native extension-range wire ops (0xC5..0xC8) are ADDITIVE: each
     # one must reach the engine verb it names and paint byte-for-byte the same
@@ -358,14 +366,15 @@ else()
     gyrfalcon_gate(gyrfalcon-wire-rgbaops-tests test_wire_rgbaops.c
                    wire-rgbaops-byte-identity)
 
-    # The RGB444 sprite (wire opcode 0xC9) is the ONE integer art blit behind
+    # The RGB444 sprite (folded into GFX_OP_IMAGE in wire v3/v4, its old id
+    # RESERVED by wire v5) is the ONE integer art blit behind
     # leafOS's rotated medallion, 1:1 tile and mirrored/faded reflection. Its
     # gate drives the op through gfx_exec_frame_res and compares the work
     # buffer byte-for-byte with an independently coded direct reference of the
     # same inverse-rotation, Bayer and row-fade arithmetic, over several angles,
     # sizes, flag combinations and dither modes. Named refusals for a bad
     # format, flags, dither or box must move no pixel. Claims: ops/ops.json
-    # sprite / res_declare / res_commit / blit, include/gyrfalcon_res.h.
+    # image / res_declare / res_commit, include/gyrfalcon_res.h.
     gyrfalcon_gate(gyrfalcon-sprite-blit-tests test_sprite_blit.c
                    sprite-blit-leafos-parity)
 

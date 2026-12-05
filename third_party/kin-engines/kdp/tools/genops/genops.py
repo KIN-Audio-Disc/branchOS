@@ -68,6 +68,7 @@ def load():
         if "bytes" not in field_type:
             raise SystemExit("genops: a field type is missing its size")
     check_ranges(doc)
+    check_retired(doc)
     check_records(doc)
     for op in wire_ops(doc):
         validate_blob(doc, op)
@@ -97,6 +98,46 @@ def check_ranges(doc):
                 % (op["name"], op.get("range"),
                    "none" if code is None else "0x%02X" % code, want)
             )
+
+
+def check_retired(doc):
+    """Retired ids are RESERVED, not a free list of numbers to hand out again.
+
+    The generated view names every retired row so a decoder can refuse it by
+    name in either dialect. A row that is still active, a duplicate, or a
+    replacement that is not itself an active op is a table error: it would
+    either make a retired id valid again or point a producer at a name that
+    has no wire row.
+    """
+    retired = doc["wire"].get("retired")
+    if not isinstance(retired, list) or not retired:
+        raise SystemExit("genops: wire.retired must name the reserved opcodes")
+    active_names = {op["name"] for op in doc["ops"]}
+    active_codes = {op["opcode"] for op in wire_ops(doc)}
+    seen_codes = set()
+    seen_names = set()
+    for row in retired:
+        missing = [key for key in ("opcode", "name", "replacement",
+                                   "retired_in") if key not in row]
+        if missing:
+            raise SystemExit("genops: retired row misses %s" % ", ".join(missing))
+        code = row["opcode"]
+        name = row["name"]
+        if not isinstance(code, int) or not 0 <= code < 0xFF:
+            raise SystemExit("genops: retired %r has no wire opcode" % name)
+        if code in active_codes:
+            raise SystemExit("genops: retired %s (0x%02X) is an active opcode"
+                             % (name, code))
+        if name in active_names or row["replacement"] not in active_names:
+            raise SystemExit("genops: retired %r is active or its replacement "
+                             "%r is not" % (name, row["replacement"]))
+        if code in seen_codes or name in seen_names:
+            raise SystemExit("genops: duplicate retired row %s" % name)
+        if not isinstance(row["retired_in"], int) or not (
+                0 < row["retired_in"] <= doc["wire"]["version"]):
+            raise SystemExit("genops: retired %r has no valid wire version" % name)
+        seen_codes.add(code)
+        seen_names.add(name)
 
 
 def wasm_ops(doc):
@@ -488,9 +529,10 @@ def gen_wire_header(doc):
     out.append("#define GFX_BLOB_TLV   4U /* payload IS a TLV record: its extent is the\n"
                "                          * flagged walk's u8 length byte */\n")
     out.append("#define GFX_WIRE_NO_LEN_OFF 0xFFU\n\n")
-    out.append("/* Wire opcodes — the frozen KDP v2 opcode space. */\n")
+    out.append("/* Wire opcodes — the frozen KDP opcode space. */\n")
     for op in wire_ops(doc):
         out.append("#define %-32s 0x%02XU\n" % (c_ident(op["name"]), op["opcode"]))
+    out.extend(gen_retired_ops(doc))
     out.append(
         "\n/* Op KINDS, straight from the table: a `draw` op writes pixels and a\n"
         " * `state` op writes none, which is what a consumer reads before it\n"
@@ -526,6 +568,36 @@ def gen_wire_header(doc):
     out.extend(gen_record_block(doc))
     out.append("\n#endif /* GFX_OPS_WIRE_H */\n")
     return "".join(out)
+
+
+def gen_retired_ops(doc):
+    """Name the reserved retired ids once, from wire.retired.
+
+    A decoder expands GFX_RETIRED_OPS with its own GFX_RETIRED_ROW macro, so
+    neither the refusal table nor a test has to retype the numbers. The
+    replacement name travels with each row for the migration documentation
+    and for a producer-side refusal with the same authority.
+    """
+    rows = doc["wire"]["retired"]
+    out = [
+        "\n/* RETIRED opcodes — RESERVED. These numbers are never reissued: a\n"
+        " * v5 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE\n"
+        " * / KDP_RETIRED_OPCODE. Generated from wire.retired, not prose. */\n"
+    ]
+    for row in rows:
+        ident = "GFX_RETIRED_OP_" + row["name"].upper()
+        out.append("#define %-32s 0x%02XU\n" % (ident, row["opcode"]))
+        out.append('#define %-32s "%s"\n' % (ident + "_NAME", row["name"]))
+        out.append('#define %-32s "%s"\n'
+                   % (ident + "_REPLACEMENT", row["replacement"]))
+    out.append("#define GFX_RETIRED_OPS \\\n")
+    for index, row in enumerate(rows):
+        ident = "GFX_RETIRED_OP_" + row["name"].upper()
+        cont = " \\\n" if index + 1 < len(rows) else "\n"
+        out.append("  GFX_RETIRED_ROW(%s, %s_NAME, %s_REPLACEMENT)%s"
+                   % (ident, ident, ident, cont))
+    out.append("\n")
+    return out
 
 
 def gen_extension_lengths(doc):

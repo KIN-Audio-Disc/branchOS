@@ -11,7 +11,7 @@
 #   ./bake-kin.sh [--font <otf>] [--out <dir>] [--size <px>] [--pxrange <px>]
 #
 # Defaults:
-#   --font  $KIN_FONT_OTF or ~/Desktop/FIRMWARE/FONTS/kin-export/KINfont-Regular.otf
+#   --font  $KIN_FONT_OTF or /Volumes/KIN/FIRMWARE/FONTS/kin-export/KINfont-Regular.otf
 #   --out   $KIN_BAKE_OUT or <repo>/sepia/tools/fontbake/out/kin-icons
 #   --codepoints U+E001-U+E006 (play/pause/rewind/shuffle/loop/fastforward)
 #   --licence-id KIN-original-plentynights-lab

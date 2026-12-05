@@ -93,10 +93,9 @@ test('a loaded Albatross key and time reach leafOS through the one transport aut
     join(root, 'tests', 'fixtures'),
     join(kinEngines, 'gyrfalcon', 'include'),
     join(kinEngines, 'gyrfalcon', 'ops', 'generated'),
+    join(kinEngines, 'sepia', 'include'),
     join(kinEngines, 'nautilus', 'include'),
     join(kinEngines, 'morpho', 'include'),
-    join(kinEngines, 'kestrel', 'include'),
-    join(kinEngines, 'kestrel', 'views', 'generated'),
     join(kinEngines, 'pica', 'include'),
     join(kinEngines, 'weaver', 'include'),
     // THE authority's include path, named rather than guessed from the pin.
@@ -111,7 +110,6 @@ test('a loaded Albatross key and time reach leafOS through the one transport aut
     '-lm',
     join(buildDir, 'morpho-build', 'libmorpho.a'),
     join(buildDir, 'gfx-build', 'libgyrfalcon.a'),
-    join(buildDir, 'kestrel-build', 'libkestrel.a'),
     join(buildDir, 'pica-build', 'libpica.a'),
     join(buildDir, 'weaver-build', 'libweaver.a'),
     join(buildDir, 'weaver-build', 'libweaver-pica.a')

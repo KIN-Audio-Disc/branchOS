@@ -136,14 +136,15 @@ const char *lk_wasm_bind_reason(int32_t status);
  * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
- * core's half.
+ * core's half. Version 2 marks the nav_hit radius field: sizeof(lk_core)
+ * moved 4120 -> 4128 while the door count stayed at 82.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 65617
+#define LK_WASM_ABI 131154
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */
@@ -413,8 +414,8 @@ LK_WASM_EXPORT int32_t lk_wasm_screen(void);
  *   1  hit kind (0 none / 1 ring sector / 2 wedge / 3 medallion)
  *   2  sector (0 when the hit was a wedge)
  *   3  action id (0 when the hit was a sector)
- *   4  zone (KESTREL_ZONE_*)
- *   5  target (page id or KESTREL_LINK_POP)
+ *   4  zone (LK_NAV_ZONE_*)
+ *   5  target (page id or LK_NAV_LINK_POP)
  *   6  hit angle, BAM16 (clock frame)
  *   7  scroll steps (signed, last rotate / wheel delta)
  *   8  scroll tick (u32 tick index that delta was recorded on)
@@ -502,7 +503,9 @@ LK_WASM_EXPORT int32_t lk_wasm_layer_visible_get(int32_t slot);
  * convention across the JS boundary (a packed-RGBA setter would).
  *
  * Screen request: lk_wasm_screen_req(id) delegates to lk_screen_request
- * (screens.c). Valid ids are 0..n_screens-1 (registry rows home 0,
+ * (screens.c), or to the pure lk_screen_sink when an AS guest is routing: the
+ * guest owns history then, and the core only sets the displayed-screen fact.
+ * Valid ids are 0..n_screens-1 (registry rows home 0,
  * browse 1, playing 2, playlist 3, history 4, settings 5; n_screens = 6
  * today, LK_MAX_SCREENS = 8 is capacity, not range). Returns 0 on success,
  * -1 when uninitialised
@@ -828,7 +831,7 @@ LK_WASM_EXPORT int32_t lk_wasm_wheel_reversal(void);
  * links fire through the tap event, never through a drag sample); an
  * out-of-range index is a refusal returning the current selection.
  * lk_wasm_radial_select_bam resolves the CLOCK angle (0 = 12 o'clock)
- * through kestrel_resolve on the RING zone — select-only, same rule.
+ * through lk_nav_resolve on the RING zone — select-only, same rule.
  * lk_wasm_radial_count is 6 on HOME, -1 elsewhere. The menu itself is on
  * by default: lk_wasm_menu_polar(1/0) is the host/dev switch, and the
  * selection reads back through lk_wasm_selection. */

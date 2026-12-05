@@ -1,0 +1,511 @@
+{
+  "meta": {
+    "generated_by": "leafos/tools/sync-page-rings.mjs",
+    "source": "leafos/as/pages/<module>.ts RING declarations",
+    "note": "GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; gen-nav-registry.mjs derives the C and AS views from the same declarations."
+  },
+  "screens": [
+    {
+      "name": "home",
+      "sectors": [
+        {
+          "id": "back",
+          "angle": 0,
+          "target": "pop",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "browse",
+          "angle": 10923,
+          "target": "browse",
+          "gestures": [
+            "tap",
+            "motion"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "play",
+          "angle": 21845,
+          "target": "play",
+          "gestures": [
+            "tap",
+            "hold"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "playlist",
+          "angle": 32768,
+          "target": "playlist",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "history",
+          "angle": 43691,
+          "target": "history",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "settings",
+          "angle": 54613,
+          "target": "@bump",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "browse",
+      "sectors": [
+        {
+          "id": "back",
+          "angle": 0,
+          "target": "pop",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "browse",
+          "angle": 10923,
+          "target": "browse",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "play",
+          "angle": 21845,
+          "target": "play",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "playlist",
+          "angle": 32768,
+          "target": "playlist",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "history",
+          "angle": 43691,
+          "target": "history",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "settings",
+          "angle": 54613,
+          "target": "settings",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "play",
+      "sectors": [
+        {
+          "id": "back",
+          "angle": 0,
+          "target": "pop",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "browse",
+          "angle": 10923,
+          "target": "browse",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "play",
+          "angle": 21845,
+          "target": "play",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "togglePlay",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "playlist",
+          "angle": 32768,
+          "target": "playlist",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "history",
+          "angle": 43691,
+          "target": "history",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "settings",
+          "angle": 54613,
+          "target": "settings",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "playlist",
+      "sectors": [
+        {
+          "id": "back",
+          "angle": 0,
+          "target": "pop",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "browse",
+          "angle": 10923,
+          "target": "browse",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "play",
+          "angle": 21845,
+          "target": "play",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "playlist",
+          "angle": 32768,
+          "target": "playlist",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "history",
+          "angle": 43691,
+          "target": "history",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "settings",
+          "angle": 54613,
+          "target": "settings",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "history",
+      "sectors": [
+        {
+          "id": "back",
+          "angle": 0,
+          "target": "pop",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "browse",
+          "angle": 10923,
+          "target": "browse",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "play",
+          "angle": 21845,
+          "target": "play",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "playlist",
+          "angle": 32768,
+          "target": "playlist",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "history",
+          "angle": 43691,
+          "target": "history",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "settings",
+          "angle": 54613,
+          "target": "settings",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "settings",
+      "sectors": [
+        {
+          "id": "back",
+          "angle": 0,
+          "target": "pop",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "togglePlay",
+          "angle": 10923,
+          "target": "settings",
+          "gestures": [
+            "tap",
+            "hold",
+            "motion"
+          ],
+          "on": {
+            "tap": "togglePlay",
+            "hold": "like",
+            "motion": "seekUp"
+          }
+        },
+        {
+          "id": "like",
+          "angle": 21845,
+          "target": "@like",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "seekUp",
+          "angle": 32768,
+          "target": "@seekUp",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "seekDown",
+          "angle": 43691,
+          "target": "@seekDown",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        },
+        {
+          "id": "settings",
+          "angle": 54613,
+          "target": "settings",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
-/* sprite.c — the ONE integer RGB444 sprite blit (ops.json `sprite`, 0xC9).
+/* sprite.c — the ONE integer RGB444 sprite blit (the rotator branch of
+ * GFX_OP_IMAGE; the old sprite id is reserved in wire v5).
  *
  * This file exists for the three art blits leafOS currently paints with direct
  * c_point loops:

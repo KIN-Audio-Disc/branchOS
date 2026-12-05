@@ -503,23 +503,23 @@ static void test_end_frame_crc_covers_the_payload(void) {
 
 /* ---- Cross-repo conformance --------------------------------------------
  *
- * tests/vectors/kdp_v4_core.hex and tests/vectors/kdp_v4_scene.hex are
+ * tests/vectors/kdp_v5_core.hex and tests/vectors/kdp_v5_scene.hex are
  * byte-for-byte copies of the kin-engines vectors of the same names (that
  * repository owns the op table; tools/check_generated.py proves the copies
  * against the vendored pin). Each builder below emits the SAME scene with THIS
  * encoder and requires the SAME bytes; if the two ever disagree, one of the wire
  * implementations is wrong and this fails here rather than on a panel.
  *
- * The v4 vectors carry the text row as TEXT_RUN (0xCC) with size = 1 - the
+ * The v5 vectors carry the text row as TEXT_RUN (0xCC) with size = 1 - the
  * ordinal the scene builder passes - plus angle 0, align 0 and slot 0xFF, which
  * is exactly what kdp_encode_text_run writes for a caller that supplies none of
  * them. The full scene adds CD_DISC (0x0B).
  */
 #ifndef KDP_VECTOR_PATH
-#define KDP_VECTOR_PATH "tests/vectors/kdp_v4_core.hex"
+#define KDP_VECTOR_PATH "tests/vectors/kdp_v5_core.hex"
 #endif
 #ifndef KDP_SCENE_VECTOR_PATH
-#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v4_scene.hex"
+#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v5_scene.hex"
 #endif
 
 static int hex_digit(char ch) {

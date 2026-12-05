@@ -1,13 +1,14 @@
 # Sepia — the font engine
 
-> **Status: the compiler exists; the runtime does not.** This folder holds a
-> specification plus a host-side font compiler,
-> [`tools/fontbake/`](tools/fontbake/README.md): it takes a TTF/OTF face and a
-> codepoint set and emits `sepia_metrics.h` (sorted C tables in font units),
-> an MSDF `atlas.png` + `atlas.json`, a licence-gated `subset.otf`, and a
-> `manifest.json` — see [`docs/FONT_ARTEFACT.md`](docs/FONT_ARTEFACT.md) for the
-> contract and [`tools/fontbake/README.md`](tools/fontbake/README.md) for the
-> toolchain and the gates:
+> **Status: live.** Sepia is two halves with one boundary: a host-side font
+> compiler, [`tools/fontbake/`](tools/fontbake/README.md), that takes a TTF/OTF
+> face and a codepoint set and emits `sepia_metrics.h` (sorted C tables in font
+> units), an MSDF `atlas.png` + `atlas.json`, a licence-gated `subset.otf` and a
+> `manifest.json`; and an integer MSDF runtime that owns the metric ABI, atlas
+> validation, glyph lookup, sampling, coverage rows and glyph/shadow passes.
+> See [`docs/FONT_ARTEFACT.md`](docs/FONT_ARTEFACT.md) for the artefact contract,
+> [`docs/SEPIA_RUNTIME.md`](docs/SEPIA_RUNTIME.md) for the runtime boundary and
+> [`tools/fontbake/README.md`](tools/fontbake/README.md) for the baker toolchain:
 >
 > ```
 > python3 sepia/tools/fontbake/fontbake.py --font <face.otf> --out <dir> \
@@ -16,10 +17,11 @@
 > python3 sepia/tools/fontbake/selftest.py --font <face.otf> --licence-id <id> --attribution "<notice>"
 > ```
 >
-> There is still no C source here, no CMake target, and nothing in this
-> repository links against the output: the compiler is a build step, the
-> artefact is data. Every device-side row in *Scope* below remains unimplemented
-> — the compiler produces the numbers a rasteriser needs, not the rasteriser.
+> The runtime is `include/sepia/*.h` + `src/*.c` with its own CMake target and
+> nine host CTest rows. leafOS is its consumer: it compiles those same two
+> freestanding TUs into its core and supplies only core state, palette
+> resolution, the coverage sink and the KDP wire intent. The device never
+> parses a font; the baker produces data and the runtime produces 8-bit ink.
 
 Sepia is the cuttlefish genus, and sepia is the ink those animals make — the ink
 writing was made of. Ink → text, which is what this engine is about. The convention
@@ -27,7 +29,7 @@ is one taxonomic name per engine and one domain metaphor each (`gyrfalcon`,
 `noctilio`, `nautilus`, `arachnid`, `luscinia`); a cephalopod with ink is a new
 family. The name is an owner decision — see §18.1 of the architecture document.
 
-## What it will be
+## What it is
 
 **A host-side font baker.** It reads a TrueType or OpenType file, extracts glyph
 outlines, flattens the quadratic and cubic curves, rasterises into anti-aliased
@@ -35,7 +37,8 @@ coverage, reads the font's own metrics and kerning, and emits a **compile-time
 artefact** — a generated C header of `const` tables — that a 240×240 RGB222
 rasteriser blits as ordinary pixels.
 
-The device never parses a font. That sentence is the whole design.
+The device never parses a font. That sentence is the whole design; the
+host/runtime split below is the other half.
 
 ```
    TTF/OTF ──► parse ──► outlines ──► flatten ──► rasterise ──► pack
@@ -44,7 +47,8 @@ The device never parses a font. That sentence is the whole design.
                                              generated C header (const)
                                                           │
                                                           ▼
-                                     blit into the RGB888 work buffer
+                                     sepia_draw_run -> coverage rows
+                                     -> the consumer's sink/blit
 ```
 
 ## Why it exists at all
@@ -82,15 +86,18 @@ engine exists to confront, is in [`docs/SEPIA_ARCHITECTURE.md`](docs/SEPIA_ARCHI
 
 | Surface | Status |
 |---|---|
-| Font parsing (TrueType/OpenType), outline extraction, curve flattening | **specified, not implemented** |
-| Deterministic scanline rasterisation, 4-bit coverage | **specified, not implemented** |
-| Advance widths, side bearings, kerning from the font's pair table | **specified, not implemented** |
+| Font parsing (TrueType/OpenType), outline extraction, curve flattening | **implemented on the host** (`tools/fontbake/`, using msdf-atlas-gen) |
+| Deterministic MSDF atlas rasterisation | **implemented on the host** by the baker; byte-for-byte proven by its own selftest |
+| Advance widths, side bearings, kerning from the font's pair table | **emitted on the host** (`sepia_metrics.h`); layout in the consumer reads the sorted tables |
 | Baking to an atlas plus descriptor tables, emitted as a C header | **implemented on the host** (`sepia/tools/fontbake/`, emits `sepia_metrics.h`, `atlas.png`, `atlas.json` and a manifest) |
+| Canonical metric ABI (`sepia_metrics.h`) | **implemented**; leafOS forwards to it, old generated headers coexist via `SEPIA_METRICS_NO_TYPES` |
+| MSDF runtime: slot lookup, atlas validation, box/rotation/sample math | **implemented** (`src/`, integer-only, host-gated) |
+| Coverage rows, glyph pass, one-tap drop-shadow pass | **implemented** through a caller-supplied row sink |
 | Text shaping (ligatures, contextual forms, GSUB/GPOS substitution) | **not in scope** — see §3 of the architecture |
 | Bidirectional text, complex scripts | **not in scope** — permanently |
 | Runtime font parsing on the device | **not in scope** — that is the point of baking |
 | Any curve primitive or path model in `gyrfalcon` | **not in scope** — explicit non-goal, so nobody re-litigates it |
-| File I/O, storage, network, allocation of any kind | **not in scope** — a leaf engine does no I/O |
+| File I/O, storage, network, allocation of any kind | **not in scope in the runtime** — the host baker does file I/O; the runtime is a pure function over caller-owned data |
 
 ## Non-negotiables (inherited, and earned)
 
@@ -107,23 +114,28 @@ engine exists to confront, is in [`docs/SEPIA_ARCHITECTURE.md`](docs/SEPIA_ARCHI
 - **A licence is a gate, not a footnote.** No font file and no baked artefact is
   committed until its redistribution terms are recorded in the tree.
 
-## The gate (proposed)
+## The gate
 
-No device build target exists yet; the host compiler has its own gate:
+The runtime and the baker each prove themselves on the host:
 
 ```
+cd sepia && cmake --preset host-debug && cmake --build --preset host-debug \
+  && ctest --preset host-debug
 python3 sepia/tools/fontbake/fontbake.py --font F --out DIR --licence-id ID --attribution TEXT
 python3 sepia/tools/fontbake/fontbake.py --font F --out DIR --licence-id ID --attribution TEXT --check
 python3 sepia/tools/fontbake/selftest.py
 ```
 
-Once the emitted header lands, the gate set in §16 of the architecture document
-runs as named CTest entries against a throwaway consumer target — one entry per
-claim, so a failure names the property rather than a hash.
+The nine CTest rows are one per claim (ABI, glyph lookup refusal, atlas extent
+refusal, exact synthetic coverage, rotation, sub-pixel pen, zero-field shadow
+equivalence, pinned frame bytes and a link-level purity check), so a failure
+names the property rather than a hash. The gate set in §16 of the architecture
+document remains the specification those rows implement.
 
 ## Read next
 
 - [`docs/SEPIA_ARCHITECTURE.md`](docs/SEPIA_ARCHITECTURE.md) — the specification: the
   output format, the determinism and anti-aliasing contracts, the licensing decision,
-  the inherited engine knowledge, the gate plan, and the twelve open decisions that need
-  an owner before implementation starts.
+  the inherited engine knowledge, the gate plan, and the twelve open decisions.
+- [`docs/SEPIA_RUNTIME.md`](docs/SEPIA_RUNTIME.md) — the shipped runtime's API,
+  arithmetic and ownership boundary, and what leafOS does instead.

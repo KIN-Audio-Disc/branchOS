@@ -235,7 +235,7 @@ static int a8_expect_alpha(int paint_alpha, int cov) {
   return (paint_alpha * cov + 127) / 255;
 }
 
-/* ---- 8. text_styled (0xC3) + palette_set (0xC4) ------------------------
+/* ---- 8. the retired text_styled palette slot + GFX_OP_PALETTE_SET -------
  *
  * No frozen whole-frame golden: the claim is three pixel identities against
  * the SAME c_text verb the legacy text op calls. A palette slot must paint

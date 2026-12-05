@@ -17,8 +17,9 @@
  * `no_fill`, `pen_alpha` and include/gyrfalcon_color.h:
  *
  *  1. The retirement left nothing behind: opcodes 81 and 82 have no generated
- *     layout row, are classified unsupported, and are named as "not in the KDP
- *     v4 table"; fill_rect and circle keep v3's field offsets byte for byte, so
+ *     layout row, are classified unsupported, and are refused by name with
+ *     KDP's GFX_EXEC_RETIRED_REASON; fill_rect and circle keep v3's field
+ *     offsets byte for byte, so
  *     a producer that already emitted them is unaffected by the merge.
  *
  *  2. "at the default alpha 255 this op produces exactly" the direct engine
@@ -110,21 +111,26 @@ static lk_cpaint legacy_paint(uint16_t colour565, uint8_t alpha) {
 /* ---- 0. the retirement left no row behind ----------------------------- */
 
 static void test_wire_rows(void) {
-  /* Wire v4: pen_rect (81) and pen_disc (82) no longer exist as opcodes. The
-   * generated table is the authority, so the check is against it and not
-   * against a macro that was deleted along with the rows. */
-  CHECK(gfx_op_layout_find(81U) == NULL && gfx_op_layout_find(82U) == NULL,
-        "the generated layout table publishes no row for 81 or 82: pen_rect and "
-        "pen_disc were RETIRED into fill_rect and circle by wire v4");
-  CHECK(gfx_op_supported(81U) == 0 && gfx_op_supported(82U) == 0,
+  /* Wire v4 retired pen_rect and pen_disc; wire v5 RESERVES their numbers.
+   * The generated retired macros name them now, so the check is against those
+   * rows and the active layout table, not against numbers retyped here. */
+  CHECK(gfx_op_layout_find(GFX_RETIRED_OP_PEN_RECT) == NULL &&
+            gfx_op_layout_find(GFX_RETIRED_OP_PEN_DISC) == NULL,
+        "the generated layout table publishes no row for the retired pen_rect "
+        "and pen_disc: they were folded into fill_rect and circle by wire v4");
+  CHECK(gfx_op_supported(GFX_RETIRED_OP_PEN_RECT) == 0 &&
+            gfx_op_supported(GFX_RETIRED_OP_PEN_DISC) == 0,
         "the executor classifies neither retired opcode as supported");
-  CHECK(gfx_op_unsupported_reason(81U) != NULL &&
-            gfx_op_unsupported_reason(82U) != NULL,
-        "and each carries a reason rather than a silent zero");
-  CHECK(strstr(gfx_op_unsupported_reason(81U), "not in the KDP v4 table") !=
-                NULL,
-        "the reason names the table it is absent from: \"opcode is not in the "
-        "KDP v4 table\"");
+  CHECK(strcmp(gfx_op_retired_name(GFX_RETIRED_OP_PEN_RECT),
+               GFX_RETIRED_OP_PEN_RECT_NAME) == 0 &&
+            strcmp(gfx_op_retired_name(GFX_RETIRED_OP_PEN_DISC),
+                   GFX_RETIRED_OP_PEN_DISC_NAME) == 0,
+        "and both retired ids are named from the generated catalogue");
+  CHECK(strcmp(gfx_op_unsupported_reason(GFX_RETIRED_OP_PEN_RECT),
+               GFX_EXEC_RETIRED_REASON) == 0 &&
+            strcmp(gfx_op_unsupported_reason(GFX_RETIRED_OP_PEN_DISC),
+                   GFX_EXEC_RETIRED_REASON) == 0,
+        "their reason is KDP's own KDP_RETIRED_OPCODE, not an unknown-op skip");
 
   /* The survivors keep v3's geometry byte for byte, so a producer that already
    * emitted fill_rect or circle is untouched by the merge. */

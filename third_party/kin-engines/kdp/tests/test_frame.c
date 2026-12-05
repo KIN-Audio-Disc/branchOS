@@ -30,11 +30,12 @@ static int failures = 0;
     }                                                                         \
   } while (0)
 
-/* Verbatim payload lines of gyrfalcon/ops/vectors/kdp_v3_core.hex and
- * kdp_v3_scene.hex. These bytes are a committed conformance pin: only the
- * harness that generated them may rewrite them. */
+/* The committed v4 core/scene byte streams with ONE deliberate change: the
+ * header version byte moves 0x04 -> 0x05. A flag-clear frame's CRC covers only
+ * the payload, so every payload and CRC byte below is unchanged. v4 frames are
+ * now refused by KDP_FRAME_BAD_VERSION, not re-meaning the retired opcodes. */
 static const char k_core_hex[] =
-    "04 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
+    "05 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
     "28 00 00 f8 04 78 00 78 00 28 00 e0 07 08 3c 00 "
     "3c 00 b4 00 3c 00 78 00 aa 00 1f f8 03 96 00 14 "
     "00 3c 00 28 00 ff 07 0c 05 0a 00 0a 00 c8 00 64 "
@@ -44,7 +45,7 @@ static const char k_core_hex[] =
     "00 c8 00 14 00 14 00 e0 ff 00 e2 a2 ";;
 
 static const char k_scene_hex[] =
-    "04 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
+    "05 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
     "28 00 00 f8 04 78 00 78 00 28 00 e0 07 08 3c 00 "
     "3c 00 b4 00 3c 00 78 00 aa 00 1f f8 03 96 00 14 "
     "00 3c 00 28 00 ff 07 0c 05 0a 00 0a 00 c8 00 64 "
@@ -59,17 +60,17 @@ static const char k_scene_hex[] =
  * also covers the 6-byte header (KDP_CRC_OFFSET): the flag picks the walk, so
  * leaving it outside would let one flipped bit re-parse a CRC-valid frame. */
 static const char k_flagged_ext_hex[] =
-    "04 07 00 01 01 00 01 41 08 c7 08 0a 00 14 00 ff "
-    "00 00 80 00 f2 c0 ";;
+    "05 07 00 01 01 00 01 41 08 c7 08 0a 00 14 00 ff "
+    "00 00 80 00 ed 1e ";;
 static const char k_unknown_skip_hex[] =
-    "04 08 00 01 01 00 c7 08 0a 00 14 00 ff 00 00 80 "
+    "05 08 00 01 01 00 c7 08 0a 00 14 00 ff 00 00 80 "
     "fe 03 de ad be 02 1e 00 1e 00 14 00 1e 00 f8 07 "
-    "00 ba b5 ";;
+    "00 fc ec ";;
 static const char k_bad_length_hex[] =
-    "04 09 00 01 01 00 01 41 08 c7 07 0a 00 14 00 ff "
-    "00 00 80 00 2d a9 ";;
+    "05 09 00 01 01 00 01 41 08 c7 07 0a 00 14 00 ff "
+    "00 00 80 00 32 77 ";;
 static const char k_unvalidatable_hex[] =
-    "04 0a 00 01 01 00 cc 01 00 00 b7 9a ";;
+    "05 0a 00 01 01 00 cc 01 00 00 94 71 ";;
 
 static size_t parse_hex(const char *text, uint8_t *out, size_t cap) {
   size_t n = 0U;
@@ -302,52 +303,58 @@ static void test_refusals(void) {
    *
    * A MINIMUM frame is 9 bytes: header + END_FRAME + CRC. */
   expect_named_refusal("fewer bytes than a frame is refused",
-                       "04 07 00 01 00 00 00 00",
+                       "05 07 00 01 00 00 00 00",
                        KDP_FRAME_TOO_SHORT, "KDP_FRAME_TOO_SHORT",
                        "KDP_FRAME_TOO_SHORT");
   expect_named_refusal("a version that is not the wire version is refused",
                        "02 07 00 01 00 00 00 00 00",
                        KDP_FRAME_BAD_VERSION, "KDP_FRAME_BAD_VERSION",
                        "KDP_FRAME_BAD_VERSION");
+  expect_named_refusal("a v4 frame from before the retirement is refused",
+                       "04 07 00 01 00 00 00 00 00",
+                       KDP_FRAME_BAD_VERSION, "KDP_FRAME_BAD_VERSION",
+                       "KDP_FRAME_BAD_VERSION");
   expect_named_refusal("a flag bit outside bit 0 is refused",
-                       "04 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "05 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
                        "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
   expect_named_refusal("a nonzero reserved byte is refused",
-                       "04 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "05 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
                        "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
   expect_named_refusal("a frame declaring a chunk split is refused",
-                       "04 07 00 02 00 00 00 00 00",
+                       "05 07 00 02 00 00 00 00 00",
                        KDP_FRAME_CHUNKED_UNSUPPORTED,
                        "KDP_FRAME_CHUNKED_UNSUPPORTED",
                        "KDP_FRAME_CHUNKED_UNSUPPORTED");
   expect_named_refusal("a nonzero chunk index is refused",
-                       "04 07 01 02 00 00 00 00 00",
+                       "05 07 01 02 00 00 00 00 00",
                        KDP_FRAME_CHUNKED_UNSUPPORTED,
                        "KDP_FRAME_CHUNKED_UNSUPPORTED",
                        "KDP_FRAME_CHUNKED_UNSUPPORTED");
   expect_named_refusal("bytes after END_FRAME are refused",
-                       "04 07 00 01 00 00 00 00 00 41",
+                       "05 07 00 01 00 00 00 00 00 41",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_END_FRAME_NOT_LAST");
+  /* 0xFE is an unallocated extension, NOT one of v5's seven reserved retired
+   * ids (which have their own named status in retired-opcode-refusal). */
   expect_named_refusal(
       "a flagged extension with no length byte is refused",
-      "04 07 00 01 01 00 01 41 08 c2", KDP_FRAME_MALFORMED,
+      "05 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,
       "KDP_FRAME_MALFORMED", "KDP_EXT_MISSING_LENGTH");
   expect_named_refusal("an unknown extension longer than the frame is refused",
-                       "04 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
+                       "05 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_EXT_TRUNCATED");
   expect_named_refusal("an unallocated core opcode is refused",
-                       "04 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
+                       "05 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_CORE_OPCODE");
   expect_named_refusal("a payload that runs past the frame is refused",
                        /* gradient_linear 0x09 is the surviving core op with text's old 7-byte
        * fixed payload, so the same truncated tail still proves the walk refuses
        * a payload that runs past the frame instead of reading the CRC as ink. */
-      "04 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
+      "05 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_TRUNCATED_PAYLOAD");
   expect_named_refusal("a frame without END_FRAME is refused",
-                       "04 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
+                       "05 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_MISSING_END_FRAME");
 }
 
@@ -458,7 +465,7 @@ static void test_unknown_skip(void) {
 
 /* ---- 7. the state channel: a TLV record travels IN the frame -----------
  *
- * state_core (0xC9) and state_host (0xCB) carry a record instead of fixed
+ * state_core (0xCD) and state_host (0xCB) carry a record instead of fixed
  * fields, and its extent IS the flagged walk's u8 length byte. The generator
  * emits both the field table and the walk (ops/ops.json `record` ->
  * gfx_record_begin_* / gfx_record_put_* / gfx_record_span), so this row proves
@@ -475,11 +482,19 @@ static void test_unknown_skip(void) {
 static void test_state_record(void) {
   static uint8_t frame[CAP];
   static uint8_t record[128];
+  static const uint8_t k_nav_bytes[] = {
+    16U, 1U, 0xA5U,                 /* nav_screen: u8 */
+    17U, 1U, 0x5AU,                 /* nav_zone: u8 */
+    18U, 2U, 0x34U, 0x12U,          /* nav_angle_bam16: u16, little-endian */
+    19U, 2U, 0xEFU, 0xBEU,          /* nav_seq: u16, little-endian */
+    20U, 2U, 0xD0U, 0x02U           /* nav_radius: u16 0x02D0, little-endian */
+  };
   kdp_frame_writer writer;
   gfx_record_writer rw;
   kdp_frame_result result;
   seen_ops seen;
   size_t record_len;
+  size_t prefix_len;
   size_t payload_at;
   uint8_t length_byte;
 
@@ -495,6 +510,138 @@ static void test_state_record(void) {
   CHECK(record_len == 7U,
         "two fields: (id,width,value) twice, 3 + 4 bytes, with the widths "
         "derived from field_types");
+
+  /* ids 16..20 are an APPEND to the core record: the CORE's observed
+   * navigation input for this tick (16..19 later emitted from lk_nav_hit_t),
+   * not shell state, not an AS decision and not raw encoder/button input.
+   * id 20 is the additive raw tap radius AS will classify the zone from.
+   * The generated table owns every id and width. */
+  CHECK(GFX_RECORD_STATE_CORE_COUNT == 20U &&
+            GFX_OP_STATE_CORE_ID_NAV_SCREEN == 16U &&
+            GFX_OP_STATE_CORE_ID_NAV_ZONE == 17U &&
+            GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16 == 18U &&
+            GFX_OP_STATE_CORE_ID_NAV_SEQ == 19U &&
+            GFX_OP_STATE_CORE_ID_NAV_RADIUS == 20U,
+        "nav ids 16..20 are generated after the unchanged 1..15 core fields");
+  {
+    const gfx_record_field *field;
+
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_SCREEN);
+    CHECK(field != NULL && field->width == 1U &&
+              strcmp(field->name, "nav_screen") == 0,
+          "generated nav_screen is id 16 with width 1");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_ZONE);
+    CHECK(field != NULL && field->width == 1U &&
+              strcmp(field->name, "nav_zone") == 0,
+          "generated nav_zone is id 17 with width 1");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16);
+    CHECK(field != NULL && field->width == 2U &&
+              strcmp(field->name, "nav_angle_bam16") == 0,
+          "generated nav_angle_bam16 is id 18 with width 2");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_SEQ);
+    CHECK(field != NULL && field->width == 2U &&
+              strcmp(field->name, "nav_seq") == 0,
+          "generated nav_seq is id 19 with width 2");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_RADIUS);
+    CHECK(field != NULL && field->width == 2U &&
+              strcmp(field->name, "nav_radius") == 0,
+          "generated nav_radius is id 20 with width 2");
+  }
+
+  prefix_len = record_len;
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_NAV_SCREEN, 0xA5U) ==
+            GFX_RECORD_OK,
+        "nav_screen goes through the generated u8 record put");
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_NAV_ZONE, 0x5AU) ==
+            GFX_RECORD_OK,
+        "nav_zone goes through the generated u8 record put");
+  CHECK(gfx_record_put_u16(&rw, GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16,
+                           0x1234U) == GFX_RECORD_OK,
+        "nav_angle_bam16 goes through the generated u16 record put");
+  CHECK(gfx_record_put_u16(&rw, GFX_OP_STATE_CORE_ID_NAV_SEQ, 0xBEEFU) ==
+            GFX_RECORD_OK,
+        "nav_seq goes through the generated u16 record put");
+  CHECK(gfx_record_put_u16(&rw, GFX_OP_STATE_CORE_ID_NAV_RADIUS, 0x02D0U) ==
+            GFX_RECORD_OK,
+        "nav_radius goes through the generated u16 record put");
+  CHECK(prefix_len == 7U && record[0] == 1U && record[1] == 1U &&
+            record[2] == 2U && record[3] == 9U && record[4] == 2U &&
+            record[5] == 0xFFU && record[6] == 0xFFU,
+        "the 1..15 prefix (screen 2, queue_index -1) is byte-for-byte unchanged");
+  record_len = gfx_record_len(&rw);
+  CHECK(record_len == prefix_len + sizeof(k_nav_bytes),
+        "the five appended fields add 3 + 3 + 4 + 4 + 4 bytes to the same record");
+  CHECK(memcmp(record + prefix_len, k_nav_bytes, sizeof(k_nav_bytes)) == 0,
+        "the appended bytes are exact: u8 values and u16 values little-endian, "
+        "including nav_radius");
+  {
+    size_t end = 0U;
+
+    CHECK(gfx_record_span(record, record_len, &end) == GFX_RECORD_OK &&
+              end == record_len,
+          "gfx_record_span walks the extended record and reports its exact end");
+  }
+
+  /* A reader built before ids 16..20 existed knows only the first 15 field
+   * rows. It skips each unknown id by the width carried on the wire, so it
+   * cannot mistake a nav byte for screen or selection. */
+  {
+    gfx_record_reader old;
+    const gfx_record_field *field;
+    const uint8_t *value;
+    uint8_t width;
+    uint8_t id;
+    int rc;
+    int known = 0;
+    int skipped = 0;
+    size_t skipped_bytes = 0U;
+
+    CHECK(GFX_RECORD_STATE_CORE_COUNT - 5U == 15U,
+          "the simulated OLD reader has exactly the 1..15 field rows");
+    old.buf = record;
+    old.len = record_len;
+    old.at = 0U;
+    do {
+      rc = gfx_record_next(&old, gfx_record_state_core_fields,
+                           GFX_RECORD_STATE_CORE_COUNT - 5U,
+                           &field, &value, &width);
+      CHECK(rc >= 0, "OLD reader: every id/width pair stays well formed");
+      if (rc != 1) {
+        break;
+      }
+      id = old.buf[old.at - 2U - (size_t)width];
+      if (field != NULL) {
+        known++;
+        CHECK(id >= 1U && id <= 15U,
+              "OLD reader recognises only ids 1..15");
+        if (id == GFX_OP_STATE_CORE_ID_SCREEN) {
+          CHECK(width == 1U && value[0] == 2U,
+                "OLD reader still reads screen 2, never a nav byte");
+        }
+        if (id == GFX_OP_STATE_CORE_ID_SELECTION) {
+          CHECK(width == 2U && gfx_record_get_i(value, width) == -1,
+                "OLD reader still reads selection -1, never a nav byte");
+        }
+      } else {
+        skipped++;
+        skipped_bytes += 2U + (size_t)width;
+        CHECK(id >= 16U && id <= 20U,
+              "OLD reader sees only the five appended nav ids as unknown");
+        CHECK(width == ((id == GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16 ||
+                         id == GFX_OP_STATE_CORE_ID_NAV_SEQ ||
+                         id == GFX_OP_STATE_CORE_ID_NAV_RADIUS) ? 2U : 1U),
+              "OLD reader skips each nav id by its declared width");
+        if (id == GFX_OP_STATE_CORE_ID_NAV_RADIUS) {
+          CHECK(width == 2U && gfx_record_get_u(value, width) == 0x02D0U,
+                "OLD reader skips id 20 by width, leaving nav_radius intact");
+        }
+      }
+    } while (rc == 1);
+    CHECK(rc == 0 && old.at == record_len,
+          "OLD reader reaches the record end without error");
+    CHECK(known == 2 && skipped == 5 && skipped_bytes == 18U,
+          "OLD reader consumed two known fields and skipped 3 + 3 + 4 + 4 + 4 nav bytes");
+  }
 
   /* The writer emits the length byte from the table's payload rule for this
    * row; for a record row that rule IS the record's extent. */
@@ -520,6 +667,35 @@ static void test_state_record(void) {
   CHECK(seen.opcodes[0] == (uint8_t)GFX_OP_STATE_CORE &&
             seen.lengths[0] == record_len,
         "and the consumer receives exactly the record's bytes");
+  CHECK(memcmp(frame + payload_at + 1U, record, record_len) == 0,
+        "append/decode round-trip: the decoded payload is the exact nav record");
+  {
+    gfx_record_reader decoded;
+    const gfx_record_field *field;
+    const uint8_t *value;
+    uint8_t width;
+    int rc;
+    int found_radius = 0;
+
+    CHECK(gfx_record_open(&decoded, frame + payload_at + 1U, record_len) ==
+              GFX_RECORD_OK,
+          "the decoded record opens as one whole generated walk");
+    do {
+      rc = gfx_record_next(&decoded, gfx_record_state_core_fields,
+                           GFX_RECORD_STATE_CORE_COUNT, &field, &value,
+                           &width);
+      if (rc != 1) {
+        break;
+      }
+      if (field != NULL && field->id == GFX_OP_STATE_CORE_ID_NAV_RADIUS) {
+        found_radius = 1;
+        CHECK(width == 2U && gfx_record_get_u(value, width) == 0x02D0U,
+              "the decoded record exposes nav_radius 0x02D0 little-endian");
+      }
+    } while (rc == 1);
+    CHECK(rc == 0 && found_radius == 1,
+          "decode round-trip reaches id 20, not just the older nav ids");
+  }
 
   /* A record whose declared width overruns it is refused BY NAME, whole. */
   record[0] = (uint8_t)GFX_OP_STATE_CORE_ID_SCREEN;
@@ -541,7 +717,7 @@ static void test_state_record(void) {
                                        record, 3U) == KDP_FRAME_BAD_ARG,
           "append_unknown_ext is for opcodes the table does NOT know; a record "
           "op is the table's, so it goes through the table-checked append");
-    /* Build it by hand: header, 0xC9 0x03 0x01 0x04 0x00, END_FRAME + CRC. */
+    /* Build it by hand: header, 0xCD 0x03 0x01 0x04 0x00, END_FRAME + CRC. */
     frame[KDP_HDR_VERSION] = (uint8_t)KDP_WIRE_VERSION;
     frame[KDP_HDR_FRAME_SEQ] = 9U;
     frame[KDP_HDR_CHUNK_INDEX] = 0U;

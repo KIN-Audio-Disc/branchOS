@@ -29,8 +29,7 @@
 #include "leafos_user.h"
 /* lk_wasm_abi: the E2 handshake number this runner pins beside sizeof(lk_core). */
 #include "leafos_wasm.h"
-#include "kestrel/kestrel.h"
-#include "views.h"
+#include "leafos_nav.h"
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
@@ -182,8 +181,8 @@ static uint8_t cover_expect(uint8_t src_byte) {
  * KESTREL CUT (six sectors, BROWSE grid, no LIBRARY) moves the nine frames
  * with a centre or a ring a tenth time, re-measured in the same pass as the
  * wasm pin:
- *   - HOME is kestrel's six sectors (back/browse/play/playlist/history/
- *     settings from kestrel_sector_angles, selected sector full accent,
+ *   - HOME is the generated view's six sectors (back/browse/play/playlist/history/
+ *     settings from lk_nav_sector_angles, selected sector full accent,
  *     the rest dimmed, 1.2 deg gaps, dim spikes, verbatim table labels at
  *     r 103): boot/idle_60/rotate_cw/rotate_seam/tap_toggle/polar_enable/
  *     polar_rotate/polar_settle all move;
@@ -368,7 +367,7 @@ static const int k_core_scene_cd[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
  * frame. What remains enforced in every mode: the D5 "two runs agree" checks,
  * the per-scene generic invariants (aperture, ground coverage, dirty_lines),
  * the text-playing properties, pack persistence, the user image, seam and
- * kestrel checks, and the CD perturb negative control.
+ * the generated view checks, and the CD perturb negative control.
  *
  * The token parser lives in tests/scenes_expect.c (sce_design_goldens_on);
  * this file only prints its value in the table's own coherence row. */
@@ -1713,9 +1712,10 @@ static void check_pack_persists_nothing(void) {
   if (len == 0u)
     return;
 
-  CHECK(sizeof(lk_core) == 4120u,
-        "the mount lives in the arena tail: sizeof(lk_core) is still 4120 "
-        "(+272 pen and 8-deep state stack at 0.7.0, +216 transform at 0.8.0: "
+  CHECK(sizeof(lk_core) == 4128u,
+        "the mount lives in the arena tail: sizeof(lk_core) is 4128 after the "
+        "2-byte nav_hit radius (+272 pen and 8-deep state stack at 0.7.0, "
+        "+216 transform at 0.8.0: "
         "24 live + 8 scopes x 24, +40 pen_rgb888 at 0.9.0-2: lk_pen 8 -> 10 B "
         "in nine copies)");
 
@@ -1883,7 +1883,7 @@ static void check_user_image_isolated(void) {
  * The guest (as/entry.ts abi()) and the core (lk_wasm_abi()) answer ONE
  * number from tools/sketch-api.json: the handshake version in the high half,
  * the door count in the low half. It is pinned HERE, beside sizeof(lk_core) ==
- * 4120 in check_pack_persists_nothing(), because both are claims the compiler
+ * 4128 in check_pack_persists_nothing(), because both are claims the compiler
  * cannot check: a layout change moves the struct a guest reads through, and a
  * door-table change moves the surface a guest calls, so either one must bump
  * this number in the same commit or this row is red.
@@ -1894,10 +1894,10 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 65617,
-        "the handshake is 0x10051 (version 1, 81 doors) — a lk_core layout or "
-        "door-table change bumps tools/sketch-api.json abi, LK_WASM_ABI and "
-        "as/entry.ts ABI in the same commit");
+  CHECK(lk_wasm_abi() == 131154,
+        "the handshake is 0x20052 (version 2, 82 doors) — the nav_hit radius "
+        "moved the layout; a lk_core layout or door-table change bumps "
+        "tools/sketch-api.json abi, LK_WASM_ABI and as/entry.ts ABI together");
 }
 
 int main(int argc, char **argv) {
@@ -2009,7 +2009,7 @@ int main(int argc, char **argv) {
     if (c != 0) {
       core_scene_run(core_scene_index("rotate_cw"), c);
       CHECK(lk_motion_pos(c) == 96, "cw turn totals +96");
-      CHECK(lk_selection(c) == 2 /* KESTREL_SECTOR_PLAY */,
+      CHECK(lk_selection(c) == 2 /* LK_NAV_SECTOR_PLAY */,
             "ROTATE leaves the parked play sector put");
     }
   }
@@ -2229,8 +2229,8 @@ int main(int argc, char **argv) {
      * meanings: TAP on HOME activates the sector under the finger (a = -1
      * keeps the parked play sector, whose link ENTERS PLAYING — the
      * transport lives there now, not on the ring), SWIPE/FLICK remain
-     * unimplemented, and LONGPRESS is NOT back (2026-11-06, kestrel era:
-     * back is the back SECTOR, KESTREL_LINK_POP). A hold only means
+     * unimplemented, and LONGPRESS is NOT back (2026-11-06, the generated view era:
+     * back is the back SECTOR, LK_NAV_LINK_POP). A hold only means
      * something on a wedge screen, where it is the hold side of the wedge.
      * Hold markers still tick the held counter. */
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
@@ -2280,7 +2280,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* 3b. kestrel HOME ring exact checks (flag + API + input contract). */
+  /* 3b. the generated view HOME ring exact checks (flag + API + input contract). */
   {
     /* The ring IS the landing screen: ON by default, NULL-safe, toggle
      * round-trips. */
@@ -2297,7 +2297,7 @@ int main(int argc, char **argv) {
       /* Enabling alone parks the play sector with no motion. */
       polar_scene_run(polar_scene_index("polar_enable"), c);
       CHECK(lk_menu_polar(c) == 1, "enable scene leaves polar on");
-      CHECK(lk_selection(c) == 2 /* KESTREL_SECTOR_PLAY */,
+      CHECK(lk_selection(c) == 2 /* LK_NAV_SECTOR_PLAY */,
             "init parks the play sector");
       CHECK(lk_motion_pos(c) == 0, "enable moves no steps");
     }
@@ -2317,14 +2317,14 @@ int main(int argc, char **argv) {
        * 128 + 48 steps x gain 3 = 272, which CLAMPS to 255. The selection does
        * not move — that is the whole point of the change ("tap the ring, rotate
        * for volume / seek") — and the resolver proof lives in the browse
-       * binary's kestrel-resolve gate (through kestrel_resolve, not a copy). */
-      CHECK(lk_selection(c) == 2 /* KESTREL_SECTOR_PLAY */,
+       * binary's the generated view-resolve gate (through lk_nav_resolve, not a copy). */
+      CHECK(lk_selection(c) == 2 /* LK_NAV_SECTOR_PLAY */,
             "a HOME rotate moves no selection");
       CHECK(lk_volume(c) == 255, "48 steps sweep volume 128 -> 272, clamped to 255");
     }
   }
   {
-    /* TAP carries a SECTOR INDEX now (v0.12.0, re-homed on kestrel): a = 1 on
+    /* TAP carries a SECTOR INDEX now (v0.12.0, re-homed on the generated view): a = 1 on
      * HOME is the browse sector, whose link ENTERS the grid — and on BROWSE a
      * ROTATE walks the cursor while HOME's sector stays put. That is the
      * property worth pinning: one ring, one grid, and `lk_selection` reports
@@ -3107,7 +3107,7 @@ int main(int argc, char **argv) {
 
       /* HOME: a turn is volume, and the selection does not move. */
       lk_volume_set(ev, 128);
-      CHECK(lk_selection(ev) == 2 /* KESTREL_SECTOR_PLAY */,
+      CHECK(lk_selection(ev) == 2 /* LK_NAV_SECTOR_PLAY */,
             "HOME starts parked on the play sector");
       e.type = (uint16_t)LK_EV_ROTATE;
       e.a = 96; /* a full turn at gain 3 = +288, i.e. past the top */
@@ -3115,7 +3115,7 @@ int main(int argc, char **argv) {
       e.c = 0;
       lk_tick(ev, &e, 1);
       CHECK(lk_volume(ev) == 255, "a HOME turn clamps volume at 255, never wraps");
-      CHECK(lk_selection(ev) == 2 /* KESTREL_SECTOR_PLAY */,
+      CHECK(lk_selection(ev) == 2 /* LK_NAV_SECTOR_PLAY */,
             "a HOME turn moves NO selection");
       CHECK(lk_motion_pos(ev) == 96, "the odometer still counts every step");
 
@@ -3128,7 +3128,7 @@ int main(int argc, char **argv) {
       (void)lk_wheel_sample(wh, 0, 0);
       lk_tick(wh, 0, 0);
       CHECK(lk_volume(wh) > 128, "a WHEEL turn raises volume on HOME");
-      CHECK(lk_selection(wh) == 2 /* KESTREL_SECTOR_PLAY */,
+      CHECK(lk_selection(wh) == 2 /* LK_NAV_SECTOR_PLAY */,
             "a WHEEL turn moves NO selection either");
 
       /* PLAYING: the same gesture is seek, and volume is untouched. */
@@ -3227,12 +3227,12 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* ── navigation stack: back pops exactly ONE (kestrel era) ──────────────
-   * Back is the back SECTOR (clock angle 0 = 12 o'clock, KESTREL_LINK_POP),
+  /* ── navigation stack: back pops exactly ONE (the generated view era) ──────────────
+   * Back is the back SECTOR (clock angle 0 = 12 o'clock, LK_NAV_LINK_POP),
    * never long-press. PLAYING reached from BROWSE returns to BROWSE, not
-   * HOME; pop at root is refused. The stack is kestrel_stack_t (kestrel
+   * HOME; pop at root is refused. The stack is lk_nav_stack_t (the generated view
    * native: depth counts the root, so 1 at HOME — see the browse binary's
-   * kestrel-back gate for the screen-id transcript). */
+   * the generated view-back gate for the screen-id transcript). */
   {
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "arena init for the nav stack");
@@ -3279,13 +3279,13 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* ── PLAYING wedges: kestrel's table, the 88 px medallion ───────────────
-   * Clock frame (kestrel's: 0 = top/BACK, 16384 = right/NEXT, 32768 =
+  /* ── PLAYING wedges: the generated view's table, the 88 px medallion ───────────────
+   * Clock frame (the generated view's: 0 = top/BACK, 16384 = right/NEXT, 32768 =
    * bottom/PLAY-PAUSE, 49152 = left/PREV). Holds: right = fast-forward,
    * bottom = like, left = rewind. r < 88 is the cover: no action (the
-   * medallion swallows it on the medallion screen — kestrel's own rule).
+   * medallion swallows it on the medallion screen — the generated view's own rule).
    * The resolver proof (exact centres, boundary angles, all six sectors)
-   * lives in the browse binary's kestrel-resolve gate; here the DISPATCH is
+   * lives in the browse binary's the generated view-resolve gate; here the DISPATCH is
    * pinned: every wedge tap/hold through the event queue does its verb. */
   {
     lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
@@ -3666,7 +3666,7 @@ int main(int argc, char **argv) {
       CHECK(LK_PLAYING_COVER_R == LK_MEDALLION_R,
             "the PLAYING art radius IS the medallion radius");
       /* (3) The medallion swallows input on all three screens: a pointer
-       * the medallion swallows r < 88 on the medallion screen (kestrel's
+       * the medallion swallows r < 88 on the medallion screen (the generated view's
        * own rule), the grid covers the centre on BROWSE, and HOME's centre
        * falls through to a refused back (the
        * cover owns the centre on every screen). */

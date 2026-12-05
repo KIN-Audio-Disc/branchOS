@@ -96,6 +96,22 @@ const EXPORTS = [
   "nw_meter_reset",
   "nw_correlation",
   "nw_levels",
+  "nw_transport_init",
+  "nw_transport_load",
+  "nw_transport_play",
+  "nw_transport_pause",
+  "nw_transport_stop",
+  "nw_transport_tick",
+  "nw_transport_seek",
+  "nw_transport_report_duration",
+  "nw_transport_unavailable",
+  "nw_transport_status",
+  "nw_transport_has_track",
+  "nw_transport_release_id",
+  "nw_transport_track_no",
+  "nw_transport_position_ms",
+  "nw_transport_duration_ms",
+  "nw_transport_error",
 ];
 
 const CFLAGS = [

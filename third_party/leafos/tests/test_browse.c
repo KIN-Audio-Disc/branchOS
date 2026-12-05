@@ -1,4 +1,4 @@
-/* test_browse.c — BROWSE carousel + kestrel navigation gates.
+/* test_browse.c — BROWSE carousel + the generated view navigation gates.
  *
  * BROWSE is the catalogue cursor (include/leafos/leafos_browse.h) and its
  * CoverFlow face (leafos_coverflow.h), both defined in
@@ -9,9 +9,9 @@
  * the cursor persists in place of crate.selected (src/save.c).
  *
  * Kestrel is the single navigation authority: this binary also proves every
- * sector of the table resolves through kestrel_resolve (not a leafos copy),
+ * sector of the table resolves through lk_nav_resolve (not a leafos copy),
  * PLAYING's four wedges resolve with their tap AND hold actions, back
- * resolves to KESTREL_LINK_POP, pop walks BROWSE->PLAYING->back->BROWSE, and
+ * resolves to LK_NAV_LINK_POP, pop walks BROWSE->PLAYING->back->BROWSE, and
  * pop at root is refused.
  *
  * Usage: leafos-browse-tests --gate <name>. Exit non-zero on any failure.
@@ -24,8 +24,7 @@
 #include "leafos_browse.h"
 #include "leafos_pack.h"
 #include "radial.h"
-#include "kestrel/kestrel.h"
-#include "views.h"
+#include "leafos_nav.h"
 
 static uint8_t g_arena1[LK_CORE_ARENA_BYTES];
 static uint8_t g_blob[64];
@@ -231,49 +230,49 @@ static int gate_save(void) {
   return g_failures;
 }
 
-/* ── gate: kestrel-resolve ────────────────────────────────────────────────
- * Every sector of the table resolves through kestrel_resolve (the ring),
+/* ── gate: nav-resolve ────────────────────────────────────────────────
+ * Every sector of the table resolves through lk_nav_resolve (the ring),
  * and PLAYING's four wedges resolve with their tap AND hold actions. This
  * is the proof leafos keeps no second angle table: the angles below are the
- * table's own centres (kestrel_sector_angles), and the resolver is the
+ * table's own centres (lk_nav_sector_angles), and the resolver is the
  * pin's, not a leafos copy. */
 static int gate_resolve(void) {
   /* The six ring sectors, on HOME: exact centres and near-boundary angles
    * on both sides must all name the same sector. */
   {
     int i;
-    for (i = 0; i < (int)KESTREL_SECTOR_COUNT; i++) {
-      uint16_t centre = kestrel_sector_angles[i];
+    for (i = 0; i < (int)LK_NAV_SECTOR_COUNT; i++) {
+      uint16_t centre = lk_nav_sector_angles[i];
       uint16_t lo = (uint16_t)((centre + 65536u - 5000u) & 65535u);
       uint16_t hi = (uint16_t)((centre + 5000u) & 65535u);
-      kestrel_hit_t hc = kestrel_resolve(
-          (uint8_t)KESTREL_SCREEN_HOME, centre, (uint8_t)KESTREL_ZONE_RING);
-      kestrel_hit_t hl = kestrel_resolve((uint8_t)KESTREL_SCREEN_HOME, lo,
-                                         (uint8_t)KESTREL_ZONE_RING);
-      kestrel_hit_t hh = kestrel_resolve((uint8_t)KESTREL_SCREEN_HOME, hi,
-                                         (uint8_t)KESTREL_ZONE_RING);
-      if (hc.kind != (uint8_t)KESTREL_HIT_SECTOR || hc.sector != (uint8_t)i) {
+      lk_nav_resolve_hit_t hc = lk_nav_resolve(
+          (uint8_t)LK_NAV_SCREEN_HOME, centre, (uint8_t)LK_NAV_ZONE_RING);
+      lk_nav_resolve_hit_t hl = lk_nav_resolve((uint8_t)LK_NAV_SCREEN_HOME, lo,
+                                         (uint8_t)LK_NAV_ZONE_RING);
+      lk_nav_resolve_hit_t hh = lk_nav_resolve((uint8_t)LK_NAV_SCREEN_HOME, hi,
+                                         (uint8_t)LK_NAV_ZONE_RING);
+      if (hc.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || hc.sector != (uint8_t)i) {
         printf("CHECK FAILED: HOME centre %u resolves to sector %u, want %d\n",
                (unsigned)centre, (unsigned)hc.sector, i);
         g_failures++;
       }
-      if (hl.kind != (uint8_t)KESTREL_HIT_SECTOR || hl.sector != (uint8_t)i ||
-          hh.kind != (uint8_t)KESTREL_HIT_SECTOR || hh.sector != (uint8_t)i) {
+      if (hl.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || hl.sector != (uint8_t)i ||
+          hh.kind != (uint8_t)LK_NAV_RESOLVE_SECTOR || hh.sector != (uint8_t)i) {
         printf("CHECK FAILED: HOME sector %d boundary angles drift\n", i);
         g_failures++;
       }
       /* The back sector links to POP on every screen; the rest link to
        * their own screen id (the 1:1 mirror). */
-      if (i == (int)KESTREL_SECTOR_BACK) {
-        if (hc.target != (uint8_t)KESTREL_LINK_POP) {
+      if (i == (int)LK_NAV_SECTOR_BACK) {
+        if (hc.target != (uint8_t)LK_NAV_LINK_POP) {
           printf("CHECK FAILED: back sector target is %u, want POP\n",
                  (unsigned)hc.target);
           g_failures++;
         }
-      } else if (i == (int)KESTREL_SECTOR_SETTINGS) {
+      } else if (i == (int)LK_NAV_SECTOR_SETTINGS) {
         /* HOME declared an @action target here: the resolver returns the
          * no-navigation sentinel, not a page id. */
-        if (hc.target != (uint8_t)KESTREL_LINK_ACTION) {
+        if (hc.target != (uint8_t)LK_NAV_LINK_ACTION) {
           printf("CHECK FAILED: settings target is %u, want ACTION\n",
                  (unsigned)hc.target);
           g_failures++;
@@ -285,21 +284,21 @@ static int gate_resolve(void) {
       }
     }
   }
-  /* PLAYING's four wedges (kestrel PLAY screen): the spoke band angles at
+  /* PLAYING's four wedges (the generated view PLAY screen): the spoke band angles at
    * the wedge centres resolve the tap AND the hold. */
   {
     static const uint16_t taps[4] = {
-        KESTREL_ACTION_BACK, KESTREL_ACTION_NEXT, KESTREL_ACTION_PLAY_PAUSE,
-        KESTREL_ACTION_PREV};
-    static const uint16_t holds[4] = {KESTREL_ACTION_NONE, KESTREL_ACTION_FF,
-                                      KESTREL_ACTION_LIKE,
-                                      KESTREL_ACTION_REWIND};
+        LK_NAV_ACTION_BACK, LK_NAV_ACTION_NEXT, LK_NAV_ACTION_PLAY_PAUSE,
+        LK_NAV_ACTION_PREV};
+    static const uint16_t holds[4] = {LK_NAV_ACTION_NONE, LK_NAV_ACTION_FF,
+                                      LK_NAV_ACTION_LIKE,
+                                      LK_NAV_ACTION_REWIND};
     static const uint16_t centres[4] = {0, 16384, 32768, 49152};
     int q;
     for (q = 0; q < 4; q++) {
-      kestrel_hit_t h = kestrel_resolve(
-          (uint8_t)KESTREL_SCREEN_PLAY, centres[q], (uint8_t)KESTREL_ZONE_WEDGES);
-      if (h.kind != (uint8_t)KESTREL_HIT_WEDGE || h.tap != taps[q] ||
+      lk_nav_resolve_hit_t h = lk_nav_resolve(
+          (uint8_t)LK_NAV_SCREEN_PLAY, centres[q], (uint8_t)LK_NAV_ZONE_WEDGES);
+      if (h.kind != (uint8_t)LK_NAV_RESOLVE_WEDGE || h.tap != taps[q] ||
           h.hold != holds[q]) {
         printf("CHECK FAILED: PLAY wedge %d resolves tap %u/hold %u, want "
                "tap %u/hold %u\n",
@@ -311,25 +310,25 @@ static int gate_resolve(void) {
   }
   /* The medallion swallows on the medallion screen (PLAY): no action. */
   {
-    kestrel_hit_t h = kestrel_resolve((uint8_t)KESTREL_SCREEN_PLAY, 0,
-                                      (uint8_t)KESTREL_ZONE_MEDALLION);
-    CHECK(h.kind == (uint8_t)KESTREL_HIT_NONE,
+    lk_nav_resolve_hit_t h = lk_nav_resolve((uint8_t)LK_NAV_SCREEN_PLAY, 0,
+                                      (uint8_t)LK_NAV_ZONE_MEDALLION);
+    CHECK(h.kind == (uint8_t)LK_NAV_RESOLVE_NONE,
           "PLAY medallion resolves to no action");
   }
   /* The per-gesture action table rides the same generated rows; BROWSE and
    * HOME keep every slot empty, so only the opted-in page dispatches code. */
-  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_BROWSE][0][0], "") == 0,
+  CHECK(strcmp(lk_nav_page_ring_actions[LK_NAV_SCREEN_BROWSE][0][0], "") == 0,
         "BROWSE has no gesture bindings");
-  CHECK(strcmp(kestrel_page_ring_actions[KESTREL_SCREEN_SETTINGS][1][2],
+  CHECK(strcmp(lk_nav_page_ring_actions[LK_NAV_SCREEN_SETTINGS][1][2],
                "seekUp") == 0,
         "SETTINGS binds motion to seekUp");
   printf("KESTREL sectors=%u screens=%u actions=%u\n",
-         (unsigned)KESTREL_SECTOR_COUNT, (unsigned)KESTREL_SCREEN_COUNT,
-         (unsigned)KESTREL_ACTION_COUNT);
+         (unsigned)LK_NAV_SECTOR_COUNT, (unsigned)LK_NAV_SCREEN_COUNT,
+         (unsigned)LK_NAV_ACTION_COUNT);
   return g_failures;
 }
 
-/* ── gate: kestrel-back ───────────────────────────────────────────────────
+/* ── gate: nav-back ───────────────────────────────────────────────────
  * Back is the stack: BROWSE->PLAYING->back->BROWSE, and pop at root is
  * refused. Reports the screen ids before and after. */
 static int gate_back(void) {
@@ -352,7 +351,7 @@ static int gate_back(void) {
   rc = lk_screen_back(c);
   CHECK(rc == -1 && lk_screen(c) == 0,
         "pop at root is refused (screen does not move)");
-  printf("KESTREL_BACK browse=1 playing=2 after=1,0 refused=%d\n", rc);
+  printf("LK_NAV_BACK browse=1 playing=2 after=1,0 refused=%d\n", rc);
   return g_failures;
 }
 
@@ -493,9 +492,9 @@ int main(int argc, char **argv) {
       return gate_save() != 0 ? 1 : 0;
     if (name_eq(argv[2], "browse-pack"))
       return gate_pack() != 0 ? 1 : 0;
-    if (name_eq(argv[2], "kestrel-resolve"))
+    if (name_eq(argv[2], "nav-resolve"))
       return gate_resolve() != 0 ? 1 : 0;
-    if (name_eq(argv[2], "kestrel-back"))
+    if (name_eq(argv[2], "nav-back"))
       return gate_back() != 0 ? 1 : 0;
     printf("unknown gate %s\n", argv[2]);
     return 2;

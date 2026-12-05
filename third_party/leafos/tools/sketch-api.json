@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 65617,
+  "abi": 131154,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -2513,6 +2513,27 @@
       "call": "",
       "result": "i32",
       "cArity": 0
+    },
+    {
+      "export": "lk_wasm_screen_req",
+      "c": "lk_wasm_screen_req",
+      "as": "screenReq",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "id",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "id",
+          "i32"
+        ]
+      ],
+      "call": "id",
+      "result": "i32",
+      "cArity": 1
     }
   ],
   "hostImports": [

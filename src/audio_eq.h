@@ -27,8 +27,7 @@ extern "C" {
  * make-up volume. Applying the same id twice therefore emits the same frames
  * byte for byte. `report` is optional and follows aic3204_i2c_run_sequence().
  */
-aic3204_status_t aic3204_eq_apply_preset(const aic3204_i2c_hal_t *hal,
-                                         audio_dsp_preset_id_t preset,
+aic3204_status_t aic3204_eq_apply_preset(const aic3204_i2c_hal_t *hal, audio_dsp_preset_id_t preset,
                                          aic3204_init_report_t *report);
 
 #ifdef __cplusplus

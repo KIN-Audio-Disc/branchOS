@@ -12,8 +12,7 @@
 #include "layout.h" /* the bezel + status band, hoisted to screens/layout.c */
 #include "screens/table.h" /* the row type + `lk_page`, the table's one reader */
 
-#include "kestrel/kestrel.h"
-#include "views.h"
+#include "leafos_nav.h"
 
 #include "leafos_math.h"
 #include "leafos_sketch.h"

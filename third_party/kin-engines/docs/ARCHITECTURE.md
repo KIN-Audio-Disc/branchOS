@@ -31,7 +31,9 @@ Until the split lands, this tree is still where the libraries are described.
 - `arachnid/` — debug, logging and statistics engine: eight legs for the eight
   Apollo510 debug subsystems (faults, trace/profiling, logging, assertions/panic,
   metrics, watchdogs/liveness, power/clock telemetry, transport/capture).
-  **Reserved: scope decided, no code.** See `arachnid/README.md`.
+  **Logging leg implemented and host-gated; the other seven legs are
+  reserved.** The RTT sink is the consumer's job and is not wired here. See
+  `arachnid/README.md`.
 
 ## Hardware
 

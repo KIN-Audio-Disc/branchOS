@@ -10,6 +10,14 @@
  *
  * Integer-only arithmetic like the engine: ns/px is printed as a fixed-point
  * value, so this tool needs no float either. */
+/* clock_gettime/CLOCK_MONOTONIC are POSIX, not C11: on Linux with -std=c11
+ * -Werror the declaration is hidden behind _POSIX_C_SOURCE, so this bench
+ * builds on macOS but fails on Linux/CI. The feature-test macro MUST precede
+ * every libc header — including time.h — or the declaration is already gone.
+ * Scoped to this non-gating tool; no other translation unit is affected. */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdio.h>
 #include <time.h>
 

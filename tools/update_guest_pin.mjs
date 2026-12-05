@@ -12,9 +12,9 @@
  *
  * Usage:
  *   node tools/update_guest_pin.mjs \
- *     --leafos-source /Volumes/KIN/FIRMWARE/leafos \
- *     --guest-commit 2b46d7d7cf3fbaef915f7f4e7c9b2b409ed5cab2 \
- *     --website /Volumes/KIN/WEBSITE
+ *     --leafos-source /path/to/leafos \
+ *     --guest-commit 2513e9e68142f214e31b5812b0a05712792f5462 \
+ *     --website /path/to/WEBSITE
  *
  * The tool then runs `check_generated.py --write`, so the C byte array and the
  * generated door tables are derived from the published pin in the same call.
@@ -87,14 +87,14 @@ try {
 
   assert.equal(pin.wasmBytes, wasm.length);
   assert.equal(pin.wasmSha256, createHash('sha256').update(wasm).digest('hex'));
-  assert.equal(pin.imports.length, 26, 'the shipped guest must import exactly 26 doors');
+  assert.equal(pin.imports.length, 27, 'the shipped guest must import exactly 27 doors');
   assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')), [
     'albatross.alb_as_media_duration',
     'albatross.alb_as_media_position',
     'albatross.alb_as_toggle'
   ], 'the guest must name exactly the three Albatross doors');
-  assert.equal(pin.imports.filter((name) => name.startsWith('leafos.')).length, 23,
-    'the legacy leafos surface must stay at 23 doors');
+  assert.equal(pin.imports.filter((name) => name.startsWith('leafos.')).length, 24,
+    'the leafos surface must stay at 24 doors');
 
   /* /kin uses the older split pin shape: leafos names, Albatross names and
    * host-only names as separate lists plus provenance. Derive that projection

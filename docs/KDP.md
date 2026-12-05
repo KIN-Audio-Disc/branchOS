@@ -93,7 +93,7 @@ The authoritative op table is **not** in this repository: it is
 `kdp/ops/generated/`. `gyrfalcon/ops/ops.json` is the gated compatibility mirror
 at the pinned commit; `tools/check_generated.py` reads the `kdp/ops/` copy, so a
 mirror that drifts cannot silently become the authority. The committed byte
-vectors `tests/vectors/kdp_v4_core.hex` and `kdp_v4_scene.hex` are verbatim
+vectors `tests/vectors/kdp_v5_core.hex` and `kdp_v5_scene.hex` are verbatim
 copies of the pin's vectors, and `tests/test_kdp_encoder.c` must reproduce them.
 
 ### 3.1 Opcodes
@@ -247,7 +247,7 @@ is what keeps a 1.05 MB image and a 200-byte frame from having to negotiate.
 
 ## 7. Where this stands
 
-Live: the pin-derived wire (v4), encoder, transport, stream, uplink, resource
+Live: the pin-derived wire (v5), encoder, transport, stream, uplink, resource
 sender, host conformance vectors, the freestanding desktop decoder/client and
 the miniBLE carriage used by the mirror. Gyrfalcon is the software render half;
 the compositor applies the round mask. The desktop companion renders the

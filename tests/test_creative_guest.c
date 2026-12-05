@@ -62,7 +62,7 @@ static const uint8_t k_imports_refused_door[] = {
     0x00,                                                                   /* type 0 */
 };
 
-/* A wasm module that exports abi() -> i32 returning 1 (not 65617) and a
+/* A wasm module that exports abi() -> i32 returning 1 (not 131154) and a
  * present() that never draws. Both exports exist so the probe reaches the
  * HANDSHAKE rather than failing on a missing export: the point of this fixture
  * is the abi refusal and the detach that follows it.
@@ -116,8 +116,8 @@ int main(void) {
     size_t albatross_count = 0U;
     NativeSymbol *doors;
     NativeSymbol *albatross_doors;
-    const char *const expected_albatross[3] = {"alb_as_media_duration",
-                                              "alb_as_media_position", "alb_as_toggle"};
+    const char *const expected_albatross[3] = {"alb_as_media_duration", "alb_as_media_position",
+                                               "alb_as_toggle"};
     int32_t import_count;
     int32_t i;
     size_t slot;
@@ -127,19 +127,19 @@ int main(void) {
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "93c21b4787f2f26671e86de42769d4790c74997645e94f07a0a8caeadac688a0") == 0);
-    assert(LEAFOS_ADOPT_WASM_BYTES == 19428U);
-    assert(LEAFOS_ADOPT_ABI == 65617U);
+                  "8ce4745ffce170ffeace3bde0d54b3cd7653d1a124f9c2397957c3d09d201a3f") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 34627U);
+    assert(LEAFOS_ADOPT_ABI == 131154U);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);
-    assert(LEAFOS_ADOPT_IMPORT_COUNT == 26U);
+    assert(LEAFOS_ADOPT_IMPORT_COUNT == 27U);
     assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
 
-    /* The leafos table is the FULL surface (81), not the 23 the guest imports,
+    /* The leafos table is the FULL surface (82), not the 24 the guest imports,
      * and its abi is the pin's. The albatross table is the exact three doors
      * the shipped player imports, kept outside the handshake surface. */
     doors = leafos_door_table(&door_count);
     assert(doors != NULL);
-    assert(door_count == 81U);
+    assert(door_count == 82U);
     assert(strcmp(leafos_door_module(), "leafos") == 0);
     assert(leafos_door_abi() == (int32_t)LEAFOS_ADOPT_ABI);
     assert(leafos_refused_count() == 5U);
@@ -215,7 +215,7 @@ int main(void) {
             assert(0);
         }
     }
-    assert(leafos_imports == 23U);
+    assert(leafos_imports == 24U);
     assert(albatross_imports == 3U);
     for (slot = 0U; slot < 3U; ++slot) {
         assert(seen_albatross[slot] == 1);
@@ -289,7 +289,7 @@ int main(void) {
     assert(!creative_guest_init_bytes(&s_guest, core, k_abi_mismatch,
                                       (uint32_t)sizeof(k_abi_mismatch)));
     assert(creative_guest_status(&s_guest) == CREATIVE_GUEST_REFUSED_ABI);
-    assert(strcmp(creative_guest_refusal(&s_guest), "ABI 1 != 65617") == 0);
+    assert(strcmp(creative_guest_refusal(&s_guest), "ABI 1 != 131154") == 0);
     /* The mismatch detaches: the core is the caller's and a half-bound guest
      * must not keep the one slot. */
     assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_NONE);

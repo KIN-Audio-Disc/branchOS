@@ -40,6 +40,12 @@
             "output": { "outputOnFailure": true }
         },
         {
+            "name": "host-tests",
+            "configurePreset": "host-debug",
+            "displayName": "KDP host tests (host-debug alias)",
+            "output": { "outputOnFailure": true }
+        },
+        {
             "name": "host-release",
             "configurePreset": "host-release",
             "output": { "outputOnFailure": true }

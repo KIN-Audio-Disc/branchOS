@@ -19,10 +19,14 @@ option(<ENGINE>_BUILD_TESTS "Build CTest suite" ON)
 | nautilus | `NAUTILUS_BUILD_TESTS` | `tests/` | 20 |
 | pica | `PICA_BUILD_TESTS` | the four `pica-test-*` binaries, `library-purity`, `pack-determinism`, `pack-layout` | 7 |
 | weaver | `WEAVER_BUILD_TESTS` | the four `weaver-test-*` binaries, `library-purity` | 5 |
-| kestrel | `KESTREL_BUILD_TESTS` | `kestrel-stack-tests`, `kestrel-hit-tests`, `library-purity` | 3 |
 | morpho | `MORPHO_BUILD_TESTS` | `tests/` (2 entries; the other 7 are gyrfalcon's, §4) | 9 |
+| arachnid | `ARACHNID_BUILD_TESTS` | `arachnid-log-tests`, `arachnid-disabled-tests`, `library-purity` | 3 |
+| sepia | `SEPIA_BUILD_TESTS` | `sepia-runtime-tests` (8 property gates), `library-purity` | 9 |
 
 Counts are `ctest --preset host-debug` on macOS arm64, 2026-11-02.
+Arachnid's 3 entries were measured with `ctest --preset host-debug` on macOS
+arm64, 2026-12-04; the other counts above were not re-measured here. Sepia's 9
+entries were measured on macOS arm64, 2026-12-04.
 
 What the option wraps, exactly:
 
@@ -35,7 +39,7 @@ What the option wraps, exactly:
   `CTestTestfile.cmake` at all and `ctest` reports *No tests were found* rather
   than a list of entries it cannot build;
 * the configure-time `file(WRITE ...)` that generates a purity script into the
-  binary dir (weaver, kestrel), because that script exists only to be a test.
+  binary dir (weaver), because that script exists only to be a test.
 
 What it must **not** wrap: the library target, its include directories, its
 compile definitions and options, `install(...)`, the CMake package export, and
@@ -74,7 +78,7 @@ never have linked.
 
 Each engine is its own CMake root, so the flags go to that engine's configure
 step. A consumer building for a cross target with every engine's suite off
-passes all seven:
+passes all eight:
 
 ```bash
 cmake -S <engine> -B build/<preset> \
@@ -83,8 +87,9 @@ cmake -S <engine> -B build/<preset> \
   -DNAUTILUS_BUILD_TESTS=OFF \
   -DPICA_BUILD_TESTS=OFF \
   -DWEAVER_BUILD_TESTS=OFF \
-  -DKESTREL_BUILD_TESTS=OFF \
-  -DMORPHO_BUILD_TESTS=OFF
+  -DMORPHO_BUILD_TESTS=OFF \
+  -DARACHNID_BUILD_TESTS=OFF \
+  -DSEPIA_BUILD_TESTS=OFF
 ```
 
 A consumer that pulls engines in with `add_subdirectory` rather than by
@@ -138,13 +143,13 @@ false, and it was false for exactly the configuration this convention exists to 
 
 Both deviations are left as they are (changing either would change an existing cross
 build's behaviour, which this page forbids). What a consumer should do instead of
-trusting the flag: pass `-D<ENGINE>_BUILD_TESTS=OFF` for all seven, then read
+trusting the flag: pass `-D<ENGINE>_BUILD_TESTS=OFF` for all eight, then read
 `ctest -N` in the tree you are about to trust. A flag states an intent; `ctest -N`
 states the suite.
 
 ## 6. Proving it
 
-### The repository root runs all seven
+### The repository root runs all nine
 
 There is one more entry point, and it is the one a reviewer runs: the root
 `CMakeLists.txt` + `CMakePresets.json` execute the per-engine triple inside each
@@ -181,6 +186,6 @@ With the option at its default, the suite must be **identical** to what it was
 before the option existed. That is checked the same way as any other change:
 configure, build, `ctest` the whole preset, and compare the entry count against
 the previous number. For the four engines that gained an option here
-(gyrfalcon, pica, weaver, kestrel) the count did not move: 7, 7, 5 and 3, the
-same numbers as before the change; nautilus (20) and morpho (9) were untouched
+(gyrfalcon, pica, weaver and kestrel, since retired) the count did not move:
+7, 7, 5 and 3, the same numbers as before the change; nautilus (20) and morpho (9) were untouched
 because they already had theirs.

@@ -1,11 +1,11 @@
 /* test_state.c — state-gate: the core's own state record, and the shell's lane.
  *
  * THE CLAIM: a consumer must never keep a hand-mirrored copy of lk_core's
- * facts again. So the core emits the pin's `state_core` (0xC9) TLV record in
+ * facts again. So the core emits the pin's `state_core` TLV record in
  * every tick, and this file proves the four things that makes it worth reading:
  *
  *   1. THE LANE IS THE WIRE'S. The bytes at lk_state_mem are
- *      (0xC9, length, record), the record is a well-formed (id u8, width u8,
+ *      (opcode, length, record), the record is a well-formed (id u8, width u8,
  *      value[width]) walk whose extent IS the length byte, and every id the
  *      pin's table declares is present exactly once at the table's WIDTH. A
  *      field the table grows later is then non-breaking by construction, and a
@@ -101,10 +101,12 @@ static void gate_lane_is_the_wires(lk_core *c) {
       GFX_OP_STATE_CORE_ID_QUEUE_INDEX, GFX_OP_STATE_CORE_ID_QUEUE_COUNT,
       GFX_OP_STATE_CORE_ID_REPEAT,     GFX_OP_STATE_CORE_ID_PACK_STATUS,
       GFX_OP_STATE_CORE_ID_PACK_COUNT, GFX_OP_STATE_CORE_ID_COVER_ID,
-      GFX_OP_STATE_CORE_ID_REASON};
+      GFX_OP_STATE_CORE_ID_REASON,      GFX_OP_STATE_CORE_ID_NAV_SCREEN,
+      GFX_OP_STATE_CORE_ID_NAV_ZONE,    GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16,
+      GFX_OP_STATE_CORE_ID_NAV_SEQ,     GFX_OP_STATE_CORE_ID_NAV_RADIUS};
   size_t i;
 
-  CHECK(lane[0] == (uint8_t)LK_STATE_CORE_LANE, "the lane opens with 0xC9");
+  CHECK(lane[0] == (uint8_t)LK_STATE_CORE_LANE, "the lane opens with the table's opcode");
   CHECK(len == 2u + (size_t)lane[1], "the lane length is opcode + length + record");
   CHECK(2u + (size_t)lane[1] <= (size_t)LK_STATE_ARENA_BYTES,
         "the lane fits the channel");
@@ -127,9 +129,118 @@ static void gate_lane_is_the_wires(lk_core *c) {
           (unsigned)ids[i], field != 0 ? field->name : "?", 
           field != 0 ? (unsigned)field->width : 0u, (unsigned)width);
   }
-  printf("lane: 0xC9, %u B record, %u fields at the table's widths\n",
-         (unsigned)lane[1],
+  printf("lane: 0x%02X, %u B record, %u fields at the table's widths\n",
+         (unsigned)LK_STATE_CORE_LANE, (unsigned)lane[1],
          (unsigned)GFX_OP_STATE_CORE_FIELD_COUNT);
+}
+
+/* The five appended ids are the CORE's nav input for this tick, not input_state
+ * and not an AS decision. The bytes are checked in place, then read back with
+ * the pin's own walk; an OLD reader (the first 15 field rows only) skips them
+ * by their widths and still lands exactly on the record's end. */
+static void gate_nav_input_is_additive(lk_core *c) {
+  static const gfx_record_field old_fields[] = {
+    gfx_record_state_core_fields[0],  gfx_record_state_core_fields[1],
+    gfx_record_state_core_fields[2],  gfx_record_state_core_fields[3],
+    gfx_record_state_core_fields[4],  gfx_record_state_core_fields[5],
+    gfx_record_state_core_fields[6],  gfx_record_state_core_fields[7],
+    gfx_record_state_core_fields[8],  gfx_record_state_core_fields[9],
+    gfx_record_state_core_fields[10], gfx_record_state_core_fields[11],
+    gfx_record_state_core_fields[12], gfx_record_state_core_fields[13],
+    gfx_record_state_core_fields[14]
+  };
+  const uint8_t *lane = lk_state_mem(c);
+  const uint8_t *rec = lane + 2u;
+  const uint8_t *at;
+  gfx_record_reader r;
+  const gfx_record_field *field = 0;
+  const uint8_t *value = 0;
+  uint8_t width = 0;
+  uint8_t unknown = 0;
+  uint8_t skipped[5] = {0u, 0u, 0u, 0u, 0u};
+  uint16_t angle = 0x1234u;
+  uint16_t radius = 0x02d0u;
+  int rc;
+
+  lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
+  c->nav_hit.zone = 2u;
+  c->nav_hit.angle_bam16 = angle;
+  c->nav_hit.seq = 7u;
+  c->nav_hit.radius = radius;
+  lk_tick(c, 0, 0);
+  CHECK(gfx_record_open(&r, rec, (size_t)lane[1]) == GFX_RECORD_OK,
+        "the nav record opens");
+  do {
+    rc = gfx_record_next(&r, gfx_record_state_core_fields,
+                         GFX_RECORD_STATE_CORE_COUNT, &field, &value, &width);
+    CHECK(rc == 1, "the walk reaches reason");
+    if (rc != 1) break;
+  } while (field == 0 || field->id != GFX_OP_STATE_CORE_ID_REASON);
+  at = r.buf + r.at;
+  CHECK((size_t)(at - rec) == 56u, "ids 1..15 occupy exactly 56 B");
+  CHECK(at[0] == GFX_OP_STATE_CORE_ID_NAV_SCREEN && at[1] == 1u &&
+        at[2] == (uint8_t)lk_screen(c),
+        "16: (id, 1, nav_screen) follows reason");
+  CHECK(at[3] == GFX_OP_STATE_CORE_ID_NAV_ZONE && at[4] == 1u &&
+        at[5] == c->nav_hit.zone,
+        "17: (id, 1, nav_zone) is next");
+  CHECK(at[6] == GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16 && at[7] == 2u &&
+        at[8] == (uint8_t)angle && at[9] == (uint8_t)(angle >> 8),
+        "18: (id, 2, angle BAM16 little-endian) is next");
+  CHECK(at[10] == GFX_OP_STATE_CORE_ID_NAV_SEQ && at[11] == 2u &&
+        at[12] == 7u && at[13] == 0u,
+        "19: (id, 2, seq) is next");
+  CHECK(at[14] == GFX_OP_STATE_CORE_ID_NAV_RADIUS && at[15] == 2u &&
+        at[16] == (uint8_t)radius && at[17] == (uint8_t)(radius >> 8),
+        "20: (id, 2, radius little-endian) is next");
+  CHECK((size_t)(at + 18 - rec) == (size_t)lane[1],
+        "the record ends exactly after nav_radius");
+  CHECK(field_u(lane, GFX_OP_STATE_CORE_ID_NAV_SCREEN, &width) ==
+            (uint32_t)lk_screen(c) && width == 1u,
+        "nav_screen reads back as lk_screen");
+  CHECK(field_u(lane, GFX_OP_STATE_CORE_ID_NAV_ZONE, &width) ==
+            c->nav_hit.zone && width == 1u,
+        "nav_zone reads back as the core's zone");
+  CHECK(field_u(lane, GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16, &width) ==
+            angle && width == 2u,
+        "nav_angle_bam16 reads back as the core's angle");
+  CHECK(field_u(lane, GFX_OP_STATE_CORE_ID_NAV_SEQ, &width) == 7u &&
+        width == 2u, "nav_seq reads back as the core's hit sequence");
+  CHECK(field_u(lane, GFX_OP_STATE_CORE_ID_NAV_RADIUS, &width) == radius &&
+        width == 2u, "nav_radius reads back as the core's tap radius");
+
+  /* An old reader knows none of 16..20: each is skipped by the width byte,
+   * and the 15 fields it does know still end at the same record extent. */
+  CHECK(gfx_record_open(&r, rec, (size_t)lane[1]) == GFX_RECORD_OK,
+        "the old reader opens the new record");
+  for (;;) {
+    rc = gfx_record_next(&r, old_fields, sizeof(old_fields) / sizeof(old_fields[0]),
+                         &field, &value, &width);
+    CHECK(rc >= 0, "the old reader never mis-walks an unknown id");
+    if (rc != 1) break;
+    if (field == 0 && unknown < 5u) skipped[unknown] = width;
+    if (field == 0) unknown += 1;
+  }
+  CHECK(rc == 0, "the old reader ends exactly at the record's end");
+  CHECK(unknown == 5u, "the old reader skipped five unknown ids, got %u",
+        (unsigned)unknown);
+  CHECK(skipped[0] == 1u && skipped[1] == 1u && skipped[2] == 2u &&
+        skipped[3] == 2u && skipped[4] == 2u,
+        "the skipped widths are 1,1,2,2,2");
+
+  /* No hit: seq 0 is a PRESENT fact, not an absent field. */
+  c->nav_hit.zone = 0u;
+  c->nav_hit.angle_bam16 = 0u;
+  c->nav_hit.seq = 0u;
+  c->nav_hit.radius = 0u;
+  lk_tick(c, 0, 0);
+  CHECK(field_u(lk_state_mem(c), GFX_OP_STATE_CORE_ID_NAV_SEQ, &width) == 0u &&
+        width == 2u, "seq 0 is present and means no hit");
+  CHECK(field_u(lk_state_mem(c), GFX_OP_STATE_CORE_ID_NAV_ZONE, &width) == 0u &&
+        width == 1u, "no hit carries zone 0");
+  CHECK(field_u(lk_state_mem(c), GFX_OP_STATE_CORE_ID_NAV_RADIUS, &width) == 0u &&
+        width == 2u, "no hit carries radius 0");
+  printf("nav: ids 16..20 in 18 B; old reader skipped 5; seq 0 = no hit\n");
 }
 
 static void gate_values_are_the_cores(lk_core *c) {
@@ -197,7 +308,9 @@ static void gate_values_are_the_cores(lk_core *c) {
         "pack_status is the mount flag (0 mounted, 1 none)");
   CHECK(field_u(lane, GFX_OP_STATE_CORE_ID_COVER_ID, 0) == 0u,
         "cover_id is NONE on an unbound core");
-  printf("values: 15/15 fields read back through the pin's own walk\n");
+  printf("values: %u/%u fields read back through the pin's own walk\n",
+         (unsigned)GFX_OP_STATE_CORE_FIELD_COUNT,
+         (unsigned)GFX_OP_STATE_CORE_FIELD_COUNT);
 }
 
 static void gate_the_shell_cannot_touch_the_core(lk_core *c) {
@@ -298,6 +411,7 @@ int main(void) {
 
   gate_lane_is_the_wires(c);
   gate_values_are_the_cores(c);
+  gate_nav_input_is_additive(c);
   gate_the_shell_cannot_touch_the_core(c);
   gate_determinism(c);
 

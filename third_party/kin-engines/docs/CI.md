@@ -73,7 +73,6 @@ provisioning problem, not a test failure, and the variable is the fix.
 | nautilus | `NAUTILUS_BUILD_TESTS` | 20 | `host-debug` |
 | pica | `PICA_BUILD_TESTS` | 7 | `host-debug` |
 | weaver | `WEAVER_BUILD_TESTS` | 5 | `host-debug` |
-| kestrel | `KESTREL_BUILD_TESTS` | 3 | `host-debug` |
 | morpho | `MORPHO_BUILD_TESTS` | 9 (2 morpho + 7 gyrfalcon, vendored) | `host-debug` |
 
 **The count is now a property of the configuration, not of the commit.** Every
@@ -122,10 +121,11 @@ cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset
 ```
 
 `ctest` then reports one entry per engine, named after the engine, so a red run
-says which engine broke. Measured 2026-11-02 on macOS arm64: `7/7` engines
-passed (`gyrfalcon`, `noctilio`, `nautilus`, `pica`, `weaver`, `kestrel`,
-`morpho`), 28.7 s. The lane is `host-debug` only — noctilio names its test
-presets `host-tests*` rather than after their configure preset, so a second lane
+says which engine broke. Historical measurement, 2026-11-02 on macOS arm64:
+`7/7` engines then present passed (`gyrfalcon`, `noctilio`, `nautilus`, `pica`,
+`weaver`, the since-retired kestrel, `morpho`), 28.7 s. The lane is
+`host-debug` only — noctilio names its test presets `host-tests*` rather than
+after their configure preset, so a second lane
 needs a second mapping in the root `CMakeLists.txt` and is refused with a
 configure error rather than silently running the wrong suite.
 

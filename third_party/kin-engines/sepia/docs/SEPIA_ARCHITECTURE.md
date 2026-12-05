@@ -1,8 +1,10 @@
 # Sepia — V1 architecture and specification
 
-> **Status: specification only (2026-10-25).** No implementation exists: no C source, no
-> CMake target, nothing links against this folder. It exists so the decisions — output
-> format, determinism, anti-aliasing, font licence — are made once, on paper.
+> **Status: specification (2026-10-25), now with a shipped implementation.** The
+> decisions below — output format, determinism, anti-aliasing, font licence — are the
+> authority for the host baker and the integer runtime. The runtime's API, arithmetic
+> and ownership boundary are stated separately in
+> [`SEPIA_RUNTIME.md`](SEPIA_RUNTIME.md); this document remains the design argument.
 
 ## 0. How to read this
 
@@ -54,6 +56,10 @@ from the font's pair data; baking to cells plus tables; emission as a C header.
   through `c_dirty_*`), and `c_arc` is an integer BAM16 sweep, not a curve.
 
 ## 4. The central architectural claim: a host-side baker
+
+The runtime half of that split is now real: `src/` samples the baked atlas and
+emits coverage through a caller-supplied sink, while the consumer keeps layout,
+palette, canvas and wire intent. See [`SEPIA_RUNTIME.md`](SEPIA_RUNTIME.md).
 
 TrueType outlines are quadratic B-splines; CFF outlines are cubic Beziers. Flattening either
 needs subdivision, and subdivision is floating-point work — the integer alternative, recursive

@@ -38,6 +38,46 @@ static const kdp_op_layout *find_layout(uint8_t opcode) {
   return NULL;
 }
 
+/* RETIRED ids are not "unknown": ops.json names all seven and the generator
+ * emits the rows. A retired opcode gets a named refusal in BOTH walks rather
+ * than being skipped as an unknown extension (flag set) or reported as an
+ * unallocated core opcode (flag clear). No active layout can carry one of
+ * these numbers — genops refuses a table that reissues a retired id. */
+typedef struct {
+  uint8_t opcode;
+  const char *name;
+  const char *replacement;
+} kdp_retired_op;
+
+static const kdp_retired_op g_retired[] = {
+#define GFX_RETIRED_ROW(ident, name, replacement) \
+  {(uint8_t)(ident), (name), (replacement)},
+GFX_RETIRED_OPS
+#undef GFX_RETIRED_ROW
+};
+
+#define RETIRED_COUNT (sizeof(g_retired) / sizeof(g_retired[0]))
+
+static const kdp_retired_op *find_retired(uint8_t opcode) {
+  size_t i;
+  for (i = 0U; i < RETIRED_COUNT; ++i) {
+    if (g_retired[i].opcode == opcode) {
+      return &g_retired[i];
+    }
+  }
+  return NULL;
+}
+
+const char *kdp_retired_opcode_name(uint8_t opcode) {
+  const kdp_retired_op *row = find_retired(opcode);
+  return (row != NULL) ? row->name : NULL;
+}
+
+const char *kdp_retired_opcode_replacement(uint8_t opcode) {
+  const kdp_retired_op *row = find_retired(opcode);
+  return (row != NULL) ? row->replacement : NULL;
+}
+
 const char *kdp_frame_status_name(kdp_frame_status status) {
   switch (status) {
   case KDP_FRAME_OK:                   return "KDP_FRAME_OK";
@@ -53,6 +93,7 @@ const char *kdp_frame_status_name(kdp_frame_status status) {
   case KDP_FRAME_EXT_UNVALIDATABLE:    return "KDP_FRAME_EXT_UNVALIDATABLE";
   case KDP_FRAME_EXT_TOO_LONG:         return "KDP_FRAME_EXT_TOO_LONG";
   case KDP_FRAME_CHUNKED_UNSUPPORTED:  return "KDP_FRAME_CHUNKED_UNSUPPORTED";
+  case KDP_FRAME_RETIRED_OPCODE:       return "KDP_FRAME_RETIRED_OPCODE";
   default:                             return "KDP_FRAME_UNKNOWN_STATUS";
   }
 }
@@ -167,6 +208,9 @@ kdp_frame_status kdp_frame_append(kdp_frame_writer *writer, uint8_t opcode,
       (payload_len != 0U && payload == NULL)) {
     return KDP_FRAME_BAD_ARG;
   }
+  if (find_retired(opcode) != NULL) {
+    return KDP_FRAME_RETIRED_OPCODE;
+  }
   layout = find_layout(opcode);
   if (layout == NULL) {
     /* Unknown ops have no generated length; append_unknown_ext is the only
@@ -217,6 +261,9 @@ kdp_frame_status kdp_frame_append_unknown_ext(kdp_frame_writer *writer,
       find_layout(opcode) != NULL || payload_len > 255U ||
       (payload_len != 0U && payload == NULL)) {
     return KDP_FRAME_BAD_ARG;
+  }
+  if (find_retired(opcode) != NULL) {
+    return KDP_FRAME_RETIRED_OPCODE;
   }
   slot = reserve_op(writer, payload_len + 1U); /* opcode + u8 length + payload */
   if (slot == NULL) {
@@ -334,6 +381,20 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
     result.offset = offset;
     result.op_name = (layout != NULL) ? layout->name : NULL;
 
+    /* A retired id is refused by name BEFORE either walk reads a length or
+     * guesses a payload: in a flag-clear frame it is not an unknown core
+     * opcode, and in a flagged frame it is not a skippable unknown extension.
+     * The frame is refused whole, so no consumer sees a retired op. */
+    {
+      const kdp_retired_op *retired = find_retired(opcode);
+      if (retired != NULL) {
+        result.status = KDP_FRAME_RETIRED_OPCODE;
+        result.reason = "KDP_RETIRED_OPCODE";
+        result.op_name = retired->name;
+        return result;
+      }
+    }
+
     if ((flags & KDP_FLAG_EXTENSIONS) != 0U &&
         opcode >= (uint8_t)KDP_EXT_MIN_OPCODE) {
       uint8_t n;
@@ -349,7 +410,7 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
       n = frame[offset + 1U];
       result.ext_ops++;
       if (layout != NULL) {
-        /* A TLV RECORD (state_core 0xC9, state_host 0xCB) carries no length
+        /* A TLV RECORD (state_core 0xCD, state_host 0xCB) carries no length
          * field inside its payload: the u8 length byte IS its extent, so that
          * byte is the bound the walk is given. It has to be proved inside the
          * frame FIRST — for the other blob kinds the `available` argument below

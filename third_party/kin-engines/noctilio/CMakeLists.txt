@@ -139,6 +139,8 @@ add_library(noctilio STATIC
     src/core/crossfade.c
     src/core/mixer.c
     src/core/bus.c
+    # Albatross transport: pure playback state, separate from the audio path.
+    src/core/transport.c
 
     # DSP
     src/dsp/fft.c

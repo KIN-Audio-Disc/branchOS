@@ -1,4 +1,4 @@
-/* gyrfalcon_ops.h — the KDP v2 op stream: write it here, execute it there.
+/* gyrfalcon_ops.h — the KDP v5 op stream: write it here, execute it there.
  *
  * ops-out. A producer (the sketch guest, an app, a test) does not rasterise:
  * it appends drawing OPS to a byte arena with the emit functions below. A
@@ -30,9 +30,10 @@
  *             u8 flags, u8 reserved
  *   op     := u8 opcode, payload fields in table order, blob when declared
  *
- * THE STATE CHANNEL (wire v4, additive): two `kind: "state"` extension ops
- * carry a TLV RECORD instead of fixed fields — state_core (0xC9, emitted by
- * the core) and state_host (0xCB, emitted by the shell). The payload is
+ * THE STATE CHANNEL (wire v4, additive; wire v5 re-numbers one row): two
+ * `kind: "state"` extension ops carry a TLV RECORD instead of fixed fields —
+ * state_core (GFX_OP_STATE_CORE, emitted by the core) and state_host
+ * (GFX_OP_STATE_HOST, emitted by the shell). The payload is
  * repeated `id u8, width u8, value[width]`, its extent is the extension
  * walk's u8 length byte, and there is NO global version byte: a reader skips
  * an id it does not know by that id's width. The field tables, the ids and the
@@ -51,6 +52,14 @@
  * (gfxi_put_* / gfxi_get_*), never by casting a struct at the buffer: the wire
  * is host-endianness and alignment independent, which is what lets the same
  * bytes be produced by a Cortex-M55 guest and consumed by a browser.
+ *
+ * WIRE v5 RESERVES the seven ids retired by v3/v4; their names, replacement
+ * ops and numbers come from wire.retired in ops/ops.json through the generated
+ * GFX_RETIRED_OPS rows. A v5 executor refuses them in BOTH dialect walks with
+ * GFX_EXEC_RETIRED_OPCODE and the reason GFX_EXEC_RETIRED_REASON, never as an
+ * unknown-extension skip and never as a fresh opcode. `state_core` moved from
+ * sprite's retired number to GFX_OP_STATE_CORE; a v4 frame is refused by its
+ * header version before any op is read.
  *
  * The CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, no reflection, no
  * final xor) over the payload bytes — everything after the 6-byte header up to
@@ -243,8 +252,13 @@ typedef enum {
   GFX_EXEC_MALFORMED,   /* unknown opcode, truncated payload, trailing bytes */
   GFX_EXEC_BAD_CRC,     /* END_FRAME's CRC does not cover the payload */
   GFX_EXEC_BAD_FLAGS,   /* flag bits outside bit 0, or reserved byte not zero */
-  GFX_EXEC_CHUNKED_UNSUPPORTED /* the frame declares a split nothing reassembles */
+  GFX_EXEC_CHUNKED_UNSUPPORTED, /* the frame declares a split nothing reassembles */
+  GFX_EXEC_RETIRED_OPCODE /* a reserved v3/v4 id, refused in both walks */
 } gfx_exec_status;
+
+/* The whole-frame refusal reason KDP uses for every retired id. Exposed so a
+ * consumer can compare a log or a result to the same string both engines emit. */
+#define GFX_EXEC_RETIRED_REASON "KDP_RETIRED_OPCODE"
 
 /* What happened. `status` is the first failure or OK; `opcode`/`offset` locate
  * it (for a truncated stream `opcode` is the op that ran out, `offset` its
@@ -283,7 +297,10 @@ typedef enum {
  * canvas' untouched counters would read as "this frame cost that". For
  * GFX_EXEC_BAD_VERSION, `opcode` carries the version byte that was found (there
  * is no opcode to report: the header was refused before any op was read), and
- * `offset` is 0 — the header's own byte. */
+ * `offset` is 0 — the header's own byte. For GFX_EXEC_RETIRED_OPCODE, `opcode`
+ * and `offset` locate the reserved id; its NAME, replacement and reason are
+ * read with gfx_op_retired_name / gfx_op_retired_replacement /
+ * gfx_op_unsupported_reason rather than guessed from the number. */
 typedef struct {
   gfx_exec_status status;
   uint8_t opcode;
@@ -310,14 +327,23 @@ typedef struct {
 int gfx_op_supported(uint8_t opcode);
 
 /* Why an opcode is not drawn, for logs and for the gate that pins the
- * classification. NULL for a supported opcode; never NULL for a skipped one. */
+ * classification. NULL for a supported opcode; never NULL for a skipped one.
+ * For the seven retired ids it is exactly GFX_EXEC_RETIRED_REASON, KDP's own
+ * reason string; for an opcode outside the table it names the v5 table. */
 const char *gfx_op_unsupported_reason(uint8_t opcode);
+
+/* The generated retired catalogue (ops.json wire.retired). The first returns
+ * NULL for an opcode that is not a retired id; the second returns NULL when
+ * the retired row has no replacement. Neither is a table lookup a caller has
+ * to repeat: both read the same GFX_RETIRED_OPS rows the refusal does. */
+const char *gfx_op_retired_name(uint8_t opcode);
+const char *gfx_op_retired_replacement(uint8_t opcode);
 
 /* Enumerate the classification itself. The `ops-stream` gate compares this list
  * against `gfx_op_layout_*` in BOTH directions, so an op added to the table
  * without a classification row is a red gate rather than an op the executor
  * mislabels as "not in the table". `gfx_op_class_opcode` returns 0xFF for an
- * out-of-range index (0xFF is not a KDP v2 opcode). */
+ * out-of-range index (0xFF is not a KDP v5 opcode). */
 size_t gfx_op_class_count(void);
 uint8_t gfx_op_class_opcode(size_t index);
 

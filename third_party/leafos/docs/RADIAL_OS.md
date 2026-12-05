@@ -92,7 +92,7 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
 2. **Item ring** (r ≈ 88..116): the pie menu — HOME's six named sectors
    (back, browse, play, playlist, history, settings), whose angles and
    targets are declared in `as/pages/home.ts` and generated into
-   `kestrel_page_ring_angles` / `kestrel_page_ring_links`. Drawn on HOME as
+   `lk_nav_page_ring_angles` / `lk_nav_page_ring_links`. Drawn on HOME as
    SIX FILLED WEDGES with a
    STROKED SPOKE between them and a tangential label per sector at r 103.
    The band is r 91..116 and each sector is ONE op: a thick stroked arc
@@ -126,23 +126,26 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 ## 4. Navigation model
 
-- **One resolver: kestrel.** Sector names, screens, wedges and the stack
-  live in `views/views.json`; each page declares its own ring angles and
-  link targets in `as/pages/<module>.ts`, copied to
-  `views/page-rings.generated.json` and generated into C/AS tables.
-  leafos keeps no second geometry table: `kestrel_resolve` reads the page's
-  own row, and the nav stack IS `kestrel_stack_t` (src/screens.c overlays
-  it). A page can therefore move its sectors or make one inert by linking
-  to itself, without editing Kestrel JSON by hand; kestrel remains the live
-  navigation authority. After editing a page's `RING`, run
-  `node tools/sync-page-rings.mjs` (with `LEAFOS_KIN_ENGINES_DIR` pointing at
-  the upstream checkout), regenerate Kestrel with `genviews.py`, move the pin,
-  then rebuild/re-pin the core. Setting a target to the page's own name makes
-  that sector inert: `lk_screen_request` returns early on a self-link.
+- **One resolver, two views.** Sector ids/screens/modules, rings and spoke
+  wedges live in `as/pages/<module>.ts`; `tools/gen-nav-registry.mjs` derives
+  `as/nav.generated.ts` (the routing authority) and the C compatibility view
+  (`include/leafos/leafos_nav.h`, `src/nav.generated.c`) from those rows.
+  `lk_nav_resolve` reads that generated view and the nav stack is
+  `lk_nav_stack_t` (src/screens.c overlays it) for native hosts and parity.
+  A page moves a sector by editing its own `RING`; `sync-page-rings.mjs` then
+  copies the declaration into the pin for the consumer. A self-link stays put.
+  With a guest bound the C core records the hit but does not navigate it: the
+  guest calls the one `lk_wasm_screen_req` door; without a guest the fallback
+  above runs unchanged.
   The polar model (`nautilus/nt_polar_i`) was the retired standalone C
   renderer's engine (tools, gates); that renderer went with the C-page layer.
   The shipped ring runs no follow/park tick; AS World and the wasm bridge own
-  the live picture.
+  the live picture. The core now emits its observed nav input in `state_core`
+  ids 16..20 (`nav_seq` 0 = no hit, `nav_radius` 0 = no pointer geometry), which
+  AS reads through `stateRead`; AS classifies the zone from that radius and the
+  generated page-layer boundaries, then resolves page targets through the one
+  shipped door `lk_wasm_screen_req` (ABI 131154, version 2 after the layout
+  change).
 - **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
@@ -151,12 +154,12 @@ in screen space (see `docs/INTERACTION.md` §2).
   HOME binds all three to a small page-state counter; the core's state record
   remains the only device-fact source.
 - **A function can be a target.** `target: "@bump"` is an *action target*:
-  Kestrel emits `KESTREL_LINK_ACTION` (254), the core records the hit and
+  The AS page layer declares `LK_NAV_LINK_ACTION` (254), the core records the hit and
   flashes but never navigates, and `RingActions.run("bump", id, index)` runs
   the named function. HOME's settings sector demonstrates it. A page target
-  routes, `pop` goes back, an empty or self target does nothing, and `@name`
-  calls code — all declared on the same `RING` row.
-- **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `kestrel_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **The C core reads only `target`:** if `target` is a page and `on.tap` names an action, the guest runs the action AND the core still navigates. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates the three bindings with an empty target; HOME keeps its shipped links untouched.
+  routes, `pop` requests the declared root id from AS (the native fallback
+  pops one stack entry), and `@name` calls code — all declared on the same `RING` row.
+- **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `lk_nav_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
 - **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME calls it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
 - **Device-backed actions.** `as/device.ts` wraps the core's own verbs:
   `togglePlay` writes `lk_wasm_event`, `like` toggles the USER IMAGE LIKED bit
@@ -173,7 +176,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   event carries the SECTOR the finger was on; the core selects then activates in
   one gesture.
 - **Back is the back SECTOR, never a gesture (kestrel era).** Sector 0 sits
-  at 12 o'clock (clock-frame BAM16 angle 0) and resolves to KESTREL_LINK_POP
+  at 12 o'clock (clock-frame BAM16 angle 0) and resolves to LK_NAV_LINK_POP
   on every screen: a 13x3 SELECTION bar on the top bezel plus the `BACK HIGH`
   band hint for two seconds after arrival still mark it. In the retired C
   composition the hint rode the item band tangentially on the screen's free arc
@@ -276,7 +279,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 | concern | owner |
 |---|---|
-| ring sectors, per-screen wedges, links, screen stack (the navigation view) | `kestrel` (views.json + page rings → generated C; `kestrel_resolve`, `kestrel_stack_t`) |
+| ring sectors, per-screen wedges, links, screen stack (the navigation view) | `as/pages/*.ts` declarations → generated `as/nav.generated.ts` + `include/leafos/leafos_nav.h` / `src/nav.generated.c` (`lk_nav_resolve`, `lk_nav_stack_t`) |
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
@@ -396,12 +399,12 @@ lane. Two notes on what the retired gates forced:
   crate refuses `LK_REASON_EMPTY_CRATE` with the cursor and the selection byte
   untouched. This is the row that fails on the pre-fix bytes — it reports
   `a +1 detent did not land on the next LINEAR cell (want 3, got 0)`.
-- `kestrel-resolve` — every sector of the table resolves through
-  `kestrel_resolve` at its centre and near its boundaries, the back sector
+- `nav-resolve` — every sector of the table resolves through
+  `lk_nav_resolve` at its centre and near its boundaries, the back sector
   links to POP and the rest to their own screen id, PLAY's four wedges
   resolve their tap AND hold actions, and the medallion swallows. This is
   the proof leafos keeps no second angle table.
-- `kestrel-back` — BROWSE → PLAYING → back → BROWSE with the screen ids
+- `nav-back` — BROWSE → PLAYING → back → BROWSE with the screen ids
   reported, and pop at root is refused.
 
 Implemented as `tests/test_browse.c` (nine `--gate` entries, one CTest row
@@ -986,7 +989,7 @@ name, `pop`, or empty for a self-link (a hit with no navigation). `gestures`
 lists what the sector can bind (`tap`, `hold`, `motion`); Kestrel emits the
 same list as a C bitmask and an AS table. The sync tool converts degrees to
 clock units for the resolver, which reads
-`kestrel_page_ring_angles` / `kestrel_page_ring_links`. Ids and sector counts
+`lk_nav_page_ring_angles` / `lk_nav_page_ring_links`. Ids and sector counts
 are page-local (up to 12); the legacy global sector enum mirrors HOME only.
 HOME draws its arcs from those same rows, so picture and hit sectors cannot
 drift. It was TWO
@@ -1007,7 +1010,7 @@ kestrel's wedge band, BROWSE through the grid geometry, and any bezel through
 the ring (sector 0 is the back sector). LONGPRESS is the HOLD side of the
 same pointer on wedge screens only (PLAYING: fast-forward / like / rewind);
 elsewhere it only clears the hold clock and never navigates — back is the
-back sector (KESTREL_LINK_POP), never a gesture.
+back sector (LK_NAV_LINK_POP), never a gesture.
 
 **The `a = 1 / 2` legacy screen-step shortcut is GONE.** It collided with the
 sector indices — `a = 1` meant both "sector 1 (LIBRARY)" and "next screen" — so
@@ -1080,16 +1083,16 @@ an alternative is one static label plus a play-state indicator in the bezel.
 
 The user image (`docs/CATALOG.md` §14) put LIKED, eight playlists and 64 history
 sessions in a persisted image and said, in one line, **"Nothing draws"**. This
-section is the drawing: `KESTREL_SCREEN_PLAYLIST = 3` and
-`KESTREL_SCREEN_HISTORY = 4` were already screens in kestrel's table, so this is
+section is the drawing: `LK_NAV_SCREEN_PLAYLIST = 3` and
+`LK_NAV_SCREEN_HISTORY = 4` were already screens in the AS page declarations, so this is
 a face and an input rule per screen, not navigation. Back is still the 12 o'clock
-sector (`KESTREL_LINK_POP` → `lk_screen_back` → one pop), and there is **no local
+sector (`LK_NAV_LINK_POP` → `lk_screen_back` → one pop), and there is **no local
 sector table, no local stack and no local angle constant** in either module.
 
 **The rule both screens follow is BROWSE's, restated.** The SURFACE IS THE
 OPTIONS and the WHEEL IS THE CURSOR: a tap is absolute and activates the row
 under the finger; a wheel detent moves the cursor one row and never activates.
-That is why neither screen needs a gesture kestrel's table does not have — the
+That is why neither screen needs a gesture the AS page declarations does not have — the
 generated table gives PLAYLIST and HISTORY `hold = NONE` on all four wedges, and
 a HOLD verb invented here would be exactly the local gesture table the screen
 contract forbids.
@@ -1152,7 +1155,7 @@ really began at midnight UTC reads `1970-01-01 00:00` — a different string, wh
 is the pair `tests/test_screens_lists.c` (`history-newest-first`) asserts.
 
 **LIKED on PLAYING: ONE STORE (v0.16.1).** The bottom wedge's HOLD toggles one bit
-of the USER IMAGE's LIKED bitset (kestrel's table: `play.bottom: play_pause (hold
+of the USER IMAGE's LIKED bitset (the AS page declarations: `play.bottom: play_pause (hold
 like)`) at the record the catalog owner named, and the wedge *shows* what it did: a
 5x5 SELECTION pip in the bottom quadrant's outer corner, present for as long as
 THAT record is liked (`layers.c` `lk_playing_ctrl`, reading the same bit). That is

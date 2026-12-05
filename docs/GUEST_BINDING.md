@@ -1,27 +1,27 @@
-# The 26-door leafOS guest on this device
+# The 27-door leafOS guest on this device
 
 The default UI instantiates a GUEST beside a native leafOS core. The guest does
 not emit a frame for the host to replay: it calls doors into the caller's core.
 The pinned module is built from the clean committed leafOS tree
-`2b46d7d7cf3fbaef915f7f4e7c9b2b409ed5cab2` (untagged, one commit past
-`v0.29.0`) by leafOS's own `scripts/build-creative-guest.mjs`; its pin is
+`2513e9e68142f214e31b5812b0a05712792f5462` (untagged, past `v0.29.0`) by
+leafOS's own `scripts/build-creative-guest.mjs`; its pin is
 derived by that tree's `scripts/gen-guest-pin.mjs`. Nothing here hand-writes the
 module or its manifest.
 
 ## What the module imports
 
-`assets/creative/leafos-adopt.pin.json` names **26** function imports, and the
+`assets/creative/leafos-adopt.pin.json` names **27** function imports, and the
 host test reads WAMR's own import table to assert the same split:
 
 | module | count | what it is |
 | --- | --- | --- |
-| `leafos` | 23 | the 23 legacy sketch doors, bound to the caller's core by `lk_wasm_attach()` |
+| `leafos` | 24 | the 24 sketch doors, including `lk_wasm_screen_req`, bound to the caller's core by `lk_wasm_attach()` |
 | `albatross` | 3 | `alb_as_media_duration`, `alb_as_media_position`, `alb_as_toggle` |
 
 There is no third import module. The `leafos` table in
-`src/generated/leafos_symbols.c` stays at 81 doors (76 core + 5 host helpers);
+`src/generated/leafos_symbols.c` stays at 82 doors (77 core + 5 host helpers);
 the three Albatross doors are in their own generated table,
-`src/generated/albatross_symbols.c`, and do not move `LK_WASM_ABI` (65617).
+`src/generated/albatross_symbols.c`, and do not move `LK_WASM_ABI` (131154).
 `tools/check_generated.py --write` derives both tables and the C byte array from
 the pinned module; `tools/check_pins.py --write --only leafos` regenerates
 `third_party/PINS.json`.

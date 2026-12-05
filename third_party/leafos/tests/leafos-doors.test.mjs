@@ -9,7 +9,7 @@
 // The two facts below are generated from ONE table, tools/sketch-api.json:
 //
 //   abi           one i32: handshake version in the high half, the door COUNT
-//                 in the low half (76 core imports + 5 host helpers = 81).
+//                 in the low half (77 core imports + 5 host helpers = 82).
 //                 as/entry.ts exports abi(); the C side exports lk_wasm_abi().
 //                 A count that moves without the number moving is a guest
 //                 calling a verb the core does not have — refused at the bind
@@ -25,10 +25,10 @@
 //
 // The last row pins the façade BYTES. Adding the two keys must not move
 // as/sketch.generated.ts: the guest's handshake lives in as/entry.ts, and a
-// refusal is not a wrappable import. The hash below is the file the 76 imports
-// emitted before E2; when a door is legitimately added, the count, the abi, the
-// façade hash and the generator's pin all move in the SAME commit — that is the
-// tripwire, not a stale constant.
+// refusal is not a wrappable import. The hash below is the file the 77 imports
+// (screen_req added) emit; when a door is legitimately added, the count, the
+// abi, the façade hash and the generator's pin all move in the SAME commit —
+// that is the tripwire, not a stale constant.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -48,12 +48,12 @@ const entry = read('as', 'entry.ts');
 const facade = read('as', 'sketch.generated.ts');
 const cmake = read('CMakeLists.txt');
 
-const CORE_IMPORTS = 76;
+const CORE_IMPORTS = 77;
 const HOST_IMPORTS = 5;
 const DOORS = CORE_IMPORTS + HOST_IMPORTS;
 
-// The façade the door table emitted BEFORE the abi/refusedDoors keys existed.
-const FACADE_SHA256 = '98b625239cdc93e0e3e4dd2002291790698b32c5422c809782f68e02440802e4';
+// The façade the 77-door table emits, including the new screen_req wrapper.
+const FACADE_SHA256 = '13c463f99c3cd4c7aed123cbdd3d964dd3f19fef4373bdd58fba91172d7a4c34';
 
 // The refusal list, restated here so a name quietly REMOVED from the table is
 // red too: the list is a claim about the seam, not a cache of it.
@@ -82,7 +82,7 @@ const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []
 const doorExports = [...api.imports.map((e) => e.export), ...api.hostImports.map((e) => e.export)];
 const facadeNames = [...api.imports.map((e) => e.as), ...api.hostImports.map((e) => e.as)];
 
-test('doors: 76 core imports + 5 host helpers, split the way the guest ranks them', () => {
+test('doors: 77 core imports + 5 host helpers, split the way the guest ranks them', () => {
   assert.equal(api.imports.length, CORE_IMPORTS,
     `the table publishes ${api.imports.length} core import(s); the shipped guest surface is ${CORE_IMPORTS}`);
   assert.equal(api.hostImports.length, HOST_IMPORTS,
@@ -91,8 +91,8 @@ test('doors: 76 core imports + 5 host helpers, split the way the guest ranks the
 
   const kinds = {};
   for (const entry of api.imports) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
-  assert.deepEqual(kinds, { scalar: 69, color: 1, blob: 6 },
-    'the kind split is the guest surface: 69 scalar, 1 colour, 6 blob doors');
+  assert.deepEqual(kinds, { scalar: 70, color: 1, blob: 6 },
+    'the kind split is the guest surface: 70 scalar, 1 colour, 6 blob doors');
 });
 
 test('doors: no export name and no façade name is used twice, and none is a bind door', () => {
@@ -167,19 +167,20 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
     `gen-sketch-bindings --check refused the table:\n${run.stdout ?? ''}${run.stderr ?? ''}`);
 });
 
-/* THE SHIPPED GUEST'S IMPORT SET IS NOW 26, not 23: the PLAYING page reads the
- * two Albatross time doors and binds its ring tap to the control door.
+/* THE SHIPPED GUEST'S IMPORT SET IS NOW 27, not 26: the AS router ships the
+ * screen_req door alongside the PLAYING page's two Albatross time doors and
+ * its ring tap's control door.
  * `albatross` is deliberately a SEPARATE import
- * module and is not folded into the legacy `leafos` façade/ABI: the 81-door
+ * module and is not folded into the legacy `leafos` façade/ABI: the 82-door
  * table is a handshake with a freestanding core, while these three doors need
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
- * older guest) instead of pretending the core's 81-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 23;
+ * older guest) instead of pretending the core's 82-door surface grew. */
+const SHIPPED_LEAFOS_IMPORTS = 24;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 23 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 24 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
@@ -189,7 +190,7 @@ test('shipped guest: 23 leafos doors + 3 albatross doors, in their own module', 
   assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
     'the pinned guest set and the compiled module must agree on the count');
   assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
-    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface stays at 23 doors');
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 24 doors with screen_req');
   assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
     ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
       'albatross.alb_as_toggle'],

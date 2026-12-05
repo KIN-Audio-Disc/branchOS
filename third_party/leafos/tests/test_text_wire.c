@@ -387,7 +387,7 @@ static void gate_ops(void) {
   /* (3) THE FRAME IS A COHERENT KDP FRAME with a valid CRC. */
   CHECK(ops[n - 1].op == 0x00u, "the last op is END_FRAME");
   CHECK(crc_ok(frame, len), "the CRC is the CRC of the frame's own body");
-  CHECK(rd_u8(frame + 0) == 4u, "the header carries the current version");
+  CHECK(rd_u8(frame + 0) == GFX_WIRE_VERSION, "the header carries the pinned wire version");
   CHECK(rd_u8(frame + 2) == 0u && rd_u8(frame + 3) == 1u,
         "the header names chunk 0 of 1");
 
@@ -758,8 +758,8 @@ static void gate_face(void) {
     CHECK(count_op(o1, n1, GFX_OP_TEXT_RUN) == 2 && count_op(o2, n2, GFX_OP_TEXT_RUN) == 2,
           "two upright runs in each segment (%d and %d)",
           count_op(o1, n1, GFX_OP_TEXT_RUN), count_op(o2, n2, GFX_OP_TEXT_RUN));
-    CHECK(rd_u8(seg1 + 0) == 4u && rd_u8(seg2 + 0) == 4u,
-          "both carry the current wire version");
+    CHECK(rd_u8(seg1 + 0) == GFX_WIRE_VERSION && rd_u8(seg2 + 0) == GFX_WIRE_VERSION,
+          "both carry the pinned wire version");
     CHECK(rd_u8(seg1 + 1) != rd_u8(seg2 + 1),
           "and two DIFFERENT segments, not one read twice (frame_seq %u vs %u)",
           (unsigned)rd_u8(seg1 + 1), (unsigned)rd_u8(seg2 + 1));

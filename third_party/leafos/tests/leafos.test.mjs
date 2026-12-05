@@ -165,7 +165,7 @@ const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map
 // [116,120] — save_roundtrip and polar_roundtrip do not move again, which is
 // the confinement check that the hero lives in the centre composition only.
 // KESTREL CUT (six sectors, BROWSE grid, no LIBRARY): HOME's ring is read from
-// kestrel_sector_angles (not a leafos copy), the refused back-sector tap carries
+// lk_nav_sector_angles (not a leafos copy), the refused back-sector tap carries
 // a visible refusal line (tap_toggle), and to_library lands on the BROWSE grid
 // (52 px tiles, cursor accented). nowplay/save_roundtrip/cd_hover/cd_spin/
 // polar_roundtrip do not move — the cut is confined to HOME + BROWSE.
@@ -551,7 +551,7 @@ test('wasm wheel: one absolute turn is 96 grid steps and 96 detent edges', () =>
 // selection is SET from the distance to the index, never accumulated beside
 // it).
 // The shipped HOME ring is SIX sectors since the kestrel cut (back, browse,
-// play, playlist, history, settings — kestrel_sector_angles, 60 degrees each).
+// play, playlist, history, settings — lk_nav_sector_angles, 60 degrees each).
 // It was TWO (PLAY/LIBRARY, v0.12.0); the grid replaced the crate ring and the
 // table replaced the count macro. An out-of-range select is the documented
 // refusal, which is why the scramble below covers every legal index instead.

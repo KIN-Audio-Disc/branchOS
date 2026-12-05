@@ -1,6 +1,7 @@
 /* test_sprite_blit.c — gate `sprite-blit-leafos-parity`.
  *
- * Claim (ops/ops.json `sprite`, 0xC9): the wire op is ONE integer RGB444 blit
+ * Claim (ops/ops.json GFX_OP_IMAGE, the row that absorbed the retired sprite):
+ * the wire op is ONE integer RGB444 blit
  * whose pixels are byte-for-byte what leafOS's three direct c_point loops paint
  * — the fused-Q16 inverse rotation (medallion.c lk_radial_blit_medallion), the
  * 1:1 destination-Bayer tile (image.c lk_image_draw) and the mirrored,

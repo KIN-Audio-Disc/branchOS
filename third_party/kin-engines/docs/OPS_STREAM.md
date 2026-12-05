@@ -561,8 +561,10 @@ before emitting, rather than discovering it as a counted skip.
   glyph-atlas resource are implemented (§5.1), so a face arrives as a resource
   and `text` resolves it; there is no MSDF sampler and no second glyph
   rasteriser in the engine, and the atlas is one-bit cells at a fixed size.
-  There is also no *producer* for such an atlas yet (`sepia` is spec-only), so
-  in practice `text` still draws the built-in 6×8 face.
+  The host-side producer now lives in `sepia/` (baker plus integer runtime),
+  but the engine still owns no MSDF sampler: leafOS consumes Sepia and emits
+  coverage through the wire's `coverage_blit` (0xC8), so `text` here still
+  draws the built-in 6×8 face.
 * **No image decoder; one integer scaler.** `blit` draws a committed
   RGB565/RGB565A/RGB444 LOD at 1:1; jpeg/png payloads are stored and refused
   by name, and a wire box that differs from the LOD's own box is refused there.

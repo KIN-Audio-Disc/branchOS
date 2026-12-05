@@ -83,8 +83,8 @@ OPS_INC = REPO_ROOT / "src" / "kdp_protocol_table.inc"
 PLAYER_API = REPO_ROOT / "platform" / "wasm" / "player_api.h"
 PLAYER_API_ADDENDUM = REPO_ROOT / "platform" / "wasm" / "player_api.local.inc"
 VECTORS = (
-    REPO_ROOT / "tests" / "vectors" / "kdp_v4_core.hex",
-    REPO_ROOT / "tests" / "vectors" / "kdp_v4_scene.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v5_core.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v5_scene.hex",
 )
 # The pinned creative GUEST module is template-owned INPUT, not a build output.
 # Its pin JSON records the bytes, hash and exports; the generated C array below
@@ -92,8 +92,8 @@ VECTORS = (
 CREATIVE_DIR = REPO_ROOT / "assets" / "creative"
 
 VECTOR_SOURCES = {
-    VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v4_core.hex",
-    VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v4_scene.hex",
+    VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v5_core.hex",
+    VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v5_scene.hex",
 }
 
 # The pin declares the same boundary in kdp/ops/generated/ops_wire.h

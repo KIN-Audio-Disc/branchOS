@@ -72,6 +72,22 @@ const REQUIRED_EXPORTS = [
   "nw_meter_reset",
   "nw_correlation",
   "nw_levels",
+  "nw_transport_init",
+  "nw_transport_load",
+  "nw_transport_play",
+  "nw_transport_pause",
+  "nw_transport_stop",
+  "nw_transport_tick",
+  "nw_transport_seek",
+  "nw_transport_report_duration",
+  "nw_transport_unavailable",
+  "nw_transport_status",
+  "nw_transport_has_track",
+  "nw_transport_release_id",
+  "nw_transport_track_no",
+  "nw_transport_position_ms",
+  "nw_transport_duration_ms",
+  "nw_transport_error",
 ];
 
 /* Host reference harness: same calls, same chunking, raw F32 out. */
@@ -294,5 +310,90 @@ describe("noctilio.wasm parity (Stage A)", () => {
     assert.equal(ex.nw_is_initialised(), 0, "shut down cleanly");
 
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("Albatross nw_transport_* exports follow the six-state table", async () => {
+    /* Fresh instance: the transport is one module-level state value, and no
+     * audio engine init is needed to exercise it. The sample-exact test above
+     * is untouched; this one only checks the int32 transport surface. */
+    assert.ok(fs.existsSync(WASM_BIN), `${WASM_BIN} not found — run: node scripts/build-noctilio-wasm.mjs`);
+    const wasmModule = new WebAssembly.Module(fs.readFileSync(WASM_BIN));
+    assert.equal(WebAssembly.Module.imports(wasmModule).length, 0, "transport module must be import-free");
+    const ex = (await WebAssembly.instantiate(wasmModule)).exports;
+    for (const name of REQUIRED_EXPORTS) assert.ok(ex[name], `missing export: ${name}`);
+
+    const IDLE = 0, LOADING = 1, PLAYING = 2, PAUSED = 3, ENDED = 4, UNAVAILABLE = 5;
+    const OK = 0, PARAM = 2; /* NOCTILIO_OK / NOCTILIO_ERR_PARAM */
+
+    assert.equal(ex.nw_transport_init(), OK, "nw_transport_init");
+    assert.equal(ex.nw_transport_status(), IDLE, "starts idle");
+    assert.equal(ex.nw_transport_has_track(), 0, "idle has no track");
+    assert.equal(ex.nw_transport_duration_ms(), -1, "idle duration is unknown");
+    assert.equal(ex.nw_transport_error(), 0, "idle has no refusal code");
+
+    /* loading -> play, with the canonical (release_id, track_no) key. */
+    assert.equal(ex.nw_transport_load(42, 3, 100), OK, "nw_transport_load");
+    assert.equal(ex.nw_transport_status(), LOADING, "loaded track is loading");
+    assert.equal(ex.nw_transport_has_track(), 1, "loaded track is present");
+    assert.equal(ex.nw_transport_release_id(), 42, "release_id readback");
+    assert.equal(ex.nw_transport_track_no(), 3, "track_no readback");
+    assert.equal(ex.nw_transport_position_ms(), 0, "load resets position");
+    assert.equal(ex.nw_transport_duration_ms(), 100, "duration readback");
+    assert.equal(ex.nw_transport_play(), OK, "nw_transport_play from loading");
+    assert.equal(ex.nw_transport_status(), PLAYING, "loading -> playing");
+    assert.equal(ex.nw_transport_position_ms(), 0, "play does not advance");
+
+    /* playing -> pause, and a tick while paused is inert. */
+    assert.equal(ex.nw_transport_tick(60), OK, "nw_transport_tick");
+    assert.equal(ex.nw_transport_position_ms(), 60, "tick advances");
+    assert.equal(ex.nw_transport_pause(), OK, "nw_transport_pause");
+    assert.equal(ex.nw_transport_status(), PAUSED, "playing -> paused");
+    assert.equal(ex.nw_transport_tick(10), OK, "tick in paused");
+    assert.equal(ex.nw_transport_position_ms(), 60, "paused tick is a no-op");
+    assert.equal(ex.nw_transport_play(), OK, "resume from paused");
+    assert.equal(ex.nw_transport_status(), PLAYING, "paused -> playing");
+
+    /* Nonsense args answer PARAM and leave the one state value untouched. */
+    assert.equal(ex.nw_transport_tick(-1), PARAM, "negative tick refused");
+    assert.equal(ex.nw_transport_seek(-1), PARAM, "negative seek refused");
+    assert.equal(ex.nw_transport_load(42, 0, 100), PARAM, "track_no 0 refused");
+    assert.equal(ex.nw_transport_load(42, 65536, 100), PARAM, "track_no overflow refused");
+    assert.equal(ex.nw_transport_report_duration(-2), PARAM, "duration < -1 refused");
+    assert.equal(ex.nw_transport_unavailable(65536), PARAM, "error overflow refused");
+    assert.equal(ex.nw_transport_status(), PLAYING, "nonsense args did not change status");
+    assert.equal(ex.nw_transport_position_ms(), 60, "nonsense args did not move");
+    assert.equal(ex.nw_transport_duration_ms(), 100, "nonsense args did not change duration");
+    assert.equal(ex.nw_transport_error(), 0, "nonsense args did not set a refusal code");
+
+    /* Tick exactly to the end; ended ticks are inert, ended play restarts. */
+    assert.equal(ex.nw_transport_tick(40), OK, "tick to duration");
+    assert.equal(ex.nw_transport_status(), ENDED, "tick reaches ended");
+    assert.equal(ex.nw_transport_position_ms(), 100, "ends exactly at duration");
+    assert.equal(ex.nw_transport_tick(1), OK, "tick in ended");
+    assert.equal(ex.nw_transport_position_ms(), 100, "ended tick is a no-op");
+    assert.equal(ex.nw_transport_play(), OK, "play from ended");
+    assert.equal(ex.nw_transport_status(), PLAYING, "ended -> playing");
+    assert.equal(ex.nw_transport_position_ms(), 0, "ended play restarts at 0");
+
+    assert.equal(ex.nw_transport_report_duration(-1), OK, "duration -1 is unknown");
+    assert.equal(ex.nw_transport_duration_ms(), -1, "unknown duration readback");
+    assert.equal(ex.nw_transport_report_duration(100), OK, "duration is reportable again");
+    assert.equal(ex.nw_transport_duration_ms(), 100, "duration restored");
+
+    /* UNAVAILABLE ignores play/pause/tick/seek; stop still clears it. */
+    assert.equal(ex.nw_transport_unavailable(7), OK, "nw_transport_unavailable");
+    assert.equal(ex.nw_transport_status(), UNAVAILABLE, "transport is unavailable");
+    assert.equal(ex.nw_transport_error(), 7, "refusal code readback");
+    assert.equal(ex.nw_transport_play(), OK, "play while unavailable");
+    assert.equal(ex.nw_transport_pause(), OK, "pause while unavailable");
+    assert.equal(ex.nw_transport_tick(10), OK, "tick while unavailable");
+    assert.equal(ex.nw_transport_seek(10), OK, "seek while unavailable");
+    assert.equal(ex.nw_transport_status(), UNAVAILABLE, "unavailable ignores all four verbs");
+    assert.equal(ex.nw_transport_position_ms(), 0, "unavailable position unchanged");
+    assert.equal(ex.nw_transport_stop(), OK, "nw_transport_stop");
+    assert.equal(ex.nw_transport_status(), IDLE, "stop clears to idle");
+    assert.equal(ex.nw_transport_has_track(), 0, "stop clears the track");
+    assert.equal(ex.nw_transport_error(), 0, "stop clears the refusal code");
+    assert.equal(ex.nw_transport_duration_ms(), -1, "stop restores unknown duration");
   });
 });

@@ -97,6 +97,9 @@ noc_test(test_crossfade_curves "core")
 # P1.5: re-initialisation — shutdown/init cycles, and init-on-inited.
 noc_test(test_reinit     "core")
 
+# Albatross: the golden transport transition table, ported from KIN Connect.
+noc_test(test_transport  "core")
+
 # P1.3: end-to-end render coverage at 192 kHz (+ spectro at 96/192 kHz).
 noc_test(test_render_192k "core")
 

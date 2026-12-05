@@ -4,12 +4,14 @@
 // tick. This test builds a FRESH wasm module in a temp dir, runs the same log,
 // and asserts every line is byte-for-byte the same: screen, nav depth, record
 // fields, tick index and an FNV-1a computed locally over the framebuffer bytes.
-// The hash is not read from either core's hash export — a shared hash routine
-// could not prove the frames agree.
+// The five state_core nav fields (ids 16..20: nav_screen, nav_zone,
+// nav_angle_bam16, nav_seq, nav_radius) are read from the emitted TLV in both
+// cores, so a byte that differs in one lane fails the line. The hash is not read from
+// either core's hash export — a shared hash routine could not prove frames.
 //
 // Open surface gap: no wasm export reads nav depth (lk_wasm_nav_event has
 // fields 0..8 only). The wasm depth here is reconstructed from the public
-// screen readback and kestrel's declared push/pop rule; the native line reads
+// screen readback and the generated nav view's declared push/pop rule; the native line reads
 // lk_nav_depth itself. A stack divergence that changed the screen is caught;
 // a readback of wasm's private depth byte is not available without a new
 // export, which this test's contract does not allow.
@@ -28,7 +30,7 @@ const ci = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 const HOME = 0;
 
 // lk_evtype (include/leafos/leafos_core_events.h) and the generated HOME ring
-// sector angle (third_party/kin-engines/kestrel/views/generated/views.h).
+// sector angle (generated sector angles in the C compatibility view).
 const EV = { NONE: 0, ROTATE: 1, TAP: 2, LONGPRESS: 3 };
 const SECTOR_PLAY = 21845;
 const RING_RADIUS = 130;
@@ -44,9 +46,37 @@ const LOG = [
   [EV.TAP, 0, RING_RADIUS, 0]
 ];
 
-const LINE = /^PARITY tick=(\d+) screen=(-?\d+) depth=(-?\d+) seq=(\d+) kind=(\d+) sector=(\d+) action=(\d+) zone=(\d+) target=(\d+) angle=(\d+) steps=(-?\d+) rectick=(\d+) hash=([0-9a-f]{16})$/;
+const LINE = /^PARITY tick=(\d+) screen=(-?\d+) depth=(-?\d+) seq=(\d+) kind=(\d+) sector=(\d+) action=(\d+) zone=(\d+) target=(\d+) angle=(\d+) steps=(-?\d+) rectick=(\d+) st_screen=(\d+) st_zone=(\d+) st_angle=(\d+) st_seq=(\d+) st_radius=(\d+) hash=([0-9a-f]{16})$/;
 const KEYS = ['tick', 'screen', 'depth', 'seq', 'kind', 'sector', 'action',
-  'zone', 'target', 'angle', 'steps', 'rectick'];
+  'zone', 'target', 'angle', 'steps', 'rectick', 'st_screen', 'st_zone',
+  'st_angle', 'st_seq', 'st_radius'];
+
+/* The core lane is [0xCD, len, id, width, value...]; ids 16..20 are the five
+ * nav facts. A missing id is a named -1 refusal, never a zero that could pass. */
+function stateNavFields(wasm) {
+  const ptr = wasm.lk_wasm_state_ptr() >>> 0;
+  const len = wasm.lk_wasm_state_len() | 0;
+  const bytes = new Uint8Array(wasm.memory.buffer, ptr, len);
+  const out = { st_screen: -1, st_zone: -1, st_angle: -1, st_seq: -1, st_radius: -1 };
+  const wanted = { 16: 'st_screen', 17: 'st_zone', 18: 'st_angle',
+    19: 'st_seq', 20: 'st_radius' };
+  if (len < 2 || bytes[0] !== 0xcd) return out;
+  const end = 2 + bytes[1];
+  let at = 2;
+  while (at + 2 <= end) {
+    const id = bytes[at];
+    const width = bytes[at + 1];
+    if (at + 2 + width > end) break;
+    const key = wanted[id];
+    if (key) {
+      let v = 0;
+      for (let i = 0; i < width && i < 4; i++) v += bytes[at + 2 + i] * 2 ** (8 * i);
+      out[key] = v;
+    }
+    at += 2 + width;
+  }
+  return out;
+}
 
 function parseNative(out) {
   const lines = [];
@@ -133,6 +163,7 @@ test('native and wasm agree on every tick of the scripted parity log', (t) => {
       angle: wasm.lk_wasm_nav_event(6),
       steps: wasm.lk_wasm_nav_event(7),
       rectick: wasm.lk_wasm_nav_event(8),
+      ...stateNavFields(wasm),
       hash: fnv1a(new Uint8Array(wasm.memory.buffer, frameOff, frameLen))
     };
     observed.push(row);

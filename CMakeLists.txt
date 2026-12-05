@@ -469,6 +469,9 @@ add_executable(ap510dl_template
     # asset_store is the audio side of the same boot path: storage_boot() in
     # src/main.c binds it, verifies the manifest and resolves one asset, which
     # is what keeps the family in the image (config/image-symbols.json).
+    src/arachnid_sink.c
+    src/arachnid_sink_rtt.c
+    third_party/kin-engines/arachnid/src/log.c
     src/asset_store.c
     src/catalog_mount.c
     src/cmsis_nn_result.c
@@ -610,7 +613,10 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
-target_include_directories(ap510dl_template PRIVATE src)
+target_include_directories(ap510dl_template PRIVATE
+    src
+    third_party/kin-engines/arachnid/include
+)
 
 target_link_libraries(ap510dl_template PRIVATE
     ap510_littlefs

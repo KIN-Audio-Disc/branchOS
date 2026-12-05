@@ -110,29 +110,28 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="0c791454cca5a4d1817cba8618c049686ccf7c9c",
+        commit="2513e9e68142f214e31b5812b0a05712792f5462",
         tag=None,
         vendored="third_party/leafos",
         tag_note=(
-            "Untagged committed tree two commits past v0.29.0: this ships the "
-            "PLAYING page's 26-door guest (23 leafos doors plus three albatross "
-            "doors) and the frozen AS-wire golden coverage row. The core door "
-            "table and ABI are unchanged from v0.29.0."
+            "Untagged committed tree past v0.29.0: the 26-door guest, the AS "
+            "router with no kestrel hop, and nav_input/nav_radius records on "
+            "the KDP v5 surface. This is the tree that consumes the kin-engines "
+            "pin below without expecting a kestrel submodule."
         ),
     ),
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="f6af4006bce0ff6eebac7a2ad899161b1cc4b1b4",
+        commit="4ebe6f9d5ef605bec9d64893c2b4b5e92aebdc43",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "Untagged identity commit, 31 commits past dev-2026-11-27-16: this "
-            "is the commit leafos v0.28.3 pins as its own kin-engines "
-            "submodule, so it is the only commit both trees agree on. It "
-            "moves the KDP wire to version 4 (45 ops, the six duplicate "
-            "opcodes retired, TLV state_core/state_host records) and is the "
-            "first commit whose kestrel views export KESTREL_PAGE_COUNT."
+            "Untagged identity commit whose generated v5 op mirror agrees with "
+            "ops.json, and which completes the arachnid logging gates (fixed "
+            "16-byte records, bounded single-consumer ring, enabled and "
+            "disabled host targets). The template's RTT sink consumes "
+            "arachnid_ring_t; the sink syntax stays here."
         ),
     ),
     Pin(

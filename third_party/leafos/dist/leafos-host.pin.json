@@ -21,7 +21,7 @@
 	"state": {
 		"lane": "opcode u8, payload length u8, then the record (id u8, width u8, value[width])",
 		"core": {
-			"op": 201,
+			"op": 205,
 			"fields": [
 				{
 					"name": "screen",
@@ -112,6 +112,36 @@
 					"id": 15,
 					"type": "u8",
 					"width": 1
+				},
+				{
+					"name": "nav_screen",
+					"id": 16,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "nav_zone",
+					"id": 17,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "nav_angle_bam16",
+					"id": 18,
+					"type": "u16",
+					"width": 2
+				},
+				{
+					"name": "nav_seq",
+					"id": 19,
+					"type": "u16",
+					"width": 2
+				},
+				{
+					"name": "nav_radius",
+					"id": 20,
+					"type": "u16",
+					"width": 2
 				}
 			]
 		},

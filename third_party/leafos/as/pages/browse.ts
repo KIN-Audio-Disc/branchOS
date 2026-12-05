@@ -11,7 +11,7 @@ import { World } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
-import { RingSector } from "./ring";
+import { RingSector, PageDecl, WedgeDecl } from "./ring";
 
 const TILES: i32 = 6;
 
@@ -26,6 +26,17 @@ export const RING: RingSector[] = [
   { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
   { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
+];
+
+/* Page identity and the four spoke wedges. Angles are clock units
+ * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
+ * are the authority for as/nav.generated.ts and the generated C view. */
+export const PAGE: PageDecl = { id: 1, screen: "browse", module: "browse", medallion: false };
+export const WEDGES: WedgeDecl[] = [
+  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
+  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none" },
+  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none" },
+  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none" },
 ];
 
 

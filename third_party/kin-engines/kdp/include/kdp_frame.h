@@ -1,4 +1,4 @@
-/* kdp_frame.h — the KDP v3 frame writer, decoder and dialect refusals.
+/* kdp_frame.h — the KDP v5 frame writer, decoder and dialect refusals.
  *
  * KDP v0.0.1 owns the op table (ops/ops.json) and the framing; gyrfalcon owns
  * every pixel verb. This header is protocol only: a decoder calls back with
@@ -6,7 +6,7 @@
  *
  * Wire (docs/KDP_V0.0.1_ADR.md):
  *
- *   header := u8 version(2), u8 frame_seq, u8 chunk_index, u8 chunk_count,
+ *   header := u8 version(5), u8 frame_seq, u8 chunk_index, u8 chunk_count,
  *             u8 flags, u8 reserved(0)          -- 6 bytes, outside the CRC
  *   op     := u8 opcode, payload fields in table order, blob when declared
  *   ext    := u8 opcode(0xC0+), u8 n, payload[n]  -- only when flags bit 0 set
@@ -87,11 +87,19 @@ typedef enum {
   KDP_FRAME_EXT_LENGTH_MISMATCH,
   KDP_FRAME_EXT_UNVALIDATABLE,
   KDP_FRAME_EXT_TOO_LONG,
-  KDP_FRAME_CHUNKED_UNSUPPORTED
+  KDP_FRAME_CHUNKED_UNSUPPORTED,
+  KDP_FRAME_RETIRED_OPCODE
 } kdp_frame_status;
 
 /* Stable refusal names, for logs and for named-refusal gates. */
 const char *kdp_frame_status_name(kdp_frame_status status);
+
+/* The seven retired ids are RESERVED, not unallocated: both the writer and the
+ * decoder name them instead of treating them as unknown extension skips or as
+ * fresh opcodes. Both tables come from wire.retired in ops/ops.json, through
+ * the generated GFX_RETIRED_OPS rows. */
+const char *kdp_retired_opcode_name(uint8_t opcode);
+const char *kdp_retired_opcode_replacement(uint8_t opcode);
 
 /* CRC-16/CCITT-FALSE. Freestanding, byte-wise, table-free. */
 uint16_t kdp_crc16(const uint8_t *bytes, size_t count);
@@ -122,13 +130,15 @@ kdp_frame_status kdp_frame_begin(kdp_frame_writer *writer, uint8_t *buf,
 kdp_frame_status kdp_frame_set_chunk(kdp_frame_writer *writer,
                                      uint8_t chunk_index, uint8_t chunk_count);
 
-/* Append one KNOWN op. `payload` is the table's field bytes (without the
+/* Append one KNOWN op. A retired id is refused by name: it is reserved, not
+ * an unallocated number a producer may claim. `payload` is the table's field
+ * bytes (without the
  * opcode and without an extension length). The length byte, when the dialect
  * needs one, comes from the generated layout row in ops/generated/ops_layout.inc;
  * a caller cannot supply it. The payload size is checked against that row, so
  * a field-order drift cannot produce a frame the decoder misreads.
  *
- * A RECORD op (state_core 0xC9, state_host 0xCB) is the one row whose payload
+ * A RECORD op (state_core 0xCD, state_host 0xCB) is the one row whose payload
  * size is not a constant: its bytes are a TLV record, its extent is the record
  * itself, and that extent is what the extension length byte carries. Build the
  * bytes with the generated walk (gfx_record_begin_state_core +
@@ -141,8 +151,9 @@ kdp_frame_status kdp_frame_append(kdp_frame_writer *writer, uint8_t opcode,
 
 /* Append an op absent from the table under the extension dialect. This is the
  * only API that takes an explicit wire length: there is no generated length
- * to use for an opcode the table does not declare. Known opcodes are refused
- * here so no caller can bypass the table-derived length. */
+ * to use for an opcode the table does not declare. Known opcodes AND reserved
+ * retired ids are refused here so no caller can bypass the table-derived
+ * length or emit a frame the v5 decoder must refuse by name. */
 kdp_frame_status kdp_frame_append_unknown_ext(kdp_frame_writer *writer,
                                               uint8_t opcode,
                                               const uint8_t *payload,
@@ -187,7 +198,7 @@ const char *kdp_frame_flag_blind(const uint8_t *frame, size_t len);
 
 /* Table-derived payload size for one op, from the generated layout row.
  * Returns SIZE_MAX for an unknown opcode or a truncated variable payload.
- * A RECORD op (state_core 0xC9, state_host 0xCB) has no length field inside
+ * A RECORD op (state_core 0xCD, state_host 0xCB) has no length field inside
  * its payload, so pass its extent in `available`: the answer is that extent
  * when the bytes are a whole (id, width, value[width]) walk and SIZE_MAX when
  * they are not. */

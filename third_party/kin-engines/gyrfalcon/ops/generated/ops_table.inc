@@ -45,7 +45,7 @@
 #define GFX_OP_COVERAGE_BLIT         0xC8U
 #define GFX_OP_IMAGE                 0xCAU
 #define GFX_OP_TEXT_RUN              0xCCU
-#define GFX_OP_STATE_CORE            0xC9U
+#define GFX_OP_STATE_CORE            0xCDU
 #define GFX_OP_STATE_HOST            0xCBU
 
 /* GFX_OP_ROW(name, ident, opcode, kind, wasm, sig, engine)
@@ -92,7 +92,7 @@ GFX_OP_ROW(point_rgba, GFX_OP_POINT_RGBA, 0xC7U, draw, NULL, NULL, "c_point")
 GFX_OP_ROW(coverage_blit, GFX_OP_COVERAGE_BLIT, 0xC8U, draw, NULL, NULL, "c_blit_a8")
 GFX_OP_ROW(image, GFX_OP_IMAGE, 0xCAU, draw, NULL, NULL, "gfx_res_draw_image_scaled")
 GFX_OP_ROW(text_run, GFX_OP_TEXT_RUN, 0xCCU, draw, NULL, NULL, NULL)
-GFX_OP_ROW(state_core, GFX_OP_STATE_CORE, 0xC9U, state, NULL, NULL, NULL)
+GFX_OP_ROW(state_core, GFX_OP_STATE_CORE, 0xCDU, state, NULL, NULL, NULL)
 GFX_OP_ROW(state_host, GFX_OP_STATE_HOST, 0xCBU, state, NULL, NULL, NULL)
 GFX_OP_ROW(log_i32, GFX_OP_LOG_I32, 0xFFU, debug, "log_i32", "(i)", NULL)
 
@@ -299,6 +299,11 @@ GFX_RECORD_ROW(state_core, 12U, "pack_status", u8, 1U, 0U)
 GFX_RECORD_ROW(state_core, 13U, "pack_count", u16, 2U, 0U)
 GFX_RECORD_ROW(state_core, 14U, "cover_id", u16, 2U, 0U)
 GFX_RECORD_ROW(state_core, 15U, "reason", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 16U, "nav_screen", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 17U, "nav_zone", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 18U, "nav_angle_bam16", u16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 19U, "nav_seq", u16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 20U, "nav_radius", u16, 2U, 0U)
 GFX_RECORD_ROW(state_host, 64U, "fg", u32, 4U, 0U)
 GFX_RECORD_ROW(state_host, 65U, "bg", u32, 4U, 0U)
 GFX_RECORD_ROW(state_host, 66U, "accent", u32, 4U, 0U)

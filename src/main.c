@@ -4,6 +4,7 @@
 
 #include "am_bsp.h"
 #include "am_mcu_apollo.h"
+#include "arachnid_sink.h"
 #include "arm_nn_types.h"
 #include "asset_store.h"
 #include "catalog_mount.h"
@@ -54,6 +55,12 @@ extern volatile uint32_t g_ui32RssOpmodeReqStatus;
  * the mount on any refusal, so no reader can reach a record through it.
  */
 static kin_storage_boot_t g_boot;
+
+/* Arachnid logging: the ring is filled by producers; the sink drains it to
+ * RTT channel 0 beside the printf boot lines. Host tests use the same sink
+ * with an injected write callback. */
+static arachnid_ring_t g_arachnid_ring;
+static arachnid_sink_t g_arachnid_sink;
 
 static void storage_boot(void) {
     const char *medium = "none";
@@ -228,6 +235,8 @@ int main(void) {
     //
     debug_init();
 
+    arachnid_sink_init_rtt(&g_arachnid_sink, &g_arachnid_ring);
+
     nsx_core_config_t cfg = {
         .api = &nsx_core_V1_0_0,
     };
@@ -240,6 +249,7 @@ int main(void) {
     printf("\r\n[INFO] Apollo510D Lite creative firmware platform\r\n");
     printf("[INFO] heliaCORE/ns-cmsis-nn %u.%u.%u\r\n", (unsigned int)NS_CMSIS_NN_VERSION_MAJOR,
            (unsigned int)NS_CMSIS_NN_VERSION_MINOR, (unsigned int)NS_CMSIS_NN_VERSION_PATCH);
+    arachnid_sink_boot(&g_arachnid_sink);
 
     if (!cmsis_nn_smoke_test()) {
         printf("[ERROR] CMSIS-NN smoke test: FAIL\r\n");
