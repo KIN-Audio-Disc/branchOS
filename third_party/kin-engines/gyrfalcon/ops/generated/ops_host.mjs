@@ -42,6 +42,7 @@ export const OPS = [
   {"name": "input_desc", "opcode": 192, "kind": "input", "wasm": null, "sig": null, "wire": ["u8 encoders", "u8 buttons", "u8 flags", "u16 encoder_resolution"]},
   {"name": "input_state", "opcode": 193, "kind": "input", "wasm": null, "sig": null, "wire": ["u8 enc", "i16 position", "u8 pressed_mask", "u8 last_btn_seq"]},
   {"name": "palette_set", "opcode": 196, "kind": "state", "wasm": null, "sig": null, "wire": ["u8 r0", "u8 g0", "u8 b0", "u8 r1", "u8 g1", "u8 b1", "u8 r2", "u8 g2", "u8 b2"]},
+  {"name": "stroke_style", "opcode": 206, "kind": "state", "wasm": null, "sig": null, "wire": ["u8 cap", "u8 join", "u8 blend"]},
   {"name": "line_rgba", "opcode": 197, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x0", "i16 y0", "i16 x1", "i16 y1", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "rect_outline_rgba", "opcode": 198, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u16 w", "u16 h", "u8 t", "u8 r", "u8 g", "u8 b", "u8 a"]},
   {"name": "point_rgba", "opcode": 199, "kind": "draw", "wasm": null, "sig": null, "wire": ["i16 x", "i16 y", "u8 r", "u8 g", "u8 b", "u8 a"]},

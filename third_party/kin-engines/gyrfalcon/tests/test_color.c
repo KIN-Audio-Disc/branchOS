@@ -53,7 +53,7 @@ static int g_failures = 0;
 /* Added with the ported mono verbs (appended after the six originals). */
 #define GOLDEN_LINES 0x227920c1a217b7d8ULL
 #define GOLDEN_OUTLINE 0xe5b6d3b97e20d591ULL
-#define GOLDEN_RINGS 0x0e08e380cc1341ccULL
+#define GOLDEN_RINGS 0x34a69bf528a809bcULL /* coverage AA: hole-free rings */
 #define GOLDEN_POINTS 0x08f65c17fc04cc0aULL
 #define GOLDEN_PATTERN 0x547d66bf089176f6ULL
 
@@ -183,6 +183,100 @@ static int tc_painted_connected(const lk_ccanvas *c, int sx, int sy) {
     }
   }
   return reached == total;
+}
+
+/* The solid core of the stroke band is the pixel-centre annulus
+ * [r-t+1, r-1]: at least one pixel in from both edges, so subpixel coverage
+ * there is 255 and every such pixel MUST be inked. These two diagnostics
+ * separate a hole in that core from the old one-pixel black notch (a core
+ * hole whose four orthogonal neighbours are all inked). */
+static int tc_ring_core_holes(const lk_ccanvas *c, int cx, int cy, int r,
+                              int t, int *core) {
+  int lo = r - t + 1, hi = r - 1;
+  int holes = 0;
+  if (core != 0)
+    *core = 0;
+  if (lo > hi)
+    return 0;
+  for (int dy = -hi; dy <= hi; dy++) {
+    for (int dx = -hi; dx <= hi; dx++) {
+      int64_t d2 = (int64_t)dx * dx + (int64_t)dy * dy;
+      int x, y;
+      if (d2 < (int64_t)lo * lo || d2 > (int64_t)hi * hi)
+        continue;
+      x = cx + dx;
+      y = cy + dy;
+      if (x < 0 || y < 0 || x >= LK_COLOR_W || y >= LK_COLOR_H)
+        continue;
+      if (core != 0)
+        (*core)++;
+      if (tc_red(c, x, y) == 0)
+        holes++;
+    }
+  }
+  return holes;
+}
+
+static int tc_ring_core_notches(const lk_ccanvas *c, int cx, int cy, int r,
+                                int t) {
+  int lo = r - t + 1, hi = r - 1;
+  int notches = 0;
+  if (lo > hi)
+    return 0;
+  for (int dy = -hi; dy <= hi; dy++) {
+    for (int dx = -hi; dx <= hi; dx++) {
+      int64_t d2 = (int64_t)dx * dx + (int64_t)dy * dy;
+      int x, y, full = 1;
+      if (d2 < (int64_t)lo * lo || d2 > (int64_t)hi * hi)
+        continue;
+      x = cx + dx;
+      y = cy + dy;
+      if (x < 1 || y < 1 || x >= LK_COLOR_W - 1 || y >= LK_COLOR_H - 1)
+        continue;
+      if (tc_red(c, x, y) != 0)
+        continue;
+      /* The shipped symptom is a pixel with all four ORTHOGONAL neighbours
+       * inked (and usually 7 of 8); requiring all eight would miss it. */
+      if (tc_red(c, x - 1, y) == 0 || tc_red(c, x + 1, y) == 0 ||
+          tc_red(c, x, y - 1) == 0 || tc_red(c, x, y + 1) == 0)
+        full = 0;
+      if (full)
+        notches++;
+    }
+  }
+  return notches;
+}
+
+/* Distinct-pixel oracle for the degenerate zero-length arc: march the same
+ * integer radii along the BAM16 ray, count each rounded pixel once, and apply
+ * the canvas/aperture gates the single writer applies. The ray vector is
+ * built from the committed table with convex Q8 weights, not from the ring
+ * implementation's helper. */
+static int tc_ray_expect(int cx, int cy, int r, int t, int ang) {
+  int base = ang & ~0xFF;
+  int w = ang & 0xFF;
+  int32_t s0, c0, s1, c1;
+  int32_t s, co;
+  int64_t last_x = -1, last_y = -1;
+  int n = 0;
+  lk_bam_sincos(base, &s0, &c0);
+  lk_bam_sincos(base + 0x100, &s1, &c1);
+  s = (int32_t)(((long)(256 - w) * s0 + (long)w * s1) >> 8);
+  co = (int32_t)(((long)(256 - w) * c0 + (long)w * c1) >> 8);
+  for (int rr = r; rr > 0 && rr > r - t; rr--) {
+    int64_t px = (int64_t)cx + (((int64_t)rr * co + 32768) >> 16);
+    int64_t py = (int64_t)cy + (((int64_t)rr * s + 32768) >> 16);
+    if (px == last_x && py == last_y)
+      continue;
+    last_x = px;
+    last_y = py;
+    if (px < 0 || py < 0 || px >= LK_COLOR_W || py >= LK_COLOR_H)
+      continue;
+    if (!lk_color_visible((int)px, (int)py))
+      continue;
+    n++;
+  }
+  return n;
 }
 
 int main(void) {
@@ -624,13 +718,34 @@ int main(void) {
       tc_reset(&c);
       c_ring(&c, 120, 120, 50, 3, lk_cpaint_solid(white));
       thick = tc_painted(&c);
-      CHECK(tc_red(&c, 169, 120) == 255 && tc_red(&c, 167, 120) == 0,
-            "ring thickness walks inward from r");
+      CHECK(tc_red(&c, 169, 120) == 255 && tc_red(&c, 166, 120) == 0,
+            "ring thickness covers the whole inward band [r-t, r]");
       CHECK(tc_red(&c, 120, 120) == 0,
             "a thick ring still never paints the centre");
       CHECK(thick > thin && thick < 4 * thin,
             "thickness 3 inks more than thickness 1, in the expected direction");
     }
+    /* The shipped defect: r=116,t=3 (the HOME ring) left 32 one-pixel black
+     * notches in the solid core. Coverage AA must leave none, at another
+     * radius/thickness too. The core is [r-t+1, r-1], a full pixel clear of
+     * both edges, so every one of its pixels has coverage 255. */
+    tc_reset(&c);
+    c_ring(&c, 120, 120, 116, 3, lk_cpaint_solid(white));
+    {
+      int core = 0;
+      int holes = tc_ring_core_holes(&c, 120, 120, 116, 3, &core);
+      printf("RINGCHECK r=116 t=3 core=%d holes=%d notches=%d\n", core,
+             holes, tc_ring_core_notches(&c, 120, 120, 116, 3));
+      CHECK(core > 700, "the r=116 core gate actually covers the ring");
+      CHECK(holes == 0, "no unpainted pixel in the r=116,t=3 solid core");
+      CHECK(tc_ring_core_notches(&c, 120, 120, 116, 3) == 0,
+            "no one-pixel black notch in the r=116,t=3 ring");
+    }
+    tc_reset(&c);
+    c_ring(&c, 120, 120, 90, 5, lk_cpaint_solid(white));
+    CHECK(tc_ring_core_holes(&c, 120, 120, 90, 5, 0) == 0,
+          "no unpainted pixel in the r=90,t=5 solid core");
+
     /* A full ring's coincident start/end spoke must composite ONCE: mono's
      * 1-bit path could not see it, but at alpha < 255 a re-emitted spoke would
      * leave a blemish at 3 o'clock (128 vs 192 over black). */
@@ -653,11 +768,11 @@ int main(void) {
     c_disc(&c, 120, 120, 50, lk_cpaint_solid(red));
     c_ring(&c, 120, 120, 50, 1, lk_cpaint_solid(white));
     {
-      lk_rgba rim = c_get(&c, 170, 120), inside = c_get(&c, 169, 120);
+      lk_rgba rim = c_get(&c, 170, 120), inside = c_get(&c, 168, 120);
       CHECK(rim.r == 255 && rim.g == 255 && rim.b == 255,
             "the ring lands on the c_disc(r) rim pixel (no gap between them)");
       CHECK(inside.r == 255 && inside.g == 0,
-            "the pixel inside the rim keeps the disc fill");
+            "the pixel a full pixel inside the band keeps the disc fill");
     }
 
     /* ---- c_arc: the sweep covers both endpoints and nothing outside ---- */
@@ -671,6 +786,72 @@ int main(void) {
     c_arc(&c, 120, 120, 40, 1, 0, 0, lk_cpaint_solid(white));
     CHECK(c.touched_pixels == 1 && tc_red(&c, 160, 120) == 255,
           "a zero-length sweep emits exactly one spoke");
+
+    /* The one-ray path still has layers: at 45 degrees, radii 40 and 39
+     * round to the SAME pixel. A semi-transparent ray must plot that pixel
+     * once (128), not twice (192). The t=1 gate above cannot see this. */
+    tc_reset(&c);
+    c_arc(&c, 120, 120, 40, 3, 8192, 8192,
+          lk_cpaint_solid((lk_rgba){255, 255, 255, 128}));
+    {
+      int wrong = 0;
+      int expect = tc_ray_expect(120, 120, 40, 3, 8192);
+      CHECK(expect == 2, "radii 40 and 39 share one rounded pixel at 45 degrees");
+      for (int y = 0; y < LK_COLOR_H; y++) {
+        for (int x = 0; x < LK_COLOR_W; x++) {
+          int v = tc_red(&c, x, y);
+          if (v != 0 && v != 128)
+            wrong++;
+        }
+      }
+      CHECK(wrong == 0 && c.touched_pixels == tc_painted(&c) &&
+                c.touched_pixels == expect,
+            "a zero-length multi-layer half-alpha ray never double-composites");
+    }
+
+    /* A sweep past half a turn is the union of the two endpoint half-planes:
+     * the 0 -> 270 degree arc covers 0/90/180 and ends at 270, but nothing
+     * in the excluded 270..360 wedge (probed at 315 degrees). */
+    tc_reset(&c);
+    c_arc(&c, 120, 120, 40, 1, 0, 3 * LK_TURN / 4, lk_cpaint_solid(white));
+    CHECK(tc_red(&c, 160, 120) != 0 && tc_red(&c, 120, 160) != 0 &&
+              tc_red(&c, 80, 120) != 0 && tc_red(&c, 120, 80) != 0 &&
+              tc_red(&c, 148, 92) == 0,
+          "a 270-degree arc covers the union sector, not the short wedge");
+
+    /* Coverage AA visits each pixel once. The old radial-spoke path could
+     * hit the same pixel twice and darken a semi-transparent stroke (128 ->
+     * 192). On black, one accepted plot of alpha 128 is exactly 128, and
+     * touched_pixels must equal the number of inked pixels. */
+    {
+      lk_cpaint half = lk_cpaint_solid((lk_rgba){255, 255, 255, 128});
+      int wrong;
+      tc_reset(&c);
+      c_ring(&c, 120, 120, 50, 3, half);
+      wrong = 0;
+      for (int y = 0; y < LK_COLOR_H; y++) {
+        for (int x = 0; x < LK_COLOR_W; x++) {
+          int v = tc_red(&c, x, y);
+          if (v != 0 && v != 128)
+            wrong++;
+        }
+      }
+      CHECK(wrong == 0 && c.touched_pixels == tc_painted(&c),
+            "a semi-transparent ring never double-composites a pixel");
+
+      tc_reset(&c);
+      c_arc(&c, 120, 120, 40, 2, 0, LK_TURN / 4, half);
+      wrong = 0;
+      for (int y = 0; y < LK_COLOR_H; y++) {
+        for (int x = 0; x < LK_COLOR_W; x++) {
+          int v = tc_red(&c, x, y);
+          if (v != 0 && v != 128)
+            wrong++;
+        }
+      }
+      CHECK(wrong == 0 && c.touched_pixels == tc_painted(&c),
+            "a semi-transparent arc never double-composites a pixel");
+    }
 
     /* ---- clip: a ring cannot paint outside its clip rect ---- */
     tc_reset(&c);
@@ -987,19 +1168,18 @@ int main(void) {
     tc_reset(&c);
     c_ring(&c, 120, 120, 50, 1, solid);
     {
-      int step = LK_TURN / (8 * 50); /* 163 */
-      int spokes = (LK_TURN + step - 1) / step;
-      CHECK(c.touched_pixels == spokes,
-            "op gate: r=50 ring touches one sample per spoke");
+      /* The annulus walk accepts every band pixel (480 at r=50) and each
+       * accepted pixel is one c_plot, so touched == distinct ink. */
+      CHECK(c.touched_pixels == 480 && c.touched_pixels == tc_painted(&c),
+            "op gate: r=50 ring touches one pixel per accepted band pixel");
     }
     CHECK(c.gfx_ops == 1, "op gate: c_ring is one call");
     tc_reset(&c);
     c_arc(&c, 120, 120, 40, 2, 0, LK_TURN / 4, solid);
     {
-      int step = LK_TURN / (8 * 40); /* 204 */
-      int spokes = (LK_TURN / 4 + step - 1) / step + 1; /* + the endpoint */
-      CHECK(c.touched_pixels == spokes * 2,
-            "op gate: quarter arc touches thickness samples per spoke");
+      /* Quarter turn, t=2: 152 accepted pixels, each plotted exactly once. */
+      CHECK(c.touched_pixels == 152 && c.touched_pixels == tc_painted(&c),
+            "op gate: quarter arc touches one pixel per accepted band pixel");
     }
     CHECK(c.gfx_ops == 1, "op gate: c_arc is one call");
 

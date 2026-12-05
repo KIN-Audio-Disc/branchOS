@@ -242,6 +242,18 @@ typedef struct {
 #define LK_BLEND_DESTINATION_OUT 16
 #define LK_BLEND_MAX LK_BLEND_DESTINATION_OUT
 
+/* Stroke caps and joins carried by stroke_style (0xCE). Closed rings and arcs
+ * have no endpoints, so these are pen state and push/pop scope today; an open
+ * stroked path that consumes them must cite these constants, not new numbers. */
+#define LK_CAP_BUTT 0
+#define LK_CAP_ROUND 1
+#define LK_CAP_SQUARE 2
+#define LK_CAP_MAX LK_CAP_SQUARE
+#define LK_JOIN_MITER 0
+#define LK_JOIN_ROUND 1
+#define LK_JOIN_BEVEL 2
+#define LK_JOIN_MAX LK_JOIN_BEVEL
+
 typedef enum {
   LK_CSOLID = 0,
   LK_CTEXEL = 1,
@@ -347,6 +359,10 @@ typedef struct {
   uint8_t fill_on;        /* 1 = the fill colour is live */
   uint8_t stroke_on;      /* 1 = the stroke colour/weight are live */
   uint8_t stroke_weight;  /* whole pixels; 0 draws nothing */
+  uint8_t stroke_cap;     /* LK_CAP_* from stroke_style; 0 = BUTT default */
+  uint8_t stroke_join;    /* LK_JOIN_* from stroke_style; 0 = MITER default */
+  uint8_t stroke_blend;   /* 0 = inherit canvas blend; otherwise the four
+                           * supported per-stroke LK_BLEND_* selectors */
   uint8_t alpha;          /* 0..255, applied to BOTH fill and stroke
                            * (DEFAULT 255 = opaque). Written by the wire's
                            * pen_alpha op (80) / c_pen_set_alpha; read by
@@ -536,6 +552,19 @@ int c_pen_set_rgb888(lk_ccanvas *c, int which, int r, int g, int b);
  * is a plain lk_pen field, c_state_push/c_state_pop carry it with the rest of
  * the pen — see lk_pen and lk_cstate. */
 void c_pen_set_alpha(lk_ccanvas *c, int alpha);
+
+/* Stroke style from the wire's stroke_style (0xCE). cap/join are validated
+ * against LK_CAP_MAX/LK_JOIN_MAX; blend 0 means INHERIT the canvas mode, and
+ * otherwise only SRC_OVER, LIGHTER (ADD), MULTIPLY and SCREEN are accepted.
+ * An invalid field refuses the whole op: no partial style is written. The
+ * mode is applied to stroke pixels only; fills keep the canvas blend.
+ * Returns 1 on success, 0 on refusal (the executor names the refusal). */
+int c_pen_set_style(lk_ccanvas *c, int cap, int join, int blend);
+int lk_stroke_blend_supported(int blend);
+int c_pen_stroke_cap(const lk_ccanvas *c);
+int c_pen_stroke_join(const lk_ccanvas *c);
+int c_pen_stroke_blend(const lk_ccanvas *c);
+
 
 /* Pen reads (the draw side). A NULL canvas reads as "no ink": fill disabled,
  * stroke disabled, both colours 0, weight 0. */
@@ -998,16 +1027,22 @@ void c_round_rect(lk_ccanvas *c, int x, int y, int w, int h, int r,
  *                   (dx²*ry² + dy²*rx² <= rx²*ry², in 64 bits), which reduces
  *                   to the disc predicate term for term at rx == ry, so it
  *                   cannot grow a second circle rule.
- *   `c_ring` / `c_arc` — a radius-r sample sits at the pixel whose centre is
- *                   round(r*cos), round(r*sin) from (cx, cy), with sin/cos
- *                   taken from `lk_bam_sincos` and interpolated between its
- *                   table entries (prims_ring.c explains why). The outermost
- *                   sample of a radius-r ring therefore lies on, or at most
- *                   one pixel outside, the c_disc(r) rim: a disc of radius r
- *                   plus a ring of radius r read as a clean rim — the ring
- *                   hugs the fill and never gapes. Thickness walks INWARD
- *                   (r, r-1, ... r-t+1) and rr <= 0 is never plotted, so a
- *                   ring can never paint its centre, however thick it is.
+ *   `c_ring` / `c_arc` — the stroke is the continuous band [r-t, r] in
+ *                   pixel-centre distance, not a stack of t rounded spokes.
+ *                   Every centre in that band has Q8 coverage 255; a
+ *                   half-pixel ramp outside each edge is dithered against
+ *                   the Bayer cell at the destination pixel. The outer edge
+ *                   therefore still lands on the c_disc(r) rim, so a disc
+ *                   of radius r plus a ring of radius r read as a clean rim.
+ *                   ri = max(0, r-t) is the inner edge and (cx, cy) is never
+ *                   plotted, so a ring can never paint its centre, however
+ *                   thick it is. Partial arcs clip the same coverage by the
+ *                   Q8 cross-product distance to the two BAM16 endpoint
+ *                   rays (sin/cos from `lk_bam_sincos`, interpolated between
+ *                   table entries); a full ring skips that term. Coverage is
+ *                   folded into the one ordered-dither decision — c_plot is
+ *                   called with full pen ink or not called at all, never with
+ *                   partial alpha, so the frame writer cannot dither twice.
  *
  * Radii are pixels; `r <= 0`, `t <= 0`, a radius past the disc ceiling, or a
  * TEXEL paint (c_blit's private path) draws nothing. Every sample goes through
@@ -1028,22 +1063,25 @@ void c_rect_outline(lk_ccanvas *c, int x, int y, int w, int h, int t,
                     lk_cpaint p);
 
 /* Full-circle outline of thickness `t` at radius `r` (see the conventions
- * above). Gap-free by construction: the angular step is LK_TURN/(8r), so two
- * neighbouring samples are at most ~0.8 px apart at ANY radius, and the test
- * gate floods 8-adjacency over the painted set to prove the circle is one
- * connected blob. A semi-transparent ring composites overlapping radial
- * samples more than once (an opaque ring is exact): thickness is a radial
- * stack, not an alpha mask. */
+ * above). The row-bounded annulus walk covers the whole band, so the ink set
+ * is hole-free and 8-connected at every radius; the gate floods 8-adjacency
+ * over the painted set AND checks every solid-core pixel is inked. Each pixel
+ * is visited once, so even a semi-transparent ring never composites the same
+ * pixel twice. */
 void c_ring(lk_ccanvas *c, int cx, int cy, int r, int t, lk_cpaint p);
 
 /* Partial ring: sweeps from `ang0_bam` to `ang1_bam` in the direction of
  * increasing BAM16 angle (0 = +x/3 o'clock, +16384 = +y/6 o'clock on the
  * y-down screen), thickness `t`, radius `r`. The sweep length is
  * (ang1 - ang0) mod LK_TURN, so a full turn is NOT expressible here — use
- * `c_ring`, which is exactly the full sweep. ang1 == ang0 emits exactly one
- * radial spoke. Otherwise the far endpoint is always emitted, so a sweep lands
- * exactly on ang1; it is emitted once (never twice at the same pixel), which
- * matters at alpha < 255. */
+ * `c_ring`, which is exactly the full sweep. The far endpoint is a BAM16 RAY,
+ * not one nearest pixel: the sweep ends exactly at ang1 in angle, and any
+ * pixel within half a pixel of that ray AND inside the radial band is covered.
+ * Independently rounding the endpoint to a pixel can place it more than half
+ * a pixel outside the band, so that pixel is deliberately NOT inked (see
+ * DISPLAY.md §8.1). Every accepted pixel is plotted once, which matters at
+ * alpha < 255; ang1 == ang0 emits exactly one ray, de-duplicated where two
+ * radii round to the same pixel. */
 void c_arc(lk_ccanvas *c, int cx, int cy, int r, int t, int ang0_bam,
            int ang1_bam, lk_cpaint p);
 

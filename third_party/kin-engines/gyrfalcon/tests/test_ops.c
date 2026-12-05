@@ -860,6 +860,7 @@ static void test_classification(void) {
         {"curve", GFX_OP_CURVE},
         {"pen_alpha", GFX_OP_PEN_ALPHA},
         {"pen_rgb888", GFX_OP_PEN_RGB888},
+        {"stroke_style", GFX_OP_STROKE_STYLE},
         {"res_declare", GFX_OP_RES_DECLARE},
         {"res_chunk", GFX_OP_RES_CHUNK},
         {"res_commit", GFX_OP_RES_COMMIT},
@@ -878,14 +879,14 @@ static void test_classification(void) {
     const size_t named = sizeof(k_supported) / sizeof(k_supported[0]);
     size_t j;
 
-    CHECK(supported == 40,
-          "exactly forty opcodes are drawable: the v3 forty-two, minus text, "
+    CHECK(supported == 41,
+          "exactly forty-one opcodes are drawable: the v3 forty-two, minus text, "
           "blit, text_styled, pen_rect and pen_disc (retired into text_run, "
           "image, text_run, fill_rect and circle), plus text_run itself, which "
           "stopped being a reserved union row and became the one text op, plus "
           "the two state-record ops (GFX_OP_STATE_CORE, GFX_OP_STATE_HOST), "
-          "which are supported and "
-          "consume their record with no pixel written");
+          "which are supported and consume their record with no pixel "
+          "written, plus stroke_style (0xCE), supported pen state");
     CHECK(named == (size_t)supported,
           "the census names exactly as many opcodes as the table marks "
           "supported - a name missing or a retired name left behind is red");
@@ -987,14 +988,15 @@ static void test_resource_wire_is_frozen(void) {
    * = 42. `blit`'s 11-byte row is gone, so it is no longer pinned below; its
    * job at the LOD's own box is `image`'s, and gfx_op_layout_find can no
    * longer find any retired id. */
-  CHECK(gfx_op_layout_count() == 44,
-        "the table has 44 wire rows: the 39 rows 001614e generated, plus "
+  CHECK(gfx_op_layout_count() == 45,
+        "the table has 45 wire rows: the 39 rows 001614e generated, plus "
         "text_angle, text_styled, palette_set, line_rgba, "
         "rect_outline_rgba, point_rgba, coverage_blit, "
         "image, text_run and the two input rows, MINUS sprite "
         "(wire v3 folded it into image) and MINUS the six rows wire v4 "
         "retired into survivors, PLUS the two additive state-record rows "
-        "state_core (GFX_OP_STATE_CORE in wire v5) and state_host");
+        "state_core (GFX_OP_STATE_CORE in wire v5), state_host and "
+        "stroke_style (0xCE)");
   CHECK(gfx_op_layout_find(GFX_RETIRED_OP_BLIT) == NULL &&
             gfx_op_layout_find(GFX_RETIRED_OP_TEXT) == NULL,
         "and the two retired core opcodes are rows the table no longer has: "
@@ -1215,12 +1217,13 @@ static void test_text_run_is_the_one_text_op(void) {
               row->opcode == (uint8_t)GFX_OP_POINT_RGBA ||
               row->opcode == (uint8_t)GFX_OP_COVERAGE_BLIT ||
               row->opcode == (uint8_t)GFX_OP_IMAGE ||
+              row->opcode == (uint8_t)GFX_OP_STROKE_STYLE ||
               row->opcode == (uint8_t)GFX_OP_STATE_CORE ||
               row->opcode == (uint8_t)GFX_OP_STATE_HOST,
           "the only opcodes above font_face are the extension ops the table "
           "names: input_desc, input_state, text_run, palette_set, the four "
-          "native RGB888 ops, image (which carries sprite's angle field) and "
-          "the two state-record ops");
+          "native RGB888 ops, stroke_style, image (which carries sprite's "
+          "angle field) and the two state-record ops");
   }
 }
 

@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * 4ebe6f9d5ef605bec9d64893c2b4b5e92aebdc43 (third_party/PINS.json), and from nothing
+ * c068f086c4b2416a2cf8bf542d0e6a05094d065e (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: 4ebe6f9d5ef6 - 44 wire ops.
+ * Pin: c068f086c4b2 - 45 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -104,6 +104,7 @@ typedef enum {
     KDP_OP_INPUT_DESC = 0xC0,     /* u8 encoders, u8 buttons, u8 flags, u16 encoder_resolution */
     KDP_OP_INPUT_STATE = 0xC1,    /* u8 enc, i16 position, u8 pressed_mask, u8 last_btn_seq */
     KDP_OP_PALETTE_SET = 0xC4,    /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
+    KDP_OP_STROKE_STYLE = 0xCE,   /* u8 cap, u8 join, u8 blend */
     KDP_OP_LINE_RGBA = 0xC5,      /* i16 x0, i16 y0, i16 x1, i16 y1, u8 r, u8 g, u8 b, u8 a */
     KDP_OP_RECT_OUTLINE_RGBA = 0xC6, /* i16 x, i16 y, u16 w, u16 h, u8 t, u8 r, u8 g, u8 b, u8 a */
     KDP_OP_POINT_RGBA = 0xC7,     /* i16 x, i16 y, u8 r, u8 g, u8 b, u8 a */
@@ -160,6 +161,7 @@ typedef enum {
 #define KDP_OP_INPUT_DESC_PAYLOAD 5U
 #define KDP_OP_INPUT_STATE_PAYLOAD 5U
 #define KDP_OP_PALETTE_SET_PAYLOAD 9U
+#define KDP_OP_STROKE_STYLE_PAYLOAD 3U
 #define KDP_OP_LINE_RGBA_PAYLOAD 12U
 #define KDP_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
 #define KDP_OP_POINT_RGBA_PAYLOAD 8U
@@ -295,6 +297,9 @@ typedef enum {
 #define KDP_OP_PALETTE_SET_R2_OFF 6U
 #define KDP_OP_PALETTE_SET_G2_OFF 7U
 #define KDP_OP_PALETTE_SET_B2_OFF 8U
+#define KDP_OP_STROKE_STYLE_CAP_OFF 0U
+#define KDP_OP_STROKE_STYLE_JOIN_OFF 1U
+#define KDP_OP_STROKE_STYLE_BLEND_OFF 2U
 #define KDP_OP_LINE_RGBA_X0_OFF 0U
 #define KDP_OP_LINE_RGBA_Y0_OFF 2U
 #define KDP_OP_LINE_RGBA_X1_OFF 4U
@@ -900,6 +905,8 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "input_state";
     case KDP_OP_PALETTE_SET:
         return "palette_set";
+    case KDP_OP_STROKE_STYLE:
+        return "stroke_style";
     case KDP_OP_LINE_RGBA:
         return "line_rgba";
     case KDP_OP_RECT_OUTLINE_RGBA:
@@ -1095,6 +1102,7 @@ static inline bool kdp_extension_is_known(uint8_t opcode) {
     case KDP_OP_INPUT_DESC:
     case KDP_OP_INPUT_STATE:
     case KDP_OP_PALETTE_SET:
+    case KDP_OP_STROKE_STYLE:
     case KDP_OP_LINE_RGBA:
     case KDP_OP_RECT_OUTLINE_RGBA:
     case KDP_OP_POINT_RGBA:
@@ -1126,6 +1134,9 @@ static inline bool kdp_extension_table_length(uint8_t opcode,
         return true;
     case KDP_OP_PALETTE_SET: /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
         *out_length = 9U;
+        return true;
+    case KDP_OP_STROKE_STYLE: /* u8 cap, u8 join, u8 blend */
+        *out_length = 3U;
         return true;
     case KDP_OP_LINE_RGBA: /* i16 x0, i16 y0, i16 x1, i16 y1, u8 r, u8 g, u8 b, u8 a */
         *out_length = 12U;

@@ -39,6 +39,7 @@
 #define GFX_OP_INPUT_DESC            0xC0U
 #define GFX_OP_INPUT_STATE           0xC1U
 #define GFX_OP_PALETTE_SET           0xC4U
+#define GFX_OP_STROKE_STYLE          0xCEU
 #define GFX_OP_LINE_RGBA             0xC5U
 #define GFX_OP_RECT_OUTLINE_RGBA     0xC6U
 #define GFX_OP_POINT_RGBA            0xC7U
@@ -86,6 +87,7 @@ GFX_OP_ROW(font_face, GFX_OP_FONT_FACE, 0x84U, resource, NULL, NULL, NULL)
 GFX_OP_ROW(input_desc, GFX_OP_INPUT_DESC, 0xC0U, input, NULL, NULL, NULL)
 GFX_OP_ROW(input_state, GFX_OP_INPUT_STATE, 0xC1U, input, NULL, NULL, NULL)
 GFX_OP_ROW(palette_set, GFX_OP_PALETTE_SET, 0xC4U, state, NULL, NULL, NULL)
+GFX_OP_ROW(stroke_style, GFX_OP_STROKE_STYLE, 0xCEU, state, NULL, NULL, NULL)
 GFX_OP_ROW(line_rgba, GFX_OP_LINE_RGBA, 0xC5U, draw, NULL, NULL, "c_line")
 GFX_OP_ROW(rect_outline_rgba, GFX_OP_RECT_OUTLINE_RGBA, 0xC6U, draw, NULL, NULL, "c_rect_outline")
 GFX_OP_ROW(point_rgba, GFX_OP_POINT_RGBA, 0xC7U, draw, NULL, NULL, "c_point")
@@ -224,6 +226,9 @@ GFX_FIELD_ROW(palette_set, u8, b1, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, r2, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, g2, 1U, 0U)
 GFX_FIELD_ROW(palette_set, u8, b2, 1U, 0U)
+GFX_FIELD_ROW(stroke_style, u8, cap, 1U, 0U)
+GFX_FIELD_ROW(stroke_style, u8, join, 1U, 0U)
+GFX_FIELD_ROW(stroke_style, u8, blend, 1U, 0U)
 GFX_FIELD_ROW(line_rgba, i16, x0, 2U, 1U)
 GFX_FIELD_ROW(line_rgba, i16, y0, 2U, 1U)
 GFX_FIELD_ROW(line_rgba, i16, x1, 2U, 1U)

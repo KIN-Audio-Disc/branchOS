@@ -825,6 +825,18 @@
       "doc": "Three RGB888 palette slots in ONE state op: nine bytes, no consumer token names and no alpha field - the executor stores each slot as an lk_rgba with alpha 255. Slots 0/1/2 are generic indices consumed by `text_styled` (0xC3); this op writes no pixel, and it is frame-scoped like the rest of the executor's state. It is a NEW opcode rather than an extra field on any frozen draw op, and it carries 8-bit channels rather than an RGB565 word because a 565 round trip changes tokens a host chose at 8 bits (see `pen_rgb888`). A client is free to map its own roles onto the three slots; the wire names positions, not roles."
     },
     {
+      "name": "stroke_style",
+      "range": "extension",
+      "opcode": 206,
+      "kind": "state",
+      "wire": [
+        "u8 cap",
+        "u8 join",
+        "u8 blend"
+      ],
+      "doc": "ADDITIVE in wire v5 at 0xCE: a fixed three-byte pen-state op. cap is 0 BUTT, 1 ROUND, 2 SQUARE; join is 0 MITER, 1 ROUND, 2 BEVEL. Both are stored in lk_pen and scoped by push/pop; no current stroked primitive is an open polyline, so they do not yet change pixels - claiming otherwise would be a lie. blend is a PER-STROKE compositing selector: 0 INHERIT the canvas blend_mode (the default and the no-op), 1 SRC_OVER, 14 LIGHTER (p5 ADD), 3 MULTIPLY, 4 SCREEN. It affects ONLY stroke pixels (ring/arc); fills keep the canvas mode. Other canvas modes are refused by name rather than silently applied. A fixed payload is safe because this is a NEW opcode, not a byte appended to a frozen stroke/fill row. No dash: open-path dashing needs a geometry authority this table does not yet carry."
+    },
+    {
       "name": "line_rgba",
       "range": "extension",
       "opcode": 197,

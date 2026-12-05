@@ -63,6 +63,7 @@ int gfx_emit_input_state(gfx_op_writer *writer, uint8_t enc, int16_t position, u
                          uint8_t last_btn_seq);
 int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2,
                          uint8_t b2);
+int gfx_emit_stroke_style(gfx_op_writer *writer, uint8_t cap, uint8_t join, uint8_t blend);
 int gfx_emit_line_rgba(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t r, uint8_t g, uint8_t b,
                        uint8_t a);
 int gfx_emit_rect_outline_rgba(gfx_op_writer *writer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t t, uint8_t r, uint8_t g, uint8_t b,

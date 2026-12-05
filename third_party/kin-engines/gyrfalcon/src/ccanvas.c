@@ -654,6 +654,11 @@ void c_init(lk_ccanvas *c, uint8_t *work, uint8_t *fb, int w, int h) {
   c->pen.stroke_g = 0U;
   c->pen.stroke_b = 0U;
   c->pen.stroke_weight = 0U;
+  c->pen.stroke_cap = (uint8_t)LK_CAP_BUTT;
+  c->pen.stroke_join = (uint8_t)LK_JOIN_MITER;
+  /* 0 = INHERIT the canvas blend; a frame with no stroke_style therefore
+   * draws byte-identically to one from before this state existed. */
+  c->pen.stroke_blend = 0U;
   c->pen.stroke_on = 0U;
   c->pen.alpha = 255U;
   /* The transform starts at the IDENTITY, and that is what makes a frame that

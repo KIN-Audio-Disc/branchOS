@@ -102,6 +102,36 @@ void c_pen_no_stroke(lk_ccanvas *c) {
   c->pen.stroke_on = 0U;
 }
 
+int lk_stroke_blend_supported(int blend) {
+  return blend == 0 || blend == LK_BLEND_SRC_OVER ||
+         blend == LK_BLEND_LIGHTER || blend == LK_BLEND_MULTIPLY ||
+         blend == LK_BLEND_SCREEN;
+}
+
+int c_pen_set_style(lk_ccanvas *c, int cap, int join, int blend) {
+  if (c == 0 || cap < 0 || cap > LK_CAP_MAX || join < 0 ||
+      join > LK_JOIN_MAX || !lk_stroke_blend_supported(blend))
+    return 0;
+  /* All-or-nothing: an invalid selector never leaves a half-applied style,
+   * and a rejected op is counted and named by the caller. */
+  c->pen.stroke_cap = (uint8_t)cap;
+  c->pen.stroke_join = (uint8_t)join;
+  c->pen.stroke_blend = (uint8_t)blend;
+  return 1;
+}
+
+int c_pen_stroke_cap(const lk_ccanvas *c) {
+  return c == 0 ? 0 : (int)c->pen.stroke_cap;
+}
+
+int c_pen_stroke_join(const lk_ccanvas *c) {
+  return c == 0 ? 0 : (int)c->pen.stroke_join;
+}
+
+int c_pen_stroke_blend(const lk_ccanvas *c) {
+  return c == 0 ? 0 : (int)c->pen.stroke_blend;
+}
+
 /* The 8-bit colour write (wire opcode 83). `which` is the wire's u8 IS the
  * engine constant (LK_PEN_INK_FILL / LK_PEN_INK_STROKE, gyrfalcon_color.h), so
  * the decode is one field and no mapping table — a second table is a second

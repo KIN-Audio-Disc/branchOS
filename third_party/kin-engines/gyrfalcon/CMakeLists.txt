@@ -258,6 +258,10 @@ else()
     # gyrfalcon_color.h c_rect / c_disc.
     gyrfalcon_gate(gyrfalcon-pen-draw-tests test_pen_draw.c
                    pen-draw-rect-and-disc)
+    # stroke_style (0xCE): fixed payload validation, the four approved
+    # per-stroke blends, fill isolation, no-op default, and push/pop scope.
+    gyrfalcon_gate(gyrfalcon-stroke-style-tests test_stroke_style.c
+                   stroke-style-state)
 
     # The pen's 8-BIT COLOUR (wire opcode 83) — the gate is a ROUND-TRIP
     # PROPERTY over the whole registry palette, not a byte-identity: for every

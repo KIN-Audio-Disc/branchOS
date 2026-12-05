@@ -7,31 +7,32 @@
  *     r = 0..8 is 1, 5, 13, 29, 49, 81, 113, 149, 197 pixels."
  *     gyrfalcon/include/gyrfalcon_color.h repeats it as the lattice authority.
  *
- *  2. docs/DISPLAY.md §8.1 — "Measured thickness-1 ring pixels versus ideal
- *     circumference at r = 3, 8, 62 are 20/18.8, 48/50.3, 397/389.6 (ratio
- *     0.95–1.06: an 8-connected circle)." Those numbers are DISTINCT painted
- *     pixels, i.e. the ink set, not c->touched_pixels (which counts radial
- *     samples, and several samples may land on one pixel).
+ *  2. docs/DISPLAY.md §8.1 — coverage AA owns a continuous band [r-t, r].
+ *     Measured thickness-1 ring pixels versus ideal circumference at
+ *     r = 3, 8, 62, 119 are 28/18.8, 72/50.3, 622/389.6, 1160/747.7 (ratio
+ *     1.43–1.60: the 1px core plus two half-pixel ramps). These are DISTINCT
+ *     accepted pixels AND c->touched_pixels: the annulus walk plots each
+ *     accepted pixel once, so a radial sample can no longer hide a band hole.
  *
- *  3. docs/DISPLAY.md §8.1 — "because the ring samples the ideal circle while
- *     the disc fills the lattice ball, `c_ring(r, t=1)` sits just outside
- *     `c_disc(r)` at r ≤ 2 (5 vs 8 px at r = 1, 13 vs 16 at r = 2) and inside
- *     it from r ≥ 3 (29 vs 20 at r = 3)."
+ *  3. docs/DISPLAY.md §8.1 — `c_ring(r, t=1)` covers the pixel-centre band
+ *     [r-1, r], so at r = 1, 2, 3 it is inside `c_disc(r)`: 4/5, 12/13, 28/29
+ *     pixels. The centre is never painted, however thick the ring.
  *
- *  4. docs/DISPLAY.md §8.1 — "The aperture clips the outermost rim ... a ring
- *     drawn at r = 120 loses roughly half its samples (measured: 380 of an
- *     ideal ~754 survive). A full rim must be drawn at r ≤ 119."
- *     gyrfalcon_color.h: "the outermost sample of a radius-r ring therefore
- *     lies on, or at most one pixel outside, the c_disc(r) rim".
+ *  4. docs/DISPLAY.md §8.1 — the outer edge still lands on the c_disc(r) rim.
+ *     At r = 120 the aperture clips only the outer half-pixel ramp: 932 of the
+ *     r = 119 count of 1160 survive, and a compass point is inked at every
+ *     un-clipped radius.
  *
- *  5. gyrfalcon_color.h — "Gap-free by construction: the angular step is
- *     LK_TURN/(8r) ... the test gate floods 8-adjacency over the painted set to
- *     prove the circle is one connected blob." (test_color.c only floods at
- *     r = 50; the interesting radii are the small ones, where consecutive
- *     samples coincide, and the outermost one, where the aperture bites.)
+ *  5. gyrfalcon_color.h — the band is hole-free and 8-connected: the gate
+ *     floods 8-adjacency over the painted set at the small radii and at the
+ *     outermost un-clipped rim, and checks the centre is untouched.
  *
- *  6. gyrfalcon_color.h — "The sweep length is (ang1 - ang0) mod LK_TURN" and
- *     "the far endpoint is always emitted, so a sweep lands exactly on ang1".
+ *  6. gyrfalcon_color.h — "The sweep length is (ang1 - ang0) mod LK_TURN".
+ *     The far endpoint is now a BAM16 RAY with a half-pixel angular ramp: an
+ *     in-band pixel within half a pixel of that ray is accepted; the old
+ *     independently-rounded nearest pixel can sit more than half a pixel
+ *     outside the band and is deliberately NOT inked. Each accepted pixel is
+ *     plotted once, so a semi-transparent ring or arc never double-composites.
  *
  *  7. gyrfalcon_color.h — "Every colour plot rejects aperture-outside pixels
  *     before touching `work`." (test_color.c proves the writer zeroes `fb`
@@ -73,6 +74,7 @@
  */
 #include "gate.h"
 #include "gyrfalcon_color.h"
+#include "gyrfalcon_internal.h" /* gfx_bayer4: the one committed Bayer matrix */
 
 #include <limits.h>
 
@@ -166,6 +168,127 @@ static int lattice_count(int r) {
 /* 2*pi*r in milli-units, i.e. 6283*r/1000 * 1000, integer only. */
 static int ideal_milli(int r) { return (6283 * r * 1000) / 1000; }
 
+/* Independent oracle for the coverage-AA acceptance rule (DISPLAY §8.1).
+ * Radial membership is NOT computed by replaying prims_ring.c's restoring
+ * square root: it is a binary search over squared integer bounds, i.e. the
+ * largest q with q² <= d2·256². The two edge ramps are then stated directly
+ * as integer Q8 step counts from their own edge, not through a shared helper.
+ * The angular term uses the ray convention from the BAM16 determinant
+ * (signed perpendicular distance), with endpoint vectors formed as weighted
+ * sums of the two committed table entries rather than the implementation's
+ * difference-plus-base expression. */
+static int geom_q8_from_squared(int64_t d2) {
+  uint64_t v = (uint64_t)d2 << 16; /* d2 · 256², exact in uint64_t */
+  int lo = 0, hi = 1;
+  while ((uint64_t)(hi + 1) * (uint64_t)(hi + 1) <= v)
+    hi <<= 1;
+  while (lo < hi) {
+    int mid = lo + (hi - lo + 1) / 2;
+    if ((uint64_t)mid * (uint64_t)mid <= v)
+      lo = mid;
+    else
+      hi = mid - 1;
+  }
+  return lo;
+}
+
+/* Half-pixel ramp: 128 Q8 steps outside the edge cover 0..255. The inner
+ * edge ramps upward from ri, the outer edge downward from r. */
+static int geom_inner_steps(int d_q8, int edge_q8) {
+  int steps = d_q8 - (edge_q8 - 128);
+  if (steps >= 128)
+    return 255;
+  return steps <= 0 ? 0 : 2 * steps;
+}
+
+static int geom_outer_steps(int d_q8, int edge_q8) {
+  int steps = (edge_q8 + 128) - d_q8;
+  if (steps >= 128)
+    return 255;
+  return steps <= 0 ? 0 : 2 * steps;
+}
+
+/* Endpoint ray from the committed BAM16 table: convex Q8 weights of the two
+ * neighbouring entries (256-w)*v0 + w*v1, shifted once. */
+static void geom_ray_at(int ang, int32_t *sx, int32_t *cy) {
+  int base = ang & ~0xFF;
+  int w = ang & 0xFF;
+  int32_t s0, c0, s1, c1;
+  lk_bam_sincos(base, &s0, &c0);
+  lk_bam_sincos(base + 0x100, &s1, &c1);
+  *sx = (int32_t)(((long)(256 - w) * s0 + (long)w * s1) >> 8);
+  *cy = (int32_t)(((long)(256 - w) * c0 + (long)w * c1) >> 8);
+}
+
+static int geom_accepted(int x, int y, int cx, int cy, int r, int t, int full,
+                         int base, int span, int alpha) {
+  int dx = x - cx, dy = y - cy;
+  int ri = r - t;
+  int64_t d2;
+  int d_q8, cov, outer, cell;
+  if (ri < 0)
+    ri = 0;
+  if (dx == 0 && dy == 0)
+    return 0;
+  d2 = (int64_t)dx * dx + (int64_t)dy * dy;
+  d_q8 = geom_q8_from_squared(d2);
+  cov = geom_inner_steps(d_q8, ri * 256);
+  outer = geom_outer_steps(d_q8, r * 256);
+  if (outer < cov)
+    cov = outer;
+  if (cov == 0)
+    return 0;
+  if (!full) {
+    int32_t s0, c0, s1, c1;
+    int64_t det0, det1;
+    int a0, a1, ang;
+    geom_ray_at(base, &s0, &c0);
+    geom_ray_at((base + span) & (LK_TURN - 1), &s1, &c1);
+    /* det = dx·sin - dy·cos is the signed perpendicular distance to the ray;
+     * before the start ray det < 0, after the end ray det > 0. */
+    det0 = (int64_t)dx * s0 - (int64_t)dy * c0;
+    det1 = (int64_t)dx * s1 - (int64_t)dy * c1;
+    a0 = geom_inner_steps((int)(-det0 >> 8), 0);
+    a1 = geom_inner_steps((int)(det1 >> 8), 0);
+    ang = span <= LK_TURN / 2 ? (a0 < a1 ? a0 : a1)
+                              : (a0 > a1 ? a0 : a1);
+    if (ang < cov)
+      cov = ang;
+    if (cov == 0)
+      return 0;
+  }
+  cov = (cov * alpha + 127) / 255;
+  cell = (int)gfx_bayer4[(unsigned)y & 3u][(unsigned)x & 3u];
+  return cov > cell * 16;
+}
+
+/* Count the accepted pixels the contract predicts, including the aperture
+ * and canvas gates c_plot applies. */
+static int geom_expect(int cx, int cy, int r, int t, int full, int base,
+                       int span, int alpha) {
+  int n = 0;
+  for (int y = cy - r - 1; y <= cy + r + 1; y++) {
+    for (int x = cx - r - 1; x <= cx + r + 1; x++) {
+      if (x < 0 || y < 0 || x >= LK_COLOR_W || y >= LK_COLOR_H)
+        continue;
+      if (!lk_color_visible(x, y))
+        continue;
+      if (geom_accepted(x, y, cx, cy, r, t, full, base, span, alpha))
+        n++;
+    }
+  }
+  return n;
+}
+
+static int geom_ring_expect(int cx, int cy, int r, int t, int alpha) {
+  return geom_expect(cx, cy, r, t, 1, 0, LK_TURN, alpha);
+}
+
+static int geom_arc_expect(int cx, int cy, int r, int t, int base, int span,
+                           int alpha) {
+  return geom_expect(cx, cy, r, t, 0, base, span, alpha);
+}
+
 int main(void) {
   lk_ccanvas c;
   const lk_rgba white = rgba8(255, 255, 255, 255);
@@ -204,79 +327,89 @@ int main(void) {
 
   /* ---- 2. ring ink-set counts: DISPLAY §8.1's measured numbers ----------- */
   {
+    /* DISTINCT accepted pixels, old spoke-ink count -> new coverage count.
+     * r=3 20->28, r=8 48->72, r=62 397->622, r=119 752->1160,
+     * r=120 380->932. The old `samples` column (25/64/497/964/463) is gone:
+     * touched_pixels now counts distinct accepted pixels, one c_plot each. */
     struct {
-      int r, distinct, samples;
+      int r, distinct;
     } cases[5];
     cases[0].r = 3;
-    cases[0].distinct = 20;
-    cases[0].samples = 25; /* ceil(LK_TURN / (LK_TURN/(8r))) */
+    cases[0].distinct = 28;
     cases[1].r = 8;
-    cases[1].distinct = 48;
-    cases[1].samples = 64;
+    cases[1].distinct = 72;
     cases[2].r = 62;
-    cases[2].distinct = 397;
-    cases[2].samples = 497;
+    cases[2].distinct = 622;
     cases[3].r = 119; /* the last un-clipped rim */
-    cases[3].distinct = 752;
-    cases[3].samples = 964;
-    cases[4].r = 120; /* the aperture clip: ~half the rim survives */
-    cases[4].distinct = 380;
-    cases[4].samples = 463;
+    cases[3].distinct = 1160;
+    cases[4].r = 120; /* outer fringe clipped, the 1px band survives */
+    cases[4].distinct = 932;
     for (int i = 0; i < 5; i++) {
+      int expect = geom_ring_expect(120, 120, cases[i].r, 1, 255);
       fresh(&c);
       c_ring(&c, 120, 120, cases[i].r, 1, lk_cpaint_solid(white));
       CHECK(painted(&c) == cases[i].distinct,
-            "DISPLAY §8.1: a thickness-1 ring's ink-set size is its measured count");
-      CHECK(c.touched_pixels == cases[i].samples,
-            "touched_pixels counts radial samples, not distinct pixels");
-      /* "ratio 0.95–1.06 against the ideal circumference" — a beaded or
-       * double-drawn ring falls outside it. The doc's two-decimal bound rounds
-       * the measured extremes (0.9549 at r=8, 1.0610 at r=3), so the integer
-       * permille window is 953..1062: exactly the published interval, not a
-       * widened one. */
+            "DISPLAY §8.1: the measured coverage-AA ink set at r=3,8,62,119,120");
+      CHECK(c.touched_pixels == cases[i].distinct && c.touched_pixels == expect,
+            "touched_pixels counts distinct accepted pixels, not radial samples");
+      /* Core is 1px wide; each half-pixel edge ramp contributes another
+       * half-pixel at mean coverage 1/2, so the predicted ratio is 1.5x the
+       * ideal circumference. Lattice sampling at small radii moves that
+       * between 1432 and 1597 permille (measured); 1430..1600 is that
+       * derivation's integer window, not the old spoke window. */
       if (cases[i].r != 120) {
         long ratio = ((long)cases[i].distinct * 1000L * 1000L) /
                      (long)ideal_milli(cases[i].r);
-        CHECK(ratio >= 953L && ratio <= 1062L,
-              "DISPLAY §8.1: ring ink / ideal circumference is 0.95–1.06");
+        CHECK(ratio >= 1430L && ratio <= 1600L,
+              "DISPLAY §8.1: ring ink / ideal circumference is 1.43–1.60");
       }
     }
-    /* "The aperture clips the outermost rim ... a full rim must be drawn at
-     * r ≤ 119": r=120 keeps less than three quarters of the r=119 rim. */
-    CHECK(380 < 752 - 752 / 4,
-          "DISPLAY §8.1: a ring at r=120 loses most of its rim to the aperture");
+    /* At r=120 the band [119,120] is inside the aperture; only the outer
+     * half-pixel ramp is clipped. 932 of the 1160 r=119 pixels survive: fewer
+     * than the full rim, but far more than the old 380-of-752 spoke count. */
+    CHECK(932 < 1160 && 932 > 1160 - 1160 / 4,
+          "DISPLAY §8.1: r=120 clips only the outer ramp, not the band");
   }
 
   /* ---- 3. ring vs disc: the small-radius relation ---------------------- */
   {
-    static const int ring_meas[4] = {0, 8, 16, 20};  /* index by r */
+    /* Old ring 8/16/20 -> coverage band 4/12/28; the disc stays 5/13/29.
+     * The band [r-1,r] is always inside the lattice ball and the centre is
+     * never inked, so the ring is strictly smaller than the disc at r=1..3. */
+    static const int ring_meas[4] = {0, 4, 12, 28}; /* index by r */
     static const int disc_meas[4] = {0, 5, 13, 29};
     for (int r = 1; r <= 3; r++) {
       int ring_n, disc_n;
       fresh(&c);
       c_ring(&c, 120, 120, r, 1, lk_cpaint_solid(white));
       ring_n = painted(&c);
+      CHECK(c.touched_pixels == geom_ring_expect(120, 120, r, 1, 255),
+            "the small-radius counts come from the coverage oracle");
+      CHECK(!ink(&c, 120, 120),
+            "a coverage ring never paints the centre, even when t >= r");
       fresh(&c);
       c_disc(&c, 120, 120, r, lk_cpaint_solid(white));
       disc_n = painted(&c);
       CHECK(ring_n == ring_meas[r] && disc_n == disc_meas[r],
-            "DISPLAY §8.1: ring/disc ink at r=1,2,3 is 8/5, 16/13, 20/29");
-      if (r <= 2)
-        CHECK(ring_n > disc_n,
-              "DISPLAY §8.1: at r ≤ 2 a ring sits just OUTSIDE the disc");
-      else
-        CHECK(ring_n < disc_n,
-              "DISPLAY §8.1: from r ≥ 3 a ring sits INSIDE the disc");
+            "DISPLAY §8.1: ring/disc ink at r=1,2,3 is 4/5, 12/13, 28/29");
+      CHECK(ring_n < disc_n,
+            "DISPLAY §8.1: the coverage band [r-1,r] is inside the disc lattice");
     }
   }
 
   /* ---- 4. ring containment: "on, or at most one pixel outside" --------- */
   {
     int violations = 0;
+    int missing_points = 0;
     for (int r = 2; r <= 119; r++) {
       int rim_contact = 0;
       fresh(&c);
       c_ring(&c, 120, 120, r, 1, lk_cpaint_solid(white));
+      /* The outer edge is the c_disc(r) lattice rim: all four exact compass
+       * points have Q8 coverage 255 and must be inked at every radius. */
+      if (!ink(&c, 120 + r, 120) || !ink(&c, 120 - r, 120) ||
+          !ink(&c, 120, 120 + r) || !ink(&c, 120, 120 - r))
+        missing_points++;
       for (int y = 0; y < LK_COLOR_H; y++) {
         for (int x = 0; x < LK_COLOR_W; x++) {
           int dx, dy;
@@ -292,8 +425,10 @@ int main(void) {
       }
       CHECK(rim_contact, "a radius-r ring touches the c_disc(r) body (no gap)");
     }
+    CHECK(missing_points == 0,
+          "DISPLAY §8.1: the coverage band hugs the c_disc(r) rim on all four axes");
     CHECK(violations == 0,
-          "gyrfalcon_color.h: every ring sample is on or one pixel outside the rim");
+          "gyrfalcon_color.h: no accepted pixel is more than one pixel outside the rim");
   }
 
   /* ---- 5. gap-freeness at every small radius (and the clipped rim) ----- */
@@ -316,34 +451,48 @@ int main(void) {
   /* ---- 6. thickness walks inward and never paints the centre ---------- */
   {
     int centre_hits = 0;
+    int count_mismatch = 0;
     for (int r = 1; r <= 10; r++) {
       fresh(&c);
       c_ring(&c, 120, 120, r, r + 1, lk_cpaint_solid(white));
       if (ink(&c, 120, 120) || c.touched_pixels == 0)
         centre_hits++;
+      if (c.touched_pixels != geom_ring_expect(120, 120, r, r + 1, 255))
+        count_mismatch++;
     }
     CHECK(centre_hits == 0,
-          "gyrfalcon_color.h: rr <= 0 is never plotted, so no ring paints the centre");
+          "gyrfalcon_color.h: ri clamps to 0 but the centre is still never plotted");
+    CHECK(count_mismatch == 0,
+          "a ring thicker than its radius matches the coverage oracle and still draws");
   }
 
-  /* ---- 7. arc: endpoint lands exactly, sweep wraps as (ang1-ang0) mod T - */
+  /* ---- 7. arc: the endpoint is a half-pixel BAM16 RAY, not one rounded
+   * pixel; the sweep length is still (ang1-ang0) mod LK_TURN. The old
+   * LK_TURN/(8r) spoke step no longer chooses pixels: 48 -> 53 accepted
+   * pixels for 0 -> 37*256, and 82 -> 96 for a quarter turn. */
   {
     const int r = 40;
-    const int step = LK_TURN / (8 * r); /* 204 */
-    const int ang1 = 37 * 256;          /* a table entry: no lerp offset */
+    const int ang1 = 37 * 256; /* a table entry: no lerp offset */
     int32_t s_q16, c_q16;
-    int ex, ey;
+    int ex, ey, end_d2;
 
-    CHECK(step == 204, "the documented angular step for r=40 is LK_TURN/320");
     lk_bam_sincos(ang1, &s_q16, &c_q16);
     ex = 120 + (int)(((long)r * (long)c_q16 + 32768L) >> 16);
     ey = 120 + (int)(((long)r * (long)s_q16 + 32768L) >> 16);
+    end_d2 = (ex - 120) * (ex - 120) + (ey - 120) * (ey - 120);
+    /* Independent rounding of x and y puts this old endpoint pixel 40.6 px
+     * out: 4*1649 > 81^2, i.e. more than half a pixel beyond r=40. The new
+     * convention accepts the in-band pixel ON the endpoint ray instead. */
+    CHECK(4 * end_d2 > (2 * r + 1) * (2 * r + 1),
+          "the old rounded endpoint is outside the half-pixel ramp by design");
     fresh(&c);
     c_arc(&c, 120, 120, r, 1, 0, ang1, lk_cpaint_solid(white));
-    CHECK(ink(&c, ex, ey),
-          "gyrfalcon_color.h: the far endpoint of a sweep is always emitted");
-    CHECK(c.touched_pixels == (ang1 + step - 1) / step + 1,
-          "a sweep emits one spoke per step plus the endpoint");
+    CHECK(!ink(&c, ex, ey) && ink(&c, ex, ey - 1),
+          "the far endpoint is a ray: an in-band pixel on it is inked, not the old nearest pixel");
+    CHECK(c.touched_pixels == 53 &&
+              c.touched_pixels == geom_arc_expect(120, 120, r, 1, 0, ang1, 255) &&
+              c.touched_pixels == painted(&c),
+          "0 -> 37*256: 53 distinct accepted pixels, one c_plot each (was 48 spokes)");
 
     /* (ang1 - ang0) mod LK_TURN: 49152 -> 0 sweeps the quarter that ends at
      * +x (through -y), and a negative start normalises to the same sweep. */
@@ -355,15 +504,51 @@ int main(void) {
             "an arc 49152 -> 0 wraps through 0 (the quarter ends at +x)");
       CHECK(!ink(&c, 120 - r, 120) && !ink(&c, 120, 120 + r),
             "the wrapped arc paints nothing outside its sweep");
-      CHECK(c.touched_pixels == 82,
-            "a quarter-turn sweep at r=40 emits 82 samples (81 + endpoint)");
+      CHECK(c.touched_pixels == 96 &&
+                c.touched_pixels ==
+                    geom_arc_expect(120, 120, r, 1, 49152, LK_TURN / 4, 255) &&
+                c.touched_pixels == painted(&c),
+            "a quarter-turn sweep accepts 96 distinct pixels (was 82 samples)");
       wrap_hash = gfx_hash_frame(g_work, LK_COLOR_WORK_BYTES);
       fresh(&c);
       c_arc(&c, 120, 120, r, 1, -16384, 0, lk_cpaint_solid(white));
-      CHECK(c.touched_pixels == 82 &&
+      CHECK(c.touched_pixels == 96 &&
                 gfx_hash_frame(g_work, LK_COLOR_WORK_BYTES) == wrap_hash,
             "a negative ang0 normalises to the same sweep (mod LK_TURN)");
     }
+  }
+
+  /* ---- 7b. a semi-transparent ring/arc is one composite per pixel ------ */
+  {
+    lk_cpaint half = lk_cpaint_solid(rgba8(255, 255, 255, 128));
+    int wrong = 0;
+    fresh(&c);
+    c_ring(&c, 120, 120, 60, 3, half);
+    for (int y = 0; y < LK_COLOR_H; y++) {
+      for (int x = 0; x < LK_COLOR_W; x++) {
+        int v = (int)c.work[((size_t)y * (size_t)c.stride + (size_t)x) * 3u];
+        if (v != 0 && v != 128)
+          wrong++;
+      }
+    }
+    CHECK(wrong == 0 && c.touched_pixels == painted(&c) &&
+              c.touched_pixels == geom_ring_expect(120, 120, 60, 3, 128),
+          "a semi-transparent ring never double-composites a pixel");
+
+    fresh(&c);
+    c_arc(&c, 120, 120, 60, 2, 0, LK_TURN / 4, half);
+    wrong = 0;
+    for (int y = 0; y < LK_COLOR_H; y++) {
+      for (int x = 0; x < LK_COLOR_W; x++) {
+        int v = (int)c.work[((size_t)y * (size_t)c.stride + (size_t)x) * 3u];
+        if (v != 0 && v != 128)
+          wrong++;
+      }
+    }
+    CHECK(wrong == 0 && c.touched_pixels == painted(&c) &&
+              c.touched_pixels ==
+                  geom_arc_expect(120, 120, 60, 2, 0, LK_TURN / 4, 128),
+          "a semi-transparent arc never double-composites a pixel");
   }
 
   /* ---- 8. no verb writes `work` outside the round aperture ------------- */

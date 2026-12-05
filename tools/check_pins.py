@@ -123,15 +123,14 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="4ebe6f9d5ef605bec9d64893c2b4b5e92aebdc43",
+        commit="c068f086c4b2416a2cf8bf542d0e6a05094d065e",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "Untagged identity commit whose generated v5 op mirror agrees with "
-            "ops.json, and which completes the arachnid logging gates (fixed "
-            "16-byte records, bounded single-consumer ring, enabled and "
-            "disabled host targets). The template's RTT sink consumes "
-            "arachnid_ring_t; the sink syntax stays here."
+            "Untagged identity commit adding stroke_style (0xCE) as a fixed "
+            "three-byte pen state with per-stroke blend and scoped cap/join. "
+            "The generated v5 mirror agrees with ops.json, and the arachnid "
+            "log core and no-kestrel tree from the previous pin remain."
         ),
     ),
     Pin(

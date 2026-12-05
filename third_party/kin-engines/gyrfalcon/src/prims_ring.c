@@ -1,40 +1,35 @@
 /* prims_ring.c — ring/arc outlines (ops ring, arc) on the committed BAM16
  * sine table, ported from the retired 1-bit `ring.c`.
  *
- * The mono file carried its own copy of the sine table and did the trig
- * inline; this port walks `lk_bam_sincos` (Q16.16, cd_spectrum.c) so the
- * engine has exactly one trigonometry and no second derivation can drift.
- * Everything else is the mono algorithm unchanged:
+ * The mono file sampled one radial spoke per LK_TURN/(8r) and rounded x and
+ * y independently at each radius. That is gap-free in the 8-connected sense
+ * but NOT hole-free: pixels inside the nominal band can be nobody's nearest
+ * pixel, which is exactly the one-pixel black notch seen in the HOME ring.
+ * This port therefore walks the ANNULUS by row instead:
  *
- *   - angular step = LK_TURN/(8r), floored at one BAM unit. That is ~0.79 px
- *     of arc per step at EVERY radius, which is what makes the ring gap-free
- *     at r = 1 and at r = 500 alike (a fixed sample count would gape).
- *   - thickness walks inward: r, r-1, ... r-t+1, `rr <= 0` never plotted, so
- *     the centre is untouchable no matter how thick the ring.
+ *   - rows |dy| <= r, outer x reach of the half-pixel ramp from the same
+ *     disc predicate scaled by 4 (max dx with 4*(dx²+dy²) <= (2r+1)²),
+ *     inner x half-span from gfx_disc_halfspan((r-t-1)²-dy²); the skipped
+ *     interior makes the cost perimeter x thickness, not r². Skipping at
+ *     r-t-1 (not r-t) keeps the whole inner half-pixel ramp in play.
+ *   - each candidate's Q8 radial distance to the ideal band [r-t, r] is
+ *     integer sqrt(dx²+dy²)<<8, with a half-pixel (128 Q8) ramp OUTSIDE each
+ *     edge. Every pixel whose centre lies in the band has coverage 255.
+ *   - a partial arc multiplies that by angular coverage: the Q8 cross-product
+ *     distance to the two BAM16 endpoint rays, ramped the same way. A full
+ *     ring skips the term entirely; span > half a turn takes the UNION of the
+ *     two endpoint half-planes instead of their intersection.
+ *   - coverage is folded into the ONE ordered-dither decision: the Bayer 4x4
+ *     cell at the destination pixel. Accepted pixels go through c_plot with
+ *     the resolved pen colour at full alpha; the pen's own alpha scales the
+ *     coverage FIRST, so a 128-alpha stroke stays dim instead of being
+ *     re-dithered by the frame writer. No partial alpha ever reaches c_plot.
  *
- * Two deliberate differences from mono, both measured, both required by the
- * "gap-free at every radius" contract:
- *
- * 1. ROUNDING, not truncation (`+ 32768 >> 16`). The table's 1.0 is
- *    65534/65536, so truncation puts the 0-degree sample at (cx + r - 1, cy)
- *    for every radius >= 1; rounding lands it on (cx + r, cy), which is the
- *    pixel c_disc's lattice rule also calls radius r. That is the documented
- *    convention (gyrfalcon_color.h): ring outer edge == disc fill edge.
- * 2. ANGLE INTERPOLATION between the two neighbouring table entries. The
- *    committed table (and so `lk_bam_sincos`) quantises the angle to 256 BAM
- *    = 1.40625 degrees, i.e. up to +-0.0122*r px of offset error. Measured
- *    over r = 1..249 with this exact step, the RAW table already jumps two
- *    pixels between consecutive samples from r = 21 up and seven pixels at
- *    r = 249 — the mono ring therefore beads into a dotted circle at any
- *    radius a UI actually uses. A Q16.16 lerp between entry k and k+1 of the
- *    SAME committed values drops the worst jump to 1 px for every r in that
- *    range, so LK_TURN/(8r) really is <= 0.8 px of movement and the circle is
- *    8-connected (tests/test_color.c floods 8-adjacency over the painted set
- *    to prove it). Nothing is re-derived: both corner values come from
- *    `lk_bam_sincos`.
- *
- * C_RING_MAX_R mirrors the disc ceiling. Everything samples through c_plot:
- * clip, round aperture, alpha composite and dirty-line tracking apply.
+ * Each pixel is visited once, so an arc or a semi-transparent ring can never
+ * composite the same pixel twice. Everything still samples through c_plot:
+ * clip, round aperture, alpha, blend mode and dirty-line tracking keep their
+ * one writer. C_RING_MAX_R mirrors the disc ceiling. No heap, no float, no
+ * libm, no second circle rule: the row spans are the disc's own predicate.
  */
 #include "gyrfalcon_color.h"
 
@@ -42,12 +37,14 @@
 
 #define C_RING_MAX_R 512
 #define C_RING_MAX_T 512
+/* Half a pixel in Q8 units: the width of the edge ramp. */
+#define C_RING_RAMP_Q8 128
 
 /* lk_bam_sincos at sub-table resolution: linear interpolation between the
  * committed entries k and k+1 (Q16.16, floor-shifted — deterministic). The
  * 1.40625-degree quantisation of the raw table costs up to 0.0122*r px of
- * offset error, which is what would bead the ring; interpolating recovers the
- * true angle to within 0.02 px. `ang` must be normalised into [0, LK_TURN). */
+ * offset error; interpolating recovers the true angle to within 0.02 px.
+ * `ang` must be normalised into [0, LK_TURN). */
 static void c_bam_sincos_lerp(int ang, int32_t *sin_q16, int32_t *cos_q16) {
   int base = ang & ~0xFF;
   long frac = (long)(ang & 0xFF);
@@ -58,51 +55,199 @@ static void c_bam_sincos_lerp(int ang, int32_t *sin_q16, int32_t *cos_q16) {
   *cos_q16 = (int32_t)((long)c0_q16 + (((long)(c1_q16 - c0_q16) * frac) >> 8));
 }
 
-/* One radial spoke: `t` samples inward from radius r at BAM angle `ang`. */
-static void c_arc_spoke(lk_ccanvas *c, int cx, int cy, int r, int t, int ang,
-                        lk_cpaint p) {
+/* floor(sqrt(d2) * 256), digit by digit in uint64_t. d2 <= 2*(512+1)² here,
+ * so the shifted radicand is < 2^36 and the result < 2^18; the int return is
+ * safe on the ILP32 target. This is the one subpixel distance measure the
+ * ring uses — no libm, no float, and no second radial rule. */
+static int c_ring_dist_q8(int64_t d2) {
+  uint64_t v = (uint64_t)d2 << 16;
+  uint64_t bit = (uint64_t)1 << 62;
+  uint64_t res = 0;
+  while (bit > v)
+    bit >>= 2;
+  while (bit != 0) {
+    if (v >= res + bit) {
+      v -= res + bit;
+      res = (res >> 1) + bit;
+    } else {
+      res >>= 1;
+    }
+    bit >>= 2;
+  }
+  return (int)res;
+}
+
+/* Outer reach of the half-pixel ramp on one row: largest dx >= 0 with
+ * 4*(dx²+dy²) <= (2r+1)², i.e. distance <= r+0.5. The caller carries dx
+ * across rows; the set is unimodal, so the two walks converge in O(1) per
+ * row. This is gfx_disc_halfspan's predicate with the radius scaled by 2,
+ * not a second circle rule. */
+static void c_ring_outer_halfspan(int64_t rem_q4, int *dx) {
+  while (4 * (int64_t)(*dx + 1) * (*dx + 1) <= rem_q4)
+    (*dx)++;
+  while (4 * (int64_t)*dx * (*dx) > rem_q4)
+    (*dx)--;
+}
+
+/* Signed distance in Q8 pixels, with a half-pixel ramp outside the boundary:
+ * q >= 0 is fully inside (255); q == -128 is fully outside (0); the ramp
+ * has slope 2 so the full 0..255 span fits in the half pixel. */
+static int c_ring_cov_q8(int q) {
+  int cov;
+  if (q >= 0)
+    return 255;
+  cov = 2 * (q + C_RING_RAMP_Q8);
+  return cov < 0 ? 0 : cov;
+}
+
+/* One radial ray, kept ONLY for the degenerate zero-length arc. A zero-width
+ * sweep has no angular area to cover, and the settled convention is that it
+ * emits exactly one spoke (one nearest pixel per radius, endpoint emitted
+ * once). The full-ring and non-degenerate-arc paths use the annulus walk. */
+static void c_arc_ray(lk_ccanvas *c, int cx, int cy, int r, int t, int ang,
+                      lk_cpaint p) {
   int32_t s_q16, c_q16;
+  /* Radii march monotonically inward, so a repeated rounded pixel can only
+   * be the immediately preceding one. Without this de-dup a ray at alpha
+   * < 255 plots twice (128 then 192) where two radii round to one pixel. */
+  int64_t last_x = -1, last_y = -1;
   c_bam_sincos_lerp(ang, &s_q16, &c_q16);
   for (int i = 0; i < t; i++) {
     int rr = r - i;
+    int64_t px, py;
     /* Never paint the centre (or beyond it): a full-disc "ring" stays a ring
      * and (cx, cy) is never touched. */
     if (rr <= 0)
       break;
-    {
-      /* Q16.16 -> nearest pixel offset; `int64_t` keeps rr*65534 (~3.4e7 at
-       * the r ceiling) exact and, unlike `long` on the ILP32 target, leaves
-       * the centre add room so `cx + offset` cannot overflow. */
-      int64_t ox = ((int64_t)rr * (int64_t)c_q16 + 32768) >> 16;
-      int64_t oy = ((int64_t)rr * (int64_t)s_q16 + 32768) >> 16;
-      int64_t px = (int64_t)cx + ox;
-      int64_t py = (int64_t)cy + oy;
-      /* Off-canvas samples are rejected by c_plot's box gate before the
-       * working buffer is touched, so dropping them here moves no pixel. */
-      if (px < 0 || px >= (int64_t)c->w || py < 0 || py >= (int64_t)c->h)
+    /* Q16.16 -> nearest pixel offset; int64_t keeps rr*65534 exact and leaves
+     * the centre add room so an extreme origin cannot overflow int. */
+    px = (int64_t)cx + (((int64_t)rr * (int64_t)c_q16 + 32768) >> 16);
+    py = (int64_t)cy + (((int64_t)rr * (int64_t)s_q16 + 32768) >> 16);
+    /* Off-canvas samples are rejected by c_plot's box gate before the work
+     * buffer is touched, so dropping them here moves no pixel. */
+    if (px < 0 || px >= (int64_t)c->w || py < 0 || py >= (int64_t)c->h)
+      continue;
+    if (px == last_x && py == last_y)
+      continue;
+    last_x = px;
+    last_y = py;
+    c_plot(c, (int)px, (int)py, c_paint_at(p, (int)px, (int)py));
+  }
+}
+
+/* Row-bounded annulus walk. `full` == 1 skips the angular term; otherwise
+ * `base`/`span` are the already-normalised BAM16 endpoints. */
+static void c_arc_annulus(lk_ccanvas *c, int cx, int cy, int r, int t, int base,
+                          int span, int full, lk_cpaint p) {
+  int ri = r - t;
+  int inner_r = ri - 1; /* pixels at d <= ri-1 are provably outside the ramp */
+  int64_t ri2;
+  int dx_outer = 0, dx_inner = 0;
+  int32_t s0_q16 = 0, c0_q16 = 0, s1_q16 = 0, c1_q16 = 0;
+  int inner_limit;
+
+  if (ri < 0)
+    ri = 0;
+  ri2 = (int64_t)inner_r * inner_r;
+  if (!full) {
+    c_bam_sincos_lerp(base, &s0_q16, &c0_q16);
+    c_bam_sincos_lerp((base + span) & (LK_TURN - 1), &s1_q16, &c1_q16);
+  }
+
+  for (int dy = -r; dy <= r; dy++) {
+    int64_t dy2 = (int64_t)dy * dy;
+    int64_t yy;
+    int xa, xb;
+    /* Reach of the OUTER half-pixel ramp, carried across rows: floor of the
+     * radius-(r+0.5) half-span. A fixed +1 on floor(sqrt(r²-dy²)) misses ramp
+     * pixels near the pole rows (r=8, dy=8 reaches dx=2, not 1). */
+    c_ring_outer_halfspan((int64_t)(2 * r + 1) * (2 * r + 1) - 4 * dy2,
+                          &dx_outer);
+    xa = -dx_outer;
+    xb = dx_outer;
+    /* Skip the interior disc of radius (r-t)-1: any pixel at that distance
+     * is a full pixel inside the inner edge, so its coverage is provably 0.
+     * Same disc predicate as the outer span, so the walk touches the band
+     * and its half-pixel fringe only, never the whole canvas. */
+    inner_limit = -1;
+    if (inner_r > 0 && dy2 < ri2) {
+      gfx_disc_halfspan((int)(ri2 - dy2), &dx_inner);
+      inner_limit = dx_inner;
+    }
+    yy = (int64_t)cy + (int64_t)dy;
+    if (yy < 0 || yy >= (int64_t)c->h)
+      continue;
+
+    for (int dx = xa; dx <= xb; dx++) {
+      int64_t xx;
+      int cov, radial, ang;
+      unsigned cell;
+      lk_rgba ink;
+      if (inner_limit >= 0 && dx >= -inner_limit && dx <= inner_limit)
         continue;
-      c_plot(c, (int)px, (int)py, c_paint_at(p, (int)px, (int)py));
+      /* The centre is never painted, even when t > r makes ri == 0. */
+      if (dx == 0 && dy == 0)
+        continue;
+      xx = (int64_t)cx + (int64_t)dx;
+      if (xx < 0 || xx >= (int64_t)c->w)
+        continue;
+
+      /* Q8 distance to [ri, r], ramped half a pixel outside each edge. */
+      {
+        int d_q8 = c_ring_dist_q8(dy2 + (int64_t)dx * dx);
+        int outer;
+        radial = c_ring_cov_q8(d_q8 - ri * 256);
+        outer = c_ring_cov_q8(r * 256 - d_q8);
+        if (outer < radial)
+          radial = outer;
+      }
+      cov = radial;
+      if (cov == 0)
+        continue;
+
+      if (!full) {
+        /* Cross product with the TWO BAM16 endpoint rays, converted from
+         * Q16.16 to Q8 pixels by >> 8. start: positive is inside; end:
+         * negative is inside. For a sweep past half a turn the covered
+         * sector is the UNION of the two half-planes (max), otherwise the
+         * INTERSECTION (min) — the complement rule, not a second trig. */
+        int64_t cr0 = (int64_t)c0_q16 * (int64_t)dy -
+                      (int64_t)s0_q16 * (int64_t)dx;
+        int64_t cr1 = (int64_t)c1_q16 * (int64_t)dy -
+                      (int64_t)s1_q16 * (int64_t)dx;
+        int a0 = c_ring_cov_q8((int)(cr0 >> 8));
+        int a1 = c_ring_cov_q8((int)(-cr1 >> 8));
+        ang = span <= LK_TURN / 2 ? (a0 < a1 ? a0 : a1)
+                                  : (a0 > a1 ? a0 : a1);
+        if (ang < cov)
+          cov = ang;
+        if (cov == 0)
+          continue;
+      }
+
+      /* ONE ordered-dither decision at the destination pixel. Resolve the
+       * paint first so the pen alpha scales coverage; a pattern's off pixel
+       * resolves to alpha 0 and is simply not accepted. Accepted pixels are
+       * plotted at full source alpha — never handed fractional alpha to
+       * c_plot, which the frame writer would dither a second time. */
+      ink = c_paint_at(p, (int)xx, (int)yy);
+      cov = (cov * (int)ink.a + 127) / 255;
+      cell = gfx_bayer4[(unsigned)yy & 3u][(unsigned)xx & 3u];
+      if (cov == 0 || (int)cell * 16 >= cov)
+        continue;
+      c_plot(c, (int)xx, (int)yy, ink);
     }
   }
 }
 
-/* Shared sweep. `base` is already normalised into [0, LK_TURN); `span` is in
- * [0, LK_TURN], where LK_TURN means the closed full turn. */
+/* Shared entry. `full` is 1 for c_ring; a zero-length arc keeps its one-ray
+ * convention, every other arc uses the coverage walk. */
 static void c_arc_sweep(lk_ccanvas *c, int cx, int cy, int r, int t, int base,
-                        int span, lk_cpaint p) {
-  int64_t denom = 8 * (int64_t)(r > 1 ? r : 1);
-  int step = (int)((int64_t)LK_TURN / denom);
-  int k;
-  if (step < 1)
-    step = 1;
-  for (k = 0; k < span; k += step)
-    c_arc_spoke(c, cx, cy, r, t, (base + k) % LK_TURN, p);
-  /* The far endpoint is always emitted so an arc lands exactly on ang1. If it
-   * coincides with the start spoke (a full turn, or a zero-length sweep) the
-   * k == 0 spoke already painted it: emitting it twice would darken one pixel
-   * of a semi-transparent arc, which the mono 1-bit path could not see. */
-  if (span == 0 || (base + span) % LK_TURN != base)
-    c_arc_spoke(c, cx, cy, r, t, (base + span) % LK_TURN, p);
+                        int span, int full, lk_cpaint p) {
+  if (!full && span == 0)
+    c_arc_ray(c, cx, cy, r, t, base, p);
+  else
+    c_arc_annulus(c, cx, cy, r, t, base, span, full, p);
 }
 
 /* The radius/thickness/paint gate both public verbs share; 1 => draw. */
@@ -121,7 +266,7 @@ void c_ring(lk_ccanvas *c, int cx, int cy, int r, int t, lk_cpaint p) {
   c_op_begin(c);
   if (!c_ring_ready(r, t, p))
     return;
-  c_arc_sweep(c, cx, cy, r, t, 0, LK_TURN, p);
+  c_arc_sweep(c, cx, cy, r, t, 0, LK_TURN, 1, p);
 }
 
 void c_arc(lk_ccanvas *c, int cx, int cy, int r, int t, int ang0_bam,
@@ -137,5 +282,5 @@ void c_arc(lk_ccanvas *c, int cx, int cy, int r, int t, int ang0_bam,
    * pair free of signed overflow. */
   span = (int)((((int64_t)ang1_bam - (int64_t)ang0_bam) % LK_TURN + LK_TURN) %
                LK_TURN);
-  c_arc_sweep(c, cx, cy, r, t, base, span, p);
+  c_arc_sweep(c, cx, cy, r, t, base, span, 0, p);
 }

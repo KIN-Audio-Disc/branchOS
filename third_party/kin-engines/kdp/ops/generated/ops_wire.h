@@ -68,6 +68,7 @@
 #define GFX_OP_INPUT_DESC                0xC0U
 #define GFX_OP_INPUT_STATE               0xC1U
 #define GFX_OP_PALETTE_SET               0xC4U
+#define GFX_OP_STROKE_STYLE              0xCEU
 #define GFX_OP_LINE_RGBA                 0xC5U
 #define GFX_OP_RECT_OUTLINE_RGBA         0xC6U
 #define GFX_OP_POINT_RGBA                0xC7U
@@ -150,6 +151,7 @@
 #define GFX_OP_INPUT_DESC_KIND           "input"
 #define GFX_OP_INPUT_STATE_KIND          "input"
 #define GFX_OP_PALETTE_SET_KIND          "state"
+#define GFX_OP_STROKE_STYLE_KIND         "state"
 #define GFX_OP_LINE_RGBA_KIND            "draw"
 #define GFX_OP_RECT_OUTLINE_RGBA_KIND    "draw"
 #define GFX_OP_POINT_RGBA_KIND           "draw"
@@ -196,6 +198,7 @@
 #define GFX_OP_INPUT_DESC_PAYLOAD        5U
 #define GFX_OP_INPUT_STATE_PAYLOAD       5U
 #define GFX_OP_PALETTE_SET_PAYLOAD       9U
+#define GFX_OP_STROKE_STYLE_PAYLOAD      3U
 #define GFX_OP_LINE_RGBA_PAYLOAD         12U
 #define GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
 #define GFX_OP_POINT_RGBA_PAYLOAD        8U
@@ -325,6 +328,9 @@
 #define GFX_OP_PALETTE_SET_R2_OFF        6U
 #define GFX_OP_PALETTE_SET_G2_OFF        7U
 #define GFX_OP_PALETTE_SET_B2_OFF        8U
+#define GFX_OP_STROKE_STYLE_CAP_OFF      0U
+#define GFX_OP_STROKE_STYLE_JOIN_OFF     1U
+#define GFX_OP_STROKE_STYLE_BLEND_OFF    2U
 #define GFX_OP_LINE_RGBA_X0_OFF          0U
 #define GFX_OP_LINE_RGBA_Y0_OFF          2U
 #define GFX_OP_LINE_RGBA_X1_OFF          4U
@@ -433,6 +439,7 @@
 #define GFX_OP_INPUT_DESC_EXT_LENGTH     5U
 #define GFX_OP_INPUT_STATE_EXT_LENGTH    5U
 #define GFX_OP_PALETTE_SET_EXT_LENGTH    9U
+#define GFX_OP_STROKE_STYLE_EXT_LENGTH   3U
 #define GFX_OP_LINE_RGBA_EXT_LENGTH      12U
 #define GFX_OP_RECT_OUTLINE_RGBA_EXT_LENGTH 13U
 #define GFX_OP_POINT_RGBA_EXT_LENGTH     8U

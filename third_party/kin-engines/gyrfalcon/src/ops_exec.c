@@ -256,6 +256,7 @@ static const op_class g_class[] = {
     {GFX_OP_CURVE, 1, NULL}, /* c_curve: tessellates, then fills THROUGH c_polygon */
     {GFX_OP_PEN_ALPHA, 1, NULL}, /* c_pen_set_alpha: enables nothing, draws no pixel */
     {GFX_OP_PEN_RGB888, 1, NULL}, /* c_pen_set_rgb888: a `which` outside 0/1 skips */
+    {GFX_OP_STROKE_STYLE, 1, NULL}, /* c_pen_set_style: state only; per-stroke blend at the draw */
     {GFX_OP_RES_DECLARE, 1, NULL}, /* src/res_store.c; over budget = named skip */
     {GFX_OP_RES_CHUNK, 1, NULL},   /* contiguous, inside the declared size */
     {GFX_OP_RES_COMMIT, 1, NULL},  /* KDP §4 rule 2: the drawable barrier */
@@ -1206,6 +1207,22 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     c_pen_set_alpha(c, (int)gfxi_get_u8(p + GFX_OP_PEN_ALPHA_ALPHA_OFF));
     return 1;
 
+  case GFX_OP_STROKE_STYLE: {
+    /* Three decoded u8 fields, no mapping table: cap/join are the pen's
+     * LK_CAP and LK_JOIN domains and blend is 0 (inherit) or one of four
+     * LK_BLEND_* values. A bad selector names the refusal and leaves the
+     * pen untouched; a validation-only walk (NULL canvas) counts the state
+     * op as drawn, like the other pen setters. */
+    int cap = (int)gfxi_get_u8(p + GFX_OP_STROKE_STYLE_CAP_OFF);
+    int join = (int)gfxi_get_u8(p + GFX_OP_STROKE_STYLE_JOIN_OFF);
+    int blend = (int)gfxi_get_u8(p + GFX_OP_STROKE_STYLE_BLEND_OFF);
+    if (c != NULL && !c_pen_set_style(c, cap, join, blend)) {
+      *why = "stroke_style: cap/join/blend outside the named domains";
+      return 0;
+    }
+    return 1;
+  }
+
   case GFX_OP_PEN_RGB888: {
     /* THE 8-BIT COLOUR WRITE. The pen had exactly one colour type until this
      * op — the wire's u16 RGB565 — and that packing is LOSSY relative to the
@@ -1296,6 +1313,15 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
      * pen becomes a paint. */
     paint = pen_paint(c, c_pen_stroke_rgba(c));
     {
+      /* A per-stroke blend is a SCOPED override of the canvas mode: only the
+       * stroke verb below sees it, and the fill verbs after this op still use
+       * the canvas blend_mode. 0 means INHERIT, so a frame with no
+       * stroke_style is byte-identical to one from before this op existed. */
+      const int saved_blend = c->blend;
+      const int stroke_blend = c_pen_stroke_blend(c);
+      if (stroke_blend != 0) {
+        c->blend = stroke_blend;
+      }
       /* The matrix is a PURE TRANSLATION here — xform_refusal refused every
        * other non-identity shape — so the centre is a vertex that moves and the
        * radius, the weight and the BAM16 angles are invariant: this is an exact
@@ -1316,6 +1342,7 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
               (int)gfxi_get_u16(p + GFX_OP_ARC_ANG0_OFF),
               (int)gfxi_get_u16(p + GFX_OP_ARC_ANG1_OFF), paint);
       }
+      c->blend = saved_blend;
     }
     return 1;
   }

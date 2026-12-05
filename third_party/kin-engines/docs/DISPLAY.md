@@ -283,20 +283,39 @@ only engine. That closes several questions this section used to leave open.
   113, 149, 197** pixels. The sequence previously written here (`0, 4, 12, 32,
   52, 80, 112, 156, 208`) described a pixel-centre rule that no code in this
   repository implements; it is withdrawn.
-- **Ring geometry follows the ideal circle, not the lattice ball.** `c_ring` /
-  `c_arc` sample `round(r·cosθ), round(r·sinθ)` from the committed Q1.15 table
-  with interpolation between entries, so the walk is continuous rather than
-  beaded. Measured thickness-1 ring pixels versus ideal circumference at
-  `r = 3, 8, 62` are 20/18.8, 48/50.3, 397/389.6 (ratio 0.95–1.06: an 8-connected
-  circle). Consequence to know: because the ring samples the ideal circle while
-  the disc fills the lattice ball, `c_ring(r, t=1)` sits just *outside*
-  `c_disc(r)` at `r ≤ 2` (5 vs 8 px at `r = 1`, 13 vs 16 at `r = 2`) and inside
-  it from `r ≥ 3` (29 vs 20 at `r = 3`). A rim meant to trace a disc therefore
-  reads one pixel proud at very small radii.
-- **The aperture clips the outermost rim.** The round aperture keeps
-  `dx² + dy² ≤ 120²`, so a ring drawn at `r = 120` loses roughly half its
-  samples (measured: 380 of an ideal ~754 survive). A full rim must be drawn at
-  `r ≤ 119`.
+- **Ring geometry is a coverage-antialiased band, not sampled spokes.**
+  `c_ring` / `c_arc` walk the pixel-centre annulus `[r-t, r]` by row, using the
+  disc predicate for the outer `r+½` reach and the `(r-t-1)` inner exclusion;
+  the cost is perimeter × thickness, never a full-canvas scan. Every centre in
+  the band has integer Q8 coverage 255; a half-pixel ramp outside each edge is
+  folded into the one Bayer 4×4 decision at the destination pixel. Pen alpha
+  scales coverage before that decision, and `c_plot` receives either full ink
+  or nothing — never fractional alpha that the frame writer would dither
+  again. Measured thickness-1 ring pixels versus ideal circumference at
+  `r = 3, 8, 62, 119` are **28/18.8, 72/50.3, 622/389.6, 1160/747.7** (ratio
+  1.43–1.60: a 1px core plus two half-pixel ramps). The old spoke counts
+  (20/48/397/752) and the old sample counts (25/64/497/964) are withdrawn:
+  `touched_pixels` now counts distinct accepted pixels, one `c_plot` each, so
+  a semi-transparent ring or arc cannot composite a pixel twice. The outer
+  edge still lands on the `c_disc(r)` rim — all four compass points are inked
+  at every un-clipped radius. The band is inside the disc lattice at small
+  radii (ring/disc **4/5, 12/13, 28/29** at `r = 1, 2, 3`), and the centre is
+  never painted even when `t > r`.
+- **Arc endpoints are BAM16 rays with a half-pixel angular ramp, not one
+  rounded pixel.** The far endpoint still lands exactly on `ang1` in angle;
+  an in-band pixel whose perpendicular distance to that ray is within half a
+  pixel is accepted. The independently rounded nearest pixel can lie more than
+  half a pixel outside the radial band and is deliberately *not* inked: at
+  `r = 40, ang1 = 37*256` that pixel is `(145, 152)` at 40.6 px, while
+  `(145, 151)` on the ray in the band is inked. Sweep length remains
+  `(ang1 - ang0) mod LK_TURN`; `0 -> 37*256` accepts 53 pixels (old 48 spoke
+  samples) and a quarter turn accepts 96 (old 82).
+- **The aperture clips only the outermost ramp.** The round aperture keeps
+  `dx² + dy² ≤ 120²`. At `r = 120` the band `[119, 120]` is itself inside the
+  aperture, so 932 of the 1160 pixels of the `r = 119` band survive: only the
+  outer half-pixel fringe is lost, not the stroke. The old "380 of ~754, full
+  rim only at `r ≤ 119`" measurement belongs to spoke sampling and is
+  withdrawn.
 - **Blend: in the working format, once.** `c_composite` composites into the
   RGB888 `work` buffer in the canvas' blend mode (integer source-over by
   default, or the LK_BLEND_* mode `c_blend_mode()` set) and `c_quantize_frame`

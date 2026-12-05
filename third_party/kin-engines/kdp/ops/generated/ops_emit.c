@@ -593,6 +593,21 @@ int gfx_emit_palette_set(gfx_op_writer *writer, uint8_t r0, uint8_t g0, uint8_t 
   return GFX_OP_OK;
 }
 
+int gfx_emit_stroke_style(gfx_op_writer *writer, uint8_t cap, uint8_t join, uint8_t blend) {
+  uint8_t *p;
+  size_t blob = 0U;
+
+  p = gfx_op_reserve(writer, (size_t)GFX_OP_STROKE_STYLE_PAYLOAD + blob);
+  if (p == NULL) {
+    return GFX_OP_FULL;
+  }
+  p[0] = GFX_OP_STROKE_STYLE;
+  gfxi_put_u8(p + 1U + 0U, cap);
+  gfxi_put_u8(p + 1U + 1U, join);
+  gfxi_put_u8(p + 1U + 2U, blend);
+  return GFX_OP_OK;
+}
+
 int gfx_emit_line_rgba(gfx_op_writer *writer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
   uint8_t *p;
   size_t blob = 0U;
