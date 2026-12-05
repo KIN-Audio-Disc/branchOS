@@ -13,6 +13,17 @@ option(ENABLE_COVERAGE "Enable gcov-compatible coverage instrumentation" OFF)
 
 get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
+# The pinned generated writer. Every host target that links src/kdp_encoder.c
+# links this once, so the encoder cannot fall back to a private byte writer.
+add_library(kdp_generated_wire OBJECT
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/ops_wire.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/ops/generated/ops_emit.c"
+)
+target_include_directories(kdp_generated_wire PUBLIC
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/include"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/ops/generated"
+)
+
 add_executable(test_cmsis_nn_result
     "${PROJECT_ROOT}/src/cmsis_nn_result.c"
     "${PROJECT_ROOT}/tests/test_cmsis_nn_result.c"
@@ -791,6 +802,19 @@ target_compile_definitions(test_storage_emmc PRIVATE
     # from the build directory, so the path is baked in at compile time.
     CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack"
 )
+
+foreach(_target IN ITEMS
+    test_kdp_encoder
+    test_miniBLE
+    test_kdp_race
+    test_kdp_checkpoint_priority
+    test_kdp_drain_stall
+    test_blit_decode
+    test_kdp_resource_sender
+    test_kdp_device_to_client
+)
+    target_link_libraries(${_target} PRIVATE kdp_generated_wire)
+endforeach()
 
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result

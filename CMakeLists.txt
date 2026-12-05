@@ -472,6 +472,8 @@ add_executable(ap510dl_template
     src/arachnid_sink.c
     src/arachnid_sink_rtt.c
     third_party/kin-engines/arachnid/src/log.c
+    third_party/kin-engines/gyrfalcon/src/ops_wire.c
+    third_party/kin-engines/gyrfalcon/ops/generated/ops_emit.c
     src/asset_store.c
     src/catalog_mount.c
     src/cmsis_nn_result.c

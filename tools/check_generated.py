@@ -2501,6 +2501,31 @@ def derive_albatross_symbols():
 # ---------------------------------------------------------------------------
 # Derivation table, and the local-table cross-check.
 # ---------------------------------------------------------------------------
+def check_encoder_source():
+    """The encoder may own overflow, not the wire: no hand-typed opcodes."""
+    source = REPO_ROOT / "src" / "kdp_encoder.c"
+    text = source.read_text(encoding="utf-8")
+    problems = []
+    if '#include "gyrfalcon_ops.h"' not in text:
+        problems.append("missing generated emitter header gyrfalcon_ops.h")
+    for token in (
+        "static void put_u8",
+        "static void put_u16",
+        "static void put_i16",
+        "static void put_u32",
+        "static void put_bytes",
+        "static bool reserve(",
+    ):
+        if token in text:
+            problems.append(f"hand-written writer survives: {token}")
+    for name in set(re.findall(r"KDP_OP_[A-Z0-9_]+", text)):
+        if name != "KDP_OP_EXTENSION_FIRST":
+            problems.append(f"hand-typed opcode {name}")
+    if len(re.findall(r"gfx_emit_\w+", text)) < 20:
+        problems.append("fewer than 20 generated emitter calls")
+    return problems
+
+
 def derivations():
     return [
         (OPS_INC, derive_ops_inc),
@@ -2523,6 +2548,14 @@ def check(write):
         return 2
 
     failures = 0
+    encoder_problems = check_encoder_source()
+    if encoder_problems:
+        failures += 1
+        print("[FAIL]   src/kdp_encoder.c: not a generated-wire encoder", file=sys.stderr)
+        for problem in encoder_problems:
+            print(f"         {problem}", file=sys.stderr)
+    else:
+        print("[OK]   src/kdp_encoder.c: generated emitters only")
     for path, derive in derivations():
         relative = path.relative_to(REPO_ROOT)
         try:
