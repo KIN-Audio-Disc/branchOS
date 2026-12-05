@@ -2427,9 +2427,7 @@ def derive_albatross_symbols():
                 "",
             ]
         )
-        rows.append(
-            f'    {{"{name}", (void *)(uintptr_t){wrapper}, "{signature}", NULL}},'
-        )
+        rows.append(f'    {{"{name}", (void *)(uintptr_t){wrapper}, "{signature}", NULL}},')
     count = len(doors)
     return "\n".join(
         [
