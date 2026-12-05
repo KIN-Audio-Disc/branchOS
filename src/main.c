@@ -235,7 +235,9 @@ int main(void) {
     //
     debug_init();
 
+#if !defined(AP510_ENABLE_BLE)
     arachnid_sink_init_rtt(&g_arachnid_sink, &g_arachnid_ring);
+#endif
 
     nsx_core_config_t cfg = {
         .api = &nsx_core_V1_0_0,
@@ -249,7 +251,9 @@ int main(void) {
     printf("\r\n[INFO] Apollo510D Lite creative firmware platform\r\n");
     printf("[INFO] heliaCORE/ns-cmsis-nn %u.%u.%u\r\n", (unsigned int)NS_CMSIS_NN_VERSION_MAJOR,
            (unsigned int)NS_CMSIS_NN_VERSION_MINOR, (unsigned int)NS_CMSIS_NN_VERSION_PATCH);
+#if !defined(AP510_ENABLE_BLE)
     arachnid_sink_boot(&g_arachnid_sink);
+#endif
 
     if (!cmsis_nn_smoke_test()) {
         printf("[ERROR] CMSIS-NN smoke test: FAIL\r\n");
