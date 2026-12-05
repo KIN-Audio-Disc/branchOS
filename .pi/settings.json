@@ -2,6 +2,6 @@
   "packages": [
     "npm:@tintinweb/pi-subagents",
     "npm:pi-web-access",
-    "/Volumes/KIN/KIN-AGENTS"
+    "../../../KIN-AGENTS"
   ]
 }
