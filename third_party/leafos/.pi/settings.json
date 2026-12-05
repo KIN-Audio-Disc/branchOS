@@ -1,6 +1,6 @@
 {
   "packages": [
     "npm:@tintinweb/pi-subagents",
-    "../../../../../KIN-AGENTS"
+    "/Volumes/KIN/KIN-AGENTS"
   ]
 }
