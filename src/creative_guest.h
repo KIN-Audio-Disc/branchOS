@@ -4,12 +4,16 @@
  * WAMR, drawing through DOORS into the CALLER's core.
  *
  * This guest does not EMIT a byte stream for the host to replay: it imports
- * twenty-three doors from wasm module "leafos" and draws by CALLING them, so
+ * twenty-four doors from wasm module "leafos" and draws by CALLING them, so
  * the committed leafOS tree's lk_wasm_attach(core) binds those doors to a core
  * this file does not own and lk_wasm_abi() is the handshake the guest's abi()
  * must answer. The same module imports three more doors from module
- * "albatross" for the PLAYING page's time reads and one play/pause flip; they
- * are bound below as NAMED REFUSALS, not as device playback.
+ * "albatross" for the PLAYING page's time reads and one play/pause flip.
+ * Those doors are a PRODUCT BINDING: a host supplies one Albatross snapshot
+ * and this file projects it through lk_wasm_media_set and one
+ * lk_wasm_toggle_play. With no bound authority they answer NO_AUTHORITY /
+ * UNKNOWN by name; they never invent device playback. The 26-import guest was
+ * built at leafos 2b46d7d; this pin is the 27-import guest from leafos 7bbefc5.
  * Since E6 this is the default UI's renderer (src/ui_source_as.c): the v2 module
  * and its replay bridge are deleted.
  *
@@ -135,14 +139,14 @@ uint32_t creative_guest_abi(const creative_guest_t *guest);
 
 /* ---- the generated door tables ------------------------------------------
  *
- * src/generated/leafos_symbols.c: 81 doors — the 76 core imports leafos
+ * src/generated/leafos_symbols.c: 82 doors — the 76 core imports leafos
  * publishes (defined in its own wasm_bridge.c, compiled into leafos_core) and
- * the 5 host helpers below. The table is the FULL surface; the guest decides
- * which doors it needs. It is writable static storage because WAMR sorts it
- * in place.
+ * the 6 host helpers below. The table is the FULL surface (asserted at
+ * template commit 4d006f5); the guest imports only 24 of them. It is writable
+ * static storage because WAMR sorts it in place.
  *
  * src/generated/albatross_symbols.c: exactly the three doors the shipped guest
- * imports from module "albatross". They stay out of the 81-door handshake so
+ * imports from module "albatross". They stay out of the 82-door handshake so
  * a guest that does not use them keeps the same ABI.
  */
 NativeSymbol *leafos_door_table(size_t *count);
@@ -176,19 +180,59 @@ int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap);  /* the last segment */
 
 /* ---- the three Albatross doors (src/generated/albatross_symbols.c) -------
  *
- * This image has NO noctilio transport compiled in. The answers are the
- * authority's own sentinels, not device playback: -1 is UNKNOWN milliseconds,
- * 0 is a position the guest refuses when paired with an unknown duration, and
- * NO_AUTHORITY is the control door's named refusal (never a claimed flip).
- * A host that later binds noctilio can replace these three functions without
- * changing the generated table or the guest's import wire.
+ * The shape below is the leafOS seam's lk_alb_facts_t and its stable status /
+ * refusal names (src/playback.h in the leafOS working tree). This image does
+ * NOT compile noctilio: a host binds one snapshot and the three leafOS seam
+ * callbacks, plus the authority's own toggle verb. The doors then project the
+ * answer through lk_media_set and ONE lk_wasm_toggle_play. With no binding,
+ * and ONLY then, they answer NO_AUTHORITY (-1) / UNKNOWN (-1) by name.
+ *
+ * Identity is the canonical (release_id, track_no) pair inside ONE pinned
+ * catalog/bundle; across bundles it is (bundle pin, release_id, track_no).
+ * No UUID is minted here. Conversion stays in the leafOS seam callback.
  */
+#define LK_ALB_IDLE 0
+#define LK_ALB_LOADING 1
+#define LK_ALB_PLAYING 2
+#define LK_ALB_PAUSED 3
+#define LK_ALB_ENDED 4
+#define LK_ALB_UNAVAILABLE 5
+
+#define LK_ALB_OK 0
+#define LK_ALB_UNRESOLVED_PAIR (-1)
+#define LK_ALB_NO_AUTHORITY (-2)
+#define LK_ALB_UNKNOWN_TIME (-3)
+#define LK_ALB_ARG_REFUSED (-4)
+
+typedef struct {
+    uint8_t status;
+    uint8_t has_track;
+    uint32_t release_id;
+    uint16_t track_no;
+    int64_t position_ms;
+    int64_t duration_ms;
+} lk_alb_facts_t;
+
+typedef int (*creative_alb_bind_fn)(struct lk_core *, const lk_alb_facts_t *);
+typedef int (*creative_alb_playing_fn)(struct lk_core *, int);
+typedef const char *(*creative_alb_name_fn)(int);
+typedef int32_t (*creative_alb_toggle_fn)(void);
+
+/* Bind one authority snapshot and its leafOS-seam projections. Passing NULL
+ * unbinds; a refusal is named by creative_guest_albatross_refusal(). */
+bool creative_guest_bind_albatross(const lk_alb_facts_t *facts, creative_alb_bind_fn bind,
+                                   creative_alb_playing_fn project_playing,
+                                   creative_alb_name_fn refusal_name,
+                                   creative_alb_toggle_fn toggle);
+void creative_guest_unbind_albatross(void);
+const char *creative_guest_albatross_refusal(void);
+
 #define ALB_UNKNOWN_MS (-1)
-#define ALB_UNKNOWN_POSITION 0
+#define ALB_UNKNOWN_POSITION (-1)
 #define ALB_NO_AUTHORITY (-1)
 
-int32_t alb_as_media_duration(void); /* UNKNOWN, never a fake 0: --:-- */
-int32_t alb_as_media_position(void); /* 0, refused as a measured pair */
-int32_t alb_as_toggle(void);         /* NO_AUTHORITY: no transport to flip */
+int32_t alb_as_media_duration(void); /* one projected pair, or UNKNOWN */
+int32_t alb_as_media_position(void); /* one projected pair, or UNKNOWN */
+int32_t alb_as_toggle(void);         /* the authority's bit, or NO_AUTHORITY */
 
 #endif /* AP510_CREATIVE_GUEST_H */

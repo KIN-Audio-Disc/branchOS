@@ -135,6 +135,19 @@ static creative_guest_t *g_active;
 static bool g_runtime_ready;
 static bool g_doors_registered;
 
+/* THE ONE BOUND ALBATROSS SNAPSHOT. The authority and the three leafOS seam
+ * projections are supplied by the host that owns the transport; this file
+ * holds no state machine, no clock and no second identity. */
+static lk_alb_facts_t g_alb_facts;
+static creative_alb_bind_fn g_alb_bind;
+static creative_alb_playing_fn g_alb_playing;
+static creative_alb_name_fn g_alb_refusal_name;
+static creative_alb_toggle_fn g_alb_toggle;
+static bool g_alb_bound;
+static bool g_alb_projected;
+static int g_alb_code = LK_ALB_NO_AUTHORITY;
+static const char *g_alb_refusal = "NO_AUTHORITY";
+
 static void copy_text(char *dst, size_t cap, const char *src) {
     size_t i = 0U;
 
@@ -212,25 +225,107 @@ static void set_abi_refusal(creative_guest_t *guest, uint32_t guest_abi, uint32_
     (void)append_u32(guest->refusal, sizeof(guest->refusal), at, core_abi);
 }
 
+bool creative_guest_bind_albatross(const lk_alb_facts_t *facts, creative_alb_bind_fn bind,
+                                   creative_alb_playing_fn project_playing,
+                                   creative_alb_name_fn refusal_name,
+                                   creative_alb_toggle_fn toggle) {
+    creative_guest_unbind_albatross();
+    if (facts == NULL || bind == NULL || project_playing == NULL || refusal_name == NULL ||
+        toggle == NULL) {
+        return false;
+    }
+    g_alb_facts = *facts;
+    g_alb_bind = bind;
+    g_alb_playing = project_playing;
+    g_alb_refusal_name = refusal_name;
+    g_alb_toggle = toggle;
+    g_alb_bound = true;
+    g_alb_code = LK_ALB_OK;
+    g_alb_refusal = "";
+    return true;
+}
+
+void creative_guest_unbind_albatross(void) {
+    memset(&g_alb_facts, 0, sizeof(g_alb_facts));
+    g_alb_bind = NULL;
+    g_alb_playing = NULL;
+    g_alb_refusal_name = NULL;
+    g_alb_toggle = NULL;
+    g_alb_bound = false;
+    g_alb_projected = false;
+    g_alb_code = LK_ALB_NO_AUTHORITY;
+    g_alb_refusal = "NO_AUTHORITY";
+}
+
+const char *creative_guest_albatross_refusal(void) {
+    return g_alb_refusal;
+}
+
+/* Project ONCE per binding. An unresolved pair and an unbound authority are
+ * named before any core byte is written; the leafOS seam owns conversion and
+ * the result code, so no second conversion lives in this host. */
+static int project_albatross(void) {
+    lk_core *core;
+
+    if (!g_alb_bound) {
+        g_alb_refusal = "NO_AUTHORITY";
+        return LK_ALB_NO_AUTHORITY;
+    }
+    if (g_alb_projected) {
+        return g_alb_code;
+    }
+    if (!g_alb_facts.has_track || g_alb_facts.release_id == 0U || g_alb_facts.track_no == 0U) {
+        g_alb_code = LK_ALB_UNRESOLVED_PAIR;
+    } else if (g_alb_facts.status == LK_ALB_IDLE || g_alb_facts.status == LK_ALB_UNAVAILABLE) {
+        g_alb_code = LK_ALB_NO_AUTHORITY;
+    } else {
+        core = g_active != NULL ? g_active->core : NULL;
+        g_alb_code = g_alb_bind(core, &g_alb_facts);
+        if (g_alb_code == LK_ALB_OK) {
+            g_alb_projected = true;
+        }
+    }
+    g_alb_refusal = g_alb_code == LK_ALB_OK ? "" : g_alb_refusal_name(g_alb_code);
+    return g_alb_code;
+}
+
 /*
- * THE THREE ALBATROSS DOORS, answered without a transport.
+ * THE THREE ALBATROSS DOORS, served by ONE bound projection.
  *
- * noctilio's wire says -1 is UNKNOWN milliseconds and the control door's -1
- * is NO_AUTHORITY. leafOS has no UNKNOWN POSITION, so a zero here is NOT a
- * timestamp: the guest pairs it with the UNKNOWN duration and falls back to
- * the core's own picture. None of these functions claims that a device track
- * is playing, and none touches the core's transport state.
+ * -1 is UNKNOWN (and the control door's NO_AUTHORITY); it is never a fake
+ * zero. A measured pair is read back from the core the seam projected into,
+ * and one ring tap is one authority verb plus ONE status projection.
  */
 int32_t alb_as_media_duration(void) {
-    return ALB_UNKNOWN_MS;
+    return project_albatross() == LK_ALB_OK ? lk_wasm_media_duration() : ALB_UNKNOWN_MS;
 }
 
 int32_t alb_as_media_position(void) {
-    return ALB_UNKNOWN_POSITION;
+    if (project_albatross() != LK_ALB_OK || lk_wasm_media_duration() < 0) {
+        return ALB_UNKNOWN_POSITION;
+    }
+    return lk_wasm_media_position();
 }
 
 int32_t alb_as_toggle(void) {
-    return ALB_NO_AUTHORITY;
+    int32_t status;
+    int result;
+
+    if (project_albatross() != LK_ALB_OK) {
+        return ALB_NO_AUTHORITY;
+    }
+    status = g_alb_toggle();
+    if (status != LK_ALB_PLAYING && status != LK_ALB_PAUSED) {
+        g_alb_refusal = "NO_AUTHORITY";
+        return ALB_NO_AUTHORITY;
+    }
+    result = g_alb_playing(g_active != NULL ? g_active->core : NULL, (int)status);
+    if (result < 0) {
+        g_alb_refusal = g_alb_refusal_name(result);
+        return ALB_NO_AUTHORITY;
+    }
+    g_alb_refusal = "";
+    return (int32_t)result;
 }
 
 /*

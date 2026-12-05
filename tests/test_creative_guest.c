@@ -8,9 +8,10 @@
  *      2b46d7d) loads, passes the refused-door scan, instantiates, attaches to
  *      the caller's core and answers the handshake; its import table is exactly
  *      23 leafos doors plus the three named albatross doors — no third module;
- *   1b. the three albatross doors answer the authority's sentinels: UNKNOWN
- *       duration (-1), a zero position the guest refuses as a pair, and the
- *       named NO_AUTHORITY (-1) for the play/pause flip;
+ *   1b. the three albatross doors answer NO_AUTHORITY / UNKNOWN (-1) while
+ *       unbound, and project one bound authority snapshot through the leafOS
+ *       seam callbacks into the core; an unresolved pair, UNKNOWN time and an
+ *       unbound authority each name a refusal without writing media bytes;
  *   2. the guest's linear memory is 2/2 pages FIXED — read from the running
  *      instance, not from the pin's claim about it;
  *   3. drawing through the guest changes the CALLER's core: after a caller
@@ -88,6 +89,88 @@ static uint8_t s_arena[LK_CORE_ARENA_BYTES];
  * rather than 19 KiB of test stack. */
 static creative_guest_t s_guest;
 
+/* The template's vendored leafOS copy predates the uncommitted lk_alb_* seam,
+ * so these three TEST callbacks mirror that seam's contract against the pinned
+ * public core API. No product code converts or projects a second time. */
+static int s_projection_calls;
+static int32_t s_authority_status = LK_ALB_PAUSED;
+
+static int test_ms_to_s(int64_t ms) {
+    return ms < 0 || ms > (int64_t)INT64_C(2147483647) * 1000 ? -1 : (int)(ms / 1000);
+}
+
+static int test_bind(struct lk_core *core, const lk_alb_facts_t *facts) {
+    int duration_s;
+    int position_s;
+
+    if (core == NULL || facts == NULL || !facts->has_track) {
+        return LK_ALB_ARG_REFUSED;
+    }
+    if (facts->status == LK_ALB_IDLE || facts->status == LK_ALB_UNAVAILABLE) {
+        return LK_ALB_NO_AUTHORITY;
+    }
+    if (facts->release_id == 0U || facts->track_no == 0U) {
+        return LK_ALB_UNRESOLVED_PAIR;
+    }
+    position_s = test_ms_to_s(facts->position_ms);
+    if (position_s < 0) {
+        return LK_ALB_UNKNOWN_TIME;
+    }
+    duration_s = test_ms_to_s(facts->duration_ms);
+    lk_media_set(core, duration_s, position_s);
+    return LK_ALB_OK;
+}
+
+static int test_project_playing(struct lk_core *core, int status) {
+    int want;
+
+    ++s_projection_calls;
+    if (core == NULL) {
+        return LK_ALB_ARG_REFUSED;
+    }
+    if (status == LK_ALB_PLAYING) {
+        want = 1;
+    } else if (status == LK_ALB_PAUSED) {
+        want = 0;
+    } else {
+        return LK_ALB_NO_AUTHORITY;
+    }
+    if (lk_wasm_playing() != want) {
+        (void)lk_wasm_toggle_play();
+    }
+    return want;
+}
+
+static const char *test_refusal_name(int code) {
+    switch (code) {
+    case LK_ALB_UNRESOLVED_PAIR:
+        return "UNRESOLVED_PAIR";
+    case LK_ALB_NO_AUTHORITY:
+        return "NO_AUTHORITY";
+    case LK_ALB_UNKNOWN_TIME:
+        return "UNKNOWN_TIME";
+    default:
+        return "ARG_REFUSED";
+    }
+}
+
+static int32_t test_toggle(void) {
+    return s_authority_status;
+}
+
+static bool bind_test_albatross(uint32_t release_id, uint16_t track_no, int64_t position_ms,
+                                uint8_t status) {
+    lk_alb_facts_t facts;
+    facts.status = status;
+    facts.has_track = 1U;
+    facts.release_id = release_id;
+    facts.track_no = track_no;
+    facts.position_ms = position_ms;
+    facts.duration_ms = 65000;
+    return creative_guest_bind_albatross(&facts, test_bind, test_project_playing, test_refusal_name,
+                                         test_toggle);
+}
+
 /* The INSTANCE's own memory: current and maximum pages. 2/2 means the guest
  * cannot grow its linear memory, which is the fact the refused-door list rests
  * on (a door that retains a guest offset is only unsafe if memory can MOVE). */
@@ -159,7 +242,7 @@ int main(void) {
     assert(alb_as_media_duration() == ALB_UNKNOWN_MS);
     assert(alb_as_media_duration() == -1);
     assert(alb_as_media_position() == ALB_UNKNOWN_POSITION);
-    assert(alb_as_media_position() == 0);
+    assert(alb_as_media_position() == -1);
     assert(alb_as_toggle() == ALB_NO_AUTHORITY);
     assert(alb_as_toggle() == -1);
 
@@ -179,7 +262,43 @@ int main(void) {
     assert(creative_guest_abi(&s_guest) == (uint32_t)lk_wasm_abi());
     assert(lk_wasm_bound() == (int32_t)LK_WASM_OWNER_ATTACH);
 
-    /* ---- 1b. the MODULE's import table, read from the loaded module ------ */
+    /* ---- 1b. the bound product projection, then its named refusals ------- */
+    assert(strcmp(creative_guest_albatross_refusal(), "NO_AUTHORITY") == 0);
+    assert(bind_test_albatross(0x4B494E55U, 7U, 26000, LK_ALB_PLAYING));
+    assert(alb_as_media_duration() == 65);
+    assert(alb_as_media_position() == 26);
+    assert(lk_wasm_media_duration() == 65 && lk_wasm_media_position() == 26);
+    assert(creative_guest_albatross_refusal()[0] == '\0');
+    s_authority_status = LK_ALB_PAUSED;
+    assert(alb_as_toggle() == 0 && lk_wasm_playing() == 0);
+    s_authority_status = LK_ALB_PLAYING;
+    assert(alb_as_toggle() == 1 && lk_wasm_playing() == 1);
+    assert(s_projection_calls == 2);
+
+    /* A refused verb names NO_AUTHORITY and leaves the core's bit alone. */
+    s_authority_status = LK_ALB_UNAVAILABLE;
+    assert(alb_as_toggle() == -1 && lk_wasm_playing() == 1);
+    assert(strcmp(creative_guest_albatross_refusal(), "NO_AUTHORITY") == 0);
+
+    creative_guest_unbind_albatross();
+    assert(alb_as_media_duration() == -1 && alb_as_media_position() == -1);
+    assert(alb_as_toggle() == -1);
+    assert(strcmp(creative_guest_albatross_refusal(), "NO_AUTHORITY") == 0);
+
+    assert(bind_test_albatross(0U, 7U, 26000, LK_ALB_PLAYING));
+    assert(alb_as_media_duration() == -1);
+    assert(strcmp(creative_guest_albatross_refusal(), "UNRESOLVED_PAIR") == 0);
+
+    assert(bind_test_albatross(0x4B494E55U, 7U, -1, LK_ALB_PLAYING));
+    assert(alb_as_media_duration() == -1);
+    assert(strcmp(creative_guest_albatross_refusal(), "UNKNOWN_TIME") == 0);
+
+    assert(bind_test_albatross(0x4B494E55U, 7U, 26000, LK_ALB_UNAVAILABLE));
+    assert(alb_as_media_duration() == -1);
+    assert(strcmp(creative_guest_albatross_refusal(), "NO_AUTHORITY") == 0);
+    creative_guest_unbind_albatross();
+
+    /* ---- 1b2. the MODULE's import table, read from the loaded module ----- */
     /* The generated count is checked against WAMR's own view of the bytes, so
      * a pin edited to say 26 without a 26-door module cannot pass. */
     import_count = wasm_runtime_get_import_count(s_guest.module);
