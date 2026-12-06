@@ -9,6 +9,7 @@
 #include "am_mcu_apollo.h"
 #include "bond_store.h"
 #include "ns_ble.h"
+#include "power_probe.h"
 #include "wsf_os.h"
 #include "wsf_timer.h"
 
@@ -204,15 +205,25 @@ ap510_ble_status_t ap510_ble_init(void) {
 }
 
 void ap510_ble_poll(void) {
+    const uint32_t pwr_start = POWER_PROBE_NOW();
+
     am_devices_510L_radio_poll();
     wsfOsDispatcher();
+    POWER_PROBE_MARK(AP510_PWR_RADIO, POWER_PROBE_DELTA(pwr_start), 1U,
+                     AP510_POWER_UNIT_EVENTS);
 }
 
 void ap510_ble_idle(void) {
     __disable_irq();
     if (wsfOsReadyToSleep() && !am_devices_510L_radio_work_pending()) {
+        /* This is the real WFI site. Sleep is marked only when the guard
+         * actually reaches it; a pending radio event is not sleep. */
+        const uint32_t pwr_start = POWER_PROBE_NOW();
+
         __DSB();
         __WFI();
+        POWER_PROBE_MARK(AP510_PWR_SLEEP_WFI, POWER_PROBE_DELTA(pwr_start), 1U,
+                         AP510_POWER_UNIT_EVENTS);
     }
     __enable_irq();
 }

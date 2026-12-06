@@ -51,6 +51,7 @@
 #include "creative_guest.h"
 #include "display_service.h"
 #include "kin_input.h"
+#include "power_probe.h"
 #include "ui_source_as.h"
 
 #if defined(AP510_AS_UI_FIRMWARE)
@@ -166,6 +167,9 @@ void ui_source_tick(uint32_t frame_number) {
         printf("[ERROR] AS: guest refused tick %u (%s)\r\n", (unsigned int)tick,
                creative_guest_status_name(status));
     }
+    /* Panel begin: the frame window starts here, before the quantise and the
+     * present. It is an exclusive marker, not a second state machine. */
+    POWER_PROBE_MARK(AP510_PWR_PANEL_FRAME, 0U, 0U, AP510_POWER_UNIT_NONE);
 
     /* The one panel frame: gyrfalcon's own RGB565 writer takes the core's
      * canvas, which the guest just drew into, and the existing display service
@@ -178,6 +182,11 @@ void ui_source_tick(uint32_t frame_number) {
     }
     display_service_present();
     panel_end = ap510_as_timing_now_cycles();
+    /* A slot where the guest did not present still swept and presented the
+     * panel: that is PANEL_STATIC, not a frame-theft or a DAC state. */
+    POWER_PROBE_MARK(status == CREATIVE_GUEST_NOT_PRESENT ? AP510_PWR_PANEL_STATIC
+                                                          : AP510_PWR_PANEL_FRAME,
+                     POWER_PROBE_DELTA(panel_start), 1U, AP510_POWER_UNIT_FRAMES);
 
     if (!g_first_frame_reported && status == CREATIVE_GUEST_OK) {
         const uint32_t panel_us = ap510_as_timing_elapsed_us(panel_start, panel_end);

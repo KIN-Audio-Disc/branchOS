@@ -1,0 +1,15 @@
+scenario_id,conditions,state,repeat,provenance,mWh/min,mA_cell,mA_rail,mW,cycles,bytes/frames,ci_low,ci_high,notes
+null,target 100h/1.8V/3.5mm-SE; bench capture required,UNKNOWN,2,measured,null,null,null,null,60,1,null,null,2 marker window(s); 0 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,SLEEP_WFI,1,measured,null,null,null,null,70,1,null,null,1 marker window(s); 0 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,DECODE_BURST,1,measured,0.06,2.0,null,3.6,20,64,null,null,1 marker window(s); 1000 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,I2S_HALF,1,measured,0.06,2.0,null,3.6,30,64,null,null,1 marker window(s); 1000 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,I2S_FULL,1,measured,0.045,1.5,null,2.7,40,64,null,null,1 marker window(s); 1000 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,EMMC_BURST,1,measured,0.06,2.0,null,3.6,50,512,null,null,1 marker window(s); 1000 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PSRAM_PASR_ENTER,null,blocked,null,null,null,null,null,null,null,null,blocked: no PASR/MSPI driver exists in this image
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PSRAM_PASR_EXIT,null,blocked,null,null,null,null,null,null,null,null,blocked: no PASR/MSPI driver exists in this image
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PANEL_FRAME,1,measured,null,null,null,null,100,1,null,null,1 marker window(s); 0 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PANEL_STATIC,1,measured,null,null,null,null,110,1,null,null,1 marker window(s); 0 us; linear interpolation
+null,target 100h/1.8V/3.5mm-SE; bench capture required,DAC_ON,null,blocked,null,null,null,null,null,null,null,null,blocked: I2S/DAC binding is not linked into the image
+null,target 100h/1.8V/3.5mm-SE; bench capture required,DAC_OFF,null,blocked,null,null,null,null,null,null,null,null,blocked: output_stop does not power the DAC down
+null,target 100h/1.8V/3.5mm-SE; bench capture required,ADC,null,blocked,null,null,null,null,null,null,null,null,blocked: PDM binding is missing
+null,target 100h/1.8V/3.5mm-SE; bench capture required,RADIO,1,measured,null,null,null,null,150,1,null,null,1 marker window(s); 0 us; linear interpolation

@@ -1,0 +1,15 @@
+scenario_id,conditions,state,repeat,provenance,mWh/min,mA_cell,mA_rail,mW,cycles,bytes/frames,ci_low,ci_high,notes
+null,target 100h/1.8V/3.5mm-SE; bench capture required,UNKNOWN,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,SLEEP_WFI,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,DECODE_BURST,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,I2S_HALF,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,I2S_FULL,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,EMMC_BURST,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PSRAM_PASR_ENTER,null,blocked,null,null,null,null,null,null,null,null,blocked: no PASR/MSPI driver exists in this image
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PSRAM_PASR_EXIT,null,blocked,null,null,null,null,null,null,null,null,blocked: no PASR/MSPI driver exists in this image
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PANEL_FRAME,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,PANEL_STATIC,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture
+null,target 100h/1.8V/3.5mm-SE; bench capture required,DAC_ON,null,blocked,null,null,null,null,null,null,null,null,blocked: I2S/DAC binding is not linked into the image
+null,target 100h/1.8V/3.5mm-SE; bench capture required,DAC_OFF,null,blocked,null,null,null,null,null,null,null,null,blocked: output_stop does not power the DAC down
+null,target 100h/1.8V/3.5mm-SE; bench capture required,ADC,null,blocked,null,null,null,null,null,null,null,null,blocked: PDM binding is missing
+null,target 100h/1.8V/3.5mm-SE; bench capture required,RADIO,null,estimated,null,null,null,null,null,null,null,null,schema only; no bench capture

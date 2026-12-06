@@ -1,0 +1,17 @@
+{"ts": 0, "kind": "log", "line": "PWRBEGIN synthetic"}
+{"ts": 1, "kind": "log", "line": "PWRM 1 0 0 0 0 none"}
+{"ts": 2, "kind": "log", "line": "PWRM 2 1000 2 20 64 frames"}
+{"ts": 3, "kind": "log", "line": "PWRM 3 2000 3 30 64 frames"}
+{"ts": 4, "kind": "log", "line": "PWRM 4 3000 4 40 64 frames"}
+{"ts": 5, "kind": "log", "line": "PWRM 5 4000 5 50 512 bytes"}
+{"ts": 6, "kind": "log", "line": "PWRM 6 4000 0 60 1 events"}
+{"ts": 7, "kind": "log", "line": "PWRM 7 4000 1 70 1 events"}
+{"ts": 8, "kind": "log", "line": "PWRM 8 4000 6 80 1 events"}
+{"ts": 9, "kind": "log", "line": "PWRM 9 4000 7 90 1 events"}
+{"ts": 10, "kind": "log", "line": "PWRM 10 4000 8 100 1 events"}
+{"ts": 11, "kind": "log", "line": "PWRM 11 4000 9 110 1 events"}
+{"ts": 12, "kind": "log", "line": "PWRM 12 4000 10 120 1 events"}
+{"ts": 13, "kind": "log", "line": "PWRM 13 4000 11 130 1 events"}
+{"ts": 14, "kind": "log", "line": "PWRM 14 4000 12 140 1 events"}
+{"ts": 15, "kind": "log", "line": "PWRM 15 4000 13 150 1 events"}
+{"ts": 16, "kind": "log", "line": "PWREND synthetic"}

@@ -33,6 +33,7 @@
 #include "am_util_delay.h"
 #include "am_util_stdio.h"
 #include "native_mailbox.h"
+#include "power_probe.h"
 #include "system_tasks.h"
 
 /* ───── init instrumentation (compile out for release) ─────────────────── */
@@ -614,6 +615,8 @@ void am_dspi2s0_isr(void) {
     if ((status & AM_HAL_I2S_INT_TXDMACPL) != 0u) {
         /* The half that just finished is g_dma_buf[g_dma_active]; refill it
          * while the DMA moves to the other half, then let the HAL reload. */
+        const uint32_t pwr_start = POWER_PROBE_NOW();
+        uint8_t pwr_state = (uint8_t)AP510_PWR_I2S_HALF;
         uint32_t *done = g_dma_buf[g_dma_active];
         i2s_refill_dma_half(done);
         g_dma_active ^= 1u;
@@ -628,6 +631,7 @@ void am_dspi2s0_isr(void) {
             static bool s_event_half;
             native_event_t event;
             event.type = s_event_half ? NATIVE_EVENT_I2S_HALF : NATIVE_EVENT_I2S_FULL;
+            pwr_state = s_event_half ? (uint8_t)AP510_PWR_I2S_HALF : (uint8_t)AP510_PWR_I2S_FULL;
             s_event_half = !s_event_half;
             event.channel = (uint8_t)g_i2s_module;
             event.frames = DMA_FRAMES;
@@ -635,6 +639,10 @@ void am_dspi2s0_isr(void) {
             event.timestamp = 0u;
             (void)native_mailbox_push_from_isr(mailbox, &event);
         }
+        /* One exclusive marker per completed DMA half, in the ISR. The host
+         * stub compiles this away; firmware gets one non-blocking RTT write. */
+        POWER_PROBE_MARK(pwr_state, POWER_PROBE_DELTA(pwr_start), DMA_FRAMES,
+                         AP510_POWER_UNIT_FRAMES);
     }
 }
 

@@ -39,6 +39,7 @@
 
 #include <stddef.h>
 
+#include "power_probe.h"
 #include "usb_medium.h"
 
 /* ---- status ---- */
@@ -319,8 +320,12 @@ static int emmc_read(void *ctx, uint32_t addr, uint8_t *out, uint32_t len) {
     if (!vtable_in_range(dev, addr, len)) {
         return vtable_aligned(dev, addr, len) ? KIN_EMMC_ERR_RANGE : KIN_EMMC_ERR_ALIGN;
     }
-    return dev->api->read(dev->first_block + (addr / dev->geom.page_size),
-                          len / dev->geom.page_size, out);
+    const uint32_t pwr_start = POWER_PROBE_NOW();
+    const int rc = dev->api->read(dev->first_block + (addr / dev->geom.page_size),
+                                  len / dev->geom.page_size, out);
+    POWER_PROBE_MARK(AP510_PWR_EMMC_BURST, POWER_PROBE_DELTA(pwr_start), len,
+                     AP510_POWER_UNIT_BYTES);
+    return rc;
 }
 
 static int emmc_write(void *ctx, uint32_t addr, const uint8_t *in, uint32_t len) {
@@ -337,8 +342,12 @@ static int emmc_write(void *ctx, uint32_t addr, const uint8_t *in, uint32_t len)
     if (!vtable_in_range(dev, addr, len)) {
         return vtable_aligned(dev, addr, len) ? KIN_EMMC_ERR_RANGE : KIN_EMMC_ERR_ALIGN;
     }
-    return dev->api->write(dev->first_block + (addr / dev->geom.page_size),
-                           len / dev->geom.page_size, in);
+    const uint32_t pwr_start = POWER_PROBE_NOW();
+    const int rc = dev->api->write(dev->first_block + (addr / dev->geom.page_size),
+                                   len / dev->geom.page_size, in);
+    POWER_PROBE_MARK(AP510_PWR_EMMC_BURST, POWER_PROBE_DELTA(pwr_start), len,
+                     AP510_POWER_UNIT_BYTES);
+    return rc;
 }
 
 static int emmc_erase(void *ctx, uint32_t addr, uint32_t len) {
@@ -352,8 +361,15 @@ static int emmc_erase(void *ctx, uint32_t addr, uint32_t len) {
     if (!vtable_in_range(dev, addr, len)) {
         return vtable_aligned(dev, addr, len) ? KIN_EMMC_ERR_RANGE : KIN_EMMC_ERR_ALIGN;
     }
-    return dev->api->erase(dev->first_block + (addr / dev->geom.page_size),
-                           len / dev->geom.page_size);
+    const uint32_t pwr_start = POWER_PROBE_NOW();
+    const int rc = dev->api->erase(dev->first_block + (addr / dev->geom.page_size),
+                                   len / dev->geom.page_size);
+    /* This medium's erase is a documented no-op; the marker records the call
+     * level, not an erase current. The report keeps eMMC evidence conditional
+     * on real bench capture. */
+    POWER_PROBE_MARK(AP510_PWR_EMMC_BURST, POWER_PROBE_DELTA(pwr_start), len,
+                     AP510_POWER_UNIT_BYTES);
+    return rc;
 }
 
 /* ---- lifecycle ---- */

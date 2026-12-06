@@ -67,6 +67,8 @@ import pathlib
 import re
 import sys
 
+import power_report  # the power schema is generated locally, not from a pin
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS_PATH = REPO_ROOT / "third_party" / "PINS.json"
 PIN_NAME = "kin-engines"
@@ -90,6 +92,12 @@ VECTORS = (
 # Its pin JSON records the bytes, hash and exports; the generated C array below
 # is derived from BOTH, so a swapped wasm or a stale pin fails this gate by name.
 CREATIVE_DIR = REPO_ROOT / "assets" / "creative"
+
+# The power budget documents are schemas, not pin derivatives: no measured
+# values are ever committed. Their single authority is power_report.py's
+# no-input renderer, so --check fails if a hand-edited budget looks measured.
+POWER_CSV = REPO_ROOT / "docs" / "power_budget.csv"
+POWER_JSON = REPO_ROOT / "docs" / "power_budget.json"
 
 VECTOR_SOURCES = {
     # The pin names its v7 vectors by the last pre-break filename; the bytes
@@ -2537,6 +2545,8 @@ def derivations():
         (ADOPT_INC, derive_guest_wasm),
         (SYMBOLS_C, derive_leafos_symbols),
         (ALBATROSS_SYMBOLS_C, derive_albatross_symbols),
+        (POWER_CSV, lambda: power_report.render_csv(power_report.schema_report())),
+        (POWER_JSON, lambda: power_report.render_json(power_report.schema_report())),
     ]
 
 

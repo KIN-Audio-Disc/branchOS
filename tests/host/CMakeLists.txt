@@ -199,6 +199,10 @@ target_compile_definitions(test_catalog_mount PRIVATE
 
 set(CORDIO_WSF_ROOT
     "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
+# A filtered worktree has no vendored Cordio sources. Register the preserved
+# WSF host tests only when their vendored source is present, the same way the
+# creative-guest gate below is conditional on WAMR/leafOS. Nothing is faked.
+if(EXISTS "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
 add_executable(test_wsf_timer
     "${PROJECT_ROOT}/ports/cordio/wsf_timer.c"
     "${PROJECT_ROOT}/tests/test_wsf_timer.c"
@@ -223,6 +227,7 @@ target_include_directories(test_wsf_os PRIVATE
     "${CORDIO_WSF_ROOT}/sources"
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
+endif()
 add_executable(test_kin_input
     "${PROJECT_ROOT}/src/kin_input.c"
     "${PROJECT_ROOT}/tests/test_kin_input.c"
@@ -816,6 +821,13 @@ foreach(_target IN ITEMS
     target_link_libraries(${_target} PRIVATE kdp_generated_wire)
 endforeach()
 
+# Power instrumentation host stub: every hook site must compile with all
+# markers compiled out, with no RTT or timing dependency.
+add_executable(test_power_probe_stub
+    "${PROJECT_ROOT}/tests/host/test_power_probe_stub.c"
+)
+target_include_directories(test_power_probe_stub PRIVATE "${PROJECT_ROOT}/src")
+
 set(HOST_TEST_TARGETS
     test_cmsis_nn_result
     test_cmsis_dsp_smoke
@@ -834,8 +846,7 @@ set(HOST_TEST_TARGETS
     test_aic3204_regs
     test_i2s_ring
     test_catalog_mount
-    test_wsf_timer
-    test_wsf_os
+    test_power_probe_stub
     test_storage_lfs
     test_storage_powercut
     test_storage_nand_geometry
@@ -874,6 +885,9 @@ set(HOST_TEST_TARGETS
     test_cdc_mixtape
     test_cdc_protocol
 )
+if(EXISTS "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
+    list(APPEND HOST_TEST_TARGETS test_wsf_timer test_wsf_os)
+endif()
 foreach(_target IN LISTS HOST_TEST_TARGETS)
     target_compile_features(${_target} PRIVATE c_std_11)
     target_compile_options(${_target} PRIVATE
@@ -1007,14 +1021,25 @@ kin_host_test(aic3204_regs test_aic3204_regs audio)
 kin_host_test(audio_eq_wiring test_audio_eq_wiring audio)
 kin_host_test(i2s_ring test_i2s_ring audio)
 kin_host_test(catalog_mount test_catalog_mount core)
-kin_host_test(wsf_timer test_wsf_timer ble)
-kin_host_test(wsf_os test_wsf_os ble)
+if(EXISTS "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
+    kin_host_test(wsf_timer test_wsf_timer ble)
+    kin_host_test(wsf_os test_wsf_os ble)
+endif()
 kin_host_test(storage_lfs test_storage_lfs core)
 kin_host_test(storage_powercut test_storage_powercut core)
 kin_host_test(storage_nand_geometry test_storage_nand_geometry core)
 kin_host_test(storage_emmc test_storage_emmc core)
 kin_host_test(asset_store test_asset_store core)
 kin_host_test(port_contract test_port_contract core)
+
+# Power instrumentation: the host stub above compiles every marker out, and
+# this Python gate runs the parser/math/schema suite.
+kin_host_test(power_probe_stub test_power_probe_stub core)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME power_report
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_ROOT}/tests" -p "test_power_report.py" -v)
+set_tests_properties(power_report PROPERTIES LABELS core WORKING_DIRECTORY "${PROJECT_ROOT}")
 
 # ── The AS creative-template device lane ──────────────────────────────────
 # Isolated: WAMR's runtime_lib.cmake appends -std=gnu99 to directory flags.

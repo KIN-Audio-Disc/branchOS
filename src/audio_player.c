@@ -8,6 +8,7 @@
 #include "arm_math.h"
 #include "audio_service.h"
 #include "ff.h"
+#include "power_probe.h"
 #include "task.h"
 
 #define DR_MP3_IMPLEMENTATION
@@ -241,7 +242,10 @@ void audio_player_task(void) {
     if (s_state != AUDIO_PLAYER_PLAYING || !s_mp3_init)
         return;
 
+    const uint32_t pwr_start = POWER_PROBE_NOW();
     uint64_t n = drmp3_read_pcm_frames_s16(&s_mp3, AUDIO_PLAYER_BUFFER_FRAMES, s_s16);
+    POWER_PROBE_MARK(AP510_PWR_DECODE_BURST, POWER_PROBE_DELTA(pwr_start), (uint32_t)n,
+                     AP510_POWER_UNIT_FRAMES);
     if (n == 0) {
         printf("[INFO] player: end of track\r\n");
         audio_player_stop();
