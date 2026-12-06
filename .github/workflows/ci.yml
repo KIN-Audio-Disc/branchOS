@@ -43,9 +43,13 @@ jobs:
             /opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
             ~/.cache/uv
             build
-          key: firmware-${{ runner.os }}-${{ hashFiles('src/**', 'ports/**', 'cmake/**', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml', 'patches/**') }}
+          # v2: tests/ and third_party/ are build inputs too. A cache keyed
+          # only on src/ restored a pre-v7 host-test binary while the v7 test
+          # source was checked out, which failed CI by name. The version prefix
+          # also stops the old prefix from being restored on this boundary.
+          key: firmware-v2-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml', 'patches/**') }}
           restore-keys: |
-            firmware-${{ runner.os }}-
+            firmware-v2-${{ runner.os }}-
 
       - name: Install host build tools
         run: |
