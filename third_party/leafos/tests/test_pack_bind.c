@@ -139,7 +139,11 @@ static int g_failures = 0;
 
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096]; /* the fixture, read once  */
 static uint8_t g_pack2[PACK_BYTES_EXPECTED + 4096]; /* a mutable copy          */
-static uint8_t g_atlas[232 * 232 * 3];
+/* The atlas extent comes from the committed bytes (a square MSDF plane),
+ * never from a stale 232x232 literal in this test. */
+#define ATLAS_MAX 512
+static uint8_t g_atlas[ATLAS_MAX * ATLAS_MAX * 3];
+static int g_atlas_side;
 static uint32_t g_pack_len;
 
 #define CHECK(cond, msg)                                                       \
@@ -223,12 +227,19 @@ static int load_atlas(void) {
   }
   n = fread(g_atlas, 1, sizeof(g_atlas), f);
   fclose(f);
-  return n == sizeof(g_atlas) ? 1 : 0;
+  g_atlas_side = 0;
+  if (n > 0 && n % 3u == 0) {
+    int side = 1;
+    while ((size_t)side * (size_t)side < n / 3u) ++side;
+    if ((size_t)side * (size_t)side == n / 3u && side <= ATLAS_MAX)
+      g_atlas_side = side;
+  }
+  return g_atlas_side > 0;
 }
 
 static void bind_face(lk_core *c) {
   lk_text_bind_metrics(c, &sepia_font_ppneuemontreal_book);
-  (void)lk_text_bind_atlas(c, g_atlas, 232, 232);
+  (void)lk_text_bind_atlas(c, g_atlas, g_atlas_side, g_atlas_side);
 }
 
 /* ── The two pinned scenarios ──────────────────────────────────────────── */

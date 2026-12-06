@@ -14,7 +14,7 @@
  * inventing one. `Medallion` draws the centre from the record's own facts.
  */
 import { Graphics } from "./graphics";
-import { World } from "./world";
+import { World, LAYER_GFX, LAYER_TEXT, LAYER_MENU, TOKEN_SELECTION } from "./world";
 import { I32, EmPx, FontId } from "./types";
 
 export class Component {
@@ -31,7 +31,7 @@ export class Medallion extends Component {
   baseDiameter: i32 = 48;
 
   draw(g: Graphics, world: World, tick: i32): void {
-    if (!this.visible || world.layer(0) == 0) return;
+    if (!this.visible || world.layer(LAYER_GFX) == 0) return;
     const accent = world.accent;
     g.fill(g.color(accent.r, accent.g, accent.b, accent.a));
     const d: I32 = this.baseDiameter + (<i32>world.selection & 7);
@@ -49,7 +49,7 @@ export class Coverflow extends Component {
   h: i32 = 40;
 
   draw(g: Graphics, world: World, tick: i32): void {
-    if (!this.visible || world.cover == 0 || world.layer(1) == 0) return;
+    if (!this.visible || world.cover == 0 || world.layer(LAYER_TEXT) == 0) return;
     g.image(world.cover, this.x, this.y, this.w, this.h, 255);
   }
 }
@@ -64,8 +64,8 @@ export class TextLabel extends Component {
   size: EmPx = 12;
 
   draw(g: Graphics, world: World, tick: i32): void {
-    if (!this.visible || world.labelLen <= 0 || world.layer(2) == 0) return;
+    if (!this.visible || world.labelLen <= 0 || world.layer(LAYER_MENU) == 0) return;
     g.text(world.bytes, this.x, this.y, this.size, world.labelLen,
-           0, world.ink(2), world.labelAt);
+           0, world.ink(TOKEN_SELECTION), world.labelAt);
   }
 }

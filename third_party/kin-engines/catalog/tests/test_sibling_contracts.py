@@ -22,17 +22,20 @@ def find_workspace(start):
 
     The lane adds worktrees/ and kin-engines.worktrees/ below FIRMWARE/, so
     CATALOG.parents[2] now names a worktree instead of the workspace. Walk
-    upward until the KIN-CONNECT consumer marker is present.
+    upward until the KIN-CONNECT consumer marker is present. A standalone
+    kin-engines CI checkout has no workspace above CATALOG; return None and
+    let the cross-repo row name its skip instead of aborting the whole suite.
     """
     for root in (start,) + tuple(start.parents):
         marker = root / "KIN-CONNECT" / "packages" / "interconnect" / "src" / "kin-catalog.ts"
         if marker.is_file():
             return root
-    raise RuntimeError("no workspace marker found above %s" % start)
+    return None
 
 
 WORKSPACE = find_workspace(CATALOG)
-CONNECT_TYPES = WORKSPACE / "KIN-CONNECT" / "packages" / "interconnect" / "src" / "kin-catalog.ts"
+CONNECT_TYPES = (WORKSPACE / "KIN-CONNECT" / "packages" / "interconnect" / "src" / "kin-catalog.ts"
+                 if WORKSPACE is not None else None)
 GENERATOR = CATALOG / "tools" / "gen_ts_types.py"
 
 
@@ -137,6 +140,8 @@ class SiblingContractTest(unittest.TestCase):
 
 
 class GeneratedTypesTest(unittest.TestCase):
+    @unittest.skipIf(CONNECT_TYPES is None,
+                     "KIN-CONNECT consumer types are absent in a standalone checkout")
     def test_connect_types_match_the_canonical_schema(self):
         self.assertTrue(CONNECT_TYPES.is_file(), f"missing consumer types at {CONNECT_TYPES}")
         result = subprocess.run(

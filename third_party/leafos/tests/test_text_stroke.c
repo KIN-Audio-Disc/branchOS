@@ -45,11 +45,14 @@ extern int32_t lk_wasm_clear(int32_t r, int32_t g, int32_t b, int32_t a);
 #define LEAFOS_SRCDIR "."
 #endif
 
-#define ATLAS_W 232
-#define ATLAS_H 232
+/* The bake's extent is a fact of the committed atlas bytes, not a literal in
+ * this test: a 12 px Book bake is 128x128, the older 32 px one was 232x232. */
+#define ATLAS_MAX 512
 #define FAIL_MAX 20
 
-static uint8_t g_atlas[ATLAS_W * ATLAS_H * 3];
+static int g_atlas_w;
+static int g_atlas_h;
+static uint8_t g_atlas[ATLAS_MAX * ATLAS_MAX * 3];
 static uint8_t g_row[LK_TEXT_ROW_BYTES];
 static uint8_t g_band[LK_COLOR_W * LK_COLOR_H];
 static uint8_t g_fill[LK_COLOR_W * LK_COLOR_H];
@@ -122,8 +125,18 @@ static int load_atlas(void) {
   }
   n = (int)fread(g_atlas, 1u, sizeof(g_atlas), f);
   fclose(f);
-  CHECK(n == (int)sizeof(g_atlas), "atlas.rgb is exactly 232x232x3 bytes");
-  return n == (int)sizeof(g_atlas);
+  g_atlas_w = 0;
+  g_atlas_h = 0;
+  if (n > 0 && (size_t)n % 3u == 0) {
+    int side = 1;
+    while ((size_t)side * (size_t)side < (size_t)n / 3u) ++side;
+    if ((size_t)side * (size_t)side == (size_t)n / 3u && side <= ATLAS_MAX) {
+      g_atlas_w = side;
+      g_atlas_h = side;
+    }
+  }
+  CHECK(g_atlas_w > 0, "atlas.rgb is a square w*h*3 MSDF plane");
+  return g_atlas_w > 0;
 }
 
 static const sepia_glyph_t *glyph_for(const sepia_font_t *face, uint32_t cp) {
@@ -169,10 +182,10 @@ static int field_band(const sepia_font_t *face, const sepia_glyph_t *g, int px,
   tx1 = tx + 1 < g->w_px ? tx + 1 : tx;
   ty1 = ty + 1 < g->h_px ? ty + 1 : ty;
   for (ch = 0; ch < 3; ch++) {
-    size_t a = ((size_t)(g->atlas_y + ty) * ATLAS_W + g->atlas_x + tx) * 3u + ch;
-    size_t b = ((size_t)(g->atlas_y + ty) * ATLAS_W + g->atlas_x + tx1) * 3u + ch;
-    size_t c = ((size_t)(g->atlas_y + ty1) * ATLAS_W + g->atlas_x + tx) * 3u + ch;
-    size_t e = ((size_t)(g->atlas_y + ty1) * ATLAS_W + g->atlas_x + tx1) * 3u + ch;
+    size_t a = ((size_t)(g->atlas_y + ty) * g_atlas_w + g->atlas_x + tx) * 3u + ch;
+    size_t b = ((size_t)(g->atlas_y + ty) * g_atlas_w + g->atlas_x + tx1) * 3u + ch;
+    size_t c = ((size_t)(g->atlas_y + ty1) * g_atlas_w + g->atlas_x + tx) * 3u + ch;
+    size_t e = ((size_t)(g->atlas_y + ty1) * g_atlas_w + g->atlas_x + tx1) * 3u + ch;
     int top = (g_atlas[a] * (256 - fx8) + g_atlas[b] * fx8 + 128) >> 8;
     int bot = (g_atlas[c] * (256 - fx8) + g_atlas[e] * fx8 + 128) >> 8;
     med[ch] = (top * (256 - fy8) + bot * fy8 + 128) >> 8;
@@ -216,8 +229,8 @@ static void measure(const sepia_font_t *face, int em, int weight,
   memset(g_fill, 0, sizeof(g_fill));
   ctx.sincos = no_sincos;
   ctx.atlas = g_atlas;
-  ctx.atlas_w = ATLAS_W;
-  ctx.atlas_h = ATLAS_H;
+  ctx.atlas_w = g_atlas_w;
+  ctx.atlas_h = g_atlas_h;
   ctx.panel_w = LK_COLOR_W;
   ctx.panel_h = LK_COLOR_H;
   ctx.row_bytes = LK_TEXT_ROW_BYTES;
@@ -292,8 +305,8 @@ static void gate_band(void) {
   memset(&cap, 0, sizeof(cap));
   ctx.sincos = no_sincos;
   ctx.atlas = g_atlas;
-  ctx.atlas_w = ATLAS_W;
-  ctx.atlas_h = ATLAS_H;
+  ctx.atlas_w = g_atlas_w;
+  ctx.atlas_h = g_atlas_h;
   ctx.panel_w = LK_COLOR_W;
   ctx.panel_h = LK_COLOR_H;
   ctx.row_bytes = LK_TEXT_ROW_BYTES;
@@ -337,7 +350,7 @@ static void gate_wire_ink(void) {
   lk_text_bind_metrics(c, &sepia_font_ppneuemontreal_book);
   CHECK(c->text_metrics == &sepia_font_ppneuemontreal_book,
         "committed metrics bind");
-  CHECK(lk_text_bind_atlas(c, g_atlas, ATLAS_W, ATLAS_H) == 1,
+  CHECK(lk_text_bind_atlas(c, g_atlas, g_atlas_w, g_atlas_h) == 1,
         "committed atlas binds");
   c->reg.tokens.fg_r = 0u;
   c->reg.tokens.fg_g = 0u;

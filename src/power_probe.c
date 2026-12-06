@@ -75,7 +75,9 @@ static inline void power_probe_emit(char *line, size_t at) {
     (void)SEGGER_RTT_Write(0U, line, (uint32_t)at);
 }
 
-static inline uint32_t power_probe_cycles_now(void) { return ap510_as_timing_now_cycles(); }
+static inline uint32_t power_probe_cycles_now(void) {
+    return ap510_as_timing_now_cycles();
+}
 
 static inline uint32_t power_probe_cycles_delta(uint32_t start, uint32_t end) {
     return ap510_as_timing_elapsed_cycles(start, end);
@@ -89,7 +91,9 @@ static inline uint32_t power_probe_stimer_us(void) {
     return (hz != 0U) ? (uint32_t)(((uint64_t)cycles * 1000000ULL) / (uint64_t)hz) : 0U;
 }
 
-static inline uint32_t power_probe_sequence(void) { return s_rtt_cb.aUp[0].WrOff; }
+static inline uint32_t power_probe_sequence(void) {
+    return s_rtt_cb.aUp[0].WrOff;
+}
 
 static inline void power_probe_mark(uint8_t state, uint32_t dwt_delta, uint32_t count,
                                     const char *unit) {

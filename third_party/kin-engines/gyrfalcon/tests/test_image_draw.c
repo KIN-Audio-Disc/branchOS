@@ -39,7 +39,7 @@
 #define REF_CY 120
 #define REF_MEDALLION_R 88
 
-static gfx_res_store g_store; /* 257 KiB: static, never on the stack */
+static gfx_res_store g_store; /* 769 KiB: static, never on the stack */
 static lk_ccanvas g_wire;
 static lk_ccanvas g_ref;
 static uint8_t g_work_wire[LK_COLOR_WORK_BYTES];

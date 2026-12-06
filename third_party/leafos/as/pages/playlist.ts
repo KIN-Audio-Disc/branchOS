@@ -4,7 +4,7 @@
  * the selection the core's record carries, over the page's own ring rows.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
@@ -17,12 +17,12 @@ const ROWS: i32 = 6;
  * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"] },
-  { id: "play", degrees: 120, target: "play", gestures: ["tap"] },
-  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
-  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
-  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
+  { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "play", degrees: 120, target: "play", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "history", degrees: 240, target: "history", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
 /* Page identity and the four spoke wedges. Angles are clock units
@@ -31,9 +31,9 @@ export const RING: RingSector[] = [
 export const PAGE: PageDecl = { id: 3, screen: "playlist", module: "playlist", medallion: false };
 export const WEDGES: WedgeDecl[] = [
   { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none" },
+  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
+  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
+  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
 ];
 
 
@@ -43,7 +43,7 @@ export class PlaylistPage implements SketchPage {
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
     const rows: i32 = ROWS < RING.length ? ROWS : RING.length;
-    const accent = world.ink(2);
+    const accent = world.ink(TOKEN_SELECTION);
     const fg = world.fg;
     for (let i: i32 = 0; i < rows; i++) {
       const y: i32 = 44 + i * 24;

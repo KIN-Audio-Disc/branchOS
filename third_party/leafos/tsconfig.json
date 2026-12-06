@@ -1,4 +1,5 @@
 {
+  "files": ["node_modules/assemblyscript/std/assembly/index.d.ts"],
   "compilerOptions": {
     "target": "ES2020",
     "module": "ESNext",

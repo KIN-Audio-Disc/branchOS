@@ -42,7 +42,7 @@ static const uint8_t *res_window_ro(const gfx_res_store *store, int slot,
 /* Zero `n` bytes at `p`. Freestanding, and deliberately not memset(): the
  * native build would take libc's and the wasm32 build takes support.c's, which
  * means the two builds would be exercising different code for the one
- * operation that clears a whole 257 KiB store. A word-wise loop is the same
+ * operation that clears a whole 769 KiB store. A word-wise loop is the same
  * instruction the compiler would emit for either. */
 static void res_zero(void *dst, size_t n) {
   uint8_t *p = (uint8_t *)dst;
@@ -133,10 +133,11 @@ const char *gfx_res_declare(gfx_res_store *store, uint16_t id, int kind,
      * "too big" can raise the budget or shrink the image, while one whose
      * payload was clipped would ship a resource that is silently wrong. The
      * number is in the message because it is the owner's budget: a 176x176
-     * medallion (61,952 B) and a worst-case 96-glyph atlas (3,076 B) both fit
-     * it, and a 240x240 RGB565 full frame (115,200 B) does not. */
+     * medallion (61,952 B), a worst-case 96-glyph atlas (3,076 B) and the
+     * full-quality Book face (163,080 B) all fit it, and a 320x320 RGB565 full
+     * frame (204,800 B) does not. */
     return "res_declare: the declared payload is larger than "
-           "GFX_RES_LOD_BYTES (65536)";
+           "GFX_RES_LOD_BYTES (196608)";
   }
   if (lod < 0 || lod > 255) {
     return "res_declare: `lod` is not a wire u8";

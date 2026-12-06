@@ -4,10 +4,9 @@
  * draws their state; the host owns the state machine.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION, LAYER_ORDER } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { Slot } from "../types";
 import { RingSector, RingActions, RingComponent,
          PageDecl, WedgeDecl } from "./ring";
 import { Device } from "../device";
@@ -17,15 +16,15 @@ import { Device } from "../device";
  * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
+  { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
   /* The one opted-in row: every gesture names an action and the target is
    * empty, so the C core keeps this page instead of navigating on the tap. */
   { id: "togglePlay", degrees: 60, target: "", gestures: ["tap", "hold", "motion"],
     on: { tap: "@togglePlay", hold: "@like", motion: "@seekUp" } },
-  { id: "like", degrees: 120, target: "@like", gestures: ["tap"] },
-  { id: "seekUp", degrees: 180, target: "@seekUp", gestures: ["tap"] },
-  { id: "seekDown", degrees: 240, target: "@seekDown", gestures: ["tap"] },
-  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
+  { id: "like", degrees: 120, target: "@like", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "seekUp", degrees: 180, target: "@seekUp", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "seekDown", degrees: 240, target: "@seekDown", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
 /* Page identity and the four spoke wedges. Angles are clock units
@@ -34,9 +33,9 @@ export const RING: RingSector[] = [
 export const PAGE: PageDecl = { id: 5, screen: "settings", module: "settings", medallion: false };
 export const WEDGES: WedgeDecl[] = [
   { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none" },
+  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
+  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
+  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
 ];
 
 /* @action targets call DEVICE verbs, not page-local counters. The page still
@@ -60,11 +59,11 @@ export class SettingsPage implements SketchPage {
 
   draw(g: Graphics, world: World, tick: i32): void {
     pageWash(g, world);
-    const accent = world.ink(2);
+    const accent = world.ink(TOKEN_SELECTION);
     const bg = world.bg;
     const fg = world.fg;
-    for (let i: i32 = 0; i < 4; i++) {
-      const on: bool = world.layer(<Slot>i) != 0;
+    for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
+      const on: bool = world.layer(LAYER_ORDER[i]) != 0;
       const y: i32 = 48 + i * 36;
       const row = on ? accent : bg;
       g.fill(g.color(row.r, row.g, row.b, 255));

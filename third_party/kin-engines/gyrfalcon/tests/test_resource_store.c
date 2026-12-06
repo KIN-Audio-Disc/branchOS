@@ -61,7 +61,7 @@
 
 #define FRAME_CAP 16384
 
-/* The store is 257 KiB and there may be several live at once: static, never
+/* The store is 769 KiB and there may be several live at once: static, never
  * on the stack, exactly as a host would place it in its own arena. */
 static gfx_res_store g_store;
 
@@ -139,10 +139,12 @@ static const uint8_t *the_atlas(void) {
 
 /* ---- The OWNER'S BUDGET, spent on what leafOS actually draws -------------
  *
- * 257 KiB earns its place only if the two resources it was sized for stream and
- * blit for real: a 176x176 RGB565 medallion (61,952 B — 95% of one 65,536 B
- * window, and refused by name by the 2,048 B window this replaced) and a
- * 96-glyph 1-bit atlas (3,076 B, which that old window refused too). Both go
+ * 769 KiB earns its place only if the two resources it was sized for stream
+ * and blit for real: a 176x176 RGB565 medallion (61,952 B — under a third of
+ * one 196,608 B window, and refused by name by the 2,048 B window this
+ * replaced) and a 96-glyph 1-bit atlas (3,076 B, which that old window refused
+ * too). The window also holds the full-quality Book MSDF face (163,080 B),
+ * which the old 65,536 B window could not. Both go
  * through the wire's RES_DECLARE / RES_CHUNK / RES_COMMIT; the medallion is
  * streamed over sixteen chunk frames, because "progressive" means the payload
  * arrives behind live frames rather than in one allocation.
@@ -891,21 +893,27 @@ static void test_budget_and_bounds(void) {
         "sizeof(gfx_res_store) is inside GFX_RES_STORE_BYTES");
   CHECK(GFX_RES_POOL_BYTES == GFX_RES_SLOTS * GFX_RES_LODS * GFX_RES_LOD_BYTES,
         "the pool is slots x LODs x LOD_BYTES, with nothing hidden in between");
-  /* The owner's budget (2026-11-16), pinned as arithmetic rather than as prose:
-   * 2 x 2 x 65,536 = 262,144 B of pool + 1 KiB of descriptors = 263,168 B, and
-   * 263,168 = 257 x 1024 exactly. */
-  CHECK(GFX_RES_POOL_BYTES == 262144,
-        "the payload pool is 256 KiB (2 resources x 2 LODs x 65,536 B)");
-  CHECK(GFX_RES_STORE_BYTES == 263168,
-        "the whole store is 263,168 B, which is 257 KiB");
-  CHECK(GFX_RES_STORE_BYTES == 257 * 1024,
-        "and 257 KiB is the number the owner set, not a rounding of it");
+  /* The owner's budget for the full quality cascade, pinned as arithmetic
+   * rather than as prose: 2 x 2 x 196,608 = 786,432 B of pool + 1 KiB of
+   * descriptors = 787,456 B, and 787,456 = 769 x 1024 exactly. */
+  CHECK(GFX_RES_POOL_BYTES == 786432,
+        "the payload pool is 768 KiB (2 resources x 2 LODs x 196,608 B)");
+  CHECK(GFX_RES_STORE_BYTES == 787456,
+        "the whole store is 787,456 B, which is 769 KiB");
+  CHECK(GFX_RES_STORE_BYTES == 769 * 1024,
+        "and 769 KiB is the number the owner set, not a rounding of it");
   CHECK(sizeof(gfx_res_store) >= (size_t)GFX_RES_POOL_BYTES,
         "the pool is IN the store, not beside it");
   /* The window holds what the budget was chosen for, and still refuses what it
-   * was not: 61,952 B of medallion and 3,076 B of atlas fit, a whole 240x240
-   * RGB565 frame (115,200 B) does not. */
-  CHECK(GFX_RES_LOD_BYTES == 65536, "one LOD window is 65,536 B");
+   * was not: 61,952 B of medallion, 3,076 B of atlas and 163,080 B of
+   * full-quality Book face fit; a 320x320 RGB565 frame does not. */
+  CHECK(GFX_RES_LOD_BYTES == 196608,
+        "one LOD window is 196,608 B (three wasm pages)");
+  CHECK(GFX_RES_MSDF_BOOK_BYTES == 163080U,
+        "the 32 px / pxrange 4 Book face is 24 + 99 x 16 + 161,472 = 163,080 B");
+  CHECK(GFX_RES_MSDF_BOOK_BYTES <= (uint32_t)GFX_RES_LOD_BYTES &&
+            GFX_RES_LOD_BYTES - GFX_RES_MSDF_BOOK_BYTES == 33528U,
+        "the full-quality Book face fits one LOD window with 33,528 B to spare");
   CHECK((uint32_t)MEDALLION_BYTES <= (uint32_t)GFX_RES_LOD_BYTES &&
             (uint32_t)MEDALLION_BYTES == 61952U,
         "the 176x176 RGB565 medallion (61,952 B) fits one LOD window");
@@ -918,9 +926,12 @@ static void test_budget_and_bounds(void) {
         "and BOTH were larger than the 2,048 B window this replaces, which is "
         "why the old layer refused them by name and why their cases below are "
         "the proof the refusal is gone");
-  CHECK(240U * 240U * 2U > (uint32_t)GFX_RES_LOD_BYTES,
-        "while a whole 240x240 RGB565 frame (115,200 B) still does not: the "
-        "window grew to the owner's budget, it did not become unbounded");
+  CHECK(240U * 240U * 2U <= (uint32_t)GFX_RES_LOD_BYTES,
+        "a whole 240x240 RGB565 frame (115,200 B) now fits, which the old "
+        "65,536 B window could not");
+  CHECK(320U * 320U * 2U > (uint32_t)GFX_RES_LOD_BYTES,
+        "while a 320x320 RGB565 frame (204,800 B) still does not: the window "
+        "grew to the owner's budget, it did not become unbounded");
 
   /* The slot bound is enforced, not documented: the resource AFTER
    * GFX_RES_SLOTS is a named refusal and it does not disturb the ones held. */
@@ -953,15 +964,18 @@ static void test_budget_and_bounds(void) {
 
   /* A payload over the LOD window is refused by name at declare. */
   CHECK(frame_open(&w, 61U) == 1, "the oversize declare frame opens");
-  CHECK(gfx_emit_res_declare(&w, 1000U, GFX_RES_KIND_IMAGE, 0U, 240U, 240U,
+  CHECK(gfx_emit_res_declare(&w, 1000U, GFX_RES_KIND_IMAGE, 0U, 320U, 320U,
                              (uint8_t)IMG_FMT,
-                             (uint32_t)(240U * 240U * 2U)) == GFX_OP_OK,
-        "a 240x240 rgb565 declare emitted (115200 bytes)");
+                             (uint32_t)(320U * 320U * 2U)) == GFX_OP_OK,
+        "a 320x320 rgb565 declare emitted (204800 bytes)");
   r = run_frame(&w, &g_canvas, s);
   CHECK(r.ops_skipped == 1 &&
             r.first_skipped_opcode == (uint8_t)GFX_OP_RES_DECLARE,
         "a payload larger than GFX_RES_LOD_BYTES is refused by name rather "
         "than truncated into the window");
+  CHECK(r.first_skipped_reason != NULL &&
+            strstr(r.first_skipped_reason, "larger than GFX_RES_LOD_BYTES") != NULL,
+        "and the named refusal still names the window bound, not a full slot");
 }
 
 /* ---- 9. a resource that never arrives, over many frames ---------------- */

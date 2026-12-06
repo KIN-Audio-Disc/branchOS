@@ -992,7 +992,7 @@ static void test_classification(void) {
 
 /* ---- 4b. the resource wire is FROZEN, and addresses the grown window ----
  *
- * The store's payload window grew to GFX_RES_LOD_BYTES = 65,536 B
+ * The store's payload window grew to GFX_RES_LOD_BYTES = 196,608 B
  * (include/gyrfalcon_res.h). That is a MEMORY budget and the protocol must not
  * see it: at 001614e the table had 39 rows, `blit` was 0x07 and these five ops
  * were 0x80..0x84 at the payload widths pinned below. `genops --check` proves
@@ -1050,14 +1050,14 @@ static void test_resource_wire_is_frozen(void) {
         "field, with nothing after it");
 
   /* Why that width matters HERE: the point of the grown window is that a
-   * 65,536 B LOD can be DECLARED, and 65,536 does not fit a u16. The wire's
+   * 196,608 B LOD can be DECLARED, and 196,608 does not fit a u16. The wire's
    * bytes field is a u32, so this budget needed no wire change — which is the
    * claim, and it is one emit and one read to check. */
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 200U) == GFX_OP_OK,
         "the declare frame opens");
   CHECK(gfx_emit_res_declare(&w, 1U, 0U, 0U, 176U, 176U, 0U,
                              (uint32_t)GFX_RES_LOD_BYTES) == GFX_OP_OK,
-        "a declare carrying a whole 65,536 B LOD window is emitted");
+        "a declare carrying a whole 196,608 B LOD window is emitted");
   CHECK(gfxi_get_u32(g_frame + GFX_WIRE_HEADER_BYTES + 1U +
                      GFX_OP_RES_DECLARE_BYTES_OFF) ==
             (uint32_t)GFX_RES_LOD_BYTES,

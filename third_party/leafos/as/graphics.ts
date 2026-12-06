@@ -68,6 +68,9 @@ export class StyleRecord {
   cap: i32 = CAP_BUTT; join: i32 = JOIN_MITER; blend: i32 = BLEND_SRC_OVER;
 }
 
+/** The one p5-shaped drawing surface. Every ink method mutates the single
+ * style record and re-emits it; geometry methods read that record.
+ * `push()`/`pop()` scope it through the core, not a second canvas. */
 export class Graphics {
   private readonly scratch: Colour = new sk.Colour();
   readonly style: StyleRecord = new StyleRecord();
@@ -122,16 +125,21 @@ export class Graphics {
     s.blend = this.stack[at + 17];
   }
 
+  /** Resolve RGBA through the C colour door into the reused scratch Colour. */
   color(r: I32, g: I32, b: I32, a: I32 = 255): Colour {
     sk.colorInto(this.scratch, r, g, b, a);
     return this.scratch;
   }
+  /** Set RGB/HSB/HSL interpretation for subsequent color() calls. */
   colorMode(mode: sk.SketchColourMode): void { sk.colourMode(mode); }
   rectMode(mode: sk.SketchRectMode): void { sk.rectMode(mode); }
   ellipseMode(mode: sk.SketchRectMode): void { sk.ellipseMode(mode); }
   imageMode(mode: sk.SketchRectMode): void { sk.imageMode(mode); }
+  /** Select the MSDF font slot used by text() and textRaw(). */
   textFont(font: FontId): void { sk.textFont(font); }
+  /** Set the default em size in pixels; text() takes an explicit size. */
   textSize(size: EmPx): void { sk.textSize(size); }
+  /** Set text anchor: LEFT, CENTRE or RIGHT. */
   textAlign(align: sk.SketchAlignMode): void {
     if (align < 0 || align > 2) return;
     this.textAlignMode = align;
@@ -140,23 +148,27 @@ export class Graphics {
   textSlot(slot: Slot): void { sk.textSlot(slot); }
   tint(c: Colour): void { sk.tint(c.r, c.g, c.b, c.a); }
 
+  /** Set the style record's blend domain; reserved values are refused. */
   blendMode(mode: i32): void {
     const old = this.style.blend;
     this.style.blend = mode;
     if (this.apply() != 0) this.style.blend = old;
   }
+  /** Set stroke cap and join in the one style record. */
   capJoin(cap: i32, join: i32): void {
     const s = this.style;
     const oldCap = s.cap, oldJoin = s.join;
     s.cap = cap; s.join = join;
     if (this.apply() != 0) { s.cap = oldCap; s.join = oldJoin; }
   }
+  /** Set fill, stroke and text alpha together. */
   penAlpha(alpha: i32): void {
     const s = this.style;
     const a = s.fill_a, b = s.stroke_a, c = s.text_a;
     s.fill_a = alpha; s.stroke_a = alpha; s.text_a = alpha;
     if (this.apply() != 0) { s.fill_a = a; s.stroke_a = b; s.text_a = c; }
   }
+  /** Write one exact 8-bit pen channel set (PEN_FILL or PEN_STROKE). */
   penRgb888(which: i32, r: i32, g: i32, b: i32): void {
     const s = this.style;
     const old = [s.fill_r, s.fill_g, s.fill_b,
@@ -172,33 +184,39 @@ export class Graphics {
     }
   }
 
+  /** Enable the fill pen with this ink. */
   fill(c: Colour): void {
     const s = this.style;
     s.fill_r = c.r; s.fill_g = c.g; s.fill_b = c.b; s.fill_a = c.a;
     s.mask = s.mask | MASK_FILL;
     if (this.apply() != 0) s.mask = s.mask & ~MASK_FILL;
   }
+  /** Disable the fill pen; geometry then reads stroke only. */
   noFill(): void {
     const s = this.style;
     s.mask = s.mask & ~MASK_FILL;
     if (this.apply() != 0) s.mask = s.mask | MASK_FILL;
   }
+  /** Enable the stroke pen with this ink. */
   stroke(c: Colour): void {
     const s = this.style;
     s.stroke_r = c.r; s.stroke_g = c.g; s.stroke_b = c.b; s.stroke_a = c.a;
     s.mask = s.mask | MASK_STROKE;
     if (this.apply() != 0) s.mask = s.mask & ~MASK_STROKE;
   }
+  /** Disable the stroke pen; geometry then reads fill only. */
   noStroke(): void {
     const s = this.style;
     s.mask = s.mask & ~MASK_STROKE;
     if (this.apply() != 0) s.mask = s.mask | MASK_STROKE;
   }
+  /** Set the line/outline weight in pixels. */
   strokeWeight(weight: I32): void {
     const old = this.style.stroke_weight;
     this.style.stroke_weight = weight & 0xff;
     if (this.apply() != 0) this.style.stroke_weight = old;
   }
+  /** Set the MSDF text band width in pixels; 0 disables the band. */
   textStrokeWeight(weight: I32): void {
     const old = this.style.text_stroke_weight;
     this.style.text_stroke_weight = weight & 0xff;
@@ -207,6 +225,7 @@ export class Graphics {
   /* The band's third ink lives in text_*; it is NOT a geometry op and NOT a
    * second colour door. A refusal rejects the whole record, so restore every
    * channel and the bit together — a half-restored mask would leak the bit. */
+  /** Set the third ink: the band around glyph edges, not the glyph face. */
   textStroke(c: Colour): void {
     const s = this.style;
     const oldMask = s.mask;
@@ -218,6 +237,7 @@ export class Graphics {
       s.text_r = r; s.text_g = g; s.text_b = b; s.text_a = a;
     }
   }
+  /** Remove the text band ink without changing the glyph face. */
   noTextStroke(): void {
     const s = this.style;
     const oldMask = s.mask;
@@ -225,11 +245,13 @@ export class Graphics {
     if (this.apply() != 0) s.mask = oldMask;
   }
 
+  /** Save the style record in the core and in this façade's mirror. */
   push(): void {
     if (this.depth >= STYLE_DEPTH || sk.push() != 0) return;
     this.save();
     this.depth += 1;
   }
+  /** Restore the saved style record and re-emit it to the core. */
   pop(): void {
     if (this.depth <= 0 || sk.pop() != 0) return;
     this.depth -= 1;
@@ -238,9 +260,12 @@ export class Graphics {
      * the façade and the executor cannot disagree about a later draw. */
     this.apply();
   }
+  /** Present the accumulated op stream to the core. */
   flush(): void { sk.flush(); }
 
+  /** Clear the panel to this colour. */
   background(c: Colour): void { sk.background(c.r, c.g, c.b, c.a); }
+  /** Draw a rectangle; radius>0 selects the rounded path. */
   rect(x: I32, y: I32, w: I32, h: I32, radius: I32 = 0): void {
     /* Style-aware: the core's rect verb reads the FILL/STROKE mask in the one
      * style record. FILL emits the fill path (round when radius > 0), STROKE
@@ -249,6 +274,7 @@ export class Graphics {
     if ((this.style.mask & (MASK_FILL | MASK_STROKE)) == 0) return;
     sk.rect(x, y, w, h, radius);
   }
+  /** Draw a filled disc, or a ring when only the stroke pen is enabled. */
   circle(cx: I32, cy: I32, d: I32): void {
     /* p5: a fill-only circle is the v6 filled circle; a stroke-only circle is
      * the same outline the ring verb draws, since v6 circle reads style.fill. */
@@ -258,21 +284,27 @@ export class Graphics {
     else
       sk.circleD(cx, cy, d);
   }
+  /** Draw an ellipse from centre and radii in pixels. */
   ellipse(cx: I32, cy: I32, rx: I32, ry: I32): void { sk.ellipseRaw(cx, cy, rx, ry); }
+  /** Draw a stroked arc between two angles in BAM16 units. */
   arc(cx: I32, cy: I32, w: I32, h: I32,
       startAngle: Angle, stopAngle: Angle): void {
     sk.arc(cx, cy, w, h, startAngle, stopAngle);
   }
+  /** Draw a stroke-only circle from centre and diameter. */
   ring(cx: I32, cy: I32, d: I32): void {
     sk.ring(cx, cy, d < 0 ? -d / 2 : d / 2);
   }
+  /** Draw one stroked segment using the current style record. */
   line(x0: I32, y0: I32, x1: I32, y1: I32): void { sk.line(x0, y0, x1, y1); }
+  /** Draw a segment with an explicit RGBA ink without changing the pen. */
   lineRgba(x0: I32, y0: I32, x1: I32, y1: I32, c: Colour): void {
     sk.lineRgba(x0, y0, x1, y1, c.r, c.g, c.b, c.a);
   }
   point(x: I32, y: I32): void {
     sk.point(x, y, this.scratch.r, this.scratch.g, this.scratch.b, this.scratch.a);
   }
+  /** Draw a triangle from three vertices in pixels. */
   triangle(x0: I32, y0: I32, x1: I32, y1: I32, x2: I32, y2: I32): void {
     sk.triangle(x0, y0, x1, y1, x2, y2);
   }
@@ -287,6 +319,8 @@ export class Graphics {
   vertex(x: I32, y: I32): void { sk.shapeVertex(x, y); }
   endShape(kind: I32 = 0): void { sk.shapeEnd(kind); }
 
+  /** Draw UTF-8 glyphs at (x,y) with em `size` in pixels. `n` is byte count,
+   * `angle` is BAM16, `colour` is the face ink, `from` offsets into `utf8`. */
   text(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
        angle: Angle = 0, colour: Colour = WHITE, from: I32 = 0,
        tracking_q8: I32 = 0, word_q8: I32 = 0, flags: I32 = 0): void {
@@ -309,6 +343,7 @@ export class Graphics {
     sk.textP5(utf8, x, y, size << 8, len, angle, this.textAlignMode,
               tracking_q8, word_q8, flags, colour565(colour), from);
   }
+  /** Draw glyphs with a pre-packed RGB565 face word, bypassing the façade. */
   textRaw(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
           angleBam16: BAM16 = 0, colour: Colour565 = 0xffff,
           from: I32 = 0): void {
@@ -317,6 +352,7 @@ export class Graphics {
     sk.textP5(utf8, x, y, size << 8, len, angleBam16, this.textAlignMode,
               0, 0, 0, colour, from);
   }
+  /** Set the 12-byte text-shadow state; returns the core's status code. */
   textShadow(enable: I32, angleBam16: BAM16 = 0, distance_q8: I32 = 0,
              blur_q8: I32 = 0, grow_q8: I32 = 0, opacity: I32 = 255,
              colour: I32 = 0): I32 {
@@ -328,10 +364,12 @@ export class Graphics {
            name: Uint8Array, n: I32, from: I32 = 0): void {
     sk.fontFace(font, flags, weight, fallback, name, n, from);
   }
+  /** Blit one coverage row from a MSDF/atlas resource through the door. */
   coverageRow(x: I32, y: I32, w: I32, h: I32, stride: I32, c: Colour,
               cov: Uint8Array, n: I32, from: I32 = 0): void {
     sk.coverage(x, y, w, h, stride, c.r, c.g, c.b, c.a, cov, n, from);
   }
+  /** Draw a pinned image resource at (x,y) with explicit alpha. */
   image(res: I32, x: I32, y: I32, w: I32, h: I32, alpha: I32 = 255): void {
     sk.imageScaled(res, x, y, w, h, 0, 0, 0, alpha);
   }

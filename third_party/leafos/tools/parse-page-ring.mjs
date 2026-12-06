@@ -21,11 +21,15 @@ function parseBindings(text, label, id) {
     const action = m[2];
     assert.ok(GESTURES.includes(gesture),
       `${label}: sector ${id} binds unknown gesture ${gesture}`);
-    assert.ok(action.startsWith('@') && /^@[A-Za-z][A-Za-z0-9_]*$/.test(action),
-      `${label}: sector ${id} binds ${gesture} to malformed action ${action} (want @name)`);
+    /* An empty action is the explicit unbound spelling. It is what lets a
+     * flat RING row satisfy TypeScript's required class fields without a
+     * suppression comment; the default binding is still three empty slots. */
+    assert.ok(action === '' ||
+      (action.startsWith('@') && /^@[A-Za-z][A-Za-z0-9_]*$/.test(action)),
+      `${label}: sector ${id} binds ${gesture} to malformed action ${action} (want @name or empty)`);
     assert.equal(bindings[gesture], '',
       `${label}: sector ${id} repeats the ${gesture} binding`);
-    bindings[gesture] = action.slice(1);
+    bindings[gesture] = action === '' ? '' : action.slice(1);
   }
   assert.equal(text.replace(BINDING, '').replace(/[\s,]/g, ''), '',
     `${label}: sector ${id} has a malformed on binding (${matched || text})`);

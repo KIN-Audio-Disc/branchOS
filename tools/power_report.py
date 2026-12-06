@@ -135,9 +135,7 @@ PPK2_UNIT_FACTORS = {
     },
     "voltage": {"v": 1_000.0, "volt": 1_000.0, "volts": 1_000.0, "mv": 1.0},
 }
-PPK2_ALL_UNITS = {
-    token for factors in PPK2_UNIT_FACTORS.values() for token in factors
-}
+PPK2_ALL_UNITS = {token for factors in PPK2_UNIT_FACTORS.values() for token in factors}
 PPK2_CHANNEL_TO_CANONICAL = {"time": "us", "current": "uA", "voltage": "mV"}
 
 # These states have a vocabulary slot but no trustworthy hardware path in this
@@ -156,9 +154,7 @@ DEFAULT_RAIL_SUPPLY_V = 1.8  # owner-declared hookup setting, never a measuremen
 PAIR_SECONDS_ABS_TOL = 0.5
 PAIR_SECONDS_REL_TOL = 0.005
 
-MARK_RE = re.compile(
-    r"\bPWRM\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([A-Za-z]+)"
-)
+MARK_RE = re.compile(r"\bPWRM\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([A-Za-z]+)")
 BEGIN_RE = re.compile(r"\bPWRBEGIN\s+([A-Za-z0-9_-]+)")
 END_RE = re.compile(r"\bPWREND\s+([A-Za-z0-9_-]+)")
 
@@ -343,9 +339,7 @@ def parse_bench_csv(lines) -> list[tuple[float, float, float]]:
     samples = []
     for number, row in enumerate(reader, start=2):
         try:
-            samples.append(
-                (float(row["t_us"]), float(row["i_uA"]), float(row["v_mV"]))
-            )
+            samples.append((float(row["t_us"]), float(row["i_uA"]), float(row["v_mV"])))
         except (TypeError, ValueError) as error:
             raise ReportError(f"bench CSV line {number}: non-numeric sample") from error
     _validate_samples(samples, "bench CSV")
@@ -356,7 +350,7 @@ def _validate_samples(samples, label: str) -> None:
     samples.sort(key=lambda sample: sample[0])
     if not all(math.isfinite(value) for sample in samples for value in sample):
         raise ReportError(f"{label}: non-finite sample")
-    for earlier, later in zip(samples, samples[1:]):
+    for earlier, later in zip(samples, samples[1:], strict=False):
         if earlier[0] == later[0]:
             raise ReportError(f"{label}: duplicate timestamp {earlier[0]}")
 
@@ -443,7 +437,9 @@ def parse_ppk2_csv(lines) -> dict:
     rows = list(lines)
     prefix: list[str] = []
     index = 0
-    while index < len(rows) and (not rows[index].strip() or rows[index].lstrip().startswith(("#", "//", ";"))):
+    while index < len(rows) and (
+        not rows[index].strip() or rows[index].lstrip().startswith(("#", "//", ";"))
+    ):
         if rows[index].strip():
             prefix.append(rows[index].strip())
         index += 1
@@ -524,7 +520,7 @@ def integrate_window(samples: list[tuple[float, float, float]], t0: float, t1: f
     cuts.sort()
     energy = 0.0
     charge = 0.0
-    for start, end in zip(cuts, cuts[1:]):
+    for start, end in zip(cuts, cuts[1:], strict=False):
         midpoint = (start + end) / 2.0
         current = interpolate(samples, midpoint, 1)
         voltage = interpolate(samples, midpoint, 2)
@@ -641,7 +637,7 @@ def build_report(
         voltage_cuts.extend(s[0] for s in samples if first < s[0] < last)
         voltage_cuts.sort()
         weighted_v = 0.0
-        for start, end in zip(voltage_cuts, voltage_cuts[1:]):
+        for start, end in zip(voltage_cuts, voltage_cuts[1:], strict=False):
             weighted_v += interpolate(samples, (start + end) / 2.0, 2) * (end - start)
         mean_voltage = weighted_v / duration
         metadata["totals"] = {
@@ -663,7 +659,7 @@ def build_report(
             metadata["supply_v"] = DEFAULT_RAIL_SUPPLY_V
 
     rows = []
-    for state, template in zip(STATES, metadata["rows"]):
+    for state, template in zip(STATES, metadata["rows"], strict=False):
         row = dict(template)
         if state in BLOCKED or not windows[state]:
             if state not in BLOCKED:
@@ -750,9 +746,7 @@ def link_paired_runs(
         pair["reason"] = "cell_emulation and rail captures are both required"
         return pair
     pair["scenario_id"] = scenario_id or cell_report["scenario_id"]
-    pair["firmware_hash"] = firmware_hook_hash(
-        firmware_hash or cell_report["firmware_hash"]
-    )
+    pair["firmware_hash"] = firmware_hook_hash(firmware_hash or cell_report["firmware_hash"])
     pair["decoded_seconds"] = (
         decoded_seconds if decoded_seconds is not None else cell_report["decoded_seconds"]
     )
@@ -895,8 +889,16 @@ def main(argv=None) -> int:
     }
     hashes = {
         "arachnid_ndjson": sha256_bytes(rtt_bytes) if rtt_bytes is not None else None,
-        "bench_csv": sha256_bytes(trace_bytes) if trace_path == args.bench and trace_bytes is not None else None,
-        "ppk2_csv": sha256_bytes(trace_bytes) if trace_path == args.ppk2 and trace_bytes is not None else None,
+        "bench_csv": (
+            sha256_bytes(trace_bytes)
+            if trace_path == args.bench and trace_bytes is not None
+            else None
+        ),
+        "ppk2_csv": (
+            sha256_bytes(trace_bytes)
+            if trace_path == args.ppk2 and trace_bytes is not None
+            else None
+        ),
     }
     source_kind = "ppk2" if args.ppk2 else "generic"
     instrument = "PPK2" if args.ppk2 else None

@@ -209,8 +209,7 @@ void ap510_ble_poll(void) {
 
     am_devices_510L_radio_poll();
     wsfOsDispatcher();
-    POWER_PROBE_MARK(AP510_PWR_RADIO, POWER_PROBE_DELTA(pwr_start), 1U,
-                     AP510_POWER_UNIT_EVENTS);
+    POWER_PROBE_MARK(AP510_PWR_RADIO, POWER_PROBE_DELTA(pwr_start), 1U, AP510_POWER_UNIT_EVENTS);
 }
 
 void ap510_ble_idle(void) {

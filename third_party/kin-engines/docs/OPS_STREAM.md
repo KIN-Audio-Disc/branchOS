@@ -316,11 +316,15 @@ its rules are `KDP.md` §4 and §5.
   nothing, a `text` with no store uses the built-in face). The reason it is not
   a field in `lk_ccanvas` is measured: leafOS embeds `lk_ccanvas` **by value** in
   `lk_core` and gates `lk_core`'s exact size.
-- **Budget: 257 KiB, stated as a compile-time assert.** The payload pool is
-  `GFX_RES_SLOTS` (2) × `GFX_RES_LODS` (2) × `GFX_RES_LOD_BYTES` (65,536) = 262,144 B,
+- **Budget: 769 KiB, stated as a compile-time assert.** The payload pool is
+  `GFX_RES_SLOTS` (2) × `GFX_RES_LODS` (2) × `GFX_RES_LOD_BYTES` (196,608) = 786,432 B,
   plus at most `GFX_RES_BOOKKEEPING_BYTES` (1 KiB) of descriptors, so
-  `GFX_RES_STORE_BYTES` (263,168) is the ceiling and `_Static_assert(sizeof(
-  gfx_res_store) <= GFX_RES_STORE_BYTES)` is what pins it. Nobody allocates: the
+  `GFX_RES_STORE_BYTES` (787,456) is the ceiling and `_Static_assert(sizeof(
+  gfx_res_store) <= GFX_RES_STORE_BYTES)` is what pins it. The window was raised
+  from 65,536 B so one LOD holds the original 32 px / pxrange 4 Book MSDF face
+  (163,080 B): the 16 px / pxrange 2 rebake fitted the old window but changed
+  glyph topology (holes in T/M/N/Z/*), so the full quality cascade won for
+  leafOS v0.35.0. Nobody allocates: the
   pool is one array, each LOD owns a fixed window in it, and there is no free
   list, no compaction and no arithmetic that can drift.
 - **A missing resource draws NOTHING** (`KDP.md` §4 rule 3). A `blit` of a
@@ -597,7 +601,7 @@ if (r.ops_skipped != 0) { /* r.first_skipped_opcode / _reason */ }
 
 /* A host that streams resources declares ONE store and passes the same object
  * to every frame, because a LOD committed in frame N is what frame N+5 draws. */
-static gfx_res_store res;                    /* 257 KiB, caller-owned (§5.1) */
+static gfx_res_store res;                    /* 769 KiB, caller-owned (§5.1) */
 gfx_res_init(&res);
 r = gfx_exec_frame_res(&canvas, &res, arena, gfx_op_frame_len(&w));
 ```

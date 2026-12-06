@@ -79,9 +79,15 @@ static inline void power_probe_mark(uint8_t state, uint32_t dwt_delta, uint32_t 
     (void)unit;
 }
 
-static inline void power_probe_begin(const char *scenario_id) { (void)scenario_id; }
-static inline void power_probe_end(const char *scenario_id) { (void)scenario_id; }
-static inline uint32_t power_probe_cycles_now(void) { return 0U; }
+static inline void power_probe_begin(const char *scenario_id) {
+    (void)scenario_id;
+}
+static inline void power_probe_end(const char *scenario_id) {
+    (void)scenario_id;
+}
+static inline uint32_t power_probe_cycles_now(void) {
+    return 0U;
+}
 static inline uint32_t power_probe_cycles_delta(uint32_t start, uint32_t end) {
     (void)start;
     (void)end;

@@ -11,6 +11,9 @@ import { Graphics } from "../graphics";
 import { World } from "../world";
 
 export interface SketchPage {
+  /** Draw one 30 Hz frame. `g` is the single p5-shaped surface; type `g.`
+   * for its scoped methods. `world.ink` and `world.layer` take the named
+   * token and layer slots instead of numeric indices. */
   draw(g: Graphics, world: World, tick: i32): void;
   /* The router calls these from the core's single HIT/SCROLL record, once per
    * presented frame. Defaults are empty: a page that does not react emits no

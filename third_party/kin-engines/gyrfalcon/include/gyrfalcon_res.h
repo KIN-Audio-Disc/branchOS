@@ -40,25 +40,32 @@
  * itself, so a caller may place it in .bss, on the stack, or in an arena it
  * already owns:
  *
- *   GFX_RES_POOL_BYTES = 2 resources x 2 LODs x 65,536 B = 262,144 B
+ *   GFX_RES_POOL_BYTES = 2 resources x 2 LODs x 196,608 B = 786,432 B
  *   + up to GFX_RES_BOOKKEEPING_BYTES (1 KiB) of descriptors
- *   = GFX_RES_STORE_BYTES 263,168 B (257 KiB), pinned by the
+ *   = GFX_RES_STORE_BYTES 787,456 B (769 KiB), pinned by the
  *     _Static_assert below.
  *
- * THAT NUMBER IS A DECISION, NOT A ROUND NUMBER. The owner set it on
- * 2026-11-16 against what the product actually composes: a 176x176 RGB565
+ * THAT NUMBER IS A DECISION, NOT A ROUND NUMBER. The owner first set 65,536 B
+ * on 2026-11-16 against what the product composed then: a 176x176 RGB565
  * medallion at 61,952 B, a 52x52 RGB565 tile at 5,408 B and a 96-glyph 1-bit
- * atlas at 3,076 B. The AP510DL carries 512 Mbit (64 MiB) of PSRAM scratch
- * (FIRMWARE/AP510DL_TEMPLATE/docs/HARDWARE.md), so 257 KiB spends 0.39% of it — the window this
- * replaced was 2,048 B, which could not hold the atlas, let alone the
- * medallion, and refused both by name. The full arithmetic lives at
- * GFX_RES_LOD_BYTES, where whoever next raises it will look first.
+ * atlas at 3,076 B. The full-quality Book face did not fit: its 32 px /
+ * pxrange 4 bake is a 24 B header, 99 x 16 B glyph records and a 161,472 B
+ * atlas = 163,080 B with kerns omitted. The 16 px / pxrange 2 rebake fitted
+ * the old window but changed glyph topology (holes in T, M, N, Z and *), so
+ * the owner chose the full quality cascade for leafOS v0.35.0 and raised one
+ * LOD window to 196,608 B = three wasm pages, leaving 33,528 B over the Book
+ * face. The AP510DL carries 512 Mbit (64 MiB) of PSRAM scratch
+ * (FIRMWARE/AP510DL_TEMPLATE/docs/HARDWARE.md), so the 786,432 B pool spends
+ * 1.17% of it. The window this replaced was 2,048 B, which could not hold the
+ * atlas, let alone the medallion, and refused both by name. The full
+ * arithmetic lives at GFX_RES_LOD_BYTES, where whoever next raises it will
+ * look first.
  *
  * It is ALLOCATED BY THE CALLER, not fixed inside the executor, and the budget
  * is what makes that more than tidiness: `lk_ccanvas` is embedded BY VALUE in
  * leafOS's `lk_core`, whose exact size leafOS gates (tests/test_text_raster.c,
  * "if that number moves again, this gate should stop and ask"). A store inside
- * the canvas would spend 257 KiB of a 240x240 panel's core arena and stop that
+ * the canvas would spend 769 KiB of a 240x240 panel's core arena and stop that
  * gate, for a capability only a producer of images and streamed faces needs. A
  * caller that streams resources passes a `gfx_res_store` to
  * `gfx_exec_frame_res`; a caller that does not keeps calling `gfx_exec_frame`,
@@ -102,23 +109,28 @@
  * overwriting one: the committed payloads are what is on screen, and a stream
  * that has not committed is the only record that may be recycled. */
 #define GFX_RES_LODS 2
-/* Payload bytes per LOD — the OWNER'S DECISION (2026-11-16), with the
- * arithmetic that chose it:
+/* Payload bytes per LOD — the OWNER'S DECISION, raised for the v0.35.0 full
+ * quality cascade. The arithmetic that chose it:
  *
- *   a 176x176 RGB565 medallion     176 x 176 x 2      = 61,952 B
- *   a  52x 52 RGB565 tile           52 x  52 x 2      =  5,408 B
- *   a  96-glyph 1-bit atlas, 16x16   4 + 96 x 2 x 16   =  3,076 B
+ *   a 176x176 RGB565 medallion     176 x 176 x 2            =  61,952 B
+ *   a  52x 52 RGB565 tile           52 x  52 x 2            =   5,408 B
+ *   a  96-glyph 1-bit atlas, 16x16   4 + 96 x 2 x 16         =   3,076 B
+ *   full-quality Book MSDF face     24 + 99 x 16 + 161,472  = 163,080 B
  *
- * 65,536 is the smallest power of two that holds the largest of the three with
- * room for a producer's own header, and 2 slots x 2 LODs x 65,536 = 262,144 B
- * of pool spends 0.39% of the 512 Mbit (64 MiB) PSRAM scratch the AP510DL
- * carries (FIRMWARE/AP510DL_TEMPLATE/docs/HARDWARE.md). It replaces 2,048 B, the size KDP §4's own worked
- * example declares (RES_DECLARE(res=7, kind=IMAGE, lod=0, 32x32, RGB565,
- * 2048)) — a 32x32 icon exactly, and smaller than the atlas, so the old window
- * refused a real streamed face by name. A declaration above the window is
- * still REFUSED BY NAME at RES_DECLARE rather than truncated, and the
- * _Static_asserts below pin the budget and the worst-case atlas against it. */
-#define GFX_RES_LOD_BYTES 65536
+ * 65,536 B held the first three but not the Book face at 32 px / pxrange 4.
+ * The 16 px / pxrange 2 bake fitted, but its glyph topology changed (holes in
+ * T, M, N, Z and *), so full quality won: one window is now 196,608 B (three
+ * wasm pages). 2 slots x 2 LODs x 196,608 = 786,432 B of pool (768 KiB),
+ * plus at most 1 KiB of descriptors = 787,456 B (769 KiB), 1.17% of the
+ * AP510DL's 512 Mbit (64 MiB) PSRAM scratch
+ * (FIRMWARE/AP510DL_TEMPLATE/docs/HARDWARE.md). It replaces 2,048 B, the size
+ * KDP §4's own worked example declares (RES_DECLARE(res=7, kind=IMAGE, lod=0,
+ * 32x32, RGB565, 2048)) — a 32x32 icon exactly, and smaller than the atlas, so
+ * the old window refused a real streamed face by name. A declaration above
+ * the window is still REFUSED BY NAME at RES_DECLARE rather than truncated,
+ * and the _Static_asserts below pin the budget, the worst-case atlas and the
+ * full-quality face against it. */
+#define GFX_RES_LOD_BYTES 196608
 
 #define GFX_RES_POOL_BYTES (GFX_RES_SLOTS * GFX_RES_LODS * GFX_RES_LOD_BYTES)
 /* Descriptor allowance: 2 slots x 2 LOD records + 8 faces + the pool. Capped
@@ -204,6 +216,19 @@
 #define GFX_RES_MSDF_KERN_BYTES 6u
 #define GFX_RES_MSDF_GLYPH_BYTES 16u
 #define GFX_RES_MSDF_GLYPHS_MAX 255u
+/* The original 32 px / pxrange 4 Book bake: 99 codepoints, no kern records.
+ * This is the payload the enlarged LOD exists to hold; both the byte count and
+ * the fit are compile-time contracts, not a producer's promise. */
+#define GFX_RES_MSDF_BOOK_GLYPHS 99u
+#define GFX_RES_MSDF_BOOK_ATLAS_BYTES 161472u
+#define GFX_RES_MSDF_BOOK_BYTES                                             \
+  (GFX_RES_MSDF_HEADER_BYTES +                                            \
+   GFX_RES_MSDF_BOOK_GLYPHS * GFX_RES_MSDF_GLYPH_BYTES +                  \
+   GFX_RES_MSDF_BOOK_ATLAS_BYTES)
+_Static_assert(GFX_RES_MSDF_BOOK_BYTES == 163080u,
+               "the Book face is 24 + 99 x 16 + 161,472 = 163,080 B");
+_Static_assert(GFX_RES_MSDF_BOOK_BYTES <= GFX_RES_LOD_BYTES,
+               "one LOD window must hold the full-quality Book face");
 /* "fallback_font_id chains ... or KDP_FONT_FALLBACK_SYSTEM (0xFF) to stop at
  * the client's own system font" (docs/KDP.md §5). */
 #define GFX_FONT_FALLBACK_SYSTEM 0xFFu
@@ -225,7 +250,7 @@
  *
  * cell_w/cell_h above GFX_RES_ATLAS_CELL_MAX are refused at commit rather than
  * clamped: the bound is what keeps one streamed face inside one LOD window
- * (a 16x16 cell for 96 glyphs is 4 + 96 x 2 x 16 = 3,076 B, which the 65,536 B
+ * (a 16x16 cell for 96 glyphs is 4 + 96 x 2 x 16 = 3,076 B, which the 196,608 B
  * window holds with room to spare — the _Static_assert below pins exactly
  * that, so a worst-case face cannot become undeclarable by accident).
  */

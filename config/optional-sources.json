@@ -11,6 +11,7 @@
     "from 'forgotten'."
   ],
   "optional": {
+    "power_probe.c": "AP510_POWER_PROBE_FIRMWARE=1: adopted once by power_probe.h, never compiled as a standalone TU; the image source list is owner-gated and the hook sites stay link-free until that decision is made",
     "ble_peripheral.c": "AP510_ENABLE_BLE=ON (default OFF): the BLE peripheral demo path",
     "bond_store.c": "AP510_ENABLE_BLE=ON (default OFF): the MRAM bond journal",
     "bond_store_format.c": "AP510_ENABLE_BLE=ON (default OFF): bond journal layout",

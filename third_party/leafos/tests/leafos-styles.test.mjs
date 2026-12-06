@@ -51,25 +51,24 @@ test('styles provenance: every BAKED face hashes to its table values', () => {
 		);
 		console.log(`provenance ${name}: bytes=${bytes} sha256=${digest}`);
 	}
-	// The atlas is the 232x232 MSDF, not a bitmap font: the sepia manifest
-	// says so, and the msdf-atlas-gen descriptor agrees.
+	// The atlas is an MSDF, not a bitmap font: the sepia manifest says so and
+	// the msdf-atlas-gen descriptor agrees. Its extent is the bake's own fact.
 	const manifest = JSON.parse(
 		readFileSync(join(root, 'fonts', 'ppneuemontreal-book', 'manifest.json'), 'utf8'),
 	);
 	assert.equal(manifest.bake.atlas.type, 'msdf', 'the baked atlas is MSDF');
-	assert.equal(manifest.bake.atlas.width, 232, 'atlas width is 232');
-	assert.equal(manifest.bake.atlas.height, 232, 'atlas height is 232');
+	assert.equal(manifest.bake.atlas.type, 'msdf', 'the baked atlas is MSDF');
 	assert.equal(book.atlas.type, 'msdf', 'the table claims MSDF');
-	assert.equal(book.atlas.width, 232, 'the table claims width 232');
-	assert.equal(book.atlas.height, 232, 'the table claims height 232');
+	assert.equal(book.atlas.width, manifest.bake.atlas.width, 'the table atlas width is the bake width');
+	assert.equal(book.atlas.height, manifest.bake.atlas.height, 'the table atlas height is the bake height');
 	const descriptor = JSON.parse(
 		readFileSync(join(root, 'fonts', 'ppneuemontreal-book', 'atlas.json'), 'utf8'),
 	);
-	assert.equal(descriptor.atlas.width, 232, 'atlas.json width is 232');
-	assert.equal(descriptor.atlas.height, 232, 'atlas.json height is 232');
+	assert.equal(descriptor.atlas.width, book.atlas.width, 'atlas.json width agrees with the table');
+	assert.equal(descriptor.atlas.height, book.atlas.height, 'atlas.json height agrees with the table');
 	const rgbBytes = readFileSync(join(root, 'fonts', 'ppneuemontreal-book', 'atlas.rgb')).length;
-	assert.equal(rgbBytes, 232 * 232 * 3, 'atlas.rgb is 232x232 8-bit RGB, no header');
-	console.log(`provenance atlas: type=msdf 232x232 rgb_bytes=${rgbBytes}`);
+	assert.equal(rgbBytes, book.atlas.width * book.atlas.height * 3, 'atlas.rgb is w*h*3 8-bit RGB, no header');
+	console.log(`provenance atlas: type=msdf ${book.atlas.width}x${book.atlas.height} rgb_bytes=${rgbBytes}`);
 	// EVERY baked face is verified, not just Book: a face is either baked with
 	// hashes that reproduce, or explicit about not being baked. The Medium face
 	// was baked 2026-11-06, so it now carries hashes like Book does.

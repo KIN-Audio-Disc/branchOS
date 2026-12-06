@@ -528,6 +528,10 @@ static void test_final_negative_controls(void) {
     st.fill = lk_cpaint_solid((lk_rgba){255, 255, 255, 255});
     st.stroke = st.fill; st.fill_on = 0; st.stroke_on = 1; st.weight = 1;
     st.cap = LK_CAP_BUTT; st.join = LK_JOIN_MITER;
+    /* c_init borrows the caller's work buffer; it does not clear it. Both
+     * negative controls compare whole buffers, so both must start blank. */
+    memset(work, 0, sizeof(work));
+    memset(work2, 0, sizeof(work2));
     c_init(&a, work, NULL, LK_COLOR_W, LK_COLOR_H);
     c_init(&b, work2, NULL, LK_COLOR_W, LK_COLOR_H);
     c_shape_line(&a, segs[i].x0, segs[i].y0, segs[i].x1, segs[i].y1, st);
@@ -535,6 +539,7 @@ static void test_final_negative_controls(void) {
     CHECK(memcmp(work, work2, LK_COLOR_WORK_BYTES) == 0,
           "weight-1 butt line is byte-identical to c_line");
     st.join = LK_JOIN_BEVEL;
+    memset(work2, 0, sizeof(work2));
     c_init(&b, work2, NULL, LK_COLOR_W, LK_COLOR_H);
     c_shape_line(&b, segs[i].x0, segs[i].y0, segs[i].x1, segs[i].y1, st);
     CHECK(memcmp(work, work2, LK_COLOR_WORK_BYTES) == 0,

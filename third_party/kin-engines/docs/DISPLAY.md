@@ -161,7 +161,7 @@ which is why it gets the widest output rather than the panel's.
 | Packed RGB222 | 57,600 | one byte per pixel |
 | Packed 1-bit mono | 2,048 | the mono tier's whole frame |
 | Wire RGB565 | 115,200 | if a second full frame is ever held |
-| KDP resource store | 263,168 | **optional, caller-owned** — see below |
+| KDP resource store | 787,456 | **optional, caller-owned** — see below |
 
 The working buffer is ~30 % of `kin-base`'s 576 KB SRAM — a real cost, and the
 reason the alternative exists:
@@ -176,21 +176,29 @@ with its own goldens — not a silent downgrade of the same code.
 ### 7.1 The KDP resource store
 
 A host that streams images or glyph atlases over KDP pays for a store:
-`gfx_res_store` in `gyrfalcon/include/gyrfalcon_res.h`, 263,168 B, **allocated by
+`gfx_res_store` in `gyrfalcon/include/gyrfalcon_res.h`, 787,456 B, **allocated by
 the caller** and handed to `gfx_exec_frame_res(canvas, store, frame, len)`.
 `gfx_exec_frame` takes none, so a host that streams nothing pays nothing and
 behaves exactly as it did before the store existed.
 
 ```
-pool   = GFX_RES_SLOTS (2) x GFX_RES_LODS (2) x GFX_RES_LOD_BYTES (65,536)
-       = 262,144 B          one fixed window per LOD of each resource id
+pool   = GFX_RES_SLOTS (2) x GFX_RES_LODS (2) x GFX_RES_LOD_BYTES (196,608)
+       = 786,432 B          one fixed window per LOD of each resource id
 +      <= GFX_RES_BOOKKEEPING_BYTES (1,024 B)   slots, LOD records, faces
-=      GFX_RES_STORE_BYTES (263,168 B)
+=      GFX_RES_STORE_BYTES (787,456 B)
 _Static_assert(sizeof(gfx_res_store) <= GFX_RES_STORE_BYTES, ...)
 ```
 
+The old window was 65,536 B. It held a medallion, a tile and a 1-bit atlas,
+but not the original 32 px / pxrange 4 Book MSDF face (24 B header + 99 x 16 B
+glyph records + 161,472 B atlas = 163,080 B, kerns omitted). The 16 px /
+pxrange 2 rebake fitted but changed glyph topology (holes in T/M/N/Z/*), so the
+owner chose the full quality cascade for leafOS v0.35.0: one window is
+196,608 B (three wasm pages), a 768 KiB pool plus at most 1 KiB of
+bookkeeping.
+
 It is not a field in `lk_ccanvas` on purpose: leafOS embeds `lk_ccanvas` **by
-value** in `lk_core` and gates `lk_core`'s exact size, so 257 KiB inside the
+value** in `lk_core` and gates `lk_core`'s exact size, so 769 KiB inside the
 canvas would be a cost every core pays for a capability only a streaming
 producer uses — and it would stop that gate at the next pin bump.
 
@@ -221,7 +229,7 @@ The explanations live here.
 | `kind` is not IMAGE (0) or GLYPH_ATLAS (1) | the store has exactly two payload shapes, and `blit`/`text` each read one of them. |
 | `fmt` is not 0 rgb565, 1 rgb565a, 2 jpeg or 3 png | the wire's format enum is closed. jpeg/png are ACCEPTED here and then refused by `blit`: the store holds their bytes, but nothing validates or draws them. |
 | a LOD must declare a non-zero box | every validation downstream (pixel count, atlas geometry) reads w × h, so a zero box is not a small image, it is an unvalidatable one. |
-| the declared payload is larger than GFX_RES_LOD_BYTES (65536) | refused BY NAME, never truncated to the window: a producer told "too big" can raise the budget or shrink the image, while one whose payload was silently clipped ships a resource that is wrong. The number is the owner's budget — a 176×176 medallion (61,952 B) and a worst-case 96-glyph atlas (3,076 B) fit it; a 240×240 RGB565 frame (115,200 B) does not. |
+| the declared payload is larger than GFX_RES_LOD_BYTES (196608) | refused BY NAME, never truncated to the window: a producer told "too big" can raise the budget or shrink the image, while one whose payload was silently clipped ships a resource that is wrong. The number is the owner's budget — a 176×176 medallion (61,952 B), a worst-case 96-glyph atlas (3,076 B), the full-quality Book MSDF face (163,080 B) and a 240×240 RGB565 frame (115,200 B) fit it; a 320×320 RGB565 frame (204,800 B) does not. |
 | `lod` is not a wire u8 | the field is one byte on the wire, and a value it cannot carry is a decoder mistake, not a level. |
 | every GFX_RES_SLOTS (2) slot is taken | two resource ids are live; one must be evicted before a third is declared, because there is no free list to grow. |
 | this resource id was declared with another kind | a resource does not change from an image into a glyph atlas between LODs — that would make `blit` and `text` disagree about one id. Evict it to change what it is. |
@@ -252,7 +260,7 @@ runs ONCE here rather than in every reader.
 | the declared size cannot hold w x h pixels at this format | rgb565 needs `w·h·2` bytes and rgb565a `w·h·3`; a short payload would be drawn from bytes the producer never sent. jpeg/png have no decoder, so there is nothing to validate and nothing to draw. |
 | a glyph atlas needs the four byte cell header | the header is `cell_w, cell_h, first, count`; without it the table cannot be indexed at all. |
 | the atlas cell is outside 1..GFX_RES_ATLAS_CELL_MAX (16) | a zero-width cell draws nothing and an oversized one cannot be indexed by its own row bytes. 16 is the ceiling a 1-bit cell has in this budget. |
-| the atlas glyph count is outside 1..96 | zero glyphs is not an atlas, and 96 is the most a 65,536 B window holds at the largest cell. |
+| the atlas glyph count is outside 1..96 | zero glyphs is not an atlas, and 96 printable ASCII cells is the format's own bound (a 16x16 cell at 96 glyphs is only 3,076 B, well inside the 196,608 B window). |
 | the atlas header claims more glyph bytes than the declared size holds | the table is `header + count × rowbytes × cell_h`; a payload shorter than its own header claims is truncated data dressed as a table. |
 | the resource kind is not one this build stores | the two shapes above are the whole store; anything else is a producer that disagrees with the wire. |
 

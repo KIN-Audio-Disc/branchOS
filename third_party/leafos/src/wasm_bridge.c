@@ -238,6 +238,12 @@ int32_t lk_wasm_init(void) {
 
   if (lk_wasm_bind(c, LK_WASM_OWNER_INIT) != LK_WASM_BIND_OK)
     return 0;
+  /* The browser core is the one hosted caller of the KDP resource store.
+   * Without installing it here, RES_DECLARE/CHUNK/COMMIT are emitted into
+   * the sketch and replayed, but the native v7 text op has no face to read
+   * and draws nothing. The device core never calls this path. */
+  if (lk_sketch_res_for(c) == 0)
+    return 0;
   return 1;
 }
 #endif

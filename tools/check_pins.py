@@ -110,27 +110,27 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="b0a703c8eefb524ec97f487621e3031c8cdc5b58",
-        tag="v0.34.3",
+        commit="7e80676fcbda8cab5f06300a5b24284eadcce08c",
+        tag="v0.35.2",
         vendored="third_party/leafos",
         tag_note=(
-            "Release v0.34.3: the AS guest and C core on KDP wire v7, with "
-            "native MSDF text, the text_shadow state op and every shipped door "
-            "declared at its true arity as an LK_WASM_EXPORT. The guest artefact "
-            "and host contract are pinned beside the core artefacts in the tag."
+            "Release v0.35.2: the AS guest and C core on KDP wire v7, with "
+            "native MSDF text, a 196,608 B KDP resource LOD and the restored "
+            "full-quality 32 px / pxrange-4 Book face. The guest pin names the "
+            "release commit; every shipped door is an LK_WASM_EXPORT."
         ),
     ),
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="d2ac07a88266dd171586f222a031a02bb4704be5",
+        commit="9be3ae05595a35e4c7f7603406c704cf3ac2573d",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
             "Untagged v7 wire authority on main: one 16-byte MSDF text run, "
             "the 12-byte text_shadow state op, the 24-byte MSDF resource and "
-            "native caps/gradients. The generated mirrors agree with ops.json; "
-            "the 16 px glyph-stroke domain from 6f0e398 is retained."
+            "native caps/gradients. One resource LOD is 196,608 B so the full "
+            "Book face fits; the generated mirrors agree with ops.json."
         ),
     ),
     Pin(

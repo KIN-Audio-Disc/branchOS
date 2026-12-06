@@ -284,7 +284,15 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
  * change, so the frame that reaches the replay executor is the evidence. The
  * tick-driven angle used to make Graphics.text return before emitting a run;
  * an upright run is the smallest fix that lets the scoped stroke reach wire. */
-test('HOME KIN run: blue 4 px stroke before the text op, pop restores the rect style', async () => {
+/* The band weight is the page's own visual setting, not a test constant: read
+ * it from the shipped HOME source so an owner-changed 4 px / 8 px stroke is
+ * proven end to end instead of silently failing a stale literal. */
+const homeSource = readFileSync(join(root, 'as', 'pages', 'home.ts'), 'utf8');
+const strokeMatch = /textStrokeWeight\((\d+)\)/.exec(homeSource);
+assert.ok(strokeMatch, 'HOME declares a textStrokeWeight');
+const HOME_STROKE_WEIGHT = Number(strokeMatch[1]);
+
+test(`HOME KIN run: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
   const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
   const core = await createCore(buildCore());
@@ -307,10 +315,11 @@ test('HOME KIN run: blue 4 px stroke before the text op, pop restores the rect s
   const blue = stylesBeforeText.find(({ bytes }) => {
     const f = styleFields(bytes);
     return (f.mask & TEXT_STROKE) !== 0 && f.text_r === 0 && f.text_g === 0 &&
-           f.text_b === 255 && f.text_a === 255 && f.text_stroke_weight === 4;
+           f.text_b === 255 && f.text_a === 255 &&
+           f.text_stroke_weight === HOME_STROKE_WEIGHT;
   });
   assert.ok(blue && blue.at > pushAt,
-    'a style with mask bit 2, blue text_r/g/b/a and band weight 4 precedes HOME text');
+    `a style with mask bit 2, blue text_r/g/b/a and band weight ${HOME_STROKE_WEIGHT} precedes HOME text`);
   const fillInk = styleFields(stylesBeforeText.at(-1).bytes);
   assert.deepEqual([fillInk.fill_r, fillInk.fill_g, fillInk.fill_b, fillInk.fill_a],
     [255, 255, 255, 255], 'the white/fg glyph fill is carried on the same text verb');

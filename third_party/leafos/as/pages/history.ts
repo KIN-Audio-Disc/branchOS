@@ -4,7 +4,7 @@
  * core's state record carries. No captured raster rows cross this boundary.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
 import { I32 } from "../types";
@@ -17,12 +17,12 @@ const MARKERS: i32 = 6;
  * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"] },
-  { id: "play", degrees: 120, target: "play", gestures: ["tap"] },
-  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
-  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
-  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"] }
+  { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "browse", degrees: 60, target: "browse", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "play", degrees: 120, target: "play", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "history", degrees: 240, target: "history", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+  { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
 /* Page identity and the four spoke wedges. Angles are clock units
@@ -31,9 +31,9 @@ export const RING: RingSector[] = [
 export const PAGE: PageDecl = { id: 4, screen: "history", module: "history", medallion: false };
 export const WEDGES: WedgeDecl[] = [
   { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none" },
+  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
+  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
+  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
 ];
 
 
@@ -45,7 +45,7 @@ export class HistoryPage implements SketchPage {
     const packs: I32 = <i32>world.packCount;
     const count: i32 = packs < MARKERS ? packs : MARKERS;
     const fg = world.fg;
-    const accent = world.ink(2);
+    const accent = world.ink(TOKEN_SELECTION);
     g.strokeWeight(2);
     g.stroke(g.color(fg.r, fg.g, fg.b, 255));
     g.line(24, 188, 216, 188);

@@ -41,9 +41,7 @@ class PowerReportTests(unittest.TestCase):
         rtt = FIXTURE / (
             "ppk2_cell_rtt.ndjson" if kind == "cell_emulation" else "ppk2_rail_rtt.ndjson"
         )
-        parsed = power_report.parse_ppk2_csv(
-            trace.read_text(encoding="utf-8").splitlines()
-        )
+        parsed = power_report.parse_ppk2_csv(trace.read_text(encoding="utf-8").splitlines())
         hookup = "cell_emulation" if kind == "cell_emulation" else "rail"
         return power_report.build_report(
             rtt.read_text(encoding="utf-8").splitlines(),
@@ -105,8 +103,15 @@ class PowerReportTests(unittest.TestCase):
             if row["state"] in power_report.BLOCKED:
                 self.assertEqual(row["provenance"], "blocked")
                 for name in (
-                    "mWh/min", "mA_cell", "mA_rail", "cell_ma", "rail_ma", "mW",
-                    "cycles", "bytes/frames", "boost_efficiency_measured",
+                    "mWh/min",
+                    "mA_cell",
+                    "mA_rail",
+                    "cell_ma",
+                    "rail_ma",
+                    "mW",
+                    "cycles",
+                    "bytes/frames",
+                    "boost_efficiency_measured",
                 ):
                     self.assertIsNone(row[name], row["state"])
         self.assertEqual(report["calibration"]["rail_scale"], None)
@@ -126,9 +131,9 @@ class PowerReportTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(power_report.ReportError):
                 power_report.parse_ppk2_csv(text.splitlines())
         self.assertEqual(
-            power_report.parse_ppk2_csv(
-                "# PPK2\nT_us,I_uA,V_mV\n0,100,1200\n".splitlines()
-            )["samples"],
+            power_report.parse_ppk2_csv("# PPK2\nT_us,I_uA,V_mV\n0,100,1200\n".splitlines())[
+                "samples"
+            ],
             [(0.0, 100.0, 1200.0)],
         )
         self.assertEqual(
@@ -197,10 +202,12 @@ class PowerReportTests(unittest.TestCase):
         self.assertEqual(pair["boost_efficiency_measured"], 0.9)
         power_report.apply_pair(cell, pair)
         self.assertEqual(cell["boost_efficiency_measured"], 0.9)
-        self.assertEqual(
-            [row["boost_efficiency_measured"] for row in cell["rows"] if row["provenance"] == "measured"],
-            [0.9, 0.9, 0.9],
-        )
+        measured = [
+            row["boost_efficiency_measured"]
+            for row in cell["rows"]
+            if row["provenance"] == "measured"
+        ]
+        self.assertEqual(measured, [0.9, 0.9, 0.9])
         # Every mismatch invalidates the link: no pair, no efficiency.
         for kwargs in (
             {"firmware_hash": "cafebabe", "decoded_seconds": 3.0},
@@ -223,7 +230,12 @@ class PowerReportTests(unittest.TestCase):
         )
 
     def test_single_run_has_no_boost_efficiency_and_null_provenance(self):
-        for report in (power_report.schema_report(), self.fixture_report(), self.ppk2_report("rail")):
+        reports = (
+            power_report.schema_report(),
+            self.fixture_report(),
+            self.ppk2_report("rail"),
+        )
+        for report in reports:
             self.assertIsNone(report["boost_efficiency_measured"])
             self.assertFalse(report["paired_run"]["valid"])
             for row in report["rows"]:
@@ -236,8 +248,18 @@ class PowerReportTests(unittest.TestCase):
         rows = list(reader)
         self.assertEqual(len(rows), len(power_report.STATES))
         numeric = (
-            "mWh/min", "mA_cell", "mA_rail", "cell_ma", "rail_ma", "mW", "cycles",
-            "bytes/frames", "ci_low", "ci_high", "supply_v", "runtime_extrapolated_h",
+            "mWh/min",
+            "mA_cell",
+            "mA_rail",
+            "cell_ma",
+            "rail_ma",
+            "mW",
+            "cycles",
+            "bytes/frames",
+            "ci_low",
+            "ci_high",
+            "supply_v",
+            "runtime_extrapolated_h",
             "boost_efficiency_measured",
         )
         for row in rows:
@@ -250,15 +272,25 @@ class PowerReportTests(unittest.TestCase):
         self.assertEqual(
             document["source_hashes"],
             {
-                "arachnid_ndjson": None, "bench_csv": None, "ppk2_csv": None,
-                "pair_arachnid_ndjson": None, "pair_ppk2_csv": None, "pair_bench_csv": None,
+                "arachnid_ndjson": None,
+                "bench_csv": None,
+                "ppk2_csv": None,
+                "pair_arachnid_ndjson": None,
+                "pair_ppk2_csv": None,
+                "pair_bench_csv": None,
             },
         )
         self.assertTrue(all(value is None for value in document["calibration"].values()))
         self.assertEqual([row["state"] for row in document["rows"]], list(power_report.STATES))
-        for name in ("hookup", "instrument", "supply_v", "firmware_hash",
-                     "decoded_seconds", "runtime_extrapolated_h",
-                     "boost_efficiency_measured"):
+        for name in (
+            "hookup",
+            "instrument",
+            "supply_v",
+            "firmware_hash",
+            "decoded_seconds",
+            "runtime_extrapolated_h",
+            "boost_efficiency_measured",
+        ):
             if name == "hookup":
                 self.assertEqual(document[name], "unknown")
             else:

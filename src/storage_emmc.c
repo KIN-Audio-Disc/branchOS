@@ -362,8 +362,8 @@ static int emmc_erase(void *ctx, uint32_t addr, uint32_t len) {
         return vtable_aligned(dev, addr, len) ? KIN_EMMC_ERR_RANGE : KIN_EMMC_ERR_ALIGN;
     }
     const uint32_t pwr_start = POWER_PROBE_NOW();
-    const int rc = dev->api->erase(dev->first_block + (addr / dev->geom.page_size),
-                                   len / dev->geom.page_size);
+    const int rc =
+        dev->api->erase(dev->first_block + (addr / dev->geom.page_size), len / dev->geom.page_size);
     /* This medium's erase is a documented no-op; the marker records the call
      * level, not an erase current. The report keeps eMMC evidence conditional
      * on real bench capture. */

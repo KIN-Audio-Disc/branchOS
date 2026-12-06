@@ -1010,6 +1010,11 @@ if(LEAFOS_CORE_WASM)
     ${LEAFOS_CORE_SOURCES}
     "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/tests/scenes_color.c"
   )
+  # The browser core is the one hosted caller of the KDP resource store: the
+  # v7 text op resolves its MSDF face from that store. Without the bank, the
+  # resource ops are emitted and replayed but gfx_res_view_msdf_face() sees
+  # no face and the native text path draws nothing — the blank-font bug.
+  target_compile_definitions(leafos_core_wasm PRIVATE LEAFOS_HOST_RESOURCE_STORE=1)
   target_include_directories(leafos_core_wasm PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/leafos"

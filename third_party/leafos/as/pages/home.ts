@@ -6,10 +6,9 @@
  * rect below.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_TEXT } from "../world";
 import { SketchPage } from "./interface";
-import { RingSector, RingActions, RingComponent, RingStyle,
-         PageDecl, WedgeDecl } from "./ring";
+import { RingSector, RingActions, RingComponent, RingStyle, PageDecl, WedgeDecl } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
@@ -22,12 +21,12 @@ LABEL[2] = 0x4e;
  * `gestures` names the behaviours this sector can bind. Change here, then run
  * node tools/sync-page-rings.mjs and regenerate Kestrel. */
 export const RING: RingSector[] = [
-  { id: "back", degrees: 0, target: "pop", gestures: ["tap"] },
-  { id: "browse", degrees: 60, target: "browse", gestures: ["tap", "motion"] },
-  { id: "play", degrees: 120, target: "play", gestures: ["tap", "hold"] },
-  { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"] },
-  { id: "history", degrees: 240, target: "history", gestures: ["tap"] },
-  { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"] }
+    { id: "back", degrees: 0, target: "pop", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "browse", degrees: 60, target: "browse", gestures: ["tap", "motion"], on: { tap: "", hold: "", motion: "" } },
+    { id: "play", degrees: 120, target: "play", gestures: ["tap", "hold"], on: { tap: "", hold: "", motion: "" } },
+    { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "history", degrees: 240, target: "history", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
 ];
 
 /* Page identity and the four spoke wedges. Angles are clock units
@@ -35,18 +34,21 @@ export const RING: RingSector[] = [
  * are the authority for as/nav.generated.ts and the generated C view. */
 export const PAGE: PageDecl = { id: 0, screen: "home", module: "home", medallion: false };
 export const WEDGES: WedgeDecl[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none" },
+    { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
+    { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
+    { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
+    { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
 ];
 
 /* The band is a style, not a second geometry table: the arcs come from RING.
  * Colours come from World ink slots, never from a packed pixel word. */
 const HOME_RING_STYLE: RingStyle = {
-  centerX: 120, centerY: 120,
-  innerRadius: 104, outerRadius: 116, weight: 3,
-  inkSlot: 0
+    centerX: 120,
+    centerY: 120,
+    innerRadius: 104,
+    outerRadius: 116,
+    weight: 3,
+    inkSlot: TOKEN_TEXT,
 };
 
 /* HOME's bound state. The ring component calls these instead of the page
@@ -55,12 +57,18 @@ const HOME_RING_STYLE: RingStyle = {
 class HomeActions extends RingActions {
     taps: i32 = 0;
 
-    tap(id: string, index: i32): void { this.taps++; }
-    hold(id: string, index: i32): void { this.taps += 2; }
-    motion(steps: i32): void { this.taps += steps; }
+    tap(id: string, index: i32): void {
+        this.taps++;
+    }
+    hold(id: string, index: i32): void {
+        this.taps += 2;
+    }
+    motion(steps: i32): void {
+        this.taps += steps;
+    }
     /* The settings sector's target: "@bump" runs this instead of navigating. */
     run(name: string, id: string, index: i32): void {
-      if (name == "bump") this.taps += 7;
+        if (name == "bump") this.taps += 7;
     }
 }
 
@@ -72,7 +80,6 @@ export class HomePage implements SketchPage {
     draw(g: Graphics, world: World, tick: i32): void {
         const bg = world.bg;
         g.background(g.color(bg.r, bg.g, bg.b, 255));
-
         // The ring is DRAWN from this page's own declaration: each arc runs
         // between the midpoints of neighbouring declared angles, so a change
         // to RING moves both the picture and the tap sectors together.
@@ -83,7 +90,7 @@ export class HomePage implements SketchPage {
          * the motion rect, so no stroke leaks into it. */
         g.push();
         g.textStroke(g.color(0, 0, 255, 255));
-        g.textStrokeWeight(4);
+        g.textStrokeWeight(8);
         /* size is em in pixels; the façade scales it to true Q8. */
         g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
         g.pop();
@@ -105,6 +112,12 @@ export class HomePage implements SketchPage {
         this.ring.hit(kind, sector);
         this.retarget();
     }
-    onHold(sector: i32): void { this.ring.hit(4, sector); this.retarget(); }
-    onScroll(steps: i32): void { this.ring.scroll(steps); this.retarget(); }
+    onHold(sector: i32): void {
+        this.ring.hit(4, sector);
+        this.retarget();
+    }
+    onScroll(steps: i32): void {
+        this.ring.scroll(steps);
+        this.retarget();
+    }
 }

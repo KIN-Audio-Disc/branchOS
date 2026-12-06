@@ -10,7 +10,7 @@
  * overrides its default behaviour, while an absent one keeps it.
  */
 import { Graphics } from "../graphics";
-import { World } from "../world";
+import { World, TOKEN_TEXT } from "../world";
 import { Angle, I32, Slot, deg } from "../types";
 
 export const GESTURE_TAP = "tap";
@@ -60,7 +60,7 @@ export const NAV_MEDALLION_R: i32 = 88;
 export const NAV_WEDGES_OUT_R: i32 = 116;
 
 /* A reusable drawing contract: the band's edges and stroke weight are page
- * style, and the colour is a World ink slot (0 fg, 1 bg, 2 accent), never a
+ * style, and the colour is a World token (TOKEN_TEXT/BASE/SELECTION), never a
  * packed pixel word. */
 export class RingStyle {
   centerX: I32 = 120;
@@ -68,7 +68,7 @@ export class RingStyle {
   innerRadius: I32 = 104;
   outerRadius: I32 = 116;
   weight: I32 = 3;
-  inkSlot: Slot = 0;
+  inkSlot: Slot = TOKEN_TEXT;
 }
 
 function bindingFor(sector: RingSector, gesture: string): string {

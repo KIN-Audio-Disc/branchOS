@@ -113,6 +113,12 @@ test('the parser accepts old rows and rejects bad gesture bindings', () => {
     '{ id: "back", degrees: 0, target: "pop", gestures: ["tap", "hold"], ' +
     'on: { hold: "@like" } }'), 'bound');
   assert.deepEqual(bound.bindings, [{ tap: '', hold: 'like', motion: '' }]);
+  /* Explicit empty bindings are the flat-literal spelling TypeScript needs
+   * for a class whose fields have AS defaults. They stay unbound. */
+  const explicit = parsePageRing(source(
+    '{ id: "back", degrees: 0, target: "pop", ' +
+    'on: { tap: "", hold: "", motion: "" } }'), 'explicit');
+  assert.deepEqual(explicit.bindings, [{ tap: '', hold: '', motion: '' }]);
   assert.throws(() => parsePageRing(source(
     '{ id: "back", degrees: 0, target: "pop", on: { spin: "@like" } }'), 'bad'),
   /binds unknown gesture spin/);

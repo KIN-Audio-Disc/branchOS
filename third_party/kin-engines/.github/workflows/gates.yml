@@ -30,6 +30,7 @@ on:
     # nine engines. schedule / workflow_dispatch carry no paths filter, so
     # they always run the workflow and the full root gate.
     paths:
+      - 'catalog/**'
       - 'kdp/**'
       - 'gyrfalcon/**'
       - 'noctilio/**'
@@ -42,6 +43,7 @@ on:
       - '.github/workflows/gates.yml'
   pull_request:
     paths:
+      - 'catalog/**'
       - 'kdp/**'
       - 'gyrfalcon/**'
       - 'noctilio/**'

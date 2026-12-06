@@ -23,6 +23,30 @@ import * as st from "./state.generated";
  * is the cap a PAGE draws within, not a wire limit. */
 export const LABEL_CAP: i32 = 8;
 
+/* The three SYSTEM COLOUR tokens. These are the registry palette slots the C
+ * core names LK_TOKEN_TEXT/BASE/SELECTION; a page passes one to ink() so a
+ * call site says WHICH token it means instead of guessing an index. */
+/** Token 0: TEXT/fg — every glyph, label and index glyph. */
+export const TOKEN_TEXT: Slot = 0;
+/** Token 1: BASE/bg — the backdrop wash and unselected tints. */
+export const TOKEN_BASE: Slot = 1;
+/** Token 2: SELECTION/ac — the chosen sector and the bezel tick. */
+export const TOKEN_SELECTION: Slot = 2;
+
+/* Draw-layer slots in the core's registry order. world.layer() reads the
+ * shell-published visibility byte at one of these named positions. */
+/** Layer 0: GFX — the disc/CD pass. */
+export const LAYER_GFX: Slot = 0;
+/** Layer 1: TEXT — the label pass. */
+export const LAYER_TEXT: Slot = 1;
+/** Layer 2: MENU — the radial menu and UI pass. */
+export const LAYER_MENU: Slot = 2;
+/** Layer 3: IND — the always-on indicator pass. */
+export const LAYER_IND: Slot = 3;
+/** The registry order as slots, for pages that walk all four gates. */
+export const LAYER_ORDER: StaticArray<Slot> =
+  [LAYER_GFX, LAYER_TEXT, LAYER_MENU, LAYER_IND];
+
 /* THE DOCUMENTED DEFAULTS. The panel keeps its two universal inks (white on
  * black), every layer stays ON so no page silently disappears, and there is no
  * label: nothing here is a guess about the device, and none of it is state a
@@ -135,17 +159,18 @@ export class World {
     return true;
   }
 
-  /* 0/1/2 name the three host ink words. A slot outside that range is a page
-   * bug, not a fourth ABI word: default to fg, the panel's foreground, rather
-   * than guess. The returned value is a reused field, never a copy. */
+  /** Read one SYSTEM COLOUR token: TOKEN_TEXT (fg), TOKEN_BASE (bg) or
+   * TOKEN_SELECTION (ac). An out-of-range slot is a page bug, not a fourth
+   * ABI word, so it returns TOKEN_TEXT. The Colour is a reused field. */
   ink(slot: Slot): Colour {
     if (slot == 1) return this.bg;
     if (slot == 2) return this.accent;
     return this.fg;
   }
 
-  /* The four layer gates, packed by the shell into ONE u32 word: byte `slot`,
-   * 0 = hidden. A slot outside 0..3 is hidden, not layer 0. */
+  /** Read a visibility gate: LAYER_GFX, LAYER_TEXT, LAYER_MENU or LAYER_IND.
+   * The four bytes are packed in ONE u32 word; 0 is hidden, any other byte is
+   * visible, and an unknown slot is hidden rather than LAYER_GFX. */
   layer(slot: Slot): I32 {
     if (slot > 3) return 0;
     return i32FromU8(<u8>((this.layers >> (slot * 8)) & 0xff));
