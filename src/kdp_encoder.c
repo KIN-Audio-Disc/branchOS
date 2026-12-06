@@ -121,9 +121,9 @@ static int style_no_stroke(gfx_op_writer *writer) {
     return style_flush(writer);
 }
 
-static bool commit_styled(kdp_encoder_t *encoder, gfx_op_writer *writer, int style_rc, int op_rc) {
-    return commit_writer(encoder, writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
-}
+/* A style op and its geometry MUST be emitted in that order. C does not fix
+ * the evaluation order of function arguments, so callers assign each emitter's
+ * result to a local before calling commit_writer. */
 
 void kdp_encoder_init(kdp_encoder_t *encoder, uint8_t *buffer, size_t capacity) {
     if (encoder == NULL) {
@@ -190,8 +190,9 @@ bool kdp_encode_rect(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_styled(encoder, &writer, style_fill(&writer, colour),
-                         gfx_emit_rect(&writer, x, y, width, height, 0U));
+    int style_rc = style_fill(&writer, colour);
+    int op_rc = gfx_emit_rect(&writer, x, y, width, height, 0U);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_rect_round(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width,
@@ -200,8 +201,9 @@ bool kdp_encode_rect_round(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_styled(encoder, &writer, style_fill(&writer, colour),
-                         gfx_emit_rect(&writer, x, y, width, height, radius));
+    int style_rc = style_fill(&writer, colour);
+    int op_rc = gfx_emit_rect(&writer, x, y, width, height, radius);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_circle(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
@@ -210,8 +212,9 @@ bool kdp_encode_circle(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_styled(encoder, &writer, style_fill(&writer, colour),
-                         gfx_emit_ellipse(&writer, centre_x, centre_y, radius, radius));
+    int style_rc = style_fill(&writer, colour);
+    int op_rc = gfx_emit_ellipse(&writer, centre_x, centre_y, radius, radius);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
@@ -220,8 +223,9 @@ bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1,
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_styled(encoder, &writer, style_stroke(&writer, colour, width),
-                         gfx_emit_line(&writer, x0, y0, x1, y1));
+    int style_rc = style_stroke(&writer, colour, width);
+    int op_rc = gfx_emit_line(&writer, x0, y0, x1, y1);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
@@ -230,8 +234,9 @@ bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_styled(encoder, &writer, style_fill(&writer, colour),
-                         gfx_emit_triangle(&writer, x0, y0, x1, y1, x2, y2));
+    int style_rc = style_fill(&writer, colour);
+    int op_rc = gfx_emit_triangle(&writer, x0, y0, x1, y1, x2, y2);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_cd_disc(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
@@ -314,9 +319,10 @@ bool kdp_encode_text_run(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t f
         return false;
     }
     (void)size; /* wire v7 carries a true Q8 em; this p5-shaped door bakes 8 px */
-    return commit_styled(encoder, &writer, style_fill(&writer, colour),
-                         gfx_emit_text(&writer, x, y, 0U, (uint16_t)(8U << 8), font_id, 0U, length,
-                                       0, 0, 0U, (const uint8_t *)utf8));
+    int style_rc = style_fill(&writer, colour);
+    int op_rc = gfx_emit_text(&writer, x, y, 0U, (uint16_t)(8U << 8), font_id, 0U, length, 0, 0, 0U,
+                              (const uint8_t *)utf8);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_image(kdp_encoder_t *encoder, uint16_t resource_id, int16_t x, int16_t y,
@@ -339,8 +345,9 @@ bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
     }
     /* The canonical scene turns the line's stroke bit off before clipping;
      * the v7 style state is still an op, so the mirror sees that decision. */
-    return commit_styled(encoder, &writer, style_no_stroke(&writer),
-                         gfx_emit_clip(&writer, x, y, width, height));
+    int style_rc = style_no_stroke(&writer);
+    int op_rc = gfx_emit_clip(&writer, x, y, width, height);
+    return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
 }
 
 bool kdp_encode_clip_reset(kdp_encoder_t *encoder) {
