@@ -77,27 +77,35 @@ function wasmStats(wasm) {
 }
 
 // ── The segment replayed below, and where its bytes come from ─────────────
-// tests/fixtures/as-wire-emit.golden.json is a committed capture of the AS
-// front-end stream taken while the guest still owned a wire writer. That writer,
-// its generator, its byte-oracle test and the row that pinned the golden against
-// it are GONE (afb4bcb, f9b79b5): the guest calls doors now, so nothing in this
-// tree can re-derive these bytes. The file stays as a FROZEN replay corpus —
-// 32 opcodes in `writer`, 28 in `graphics`, including real draws (clear,
-// fill_rect, circle, polygon, text_run), so a replay that paints nothing is a
-// finding — and this is the only lane that replays it. The host row
-// tests/leafos-as-wire-golden.test.mjs pins the corpus against the pinned op
-// table. Ten table opcodes (0x09, 0x0a, 0x0b, 0x40-0x44, 0xc0, 0xc1) are absent:
-// no live AS writer can add them, so the old "11-opcode AS_WRITER_GAP" sweep
-// claim named a gate that was deleted with that writer, not a live gap.
-const GOLDEN = join(root, 'tests', 'fixtures', 'as-wire-emit.golden.json');
-// KDP v4 header: version, frame_seq, chunk index, chunk count, flags, reserved.
-const HEADER_BYTES = 6;
-// The stream's first frame opens with `clear` (0x01) and its 2-byte RGB565
-// colour rides at HEADER_BYTES + 1. That is the byte the negative control
-// moves: it changes the ink of every pixel without moving one op or one pixel
-// count.
-const FIRST_OP_CLEAR = 0x01;
-const CLEAR_COLOUR_OFF = HEADER_BYTES + 1;
+// The old v6 capture in tests/fixtures/as-wire-emit.golden.json is now a
+// FROZEN historical corpus: its reader walks retired rows with historical
+// layouts, but a v7 decoder must refuse it by version. It cannot be the
+// subject of this determinism row any more. The replacement frame is BUILT
+// from the pinned op table here — opcodes, field widths, headerBytes and
+// wire version are read from kdp/ops/ops.json, and the semantic constants
+// from the pinned gyrfalcon_color.h. Nothing is copied from an older frame
+// and no byte is typed twice: a table change moves this test with the pin.
+const OPS = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
+                                         'kdp', 'ops', 'ops.json'), 'utf8'));
+const COLOUR_HEADER = readFileSync(join(root, 'third_party', 'kin-engines',
+                                        'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
+const HEADER_BYTES = OPS.wire.header_bytes;
+const OP_BY_NAME = new Map(OPS.ops.map((op) => [op.name, op]));
+const CODE = (name) => {
+	const op = OP_BY_NAME.get(name);
+	assert.ok(op && op.opcode !== undefined, `${name}: not an active op in the pin`);
+	return op.opcode;
+};
+const CONST = (name) => {
+	const match = new RegExp(`^#define\\s+${name}\\s+(0x[0-9a-fA-F]+|\\d+)`, 'm').exec(COLOUR_HEADER);
+	assert.ok(match, `gyrfalcon_color.h has no ${name}`);
+	return Number(match[1]);
+};
+const FIRST_OP_CLEAR = CODE('clear');
+const FILL_ON = CONST('LK_STYLE_FILL_ON');
+const BLEND_SRC_OVER = CONST('LK_BLEND_SRC_OVER');
+const CAP_BUTT = CONST('LK_CAP_BUTT');
+const JOIN_MITER = CONST('LK_JOIN_MITER');
 
 /* CRC-16/CCITT-FALSE over a frame's ops, and the end_frame seal that carries
  * it (gyrfalcon ops_wire.h). Recomputed after a perturbation so the door still
@@ -113,17 +121,56 @@ function crc16(bytes, start, count) {
 	return sum;
 }
 
-function seal(frame) {
-	const out = Uint8Array.from(frame);
-	const crc = crc16(out, HEADER_BYTES, out.length - HEADER_BYTES - 3);
-	out[out.length - 2] = crc & 0xff;
-	out[out.length - 1] = (crc >> 8) & 0xff;
-	return out;
+/* Write ONE row from the pin: opcode, then each declared field in table
+ * order. The field-type table supplies both width and signedness, so this
+ * helper cannot invent a layout when v8 moves one. */
+function encodeOp(name, values) {
+	const op = OP_BY_NAME.get(name);
+	assert.ok(op && op.wire, `${name}: no wire row in the pin`);
+	const parts = [Buffer.from([op.opcode])];
+	for (const field of op.wire) {
+		const [type, fieldName] = field.split(' ');
+		const def = OPS.field_types[type];
+		assert.ok(def && Number.isInteger(def.bytes), `${name}.${fieldName}: no ${type} width`);
+		const value = values[fieldName];
+		assert.ok(Number.isInteger(value), `${name}.${fieldName}: no value`);
+		const bytes = Buffer.alloc(def.bytes);
+		if (def.bytes === 1) bytes.writeUInt8(value & 0xff, 0);
+		else if (def.bytes === 2) def.signed ? bytes.writeInt16LE(value, 0) : bytes.writeUInt16LE(value & 0xffff, 0);
+		else if (def.bytes === 4) def.signed ? bytes.writeInt32LE(value, 0) : bytes.writeUInt32LE(value >>> 0, 0);
+		else assert.fail(`${name}.${fieldName}: unsupported ${def.bytes}-byte field`);
+		parts.push(bytes);
+	}
+	return Buffer.concat(parts);
+}
+
+/* A real v7 frame: clear, one fill style and one rect, sealed with the CRC
+ * the door checks. `clearColour` is the negative control — it changes the ink
+ * of every rect pixel without moving an op or changing a pixel count. */
+function releaseFrame(clearColour) {
+	const head = Buffer.alloc(HEADER_BYTES);
+	head[0] = OPS.wire.version;
+	head[3] = 1;
+	const body = Buffer.concat([
+		encodeOp('clear', { colour: clearColour & 0xffff }),
+		encodeOp('style', {
+			mask: FILL_ON, fill_r: 255, fill_g: 255, fill_b: 255, fill_a: 255,
+			stroke_r: 0, stroke_g: 0, stroke_b: 0, stroke_a: 255,
+			text_r: 0, text_g: 0, text_b: 0, text_a: 255,
+			stroke_weight: 0, text_stroke_weight: 0,
+			cap: CAP_BUTT, join: JOIN_MITER, blend: BLEND_SRC_OVER
+		}),
+		encodeOp('rect', { x: 8, y: 8, w: 96, h: 96, radius: 0 }),
+		encodeOp('end_frame', { crc16: 0 })
+	]);
+	assert.equal(body[0], FIRST_OP_CLEAR, 'the generated frame opens with clear');
+	const crc = crc16(Buffer.concat([head, body]), HEADER_BYTES, body.length - 3);
+	body.writeUInt16LE(crc, body.length - 2);
+	return Buffer.concat([head, body]);
 }
 
 /* [u16 segment length][wire frame] per segment — the framing
- * lk_wasm_replay_ops reads (leafos_wasm.h). The golden stores each frame
- * WITHOUT its length prefix, which is the only thing added here. */
+ * lk_wasm_replay_ops reads (leafos_wasm.h). */
 function reframe(frames) {
 	const parts = [];
 	for (const frame of frames) {
@@ -134,19 +181,8 @@ function reframe(frames) {
 	return Buffer.concat(parts);
 }
 
-/* `clearColour` is the negative control: undefined replays the committed
- * stream, any number repaints the whole panel in that RGB565 word first. */
-function segment(clearColour) {
-	const golden = JSON.parse(readFileSync(GOLDEN, 'utf8'));
-	const frames = golden.graphics.frames.map((hex) => Uint8Array.from(Buffer.from(hex, 'hex')));
-	assert.ok(frames.length > 0, 'the golden carries at least one segment');
-	if (clearColour !== undefined) {
-		assert.equal(frames[0][HEADER_BYTES], FIRST_OP_CLEAR, 'the first frame opens by clearing');
-		frames[0][CLEAR_COLOUR_OFF] = clearColour & 0xff;
-		frames[0][CLEAR_COLOUR_OFF + 1] = (clearColour >> 8) & 0xff;
-		frames[0] = seal(frames[0]);
-	}
-	return reframe(frames);
+function segment(clearColour = 0) {
+	return reframe([releaseFrame(clearColour)]);
 }
 
 // The stream goes into the module's own linear memory above the core's state
@@ -234,7 +270,8 @@ test('wasm determinism: one op segment twice, and a perturbed segment that moves
 	assert.deepEqual(wasmStats(secondCore), first, 'a second core replayed the same segment must agree');
 
 	const perturbedCore = freshCore();
-	replaySegment(perturbedCore, segment(0x0000));
+	// RGB565 white against the captured black clear: the ink must change.
+	replaySegment(perturbedCore, segment(0xffff));
 	const perturbed = wasmStats(perturbedCore);
 	assert.notEqual(perturbed.frame, first.frame, 'a perturbed segment must move the frame');
 	assert.notEqual(perturbed.frame, beforeAnyOp.frame, 'a perturbed segment must paint something of its own');

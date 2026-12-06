@@ -1,3 +1,21 @@
+## Wire v7 — native text, gradients and lines
+
+The gyrfalcon archive compiles Sepia's two runtime TUs from this lane: the
+native text verb reads a wire-bound MSDF face (FONT_FACE HAS_MSDF plus a
+committed 24-byte-headered MSDF resource with sorted kerns) and uses Sepia's
+one Q8/Q16 coverage authority for face, stroke band and shadow from the
+text_shadow state op 0xD5. There is no host-side rasteriser, no bitmap
+fallback and no `text_run`. `u16 em_q8` is the exact Sepia run field; size 1
+is no longer a special case. Gradients 0x09/0x0A interpolate stops in integer
+and composite once through c_plot; line and point share one bounded
+distance-to-segment cap raster with weights 1..32 from the generated domain
+table. Clip pushes at capacity are named refusals; frames unwind state before
+clip. Oversized geometry stays the drawing author's responsibility: engine
+bounds are silent and KDP states no size validation. Owner waivers: one
+baseline/no wrap, no bidi/complex shaping, dropped unmapped/malformed UTF-8,
+stroke weight <=16 style-owned, no inner/knockout shadow. The older notes below
+are historical; generated `ops/generated/OPS.md` is the live table.
+
 # gyrfalcon — the colour rasteriser
 
 Gyrfalcon renders the V1 round panel: the Sharp LS012B7DD06, 240×240, 64 colours

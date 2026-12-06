@@ -280,6 +280,15 @@ const char *gfx_res_chunk(gfx_res_store *store, uint16_t id, uint32_t offset,
 /* Does `record` + its window describe a drawable payload? Checked ONCE, at
  * RES_COMMIT, so a malformed LOD never becomes drawable and every reader can
  * trust what it holds. Returns NULL when the payload is sound. */
+static uint32_t rd_u32_local(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+         ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int32_t rd_i32_local(const uint8_t *p) {
+  return (int32_t)rd_u32_local(p);
+}
+
 static const char *res_validate_payload(const gfx_res_lod *record,
                                         const uint8_t *window, int kind) {
   uint64_t required;
@@ -308,6 +317,42 @@ static const char *res_validate_payload(const gfx_res_lod *record,
     if (required > (uint64_t)record->declared) {
       return "res_commit: the declared size cannot hold w x h pixels at this "
              "format";
+    }
+    return 0;
+  }
+
+  if (kind == GFX_RES_KIND_MSDF_FACE) {
+    uint32_t count;
+    uint32_t kerns;
+    uint32_t atlas_w;
+    uint32_t atlas_h;
+    uint32_t atlas_bytes;
+    uint64_t need;
+    if (record->fmt != GFX_RES_FMT_MSDF ||
+        record->declared < GFX_RES_MSDF_HEADER_BYTES ||
+        record->declared > GFX_RES_LOD_BYTES) {
+      return "res_commit: an MSDF face needs the MSDF format and its 24-byte header";
+    }
+    count = (uint32_t)window[10] | ((uint32_t)window[11] << 8);
+    kerns = (uint32_t)window[20] | ((uint32_t)window[21] << 8);
+    atlas_w = (uint32_t)window[12] | ((uint32_t)window[13] << 8);
+    atlas_h = (uint32_t)window[14] | ((uint32_t)window[15] << 8);
+    atlas_bytes = rd_u32_local(window + 16U);
+    if ((int64_t)rd_i32_local(window) < (int64_t)GFX_DOMAIN_RESOURCE_UPM_MIN ||
+        (int64_t)rd_i32_local(window) > (int64_t)GFX_DOMAIN_RESOURCE_UPM_MAX ||
+        window[8U] == 0U || rd_i32_local(window + 4U) <= 0) {
+      return "res_commit: MSDF upm, bake_px or pxrange_q8 is outside its domain";
+    }
+    if (count == 0U || count > GFX_RES_MSDF_GLYPHS_MAX ||
+        (window[22U] | ((unsigned)window[23U] << 8)) != 0U) {
+      return "res_commit: the MSDF glyph count or reserved word is invalid";
+    }
+    need = GFX_RES_MSDF_HEADER_BYTES + (uint64_t)count * GFX_RES_MSDF_GLYPH_BYTES +
+           (uint64_t)kerns * GFX_RES_MSDF_KERN_BYTES + atlas_bytes;
+    if (atlas_w == 0U || atlas_h == 0U ||
+        (uint64_t)atlas_w * atlas_h * 3U != atlas_bytes ||
+        need > (uint64_t)record->declared) {
+      return "res_commit: the MSDF header cannot describe its glyphs and field";
     }
     return 0;
   }

@@ -490,21 +490,23 @@ int main(void) {
     c_clip_pop(&c);
     CHECK(c.clip_depth == 0, "balanced pops return to depth 0");
 
-    /* capacity stress: 9 pushes, draws at every depth, 9 pops. */
-    for (int i = 0; i < 9; i++)
-      c_clip_push(&c, full);
-    CHECK(c.clip_depth == 9, "depth counts every push past capacity");
+    /* capacity stress: eight pushes fit; the ninth is a named refusal and
+     * never indexes beyond clip[LK_COLOR_CLIP_MAX - 1]. */
+    for (int i = 0; i < 9; i++) {
+      CHECK(c_clip_push(&c, full) == (i < LK_COLOR_CLIP_MAX ? 1 : 0),
+            "a push at capacity is refused without moving the stack");
+    }
+    CHECK(c.clip_depth == LK_COLOR_CLIP_MAX,
+          "depth never exceeds the stored array");
     c_rect(&c, 0, 0, 240, 240, lk_cpaint_solid(white)); /* no OOB read */
     CHECK(g_work[(120 * 240 + 120) * 3] == 255,
-          "over-deep clip keeps the deepest stored rect");
-    for (int i = 0; i < 8; i++)
+          "the innermost stored clip still admits the centre");
+    for (int i = 0; i < LK_COLOR_CLIP_MAX; i++)
       c_clip_pop(&c);
-    CHECK(c.clip_depth == 1, "8 pops of 9 leave depth 1");
+    CHECK(c.clip_depth == 0, "eight pops restore depth 0");
     CHECK(c.clip[0].x == 0 && c.clip[0].y == 0 && c.clip[0].w == 240 &&
               c.clip[0].h == 240,
           "the surviving stored rect is intact");
-    c_clip_pop(&c);
-    CHECK(c.clip_depth == 0, "9 balanced pushes restore depth 0");
   }
 
   /* 3d. c_init owns no pixels: it must never touch the caller's buffers. */

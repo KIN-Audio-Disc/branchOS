@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Node",
+    "lib": ["ES2020"],
+    "types": [],
+    "noEmit": true,
+    "skipLibCheck": true,
+    "experimentalDecorators": true,
+    "noImplicitAny": false,
+    "strict": false
+  },
+  "include": ["as/**/*.ts"],
+  "exclude": ["node_modules", "build", "dist"]
+}

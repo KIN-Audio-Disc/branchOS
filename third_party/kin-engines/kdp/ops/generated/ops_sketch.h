@@ -16,20 +16,11 @@
 GFX_IMPORT("player", "clear")
 void player_clear(uint32_t rgba);
 
-GFX_IMPORT("player", "fill_rect")
-void player_fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgba);
+GFX_IMPORT("player", "style")
+void player_style(int32_t mask, int32_t fill_r, int32_t fill_g, int32_t fill_b, int32_t fill_a, int32_t stroke_r, int32_t stroke_g, int32_t stroke_b, int32_t stroke_a, int32_t text_r, int32_t text_g, int32_t text_b, int32_t text_a, int32_t stroke_weight, int32_t text_stroke_weight, int32_t cap, int32_t join, int32_t blend);
 
-GFX_IMPORT("player", "fill_rounded_rect")
-void player_fill_rounded_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgba, int32_t radius);
-
-GFX_IMPORT("player", "circle")
-void player_circle(int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
-
-GFX_IMPORT("player", "line")
-void player_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t width, uint32_t rgba);
-
-GFX_IMPORT("player", "triangle")
-void player_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t rgba);
+GFX_IMPORT("player", "rect")
+void player_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius);
 
 GFX_IMPORT("player", "linear_gradient")
 void player_linear_gradient(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t count, const void *stops, int32_t stops_len);
@@ -37,17 +28,11 @@ void player_linear_gradient(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int3
 GFX_IMPORT("player", "radial_gradient")
 void player_radial_gradient(int32_t cx, int32_t cy, int32_t r, int32_t count, const void *stops, int32_t stops_len);
 
-GFX_IMPORT("player", "cd_disc")
-void player_cd_disc(int32_t cx, int32_t cy, int32_t radius, int32_t phase_bam, int32_t light_bam, int32_t gain, int32_t flags, int32_t seed);
-
 GFX_IMPORT("player", "clip")
 void player_clip(int32_t x, int32_t y, int32_t w, int32_t h);
 
 GFX_IMPORT("player", "clip_reset")
 void player_clip_reset(void);
-
-GFX_IMPORT("player", "blend_mode")
-void player_blend_mode(int32_t mode);
 
 GFX_IMPORT("player", "transform")
 void player_transform(const void *matrix, int32_t matrix_len);
@@ -60,18 +45,6 @@ void player_push(void);
 
 GFX_IMPORT("player", "pop")
 void player_pop(void);
-
-GFX_IMPORT("player", "fill")
-void player_fill(uint32_t rgba);
-
-GFX_IMPORT("player", "no_fill")
-void player_no_fill(void);
-
-GFX_IMPORT("player", "stroke")
-void player_stroke(uint32_t rgba, int32_t weight);
-
-GFX_IMPORT("player", "no_stroke")
-void player_no_stroke(void);
 
 GFX_IMPORT("player", "ring")
 void player_ring(int32_t cx, int32_t cy, int32_t r);
@@ -87,12 +60,6 @@ void player_polygon(int32_t count, const void *verts, int32_t verts_len);
 
 GFX_IMPORT("player", "curve")
 void player_curve(int32_t kind, int32_t closed, int32_t tol, int32_t count, const void *pts, int32_t pts_len);
-
-GFX_IMPORT("player", "pen_alpha")
-void player_pen_alpha(int32_t alpha);
-
-GFX_IMPORT("player", "pen_rgb888")
-void player_pen_rgb888(int32_t which, int32_t r, int32_t g, int32_t b);
 
 GFX_IMPORT("player", "resource_register")
 void player_resource_register(int32_t res, int32_t kind, int32_t format, int32_t lod_count, const void *lods);

@@ -28,15 +28,48 @@ const hex = (opcode) => `0x${opcode.toString(16).padStart(2, '0')}`;
 // Ops with no AS writer when the corpus was captured: three verbs with no
 // engine row, five shell-driven state/clip/transform ops, and two input ops.
 // A live writer returning must add these to a NEW golden and delete the name.
+// At wire v7 the consolidated text op and the unified rect number are also
+// absent: the frozen frames still name the retired rect_v6 number, and no
+// frame carries a text or text_shadow op. A live writer must add them to a NEW
+// golden rather than rewrite the historical bytes.
 const FROZEN_ABSENT = new Set([
-	'gradient_linear', 'gradient_radial', 'cd_disc',
-	'clip', 'clip_reset', 'blend_mode', 'transform', 'transform_reset',
-	'input_desc', 'input_state'
+	'rect',
+	'text_shadow',
+	'gradient_linear',
+	'gradient_radial',
+	'transform',
+	'polygon',
+	'curve',
+	'res_declare',
+	'res_chunk',
+	'res_commit',
+	'res_evict',
+	'font_face',
+	'input_desc',
+	'input_state',
+	'text',
+	'point',
+	'coverage_blit',
+	'image',
 ]);
 
+// Re-mapped to the pin's unified shape rows: fill_rect/round_rect/rect_outline
+// -> rect, circle -> ellipse (rx == ry). The final frame's ring became an
+// ellipse too (rx == ry): a ring under a fill-only style counts an op but
+// leaves the panel empty, so the whole replay ended on the pre-op frame.
+// Every other byte and the framing are the historical capture; the CRCs and
+// digests were re-derived. The corpus is a v6 capture: at v7 its 0x0D row is
+// retired (rect_v6) and the decoder would refuse the frame before reading an
+// op. This reader keeps the bytes and walks them with the historical layout
+// ONLY; it never claims a v7 decoder accepts them.
+const HISTORICAL_WIRE = 6;
+// The v6 rect row was i16 x,y · u16 w,h · u32 reserved · u8 radius (13 bytes);
+// the pin's retired catalogue names it rect_v6. This entry exists solely so
+// the frozen v6 frames can be walked without changing one byte of them.
+const HISTORICAL_V6_RECT_BYTES = 13;
 const SHA = {
-	writer: 'ff4aab35c9f3ac66906175202d6776473ced22f9d85bbc90ffc9ebce068785b2',
-	graphics: 'd817cfe1713dc58c3cea317e7f4ad8d8b23bebb0dfe9dffd8df2f4e937c91337'
+	writer: '2bffff8a7415a1f46c743e877d47503ca3fcae1ae36846343481cafd7013226a',
+	graphics: '5926eb0700815e0c3b213d25d860cec939d7be979e2d55f5dee031cfb8d2d1c3'
 };
 
 function golden() {
@@ -93,7 +126,12 @@ function payloadSize(op, widths, frame, at) {
 // corrupt frame is a failure, not a golden that a test happens to still replay.
 function checkSection(name, section, doc) {
 	assert.ok(section && Array.isArray(section.frames) && section.frames.length > 0, `${name}: no frames`);
+	assert.ok(section.wireVersion === doc.wire.version ||
+		section.wireVersion === HISTORICAL_WIRE,
+	`${name}: neither the pinned wire nor the frozen historical wire`);
 	const ops = new Map(doc.ops.filter((op) => op.opcode !== undefined && op.wire).map((op) => [op.opcode, op]));
+	const historical = new Map([[0x0d, HISTORICAL_V6_RECT_BYTES]]);
+	const retired = new Map(doc.wire.retired.map((row) => [row.opcode, row.name]));
 	const widths = new Map(Object.entries(doc.field_types).map(([type, row]) => [type, row.bytes]));
 	const frames = section.frames.map((value) => Buffer.from(value, 'hex'));
 	const parts = [];
@@ -106,7 +144,7 @@ function checkSection(name, section, doc) {
 	const seen = new Set();
 	for (const frame of frames) {
 		assert.ok(frame.length >= 9, `${name}: truncated frame`);
-		assert.equal(frame[0], section.wireVersion ?? doc.wire.version, `${name}: frame version is not the corpus' declared wire version`);
+		assert.equal(frame[0], section.wireVersion, `${name}: frame version is not the corpus' declared wire version`);
 		assert.equal(frame[4] & 1, 0, `${name}: golden frames use the flag-clear dialect`);
 		assert.equal(frame[frame.length - 3], 0, `${name}: END_FRAME is not last`);
 		assert.equal(frame.readUInt16LE(frame.length - 2), crc16(frame), `${name}: frame CRC mismatch`);
@@ -114,6 +152,16 @@ function checkSection(name, section, doc) {
 		for (;;) {
 			const opcode = frame[at];
 			const op = ops.get(opcode);
+			if (!op && section.wireVersion === HISTORICAL_WIRE &&
+				historical.has(opcode)) {
+				assert.ok(retired.has(opcode),
+					`${name}: historical ${hex(opcode)} is not a retired row of the pin`);
+				seen.add(hex(opcode));
+				at += 1 + historical.get(opcode);
+				assert.ok(at <= frame.length - 3,
+					`${name}: historical ${hex(opcode)} overruns END_FRAME`);
+				continue;
+			}
 			assert.ok(op, `${name}: opcode ${hex(opcode)} is absent from the pinned op table`);
 			seen.add(hex(opcode));
 			if (opcode === 0) break;
@@ -144,18 +192,19 @@ function checkCoverage(writerCodes, doc) {
 test('as-wire golden: frozen replay corpus, declared opcodes only, coverage pinned', () => {
 	const doc = opsDoc();
 	const corpus = golden();
-	/* The corpus is a FROZEN v4 capture. Its active opcodes are still checked
-	 * against the current table; its framing version is checked against the
-	 * corpus' own declaration, not silently rewritten to today's wire. */
-	assert.equal(corpus.writer.wireVersion, 4, 'writer corpus wire version');
-	assert.equal(corpus.graphics.wireVersion, 4, 'graphics corpus wire version');
+	/* The corpus is a FROZEN v6 capture. Its bytes stay historical: the framing
+	 * version is checked against the corpus' own declaration, not silently
+	 * rewritten to the pinned v7, and its retired 0x0D row is walked only with
+	 * the v6 layout above. Active opcodes are still checked against v7. */
+	assert.equal(corpus.writer.wireVersion, HISTORICAL_WIRE, 'writer corpus wire version');
+	assert.equal(corpus.graphics.wireVersion, HISTORICAL_WIRE, 'graphics corpus wire version');
 	assert.equal(corpus.writer.sha256, SHA.writer, 'writer corpus bytes changed');
 	assert.equal(corpus.graphics.sha256, SHA.graphics, 'graphics corpus bytes changed');
 
 	const writerCodes = checkSection('writer', corpus.writer, doc);
 	const graphicsCodes = checkSection('graphics', corpus.graphics, doc);
-	assert.equal(writerCodes.size, 32, 'writer corpus coverage changed');
-	assert.equal(graphicsCodes.size, 28, 'graphics corpus coverage changed');
+	assert.equal(writerCodes.size, 15, 'writer corpus coverage changed');
+	assert.equal(graphicsCodes.size, 6, 'graphics corpus coverage changed');
 	checkCoverage(writerCodes, doc);
 	console.log(`AS_GOLDEN writer=${writerCodes.size} graphics=${graphicsCodes.size} frozen_absent=${FROZEN_ABSENT.size}`);
 });

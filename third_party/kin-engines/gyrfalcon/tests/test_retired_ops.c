@@ -38,13 +38,11 @@ typedef struct {
  * text_angle, text_styled and sprite. The generated macros are the v5 view of
  * exactly these rows. */
 static const retired_row g_retired[] = {
-    RETIRED_ROW(TEXT, 0x06U, "text", "text_run"),
-    RETIRED_ROW(BLIT, 0x07U, "blit", "image"),
-    RETIRED_ROW(PEN_RECT, 0x51U, "pen_rect", "fill_rect"),
-    RETIRED_ROW(PEN_DISC, 0x52U, "pen_disc", "circle"),
-    RETIRED_ROW(TEXT_ANGLE, 0xC2U, "text_angle", "text_run"),
-    RETIRED_ROW(TEXT_STYLED, 0xC3U, "text_styled", "text_run"),
-    RETIRED_ROW(SPRITE, 0xC9U, "sprite", "image"),
+#define GFX_RETIRED_ROW(ident, name, replacement)                              \
+  {(uint8_t)(ident), (uint8_t)(ident), (name), (replacement),                \
+   (ident##_NAME), (ident##_REPLACEMENT)},
+  GFX_RETIRED_OPS
+#undef GFX_RETIRED_ROW
 };
 
 #define RETIRED_COUNT (sizeof(g_retired) / sizeof(g_retired[0]))
@@ -91,6 +89,21 @@ static size_t build_frame(uint8_t *frame, uint8_t opcode, uint8_t flags) {
 static void check_row(const retired_row *row) {
   size_t i;
   size_t flags;
+  const gfx_op_layout *owner = gfx_op_layout_find(row->generated_opcode);
+  const char *canonical;
+
+  /* Wire v7 removed the in-place amendment: 0x0D is retired twice and active
+   * rect moved to 0x13. The first generated row (rect_v6) names the refusal;
+   * fill_rect_v6 stays in the catalogue as v6 provenance. */
+  CHECK(owner == NULL, "no retired number is shadowed by an active row");
+  canonical = gfx_op_retired_name(row->generated_opcode);
+  CHECK(canonical != NULL, "every retired number has a generated name");
+  if (canonical != NULL && strcmp(canonical, row->name) != 0) {
+    CHECK(row->generated_opcode == (uint8_t)GFX_RETIRED_OP_RECT_V6 &&
+              strcmp(row->name, "fill_rect_v6") == 0 &&
+              strcmp(canonical, "rect_v6") == 0,
+          "a shared retired number names its newest retirement");
+  }
 
   CHECK(row->old_opcode == row->generated_opcode,
         "the generated retired opcode is the old catalogue number");
@@ -98,7 +111,7 @@ static void check_row(const retired_row *row) {
         "the generated retired name is the old op's name");
   CHECK(strcmp(row->replacement, row->generated_replacement) == 0,
         "the generated replacement is the op that absorbed it");
-  CHECK(strcmp(gfx_op_retired_name(row->generated_opcode), row->name) == 0,
+  CHECK(strcmp(gfx_op_retired_name(row->generated_opcode), canonical) == 0,
         "the executor names the retired op from the generated catalogue");
   CHECK(strcmp(gfx_op_retired_replacement(row->generated_opcode),
                row->replacement) == 0,
@@ -136,7 +149,7 @@ static void check_row(const retired_row *row) {
     CHECK(result.ops_seen == 0 && result.ops_drawn == 0 &&
               result.ops_skipped == 0,
           "no op is seen, drawn or skipped as an unknown extension");
-    CHECK(strcmp(gfx_op_retired_name(result.opcode), row->name) == 0,
+    CHECK(strcmp(gfx_op_retired_name(result.opcode), canonical) == 0,
           "the refusal can be NAMED from the result's opcode");
     CHECK(strcmp(gfx_op_unsupported_reason(result.opcode),
                  GFX_EXEC_RETIRED_REASON) == 0,
@@ -149,7 +162,11 @@ static void check_row(const retired_row *row) {
 int main(void) {
   size_t i;
 
-  CHECK(RETIRED_COUNT == 7U, "all seven legacy rows are named and reserved");
+  CHECK(RETIRED_COUNT == 33U,
+        "all 33 retired rows are named and reserved (v7 adds rect_v6 at 0x0D)");
+  CHECK((uint8_t)GFX_OP_RECT == 0x13U &&
+            (uint8_t)GFX_RETIRED_OP_RECT_V6 == 0x0DU,
+        "active rect moved to 0x13 and 0x0D stays retired");
   CHECK((uint8_t)GFX_OP_STATE_CORE != (uint8_t)GFX_RETIRED_OP_SPRITE,
         "state_core no longer reuses sprite's retired number");
   CHECK((uint8_t)GFX_OP_STATE_CORE == 0xCDU,

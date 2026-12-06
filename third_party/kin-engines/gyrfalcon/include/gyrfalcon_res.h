@@ -82,6 +82,7 @@
 #include <stdint.h>
 
 #include "gyrfalcon_color.h"
+#include "ops_wire.h" /* one generated image/sprite flag domain */
 
 /* ---- Capacity ---------------------------------------------------------- */
 
@@ -141,24 +142,38 @@
 
 #define GFX_RES_KIND_IMAGE 0
 #define GFX_RES_KIND_GLYPH_ATLAS 1
-#define GFX_RES_KIND_COUNT 2
+/* An MSDF face resource carries one header, sepia_glyph_t records and the
+ * packed RGB888 field, so FONT_FACE can bind a face that the native text op
+ * reads without any host-side metrics/atlas call. */
+#define GFX_RES_KIND_MSDF_FACE 2
+#define GFX_RES_KIND_COUNT 3
 
 #define GFX_RES_FMT_RGB565 0  /* 2 B/px: little-endian u16, 5-6-5 */
 #define GFX_RES_FMT_RGB565A 1 /* 3 B/px: u16 5-6-5 then u8 alpha */
 #define GFX_RES_FMT_JPEG 2    /* declared, stored, NOT drawable: no decoder */
 #define GFX_RES_FMT_PNG 3     /* declared, stored, NOT drawable: no decoder */
 #define GFX_RES_FMT_RGB444 4  /* 2 B/px: little-endian `(r << 8) | (g << 4) | b` */
-#define GFX_RES_FMT_COUNT 5
+#define GFX_RES_FMT_MSDF 5     /* 3 B/px: packed RGB888 signed field (Sepia) */
+#define GFX_RES_FMT_COUNT 6
 
-/* The sprite op's bounded flags and dither enum (ops.json `sprite`). The wire
- * u8 IS these constants: no mapping table, and a bit or a mode outside them is
- * a counted, named refusal at the executor rather than an ignored field. */
-#define GFX_SPRITE_FLAG_MIRROR_Y 0x01u
-#define GFX_SPRITE_FLAG_ROW_FADE 0x02u
-#define GFX_SPRITE_FLAG_KNOWN \
-  (GFX_SPRITE_FLAG_MIRROR_Y | GFX_SPRITE_FLAG_ROW_FADE)
-#define GFX_SPRITE_DITHER_EXACT 0u
-#define GFX_SPRITE_DITHER_ORDERED 1u
+/* ONE generated flag domain for BOTH image branches. The rotated branch
+ * routes through the sprite sampler and the scaled branch through image.c;
+ * reinterpreting wire bit 0 in only one of them was a second authority. The
+ * names below are aliases of the table's GFX_DOMAIN_IMAGE_* values, so an
+ * executor check, a sampler check and a producer all read the same number. */
+#define GFX_IMAGE_FLAG_REVERSE_Y GFX_DOMAIN_IMAGE_FLAG_REVERSE_Y
+#define GFX_IMAGE_FLAG_ROW_FADE GFX_DOMAIN_IMAGE_FLAG_ROW_FADE
+#define GFX_IMAGE_FLAG_CLIP_MEDALLION GFX_DOMAIN_IMAGE_FLAG_CLIP_MEDALLION
+#define GFX_IMAGE_FLAG_CLIP_REFLECT GFX_DOMAIN_IMAGE_FLAG_CLIP_REFLECT
+#define GFX_IMAGE_FLAG_KNOWN GFX_DOMAIN_IMAGE_FLAG_KNOWN
+#define GFX_IMAGE_DITHER_EXACT 0u
+#define GFX_IMAGE_DITHER_ORDERED GFX_DOMAIN_IMAGE_DITHER_MAX
+/* The sprite sampler's legacy names are the SAME domain, not a narrower one. */
+#define GFX_SPRITE_FLAG_MIRROR_Y GFX_IMAGE_FLAG_REVERSE_Y
+#define GFX_SPRITE_FLAG_ROW_FADE GFX_IMAGE_FLAG_ROW_FADE
+#define GFX_SPRITE_FLAG_KNOWN GFX_IMAGE_FLAG_KNOWN
+#define GFX_SPRITE_DITHER_EXACT GFX_IMAGE_DITHER_EXACT
+#define GFX_SPRITE_DITHER_ORDERED GFX_IMAGE_DITHER_ORDERED
 
 /* The generic image op's bounded flags (ops.json `image`, 0xCA). The wire u8
  * IS these constants: no mapping table, and a bit outside GFX_IMAGE_FLAG_KNOWN
@@ -166,20 +181,29 @@
  * leafOS's reflection; the two CLIP bits are EXPLICIT producers' selectors for
  * the medallion disc (image.c:338-340) and the mirrored foot (image.c:425-432),
  * never bits inferred from a box's position. */
-#define GFX_IMAGE_FLAG_REVERSE_Y 0x01u
-#define GFX_IMAGE_FLAG_ROW_FADE 0x02u
-#define GFX_IMAGE_FLAG_CLIP_MEDALLION 0x04u
-#define GFX_IMAGE_FLAG_CLIP_REFLECT 0x08u
-#define GFX_IMAGE_FLAG_KNOWN                                                   \
-  (GFX_IMAGE_FLAG_REVERSE_Y | GFX_IMAGE_FLAG_ROW_FADE |                        \
-   GFX_IMAGE_FLAG_CLIP_MEDALLION | GFX_IMAGE_FLAG_CLIP_REFLECT)
-#define GFX_IMAGE_DITHER_EXACT 0u
-#define GFX_IMAGE_DITHER_ORDERED 1u
 
 #define GFX_FONT_FLAG_ITALIC 0x01u
 #define GFX_FONT_FLAG_MONOSPACE 0x02u
 #define GFX_FONT_FLAG_HAS_ATLAS 0x04u
-#define GFX_FONT_FLAG_KNOWN (GFX_FONT_FLAG_ITALIC | GFX_FONT_FLAG_MONOSPACE | GFX_FONT_FLAG_HAS_ATLAS)
+#define GFX_FONT_FLAG_HAS_MSDF 0x08u
+#define GFX_FONT_FLAG_KNOWN                                                    \
+  (GFX_FONT_FLAG_ITALIC | GFX_FONT_FLAG_MONOSPACE |                           \
+   GFX_FONT_FLAG_HAS_ATLAS | GFX_FONT_FLAG_HAS_MSDF)
+
+/* MSDF face resource payload, little-endian, field by field (never a struct
+ * cast at the wire):
+ *   i32 upm, i32 pxrange_q8, u8 bake_px, u8 reserved,
+ *   u16 glyph_count, u16 atlas_w, u16 atlas_h, u32 atlas_bytes,
+ *   u16 kern_count, u16 reserved                              (24 B)
+ *   glyph_count * 16 B sepia_glyph_t records (canonical codepoint order)
+ *   kern_count * 6 B sepia_kern_t records, strict (left<<16|right) order
+ *   atlas_w * atlas_h * 3 B RGB888 field
+ * Kern records are absent by construction here: one glyph lookup authority
+ * (sepia_glyph_by_codepoint) and one advance rule, no duplicate fallback. */
+#define GFX_RES_MSDF_HEADER_BYTES 24u
+#define GFX_RES_MSDF_KERN_BYTES 6u
+#define GFX_RES_MSDF_GLYPH_BYTES 16u
+#define GFX_RES_MSDF_GLYPHS_MAX 255u
 /* "fallback_font_id chains ... or KDP_FONT_FALLBACK_SYSTEM (0xFF) to stop at
  * the client's own system font" (docs/KDP.md §5). */
 #define GFX_FONT_FALLBACK_SYSTEM 0xFFu

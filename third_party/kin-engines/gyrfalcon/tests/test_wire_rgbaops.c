@@ -67,15 +67,35 @@ static int emit_op(gfx_op_writer *w, int op) {
 
 static void draw_op_direct(lk_ccanvas *c, int op) {
   switch (op) {
-  case OP_LINE:
-    c_line(c, 14, -5, 200, 120, lk_cpaint_solid(k_line_ink));
+  case OP_LINE: {
+    /* Wire v7's line is the ONE native thick-line raster, not the legacy
+     * one-pixel c_line verb; the style row supplies weight 1 and BUTT. */
+    lk_shape_style st;
+    st.fill = lk_cpaint_solid(k_line_ink);
+    st.stroke = lk_cpaint_solid(k_line_ink);
+    st.fill_on = 0; st.stroke_on = 1; st.weight = 1;
+    st.cap = LK_CAP_BUTT; st.join = LK_JOIN_MITER;
+    c_shape_line(c, 14, -5, 200, 120, st);
     break;
-  case OP_RECT_OUTLINE:
-    c_rect_outline(c, 30, 30, 120, 100, 7, lk_cpaint_solid(k_rect_ink));
+  }
+  case OP_RECT_OUTLINE: {
+    lk_shape_style st;
+    st.fill = lk_cpaint_solid(k_point_ink);
+    st.stroke = lk_cpaint_solid(k_rect_ink);
+    st.fill_on = 0; st.stroke_on = 1; st.weight = 7;
+    st.cap = LK_CAP_BUTT; st.join = LK_JOIN_MITER;
+    c_shape_rect(c, 30, 30, 120, 100, 0, st);
     break;
-  case OP_POINT:
-    c_point(c, 120, 120, k_point_ink);
+  }
+  case OP_POINT: {
+    lk_shape_style st;
+    st.fill = lk_cpaint_solid(k_point_ink);
+    st.stroke = lk_cpaint_solid(k_point_ink);
+    st.fill_on = 0; st.stroke_on = 1; st.weight = 1;
+    st.cap = LK_CAP_BUTT; st.join = LK_JOIN_MITER;
+    c_shape_point(c, 120, 120, st);
     break;
+  }
   case OP_COVERAGE:
     c_blit_a8(c, 60, 70, COV_W, COV_H, g_cov, COV_STRIDE,
               lk_cpaint_solid(k_cov_ink));
@@ -124,8 +144,8 @@ static void test_one(const char *name, int op) {
   reset_canvas(&direct, g_work_direct);
   result = gfx_exec_frame(&wire, g_frame, len);
   CHECK(result.status == GFX_EXEC_OK, "the frame executes");
-  CHECK(result.ops_seen == 1 && result.ops_drawn == 1 && result.ops_skipped == 0,
-        "the one op is seen and drawn, never skipped");
+  CHECK(result.ops_seen == 2 && result.ops_drawn == 2 && result.ops_skipped == 0,
+        "the style row and the geometry op are seen and drawn, never skipped");
 
   draw_op_direct(&direct, op);
   CHECK(memcmp(g_work_wire, g_work_direct, LK_COLOR_WORK_BYTES) == 0,
@@ -158,9 +178,9 @@ static void test_combined(void) {
   reset_canvas(&direct, g_work_direct);
   result = gfx_exec_frame(&wire, g_frame, gfx_op_frame_len(&w));
   CHECK(result.status == GFX_EXEC_OK, "the combined frame executes");
-  CHECK(result.ops_seen == OP_COUNT + 1 && result.ops_drawn == OP_COUNT + 1 &&
-            result.ops_skipped == 0,
-        "every op in the combined frame is drawn");
+  CHECK(result.ops_seen == OP_COUNT * 2 + 1 &&
+            result.ops_drawn == OP_COUNT * 2 + 1 && result.ops_skipped == 0,
+        "every style row and geometry op in the combined frame is drawn");
 
   c_clear(&direct, gfx_rgb565_to_rgba(0x0000));
   for (op = 0; op < OP_COUNT; ++op) {
@@ -178,16 +198,16 @@ static void test_wire_channels(void) {
     int op;
     uint8_t opcode;
     uint16_t payload;
-    size_t r_off;
+    uint8_t r_off;
   } rows[] = {
-      {OP_LINE, (uint8_t)GFX_OP_LINE_RGBA, GFX_OP_LINE_RGBA_PAYLOAD,
-       GFX_OP_LINE_RGBA_R_OFF},
-      {OP_RECT_OUTLINE, (uint8_t)GFX_OP_RECT_OUTLINE_RGBA,
-       GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD, GFX_OP_RECT_OUTLINE_RGBA_R_OFF},
-      {OP_POINT, (uint8_t)GFX_OP_POINT_RGBA, GFX_OP_POINT_RGBA_PAYLOAD,
-       GFX_OP_POINT_RGBA_R_OFF},
-      {OP_COVERAGE, (uint8_t)GFX_OP_COVERAGE_BLIT, GFX_OP_COVERAGE_BLIT_PAYLOAD,
-       GFX_OP_COVERAGE_BLIT_R_OFF},
+      {OP_LINE, (uint8_t)GFX_OP_LINE, GFX_OP_LINE_PAYLOAD,
+       GFX_OP_STYLE_STROKE_R_OFF},
+      {OP_RECT_OUTLINE, (uint8_t)GFX_OP_RECT, GFX_OP_RECT_PAYLOAD,
+       GFX_OP_STYLE_STROKE_R_OFF},
+      {OP_POINT, (uint8_t)GFX_OP_POINT, GFX_OP_POINT_PAYLOAD,
+       GFX_OP_STYLE_STROKE_R_OFF},
+      {OP_COVERAGE, (uint8_t)GFX_OP_COVERAGE_BLIT,
+       GFX_OP_COVERAGE_BLIT_PAYLOAD, GFX_OP_STYLE_FILL_R_OFF},
   };
   static const lk_rgba *inks[OP_COUNT];
   gfx_op_writer w;
@@ -201,22 +221,18 @@ static void test_wire_channels(void) {
   inks[OP_POINT] = &k_point_ink;
   inks[OP_COVERAGE] = &k_cov_ink;
 
-  CHECK((uint8_t)GFX_OP_LINE_RGBA == 0xC5U &&
-            (uint8_t)GFX_OP_RECT_OUTLINE_RGBA == 0xC6U &&
-            (uint8_t)GFX_OP_POINT_RGBA == 0xC7U &&
-            (uint8_t)GFX_OP_COVERAGE_BLIT == 0xC8U,
-        "the four ops are the additive extension opcodes 0xC5..0xC8");
-  /* Wire v3 folded sprite into image; wire v5 RESERVES sprite's old number, so
-   * GFX_OP_IMAGE is the next row and its payload grew by the u16 angle it took
-   * over. */
+  CHECK((uint8_t)GFX_OP_LINE == 0x10U &&
+            (uint8_t)GFX_OP_RECT == 0x13U &&
+            (uint8_t)GFX_OP_POINT == 0xD2U &&
+            (uint8_t)GFX_OP_COVERAGE_BLIT == 0xD3U,
+        "v6 geometry rows are fresh; the v5 RGBA numbers are reserved");
   CHECK((uint8_t)GFX_OP_IMAGE != (uint8_t)GFX_RETIRED_OP_SPRITE &&
             GFX_OP_IMAGE_PAYLOAD == 15U,
-        "image carries sprite's angle field, and the sprite id is reserved");
-  CHECK(GFX_OP_LINE_RGBA_PAYLOAD == 12U &&
-            GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD == 13U &&
-            GFX_OP_POINT_RGBA_PAYLOAD == 8U &&
-            GFX_OP_COVERAGE_BLIT_PAYLOAD == 16U,
-        "the fixed payload widths are the published ones");
+        "image keeps its sampler fields at a fresh opcode");
+  CHECK(GFX_OP_LINE_PAYLOAD == 8U && GFX_OP_RECT_PAYLOAD == 9U &&
+            GFX_OP_POINT_PAYLOAD == 4U &&
+            GFX_OP_COVERAGE_BLIT_PAYLOAD == 13U,
+        "the geometry payloads are the published v6 widths");
 
   for (i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     layout = gfx_op_layout_find(rows[i].opcode);
@@ -225,36 +241,27 @@ static void test_wire_channels(void) {
     CHECK(gfx_op_supported(rows[i].opcode) != 0 &&
               gfx_op_unsupported_reason(rows[i].opcode) == NULL,
           "the op is classified supported with no reason");
-    CHECK(strcmp(layout->name,
-                 rows[i].op == OP_LINE               ? "line_rgba"
-                 : rows[i].op == OP_RECT_OUTLINE     ? "rect_outline_rgba"
-                 : rows[i].op == OP_POINT            ? "point_rgba"
-                                                     : "coverage_blit") == 0,
-          "the layout row carries the op's table name");
 
     CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 23U) == GFX_OP_OK,
           "a single-op wire frame opens");
     CHECK(emit_op(&w, rows[i].op) == GFX_OP_OK, "the op is emitted");
     CHECK(gfx_op_end(&w) == GFX_OP_OK, "the wire frame closes");
     p = g_frame + GFX_WIRE_HEADER_BYTES;
-    CHECK(p[0] == rows[i].opcode, "the opcode byte is the table's");
+    CHECK(p[0] == (uint8_t)GFX_OP_STYLE, "style is emitted first");
     ++p;
     CHECK(gfxi_get_u8(p + rows[i].r_off) == inks[rows[i].op]->r &&
               gfxi_get_u8(p + rows[i].r_off + 1U) == inks[rows[i].op]->g &&
               gfxi_get_u8(p + rows[i].r_off + 2U) == inks[rows[i].op]->b &&
               gfxi_get_u8(p + rows[i].r_off + 3U) == inks[rows[i].op]->a,
-          "r,g,b,a are four exact u8 fields at the generated offsets, in that "
-          "order — no RGB565 round trip");
+          "r,g,b,a are four exact u8 fields in the style row — no 565 trip");
   }
 
-  /* The coverage blob's length is a u16 field a decoder can read without
-   * understanding the mask, exactly as `text` uses its u8 len. */
   memset(probe, 0, sizeof(probe));
   probe[GFX_OP_COVERAGE_BLIT_N_OFF] = 7U;
   CHECK(gfx_op_payload_size(gfx_op_layout_find(GFX_OP_COVERAGE_BLIT), probe,
                             sizeof(probe)) ==
             (size_t)GFX_OP_COVERAGE_BLIT_PAYLOAD + 7U,
-        "coverage_blit's payload is 16 + n bytes, computed from n alone");
+        "coverage_blit's payload is 13 + n bytes, computed from n alone");
   CHECK(gfx_op_layout_find(GFX_OP_COVERAGE_BLIT)->blob == GFX_BLOB_LEN16 &&
             gfx_op_layout_find(GFX_OP_COVERAGE_BLIT)->len_off ==
                 GFX_OP_COVERAGE_BLIT_N_OFF,
@@ -281,7 +288,7 @@ static void test_short_coverage_blob(void) {
   memcpy(before, g_work_wire, LK_COLOR_WORK_BYTES);
   result = gfx_exec_frame(&c, short_frame, gfx_op_frame_len(&w));
   CHECK(result.status == GFX_EXEC_OK, "a short blob is a skip, not an error");
-  CHECK(result.ops_skipped == 1 && result.ops_drawn == 0,
+  CHECK(result.ops_skipped == 1 && result.ops_drawn == 1,
         "the short blob is counted as skipped");
   CHECK(result.first_skipped_opcode == (uint8_t)GFX_OP_COVERAGE_BLIT &&
             result.first_skipped_reason != NULL &&

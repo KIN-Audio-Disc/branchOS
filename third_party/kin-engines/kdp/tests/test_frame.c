@@ -19,6 +19,7 @@
 #include "ops_wire.h"
 
 #define CAP 512
+#define KDP_OP_LOG_I32 0xFFU /* the table's no-wire wasm sentinel */
 
 static int failures = 0;
 
@@ -30,47 +31,29 @@ static int failures = 0;
     }                                                                         \
   } while (0)
 
-/* The committed v4 core/scene byte streams with ONE deliberate change: the
- * header version byte moves 0x04 -> 0x05. A flag-clear frame's CRC covers only
- * the payload, so every payload and CRC byte below is unchanged. v4 frames are
- * now refused by KDP_FRAME_BAD_VERSION, not re-meaning the retired opcodes. */
+/* Committed v7 core/scene byte streams. Wire v7 header byte 7; `rect` moved
+ * to 0x13 with a 9-byte payload (the zero u32 reserved word is gone) and text
+ * carries Q8 size, BAM16 angle and the pinned 12-byte shadow record. The CRC
+ * covers only the payload in a flag-clear frame; flagged vectors additionally
+ * authenticate the header. Older frames are refused by BAD_VERSION. */
 static const char k_core_hex[] =
-    "05 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
-    "28 00 00 f8 04 78 00 78 00 28 00 e0 07 08 3c 00 "
-    "3c 00 b4 00 3c 00 78 00 aa 00 1f f8 03 96 00 14 "
-    "00 3c 00 28 00 ff 07 0c 05 0a 00 0a 00 c8 00 64 "
-    "00 01 1f 00 cc 14 00 c8 00 00 01 ff ff 00 00 00 "
-    "ff 07 4b 49 4e 20 6f 70 73 40 00 00 00 00 78 00 "
-    "78 00 02 00 00 00 00 f0 00 f0 00 08 42 41 02 c8 "
-    "00 c8 00 14 00 14 00 e0 ff 00 e2 a2 ";;
+    "07 03 00 01 00 00 01 41 08 0c 01 ff 00 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 0a 00 14 00 1e 00 28 00 00 0c 01 00 ff 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 4d 78 00 78 00 28 00 28 00 0c 01 ff 00 ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 11 3c 00 3c 00 b4 00 3c 00 78 00 aa 00 0c 01 00 ff ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 96 00 14 00 3c 00 28 00 0c 0c 03 00 ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 10 0a 00 0a 00 c8 00 64 00 0c 03 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 d0 14 00 c8 00 00 00 08 00 00 00 07 00 00 00 00 00 4b 49 4e 20 6f 70 73 0c 01 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 40 00 00 00 00 78 00 78 00 0c 01 42 41 42 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 00 00 00 00 f0 00 f0 00 00 41 0c 01 ff ff 00 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 c8 00 c8 00 14 00 14 00 00 00 1e fb";
 
 static const char k_scene_hex[] =
-    "05 03 00 01 00 00 01 41 08 02 0a 00 14 00 1e 00 "
-    "28 00 00 f8 04 78 00 78 00 28 00 e0 07 08 3c 00 "
-    "3c 00 b4 00 3c 00 78 00 aa 00 1f f8 03 96 00 14 "
-    "00 3c 00 28 00 ff 07 0c 05 0a 00 0a 00 c8 00 64 "
-    "00 01 1f 00 cc 14 00 c8 00 00 01 ff ff 00 00 00 "
-    "ff 07 4b 49 4e 20 6f 70 73 0b 78 00 78 00 3c 00 "
-    "00 20 00 10 80 01 07 40 00 00 00 00 78 00 78 00 "
-    "02 00 00 00 00 f0 00 f0 00 08 42 41 02 c8 00 c8 "
-    "00 14 00 14 00 e0 ff 00 78 b5 ";;
+    "07 03 00 01 00 00 01 41 08 0c 01 ff 00 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 0a 00 14 00 1e 00 28 00 00 0c 01 00 ff 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 4d 78 00 78 00 28 00 28 00 0c 01 ff 00 ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 11 3c 00 3c 00 b4 00 3c 00 78 00 aa 00 0c 01 00 ff ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 96 00 14 00 3c 00 28 00 0c 0c 03 00 ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 10 0a 00 0a 00 c8 00 64 00 0c 03 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 d0 14 00 c8 00 00 00 08 00 00 00 07 00 00 00 00 00 4b 49 4e 20 6f 70 73 12 78 00 78 00 3c 00 00 20 00 10 80 01 07 0c 01 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 40 00 00 00 00 78 00 78 00 0c 01 42 41 42 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 00 00 00 00 f0 00 f0 00 00 41 0c 01 ff ff 00 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 c8 00 c8 00 14 00 14 00 00 00 f1 b5";
 
 /* Known-answer flagged frames. The length byte after 0xC7 is the generated
- * GFX_OP_POINT_RGBA_EXT_LENGTH (8); the CRC covers it. A flagged frame's CRC
+ * GFX_OP_POINT_EXT_LENGTH (8); the CRC covers it. A flagged frame's CRC
  * also covers the 6-byte header (KDP_CRC_OFFSET): the flag picks the walk, so
  * leaving it outside would let one flipped bit re-parse a CRC-valid frame. */
 static const char k_flagged_ext_hex[] =
-    "05 07 00 01 01 00 01 41 08 c7 08 0a 00 14 00 ff "
-    "00 00 80 00 ed 1e ";;
+    "07 07 00 01 01 00 01 41 08 d2 04 0a 00 14 00 00 0d 55";
 static const char k_unknown_skip_hex[] =
-    "05 08 00 01 01 00 c7 08 0a 00 14 00 ff 00 00 80 "
-    "fe 03 de ad be 02 1e 00 1e 00 14 00 1e 00 f8 07 "
-    "00 fc ec ";;
+    "07 08 00 01 01 00 d2 04 0a 00 14 00 fe 03 de ad be 01 1e 00 00 31 5b";
 static const char k_bad_length_hex[] =
-    "05 09 00 01 01 00 01 41 08 c7 07 0a 00 14 00 ff "
-    "00 00 80 00 32 77 ";;
+    "07 09 00 01 01 00 01 41 08 d2 03 0a 00 14 00 00 d5 d2";
 static const char k_unvalidatable_hex[] =
-    "05 0a 00 01 01 00 cc 01 00 00 94 71 ";;
+    "07 0a 00 01 01 00 d3 01 00 00 a1 d8";
 
 static size_t parse_hex(const char *text, uint8_t *out, size_t cap) {
   size_t n = 0U;
@@ -210,14 +193,14 @@ static void test_flagged_frame(void) {
   seen_ops seen;
   kdp_frame_writer w;
   uint8_t clear_payload[GFX_OP_CLEAR_PAYLOAD];
-  uint8_t point_payload[GFX_OP_POINT_RGBA_PAYLOAD];
+  uint8_t point_payload[GFX_OP_POINT_PAYLOAD];
 
-  CHECK(GFX_OP_POINT_RGBA_EXT_LENGTH == GFX_OP_POINT_RGBA_PAYLOAD,
+  CHECK(GFX_OP_POINT_EXT_LENGTH == GFX_OP_POINT_PAYLOAD,
         "the generated extension length is the table's payload byte count");
-  CHECK(GFX_OP_POINT_RGBA_EXT_LENGTH == 8U,
-        "the pinned extension length is 8 bytes");
+  CHECK(GFX_OP_POINT_EXT_LENGTH == 4U,
+        "the pinned extension length is 4 bytes");
   CHECK(GFX_OP_INPUT_DESC_EXT_LENGTH == 5U &&
-        GFX_OP_TEXT_RUN_EXT_LENGTH(3U) == 16U,
+        GFX_OP_TEXT_EXT_LENGTH(3U) == 19U,
         "the generator derives fixed and blob extension lengths from the table");
 
   memset(&seen, 0, sizeof(seen));
@@ -231,8 +214,8 @@ static void test_flagged_frame(void) {
   CHECK(seen.opcodes[0] == (uint8_t)GFX_OP_CLEAR &&
         seen.lengths[0] == GFX_OP_CLEAR_PAYLOAD,
         "the core op keeps its fixed payload");
-  CHECK(seen.opcodes[1] == (uint8_t)GFX_OP_POINT_RGBA &&
-        seen.lengths[1] == GFX_OP_POINT_RGBA_EXT_LENGTH,
+  CHECK(seen.opcodes[1] == (uint8_t)GFX_OP_POINT &&
+        seen.lengths[1] == GFX_OP_POINT_EXT_LENGTH,
         "the extension callback sees payload bytes without the length byte");
   CHECK(strcmp(kdp_frame_flag_blind(frame, len),
                "KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME") == 0,
@@ -245,16 +228,12 @@ static void test_flagged_frame(void) {
         "a flagged frame begins");
   clear_payload[0] = 0x41U;
   clear_payload[1] = 0x08U;
-  put_u16(point_payload + GFX_OP_POINT_RGBA_X_OFF, 10U);
-  put_u16(point_payload + GFX_OP_POINT_RGBA_Y_OFF, 20U);
-  point_payload[GFX_OP_POINT_RGBA_R_OFF] = 0xFFU;
-  point_payload[GFX_OP_POINT_RGBA_G_OFF] = 0x00U;
-  point_payload[GFX_OP_POINT_RGBA_B_OFF] = 0x00U;
-  point_payload[GFX_OP_POINT_RGBA_A_OFF] = 0x80U;
+  put_u16(point_payload + GFX_OP_POINT_X_OFF, 10U);
+  put_u16(point_payload + GFX_OP_POINT_Y_OFF, 20U);
   CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_CLEAR, clear_payload,
                          sizeof(clear_payload)) == KDP_FRAME_OK,
         "the core op is appended");
-  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_POINT_RGBA, point_payload,
+  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_POINT, point_payload,
                          sizeof(point_payload)) == KDP_FRAME_OK,
         "the extension op is appended without a caller-written length");
   CHECK(kdp_frame_end(&w) == KDP_FRAME_OK, "the flagged frame closes");
@@ -303,7 +282,7 @@ static void test_refusals(void) {
    *
    * A MINIMUM frame is 9 bytes: header + END_FRAME + CRC. */
   expect_named_refusal("fewer bytes than a frame is refused",
-                       "05 07 00 01 00 00 00 00",
+                       "06 07 00 01 00 00 00 00",
                        KDP_FRAME_TOO_SHORT, "KDP_FRAME_TOO_SHORT",
                        "KDP_FRAME_TOO_SHORT");
   expect_named_refusal("a version that is not the wire version is refused",
@@ -315,46 +294,46 @@ static void test_refusals(void) {
                        KDP_FRAME_BAD_VERSION, "KDP_FRAME_BAD_VERSION",
                        "KDP_FRAME_BAD_VERSION");
   expect_named_refusal("a flag bit outside bit 0 is refused",
-                       "05 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "07 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
                        "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
   expect_named_refusal("a nonzero reserved byte is refused",
-                       "05 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "07 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
                        "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
   expect_named_refusal("a frame declaring a chunk split is refused",
-                       "05 07 00 02 00 00 00 00 00",
+                       "07 07 00 02 00 00 00 00 00",
                        KDP_FRAME_CHUNKED_UNSUPPORTED,
                        "KDP_FRAME_CHUNKED_UNSUPPORTED",
                        "KDP_FRAME_CHUNKED_UNSUPPORTED");
   expect_named_refusal("a nonzero chunk index is refused",
-                       "05 07 01 02 00 00 00 00 00",
+                       "07 07 01 02 00 00 00 00 00",
                        KDP_FRAME_CHUNKED_UNSUPPORTED,
                        "KDP_FRAME_CHUNKED_UNSUPPORTED",
                        "KDP_FRAME_CHUNKED_UNSUPPORTED");
   expect_named_refusal("bytes after END_FRAME are refused",
-                       "05 07 00 01 00 00 00 00 00 41",
+                       "07 07 00 01 00 00 00 00 00 41",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_END_FRAME_NOT_LAST");
   /* 0xFE is an unallocated extension, NOT one of v5's seven reserved retired
    * ids (which have their own named status in retired-opcode-refusal). */
   expect_named_refusal(
       "a flagged extension with no length byte is refused",
-      "05 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,
+      "07 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,
       "KDP_FRAME_MALFORMED", "KDP_EXT_MISSING_LENGTH");
   expect_named_refusal("an unknown extension longer than the frame is refused",
-                       "05 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
+                       "07 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_EXT_TRUNCATED");
   expect_named_refusal("an unallocated core opcode is refused",
-                       "05 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
+                       "07 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_CORE_OPCODE");
   expect_named_refusal("a payload that runs past the frame is refused",
                        /* gradient_linear 0x09 is the surviving core op with text's old 7-byte
        * fixed payload, so the same truncated tail still proves the walk refuses
        * a payload that runs past the frame instead of reading the CRC as ink. */
-      "05 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
+      "07 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_TRUNCATED_PAYLOAD");
   expect_named_refusal("a frame without END_FRAME is refused",
-                       "05 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
+                       "07 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_MISSING_END_FRAME");
 }
 
@@ -372,15 +351,15 @@ static void test_ext_too_long(void) {
         "a flagged frame begins");
   /* text_run's fixed part is 13 bytes and its length field is byte 12, so a
    * WELL-FORMED 245-byte payload says 232 there and a 256-byte one says 243 -
-   * both derived from GFX_OP_TEXT_RUN_PAYLOAD, never typed as a constant. */
-  payload[GFX_OP_TEXT_RUN_N_OFF] =
-      (uint8_t)(245u - GFX_OP_TEXT_RUN_PAYLOAD);
-  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_TEXT_RUN, payload, 245u) ==
+   * both derived from GFX_OP_TEXT_PAYLOAD, never typed as a constant. */
+  payload[GFX_OP_TEXT_N_OFF] =
+      (uint8_t)(245u - GFX_OP_TEXT_PAYLOAD);
+  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_TEXT, payload, 245u) ==
             KDP_FRAME_OK,
         "an extension payload of 245 bytes still fits the u8 length");
-  payload[GFX_OP_TEXT_RUN_N_OFF] =
-      (uint8_t)(256u - GFX_OP_TEXT_RUN_PAYLOAD);
-  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_TEXT_RUN, payload, 256u) ==
+  payload[GFX_OP_TEXT_N_OFF] =
+      (uint8_t)(256u - GFX_OP_TEXT_PAYLOAD);
+  CHECK(kdp_frame_append(&w, (uint8_t)GFX_OP_TEXT, payload, 256u) ==
             KDP_FRAME_EXT_TOO_LONG,
         "a 256-byte extension payload is refused as too long for the u8");
   CHECK(kdp_frame_set_chunk(&w, 1u, 2u) == KDP_FRAME_CHUNKED_UNSUPPORTED,
@@ -458,8 +437,8 @@ static void test_unknown_skip(void) {
   CHECK(result.ext_ops == 2 && result.ext_validated == 1 &&
         result.ops_seen == 3 && result.ops_handed == 2,
         "the known extension is validated and both known ops still run");
-  CHECK(seen.opcodes[0] == (uint8_t)GFX_OP_POINT_RGBA &&
-        seen.opcodes[1] == (uint8_t)GFX_OP_FILL_RECT,
+  CHECK(seen.opcodes[0] == (uint8_t)GFX_OP_POINT &&
+        seen.opcodes[1] == (uint8_t)GFX_OP_CLEAR,
         "skipping the unknown op keeps the rest of the frame in step");
 }
 
@@ -770,15 +749,30 @@ static void test_state_record(void) {
 int main(void) {
   test_crc();
   check_committed_vector("the portable core vector decodes unchanged",
-                         k_core_hex, 11);
+                         k_core_hex, 20);
   check_committed_vector("the full core vector decodes unchanged",
-                         k_scene_hex, 12);
+                         k_scene_hex, 21);
   test_flagged_frame();
   test_refusals();
   test_ext_too_long();
   test_bad_crc();
   test_unknown_skip();
   test_state_record();
+  /* 0xFF is the wasm-only log_i32 sentinel: neither append path may put it
+   * on the wire, even the "unknown extension" escape hatch. */
+  {
+    kdp_frame_writer w;
+    uint8_t frame[CAP];
+    CHECK(kdp_frame_begin(&w, frame, sizeof(frame), 0x31U,
+                          KDP_FLAG_EXTENSIONS) == KDP_FRAME_OK,
+          "the log_i32 writer frame opens");
+    CHECK(kdp_frame_append(&w, (uint8_t)KDP_OP_LOG_I32, NULL, 0U) ==
+              KDP_FRAME_BAD_ARG &&
+          kdp_frame_append_unknown_ext(&w, (uint8_t)KDP_OP_LOG_I32, NULL, 0U) ==
+              KDP_FRAME_BAD_ARG,
+        "log_i32 is refused by both append paths, not downgraded to unknown");
+    CHECK(w.ops == 0, "the refused sentinel commits nothing");
+  }
   if (failures != 0) {
     printf("FAILURES: %d (gate frame-dialect)\n", failures);
     return 1;

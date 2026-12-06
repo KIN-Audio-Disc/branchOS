@@ -376,6 +376,84 @@ noctilio_err_t noctilio_spectro_get_stats(noctilio_spectro_stats_t *out);
 /** Human-readable name of the configured window, for diagnostics. */
 const char *noctilio_spectro_window_name(void);
 
+/* ── Configuration validation (cross-target contract) ───────────────────
+ *
+ * init/footprint refuse an invalid config with NOCTILIO_ERR_PARAM (their
+ * historic contract). A consumer that needs to NAME the refusal calls the
+ * validators below: they return the same ERR_PARAM but fill `refusal` with
+ * a stable enum, and noctilio_spectro_refusal_name() renders it as text.
+ * The engine is the only place that defines which rates, windows, band
+ * maps and dt estimates are legal; hosts must not guess.
+ */
+typedef enum {
+    NOCTILIO_SPECTRO_REFUSAL_OK = 0,
+    NOCTILIO_SPECTRO_REFUSAL_NULL,     /* NULL config or diagnostics */
+    NOCTILIO_SPECTRO_REFUSAL_RATE,     /* rate outside [8000, 192000] Hz */
+    NOCTILIO_SPECTRO_REFUSAL_FFT,      /* fft not a power of two in [32,8192] */
+    NOCTILIO_SPECTRO_REFUSAL_LEVELS,   /* level count / finest transform */
+    NOCTILIO_SPECTRO_REFUSAL_HOP,      /* hop zero or vanishes at a level */
+    NOCTILIO_SPECTRO_REFUSAL_WINDOW,   /* window outside the enum domain */
+    NOCTILIO_SPECTRO_REFUSAL_DB,       /* dB floor >= ceiling, non-finite */
+    NOCTILIO_SPECTRO_REFUSAL_NYQUIST,  /* bin map finer than 1 Hz (fft > rate) */
+    NOCTILIO_SPECTRO_REFUSAL_DT,       /* hop/rate <= 0, > 1 s or non-finite */
+    NOCTILIO_SPECTRO_REFUSAL_BANDS,    /* band count outside 1..bins */
+    NOCTILIO_SPECTRO_REFUSAL_TILES     /* neither max_tiles nor history bound */
+} noctilio_spectro_refusal_t;
+
+typedef struct {
+    noctilio_spectro_refusal_t refusal; /* named reason (OK on success) */
+    float   bin_hz;      /* finest level: sample_rate / fft_size */
+    float   nyquist_hz;  /* sample_rate / 2 */
+    float   dt_s;        /* finest level: hop / sample_rate */
+    uint32_t bins;       /* finest level: fft_size/2 + 1 */
+    uint8_t  level;      /* level passed to validate_band_map, else 0 */
+} noctilio_spectro_diagnostics_t;
+
+/** Validate a spectro config and report named derived geometry. */
+noctilio_err_t noctilio_spectro_validate_config(
+    const noctilio_spectro_config_t *cfg,
+    noctilio_spectro_diagnostics_t *out);
+
+/** Validate a consumer band request: fmax must be within Nyquist and the
+ *  band count within 1..bins of the requested level. */
+noctilio_err_t noctilio_spectro_validate_band_map(
+    const noctilio_spectro_config_t *cfg,
+    uint8_t level, uint32_t band_count, float fmax_hz,
+    noctilio_spectro_diagnostics_t *out);
+
+/** Stable lowercase name of a refusal, e.g. "nyquist". Never NULL. */
+const char *noctilio_spectro_refusal_name(noctilio_spectro_refusal_t refusal);
+
+/* ── Engine-owned colour mapping ────────────────────────────────────────
+ *
+ * A u8 tile value is NOT a colour. Colour belongs to the engine so web,
+ * Swift and firmware cannot restate dB stops or a LUT. Both ramps below
+ * are the exact 256-entry RGBA8 ramps formerly built in the Swift app's
+ * Colormap: six/seven float stops, linear per channel, rounded to the
+ * nearest byte (ties away from zero), alpha 255. The vectors in
+ * tests/fixtures/spectro-golden/ pin the resulting bytes.
+ */
+#define NOCTILIO_SPECTRO_LUT_SIZE 256u
+
+typedef enum {
+    NOCTILIO_SPECTRO_RAMP_VIRIDIS = 0,
+    NOCTILIO_SPECTRO_RAMP_INFERNO = 1,
+} noctilio_spectro_ramp_t;
+
+/** Fill out_rgba with NOCTILIO_SPECTRO_LUT_SIZE*4 bytes (R,G,B,A). */
+noctilio_err_t noctilio_spectro_rgba_lut(noctilio_spectro_ramp_t ramp,
+                                         uint8_t *out_rgba);
+
+/** Map `count` u8 tile values to `count*4` RGBA bytes. No allocation,
+ *  no float at the I/O boundary: input and output are both u8. */
+noctilio_err_t noctilio_spectro_tile_rgba(const uint8_t *values,
+                                          uint8_t *out_rgba,
+                                          uint32_t count,
+                                          noctilio_spectro_ramp_t ramp);
+
+/** Stable lowercase name of a ramp, e.g. "viridis". Never NULL. */
+const char *noctilio_spectro_ramp_name(noctilio_spectro_ramp_t ramp);
+
 #ifdef __cplusplus
 }
 #endif

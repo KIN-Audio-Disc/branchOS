@@ -110,27 +110,27 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="2513e9e68142f214e31b5812b0a05712792f5462",
-        tag=None,
+        commit="b0a703c8eefb524ec97f487621e3031c8cdc5b58",
+        tag="v0.34.3",
         vendored="third_party/leafos",
         tag_note=(
-            "Untagged committed tree past v0.29.0: the 26-door guest, the AS "
-            "router with no kestrel hop, and nav_input/nav_radius records on "
-            "the KDP v5 surface. This is the tree that consumes the kin-engines "
-            "pin below without expecting a kestrel submodule."
+            "Release v0.34.3: the AS guest and C core on KDP wire v7, with "
+            "native MSDF text, the text_shadow state op and every shipped door "
+            "declared at its true arity as an LK_WASM_EXPORT. The guest artefact "
+            "and host contract are pinned beside the core artefacts in the tag."
         ),
     ),
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="c068f086c4b2416a2cf8bf542d0e6a05094d065e",
+        commit="d2ac07a88266dd171586f222a031a02bb4704be5",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "Untagged identity commit adding stroke_style (0xCE) as a fixed "
-            "three-byte pen state with per-stroke blend and scoped cap/join. "
-            "The generated v5 mirror agrees with ops.json, and the arachnid "
-            "log core and no-kestrel tree from the previous pin remain."
+            "Untagged v7 wire authority on main: one 16-byte MSDF text run, "
+            "the 12-byte text_shadow state op, the 24-byte MSDF resource and "
+            "native caps/gradients. The generated mirrors agree with ops.json; "
+            "the 16 px glyph-stroke domain from 6f0e398 is retained."
         ),
     ),
     Pin(

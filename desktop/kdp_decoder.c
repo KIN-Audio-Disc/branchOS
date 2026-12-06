@@ -86,12 +86,10 @@ const char *kdp_decode_op_name(uint8_t opcode) {
         return "END_FRAME";
     case KDP_OP_CLEAR:
         return "CLEAR";
-    case KDP_OP_FILL_RECT:
+    case KDP_OP_STYLE:
+        return "STYLE";
+    case KDP_OP_RECT:
         return "RECT";
-    case KDP_OP_ROUND_RECT:
-        return "RECT_ROUND";
-    case KDP_OP_CIRCLE:
-        return "CIRCLE";
     case KDP_OP_LINE:
         return "LINE";
     case KDP_OP_TRIANGLE:
@@ -100,16 +98,30 @@ const char *kdp_decode_op_name(uint8_t opcode) {
         return "GRADIENT_LINEAR";
     case KDP_OP_GRADIENT_RADIAL:
         return "GRADIENT_RADIAL";
+    case KDP_OP_CD_DISC:
+        return "CD_DISC";
     case KDP_OP_CLIP:
         return "CLIP";
     case KDP_OP_CLIP_RESET:
         return "CLIP_RESET";
-    case KDP_OP_BLEND_MODE:
-        return "BLEND_MODE";
     case KDP_OP_TRANSFORM:
         return "TRANSFORM";
     case KDP_OP_TRANSFORM_RESET:
         return "TRANSFORM_RESET";
+    case KDP_OP_PUSH:
+        return "PUSH";
+    case KDP_OP_POP:
+        return "POP";
+    case KDP_OP_RING:
+        return "RING";
+    case KDP_OP_ARC:
+        return "ARC";
+    case KDP_OP_ELLIPSE:
+        return "ELLIPSE";
+    case KDP_OP_POLYGON:
+        return "POLYGON";
+    case KDP_OP_CURVE:
+        return "CURVE";
     case KDP_OP_RES_DECLARE:
         return "RES_DECLARE";
     case KDP_OP_RES_CHUNK:
@@ -120,10 +132,24 @@ const char *kdp_decode_op_name(uint8_t opcode) {
         return "RES_EVICT";
     case KDP_OP_FONT_FACE:
         return "FONT_FACE";
+    case KDP_OP_INPUT_DESC:
+        return "INPUT_DESC";
+    case KDP_OP_INPUT_STATE:
+        return "INPUT_STATE";
+    case KDP_OP_TEXT:
+        return "TEXT";
+    case KDP_OP_TEXT_SHADOW:
+        return "TEXT_SHADOW";
+    case KDP_OP_POINT:
+        return "POINT";
+    case KDP_OP_COVERAGE_BLIT:
+        return "COVERAGE_BLIT";
     case KDP_OP_IMAGE:
         return "IMAGE";
-    case KDP_OP_TEXT_RUN:
-        return "TEXT_RUN";
+    case KDP_OP_STATE_CORE:
+        return "STATE_CORE";
+    case KDP_OP_STATE_HOST:
+        return "STATE_HOST";
     default:
         break;
     }
@@ -153,55 +179,77 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_cmd_t *cmd) {
 
     switch (cmd->opcode) {
     case KDP_OP_END_FRAME:
-        cmd->crc16 = rd_u16(p);
+        cmd->crc16 = rd_u16(p + KDP_OP_END_FRAME_CRC16_OFF);
         break;
     case KDP_OP_CLEAR:
-        cmd->colour = rd_u16(p);
+        cmd->colour = rd_u16(p + KDP_OP_CLEAR_COLOUR_OFF);
         break;
-    case KDP_OP_FILL_RECT:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->w = rd_u16(p + 4);
-        cmd->h = rd_u16(p + 6);
-        cmd->colour = rd_u16(p + 8);
+    case KDP_OP_STYLE:
+        /* The v7 ink authority. Every byte below is a generated offset: no
+         * colour is read from a geometry op. */
+        cmd->style.mask = p[KDP_OP_STYLE_MASK_OFF];
+        cmd->style.fill_r = p[KDP_OP_STYLE_FILL_R_OFF];
+        cmd->style.fill_g = p[KDP_OP_STYLE_FILL_G_OFF];
+        cmd->style.fill_b = p[KDP_OP_STYLE_FILL_B_OFF];
+        cmd->style.fill_a = p[KDP_OP_STYLE_FILL_A_OFF];
+        cmd->style.stroke_r = p[KDP_OP_STYLE_STROKE_R_OFF];
+        cmd->style.stroke_g = p[KDP_OP_STYLE_STROKE_G_OFF];
+        cmd->style.stroke_b = p[KDP_OP_STYLE_STROKE_B_OFF];
+        cmd->style.stroke_a = p[KDP_OP_STYLE_STROKE_A_OFF];
+        cmd->style.text_r = p[KDP_OP_STYLE_TEXT_R_OFF];
+        cmd->style.text_g = p[KDP_OP_STYLE_TEXT_G_OFF];
+        cmd->style.text_b = p[KDP_OP_STYLE_TEXT_B_OFF];
+        cmd->style.text_a = p[KDP_OP_STYLE_TEXT_A_OFF];
+        cmd->style.stroke_weight = p[KDP_OP_STYLE_STROKE_WEIGHT_OFF];
+        cmd->style.text_stroke_weight = p[KDP_OP_STYLE_TEXT_STROKE_WEIGHT_OFF];
+        cmd->style.cap = p[KDP_OP_STYLE_CAP_OFF];
+        cmd->style.join = p[KDP_OP_STYLE_JOIN_OFF];
+        cmd->style.blend = p[KDP_OP_STYLE_BLEND_OFF];
         break;
-    case KDP_OP_ROUND_RECT:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->w = rd_u16(p + 4);
-        cmd->h = rd_u16(p + 6);
-        cmd->colour = rd_u16(p + 8);
-        cmd->radius = p[10];
+    case KDP_OP_RECT:
+        /* Unified rect: geometry only, radius included. */
+        cmd->x0 = rd_i16(p + KDP_OP_RECT_X_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_RECT_Y_OFF);
+        cmd->w = rd_u16(p + KDP_OP_RECT_W_OFF);
+        cmd->h = rd_u16(p + KDP_OP_RECT_H_OFF);
+        cmd->radius = p[KDP_OP_RECT_RADIUS_OFF];
         break;
-    case KDP_OP_CIRCLE:
-        cmd->cx = rd_i16(p);
-        cmd->cy = rd_i16(p + 2);
-        cmd->r = rd_u16(p + 4);
-        cmd->colour = rd_u16(p + 6);
+    case KDP_OP_ELLIPSE:
+        cmd->cx = rd_i16(p + KDP_OP_ELLIPSE_CX_OFF);
+        cmd->cy = rd_i16(p + KDP_OP_ELLIPSE_CY_OFF);
+        cmd->rx = rd_u16(p + KDP_OP_ELLIPSE_RX_OFF);
+        cmd->ry = rd_u16(p + KDP_OP_ELLIPSE_RY_OFF);
         break;
     case KDP_OP_LINE:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->x1 = rd_i16(p + 4);
-        cmd->y1 = rd_i16(p + 6);
-        cmd->width = p[8];
-        cmd->colour = rd_u16(p + 9);
+        cmd->x0 = rd_i16(p + KDP_OP_LINE_X0_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_LINE_Y0_OFF);
+        cmd->x1 = rd_i16(p + KDP_OP_LINE_X1_OFF);
+        cmd->y1 = rd_i16(p + KDP_OP_LINE_Y1_OFF);
         break;
-    case KDP_OP_TEXT_RUN:
-        /* Every offset below is the generated KDP_OP_TEXT_RUN_<FIELD>_OFF:
-         * no field position is typed here. */
-        cmd->x0 = rd_i16(p + KDP_OP_TEXT_RUN_X_OFF);
-        cmd->y0 = rd_i16(p + KDP_OP_TEXT_RUN_Y_OFF);
-        cmd->font = p[KDP_OP_TEXT_RUN_FONT_OFF];
-        cmd->size = p[KDP_OP_TEXT_RUN_SIZE_OFF];
-        cmd->colour = rd_u16(p + KDP_OP_TEXT_RUN_COLOUR_OFF);
-        cmd->text_angle_bam16 = rd_i16(p + KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF);
-        cmd->align = p[KDP_OP_TEXT_RUN_ALIGN_OFF];
-        cmd->slot = p[KDP_OP_TEXT_RUN_SLOT_OFF];
-        cmd->data_len = p[KDP_OP_TEXT_RUN_N_OFF];
-        cmd->data = (cmd->data_len > 0U)
-                        ? (p + KDP_OP_TEXT_RUN_N_OFF + 1U)
-                        : NULL;
+    case KDP_OP_TEXT:
+        /* Every offset below is the generated KDP_OP_TEXT_<FIELD>_OFF; the
+         * utf8 blob begins after the generated fixed payload. */
+        cmd->x0 = rd_i16(p + KDP_OP_TEXT_X_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_TEXT_Y_OFF);
+        cmd->text_angle_bam16 = rd_u16(p + KDP_OP_TEXT_ANGLE_BAM16_OFF);
+        cmd->em_q8 = rd_u16(p + KDP_OP_TEXT_EM_Q8_OFF);
+        cmd->font = p[KDP_OP_TEXT_FONT_OFF];
+        cmd->align = p[KDP_OP_TEXT_ALIGN_OFF];
+        cmd->data_len = p[KDP_OP_TEXT_N_OFF];
+        cmd->tracking_q8 = rd_i16(p + KDP_OP_TEXT_TRACKING_Q8_OFF);
+        cmd->word_q8 = rd_i16(p + KDP_OP_TEXT_WORD_Q8_OFF);
+        cmd->text_flags = p[KDP_OP_TEXT_FLAGS_OFF];
+        cmd->data = (cmd->data_len > 0U) ? (p + KDP_OP_TEXT_PAYLOAD) : NULL;
+        break;
+    case KDP_OP_TEXT_SHADOW:
+        cmd->shadow.enable = p[KDP_OP_TEXT_SHADOW_ENABLE_OFF];
+        cmd->shadow.colour = p[KDP_OP_TEXT_SHADOW_COLOUR_OFF];
+        cmd->shadow.opacity = p[KDP_OP_TEXT_SHADOW_OPACITY_OFF];
+        cmd->shadow.reserved = p[KDP_OP_TEXT_SHADOW_RESERVED_OFF];
+        cmd->shadow.angle_bam16 = rd_u16(p + KDP_OP_TEXT_SHADOW_ANGLE_BAM16_OFF);
+        cmd->shadow.distance_q8 = rd_i16(p + KDP_OP_TEXT_SHADOW_DISTANCE_Q8_OFF);
+        cmd->shadow.blur_q8 = rd_u16(p + KDP_OP_TEXT_SHADOW_BLUR_Q8_OFF);
+        cmd->shadow.grow_q8 = rd_i16(p + KDP_OP_TEXT_SHADOW_GROW_Q8_OFF);
         break;
     case KDP_OP_IMAGE:
         cmd->res = rd_u16(p + KDP_OP_IMAGE_RES_OFF);
@@ -215,39 +263,35 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_cmd_t *cmd) {
         cmd->alpha = p[KDP_OP_IMAGE_ALPHA_OFF];
         break;
     case KDP_OP_TRIANGLE:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->x1 = rd_i16(p + 4);
-        cmd->y1 = rd_i16(p + 6);
-        cmd->x2 = rd_i16(p + 8);
-        cmd->y2 = rd_i16(p + 10);
-        cmd->colour = rd_u16(p + 12);
+        cmd->x0 = rd_i16(p + KDP_OP_TRIANGLE_X0_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_TRIANGLE_Y0_OFF);
+        cmd->x1 = rd_i16(p + KDP_OP_TRIANGLE_X1_OFF);
+        cmd->y1 = rd_i16(p + KDP_OP_TRIANGLE_Y1_OFF);
+        cmd->x2 = rd_i16(p + KDP_OP_TRIANGLE_X2_OFF);
+        cmd->y2 = rd_i16(p + KDP_OP_TRIANGLE_Y2_OFF);
         break;
     case KDP_OP_GRADIENT_LINEAR:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->x1 = rd_i16(p + 4);
-        cmd->y1 = rd_i16(p + 6);
-        cmd->data_len = p[8]; /* stop count; byte 9 is reserved */
-        decode_stops(cmd, p + 10, cmd->data_len);
+        cmd->x0 = rd_i16(p + KDP_OP_GRADIENT_LINEAR_X0_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_GRADIENT_LINEAR_Y0_OFF);
+        cmd->x1 = rd_i16(p + KDP_OP_GRADIENT_LINEAR_X1_OFF);
+        cmd->y1 = rd_i16(p + KDP_OP_GRADIENT_LINEAR_Y1_OFF);
+        cmd->data_len = p[KDP_OP_GRADIENT_LINEAR_COUNT_OFF];
+        decode_stops(cmd, p + KDP_OP_GRADIENT_LINEAR_PAYLOAD, cmd->data_len);
         break;
     case KDP_OP_GRADIENT_RADIAL:
-        cmd->cx = rd_i16(p);
-        cmd->cy = rd_i16(p + 2);
-        cmd->r = rd_u16(p + 4);
-        cmd->data_len = p[6]; /* stop count; byte 7 is reserved */
-        decode_stops(cmd, p + 8, cmd->data_len);
+        cmd->cx = rd_i16(p + KDP_OP_GRADIENT_RADIAL_CX_OFF);
+        cmd->cy = rd_i16(p + KDP_OP_GRADIENT_RADIAL_CY_OFF);
+        cmd->r = rd_u16(p + KDP_OP_GRADIENT_RADIAL_R_OFF);
+        cmd->data_len = p[KDP_OP_GRADIENT_RADIAL_COUNT_OFF];
+        decode_stops(cmd, p + KDP_OP_GRADIENT_RADIAL_PAYLOAD, cmd->data_len);
         break;
     case KDP_OP_CLIP:
-        cmd->x0 = rd_i16(p);
-        cmd->y0 = rd_i16(p + 2);
-        cmd->w = rd_u16(p + 4);
-        cmd->h = rd_u16(p + 6);
+        cmd->x0 = rd_i16(p + KDP_OP_CLIP_X_OFF);
+        cmd->y0 = rd_i16(p + KDP_OP_CLIP_Y_OFF);
+        cmd->w = rd_u16(p + KDP_OP_CLIP_W_OFF);
+        cmd->h = rd_u16(p + KDP_OP_CLIP_H_OFF);
         break;
     case KDP_OP_CLIP_RESET:
-        break;
-    case KDP_OP_BLEND_MODE:
-        cmd->blend_mode = p[0];
         break;
     case KDP_OP_TRANSFORM:
         for (int i = 0; i < 9; i++) {
@@ -258,34 +302,34 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_cmd_t *cmd) {
     case KDP_OP_TRANSFORM_RESET:
         break;
     case KDP_OP_RES_DECLARE:
-        cmd->res = rd_u16(p);
-        cmd->kind = p[2];
-        cmd->lod = p[3];
-        cmd->w = rd_u16(p + 4);
-        cmd->h = rd_u16(p + 6);
-        cmd->fmt = p[8];
-        cmd->byte_length = rd_u32(p + 9);
+        cmd->res = rd_u16(p + KDP_OP_RES_DECLARE_RES_OFF);
+        cmd->kind = p[KDP_OP_RES_DECLARE_KIND_OFF];
+        cmd->lod = p[KDP_OP_RES_DECLARE_LOD_OFF];
+        cmd->w = rd_u16(p + KDP_OP_RES_DECLARE_W_OFF);
+        cmd->h = rd_u16(p + KDP_OP_RES_DECLARE_H_OFF);
+        cmd->fmt = p[KDP_OP_RES_DECLARE_FMT_OFF];
+        cmd->byte_length = rd_u32(p + KDP_OP_RES_DECLARE_BYTES_OFF);
         break;
     case KDP_OP_RES_CHUNK:
-        cmd->res = rd_u16(p);
-        cmd->offset = rd_u32(p + 2);
-        cmd->data_len = rd_u16(p + 6);
-        cmd->data = (cmd->data_len > 0U) ? (p + 8) : NULL;
+        cmd->res = rd_u16(p + KDP_OP_RES_CHUNK_RES_OFF);
+        cmd->offset = rd_u32(p + KDP_OP_RES_CHUNK_OFFSET_OFF);
+        cmd->data_len = rd_u16(p + KDP_OP_RES_CHUNK_N_OFF);
+        cmd->data = (cmd->data_len > 0U) ? (p + KDP_OP_RES_CHUNK_PAYLOAD) : NULL;
         break;
     case KDP_OP_RES_COMMIT:
-        cmd->res = rd_u16(p);
-        cmd->crc32 = rd_u32(p + 2);
+        cmd->res = rd_u16(p + KDP_OP_RES_COMMIT_RES_OFF);
+        cmd->crc32 = rd_u32(p + KDP_OP_RES_COMMIT_CRC32_OFF);
         break;
     case KDP_OP_RES_EVICT:
-        cmd->res = rd_u16(p);
+        cmd->res = rd_u16(p + KDP_OP_RES_EVICT_RES_OFF);
         break;
     case KDP_OP_FONT_FACE:
-        cmd->font = p[0];
-        cmd->flags = p[1];
-        cmd->weight = rd_u16(p + 2);
-        cmd->fallback = p[4];
-        cmd->data_len = p[5];
-        cmd->data = (cmd->data_len > 0U) ? (p + 6) : NULL;
+        cmd->font = p[KDP_OP_FONT_FACE_FONT_OFF];
+        cmd->flags = p[KDP_OP_FONT_FACE_FLAGS_OFF];
+        cmd->weight = rd_u16(p + KDP_OP_FONT_FACE_WEIGHT_OFF);
+        cmd->fallback = p[KDP_OP_FONT_FACE_FALLBACK_OFF];
+        cmd->data_len = p[KDP_OP_FONT_FACE_N_OFF];
+        cmd->data = (cmd->data_len > 0U) ? (p + KDP_OP_FONT_FACE_PAYLOAD) : NULL;
         break;
     default:
         /* Extension range. The two desktop-pinned rows are FIXED table payloads
@@ -319,8 +363,8 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_cmd_t *cmd) {
 /* Frame walk                                                          */
 /* ------------------------------------------------------------------ */
 
-kdp_decode_result_t kdp_decode_frame(const uint8_t *frame, size_t length,
-                                           kdp_cmd_t *commands, size_t commands_capacity) {
+kdp_decode_result_t kdp_decode_frame(const uint8_t *frame, size_t length, kdp_cmd_t *commands,
+                                     size_t commands_capacity) {
     kdp_decode_result_t result;
     memset(&result, 0, sizeof(result));
     result.status = KDP_DECODE_NO_END_FRAME;
@@ -349,7 +393,7 @@ kdp_decode_result_t kdp_decode_frame(const uint8_t *frame, size_t length,
             return result;
         }
         if (!kdp_decode_op_payload_length(opcode, frame + off + 1U, length - off - 1U,
-                                      KDP_FRAME_FLAGS_CLEAR, &payload_bytes)) {
+                                          KDP_FRAME_FLAGS_CLEAR, &payload_bytes)) {
             result.status = KDP_DECODE_UNKNOWN_OP;
             return result;
         }
@@ -371,17 +415,17 @@ kdp_decode_result_t kdp_decode_frame(const uint8_t *frame, size_t length,
         off += consumed;
     }
 
-    if (!ended || end_frame_offset + 3U != length) {
+    const size_t end_frame_bytes = 1U + (size_t)KDP_OP_END_FRAME_PAYLOAD;
+    if (!ended || end_frame_offset + end_frame_bytes != length) {
         /* No trailing END_FRAME, or bytes after the last END_FRAME. */
-        result.status = end_frame_offset + 3U == length ? KDP_DECODE_NO_END_FRAME
-                                                        : KDP_DECODE_TRAILING_BYTES;
+        result.status = end_frame_offset + end_frame_bytes == length ? KDP_DECODE_NO_END_FRAME
+                                                                     : KDP_DECODE_TRAILING_BYTES;
         return result;
     }
 
     result.end_frame_offset = end_frame_offset;
     result.frame_bytes = length;
-    result.crc_wire = (uint16_t)(frame[end_frame_offset + 1U] |
-                                 ((uint16_t)frame[end_frame_offset + 2U] << 8));
+    result.crc_wire = rd_u16(frame + end_frame_offset + 1U);
     /* The final END_FRAME's CRC covers the entire prefix payload. */
     result.crc_computed = kdp_decode_crc16(frame, end_frame_offset);
     if (result.crc_wire != result.crc_computed) {

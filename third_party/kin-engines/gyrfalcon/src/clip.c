@@ -5,20 +5,22 @@
 /* Clip stack: the pushed rect is the intersection of `r`, the canvas box and
  * the innermost rect (or the canvas box alone at depth 0).
  *
- * DEFECT FIXED (audit §5.3): at capacity the old body overwrote
- * clip[LK_COLOR_CLIP_MAX - 1] while leaving `clip_depth` at the maximum, so a
- * balanced pair of pushes could never restore the depth it started from
- * (9 push / 9 pop left 0 where 1 belonged) and the innermost rect silently
- * became someone else's. Now `clip_depth` always counts the true depth and a
- * push past capacity stores nothing — an over-deep push is therefore a no-op
- * that never corrupts a stored rect, and every balanced pop sequence restores
- * the exact rect of each level <= LK_COLOR_CLIP_MAX. */
-void c_clip_push(lk_ccanvas *c, lk_rect r) {
+ * CAPACITY RULE (v7 audit): the old body overwrote clip[LK_COLOR_CLIP_MAX - 1]
+ * while letting `clip_depth` exceed the array, so the clip test indexed past
+ * the stored rects. A push at capacity is now REFUSED (returns 0, no depth
+ * change) and the executor names it; a successful push always stores at a
+ * valid index. */
+int c_clip_push(lk_ccanvas *c, lk_rect r) {
   int64_t bx = 0, by = 0, bw, bh;
   int64_t x0, y0, x1, y1;
   lk_rect out;
   if (c == 0)
-    return;
+    return 1;
+  if (c->clip_depth >= LK_COLOR_CLIP_MAX) {
+    /* Named capacity refusal: never index clip[clip_depth], never ratchet
+     * the depth past the array. The executor counts and names the refusal. */
+    return 0;
+  }
   bw = c->w;
   bh = c->h;
   if (c->clip_depth > 0) {
@@ -55,6 +57,7 @@ void c_clip_push(lk_ccanvas *c, lk_rect r) {
    * above): pushing past the stack size keeps the deepest stored rect and
    * is restored exactly by the matching pop. */
   c->clip_depth++;
+  return 1;
 }
 
 void c_clip_pop(lk_ccanvas *c) {

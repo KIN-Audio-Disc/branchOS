@@ -22,8 +22,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const NOCTILIO =
-  '/Volumes/KIN/FIRMWARE/kin-engines/noctilio';
+const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
+  join(root, 'third_party', 'kin-engines'), 'noctilio');
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
 const HARNESS = join(root, 'tests', 'test_albatross_binding.c');
 const ADAPTER = join(root, 'tests', 'fixtures', 'albatross_binding.c');

@@ -9,7 +9,9 @@
  *
  * Layout conventions (carried from v1 into the current wire):
  *   * little-endian, fixed-width fields; no alignment assumptions
- *   * colours are RGB565; coordinates signed 16-bit, may fall off-canvas
+ *   * CLEAR and gradient stops carry RGB565; draw ink lives in the v7 STYLE
+ *     state op (fill/stroke/text RGBA), never inline on a geometry op
+ *   * coordinates signed 16-bit, may fall off-canvas
  *   * payload lengths are given excluding the opcode byte
  *   * 0xC0-0xFF are EXTENSION ops; with the flag-clear dialect the generated
  *     table supplies their length and an unknown op is refused, with the
@@ -85,15 +87,6 @@ static inline bool kdp_decode_op_payload_length(uint8_t opcode, const uint8_t *p
 }
 /* <<< END GENERATED (tools/gen_kdp_tables.py) */
 
-/* The pin's one drawable text size (ops.json ops.text_run: "`size` keeps
- * `text`'s one drawable value 1; every other size is a counted, named skip").
- * Mirrors src/kdp_encoder.h KDP_TEXT_SIZE_DRAWABLE, which the device producer
- * and the conformance builder put on the wire; the #ifndef lets a TU that
- * includes both headers agree instead of colliding. */
-#ifndef KDP_TEXT_SIZE_DRAWABLE
-#define KDP_TEXT_SIZE_DRAWABLE 1U
-#endif
-
 /*
  * The frame flags this decoder walks with: 0, i.e. the CLOSED flag-clear
  * dialect, where a 0xC0+ op takes its generated table payload bytes and an
@@ -123,76 +116,111 @@ static inline bool kdp_decode_op_payload_length(uint8_t opcode, const uint8_t *p
 /* Extension opcodes pinned for the desktop client (invisible to the length
  * walk; see ambiguity #4 above). Both come from the generated table, so a pin
  * renumber lands here too instead of in a hand-typed literal. */
-#define KDP_EXT_INPUT_DESC KDP_OP_INPUT_DESC   /* u8 encoders, u8 buttons, u8 flags,
-                                                 * u16 encoder_resolution (downlink) */
-#define KDP_EXT_INPUT_STATE KDP_OP_INPUT_STATE /* u8 enc, i16 position, u8 pressed_mask,
-                                                 * u8 last_btn_seq (downlink echo) */
+#define KDP_EXT_INPUT_DESC                                                                         \
+    KDP_OP_INPUT_DESC /* u8 encoders, u8 buttons, u8 flags,                                        \
+                       * u16 encoder_resolution (downlink) */
+#define KDP_EXT_INPUT_STATE                                                                        \
+    KDP_OP_INPUT_STATE /* u8 enc, i16 position, u8 pressed_mask,                                   \
+                        * u8 last_btn_seq (downlink echo) */
 
-/* Blend modes for BLEND_MODE (docs/KDP.md §3.2). */
+/* Style mask bits, named by the pin's LK_STYLE_* domain. These are bit
+ * positions inside STYLE's u8 mask, not opcodes or field offsets. */
+#define KDP_STYLE_FILL_ON 0x01U
+#define KDP_STYLE_STROKE_ON 0x02U
+#define KDP_STYLE_TEXT_STROKE_ON 0x04U
+
+/* The pin's smallest drawable em (GFX_DOMAIN_TEXT_EM_Q8_MIN): one pixel in
+ * true Q8, not the retired text size ordinal. */
+#define KDP_TEXT_EM_Q8_MIN 256U
+
+/* Blend modes for STYLE's `blend` field (docs/KDP.md §3.2). */
 #define KDP_BLEND_SRC 0U
 #define KDP_BLEND_SRC_OVER 1U
 #define KDP_BLEND_SRC_IN 2U
+
+/* The one v7 state record carrying every draw ink. All nine fields are read
+ * from the generated KDP_OP_STYLE_*_OFF macros; none is a geometry field. */
+typedef struct {
+    uint8_t mask;
+    uint8_t fill_r, fill_g, fill_b, fill_a;
+    uint8_t stroke_r, stroke_g, stroke_b, stroke_a;
+    uint8_t text_r, text_g, text_b, text_a;
+    uint8_t stroke_weight, text_stroke_weight, cap, join, blend;
+} kdp_style_t;
+
+/* The pinned 12-byte Sepia shadow record from TEXT_SHADOW (0xD5). `colour`
+ * is a token: 0 fill, 1 stroke, 2 text ink; the text op carries no shadow. */
+typedef struct {
+    uint8_t enable, colour, opacity, reserved;
+    uint16_t angle_bam16;
+    int16_t distance_q8;
+    uint16_t blur_q8;
+    int16_t grow_q8;
+} kdp_text_shadow_t;
 
 /*
  * One decoded command. A small fixed struct covering every core op plus the
  * two desktop-pinned extensions; `data` points into the caller's frame
  * buffer and stays valid until the next decode. Unused fields are zero.
+ * Geometry ops carry geometry only: ink is STYLE state, decoded here and
+ * applied by the stateful client.
  */
 typedef struct {
     uint8_t opcode;
 
     /* geometry (wire values; may be off-canvas) */
-    int16_t x0, y0, x1, y1; /* RECT/RECT_ROUND/IMAGE origin + extent corners,
+    int16_t x0, y0, x1, y1; /* RECT/IMAGE origin + extent corners,
                              * LINE endpoints, TRIANGLE p0,p1, GRADIENT_LINEAR axis */
-    int16_t cx, cy;         /* CIRCLE / GRADIENT_RADIAL centre */
+    int16_t cx, cy;         /* ELLIPSE / GRADIENT_RADIAL centre */
     int16_t x2, y2;         /* TRIANGLE p2 */
-    uint16_t w, h;          /* RECT/RECT_ROUND/IMAGE size */
-    uint16_t r;             /* CIRCLE radius */
-    uint8_t radius;         /* RECT_ROUND corner radius */
-    uint8_t width;          /* LINE width */
-    uint8_t alpha;          /* IMAGE alpha (a BLIT's alpha, same field) */
-    uint8_t font, size;     /* TEXT_RUN font id and size ORDINAL (not pixels) */
-    uint16_t colour;        /* RGB565 */
+    uint16_t w, h;          /* RECT/IMAGE size */
+    uint16_t rx, ry;        /* ELLIPSE radii */
+    uint16_t r;             /* GRADIENT_RADIAL radius */
+    uint8_t radius;         /* RECT corner radius */
+    uint8_t alpha;          /* IMAGE alpha (an image field, not pen ink) */
+    uint8_t font;           /* TEXT / FONT_FACE font id */
+    uint16_t colour;        /* RGB565: CLEAR only; gradient stops have their own */
 
-    /* IMAGE / TEXT_RUN angles. The wire widths differ, so the fields do too:
-     * TEXT_RUN carries i16 angle_bam16 (src/kdp_protocol_table.inc), IMAGE
-     * carries u16 angle. */
-    int16_t text_angle_bam16; /* TEXT_RUN angle (i16, 0 = upright) */
-    uint16_t img_angle_bam16; /* IMAGE angle (u16, 0 = upright, no rotator) */
-    uint8_t img_flags;      /* IMAGE flags (the `flags` field above is FONT_FACE's) */
-    uint8_t dither;         /* IMAGE dither mode */
-    uint8_t align;          /* TEXT_RUN alignment (0 = LEFT) */
-    uint8_t slot;           /* TEXT_RUN palette slot (0xFF = inline RGB565 colour) */
+    /* IMAGE / TEXT angles: TEXT carries u16 BAM16, IMAGE carries u16 angle. */
+    uint16_t text_angle_bam16;    /* TEXT angle (BAM16, 0 = upright) */
+    uint16_t img_angle_bam16;     /* IMAGE angle (0 = upright, no rotator) */
+    uint8_t img_flags;            /* IMAGE flags (the `flags` field below is FONT_FACE's) */
+    uint8_t dither;               /* IMAGE dither mode */
+    uint8_t align;                /* TEXT alignment (0 = LEFT) */
+    uint16_t em_q8;               /* TEXT em in true Q8 (not a size ordinal) */
+    int16_t tracking_q8, word_q8; /* TEXT signed Q8 spacing */
+    uint8_t text_flags;           /* TEXT bit0 trim-left, bit1 no-optical */
 
     /* resources */
-    uint16_t res;           /* BLIT res, RES_DECLARE/CHUNK/COMMIT/EVICT res */
+    uint16_t res;           /* IMAGE res, RES_DECLARE/CHUNK/COMMIT/EVICT res */
     uint8_t kind, lod, fmt; /* RES_DECLARE */
     uint32_t byte_length;   /* RES_DECLARE */
     uint32_t offset;        /* RES_CHUNK */
     uint32_t crc32;         /* RES_COMMIT */
 
     /* fonts */
-    uint8_t flags;          /* FONT_FACE flags */
-    uint16_t weight;        /* FONT_FACE weight */
-    uint8_t fallback;       /* FONT_FACE fallback */
+    uint8_t flags;    /* FONT_FACE flags */
+    uint16_t weight;  /* FONT_FACE weight */
+    uint8_t fallback; /* FONT_FACE fallback */
 
-    /* state */
-    uint8_t blend_mode;     /* BLEND_MODE */
-    int32_t matrix[9];      /* TRANSFORM, row-major 3x3, each 16.16 fixed */
+    /* state decoded from its own ops, applied by kdp_client.c */
+    kdp_style_t style;        /* STYLE (0x0C) */
+    kdp_text_shadow_t shadow; /* TEXT_SHADOW (0xD5) */
+    int32_t matrix[9];        /* TRANSFORM, row-major 3x3, each 16.16 fixed */
 
     /* END_FRAME */
-    uint16_t crc16;         /* wire CRC-16 value carried by END_FRAME */
+    uint16_t crc16; /* wire CRC-16 value carried by END_FRAME */
 
     /* extension payloads (INPUT_DESC / INPUT_STATE) */
-    uint8_t input_encoders;   /* INPUT_DESC */
-    uint8_t input_buttons;    /* INPUT_DESC */
-    uint8_t input_flags;      /* INPUT_DESC */
-    uint16_t input_resolution;/* INPUT_DESC */
-    int16_t input_position;   /* INPUT_STATE */
-    uint8_t input_pressed;    /* INPUT_STATE */
-    uint8_t input_last_seq;   /* INPUT_STATE */
+    uint8_t input_encoders;    /* INPUT_DESC */
+    uint8_t input_buttons;     /* INPUT_DESC */
+    uint8_t input_flags;       /* INPUT_DESC */
+    uint16_t input_resolution; /* INPUT_DESC */
+    int16_t input_position;    /* INPUT_STATE */
+    uint8_t input_pressed;     /* INPUT_STATE */
+    uint8_t input_last_seq;    /* INPUT_STATE */
 
-    /* variable data (TEXT_RUN utf8, RES_CHUNK data, FONT_FACE family, extension
+    /* variable data (TEXT utf8, RES_CHUNK data, FONT_FACE family, extension
      * payload after the length byte) */
     const uint8_t *data;
     size_t data_len;
@@ -204,21 +232,21 @@ typedef struct {
 
 /* Outcome of decoding one complete frame payload. */
 typedef enum {
-    KDP_DECODE_OK = 0,            /* walked cleanly, CRC-16 verified */
-    KDP_DECODE_NO_END_FRAME,      /* ran out of bytes before END_FRAME */
-    KDP_DECODE_TRAILING_BYTES,    /* bytes after END_FRAME */
-    KDP_DECODE_UNKNOWN_OP,        /* unknown core opcode */
-    KDP_DECODE_TRUNCATED_OP,      /* opcode says more payload than remains */
-    KDP_DECODE_TOO_COMPLEX,       /* op budget exceeded; frame dropped whole */
-    KDP_DECODE_CRC_MISMATCH,      /* END_FRAME crc16 != computed crc16 */
+    KDP_DECODE_OK = 0,         /* walked cleanly, CRC-16 verified */
+    KDP_DECODE_NO_END_FRAME,   /* ran out of bytes before END_FRAME */
+    KDP_DECODE_TRAILING_BYTES, /* bytes after END_FRAME */
+    KDP_DECODE_UNKNOWN_OP,     /* unknown core opcode */
+    KDP_DECODE_TRUNCATED_OP,   /* opcode says more payload than remains */
+    KDP_DECODE_TOO_COMPLEX,    /* op budget exceeded; frame dropped whole */
+    KDP_DECODE_CRC_MISMATCH,   /* END_FRAME crc16 != computed crc16 */
 } kdp_decode_status_t;
 
 typedef struct {
     kdp_decode_status_t status;
-    size_t op_count;        /* commands decoded (END_FRAME included) */
-    size_t frame_bytes;     /* payload bytes walked */
-    uint16_t crc_wire;      /* crc16 from the wire */
-    uint16_t crc_computed;  /* crc16 computed over the pre-END_FRAME bytes */
+    size_t op_count;         /* commands decoded (END_FRAME included) */
+    size_t frame_bytes;      /* payload bytes walked */
+    uint16_t crc_wire;       /* crc16 from the wire */
+    uint16_t crc_computed;   /* crc16 computed over the pre-END_FRAME bytes */
     size_t end_frame_offset; /* byte offset of the END_FRAME opcode, or frame length */
 } kdp_decode_result_t;
 
@@ -242,10 +270,10 @@ uint16_t kdp_decode_crc16(const uint8_t *data, size_t length);
  * or with a truncated payload is dropped whole. `commands` may be NULL to
  * dry-run (only the walk is performed).
  */
-kdp_decode_result_t kdp_decode_frame(const uint8_t *frame, size_t length,
-                                           kdp_cmd_t *commands, size_t commands_capacity);
+kdp_decode_result_t kdp_decode_frame(const uint8_t *frame, size_t length, kdp_cmd_t *commands,
+                                     size_t commands_capacity);
 
-/* Canonical op name for diagnostics, e.g. "RECT_ROUND", "EXT_0xC1". */
+/* Canonical op name for diagnostics, e.g. "RECT", "ELLIPSE", "EXT_0xC1". */
 const char *kdp_decode_op_name(uint8_t opcode);
 
 #ifdef __cplusplus

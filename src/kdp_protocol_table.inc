@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * c068f086c4b2416a2cf8bf542d0e6a05094d065e (third_party/PINS.json), and from nothing
+ * d2ac07a88266dd171586f222a031a02bb4704be5 (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: c068f086c4b2 - 45 wire ops.
+ * Pin: d2ac07a88266 - 34 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -64,34 +64,26 @@ typedef enum {
     /* --- core drawing, 0x00-0x3F ------------------------------------------------------------- */
     KDP_OP_END_FRAME = 0x00,      /* u16 crc16 */
     KDP_OP_CLEAR = 0x01,          /* u16 colour */
-    KDP_OP_FILL_RECT = 0x02,      /* i16 x, i16 y, u16 w, u16 h, u16 colour */
-    KDP_OP_ROUND_RECT = 0x03,     /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 radius */
-    KDP_OP_CIRCLE = 0x04,         /* i16 cx, i16 cy, u16 r, u16 colour */
-    KDP_OP_LINE = 0x05,           /* i16 x0, i16 y0, i16 x1, i16 y1, u8 width, u16 colour */
-    KDP_OP_TRIANGLE = 0x08,       /* i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, u16 colour */
+    KDP_OP_STYLE = 0x0C,          /* u8 mask, u8 fill_r, u8 fill_g, u8 fill_b, u8 fill_a, u8 stroke_r, u8 stroke_g, u8 stroke_b, u8 stroke_a, u8 text_r, u8 text_g, u8 text_b, u8 text_a, u8 stroke_weight, u8 text_stroke_weight, u8 cap, u8 join, u8 blend */
+    KDP_OP_RECT = 0x13,           /* i16 x, i16 y, u16 w, u16 h, u8 radius */
+    KDP_OP_LINE = 0x10,           /* i16 x0, i16 y0, i16 x1, i16 y1 */
+    KDP_OP_TRIANGLE = 0x11,       /* i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2 */
     KDP_OP_GRADIENT_LINEAR = 0x09, /* i16 x0, i16 y0, i16 x1, i16 y1, u8 count, u8 reserved, stops stops */
     KDP_OP_GRADIENT_RADIAL = 0x0A, /* i16 cx, i16 cy, u16 r, u8 count, u8 reserved, stops stops */
-    KDP_OP_CD_DISC = 0x0B,        /* i16 cx, i16 cy, u16 radius, u16 phase, u16 light, u8 gain, u8 flags, u8 seed */
+    KDP_OP_CD_DISC = 0x12,        /* i16 cx, i16 cy, u16 radius, u16 phase, u16 light, u8 gain, u8 flags, u8 seed */
 
     /* --- render state, 0x40-0x7F ------------------------------------------------------------- */
     KDP_OP_CLIP = 0x40,           /* i16 x, i16 y, u16 w, u16 h */
     KDP_OP_CLIP_RESET = 0x41,     /* no payload */
-    KDP_OP_BLEND_MODE = 0x42,     /* u8 mode */
     KDP_OP_TRANSFORM = 0x43,      /* blob matrix36 */
     KDP_OP_TRANSFORM_RESET = 0x44, /* no payload */
     KDP_OP_PUSH = 0x45,           /* no payload */
     KDP_OP_POP = 0x46,            /* no payload */
-    KDP_OP_FILL = 0x47,           /* u16 colour */
-    KDP_OP_NO_FILL = 0x48,        /* no payload */
-    KDP_OP_STROKE = 0x49,         /* u16 colour, u8 weight */
-    KDP_OP_NO_STROKE = 0x4A,      /* no payload */
     KDP_OP_RING = 0x4B,           /* i16 cx, i16 cy, u16 r */
     KDP_OP_ARC = 0x4C,            /* i16 cx, i16 cy, u16 r, u16 ang0, u16 ang1 */
     KDP_OP_ELLIPSE = 0x4D,        /* i16 cx, i16 cy, u16 rx, u16 ry */
     KDP_OP_POLYGON = 0x4E,        /* u8 count, blob verts */
     KDP_OP_CURVE = 0x4F,          /* u8 kind, u8 closed, u8 tol, u8 count, blob pts */
-    KDP_OP_PEN_ALPHA = 0x50,      /* u8 alpha */
-    KDP_OP_PEN_RGB888 = 0x53,     /* u8 which, u8 r, u8 g, u8 b */
 
     /* --- resource streaming, 0x80-0xBF ------------------------------------------------------- */
     KDP_OP_RES_DECLARE = 0x80,    /* u16 res, u8 kind, u8 lod, u16 w, u16 h, u8 fmt, u32 bytes */
@@ -103,14 +95,11 @@ typedef enum {
     /* --- extension range, 0xC0-0xFF ---------------------------------------------------------- */
     KDP_OP_INPUT_DESC = 0xC0,     /* u8 encoders, u8 buttons, u8 flags, u16 encoder_resolution */
     KDP_OP_INPUT_STATE = 0xC1,    /* u8 enc, i16 position, u8 pressed_mask, u8 last_btn_seq */
-    KDP_OP_PALETTE_SET = 0xC4,    /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
-    KDP_OP_STROKE_STYLE = 0xCE,   /* u8 cap, u8 join, u8 blend */
-    KDP_OP_LINE_RGBA = 0xC5,      /* i16 x0, i16 y0, i16 x1, i16 y1, u8 r, u8 g, u8 b, u8 a */
-    KDP_OP_RECT_OUTLINE_RGBA = 0xC6, /* i16 x, i16 y, u16 w, u16 h, u8 t, u8 r, u8 g, u8 b, u8 a */
-    KDP_OP_POINT_RGBA = 0xC7,     /* i16 x, i16 y, u8 r, u8 g, u8 b, u8 a */
-    KDP_OP_COVERAGE_BLIT = 0xC8,  /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 r, u8 g, u8 b, u8 a, blob cov */
-    KDP_OP_IMAGE = 0xCA,          /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
-    KDP_OP_TEXT_RUN = 0xCC,       /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 align, u8 slot, u8 n, blob utf8 */
+    KDP_OP_TEXT = 0xD0,           /* i16 x, i16 y, u16 angle_bam16, u16 em_q8, u8 font, u8 align, u8 n, i16 tracking_q8, i16 word_q8, u8 flags, blob utf8 */
+    KDP_OP_TEXT_SHADOW = 0xD5,    /* u8 enable, u8 colour, u8 opacity, u8 reserved, u16 angle_bam16, i16 distance_q8, u16 blur_q8, i16 grow_q8 */
+    KDP_OP_POINT = 0xD2,          /* i16 x, i16 y */
+    KDP_OP_COVERAGE_BLIT = 0xD3,  /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 ink, blob cov */
+    KDP_OP_IMAGE = 0xD4,          /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
     KDP_OP_STATE_CORE = 0xCD,     /* no payload */
     KDP_OP_STATE_HOST = 0xCB,     /* no payload */
 
@@ -127,32 +116,24 @@ typedef enum {
  */
 #define KDP_OP_END_FRAME_PAYLOAD 2U
 #define KDP_OP_CLEAR_PAYLOAD 2U
-#define KDP_OP_FILL_RECT_PAYLOAD 10U
-#define KDP_OP_ROUND_RECT_PAYLOAD 11U
-#define KDP_OP_CIRCLE_PAYLOAD 8U
-#define KDP_OP_LINE_PAYLOAD 11U
-#define KDP_OP_TRIANGLE_PAYLOAD 14U
+#define KDP_OP_STYLE_PAYLOAD 18U
+#define KDP_OP_RECT_PAYLOAD 9U
+#define KDP_OP_LINE_PAYLOAD 8U
+#define KDP_OP_TRIANGLE_PAYLOAD 12U
 #define KDP_OP_GRADIENT_LINEAR_PAYLOAD 10U
 #define KDP_OP_GRADIENT_RADIAL_PAYLOAD 8U
 #define KDP_OP_CD_DISC_PAYLOAD 13U
 #define KDP_OP_CLIP_PAYLOAD 8U
 #define KDP_OP_CLIP_RESET_PAYLOAD 0U
-#define KDP_OP_BLEND_MODE_PAYLOAD 1U
 #define KDP_OP_TRANSFORM_PAYLOAD 0U
 #define KDP_OP_TRANSFORM_RESET_PAYLOAD 0U
 #define KDP_OP_PUSH_PAYLOAD 0U
 #define KDP_OP_POP_PAYLOAD 0U
-#define KDP_OP_FILL_PAYLOAD 2U
-#define KDP_OP_NO_FILL_PAYLOAD 0U
-#define KDP_OP_STROKE_PAYLOAD 3U
-#define KDP_OP_NO_STROKE_PAYLOAD 0U
 #define KDP_OP_RING_PAYLOAD 6U
 #define KDP_OP_ARC_PAYLOAD 10U
 #define KDP_OP_ELLIPSE_PAYLOAD 8U
 #define KDP_OP_POLYGON_PAYLOAD 1U
 #define KDP_OP_CURVE_PAYLOAD 4U
-#define KDP_OP_PEN_ALPHA_PAYLOAD 1U
-#define KDP_OP_PEN_RGB888_PAYLOAD 4U
 #define KDP_OP_RES_DECLARE_PAYLOAD 13U
 #define KDP_OP_RES_CHUNK_PAYLOAD 8U
 #define KDP_OP_RES_COMMIT_PAYLOAD 6U
@@ -160,14 +141,11 @@ typedef enum {
 #define KDP_OP_FONT_FACE_PAYLOAD 6U
 #define KDP_OP_INPUT_DESC_PAYLOAD 5U
 #define KDP_OP_INPUT_STATE_PAYLOAD 5U
-#define KDP_OP_PALETTE_SET_PAYLOAD 9U
-#define KDP_OP_STROKE_STYLE_PAYLOAD 3U
-#define KDP_OP_LINE_RGBA_PAYLOAD 12U
-#define KDP_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
-#define KDP_OP_POINT_RGBA_PAYLOAD 8U
-#define KDP_OP_COVERAGE_BLIT_PAYLOAD 16U
+#define KDP_OP_TEXT_PAYLOAD 16U
+#define KDP_OP_TEXT_SHADOW_PAYLOAD 12U
+#define KDP_OP_POINT_PAYLOAD 4U
+#define KDP_OP_COVERAGE_BLIT_PAYLOAD 13U
 #define KDP_OP_IMAGE_PAYLOAD 15U
-#define KDP_OP_TEXT_RUN_PAYLOAD 13U
 #define KDP_OP_STATE_CORE_PAYLOAD 0U
 #define KDP_OP_STATE_HOST_PAYLOAD 0U
 
@@ -185,34 +163,39 @@ typedef enum {
  */
 #define KDP_OP_END_FRAME_CRC16_OFF 0U
 #define KDP_OP_CLEAR_COLOUR_OFF 0U
-#define KDP_OP_FILL_RECT_X_OFF 0U
-#define KDP_OP_FILL_RECT_Y_OFF 2U
-#define KDP_OP_FILL_RECT_W_OFF 4U
-#define KDP_OP_FILL_RECT_H_OFF 6U
-#define KDP_OP_FILL_RECT_COLOUR_OFF 8U
-#define KDP_OP_ROUND_RECT_X_OFF 0U
-#define KDP_OP_ROUND_RECT_Y_OFF 2U
-#define KDP_OP_ROUND_RECT_W_OFF 4U
-#define KDP_OP_ROUND_RECT_H_OFF 6U
-#define KDP_OP_ROUND_RECT_COLOUR_OFF 8U
-#define KDP_OP_ROUND_RECT_RADIUS_OFF 10U
-#define KDP_OP_CIRCLE_CX_OFF 0U
-#define KDP_OP_CIRCLE_CY_OFF 2U
-#define KDP_OP_CIRCLE_R_OFF 4U
-#define KDP_OP_CIRCLE_COLOUR_OFF 6U
+#define KDP_OP_STYLE_MASK_OFF 0U
+#define KDP_OP_STYLE_FILL_R_OFF 1U
+#define KDP_OP_STYLE_FILL_G_OFF 2U
+#define KDP_OP_STYLE_FILL_B_OFF 3U
+#define KDP_OP_STYLE_FILL_A_OFF 4U
+#define KDP_OP_STYLE_STROKE_R_OFF 5U
+#define KDP_OP_STYLE_STROKE_G_OFF 6U
+#define KDP_OP_STYLE_STROKE_B_OFF 7U
+#define KDP_OP_STYLE_STROKE_A_OFF 8U
+#define KDP_OP_STYLE_TEXT_R_OFF 9U
+#define KDP_OP_STYLE_TEXT_G_OFF 10U
+#define KDP_OP_STYLE_TEXT_B_OFF 11U
+#define KDP_OP_STYLE_TEXT_A_OFF 12U
+#define KDP_OP_STYLE_STROKE_WEIGHT_OFF 13U
+#define KDP_OP_STYLE_TEXT_STROKE_WEIGHT_OFF 14U
+#define KDP_OP_STYLE_CAP_OFF 15U
+#define KDP_OP_STYLE_JOIN_OFF 16U
+#define KDP_OP_STYLE_BLEND_OFF 17U
+#define KDP_OP_RECT_X_OFF 0U
+#define KDP_OP_RECT_Y_OFF 2U
+#define KDP_OP_RECT_W_OFF 4U
+#define KDP_OP_RECT_H_OFF 6U
+#define KDP_OP_RECT_RADIUS_OFF 8U
 #define KDP_OP_LINE_X0_OFF 0U
 #define KDP_OP_LINE_Y0_OFF 2U
 #define KDP_OP_LINE_X1_OFF 4U
 #define KDP_OP_LINE_Y1_OFF 6U
-#define KDP_OP_LINE_WIDTH_OFF 8U
-#define KDP_OP_LINE_COLOUR_OFF 9U
 #define KDP_OP_TRIANGLE_X0_OFF 0U
 #define KDP_OP_TRIANGLE_Y0_OFF 2U
 #define KDP_OP_TRIANGLE_X1_OFF 4U
 #define KDP_OP_TRIANGLE_Y1_OFF 6U
 #define KDP_OP_TRIANGLE_X2_OFF 8U
 #define KDP_OP_TRIANGLE_Y2_OFF 10U
-#define KDP_OP_TRIANGLE_COLOUR_OFF 12U
 #define KDP_OP_GRADIENT_LINEAR_X0_OFF 0U
 #define KDP_OP_GRADIENT_LINEAR_Y0_OFF 2U
 #define KDP_OP_GRADIENT_LINEAR_X1_OFF 4U
@@ -236,10 +219,6 @@ typedef enum {
 #define KDP_OP_CLIP_Y_OFF 2U
 #define KDP_OP_CLIP_W_OFF 4U
 #define KDP_OP_CLIP_H_OFF 6U
-#define KDP_OP_BLEND_MODE_MODE_OFF 0U
-#define KDP_OP_FILL_COLOUR_OFF 0U
-#define KDP_OP_STROKE_COLOUR_OFF 0U
-#define KDP_OP_STROKE_WEIGHT_OFF 2U
 #define KDP_OP_RING_CX_OFF 0U
 #define KDP_OP_RING_CY_OFF 2U
 #define KDP_OP_RING_R_OFF 4U
@@ -257,11 +236,6 @@ typedef enum {
 #define KDP_OP_CURVE_CLOSED_OFF 1U
 #define KDP_OP_CURVE_TOL_OFF 2U
 #define KDP_OP_CURVE_COUNT_OFF 3U
-#define KDP_OP_PEN_ALPHA_ALPHA_OFF 0U
-#define KDP_OP_PEN_RGB888_WHICH_OFF 0U
-#define KDP_OP_PEN_RGB888_R_OFF 1U
-#define KDP_OP_PEN_RGB888_G_OFF 2U
-#define KDP_OP_PEN_RGB888_B_OFF 3U
 #define KDP_OP_RES_DECLARE_RES_OFF 0U
 #define KDP_OP_RES_DECLARE_KIND_OFF 2U
 #define KDP_OP_RES_DECLARE_LOD_OFF 3U
@@ -288,51 +262,33 @@ typedef enum {
 #define KDP_OP_INPUT_STATE_POSITION_OFF 1U
 #define KDP_OP_INPUT_STATE_PRESSED_MASK_OFF 3U
 #define KDP_OP_INPUT_STATE_LAST_BTN_SEQ_OFF 4U
-#define KDP_OP_PALETTE_SET_R0_OFF 0U
-#define KDP_OP_PALETTE_SET_G0_OFF 1U
-#define KDP_OP_PALETTE_SET_B0_OFF 2U
-#define KDP_OP_PALETTE_SET_R1_OFF 3U
-#define KDP_OP_PALETTE_SET_G1_OFF 4U
-#define KDP_OP_PALETTE_SET_B1_OFF 5U
-#define KDP_OP_PALETTE_SET_R2_OFF 6U
-#define KDP_OP_PALETTE_SET_G2_OFF 7U
-#define KDP_OP_PALETTE_SET_B2_OFF 8U
-#define KDP_OP_STROKE_STYLE_CAP_OFF 0U
-#define KDP_OP_STROKE_STYLE_JOIN_OFF 1U
-#define KDP_OP_STROKE_STYLE_BLEND_OFF 2U
-#define KDP_OP_LINE_RGBA_X0_OFF 0U
-#define KDP_OP_LINE_RGBA_Y0_OFF 2U
-#define KDP_OP_LINE_RGBA_X1_OFF 4U
-#define KDP_OP_LINE_RGBA_Y1_OFF 6U
-#define KDP_OP_LINE_RGBA_R_OFF 8U
-#define KDP_OP_LINE_RGBA_G_OFF 9U
-#define KDP_OP_LINE_RGBA_B_OFF 10U
-#define KDP_OP_LINE_RGBA_A_OFF 11U
-#define KDP_OP_RECT_OUTLINE_RGBA_X_OFF 0U
-#define KDP_OP_RECT_OUTLINE_RGBA_Y_OFF 2U
-#define KDP_OP_RECT_OUTLINE_RGBA_W_OFF 4U
-#define KDP_OP_RECT_OUTLINE_RGBA_H_OFF 6U
-#define KDP_OP_RECT_OUTLINE_RGBA_T_OFF 8U
-#define KDP_OP_RECT_OUTLINE_RGBA_R_OFF 9U
-#define KDP_OP_RECT_OUTLINE_RGBA_G_OFF 10U
-#define KDP_OP_RECT_OUTLINE_RGBA_B_OFF 11U
-#define KDP_OP_RECT_OUTLINE_RGBA_A_OFF 12U
-#define KDP_OP_POINT_RGBA_X_OFF 0U
-#define KDP_OP_POINT_RGBA_Y_OFF 2U
-#define KDP_OP_POINT_RGBA_R_OFF 4U
-#define KDP_OP_POINT_RGBA_G_OFF 5U
-#define KDP_OP_POINT_RGBA_B_OFF 6U
-#define KDP_OP_POINT_RGBA_A_OFF 7U
+#define KDP_OP_TEXT_X_OFF 0U
+#define KDP_OP_TEXT_Y_OFF 2U
+#define KDP_OP_TEXT_ANGLE_BAM16_OFF 4U
+#define KDP_OP_TEXT_EM_Q8_OFF 6U
+#define KDP_OP_TEXT_FONT_OFF 8U
+#define KDP_OP_TEXT_ALIGN_OFF 9U
+#define KDP_OP_TEXT_N_OFF 10U
+#define KDP_OP_TEXT_TRACKING_Q8_OFF 11U
+#define KDP_OP_TEXT_WORD_Q8_OFF 13U
+#define KDP_OP_TEXT_FLAGS_OFF 15U
+#define KDP_OP_TEXT_SHADOW_ENABLE_OFF 0U
+#define KDP_OP_TEXT_SHADOW_COLOUR_OFF 1U
+#define KDP_OP_TEXT_SHADOW_OPACITY_OFF 2U
+#define KDP_OP_TEXT_SHADOW_RESERVED_OFF 3U
+#define KDP_OP_TEXT_SHADOW_ANGLE_BAM16_OFF 4U
+#define KDP_OP_TEXT_SHADOW_DISTANCE_Q8_OFF 6U
+#define KDP_OP_TEXT_SHADOW_BLUR_Q8_OFF 8U
+#define KDP_OP_TEXT_SHADOW_GROW_Q8_OFF 10U
+#define KDP_OP_POINT_X_OFF 0U
+#define KDP_OP_POINT_Y_OFF 2U
 #define KDP_OP_COVERAGE_BLIT_X_OFF 0U
 #define KDP_OP_COVERAGE_BLIT_Y_OFF 2U
 #define KDP_OP_COVERAGE_BLIT_W_OFF 4U
 #define KDP_OP_COVERAGE_BLIT_H_OFF 6U
 #define KDP_OP_COVERAGE_BLIT_STRIDE_OFF 8U
 #define KDP_OP_COVERAGE_BLIT_N_OFF 10U
-#define KDP_OP_COVERAGE_BLIT_R_OFF 12U
-#define KDP_OP_COVERAGE_BLIT_G_OFF 13U
-#define KDP_OP_COVERAGE_BLIT_B_OFF 14U
-#define KDP_OP_COVERAGE_BLIT_A_OFF 15U
+#define KDP_OP_COVERAGE_BLIT_INK_OFF 12U
 #define KDP_OP_IMAGE_RES_OFF 0U
 #define KDP_OP_IMAGE_X_OFF 2U
 #define KDP_OP_IMAGE_Y_OFF 4U
@@ -342,15 +298,6 @@ typedef enum {
 #define KDP_OP_IMAGE_FLAGS_OFF 12U
 #define KDP_OP_IMAGE_DITHER_OFF 13U
 #define KDP_OP_IMAGE_ALPHA_OFF 14U
-#define KDP_OP_TEXT_RUN_X_OFF 0U
-#define KDP_OP_TEXT_RUN_Y_OFF 2U
-#define KDP_OP_TEXT_RUN_FONT_OFF 4U
-#define KDP_OP_TEXT_RUN_SIZE_OFF 5U
-#define KDP_OP_TEXT_RUN_COLOUR_OFF 6U
-#define KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF 8U
-#define KDP_OP_TEXT_RUN_ALIGN_OFF 10U
-#define KDP_OP_TEXT_RUN_SLOT_OFF 11U
-#define KDP_OP_TEXT_RUN_N_OFF 12U
 
 /* ---- Record field ids ---------------------------------------------
  * A record op carries a TLV record instead of fixed fields; these are its
@@ -837,12 +784,10 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "end_frame";
     case KDP_OP_CLEAR:
         return "clear";
-    case KDP_OP_FILL_RECT:
-        return "fill_rect";
-    case KDP_OP_ROUND_RECT:
-        return "round_rect";
-    case KDP_OP_CIRCLE:
-        return "circle";
+    case KDP_OP_STYLE:
+        return "style";
+    case KDP_OP_RECT:
+        return "rect";
     case KDP_OP_LINE:
         return "line";
     case KDP_OP_TRIANGLE:
@@ -857,8 +802,6 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "clip";
     case KDP_OP_CLIP_RESET:
         return "clip_reset";
-    case KDP_OP_BLEND_MODE:
-        return "blend_mode";
     case KDP_OP_TRANSFORM:
         return "transform";
     case KDP_OP_TRANSFORM_RESET:
@@ -867,14 +810,6 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "push";
     case KDP_OP_POP:
         return "pop";
-    case KDP_OP_FILL:
-        return "fill";
-    case KDP_OP_NO_FILL:
-        return "no_fill";
-    case KDP_OP_STROKE:
-        return "stroke";
-    case KDP_OP_NO_STROKE:
-        return "no_stroke";
     case KDP_OP_RING:
         return "ring";
     case KDP_OP_ARC:
@@ -885,10 +820,6 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "polygon";
     case KDP_OP_CURVE:
         return "curve";
-    case KDP_OP_PEN_ALPHA:
-        return "pen_alpha";
-    case KDP_OP_PEN_RGB888:
-        return "pen_rgb888";
     case KDP_OP_RES_DECLARE:
         return "res_declare";
     case KDP_OP_RES_CHUNK:
@@ -903,22 +834,16 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "input_desc";
     case KDP_OP_INPUT_STATE:
         return "input_state";
-    case KDP_OP_PALETTE_SET:
-        return "palette_set";
-    case KDP_OP_STROKE_STYLE:
-        return "stroke_style";
-    case KDP_OP_LINE_RGBA:
-        return "line_rgba";
-    case KDP_OP_RECT_OUTLINE_RGBA:
-        return "rect_outline_rgba";
-    case KDP_OP_POINT_RGBA:
-        return "point_rgba";
+    case KDP_OP_TEXT:
+        return "text";
+    case KDP_OP_TEXT_SHADOW:
+        return "text_shadow";
+    case KDP_OP_POINT:
+        return "point";
     case KDP_OP_COVERAGE_BLIT:
         return "coverage_blit";
     case KDP_OP_IMAGE:
         return "image";
-    case KDP_OP_TEXT_RUN:
-        return "text_run";
     case KDP_OP_STATE_CORE:
         return "state_core";
     case KDP_OP_STATE_HOST:
@@ -930,13 +855,13 @@ static inline const char *kdp_op_name(uint8_t opcode) {
 
 /*
  * KDP v0.0.1 framing, from the pinned kdp/ops/generated/ops_wire.h:
- * wire version 5, 6-byte header, flags byte at offset
+ * wire version 7, 6-byte header, flags byte at offset
  * 4, bit 0 (0x01) selects the self-describing extension walk.
  * The header is outside the CRC; every payload byte, including any generated
  * extension length byte, is inside it. A flag-blind decoder refuses a flagged
  * frame by name rather than guessing which walk it carries.
  */
-#define KDP_WIRE_VERSION 5U
+#define KDP_WIRE_VERSION 7U
 #define KDP_WIRE_HEADER_BYTES 6U
 #define KDP_WIRE_HDR_FLAGS 4U
 #define KDP_FLAG_EXTENSIONS 0x01U
@@ -977,29 +902,13 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
     case KDP_OP_TRANSFORM_RESET: /* no payload */
     case KDP_OP_PUSH: /* no payload */
     case KDP_OP_POP: /* no payload */
-    case KDP_OP_NO_FILL: /* no payload */
-    case KDP_OP_NO_STROKE: /* no payload */
         length = 0U;
-        break;
-
-    case KDP_OP_BLEND_MODE: /* u8 mode */
-    case KDP_OP_PEN_ALPHA: /* u8 alpha */
-        length = 1U;
         break;
 
     case KDP_OP_END_FRAME: /* u16 crc16 */
     case KDP_OP_CLEAR: /* u16 colour */
-    case KDP_OP_FILL: /* u16 colour */
     case KDP_OP_RES_EVICT: /* u16 res */
         length = 2U;
-        break;
-
-    case KDP_OP_STROKE: /* u16 colour, u8 weight */
-        length = 3U;
-        break;
-
-    case KDP_OP_PEN_RGB888: /* u8 which, u8 r, u8 g, u8 b */
-        length = 4U;
         break;
 
     case KDP_OP_RING: /* i16 cx, i16 cy, u16 r */
@@ -1007,20 +916,22 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
         length = 6U;
         break;
 
-    case KDP_OP_CIRCLE: /* i16 cx, i16 cy, u16 r, u16 colour */
+    case KDP_OP_LINE: /* i16 x0, i16 y0, i16 x1, i16 y1 */
     case KDP_OP_CLIP: /* i16 x, i16 y, u16 w, u16 h */
     case KDP_OP_ELLIPSE: /* i16 cx, i16 cy, u16 rx, u16 ry */
         length = 8U;
         break;
 
-    case KDP_OP_FILL_RECT: /* i16 x, i16 y, u16 w, u16 h, u16 colour */
+    case KDP_OP_RECT: /* i16 x, i16 y, u16 w, u16 h, u8 radius */
+        length = 9U;
+        break;
+
     case KDP_OP_ARC: /* i16 cx, i16 cy, u16 r, u16 ang0, u16 ang1 */
         length = 10U;
         break;
 
-    case KDP_OP_ROUND_RECT: /* i16 x, i16 y, u16 w, u16 h, u16 colour, u8 radius */
-    case KDP_OP_LINE: /* i16 x0, i16 y0, i16 x1, i16 y1, u8 width, u16 colour */
-        length = 11U;
+    case KDP_OP_TRIANGLE: /* i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2 */
+        length = 12U;
         break;
 
     case KDP_OP_CD_DISC: /* i16 cx, i16 cy, u16 radius, u16 phase, u16 light, u8 gain, u8 flags, u8 seed */
@@ -1028,8 +939,8 @@ static inline bool kdp_op_payload_length_core(uint8_t opcode, const uint8_t *pay
         length = 13U;
         break;
 
-    case KDP_OP_TRIANGLE: /* i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, u16 colour */
-        length = 14U;
+    case KDP_OP_STYLE: /* u8 mask, u8 fill_r, u8 fill_g, u8 fill_b, u8 fill_a, u8 stroke_r, u8 stroke_g, u8 stroke_b, u8 stroke_a, u8 text_r, u8 text_g, u8 text_b, u8 text_a, u8 stroke_weight, u8 text_stroke_weight, u8 cap, u8 join, u8 blend */
+        length = 18U;
         break;
 
     case KDP_OP_TRANSFORM: /* blob matrix36 (36 constant bytes) */
@@ -1101,14 +1012,11 @@ static inline bool kdp_extension_is_known(uint8_t opcode) {
     switch (opcode) {
     case KDP_OP_INPUT_DESC:
     case KDP_OP_INPUT_STATE:
-    case KDP_OP_PALETTE_SET:
-    case KDP_OP_STROKE_STYLE:
-    case KDP_OP_LINE_RGBA:
-    case KDP_OP_RECT_OUTLINE_RGBA:
-    case KDP_OP_POINT_RGBA:
+    case KDP_OP_TEXT:
+    case KDP_OP_TEXT_SHADOW:
+    case KDP_OP_POINT:
     case KDP_OP_COVERAGE_BLIT:
     case KDP_OP_IMAGE:
-    case KDP_OP_TEXT_RUN:
     case KDP_OP_STATE_CORE:
     case KDP_OP_STATE_HOST:
         break;
@@ -1132,37 +1040,28 @@ static inline bool kdp_extension_table_length(uint8_t opcode,
     case KDP_OP_INPUT_STATE: /* u8 enc, i16 position, u8 pressed_mask, u8 last_btn_seq */
         *out_length = 5U;
         return true;
-    case KDP_OP_PALETTE_SET: /* u8 r0, u8 g0, u8 b0, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2 */
-        *out_length = 9U;
+    case KDP_OP_TEXT: /* i16 x, i16 y, u16 angle_bam16, u16 em_q8, u8 font, u8 align, u8 n, i16 tracking_q8, i16 word_q8, u8 flags, blob utf8 */
+        /* The length field at payload[10] needs 11 byte(s). */
+        if (payload == NULL || available < 11U) {
+            return false;
+        }
+        *out_length = 16U + (size_t)payload[10];
         return true;
-    case KDP_OP_STROKE_STYLE: /* u8 cap, u8 join, u8 blend */
-        *out_length = 3U;
-        return true;
-    case KDP_OP_LINE_RGBA: /* i16 x0, i16 y0, i16 x1, i16 y1, u8 r, u8 g, u8 b, u8 a */
+    case KDP_OP_TEXT_SHADOW: /* u8 enable, u8 colour, u8 opacity, u8 reserved, u16 angle_bam16, i16 distance_q8, u16 blur_q8, i16 grow_q8 */
         *out_length = 12U;
         return true;
-    case KDP_OP_RECT_OUTLINE_RGBA: /* i16 x, i16 y, u16 w, u16 h, u8 t, u8 r, u8 g, u8 b, u8 a */
-        *out_length = 13U;
+    case KDP_OP_POINT: /* i16 x, i16 y */
+        *out_length = 4U;
         return true;
-    case KDP_OP_POINT_RGBA: /* i16 x, i16 y, u8 r, u8 g, u8 b, u8 a */
-        *out_length = 8U;
-        return true;
-    case KDP_OP_COVERAGE_BLIT: /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 r, u8 g, u8 b, u8 a, blob cov */
+    case KDP_OP_COVERAGE_BLIT: /* i16 x, i16 y, u16 w, u16 h, u16 stride, u16 n, u8 ink, blob cov */
         /* The length field at payload[10] needs 12 byte(s). */
         if (payload == NULL || available < 12U) {
             return false;
         }
-        *out_length = 16U + ((size_t)payload[10] | ((size_t)payload[11] << 8));
+        *out_length = 13U + ((size_t)payload[10] | ((size_t)payload[11] << 8));
         return true;
     case KDP_OP_IMAGE: /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
         *out_length = 15U;
-        return true;
-    case KDP_OP_TEXT_RUN: /* i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 align, u8 slot, u8 n, blob utf8 */
-        /* The length field at payload[12] needs 13 byte(s). */
-        if (payload == NULL || available < 13U) {
-            return false;
-        }
-        *out_length = 13U + (size_t)payload[12];
         return true;
     case KDP_OP_STATE_CORE: /* no payload */
     case KDP_OP_STATE_HOST: /* no payload */

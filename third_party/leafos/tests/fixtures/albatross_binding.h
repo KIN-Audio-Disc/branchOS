@@ -1,13 +1,12 @@
-/* albatross_binding.h — the TEST-ONLY projection of Albatross state into
- * leafOS. The transport itself is compiled from noctilio's one authority; this
- * adapter contains no state machine and adds no leafOS ABI.
+/* albatross_binding.h — the TEST adapter over the leafOS PRODUCT binding.
+ * The transport itself is compiled from noctilio's one authority; this header
+ * contains no state machine and adds no leafOS ABI. Conversion and the media /
+ * toggle projections live in src/playback.c; the fixture only builds one
+ * lk_alb_facts_t snapshot from the authority's own readbacks.
  *
- * Two boundaries are explicit here:
- *   - milliseconds are converted to whole seconds by named functions; the
- *     transport's -1 (UNKNOWN) stays -1 and is never coerced to 0;
- *   - the user image has no resume field, so a test-only pair of PLAYLISTS
- *     carries the canonical key and the last position through lk_user_save /
- *     lk_user_load. This is a fixture encoding, not a product format.
+ * The user image has no resume field, so a test-only pair of PLAYLISTS carries
+ * the canonical key and the last position through lk_user_save / lk_user_load.
+ * That encoding is a fixture, not a product format.
  */
 #ifndef LEAFOS_ALBATROSS_BINDING_H
 #define LEAFOS_ALBATROSS_BINDING_H
@@ -17,16 +16,17 @@
 #include "leafos_core.h"
 #include "leafos_user.h"
 #include "noctilio/noctilio_transport.h"
+#include "playback.h"
 
-/* -1 for UNKNOWN (the transport's sentinel and leafOS's media sentinel),
- * otherwise whole seconds by explicit integer division. */
+/* Thin named views of the product conversion, so a test calls the same seam a
+ * product host calls. -1 stays -1 in both directions. */
 int alb_duration_ms_to_s(int64_t ms);
 int alb_position_ms_to_s(int64_t ms);
 
-/* Project the authority's current facts. Refuses (returns 0) when a loaded
- * track has an unknown position: leafOS has no position sentinel, so it must
- * not invent 0:00 from one. Returns 1 on a projection. */
+/* Build one snapshot and ask the product binding to project it. A refusal is
+ * returned as 0: no media bytes are written. */
 int alb_project_media(lk_core *c, const noctilio_transport_state_t *state);
+int alb_project_status(lk_core *c, int status);
 
 /* Install the canonical (release_id, track_no) as the core's current weaver
  * entry WITHOUT mounting a pack. Returns 1 on success. */

@@ -64,52 +64,48 @@ function instance() {
 	return new WebAssembly.Instance(wasmModule, {}).exports;
 }
 
-// ── The wire, spelled from the pin ────────────────────────────────────────
-// gyrfalcon/ops/generated/ops_wire.h: the 6-byte KDP v2 header, the frame_seq
-// byte inside it, and the fixed payload length of every opcode a sketch segment
-// can carry — the twelve the wrapper in src/sketch.c can append, END_FRAME, and
-// the three the TEXT SEAM appends: `font_face` (0x84) once per segment, one
-// `text` (0x06) per upright glyph run, and one `text_angle` (0xC2) per rotated
-// one (leafos_sketch.h, "text on the wire"). The op is chosen by the run's own
-// angle, so a frame of tangential band lines carries 0xC2 and not 0x06.
-// A decoder reads this table; it never guesses a length at a call site, and the
-// last test in this file checks every row of it against the pin's own generated
-// header so the copy cannot drift.
-const HEADER_BYTES = 6;
-const HEADER_FRAME_SEQ = 1;
-const WIRE_VERSION = 4;
-const END_FRAME = 0x00;
-const PAYLOAD = {
-	0x00: 2, // end_frame        + u16 CRC
-	0x02: 10, // fill_rect
-	0x04: 8, // circle
-	0x05: 11, // line             (the one colour-bearing legacy op)
-	0x47: 2, // fill             u16 565
-	0x48: 0, // no_fill
-	0x49: 3, // stroke           u16 565 + u8 weight
-	0x4a: 0, // no_stroke
-	0x4b: 6, // ring
-	0x4c: 10, // arc
-	0x4d: 8, // ellipse
-	0x4e: 1, // polygon          + LEN8 count * 4 (x, y i16 per vertex)
-	0x4f: 4, // curve
-	0x50: 1, // pen_alpha
-	0x53: 4, // pen_rgb888
-	0x84: 6, // font_face        + LEN8 family blob (from the text seam)
-	0xcc: 13 // text_run         + LEN8 utf8 blob  (the ONE text op since wire v4)
-};
-
-// A payload longer than its fixed part is a blob. Four ops in this vocabulary
-// carry one: polygon (LEN8 count of (x, y) i16 pairs), text (LEN8 BYTES of
-// UTF-8, one byte each), text_angle (the same, one field further along) and
-// font_face (LEN8 bytes of family name). The length field's own offset is
-// spelled per op rather than guessed, because it is what the pin's ops_wire.h
-// says it is.
+// ── The wire, derived from the pin ────────────────────────────────────────
+// v6 moved ALL ink into one `style` state record (0x0C) and retired the v5
+// colour-bearing draws and text_run. Nothing below spells an opcode or a
+// payload width: both come from the pinned ops.json, and the row that used to
+// compare a hand-copy against ops_wire.h now asserts the whole generated table
+// — including the retired numbers — instead of a stale v5 vocabulary.
+const OPS_JSON = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
+	'kdp', 'ops', 'ops.json'), 'utf8'));
+const WIRE_HEADER = readFileSync(join(root, 'third_party', 'kin-engines',
+	'gyrfalcon', 'ops', 'generated', 'ops_wire.h'), 'utf8');
+const HEADER_BYTES = OPS_JSON.wire.header_bytes;
+const HEADER_FRAME_SEQ = OPS_JSON.wire.header.indexOf('u8 frame_seq');
+const WIRE_VERSION = OPS_JSON.wire.version;
+const END_FRAME = OPS_JSON.ops.find((op) => op.name === 'end_frame').opcode;
+const WIDTH = Object.fromEntries(Object.entries(OPS_JSON.field_types)
+	.map(([type, row]) => [type, row.bytes]));
+const PAYLOAD = new Map();
+const BLOB = new Map();
+for (const op of OPS_JSON.ops) {
+	if (op.opcode === undefined || op.wire === undefined) continue;
+	let fixed = 0;
+	const offsets = new Map();
+	for (const field of op.wire) {
+		const [type, key] = field.split(' ');
+		offsets.set(key, fixed);
+		if (WIDTH[type] !== undefined) fixed += WIDTH[type];
+	}
+	PAYLOAD.set(op.opcode, fixed);
+	if (op.blob) {
+		const len = op.blob.len_field;
+		BLOB.set(op.opcode, {
+			unit: op.blob.unit ?? 1,
+			off: len ? offsets.get(len) : 0,
+			width: len ? WIDTH[op.wire.find((f) => f.endsWith(` ${len}`)).split(' ')[0]] : 1
+		});
+	}
+}
 const blobBytes = (op, payload) => {
-	if (op === 0x4e) return payload[0] * 4; // polygon: count * (x, y) i16
-	if (op === 0xcc) return payload[12]; // text_run: LEN8 utf8 blob
-	if (op === 0x84) return payload[5]; // font_face: LEN8 family blob
-	return 0;
+	const row = BLOB.get(op);
+	if (!row) return 0;
+	const n = row.width === 1 ? payload[row.off] : payload[row.off] | (payload[row.off + 1] << 8);
+	return n * row.unit;
 };
 
 function decode(segment, len) {
@@ -117,7 +113,7 @@ function decode(segment, len) {
 	let i = HEADER_BYTES;
 	while (i < len) {
 		const op = segment[i];
-		const fixed = PAYLOAD[op];
+		const fixed = PAYLOAD.get(op);
 		if (fixed === undefined) {
 			throw new Error(
 				`opcode 0x${op.toString(16).padStart(2, '0')} at byte ${i}: the sketch verbs cannot emit this, so the door is not handing over a sketch segment`
@@ -171,77 +167,73 @@ test('the module exports the three sketch entries, and they answer nothing befor
 });
 
 test('every payload length in this decoder is the one ops_wire.h declares', () => {
-	// THE COPY IS CHECKED. `PAYLOAD` above is a hand-spelling of the pin's
-	// generated table, and there is exactly one reason it can be trusted: this
-	// test reads that table back and compares. It is the row the text seam's two
-	// new opcodes needed most — a `text` op whose LEN8 offset or fixed size were
-	// guessed would mis-frame every op after it, in a frame whose CRC still
-	// validated because the encoder and the decoder would be wrong together.
-	const header = readFileSync(
-		join(root, 'third_party', 'kin-engines', 'gyrfalcon', 'ops', 'generated', 'ops_wire.h'),
-		'utf8'
-	);
+	// THE WHOLE TABLE IS CHECKED. PAYLOAD/BLOB above are derived from ops.json,
+	// and this reads the generated header back: an op that grows a field, or a
+	// retired v5 number that quietly becomes live, reddens this file instead of
+	// letting a decoder mis-frame a v6 stream.
 	const opcodeOf = new Map(); // GFX_OP_<NAME> -> opcode byte
 	const payloadOf = new Map(); // GFX_OP_<NAME> -> fixed payload bytes
-	for (const line of header.split('\n')) {
-		const define = /^#define\s+(GFX_OP_[A-Z0-9_]+?)\s+(0x[0-9a-fA-F]+)U\s*$/.exec(line.trim());
+	const retiredOf = new Map();
+	for (const line of WIRE_HEADER.split('\n')) {
+		const define = /^#define\s+(GFX_OP_[A-Z0-9_]+?)\s+(0x[0-9a-fA-F]+)U\b/.exec(line.trim());
 		if (define) {
 			opcodeOf.set(define[1], parseInt(define[2], 16));
 			continue;
 		}
-		const value = /^#define\s+(GFX_OP_[A-Z0-9_]+?)_PAYLOAD\s+(\d+)U\s*$/.exec(line.trim());
-		if (value) payloadOf.set(value[1], Number(value[2]));
+		const value = /^#define\s+(GFX_OP_[A-Z0-9_]+?)_PAYLOAD\s+(\d+)U\b/.exec(line.trim());
+		if (value) {
+			payloadOf.set(value[1], Number(value[2]));
+			continue;
+		}
+		const retired = /^#define\s+(GFX_RETIRED_OP_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)U\b/.exec(line.trim());
+		if (retired) retiredOf.set(retired[1], parseInt(retired[2], 16));
 	}
 	assert.ok(payloadOf.size > 20, 'the pin header must be readable and must declare its payloads');
+	const macro = (name) => `GFX_OP_${name.toUpperCase()}`;
+	const version = /^#define\s+GFX_WIRE_VERSION\s+(\d+)U\b/m.exec(WIRE_HEADER);
+	assert.equal(Number(version?.[1]), WIRE_VERSION, 'the generated header agrees with the pinned table version');
 
-	// name -> the opcode this file spells as a number.
-	const NAMES = {
-		0x00: 'GFX_OP_END_FRAME',
-		0x02: 'GFX_OP_FILL_RECT',
-		0x04: 'GFX_OP_CIRCLE',
-		0x05: 'GFX_OP_LINE',
-		0x47: 'GFX_OP_FILL',
-		0x48: 'GFX_OP_NO_FILL',
-		0x49: 'GFX_OP_STROKE',
-		0x4a: 'GFX_OP_NO_STROKE',
-		0x4b: 'GFX_OP_RING',
-		0x4c: 'GFX_OP_ARC',
-		0x4d: 'GFX_OP_ELLIPSE',
-		0x4e: 'GFX_OP_POLYGON',
-		0x4f: 'GFX_OP_CURVE',
-		0x50: 'GFX_OP_PEN_ALPHA',
-		0x53: 'GFX_OP_PEN_RGB888',
-		0x84: 'GFX_OP_FONT_FACE',
-		0xcc: 'GFX_OP_TEXT_RUN'
-	};
-	assert.deepEqual(
-		Object.keys(PAYLOAD).map(Number).sort((a, b) => a - b),
-		Object.keys(NAMES).map(Number).sort((a, b) => a - b),
-		'every opcode the decoder knows is named here, and no more'
-	);
-	for (const [op, name] of Object.entries(NAMES)) {
-		const code = Number(op);
-		assert.equal(opcodeOf.get(name), code, `${name} must BE 0x${code.toString(16)} in ops_wire.h`);
-		assert.equal(
-			PAYLOAD[code],
-			payloadOf.get(name),
-			`0x${code.toString(16)} (${name}): the decoder says ${PAYLOAD[code]} payload bytes, ops_wire.h says ${payloadOf.get(name)}`
-		);
+	for (const [code, fixed] of PAYLOAD) {
+		const name = OPS_JSON.ops.find((op) => op.opcode === code).name;
+		assert.equal(opcodeOf.get(macro(name)), code,
+			`${name} must be 0x${code.toString(16)} in ops_wire.h`);
+		assert.equal(fixed, payloadOf.get(macro(name)),
+			`0x${code.toString(16)} (${name}): the derived decoder says ${fixed} payload bytes`);
 	}
-	// The two LEN8 offsets this decoder reads out of the body are the pin's too.
-	const off = (name) => {
-		const m = new RegExp(`^#define\\s+${name}\\s+(\\d+)U`, 'm').exec(header);
-		assert.ok(m, `${name} must be declared in ops_wire.h`);
+	for (const row of OPS_JSON.wire.retired) {
+		const live = OPS_JSON.ops.find((op) => op.opcode === row.opcode);
+		if (live) {
+			/* 0x0D is the one in-place amendment: fill_rect_v6 was renamed rect
+			 * without moving its number. Any other live retired row would let a
+			 * decoder accept a shape the table says no longer exists. */
+			assert.equal(live.name, row.replacement,
+				`${row.name}: 0x${row.opcode.toString(16)} was reissued to ${live.name}, not ${row.replacement}`);
+		} else {
+			assert.equal(PAYLOAD.has(row.opcode), false,
+				`${row.name}: a retired opcode is live in the decoder table`);
+		}
+		assert.equal(retiredOf.get(`GFX_RETIRED_OP_${row.name.toUpperCase()}`), row.opcode,
+			`${row.name}: the generated header must reserve 0x${row.opcode.toString(16)}`);
+	}
+
+	// The LEN8 offsets this decoder reads are the header's, not a litany.
+	const off = (name, field) => {
+		const m = new RegExp(`^#define\\s+GFX_OP_${name.toUpperCase()}_${field.toUpperCase()}_OFF\\s+(\\d+)U`, 'm').exec(WIRE_HEADER);
+		assert.ok(m, `${name}.${field}: no field offset in ops_wire.h`);
 		return Number(m[1]);
 	};
-	assert.equal(
-		blobBytes(0xcc, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]),
-		7,
-		'text_run: the LEN8 byte after align and slot is the blob length'
-	);
-	assert.equal(off('GFX_OP_TEXT_RUN_N_OFF'), 12, 'text_run: the LEN8 field is at 12');
-	assert.equal(off('GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF'), 8, 'text_run: the u16 angle is at 8');
-	assert.equal(off('GFX_OP_FONT_FACE_N_OFF'), 5, 'font_face: the LEN8 field is at 5');
-	assert.equal(blobBytes(0x84, [1, 0, 0x90, 0x01, 0xff, 15]), 15, 'font_face: LEN8 is the family length');
+	for (const name of ['text', 'font_face', 'polygon', 'res_chunk']) {
+		const code = opcodeOf.get(macro(name));
+		const row = BLOB.get(code);
+		const lenField = OPS_JSON.ops.find((op) => op.name === name).blob.len_field;
+		assert.equal(row.off, off(name, lenField), `${name}: the LEN8 byte is at the pinned field offset`);
+		const body = new Array(PAYLOAD.get(code)).fill(0);
+		body[row.off] = 7;
+		assert.equal(blobBytes(code, body), 7 * row.unit,
+			`${name}: the decoder's blob length follows the pinned unit`);
+	}
+	assert.equal(PAYLOAD.get(opcodeOf.get('GFX_OP_STYLE')), 18,
+		'v6 has one 18-byte style record');
+	console.log(`WIRE_DECODER ops=${PAYLOAD.size} retired=${retiredOf.size} wire=${WIRE_VERSION}`);
 });
 

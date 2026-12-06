@@ -5,7 +5,7 @@
  * The stateful-but-recoverable half of the desktop KDP client
  * (docs/KDP.md): transport reassembly over the 6-byte chunk header,
  * checkpoint/resync recovery, retained objects (resources, glyph atlases),
- * the clip/blend/transform state, the Gyrfalcon-mapped software rasteriser
+ * the clip/style/transform state, the Gyrfalcon-mapped software rasteriser
  * that turns decoded commands into pixels, and the uplink encoder
  * (encoder state + button events + resync control).
  *
@@ -27,9 +27,11 @@
  *   4. live frames are only presented once a checkpoint has been rendered
  *      (on connect the device sends one immediately).
  *
- * Render state (clip, blend mode, transform) resets at every frame start —
- * required so a checkpoint, which concatenates several frames' ops, replays
- * each frame exactly as it rendered live.
+ * Render state (clip, v7 STYLE ink/blend, TEXT_SHADOW, transform) resets at
+ * every frame start — required so a checkpoint, which concatenates several
+ * frames' ops, replays each frame exactly as it rendered live. Geometry ops
+ * carry no colour: fill ink is style.fill, text band ink is style.text and
+ * shadow ink comes from the state op 0xD5.
  */
 #ifndef DESKTOP_KDP_CLIENT_H
 #define DESKTOP_KDP_CLIENT_H
@@ -83,17 +85,17 @@ extern "C" {
 
 /* Events returned by the feed functions, one per call at most. */
 typedef enum {
-    KDP_EVENT_NONE = 0,             /* chunk accepted, frame still assembling */
-    KDP_EVENT_FRAME_RENDERED,       /* live FINAL + END_FRAME + CRC ok: canvas updated */
-    KDP_EVENT_CHECKPOINT_RENDERED,  /* CHECKPOINT frame rendered (absolute) */
-    KDP_EVENT_FRAME_INCOMPLETE,     /* FINAL without END_FRAME, or missing chunks */
-    KDP_EVENT_FRAME_DECODE_ERR,     /* unknown core opcode or truncated payload */
-    KDP_EVENT_FRAME_CRC_MISMATCH,   /* END_FRAME crc16 disagrees with the payload */
-    KDP_EVENT_FRAME_TOO_COMPLEX,    /* op budget exceeded; frame dropped whole */
-    KDP_EVENT_STALE_DROPPED,        /* a chunk with a new seq discarded a partial frame */
-    KDP_EVENT_GAP_DETECTED,         /* frame_seq skipped ahead of the completed frame */
-    KDP_EVENT_PRE_SYNC_DROPPED,     /* live frame before the first checkpoint: not presented */
-    KDP_EVENT_BAD_INPUT,            /* malformed chunk header or oversized payload */
+    KDP_EVENT_NONE = 0,            /* chunk accepted, frame still assembling */
+    KDP_EVENT_FRAME_RENDERED,      /* live FINAL + END_FRAME + CRC ok: canvas updated */
+    KDP_EVENT_CHECKPOINT_RENDERED, /* CHECKPOINT frame rendered (absolute) */
+    KDP_EVENT_FRAME_INCOMPLETE,    /* FINAL without END_FRAME, or missing chunks */
+    KDP_EVENT_FRAME_DECODE_ERR,    /* unknown core opcode or truncated payload */
+    KDP_EVENT_FRAME_CRC_MISMATCH,  /* END_FRAME crc16 disagrees with the payload */
+    KDP_EVENT_FRAME_TOO_COMPLEX,   /* op budget exceeded; frame dropped whole */
+    KDP_EVENT_STALE_DROPPED,       /* a chunk with a new seq discarded a partial frame */
+    KDP_EVENT_GAP_DETECTED,        /* frame_seq skipped ahead of the completed frame */
+    KDP_EVENT_PRE_SYNC_DROPPED,    /* live frame before the first checkpoint: not presented */
+    KDP_EVENT_BAD_INPUT,           /* malformed chunk header or oversized payload */
 } kdp_event_t;
 
 /* Decoder telemetry. A rising frames_incomplete/crc_mismatch count on a live
@@ -115,11 +117,11 @@ typedef struct {
     uint64_t ops_decoded;
     uint64_t ops_skipped_extension;
     uint64_t text_runs;
-    uint64_t text_size_skipped;  /* TEXT_RUN size != KDP_TEXT_SIZE_DRAWABLE (pin: named skip) */
+    uint64_t text_size_skipped; /* TEXT em_q8 below one Q8 pixel (pin: named skip) */
     uint64_t blits_drawn;
-    uint64_t blits_missed;     /* IMAGE of a resource with no committed LOD */
-    uint64_t blits_undecoded;  /* committed LOD in an unsupported format (JPEG/PNG) */
-    uint64_t blits_rotated;    /* IMAGE with angle/flags/dither: no rotator, counted skip */
+    uint64_t blits_missed;    /* IMAGE of a resource with no committed LOD */
+    uint64_t blits_undecoded; /* committed LOD in an unsupported format (JPEG/PNG) */
+    uint64_t blits_rotated;   /* IMAGE with angle/flags/dither: no rotator, counted skip */
     uint64_t resources_committed;
     uint64_t resource_crc_mismatches;
     uint64_t font_faces;
@@ -191,8 +193,8 @@ typedef struct {
     bool frame_gapped;
 
     /* Recovery state (docs/KDP.md §3.6). */
-    bool synced;          /* true after the first CHECKPOINT frame rendered */
-    bool resync_pending;  /* a gap/CRC/incomplete/pre-sync event happened */
+    bool synced;         /* true after the first CHECKPOINT frame rendered */
+    bool resync_pending; /* a gap/CRC/incomplete/pre-sync event happened */
     /* Consecutive chunks rejected by the stale gate. A device whose frame_seq
      * restarts (kdp_stream_set_mtu re-inits the transport) sits "behind" the
      * client until it climbs back, and nothing else in the protocol notices —
@@ -213,12 +215,15 @@ typedef struct {
     kdp_cmd_t cmds[KDP_MAX_FRAME_OPS];
     kdp_decode_result_t last_decode;
 
-    /* Render state, reset to defaults at every frame start. */
+    /* Render state, reset to defaults at every frame start. `style` is the
+     * v7 STYLE record; `shadow` is the 12-byte TEXT_SHADOW record. */
     int16_t clip_x;
     int16_t clip_y;
     uint16_t clip_w;
     uint16_t clip_h;
-    uint8_t blend_mode;
+    kdp_style_t style;
+    kdp_text_shadow_t shadow;
+    uint8_t blend_mode;   /* style.blend; kept as its own byte for put_px() */
     int32_t transform[9]; /* 3x3 16.16 fixed, row-major */
 
     /* Resource store. The pool is a block allocator (no malloc): a free block
@@ -274,13 +279,11 @@ void kdp_client_init(kdp_client_t *client);
  * resync-pending flag so the host can send RESYNC_REQUEST. `length` must be
  * >= KDP_CHUNK_HEADER_SIZE.
  */
-kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
-                                        size_t length);
+kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk, size_t length);
 
 /* Decode a raw frame payload directly (no transport framing). A CHECKPOINT
  * is recognised from its leading sync op, not from header flags. */
-kdp_event_t kdp_client_feed_frame(kdp_client_t *client, const uint8_t *frame,
-                                        size_t length);
+kdp_event_t kdp_client_feed_frame(kdp_client_t *client, const uint8_t *frame, size_t length);
 
 /* The presented 240x240 RGB565 canvas (read-only; zeroed by init). */
 const uint16_t *kdp_client_canvas(const kdp_client_t *client);
@@ -314,7 +317,7 @@ bool kdp_client_poll_resync(kdp_client_t *client);
  * of range. `payload` points into the client's history and stays valid until
  * the next feed. */
 bool kdp_client_history_frame(const kdp_client_t *client, size_t index, uint8_t *seq,
-                                 uint8_t *flags, const uint8_t **payload, size_t *length);
+                              uint8_t *flags, const uint8_t **payload, size_t *length);
 
 /* ---- Uplink (docs/KDP.md §3.4) ---- */
 
@@ -354,7 +357,7 @@ uint16_t kdp_client_input_resolution(const kdp_client_t *client);
 
 /* Latest INPUT_STATE echo from the device (what the panel is showing). */
 void kdp_client_input_state(const kdp_client_t *client, uint8_t *enc, int16_t *position,
-                               uint8_t *pressed_mask, uint8_t *last_btn_seq);
+                            uint8_t *pressed_mask, uint8_t *last_btn_seq);
 
 /* sizeof(kdp_client_t), for bindings that must allocate it opaquely. */
 size_t kdp_client_sizeof(void);

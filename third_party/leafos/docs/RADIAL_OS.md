@@ -144,8 +144,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   ids 16..20 (`nav_seq` 0 = no hit, `nav_radius` 0 = no pointer geometry), which
   AS reads through `stateRead`; AS classifies the zone from that radius and the
   generated page-layer boundaries, then resolves page targets through the one
-  shipped door `lk_wasm_screen_req` (ABI 131154, version 2 after the layout
-  change).
+  shipped door `lk_wasm_screen_req` (ABI 458829, version 7, 77 doors: 72 core imports + 5 host helpers).
 - **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold

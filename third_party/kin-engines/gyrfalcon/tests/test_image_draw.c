@@ -246,7 +246,7 @@ static const image_case k_cases[] = {
 static void test_parity(void) {
   size_t i;
 
-  CHECK((uint8_t)GFX_OP_IMAGE == 0xCAU, "image is the additive opcode 0xCA");
+  CHECK((uint8_t)GFX_OP_IMAGE == 0xD4U, "image is the fresh v6 opcode 0xD4");
   CHECK(GFX_OP_IMAGE_PAYLOAD == 15U,
         "the payload is res, x, y, w, h, angle, flags, dither, alpha (15 B)");
   CHECK(gfx_op_supported((uint8_t)GFX_OP_IMAGE) != 0 &&

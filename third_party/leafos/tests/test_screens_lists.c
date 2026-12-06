@@ -297,9 +297,12 @@ static void case_pane_encoding(void) {
   case_name("pane-encoding");
   if (c == 0)
     return;
-  CHECK(sizeof(lk_core) == 4128u,
+  CHECK(sizeof(lk_core) == 4304u,
         "the list cursor costs lk_core NOTHING (the exact-size gate's number; "
-        "4128 = 4120 + 8 (nav_hit radius and realignment); 4120 not 3592: "
+        "4304 = 4120 + 8 (nav_hit radius and realignment) + 32 (c068f08 "
+        "stroke_style cap/join/blend in the pen and its snapshots) + 104 "
+        "(wire v7 canvas shadow and eight scope saves, less realignment); "
+        "4120 not 3592: "
         "0.7.0 put the pen and its 8-deep state stack inside "
         "lk_ccanvas (+272), 0.8.0 added the transform matrix — 24 live plus 24 "
         "in each of the eight snapshots (+216) — and 0.9.0-2 (73bb690) made "

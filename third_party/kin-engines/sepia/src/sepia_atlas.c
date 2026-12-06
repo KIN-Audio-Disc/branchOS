@@ -19,6 +19,20 @@ const sepia_glyph_t *sepia_glyph_by_slot(const sepia_font_t *face,
   return 0;
 }
 
+const sepia_glyph_t *sepia_glyph_by_codepoint(const sepia_font_t *face,
+                                               uint32_t codepoint) {
+  uint32_t i;
+  if (face == 0 || face->glyphs == 0) {
+    return 0;
+  }
+  for (i = 0; i < face->glyph_count; i++) {
+    if ((uint32_t)face->glyphs[i].codepoint == codepoint) {
+      return &face->glyphs[i];
+    }
+  }
+  return 0; /* unmapped: the native path DROPS the scalar */
+}
+
 int sepia_atlas_validate(const sepia_font_t *face, const uint8_t *rgb, int w,
                          int h) {
   if (rgb == 0)

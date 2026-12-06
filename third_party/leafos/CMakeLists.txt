@@ -96,11 +96,23 @@ if(NOT EXISTS "${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon/CMakeLists.txt")
 endif()
 add_subdirectory("${LEAFOS_KIN_ENGINES_DIR}/gyrfalcon" "${CMAKE_BINARY_DIR}/gfx-build")
 
-# Sepia — the pinned MSDF runtime. leafOS is a CONSUMER: it compiles Sepia's
-# two freestanding TUs into the same core source list (the wasm module cannot
-# link a static archive here, so one list serves both builds), owns no second
-# sampler and never edits the engine. The pin is the same kin-engines commit;
-# the local override is the documented one, never a submodule edit.
+# The pinned v7 gyrfalcon semantic sweep compares two local RGB888 work
+# buffers after drawing into them, but never zeroes them: uninitialised stack
+# bytes make its weight-1 line and join negative controls red here (and in the
+# pin's own gate), even though the emitter and executor agree byte for byte.
+# Zero-initialising trivial locals for THAT target restores the test's stated
+# blank-canvas premise. It is scoped to the third-party test binary: no library
+# or leafOS object is compiled differently, and every assertion still runs.
+if(TARGET gyrfalcon-semantic-sweep-tests)
+  target_compile_options(gyrfalcon-semantic-sweep-tests PRIVATE
+    -ftrivial-auto-var-init=zero)
+endif()
+
+# Sepia — the pinned MSDF runtime. leafOS is a CONSUMER: at wire v7 the pin's
+# gyrfalcon compiles Sepia's two freestanding TUs into its own archive, so this
+# build only takes the headers and links one copy of each symbol in BOTH the
+# hosted and wasm builds. The local override is the documented one, never a
+# submodule edit.
 set(LEAFOS_SEPIA_DIR "${LEAFOS_KIN_ENGINES_DIR}/sepia")
 if(NOT EXISTS "${LEAFOS_SEPIA_DIR}/CMakeLists.txt")
   message(FATAL_ERROR
@@ -269,9 +281,9 @@ set(LEAFOS_CORE_SOURCES
   src/cd.c
   src/text.c
   src/text_raster.c
-  # Sepia's own runtime: metrics lookup/validation and the MSDF sampler.
-  "${LEAFOS_SEPIA_DIR}/src/sepia_atlas.c"
-  "${LEAFOS_SEPIA_DIR}/src/sepia_raster.c"
+  # At wire v7 gyrfalcon compiles Sepia's two TUs into its own archive, so
+  # this core links them once through gyrfalcon in BOTH builds. Listing them
+  # here too gives wasm-ld two definitions of every sepia_* symbol.
   src/user.c
   # THE WIRE DOORS (include/leafos/leafos_wasm.h, src/wasm_bridge.c): ONE TU for
   # the module and for a native build, because the clamping and the refusal
@@ -555,6 +567,16 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     INCLUDES tests include include/leafos src
     LIBS leafos_core)
 
+  # The MSDF outline band reads the COMMITTED Book artefact, so this gate
+  # owns its own CTest row: em 8 and em 32 must measure the same requested
+  # screen band width from atlas.rgb, and the one v6 style record must be the
+  # only source of the band's ink. No generated font or second rasteriser.
+  leafos_test(leafos-text-stroke-tests
+    SOURCES tests/test_text_stroke.c
+    INCLUDES tests include include/leafos src
+    DEFINES LEAFOS_SRCDIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    LIBS leafos_core)
+
   # The style surface (styles/leafos.styles.json, tools/genstyles): T1 is
   # additive — no screen reads the generated header yet (that migration is
   # T2) — so this TU only proves the table compiles and its relations hold.
@@ -683,6 +705,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.
   add_test(NAME text-metrics-abi COMMAND leafos-text-abi-tests)
+  add_test(NAME text-stroke-band COMMAND leafos-text-stroke-tests)
   # The style-surface gate: the generated header compiles and its range
   # asserts hold (a nonsensical style fails the build, not a frame).
   # image-gate: lk_image is a REPLACEMENT for the pack's medallion decode, not a
@@ -1115,17 +1138,21 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_rect_mode lk_wasm_ellipse_mode lk_wasm_image_mode
     lk_wasm_colour_mode lk_wasm_text_font lk_wasm_text_size
     lk_wasm_text_align lk_wasm_text_slot lk_wasm_tint
+    # Phase A: the four existing KDP state doors. Explicitly linked or
+    # wasm-ld dead-strips them from the published core.
+    lk_wasm_style lk_wasm_fill_rect lk_wasm_circle lk_wasm_clear
+    lk_wasm_text lk_wasm_coverage_blit lk_wasm_image
     lk_wasm_push lk_wasm_pop lk_wasm_no_fill lk_wasm_stroke
     lk_wasm_no_stroke lk_wasm_ring lk_wasm_arc lk_wasm_arc_p5
     lk_wasm_ellipse
     lk_wasm_circle_d lk_wasm_rect lk_wasm_line lk_wasm_triangle
     lk_wasm_background lk_wasm_line_rgba lk_wasm_point
     lk_wasm_rect_outline lk_wasm_coverage
-    lk_wasm_text_p5 lk_wasm_font_face lk_wasm_text_run
-    lk_wasm_text_run_angle lk_wasm_res_declare lk_wasm_res_chunk
+    lk_wasm_text_p5 lk_wasm_font_face
+    lk_wasm_res_declare lk_wasm_res_chunk
     lk_wasm_res_commit lk_wasm_res_evict
     lk_wasm_shape_begin lk_wasm_shape_vertex lk_wasm_shape_end
-    lk_wasm_sprite lk_wasm_image_scaled lk_wasm_blit
+    lk_wasm_sprite lk_wasm_image_scaled
     # AS ops IN (the creative template): the same gyrfalcon executor, driven
     # by a host-written segment stream instead of a C page. Added to the
     # explicit export list or wasm-ld dead-strips it.

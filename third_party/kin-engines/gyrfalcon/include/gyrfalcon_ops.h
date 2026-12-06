@@ -1,4 +1,4 @@
-/* gyrfalcon_ops.h — the KDP v5 op stream: write it here, execute it there.
+/* gyrfalcon_ops.h — the KDP v7 op stream: write it here, execute it there.
  *
  * ops-out. A producer (the sketch guest, an app, a test) does not rasterise:
  * it appends drawing OPS to a byte arena with the emit functions below. A
@@ -53,7 +53,7 @@
  * is host-endianness and alignment independent, which is what lets the same
  * bytes be produced by a Cortex-M55 guest and consumed by a browser.
  *
- * WIRE v5 RESERVES the seven ids retired by v3/v4; their names, replacement
+ * WIRE v7 RESERVES 33 retired rows (v5, v6 and rect_v6 at 0x0D); their names, replacement
  * ops and numbers come from wire.retired in ops/ops.json through the generated
  * GFX_RETIRED_OPS rows. A v5 executor refuses them in BOTH dialect walks with
  * GFX_EXEC_RETIRED_OPCODE and the reason GFX_EXEC_RETIRED_REASON, never as an
@@ -329,7 +329,7 @@ int gfx_op_supported(uint8_t opcode);
 /* Why an opcode is not drawn, for logs and for the gate that pins the
  * classification. NULL for a supported opcode; never NULL for a skipped one.
  * For the seven retired ids it is exactly GFX_EXEC_RETIRED_REASON, KDP's own
- * reason string; for an opcode outside the table it names the v5 table. */
+ * reason string; for an opcode outside the table it names the v7 table. */
 const char *gfx_op_unsupported_reason(uint8_t opcode);
 
 /* The generated retired catalogue (ops.json wire.retired). The first returns
@@ -343,7 +343,7 @@ const char *gfx_op_retired_replacement(uint8_t opcode);
  * against `gfx_op_layout_*` in BOTH directions, so an op added to the table
  * without a classification row is a red gate rather than an op the executor
  * mislabels as "not in the table". `gfx_op_class_opcode` returns 0xFF for an
- * out-of-range index (0xFF is not a KDP v5 opcode). */
+ * out-of-range index (0xFF is the wasm-only log_i32 sentinel). */
 size_t gfx_op_class_count(void);
 uint8_t gfx_op_class_opcode(size_t index);
 

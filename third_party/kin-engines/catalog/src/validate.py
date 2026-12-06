@@ -195,8 +195,8 @@ def _validate_schema(schema: object, instance: object, path: str, out: list[str]
                     seen.append(encoded)
 
 
-def _check_model(doc: dict) -> list[str]:
-    """Invariants that JSON Schema cannot express, named the same as docs/RELEASE_SONG.md."""
+def _check_release_song(doc: dict) -> list[str]:
+    """Invariants that JSON Schema cannot express, named in docs/RELEASE_SONG.md."""
     out: list[str] = []
     release = doc.get("release")
     songs = doc.get("songs")
@@ -300,14 +300,117 @@ def _check_model(doc: dict) -> list[str]:
     return out
 
 
-def validate(schema: object, instance: object) -> list[str]:
-    """Return every named refusal; an empty list means the document is canonical."""
+def _pair_set(reference: object) -> set[tuple[object, object]] | None:
+    """Canonical pairs from a kin-release-song/1 reference, or None when absent.
+
+    Resolution is a host/reference operation: a standalone playlist or rights
+    document is structurally valid without one, but a caller that supplies a
+    reference refuses any pair the release/song authority does not contain.
+    """
+    if not isinstance(reference, dict) or reference.get("schema") != "kin-release-song/1":
+        return None
+    songs = reference.get("songs")
+    if not isinstance(songs, list):
+        return None
+    return {(song.get("release_id"), song.get("track_no"))
+            for song in songs if isinstance(song, dict)}
+
+
+def _check_playlist(doc: dict, reference: object = None) -> list[str]:
+    """kin-playlist/1 invariants: ordered pairs, bounds, resolution, revision."""
+    out: list[str] = []
+    playlist = doc.get("playlist")
+    if not isinstance(playlist, dict):
+        return out
+
+    name = playlist.get("name")
+    if isinstance(name, dict) and isinstance(name.get("canon"), str):
+        if len(name["canon"].encode("utf-8")) > 16:
+            out.append("PLAYLIST_NAME_TOO_LONG $.playlist.name.canon: "
+                       "name must fit the LU01 16-byte limit")
+    created = playlist.get("created_at_tick")
+    updated = playlist.get("updated_at_tick")
+    if _is_integer(created) and _is_integer(updated) and updated < created:
+        out.append(f"PLAYLIST_TIME_MISMATCH $.playlist.updated_at_tick: {updated} < created {created}")
+
+    entries = playlist.get("entries")
+    if not isinstance(entries, list):
+        return out
+    if len(entries) > 64:
+        out.append(f"PLAYLIST_OUT_OF_RANGE $.playlist.entries: {len(entries)} entries exceeds 64")
+    known = _pair_set(reference)
+    seen: set[tuple[object, object]] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        path = _child("$.playlist.entries", index)
+        pair = (entry.get("release_id"), entry.get("track_no"))
+        if pair in seen:
+            out.append(f"PLAYLIST_DUPLICATE_ENTRY {path}: ({pair[0]}, {pair[1]}) repeats")
+        seen.add(pair)
+        if (_is_integer(pair[0]) and pair[0] > 4294967295) or \
+                (_is_integer(pair[1]) and pair[1] > 65535):
+            out.append(f"PLAYLIST_OUT_OF_RANGE {path}: pair is outside weaver u32/u16 bounds")
+        if known is not None and pair not in known:
+            out.append(f"PLAYLIST_UNRESOLVED_PAIR {path}: ({pair[0]}, {pair[1]}) "
+                       "is absent from the canonical release/song reference")
+    return out
+
+
+def _check_work_rights(doc: dict, reference: object = None) -> list[str]:
+    """kin-work-rights/1 invariants: registered identifier, shares, resolution."""
+    out: list[str] = []
+    work = doc.get("work")
+    if not isinstance(work, dict):
+        return out
+    if not work.get("isrc") and not work.get("iswc"):
+        out.append("WORK_IDENTIFIER_REQUIRED $.work: an ISRC or an ISWC is required")
+
+    writers = work.get("writers")
+    if isinstance(writers, list):
+        shares = [row.get("percentage") for row in writers if isinstance(row, dict)]
+        if all(_is_integer(share) for share in shares):
+            if sum(shares) != 100:
+                out.append(f"WORK_SHARE_SUM $.work.writers: {sum(shares)} != 100")
+        seen: set[tuple[object, object]] = set()
+        for index, writer in enumerate(writers):
+            if not isinstance(writer, dict):
+                continue
+            key = (writer.get("pro"), writer.get("ipi"))
+            if key in seen:
+                out.append(f"WORK_DUPLICATE_WRITER {_child('$.work.writers', index)}: {_fmt(key)} repeats")
+            seen.add(key)
+
+    royalty = work.get("producer_royalty")
+    if isinstance(royalty, dict) and royalty.get("kind") == "NONE" and royalty.get("percentage") != 0:
+        out.append("WORK_ROYALTY_MISMATCH $.work.producer_royalty: NONE forbids a non-zero percentage")
+
+    known = _pair_set(reference)
+    if known is not None:
+        pair = (work.get("release_id"), work.get("track_no"))
+        if pair not in known:
+            out.append("WORK_PAIR_UNRESOLVED $.work: "
+                       f"({pair[0]}, {pair[1]}) is absent from the canonical release/song reference")
+    return out
+
+
+def validate(schema: object, instance: object, reference: object = None) -> list[str]:
+    """Return every named refusal; an empty list means the document is canonical.
+
+    `reference` is an optional kin-release-song/1 document used only to resolve
+    pairs in sibling contracts; it never becomes part of the instance.
+    """
     _scan_schema(schema, "$")
     refusals: list[str] = []
     _validate_schema(schema, instance, "$", refusals)
-    if refusals:
+    if refusals or not isinstance(instance, dict):
         return refusals
-    return _check_model(instance) if isinstance(instance, dict) else refusals
+    name = instance.get("schema")
+    if name == "kin-playlist/1":
+        return _check_playlist(instance, reference)
+    if name == "kin-work-rights/1":
+        return _check_work_rights(instance, reference)
+    return _check_release_song(instance)
 
 
 def main(argv: list[str]) -> int:

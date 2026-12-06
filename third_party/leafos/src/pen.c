@@ -29,141 +29,214 @@ _Static_assert(LK_PEN_SCOPE_MAX == GFX_STATE_MAX,
                "canvas had already moved past, and a deeper one would remember "
                "a scope the canvas refused");
 
+static lk_pen_style_v6 pen_default(void) {
+  lk_pen_style_v6 st;
+  st.mask = (uint8_t)LK_STYLE_FILL_ON;
+  st.fill_r = 0u; st.fill_g = 0u; st.fill_b = 0u; st.fill_a = 255u;
+  st.stroke_r = 0u; st.stroke_g = 0u; st.stroke_b = 0u; st.stroke_a = 255u;
+  st.text_r = 0u; st.text_g = 0u; st.text_b = 0u; st.text_a = 255u;
+  st.stroke_weight = 0u;
+  st.text_stroke_weight = 0u;
+  st.cap = (uint8_t)LK_CAP_BUTT;
+  st.join = (uint8_t)LK_JOIN_MITER;
+  st.blend = (uint8_t)LK_BLEND_SRC_OVER;
+  return st;
+}
+
+static int emit_style(lk_sketch_pen *pen) {
+  if (pen == 0 || pen->writer == 0)
+    return GFX_OP_BAD_ARG;
+  if ((pen->style.mask & (uint8_t)~LK_STYLE_MASK_KNOWN) != 0u)
+    return GFX_OP_BAD_ARG;
+  if (pen->style.blend == (uint8_t)LK_BLEND_SRC ||
+      pen->style.blend == (uint8_t)LK_BLEND_SRC_IN ||
+      pen->style.blend > (uint8_t)LK_BLEND_MAX ||
+      pen->style.cap > (uint8_t)LK_CAP_MAX ||
+      pen->style.join > (uint8_t)LK_JOIN_MAX)
+    return GFX_OP_BAD_ARG;
+  return gfx_emit_style(pen->writer, pen->style.mask,
+                        pen->style.fill_r, pen->style.fill_g,
+                        pen->style.fill_b, pen->style.fill_a,
+                        pen->style.stroke_r, pen->style.stroke_g,
+                        pen->style.stroke_b, pen->style.stroke_a,
+                        pen->style.text_r, pen->style.text_g,
+                        pen->style.text_b, pen->style.text_a,
+                        pen->style.stroke_weight, pen->style.text_stroke_weight,
+                        pen->style.cap, pen->style.join, pen->style.blend);
+}
+
 void lk_pen_init(lk_sketch_pen *pen, gfx_op_writer *writer) {
   int i;
   if (pen == 0)
     return;
   pen->writer = writer;
-  /* THE CANVAS' DEFAULT PEN, verbatim (gyrfalcon_color.h lk_pen: "FILL ON,
-   * STROKE OFF", colours RGB565 0, weight 0). No op is emitted for it: the
-   * wire's reader already starts here, and a `fill 0` / `no_stroke` pair at
-   * init would be bytes that say what the reader already knows. */
-  pen->stroke_colour = 0u;
-  pen->stroke_weight = 0u;
-  pen->stroke_on = 0u;
+  pen->style = pen_default();
   pen->depth = 0u;
-  for (i = 0; i < LK_PEN_SCOPE_MAX; i++) {
-    pen->saved[i].stroke_colour = 0u;
-    pen->saved[i].stroke_weight = 0u;
-    pen->saved[i].stroke_on = 0u;
-  }
+  for (i = 0; i < LK_PEN_SCOPE_MAX; i++)
+    pen->saved[i] = pen_default();
 }
 
-int lk_pen_fill(lk_sketch_pen *pen, uint16_t colour565) {
-  if (pen == 0)
-    return GFX_OP_BAD_ARG;
-  /* The fill is not mirrored: no verb in this kit reads it back, so there is
-   * nothing here to keep in step with the wire. `push`/`pop` still restore it —
-   * the CANVAS does that, on the reader's side of the wire. */
-  return gfx_emit_fill(pen->writer, colour565);
-}
+int lk_pen_style_apply(lk_sketch_pen *pen) { return emit_style(pen); }
 
-int lk_pen_no_fill(lk_sketch_pen *pen) {
-  if (pen == 0)
-    return GFX_OP_BAD_ARG;
-  return gfx_emit_no_fill(pen->writer);
-}
-
-int lk_pen_stroke(lk_sketch_pen *pen, uint16_t colour565, uint8_t weight) {
+int lk_pen_style_fill(lk_sketch_pen *pen, lk_rgba ink) {
   int rc;
   if (pen == 0)
     return GFX_OP_BAD_ARG;
-  rc = gfx_emit_stroke(pen->writer, colour565, weight);
-  /* Mirrored only on a committed emit: a dropped op must not move the mirror,
-   * or a later weight() would compose a colour the frame does not carry. */
-  if (rc == GFX_OP_OK) {
-    pen->stroke_colour = colour565;
-    pen->stroke_weight = weight;
-    pen->stroke_on = 1u;
+  pen->style.fill_r = ink.r; pen->style.fill_g = ink.g;
+  pen->style.fill_b = ink.b; pen->style.fill_a = ink.a;
+  pen->style.mask = (uint8_t)(pen->style.mask | LK_STYLE_FILL_ON);
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style = pen->saved[0];
+  return rc;
+}
+
+int lk_pen_style_stroke(lk_sketch_pen *pen, lk_rgba ink, uint8_t weight) {
+  int rc;
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  pen->style.stroke_r = ink.r; pen->style.stroke_g = ink.g;
+  pen->style.stroke_b = ink.b; pen->style.stroke_a = ink.a;
+  pen->style.stroke_weight = weight;
+  pen->style.mask = (uint8_t)(pen->style.mask | LK_STYLE_STROKE_ON);
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style = pen_default();
+  return rc;
+}
+
+int lk_pen_style_text(lk_sketch_pen *pen, lk_rgba ink) {
+  int rc;
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  pen->style.text_r = ink.r; pen->style.text_g = ink.g;
+  pen->style.text_b = ink.b; pen->style.text_a = ink.a;
+  pen->style.mask = (uint8_t)(pen->style.mask | LK_STYLE_FILL_ON);
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style = pen_default();
+  return rc;
+}
+
+int lk_pen_style_blend(lk_sketch_pen *pen, uint8_t blend) {
+  int rc;
+  uint8_t old;
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  old = pen->style.blend;
+  pen->style.blend = blend;
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style.blend = old;
+  return rc;
+}
+
+int lk_pen_style_cap_join(lk_sketch_pen *pen, uint8_t cap, uint8_t join) {
+  int rc;
+  uint8_t old_cap = pen->style.cap;
+  uint8_t old_join = pen->style.join;
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  pen->style.cap = cap;
+  pen->style.join = join;
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK) {
+    pen->style.cap = old_cap;
+    pen->style.join = old_join;
   }
   return rc;
+}
+
+int lk_pen_fill(lk_sketch_pen *pen, uint16_t colour565) {
+  return lk_pen_style_fill(pen, gfx_rgb565_to_rgba(colour565));
+}
+
+int lk_pen_no_fill(lk_sketch_pen *pen) {
+  int rc;
+  if (pen == 0)
+    return GFX_OP_BAD_ARG;
+  pen->style.mask = (uint8_t)(pen->style.mask & (uint8_t)~LK_STYLE_FILL_ON);
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style.mask = (uint8_t)(pen->style.mask | LK_STYLE_FILL_ON);
+  return rc;
+}
+
+int lk_pen_stroke(lk_sketch_pen *pen, uint16_t colour565, uint8_t weight) {
+  return lk_pen_style_stroke(pen, gfx_rgb565_to_rgba(colour565), weight);
 }
 
 int lk_pen_no_stroke(lk_sketch_pen *pen) {
   int rc;
   if (pen == 0)
     return GFX_OP_BAD_ARG;
-  rc = gfx_emit_no_stroke(pen->writer);
-  if (rc == GFX_OP_OK)
-    pen->stroke_on = 0u; /* colour and weight are KEPT on the wire */
+  pen->style.mask = (uint8_t)(pen->style.mask & (uint8_t)~LK_STYLE_STROKE_ON);
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style.mask = (uint8_t)(pen->style.mask | LK_STYLE_STROKE_ON);
   return rc;
 }
 
 int lk_pen_rgb888(lk_sketch_pen *pen, uint8_t which, uint8_t r, uint8_t g, uint8_t b) {
-  if (pen == 0)
+  uint8_t old_r, old_g, old_b;
+  int rc;
+  if (pen == 0 || which > (uint8_t)LK_PEN_INK_STROKE)
     return GFX_OP_BAD_ARG;
-  /* Straight through, in the wire's own field order (which, r, g, b) — see the
-   * declaration in leafos_pen.h for why the order is the table's. NOTHING is
-   * converted here, and that is the whole reason the op exists: the pin's pen
-   * stores r/g/b channels (gyrfalcon_color.h lk_pen, c_pen_set_rgb888), so an
-   * 8-bit token reaches the paint with nothing rounded off it. Emitting the
-   * 565 widening of a token instead would be the quantisation this exists to
-   * avoid.
-   *
-   * NOTHING IS COMPOSED AND NOTHING IS MIRRORED, and both halves of that are
-   * the wire's rule rather than a simplification here:
-   *
-   *  - not composed: no verb in this kit folds a colour into another op, and
-   *    an arbitrary triple has no 565 word to fold it into (it is exactly the
-   *    colours a 565 word cannot express that need this op).
-   *  - not mirrored: the stroke mirror holds the WIRE's u16 colour (WEIGHT in
-   *    the header) and a triple is not one. The consequence is real and NAMED
-   *    at the declaration — a lk_pen_weight() after an 8-bit stroke ink
-   *    re-emits `stroke` with the mirrored word and overwrites it — and the
-   *    pen-rgb888 gate measures that overwrite instead of describing it.
-   *
-   * `which` is NOT checked against the LK_PEN_INK_* pair: an out-of-pair value
-   * is EMITTED, then refused by the executor (counted and named), exactly as
-   * every other argument in this file is treated. A wrapper that answered -1
-   * without calling the core is how a refusal that did not exist once got
-   * documented. */
-  return gfx_emit_pen_rgb888(pen->writer, which, r, g, b);
+  if (which == (uint8_t)LK_PEN_INK_FILL) {
+    old_r = pen->style.fill_r; old_g = pen->style.fill_g; old_b = pen->style.fill_b;
+    pen->style.fill_r = r; pen->style.fill_g = g; pen->style.fill_b = b;
+    rc = emit_style(pen);
+    if (rc != GFX_OP_OK) {
+      pen->style.fill_r = old_r; pen->style.fill_g = old_g; pen->style.fill_b = old_b;
+    }
+    return rc;
+  }
+  old_r = pen->style.stroke_r; old_g = pen->style.stroke_g; old_b = pen->style.stroke_b;
+  pen->style.stroke_r = r; pen->style.stroke_g = g; pen->style.stroke_b = b;
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK) {
+    pen->style.stroke_r = old_r; pen->style.stroke_g = old_g; pen->style.stroke_b = old_b;
+  }
+  return rc;
 }
 
 int lk_pen_weight(lk_sketch_pen *pen, uint8_t weight) {
   int rc;
+  uint8_t old = pen->style.stroke_weight;
   if (pen == 0)
     return GFX_OP_BAD_ARG;
-  /* One op, because there is no weight-only wire op: stroke(colour, w) means
-   * exactly this when the stroke is already on. */
-  rc = gfx_emit_stroke(pen->writer, pen->stroke_colour, weight);
+  pen->style.stroke_weight = weight;
+  rc = emit_style(pen);
   if (rc != GFX_OP_OK)
-    return rc;
-  pen->stroke_weight = weight;
-  if (pen->stroke_on != 0u)
-    return GFX_OP_OK;
-  /* The stroke was OFF, and a `stroke` op turns it ON (c_pen_stroke). A weight
-   * change must not do that, so the enable bit is put back. The colour and the
-   * weight the stroke op just wrote are what the reader keeps — exactly the
-   * "kept, ready for the next stroke op" rule of no_stroke. */
-  rc = gfx_emit_no_stroke(pen->writer);
+    pen->style.stroke_weight = old;
   return rc;
 }
 
 int lk_pen_alpha(lk_sketch_pen *pen, uint8_t alpha) {
+  int rc;
+  lk_pen_style_v6 old = pen->style;
   if (pen == 0)
     return GFX_OP_BAD_ARG;
-  /* Emitted as-is: the wire's field IS a u8, so the whole domain is
-   * representable and there is nothing to clamp or to refuse here (unlike
-   * c_pen_set_alpha, whose int argument needs one). Nothing is mirrored — no
-   * verb in this kit composes an alpha into another op, so there is no
-   * "next op" for it to go stale in; push/pop carry it on the canvas' side. */
-  return gfx_emit_pen_alpha(pen->writer, alpha);
+  /* v6 has per-ink alpha: one setter applies the caller's coverage to all
+   * three inks, never to a shared pen byte. */
+  pen->style.fill_a = alpha;
+  pen->style.stroke_a = alpha;
+  pen->style.text_a = alpha;
+  rc = emit_style(pen);
+  if (rc != GFX_OP_OK)
+    pen->style = old;
+  return rc;
 }
 
 int lk_pen_push(lk_sketch_pen *pen) {
   int rc;
   if (pen == 0)
     return GFX_OP_BAD_ARG;
-  /* Emitted FIRST and unconditionally: the canvas, not this kit, owns the
-   * depth decision, and the executor counts a ninth push as state_refused. */
   rc = gfx_emit_push(pen->writer);
   if (rc != GFX_OP_OK)
     return rc;
   if (pen->depth < (uint8_t)LK_PEN_SCOPE_MAX) {
-    pen->saved[pen->depth].stroke_colour = pen->stroke_colour;
-    pen->saved[pen->depth].stroke_weight = pen->stroke_weight;
-    pen->saved[pen->depth].stroke_on = pen->stroke_on;
+    pen->saved[pen->depth] = pen->style;
     pen->depth++;
   }
   return GFX_OP_OK;
@@ -176,13 +249,9 @@ int lk_pen_pop(lk_sketch_pen *pen) {
   rc = gfx_emit_pop(pen->writer);
   if (rc != GFX_OP_OK)
     return rc;
-  /* Below the frame base: the canvas refuses the pop and counts
-   * state_underflow, and it restores nothing — so neither does the mirror. */
   if (pen->depth > 0u) {
     pen->depth--;
-    pen->stroke_colour = pen->saved[pen->depth].stroke_colour;
-    pen->stroke_weight = pen->saved[pen->depth].stroke_weight;
-    pen->stroke_on = pen->saved[pen->depth].stroke_on;
+    pen->style = pen->saved[pen->depth];
   }
   return GFX_OP_OK;
 }

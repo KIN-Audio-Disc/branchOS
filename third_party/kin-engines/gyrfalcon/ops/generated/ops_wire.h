@@ -8,11 +8,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* KDP v5 framing. Every multi-byte field is little-endian and is
+/* KDP v7 framing. Every multi-byte field is little-endian and is
  * written and read byte by byte (gfxi_put_* / gfxi_get_*), never by
  * casting a struct at a buffer, so the wire does not depend on host
  * endianness, alignment or padding. */
-#define GFX_WIRE_VERSION 5U
+#define GFX_WIRE_VERSION 7U
 #define GFX_WIRE_HEADER_BYTES 6U
 
 #define GFX_WIRE_HDR_VERSION      0U
@@ -34,32 +34,24 @@
 /* Wire opcodes — the frozen KDP opcode space. */
 #define GFX_OP_END_FRAME                 0x00U
 #define GFX_OP_CLEAR                     0x01U
-#define GFX_OP_FILL_RECT                 0x02U
-#define GFX_OP_ROUND_RECT                0x03U
-#define GFX_OP_CIRCLE                    0x04U
-#define GFX_OP_LINE                      0x05U
-#define GFX_OP_TRIANGLE                  0x08U
+#define GFX_OP_STYLE                     0x0CU
+#define GFX_OP_RECT                      0x13U
+#define GFX_OP_LINE                      0x10U
+#define GFX_OP_TRIANGLE                  0x11U
 #define GFX_OP_GRADIENT_LINEAR           0x09U
 #define GFX_OP_GRADIENT_RADIAL           0x0AU
-#define GFX_OP_CD_DISC                   0x0BU
+#define GFX_OP_CD_DISC                   0x12U
 #define GFX_OP_CLIP                      0x40U
 #define GFX_OP_CLIP_RESET                0x41U
-#define GFX_OP_BLEND_MODE                0x42U
 #define GFX_OP_TRANSFORM                 0x43U
 #define GFX_OP_TRANSFORM_RESET           0x44U
 #define GFX_OP_PUSH                      0x45U
 #define GFX_OP_POP                       0x46U
-#define GFX_OP_FILL                      0x47U
-#define GFX_OP_NO_FILL                   0x48U
-#define GFX_OP_STROKE                    0x49U
-#define GFX_OP_NO_STROKE                 0x4AU
 #define GFX_OP_RING                      0x4BU
 #define GFX_OP_ARC                       0x4CU
 #define GFX_OP_ELLIPSE                   0x4DU
 #define GFX_OP_POLYGON                   0x4EU
 #define GFX_OP_CURVE                     0x4FU
-#define GFX_OP_PEN_ALPHA                 0x50U
-#define GFX_OP_PEN_RGB888                0x53U
 #define GFX_OP_RES_DECLARE               0x80U
 #define GFX_OP_RES_CHUNK                 0x81U
 #define GFX_OP_RES_COMMIT                0x82U
@@ -67,41 +59,118 @@
 #define GFX_OP_FONT_FACE                 0x84U
 #define GFX_OP_INPUT_DESC                0xC0U
 #define GFX_OP_INPUT_STATE               0xC1U
-#define GFX_OP_PALETTE_SET               0xC4U
-#define GFX_OP_STROKE_STYLE              0xCEU
-#define GFX_OP_LINE_RGBA                 0xC5U
-#define GFX_OP_RECT_OUTLINE_RGBA         0xC6U
-#define GFX_OP_POINT_RGBA                0xC7U
-#define GFX_OP_COVERAGE_BLIT             0xC8U
-#define GFX_OP_IMAGE                     0xCAU
-#define GFX_OP_TEXT_RUN                  0xCCU
+#define GFX_OP_TEXT                      0xD0U
+#define GFX_OP_TEXT_SHADOW               0xD5U
+#define GFX_OP_POINT                     0xD2U
+#define GFX_OP_COVERAGE_BLIT             0xD3U
+#define GFX_OP_IMAGE                     0xD4U
 #define GFX_OP_STATE_CORE                0xCDU
 #define GFX_OP_STATE_HOST                0xCBU
 
 /* RETIRED opcodes — RESERVED. These numbers are never reissued: a
- * v5 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE
- * / KDP_RETIRED_OPCODE. Generated from wire.retired, not prose. */
+ * v7 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE
+ * / KDP_RETIRED_OPCODE. Multiple retired names may share one number
+ * (0x0D: rect_v6, fill_rect_v6); every row is named. Generated from
+ * wire.retired, not prose. */
 #define GFX_RETIRED_OP_TEXT              0x06U
 #define GFX_RETIRED_OP_TEXT_NAME         "text"
-#define GFX_RETIRED_OP_TEXT_REPLACEMENT  "text_run"
+#define GFX_RETIRED_OP_TEXT_REPLACEMENT  "text"
 #define GFX_RETIRED_OP_BLIT              0x07U
 #define GFX_RETIRED_OP_BLIT_NAME         "blit"
 #define GFX_RETIRED_OP_BLIT_REPLACEMENT  "image"
 #define GFX_RETIRED_OP_PEN_RECT          0x51U
 #define GFX_RETIRED_OP_PEN_RECT_NAME     "pen_rect"
-#define GFX_RETIRED_OP_PEN_RECT_REPLACEMENT "fill_rect"
+#define GFX_RETIRED_OP_PEN_RECT_REPLACEMENT "rect"
 #define GFX_RETIRED_OP_PEN_DISC          0x52U
 #define GFX_RETIRED_OP_PEN_DISC_NAME     "pen_disc"
-#define GFX_RETIRED_OP_PEN_DISC_REPLACEMENT "circle"
+#define GFX_RETIRED_OP_PEN_DISC_REPLACEMENT "ellipse"
 #define GFX_RETIRED_OP_TEXT_ANGLE        0xC2U
 #define GFX_RETIRED_OP_TEXT_ANGLE_NAME   "text_angle"
-#define GFX_RETIRED_OP_TEXT_ANGLE_REPLACEMENT "text_run"
+#define GFX_RETIRED_OP_TEXT_ANGLE_REPLACEMENT "text"
 #define GFX_RETIRED_OP_TEXT_STYLED       0xC3U
 #define GFX_RETIRED_OP_TEXT_STYLED_NAME  "text_styled"
-#define GFX_RETIRED_OP_TEXT_STYLED_REPLACEMENT "text_run"
+#define GFX_RETIRED_OP_TEXT_STYLED_REPLACEMENT "text"
 #define GFX_RETIRED_OP_SPRITE            0xC9U
 #define GFX_RETIRED_OP_SPRITE_NAME       "sprite"
 #define GFX_RETIRED_OP_SPRITE_REPLACEMENT "image"
+#define GFX_RETIRED_OP_RECT_V6           0x0DU
+#define GFX_RETIRED_OP_RECT_V6_NAME      "rect_v6"
+#define GFX_RETIRED_OP_RECT_V6_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_FILL_RECT_V6      0x0DU
+#define GFX_RETIRED_OP_FILL_RECT_V6_NAME "fill_rect_v6"
+#define GFX_RETIRED_OP_FILL_RECT_V6_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_ROUND_RECT_V6     0x0EU
+#define GFX_RETIRED_OP_ROUND_RECT_V6_NAME "round_rect_v6"
+#define GFX_RETIRED_OP_ROUND_RECT_V6_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_CIRCLE_V6         0x0FU
+#define GFX_RETIRED_OP_CIRCLE_V6_NAME    "circle_v6"
+#define GFX_RETIRED_OP_CIRCLE_V6_REPLACEMENT "ellipse"
+#define GFX_RETIRED_OP_RECT_OUTLINE_V6   0xD1U
+#define GFX_RETIRED_OP_RECT_OUTLINE_V6_NAME "rect_outline_v6"
+#define GFX_RETIRED_OP_RECT_OUTLINE_V6_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_BLEND_MODE        0x42U
+#define GFX_RETIRED_OP_BLEND_MODE_NAME   "blend_mode"
+#define GFX_RETIRED_OP_BLEND_MODE_REPLACEMENT "style"
+#define GFX_RETIRED_OP_FILL              0x47U
+#define GFX_RETIRED_OP_FILL_NAME         "fill"
+#define GFX_RETIRED_OP_FILL_REPLACEMENT  "style"
+#define GFX_RETIRED_OP_NO_FILL           0x48U
+#define GFX_RETIRED_OP_NO_FILL_NAME      "no_fill"
+#define GFX_RETIRED_OP_NO_FILL_REPLACEMENT "style"
+#define GFX_RETIRED_OP_STROKE            0x49U
+#define GFX_RETIRED_OP_STROKE_NAME       "stroke"
+#define GFX_RETIRED_OP_STROKE_REPLACEMENT "style"
+#define GFX_RETIRED_OP_NO_STROKE         0x4AU
+#define GFX_RETIRED_OP_NO_STROKE_NAME    "no_stroke"
+#define GFX_RETIRED_OP_NO_STROKE_REPLACEMENT "style"
+#define GFX_RETIRED_OP_PEN_ALPHA         0x50U
+#define GFX_RETIRED_OP_PEN_ALPHA_NAME    "pen_alpha"
+#define GFX_RETIRED_OP_PEN_ALPHA_REPLACEMENT "style"
+#define GFX_RETIRED_OP_PEN_RGB888        0x53U
+#define GFX_RETIRED_OP_PEN_RGB888_NAME   "pen_rgb888"
+#define GFX_RETIRED_OP_PEN_RGB888_REPLACEMENT "style"
+#define GFX_RETIRED_OP_PALETTE_SET       0xC4U
+#define GFX_RETIRED_OP_PALETTE_SET_NAME  "palette_set"
+#define GFX_RETIRED_OP_PALETTE_SET_REPLACEMENT "style"
+#define GFX_RETIRED_OP_STROKE_STYLE      0xCEU
+#define GFX_RETIRED_OP_STROKE_STYLE_NAME "stroke_style"
+#define GFX_RETIRED_OP_STROKE_STYLE_REPLACEMENT "style"
+#define GFX_RETIRED_OP_TEXT_RUN          0xCCU
+#define GFX_RETIRED_OP_TEXT_RUN_NAME     "text_run"
+#define GFX_RETIRED_OP_TEXT_RUN_REPLACEMENT "text"
+#define GFX_RETIRED_OP_FILL_RECT         0x02U
+#define GFX_RETIRED_OP_FILL_RECT_NAME    "fill_rect"
+#define GFX_RETIRED_OP_FILL_RECT_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_ROUND_RECT        0x03U
+#define GFX_RETIRED_OP_ROUND_RECT_NAME   "round_rect"
+#define GFX_RETIRED_OP_ROUND_RECT_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_CIRCLE            0x04U
+#define GFX_RETIRED_OP_CIRCLE_NAME       "circle"
+#define GFX_RETIRED_OP_CIRCLE_REPLACEMENT "ellipse"
+#define GFX_RETIRED_OP_LINE              0x05U
+#define GFX_RETIRED_OP_LINE_NAME         "line"
+#define GFX_RETIRED_OP_LINE_REPLACEMENT  "line"
+#define GFX_RETIRED_OP_TRIANGLE          0x08U
+#define GFX_RETIRED_OP_TRIANGLE_NAME     "triangle"
+#define GFX_RETIRED_OP_TRIANGLE_REPLACEMENT "triangle"
+#define GFX_RETIRED_OP_CD_DISC           0x0BU
+#define GFX_RETIRED_OP_CD_DISC_NAME      "cd_disc"
+#define GFX_RETIRED_OP_CD_DISC_REPLACEMENT "cd_disc"
+#define GFX_RETIRED_OP_LINE_RGBA         0xC5U
+#define GFX_RETIRED_OP_LINE_RGBA_NAME    "line_rgba"
+#define GFX_RETIRED_OP_LINE_RGBA_REPLACEMENT "line"
+#define GFX_RETIRED_OP_RECT_OUTLINE_RGBA 0xC6U
+#define GFX_RETIRED_OP_RECT_OUTLINE_RGBA_NAME "rect_outline_rgba"
+#define GFX_RETIRED_OP_RECT_OUTLINE_RGBA_REPLACEMENT "rect"
+#define GFX_RETIRED_OP_POINT_RGBA        0xC7U
+#define GFX_RETIRED_OP_POINT_RGBA_NAME   "point_rgba"
+#define GFX_RETIRED_OP_POINT_RGBA_REPLACEMENT "point"
+#define GFX_RETIRED_OP_COVERAGE_BLIT     0xC8U
+#define GFX_RETIRED_OP_COVERAGE_BLIT_NAME "coverage_blit"
+#define GFX_RETIRED_OP_COVERAGE_BLIT_REPLACEMENT "coverage_blit"
+#define GFX_RETIRED_OP_IMAGE             0xCAU
+#define GFX_RETIRED_OP_IMAGE_NAME        "image"
+#define GFX_RETIRED_OP_IMAGE_REPLACEMENT "image"
 #define GFX_RETIRED_OPS \
   GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT, GFX_RETIRED_OP_TEXT_NAME, GFX_RETIRED_OP_TEXT_REPLACEMENT) \
   GFX_RETIRED_ROW(GFX_RETIRED_OP_BLIT, GFX_RETIRED_OP_BLIT_NAME, GFX_RETIRED_OP_BLIT_REPLACEMENT) \
@@ -109,7 +178,142 @@
   GFX_RETIRED_ROW(GFX_RETIRED_OP_PEN_DISC, GFX_RETIRED_OP_PEN_DISC_NAME, GFX_RETIRED_OP_PEN_DISC_REPLACEMENT) \
   GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT_ANGLE, GFX_RETIRED_OP_TEXT_ANGLE_NAME, GFX_RETIRED_OP_TEXT_ANGLE_REPLACEMENT) \
   GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT_STYLED, GFX_RETIRED_OP_TEXT_STYLED_NAME, GFX_RETIRED_OP_TEXT_STYLED_REPLACEMENT) \
-  GFX_RETIRED_ROW(GFX_RETIRED_OP_SPRITE, GFX_RETIRED_OP_SPRITE_NAME, GFX_RETIRED_OP_SPRITE_REPLACEMENT)
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_SPRITE, GFX_RETIRED_OP_SPRITE_NAME, GFX_RETIRED_OP_SPRITE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_RECT_V6, GFX_RETIRED_OP_RECT_V6_NAME, GFX_RETIRED_OP_RECT_V6_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_FILL_RECT_V6, GFX_RETIRED_OP_FILL_RECT_V6_NAME, GFX_RETIRED_OP_FILL_RECT_V6_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_ROUND_RECT_V6, GFX_RETIRED_OP_ROUND_RECT_V6_NAME, GFX_RETIRED_OP_ROUND_RECT_V6_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_CIRCLE_V6, GFX_RETIRED_OP_CIRCLE_V6_NAME, GFX_RETIRED_OP_CIRCLE_V6_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_RECT_OUTLINE_V6, GFX_RETIRED_OP_RECT_OUTLINE_V6_NAME, GFX_RETIRED_OP_RECT_OUTLINE_V6_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_BLEND_MODE, GFX_RETIRED_OP_BLEND_MODE_NAME, GFX_RETIRED_OP_BLEND_MODE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_FILL, GFX_RETIRED_OP_FILL_NAME, GFX_RETIRED_OP_FILL_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_NO_FILL, GFX_RETIRED_OP_NO_FILL_NAME, GFX_RETIRED_OP_NO_FILL_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_STROKE, GFX_RETIRED_OP_STROKE_NAME, GFX_RETIRED_OP_STROKE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_NO_STROKE, GFX_RETIRED_OP_NO_STROKE_NAME, GFX_RETIRED_OP_NO_STROKE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_PEN_ALPHA, GFX_RETIRED_OP_PEN_ALPHA_NAME, GFX_RETIRED_OP_PEN_ALPHA_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_PEN_RGB888, GFX_RETIRED_OP_PEN_RGB888_NAME, GFX_RETIRED_OP_PEN_RGB888_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_PALETTE_SET, GFX_RETIRED_OP_PALETTE_SET_NAME, GFX_RETIRED_OP_PALETTE_SET_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_STROKE_STYLE, GFX_RETIRED_OP_STROKE_STYLE_NAME, GFX_RETIRED_OP_STROKE_STYLE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_TEXT_RUN, GFX_RETIRED_OP_TEXT_RUN_NAME, GFX_RETIRED_OP_TEXT_RUN_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_FILL_RECT, GFX_RETIRED_OP_FILL_RECT_NAME, GFX_RETIRED_OP_FILL_RECT_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_ROUND_RECT, GFX_RETIRED_OP_ROUND_RECT_NAME, GFX_RETIRED_OP_ROUND_RECT_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_CIRCLE, GFX_RETIRED_OP_CIRCLE_NAME, GFX_RETIRED_OP_CIRCLE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_LINE, GFX_RETIRED_OP_LINE_NAME, GFX_RETIRED_OP_LINE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_TRIANGLE, GFX_RETIRED_OP_TRIANGLE_NAME, GFX_RETIRED_OP_TRIANGLE_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_CD_DISC, GFX_RETIRED_OP_CD_DISC_NAME, GFX_RETIRED_OP_CD_DISC_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_LINE_RGBA, GFX_RETIRED_OP_LINE_RGBA_NAME, GFX_RETIRED_OP_LINE_RGBA_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_RECT_OUTLINE_RGBA, GFX_RETIRED_OP_RECT_OUTLINE_RGBA_NAME, GFX_RETIRED_OP_RECT_OUTLINE_RGBA_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_POINT_RGBA, GFX_RETIRED_OP_POINT_RGBA_NAME, GFX_RETIRED_OP_POINT_RGBA_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_COVERAGE_BLIT, GFX_RETIRED_OP_COVERAGE_BLIT_NAME, GFX_RETIRED_OP_COVERAGE_BLIT_REPLACEMENT) \
+  GFX_RETIRED_ROW(GFX_RETIRED_OP_IMAGE, GFX_RETIRED_OP_IMAGE_NAME, GFX_RETIRED_OP_IMAGE_REPLACEMENT)
+
+
+/* Domain table from ops.json "domains": generated once, read
+ * by the executor's named refusals, the native engines and the
+ * gates. GFX_DOMAIN_ROW is the enumerable form; the macros are the
+ * compiled form. */
+#define GFX_DOMAIN_STYLE_CAP_MAX             2U
+#define GFX_DOMAIN_STYLE_JOIN_MAX            2U
+#define GFX_DOMAIN_STYLE_MASK_KNOWN          7U
+#define GFX_DOMAIN_STYLE_STROKE_WEIGHT_MAX   32U
+#define GFX_DOMAIN_STYLE_STROKE_WEIGHT_MIN   1U
+#define GFX_DOMAIN_STYLE_TEXT_STROKE_WEIGHT_MAX 16U
+#define GFX_DOMAIN_STYLE_TEXT_STROKE_WEIGHT_MIN 0U
+#define GFX_DOMAIN_TEXT_ALIGN_MAX            2U
+#define GFX_DOMAIN_TEXT_ALIGN_MIN            0U
+#define GFX_DOMAIN_TEXT_ANGLE_BAM16_MAX      65535U
+#define GFX_DOMAIN_TEXT_ANGLE_BAM16_MIN      0U
+#define GFX_DOMAIN_TEXT_COVERAGE_BAND        2U
+#define GFX_DOMAIN_TEXT_COVERAGE_FACE        3U
+#define GFX_DOMAIN_TEXT_COVERAGE_NONE        0U
+#define GFX_DOMAIN_TEXT_COVERAGE_SHADOW      1U
+#define GFX_DOMAIN_TEXT_EM_Q8_MAX            65535U
+#define GFX_DOMAIN_TEXT_EM_Q8_MIN            256U
+#define GFX_DOMAIN_TEXT_FIXED_BYTES          16U
+#define GFX_DOMAIN_TEXT_FLAG_KNOWN           3U
+#define GFX_DOMAIN_TEXT_FLAG_NO_OPTICAL      2U
+#define GFX_DOMAIN_TEXT_FLAG_TRIM_LEFT       1U
+#define GFX_DOMAIN_TEXT_N_MAX                239U
+#define GFX_DOMAIN_TEXT_N_MIN                1U
+#define GFX_DOMAIN_TEXT_TRACKING_Q8_MAX      32767U
+#define GFX_DOMAIN_TEXT_TRACKING_Q8_MIN      -32768U
+#define GFX_DOMAIN_TEXT_WORD_Q8_MAX          32767U
+#define GFX_DOMAIN_TEXT_WORD_Q8_MIN          -32768U
+#define GFX_DOMAIN_SHADOW_BYTES              12U
+#define GFX_DOMAIN_SHADOW_COLOUR_MAX         2U
+#define GFX_DOMAIN_SHADOW_OPACITY_MAX        255U
+#define GFX_DOMAIN_SHADOW_RESERVED           0U
+#define GFX_DOMAIN_GRADIENT_COUNT_MAX        255U
+#define GFX_DOMAIN_GRADIENT_COUNT_MIN        2U
+#define GFX_DOMAIN_GRADIENT_LINEAR_FIXED_BYTES 10U
+#define GFX_DOMAIN_GRADIENT_POSITION_MAX     255U
+#define GFX_DOMAIN_GRADIENT_POSITION_MIN     0U
+#define GFX_DOMAIN_GRADIENT_RADIAL_FIXED_BYTES 8U
+#define GFX_DOMAIN_GRADIENT_STOP_BYTES       3U
+#define GFX_DOMAIN_IMAGE_DITHER_MAX          1U
+#define GFX_DOMAIN_IMAGE_FLAG_CLIP_MEDALLION 4U
+#define GFX_DOMAIN_IMAGE_FLAG_CLIP_REFLECT   8U
+#define GFX_DOMAIN_IMAGE_FLAG_KNOWN          15U
+#define GFX_DOMAIN_IMAGE_FLAG_REVERSE_Y      1U
+#define GFX_DOMAIN_IMAGE_FLAG_ROW_FADE       2U
+#define GFX_DOMAIN_IMAGE_FMT_MSDF            5U
+#define GFX_DOMAIN_IMAGE_FMT_RGB444          4U
+#define GFX_DOMAIN_RESOURCE_GLYPH_BYTES      16U
+#define GFX_DOMAIN_RESOURCE_KERN_BYTES       6U
+#define GFX_DOMAIN_RESOURCE_MSDF_HEADER_BYTES 24U
+#define GFX_DOMAIN_RESOURCE_UPM_MAX          65536U
+#define GFX_DOMAIN_RESOURCE_UPM_MIN          1U
+#define GFX_DOMAIN_ROWS \
+  GFX_DOMAIN_ROW(STYLE, CAP_MAX, 2U) \
+  GFX_DOMAIN_ROW(STYLE, JOIN_MAX, 2U) \
+  GFX_DOMAIN_ROW(STYLE, MASK_KNOWN, 7U) \
+  GFX_DOMAIN_ROW(STYLE, STROKE_WEIGHT_MAX, 32U) \
+  GFX_DOMAIN_ROW(STYLE, STROKE_WEIGHT_MIN, 1U) \
+  GFX_DOMAIN_ROW(STYLE, TEXT_STROKE_WEIGHT_MAX, 16U) \
+  GFX_DOMAIN_ROW(STYLE, TEXT_STROKE_WEIGHT_MIN, 0U) \
+  GFX_DOMAIN_ROW(TEXT, ALIGN_MAX, 2U) \
+  GFX_DOMAIN_ROW(TEXT, ALIGN_MIN, 0U) \
+  GFX_DOMAIN_ROW(TEXT, ANGLE_BAM16_MAX, 65535U) \
+  GFX_DOMAIN_ROW(TEXT, ANGLE_BAM16_MIN, 0U) \
+  GFX_DOMAIN_ROW(TEXT, COVERAGE_BAND, 2U) \
+  GFX_DOMAIN_ROW(TEXT, COVERAGE_FACE, 3U) \
+  GFX_DOMAIN_ROW(TEXT, COVERAGE_NONE, 0U) \
+  GFX_DOMAIN_ROW(TEXT, COVERAGE_SHADOW, 1U) \
+  GFX_DOMAIN_ROW(TEXT, EM_Q8_MAX, 65535U) \
+  GFX_DOMAIN_ROW(TEXT, EM_Q8_MIN, 256U) \
+  GFX_DOMAIN_ROW(TEXT, FIXED_BYTES, 16U) \
+  GFX_DOMAIN_ROW(TEXT, FLAG_KNOWN, 3U) \
+  GFX_DOMAIN_ROW(TEXT, FLAG_NO_OPTICAL, 2U) \
+  GFX_DOMAIN_ROW(TEXT, FLAG_TRIM_LEFT, 1U) \
+  GFX_DOMAIN_ROW(TEXT, N_MAX, 239U) \
+  GFX_DOMAIN_ROW(TEXT, N_MIN, 1U) \
+  GFX_DOMAIN_ROW(TEXT, TRACKING_Q8_MAX, 32767U) \
+  GFX_DOMAIN_ROW(TEXT, TRACKING_Q8_MIN, -32768U) \
+  GFX_DOMAIN_ROW(TEXT, WORD_Q8_MAX, 32767U) \
+  GFX_DOMAIN_ROW(TEXT, WORD_Q8_MIN, -32768U) \
+  GFX_DOMAIN_ROW(SHADOW, BYTES, 12U) \
+  GFX_DOMAIN_ROW(SHADOW, COLOUR_MAX, 2U) \
+  GFX_DOMAIN_ROW(SHADOW, OPACITY_MAX, 255U) \
+  GFX_DOMAIN_ROW(SHADOW, RESERVED, 0U) \
+  GFX_DOMAIN_ROW(GRADIENT, COUNT_MAX, 255U) \
+  GFX_DOMAIN_ROW(GRADIENT, COUNT_MIN, 2U) \
+  GFX_DOMAIN_ROW(GRADIENT, LINEAR_FIXED_BYTES, 10U) \
+  GFX_DOMAIN_ROW(GRADIENT, POSITION_MAX, 255U) \
+  GFX_DOMAIN_ROW(GRADIENT, POSITION_MIN, 0U) \
+  GFX_DOMAIN_ROW(GRADIENT, RADIAL_FIXED_BYTES, 8U) \
+  GFX_DOMAIN_ROW(GRADIENT, STOP_BYTES, 3U) \
+  GFX_DOMAIN_ROW(IMAGE, DITHER_MAX, 1U) \
+  GFX_DOMAIN_ROW(IMAGE, FLAG_CLIP_MEDALLION, 4U) \
+  GFX_DOMAIN_ROW(IMAGE, FLAG_CLIP_REFLECT, 8U) \
+  GFX_DOMAIN_ROW(IMAGE, FLAG_KNOWN, 15U) \
+  GFX_DOMAIN_ROW(IMAGE, FLAG_REVERSE_Y, 1U) \
+  GFX_DOMAIN_ROW(IMAGE, FLAG_ROW_FADE, 2U) \
+  GFX_DOMAIN_ROW(IMAGE, FMT_MSDF, 5U) \
+  GFX_DOMAIN_ROW(IMAGE, FMT_RGB444, 4U) \
+  GFX_DOMAIN_ROW(RESOURCE, GLYPH_BYTES, 16U) \
+  GFX_DOMAIN_ROW(RESOURCE, KERN_BYTES, 6U) \
+  GFX_DOMAIN_ROW(RESOURCE, MSDF_HEADER_BYTES, 24U) \
+  GFX_DOMAIN_ROW(RESOURCE, UPM_MAX, 65536U) \
+  GFX_DOMAIN_ROW(RESOURCE, UPM_MIN, 1U)
 
 
 /* Op KINDS, straight from the table: a `draw` op writes pixels and a
@@ -117,9 +321,8 @@
  * decides whether an op changes the picture. */
 #define GFX_OP_END_FRAME_KIND            "control"
 #define GFX_OP_CLEAR_KIND                "draw"
-#define GFX_OP_FILL_RECT_KIND            "draw"
-#define GFX_OP_ROUND_RECT_KIND           "draw"
-#define GFX_OP_CIRCLE_KIND               "draw"
+#define GFX_OP_STYLE_KIND                "state"
+#define GFX_OP_RECT_KIND                 "draw"
 #define GFX_OP_LINE_KIND                 "draw"
 #define GFX_OP_TRIANGLE_KIND             "draw"
 #define GFX_OP_GRADIENT_LINEAR_KIND      "draw"
@@ -127,22 +330,15 @@
 #define GFX_OP_CD_DISC_KIND              "draw"
 #define GFX_OP_CLIP_KIND                 "state"
 #define GFX_OP_CLIP_RESET_KIND           "state"
-#define GFX_OP_BLEND_MODE_KIND           "state"
 #define GFX_OP_TRANSFORM_KIND            "state"
 #define GFX_OP_TRANSFORM_RESET_KIND      "state"
 #define GFX_OP_PUSH_KIND                 "state"
 #define GFX_OP_POP_KIND                  "state"
-#define GFX_OP_FILL_KIND                 "state"
-#define GFX_OP_NO_FILL_KIND              "state"
-#define GFX_OP_STROKE_KIND               "state"
-#define GFX_OP_NO_STROKE_KIND            "state"
 #define GFX_OP_RING_KIND                 "draw"
 #define GFX_OP_ARC_KIND                  "draw"
 #define GFX_OP_ELLIPSE_KIND              "draw"
 #define GFX_OP_POLYGON_KIND              "draw"
 #define GFX_OP_CURVE_KIND                "draw"
-#define GFX_OP_PEN_ALPHA_KIND            "state"
-#define GFX_OP_PEN_RGB888_KIND           "state"
 #define GFX_OP_RES_DECLARE_KIND          "resource"
 #define GFX_OP_RES_CHUNK_KIND            "resource"
 #define GFX_OP_RES_COMMIT_KIND           "resource"
@@ -150,46 +346,35 @@
 #define GFX_OP_FONT_FACE_KIND            "resource"
 #define GFX_OP_INPUT_DESC_KIND           "input"
 #define GFX_OP_INPUT_STATE_KIND          "input"
-#define GFX_OP_PALETTE_SET_KIND          "state"
-#define GFX_OP_STROKE_STYLE_KIND         "state"
-#define GFX_OP_LINE_RGBA_KIND            "draw"
-#define GFX_OP_RECT_OUTLINE_RGBA_KIND    "draw"
-#define GFX_OP_POINT_RGBA_KIND           "draw"
+#define GFX_OP_TEXT_KIND                 "draw"
+#define GFX_OP_TEXT_SHADOW_KIND          "state"
+#define GFX_OP_POINT_KIND                "draw"
 #define GFX_OP_COVERAGE_BLIT_KIND        "draw"
 #define GFX_OP_IMAGE_KIND                "draw"
-#define GFX_OP_TEXT_RUN_KIND             "draw"
 #define GFX_OP_STATE_CORE_KIND           "state"
 #define GFX_OP_STATE_HOST_KIND           "state"
 
 /* Fixed payload bytes per op; the blob (when declared) is extra. */
 #define GFX_OP_END_FRAME_PAYLOAD         2U
 #define GFX_OP_CLEAR_PAYLOAD             2U
-#define GFX_OP_FILL_RECT_PAYLOAD         10U
-#define GFX_OP_ROUND_RECT_PAYLOAD        11U
-#define GFX_OP_CIRCLE_PAYLOAD            8U
-#define GFX_OP_LINE_PAYLOAD              11U
-#define GFX_OP_TRIANGLE_PAYLOAD          14U
+#define GFX_OP_STYLE_PAYLOAD             18U
+#define GFX_OP_RECT_PAYLOAD              9U
+#define GFX_OP_LINE_PAYLOAD              8U
+#define GFX_OP_TRIANGLE_PAYLOAD          12U
 #define GFX_OP_GRADIENT_LINEAR_PAYLOAD   10U
 #define GFX_OP_GRADIENT_RADIAL_PAYLOAD   8U
 #define GFX_OP_CD_DISC_PAYLOAD           13U
 #define GFX_OP_CLIP_PAYLOAD              8U
 #define GFX_OP_CLIP_RESET_PAYLOAD        0U
-#define GFX_OP_BLEND_MODE_PAYLOAD        1U
 #define GFX_OP_TRANSFORM_PAYLOAD         0U
 #define GFX_OP_TRANSFORM_RESET_PAYLOAD   0U
 #define GFX_OP_PUSH_PAYLOAD              0U
 #define GFX_OP_POP_PAYLOAD               0U
-#define GFX_OP_FILL_PAYLOAD              2U
-#define GFX_OP_NO_FILL_PAYLOAD           0U
-#define GFX_OP_STROKE_PAYLOAD            3U
-#define GFX_OP_NO_STROKE_PAYLOAD         0U
 #define GFX_OP_RING_PAYLOAD              6U
 #define GFX_OP_ARC_PAYLOAD               10U
 #define GFX_OP_ELLIPSE_PAYLOAD           8U
 #define GFX_OP_POLYGON_PAYLOAD           1U
 #define GFX_OP_CURVE_PAYLOAD             4U
-#define GFX_OP_PEN_ALPHA_PAYLOAD         1U
-#define GFX_OP_PEN_RGB888_PAYLOAD        4U
 #define GFX_OP_RES_DECLARE_PAYLOAD       13U
 #define GFX_OP_RES_CHUNK_PAYLOAD         8U
 #define GFX_OP_RES_COMMIT_PAYLOAD        6U
@@ -197,14 +382,11 @@
 #define GFX_OP_FONT_FACE_PAYLOAD         6U
 #define GFX_OP_INPUT_DESC_PAYLOAD        5U
 #define GFX_OP_INPUT_STATE_PAYLOAD       5U
-#define GFX_OP_PALETTE_SET_PAYLOAD       9U
-#define GFX_OP_STROKE_STYLE_PAYLOAD      3U
-#define GFX_OP_LINE_RGBA_PAYLOAD         12U
-#define GFX_OP_RECT_OUTLINE_RGBA_PAYLOAD 13U
-#define GFX_OP_POINT_RGBA_PAYLOAD        8U
-#define GFX_OP_COVERAGE_BLIT_PAYLOAD     16U
+#define GFX_OP_TEXT_PAYLOAD              16U
+#define GFX_OP_TEXT_SHADOW_PAYLOAD       12U
+#define GFX_OP_POINT_PAYLOAD             4U
+#define GFX_OP_COVERAGE_BLIT_PAYLOAD     13U
 #define GFX_OP_IMAGE_PAYLOAD             15U
-#define GFX_OP_TEXT_RUN_PAYLOAD          13U
 #define GFX_OP_STATE_CORE_PAYLOAD        0U /* 0: the TLV record IS the payload */
 #define GFX_OP_STATE_HOST_PAYLOAD        0U /* 0: the TLV record IS the payload */
 
@@ -216,34 +398,39 @@
  * engine verbs called directly — is what pins it.) */
 #define GFX_OP_END_FRAME_CRC16_OFF       0U
 #define GFX_OP_CLEAR_COLOUR_OFF          0U
-#define GFX_OP_FILL_RECT_X_OFF           0U
-#define GFX_OP_FILL_RECT_Y_OFF           2U
-#define GFX_OP_FILL_RECT_W_OFF           4U
-#define GFX_OP_FILL_RECT_H_OFF           6U
-#define GFX_OP_FILL_RECT_COLOUR_OFF      8U
-#define GFX_OP_ROUND_RECT_X_OFF          0U
-#define GFX_OP_ROUND_RECT_Y_OFF          2U
-#define GFX_OP_ROUND_RECT_W_OFF          4U
-#define GFX_OP_ROUND_RECT_H_OFF          6U
-#define GFX_OP_ROUND_RECT_COLOUR_OFF     8U
-#define GFX_OP_ROUND_RECT_RADIUS_OFF     10U
-#define GFX_OP_CIRCLE_CX_OFF             0U
-#define GFX_OP_CIRCLE_CY_OFF             2U
-#define GFX_OP_CIRCLE_R_OFF              4U
-#define GFX_OP_CIRCLE_COLOUR_OFF         6U
+#define GFX_OP_STYLE_MASK_OFF            0U
+#define GFX_OP_STYLE_FILL_R_OFF          1U
+#define GFX_OP_STYLE_FILL_G_OFF          2U
+#define GFX_OP_STYLE_FILL_B_OFF          3U
+#define GFX_OP_STYLE_FILL_A_OFF          4U
+#define GFX_OP_STYLE_STROKE_R_OFF        5U
+#define GFX_OP_STYLE_STROKE_G_OFF        6U
+#define GFX_OP_STYLE_STROKE_B_OFF        7U
+#define GFX_OP_STYLE_STROKE_A_OFF        8U
+#define GFX_OP_STYLE_TEXT_R_OFF          9U
+#define GFX_OP_STYLE_TEXT_G_OFF          10U
+#define GFX_OP_STYLE_TEXT_B_OFF          11U
+#define GFX_OP_STYLE_TEXT_A_OFF          12U
+#define GFX_OP_STYLE_STROKE_WEIGHT_OFF   13U
+#define GFX_OP_STYLE_TEXT_STROKE_WEIGHT_OFF 14U
+#define GFX_OP_STYLE_CAP_OFF             15U
+#define GFX_OP_STYLE_JOIN_OFF            16U
+#define GFX_OP_STYLE_BLEND_OFF           17U
+#define GFX_OP_RECT_X_OFF                0U
+#define GFX_OP_RECT_Y_OFF                2U
+#define GFX_OP_RECT_W_OFF                4U
+#define GFX_OP_RECT_H_OFF                6U
+#define GFX_OP_RECT_RADIUS_OFF           8U
 #define GFX_OP_LINE_X0_OFF               0U
 #define GFX_OP_LINE_Y0_OFF               2U
 #define GFX_OP_LINE_X1_OFF               4U
 #define GFX_OP_LINE_Y1_OFF               6U
-#define GFX_OP_LINE_WIDTH_OFF            8U
-#define GFX_OP_LINE_COLOUR_OFF           9U
 #define GFX_OP_TRIANGLE_X0_OFF           0U
 #define GFX_OP_TRIANGLE_Y0_OFF           2U
 #define GFX_OP_TRIANGLE_X1_OFF           4U
 #define GFX_OP_TRIANGLE_Y1_OFF           6U
 #define GFX_OP_TRIANGLE_X2_OFF           8U
 #define GFX_OP_TRIANGLE_Y2_OFF           10U
-#define GFX_OP_TRIANGLE_COLOUR_OFF       12U
 #define GFX_OP_GRADIENT_LINEAR_X0_OFF    0U
 #define GFX_OP_GRADIENT_LINEAR_Y0_OFF    2U
 #define GFX_OP_GRADIENT_LINEAR_X1_OFF    4U
@@ -267,10 +454,6 @@
 #define GFX_OP_CLIP_Y_OFF                2U
 #define GFX_OP_CLIP_W_OFF                4U
 #define GFX_OP_CLIP_H_OFF                6U
-#define GFX_OP_BLEND_MODE_MODE_OFF       0U
-#define GFX_OP_FILL_COLOUR_OFF           0U
-#define GFX_OP_STROKE_COLOUR_OFF         0U
-#define GFX_OP_STROKE_WEIGHT_OFF         2U
 #define GFX_OP_RING_CX_OFF               0U
 #define GFX_OP_RING_CY_OFF               2U
 #define GFX_OP_RING_R_OFF                4U
@@ -288,11 +471,6 @@
 #define GFX_OP_CURVE_CLOSED_OFF          1U
 #define GFX_OP_CURVE_TOL_OFF             2U
 #define GFX_OP_CURVE_COUNT_OFF           3U
-#define GFX_OP_PEN_ALPHA_ALPHA_OFF       0U
-#define GFX_OP_PEN_RGB888_WHICH_OFF      0U
-#define GFX_OP_PEN_RGB888_R_OFF          1U
-#define GFX_OP_PEN_RGB888_G_OFF          2U
-#define GFX_OP_PEN_RGB888_B_OFF          3U
 #define GFX_OP_RES_DECLARE_RES_OFF       0U
 #define GFX_OP_RES_DECLARE_KIND_OFF      2U
 #define GFX_OP_RES_DECLARE_LOD_OFF       3U
@@ -319,51 +497,33 @@
 #define GFX_OP_INPUT_STATE_POSITION_OFF  1U
 #define GFX_OP_INPUT_STATE_PRESSED_MASK_OFF 3U
 #define GFX_OP_INPUT_STATE_LAST_BTN_SEQ_OFF 4U
-#define GFX_OP_PALETTE_SET_R0_OFF        0U
-#define GFX_OP_PALETTE_SET_G0_OFF        1U
-#define GFX_OP_PALETTE_SET_B0_OFF        2U
-#define GFX_OP_PALETTE_SET_R1_OFF        3U
-#define GFX_OP_PALETTE_SET_G1_OFF        4U
-#define GFX_OP_PALETTE_SET_B1_OFF        5U
-#define GFX_OP_PALETTE_SET_R2_OFF        6U
-#define GFX_OP_PALETTE_SET_G2_OFF        7U
-#define GFX_OP_PALETTE_SET_B2_OFF        8U
-#define GFX_OP_STROKE_STYLE_CAP_OFF      0U
-#define GFX_OP_STROKE_STYLE_JOIN_OFF     1U
-#define GFX_OP_STROKE_STYLE_BLEND_OFF    2U
-#define GFX_OP_LINE_RGBA_X0_OFF          0U
-#define GFX_OP_LINE_RGBA_Y0_OFF          2U
-#define GFX_OP_LINE_RGBA_X1_OFF          4U
-#define GFX_OP_LINE_RGBA_Y1_OFF          6U
-#define GFX_OP_LINE_RGBA_R_OFF           8U
-#define GFX_OP_LINE_RGBA_G_OFF           9U
-#define GFX_OP_LINE_RGBA_B_OFF           10U
-#define GFX_OP_LINE_RGBA_A_OFF           11U
-#define GFX_OP_RECT_OUTLINE_RGBA_X_OFF   0U
-#define GFX_OP_RECT_OUTLINE_RGBA_Y_OFF   2U
-#define GFX_OP_RECT_OUTLINE_RGBA_W_OFF   4U
-#define GFX_OP_RECT_OUTLINE_RGBA_H_OFF   6U
-#define GFX_OP_RECT_OUTLINE_RGBA_T_OFF   8U
-#define GFX_OP_RECT_OUTLINE_RGBA_R_OFF   9U
-#define GFX_OP_RECT_OUTLINE_RGBA_G_OFF   10U
-#define GFX_OP_RECT_OUTLINE_RGBA_B_OFF   11U
-#define GFX_OP_RECT_OUTLINE_RGBA_A_OFF   12U
-#define GFX_OP_POINT_RGBA_X_OFF          0U
-#define GFX_OP_POINT_RGBA_Y_OFF          2U
-#define GFX_OP_POINT_RGBA_R_OFF          4U
-#define GFX_OP_POINT_RGBA_G_OFF          5U
-#define GFX_OP_POINT_RGBA_B_OFF          6U
-#define GFX_OP_POINT_RGBA_A_OFF          7U
+#define GFX_OP_TEXT_X_OFF                0U
+#define GFX_OP_TEXT_Y_OFF                2U
+#define GFX_OP_TEXT_ANGLE_BAM16_OFF      4U
+#define GFX_OP_TEXT_EM_Q8_OFF            6U
+#define GFX_OP_TEXT_FONT_OFF             8U
+#define GFX_OP_TEXT_ALIGN_OFF            9U
+#define GFX_OP_TEXT_N_OFF                10U
+#define GFX_OP_TEXT_TRACKING_Q8_OFF      11U
+#define GFX_OP_TEXT_WORD_Q8_OFF          13U
+#define GFX_OP_TEXT_FLAGS_OFF            15U
+#define GFX_OP_TEXT_SHADOW_ENABLE_OFF    0U
+#define GFX_OP_TEXT_SHADOW_COLOUR_OFF    1U
+#define GFX_OP_TEXT_SHADOW_OPACITY_OFF   2U
+#define GFX_OP_TEXT_SHADOW_RESERVED_OFF  3U
+#define GFX_OP_TEXT_SHADOW_ANGLE_BAM16_OFF 4U
+#define GFX_OP_TEXT_SHADOW_DISTANCE_Q8_OFF 6U
+#define GFX_OP_TEXT_SHADOW_BLUR_Q8_OFF   8U
+#define GFX_OP_TEXT_SHADOW_GROW_Q8_OFF   10U
+#define GFX_OP_POINT_X_OFF               0U
+#define GFX_OP_POINT_Y_OFF               2U
 #define GFX_OP_COVERAGE_BLIT_X_OFF       0U
 #define GFX_OP_COVERAGE_BLIT_Y_OFF       2U
 #define GFX_OP_COVERAGE_BLIT_W_OFF       4U
 #define GFX_OP_COVERAGE_BLIT_H_OFF       6U
 #define GFX_OP_COVERAGE_BLIT_STRIDE_OFF  8U
 #define GFX_OP_COVERAGE_BLIT_N_OFF       10U
-#define GFX_OP_COVERAGE_BLIT_R_OFF       12U
-#define GFX_OP_COVERAGE_BLIT_G_OFF       13U
-#define GFX_OP_COVERAGE_BLIT_B_OFF       14U
-#define GFX_OP_COVERAGE_BLIT_A_OFF       15U
+#define GFX_OP_COVERAGE_BLIT_INK_OFF     12U
 #define GFX_OP_IMAGE_RES_OFF             0U
 #define GFX_OP_IMAGE_X_OFF               2U
 #define GFX_OP_IMAGE_Y_OFF               4U
@@ -373,15 +533,6 @@
 #define GFX_OP_IMAGE_FLAGS_OFF           12U
 #define GFX_OP_IMAGE_DITHER_OFF          13U
 #define GFX_OP_IMAGE_ALPHA_OFF           14U
-#define GFX_OP_TEXT_RUN_X_OFF            0U
-#define GFX_OP_TEXT_RUN_Y_OFF            2U
-#define GFX_OP_TEXT_RUN_FONT_OFF         4U
-#define GFX_OP_TEXT_RUN_SIZE_OFF         5U
-#define GFX_OP_TEXT_RUN_COLOUR_OFF       6U
-#define GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF  8U
-#define GFX_OP_TEXT_RUN_ALIGN_OFF        10U
-#define GFX_OP_TEXT_RUN_SLOT_OFF         11U
-#define GFX_OP_TEXT_RUN_N_OFF            12U
 
 /* ---- Record field ids -----------------------------------------------
  * A record op (kind "state", extension range) carries a TLV record
@@ -438,15 +589,12 @@
 
 #define GFX_OP_INPUT_DESC_EXT_LENGTH     5U
 #define GFX_OP_INPUT_STATE_EXT_LENGTH    5U
-#define GFX_OP_PALETTE_SET_EXT_LENGTH    9U
-#define GFX_OP_STROKE_STYLE_EXT_LENGTH   3U
-#define GFX_OP_LINE_RGBA_EXT_LENGTH      12U
-#define GFX_OP_RECT_OUTLINE_RGBA_EXT_LENGTH 13U
-#define GFX_OP_POINT_RGBA_EXT_LENGTH     8U
+#define GFX_OP_TEXT_N_MAX                (GFX_WIRE_EXT_PAYLOAD_MAX - 16U)
+#define GFX_OP_TEXT_EXT_LENGTH(n)        (GFX_OP_TEXT_PAYLOAD + (unsigned)(n) * 1U)
+#define GFX_OP_TEXT_SHADOW_EXT_LENGTH    12U
+#define GFX_OP_POINT_EXT_LENGTH          4U
 #define GFX_OP_COVERAGE_BLIT_EXT_LENGTH(n) (GFX_OP_COVERAGE_BLIT_PAYLOAD + (unsigned)(n) * 1U)
 #define GFX_OP_IMAGE_EXT_LENGTH          15U
-#define GFX_OP_TEXT_RUN_N_MAX            (GFX_WIRE_EXT_PAYLOAD_MAX - 13U)
-#define GFX_OP_TEXT_RUN_EXT_LENGTH(n)    (GFX_OP_TEXT_RUN_PAYLOAD + (unsigned)(n) * 1U)
 /* state_core: no _EXT_LENGTH macro - the TLV record is the payload,
  * so its extent comes from gfx_record_len() and is checked
  * against the u8 length byte by the walk itself. */

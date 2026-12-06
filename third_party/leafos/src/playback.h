@@ -43,4 +43,47 @@ void lk_pb_seek_moved(lk_core *c);
 /* A new track is a new timeline: position 0, duration UNKNOWN. */
 void lk_pb_retrack(lk_core *c);
 
+/* ── Albatross → leafOS product binding ─────────────────────────────────
+ *
+ * The authority stays outside the core. A host hands one snapshot of its
+ * facts here; no status machine, key map or clock is copied into leafOS. The
+ * snapshot's identity is ONLY the canonical (release_id, track_no) pair —
+ * never a second id. The status words match Albatross's stable wire values;
+ * they are not a new transport.
+ */
+#define LK_ALB_IDLE 0
+#define LK_ALB_LOADING 1
+#define LK_ALB_PLAYING 2
+#define LK_ALB_PAUSED 3
+#define LK_ALB_ENDED 4
+#define LK_ALB_UNAVAILABLE 5
+
+#define LK_ALB_OK 0
+#define LK_ALB_UNRESOLVED_PAIR (-1)
+#define LK_ALB_NO_AUTHORITY (-2)
+#define LK_ALB_UNKNOWN_TIME (-3)
+#define LK_ALB_ARG_REFUSED (-4)
+
+typedef struct {
+  uint8_t status;
+  uint8_t has_track;
+  uint32_t release_id;
+  uint16_t track_no;
+  int64_t position_ms;
+  int64_t duration_ms;
+} lk_alb_facts_t;
+
+/* The ONE signed-ms ↔ whole-second conversion. -1 (UNKNOWN) survives in both
+ * directions; a negative or overflowing value is UNKNOWN, never 0. */
+int lk_alb_ms_to_s(int64_t ms);
+int64_t lk_alb_s_to_ms(int seconds);
+
+/* Project status + time: one lk_media_set when the pair resolves and the time
+ * is measurable, and one lk_pb_toggle ONLY when the core's bit differs from
+ * the authority's PLAYING/PAUSED answer. Refusals are named above and write
+ * nothing. */
+int lk_alb_bind(lk_core *c, const lk_alb_facts_t *facts);
+int lk_alb_project_playing(lk_core *c, int status);
+const char *lk_alb_refusal_name(int code);
+
 #endif /* LK_PLAYBACK_H */

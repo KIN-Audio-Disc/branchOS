@@ -136,15 +136,16 @@ const char *lk_wasm_bind_reason(int32_t status);
  * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
- * core's half. Version 2 marks the nav_hit radius field: sizeof(lk_core)
- * moved 4120 -> 4128 while the door count stayed at 82.
+ * core's half. Version 7 marks the v7 text/shadow wire and the two shadow
+ * façade doors: the count is derived from tools/sketch-api.json, never typed
+ * by hand here.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 131154
+#define LK_WASM_ABI 458829
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */
@@ -279,6 +280,18 @@ LK_WASM_EXPORT int32_t lk_wasm_sketch_capture_overflow(void);
  * the pen saves, so no guest-side diff stack can disagree with the wire. */
 LK_WASM_EXPORT uint32_t lk_wasm_sketch_color(int32_t r, int32_t g, int32_t b,
                                              int32_t a);
+/* The ONE 18-field v6 style state door. Its record is the pinned table's
+ * `style` row; push/pop and frame unwind restore it in the core, never in a
+ * guest-side mirror. */
+LK_WASM_EXPORT int32_t lk_wasm_style(int32_t mask, int32_t fill_r,
+                                     int32_t fill_g, int32_t fill_b,
+                                     int32_t fill_a, int32_t stroke_r,
+                                     int32_t stroke_g, int32_t stroke_b,
+                                     int32_t stroke_a, int32_t text_r,
+                                     int32_t text_g, int32_t text_b,
+                                     int32_t text_a, int32_t stroke_weight,
+                                     int32_t text_stroke_weight, int32_t cap,
+                                     int32_t join, int32_t blend);
 LK_WASM_EXPORT int32_t lk_wasm_rect_mode(int32_t mode);
 LK_WASM_EXPORT int32_t lk_wasm_ellipse_mode(int32_t mode);
 LK_WASM_EXPORT int32_t lk_wasm_image_mode(int32_t mode);
@@ -289,6 +302,10 @@ LK_WASM_EXPORT int32_t lk_wasm_text_align(int32_t align);
 LK_WASM_EXPORT int32_t lk_wasm_text_slot(int32_t slot);
 LK_WASM_EXPORT int32_t lk_wasm_tint(int32_t r, int32_t g, int32_t b,
                                     int32_t a);
+/* State doors into the current sketch frame. blend_mode is canvas state
+ * scoped by push/pop; pen_alpha is the ONE shared pen alpha; pen_rgb888's
+ * `which` is LK_PEN_INK_FILL/STROKE; stroke_style's blend is per-stroke and
+ * affects ring/arc only. A refusal is GFX_OP_BAD_ARG, never a pixel. */
 LK_WASM_EXPORT int32_t lk_wasm_push(void);
 LK_WASM_EXPORT int32_t lk_wasm_pop(void);
 
@@ -306,6 +323,17 @@ LK_WASM_EXPORT int32_t lk_wasm_arc_p5(int32_t cx, int32_t cy, int32_t w,
 LK_WASM_EXPORT int32_t lk_wasm_ellipse(int32_t cx, int32_t cy, int32_t rx,
                                        int32_t ry);
 LK_WASM_EXPORT int32_t lk_wasm_circle_d(int32_t cx, int32_t cy, int32_t d);
+/* p5-shaped aliases: the guest imports these names, so the device host must
+ * find them as LK_WASM_EXPORT declarations, not just as bridge definitions. */
+LK_WASM_EXPORT int32_t lk_wasm_fill_rect(int32_t x, int32_t y, int32_t w,
+                                         int32_t h);
+LK_WASM_EXPORT int32_t lk_wasm_circle(int32_t cx, int32_t cy, int32_t r);
+LK_WASM_EXPORT int32_t lk_wasm_clear(int32_t r, int32_t g, int32_t b,
+                                     int32_t a);
+LK_WASM_EXPORT int32_t lk_wasm_image(int32_t res, int32_t x, int32_t y,
+                                     int32_t w, int32_t h, int32_t angle,
+                                     int32_t flags, int32_t dither,
+                                     int32_t alpha);
 LK_WASM_EXPORT int32_t lk_wasm_rect(int32_t x, int32_t y, int32_t w,
                                     int32_t h, int32_t radius);
 LK_WASM_EXPORT int32_t lk_wasm_line(int32_t x0, int32_t y0, int32_t x1,
@@ -324,9 +352,7 @@ LK_WASM_EXPORT int32_t lk_wasm_point(int32_t x, int32_t y,
                                      int32_t a);
 LK_WASM_EXPORT int32_t lk_wasm_rect_outline(int32_t x, int32_t y,
                                             int32_t w, int32_t h,
-                                            int32_t t,
-                                            int32_t r, int32_t g,
-                                            int32_t b, int32_t a);
+                                            int32_t t);
 LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
                                         int32_t x, int32_t y,
                                         int32_t w, int32_t h,
@@ -334,23 +360,19 @@ LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
                                         int32_t r, int32_t g,
                                         int32_t b, int32_t a);
 
-/* Text, resources and shapes. Blob verbs name scratch bytes; the scalar
- * text_run doors emit the generated text op without forcing a face
- * declaration, which is what the page-facing p5 text() contract needs. */
+/* Text, resources and shapes. Blob verbs name scratch bytes; the p5 text door
+ * emits one v7 text op (true Q8 em, BAM16 angle, spacing and flags) without
+ * forcing a face declaration. Every scalar has its own wire field, so an
+ * out-of-range value is refused, never clamped. */
 LK_WASM_EXPORT int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len,
-                                       int32_t x, int32_t y, int32_t size,
-                                       int32_t n, int32_t angle,
-                                       int32_t colour);
+                                       int32_t x, int32_t y, int32_t em_q8,
+                                       int32_t n, int32_t angle_bam16,
+                                       int32_t align, int32_t tracking_q8,
+                                       int32_t word_q8, int32_t flags,
+                                       uint32_t colour);
 LK_WASM_EXPORT int32_t lk_wasm_font_face(uint32_t ptr, int32_t len,
                                          int32_t font, int32_t flags,
                                          int32_t weight, int32_t fallback);
-LK_WASM_EXPORT int32_t lk_wasm_text_run(uint32_t ptr, int32_t len,
-                                        int32_t x, int32_t y, int32_t size,
-                                        int32_t font, int32_t colour);
-LK_WASM_EXPORT int32_t lk_wasm_text_run_angle(uint32_t ptr, int32_t len,
-                                              int32_t x, int32_t y,
-                                              int32_t size, int32_t font,
-                                              int32_t colour, int32_t angle);
 LK_WASM_EXPORT int32_t lk_wasm_res_declare(int32_t res, int32_t kind,
                                            int32_t lod, int32_t w,
                                            int32_t h, int32_t fmt,
@@ -374,8 +396,6 @@ LK_WASM_EXPORT int32_t lk_wasm_image_scaled(int32_t res, int32_t x,
                                             int32_t y, int32_t w,
                                             int32_t h, int32_t flags,
                                             int32_t dither, int32_t alpha);
-LK_WASM_EXPORT int32_t lk_wasm_blit(int32_t res, int32_t x, int32_t y,
-                                    int32_t w, int32_t h, int32_t alpha);
 
 /* Ops IN: replay a host-written AS segment stream through the ONE gyrfalcon
  * rasteriser. `ptr` is a byte offset into this module's linear memory and

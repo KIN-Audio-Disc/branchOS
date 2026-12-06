@@ -105,7 +105,8 @@ static sepia_run_t run_of(uint16_t slot, int x, int y, uint16_t em,
 
 typedef struct {
   uint8_t frame[FRAME_W * FRAME_H];
-  int rows[2];
+  uint8_t stroke[FRAME_W * FRAME_H]; /* pass 2 kept apart from the glyph */
+  int rows[3];
   int calls;
   int order[64];
   int bad;
@@ -114,7 +115,8 @@ typedef struct {
 static void capture(void *user, int pass, int x, int y, int w,
                     const uint8_t *coverage) {
   capture_t *cap = (capture_t *)user;
-  if (pass != SEPIA_PASS_SHADOW && pass != SEPIA_PASS_GLYPH) {
+  if (pass != SEPIA_PASS_SHADOW && pass != SEPIA_PASS_GLYPH &&
+      pass != SEPIA_PASS_STROKE) {
     cap->bad = 1;
     return;
   }
@@ -123,6 +125,8 @@ static void capture(void *user, int pass, int x, int y, int w,
     return;
   }
   memcpy(&cap->frame[(size_t)y * FRAME_W + (size_t)x], coverage, (size_t)w);
+  if (pass == SEPIA_PASS_STROKE)
+    memcpy(&cap->stroke[(size_t)y * FRAME_W + (size_t)x], coverage, (size_t)w);
   cap->rows[pass]++;
   if (cap->calls < 64)
     cap->order[cap->calls] = pass;
@@ -339,6 +343,101 @@ static void gate_shadow_zero(void) {
         "the shadow rows precede the glyph rows");
 }
 
+/* An INDEPENDENT derivation of one band pixel from the atlas bytes: the
+ * same bilinear/median rule as GLYPH_RUN §2.5, then the band's distance-to-
+ * coverage rule stated in sepia.h. Nothing here reads the sampler's result. */
+static int expected_band(const uint8_t *atlas, int tx, int ty, int weight,
+                         int ramp_q8) {
+  int tx1 = tx + 1 < 8 ? tx + 1 : tx; /* slot 1 is an 8x8 cell at (0,0) */
+  int fx8 = 128, fy8 = 128, ch, med[3], sorted, dist_q8, cv;
+  for (ch = 0; ch < 3; ch++) {
+    int a = atlas[((size_t)ty * ATLAS_W + (size_t)tx) * 3u + (size_t)ch];
+    int b = atlas[((size_t)ty * ATLAS_W + (size_t)tx1) * 3u + (size_t)ch];
+    int c = atlas[((size_t)(ty + 1) * ATLAS_W + (size_t)tx) * 3u + (size_t)ch];
+    int d = atlas[((size_t)(ty + 1) * ATLAS_W + (size_t)tx1) * 3u + (size_t)ch];
+    int top = (a * (256 - fx8) + b * fx8 + 128) >> 8;
+    int bot = (c * (256 - fx8) + d * fx8 + 128) >> 8;
+    med[ch] = (top * (256 - fy8) + bot * fy8 + 128) >> 8;
+  }
+  if (med[0] > med[1]) {
+    int t = med[0];
+    med[0] = med[1];
+    med[1] = t;
+  }
+  if (med[1] > med[2]) {
+    int t = med[1];
+    med[1] = med[2];
+    med[2] = t;
+  }
+  sorted = med[0] > med[1] ? med[0] : med[1];
+  dist_q8 = (sorted - 128) * ramp_q8 / 128;
+  if (dist_q8 < 0)
+    dist_q8 = -dist_q8;
+  cv = 128 + weight * 128 - dist_q8;
+  return cv < 0 ? 0 : (cv > 255 ? 255 : cv);
+}
+
+static void gate_stroke_band(void) {
+  sepia_ctx_t ctx = ctx_of(g_ramp);
+  capture_t plain, band, over;
+  sepia_run_t r = run_of(1u, 10, 10, 32, 0u, SEPIA_RUN_NO_OPTICAL, 0u, 0u);
+  int k, solid = 0;
+
+  memset(&plain, 0, sizeof(plain));
+  memset(&band, 0, sizeof(band));
+  memset(&over, 0, sizeof(over));
+
+  /* Weight 0 is the SAME entry point and the same bytes as the old draw. */
+  CHECK(sepia_draw_run_stroked(&ctx, &k_face, &r, 0, 0u, g_row, capture,
+                               &plain) == (int)SEPIA_DREW_GLYPH,
+        "weight 0 draws the glyph bit only");
+  CHECK(plain.rows[SEPIA_PASS_STROKE] == 0 && plain.calls > 0,
+        "weight 0 emits no stroke row");
+
+  CHECK(sepia_draw_run_stroked(&ctx, &k_face, &r, 0, 2u, g_row, capture,
+                               &band) ==
+            ((int)SEPIA_DREW_GLYPH | (int)SEPIA_DREW_STROKE),
+        "a 2 px band draws the glyph and the stroke pass");
+  CHECK(band.bad == 0 && band.order[0] == SEPIA_PASS_STROKE &&
+            band.order[band.calls - 1] == SEPIA_PASS_GLYPH &&
+            band.rows[SEPIA_PASS_STROKE] >= band.rows[SEPIA_PASS_GLYPH],
+        "stroke rows precede glyph rows; the band's AABB is at least as tall");
+  for (k = 0; k < 8; k++) {
+    int want = expected_band(g_ramp, k, 0, 2, 1024);
+    CHECK(band.stroke[2u * FRAME_W + (size_t)(10 + k)] == (uint8_t)want,
+          "the band pixel is derived from the atlas, not from a second ramp");
+    if (want == 255)
+      solid++;
+  }
+  CHECK(solid >= 2 && solid <= 4, "a 2 px band has a bounded solid core");
+  printf("STROKE em32 weight=2 solid=%d row=%d,%d,%d,%d,%d,%d,%d,%d\n",
+         solid, band.stroke[2u * FRAME_W + 10u],
+         band.stroke[2u * FRAME_W + 11u],
+         band.stroke[2u * FRAME_W + 12u],
+         band.stroke[2u * FRAME_W + 13u],
+         band.stroke[2u * FRAME_W + 14u],
+         band.stroke[2u * FRAME_W + 15u],
+         band.stroke[2u * FRAME_W + 16u],
+         band.stroke[2u * FRAME_W + 17u]);
+
+  /* Over the published cap: a named refusal with NO bytes, not a clipped
+   * band that only looks like the requested width. */
+  CHECK(sepia_draw_run_stroked(&ctx, &k_face, &r, 0,
+                               (uint8_t)(SEPIA_STROKE_WEIGHT_MAX + 1u), g_row,
+                               capture, &over) == 0 && over.calls == 0,
+        "an over-wide band refuses before emitting any row");
+
+  /* The unstroked frame is untouched by the new pass: a direct comparison
+   * against the same run drawn by the original entry point. */
+  {
+    capture_t original;
+    memset(&original, 0, sizeof(original));
+    CHECK(sepia_draw_run(&ctx, &k_face, &r, 0, g_row, capture, &original) > 0 &&
+              memcmp(original.frame, plain.frame, sizeof(plain.frame)) == 0,
+          "sepia_draw_run is byte-identical to weight 0");
+  }
+}
+
 static void gate_frame_bytes(void) {
   sepia_ctx_t ctx = ctx_of(g_ramp);
   capture_t cap;
@@ -388,6 +487,8 @@ static int run_gate(const char *name) {
     gate_subpixel();
   else if (strcmp(name, "shadow-zero") == 0)
     gate_shadow_zero();
+  else if (strcmp(name, "stroke-band") == 0)
+    gate_stroke_band();
   else if (strcmp(name, "frame-bytes") == 0)
     gate_frame_bytes();
   else

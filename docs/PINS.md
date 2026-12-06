@@ -14,13 +14,13 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `2513e9e68142f214e31b5812b0a05712792f5462` | 247 | `6b868354a480629c3debcb74201f538a746bdd866cc9a7955fca26b3abfb7551` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `c068f086c4b2416a2cf8bf542d0e6a05094d065e` | 487 | `4fdf204216b71a208cc2d93bbf9a5a6804dc735a8076cce6e16e43881c6c0e9f` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.34.3`, commit `b0a703c8eefb524ec97f487621e3031c8cdc5b58` | 251 | `27b5c417c05bfb1ff3eb862852e2e624f6cfd366ed5c418a6d6f35e841c15390` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `d2ac07a88266dd171586f222a031a02bb4704be5` | 536 | `a829861bf9b2970d34ec30624055a4f6d030c79cd0c973e93f44b476e8f66c5f` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 35,734,032 bytes (34.08 MiB) — leafos 4,575,010, kin-engines 10,666,019, wamr 20,493,003.
+Tracked size: 36,903,236 bytes (35.19 MiB) — leafos 4,509,270, kin-engines 11,900,963, wamr 20,493,003.
 <!-- END GENERATED VENDORED SIZE -->
 
 `kin-engines` has eleven engine directories (`gyrfalcon`,
@@ -39,7 +39,7 @@ byte-identical compatibility mirror, which `tools/check_generated.py` reads
 from `kdp/ops/`.
 
 The leafOS pin is an untagged committed tree, not a release:
-<!-- PIN:leafos.commit.short -->`2513e9e`<!-- /PIN --> adds the
+<!-- PIN:leafos.commit.short -->`b0a703c`<!-- /PIN --> adds the
 AS-owned router, nav fields and the screen-request door, moving the core surface
 to 82 doors and ABI 131154. `tools/update_pins.py` still refuses an untagged
 commit whose own pin names another tag, so this re-vendor followed the manual
@@ -49,7 +49,7 @@ were rebuilt by leafOS's `scripts/build-creative-guest.mjs` and
 
 `leafos` at the pinned commit records `kin-engines` as a submodule at
 `third_party/kin-engines` pinned to
-<!-- PIN:kin-engines.commit -->`c068f086c4b2416a2cf8bf542d0e6a05094d065e`<!-- /PIN -->
+<!-- PIN:kin-engines.commit -->`d2ac07a88266dd171586f222a031a02bb4704be5`<!-- /PIN -->
 — the same commit this template vendors (read from `git ls-tree HEAD
 third_party/kin-engines` in the source tree). It also records
 `external/references/p5js` at

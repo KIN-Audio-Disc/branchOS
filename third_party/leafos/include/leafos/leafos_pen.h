@@ -181,21 +181,22 @@ extern "C" {
  * namespace. The verbs keep the lk_pen_ prefix: they are the pen's vocabulary,
  * and nothing else in the tree defines them. */
 typedef struct {
-  gfx_op_writer *writer; /* the frame being built; NULL (or a writer that is
-                          * not open) = every verb reports the emitters' own
-                          * GFX_OP_FULL and appends nothing */
-  /* THE MIRROR — the wire's three stroke fields, and only because `stroke` is
-   * compound (see WEIGHT in the header comment). */
-  uint16_t stroke_colour; /* RGB565, as last emitted */
-  uint8_t stroke_weight;  /* u8, as last emitted */
-  uint8_t stroke_on;      /* 0 = the last stroke verb on the wire was a
-                           * no_stroke (or nothing has run) */
-  uint8_t depth;          /* scopes the mirror has open, 0..LK_PEN_SCOPE_MAX */
-  struct {
-    uint16_t stroke_colour;
-    uint8_t stroke_weight;
-    uint8_t stroke_on;
-  } saved[LK_PEN_SCOPE_MAX];
+  uint8_t mask;
+  uint8_t fill_r, fill_g, fill_b, fill_a;
+  uint8_t stroke_r, stroke_g, stroke_b, stroke_a;
+  uint8_t text_r, text_g, text_b, text_a;
+  uint8_t stroke_weight;
+  uint8_t text_stroke_weight;
+  uint8_t cap;
+  uint8_t join;
+  uint8_t blend;
+} lk_pen_style_v6;
+
+typedef struct {
+  gfx_op_writer *writer;
+  lk_pen_style_v6 style;
+  uint8_t depth;
+  lk_pen_style_v6 saved[LK_PEN_SCOPE_MAX];
 } lk_sketch_pen;
 
 /* Bind a pen to the frame `writer` is building. EMITS NOTHING: the canvas'
@@ -294,6 +295,14 @@ int lk_pen_weight(lk_sketch_pen *pen, uint8_t weight);
  * matching pop. A ninth push is emitted and refused by the executor
  * (state_refused); the mirror does not save, so the following pop closes the
  * eighth real scope. */
+/* v6: the one style record, emitted by the pinned gfx_emit_style. */
+int lk_pen_style_apply(lk_sketch_pen *pen);
+int lk_pen_style_fill(lk_sketch_pen *pen, lk_rgba ink);
+int lk_pen_style_stroke(lk_sketch_pen *pen, lk_rgba ink, uint8_t weight);
+int lk_pen_style_text(lk_sketch_pen *pen, lk_rgba ink);
+int lk_pen_style_blend(lk_sketch_pen *pen, uint8_t blend);
+int lk_pen_style_cap_join(lk_sketch_pen *pen, uint8_t cap, uint8_t join);
+
 int lk_pen_push(lk_sketch_pen *pen);
 
 /* pop(): emit `pop` (0x46) — restore exactly what push saved. A pop with no

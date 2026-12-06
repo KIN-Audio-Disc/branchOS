@@ -82,10 +82,11 @@ __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capaci
         size_t payload = 0;
 
         /* The walk is the generated convenience that reads the frame's own
-         * header flags byte: a flag-clear 0xCA/0xCC row takes its table payload
-         * bytes, a flagged frame takes its generated u8 length. The legacy 1+n
-         * kdp_op_payload_length() would treat the low byte of IMAGE's `res` as
-         * a length and mis-step every op after the first picture. */
+         * header flags byte: a flag-clear TEXT/IMAGE row takes its table
+         * payload bytes, a flagged frame takes its generated u8 length. The
+         * legacy 1+n kdp_op_payload_length() would treat the low byte of
+         * IMAGE's `res` as a length and mis-step every op after the first
+         * picture. */
         if (!kdp_frame_op_payload_length(frame, length, offset, &payload)) {
             used = kdp_dump_append(out, capacity, used, "ERROR unknown or truncated 0x%02x\n",
                                    opcode);
@@ -107,59 +108,100 @@ __attribute__((unused)) static size_t kdp_dump_ops_only(char *out, size_t capaci
                 used = kdp_dump_append(out, capacity, used, "CLEAR colour=%u",
                                        (unsigned)(p[0] | (p[1] << 8)));
                 break;
-            case KDP_OP_FILL_RECT:
-                used = kdp_dump_append(out, capacity, used,
-                                       "RECT x=%d y=%d w=%u h=%u colour=%u",
-                                       (int)(int16_t)(p[0] | (p[1] << 8)),
-                                       (int)(int16_t)(p[2] | (p[3] << 8)),
-                                       (unsigned)(p[4] | (p[5] << 8)),
-                                       (unsigned)(p[6] | (p[7] << 8)),
-                                       (unsigned)(p[8] | (p[9] << 8)));
+            case KDP_OP_STYLE:
+                used = kdp_dump_append(
+                    out, capacity, used,
+                    "STYLE mask=%u fill_r=%u fill_g=%u fill_b=%u fill_a=%u stroke_r=%u "
+                    "stroke_g=%u stroke_b=%u stroke_a=%u text_r=%u text_g=%u text_b=%u "
+                    "text_a=%u stroke_weight=%u text_stroke_weight=%u cap=%u join=%u blend=%u",
+                    (unsigned)p[KDP_OP_STYLE_MASK_OFF],
+                    (unsigned)p[KDP_OP_STYLE_FILL_R_OFF], (unsigned)p[KDP_OP_STYLE_FILL_G_OFF],
+                    (unsigned)p[KDP_OP_STYLE_FILL_B_OFF], (unsigned)p[KDP_OP_STYLE_FILL_A_OFF],
+                    (unsigned)p[KDP_OP_STYLE_STROKE_R_OFF],
+                    (unsigned)p[KDP_OP_STYLE_STROKE_G_OFF],
+                    (unsigned)p[KDP_OP_STYLE_STROKE_B_OFF],
+                    (unsigned)p[KDP_OP_STYLE_STROKE_A_OFF],
+                    (unsigned)p[KDP_OP_STYLE_TEXT_R_OFF], (unsigned)p[KDP_OP_STYLE_TEXT_G_OFF],
+                    (unsigned)p[KDP_OP_STYLE_TEXT_B_OFF], (unsigned)p[KDP_OP_STYLE_TEXT_A_OFF],
+                    (unsigned)p[KDP_OP_STYLE_STROKE_WEIGHT_OFF],
+                    (unsigned)p[KDP_OP_STYLE_TEXT_STROKE_WEIGHT_OFF],
+                    (unsigned)p[KDP_OP_STYLE_CAP_OFF], (unsigned)p[KDP_OP_STYLE_JOIN_OFF],
+                    (unsigned)p[KDP_OP_STYLE_BLEND_OFF]);
                 break;
-            case KDP_OP_ROUND_RECT:
+            case KDP_OP_RECT:
                 used = kdp_dump_append(out, capacity, used,
-                                       "RECT_ROUND x=%d y=%d w=%u h=%u colour=%u radius=%u",
-                                       (int)(int16_t)(p[0] | (p[1] << 8)),
-                                       (int)(int16_t)(p[2] | (p[3] << 8)),
-                                       (unsigned)(p[4] | (p[5] << 8)),
-                                       (unsigned)(p[6] | (p[7] << 8)),
-                                       (unsigned)(p[8] | (p[9] << 8)), (unsigned)p[10]);
+                                       "RECT x=%d y=%d w=%u h=%u radius=%u",
+                                       (int)(int16_t)(p[KDP_OP_RECT_X_OFF] |
+                                                      (p[KDP_OP_RECT_X_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_RECT_Y_OFF] |
+                                                      (p[KDP_OP_RECT_Y_OFF + 1U] << 8)),
+                                       (unsigned)(p[KDP_OP_RECT_W_OFF] |
+                                                  (p[KDP_OP_RECT_W_OFF + 1U] << 8)),
+                                       (unsigned)(p[KDP_OP_RECT_H_OFF] |
+                                                  (p[KDP_OP_RECT_H_OFF + 1U] << 8)),
+                                       (unsigned)p[KDP_OP_RECT_RADIUS_OFF]);
                 break;
-            case KDP_OP_CIRCLE:
-                used = kdp_dump_append(out, capacity, used, "CIRCLE cx=%d cy=%d r=%u colour=%u",
-                                       (int)(int16_t)(p[0] | (p[1] << 8)),
-                                       (int)(int16_t)(p[2] | (p[3] << 8)),
-                                       (unsigned)(p[4] | (p[5] << 8)),
-                                       (unsigned)(p[6] | (p[7] << 8)));
+            case KDP_OP_ELLIPSE:
+                used = kdp_dump_append(out, capacity, used,
+                                       "ELLIPSE cx=%d cy=%d rx=%u ry=%u",
+                                       (int)(int16_t)(p[KDP_OP_ELLIPSE_CX_OFF] |
+                                                      (p[KDP_OP_ELLIPSE_CX_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_ELLIPSE_CY_OFF] |
+                                                      (p[KDP_OP_ELLIPSE_CY_OFF + 1U] << 8)),
+                                       (unsigned)(p[KDP_OP_ELLIPSE_RX_OFF] |
+                                                  (p[KDP_OP_ELLIPSE_RX_OFF + 1U] << 8)),
+                                       (unsigned)(p[KDP_OP_ELLIPSE_RY_OFF] |
+                                                  (p[KDP_OP_ELLIPSE_RY_OFF + 1U] << 8)));
                 break;
             case KDP_OP_LINE:
                 used = kdp_dump_append(out, capacity, used,
-                                       "LINE x0=%d y0=%d x1=%d y1=%d width=%u colour=%u",
-                                       (int)(int16_t)(p[0] | (p[1] << 8)),
-                                       (int)(int16_t)(p[2] | (p[3] << 8)),
-                                       (int)(int16_t)(p[4] | (p[5] << 8)),
-                                       (int)(int16_t)(p[6] | (p[7] << 8)), (unsigned)p[8],
-                                       (unsigned)(p[9] | (p[10] << 8)));
+                                       "LINE x0=%d y0=%d x1=%d y1=%d",
+                                       (int)(int16_t)(p[KDP_OP_LINE_X0_OFF] |
+                                                      (p[KDP_OP_LINE_X0_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_LINE_Y0_OFF] |
+                                                      (p[KDP_OP_LINE_Y0_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_LINE_X1_OFF] |
+                                                      (p[KDP_OP_LINE_X1_OFF + 1U] << 8)),
+                                       (int)(int16_t)(p[KDP_OP_LINE_Y1_OFF] |
+                                                      (p[KDP_OP_LINE_Y1_OFF + 1U] << 8)));
                 break;
-            case KDP_OP_TEXT_RUN:
-                used = kdp_dump_append(out, capacity, used,
-                                       "TEXT_RUN x=%d y=%d font=%u size=%u colour=%u angle=%d "
-                                       "align=%u slot=%u bytes=%u text=",
-                                       (int)(int16_t)(p[KDP_OP_TEXT_RUN_X_OFF] |
-                                                      (p[KDP_OP_TEXT_RUN_X_OFF + 1U] << 8)),
-                                       (int)(int16_t)(p[KDP_OP_TEXT_RUN_Y_OFF] |
-                                                      (p[KDP_OP_TEXT_RUN_Y_OFF + 1U] << 8)),
-                                       (unsigned)p[KDP_OP_TEXT_RUN_FONT_OFF],
-                                       (unsigned)p[KDP_OP_TEXT_RUN_SIZE_OFF],
-                                       (unsigned)(p[KDP_OP_TEXT_RUN_COLOUR_OFF] |
-                                                  (p[KDP_OP_TEXT_RUN_COLOUR_OFF + 1U] << 8)),
-                                       (int)(int16_t)(p[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF] |
-                                                      (p[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF + 1U] << 8)),
-                                       (unsigned)p[KDP_OP_TEXT_RUN_ALIGN_OFF],
-                                       (unsigned)p[KDP_OP_TEXT_RUN_SLOT_OFF],
-                                       (unsigned)p[KDP_OP_TEXT_RUN_N_OFF]);
-                kdp_dump_text(out, capacity, &used, p + KDP_OP_TEXT_RUN_N_OFF + 1U,
-                              p[KDP_OP_TEXT_RUN_N_OFF]);
+            case KDP_OP_TEXT:
+                used = kdp_dump_append(
+                    out, capacity, used,
+                    "TEXT x=%d y=%d angle_bam16=%u em_q8=%u font=%u align=%u n=%u "
+                    "tracking_q8=%d word_q8=%d flags=%u text=",
+                    (int)(int16_t)(p[KDP_OP_TEXT_X_OFF] | (p[KDP_OP_TEXT_X_OFF + 1U] << 8)),
+                    (int)(int16_t)(p[KDP_OP_TEXT_Y_OFF] | (p[KDP_OP_TEXT_Y_OFF + 1U] << 8)),
+                    (unsigned)(p[KDP_OP_TEXT_ANGLE_BAM16_OFF] |
+                               (p[KDP_OP_TEXT_ANGLE_BAM16_OFF + 1U] << 8)),
+                    (unsigned)(p[KDP_OP_TEXT_EM_Q8_OFF] | (p[KDP_OP_TEXT_EM_Q8_OFF + 1U] << 8)),
+                    (unsigned)p[KDP_OP_TEXT_FONT_OFF], (unsigned)p[KDP_OP_TEXT_ALIGN_OFF],
+                    (unsigned)p[KDP_OP_TEXT_N_OFF],
+                    (int)(int16_t)(p[KDP_OP_TEXT_TRACKING_Q8_OFF] |
+                                   (p[KDP_OP_TEXT_TRACKING_Q8_OFF + 1U] << 8)),
+                    (int)(int16_t)(p[KDP_OP_TEXT_WORD_Q8_OFF] |
+                                   (p[KDP_OP_TEXT_WORD_Q8_OFF + 1U] << 8)),
+                    (unsigned)p[KDP_OP_TEXT_FLAGS_OFF]);
+                kdp_dump_text(out, capacity, &used, p + KDP_OP_TEXT_PAYLOAD,
+                              p[KDP_OP_TEXT_N_OFF]);
+                break;
+            case KDP_OP_TEXT_SHADOW:
+                used = kdp_dump_append(
+                    out, capacity, used,
+                    "TEXT_SHADOW enable=%u colour=%u opacity=%u reserved=%u angle_bam16=%u "
+                    "distance_q8=%d blur_q8=%u grow_q8=%d",
+                    (unsigned)p[KDP_OP_TEXT_SHADOW_ENABLE_OFF],
+                    (unsigned)p[KDP_OP_TEXT_SHADOW_COLOUR_OFF],
+                    (unsigned)p[KDP_OP_TEXT_SHADOW_OPACITY_OFF],
+                    (unsigned)p[KDP_OP_TEXT_SHADOW_RESERVED_OFF],
+                    (unsigned)(p[KDP_OP_TEXT_SHADOW_ANGLE_BAM16_OFF] |
+                               (p[KDP_OP_TEXT_SHADOW_ANGLE_BAM16_OFF + 1U] << 8)),
+                    (int)(int16_t)(p[KDP_OP_TEXT_SHADOW_DISTANCE_Q8_OFF] |
+                                   (p[KDP_OP_TEXT_SHADOW_DISTANCE_Q8_OFF + 1U] << 8)),
+                    (unsigned)(p[KDP_OP_TEXT_SHADOW_BLUR_Q8_OFF] |
+                               (p[KDP_OP_TEXT_SHADOW_BLUR_Q8_OFF + 1U] << 8)),
+                    (int)(int16_t)(p[KDP_OP_TEXT_SHADOW_GROW_Q8_OFF] |
+                                   (p[KDP_OP_TEXT_SHADOW_GROW_Q8_OFF + 1U] << 8)));
                 break;
             case KDP_OP_IMAGE:
                 used = kdp_dump_append(

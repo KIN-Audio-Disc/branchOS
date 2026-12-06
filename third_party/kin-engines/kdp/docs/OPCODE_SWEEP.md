@@ -34,45 +34,43 @@ extra golden row, or a byte mismatch is a failure.
 in memory and fails if the committed bytes drifted from the generated table.
 The wire version is read from `ops_wire.h`; the v5 bump is therefore part of
 the golden, not a comment: every `core_frame_hex` and `ext_frame_hex` starts
-with header byte `05`. Regenerate deliberately with `opsweep.py --emit`.
+with header byte `06`. Regenerate deliberately with `opsweep.py --emit`.
 
-## Sweep result — wire version 5, 45 rows
+## Sweep result — wire version 6, 34 rows
 
 | expectation | rows | what is asserted |
 |---|---:|---|
-| `fixed-dialects` | 32 | Core-range opcodes keep identical op bytes in both walks; only the flagged header flag and its CRC-protected header change. |
-| `ext-length` | 9 | `input_desc` 0xC0, `input_state` 0xC1, `palette_set` 0xC4, `line_rgba` 0xC5, `rect_outline_rgba` 0xC6, `point_rgba` 0xC7, `coverage_blit` 0xC8, `image` 0xCA and `text_run` 0xCC gain exactly one generated u8 length byte in the flagged walk. The length equals the golden payload size; all other op bytes are identical; the decoder hands back the same payload in both dialects. |
+| `fixed-dialects` | 24 | Core-range opcodes keep identical op bytes in both walks; only the flagged header flag and its CRC-protected header change. |
+| `ext-length` | 6 | `input_desc` 0xC0, `input_state` 0xC1, `text` 0xD0, `point` 0xD2, `coverage_blit` 0xD3 and `image` 0xD4 gain exactly one generated u8 length byte in the flagged walk. The length equals the golden payload size; all other op bytes are identical; the decoder hands back the same payload in both dialects. |
 | `flagged-only` | 2 | `state_core` 0xCD and `state_host` 0xCB are TLV records whose extent **is** that length byte. The flag-clear writer refuses them (`KDP_FRAME_BAD_ARG`) and commits nothing; a frame rebuilt from the golden flagged bytes with the length byte removed and its CRC repaired is refused by the decoder as `KDP_FRAME_MALFORMED` / `KDP_EXT_RECORD_WITHOUT_LENGTH`. |
 | `framing` | 1 | `end_frame` 0x00 is written only by `kdp_frame_end`; both dialects produce a 9-byte bare frame and the decoder reports zero content ops. |
 | `no-wire` | 1 | `log_i32` is a wasm import with no opcode (the table's 0xFF sentinel): no payload, no frame, and the writer refuses the sentinel. |
 
-Total: 44 wire opcodes and one ABI-only import. 42 rows are emitted in both
+Total: 33 wire opcodes and one ABI-only import. 31 rows are emitted in both
 dialects; the two TLV rows are the named, tested exception. Every flagged frame
 is also refused by `kdp_frame_flag_blind` with
 `KDP_FLAG_BLIND_REFUSED_FLAGGED_FRAME`, and every flag-clear frame is accepted
 by it.
 
-## Seven retired ids — reserved, not unallocated
+## 32 retired ids — reserved, not unallocated
 
-The golden contains ONLY active wire-v5 rows. The seven legacy rows of the
-pre-v3/v4 catalogue are not in it and are never decoded as valid ops. Wire v5
-reserves their numbers: the decoder refuses each one in both dialect walks
+The golden contains ONLY active wire-v6 rows. The retired v3/v4 and v6 rows
+are not in it and are never decoded as valid ops. Wire v6 reserves their numbers: the decoder refuses each one in both dialect walks
 with status `KDP_FRAME_RETIRED_OPCODE` and reason `KDP_RETIRED_OPCODE`, and the
 writer refuses them before committing a byte. An unknown extension is still
 skipped by name, but a RETIRED one never takes that path.
 
-| retired id | name | replacement | v5 refusal |
+| retired id | name | replacement | v6 refusal |
 |---|---|---|---|
-| 0x06 | `text` | `text_run` 0xCC | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
-| 0x07 | `blit` | `image` 0xCA | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
-| 0x51 | `pen_rect` | `fill_rect` 0x02 | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
-| 0x52 | `pen_disc` | `circle` 0x04 | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
-| 0xC2 | `text_angle` | `text_run` 0xCC | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
-| 0xC3 | `text_styled` | `text_run` 0xCC | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
-| 0xC9 | `sprite` | `image` 0xCA | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0x02, 0x0D | `fill_rect`, `fill_rect_v6` | `rect` | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` (0x0D is the in-place-amended `rect` row) |
+| 0x03, 0x0E | `round_rect`, `round_rect_v6` | `rect` | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0x04, 0x0F | `circle`, `circle_v6` | `ellipse` | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0xD1 | `rect_outline_v6` | `rect` | `KDP_FRAME_RETIRED_OPCODE` / `KDP_RETIRED_OPCODE` |
+| 0x42, 0x47, 0x48, 0x49, 0x4A, 0x50, 0x53, 0xC4, 0xCE, 0xCC | the v6 style/op retirements | `style`, `text`, `line`, `rect` | named refusal, never reissued |
+| 0x06, 0x07, 0x51, 0x52, 0xC2, 0xC3, 0xC9 | the v3/v4 legacy rows | as in `wire.retired` | named refusal, never reissued |
 
-`state_core` used 0xC9 in wire v4, reusing `sprite`'s old number. v5 moves it
-to 0xCD so no active row reissues a retired id; that move is part of the same
+`state_core` used 0xC9 in wire v4, reusing `sprite`'s old number. v6 keeps it
+above the retired ids so no active row reissues a retired id; that move is part of the same
 header bump, so a v4 frame carrying 0xC9 is refused as `KDP_FRAME_BAD_VERSION`
 before any op is read. The ids, names and replacements come from
 `wire.retired` in `ops/ops.json` through `GFX_RETIRED_OPS`; the separate

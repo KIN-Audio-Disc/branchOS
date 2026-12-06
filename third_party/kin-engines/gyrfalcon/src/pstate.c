@@ -57,6 +57,100 @@ _Static_assert(LK_COLOR_STATE_MAX >= 1, "a zero-capacity state stack is not a st
  * set the ink once and toggle the pen (ops.json `no_fill`: "The fill colour
  * itself is kept, so the next fill op may set only what changed"). */
 
+/* ---- The style record (wire v6) ---------------------------------------
+ *
+ * c_pen_set_style_v6 is the ONLY writer of the whole 18-byte v6 style. It is
+ * all-or-nothing: a reserved mask bit, an out-of-range cap/join or a blend
+ * the canvas cannot composite leaves the canvas untouched and returns 0, so
+ * the executor can name the refusal and no half-applied style reaches a draw.
+ * Validation runs on a NULL canvas too: a frame walk with no target still
+ * classifies the payload.
+ *
+ * One blend governs EVERY draw: the record writes c->blend directly, so the
+ * v5 per-stroke override is gone from both the wire and the pen. Per-ink alpha
+ * lives in the three RGBA triples; there is no shared alpha field to fall out
+ * of step with them. The legacy setters below remain for direct C callers and
+ * the older gates, but they write these SAME fields - they are not a second
+ * authority and the v6 wire never emits their opcodes.
+ */
+int c_pen_set_style_v6(lk_ccanvas *c, uint8_t mask, uint8_t fill_r,
+                       uint8_t fill_g, uint8_t fill_b, uint8_t fill_a,
+                       uint8_t stroke_r, uint8_t stroke_g, uint8_t stroke_b,
+                       uint8_t stroke_a, uint8_t text_r, uint8_t text_g,
+                       uint8_t text_b, uint8_t text_a, uint8_t stroke_weight,
+                       uint8_t text_stroke_weight, uint8_t cap, uint8_t join,
+                       uint8_t blend) {
+  if ((mask & (uint8_t)~LK_STYLE_MASK_KNOWN) != 0U || cap > LK_CAP_MAX ||
+      join > LK_JOIN_MAX || !lk_blend_mode_supported((int)blend)) {
+    return 0;
+  }
+  if (c == 0) {
+    return 1; /* validation-only walk: legal style, no canvas to write */
+  }
+  c->pen.mask = mask;
+  c->pen.fill_r = fill_r;
+  c->pen.fill_g = fill_g;
+  c->pen.fill_b = fill_b;
+  c->pen.fill_a = fill_a;
+  c->pen.stroke_r = stroke_r;
+  c->pen.stroke_g = stroke_g;
+  c->pen.stroke_b = stroke_b;
+  c->pen.stroke_a = stroke_a;
+  c->pen.text_r = text_r;
+  c->pen.text_g = text_g;
+  c->pen.text_b = text_b;
+  c->pen.text_a = text_a;
+  c->pen.stroke_weight = stroke_weight;
+  c->pen.text_stroke_weight = text_stroke_weight;
+  c->pen.stroke_cap = cap;
+  c->pen.stroke_join = join;
+  c->blend = (int)blend;
+  return 1;
+}
+
+uint8_t c_pen_mask(const lk_ccanvas *c) {
+  return (c != 0) ? c->pen.mask : 0U;
+}
+
+int c_pen_fill_enabled(const lk_ccanvas *c) {
+  return (c != 0 && (c->pen.mask & LK_STYLE_FILL_ON) != 0U) ? 1 : 0;
+}
+
+int c_pen_stroke_enabled(const lk_ccanvas *c) {
+  return (c != 0 && (c->pen.mask & LK_STYLE_STROKE_ON) != 0U) ? 1 : 0;
+}
+
+int c_pen_text_stroke_enabled(const lk_ccanvas *c) {
+  return (c != 0 && (c->pen.mask & LK_STYLE_TEXT_STROKE_ON) != 0U) ? 1 : 0;
+}
+
+int c_pen_stroke_weight(const lk_ccanvas *c) {
+  return (c != 0) ? (int)c->pen.stroke_weight : 0;
+}
+
+int c_pen_text_stroke_weight(const lk_ccanvas *c) {
+  return (c != 0) ? (int)c->pen.text_stroke_weight : 0;
+}
+
+int c_pen_stroke_cap(const lk_ccanvas *c) {
+  return (c != 0) ? (int)c->pen.stroke_cap : 0;
+}
+
+int c_pen_stroke_join(const lk_ccanvas *c) {
+  return (c != 0) ? (int)c->pen.stroke_join : 0;
+}
+
+int c_pen_stroke_blend(const lk_ccanvas *c) {
+  /* Legacy read side: the one canvas blend IS the stroke blend in v6. */
+  return (c != 0) ? c->blend : LK_BLEND_SRC_OVER;
+}
+
+/* ---- Legacy direct-C setters ------------------------------------------
+ *
+ * No v6 wire op reaches these. They are kept because the direct colour API
+ * and the older gates call them, and each one writes the SAME lk_pen fields
+ * the style record owns - there is no second ink or alpha store.
+ */
 void c_pen_fill(lk_ccanvas *c, uint16_t colour565) {
   lk_rgba ink;
   if (c == 0)
@@ -65,13 +159,14 @@ void c_pen_fill(lk_ccanvas *c, uint16_t colour565) {
   c->pen.fill_r = ink.r;
   c->pen.fill_g = ink.g;
   c->pen.fill_b = ink.b;
-  c->pen.fill_on = 1U;
+  c->pen.fill_a = 255U;
+  c->pen.mask = (uint8_t)(c->pen.mask | LK_STYLE_FILL_ON);
 }
 
 void c_pen_no_fill(lk_ccanvas *c) {
   if (c == 0)
     return;
-  c->pen.fill_on = 0U;
+  c->pen.mask = (uint8_t)(c->pen.mask & (uint8_t)~LK_STYLE_FILL_ON);
 }
 
 void c_pen_stroke(lk_ccanvas *c, uint16_t colour565, int weight) {
@@ -82,85 +177,49 @@ void c_pen_stroke(lk_ccanvas *c, uint16_t colour565, int weight) {
   c->pen.stroke_r = ink.r;
   c->pen.stroke_g = ink.g;
   c->pen.stroke_b = ink.b;
-  /* Clamped to the u8 domain the wire carries: not a truncation (the wire's
-   * weight is a u8, so nothing representable is lost) and not a "thin
-   * default" — 0 stays 0 and draws nothing. */
+  c->pen.stroke_a = 255U;
   if (weight < 0) {
     weight = 0;
   } else if (weight > 255) {
     weight = 255;
   }
   c->pen.stroke_weight = (uint8_t)weight;
-  c->pen.stroke_on = 1U;
+  c->pen.mask = (uint8_t)(c->pen.mask | LK_STYLE_STROKE_ON);
 }
 
 void c_pen_no_stroke(lk_ccanvas *c) {
   if (c == 0)
     return;
-  /* Colour and weight are kept, ready for the next stroke op (ops.json
-   * `no_stroke`); only the enable bit moves. */
-  c->pen.stroke_on = 0U;
+  c->pen.mask = (uint8_t)(c->pen.mask & (uint8_t)~LK_STYLE_STROKE_ON);
 }
 
 int lk_stroke_blend_supported(int blend) {
-  return blend == 0 || blend == LK_BLEND_SRC_OVER ||
-         blend == LK_BLEND_LIGHTER || blend == LK_BLEND_MULTIPLY ||
-         blend == LK_BLEND_SCREEN;
+  return blend == 0 || lk_blend_mode_supported(blend);
 }
 
 int c_pen_set_style(lk_ccanvas *c, int cap, int join, int blend) {
-  if (c == 0 || cap < 0 || cap > LK_CAP_MAX || join < 0 ||
-      join > LK_JOIN_MAX || !lk_stroke_blend_supported(blend))
+  if (cap < 0 || cap > LK_CAP_MAX || join < 0 || join > LK_JOIN_MAX ||
+      !lk_stroke_blend_supported(blend)) {
     return 0;
-  /* All-or-nothing: an invalid selector never leaves a half-applied style,
-   * and a rejected op is counted and named by the caller. */
+  }
+  if (c == 0)
+    return 1;
   c->pen.stroke_cap = (uint8_t)cap;
   c->pen.stroke_join = (uint8_t)join;
-  c->pen.stroke_blend = (uint8_t)blend;
+  if (blend != 0) {
+    c->blend = blend;
+  }
   return 1;
 }
 
-int c_pen_stroke_cap(const lk_ccanvas *c) {
-  return c == 0 ? 0 : (int)c->pen.stroke_cap;
-}
-
-int c_pen_stroke_join(const lk_ccanvas *c) {
-  return c == 0 ? 0 : (int)c->pen.stroke_join;
-}
-
-int c_pen_stroke_blend(const lk_ccanvas *c) {
-  return c == 0 ? 0 : (int)c->pen.stroke_blend;
-}
-
-/* The 8-bit colour write (wire opcode 83). `which` is the wire's u8 IS the
- * engine constant (LK_PEN_INK_FILL / LK_PEN_INK_STROKE, gyrfalcon_color.h), so
- * the decode is one field and no mapping table — a second table is a second
- * place to drift. An unknown selector writes NOTHING and returns 0: the caller
- * counts and names it (src/ops_exec.c GFX_OP_PEN_RGB888) rather than letting a
- * colour land on a half of the pen that does not exist. The clamp is to the u8
- * domain the wire carries, so it is not a truncation. NOTHING else is written:
- * this op enables no pen, exactly like pen_alpha (80). */
 int c_pen_set_rgb888(lk_ccanvas *c, int which, int r, int g, int b) {
   if (which != LK_PEN_INK_FILL && which != LK_PEN_INK_STROKE)
     return 0;
   if (c == 0)
-    return 1; /* validation-only walk (the wire) or a caller with no canvas:
-               * the selector is legal, there is simply nothing to write */
-  if (r < 0) {
-    r = 0;
-  } else if (r > 255) {
-    r = 255;
-  }
-  if (g < 0) {
-    g = 0;
-  } else if (g > 255) {
-    g = 255;
-  }
-  if (b < 0) {
-    b = 0;
-  } else if (b > 255) {
-    b = 255;
-  }
+    return 1;
+  if (r < 0) r = 0; else if (r > 255) r = 255;
+  if (g < 0) g = 0; else if (g > 255) g = 255;
+  if (b < 0) b = 0; else if (b > 255) b = 255;
   if (which == LK_PEN_INK_FILL) {
     c->pen.fill_r = (uint8_t)r;
     c->pen.fill_g = (uint8_t)g;
@@ -173,57 +232,59 @@ int c_pen_set_rgb888(lk_ccanvas *c, int which, int r, int g, int b) {
   return 1;
 }
 
-int c_pen_fill_enabled(const lk_ccanvas *c) {
-  return (c != 0 && c->pen.fill_on != 0U) ? 1 : 0;
+/* The legacy shared-alpha setter maps onto BOTH inks' alpha bytes. There is
+ * no separate alpha state any more: a v6 producer sets each ink's alpha in
+ * its RGBA field. Kept so direct C callers and the older gate still compile;
+ * no wire op emits pen_alpha. */
+void c_pen_set_alpha(lk_ccanvas *c, int alpha) {
+  if (c == 0)
+    return;
+  if (alpha < 0) alpha = 0; else if (alpha > 255) alpha = 255;
+  c->pen.fill_a = (uint8_t)alpha;
+  c->pen.stroke_a = (uint8_t)alpha;
 }
 
-int c_pen_stroke_enabled(const lk_ccanvas *c) {
-  return (c != 0 && c->pen.stroke_on != 0U) ? 1 : 0;
+int c_pen_alpha(const lk_ccanvas *c) {
+  return (c != 0) ? (int)c->pen.fill_a : 0;
 }
 
-int c_pen_stroke_weight(const lk_ccanvas *c) {
-  return (c != 0) ? (int)c->pen.stroke_weight : 0;
-}
-
-/* THE PAINT-SIDE READ: the stored channels, exact, with the 255 a solid lk_rgba
- * carries. No conversion and no quantisation — that is the whole point of the
- * pen holding 8-bit colour, and it is why every pen-consuming draw reads this
- * instead of the 565 view below. */
+/* The paint-side reads: exact 8-bit channels AND each ink's own alpha. */
 lk_rgba c_pen_fill_rgba(const lk_ccanvas *c) {
   lk_rgba ink;
-  if (c != 0) {
-    ink.r = c->pen.fill_r;
-    ink.g = c->pen.fill_g;
-    ink.b = c->pen.fill_b;
-  } else {
-    ink.r = 0U;
-    ink.g = 0U;
-    ink.b = 0U;
-  }
-  ink.a = 255U;
+  ink.r = (c != 0) ? c->pen.fill_r : 0U;
+  ink.g = (c != 0) ? c->pen.fill_g : 0U;
+  ink.b = (c != 0) ? c->pen.fill_b : 0U;
+  ink.a = (c != 0) ? c->pen.fill_a : 255U;
   return ink;
 }
 
 lk_rgba c_pen_stroke_rgba(const lk_ccanvas *c) {
   lk_rgba ink;
-  if (c != 0) {
-    ink.r = c->pen.stroke_r;
-    ink.g = c->pen.stroke_g;
-    ink.b = c->pen.stroke_b;
-  } else {
-    ink.r = 0U;
-    ink.g = 0U;
-    ink.b = 0U;
-  }
-  ink.a = 255U;
+  ink.r = (c != 0) ? c->pen.stroke_r : 0U;
+  ink.g = (c != 0) ? c->pen.stroke_g : 0U;
+  ink.b = (c != 0) ? c->pen.stroke_b : 0U;
+  ink.a = (c != 0) ? c->pen.stroke_a : 255U;
   return ink;
 }
 
-/* THE 565 VIEW — a projection, never a paint. For a pen set through
- * `fill`/`stroke` it answers the very word it was given (the widening is
- * exactly invertible), which is what keeps the legacy read side honest; for a
- * pen set through c_pen_set_rgb888 it is LOSSY by definition and a draw must
- * not use it (see c_pen_fill_rgba above). */
+lk_rgba c_pen_text_rgba(const lk_ccanvas *c) {
+  lk_rgba ink;
+  ink.r = (c != 0) ? c->pen.text_r : 0U;
+  ink.g = (c != 0) ? c->pen.text_g : 0U;
+  ink.b = (c != 0) ? c->pen.text_b : 0U;
+  ink.a = (c != 0) ? c->pen.text_a : 255U;
+  return ink;
+}
+
+lk_rgba c_pen_text_stroke_rgba(const lk_ccanvas *c) {
+  lk_rgba ink;
+  ink.r = (c != 0) ? c->pen.text_r : 0U;
+  ink.g = (c != 0) ? c->pen.text_g : 0U;
+  ink.b = (c != 0) ? c->pen.text_b : 0U;
+  ink.a = (c != 0) ? c->pen.text_a : 255U;
+  return ink;
+}
+
 uint16_t c_pen_fill_colour(const lk_ccanvas *c) {
   return gfx_rgb565_from_rgba(c_pen_fill_rgba(c));
 }
@@ -232,40 +293,25 @@ uint16_t c_pen_stroke_colour(const lk_ccanvas *c) {
   return gfx_rgb565_from_rgba(c_pen_stroke_rgba(c));
 }
 
-/* ---- The pen's alpha (wire opcode 80) ----------------------------------
- *
- * ONE number for BOTH halves of the pen. It is not a fifth enable bit and it
- * is not a payload field on fill/stroke: those wire payloads are frozen, so an
- * appended byte would shift every following field of every frame that used
- * them - a version break for an additive capability. A separate state op costs
- * a decoder only the transition it already reports (the wire is closed), and
- * the value lands in lk_pen where every pen-consuming draw reads it through
- * c_pen_alpha at the one place the pen becomes a paint (src/ops_exec.c
- * pen_paint).
- *
- * The clamp is to the u8 domain the wire carries, so it is not a truncation;
- * 0 is STORED as 0 (zero coverage, which composites as nothing) rather than
- * nudged to a visible value, because a producer animating alpha through zero
- * must not see the frame flap between drawn and skipped. */
-void c_pen_set_alpha(lk_ccanvas *c, int alpha) {
-  if (c == 0)
-    return;
-  if (alpha < 0) {
-    alpha = 0;
-  } else if (alpha > 255) {
-    alpha = 255;
-  }
-  c->pen.alpha = (uint8_t)alpha;
-  /* Deliberately NOTHING else: this op enables no pen. no_fill/no_stroke keep
-   * the alpha stored for the next enable, exactly as they keep the colours
-   * (gyrfalcon_color.h c_pen_set_alpha). */
-}
-
-int c_pen_alpha(const lk_ccanvas *c) {
-  return (c != 0) ? (int)c->pen.alpha : 0;
-}
-
 /* ---- The state stack --------------------------------------------------- */
+
+int c_pen_set_text_shadow(lk_ccanvas *c, lk_text_shadow s) {
+  if (s.reserved != 0U || s.colour > 2U ||
+      (s.enable != 0U && s.enable != 1U)) {
+    return 0;
+  }
+  if (c != 0) {
+    c->shadow = s;
+  }
+  return 1;
+}
+
+lk_text_shadow c_pen_text_shadow(const lk_ccanvas *c) {
+  lk_text_shadow off;
+  off.enable = 0U; off.colour = 0U; off.opacity = 0U; off.reserved = 0U;
+  off.angle_bam16 = 0U; off.distance_q8 = 0; off.blur_q8 = 0U; off.grow_q8 = 0;
+  return (c != 0) ? c->shadow : off;
+}
 
 int c_state_push(lk_ccanvas *c) {
   lk_cstate *scope;
@@ -287,6 +333,7 @@ int c_state_push(lk_ccanvas *c) {
    * tests/test_pen_alpha.c and tests/test_pen_rgb888.c prove the restore by
    * frame hash. */
   scope->pen = c->pen;
+  scope->shadow = c->shadow;
   scope->blend = c->blend;
   /* The matrix is state like the pen, so it is saved here. A scope that
    * skipped it would make push/pop silently unable to restore a transform —
@@ -317,6 +364,7 @@ int c_state_pop(lk_ccanvas *c) {
   /* The whole pen comes back, alpha included - the mirror of the assignment at
    * c_state_push above (gyrfalcon_color.h lk_pen / lk_cstate). */
   c->pen = scope->pen;
+  c->shadow = scope->shadow;
   /* The saved mode came from c_blend_mode, so it is already one this build
    * composites: restoring it is a plain assignment, not a second gate that
    * could disagree with lk_blend_mode_supported. */

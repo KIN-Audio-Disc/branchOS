@@ -1,4 +1,54 @@
+## Wire v7 — native semantics (2026-12-06)
+
+`kdp/ops/ops.json` declares `wire.version = 7`; header byte 7 and both dialect
+walks are unchanged. v6 and older frames are historical and refused by name
+before an op is read. **33 retired rows** (two at `0x0D`: `rect_v6` and
+`fill_rect_v6`) are reserved forever and named-refused in both walks; no active
+row shadows a retired number.
+
+v7 moves active `rect` from retired `0x0D` to `0x13` with a **9-byte** payload
+(`i16 x, i16 y, u16 w, u16 h, u8 radius`); the zero u32 reserved word is gone.
+`text` (0xD0) keeps ONE row with a **16-byte** fixed payload (`i16 x,y; u16
+angle_bam16; u16 em_q8; u8 font,align,n; i16 tracking_q8,word_q8; u8 flags`),
+`n` 1..239. The pinned 12-byte Sepia shadow record moved to the new STATE op
+`text_shadow` (0xD5), which lives in `lk_cstate` and is saved by push/pop and
+frame unwind. `em_q8` is true Q8 and `angle_bam16` rotates about the aligned
+anchor. Flags bit0 trim-left, bit1 no-optical, others named-refused. Mask bit0
+enables face, bit2 band independently (0x06 is band only); one coverage code
+orders none=0 < shadow=1 < band=2 < face=3 and reaches one c_plot per pixel.
+Owner waivers: one baseline with no wrap, no bidi/complex shaping, dropped
+unmapped/malformed UTF-8, stroke weight <=16 style-owned, and no inner or
+knockout shadow.
+
+Gradients 0x09/0x0A keep their wasm doors and are native: integer projection,
+stop bracketing and one c_plot; line uses one bounded distance-to-segment
+coverage raster with native caps and weights 1..32. Generated `GFX_DOMAIN_*`
+macros are the one authority for these domains. Oversized geometry is a
+drawing-author responsibility: KDP adds no bbox/side/size refusal and the
+engine's silent bounds stay. Clip pushes at capacity are named refusals; a
+frame unwinds state before clip so a legal `clip; push; clip` frame cannot
+ratchet `clip_depth` across ticks.
+
+The sections below are historical v5/v6 narrative; live numbers are in the
+generated `OPS.md` and `ops_wire.h`.
+
 # The op stream — ops-out
+
+## Wire v6 — the ink authority (2026-12-05)
+
+`kdp/ops/ops.json` now declares `wire.version = 6` (header byte 6). v5 frames
+are historical and are refused `KDP_FRAME_BAD_VERSION` before any op is read.
+Every ink, enable bit, per-ink alpha, weight, cap, join and blend lives in ONE
+18-byte `style` row (`0x0C`); the colour-bearing draws keep geometry only at
+fresh opcodes (`0x0D`–`0x12`, `0xD0`–`0xD4`). `text` (`0xD0`) has no angle
+field, so a rotated run is refused at the caller, not by a wire byte.
+`coverage_blit` (`0xD3`) selects fill/stroke/text-stroke ink by name. Opcode
+numbers are never reused: the 28 rows in `wire.retired`, including the original
+seven, are reserved forever and refused by name in both dialect walks. The
+legacy pen, palette and blend ops are among them; one blend in `style`
+governs every draw. Generated mirrors and `ops/generated/OPS.md` carry the
+same authority.
+
 
 Status: **implemented** (`gyrfalcon` 0.6.0) with KDP v0.0.1 framing owned by
 `kdp/`. Surface: `gyrfalcon/include/gyrfalcon_ops.h` for execution and

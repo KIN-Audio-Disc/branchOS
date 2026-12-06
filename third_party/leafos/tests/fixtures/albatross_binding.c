@@ -1,41 +1,34 @@
-/* albatross_binding.c — the host-side projection under test.
+/* albatross_binding.c — the authority snapshot adapter under test.
  *
- * No transport logic lives here: every state transition is asked of the
- * noctilio authority. This file only NAMES the two conversions and the two
- * doors that are the leafOS boundary. Keeping them here means the C harness can
- * read like the claim it proves, and that no product header grows a resume it
- * does not own.
+ * No transport logic, conversion or projection lives here: every state
+ * transition is asked of noctilio, and the one lk_alb_facts_t snapshot is handed
+ * to src/playback.c. The user-image resume is the only fixture encoding.
  */
 #include "albatross_binding.h"
 
-#include <limits.h>
 #include <string.h>
 
 #include "weaver/weaver.h"
 
-static int ms_to_s(int64_t ms) {
-  /* NOCTILIO_TRANSPORT_UNKNOWN_MS is -1, never 0. Any other negative is
-   * unmeasured too: refusing it is the same honesty, not a silent clock start.
-   * The cast is made only after the range check, so a host ILP32 build cannot
-   * wrap a large ms value into a small positive second count. */
-  if (ms < 0 || ms > (int64_t)INT_MAX * 1000)
-    return -1;
-  return (int)(ms / 1000);
-}
-
-int alb_duration_ms_to_s(int64_t ms) { return ms_to_s(ms); }
-int alb_position_ms_to_s(int64_t ms) { return ms_to_s(ms); }
+int alb_duration_ms_to_s(int64_t ms) { return lk_alb_ms_to_s(ms); }
+int alb_position_ms_to_s(int64_t ms) { return lk_alb_ms_to_s(ms); }
 
 int alb_project_media(lk_core *c, const noctilio_transport_state_t *state) {
-  int duration_s, position_s;
+  lk_alb_facts_t facts;
+
   if (c == 0 || state == 0 || !noctilio_transport_has_track(state))
     return 0;
-  position_s = alb_position_ms_to_s(state->position_ms);
-  if (position_s < 0)
-    return 0; /* leafOS has no unknown POSITION; never invent 0:00 */
-  duration_s = alb_duration_ms_to_s(state->duration_ms);
-  lk_media_set(c, duration_s, position_s);
-  return 1;
+  facts.status = (uint8_t)noctilio_transport_status(state);
+  facts.has_track = state->has_track;
+  facts.release_id = state->track.release_id;
+  facts.track_no = state->track.track_no;
+  facts.position_ms = state->position_ms;
+  facts.duration_ms = state->duration_ms;
+  return lk_alb_bind(c, &facts) == LK_ALB_OK ? 1 : 0;
+}
+
+int alb_project_status(lk_core *c, int status) {
+  return lk_alb_project_playing(c, status) >= 0 ? 1 : 0;
 }
 
 int alb_set_current_key(lk_core *c, noctilio_track_key_t key) {
@@ -82,8 +75,6 @@ int32_t alb_resume_save(lk_core *c, const noctilio_transport_state_t *state) {
   if (position_s < 0) {
     word = 0u;
     tag = (uint16_t)ALB_POS_TAG_UNKNOWN;
-  } else if (position_s > (int64_t)UINT32_MAX) {
-    return LK_USER_ERR_RANGE;
   } else {
     word = (uint32_t)position_s;
     tag = (uint16_t)ALB_POS_TAG_KNOWN;

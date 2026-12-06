@@ -2,39 +2,74 @@
 
 Albatross is noctilio's pure transport: six states, a canonical
 `(release_id, track_no)` key and signed milliseconds whose `-1` means UNKNOWN.
-leafOS does not own that machine. The host compiles
-`noctilio/src/core/transport.c` into the binding harness and projects only the
-facts leafOS can name; the test lives in `tests/test_albatross_binding.c` with
-a fixture-only adapter in `tests/fixtures/albatross_binding.c`.
+leafOS does not own that machine. A host compiles
+`noctilio/src/core/transport.c`, builds one snapshot of the authority's own
+facts and hands it to the product binding in `src/playback.c`. The C proof is
+`tests/test_albatross_binding.c`; `tests/fixtures/albatross_binding.c` is only
+the snapshot adapter, not the owner of conversion or projection.
 
-- **Play/pause.** The control door reads the authority's status first:
-  PLAYING asks for `noctilio_transport_pause`, LOADING/PAUSED/ENDED ask for
-  `noctilio_transport_play`, and IDLE/UNAVAILABLE are refused with the named
-  `NO_AUTHORITY` answer (-1). The only projection into leafOS is the resulting
-  is-playing bit, through `lk_wasm_toggle_play`, and only when the core's own
-  bit differs. No state machine is copied into the guest and the core is never
-  flipped twice for one ring tap.
-- **Time.** The adapter converts milliseconds to whole seconds with a named
-  integer division. A `-1` duration stays `-1` on the way into `lk_media_set`
-  (`src/playback.c`), so an unmeasured track is `--:--`, never `0:00`. There is
-  no leafOS UNKNOWN *position*: an unknown position is refused, not turned into
-  a zero timestamp.
-- **Identity.** The key is installed as the core's current weaver entry without
-  a catalog. `lk_audio_current` and `lk_record_ordinal_current`
-  (`include/leafos/leafos_pack.h`, `src/pack.c`) are pack-backed readbacks: with
-  no mount they answer "no descriptor" / `-1` even though the same key is
-  present, because a track number is not a record ordinal. A positive
-  descriptor is proved by the mounted-pack gate, not invented here.
-- **Resume.** The user image (`include/leafos/leafos_user.h`) has no resume
-  field. The fixture uses two playlists to carry the canonical key and the last
-  whole-second position through `lk_user_save` / `lk_user_load`; that encoding
-  is a test fixture, not a product format and not a new core ABI. The save →
-  load → save image is byte-identical, and the resumed position re-enters
-  noctilio as milliseconds through the authority's own seek verb.
+## One owned conversion, one projection, named refusals
+
+`src/playback.h` / `src/playback.c` own the whole boundary:
+
+- `lk_alb_ms_to_s` / `lk_alb_s_to_ms` are the ONLY signed-ms ↔ whole-second
+  conversion. A negative or overflowing value stays `-1`; no host converts a
+  second time. The fixture and any C host call these same functions through one
+  snapshot (`lk_alb_facts_t`), so a `-1` duration survives as UNKNOWN and an
+  UNKNOWN position is refused, never printed as `0:00`.
+- `lk_alb_bind` checks the canonical pair (`release_id` and `track_no`, and no
+  other identity) and calls `lk_media_set` once with `(duration_s, position_s)`.
+  It installs no key and mounts no pack.
+- `lk_alb_project_playing` is the one toggle projection: a PLAYING/PAUSED answer
+  flips `lk_pb_toggle` only when the core's bit differs; IDLE and UNAVAILABLE
+  return `NO_AUTHORITY` and write no bit.
+- The named refusals are `LK_ALB_UNRESOLVED_PAIR`, `LK_ALB_NO_AUTHORITY`,
+  `LK_ALB_UNKNOWN_TIME` and `LK_ALB_ARG_REFUSED`; `lk_alb_refusal_name` gives
+  each a printable name. `tests/test_albatross_binding.c` drives every one,
+  including the unknown-time vectors and a refusal that leaves media bytes and
+  the playing bit untouched.
+
+The identity rule has no exception here: the snapshot carries only
+`(release_id, track_no)`, externally `kin-track:<release_id>:<track_no>` — and
+that spelling is valid ONLY inside ONE pinned catalog/bundle. Across
+independently curated bundles the identity is
+`(catalog/bundle pin, release_id, track_no)`; a bare pair is not a global id.
+No random or independent UUID is an authority. If an opaque string is needed
+outside a pinned bundle it MUST be a deterministic projection of namespace plus
+pair and documented as a projection, never a second identity; this seam mints
+no such string. The host that supplies the snapshot is bound to one pinned
+bundle (a host precondition, not a field added here); a pair it cannot resolve
+there is `LK_ALB_UNRESOLVED_PAIR`. MBID and Discogs ids are external facts and
+hashes are content addresses — none is an identity at this seam.
+
+## Door counts, by commit (source is not pin)
+
+Three different counts are in circulation; each belongs to a different tree, so
+never substitute one for another:
+
+- **82 `leafos` doors** is the SOURCE host table asserted by
+  `AP510DL_TEMPLATE/tests/test_creative_guest.c`, introduced at template commit
+  `4d006f5` (`template: migrate pins to KDP v5 ...`). It is the full door
+  surface a native host can register, not what a guest imports.
+- **27 imports (24 `leafos` + 3 `albatross`)** is the SHIPPED creative guest,
+  rebuilt at leafos commit `7bbefc5` (`build: regenerate creative guest after
+  style-mask dispatch`) and restaged with its pins at leafos commit `1c02a13`.
+  That is the number the website pin and `/kin` instantiate.
+- **26 imports (23 `leafos` + 3 `albatross`)** belongs to the earlier guest
+  built at leafos commit `2b46d7d` (`leafos: bind Albatross to the shipped
+  PLAYING ring`). It is the count still named in `CHANGELOG.md` and in the
+  older pin's change register, not the current one.
+
+The three `albatross` doors stay in their own import module, outside the
+handshake surface: a host that has not bound an authority cannot answer them
+with a real time. `/kin` answers them through the same product binding at
+`WEBSITE/apps/store/src/lib/leafos/creativeBridge.ts`, and the device answers
+them at `AP510DL_TEMPLATE/src/creative_guest.c`; both return NO_AUTHORITY only
+when no authority is bound.
 
 ## AS-facing entry points
 
-`as/albatross.ts` is the thin caller surface over the projection above. A
+`as/albatross.ts` is the thin caller surface over that projection. A test
 sketch calls `Albatross.load(release_id, track_no, duration_ms, position_ms)`
 to install a loaded canonical key with the authority's signed milliseconds,
 reads `durationSeconds()` / `positionSeconds()` from the media door, asks
@@ -42,63 +77,42 @@ reads `durationSeconds()` / `positionSeconds()` from the media door, asks
 `saveResume()` for the user-image round trip, and asks `toggle()` for the one
 play/pause flip. `UNKNOWN_MS` is the authority's `-1`, passed through
 untouched; `NO_AUTHORITY` (-1) is the control door's named refusal, distinct
-from its `0` (paused) and `1` (playing) results. The host does the one integer
-division to whole seconds, and an UNKNOWN position is refused rather than
-printed as 0. No six-state machine, key map or time conversion is duplicated
-in AS.
+from its `0` (paused) and `1` (playing) results. Only the first four doors are
+fixture-only; the two time reads and the control door are bound in the shipped
+guests. No six-state machine, key map or time conversion is duplicated in AS.
 
-The doors are in their own `albatross` import module, outside the shipped
-23-door `leafos` sketch surface; a host that has not bound the authority cannot
-instantiate a guest that uses them. `tests/fixtures/as-albatross-sketch.ts` is
-a real asc-compiled caller that presents the read/resume view, and
-`tests/leafos-albatross-as.test.mjs` replays the guest's own call log into
-`tests/fixtures/albatross_as_host.c`, which compiles noctilio's authority and
-the same fixture adapter. The test asserts the canonical key in the log, a
-`-1` duration that survives as `-1` in `lk_media_set`, an UNKNOWN position
-that returns 0, `currentAudio() == 0` and `recordOrdinal() == -1` with no pack,
-and a byte-identical resume. The control door is exercised through the shipped
-ring test below, where one tap is one authority call.
+`tests/fixtures/as-albatross-sketch.ts` is a real asc-compiled caller that
+presents the read/resume view, and `tests/leafos-albatross-as.test.mjs` replays
+the guest's own call log into `tests/fixtures/albatross_as_host.c`, which
+compiles noctilio's authority and the same snapshot adapter. The test asserts
+the canonical key in the log, a `-1` duration that survives as `-1` through
+`lk_media_set`, an UNKNOWN position that returns 0, `currentAudio() == 0` and
+`recordOrdinal() == -1` with no pack, and a byte-identical resume.
 
 ## Shipped-player decision
 
-The shipped `as/pages/playing.ts` is now a caller of that surface, not a
-second transport. On a PLAYING frame it calls `durationSeconds()` and, only
-when that answer is measured, `positionSeconds()`. A measured pair from the
-projection drives the progress knob; `-1` (UNKNOWN / no transport bound) makes
-the page fall back to `world.mediaDur` / `world.mediaPos`, exactly the picture
-an unbound host used to get. Its `play` ring sector has an empty target and
-`on: { tap: "@togglePlay" }`; `PlayingActions.run("togglePlay")` calls only
+The shipped `as/pages/playing.ts` is a caller of the one projection, not a
+second transport and not a second clock. On a PLAYING frame it reads
+`durationSeconds()` and, only when that answer is measured,
+`positionSeconds()`. There is no `world.mediaDur` / `world.mediaPos` fallback:
+an UNKNOWN pair draws no progress knob at all, so an unbound host cannot show a
+measured-looking position from another source. Its `play` ring sector has an
+empty target and `on: { tap: "@togglePlay" }`; `PlayingActions.run` calls only
 `alb.toggle()`, and `onHit` hands the core's hit to `RingComponent.hit`. The
 core records the named action link and does not navigate or toggle: the host's
 one authority flips, then projects the resulting bit once. The page installs
-no key, never seeks and mounts no pack: the canonical `(release_id, track_no)`
-key and the milliseconds belong to the host that bound noctilio's authority.
-
-This is the deliberate door-surface change: `WebAssembly.Module.imports` of
-the compiled `as/entry.ts` now names **26** doors — the legacy 23 `leafos`
-doors plus `albatross.alb_as_media_duration`,
-`albatross.alb_as_media_position` and `albatross.alb_as_toggle`. The three
-doors stay in their own import
-module and are NOT folded into the 81-door `leafos` handshake surface: that
-table describes a freestanding core a host supplies nothing to, while an
-Albatross door is only meaningful when the host has bound the authority and
-can answer with a signed millisecond wire. Folding them in would move the ABI
-count and the façade bytes for every guest, including hosts with no transport.
-The other four Albatross doors (`load`, the pack-backed readbacks and
-`saveResume`) stay fixture-only: a page has no key to install, no pack to read
-and no resume to own; a host with no authority answers the control door with
-`NO_AUTHORITY` instead of pretending a flip happened.
+no key, never seeks and mounts no pack: the canonical pair and the milliseconds
+belong to the host that bound noctilio's authority.
 
 `tests/leafos-albatross-player.test.mjs` compiles the shipped module, replays
-its own door calls into `tests/fixtures/albatross_as_host.c` behind a canonical
-key, and asserts the exact call log, the projected 65 s / 26 s answers, the
-progress position they drew, and the UNKNOWN fallback. It also drives a PLAYING
-ring tap through the core's nav record: the log holds exactly one
-`alb_as_toggle`, the core's toggle door is called once (not twice), the key is
-the canonical one, and an unbound host's `NO_AUTHORITY` answer leaves the core
-untouched. Hosts that do not bind the authority must answer `-1` (as
-`tools/sketch-host.mjs` does by default) or use an earlier guest; a missing
-import now fails at instantiation, not at the first draw.
+its own door calls into the native authority behind a canonical key, and
+asserts the exact call log, the projected 65 s / 26 s answers, the progress
+position they drew, and that an unbound guest emits no knob. It also drives a
+PLAYING ring tap through the core's nav record: one tap is one authority call,
+the core's toggle door is called once (not twice), and an unbound host's
+`NO_AUTHORITY` answer leaves the core untouched. Hosts that do not bind the
+authority answer `-1` (as `tools/sketch-host.mjs` does by default) or use an
+earlier guest; a missing import fails at instantiation, not at the first draw.
 
 ## Why `lk_pack_mount` is deferred
 
@@ -107,6 +121,6 @@ catalog is streamed through littlefs: its records, art and audio are addressed
 in place and are not available as one contiguous byte range yet. Mounting a
 fake image to make the binding green would prove a pack the product does not
 have and would introduce a second identity map. The binding is therefore proved
-at the four narrow doors above; the asset and art step waits for a contiguous
+at the narrow doors above; the asset and art step waits for a contiguous
 catalog buffer, with the existing mounted-pack gate holding the descriptor and
 ordinal claims meanwhile.

@@ -27,7 +27,8 @@ import {
 import { parsePageRing } from '../tools/parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const NOCTILIO = '/Volumes/KIN/FIRMWARE/kin-engines/noctilio';
+const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
+  join(root, 'third_party', 'kin-engines'), 'noctilio');
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
 const ADAPTER = join(root, 'tests', 'fixtures', 'albatross_binding.c');
 const HOST_C = join(root, 'tests', 'fixtures', 'albatross_as_host.c');
@@ -105,26 +106,29 @@ function buildHost(binary, scratch) {
   ]);
 }
 
-/* The progress knob is the only circle on y=196: opcode 0x04's wire body is
- * [i16 cx][i16 cy][u16 r][u16 colour] (the pin's ops.json), so its cx is the
- * position the page actually presented. */
-function progressX(bytes) {
+/* The progress knob is the only rx==ry ellipse on y=196. Read the opcode from
+ * the pinned generated ops header (circle retired into ellipse in v6); its
+ * body is [i16 cx][i16 cy][u16 rx][u16 ry], so cx is the position the page
+ * actually presented. An UNKNOWN pair draws NO knob — no second clock. */
+const opsWire = readFileSync(
+  join(kinEngines, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');
+const ellipseMatch = /#define\s+GFX_OP_ELLIPSE\s+0x([0-9A-Fa-f]+)U/.exec(opsWire);
+assert.ok(ellipseMatch, 'the pinned ops header names the ellipse opcode');
+const ellipseOp = Number.parseInt(ellipseMatch[1], 16);
+
+function progressXs(bytes) {
   const xs = [];
-  const all = [];
-  for (let at = 0; at + 8 <= bytes.length; at++) {
-    if (bytes[at] === 0x04) {
+  for (let at = 0; at + 9 <= bytes.length; at++) {
+    if (bytes[at] === ellipseOp) {
       const cx = bytes[at + 1] | (bytes[at + 2] << 8);
       const cy = bytes[at + 3] | (bytes[at + 4] << 8);
-      all.push(`${cx},${cy}`);
       if (cy === 196) xs.push(cx);
     }
   }
-  assert.equal(xs.length, 1,
-    `expected one progress circle on y=196, saw ${xs.length} (circles: ${all.join(' ')})`);
-  return xs[0];
+  return xs;
 }
 
-test('the shipped PLAYING page calls the projection with the canonical key and falls back on UNKNOWN', async (t) => {
+test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-player-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -212,11 +216,15 @@ test('the shipped PLAYING page calls the projection with the canonical key and f
     'the canonical key and the guest calls must replay exactly, in that order');
   assert.deepEqual(answers, { media_duration: 65, media_position: 26 },
     'the one authority did not project 65 s / 26 s into the two doors');
-  assert.equal(progressX(frameBytes(sketch, len)), 40 + Math.trunc((160 * 26) / 65),
-    'PLAYING drew the core position instead of the projected one');
+  assert.deepEqual(progressXs(frameBytes(sketch, len)),
+    [40 + Math.trunc((160 * 26) / 65)],
+    'PLAYING drew the projected position and no core fallback');
+  const pageSource = readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8');
+  assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
+    'the page must not mix a second media clock into the projection');
 
   /* A host that did not bind the authority answers UNKNOWN, and the shipped
-   * page must return to its documented fallback instead of drawing a zero. */
+   * page must draw no measured position at all. */
   const unboundLog = [];
   const unboundCalls = [];
   const unboundAnswer = {};
@@ -245,9 +253,10 @@ test('the shipped PLAYING page calls the projection with the canonical key and f
     'the page must refuse the UNKNOWN pair without asking for a position');
   assert.deepEqual(unboundLog, ['media_duration'],
     'no canonical load and no time projection happened on the unbound path');
-  assert.equal(progressX(frameBytes(unbound, unboundLen)),
-    40 + Math.trunc((160 * CORE_POSITION_S) / CORE_DURATION_S),
-    'UNKNOWN time must fall back to world.mediaDur/world.mediaPos');
+  assert.deepEqual(progressXs(frameBytes(unbound, unboundLen)), [],
+    'UNKNOWN time is a named refusal, never a core-media fallback');
+  assert.equal(core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
+    'the core kept its own time; the page simply did not read it');
 
   console.log(`ALBATROSS_PLAYER guest=${guestCalls.length} calls, ` +
               `fixture=${fixtureLog.length} lines, unbound=${unboundCalls.length} call, ` +

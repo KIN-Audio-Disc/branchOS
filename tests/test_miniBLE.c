@@ -1852,16 +1852,16 @@ static void test_kdp_service_128_discovery(void) {
 
 /* Encode and submit a KDP frame that spans multiple chunks at the default
  * 23-byte ATT MTU: per-chunk KDP payload is 23 - 3 (ATT notify header) - 6
- * (chunk header) = 14 bytes, so a clear + 3 rects + END_FRAME (39 bytes)
- * needs 3 chunks — more than one, and inside the 4-chunk-per-pass cap. */
+ * (chunk header) = 14 bytes. A clear + one v7 style/rect pair + END_FRAME is
+ * 6 + 3 + (1 + KDP_OP_STYLE_PAYLOAD) + (1 + KDP_OP_RECT_PAYLOAD) + 1 + 2
+ * = 41 bytes, i.e. 3 chunks — more than one and inside the 4-chunk cap. */
 static void kdp_submit_multi_chunk_frame(int *out_chunks) {
     kdp_stream_init(23);
     ASSERT(kdp_stream_begin_frame(0x0000));
     kdp_encoder_t *enc = kdp_stream_encoder();
     ASSERT(enc != NULL);
+    ASSERT(kdp_encode_clear(enc, 0x0000));
     ASSERT(kdp_encode_rect(enc, 10, 20, 30, 40, 0xF800));
-    ASSERT(kdp_encode_rect(enc, 50, 60, 70, 80, 0x07E0));
-    ASSERT(kdp_encode_rect(enc, 90, 100, 110, 120, 0x001F));
     ASSERT(kdp_stream_end_frame());
     *out_chunks = (int)kdp_stream_transport()->chunk_count;
 }

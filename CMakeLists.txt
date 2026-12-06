@@ -302,6 +302,21 @@ if(_ap510_linker_offset EQUAL -1)
 endif()
 string(REPLACE "${_ap510_linker_match}" "${_ap510_linker_replacement}"
     _ap510_linker_contents "${_ap510_linker_contents}")
+# The v7 leafOS bridge carries two 8 KiB capture/scratch arenas in .bss. TCM
+# is fixed at 0x20000000..0x2003C000; move that ONE archive's bss into the
+# existing zero-initialised SHARED_SRAM .sram_bss window, leaving every other
+# object in TCM. startup_gcc.c zeroes _ssram_bss.._esram_bss, so this is the
+# same zeroing contract, not a new memory model.
+if(_ap510_linker_name STREQUAL "ap510l_ble_reserved.ld")
+    string(REPLACE
+        "        *(.bss)\n        *(.bss*)\n        *(COMMON)\n"
+        "        EXCLUDE_FILE(*libleafos_core.a) *(.bss)\n        EXCLUDE_FILE(*libleafos_core.a) *(.bss*)\n        *(COMMON)\n"
+        _ap510_linker_contents "${_ap510_linker_contents}")
+    string(REPLACE
+        "        *(.sram_bss*)\n"
+        "        *(.sram_bss*)\n        *libleafos_core.a:wasm_bridge.c.obj(.bss)\n        *libleafos_core.a:wasm_bridge.c.obj(.bss*)\n"
+        _ap510_linker_contents "${_ap510_linker_contents}")
+endif()
 set(NSX_LINKER_SCRIPT "${CMAKE_BINARY_DIR}/${_ap510_linker_name}")
 file(WRITE "${NSX_LINKER_SCRIPT}" "${_ap510_linker_contents}")
 unset(_ap510_linker_contents)

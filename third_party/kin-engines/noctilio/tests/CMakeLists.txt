@@ -196,6 +196,24 @@ target_compile_definitions(test_spectro_golden PRIVATE
 add_test(NAME test_spectro_golden COMMAND test_spectro_golden)
 set_tests_properties(test_spectro_golden PROPERTIES LABELS "spectro")
 
+# ── Cross-target spectro golden (u8 tiles + engine-derived RGBA) ──────
+# The corpus is committed under tests/fixtures/spectro-golden/. This test
+# feeds its S16 input through the shipped F32 pipeline and compares BOTH
+# tile bytes and RGBA bytes, so a consumer cannot restate the dB band map
+# or the colour ramp. NOCTILIO_REGEN_SPECTRO_GOLDEN=1 rewrites the corpus
+# only for an intentional pipeline/colour change.
+add_executable(test_spectro_cross_golden test_spectro_cross_golden.c)
+target_link_libraries(test_spectro_cross_golden PRIVATE noctilio m)
+target_include_directories(test_spectro_cross_golden PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_spectro_cross_golden PRIVATE
+    NOCTILIO_SPECTRO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/spectro-golden")
+add_test(NAME test_spectro_cross_golden COMMAND test_spectro_cross_golden)
+set_tests_properties(test_spectro_cross_golden PROPERTIES LABELS "spectro")
+
+noc_test(test_spectro_config_validation "spectro")
+
 # ── Refine-vs-pyramid differential (G3) ─────────────────────────────────
 # The ADR headline invariant: a refined tile and a pyramid tile at the same
 # fft_size/hop must hold byte-identical u8 values.

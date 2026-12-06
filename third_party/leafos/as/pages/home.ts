@@ -1,14 +1,13 @@
 /* pages/home.ts — a p5-shaped HOME while the owner designs the pie.
  *
- * The sketch owns the picture: a clear, then ONE centred `text_angle` run whose
- * angle comes from the logical tick. The engine has no rotated-text verb, so
- * leafOS's replay seam renders this op through the core's MSDF sampler — the
- * same path the host's textDraw used, now driven entirely by AS.
+ * The sketch owns the picture: a clear, a ring, ONE centred upright text run
+ * and the tick-driven motion rect. v7 can rotate a run; HOME still asks for
+ * angle 0 because the label is meant to read upright. The tick drives the
+ * rect below.
  */
 import { Graphics } from "../graphics";
 import { World } from "../world";
 import { SketchPage } from "./interface";
-import { Angle, deg } from "../types";
 import { RingSector, RingActions, RingComponent, RingStyle,
          PageDecl, WedgeDecl } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
@@ -79,13 +78,15 @@ export class HomePage implements SketchPage {
         // to RING moves both the picture and the tap sectors together.
         this.ring.draw(g, world, RING, HOME_RING_STYLE);
 
-        // Twelve degrees per 30 Hz presentation: the runtime refuses odd ticks.
-        // deg(12) is the loop's historical 2184-unit step; multiplying the step
-        // keeps those exact angle bytes (deg of the running total would round up).
-        /* The TICK ARGUMENT is the clock: the record carries no frame count,
-         * and the runtime already refuses odd and repeated ticks. */
-        const angle: Angle = (deg(1) * (tick + 1)) & 0xffff;
-        g.text(LABEL, 120, 120, 96, LABEL.length, angle, world.fg);
+        /* Scoped third ink: the KIN label gets a blue 4 px band from the
+         * one style record. pop() restores the ring's fill/ink before
+         * the motion rect, so no stroke leaks into it. */
+        g.push();
+        g.textStroke(g.color(0, 0, 255, 255));
+        g.textStrokeWeight(4);
+        /* size is em in pixels; the façade scales it to true Q8. */
+        g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
+        g.pop();
 
         /* A visible SMOOTH effect: the bound action retargets a Q16 tween
          * sampled through the nautilus shim. It is page state, not a device

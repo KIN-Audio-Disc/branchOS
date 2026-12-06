@@ -69,6 +69,8 @@ def load():
             raise SystemExit("genops: a field type is missing its size")
     check_ranges(doc)
     check_retired(doc)
+    check_domains(doc)
+    check_abi_enums(doc)
     check_records(doc)
     for op in wire_ops(doc):
         validate_blob(doc, op)
@@ -114,7 +116,6 @@ def check_retired(doc):
         raise SystemExit("genops: wire.retired must name the reserved opcodes")
     active_names = {op["name"] for op in doc["ops"]}
     active_codes = {op["opcode"] for op in wire_ops(doc)}
-    seen_codes = set()
     seen_names = set()
     for row in retired:
         missing = [key for key in ("opcode", "name", "replacement",
@@ -126,17 +127,34 @@ def check_retired(doc):
         if not isinstance(code, int) or not 0 <= code < 0xFF:
             raise SystemExit("genops: retired %r has no wire opcode" % name)
         if code in active_codes:
-            raise SystemExit("genops: retired %s (0x%02X) is an active opcode"
-                             % (name, code))
-        if name in active_names or row["replacement"] not in active_names:
-            raise SystemExit("genops: retired %r is active or its replacement "
-                             "%r is not" % (name, row["replacement"]))
-        if code in seen_codes or name in seen_names:
+            raise SystemExit(
+                "genops: retired %s (0x%02X) is active as %r: a retired id is "
+                "never shadowed by an active layout row"
+                % (name, code,
+                   next(op for op in wire_ops(doc)
+                        if op["opcode"] == code)["name"]))
+        if row["replacement"] not in active_names:
+            raise SystemExit("genops: retired %r's replacement %r is not active"
+                             % (name, row["replacement"]))
+        # A wire version bump may KEEP THE NAME and move to a fresh number:
+        # v6's `text` (0xD0) replaces v4's retired `text` (0x06), and the
+        # colour-bearing draws keep their names at new opcodes. The retired id
+        # above is already proved not to be active, so a same-name replacement
+        # is the intended versioned shape, not a reissued number. A retired name
+        # that is active under a DIFFERENT name's replacement is still an error.
+        if name in active_names and name != row["replacement"]:
+            raise SystemExit("genops: retired %r is active under a different "
+                             "replacement %r" % (name, row["replacement"]))
+        # Two versions may retire DIFFERENT names at the same number (v6's
+        # fill_rect_v6 and v7's rect_v6 both name 0x0D). Both rows stay in the
+        # catalogue as provenance and both must be named-refused; only a
+        # duplicate NAME is a table error. The newest row is emitted first so
+        # the decoder reports the current retirement's name for that number.
+        if name in seen_names:
             raise SystemExit("genops: duplicate retired row %s" % name)
         if not isinstance(row["retired_in"], int) or not (
                 0 < row["retired_in"] <= doc["wire"]["version"]):
             raise SystemExit("genops: retired %r has no valid wire version" % name)
-        seen_codes.add(code)
         seen_names.add(name)
 
 
@@ -164,6 +182,38 @@ def emit_ops(doc):
 
 def c_ident(name):
     return "GFX_OP_" + name.upper()
+
+
+def check_domains(doc):
+    """The generated domain table must be complete and internally ordered.
+
+    Style weights, the text run and the gradient stop rules are domains of
+    this table, not limits retyped at each call site. A missing or inverted
+    domain is a table error before any generated header or gate can use it.
+    """
+    domains = doc.get("domains")
+    if not isinstance(domains, dict):
+        raise SystemExit("genops: ops.json has no domains table")
+    pairs = [(group, key) for group in ("style", "text", "shadow", "gradient", "image", "resource")
+             for key in domains.get(group, {})]
+    if not pairs:
+        raise SystemExit("genops: domains has no style/text/gradient rows")
+    for group, key in pairs:
+        value = domains[group][key]
+        if not isinstance(value, int) or not -0x80000000 <= value <= 0xFFFFFFFF:
+            raise SystemExit("genops: domain %s.%s is not a u32" % (group, key))
+    for group, key, other in (
+            ("style", "stroke_weight_min", "stroke_weight_max"),
+            ("style", "text_stroke_weight_min", "text_stroke_weight_max"),
+            ("text", "em_q8_min", "em_q8_max"),
+            ("text", "angle_bam16_min", "angle_bam16_max"),
+            ("text", "align_min", "align_max"),
+            ("text", "n_min", "n_max"),
+            ("gradient", "count_min", "count_max"),
+            ("gradient", "position_min", "position_max")):
+        if domains[group][key] > domains[group][other]:
+            raise SystemExit("genops: domain %s.%s exceeds %s"
+                             % (group, key, other))
 
 
 # ── The op-stream C layer ────────────────────────────────────────────────────
@@ -533,6 +583,7 @@ def gen_wire_header(doc):
     for op in wire_ops(doc):
         out.append("#define %-32s 0x%02XU\n" % (c_ident(op["name"]), op["opcode"]))
     out.extend(gen_retired_ops(doc))
+    out.extend(gen_domains(doc))
     out.append(
         "\n/* Op KINDS, straight from the table: a `draw` op writes pixels and a\n"
         " * `state` op writes none, which is what a consumer reads before it\n"
@@ -570,6 +621,45 @@ def gen_wire_header(doc):
     return "".join(out)
 
 
+def check_abi_enums(doc):
+    """The ABI header must name every format the native image branches need."""
+    abi = doc.get("abi", {})
+    formats = {row["name"]: row["value"] for row in abi.get("formats", [])}
+    kinds = {row["name"]: row["value"] for row in abi.get("kinds", [])}
+    if formats.get("RGB444") != 4 or formats.get("MSDF") != 5 or \
+            kinds.get("MSDF_FACE") != 2:
+        raise SystemExit(
+            "genops: abi.formats/kinds must name RGB444=4, MSDF=5 and "
+            "MSDF_FACE=2 for the native image and text branches")
+
+
+def gen_domains(doc):
+    """Emit the one generated domain table for style, text and gradients.
+
+    The GFX_DOMAIN_ROW list is machine-readable in C; the individual macros
+    are what the engine, the executor and the gates actually read. Both come
+    from ops.json domains, so a limit cannot drift between a refusal and a
+    rasteriser.
+    """
+    out = ["\n/* Domain table from ops.json \"domains\": generated once, read\n",
+           " * by the executor's named refusals, the native engines and the\n",
+           " * gates. GFX_DOMAIN_ROW is the enumerable form; the macros are the\n",
+           " * compiled form. */\n"]
+    rows = [(group, key, value)
+            for group in ("style", "text", "shadow", "gradient", "image", "resource")
+            for key, value in sorted(doc["domains"][group].items())]
+    for group, key, value in rows:
+        out.append("#define %-36s %dU\n"
+                   % ("GFX_DOMAIN_" + group.upper() + "_" + key.upper(), value))
+    out.append("#define GFX_DOMAIN_ROWS \\\n")
+    for index, (group, key, value) in enumerate(rows):
+        cont = " \\\n" if index + 1 < len(rows) else "\n"
+        out.append("  GFX_DOMAIN_ROW(%s, %s, %dU)%s"
+                   % (group.upper(), key.upper(), value, cont))
+    out.append("\n")
+    return "".join(out)
+
+
 def gen_retired_ops(doc):
     """Name the reserved retired ids once, from wire.retired.
 
@@ -581,8 +671,10 @@ def gen_retired_ops(doc):
     rows = doc["wire"]["retired"]
     out = [
         "\n/* RETIRED opcodes — RESERVED. These numbers are never reissued: a\n"
-        " * v5 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE\n"
-        " * / KDP_RETIRED_OPCODE. Generated from wire.retired, not prose. */\n"
+        " * v7 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE\n"
+        " * / KDP_RETIRED_OPCODE. Multiple retired names may share one number\n"
+        " * (0x0D: rect_v6, fill_rect_v6); every row is named. Generated from\n"
+        " * wire.retired, not prose. */\n"
     ]
     for row in rows:
         ident = "GFX_RETIRED_OP_" + row["name"].upper()
@@ -1501,6 +1593,16 @@ def gen_abi_header(doc):
         "#define %s(module, name) "
         "__attribute__((import_module(module), import_name(name)))\n\n" % macro
     )
+    # The wire resource enums belong in the ABI header too: a consumer that
+    # calls resource_register must name rgb444=4 instead of guessing a literal
+    # whose meaning changed when the image branches grew.
+    for kind in abi.get("kinds", []):
+        out.append("#define PLAYER_RES_KIND_%-14s %dU\n"
+                   % (kind["name"], kind["value"]))
+    for fmt in abi.get("formats", []):
+        out.append("#define PLAYER_RES_FMT_%-14s %dU\n"
+                   % (fmt["name"], fmt["value"]))
+    out.append("\n")
     lod = abi["lod_struct"]
     struct_done = False
     for name in abi["ops"]:

@@ -59,7 +59,7 @@
 #include "gyrfalcon_ops.h"
 #include "gyrfalcon_res.h"
 
-#define FRAME_CAP 4096
+#define FRAME_CAP 16384
 
 /* The store is 257 KiB and there may be several live at once: static, never
  * on the stack, exactly as a host would place it in its own arena. */
@@ -661,8 +661,8 @@ static uint64_t clear_then_text(gfx_res_store *store, uint8_t font,
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 20U) == 1, "the text frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, 118, 118, font, 1U, TEXT_INK, 0, 0u, 255u, 1U, run) == GFX_OP_OK,
-        "text emitted");
+  CHECK(gfx_emit_text(&w, 118, 118, 0U, (uint16_t)(8U << 8), font, 0U, 1U, 0U, 0U, 0U, run) == GFX_OP_OK,
+        "native text emitted");
   r = run_frame(&w, &g_canvas, store);
   CHECK(r.status == GFX_EXEC_OK, "the text frame is accepted");
   if (out != NULL) {
@@ -723,8 +723,11 @@ static void test_text_resolution_order(void) {
           "text emitted");
     CHECK(gfx_op_end(&w) == GFX_OP_OK, "the reference frame closes");
     r = gfx_exec_frame(&g_canvas, g_frame, gfx_op_frame_len(&w));
-    CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
-          "font 0 through the storeless path draws");
+    CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
+            r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT &&
+            r.first_skipped_reason != NULL &&
+            strstr(r.first_skipped_reason, "MSDF face") != NULL,
+        "font 0 with no bound MSDF face is a named skip, not a bitmap fallback");
     system_face = gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES);
   }
 
@@ -733,15 +736,14 @@ static void test_text_resolution_order(void) {
    * moved" check: the built-in path is byte-identical. */
   system_with_store = clear_then_text(&g_store, 0U, &r);
   CHECK(system_with_store == system_face,
-        "§5 step 4: with no atlas committed the system face draws, byte for "
-        "byte as before");
+        "with no MSDF face bound every text run paints nothing, byte for "
+        "byte as the clear");
 
   /* (d) an UNKNOWN font id, no face declared: §5's last resort still renders,
    * with the system face. */
   unknown_face = clear_then_text(&g_store, 3U, &r);
   CHECK(unknown_face == system_face,
-        "§5 step 4: a font id with no face and no atlas resolves to the system "
-        "face and is DRAWN with it, not refused");
+        "an unknown font id with no MSDF face is the same named no-pixel result");
 
   /* (c) step 1: font 1 declares HAS_ATLAS and its atlas is committed. */
   CHECK(declare_face(&g_store, 22U, 1U,
@@ -749,15 +751,14 @@ static void test_text_resolution_order(void) {
                      (uint8_t)GFX_FONT_FALLBACK_SYSTEM, 1).ops_skipped == 0,
         "font 1's face and atlas are accepted");
   face_atlas = clear_then_text(&g_store, 1U, &r);
-  CHECK(face_atlas != system_face,
-        "§5 step 1: a committed atlas for the face is used INSTEAD of the "
-        "system face, so the frame differs from the system face's");
-  CHECK(c_get(&g_canvas, 118, 118).r == gfx_rgb565_to_rgba(TEXT_INK).r &&
-            c_get(&g_canvas, 123, 118).r == gfx_rgb565_to_rgba(TEXT_INK).r,
-        "and the atlas' inked TOP row is on the canvas at x+0..x+5");
+  CHECK(face_atlas == system_face,
+        "a 1-bit glyph atlas is a resource, not a bound MSDF face: native text "
+        "still draws nothing");
+  CHECK(c_get(&g_canvas, 118, 118).r != gfx_rgb565_to_rgba(TEXT_INK).r &&
+            c_get(&g_canvas, 123, 118).r != gfx_rgb565_to_rgba(TEXT_INK).r,
+        "and no legacy atlas row is composited into the native text path");
   CHECK(c_get(&g_canvas, 118, 119).r == gfx_rgb565_to_rgba(C_BACK).r,
-        "while the atlas' empty second row leaves the backdrop (a cell blitted "
-        "as a filled box would fail here)");
+        "the backdrop is untouched by a run with no MSDF face");
 
   /* (e) step 3: font 2's own face has NO atlas, but its fallback (font 1)
    * does. §5 orders the FALLBACK face before the system face, so font 2 must
@@ -766,11 +767,10 @@ static void test_text_resolution_order(void) {
         "font 2's face declares font 1 as its fallback");
   fallback_atlas = clear_then_text(&g_store, 2U, &r);
   CHECK(fallback_atlas == face_atlas,
-        "§5 step 3: font 2 has no atlas of its own, and the FALLBACK face's "
-        "committed atlas is what draws (mutation: try the system face before "
-        "the fallback chain, and this hash becomes the system face's)");
-  CHECK(fallback_atlas != system_face,
-        "and the system face is NOT what font 2 resolved to");
+        "a fallback chain of 1-bit atlases still leaves native text with no "
+        "MSDF face");
+  CHECK(fallback_atlas == system_face,
+        "the legacy fallback face is not a native MSDF face");
 
   /* A face that does NOT declare HAS_ATLAS must not be sampled from a resource
    * that happens to carry its id: §5 step 1 is conditioned on the flag. */
@@ -783,16 +783,14 @@ static void test_text_resolution_order(void) {
           "font 4 declares an atlas resource but NOT the HAS_ATLAS flag");
     flagged_off = clear_then_text(&alt, 4U, &r);
     CHECK(flagged_off == system_face,
-          "§5 step 1 requires KDP_FONT_FLAG_HAS_ATLAS: a committed resource "
-          "whose face did not claim an atlas is not sampled");
+          "a committed 1-bit atlas without HAS_MSDF is not a native face");
   }
 
   /* A fallback that points at itself would spin a naive walk. */
   CHECK(declare_face(&g_store, 25U, 5U, 0U, 5U, 0).ops_skipped == 0,
         "font 5's fallback names itself");
   CHECK(clear_then_text(&g_store, 5U, &r) == system_face,
-        "a self-referential fallback terminates and falls through to the "
-        "system face rather than spinning");
+        "a self-referential fallback terminates without a native face");
 
   /* An undeclared flags bit is a named refusal, not a silent mask. */
   CHECK(frame_open(&w, 26U) == 1, "the bad-flags frame opens");
@@ -1175,13 +1173,12 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas_b, g_work_b);
   CHECK(frame_open(&w, 90U) == 1, "the system-face frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, 1U, TEXT_INK, 0, 0u, 255u, 2U, run) ==
-            GFX_OP_OK,
-        "text emitted");
+  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, (uint16_t)(8U << 8), 0U, 0U, 2U, 0U, 0U, 0U, run) == GFX_OP_OK,
+        "native text emitted");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the system-face frame closes");
   r = gfx_exec_frame(&g_canvas_b, g_frame, gfx_op_frame_len(&w));
-  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
-        "the built-in face draws, exactly as it did before the budget moved");
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1,
+        "with no MSDF face the native text verb is a named skip");
   system_face = gfx_hash_frame(g_work_b, LK_COLOR_WORK_BYTES);
 
   /* TWO resources, two levels each: the medallion holds slot one, the atlas
@@ -1213,16 +1210,15 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 145U) == 1, "the atlas text frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 0, 0u, 255u, 2U, run) == GFX_OP_OK,
-        "text emitted");
+  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, (uint16_t)(8U << 8), BIG_FONT, 0U, 2U, 0U, 0U, 0U, run) == GFX_OP_OK,
+        "native text emitted");
   r = run_frame(&w, &g_canvas, &g_store);
   CHECK(r.status == GFX_EXEC_OK, "the atlas text frame is accepted");
-  CHECK(r.ops_skipped == 0,
-        "§5 step 1: the text op resolves the committed atlas through the "
-        "declared face, so it draws instead of falling back to the built-in one");
+  CHECK(r.ops_skipped == 1,
+        "a 1-bit atlas is not an MSDF face: native text refuses by name");
   atlas_face = gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES);
-  CHECK(atlas_face != system_face,
-        "and the streamed face's pixels are not the built-in face's");
+  CHECK(atlas_face == system_face,
+        "and the frame is the same no-pixel frame as the storeless one");
 
   /* The cell is 16x16 with a solid top row: two 'A's ink 32 pixels of row y,
    * from x to x+31, and NOTHING in row y+1 — so the cell is not drawn as a
@@ -1234,7 +1230,7 @@ static void test_budget_carries_the_glyph_atlas(void) {
       inked = 0;
     }
   }
-  CHECK(inked, "both cells' inked top rows are on the canvas at x..x+31");
+  CHECK(!inked, "no legacy atlas ink reaches the canvas");
   blank = 1;
   for (i = 0; i < 32; ++i) {
     if (c_get(&g_canvas, BIG_TEXT_X + i, BIG_TEXT_Y + 1).r != back.r) {
@@ -1244,8 +1240,7 @@ static void test_budget_carries_the_glyph_atlas(void) {
   CHECK(blank, "while their empty second rows leave the backdrop (a cell "
                "blitted as a filled box fails here)");
   CHECK(c_get(&g_canvas, BIG_TEXT_X + 32, BIG_TEXT_Y).r == back.r,
-        "and the run ends after two 16-pixel cells: the advance came from the "
-        "atlas header, not from the built-in face's 6");
+        "no pixels are painted by a run without a bound MSDF face");
 
   /* An EMPTY glyph in the same 96-cell table draws nothing: 'B' is looked up at
    * its own index, so a fixed-offset read would paint 'A' here instead. */
@@ -1253,15 +1248,14 @@ static void test_budget_carries_the_glyph_atlas(void) {
   canvas_reset(&g_canvas, g_work_a);
   CHECK(frame_open(&w, 146U) == 1, "the empty-glyph frame opens");
   CHECK(gfx_emit_clear(&w, C_BACK) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 0, 0u, 255u, 1U, only_b) == GFX_OP_OK,
-        "text emitted");
+  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, (uint16_t)(8U << 8), BIG_FONT, 0U, 1U, 0U, 0U, 0U, only_b) == GFX_OP_OK,
+        "native text emitted");
   r = run_frame(&w, &g_canvas, &g_store);
-  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
-        "an empty glyph is still a resolved glyph, not a skip");
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1,
+        "a run with no MSDF face is a named skip");
   atlas_no_ink = gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES);
   CHECK(atlas_no_ink == clear_frame,
-        "and it paints no pixel at all, so the atlas is indexed per glyph and "
-        "not read from a fixed offset into the table");
+        "and it paints no pixel at all");
 
   /* Both resources in ONE frame: the medallion blitted, then the atlas text
    * over it. Two slots, two windows, one composited frame. */
@@ -1271,17 +1265,16 @@ static void test_budget_carries_the_glyph_atlas(void) {
   CHECK(gfx_emit_image(&w, (uint16_t)MEDALLION_ID, MEDALLION_X, MEDALLION_Y, (uint16_t)MEDALLION_W, (uint16_t)MEDALLION_H, 0u, 0u, 0u, 255U) ==
             GFX_OP_OK,
         "the medallion blit emitted");
-  CHECK(gfx_emit_text_run(&w, BIG_TEXT_X, BIG_TEXT_Y, BIG_FONT, 1U, TEXT_INK, 0, 0u, 255u, 2U, run) == GFX_OP_OK,
-        "the atlas text emitted over it");
+  CHECK(gfx_emit_text(&w, BIG_TEXT_X, BIG_TEXT_Y, 0U, (uint16_t)(8U << 8), BIG_FONT, 0U, 2U, 0U, 0U, 0U, run) == GFX_OP_OK,
+        "native text emitted over it");
   r = run_frame(&w, &g_canvas, &g_store);
-  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
-        "one frame draws both held resources, which is what two slots and two "
-        "windows are for");
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1,
+        "the medallion draws while the text names its missing MSDF face");
   CHECK(c_get(&g_canvas, MEDALLION_X, MEDALLION_Y + 40).r ==
             gfx_rgb565_to_rgba(k_stripes[0]).r,
         "the medallion is still under the text");
-  CHECK(c_get(&g_canvas, BIG_TEXT_X, BIG_TEXT_Y).r == ink.r,
-        "and the atlas' ink is on top of it, in call order");
+  CHECK(c_get(&g_canvas, BIG_TEXT_X, BIG_TEXT_Y).r != ink.r,
+        "and no legacy atlas ink is composited over it");
 }
 
 /* ---- 12. every refusal is a NAME plus ONE clause -----------------------
@@ -1367,7 +1360,7 @@ static int emit_refusal_case(gfx_op_writer *w, int which) {
   case 7:
     return gfx_emit_res_commit(w, (uint16_t)RES_ID, 0x1234U);
   default:
-    return gfx_emit_font_face(w, 3U, 0x08U, 400U,
+    return gfx_emit_font_face(w, 3U, 0x10U, 400U,
                               (uint8_t)GFX_FONT_FALLBACK_SYSTEM, 3U, family);
   }
 }
@@ -1388,8 +1381,10 @@ static void test_rgb444_resource_format(void) {
   lk_rgba px;
 
   printf("CASE rgb444-resource-format\n");
-  CHECK(GFX_RES_FMT_RGB444 == 4U && GFX_RES_FMT_COUNT == 5U,
-        "RGB444 is the appended format 4; the enum now has five values");
+  CHECK(GFX_RES_FMT_RGB444 == GFX_DOMAIN_IMAGE_FMT_RGB444 &&
+            GFX_RES_FMT_MSDF == GFX_DOMAIN_IMAGE_FMT_MSDF &&
+            GFX_RES_FMT_COUNT == 6U,
+        "RGB444 and MSDF are the generated resource format values");
 
   gfx_res_init(&g_store);
   canvas_reset(&g_canvas, g_work_a);

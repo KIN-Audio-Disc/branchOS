@@ -1,6 +1,7 @@
 {
   "recommendations": [
     "llvm-vs-code-extensions.vscode-clangd",
-    "ms-vscode.cmake-tools"
+    "ms-vscode.cmake-tools",
+    "AssemblyScript.as-ide"
   ]
 }

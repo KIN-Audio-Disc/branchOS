@@ -10,6 +10,13 @@
 
 #include "gyrfalcon_color.h"
 
+/* The MSDF runtime's ABI types are private to this engine's implementation:
+ * the installed gyrfalcon headers stay standalone. Sepia's two TUs are
+ * compiled into libgyrfalcon from this lane. */
+#include <sepia/sepia.h>
+#include "gyrfalcon_res.h"
+#include "gyrfalcon_ops.h"
+
 /* font_6x8.c — ASCII 32..127, column-major, bit row = (byte >> row) & 1.
  * Read by c_text (ctext.c); the only glyph source in the engine. */
 extern const uint8_t font_6x8[96][6];
@@ -30,6 +37,32 @@ extern const uint8_t gfx_bayer4[4][4];
  */
 void c_op_begin(lk_ccanvas *c);
 void c_plot(lk_ccanvas *c, int x, int y, lk_rgba s);
+/* prims_line.c — the ONE integer distance-to-segment predicate shared with
+ * prims_shape.c's native thick-line raster. It answers 255/0 only; the
+ * composite and its single c_op_begin live in c_shape_line. */
+uint8_t gfx_segment_coverage(int x, int y, int x0, int y0, int x1, int y1,
+                             int weight, int cap);
+
+/* gyrfalcon_res.c's MSDF view: a FONT_FACE with HAS_MSDF plus a committed
+ * MSDF resource produce a borrowed sepia_font_t and an RGB atlas viewport.
+ * No host-side binding, no allocation and no font state outside the store. */
+typedef struct {
+  sepia_font_t face;      /* glyphs/kerns point into the committed LOD */
+  const uint8_t *atlas;   /* RGB888, row-major, into the same LOD */
+  int atlas_w, atlas_h;
+} gfx_msdf_face_view;
+
+int gfx_res_view_msdf_face(const gfx_res_store *store, uint8_t font,
+                           gfx_msdf_face_view *view);
+
+/* The one native wire-text entry: resolve the bound face from the caller's
+ * store, decode UTF-8, then rasterise through Sepia's one coverage authority. */
+int gfx_text_msdf_res(lk_ccanvas *c, const gfx_res_store *store, int x, int y,
+                      int font, uint16_t angle_bam16, uint16_t em_q8, int align,
+                      const char *text, int n, int tracking_q8, int word_q8,
+                      int flags, lk_rgba face, lk_rgba band,
+                      int face_on, int band_on, int band_weight,
+                      const char **why);
 /* The one work-buffer address expression: pixel (x, y) lives 3 bytes in at
  * (y*stride + x)*3. Plot, span fill, clear and the quantiser all come through
  * here, and it is inline so the per-pixel and per-row loops carry no call. */

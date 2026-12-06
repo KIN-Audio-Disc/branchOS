@@ -22,6 +22,26 @@ import unicodedata
 
 from PIL import Image
 
+# The shared, named ingest contract. Every cover byte entering this packer
+# passes validate_cover_image() inside _decode_cover() BEFORE Pillow decodes
+# it; extension/MIME alone never decides admissibility.
+try:
+    import cover_ingest
+except ImportError:
+    # Tests load this file by path (importlib) without adding tools/picapack
+    # to sys.path. Register under the same name so the refusal class is one
+    # class, not two look-alikes.
+    import importlib.util
+
+    _ingest_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "cover_ingest.py")
+    _ingest_spec = importlib.util.spec_from_file_location(
+        "cover_ingest", _ingest_path)
+    cover_ingest = importlib.util.module_from_spec(_ingest_spec)
+    sys.modules["cover_ingest"] = cover_ingest
+    _ingest_spec.loader.exec_module(cover_ingest)
+CoverIngestRefusal = cover_ingest.CoverIngestRefusal
+
 MAGIC = b"PICA"
 VERSION = 2
 HEADER_SIZE = 48
@@ -177,7 +197,11 @@ def crc32_ieee(data):
 # Decoding is libjpeg through Pillow, pinned in
 # pica/tools/picapack/requirements.txt. One declared decoder, one golden:
 # the committed art bytes are re-derived from that version, not from
-# whatever decoder happens to be on the machine.
+# whatever decoder happens to be on the machine. The ADMISSION step is
+# `cover_ingest.py` (`pica-cover-ingest/1`, pica/docs/COVER-INGEST.md): magic
+# sniff, decoded-dimension cap, pixel budget and the alpha/EXIF/animated
+# policy all refuse by name before any pixel is decoded. Pack format v2 is
+# unchanged by that contract.
 
 def _validate_cover_hash(sha_hex):
     """A cover hash must be 64 hex chars; returns it lower-cased."""
@@ -202,7 +226,13 @@ def _cover_dir():
 
 
 def _find_cover_bytes(sha_lower):
-    """The vendored JPEG bytes whose sha256 is `sha_lower`."""
+    """(bytes, name) of the vendored cover whose sha256 is `sha_lower`.
+
+    The shipped set is JPEG, but the contract admits JPEG/PNG/WebP by magic
+    bytes, so the lookup no longer excludes a valid PNG or WebP by suffix.
+    The refusal text keeps the historical phrase `no vendored JPEG` because
+    pica/tests/test_cover_source.py pins it.
+    """
     import hashlib
 
     cover_dir = _cover_dir()
@@ -211,26 +241,34 @@ def _find_cover_bytes(sha_lower):
     except OSError:
         names = []
     for name in names:
-        if not name.lower().endswith(".jpg"):
+        if not name.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
             continue
         path = os.path.join(cover_dir, name)
         with open(path, "rb") as fh:
             data = fh.read()
         if hashlib.sha256(data).hexdigest() == sha_lower:
-            return data
+            return data, name
     raise PackError(
         "cover asset hash %r has no vendored JPEG in fixtures/cover/"
         % (sha_lower,)
     )
 
 
-def _decode_jpeg(data):
-    """Decode JPEG bytes to RGB rows at native size with declared libjpeg."""
-    with Image.open(io.BytesIO(data)) as image:
-        rgb = image.convert("RGB")
-        width, height = rgb.size
-        px = rgb.load()
-        return [[px[x, y] for x in range(width)] for y in range(height)]
+def _decode_cover(data, filename=None):
+    """Validate a user/vendored cover, THEN decode with the pinned oracle.
+
+    The validator runs first by construction; a rejection is a PackError
+    carrying the stable `COVER_*` name so the CLI already prints it via
+    `picapack: refused:`.
+    """
+    try:
+        _info, rows = cover_ingest.decode_cover_image(data, filename)
+    except CoverIngestRefusal as ex:
+        raise PackError(str(ex))
+    return rows
+
+
+_decode_jpeg = _decode_cover  # historical name, shared contract underneath
 
 
 _cover_native_cache = {}
@@ -240,7 +278,8 @@ def _native_cover_rows(sha_lower):
     """Decoded RGB rows of the vendored master for `sha_lower` (cached)."""
     if sha_lower in _cover_native_cache:
         return _cover_native_cache[sha_lower]
-    rows = _decode_jpeg(_find_cover_bytes(sha_lower))
+    data, name = _find_cover_bytes(sha_lower)
+    rows = _decode_cover(data, name)
     _cover_native_cache[sha_lower] = rows
     return rows
 
@@ -260,7 +299,27 @@ def cover_source(sha_hex, src_px):
     sha_lower = _validate_cover_hash(sha_hex)
     if not isinstance(src_px, int) or src_px <= 0:
         raise PackError("cover source size %r is not positive" % (src_px,))
-    native = _native_cover_rows(sha_lower)
+    return _cover_grid(_native_cover_rows(sha_lower), src_px)
+
+
+def cover_source_bytes(data, src_px, filename=None):
+    """The same cover grid from arbitrary user bytes (validated first).
+
+    This is the entry point pica authoring uses for a user-supplied file;
+    it shares _cover_grid with the vendored-cover path, so the two can never
+    disagree about crop/resample arithmetic.
+    """
+    if not isinstance(src_px, int) or src_px <= 0:
+        raise PackError("cover source size %r is not positive" % (src_px,))
+    return _cover_grid(_decode_cover(data, filename), src_px)
+
+
+def _cover_grid(native, src_px):
+    """Centre-crop to the largest square, then integer-box to `src_px`.
+
+    Byte-identical to the historical body of cover_source: moved, not
+    rewritten, so catalog.seed.pack stays pinned.
+    """
     nh = len(native)
     nw = len(native[0])
     side = nw if nw < nh else nh

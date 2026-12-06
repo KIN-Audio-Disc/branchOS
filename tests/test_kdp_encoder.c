@@ -45,6 +45,12 @@ static void test_encoder_without_buffer_is_permanently_overflowed(void) {
     assert(!kdp_encoder_ok(&encoder));
 }
 
+/* A p5-shaped door writes the v7 style state op first; both lengths are the
+ * generated payload macros plus their opcode byte. */
+static size_t styled_op_bytes(size_t geometry_payload) {
+    return 1U + (size_t)KDP_OP_STYLE_PAYLOAD + 1U + geometry_payload;
+}
+
 static void test_primitive_sizes_match_the_documented_wire_format(void) {
     uint8_t buffer[256];
     kdp_encoder_t encoder;
@@ -57,63 +63,75 @@ static void test_primitive_sizes_match_the_documented_wire_format(void) {
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_circle(&encoder, -12, 240, 48U, 0xF800U));
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 9U);
+    assert(kdp_encoder_length(&encoder) ==
+           KDP_FRAME_HEADER_SIZE + styled_op_bytes(KDP_OP_ELLIPSE_PAYLOAD));
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_rect(&encoder, 0, 0, 240U, 240U, 0U));
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 11U);
+    assert(kdp_encoder_length(&encoder) ==
+           KDP_FRAME_HEADER_SIZE + styled_op_bytes(KDP_OP_RECT_PAYLOAD));
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_end_frame(&encoder));
-    /* v2: END_FRAME carries the u16 CRC, so the op is three bytes. */
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 3U);
+    /* END_FRAME carries the u16 CRC from its generated payload macro. */
+    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 1U + KDP_OP_END_FRAME_PAYLOAD);
 }
 
 static void test_little_endian_field_order(void) {
-    uint8_t buffer[32];
+    uint8_t buffer[64];
     kdp_encoder_t encoder;
+    const size_t geometry = (size_t)KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_STYLE_PAYLOAD;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_circle(&encoder, -2, 258, 0x0102U, 0xBEEFU));
+    assert(buffer[KDP_FRAME_HEADER_SIZE] == (uint8_t)KDP_OP_STYLE);
+    assert(buffer[geometry] == (uint8_t)KDP_OP_ELLIPSE);
 
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 0U] == (uint8_t)KDP_OP_CIRCLE);
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U] == 0xFEU &&
-           buffer[KDP_FRAME_HEADER_SIZE + 2U] == 0xFFU); /* -2 */
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 3U] == 0x02U &&
-           buffer[KDP_FRAME_HEADER_SIZE + 4U] == 0x01U); /* 258 */
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 5U] == 0x02U &&
-           buffer[KDP_FRAME_HEADER_SIZE + 6U] == 0x01U); /* radius */
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 7U] == 0xEFU &&
-           buffer[KDP_FRAME_HEADER_SIZE + 8U] == 0xBEU); /* colour */
+    const uint8_t *p = &buffer[geometry + 1U];
+    assert(p[KDP_OP_ELLIPSE_CX_OFF] == 0xFEU && p[KDP_OP_ELLIPSE_CX_OFF + 1U] == 0xFFU); /* -2 */
+    assert(p[KDP_OP_ELLIPSE_CY_OFF] == 0x02U && p[KDP_OP_ELLIPSE_CY_OFF + 1U] == 0x01U); /* 258 */
+    assert(p[KDP_OP_ELLIPSE_RX_OFF] == 0x02U &&
+           p[KDP_OP_ELLIPSE_RX_OFF + 1U] == 0x01U); /* radius -> rx */
+    assert(p[KDP_OP_ELLIPSE_RY_OFF] == 0x02U &&
+           p[KDP_OP_ELLIPSE_RY_OFF + 1U] == 0x01U); /* radius -> ry */
+    /* No inline colour field exists on the v7 ellipse row: the caller's ink
+     * is in the preceding STYLE op. */
+    assert(kdp_encoder_length(&encoder) == geometry + 1U + (size_t)KDP_OP_ELLIPSE_PAYLOAD);
 }
 
 static void test_overflow_is_sticky_and_leaves_the_buffer_short(void) {
-    /* 6 header + 3 clear + 9 circle == 18, so 19 leaves room for exactly those
-     * and one byte short of another op. */
-    uint8_t buffer[19];
+    /* 6 header + 3 clear + style + ellipse == 37 exactly; a further clear
+     * needs three more bytes. The same arena holds style + rect in 35, leaving
+     * two bytes — too few for the clear that a non-sticky writer would accept.
+     * All sizes come from the generated row payloads. */
+    uint8_t buffer[(size_t)KDP_FRAME_HEADER_SIZE + 3U + styled_op_bytes(KDP_OP_ELLIPSE_PAYLOAD)];
     kdp_encoder_t encoder;
     size_t length_at_overflow;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(kdp_encode_clear(&encoder, 0U));            /* 3 */
-    assert(kdp_encode_circle(&encoder, 0, 0, 1U, 0U)); /* 9 -> 18 of 19 */
+    assert(kdp_encode_clear(&encoder, 0U));
+    assert(kdp_encode_circle(&encoder, 0, 0, 1U, 0U));
     assert(kdp_encoder_ok(&encoder));
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 12U);
+    assert(kdp_encoder_length(&encoder) ==
+           KDP_FRAME_HEADER_SIZE + 3U + styled_op_bytes(KDP_OP_ELLIPSE_PAYLOAD));
 
     assert(!kdp_encode_clear(&encoder, 0U));
     assert(!kdp_encoder_ok(&encoder));
     length_at_overflow = kdp_encoder_length(&encoder);
 
     /* Sticky: a later write that *would* fit must still be refused, otherwise
-     * the frame would silently lose only its middle. clip_reset needs exactly
-     * the one byte that is left, so only the stickiness can reject it. */
+     * the frame would silently lose only its middle. clip_reset needs one
+     * byte, clear needs three and this buffer leaves two: only the sticky
+     * overflow can reject the clear. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
-    assert(kdp_encode_rect(&encoder, 0, 0, 1U, 1U, 0U)); /* 6 + 11 = 17 of 19 */
-    assert(!kdp_encode_clear(&encoder, 0U));             /* needs 3, only 2 left */
-    assert(!kdp_encode_end_frame(&encoder));             /* needs 3, cannot fit */
+    assert(kdp_encode_rect(&encoder, 0, 0, 1U, 1U, 0U));
+    assert(!kdp_encode_clear(&encoder, 0U));
+    assert(!kdp_encode_end_frame(&encoder));
     assert(!kdp_encoder_ok(&encoder));
-    assert(kdp_encoder_length(&encoder) == KDP_FRAME_HEADER_SIZE + 11U);
-    assert(length_at_overflow == KDP_FRAME_HEADER_SIZE + 12U);
+    assert(kdp_encoder_length(&encoder) ==
+           KDP_FRAME_HEADER_SIZE + styled_op_bytes(KDP_OP_RECT_PAYLOAD));
+    assert(length_at_overflow ==
+           KDP_FRAME_HEADER_SIZE + 3U + styled_op_bytes(KDP_OP_ELLIPSE_PAYLOAD));
 }
 
 static void test_text_is_clamped_and_self_describing(void) {
@@ -121,63 +139,57 @@ static void test_text_is_clamped_and_self_describing(void) {
     uint8_t buffer[512];
     kdp_encoder_t encoder;
     /* Derived, never typed: the flagged walk's u8 length caps the whole
-     * TEXT_RUN payload, so the blob cap is the wire cap minus the fixed row. */
-    const size_t clamp = (size_t)KDP_WIRE_EXT_PAYLOAD_MAX - (size_t)KDP_OP_TEXT_RUN_PAYLOAD;
+     * TEXT payload, so the blob cap is the wire cap minus the fixed row. */
+    const size_t clamp = (size_t)KDP_WIRE_EXT_PAYLOAD_MAX - (size_t)KDP_OP_TEXT_PAYLOAD;
+    const size_t text_op = (size_t)KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_STYLE_PAYLOAD;
 
     memset(oversized, 'x', sizeof oversized);
 
-    /* Layout: opcode, then the generated row - x, y, font, size, colour,
-     * angle_bam16, align, slot, n - then the blob. The byte count n is therefore
-     * at KDP_OP_TEXT_RUN_N_OFF inside the payload, which is exactly where
-     * kdp_op_payload_length_core() reads it. */
+    /* The p5-shaped door emits one style state op then the v7 text row. The
+     * byte count n is at KDP_OP_TEXT_N_OFF, exactly where the walk reads it. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_text_run(&encoder, 10, 20, 0U, 16U, 0U, oversized, sizeof oversized));
-    assert(buffer[KDP_FRAME_HEADER_SIZE] == (uint8_t)KDP_OP_TEXT_RUN);
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U + KDP_OP_TEXT_RUN_N_OFF] == (uint8_t)clamp);
-    assert(kdp_encoder_length(&encoder) ==
-           KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD + clamp);
+    assert(buffer[text_op] == (uint8_t)KDP_OP_TEXT);
+    assert(buffer[text_op + 1U + KDP_OP_TEXT_N_OFF] == (uint8_t)clamp);
+    assert(kdp_encoder_length(&encoder) == text_op + 1U + (size_t)KDP_OP_TEXT_PAYLOAD + clamp);
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_text_run(&encoder, 0, 0, 0U, 8U, 0U, NULL, 99U));
-    assert(buffer[KDP_FRAME_HEADER_SIZE + 1U + KDP_OP_TEXT_RUN_N_OFF] == 0U);
-    assert(kdp_encoder_length(&encoder) ==
-           KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD);
+    assert(buffer[text_op + 1U + KDP_OP_TEXT_N_OFF] == 0U);
+    assert(kdp_encoder_length(&encoder) == text_op + 1U + (size_t)KDP_OP_TEXT_PAYLOAD);
 }
 
 /*
  * The two ports that replaced retired rows, checked as whole byte arrays built
- * from the generated offsets. These are the defaults a caller cannot supply:
- * angle 0, align LEFT, slot 0xFF (inline RGB565) for TEXT_RUN, and the field
- * order IMAGE inherits from its row - `res` first, which is the field that moved
- * when the narrow blit shape was widened to the row.
+ * from the generated offsets. The v7 text row carries angle 0, an 8 px em in
+ * true Q8, LEFT align and no spacing/flags; the p5-shaped door puts its caller
+ * colour in the preceding style state op. IMAGE inherits its row's field order:
+ * `res` first, which is the field that moved when the narrow blit was widened.
  */
-static void test_text_run_and_image_bytes_match_their_rows(void) {
+static void test_text_and_image_bytes_match_their_rows(void) {
     uint8_t buffer[128];
     uint8_t wanted[128];
     kdp_encoder_t encoder;
-    const size_t text_op = (size_t)KDP_FRAME_HEADER_SIZE;
+    const size_t text_op = (size_t)KDP_FRAME_HEADER_SIZE + 1U + (size_t)KDP_OP_STYLE_PAYLOAD;
     const uint8_t *p;
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_text_run(&encoder, 20, 200, 3U, 1U, 0xF81FU, "KIN", 3U));
+    assert(buffer[KDP_FRAME_HEADER_SIZE] == (uint8_t)KDP_OP_STYLE);
     p = &buffer[text_op];
-    assert(p[0] == (uint8_t)KDP_OP_TEXT_RUN);
+    assert(p[0] == (uint8_t)KDP_OP_TEXT);
     p++;
     memset(wanted, 0, sizeof wanted);
-    wanted[KDP_OP_TEXT_RUN_X_OFF] = 20U;
-    wanted[KDP_OP_TEXT_RUN_Y_OFF] = 200U;
-    wanted[KDP_OP_TEXT_RUN_FONT_OFF] = 3U;
-    wanted[KDP_OP_TEXT_RUN_SIZE_OFF] = 1U;
-    wanted[KDP_OP_TEXT_RUN_COLOUR_OFF] = 0x1FU;
-    wanted[KDP_OP_TEXT_RUN_COLOUR_OFF + 1U] = 0xF8U;
-    wanted[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF] = 0U;
-    wanted[KDP_OP_TEXT_RUN_ANGLE_BAM16_OFF + 1U] = 0U;
-    wanted[KDP_OP_TEXT_RUN_ALIGN_OFF] = 0U;
-    wanted[KDP_OP_TEXT_RUN_SLOT_OFF] = 0xFFU;
-    wanted[KDP_OP_TEXT_RUN_N_OFF] = 3U;
-    memcpy(&wanted[KDP_OP_TEXT_RUN_N_OFF + 1U], "KIN", 3U);
-    assert(memcmp(p, wanted, (size_t)KDP_OP_TEXT_RUN_PAYLOAD + 3U) == 0);
-    assert(kdp_encoder_length(&encoder) == text_op + 1U + (size_t)KDP_OP_TEXT_RUN_PAYLOAD + 3U);
+    wanted[KDP_OP_TEXT_X_OFF] = 20U;
+    wanted[KDP_OP_TEXT_Y_OFF] = 200U;
+    wanted[KDP_OP_TEXT_EM_Q8_OFF] = 0U;
+    wanted[KDP_OP_TEXT_EM_Q8_OFF + 1U] = 8U;
+    wanted[KDP_OP_TEXT_FONT_OFF] = 3U;
+    wanted[KDP_OP_TEXT_ALIGN_OFF] = 0U;
+    wanted[KDP_OP_TEXT_N_OFF] = 3U;
+    memcpy(&wanted[KDP_OP_TEXT_PAYLOAD], "KIN", 3U);
+    assert(memcmp(p, wanted, (size_t)KDP_OP_TEXT_PAYLOAD + 3U) == 0);
+    assert(kdp_encoder_length(&encoder) == text_op + 1U + (size_t)KDP_OP_TEXT_PAYLOAD + 3U);
 
     kdp_encoder_reset(&encoder);
     assert(kdp_encode_image(&encoder, 7U, 8, 9, 32U, 33U, 0x4000U, 0x02U, 1U, 200U));
@@ -207,7 +219,7 @@ static void test_extension_opcodes_are_rejected_outside_their_range(void) {
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     /* A core opcode must not be smuggled through the extension path. */
-    assert(!kdp_encode_extension(&encoder, (uint8_t)KDP_OP_FILL_RECT, payload, sizeof payload));
+    assert(!kdp_encode_extension(&encoder, (uint8_t)KDP_OP_RECT, payload, sizeof payload));
     assert(!kdp_encoder_ok(&encoder));
 
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
@@ -319,16 +331,15 @@ static void test_wire_field_order_matches_the_ops_table(void) {
  * and length table agree for every opcode exercised here.
  *
  * This frame is FLAG-CLEAR (the encoder never sets KDP_FRAME_HDR_FLAGS), so the
- * extension range is closed: a known extension (IMAGE 0xCA, TEXT_RUN 0xCC) takes
+ * extension range is closed: a known extension (TEXT, IMAGE, INPUT_DESC) takes
  * its table payload bytes and an unknown one is refused. An unknown extension
  * would have to ride a flagged frame, which is what
  * test_unknown_extension_dialects() covers instead.
  *
- * Every opcode this encoder can emit is encoded, including the pinned
- * CD_DISC (0x0B) whose 13-byte payload the table carries and the encoder
- * gained with the re-pin: the draw primitives, the render-state ops
- * (BLEND_MODE, TRANSFORM, TRANSFORM_RESET) and the resource ops. END_FRAME
- * terminates with its 2-byte CRC-16 payload.
+ * Every door this encoder offers is exercised, including the pinned CD_DISC
+ * row, the draw primitives (whose p5-shaped doors emit a v7 STYLE row first),
+ * the render-state ops (STYLE, TRANSFORM, TRANSFORM_RESET) and the resource
+ * ops. END_FRAME terminates with the CRC-16 payload from its own row.
  */
 static void test_decoder_can_walk_every_opcode(void) {
     uint8_t buffer[1024];
@@ -395,9 +406,11 @@ static void test_decoder_can_walk_every_opcode(void) {
 
     assert(saw_end);
     assert(cursor == total);
-    /* One op per call above, END_FRAME included and no extension op: every
-     * opcode this encoder can emit, walked exactly once. */
-    assert(ops_seen == 22U);
+    /* 22 encoder calls plus one STYLE prefix for the seven p5-shaped doors
+     * that write state before geometry (rect, round rect, circle, line, text,
+     * triangle and clip). The blend-mode door IS the style op, not a second
+     * one. No extension op is emitted here. */
+    assert(ops_seen == 22U + 7U);
 }
 
 /*
@@ -503,23 +516,22 @@ static void test_end_frame_crc_covers_the_payload(void) {
 
 /* ---- Cross-repo conformance --------------------------------------------
  *
- * tests/vectors/kdp_v5_core.hex and tests/vectors/kdp_v5_scene.hex are
+ * tests/vectors/kdp_v7_core.hex and tests/vectors/kdp_v7_scene.hex are
  * byte-for-byte copies of the kin-engines vectors of the same names (that
  * repository owns the op table; tools/check_generated.py proves the copies
  * against the vendored pin). Each builder below emits the SAME scene with THIS
  * encoder and requires the SAME bytes; if the two ever disagree, one of the wire
  * implementations is wrong and this fails here rather than on a panel.
  *
- * The v5 vectors carry the text row as TEXT_RUN (0xCC) with size = 1 - the
- * ordinal the scene builder passes - plus angle 0, align 0 and slot 0xFF, which
- * is exactly what kdp_encode_text_run writes for a caller that supplies none of
- * them. The full scene adds CD_DISC (0x0B).
+ * The v7 vectors carry TEXT with a true Q8 em, no inline colour and no size or
+ * slot fields; the caller's colour is in the preceding STYLE row, as this
+ * encoder writes it. The full scene adds the pinned CD_DISC row.
  */
 #ifndef KDP_VECTOR_PATH
-#define KDP_VECTOR_PATH "tests/vectors/kdp_v5_core.hex"
+#define KDP_VECTOR_PATH "tests/vectors/kdp_v7_core.hex"
 #endif
 #ifndef KDP_SCENE_VECTOR_PATH
-#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v5_scene.hex"
+#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v7_scene.hex"
 #endif
 
 static int hex_digit(char ch) {
@@ -656,7 +668,7 @@ int main(void) {
     test_little_endian_field_order();
     test_overflow_is_sticky_and_leaves_the_buffer_short();
     test_text_is_clamped_and_self_describing();
-    test_text_run_and_image_bytes_match_their_rows();
+    test_text_and_image_bytes_match_their_rows();
     test_extension_opcodes_are_rejected_outside_their_range();
     test_wire_field_order_matches_the_ops_table();
     test_decoder_can_walk_every_opcode();

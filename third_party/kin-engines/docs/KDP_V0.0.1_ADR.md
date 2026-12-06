@@ -1,4 +1,39 @@
+# Amendment: wire v7 (2026-12-06)
+
+Wire v7 keeps the v6 one-record style authority and the v5 closed dialect but
+makes the previously declared capabilities native. Header byte 7; v6 and older
+frames are refused `KDP_FRAME_BAD_VERSION`. **33** retired rows are reserved
+forever (v5's 7, v6's 25 and v7's `rect_v6` at `0x0D`); because two retired
+names share `0x0D`, the newest (`rect_v6`) is the decoder's canonical name for
+that number. Active `rect` moved to `0x13` with a 9-byte payload and no
+reserved word. The one `text` row at `0xD0` carries u16 `em_q8` (true Q8, the
+Sepia run ABI) and u16 `angle_bam16` plus the pinned 12-byte shadow record;
+size 1 is not a law and bitmap-only fallback is gone. Native MSDF faces are
+bound from the wire by `FONT_FACE` 0x84's HAS_MSDF flag and a committed MSDF
+resource, so `font` selects a face without any host-side metrics call.
+Gradients 0x09/0x0A and thick capped lines are native engine paths. One
+generated domain table (`ops.json` → `ops_wire.h`) owns weights, text and
+gradient/image domains, including rgb444=4 in the generated ABI header.
+Clip capacity is a named refusal and frame unwind order is state then clip.
+
+Oversized geometry is explicitly NOT a KDP validation concern.
+
+---
+
 # ADR — KDP v0.0.1: one protocol engine, two compatible walks
+
+## Amendment: wire v6 (2026-12-05)
+
+The v0.0.1 framing and validation order are unchanged, but the header version
+is now 6. v5 frames are historical only; a v6 decoder refuses them
+`KDP_FRAME_BAD_VERSION` before reading an op. Wire v6 moves all ink into the
+18-byte `style` state row (`0x0C`), gives colour-bearing draws fresh
+geometry-only opcodes, and reserves the 21 retired v5 authorities in addition
+to the seven already retired. No opcode number is ever re-meaning across
+versions: a retired name is refused in both walks and never downgraded to an
+unknown-extension skip. The two dialect walks, CRC ranges and the rule that
+validation precedes drawing are unaffected by this amendment.
+
 
 Status: **IMPLEMENTED — both walks enforced** (accepted 2026-11-19).
 The core wire, flagged extension walk and named refusals are pinned by `kdp`'s

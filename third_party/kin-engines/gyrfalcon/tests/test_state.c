@@ -68,6 +68,7 @@ static uint8_t g_frame_b[FRAME_CAP];
 static void reset_canvas(lk_ccanvas *c, uint8_t *work) {
   memset(work, 0, LK_COLOR_WORK_BYTES);
   c_init(c, work, NULL, LK_COLOR_W, LK_COLOR_H);
+  v6_test_style_reset();
 }
 
 static int rgb_is(lk_rgba got, lk_rgba want) {
@@ -498,7 +499,7 @@ static void test_ninth_push_refused(void) {
   CHECK(refused_result.first_skipped_reason != NULL &&
             refused_result.first_skipped_reason[0] != '\0',
         "and carries a reason string, never NULL and never empty");
-  CHECK(refused_result.ops_drawn == 10,
+  CHECK(refused_result.ops_drawn == 11,
         "the draw AFTER the refused push still drew (1 clear + 8 accepted "
         "pushes + the fill_rect): the frame kept running");
   CHECK(rgb_is(c_get(&nine, 120, 120), red),
@@ -688,6 +689,7 @@ static void test_determinism(void) {
   reset_canvas(&a, g_work_a);
   reset_canvas(&b, g_work_b);
 
+  v6_test_style_reset();
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 18U) == GFX_OP_OK,
         "the determinism frame opens");
   CHECK(build_scoped_scene(&w) == 13, "the determinism scene emits every op");
@@ -700,6 +702,7 @@ static void test_determinism(void) {
   hash_a = gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES);
 
   /* Same bytes, second canvas, same sequence. */
+  v6_test_style_reset();
   CHECK(gfx_op_begin(&w, g_frame_b, FRAME_CAP, 18U) == GFX_OP_OK,
         "the second determinism frame opens");
   CHECK(build_scoped_scene(&w) == 13, "the second scene emits every op");

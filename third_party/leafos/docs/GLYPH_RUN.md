@@ -575,6 +575,25 @@ rasterised, so the bridge rejects it.
 The page reads runs out of wasm memory and, for pixels, calls
 `lk_wasm_text_draw`; it never computes a position itself.
 
+### 4.2 The outline band (v6 style 0x0C)
+
+Sepia's `sepia_draw_run_stroked` samples the SAME committed field a second
+time per run, as a band centred on d=0: total screen width
+`style.text_stroke_weight`, span `[-w/2, +w/2]`, and a one-pixel coverage ramp
+at each edge (`cov = clamp(128 + w*128 - |d*ramp/128|, 0, 255)`). Optical
+bias, median/bilinear sampling, the Q16 row walk and the destination box are
+the fill path's; there is no second rasteriser. The band rows are emitted
+BEFORE the glyph rows, so the fill owns the band's inner half.
+
+The paint is `style.text_r/g/b/a` from the ONE v6 record, carried on the
+existing `coverage_blit` ink selector 2 — no new op, no new id, no second colour
+source. Weight 0 or a clear TEXT_STROKE bit skips the pass entirely, so an
+unstroked frame is byte-identical by construction. A weight above the engine's
+bounded band cap is a named refusal before layout, never a clipped imitation.
+At em 8 the 8-bit ramp quantises subpixel edges, and a band wider than a thin
+stem can fuse its two sides; `tests/test_text_stroke.c` measures both limits
+against the committed Book atlas.
+
 ## 5. Gates
 
 | gate | fails when |

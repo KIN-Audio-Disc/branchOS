@@ -43,8 +43,8 @@ header), and this gate stays red until `--write` re-derives the copies.
 Dialect. The pin spells its opcodes `GFX_OP_*`; this repository's C sources
 spell them `KDP_OP_*`. That is a rename, generated from the pin's own table
 names, not a second table: `KDP_OP_CD_DISC` is `GFX_OP_CD_DISC` and nothing
-else. Every name maps by identity, including `KDP_OP_FILL_RECT` and
-`KDP_OP_ROUND_RECT`; there are no local aliases.
+else. Every name maps by identity, including `KDP_OP_RECT` and
+`KDP_OP_ELLIPSE`; there are no local aliases.
 
 KDP v0.0.1 resolves the old extension-channel divergence in the PIN, not by
 hand-editing a copy here. `kdp/ops/ops.json` now declares two walks: core
@@ -83,8 +83,8 @@ OPS_INC = REPO_ROOT / "src" / "kdp_protocol_table.inc"
 PLAYER_API = REPO_ROOT / "platform" / "wasm" / "player_api.h"
 PLAYER_API_ADDENDUM = REPO_ROOT / "platform" / "wasm" / "player_api.local.inc"
 VECTORS = (
-    REPO_ROOT / "tests" / "vectors" / "kdp_v5_core.hex",
-    REPO_ROOT / "tests" / "vectors" / "kdp_v5_scene.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v7_core.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v7_scene.hex",
 )
 # The pinned creative GUEST module is template-owned INPUT, not a build output.
 # Its pin JSON records the bytes, hash and exports; the generated C array below
@@ -92,8 +92,10 @@ VECTORS = (
 CREATIVE_DIR = REPO_ROOT / "assets" / "creative"
 
 VECTOR_SOURCES = {
-    VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v5_core.hex",
-    VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v5_scene.hex",
+    # The pin names its v7 vectors by the last pre-break filename; the bytes
+    # and their header comment are v7. Derive once, from that one authority.
+    VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v6_core.hex",
+    VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v6_scene.hex",
 }
 
 # The pin declares the same boundary in kdp/ops/generated/ops_wire.h

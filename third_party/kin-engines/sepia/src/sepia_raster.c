@@ -7,7 +7,9 @@
  * the median of three channels keeps MSDF corners sharp, and coverage is the
  * size-dependent linear ramp. The shadow pass is the SAME function with a
  * moved pen, a threshold shift and a wider ramp; all-zero shadow fields are
- * exact identities, so shadow-off cannot move a byte.
+ * exact identities, so shadow-off cannot move a byte. The stroke pass is that
+ * same function with a bounded band rule around d=0; weight 0 is an exact
+ * identity, and an over-wide band is a refusal before any row.
  */
 #include "sepia/sepia.h"
 
@@ -17,8 +19,9 @@ typedef struct {
   int64_t dx_q16; /* pen offset in panel space */
   int64_t dy_q16;
   int bias_add;   /* distance-threshold shift (grow) */
-  int slack_px;   /* destination-box expansion */
-  int pass_id;    /* SEPIA_PASS_SHADOW or SEPIA_PASS_GLYPH */
+  int slack_px;      /* destination-box expansion */
+  int pass_id;       /* SEPIA_PASS_SHADOW, _GLYPH or _STROKE */
+  uint8_t stroke_px; /* 0 = fill/shadow ramp; else TOTAL band width */
 } sepia_pass_t;
 
 static int64_t floor_q16(int64_t v) {
@@ -72,10 +75,14 @@ static int raster_pass(const sepia_ctx_t *ctx, const sepia_font_t *face,
                        uint8_t *row, sepia_row_fn emit, void *user) {
   int32_t sin_q16 = 0;
   int32_t cos_q16 = (int32_t)SEPIA_ONE_Q16;
-  int em_px = (int)(run->em_q8 >> 8);
+  /* TRUE Q8: the run's em_q8 is a Q8 pixel size, not a whole pixel with a
+   * decorative fraction. Scaling, bearings and the ramp all use the Q8 value;
+   * integer-multiplied em values keep their historical bytes exactly. */
+  int64_t em_q8 = run->em_q8;
+  int64_t em_bake_q8 = (int64_t)face->bake_px << 8;
   int w_px = (int)g->w_px;
   int h_px = (int)g->h_px;
-  int64_t scale_q16 = ((int64_t)em_px << 16) / (int64_t)face->bake_px;
+  int64_t scale_q16 = (em_q8 << 16) / em_bake_q8;
   int bias_px = 0;
   int64_t pen_x_q16 = ((int64_t)run->x << 16) + ((int64_t)run->frac_x << 8);
   int64_t pen_y_q16 = ((int64_t)run->y << 16) + ((int64_t)run->frac_y << 8);
@@ -87,21 +94,20 @@ static int raster_pass(const sepia_ctx_t *ctx, const sepia_font_t *face,
   pen_y_q16 += pass->dy_q16;
 
   /* Optical weight is zero at em >= bake; a NO_OPTICAL run is the field
-   * verbatim. >>8 turns Q8 bias into the whole distance units the ramp uses. */
-  if ((run->flags & SEPIA_RUN_NO_OPTICAL) == 0u &&
-      (int64_t)face->bake_px > (int64_t)em_px) {
-    int64_t bias_q8 = (((int64_t)face->bake_px - (int64_t)em_px) *
-                       (int64_t)SEPIA_OPTICAL_K_Q8) /
-                      (int64_t)face->bake_px;
+   * verbatim. The bias is compared and accumulated in Q8, so a fractional
+   * em moves the optical weight by its fraction instead of vanishing. */
+  if ((run->flags & SEPIA_RUN_NO_OPTICAL) == 0u && em_bake_q8 > em_q8) {
+    int64_t bias_q8 = ((em_bake_q8 - em_q8) *
+                       (int64_t)SEPIA_OPTICAL_K_Q8) / em_bake_q8;
     if (bias_q8 > (int64_t)SEPIA_OPTICAL_MAX_Q8)
       bias_q8 = (int64_t)SEPIA_OPTICAL_MAX_Q8;
     bias_px = (int)(bias_q8 >> 8);
   }
 
-  ink_x = ((int64_t)g->bear_x_fu * (int64_t)em_px * SEPIA_ONE_Q16) /
-          (int64_t)face->upm;
-  ink_y = ((int64_t)g->bear_y_fu * (int64_t)em_px * SEPIA_ONE_Q16) /
-          (int64_t)face->upm;
+  ink_x = ((int64_t)g->bear_x_fu * em_q8 * SEPIA_ONE_Q16) /
+          ((int64_t)face->upm << 8);
+  ink_y = ((int64_t)g->bear_y_fu * em_q8 * SEPIA_ONE_Q16) /
+          ((int64_t)face->upm << 8);
   ink_w = (int64_t)w_px * scale_q16;
   ink_h = (int64_t)h_px * scale_q16;
 
@@ -209,7 +215,20 @@ static int raster_pass(const sepia_ctx_t *ctx, const sepia_font_t *face,
           med[ch] = bilinear_u8(ta[ch], ta1[ch], tb[ch], tb1[ch], fx8, fy8);
         median = median3(med[0], med[1], med[2]);
         d = median - 128 + bias_px + pass->bias_add;
-        cv = (int)(128 + ((int64_t)d * ramp_q8) / 256);
+        if (pass->stroke_px == 0u) {
+          cv = (int)(128 + ((int64_t)d * ramp_q8) / 256);
+        } else {
+          /* d -> signed screen px in Q8. A field unit is
+           * pxrange_px*em/(128*bake) screen px, and ramp_q8 is
+           * pxrange_px*em*256/bake, so the factor is ramp_q8/128.
+           * edge >= +128 is solid, edge <= -128 empty: a one-pixel ramp at
+           * each edge of the requested [-w/2, +w/2] screen band. */
+          int64_t dist_q8 = ((int64_t)d * ramp_q8) / 128;
+          int64_t half_q8 = (int64_t)pass->stroke_px * 128;
+          if (dist_q8 < 0)
+            dist_q8 = -dist_q8;
+          cv = (int)(128 + half_q8 - dist_q8);
+        }
         if (cv < 0)
           cv = 0;
         else if (cv > 255)
@@ -227,20 +246,28 @@ static int raster_pass(const sepia_ctx_t *ctx, const sepia_font_t *face,
   return row_count > 0 ? 1 : 0;
 }
 
-int sepia_draw_run(const sepia_ctx_t *ctx, const sepia_font_t *face,
-                   const sepia_run_t *run, const sepia_shadow_t *shadow,
-                   uint8_t *row, sepia_row_fn emit, void *user) {
+int sepia_draw_run_stroked(const sepia_ctx_t *ctx, const sepia_font_t *face,
+                           const sepia_run_t *run,
+                           const sepia_shadow_t *shadow,
+                           uint8_t stroke_weight_px, uint8_t *row,
+                           sepia_row_fn emit, void *user) {
   const sepia_glyph_t *g;
-  sepia_pass_t glyph_pass = {0, 0, 0, 0, SEPIA_PASS_GLYPH};
-  sepia_pass_t sh_pass = {0, 0, 0, 0, SEPIA_PASS_SHADOW};
+  sepia_pass_t glyph_pass = {0, 0, 0, 0, SEPIA_PASS_GLYPH, 0u};
+  sepia_pass_t sh_pass = {0, 0, 0, 0, SEPIA_PASS_SHADOW, 0u};
+  sepia_pass_t stroke_pass = {0, 0, 0, 0, SEPIA_PASS_STROKE, 0u};
   int64_t scale_q16, glyph_ramp_q8, shadow_ramp_q8;
-  int em_px, w_px, h_px;
+  int64_t em_q8, em_bake_q8;
+  int w_px, h_px;
   int result = 0;
   int has_shadow = 0;
 
   if (ctx == 0 || ctx->sincos == 0 || ctx->atlas == 0 || ctx->row_bytes <= 0 ||
       ctx->panel_w <= 0 || ctx->panel_h <= 0 || face == 0 || run == 0 ||
       row == 0 || emit == 0)
+    return 0;
+  /* A named refusal: never a clipped approximation of a wider band. The
+   * check precedes every emit, so a refused draw also writes no row. */
+  if (stroke_weight_px > SEPIA_STROKE_WEIGHT_MAX)
     return 0;
   if (face->bake_px == 0 || face->upm < SEPIA_UPM_MIN ||
       face->upm > SEPIA_UPM_MAX)
@@ -255,20 +282,31 @@ int sepia_draw_run(const sepia_ctx_t *ctx, const sepia_font_t *face,
   if ((int64_t)g->atlas_x + w_px > (int64_t)ctx->atlas_w ||
       (int64_t)g->atlas_y + h_px > (int64_t)ctx->atlas_h)
     return 0;
-  em_px = (int)(run->em_q8 >> 8);
-  if (em_px < 1)
-    return 0;
-  scale_q16 = ((int64_t)em_px << 16) / (int64_t)face->bake_px;
+  if (run->em_q8 < (1u << 8))
+    return 0; /* less than one Q8 pixel is a named refusal, not a round-up */
+  em_q8 = run->em_q8;
+  em_bake_q8 = (int64_t)face->bake_px << 8;
+  scale_q16 = (em_q8 << 16) / em_bake_q8;
   if (scale_q16 <= 0)
     return 0;
-  glyph_ramp_q8 = ((int64_t)face->pxrange_q8 * (int64_t)em_px) /
-                  (int64_t)face->bake_px;
+  glyph_ramp_q8 = ((int64_t)face->pxrange_q8 * em_q8) / em_bake_q8;
   (void)scale_q16; /* computed here for the scale>0 refusal, used per pass */
+  if (stroke_weight_px != 0u) {
+    /* A zero pxrange has no distance-to-pixel conversion for the band. */
+    if (glyph_ramp_q8 <= 0)
+      return 0;
+    stroke_pass.stroke_px = stroke_weight_px;
+    stroke_pass.slack_px = (int)((stroke_weight_px + 1u) / 2u);
+  }
 
   /* The shadow is the FIRST pass: a glyph composites over its own halo in
-   * call order, exactly as two rects would. Emitting the glyph first would
-   * hide the halo under it and move the consumer's pixel bytes. */
+   * call order, exactly as two rects would. The band follows it and the
+   * glyph covers its own interior, which is the fill's half of the band. */
   if (shadow == 0 || shadow->enable == 0u || shadow->opacity == 0u) {
+    if (stroke_pass.stroke_px != 0u &&
+        raster_pass(ctx, face, g, run, &stroke_pass, glyph_ramp_q8, row, emit,
+                    user))
+      result |= SEPIA_DREW_STROKE;
     if (raster_pass(ctx, face, g, run, &glyph_pass, glyph_ramp_q8, row, emit, user))
       result |= SEPIA_DREW_GLYPH;
     return result;
@@ -300,7 +338,17 @@ int sepia_draw_run(const sepia_ctx_t *ctx, const sepia_font_t *face,
   if (has_shadow &&
       raster_pass(ctx, face, g, run, &sh_pass, shadow_ramp_q8, row, emit, user))
     result |= SEPIA_DREW_SHADOW;
+  if (stroke_pass.stroke_px != 0u &&
+      raster_pass(ctx, face, g, run, &stroke_pass, glyph_ramp_q8, row, emit,
+                  user))
+    result |= SEPIA_DREW_STROKE;
   if (raster_pass(ctx, face, g, run, &glyph_pass, glyph_ramp_q8, row, emit, user))
     result |= SEPIA_DREW_GLYPH;
   return result;
+}
+
+int sepia_draw_run(const sepia_ctx_t *ctx, const sepia_font_t *face,
+                   const sepia_run_t *run, const sepia_shadow_t *shadow,
+                   uint8_t *row, sepia_row_fn emit, void *user) {
+  return sepia_draw_run_stroked(ctx, face, run, shadow, 0u, row, emit, user);
 }

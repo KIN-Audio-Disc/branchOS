@@ -3,7 +3,7 @@
  * Provenance: everything outside the LOCAL ADDITIONS markers is the pinned
  * kin-engines guest ABI header kdp/ops/generated/ops_abi.h,
  * copied verbatim from third_party/kin-engines/ at commit
- * c068f086c4b2416a2cf8bf542d0e6a05094d065e (third_party/PINS.json).
+ * d2ac07a88266dd171586f222a031a02bb4704be5 (third_party/PINS.json).
  *
  * The hand-written block inside the markers comes from
  * platform/wasm/player_api.local.inc: this template's additions to the
@@ -30,14 +30,25 @@
 
 #define PLAYER_IMPORT(module, name) __attribute__((import_module(module), import_name(name)))
 
+#define PLAYER_RES_KIND_IMAGE          0U
+#define PLAYER_RES_KIND_GLYPH_ATLAS    1U
+#define PLAYER_RES_KIND_MSDF_FACE      2U
+#define PLAYER_RES_FMT_RGB565         0U
+#define PLAYER_RES_FMT_RGB565A        1U
+#define PLAYER_RES_FMT_JPEG           2U
+#define PLAYER_RES_FMT_PNG            3U
+#define PLAYER_RES_FMT_RGB444         4U
+#define PLAYER_RES_FMT_MSDF           5U
+
 PLAYER_IMPORT("player", "clear")
 void player_clear(uint32_t rgba);
 
-PLAYER_IMPORT("player", "fill_rect")
-void player_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgba);
+PLAYER_IMPORT("player", "style")
+void player_style(int32_t mask, int32_t fill_r, int32_t fill_g, int32_t fill_b, int32_t fill_a, int32_t stroke_r, int32_t stroke_g, int32_t stroke_b, int32_t stroke_a, int32_t text_r, int32_t text_g, int32_t text_b, int32_t text_a, int32_t stroke_weight, int32_t text_stroke_weight, int32_t cap, int32_t join,
+                  int32_t blend);
 
-PLAYER_IMPORT("player", "log_i32")
-void player_log_i32(int32_t value);
+PLAYER_IMPORT("player", "rect")
+void player_rect(int32_t x, int32_t y, int32_t width, int32_t height, int32_t radius);
 
 /*
  * Resource streaming (KDP RES_DECLARE/CHUNK/COMMIT). `lods` points at
@@ -45,8 +56,10 @@ void player_log_i32(int32_t value);
  * this module's linear memory and is copied out by the host, so the table
  * only needs to stay valid for the duration of the call.
  *
- * `kind`/`format` are the KDP wire constants (kind: image=0, glyph_atlas=1;
- * format: rgb565=0, rgb565a=1, jpeg=2, png=3).
+ * `kind`/`format` are the KDP wire constants (kind: image=0, glyph_atlas=1,
+ * msdf_face=2; format: rgb565=0, rgb565a=1, jpeg=2, png=3, rgb444=4, msdf=5).
+ * The RGB444 value is required by the scaled and rotated image branches;
+ * the MSDF value binds a Sepia face from the wire, never from a host call.
  *
  *   static uint16_t thumb[16 * 16], full[32 * 32];
  *   static player_resource_lod_t lods[2];
@@ -71,6 +84,9 @@ typedef struct {
 PLAYER_IMPORT("player", "resource_register")
 void player_resource_register(int32_t resource_id, int32_t kind, int32_t format, int32_t lod_count,
                               const player_resource_lod_t *lods);
+
+PLAYER_IMPORT("player", "log_i32")
+void player_log_i32(int32_t value);
 
 /* >>> LOCAL ADDITIONS - hand-written source: platform/wasm/player_api.local.inc.
  * Everything above this marker is the pinned kin-engines ops_abi.h verbatim. */

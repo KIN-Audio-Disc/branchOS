@@ -73,17 +73,26 @@ set(GYRFALCON_SOURCES
   src/prims_ellipse.c
   src/prims_curve.c
   src/prims_line.c
+  src/prims_gradient.c
   src/prims_poly.c
   src/prims_rect.c
   src/prims_ring.c
   src/prims_round_rect.c
+  src/prims_shape.c
   src/prims_tri.c
+  src/res_msdf.c
+  src/text_msdf.c
   src/rgb222.c
   src/res_store.c
   src/sprite.c
   src/support.c
   src/xform.c
   ops/generated/ops_emit.c
+  # Sepia's MSDF runtime is compiled into this same archive from this lane:
+  # the native text verb needs its Q8/Q16 sampler and its 14 B/12 B ABIs.
+  # No third-party dependency, heap, float or host replay is introduced.
+  ../sepia/src/sepia_atlas.c
+  ../sepia/src/sepia_raster.c
 )
 
 if(GYRFALCON_WASM)
@@ -94,7 +103,8 @@ if(GYRFALCON_WASM)
   add_library(gyrfalcon_wasm OBJECT ${GYRFALCON_SOURCES})
   target_include_directories(gyrfalcon_wasm PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/ops/generated")
+    "${CMAKE_CURRENT_SOURCE_DIR}/ops/generated"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../sepia/include")
   message(STATUS "GYRFALCON_WASM=ON — configure with -DCMAKE_TOOLCHAIN_FILE=cmake/wasm32-toolchain.cmake")
 else()
   add_library(gyrfalcon STATIC ${GYRFALCON_SOURCES})
@@ -106,6 +116,7 @@ else()
   target_include_directories(gyrfalcon PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/ops/generated>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../sepia/include>
     $<INSTALL_INTERFACE:include>
   )
 
@@ -347,8 +358,8 @@ else()
     target_include_directories(gyrfalcon-ops-tests PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_definitions(gyrfalcon-ops-tests PRIVATE
-      GYRFALCON_VECTOR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v5_scene.hex"
-      GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v5_core.hex")
+      GYRFALCON_VECTOR_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v6_scene.hex"
+      GYRFALCON_VECTOR_CORE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ops/vectors/kdp_v6_core.hex")
     target_link_libraries(gyrfalcon-ops-tests PRIVATE gyrfalcon)
     add_test(NAME ops-stream COMMAND gyrfalcon-ops-tests)
 
@@ -357,8 +368,16 @@ else()
     # refuses every one in BOTH dialect walks with KDP's reason, names it, and
     # paints nothing, and that no active op reuses the number. state_core is
     # GFX_OP_STATE_CORE, not sprite's old number.
+    # Wire v6: the one style record, its named refusals, scope restore and
+    # the style-driven text/coverage paths.
+    gyrfalcon_gate(gyrfalcon-style-v6-tests test_style_v6.c style-v6-authority)
     gyrfalcon_gate(gyrfalcon-retired-ops-tests test_retired_ops.c
                    retired-opcode-refusal)
+    # Generated-table-driven one-scene-per-family hash census: every active
+    # op family is enumerated from ops/ops_table.inc, and a no-pixel pass is a
+    # failure rather than a green sweep.
+    gyrfalcon_gate(gyrfalcon-semantic-sweep-tests test_semantic_sweep.c
+                   semantic-op-sweep)
 
     # The four native extension-range wire ops (0xC5..0xC8) are ADDITIVE: each
     # one must reach the engine verb it names and paint byte-for-byte the same

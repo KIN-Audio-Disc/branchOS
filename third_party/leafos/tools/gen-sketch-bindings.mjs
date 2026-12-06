@@ -37,6 +37,7 @@ const check = argv.includes('--check');
 const strict = argv.includes('--strict');
 
 const api = JSON.parse(readFileSync(mapPath, 'utf8'));
+const opTable = JSON.parse(readFileSync(join(kin, 'kdp', 'ops', 'ops.json'), 'utf8'));
 const header = readFileSync(join(root, 'include', 'leafos', 'leafos_sketch.h'), 'utf8');
 const wasmHeader = readFileSync(join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');
 const entry = readFileSync(join(root, 'as', 'entry.ts'), 'utf8');
@@ -106,8 +107,8 @@ const refused = api.refusedDoors;
 assert.ok(Array.isArray(refused) && refused.length > 0,
   'the table declares no refusedDoors: an empty refusal list is a claim nothing checks');
 assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door twice');
-assert.equal(api.imports.length, 77,
-  `the door table has ${api.imports.length} core import(s), not the 77 the guest surface is built from`);
+assert.equal(api.imports.length, 72,
+  `the door table has ${api.imports.length} core import(s), not the 72 the guest surface is built from`);
 assert.equal(api.hostImports.length, 5,
   `the door table has ${api.hostImports.length} host helper(s), not the 5 the guest surface is built from`);
 
@@ -134,7 +135,8 @@ for (const name of refused) {
 const abi = api.abi;
 assert.ok(Number.isInteger(abi) && abi > 0 && abi <= 0x7fffffff,
   `abi must be one positive i32, got ${JSON.stringify(api.abi)}`);
-assert.ok(abi >>> 16 >= 1, 'the abi high half is the handshake version and starts at 1');
+assert.equal(abi >>> 16, opTable.wire.version,
+  'the abi high half IS the pinned wire version, not a hand-picked handshake number');
 assert.equal(abi & 0xffff, all.length,
   `the abi low half IS the door count: ${abi & 0xffff} in abi, ${all.length} in the table — a door added or removed bumps abi in the same edit`);
 
@@ -209,11 +211,11 @@ for (const entry of all) {
 
 const generated = `${lines.join('\n')}\n`;
 
-// The façade is the 77 imports + 5 host helpers and NOTHING else: the handshake
+// The façade is the 72 imports + 5 host helpers and NOTHING else: the handshake
 // lives in as/entry.ts, and a refused door is not a door. Both are asserted on
 // the EMITTED text, so the new keys cannot move as/sketch.generated.ts.
 for (const name of refused) {
-  assert.ok(!generated.includes(name),
+  assert.ok(!new RegExp(`\\b${name}\\b`).test(generated),
     `${name} reached the AS façade: a refused door must never be offered to a guest`);
 }
 assert.ok(generated.split('@external("leafos",').length - 1 === all.length,

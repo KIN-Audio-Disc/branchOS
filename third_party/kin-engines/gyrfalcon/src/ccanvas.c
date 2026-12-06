@@ -637,30 +637,38 @@ void c_init(lk_ccanvas *c, uint8_t *work, uint8_t *fb, int w, int h) {
   c->dirty_rect.w = 0;
   c->dirty_rect.h = 0;
   c->clip_depth = 0;
+  c->shadow.enable = 0U;
+  c->shadow.colour = 0U;
+  c->shadow.opacity = 0U;
+  c->shadow.reserved = 0U;
+  c->shadow.angle_bam16 = 0U;
+  c->shadow.distance_q8 = 0;
+  c->shadow.blur_q8 = 0U;
+  c->shadow.grow_q8 = 0;
   c->blend = LK_BLEND_SRC_OVER;
-  /* The pen's documented defaults (gyrfalcon_color.h "The pen"): FILL ON with
-   * black, STROKE OFF with weight 0, ALPHA 255. Stroke OFF is the default a
-   * stroking draw relies on to promise "no pixels, never a borrowed colour".
-   * ALPHA 255 is the opaque default, and it has to be written HERE: the canvas
-   * is a caller-owned struct that may be zeroed, and a zero alpha would make
-   * every pen-driven draw transparent - it would move every committed golden,
-   * so 255 is established at init exactly like the fill enable bit. The
-   * colours are 8-BIT CHANNELS (lk_pen): black is 0,0,0 on both halves. */
+  /* v6 style defaults (ops/ops.json `style`): mask 0x01 = FILL ON, STROKE
+   * OFF, TEXT_STROKE OFF; all three inks black with alpha 255; weights 0;
+   * cap BUTT, join MITER; and the ONE canvas blend SRC_OVER. The caller's
+   * canvas may be zeroed, so every field is written here rather than relying
+   * on static zero. These defaults preserve today's pixels byte for byte. */
+  c->pen.mask = LK_STYLE_FILL_ON;
   c->pen.fill_r = 0U;
   c->pen.fill_g = 0U;
   c->pen.fill_b = 0U;
-  c->pen.fill_on = 1U;
+  c->pen.fill_a = 255U;
   c->pen.stroke_r = 0U;
   c->pen.stroke_g = 0U;
   c->pen.stroke_b = 0U;
+  c->pen.stroke_a = 255U;
+  c->pen.text_r = 0U;
+  c->pen.text_g = 0U;
+  c->pen.text_b = 0U;
+  c->pen.text_a = 255U;
   c->pen.stroke_weight = 0U;
+  c->pen.text_stroke_weight = 0U;
   c->pen.stroke_cap = (uint8_t)LK_CAP_BUTT;
   c->pen.stroke_join = (uint8_t)LK_JOIN_MITER;
-  /* 0 = INHERIT the canvas blend; a frame with no stroke_style therefore
-   * draws byte-identically to one from before this state existed. */
-  c->pen.stroke_blend = 0U;
-  c->pen.stroke_on = 0U;
-  c->pen.alpha = 255U;
+  c->blend = LK_BLEND_SRC_OVER;
   /* The transform starts at the IDENTITY, and that is what makes a frame that
    * never pushes a matrix byte-identical to a frame drawn before the stage
    * existed: the mapping is exact at the identity (gyrfalcon.h). */

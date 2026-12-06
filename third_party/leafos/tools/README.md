@@ -36,10 +36,14 @@ The AS golden is a frozen exception: `tests/fixtures/as-wire-emit.golden.json`
 was captured from a guest writer deleted in `afb4bcb`, and its generator and
 byte-oracle test went with it. Nothing re-derives those bytes. Its live reader is
 the release-only determinism row `tests/release/leafos-wasm.test.mjs`;
-`tests/leafos-as-wire-golden.test.mjs` pins the corpus and its 32 writer / 28
-graphics opcodes against the pinned op table. Opcodes `0x09`, `0x0a`, `0x0b`,
-`0x40`-`0x44`, `0xc0` and `0xc1` are absent by construction, not an open
-gap in a writer that no longer exists.
+`tests/leafos-as-wire-golden.test.mjs` pins the corpus and its 15 writer / 6
+graphics opcodes against the pinned op table. The bytes stay a historical v6
+capture: its `0x0D` row is now the retired `rect_v6`, so the reader walks that
+op with the old 13-byte layout but never claims a v7 decoder accepts the frame.
+The newer unified `rect` and the v7 `text`/`text_shadow` rows are absent by
+construction, not silently forgotten. Opcodes `0x09`,
+`0x0a`, `0x0b`, `0x40`-`0x44`, `0xc0` and `0xc1` are absent by construction,
+not an open gap in a writer that no longer exists.
 
 ## cost — the report
 

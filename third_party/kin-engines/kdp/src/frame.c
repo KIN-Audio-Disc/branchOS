@@ -56,10 +56,17 @@ GFX_RETIRED_OPS
 #undef GFX_RETIRED_ROW
 };
 
+/* The generated table's no-wire sentinel: `log_i32` is a wasm import, not a
+ * wire op, so kdp_frame_append_unknown_ext must never put 0xFF on the wire. */
+#define KDP_OP_LOG_I32 0xFFU
+
 #define RETIRED_COUNT (sizeof(g_retired) / sizeof(g_retired[0]))
 
 static const kdp_retired_op *find_retired(uint8_t opcode) {
   size_t i;
+  /* Wire v7 removes the in-place amendment: genops refuses any active layout
+   * row on a retired number, so there is no shadowing to work around. Two
+   * retired names may share 0x0D; the first (rect_v6) names the refusal. */
   for (i = 0U; i < RETIRED_COUNT; ++i) {
     if (g_retired[i].opcode == opcode) {
       return &g_retired[i];
@@ -205,6 +212,7 @@ kdp_frame_status kdp_frame_append(kdp_frame_writer *writer, uint8_t opcode,
 
   if (writer == NULL || writer->buf == NULL || !writer->open ||
       opcode == (uint8_t)KDP_OP_END_FRAME ||
+      opcode == (uint8_t)KDP_OP_LOG_I32 || /* wasm-only: no wire opcode */
       (payload_len != 0U && payload == NULL)) {
     return KDP_FRAME_BAD_ARG;
   }
@@ -257,6 +265,7 @@ kdp_frame_status kdp_frame_append_unknown_ext(kdp_frame_writer *writer,
 
   if (writer == NULL || writer->buf == NULL || !writer->open ||
       opcode < (uint8_t)KDP_EXT_MIN_OPCODE ||
+      opcode == (uint8_t)KDP_OP_LOG_I32 || /* never an "unknown extension" */
       (writer->flags & KDP_FLAG_EXTENSIONS) == 0U ||
       find_layout(opcode) != NULL || payload_len > 255U ||
       (payload_len != 0U && payload == NULL)) {

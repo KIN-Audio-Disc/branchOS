@@ -39,8 +39,10 @@ const OPS_JSON = JSON.parse(
 );
 const WIDTH = { u8: 1, i8: 1, u16: 2, i16: 2, u32: 4, i32: 4 };
 const OP_LEN = new Map();
+const OP_CODE = new Map();
 for (const op of OPS_JSON.ops) {
   if (op.opcode === undefined || op.opcode === null) continue;
+  OP_CODE.set(op.name, op.opcode);
   let fixed = 0;
   let lenAt = 0;
   for (const field of op.wire ?? []) {
@@ -50,6 +52,36 @@ for (const op of OPS_JSON.ops) {
   }
   OP_LEN.set(op.opcode, op.blob ? { fixed, blob: true, lenAt } : { fixed, blob: false });
 }
+/* Names are the authority; a number typed here is how a retired opcode outlives
+ * the table that retired it. */
+const CODE = (name) => {
+  const value = OP_CODE.get(name);
+  assert.ok(value !== undefined, `the pinned table has no ${name} opcode`);
+  return value;
+};
+const RETIRED = (name) => {
+  const row = OPS_JSON.wire.retired.find((r) => r.name === name);
+  assert.ok(row, `${name} is not a named retirement in the pinned table`);
+  return row.opcode;
+};
+const STYLE_OFF = (field) => {
+  const style = OPS_JSON.ops.find((op) => op.name === 'style');
+  let at = 0;
+  for (const entry of style.wire) {
+    const [type, name] = entry.split(' ');
+    if (name === field) return at;
+    at += WIDTH[type];
+  }
+  assert.fail(`the pinned style record has no ${field} field`);
+};
+/* The v6 style mask's stroke bit, from the pin's pen header (not a literal). */
+const STROKE_ON = (() => {
+  const header = fs.readFileSync(path.join(root, 'third_party', 'kin-engines',
+    'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
+  const m = /^#define\s+LK_STYLE_STROKE_ON\s+(0x[0-9a-fA-F]+)U/m.exec(header);
+  assert.ok(m, 'the pinned pen header declares LK_STYLE_STROKE_ON');
+  return Number(m[1]);
+})();
 
 function opLength(op, bytes, at) {
   const row = OP_LEN.get(op);
@@ -126,13 +158,21 @@ test("the core emits its own state record and the sketch draws from it", async (
   const full = frameBytes(sketch, fullLen);
   const fullOps = opSpans(full);
   const seen = new Set(fullOps.map((s) => s.op));
-  for (const op of [0x01, 0x48, 0x49, 0x4c, 0xcc, 0x00]) {
-    assert.ok(seen.has(op), `the sketch emitted opcode 0x${op.toString(16)}; saw ${[...seen].map((v) => v.toString(16)).join(',')}`);
+  /* HOME: a clear, the style records, its ring arcs, the upright KIN text run
+   * (scoped by push/pop), the tick-driven rect and the frame end. v6 has no
+   * rotated-text verb, so a tick-derived angle emitted nothing at all; the
+   * page now asks for angle 0 and the retired text_run verb stays retired. */
+  const wanted = ['clear', 'style', 'push', 'pop', 'text', 'rect', 'arc',
+                  'end_frame'].map(CODE);
+  for (const op of wanted) {
+    assert.ok(seen.has(op), `the sketch emitted ${op.toString(16)} (${op}); saw ${[...seen].map((v) => v.toString(16)).join(',')}`);
   }
-  assert.ok(seen.size >= 6,
-    'HOME draws its typed ring as well as its text and frame end');
-  assert.ok(!seen.has(0x57) && !seen.has(0xc8),
-            "no page-capture magic or coverage blob entered the op stream");
+  assert.ok(seen.size >= wanted.length,
+    'HOME draws its ring and wash through the one style record');
+  assert.ok(!seen.has(RETIRED('text_run')) && seen.has(CODE('text')),
+    "the upright text op is v6's geometry-only text, not a retired text_run");
+  assert.ok(!seen.has(0x57) && !seen.has(RETIRED('coverage_blit')),
+            "no page-capture magic or retired coverage blob entered the op stream");
 
   /* THE RECORD IS THE CORE'S, decoded with the pin's own reader: the values the
    * page drew are the values the core's readers answer. */
@@ -172,25 +212,29 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.equal(x.present(2), -5, "a repeated tick is refused");
   const base = frameBytes(sketch, baseLen);
 
-  /* One 30 Hz presentation later the glyph angle moves; the frame shape does
-   * not. The tick IS the clock — the record carries no frame counter. */
+  /* One 30 Hz presentation later: v7 can rotate a run, but HOME asks for angle
+   * 0, so the KIN label stays upright and the tick cannot move glyph bytes.
+   * The shell's ink lane is the only thing that may change the picture here,
+   * and it reaches pixels through the ONE style record. */
   const changedLen = x.present(4);
-  assert.equal(changedLen, baseLen, "the rotation does not resize the frame");
+  assert.equal(changedLen, baseLen, "the presentation does not resize the frame");
   const changed = frameBytes(sketch, changedLen);
   const diffs = [];
   for (let i = 0; i < base.length; i++) if (base[i] !== changed[i]) diffs.push(i);
   const spans = opSpans(base);
-  const angleOp = spans.find((s) => s.op === 0xcc);
-  const end = spans.find((s) => s.op === 0x00);
-  assert.ok(angleOp, "the text_run op exists");
-  assert.ok(end, "the frame closed with END_FRAME");
-  assert.equal(diffs.length, 4,
-               `the angle's two bytes plus two CRC bytes should change, got ${diffs}`);
-  for (const at of [9, 10]) {
-    assert.ok(diffs.includes(angleOp.start + at), `the changed byte is the angle at +${at}`);
+  assert.ok(spans.some((s) => s.op === CODE('arc')), 'the ring arcs exist');
+  assert.ok(!spans.some((s) => s.op === RETIRED('text_run')),
+    'text_run is reserved and never emitted');
+  assert.ok(spans.some((s) => s.op === CODE('text')),
+    'the KIN label draws upright with its scoped blue stroke');
+  const styleSpans = spans.filter((s) => s.op === CODE('style'));
+  const end = spans.find((s) => s.op === CODE('end_frame'));
+  assert.ok(styleSpans.length > 0 && end, 'the style record and frame end exist');
+  for (const at of diffs) {
+    const inStyle = styleSpans.some((s) => at >= s.start && at < s.start + s.len);
+    assert.ok(inStyle || (at >= end.start && at < end.start + end.len),
+      `byte ${at} changed outside the style record and END_FRAME's CRC`);
   }
-  assert.ok(diffs.includes(end.start + 1) && diffs.includes(end.start + 2),
-            "the other two changed bytes are END_FRAME's CRC");
 
   /* The stub runtime must not grow across 40 more presentations: the host's
    * Uint8Array view stays attached and facts never allocate a picture. The
@@ -234,18 +278,25 @@ test("no state_core lane is a NAMED answer, and the pages draw the documented de
    * bg and its border from fg, so the two colour words say which source the
    * page read: white on black is the documented default, and the shell below
    * sends dark ink to prove it was ignored. */
+  /* v6 puts every ink in the 18-byte style record, so the two defaults are
+   * read at the pinned field offsets — never at a retired colour-bearing op. */
+  const inkAt = (style, first, count) =>
+    Array.from(style.subarray(first, first + count));
   const washInks = (bytes) => {
     const ink = {};
     for (const span of opSpans(bytes)) {
-      if (span.op === 0x01 || span.op === 0x48 || span.op === 0x49) {
-        ink[span.op] = bytes[span.start + 1] | (bytes[span.start + 2] << 8);
+      if (span.op !== CODE('style')) continue;
+      const style = bytes.subarray(span.start + 1, span.start + 1 + OP_LEN.get(span.op).fixed);
+      const mask = style[STYLE_OFF('mask')];
+      if (mask & STROKE_ON) {
+        ink.stroke = inkAt(style, STYLE_OFF('stroke_r'), 3);
       }
     }
     return ink;
   };
   const firstInk = washInks(frameBytes(sketch, len));
-  assert.equal(firstInk[0x01], 0x0000, "the default background is black");
-  assert.equal(firstInk[0x49], 0xffff, "the default foreground is white");
+  assert.deepEqual(firstInk.stroke, [255, 255, 255],
+    "the default foreground is white");
 
   /* The stale-fact proof: the core's own facts moved and the shell's record
    * differs, but with no core lane the SAME defaults are drawn — every wash op
@@ -279,12 +330,16 @@ function makeBlitCounter(core, sketch) {
     assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} requested`);
     core.exports.lk_wasm_tick();
     appendStateHost(core, shell);
-    const before = sketch.crossings.byName["lk_wasm_image_scaled"] ?? 0;
+    /* The C image door is the one crossing; its AS façade name is derived
+     * from the door table, not spelled from an older door. */
+    const imageDoor = API.imports.find((entry) => entry.as === 'imageScaled');
+    assert.ok(imageDoor, 'the door table has no imageScaled façade');
+    const before = sketch.crossings.byName[imageDoor.export] ?? 0;
     const len = x.present(tick);
     assert.ok(len > 0, `screen ${screen} emitted no ops`);
     assert.equal(x.overflow(), 0, "the page did not overflow the op arena");
     assert.equal(x.state_present(), 1, "the page read a live record");
-    return (sketch.crossings.byName["lk_wasm_image_scaled"] ?? 0) - before;
+    return (sketch.crossings.byName[imageDoor.export] ?? 0) - before;
   };
 }
 
@@ -433,9 +488,10 @@ test("a BROWSE frame with cover art publishes the WHOLE frame, not its last segm
   const tailOps = opSpans(mirror.subarray(tail.at));
   assert.ok(ops.length > tailOps.length,
     `the frame executed ${ops.length} ops of which ${tailOps.length} are in its last segment`);
-  assert.ok(ops.some((s) => s.op === 0xca),
-    "the frame carries the cover blit (0xCA image), which the last segment does not");
-  assert.ok(!tailOps.some((s) => s.op === 0xca),
+  const imageOp = CODE('image');
+  assert.ok(ops.some((s) => s.op === imageOp),
+    `the frame carries the cover blit (0x${imageOp.toString(16)} image), which the last segment does not`);
+  assert.ok(!tailOps.some((s) => s.op === imageOp),
     "the blits are in earlier records: a segment-door mirror has none of them");
 
   /* And the mirror is a stream the core itself executes: replaying it is

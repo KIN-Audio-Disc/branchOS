@@ -291,7 +291,7 @@ static void test_parity(void) {
 
   /* wire v3: sprite's row is retired and `image` (0xCA) carries its angle, so
    * this suite now exercises the rotated branch of the image door. */
-  CHECK((uint8_t)GFX_OP_IMAGE == 0xCAU, "image is opcode 0xCA");
+  CHECK((uint8_t)GFX_OP_IMAGE == 0xD4U, "image is opcode 0xD4");
   CHECK(GFX_OP_IMAGE_PAYLOAD == 15U,
         "the payload is res, x, y, w, h, angle, flags, dither, alpha (15 B)");
   CHECK(gfx_op_supported((uint8_t)GFX_OP_IMAGE) != 0 &&

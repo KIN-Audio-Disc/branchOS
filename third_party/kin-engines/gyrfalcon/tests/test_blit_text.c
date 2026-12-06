@@ -48,6 +48,7 @@
  *
  * Integer only: no float, no heap, no RNG, no clock.
  */
+#include <string.h>
 #include <limits.h>
 
 #include "gate.h"
@@ -244,95 +245,49 @@ static int a8_expect_alpha(int paint_alpha, int cov) {
  * checked in the work buffer, so a wrong colour or origin cannot hide in a
  * hash. */
 static uint8_t g_ops_frame[512];
-static size_t g_ops_len;
-
-static void fresh_work(lk_ccanvas *c, uint8_t *work) {
-  for (size_t i = 0; i < LK_COLOR_WORK_BYTES; ++i)
-    work[i] = 0;
-  c_init(c, work, NULL, LK_COLOR_W, LK_COLOR_H);
-}
-
-static void styled_frame(uint8_t slot, uint8_t align, int x, uint16_t colour,
-                         const char *s, uint8_t n) {
-  gfx_op_writer w;
-  CHECK(gfx_op_begin(&w, g_ops_frame, sizeof(g_ops_frame), 1U) == GFX_OP_OK,
-        "the styled frame opens");
-  CHECK(gfx_emit_palette_set(&w, 1U, 2U, 3U, 4U, 5U, 6U, 80U, 140U,
-                             255U) == GFX_OP_OK,
-        "three generic palette slots emitted, with the accent in slot 2");
-  CHECK(gfx_emit_text_run(&w, (int16_t)x, 40, 0U, 1U, colour, 0, align, slot, n,
-                              (const uint8_t *)s) == GFX_OP_OK,
-        "the styled run emitted with the table's field order");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the styled frame closes");
-  g_ops_len = gfx_op_frame_len(&w);
-}
-
-static gfx_exec_result run_styled(lk_ccanvas *c) {
-  return gfx_exec_frame(c, g_ops_frame, g_ops_len);
-}
 
 static void test_styled_text_ops(void) {
-  lk_ccanvas via_ops;
-  lk_ccanvas direct;
+  lk_ccanvas c;
+  gfx_op_writer w;
   gfx_exec_result r;
-  const lk_rgba accent = {80U, 140U, 255U, 255U};
-  const lk_rgba payload = {10U, 20U, 30U, 255U};
-  const lk_rgba none = {0U, 0U, 0U, 0U};
-  uint16_t word = gfx_rgb565_from_rgba(payload);
-  lk_rgba widened = gfx_rgb565_to_rgba(word);
+  static const uint8_t run[2] = {'A', 'B'};
 
-  /* v4: text_run is the ONLY text op and keeps its own opcode 0xCC; the
-   * payload is 13 fixed bytes plus the run (x, y, font, size, colour, angle,
-   * align, slot, n). */
-  CHECK((unsigned)GFX_OP_TEXT_RUN == 0xCCU &&
-            (unsigned)GFX_OP_TEXT_RUN_PAYLOAD == 13U &&
-            (unsigned)GFX_OP_PALETTE_SET == 0xC4U &&
-            (unsigned)GFX_OP_PALETTE_SET_PAYLOAD == 9U,
-        "text_run is 0xCC with 13+len bytes; palette_set stays 0xC4 with 9");
-  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_RUN) == 1 &&
-            gfx_op_supported((uint8_t)GFX_OP_PALETTE_SET) == 1,
-        "both ops are classified supported: text_run draws upright, palette is state");
+  /* v7: the one text row carries Sepia's Q8 size and BAM16 angle plus the
+   * pinned 12-byte shadow record. There is no text_run, no bitmap size and
+   * no palette slot; bitmap c_text remains a direct verb, not a wire path. */
+  CHECK((unsigned)GFX_OP_TEXT == 0xD0U &&
+            (unsigned)GFX_OP_TEXT_PAYLOAD == 16U &&
+            (unsigned)GFX_OP_STYLE_PAYLOAD == 18U &&
+            GFX_OP_TEXT_EXT_LENGTH(2U) == 18U &&
+            GFX_DOMAIN_TEXT_N_MAX == 239U,
+        "v7 text is 0xD0 with 16+n bytes; em_q8 is Q8 and shadow is wire state");
+  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT) == 1 &&
+            gfx_op_layout_find(GFX_RETIRED_OP_TEXT_RUN) == NULL,
+        "the one text op is supported and text_run is not a live row");
 
-  /* Slot 2: the palette entry, not the 565 word carried beside it. */
-  fresh_work(&via_ops, g_work);
-  styled_frame(2U, 0U, 100, 0U, "A", 1U);
-  r = run_styled(&via_ops);
-  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0 && r.ops_drawn == 2,
-        "palette_set + text_styled execute with no skip");
-  fresh_work(&direct, g_work_ref);
-  c_text(&direct, 100, 40, LK_FONT_6X8, "A", accent, none, 0);
-  CHECK(same_bytes(g_work, g_work_ref, LK_COLOR_WORK_BYTES),
-        "slot 2 paints the exact palette token, byte-identical to c_text");
+  CHECK(gfx_op_begin(&w, g_ops_frame, sizeof(g_ops_frame), 12U) == GFX_OP_OK,
+        "the bad-align frame opens");
+  CHECK(gfx_emit_text(&w, 100, 40, (uint16_t)(LK_TURN / 4), (uint16_t)(8U << 8), 0U, 3U, (uint8_t)sizeof(run), 0U, 0U, 0U, run) == GFX_OP_OK,
+        "align 3 is emitted so the executor must refuse it by name");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the bad-align frame closes");
+  fresh(&c);
+  r = gfx_exec_frame(&c, g_ops_frame, gfx_op_frame_len(&w));
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
+            r.first_skipped_opcode == (uint8_t)GFX_OP_TEXT &&
+            r.first_skipped_reason != NULL &&
+            strstr(r.first_skipped_reason, "align") != NULL,
+        "align outside 0..2 is a counted, NAMED skip");
 
-  /* Slot 3: no such slot, so the inline colour wins over slot 2's token. */
-  fresh_work(&via_ops, g_work);
-  styled_frame(3U, 0U, 100, word, "A", 1U);
-  r = run_styled(&via_ops);
-  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
-        "a slot past the palette still executes");
-  fresh_work(&direct, g_work_ref);
-  c_text(&direct, 100, 40, LK_FONT_6X8, "A", widened, none, 0);
-  CHECK(same_bytes(g_work, g_work_ref, LK_COLOR_WORK_BYTES),
-        "slot 3 falls back to the payload's RGB565 word");
-  CHECK(widened.r != accent.r || widened.g != accent.g ||
-            widened.b != accent.b,
-        "the fallback test is not a coincidence: the payload is not the "
-        "palette token");
-
-  /* RIGHT: four cells at 6 px each, so x 100 becomes 76. */
-  fresh_work(&via_ops, g_work);
-  styled_frame(2U, 2U, 100, 0U, "ABCD", 4U);
-  r = run_styled(&via_ops);
-  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
-        "a right-aligned run executes");
-  fresh_work(&direct, g_work_ref);
-  c_text(&direct, 76, 40, LK_FONT_6X8, "ABCD", accent, none, 0);
-  CHECK(same_bytes(g_work, g_work_ref, LK_COLOR_WORK_BYTES),
-        "RIGHT shifts the ink by len * cell width (4 * 6 = 24 px)");
-  fresh_work(&direct, g_save);
-  c_text(&direct, 100, 40, LK_FONT_6X8, "ABCD", accent, none, 0);
-  CHECK(!same_bytes(g_work, g_save, LK_COLOR_WORK_BYTES),
-        "the run is not still left-aligned at x: the shift is observable");
+  /* The legacy direct verb still paints its own bitmap; the native wire path
+   * never falls back to it (the semantic sweep binds an MSDF face). */
+  fresh(&c);
+  {
+    const lk_rgba white = {255U, 255U, 255U, 255U};
+    const lk_rgba none = {0U, 0U, 0U, 0U};
+    c_text(&c, 100, 40, LK_FONT_6X8, "AB", white, none, 0);
+    CHECK(c_stats_get(&c).touched_pixels > 0,
+          "c_text remains the direct bitmap verb for callers that name it");
+  }
 }
 
 int main(void) {

@@ -2,7 +2,8 @@
  *
  * Contract: docs/GLYPH_RUN.md §1.1 and §2.5. Layout (src/text.c) owns
  * POSITIONS; Sepia owns the METRICS ABI, slot lookup, atlas validation, the
- * Q16/Q8 box/rotation/sample math, coverage rows and the glyph/shadow passes.
+ * Q16/Q8 box/rotation/sample math, coverage rows and the glyph/shadow/band
+ * passes.
  * This file owns only what a font engine must not know: core state, the atlas
  * binding, system-colour resolution, the `coverage_blit` sink (the one
  * c_plot writer), and the KDP wire intent.
@@ -66,15 +67,26 @@ typedef struct {
   lk_core *c;
   lk_cpaint glyph;
   lk_cpaint shadow;
+  lk_cpaint stroke;
 } lk_tex_sink;
 
 /* One Sepia coverage row becomes one `coverage_blit` op, closing its own
  * frame at the point a direct blit used to. Which paint it carries is the
- * consumer's decision: pass 0 is the shadow, pass 1 the glyph. */
+ * consumer's decision: pass 0 shadow, pass 2 the style's text ink, pass 1 the
+ * glyph. Slot 2 is the EXISTING wire ink selector — no new op, no second paint
+ * source — and the band rows are emitted before the glyph rows that cover
+ * their inner half. */
 static void lk_tex_emit(void *user, int pass, int x, int y, int w,
                         const uint8_t *coverage) {
   lk_tex_sink *s = (lk_tex_sink *)user;
   lk_cpaint paint = pass == SEPIA_PASS_SHADOW ? s->shadow : s->glyph;
+
+  if (pass == SEPIA_PASS_STROKE) {
+    (void)lk_coverage_blit_ink(s->c, (int16_t)x, (int16_t)y, (uint16_t)w, 1u,
+                               (uint16_t)w, (uint16_t)w, 2u, s->stroke.solid,
+                               coverage);
+    return;
+  }
   (void)lk_coverage_blit(s->c, (int16_t)x, (int16_t)y, (uint16_t)w, 1u,
                          (uint16_t)w, (uint16_t)w, paint.solid, coverage);
 }
@@ -283,12 +295,15 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
   lk_cpaint paint;
   lk_cpaint sh_paint;
   lk_tex_sink sink;
+  lk_pen_style_v6 wire_style;
   lk_rgba ink;
+  uint8_t stroke_weight = 0u;
   int has_shadow;
   int runs;
   int drawn = 0;
   int i;
 
+  sink.stroke = lk_cpaint_solid((lk_rgba){0u, 0u, 0u, 0u});
   if (c == 0)
     return 0;
   /* Refuse BEFORE laying out: an unbound draw must not move the run array or
@@ -297,6 +312,24 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
     return 0;
   if (palette_rgba(c, color, &ink) == 0)
     return 0;
+  /* The stroke is the v6 style record's THIRD ink, never a fill and never a
+   * second colour source. Reading the writer's mirror before any emit means
+   * an AS `style()` that has not been flushed yet still reaches this draw.
+   * Weight 0 or a clear TEXT_STROKE bit is the exact unstroked path: no new
+   * op, no new row, no byte moved. Over the engine's bounded band is a named
+   * refusal BEFORE layout — never a clipped imitation of a wider stroke. */
+  if (lk_sketch_style_v6(c, &wire_style) == GFX_OP_OK &&
+      (wire_style.mask & (uint8_t)LK_STYLE_TEXT_STROKE_ON) != 0u) {
+    if (wire_style.text_stroke_weight > SEPIA_STROKE_WEIGHT_MAX)
+      return 0;
+    if (wire_style.text_stroke_weight != 0u) {
+      stroke_weight = wire_style.text_stroke_weight;
+      sink.stroke = lk_cpaint_solid((lk_rgba){wire_style.text_r,
+                                              wire_style.text_g,
+                                              wire_style.text_b,
+                                              wire_style.text_a});
+    }
+  }
   paint = lk_cpaint_solid(ink);
   has_shadow = shadow_paint(c, shadow, &sh_paint);
   sh_params = sepia_shadow_of(shadow);
@@ -320,11 +353,12 @@ int lk_text_draw_shadowed(lk_core *c, int x, int y, const char *s, int len,
 
   for (i = 0; i < runs; i++) {
     const lk_glyph_run_t *r = &c->text_runs[i];
-    /* Sepia emits the shadow FIRST, so the glyph composites over its halo in
-     * call order. The sink selects the paint; Sepia never sees a palette. */
-    int result = sepia_draw_run(&ctx, c->text_metrics, r,
-                                has_shadow ? &sh_params : 0, c->text_row,
-                                lk_tex_emit, &sink);
+    /* Sepia emits the shadow FIRST, then the band, then the glyph: each
+     * pass composites over the previous one in call order. The sink selects
+     * the paint; Sepia never sees a palette. */
+    int result = sepia_draw_run_stroked(
+        &ctx, c->text_metrics, r, has_shadow ? &sh_params : 0, stroke_weight,
+        c->text_row, lk_tex_emit, &sink);
     if ((result & SEPIA_DREW_GLYPH) != 0)
       drawn += 1;
   }

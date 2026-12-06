@@ -300,6 +300,21 @@ int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
                      uint16_t stride, uint16_t n, lk_rgba ink,
                      const uint8_t *cov);
 
+/* The SAME writer for the two other INK slots of the one v6 style record:
+ * `slot` 0/1/2 selects the existing coverage_blit ink field, never a new
+ * opcode, and `ink` is the exact 8-bit paint the executor will read from that
+ * slot. Slot 2 sets the style's TEXT_STROKE bit around this one row so the
+ * executor's named refusal cannot eat it, then restores the mirror; the
+ * unstroked path above is untouched and byte-identical. */
+int lk_coverage_blit_ink(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint16_t stride, uint16_t n,
+                         uint8_t slot, lk_rgba ink, const uint8_t *cov);
+
+/* Read the producer-side v6 style mirror that lk_wasm_style writes. It is the
+ * ONE style record; a sampler that needs text-stroke ink or weight reads it
+ * here instead of keeping a second colour source beside the wire. */
+int lk_sketch_style_v6(const lk_core *c, lk_pen_style_v6 *out);
+
 /* polygon(xy, count): emit `polygon` (78) — ONE op carrying `count`
  * interleaved (x, y) i16 vertices, in the pen's FILL. `count` is the wire's u8
  * domain (255); fewer than 3 vertices is emitted and skipped by name. The
@@ -312,54 +327,16 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
  *
  * `lk_text_draw*` (src/text_raster.c) PIXELS the glyph runs; this is the same
  * draw stating what it MEANT, so a mirror or a KDP transport receives the text
- * instead of only the coverage. Four functions, and NO CALL SITE CHANGED:
- * every existing `lk_text_draw*` call emits through
- * them, and no page or layout file changed. A page states a rotated run by
- * DRAWING it at a run angle (the retired status band and polar C labels), and
- * this seam picks
- * `text_angle` for that run by its own `angle_bam16` — no page names an
- * opcode, and no page needed a new call.
+ * instead of only the coverage. A run is what has a position, so one op per
+ * run and not one per CALL keeps the Q16 pen arithmetic in one place.
  *
- * ONE OP PER **GLYPH RUN** — the run the layout already placed (leafos_core.h
- * lk_glyph_run_t), with the run's own pen, its code point's UTF-8 bytes from
- * the draw's own string, and the same system-colour slot resolved to the
- * wire's RGB565 word. One op per run and not one per CALL because a run is
- * what has a position: a single op per line would move the pen arithmetic to
- * whatever reads the frame, and this tree has exactly one glyph placer
- * (src/text.c). WHICH OP IS THE RUN'S OWN `angle_bam16` AND NOTHING ELSE:
- *
- *   angle_bam16 == 0   `text`        0x06: i16 x, i16 y, u8 font, u8 size,
- *                                      u16 colour, u8 n, u8[n] utf8
- *   angle_bam16 != 0   `text_angle`  0xC2: the same, plus i16 angle_bam16
- *                                      BEFORE the length — the table's field
- *                                      order, never a seventh field on 0x06
- *
- * 0xC2 IS THE PIN'S OWN ROW at the pinned commit, not something invented
- * here: it is ADDITIVE (0x06 is untouched and nothing is renumbered, so an
- * older decoder still reads every upright run), it sits in the extension range
- * a decoder for the committed vocabulary skips, and its `engine` is NULL — the
- * pin says in as many words that it has no rotated-text verb. That null is the
- * whole reason this is pixel-safe (see SIZE, below).
- *
- * SIZE IS `em_q8 >> 8` (the runs are em 9..26) ON BOTH OPS, AND IS DELIBERATELY
- * NEVER 1. Both ops are executed by the pin as NAMED, COUNTED SKIPS whose frame
- * loop continues with the rest of the frame (`ops_exec.c`, result.ops_skipped),
- * for two different reasons and with two different sentences:
- *
- *   0x06  "the 6x8 face and every streamed atlas have one size; scaled text
- *           has no engine verb" — refused for its SIZE, because the one size
- *           the engine DOES draw is 1.
- *   0xC2  "the engine has no rotated-text verb: c_text draws upright and this
- *           build does not rotate its glyph path, so a host-side consumer
- *           renders it" — refused for the MISSING VERB, at any size.
- *
- * So neither op paints a pixel while every other op in the segment still runs:
- * the pixels stay byte-identical and the wire carries the runs. A device that
- * learns scaled or rotated text would start DRAWING them, which is a deliberate
- * re-baseline decided in that change — not a pin edit made here. The one guard
- * that IS here is `size != 1` in `lk_sketch_text` (0x06 only): an em of 1 px
- * would be the one op this build's executor WOULD paint. `text_angle` needs no
- * such guard — no size of it can draw in this build — and takes no other one.
+ * WIRE v7 HAS ONE RUN ROW: `text` (0xD0) carries i16 x,y · u16 angle_bam16,
+ * em_q8 · u8 font,align,n · i16 tracking_q8,word_q8 · u8 flags · blob utf8.
+ * The legacy upright/rotated verbs below both emit it: whole-pixel `size` is
+ * scaled once to Q8, the run's angle goes in its own field, and the face ink
+ * is style.fill (band ink style.text). `text_shadow` (0xD5) is a separate
+ * 12-byte STATE op, off by default and restored by push/pop. The old 0xC2 and
+ * 0xC3 numbers are retired, never alternate emitters.
  *
  * ONE `font_face` OP (0x84: u8 font, u8 flags, u16 weight, u8 fallback,
  * u8 n, u8[n] family) PRECEDES THE FIRST TEXT OP OF A SEGMENT: font 1,
@@ -379,12 +356,10 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count);
  * segment cannot be flushed mid-frame to make room: it is ONE CRC'd frame, and
  * splitting it would reorder the picture against the immediate draws around it.
  * So the run is lost and counted, and nothing moves a pixel (the loss draws
- * nothing at all). ROTATION IS NOT A LOSS: a rotated run emits 0xC2. Two other
- * refusals are counted in the same field and neither is reachable with the
- * layout as it stands — the size-1 guard above (the layout's ems are 9..26) and
- * a run the walk could not pair with its code point (the pairing is exact by
- * construction) — and they are counted rather than silenced so that a lattice
- * change that breaks either one is visible instead of invisible.
+ * nothing at all). ROTATION IS NOT A LOSS: a rotated run emits 0xD0 with its
+ * own angle. A run the walk could not pair with its code point is counted in
+ * the same field (the pairing is exact by construction), so a layout change
+ * that breaks it is visible instead of invisible.
  *
  * THE COUNTERS ARE PER FRAME: `lk_sketch_text_reset` is called by lk_draw's
  * frame bracket (src/draw.c), so the numbers a caller reads after a frame
@@ -402,38 +377,31 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
  * its own registry row onto them. NULL core or NULL `three` is BAD_ARG. */
 int lk_sketch_palette_set(lk_core *c, const lk_rgba *three);
 
-/* text_styled(...): emit `text_styled` (0xC3) directly, with font 1 and the
- * caller's size, align, slot and inline RGB565 fallback. `align` is one of
- * LK_TEXT_ALIGN_LEFT/CENTRE/RIGHT; the executor applies the shift, so a page
- * never measures a run itself. A slot below 3 reads the palette set above,
- * any other slot uses `colour`. `size` is the engine's only drawable value 1;
- * other values are emitted and refused by name. NULL core, NULL `utf8` or
- * `n == 0` is BAD_ARG. */
+/* text_styled(...): emit one v7 text (0xD0) op with font 1, the caller's
+ * whole-pixel size scaled to Q8, align and inline RGB565 face colour. `align`
+ * is one of LK_TEXT_ALIGN_LEFT/CENTRE/RIGHT; the executor applies the shift.
+ * `slot` is transport-only: v7 resolves inks from the style record. NULL core,
+ * NULL `utf8` or `n == 0` is BAD_ARG. */
 int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
                           uint8_t align, uint8_t slot, uint16_t colour,
                           const uint8_t *utf8, uint8_t n);
 
-/* The same run, ROTATED: `text_angle` (0xC2) carrying `angle_bam16` in the
- * table's own field order (i16 x, i16 y, u8 font, u8 size, u16 colour, i16
- * angle_bam16, u8 n, u8[n] utf8). `size` is the emitter's, `font` is 1, and
- * the face declaration is the same one-per-segment FONT_FACE. Emitted and
- * SKIPPED BY NAME at the pinned executor, which has no rotated-text verb — see
- * the block above for why that is what keeps the frame's pixels still. */
+/* The same run, ROTATED: one v7 text (0xD0) op with the run's BAM16 angle in
+ * the wire's own field. `size` is whole pixels at the emitter, `font` is 1,
+ * and the face declaration is the same one-per-segment FONT_FACE. */
 int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
                          uint16_t colour, int16_t angle_bam16,
                          const uint8_t *utf8, uint8_t n);
 
 /* The text seam's own bookkeeping, once per text draw: the runs it did NOT put
- * on the wire and why (see the block above). There is ONE reason left — no
- * room in the arena (the size-1 guard and an unpaired run are counted in the
- * same field and are unreachable; see above). Cumulative within the frame and
- * reset with the frame. */
+ * on the wire and why (see the block above). The reasons are no room in the
+ * arena and an unpaired run. Cumulative within the frame and reset with it. */
 int lk_sketch_text_lost(lk_core *c, uint16_t dropped);
 
 /* What the text seam did this frame. `face` is 1 while the OPEN segment has
  * declared its FONT_FACE, 0 otherwise (the next text op must declare it). */
 typedef struct {
-  uint32_t ops;     /* text AND text_angle ops emitted this frame */
+  uint32_t ops;     /* v7 text ops emitted this frame */
   uint32_t dropped; /* runs not emitted: no room (see above) */
   uint8_t face;
 } lk_sketch_text_stats;
@@ -598,20 +566,20 @@ int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
                        int32_t y1, int32_t x2, int32_t y2);
 int lk_sketch_background(lk_core *c, lk_rgba ink);
 
-/* text_p5 is the canonical p5 text(): ONE text_run (0xCC) op, in the same
- * field order AS Graphics.text writes, with the style's font and a size that
- * falls back to text_size when negative. The run carries align 0 and slot
- * 0xFF so its inline RGB565 word stays authoritative; the legacy 0x06/0xC2/0xC3
- * doors remain for their own seams. n must be 0..GFX_OP_TEXT_RUN_N_MAX (242:
- * 13+n must fit the extension walk's u8 length), which is generated from the
- * table rather than restated here; the legacy 0xC2/0xC3 doors are bounded the
- * same way by GFX_OP_TEXT_ANGLE_N_MAX / GFX_OP_TEXT_STYLED_N_MAX (244). A NULL
- * core or a NULL non-empty utf8 is BAD_ARG.
- * font_face emits one 0x84 op with the caller's
- * fields. */
+/* text_p5 is the canonical p5 text(): ONE v7 text (0xD0) op, 16 fixed bytes
+ * followed by the utf8 blob. em_q8 is a TRUE Q8 u16 size (not pixels), and
+ * angle_bam16, align, tracking_q8 and word_q8 travel in the run itself; the
+ * font comes from the style. flags 1 trims the left bearing and 2 disables
+ * optical corrections; any other bit is BAD_ARG. Face ink is the caller's
+ * RGB565 colour, written through style.fill; a single baseline is the waived
+ * contract. n must be 1..GFX_DOMAIN_TEXT_N_MAX (239), the blob length that fits
+ * the extension walk's u8 length together with the 16 fixed bytes. A NULL core
+ * or utf8, n or em out of range is BAD_ARG.
+ * font_face emits one 0x84 op with the caller's fields. */
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
-                      int32_t size, int32_t n, int32_t angle_bam,
-                      uint16_t colour);
+                      uint32_t em_q8, int32_t n, uint32_t angle_bam16,
+                      uint32_t align, int32_t tracking_q8, int32_t word_q8,
+                      uint32_t flags, uint16_t colour);
 int lk_sketch_font_face(lk_core *c, uint8_t font, uint8_t flags,
                         uint16_t weight, uint8_t fallback,
                         const uint8_t *name, uint8_t n);

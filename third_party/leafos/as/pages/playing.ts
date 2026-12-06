@@ -1,9 +1,10 @@
-/* pages/playing.ts — PLAYING: transport, progress and the centre as one sketch.
+/* pages/playing.ts — PLAYING: one Albatross projection, one transport action.
  *
- * Selection and playing come from the core's own state record; media time comes
- * from the host's Albatross projection when it answers a measured pair, with
- * the record's mediaPos/mediaDur as the fallback. The page emits p5 verbs and
- * gyrfalcon still owns every pixel. The cover blit
+ * The page reads media time ONLY through the host's Albatross projection. It
+ * never mixes in the core record's media fields: an UNKNOWN answer is a
+ * named refusal, not permission to draw a different clock. The play ring door
+ * is the same authority; a NO_AUTHORITY answer leaves the core untouched.
+ * The page emits p5 verbs and gyrfalcon still owns every pixel. The cover blit
  * names the resource the SHELL bound (state_host.cover, id 69) and nothing
  * else: which image that handle refers to is a shell fact, so the page repeats
  * the binding and never chooses one.
@@ -48,7 +49,8 @@ export const WEDGES: WedgeDecl[] = [
 const alb = new Albatross();
 
 /* The page names the action; the host owns the transport. No local playing
- * bit is kept — this is the same door the time readout calls. */
+ * bit is kept: NO_AUTHORITY (-1) is the door's refusal and this page flips no
+ * core bit of its own when the authority cannot answer. */
 class PlayingActions extends RingActions {
   run(name: string, id: string, index: i32): void {
     if (name == "togglePlay") alb.toggle();
@@ -73,24 +75,22 @@ export class PlayingPage implements SketchPage {
       g.strokeWeight(2);
       g.stroke(g.color(accent.r, accent.g, accent.b, 255));
       g.line(40, 196, 200, 196);
-      /* A bound transport answers here in whole seconds; UNKNOWN (-1) is the
-       * named "no measured time" answer, never a zero to draw from. Only a
-       * measured pair overrides the core record, so an unbound host keeps the
-       * page's old world.mediaDur/world.mediaPos picture. */
-      const projectedDur: I32 = alb.durationSeconds();
-      const projectedAt: I32 = projectedDur >= 0 ? alb.positionSeconds() : -1;
-      const bound: bool = projectedDur >= 0 && projectedAt >= 0;
-      const dur: I32 = bound ? projectedDur : <i32>world.mediaDur;
-      const atSec: I32 = bound ? projectedAt : <i32>world.mediaPos;
-      const at: I32 = dur > 0 ? 40 + (160 * atSec) / dur : 40;
-      g.fill(g.color(fg.r, fg.g, fg.b, 255));
-      g.circle(at, 196, 10);
+      /* ONE projection: an unmeasured duration is a refusal, so the knob is
+       * absent. No core-record fallback may supply a second clock. */
+      const dur: I32 = alb.durationSeconds();
+      if (dur > 0) {
+        const atSec: I32 = alb.positionSeconds();
+        if (atSec >= 0) {
+          const at: I32 = 40 + (160 * atSec) / dur;
+          g.fill(g.color(fg.r, fg.g, fg.b, 255));
+          g.circle(at, 196, 10);
+        }
+      }
     }
     this.label.draw(g, world, tick);
   }
 
-  /* The ring owns tap dispatch; time still comes from the host projection or
-   * the record, so an unbound host keeps the old readout. */
+  /* The ring owns tap dispatch; time comes only from the host projection. */
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {
     this.ring.hit(kind, sector);
   }

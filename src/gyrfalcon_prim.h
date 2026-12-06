@@ -9,7 +9,7 @@
  * serialises 1:1 with the KDP state ops:
  *
  *   clip  -> KDP_OP_CLIP / CLIP_RESET   (i16 x, i16 y, u16 w, u16 h)
- *   blend -> KDP_OP_BLEND_MODE          (u8 mode)
+ *   blend -> KDP_OP_STYLE.blend         (u8 mode in the v7 state record)
  *   matrix-> KDP_OP_TRANSFORM / RESET    (9 x s32 LE, row-major)
  *
  * Draw ops carry their colour inline (docs/GYRFALCON.md principle 8). State
@@ -49,7 +49,7 @@ typedef struct {
     int16_t clip_y;    /* KDP_OP_CLIP i16 y */
     uint16_t clip_w;   /* KDP_OP_CLIP u16 w */
     uint16_t clip_h;   /* KDP_OP_CLIP u16 h */
-    uint8_t blend;     /* KDP_OP_BLEND_MODE u8 (gfx_blend_mode_t) */
+    uint8_t blend;     /* KDP_OP_STYLE.blend u8 (gfx_blend_mode_t) */
     uint8_t reserved;  /* 0, wire-pad for the 36-byte matrix row */
     int32_t matrix[9]; /* KDP_OP_TRANSFORM 3x3 16.16, row-major */
 } gfx_state_t;
@@ -130,7 +130,7 @@ void gfx_prim_clip(int16_t x, int16_t y, uint16_t w, uint16_t h);
 /* CLIP_RESET: clip to the whole bound canvas. */
 void gfx_prim_clip_reset(void);
 
-/* BLEND_MODE: 0 SRC, 1 SRC_OVER, 2 SRC_IN (see gfx_blend_mode_t). */
+/* STYLE.blend: 0 SRC, 1 SRC_OVER, 2 SRC_IN (see gfx_blend_mode_t). */
 void gfx_prim_blend_mode(uint8_t mode);
 
 /* TRANSFORM: 3x3 16.16 matrix, row-major (9 s32, exactly the wire layout). */

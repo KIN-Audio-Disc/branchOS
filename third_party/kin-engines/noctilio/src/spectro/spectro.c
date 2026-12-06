@@ -111,26 +111,60 @@ static uint32_t derive_max_tiles(const noctilio_spectro_config_t *cfg) {
 }
 
 /* Shared config validation (same gates as init; footprint needs it too). */
-static bool spectro_cfg_valid(const noctilio_spectro_config_t *cfg) {
+/* ONE named config gate. init/footprint still return ERR_PARAM (their
+ * historic contract); the public validators expose the reason enum. */
+static noctilio_spectro_refusal_t noc_cfg_refusal(
+    const noctilio_spectro_config_t *cfg,
+    noctilio_spectro_diagnostics_t *out) {
+  uint32_t finest_fft;
+  uint32_t finest_hop;
+
+  if (out)
+    memset(out, 0, sizeof(*out));
   if (!cfg)
-    return false;
-  if (cfg->sample_rate == 0u)
-    return false;
-  if (cfg->num_levels < 1u || cfg->num_levels > NOCTILIO_MAX_LEVELS)
-    return false;
+    return NOCTILIO_SPECTRO_REFUSAL_NULL;
+  if (cfg->sample_rate < 8000u ||
+      cfg->sample_rate > NOCTILIO_MAX_SAMPLE_RATE)
+    return NOCTILIO_SPECTRO_REFUSAL_RATE;
   if (!level_is_valid_fft(cfg->base_fft_size))
-    return false;
-  if ((uint32_t)cfg->base_fft_size << (cfg->num_levels - 1u) > 8192u)
-    return false;
-  if (cfg->base_hop == 0u)
-    return false;
-  if ((cfg->base_hop >> (cfg->num_levels - 1u)) == 0u)
-    return false;
+    return NOCTILIO_SPECTRO_REFUSAL_FFT;
+  if (cfg->num_levels < 1u || cfg->num_levels > NOCTILIO_MAX_LEVELS)
+    return NOCTILIO_SPECTRO_REFUSAL_LEVELS;
+  finest_fft = (uint32_t)cfg->base_fft_size << (cfg->num_levels - 1u);
+  if (finest_fft > 8192u)
+    return NOCTILIO_SPECTRO_REFUSAL_LEVELS;
+  if (cfg->base_hop == 0u ||
+      (cfg->base_hop >> (cfg->num_levels - 1u)) == 0u)
+    return NOCTILIO_SPECTRO_REFUSAL_HOP;
   if (cfg->window > NOCTILIO_WINDOW_KAISER)
-    return false;
-  if (!(cfg->db_floor < cfg->db_ceil))
-    return false;
-  return true;
+    return NOCTILIO_SPECTRO_REFUSAL_WINDOW;
+  if (!isfinite(cfg->db_floor) || !isfinite(cfg->db_ceil) ||
+      !(cfg->db_floor < cfg->db_ceil))
+    return NOCTILIO_SPECTRO_REFUSAL_DB;
+  /* Bin mapping: the finest transform may not resolve below 1 Hz
+   * (a window longer than one second). At 48 kHz / 1024 this is
+   * 46.875 Hz/bin; an 8192-point transform at 8 kHz is refused. */
+  if (finest_fft > cfg->sample_rate)
+    return NOCTILIO_SPECTRO_REFUSAL_NYQUIST;
+  finest_hop = (uint32_t)cfg->base_hop >> (cfg->num_levels - 1u);
+  {
+    float dt = (float)finest_hop / (float)cfg->sample_rate;
+    if (!isfinite(dt) || dt <= 0.0f || dt > 1.0f)
+      return NOCTILIO_SPECTRO_REFUSAL_DT;
+    if (cfg->max_tiles == 0u && cfg->max_history_s == 0u)
+      return NOCTILIO_SPECTRO_REFUSAL_TILES;
+    if (out) {
+      out->bin_hz = (float)cfg->sample_rate / (float)finest_fft;
+      out->nyquist_hz = (float)cfg->sample_rate * 0.5f;
+      out->dt_s = dt;
+      out->bins = finest_fft / 2u + 1u;
+    }
+  }
+  return NOCTILIO_SPECTRO_REFUSAL_OK;
+}
+
+static bool spectro_cfg_valid(const noctilio_spectro_config_t *cfg) {
+  return noc_cfg_refusal(cfg, NULL) == NOCTILIO_SPECTRO_REFUSAL_OK;
 }
 
 /* Resolved cache-slot count for a valid config (explicit or derived). */
@@ -196,23 +230,9 @@ noctilio_err_t noctilio_spectro_init(const noctilio_spectro_config_t *cfg) {
   if (g->inited)
     noctilio_spectro_shutdown();
 
-  if (!cfg)
-    return NOCTILIO_ERR_PARAM;
-  if (cfg->sample_rate == 0u)
-    return NOCTILIO_ERR_PARAM;
-  if (cfg->num_levels < 1u || cfg->num_levels > NOCTILIO_MAX_LEVELS)
-    return NOCTILIO_ERR_PARAM;
-  if (!level_is_valid_fft(cfg->base_fft_size))
-    return NOCTILIO_ERR_PARAM;
-  if ((uint32_t)cfg->base_fft_size << (cfg->num_levels - 1u) > 8192u)
-    return NOCTILIO_ERR_PARAM;
-  if (cfg->base_hop == 0u)
-    return NOCTILIO_ERR_PARAM;
-  if ((cfg->base_hop >> (cfg->num_levels - 1u)) == 0u)
-    return NOCTILIO_ERR_PARAM;
-  if (cfg->window > NOCTILIO_WINDOW_KAISER)
-    return NOCTILIO_ERR_PARAM;
-  if (!(cfg->db_floor < cfg->db_ceil))
+  /* Same named gate as the public validator; init's historic ERR_PARAM
+   * contract is unchanged. */
+  if (noc_cfg_refusal(cfg, NULL) != NOCTILIO_SPECTRO_REFUSAL_OK)
     return NOCTILIO_ERR_PARAM;
 
   memset(g, 0, sizeof(*g));
@@ -617,6 +637,188 @@ noctilio_err_t noctilio_spectro_get_stats(noctilio_spectro_stats_t *out) {
     out->realtime_load = 0.0;
   }
   return NOCTILIO_OK;
+}
+
+/* ── Named config / band-map validation ─────────────────────────────── */
+
+noctilio_err_t noctilio_spectro_validate_config(
+    const noctilio_spectro_config_t *cfg,
+    noctilio_spectro_diagnostics_t *out) {
+  noctilio_spectro_refusal_t r;
+
+  if (!out)
+    return NOCTILIO_ERR_PARAM;
+  r = noc_cfg_refusal(cfg, out);
+  if (out)
+    out->refusal = r;
+  return (r == NOCTILIO_SPECTRO_REFUSAL_OK) ? NOCTILIO_OK
+                                            : NOCTILIO_ERR_PARAM;
+}
+
+noctilio_err_t noctilio_spectro_validate_band_map(
+    const noctilio_spectro_config_t *cfg,
+    uint8_t level, uint32_t band_count, float fmax_hz,
+    noctilio_spectro_diagnostics_t *out) {
+  noctilio_spectro_refusal_t r;
+  uint32_t fft;
+
+  if (!out)
+    return NOCTILIO_ERR_PARAM;
+  r = noc_cfg_refusal(cfg, out);
+  out->refusal = r;
+  if (r != NOCTILIO_SPECTRO_REFUSAL_OK)
+    return NOCTILIO_ERR_PARAM;
+  if (level >= cfg->num_levels) {
+    r = NOCTILIO_SPECTRO_REFUSAL_LEVELS;
+  } else if (!isfinite(fmax_hz) || fmax_hz <= 0.0f ||
+             fmax_hz > (float)cfg->sample_rate * 0.5f) {
+    r = NOCTILIO_SPECTRO_REFUSAL_NYQUIST;
+  } else {
+    fft = (uint32_t)cfg->base_fft_size << level;
+    if (band_count == 0u || band_count > fft / 2u + 1u) {
+      r = NOCTILIO_SPECTRO_REFUSAL_BANDS;
+    } else {
+      if (out) {
+        out->level = level;
+        out->bins = fft / 2u + 1u;
+        out->bin_hz = (float)cfg->sample_rate / (float)fft;
+        out->dt_s = (float)((uint32_t)cfg->base_hop >> level) /
+                    (float)cfg->sample_rate;
+      }
+      return NOCTILIO_OK;
+    }
+  }
+  if (out)
+    out->refusal = r;
+  return NOCTILIO_ERR_PARAM;
+}
+
+const char *noctilio_spectro_refusal_name(noctilio_spectro_refusal_t r) {
+  switch (r) {
+  case NOCTILIO_SPECTRO_REFUSAL_OK:      return "ok";
+  case NOCTILIO_SPECTRO_REFUSAL_NULL:    return "null";
+  case NOCTILIO_SPECTRO_REFUSAL_RATE:    return "rate";
+  case NOCTILIO_SPECTRO_REFUSAL_FFT:     return "fft";
+  case NOCTILIO_SPECTRO_REFUSAL_LEVELS:  return "levels";
+  case NOCTILIO_SPECTRO_REFUSAL_HOP:     return "hop";
+  case NOCTILIO_SPECTRO_REFUSAL_WINDOW:  return "window";
+  case NOCTILIO_SPECTRO_REFUSAL_DB:      return "db";
+  case NOCTILIO_SPECTRO_REFUSAL_NYQUIST: return "nyquist";
+  case NOCTILIO_SPECTRO_REFUSAL_DT:      return "dt";
+  case NOCTILIO_SPECTRO_REFUSAL_BANDS:   return "bands";
+  case NOCTILIO_SPECTRO_REFUSAL_TILES:   return "tiles";
+  default:                               return "unknown";
+  }
+}
+
+/* ── Engine-owned colour mapping (u8 in, RGBA8 out) ──────────────────── */
+
+typedef struct { float t, r, g, b; } noc_colour_stop_t;
+
+/* The exact float stops from the app's old Swift Colormap. They live here
+ * now: a host must never restate a colour stop or a dB LUT. */
+static const noc_colour_stop_t k_viridis[] = {
+  {0.00f, 0.086f, 0.086f, 0.145f}, {0.18f, 0.106f, 0.231f, 0.412f},
+  {0.42f, 0.153f, 0.478f, 0.502f}, {0.66f, 0.416f, 0.722f, 0.415f},
+  {0.86f, 0.857f, 0.843f, 0.302f}, {1.00f, 0.988f, 0.962f, 0.878f},
+};
+static const noc_colour_stop_t k_inferno[] = {
+  {0.00f, 0.001f, 0.000f, 0.014f}, {0.14f, 0.106f, 0.043f, 0.216f},
+  {0.32f, 0.310f, 0.070f, 0.325f}, {0.50f, 0.510f, 0.140f, 0.290f},
+  {0.68f, 0.722f, 0.212f, 0.180f}, {0.85f, 0.886f, 0.353f, 0.106f},
+  {1.00f, 0.988f, 0.996f, 0.647f},
+};
+
+static bool noc_ramp_stops(noctilio_spectro_ramp_t ramp,
+                           const noc_colour_stop_t **stops, uint32_t *n) {
+  switch (ramp) {
+  case NOCTILIO_SPECTRO_RAMP_VIRIDIS:
+    *stops = k_viridis;
+    *n = (uint32_t)(sizeof(k_viridis) / sizeof(k_viridis[0]));
+    return true;
+  case NOCTILIO_SPECTRO_RAMP_INFERNO:
+    *stops = k_inferno;
+    *n = (uint32_t)(sizeof(k_inferno) / sizeof(k_inferno[0]));
+    return true;
+  default:
+    return false;
+  }
+}
+
+/* Swift UInt8(x.rounded()): nearest, ties away from zero, then saturate
+ * so an out-of-gamut stop can never wrap a channel byte. */
+static uint8_t noc_rgba_byte(float x) {
+  float r = floorf(x + 0.5f);
+  if (r <= 0.0f)
+    return 0u;
+  if (r >= 255.0f)
+    return 255u;
+  return (uint8_t)r;
+}
+
+noctilio_err_t noctilio_spectro_rgba_lut(noctilio_spectro_ramp_t ramp,
+                                         uint8_t *out_rgba) {
+  const noc_colour_stop_t *stops;
+  uint32_t n, i, j;
+
+  if (!out_rgba || !noc_ramp_stops(ramp, &stops, &n))
+    return NOCTILIO_ERR_PARAM;
+  for (i = 0; i < NOCTILIO_SPECTRO_LUT_SIZE; i++) {
+    float t = (float)i / 255.0f;
+    noc_colour_stop_t lo = stops[0];
+    noc_colour_stop_t hi = stops[n - 1u];
+    float span, f;
+    for (j = 0; j < n; j++) {
+      if (stops[j].t <= t)
+        lo = stops[j];
+      if (stops[j].t >= t) {
+        hi = stops[j];
+        break;
+      }
+    }
+    span = (hi.t - lo.t) > 1.0e-6f ? (hi.t - lo.t) : 1.0e-6f;
+    f = (t - lo.t) / span;
+    if (f < 0.0f)
+      f = 0.0f;
+    if (f > 1.0f)
+      f = 1.0f;
+    /* Swift did (channel * 255).rounded(): scale BEFORE rounding. */
+    out_rgba[i * 4u] = noc_rgba_byte((lo.r + (hi.r - lo.r) * f) * 255.0f);
+    out_rgba[i * 4u + 1u] =
+        noc_rgba_byte((lo.g + (hi.g - lo.g) * f) * 255.0f);
+    out_rgba[i * 4u + 2u] =
+        noc_rgba_byte((lo.b + (hi.b - lo.b) * f) * 255.0f);
+    out_rgba[i * 4u + 3u] = 255u;
+  }
+  return NOCTILIO_OK;
+}
+
+noctilio_err_t noctilio_spectro_tile_rgba(const uint8_t *values,
+                                          uint8_t *out_rgba,
+                                          uint32_t count,
+                                          noctilio_spectro_ramp_t ramp) {
+  uint8_t lut[NOCTILIO_SPECTRO_LUT_SIZE * 4u];
+  noctilio_err_t err = noctilio_spectro_rgba_lut(ramp, lut);
+  uint32_t i;
+
+  if (err != NOCTILIO_OK)
+    return err;
+  if (!values || !out_rgba)
+    return NOCTILIO_ERR_PARAM;
+  for (i = 0; i < count; i++) {
+    /* u8 values are 0..255, so they index the 256-entry LUT directly. */
+    memcpy(out_rgba + (size_t)i * 4u,
+           lut + (size_t)values[i] * 4u, 4u);
+  }
+  return NOCTILIO_OK;
+}
+
+const char *noctilio_spectro_ramp_name(noctilio_spectro_ramp_t ramp) {
+  switch (ramp) {
+  case NOCTILIO_SPECTRO_RAMP_VIRIDIS: return "viridis";
+  case NOCTILIO_SPECTRO_RAMP_INFERNO: return "inferno";
+  default: return "unknown";
+  }
 }
 
 const char *noctilio_spectro_window_name(void) {

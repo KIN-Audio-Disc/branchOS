@@ -797,33 +797,23 @@ reaches this panel: the sampler still renders every run from the bound atlas,
 through `c_blit_a8`, exactly as before. The op is the same draw SAID, for a
 mirror, a browser or a KDP transport.
 
-**TWO OPCODES, TWO NAMED REFUSALS, AND THE PIXELS DO NOT MOVE.** The size field
-is `em_q8 >> 8` on both ops (the runs here are 9..26, so never 1), and the
-pinned executor refuses both BY NAME, counting the refusal and continuing the
-frame (`ops_exec.c`): 0x06 because its size is not 1 — "the 6x8 face and every
-streamed atlas have one size; scaled text has no engine verb" — and 0xC2 because
-its `engine` is null — "the engine has no rotated-text verb: c_text draws upright
-and this build does not rotate its glyph path, so a host-side consumer renders
-it". So the frame's pixels are byte-identical to the frame before the seam, which
-the gate proves by executing the segment into a copy of the canvas
-(`text-wire-execute`, one arm per opcode): `ops_skipped` grows by the runs of
-that opcode, `gfx_ops` and `touched_pixels` do not move. **A device that learns
-scaled or rotated text would start DRAWING these ops, and that is a deliberate
-re-baseline decided in that change** — never a quiet re-pin here. An em of 1 px
-is refused at the emitter for 0x06, because that is the one size this build's
-executor would paint; 0xC2 needs no such guard because no size of it draws.
+**ONE OP, REAL EM AND REAL ROTATION.** Wire v7 carries every run in one `text`
+(0xD0) row: `i16 x,y · u16 angle_bam16,em_q8 · u8 font,align,n ·
+i16 tracking_q8,word_q8 · u8 flags · blob utf8`. The old 0x06/0xC2 rows are
+retired numbers, not alternate emitters; `em_q8` is a true Q8 size (the
+whole-pixel legacy verbs scale once at the producer) and a quarter turn is now
+a drawn run, not a named refusal. The gate proves the field order and the
+bounded `n` directly (`text-wire-execute`, `test_text_wire.c`).
 
 **ROTATION IS NO LONGER A LOSS, AND THE ARENA IS THE ONLY ONE LEFT.** A rotated
-run used to be counted and dropped; it is now one 0xC2 op carrying the run's own
-BAM16 angle, so the tangential band lines and the polar labels are on the wire
-like everything else. `lk_sketch_text_stats` carries `ops` (both opcodes) and
-the one remaining `dropped`: a run that does not fit the 1,536 B sketch arena.
-The segment is ONE CRC'd frame, so it cannot be flushed mid-picture to make
-room, and the run is lost and counted — and the loss draws nothing, so it cannot
-move a pixel either. Two further refusals are counted in the same field and are
-unreachable with the layout as it stands (an em of 1 px, and a run the walk
-cannot pair with its code point); they are counted rather than silenced so a
-layout change that reaches either one is visible.
+run is the same 0xD0 op with a nonzero BAM16 angle, so the tangential band lines
+and the polar labels are on the wire like everything else.
+`lk_sketch_text_stats` carries `ops` and the one remaining `dropped`: a run that
+does not fit the sketch arena. The segment is ONE CRC'd frame, so it cannot be
+flushed mid-picture to make room, and the run is lost and counted — and the loss
+draws nothing, so it cannot move a pixel either. A run the walk cannot pair with
+its code point is counted in the same field rather than silenced, so a layout
+change that reaches it is visible.
 
 **THE FACE IS PER SEGMENT, NOT PER FRAME.** A segment inherits no state, so a
 page that flushes mid-frame — HOME does, before its medallion — opens a SECOND

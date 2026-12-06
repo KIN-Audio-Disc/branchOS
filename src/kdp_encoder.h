@@ -117,30 +117,26 @@ bool kdp_encode_gradient_linear(kdp_encoder_t *encoder, int16_t x0, int16_t y0, 
 bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y,
                                 uint16_t radius, const kdp_gradient_stop_t *stops, size_t count);
 
-/* The pin's one drawable text size (ops.json ops.text_run: "`size` keeps
- * `text`'s one drawable value 1; every other size is a counted, named skip").
- * Single source of truth for the ordinal both the producer
- * (display_service_text) and the conformance fixture builder put on the wire;
- * the encoder itself never maps pixels to it. */
+/* The p5-shaped text door keeps its old drawable-size argument so existing
+ * producers and the conformance builder do not have to change; v7 no longer
+ * puts a size on the wire. The encoder writes a true Q8 em (8 px) instead.
+ */
 #define KDP_TEXT_SIZE_DRAWABLE 1U
 
 /*
- * UTF-8 text run (KDP_OP_TEXT_RUN). `bytes` is a byte count, not a character
- * count, and is clamped to KDP_TEXT_MAX_BYTES. The caller is responsible for
- * not splitting a multi-byte sequence; a client renders whatever it is given
- * and substitutes U+FFFD for malformed input rather than rejecting the frame.
+ * UTF-8 text (KDP_OP_TEXT). `bytes` is a byte count, not a character count,
+ * and is clamped by KDP_TEXT_MAX_BYTES. The caller is responsible for not
+ * splitting a multi-byte sequence; a client renders whatever it is given and
+ * substitutes U+FFFD for malformed input rather than rejecting the frame.
  *
- * `size` is a wire ORDINAL, not a pixel height, and is forwarded verbatim: the
- * encoder does no pixel-to-ordinal mapping and never clamps (the wire is the
- * caller's bytes). A producer MUST pass KDP_TEXT_SIZE_DRAWABLE: the pin keeps
- * text's one drawable value 1, and a v4 peer counts any other ordinal as a
- * counted, named skip. Any pixels->ordinal mapping therefore lives at the
- * producer boundary (display_service.c), never here.
+ * `size` is a p5 ordinal kept only at this door: the v7 row carries no size
+ * or inline colour, so this function emits a fixed 8 px Q8 em and writes the
+ * caller's `colour` into a preceding STYLE record as style.fill. Face ink is
+ * therefore style.fill, a glyph band is style.text, and a shadow is state from
+ * TEXT_SHADOW (0xD5) — none of those is a text payload field.
  *
- * The producer supplies neither `align` nor `slot`, so the encoder writes the
- * only correct pair for a producer that never emits PALETTE_SET (0xC4):
- * align 0 (LEFT) and slot 0xFF (inline RGB565 from this op's colour). Angle is
- * 0 - the wire has a rotation field but this firmware never rotates text.
+ * The encoder writes angle 0, align 0 (LEFT) and no spacing/flags: this
+ * firmware never rotates or tracks text and never emits a text shadow.
  */
 bool kdp_encode_text_run(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t font_id,
                          uint8_t size, uint16_t colour, const char *utf8, size_t bytes);

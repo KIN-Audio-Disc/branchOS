@@ -773,7 +773,7 @@ typedef struct {
  * ring sector, 2 a wedge, 3 a swallowed medallion. seq wraps at 16 bits.
  * radius is the CORE'S observed tap radius in panel pixels, 0 for a SCROLL; AS
  * classifies the zone from it and the generated radii. The record is 14 B and
- * 2-aligned; sizeof(lk_core) is pinned to 4128 by gates. */
+ * 2-aligned; sizeof(lk_core) is pinned to 4200 by gates. */
 #define LK_NAV_HIT_NONE 0u
 #define LK_NAV_HIT_SECTOR 1u
 #define LK_NAV_HIT_WEDGE 2u

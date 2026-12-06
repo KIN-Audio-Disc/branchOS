@@ -2,20 +2,20 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: third_party/leafos/tools/sketch-api.json, the door surface of
- * leafos untagged at commit 2513e9e68142f214e31b5812b0a05712792f5462
+ * leafos v0.34.3 at commit b0a703c8eefb524ec97f487621e3031c8cdc5b58
  * (third_party/PINS.json), with every signature cross-checked against
  * third_party/leafos/as/sketch.generated.ts (what the guest
  * compiled against) and third_party/leafos/include/leafos/leafos_wasm.h
  * (the C function WAMR calls).
  *
- * 82 doors: 77 core imports (leafos's own lk_wasm_* wire doors,
+ * 77 doors: 72 core imports (leafos's own lk_wasm_* wire doors,
  * compiled into leafos_core) plus
  * 5 HOST HELPERS this device implements (src/creative_guest.c),
  * because a guest cannot read the core's memory: the two copy-out doors and
  * the three recorder doors a sketch calls to read the core's state and the
  * frame it just drew.
  *
- * abi 131154: the low half IS this count, so a door added or removed
+ * abi 458829: the low half IS this count, so a door added or removed
  * moves the handshake number in the same edit.
  *
  * ONE WRAPPER PER DOOR. WAMR's native ABI puts the exec_env pointer first
@@ -42,13 +42,13 @@
 #include "creative_guest.h"
 
 #define LEAFOS_DOOR_MODULE "leafos"
-#define LEAFOS_DOOR_COUNT 82U
-#define LEAFOS_REFUSED_COUNT 5U
+#define LEAFOS_DOOR_COUNT 77U
+#define LEAFOS_REFUSED_COUNT 9U
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_fill(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static int32_t wasm_door_lk_wasm_style(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8, uint32_t arg9, uint32_t arg10, uint32_t arg11, uint32_t arg12, uint32_t arg13, uint32_t arg14, uint32_t arg15, uint32_t arg16, uint32_t arg17) {
     (void)exec_env;
-    return lk_wasm_fill((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    return lk_wasm_style((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8, (int32_t)arg9, (int32_t)arg10, (int32_t)arg11, (int32_t)arg12, (int32_t)arg13, (int32_t)arg14, (int32_t)arg15, (int32_t)arg16, (int32_t)arg17);
 }
 
 /* leafos_wasm.h */
@@ -136,24 +136,6 @@ static int32_t wasm_door_lk_wasm_pop(wasm_exec_env_t exec_env) {
 }
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_no_fill(wasm_exec_env_t exec_env) {
-    (void)exec_env;
-    return lk_wasm_no_fill();
-}
-
-/* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_stroke(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4) {
-    (void)exec_env;
-    return lk_wasm_stroke((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4);
-}
-
-/* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_no_stroke(wasm_exec_env_t exec_env) {
-    (void)exec_env;
-    return lk_wasm_no_stroke();
-}
-
-/* leafos_wasm.h */
 static int32_t wasm_door_lk_wasm_ring(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
     (void)exec_env;
     return lk_wasm_ring((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
@@ -178,9 +160,9 @@ static int32_t wasm_door_lk_wasm_ellipse(wasm_exec_env_t exec_env, uint32_t arg0
 }
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_circle_d(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
+static int32_t wasm_door_lk_wasm_circle(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
     (void)exec_env;
-    return lk_wasm_circle_d((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
+    return lk_wasm_circle((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
 }
 
 /* leafos_wasm.h */
@@ -202,9 +184,9 @@ static int32_t wasm_door_lk_wasm_triangle(wasm_exec_env_t exec_env, uint32_t arg
 }
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_background(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static int32_t wasm_door_lk_wasm_clear(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_background((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    return lk_wasm_clear((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
 }
 
 /* leafos_wasm.h */
@@ -220,9 +202,9 @@ static int32_t wasm_door_lk_wasm_point(wasm_exec_env_t exec_env, uint32_t arg0, 
 }
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_rect_outline(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8) {
+static int32_t wasm_door_lk_wasm_rect_outline(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4) {
     (void)exec_env;
-    return lk_wasm_rect_outline((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8);
+    return lk_wasm_rect_outline((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4);
 }
 
 /* leafos_wasm.h */
@@ -232,27 +214,15 @@ static int32_t wasm_door_lk_wasm_coverage(wasm_exec_env_t exec_env, uint32_t arg
 }
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_text_p5(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7) {
+static int32_t wasm_door_lk_wasm_text_p5(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8, uint32_t arg9, uint32_t arg10, uint32_t arg11) {
     (void)exec_env;
-    return lk_wasm_text_p5((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7);
+    return lk_wasm_text_p5((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8, (int32_t)arg9, (int32_t)arg10, (int32_t)arg11);
 }
 
 /* leafos_wasm.h */
 static int32_t wasm_door_lk_wasm_font_face(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5) {
     (void)exec_env;
     return lk_wasm_font_face((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5);
-}
-
-/* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_text_run(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6) {
-    (void)exec_env;
-    return lk_wasm_text_run((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6);
-}
-
-/* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_text_run_angle(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7) {
-    (void)exec_env;
-    return lk_wasm_text_run_angle((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7);
 }
 
 /* leafos_wasm.h */
@@ -298,21 +268,9 @@ static int32_t wasm_door_lk_wasm_shape_end(wasm_exec_env_t exec_env, uint32_t ar
 }
 
 /* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_sprite(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8) {
+static int32_t wasm_door_lk_wasm_image(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8) {
     (void)exec_env;
-    return lk_wasm_sprite((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8);
-}
-
-/* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_image_scaled(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7) {
-    (void)exec_env;
-    return lk_wasm_image_scaled((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7);
-}
-
-/* leafos_wasm.h */
-static int32_t wasm_door_lk_wasm_blit(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5) {
-    (void)exec_env;
-    return lk_wasm_blit((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5);
+    return lk_wasm_image((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8);
 }
 
 /* leafos_wasm.h */
@@ -507,6 +465,18 @@ static int32_t wasm_door_lk_wasm_screen_req(wasm_exec_env_t exec_env, uint32_t a
     return lk_wasm_screen_req((int32_t)arg0);
 }
 
+/* leafos_wasm.h */
+static int32_t wasm_door_lk_wasm_text_shadow_set(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6) {
+    (void)exec_env;
+    return lk_wasm_text_shadow_set((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6);
+}
+
+/* leafos_wasm.h */
+static int32_t wasm_door_lk_wasm_text_shadow_get(wasm_exec_env_t exec_env, uint32_t arg0) {
+    (void)exec_env;
+    return lk_wasm_text_shadow_get((int32_t)arg0);
+}
+
 /* src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_begin(wasm_exec_env_t exec_env) {
     (void)exec_env;
@@ -548,7 +518,7 @@ static int32_t wasm_door_lk_wasm_state_read(wasm_exec_env_t exec_env, uint32_t a
  * EXPORT_WASM_API macro waives the same thing the other way round.
  */
 static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
-    {"lk_wasm_fill", (void *)(uintptr_t)wasm_door_lk_wasm_fill, "(iiii)i", NULL},
+    {"lk_wasm_style", (void *)(uintptr_t)wasm_door_lk_wasm_style, "(iiiiiiiiiiiiiiiiii)i", NULL},
     {"lk_wasm_box", (void *)(uintptr_t)wasm_door_lk_wasm_box, "(iiii)i", NULL},
     {"lk_wasm_sketch_flush", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_flush, "()i", NULL},
     {"lk_wasm_sketch_color", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_color, "(iiii)i", NULL},
@@ -563,26 +533,21 @@ static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
     {"lk_wasm_tint", (void *)(uintptr_t)wasm_door_lk_wasm_tint, "(iiii)i", NULL},
     {"lk_wasm_push", (void *)(uintptr_t)wasm_door_lk_wasm_push, "()i", NULL},
     {"lk_wasm_pop", (void *)(uintptr_t)wasm_door_lk_wasm_pop, "()i", NULL},
-    {"lk_wasm_no_fill", (void *)(uintptr_t)wasm_door_lk_wasm_no_fill, "()i", NULL},
-    {"lk_wasm_stroke", (void *)(uintptr_t)wasm_door_lk_wasm_stroke, "(iiiii)i", NULL},
-    {"lk_wasm_no_stroke", (void *)(uintptr_t)wasm_door_lk_wasm_no_stroke, "()i", NULL},
     {"lk_wasm_ring", (void *)(uintptr_t)wasm_door_lk_wasm_ring, "(iii)i", NULL},
     {"lk_wasm_arc", (void *)(uintptr_t)wasm_door_lk_wasm_arc, "(iiiii)i", NULL},
     {"lk_wasm_arc_p5", (void *)(uintptr_t)wasm_door_lk_wasm_arc_p5, "(iiiiii)i", NULL},
     {"lk_wasm_ellipse", (void *)(uintptr_t)wasm_door_lk_wasm_ellipse, "(iiii)i", NULL},
-    {"lk_wasm_circle_d", (void *)(uintptr_t)wasm_door_lk_wasm_circle_d, "(iii)i", NULL},
+    {"lk_wasm_circle", (void *)(uintptr_t)wasm_door_lk_wasm_circle, "(iii)i", NULL},
     {"lk_wasm_rect", (void *)(uintptr_t)wasm_door_lk_wasm_rect, "(iiiii)i", NULL},
     {"lk_wasm_line", (void *)(uintptr_t)wasm_door_lk_wasm_line, "(iiii)i", NULL},
     {"lk_wasm_triangle", (void *)(uintptr_t)wasm_door_lk_wasm_triangle, "(iiiiii)i", NULL},
-    {"lk_wasm_background", (void *)(uintptr_t)wasm_door_lk_wasm_background, "(iiii)i", NULL},
+    {"lk_wasm_clear", (void *)(uintptr_t)wasm_door_lk_wasm_clear, "(iiii)i", NULL},
     {"lk_wasm_line_rgba", (void *)(uintptr_t)wasm_door_lk_wasm_line_rgba, "(iiiiiiii)i", NULL},
     {"lk_wasm_point", (void *)(uintptr_t)wasm_door_lk_wasm_point, "(iiiiii)i", NULL},
-    {"lk_wasm_rect_outline", (void *)(uintptr_t)wasm_door_lk_wasm_rect_outline, "(iiiiiiiii)i", NULL},
+    {"lk_wasm_rect_outline", (void *)(uintptr_t)wasm_door_lk_wasm_rect_outline, "(iiiii)i", NULL},
     {"lk_wasm_coverage", (void *)(uintptr_t)wasm_door_lk_wasm_coverage, "(iiiiiiiiiiii)i", NULL},
-    {"lk_wasm_text_p5", (void *)(uintptr_t)wasm_door_lk_wasm_text_p5, "(iiiiiiii)i", NULL},
+    {"lk_wasm_text_p5", (void *)(uintptr_t)wasm_door_lk_wasm_text_p5, "(iiiiiiiiiiii)i", NULL},
     {"lk_wasm_font_face", (void *)(uintptr_t)wasm_door_lk_wasm_font_face, "(iiiiii)i", NULL},
-    {"lk_wasm_text_run", (void *)(uintptr_t)wasm_door_lk_wasm_text_run, "(iiiiiii)i", NULL},
-    {"lk_wasm_text_run_angle", (void *)(uintptr_t)wasm_door_lk_wasm_text_run_angle, "(iiiiiiii)i", NULL},
     {"lk_wasm_res_declare", (void *)(uintptr_t)wasm_door_lk_wasm_res_declare, "(iiiiiii)i", NULL},
     {"lk_wasm_res_chunk", (void *)(uintptr_t)wasm_door_lk_wasm_res_chunk, "(iiii)i", NULL},
     {"lk_wasm_res_commit", (void *)(uintptr_t)wasm_door_lk_wasm_res_commit, "(ii)i", NULL},
@@ -590,9 +555,7 @@ static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
     {"lk_wasm_shape_begin", (void *)(uintptr_t)wasm_door_lk_wasm_shape_begin, "()i", NULL},
     {"lk_wasm_shape_vertex", (void *)(uintptr_t)wasm_door_lk_wasm_shape_vertex, "(ii)i", NULL},
     {"lk_wasm_shape_end", (void *)(uintptr_t)wasm_door_lk_wasm_shape_end, "(i)i", NULL},
-    {"lk_wasm_sprite", (void *)(uintptr_t)wasm_door_lk_wasm_sprite, "(iiiiiiiii)i", NULL},
-    {"lk_wasm_image_scaled", (void *)(uintptr_t)wasm_door_lk_wasm_image_scaled, "(iiiiiiii)i", NULL},
-    {"lk_wasm_blit", (void *)(uintptr_t)wasm_door_lk_wasm_blit, "(iiiiii)i", NULL},
+    {"lk_wasm_image", (void *)(uintptr_t)wasm_door_lk_wasm_image, "(iiiiiiiii)i", NULL},
     {"lk_wasm_nav_event", (void *)(uintptr_t)wasm_door_lk_wasm_nav_event, "(i)i", NULL},
     {"lk_wasm_event", (void *)(uintptr_t)wasm_door_lk_wasm_event, "(iiii)", NULL},
     {"lk_wasm_liked_toggle", (void *)(uintptr_t)wasm_door_lk_wasm_liked_toggle, "(i)i", NULL},
@@ -625,6 +588,8 @@ static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
     {"lk_wasm_seek_take", (void *)(uintptr_t)wasm_door_lk_wasm_seek_take, "()i", NULL},
     {"lk_wasm_toggle_play", (void *)(uintptr_t)wasm_door_lk_wasm_toggle_play, "()i", NULL},
     {"lk_wasm_screen_req", (void *)(uintptr_t)wasm_door_lk_wasm_screen_req, "(i)i", NULL},
+    {"lk_wasm_text_shadow_set", (void *)(uintptr_t)wasm_door_lk_wasm_text_shadow_set, "(iiiiiii)i", NULL},
+    {"lk_wasm_text_shadow_get", (void *)(uintptr_t)wasm_door_lk_wasm_text_shadow_get, "(i)i", NULL},
     {"lk_wasm_sketch_begin", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_begin, "()i", NULL},
     {"lk_wasm_sketch_frame", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_frame, "(ii)i", NULL},
     {"lk_wasm_sketch_capture_open", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_capture_open, "()i", NULL},
@@ -645,6 +610,10 @@ static const char *const g_leafos_refused[LEAFOS_REFUSED_COUNT] = {
     "lk_wasm_atlas_bind",
     "lk_wasm_pack_bind",
     "lk_wasm_sketch_capture_set",
+    "lk_wasm_fill",
+    "lk_wasm_no_fill",
+    "lk_wasm_stroke",
+    "lk_wasm_no_stroke",
 };
 
 NativeSymbol *leafos_door_table(size_t *count) {
@@ -656,7 +625,7 @@ NativeSymbol *leafos_door_table(size_t *count) {
 
 const char *leafos_door_module(void) { return LEAFOS_DOOR_MODULE; }
 
-int32_t leafos_door_abi(void) { return 131154; }
+int32_t leafos_door_abi(void) { return 458829; }
 
 size_t leafos_refused_count(void) { return (size_t)LEAFOS_REFUSED_COUNT; }
 

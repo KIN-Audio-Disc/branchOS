@@ -12,8 +12,11 @@
  *
  * CLAIMS, one CASE line each:
  *   authority        load / play / tick come from noctilio, not a copy here
- *   conversion       ms -> s is a named integer division; -1 stays -1, never 0
+ *   conversion       the product seam converts ms <-> s; -1 stays -1, never 0
  *   media            a loaded key's duration and elapsed time reach lk_media_set
+ *   refusals         unresolved pair, unbound authority and UNKNOWN time write
+ *                    no media bytes and name the reason
+ *   toggle           PLAYING / PAUSED project one bit; IDLE / UNAVAILABLE refuse
  *   current-record   the SAME key is the core's current entry; the pack-backed
  *                    accessors refuse it without a catalog instead of guessing
  *   user-roundtrip   key + last position survive save -> fresh core -> load ->
@@ -23,6 +26,7 @@
  * lk_init, with a separate arena per live core (no second init/shutdown helper).
  * Host code: libc and printf are fine; this binary is never linked into wasm.
  */
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -122,6 +126,12 @@ int main(void) {
   CHECK(alb_duration_ms_to_s(DURATION_MS) == DURATION_S &&
             alb_position_ms_to_s(ELAPSED_MS) == ELAPSED_S,
         "conversion: 65000 ms / 4200 ms are 65 s / 4 s");
+  CHECK(lk_alb_s_to_ms(DURATION_S) == DURATION_MS &&
+            lk_alb_s_to_ms(ELAPSED_S) == (ELAPSED_MS / 1000) * 1000,
+        "conversion: whole seconds re-enter the authority as signed ms");
+  CHECK(lk_alb_s_to_ms(-1) == NOCTILIO_TRANSPORT_UNKNOWN_MS &&
+            lk_alb_ms_to_s((int64_t)INT_MAX * 1000 + 1000) == -1,
+        "conversion: -1 and an overflowing ms value stay UNKNOWN");
   {
     noctilio_transport_state_t unknown =
         noctilio_transport_load(noctilio_transport_init(), KEY, -7);
@@ -139,6 +149,60 @@ int main(void) {
         "media: the loaded authority projects through lk_media_set");
   check_media(a, "media");
   CHECK(lk_seek(a) == 16, "media: the derived seek follows the 4 s of 65 s");
+
+  case_name("refusals");
+  {
+    lk_alb_facts_t facts;
+    facts.status = NOCTILIO_TRANSPORT_PLAYING;
+    facts.has_track = 1u;
+    facts.release_id = KEY.release_id;
+    facts.track_no = KEY.track_no;
+    facts.position_ms = 0;
+    facts.duration_ms = DURATION_MS;
+    CHECK(lk_alb_bind(a, 0) == LK_ALB_ARG_REFUSED,
+          "refusals: a missing snapshot is ARG_REFUSED");
+    facts.has_track = 0u;
+    CHECK(lk_alb_bind(a, &facts) == LK_ALB_NO_AUTHORITY,
+          "refusals: no loaded track is NO_AUTHORITY");
+    facts.has_track = 1u;
+    facts.status = NOCTILIO_TRANSPORT_IDLE;
+    CHECK(lk_alb_bind(a, &facts) == LK_ALB_NO_AUTHORITY,
+          "refusals: IDLE is NO_AUTHORITY, not paused playback");
+    facts.status = NOCTILIO_TRANSPORT_UNAVAILABLE;
+    CHECK(lk_alb_bind(a, &facts) == LK_ALB_NO_AUTHORITY &&
+              strcmp(lk_alb_refusal_name(LK_ALB_NO_AUTHORITY), "NO_AUTHORITY") == 0,
+          "refusals: UNAVAILABLE names NO_AUTHORITY");
+    facts.status = NOCTILIO_TRANSPORT_PLAYING;
+    facts.release_id = 0u;
+    CHECK(lk_alb_bind(a, &facts) == LK_ALB_UNRESOLVED_PAIR,
+          "refusals: a zero release id is UNRESOLVED_PAIR");
+    facts.release_id = KEY.release_id;
+    facts.track_no = 0u;
+    CHECK(lk_alb_bind(a, &facts) == LK_ALB_UNRESOLVED_PAIR,
+          "refusals: a zero track number is UNRESOLVED_PAIR");
+    facts.track_no = KEY.track_no;
+    facts.position_ms = NOCTILIO_TRANSPORT_UNKNOWN_MS;
+    CHECK(lk_alb_bind(a, &facts) == LK_ALB_UNKNOWN_TIME &&
+              strcmp(lk_alb_refusal_name(LK_ALB_UNKNOWN_TIME), "UNKNOWN_TIME") == 0,
+          "refusals: an UNKNOWN position is UNKNOWN_TIME, never 0:00");
+    check_media(a, "refusals");
+  }
+
+  case_name("toggle");
+  if (lk_playing(a) != 0)
+    lk_pb_toggle(a);
+  CHECK(lk_alb_project_playing(a, NOCTILIO_TRANSPORT_PAUSED) == 0 &&
+            lk_playing(a) == 0,
+        "toggle: a PAUSED authority answer projects the paused bit");
+  CHECK(alb_project_status(a, NOCTILIO_TRANSPORT_PLAYING) == 1 &&
+            lk_playing(a) != 0,
+        "toggle: a PLAYING answer flips the core once through the product seam");
+  CHECK(lk_alb_project_playing(a, NOCTILIO_TRANSPORT_IDLE) == LK_ALB_NO_AUTHORITY &&
+            lk_playing(a) != 0,
+        "toggle: IDLE refuses without inventing a flip");
+  CHECK(lk_alb_project_playing(a, NOCTILIO_TRANSPORT_UNAVAILABLE) ==
+            LK_ALB_NO_AUTHORITY && lk_playing(a) != 0,
+        "toggle: UNAVAILABLE refuses without inventing a flip");
 
   case_name("current-record");
   CHECK(alb_set_current_key(a, state.track) == 1,
@@ -205,8 +269,8 @@ int main(void) {
                                   DURATION_MS);
   /* A resume restores the position; it does not silently start audio. Seeking
    * from LOADING lands in PAUSED by the authority's own rule. */
-  state = noctilio_transport_seek(state, recovered_pos * 1000);
-  CHECK(state.position_ms == recovered_pos * 1000 &&
+  state = noctilio_transport_seek(state, lk_alb_s_to_ms((int)recovered_pos));
+  CHECK(state.position_ms == lk_alb_s_to_ms((int)recovered_pos) &&
             noctilio_transport_status(&state) == NOCTILIO_TRANSPORT_PAUSED,
         "user-roundtrip: the authority resumes in PAUSED at the saved seconds");
   CHECK(alb_project_media(b, &state) == 1,

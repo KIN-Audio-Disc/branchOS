@@ -28,10 +28,10 @@ export class Colour {
   a: SketchColourChannel = 0;
 }
 
-@external("leafos", "lk_wasm_fill")
-declare function raw_fill(r: i32, g: i32, b: i32, a: i32): i32;
-export function fill(r: i32, g: i32, b: i32, a: i32): i32 {
-  return raw_fill(r, g, b, a);
+@external("leafos", "lk_wasm_style")
+declare function raw_style(mask: i32, fill_r: i32, fill_g: i32, fill_b: i32, fill_a: i32, stroke_r: i32, stroke_g: i32, stroke_b: i32, stroke_a: i32, text_r: i32, text_g: i32, text_b: i32, text_a: i32, stroke_weight: i32, text_stroke_weight: i32, cap: i32, join: i32, blend: i32): i32;
+export function style(mask: i32, fill_r: i32, fill_g: i32, fill_b: i32, fill_a: i32, stroke_r: i32, stroke_g: i32, stroke_b: i32, stroke_a: i32, text_r: i32, text_g: i32, text_b: i32, text_a: i32, stroke_weight: i32, text_stroke_weight: i32, cap: i32, join: i32, blend: i32): i32 {
+  return raw_style(mask, fill_r, fill_g, fill_b, fill_a, stroke_r, stroke_g, stroke_b, stroke_a, text_r, text_g, text_b, text_a, stroke_weight, text_stroke_weight, cap, join, blend);
 }
 
 @external("leafos", "lk_wasm_box")
@@ -122,24 +122,6 @@ export function pop(): i32 {
   return raw_pop();
 }
 
-@external("leafos", "lk_wasm_no_fill")
-declare function raw_noFill(): i32;
-export function noFill(): i32 {
-  return raw_noFill();
-}
-
-@external("leafos", "lk_wasm_stroke")
-declare function raw_stroke(r: i32, g: i32, b: i32, a: i32, weight: i32): i32;
-export function stroke(r: i32, g: i32, b: i32, a: i32, weight: i32): i32 {
-  return raw_stroke(r, g, b, a, weight);
-}
-
-@external("leafos", "lk_wasm_no_stroke")
-declare function raw_noStroke(): i32;
-export function noStroke(): i32 {
-  return raw_noStroke();
-}
-
 @external("leafos", "lk_wasm_ring")
 declare function raw_ring(cx: i32, cy: i32, r: i32): i32;
 export function ring(cx: i32, cy: i32, r: i32): i32 {
@@ -164,7 +146,7 @@ export function ellipseRaw(cx: i32, cy: i32, rx: i32, ry: i32): i32 {
   return raw_ellipseRaw(cx, cy, rx, ry);
 }
 
-@external("leafos", "lk_wasm_circle_d")
+@external("leafos", "lk_wasm_circle")
 declare function raw_circleD(cx: i32, cy: i32, d: i32): i32;
 export function circleD(cx: i32, cy: i32, d: i32): i32 {
   return raw_circleD(cx, cy, d);
@@ -188,7 +170,7 @@ export function triangle(x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32): 
   return raw_triangle(x0, y0, x1, y1, x2, y2);
 }
 
-@external("leafos", "lk_wasm_background")
+@external("leafos", "lk_wasm_clear")
 declare function raw_background(r: i32, g: i32, b: i32, a: i32): i32;
 export function background(r: i32, g: i32, b: i32, a: i32): i32 {
   return raw_background(r, g, b, a);
@@ -207,9 +189,9 @@ export function point(x: i32, y: i32, r: i32, g: i32, b: i32, a: i32): i32 {
 }
 
 @external("leafos", "lk_wasm_rect_outline")
-declare function raw_rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32, r: i32, g: i32, b: i32, a: i32): i32;
-export function rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32, r: i32, g: i32, b: i32, a: i32): i32 {
-  return raw_rectOutline(x, y, w, h, t, r, g, b, a);
+declare function raw_rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32): i32;
+export function rectOutline(x: i32, y: i32, w: i32, h: i32, t: i32): i32 {
+  return raw_rectOutline(x, y, w, h, t);
 }
 
 @external("leafos", "lk_wasm_coverage")
@@ -219,27 +201,15 @@ export function coverage(x: i32, y: i32, w: i32, h: i32, stride: i32, r: i32, g:
 }
 
 @external("leafos", "lk_wasm_text_p5")
-declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, size: i32, n: i32, angle: i32, colour: i32): i32;
-export function textP5(utf8: Uint8Array, x: i32, y: i32, size: i32, n: i32, angle: i32, colour: i32, from: i32=0): i32 {
-  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, size, n, angle, colour);
+declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32): i32;
+export function textP5(utf8: Uint8Array, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, from: i32=0): i32 {
+  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour);
 }
 
 @external("leafos", "lk_wasm_font_face")
 declare function raw_fontFace(ptr: i32, len: i32, font: i32, flags: i32, weight: i32, fallback: i32): i32;
 export function fontFace(font: i32, flags: i32, weight: i32, fallback: i32, name: Uint8Array, n: i32, from: i32=0): i32 {
   return raw_fontFace(<i32>name.dataStart + from, n, font, flags, weight, fallback);
-}
-
-@external("leafos", "lk_wasm_text_run")
-declare function raw_textRun(ptr: i32, len: i32, x: i32, y: i32, size: i32, font: i32, colour: i32): i32;
-export function textRun(x: i32, y: i32, font: i32, size: i32, colour: i32, utf8: Uint8Array, n: i32, from: i32=0): i32 {
-  return raw_textRun(<i32>utf8.dataStart + from, n, x, y, size, font, colour);
-}
-
-@external("leafos", "lk_wasm_text_run_angle")
-declare function raw_textRunAngle(ptr: i32, len: i32, x: i32, y: i32, size: i32, font: i32, colour: i32, angle: i32): i32;
-export function textRunAngle(x: i32, y: i32, font: i32, size: i32, colour: i32, angle: i32, utf8: Uint8Array, n: i32, from: i32=0): i32 {
-  return raw_textRunAngle(<i32>utf8.dataStart + from, n, x, y, size, font, colour, angle);
 }
 
 @external("leafos", "lk_wasm_res_declare")
@@ -284,22 +254,10 @@ export function shapeEnd(kind: i32): i32 {
   return raw_shapeEnd(kind);
 }
 
-@external("leafos", "lk_wasm_sprite")
-declare function raw_sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): i32;
-export function sprite(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): i32 {
-  return raw_sprite(res, x, y, w, h, angle, flags, dither, alpha);
-}
-
-@external("leafos", "lk_wasm_image_scaled")
-declare function raw_imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32): i32;
-export function imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, flags: i32, dither: i32, alpha: i32): i32 {
-  return raw_imageScaled(res, x, y, w, h, flags, dither, alpha);
-}
-
-@external("leafos", "lk_wasm_blit")
-declare function raw_blit(res: i32, x: i32, y: i32, w: i32, h: i32, alpha: i32): i32;
-export function blit(res: i32, x: i32, y: i32, w: i32, h: i32, alpha: i32): i32 {
-  return raw_blit(res, x, y, w, h, alpha);
+@external("leafos", "lk_wasm_image")
+declare function raw_imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): i32;
+export function imageScaled(res: i32, x: i32, y: i32, w: i32, h: i32, angle: i32, flags: i32, dither: i32, alpha: i32): i32 {
+  return raw_imageScaled(res, x, y, w, h, angle, flags, dither, alpha);
 }
 
 @external("leafos", "lk_wasm_nav_event")
@@ -492,6 +450,18 @@ export function togglePlay(): i32 {
 declare function raw_screenReq(id: i32): i32;
 export function screenReq(id: i32): i32 {
   return raw_screenReq(id);
+}
+
+@external("leafos", "lk_wasm_text_shadow_set")
+declare function raw_textShadowSet(enable: i32, angle_bam16: i32, distance_q8: i32, blur_q8: i32, grow_q8: i32, opacity: i32, colour: i32): i32;
+export function textShadowSet(enable: i32, angle_bam16: i32, distance_q8: i32, blur_q8: i32, grow_q8: i32, opacity: i32, colour: i32): i32 {
+  return raw_textShadowSet(enable, angle_bam16, distance_q8, blur_q8, grow_q8, opacity, colour);
+}
+
+@external("leafos", "lk_wasm_text_shadow_get")
+declare function raw_textShadowGet(field: i32): i32;
+export function textShadowGet(field: i32): i32 {
+  return raw_textShadowGet(field);
 }
 
 @external("leafos", "lk_wasm_sketch_begin")

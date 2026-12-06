@@ -85,6 +85,13 @@ set(banned
   printf fprintf sprintf snprintf vprintf puts putchar fwrite fopen
 )
 
+# The C runtime's byte-copy words are not a new dependency: `support.c` owns
+# their freestanding definitions for the wasm/-nostdlib build, and native libc
+# supplies the same four words when a compiler lowers an aggregate copy to
+# `llvm.memcpy` (Linux GCC emits a versioned `memcpy@GLIBC_*`, which is why this
+# set is matched on the BASE name). Heap/stdio/libm remain banned above.
+set(runtime_mem memcpy memmove memset memcmp)
+
 set(undef_names "")
 string(REPLACE "\n" ";" undef_lines "${undef_out}")
 foreach(line IN LISTS undef_lines)
@@ -95,6 +102,11 @@ endforeach()
 
 foreach(sym IN LISTS undef_names)
   string(REGEX REPLACE "^_+" "" bare "${sym}")
+  string(REGEX REPLACE "@.*$" "" bare "${bare}")
+  list(FIND runtime_mem "${bare}" runtime_mem_idx)
+  if(NOT runtime_mem_idx EQUAL -1)
+    continue()
+  endif()
   list(FIND banned "${bare}" banned_idx)
   if(NOT banned_idx EQUAL -1)
     message(SEND_ERROR

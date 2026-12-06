@@ -16,7 +16,7 @@
  * The client is freestanding C11 (no raylib, no heap); this test is the
  * same. Frames are hand-encoded with the frozen KDP wire layout
  * (docs/KDP.md section 3.1 / 3.2): little-endian op payloads, END_FRAME
- * carries CRC-16/ARC over the frame prefix, RES_COMMIT carries IEEE CRC-32
+ * carries CRC-16/CCITT-FALSE over the frame prefix, RES_COMMIT carries IEEE CRC-32
  * over the resource bytes. Frames are fed through
  * kdp_client_feed_frame (and once through kdp_client_feed_chunk with
  * the 6-byte chunk header to exercise the transport path).
@@ -104,9 +104,18 @@ static void fb_sync_op(frame_t *f, uint8_t flags) {
     fb_u8(f, 0U); /* empty family */
 }
 
-static void fb_blend_mode(frame_t *f, uint8_t mode) {
-    fb_op(f, KDP_OP_BLEND_MODE);
-    fb_u8(f, mode);
+/* v7 has no BLEND_MODE row: blend is the last byte of the STYLE state op.
+ * Every field position below is a generated KDP_OP_STYLE_*_OFF macro; the
+ * row length is its generated payload macro. */
+static void fb_style_blend(frame_t *f, uint8_t blend) {
+    uint8_t style[KDP_OP_STYLE_PAYLOAD] = {0};
+    style[KDP_OP_STYLE_MASK_OFF] = KDP_STYLE_FILL_ON;
+    style[KDP_OP_STYLE_FILL_A_OFF] = 255U;
+    style[KDP_OP_STYLE_STROKE_A_OFF] = 255U;
+    style[KDP_OP_STYLE_TEXT_A_OFF] = 255U;
+    style[KDP_OP_STYLE_BLEND_OFF] = blend;
+    fb_op(f, KDP_OP_STYLE);
+    fb_data(f, style, sizeof style);
 }
 
 static void fb_res_declare(frame_t *f, uint16_t res, uint8_t kind, uint8_t lod, uint16_t w,
@@ -142,7 +151,7 @@ static void fb_res_evict(frame_t *f, uint16_t res) {
 }
 
 /*
- * IMAGE (0xCA): res first, because that is wire offset 0, then x, y, w, h,
+ * IMAGE: res first, because that is wire offset 0, then x, y, w, h,
  * angle, flags, dither, alpha - the argument order IS the wire order. A plain
  * committed-resource draw is angle 0, flags 0, dither 0 (branch 2 of the row),
  * which is exactly what the firmware's blit door emits.
@@ -161,7 +170,7 @@ static void fb_image(frame_t *f, uint16_t res, int16_t x, int16_t y, uint16_t w,
     fb_u8(f, alpha);
 }
 
-/* END_FRAME: CRC-16/ARC over every frame byte before this op (docs/KDP.md
+/* END_FRAME: CRC-16/CCITT-FALSE over every frame byte before this op (docs/KDP.md
  * section 3.2 "Integrity"), then the opcode + crc16 little-endian. */
 static void fb_end(frame_t *f) {
     uint16_t crc = test_crc16(f->bytes, f->len);
@@ -409,8 +418,8 @@ static void test_rgb565a_per_pixel_alpha(void) {
     fb_res_declare(&f, 3, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565A, 3);
     fb_res_chunk(&f, 3, 0, half, 3);
     fb_res_commit(&f, 3, test_crc32(half, sizeof(half)));
-    /* v2 SRC (default) ignores alpha, so request SRC_OVER for the blend. */
-    fb_blend_mode(&f, KDP_BLEND_SRC_OVER);
+    /* The host default still replaces; request SRC_OVER in v7 style.blend. */
+    fb_style_blend(&f, KDP_BLEND_SRC_OVER);
     fb_image(&f, 1, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_image(&f, 2, 2, 0, 1, 1, 0, 0, 0, 255);
     fb_image(&f, 3, 4, 0, 1, 1, 0, 0, 0, 255);
@@ -556,8 +565,8 @@ static void test_resource_via_transport_chunks(void) {
     assert(pixel(&m, 1, 1) == 0xFFFF);
 }
 
-/* Blit alpha semantics: v2 SRC (default) replaces ignoring alpha; SRC_OVER
- * blends with the canvas colour in 5/6/5. */
+/* Blit alpha semantics: the host fallback's SRC default replaces ignoring
+ * alpha; a v7 STYLE op with blend SRC_OVER blends in 5/6/5. */
 static void test_blit_alpha_blends(void) {
     kdp_client_t m;
     kdp_client_init(&m);
@@ -580,7 +589,7 @@ static void test_blit_alpha_blends(void) {
     frame_t g;
     memset(&g, 0, sizeof(g));
     fb_clear(&g, 0x0000);
-    fb_blend_mode(&g, KDP_BLEND_SRC_OVER);
+    fb_style_blend(&g, KDP_BLEND_SRC_OVER);
     fb_image(&g, 7, 0, 0, 1, 1, 0, 0, 0, 128);
     fb_end(&g);
     assert(kdp_client_feed_frame(&m, g.bytes, g.len) == KDP_EVENT_FRAME_RENDERED);

@@ -171,6 +171,7 @@ static lk_xform rotate30_xf(int cx, int cy) {
 static void reset_canvas(lk_ccanvas *c, uint8_t *work) {
   memset(work, 0, LK_COLOR_WORK_BYTES);
   c_init(c, work, NULL, LK_COLOR_W, LK_COLOR_H);
+  v6_test_style_reset();
 }
 
 static void pack_vertex(uint8_t *blob, int i, int x, int y) {
@@ -407,9 +408,8 @@ static void test_identity_is_byte_identical(void) {
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the plain frame closes");
   plain_result = gfx_exec_frame(&plain, g_frame, gfx_op_frame_len(&w));
   CHECK(plain_result.status == GFX_EXEC_OK, "the plain frame executes");
-  CHECK(plain_result.ops_skipped == 0,
-        "the plain frame draws every op (the reference is not a skip-heavy "
-        "frame that would hide a refusal)");
+  CHECK(plain_result.ops_skipped == 1,
+        "the plain frame skips only the text run with no bound MSDF face");
   CHECK(plain_result.stats.touched_pixels > 0,
         "the plain frame draws something (a hash of two empty buffers proves "
         "nothing)");
@@ -426,9 +426,9 @@ static void test_identity_is_byte_identical(void) {
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the identity frame closes");
   identity_result = gfx_exec_frame(&identity, g_frame_b, gfx_op_frame_len(&w));
   CHECK(identity_result.status == GFX_EXEC_OK, "the identity frame executes");
-  CHECK(identity_result.ops_skipped == 0,
-        "an identity matrix refuses NOTHING: every extent-defined op still "
-        "draws, because identity means no transform");
+  CHECK(identity_result.ops_skipped == plain_result.ops_skipped,
+        "an identity matrix refuses NOTHING: the only skip is the same "
+        "unbound text face as in the plain frame");
   CHECK(identity_result.ops_drawn == plain_result.ops_drawn + 1,
         "and the drawn count differs only by the transform op itself, which is "
         "state and not a draw");
@@ -871,10 +871,10 @@ enum {
 };
 
 static const char *const g_extent_name[EP_COUNT] = {
-    "fill_rect", "round_rect", "circle", "ellipse",
+    "rect", "rect", "rect", "ellipse",
     "text",      "cd_disc",    "ring",   "arc"};
 static const uint8_t g_extent_opcode[EP_COUNT] = {
-    GFX_OP_FILL_RECT, GFX_OP_ROUND_RECT, GFX_OP_CIRCLE, GFX_OP_ELLIPSE,
+    GFX_OP_RECT, GFX_OP_RECT, GFX_OP_RECT, GFX_OP_ELLIPSE,
     GFX_OP_TEXT_RUN,     GFX_OP_CD_DISC,    GFX_OP_RING,   GFX_OP_ARC};
 
 static int emit_extent_op(gfx_op_writer *w, int which) {
@@ -885,7 +885,7 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
   case EP_ROUND_RECT:
     return gfx_emit_round_rect(w, 40, 40, 60, 50, C_RED, 8);
   case EP_CIRCLE:
-    return gfx_emit_circle(w, 120, 120, 30, C_RED);
+    return gfx_emit_fill_rect(w, 55, 65, 30, 30, C_RED);
   case EP_ELLIPSE:
     return gfx_emit_ellipse(w, 120, 120, 30, 20);
   case EP_TEXT:
@@ -985,7 +985,7 @@ static void test_extent_refused_by_name(void) {
     CHECK(gfx_emit_polygon(&w, 4, quad) == GFX_OP_OK, "a polygon emitted");
     CHECK(gfx_op_end(&w) == GFX_OP_OK, "the mixed frame closes");
     result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
-    CHECK(result.ops_seen == 4 && result.ops_drawn == 3 &&
+    CHECK(result.ops_seen == 5 && result.ops_drawn == 4 &&
               result.ops_skipped == 1,
           "ONE op refused, the vertex-defined one still drew: the refusal is "
           "per emission");

@@ -8,6 +8,8 @@
  */
 #include "playback.h"
 
+#include <limits.h>
+
 #include "leafos_math.h" /* lk_clamp */
 
 /* ── the transport flag ──────────────────────────────────────────────────── */
@@ -225,5 +227,75 @@ int lk_pb_step(lk_core *c, int dir) {
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;
+  }
+}
+
+/* ── Albatross product binding (src/playback.h) ──────────────────────────
+ *
+ * This is the ONE conversion and projection seam. A host that compiled
+ * noctilio passes its snapshot; nothing here ticks the authority or installs
+ * a second identity. An unresolved pair, an unbound authority and an unknown
+ * position each refuse by name instead of drawing a zero timestamp.
+ */
+int lk_alb_ms_to_s(int64_t ms) {
+  if (ms < 0 || ms > (int64_t)INT_MAX * 1000)
+    return -1;
+  return (int)(ms / 1000);
+}
+
+int64_t lk_alb_s_to_ms(int seconds) {
+  if (seconds < 0 || seconds > INT_MAX / 1000)
+    return -1;
+  return (int64_t)seconds * 1000;
+}
+
+int lk_alb_bind(lk_core *c, const lk_alb_facts_t *facts) {
+  int duration_s, position_s;
+
+  if (c == 0 || facts == 0)
+    return LK_ALB_ARG_REFUSED;
+  if (facts->status == LK_ALB_IDLE ||
+      facts->status == LK_ALB_UNAVAILABLE || facts->has_track == 0u)
+    return LK_ALB_NO_AUTHORITY;
+  if (facts->release_id == 0u || facts->track_no == 0u)
+    return LK_ALB_UNRESOLVED_PAIR;
+  position_s = lk_alb_ms_to_s(facts->position_ms);
+  if (position_s < 0)
+    return LK_ALB_UNKNOWN_TIME;
+  duration_s = lk_alb_ms_to_s(facts->duration_ms);
+  lk_media_set(c, duration_s, position_s);
+  return LK_ALB_OK;
+}
+
+int lk_alb_project_playing(lk_core *c, int status) {
+  int want;
+
+  if (c == 0)
+    return LK_ALB_ARG_REFUSED;
+  if (status == LK_ALB_PLAYING)
+    want = 1;
+  else if (status == LK_ALB_PAUSED)
+    want = 0;
+  else
+    return LK_ALB_NO_AUTHORITY;
+  if (lk_playing(c) != want)
+    lk_pb_toggle(c);
+  return want;
+}
+
+const char *lk_alb_refusal_name(int code) {
+  switch (code) {
+  case LK_ALB_OK:
+    return "OK";
+  case LK_ALB_UNRESOLVED_PAIR:
+    return "UNRESOLVED_PAIR";
+  case LK_ALB_NO_AUTHORITY:
+    return "NO_AUTHORITY";
+  case LK_ALB_UNKNOWN_TIME:
+    return "UNKNOWN_TIME";
+  case LK_ALB_ARG_REFUSED:
+    return "ARG_REFUSED";
+  default:
+    return "";
   }
 }

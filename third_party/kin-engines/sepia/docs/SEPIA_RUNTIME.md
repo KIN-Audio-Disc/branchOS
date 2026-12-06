@@ -15,7 +15,7 @@ Sepia owns:
 - slot lookup by `atlas_index` and refusal of an atlas that cannot address
   every cell the face names (or is smaller than one baked em);
 - the integer box/rotation/sample math, coverage row production, and the
-  glyph and one-tap shadow passes.
+  glyph, one-tap shadow and bounded text-outline band passes.
 
 Sepia takes caller-owned values only: an RGB888 atlas pointer, a row buffer, a
 panel extent, a Q16 BAM16 sine/cosine callback and a coverage-row sink. It does
@@ -38,6 +38,10 @@ const sepia_glyph_t *sepia_glyph_by_slot(const sepia_font_t *, uint16_t slot);
 int  sepia_draw_run(const sepia_ctx_t *, const sepia_font_t *, const sepia_run_t *,
                     const sepia_shadow_t *, uint8_t *row,
                     sepia_row_fn emit, void *user);
+int  sepia_draw_run_stroked(const sepia_ctx_t *, const sepia_font_t *,
+                            const sepia_run_t *, const sepia_shadow_t *,
+                            uint8_t stroke_weight_px, uint8_t *row,
+                            sepia_row_fn emit, void *user);
 ```
 
 `sepia_draw_run` returns `SEPIA_DREW_SHADOW`/`SEPIA_DREW_GLYPH` bits. It emits
@@ -46,6 +50,18 @@ shadow rows first (`SEPIA_PASS_SHADOW`), then glyph rows
 paint. `NULL` rgb is an unbind verb for validation; `NULL` face with a non-NULL
 image is valid raw sampling. Unknown slots, no-ink flags, a zero scale, a cell
 outside the atlas and a box outside the panel are refusals that emit nothing.
+
+`sepia_draw_run_stroked` adds ONE bounded band from the SAME field. The width
+is a TOTAL screen width in whole pixels, centred on d=0; `SEPIA_PASS_STROKE`
+rows precede the glyph so the fill covers the band's inner half, and the sink
+selects the separate text-stroke ink. It is the same bilinear/median sample,
+the same optical bias and the same Q16 row walk; only the distance-to-coverage
+rule changes: `dist_q8 = d * ramp_q8 / 128`, then
+`cov = clamp(128 + w*128 - |dist_q8|, 0, 255)`. Coverage is 128 at each
+requested edge, solid more than half a pixel inside it, and empty half a pixel
+outside — a one-pixel ramp on either side. Weight 0 is an exact identity
+(`sepia_draw_run` is that call), and a weight over `SEPIA_STROKE_WEIGHT_MAX` is
+a named refusal before any row: no clipped imitation of a wider stroke.
 
 ## Integer contract (unchanged from GLYPH_RUN §2.5)
 
@@ -69,10 +85,12 @@ outside the atlas and a box outside the panel are refusals that emit nothing.
 
 ## Proof
 
-`ctest --preset host-debug` runs nine rows: ABI layout (including a
+`ctest --preset host-debug` runs ten rows: ABI layout (including a
 fontbake-shaped generated header compiled beside the canonical types), glyph
 lookup refusal, atlas extent refusal, exact coverage for a synthetic face,
 quarter-turn rotation, Q8 sub-pixel phase, zero-field shadow equivalence,
-deterministic frame bytes with a pinned FNV-1a, and the link-level purity
-check. The consumer's own gate (`leafos/scripts/gate.sh --clean-first`) then
-proves those bytes still reach the same work buffer and wire ops.
+the bounded stroke band (derived from the atlas bytes, with the weight-0 and
+over-cap refusals), deterministic frame bytes with a pinned FNV-1a, and the
+link-level purity check. The consumer's own gate
+(`leafos/scripts/gate.sh --clean-first`) then proves those bytes still reach
+the same work buffer and wire ops.

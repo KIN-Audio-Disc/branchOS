@@ -1712,12 +1712,15 @@ static void check_pack_persists_nothing(void) {
   if (len == 0u)
     return;
 
-  CHECK(sizeof(lk_core) == 4128u,
-        "the mount lives in the arena tail: sizeof(lk_core) is 4128 after the "
+  CHECK(sizeof(lk_core) == 4304u,
+        "the mount lives in the arena tail: sizeof(lk_core) is 4304 after the "
         "2-byte nav_hit radius (+272 pen and 8-deep state stack at 0.7.0, "
         "+216 transform at 0.8.0: "
         "24 live + 8 scopes x 24, +40 pen_rgb888 at 0.9.0-2: lk_pen 8 -> 10 B "
-        "in nine copies)");
+        "in nine copies, +32 stroke_style at c068f08: cap/join/blend in the "
+        "pen and its eight snapshots, with alignment; +104 at wire v7: a "
+        "12-byte canvas shadow and eight 12-byte scope saves, less 4 B of "
+        "reclaimed padding)");
 
   /* TWO CORES, ONE INPUT LOG (AGENTS.md 2 D5). `a` runs the plain core, `b`
    * runs the same ticks with a catalog mounted. Everything the blob carries —
@@ -1883,7 +1886,7 @@ static void check_user_image_isolated(void) {
  * The guest (as/entry.ts abi()) and the core (lk_wasm_abi()) answer ONE
  * number from tools/sketch-api.json: the handshake version in the high half,
  * the door count in the low half. It is pinned HERE, beside sizeof(lk_core) ==
- * 4128 in check_pack_persists_nothing(), because both are claims the compiler
+ * 4304 in check_pack_persists_nothing(), because both are claims the compiler
  * cannot check: a layout change moves the struct a guest reads through, and a
  * door-table change moves the surface a guest calls, so either one must bump
  * this number in the same commit or this row is red.
@@ -1894,10 +1897,11 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 131154,
-        "the handshake is 0x20052 (version 2, 82 doors) — the nav_hit radius "
-        "moved the layout; a lk_core layout or door-table change bumps "
-        "tools/sketch-api.json abi, LK_WASM_ABI and as/entry.ts ABI together");
+  CHECK(lk_wasm_abi() == 458829,
+        "the handshake is 0x7004d (version 7, 77 doors: 72 imports + 5 host "
+        "helpers) — the v7 text/shadow doors moved the table; a lk_core "
+        "layout or door-table change bumps tools/sketch-api.json abi, "
+        "LK_WASM_ABI and as/entry.ts ABI together");
 }
 
 int main(int argc, char **argv) {

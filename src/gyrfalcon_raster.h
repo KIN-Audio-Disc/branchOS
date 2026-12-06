@@ -58,7 +58,7 @@ typedef struct {
     int32_t height;
 } gfx_framebuffer_t;
 
-/* Blend modes, matching KDP_OP_BLEND_MODE exactly (src/kdp_protocol.h). */
+/* Blend modes, matching the v7 STYLE.blend field exactly (src/kdp_protocol.h). */
 typedef enum {
     GFX_BLEND_SRC = 0,      /* replace, ignoring alpha (default) */
     GFX_BLEND_SRC_OVER = 1, /* alpha compositing over an opaque canvas */

@@ -350,25 +350,38 @@ typedef struct {
  * declared with the pen verbs below are the read side (the op executor uses
  * them today, which is why the pen has no private twin). */
 typedef struct {
-  uint8_t fill_r;         /* 8-bit ink; live when fill_on (DEFAULT ON) */
-  uint8_t fill_g;
-  uint8_t fill_b;
-  uint8_t stroke_r;       /* 8-bit ink; live when stroke_on (DEFAULT OFF) */
-  uint8_t stroke_g;
-  uint8_t stroke_b;
-  uint8_t fill_on;        /* 1 = the fill colour is live */
-  uint8_t stroke_on;      /* 1 = the stroke colour/weight are live */
-  uint8_t stroke_weight;  /* whole pixels; 0 draws nothing */
-  uint8_t stroke_cap;     /* LK_CAP_* from stroke_style; 0 = BUTT default */
-  uint8_t stroke_join;    /* LK_JOIN_* from stroke_style; 0 = MITER default */
-  uint8_t stroke_blend;   /* 0 = inherit canvas blend; otherwise the four
-                           * supported per-stroke LK_BLEND_* selectors */
-  uint8_t alpha;          /* 0..255, applied to BOTH fill and stroke
-                           * (DEFAULT 255 = opaque). Written by the wire's
-                           * pen_alpha op (80) / c_pen_set_alpha; read by
-                           * every pen-consuming draw through c_pen_alpha.
-                           * 0 is legal state: zero coverage, not a refusal. */
+  uint8_t mask;           /* LK_STYLE_* bits; bits 3..7 are reserved */
+  uint8_t fill_r, fill_g, fill_b, fill_a;
+  uint8_t stroke_r, stroke_g, stroke_b, stroke_a;
+  uint8_t text_r, text_g, text_b, text_a;
+  uint8_t stroke_weight;      /* whole pixels; 0 draws nothing */
+  uint8_t text_stroke_weight; /* glyph stroke band, in whole pixels */
+  uint8_t stroke_cap;         /* LK_CAP_* */
+  uint8_t stroke_join;        /* LK_JOIN_* */
 } lk_pen;
+
+/* The pinned 12-byte Sepia shadow record. It is canvas STATE (wire op
+ * text_shadow 0xD5), never a text payload field, and is saved by push/pop. */
+typedef struct {
+  uint8_t enable;
+  uint8_t colour;     /* 0 fill, 1 stroke, 2 text ink */
+  uint8_t opacity;
+  uint8_t reserved;   /* must be 0 */
+  uint16_t angle_bam16;
+  int16_t distance_q8;
+  uint16_t blur_q8;
+  int16_t grow_q8;
+} lk_text_shadow;
+
+_Static_assert(sizeof(lk_text_shadow) == 12U,
+               "the native shadow state is Sepia's pinned 12-byte ABI");
+
+/* v6 style mask. Bits 3..7 are RESERVED and a set reserved bit is refused
+ * all-or-nothing by c_pen_set_style_v6 before anything is written. */
+#define LK_STYLE_FILL_ON        0x01U
+#define LK_STYLE_STROKE_ON      0x02U
+#define LK_STYLE_TEXT_STROKE_ON 0x04U
+#define LK_STYLE_MASK_KNOWN     0x07U
 
 /* One state scope, saved verbatim by c_state_push and restored by
  * c_state_pop: the pen, the compositing mode, the clip rect in force and the
@@ -391,6 +404,7 @@ typedef struct {
  * hash rather than by reading the field back. */
 typedef struct {
   lk_pen pen;
+  lk_text_shadow shadow; /* wire 0xD5 state in force at push */
   int blend;        /* LK_BLEND_* in force at push */
   lk_xform xform;   /* the affine matrix in force at push (lk_xform,
                      * gyrfalcon.h); identity unless c_xform_set set one */
@@ -417,6 +431,7 @@ typedef struct {
   lk_rect clip[LK_COLOR_CLIP_MAX];
   int clip_depth; /* balanced push/pop count; may exceed LK_COLOR_CLIP_MAX
                    * (pushes past capacity store no rect — never overwrite) */
+  lk_text_shadow shadow; /* wire 0xD5; all-zero/off at c_init */
   lk_pen pen;     /* fill/stroke state every pen-driven draw reads; c_init
                    * starts at fill ON, stroke OFF (see lk_pen) */
   lk_xform xform; /* the affine matrix every VERTEX-defined draw maps its
@@ -433,6 +448,10 @@ typedef struct {
   int gfx_ops;        /* public draw calls this frame */
   int touched_pixels; /* work pixels composited this frame */
 } lk_ccanvas;
+
+int c_pen_set_text_shadow(lk_ccanvas *c, lk_text_shadow s);
+lk_text_shadow c_pen_text_shadow(const lk_ccanvas *c);
+
 
 /* Round-aperture predicate: 1 iff the pixel shows on the round V1 panel. */
 int lk_color_visible(int x, int y);
@@ -485,12 +504,11 @@ gfx_stats c_stats_get(const lk_ccanvas *c);
 int c_dirty_lines(const lk_ccanvas *c);
 void c_dirty_rect(const lk_ccanvas *c, lk_rect *out);
 /* Clip stack: a push intersects with the innermost rect (and the canvas box)
- * and stores the result; a pop drops one level. Balanced pushes always
- * restore the depth they started from, including past LK_COLOR_CLIP_MAX: an
- * over-deep push counts in `clip_depth` but stores nothing, so it can never
- * overwrite the innermost rect (draws at that depth keep the deepest stored
- * clip, which is looser than requested — never tighter). */
-void c_clip_push(lk_ccanvas *c, lk_rect r);
+ * and stores the result; a pop drops one level. A push at LK_COLOR_CLIP_MAX
+ * is REFUSED (returns 0) without moving depth or a stored rect: `clip_depth`
+ * is always a valid index into clip[], so a legal clip; push; clip cannot
+ * ratchet past the array across frames. */
+int c_clip_push(lk_ccanvas *c, lk_rect r);
 void c_clip_pop(lk_ccanvas *c);
 
 /* The `which` selector of the wire's pen_rgb888 op (83) and of
@@ -560,6 +578,14 @@ void c_pen_set_alpha(lk_ccanvas *c, int alpha);
  * mode is applied to stroke pixels only; fills keep the canvas blend.
  * Returns 1 on success, 0 on refusal (the executor names the refusal). */
 int c_pen_set_style(lk_ccanvas *c, int cap, int join, int blend);
+int c_pen_set_style_v6(lk_ccanvas *c,
+                       uint8_t mask, uint8_t fill_r, uint8_t fill_g,
+                       uint8_t fill_b, uint8_t fill_a, uint8_t stroke_r,
+                       uint8_t stroke_g, uint8_t stroke_b, uint8_t stroke_a,
+                       uint8_t text_r, uint8_t text_g, uint8_t text_b,
+                       uint8_t text_a, uint8_t stroke_weight,
+                       uint8_t text_stroke_weight, uint8_t cap, uint8_t join,
+                       uint8_t blend);
 int lk_stroke_blend_supported(int blend);
 int c_pen_stroke_cap(const lk_ccanvas *c);
 int c_pen_stroke_join(const lk_ccanvas *c);
@@ -593,6 +619,15 @@ lk_rgba c_pen_stroke_rgba(const lk_ccanvas *c);
  * 565 quantisation this whole mechanism exists to remove. */
 uint16_t c_pen_fill_colour(const lk_ccanvas *c);
 uint16_t c_pen_stroke_colour(const lk_ccanvas *c);
+
+/* v6 style read side. The mask gates every ink-consuming draw; the alpha is
+ * already in each RGBA triple, so there is no shared pen alpha to apply and
+ * no per-stroke blend: c->blend is the one compositing authority. */
+uint8_t c_pen_mask(const lk_ccanvas *c);
+int c_pen_text_stroke_enabled(const lk_ccanvas *c);
+int c_pen_text_stroke_weight(const lk_ccanvas *c);
+lk_rgba c_pen_text_rgba(const lk_ccanvas *c);
+lk_rgba c_pen_text_stroke_rgba(const lk_ccanvas *c);
 /* 0..255, DEFAULT 255. The read side of c_pen_set_alpha; every pen-consuming
  * draw (ring, arc, ellipse, polygon, curve, pen_rect, pen_disc) takes its
  * coverage from here, through src/ops_exec.c's one pen_paint helper, so a draw
@@ -1085,6 +1120,57 @@ void c_ring(lk_ccanvas *c, int cx, int cy, int r, int t, lk_cpaint p);
 void c_arc(lk_ccanvas *c, int cx, int cy, int r, int t, int ang0_bam,
            int ang1_bam, lk_cpaint p);
 
+/* ---- The v6 native shape path -----------------------------------------
+ *
+ * p5 semantics are native: ONE wire row becomes ONE call below, and the
+ * engine — not the producer — decides which ink paints which pixel from this
+ * style record. FILL and STROKE are independent; stroke owns any overlap and
+ * fill coverage is cleared there. Fill and stroke coverage are formed in one
+ * bounded per-row pass and composited by one `c_plot` per accepted pixel,
+ * with ONE `c_op_begin` and one touched-pixels increment per op. There is no
+ * dual pass and no accumulated coverage. `weight` is the style's whole-pixel
+ * stroke weight; cap/join break stroke-band corner ties (MITER keeps them,
+ * BEVEL drops them), and the canvas' one blend governs every composite.
+ *
+ * The geometry lattice is the existing verb's: rect radius uses c_round_rect's
+ * disc predicate, ellipse uses c_ellipse's scaled predicate, and triangle /
+ * polygon / curve use prims_tri.c's top-left rule and non-zero winding. The
+ * old paint-only verbs remain the reference a fill-only shape is compared to.
+ */
+typedef struct {
+  lk_cpaint fill;
+  lk_cpaint stroke;
+  int fill_on;            /* style mask bit 0 */
+  int stroke_on;          /* style mask bit 1 */
+  int weight;             /* stroke_weight; <= 0 means no stroke band */
+  int cap;                /* LK_CAP_* */
+  int join;               /* LK_JOIN_* */
+} lk_shape_style;
+
+/* Native thick line: ONE bounded distance-to-segment coverage raster with
+ * BUTT/ROUND/SQUARE caps from st.cap, weight 1..32 from st.weight and one
+ * c_plot per accepted pixel. There is no parallel Bresenham run; c_line
+ * remains the original one-pixel verb for callers that name it. */
+void c_shape_line(lk_ccanvas *c, int x0, int y0, int x1, int y1,
+                  lk_shape_style st);
+
+void c_shape_rect(lk_ccanvas *c, int x, int y, int w, int h, int radius,
+                  lk_shape_style st);
+void c_shape_ellipse(lk_ccanvas *c, int cx, int cy, int rx, int ry,
+                     lk_shape_style st);
+void c_shape_triangle(lk_ccanvas *c, int x0, int y0, int x1, int y1,
+                      int x2, int y2, lk_shape_style st);
+void c_shape_polygon(lk_ccanvas *c, const int16_t *xy, int count,
+                     lk_shape_style st);
+/* Tessellate through c_curve_tessellate, then call c_shape_polygon: no second
+ * rasteriser. Refusals are returned for the executor to COUNT and NAME. */
+c_curve_result c_shape_curve(lk_ccanvas *c, int kind, const int16_t *pts,
+                             int count, int tol, int closed,
+                             lk_shape_style st);
+/* p5 `point` is STROKE ink: weight 1 is one c_point sample, weight > 1 is the
+ * ellipse stroke band of that radius. Fill-only is never a substitute. */
+void c_shape_point(lk_ccanvas *c, int x, int y, lk_shape_style st);
+
 /* Raw pixel access. `c_point` is one sample through `c_plot` — clip, round
  * aperture, the canvas' blend mode and dirty-line tracking all apply, alpha 0
  * is a no-op (except in COPY, which replaces at any alpha). `c_get` reads the
@@ -1117,6 +1203,33 @@ void c_cd_perturb_set(int on);
  * is nonzero every unset cell pixel composites `bg`, else it is skipped. */
 void c_text(lk_ccanvas *c, int x, int y, lk_font_id f, const char *s,
             lk_rgba fg, lk_rgba bg, int opaque);
+
+/* Wire v7 text: the ONE MSDF run verb. `em_q8` is Sepia's Q8 size authority
+ * (not a fixed size), `angle_bam16` rotates in y-down BAM16 about the aligned
+ * anchor (x, y), and `align` is 0 left / 1 centre / 2 right. `band_on`
+ * independently enables the glyph-stroke pass in `band`; with the face bit
+ * off and band_on set, only the band draws. One bounded coverage code per
+ * glyph cell (0 none, 1 face, 2 band; stroke wins) reaches one c_plot per
+ * accepted pixel. `n` is 1..232 and `text` is NOT NUL-terminated. */
+/* `face_view` is the opaque gfx_msdf_face_view from the engine's private
+ * header: a face bound from the wire, never a host-side replay or a second
+ * bitmap. `shadow` is the pinned 12-byte Sepia shadow record. */
+void c_text_msdf(lk_ccanvas *c, const void *face_view, int x, int y,
+                 uint16_t angle_bam16, uint16_t em_q8, int align,
+                 const char *text, int n, int tracking_q8, int word_q8,
+                 int flags, lk_rgba face, lk_rgba band, lk_rgba shadow_ink,
+                 int face_on, int band_on, int band_weight);
+
+/* Native gradients (wire 0x09/0x0A). `stops` is count little-endian records
+ * of (u8 pos, u16 RGB565 colour); the executor has already validated the
+ * stop list and the degenerate axis. Both verbs interpolate integer RGB from
+ * the bracketed stops and write each accepted pixel through c_plot with
+ * `ink`'s alpha and the canvas blend: no host-side rasteriser, no second
+ * composite path. */
+void c_gradient_linear(lk_ccanvas *c, int x0, int y0, int x1, int y1,
+                       uint8_t count, const uint8_t *stops, lk_cpaint ink);
+void c_gradient_radial(lk_ccanvas *c, int cx, int cy, int r,
+                       uint8_t count, const uint8_t *stops, lk_cpaint ink);
 /* Paletted blit through a TEXEL paint: `bits` packs `bpp` bit planes
  * MSB-first, source stride = (w*bpp + 7)/8; index `trans_idx` is skipped
  * when the paint's `trans_on` is set, every other index composites

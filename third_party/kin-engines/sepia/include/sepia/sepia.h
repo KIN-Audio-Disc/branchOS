@@ -2,8 +2,9 @@
  *
  * Sepia turns a positioned glyph run plus an RGB MSDF atlas into 8-bit
  * coverage rows. It owns the metric ABI (sepia_metrics.h), slot lookup, atlas
- * validation, the Q16/Q8 box/rotation/sample math, both sampling passes (glyph
- * and drop shadow) and row production. It knows NOTHING about a palette, a
+ * validation, the Q16/Q8 box/rotation/sample math, the three sampling passes
+ * (glyph, drop shadow and outline band) and row production. It knows NOTHING
+ * about a palette, a
  * canvas, a panel driver, file I/O, allocation, floats or libm: the consumer
  * supplies the atlas pointer, a row buffer, a BAM16 trig callback and a row
  * sink, and remains the owner of every byte outside those rows.
@@ -81,13 +82,24 @@ _Static_assert(offsetof(sepia_shadow_t, grow_q8) == 10, "shadow: grow");
 #define SEPIA_UPM_MAX 65536
 
 /* Pass identifiers handed to the row sink. Shadow rows are emitted FIRST so
- * a glyph composites over its halo in call order. */
+ * a glyph composites over its halo; stroke rows follow in call order so the
+ * glyph covers the band's inner half. These are sink selectors, not wire ids. */
 #define SEPIA_PASS_SHADOW 0
 #define SEPIA_PASS_GLYPH 1
+#define SEPIA_PASS_STROKE 2
 
 /* Draw-result bits: a zero result means the run covered no pixel. */
 #define SEPIA_DREW_SHADOW 0x1u
 #define SEPIA_DREW_GLYPH 0x2u
+#define SEPIA_DREW_STROKE 0x4u
+
+/* The stroke is one bounded per-row band in the SAME field: total SCREEN
+ * width `weight_px`, centred on d=0, span [-w/2,+w/2] with a one-pixel
+ * coverage ramp at each edge. Beyond this cap the sampler REFUSES (returns 0,
+ * emits nothing) rather than fake a wide stroke with a clipped band: the
+ * destination box slack and the caller's row buffer are bounded by construction.
+ * weight 0 is the exact no-pass identity. */
+#define SEPIA_STROKE_WEIGHT_MAX 16u
 
 /* Q16.16 BAM16 sine/cosine, supplied by the consumer's one trig authority.
  * Angle 0 never reaches the callback: Sepia applies the exact identity.
@@ -119,11 +131,31 @@ int sepia_atlas_validate(const sepia_font_t *face, const uint8_t *rgb, int w,
 const sepia_glyph_t *sepia_glyph_by_slot(const sepia_font_t *face,
                                           uint16_t atlas_index);
 
+/* The one codepoint lookup for native consumers: a linear scan of the face's
+ * glyph table by Unicode scalar. A miss is "unmapped", not a substitute: the
+ * caller drops the scalar instead of inventing '?' from a different face. */
+const sepia_glyph_t *sepia_glyph_by_codepoint(const sepia_font_t *face,
+                                               uint32_t codepoint);
+
 /* Rasterise ONE run, shadow pass first then glyph pass. Returns the
  * SEPIA_DREW_* bits. `row` must hold at least ctx->row_bytes bytes; `emit`
  * must be non-NULL. No allocation, no retained state. */
 int sepia_draw_run(const sepia_ctx_t *ctx, const sepia_font_t *face,
                    const sepia_run_t *run, const sepia_shadow_t *shadow,
                    uint8_t *row, sepia_row_fn emit, void *user);
+
+/* The same run with an outline band sampled from the same signed field. The
+ * shadow pass (if armed) is first, the stroke pass second and the glyph last;
+ * the sink selects paint by pass id. `stroke_weight_px` is TOTAL screen width
+ * in whole pixels (0 = no pass, > SEPIA_STROKE_WEIGHT_MAX = named refusal,
+ * no bytes). Optical bias, bilinear/median sampling, Q16 rows and clipping are
+ * the fill path's, bit for bit; only the distance-to-coverage rule differs.
+ * `sepia_draw_run` is exactly this entry with weight 0, so an unstroked
+ * consumer's bytes cannot move. */
+int sepia_draw_run_stroked(const sepia_ctx_t *ctx, const sepia_font_t *face,
+                           const sepia_run_t *run,
+                           const sepia_shadow_t *shadow,
+                           uint8_t stroke_weight_px, uint8_t *row,
+                           sepia_row_fn emit, void *user);
 
 #endif /* SEPIA_H */

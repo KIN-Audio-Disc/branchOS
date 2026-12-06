@@ -3,7 +3,7 @@ add_executable(sepia-runtime-tests test_sepia_runtime.c)
 target_link_libraries(sepia-runtime-tests PRIVATE sepia)
 
 foreach(gate abi glyph-lookup atlas-extent exact-coverage rotation subpixel
-             shadow-zero frame-bytes)
+             shadow-zero stroke-band frame-bytes)
   add_test(NAME sepia-${gate} COMMAND sepia-runtime-tests --gate ${gate})
 endforeach()
 

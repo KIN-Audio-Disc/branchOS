@@ -1,156 +1,81 @@
-/* test_stroke_style.c — gate `stroke-style-state` (wire op 0xCE).
+/* test_stroke_style.c — gate `stroke-style-state`, restated for wire v6.
  *
- * Claims proved here: the fixed payload is validated as one op (no partial
- * style); the default blend INHERITS the canvas mode and costs no pixels; the
- * four approved per-stroke blends change stroke pixels only, leaving fills and
- * the canvas blend untouched; push/pop restores the style; a bad selector is
- * refused by name. Open-path caps/joins are pen STATE here, not a pixel claim:
- * the only stroked primitives are the closed ring and arc.
+ * v6 has no per-stroke blend and no separate stroke_style op. cap, join,
+ * weight and the ONE blend live in the style record; this gate proves they
+ * reach the stroke verb and that a scoped style restores all of them.
  */
 #include <string.h>
-
 #include "gate.h"
 #include "gyrfalcon_ops.h"
+#undef gfx_emit_fill
+#undef gfx_emit_stroke
+#undef gfx_emit_no_stroke
+#undef gfx_emit_stroke_style
+#undef gfx_emit_blend_mode
 
-#define FRAME_CAP 1024U
+#define CAP 4096U
+static uint8_t frame[CAP], work[LK_COLOR_WORK_BYTES];
 
-static uint8_t g_work_a[LK_COLOR_WORK_BYTES];
-static uint8_t g_work_b[LK_COLOR_WORK_BYTES];
-static uint8_t g_frame[FRAME_CAP];
-static uint8_t g_frame_b[FRAME_CAP];
-
-static size_t make_frame(uint8_t *frame, int with_style, int blend, int with_fill) {
-  gfx_op_writer writer;
-  size_t len;
-
-  gfx_op_begin(&writer, frame, FRAME_CAP, 0U);
-  gfx_emit_clear(&writer, 0x8410U);
-  if (with_fill) {
-    gfx_emit_fill(&writer, 0x07E0U);
-    gfx_emit_fill_rect(&writer, 104, 104, 12, 12, 0x07E0U);
-  }
-  gfx_emit_stroke(&writer, 0xF800U, 3U);
-  if (with_style) {
-    gfx_emit_stroke_style(&writer, (uint8_t)LK_CAP_ROUND, (uint8_t)LK_JOIN_BEVEL,
-                          (uint8_t)blend);
-  }
-  gfx_emit_ring(&writer, 120, 120, 12U);
-  gfx_op_end(&writer);
-  len = gfx_op_frame_len(&writer);
-  return len;
+static size_t close_frame(gfx_op_writer *w) {
+  CHECK(gfx_op_end(w) == GFX_OP_OK, "frame closes");
+  return gfx_op_frame_len(w);
 }
 
-static gfx_exec_result run_frame(const uint8_t *frame, size_t len, uint8_t *work) {
+static void test_style_and_scope(void) {
   lk_ccanvas c;
-  memset(work, 0, LK_COLOR_WORK_BYTES);
+  gfx_op_writer w;
+  gfx_exec_result r;
+
+  memset(work, 0, sizeof(work));
   c_init(&c, work, NULL, LK_COLOR_W, LK_COLOR_H);
-  return gfx_exec_frame(&c, frame, len);
-}
-
-static void test_default_is_a_byte_noop(void) {
-  size_t plain = make_frame(g_frame, 0, 0, 1);
-  size_t inherited = make_frame(g_frame_b, 1, 0, 1);
-
-  gfx_exec_result a = run_frame(g_frame, plain, g_work_a);
-  gfx_exec_result b = run_frame(g_frame_b, inherited, g_work_b);
-  CHECK(a.status == GFX_EXEC_OK && b.status == GFX_EXEC_OK,
-        "both frames execute");
-  CHECK(b.ops_drawn == a.ops_drawn + 1,
-        "stroke_style(0) is a drawn state op, not a skipped one");
-  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
-        "stroke_style(0,0,0) changes no stroke or fill pixel");
-}
-
-static void test_four_blends_change_stroke_not_fill(void) {
-  static const int modes[] = {LK_BLEND_SRC_OVER, LK_BLEND_LIGHTER,
-                              LK_BLEND_MULTIPLY, LK_BLEND_SCREEN};
-  size_t i;
-
-  for (i = 0U; i < sizeof(modes) / sizeof(modes[0]); ++i) {
-    size_t plain = make_frame(g_frame, 0, 0, 0);
-    size_t styled = make_frame(g_frame_b, 1, modes[i], 0);
-    gfx_exec_result a = run_frame(g_frame, plain, g_work_a);
-    gfx_exec_result b = run_frame(g_frame_b, styled, g_work_b);
-    CHECK(a.status == GFX_EXEC_OK && b.status == GFX_EXEC_OK,
-          "the approved blend executes");
-    if (modes[i] == LK_BLEND_SRC_OVER) {
-      CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
-            "an explicit SRC_OVER stroke is the canvas default");
-    } else {
-      CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) != 0,
-            "an approved non-default per-stroke blend changes ring pixels");
-    }
-  }
-
-  /* Fills keep the canvas mode: a frame with only a fill is identical with
-   * and without the stroke_style op. */
-  {
-    gfx_op_writer writer;
-    size_t with_style;
-    size_t without_style;
-    gfx_op_begin(&writer, g_frame, FRAME_CAP, 0U);
-    gfx_emit_clear(&writer, 0x8410U);
-    gfx_emit_fill(&writer, 0x07E0U);
-    gfx_emit_fill_rect(&writer, 104, 104, 12, 12, 0x07E0U);
-    gfx_op_end(&writer);
-    without_style = gfx_op_frame_len(&writer);
-
-    gfx_op_begin(&writer, g_frame_b, FRAME_CAP, 0U);
-    gfx_emit_clear(&writer, 0x8410U);
-    gfx_emit_stroke_style(&writer, 0U, 0U, (uint8_t)LK_BLEND_MULTIPLY);
-    gfx_emit_fill(&writer, 0x07E0U);
-    gfx_emit_fill_rect(&writer, 104, 104, 12, 12, 0x07E0U);
-    gfx_op_end(&writer);
-    with_style = gfx_op_frame_len(&writer);
-
-    run_frame(g_frame, without_style, g_work_a);
-    run_frame(g_frame_b, with_style, g_work_b);
-    CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
-          "a per-stroke blend never changes a fill pixel");
-  }
-}
-
-static void test_refusal_and_scope(void) {
-  lk_ccanvas c;
-  uint8_t frame[FRAME_CAP];
-  gfx_op_writer writer;
-  gfx_exec_result result;
-
-  memset(g_work_a, 0, sizeof(g_work_a));
-  c_init(&c, g_work_a, NULL, LK_COLOR_W, LK_COLOR_H);
-  gfx_op_begin(&writer, frame, FRAME_CAP, 0U);
-  gfx_emit_stroke_style(&writer, 9U, 0U, 0U); /* cap out of range */
-  gfx_op_end(&writer);
-  result = gfx_exec_frame(&c, frame, gfx_op_frame_len(&writer));
-  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 1,
-        "a bad cap is one named skip, not a partial style");
-  CHECK(result.first_skipped_opcode == GFX_OP_STROKE_STYLE &&
-        result.first_skipped_reason != NULL,
-        "the refusal names stroke_style");
-  CHECK(c_pen_stroke_cap(&c) == LK_CAP_BUTT,
-        "a refused cap leaves the pen's cap at its default");
-
-  gfx_op_begin(&writer, frame, FRAME_CAP, 0U);
-  gfx_emit_stroke_style(&writer, 0U, 0U, 0U);
-  gfx_emit_stroke_style(&writer, (uint8_t)LK_CAP_SQUARE, (uint8_t)LK_JOIN_ROUND,
-                        (uint8_t)LK_BLEND_SCREEN);
-  gfx_emit_push(&writer);
-  gfx_emit_stroke_style(&writer, (uint8_t)LK_CAP_BUTT, (uint8_t)LK_JOIN_MITER,
-                        (uint8_t)LK_BLEND_SRC_OVER);
-  gfx_emit_pop(&writer);
-  gfx_op_end(&writer);
-  result = gfx_exec_frame(&c, frame, gfx_op_frame_len(&writer));
-  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 0,
-        "valid style ops and a scope execute");
+  CHECK(gfx_op_begin(&w, frame, CAP, 61U) == GFX_OP_OK, "frame opens");
+  CHECK(gfx_emit_style(&w, 0x02U, 0, 0, 0, 255, 200, 10, 20, 255, 0, 0, 0,
+                       255, 4, 0, (uint8_t)LK_CAP_SQUARE,
+                       (uint8_t)LK_JOIN_ROUND,
+                       (uint8_t)LK_BLEND_SCREEN) == GFX_OP_OK,
+        "stroke style, weight 4, cap SQUARE, join ROUND, blend SCREEN");
+  CHECK(gfx_emit_push(&w) == GFX_OP_OK, "scope opens");
+  CHECK(gfx_emit_style(&w, 0x02U, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
+                       1, 0, 0, 0, 1) == GFX_OP_OK, "inner style");
+  CHECK(gfx_emit_pop(&w) == GFX_OP_OK, "scope closes");
+  CHECK(gfx_emit_ring(&w, 120, 120, 50) == GFX_OP_OK, "stroke draw emitted");
+  r = gfx_exec_frame(&c, frame, close_frame(&w));
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0 && r.stats.touched_pixels > 0,
+        "the scoped stroke draws");
   CHECK(c_pen_stroke_cap(&c) == LK_CAP_SQUARE &&
-        c_pen_stroke_join(&c) == LK_JOIN_ROUND &&
-        c_pen_stroke_blend(&c) == LK_BLEND_SCREEN,
-        "push/pop restores the whole stroke style");
+            c_pen_stroke_join(&c) == LK_JOIN_ROUND &&
+            c_pen_stroke_weight(&c) == 4 && c.blend == LK_BLEND_SCREEN,
+        "pop restored the whole style, including the one blend");
+}
+
+static void test_reserved_blends(void) {
+  lk_ccanvas c;
+  gfx_op_writer w;
+  gfx_exec_result r;
+  size_t i;
+  static const uint8_t bad[] = {LK_BLEND_SRC, LK_BLEND_SRC_IN, 255U};
+
+  for (i = 0U; i < sizeof(bad); ++i) {
+    memset(work, 0, sizeof(work));
+    c_init(&c, work, NULL, LK_COLOR_W, LK_COLOR_H);
+    CHECK(gfx_op_begin(&w, frame, CAP, (uint8_t)(70U + i)) == GFX_OP_OK,
+          "frame opens");
+    CHECK(gfx_emit_style(&w, 0x02U, 0, 0, 0, 255, 1, 2, 3, 255, 0, 0, 0,
+                         255, 1, 0, 0, 0, bad[i]) == GFX_OP_OK,
+          "the invalid blend is encodable");
+    r = gfx_exec_frame(&c, frame, close_frame(&w));
+    CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 1 &&
+              r.first_skipped_opcode == (uint8_t)GFX_OP_STYLE &&
+              r.first_skipped_reason != NULL &&
+              strstr(r.first_skipped_reason, "blend") != NULL,
+          "reserved and unknown blends are named refusals");
+    CHECK(c_pen_stroke_weight(&c) == 0 && c.blend == LK_BLEND_SRC_OVER,
+          "a refused blend changed nothing");
+  }
 }
 
 int main(void) {
-  test_default_is_a_byte_noop();
-  test_four_blends_change_stroke_not_fill();
-  test_refusal_and_scope();
+  test_style_and_scope();
+  test_reserved_blends();
   return gate_finish("stroke-style-state");
 }

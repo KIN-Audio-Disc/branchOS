@@ -7,7 +7,7 @@ and their six capture-derived AS parity ports were retired in `9f59ac4`; the
 named sketches were restored in the current shape in `as/pages/`:
 
 ```sh
-cd /Volumes/KIN/FIRMWARE/leafos
+cd /path/to/FIRMWARE/leafos
 git ls-files as/pages as/pages.ts
 node --test tests/leafos-as-pages.test.mjs
 ```
@@ -33,15 +33,15 @@ table) is the walk that reads it — there is no side block to mirror. The
 compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
-there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 131154 (version 2 after the layout change). The retired doors and unsupported visual verbs are named refusals
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 458829 (version 7 in the high half, 77 doors in the low half: 72 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
  SKETCH (as/pages/<name>.ts; one p5 draw per screen, World facts in)
         |
         v
- OPERATIONS (as/graphics.ts StyleDiffStack + as/components.ts widgets)
-   resolves style state and decides which KDP ops express a draw
+ OPERATIONS (as/graphics.ts one style record + as/components.ts widgets)
+   forwards each p5-shaped verb in ONE transport call; the core owns state
         |
         v  ops bytes into a bounded arena
  WIRE (kin-engines/kdp/ops/ops.json is the authority; gyrfalcon/ops is the gated mirror)
@@ -57,11 +57,11 @@ there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated rea
 | Layer | Owns | Does NOT own | Authority |
 |---|---|---|---|
 | **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/kdp/ops/ops.json` (gyrfalcon mirror is gated) |
-| **Operations** | style record, `push`/`pop`, modes, colour conversion, command names, op selection | pixels, framing, CRC | this document + the AS/C API |
+| **Operations** | one style record, `push`/`pop`, modes, colour conversion, command names | pixels, framing, CRC, op bytes | this document + the AS/C API |
 | **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
 | **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/pages/<name>.ts` via `as/pages.ts` |
 
-A wire op is a byte-level verb, e.g. `0x51 pen_rect` or `0xC3 text_styled`.
+A wire op is a byte-level verb, e.g. `0x13 rect` or `0xD0 text`.
 An operation is a front-end call, e.g. `rect(30, 20, 55, 40, 8)` or
 `text("PLAYLIST", 59, 30)`. One operation may emit several ops (state + draw),
 or none (a style-only call). The renderer never sees a p5 concept; the sketch
@@ -77,10 +77,11 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
   `imageMode`, `textFont`, `textSize`, `textAlign`, `tint`. Setters such as
   `fill(...)`, `stroke(...)` and `strokeWeight(...)` mutate that record; draw
   calls read it. Our operations layer keeps one equivalent record per frame.
-- **`push()` / `pop()` are a diff stack.** `p5.Renderer.push()` stores
-  `states.takeDiff()`; `pop()` applies the previous diff back
-  (`src/core/States.js`). Our wire already has push/pop ops; the operations
-  layer mirrors the same pattern in typed state.
+- **`push()` / `pop()` are scopes.** p5 stores a state diff; the wire's
+  push/pop ops (0x45/0x46) save and restore the pen and canvas in the CORE,
+  including pen alpha, blend mode and stroke style. `Graphics` keeps a
+  fixed-depth mirror of its one style record so a page reads back what the
+  core restored — there is no AS diff stack to apply.
 - **Modes are resolved before emission.** `rect(x,y,w,h)` and `circle(x,y,d)`
   call `modeAdjust(...)` using `rectMode`/`ellipseMode` before reaching the
   renderer (`src/shape/2d_primitives.js`). The wire gets resolved geometry only.
@@ -98,26 +99,38 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 
 | p5-shaped operation | Operations-layer work | Wire ops (today) | Renderer verb |
 |---|---|---|---|
-| `background(c)` | resolve colour | `clear` / `fill_rect` | `c_clear` / `c_rect` |
-| `fill(c)` / `noFill()` | set state diff | `fill`, `pen_rgb888`, `no_fill` | pen state |
-| `stroke(c)`, `strokeWeight(w)` | set state diff; weight is the stroke payload | `stroke`, `pen_rgb888`, `pen_alpha` (0x49/0x53/0x50) | pen state |
-| `rect(x,y,w,h,r?)` | apply `rectMode`, corner radii | `pen_rect` or `round_rect` (0x03) | `c_rect` / `c_round_rect` |
-| `rect(x,y,w,h)` outline | apply mode | `rect_outline_rgba` (0xC6) | `c_rect_outline` |
-| `circle(x,y,d)` | `ellipseMode`, d→r | `pen_disc` (0x52) / `ring` (0x4B) | `c_disc` / `c_ring` |
+`fill`/`noFill`, `stroke`/`noStroke`, `penAlpha`, `penRgb888`,
+`blendMode`, `capJoin` and both weights all write fields of the ONE 18-byte
+`style` record (0x0C) and re-emit it; the retired v5 state ops (`fill` 0x47,
+`no_fill` 0x48, `stroke` 0x49, `no_stroke` 0x4A, `blend_mode` 0x42,
+`pen_alpha` 0x50, `pen_rgb888` 0x53, `stroke_style` 0xCE) are reserved forever.
+
+| p5-shaped operation | Operations-layer work | Wire ops (today) | Renderer verb |
+|---|---|---|---|
+| `background(c)` | resolve colour | `clear` (0x01) | `c_clear` |
+| `fill(c)` / `noFill()` | one style-record write + one door | `style` (0x0C) | pen state |
+| `stroke(c)`, `strokeWeight(w)` | one style-record write; weights are fields | `style` (0x0C) | pen state |
+| `blendMode(mode)` | one style-record field | `style` (0x0C) | canvas state, scoped by push/pop |
+| `penAlpha(alpha)` | three alpha fields in one write | `style` (0x0C) | pen state (all inks) |
+| `penRgb888(which,r,g,b)` | exact 8-bit channel write, `which` = `PEN_FILL`/`PEN_STROKE` | `style` (0x0C) | pen state |
+| `capJoin(cap,join)` | named cap/join; blend is a style field | `style` (0x0C) | pen state; blend affects ring/arc only |
+| `rect(x,y,w,h,r?)` | apply `rectMode`, corner radii | `fill_rect` (0x0D) / `round_rect` (0x0E) | `c_rect` / `c_round_rect` |
+| `rect(x,y,w,h)` outline | stroke bit of the style record | `rect_outline` (0xD1) | `c_rect_outline` |
+| `circle(x,y,d)` | fill reads style, stroke-only maps to the ring | `circle` (0x0F) / `ring` (0x4B) | `c_disc` / `c_ring` |
 | `ring(cx,cy,d)` | the general outline circle: d→r, uses the current stroke pen | `ring` (0x4B) | `c_ring` |
-| `arc(x,y,w,h,a0,a1)` | normalise angles | `arc` (0x4C) / `polygon` (0x4E) | `c_arc` / `c_polygon` |
-| `line(...)`, `point(...)` | resolve stroke | `line_rgba` (0xC5), `point_rgba` (0xC7) | `c_line`, `c_point` |
-| `lineRgba(x0,y0,x1,y1,c)` | exact RGBA from a page fact, no pen state | `line_rgba` (0xC5) | `c_line` |
-| `triangle`, `quad`, `beginShape` | vertex list | `triangle` (0x08), `polygon` (0x4E), `curve` (0x4F) | `c_triangle`, `c_polygon`, `c_curve` |
-| `text(str,x,y)` | layout, align, font | `text_styled` (0xC3), `font_face` (0x84) | `c_text` + atlas |
+| `arc(x,y,w,h,a0,a1)` | normalise angles | `arc` (0x4C) | `c_arc` |
+| `line(...)`, `point(...)` | resolve stroke | `line` (0x10), `point` (0xD2) | `c_line`, `c_point` |
+| `lineRgba(x0,y0,x1,y1,c)` | exact RGBA from a page fact | `line_rgba` (retired 0xC5): use `line` + style | `c_line` |
+| `triangle`, `quad`, `beginShape` | vertex list | `triangle` (0x11), `polygon` (0x4E), `curve` (0x4F) | `c_triangle`, `c_polygon`, `c_curve` |
+| `text(str,x,y,size,angle,...)` | em in px (Q8 on the wire), BAM16 angle, style inks | `text` (0xD0), `text_shadow` (0xD5), `font_face` (0x84) | `c_text_msdf` + MSDF atlas |
 | `fontFace(font,flags,weight,fallback,name,n)` | declare the segment's face | `font_face` (0x84) | resource, no pixel |
-| `textRun(...)` / `textRunAngle(...)` | upright / rotated run INTENT | `text` (0x06), `text_angle` (0xC2) | executor refusal by name |
-| `coverageRow(x,y,w,h,stride,ink,cov,n)` | one row of real C coverage | `coverage_blit` (0xC8) | `c_blit_a8` |
-| `image(img,x,y)` | resource id + box | `blit` (0x07), `res_*` (0x80–0x83) | resource store |
-| `sprite(res,x,y,w,h,angle,flags,dither,alpha)` | committed RGB444 LOD, its own box | `sprite` (0xC9) | `gfx_res_draw_sprite` |
-| `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xCA) | `gfx_res_draw_image_scaled` |
+| rotated text | the run's own BAM16 angle | `Graphics.text(..., angle, ...)` emits `text` (0xD0) | `c_text_msdf` |
+| `coverageRow(x,y,w,h,stride,ink,cov,n)` | one row of real C coverage | `coverage_blit` (0xD3) | `c_blit_a8` |
+| `image(img,x,y)` | resource id + box | `image` (0xD4), `res_*` (0x80–0x83) | resource store |
+| `sprite(...)` | committed RGB444 LOD, its own box | retired 0xC9 is reserved; use `image` (0xD4) | `gfx_res_draw_image_scaled` |
+| `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `resourceEvict(res)` | drop a caller-store id before restreaming it | `res_evict` (0x83) | `gfx_res_evict` |
-| `push()` / `pop()` | state diff stack | `push` / `pop` (0x45/0x46) | state stack |
+| `push()` / `pop()` | bounded style mirror, core restores state | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
 
@@ -141,28 +154,33 @@ WHOLE frame").
 
 ## 4. Data structures
 
-The operations layer keeps four small records, all integer-only, allocation-free
-after init, and byte-identical across hosts:
+The façade keeps one style record and one reused colour, both integer-only and
+settled at init; the state itself lives in the core's pen/canvas:
 
 ```
-States { fillColor: Color, strokeColor: Color, fillSet: bool, strokeSet: bool,
-         strokeWeight: u8, rectMode: u8, ellipseMode: u8, imageMode: u8,
-         textFont: u8, textSize: u8, textAlign: u8, tint: Color,
-         colourMode: u8, textSlot: u8 }
-
+StyleRecord { blend: i32, alpha: i32, cap: i32, join: i32,
+              strokeBlend: i32, weight: i32 }
 Color { r: u8, g: u8, b: u8, a: u8 }  // wire always RGB888 + alpha
-StateDiff { key: u8, previous: u32 }  // key + packed previous, fixed depth 8
-
-Graphics { scratch: Color, weight: u8 }  // every method is one door call
+Graphics { scratch: Color, style: StyleRecord }  // every method is one door call
 ```
 
-A frame is `States` + an op stream. The wire carries no colour mode, no p5 mode
-and no shape name — only resolved numbers.
+`blend` is canvas state scoped by push/pop; `alpha` is the ONE pen alpha for
+fill and stroke together; `strokeBlend` (0 = INHERIT) changes only stroke
+pixels from ring/arc, never fills. Phase A exposes these four existing doors
+and stops there: split fill/stroke alpha and pen-driven outline verbs are a
+phase-B wire change in kin-engines, not AS-side inventions.
+
+A frame is the core's state + an op stream. The wire carries no colour mode,
+no p5 mode and no shape name — only resolved numbers.
 
 ## 5. AssemblyScript surface (implemented)
 
 The operations layer is `as/graphics.ts` over the generated scalar doors in
-`as/sketch.generated.ts`; the six shipped pages
+`as/sketch.generated.ts`. For editor completion, open the `FIRMWARE/leafos`
+repository as the workspace root, install the recommended AssemblyScript
+extension (`AssemblyScript.as-ide`), and let the root `tsconfig.json` index
+`as/**/*.ts`; then `g.` in a page's `draw(g: Graphics, ...)` offers the one
+`Graphics` surface rather than plain TypeScript globals. The six shipped pages
 are `as/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
 and `settings.ts`; `as/pages/interface.ts` is their one contract, `as/pages.ts`
 the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
@@ -174,9 +192,9 @@ the live doors. Compile with `asc as/entry.ts --outFile ... --runtime stub --use
 abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
-`Graphics` owns a p5-style `states` record (the field names above; AssemblyScript
-cannot give a field and a setter the same name, so the record is the `states`
-member exactly as p5's renderer holds `renderer.states`). Its methods are
+`Graphics` owns one p5-style `style` record (the field names above; AssemblyScript
+cannot give a field and a setter the same name, so `Graphics.style` is the one
+record the façade mirrors). Its methods are
 `background`, `fill`, `noFill`, `stroke`, `noStroke`, `strokeWeight`, `rect`,
 `circle`, `ellipse`, `arc`, `line`, `point`, `triangle`, `quad`,
 `beginShape`/`vertex`/`endShape`, `text`, `textAlign`, `textSize`, `image`,
@@ -185,22 +203,26 @@ member exactly as p5's renderer holds `renderer.states`). Its methods are
 optional explicit length), not an allocated string; `arc` angles are wire BAM16
 so no float enters the path. `modeAdjust` follows the v2.4.0 reference's four
 modes; p5's odd-dimension `x.5` is truncated toward zero to fit the wire's i16.
-`push`/`pop` emit 0x45/0x46 and keep a fixed-depth (8) key + previous-value diff
-stack, applied on pop. `resourceEvict(res)` is the missing 0x83 row: the C
+`push`/`pop` emit 0x45/0x46; the core restores pen/canvas state and the
+façade's fixed-depth (8) mirror restores `style`. `resourceEvict(res)` is the missing 0x83 row: the C
 bridge writes opcode + u16 res in the pinned `ops.json` field order and
 `Graphics` forwards it unchanged; no existing emitter's bytes move. Emitters
 exist only in the C bridge, for the opcodes named in `ops.json`; the guest
 calls doors and encodes no bytes, and there is no second rasteriser and no DOM.
 
-The text seam adds four general verbs without changing `text()`'s text_styled
-path: `fontFace` declares a face (the caller decides how often), `textRun`
-emits the unchanged 0x06 run, `textRunAngle` emits the additive 0xC2 run in
-`ops.json` field order
-(`i16 x, i16 y, u8 font, u8 size, u16 colour, i16 angle_bam16, u8 n, blob utf8`),
-and `coverageRow` emits one 0xC8 row in the pin's order. There is no public
-coverage accessor and no second rasteriser: a page replays rows the real C
-rasteriser produced. All blob emitters refuse a short caller buffer BEFORE
-`reserve()`, so a rejected run can never leave stale bytes under a valid CRC.
+The v7 text seam has ONE run verb and one STATE verb: `text()` writes the
+face ink into `style.fill`, keeps the band ink in `style.text`, and emits
+`text` (0xD0) with `i16 x,y · u16 angle_bam16,em_q8 · u8 font,align,n ·
+i16 tracking_q8,word_q8 · u8 flags · blob utf8` in the pin's field order.
+`em_q8` is a true Q8 size (the façade takes em in pixels and shifts once);
+flags bit 0 trims the left bearing and bit 1 disables optical corrections.
+`textShadow()` / `textShadowGet()` reach the 12-byte `text_shadow` (0xD5)
+state through two scalar doors; it is off by default and restored by push/pop.
+`fontFace` declares a face; `coverageRow` emits one 0xD3 row in the pin's order.
+`textRun`, `textRunAngle`, `text_styled` (0xC3) and `text_angle` (0xC2) are
+retired numbers, not silent aliases. All blob emitters refuse a short caller
+buffer BEFORE `reserve()`, so a rejected run can never leave stale bytes under
+a valid CRC.
 The optional `from` argument hands over one field inside a packed buffer
 without allocating a subarray view.
 
@@ -224,12 +246,12 @@ The three hot C blits state what they draw on the wire. The medallion path
 below survived the C-page retirement, and the wasm bridge keeps the radial
 host API. `src/components/medallion.c` `lk_radial_blit_medallion` (declared in
 `src/radial.h`) registers the 176x176 (61,952 B) RGB444 snapshot
-on the caller's bytes and emits sprite 0xC9: inverse rotation with the fused
+on the caller's bytes and emits `image` 0xD4 (sprite 0xC9 and v5 `image` 0xCA are retired and reserved): inverse rotation with the fused
 Q16 `+32768` round, the clamped source, the destination Bayer phase and the
 medallion disc are the pin's verb, not a second loop. Off-size radii keep the
 direct walk because the verb's disc radius is the LOD's half-width. `src/image.c`
 `lk_image_draw` and `lk_image_draw_reflect` register small RGB444 tiles and emit
-image 0xCA with the source-size-aware `sx`/`sy` map, the medallion and
+image 0xD4 with the source-size-aware `sx`/`sy` map, the medallion and
 reflected-foot footprint selectors, reverse rows and the row-fade alpha.
 
 The store is a **caller-owned** `gfx_res_store` (263,168 B), never a field or
@@ -289,7 +311,8 @@ target front end is one AssemblyScript creative template in that glue ring:
 - **the AS page layer as the sketch router**: one active sketch per screen,
   selected from `world.screen`, not six page binaries. The C view's
   `lk_nav_resolve` is the native hit lookup; the guest resolves the same
-  generated rows from `state_core` and owns navigation through `screenReq`;
+  generated rows from `state_core` (`0xCD`; `0xC9` is the retired sprite number,
+  not this record) and owns navigation through `screenReq`;
 - one always-present `World` record for leafOS (tokens, layer gates, input,
   media, pack, battery, reason/hint), updated by the host every tick and read
   by sketches and components alike.

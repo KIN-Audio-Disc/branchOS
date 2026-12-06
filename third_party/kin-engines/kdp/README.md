@@ -1,4 +1,31 @@
+## Wire v7 note
+
+`ops/ops.json` is the sole authority for `wire.version = 7` (header byte 7).
+The retired catalogue has **33 rows**; `rect_v6` (0x0D, retired in 7) joins
+`fill_rect_v6` at the same reserved number, and active `rect` is 0x13 with a
+9-byte payload. The one text op 0xD0 has a 16-byte fixed payload: u16 em_q8
+(true Q8 Sepia size), u16 angle_bam16, u8 font/align/n, i16 tracking_q8/word_q8
+and u8 flags; n is 1..239. The pinned 12-byte Sepia shadow record is the new
+state op 0xD5. Owner waivers: no wrap/bidi/complex shaping, invalid or
+unmapped UTF-8 is dropped, band weight <=16, no inner/knockout shadow. Gradients 0x09/0x0A and capped thick lines are
+native engine paths. One generated `GFX_DOMAIN_*` table owns all style/text/
+gradient/image domains; generated `ops_abi.h` names rgb444=4. Both dialect
+walks refuse every retired row by name, including 0xFF `log_i32` (a wasm-only
+sentinel) in both append paths. Below is historical v5/v6 migration text;
+live numbers come from the generated files.
+
 # kdp — the KDP protocol engine
+
+## Wire v6 note
+
+`ops/ops.json` is the authority for `wire.version = 6` (header byte 6). v5
+frames are historical and refused by name before any op is read. All ink is
+in the 18-byte `style` row (`0x0C`); draws carry geometry only. The 28 entries
+in `wire.retired` are reserved forever and named-refused in both walks. The
+generated files in `ops/generated/` and the gyrfalcon mirror are reproduced by
+`python3 tools/genops/genops.py --mirror ../gyrfalcon`; the opcode golden is
+reproduced by `python3 tools/opsweep/opsweep.py --emit`.
+
 
 KDP v0.0.1 is a **protocol engine**, not a second renderer. `kdp/` owns the op
 table and the frame codec; gyrfalcon owns every pixel verb. The accepted design

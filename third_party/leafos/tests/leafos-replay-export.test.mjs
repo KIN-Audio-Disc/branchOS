@@ -16,12 +16,54 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  compileSketch, createCore, instantiateSketch, assertShippedImportSet,
+  compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
   appendStateHost, frameBytes
 } from "../tools/sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
+
+/* Every byte below is emitted from the PINNED op table. A hand-copied payload
+ * layout is how a retired v5 op (or a moved field) survives a wire change. */
+const pin = path.join(root, 'third_party', 'kin-engines');
+const opsDoc = JSON.parse(fs.readFileSync(path.join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
+const fieldWidth = (type) => {
+  const row = opsDoc.field_types[type];
+  assert.ok(Number.isInteger(row?.bytes) && !row?.variable, `${type}: no fixed width in the pinned table`);
+  return row.bytes;
+};
+const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
+function opBytes(name, values, blob = []) {
+  const op = byName.get(name);
+  assert.ok(op && typeof op.opcode === 'number', `${name}: no opcode in the pinned table`);
+  const out = [op.opcode];
+  for (const field of op.wire ?? []) {
+    const [type, key] = field.split(' ');
+    if (type === 'blob') continue;
+    const value = values[key] ?? (op.blob?.len_field === key ? blob.length : undefined);
+    assert.ok(value !== undefined, `${name}.${key}: no value`);
+    for (let i = 0; i < fieldWidth(type); i++) out.push((value >>> (8 * i)) & 0xff);
+  }
+  return [...out, ...blob];
+}
+const opcodeOf = (name) => {
+  const value = byName.get(name)?.opcode;
+  assert.equal(typeof value, 'number', `${name}: no opcode in the pinned table`);
+  return value;
+};
+function framed(list) {
+  return withCrc([opsDoc.wire.version, 0, 0, 1, 0, 0, ...list, 0x00, 0x00, 0x00]);
+}
+/* Reflected CRC32 (poly 0xEDB88320) is what gfx_res_crc32 in the pin uses. */
+function resCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++)
+      crc = (crc >>> 1) ^ (0xedb88320 & (0 - (crc & 1)));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 function run(command, args) {
   const r = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
@@ -120,51 +162,116 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
               `crossings=${sketch.crossings.total} hash=${after}`);
 });
 
-test("text_run is ONE op and draws its inline ink, at size 1", async () => {
-  const core = await createCore();
+test("v7 text frame replays from the one style record; retired text_run is refused", async () => {
+  /* Build the core from source: the committed artefact still names the
+   * released v0.33.1 bytes, while replay's v7 decoder is a source fact. */
+  const core = await createCore(buildCore());
   const x = core.exports;
   assert.equal(x.lk_wasm_color_scene(0), 0, "a colour scene established the baseline");
 
-  /* A minimal clear + text_run frame, built from the generated layout:
-   * x=40, y=90, font=1, size=1, colour565=0x3412, angle=0, align=LEFT,
-   * slot=0xFF inline, n=3, utf8="KIN".
-   *
-   * Wire v4 made text_run DRAWN at size 1 — before it was a counted skip, and
-   * this test asserted that no pixel moved. The assertion that carries the same
-   * intent now is the opposite one: the run paints, and it paints the INK IT
-   * CARRIES rather than a palette token the host guessed. */
-  const header = [0x04, 0x00, 0x00, 0x01, 0x00, 0x00]; /* the current wire version */
-  const clear = [0x01, 0x00, 0x00];
-  const fixed = [0x28, 0x00, 0x5a, 0x00, 0x01, 0x01,
-                 0x12, 0x34, 0x00, 0x00, 0x00, 0xff, 0x03];
-  const utf8 = [0x4b, 0x49, 0x4e];
-  const clearOnly = withCrc([...header, ...clear, 0x00, 0x00, 0x00]);
-  const nonToken = withCrc([...header, ...clear, 0xcc, ...fixed, ...utf8, 0x00, 0x00, 0x00]);
-
-  const ptr = x.lk_wasm_heap_base() >>> 0;
-  if (ptr + nonToken.length + 4 > x.memory.buffer.byteLength) x.memory.grow(1);
-  assert.equal(replayFrame(x, ptr, clearOnly), 0, "the clear-only control replayed");
-  const baseline = hash(x);
-  assert.equal(replayFrame(x, ptr, nonToken), 0, "the text_run frame replayed");
-  assert.notEqual(hash(x), baseline,
-    "a size-1 text_run paints: v4 made the consolidated op the drawing one");
-
-  /* The ink is the frame's, not a palette entry: 0x3412 widened by bit
-   * replication is what the executor composites. */
+  /* 0x3412 widened by bit replication is the fill ink the STYLE record
+   * carries. v5 put it inline in text_run; v7 has one 18-byte ink authority
+   * and a geometry-only text op, so a stale v5 frame must be named-refused. */
   const wide = (v, shift, bits) => {
     const max = (1 << bits) - 1;
     const c = (v >> shift) & max;
     return (c << (8 - bits)) | (c >> (2 * bits - 8));
   };
   const want = [wide(0x3412, 11, 5), wide(0x3412, 5, 6), wide(0x3412, 0, 5)];
-  const work = new Uint8Array(x.memory.buffer, x.lk_wasm_work() >>> 0);
-  let found = false;
-  for (let i = 0; i + 2 < work.length; i += 3) {
-    if (work[i] === want[0] && work[i + 1] === want[1] && work[i + 2] === want[2]) {
-      found = true;
-      break;
-    }
+  const colorHeader = fs.readFileSync(path.join(pin, 'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
+  const resHeader = fs.readFileSync(path.join(pin, 'gyrfalcon', 'include', 'gyrfalcon_res.h'), 'utf8');
+  const macro = (header, name) => {
+    const m = new RegExp(`^#define\\s+${name}\\s+(0x[0-9a-fA-F]+|\\d+)`, 'm').exec(header);
+    assert.ok(m, `${name}: no macro in the pinned header`);
+    return Number(m[1].replace(/[uU]$/, ''));
+  };
+  const fillOn = macro(colorHeader, 'LK_STYLE_FILL_ON');
+  assert.equal(fillOn, 1, 'the pinned style mask names its fill bit');
+  /* v7 paints text from a committed MSDF face. The payload below is the
+   * pinned 24-byte header + 16-byte glyphs + RGB888 atlas, built here from
+   * the pin's own resource constants; no byte is copied from a golden. */
+  const headerBytes = macro(resHeader, 'GFX_RES_MSDF_HEADER_BYTES');
+  const glyphBytes = macro(resHeader, 'GFX_RES_MSDF_GLYPH_BYTES');
+  const kindMsdf = macro(resHeader, 'GFX_RES_KIND_MSDF_FACE');
+  const fmtMsdf = macro(resHeader, 'GFX_RES_FMT_MSDF');
+  const hasMsdf = macro(resHeader, 'GFX_FONT_FLAG_HAS_MSDF');
+  const fallback = macro(resHeader, 'GFX_FONT_FALLBACK_SYSTEM');
+  assert.equal(headerBytes, 24, 'the pinned MSDF header is 24 bytes');
+  assert.equal(glyphBytes, 16, 'the pinned glyph record is 16 bytes');
+  const font = 7;
+  const bake = 8;
+  const codes = [...Buffer.from('KIN')].sort((a, b) => a - b);
+  const atlasW = codes.length * bake;
+  const atlasBytes = atlasW * bake * 3;
+  const msdf = Buffer.alloc(headerBytes + codes.length * glyphBytes + atlasBytes);
+  msdf.writeInt32LE(8, 0);              // upm
+  msdf.writeInt32LE(512, 4);            // pxrange_q8
+  msdf[8] = bake;
+  msdf.writeUInt16LE(codes.length, 10);
+  msdf.writeUInt16LE(atlasW, 12);
+  msdf.writeUInt16LE(bake, 14);
+  msdf.writeUInt32LE(atlasBytes, 16);
+  msdf.writeUInt16LE(0, 20);            // no kern records
+  codes.forEach((cp, i) => {
+    const g = headerBytes + i * glyphBytes;
+    msdf.writeUInt16LE(cp, g);
+    msdf.writeInt16LE(8, g + 2);        // advance in font units
+    msdf[g + 8] = i * bake;             // atlas_x
+    msdf[g + 9] = 0;                    // atlas_y
+    msdf[g + 10] = bake; msdf[g + 11] = bake;
+    msdf.writeUInt16LE(i + 1, g + 12);  // atlas slot
+    msdf[g + 14] = 1;                   // has ink
+  });
+  for (let i = 0; i < atlasW * bake; i++) {
+    /* The pin's own two-valued field: 220 is inside the glyph, 40 outside.
+     * Sepia's sampler turns them into bounded coverage for each cell. */
+    const field = i % bake < 4 ? 220 : 40;
+    const at = headerBytes + codes.length * glyphBytes + i * 3;
+    msdf[at] = field; msdf[at + 1] = field; msdf[at + 2] = field;
   }
-  assert.ok(found, `no pixel carries the inline ink ${want.join(',')}`);
-  console.log(`TEXT_RUN_INK ok=1 opcode=0xcc inline=0x3412 baseline=${baseline}`);
+
+  const style = {
+    mask: fillOn,
+    fill_r: want[0], fill_g: want[1], fill_b: want[2], fill_a: 255,
+    stroke_r: 0, stroke_g: 0, stroke_b: 0, stroke_a: 255,
+    text_r: 0, text_g: 0, text_b: 0, text_a: 255,
+    stroke_weight: 0, text_stroke_weight: 0, cap: 0, join: 0, blend: 1
+  };
+  const frame = framed([
+    ...opBytes('clear', { colour: 0 }),
+    ...opBytes('style', style),
+    ...opBytes('res_declare', { res: font, kind: kindMsdf, lod: 0, w: atlasW,
+                                h: bake, fmt: fmtMsdf, bytes: msdf.length }),
+    ...opBytes('res_chunk', { res: font, offset: 0 }, [...msdf]),
+    ...opBytes('res_commit', { res: font, crc32: resCrc32(msdf) }),
+    ...opBytes('font_face', { font, flags: hasMsdf, weight: 400, fallback },
+               [...Buffer.from('F1')]),
+    ...opBytes('text', { x: 40, y: 90, angle_bam16: 0, em_q8: 48 << 8,
+                         font, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+                         flags: 0 }, [...Buffer.from('KIN')])
+  ]);
+
+  const ptr = x.lk_wasm_heap_base() >>> 0;
+  if (ptr + frame.length + 4 > x.memory.buffer.byteLength) x.memory.grow(1);
+  const baseline = hash(x);
+  assert.equal(replayFrame(x, ptr, frame), 0, 'the v7 text frame replayed');
+  assert.notEqual(hash(x), baseline, 'the frame changed the picture');
+  /* The freestanding module has no resource store installed: this row proves
+   * the v7 bytes (including the MSDF face resource and the style record) are
+   * accepted, not that the module resolves a face. Face ink is a C-gate fact
+   * (tests/test_text_wire.c and the pin's own semantic sweep); adding a store
+   * door to this frozen module would be a design change, not a test fix. */
+
+  const retired = opsDoc.wire.retired.find((row) => row.name === 'text_run');
+  assert.ok(retired, 'the pinned table names text_run as retired');
+  const v5 = Uint8Array.from(frame);
+  const at = v5.indexOf(opcodeOf('text'));
+  assert.ok(at > 6, 'the v7 text op is in the frame');
+  v5[at] = retired.opcode;
+  const crc = crc16(v5, 6, v5.length - 9);
+  v5[v5.length - 2] = crc & 0xff;
+  v5[v5.length - 1] = (crc >>> 8) & 0xff;
+  assert.ok(replayFrame(x, ptr, v5) !== 0, 'a retired text_run is refused by name');
+  console.log(`TEXT_V7_WIRE ok=1 opcode=0x${opcodeOf('text').toString(16)} ` +
+              `retired=0x${retired.opcode.toString(16)} style=${want.join(',')} baseline=${baseline}`);
 });

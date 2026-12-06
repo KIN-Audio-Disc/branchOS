@@ -12,10 +12,11 @@
  *   * 16.16 fixed-point transform applied to primitive GEOMETRY with
  *     round-half-up (`x' = (m00*x + m01*y + m02 + 0x8000) >> 16`); clip is
  *     device-space and never transformed.
- *   * Circle/rounded-rect: integer midpoint at the doubled pixel center,
- *     `(2px+1-2cx)^2 + (2py+1-2cy)^2 <= 4r^2`.
- *   * Line: integer Bresenham (both endpoints); thickness draws `width`
- *     parallel lines at perpendicular offsets `-(w-1)/2 .. w/2` with unit
+ *   * Ellipse/rounded rect: integer midpoint at the doubled pixel center,
+ *     `(2px+1-2cx)^2 + (2py+1-2cy)^2 <= 4r^2` (a circle is rx == ry).
+ *   * Line: integer Bresenham (both endpoints); thickness draws the v7
+ *     style.stroke_weight parallel lines at perpendicular offsets
+ *     `-(w-1)/2 .. w/2` with unit
  *     step `(-dy, dx)/gcd(|dx|,|dy|)`; zero length draws one pixel.
  *   * Triangle: fixed-point edge functions at the doubled pixel center;
  *     CCW winding (vertices swapped if needed), inside iff all three edge
@@ -25,14 +26,15 @@
  *     value = isqrt((d^2*255^2)/r^2) at the doubled pixel center, 255 beyond
  *     r. Stops interpolate per RGB565 channel (5/6/5) in 16.16 with
  *     round-half-up.
- *   * TEXT: glyphs from the committed GLYPH_ATLAS (res == font_id); glyph
- *     colour is the TEXT colour masked by the atlas alpha plane. No atlas =>
- *     the v1 5x7 substitute face (fallback, no golden coverage).
+ *   * TEXT: glyphs from the committed GLYPH_ATLAS (res == font_id); the glyph
+ *     FACE is style.fill masked by the atlas alpha plane and the BAND is
+ *     style.text. No atlas => the v1 5x7 substitute face (fallback, no golden
+ *     coverage). TEXT_SHADOW is state from 0xD5, never a text payload field.
  *   * BLIT: nearest-neighbour `sx = (px-x0)*src_w/dw`, effective alpha
  *     `plane_alpha*alpha/255`, skip 0 / replace 255 / else blend.
  *   * Blend: SRC (0, default) replaces ignoring alpha; SRC_OVER / SRC_IN use
  *     the truncating channel formula `dst = (src*a + dst*(255-a)) / 255`.
- *   * State (clip, blend, transform) resets at the start of every frame;
+ *   * State (clip, style, shadow, transform) resets at the start of every frame;
  *     resources persist across frames by id. END_FRAME is a no-op (a
  *     CHECKPOINT payload concatenates frames' ops, each still carrying its
  *     own historical END_FRAME; only the final one is validated by the
@@ -225,53 +227,38 @@ static void resource_clear_lod(kdp_client_t *client, kdp_lod_t *lod) {
 /* ------------------------------------------------------------------ */
 
 static const uint8_t k_font5x7[95][5] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x5F, 0x00, 0x00},
-    {0x00, 0x07, 0x00, 0x07, 0x00}, {0x14, 0x7F, 0x14, 0x7F, 0x14},
-    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 0x08, 0x64, 0x62},
-    {0x36, 0x49, 0x55, 0x22, 0x50}, {0x00, 0x05, 0x03, 0x00, 0x00},
-    {0x00, 0x1C, 0x22, 0x41, 0x00}, {0x00, 0x41, 0x22, 0x1C, 0x00},
-    {0x08, 0x2A, 0x1C, 0x2A, 0x08}, {0x08, 0x08, 0x3E, 0x08, 0x08},
-    {0x00, 0x50, 0x30, 0x00, 0x00}, {0x00, 0x08, 0x08, 0x08, 0x08},
-    {0x00, 0x60, 0x60, 0x00, 0x00}, {0x20, 0x10, 0x08, 0x04, 0x02},
-    {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00},
-    {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31},
-    {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39},
-    {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
-    {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E},
-    {0x00, 0x36, 0x36, 0x00, 0x00}, {0x00, 0x56, 0x36, 0x00, 0x00},
-    {0x00, 0x08, 0x14, 0x22, 0x41}, {0x14, 0x14, 0x14, 0x14, 0x14},
-    {0x41, 0x22, 0x14, 0x08, 0x00}, {0x02, 0x01, 0x51, 0x09, 0x06},
-    {0x32, 0x49, 0x79, 0x41, 0x3E}, {0x7E, 0x11, 0x11, 0x11, 0x7E},
-    {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22},
-    {0x7F, 0x41, 0x41, 0x22, 0x1C}, {0x7F, 0x49, 0x49, 0x49, 0x41},
-    {0x7F, 0x09, 0x09, 0x01, 0x01}, {0x3E, 0x41, 0x41, 0x51, 0x32},
-    {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00},
-    {0x20, 0x40, 0x41, 0x3F, 0x01}, {0x7F, 0x08, 0x14, 0x22, 0x41},
-    {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 0x02, 0x0C, 0x02, 0x7F},
-    {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E},
-    {0x7F, 0x09, 0x09, 0x09, 0x06}, {0x3E, 0x41, 0x51, 0x21, 0x5E},
-    {0x7F, 0x09, 0x19, 0x29, 0x46}, {0x46, 0x49, 0x49, 0x49, 0x31},
-    {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F},
-    {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
-    {0x63, 0x14, 0x08, 0x14, 0x63}, {0x07, 0x08, 0x70, 0x08, 0x07},
-    {0x61, 0x51, 0x49, 0x45, 0x43}, {0x00, 0x7F, 0x41, 0x41, 0x00},
-    {0x02, 0x04, 0x08, 0x10, 0x20}, {0x04, 0x02, 0x01, 0x02, 0x04},
-    {0x40, 0x40, 0x40, 0x40, 0x40}, {0x00, 0x01, 0x02, 0x04, 0x00},
-    {0x20, 0x54, 0x54, 0x54, 0x78}, {0x7F, 0x48, 0x44, 0x44, 0x38},
-    {0x38, 0x44, 0x44, 0x44, 0x20}, {0x38, 0x44, 0x44, 0x48, 0x7F},
-    {0x38, 0x54, 0x54, 0x54, 0x18}, {0x08, 0x7E, 0x09, 0x01, 0x02},
-    {0x0C, 0x52, 0x52, 0x52, 0x3E}, {0x7F, 0x08, 0x04, 0x04, 0x78},
-    {0x00, 0x44, 0x7D, 0x40, 0x00}, {0x20, 0x40, 0x44, 0x3D, 0x00},
-    {0x7F, 0x10, 0x28, 0x44, 0x00}, {0x00, 0x41, 0x7F, 0x40, 0x00},
-    {0x7C, 0x04, 0x18, 0x04, 0x78}, {0x7C, 0x08, 0x04, 0x04, 0x78},
-    {0x38, 0x44, 0x44, 0x44, 0x38}, {0x7C, 0x14, 0x14, 0x14, 0x08},
-    {0x08, 0x14, 0x14, 0x18, 0x7C}, {0x7C, 0x08, 0x04, 0x04, 0x08},
-    {0x48, 0x54, 0x54, 0x54, 0x20}, {0x04, 0x3F, 0x44, 0x40, 0x20},
-    {0x3C, 0x40, 0x40, 0x20, 0x7C}, {0x1C, 0x20, 0x40, 0x20, 0x1C},
-    {0x3C, 0x40, 0x30, 0x40, 0x3C}, {0x44, 0x28, 0x10, 0x28, 0x44},
-    {0x0C, 0x50, 0x50, 0x50, 0x3C}, {0x44, 0x64, 0x54, 0x4C, 0x44},
-    {0x00, 0x08, 0x36, 0x41, 0x00}, {0x00, 0x00, 0x7F, 0x00, 0x00},
-    {0x00, 0x41, 0x36, 0x08, 0x00}, {0x08, 0x04, 0x08, 0x10, 0x08},
+    {0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x5F, 0x00, 0x00}, {0x00, 0x07, 0x00, 0x07, 0x00},
+    {0x14, 0x7F, 0x14, 0x7F, 0x14}, {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 0x08, 0x64, 0x62},
+    {0x36, 0x49, 0x55, 0x22, 0x50}, {0x00, 0x05, 0x03, 0x00, 0x00}, {0x00, 0x1C, 0x22, 0x41, 0x00},
+    {0x00, 0x41, 0x22, 0x1C, 0x00}, {0x08, 0x2A, 0x1C, 0x2A, 0x08}, {0x08, 0x08, 0x3E, 0x08, 0x08},
+    {0x00, 0x50, 0x30, 0x00, 0x00}, {0x00, 0x08, 0x08, 0x08, 0x08}, {0x00, 0x60, 0x60, 0x00, 0x00},
+    {0x20, 0x10, 0x08, 0x04, 0x02}, {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00},
+    {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31}, {0x18, 0x14, 0x12, 0x7F, 0x10},
+    {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
+    {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E}, {0x00, 0x36, 0x36, 0x00, 0x00},
+    {0x00, 0x56, 0x36, 0x00, 0x00}, {0x00, 0x08, 0x14, 0x22, 0x41}, {0x14, 0x14, 0x14, 0x14, 0x14},
+    {0x41, 0x22, 0x14, 0x08, 0x00}, {0x02, 0x01, 0x51, 0x09, 0x06}, {0x32, 0x49, 0x79, 0x41, 0x3E},
+    {0x7E, 0x11, 0x11, 0x11, 0x7E}, {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22},
+    {0x7F, 0x41, 0x41, 0x22, 0x1C}, {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 0x09, 0x09, 0x01, 0x01},
+    {0x3E, 0x41, 0x41, 0x51, 0x32}, {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00},
+    {0x20, 0x40, 0x41, 0x3F, 0x01}, {0x7F, 0x08, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40},
+    {0x7F, 0x02, 0x0C, 0x02, 0x7F}, {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E},
+    {0x7F, 0x09, 0x09, 0x09, 0x06}, {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 0x09, 0x19, 0x29, 0x46},
+    {0x46, 0x49, 0x49, 0x49, 0x31}, {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F},
+    {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F}, {0x63, 0x14, 0x08, 0x14, 0x63},
+    {0x07, 0x08, 0x70, 0x08, 0x07}, {0x61, 0x51, 0x49, 0x45, 0x43}, {0x00, 0x7F, 0x41, 0x41, 0x00},
+    {0x02, 0x04, 0x08, 0x10, 0x20}, {0x04, 0x02, 0x01, 0x02, 0x04}, {0x40, 0x40, 0x40, 0x40, 0x40},
+    {0x00, 0x01, 0x02, 0x04, 0x00}, {0x20, 0x54, 0x54, 0x54, 0x78}, {0x7F, 0x48, 0x44, 0x44, 0x38},
+    {0x38, 0x44, 0x44, 0x44, 0x20}, {0x38, 0x44, 0x44, 0x48, 0x7F}, {0x38, 0x54, 0x54, 0x54, 0x18},
+    {0x08, 0x7E, 0x09, 0x01, 0x02}, {0x0C, 0x52, 0x52, 0x52, 0x3E}, {0x7F, 0x08, 0x04, 0x04, 0x78},
+    {0x00, 0x44, 0x7D, 0x40, 0x00}, {0x20, 0x40, 0x44, 0x3D, 0x00}, {0x7F, 0x10, 0x28, 0x44, 0x00},
+    {0x00, 0x41, 0x7F, 0x40, 0x00}, {0x7C, 0x04, 0x18, 0x04, 0x78}, {0x7C, 0x08, 0x04, 0x04, 0x78},
+    {0x38, 0x44, 0x44, 0x44, 0x38}, {0x7C, 0x14, 0x14, 0x14, 0x08}, {0x08, 0x14, 0x14, 0x18, 0x7C},
+    {0x7C, 0x08, 0x04, 0x04, 0x08}, {0x48, 0x54, 0x54, 0x54, 0x20}, {0x04, 0x3F, 0x44, 0x40, 0x20},
+    {0x3C, 0x40, 0x40, 0x20, 0x7C}, {0x1C, 0x20, 0x40, 0x20, 0x1C}, {0x3C, 0x40, 0x30, 0x40, 0x3C},
+    {0x44, 0x28, 0x10, 0x28, 0x44}, {0x0C, 0x50, 0x50, 0x50, 0x3C}, {0x44, 0x64, 0x54, 0x4C, 0x44},
+    {0x00, 0x08, 0x36, 0x41, 0x00}, {0x00, 0x00, 0x7F, 0x00, 0x00}, {0x00, 0x41, 0x36, 0x08, 0x00},
+    {0x08, 0x04, 0x08, 0x10, 0x08},
 };
 
 /* ------------------------------------------------------------------ */
@@ -297,8 +284,23 @@ static uint16_t blend_rgb565(uint16_t src, uint16_t dst, unsigned int alpha) {
 }
 
 /* Composite one pixel through the current clip and blend state. */
-static void put_px(kdp_client_t *client, int x, int y, uint16_t colour,
-                   unsigned int alpha) {
+/* v7 draw ink. Geometry carries no colour: every fill reads style.fill,
+ * every stroke reads style.stroke, and a text band reads style.text. The
+ * RGBA bytes are packed into the panel's RGB565; alpha stays separate so
+ * put_px() can apply the style's blend mode. */
+static uint16_t style_fill_colour(const kdp_client_t *client) {
+    return kdp_rgb565(client->style.fill_r, client->style.fill_g, client->style.fill_b);
+}
+
+static uint16_t style_stroke_colour(const kdp_client_t *client) {
+    return kdp_rgb565(client->style.stroke_r, client->style.stroke_g, client->style.stroke_b);
+}
+
+static uint16_t style_text_colour(const kdp_client_t *client) {
+    return kdp_rgb565(client->style.text_r, client->style.text_g, client->style.text_b);
+}
+
+static void put_px(kdp_client_t *client, int x, int y, uint16_t colour, unsigned int alpha) {
     if (x < 0 || x >= (int)KDP_CANVAS_WIDTH || y < 0 || y >= (int)KDP_CANVAS_HEIGHT) {
         return;
     }
@@ -322,12 +324,24 @@ static void put_px(kdp_client_t *client, int x, int y, uint16_t colour,
     plot(client, x, y, blend_rgb565(colour, dst, alpha));
 }
 
-/* Doubled-pixel-center midpoint test against the circle (cx, cy, r). */
+/* Doubled-pixel-center midpoint test. The v7 ELLIPSE row carries rx/ry;
+ * a circle is simply rx == ry. */
 static bool in_arc(int px, int py, int cx, int cy, int r) {
     int64_t dx2 = 2LL * px + 1 - 2LL * cx;
     int64_t dy2 = 2LL * py + 1 - 2LL * cy;
     int64_t r2 = 4LL * r * r;
     return dx2 * dx2 + dy2 * dy2 <= r2;
+}
+
+static bool in_ellipse(int px, int py, int cx, int cy, int rx, int ry) {
+    if (rx == ry) {
+        return in_arc(px, py, cx, cy, rx);
+    }
+    kdp_i128 dx2 = 2LL * px + 1 - 2LL * cx;
+    kdp_i128 dy2 = 2LL * py + 1 - 2LL * cy;
+    kdp_i128 rxs = rx;
+    kdp_i128 rys = ry;
+    return dx2 * dx2 * rys * rys + dy2 * dy2 * rxs * rxs <= 4 * rxs * rxs * rys * rys;
 }
 
 /* ------------------------------------------------------------------ */
@@ -397,7 +411,7 @@ static void draw_rect(kdp_client_t *client, const kdp_cmd_t *cmd) {
     }
     for (int py = y0; py < y1; py++) {
         for (int px = x0; px < x1; px++) {
-            put_px(client, px, py, cmd->colour, 255U);
+            put_px(client, px, py, style_fill_colour(client), client->style.fill_a);
         }
     }
 }
@@ -446,33 +460,38 @@ static void draw_rect_round(kdp_client_t *client, const kdp_cmd_t *cmd) {
                 inside = true;
             }
             if (inside) {
-                put_px(client, px, py, cmd->colour, 255U);
+                put_px(client, px, py, style_fill_colour(client), client->style.fill_a);
             }
         }
     }
 }
 
-static void draw_circle(kdp_client_t *client, const kdp_cmd_t *cmd) {
+static void draw_ellipse(kdp_client_t *client, const kdp_cmd_t *cmd) {
     const int32_t *m = client->transform;
     int cx = xf_x(m, cmd->cx, cmd->cy);
     int cy = xf_y(m, cmd->cx, cmd->cy);
     int sx = scale_x(m);
     int sy = scale_y(m);
-    int r = cmd->r;
+    int rx = (int)cmd->rx;
+    int ry = (int)cmd->ry;
     if (sx == sy) {
-        r = r * sx; /* goldens exercise circles under uniform scale only */
+        rx *= sx; /* goldens exercise uniform scale only */
+        ry *= sy;
     }
-    if (r < 0) {
-        r = 0;
+    if (rx < 0) {
+        rx = 0;
     }
-    int y0 = cy - r < 0 ? 0 : cy - r;
-    int y1 = cy + r + 1 > (int)KDP_CANVAS_HEIGHT ? (int)KDP_CANVAS_HEIGHT : cy + r + 1;
-    int x0 = cx - r < 0 ? 0 : cx - r;
-    int x1 = cx + r + 1 > (int)KDP_CANVAS_WIDTH ? (int)KDP_CANVAS_WIDTH : cx + r + 1;
+    if (ry < 0) {
+        ry = 0;
+    }
+    int y0 = cy - ry < 0 ? 0 : cy - ry;
+    int y1 = cy + ry + 1 > (int)KDP_CANVAS_HEIGHT ? (int)KDP_CANVAS_HEIGHT : cy + ry + 1;
+    int x0 = cx - rx < 0 ? 0 : cx - rx;
+    int x1 = cx + rx + 1 > (int)KDP_CANVAS_WIDTH ? (int)KDP_CANVAS_WIDTH : cx + rx + 1;
     for (int py = y0; py < y1; py++) {
         for (int px = x0; px < x1; px++) {
-            if (in_arc(px, py, cx, cy, r)) {
-                put_px(client, px, py, cmd->colour, 255U);
+            if (in_ellipse(px, py, cx, cy, rx, ry)) {
+                put_px(client, px, py, style_fill_colour(client), client->style.fill_a);
             }
         }
     }
@@ -494,8 +513,7 @@ static int gcd_int(int a, int b) {
 }
 
 /* Integer Bresenham, both endpoints plotted (fixture ground truth). */
-static void bresenham_put(kdp_client_t *client, int x0, int y0, int x1, int y1,
-                          uint16_t colour) {
+static void bresenham_put(kdp_client_t *client, int x0, int y0, int x1, int y1, uint16_t colour) {
     int dx = x1 - x0 < 0 ? x0 - x1 : x1 - x0;
     int sx = x0 < x1 ? 1 : -1;
     int dy = -(y1 - y0 < 0 ? y0 - y1 : y1 - y0);
@@ -504,7 +522,7 @@ static void bresenham_put(kdp_client_t *client, int x0, int y0, int x1, int y1,
     int x = x0;
     int y = y0;
     for (;;) {
-        put_px(client, x, y, colour, 255U);
+        put_px(client, x, y, colour, client->style.stroke_a);
         if (x == x1 && y == y1) {
             break;
         }
@@ -530,17 +548,19 @@ static void draw_line(kdp_client_t *client, const kdp_cmd_t *cmd) {
     int dy = y1 - y0;
     int g = gcd_int(dx, dy);
     if (g == 0) {
-        put_px(client, x0, y0, cmd->colour, 255U); /* zero-length line */
+        put_px(client, x0, y0, style_stroke_colour(client),
+               client->style.stroke_a); /* zero-length line */
         return;
     }
     /* Perpendicular integer unit step (-dy, dx)/g. The offset set is
      * symmetric, so the sign of the step does not affect the pixels. */
     int pxs = -(dy / g);
     int pys = dx / g;
-    int width = cmd->width < 1U ? 1 : (int)cmd->width;
+    /* v7 has no inline line width: the stroke band is style state. */
+    int width = client->style.stroke_weight < 1U ? 1 : (int)client->style.stroke_weight;
     for (int k = -((width - 1) / 2); k <= (width / 2); k++) {
         bresenham_put(client, x0 + k * pxs, y0 + k * pys, x1 + k * pxs, y1 + k * pys,
-                      cmd->colour);
+                      style_stroke_colour(client));
     }
 }
 
@@ -594,7 +614,7 @@ static void draw_triangle(kdp_client_t *client, const kdp_cmd_t *cmd) {
             int64_t e2 = (int64_t)(x0 - x2) * (2LL * py + 1 - 2LL * y2) -
                          (int64_t)(y0 - y2) * (2LL * px + 1 - 2LL * x2);
             if (e0 >= 0 && e1 >= 0 && e2 >= 0) {
-                put_px(client, px, py, cmd->colour, 255U);
+                put_px(client, px, py, style_fill_colour(client), client->style.fill_a);
             }
         }
     }
@@ -628,7 +648,9 @@ static void draw_gradient_linear(kdp_client_t *client, const kdp_cmd_t *cmd) {
                     value = (int)((num * 255) / den);
                 }
             }
-            put_px(client, px, py, stop_colour(cmd, value), 255U);
+            /* The pin resolves gradients once with the style fill ink's
+             * alpha; the stops carry RGB565, never an alpha of their own. */
+            put_px(client, px, py, stop_colour(cmd, value), client->style.fill_a);
         }
     }
 }
@@ -658,7 +680,7 @@ static void draw_gradient_radial(kdp_client_t *client, const kdp_cmd_t *cmd) {
                 kdp_i128 v = (d2 * 65025) / r2;
                 value = (int)isqrt64((uint64_t)v);
             }
-            put_px(client, px, py, stop_colour(cmd, value), 255U);
+            put_px(client, px, py, stop_colour(cmd, value), client->style.fill_a);
         }
     }
 }
@@ -677,10 +699,31 @@ static const kdp_lod_t *find_atlas(kdp_client_t *client, uint16_t font) {
     return NULL;
 }
 
-/* Atlas text: glyphs from the committed atlas, tinted by the TEXT colour
+/* Plot one glyph cell. v7 splits the ink: the FACE is style.fill and the
+ * band is style.text (LK_STYLE_TEXT_STROKE_ON + text_stroke_weight). The host
+ * fallback has no MSDF band geometry, so the band is a one-cell halo; the
+ * face is plotted last so it owns its own pixels. TEXT_SHADOW (0xD5) is the
+ * only shadow authority — the text op carries no shadow field — and this
+ * 5x7 fallback does not fabricate blur/grow pixels for it. */
+static void put_glyph_px(kdp_client_t *client, int x, int y, uint16_t face, unsigned int alpha) {
+    if ((client->style.mask & KDP_STYLE_TEXT_STROKE_ON) != 0U &&
+        client->style.text_stroke_weight > 0U) {
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx != 0 || dy != 0) {
+                    put_px(client, x + dx, y + dy, style_text_colour(client), client->style.text_a);
+                }
+            }
+        }
+    }
+    if ((client->style.mask & KDP_STYLE_FILL_ON) != 0U) {
+        put_px(client, x, y, face, alpha);
+    }
+}
+
+/* Atlas text: glyphs from the committed atlas, tinted by the style fill ink
  * with the atlas alpha plane (fixture ground truth: Rasteriser.text). */
-static void draw_text_atlas(kdp_client_t *client, const kdp_cmd_t *cmd,
-                            const kdp_lod_t *atlas) {
+static void draw_text_atlas(kdp_client_t *client, const kdp_cmd_t *cmd, const kdp_lod_t *atlas) {
     if (atlas->format != KDP_RES_FMT_RGB565A) {
         return; /* the alpha plane is required for glyphs */
     }
@@ -723,7 +766,7 @@ static void draw_text_atlas(kdp_client_t *client, const kdp_cmd_t *cmd,
                 if (a == 0U) {
                     continue;
                 }
-                put_px(client, ox + px, gy + py, cmd->colour, a);
+                put_glyph_px(client, ox + px, gy + py, style_fill_colour(client), a);
             }
         }
     }
@@ -732,12 +775,11 @@ static void draw_text_atlas(kdp_client_t *client, const kdp_cmd_t *cmd,
 /* Substitute face (no committed atlas): the v1 5x7 bitmap font. This is the
  * "system face" fallback of docs/KDP.md §5; it has no golden coverage.
  *
- * The wire carries ONE drawable size (the pin: `size` keeps text's one drawable
- * value 1). Any other ordinal is a counted, named skip - never scaled and never
- * silently drawn at native size, because a scaler here would be a v2 meaning
- * the wire no longer carries. */
+ * The wire carries a true Q8 em; the pin's minimum is one pixel. A smaller
+ * em is a counted, named skip - never silently drawn at a native size this
+ * fallback has no scaling authority for. */
 static void draw_text_substitute(kdp_client_t *client, const kdp_cmd_t *cmd) {
-    if (cmd->size != KDP_TEXT_SIZE_DRAWABLE) {
+    if (cmd->em_q8 < KDP_TEXT_EM_Q8_MIN) {
         client->stats.text_size_skipped++;
         return;
     }
@@ -748,7 +790,8 @@ static void draw_text_substitute(kdp_client_t *client, const kdp_cmd_t *cmd) {
         if (byte < 0x20U || byte > 0x7EU) {
             for (int py = 0; py < 7 * scale; py++) {
                 for (int px = 0; px < 3 * scale; px++) {
-                    put_px(client, ox + px, (int)cmd->y0 + py, cmd->colour, 255U);
+                    put_glyph_px(client, ox + px, (int)cmd->y0 + py, style_fill_colour(client),
+                                 client->style.fill_a);
                 }
             }
             continue;
@@ -759,8 +802,9 @@ static void draw_text_substitute(kdp_client_t *client, const kdp_cmd_t *cmd) {
                 if (((glyph[col] >> row) & 1U) != 0U) {
                     for (int dy = 0; dy < scale; dy++) {
                         for (int dx = 0; dx < scale; dx++) {
-                            put_px(client, ox + col * scale + dx, (int)cmd->y0 + row * scale + dy,
-                                   cmd->colour, 255U);
+                            put_glyph_px(client, ox + col * scale + dx,
+                                         (int)cmd->y0 + row * scale + dy, style_fill_colour(client),
+                                         client->style.fill_a);
                         }
                     }
                 }
@@ -857,6 +901,16 @@ static void render_reset_state(kdp_client_t *client) {
     client->clip_y = 0;
     client->clip_w = KDP_CANVAS_WIDTH;
     client->clip_h = KDP_CANVAS_HEIGHT;
+    /* A v7 frame always carries its own STYLE; these are the host fallback
+     * defaults for a hand-encoded frame that omits it. SRC here preserves the
+     * client's legacy alpha-replace behaviour for those hand-built frames. */
+    memset(&client->style, 0, sizeof(client->style));
+    client->style.mask = KDP_STYLE_FILL_ON;
+    client->style.fill_a = 255U;
+    client->style.stroke_a = 255U;
+    client->style.text_a = 255U;
+    client->style.stroke_weight = 1U;
+    memset(&client->shadow, 0, sizeof(client->shadow));
     client->blend_mode = KDP_BLEND_SRC;
     memcpy(client->transform, k_identity, sizeof(client->transform));
 }
@@ -940,8 +994,7 @@ static void handle_resource_evict(kdp_client_t *client, const kdp_cmd_t *cmd) {
 /* The CHECKPOINT/RESYNC bits ride a real FONT_FACE op (src/kdp_protocol.h).
  * A client renders that op as a no-op; only the recovery path consumes it. */
 static bool is_sync_font_face(const kdp_cmd_t *cmd) {
-    return cmd->opcode == (uint8_t)KDP_OP_FONT_FACE &&
-           cmd->font == (uint8_t)KDP_SYNC_FONT_ID &&
+    return cmd->opcode == (uint8_t)KDP_OP_FONT_FACE && cmd->font == (uint8_t)KDP_SYNC_FONT_ID &&
            (cmd->flags & (uint8_t)KDP_FONT_FLAG_SYNC_MASK) != 0U;
 }
 
@@ -973,9 +1026,8 @@ static void handle_font_face(kdp_client_t *client, const kdp_cmd_t *cmd) {
             face->flags = cmd->flags;
             face->weight = cmd->weight;
             face->fallback = cmd->fallback;
-            size_t family_len = cmd->data_len < KDP_FONT_FAMILY_MAX - 1U
-                                    ? cmd->data_len
-                                    : KDP_FONT_FAMILY_MAX - 1U;
+            size_t family_len =
+                cmd->data_len < KDP_FONT_FAMILY_MAX - 1U ? cmd->data_len : KDP_FONT_FAMILY_MAX - 1U;
             memcpy(face->family, cmd->data, family_len);
             face->family[family_len] = '\0';
             break;
@@ -1027,8 +1079,14 @@ static void render_cmds(kdp_client_t *client, size_t ncmds) {
             client->clip_w = KDP_CANVAS_WIDTH;
             client->clip_h = KDP_CANVAS_HEIGHT;
             break;
-        case KDP_OP_BLEND_MODE:
-            client->blend_mode = cmd->blend_mode;
+        case KDP_OP_STYLE:
+            /* The one ink authority: fill for faces, stroke for bands/lines,
+             * text for glyph bands, and the frame's blend mode. */
+            client->style = cmd->style;
+            client->blend_mode = cmd->style.blend;
+            break;
+        case KDP_OP_TEXT_SHADOW:
+            client->shadow = cmd->shadow;
             break;
         case KDP_OP_TRANSFORM:
             memcpy(client->transform, cmd->matrix, sizeof(client->transform));
@@ -1036,28 +1094,43 @@ static void render_cmds(kdp_client_t *client, size_t ncmds) {
         case KDP_OP_TRANSFORM_RESET:
             memcpy(client->transform, k_identity, sizeof(client->transform));
             break;
-        case KDP_OP_FILL_RECT:
-            draw_rect(client, cmd);
+        case KDP_OP_RECT:
+            /* The unified row carries radius 0 for a plain box; a non-zero
+             * radius selects the same integer corner predicate as before. */
+            if ((client->style.mask & KDP_STYLE_FILL_ON) != 0U) {
+                if (cmd->radius != 0U) {
+                    draw_rect_round(client, cmd);
+                } else {
+                    draw_rect(client, cmd);
+                }
+            }
             break;
-        case KDP_OP_ROUND_RECT:
-            draw_rect_round(client, cmd);
-            break;
-        case KDP_OP_CIRCLE:
-            draw_circle(client, cmd);
+        case KDP_OP_ELLIPSE:
+            if ((client->style.mask & KDP_STYLE_FILL_ON) != 0U) {
+                draw_ellipse(client, cmd);
+            }
             break;
         case KDP_OP_LINE:
-            draw_line(client, cmd);
+            if ((client->style.mask & KDP_STYLE_STROKE_ON) != 0U) {
+                draw_line(client, cmd);
+            }
             break;
         case KDP_OP_TRIANGLE:
-            draw_triangle(client, cmd);
+            if ((client->style.mask & KDP_STYLE_FILL_ON) != 0U) {
+                draw_triangle(client, cmd);
+            }
             break;
         case KDP_OP_GRADIENT_LINEAR:
-            draw_gradient_linear(client, cmd);
+            if ((client->style.mask & KDP_STYLE_FILL_ON) != 0U) {
+                draw_gradient_linear(client, cmd);
+            }
             break;
         case KDP_OP_GRADIENT_RADIAL:
-            draw_gradient_radial(client, cmd);
+            if ((client->style.mask & KDP_STYLE_FILL_ON) != 0U) {
+                draw_gradient_radial(client, cmd);
+            }
             break;
-        case KDP_OP_TEXT_RUN: {
+        case KDP_OP_TEXT: {
             client->stats.text_runs++;
             const kdp_lod_t *atlas = find_atlas(client, cmd->font);
             if (atlas != NULL) {
@@ -1114,8 +1187,8 @@ static void render_cmds(kdp_client_t *client, size_t ncmds) {
 /* History ring                                                        */
 /* ------------------------------------------------------------------ */
 
-static void history_push(kdp_client_t *client, const uint8_t *frame, size_t length,
-                         uint8_t seq, uint8_t flags) {
+static void history_push(kdp_client_t *client, const uint8_t *frame, size_t length, uint8_t seq,
+                         uint8_t flags) {
     uint8_t slot = client->history_head;
     memcpy(client->history[slot], frame, length);
     client->history_len[slot] = length;
@@ -1128,14 +1201,13 @@ static void history_push(kdp_client_t *client, const uint8_t *frame, size_t leng
 }
 
 bool kdp_client_history_frame(const kdp_client_t *client, size_t index, uint8_t *seq,
-                                 uint8_t *flags, const uint8_t **payload, size_t *length) {
+                              uint8_t *flags, const uint8_t **payload, size_t *length) {
     if (index >= client->history_count) {
         return false;
     }
     /* Ring order: history[oldest..newest]. */
-    size_t start = (size_t)client->history_count < KDP_CHECKPOINT_DEPTH
-                       ? 0U
-                       : (size_t)client->history_head;
+    size_t start =
+        (size_t)client->history_count < KDP_CHECKPOINT_DEPTH ? 0U : (size_t)client->history_head;
     size_t slot = (start + index) % KDP_CHECKPOINT_DEPTH;
     if (seq != NULL) {
         *seq = client->history_seq[slot];
@@ -1199,9 +1271,8 @@ static kdp_event_t finish_frame(kdp_client_t *client, uint8_t seq) {
         return KDP_EVENT_FRAME_INCOMPLETE;
     }
 
-    client->last_decode =
-        kdp_decode_frame(client->frame_buffer, client->frame_length, client->cmds,
-                            KDP_MAX_FRAME_OPS);
+    client->last_decode = kdp_decode_frame(client->frame_buffer, client->frame_length, client->cmds,
+                                           KDP_MAX_FRAME_OPS);
     switch (client->last_decode.status) {
     case KDP_DECODE_OK:
         break;
@@ -1247,8 +1318,7 @@ static kdp_event_t finish_frame(kdp_client_t *client, uint8_t seq) {
     return present_frame(client, false);
 }
 
-kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
-                                        size_t length) {
+kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk, size_t length) {
     if (client == NULL) {
         return KDP_EVENT_BAD_INPUT;
     }
@@ -1302,8 +1372,7 @@ kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
     if (client->frame_pending && h.frame_seq == client->frame_seq) {
         frame_sync_flags |= client->frame_sync_flags;
     }
-    const bool payload_is_checkpoint =
-        (frame_sync_flags & KDP_FONT_FLAG_CHECKPOINT) != 0U;
+    const bool payload_is_checkpoint = (frame_sync_flags & KDP_FONT_FLAG_CHECKPOINT) != 0U;
     if (client->last_completed_seq >= 0 && !payload_is_checkpoint &&
         (int8_t)((uint8_t)h.frame_seq - (uint8_t)client->last_completed_seq) <= 0) {
         client->stats.stale_dropped++;
@@ -1363,14 +1432,12 @@ kdp_event_t kdp_client_feed_chunk(kdp_client_t *client, const uint8_t *chunk,
     client->frame_length += payload_length;
     client->next_chunk_index = h.chunk_index + 1U;
 
-    client->last_event = (h.chunk_index + 1U == h.chunk_count)
-                             ? finish_frame(client, h.frame_seq)
-                             : client->last_event;
+    client->last_event = (h.chunk_index + 1U == h.chunk_count) ? finish_frame(client, h.frame_seq)
+                                                               : client->last_event;
     return client->last_event;
 }
 
-kdp_event_t kdp_client_feed_frame(kdp_client_t *client, const uint8_t *frame,
-                                        size_t length) {
+kdp_event_t kdp_client_feed_frame(kdp_client_t *client, const uint8_t *frame, size_t length) {
     if (client == NULL) {
         return KDP_EVENT_BAD_INPUT;
     }
@@ -1464,8 +1531,7 @@ void kdp_client_set_encoder(kdp_client_t *client, uint8_t enc, int16_t position)
     client->enc_dirty = true;
 }
 
-size_t kdp_client_encode_enc_state(kdp_client_t *client,
-                                      uint8_t out[KDP_UPLINK_ENC_STATE_LEN]) {
+size_t kdp_client_encode_enc_state(kdp_client_t *client, uint8_t out[KDP_UPLINK_ENC_STATE_LEN]) {
     if (client == NULL || out == NULL || !client->enc_dirty) {
         return 0U;
     }
@@ -1497,8 +1563,7 @@ void kdp_client_push_button(kdp_client_t *client, uint8_t btn, uint8_t state) {
     client->btn_ring_count++;
 }
 
-size_t kdp_client_encode_btn_event(kdp_client_t *client,
-                                      uint8_t out[KDP_UPLINK_BTN_EVENT_LEN]) {
+size_t kdp_client_encode_btn_event(kdp_client_t *client, uint8_t out[KDP_UPLINK_BTN_EVENT_LEN]) {
     if (client == NULL || out == NULL || client->btn_ring_count == 0U) {
         return 0U;
     }
@@ -1566,7 +1631,7 @@ uint16_t kdp_client_input_resolution(const kdp_client_t *client) {
 }
 
 void kdp_client_input_state(const kdp_client_t *client, uint8_t *enc, int16_t *position,
-                               uint8_t *pressed_mask, uint8_t *last_btn_seq) {
+                            uint8_t *pressed_mask, uint8_t *last_btn_seq) {
     if (client == NULL) {
         return;
     }

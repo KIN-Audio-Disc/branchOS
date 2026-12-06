@@ -125,13 +125,15 @@ a WIRE, emitted from that one façade so every existing call site — every page
 the radial labels, the layout's band — states its runs without changing:
 
 ```c
-/* one text op per GLYPH RUN — `text` (KDP 0x06: i16 x,y · u8 font,size ·
- * u16 colour · u8 n · u8[n] utf8) upright, `text_angle` (0xC2: the same plus
- * i16 angle_bam16 before the length) rotated — plus one `font_face` (0x84)
- * PER SEGMENT */
-lk_sketch_text(c, x, y, size, colour, utf8, n)   /* one upright run          */
+/* one text op per GLYPH RUN — `text` (KDP 0xD0: i16 x,y · u16 angle_bam16,
+ * em_q8 · u8 font,align,n · i16 tracking_q8,word_q8 · u8 flags · blob utf8),
+ * one 12-byte `text_shadow` (0xD5) STATE op when armed, plus one `font_face`
+ * (0x84) PER SEGMENT */
+lk_sketch_text(c, x, y, size, colour, utf8, n)   /* one upright legacy run   */
 lk_sketch_text_angle(c, x, y, size, colour, angle_bam16, utf8, n)
-                                                 /* one rotated run          */
+                                                 /* one rotated legacy run   */
+lk_sketch_text_p5(c, utf8, x, y, em_q8, n, angle_bam16, align, tracking_q8,
+                  word_q8, flags, colour)        /* the full v7 scalar door  */
 lk_sketch_text_lost(c, dropped)                  /* the one counted loss     */
 lk_sketch_text_stats_get(c, &stats)              /* ops / dropped / face     */
 lk_sketch_text_reset(c)                          /* lk_draw's frame bracket  */
@@ -144,22 +146,20 @@ contract; `tests/test_text_wire.c` is the judge.
 
 Three facts make it safe, and each is a rule rather than a hope:
 
-1. **THE OP IS THE RUN'S OWN ANGLE, AND SIZE IS `em_q8 >> 8` ON BOTH.** Upright
-   runs take `text` (0x06); every other angle takes `text_angle` (0xC2), which
-   is the pin's own additive row — 0x06 is untouched and nothing is renumbered.
-   The pinned executor refuses both BY NAME and continues the frame: 0x06
-   because its size is not 1 (“scaled text has no engine verb”), 0xC2 because
-   its `engine` is null (“the engine has no rotated-text verb”). So neither op
-   draws anything and the pixels do not move — proved by executing the segment
-   into a copy of the canvas, one arm per opcode. The emitter refuses an em of
-   1 px for 0x06 for exactly that reason: it is the one value this build's
-   executor would paint. 0xC2 needs no size guard because no size of it draws.
-2. **ROTATION IS NOT A LOSS ANY MORE; THE ARENA IS THE ONLY ONE.** A rotated run
-   is one 0xC2 op with its own BAM16 angle. `lk_sketch_text_stats` therefore has
-   no rotation counter: it carries `ops` (both opcodes) and the one remaining
-   `dropped` — a run that does not fit the 1,536 B sketch arena. The segment is
-   one CRC'd frame and cannot be flushed mid-picture, so that run is lost and
-   counted, and the loss draws nothing either.
+1. **THE RUN CARRIES ITS OWN ANGLE AND TRUE Q8 EM.** At wire v7 every run takes
+   the ONE `text` (0xD0) row: angle is BAM16, `em_q8` is a real Q8 u16, and
+   `align`, `tracking_q8`, `word_q8` and `flags` (bit 0 trim-left, bit 1
+   no-optical) travel in the same 16 fixed bytes before the blob. The legacy
+   whole-pixel size is scaled to Q8 by the producer; the p5 door takes `em_q8`
+   directly and refuses 0, >65535 and undefined flag bits by name. Face ink is
+   `style.fill`, the band is `style.text`, and `text_shadow` (0xD5) is 12 bytes
+   of STATE — off by default and saved by push/pop/frame unwind.
+2. **ROTATION IS NOT A LOSS; THE ARENA IS THE ONLY ONE.** A rotated run is the
+   same 0xD0 op with a nonzero angle. `lk_sketch_text_stats` therefore has no
+   rotation counter: it carries `ops` and the one remaining `dropped` — a run
+   that does not fit the sketch arena. The segment is one CRC'd frame and
+   cannot be flushed mid-picture, so that run is lost and counted, and the
+   loss draws nothing either.
 3. **THE FACE IS A REQUEST, DECLARED PER SEGMENT.** `font_face` (0x84) declares
    font 1, weight 400, fallback 0xFF and the family “PP Neue Montreal” once per
    segment — not once per frame, because a segment inherits no state and a page
@@ -215,7 +215,7 @@ its own zone), and the shell appends
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
 resolves page targets from those nav fields through the one new shipped door
-`lk_wasm_screen_req` (ABI 131154, version 2 after the layout change).
+`lk_wasm_screen_req` (ABI 458829, version 7 (77 doors: 72 core imports + 5 host helpers)).
 
 | door | what it answers |
 |---|---|

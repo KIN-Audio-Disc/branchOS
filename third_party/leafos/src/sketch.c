@@ -259,23 +259,11 @@ static int reopen(lk_sketch *s) {
  * and is stated at `pen_rgb888`: the enable writes the 565 word, so the 8-bit
  * op must follow it. */
 static int fill_once(lk_sketch *s, lk_rgba ink) {
-  int rc = lk_pen_fill(&s->pen, gfx_rgb565_from_rgba(ink));
-  if (rc != GFX_OP_OK)
-    return rc;
-  rc = lk_pen_rgb888(&s->pen, (uint8_t)LK_PEN_INK_FILL, ink.r, ink.g, ink.b);
-  if (rc != GFX_OP_OK)
-    return rc;
-  return lk_pen_alpha(&s->pen, ink.a);
+  return lk_pen_style_fill(&s->pen, ink);
 }
 
 static int stroke_once(lk_sketch *s, lk_rgba ink, uint8_t weight) {
-  int rc = lk_pen_stroke(&s->pen, gfx_rgb565_from_rgba(ink), weight);
-  if (rc != GFX_OP_OK)
-    return rc;
-  rc = lk_pen_rgb888(&s->pen, (uint8_t)LK_PEN_INK_STROKE, ink.r, ink.g, ink.b);
-  if (rc != GFX_OP_OK)
-    return rc;
-  return lk_pen_alpha(&s->pen, ink.a);
+  return lk_pen_style_stroke(&s->pen, ink, weight);
 }
 
 /* A wedge is one state triple plus one draw, and the four are retried as a
@@ -401,21 +389,20 @@ int lk_ellipse(lk_core *c, int16_t cx, int16_t cy, uint16_t rx, uint16_t ry) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* v6 ellipse is fill-only: noFill emits nothing */
   LK_SKETCH_RETRY(c, s, lk_pen_ellipse(&s->pen, cx, cy, rx, ry));
   return rc;
 }
 
-/* THE FILL ON A DISC. Wire v4 retired `pen_disc` (0x52) into `circle` (0x04),
- * so this verb now carries the fill COLOUR the style record already holds
- * instead of relying on the executor to read a pen. That moves the `no_fill`
- * gate here, to the producer, which is where the style lives: the executor
- * draws exactly what it is told, and a page that called no_fill emits nothing
- * rather than emitting a draw it expects to be suppressed.
+/* THE FILL ON A DISC. Wire v6 retired `circle` into the one ellipse row, so
+ * this verb sends the same radius twice and reads the ink from the style
+ * record. That keeps the `no_fill` gate here, to the producer, where the style
+ * lives: a page that called no_fill emits nothing rather than a draw it
+ * expects to be suppressed.
  *
- * Byte identity is kept by the executor, not here: circle passes the colour
- * through the same pen_paint every pen draw used, so at the default alpha 255
- * the pixels are the ones pen_disc produced. No geometry, no clamp, no
- * predicate: the radius goes to the wire and c_disc owns the lattice. */
+ * Byte identity is kept by the executor, not here: rx == ry is the same
+ * integer lattice c_disc used. No geometry, no clamp, no predicate. */
 int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -426,16 +413,14 @@ int lk_circle(lk_core *c, int16_t cx, int16_t cy, uint16_t r) {
     return rc;
   if (s->style.fill_on == 0u)
     return GFX_OP_OK; /* p5's fill is off: nothing to draw, nothing to emit */
-  LK_SKETCH_RETRY(c, s,
-                  gfx_emit_circle(s->pen.writer, cx, cy, r,
-                                  gfx_rgb565_from_rgba(s->style.fill)));
+  LK_SKETCH_RETRY(c, s, gfx_emit_ellipse(s->pen.writer, cx, cy, r, r));
   return rc;
 }
 
-/* THE FILL ON A BOX. Same collapse as lk_circle above: `pen_rect` (0x51) was
- * retired into `fill_rect` (0x02) in wire v4, the style record supplies the
- * colour, and the no_fill gate is producer-side. The caller still owns the fill
- * STATE (leafos_sketch.h, lk_box) — this verb reads it, it does not change it. */
+/* THE FILL ON A BOX. Same collapse as lk_circle above: the v6 rect row is the
+ * only box row, the style record supplies the ink, and the no_fill gate is
+ * producer-side. The caller still owns the fill STATE (leafos_sketch.h,
+ * lk_box) — this verb reads it, it does not change it. */
 int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
   lk_sketch *s = sketch(c);
   int rc;
@@ -446,9 +431,7 @@ int lk_box(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h) {
     return rc;
   if (s->style.fill_on == 0u)
     return GFX_OP_OK;
-  LK_SKETCH_RETRY(c, s,
-                  gfx_emit_fill_rect(s->pen.writer, x, y, w, h,
-                                     gfx_rgb565_from_rgba(s->style.fill)));
+  LK_SKETCH_RETRY(c, s, gfx_emit_rect(s->pen.writer, x, y, w, h, 0u));
   return rc;
 }
 
@@ -488,17 +471,15 @@ int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s,
-                  gfx_emit_line(s->pen.writer, x0, y0, x1, y1, width,
-                                gfx_rgb565_from_rgba(ink)));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, width));
+  LK_SKETCH_RETRY(c, s, gfx_emit_line(s->pen.writer, x0, y0, x1, y1));
   return rc;
 }
 
 /* THE FOUR NATIVE 8-BIT DRAWS (0xC5..0xC8). Each op CARRIES the caller's
- * four channels, so no RGB565 word and no pen state stands between this verb
- * and the engine's own c_line / c_rect_outline / c_point / c_blit_a8. The
- * generated emitter is the only arithmetic here: it writes the pin's field
- * order, and the executor calls the same engine verb a direct producer calls. */
+ * four channels, so no RGB565 word stands between this verb and the engine's
+ * own composite. The generated emitter is the only arithmetic here: it writes
+ * the pin's field order, and the executor reads the one v6 style record. */
 int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                  lk_rgba ink) {
   lk_sketch *s = sketch(c);
@@ -508,8 +489,8 @@ int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_line_rgba(s->pen.writer, x0, y0, x1, y1,
-                                           ink.r, ink.g, ink.b, ink.a));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, 1u));
+  LK_SKETCH_RETRY(c, s, gfx_emit_line(s->pen.writer, x0, y0, x1, y1));
   return rc;
 }
 
@@ -522,9 +503,13 @@ int lk_rect_outline_rgba(lk_core *c, int16_t x, int16_t y, uint16_t w,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline_rgba(
-                            s->pen.writer, x, y, w, h, t, ink.r, ink.g, ink.b,
-                            ink.a));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, t));
+  /* The unified rect reads BOTH style bits; this verb promises an outline, so
+   * the fill bit is off across the draw and restored after it. */
+  LK_SKETCH_RETRY(c, s, lk_pen_no_fill(&s->pen));
+  LK_SKETCH_RETRY(c, s, gfx_emit_rect(s->pen.writer, x, y, w, h, 0u));
+  if (s->style.fill_on != 0u)
+    LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, s->style.fill));
   return rc;
 }
 
@@ -536,8 +521,10 @@ int lk_point_rgba(lk_core *c, int16_t x, int16_t y, lk_rgba ink) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_point_rgba(s->pen.writer, x, y, ink.r, ink.g,
-                                            ink.b, ink.a));
+  /* v6 point reads the STROKE ink and requires weight > 0; the old fill-only
+   * setter would leave the op a counted, named skip. */
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, 1u));
+  LK_SKETCH_RETRY(c, s, gfx_emit_point(s->pen.writer, x, y));
   return rc;
 }
 
@@ -558,9 +545,80 @@ int lk_coverage_blit(lk_core *c, int16_t x, int16_t y, uint16_t w, uint16_t h,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s,
-                  gfx_emit_coverage_blit(s->pen.writer, x, y, w, h, stride, n,
-                                         ink.r, ink.g, ink.b, ink.a, cov));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, ink));
+  LK_SKETCH_RETRY(c, s, gfx_emit_coverage_blit(s->pen.writer, x, y, w, h,
+                                              stride, n, 0u, cov));
+  if (rc != GFX_OP_OK)
+    return rc;
+  return lk_sketch_flush(c);
+}
+
+/* No libc in the freestanding module: compare the 18 scalar fields here,
+ * not with memcmp from a header the wasm build cannot include. */
+static int style_same(const lk_pen_style_v6 *a, const lk_pen_style_v6 *b) {
+  return a->mask == b->mask && a->fill_r == b->fill_r &&
+         a->fill_g == b->fill_g && a->fill_b == b->fill_b &&
+         a->fill_a == b->fill_a && a->stroke_r == b->stroke_r &&
+         a->stroke_g == b->stroke_g && a->stroke_b == b->stroke_b &&
+         a->stroke_a == b->stroke_a && a->text_r == b->text_r &&
+         a->text_g == b->text_g && a->text_b == b->text_b &&
+         a->text_a == b->text_a &&
+         a->stroke_weight == b->stroke_weight &&
+         a->text_stroke_weight == b->text_stroke_weight &&
+         a->cap == b->cap && a->join == b->join && a->blend == b->blend;
+}
+
+int lk_sketch_style_v6(const lk_core *c, lk_pen_style_v6 *out) {
+  /* The region accessor takes a mutable core (it opens regions on first
+   * use); this read-only door never writes through the cast. */
+  const lk_sketch *s = sketch((lk_core *)(uintptr_t)c);
+
+  if (c == 0 || s == 0 || out == 0)
+    return GFX_OP_BAD_ARG;
+  *out = s->pen.style;
+  return GFX_OP_OK;
+}
+
+int lk_coverage_blit_ink(lk_core *c, int16_t x, int16_t y, uint16_t w,
+                         uint16_t h, uint16_t stride, uint16_t n,
+                         uint8_t slot, lk_rgba ink, const uint8_t *cov) {
+  lk_sketch *s = sketch(c);
+  lk_pen_style_v6 saved;
+  int rc;
+
+  if (s == 0 || cov == 0 || slot > 2u)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  saved = s->pen.style;
+  if (slot == 2u) {
+    /* The v6 style record's THIRD ink. No new paint source: the executor
+     * reads c_pen_text_stroke_rgba, so the row and the style cannot disagree.
+     */
+    s->pen.style.text_r = ink.r;
+    s->pen.style.text_g = ink.g;
+    s->pen.style.text_b = ink.b;
+    s->pen.style.text_a = ink.a;
+    s->pen.style.mask =
+        (uint8_t)(s->pen.style.mask | (uint8_t)LK_STYLE_TEXT_STROKE_ON);
+    rc = lk_pen_style_apply(&s->pen);
+  } else if (slot == 1u) {
+    rc = lk_pen_style_stroke(&s->pen, ink, s->pen.style.stroke_weight);
+  } else {
+    rc = lk_pen_style_fill(&s->pen, ink);
+  }
+  if (rc == GFX_OP_OK)
+    rc = gfx_emit_coverage_blit(s->pen.writer, x, y, w, h, stride, n,
+                                slot, cov);
+  /* Restore the MIRROR, and the canvas with it: only this row carries the
+   * extra ink bit. The restore emit is part of the same frame as the blit. */
+  if (style_same(&saved, &s->pen.style) == 0) {
+    int restored = lk_pen_style_apply(&s->pen);
+    s->pen.style = saved;
+    if (rc == GFX_OP_OK)
+      rc = restored;
+  }
   if (rc != GFX_OP_OK)
     return rc;
   return lk_sketch_flush(c);
@@ -574,6 +632,8 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* v6 polygon is fill-only */
   LK_SKETCH_RETRY(c, s, lk_pen_polygon(&s->pen, xy, count));
   return rc;
 }
@@ -642,10 +702,14 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   rc = declare_face(s);
   if (rc != GFX_OP_OK)
     return rc;
-  /* wire v4: text_run is the ONE text op; angle 0, align LEFT, slot 0xFF (the
-   * inline colour this door already carries). */
-  rc = gfx_emit_text_run(&s->writer, x, y, 1u, size, colour, 0, 0u, 0xFFu, n,
-                         utf8);
+  /* v7 text is ONE op: a real BAM16 angle, em Q8, LEFT align, no tracking or
+   * word spacing and no flags. The legacy size is whole pixels, so em_q8 is
+   * that integer scaled once here, at the producer. */
+  rc = lk_pen_style_fill(&s->pen, gfx_rgb565_to_rgba(colour));
+  if (rc != GFX_OP_OK)
+    return rc;
+  rc = gfx_emit_text(&s->writer, x, y, 0u, (uint16_t)size << 8, 1u,
+                     (uint8_t)LK_SKETCH_LEFT, n, 0, 0, 0u, utf8);
   if (rc != GFX_OP_OK)
     return rc;
   s->txt_ops += 1u;
@@ -658,16 +722,20 @@ int lk_sketch_text_angle(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_RUN_N_MAX)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
+  /* v7 carries the angle in the run itself: no second rotated op. */
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
   rc = declare_face(s);
   if (rc != GFX_OP_OK)
     return rc;
-  rc = gfx_emit_text_run(&s->writer, x, y, 1u, size, colour, angle_bam16, 0u,
-                         0xFFu, n, utf8);
+  rc = lk_pen_style_fill(&s->pen, gfx_rgb565_to_rgba(colour));
+  if (rc != GFX_OP_OK)
+    return rc;
+  rc = gfx_emit_text(&s->writer, x, y, (uint16_t)angle_bam16,
+                     (uint16_t)size << 8, 1u, 0u, n, 0, 0, 0u, utf8);
   if (rc != GFX_OP_OK)
     return rc;
   s->txt_ops += 1u;
@@ -686,11 +754,9 @@ int lk_sketch_palette_set(lk_core *c, const lk_rgba *three) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(
-      c, s, gfx_emit_palette_set(s->pen.writer, three[0].r, three[0].g,
-                                 three[0].b, three[1].r, three[1].g,
-                                 three[1].b, three[2].r, three[2].g,
-                                 three[2].b));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, three[0]));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, three[1], 0u));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_text(&s->pen, three[2]));
   return rc;
 }
 
@@ -700,13 +766,17 @@ int lk_sketch_text_styled(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_RUN_N_MAX)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
+  (void)slot; /* v6 has one face ink; a palette slot is no longer on the wire */
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_text_run(&s->writer, x, y, 1u, size, colour,
-                                          0, align, slot, n, utf8));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen,
+                                         gfx_rgb565_to_rgba(colour)));
+  LK_SKETCH_RETRY(c, s, gfx_emit_text(&s->writer, x, y, 0u,
+                                     (uint16_t)size << 8, 1u, align, n,
+                                     0, 0, 0u, utf8));
   if (rc == GFX_OP_OK)
     s->txt_ops += 1u;
   return rc;
@@ -798,79 +868,12 @@ int lk_sketch_flush(lk_core *c) {
  * colour that names none falls to slot 0 (fg). Table offsets differ: 0xC2
  * puts n at +10 and utf8 at +11, 0xCC puts them at +12 and +13.
  */
-static uint16_t replay_token_565(const lk_core *c, int slot) {
-  const lk_tokens *t = &c->reg.tokens;
-  uint8_t r;
-  uint8_t g;
-  uint8_t b;
-  switch (slot) {
-  case 0: r = t->fg_r; g = t->fg_g; b = t->fg_b; break;
-  case 1: r = t->bg_r; g = t->bg_g; b = t->bg_b; break;
-  default: r = t->ac_r; g = t->ac_g; b = t->ac_b; break;
-  }
-  return (uint16_t)(((uint16_t)(r >> 3) << 11) |
-                    ((uint16_t)(g >> 2) << 5) | (uint16_t)(b >> 3));
-}
 
 static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
-  size_t at = (size_t)GFX_WIRE_HEADER_BYTES;
-  while (at < len) {
-    const gfx_op_layout *layout;
-    const uint8_t *payload;
-    size_t available;
-    size_t size;
-    uint8_t opcode = frame[at];
-    if (opcode == (uint8_t)GFX_OP_END_FRAME)
-      return;
-    layout = gfx_op_layout_find(opcode);
-    if (layout == 0)
-      return; /* the executor already refused the frame; draw nothing */
-    payload = frame + at + 1u;
-    available = len - at - 1u;
-    size = gfx_op_payload_size(layout, payload, available);
-    if (size == SIZE_MAX)
-      return;
-    if (opcode == (uint8_t)GFX_OP_TEXT_RUN) {
-      /* ONE text op since v4, so the offsets are not a choice any more. */
-      const size_t n_off = (size_t)GFX_OP_TEXT_RUN_N_OFF;
-      const size_t fixed = (size_t)GFX_OP_TEXT_RUN_PAYLOAD;
-      const size_t x_off = (size_t)GFX_OP_TEXT_RUN_X_OFF;
-      const size_t y_off = (size_t)GFX_OP_TEXT_RUN_Y_OFF;
-      const size_t size_off = (size_t)GFX_OP_TEXT_RUN_SIZE_OFF;
-      const size_t colour_off = (size_t)GFX_OP_TEXT_RUN_COLOUR_OFF;
-      const size_t angle_off = (size_t)GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF;
-      if (size >= fixed) {
-        uint8_t n = payload[n_off];
-        if (n > 0u && size >= fixed + n) {
-          uint16_t ink = gfxi_get_u16(payload + colour_off);
-          uint8_t slot = 0xffu;
-          int s;
-          for (s = 0; s < 3; s++) {
-            if (replay_token_565(c, s) == ink) {
-              slot = (uint8_t)s;
-              break;
-            }
-          }
-          /* text_run's slot >= 3 means INLINE colour. This host replay can
-           * paint only the core's three token slots: an inline 565 word that
-           * matches none of them is a named skip, never palette[0]/fg. */
-          if (payload[GFX_OP_TEXT_RUN_SLOT_OFF] >= 3u && slot == 0xffu) {
-            at += 1u + size;
-            continue;
-          }
-          if (slot == 0xffu)
-            slot = 0u;
-          (void)lk_text_draw_styled(
-              c, (int)gfxi_get_i16(payload + x_off),
-              (int)gfxi_get_i16(payload + y_off),
-              (const char *)(payload + fixed), (int)n,
-              (int)payload[size_off], gfxi_get_u16(payload + angle_off),
-              slot, 0);
-        }
-      }
-    }
-    at += 1u + size;
-  }
+  /* Wire v6's `text` op is geometry-only: the ink is in the style state and
+   * the core executor owns the rasteriser. This host hook existed only for
+   * v5's colour-bearing retired text rows; it is deliberately empty. */
+  (void)c; (void)frame; (void)len;
 }
 
 /* The host-written AS ops stream arrives as the SAME segment framing the
@@ -1280,27 +1283,18 @@ int lk_sketch_rect(lk_core *c, int32_t x, int32_t y, int32_t w, int32_t h,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  if (radius > 0) {
-    LK_SKETCH_RETRY(c, s,
-                    gfx_emit_round_rect(s->pen.writer, wire_i16(box.x),
-                                        wire_i16(box.y), wire_u16(box.w),
-                                        wire_u16(box.h),
-                                        gfx_rgb565_from_rgba(s->style.fill),
-                                        (uint8_t)radius));
-  } else if (s->style.fill_on != 0u) {
-    LK_SKETCH_RETRY(c, s,
-                    gfx_emit_fill_rect(s->pen.writer, wire_i16(box.x),
-                                       wire_i16(box.y), wire_u16(box.w),
-                                       wire_u16(box.h),
-                                       gfx_rgb565_from_rgba(s->style.fill)));
-  } else if (s->style.stroke_on != 0u) {
-    LK_SKETCH_RETRY(c, s, gfx_emit_rect_outline_rgba(
-                              s->pen.writer, wire_i16(box.x), wire_i16(box.y),
-                              wire_u16(box.w), wire_u16(box.h),
-                              s->style.stroke_weight, s->style.stroke.r,
-                              s->style.stroke.g, s->style.stroke.b,
-                              s->style.stroke.a));
-  }
+  /* The one v6 rect row carries both inks: the style mask decides what the
+   * engine fills and strokes in a single bounded pass. Neither bit emits
+   * nothing. */
+  if (s->style.fill_on == 0u && s->style.stroke_on == 0u)
+    return rc;
+  if (s->style.stroke_on != 0u)
+    LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, s->style.stroke,
+                                            s->style.stroke_weight));
+  LK_SKETCH_RETRY(c, s,
+                  gfx_emit_rect(s->pen.writer, wire_i16(box.x),
+                                wire_i16(box.y), wire_u16(box.w),
+                                wire_u16(box.h), (uint8_t)radius));
   return rc;
 }
 
@@ -1314,21 +1308,23 @@ int lk_sketch_circle_d(lk_core *c, int32_t cx, int32_t cy, int32_t d) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK;
   if (s->style.ellipse_mode == (uint8_t)LK_SKETCH_CENTER) {
     LK_SKETCH_RETRY(c, s,
-                    gfx_emit_circle(s->pen.writer, wire_i16(cx), wire_i16(cy),
-                                    wire_u16(extent_i32(d) / 2),
-                                    gfx_rgb565_from_rgba(s->style.fill)));
+                    gfx_emit_ellipse(s->pen.writer, wire_i16(cx),
+                                     wire_i16(cy),
+                                     wire_u16(extent_i32(d) / 2),
+                                     wire_u16(extent_i32(d) / 2)));
     return rc;
   }
   lk_mode_adjust(cx, cy, d, d, s->style.ellipse_mode, &box);
   if (box.w == box.h) {
     LK_SKETCH_RETRY(c, s,
-                    gfx_emit_circle(s->pen.writer,
-                                    wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
-                                    wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
-                                    wire_u16(box.w / 2),
-                                    gfx_rgb565_from_rgba(s->style.fill)));
+                    gfx_emit_ellipse(s->pen.writer,
+                                     wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
+                                     wire_i16((int32_t)((int64_t)box.y + box.h / 2)),
+                                     wire_u16(box.w / 2), wire_u16(box.w / 2)));
   } else {
     LK_SKETCH_RETRY(c, s,
                     gfx_emit_ellipse(s->pen.writer,
@@ -1351,6 +1347,8 @@ int lk_sketch_ellipse(lk_core *c, int32_t cx, int32_t cy, int32_t w,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK;
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_ellipse(s->pen.writer,
                                    wire_i16((int32_t)((int64_t)box.x + box.w / 2)),
@@ -1396,10 +1394,10 @@ int lk_sketch_line(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  LK_SKETCH_RETRY(c, s, gfx_emit_line_rgba(s->pen.writer, wire_i16(x0),
-                                           wire_i16(y0), wire_i16(x1),
-                                           wire_i16(y1), ink.r, ink.g, ink.b,
-                                           ink.a));
+  LK_SKETCH_RETRY(c, s, lk_pen_style_stroke(&s->pen, ink, 1u));
+  LK_SKETCH_RETRY(c, s, gfx_emit_line(s->pen.writer, wire_i16(x0),
+                                     wire_i16(y0), wire_i16(x1),
+                                     wire_i16(y1)));
   return rc;
 }
 
@@ -1413,11 +1411,12 @@ int lk_sketch_triangle(lk_core *c, int32_t x0, int32_t y0, int32_t x1,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u)
+    return GFX_OP_OK; /* v6 triangle is fill-only */
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_triangle(s->pen.writer, wire_i16(x0), wire_i16(y0),
                                     wire_i16(x1), wire_i16(y1), wire_i16(x2),
-                                    wire_i16(y2),
-                                    gfx_rgb565_from_rgba(s->style.fill)));
+                                    wire_i16(y2)));
   return rc;
 }
 
@@ -1436,27 +1435,34 @@ int lk_sketch_background(lk_core *c, lk_rgba ink) {
 }
 
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
-                      int32_t size, int32_t n, int32_t angle_bam,
-                      uint16_t colour) {
+                      uint32_t em_q8, int32_t n, uint32_t angle_bam16,
+                      uint32_t align, int32_t tracking_q8, int32_t word_q8,
+                      uint32_t flags, uint16_t colour) {
   lk_sketch *s = sketch(c);
-  int32_t em;
   int rc;
 
-  if (s == 0 || utf8 == 0 || n < 0 || n > (int32_t)GFX_OP_TEXT_RUN_N_MAX)
+  if (s == 0 || utf8 == 0)
     return GFX_OP_BAD_ARG;
-  em = (size >= 0) ? size : (int32_t)s->style.text_size;
+  if (n < (int32_t)GFX_DOMAIN_TEXT_N_MIN ||
+      n > (int32_t)GFX_DOMAIN_TEXT_N_MAX)
+    return GFX_OP_BAD_ARG; /* the v7 blob length is a nonzero u8 minus 16 */
+  if (em_q8 == 0u || em_q8 > 65535u)
+    return GFX_OP_BAD_ARG; /* the em is a true Q8 u16, not a pixel count */
+  if ((flags & ~(uint32_t)GFX_DOMAIN_TEXT_FLAG_KNOWN) != 0u)
+    return GFX_OP_BAD_ARG; /* only trim-left and no-optical are defined */
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  /* The p5 door is the ONE consolidated producer: LEFT/0 placement and slot
-   * 0xFF keep the carried RGB565 word authoritative; 13 + n fits the u8
-   * extension length because n was bounded above by the generated
-   * GFX_OP_TEXT_RUN_N_MAX, not by a literal. */
+  /* One 0xD0 op, face ink from the carried RGB565 word: 16 fixed bytes plus
+   * the blob, so the generated n bound is the only length authority. */
+  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen,
+                                         gfx_rgb565_to_rgba(colour)));
   LK_SKETCH_RETRY(c, s,
-                  gfx_emit_text_run(s->pen.writer, wire_i16(x), wire_i16(y),
-                                    s->style.text_font, (uint8_t)em, colour,
-                                    wire_i16(angle_bam), 0u, 0xFFu,
-                                    (uint8_t)n, utf8));
+                  gfx_emit_text(s->pen.writer, wire_i16(x), wire_i16(y),
+                                (uint16_t)angle_bam16, (uint16_t)em_q8,
+                                s->style.text_font, (uint8_t)align,
+                                (uint8_t)n, (int16_t)tracking_q8,
+                                (int16_t)word_q8, (uint8_t)flags, utf8));
   return rc;
 }
 
@@ -1574,6 +1580,10 @@ int lk_sketch_shape_end(lk_core *c, lk_sketch_shape *shape, uint8_t kind) {
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
+  if (s->style.fill_on == 0u) {
+    shape->count = 0u;
+    return GFX_OP_OK; /* polygon and curve are fill-only on this wire */
+  }
   if (kind == 0u)
     LK_SKETCH_RETRY(c, s, gfx_emit_polygon(s->pen.writer, shape->count, pts));
   else

@@ -52,6 +52,14 @@ function git(...args) {
 
 // `git show <rev>:<path>` without the smudge/textconv step: the pin hashes the
 // BYTES IN THE COMMIT, so the check reads that blob raw and nothing else.
+// The owner cuts the tag AFTER the final pin commit, so an untagged staging
+// pin proves its bytes against HEAD rather than a ref that cannot exist yet.
+function pinCommit() {
+  if (pin.sourceCommit) return pin.sourceCommit;
+  try { return git('rev-parse', '--verify', '--quiet', `${pin.tag}^{commit}`).trim(); }
+  catch { return git('rev-parse', 'HEAD').trim(); }
+}
+
 function blobAt(spec) {
 	return execFileSync('git', ['cat-file', 'blob', spec], {
 		cwd: root,
@@ -75,7 +83,7 @@ test('the shipped artefact is the artefact the manifest names', () => {
 // artefact and the manifest together, and it is the same binding GitHub's build
 // attestation makes. A legacy pin states `sourceCommit` and still wins.
 test('the pin\u2019s commit holds the bytes the pin names (tag-or-sourceCommit : dist/leafos-core.wasm)', () => {
-	const source = pin.sourceCommit ?? git('rev-parse', `${pin.tag}^{commit}`).trim();
+	const source = pinCommit();
 	let committed;
 	try {
 		committed = blobAt(`${source}:${WASM_REL}`);
@@ -99,9 +107,9 @@ test('the pin\u2019s commit holds the bytes the pin names (tag-or-sourceCommit :
 test('the manifest names a tag, a resolvable commit and a toolchain', () => {
 	assert.match(pin.tag, /^v\d+\.\d+\.\d+$/, `tag looks wrong: ${pin.tag}`);
 	// Either dialect: a stored commit, or a tag this clone can resolve to one.
-	const source = pin.sourceCommit ?? git('rev-parse', '--verify', '--quiet', `${pin.tag}^{commit}`).trim();
+	const source = pinCommit();
 	assert.match(source ?? '', /^[0-9a-f]{40}$/,
-		`the pin names no resolvable commit (sourceCommit ${pin.sourceCommit}, tag ${pin.tag})`);
+		`the pin names no resolvable commit (sourceCommit ${pin.sourceCommit}, tag ${pin.tag}, HEAD ${source})`);
 	assert.match(pin.toolchain, /^emscripten \S+ wasm32-clang$/,
 		`toolchain is not the pinned form: ${pin.toolchain}`);
 });

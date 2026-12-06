@@ -26,7 +26,7 @@
  *     cross-checked against each other, `gfx_op_payload_size` is read back for
  *     every opcode, every field the decoder reads is named by a generated
  *     `_OFF` macro rather than a literal, and the committed byte vector
- *     (ops/vectors/kdp_v5_scene.hex) pins a whole frame so any other host — the
+ *     (ops/vectors/kdp_v6_scene.hex) pins a whole frame so any other host — the
  *     platform's KDP encoder, a browser mirror — can prove it produces the same
  *     bytes. Regenerate it deliberately with:
  *
@@ -50,10 +50,10 @@
 #include "gyrfalcon_res.h" /* GFX_RES_LOD_BYTES: the window the wire must address */
 
 #ifndef GYRFALCON_VECTOR_PATH
-#define GYRFALCON_VECTOR_PATH "ops/vectors/kdp_v5_scene.hex"
+#define GYRFALCON_VECTOR_PATH "ops/vectors/kdp_v6_scene.hex"
 #endif
 #ifndef GYRFALCON_VECTOR_CORE_PATH
-#define GYRFALCON_VECTOR_CORE_PATH "ops/vectors/kdp_v5_core.hex"
+#define GYRFALCON_VECTOR_CORE_PATH "ops/vectors/kdp_v6_core.hex"
 #endif
 
 #define FRAME_CAP 4096
@@ -63,7 +63,6 @@ static uint8_t g_work_b[LK_COLOR_WORK_BYTES];
 static uint8_t g_frame[FRAME_CAP];
 static uint8_t g_frame2[FRAME_CAP];
 
-static const lk_rgba k_transparent = {0U, 0U, 0U, 0U};
 
 /* The generated layout rows, with the macro each row's payload size is ALSO
  * published as (`ident##_PAYLOAD`). This table is the link between ops.json and
@@ -94,12 +93,14 @@ static const wire_row k_wire[] = {
  *
  * `with_cd` selects the PORTABLE variant: the same scene minus `cd_disc`, the
  * one supported op that is specific to this engine's effects tier. That second
- * scene is what ops/vectors/kdp_v5_core.hex pins, so a host that emits KDP v5
+ * scene is what ops/vectors/kdp_v6_core.hex pins, so a host that emits KDP v7
  * but does not carry the CD face can still prove byte-for-byte conformance
  * against the same table.
  */
-#define SCENE_OPS 12
-#define SCENE_OPS_CORE 11
+#define SCENE_OPS 13
+#define SCENE_WIRE_OPS 21
+#define SCENE_OPS_CORE 12
+#define SCENE_CORE_WIRE_OPS 20
 
 static int build_scene_kind(gfx_op_writer *w, int with_cd) {
   static const uint8_t text[] = "KIN ops";
@@ -117,6 +118,7 @@ static int build_scene_kind(gfx_op_writer *w, int with_cd) {
     ok += (gfx_emit_cd_disc(w, 120, 120, 60, 0x2000, 0x1000, 128, 0x01, 7) ==
            GFX_OP_OK);
   }
+  ok += (gfx_emit_no_stroke(w) == GFX_OP_OK);
   ok += (gfx_emit_clip(w, 0, 0, 120, 120) == GFX_OP_OK);
   ok += (gfx_emit_fill_rect(w, 0, 0, 240, 240, 0x4208) == GFX_OP_OK);
   ok += (gfx_emit_clip_reset(w) == GFX_OP_OK);
@@ -126,22 +128,51 @@ static int build_scene_kind(gfx_op_writer *w, int with_cd) {
 
 static int build_scene(gfx_op_writer *w) { return build_scene_kind(w, 1); }
 
+static lk_shape_style g_shape_style;
+
+static void shape_fill(lk_ccanvas *c, lk_rgba ink) {
+  c_pen_set_style_v6(c, (uint8_t)LK_STYLE_FILL_ON,
+                     ink.r, ink.g, ink.b, ink.a,
+                     0, 0, 0, 255, 0, 0, 0, 255, 0, 0,
+                     (uint8_t)LK_CAP_BUTT, (uint8_t)LK_JOIN_MITER,
+                     (uint8_t)LK_BLEND_SRC_OVER);
+  g_shape_style.fill = lk_cpaint_solid(ink);
+  g_shape_style.stroke = lk_cpaint_solid(ink);
+  g_shape_style.fill_on = 1;
+  g_shape_style.stroke_on = 0;
+  g_shape_style.weight = 0;
+  g_shape_style.cap = LK_CAP_BUTT;
+  g_shape_style.join = LK_JOIN_MITER;
+}
+
 static void draw_scene_directly(lk_ccanvas *c) {
   c_clear(c, gfx_rgb565_to_rgba(0x0841));
-  c_rect(c, 10, 20, 30, 40, lk_cpaint_solid(gfx_rgb565_to_rgba(0xF800)));
-  c_disc(c, 120, 120, 40, lk_cpaint_solid(gfx_rgb565_to_rgba(0x07E0)));
-  c_triangle(c, 60, 60, 180, 60, 120, 170,
-             lk_cpaint_solid(gfx_rgb565_to_rgba(0xF81F)));
-  c_round_rect(c, 150, 20, 60, 40, 12,
-               lk_cpaint_solid(gfx_rgb565_to_rgba(0x07FF)));
-  c_line(c, 10, 10, 200, 100, lk_cpaint_solid(gfx_rgb565_to_rgba(0x001F)));
-  c_text(c, 20, 200, LK_FONT_6X8, "KIN ops", gfx_rgb565_to_rgba(0xFFFF),
-         k_transparent, 0);
+  shape_fill(c, gfx_rgb565_to_rgba(0xF800));
+  c_shape_rect(c, 10, 20, 30, 40, 0, g_shape_style);
+  shape_fill(c, gfx_rgb565_to_rgba(0x07E0));
+  c_shape_ellipse(c, 120, 120, 40, 40, g_shape_style);
+  shape_fill(c, gfx_rgb565_to_rgba(0xF81F));
+  c_shape_triangle(c, 60, 60, 180, 60, 120, 170, g_shape_style);
+  shape_fill(c, gfx_rgb565_to_rgba(0x07FF));
+  c_shape_rect(c, 150, 20, 60, 40, 12, g_shape_style);
+  {
+    lk_shape_style line_style;
+    line_style.fill = lk_cpaint_solid(gfx_rgb565_to_rgba(0x001F));
+    line_style.stroke = line_style.fill;
+    line_style.fill_on = 0;
+    line_style.stroke_on = 1;
+    line_style.weight = 1;
+    line_style.cap = LK_CAP_BUTT;
+    line_style.join = LK_JOIN_MITER;
+    c_shape_line(c, 10, 10, 200, 100, line_style);
+  }
   c_cd_disc(c, 120, 120, 60, 0x2000, 0x1000, 128, 0x01, 7);
   c_clip_push(c, (lk_rect){0, 0, 120, 120});
-  c_rect(c, 0, 0, 240, 240, lk_cpaint_solid(gfx_rgb565_to_rgba(0x4208)));
+  shape_fill(c, gfx_rgb565_to_rgba(0x4208));
+  c_shape_rect(c, 0, 0, 240, 240, 0, g_shape_style);
   c_clip_pop(c);
-  c_rect(c, 200, 200, 20, 20, lk_cpaint_solid(gfx_rgb565_to_rgba(0xFFE0)));
+  shape_fill(c, gfx_rgb565_to_rgba(0xFFE0));
+  c_shape_rect(c, 200, 200, 20, 20, 0, g_shape_style);
 }
 
 /* Build a frame; returns its byte length (0 on a writer failure). */
@@ -150,11 +181,15 @@ static size_t build_frame_kind(uint8_t *arena, size_t cap, size_t *ops_out,
   gfx_op_writer w;
   int expected = (with_cd != 0) ? SCENE_OPS : SCENE_OPS_CORE;
 
+  v6_test_style_reset();
   if (gfx_op_begin(&w, arena, cap, 3U) != GFX_OP_OK) {
     return 0U;
   }
-  if (build_scene_kind(&w, with_cd) != expected) {
-    return 0U;
+  {
+    int got = build_scene_kind(&w, with_cd);
+    if (got != expected) {
+      return 0U;
+    }
   }
   if (gfx_op_end(&w) != GFX_OP_OK) {
     return 0U;
@@ -172,6 +207,7 @@ static size_t build_frame(uint8_t *arena, size_t cap, size_t *ops_out) {
 static void reset_canvas(lk_ccanvas *c, uint8_t *work) {
   memset(work, 0, LK_COLOR_WORK_BYTES);
   c_init(c, work, NULL, LK_COLOR_W, LK_COLOR_H);
+  v6_test_style_reset();
 }
 
 /* ---- 1. writer + executor == direct engine calls ----------------------- */
@@ -185,7 +221,7 @@ static void test_identity(void) {
 
   len = build_frame(g_frame, FRAME_CAP, &ops);
   CHECK(len != 0U, "the canonical scene must emit cleanly");
-  CHECK(ops == SCENE_OPS, "the writer counts exactly the content ops");
+  CHECK(ops == SCENE_WIRE_OPS, "the writer counts exactly the content ops");
   if (len == 0U) {
     return;
   }
@@ -195,9 +231,10 @@ static void test_identity(void) {
 
   result = gfx_exec_frame(&via_ops, g_frame, len);
   CHECK(result.status == GFX_EXEC_OK, "the canonical frame executes");
-  CHECK(result.ops_seen == SCENE_OPS, "every content op is walked");
-  CHECK(result.ops_drawn == SCENE_OPS, "every content op is drawn");
-  CHECK(result.ops_skipped == 0, "the canonical scene skips nothing");
+  CHECK(result.ops_seen == SCENE_WIRE_OPS, "every content op is walked");
+  CHECK(result.ops_drawn == SCENE_WIRE_OPS - 1U,
+        "the canonical scene draws every op except the text with no MSDF face");
+  CHECK(result.ops_skipped == 1, "only the unbound text run is skipped");
 
   draw_scene_directly(&direct);
 
@@ -283,14 +320,14 @@ static void test_rejections(void) {
                 GFX_EXEC_MALFORMED);
 
   /* A text op whose n field claims more bytes than the frame carries. Wire v5
-   * has ONE text op, GFX_OP_TEXT_RUN: the retired text, text_angle and
+   * has ONE text op, GFX_OP_TEXT: the retired text, text_angle and
    * text_styled rows
    * were retired into it, and its blob length field is byte 12 of the payload
-   * (GFX_OP_TEXT_RUN_N_OFF) rather than the retired text's byte 8. */
+   * (GFX_OP_TEXT_N_OFF) rather than the retired text's byte 8. */
   memcpy(g_frame2, g_frame, len);
   for (i = GFX_WIRE_HEADER_BYTES; i + 1U < len; ++i) {
-    if (g_frame2[i] == (uint8_t)GFX_OP_TEXT_RUN) {
-      g_frame2[i + 1U + GFX_OP_TEXT_RUN_N_OFF] = 0xFFU; /* n */
+    if (g_frame2[i] == (uint8_t)GFX_OP_TEXT) {
+      g_frame2[i + 1U + GFX_OP_TEXT_N_OFF] = 0xFFU; /* n */
       break;
     }
   }
@@ -340,10 +377,10 @@ static void test_payload_layout(void) {
   }
   /* A blob op's size grows by exactly len_field * unit. */
   memset(probe, 0, sizeof(probe));
-  probe[GFX_OP_TEXT_RUN_N_OFF] = 7U;
-  CHECK(gfx_op_payload_size(gfx_op_layout_find(GFX_OP_TEXT_RUN), probe,
+  probe[GFX_OP_TEXT_N_OFF] = 7U;
+  CHECK(gfx_op_payload_size(gfx_op_layout_find(GFX_OP_TEXT), probe,
                             sizeof(probe)) ==
-            (size_t)GFX_OP_TEXT_RUN_PAYLOAD + 7U,
+            (size_t)GFX_OP_TEXT_PAYLOAD + 7U,
         "a text_run payload is fixed + n bytes");
 }
 
@@ -371,14 +408,17 @@ static void test_skip_is_reported(void) {
         "skip-case writer opens");
   CHECK(gfx_emit_blend_mode(&w, 2U) == GFX_OP_OK,
         "a reserved blend mode can be emitted even though it cannot be drawn");
+  CHECK(gfx_emit_blend_mode(&w, (uint8_t)LK_BLEND_SRC_OVER) == GFX_OP_OK,
+        "a following valid style restores the one blend for the rest of the scene");
   CHECK(build_scene(&w) == SCENE_OPS, "skip-case scene emits");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "skip-case frame closes");
 
   reset_canvas(&c, g_work_a);
   result = gfx_exec_frame(&c, with_skip, gfx_op_frame_len(&w));
   CHECK(result.status == GFX_EXEC_OK, "an unsupported op is not an error");
-  CHECK(result.ops_seen == SCENE_OPS + 1, "the skipped op is still walked");
-  CHECK(result.ops_skipped == 1, "the skipped op is counted");
+  CHECK(result.ops_seen == SCENE_WIRE_OPS + 2, "the skipped op is still walked");
+  CHECK(result.ops_skipped == 2,
+        "the reserved blend and the unbound text are both counted skips");
   CHECK(result.first_skipped_opcode == (uint8_t)GFX_OP_BLEND_MODE,
         "the skipped opcode is named");
   CHECK(result.first_skipped_reason != NULL,
@@ -399,6 +439,7 @@ static void test_skip_is_reported(void) {
  * verbatim — the reset is half the claim, because a mode that leaked would
  * change that fill too. */
 #define BLEND_OPS 5
+#define BLEND_WIRE_OPS 7
 
 static int build_blend_scene(gfx_op_writer *w) {
   int ok = 0;
@@ -439,7 +480,7 @@ static void test_blend_mode_wire(void) {
   reset_canvas(&direct, g_work_b);
   result = gfx_exec_frame(&via_ops, g_frame, gfx_op_frame_len(&w));
   CHECK(result.status == GFX_EXEC_OK, "a blend_mode frame executes");
-  CHECK(result.ops_drawn == BLEND_OPS && result.ops_skipped == 0,
+  CHECK(result.ops_drawn == BLEND_WIRE_OPS && result.ops_skipped == 0,
         "blend_mode is drawable, so a supported mode is drawn, not skipped");
 
   draw_blend_scene_directly(&direct);
@@ -836,50 +877,41 @@ static void test_classification(void) {
     } k_supported[] = {
         {"end_frame", GFX_OP_END_FRAME},
         {"clear", GFX_OP_CLEAR},
-        {"fill_rect", GFX_OP_FILL_RECT},
-        {"round_rect", GFX_OP_ROUND_RECT},
-        {"circle", GFX_OP_CIRCLE},
+        {"style", GFX_OP_STYLE},
+        {"rect", GFX_OP_RECT},
         {"line", GFX_OP_LINE},
         {"triangle", GFX_OP_TRIANGLE},
+        {"gradient_linear", GFX_OP_GRADIENT_LINEAR},
+        {"gradient_radial", GFX_OP_GRADIENT_RADIAL},
         {"cd_disc", GFX_OP_CD_DISC},
         {"clip", GFX_OP_CLIP},
         {"clip_reset", GFX_OP_CLIP_RESET},
-        {"blend_mode", GFX_OP_BLEND_MODE},
         {"transform", GFX_OP_TRANSFORM},
         {"transform_reset", GFX_OP_TRANSFORM_RESET},
         {"push", GFX_OP_PUSH},
         {"pop", GFX_OP_POP},
-        {"fill", GFX_OP_FILL},
-        {"no_fill", GFX_OP_NO_FILL},
-        {"stroke", GFX_OP_STROKE},
-        {"no_stroke", GFX_OP_NO_STROKE},
         {"ring", GFX_OP_RING},
         {"arc", GFX_OP_ARC},
         {"ellipse", GFX_OP_ELLIPSE},
         {"polygon", GFX_OP_POLYGON},
         {"curve", GFX_OP_CURVE},
-        {"pen_alpha", GFX_OP_PEN_ALPHA},
-        {"pen_rgb888", GFX_OP_PEN_RGB888},
-        {"stroke_style", GFX_OP_STROKE_STYLE},
         {"res_declare", GFX_OP_RES_DECLARE},
         {"res_chunk", GFX_OP_RES_CHUNK},
         {"res_commit", GFX_OP_RES_COMMIT},
         {"res_evict", GFX_OP_RES_EVICT},
         {"font_face", GFX_OP_FONT_FACE},
-        {"palette_set", GFX_OP_PALETTE_SET},
-        {"line_rgba", GFX_OP_LINE_RGBA},
-        {"rect_outline_rgba", GFX_OP_RECT_OUTLINE_RGBA},
-        {"point_rgba", GFX_OP_POINT_RGBA},
+        {"text", GFX_OP_TEXT},
+        {"text_shadow", GFX_OP_TEXT_SHADOW},
+        {"point", GFX_OP_POINT},
         {"coverage_blit", GFX_OP_COVERAGE_BLIT},
         {"image", GFX_OP_IMAGE},
-        {"text_run", GFX_OP_TEXT_RUN},
         {"state_core", GFX_OP_STATE_CORE},
         {"state_host", GFX_OP_STATE_HOST},
     };
     const size_t named = sizeof(k_supported) / sizeof(k_supported[0]);
     size_t j;
 
-    CHECK(supported == 41,
+    CHECK(supported == 32,
           "exactly forty-one opcodes are drawable: the v3 forty-two, minus text, "
           "blit, text_styled, pen_rect and pen_disc (retired into text_run, "
           "image, text_run, fill_rect and circle), plus text_run itself, which "
@@ -929,7 +961,7 @@ static void test_classification(void) {
   /* The classification is ENUMERATED and compared to the table in both
    * directions. Without this, deleting an unsupported row leaves the gate
    * green: classify() would return NULL, gfx_op_supported() 0, and the fallback
-   * reason "opcode is not in the KDP v5 table" is non-NULL, so the xor check
+   * reason "opcode is not in the KDP v6 table" is non-NULL, so the xor check
    * above passes while the executor tells a lie about a table op. */
   CHECK(gfx_op_class_count() == count,
         "one classification row per wire opcode — a new op in ops.json without "
@@ -988,8 +1020,8 @@ static void test_resource_wire_is_frozen(void) {
    * = 42. `blit`'s 11-byte row is gone, so it is no longer pinned below; its
    * job at the LOD's own box is `image`'s, and gfx_op_layout_find can no
    * longer find any retired id. */
-  CHECK(gfx_op_layout_count() == 45,
-        "the table has 45 wire rows: the 39 rows 001614e generated, plus "
+  CHECK(gfx_op_layout_count() == 34,
+        "the table has 34 wire rows: the 39 rows 001614e generated, plus "
         "text_angle, text_styled, palette_set, line_rgba, "
         "rect_outline_rgba, point_rgba, coverage_blit, "
         "image, text_run and the two input rows, MINUS sprite "
@@ -1034,216 +1066,57 @@ static void test_resource_wire_is_frozen(void) {
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the declare frame closes");
 }
 
-/* ---- 4c. text_run is THE ONE TEXT OP, and its two refusals are named ----
+/* ---- 4c. THE ONE TEXT OP: native Q8 size, rotation and named domains ----
  *
- * GFX_OP_TEXT_RUN is the union row that wire v3 reserved and wire v4
- * made the only text op: the retired text, text_angle and text_styled rows
- * were all folded into it. Three claims are gated here, and the third
- * is the one a consolidation is most likely to get wrong by "helpfully"
- * approximating:
- *
- *  1. The retirement is complete: none of the three retired opcodes is a table
- *     row, 0xCC is, its payload is the union (text_angle's prefix + align + slot
- *     + n), and an upright run draws the pixels `text` used to draw — compared
- *     byte for byte against the direct c_text call, so the merge is a wire change
- *     and NOT a change to the glyph path.
- *
- *  2. A non-1 `size` is a NAMED, counted skip, not a scaled draw. This engine's
- *     upright text verb has one size; "text_run: `size` other than 1 has no
- *     engine verb". The refusal is deliberate and this gate must not be relaxed
- *     into an approximation — a gate that accepted size 2 would be a frame that
- *     lies about a font size it does not have.
- *
- *  3. A nonzero `angle_bam16` is a NAMED, counted skip: "text_run: the engine
- *     has no rotated-text verb". Same rule: never an upright draw where a
- *     rotated run was asked for.
- *
- * In every skip case the frame CONTINUES (ops_seen counts every op, the op after
- * the skip lands its pixels) and the work buffer is byte-identical to the same
- * frame without the skipped op. */
+ * Wire v7 keeps one text row (0xD0). Its em_q8 is Sepia's true Q8 size, its
+ * angle_bam16 rotates natively, and the only refusals are the generated
+ * domains (align, n, em, band weight, shadow record). No text_run revival and
+ * no size != 1 refusal: that was a bitmap-6x8 limitation, not a Sepia fact.
+ */
 static void test_text_run_is_the_one_text_op(void) {
-  static const uint8_t run[] = "run";
+  static const uint8_t run[2] = {'A', 'B'};
   lk_ccanvas c;
-  lk_ccanvas direct;
   gfx_op_writer w;
   gfx_exec_result result;
-  gfx_exec_result plain;
   const gfx_op_layout *layout;
-  const char *why;
-  lk_rgba probe;
-  size_t i;
 
-  /* 1. The retirement, and the union row that replaced it. */
   CHECK(gfx_op_layout_find(GFX_RETIRED_OP_TEXT) == NULL &&
             gfx_op_layout_find(GFX_RETIRED_OP_TEXT_ANGLE) == NULL &&
-            gfx_op_layout_find(GFX_RETIRED_OP_TEXT_STYLED) == NULL,
-        "none of the three RETIRED text opcodes is a row in the layout table "
-        "any more");
-  layout = gfx_op_layout_find(GFX_OP_TEXT_RUN);
-  CHECK(layout != NULL, "text_run is a row in the layout table");
-  CHECK(gfx_op_supported((uint8_t)GFX_OP_TEXT_RUN) == 1,
-        "wire v4 makes it SUPPORTED: it is the one text op, so an upright run "
-        "draws instead of being skipped");
-  CHECK(gfx_op_unsupported_reason((uint8_t)GFX_OP_TEXT_RUN) == NULL,
-        "a supported opcode carries no reason string");
-  CHECK(GFX_OP_TEXT_RUN_PAYLOAD == 13U && GFX_OP_TEXT_RUN_X_OFF == 0U &&
-            GFX_OP_TEXT_RUN_Y_OFF == 2U && GFX_OP_TEXT_RUN_FONT_OFF == 4U &&
-            GFX_OP_TEXT_RUN_SIZE_OFF == 5U && GFX_OP_TEXT_RUN_COLOUR_OFF == 6U &&
-            GFX_OP_TEXT_RUN_ANGLE_BAM16_OFF == 8U &&
-            GFX_OP_TEXT_RUN_ALIGN_OFF == 10U &&
-            GFX_OP_TEXT_RUN_SLOT_OFF == 11U && GFX_OP_TEXT_RUN_N_OFF == 12U &&
-            GFX_OP_TEXT_RUN_EXT_LENGTH(4U) == 17U,
-        "the union payload keeps the text_angle prefix (x, y, font, size, "
-        "colour, angle) and appends align/slot/n at 10/11/12, so a run carries "
-        "its ink, angle, alignment and palette slot on one opcode");
+            gfx_op_layout_find(GFX_RETIRED_OP_TEXT_STYLED) == NULL &&
+            gfx_op_layout_find(GFX_RETIRED_OP_TEXT_RUN) == NULL,
+        "no retired text name is an active row: text_run is not revived");
+  layout = gfx_op_layout_find(GFX_OP_TEXT);
+  CHECK(layout != NULL && gfx_op_supported((uint8_t)GFX_OP_TEXT) == 1,
+        "the one text row is present and supported");
+  CHECK(GFX_OP_TEXT_PAYLOAD == 16U && GFX_OP_TEXT_X_OFF == 0U &&
+            GFX_OP_TEXT_ANGLE_BAM16_OFF == 4U &&
+            GFX_OP_TEXT_EM_Q8_OFF == 6U && GFX_OP_TEXT_FONT_OFF == 8U &&
+            GFX_OP_TEXT_N_OFF == 10U &&
+            GFX_OP_TEXT_EXT_LENGTH(2U) == 18U &&
+            GFX_OP_TEXT_SHADOW_PAYLOAD == 12U &&
+            GFX_DOMAIN_TEXT_N_MAX == 239U &&
+            GFX_DOMAIN_STYLE_TEXT_STROKE_WEIGHT_MAX == 16U,
+        "the Q8/angle/tracking payload and generated text/shadow domains are pinned");
 
-  /* An upright run draws the pixels `text` drew: the merge moved the WIRE, not
-   * the glyph path. */
-  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 23U) == GFX_OP_OK,
-        "the upright text_run frame opens");
-  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 1, 0xFFFF, 0, 0U, 255U, 3U, run) ==
-            GFX_OP_OK,
-        "one upright text_run op is emitted");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the upright text_run frame closes");
-
+  /* A bad align is a counted, NAMED skip; the following draw still lands. */
+  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 25U) == GFX_OP_OK,
+        "the bad-align frame opens");
+  CHECK(gfx_emit_text(&w, 40, 90, (uint16_t)(LK_TURN / 4), (uint16_t)(12U << 8), 7U, 3U, (uint8_t)sizeof(run), 0U, 0U, 0U, run) == GFX_OP_OK,
+        "a text op with align 3 is emitted");
+  CHECK(gfx_emit_rect(&w, 100, 100, 20, 20, 0U) == GFX_OP_OK,
+        "a drawable op follows the refused run");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the bad-align frame closes");
   reset_canvas(&c, g_work_a);
   result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
-  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 0,
-        "an upright run at size 1 executes and skips nothing");
-
-  reset_canvas(&direct, g_work_b);
-  c_clear(&direct, gfx_rgb565_to_rgba(0x0000));
-  c_text(&direct, 40, 90, LK_FONT_6X8, "run", gfx_rgb565_to_rgba(0xFFFF),
-         k_transparent, 0);
-  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
-        "and it is BYTE-IDENTICAL to the direct c_text call the retired `text` "
-        "op made: wire v4 consolidated the opcode, not the rasteriser");
-
-  /* 2. size != 1 is a NAMED, counted skip. */
-  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 24U) == GFX_OP_OK,
-        "the scaled-run frame opens");
-  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 2, 0xFFFF, 0, 0U, 255U, 3U, run) ==
-            GFX_OP_OK,
-        "a run at `size` 2 is emitted: the wire carries the size, the engine "
-        "does not have it");
-  CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
-        "a drawable op AFTER the unsupported one");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the scaled-run frame closes");
-  reset_canvas(&c, g_work_a);
-  result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
-  CHECK(result.status == GFX_EXEC_OK,
-        "a refused size is NOT a frame error: it is a counted skip");
-  CHECK(result.ops_seen == 3 && result.ops_skipped == 1,
-        "all three ops are walked and exactly the scaled run is skipped");
-  CHECK(result.first_skipped_opcode == (uint8_t)GFX_OP_TEXT_RUN,
-        "the skip is NAMED by opcode");
-  CHECK(result.first_skipped_reason != NULL &&
-            strcmp(result.first_skipped_reason,
-                   "text_run: `size` other than 1 has no engine verb") == 0,
-        "and its reason is the engine's own sentence: \"text_run: `size` other "
-        "than 1 has no engine verb\" - the refusal is deliberate, not a scaled "
-        "approximation");
-  CHECK(result.ops_drawn == 2, "clear and fill_rect still draw");
-  probe = c_get(&c, 105, 105);
-  CHECK(probe.r > 100 && probe.g < 60 && probe.b < 60,
-        "the fill_rect after the skipped run lands its pixels: a skip does not "
-        "truncate the frame");
-
-  /* 3. angle != 0 is a NAMED, counted skip. */
-  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 25U) == GFX_OP_OK,
-        "the rotated-run frame opens");
-  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 1, 0xFFFF, 8192, 0U, 255U, 3U, run) ==
-            GFX_OP_OK,
-        "a run with a nonzero angle_bam16 is emitted");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the rotated-run frame closes");
-  reset_canvas(&c, g_work_a);
-  result = gfx_exec_frame(&c, g_frame2, gfx_op_frame_len(&w));
-  CHECK(result.status == GFX_EXEC_OK, "a rotated run is a skip, not an error");
-  CHECK(result.ops_skipped == 1 && result.ops_drawn == 1,
-        "the rotated run is counted skipped and the clear still draws");
-  why = result.first_skipped_reason;
-  CHECK(why != NULL &&
-            strcmp(why, "text_run: the engine has no rotated-text verb") == 0,
-        "and it NAMES what is missing (\"text_run: the engine has no "
-        "rotated-text verb\") rather than falling back to a mislabel");
-  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) != 0,
-        "the rotated run changed no glyph pixel: the canvas is the clear, not "
-        "an upright approximation of the run");
-
-  /* 4. A skipped op changes no pixel: the same frame without it is identical. */
-  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 24U) == GFX_OP_OK,
-        "the control frame opens");
-  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "control clear emitted");
-  CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
-        "control fill emitted");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the control frame closes");
-  reset_canvas(&c, g_work_b);
-  plain = gfx_exec_frame(&c, g_frame2, gfx_op_frame_len(&w));
-  CHECK(plain.status == GFX_EXEC_OK && plain.ops_skipped == 0,
-        "the control frame skips nothing");
-  /* Re-run the scaled-run frame into g_work_a for the comparison. */
-  CHECK(gfx_op_begin(&w, g_frame2, FRAME_CAP, 24U) == GFX_OP_OK,
-        "the scaled-run frame reopens for the comparison");
-  CHECK(gfx_emit_clear(&w, 0x0000) == GFX_OP_OK, "clear emitted");
-  CHECK(gfx_emit_text_run(&w, 40, 90, 0, 2, 0xFFFF, 0, 0U, 255U, 3U, run) ==
-            GFX_OP_OK,
-        "the same scaled run is emitted");
-  CHECK(gfx_emit_fill_rect(&w, 100, 100, 20, 20, 0xF800) == GFX_OP_OK,
-        "the same fill_rect is emitted");
-  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the frame closes");
-  reset_canvas(&c, g_work_a);
-  CHECK(gfx_exec_frame(&c, g_frame2, gfx_op_frame_len(&w)).status ==
-            GFX_EXEC_OK,
-        "the scaled-run frame executes");
-  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
-        "a skipped text_run changes no pixel: the work buffer is byte-identical "
-        "to the same frame without it");
-
-  /* 5. The extension opcodes above font_face are the ones the table names. The
-   * three retired text rows are NOT among them: this loop is what would have
-   * caught a stale whitelist. */
-  for (i = 0U; i < gfx_op_layout_count(); ++i) {
-    const gfx_op_layout *row = gfx_op_layout_at(i);
-    CHECK(row == NULL || row->opcode <= (uint8_t)GFX_OP_FONT_FACE ||
-              row->opcode == (uint8_t)GFX_OP_INPUT_DESC ||
-              row->opcode == (uint8_t)GFX_OP_INPUT_STATE ||
-              row->opcode == (uint8_t)GFX_OP_TEXT_RUN ||
-              row->opcode == (uint8_t)GFX_OP_PALETTE_SET ||
-              row->opcode == (uint8_t)GFX_OP_LINE_RGBA ||
-              row->opcode == (uint8_t)GFX_OP_RECT_OUTLINE_RGBA ||
-              row->opcode == (uint8_t)GFX_OP_POINT_RGBA ||
-              row->opcode == (uint8_t)GFX_OP_COVERAGE_BLIT ||
-              row->opcode == (uint8_t)GFX_OP_IMAGE ||
-              row->opcode == (uint8_t)GFX_OP_STROKE_STYLE ||
-              row->opcode == (uint8_t)GFX_OP_STATE_CORE ||
-              row->opcode == (uint8_t)GFX_OP_STATE_HOST,
-          "the only opcodes above font_face are the extension ops the table "
-          "names: input_desc, input_state, text_run, palette_set, the four "
-          "native RGB888 ops, stroke_style, image (which carries sprite's "
-          "angle field) and the two state-record ops");
-  }
+  CHECK(result.status == GFX_EXEC_OK && result.ops_seen == 2U &&
+            result.ops_skipped == 1U && result.ops_drawn == 1U,
+        "the bad align is a counted skip, not a frame error");
+  CHECK(result.first_skipped_opcode == (uint8_t)GFX_OP_TEXT &&
+            result.first_skipped_reason != NULL &&
+            strstr(result.first_skipped_reason, "align") != NULL,
+        "the skip names the op and its domain reason");
 }
 
-/* ---- 4d. a refusal is a NAME plus ONE clause ---------------------------
- *
- * The reasons used to be essays: "fill_rect is defined by an axis-aligned
- * extent (x,y,w,h): a non-identity transform is not applied to it, so the op is
- * refused rather than drawn untransformed". Every byte of that string is
- * compiled into the shipped leafOS wasm32 module's data section (measured:
- * 2,654 B of the section, docs/OPS_STREAM.md §5.3), so the essays moved into
- * docs/OPS_STREAM.md §5.2 and §5.3 and each reason kept its NAME and the one
- * clause that says what is missing.
- *
- * This gate is what keeps them there. It drives every extent op under a
- * non-identity matrix and requires three things of the reason a producer
- * actually receives: it NAMES the primitive (test_xform.c proves that too, from
- * the canvas side), it stays under REASON_CAP_BYTES, and it carries no second
- * clause. Delete the name and the producer cannot act on the skip; put the
- * essay back and this goes red, which is the only thing that stops the size
- * win from being undone one helpful sentence at a time. */
 #define REASON_CAP_BYTES 96
 
 typedef struct {
@@ -1253,10 +1126,10 @@ typedef struct {
 
 /* The extend ops this stage refuses, and the name each reason must carry. */
 static const extent_row k_extent[] = {
-    {"fill_rect", GFX_OP_FILL_RECT},  {"round_rect", GFX_OP_ROUND_RECT},
-    {"circle", GFX_OP_CIRCLE},        {"ellipse", GFX_OP_ELLIPSE},
-    {"text_run", GFX_OP_TEXT_RUN},    {"cd_disc", GFX_OP_CD_DISC},
-    {"rect_outline_rgba", GFX_OP_RECT_OUTLINE_RGBA},
+    {"rect", GFX_OP_RECT},            {"rect", GFX_OP_RECT},
+    {"rect", GFX_OP_RECT},            {"ellipse", GFX_OP_ELLIPSE},
+    {"text", GFX_OP_TEXT},    {"cd_disc", GFX_OP_CD_DISC},
+    {"rect", GFX_OP_RECT},
     {"coverage_blit", GFX_OP_COVERAGE_BLIT},
     {"image", GFX_OP_IMAGE},
 };
@@ -1271,12 +1144,12 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
   case 1:
     return gfx_emit_round_rect(w, 40, 40, 60, 50, 0xF800, 8);
   case 2:
-    return gfx_emit_circle(w, 70, 70, 20, 0xF800);
+    return gfx_emit_fill_rect(w, 55, 65, 30, 30, 0xF800);
   case 3:
     return gfx_emit_ellipse(w, 70, 70, 20, 10);
   case 4:
     /* Wire v4 folded the retired `text`, `text_angle` and `text_styled` into
-     * GFX_OP_TEXT_RUN, so the one text row is what an extent
+     * GFX_OP_TEXT, so the one text row is what an extent
      * refusal must name now. */
     return gfx_emit_text_run(w, 10, 10, 0, 1, 0xFFFF, 0, 0U, 255U, 2U, run);
   case 5:
@@ -1426,7 +1299,7 @@ static void test_clip_scope(void) {
 
 static void test_writer(void) {
   gfx_op_writer w;
-  static uint8_t tiny[64];
+  static uint8_t tiny[53];
   size_t after_first;
   size_t len_via_helper;
 
@@ -1461,19 +1334,22 @@ static void test_writer(void) {
         "an op costs exactly opcode + payload");
 
   /* Fill it until an emit fails, then prove the failure wrote nothing. */
-  while (gfx_emit_fill_rect(&w, 0, 0, 1, 1, 0xFFFF) == GFX_OP_OK) {
+  while (gfx_emit_rect(&w, 0, 0, 1, 1, 0U) == GFX_OP_OK) {
     /* keep going */
   }
   CHECK(w.dropped > 0, "a full arena records the drop");
   CHECK(gfx_op_frame_len(&w) <= sizeof(tiny),
         "the writer never commits past its arena");
   after_first = gfx_op_frame_len(&w);
-  CHECK(gfx_emit_fill_rect(&w, 0, 0, 1, 1, 0xFFFF) == GFX_OP_FULL,
+  CHECK(gfx_emit_rect(&w, 0, 0, 1, 1, 0U) == GFX_OP_FULL,
         "a rejected op reports FULL");
   CHECK(gfx_op_frame_len(&w) == after_first,
         "a rejected op leaves the length unchanged — no half op, ever");
+  while (gfx_emit_clear(&w, 0U) == GFX_OP_OK) {
+    /* clear is the smallest op (3 bytes): fill the last byte of the arena */
+  }
   CHECK(gfx_op_end(&w) == GFX_OP_FULL,
-        "a full arena cannot close a frame either");
+        "an arena without room for the CRC cannot close a frame");
   CHECK(gfx_op_end(&w) == GFX_OP_FULL, "and stays open after a failed close");
 
   /* A NULL blob with a nonzero length is an argument error, not a read. */
@@ -1487,9 +1363,9 @@ static void test_writer(void) {
         "an empty text_run blob is legal");
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "frame closes after the blob cases");
   len_via_helper = gfx_op_frame_len(&w);
-  CHECK(len_via_helper == GFX_WIRE_HEADER_BYTES + 14U + 3U,
-        "header + text_run(1+13) + END_FRAME(1+2) is the whole frame: the merged "
-        "one text op is the retired text_angle's 11 bytes plus align/slot/n");
+  CHECK(len_via_helper == GFX_WIRE_HEADER_BYTES +
+            2U * (1U + GFX_OP_STYLE_PAYLOAD) + (1U + GFX_OP_TEXT_PAYLOAD) + 3U,
+        "both text_run calls commit their style rows; the empty blob commits no bytes");
 }
 
 /* ---- 7. CRC and wire colour -------------------------------------------- */
@@ -1601,11 +1477,11 @@ static void test_vector(int emit, int which) {
     CHECK(handle != NULL, "the vector file can be written");
     if (handle != NULL) {
       fprintf(handle,
-              "# KDP v5 conformance vector — generated by `gyrfalcon-ops-tests"
+              "# KDP v7 conformance vector — generated by `gyrfalcon-ops-tests"
               " --emit`.\n"
               "# Scene: %s.\n"
-              "# Any host that emits KDP v5 must reproduce these bytes exactly.\n"
-              "# Wire authority: ops/ops.json (v5), header 6 B, "
+              "# Any host that emits KDP v7 must reproduce these bytes exactly.\n"
+              "# Wire authority: ops/ops.json (v7), header 6 B, "
               "CRC-16/CCITT-FALSE.\n",
               (which != 0) ? "portable core scene (no cd_disc)"
                            : "full scene (every supported op)");

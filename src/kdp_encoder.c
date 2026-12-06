@@ -40,6 +40,91 @@ static bool commit_writer(kdp_encoder_t *encoder, const gfx_op_writer *writer, i
     return true;
 }
 
+/* Wire v7 owns ink in the style state op. The encoder keeps ONE mirror of
+ * that record so its p5-shaped convenience functions can still take a colour
+ * without restating an opcode: the generated emitter writes the bytes. */
+typedef struct {
+    uint8_t mask, fr, fg, fb, fa, sr, sg, sb, sa, tr, tg, tb, ta;
+    uint8_t stroke_weight, text_stroke_weight, cap, join, blend;
+} v7_style_state;
+
+static v7_style_state g_style = {LK_STYLE_FILL_ON,
+                                 0U,
+                                 0U,
+                                 0U,
+                                 255U,
+                                 0U,
+                                 0U,
+                                 0U,
+                                 255U,
+                                 0U,
+                                 0U,
+                                 0U,
+                                 255U,
+                                 0U,
+                                 0U,
+                                 LK_CAP_BUTT,
+                                 LK_JOIN_MITER,
+                                 LK_BLEND_SRC_OVER};
+
+static void style_reset(void) {
+    g_style.mask = LK_STYLE_FILL_ON;
+    g_style.fr = 0U;
+    g_style.fg = 0U;
+    g_style.fb = 0U;
+    g_style.fa = 255U;
+    g_style.sr = 0U;
+    g_style.sg = 0U;
+    g_style.sb = 0U;
+    g_style.sa = 255U;
+    g_style.tr = 0U;
+    g_style.tg = 0U;
+    g_style.tb = 0U;
+    g_style.ta = 255U;
+    g_style.stroke_weight = 0U;
+    g_style.text_stroke_weight = 0U;
+    g_style.cap = LK_CAP_BUTT;
+    g_style.join = LK_JOIN_MITER;
+    g_style.blend = LK_BLEND_SRC_OVER;
+}
+
+static int style_flush(gfx_op_writer *writer) {
+    return gfx_emit_style(writer, g_style.mask, g_style.fr, g_style.fg, g_style.fb, g_style.fa,
+                          g_style.sr, g_style.sg, g_style.sb, g_style.sa, g_style.tr, g_style.tg,
+                          g_style.tb, g_style.ta, g_style.stroke_weight, g_style.text_stroke_weight,
+                          g_style.cap, g_style.join, g_style.blend);
+}
+
+static void put_ink(uint16_t colour, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a) {
+    const lk_rgba ink = gfx_rgb565_to_rgba(colour);
+    *r = ink.r;
+    *g = ink.g;
+    *b = ink.b;
+    *a = ink.a;
+}
+
+static int style_fill(gfx_op_writer *writer, uint16_t colour) {
+    put_ink(colour, &g_style.fr, &g_style.fg, &g_style.fb, &g_style.fa);
+    g_style.mask = (uint8_t)(g_style.mask | LK_STYLE_FILL_ON);
+    return style_flush(writer);
+}
+
+static int style_stroke(gfx_op_writer *writer, uint16_t colour, int weight) {
+    put_ink(colour, &g_style.sr, &g_style.sg, &g_style.sb, &g_style.sa);
+    g_style.stroke_weight = (uint8_t)(weight < 0 ? 0 : weight > 255 ? 255 : weight);
+    g_style.mask = (uint8_t)(g_style.mask | LK_STYLE_STROKE_ON);
+    return style_flush(writer);
+}
+
+static int style_no_stroke(gfx_op_writer *writer) {
+    g_style.mask = (uint8_t)(g_style.mask & ~LK_STYLE_STROKE_ON);
+    return style_flush(writer);
+}
+
+static bool commit_styled(kdp_encoder_t *encoder, gfx_op_writer *writer, int style_rc, int op_rc) {
+    return commit_writer(encoder, writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);
+}
+
 void kdp_encoder_init(kdp_encoder_t *encoder, uint8_t *buffer, size_t capacity) {
     if (encoder == NULL) {
         return;
@@ -65,6 +150,7 @@ void kdp_encoder_reset(kdp_encoder_t *encoder) {
         return;
     }
     encoder->length = 0U;
+    style_reset();
     if (encoder->buffer == NULL || gfx_op_begin(&writer, encoder->buffer, encoder->capacity,
                                                 encoder->frame_seq) != GFX_OP_OK) {
         /* No usable arena (or one too short for a legal frame) is the same
@@ -104,8 +190,8 @@ bool kdp_encode_rect(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer,
-                         gfx_emit_fill_rect(&writer, x, y, width, height, colour));
+    return commit_styled(encoder, &writer, style_fill(&writer, colour),
+                         gfx_emit_rect(&writer, x, y, width, height, 0U));
 }
 
 bool kdp_encode_rect_round(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t width,
@@ -114,8 +200,8 @@ bool kdp_encode_rect_round(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer,
-                         gfx_emit_round_rect(&writer, x, y, width, height, colour, radius));
+    return commit_styled(encoder, &writer, style_fill(&writer, colour),
+                         gfx_emit_rect(&writer, x, y, width, height, radius));
 }
 
 bool kdp_encode_circle(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
@@ -124,8 +210,8 @@ bool kdp_encode_circle(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer,
-                         gfx_emit_circle(&writer, centre_x, centre_y, radius, colour));
+    return commit_styled(encoder, &writer, style_fill(&writer, colour),
+                         gfx_emit_ellipse(&writer, centre_x, centre_y, radius, radius));
 }
 
 bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
@@ -134,7 +220,8 @@ bool kdp_encode_line(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1,
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer, gfx_emit_line(&writer, x0, y0, x1, y1, width, colour));
+    return commit_styled(encoder, &writer, style_stroke(&writer, colour, width),
+                         gfx_emit_line(&writer, x0, y0, x1, y1));
 }
 
 bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
@@ -143,8 +230,8 @@ bool kdp_encode_triangle(kdp_encoder_t *encoder, int16_t x0, int16_t y0, int16_t
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer,
-                         gfx_emit_triangle(&writer, x0, y0, x1, y1, x2, y2, colour));
+    return commit_styled(encoder, &writer, style_fill(&writer, colour),
+                         gfx_emit_triangle(&writer, x0, y0, x1, y1, x2, y2));
 }
 
 bool kdp_encode_cd_disc(kdp_encoder_t *encoder, int16_t centre_x, int16_t centre_y, uint16_t radius,
@@ -226,9 +313,10 @@ bool kdp_encode_text_run(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t f
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer,
-                         gfx_emit_text_run(&writer, x, y, font_id, size, colour, 0, 0U, 0xFFU,
-                                           length, (const uint8_t *)utf8));
+    (void)size; /* wire v7 carries a true Q8 em; this p5-shaped door bakes 8 px */
+    return commit_styled(encoder, &writer, style_fill(&writer, colour),
+                         gfx_emit_text(&writer, x, y, 0U, (uint16_t)(8U << 8), font_id, 0U, length,
+                                       0, 0, 0U, (const uint8_t *)utf8));
 }
 
 bool kdp_encode_image(kdp_encoder_t *encoder, uint16_t resource_id, int16_t x, int16_t y,
@@ -249,7 +337,10 @@ bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer, gfx_emit_clip(&writer, x, y, width, height));
+    /* The canonical scene turns the line's stroke bit off before clipping;
+     * the v7 style state is still an op, so the mirror sees that decision. */
+    return commit_styled(encoder, &writer, style_no_stroke(&writer),
+                         gfx_emit_clip(&writer, x, y, width, height));
 }
 
 bool kdp_encode_clip_reset(kdp_encoder_t *encoder) {
@@ -265,7 +356,8 @@ bool kdp_encode_blend_mode(kdp_encoder_t *encoder, uint8_t mode) {
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    return commit_writer(encoder, &writer, gfx_emit_blend_mode(&writer, mode));
+    g_style.blend = mode;
+    return commit_writer(encoder, &writer, style_flush(&writer));
 }
 
 bool kdp_encode_transform(kdp_encoder_t *encoder, const int32_t matrix[9]) {

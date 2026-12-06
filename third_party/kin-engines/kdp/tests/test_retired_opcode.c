@@ -49,13 +49,10 @@ typedef struct {
  * text 0x06, blit 0x07, pen_rect 0x51, pen_disc 0x52, text_angle 0xC2,
  * text_styled 0xC3 and sprite 0xC9. */
 static const retired_row g_retired[] = {
-    RETIRED_ROW(TEXT, 0x06U, "text", "text_run"),
-    RETIRED_ROW(BLIT, 0x07U, "blit", "image"),
-    RETIRED_ROW(PEN_RECT, 0x51U, "pen_rect", "fill_rect"),
-    RETIRED_ROW(PEN_DISC, 0x52U, "pen_disc", "circle"),
-    RETIRED_ROW(TEXT_ANGLE, 0xC2U, "text_angle", "text_run"),
-    RETIRED_ROW(TEXT_STYLED, 0xC3U, "text_styled", "text_run"),
-    RETIRED_ROW(SPRITE, 0xC9U, "sprite", "image"),
+#define GFX_RETIRED_ROW(ident, name, replacement)                              \
+  {(uint8_t)(ident), (name), (replacement), (uint8_t)(ident), (ident##_NAME), (ident##_REPLACEMENT)},
+  GFX_RETIRED_OPS
+#undef GFX_RETIRED_ROW
 };
 
 #define RETIRED_COUNT (sizeof(g_retired) / sizeof(g_retired[0]))
@@ -125,9 +122,14 @@ static void check_decoder(const retired_row *row, uint8_t flags) {
         "the status has a stable name");
   CHECK(result.reason != NULL && strcmp(result.reason, "KDP_RETIRED_OPCODE") == 0,
         "the refusal is named KDP_RETIRED_OPCODE");
-  CHECK(result.opcode == row->opcode && result.op_name != NULL &&
-            strcmp(result.op_name, row->name) == 0,
-        "the refusal names the retired op");
+  {
+    /* Two retired names may share 0x0D; the decoder reports the newest
+     * retirement as the canonical name for that number. */
+    const char *canonical = kdp_retired_opcode_name(row->opcode);
+    CHECK(result.opcode == row->opcode && result.op_name != NULL &&
+              canonical != NULL && strcmp(result.op_name, canonical) == 0,
+          "the refusal names the retired op");
+  }
   CHECK(result.ops_seen == 0 && result.ops_handed == 0 && handed == 0,
         "a retired frame hands no op to the consumer");
 }
@@ -153,21 +155,35 @@ static void check_writer(const retired_row *row, uint8_t flags) {
 
 static void check_row(const retired_row *row) {
   size_t i;
+  int active = 0;
+  for (i = 0U; i < ACTIVE_COUNT; ++i) {
+    if (g_active[i].opcode == row->opcode) active = 1;
+  }
 
+  /* Wire v7 removed the in-place amendment: 0x0D is retired twice and
+   * active `rect` moved to 0x13. Both retired names stay in the catalogue.
+   * Only the newest name at a shared number is the decoder's canonical one. */
   current_row = row->name;
+  CHECK(active == 0, "no retired number is shadowed by an active row");
   CHECK(row->opcode == row->generated_opcode,
         "the generated opcode is the retired catalogue id");
   CHECK(strcmp(row->name, row->generated_name) == 0,
         "the generated retired name is the catalogue name");
   CHECK(strcmp(row->replacement, row->generated_replacement) == 0,
         "the generated replacement is the catalogue replacement");
-  CHECK(kdp_retired_opcode_name(row->opcode) != NULL &&
-            strcmp(kdp_retired_opcode_name(row->opcode), row->name) == 0,
-        "the decoder names the retired op");
-  CHECK(kdp_retired_opcode_replacement(row->opcode) != NULL &&
-            strcmp(kdp_retired_opcode_replacement(row->opcode),
-                   row->replacement) == 0,
-        "the decoder names its replacement");
+  {
+    const char *canonical = kdp_retired_opcode_name(row->opcode);
+    const char *replacement = kdp_retired_opcode_replacement(row->opcode);
+    CHECK(canonical != NULL, "the decoder names the retired op");
+    if (canonical != NULL && strcmp(canonical, row->name) != 0) {
+      CHECK(row->opcode == (uint8_t)GFX_RETIRED_OP_RECT_V6 &&
+                strcmp(row->name, "fill_rect_v6") == 0 &&
+                strcmp(canonical, "rect_v6") == 0,
+            "a shared retired number names its newest retirement");
+    }
+    CHECK(replacement != NULL && strcmp(replacement, row->replacement) == 0,
+          "the decoder names its replacement");
+  }
   for (i = 0U; i < ACTIVE_COUNT; ++i) {
     CHECK(g_active[i].opcode != row->opcode,
           "no active op reuses this retired id");
@@ -182,9 +198,13 @@ int main(void) {
   size_t i;
 
   current_row = "(catalogue)";
-  CHECK(RETIRED_COUNT == 7U, "all seven legacy rows are named and reserved");
+  CHECK(RETIRED_COUNT == 33U,
+        "all 33 retired rows — seven v5, 25 new in v6 and rect_v6 in v7 — are named and reserved");
   CHECK((uint8_t)GFX_OP_STATE_CORE == 0xCDU,
         "state_core no longer reuses sprite's retired 0xC9");
+  CHECK((uint8_t)GFX_OP_RECT == 0x13U &&
+            (uint8_t)GFX_RETIRED_OP_RECT_V6 == 0x0DU,
+        "active rect moved to 0x13 and 0x0D stays retired");
   for (i = 0U; i < RETIRED_COUNT; ++i) {
     check_row(&g_retired[i]);
   }

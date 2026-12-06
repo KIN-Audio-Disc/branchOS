@@ -1,30 +1,28 @@
-/* graphics.ts — the page-facing p5 façade over the ONE C sketch producer.
+/* graphics.ts — the p5 façade over the ONE generated v6 style door.
  *
- * There is no second renderer here. Style, mode resolution, colour conversion,
- * the push/pop record and the op writer all live in the core behind the
- * generated scalar imports (as/sketch.generated.ts). This file keeps the names
- * the six pages already call and nothing else: every method is one transport
- * call, with no state record, no diff stack, no modeAdjust and no OpWriter.
- *
- * The one pending scalar is the stroke weight: leafos_sketch.h has no
- * weight-only setter, so strokeWeight() records an integer and stroke() hands
- * it to the C verb that owns the wire's stroke state. Pages set it before
- * stroke(), which is the p5 order they already used. */
+ * Every ink fact (fill, stroke, text, per-ink alpha, both weights, cap, join
+ * and the single blend) is one 18-field style record. Setters change a field
+ * and re-emit the whole record; the core's push/pop ops own scope, and this
+ * façade re-emits the full saved record after a pop so a later read cannot
+ * name a half-restored style. Integer only, no heap after module init. */
 import * as sk from "./sketch.generated";
 import { I32, Angle, BAM16, Colour565, FontId, EmPx, Slot } from "./types";
 
-/* RGB565 is the frozen scalar colour field of the transport's ops. The packer
- * lives here, at the transport edge, because nothing below this line encodes
- * bytes any more: the guest calls doors. */
-function rgb565(r: u8, g: u8, b: u8): u16 {
-  return <u16>(((<u16>r >> 3) << 11) | ((<u16>g >> 2) << 5) | (<u16>b >> 3));
-}
-
 export type Colour = sk.Colour;
 
-/* The text door's default ink: the historical 0xffff RGB565 word. */
 const WHITE: Colour = new sk.Colour();
 WHITE.r = 255; WHITE.g = 255; WHITE.b = 255; WHITE.a = 255;
+
+/* textP5's RGB565 word reaches the C door, which writes it to style.fill for
+ * the face. Each channel is widened BEFORE masking/shifting: AssemblyScript's
+ * u8 bitwise result would otherwise truncate the shifted r and g bits, so a
+ * white caller colour would cross the door as 0x00FF (blue) and hide KIN. */
+function colour565(c: Colour): Colour565 {
+  const r: i32 = c.r;
+  const g: i32 = c.g;
+  const b: i32 = c.b;
+  return <Colour565>(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
+}
 
 export const CORNER = sk.CORNER;
 export const CORNERS = sk.CORNERS;
@@ -37,43 +35,229 @@ export const RGB = sk.RGB;
 export const HSB = sk.HSB;
 export const HSL = sk.HSL;
 
+/* Named domains from the pinned v6 style record: 0 SRC and 2 SRC_IN are
+ * RESERVED, and bits 3..7 of the mask are reserved. */
+export const BLEND_INHERIT: i32 = 0;
+export const BLEND_SRC_OVER: i32 = 1;
+export const BLEND_MULTIPLY: i32 = 3;
+export const BLEND_SCREEN: i32 = 4;
+export const BLEND_LIGHTER: i32 = 14;
+export const CAP_BUTT: i32 = 0;
+export const CAP_ROUND: i32 = 1;
+export const CAP_SQUARE: i32 = 2;
+export const JOIN_MITER: i32 = 0;
+export const JOIN_ROUND: i32 = 1;
+export const JOIN_BEVEL: i32 = 2;
+export const PEN_FILL: i32 = 0;
+export const PEN_STROKE: i32 = 1;
+
+const MASK_FILL: i32 = 1;
+const MASK_STROKE: i32 = 2;
+const MASK_TEXT_STROKE: i32 = 4;
+const MASK_KNOWN: i32 = 7;
+const BLEND_MAX: i32 = 16;
+const STYLE_DEPTH: i32 = 8;
+const STYLE_SLOTS: i32 = 18;
+
+export class StyleRecord {
+  mask: i32 = MASK_FILL;
+  fill_r: i32 = 0; fill_g: i32 = 0; fill_b: i32 = 0; fill_a: i32 = 255;
+  stroke_r: i32 = 0; stroke_g: i32 = 0; stroke_b: i32 = 0; stroke_a: i32 = 255;
+  text_r: i32 = 0; text_g: i32 = 0; text_b: i32 = 0; text_a: i32 = 255;
+  stroke_weight: i32 = 0; text_stroke_weight: i32 = 0;
+  cap: i32 = CAP_BUTT; join: i32 = JOIN_MITER; blend: i32 = BLEND_SRC_OVER;
+}
+
 export class Graphics {
-  /* One reused colour value: pages consume g.color(...) in the same call
-   * that draws, so no per-frame object is allocated after module init. */
   private readonly scratch: Colour = new sk.Colour();
-  private weight: I32 = 1;
+  readonly style: StyleRecord = new StyleRecord();
+  private readonly stack: StaticArray<i32> =
+    new StaticArray<i32>(STYLE_DEPTH * STYLE_SLOTS);
+  private depth: i32 = 0;
+  private textAlignMode: i32 = 0;
+
+  private apply(): i32 {
+    const s = this.style;
+    if (s.mask < 0 || s.mask > MASK_KNOWN ||
+        s.blend == BLEND_INHERIT || s.blend == 2 || s.blend > BLEND_MAX ||
+        s.cap < CAP_BUTT || s.cap > CAP_SQUARE ||
+        s.join < JOIN_MITER || s.join > JOIN_BEVEL)
+      return -1; /* named refusal: the whole record is rejected */
+    return sk.style(s.mask, s.fill_r, s.fill_g, s.fill_b, s.fill_a,
+                    s.stroke_r, s.stroke_g, s.stroke_b, s.stroke_a,
+                    s.text_r, s.text_g, s.text_b, s.text_a,
+                    s.stroke_weight, s.text_stroke_weight,
+                    s.cap, s.join, s.blend);
+  }
+
+  private save(): void {
+    const s = this.style;
+    const at = this.depth * STYLE_SLOTS;
+    this.stack[at] = s.mask;
+    this.stack[at + 1] = s.fill_r; this.stack[at + 2] = s.fill_g;
+    this.stack[at + 3] = s.fill_b; this.stack[at + 4] = s.fill_a;
+    this.stack[at + 5] = s.stroke_r; this.stack[at + 6] = s.stroke_g;
+    this.stack[at + 7] = s.stroke_b; this.stack[at + 8] = s.stroke_a;
+    this.stack[at + 9] = s.text_r; this.stack[at + 10] = s.text_g;
+    this.stack[at + 11] = s.text_b; this.stack[at + 12] = s.text_a;
+    this.stack[at + 13] = s.stroke_weight;
+    this.stack[at + 14] = s.text_stroke_weight;
+    this.stack[at + 15] = s.cap; this.stack[at + 16] = s.join;
+    this.stack[at + 17] = s.blend;
+  }
+
+  private restore(): void {
+    const s = this.style;
+    const at = this.depth * STYLE_SLOTS;
+    s.mask = this.stack[at];
+    s.fill_r = this.stack[at + 1]; s.fill_g = this.stack[at + 2];
+    s.fill_b = this.stack[at + 3]; s.fill_a = this.stack[at + 4];
+    s.stroke_r = this.stack[at + 5]; s.stroke_g = this.stack[at + 6];
+    s.stroke_b = this.stack[at + 7]; s.stroke_a = this.stack[at + 8];
+    s.text_r = this.stack[at + 9]; s.text_g = this.stack[at + 10];
+    s.text_b = this.stack[at + 11]; s.text_a = this.stack[at + 12];
+    s.stroke_weight = this.stack[at + 13];
+    s.text_stroke_weight = this.stack[at + 14];
+    s.cap = this.stack[at + 15]; s.join = this.stack[at + 16];
+    s.blend = this.stack[at + 17];
+  }
 
   color(r: I32, g: I32, b: I32, a: I32 = 255): Colour {
     sk.colorInto(this.scratch, r, g, b, a);
     return this.scratch;
   }
-
   colorMode(mode: sk.SketchColourMode): void { sk.colourMode(mode); }
   rectMode(mode: sk.SketchRectMode): void { sk.rectMode(mode); }
   ellipseMode(mode: sk.SketchRectMode): void { sk.ellipseMode(mode); }
   imageMode(mode: sk.SketchRectMode): void { sk.imageMode(mode); }
   textFont(font: FontId): void { sk.textFont(font); }
   textSize(size: EmPx): void { sk.textSize(size); }
-  textAlign(align: sk.SketchAlignMode): void { sk.textAlign(align); }
+  textAlign(align: sk.SketchAlignMode): void {
+    if (align < 0 || align > 2) return;
+    this.textAlignMode = align;
+    sk.textAlign(align);
+  }
   textSlot(slot: Slot): void { sk.textSlot(slot); }
   tint(c: Colour): void { sk.tint(c.r, c.g, c.b, c.a); }
-  strokeWeight(weight: I32): void { this.weight = weight & 0xff; }
 
-  fill(c: Colour): void { sk.fill(c.r, c.g, c.b, c.a); }
-  noFill(): void { sk.noFill(); }
-  stroke(c: Colour): void { sk.stroke(c.r, c.g, c.b, c.a, this.weight); }
-  noStroke(): void { sk.noStroke(); }
-  push(): void { sk.push(); }
-  pop(): void { sk.pop(); }
+  blendMode(mode: i32): void {
+    const old = this.style.blend;
+    this.style.blend = mode;
+    if (this.apply() != 0) this.style.blend = old;
+  }
+  capJoin(cap: i32, join: i32): void {
+    const s = this.style;
+    const oldCap = s.cap, oldJoin = s.join;
+    s.cap = cap; s.join = join;
+    if (this.apply() != 0) { s.cap = oldCap; s.join = oldJoin; }
+  }
+  penAlpha(alpha: i32): void {
+    const s = this.style;
+    const a = s.fill_a, b = s.stroke_a, c = s.text_a;
+    s.fill_a = alpha; s.stroke_a = alpha; s.text_a = alpha;
+    if (this.apply() != 0) { s.fill_a = a; s.stroke_a = b; s.text_a = c; }
+  }
+  penRgb888(which: i32, r: i32, g: i32, b: i32): void {
+    const s = this.style;
+    const old = [s.fill_r, s.fill_g, s.fill_b,
+                 s.stroke_r, s.stroke_g, s.stroke_b];
+    if (which == PEN_FILL) {
+      s.fill_r = r; s.fill_g = g; s.fill_b = b;
+    } else if (which == PEN_STROKE) {
+      s.stroke_r = r; s.stroke_g = g; s.stroke_b = b;
+    } else return;
+    if (this.apply() != 0) {
+      s.fill_r = old[0]; s.fill_g = old[1]; s.fill_b = old[2];
+      s.stroke_r = old[3]; s.stroke_g = old[4]; s.stroke_b = old[5];
+    }
+  }
+
+  fill(c: Colour): void {
+    const s = this.style;
+    s.fill_r = c.r; s.fill_g = c.g; s.fill_b = c.b; s.fill_a = c.a;
+    s.mask = s.mask | MASK_FILL;
+    if (this.apply() != 0) s.mask = s.mask & ~MASK_FILL;
+  }
+  noFill(): void {
+    const s = this.style;
+    s.mask = s.mask & ~MASK_FILL;
+    if (this.apply() != 0) s.mask = s.mask | MASK_FILL;
+  }
+  stroke(c: Colour): void {
+    const s = this.style;
+    s.stroke_r = c.r; s.stroke_g = c.g; s.stroke_b = c.b; s.stroke_a = c.a;
+    s.mask = s.mask | MASK_STROKE;
+    if (this.apply() != 0) s.mask = s.mask & ~MASK_STROKE;
+  }
+  noStroke(): void {
+    const s = this.style;
+    s.mask = s.mask & ~MASK_STROKE;
+    if (this.apply() != 0) s.mask = s.mask | MASK_STROKE;
+  }
+  strokeWeight(weight: I32): void {
+    const old = this.style.stroke_weight;
+    this.style.stroke_weight = weight & 0xff;
+    if (this.apply() != 0) this.style.stroke_weight = old;
+  }
+  textStrokeWeight(weight: I32): void {
+    const old = this.style.text_stroke_weight;
+    this.style.text_stroke_weight = weight & 0xff;
+    if (this.apply() != 0) this.style.text_stroke_weight = old;
+  }
+  /* The band's third ink lives in text_*; it is NOT a geometry op and NOT a
+   * second colour door. A refusal rejects the whole record, so restore every
+   * channel and the bit together — a half-restored mask would leak the bit. */
+  textStroke(c: Colour): void {
+    const s = this.style;
+    const oldMask = s.mask;
+    const r = s.text_r, g = s.text_g, b = s.text_b, a = s.text_a;
+    s.text_r = c.r; s.text_g = c.g; s.text_b = c.b; s.text_a = c.a;
+    s.mask = s.mask | MASK_TEXT_STROKE;
+    if (this.apply() != 0) {
+      s.mask = oldMask;
+      s.text_r = r; s.text_g = g; s.text_b = b; s.text_a = a;
+    }
+  }
+  noTextStroke(): void {
+    const s = this.style;
+    const oldMask = s.mask;
+    s.mask = s.mask & ~MASK_TEXT_STROKE;
+    if (this.apply() != 0) s.mask = oldMask;
+  }
+
+  push(): void {
+    if (this.depth >= STYLE_DEPTH || sk.push() != 0) return;
+    this.save();
+    this.depth += 1;
+  }
+  pop(): void {
+    if (this.depth <= 0 || sk.pop() != 0) return;
+    this.depth -= 1;
+    this.restore();
+    /* The executor restored the core record; re-emit the FULL saved record so
+     * the façade and the executor cannot disagree about a later draw. */
+    this.apply();
+  }
   flush(): void { sk.flush(); }
 
   background(c: Colour): void { sk.background(c.r, c.g, c.b, c.a); }
   rect(x: I32, y: I32, w: I32, h: I32, radius: I32 = 0): void {
+    /* Style-aware: the core's rect verb reads the FILL/STROKE mask in the one
+     * style record. FILL emits the fill path (round when radius > 0), STROKE
+     * emits the geometry-only outline with ink from style, both emits both,
+     * and neither emits nothing. No inline colour or alpha crosses here. */
+    if ((this.style.mask & (MASK_FILL | MASK_STROKE)) == 0) return;
     sk.rect(x, y, w, h, radius);
   }
-  circle(cx: I32, cy: I32, d: I32): void { sk.circleD(cx, cy, d); }
-  /* The scalar door is the raw centre/radii verb: mode resolution lives in
-   * the p5-shaped circle/arc doors, so this one names radii, not extents. */
+  circle(cx: I32, cy: I32, d: I32): void {
+    /* p5: a fill-only circle is the v6 filled circle; a stroke-only circle is
+     * the same outline the ring verb draws, since v6 circle reads style.fill. */
+    const m = this.style.mask;
+    if ((m & MASK_FILL) == 0 && (m & MASK_STROKE) != 0)
+      sk.ring(cx, cy, d / 2);
+    else
+      sk.circleD(cx, cy, d);
+  }
   ellipse(cx: I32, cy: I32, rx: I32, ry: I32): void { sk.ellipseRaw(cx, cy, rx, ry); }
   arc(cx: I32, cy: I32, w: I32, h: I32,
       startAngle: Angle, stopAngle: Angle): void {
@@ -87,8 +271,6 @@ export class Graphics {
     sk.lineRgba(x0, y0, x1, y1, c.r, c.g, c.b, c.a);
   }
   point(x: I32, y: I32): void {
-    /* The core's line/point read the pen state; the explicit colour door is
-     * for pages that carry ink as a fact. */
     sk.point(x, y, this.scratch.r, this.scratch.g, this.scratch.b, this.scratch.a);
   }
   triangle(x0: I32, y0: I32, x1: I32, y1: I32, x2: I32, y2: I32): void {
@@ -105,36 +287,43 @@ export class Graphics {
   vertex(x: I32, y: I32): void { sk.shapeVertex(x, y); }
   endShape(kind: I32 = 0): void { sk.shapeEnd(kind); }
 
-  /* Pages pass a semantic Colour and Angle. RGB565 is packed HERE, at the
-   * transport edge; the C p5 door takes the same scalar word and emits the
-   * consolidated text_run (0xCC) with LEFT/0 and inline slot 0xFF. The
-   * low-level textRun/textRunAngle doors below stay on their old opcodes. */
   text(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
-       angle: Angle = 0, colour: Colour = WHITE, from: I32 = 0): void {
+       angle: Angle = 0, colour: Colour = WHITE, from: I32 = 0,
+       tracking_q8: I32 = 0, word_q8: I32 = 0, flags: I32 = 0): void {
+    if (size < 1 || size > 255) return; /* em_q8 is a true Q8 u16 */
+    const s = this.style;
+    /* Two inks, one op: the face reads the style.fill_* channels the caller
+     * sets here; the band reads style.text_*. Once textStroke() has set the
+     * band ink, colour is written to FILL rather than clobbering that band. */
+    const stroked = (s.mask & MASK_TEXT_STROKE) != 0;
+    if (stroked) {
+      s.fill_r = colour.r; s.fill_g = colour.g;
+      s.fill_b = colour.b; s.fill_a = colour.a;
+    } else {
+      s.text_r = colour.r; s.text_g = colour.g;
+      s.text_b = colour.b; s.text_a = colour.a;
+    }
+    s.mask = s.mask | MASK_FILL;
+    this.apply();
     const len: I32 = n < 0 ? utf8.length - from : n;
-    sk.textP5(utf8, x, y, size, len, angle,
-              rgb565(colour.r, colour.g, colour.b), from);
+    sk.textP5(utf8, x, y, size << 8, len, angle, this.textAlignMode,
+              tracking_q8, word_q8, flags, colour565(colour), from);
   }
-
-  /* The transport-shaped door stays for byte fixtures. It is the old text()
-   * signature verbatim, so the wire golden does not move. */
   textRaw(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
           angleBam16: BAM16 = 0, colour: Colour565 = 0xffff,
           from: I32 = 0): void {
+    if (size < 1 || size > 255) return;
     const len: I32 = n < 0 ? utf8.length - from : n;
-    sk.textP5(utf8, x, y, size, len, angleBam16, colour, from);
+    sk.textP5(utf8, x, y, size << 8, len, angleBam16, this.textAlignMode,
+              0, 0, 0, colour, from);
   }
-  textRun(x: I32, y: I32, font: FontId, size: EmPx, colour: Colour565,
-          utf8: Uint8Array, n: I32, from: I32 = 0): void {
-    sk.textRun(x, y, font, size, colour, utf8, n, from);
+  textShadow(enable: I32, angleBam16: BAM16 = 0, distance_q8: I32 = 0,
+             blur_q8: I32 = 0, grow_q8: I32 = 0, opacity: I32 = 255,
+             colour: I32 = 0): I32 {
+    return sk.textShadowSet(enable, angleBam16, distance_q8, blur_q8,
+                            grow_q8, opacity, colour);
   }
-  textRunAngle(x: I32, y: I32, font: FontId, size: EmPx, colour: Colour565,
-               angleBam16: BAM16, utf8: Uint8Array, n: I32,
-               from: I32 = 0): void {
-    /* KDP v4: ONE text op. The bridge door keeps its name — a rotated run is
-     * this run with a nonzero angle, not a second opcode. */
-    sk.textRunAngle(x, y, font, size, colour, angleBam16, utf8, n, from);
-  }
+  textShadowGet(field: I32): I32 { return sk.textShadowGet(field); }
   fontFace(font: I32, flags: I32, weight: I32, fallback: I32,
            name: Uint8Array, n: I32, from: I32 = 0): void {
     sk.fontFace(font, flags, weight, fallback, name, n, from);
@@ -143,46 +332,11 @@ export class Graphics {
               cov: Uint8Array, n: I32, from: I32 = 0): void {
     sk.coverage(x, y, w, h, stride, c.r, c.g, c.b, c.a, cov, n, from);
   }
-
-  /* KDP v4 retired `blit` (0x07) into `image` (0xCA): the LOD's own box at
-   * angle 0 IS blit's draw, and the executor routes it through the same
-   * compositor, so this door keeps its pixels and gains every committed format.
-   */
   image(res: I32, x: I32, y: I32, w: I32, h: I32, alpha: I32 = 255): void {
-    sk.imageScaled(res, x, y, w, h, 0, 0, alpha);
+    sk.imageScaled(res, x, y, w, h, 0, 0, 0, alpha);
   }
-  resourceDeclare(res: I32, kind: I32, lod: I32, w: I32, h: I32,
-                  fmt: I32, bytes: u32): void {
-    sk.resDeclare(res, kind, lod, w, h, fmt, bytes);
-  }
-  resourceChunk(res: I32, offset: u32, data: Uint8Array, n: I32,
-                from: I32 = 0): void {
-    sk.resChunk(res, offset, data, n, from);
-  }
-  resourceCommit(res: I32, crc32: u32): void { sk.resCommit(res, crc32); }
-  resourceEvict(res: I32): void { sk.resEvict(res); }
-  /* ONE image op on the wire (KDP v3): `sprite` (0xC9) retired and its angle
-   * moved into `image` (0xCA). Both page-facing verbs stay, because they mean
-   * different things to a caller — rotated at the LOD's own box versus scaled
-   * into an arbitrary box — and the bridge doors named here emit image with or
-   * without an angle. The names are the C doors' names (`sk` is the bridge
-   * surface, not the wire writer), so the merge is invisible in this file. */
-  sprite(res: I32, x: I32, y: I32, w: I32, h: I32,
-         angle: Angle, flags: I32, dither: I32, alpha: I32): void {
-    sk.sprite(res, x, y, w, h, angle, flags, dither, alpha);
-  }
-  imageScaled(res: I32, x: I32, y: I32, w: I32, h: I32,
-              flags: I32, dither: I32, alpha: I32): void {
-    sk.imageScaled(res, x, y, w, h, flags, dither, alpha);
-  }
-
-  /* The low-level verbs stay reachable for fixtures; they name the C verbs
-   * without adding a second producer. */
-  box(x: I32, y: I32, w: I32, h: I32): void { sk.box(x, y, w, h); }
-  arcRaw(cx: I32, cy: I32, r: I32, a0: I32, a1: I32): void {
-    sk.arcRaw(cx, cy, r, a0, a1);
-  }
-  ellipseRaw(cx: I32, cy: I32, rx: I32, ry: I32): void {
-    sk.ellipseRaw(cx, cy, rx, ry);
+  imageScaled(res: I32, x: I32, y: I32, w: I32, h: I32, flags: I32,
+              dither: I32, alpha: I32): void {
+    sk.imageScaled(res, x, y, w, h, 0, flags, dither, alpha);
   }
 }

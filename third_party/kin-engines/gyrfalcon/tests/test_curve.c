@@ -224,9 +224,20 @@ static size_t raw_curve_frame(uint8_t *out, uint8_t promised, int carried) {
   memset(out, 0, FRAME_CAP);
   out[GFX_WIRE_HDR_VERSION] = (uint8_t)GFX_WIRE_VERSION;
   out[GFX_WIRE_HDR_CHUNK_COUNT] = 1U;
-  out[k++] = (uint8_t)GFX_OP_FILL;
-  gfxi_put_u16(out + k, C_WHITE);
-  k += 2U;
+  out[k++] = (uint8_t)GFX_OP_STYLE;
+  {
+    lk_rgba ink = gfx_rgb565_to_rgba(C_WHITE);
+    memset(out + k, 0, GFX_OP_STYLE_PAYLOAD);
+    out[k + GFX_OP_STYLE_MASK_OFF] = 0x01U;
+    out[k + GFX_OP_STYLE_FILL_R_OFF] = ink.r;
+    out[k + GFX_OP_STYLE_FILL_G_OFF] = ink.g;
+    out[k + GFX_OP_STYLE_FILL_B_OFF] = ink.b;
+    out[k + GFX_OP_STYLE_FILL_A_OFF] = 255U;
+    out[k + GFX_OP_STYLE_STROKE_A_OFF] = 255U;
+    out[k + GFX_OP_STYLE_TEXT_A_OFF] = 255U;
+    out[k + GFX_OP_STYLE_BLEND_OFF] = (uint8_t)LK_BLEND_SRC_OVER;
+    k += GFX_OP_STYLE_PAYLOAD;
+  }
   out[k++] = (uint8_t)GFX_OP_CURVE;
   out[k++] = (uint8_t)C_CURVE_BEZIER;
   out[k++] = (uint8_t)C_CURVE_OPEN;
