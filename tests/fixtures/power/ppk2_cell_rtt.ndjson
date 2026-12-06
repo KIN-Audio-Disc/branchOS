@@ -1,0 +1,6 @@
+{"ts": 0, "kind": "log", "line": "PWRBEGIN ppk2_pair_synthetic"}
+{"ts": 1, "kind": "log", "line": "PWRM 1 0 1 0 0 none"}
+{"ts": 2, "kind": "log", "line": "PWRM 2 1000000 2 1000 480 frames"}
+{"ts": 3, "kind": "log", "line": "PWRM 3 2000000 1 1000 0 none"}
+{"ts": 4, "kind": "log", "line": "PWRM 4 3000000 9 1000 1 events"}
+{"ts": 5, "kind": "log", "line": "PWREND ppk2_pair_synthetic"}

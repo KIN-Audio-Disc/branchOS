@@ -1,0 +1,10 @@
+; Nordic PPK2 export - synthetic pair fixture, not bench evidence
+; Instrument: PPK2
+; Sample rate: 100000 Hz
+; Averaging: 10
+; Range: 10 mA
+Timestamp [ms],I [uA],V [V]
+0,6000,1.8
+1000,6000,1.8
+2000,6000,1.8
+3000,6000,1.8

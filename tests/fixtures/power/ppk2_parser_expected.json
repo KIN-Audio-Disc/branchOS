@@ -1,0 +1,37 @@
+{
+  "metadata": {
+    "instrument": "PPK2",
+    "export_header": "# Nordic PPK2 export - synthetic pair fixture, not bench evidence\n# Instrument: PPK2\n# Sample rate: 100 kHz\n# Averaging: 10\n# Range: 10 mA",
+    "header": "Time (s),Current (mA),Voltage (V)",
+    "sample_rate_hz": 100000.0,
+    "averaging": 10,
+    "range": "10 ma",
+    "units": {
+      "time": "us",
+      "current": "uA",
+      "voltage": "mV"
+    }
+  },
+  "samples": [
+    [
+      0.0,
+      10000.0,
+      1200.0
+    ],
+    [
+      1000000.0,
+      10000.0,
+      1200.0
+    ],
+    [
+      2000000.0,
+      10000.0,
+      1200.0
+    ],
+    [
+      3000000.0,
+      10000.0,
+      1200.0
+    ]
+  ]
+}

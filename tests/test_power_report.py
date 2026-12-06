@@ -1,7 +1,7 @@
 """Hardware-free tests for tools/power_report.py and the power schema.
 
 Run with: python3 -m unittest tests/test_power_report.py -v
-The fixture is synthetic arithmetic data, never bench evidence.
+All fixtures are synthetic arithmetic data, never bench evidence.
 """
 
 import csv
@@ -33,6 +33,32 @@ class PowerReportTests(unittest.TestCase):
                     (FIXTURE / "arachnid.ndjson").read_bytes()
                 ).hexdigest(),
                 "bench_csv": hashlib.sha256((FIXTURE / "bench.csv").read_bytes()).hexdigest(),
+            },
+        )
+
+    def ppk2_report(self, kind):
+        trace = FIXTURE / f"ppk2_{kind}.csv"
+        rtt = FIXTURE / (
+            "ppk2_cell_rtt.ndjson" if kind == "cell_emulation" else "ppk2_rail_rtt.ndjson"
+        )
+        parsed = power_report.parse_ppk2_csv(
+            trace.read_text(encoding="utf-8").splitlines()
+        )
+        hookup = "cell_emulation" if kind == "cell_emulation" else "rail"
+        return power_report.build_report(
+            rtt.read_text(encoding="utf-8").splitlines(),
+            power_report.ppk2_to_bench_lines(parsed["samples"]),
+            source_kind="ppk2",
+            hookup=hookup,
+            instrument="PPK2",
+            supply_v=1.2 if hookup == "cell_emulation" else 1.8,
+            ppk2_metadata=parsed["metadata"],
+            cell_capacity_mah=1200 if hookup == "cell_emulation" else None,
+            firmware_hash="deadbeef",
+            decoded_seconds=3.0,
+            source_hashes={
+                "arachnid_ndjson": hashlib.sha256(rtt.read_bytes()).hexdigest(),
+                "ppk2_csv": hashlib.sha256(trace.read_bytes()).hexdigest(),
             },
         )
 
@@ -78,7 +104,10 @@ class PowerReportTests(unittest.TestCase):
         for row in report["rows"]:
             if row["state"] in power_report.BLOCKED:
                 self.assertEqual(row["provenance"], "blocked")
-                for name in ("mWh/min", "mA_cell", "mA_rail", "mW", "cycles", "bytes/frames"):
+                for name in (
+                    "mWh/min", "mA_cell", "mA_rail", "cell_ma", "rail_ma", "mW",
+                    "cycles", "bytes/frames", "boost_efficiency_measured",
+                ):
                     self.assertIsNone(row[name], row["state"])
         self.assertEqual(report["calibration"]["rail_scale"], None)
 
@@ -86,21 +115,154 @@ class PowerReportTests(unittest.TestCase):
         with self.assertRaises(power_report.ReportError):
             power_report.parse_arachnid(['{"ts":0,"kind":"log","line":"PWRM 1 0 14 0 0 none"}'])
 
+    def test_ppk2_header_rejection(self):
+        cases = (
+            "Time,Current,Voltage\n0,1,1.2\n",  # no units, no guessing
+            "Time (s),Watts (mA),Voltage (V)\n0,1,1.2\n",  # unknown alias
+            "Time (s),Current (mA)\n0,1\n",  # missing channel
+            "Time (s),Current (mA),Current (uA),Voltage (V)\n0,1,2,1.2\n",
+        )
+        for text in cases:
+            with self.subTest(text=text), self.assertRaises(power_report.ReportError):
+                power_report.parse_ppk2_csv(text.splitlines())
+        self.assertEqual(
+            power_report.parse_ppk2_csv(
+                "# PPK2\nT_us,I_uA,V_mV\n0,100,1200\n".splitlines()
+            )["samples"],
+            [(0.0, 100.0, 1200.0)],
+        )
+        self.assertEqual(
+            power_report.parse_ppk2_csv(
+                "# PPK2\nElapsed time (s),Current (mA),Supply voltage (V)\n0,1,1.2\n".splitlines()
+            )["samples"],
+            [(0.0, 1000.0, 1200.0)],
+        )
+
+    def test_ppk2_unit_ambiguity(self):
+        for header in (
+            "Time t_us (ms),Current (mA),Voltage (V)",
+            "Time (s),Current (mA/uA),Voltage (V)",
+            "Time (s),Current (mA),Voltage (mV/V)",
+        ):
+            with self.subTest(header=header), self.assertRaises(power_report.ReportError):
+                power_report.parse_ppk2_csv([header, "0,1,1.2"])
+
+    def test_ppk2_metadata_and_byte_pin(self):
+        parsed = power_report.parse_ppk2_csv(
+            (FIXTURE / "ppk2_cell_emulation.csv").read_text(encoding="utf-8").splitlines()
+        )
+        meta = parsed["metadata"]
+        self.assertEqual(meta["instrument"], "PPK2")
+        self.assertIn("PPK2", meta["export_header"])
+        self.assertEqual(meta["sample_rate_hz"], 100000.0)
+        self.assertEqual(meta["averaging"], 10)
+        self.assertEqual(meta["range"], "10 ma")
+        self.assertEqual(meta["units"], {"time": "us", "current": "uA", "voltage": "mV"})
+        self.assertEqual(
+            (FIXTURE / "ppk2_parser_expected.json").read_bytes(),
+            (json.dumps(parsed, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        )
+
+    def test_cell_emulation_energy_and_runtime(self):
+        report = self.ppk2_report("cell_emulation")
+        self.assertEqual(report["hookup"], "cell_emulation")
+        self.assertEqual(report["source_kind"], "ppk2")
+        self.assertEqual(report["supply_v"], 1.2)
+        self.assertEqual(report["totals"]["mean_ma"], 10.0)
+        self.assertEqual(report["totals"]["mean_mw"], 12.0)
+        self.assertEqual(report["runtime_extrapolated_h"], 120.0)
+        row = next(row for row in report["rows"] if row["state"] == "DECODE_BURST")
+        self.assertEqual(row["cell_ma"], 10.0)
+        self.assertIsNone(row["rail_ma"])
+
+    def test_rail_attribution_never_yields_cell_current(self):
+        report = self.ppk2_report("rail")
+        self.assertEqual(report["hookup"], "rail")
+        self.assertEqual(report["supply_v"], 1.8)
+        self.assertEqual(report["totals"]["mean_ma"], 6.0)
+        self.assertIsNone(report["runtime_extrapolated_h"])
+        for row in report["rows"]:
+            self.assertIsNone(row["cell_ma"], row["state"])
+        row = next(row for row in report["rows"] if row["state"] == "DECODE_BURST")
+        self.assertEqual(row["rail_ma"], 6.0)
+        self.assertEqual(row["mW"], 10.8)
+
+    def test_dual_run_linking_and_no_fake_boost_efficiency(self):
+        cell = self.ppk2_report("cell_emulation")
+        rail = self.ppk2_report("rail")
+        pair = power_report.link_paired_runs(
+            cell, rail, firmware_hash="deadbeef", decoded_seconds=3.0
+        )
+        self.assertTrue(pair["valid"], pair["reason"])
+        self.assertEqual(pair["boost_efficiency_measured"], 0.9)
+        power_report.apply_pair(cell, pair)
+        self.assertEqual(cell["boost_efficiency_measured"], 0.9)
+        self.assertEqual(
+            [row["boost_efficiency_measured"] for row in cell["rows"] if row["provenance"] == "measured"],
+            [0.9, 0.9, 0.9],
+        )
+        # Every mismatch invalidates the link: no pair, no efficiency.
+        for kwargs in (
+            {"firmware_hash": "cafebabe", "decoded_seconds": 3.0},
+            {"firmware_hash": "deadbeef", "decoded_seconds": 30.0},
+        ):
+            bad = power_report.link_paired_runs(cell, self.ppk2_report("rail"), **kwargs)
+            self.assertFalse(bad["valid"])
+            self.assertIsNone(bad["boost_efficiency_measured"])
+        swapped = power_report.link_paired_runs(
+            rail, cell, firmware_hash="deadbeef", decoded_seconds=3.0
+        )
+        self.assertFalse(swapped["valid"])
+        self.assertIsNone(swapped["boost_efficiency_measured"])
+        different_scenario = self.ppk2_report("rail")
+        different_scenario["scenario_id"] = "other"
+        self.assertFalse(
+            power_report.link_paired_runs(
+                cell, different_scenario, firmware_hash="deadbeef", decoded_seconds=3.0
+            )["valid"]
+        )
+
+    def test_single_run_has_no_boost_efficiency_and_null_provenance(self):
+        for report in (power_report.schema_report(), self.fixture_report(), self.ppk2_report("rail")):
+            self.assertIsNone(report["boost_efficiency_measured"])
+            self.assertFalse(report["paired_run"]["valid"])
+            for row in report["rows"]:
+                self.assertIsNone(row["boost_efficiency_measured"], row["state"])
+
     def test_committed_schema_has_null_measured_values(self):
         csv_text = (ROOT / "docs" / "power_budget.csv").read_text(encoding="utf-8")
         reader = csv.DictReader(io.StringIO(csv_text))
         self.assertEqual(tuple(reader.fieldnames), power_report.FIELDS)
         rows = list(reader)
         self.assertEqual(len(rows), len(power_report.STATES))
-        numeric = ("mWh/min", "mA_cell", "mA_rail", "mW", "cycles", "bytes/frames", "ci_low", "ci_high")
+        numeric = (
+            "mWh/min", "mA_cell", "mA_rail", "cell_ma", "rail_ma", "mW", "cycles",
+            "bytes/frames", "ci_low", "ci_high", "supply_v", "runtime_extrapolated_h",
+            "boost_efficiency_measured",
+        )
         for row in rows:
+            self.assertEqual(row["hookup"], "unknown")
+            self.assertEqual(row["source_kind"], "generic")
             self.assertIn(row["provenance"], power_report.PROVENANCES)
             for name in numeric:
                 self.assertEqual(row[name], "null", (row["state"], name))
         document = json.loads((ROOT / "docs" / "power_budget.json").read_text(encoding="utf-8"))
-        self.assertEqual(document["source_hashes"], {"arachnid_ndjson": None, "bench_csv": None})
+        self.assertEqual(
+            document["source_hashes"],
+            {
+                "arachnid_ndjson": None, "bench_csv": None, "ppk2_csv": None,
+                "pair_arachnid_ndjson": None, "pair_ppk2_csv": None, "pair_bench_csv": None,
+            },
+        )
         self.assertTrue(all(value is None for value in document["calibration"].values()))
         self.assertEqual([row["state"] for row in document["rows"]], list(power_report.STATES))
+        for name in ("hookup", "instrument", "supply_v", "firmware_hash",
+                     "decoded_seconds", "runtime_extrapolated_h",
+                     "boost_efficiency_measured"):
+            if name == "hookup":
+                self.assertEqual(document[name], "unknown")
+            else:
+                self.assertIsNone(document[name], name)
         for row in document["rows"]:
             for name in numeric:
                 self.assertIsNone(row[name], (row["state"], name))
