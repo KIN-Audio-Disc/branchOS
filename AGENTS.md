@@ -12,8 +12,8 @@ and debugging.
 partition. A WAMR WASM sketch drives the UI through a tiny native API onto
 NemaGFX (RGB565, 30 Hz); CMSIS-DSP/NN and heliaAOT cover the audio DSP path; a
 miniBLE BLE host talks over OpenAMP/RPMsg to the installed CM4 controller — the
-binary this repo reverse-engineers in Ghidra (the legacy Cordio host was removed
-in P3, 2026-08-16). KDP is a display-list protocol
+binary this repo reverse-engineers in Ghidra (legacy Cordio status:
+`docs/BLUETOOTH.md`). KDP is a display-list protocol
 that streams the 240×240 UI over BLE (~200 bytes/frame, not the 115 KB a
 framebuffer would need) — a development mirror, not a product feature.
 Development companion: **KIN Sync** (raylib desktop app) for watching what the

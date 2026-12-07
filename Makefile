@@ -33,7 +33,11 @@ AOT_PLATFORM ?= apollo510_evb
 HELIA_AOT_VERSION ?= 0.18.0
 
 export PATH := $(abspath .venv/bin):$(PATH)
-LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-15.2.rel1-*-arm-none-eabi/bin)
+# The Arm release string and its checksums live only in config/tool-versions.json.
+# Deriving the local toolchain glob from that pin keeps `make` and CI from
+# disagreeing about which toolchain is the verified one.
+ARM_GCC_RELEASE := $(shell $(PYTHON) -c 'import json; print(json.load(open("config/tool-versions.json"))["arm_gcc_release"])')
+LOCAL_TOOLCHAIN := $(wildcard .toolchains/arm-gnu-toolchain-$(ARM_GCC_RELEASE)-*-arm-none-eabi/bin)
 ifneq ($(strip $(LOCAL_TOOLCHAIN)),)
 export PATH := $(abspath $(firstword $(LOCAL_TOOLCHAIN))):$(PATH)
 HAVE_TOOLCHAIN := 1
@@ -78,7 +82,7 @@ endif
 	flash view run hil-test ble-hil-test probes size size-ble \
 	arachnid arachnid-ble stack-usage \
 	test test-c test-c-gcc test-python test-suite coverage preflight \
-	check-generated \
+	ci-software check-generated \
 	format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
 
@@ -507,16 +511,26 @@ lint: format-check python-lint static-analysis
 hooks: dev-tools
 	$(PRE_COMMIT) install --install-hooks
 
-# ci: software-only gate that passes on any machine (no ARM toolchain required).
-# Runs check-versions, check-dev-tools, check-pins, check-generated, lock-check,
-# lint, and test. Hardware targets (build, symbols, size, stack-usage) are added
-# only when the ARM toolchain is present (HAVE_TOOLCHAIN=1). For the full gate
-# including hardware, use `make ci-full`.
+# The software gate always runs the SAME host build dir (build/host-tests):
+# one configure, one build, one CTest pass, plus the Python suite. Neither the
+# GCC-parity arm (build/host-tests-gcc, in `make preflight`) nor the instrumented
+# coverage floor (build/coverage) is repeated here. `check-versions` is in the
+# Arm leg only: that tool requires arm-none-eabi-gcc even to start, so including
+# it here (or in `check-dev-tools`, which calls it) would abort before any host
+# test could run. Both version checks stay in the Arm leg.
+CI_SOFTWARE := check-pins check-generated lock-check format-check python-lint test
+ci-software: $(CI_SOFTWARE)
+
+# ci: the full local gate. Without ARM gcc it still runs the entire software
+# gate, then FAILS: a green `make ci` must never claim the firmware legs ran.
+# `make ci-software` is the explicitly software-only opt-out.
 ifeq ($(HAVE_TOOLCHAIN),1)
 ci: check-versions check-dev-tools check-pins check-generated lock-check lint test build symbols size stack-usage
 else
-ci: check-versions check-dev-tools check-pins check-generated lock-check format-check python-lint test-python
-	@echo "ci: ARM toolchain not found — skipping build/symbols/size/stack-usage/test-c/static-analysis (run 'make ci-full' on a machine with the toolchain)"
+ci: ci-software
+	@echo "ci: FAIL: ARM toolchain not found — host CTest and Python passed, but build/symbols/size/stack-usage/static-analysis did NOT run" >&2
+	@echo "ci: use 'make ci-software' for a deliberately software-only gate, or install the pinned Arm GCC and rerun 'make ci'" >&2
+	@exit 1
 endif
 
 # ci-full: the complete gate including hardware targets. Requires the ARM toolchain.

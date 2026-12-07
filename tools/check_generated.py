@@ -22,6 +22,11 @@ now derived, never edited:
         The pinned leafOS v0.36.0 creative guest as C bytes, derived from
         assets/creative/leafos-adopt.wasm and its pin JSON. The device flash
         and the host WAMR test must instantiate the same 42,329 B.
+  * tests/fixtures/kdp/ (frames, streams, .dump, .json)
+        The KDP conformance corpus, rendered by tools/kdp_fixtures.py from
+        the real C encoder/transport. check_generated runs that generator's
+        `--check` mode (fresh render in a temp dir, byte comparison) so a
+        corpus edit cannot pass as a pin match. `--write` re-renders it.
   * tests/vectors/kdp_v8_core.hex, tests/vectors/kdp_v8_scene.hex
         The conformance vectors, copied verbatim from the pinned
         `gyrfalcon/ops/vectors/`, under a provenance header. A stale copy of
@@ -65,8 +70,10 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
+import kdp_fixtures  # scenario list for the fixture-corpus count
 import power_report  # the power schema is generated locally, not from a pin
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -2554,6 +2561,25 @@ def derivations():
     ]
 
 
+def check_kdp_fixtures(write: bool) -> bool:
+    """Verify or regenerate the fixture corpus through its own generator."""
+    command = [
+        sys.executable,
+        str(REPO_ROOT / "tools" / "kdp_fixtures.py"),
+        "--write" if write else "--check",
+    ]
+    result = subprocess.run(command, cwd=REPO_ROOT, text=True, capture_output=True)
+    for stream in (result.stdout, result.stderr):
+        for line in stream.splitlines():
+            if write or line.startswith("[FAIL]") or "kdp fixtures:" in line:
+                print(line)
+    if result.returncode != 0:
+        print("[FAIL] tests/fixtures/kdp/: generated corpus drifted", file=sys.stderr)
+        return False
+    print(f"[OK]   tests/fixtures/kdp/ {len(kdp_fixtures.SCENARIOS) * 4} generated files")
+    return True
+
+
 def check(write):
     """Verify (or rewrite) every derivation. Returns a process exit code."""
     try:
@@ -2612,13 +2638,17 @@ def check(write):
             )
         print("       fix: python3 tools/check_generated.py --write", file=sys.stderr)
 
+    fixtures_ok = check_kdp_fixtures(write)
+    if not fixtures_ok:
+        failures += 1
+
     if write:
-        return 0
+        return 0 if fixtures_ok else 1
 
     if failures:
         print(f"check_generated: {failures} artefact(s) disagree with the pin", file=sys.stderr)
         return 1
-    print(f"check_generated: {len(derivations())} artefact(s) match the pin")
+    print(f"check_generated: {len(derivations()) + 1} artefact(s) match the pin")
     return 0
 
 

@@ -21,13 +21,6 @@ SPARSE_PATHS = (
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DESTINATION = ROOT / "modules" / "neuralspot-ble-sdk"
-PATCHES = (
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-mutex.h.patch",
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-sleep.h.patch",
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-baremetal.patch",
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-hci-diagnostics.patch",
-    ROOT / "patches" / "ble" / "neuralspot-ap510l-v1p3-nvds.patch",
-)
 
 
 def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
@@ -40,42 +33,6 @@ def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
         stderr=subprocess.PIPE if capture else None,
     )
     return result.stdout.strip() if capture else ""
-
-
-def patches_applied(destination: Path) -> bool:
-    radio = (destination / "extern/AmbiqSuite/test3/src/am_devices_510L_radio.c").read_text()
-    alloc = (
-        destination
-        / "extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/alloc.h"
-    ).read_text()
-    return (
-        "void am_devices_510L_radio_poll(void)" in radio
-        and "__atomic_exchange_n(&g_bIpcMboxPending" in radio
-        and "am_devices_510L_radio_work_pending(void)" in radio
-        and "g_ap510_hci_tx_count"
-        in (
-            destination / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
-            "510L_radio/hci_drv_510L_radio.c"
-        ).read_text()
-        and "NVDS_PARAMETER_BD_ADDRESS"
-        in (
-            destination / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
-            "510L_radio/hci_drv_510L_radio.c"
-        ).read_text()
-        and "IPC mailbox notify failed"
-        in (destination / "extern/AmbiqSuite/test3/src/am_devices_510L_radio.c").read_text()
-        and "VIRTIO_ROLE_IS_DRIVER(rvdev->vdev)"
-        in (
-            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
-            "backends/ipc_rpmsg_static_vrings.c"
-        ).read_text()
-        and "volatile bool peer_bound;"
-        in (
-            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
-            "include/ipc/ipc_rpmsg.h"
-        ).read_text()
-        and "return malloc(size);" in alloc
-    )
 
 
 def main() -> int:
@@ -120,18 +77,10 @@ def main() -> int:
         run("git", "sparse-checkout", "init", "--cone", cwd=destination)
         run("git", "sparse-checkout", "set", *SPARSE_PATHS, cwd=destination)
 
-    # The patches do not apply to the pinned neuralSPOT revision (9eb45d1): the
-    # bare-metal patch was generated against a different snapshot. They are
-    # optimisations for a code path (am_devices_510L_radio_poll) that no
-    # firmware target compiles, so a missing patch does not break the build.
-    # Apply best-effort and never fail the sync on a patch.
-    for patch in PATCHES:
-        try:
-            run("git", "apply", "--check", "--recount", str(patch), cwd=destination)
-            run("git", "apply", "--recount", str(patch), cwd=destination)
-        except Exception:
-            pass
-
+    # No patch chain: the old patches/ble files were generated against a
+    # different neuralSPOT snapshot and never applied to this pin. The sync
+    # provisions the pinned snapshot verbatim; every git step above is fatal
+    # on failure, so a clean clone cannot pass without the real checkout.
     print(f"Apollo510L BLE dependency ready: neuralSPOT {REVISION}")
     return 0
 

@@ -14,23 +14,27 @@ fi
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 brew bundle --file "$repo_root/Brewfile"
 
+# config/tool-versions.json owns the release string and every SHA-256. This
+# script only chooses the host key; it never restates a version or checksum.
+versions="$repo_root/config/tool-versions.json"
 case "$(uname -m)" in
-    arm64)
-        archive=arm-gnu-toolchain-15.2.rel1-darwin-arm64-arm-none-eabi.tar.xz
-        checksum=1938a84b7105c192e3fb4fa5e893ba25f425f7ddab40515ae608cd40f68669a8
-        ;;
+    arm64) pin_key=darwin_arm64 ;;
     *)
-        echo "The pinned Arm 15.2.Rel1 bootstrap currently supports Apple Silicon." >&2
-        echo "Install Arm GCC 15.2.1 manually, then run 'make setup'." >&2
+        echo "The pinned Arm bootstrap currently supports Apple Silicon." >&2
+        echo "Install Arm GCC manually, then run 'make setup'." >&2
         exit 1
         ;;
 esac
+release=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_release"])' "$versions")
+checksum=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_sha256"][sys.argv[2]])' "$versions" "$pin_key")
+series=${release%.rel*}
+archive="arm-gnu-toolchain-${release}-darwin-arm64-arm-none-eabi.tar.xz"
 
 toolchain_root="$repo_root/.toolchains/${archive%.tar.xz}"
 if [ ! -x "$toolchain_root/bin/arm-none-eabi-gcc" ]; then
     temporary=$(mktemp -d "${TMPDIR:-/tmp}/ap510dl-toolchain.XXXXXX")
     trap 'rm -rf "$temporary"' EXIT HUP INT TERM
-    base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
+    base="https://developer.arm.com/-/media/Files/downloads/gnu/${series}/binrel"
     curl --fail --location --output "$temporary/$archive" "$base/$archive"
     printf '%s  %s\n' "$checksum" "$temporary/$archive" | shasum -a 256 --check
     mkdir -p "$repo_root/.toolchains"

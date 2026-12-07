@@ -8,8 +8,9 @@ retired (never restate): git.commit.absolute@b298288e git.push.owner-only@f038ba
 <!-- KIN-RULES END -->
 
 You are in `~/Desktop/FIRMWARE/AP510DL_TEMPLATE`: the Apollo510D firmware
-platform for the KIN device — board support, the Cordio/BLE ports, the WAMR host,
-the sketch app layer, KDP encoding, flashing and HIL tooling.
+platform for the KIN device — board support, the miniBLE transport and remaining
+WSF host ports, the WAMR host, the sketch app layer, KDP encoding, flashing and
+HIL tooling.
 
 **Not here:** the pixel/input/audio engines (`kin-engines`), the OS policy and
 tick model (`leafos`), the store or the browser emulator (`WEBSITE`). This
@@ -28,8 +29,8 @@ reasoning is `KIN-AGENTS/docs/ORCHESTRATOR.md`, cited and never restated here.
   format.
 - Board, memory, toolchain: `docs/HARDWARE.md`, `docs/TOOLCHAIN.md`,
   `config/memory-budgets.json`, `config/tool-versions.json`.
-- BLE bring-up and the Cordio ports: `docs/BLUETOOTH.md`,
-  `docs/BLE_BRINGUP_INVESTIGATION.md`, `ports/cordio/`.
+- BLE bring-up and host status: `docs/BLUETOOTH.md`,
+  `docs/BLE_BRINGUP_INVESTIGATION.md`.
 - The WAMR/creative app layer: `docs/CREATIVE_PLATFORM.md`. The module size
   ceiling is `WASM_MODULE_MAX_BYTES` (`src/wasm_engine.h`), not a number to
   quote from memory.
@@ -38,19 +39,22 @@ reasoning is `KIN-AGENTS/docs/ORCHESTRATOR.md`, cited and never restated here.
 
 ## The gate
 
-`make ci` is the whole gate, and the `ci:` prerequisite list in the `Makefile` is
-its definition: version checks, the locked module graph (`nsx lock --check`),
-`clang-format` + `ruff`, `nsx build --frozen`, `clang-tidy` through
-`tools/static_analysis.py`, the host tests (`tests/host/CMakeLists.txt`, run with
-`ctest --test-dir build/host-tests`), the Python suite, then `check_memory.py` and
-`check_stack_usage.py` against `config/memory-budgets.json`.
+`make ci` is the full gate; the `ci:` prerequisite list in the `Makefile` is its
+definition: versions (from `config/tool-versions.json`), dev tools, pins,
+derived artefacts (including the KDP fixture corpus checked by
+`tools/check_generated.py`), the lock check, lint (`clang-format`, `ruff`,
+`clang-tidy`), the host CTest suite in `build/host-tests`, the Python suite,
+then the Arm build, symbol/memory and stack-budget checks. Without ARM gcc it
+still runs the whole software leg and then FAILS; `make ci-software` is the
+explicit software-only opt-out. GCC host parity stays in `make preflight`, and
+the coverage floor in `make coverage`.
 
 The quick loop is `make test` (`test-c` + `test-python`). `make build-debug` and
 `make build-release` prove both presets; `make size` and `make stack-usage` are
 the budget halves.
 
 `tests/test_kdp_encoder.c` rebuilds a scene and must reproduce
-`tests/vectors/kdp_v4_core.hex`, which is a byte-for-byte copy of the
+`tests/vectors/kdp_v8_core.hex`, which is a byte-for-byte copy of the
 `kin-engines` vector. **A KDP change is a two-repository change**, and the
 kin-engines side lands first.
 

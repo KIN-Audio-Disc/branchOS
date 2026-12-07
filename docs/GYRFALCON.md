@@ -3,12 +3,13 @@
 **Status:** Design contract (2026-08-12). Gyrfalcon replaces NemaGFX as the
 firmware's graphics stack — the miniBLE move, for graphics: same silicon (the
 NemaP GPU core at `0x40090000`), our stack, no vendor black box. Its wire
-format is the pin-derived KDP wire (currently v4; see [KDP.md](KDP.md)); the two documents are one
+format is the pin-derived KDP wire (currently v8; see [KDP.md](KDP.md)); the two documents are one
 contract.
 
 **Strategic direction (decided 2026-08-12):** KIN owns the entire render
-pipeline. One C library, four consumers — AP510 (NemaP accelerator), AP510
-(software/MVE), desktop, iOS — producing identical pixels everywhere. Rich,
+pipeline. One C library, every consumer — AP510 (NemaP accelerator), AP510
+(software/MVE), and the desktop/KIN Sync decoders — producing identical pixels
+everywhere. Rich,
 GPU-mapped primitives tailored to the 240×240 round panel and the KIN device
 ecosystem. NemaGFX is removed once parity is proven.
 
@@ -16,9 +17,9 @@ ecosystem. NemaGFX is removed once parity is proven.
 
 ## 1. Principles
 
-1. **One op model, four consumers.** Gyrfalcon's primitive/state ops ARE the
+1. **One op model, every consumer.** Gyrfalcon's primitive/state ops ARE the
    wire ops of the pin-derived KDP table. The device GPU executes them, the device software
-   rasteriser executes them, and the desktop/iOS mirrors decode them. There is
+   rasteriser executes them, and the desktop mirror decodes them. There is
    no second drawing path to drift from (extends v1's "one draw call, two
    consumers").
 2. **GPU is an accelerator, never a dependency.** The NemaP backend is
@@ -146,7 +147,7 @@ wire).
 - `src/gyrfalcon_font.{c,h}` owns the whole pipeline: TrueType outline
   parsing, hinting, rasterisation, kerning/advance metrics.
 - The glyph store (baked atlas) is produced at build time from the SAME source
-  file for firmware, desktop, and iOS — the repo's "no duplication" principle.
+  file for firmware and the desktop decoder — the repo's "no duplication" principle.
   It flows over KDP as a `GLYPH_ATLAS` resource (`res == font_id`, v1
   convention preserved); `FONT_FACE` continues to carry family/weight/flags/
   fallback.
@@ -167,7 +168,7 @@ until the first hardware confirmation. The remaining gates are real-time
 
 | Phase | Content | Gate |
 |---|---|---|
-| P0 | Gyrfalcon layers 0–2 (core, raster, primitives) host-tested; pin-derived KDP wire + conformance vectors | `make test` green — **DONE** |
+| P0 | Gyrfalcon layers 0–2 (core, raster, primitives) host-tested; pin-derived KDP v8 wire + conformance vectors | `make ci` green — **DONE** |
 | P1 | Compositor + round mask; desktop decoder renders fixtures pixel-identically to the software rasteriser | parity runner green — **DONE** |
 | P2 | Gyrfalcon is the default on-device renderer (`AP510_RENDERER_GYRFALCON=ON`); WASM surface on Gyrfalcon; sketches run unmodified | firmware builds; host suite green — **code ready, flag not enabled in the current build** |
 | P2.5 | Hardware confirmation: Gyrfalcon holds 30 Hz on the real M55; panel renders the KIN scene + a sketch correctly; corner bezel black under the round mask | EVB + J-Link (outside sandbox) |
@@ -179,8 +180,8 @@ output used by the compositor host test and the parity runner.
 
 ## 9. Acceptance criteria (non-negotiable)
 
-- Identical pixels: software rasteriser == NemaP backend == desktop decoder ==
-  iOS decoder, for every fixture.
+- Identical pixels: software rasteriser == NemaP backend == desktop decoder,
+  for every fixture.
 - No malloc; static arenas only.
 - Frame-synchronous 30 Hz compositor (v2.0); uplink input is event-driven.
 - A dropped KDP frame costs one frame, never a desync (v1 rule, extended to

@@ -2,9 +2,11 @@
   "python_min": "3.10",
   "git_min": "2.30.0",
   "arm_gcc": "15.2.1",
+  "arm_gcc_release": "15.2.rel1",
   "arm_gcc_sha256": {
     "x86_64": "597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16",
-    "aarch64": "d061559d814b205ed30c5b7c577c03317ec447ca51cd5a159d26b12a5bbeb20c"
+    "aarch64": "d061559d814b205ed30c5b7c577c03317ec447ca51cd5a159d26b12a5bbeb20c",
+    "darwin_arm64": "1938a84b7105c192e3fb4fa5e893ba25f425f7ddab40515ae608cd40f68669a8"
   },
   "cmake_min": "3.24.0",
   "ninja_min": "1.11.0",

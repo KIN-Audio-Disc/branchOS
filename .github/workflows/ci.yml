@@ -36,45 +36,53 @@ jobs:
       # recompiles only what the source delta touches. The build trees embed
       # absolute paths under this repo's workspace path, which is stable per
       # repo on GitHub-hosted runners, so a restore stays valid.
+      # The install dir's release string comes from config/tool-versions.json;
+      # caching the /opt prefix avoids restating that pin here.
       - name: Cache toolchain, uv downloads and build trees
         uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
         with:
           path: |
-            /opt/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+            /opt/arm-gnu-toolchain-*
             ~/.cache/uv
             build
-          # v2: tests/ and third_party/ are build inputs too. A cache keyed
-          # only on src/ restored a pre-v7 host-test binary while the v7 test
-          # source was checked out, which failed CI by name. The version prefix
-          # also stops the old prefix from being restored on this boundary.
-          key: firmware-v2-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml', 'patches/**') }}
+          # v3: tests/, third_party/, config/ and tools/ are build inputs too.
+          # A cache keyed only on src/ restored a pre-v7 host-test binary while
+          # the v7 test source was checked out, which failed CI by name. The
+          # version prefix also stops the old prefix being restored here.
+          key: firmware-v3-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
           restore-keys: |
-            firmware-v2-${{ runner.os }}-
+            firmware-v3-${{ runner.os }}-
 
       - name: Install host build tools
         run: |
           sudo apt-get update
           sudo apt-get install --yes cmake gcc ninja-build python3-venv
 
-      - name: Install verified Arm GNU Toolchain 15.2.Rel1
+      - name: Install verified Arm GNU Toolchain from config pin
         run: |
           # Idempotent: the cache step above restores /opt/arm-gnu-toolchain-*
           # on a warm key, in which case skip the download and just re-export
           # the bin dir to PATH (a cache hit never skips the PATH setup).
-          # BOTH host architectures are pinned by SHA-256 from the same 15.2.Rel1
-          # release. The aarch64 pin lets an arm64 runner (and the dev-env image
+          # BOTH host architectures are pinned by SHA-256 from the same release.
+          # The aarch64 pin lets an arm64 runner (and the dev-env image
           # on Apple Silicon) build natively — no Rosetta, no x86_64 ruff wheel
           # segfaulting under emulation. Unknown runners fail instead of falling
           # back silently.
           case "$(uname -m)" in
-            x86_64) triplet=x86_64; expected=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16 ;;
-            aarch64|arm64) triplet=aarch64; expected=d061559d814b205ed30c5b7c577c03317ec447ca51cd5a159d26b12a5bbeb20c ;;
+            x86_64) triplet=x86_64; pin_key=x86_64 ;;
+            aarch64|arm64) triplet=aarch64; pin_key=aarch64 ;;
             *) echo "no Arm GNU Toolchain pin for $(uname -m)" >&2; exit 1 ;;
           esac
-          toolchain="/opt/arm-gnu-toolchain-15.2.rel1-${triplet}-arm-none-eabi"
+          # config/tool-versions.json is the ONLY place the release string and
+          # per-architecture SHA-256 are written. Both values below are read
+          # from it; an unknown architecture is a hard failure above.
+          release=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_release"])' config/tool-versions.json)
+          expected=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_sha256"][sys.argv[2]])' config/tool-versions.json "$pin_key")
+          series=${release%.rel*}
+          toolchain="/opt/arm-gnu-toolchain-${release}-${triplet}-arm-none-eabi"
           if [ ! -x "$toolchain/bin/arm-none-eabi-gcc" ]; then
-            archive="arm-gnu-toolchain-15.2.rel1-${triplet}-arm-none-eabi.tar.xz"
-            base=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
+            archive="arm-gnu-toolchain-${release}-${triplet}-arm-none-eabi.tar.xz"
+            base="https://developer.arm.com/-/media/Files/downloads/gnu/${series}/binrel"
             curl --fail --location --output "/tmp/$archive" "$base/$archive"
             echo "$expected  /tmp/$archive" | sha256sum --check
             sudo tar -xJf "/tmp/$archive" -C /opt
@@ -118,24 +126,19 @@ jobs:
           # by name, rather than 200 lines later inside CMake.
           test -s modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld
 
-      # The SECOND provisioning gap, and it is a real defect rather than a missing
-      # step: cmake/Bluetooth.cmake needs the Apollo510L transport snapshot, which
-      # tools/sync_ble_deps.py fetches from the public AmbiqAI/neuralSPOT at a
-      # pinned revision and then patches. Run from a clean clone that fetch
-      # succeeds and the PATCH does not — `git apply --check` reports "corrupt
-      # patch at patches/ble/neuralspot-ap510l-baremetal.patch:73" (bad hunk
-      # counts), and with --recount it reports a hunk whose context is not in the
-      # pinned revision (`ipc_rpmsg_static_vrings.c:189`), whose pre-image blobs
-      # are absent from that history too. So the patches were generated against a
-      # different neuralSPOT snapshot. It passes on the machine this was written
-      # on only because modules/neuralspot-ble-sdk is gitignored and already
-      # patched there, so patches_applied() short-circuits and the patch file is
-      # never exercised. This step is where that has to be visible: fixing the
-      # patch chain is what turns the BLE leg green, and no amount of CI wiring
-      # can substitute for it.
+      # cmake/Bluetooth.cmake needs the Apollo510L transport snapshot. tools/sync_ble_deps.py
+      # clones the public AmbiqAI/neuralSPOT tree at its pinned revision from a
+      # clean destination and applies NO patches: the old patches/ble chain was
+      # generated against a different snapshot, never applied to this pin, and
+      # is no longer part of the sync. A clone, revision or checkout failure is
+      # fatal here; a warm local checkout is not needed for a green result.
       - name: Provision the Apollo510L BLE transport snapshot
         run: python3 tools/sync_ble_deps.py
 
+      # `make ci` configures and runs the host CTest suite once, in
+      # build/host-tests, alongside the Python suite. There is no second host
+      # build here; GCC parity stays in `make preflight` and the instrumented
+      # coverage floor stays in `make coverage`.
       - name: Run the complete quality gate
         run: make ci
 
@@ -145,8 +148,8 @@ jobs:
       - name: Validate Release preset
         run: make build-release
 
-      # miniBLE is the shipping host, so `make ci` (which runs size-ble) and
-      # this step both build it. The legacy Cordio host is removed (P3).
+      # miniBLE is the shipping host. `make ci` does not size the BLE image,
+      # so this step builds it once here; the legacy Cordio host is removed (P3).
       - name: Build the BLE variant (miniBLE)
         run: make build-ble
 

@@ -37,7 +37,7 @@ jobs:
         run: python3 tools/check_versions.py --dev-tools
 
       - name: Run software-only gate
-        run: make ci
+        run: make ci-software
 
       - name: Report
         run: |

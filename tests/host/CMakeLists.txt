@@ -198,11 +198,18 @@ target_compile_definitions(test_catalog_mount PRIVATE
 )
 
 set(CORDIO_WSF_ROOT
-    "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf")
-# A filtered worktree has no vendored Cordio sources. Register the preserved
-# WSF host tests only when their vendored source is present, the same way the
-# creative-guest gate below is conditional on WAMR/leafOS. Nothing is faked.
-if(EXISTS "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
+    "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf"
+    CACHE PATH "Vendored Cordio WSF root; CI fails if its queue source is missing")
+set(CORDIO_WSF_QUEUE "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
+# A filtered worktree has no vendored Cordio sources. A LOCAL filtered view may
+# omit the two WSF rows; CI may not. Gitignored registry modules are provisioned
+# by `nsx sync` before this configure, so a missing wsf_queue.c in CI means the
+# provisioning step was skipped and must fail here by name, not drop two rows.
+if(NOT EXISTS "${CORDIO_WSF_QUEUE}" AND (DEFINED ENV{CI} OR AP510_REQUIRE_CORDIO_WSF))
+    message(FATAL_ERROR
+        "CI host suite requires ${CORDIO_WSF_QUEUE}; provision modules from nsx.lock first")
+endif()
+if(EXISTS "${CORDIO_WSF_QUEUE}")
 add_executable(test_wsf_timer
     "${PROJECT_ROOT}/ports/cordio/wsf_timer.c"
     "${PROJECT_ROOT}/tests/test_wsf_timer.c"
@@ -213,10 +220,8 @@ target_include_directories(test_wsf_timer PRIVATE
     "${CORDIO_WSF_ROOT}/include"
     "${CORDIO_WSF_ROOT}/sources/port/freertos"
 )
-# The WSF timer/OS ports are the preserved Cordio transport's host tests. They
-# stay green while the transport is superseded (ble_mini_host wins the slot,
-# CONSOLIDATION-2026-11-09): a superseded path that stops being tested is a path
-# that cannot be revived, and nothing is deleted in this pass.
+# Status is stated once in docs/BLUETOOTH.md. These two WSF ports survive as
+# host tests only; a superseded path that stops being tested cannot be revived.
 add_executable(test_wsf_os
     "${PROJECT_ROOT}/ports/cordio/wsf_os.c"
     "${PROJECT_ROOT}/tests/test_wsf_os.c"
@@ -828,115 +833,36 @@ add_executable(test_power_probe_stub
 )
 target_include_directories(test_power_probe_stub PRIVATE "${PROJECT_ROOT}/src")
 
-set(HOST_TEST_TARGETS
-    test_cmsis_nn_result
-    test_cmsis_dsp_smoke
-    test_rtt_ring
-    test_rtt_unblock
-    test_panic_dump
-    test_panic_replay
-    test_bond_store_format
-    test_bond_store_host
-    test_sr1120_fake_spi
-    test_arachnid_sink
-    test_native_mailbox
-    test_library_manager
-    test_kdp_encoder
-    test_kdp_transport
-    test_aic3204_regs
-    test_i2s_ring
-    test_catalog_mount
-    test_power_probe_stub
-    test_storage_lfs
-    test_storage_powercut
-    test_storage_nand_geometry
-    test_storage_emmc
-    test_asset_store
-    test_port_contract
-    test_kin_input
-    test_id3
-    test_miniBLE
-    test_audio_cmd_aot
-    test_gyrfalcon_core
-    test_gyrfalcon_raster
-    test_gyrfalcon_prim
-    test_gyrfalcon_compositor
-    test_ble_gatt
-    test_tape_start
-    test_audio_dsp
-    test_audio_pipeline
-    test_audio_player
-    test_kdp_race
-    test_kdp_checkpoint_priority
-    test_kdp_drain_stall
-    test_kin_font
-    test_blit_decode
-    test_kdp_resource_sender
-    test_kdp_client_resource
-    test_kdp_device_to_client
-    test_cover_art
-    test_jpeg_roundtrip
-    test_mixtape_format
-    test_mixtape_store
-    test_trim_engine
-    test_transition_engine
-    test_beat_sync
-    test_mixtape_sequencer
-    test_cdc_mixtape
-    test_cdc_protocol
-)
-if(EXISTS "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
-    list(APPEND HOST_TEST_TARGETS test_wsf_timer test_wsf_os)
-endif()
-foreach(_target IN LISTS HOST_TEST_TARGETS)
-    target_compile_features(${_target} PRIVATE c_std_11)
-    target_compile_options(${_target} PRIVATE
+# There is no hand-maintained HOST_TEST_TARGETS list any more: the set of
+# test executables is discovered from the target graph at the end of this file
+# and checked against the ctest registrations. A target added here is flagged
+# and registered, or configure fails.
+function(kin_host_target_flags target)
+    target_compile_features(${target} PRIVATE c_std_11)
+    target_compile_options(${target} PRIVATE
         -Wall
         -Wextra
         -Wpedantic
         -Werror
     )
-endforeach()
-
-# heliaAOT-generated code legitimately lacks trailing newlines and uses
-# unused callback parameters. Applied after the -Wall/-Werror loop above:
-# clang re-enables -Wnewline-eof when -Wall/-Wpedantic follow the
-# suppression, so this must be the last -W flag on the command line.
-target_compile_options(test_audio_cmd_aot PRIVATE
-    -Wno-newline-eof
-    -Wno-unused-parameter
-)
-# On the host the cycle-counter probe code compiles out entirely
-# (no DWT/PMU/SysTick), leaving the probe helpers unused.
-set_source_files_properties(
-    "${AOT_MODULE_DIR}/src/aot_test_case.c"
-    PROPERTIES COMPILE_OPTIONS "-Wno-unused-function"
-)
-
-if(ENABLE_SANITIZERS)
-    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-        foreach(_target IN LISTS HOST_TEST_TARGETS)
-            target_compile_options(${_target} PRIVATE
-                -fno-omit-frame-pointer
-                -fsanitize=address,undefined
-            )
-            target_link_options(${_target} PRIVATE -fsanitize=address,undefined)
-        endforeach()
-    else()
-        message(FATAL_ERROR "Sanitizers require Clang or GCC")
+    if(ENABLE_SANITIZERS)
+        if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+            message(FATAL_ERROR "Sanitizers require Clang or GCC")
+        endif()
+        target_compile_options(${target} PRIVATE
+            -fno-omit-frame-pointer
+            -fsanitize=address,undefined
+        )
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
-endif()
-
-if(ENABLE_COVERAGE)
-    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-        foreach(_target IN LISTS HOST_TEST_TARGETS)
-            target_compile_options(${_target} PRIVATE -O0 -g --coverage)
-            target_link_options(${_target} PRIVATE --coverage)
-        endforeach()
-    else()
-        message(FATAL_ERROR "Coverage requires Clang or GCC")
+    if(ENABLE_COVERAGE)
+        if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+            message(FATAL_ERROR "Coverage requires Clang or GCC")
+        endif()
+        target_compile_options(${target} PRIVATE -O0 -g --coverage)
+        target_link_options(${target} PRIVATE --coverage)
     endif()
-endif()
+endfunction()
 
 # ── ctest is THE host-test manifest (audit F-10) ─────────────────────────────
 # Every test registered below carries exactly one category label — audio, ble,
@@ -950,8 +876,12 @@ endif()
 #   slow                — optional modifier; excluded by `make test-suite
 #                         SUITE_ARGS=--quick` (ctest -LE slow).
 function(kin_host_test name exe labels)
+    if(NOT TARGET "${exe}")
+        message(FATAL_ERROR "kin_host_test(${name}): ${exe} is not a CMake target")
+    endif()
     add_test(NAME "${name}" COMMAND "${exe}")
     set_tests_properties("${name}" PROPERTIES LABELS "${labels}")
+    set_property(GLOBAL APPEND PROPERTY AP510_REGISTERED_TEST_EXES "${exe}")
 endfunction()
 
 # WASM resource-LOD descriptor ABI: the host struct (wasm_engine_abi.h)
@@ -1021,7 +951,7 @@ kin_host_test(aic3204_regs test_aic3204_regs audio)
 kin_host_test(audio_eq_wiring test_audio_eq_wiring audio)
 kin_host_test(i2s_ring test_i2s_ring audio)
 kin_host_test(catalog_mount test_catalog_mount core)
-if(EXISTS "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
+if(EXISTS "${CORDIO_WSF_QUEUE}")
     kin_host_test(wsf_timer test_wsf_timer ble)
     kin_host_test(wsf_os test_wsf_os ble)
 endif()
@@ -1079,4 +1009,63 @@ target_link_libraries(test_creative_guest PRIVATE leafos_core host_wamr)
 kin_host_test(creative_guest test_creative_guest kdp)
 else()
   message(STATUS "creative guest host gate needs full vendored WAMR/leafOS trees; not registered in a filtered view")
+endif()
+
+# ── target <-> registration parity ──────────────────────────────────────────
+# The two lists that used to drift were HOST_TEST_TARGETS (which got compile
+# flags) and the kin_host_test() calls (which got ctest rows). There is now one
+# derived authority: every `test_*` executable declared in THIS directory. Each
+# gets the shared flags, then it must appear exactly once as a ctest command.
+# Explicit exceptions: `power_report` is a Python unittest row with no C target;
+# `kdp_generated_wire` / `host_littlefs` are support libraries, not test rows;
+# WAMR/leafOS add their own targets in subdirectories, outside this directory.
+get_property(_kin_dir_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+set(_kin_test_targets "")
+foreach(_target IN LISTS _kin_dir_targets)
+    if(_target MATCHES "^test_")
+        list(APPEND _kin_test_targets "${_target}")
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES _kin_test_targets)
+list(SORT _kin_test_targets)
+
+foreach(_target IN LISTS _kin_test_targets)
+    kin_host_target_flags("${_target}")
+endforeach()
+# heliaAOT-generated code legitimately lacks trailing newlines and uses unused
+# callback parameters. Applied AFTER the -Wall/-Werror loop: clang re-enables
+# -Wnewline-eof when -Wall/-Wpedantic follow the suppression.
+target_compile_options(test_audio_cmd_aot PRIVATE
+    -Wno-newline-eof
+    -Wno-unused-parameter
+)
+# On the host the cycle-counter probe code compiles out entirely (no
+# DWT/PMU/SysTick), leaving the probe helpers unused.
+set_source_files_properties(
+    "${AOT_MODULE_DIR}/src/aot_test_case.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-unused-function"
+)
+
+get_property(_kin_registered GLOBAL PROPERTY AP510_REGISTERED_TEST_EXES)
+list(REMOVE_DUPLICATES _kin_registered)
+list(SORT _kin_registered)
+if(NOT "${_kin_test_targets}" STREQUAL "${_kin_registered}")
+    message(FATAL_ERROR
+        "host-test target/registration mismatch:\n"
+        "  targets:     ${_kin_test_targets}\n"
+        "  registered:  ${_kin_registered}")
+endif()
+list(LENGTH _kin_test_targets _kin_target_count)
+get_property(_kin_tests DIRECTORY PROPERTY TESTS)
+list(LENGTH _kin_tests _kin_test_count)
+message(STATUS
+    "host-test parity: ${_kin_target_count} test executables, ${_kin_test_count} ctest rows "
+    "(power_report is the Python row with no target)")
+# CI provisions the full tree, so the two WSF rows and the creative-guest row
+# are present. A missing gitignored module must fail the configure above, not
+# quietly turn this into a 60-row CI run.
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 62)
+    message(FATAL_ERROR
+        "CI host suite expected 62 ctest rows, found ${_kin_test_count}; "
+        "a conditional test was dropped")
 endif()

@@ -5,8 +5,8 @@
  * Frame assembly and the 240x240 inscribed-circle round mask. The KDP canvas
  * stays a full 240x240 rectangle - the round mask is the compositor's
  * concern, never the wire's (docs/GYRFALCON.md section 1 principle 6) - and
- * every consumer (device panel, desktop mirror, iOS mirror) applies the same
- * mask at compositor time so they show identical round frames.
+ * every consumer (device panel, desktop mirror) applies the same mask at
+ * compositor time so they show identical round frames.
  *
  * The mask rule is the exact rule pinned by tools/kdp_parity.py round_mask()
  * and documented in docs/KDP.md section 3.2

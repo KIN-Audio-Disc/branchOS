@@ -2,8 +2,9 @@
 
 This template contains a complete bare-metal BLE peripheral path for the
 Apollo510D Lite. miniBLE is the shipping host; `make build-ble`, `flash-ble`,
-`ble-hil-test` and `size-ble` all use that bare-metal image (the Cordio tree is
-preserved but is not the shipping target).
+`ble-hil-test` and `size-ble` all use that bare-metal image. **Cordio is
+reference-only, OFF**: only its WSF timer/OS port sources survive, as host
+tests; the compatibility shims are gone and are not replaced.
 
 The SR1120 LE-UWB radio is a separate driver/protocol slice, not this BLE
 controller path. Its fake-SPI host test covers framing only — see
@@ -12,8 +13,7 @@ leaves unverified (no range, throughput or ranging claims).
 
 ```text
 application GATT service
-  -> miniBLE host (GAP, ATT/GATT, L2CAP, SMP — the target runtime host;
-     Cordio is being migrated out, see BLE_MIGRATION.md)
+  -> miniBLE host (GAP, ATT/GATT, L2CAP, SMP — the runtime host)
   -> HCI over OpenAMP/RPMsg static vrings (shared transport:
      am_devices_510L_radio.c + OpenAMP; radio_mini.c adapts miniBLE onto it)
   -> Apollo510L IPC mailbox
@@ -21,10 +21,10 @@ application GATT service
 ```
 
 **Host direction (2026-08-10):** miniBLE replaces Cordio as the firmware's BLE
-runtime host. The migration plan is [BLE_MIGRATION.md](BLE_MIGRATION.md); until
-it completes, the image still runs the Cordio path described below.
+runtime host. The migration plan is [BLE_MIGRATION.md](BLE_MIGRATION.md); the
+Cordio path described below is retained as a design reference, not as firmware.
 
-The default image (`AP510_BLE_HOST=cordio`) is meant to run Cordio through a
+The legacy `AP510_BLE_HOST=cordio` design was meant to run Cordio through a
 `ble_task`. **That task is not in the shipped image, and its file is gone.**
 `ble_task` was defined in `src/app_runtime.c` — the pre-port runtime that no
 target compiled — which was deleted 2026-11-17; the tasks the image actually
@@ -45,9 +45,9 @@ runtime — kept as the design reference) and the image passes `make hil-test`
 ## Transport source
 
 Cordio host and the Apollo510L IPC/HCI transport are vendored under
-`vendor/` (Ambiq SDK 5.2.0 and the Cordio tree). The M55 port replaces
-FreeRTOS tasks, semaphores, event groups, sleeps, and allocation hooks with a
-cooperative bare-metal port under `ports/cordio/`.
+`vendor/` (Ambiq SDK 5.2.0 and the Cordio tree). The two remaining
+`ports/cordio/` WSF sources are host-test-only; the cooperative bare-metal
+port's compatibility shims were removed with the OFF transport.
 
 ## Controller firmware
 
@@ -57,8 +57,8 @@ Portal for Apollo510L. Version 1.4.0 is the reference controller installed and
 reverse-engineered for this template; version 1.1.0 is the minimum accepted
 version. The controller is dual-mode (BTDM): it supports both Bluetooth Classic
 (BR/EDR with SCO/eSCO audio) and Bluetooth Low Energy (LE with ISO/CIS/BIG for
-LE Audio). The host stack on the M55 (Cordio in the default image; miniBLE
-when `AP510_BLE_HOST=miniBLE` — P0 landed) currently drives only the LE side.
+LE Audio). The shipping host stack on the M55 (miniBLE) currently drives only
+the LE side.
 
 With the EVB connected:
 
@@ -94,8 +94,8 @@ reserve, or the installed controller at `0x00594000..0x005fffff`.
 length, CRC32, and commit marker. Updates write and verify the inactive slot,
 with its commit word programmed last, so an interrupted write leaves the
 previous generation usable. The journal contains the local identity keys and
-up to the host's three configured peer records (Cordio today; the format is the
-on-disk contract the miniBLE migration keeps): addresses, LTK/IRK/CSRK material,
+up to three configured peer records (the format is the on-disk contract miniBLE
+keeps): addresses, LTK/IRK/CSRK material,
 security levels, client configurations, address-resolution state, and signing
 counter.
 
@@ -134,8 +134,7 @@ LE Audio host layer, classic BR/EDR host components, and a thin adapter over
 the Ambiq radio transport) built for the same controller. It is host-tested
 (`tests/test_miniBLE.c`). **miniBLE is the target runtime host and is now
 linked into the firmware image behind `AP510_BLE_HOST=miniBLE` (P0/P1 of the
-migration, see [BLE_MIGRATION.md](BLE_MIGRATION.md))** — Cordio remains the
-default runtime host until the migration completes (Cordio removal, P3).
+migration, see [BLE_MIGRATION.md](BLE_MIGRATION.md))**.
 
 ### LE Audio readiness (honest assessment)
 
@@ -180,7 +179,7 @@ CIS is [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md); the summary:
   (`l2cap_classic.c`), SDP client (`sdp_client.c`), AVDTP (`avdtp.c`), AVRCP
   target (`avrcp_target.c`), SBC codec (`sbc.c`), and A2DP sink (`a2dp_sink.c`)
   — wired into miniBLE's init and ACL path (CIDs 0x0001/0x0019/0x0017) for
-  exploration. They are **host-test-only**: Cordio (the runtime host) is
+  exploration. They are **host-test-only**: the runtime host is
   LE-only, and no BR/EDR host runs in the firmware image.
 - **No extended advertising / periodic advertising / PAST / CTE / vendor HCI.**
   miniBLE implements legacy advertising (0x2006/0x2008/0x200A), scanning
@@ -195,22 +194,19 @@ CIS is [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md); the summary:
 The installed BTDM v1.4.0 controller is **dual-mode** (BR/EDR + LE) with full
 ISO support (CIS + BIG) — the *controller* is capable of all of the above. At
 the host level, miniBLE now carries host-tested LE Audio and classic BR/EDR
-components (see above), and the miniBLE host is linked into the firmware image
-behind `AP510_BLE_HOST=miniBLE` (P0/P1); the **default runtime is still
-Cordio (LE-only) while the miniBLE migration is in progress (see
-[BLE_MIGRATION.md](BLE_MIGRATION.md))** — the LE Audio and classic layers are
-not yet wired into a runtime data plane. Classic BR/EDR (SCO/eSCO, SSP, role
+components (see above), and the miniBLE host is the linked firmware host
+(P0/P1, see [BLE_MIGRATION.md](BLE_MIGRATION.md)); the LE Audio and classic
+layers are not yet wired into a runtime data plane. Classic BR/EDR (SCO/eSCO, SSP, role
 switch, page
 scan, inquiry) needs a BR/EDR host stack on the M55 to be usable from the
-device; Cordio provides none. PAwR is not supported (see
+device; none is linked. PAwR is not supported (see
 [STATUS.md](STATUS.md) for the complete HCI feature surface).
 
 ## Source and license provenance
 
 - Cordio host, Ambiq wrappers, and uECC come from the vendored
-  `vendor/ambiq-sdk-5.2.0` / `vendor/cordio` trees (the lockfile +
-  `sync_ble_deps.py` workflow and its `patches/ble` overlays were absorbed
-  into the vendor tree during the vendor migration).
+  `vendor/ambiq-sdk-5.2.0` / `vendor/cordio` trees; `sync_ble_deps.py`
+  provisions the pinned transport snapshot verbatim, with no patches.
 - The Apollo510L radio/HCI transport targets the installed type-3 v1.4
   controller; its raw image is extracted to
   `artifacts/radio/cm4_btdm_v1p4p0_raw.bin` and reverse-engineered in the
@@ -222,17 +218,16 @@ device; Cordio provides none. PAwR is not supported (see
   the update and leave the vrings cacheable.
 - The installed type-3 v1.4 controller retains the public system-request
   framing and `SET_RSS_OPMODE` operation. The application keeps that
-  fail-closed mode transition and still requires the runtime host (Cordio in
-  the default image; miniBLE behind `AP510_BLE_HOST=miniBLE`, P0 landed) to
-  complete its real HCI reset sequence and report advertising before the
+  fail-closed mode transition and still requires the runtime host (miniBLE)
+  to complete its real HCI reset sequence and report advertising before the
   hardware test passes.
 - The RPMsg/OpenAMP layer in that snapshot retains its upstream license
-  notices. The local WSF scheduler, timer, and compatibility shims are
-  project-owned BSD-3-Clause code.
+  notices. The local WSF scheduler and timer ports are project-owned
+  BSD-3-Clause code.
 
 Run `make sbom` after a build to inventory the linked application inputs. The
 ignored transport checkout is reproducible with `make ble-sync` and verified
-against the pinned commit before patches are applied.
+against the pinned commit; no patch chain is applied.
 
 ## Validation
 
@@ -248,8 +243,8 @@ arm-none-eabi-nm build/gcc-debug/ap510dl_template | \
 
 The final command must produce no matches. Hardware completion additionally
 requires a connected J-Link and host BLE adapter. The combined hardware test
-flashes the application, waits for the runtime host's real advertising-start
-indication (Cordio default, or miniBLE behind `AP510_BLE_HOST=miniBLE`), discovers
+flashes the application, waits for miniBLE's real advertising-start
+indication, discovers
 `KIN Media`, connects and pairs, validates the service layout,
 receives a status notification, then writes and reads back the encrypted
 fixed-length command characteristic:
