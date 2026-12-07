@@ -1,31 +1,56 @@
 # multi_chunk
-# frame_bytes=281
+# frame_bytes=731
 # flags=0x00
     01 CLEAR colour=4358
-    02 RECT x=0 y=0 w=60 h=40 colour=528
-    02 RECT x=9 y=7 w=60 h=40 colour=2576
-    02 RECT x=18 y=14 w=60 h=40 colour=4624
-    02 RECT x=27 y=21 w=60 h=40 colour=6672
-    02 RECT x=36 y=28 w=60 h=40 colour=8720
-    02 RECT x=45 y=35 w=60 h=40 colour=10768
-    02 RECT x=54 y=42 w=60 h=40 colour=12816
-    02 RECT x=63 y=49 w=60 h=40 colour=14864
-    02 RECT x=72 y=56 w=60 h=40 colour=18960
-    02 RECT x=81 y=63 w=60 h=40 colour=21008
-    02 RECT x=90 y=70 w=60 h=40 colour=23056
-    02 RECT x=99 y=77 w=60 h=40 colour=25104
-    02 RECT x=108 y=84 w=60 h=40 colour=27152
-    02 RECT x=117 y=91 w=60 h=40 colour=29200
-    02 RECT x=126 y=98 w=60 h=40 colour=31248
-    02 RECT x=135 y=105 w=60 h=40 colour=33296
-    02 RECT x=144 y=112 w=60 h=40 colour=37392
-    02 RECT x=153 y=119 w=60 h=40 colour=39440
-    02 RECT x=162 y=126 w=60 h=40 colour=41488
-    02 RECT x=171 y=133 w=60 h=40 colour=43536
-    02 RECT x=180 y=140 w=60 h=40 colour=45584
-    02 RECT x=189 y=147 w=60 h=40 colour=47632
-    02 RECT x=198 y=154 w=60 h=40 colour=49680
-    02 RECT x=207 y=161 w=60 h=40 colour=51728
-    02 RECT x=216 y=168 w=60 h=40 colour=55824
+    0c STYLE mask=1 fill_r=0 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=0 y=0 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=8 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=9 y=7 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=16 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=18 y=14 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=25 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=27 y=21 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=33 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=36 y=28 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=41 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=45 y=35 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=49 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=54 y=42 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=58 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=63 y=49 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=74 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=72 y=56 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=82 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=81 y=63 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=90 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=90 y=70 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=99 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=99 y=77 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=107 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=108 y=84 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=115 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=117 y=91 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=123 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=126 y=98 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=132 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=135 y=105 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=148 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=144 y=112 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=156 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=153 y=119 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=165 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=162 y=126 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=173 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=171 y=133 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=181 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=180 y=140 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=189 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=189 y=147 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=197 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=198 y=154 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=206 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=207 y=161 w=60 h=40 radius=0
+    0c STYLE mask=1 fill_r=222 fill_g=65 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=216 y=168 w=60 h=40 radius=0
     00 END_FRAME
-# stream seq=1 chunks=2 complete=1
+# stream seq=1 chunks=4 complete=1

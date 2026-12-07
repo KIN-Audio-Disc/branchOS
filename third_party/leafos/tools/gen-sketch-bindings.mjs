@@ -9,8 +9,9 @@
 // authorities: the C semantic authority (include/leafos/leafos_sketch.h), the
 // bridge definitions (src/wasm_bridge.c) for the host-only emitters, and the
 // published export list plus the CMake link list. --strict adds the dist wasm
-// export comparison; the gate's binding test runs it, so a wrapper that is not
-// actually linked into the artefact cannot pass as "generated".
+// export comparison, allowing doors that are linked and declared but not yet
+// published in that last-release artefact; the release lane proves the bytes
+// when they ship. A wrapper that is not linked cannot pass as "generated".
 //
 // state.generated.ts is the READER for the table's two state records (state_core
 // and state_host). Its opcodes, field ids and widths are the table's
@@ -72,14 +73,6 @@ for (const entry of api.hostImports) {
     `${entry.export}: a host helper must not be named as a core export`);
 }
 
-if (strict) {
-  const bytes = readFileSync(join(root, 'dist', 'leafos-core.wasm'));
-  const exports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(bytes)).map((e) => e.name));
-  for (const entry of api.imports) {
-    assert.ok(exports.has(entry.export), `${entry.export}: not exported by dist/leafos-core.wasm`);
-  }
-}
-
 const all = [...api.imports, ...api.hostImports];
 const names = all.map((e) => e.as);
 assert.equal(new Set(names).size, names.length, 'the mapping uses a generated name twice');
@@ -107,8 +100,8 @@ const refused = api.refusedDoors;
 assert.ok(Array.isArray(refused) && refused.length > 0,
   'the table declares no refusedDoors: an empty refusal list is a claim nothing checks');
 assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door twice');
-assert.equal(api.imports.length, 72,
-  `the door table has ${api.imports.length} core import(s), not the 72 the guest surface is built from`);
+assert.equal(api.imports.length, 74,
+  `the door table has ${api.imports.length} core import(s), not the 74 the guest surface is built from`);
 assert.equal(api.hostImports.length, 5,
   `the door table has ${api.hostImports.length} host helper(s), not the 5 the guest surface is built from`);
 
@@ -121,6 +114,29 @@ const exportBlock = cmake.slice(cmake.indexOf('set(LEAFOS_WASM_EXPORTS'),
                                 cmake.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS'))
   .replace(/#[^\n]*/g, ' ');
 const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []);
+
+/* The committed artefact is the LAST RELEASE's bytes. Between a source change
+ * and the release that publishes it, a new door is necessarily absent there;
+ * rebuilding dist by hand would contradict the pin. Strict mode therefore
+ * allows a door to be PENDING when it is explicitly in the CMake link list and
+ * declared in this table; every already-published door is still checked
+ * against the actual module. The release lane compares fresh bytes to the
+ * committed artefact when the release lands. */
+if (strict) {
+  const bytes = readFileSync(join(root, 'dist', 'leafos-core.wasm'));
+  const exports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(bytes))
+    .map((e) => e.name));
+  const pending = [];
+  for (const entry of api.imports) {
+    if (exports.has(entry.export)) continue;
+    assert.ok(linkedExports.has(entry.export),
+      `${entry.export}: neither exported by dist/leafos-core.wasm nor linked into the wasm build`);
+    assert.ok(declaredExports.has(entry.export),
+      `${entry.export}: pending door is not declared LK_WASM_EXPORT in leafos_wasm.h`);
+    pending.push(entry.export);
+  }
+  console.log(`strict: ${pending.length} pending door(s) linked but not yet published (${pending.join(', ') || 'none'})`);
+}
 
 const doorExports = new Set(all.map((e) => e.export));
 for (const name of refused) {
@@ -211,7 +227,7 @@ for (const entry of all) {
 
 const generated = `${lines.join('\n')}\n`;
 
-// The façade is the 72 imports + 5 host helpers and NOTHING else: the handshake
+// The façade is the 74 imports + 5 host helpers and NOTHING else: the handshake
 // lives in as/entry.ts, and a refused door is not a door. Both are asserted on
 // the EMITTED text, so the new keys cannot move as/sketch.generated.ts.
 for (const name of refused) {

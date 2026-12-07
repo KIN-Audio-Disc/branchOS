@@ -10,7 +10,26 @@
     173,
     190,
     239,
-    2,
+    12,
+    1,
+    255,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    0,
+    1,
+    19,
     20,
     0,
     20,
@@ -20,14 +39,13 @@
     60,
     0,
     0,
-    248,
     242,
     0,
     0,
-    74,
-    0
+    0,
+    96
   ],
-  "decoded_payload_length": 25,
+  "decoded_payload_length": 43,
   "ops": [
     {
       "op": "CLEAR",
@@ -48,15 +66,40 @@
       }
     },
     {
+      "op": "STYLE",
+      "name": "0x0c",
+      "opcode": 12,
+      "fields": {
+        "mask": 1,
+        "fill_r": 255,
+        "fill_g": 0,
+        "fill_b": 0,
+        "fill_a": 255,
+        "stroke_r": 0,
+        "stroke_g": 0,
+        "stroke_b": 0,
+        "stroke_a": 255,
+        "text_r": 0,
+        "text_g": 0,
+        "text_b": 0,
+        "text_a": 255,
+        "stroke_weight": 0,
+        "text_stroke_weight": 0,
+        "cap": 0,
+        "join": 0,
+        "blend": 1
+      }
+    },
+    {
       "op": "RECT",
-      "name": "0x02",
-      "opcode": 2,
+      "name": "0x13",
+      "opcode": 19,
       "fields": {
         "x": 20,
         "y": 20,
         "w": 60,
         "h": 60,
-        "colour": 63488
+        "radius": 0
       }
     },
     {

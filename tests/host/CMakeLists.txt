@@ -119,8 +119,8 @@ target_include_directories(test_kdp_encoder PRIVATE "${PROJECT_ROOT}/src")
 # the pin by tools/check_generated.py), so the test needs their paths at compile
 # time (CTest runs from the build dir).
 target_compile_definitions(test_kdp_encoder PRIVATE
-    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v7_core.hex"
-    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v7_scene.hex")
+    KDP_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v8_core.hex"
+    KDP_SCENE_VECTOR_PATH="${PROJECT_ROOT}/tests/vectors/kdp_v8_scene.hex")
 add_executable(test_kdp_transport
     "${PROJECT_ROOT}/src/kdp_transport.c"
     "${PROJECT_ROOT}/tests/test_kdp_transport.c"
@@ -1059,12 +1059,12 @@ set(LEAFOS_KIN_ENGINES_DIR "${PROJECT_ROOT}/third_party/kin-engines" CACHE PATH 
 add_subdirectory("${PROJECT_ROOT}/third_party/leafos"
                  "${CMAKE_CURRENT_BINARY_DIR}/leafos-host")
 
-# The v4 creative GUEST (leafos 2b46d7d): instantiated under WAMR, drawing
-# through DOORS into an ADOPTED core. Since E6 this is the default UI's renderer
-# (src/ui_source_as.c), so this gate proves the shipping path's adoption
-# contract — the refused-door scan, the exact 23 leafos / 3 albatross import
-# split, the abi handshake, the frame bracket and the 2/2 fixed memory — against
-# the pinned 26-door module.
+# The v8 creative GUEST (leafOS v0.36.0, af21121): instantiated under WAMR,
+# drawing through DOORS into an ADOPTED core. Since E6 this is the default UI's
+# renderer (src/ui_source_as.c), so this gate proves the shipping path's
+# adoption contract — the refused-door scan, the exact 26 leafos / 3 albatross
+# import split, the abi handshake, the frame bracket and the 2/2 fixed memory
+# — against the pinned 29-import module.
 add_executable(test_creative_guest
     "${PROJECT_ROOT}/src/creative_guest.c"
     "${PROJECT_ROOT}/src/generated/leafos_symbols.c"

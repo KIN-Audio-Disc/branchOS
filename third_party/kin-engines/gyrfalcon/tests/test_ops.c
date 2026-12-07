@@ -93,7 +93,7 @@ static const wire_row k_wire[] = {
  *
  * `with_cd` selects the PORTABLE variant: the same scene minus `cd_disc`, the
  * one supported op that is specific to this engine's effects tier. That second
- * scene is what ops/vectors/kdp_v6_core.hex pins, so a host that emits KDP v7
+ * scene is what ops/vectors/kdp_v6_core.hex pins, so a host that emits KDP v8
  * but does not carry the CD face can still prove byte-for-byte conformance
  * against the same table.
  */
@@ -1068,7 +1068,7 @@ static void test_resource_wire_is_frozen(void) {
 
 /* ---- 4c. THE ONE TEXT OP: native Q8 size, rotation and named domains ----
  *
- * Wire v7 keeps one text row (0xD0). Its em_q8 is Sepia's true Q8 size, its
+ * Wire v7 introduced, and v8 keeps, one text row (0xD0). Its em_q8 is Sepia's true Q8 size, its
  * angle_bam16 rotates natively, and the only refusals are the generated
  * domains (align, n, em, band weight, shadow record). No text_run revival and
  * no size != 1 refusal: that was a bitmap-6x8 limitation, not a Sepia fact.
@@ -1124,11 +1124,14 @@ typedef struct {
   uint8_t opcode;
 } extent_row;
 
-/* The extend ops this stage refuses, and the name each reason must carry. */
+/* The extent ops this stage refuses, and the name each reason must carry.
+ * Wire v8 REMOVED `text` from this list: a glyph run has Q16 points and takes
+ * a similarity; only shear/mirror/non-uniform/singular are named refusals,
+ * gated by test_text_similarity_refusals below. */
 static const extent_row k_extent[] = {
     {"rect", GFX_OP_RECT},            {"rect", GFX_OP_RECT},
     {"rect", GFX_OP_RECT},            {"ellipse", GFX_OP_ELLIPSE},
-    {"text", GFX_OP_TEXT},    {"cd_disc", GFX_OP_CD_DISC},
+    {"cd_disc", GFX_OP_CD_DISC},
     {"rect", GFX_OP_RECT},
     {"coverage_blit", GFX_OP_COVERAGE_BLIT},
     {"image", GFX_OP_IMAGE},
@@ -1148,25 +1151,21 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
   case 3:
     return gfx_emit_ellipse(w, 70, 70, 20, 10);
   case 4:
-    /* Wire v4 folded the retired `text`, `text_angle` and `text_styled` into
-     * GFX_OP_TEXT, so the one text row is what an extent
-     * refusal must name now. */
-    return gfx_emit_text_run(w, 10, 10, 0, 1, 0xFFFF, 0, 0U, 255U, 2U, run);
-  case 5:
     return gfx_emit_cd_disc(w, 70, 70, 20, 0, 0xFFFF, 128, 0, 1);
-  case 6:
+  case 5:
     return gfx_emit_rect_outline_rgba(w, 40, 40, 60, 50, 4, 80, 140, 255, 173);
-  case 7: {
+  case 6: {
     static const uint8_t cov[8] = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
     return gfx_emit_coverage_blit(w, 40, 40, 4, 2, 4, (uint16_t)sizeof(cov),
                                   80, 140, 255, 173, cov);
   }
-  case 8:
+  case 7:
     /* The image owns sprite's rotation since wire v3 (angle 0 here). Either
      * branch is an extent-defined draw: under a scale it must refuse by name,
      * not paint untransformed. */
     return gfx_emit_image(w, 7U, 60, 60, 8U, 8U, 0U, 0U, 1U, 255U);
   }
+  (void)run;
   return GFX_OP_BAD_ARG; /* unreachable: EXTENT_COUNT matches the cases above */
 }
 
@@ -1233,6 +1232,100 @@ static void test_reason_is_name_plus_one_clause(void) {
       printf("  reason: %s\n", result.first_skipped_reason);
     }
   }
+}
+
+/* ---- 4b. wire v8 text takes a similarity, and NAMES every other map --- */
+
+static lk_xform xf(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e,
+                   int32_t f) {
+  lk_xform m;
+  m.a = a; m.b = b; m.c = c; m.d = d; m.e = e; m.f = f;
+  return m;
+}
+
+static void text_matrix_bytes(uint8_t matrix[36], int32_t a, int32_t b,
+                              int32_t c, int32_t d) {
+  gfxi_put_i32(matrix + 0, a);
+  gfxi_put_i32(matrix + 4, c);
+  gfxi_put_i32(matrix + 8, 0);
+  gfxi_put_i32(matrix + 12, b);
+  gfxi_put_i32(matrix + 16, d);
+  gfxi_put_i32(matrix + 20, 0);
+  gfxi_put_i32(matrix + 24, 0);
+  gfxi_put_i32(matrix + 28, 0);
+  gfxi_put_i32(matrix + 32, LK_XFORM_ONE);
+}
+
+static void test_text_similarity_refusals(void) {
+  static const uint8_t run[2] = {'x', 'f'};
+  static const struct {
+    int32_t a, b, c, d;
+    const char *reason;
+  } bad[] = {
+      {LK_XFORM_ONE, 0, LK_XFORM_ONE, 0, "singular"},
+      {-LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, "mirror"},
+      {LK_XFORM_ONE, 0, LK_XFORM_ONE, LK_XFORM_ONE, "shear"},
+      {2 * LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, "uniform scale"},
+  };
+  size_t i;
+  lk_ccanvas c;
+  gfx_op_writer w;
+  gfx_exec_result result;
+  uint8_t matrix[36];
+
+  /* The public classification is one authority, shared with text_msdf.c. */
+  CHECK(lk_xform_is_similarity(&lk_xform_identity) == 1,
+        "the identity is a similarity for text");
+  {
+    lk_xform t = xf(LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, 5 * LK_XFORM_ONE, 0);
+    lk_xform r = xf(0, LK_XFORM_ONE, -LK_XFORM_ONE, 0, 0, 0);
+    CHECK(lk_xform_is_similarity(&t) == 1,
+          "a pure translation is a similarity for text");
+    CHECK(lk_xform_is_similarity(&r) == 1 &&
+              lk_xform_angle_bam16(&r) == (uint16_t)(LK_TURN / 4) &&
+              lk_xform_scale_q16(&r) == (uint32_t)LK_XFORM_ONE,
+          "a 90-degree rotation recovers its BAM16 angle and unit scale");
+    CHECK(lk_xform_is_similarity(NULL) == 0,
+          "NULL is not an accidental identity similarity");
+  }
+
+  for (i = 0U; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+    text_matrix_bytes(matrix, bad[i].a, bad[i].b, bad[i].c, bad[i].d);
+    reset_canvas(&c, g_work_a);
+    CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, (uint8_t)(90 + i)) ==
+              GFX_OP_OK,
+          "the text-similarity frame opens");
+    CHECK(gfx_emit_transform(&w, matrix) == GFX_OP_OK,
+          "the non-similarity matrix emits as legal state");
+    CHECK(gfx_emit_text(&w, 60, 60, 0U, (uint16_t)(8U << 8), 7U, 0U,
+                        (uint8_t)sizeof(run), 0U, 0U, 0U, run) == GFX_OP_OK,
+          "a text run emits under it");
+    CHECK(gfx_op_end(&w) == GFX_OP_OK, "the frame closes");
+    result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
+    CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 1 &&
+              result.first_skipped_opcode == (uint8_t)GFX_OP_TEXT,
+          "each non-similarity text draw is ONE counted, named refusal");
+    CHECK(result.first_skipped_reason != NULL &&
+              strstr(result.first_skipped_reason, bad[i].reason) != NULL,
+          "the reason names singularity / mirror / shear / non-uniform scale");
+    CHECK(c.touched_pixels == 0,
+          "and no pixel is painted instead of a fake affine decomposition");
+  }
+
+  /* A similarity gets past the transform gate. With no face bound the only
+   * skip must still name the missing face, not the matrix. */
+  text_matrix_bytes(matrix, 0, LK_XFORM_ONE, -LK_XFORM_ONE, 0);
+  reset_canvas(&c, g_work_a);
+  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 94U) == GFX_OP_OK &&
+            gfx_emit_transform(&w, matrix) == GFX_OP_OK &&
+            gfx_emit_text(&w, 60, 60, 0U, (uint16_t)(8U << 8), 7U, 0U,
+                          (uint8_t)sizeof(run), 0U, 0U, 0U, run) == GFX_OP_OK &&
+            gfx_op_end(&w) == GFX_OP_OK,
+        "a similarity frame emits");
+  result = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
+  CHECK(result.ops_skipped == 1 && result.first_skipped_reason != NULL &&
+            strstr(result.first_skipped_reason, "face") != NULL,
+        "a similarity is not a transform refusal: only the unbound face skips");
 }
 
 /* ---- 5. clip is frame-scoped, and the host's clip survives ------------- */
@@ -1477,11 +1570,11 @@ static void test_vector(int emit, int which) {
     CHECK(handle != NULL, "the vector file can be written");
     if (handle != NULL) {
       fprintf(handle,
-              "# KDP v7 conformance vector — generated by `gyrfalcon-ops-tests"
+              "# KDP v8 conformance vector — generated by `gyrfalcon-ops-tests"
               " --emit`.\n"
               "# Scene: %s.\n"
-              "# Any host that emits KDP v7 must reproduce these bytes exactly.\n"
-              "# Wire authority: ops/ops.json (v7), header 6 B, "
+              "# Any host that emits KDP v8 must reproduce these bytes exactly.\n"
+              "# Wire authority: ops/ops.json (v8), header 6 B, "
               "CRC-16/CCITT-FALSE.\n",
               (which != 0) ? "portable core scene (no cd_disc)"
                            : "full scene (every supported op)");
@@ -1526,6 +1619,7 @@ int main(int argc, char **argv) {
   test_resource_wire_is_frozen();
   test_text_run_is_the_one_text_op();
   test_reason_is_name_plus_one_clause();
+  test_text_similarity_refusals();
   test_identity();
   test_clip_scope();
   test_skip_is_reported();

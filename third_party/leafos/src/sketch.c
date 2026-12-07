@@ -1253,6 +1253,39 @@ int lk_sketch_pop(lk_core *c) {
   return GFX_OP_OK;
 }
 
+/* The canvas matrix is state, not a draw: these two verbs are pure transports
+ * for the pin's v8 state ops. No arithmetic, no snapshot of our own — the
+ * executor's state stack already saves and restores it on push/pop, and a
+ * second mirror here would be the second vocabulary this file refuses to own.
+ * The FULL retry rule is the same one the push verb above uses, so a segment
+ * boundary cannot leave a matrix stated without the draws it was meant for.
+ */
+int lk_sketch_transform(lk_core *c, const uint8_t *matrix36) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || matrix36 == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_transform(s->pen.writer, matrix36));
+  return rc;
+}
+
+int lk_sketch_transform_reset(lk_core *c) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0)
+    return GFX_OP_BAD_ARG;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_transform_reset(s->pen.writer));
+  return rc;
+}
+
 lk_rgba lk_sketch_color(const lk_core *c, uint8_t r, uint8_t g, uint8_t b,
                         uint8_t a) {
   lk_sketch *s = sketch((lk_core *)c);

@@ -118,7 +118,7 @@ bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_
                                 uint16_t radius, const kdp_gradient_stop_t *stops, size_t count);
 
 /* The p5-shaped text door keeps its old drawable-size argument so existing
- * producers and the conformance builder do not have to change; v7 no longer
+ * producers and the conformance builder do not have to change; v8 no longer
  * puts a size on the wire. The encoder writes a true Q8 em (8 px) instead.
  */
 #define KDP_TEXT_SIZE_DRAWABLE 1U
@@ -129,7 +129,7 @@ bool kdp_encode_gradient_radial(kdp_encoder_t *encoder, int16_t centre_x, int16_
  * splitting a multi-byte sequence; a client renders whatever it is given and
  * substitutes U+FFFD for malformed input rather than rejecting the frame.
  *
- * `size` is a p5 ordinal kept only at this door: the v7 row carries no size
+ * `size` is a p5 ordinal kept only at this door: the v8 row carries no size
  * or inline colour, so this function emits a fixed 8 px Q8 em and writes the
  * caller's `colour` into a preceding STYLE record as style.fill. Face ink is
  * therefore style.fill, a glyph band is style.text, and a shadow is state from

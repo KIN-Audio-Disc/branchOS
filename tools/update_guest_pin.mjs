@@ -16,6 +16,11 @@
  *     --guest-commit 2513e9e68142f214e31b5812b0a05712792f5462 \
  *     --website /path/to/WEBSITE
  *
+ * `--template-only` omits `--website` and writes only this template's adopted
+ * guest. Use it when the website is published separately (its pin already
+ * names the same artefact) or is not writable in this session; the guest bytes
+ * and their derivation are identical, and no website path is touched.
+ *
  * The tool then runs `check_generated.py --write`, so the C byte array and the
  * generated door tables are derived from the published pin in the same call.
  */
@@ -47,7 +52,8 @@ function run(command, args, cwd) {
 
 const source = path.resolve(arg('--leafos-source'));
 const guestCommit = arg('--guest-commit');
-const website = path.resolve(arg('--website'));
+const templateOnly = process.argv.includes('--template-only');
+const website = templateOnly ? null : path.resolve(arg('--website'));
 
 assert.match(guestCommit, /^[0-9a-f]{40}$/, '--guest-commit must be a full lowercase sha');
 const worktree = mkdtempSync(path.join(tmpdir(), 'kin-guest-pin-'));
@@ -87,51 +93,59 @@ try {
 
   assert.equal(pin.wasmBytes, wasm.length);
   assert.equal(pin.wasmSha256, createHash('sha256').update(wasm).digest('hex'));
-  assert.equal(pin.imports.length, 27, 'the shipped guest must import exactly 27 doors');
+  /* v0.36.0 adds the two transform doors to the 24-door v0.35.2 surface: 26
+   * leafos doors plus the three host-projection doors = 29 imports. The
+   * transform is not a new KDP opcode; it now moves text too. */
+  assert.equal(pin.imports.length, 29,
+    `the shipped guest must import exactly 29 doors (${pin.imports.join(', ')})`);
   assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')), [
     'albatross.alb_as_media_duration',
     'albatross.alb_as_media_position',
     'albatross.alb_as_toggle'
   ], 'the guest must name exactly the three Albatross doors');
-  assert.equal(pin.imports.filter((name) => name.startsWith('leafos.')).length, 24,
-    'the leafos surface must stay at 24 doors');
-
-  /* /kin uses the older split pin shape: leafos names, Albatross names and
-   * host-only names as separate lists plus provenance. Derive that projection
-   * from the same guest bytes and the website's pinned core exports; do not
-   * hand-write a second artefact identity. */
-  const leafImports = pin.imports
-    .filter((name) => name.startsWith('leafos.'))
-    .map((name) => name.slice('leafos.'.length))
-    .sort();
-  const albatrossImports = pin.imports
-    .filter((name) => name.startsWith('albatross.'))
-    .map((name) => name.slice('albatross.'.length))
-    .sort();
-  const coreBytes = readFileSync(path.join(website, 'apps', 'store', 'static', 'leafos-core.wasm'));
-  const coreExports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(coreBytes)).map((entry) => entry.name));
-  const sourceSubject = run('git', ['log', '-1', '--format=%s', guestCommit], source).trim();
-  const sourcePkg = JSON.parse(readFileSync(path.join(worktree, 'package.json'), 'utf8'));
-  const assemblyscript = sourcePkg.dependencies?.assemblyscript ?? sourcePkg.devDependencies?.assemblyscript;
-  const websitePin = {
-    note: 'The creative-template module is the AS glue ring, not a second rasteriser. Its only output is an ops stream for the one gyrfalcon host; the /kin panelHost is its only WebAssembly owner. Built from leafos as/entry.ts with the stub runtime and pinned by source commit, bytes, imports and exports.',
-    repo: pin.repo,
-    sourceCommit: guestCommit,
-    sourceSubject,
-    build: 'node_modules/.bin/asc as/entry.ts --outFile leafos-creative.wasm --runtime stub --use abort= --use trace=',
-    toolchain: { assemblyscript },
-    wasmBytes: pin.wasmBytes,
-    wasmSha256: pin.wasmSha256,
-    imports: leafImports,
-    hostImports: leafImports.filter((name) => !coreExports.has(name)).sort(),
-    albatrossImports,
-    exports: pin.exports
-  };
+  assert.equal(pin.imports.filter((name) => name.startsWith('leafos.')).length, 26,
+    'the leafos surface must stay at 26 doors');
+  for (const door of ['leafos.lk_wasm_transform', 'leafos.lk_wasm_transform_reset']) {
+    assert.ok(pin.imports.includes(door), `the guest must import ${door}`);
+  }
 
   const targets = [
-    { dir: path.join(ROOT, 'assets', 'creative'), indent: 2, name: 'leafos-adopt', value: pin },
-    { dir: path.join(website, 'apps', 'store', 'static'), indent: '\t', name: 'leafos-creative', value: websitePin }
+    { dir: path.join(ROOT, 'assets', 'creative'), indent: 2, name: 'leafos-adopt', value: pin }
   ];
+  if (!templateOnly) {
+    /* /kin uses the older split pin shape: leafos names, Albatross names and
+     * host-only names as separate lists plus provenance. Derive that projection
+     * from the same guest bytes and the website's pinned core exports; do not
+     * hand-write a second artefact identity. */
+    const leafImports = pin.imports
+      .filter((name) => name.startsWith('leafos.'))
+      .map((name) => name.slice('leafos.'.length))
+      .sort();
+    const albatrossImports = pin.imports
+      .filter((name) => name.startsWith('albatross.'))
+      .map((name) => name.slice('albatross.'.length))
+      .sort();
+    const coreBytes = readFileSync(path.join(website, 'apps', 'store', 'static', 'leafos-core.wasm'));
+    const coreExports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(coreBytes)).map((entry) => entry.name));
+    const sourceSubject = run('git', ['log', '-1', '--format=%s', guestCommit], source).trim();
+    const sourcePkg = JSON.parse(readFileSync(path.join(worktree, 'package.json'), 'utf8'));
+    const assemblyscript = sourcePkg.dependencies?.assemblyscript ?? sourcePkg.devDependencies?.assemblyscript;
+    const websitePin = {
+      note: 'The creative-template module is the AS glue ring, not a second rasteriser. Its only output is an ops stream for the one gyrfalcon host; the /kin panelHost is its only WebAssembly owner. Built from leafos as/entry.ts with the stub runtime and pinned by source commit, bytes, imports and exports.',
+      repo: pin.repo,
+      sourceCommit: guestCommit,
+      sourceSubject,
+      build: 'node_modules/.bin/asc as/entry.ts --outFile leafos-creative.wasm --runtime stub --use abort= --use trace=',
+      toolchain: { assemblyscript },
+      wasmBytes: pin.wasmBytes,
+      wasmSha256: pin.wasmSha256,
+      imports: leafImports,
+      hostImports: leafImports.filter((name) => !coreExports.has(name)).sort(),
+      albatrossImports,
+      exports: pin.exports
+    };
+    targets.push({ dir: path.join(website, 'apps', 'store', 'static'), indent: '\t', name: 'leafos-creative', value: websitePin });
+  }
   for (const target of targets) {
     writeFileSync(path.join(target.dir, `${target.name}.wasm`), wasm);
     writeFileSync(path.join(target.dir, `${target.name}.pin.json`),
@@ -140,8 +154,12 @@ try {
   }
 
   /* The website's generated pin is still checked by its own Prettier debt
-   * gate; format it here so the publish step never leaves that red. */
-  run('pnpm', ['exec', 'prettier', '--write', 'apps/store/static/leafos-creative.pin.json'], website);
+   * gate; format it here so the publish step never leaves that red. A
+   * template-only run never touches a website path, so it has nothing to
+   * format. */
+  if (!templateOnly) {
+    run('pnpm', ['exec', 'prettier', '--write', 'apps/store/static/leafos-creative.pin.json'], website);
+  }
   run('python3', ['tools/check_generated.py', '--write'], ROOT);
   console.log(`update_guest_pin: DONE — ${guestCommit.slice(0, 7)} from a clean detached worktree`);
 } finally {

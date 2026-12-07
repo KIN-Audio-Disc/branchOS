@@ -1,8 +1,9 @@
 # checkpoint
-# frame_bytes=24
+# frame_bytes=42
 # flags=0x00
     84 FONT_FACE font=255 flags=24 weight=0 fallback=255 family=
     01 CLEAR colour=4358
-    02 RECT x=12 y=12 w=100 h=100 colour=63504
+    0c STYLE mask=1 fill_r=255 fill_g=0 fill_b=132 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=12 y=12 w=100 h=100 radius=0
     00 END_FRAME
 # stream seq=1 chunks=1 complete=1

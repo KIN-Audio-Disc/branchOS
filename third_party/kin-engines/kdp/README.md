@@ -1,7 +1,11 @@
-## Wire v7 note
+## Wire v8 note
 
-`ops/ops.json` is the sole authority for `wire.version = 7` (header byte 7).
-The retired catalogue has **33 rows**; `rect_v6` (0x0D, retired in 7) joins
+`ops/ops.json` is the sole authority for `wire.version = 8` (header byte 8).
+v8 re-means `transform` (0x43) for `text`: an identity, a translation or an
+orientation-preserving similarity maps Q16 glyph anchors/origins and composes
+the BAM16 angle; shear/mirror/non-uniform/singular are named refusals. No
+opcode is added or renumbered and no payload layout changes. The retired
+catalogue has **33 rows**; `rect_v6` (0x0D, retired in 7) joins
 `fill_rect_v6` at the same reserved number, and active `rect` is 0x13 with a
 9-byte payload. The one text op 0xD0 has a 16-byte fixed payload: u16 em_q8
 (true Q8 Sepia size), u16 angle_bam16, u8 font/align/n, i16 tracking_q8/word_q8

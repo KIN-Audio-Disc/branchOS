@@ -406,7 +406,7 @@ static void run_scene(const scene *s) {
   gfx_res_init(&g_res);
   CHECK(gfx_op_begin(&w, g_frame, sizeof(g_frame),
                      (uint8_t)GFX_WIRE_VERSION) == GFX_OP_OK,
-        "the scene opens a v7 frame");
+        "the scene opens a v8 frame");
   s->build(&w, &g_res);
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the scene frame closes");
   len = gfx_op_frame_len(&w);

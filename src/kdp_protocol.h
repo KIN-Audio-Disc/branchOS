@@ -56,8 +56,8 @@
  * slices. The six-byte header is therefore written once on the wire: the encoder
  * owns it, the transport fills in the real chunking.
  *
- * Cross-repo conformance: `tests/vectors/kdp_v5_core.hex` and
- * `tests/vectors/kdp_v5_scene.hex` are byte-for-byte copies of the kin-engines
+ * Cross-repo conformance: `tests/vectors/kdp_v8_core.hex` and
+ * `tests/vectors/kdp_v8_scene.hex` are byte-for-byte copies of the kin-engines
  * vectors of the same names (tools/check_generated.py proves the copies against
  * the pin), and the encoder test reproduces both exactly. If this file and
  * those disagree, one of them is wrong and the test says so.
@@ -266,7 +266,7 @@ typedef struct {
  * header above describes, which is why the two are one header on the wire and
  * not two: the encoder owns the header (that is what makes the CRC boundary -
  * "everything after the six-byte header" - decidable, and what
- * tests/vectors/kdp_v4_core.hex pins byte-for-byte), and the transport rewrites
+ * tests/vectors/kdp_v8_core.hex pins byte-for-byte), and the transport rewrites
  * chunk_index/chunk_count only as it slices: the byte at out[4] is the frame's
  * dialect byte (bit 0 only), and completeness is stated by
  * chunk_index + 1 == chunk_count, never by a flag. kdp_stream.c therefore

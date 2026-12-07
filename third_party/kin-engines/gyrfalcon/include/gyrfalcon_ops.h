@@ -1,4 +1,4 @@
-/* gyrfalcon_ops.h — the KDP v7 op stream: write it here, execute it there.
+/* gyrfalcon_ops.h — the KDP v8 op stream: write it here, execute it there.
  *
  * ops-out. A producer (the sketch guest, an app, a test) does not rasterise:
  * it appends drawing OPS to a byte arena with the emit functions below. A
@@ -329,7 +329,7 @@ int gfx_op_supported(uint8_t opcode);
 /* Why an opcode is not drawn, for logs and for the gate that pins the
  * classification. NULL for a supported opcode; never NULL for a skipped one.
  * For the seven retired ids it is exactly GFX_EXEC_RETIRED_REASON, KDP's own
- * reason string; for an opcode outside the table it names the v7 table. */
+ * reason string; for an opcode outside the table it names the v8 table. */
 const char *gfx_op_unsupported_reason(uint8_t opcode);
 
 /* The generated retired catalogue (ops.json wire.retired). The first returns

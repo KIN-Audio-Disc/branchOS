@@ -671,10 +671,10 @@ def gen_retired_ops(doc):
     rows = doc["wire"]["retired"]
     out = [
         "\n/* RETIRED opcodes — RESERVED. These numbers are never reissued: a\n"
-        " * v7 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE\n"
+        " * v%d decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE\n"
         " * / KDP_RETIRED_OPCODE. Multiple retired names may share one number\n"
         " * (0x0D: rect_v6, fill_rect_v6); every row is named. Generated from\n"
-        " * wire.retired, not prose. */\n"
+        " * wire.retired, not prose. */\n" % doc["wire"]["version"]
     ]
     for row in rows:
         ident = "GFX_RETIRED_OP_" + row["name"].upper()

@@ -9,7 +9,7 @@
  *
  * Layout conventions (carried from v1 into the current wire):
  *   * little-endian, fixed-width fields; no alignment assumptions
- *   * CLEAR and gradient stops carry RGB565; draw ink lives in the v7 STYLE
+ *   * CLEAR and gradient stops carry RGB565; draw ink lives in the v8 STYLE
  *     state op (fill/stroke/text RGBA), never inline on a geometry op
  *   * coordinates signed 16-bit, may fall off-canvas
  *   * payload lengths are given excluding the opcode byte
@@ -138,7 +138,7 @@ static inline bool kdp_decode_op_payload_length(uint8_t opcode, const uint8_t *p
 #define KDP_BLEND_SRC_OVER 1U
 #define KDP_BLEND_SRC_IN 2U
 
-/* The one v7 state record carrying every draw ink. All nine fields are read
+/* The one v8 state record carrying every draw ink. All nine fields are read
  * from the generated KDP_OP_STYLE_*_OFF macros; none is a geometry field. */
 typedef struct {
     uint8_t mask;

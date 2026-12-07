@@ -33,7 +33,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
  * copy is how a retired opcode (0x06 text, 0x07 blit, 0x51 pen_rect, 0x52
  * pen_disc, 0xC2 text_angle) outlived the wire change that removed it and made
  * a correct segment look malformed. `blob` rows carry a u8 length field, so
- * their length is fixed + that byte's value. */
+ * their length is fixed + that byte's value; a FIXED blob (v8 transform's
+ * nine Q16 words) has no length byte and is the table's fixed count. */
 const OPS_JSON = JSON.parse(
   fs.readFileSync(path.join(root, 'third_party', 'kin-engines', 'kdp', 'ops', 'ops.json'), 'utf8')
 );
@@ -50,7 +51,9 @@ for (const op of OPS_JSON.ops) {
     if (op.blob && op.blob.len_field === name) lenAt = fixed;
     fixed += WIDTH[type] ?? 0;
   }
-  OP_LEN.set(op.opcode, op.blob ? { fixed, blob: true, lenAt } : { fixed, blob: false });
+  OP_LEN.set(op.opcode, op.blob
+    ? { fixed, blob: true, lenAt, blobBytes: op.blob.fixed ?? null }
+    : { fixed, blob: false });
 }
 /* Names are the authority; a number typed here is how a retired opcode outlives
  * the table that retired it. */
@@ -88,6 +91,7 @@ function opLength(op, bytes, at) {
   assert.ok(row !== undefined, `opcode 0x${op.toString(16)} is not in the pinned table`);
   if (op === 0x00) return 3; /* END_FRAME: opcode + u16 CRC, not a payload */
   if (!row.blob) return 1 + row.fixed;
+  if (row.blobBytes !== null) return 1 + row.fixed + row.blobBytes;
   /* `at` is the payload start; the length field sits at its own offset. */
   return 1 + row.fixed + bytes[at + row.lenAt];
 }
@@ -228,11 +232,15 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.ok(spans.some((s) => s.op === CODE('text')),
     'the KIN label draws upright with its scoped blue stroke');
   const styleSpans = spans.filter((s) => s.op === CODE('style'));
-  const end = spans.find((s) => s.op === CODE('end_frame'));
-  assert.ok(styleSpans.length > 0 && end, 'the style record and frame end exist');
+  const endSpans = spans.filter((s) => s.op === CODE('end_frame'));
+  assert.ok(styleSpans.length > 0 && endSpans.length > 0,
+    'the style record and frame ends exist');
   for (const at of diffs) {
     const inStyle = styleSpans.some((s) => at >= s.start && at < s.start + s.len);
-    assert.ok(inStyle || (at >= end.start && at < end.start + end.len),
+    /* HOME flushes its ring before its medallion, so the mirror has more than
+     * one CLOSED segment and each one carries its OWN END_FRAME CRC. */
+    const inCrc = endSpans.some((s) => at >= s.start && at < s.start + s.len);
+    assert.ok(inStyle || inCrc,
       `byte ${at} changed outside the style record and END_FRAME's CRC`);
   }
 

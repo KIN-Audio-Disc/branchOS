@@ -48,10 +48,11 @@
  *  7. "A singular matrix (determinant 0) is legal state: its vertex-defined
  *     draws are refused by name" — nothing drawn, counted, named.
  *
- *  8. "Everything defined by an axis-aligned EXTENT is REFUSED BY NAME while a
- *     non-identity matrix is in force" — per emission, counted, and the reason
- *     NAMES the primitive; the canvas is untouched. Held in the same frame
- *     where a vertex-defined op still draws.
+ *  8. "Everything else defined by an axis-aligned EXTENT is REFUSED BY NAME
+ *     while a non-identity matrix is in force" — per emission, counted, and
+ *     the reason NAMES the primitive; the canvas is untouched. Held in the
+ *     same frame where a vertex-defined op still draws. Wire v8 removes `text`
+ *     from this list: it has Q16 points and takes a similarity (claims 11..14).
  *
  *  9. "Harmless when no transform is active — writing the identity over the
  *     identity is an exact no-op, so it is never counted as an error"
@@ -59,6 +60,23 @@
  *
  * 10. Determinism (README.md, kin-engines/AGENTS.md §2): the same op sequence
  *     twice produces the same frame hash.
+ *
+ * 11. Wire v8 `text`: a translation MOVES a bound MSDF run, and a matrix
+ *     rotation equals the same run at the pre-mapped anchor with the composed
+ *     BAM16 angle, byte-for-byte. Both comparisons are whole work buffers, not
+ *     hashes alone, and both require real pixels to avoid two blank frames
+ *     agreeing.
+ *
+ * 12. An identity matrix leaves a bound text run BYTE-IDENTICAL to no transform
+ *     at all, with the same cost record; push/modify/pop restores the matrix so
+ *     the post-pop run is the untransformed one (field-by-field and by pixels).
+ *
+ * 13. The similarity gate accepts identity/translation/rotation+uniform scale
+ *     and names shear, mirror, non-uniform and singular separately; the public
+ *     angle/scale/Q16-map helpers are pinned against independent values.
+ *
+ * 14. A shear text draw is a counted refusal whose reason NAMES the shear, with
+ *     no pixel moved — never an approximate affine glyph box.
  *
  * Hosted test code: stdio is allowed here and nowhere in src/. No float, no
  * heap, no RNG, no clock — every number below is integer arithmetic, and the
@@ -69,7 +87,9 @@
 #include <string.h>
 
 #include "gate.h"
+#include "gyrfalcon_internal.h"
 #include "gyrfalcon_ops.h"
+#include "gyrfalcon_res.h"
 
 #define FRAME_CAP 4096
 
@@ -77,6 +97,7 @@ static uint8_t g_work_a[LK_COLOR_WORK_BYTES];
 static uint8_t g_work_b[LK_COLOR_WORK_BYTES];
 static uint8_t g_frame[FRAME_CAP];
 static uint8_t g_frame_b[FRAME_CAP];
+static gfx_res_store g_text_res;
 
 #define C_WHITE 0xFFFFU
 #define C_GREY 0x8410U
@@ -863,22 +884,22 @@ enum {
   EP_ROUND_RECT,
   EP_CIRCLE,
   EP_ELLIPSE,
-  EP_TEXT,
   EP_CD_DISC,
   EP_RING,
   EP_ARC,
   EP_COUNT
 };
 
+/* Wire v8: `text` is NOT an extent refusal any more — it has Q16 points and
+ * takes a similarity (see test_text_translation / test_text_rotation_*). */
 static const char *const g_extent_name[EP_COUNT] = {
     "rect", "rect", "rect", "ellipse",
-    "text",      "cd_disc",    "ring",   "arc"};
+    "cd_disc", "ring", "arc"};
 static const uint8_t g_extent_opcode[EP_COUNT] = {
     GFX_OP_RECT, GFX_OP_RECT, GFX_OP_RECT, GFX_OP_ELLIPSE,
-    GFX_OP_TEXT_RUN,     GFX_OP_CD_DISC,    GFX_OP_RING,   GFX_OP_ARC};
+    GFX_OP_CD_DISC, GFX_OP_RING, GFX_OP_ARC};
 
 static int emit_extent_op(gfx_op_writer *w, int which) {
-  static const uint8_t text[] = "xf";
   switch (which) {
   case EP_FILL_RECT:
     return gfx_emit_fill_rect(w, 40, 40, 60, 50, C_RED);
@@ -888,8 +909,6 @@ static int emit_extent_op(gfx_op_writer *w, int which) {
     return gfx_emit_fill_rect(w, 55, 65, 30, 30, C_RED);
   case EP_ELLIPSE:
     return gfx_emit_ellipse(w, 120, 120, 30, 20);
-  case EP_TEXT:
-    return gfx_emit_text_run(w, 60, 60, 0, 1, C_WHITE, 0, 0u, 255u, 2, text);
   case EP_CD_DISC:
     return gfx_emit_cd_disc(w, 120, 120, 26, 0, 0, 8, 0, 7);
   case EP_RING:
@@ -910,7 +929,8 @@ static void test_extent_refused_by_name(void) {
   memset(empty, 0, sizeof(empty));
   /* A pure translation: the extent primitives still refuse (none of them is a
    * vertex-defined shape), while ring/arc TAKE it — so the frame below proves
-   * the difference in one place. */
+   * the difference in one place. Text also takes it now, and is proved apart
+   * from this refusal list. */
   make_matrix(matrix, LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, 5 * LK_XFORM_ONE,
               5 * LK_XFORM_ONE);
 
@@ -1133,6 +1153,336 @@ static void test_reset_and_non_affine(void) {
         "after it is drawn exactly as with no transform at all");
 }
 
+/* ---- 8b. the similarity helpers, pinned independently ------------------ */
+
+static void test_similarity_helpers(void) {
+  lk_xform id = lk_xform_identity;
+  lk_xform t = translate_xf(5, -7);
+  lk_xform r = rotate30_xf(120, 120);
+  lk_xform rot90 = rotate90_xf(0, 0);
+  lk_xform mirror = xf(-LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, 0, 0);
+  lk_xform shear = xf(LK_XFORM_ONE, 0, LK_XFORM_ONE, LK_XFORM_ONE, 0, 0);
+  lk_xform nonuniform = xf(2 * LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, 0, 0);
+  lk_xform singular = xf(LK_XFORM_ONE, 0, LK_XFORM_ONE, 0, 0, 0);
+  lk_xform scale2 = xf(2 * LK_XFORM_ONE, 0, 0, 2 * LK_XFORM_ONE, 0, 0);
+  int64_t x, y, ox, oy;
+
+  CHECK(lk_xform_similarity(&id) == LK_XFORM_SIMILARITY_OK &&
+            lk_xform_is_similarity(&id) == 1,
+        "the identity is the empty similarity");
+  CHECK(lk_xform_similarity(&t) == LK_XFORM_SIMILARITY_OK &&
+            lk_xform_similarity(&r) == LK_XFORM_SIMILARITY_OK,
+        "translation and rotation+scale are similarities for text");
+  CHECK(lk_xform_similarity(&mirror) == LK_XFORM_SIMILARITY_MIRROR,
+        "a mirror is named as a mirror");
+  CHECK(lk_xform_similarity(&shear) == LK_XFORM_SIMILARITY_SHEAR,
+        "a shear is named as a shear (columns are not perpendicular)");
+  CHECK(lk_xform_similarity(&nonuniform) ==
+            LK_XFORM_SIMILARITY_NON_UNIFORM,
+        "a non-uniform scale is named separately from a shear");
+  CHECK(lk_xform_similarity(&singular) == LK_XFORM_SIMILARITY_SINGULAR,
+        "a singular matrix is named before any other reason");
+  CHECK(lk_xform_similarity(NULL) == LK_XFORM_SIMILARITY_NULL &&
+            lk_xform_is_similarity(NULL) == 0,
+        "NULL is not a matrix and not a similarity");
+
+  /* 30 degrees is between table entries 21 and 22; nearest is 21*256. The
+   * test states that number, rather than calling the helper to derive it. */
+  CHECK(lk_xform_angle_bam16(&r) == (uint16_t)(21 * 256),
+        "angle recovery is the nearest BAM table entry, deterministically");
+  CHECK(lk_xform_angle_bam16(&rot90) == (uint16_t)(LK_TURN / 4) &&
+            lk_xform_angle_bam16(&id) == 0U,
+        "90 degrees and zero are EXACT table entries");
+  CHECK(lk_xform_scale_q16(&r) == (uint32_t)LK_XFORM_ONE &&
+            lk_xform_scale_q16(&scale2) == (uint32_t)(2 * LK_XFORM_ONE),
+        "integer sqrt recovers unit and doubled scale exactly");
+  CHECK(lk_xform_angle_bam16(&shear) == 0U &&
+            lk_xform_scale_q16(&shear) == 0U,
+        "a non-similarity has no usable angle/scale, never identity's ONE");
+
+  /* The Q16 map keeps the fraction and reads BOTH inputs before writing:
+   * y' here is +x, so a mapper that used the new x would fail. */
+  x = 10 * LK_XFORM_ONE;
+  y = 3 * LK_XFORM_ONE;
+  lk_xform_map_q16(&rot90, x, y, &ox, &oy);
+  CHECK(ox == -3 * LK_XFORM_ONE && oy == 10 * LK_XFORM_ONE,
+        "the Q16 map rotates a point exactly and from the original inputs");
+  {
+    lk_xform half = translate_xf(0, 0);
+    half.e = LK_XFORM_HALF;
+    half.f = -LK_XFORM_HALF;
+    lk_xform_map_q16(&half, 7 * LK_XFORM_ONE, -7 * LK_XFORM_ONE, &ox, &oy);
+    CHECK(ox == 7 * LK_XFORM_ONE + LK_XFORM_HALF &&
+              oy == -7 * LK_XFORM_ONE - LK_XFORM_HALF,
+          "the Q16 map adds a half-pixel translation without rounding it away");
+  }
+  lk_xform_map_q16(NULL, x, y, &ox, &oy);
+  CHECK(ox == x && oy == y, "NULL maps a Q16 point to itself");
+}
+
+/* ---- 8c. bound MSDF text, driven through the same wire and executor ---- */
+
+static void bind_text_msdf(gfx_op_writer *w) {
+  /* The same tiny two-glyph Sepia face the semantic sweep binds: two 8x8
+   * RGB888 cells, upm 8, bake 8, ramp 512. */
+  uint8_t payload[24U + 2U * GFX_RES_MSDF_GLYPH_BYTES + 32U * 8U * 3U];
+  static const uint8_t name[2] = {'F', '1'};
+  size_t i;
+  memset(payload, 0, sizeof(payload));
+  payload[0] = 8U;
+  payload[4] = 0U; payload[5] = 2U;
+  payload[8] = 8U;
+  payload[10] = 2U;
+  payload[20] = 0U;
+  payload[12] = 32U;
+  payload[14] = 8U;
+  {
+    uint32_t field_bytes = (uint32_t)(sizeof(payload) - 24U -
+                                      2U * GFX_RES_MSDF_GLYPH_BYTES);
+    payload[16] = (uint8_t)field_bytes;
+    payload[17] = (uint8_t)(field_bytes >> 8);
+    payload[18] = (uint8_t)(field_bytes >> 16);
+    payload[19] = (uint8_t)(field_bytes >> 24);
+  }
+  for (i = 0U; i < 2U; ++i) {
+    uint8_t *g = payload + 24U + i * GFX_RES_MSDF_GLYPH_BYTES;
+    g[0] = (uint8_t)('A' + i);
+    g[2] = 8U;
+    g[10] = 8U; g[11] = 8U;
+    g[12] = (uint8_t)(i + 1U);
+    g[14] = 1U;
+  }
+  {
+    uint8_t *atlas = payload + 24U + 2U * GFX_RES_MSDF_GLYPH_BYTES;
+    for (i = 0U; i < 32U * 8U; ++i) {
+      uint8_t v = (uint8_t)((i % 8U) < 4U ? 220U : 40U);
+      atlas[i * 3U] = v;
+      atlas[i * 3U + 1U] = v;
+      atlas[i * 3U + 2U] = v;
+    }
+  }
+  CHECK(gfx_emit_res_declare(w, 7U, (uint8_t)GFX_RES_KIND_MSDF_FACE, 0U,
+                             32U, 8U, (uint8_t)GFX_RES_FMT_MSDF,
+                             (uint32_t)sizeof(payload)) == GFX_OP_OK,
+        "the text gate binds an MSDF face resource");
+  CHECK(gfx_emit_res_chunk(w, 7U, 0U, (uint16_t)sizeof(payload),
+                           payload) == GFX_OP_OK,
+        "the text gate streams the MSDF payload");
+  CHECK(gfx_emit_res_commit(w, 7U, 0U) == GFX_OP_OK,
+        "the text gate commits the face");
+  CHECK(gfx_emit_font_face(w, 7U, (uint8_t)GFX_FONT_FLAG_HAS_MSDF,
+                           400U, (uint8_t)GFX_FONT_FALLBACK_SYSTEM,
+                           (uint8_t)sizeof(name), name) == GFX_OP_OK,
+        "the text gate binds the font id");
+}
+
+static void emit_msdf_text(gfx_op_writer *w, int x, int y, uint16_t angle,
+                           uint16_t em, int bind_face) {
+  static const uint8_t run[2] = {'A', 'B'};
+  if (bind_face != 0) {
+    bind_text_msdf(w);
+  }
+  CHECK(gfx_emit_fill(w, C_WHITE) == GFX_OP_OK,
+        "the text style enables the glyph face");
+  CHECK(gfx_emit_text(w, (int16_t)x, (int16_t)y, angle, em, 7U, 0U,
+                      (uint8_t)sizeof(run), 0U, 0U, 0U, run) == GFX_OP_OK,
+        "a bound MSDF run emits");
+}
+
+static gfx_exec_result exec_msdf_text(lk_ccanvas *c, const uint8_t *frame,
+                                      size_t len) {
+  gfx_res_init(&g_text_res);
+  return gfx_exec_frame_res(c, &g_text_res, frame, len);
+}
+
+/* One independent frame: reset, optionally push one matrix, then draw a run. */
+static gfx_exec_result run_text_frame(lk_ccanvas *c, uint8_t *work, int x,
+                                      int y, uint16_t angle, uint16_t em,
+                                      const uint8_t *matrix) {
+  gfx_op_writer w;
+  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 40U) == GFX_OP_OK,
+        "a text-transform frame opens");
+  if (matrix != NULL) {
+    CHECK(gfx_emit_transform(&w, matrix) == GFX_OP_OK,
+          "the text frame's matrix emits");
+  }
+  emit_msdf_text(&w, x, y, angle, em, 1);
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the text frame closes");
+  reset_canvas(c, work);
+  return exec_msdf_text(c, g_frame, gfx_op_frame_len(&w));
+}
+
+/* ---- 8d. translation moves text; rotation composes the angle ---------- */
+
+static void test_text_translation(void) {
+  lk_ccanvas via_ops;
+  lk_ccanvas direct;
+  lk_ccanvas plain;
+  gfx_exec_result result, ref;
+  uint8_t matrix[36];
+  const uint16_t em = (uint16_t)(12U << 8);
+  static uint8_t empty[LK_COLOR_WORK_BYTES];
+
+  make_matrix(matrix, LK_XFORM_ONE, 0, 0, LK_XFORM_ONE,
+              7 * LK_XFORM_ONE, -11 * LK_XFORM_ONE);
+  result = run_text_frame(&via_ops, g_work_a, 60, 90, 0U, em, matrix);
+  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 0 &&
+            result.stats.touched_pixels > 0,
+        "a translated MSDF run draws with no skip");
+  ref = run_text_frame(&direct, g_work_b, 67, 79, 0U, em, NULL);
+  CHECK(ref.status == GFX_EXEC_OK && ref.ops_skipped == 0 &&
+            ref.stats.touched_pixels == result.stats.touched_pixels,
+        "the reference paints the same run at the pre-translated anchor");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0,
+        "a translation MOVES the text: byte-identical to the moved anchor");
+
+  /* Non-vacuous: the untranslated run is a different picture. */
+  run_text_frame(&plain, g_work_b, 60, 90, 0U, em, NULL);
+  CHECK(gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES) !=
+            gfx_hash_frame(g_work_b, LK_COLOR_WORK_BYTES),
+        "the translation did not leave the run where it was");
+
+  /* A shear is named-refused with NO pixels, even with a valid face bound. */
+  memset(empty, 0, sizeof(empty));
+  make_matrix(matrix, LK_XFORM_ONE, 0, LK_XFORM_ONE, LK_XFORM_ONE, 0, 0);
+  result = run_text_frame(&via_ops, g_work_a, 60, 90, 0U, em, matrix);
+  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 1 &&
+            result.first_skipped_opcode == (uint8_t)GFX_OP_TEXT &&
+            result.first_skipped_reason != NULL &&
+            strstr(result.first_skipped_reason, "text") != NULL &&
+            strstr(result.first_skipped_reason, "shear") != NULL,
+        "a shear text draw is ONE counted refusal, NAMING text and shear");
+  CHECK(memcmp(g_work_a, empty, LK_COLOR_WORK_BYTES) == 0 &&
+            result.stats.touched_pixels == 0,
+        "and no glyph is painted through an unrepresentable affine map");
+}
+
+static void test_text_rotation_composes_angle(void) {
+  lk_ccanvas via_ops;
+  lk_ccanvas direct;
+  gfx_exec_result result, ref;
+  uint8_t matrix[36];
+  lk_xform r = rotate90_xf(100, 100);
+  int64_t ax, ay;
+  const uint16_t text_angle = (uint16_t)(LK_TURN / 8); /* 45 degrees */
+  const uint16_t composed = (uint16_t)(text_angle + LK_TURN / 4); /* 135 */
+  const uint16_t em = (uint16_t)(12U << 8);
+
+  /* The test computes the mapped anchor by the stated integer rule, not by
+   * calling the helper it is trying to prove: 90 degrees about (100,100). */
+  lk_xform_map_q16(&r, 70 * LK_XFORM_ONE, 90 * LK_XFORM_ONE, &ax, &ay);
+  CHECK(ax == 110 * LK_XFORM_ONE && ay == 70 * LK_XFORM_ONE,
+        "the pre-rotated anchor is (110, 70) by hand");
+  CHECK(lk_xform_angle_bam16(&r) == (uint16_t)(LK_TURN / 4) &&
+            lk_xform_scale_q16(&r) == (uint32_t)LK_XFORM_ONE,
+        "the exact 90-degree matrix recovers 0x4000 and unit scale");
+
+  make_matrix(matrix, r.a, r.b, r.c, r.d, r.e, r.f);
+  result = run_text_frame(&via_ops, g_work_a, 70, 90, text_angle, em, matrix);
+  CHECK(result.status == GFX_EXEC_OK && result.ops_skipped == 0 &&
+            result.stats.touched_pixels > 0,
+        "the matrix-rotated run draws with no skip");
+
+  /* The reference frame knows nothing about the matrix: it has the anchor
+   * pre-rotated and the BAM16 angle pre-composed. */
+  ref = run_text_frame(&direct, g_work_b, (int)(ax >> 16), (int)(ay >> 16),
+                       composed, em, NULL);
+  CHECK(ref.status == GFX_EXEC_OK && ref.ops_skipped == 0 &&
+            ref.stats.touched_pixels == result.stats.touched_pixels,
+        "the pre-rotated reference also draws");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0 &&
+            gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES) ==
+                gfx_hash_frame(g_work_b, LK_COLOR_WORK_BYTES),
+        "matrix rotation equals pre-rotated anchor + composed BAM16 angle "
+        "BYTE-FOR-BYTE");
+}
+
+/* ---- 8e. identity and push/pop are byte-identical for text ------------ */
+
+static void test_text_identity_and_scope(void) {
+  lk_ccanvas plain;
+  lk_ccanvas identity;
+  lk_ccanvas scoped;
+  gfx_exec_result plain_r, identity_r, scoped_r;
+  uint8_t matrix[36];
+  const uint16_t em = (uint16_t)(12U << 8);
+
+  make_matrix(matrix, LK_XFORM_ONE, 0, 0, LK_XFORM_ONE, 0, 0);
+  identity_r = run_text_frame(&identity, g_work_a, 60, 90, 0U, em, matrix);
+  plain_r = run_text_frame(&plain, g_work_b, 60, 90, 0U, em, NULL);
+  CHECK(identity_r.status == GFX_EXEC_OK && plain_r.status == GFX_EXEC_OK &&
+            identity_r.ops_skipped == 0 && plain_r.ops_skipped == 0,
+        "identity text and no-transform text both draw");
+  CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0 &&
+            identity_r.stats.touched_pixels == plain_r.stats.touched_pixels,
+        "an identity matrix is BYTE-IDENTICAL to no transform for text");
+  CHECK(identity_r.ops_drawn == plain_r.ops_drawn + 1,
+        "only the identity state op itself is counted extra");
+
+  /* push; translate; text; pop; text. The second run must be exactly the
+   * untransformed one, both in pixels and in the matrix left on the canvas. */
+  {
+    gfx_op_writer w;
+    make_matrix(matrix, LK_XFORM_ONE, 0, 0, LK_XFORM_ONE,
+                9 * LK_XFORM_ONE, -4 * LK_XFORM_ONE);
+    CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 41U) == GFX_OP_OK,
+          "the scoped text frame opens");
+    CHECK(gfx_emit_push(&w) == GFX_OP_OK, "push emits");
+    CHECK(gfx_emit_transform(&w, matrix) == GFX_OP_OK,
+          "the translation is set INSIDE the scope");
+    emit_msdf_text(&w, 60, 90, 0U, em, 1);
+    CHECK(gfx_emit_pop(&w) == GFX_OP_OK, "pop emits");
+    emit_msdf_text(&w, 60, 90, 0U, em, 0);
+    CHECK(gfx_op_end(&w) == GFX_OP_OK, "the scoped text frame closes");
+    reset_canvas(&scoped, g_work_a);
+    scoped_r = exec_msdf_text(&scoped, g_frame, gfx_op_frame_len(&w));
+    CHECK(scoped_r.status == GFX_EXEC_OK && scoped_r.ops_skipped == 0 &&
+              scoped_r.stats.touched_pixels > 0,
+          "both scoped text runs draw with no skip");
+    CHECK(lk_xform_is_identity(c_xform(&scoped)) == 1 &&
+              c_xform(&scoped)->a == (int32_t)LK_XFORM_ONE &&
+              c_xform(&scoped)->b == 0 && c_xform(&scoped)->c == 0 &&
+              c_xform(&scoped)->d == (int32_t)LK_XFORM_ONE &&
+              c_xform(&scoped)->e == 0 && c_xform(&scoped)->f == 0,
+          "the pop restores the saved matrix FIELD BY FIELD, not just pixels");
+
+    /* The reference: first run translated, second run explicitly reset. */
+    CHECK(gfx_op_begin(&w, g_frame_b, FRAME_CAP, 42U) == GFX_OP_OK,
+          "the reference text frame opens");
+    CHECK(gfx_emit_transform(&w, matrix) == GFX_OP_OK,
+          "the translation emits without a scope");
+    emit_msdf_text(&w, 60, 90, 0U, em, 1);
+    CHECK(gfx_emit_transform_reset(&w) == GFX_OP_OK,
+          "the reset stands in for the pop");
+    emit_msdf_text(&w, 60, 90, 0U, em, 0);
+    CHECK(gfx_op_end(&w) == GFX_OP_OK, "the reference text frame closes");
+    reset_canvas(&plain, g_work_b);
+    plain_r = exec_msdf_text(&plain, g_frame_b, gfx_op_frame_len(&w));
+    CHECK(plain_r.status == GFX_EXEC_OK && plain_r.ops_skipped == 0,
+          "the reference text frame draws both runs");
+    CHECK(memcmp(g_work_a, g_work_b, LK_COLOR_WORK_BYTES) == 0 &&
+              scoped_r.stats.touched_pixels == plain_r.stats.touched_pixels,
+          "push/modify/pop text is byte-identical to modify/reset text");
+
+    /* Non-vacuous: forget the pop and the second run moves too. */
+    CHECK(gfx_op_begin(&w, g_frame_b, FRAME_CAP, 43U) == GFX_OP_OK,
+          "the unbalanced text frame opens");
+    CHECK(gfx_emit_push(&w) == GFX_OP_OK &&
+              gfx_emit_transform(&w, matrix) == GFX_OP_OK,
+          "push and translate emit");
+    emit_msdf_text(&w, 60, 90, 0U, em, 1);
+    emit_msdf_text(&w, 60, 90, 0U, em, 0);
+    CHECK(gfx_op_end(&w) == GFX_OP_OK, "the unbalanced frame closes");
+    reset_canvas(&plain, g_work_b);
+    plain_r = exec_msdf_text(&plain, g_frame_b, gfx_op_frame_len(&w));
+    CHECK(plain_r.status == GFX_EXEC_OK && plain_r.ops_skipped == 0,
+          "the unbalanced frame draws both runs");
+    CHECK(gfx_hash_frame(g_work_a, LK_COLOR_WORK_BYTES) !=
+              gfx_hash_frame(g_work_b, LK_COLOR_WORK_BYTES),
+          "the second run really is untransformed only because of the pop");
+  }
+}
+
 /* ---- 9. determinism --------------------------------------------------- */
 
 static void test_determinism(void) {
@@ -1198,6 +1548,10 @@ int main(void) {
   test_extent_refused_by_name();
   test_ring_arc_translate();
   test_reset_and_non_affine();
+  test_similarity_helpers();
+  test_text_translation();
+  test_text_rotation_composes_angle();
+  test_text_identity_and_scope();
   test_determinism();
 
   return gate_finish("transform-vertex-mapping");

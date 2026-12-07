@@ -1,8 +1,9 @@
 # KDP conformance fixtures
 
-Byte-level conformance corpus for the KDP v1 wire format (docs/KDP.md).
+Byte-level conformance corpus for the KDP v8 wire format (docs/KDP.md).
 Every client port (Swift, desktop, future ones) must reproduce the oracle
-values exactly.
+values exactly. The frame header carries the generated v8 version byte; the
+pinned op table's retired rows never appear in a live frame.
 
 ## Layout
 
@@ -56,9 +57,10 @@ record are untouched** — only the u16 length prefix is container framing.
    frame).
 2. **A chunk whose seq is not newer than the last completed frame is
    stale**: discard it without starting a partial. This matters because a
-   stale trailing chunk is FINAL-flagged on the wire; rendering it would
-   show a torn frame. (Seq is u8; the fixtures do not wrap — treat
-   comparison as near-monotonic.)
+   stale trailing chunk belongs to a torn frame; rendering it would show a
+   half-updated picture. There is no FINAL bit on the wire — completeness is
+   `chunk_index + 1 == chunk_count`. (Seq is u8; the fixtures do not wrap —
+   treat comparison as near-monotonic.)
 3. Render only on the last chunk (`chunk_index + 1 == chunk_count`), and only
    if the reassembled bytes end with `END_FRAME`; otherwise discard the frame.
 

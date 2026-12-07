@@ -45,7 +45,7 @@ static void test_encoder_without_buffer_is_permanently_overflowed(void) {
     assert(!kdp_encoder_ok(&encoder));
 }
 
-/* A p5-shaped door writes the v7 style state op first; both lengths are the
+/* A p5-shaped door writes the v8 style state op first; both lengths are the
  * generated payload macros plus their opcode byte. */
 static size_t styled_op_bytes(size_t geometry_payload) {
     return 1U + (size_t)KDP_OP_STYLE_PAYLOAD + 1U + geometry_payload;
@@ -94,7 +94,7 @@ static void test_little_endian_field_order(void) {
            p[KDP_OP_ELLIPSE_RX_OFF + 1U] == 0x01U); /* radius -> rx */
     assert(p[KDP_OP_ELLIPSE_RY_OFF] == 0x02U &&
            p[KDP_OP_ELLIPSE_RY_OFF + 1U] == 0x01U); /* radius -> ry */
-    /* No inline colour field exists on the v7 ellipse row: the caller's ink
+    /* No inline colour field exists on the v8 ellipse row: the caller's ink
      * is in the preceding STYLE op. */
     assert(kdp_encoder_length(&encoder) == geometry + 1U + (size_t)KDP_OP_ELLIPSE_PAYLOAD);
 }
@@ -145,7 +145,7 @@ static void test_text_is_clamped_and_self_describing(void) {
 
     memset(oversized, 'x', sizeof oversized);
 
-    /* The p5-shaped door emits one style state op then the v7 text row. The
+    /* The p5-shaped door emits one style state op then the v8 text row. The
      * byte count n is at KDP_OP_TEXT_N_OFF, exactly where the walk reads it. */
     kdp_encoder_init(&encoder, buffer, sizeof buffer);
     assert(kdp_encode_text_run(&encoder, 10, 20, 0U, 16U, 0U, oversized, sizeof oversized));
@@ -161,7 +161,7 @@ static void test_text_is_clamped_and_self_describing(void) {
 
 /*
  * The two ports that replaced retired rows, checked as whole byte arrays built
- * from the generated offsets. The v7 text row carries angle 0, an 8 px em in
+ * from the generated offsets. The v8 text row carries angle 0, an 8 px em in
  * true Q8, LEFT align and no spacing/flags; the p5-shaped door puts its caller
  * colour in the preceding style state op. IMAGE inherits its row's field order:
  * `res` first, which is the field that moved when the narrow blit was widened.
@@ -337,7 +337,7 @@ static void test_wire_field_order_matches_the_ops_table(void) {
  * test_unknown_extension_dialects() covers instead.
  *
  * Every door this encoder offers is exercised, including the pinned CD_DISC
- * row, the draw primitives (whose p5-shaped doors emit a v7 STYLE row first),
+ * row, the draw primitives (whose p5-shaped doors emit a v8 STYLE row first),
  * the render-state ops (STYLE, TRANSFORM, TRANSFORM_RESET) and the resource
  * ops. END_FRAME terminates with the CRC-16 payload from its own row.
  */
@@ -516,22 +516,24 @@ static void test_end_frame_crc_covers_the_payload(void) {
 
 /* ---- Cross-repo conformance --------------------------------------------
  *
- * tests/vectors/kdp_v7_core.hex and tests/vectors/kdp_v7_scene.hex are
- * byte-for-byte copies of the kin-engines vectors of the same names (that
- * repository owns the op table; tools/check_generated.py proves the copies
- * against the vendored pin). Each builder below emits the SAME scene with THIS
- * encoder and requires the SAME bytes; if the two ever disagree, one of the wire
- * implementations is wrong and this fails here rather than on a panel.
+ * tests/vectors/kdp_v8_core.hex and tests/vectors/kdp_v8_scene.hex are
+ * byte-for-byte copies of the pinned kin-engines v8 vectors (that repository
+ * owns the op table; tools/check_generated.py proves the copies against the
+ * vendored pin, whose source filenames predate the v8 wire bump). Each builder
+ * below emits the SAME scene with THIS encoder and requires the SAME bytes; if
+ * the two ever disagree, one of the wire implementations is wrong and this
+ * fails here rather than on a panel.
  *
- * The v7 vectors carry TEXT with a true Q8 em, no inline colour and no size or
+ * The v8 vectors carry TEXT with a true Q8 em, no inline colour and no size or
  * slot fields; the caller's colour is in the preceding STYLE row, as this
- * encoder writes it. The full scene adds the pinned CD_DISC row.
+ * encoder writes it. The full scene adds the pinned CD_DISC row. The frame
+ * header byte is the generated KDP_WIRE_VERSION, never a literal typed here.
  */
 #ifndef KDP_VECTOR_PATH
-#define KDP_VECTOR_PATH "tests/vectors/kdp_v7_core.hex"
+#define KDP_VECTOR_PATH "tests/vectors/kdp_v8_core.hex"
 #endif
 #ifndef KDP_SCENE_VECTOR_PATH
-#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v7_scene.hex"
+#define KDP_SCENE_VECTOR_PATH "tests/vectors/kdp_v8_scene.hex"
 #endif
 
 static int hex_digit(char ch) {

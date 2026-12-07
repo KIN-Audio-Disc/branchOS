@@ -1,4 +1,4 @@
-## Wire v7 — native text, gradients and lines
+## Wire v8 — native text, gradients and lines
 
 The gyrfalcon archive compiles Sepia's two runtime TUs from this lane: the
 native text verb reads a wire-bound MSDF face (FONT_FACE HAS_MSDF plus a
@@ -13,7 +13,10 @@ table. Clip pushes at capacity are named refusals; frames unwind state before
 clip. Oversized geometry stays the drawing author's responsibility: engine
 bounds are silent and KDP states no size validation. Owner waivers: one
 baseline/no wrap, no bidi/complex shaping, dropped unmapped/malformed UTF-8,
-stroke weight <=16 style-owned, no inner/knockout shadow. The older notes below
+stroke weight <=16 style-owned, no inner/knockout shadow. Wire v8 also lets a
+similarity `transform` move text: Q16 anchors/origins take the affine map, the
+BAM16 angles compose, and uniform scale sets the em and distances; shear,
+mirror, non-uniform and singular maps are named refusals. The older notes below
 are historical; generated `ops/generated/OPS.md` is the live table.
 
 # gyrfalcon — the colour rasteriser

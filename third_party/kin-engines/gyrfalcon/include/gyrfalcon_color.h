@@ -663,11 +663,12 @@ int c_state_push(lk_ccanvas *c);
 int c_state_pop(lk_ccanvas *c);
 
 /* Transform: the affine matrix every subsequent VERTEX-defined draw maps its
- * vertices through — the canvas half of the wire's `transform`/
- * `transform_reset` pair (opcodes 67/68, ops/ops.json). Canvas STATE, exactly
- * like the pen and the blend mode: it survives any number of draws, it neither
- * writes a pixel nor counts in `gfx_ops`, c_init starts it at
- * lk_xform_identity (gyrfalcon.h), and it is part of what c_state_push saves.
+ * vertices through, and wire v8's text maps its Q16 glyph POINTS through —
+ * the canvas half of the wire's `transform`/`transform_reset` pair (opcodes
+ * 67/68, ops/ops.json). Canvas STATE, exactly like the pen and the blend mode:
+ * it survives any number of draws, it neither writes a pixel nor counts in
+ * `gfx_ops`, c_init starts it at lk_xform_identity (gyrfalcon.h), and it is
+ * part of what c_state_push saves.
  *
  * WHICH PRIMITIVES TAKE IT, because this is the part a sketch author needs
  * before writing a frame they cannot debug:
@@ -680,13 +681,22 @@ int c_state_pop(lk_ccanvas *c);
  *   a translation moves the centre and leaves the radius and the BAM16 angles
  *   exactly invariant.
  *
+ *   `text` TAKEs an identity, a pure translation or an orientation-preserving
+ *   similarity (lk_xform_is_similarity): the aligned anchor and every glyph
+ *   origin move as Q16 points (lk_xform_map_q16), the matrix angle composes
+ *   with run.angle_bam16, and the recovered uniform scale multiplies em and
+ *   the band/shadow distances. A shear, mirror, non-uniform scale or singular
+ *   matrix is named-refused — Sepia has one angle and one em, so those maps
+ *   are not exactly representable. An identity run is byte-identical to no
+ *   transform; push/pop restores the pre-scope matrix.
+ *
  *   REFUSED BY NAME under a non-identity matrix (the shape is defined by an
  *   axis-aligned EXTENT, and a rotation turns a span into a shear that needs
  *   inverse mapping — a different rasteriser): `fill_rect`, `round_rect`,
- *   `circle`, `ellipse`, `text`, `blit`, `cd_disc`, and `ring`/`arc` once the
- *   map has a scale or a rotation (the radius is an extent: a non-uniform one
- *   makes an ellipse, and a rotation would have to move the absolute angles).
- *   The refusal is counted and named per emission in the frame result — never
+ *   `circle`, `ellipse`, `blit`, `cd_disc`, and `ring`/`arc` once the map has a
+ *   scale or a rotation (the radius is an extent: a non-uniform one makes an
+ *   ellipse, and a rotation would have to move the absolute angles). The
+ *   refusal is counted and named per emission in the frame result — never
  *   drawn untransformed, and never drawn as a default shape.
  *
  * A SINGULAR matrix (determinant 0, lk_xform_is_singular) is legal state; while
@@ -1204,9 +1214,11 @@ void c_cd_perturb_set(int on);
 void c_text(lk_ccanvas *c, int x, int y, lk_font_id f, const char *s,
             lk_rgba fg, lk_rgba bg, int opaque);
 
-/* Wire v7 text: the ONE MSDF run verb. `em_q8` is Sepia's Q8 size authority
+/* Wire v8 text: the ONE MSDF run verb. `em_q8` is Sepia's Q8 size authority
  * (not a fixed size), `angle_bam16` rotates in y-down BAM16 about the aligned
- * anchor (x, y), and `align` is 0 left / 1 centre / 2 right. `band_on`
+ * anchor (x, y), and `align` is 0 left / 1 centre / 2 right — HORIZONTAL only;
+ * VERTICAL CENTRING IS CALLER-SIDE. A canvas similarity composes its angle and
+ * scale into this run as described above. `band_on`
  * independently enables the glyph-stroke pass in `band`; with the face bit
  * off and band_on set, only the band draws. One bounded coverage code per
  * glyph cell (0 none, 1 face, 2 band; stroke wins) reaches one c_plot per

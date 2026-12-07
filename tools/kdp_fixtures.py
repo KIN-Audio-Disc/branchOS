@@ -108,10 +108,16 @@ def dump_to_json(dump_text: str, scenario: str, frame_bytes: bytes) -> dict:
 
 def build_builder() -> None:
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    engines = ROOT / "third_party" / "kin-engines" / "gyrfalcon"
     sources = [
         ROOT / "tools" / "kdp_fixture_builder.c",
         ROOT / "src" / "kdp_encoder.c",
         ROOT / "src" / "kdp_transport.c",
+        # The encoder is a thin caller of the pinned generated emitters. Link
+        # the same two TUs the host CMake `kdp_generated_wire` object links,
+        # or the corpus would be built from a different wire implementation.
+        engines / "src" / "ops_wire.c",
+        engines / "ops" / "generated" / "ops_emit.c",
     ]
     cmd = [
         "cc",
@@ -121,6 +127,8 @@ def build_builder() -> None:
         "-Wpedantic",
         "-Werror",
         "-Isrc",
+        f"-I{engines / 'include'}",
+        f"-I{engines / 'ops' / 'generated'}",
         "-o",
         str(BUILDER),
         *map(str, sources),

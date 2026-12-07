@@ -117,9 +117,52 @@ int lk_xform_is_singular(const lk_xform *m);
  * one rounding, saturated to [-32768, 32767] (see above). `m` NULL maps
  * nothing and returns the coordinate unchanged. Pure and deterministic; the
  * arguments are ints so a caller cannot hand the mapping a coordinate its
- * arithmetic cannot bound. */
+ * arithmetic cannot bound. NEVER call this on a glyph box: it rounds a
+ * Q16 subpixel origin to an int16 vertex and throws away the fraction the
+ * MSDF sampler needs. Text uses lk_xform_map_q16 below. */
 int lk_xform_map_x(const lk_xform *m, int x, int y);
 int lk_xform_map_y(const lk_xform *m, int x, int y);
+
+/* ---- The similarity sub-domain (wire v8 `text`) -------------------------
+ *
+ * Sepia has ONE BAM16 angle and ONE Q8 em per run, so a text draw can carry
+ * an identity, a pure translation, or an orientation-preserving similarity
+ * (rotation + UNIFORM POSITIVE scale: a == d, b == -c, non-singular) exactly.
+ * Shear, mirror, non-uniform scale and singular maps are not representable:
+ * they are named refusals, never approximations. `lk_xform_similarity` names
+ * the reason so a producer learns WHICH assumption failed; NULL is a separate
+ * reason rather than being mistaken for the identity.
+ *
+ * The three recovery helpers are pure and deterministic. `angle_bam16`
+ * searches the committed 256-entry Q1.15 sine table (gfx_bam_sin_q15) for the
+ * nearest table direction to (a, b), taking the first on a tie; it returns a
+ * multiple of 256 BAM16, the resolution that table actually has. `scale_q16`
+ * is the integer square root of a^2 + b^2, so the scale is exact at 90-degree
+ * entries and within one Q16 LSB elsewhere. Both assume `lk_xform_similarity`
+ * answered OK; for NULL or a non-similarity they answer 0 (an unusable angle
+ * and scale), which is never mistaken for identity's ONE.
+ *
+ * `lk_xform_map_q16` moves a Q16 point through the FULL affine (linear part
+ * plus e/f), keeping the subpixel fraction. Both outputs are computed from the
+ * ORIGINAL inputs before either is written; each uses ONE arithmetic right
+ * shift by 16 after its own dot product, never lk_xform_map_*'s int16 round
+ * and saturate. NULL maps to the input unchanged. This is the only coordinate
+ * mapper a glyph anchor or glyph origin may use. */
+typedef enum {
+  LK_XFORM_SIMILARITY_OK = 0,
+  LK_XFORM_SIMILARITY_SINGULAR,
+  LK_XFORM_SIMILARITY_MIRROR,
+  LK_XFORM_SIMILARITY_SHEAR,
+  LK_XFORM_SIMILARITY_NON_UNIFORM,
+  LK_XFORM_SIMILARITY_NULL
+} lk_xform_similarity_kind;
+
+lk_xform_similarity_kind lk_xform_similarity(const lk_xform *m);
+int lk_xform_is_similarity(const lk_xform *m);
+uint16_t lk_xform_angle_bam16(const lk_xform *m);
+uint32_t lk_xform_scale_q16(const lk_xform *m);
+void lk_xform_map_q16(const lk_xform *m, int64_t x_q16, int64_t y_q16,
+                      int64_t *out_x_q16, int64_t *out_y_q16);
 
 /* Per-frame cost record (`dirty_lines` + `panel_bytes` are the flush cost on
  * the line-only parallel bus, `gfx_ops` counts public draw calls,

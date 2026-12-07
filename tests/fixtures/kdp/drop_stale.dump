@@ -1,11 +1,12 @@
 # drop_stale (completed frame)
-# frame_bytes=25
+# frame_bytes=43
 # flags=0x01
     01 CLEAR colour=0
     e7 EXT opcode=231 length=4 data=deadbeef
-    02 RECT x=20 y=20 w=60 h=60 colour=63488
+    0c STYLE mask=1 fill_r=255 fill_g=0 fill_b=0 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=20 y=20 w=60 h=60 radius=0
     f2 EXT opcode=242 length=0 data=
     00 END_FRAME
-# stream seq=1 chunks=2 complete=0
+# stream seq=1 chunks=4 complete=0
 # stream seq=2 chunks=1 complete=1
 # drop_stale: A0 (seq 1, partial) arrives, B0 (seq 2) discards it, B's last chunk (seq 2) completes, trailing A1 (seq 1) is stale

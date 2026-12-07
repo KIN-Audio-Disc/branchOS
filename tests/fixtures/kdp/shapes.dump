@@ -1,12 +1,17 @@
 # shapes
-# frame_bytes=60
+# frame_bytes=149
 # flags=0x00
     01 CLEAR colour=0
+    0c STYLE mask=1 fill_r=0 fill_g=0 fill_b=0 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
     40 CLIP x=4 y=4 w=232 h=232
-    02 RECT x=10 y=10 w=80 h=40 colour=64000
-    03 RECT_ROUND x=100 y=10 w=80 h=40 colour=1352 radius=8
-    04 CIRCLE cx=60 cy=140 r=36 colour=799
-    05 LINE x0=0 y0=0 x1=239 y1=239 width=3 colour=65535
+    0c STYLE mask=1 fill_r=255 fill_g=65 fill_b=0 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=10 y=10 w=80 h=40 radius=0
+    0c STYLE mask=1 fill_r=0 fill_g=170 fill_b=66 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    13 RECT x=100 y=10 w=80 h=40 radius=8
+    0c STYLE mask=1 fill_r=0 fill_g=97 fill_b=255 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    4d ELLIPSE cx=60 cy=140 rx=36 ry=36
+    0c STYLE mask=3 fill_r=0 fill_g=97 fill_b=255 fill_a=255 stroke_r=255 stroke_g=255 stroke_b=255 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=3 text_stroke_weight=0 cap=0 join=0 blend=1
+    10 LINE x0=0 y0=0 x1=239 y1=239
     41 CLIP_RESET
     00 END_FRAME
 # stream seq=1 chunks=1 complete=1

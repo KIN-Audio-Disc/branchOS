@@ -144,7 +144,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   ids 16..20 (`nav_seq` 0 = no hit, `nav_radius` 0 = no pointer geometry), which
   AS reads through `stateRead`; AS classifies the zone from that radius and the
   generated page-layer boundaries, then resolves page targets through the one
-  shipped door `lk_wasm_screen_req` (ABI 458829, version 7, 77 doors: 72 core imports + 5 host helpers).
+  shipped door `lk_wasm_screen_req` (ABI 524367, version 8, 79 doors: 74 core imports + 5 host helpers).
 - **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
@@ -159,7 +159,8 @@ in screen space (see `docs/INTERACTION.md` §2).
   routes, `pop` requests the declared root id from AS (the native fallback
   pops one stack entry), and `@name` calls code — all declared on the same `RING` row.
 - **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `lk_nav_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
-- **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME calls it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
+- **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME calls it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
+- **Ring labels are transformed, not hand-trigged (KDP v8).** Each sector scopes one `push()`, translates to its ring-edge anchor using the engine's committed BAM16 unit vector, rotates by the sector's BAM16 direction, draws the label at local `(0, -labelSize/2)` — vertical centring is caller-side — and `pop()`s. The run angle is the quarter-turn that cancels the matrix rotation, so the composed angle the executor reads remains the sector's clock angle. `labelRadius` and `labelSize` stay the owner's controls in `RingStyle`; the private band weight and blue/white inks are unchanged. The matrix lives in the same AS scope as the style, so the medallion and the arcs are untouched.
 - **Device-backed actions.** `as/device.ts` wraps the core's own verbs:
   `togglePlay` writes `lk_wasm_event`, `like` toggles the USER IMAGE LIKED bit
   for the named record, and `seek` writes the core seek field. SETTINGS binds

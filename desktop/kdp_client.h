@@ -27,7 +27,7 @@
  *   4. live frames are only presented once a checkpoint has been rendered
  *      (on connect the device sends one immediately).
  *
- * Render state (clip, v7 STYLE ink/blend, TEXT_SHADOW, transform) resets at
+ * Render state (clip, v8 STYLE ink/blend, TEXT_SHADOW, transform) resets at
  * every frame start — required so a checkpoint, which concatenates several
  * frames' ops, replays each frame exactly as it rendered live. Geometry ops
  * carry no colour: fill ink is style.fill, text band ink is style.text and
@@ -216,7 +216,7 @@ typedef struct {
     kdp_decode_result_t last_decode;
 
     /* Render state, reset to defaults at every frame start. `style` is the
-     * v7 STYLE record; `shadow` is the 12-byte TEXT_SHADOW record. */
+     * v8 STYLE record; `shadow` is the 12-byte TEXT_SHADOW record. */
     int16_t clip_x;
     int16_t clip_y;
     uint16_t clip_w;

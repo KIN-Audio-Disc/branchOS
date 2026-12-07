@@ -136,16 +136,15 @@ const char *lk_wasm_bind_reason(int32_t status);
  * COUNT (imports + host helpers, tools/sketch-api.json) in its low half, so a
  * door added or removed moves the number by arithmetic rather than by memory.
  * A guest answers the same number from as/entry.ts abi(); lk_wasm_abi() is the
- * core's half. Version 7 marks the v7 text/shadow wire and the two shadow
- * façade doors: the count is derived from tools/sketch-api.json, never typed
- * by hand here.
+ * core's half. Version 8 marks the v8 transform wire and its two doors: the
+ * count is derived from tools/sketch-api.json, never typed by hand here.
  *
  * NOT LK_WASM_EXPORT and not in LEAFOS_WASM_EXPORTS: the module's published
  * surface is frozen, and this is the seam a caller-core build links against,
  * like lk_wasm_attach. The number is pinned in tests/test_core.c beside
  * sizeof(lk_core): a layout or door-table change bumps it in the same commit
  * or that row is red. */
-#define LK_WASM_ABI 458829
+#define LK_WASM_ABI 524367
 
 /* The handshake number. No state and no core, so it answers before a bind and
  * after a detach — which is when a host has to decide whether to bind. */
@@ -308,6 +307,11 @@ LK_WASM_EXPORT int32_t lk_wasm_tint(int32_t r, int32_t g, int32_t b,
  * affects ring/arc only. A refusal is GFX_OP_BAD_ARG, never a pixel. */
 LK_WASM_EXPORT int32_t lk_wasm_push(void);
 LK_WASM_EXPORT int32_t lk_wasm_pop(void);
+/* The v8 transform state pair. The blob door reads EXACTLY 36 bytes (nine
+ * Q16 words, row-major, third row {0,0,ONE}) from the bridge's own scratch;
+ * the scalar door clears it. No float and no allocation in the core. */
+LK_WASM_EXPORT int32_t lk_wasm_transform(uint32_t ptr, int32_t len);
+LK_WASM_EXPORT int32_t lk_wasm_transform_reset(void);
 
 /* Pen verbs. The byte-exact RGBA verbs carry their ink; line/point/outline
  * use the wire's own exact-ink ops, not a lossy RGB565 mirror. */

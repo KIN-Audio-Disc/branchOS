@@ -31,29 +31,29 @@ static int failures = 0;
     }                                                                         \
   } while (0)
 
-/* Committed v7 core/scene byte streams. Wire v7 header byte 7; `rect` moved
+/* Committed v8 core/scene byte streams. Wire v8 header byte 8; `rect` moved
  * to 0x13 with a 9-byte payload (the zero u32 reserved word is gone) and text
  * carries Q8 size, BAM16 angle and the pinned 12-byte shadow record. The CRC
  * covers only the payload in a flag-clear frame; flagged vectors additionally
- * authenticate the header. Older frames are refused by BAD_VERSION. */
+ * authenticate the header. v7 and older frames are refused by BAD_VERSION. */
 static const char k_core_hex[] =
-    "07 03 00 01 00 00 01 41 08 0c 01 ff 00 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 0a 00 14 00 1e 00 28 00 00 0c 01 00 ff 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 4d 78 00 78 00 28 00 28 00 0c 01 ff 00 ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 11 3c 00 3c 00 b4 00 3c 00 78 00 aa 00 0c 01 00 ff ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 96 00 14 00 3c 00 28 00 0c 0c 03 00 ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 10 0a 00 0a 00 c8 00 64 00 0c 03 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 d0 14 00 c8 00 00 00 08 00 00 00 07 00 00 00 00 00 4b 49 4e 20 6f 70 73 0c 01 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 40 00 00 00 00 78 00 78 00 0c 01 42 41 42 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 00 00 00 00 f0 00 f0 00 00 41 0c 01 ff ff 00 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 c8 00 c8 00 14 00 14 00 00 00 1e fb";
+    "08 03 00 01 00 00 01 41 08 0c 01 ff 00 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 0a 00 14 00 1e 00 28 00 00 0c 01 00 ff 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 4d 78 00 78 00 28 00 28 00 0c 01 ff 00 ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 11 3c 00 3c 00 b4 00 3c 00 78 00 aa 00 0c 01 00 ff ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 96 00 14 00 3c 00 28 00 0c 0c 03 00 ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 10 0a 00 0a 00 c8 00 64 00 0c 03 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 d0 14 00 c8 00 00 00 08 00 00 00 07 00 00 00 00 00 4b 49 4e 20 6f 70 73 0c 01 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 40 00 00 00 00 78 00 78 00 0c 01 42 41 42 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 00 00 00 00 f0 00 f0 00 00 41 0c 01 ff ff 00 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 c8 00 c8 00 14 00 14 00 00 00 1e fb";
 
 static const char k_scene_hex[] =
-    "07 03 00 01 00 00 01 41 08 0c 01 ff 00 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 0a 00 14 00 1e 00 28 00 00 0c 01 00 ff 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 4d 78 00 78 00 28 00 28 00 0c 01 ff 00 ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 11 3c 00 3c 00 b4 00 3c 00 78 00 aa 00 0c 01 00 ff ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 96 00 14 00 3c 00 28 00 0c 0c 03 00 ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 10 0a 00 0a 00 c8 00 64 00 0c 03 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 d0 14 00 c8 00 00 00 08 00 00 00 07 00 00 00 00 00 4b 49 4e 20 6f 70 73 12 78 00 78 00 3c 00 00 20 00 10 80 01 07 0c 01 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 40 00 00 00 00 78 00 78 00 0c 01 42 41 42 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 00 00 00 00 f0 00 f0 00 00 41 0c 01 ff ff 00 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 c8 00 c8 00 14 00 14 00 00 00 f1 b5";
+    "08 03 00 01 00 00 01 41 08 0c 01 ff 00 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 0a 00 14 00 1e 00 28 00 00 0c 01 00 ff 00 ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 4d 78 00 78 00 28 00 28 00 0c 01 ff 00 ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 11 3c 00 3c 00 b4 00 3c 00 78 00 aa 00 0c 01 00 ff ff ff 00 00 00 ff 00 00 00 ff 00 00 00 00 01 13 96 00 14 00 3c 00 28 00 0c 0c 03 00 ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 10 0a 00 0a 00 c8 00 64 00 0c 03 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 d0 14 00 c8 00 00 00 08 00 00 00 07 00 00 00 00 00 4b 49 4e 20 6f 70 73 12 78 00 78 00 3c 00 00 20 00 10 80 01 07 0c 01 ff ff ff ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 40 00 00 00 00 78 00 78 00 0c 01 42 41 42 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 00 00 00 00 f0 00 f0 00 00 41 0c 01 ff ff 00 ff 00 00 ff ff 00 00 00 ff 01 00 00 00 01 13 c8 00 c8 00 14 00 14 00 00 00 f1 b5";
 
 /* Known-answer flagged frames. The length byte after 0xC7 is the generated
  * GFX_OP_POINT_EXT_LENGTH (8); the CRC covers it. A flagged frame's CRC
  * also covers the 6-byte header (KDP_CRC_OFFSET): the flag picks the walk, so
  * leaving it outside would let one flipped bit re-parse a CRC-valid frame. */
 static const char k_flagged_ext_hex[] =
-    "07 07 00 01 01 00 01 41 08 d2 04 0a 00 14 00 00 0d 55";
+    "08 07 00 01 01 00 01 41 08 d2 04 0a 00 14 00 00 df 0a";
 static const char k_unknown_skip_hex[] =
-    "07 08 00 01 01 00 d2 04 0a 00 14 00 fe 03 de ad be 01 1e 00 00 31 5b";
+    "08 08 00 01 01 00 d2 04 0a 00 14 00 fe 03 de ad be 01 1e 00 00 91 6e";
 static const char k_bad_length_hex[] =
-    "07 09 00 01 01 00 01 41 08 d2 03 0a 00 14 00 00 d5 d2";
+    "08 09 00 01 01 00 01 41 08 d2 03 0a 00 14 00 00 07 8d";
 static const char k_unvalidatable_hex[] =
-    "07 0a 00 01 01 00 d3 01 00 00 a1 d8";
+    "08 0a 00 01 01 00 d3 01 00 00 f5 40";
 
 static size_t parse_hex(const char *text, uint8_t *out, size_t cap) {
   size_t n = 0U;
@@ -294,46 +294,46 @@ static void test_refusals(void) {
                        KDP_FRAME_BAD_VERSION, "KDP_FRAME_BAD_VERSION",
                        "KDP_FRAME_BAD_VERSION");
   expect_named_refusal("a flag bit outside bit 0 is refused",
-                       "07 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "08 07 00 01 02 00 00 00 00", KDP_FRAME_BAD_FLAGS,
                        "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
   expect_named_refusal("a nonzero reserved byte is refused",
-                       "07 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
+                       "08 07 00 01 00 01 00 00 00", KDP_FRAME_BAD_FLAGS,
                        "KDP_FRAME_BAD_FLAGS", "KDP_FRAME_BAD_FLAGS");
   expect_named_refusal("a frame declaring a chunk split is refused",
-                       "07 07 00 02 00 00 00 00 00",
+                       "08 07 00 02 00 00 00 00 00",
                        KDP_FRAME_CHUNKED_UNSUPPORTED,
                        "KDP_FRAME_CHUNKED_UNSUPPORTED",
                        "KDP_FRAME_CHUNKED_UNSUPPORTED");
   expect_named_refusal("a nonzero chunk index is refused",
-                       "07 07 01 02 00 00 00 00 00",
+                       "08 07 01 02 00 00 00 00 00",
                        KDP_FRAME_CHUNKED_UNSUPPORTED,
                        "KDP_FRAME_CHUNKED_UNSUPPORTED",
                        "KDP_FRAME_CHUNKED_UNSUPPORTED");
   expect_named_refusal("bytes after END_FRAME are refused",
-                       "07 07 00 01 00 00 00 00 00 41",
+                       "08 07 00 01 00 00 00 00 00 41",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_END_FRAME_NOT_LAST");
   /* 0xFE is an unallocated extension, NOT one of v5's seven reserved retired
    * ids (which have their own named status in retired-opcode-refusal). */
   expect_named_refusal(
       "a flagged extension with no length byte is refused",
-      "07 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,
+      "08 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,
       "KDP_FRAME_MALFORMED", "KDP_EXT_MISSING_LENGTH");
   expect_named_refusal("an unknown extension longer than the frame is refused",
-                       "07 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
+                       "08 07 00 01 01 00 fe 05 aa bb", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_EXT_TRUNCATED");
   expect_named_refusal("an unallocated core opcode is refused",
-                       "07 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
+                       "08 07 00 01 00 00 20 00 00", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_UNKNOWN_CORE_OPCODE");
   expect_named_refusal("a payload that runs past the frame is refused",
                        /* gradient_linear 0x09 is the surviving core op with text's old 7-byte
        * fixed payload, so the same truncated tail still proves the walk refuses
        * a payload that runs past the frame instead of reading the CRC as ink. */
-      "07 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
+      "08 07 00 01 00 00 09 0a 00 14 00 01 02 34 12 a0 31",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_TRUNCATED_PAYLOAD");
   expect_named_refusal("a frame without END_FRAME is refused",
-                       "07 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
+                       "08 07 00 01 00 00 01 41 08", KDP_FRAME_MALFORMED,
                        "KDP_FRAME_MALFORMED", "KDP_MISSING_END_FRAME");
 }
 

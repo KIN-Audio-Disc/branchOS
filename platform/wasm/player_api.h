@@ -3,7 +3,7 @@
  * Provenance: everything outside the LOCAL ADDITIONS markers is the pinned
  * kin-engines guest ABI header kdp/ops/generated/ops_abi.h,
  * copied verbatim from third_party/kin-engines/ at commit
- * 9be3ae05595a35e4c7f7603406c704cf3ac2573d (third_party/PINS.json).
+ * a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c (third_party/PINS.json).
  *
  * The hand-written block inside the markers comes from
  * platform/wasm/player_api.local.inc: this template's additions to the

@@ -47,7 +47,9 @@ const HOME_RING_STYLE: RingStyle = {
     centerY: 120,
     innerRadius: 104,
     outerRadius: 116,
-    weight: 3,
+    labelRadius: 90,
+    labelSize: 24,
+    weight: 8,
     inkSlot: TOKEN_TEXT,
 };
 
@@ -92,7 +94,7 @@ export class HomePage implements SketchPage {
         g.textStroke(g.color(0, 0, 255, 255));
         g.textStrokeWeight(8);
         /* size is em in pixels; the façade scales it to true Q8. */
-        g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
+        //g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
         g.pop();
 
         /* A visible SMOOTH effect: the bound action retargets a Q16 tween

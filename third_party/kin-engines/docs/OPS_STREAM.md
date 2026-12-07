@@ -1,12 +1,13 @@
-## Wire v7 — native semantics (2026-12-06)
+## Wire v8 — native semantics (2026-12-06)
 
-`kdp/ops/ops.json` declares `wire.version = 7`; header byte 7 and both dialect
-walks are unchanged. v6 and older frames are historical and refused by name
+`kdp/ops/ops.json` declares `wire.version = 8`; header byte 8 and both dialect
+walks are unchanged. v7 and older frames are historical and refused by name
 before an op is read. **33 retired rows** (two at `0x0D`: `rect_v6` and
 `fill_rect_v6`) are reserved forever and named-refused in both walks; no active
-row shadows a retired number.
+row shadows a retired number. v8 RE-MEANS opcode `0x43` (`transform`) for text:
+no opcode is added or renumbered and no payload layout changes.
 
-v7 moves active `rect` from retired `0x0D` to `0x13` with a **9-byte** payload
+v7 moved active `rect` from retired `0x0D` to `0x13` with a **9-byte** payload
 (`i16 x, i16 y, u16 w, u16 h, u8 radius`); the zero u32 reserved word is gone.
 `text` (0xD0) keeps ONE row with a **16-byte** fixed payload (`i16 x,y; u16
 angle_bam16; u16 em_q8; u8 font,align,n; i16 tracking_q8,word_q8; u8 flags`),
@@ -355,17 +356,22 @@ moving those vertices. The verb's own fill rule, clip, aperture, dirty
 bookkeeping and touched count are untouched, because the matrix changes WHICH
 pixels are inside and never how a pixel is written.
 
-A primitive defined by an axis-aligned EXTENT — `x,y,w,h`, a centre plus a
-radius, or a glyph box — has no vertices to move. Under a rotation its rows
-become sheared spans, which is inverse mapping and a different rasteriser.
-Until that exists an extent op is REFUSED — counted, named, no pixels — rather
-than drawn as if the matrix were not there. Two of them refuse something
-narrower than "non-identity": `ring` and `arc` TAKE a pure translation, because
-their centre is a vertex and their radius and BAM16 angles are invariant, and
-refuse a scale or a rotation. A non-uniform scale makes an ellipse this build
-has no verb for; a rotation would have to move the absolute angles, and
-recovering a rotated angle from a 16.16 matrix needs an inverse-trig walk the
-rasteriser does not have.
+A primitive defined by an axis-aligned EXTENT — `x,y,w,h` or a centre plus a
+radius — has no vertices to move. Under a rotation its rows become sheared
+spans, which is inverse mapping and a different rasteriser. Until that exists
+such an extent op is REFUSED — counted, named, no pixels — rather than drawn as
+if the matrix were not there. Two consumers refuse something narrower than
+"non-identity": `ring` and `arc` TAKE a pure translation, because their centre
+is a vertex and their radius and BAM16 angles are invariant, and refuse a scale
+or a rotation (a non-uniform scale makes an ellipse this build has no verb
+for). `text` is wire v8's one extent-shaped EXCEPTION: a glyph run has Q16
+anchor and origin POINTS, so identity, translation and orientation-preserving
+similarity maps are exact. The affine part moves those points, the matrix angle
+is recovered by nearest match in the committed 256-entry BAM sine table and
+composed into `run.angle_bam16`, and the uniform scale (integer square root)
+multiplies em and the band/shadow distances. Shear, mirror, non-uniform and
+singular matrices are named refusals, because Sepia has one BAM16 angle and one
+Q8 em and cannot represent them. Vertical centring remains caller-side.
 
 | op | reason | what the reason means |
 |---|---|---|
@@ -373,7 +379,7 @@ rasteriser does not have.
 | `round_rect` | a non-identity transform is not applied to an extent | an extent plus a corner radius: neither is a vertex |
 | `circle` | a non-identity transform is not applied to an extent | centre and radius are invariant only under translation |
 | `ellipse` | a non-identity transform is not applied to an extent | a sheared ellipse is a different parametric walk |
-| `text` | a non-identity transform is not applied to a glyph box | the box is an extent; glyph cells are axis-aligned |
+| `text` | the transform matrix is a shear / a mirror / not a uniform scale / singular | v8: a similarity moves Q16 glyph points and composes the BAM16 angle; these four are not representable by one angle and one em |
 | `cd_disc` | a non-identity transform is not applied to an extent | the same centre-and-radius shape as `circle` |
 | `blit` | a non-identity transform is not applied to an extent | an image is w × h packed rows with no vertices |
 | `image` | a non-identity transform is not applied to an extent | the scaled image's box and source rows have no vertices |

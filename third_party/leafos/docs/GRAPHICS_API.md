@@ -33,7 +33,7 @@ table) is the walk that reads it — there is no side block to mirror. The
 `as/world.ts` exports the named slots a page should use instead of a literal index: `TOKEN_TEXT` (fg), `TOKEN_BASE` (bg), `TOKEN_SELECTION` (accent), and `LAYER_GFX`, `LAYER_TEXT`, `LAYER_MENU`, `LAYER_IND` in registry order. `world.ink(TOKEN_SELECTION)` and `world.layer(LAYER_MENU)` are the forms pages use; each constant carries the JSDoc shown on hover. The compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
-there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 458829 (version 7 in the high half, 77 doors in the low half: 72 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 524367 (version 8 in the high half, 79 doors in the low half: 74 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
@@ -130,7 +130,9 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `sprite(...)` | committed RGB444 LOD, its own box | retired 0xC9 is reserved; use `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `resourceEvict(res)` | drop a caller-store id before restreaming it | `res_evict` (0x83) | `gfx_res_evict` |
-| `push()` / `pop()` | bounded style mirror, core restores state | `push` / `pop` (0x45/0x46) | state stack |
+| `translate(x_q16,y_q16)`, `rotate(bam16)`, `scale(scale_q8)`, `transform(a,b,c,d,e_q16,f_q16)`, `resetTransform()` | compose one Q16 row-major matrix in AS's reused 9-word scratch; one 36-byte blob door, then 0x43 state | `transform` (0x43), `transform_reset` (0x44) | `c_xform_set` / `c_xform_reset` |
+| `textLetters(utf8,x,y,styles)` | DECORATIVE per-scalar lettering: six-word stride em/face/band/weight/dx/dy, no kerning | one `text` (0xD0) per scalar, `from` + byte width (no copy) | `c_text_msdf` + MSDF atlas |
+| `push()` / `pop()` | bounded style AND matrix mirror, core restores both | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
 | `shadow(...)`, `gradient(...)` | style records | new ops required (§6) | new engine verbs |
 
@@ -233,6 +235,25 @@ buffer BEFORE `reserve()`, so a rejected run can never leave stale bytes under
 a valid CRC.
 The optional `from` argument hands over one field inside a packed buffer
 without allocating a subarray view.
+
+**`textLetters()` is decorative lettering, not typography.** Each UTF-8 scalar
+is an independent run with its own em, face RGBA, band RGBA, band weight and
+pixel offset; there is no kern pair, advance sharing, shaping or bidi. It is
+for deliberate per-character art. `g.text()` remains the typographic path: one
+run with the face's own advances and optional tracking/word spacing. The
+façade steps the UTF-8 leading byte and passes `from` plus the byte width to
+`textP5`, so no substring, `String.UTF8.encode`, closure or per-draw heap is
+created. It snapshots the style once, applies each letter's ink once, and
+restores the record after the last letter.
+
+**The v8 matrix is canvas state.** `Graphics` composes in call order in one
+reused nine-word Q16 scratch (row-major rows `[a,b,tx]` / `[c,d,ty]`; third row
+`[0,0,ONE]`), crosses it through the 36-byte `lk_wasm_transform` door, and
+resets it with the scalar door. `translate` takes Q16 pixels, `rotate` takes
+BAM16 and uses the pin's 256-entry sine table, and `scale` takes Q8 (256 =
+1:1). `push`/`pop` save and restore the matrix beside the 18 style fields, so
+the AS mirror and the executor's state stack move together; the frame seam also
+resets an active transform so one page cannot leak it into the next.
 
 The old migration rule required a page to move from `page.c` to AssemblyScript
 only when its op bytes and frame hash were byte-identical to the C page. The

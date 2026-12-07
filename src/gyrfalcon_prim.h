@@ -9,7 +9,7 @@
  * serialises 1:1 with the KDP state ops:
  *
  *   clip  -> KDP_OP_CLIP / CLIP_RESET   (i16 x, i16 y, u16 w, u16 h)
- *   blend -> KDP_OP_STYLE.blend         (u8 mode in the v7 state record)
+ *   blend -> KDP_OP_STYLE.blend         (u8 mode in the v8 state record)
  *   matrix-> KDP_OP_TRANSFORM / RESET    (9 x s32 LE, row-major)
  *
  * Draw ops carry their colour inline (docs/GYRFALCON.md principle 8). State

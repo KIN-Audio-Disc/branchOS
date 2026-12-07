@@ -666,13 +666,13 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.module, api.module);
 	assert.equal(pin.tag, 'v0.0.0-selftest');
 	assert.equal(pin.memory.fixed, true);
-	/* 24 legacy doors (screen_req, push and pop included) + the two time doors
-	 * and the control door the PLAYING page now calls. The second module is a
-	 * named, deliberate exception to the freestanding core's door table, never
-	 * a silent host shim. */
-	assert.equal(pin.imports.length, 27, `the guest imports ${pin.imports.length} doors, not the shipped 27`);
+	/* 26 legacy doors (screen_req, push/pop and the v8 transform pair included)
+	 * + the two time doors and the control door the PLAYING page now calls. The
+	 * second module is a named, deliberate exception to the freestanding core's
+	 * door table, never a silent host shim. */
+	assert.equal(pin.imports.length, 29, `the guest imports ${pin.imports.length} doors, not the shipped 29`);
 	const leafosImports = pin.imports.filter((name) => name.startsWith(`${api.module}.`));
-	assert.equal(leafosImports.length, 24, `the legacy leafos surface moved to ${leafosImports.length} doors`);
+	assert.equal(leafosImports.length, 26, `the legacy leafos surface moved to ${leafosImports.length} doors`);
 	assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')).sort(),
 		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
 			'albatross.alb_as_toggle'],

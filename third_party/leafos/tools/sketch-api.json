@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 458829,
+  "abi": 524367,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -518,6 +518,42 @@
       "export": "lk_wasm_pop",
       "c": "lk_sketch_pop",
       "as": "pop",
+      "kind": "scalar",
+      "externParams": [],
+      "publicParams": [],
+      "call": "",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
+      "export": "lk_wasm_transform",
+      "c": "lk_sketch_transform",
+      "as": "transformMatrix",
+      "kind": "blob",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "matrix",
+          "StaticArray<i32>"
+        ]
+      ],
+      "call": "<i32>changetype<usize>(matrix), 36",
+      "result": "i32",
+      "cArity": 2
+    },
+    {
+      "export": "lk_wasm_transform_reset",
+      "c": "lk_sketch_transform_reset",
+      "as": "transformReset",
       "kind": "scalar",
       "externParams": [],
       "publicParams": [],

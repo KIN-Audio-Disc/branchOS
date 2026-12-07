@@ -36,7 +36,7 @@ static uint32_t rd_u32(const uint8_t *p) {
  * src/kdp_protocol.h: poly 0x1021, init 0xFFFF, no input or output reflection,
  * no final XOR. Check value for "123456789" is 0x29B1. This is the END_FRAME
  * integrity check of docs/KDP.md §3.2, and it is what
- * tests/vectors/kdp_v4_core.hex carries byte-for-byte.
+ * tests/vectors/kdp_v8_core.hex carries byte-for-byte.
  *
  * This function used to be CRC-16/ARC (reflected 0xA001, init 0x0000, check
  * 0xBB3D), which is a different wire: the device encoder on this template's
@@ -185,7 +185,7 @@ static void decode_op(const uint8_t *frame, size_t off, kdp_cmd_t *cmd) {
         cmd->colour = rd_u16(p + KDP_OP_CLEAR_COLOUR_OFF);
         break;
     case KDP_OP_STYLE:
-        /* The v7 ink authority. Every byte below is a generated offset: no
+        /* The v8 ink authority. Every byte below is a generated offset: no
          * colour is read from a geometry op. */
         cmd->style.mask = p[KDP_OP_STYLE_MASK_OFF];
         cmd->style.fill_r = p[KDP_OP_STYLE_FILL_R_OFF];

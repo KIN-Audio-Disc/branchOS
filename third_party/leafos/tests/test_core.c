@@ -1897,9 +1897,9 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 458829,
-        "the handshake is 0x7004d (version 7, 77 doors: 72 imports + 5 host "
-        "helpers) — the v7 text/shadow doors moved the table; a lk_core "
+  CHECK(lk_wasm_abi() == 524367,
+        "the handshake is 0x8004f (version 8, 79 doors: 74 imports + 5 host "
+        "helpers) — the v8 transform doors moved the table; a lk_core "
         "layout or door-table change bumps tools/sketch-api.json abi, "
         "LK_WASM_ABI and as/entry.ts ABI together");
 }

@@ -36,16 +36,40 @@ Run by `make test-python` (python3 -m unittest discover -s tests).
 
 import json
 import pathlib
+import re
 import struct
 import unittest
 
-FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "kdp"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "kdp"
 STREAMS = FIXTURES / "streams"
 
-# src/kdp_protocol_table.inc: KDP_WIRE_VERSION, KDP_WIRE_HEADER_BYTES,
-# KDP_FLAG_EXTENSIONS, KDP_CRC_OFFSET. Mirrored here because this is a wire
-# audit, not a consumer: if the pin moves, the fixture must move with it.
-KDP_VERSION = 4
+
+def generated_version():
+    """The wire version this repository actually compiles with.
+
+    Not a hand-typed 8: KDP_WIRE_VERSION is generated from the pinned
+    ops.json into src/kdp_protocol_table.inc, and src/kdp_protocol.h aliases
+    KDP_VERSION to it. This audit reads the same generated value, then
+    proves below that the pin still says the same thing.
+    """
+    table = (ROOT / "src" / "kdp_protocol_table.inc").read_text(encoding="utf-8")
+    match = re.search(r"^#define\s+KDP_WIRE_VERSION\s+(\d+)U\s*$", table, re.MULTILINE)
+    if match is None:
+        raise AssertionError("src/kdp_protocol_table.inc: no KDP_WIRE_VERSION macro")
+    return int(match.group(1))
+
+
+def pinned_version():
+    ops = json.loads(
+        (ROOT / "third_party" / "kin-engines" / "kdp" / "ops" / "ops.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    return ops["wire"]["version"]
+
+
+KDP_VERSION = generated_version()
 CHUNK_HEADER_SIZE = 6
 FLAG_EXTENSIONS = 0x01
 # src/kdp_protocol_table.inc: KDP_OP_END_FRAME, KDP_OP_FONT_FACE and its
@@ -145,6 +169,20 @@ def reassembled_frame(chunks):
     return header + b"".join(chunk[6] for chunk in chunks)
 
 
+class GeneratedWireTableTests(unittest.TestCase):
+    """The generated table is the authority the C decoder and client use."""
+
+    def test_generated_version_matches_the_pin(self):
+        self.assertEqual(
+            KDP_VERSION,
+            pinned_version(),
+            "src/kdp_protocol_table.inc is not derived from the pinned ops.json",
+        )
+
+    def test_generated_version_is_v8(self):
+        self.assertEqual(KDP_VERSION, 8, "the pinned wire is v8; a stale table is a red gate")
+
+
 class CorpusShapesTests(unittest.TestCase):
     def test_every_scenario_has_a_stream(self):
         names = {p.stem for p in STREAMS.glob("*.kdp")}
@@ -165,6 +203,8 @@ class CorpusShapesTests(unittest.TestCase):
 
     def test_chunk_index_and_count_describe_the_frame(self):
         for path in sorted(STREAMS.glob("*.kdp")):
+            oracle = json.loads((FIXTURES / f"{path.stem}.json").read_text(encoding="utf-8"))
+            complete = {frame["seq"]: frame["complete"] for frame in oracle["frames"]}
             for seq, chunks in group_by_frame(parse_stream(path)):
                 frames = [(index, count) for _v, _s, index, count, *_rest in chunks]
                 counts = {count for _index, count in frames}
@@ -177,11 +217,27 @@ class CorpusShapesTests(unittest.TestCase):
                     f"{path.name}: seq {seq} chunk indexes are not 0..n-1 in order",
                 )
                 last_index, count = frames[-1]
-                self.assertEqual(
-                    last_index + 1,
+                self.assertLess(
+                    last_index,
                     count,
-                    f"{path.name}: seq {seq} does not complete (chunk_index + 1 != chunk_count)",
+                    f"{path.name}: seq {seq} indexes past its declared chunk_count",
                 )
+                if complete[seq]:
+                    self.assertEqual(
+                        last_index + 1,
+                        count,
+                        f"{path.name}: seq {seq} does not complete "
+                        "(chunk_index + 1 != chunk_count)",
+                    )
+                else:
+                    # A partial frame is still a named case: its received chunks
+                    # must NOT look complete, or the drop_stale negative control
+                    # would stop testing rejection of a torn frame.
+                    self.assertNotEqual(
+                        last_index + 1,
+                        count,
+                        f"{path.name}: seq {seq} is a partial frame but looks complete",
+                    )
 
 
 class ChunkFlagDialectTests(unittest.TestCase):
@@ -280,7 +336,13 @@ class StoredCrcTests(unittest.TestCase):
 
     def test_every_stream_stores_the_crc_the_pin_computes(self):
         for path in sorted(STREAMS.glob("*.kdp")):
+            oracle = json.loads((FIXTURES / f"{path.stem}.json").read_text(encoding="utf-8"))
+            complete = {frame["seq"]: frame["complete"] for frame in oracle["frames"]}
             for seq, chunks in group_by_frame(parse_stream(path)):
+                if not complete[seq]:
+                    # drop_stale's torn seq-1 has no END_FRAME to CRC: the
+                    # corpus says it must never be rendered.
+                    continue
                 frame = reassembled_frame(chunks)
                 self.assertEqual(
                     frame[-3],
@@ -298,17 +360,18 @@ class StoredCrcTests(unittest.TestCase):
                 )
 
     def test_flagged_frame_crc_covers_the_header(self):
-        # Regression, measured: this frame stored 0xC6E0 - the payload-only CRC,
-        # which is what encoding the CRC before stamping the flags byte into the
-        # header produces - where a pin-conformant peer computes 0x004A over the
-        # header + payload and rejects the frame as KDP_FRAME_BAD_CRC.
+        # Regression, re-derived at v8: the historical v1 fixture stored 0xC6E0
+        # (the payload-only CRC, computed before the flags byte was stamped),
+        # where a pin-conformant peer computes over the header + payload and
+        # rejects the frame as KDP_FRAME_BAD_CRC. The v8 corpus stores 0x6000
+        # over header + ops; the payload-only value is a different 0x8271.
         chunks = parse_stream(STREAMS / "extension_skip.kdp")
         frame = reassembled_frame(chunks)
         self.assertEqual(crc_offset(chunks[0][4]), 0, "extension_skip must be flagged")
         stored = frame[-2] | (frame[-1] << 8)
         payload_only = crc16_ccitt_false(frame[CHUNK_HEADER_SIZE:-3])
-        self.assertEqual(stored, 0x004A, "extension_skip: stored END_FRAME CRC")
-        self.assertEqual(payload_only, 0xC6E0, "the retired payload-only value moved")
+        self.assertEqual(stored, 0x6000, "extension_skip: stored v8 END_FRAME CRC")
+        self.assertEqual(payload_only, 0x8271, "the retired payload-only value moved")
         self.assertNotEqual(
             stored,
             payload_only,
@@ -332,32 +395,56 @@ class StoredCrcTests(unittest.TestCase):
             )
 
 
-class TextRunSizeTests(unittest.TestCase):
-    """The wire carries the pin's one drawable ordinal, not a v2 pixel size."""
+class TextEmAuthorityTests(unittest.TestCase):
+    """v8 carries a true Q8 em; the retired size-bearing TEXT_RUN is refused."""
 
-    TEXT_RUN_OPCODE = 0xCC
-    DRAWABLE_SIZE = 1
+    TEXT_OPCODE = 0xD0
+    RETIRED_TEXT_RUN_OPCODE = 0xCC
+    DRAWABLE_EM_Q8 = 2048  # the encoder's fixed 8 px em, in Q8
+    MIN_EM_Q8 = 256  # the pin's one-pixel minimum (desktop/kdp_decoder.h)
 
-    def test_text_fallback_carries_the_drawable_ordinal(self):
+    def test_text_fallback_carries_the_true_q8_em(self):
         oracle = json.loads((FIXTURES / "text_fallback.json").read_text(encoding="utf-8"))
-        runs = [op for op in oracle["ops"] if op["opcode"] == self.TEXT_RUN_OPCODE]
-        self.assertEqual(len(runs), 1, "text_fallback must carry exactly one TEXT_RUN")
+        runs = [op for op in oracle["ops"] if op["opcode"] == self.TEXT_OPCODE]
+        self.assertEqual(len(runs), 1, "text_fallback must carry exactly one TEXT row")
+        fields = runs[0]["fields"]
         self.assertEqual(
-            runs[0]["fields"]["size"],
-            self.DRAWABLE_SIZE,
-            "TEXT_RUN size must be the pin's one drawable value; every other "
-            "ordinal is a counted, named skip on a v4 peer",
+            fields["em_q8"],
+            self.DRAWABLE_EM_Q8,
+            "TEXT must carry the true Q8 em, not a v2 size ordinal",
         )
+        self.assertGreaterEqual(
+            fields["em_q8"],
+            self.MIN_EM_Q8,
+            "a sub-pixel em is a named skip on a v8 peer",
+        )
+        # v8's transform composes the run's BAM16 angle; the corpus keeps it
+        # upright and untracked so the pin's own similarity rules are the only
+        # angle authority in the byte-level audit.
+        self.assertEqual(fields["angle_bam16"], 0, "corpus text must be upright")
+        self.assertEqual(fields["tracking_q8"], 0, "corpus text must not track")
+        self.assertEqual(fields["word_q8"], 0, "corpus text must not space words")
+        self.assertEqual(fields["flags"], 0, "corpus text must carry no flags")
 
     def test_no_fixture_carries_a_pixel_size(self):
         for path in sorted(FIXTURES.glob("*.json")):
             oracle = json.loads(path.read_text(encoding="utf-8"))
             for op in oracle.get("ops", []):
-                if op.get("opcode") == self.TEXT_RUN_OPCODE:
-                    self.assertEqual(
-                        op["fields"]["size"],
-                        self.DRAWABLE_SIZE,
-                        f"{path.name}: TEXT_RUN size {op['fields']['size']} is a v2 pixel size",
+                self.assertNotEqual(
+                    op.get("opcode"),
+                    self.RETIRED_TEXT_RUN_OPCODE,
+                    f"{path.name}: retired TEXT_RUN is reserved forever at v8",
+                )
+                self.assertNotIn(
+                    "size",
+                    op.get("fields", {}),
+                    f"{path.name}: a TEXT row has no v2 pixel-size field",
+                )
+                if op.get("opcode") == self.TEXT_OPCODE:
+                    self.assertGreaterEqual(
+                        op["fields"]["em_q8"],
+                        self.MIN_EM_Q8,
+                        f"{path.name}: TEXT em is below the pin's drawable minimum",
                     )
 
 

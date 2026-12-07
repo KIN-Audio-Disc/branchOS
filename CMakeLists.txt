@@ -302,7 +302,7 @@ if(_ap510_linker_offset EQUAL -1)
 endif()
 string(REPLACE "${_ap510_linker_match}" "${_ap510_linker_replacement}"
     _ap510_linker_contents "${_ap510_linker_contents}")
-# The v7 leafOS bridge carries two 8 KiB capture/scratch arenas in .bss. TCM
+# The v8 leafOS bridge carries two 8 KiB capture/scratch arenas in .bss. TCM
 # is fixed at 0x20000000..0x2003C000; move that ONE archive's bss into the
 # existing zero-initialised SHARED_SRAM .sram_bss window, leaving every other
 # object in TCM. startup_gcc.c zeroes _ssram_bss.._esram_bss, so this is the

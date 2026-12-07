@@ -4,7 +4,9 @@
 // `docs/kin-engines-op-surface.json` is a claim about ONE commit: the gitlink
 // at third_party/kin-engines. Its values are not quoted from another checkout,
 // another branch tip or an earlier release — they are read from the submodule
-// tree this repo actually builds, and the sha comes from the gitlink itself.
+// tree this repo actually builds, and the sha comes from the gitlink in the
+// INDEX (the pending pin before integration commits it; HEAD still names the
+// previous pin until then).
 //
 //   node scripts/gen-op-surface.mjs --write          # regenerate the record
 //   node scripts/gen-op-surface.mjs --check          # compare in memory; name the first drift
@@ -15,15 +17,17 @@
 // cannot quietly rewrite the record's meaning. Everything machine-checkable is
 // derived from:
 //
-//   git rev-parse HEAD:third_party/kin-engines
+//   git ls-files --stage -- third_party/kin-engines
 //   gyrfalcon/include/gyrfalcon_version.h   (version string + its three numbers)
 //   gyrfalcon/ops/ops.json                  (wire version, ops, opcodes)
 //   gyrfalcon/ops/generated/ops_wire.h      (generated wire version + opcodes)
 //
 // No skip path: a missing pinned file, a short sha, a submodule checked out at
-// another commit, a self-contradictory header or a generated header that
-// disagrees with the table is an error naming the file and the command that
-// puts the pin back. No dependency outside node stdlib.
+// another commit than the staged gitlink, a self-contradictory header or a
+// generated header that disagrees with the table is an error naming the file
+// and the command that puts the pin back. HEAD is not the authority until the
+// pin is committed; the staged gitlink and the checked-out tree must agree now.
+// No dependency outside node stdlib.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -43,13 +47,13 @@ const MIN_PLAUSIBLE_OPS = 30;
 
 // Prose stays exactly as the record states it. Rather than read it back from
 // the JSON (which would make a hand-edited note canonical), it lives here.
-const NOTE = "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 7 and flag bit 0 selects the extension walk.";
-const PIN_SOURCE = "the gitlink at third_party/kin-engines in this repo's HEAD (git rev-parse HEAD:third_party/kin-engines); no line inside the pinned tree names its own commit";
+const NOTE = "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree — so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. The gitlink is read from the INDEX, so a pin staged but not yet committed is checkable; HEAD names the previous pin until integration. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 8 and flag bit 0 selects the extension walk.";
+const PIN_SOURCE = "the gitlink for third_party/kin-engines in this repo's index (git ls-files --stage -- third_party/kin-engines); it is the pending pin until it is committed, and no line inside the pinned tree names its own commit";
 const WHY = {
 	gyrfalconVersion: "GYRFALCON_VERSION_STRING in the pinned header; CMakeLists.txt reads the three numbers beside it, so a mismatch between them and the string is itself a defect the check names.",
-	opTableVersion: 'KDP v0.0.1 moves the table authority to kdp/ops/ops.json; gyrfalcon/ops/ops.json is the gated byte-identical mirror this record reads. Its "wire"."version" is 7 and flag bit 0 selects the extension walk; ops/generated/ops_wire.h GFX_WIRE_VERSION is what the generator emitted, and the check requires the header to agree with the table as well as with this record.',
+	opTableVersion: 'KDP v0.0.1 moves the table authority to kdp/ops/ops.json; gyrfalcon/ops/ops.json is the gated byte-identical mirror this record reads. Its "wire"."version" is 8 and flag bit 0 selects the extension walk; ops/generated/ops_wire.h GFX_WIRE_VERSION is what the generator emitted, and the check requires the header to agree with the table as well as with this record.',
 	opCount: 'entries in ops.json "ops" — the whole table, which is what generates the sketch imports, the wire codec and the doc tables.',
-	wireOpCount: 'of those entries, the ones carrying an opcode: the KDP v7 opcode space. The difference is log_i32, which is a wasm import with no wire op (ops.json gives it "wire": null), and the check asserts that difference instead of assuming it.',
+	wireOpCount: 'of those entries, the ones carrying an opcode: the KDP v8 opcode space. The difference is log_i32, which is a wasm import with no wire op (ops.json gives it "wire": null), and the check asserts that difference instead of assuming it.',
 };
 
 const fail = (field, why) => {
@@ -128,8 +132,9 @@ export function firstDiff(committed, derived, prefix = '') {
 }
 
 export function derive(root = DEFAULT_ROOT) {
-	const sha = git(['rev-parse', 'HEAD:third_party/kin-engines'], root);
-	if (!SHA.test(sha)) fail('pin.sha', `git rev-parse HEAD:third_party/kin-engines returned ${JSON.stringify(sha)}, not a full 40-hex sha`);
+	const staged = git(['ls-files', '--stage', '--', 'third_party/kin-engines'], root);
+	const sha = /^160000\s+([0-9a-f]{40})\s+0\s/.exec(staged)?.[1] ?? '';
+	if (!SHA.test(sha)) fail('pin.sha', `git ls-files --stage -- third_party/kin-engines returned ${JSON.stringify(staged)}, not a staged 160000 gitlink`);
 	const checkedOut = git(['rev-parse', 'HEAD'], path.join(root, 'third_party', 'kin-engines'));
 	if (checkedOut !== sha) {
 		fail('pin.sha', `the gitlink is ${sha} but third_party/kin-engines is checked out at ${checkedOut}. Fix: git submodule update third_party/kin-engines (in ${root})`);

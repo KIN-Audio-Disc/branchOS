@@ -110,27 +110,28 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="7e80676fcbda8cab5f06300a5b24284eadcce08c",
-        tag="v0.35.2",
+        commit="af21121f940a40f775392cfab16e484949de313a",
+        tag="v0.36.0",
         vendored="third_party/leafos",
         tag_note=(
-            "Release v0.35.2: the AS guest and C core on KDP wire v7, with "
-            "native MSDF text, a 196,608 B KDP resource LOD and the restored "
-            "full-quality 32 px / pxrange-4 Book face. The guest pin names the "
-            "release commit; every shipped door is an LK_WASM_EXPORT."
+            "Release v0.36.0: the AS guest and C core on KDP wire v8, adding "
+            "the transform doors so a similarity moves text as well as "
+            "geometry. The guest pin names the release commit, not the later "
+            "branch head; every shipped door is an LK_WASM_EXPORT."
         ),
     ),
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="9be3ae05595a35e4c7f7603406c704cf3ac2573d",
+        commit="a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
-            "Untagged v7 wire authority on main: one 16-byte MSDF text run, "
-            "the 12-byte text_shadow state op, the 24-byte MSDF resource and "
-            "native caps/gradients. One resource LOD is 196,608 B so the full "
-            "Book face fits; the generated mirrors agree with ops.json."
+            "Untagged v8 wire authority on main (gyrfalcon 0.13.0): transform "
+            "now applies to text, composing BAM16 angles and scaling Q16 "
+            "anchors with the em. The 16-byte MSDF text row, the 12-byte "
+            "text_shadow state op and the native gradients stay; the "
+            "generated mirrors agree with ops.json."
         ),
     ),
     Pin(

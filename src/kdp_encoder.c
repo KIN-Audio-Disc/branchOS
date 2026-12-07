@@ -40,7 +40,7 @@ static bool commit_writer(kdp_encoder_t *encoder, const gfx_op_writer *writer, i
     return true;
 }
 
-/* Wire v7 owns ink in the style state op. The encoder keeps ONE mirror of
+/* Wire v8 owns ink in the style state op. The encoder keeps ONE mirror of
  * that record so its p5-shaped convenience functions can still take a colour
  * without restating an opcode: the generated emitter writes the bytes. */
 typedef struct {
@@ -318,7 +318,7 @@ bool kdp_encode_text_run(kdp_encoder_t *encoder, int16_t x, int16_t y, uint8_t f
     if (!open_writer(encoder, &writer)) {
         return false;
     }
-    (void)size; /* wire v7 carries a true Q8 em; this p5-shaped door bakes 8 px */
+    (void)size; /* wire v8 carries a true Q8 em; this p5-shaped door bakes 8 px */
     int style_rc = style_fill(&writer, colour);
     int op_rc = gfx_emit_text(&writer, x, y, 0U, (uint16_t)(8U << 8), font_id, 0U, length, 0, 0, 0U,
                               (const uint8_t *)utf8);
@@ -344,7 +344,7 @@ bool kdp_encode_clip(kdp_encoder_t *encoder, int16_t x, int16_t y, uint16_t widt
         return false;
     }
     /* The canonical scene turns the line's stroke bit off before clipping;
-     * the v7 style state is still an op, so the mirror sees that decision. */
+     * the v8 style state is still an op, so the mirror sees that decision. */
     int style_rc = style_no_stroke(&writer);
     int op_rc = gfx_emit_clip(&writer, x, y, width, height);
     return commit_writer(encoder, &writer, (style_rc != GFX_OP_OK) ? style_rc : op_rc);

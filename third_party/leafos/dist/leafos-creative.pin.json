@@ -1,11 +1,11 @@
 {
 	"repo": "two1zero3/leafos",
 	"artefact": "leafos-creative.wasm",
-	"tag": "v0.35.2",
-	"wasmSha256": "517a57c33f385a9f5314eb25f96e0edb0fef5d9f323dc218ff981b45a250d235",
-	"wasmBytes": 38681,
+	"tag": "v0.36.0",
+	"wasmSha256": "302e9872faa641b73900e04242ff3b5e955b14c1a17a4ac9f6615fdb34bae579",
+	"wasmBytes": 42329,
 	"module": "leafos",
-	"abi": 458829,
+	"abi": 524367,
 	"memory": {
 		"initialPages": 2,
 		"maximumPages": 2,
@@ -38,7 +38,9 @@
 		"leafos.lk_wasm_state_read",
 		"leafos.lk_wasm_style",
 		"leafos.lk_wasm_text_p5",
-		"leafos.lk_wasm_toggle_play"
+		"leafos.lk_wasm_toggle_play",
+		"leafos.lk_wasm_transform",
+		"leafos.lk_wasm_transform_reset"
 	],
 	"exports": [
 		"abi",

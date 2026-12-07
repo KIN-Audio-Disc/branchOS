@@ -10,11 +10,13 @@
  * (tests/fixtures/kdp_v4/golden), which implement the
  * Gyrfalcon §4 contract (docs/GYRFALCON.md):
  *   * 16.16 fixed-point transform applied to primitive GEOMETRY with
- *     round-half-up (`x' = (m00*x + m01*y + m02 + 0x8000) >> 16`); clip is
- *     device-space and never transformed.
+ *     round-half-up (`x' = (m00*x + m01*y + m02 + 0x8000) >> 16`); at wire v8
+ *     a TEXT run's anchor and glyph origins are mapped by the same matrix and
+ *     a uniform scale sizes its cells. Clip is device-space and never
+ *     transformed.
  *   * Ellipse/rounded rect: integer midpoint at the doubled pixel center,
  *     `(2px+1-2cx)^2 + (2py+1-2cy)^2 <= 4r^2` (a circle is rx == ry).
- *   * Line: integer Bresenham (both endpoints); thickness draws the v7
+ *   * Line: integer Bresenham (both endpoints); thickness draws the v8
  *     style.stroke_weight parallel lines at perpendicular offsets
  *     `-(w-1)/2 .. w/2` with unit
  *     step `(-dy, dx)/gcd(|dx|,|dy|)`; zero length draws one pixel.
@@ -284,7 +286,7 @@ static uint16_t blend_rgb565(uint16_t src, uint16_t dst, unsigned int alpha) {
 }
 
 /* Composite one pixel through the current clip and blend state. */
-/* v7 draw ink. Geometry carries no colour: every fill reads style.fill,
+/* v8 draw ink. Geometry carries no colour: every fill reads style.fill,
  * every stroke reads style.stroke, and a text band reads style.text. The
  * RGBA bytes are packed into the panel's RGB565; alpha stays separate so
  * put_px() can apply the style's blend mode. */
@@ -324,7 +326,7 @@ static void put_px(kdp_client_t *client, int x, int y, uint16_t colour, unsigned
     plot(client, x, y, blend_rgb565(colour, dst, alpha));
 }
 
-/* Doubled-pixel-center midpoint test. The v7 ELLIPSE row carries rx/ry;
+/* Doubled-pixel-center midpoint test. The v8 ELLIPSE row carries rx/ry;
  * a circle is simply rx == ry. */
 static bool in_arc(int px, int py, int cx, int cy, int r) {
     int64_t dx2 = 2LL * px + 1 - 2LL * cx;
@@ -556,7 +558,7 @@ static void draw_line(kdp_client_t *client, const kdp_cmd_t *cmd) {
      * symmetric, so the sign of the step does not affect the pixels. */
     int pxs = -(dy / g);
     int pys = dx / g;
-    /* v7 has no inline line width: the stroke band is style state. */
+    /* v8 has no inline line width: the stroke band is style state. */
     int width = client->style.stroke_weight < 1U ? 1 : (int)client->style.stroke_weight;
     for (int k = -((width - 1) / 2); k <= (width / 2); k++) {
         bresenham_put(client, x0 + k * pxs, y0 + k * pys, x1 + k * pxs, y1 + k * pys,
@@ -699,7 +701,7 @@ static const kdp_lod_t *find_atlas(kdp_client_t *client, uint16_t font) {
     return NULL;
 }
 
-/* Plot one glyph cell. v7 splits the ink: the FACE is style.fill and the
+/* Plot one glyph cell. v8 splits the ink: the FACE is style.fill and the
  * band is style.text (LK_STYLE_TEXT_STROKE_ON + text_stroke_weight). The host
  * fallback has no MSDF band geometry, so the band is a one-cell halo; the
  * face is plotted last so it owns its own pixels. TEXT_SHADOW (0xD5) is the
@@ -777,20 +779,33 @@ static void draw_text_atlas(kdp_client_t *client, const kdp_cmd_t *cmd, const kd
  *
  * The wire carries a true Q8 em; the pin's minimum is one pixel. A smaller
  * em is a counted, named skip - never silently drawn at a native size this
- * fallback has no scaling authority for. */
+ * fallback has no scaling authority for.
+ *
+ * At wire v8 the transform state moves text too: the run anchor and each glyph
+ * origin are points under the Q16 matrix, and uniform scale sizes the cells.
+ * The fallback honours the point map exactly for the translation/similarity
+ * cases it can rasterise without an MSDF face; a rotated cell stays axis-aligned
+ * here (the same named limitation as the committed atlas path), never a silent
+ * draw at the untransformed origin. */
 static void draw_text_substitute(kdp_client_t *client, const kdp_cmd_t *cmd) {
     if (cmd->em_q8 < KDP_TEXT_EM_Q8_MIN) {
         client->stats.text_size_skipped++;
         return;
     }
-    const int scale = 1;
+    const int32_t *m = client->transform;
+    int sx = scale_x(m);
+    int sy = scale_y(m);
+    if (sx <= 0 || sy <= 0) {
+        return; /* a collapsed axis has no drawable glyph cell */
+    }
     for (size_t i = 0U; i < cmd->data_len; i++) {
         uint8_t byte = cmd->data[i];
-        int ox = (int)cmd->x0 + (int)i * 6 * scale;
+        int gx = xf_x(m, cmd->x0 + (int)i * 6, cmd->y0);
+        int gy = xf_y(m, cmd->x0 + (int)i * 6, cmd->y0);
         if (byte < 0x20U || byte > 0x7EU) {
-            for (int py = 0; py < 7 * scale; py++) {
-                for (int px = 0; px < 3 * scale; px++) {
-                    put_glyph_px(client, ox + px, (int)cmd->y0 + py, style_fill_colour(client),
+            for (int py = 0; py < 7 * sy; py++) {
+                for (int px = 0; px < 3 * sx; px++) {
+                    put_glyph_px(client, gx + px, gy + py, style_fill_colour(client),
                                  client->style.fill_a);
                 }
             }
@@ -800,11 +815,10 @@ static void draw_text_substitute(kdp_client_t *client, const kdp_cmd_t *cmd) {
         for (int col = 0; col < 5; col++) {
             for (int row = 0; row < 7; row++) {
                 if (((glyph[col] >> row) & 1U) != 0U) {
-                    for (int dy = 0; dy < scale; dy++) {
-                        for (int dx = 0; dx < scale; dx++) {
-                            put_glyph_px(client, ox + col * scale + dx,
-                                         (int)cmd->y0 + row * scale + dy, style_fill_colour(client),
-                                         client->style.fill_a);
+                    for (int dy = 0; dy < sy; dy++) {
+                        for (int dx = 0; dx < sx; dx++) {
+                            put_glyph_px(client, gx + col * sx + dx, gy + row * sy + dy,
+                                         style_fill_colour(client), client->style.fill_a);
                         }
                     }
                 }
@@ -901,7 +915,7 @@ static void render_reset_state(kdp_client_t *client) {
     client->clip_y = 0;
     client->clip_w = KDP_CANVAS_WIDTH;
     client->clip_h = KDP_CANVAS_HEIGHT;
-    /* A v7 frame always carries its own STYLE; these are the host fallback
+    /* A v8 frame always carries its own STYLE; these are the host fallback
      * defaults for a hand-encoded frame that omits it. SRC here preserves the
      * client's legacy alpha-replace behaviour for those hand-built frames. */
     memset(&client->style, 0, sizeof(client->style));

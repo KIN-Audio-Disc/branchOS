@@ -1,6 +1,6 @@
 # KDP — KIN Display Protocol
 
-**Status:** live contract. The device wire is currently version 4; its opcode
+**Status:** live contract. The device wire is currently version 8; its opcode
 table, payload layouts, header constants and CRC are projected from the pinned
 kin-engines `kdp/ops/ops.json` by `tools/check_generated.py` into
 `src/kdp_protocol_table.inc`. This document states the rules those bytes
@@ -69,7 +69,7 @@ Every display list begins with a 6-byte header and ends with an `END_FRAME`
 that carries a CRC over everything after the header:
 
 ```
-u8 version       KDP_VERSION (currently 4, from the pinned op table)
+u8 version       KDP_VERSION (currently 8, from the pinned op table)
 u8 frame_seq     the codec's frame counter (informational; see 3.3)
 u8 chunk_index   0 — the codec does not slice
 u8 chunk_count   1
@@ -93,7 +93,7 @@ The authoritative op table is **not** in this repository: it is
 `kdp/ops/generated/`. `gyrfalcon/ops/ops.json` is the gated compatibility mirror
 at the pinned commit; `tools/check_generated.py` reads the `kdp/ops/` copy, so a
 mirror that drifts cannot silently become the authority. The committed byte
-vectors `tests/vectors/kdp_v5_core.hex` and `kdp_v5_scene.hex` are verbatim
+vectors `tests/vectors/kdp_v8_core.hex` and `kdp_v8_scene.hex` are verbatim
 copies of the pin's vectors, and `tests/test_kdp_encoder.c` must reproduce them.
 
 ### 3.1 Opcodes

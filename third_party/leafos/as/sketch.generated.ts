@@ -122,6 +122,18 @@ export function pop(): i32 {
   return raw_pop();
 }
 
+@external("leafos", "lk_wasm_transform")
+declare function raw_transformMatrix(ptr: i32, len: i32): i32;
+export function transformMatrix(matrix: StaticArray<i32>): i32 {
+  return raw_transformMatrix(<i32>changetype<usize>(matrix), 36);
+}
+
+@external("leafos", "lk_wasm_transform_reset")
+declare function raw_transformReset(): i32;
+export function transformReset(): i32 {
+  return raw_transformReset();
+}
+
 @external("leafos", "lk_wasm_ring")
 declare function raw_ring(cx: i32, cy: i32, r: i32): i32;
 export function ring(cx: i32, cy: i32, r: i32): i32 {

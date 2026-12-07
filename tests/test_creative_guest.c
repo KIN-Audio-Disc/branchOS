@@ -210,19 +210,19 @@ int main(void) {
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "517a57c33f385a9f5314eb25f96e0edb0fef5d9f323dc218ff981b45a250d235") == 0);
-    assert(LEAFOS_ADOPT_WASM_BYTES == 38681U);
-    assert(LEAFOS_ADOPT_ABI == 458829U);
+                  "302e9872faa641b73900e04242ff3b5e955b14c1a17a4ac9f6615fdb34bae579") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 42329U);
+    assert(LEAFOS_ADOPT_ABI == 524367U);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);
-    assert(LEAFOS_ADOPT_IMPORT_COUNT == 27U);
+    assert(LEAFOS_ADOPT_IMPORT_COUNT == 29U);
     assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
 
-    /* The leafos table is the pin's FULL surface (77), not the 24 the guest imports,
-     * and its abi is the pin's. The albatross table is the exact three doors
-     * the shipped player imports, kept outside the handshake surface. */
+    /* The leafos table is the pin's FULL surface (79), not the 26 the guest
+     * imports, and its abi is the pin's. The albatross table is the exact three
+     * doors the shipped player imports, kept outside the handshake surface. */
     doors = leafos_door_table(&door_count);
     assert(doors != NULL);
-    assert(door_count == 77U);
+    assert(door_count == 79U);
     assert(strcmp(leafos_door_module(), "leafos") == 0);
     assert(leafos_door_abi() == (int32_t)LEAFOS_ADOPT_ABI);
     /* v0.34.3 adds the four retired v6 style doors to the refused surface:
@@ -305,7 +305,7 @@ int main(void) {
 
     /* ---- 1b2. the MODULE's import table, read from the loaded module ----- */
     /* The generated count is checked against WAMR's own view of the bytes, so
-     * a pin edited to say 26 without a 26-door module cannot pass. */
+     * a pin edited to say 29 without a 29-import module cannot pass. */
     import_count = wasm_runtime_get_import_count(s_guest.module);
     assert(import_count == (int32_t)LEAFOS_ADOPT_IMPORT_COUNT);
     for (i = 0; i < import_count; ++i) {
@@ -339,7 +339,7 @@ int main(void) {
             assert(0);
         }
     }
-    assert(leafos_imports == 24U);
+    assert(leafos_imports == 26U);
     assert(albatross_imports == 3U);
     for (slot = 0U; slot < 3U; ++slot) {
         assert(seen_albatross[slot] == 1);

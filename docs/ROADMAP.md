@@ -95,7 +95,7 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
   instruction stream — sequence-numbered frames, checkpoint/resync, retained
   client state, gradient/triangle/transform/blend ops, bidirectional input
   uplink (encoder state-sync + button events), 2M PHY + max MTU. **Shipped**: wire
-  pinned from `kdp/ops/ops.json` (`KDP_VERSION` is currently 4); encoder,
+  pinned from `kdp/ops/ops.json` (`KDP_VERSION` is currently 8); encoder,
   transport, stream and uplink compiled into the image and wired
   (`src/kdp_uplink.c`, applied from `ports/miniBLE/miniBLE.c:225`);
   pin-derived vectors + parity gate green; live desktop mirror and device→client

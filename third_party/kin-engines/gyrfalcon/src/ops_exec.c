@@ -31,22 +31,24 @@
  * pixels). Ops still without a verb (gradients, input, and the two reserved
  * blend modes) are reported unsupported with a reason, never approximated.
  *
- * THE TRANSFORM STAGE (opcodes 67 `transform` and 68 `transform_reset`) is the
- * newest addition, and it is deliberately PARTIAL in a way a producer can see.
- * The matrix moves the VERTICES of the primitives that are defined by
- * vertices — line, triangle, polygon (78), and curve (79), whose control
- * points are mapped before tessellation so its tolerance stays a device-space
- * bound — plus the centre of ring/arc when the map is a pure translation.
- * Everything defined by an axis-aligned EXTENT (fill_rect, round_rect, circle,
- * ellipse, text, blit, cd_disc) and every stroked extent that a scale or a
- * rotation would turn into an ellipse (ring/arc beyond a translation) is
- * REFUSED BY NAME while a non-identity matrix is in force. That split is the
- * contract, not an accident: a rotation of a span is a shear that needs
- * inverse mapping, which is a different rasteriser, and drawing the shape
- * UNTRANSFORMED instead would leave a picture that looks right while the
- * matrix is a lie. Every refusal goes through the one channel this file
- * already had — counted in `ops_skipped` and NAMED in `first_skipped_reason` —
- * rather than through a second one.
+ * THE TRANSFORM STAGE (opcodes 67 `transform` and 68 `transform_reset`) is a
+ * single matrix with THREE kinds of consumer, and that split is one a producer
+ * can see. It moves the VERTICES of the primitives defined by vertices — line,
+ * triangle, polygon (78), and curve (79), whose control points are mapped
+ * before tessellation so its tolerance stays a device-space bound — plus the
+ * centre of ring/arc when the map is a pure translation. Wire v8 adds `text`:
+ * a glyph run has Q16 anchor/origin POINTS, not an int16 glyph box, so an
+ * identity, a translation or an orientation-preserving similarity maps those
+ * points and composes the recovered angle into the run's ONE BAM16 angle; a
+ * shear, mirror, non-uniform or singular map is named-refused. Everything
+ * else defined by an axis-aligned EXTENT (fill_rect, round_rect, circle,
+ * ellipse, blit, cd_disc) and every stroked extent that a scale or a rotation
+ * would turn into an ellipse (ring/arc beyond a translation) is REFUSED BY NAME
+ * while a non-identity matrix is in force. Inverse-mapping a span is a
+ * different rasteriser, and drawing a shape UNTRANSFORMED instead would leave
+ * a picture that looks right while the matrix is a lie. Every refusal goes
+ * through the one channel this file already had — counted in `ops_skipped`
+ * and NAMED in `first_skipped_reason` — rather than through a second one.
  *
  * The pen's STATE ops are supported: push, pop, fill, no_fill, stroke,
  * no_stroke, pen_alpha and pen_rgb888 (83) write canvas state
@@ -379,12 +381,15 @@ typedef struct {
  * three, a polygon's n, a curve's control points) is transformed by moving
  * those vertices, and the verb's own fill rule, clip, aperture, dirty
  * bookkeeping and touched count are untouched — the matrix changes WHICH
- * pixels are inside, never how a pixel is written. A primitive defined by an
- * axis-aligned EXTENT (x,y,w,h or cx,cy + radius, or a glyph box) has no
- * vertices to move: under a rotation its rows become sheared spans, which is
- * inverse mapping and a different rasteriser. Until that exists, an extent op
- * is REFUSED — counted, named, no pixels — instead of drawn as if the matrix
- * were not there.
+ * pixels are inside, never how a pixel is written. `text` is the one
+ * extent-shaped row with real POINTS: its aligned anchor and glyph origins are
+ * Q16 coordinates, so a similarity maps them without an inverse-mapping
+ * rasteriser, and Sepia's one angle/em carry the rotation and uniform scale.
+ * Every other primitive defined by an axis-aligned EXTENT (x,y,w,h or cx,cy +
+ * radius) has no vertices to move: under a rotation its rows become sheared
+ * spans, which is inverse mapping and a different rasteriser. Until that
+ * exists, such an extent op is REFUSED — counted, named, no pixels — instead
+ * of drawn as if the matrix were not there.
  *
  * Returned ONCE per emission, before the op's own gates, so the reason a
  * producer sees names the transform rather than the payload. NULL means "the
@@ -405,14 +410,27 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
     }
     return "ellipse: a non-identity transform is not applied to an extent";
   case GFX_OP_TEXT:
-    /* THE ONE TEXT OP: text, text_angle and text_styled were retired into it,
-     * and they were all glyph boxes — an extent with no vertices to move — so
-     * the merged row inherits `text`'s refusal rather than gaining a mapping
-     * its rasteriser does not have. */
-    if (identity) {
+    /* THE ONE TEXT OP (wire v8): a glyph run is made of Q16 POINTS, so an
+     * identity, a translation or a rotation+uniform scale is exact. Each
+     * non-similarity gets its OWN name — Sepia has one BAM16 angle and one
+     * Q8 em, so an affine/shear residue cannot be represented rather than
+     * merely being imprecise. The verb maps the origin points and composes
+     * the angle (src/text_msdf.c); this gate only decides representability.
+     */
+    switch (lk_xform_similarity(m)) {
+    case LK_XFORM_SIMILARITY_OK:
       return NULL;
+    case LK_XFORM_SIMILARITY_SINGULAR:
+      return "text: the transform matrix is singular";
+    case LK_XFORM_SIMILARITY_MIRROR:
+      return "text: the transform matrix is a mirror";
+    case LK_XFORM_SIMILARITY_SHEAR:
+      return "text: the transform matrix is a shear";
+    case LK_XFORM_SIMILARITY_NON_UNIFORM:
+      return "text: the transform matrix is not a uniform scale";
+    default:
+      return "text: the transform matrix is not a similarity";
     }
-    return "text: a non-identity transform is not applied to a glyph box";
   case GFX_OP_COVERAGE_BLIT:
     if (identity) {
       return NULL;

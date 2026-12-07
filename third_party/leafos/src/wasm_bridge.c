@@ -604,6 +604,24 @@ int32_t lk_wasm_pop(void) {
   return g_core == 0 ? GFX_OP_BAD_ARG : lk_sketch_pop(g_core);
 }
 
+/* The v8 matrix door. 36 bytes is the wire's whole affine row: nine Q16
+ * words with the third row fixed by the executor. A short blob is a REFUSAL,
+ * not a padded prefix — gfx_emit_transform copies all 36 bytes, so accepting
+ * fewer would read outside the guest's buffer. A long one is no more this op
+ * than a short one: the length is part of the contract, not a maximum. */
+#define LK_WASM_TRANSFORM_MATRIX_BYTES 36
+int32_t lk_wasm_transform(uint32_t ptr, int32_t len) {
+  uint8_t *matrix = sketch_bytes(ptr, len);
+
+  if (matrix == 0 || len != LK_WASM_TRANSFORM_MATRIX_BYTES)
+    return GFX_OP_BAD_ARG;
+  return lk_sketch_transform(g_core, matrix);
+}
+
+int32_t lk_wasm_transform_reset(void) {
+  return g_core == 0 ? GFX_OP_BAD_ARG : lk_sketch_transform_reset(g_core);
+}
+
 int32_t lk_wasm_no_fill(void) {
   return g_core == 0 ? GFX_OP_BAD_ARG : lk_no_fill(g_core);
 }

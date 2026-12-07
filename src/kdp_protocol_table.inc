@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * 9be3ae05595a35e4c7f7603406c704cf3ac2573d (third_party/PINS.json), and from nothing
+ * a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: 9be3ae05595a - 34 wire ops.
+ * Pin: a0d2c8e6950b - 34 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -855,13 +855,13 @@ static inline const char *kdp_op_name(uint8_t opcode) {
 
 /*
  * KDP v0.0.1 framing, from the pinned kdp/ops/generated/ops_wire.h:
- * wire version 7, 6-byte header, flags byte at offset
+ * wire version 8, 6-byte header, flags byte at offset
  * 4, bit 0 (0x01) selects the self-describing extension walk.
  * The header is outside the CRC; every payload byte, including any generated
  * extension length byte, is inside it. A flag-blind decoder refuses a flagged
  * frame by name rather than guessing which walk it carries.
  */
-#define KDP_WIRE_VERSION 7U
+#define KDP_WIRE_VERSION 8U
 #define KDP_WIRE_HEADER_BYTES 6U
 #define KDP_WIRE_HDR_FLAGS 4U
 #define KDP_FLAG_EXTENSIONS 0x01U

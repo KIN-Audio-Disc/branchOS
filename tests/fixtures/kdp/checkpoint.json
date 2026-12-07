@@ -11,7 +11,26 @@
     1,
     6,
     17,
-    2,
+    12,
+    1,
+    255,
+    0,
+    132,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    0,
+    1,
+    19,
     12,
     0,
     12,
@@ -20,13 +39,12 @@
     0,
     100,
     0,
-    16,
-    248,
     0,
-    216,
-    48
+    0,
+    29,
+    114
   ],
-  "decoded_payload_length": 24,
+  "decoded_payload_length": 42,
   "ops": [
     {
       "op": "FONT_FACE",
@@ -49,15 +67,40 @@
       }
     },
     {
+      "op": "STYLE",
+      "name": "0x0c",
+      "opcode": 12,
+      "fields": {
+        "mask": 1,
+        "fill_r": 255,
+        "fill_g": 0,
+        "fill_b": 132,
+        "fill_a": 255,
+        "stroke_r": 0,
+        "stroke_g": 0,
+        "stroke_b": 0,
+        "stroke_a": 255,
+        "text_r": 0,
+        "text_g": 0,
+        "text_b": 0,
+        "text_a": 255,
+        "stroke_weight": 0,
+        "text_stroke_weight": 0,
+        "cap": 0,
+        "join": 0,
+        "blend": 1
+      }
+    },
+    {
       "op": "RECT",
-      "name": "0x02",
-      "opcode": 2,
+      "name": "0x13",
+      "opcode": 19,
       "fields": {
         "x": 12,
         "y": 12,
         "w": 100,
         "h": 100,
-        "colour": 63504
+        "radius": 0
       }
     },
     {

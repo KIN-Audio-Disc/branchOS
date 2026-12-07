@@ -139,14 +139,14 @@ uint32_t creative_guest_abi(const creative_guest_t *guest);
 
 /* ---- the generated door tables ------------------------------------------
  *
- * src/generated/leafos_symbols.c: 82 doors — the 76 core imports leafos
+ * src/generated/leafos_symbols.c: 79 doors — the 74 core imports leafos
  * publishes (defined in its own wasm_bridge.c, compiled into leafos_core) and
- * the 6 host helpers below. The table is the FULL surface (asserted at
- * template commit 4d006f5); the guest imports only 24 of them. It is writable
- * static storage because WAMR sorts it in place.
+ * the 5 host helpers below. The table is the FULL surface; the pinned v0.36.0
+ * guest imports 26 of them. It is writable static storage because WAMR sorts
+ * it in place.
  *
  * src/generated/albatross_symbols.c: exactly the three doors the shipped guest
- * imports from module "albatross". They stay out of the 82-door handshake so
+ * imports from module "albatross". They stay out of the 79-door handshake so
  * a guest that does not use them keeps the same ABI.
  */
 NativeSymbol *leafos_door_table(size_t *count);

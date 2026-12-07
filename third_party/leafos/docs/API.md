@@ -139,9 +139,24 @@ lk_sketch_text_stats_get(c, &stats)              /* ops / dropped / face     */
 lk_sketch_text_reset(c)                          /* lk_draw's frame bracket  */
 ```
 
-It appends to the sketch segment that is already open — no new segment, no
-second buffer, no new arena region and no new wasm export; `lk_sketch_frame`
-already answers those bytes. `leafos_sketch.h`, "text on the wire", is the
+Wire v8 adds one canvas-state pair beside the run: `lk_sketch_transform(c,
+matrix36)` emits `transform` (0x43) from a row-major 16.16 3x3 blob (nine words,
+third row `{0,0,ONE}`), and `lk_sketch_transform_reset(c)` emits `transform_reset`
+(0x44). The guest composes the matrix in AS and crosses exactly 36 bytes; the
+door refuses any other length, and the executor names every map Sepia cannot
+represent (shear, mirror, non-uniform scale, singular). The matrix moves text
+anchors and glyph origins in Q16 and composes its table-recovered BAM16 angle
+and uniform scale into the run, so a rotated label needs no host-side trig.
+
+`Graphics.textLetters(utf8, x, y, styles)` is DECORATIVE per-character art:
+six i32 words per letter (em, faceRGBA, bandRGBA, bandWeight, dx, dy), one text
+run per UTF-8 scalar, no kerning or shaping. `g.text()` remains the typographic
+path.
+
+The text seam appends to the sketch segment that is already open — no new
+segment, no second buffer and no new arena region; the two transform doors
+above are the only export addition, and `lk_sketch_frame` already answers their
+bytes. `leafos_sketch.h`, "text on the wire", is the
 contract; `tests/test_text_wire.c` is the judge.
 
 Three facts make it safe, and each is a rule rather than a hope:
@@ -215,7 +230,7 @@ its own zone), and the shell appends
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
 resolves page targets from those nav fields through the one new shipped door
-`lk_wasm_screen_req` (ABI 458829, version 7 (77 doors: 72 core imports + 5 host helpers)).
+`lk_wasm_screen_req` (ABI 524367, version 8 (79 doors: 74 core imports + 5 host helpers)).
 
 | door | what it answers |
 |---|---|

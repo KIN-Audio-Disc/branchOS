@@ -8,11 +8,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* KDP v7 framing. Every multi-byte field is little-endian and is
+/* KDP v8 framing. Every multi-byte field is little-endian and is
  * written and read byte by byte (gfxi_put_* / gfxi_get_*), never by
  * casting a struct at a buffer, so the wire does not depend on host
  * endianness, alignment or padding. */
-#define GFX_WIRE_VERSION 7U
+#define GFX_WIRE_VERSION 8U
 #define GFX_WIRE_HEADER_BYTES 6U
 
 #define GFX_WIRE_HDR_VERSION      0U
@@ -68,7 +68,7 @@
 #define GFX_OP_STATE_HOST                0xCBU
 
 /* RETIRED opcodes — RESERVED. These numbers are never reissued: a
- * v7 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE
+ * v8 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE
  * / KDP_RETIRED_OPCODE. Multiple retired names may share one number
  * (0x0D: rect_v6, fill_rect_v6); every row is named. Generated from
  * wire.retired, not prose. */

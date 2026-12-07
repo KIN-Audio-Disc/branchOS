@@ -1147,7 +1147,11 @@ if(LEAFOS_CORE_WASM)
     # wasm-ld dead-strips them from the published core.
     lk_wasm_style lk_wasm_fill_rect lk_wasm_circle lk_wasm_clear
     lk_wasm_text lk_wasm_coverage_blit lk_wasm_image
-    lk_wasm_push lk_wasm_pop lk_wasm_no_fill lk_wasm_stroke
+    lk_wasm_push lk_wasm_pop
+    # KDP v8 transform state (opcodes 0x43/0x44): explicit or wasm-ld strips
+    # it from the freestanding core and the AS guest loses its matrix doors.
+    lk_wasm_transform lk_wasm_transform_reset
+    lk_wasm_no_fill lk_wasm_stroke
     lk_wasm_no_stroke lk_wasm_ring lk_wasm_arc lk_wasm_arc_p5
     lk_wasm_ellipse
     lk_wasm_circle_d lk_wasm_rect lk_wasm_line lk_wasm_triangle

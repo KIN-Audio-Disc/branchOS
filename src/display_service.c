@@ -519,7 +519,7 @@ void display_service_blit(int32_t x, int32_t y, int32_t width, int32_t height, u
          * A committed-resource draw is KDP_OP_IMAGE branch (2): angle 0, flags
          * 0, no dither, and the destination box equal to the committed LOD's
          * own w x h. A stretched box is the RGB444 scaler, and a non-RGB444
-         * source there is a named refusal at a v4 peer - so a v4 peer matches
+         * source there is a named refusal at a v8 peer - so a v8 peer matches
          * the local kdp_images_blit only when the caller passes the LOD's own
          * dimensions.
          */

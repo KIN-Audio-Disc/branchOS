@@ -1852,7 +1852,7 @@ static void test_kdp_service_128_discovery(void) {
 
 /* Encode and submit a KDP frame that spans multiple chunks at the default
  * 23-byte ATT MTU: per-chunk KDP payload is 23 - 3 (ATT notify header) - 6
- * (chunk header) = 14 bytes. A clear + one v7 style/rect pair + END_FRAME is
+ * (chunk header) = 14 bytes. A clear + one v8 style/rect pair + END_FRAME is
  * 6 + 3 + (1 + KDP_OP_STYLE_PAYLOAD) + (1 + KDP_OP_RECT_PAYLOAD) + 1 + 2
  * = 41 bytes, i.e. 3 chunks — more than one and inside the 4-chunk cap. */
 static void kdp_submit_multi_chunk_frame(int *out_chunks) {

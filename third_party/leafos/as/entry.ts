@@ -18,8 +18,8 @@ import { I32, i32FromU32 } from "./types";
  * the low half the door count, and lk_wasm_abi() answers the same number. A
  * host compares the two before it binds, so a guest built against another door
  * surface or lk_core layout is refused instead of drawing into a core that
- * lacks a verb. Version 7: the v7 text/shadow door pair moved the count to 77; the pinned core layout moved to 4304 B. */
-const ABI: i32 = 458829;
+ * lacks a verb. Version 8: the v8 transform door pair moved the count to 79; the pinned core layout moved to 4304 B. */
+const ABI: i32 = 524367;
 
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the
@@ -98,6 +98,11 @@ export function presented_ticks(): I32 { return i32FromU32(presentation.presente
 function beginFrame(): void {
   frameLen = 0;
   sk.begin();
+  /* A page that left a transform active would leave it in the CORE across
+   * segments as well as in this façade. Reset both at the frame seam: the op
+   * lands in the NEW segment, after the capture door has rewound the stream,
+   * so a mirror sees the state the first draw actually used. */
+  if (!graphics.transformIsIdentity()) graphics.resetTransform();
 }
 
 /* THE MIRROR IS THE WHOLE FRAME. A blit CLOSES its segment, so a covered page

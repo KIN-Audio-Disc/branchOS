@@ -85,8 +85,9 @@ bool kdp_client_synced(const kdp_client_t *);
   are tracked but not drawn.
 - **Per-frame state** — clip, blend and transform reset at every frame start,
   so replaying a checkpoint's concatenated frames reproduces their original
-  pixels. END_FRAME inside a checkpoint payload is a no-op; only the final
-  CRC is checked.
+  pixels. At wire v8 the transform moves TEXT anchors/origins as well as
+  geometry; a similarity's uniform scale sizes glyph cells. END_FRAME inside
+  a checkpoint payload is a no-op; only the final CRC is checked.
 - **Uplink** — encoder position (write-without-response), sequenced button
   events (write-with-response) and the RESYNC control write, from the
   `KDP_UPLINK_*` definitions in `src/kdp_uplink.h`. INPUT_DESC supplies the
@@ -124,7 +125,7 @@ generated raster output, not a live fixture corpus: `tests/test_gyrfalcon_compos
 replays three of them byte-for-byte through the software renderer, and
 `tools/kdp_parity.py` can compare any two renderers' PPM output against one.
 The retired v2 binary fixture streams and their generator are gone; the
-device-side byte vectors are `tests/vectors/kdp_v4_*.hex`, derived from the pin.
+device-side byte vectors are `tests/vectors/kdp_v8_*.hex`, derived from the pin.
 
 ## 7. Status
 

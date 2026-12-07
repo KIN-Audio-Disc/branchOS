@@ -104,7 +104,7 @@ static void fb_sync_op(frame_t *f, uint8_t flags) {
     fb_u8(f, 0U); /* empty family */
 }
 
-/* v7 has no BLEND_MODE row: blend is the last byte of the STYLE state op.
+/* v8 has no BLEND_MODE row: blend is the last byte of the STYLE state op.
  * Every field position below is a generated KDP_OP_STYLE_*_OFF macro; the
  * row length is its generated payload macro. */
 static void fb_style_blend(frame_t *f, uint8_t blend) {
@@ -114,6 +114,44 @@ static void fb_style_blend(frame_t *f, uint8_t blend) {
     style[KDP_OP_STYLE_STROKE_A_OFF] = 255U;
     style[KDP_OP_STYLE_TEXT_A_OFF] = 255U;
     style[KDP_OP_STYLE_BLEND_OFF] = blend;
+    fb_op(f, KDP_OP_STYLE);
+    fb_data(f, style, sizeof style);
+}
+
+/* One 36-byte TRANSFORM row: the row-major Q16 similarity tx/ty translation.
+ * The matrix blob is the pin's generated state layout, not a hand-typed op. */
+static void fb_transform_translate(frame_t *f, int16_t tx, int16_t ty) {
+    fb_op(f, KDP_OP_TRANSFORM);
+    fb_u32(f, 0x00010000U);
+    fb_u32(f, 0U);
+    fb_u32(f, (uint32_t)((int32_t)tx << 16));
+    fb_u32(f, 0U);
+    fb_u32(f, 0x00010000U);
+    fb_u32(f, (uint32_t)((int32_t)ty << 16));
+    fb_u32(f, 0U);
+    fb_u32(f, 0U);
+    fb_u32(f, 0x00010000U);
+}
+
+/* One v8 TEXT row: true Q8 em, no angle/spacing/flags, plus the UTF-8 blob. */
+static void fb_text(frame_t *f, int16_t x, int16_t y, const char *utf8, uint8_t n) {
+    uint8_t payload[KDP_OP_TEXT_PAYLOAD] = {0};
+    payload[KDP_OP_TEXT_X_OFF] = (uint8_t)x;
+    payload[KDP_OP_TEXT_X_OFF + 1U] = (uint8_t)((uint16_t)x >> 8);
+    payload[KDP_OP_TEXT_Y_OFF] = (uint8_t)y;
+    payload[KDP_OP_TEXT_Y_OFF + 1U] = (uint8_t)((uint16_t)y >> 8);
+    payload[KDP_OP_TEXT_EM_Q8_OFF + 1U] = 8U; /* 8 px, in Q8 */
+    payload[KDP_OP_TEXT_N_OFF] = n;
+    fb_op(f, KDP_OP_TEXT);
+    fb_data(f, payload, sizeof payload);
+    fb_data(f, (const uint8_t *)utf8, n);
+}
+
+static void fb_style_fill_red(frame_t *f) {
+    uint8_t style[KDP_OP_STYLE_PAYLOAD] = {0};
+    style[KDP_OP_STYLE_MASK_OFF] = KDP_STYLE_FILL_ON;
+    style[KDP_OP_STYLE_FILL_R_OFF] = 31U;
+    style[KDP_OP_STYLE_FILL_A_OFF] = 255U;
     fb_op(f, KDP_OP_STYLE);
     fb_data(f, style, sizeof style);
 }
@@ -197,7 +235,7 @@ static void chunk_write(uint8_t out[6U + 4096U], uint8_t seq, uint8_t index, uin
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no final XOR.
  * Check value for "123456789" is 0x29B1. Frozen by the kin-engines op table
  * (gyrfalcon/ops/ops.json wire.encoding.crc16), matched by kdp_decode_crc16(), and
- * carried byte-for-byte by tests/vectors/kdp_v4_core.hex. */
+ * carried byte-for-byte by tests/vectors/kdp_v8_core.hex. */
 static uint16_t test_crc16(const uint8_t *data, size_t length) {
     uint16_t crc = 0xFFFFU;
     for (size_t i = 0U; i < length; i++) {
@@ -418,7 +456,7 @@ static void test_rgb565a_per_pixel_alpha(void) {
     fb_res_declare(&f, 3, KDP_RES_KIND_IMAGE, 0, 1, 1, KDP_RES_FMT_RGB565A, 3);
     fb_res_chunk(&f, 3, 0, half, 3);
     fb_res_commit(&f, 3, test_crc32(half, sizeof(half)));
-    /* The host default still replaces; request SRC_OVER in v7 style.blend. */
+    /* The host default still replaces; request SRC_OVER in v8 style.blend. */
     fb_style_blend(&f, KDP_BLEND_SRC_OVER);
     fb_image(&f, 1, 0, 0, 1, 1, 0, 0, 0, 255);
     fb_image(&f, 2, 2, 0, 1, 1, 0, 0, 0, 255);
@@ -566,7 +604,7 @@ static void test_resource_via_transport_chunks(void) {
 }
 
 /* Blit alpha semantics: the host fallback's SRC default replaces ignoring
- * alpha; a v7 STYLE op with blend SRC_OVER blends in 5/6/5. */
+ * alpha; a v8 STYLE op with blend SRC_OVER blends in 5/6/5. */
 static void test_blit_alpha_blends(void) {
     kdp_client_t m;
     kdp_client_init(&m);
@@ -703,6 +741,65 @@ static void test_frame_seq_wrap_does_not_stall(void) {
     assert(kdp_client_last_completed_seq(&m) == (int)((250U + 20U - 1U) & 0xFFU)); /* 13 */
 }
 
+/* Wire v8: transform is canvas state and moves TEXT too. The fallback face
+ * has no golden coverage, but its anchor is the same generated TEXT row the
+ * device emits, so a matrix that translates a run must move its ink and the
+ * next frame (state reset) must put it back. This is the named check that the
+ * client consumes the pin's transform TEXT semantics rather than drawing the
+ * run at the untransformed origin. */
+static void test_text_follows_transform_state(void) {
+    kdp_client_t m;
+    frame_t f;
+    unsigned moved = 0U;
+    unsigned unmoved = 0U;
+
+    kdp_client_init(&m);
+    kdp_client_force_sync(&m);
+    memset(&f, 0, sizeof(f));
+    fb_clear(&f, 0x0000U);
+    fb_style_fill_red(&f);
+    fb_transform_translate(&f, 40, 30);
+    fb_text(&f, 0, 0, "A", 1U);
+    fb_end(&f);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
+
+    for (int y = 0; y < 7; ++y) {
+        for (int x = 0; x < 5; ++x) {
+            if (pixel(&m, x, y) != 0U) {
+                ++unmoved;
+            }
+            if (pixel(&m, 40 + x, 30 + y) != 0U) {
+                ++moved;
+            }
+        }
+    }
+    assert(moved > 0U);
+    assert(unmoved == 0U);
+
+    /* State resets at the next frame start: no explicit transform_reset is
+     * needed to stop the matrix leaking across frames. */
+    memset(&f, 0, sizeof(f));
+    fb_clear(&f, 0x0000U);
+    fb_style_fill_red(&f);
+    fb_text(&f, 0, 0, "A", 1U);
+    fb_end(&f);
+    assert(kdp_client_feed_frame(&m, f.bytes, f.len) == KDP_EVENT_FRAME_RENDERED);
+    unmoved = 0U;
+    moved = 0U;
+    for (int y = 0; y < 7; ++y) {
+        for (int x = 0; x < 5; ++x) {
+            if (pixel(&m, x, y) != 0U) {
+                ++unmoved;
+            }
+            if (pixel(&m, 40 + x, 30 + y) != 0U) {
+                ++moved;
+            }
+        }
+    }
+    assert(unmoved > 0U);
+    assert(moved == 0U);
+}
+
 int main(void) {
     /* CRC-16/CCITT-FALSE self-check: every port must reproduce 0x29B1 (the
      * known-answer vector in kin-engines gyrfalcon/ops/ops.json). */
@@ -731,6 +828,7 @@ int main(void) {
     test_blit_undecoded_format();
     test_end_frame_crc_gate();
     test_frame_seq_wrap_does_not_stall();
-    printf("kdp_client resource: 17 tests passed\n");
+    test_text_follows_transform_state();
+    printf("kdp_client resource: 18 tests passed\n");
     return 0;
 }

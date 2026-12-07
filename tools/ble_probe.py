@@ -44,6 +44,8 @@ analysis classes are pure and bleak is imported lazily — or drive it through
 
 import argparse
 import asyncio
+import pathlib
+import re
 import statistics
 import sys
 import time
@@ -55,10 +57,16 @@ KDP_UUID = ble_ids.KDP_UUID
 UPLINK_UUID = ble_ids.UPLINK_UUID
 DEVICE_NAMES = ble_ids.DEVICE_NAMES
 
-# src/kdp_protocol.h — the wire contract, mirrored not guessed. The firmware
-# takes the value from the pinned table (KDP_WIRE_VERSION), so this mirror is of
-# the PIN, and it must move with it.
-KDP_VERSION = 4
+# src/kdp_protocol.h — the wire contract. KDP_VERSION aliases the generated
+# KDP_WIRE_VERSION, so read that table instead of typing a second number: a
+# pin bump moves the probe with the firmware, and a stale table is a failure.
+_TABLE = (pathlib.Path(__file__).resolve().parents[1] / "src" / "kdp_protocol_table.inc").read_text(
+    encoding="utf-8"
+)
+_VERSION = re.search(r"^#define\s+KDP_WIRE_VERSION\s+(\d+)U\s*$", _TABLE, re.MULTILINE)
+if _VERSION is None:
+    raise RuntimeError("src/kdp_protocol_table.inc: no KDP_WIRE_VERSION macro")
+KDP_VERSION = int(_VERSION.group(1))
 KDP_CHUNK_HEADER_SIZE = 6
 # LEGACY, for reading pre-fix captures only: bit 0 of a chunk header's flags byte
 # is the codec DIALECT (KDP_FLAG_EXTENSIONS), never FINAL. There is no FINAL

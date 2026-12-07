@@ -2,7 +2,7 @@
 // Regenerate: python3 tools/genops/genops.py
 
 /** Op descriptors, generated from ops/ops.json. */
-export const WIRE_VERSION = 7;
+export const WIRE_VERSION = 8;
 export const WASM_MODULE = 'player';
 
 export const OPS = [

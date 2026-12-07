@@ -9,8 +9,9 @@
  * boundary. A row may also declare `on: {tap: "@name", ...}`; a bound gesture
  * overrides its default behaviour, while an absent one keeps it.
  */
-import { Graphics } from "../graphics";
+import { Graphics, bamCosQ16, bamSinQ16 } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
+import { Colour } from "../sketch.generated";
 import { Angle, I32, Slot, deg } from "../types";
 
 export const GESTURE_TAP = "tap";
@@ -20,36 +21,36 @@ export const GESTURE_MOTION = "motion";
 /* Optional per-gesture bindings. Empty means unbound; every row gets a
  * default instance, so the old declaration form still compiles unchanged. */
 export class RingBindings {
-  tap: string = "";
-  hold: string = "";
-  motion: string = "";
+    tap: string = "";
+    hold: string = "";
+    motion: string = "";
 }
 
 export class RingSector {
-  id: string = "";
-  degrees: u16 = 0;
-  target: string = "";
-  gestures: string[] = [GESTURE_TAP];
-  on: RingBindings = new RingBindings();
+    id: string = "";
+    degrees: u16 = 0;
+    target: string = "";
+    gestures: string[] = [GESTURE_TAP];
+    on: RingBindings = new RingBindings();
 }
 
 /* Page identity and spoke geometry are ALSO page-owned. The generators read
  * these two declarations without an AS compiler, so their shape stays a flat
  * row of literals: no methods, no computed fields, no imported constants. */
 export class PageDecl {
-  id: u8 = 0;
-  screen: string = "";
-  module: string = "";
-  medallion: bool = false;
+    id: u8 = 0;
+    screen: string = "";
+    module: string = "";
+    medallion: bool = false;
 }
 
 export class WedgeDecl {
-  slot: string = "top";
-  center: u16 = 0;
-  halfWidth: u16 = 0;
-  tap: string = "";
-  hold: string = "";
-  tapLink: string = "";
+    slot: string = "top";
+    center: u16 = 0;
+    halfWidth: u16 = 0;
+    tap: string = "";
+    hold: string = "";
+    tapLink: string = "";
 }
 
 /* The two NAVIGATION boundaries are flat literals here so the generator can
@@ -63,127 +64,157 @@ export const NAV_WEDGES_OUT_R: i32 = 116;
  * style, and the colour is a World token (TOKEN_TEXT/BASE/SELECTION), never a
  * packed pixel word. */
 export class RingStyle {
-  centerX: I32 = 120;
-  centerY: I32 = 120;
-  innerRadius: I32 = 104;
-  outerRadius: I32 = 116;
-  weight: I32 = 3;
-  inkSlot: Slot = TOKEN_TEXT;
+    centerX: I32 = 120;
+    centerY: I32 = 120;
+    innerRadius: I32 = 104;
+    outerRadius: I32 = 116;
+    labelRadius: I32 = 116;
+    labelSize: I32 = 48;
+    weight: I32 = 20;
+    inkSlot: Slot = TOKEN_TEXT;
 }
 
 function bindingFor(sector: RingSector, gesture: string): string {
-  if (gesture == GESTURE_TAP) return sector.on.tap;
-  if (gesture == GESTURE_HOLD) return sector.on.hold;
-  if (gesture == GESTURE_MOTION) return sector.on.motion;
-  return "";
+    if (gesture == GESTURE_TAP) return sector.on.tap;
+    if (gesture == GESTURE_HOLD) return sector.on.hold;
+    if (gesture == GESTURE_MOTION) return sector.on.motion;
+    return "";
 }
 
 /* Actions are named without the declaration's '@': that prefix marks an
  * action link, not part of the verb a page handles. Both `target: "@name"`
  * and `on: { tap: "@name" }` therefore reach `run("name", ...)` the same
  * way, and a handler can compare one bare name. */
-function runBinding(actions: RingActions, name: string,
-                    sector: RingSector, index: i32): void {
-  const bare = name.length > 0 && name.charAt(0) == '@'
-    ? name.substring(1) : name;
-  actions.run(bare, sector.id, index);
+function runBinding(actions: RingActions, name: string, sector: RingSector, index: i32): void {
+    const bare = name.length > 0 && name.charAt(0) == "@" ? name.substring(1) : name;
+    actions.run(bare, sector.id, index);
 }
 
 export function hasGesture(sector: RingSector, gesture: string): bool {
-  for (let i = 0; i < sector.gestures.length; i++) {
-    if (sector.gestures[i] == gesture) return true;
-  }
-  return false;
+    for (let i = 0; i < sector.gestures.length; i++) {
+        if (sector.gestures[i] == gesture) return true;
+    }
+    return false;
 }
 
-const HIT_SECTOR: i32 = 1;      /* LK_NAV_HIT_SECTOR */
+const HIT_SECTOR: i32 = 1; /* LK_NAV_HIT_SECTOR */
 const HIT_SECTOR_HOLD: i32 = 4; /* LK_NAV_HIT_SECTOR_HOLD */
 
 /* The binding surface a page implements. Names are the page's own: a page
  * can route a tap to a function, a hold to another, and motion to a state
  * object, without touching C. */
 export class RingActions {
-  tap(id: string, index: i32): void {}
-  hold(id: string, index: i32): void {}
-  motion(steps: i32): void {}
-  /* A target beginning with '@' names an action here instead of a page. */
-  run(name: string, id: string, index: i32): void {}
+    tap(id: string, index: i32): void {}
+    hold(id: string, index: i32): void {}
+    motion(steps: i32): void {}
+    /* A target beginning with '@' names an action here instead of a page. */
+    run(name: string, id: string, index: i32): void {}
 }
 
 /* One reusable component per page: it owns no geometry, only dispatch. The
  * generator reads RING; this component reads the same rows at runtime. */
 export class RingComponent {
-  sectors: RingSector[];
-  actions: RingActions;
+    private labelWeight: I32 = 8;
+    private labelInk: Colour = { r: 255, g: 255, b: 255, a: 255 };
+    private labelBand: Colour = { r: 0, g: 0, b: 255, a: 255 };
+    private labels: Uint8Array[] = [];
+    sectors: RingSector[];
+    actions: RingActions;
 
-  constructor(sectors: RingSector[], actions: RingActions) {
-    this.sectors = sectors;
-    this.actions = actions;
-  }
-
-  hit(kind: i32, index: i32): void {
-    if (index < 0 || index >= this.sectors.length) return;
-    const sector = this.sectors[index];
-    if (kind == HIT_SECTOR && hasGesture(sector, GESTURE_TAP)) {
-      const bound = bindingFor(sector, GESTURE_TAP);
-      const target = sector.target;
-      if (bound.length > 0)
-        runBinding(this.actions, bound, sector, index);
-      else if (target.length > 0 && target.charAt(0) == '@')
-        runBinding(this.actions, target.substring(1), sector, index);
-      else
-        this.actions.tap(sector.id, index);
-    } else if (kind == HIT_SECTOR_HOLD && hasGesture(sector, GESTURE_HOLD)) {
-      const bound = bindingFor(sector, GESTURE_HOLD);
-      const target = sector.target;
-      if (bound.length > 0)
-        runBinding(this.actions, bound, sector, index);
-      else if (target.length > 0 && target.charAt(0) == '@')
-        runBinding(this.actions, target.substring(1), sector, index);
-      else
-        this.actions.hold(sector.id, index);
+    constructor(sectors: RingSector[], actions: RingActions) {
+        this.sectors = sectors;
+        this.actions = actions;
+        for (let i = 0; i < sectors.length; i++) this.labels.push(Uint8Array.wrap(String.UTF8.encode(sectors[i].id)));
     }
-  }
 
-  scroll(steps: i32): void {
-    if (steps == 0) return;
-    for (let i = 0; i < this.sectors.length; i++) {
-      if (hasGesture(this.sectors[i], GESTURE_MOTION)) {
-        const sector = this.sectors[i];
-        const bound = bindingFor(sector, GESTURE_MOTION);
-        if (bound.length > 0)
-          runBinding(this.actions, bound, sector, i);
-        else
-          this.actions.motion(steps);
-        return;
-      }
+    hit(kind: i32, index: i32): void {
+        if (index < 0 || index >= this.sectors.length) return;
+        const sector = this.sectors[index];
+        if (kind == HIT_SECTOR && hasGesture(sector, GESTURE_TAP)) {
+            const bound = bindingFor(sector, GESTURE_TAP);
+            const target = sector.target;
+            if (bound.length > 0) runBinding(this.actions, bound, sector, index);
+            else if (target.length > 0 && target.charAt(0) == "@")
+                runBinding(this.actions, target.substring(1), sector, index);
+            else this.actions.tap(sector.id, index);
+        } else if (kind == HIT_SECTOR_HOLD && hasGesture(sector, GESTURE_HOLD)) {
+            const bound = bindingFor(sector, GESTURE_HOLD);
+            const target = sector.target;
+            if (bound.length > 0) runBinding(this.actions, bound, sector, index);
+            else if (target.length > 0 && target.charAt(0) == "@")
+                runBinding(this.actions, target.substring(1), sector, index);
+            else this.actions.hold(sector.id, index);
+        }
     }
-  }
 
-  /* Optional painter: one arc per declared sector, from the midpoint with
-   * its previous neighbour to the midpoint with its next. The stroke order
-   * and the World-ink door are shared by every page that opts in. */
-  draw(g: Graphics, world: World, sectors: RingSector[], style: RingStyle): void {
-    g.noFill();
-    g.stroke(world.ink(style.inkSlot));
-    g.strokeWeight(style.weight);
-    const diameter: I32 = style.outerRadius * 2;
-    for (let i = 0; i < sectors.length; i++) {
-      const current = sectors[i];
-      const previous = sectors[(i + sectors.length - 1) % sectors.length];
-      const next = sectors[(i + 1) % sectors.length];
-      const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
-      const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
-      g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
+    scroll(steps: i32): void {
+        if (steps == 0) return;
+        for (let i = 0; i < this.sectors.length; i++) {
+            if (hasGesture(this.sectors[i], GESTURE_MOTION)) {
+                const sector = this.sectors[i];
+                const bound = bindingFor(sector, GESTURE_MOTION);
+                if (bound.length > 0) runBinding(this.actions, bound, sector, i);
+                else this.actions.motion(steps);
+                return;
+            }
+        }
     }
-  }
+
+    /* Optional painter: one arc per declared sector, from the midpoint with
+     * its previous neighbour to the midpoint with its next. The stroke order
+     * and the World-ink door are shared by every page that opts in. */
+    draw(g: Graphics, world: World, sectors: RingSector[], style: RingStyle): void {
+        g.noFill();
+        g.stroke(world.ink(style.inkSlot));
+        g.strokeWeight(style.weight);
+        const diameter: I32 = style.outerRadius * 2;
+        for (let i = 0; i < sectors.length; i++) {
+            const current = sectors[i];
+            const previous = sectors[(i + sectors.length - 1) % sectors.length];
+            const next = sectors[(i + 1) % sectors.length];
+            const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
+            const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
+            g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
+        }
+        /* One scope PER label: translate to the ring-edge anchor, rotate by
+         * the sector's clock direction, draw at the local origin, pop. The
+         * anchor's unit vector comes from the engine's committed sine table,
+         * not Math.cos/sin; the run's own angle is the quarter turn that
+         * cancels that rotation, so the composed angle the v8 executor reads
+         * is still the sector's clock angle. Vertical centring stays
+         * caller-side: the wire aligns horizontally only. */
+        for (let i = 0; i < sectors.length; i++) {
+            const sectorAngle: Angle = deg(<i32>sectors[i].degrees - 90);
+            const ux: I32 = bamCosQ16(sectorAngle);
+            const uy: I32 = bamSinQ16(sectorAngle);
+            /* ux/uy are Q16; one shift yields WHOLE pixels, then the anchor
+             * is widened once to the Q16 translation the v8 matrix carries. */
+            const anchorX: I32 = (style.centerX + ((ux * style.labelRadius) >> 16)) << 16;
+            const anchorY: I32 = (style.centerY + ((uy * style.labelRadius) >> 16)) << 16;
+            g.push();
+            g.translate(anchorX, anchorY);
+            g.rotate(sectorAngle);
+            g.textStroke(this.labelBand);
+            g.textStrokeWeight(this.labelWeight);
+            g.text(
+                this.labels[i],
+                0,
+                -style.labelSize / 2,
+                style.labelSize,
+                this.labels[i].length,
+                deg(90),
+                this.labelInk,
+            );
+            g.pop();
+        }
+    }
 }
 
 /* The boundary between neighbours is their midpoint in degrees. The forward
  * distance is folded at half a turn, so a wrap (settings -> back) needs no
  * special case. The caller converts the result to the sketch's angle type. */
 export function ringMidpoint(from: u16, to: u16): u16 {
-  let forward: i32 = <i32>to - <i32>from;
-  if (forward < 0) forward += 360;
-  return <u16>((<i32>from + forward / 2) % 360);
+    let forward: i32 = <i32>to - <i32>from;
+    if (forward < 0) forward += 360;
+    return <u16>((<i32>from + forward / 2) % 360);
 }

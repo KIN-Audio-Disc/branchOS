@@ -536,6 +536,22 @@ int lk_sketch_tint(lk_core *c, lk_rgba tint);
 int lk_sketch_push(lk_core *c);
 int lk_sketch_pop(lk_core *c);
 
+/* transform(matrix36): emit the v8 `transform` (0x43) state op from exactly
+ * 36 bytes of row-major 16.16 matrix, words [a, b, tx, c, d, ty, 0, 0, ONE].
+ * The bytes are copied by the emitter into the segment; the caller keeps the
+ * scratch. Length is the caller's contract (the door refuses anything else),
+ * because gfx_emit_transform always writes 36 bytes and a shorter blob would
+ * read past the guest's buffer. The executor names a projective third row, a
+ * shear, a mirror and a singular matrix; this verb only transports the words.
+ * Like the pen, the matrix is state: push snapshots it and pop restores it.
+ */
+int lk_sketch_transform(lk_core *c, const uint8_t *matrix36);
+
+/* transform_reset(): emit `transform_reset` (0x44) — every following draw maps
+ * through the identity until the next transform. Writing identity over
+ * identity is an exact no-op and is never counted as an error. */
+int lk_sketch_transform_reset(lk_core *c);
+
 /* color(r,g,b,a): BYTE domain (0..255 channels and hue), converted in RGB,
  * HSB or HSL by the current colour mode. The conversion lives in hsb.c; a
  * NULL core returns opaque black, the one value with no error channel here.

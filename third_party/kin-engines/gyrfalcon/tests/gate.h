@@ -214,7 +214,7 @@ __attribute__((unused)) static int v6_emit_text_run(gfx_op_writer *w, int16_t x,
                             uint8_t font, uint8_t size, uint16_t colour,
                             int angle, uint8_t align, uint8_t slot, uint8_t n,
                             const uint8_t *utf8) {
-  (void)size; /* wire v7 carries em_q8, not a fixed bitmap size */
+  (void)size; /* wire v7 introduced, v8 carries, em_q8, not a fixed bitmap size */
   if (angle != 0) {
     return GFX_OP_OK; /* v6 has no angle field: nothing is emitted */
   }

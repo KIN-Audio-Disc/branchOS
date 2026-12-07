@@ -12,11 +12,11 @@
 #define GYRFALCON_VERSION_H
 
 #define GYRFALCON_VERSION_MAJOR 0
-#define GYRFALCON_VERSION_MINOR 12
+#define GYRFALCON_VERSION_MINOR 13
 #define GYRFALCON_VERSION_PATCH 0
 
 /* String form, for logs and debug records. Keep in sync with the numbers
  * above; the Arachnid debug engine reports it verbatim. */
-#define GYRFALCON_VERSION_STRING "0.12.0"
+#define GYRFALCON_VERSION_STRING "0.13.0"
 
 #endif /* GYRFALCON_VERSION_H */

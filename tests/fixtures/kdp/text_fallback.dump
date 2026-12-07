@@ -1,7 +1,8 @@
 # text_fallback
-# frame_bytes=39
+# frame_bytes=61
 # flags=0x00
     84 FONT_FACE font=0 flags=4 weight=700 fallback=255 family=KIN Sans
-    cc TEXT_RUN x=12 y=200 font=0 size=1 colour=65535 angle=0 align=0 slot=255 bytes=7 text=KIN \xe2\x99\xab
+    0c STYLE mask=1 fill_r=255 fill_g=255 fill_b=255 fill_a=255 stroke_r=0 stroke_g=0 stroke_b=0 stroke_a=255 text_r=0 text_g=0 text_b=0 text_a=255 stroke_weight=0 text_stroke_weight=0 cap=0 join=0 blend=1
+    d0 TEXT x=12 y=200 angle_bam16=0 em_q8=2048 font=0 align=0 n=7 tracking_q8=0 word_q8=0 flags=0 text=KIN \xe2\x99\xab
     00 END_FRAME
 # stream seq=1 chunks=1 complete=1

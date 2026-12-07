@@ -10,10 +10,20 @@
 // it by sha256), so a stale module breaks consumers at runtime when the
 // host calls the missing function.
 // The release-only wasm gate compares rendered FRAMES and cannot see this
-// class of drift — hence this gate, which parses declarations
-// as plain text, compiles the committed artifact, and asserts
-// consistency in both directions. Needs only node (no C toolchain:
-// CI has no pinned wasm clang).
+// class of drift — hence this gate, which parses declarations and the CMake
+// link list as plain text and asserts consistency in both directions. Needs
+// only node (no C toolchain: CI has no pinned wasm clang).
+//
+// WHY THE COMMITTED ARTEFACT MAY LACK A NEW DOOR. `dist/leafos-core.wasm` is
+// the last RELEASE's bytes: between a source change and the release that
+// publishes it, a declared door cannot be in that artefact (AGENTS.md §7).
+// Rebuilding dist here would fabricate a manifest the pin does not describe.
+// So this row reads the artefact for the surface it DOES publish, and reads
+// CMake for every PENDING door: a header export absent from both is exactly a
+// wasm-ld dead-strip defect, and an export the artefact has but the header no
+// longer declares is the other direction. The path-filtered release lane
+// (tests/artifact/leafos-wasm.test.mjs) still compares fresh bytes to the
+// committed artefact on the push that rebuilds it — this row is not a skip.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -51,17 +61,42 @@ function moduleExports(wasmPath) {
 		.sort();
 }
 
-test('wasm ABI surface: every LK_WASM_EXPORT in leafos_wasm.h exists on the committed module (dead-strip gate)', () => {
+// The explicit wasm-ld link list, with comments removed so prose cannot
+// satisfy a check about a linked symbol.
+function linkedExports(src) {
+	const start = src.indexOf('set(LEAFOS_WASM_EXPORTS');
+	const end = src.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS');
+	assert.ok(start >= 0 && end > start, `${cmakePath} has no LEAFOS_WASM_EXPORTS block`);
+	const block = src.slice(start, end).replace(/#[^\n]*/g, ' ');
+	const names = [...new Set(block.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? [])].sort();
+	assert.ok(names.length > MIN_PLAUSIBLE_SYMBOLS,
+		`CMake link list parsed only ${names.length} symbols — the parser is broken`);
+	return new Set(names);
+}
+
+test('wasm ABI surface: every LK_WASM_EXPORT is linked, published or pending (dead-strip gate)', () => {
 	const declared = headerExports(readFileSync(headerPath, 'utf8'));
 	assert.ok(
 		declared.length > MIN_PLAUSIBLE_SYMBOLS,
 		`header parse found only ${declared.length} symbols in ${headerPath} — the parser is broken, refusing a vacuous pass`
 	);
 	const exported = new Set(moduleExports(committedWasm));
-	const missing = declared.filter((s) => !exported.has(s));
-	assert.deepEqual(
-		missing,
-		[],
-		`committed ${committedWasm} is missing ${missing.length} header-declared export(s): ${missing.join(', ')} — wasm-ld dead-strips symbols absent from the LEAFOS_WASM_EXPORTS list in ${cmakePath}; add them there and run \`npm run wasm\``
-	);
+	const linked = linkedExports(readFileSync(cmakePath, 'utf8'));
+	const unlinked = declared.filter((s) => !linked.has(s));
+	assert.deepEqual(unlinked, [],
+		`${unlinked.length} header export(s) are absent from LEAFOS_WASM_EXPORTS in ${cmakePath}: ${unlinked.join(', ')} — wasm-ld would dead-strip them`);
+	const pending = declared.filter((s) => !exported.has(s));
+	/* A pending door must be a DELIBERATE table change, not a stray header
+	 * declaration: the mapping table names it as an import, a host helper or a
+	 * refused export (the last kind is linked but never offered to a guest). */
+	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+	const offered = new Set([...api.imports, ...api.hostImports].map((e) => e.export));
+	const unknown = pending.filter((s) => !offered.has(s) && !api.refusedDoors.includes(s));
+	assert.deepEqual(unknown, [],
+		`pending export(s) not named by tools/sketch-api.json: ${unknown.join(', ')}`);
+	/* The reverse is NOT asserted: retired doors and `memory` stay on the
+	 * published module for ABI stability after their declarations are removed. */
+	assert.ok(exported.size > MIN_PLAUSIBLE_SYMBOLS,
+		`committed module parse found only ${exported.size} exports — the parser is broken`);
+	console.log(`ABI_SURFACE declared=${declared.length} published=${exported.size} pending=${pending.length} (${pending.join(',') || 'none'})`);
 });

@@ -32,6 +32,25 @@
 
 ### Changed
 
+- **The template consumes KDP wire v8: leafOS `v0.36.0` and untagged
+  kin-engines `a0d2c8e`.** `third_party/leafos/` is re-vendored from the
+  release commit `af21121f940a40f775392cfab16e484949de313a` (not the later
+  branch head) and `third_party/kin-engines/` from
+  `a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c` (gyrfalcon 0.13.0). The pin
+  authority applies `transform` to text as well as geometry; no opcode was
+  added or renumbered. `tools/check_generated.py --write` re-derives the
+  v8 wire table, vectors, guest bytes and both door tables; the adopted guest
+  is rebuilt from the exact release commit with `tools/update_guest_pin.mjs
+  --template-only` so no WEBSITE path is written. The handshake moves to 79
+  doors / ABI 524367 and the guest imports 29 doors (26 leafOS + 3 Albatross).
+  Host fixtures, the version byte, the byte-level audit and the desktop
+  client's text-under-transform anchor move with the pin; the generated v8
+  table is cross-checked against `ops.json` rather than a typed 8.
+  `make ci` is green (62/62 host CTest, 253 python tests) with MRAM 373,200 B,
+  DTCM static 230,352 B and Shared SRAM 1,474,988 B — the existing approved
+  `libleafos_core.a` `.bss` → `.sram_bss` mapping already covers the new bridge
+  arenas, so no new memory model was introduced.
+
 - **The adopted leafOS guest moves to the 26-door committed tree `2b46d7d`.**
   `third_party/leafos/` is re-vendored from the untagged commit one past
   `v0.29.0`; the guest bytes and pin are rebuilt by leafOS's own scripts and

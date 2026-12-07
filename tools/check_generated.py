@@ -19,10 +19,10 @@ now derived, never edited:
         copied verbatim, with this template's additions spliced in from the
         hand-written `platform/wasm/player_api.local.inc`.
   * src/generated/guest_wasm.inc
-        The pinned v4 creative guest as C bytes, derived from
+        The pinned leafOS v0.36.0 creative guest as C bytes, derived from
         assets/creative/leafos-adopt.wasm and its pin JSON. The device flash
-        and the host WAMR test must instantiate the same 18,968 B.
-  * tests/vectors/kdp_v4_core.hex, tests/vectors/kdp_v4_scene.hex
+        and the host WAMR test must instantiate the same 42,329 B.
+  * tests/vectors/kdp_v8_core.hex, tests/vectors/kdp_v8_scene.hex
         The conformance vectors, copied verbatim from the pinned
         `gyrfalcon/ops/vectors/`, under a provenance header. A stale copy of
         one of these is exactly the bug this gate exists to catch: the repo
@@ -85,8 +85,8 @@ OPS_INC = REPO_ROOT / "src" / "kdp_protocol_table.inc"
 PLAYER_API = REPO_ROOT / "platform" / "wasm" / "player_api.h"
 PLAYER_API_ADDENDUM = REPO_ROOT / "platform" / "wasm" / "player_api.local.inc"
 VECTORS = (
-    REPO_ROOT / "tests" / "vectors" / "kdp_v7_core.hex",
-    REPO_ROOT / "tests" / "vectors" / "kdp_v7_scene.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v8_core.hex",
+    REPO_ROOT / "tests" / "vectors" / "kdp_v8_scene.hex",
 )
 # The pinned creative GUEST module is template-owned INPUT, not a build output.
 # Its pin JSON records the bytes, hash and exports; the generated C array below
@@ -100,8 +100,9 @@ POWER_CSV = REPO_ROOT / "docs" / "power_budget.csv"
 POWER_JSON = REPO_ROOT / "docs" / "power_budget.json"
 
 VECTOR_SOURCES = {
-    # The pin names its v7 vectors by the last pre-break filename; the bytes
-    # and their header comment are v7. Derive once, from that one authority.
+    # The pin still names its v8 vectors by the last pre-break filename;
+    # the bytes and their header comment are v8. Derive once, from that one
+    # authority.
     VECTORS[0]: "gyrfalcon/ops/vectors/kdp_v6_core.hex",
     VECTORS[1]: "gyrfalcon/ops/vectors/kdp_v6_scene.hex",
 }
@@ -1692,8 +1693,9 @@ def derive_vector(path):
 
 
 # ---------------------------------------------------------------------------
-# The v4 creative GUEST (leafos 2b46d7d): src/generated/guest_wasm.inc,
-# src/generated/leafos_symbols.c and src/generated/albatross_symbols.c
+# The v8 creative GUEST (leafOS v0.36.0, af21121):
+# src/generated/guest_wasm.inc, src/generated/leafos_symbols.c and
+# src/generated/albatross_symbols.c
 #
 # The guest draws by CALLING DOORS on an adopted core; it does not emit a byte
 # stream the host replays. Three artefacts come out of ONE pinned module:
@@ -1701,12 +1703,12 @@ def derive_vector(path):
 #   guest_wasm.inc        the guest's bytes as C, plus the abi and the memory
 #                         limits the derivation reads out of those same bytes.
 #   leafos_symbols.c      the NativeSymbol[] WAMR binds module "leafos" with:
-#                         81 doors (76 core imports + 5 host helpers) and the
-#                         refused names. The shipped guest imports 23 of them.
+#                         79 doors (74 core imports + 5 host helpers) and the
+#                         refused names. The shipped guest imports 26 of them.
 #   albatross_symbols.c   the three host-projection doors the shipped PLAYING
 #                         page imports from module "albatross" instead: the two
 #                         signed-seconds reads and the one play/pause flip. They
-#                         stay out of the 81-door handshake table so a guest that
+#                         stay out of the 79-door handshake table so a guest that
 #                         does not use them keeps the same ABI.
 #
 # Nothing here trusts a download. The guest bytes are checked against the pin
@@ -1907,7 +1909,7 @@ def _adopted_guest():
 
 
 def _sketch_facade_signatures():
-    """The 81 wasm signatures, from the pin's generated AS facade.
+    """The 79 wasm signatures, from the pin's generated AS facade.
 
     sketch-api.json declares every door's parameters but NOT the five host
     helpers' return type (they are host imports; the pin records no result for
@@ -2105,7 +2107,7 @@ def derive_guest_wasm():
     the device cannot open a file and must not fetch an unpinned sketch at boot,
     so the bytes the host test instantiates are the bytes flashed in the image.
     The abi and the memory limits beside them are the pin's claims RE-DERIVED
-    from these bytes, so no C source spells 65617 or a page count by hand.
+    from these bytes, so no C source spells an ABI or a page count by hand.
     """
     blob, pin, facts = _adopted_guest()
     table = _leafos_door_table()
@@ -2167,7 +2169,7 @@ def derive_guest_wasm():
         "/* Provenance: assets/creative/leafos-adopt.pin.json, the",
         f" * {pin.get('artefact')} of {pin.get('repo')} {pin.get('tag')}; sha256 {digest}.",
         " *",
-        " * The v4 creative GUEST: it draws by CALLING DOORS on an adopted core, so",
+        " * The v8 creative GUEST: it draws by CALLING DOORS on an adopted core, so",
         " * this array is instantiated (src/creative_guest.c), not replayed. It is",
         " * the DEFAULT UI's module (src/ui_source_as.c) since the E6 cutover.",
         " *",
@@ -2214,7 +2216,7 @@ def _leafos_pin_identity():
 def derive_leafos_symbols():
     """src/generated/leafos_symbols.c: the NativeSymbol[] for module "leafos".
 
-    The table is the FULL 81-door surface (76 core imports + 5 host helpers),
+    The table is the FULL 79-door surface (74 core imports + 5 host helpers),
     not the 23 the shipped guest happens to import: WAMR resolves what the
     module asks for and a guest built against a narrower surface must not need
     a second table here. `.symbol` is the pin's `export` (lk_wasm_*), never the
@@ -2389,8 +2391,8 @@ def derive_leafos_symbols():
 
 
 def _albatross_door_facts():
-    """The three named doors, with signatures read from the pinned module."""
-    blob, _pin, facts = _adopted_guest()
+    """The pin, bytes and three named doors with their pinned signatures."""
+    blob, pin, facts = _adopted_guest()
     found = [
         (name, signature)
         for module, name, signature in facts["imports"]
@@ -2407,7 +2409,9 @@ def _albatross_door_facts():
                 f"{name}: the pinned module imports it as {signature}, the host "
                 f"projection declares {ALBATROSS_SIGNATURE}"
             )
-    return blob, sorted(found)
+    if not pin.get("repo") or not pin.get("tag"):
+        raise PinUnusable("leafos-adopt.pin.json: no repo or tag for the provenance header")
+    return blob, pin, sorted(found)
 
 
 def derive_albatross_symbols():
@@ -2421,7 +2425,7 @@ def derive_albatross_symbols():
     into the firmware image. A fourth name or a second foreign module fails
     this derivation instead of silently gaining a binding.
     """
-    blob, doors = _albatross_door_facts()
+    blob, pin, doors = _albatross_door_facts()
     digest = hashlib.sha256(blob).hexdigest()
     wrappers = []
     rows = []
@@ -2445,7 +2449,7 @@ def derive_albatross_symbols():
             "/* GENERATED from tools/check_generated.py - do not edit by hand.",
             " *",
             " * Provenance: assets/creative/leafos-adopt.pin.json, the adopted guest",
-            f" * of two1zero3/leafos 2b46d7d; sha256 {digest}.",
+            f" * of {pin['repo']} {pin['tag']}; sha256 {digest}.",
             " * The three doors below are the guest's ONLY imports outside module",
             ' * "leafos". Their C answers are declared in src/creative_guest.h and',
             " * implemented there as named refusals, not as a device transport.",

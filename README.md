@@ -10,7 +10,7 @@ the **Ambiq Apollo510D Lite EVB**. The image runs FreeRTOS, a full CMSIS-DSP
 library (FIR/biquad/FFT/MFCC, MVE-accelerated) and CMSIS-NN, a BLE
 peripheral (advertising, encrypted GATT, bond journal; miniBLE is the target
 runtime host) mirroring the display to clients over **KDP** (wire pinned from kin-engines at
-`KDP_VERSION`, currently 4), a sandboxed WAMR engine with transactional hot reload, the
+`KDP_VERSION`, currently 8), a sandboxed WAMR engine with transactional hot reload, the
 **Gyrfalcon** software rasteriser at 240×240 (NemaGFX stays as the rollback
 lever), USB-C composite (MSC + CDC), a song metadata index, verified J-Link
 flashing, tests, and memory checks.
