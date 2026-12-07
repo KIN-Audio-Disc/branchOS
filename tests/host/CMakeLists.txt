@@ -894,6 +894,12 @@ target_include_directories(test_wasm_abi PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/platform"
 )
+# The guest header is copied verbatim from the pinned wasm ABI and carries
+# clang import attributes plus clang diagnostic pragmas. GCC warns about both
+# under -Werror even though the layout assertions are compiler-independent.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(test_wasm_abi PRIVATE -Wno-unknown-pragmas -Wno-attributes)
+endif()
 kin_host_test(wasm_abi test_wasm_abi core)
 kin_host_test(cmsis_nn_result test_cmsis_nn_result core)
 kin_host_test(cmsis_dsp_smoke test_cmsis_dsp_smoke audio)
