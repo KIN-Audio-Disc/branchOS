@@ -40,6 +40,9 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  WIRE_VERSION, OPS
+} from '../../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const committedWasm = join(root, 'dist', 'leafos-core.wasm');
@@ -85,14 +88,13 @@ function wasmStats(wasm) {
 // wire version are read from kdp/ops/ops.json, and the semantic constants
 // from the pinned gyrfalcon_color.h. Nothing is copied from an older frame
 // and no byte is typed twice: a table change moves this test with the pin.
-const OPS = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
-                                         'kdp', 'ops', 'ops.json'), 'utf8'));
+const OPS_JSON = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
+                                              'kdp', 'ops', 'ops.json'), 'utf8'));
 const COLOUR_HEADER = readFileSync(join(root, 'third_party', 'kin-engines',
                                         'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
-const HEADER_BYTES = OPS.wire.header_bytes;
-const OP_BY_NAME = new Map(OPS.ops.map((op) => [op.name, op]));
+const HEADER_BYTES = OPS_JSON.wire.header_bytes;
 const CODE = (name) => {
-	const op = OP_BY_NAME.get(name);
+	const op = OPS.find((entry) => entry.name === name);
 	assert.ok(op && op.opcode !== undefined, `${name}: not an active op in the pin`);
 	return op.opcode;
 };
@@ -125,12 +127,12 @@ function crc16(bytes, start, count) {
  * order. The field-type table supplies both width and signedness, so this
  * helper cannot invent a layout when v8 moves one. */
 function encodeOp(name, values) {
-	const op = OP_BY_NAME.get(name);
+	const op = OPS.find((entry) => entry.name === name);
 	assert.ok(op && op.wire, `${name}: no wire row in the pin`);
 	const parts = [Buffer.from([op.opcode])];
 	for (const field of op.wire) {
 		const [type, fieldName] = field.split(' ');
-		const def = OPS.field_types[type];
+		const def = OPS_JSON.field_types[type];
 		assert.ok(def && Number.isInteger(def.bytes), `${name}.${fieldName}: no ${type} width`);
 		const value = values[fieldName];
 		assert.ok(Number.isInteger(value), `${name}.${fieldName}: no value`);
@@ -149,7 +151,7 @@ function encodeOp(name, values) {
  * of every rect pixel without moving an op or changing a pixel count. */
 function releaseFrame(clearColour) {
 	const head = Buffer.alloc(HEADER_BYTES);
-	head[0] = OPS.wire.version;
+	head[0] = WIRE_VERSION;
 	head[3] = 1;
 	const body = Buffer.concat([
 		encodeOp('clear', { colour: clearColour & 0xffff }),

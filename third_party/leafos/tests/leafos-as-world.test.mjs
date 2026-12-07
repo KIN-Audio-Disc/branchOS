@@ -26,6 +26,7 @@ import {
   assertCoreFreestanding, assertShippedImportSet, appendStateHost,
   decodeStateCore, decodeRecord, frameBytes, rgba, RECORDS
 } from "../tools/sketch-host.mjs";
+import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -38,27 +39,33 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OPS_JSON = JSON.parse(
   fs.readFileSync(path.join(root, 'third_party', 'kin-engines', 'kdp', 'ops', 'ops.json'), 'utf8')
 );
-const WIDTH = { u8: 1, i8: 1, u16: 2, i16: 2, u32: 4, i32: 4 };
+/* The generated view is the single definition of opcode and field width. Blob
+ * metadata and the retirement list stay direct ops.json reads: the generated
+ * view does not carry either. */
+const width = (type) => {
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  return n >= 0 ? n : 0;
+};
+const blobOf = (op) => OPS_JSON.ops.find((row) => row.name === op.name)?.blob;
 const OP_LEN = new Map();
-const OP_CODE = new Map();
-for (const op of OPS_JSON.ops) {
+for (const op of OPS) {
   if (op.opcode === undefined || op.opcode === null) continue;
-  OP_CODE.set(op.name, op.opcode);
+  const blob = blobOf(op);
   let fixed = 0;
   let lenAt = 0;
   for (const field of op.wire ?? []) {
     const [type, name] = field.split(' ');
-    if (op.blob && op.blob.len_field === name) lenAt = fixed;
-    fixed += WIDTH[type] ?? 0;
+    if (blob && blob.len_field === name) lenAt = fixed;
+    fixed += width(type);
   }
-  OP_LEN.set(op.opcode, op.blob
-    ? { fixed, blob: true, lenAt, blobBytes: op.blob.fixed ?? null }
+  OP_LEN.set(op.opcode, blob
+    ? { fixed, blob: true, lenAt, blobBytes: blob.fixed ?? null }
     : { fixed, blob: false });
 }
 /* Names are the authority; a number typed here is how a retired opcode outlives
  * the table that retired it. */
 const CODE = (name) => {
-  const value = OP_CODE.get(name);
+  const value = OPS.find((entry) => entry.name === name)?.opcode;
   assert.ok(value !== undefined, `the pinned table has no ${name} opcode`);
   return value;
 };
@@ -68,12 +75,12 @@ const RETIRED = (name) => {
   return row.opcode;
 };
 const STYLE_OFF = (field) => {
-  const style = OPS_JSON.ops.find((op) => op.name === 'style');
+  const style = OPS.find((op) => op.name === 'style');
   let at = 0;
   for (const entry of style.wire) {
     const [type, name] = entry.split(' ');
     if (name === field) return at;
-    at += WIDTH[type];
+    at += width(type);
   }
   assert.fail(`the pinned style record has no ${field} field`);
 };
@@ -120,13 +127,18 @@ function opSpans(bytes) {
   return spans;
 }
 
-const corePath = buildCore();
+/* ONE build and ONE shipped-entry compile for this file. Both are lazy paths:
+ * each test instantiates a FRESH core and guest from the same bytes. */
+let corePath;
+const builtCorePath = () => (corePath ??= buildCore());
+let entryWasm;
+const shippedEntry = () => (entryWasm ??= compileSketch(path.join(root, 'as', 'entry.ts'), 'as-world'));
 
 test("the core emits its own state record and the sketch draws from it", async () => {
-  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "creative");
+  const wasm = shippedEntry();
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
-  const core = await createCore(corePath);
+  const core = await createCore(builtCorePath());
   assertCoreFreestanding(core.module);
   const sketch = await instantiateSketch(module, core);
   const x = sketch.exports;
@@ -262,9 +274,9 @@ test("the core emits its own state record and the sketch draws from it", async (
 });
 
 test("no state_core lane is a NAMED answer, and the pages draw the documented defaults", async () => {
-  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "norecord");
+  const wasm = shippedEntry();
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
-  const core = await createCore(corePath);
+  const core = await createCore(builtCorePath());
 
   /* A core that holds NO record: the copy door answers 0 for the length, which
    * is exactly the condition a page kitchen-sink must survive. Only the door's
@@ -361,7 +373,7 @@ test("the cover a page blits is the SHELL's handle, and absent means no cover", 
   const probeWasm = compileSketch(path.join(root, "tests", "fixtures", "as-cover-probe.ts"), "coverprobe");
   const probe = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(probeWasm)), {});
   const p = probe.exports;
-  const core = await createCore(corePath);
+  const core = await createCore(builtCorePath());
   const channel = () => Uint8Array.from(new Uint8Array(core.exports.memory.buffer,
     core.exports.lk_wasm_state_ptr() >>> 0, core.exports.lk_wasm_state_len() | 0));
   const feed = () => {
@@ -390,10 +402,10 @@ test("the cover a page blits is the SHELL's handle, and absent means no cover", 
 
   /* The pages: the blit is emitted exactly when a handle is bound, on the
    * tiles BROWSE has always covered and in PLAYING's Coverflow box. */
-  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "cover");
+  const wasm = shippedEntry();
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
-  const worldCore = await createCore(corePath);
+  const worldCore = await createCore(builtCorePath());
   const sketch = await instantiateSketch(module, worldCore);
   const blits = makeBlitCounter(worldCore, sketch);
   assert.equal(blits(1, 0, {}), 0,
@@ -423,10 +435,10 @@ test("the cover a page blits is the SHELL's handle, and absent means no cover", 
  * answers exactly the mirror's last record. The old truncation is the failing
  * assertion: a 61 B answer beside a 264 B frame is what this test refuses. */
 test("a BROWSE frame with cover art publishes the WHOLE frame, not its last segment", async () => {
-  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "mirror");
+  const wasm = shippedEntry();
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
-  const core = await createCore(corePath);
+  const core = await createCore(builtCorePath());
   const sketch = await instantiateSketch(module, core);
   const x = sketch.exports;
 

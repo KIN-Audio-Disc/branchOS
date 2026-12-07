@@ -15,15 +15,30 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  bamSinQ16, bamCosQ16, BAM_INDEX_SHIFT,
+  Q16_ONE, Q8_ONE, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
+  MATRIX_THIRD_ROW, MATRIX_LAYOUT
+} from '../tools/pins.generated.mjs';
+import {
   API, compileSketch, buildCore, createCore, instantiateSketch,
   assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from '../tools/sketch-host.mjs';
+import {
+  WIRE_VERSION, OPS, fixedPayloadSize
+} from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pin = join(root, 'third_party', 'kin-engines');
 const opsDoc = JSON.parse(readFileSync(join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
 const wireHeader = readFileSync(join(pin, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');
 const colourHeader = readFileSync(join(pin, 'gyrfalcon', 'include', 'gyrfalcon_color.h'), 'utf8');
+
+/* ONE build and ONE shipped-entry compile for this file. Both are lazy paths:
+ * each test instantiates a FRESH core and guest from the same bytes. */
+let corePath;
+const builtCore = () => (corePath ??= buildCore());
+let entryWasm;
+const shippedEntry = () => (entryWasm ??= compileSketch(join(root, 'as', 'entry.ts'), 'style-shipped'));
 
 const macro = (text, name) => {
   const m = new RegExp(`^#define\\s+${name}\\s+([^\\s/]+)`, 'm').exec(text);
@@ -33,39 +48,44 @@ const macro = (text, name) => {
 };
 const C = (name) => macro(colourHeader, name);
 const TEXT_STROKE = C('LK_STYLE_TEXT_STROKE_ON');
-const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
-const byCode = new Map(opsDoc.ops.filter((o) => o.opcode !== undefined)
-  .map((op) => [op.opcode, op]));
+const opByName = (name) => OPS.find((op) => op.name === name);
+const opByCode = (opcode) => OPS.find((op) => op.opcode === opcode);
+/* Blob metadata stays a direct ops.json read: the generated view names blob
+ * wire fields but does not carry their length field, unit or fixed count. */
+const blobOf = (op) => opsDoc.ops.find((row) => row.name === op.name)?.blob;
 const code = (name) => {
-  const op = byName.get(name);
+  const op = opByName(name);
   assert.equal(typeof op?.opcode, 'number', `${name}: no opcode in the pinned table`);
   return op.opcode;
 };
 const width = (type) => {
-  const n = opsDoc.field_types[type]?.bytes;
-  assert.ok(Number.isInteger(n) && !opsDoc.field_types[type]?.variable,
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  assert.ok(Number.isInteger(n) && n >= 0,
     `${type}: no fixed width in the pinned field types`);
   return n;
 };
 const fixedWidth = (type) => {
-  const row = opsDoc.field_types[type];
-  return row && !row.variable ? row.bytes : 0;
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  return n >= 0 ? n : 0;
 };
-const payloadLen = (op) => (op.wire ?? [])
-  .reduce((n, f) => n + fixedWidth(f.split(' ')[0]), 0);
+const payloadLen = (op) => fixedPayloadSize({
+  ...op,
+  wire: (op.wire ?? []).filter((f) => fixedPayloadSize({ wire: [f] }) >= 0),
+});
 const blobBytes = (op, bytes, at) => {
-  if (!op.blob || op.blob.fixed !== undefined) return op.blob?.fixed ?? 0;
-  const field = op.wire.find((f) => f.endsWith(` ${op.blob.len_field}`));
+  const blob = blobOf(op);
+  if (!blob || blob.fixed !== undefined) return blob?.fixed ?? 0;
+  const field = op.wire.find((f) => f.endsWith(` ${blob.len_field}`));
   const [type] = field.split(' ');
   const off = (op.wire ?? []).slice(0, (op.wire ?? []).indexOf(field))
     .reduce((n, f) => n + fixedWidth(f.split(' ')[0]), 0);
   const n = width(type) === 1 ? bytes[at + off]
     : (bytes.readUInt16LE ? bytes.readUInt16LE(at + off)
       : bytes[at + off] | (bytes[at + off + 1] << 8));
-  return n * op.blob.unit;
+  return n * blob.unit;
 };
 const fieldOff = (name, field) => {
-  const op = byName.get(name);
+  const op = opByName(name);
   let at = 0;
   for (const entry of op.wire ?? []) {
     const [type, key] = entry.split(' ');
@@ -78,7 +98,7 @@ const fieldOff = (name, field) => {
  * offset: the whole point of the one style door is that its layout is the
  * table's, and a drift in the table has to fail here by name. */
 const styleFields = (bytes) => Object.fromEntries(
-  (byName.get('style').wire ?? []).map((entry) => {
+  (opByName('style').wire ?? []).map((entry) => {
     const [type, key] = entry.split(' ');
     const at = fieldOff('style', key);
     let v = 0;
@@ -88,7 +108,7 @@ const styleFields = (bytes) => Object.fromEntries(
 /* The expected bytes are BUILT from the table's field order; no test hand-types
  * a payload layout that the emitter and executor already derive. */
 const expected = (name, values) => {
-  const op = byName.get(name);
+  const op = opByName(name);
   const out = [op.opcode];
   for (const field of op.wire ?? []) {
     const [type, key] = field.split(' ');
@@ -101,11 +121,11 @@ const expected = (name, values) => {
 };
 
 const parseFrame = (wire) => {
-  assert.equal(wire[0], opsDoc.wire.version, 'the frame carries the pinned wire version');
+  assert.equal(wire[0], WIRE_VERSION, 'the frame carries the pinned wire version');
   let at = opsDoc.wire.header_bytes;
   const ops = [];
   while (at < wire.length) {
-    const op = byCode.get(wire[at++]);
+    const op = opByCode(wire[at++]);
     assert.ok(op, `an unknown opcode at ${at - 1} would have been skipped, not named`);
     const n = payloadLen(op);
     assert.ok(at + n <= wire.length, `${op.name} payload overruns the frame`);
@@ -131,6 +151,19 @@ const segments = (stream) => {
   assert.equal(at, stream.length, 'a partial [u16 length] record was published');
   return ops;
 };
+const segmentOps = (stream) => {
+  let at = 0;
+  const records = [];
+  while (at + 2 <= stream.length) {
+    const n = stream[at] | (stream[at + 1] << 8);
+    at += 2;
+    assert.ok(n > 0 && at + n <= stream.length, 'a recorded segment overruns the stream');
+    records.push(parseFrame(stream.subarray(at, at + n)));
+    at += n;
+  }
+  assert.equal(at, stream.length, 'a partial [u16 length] record was published');
+  return records;
+};
 const frameTexts = (stream) => {
   const texts = [];
   let at = 0;
@@ -140,7 +173,7 @@ const frameTexts = (stream) => {
     const end = at + n;
     let p = at + opsDoc.wire.header_bytes;
     while (p < end) {
-      const op = byCode.get(stream[p++]);
+      const op = opByCode(stream[p++]);
       assert.ok(op, 'a recorded byte is not a pinned opcode');
       const start = p;
       p += payloadLen(op);
@@ -159,28 +192,36 @@ const frameTexts = (stream) => {
   }
   return texts;
 };
-/* The pin's committed 256-entry BAM table, read from bam.c rather than copied
- * into this test: the AS rotation helper is compared with it elsewhere, and
- * the expected ring matrices are derived from the same words here. */
-const bamTable = (() => {
-  const src = readFileSync(join(pin, 'gyrfalcon', 'src', 'bam.c'), 'utf8');
-  const start = src.indexOf('gfx_bam_sin_q15[256]');
-  const open = src.indexOf('{', start);
-  const close = src.indexOf('};', open);
-  assert.ok(start > 0 && open > start && close > open, 'the pin has no 256-word sine table');
-  const words = [...src.slice(open, close).matchAll(/-?\d+/g)].map((m) => Number(m[0]));
-  assert.equal(words.length, 256, 'the pinned BAM table is not 256 words');
-  return words;
-})();
-const deg = (d) => Math.trunc((d * 65536) / 360) & 0xffff;
-const bamAt = (angle) => (angle >> 8) & 255;
-const sinQ16 = (angle) => bamTable[bamAt(angle)] * 2;
-const cosQ16 = (angle) => bamTable[(bamAt(angle) + 64) & 255] * 2;
+/* The BAM words, their widening and the matrix word order all come from the
+ * generated view of the pin. tools/gen-pins.mjs proves that view against
+ * gyrfalcon/src/bam.c, ops.json and gyrfalcon.h; this test only derives wire
+ * expectations from it, never from a second typed table. */
+const BAM_STEP = 1 << BAM_INDEX_SHIFT;
+const BAM_INDEX_MASK = BAM_STEP - 1;
+const BAM16_MASK = Q16_ONE - 1;
+const deg = (d) => Math.trunc((d * Q16_ONE) / 360) & BAM16_MASK;
+const bamAt = (angle) => (angle >> BAM_INDEX_SHIFT) & BAM_INDEX_MASK;
+const sinQ16 = bamSinQ16;
+const cosQ16 = bamCosQ16;
+const negSinQ16 = (angle) => {
+  const s = sinQ16(angle);
+  return s === 0 ? 0 : -s; /* never hand JS -0 to a byte-exact matrix proof */
+};
+const matrix = ({ a, b, c, d, e, f }) => {
+  const out = new Array(MATRIX_WORDS).fill(0);
+  out[MATRIX_INDEX.A] = a; out[MATRIX_INDEX.B] = b; out[MATRIX_INDEX.C] = c;
+  out[MATRIX_INDEX.D] = d; out[MATRIX_INDEX.E] = e; out[MATRIX_INDEX.F] = f;
+  const thirdAt = MATRIX_WORDS - MATRIX_THIRD_ROW.length;
+  MATRIX_THIRD_ROW.forEach((word, i) => { out[thirdAt + i] = word; });
+  return out;
+};
 const xformWords = (op) => {
   assert.equal(op.name, 'transform', 'expected a transform op');
-  assert.equal(op.blob.length, 36, 'the matrix blob is exactly nine Q16 words');
+  assert.equal(op.blob.length, MATRIX_BYTES, 'the matrix blob is the pinned word count');
+  assert.deepEqual(MATRIX_LAYOUT.slice(MATRIX_WORDS - MATRIX_THIRD_ROW.length),
+    ['zero', 'zero', 'one'], 'the generated row-major layout has the pinned constant row');
   const out = [];
-  for (let i = 0; i < 36; i += 4) {
+  for (let i = 0; i < MATRIX_BYTES; i += 4) {
     out.push(op.blob[i] | (op.blob[i + 1] << 8) |
              (op.blob[i + 2] << 16) | (op.blob[i + 3] << 24));
   }
@@ -202,9 +243,9 @@ const replay = (core, stream) => {
 };
 
 test('v6 style façade: one door, pinned bytes, executor acceptance, scoped restore', async () => {
-  const creative = compileSketch(join(root, 'as', 'entry.ts'), 'style-shipped');
+  const creative = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(creative)));
-  const core = await createCore(buildCore());
+  const core = await createCore(builtCore());
   const x = core.exports;
   const shipped = await instantiateSketch(creative, core);
   x.lk_wasm_tick();
@@ -287,9 +328,9 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
     JSON.stringify(o.bytes) === JSON.stringify(styleBytes.slice(1))),
     `the one style record ${styleBytes.slice(1).join(',')} was not emitted`);
   assert.equal(code('style'), 0x0c, 'the pinned style opcode is 0x0C');
-  assert.equal(macro(wireHeader, 'GFX_OP_STYLE_PAYLOAD'), payloadLen(byName.get('style')),
+  assert.equal(macro(wireHeader, 'GFX_OP_STYLE_PAYLOAD'), payloadLen(opByName('style')),
     'the pinned header and the table agree on the style record width');
-  assert.equal(payloadLen(byName.get('style')), 18, 'the v6 style record is 18 bytes');
+  assert.equal(payloadLen(opByName('style')), 18, 'the v6 style record is 18 bytes');
   const baseline = replay(core, plain);
 
   const changed = drive('changed');
@@ -314,7 +355,7 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   /* One v7 text op: true Q8 em, real BAM16 angle, no spacing or flags. */
   const textOps = segments(drive('text'));
   const textBytes = expected('text', { x: 40, y: 90, angle_bam16: 0,
-    em_q8: 256, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+    em_q8: Q8_ONE, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
     flags: 0 });
   assert.ok(textOps.some((o) => o.name === 'text' &&
     JSON.stringify(o.bytes) === JSON.stringify(textBytes.slice(1))),
@@ -329,7 +370,7 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   assert.equal(plainInk.mask & TEXT_STROKE, 0, 'unstroked text leaves mask bit 2 clear');
   assert.equal(plainInk.text_stroke_weight, 0, 'unstroked text has no band weight');
   const rotatedBytes = expected('text', { x: 40, y: 90, angle_bam16: 2184,
-    em_q8: 256, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
+    em_q8: Q8_ONE, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
     flags: 0 });
   assert.ok(segments(drive('rotated')).some((o) => o.name === 'text' &&
     JSON.stringify(o.bytes) === JSON.stringify(rotatedBytes.slice(1))),
@@ -338,16 +379,13 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
               `scope=${baseline} text=0x${code('text').toString(16)}`);
 });
 
-/* The shipped HOME page, not a hand-built probe: the text stroke is a VISUAL
- * change, so the frame that reaches the replay executor is the evidence. The
- * tick-driven angle used to make Graphics.text return before emitting a run;
- * an upright run is the smallest fix that lets the scoped stroke reach wire. */
-/* The band weight is the page's own visual setting, not a test constant: read
- * it from the shipped HOME source so an owner-changed 4 px / 8 px stroke is
- * proven end to end instead of silently failing a stale literal. */
+/* The shipped HOME page, not a hand-built probe: the band is a VISUAL change,
+ * so the frame that reaches the replay executor is the evidence. The weight
+ * is the page's own setting, read from its one declaration so an owner-changed
+ * 4 px / 8 px stroke is proven end to end, never from a stale test literal. */
 const homeSource = readFileSync(join(root, 'as', 'pages', 'home.ts'), 'utf8');
-const strokeMatch = /textStrokeWeight\((\d+)\)/.exec(homeSource);
-assert.ok(strokeMatch, 'HOME declares a textStrokeWeight');
+const strokeMatch = /const HOME_STROKE_WEIGHT:\s*i32\s*=\s*(\d+)/.exec(homeSource);
+assert.ok(strokeMatch, 'HOME declares one stroke weight');
 const HOME_STROKE_WEIGHT = Number(strokeMatch[1]);
 const radiusMatch = /labelRadius:\s*(\d+)/.exec(homeSource);
 assert.ok(radiusMatch, 'HOME declares a ring labelRadius');
@@ -355,11 +393,23 @@ const HOME_LABEL_RADIUS = Number(radiusMatch[1]);
 const sizeMatch = /labelSize:\s*(\d+)/.exec(homeSource);
 assert.ok(sizeMatch, 'HOME declares a ring labelSize');
 const HOME_LABEL_SIZE = Number(sizeMatch[1]);
+const emMatch = /const LABEL_EM:\s*i32\s*=\s*(\d+)/.exec(homeSource);
+assert.ok(emMatch, 'HOME declares its KIN em');
+const HOME_KIN_EM = Number(emMatch[1]);
+/* ONE centring rule, mirrored from the shipped façade and RADIAL_OS.md §9:
+ * the cap band straddles the anchor at 92/256 em. */
+const centreBaseline = (em) => Math.trunc((em * 92) / 256);
+const LEFTWARD_FROM = deg(90);
+const LEFTWARD_TO = deg(270);
+const HALF_TURN = deg(180);
+const labelDirection = (tangent) =>
+  tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO
+    ? (tangent + HALF_TURN) & 0xffff : tangent;
 
 test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, pop restores the rect style`, async () => {
-  const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-stroke');
+  const guestWasm = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
-  const core = await createCore(buildCore());
+  const core = await createCore(builtCore());
   const x = core.exports;
   const guest = await instantiateSketch(guestWasm, core);
   assert.equal(x.lk_wasm_screen_req(0), 0, 'HOME requested');
@@ -367,7 +417,8 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
   appendStateHost(core, { fg: rgba(255, 255, 255, 255) });
   const len = guest.exports.present(0);
   assert.ok(len > 0, 'HOME emitted a frame');
-  const ops = segments(frameBytes(guest, len));
+  const stream = frameBytes(guest, len);
+  const ops = segments(stream);
 
   const textAt = ops.findIndex((o) => o.name === 'text');
   assert.ok(textAt > 0, 'HOME draws its ring label text run');
@@ -406,46 +457,62 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
                        'cap', 'join', 'blend']) {
     assert.equal(rectInk[field], beforePush[field], `${field} survived pop unchanged`);
   }
+  /* The KIN run uses the SAME centring rule, with no matrix: CENTRE owns
+   * horizontal alignment and the +5/18 em baseline centres the Book caps on
+   * the ring centre. */
+  const kin = frameTexts(stream).find((b) =>
+    b.subarray(16, 16 + b[fieldOff('text', 'n')]).toString('utf8') === 'KIN');
+  assert.ok(kin, 'HOME draws the centred KIN run');
+  assert.equal(kin.readInt16LE(fieldOff('text', 'x')), 120, 'KIN is centred on ring x');
+  assert.equal(kin.readInt16LE(fieldOff('text', 'y')),
+    120 + centreBaseline(HOME_KIN_EM), 'KIN baseline centres the cap box on ring y');
+  assert.equal(kin.readUInt16LE(fieldOff('text', 'em_q8')),
+    HOME_KIN_EM * Q8_ONE, 'KIN uses the owner em as true Q8');
+  assert.equal(kin.readUInt16LE(fieldOff('text', 'angle_bam16')), 0, 'KIN is upright');
+  assert.equal(kin[fieldOff('text', 'align')], 1, 'KIN is horizontally CENTRE');
   console.log(`HOME_STROKE blue=${blue.bytes.join(',')} text_at=${textAt} pop_at=${popAt} rect_at=${rectAt}`);
 });
 
 test('HOME ring labels: six rotated sector names on the ring edge', async () => {
-  const guestWasm = compileSketch(join(root, 'as', 'entry.ts'), 'home-ring-labels');
+  const guestWasm = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
-  const core = await createCore(buildCore());
+  const core = await createCore(builtCore());
   const guest = await instantiateSketch(guestWasm, core);
   assert.equal(core.exports.lk_wasm_screen_req(0), 0, 'HOME requested');
   core.exports.lk_wasm_tick();
   const len = guest.exports.present(0);
   const stream = frameBytes(guest, len);
   const texts = frameTexts(stream);
-  assert.equal(texts.length, 6, 'six ring labels, one per declared sector');
+  assert.equal(texts.length, 7,
+    'six ring labels, one per declared sector, plus the centred KIN run');
 
   const nAt = fieldOff('text', 'n');
   const angleAt = fieldOff('text', 'angle_bam16');
   const emAt = fieldOff('text', 'em_q8');
+  const alignAt = fieldOff('text', 'align');
   const labels = texts.slice(0, 6).map((b) => {
     const n = b[nAt];
     return {
       text: b.subarray(16, 16 + n).toString('utf8'),
       angle: b.readUInt16LE(angleAt),
       em: b.readUInt16LE(emAt),
+      align: b[alignAt],
       x: b.readInt16LE(fieldOff('text', 'x')),
       y: b.readInt16LE(fieldOff('text', 'y')),
     };
   });
   assert.deepEqual(labels.map((l) => l.text),
     ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
-  assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * 256),
+  assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * Q8_ONE),
     `all six labels use em ${HOME_LABEL_SIZE} as true Q8`);
-  /* Local origin: the matrix owns the ring-edge anchor and the run angle is
-   * the quarter turn that cancels the matrix rotation, so the wire still sees
-   * the sector's clock angle after the executor composes them. */
-  assert.deepEqual(labels.map((l) => [l.x, l.y]),
-    Array.from({ length: 6 }, () => [0, -Math.trunc(HOME_LABEL_SIZE / 2)]),
-    'every label is drawn at local (0, -labelSize/2); the matrix positions it');
-  assert.ok(labels.every((l) => l.angle === 16384),
-    'the run carries +90deg, cancelling the sector rotation into clock angle');
+  /* Local origin: the matrix owns the ring-edge anchor AND the label's
+   * tangent orientation; the run stays upright in that local frame so the
+   * wire's horizontal CENTRE align subtracts along the advance axis. */
+  assert.deepEqual(labels.map((l) => [l.x, l.y, l.align]),
+    Array.from({ length: 6 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
+    'every label is locally centred: x=0, y=+92/256 em baseline, align CENTRE');
+  assert.ok(labels.every((l) => l.angle === 0),
+    'the run carries 0deg; the matrix rotation is the label angle');
 
   const ops = segments(stream);
   const textOps = ops.filter((o) => o.name === 'text');
@@ -453,34 +520,52 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   assert.equal(transforms.length, 12, 'one translate and one rotate per label');
   const degrees = [0, 60, 120, 180, 240, 300];
   for (let i = 0; i < 6; i++) {
-    const angle = deg(degrees[i] - 90);
-    const ox = Math.floor((cosQ16(angle) * HOME_LABEL_RADIUS) / 65536);
-    const oy = Math.floor((sinQ16(angle) * HOME_LABEL_RADIUS) / 65536);
-    const ONE = 65536;
-    const tx = (120 + ox) * ONE, ty = (120 + oy) * ONE;
+    const radial = deg(degrees[i] - 90);
+    const tangent = deg(degrees[i]);
+    const direction = labelDirection(tangent);
+    const ox = Math.floor((cosQ16(radial) * HOME_LABEL_RADIUS) / Q16_ONE);
+    const oy = Math.floor((sinQ16(radial) * HOME_LABEL_RADIUS) / Q16_ONE);
+    const tx = (120 + ox) * Q16_ONE, ty = (120 + oy) * Q16_ONE;
     assert.deepEqual(xformWords(transforms[i * 2]),
-      [ONE, 0, tx, 0, ONE, ty, 0, 0, ONE],
+      matrix({ a: Q16_ONE, b: 0, c: 0, d: Q16_ONE, e: tx, f: ty }),
       `label ${i}: the translate word is the BAM ring-edge anchor`);
     assert.deepEqual(xformWords(transforms[i * 2 + 1]),
-      [cosQ16(angle), sinQ16(angle), tx, -sinQ16(angle), cosQ16(angle), ty, 0, 0, ONE],
-      `label ${i}: rotate uses the pin's table and keeps the anchor`);
+      matrix({ a: cosQ16(direction), b: sinQ16(direction), c: negSinQ16(direction),
+               d: cosQ16(direction), e: tx, f: ty }),
+      `label ${i}: rotate uses the pin's table, the §9 flip and keeps the anchor`);
     /* The engine recovers a matrix angle on the table's 256-step grid, so a
      * 60-degree sector composes to the nearest table direction (58.6deg).
      * Assert the quantised clock angle, and that it is within one table step
      * of the declared sector — never a silent jump to a different sector. */
-    const composed = (labels[i].angle + (bamAt(angle) << 8)) & 0xffff;
-    let error = Math.abs(composed - deg(degrees[i]));
-    if (error > 32768) error = 65536 - error;
-    assert.ok(error <= 256,
-      `label ${i}: the composed angle ${composed} is more than one BAM table step from ${deg(degrees[i])}`);
-    assert.equal(composed, (16384 + (bamAt(angle) << 8)) & 0xffff,
-      `label ${i}: the composed angle is the table-recovered direction plus +90deg`);
+    const composed = (labels[i].angle + (bamAt(direction) << 8)) & 0xffff;
+    let error = Math.abs(composed - direction);
+    if (error > Q16_ONE / 2) error = Q16_ONE - error;
+    assert.ok(error <= BAM_STEP,
+      `label ${i}: the composed angle ${composed} is more than one BAM table step from the drawn direction ${direction}`);
+    assert.equal(composed, (bamAt(direction) << BAM_INDEX_SHIFT) & BAM16_MASK,
+      `label ${i}: the run angle is 0, so the composed angle is the flipped tangent table direction`);
     const textAt = ops.indexOf(textOps[i]);
     assert.ok(ops.indexOf(transforms[i * 2 + 1]) < textAt,
       `label ${i}: its text follows its translate and rotate ops`);
     assert.ok(ops.slice(ops.indexOf(transforms[i * 2 + 1]), textAt)
       .some((o) => o.name === 'style'),
       `label ${i}: the scoped band ink is applied before its run`);
+  }
+  /* No label may straddle a segment: a segment inherits no pen/matrix, so a
+   * split leaves the retried text verb with no face and silently drops the
+   * label. This is the regression that hid `history` at v8. */
+  const records = segmentOps(stream);
+  for (const name of ['back', 'browse', 'play', 'playlist', 'history', 'settings']) {
+    const record = records.find((r) => r.some((o) => o.name === 'text' &&
+      Buffer.from(o.blob).toString('utf8') === name));
+    assert.ok(record, `${name}: its text reached a closed segment`);
+    const textAt = record.findIndex((o) => o.name === 'text' &&
+      Buffer.from(o.blob).toString('utf8') === name);
+    assert.equal(record.slice(0, textAt).filter((o) => o.name === 'transform').length, 2,
+      `${name}: both translate and rotate are in the SAME segment as the run`);
+    assert.ok(record.slice(0, textAt).some((o) => o.name === 'style' &&
+      (styleFields(o.bytes).mask & TEXT_STROKE) !== 0),
+    `${name}: the band state is in the SAME segment as the run`);
   }
   const firstAt = ops.findIndex((o) => o.name === 'text');
   const labelStyle = styleFields(segments(stream).slice(0, firstAt)

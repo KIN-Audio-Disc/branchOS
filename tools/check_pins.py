@@ -110,28 +110,28 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="af21121f940a40f775392cfab16e484949de313a",
-        tag="v0.36.0",
+        commit="02d48dd2b8bb308e7e9db594bfb515a479aae17b",
+        tag="v0.37.1",
         vendored="third_party/leafos",
         tag_note=(
-            "Release v0.36.0: the AS guest and C core on KDP wire v8, adding "
-            "the transform doors so a similarity moves text as well as "
-            "geometry. The guest pin names the release commit, not the later "
-            "branch head; every shipped door is an LK_WASM_EXPORT."
+            "Release v0.37.1: the AS guest and C core on KDP wire v8, with "
+            "centred HOME/ring labels, the CD-effect adapter and the single-"
+            "definition cleanup. The guest pin names the release commit, not "
+            "the later branch head; every shipped door is an LK_WASM_EXPORT."
         ),
     ),
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c",
+        commit="38d429ed79ff0443e8a3e1314bf014ca27886a28",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
             "Untagged v8 wire authority on main (gyrfalcon 0.13.0): transform "
-            "now applies to text, composing BAM16 angles and scaling Q16 "
-            "anchors with the em. The 16-byte MSDF text row, the 12-byte "
-            "text_shadow state op and the native gradients stay; the "
-            "generated mirrors agree with ops.json."
+            "applies to text, and the gate/pike authorities are derived rather "
+            "than copied. The 16-byte MSDF text row, the 12-byte text_shadow "
+            "state op and the native gradients stay; the generated mirrors "
+            "agree with ops.json."
         ),
     ),
     Pin(

@@ -1,12 +1,12 @@
 /* pages/home.ts — a p5-shaped HOME while the owner designs the pie.
  *
- * The sketch owns the picture: a clear, a ring, ONE centred upright text run
- * and the tick-driven motion rect. v7 can rotate a run; HOME still asks for
- * angle 0 because the label is meant to read upright. The tick drives the
- * rect below.
+ * The sketch owns the picture: a clear, a ring of six rotated labels, ONE
+ * centred upright KIN run and the tick-driven motion rect. Angles, labels,
+ * hits and text ink each have one declaration here.
  */
-import { Graphics } from "../graphics";
+import { Graphics, CENTRE, LEFT, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
+import { Colour } from "../sketch.generated";
 import { SketchPage } from "./interface";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl, WedgeDecl } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
@@ -15,6 +15,10 @@ const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
 LABEL[0] = 0x4b;
 LABEL[1] = 0x49;
 LABEL[2] = 0x4e;
+const LABEL_EM: i32 = 48;
+const HOME_STROKE_WEIGHT: i32 = 8;
+const HOME_BAND: Colour = { r: 0, g: 0, b: 255, a: 255 };
+const HOME_FACE: Colour = { r: 255, g: 255, b: 255, a: 255 };
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -49,6 +53,9 @@ const HOME_RING_STYLE: RingStyle = {
     outerRadius: 116,
     labelRadius: 90,
     labelSize: 24,
+    labelWeight: HOME_STROKE_WEIGHT,
+    labelBand: HOME_BAND,
+    labelFace: HOME_FACE,
     weight: 8,
     inkSlot: TOKEN_TEXT,
 };
@@ -87,14 +94,23 @@ export class HomePage implements SketchPage {
         // to RING moves both the picture and the tap sectors together.
         this.ring.draw(g, world, RING, HOME_RING_STYLE);
 
-        /* Scoped third ink: the KIN label gets a blue 4 px band from the
-         * one style record. pop() restores the ring's fill/ink before
-         * the motion rect, so no stroke leaks into it. */
+        /* One closed segment holds the scoped band, CENTRE alignment and run;
+         * pop() restores the rect style before the tick-driven rect. */
+        g.flush();
         g.push();
-        g.textStroke(g.color(0, 0, 255, 255));
-        g.textStrokeWeight(8);
-        /* size is em in pixels; the façade scales it to true Q8. */
-        //g.text(LABEL, 120, 120, 48, LABEL.length, 0, world.fg);
+        g.textStroke(HOME_BAND);
+        g.textStrokeWeight(HOME_STROKE_WEIGHT);
+        g.textAlign(CENTRE);
+        g.text(
+            LABEL,
+            HOME_RING_STYLE.centerX,
+            HOME_RING_STYLE.centerY + textCentreBaseline(LABEL_EM),
+            LABEL_EM,
+            LABEL.length,
+            0,
+            world.fg,
+        );
+        g.textAlign(LEFT);
         g.pop();
 
         /* A visible SMOOTH effect: the bound action retargets a Q16 tween

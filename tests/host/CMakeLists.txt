@@ -989,12 +989,12 @@ set(LEAFOS_KIN_ENGINES_DIR "${PROJECT_ROOT}/third_party/kin-engines" CACHE PATH 
 add_subdirectory("${PROJECT_ROOT}/third_party/leafos"
                  "${CMAKE_CURRENT_BINARY_DIR}/leafos-host")
 
-# The v8 creative GUEST (leafOS v0.36.0, af21121): instantiated under WAMR,
+# The v8 creative GUEST (leafOS v0.37.1, 02d48dd): instantiated under WAMR,
 # drawing through DOORS into an ADOPTED core. Since E6 this is the default UI's
 # renderer (src/ui_source_as.c), so this gate proves the shipping path's
-# adoption contract — the refused-door scan, the exact 26 leafos / 3 albatross
+# adoption contract — the refused-door scan, the exact 27 leafos / 3 albatross
 # import split, the abi handshake, the frame bracket and the 2/2 fixed memory
-# — against the pinned 29-import module.
+# — against the pinned 30-import module.
 add_executable(test_creative_guest
     "${PROJECT_ROOT}/src/creative_guest.c"
     "${PROJECT_ROOT}/src/generated/leafos_symbols.c"

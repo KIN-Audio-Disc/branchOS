@@ -1912,23 +1912,6 @@ int32_t lk_wasm_radial_steps(int32_t steps) {
   return (int32_t)g_core->home_sel;
 }
 
-/* ABSOLUTE selection (v0.9.0): the ring is a slider, not a cursor. The page
- * maps the finger's angle to the FIXED sector index under it and calls this;
- * the core moves the model by whole sectors (lk_radial_select) and answers
- * with the selection it settled on. That is the whole gesture: no accumulated
- * step cursor, no relative drift, and the same entry works for a tap and for
- * every drag sample. The wheel's click detents keep their own path
- * (lk_wasm_radial_steps), because cadence is a wheel noun, not a selection
- * noun. Returns the selected index 0..n-1, the CURRENT selection for an
- * out-of-range index (a refusal, not a clamp), and -1 before init. */
-/* The ACTIVE ring's item count. A host that sizes an overlay, or that wants to
- * show "item 3 of 8", reads it here instead of assuming one (the page assumed 3
- * and broke the moment HOME had 2). -1 = no ring on this screen. */
-/* ── Context parameters + power readback (v0.12.0) ─────────────────────
- * The status band draws these numbers; a dashboard, a recorder or a test that
- * wants to OBSERVE them must not have to read the framebuffer for them. Three
- * getters and one setter, all state-only — no render, no tick, no heap. */
-
 /* ── Refusal readback (v0.12.0) ──────────────────────────────────────────
  * The panel draws the refusal; this is the other half of "both" — the reason a
  * log, a recorder or the dashboard can name. `lk_wasm_last_reason` returns the
@@ -2279,16 +2262,14 @@ int32_t lk_wasm_text_bind(int32_t glyphs_ptr, int32_t glyph_count,
   return 0;
 }
 
-int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
-                            int32_t em_px, int32_t angle_bam16,
-                            int32_t color) {
+/* The five text doors share this string envelope: a non-positive offset is
+ * not a string, an absurd length is not a line, and a palette index outside
+ * 0..255 is a slot that cannot exist. An offset this build cannot resolve is
+ * refused with the same 0 as a bad scalar, before any core verb is called. */
+static const char *lk_wasm_text_wire_string(int32_t str_ptr, int32_t len,
+                                            int32_t color) {
   const char *s;
-  if (g_core == 0)
-    return 0;
-  /* Same rejection style as the cover entries: an offset of 0 is not a
-   * string, a negative or absurd length is not a line, and a palette index
-   * outside 0..255 is a slot that cannot exist (it is an INDEX, so it must
-   * not wrap into a different slot the way a number would). */
+
   if (str_ptr <= 0)
     return 0;
   if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
@@ -2296,6 +2277,37 @@ int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
   if (color < 0 || color > 255)
     return 0;
   s = (const char *)wire_bytes((uint32_t)str_ptr);
+  return s;
+}
+
+/* The three styled doors assemble the same four-field record from scalars.
+ * Refuse a value the narrow fields cannot hold before writing anything: a
+ * 70000 tracking value must not wrap into 4464. */
+static int32_t lk_wasm_text_style_from_scalars(
+    int32_t tracking_q8, int32_t word_q8, int32_t align, int32_t flags,
+    lk_text_style_t *out) {
+  if (tracking_q8 < -32768 || tracking_q8 > 32767)
+    return 0;
+  if (word_q8 < -32768 || word_q8 > 32767)
+    return 0;
+  if (align < 0 || align > 2)
+    return 0;
+  if (flags < 0 || flags > 255)
+    return 0;
+  out->tracking_q8 = (int16_t)tracking_q8;
+  out->word_q8 = (int16_t)word_q8;
+  out->align = (uint8_t)align;
+  out->flags = (uint8_t)flags;
+  return 1;
+}
+
+int32_t lk_wasm_text_layout(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
+                            int32_t em_px, int32_t angle_bam16,
+                            int32_t color) {
+  const char *s;
+  if (g_core == 0)
+    return 0;
+  s = lk_wasm_text_wire_string(str_ptr, len, color);
   if (s == 0)
     return 0;
   /* The angle is MODULAR, not saturating: BAM16 is one turn to 65536, so a
@@ -2320,27 +2332,12 @@ int32_t lk_wasm_text_layout_styled(
   lk_text_style_t st;
   if (g_core == 0)
     return 0;
-  if (str_ptr <= 0)
-    return 0;
-  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
-    return 0;
-  if (color < 0 || color > 255)
-    return 0;
-  if (tracking_q8 < -32768 || tracking_q8 > 32767)
-    return 0;
-  if (word_q8 < -32768 || word_q8 > 32767)
-    return 0;
-  if (align < 0 || align > 2)
-    return 0;
-  if (flags < 0 || flags > 255)
-    return 0;
-  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  s = lk_wasm_text_wire_string(str_ptr, len, color);
   if (s == 0)
     return 0;
-  st.tracking_q8 = (int16_t)tracking_q8;
-  st.word_q8 = (int16_t)word_q8;
-  st.align = (uint8_t)align;
-  st.flags = (uint8_t)flags;
+  if (lk_wasm_text_style_from_scalars(tracking_q8, word_q8, align, flags,
+                                      &st) == 0)
+    return 0;
   return lk_text_layout_styled(
       g_core, s, (int)len, (int)x, (int)y, (int)em_px,
       (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
@@ -2389,13 +2386,7 @@ int32_t lk_wasm_text_draw(int32_t str_ptr, int32_t len, int32_t x, int32_t y,
   const char *s;
   if (g_core == 0)
     return 0;
-  if (str_ptr <= 0)
-    return 0;
-  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
-    return 0;
-  if (color < 0 || color > 255)
-    return 0;
-  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  s = lk_wasm_text_wire_string(str_ptr, len, color);
   if (s == 0)
     return 0;
   return lk_text_draw(g_core, (int)x, (int)y, s, (int)len, (int)em_px,
@@ -2415,27 +2406,12 @@ int32_t lk_wasm_text_draw_styled(int32_t str_ptr, int32_t len, int32_t x,
   lk_text_style_t st;
   if (g_core == 0)
     return 0;
-  if (str_ptr <= 0)
-    return 0;
-  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
-    return 0;
-  if (color < 0 || color > 255)
-    return 0;
-  if (tracking_q8 < -32768 || tracking_q8 > 32767)
-    return 0;
-  if (word_q8 < -32768 || word_q8 > 32767)
-    return 0;
-  if (align < 0 || align > 2)
-    return 0;
-  if (flags < 0 || flags > 255)
-    return 0;
-  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  s = lk_wasm_text_wire_string(str_ptr, len, color);
   if (s == 0)
     return 0;
-  st.tracking_q8 = (int16_t)tracking_q8;
-  st.word_q8 = (int16_t)word_q8;
-  st.align = (uint8_t)align;
-  st.flags = (uint8_t)flags;
+  if (lk_wasm_text_style_from_scalars(tracking_q8, word_q8, align, flags,
+                                      &st) == 0)
+    return 0;
   return lk_text_draw_styled(
       g_core, (int)x, (int)y, s, (int)len, (int)em_px,
       (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st);
@@ -2484,12 +2460,14 @@ uint32_t lk_wasm_text_gen(void) {
  * uint16 fields, an opacity outside 0..255 or a palette slot outside 0..255
  * leaves the previous record untouched and returns -1. Nothing is clamped,
  * because a clamped shadow is a look nobody asked for. */
-int32_t lk_wasm_text_shadow_set(int32_t enable, int32_t angle_bam16,
-                               int32_t distance_q8, int32_t blur_q8,
-                               int32_t grow_q8, int32_t opacity,
-                               int32_t colour) {
-  if (g_core == 0)
-    return -1;
+
+/* One validator/marshaller for both shadow doors: identical scalar refusals,
+ * and no field is written until every scalar fits its narrow type. */
+static int32_t lk_wasm_shadow_from_scalars(int32_t enable, int32_t angle_bam16,
+                                          int32_t distance_q8,
+                                          int32_t blur_q8, int32_t grow_q8,
+                                          int32_t opacity, int32_t colour,
+                                          lk_text_shadow_t *out) {
   if (enable < 0 || enable > 255)
     return -1;
   if (angle_bam16 < 0 || angle_bam16 > 65535)
@@ -2504,14 +2482,50 @@ int32_t lk_wasm_text_shadow_set(int32_t enable, int32_t angle_bam16,
     return -1;
   if (colour < 0 || colour > 255)
     return -1;
-  g_text_shadow.enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
-  g_text_shadow.angle_bam16 = (uint16_t)angle_bam16;
-  g_text_shadow.distance_q8 = (int16_t)distance_q8;
-  g_text_shadow.blur_q8 = (uint16_t)blur_q8;
-  g_text_shadow.grow_q8 = (int16_t)grow_q8;
-  g_text_shadow.opacity = (uint8_t)opacity;
-  g_text_shadow.colour = (uint8_t)colour;
-  g_text_shadow.reserved = 0u; /* pinned: a byte the core never reads */
+  out->enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
+  out->angle_bam16 = (uint16_t)angle_bam16;
+  out->distance_q8 = (int16_t)distance_q8;
+  out->blur_q8 = (uint16_t)blur_q8;
+  out->grow_q8 = (int16_t)grow_q8;
+  out->opacity = (uint8_t)opacity;
+  out->colour = (uint8_t)colour;
+  out->reserved = 0u; /* pinned: a byte the core never reads */
+  return 0;
+}
+
+/* The seven field indices, read from either shadow record by one verb. */
+static int32_t lk_wasm_shadow_field(const lk_text_shadow_t *sh,
+                                    int32_t field) {
+  switch (field) {
+  case 0:
+    return (int32_t)sh->enable;
+  case 1:
+    return (int32_t)sh->angle_bam16;
+  case 2:
+    return (int32_t)sh->distance_q8;
+  case 3:
+    return (int32_t)sh->blur_q8;
+  case 4:
+    return (int32_t)sh->grow_q8;
+  case 5:
+    return (int32_t)sh->opacity;
+  case 6:
+    return (int32_t)sh->colour;
+  default:
+    return -1;
+  }
+}
+
+int32_t lk_wasm_text_shadow_set(int32_t enable, int32_t angle_bam16,
+                               int32_t distance_q8, int32_t blur_q8,
+                               int32_t grow_q8, int32_t opacity,
+                               int32_t colour) {
+  if (g_core == 0)
+    return -1;
+  if (lk_wasm_shadow_from_scalars(enable, angle_bam16, distance_q8, blur_q8,
+                                  grow_q8, opacity, colour,
+                                  &g_text_shadow) != 0)
+    return -1;
   return 0;
 }
 
@@ -2523,24 +2537,7 @@ int32_t lk_wasm_text_shadow_set(int32_t enable, int32_t angle_bam16,
 int32_t lk_wasm_text_shadow_get(int32_t field) {
   if (g_core == 0)
     return -1;
-  switch (field) {
-  case 0:
-    return (int32_t)g_text_shadow.enable;
-  case 1:
-    return (int32_t)g_text_shadow.angle_bam16;
-  case 2:
-    return (int32_t)g_text_shadow.distance_q8;
-  case 3:
-    return (int32_t)g_text_shadow.blur_q8;
-  case 4:
-    return (int32_t)g_text_shadow.grow_q8;
-  case 5:
-    return (int32_t)g_text_shadow.opacity;
-  case 6:
-    return (int32_t)g_text_shadow.colour;
-  default:
-    return -1;
-  }
+  return lk_wasm_shadow_field(&g_text_shadow, field);
 }
 
 /* The styled draw WITH the bridge's shadow record: same arguments and the same
@@ -2557,27 +2554,12 @@ int32_t lk_wasm_text_draw_shadowed(int32_t str_ptr, int32_t len, int32_t x,
   lk_text_style_t st;
   if (g_core == 0)
     return 0;
-  if (str_ptr <= 0)
-    return 0;
-  if (len < 0 || len > LK_WASM_TEXT_MAX_LEN)
-    return 0;
-  if (color < 0 || color > 255)
-    return 0;
-  if (tracking_q8 < -32768 || tracking_q8 > 32767)
-    return 0;
-  if (word_q8 < -32768 || word_q8 > 32767)
-    return 0;
-  if (align < 0 || align > 2)
-    return 0;
-  if (flags < 0 || flags > 255)
-    return 0;
-  s = (const char *)wire_bytes((uint32_t)str_ptr);
+  s = lk_wasm_text_wire_string(str_ptr, len, color);
   if (s == 0)
     return 0;
-  st.tracking_q8 = (int16_t)tracking_q8;
-  st.word_q8 = (int16_t)word_q8;
-  st.align = (uint8_t)align;
-  st.flags = (uint8_t)flags;
+  if (lk_wasm_text_style_from_scalars(tracking_q8, word_q8, align, flags,
+                                      &st) == 0)
+    return 0;
   return lk_text_draw_shadowed(
       g_core, (int)x, (int)y, s, (int)len, (int)em_px,
       (uint16_t)((uint32_t)angle_bam16 & 0xFFFFu), (uint8_t)color, &st,
@@ -2593,36 +2575,14 @@ int32_t lk_wasm_radial_shadow(int32_t enable, int32_t angle_bam16,
                               int32_t distance_q8, int32_t blur_q8,
                               int32_t grow_q8, int32_t opacity,
                               int32_t colour) {
-  lk_text_shadow_t sh;
   if (g_core == 0)
     return -1;
-  if (enable < 0 || enable > 255)
-    return -1;
-  if (angle_bam16 < 0 || angle_bam16 > 65535)
-    return -1;
-  if (distance_q8 < -32768 || distance_q8 > 32767)
-    return -1;
-  if (blur_q8 < 0 || blur_q8 > 65535)
-    return -1;
-  if (grow_q8 < -32768 || grow_q8 > 32767)
-    return -1;
-  if (opacity < 0 || opacity > 255)
-    return -1;
-  if (colour < 0 || colour > 255)
-    return -1;
-  sh.enable = enable != 0 ? (uint8_t)1u : (uint8_t)0u;
-  sh.angle_bam16 = (uint16_t)angle_bam16;
-  sh.distance_q8 = (int16_t)distance_q8;
-  sh.blur_q8 = (uint16_t)blur_q8;
-  sh.grow_q8 = (int16_t)grow_q8;
-  sh.opacity = (uint8_t)opacity;
-  sh.colour = (uint8_t)colour;
-  sh.reserved = 0u;
   /* The ring's label shadow lives on the core now (ring_shadow), not on a
    * nautilus context: same record, same refusals, one owner. */
-  g_core->ring_shadow = sh;
-  g_core->ring_shadow.enable = sh.enable != 0u ? (uint8_t)1u : (uint8_t)0u;
-  g_core->ring_shadow.reserved = 0u;
+  if (lk_wasm_shadow_from_scalars(enable, angle_bam16, distance_q8, blur_q8,
+                                  grow_q8, opacity, colour,
+                                  &g_core->ring_shadow) != 0)
+    return -1;
   return 0;
 }
 
@@ -2630,28 +2590,9 @@ int32_t lk_wasm_radial_shadow(int32_t enable, int32_t angle_bam16,
  * lk_wasm_text_shadow_get (they are one struct), -1 before init or for an
  * unknown field. */
 int32_t lk_wasm_radial_shadow_get(int32_t field) {
-  lk_text_shadow_t sh;
   if (g_core == 0)
     return -1;
-  sh = g_core->ring_shadow;
-  switch (field) {
-  case 0:
-    return (int32_t)sh.enable;
-  case 1:
-    return (int32_t)sh.angle_bam16;
-  case 2:
-    return (int32_t)sh.distance_q8;
-  case 3:
-    return (int32_t)sh.blur_q8;
-  case 4:
-    return (int32_t)sh.grow_q8;
-  case 5:
-    return (int32_t)sh.opacity;
-  case 6:
-    return (int32_t)sh.colour;
-  default:
-    return -1;
-  }
+  return lk_wasm_shadow_field(&g_core->ring_shadow, field);
 }
 
 /* ── THE STATE CHANNEL (leafos_core.h, src/state.c) ──────────────────────

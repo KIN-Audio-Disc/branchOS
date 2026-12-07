@@ -17,11 +17,12 @@
 // version, the op count and the pinned sha — each with the file:line inside the
 // pinned tree it was read from. This row re-derives all four from
 // `third_party/kin-engines` and fails, BY NAME, when the record and the tree
-// disagree. The sha is read from the INDEX gitlink (the pending pin before it
-// is committed), and the checked-out submodule must be at that same commit:
-// HEAD names the previous pin until integration. Moving the pin without
-// re-stating the record is then a red gate, and that is the point: the record
-// is the pin's claim, and a claim nobody re-checks is a comment.
+// disagree. The sha is read from the COMMITTED gitlink with
+// `git rev-parse HEAD:third_party/kin-engines`, and the checked-out submodule
+// must be at that same commit: a staged but uncommitted pin is not this
+// record's authority. Moving the pin without re-stating the record is then a
+// red gate, and that is the point: the record is the pin's claim, and a claim
+// nobody re-checks is a comment.
 //
 // WHAT THIS ROW DOES NOT DO, stated so its green is not read as more:
 //
@@ -130,11 +131,12 @@ function pin() {
 			wireHeader,
 			wireVersion: wireMacro ? Number(wireMacro[1]) : null,
 			wireOpcodes,
-			gitlink: (() => {
-				const staged = git(['ls-files', '--stage', '--', 'third_party/kin-engines'], root);
-				const m = /^160000\s+([0-9a-f]{40})\s+0\s/.exec(staged);
-				if (!m) throw new Error(`no staged gitlink for third_party/kin-engines (git ls-files --stage: ${JSON.stringify(staged)})`);
-				return m[1];
+			committedPin: (() => {
+				const sha = git(['rev-parse', 'HEAD:third_party/kin-engines'], root);
+				if (!/^[0-9a-f]{40}$/.test(sha)) {
+					throw new Error(`HEAD has no 40-byte gitlink for third_party/kin-engines (git rev-parse: ${JSON.stringify(sha)})`);
+				}
+				return sha;
 			})(),
 			submoduleHead: git(['rev-parse', 'HEAD'], pinRoot),
 		};
@@ -163,16 +165,16 @@ function claims() {
 	return c;
 }
 
-test('the pin is the commit the record names — staged gitlink and checked-out submodule both', () => {
-	const { record, gitlink, submoduleHead } = pin();
+test('the pin is the commit the record names — committed gitlink and checked-out submodule both', () => {
+	const { record, committedPin, submoduleHead } = pin();
 	const p = record.pin ?? {};
 	assert.match(p.sha ?? '', /^[0-9a-f]{40}$/,
 		`${RECORD} pin.sha is not a full sha: ${JSON.stringify(p.sha)}`);
 	assert.equal(p.short, p.sha.slice(0, 7),
 		`${RECORD} pin.short (${p.short}) is not the first 7 of pin.sha (${p.sha})`);
-	assert.equal(gitlink, p.sha,
-		`${RECORD} names pin ${p.sha} but the staged gitlink is ${gitlink}.\n` +
-		'  If the pin really moved, stage it and re-state the record in the same change (AGENTS.md §3).');
+	assert.equal(committedPin, p.sha,
+		`${RECORD} names pin ${p.sha} but HEAD's gitlink is ${committedPin}.\n` +
+		'  If the pin really moved, commit it and re-state the record in the same change (AGENTS.md §3).');
 	assert.equal(submoduleHead, p.sha,
 		`third_party/kin-engines is checked out at ${submoduleHead}, but the record names ${p.sha}.\n` +
 		'  A submodule one commit behind the pin builds against a surface this repo did not record.\n' +

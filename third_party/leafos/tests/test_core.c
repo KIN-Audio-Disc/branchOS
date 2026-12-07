@@ -29,6 +29,7 @@
 #include "leafos_user.h"
 /* lk_wasm_abi: the E2 handshake number this runner pins beside sizeof(lk_core). */
 #include "leafos_wasm.h"
+#include "leafos_abi.generated.h"
 #include "leafos_nav.h"
 
 /* Two full core arenas (struct + work + fb, see LK_CORE_ARENA_BYTES). */
@@ -96,250 +97,7 @@ static uint8_t cover_expect(uint8_t src_byte) {
 /* The medallion's exact-texel probe measured the retired C page composition;
  * snapshot binding and refusals are still asserted through state and cost. */
 
-/* The 14 frame hashes this tree prints with nothing bound. The HOME screens
- * on the pie (boot/idle/rotate/tap/polar_enable) are the radial composition;
- * BROWSE is the cursor grid, PLAYING the quadrant face, and save_roundtrip
- * backdrop hash plus the chrome both non-HOME screens share. The two CD rows
- * switch the menu off (the face is the whole picture). The two CD rows are
- * skipped under LK_CD_PERTURB: that run is the parity gate's negative control
- * and is REQUIRED to move them.
- *
- * RE-MEASURED 2026-10-31 (v0.9.0) for two deliberate frame changes, in the
- * same pass as the wasm pin:
- *   - the backdrop is a SOLID background token (the old `lk_cpaint_gradient`
- *     wash is gone), which moves every row — including the BROWSE/backdrop
- *     hash and both CD scenes;
- *   - the selected sector and the selected bezel tick are the device ACCENT
- *     token instead of the fixed #FF5E00, which moves the HOME and polar rows
- *     (the accent is blue in the default profile).
- * The values are the runner's own printout, not hand-computed: re-pin by
- * running `build/leafos-core-tests` and copying SCENE/POLAR, never by
- * arithmetic.
- *
- * v0.12.0 (2026-11-01) moved the FIVE pie frames a third time for a palette
- * reason: the unselected sectors paint the BASE token instead of alternating
- * 52%/20% tints of SELECTION over BASE (RADIAL_OS §10, owner directive — a tint
- * is a fourth colour, and on a green Look it rendered as three unrelated
- * greens). Every frame that shows the ring moved; the five backdrop/CD frames
- * are unchanged, which is itself the check that the change is confined to the
- * item band.
- *
- * v0.13.0 (2026-11-06) moved BROWSE/PLAYING/CD frames a fourth time for two
- * navigation reasons, re-measured in the same pass as the wasm pin:
- *   - the 12 o'clock back bar (layers.c): one 13x3 SELECTION bar at the top
- *     bezel on every non-HOME screen, so BROWSE, PLAYING ("nowplay" scene),
- *     cd_hover and cd_spin all move while HOME/polar do not;
- *   - the hub hint is "BACK HIGH", not "HOLD BACK" (long-press no longer
- *     navigates): BROWSE and PLAYING move again for the same reason the bar
- *     moves them, which is itself the check that the hint is real ink.
- *
- * v0.13.0 (2026-11-06, second pass) moves the three PLAYING frames a fifth
- * time for the decided-look reason: PLAYING is no longer the bare CD face but
- * the quadrant composition (BASE medallion, SELECTION dividers, TEXT glyphs,
- * 64 px centre medallion; layers.c lk_playing_face). The CD ground stays, so
- * all three frames keep their CD dependence (k_core_scene_cd is unchanged),
- * and HOME/BROWSE/backdrop/polar frames do not move — the confinement check
- * that the quadrant ink lives on PLAYING only.
- *
- * MEDALLION FLIP (dead zone 38, cover by default, CD plate only on a rewind /
- * fast-forward hold; layers.c lk_playing_face) moves the same three PLAYING
- * frames a sixth time, re-measured in the same pass as the wasm pin:
- *   - at rest lk_cd_draw is not called, so `nowplay` (no cover, no hold) is
- *     the bare quadrant composition and is NO LONGER CD-dependent
- *     (k_core_scene_cd[nowplay] is 0 now): the perturbation control must not
- *     require it to move;
- *   - `cd_hover` / `cd_spin` hold the right quadrant before idling, so the
- *     plate is showing and both stay CD-dependent;
- *   - thicker dividers (3 px from r 39.6), recentered glyphs and the touched
- *     quadrant's SELECTION accent move every PLAYING pixel they touch.
- * HOME/BROWSE/backdrop/polar frames do not move again.
- *
- * SCRUB-PLATE CONFINEMENT + PANEL RIM moves the same three PLAYING frames a
- * seventh time, re-measured in the same pass as the wasm pin:
- *   - the plate is medallion-scale (LK_CD_SCRUB_R, cd.h: at the cover radius
- *     32, never panel scale), so `cd_hover` / `cd_spin` keep the plate but
- *     lose the full-panel rainbow — the rest of the panel is the quiet
- *     quadrant surface;
- *   - a quiet 2 px SELECTION rim at r 118..119 (the bezel outline's own
- *     weight, radial.c band_bezel) edges every PLAYING frame, rest or scrub,
- *     so the 240 px circle keeps its silhouette with the plate gone — which
- *     moves `nowplay` too.
- * HOME/BROWSE/backdrop/polar frames do not move a third time, which is the
- * confinement check that the rim lives on PLAYING only.
- *
- * ONE MEDALLION (52) moves every frame with a centre an eighth time,
- * re-measured in the same pass as the wasm pin:
- *   - the hub is 52, not 46 (boot/idle/rotate/tap/polar_enable/move), the
- *     ring starts at 52, and PLAYING's medallion + dividers + rim are 52 —
- *     so to_library/nowplay/cd_hover/cd_spin move for the geometry;
- *   - taps arm the touch scrim (tap_toggle, to_library, nowplay carry its
- *     ink: it holds 128 well past these scenes' short idles);
- *   - save_roundtrip and polar_roundtrip do NOT move: menu off, no touches,
- *     no ring — the backdrop is untouched, which is the confinement check
- *     that the medallion lives in the centre composition only.
- *
- * KESTREL CUT (six sectors, BROWSE grid, no LIBRARY) moves the nine frames
- * with a centre or a ring a tenth time, re-measured in the same pass as the
- * wasm pin:
- *   - HOME is the generated view's six sectors (back/browse/play/playlist/history/
- *     settings from lk_nav_sector_angles, selected sector full accent,
- *     the rest dimmed, 1.2 deg gaps, dim spikes, verbatim table labels at
- *     r 103): boot/idle_60/rotate_cw/rotate_seam/tap_toggle/polar_enable/
- *     polar_rotate/polar_settle all move;
- *   - tap_toggle's log (TAP 0 = the back sector) is a refused back now, so
- *     the frame carries the visible refusal line instead of a transport
- *     toggle;
- *   - to_library's log (TAP 1 = the browse sector) lands on the BROWSE
- *     grid: 52 px tiles in the inscribed square, cursor SELECTION-full,
- *     the rest dimmed, honest holes — plus scrim, back bar and BACK HIGH;
- *   - nowplay/save_roundtrip/cd_hover/cd_spin/polar_roundtrip do NOT move:
- *     the PLAYING face, the backdrop and the CD plate are untouched, which
- *     is the confinement check that the cut lives in HOME + BROWSE only.
- *
- * STATUS BAND TO THE RING (the status line leaves the centre) moves NO
- * unbound frame an eleventh time — and that is the check: every committed
- * hash below is drawn with no face bound, and an unbound face lays out no
- * runs, so the relocated line draws nothing there. The frames that DO move
- * are font-bound ones: the bound PLAYING/PAUSED pins in check_playing_text
- * (the BACK HIGH hint moves from the hub line to the 65-degree band arc;
- * the rows do not move) and the wasm TEXT_BOUND_* pins in
- * tests/leafos.test.mjs. New coverage lives in tests/test_layers.c
- * (status-band-placement: the free arc per screen, the placed strings'
- * runs, band/disc/row/content disjointness, armed-vs-cleared wiring) and
- * tests/test_frame_golden.c (frame-golden-status: the re-baselined
- * font-bound per-screen frames).
- *
- * BARE APERTURE EDGE (the permanent rim outline is gone; the ring is drawn
- * only while the tap flash lives) moves the same nine unbound frames a
- * twelfth time, re-measured in the same pass as the wasm pin. WHAT MOVED is
- * one 1 px-wide circle and nothing else: rendering these scenes from HEAD and
- * from this tree and differencing the frames puts EVERY changed pixel in the
- * annulus r 117.32..118.60 around (120,120) — 726..742 px depending on the
- * screen (729 on the measured BROWSE frame, 742 on HOME) — and 0 px anywhere
- * else in the 240x240 frame. So:
- *   - boot/idle_60/tap_toggle/polar_enable (HOME, six-sector ring) and
- *     rotate_cw/rotate_seam/polar_rotate/polar_settle move for that ring;
- *   - to_library (BROWSE grid) moves for the same ring, drawn by radial.c
- *     band_bezel — the grid, tiles, scrim and chrome are byte-identical;
- *   - nowplay/save_roundtrip/cd_hover/cd_spin/polar_roundtrip do NOT move:
- *     PLAYING is the quadrant face, which draws no ring band, and the backdrop
- *     and the CD plate never carried the outline. That is the confinement
- *     check that the rim lived on the ring band only.
- * The values are the runner's own printout, not hand-computed: re-pin by
- * running `build/leafos-core-tests` and copying SCENE/POLAR, never by
- * arithmetic.
- *
- * THE PHANTOM VOLUME ARC (the status band's context arc reads the page's
- * declared `arc`, docs/SCREEN.md step 3's wiring half) moves THREE of these
- * ten frames a thirteenth time, and the three are exactly the ones whose
- * declared arc is not the volume:
- *   - to_library (BROWSE declares LK_ARC_NONE): the 90.35-degree volume arc
- *     the band painted out of `param = c->volume` is GONE. Measured against
- *     HEAD by differencing the two frames: 355 B differ, every one of them in
- *     the annulus r 115.4..117.6 around (120,120), 0 B anywhere else.
- *   - nowplay (PLAYING declares LK_ARC_SEEK, seek 0): the persistent volume
- *     arc is gone for the same reason; 350 B, same annulus, 0 B elsewhere.
- *   - cd_spin (PLAYING, the fast-forward hold's seek): the arc now shows the
- *     SEEK it declares instead of the volume it borrowed; 269 B, same
- *     annulus, 0 B elsewhere (the two arcs overlap where they are equal, so
- *     the symmetric difference is smaller than the arc).
- *   - cd_hover does NOT move, and that is the control: its seek arc was
- *     already on screen (the hold's LK_PARAM_TICKS window was still live), so
- *     the same value is painted by a different mechanism and the frame is
- *     byte-identical.
- * boot/idle_60/rotate_cw/rotate_seam/tap_toggle/save_roundtrip/polar_* do not
- * move either: HOME declares LK_ARC_VOLUME and keeps its arc, and the two
- * menu-off frames paint no band content that the arc sat on.
- *
- * RE-PINNED 2026-11-10 FOR THE BATTERY'S QUARTER ARC, and only to_library. The
- * band's SECOND arc — the battery, 12 o'clock counter-clockwise, a quarter
- * turn, drawn by the retired C indicator — was unconditional, so a row declaring
- * LK_ARC_NONE still carried a 90.00-degree arc at r 117 even after af63570
- * removed the 90.35-degree volume one (WITH NO BATTERY SAMPLE, which is what
- * the browser has: no LK_EV_POWER, so the level is UNKNOWN and the hollow
- * placeholder is what drew). It is now gated on the same declaration
- * (lk_screen_declares_arc), so the four arc=none screens paint no value arc.
- * Measured on the WASM module (the artefact the browser and the device run),
- * BROWSE/PLAYLIST/HISTORY/SETTINGS: 353 differing bytes, every one in the
- * annulus r 115..118 around (120,120), 0 bytes outside r 120, and HOME +
- * PLAYING are BYTE-IDENTICAL (0 B) — the confinement control, because both
- * declare an arc and keep the battery. Values are the runner's printout below,
- * never arithmetic.
- *
- * RE-PINNED 2026-11-10 A FOURTEENTH TIME, FOR THE PLACEHOLDER'S REMOVAL — and
- * this is a DESIGN change, not confinement: layout.c no longer draws the
- * hollow quarter-arc it painted when a screen DECLARES an arc but no battery
- * sample exists, which is the browser's permanent state (no LK_EV_POWER). An
- * unknown level now draws NOTHING. So the frames that move are the ones that
- * were painting that placeholder — every scene whose row declares an arc —
- * and to_library is the ONE that does not: BROWSE declares LK_ARC_NONE, the
- * declaration branch already drew nothing there, and its hash is byte-
- * identical to the pin above. Thirteen of fourteen move; the exception is the
- * confinement control, and it is the same frame that proved the previous
- * battery change. Values are the runner's own SCENE/POLAR printout. */
-/* RE-BASELINED 2026-11-10 (the fifteenth time), FOR THE HOME RING AS SKETCH
- * OPS — a DESIGN change, and the first one where the confinement control is a
- * BLOCK of the table rather than a single frame.
- *
- * src/screens/home/page.c is ONE `draw()` now: the six ring sectors are six
- * filled wedges (a thick stroked arc each, in the sector's own SELECTION ink)
- * and the six boundaries are stroked spokes, all emitted through the sketch
- * verbs into the core's ops buffer and flushed before the medallion and the
- * scrim (docs/API.md, include/leafos/leafos_sketch.h). The band fill it
- * replaces painted a per-pixel gap, a spike triangle and a slice wash, so every
- * frame that shows the ring moves — HOME's eight:
- *   boot, idle_60, polar_enable   0x700c1ef800c435f5 -> 0x838a9e281d055802
- *   rotate_cw, polar_rotate,
- *   polar_settle                  0xb7d3b0aff2802cfa -> 0x3edef64b7f52f0de
- *   rotate_seam                   0x42a57ac465ff948c -> 0xca4e8e4990641595
- *   tap_toggle                    0x4479829a223b8f8d -> 0x109b75d47c2e8e58
- *
- * RE-BASELINED AGAIN 2026-11-10, FOR THE BOUNDARY GAP (the sixteenth time, the
- * same eight frames). The wedges had no inset, so the arc's far-endpoint spoke
- * ran down every sector boundary in the sector's OWN ink — a bright radial
- * hairline where docs/RADIAL_OS.md §10 has a 0.6-degree wash gap and a dim
- * spike. src/screens/home/page.c lk_home_ring now insets each span by
- * LK_RADIAL_GAP_HALF_BAM at both ends, so the separator's spike ink is what the
- * boundary ray carries. tests/test_home_band_parity.c is the row that measures
- * it (old band painter and new wedge path, same model, diffed pixel by pixel):
- *   boot, idle_60, polar_enable   0x838a9e281d055802 -> 0x1cc201b9395554f7
- *   rotate_cw, polar_rotate,
- *   polar_settle                  0x3edef64b7f52f0de -> 0x72eae6312c3ed760
- *   rotate_seam                   0xca4e8e4990641595 -> 0x93b60e799f727b62
- *   tap_toggle                    0x109b75d47c2e8e58 -> 0x7fae15b52ac27137
- * THE SIX OTHER FRAMES DID NOT MOVE, in either re-baseline, and that is the
- * control this change is gated on: to_library 0x3dfe76fbdbe0ea44 (BROWSE, no
- * ring), nowplay 0x5f628cdc960e2036, cd_hover 0x54e453611e3ed5e6, cd_spin
- * 0x215d359e03119d9e (PLAYING, the legacy five passes), save_roundtrip
- * 0x7a0f8e153144c31e and polar_roundtrip 0x08065edaaa294f20 (HOME with the menu
- * off — the sketch emits no op at all there, so the wash + status band are
- * byte-identical). Values are the runner's own printout, never arithmetic. */
-/* RE-BASELINED 2026-11-17, FOR THE WHEEL OVERLAY (the seventeenth time),
- * a DESIGN change: the 50% scrim is medallion-only now (one c_disc, r88 at
- * 120,120, r64 on BROWSE) instead of a full-screen 240x240 rect, and it
- * fades ONLY on a wheel turn that changes volume (HOME) or seek (PLAYING).
- * What moves is exactly the overlay's footprint or its stamp:
- *   - rotate_cw, rotate_seam, polar_rotate, polar_settle GAIN the disc
- *     (a rotate is a volume turn on HOME: ops +1, touched +~24k);
- *   - to_library, nowplay LOSE the arrival scrim (a tap navigates and
- *     stamps nothing: ops -1, touched down by the full-screen area);
- *   - cd_hover, cd_spin lose the hold's scrim (a hold stamps nothing);
- *   - save_roundtrip gains the disc (its log rotates on HOME) with an
- *     unchanged frame hash (the disc over dark wash quantises to the same
- *     panel bytes);
- *   - boot, idle_60, tap_toggle, polar_enable, polar_roundtrip do NOT
- *     move: no wheel turn, no overlay. That is the confinement control.
- * The bound synthetic pins move with nowplay (the same log, bound):
- * playing 0xee965981c2038bfb -> 0x8e46263595449965, paused
- * 0x99a1353004ecf4c1 -> 0xe5beab6c976ab9c3. Values are the runner's own
- * SCENE/POLAR and TEXTPLAYING printout, never arithmetic. */
-/* THE 14 UNBOUND SCENE HASHES ARE NOT HERE ANY MORE. They are the SCE_SCENE /
- * SCE_POLAR rows in tests/scenes_expect.c — one row per scene, carrying the op
- * stream, the frame the steps draw, and the work numbers (gfx_ops,
- * touched_pixels) this file used to print but nobody pinned. The history above
- * is why those numbers are what they are; the table is where they are. A row
- * that moves fails BY SCENE NAME below, and nothing in this file can re-baseline
- * one. */
+/* The scene record is tests/scenes_expect.c (SCE_SCENE / SCE_POLAR rows). */
 /* Which SCENES render the CD face, so the perturbation negative control skips
  * them. `nowplay` is the PLAYING scene at REST (renamed NOW PLAY -> PLAYING
  * 2026-11-06; the scene id stays `nowplay` so the wasm parity log is
@@ -536,8 +294,7 @@ static void scene_props_check(const char *kind, const char *name,
   scene_props p;
   scene_measure(lk_frame(c), &p);
   /* `arc` is the page's DECLARED parameter value, printed because the RIM
-   * property below is conditional on it (a saturated gauge closes the ring) and
-   * tests/leafos.test.mjs mirrors this same rule from this same line. */
+   * property below is conditional on it (a saturated gauge closes the ring). */
   printf("%sPROP %s screen=%d menu=%d arc=%d ground=%d share=%d/%d lit=%d "
          "max_r2=%d edge_buckets=%d rim_lit=%d rim_buckets=%d/%d outside=%d\n",
          kind, name, (int)c->screen, (int)c->menu_polar,
@@ -549,27 +306,10 @@ static void scene_props_check(const char *kind, const char *name,
   CHECK(p.ground_px * 5 >= p.aperture_px * 2,
         "the frame has a ground covering >= 40% of the aperture, so ink is "
         "measurable against it");
-  if (c->screen == (uint8_t)LK_SCREEN_HOME && c->menu_polar != 0) {
-    /* Only where the ring is ON SCREEN: a menu-off scene (save_roundtrip,
-     * polar_roundtrip) draws no ring at all, and the band's outer edge is then
-     * the status band's arcs — that is the documented off state, not a rim
-     * regression. */
-  }
-  if (c->screen == (uint8_t)LK_SCREEN_PLAYING) {
-  } else if (lk_screen_arc_value(c) >= 255) {
-    /* SATURATED: THE RING IS SUPPOSED TO CLOSE, and this is the assertion the
-     * half-turn cap could never have failed. The status ring is a gauge over
-     * the whole turn (`LK_TURN * param / 255` in src/screens/layout.c), so the
-     * top of the range is a full circle by construction — 359.99 deg, all 24
-     * clocks — while a MID-RANGE value is asserted to stay open just below.
-     * Both halves are needed: the <= 20 arm catches a permanent outline (the
-     * r 118 px that was removed), and this arm catches a gauge that silently
-     * stops short of a turn, which is exactly the defect that shipped as "the
-     * ring only draws to 180 degrees" (measured before this change: volume 255
-     * swept 12 o'clock -> 6 o'clock, 90.0 deg of clock, 13 buckets). A
-     * saturated parameter that does not close the ring is a REGRESSION, not a
-     * quieter picture, so this is an equality and not a ceiling. */
-  } else {
+  /* The ceiling applies where a rim is drawn and the declared arc is not
+   * saturated; PLAYING and a closed ring are exempt. */
+  if (c->screen != (uint8_t)LK_SCREEN_PLAYING &&
+      lk_screen_arc_value(c) < 255) {
     CHECK(p.rim_buckets <= SCENE_RIM_MAX_BUCKETS,
           "the aperture edge is bare while the parameter is mid-range: no "
           "printed circle in the bezel annulus");
@@ -1702,8 +1442,8 @@ static void check_pack_persists_nothing(void) {
 
   f = fopen(CORE_PACK_PATH, "rb");
   if (f == 0) {
-    printf("PACKSTATE skipped=\"fixture pack absent\" path=%s\n",
-           CORE_PACK_PATH);
+    printf("CHECK FAILED: fixture pack absent at %s\n", CORE_PACK_PATH);
+    g_failures++;
     return;
   }
   len = (uint32_t)fread(g_core_pack, 1, sizeof(g_core_pack), f);
@@ -1897,11 +1637,10 @@ static void check_wasm_handshake(void) {
   printf("HANDSHAKE abi=0x%05x version=%d doors=%d\n",
          (unsigned)lk_wasm_abi(), (int)(lk_wasm_abi() >> 16),
          (int)(lk_wasm_abi() & 0xffff));
-  CHECK(lk_wasm_abi() == 524367,
-        "the handshake is 0x8004f (version 8, 79 doors: 74 imports + 5 host "
-        "helpers) — the v8 transform doors moved the table; a lk_core "
-        "layout or door-table change bumps tools/sketch-api.json abi, "
-        "LK_WASM_ABI and as/entry.ts ABI together");
+  CHECK(lk_wasm_abi() == LK_WASM_ABI,
+        "the handshake is the generated door-table number; a lk_core layout "
+        "or door-table change bumps tools/sketch-api.json abi and regenerates "
+        "both ABI views in the same commit");
 }
 
 int main(int argc, char **argv) {
@@ -2652,20 +2391,9 @@ int main(int argc, char **argv) {
             }
             CHECK(outside == 0,
                   "HOME's cover is the medallion circle, not the whole frame");
-            /* AVERAGED, not cropped and not point-sampled: the hub's centre
-             * is the snapshot's centre texel (the average of source rows
-             * and columns 120..121), and the hub's RIGHT RIM (120+88) is
-             * the snapshot's last column — a 1:1 centre crop could only
-             * ever reach source (208,120) there. The snapshot is UNDITHERED
-             * RGB444, decoded here by hand, and the panel byte is that texel
-             * quantised at the DESTINATION pixel (the rotation's rule since
-             * the dither moved out of the snapshot): one texel, one panel
-             * cell, one dither. */
             {
               const uint8_t *snap = lk_med_small(hm);
               CHECK(snap != 0, "the bound medallion has a snapshot");
-              if (snap != 0) {
-              }
             }
           }
         }

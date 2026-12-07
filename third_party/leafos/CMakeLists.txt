@@ -661,7 +661,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     LIBS leafos_core)
 
   # lk_image (include/leafos/leafos_image.h, src/image.c): the handle, the pixel,
-  # the rectangle and the draw. One row, five claims named in its CHECK text —
+  # the rectangle and the draw. One row, claims named in its CHECK text —
   # the RGB444 expansion against two independent formulas, put/at round-trips
   # plus the commit that makes a put reach the panel flush, a rectangle out of a
   # PADDED source, lk_image_draw of the pack's own MEDALLION byte-identical to
@@ -711,9 +711,8 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # image-gate: lk_image is a REPLACEMENT for the pack's medallion decode, not a
   # second path — the gate draws the pack's own 176x176 RGB444 MEDALLION through
   # lk_image_draw and compares it with lk_pack_draw_medallion's output byte for
-  # byte (the only differing pixels in the frame are the sampler's clamped rim
-  # column and row, which lie outside the image's own square; the gate names
-  # them and requires exactly those two).
+  # byte inside the image's own square. The sampler's clamped rim lies outside
+  # that square and is a different drawing path, not part of the comparison.
   add_test(NAME image-gate COMMAND leafos-image-tests)
   add_test(NAME spring-gate COMMAND leafos-spring-tests)
   # adopt-gate: one core per process. attach binds a caller's core and the doors
@@ -975,9 +974,15 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # FABRICATED listening sessions whose bytes were written by DRIVING the pinned
   # wasm module (dist/leafos-core.wasm) through tests/fixtures/history.synthetic.json
   # — the core's own lk_wasm_user_save, no CRC or layout re-implemented here.
-  # This row is the artefact's LOCK: the generator regenerates in memory
-  # (`--check`) and compares byte for byte, so a drifted blob, or a core change
-  # that moves the image, fails HERE instead of in a screen nobody re-rendered.
+  # This row is the artefact's LOCK. scripts/stamp-history-fixture.mjs --check
+  # first checks the CONTENT KEY in tests/fixtures/history.synthetic.json (spec,
+  # generator, dist/leafos-core.wasm, pinned pack) and the image sha256 pin, then
+  # drives the generator with --check: regenerate in memory and compare byte for
+  # byte. A stale key or a drifted blob fails HERE, and the refusal names
+  # `node scripts/stamp-history-fixture.mjs --write` — the only writer. The gate
+  # never re-stamps: the v0.36.0 post-release gate did, and dirtied a tracked
+  # file in the release commit's tree. A miss may spend the 13 s proving the
+  # image is still deterministic, but it changes nothing.
   #
   # It needs NODE (it drives the published wasm), which is hosted and separate
   # from the C toolchain. A missing node is not a silent skip: under CI it is a
@@ -986,7 +991,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   find_program(LEAFOS_NODE node)
   if(LEAFOS_NODE)
     add_test(NAME history-fixture
-      COMMAND "${LEAFOS_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make-history-fixture.mjs" --check)
+      COMMAND "${LEAFOS_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stamp-history-fixture.mjs" --check)
   elseif(DEFINED ENV{CI})
     message(FATAL_ERROR
       "node not found: the history-fixture gate (docs/RADIAL_OS.md §14) cannot run.\n"

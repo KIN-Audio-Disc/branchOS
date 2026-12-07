@@ -1,39 +1,36 @@
 // tests/history_fixture.mjs — the CONTENT KEY for the synthetic history fixture.
 //
-// WHY THIS FILE EXISTS. tools/make-history-fixture.mjs drives the real core
-// through one 108,000-tick session gap, which is ~13 s in node. `npm test` used
-// to pay that on EVERY run, inside `history fixture: the generator is
-// deterministic`, which re-ran the generator into a temp path to prove the
-// committed bytes are reproducible. A generator that is a pure function of its
-// inputs does not need to be re-run to prove that: if the input bytes are the
-// ones a real run recorded, the output is the same bytes BY CONSTRUCTION.
+// THIS MODULE NEVER WRITES. `ensureHistoryFixture()` is a check: a matching
+// stamp says the committed image came from these exact bytes, and a miss is a
+// FAILURE that names `node scripts/stamp-history-fixture.mjs --write`. The old
+// version re-ran the ~13 s generator and re-stamped the spec inside `npm test`,
+// which is how a post-release gate dirtied a tracked file after v0.36.0: CI
+// rebuilt the wasm, the local test saw a stale `wasm_sha256`, and wrote a new
+// stamp into the release commit's tree. A gate must leave the tree it measures
+// alone; re-baselining is an owner/tool command, never a test side effect.
 //
 // WHAT THE KEY IS OVER — content, never time. `stamp` is a sha256 over:
 //   * the spec text, with this file's own `determinism` block EXCISED (a stamp
-//     cannot hash itself, and it is the only part of the spec a run writes),
+//     cannot hash itself, and it is the only part of the spec a stamper writes),
 //   * the generator's own bytes,
 //   * dist/leafos-core.wasm — the artefact the generator drives,
 //   * the pinned catalog pack's bytes — the catalogue every row names.
-// One byte anywhere in those four is a MISS, and a miss runs the generator for
-// real and re-stamps. Nothing here reads an mtime, and there is no flag that
-// skips the check: a hit is a proof about bytes, not a policy about runs.
+// One byte anywhere in those four is a MISS. Nothing here reads an mtime.
 //
-// NOTHING IS WEAKENED, because the node half was never the only witness. ctest's
-// `history-fixture` row (CMakeLists.txt:1218) still runs
-// `tools/make-history-fixture.mjs --check` on every gate: it drives the core,
-// compares the committed bytes and has no key at all. This module is the node
-// half's second opinion, and the committed image's sha256 pin
-// (tests/fixtures/history.synthetic.json image.sha256) is asserted on BOTH paths
-// below — a hit cannot excuse a byte that moved.
+// THE OTHER HALF. ctest's `history-fixture` row runs the same check through
+// scripts/stamp-history-fixture.mjs, which ALSO drives
+// tools/make-history-fixture.mjs --check (regenerate in memory, compare, write
+// nothing) so the generator is still a witness on every gate. On a miss it
+// fails with the same stamp command and changes no files. The committed image's
+// sha256 pin is asserted on both paths: a stamp hit cannot excuse a byte that
+// moved.
 //
 // USAGE
-//   const { status, ran, restamped } = ensureHistoryFixture();  // 'hit' | 'miss'
-// The spec's `determinism` line is written by this module and by nothing else;
-// it is not hand-maintained, so it cannot drift the way a copied number does.
-import { execFileSync } from 'node:child_process';
+//   ensureHistoryFixture()                    // a check; returns a report on a hit
+//   checkHistoryFixture(inputs, imageBytes)  // the same check, injectable for tests
+//   writeHistoryStamp()                      // ONLY scripts/stamp-history-fixture.mjs --write
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,6 +49,10 @@ export const HISTORY_PACK_PATH = join(
 	'catalog.seed.pack'
 );
 
+// The ONE instruction a miss prints. A named command is what makes a refusal
+// actionable; "stale stamp" would send the next reader back into this file.
+export const STAMP_COMMAND = 'node scripts/stamp-history-fixture.mjs --write';
+
 // The stamp's own version. Bumping it invalidates every recorded stamp, which is
 // how a change to what the key COVERS lands without hand-editing any spec.
 const STAMP_VERSION = 'leafos-history-fixture-stamp-v1';
@@ -66,12 +67,12 @@ const STAMP_LINE = /^\t"determinism": \{.*\},\n/m;
 const STAMP_ANCHOR = '\t"generator": "tools/make-history-fixture.mjs",\n';
 
 const STAMP_NOTE =
-	'CONTENT KEY, written by tests/history_fixture.mjs and never by hand. It is a sha256 over this ' +
-	'spec (this block excised), tools/make-history-fixture.mjs, dist/leafos-core.wasm and the pinned ' +
-	'pack. While it matches, `history fixture: the generator is deterministic` does not re-run the ' +
-	'13 s generator: the output is the committed bytes by construction, and image.sha256 below still ' +
-	'pins them. One byte in any input is a miss, which runs the generator and re-stamps. ctest\'s ' +
-	'history-fixture row (--check) regenerates on every gate regardless of this stamp.';
+	'CONTENT KEY, written by scripts/stamp-history-fixture.mjs --write and never by hand. Gates only CHECK it: ' +
+	'it is a sha256 over this spec (this block excised), tools/make-history-fixture.mjs, dist/leafos-core.wasm ' +
+	'and the pinned pack. A stamp miss FAILS with that command; no gate rewrites this spec. While it matches, ' +
+	'the generator is known-productive: ctest still drives it with --check (regenerate, compare, write nothing) ' +
+	'and image.sha256 below pins the bytes. One byte in any input is a miss, and only the explicit stamper may ' +
+	'write a new key.';
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -82,8 +83,8 @@ export function exciseStamp(text) {
 	return text.replace(STAMP_LINE, '');
 }
 
-// The four inputs, as bytes. Read once per call: the generator run in between
-// must not be fed different bytes than the ones the stamp was computed over.
+// The four inputs, as bytes. Read once per call: a stamper run in between must
+// not be fed different bytes than the ones the stamp was computed over.
 export function historyInputs() {
 	if (!existsSync(HISTORY_PACK_PATH)) {
 		throw new Error(
@@ -138,10 +139,66 @@ export function movedInputs(recorded, computed) {
 	return moved;
 }
 
-// Rewrite ONLY the determinism line, and prove the rewrite kept the content
-// hash it was written for: a stamp that invalidates itself would make every run
-// a 13 s miss, which is the bug this module exists to avoid.
-function writeStamp(text, computed) {
+// THE NORMAL PATH. Both failures are refusals with the one fixing command:
+// neither branch writes a byte. `inputs` and `imageBytes` are injectable so the
+// refusals can be driven in tests without touching the committed fixture.
+export function checkHistoryFixture(inputs = historyInputs(), imageBytes = readFileSync(HISTORY_IMAGE_PATH)) {
+	const spec = JSON.parse(inputs.specText);
+	const computed = contentStamp(inputs);
+	const recorded = spec.determinism ?? null;
+	const pinSha = spec.image?.sha256 ?? null;
+
+	if (!existsSync(HISTORY_IMAGE_PATH)) {
+		throw new Error(
+			`the committed fixture is missing: ${HISTORY_IMAGE_PATH}\n` +
+				`  regenerate it with ${STAMP_COMMAND}`
+		);
+	}
+	const committedSha = sha256(imageBytes);
+	if (!pinSha || committedSha !== pinSha) {
+		throw new Error(
+			`the committed fixture (${committedSha}) is not the sha256 the spec pins (${pinSha}) — ` +
+				'somebody edited one of the two by hand\n' +
+				`  re-baseline deliberately with ${STAMP_COMMAND}; this check wrote nothing`
+		);
+	}
+
+	const report = {
+		status: 'hit',
+		ran: false,
+		restamped: false,
+		recorded,
+		computed,
+		committedSha,
+		pinSha,
+		reason: []
+	};
+
+	if (!recorded || recorded.stamp !== computed.stamp) {
+		const reason = movedInputs(recorded, computed).join(', ');
+		const shown = recorded?.stamp ?? '(no stamp recorded)';
+		throw new Error(
+			`the history fixture stamp is a MISS (${reason}); the spec records ${shown}, ` +
+				`these bytes compute ${computed.stamp}\n` +
+				`  regenerate and stamp with ${STAMP_COMMAND}\n` +
+				'  this is a check only: no gate rewrites the fixture'
+		);
+	}
+	return report;
+}
+
+// The alias the node suite calls. Named for what a test reads: a check, not a
+// cache that quietly repairs itself.
+export const ensureHistoryFixture = () => checkHistoryFixture();
+
+// THE ONLY WRITER. Called by scripts/stamp-history-fixture.mjs --write, never
+// by a gate. Rewrites ONLY the determinism line, and proves the rewrite kept
+// the content hash it was written for: a stamp that invalidates itself would
+// make every subsequent check a miss, which is the bug this lane retired.
+export function writeHistoryStamp() {
+	const inputs = historyInputs();
+	const computed = contentStamp(inputs);
+	const text = inputs.specText;
 	const block =
 		'\t"determinism": {' +
 		[
@@ -171,86 +228,11 @@ function writeStamp(text, computed) {
 	if (sha256(Buffer.from(exciseStamp(next), 'utf8')) !== computed.spec_sha256) {
 		throw new Error('internal: writing the stamp moved the spec content hash it keys on');
 	}
-	// The generator run between the read and this write is 13 s of window: stamp
-	// the text we hashed, never a spec somebody edited under us.
+	// Do not stamp a spec somebody edited under us: the number must describe the
+	// text on disk, not a snapshot from a generator run.
 	if (readFileSync(HISTORY_SPEC_PATH, 'utf8') !== text) {
-		throw new Error(`the spec changed while the generator ran; re-run (the stamp is for ${HISTORY_SPEC_PATH} as read)`);
+		throw new Error(`the spec changed while the fixture was regenerated; re-run ${STAMP_COMMAND}`);
 	}
 	writeFileSync(HISTORY_SPEC_PATH, next);
-}
-
-// The whole decision, in one place. Returns a report; throws only when the tree
-// is in a state no cache may paper over (a missing or unpinned committed image,
-// a generator that refuses the spec, or a miss that produces DIFFERENT bytes —
-// that last one means the fixture must be re-baselined in a deliberate commit).
-export function ensureHistoryFixture() {
-	const specText = readFileSync(HISTORY_SPEC_PATH, 'utf8');
-	const spec = JSON.parse(specText);
-	const inputs = historyInputs();
-	const computed = contentStamp(inputs);
-	const recorded = spec.determinism ?? null;
-	const pinSha = spec.image?.sha256 ?? null;
-
-	if (!existsSync(HISTORY_IMAGE_PATH)) {
-		throw new Error(`the committed fixture is missing: ${HISTORY_IMAGE_PATH}`);
-	}
-	const committed = readFileSync(HISTORY_IMAGE_PATH);
-	const committedSha = sha256(committed);
-	if (pinSha && committedSha !== pinSha) {
-		throw new Error(
-			`the committed fixture (${committedSha}) is not the sha256 the spec pins (${pinSha}) — ` +
-				'somebody edited one of the two by hand'
-		);
-	}
-
-	const report = {
-		status: 'miss',
-		ran: false,
-		restamped: false,
-		recorded,
-		computed,
-		committedSha,
-		pinSha,
-		reason: movedInputs(recorded, computed)
-	};
-
-	if (recorded && recorded.stamp === computed.stamp) {
-		report.status = 'hit';
-		return report;
-	}
-
-	report.ran = true;
-	const why = recorded ? `${report.reason.join(', ')} changed` : 'no stamp was recorded yet';
-	const dir = mkdtempSync(join(tmpdir(), 'leafos-history-'));
-	const out = join(dir, 'history.synthetic.bin');
-	try {
-		execFileSync(process.execPath, [HISTORY_GENERATOR_PATH, '--out', out], {
-			cwd: root,
-			stdio: 'pipe',
-			timeout: 300000
-		});
-	} catch (err) {
-		const said = String(err.stderr ?? '').trim() || String(err.message ?? err).trim();
-		throw new Error(
-			`the history generator REFUSED this spec (${why}):\n` +
-				`${said}\n` +
-				'  If the change to the spec is deliberate, re-baseline with `node tools/make-history-fixture.mjs`\n' +
-				'  (which also updates image.sha256) and commit the spec, the image and this stamp together.'
-		);
-	}
-	const produced = readFileSync(out);
-	report.producedSha = sha256(produced);
-	if (!produced.equals(committed)) {
-		throw new Error(
-			`the generator ran and produced DIFFERENT bytes (${report.producedSha}) than the committed ` +
-				`fixture (${committedSha}) — ${why}\n` +
-				'  The image is a LOCKED artefact: re-baseline it deliberately with\n' +
-				'  `node tools/make-history-fixture.mjs` and commit the image, image.sha256 and this stamp together.'
-		);
-	}
-	// The generator reproduced the committed bytes, so the recorded inputs are
-	// now known-productive: stamp them and the next run is a hit.
-	writeStamp(specText, computed);
-	report.restamped = true;
-	return report;
+	return computed;
 }

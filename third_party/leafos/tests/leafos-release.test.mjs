@@ -20,10 +20,11 @@
 // ── ONE RELEASE CONTRACT, TWO ARTEFACTS ───────────────────────────────────
 // The release carries the freestanding CORE and the v4 creative GUEST in ONE
 // commit and ONE tag (owner decision: not a second tag), so the release's file
-// set is FIVE paths, not three. Every row below that used to count three counts
-// five, and the two refusals that could only exist on a partial set are driven
-// here: a commit carrying the core pair and no guest pin, and a guest pin that
-// describes bytes the guest artefact does not have. The fixed-memory contract
+// set is SIX paths, not three: two artefacts, three pins and the history
+// fixture whose stamp names the core bytes. Every row below that used to count
+// three counts six, and the two refusals that could only exist on a partial set
+// are driven here: a commit carrying the core pair and no guest pin, and a
+// guest pin that describes bytes the guest artefact does not have. The fixed-memory contract
 // (min == max, so the guest cannot be relocated) is asserted on the SHIPPED
 // bytes, read from the same memory-section reader scripts/build-creative-guest.mjs
 // refuses with and scripts/gen-guest-pin.mjs states.
@@ -58,9 +59,27 @@ const PIN_REL = 'dist/leafos-core.pin.json';
 const HOST_PIN_REL = 'dist/leafos-host.pin.json';
 const GUEST_WASM_REL = 'dist/leafos-creative.wasm';
 const GUEST_PIN_REL = 'dist/leafos-creative.pin.json';
-// The release's own file set — the five paths the release commit must carry, and
-// the only five the tree rule tolerates.
-const RELEASE_FILES = [WASM_REL, PIN_REL, HOST_PIN_REL, GUEST_WASM_REL, GUEST_PIN_REL].sort();
+const HISTORY_FIXTURE_REL = 'tests/fixtures/history.synthetic.json';
+// The release's own file set — the six paths the release commit must carry, and
+// the only six the tree rule tolerates. The fixture is stamped by the owner
+// command before the release; no gate writes it.
+const RELEASE_FILES = [
+	WASM_REL,
+	PIN_REL,
+	HOST_PIN_REL,
+	GUEST_WASM_REL,
+	GUEST_PIN_REL,
+	HISTORY_FIXTURE_REL
+].sort();
+// The exact six assets both publishing lanes must list, in the order they list them.
+const RELEASE_ASSETS = [
+	WASM_REL,
+	PIN_REL,
+	HOST_PIN_REL,
+	GUEST_WASM_REL,
+	GUEST_PIN_REL,
+	HISTORY_FIXTURE_REL
+];
 
 // No user config, no signing, no hooks: a scratch repo must behave the same on
 // a developer's box (where commit.gpgsign may be on) and in CI.
@@ -97,6 +116,34 @@ function gitOrNull(cwd, args) {
 function write(path, text) {
 	mkdirSync(join(path, '..'), { recursive: true });
 	writeFileSync(path, text);
+}
+
+// The core bytes the stub build produces for a version, and the fixture whose
+// determinism stamp names them. The real fixture is written by
+// scripts/stamp-history-fixture.mjs --write; the scratch repo carries the one
+// fact this lane proves about it: the stamp names the wasm in the same tag.
+const coreShaFor = (version) =>
+	createHash('sha256').update(`LEAFOS-WASM ${version}\n`).digest('hex');
+
+function fixtureJson(wasmSha) {
+	return `${JSON.stringify(
+		{
+			format: 'leafos-history-fixture-spec',
+			synthetic: true,
+			determinism: {
+				stamp_version: 'leafos-history-fixture-stamp-v1',
+				spec_sha256: 'a'.repeat(64),
+				generator_sha256: 'b'.repeat(64),
+				wasm_sha256: wasmSha,
+				pack_sha256: 'c'.repeat(64),
+				stamp: 'd'.repeat(64)
+			},
+			image: { file: 'history.synthetic.bin', bytes: 1, sha256: 'e'.repeat(64) },
+			sessions: []
+		},
+		null,
+		'\t'
+	)}\n`;
 }
 
 // The stub build: the artefact's bytes are a function of src/version.txt, so a
@@ -236,6 +283,7 @@ function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUE
 	write(join(work, 'scripts', 'build-creative-guest.mjs'), guest.build);
 	write(join(work, 'scripts', 'publish-pin.mjs'), STUB_PIN(pinWriter));
 	write(join(work, 'tests', 'release', 'leafos-wasm.test.mjs'), STUB_DETERMINISM);
+	write(join(work, HISTORY_FIXTURE_REL), fixtureJson(coreShaFor('v1')));
 
 	// The engines gitlink. `remote` is the commit the bare remote carries;
 	// `absent` is a well-formed sha no ref there points at — the state a pin
@@ -270,9 +318,13 @@ function release(cwd, args) {
 	}
 }
 
-// A committed "source change", so the rebuild has new bytes to commit.
+// A committed "source change", so the rebuild has new bytes to commit, plus
+// the owner's re-stamp of the history fixture left UNCOMMITTED for the release
+// to carry. That is the exact state a release must accept: a new core and a
+// fixture keyed on it, staged together in the release commit.
 function bumpSource(work, version) {
 	write(join(work, 'src', 'version.txt'), `${version}\n`);
+	write(join(work, HISTORY_FIXTURE_REL), fixtureJson(coreShaFor(version)));
 	git(work, ['add', '--', 'src/version.txt']);
 	git(work, ['commit', '-q', '-m', `src: version ${version}`]);
 	return git(work, ['rev-parse', 'HEAD']).trim();
@@ -291,6 +343,10 @@ test('--help names the steps, the rehearsal mode and the workflow that publishes
 	assert.match(out, /dist\/leafos-creative\.wasm/);
 	assert.match(out, /TWO ARTEFACTS and ONE TAG/,
 		'the help must say a release carries two artefacts under one tag');
+	assert.match(out, new RegExp(HISTORY_FIXTURE_REL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+		'the help must name the sixth file in the immutable set');
+	assert.match(out, /node scripts\/stamp-history-fixture\.mjs --write/,
+		'the help must name the only writer of that stamp');
 	assert.match(out, /never moved/);
 	assert.match(out, /Neither mode pushes/, 'the rehearsal must say it publishes nothing');
 	assert.match(out, /--dry-run/, 'the rehearsal mode is the point of the file and must be documented');
@@ -310,7 +366,7 @@ test('a release with no --tag is a usage error, and only --tag/-m/--dry-run are 
 });
 
 // ── THE HAPPY PATH, PROVED AS VALUES ──────────────────────────────────────
-test('a clean tree releases: ONE commit carrying both files, the tag on it, four proofs', () => {
+test('a clean tree releases: ONE commit carrying six files, the tag on it, five proofs', () => {
 	const s = scratch();
 	const base = bumpSource(s.work, 'v2');
 
@@ -326,6 +382,8 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 		/2\. the tag tree holds both pins and the two wasm files they hash\n\s+v0\.1\.1 -> dist\/leafos-core\.pin\.json \(tag v0\.1\.1\) \+ dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}\n\s+dist\/leafos-creative\.pin\.json \(tag v0\.1\.1, abi \d+\) \+ dist\/leafos-creative\.wasm \d+ B \/ sha256 [0-9a-f]{64}/,
 		'the tag-tree proof does not print BOTH artefact/pin pairs read FROM the tag'
 	);
+	assert.match(r.stdout, /tests\/fixtures\/history\.synthetic\.json \(stamp names core sha256 [0-9a-f]{64}\)/,
+		'the tag-tree proof must also print the fixture read FROM the tag');
 	assert.match(r.stdout, /3\. both artefacts on disk are the tagged artefacts\n\s+dist\/leafos-core\.wasm -> \d+ B \/ sha256 [0-9a-f]{64}\n\s+dist\/leafos-creative\.wasm -> \d+ B \/ sha256 [0-9a-f]{64}/,
 		'the artefact proof does not print the shas it hashed');
 	const sha = s.pinned.slice(0, 7);
@@ -334,6 +392,8 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 		new RegExp(`4\\. the pinned engine commit is on its remote\\n\\s+${sha} \\(\\d+ ref\\(s\\): [^)]*\\)`),
 		'the engines proof does not print the sha and the refs it found it on'
 	);
+	assert.match(r.stdout, /5\. the history fixture stamp names the released core\n\s+tests\/fixtures\/history\.synthetic\.json stamp [0-9a-f]{16}… · wasm_sha256 [0-9a-f]{64}/,
+		'the sixth file is proved by value: its stamp must name the released core');
 
 	// ONE commit, and the tag names it. This is the whole point of the change:
 	// the wasm and the manifest that hashes it are in the SAME tree, so the tag
@@ -343,14 +403,18 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 		'the tag must name the release commit');
 	assert.equal(git(s.work, ['rev-parse', 'HEAD^']).trim(), base,
 		'a release must add exactly ONE commit above the source it builds');
-	// The release OWNS all three files: the artefact, the core pin that hashes it,
-	// and the host pin derived from that one. A tag whose tree held only some of
-	// them is the drift the old hand-run `gen-host-pin` step used to cause.
+	// The release OWNS six files: the artefacts, the three pins and the history
+	// fixture whose stamp names the core. A tag whose tree held only some of them
+	// is the drift the old hand-run `gen-host-pin` step used to cause, and the
+	// stale fixture stamp is what made the v0.36.0 post-release gate dirty the tree.
 	assert.deepEqual(
 		git(s.work, ['show', '--name-only', '--format=', releaseCommit]).trim().split('\n').sort(),
 		RELEASE_FILES,
-		'the release commit must carry BOTH artefacts and ALL THREE pins — one tag, one commit'
+		'the release commit must carry BOTH artefacts, ALL THREE pins and the stamped fixture — one tag, one commit'
 	);
+	assert.match(git(s.work, ['log', '-1', '--format=%B']),
+		/History fixture: tests\/fixtures\/history\.synthetic\.json stamp names core sha256 [0-9a-f]{64}/,
+		'the commit message must name the fixture and the core digest its stamp describes');
 
 	// The pin states (tag, digest) and NOT the commit: the commit is derived.
 	const pin = JSON.parse(git(s.work, ['show', `${releaseCommit}:${PIN_REL}`]));
@@ -373,7 +437,13 @@ test('a clean tree releases: ONE commit carrying both files, the tag on it, four
 		'the release pushed: the origin gained a ref');
 
 	// The publishing lanes are printed, never run.
-	assert.match(r.stdout, /gh release create v0\.1\.1/);
+	const createLine = r.stdout.split('\n').find((line) => line.includes('gh release create v0.1.1'));
+	assert.ok(createLine, 'the publishing lane was not printed');
+	for (const asset of RELEASE_ASSETS) {
+		assert.ok(createLine.includes(asset), `the printed release does not publish ${asset}`);
+	}
+	assert.equal((createLine.match(/dist\/|tests\//g) ?? []).length, 6,
+		'the printed release must name exactly SIX assets');
 	assert.match(r.stdout, /attest-build-provenance/);
 	assert.match(r.stdout, /does NOT run these/);
 	assert.match(r.stdout, /apps\/store\/static\/leafos-core\.wasm/);
@@ -437,18 +507,22 @@ test('--dry-run rehearses to the printed argv and writes no git state', () => {
 	const addLine = r.stdout.split('\n').find((line) => line.includes('git add --'));
 	assert.ok(addLine, 'the rehearsal must print the `git add` it would run');
 	// Compared as a SET: git lists modified paths before untracked ones, so the
-	// order is git's, not the release's — what must hold is that all five are there.
+	// order is git's, not the release's — what must hold is that all six are there.
 	assert.deepEqual(
 		addLine.trim().split(/\s+/).slice(3).sort(),
 		[...RELEASE_FILES],
-		'the printed add must stage ALL FIVE files the release owns — both artefacts and all three pins'
+		'the printed add must stage ALL SIX files the release owns — both artefacts, all three pins and the stamped fixture'
 	);
 	assert.match(r.stdout, /git commit -m 'release: v0\.1\.1'/);
 	assert.match(r.stdout, /git tag -a v0\.1\.1 <the commit the line above makes>/);
 	assert.match(r.stdout, /git push origin HEAD --follow-tags/);
-	assert.match(r.stdout,
-		/gh release create v0\.1\.1 dist\/leafos-core\.wasm dist\/leafos-core\.pin\.json dist\/leafos-creative\.wasm dist\/leafos-creative\.pin\.json dist\/leafos-host\.pin\.json/,
-		'the printed release must name EVERY file it would publish, both artefacts included');
+	const assetLine = r.stdout.split('\n').find((line) => line.includes('gh release create v0.1.1'));
+	assert.ok(assetLine, 'the rehearsal must print the asset command');
+	for (const asset of RELEASE_ASSETS) {
+		assert.ok(assetLine.includes(asset), `the printed release does not publish ${asset}`);
+	}
+	assert.equal((assetLine.match(/dist\/|tests\//g) ?? []).length, 6,
+		'the printed release must name exactly SIX assets');
 	assert.match(r.stdout, /--repo two1zero3\/leafos/);
 
 	// The pins ARE these bytes: the digests it printed are the artefacts'.
@@ -473,9 +547,11 @@ test('--dry-run rehearses to the printed argv and writes no git state', () => {
 			.map((line) => line.replace(/^..\s+/, ''))
 			.sort(),
 		RELEASE_FILES,
-		'the rehearsal must leave exactly the five derived files modified'
+		'the rehearsal must leave exactly the six release files modified'
 	);
 	assert.match(r.stdout, /REGENERATED, UNCOMMITTED: dist\/leafos-core\.wasm/);
+	assert.match(r.stdout, /tests\/fixtures\/history\.synthetic\.json/,
+		'the printed state must include the owner-stamped fixture');
 	assert.match(r.stdout, /Nothing was staged, committed, tagged or pushed/);
 });
 
@@ -577,6 +653,23 @@ test('a pin writer that leaves the HOST pin behind refuses at step 3', () => {
 	assert.equal(gitOrNull(s.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
 });
 
+test('a history fixture stamp naming another core refuses at the proof, naming the stamper', () => {
+	// The v0.36.0 defect in one value: the rebuilt core moved, the fixture's
+	// stamp did not. The release may not tag a tree whose fixture describes a
+	// different artefact, and the refusal must name the ONE command that writes
+	// the stamp instead of leaving a gate to rewrite it after publication.
+	const s = scratch();
+	bumpSource(s.work, 'v2');
+	write(join(s.work, HISTORY_FIXTURE_REL), fixtureJson('0'.repeat(64)));
+
+	const r = release(s.work, ['--tag', 'v0.1.1']);
+	assert.notEqual(r.code, 0, 'a stale fixture stamp must refuse');
+	assert.match(r.stderr, /the released history fixture names core sha256 0{64}, not [0-9a-f]{64}/);
+	assert.match(r.stderr, /node scripts\/stamp-history-fixture\.mjs --write/);
+	assert.equal(git(s.dir, ['-C', s.origin, 'for-each-ref']).trim(), '',
+		'a refused release pushed nothing');
+});
+
 // ── THE WIDENED SET: TWO ARTEFACTS, ONE TAG ──────────────────────────────
 // Everything above drives ONE artefact's refusals. These rows drive the second
 // half of the contract: a release commit must carry BOTH artefacts and ALL THREE
@@ -666,18 +759,26 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.module, api.module);
 	assert.equal(pin.tag, 'v0.0.0-selftest');
 	assert.equal(pin.memory.fixed, true);
-	/* 26 legacy doors (screen_req, push/pop and the v8 transform pair included)
-	 * + the two time doors and the control door the PLAYING page now calls. The
-	 * second module is a named, deliberate exception to the freestanding core's
-	 * door table, never a silent host shim. */
-	assert.equal(pin.imports.length, 29, `the guest imports ${pin.imports.length} doors, not the shipped 29`);
-	const leafosImports = pin.imports.filter((name) => name.startsWith(`${api.module}.`));
-	assert.equal(leafosImports.length, 26, `the legacy leafos surface moved to ${leafosImports.length} doors`);
-	assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')).sort(),
+	/* The split is derived, not typed: tools/sketch-api.json owns the module
+	 * name, the abi and the set of declarable doors; the committed guest pin
+	 * owns which of those doors this artefact actually imports. The second
+	 * module is a named, deliberate exception to the freestanding core's door
+	 * table, never a silent host shim. */
+	const released = JSON.parse(readFileSync(join(root, 'dist', 'leafos-creative.pin.json'), 'utf8'));
+	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
+	assert.equal(api.abi & 0xffff, api.imports.length + api.hostImports.length,
+		'the abi low half must be the door table\'s import + host-helper split');
+	assert.deepEqual([...pin.imports].sort(), [...released.imports].sort(),
+		'the built guest import set moved from the committed guest pin');
+	const leafosPrefix = `${api.module}.`;
+	const expectedLeafos = released.imports.filter((name) => name.startsWith(leafosPrefix));
+	const leafosImports = pin.imports.filter((name) => name.startsWith(leafosPrefix));
+	assert.equal(leafosImports.length, expectedLeafos.length,
+		`the legacy ${api.module} surface moved to ${leafosImports.length} doors`);
+	assert.deepEqual(pin.imports.filter((name) => !name.startsWith(leafosPrefix)).sort(),
 		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
 			'albatross.alb_as_toggle'],
 		'the guest must name exactly the two time doors and the one control door');
-	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
 	for (const name of leafosImports) {
 		assert.ok(declared.has(name.slice(api.module.length + 1)),
 			`import ${name} is not a door in tools/sketch-api.json`);
@@ -703,4 +804,20 @@ test('the release workflow blocks on correctness and attests what it publishes',
 	const publish = yml.indexOf('gh release create');
 	assert.ok(gate > 0 && gate < publish,
 		`the hard gate must run before anything is published (positions ${gate}, ${publish})`);
+
+	// The published asset set is SIX paths, mirrored in order from the rehearsal.
+	const lines = yml.split('\n');
+	const start = lines.findIndex((line) => line.includes('gh release create'));
+	assert.ok(start >= 0, 'the workflow has no gh release create command');
+	const command = lines.slice(start, start + 6).join(' ');
+	for (const asset of RELEASE_ASSETS) {
+		assert.ok(command.includes(asset), `the workflow does not publish ${asset}`);
+	}
+	assert.equal((command.match(/dist\/|tests\//g) ?? []).length, 6,
+		'the workflow must publish exactly SIX assets, not four or five');
+	const addStart = lines.findIndex((line) => line.trim().startsWith('git add'));
+	assert.ok(addStart >= 0, 'the workflow has no git add command');
+	const add = lines.slice(addStart, addStart + 4).join(' ');
+	assert.ok(add.includes(HISTORY_FIXTURE_REL),
+		'the workflow commit must carry the stamped fixture with the bytes it describes');
 });

@@ -210,11 +210,11 @@ int main(void) {
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "302e9872faa641b73900e04242ff3b5e955b14c1a17a4ac9f6615fdb34bae579") == 0);
-    assert(LEAFOS_ADOPT_WASM_BYTES == 42329U);
+                  "3f27a2e39a858be52a56b0575c341bd22966481b574af7e048bede51a3d43c1c") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 43385U);
     assert(LEAFOS_ADOPT_ABI == 524367U);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);
-    assert(LEAFOS_ADOPT_IMPORT_COUNT == 29U);
+    assert(LEAFOS_ADOPT_IMPORT_COUNT == 30U);
     assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
 
     /* The leafos table is the pin's FULL surface (79), not the 26 the guest
@@ -305,7 +305,7 @@ int main(void) {
 
     /* ---- 1b2. the MODULE's import table, read from the loaded module ----- */
     /* The generated count is checked against WAMR's own view of the bytes, so
-     * a pin edited to say 29 without a 29-import module cannot pass. */
+     * a pin edited to say 30 without a 30-import module cannot pass. */
     import_count = wasm_runtime_get_import_count(s_guest.module);
     assert(import_count == (int32_t)LEAFOS_ADOPT_IMPORT_COUNT);
     for (i = 0; i < import_count; ++i) {
@@ -339,7 +339,7 @@ int main(void) {
             assert(0);
         }
     }
-    assert(leafos_imports == 26U);
+    assert(leafos_imports == 27U);
     assert(albatross_imports == 3U);
     for (slot = 0U; slot < 3U; ++slot) {
         assert(seen_albatross[slot] == 1);

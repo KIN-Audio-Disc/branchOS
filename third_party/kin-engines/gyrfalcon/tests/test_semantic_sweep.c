@@ -202,6 +202,47 @@ static void b_transform(gfx_op_writer *w, gfx_res_store *r) {
   CHECK(gfx_emit_line(w, 20, 20, 100, 100) == GFX_OP_OK,
         "transform scene draws");
 }
+/* Wire v8's one waiver: opcode 0x43 may re-mean for TEXT only. These two
+ * scenes pin a non-identity similarity composed with a text run and the
+ * non-unit scale path. The 36-byte matrix is Q16, field order
+ * a,c,e,b,d,f,0,0,1 (ops_exec's lk_xform layout), written byte by byte with
+ * no struct cast. */
+static void put_i32(uint8_t *p, int32_t v) {
+  uint32_t u = (uint32_t)v;
+  p[0] = (uint8_t)(u & 0xFFU);
+  p[1] = (uint8_t)((u >> 8) & 0xFFU);
+  p[2] = (uint8_t)((u >> 16) & 0xFFU);
+  p[3] = (uint8_t)((u >> 24) & 0xFFU);
+}
+
+static void transform_matrix(uint8_t m[36], int32_t a, int32_t b,
+                             int32_t c, int32_t d, int32_t e, int32_t f) {
+  memset(m, 0, 36U);
+  put_i32(m + 0, a);  put_i32(m + 4, c);  put_i32(m + 8, e);
+  put_i32(m + 12, b); put_i32(m + 16, d); put_i32(m + 20, f);
+  put_i32(m + 32, LK_XFORM_ONE);
+}
+
+static void b_text_transform_translate(gfx_op_writer *w, gfx_res_store *r) {
+  uint8_t m[36];
+  (void)r;
+  transform_matrix(m, LK_XFORM_ONE, 0, 0, LK_XFORM_ONE,
+                   5 * LK_XFORM_ONE, 0);
+  CHECK(gfx_emit_transform(w, m) == GFX_OP_OK,
+        "a non-identity translation transform emits");
+  text(w, 0U, (uint16_t)(8U << 8), 0x01U, 0, 0);
+}
+
+static void b_text_transform_scale(gfx_op_writer *w, gfx_res_store *r) {
+  uint8_t m[36];
+  (void)r;
+  transform_matrix(m, 3 * LK_XFORM_ONE / 2, 0, 0,
+                   3 * LK_XFORM_ONE / 2, 0, 0);
+  CHECK(gfx_emit_transform(w, m) == GFX_OP_OK,
+        "a non-unit uniform scale transform emits");
+  text(w, 0U, (uint16_t)(8U << 8), 0x01U, 0, 0);
+}
+
 static void b_transform_reset(gfx_op_writer *w, gfx_res_store *r) {
   (void)r;
   CHECK(gfx_emit_transform_reset(w) == GFX_OP_OK, "transform_reset emits");
@@ -339,7 +380,10 @@ static const scene g_scenes[] = {
     S(GFX_OP_TRIANGLE, b_triangle, 0x3a6661ae42bc32d5ULL, 2, 2777), S(GFX_OP_GRADIENT_LINEAR, b_linear, 0xd5efce8a0b55f04dULL, 2, 45223),
     S(GFX_OP_GRADIENT_RADIAL, b_radial, 0x2073648dbc3f086dULL, 2, 45223), S(GFX_OP_CD_DISC, b_cd, 0xb514b31e359fe7dbULL, 2, 5025),
     S(GFX_OP_CLIP, b_clip, 0x61bfe90af63c84e5ULL, 3, 3600), S(GFX_OP_CLIP_RESET, b_clip_reset, 0xe37d72e3f79714e5ULL, 3, 1076),
-    S(GFX_OP_TRANSFORM, b_transform, 0xc87c4963b7dff9f5ULL, 3, 65), S(GFX_OP_TRANSFORM_RESET, b_transform_reset, 0xe37d72e3f79714e5ULL, 3, 1076),
+    S(GFX_OP_TRANSFORM, b_transform, 0xc87c4963b7dff9f5ULL, 3, 65),
+    S(GFX_OP_TRANSFORM, b_text_transform_translate, 0x0e2be618a4a35925ULL, 7, 64),
+    S(GFX_OP_TRANSFORM, b_text_transform_scale, 0x7539db0b398cb925ULL, 7, 144),
+    S(GFX_OP_TRANSFORM_RESET, b_transform_reset, 0xe37d72e3f79714e5ULL, 3, 1076),
     S(GFX_OP_PUSH, b_push_pop, 0xe37d72e3f79714e5ULL, 4, 1076), S(GFX_OP_RING, b_ring, 0xfc60d64c5bc32ce5ULL, 2, 1382), S(GFX_OP_ARC, b_arc, 0x6adec98437f6b065ULL, 2, 254),
     S(GFX_OP_ELLIPSE, b_ellipse, 0x4badef5dec6e2049ULL, 2, 4701), S(GFX_OP_POLYGON, b_polygon, 0x8475e644f6414139ULL, 2, 5110),
     S(GFX_OP_CURVE, b_curve, 0x3b798fc9917048d5ULL, 2, 2752), S(GFX_OP_FONT_FACE, b_resources, 0xcc202c02495635b5ULL, 6, 392),
@@ -404,9 +448,15 @@ static void run_scene(const scene *s) {
   memset(g_work, 0, sizeof(g_work));
   memset(g_fb, 0, sizeof(g_fb));
   gfx_res_init(&g_res);
-  CHECK(gfx_op_begin(&w, g_frame, sizeof(g_frame),
-                     (uint8_t)GFX_WIRE_VERSION) == GFX_OP_OK,
-        "the scene opens a v8 frame");
+  /* A fixed frame_seq, not the version macro: a sequence number that tracks
+   * the wire version cannot detect either drifting. The wire byte is pinned
+   * literally below; library version is not part of this frame at all. */
+  CHECK(gfx_op_begin(&w, g_frame, sizeof(g_frame), 90U) == GFX_OP_OK,
+        "the scene opens a frame");
+  CHECK(g_frame[GFX_WIRE_HDR_VERSION] == 8U,
+        "the scene's header byte is literally 8");
+  CHECK(g_frame[GFX_WIRE_HDR_FRAME_SEQ] == 90U,
+        "the scene's frame_seq is the fixed literal 90");
   s->build(&w, &g_res);
   CHECK(gfx_op_end(&w) == GFX_OP_OK, "the scene frame closes");
   len = gfx_op_frame_len(&w);

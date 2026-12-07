@@ -385,8 +385,6 @@ static void gate_atlas_bind(void) {
   CHECK(lk_text_bind_atlas(c, 0, 0, 0) == 1, "NULL unbinds (returns 1)");
   drew = lk_text_draw(c, 20, 100, "LEA", 3, 32, 0u, 0u);
   CHECK(drew == 0, "lk_text_draw with no atlas draws 0 runs");
-  CHECK(work_hash(c) == fnv1a(work_of(c), (size_t)LK_COLOR_WORK_BYTES),
-        "an unbound draw writes no byte (the hash is of the untouched plane)");
   {
     /* The untouched plane is all zero, so its hash is the empty-vector hash of
      * 172800 zero bytes — deriving it here proves "no byte written". */
@@ -720,8 +718,6 @@ static void gate_determinism(void) {
   lk_core *b = fresh(g_arena_b);
   uint64_t ha;
   uint64_t hb;
-  static const uint8_t zeros[LK_COLOR_WORK_BYTES];
-  int i;
 
   CHECK(a != 0 && b != 0, "two arenas");
   if (a == 0 || b == 0)
@@ -740,81 +736,12 @@ static void gate_determinism(void) {
   /* The whole plane must be deterministic from a zero start — this is the
    * value tests/leafos.test.mjs compares with the wasm module's, so it is
    * printed in the exact form the node gate parses. */
-  (void)zeros;
-  for (i = 0; i < 1; i++) {
-    /* (kept simple: the hash below IS the frame) */
-  }
   printf("TRDET frame=0x%016llx\n", (unsigned long long)ha);
 }
 
 /* ── gate: text-raster-headroom ─────────────────────────────────────────── */
 
 static void gate_headroom(void) {
-  /* The history, as numbers a reader can check: sizeof(lk_core) was 3072
-   * before the sampler, 3328 with it (12,032 B of headroom), and the Q8 pen
-   * fraction added 2 B x LK_TEXT_MAX_RUNS to the run array.
-   *
-   * 2026-10-26, third step: the staged wheel path (nautilus/nt_scroll driving
-   * the radial ring, docs/RADIAL_OS.md §4/§5) put a 52-byte CONTEXT in
-   * lk_core — the same caller-owned word-overlay pattern nt_wheel_t uses (see
-   * LK_SCROLL_CTX_WORDS) — which costs 48 B of struct after alignment (52 B
-   * minus the 4 B of tail padding the shift reclaims). It is in the arena and
-   * not in a static because two cores must not share a scroll gear (AGENTS.md
-   * §2). Headroom stays > 0; that is the claim this gate makes.
-   *
-   * 2026-10-30, the pie lands on HOME: the retired polar context (32 B) and
-   * its last-input word (4 B) are replaced by the radial menu context (56 B)
-   * and its hold clock (4 B). The NET struct cost after alignment is 32 B
-   * (3600 - 3568), and it buys the product's landing screen — not a skeleton:
-   * lk_layer_menu draws it and lk_apply_event feeds it. Headroom is still
-   * 11,760 B.
-   *
-   * 2026-11-02, v0.7.0 state readback: lk_wasm_wheel_reversal needs a mirror in
-   * lk_core (nautilus exposes no getter for the hysteresis). The field is
-   * 4 B but it fit in the padding the struct already carried, so sizeof did
-   * NOT move: it is still 3600 and the headroom is still 11,760 B. The gate
-   * below therefore keeps the same formula — adding a nominal 4 B would be
-   * asserting a growth that did not happen.
-   *
-   * 2026-10-31, v0.10.0 drop shadow: the radial context carries the sector
-   * labels' shadow record (12 B, leafos_core.h lk_text_shadow_t), which costs
-   * 8 B of struct after alignment (the context goes 56 -> 64): sizeof(lk_core)
-   * is 3608 and the headroom is 11,752 B. The SAMPLER's shadow pass itself is
-   * 0 B — it is one more tap over the field it already samples. */
-  /* Kestrel cut, in measured type sizes (not a re-derivation of every
-   * historic allowance): the v0.12.0 total was 3696; both nautilus contexts
-   * are gone (-2 x 64 B lk_radial_t, static-asserted in radial.c) and three
-   * small fields arrive (+8 lk_browse_t, +12 lk_text_shadow_t, +1 home_sel
-   * and +3 realignment = +4). 3696 - 128 + 8 + 12 + 4 = 3592.
-   *
-   * THEN +272 when leafos moved its renderer pin to gyrfalcon 0.7.0: that
-   * release put the pen (fill/stroke) and a GFX_STATE_MAX-deep state stack
-   * INSIDE lk_ccanvas, which lk_core embeds by value, so every core pays it
-   * whether or not a sketch uses the pen. Measured, not assumed: 3864 - 3592.
-   * THEN +216 when the pin moved to gyrfalcon 0.8.0: the transform matrix is 24 B
-   * live in the canvas AND 24 B in each of the eight state snapshots, because the
-   * stack now saves the matrix — the reservation 89408d2 left in a comment, paid
-   * for exactly. 3864 + 216 = 4080. The decomposition is stated rather than
-   * absorbed: 8 x 24 + 24.
-   *
-   * THEN +40 when the pin moved from gyrfalcon 0.9.0 to 73bb690 (pen_rgb888,
-   * op 83): the pen's two RGB565 words became six 8-bit channels, so lk_pen is
-   * 10 B instead of 8 — and the cost is 40, not 2, because lk_ccanvas carries
-   * NINE copies of it. +2 the canvas' own pen; +2 of padding so lk_xform still
-   * starts on a 4-byte boundary; +32 the eight lk_cstate snapshots (56 -> 60
-   * each: 2 B of pen plus 2 B of padding before `int blend`); +4 of tail
-   * padding restoring the struct's 8-byte alignment (it holds pointers).
-   * 4080 + 2 + 2 + 32 + 4 = 4120, then +8 for the nav_hit radius and the
-   * realignment it costs = 4128, then +32 when c068f08 put cap/join/blend in
-   * the pen and its eight snapshots = 4200, then +104 when wire v7 added the
-   * 12-byte canvas shadow and eight 12-byte scope saves, reclaiming 4 B of
-   * padding = 4304. The decomposition is stated rather than absorbed, for the
-   * same reason as the two above it.
-   *
-   * Pinned rather than derived because the per-scope size is the renderer's
-   * private business — if that number moves again, this gate should stop and
-   * ask, which is the whole point of an exact-size gate. It has now stopped
-   * three times, every time correctly. Headroom is 42,216 B. */
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -1036,8 +963,8 @@ static void gate_subpixel_jitter(void) {
   /* (3) THE SAMPLER CONSUMES IT. A run carrying a fraction that the sampler
    * rounds away would satisfy every layout-only check above and still draw the
    * old (wrong) pixels, so this half measures the PIXELS: the ink centroid of
-   * one glyph whose pen is 19 + 76/256 px (the 'A' of "BA" at em 32) must sit
-   * 76/256 = 0.297 px to the right of the same glyph at a whole-pixel pen.
+   * the 'O' of "AO" at em 32 (pen 17 + 145/256 px = 17.568) must sit about
+   * 0.568 px to the right of the same glyph at a whole-pixel pen.
    * Ignoring the fraction would give a difference of exactly 0 — which is why
    * the tolerance below excludes 0 rather than merely bounding the error. */
   {
@@ -2085,9 +2012,8 @@ static void gate_shadow_headroom(void) {
         "new fields)");
   /* A FRESH CORE HAS NO SHADOW ARMED. That is what keeps every committed
    * golden byte-identical: the ring's labels ride the shadow path, and the
-   * record that arms it starts all-zero (radial-shadow-off-golden in
-   * tests/test_radial.c pins the standalone frames; the HOME painter reads
-   * the same all-zero record). Read straight out of lk_core: the field is
+   * record that arms it starts all-zero; the HOME painter reads the same
+   * record. Read straight out of lk_core: the field is
    * published, and "the arena's own bytes are zero" is the statement, not
    * "the getter agrees with itself". */
   CHECK(c->ring_shadow.enable == 0u && c->ring_shadow.opacity == 0u &&

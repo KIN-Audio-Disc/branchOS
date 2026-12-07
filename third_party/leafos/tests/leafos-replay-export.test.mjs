@@ -16,43 +16,67 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
+  compileSketch, createCore, instantiateSketch, assertShippedImportSet,
   appendStateHost, frameBytes
 } from "../tools/sketch-host.mjs";
+import { WIRE_VERSION, OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
+
+/* ONE build and ONE shipped-entry compile for this file. The build row keeps
+ * the build CLI's exact argv and assertions; the path it produces is the
+ * single source for both createCore calls. Each test still gets a FRESH core
+ * and guest instance from those bytes. */
+let builtCorePath;
+function buildCoreFromCli() {
+  const built = run(process.execPath, ["scripts/build-leafos-wasm.mjs", "--out", tmp]);
+  assert.equal(built.status, 0, `the core wasm build failed:\n${built.stdout}\n${built.stderr}`);
+  const corePath = path.join(tmp, "leafos-core.wasm");
+  assert.ok(fs.existsSync(corePath), "the core build emitted leafos-core.wasm");
+  const coreModule = new WebAssembly.Module(fs.readFileSync(corePath));
+  const exports = WebAssembly.Module.exports(coreModule).map((e) => e.name);
+  assert.ok(exports.includes("lk_wasm_replay_ops"), "the core exports the replay door");
+  return corePath;
+}
+const corePath = () => (builtCorePath ??= buildCoreFromCli());
+let creativeWasm;
+const shippedEntry = () => (creativeWasm ??= compileSketch(path.join(root, "as", "entry.ts"), "creative"));
 
 /* Every byte below is emitted from the PINNED op table. A hand-copied payload
  * layout is how a retired v5 op (or a moved field) survives a wire change. */
 const pin = path.join(root, 'third_party', 'kin-engines');
 const opsDoc = JSON.parse(fs.readFileSync(path.join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
+const opByName = (name) => OPS.find((op) => op.name === name);
+/* The generated view has no blob metadata: length field, unit and fixed count
+ * remain a direct ops.json read. */
+const blobOf = (op) => opsDoc.ops.find((row) => row.name === op.name)?.blob;
 const fieldWidth = (type) => {
-  const row = opsDoc.field_types[type];
-  assert.ok(Number.isInteger(row?.bytes) && !row?.variable, `${type}: no fixed width in the pinned table`);
-  return row.bytes;
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  assert.ok(Number.isInteger(n) && n >= 0, `${type}: no fixed width in the pinned table`);
+  return n;
 };
-const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
 function opBytes(name, values, blob = []) {
-  const op = byName.get(name);
+  const op = opByName(name);
   assert.ok(op && typeof op.opcode === 'number', `${name}: no opcode in the pinned table`);
+  const blobRow = blobOf(op);
   const out = [op.opcode];
   for (const field of op.wire ?? []) {
     const [type, key] = field.split(' ');
     if (type === 'blob') continue;
-    const value = values[key] ?? (op.blob?.len_field === key ? blob.length : undefined);
+    const value = values[key] ?? (blobRow?.len_field === key ? blob.length : undefined);
     assert.ok(value !== undefined, `${name}.${key}: no value`);
     for (let i = 0; i < fieldWidth(type); i++) out.push((value >>> (8 * i)) & 0xff);
   }
   return [...out, ...blob];
 }
 const opcodeOf = (name) => {
-  const value = byName.get(name)?.opcode;
+  const value = opByName(name)?.opcode;
   assert.equal(typeof value, 'number', `${name}: no opcode in the pinned table`);
   return value;
 };
 function framed(list) {
-  return withCrc([opsDoc.wire.version, 0, 0, 1, 0, 0, ...list, 0x00, 0x00, 0x00]);
+  return withCrc([WIRE_VERSION, 0, 0, 1, 0, 0, ...list, 0x00, 0x00, 0x00]);
 }
 /* Reflected CRC32 (poly 0xEDB88320) is what gfx_res_crc32 in the pin uses. */
 function resCrc32(bytes) {
@@ -107,21 +131,13 @@ function replayFrame(x, ptr, frame) {
 }
 
 test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", async () => {
-  const creative = compileSketch(path.join(root, "as", "entry.ts"), "creative");
+  const creative = shippedEntry();
   const creativeModule = new WebAssembly.Module(fs.readFileSync(creative));
   assertShippedImportSet(creativeModule);
 
-  const built = run(process.execPath, ["scripts/build-leafos-wasm.mjs", "--out", tmp]);
-  assert.equal(built.status, 0, `the core wasm build failed:\n${built.stdout}\n${built.stderr}`);
-  const corePath = path.join(tmp, "leafos-core.wasm");
-  assert.ok(fs.existsSync(corePath), "the core build emitted leafos-core.wasm");
-  const coreModule = new WebAssembly.Module(fs.readFileSync(corePath));
-  const exports = WebAssembly.Module.exports(coreModule).map((e) => e.name);
-  assert.ok(exports.includes("lk_wasm_replay_ops"), "the core exports the replay door");
-
   /* createCore asserts the core's zero imports and carves its arena; the guest
    * binds to the very instance replay below executes on. */
-  const core = await createCore(corePath);
+  const core = await createCore(corePath());
   const sketch = await instantiateSketch(creativeModule, core);
   const as = sketch.exports;
   /* The state is the CORE's now: one tick of the instance under test, then the
@@ -165,7 +181,7 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
 test("v7 text frame replays from the one style record; retired text_run is refused", async () => {
   /* Build the core from source: the committed artefact still names the
    * released v0.33.1 bytes, while replay's v7 decoder is a source fact. */
-  const core = await createCore(buildCore());
+  const core = await createCore(corePath());
   const x = core.exports;
   assert.equal(x.lk_wasm_color_scene(0), 0, "a colour scene established the baseline");
 

@@ -474,8 +474,9 @@ Four rows declared `arc = NONE` while the then-current C frame painted an arc
 on them. The retired `components/chrome.c` `lk_layer_ind` started `param` at
 `c->volume` and guarded only `param > 0`, so
 BROWSE, PLAYLIST, HISTORY and SETTINGS each paint a 16,448 BAM (90.35°) volume
-indicator in the bezel band — `test_frame_golden.c:80-81` says so in as many
-words ("the status band's volume and battery arcs on EVERY screen"). The
+indicator in the bezel band — the RIM property in `tests/test_core.c` measures
+the same arcs (the retired frame-golden test's words: "the status band's volume
+and battery arcs on EVERY screen"). The
 declaration states the capability (none of the four owns a volume control); the
 pixels still show the default. That gap is the whole of step 3's pixel move and
 is filed as `leafos.phantom-volume-arc`. It is also why PLAYING declares
@@ -572,16 +573,16 @@ flipping it changes no frame.
 ### The screen test each capability replaces
 
 - `MEDALLION` → `tests/test_core.c:3492-3580` ("ONE medallion on every screen",
-  whose item 3 probes HOME/BROWSE/PLAYING by hand) and the per-screen face
-  prose in `tests/test_frame_golden.c:746-757`.
+  whose item 3 probes HOME/BROWSE/PLAYING by hand); the per-screen face prose
+  it was paired with lived in the frame-golden test and went with the C pages.
 - `WEDGES` → `tests/test_core.c:3028` ("PLAYING wedges: the AS page declarations") and
   `tests/test_browse.c:287` (zone `WEDGES` resolved for PLAY).
 - `LIST` → `tests/test_screens_lists.c:624` ("the input wiring: the wheel is the
   cursor, the surface is the rows").
 - `param` → `tests/test_core.c:2837-2908` ("the wheel is the CONTEXT PARAMETER":
   HOME volume, PLAYING seek, BROWSE cursor, each named by screen).
-- `arc` → `tests/test_frame_golden.c:80-81`, the measured statement that the
-  volume arc is on every screen.
+- `arc` → the RIM property in `tests/test_core.c` (`SCENE_RIM_MAX_BUCKETS`),
+  the measured statement that the status band's arcs are on every screen.
 - `BEZEL` → no screen test existed. The back bar's *geometry* was pinned by
   the retired `tests/test_layers.c:311` (`test_core.c:118`) and its per-screen
   rule was one line in the retired `components/chrome.c` `lk_layout_bezel`;
@@ -1369,8 +1370,6 @@ hand-kept list.
 |---|---|---|
 | `golden-frames-core` | 10 core + 4 polar unbound scene hashes | `tests/test_core.c:261`, `:275` |
 | ″ | bound PLAYING / PAUSED frames | `tests/test_core.c:1656`, `:1668` |
-| `frame-golden-home-clock` | HOME + clock frame | `tests/test_frame_golden.c:342` |
-| `frame-golden-playing-refusal` | PLAYING + refusal frame | `tests/test_frame_golden.c:343` |
 | `pack-no-mount-golden` | unmounted BROWSE + PLAYING frames | `tests/test_pack_bind.c:106`, `:107` |
 | `pack-medallion`, `pack-medallion-fallback` | the decoded medallion frames | `tests/test_pack_bind.c:1008`, `:1095` |
 | `pack-mounted-frames` | a mounted pack's BROWSE + PLAYING frames | `tests/test_pack_bind.c:1218`, `:1219` |
@@ -1379,6 +1378,15 @@ hand-kept list.
 | node `text-playing: the bound PLAYING and PAUSED frames are pinned` | `TEXT_BOUND_NOWPLAY` / `_PAUSED` | `tests/leafos.test.mjs:2128` |
 | node `text-playing: the scrub frames carry the rows too` | `TEXT_BOUND_CD_HOVER` / `_CD_SPIN` | `tests/leafos.test.mjs:2180` |
 | node `history fixture: the committed image is the locked sha256` | the committed image's sha256 | `tests/leafos.test.mjs:2530` |
+
+The two coarse frame pins (`frame-golden-home-clock`,
+`frame-golden-playing-refusal`) are RETIRED with the C page layer: the ctest
+rows, their host-only painters and the frame-golden translation unit are
+deleted, and no blank frame replaced their numbers. Every committed frame
+expectation now lives in ONE table, `tests/scenes_expect.h`
+(`tests/scenes_expect.c`) — its scene rows are HISTORICAL and printed, not
+asserted. What the surviving ctest row proves is recorded beside it in
+`CMakeLists.txt` (`golden-frames-core`).
 
 ### What it may never excuse — CORRECTNESS, enforced in every mode
 
@@ -1395,7 +1403,7 @@ pin shared a binary with them the binary was split in two (`core-gate` vs
   path-filtered push lane, not the dev suite;
 - the pin / op-surface record — `tests/leafos-op-surface.test.mjs`, run as its
   own gate step;
-- pack integrity — `pack-mount`, `pack-refusals`, `pack-tiles`,
+- pack integrity — `pack-mount`, `pack-refusals`,
   `pack-tile-fallback`, `pack-reach`, `pack-remount` (`tests/test_pack_bind.c`);
 - the work counts — the retired `radial-budget`, `radial-scroll-budget`, and
   the scroll rows' tick counts (`tests/test_radial.c`) were correctness rows in

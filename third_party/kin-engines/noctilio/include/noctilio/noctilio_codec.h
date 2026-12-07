@@ -60,9 +60,15 @@ void noctilio_decode_close(noctilio_codec_ctx_t *ctx);
 /**
  * Open an encoder.
  * @param path      Output file path
- * @param type      NOCTILIO_CODEC_OPUS or NOCTILIO_CODEC_WAV
+ * @param type      NOCTILIO_CODEC_WAV only. NOCTILIO_CODEC_OPUS is refused
+ *                  with NOCTILIO_ERR_NOT_IMPLEMENTED (no Opus encoder
+ *                  exists yet); nothing is created and @p ctx is untouched.
  * @param sample_rate  Sample rate
  * @param ctx       Output: allocated encoder context
+ * @return NOCTILIO_OK; NOCTILIO_ERR_PARAM for NULL path/ctx or an unknown
+ *         type; NOCTILIO_ERR_NOT_IMPLEMENTED for NOCTILIO_CODEC_OPUS;
+ *         NOCTILIO_ERR_IO if the file cannot be created; NOCTILIO_ERR_NOMEM
+ *         if the context cannot be allocated.
  */
 noctilio_err_t noctilio_encode_open(const char *path, noctilio_codec_type_t type,
                                     uint32_t sample_rate, noctilio_codec_ctx_t **ctx);

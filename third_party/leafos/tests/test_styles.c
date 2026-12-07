@@ -110,9 +110,6 @@ _Static_assert(LEAFOS_STYLE_HAIRLINE_ALPHA <= 255,
  *                                 number on a tick-field store
  *                                 (flash/param/scrub/hint/reason/radial_last/
  *                                 scrim_touch)
- *     src/layers.c                tok() alpha args, lk_text_draw_styled() em args
- *   The src/radial.c scan (token()/sel_ink() alphas, fill_sectors numbers,
- *   `em > N` / `em = N` and one LK_RADIAL_ define) was retired with that file.
  *   NOT covered (out of contract scope or not a style concept): everything
  *   else — draw.c/tick.c/cd.c internals, coordinates, loop counters, bit
  *   masks (0x..), identifiers that merely contain digits (Q8, DEG_X10).
@@ -122,22 +119,14 @@ _Static_assert(LEAFOS_STYLE_HAIRLINE_ALPHA <= 255,
  * pins what remains, so fixing a literal means deleting its entry too.
  * `--dump-findings` prints every current finding (one per line,
  * `file || snippet`) for rebuilding the baseline; `--no-magic` is the gate.
- *
- * Demonstrated 2026-11-06 (T2 delivery): with the committed tree the gate
- * prints `style-no-magic: OK (28 baseline entries pinned, 28 findings, 0
- * new)` and exits 0; temporarily changing layers.c's allowlisted
- * `tok(c, LK_TOKEN_SELECTION, 128)` to `tok(c, LK_TOKEN_SELECTION, 200)`
- * prints `style-no-magic: FAIL: NEW bare literal in src/layers.c:
- * 'tok(c, LK_TOKEN_SELECTION, 200)' (no baseline entry)` plus `FAIL: STALE
- * baseline entry for src/layers.c: 'tok(c, LK_TOKEN_SELECTION, 128)' ...`
- * and exits 1; reverting restores OK. Both failure modes are live, not
- * aspirational. */
+ * Every finding must be a baseline entry, and every baseline entry must still
+ * occur. */
 
 #ifndef LEAFOS_SRCDIR
 #define LEAFOS_SRCDIR "."
 #endif
 
-static char *gate_read(const char *path, size_t *out_len) {
+static char *gate_read(const char *path) {
     FILE *f = fopen(path, "rb");
     long n;
     char *b;
@@ -162,8 +151,6 @@ static char *gate_read(const char *path, size_t *out_len) {
     got = fread(b, 1, (size_t)n, f);
     fclose(f);
     b[got] = '\0';
-    if (out_len != 0)
-        *out_len = got;
     return b;
 }
 
@@ -332,122 +319,6 @@ static void gate_push(const char *file, const char *s, size_t n) {
     g_nfinds++;
 }
 
-/* Split a call's top-level comma args (depth-aware: casts and nested calls
- * contain commas and parens). Returns the arg count; args are normalised. */
-static int gate_call_args(const char *inner, char args[][128], int maxargs) {
-    int depth = 0;
-    int n = 0;
-    size_t start = 0;
-    size_t i = 0;
-    size_t len = strlen(inner);
-    char tmp[1024];
-    for (i = 0; i <= len; i++) {
-        char c = inner[i];
-        if (c == '(')
-            depth++;
-        else if (c == ')')
-            depth--;
-        if ((c == ',' && depth == 0) || c == '\0') {
-            size_t k = start;
-            size_t w = 0;
-            int space = 1;
-            if (n >= maxargs)
-                break;
-            while (k < i &&
-                   (inner[k] == ' ' || inner[k] == '\t' || inner[k] == '\n' ||
-                    inner[k] == '\r'))
-                k++;
-            for (; k < i; k++) {
-                char d = inner[k];
-                if (d == ' ' || d == '\t' || d == '\n' || d == '\r') {
-                    space = 1;
-                } else {
-                    if (space != 0 && w > 0)
-                        tmp[w++] = ' ';
-                    if (w + 1u < sizeof(tmp))
-                        tmp[w++] = d;
-                    space = 0;
-                }
-            }
-            tmp[w] = '\0';
-            snprintf(args[n], 128, "%s", tmp);
-            n++;
-            start = i + 1u;
-        }
-    }
-    return n;
-}
-
-/* For every `name(` call in `text`, extract the call and run `check` on its
- * normalised arg vector. `snippet_end` bounds the finding text. */
-static void gate_scan_calls(const char *file, const char *text,
-                            const char *name, int want_arg, int any_arg,
-                            int em_position) {
-    size_t nl = strlen(name);
-    const char *p = text;
-    (void)em_position;
-    while ((p = strstr(p, name)) != 0) {
-        const char *open;
-        const char *q;
-        int depth;
-        char args[10][128];
-        int nargs;
-        char full[512];
-        /* A call, not a definition or a longer identifier. */
-        if ((p > text && gate_isalnum_(p[-1])) || p[nl] != '(') {
-            p += nl;
-            continue;
-        }
-        open = p + nl;
-        depth = 0;
-        q = open;
-        while (*q != '\0') {
-            if (*q == '(')
-                depth++;
-            else if (*q == ')') {
-                depth--;
-                if (depth == 0)
-                    break;
-            }
-            q++;
-        }
-        if (*q == '\0')
-            break;
-        {
-            char inner[1024];
-            size_t il = (size_t)(q - open - 1u);
-            if (il >= sizeof(inner))
-                il = sizeof(inner) - 1u;
-            memcpy(inner, open + 1u, il);
-            inner[il] = '\0';
-            nargs = gate_call_args(inner, args, 10);
-            if (any_arg != 0) {
-                int i;
-                for (i = 0; i < nargs; i++) {
-                    if (gate_is_number(args[i])) {
-                        size_t fl = (size_t)(q - p + 1u);
-                        if (fl >= sizeof(full))
-                            fl = sizeof(full) - 1u;
-                        memcpy(full, p, fl);
-                        full[fl] = '\0';
-                        gate_push(file, full, fl);
-                        break;
-                    }
-                }
-            } else if (want_arg >= 0 && want_arg < nargs &&
-                       gate_is_number(args[want_arg])) {
-                size_t fl = (size_t)(q - p + 1u);
-                if (fl >= sizeof(full))
-                    fl = sizeof(full) - 1u;
-                memcpy(full, p, fl);
-                full[fl] = '\0';
-                gate_push(file, full, fl);
-            }
-        }
-        p = q + 1u;
-    }
-}
-
 /* One file's rules. Findings accumulate in g_finds. */
 static void gate_scan_file(const char *file, char *text) {
     if (strcmp(file, "src/radial.h") == 0) {
@@ -582,17 +453,12 @@ static void gate_scan_file(const char *file, char *text) {
                 break;
             line = eol + 1;
         }
-    } else if (strcmp(file, "src/layers.c") == 0) {
-        gate_scan_calls(file, text, "tok", 2, 0, 0);
-        gate_scan_calls(file, text, "lk_text_draw_styled", 5, 0, 1);
-        gate_scan_calls(file, text, "lk_text_draw_shadowed", 5, 0, 1);
     }
 }
 
 typedef struct {
     char file[64];
     char *match;
-    char *reason;
 } gate_entry;
 
 #define GATE_MAX_ENTRIES 256
@@ -655,7 +521,7 @@ static char *gate_json_string(const char **pp) {
 }
 
 static int gate_load_baseline(const char *path) {
-    char *text = gate_read(path, 0);
+    char *text = gate_read(path);
     const char *p;
     if (text == 0) {
         printf("style-no-magic: FAIL: cannot read %s\n", path);
@@ -719,11 +585,9 @@ static int gate_load_baseline(const char *path) {
             g_entries[g_nentries].match = norm != 0 ? norm : match;
             if (norm != 0)
                 free(match);
-            g_entries[g_nentries].reason = reason;
             g_nentries++;
-        } else {
-            free(reason);
         }
+        free(reason);
         free(file);
     }
     free(text);
@@ -734,7 +598,7 @@ static char *gate_file_text(const char *srcdir, const char *file) {
     char path[512];
     char *text;
     snprintf(path, sizeof(path), "%s/%s", srcdir, file);
-    text = gate_read(path, 0);
+    text = gate_read(path);
     if (text == 0)
         return 0;
     gate_strip_noise(text);
@@ -743,8 +607,7 @@ static char *gate_file_text(const char *srcdir, const char *file) {
 }
 
 static const char *const gate_files[] = {
-    "src/radial.h", "include/leafos/leafos_core.h", "src/input.c",
-    "src/layers.c", 0};
+    "src/radial.h", "include/leafos/leafos_core.h", "src/input.c", 0};
 
 static int gate_collect(const char *srcdir) {
     int i;

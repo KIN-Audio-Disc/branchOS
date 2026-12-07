@@ -17,11 +17,13 @@
  * Usage: leafos-browse-tests --gate <name>. Exit non-zero on any failure.
  * Integer only, no heap, no RNG: two static arenas, one static blob.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "leafos_core.h"
 #include "leafos_browse.h"
+#include "leafos_coverflow.h"
 #include "leafos_pack.h"
 #include "radial.h"
 #include "leafos_nav.h"
@@ -156,6 +158,13 @@ static int gate_cell(void) {
   CHECK(lk_browse_cell_at(0, 0, 4) == -1, "the panel origin is not a cover");
   /* The medallion is a circle: its square's corner is not in the cover. */
   CHECK(lk_browse_cell_at(40, 40, 4) == -1, "the medallion square's corner is not a cover");
+  {
+    int32_t w = 0, h = 0, xo = 0, yo = 0, alpha = 0;
+    CHECK(lk_coverflow_cover_geom(INT32_MIN, &w, &h, &xo, &yo, &alpha) == 0,
+          "the extreme negative distance is refused, not negated into UB");
+    CHECK(w == 0 && h == 0 && xo == 0 && yo == 0 && alpha == 0,
+          "the extreme refusal writes no geometry");
+  }
   lk_browse_set(&b, 9);
   CHECK(lk_browse_view_row(&b) == 9, "the anchor follows the cursor (9, not row-1)");
   lk_browse_set(&b, 21);

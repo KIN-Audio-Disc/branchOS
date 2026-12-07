@@ -112,3 +112,11 @@ add_test(NAME genops-authority
 add_test(NAME op-sweep-golden-check
   COMMAND ${Python3_EXECUTABLE}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/opsweep/opsweep.py --check)
+
+# Negative control for the two-axis identity. Literals only: a stale library
+# header, wire byte or live doc number fails here; the two axes are never
+# derived from each other, and neither is a dependency pin (the SHA is).
+add_test(NAME identity-negative-control
+  COMMAND ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity.py
+          ${CMAKE_CURRENT_SOURCE_DIR}/..)

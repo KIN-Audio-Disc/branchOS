@@ -91,6 +91,7 @@ static int load_pack(void) {
   f = fopen(PACK_PATH, "rb");
   if (f == 0) {
     printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
+    g_failures++;
     return 0;
   }
   n = fread(g_pack, 1, sizeof(g_pack), f);

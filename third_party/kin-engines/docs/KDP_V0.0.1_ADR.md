@@ -1,3 +1,29 @@
+## Amendment: wire v8 / library 0.1.0 (2026-12-06) — owner waiver
+
+LIVE KDP IDENTITY: wire.version=8; library=0.1.0; active=35; retired=33; rect=0x13.
+
+The wire stays **8**: header byte 8, both dialect walks unchanged, **35**
+generated rows (34 wire opcodes plus the ABI-only `log_i32`) and **33** retired
+rows (two at `0x0D`). Active `rect` is `0x13` with the 9-byte payload; the one
+`text` row `0xD0` keeps its 16-byte fixed payload. The library identity for
+this first public release is **0.1.0** from `kdp/include/kdp_version.h`; the
+earlier `0.0.x` text below is historical pre-release framing. The dependency
+pin is the gated commit SHA; `kdp-v0.1.0` is a tag name the owner may later
+authorize, not a pin and not created by this change.
+
+**Explicit waiver of the "never re-mean" rule.** The v6 amendment below says
+"No opcode number is ever re-meaning across versions". That rule is waived
+ONCE, for active opcode `0x43` (`transform`) when the following op is `text`:
+wire v8 re-means its matrix semantics for text points (identity, translation
+or orientation-preserving similarity compose the BAM16 angle and Q8 em;
+shear/mirror/non-uniform/singular are named refusals) while leaving every OTHER
+draw's meaning unchanged. **No opcode is added, renumbered or retired; no
+payload layout or frame dialect changes.** The header byte still separates the
+old meaning from the new, and a non-text draw under `0x43` keeps its prior
+rule. This waiver is not precedent for any other opcode.
+
+---
+
 # Amendment: wire v7 (2026-12-06)
 
 Wire v7 keeps the v6 one-record style authority and the v5 closed dialect but
@@ -20,7 +46,7 @@ Oversized geometry is explicitly NOT a KDP validation concern.
 
 ---
 
-# ADR — KDP v0.0.1: one protocol engine, two compatible walks
+# ADR — KDP v0.0.1: one protocol engine, two compatible walks (historical title; library now 0.1.0)
 
 ## Amendment: wire v6 (2026-12-05)
 
@@ -157,8 +183,10 @@ Create `kin-engines/kdp` as a first-class engine (a row in `KIN_GATE_ENGINES`,
 its own CMake root, version header, README, presets and gate). It owns the
 protocol; gyrfalcon keeps every pixel verb and remains the only rasteriser.
 
-**Versioning (owner decision 2026-11-19):** KDP engine version `0.0.1`, tag
-`kdp-v0.0.1`. The wire header keeps byte 0 at `2`; bit 0 of the `flags` byte
+**Versioning (owner decision 2026-11-19, HISTORICAL):** KDP pre-release
+engine version `0.0.1`, then-planned tag `kdp-v0.0.1`; the live library version
+is `0.1.0` and the live tag name to authorize is `kdp-v0.1.0`. The wire header
+byte was then `2` (now 8, from `kdp/ops/ops.json`); bit 0 of the `flags` byte
 selects the extension walk. `flags & 1 == 0` is today's CLOSED dialect (fixed
 payloads from the table, unknown opcode MALFORMED). `flags & 1 == 1` is the
 self-describing extension dialect. A flag-aware decoder understands both; an

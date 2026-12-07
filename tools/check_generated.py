@@ -19,7 +19,7 @@ now derived, never edited:
         copied verbatim, with this template's additions spliced in from the
         hand-written `platform/wasm/player_api.local.inc`.
   * src/generated/guest_wasm.inc
-        The pinned leafOS v0.36.0 creative guest as C bytes, derived from
+        The pinned leafOS v0.37.1 creative guest as C bytes, derived from
         assets/creative/leafos-adopt.wasm and its pin JSON. The device flash
         and the host WAMR test must instantiate the same 42,329 B.
   * tests/fixtures/kdp/ (frames, streams, .dump, .json)
@@ -1700,7 +1700,7 @@ def derive_vector(path):
 
 
 # ---------------------------------------------------------------------------
-# The v8 creative GUEST (leafOS v0.36.0, af21121):
+# The v8 creative GUEST (leafOS v0.37.1, 02d48dd):
 # src/generated/guest_wasm.inc, src/generated/leafos_symbols.c and
 # src/generated/albatross_symbols.c
 #
@@ -1711,7 +1711,7 @@ def derive_vector(path):
 #                         limits the derivation reads out of those same bytes.
 #   leafos_symbols.c      the NativeSymbol[] WAMR binds module "leafos" with:
 #                         79 doors (74 core imports + 5 host helpers) and the
-#                         refused names. The shipped guest imports 26 of them.
+#                         refused names. The shipped guest imports 27 of them.
 #   albatross_symbols.c   the three host-projection doors the shipped PLAYING
 #                         page imports from module "albatross" instead: the two
 #                         signed-seconds reads and the one play/pause flip. They
@@ -1728,6 +1728,7 @@ LEAFOS_DIR = REPO_ROOT / "third_party" / "leafos"
 SKETCH_API = LEAFOS_DIR / "tools" / "sketch-api.json"
 SKETCH_FACADE = LEAFOS_DIR / "as" / "sketch.generated.ts"
 LEAFOS_WASM_H = LEAFOS_DIR / "include" / "leafos" / "leafos_wasm.h"
+LEAFOS_ABI_H = LEAFOS_DIR / "include" / "leafos" / "leafos_abi.generated.h"
 ADOPT_WASM = CREATIVE_DIR / "leafos-adopt.wasm"
 ADOPT_PIN = CREATIVE_DIR / "leafos-adopt.pin.json"
 ADOPT_INC = REPO_ROOT / "src" / "generated" / "guest_wasm.inc"
@@ -2089,15 +2090,16 @@ def _leafos_door_table():
             f"sketch-api.json: abi {abi} counts {abi & 0xFFFF} door(s), the table has {len(doors)}"
         )
     try:
-        header = LEAFOS_WASM_H.read_text(encoding="utf-8")
+        header = LEAFOS_ABI_H.read_text(encoding="utf-8")
     except OSError as error:
-        raise PinUnusable(f"{LEAFOS_WASM_H.relative_to(REPO_ROOT)}: {error}") from error
+        raise PinUnusable(f"{LEAFOS_ABI_H.relative_to(REPO_ROOT)}: {error}") from error
     declared_abi = re.search(r"#define\s+LK_WASM_ABI\s+(\d+)", header)
     if not declared_abi:
-        raise PinUnusable("leafos_wasm.h: no LK_WASM_ABI to compare the pin's abi with")
+        raise PinUnusable("leafos_abi.generated.h: no LK_WASM_ABI to compare the pin's abi with")
     if int(declared_abi.group(1)) != abi:
         raise PinUnusable(
-            f"leafos_wasm.h: LK_WASM_ABI is {declared_abi.group(1)}, sketch-api.json says {abi}"
+            f"leafos_abi.generated.h: LK_WASM_ABI is {declared_abi.group(1)}, "
+            f"sketch-api.json says {abi}"
         )
     return {
         "module": module,

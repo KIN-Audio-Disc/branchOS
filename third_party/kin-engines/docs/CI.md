@@ -9,10 +9,9 @@ Nothing here builds for hardware. Nothing here commits, tags, or publishes.
 Every job is the same configure → build → ctest triple the library READMEs
 already document — CI only makes it run without being asked.
 
-> The topology doc (`docs/REPO_TOPOLOGY.md` §2 and §5) claims CI gates that did
-> not exist until now: the op-table regeneration gate (job 4) and the
-> no-back-reference grep (still **not** implemented — see *Gaps* below). That
-> doc is owned elsewhere; this file is the accurate statement.
+> The topology doc (`docs/REPO_TOPOLOGY.md` §2.5) used to claim a
+> no-back-reference grep gate existed. It does not — see *Gaps* below; that doc
+> now says so explicitly. The op-table regeneration gate (job 4) does exist.
 
 ## 1. Job graph
 
@@ -64,18 +63,13 @@ provisioning problem, not a test failure, and the variable is the fix.
 
 ### What `ctest` counts per engine
 
-`ctest` on macOS arm64, 2026-11-02, every option at its default:
+The measured per-engine entry counts live in **`docs/TEST_SUITES.md` §1 — the one
+authority**; this file deliberately does not repeat that table. What this file
+adds is the lane, not the numbers: noctilio's suite is `host-tests` after its
+configure preset, every other engine reuses `host-debug`; morpho's number
+includes the gyrfalcon entries it vendors (`docs/TEST_SUITES.md` §4).
 
-| Engine | Option (default `ON`) | `ctest` entries | preset |
-|---|---|---|---|
-| gyrfalcon | `GYRFALCON_BUILD_TESTS` | 7 | `host-debug` |
-| noctilio | `NOCTILIO_BUILD_TESTS` | 34 | `host-tests` (after `host-debug`) |
-| nautilus | `NAUTILUS_BUILD_TESTS` | 20 | `host-debug` |
-| pica | `PICA_BUILD_TESTS` | 7 | `host-debug` |
-| weaver | `WEAVER_BUILD_TESTS` | 5 | `host-debug` |
-| morpho | `MORPHO_BUILD_TESTS` | 9 (2 morpho + 7 gyrfalcon, vendored) | `host-debug` |
-
-**The count is now a property of the configuration, not of the commit.** Every
+**A count is a property of the configuration, not of the commit.** Every
 engine registers its suite behind an option named after itself
 (`docs/TEST_SUITES.md`), so `-D<ENGINE>_BUILD_TESTS=OFF` removes the entries
 from registration — the binaries are not built and `ctest` does not list them.
@@ -85,11 +79,11 @@ That has two consequences for this file:
   preset and any `-D` flags with it, or the number is not reproducible. The
   rows in §3 are dated measurements of the *default* configuration; they are
   history, not a claim about any other configure.
-* morpho's number is not morpho's alone: it vendors gyrfalcon, whose seven
-  entries land in morpho's run. Turning off only `MORPHO_BUILD_TESTS` leaves
+* morpho's number is not morpho's alone: it vendors gyrfalcon, whose entries
+  land in morpho's run. Turning off only `MORPHO_BUILD_TESTS` leaves
   gyrfalcon's executables in `ALL` and their entries under
   `build/<preset>/gyrfalcon/`, so a cross configure needs both flags.
-  `docs/TEST_SUITES.md` §4 has the measured table.
+  `docs/TEST_SUITES.md` §4 has the measured morpho/vendor table.
 
 TWO engines do not answer the option alone, and neither says so at configure time:
 
@@ -117,8 +111,13 @@ in 18 places.
 
 ```bash
 cd kin-engines
-cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests
+cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-debug
 ```
+
+(`ctest --preset host-tests` is the same test preset under its older name.)
+The root's nested `ctest` carries `--no-tests=error`: an engine configured with
+its suite OFF returns zero tests and now fails loudly instead of greening the
+root gate.
 
 `ctest` then reports one entry per engine, named after the engine, so a red run
 says which engine broke. Historical measurement, 2026-11-02 on macOS arm64:
@@ -189,6 +188,9 @@ ctest --preset host-tests -R '^test_link_all_sources$' --output-on-failure
 
 ## 3. What was verified locally (2026-10-22, macOS arm64)
 
+These are dated job results, not a second per-engine suite-count table: §1 above
+points to `docs/TEST_SUITES.md` §1 for those numbers.
+
 | Job | Result |
 |---|---|
 | gyrfalcon `host-debug` | build 36/36 targets, `6/6` tests passed (`colour-goldens` 0.60 s, suite 1.74 s) — re-measured locally 2026-10-23 after the per-property gates landed |
@@ -233,7 +235,7 @@ future parallel-on-one-machine runner is not misdiagnosed as a DSP bug.
 ## 4. Gaps and honest TODOs
 
 * **No-back-reference grep is still missing.** `docs/REPO_TOPOLOGY.md` §2.5
-  claims a grep gate enforces that no `kin-engines` artefact names `leafos`.
+  now states plainly that no gate enforces that rule (it used to claim one did).
   This workflow does not implement it (out of the initial five gates). Adding
   it is one `grep -rIl leafos --exclude-dir=.git --exclude-dir=build .` step
   that fails on a hit, after the tree is cleaned of the historical mentions.

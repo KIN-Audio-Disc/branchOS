@@ -8,45 +8,74 @@
 // letter's em/ink/band/offset reaches its OWN text op with a one-scalar blob
 // and no copy, and repeated draws do not move the guest allocator's bump
 // pointer. Transform words are read back from BOTH the AS scratch and the
-// emitted 36-byte blob, and push/pop restores both.
+// emitted matrix blob, and push/pop restores both.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  Q16_ONE, Q8_ONE, Q16_SHIFT, Q8_SHIFT, BAM_QUARTER_TURN, BAM_INDEX_SHIFT,
+  bamSinQ16, bamCosQ16, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
+  MATRIX_THIRD_ROW
+} from '../tools/pins.generated.mjs';
+import {
   compileSketch, buildCore, createCore, instantiateSketch, rgba
 } from '../tools/sketch-host.mjs';
+import {
+  WIRE_VERSION, OPS, fixedPayloadSize
+} from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+/* ONE build and ONE probe compile for this file. Both are lazy paths: probe()
+ * still returns a FRESH core and sketch for each test. */
+let corePath;
+const builtCore = () => (corePath ??= buildCore());
+let probeWasm;
+const compiledProbe = () => (probeWasm ??= compileSketch(join(root, 'tests', 'fixtures', 'text-letters-probe.ts'),
+  'text-letters'));
 const opsDoc = JSON.parse(readFileSync(join(root, 'third_party', 'kin-engines',
   'kdp', 'ops', 'ops.json'), 'utf8'));
-const byName = new Map(opsDoc.ops.map((op) => [op.name, op]));
-const byCode = new Map(opsDoc.ops.filter((op) => op.opcode !== undefined)
-  .map((op) => [op.opcode, op]));
-const WIDTH = Object.fromEntries(Object.entries(opsDoc.field_types)
-  .map(([type, row]) => [type, row.bytes]));
+const opByName = (name) => OPS.find((op) => op.name === name);
+const opByCode = (opcode) => OPS.find((op) => op.opcode === opcode);
+/* Blob metadata is still a direct ops.json read: the generated view declares
+ * blob wire fields but not their length field, unit or fixed count. */
+const blobOf = (op) => opsDoc.ops.find((row) => row.name === op.name)?.blob;
+const width = (type) => {
+  const n = fixedPayloadSize({ wire: [`${type} _`] });
+  return n >= 0 ? n : 0;
+};
 
-const fixedLen = (op) => (op.wire ?? []).reduce((n, field) => {
-  const [type] = field.split(' ');
-  return n + (WIDTH[type] ?? 0);
-}, 0);
+const fixedLen = (op) => fixedPayloadSize({
+  ...op,
+  wire: (op.wire ?? []).filter((field) => fixedPayloadSize({ wire: [field] }) >= 0),
+});
 const fieldOff = (name, key) => {
   let at = 0;
-  for (const field of byName.get(name).wire ?? []) {
+  for (const field of opByName(name).wire ?? []) {
     const [type, word] = field.split(' ');
     if (word === key) return at;
-    at += WIDTH[type] ?? 0;
+    at += width(type);
   }
   assert.fail(`${name}.${key}: no pinned field`);
 };
 const read16 = (bytes, at) => bytes[at] | (bytes[at + 1] << 8);
+const I16_BITS = width('i16') * 8;
 const readI16 = (bytes, at) => {
   const v = read16(bytes, at);
-  return v > 32767 ? v - 65536 : v;
+  return v >= 1 << (I16_BITS - 1) ? v - (1 << I16_BITS) : v;
 };
 const read32 = (bytes, at) =>
   (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) | 0;
+const matrix = ({ a, b, c, d, e, f }) => {
+  const out = new Array(MATRIX_WORDS).fill(0);
+  out[MATRIX_INDEX.A] = a; out[MATRIX_INDEX.B] = b; out[MATRIX_INDEX.C] = c;
+  out[MATRIX_INDEX.D] = d; out[MATRIX_INDEX.E] = e; out[MATRIX_INDEX.F] = f;
+  const thirdAt = MATRIX_WORDS - MATRIX_THIRD_ROW.length;
+  MATRIX_THIRD_ROW.forEach((word, i) => { out[thirdAt + i] = word; });
+  return out;
+};
 
 // Walk the whole recorded stream: [u16 length][wire frame] records, each frame
 // version/CRC checked, each op consumed exactly, every blob read from its
@@ -58,22 +87,23 @@ function segments(stream) {
     const n = read16(stream, at);
     at += 2;
     assert.ok(n > 0 && at + n <= stream.length, 'a recorded segment overruns the stream');
-    assert.equal(stream[at], opsDoc.wire.version, 'the frame carries the pinned wire version');
+    assert.equal(stream[at], WIRE_VERSION, 'the frame carries the pinned wire version');
     assert.equal(stream[at + 4] & 1, 0, 'the flag-clear dialect');
     let p = at + opsDoc.wire.header_bytes;
     while (p < at + n) {
-      const op = byCode.get(stream[p]);
+      const op = opByCode(stream[p]);
       assert.ok(op, `unknown opcode 0x${stream[p].toString(16)}`);
       p += 1;
       const start = p;
       p += fixedLen(op);
       assert.ok(p <= at + n, `${op.name}: payload overruns the frame`);
+      const blobRow = blobOf(op);
       let blob = 0;
-      if (op.blob?.fixed !== undefined) blob = op.blob.fixed;
-      else if (op.blob) {
-        const field = op.wire.find((f) => f.endsWith(` ${op.blob.len_field}`));
-        const lenAt = start + fieldOff(op.name, op.blob.len_field);
-        const unit = op.blob.unit ?? 1;
+      if (blobRow?.fixed !== undefined) blob = blobRow.fixed;
+      else if (blobRow) {
+        const field = op.wire.find((f) => f.endsWith(` ${blobRow.len_field}`));
+        const lenAt = start + fieldOff(op.name, blobRow.len_field);
+        const unit = blobRow.unit ?? 1;
         blob = stream[lenAt] * unit;
       }
       assert.ok(p + blob <= at + n, `${op.name}: blob overruns the frame`);
@@ -107,9 +137,8 @@ function frame(sketch, drive) {
 }
 
 async function probe() {
-  const path = compileSketch(join(root, 'tests', 'fixtures', 'text-letters-probe.ts'),
-    'text-letters');
-  const core = await createCore(buildCore());
+  const path = compiledProbe();
+  const core = await createCore(builtCore());
   return { sketch: await instantiateSketch(path, core, null), exports: core.exports };
 }
 
@@ -145,11 +174,11 @@ test('textLetters: one op per scalar, per-letter em/ink/band/offset, no draw hea
   }), letters.map((r) => [20 + r.dx, 30 + r.dy]), 'dx/dy are whole-pixel offsets');
 
   const styleFields = (bytes) => Object.fromEntries(
-    (byName.get('style').wire ?? []).map((field) => {
+    (opByName('style').wire ?? []).map((field) => {
       const [type, key] = field.split(' ');
       const at = fieldOff('style', key);
       let v = 0;
-      for (let i = 0; i < WIDTH[type]; i++) v |= bytes[at + i] << (8 * i);
+      for (let i = 0; i < width(type); i++) v |= bytes[at + i] << (8 * i);
       return [key, v];
     }));
   const colourHeader = readFileSync(join(root, 'third_party', 'kin-engines',
@@ -191,24 +220,25 @@ test('textLetters: one op per scalar, per-letter em/ink/band/offset, no draw hea
   console.log(`TEXT_LETTERS letters=${texts.length} em=${texts.map((o) => read16(o.bytes, fieldOff('text', 'em_q8'))).join(',')} alloc_stride=${stride}`);
 });
 
-test('v8 transform: AS composition reaches the 36-byte door, push/pop restores it', async () => {
+test('v8 transform: AS composition reaches the matrix blob door, push/pop restores it', async () => {
   const { sketch, exports: core } = await probe();
-  const ONE = 65536;
+  const ONE = Q16_ONE;
   const Q = (n) => Math.trunc(n / ONE);
-  // The pinned BAM table's 90-degree entry: sin = 65534 Q16, cos = 0.
-  const sin = (32767 * 2), cos = 0;
+  // The quarter turn and its trig words are the generated view of the pinned
+  // BAM table; no test types a sine word or a fixed-point scale factor.
+  const quarter = BAM_QUARTER_TURN << BAM_INDEX_SHIFT;
+  const sin = bamSinQ16(quarter), cos = bamCosQ16(quarter);
   sketch.exports.begin();
   sketch.exports.resetTransform();
   sketch.exports.translate(10 * ONE, 12 * ONE);
-  sketch.exports.rotate(16384); // deg(90)
-  sketch.exports.scale(256);    // 1:1 in Q8
-  const scaleQ16 = 256 << 8; // Q8 256 is 1:1, i.e. ONE in Q16
-  const expected = [
-    Q(cos * scaleQ16), Q(sin * scaleQ16), 10 * ONE,
-    Q(-sin * scaleQ16), Q(cos * scaleQ16), 12 * ONE,
-    0, 0, ONE,
-  ];
-  const wordsInAs = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => sketch.exports.matrixWord(i));
+  sketch.exports.rotate(quarter);
+  sketch.exports.scale(Q8_ONE);
+  const scaleQ16 = Q8_ONE << (Q16_SHIFT - Q8_SHIFT);
+  const expected = matrix({ a: Q(cos * scaleQ16), b: Q(sin * scaleQ16),
+                            c: Q(-sin * scaleQ16), d: Q(cos * scaleQ16),
+                            e: 10 * ONE, f: 12 * ONE });
+  const wordsInAs = [...Array(MATRIX_WORDS).keys()]
+    .map((i) => sketch.exports.matrixWord(i));
   assert.deepEqual(wordsInAs, expected, 'the AS scratch is the composed Q16 matrix');
   sketch.exports.flush();
   const n = sketch.exports.copy();
@@ -217,13 +247,14 @@ test('v8 transform: AS composition reaches the 36-byte door, push/pop restores i
   const transformOps = ops.filter((o) => o.name === 'transform');
   assert.ok(transformOps.length >= 3, 'translate/rotate/scale all crossed the blob door');
   assert.deepEqual(words(transformOps.at(-1)), expected,
-    'the last 36-byte blob is exactly the AS scratch, row-major');
+    'the last matrix blob is exactly the AS scratch, row-major');
   assert.ok(ops.some((o) => o.name === 'transform_reset'),
     'resetTransform crossed the scalar door');
-  assert.equal(transformOps.at(-1).blob, 36, 'the blob door carries exactly 36 bytes');
+  assert.equal(transformOps.at(-1).blob, MATRIX_BYTES,
+    'the blob door carries exactly the pinned matrix byte count');
   const scratch = core.lk_wasm_sketch_scratch_ptr() >>> 0;
-  assert.equal(core.lk_wasm_transform(scratch, 35) !== 0, true, 'a short matrix is refused');
-  assert.equal(core.lk_wasm_transform(scratch, 37) !== 0, true, 'a long matrix is refused');
+  assert.equal(core.lk_wasm_transform(scratch, MATRIX_BYTES - 1) !== 0, true, 'a short matrix is refused');
+  assert.equal(core.lk_wasm_transform(scratch, MATRIX_BYTES + 1) !== 0, true, 'a long matrix is refused');
 
   sketch.exports.resetTransform();
   sketch.exports.begin();

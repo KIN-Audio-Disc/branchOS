@@ -1,6 +1,12 @@
 ## Wire v8 note
 
+LIVE KDP IDENTITY: wire.version=8; library=0.1.0; active=35; retired=33; rect=0x13.
+
 `ops/ops.json` is the sole authority for `wire.version = 8` (header byte 8).
+The generated table has **35 rows** (34 wire opcodes plus the ABI-only
+`log_i32` import) and **33 retired rows**. Library version 0.1.0 comes from
+`include/kdp_version.h`; the dependency pin is a commit SHA. The two axes are
+independent.
 v8 re-means `transform` (0x43) for `text`: an identity, a translation or an
 orientation-preserving similarity maps Q16 glyph anchors/origins and composes
 the BAM16 angle; shear/mirror/non-uniform/singular are named refusals. No
@@ -20,9 +26,10 @@ live numbers come from the generated files.
 
 # kdp — the KDP protocol engine
 
-## Wire v6 note
+<!-- historical v5/v6 narrative begin -->
+## Historical: wire v6 note
 
-`ops/ops.json` is the authority for `wire.version = 6` (header byte 6). v5
+`ops/ops.json` was the authority for `wire.version = 6` (header byte 6). v5
 frames are historical and refused by name before any op is read. All ink is
 in the 18-byte `style` row (`0x0C`); draws carry geometry only. The 28 entries
 in `wire.retired` are reserved forever and named-refused in both walks. The
@@ -31,14 +38,15 @@ generated files in `ops/generated/` and the gyrfalcon mirror are reproduced by
 reproduced by `python3 tools/opsweep/opsweep.py --emit`.
 
 
-KDP v0.0.1 is a **protocol engine**, not a second renderer. `kdp/` owns the op
-table and the frame codec; gyrfalcon owns every pixel verb. The accepted design
-is [docs/KDP_V0.0.1_ADR.md](../docs/KDP_V0.0.1_ADR.md).
+KDP (library 0.1.0, wire 8) is a **protocol engine**, not a second renderer.
+`kdp/` owns the op table and the frame codec; gyrfalcon owns every pixel verb.
+The accepted design is [docs/KDP_V0.0.1_ADR.md](../docs/KDP_V0.0.1_ADR.md)
+(its title is historical; it carries the live v8 amendment).
 
 ## Authority and mirrors
 
 `ops/ops.json` is THE op table: opcode, fields, blob rule, `range`, wasm/ABI
-surface, and now `wire.retired` (the seven reserved legacy ids).
+surface, and now `wire.retired` (the 33 reserved legacy ids).
 `tools/genops/genops.py` regenerates ten artefacts into `ops/generated/`. The
 generator also emits the extension dialect's u8 length macros
 (`GFX_OP_<OP>_EXT_LENGTH`) and `GFX_RETIRED_OPS` from the same authority, so no
@@ -66,10 +74,9 @@ trees in the same change; a mirror left at the old version makes
 
 ## Framing
 
-The six-byte header is version **5** (it was 4 before the legacy-opcode drop).
-This is a deliberate wire-version change: older frames are refused as
-`KDP_FRAME_BAD_VERSION`, never re-read under the new opcode meanings. `flags`
-bit 0 selects the walk:
+The six-byte header is version **8** (from `ops/ops.json`; header byte 8).
+v7 and older frames are historical and refused as `KDP_FRAME_BAD_VERSION`,
+never re-read under the new opcode meanings. `flags` bit 0 selects the walk:
 
 - bit clear — today's CLOSED fixed walk. Core payload sizes come from the
   generated table, and an unknown opcode is MALFORMED. All committed
@@ -88,9 +95,10 @@ guessing a walk; `kdp_frame_flag_blind` is that refusal, not a decoder.
 no renderer. Decoding hands ops to a callback; rasterisation stays in
 gyrfalcon.
 
-## Wire v5 migration — seven retired ids, none reissued
+## Historical: wire v5 migration — seven retired ids, none reissued
 
-The seven rows below were dropped by wire v3/v4. Wire v5 **reserves** their
+The seven rows below were dropped by wire v3/v4; the live catalogue has 33
+retired rows and active `rect` at `0x13`. Wire v5 **reserves** their
 numbers: both walks refuse them with status `KDP_FRAME_RETIRED_OPCODE` and
 reason `KDP_RETIRED_OPCODE`, and the writer refuses them too. They are never
 unknown-extension skips. `state_core` moved from 0xC9 to 0xCD in v5 because
@@ -108,16 +116,17 @@ unknown-extension skips. `state_core` moved from 0xC9 to 0xCD in v5 because
 
 The names and ids come from the pre-v3/v4 authoritative catalogue and are
 generated into `ops/generated/ops_wire.h` (`GFX_RETIRED_OP_*`,
-`GFX_RETIRED_OPS`). `tests/test_retired_opcode.c` asserts all seven rows, in
+`GFX_RETIRED_OPS`). `tests/test_retired_opcode.c` asserts all rows, in
 both dialects, against the generated view and against the active `GFX_OP_ROW`
 list. See [docs/OPCODE_SWEEP.md](docs/OPCODE_SWEEP.md).
+<!-- historical v5/v6 narrative end -->
 
 ## Gates
 
 ```sh
-cd /Volumes/KIN/FIRMWARE/kin-engines/kdp && cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests
-cd /Volumes/KIN/FIRMWARE/kin-engines/kdp && python3 tools/opsweep/opsweep.py --check
-cd /Volumes/KIN/FIRMWARE/kin-engines && cmake --preset host-debug && ctest --preset host-tests
+cd "$(git rev-parse --show-toplevel)/kdp" && cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests
+cd "$(git rev-parse --show-toplevel)/kdp" && python3 tools/opsweep/opsweep.py --check
+cd "$(git rev-parse --show-toplevel)" && cmake --preset host-debug && ctest --preset host-tests
 ```
 
 `host-tests` is kdp's local alias of the `host-debug` test preset; the golden
@@ -131,7 +140,8 @@ the repository-root gate across all engines.
 | `library-purity` | static archive has no external symbol, heap, clock or random source |
 | `genops-authority` | both the authority and the gyrfalcon mirror match the table, including `wire.version` and the retired rows |
 | `op-sweep-byte-identity` | every generated `GFX_OP_ROW` is emitted through both dialect walks, compared with the golden bytes and decoded back; the nine extension-length rows and the two TLV rows assert their named differences |
-| `retired-opcode-refusal` | all seven reserved ids are refused by name in both walks by writer and decoder; no active row reuses their numbers; `state_core` is 0xCD |
+| `retired-opcode-refusal` | all 33 reserved ids are refused by name in both walks by writer and decoder; no active row reuses their numbers; `state_core` is 0xCD |
+| `identity-negative-control` | literal library 0.1.0 in `kdp_version.h`, literal wire 8 in `ops.json`/generated header, and the live identity marker in each live doc fail on drift; the two axes are never derived from each other |
 | `op-sweep-golden-check` | `opsweep.py --check` re-derives `tests/fixtures/op-sweep.golden.txt` from the generated table and fails on drift |
 
 The first cross-engine frame is flagged but core-only; the second carries a
@@ -139,5 +149,6 @@ known extension and an unknown one. Both are executed by the same gyrfalcon
 rasteriser, so the length-prefixed walk is proved end to end without a second
 decoder or pixel source.
 
-Version `0.0.1` is the engine identity; no tag, pin, push or release is part of
-this change.
+Library version `0.1.0` (`include/kdp_version.h`) with wire 8 is the release
+identity; the pin is a gated commit SHA. No tag, pin, push or release is part
+of this change — `kdp-v0.1.0` is the tag name to authorize later.

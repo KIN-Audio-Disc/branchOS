@@ -30,9 +30,11 @@
  *   9. a seam-crossing tick and a long push loop that never leaves the window.
  */
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 
+#include "nautilus/nt_polar.h" /* the float twin: alpha is folded from it */
 #include "nautilus/nt_polar_i.h"
 
 /* The consumer's grid: 3 items, 12 degrees apart, in BAM16. */
@@ -59,7 +61,19 @@ int main(void)
 	assert(m.phi == SPACING);
 	assert(m.sel == 0);
 	assert(m.alpha_q16 == NT_POLAR_I_ALPHA_Q16_DEFAULT);
-	assert(m.alpha_q16 == 20116); /* 1 - exp(-22/60), host-folded */
+	/* alpha is not a number of its own: it is the float twin's one-tick
+	 * gain, 1 - exp(-(dt/1000) * stiff), folded to Q16 by truncation.
+	 * Fold it here from the float model's own `stiff` and the fixed 60 Hz
+	 * tick, so retuning either representation cannot leave this stale. */
+	{
+		nt_polar_t f;
+		const float dt_ms = 1000.0f / 60.0f; /* one tick at 60 Hz */
+
+		nt_polar_init(&f, 3, 12.0f);
+		assert(m.alpha_q16 ==
+		       (int32_t)((1.0f - expf(-(dt_ms / 1000.0f) * f.stiff)) *
+				 65536.0f));
+	}
 	assert(m.snap_bam == NT_POLAR_I_SNAP_BAM_DEFAULT);
 	assert(m.snap_bam == 18); /* 0.1 degree, truncated */
 	assert(m.reserved == 0);

@@ -13,13 +13,18 @@
 // beside the test exactly as `tests/comment-budget-allowlist.json` does — data a
 // reviewer reads without reading the checker.
 //
-// THE MAP STARTS SMALL ON PURPOSE. Seven fields today, out of 59 members of
-// `lk_core`: the transport quartet (`playing`, `media_pack`, `scrub_ticks`,
-// `seek`, the fields the four-writer incident was about) plus three with a real
-// single door (`wheel_detents`, `wheel_reversal`, `battery_known`). A field is
-// added when somebody can say WHY each of its writers is legitimate — a
-// multi-writer field lists every writer and a one-line reason, or it is not
-// mapped. An entry with a placeholder reason is a field hiding.
+// EVERY MEMBER IS ACCOUNTED FOR. A member of `lk_core` is either MAPPED (its
+// writers are declared, as above), IGNORED (`tests/single-writer-ignore.json`:
+// an aggregate whose interior is the state, so a field-level scan cannot see a
+// write to it in the first place, WITH a one-line reason), or UNCHECKED. An
+// unchecked member is quiet only while nothing writes it: a detected write to a
+// field that is neither mapped nor ignored FAILS this row, which is the case
+// the map's silence used to hide (52 of 59 members were unchecked, and green
+// read as "single writer enforced"). So the first write to a new field forces a
+// decision, and the ignore list is a claim a reviewer can weigh rather than a
+// place to put a field nobody has looked at. A multi-writer field that IS
+// mapped lists every writer and a one-line reason; an entry with a placeholder
+// reason is a field hiding.
 //
 // SHAPES DETECTED, exactly and only these, through the name `c` (and through a
 // local alias bound as `lk_core *k = c;` in the same file):
@@ -52,8 +57,9 @@
 // that already needed the reviewer this row is trying to replace, while every
 // write it CATCHES is a fourth writer found in CI instead of in a refactor.
 //
-// The map path can be pointed elsewhere with LEAFOS_SINGLE_WRITER_MAP, which is
-// how the failing path is demonstrated without editing the tree:
+// The map path can be pointed elsewhere with LEAFOS_SINGLE_WRITER_MAP (and the
+// ignore list with LEAFOS_SINGLE_WRITER_IGNORE), which is how the failing path
+// is demonstrated without editing the tree:
 //
 //   node --test tests/leafos-single-writer.test.mjs
 //   LEAFOS_SINGLE_WRITER_MAP=/tmp/one-owner.json node --test tests/leafos-single-writer.test.mjs
@@ -73,9 +79,12 @@ const CORE_HEADER = 'include/leafos/leafos_core.h';
 
 const mapPath =
 	process.env.LEAFOS_SINGLE_WRITER_MAP ?? join(root, 'tests', 'single-writer-map.json');
+const ignorePath =
+	process.env.LEAFOS_SINGLE_WRITER_IGNORE ?? join(root, 'tests', 'single-writer-ignore.json');
 // Named in a failure exactly as it was read, so an override run reports the
 // file it actually judged rather than the one it normally judges.
 const mapLabel = mapPath.startsWith(root) ? mapPath.slice(root.length) : mapPath;
+const ignoreLabel = ignorePath.startsWith(root) ? ignorePath.slice(root.length) : ignorePath;
 
 // ── comment and literal stripping ─────────────────────────────────────────
 // A write shape inside a comment or a format string is prose, not a store. The
@@ -194,7 +203,7 @@ export function coreMembers(headerText) {
 }
 
 // ── the measurement, pure so the failure paths below are the same code ─────
-export function analyse({ sources, fields, members }) {
+export function analyse({ sources, fields, members, ignored = [] }) {
 	const writers = new Map();
 	const silent = [];
 	const counts = new Map();
@@ -224,7 +233,28 @@ export function analyse({ sources, fields, members }) {
 			if (!found.has(file)) silent.push({ field: entry.field, file });
 		}
 	}
-	return { violations, silent, writers, counts, members };
+
+	// A member that is neither mapped nor ignored is UNCHECKED, and unchecked is
+	// quiet only while nothing writes it: the first write is a red, because a
+	// field nobody has decided about is exactly how a fourth writer hides. An
+	// IGNORED member's write is reported but does not fail — the ignore entry's
+	// reason is the claim that no field-level owner exists to name.
+	const mapped = new Set(fields.map((entry) => entry.field));
+	const ignoredFields = new Set(ignored.map((entry) => entry.field));
+	const unmapped = [];
+	const ignoredWrites = [];
+	for (const field of members) {
+		if (mapped.has(field)) continue;
+		const found = new Map();
+		for (const { file, text } of sources) {
+			const hits = findWrites(text, field, receiversOf(text));
+			if (hits.length > 0) found.set(file, hits);
+		}
+		if (found.size === 0) continue;
+		const target = ignoredFields.has(field) ? ignoredWrites : unmapped;
+		for (const [file, hits] of found) target.push({ field, file, hits });
+	}
+	return { violations, silent, writers, counts, members, unmapped, ignoredWrites };
 }
 
 function readMap(path) {
@@ -235,6 +265,17 @@ function readMap(path) {
 		assert.fail(`${path} is not readable JSON: ${error.message}`);
 	}
 	assert.ok(Array.isArray(parsed.fields), `${path} must carry a fields array`);
+	return parsed;
+}
+
+function readIgnore(path) {
+	let parsed;
+	try {
+		parsed = JSON.parse(readFileSync(path, 'utf8'));
+	} catch (error) {
+		assert.fail(`${path} is not readable JSON: ${error.message}`);
+	}
+	assert.ok(Array.isArray(parsed.ignored), `${path} must carry an ignored array`);
 	return parsed;
 }
 
@@ -255,6 +296,7 @@ test('single writer: a mapped lk_core field is written only by its declared owne
 
 	const map = readMap(mapPath);
 	assert.ok(map.fields.length > 0, 'the map names no field, so this row proves nothing');
+	const ignore = readIgnore(ignorePath);
 
 	const members = coreMembers(readFileSync(join(root, CORE_HEADER), 'utf8'));
 	assert.ok(members instanceof Set && members.size > 0, `cannot read the member list of struct lk_core from ${CORE_HEADER}`);
@@ -292,8 +334,31 @@ test('single writer: a mapped lk_core field is written only by its declared owne
 		}
 	}
 
+	// An ignore entry is a CLAIM, so it is held to the same legibility as a map
+	// entry: it must name a real member, must not also be mapped (that would be
+	// two answers to one question), and must carry a reason. A member in NEITHER
+	// file is unchecked, which is allowed only until something writes it.
+	const ignoredSeen = new Set();
+	for (const entry of ignore.ignored) {
+		assert.equal(typeof entry.field, 'string', `ignore entry without a field: ${JSON.stringify(entry)}`);
+		assert.ok(!ignoredSeen.has(entry.field), `duplicate ignore entry: ${entry.field}`);
+		ignoredSeen.add(entry.field);
+		assert.ok(
+			members.has(entry.field),
+			`ignore entry ${entry.field} is not a member of struct lk_core — a typo here hides nothing but proves nothing`,
+		);
+		assert.ok(
+			!seen.has(entry.field),
+			`${entry.field} is both mapped and ignored: one field cannot have two answers about its writers`,
+		);
+		assert.ok(
+			typeof entry.why === 'string' && entry.why.trim().length >= 20,
+			`ignore entry ${entry.field} needs a reason a reviewer can weigh, not a placeholder`,
+		);
+	}
+
 	const sources = files.map((file) => ({ file, text: readFileSync(join(root, file), 'utf8') }));
-	const result = analyse({ sources, fields: map.fields, members });
+	const result = analyse({ sources, fields: map.fields, members, ignored: ignore.ignored });
 	const unowned = new Set(result.violations.map(({ field }) => field));
 
 	// PRINT, ALWAYS. A count that is only visible when it turns red is a
@@ -310,12 +375,23 @@ test('single writer: a mapped lk_core field is written only by its declared owne
 				`${owners.padEnd(9)} ${verdict.padEnd(14)} ${where}`,
 		);
 	}
+	// An ignored field that DOES show a write is printed: it passes by the ignore
+	// entry's reason, never by silence, and the next reader sees the write shape
+	// the scan could see after all.
+	for (const { field, file, hits } of result.ignoredWrites) {
+		console.log(
+			`IGNORED ${field} ${hits.length} write(s) ${file}:${hits.map((hit) => hit.line).join(',')} ` +
+				`(passes: ${ignoreLabel} says why it has no single writer)`,
+		);
+	}
 	const totalWrites = [...result.counts.values()].reduce((sum, n) => sum + n, 0);
 	const singleOwner = map.fields.filter((entry) => entry.owners.length === 1).length;
+	const unchecked = members.size - map.fields.length - ignore.ignored.length;
 	console.log(
-		`MAP    ${map.fields.length} field(s) of ${members.size} lk_core member(s), ` +
-			`${singleOwner} with one owner and ${map.fields.length - singleOwner} with several, ` +
-			`${totalWrites} write(s) over ${files.length} ${SOURCE_DIR}/**${SOURCE_EXT} file(s) scanned`,
+		`MAP    ${map.fields.length} mapped + ${ignore.ignored.length} ignored + ${unchecked} unchecked ` +
+			`of ${members.size} lk_core member(s), ${singleOwner} mapped with one owner and ` +
+			`${map.fields.length - singleOwner} with several, ${totalWrites} write(s) over ` +
+			`${files.length} ${SOURCE_DIR}/**${SOURCE_EXT} file(s) scanned`,
 	);
 
 	for (const { field, file } of result.silent) {
@@ -325,9 +401,28 @@ test('single writer: a mapped lk_core field is written only by its declared owne
 		);
 	}
 
-	// THE FAILURE: a write outside the declared owners. This narrows a field to a
-	// set of files and never claims the write ORDER is right — a write that
-	// belongs to an owner file is still the reviewer's to weigh.
+	// THE FIRST FAILURE: a write to a member nobody has decided about. This is
+	// the case the map's silence used to hide, so the message asks for the
+	// decision rather than assuming the write is wrong.
+	if (result.unmapped.length > 0) {
+		assert.fail(
+			`a write to an lk_core member that is neither mapped nor ignored:\n` +
+				result.unmapped
+					.map(
+						({ field, file, hits }) =>
+							`  ${field} — ${file}:${hits.map((hit) => hit.line).join(',')} ` +
+							`(${hits.map((hit) => hit.shape).join(', ')})`,
+					)
+					.join('\n') +
+				`\n\nDecide what the field IS: add it to ${mapLabel} with its owner(s) and a one-line\n` +
+				`reason, or to ${ignoreLabel} with the reason it has no single writer.\n` +
+				`A write nobody has decided about is the fourth-writer case this row exists to catch.`,
+		);
+	}
+
+	// THE SECOND FAILURE: a write outside the declared owners. This narrows a
+	// field to a set of files and never claims the write ORDER is right — a
+	// write that belongs to an owner file is still the reviewer's to weigh.
 	if (result.violations.length > 0) {
 		assert.fail(
 			`a mapped lk_core field is written outside its declared owner(s) in ${mapLabel}:\n` +
@@ -417,4 +512,27 @@ test('single writer: every detected write shape is caught, and only a write is',
 	assert.deepEqual(renamed.silent, [
 		{ field: 'playing', file: 'src/owner.c' },
 	], 'a declared owner that never writes the field is reported as a dead entry');
+
+	// A member NEITHER mapped nor ignored: its first write is a red, not silence.
+	const wider = new Set(['playing', 'volume']);
+	const stranger = [{ file: 'src/stranger.c', text: 'void f(lk_core *c) { c->volume = 1; }\n' }];
+	const unmappedResult = analyse({ sources: stranger, fields, members: wider });
+	assert.deepEqual(
+		unmappedResult.unmapped.map(({ field }) => field),
+		['volume'],
+		'a write to a member neither mapped nor ignored is reported',
+	);
+	// The same write under an ignore entry passes the row, and is still REPORTED.
+	const ignoredResult = analyse({
+		sources: stranger,
+		fields,
+		members: wider,
+		ignored: [{ field: 'volume', why: 'synthetic ignore entry for this row' }],
+	});
+	assert.deepEqual(ignoredResult.unmapped, [], 'an ignored field is not an unmapped write');
+	assert.deepEqual(
+		ignoredResult.ignoredWrites.map(({ field }) => field),
+		['volume'],
+		'but its write is still reported, never silent',
+	);
 });

@@ -121,6 +121,7 @@ static int load_atlas(void) {
   f = fopen(path, "rb");
   if (f == 0) {
     printf("FAIL committed atlas.rgb missing at %s\n", path);
+    g_failures++;
     return 0;
   }
   n = (int)fread(g_atlas, 1u, sizeof(g_atlas), f);
@@ -413,13 +414,34 @@ static void gate_wire_ink(void) {
   lk_wasm_detach();
 }
 
-int main(int argc, char **argv) {
-  const char *gate = argc == 3 && strcmp(argv[1], "--gate") == 0 ? argv[2] : "";
+/* The sibling text doors refuse n > the generated domain. This door must
+ * refuse too, and the refusal must leave the open segment untouched. */
+static void gate_text_n_bound(void) {
+  static uint8_t long_text[240];
+  lk_core *c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  uint32_t before, after;
+
+  CHECK(c != 0, "core init for the text domain gate");
+  if (c == 0)
+    return;
+  memset(long_text, 'A', sizeof(long_text));
+  CHECK(lk_wasm_attach(c) == LK_WASM_BIND_OK, "attach for the text domain gate");
+  CHECK(lk_wasm_clear(0, 0, 0, 255) == GFX_OP_OK, "open the text segment");
+  before = lk_wasm_frame_len();
+  CHECK(lk_sketch_text(c, 10, 10, 32u, 0xffffu, long_text,
+                       (uint8_t)sizeof(long_text)) == GFX_OP_BAD_ARG,
+        "n beyond the generated text domain is refused");
+  after = lk_wasm_frame_len();
+  CHECK(after == before, "the refusal emits no op");
+  lk_wasm_detach();
+}
+
+int main(void) {
   int ok = load_atlas();
-  (void)gate;
   if (ok) {
     gate_band();
     gate_wire_ink();
+    gate_text_n_bound();
   }
   if (g_failures != 0) {
     printf("text-stroke-band: FAIL (%d)\n", g_failures);

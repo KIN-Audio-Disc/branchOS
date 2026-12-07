@@ -20,8 +20,9 @@
 # hold the shipped PIXELS) churn, and re-baselining them belongs in the commit
 # that changes the design. LEAFOS_DESIGN_GOLDENS is the opt-in switch that
 # excuses them — this repository's tests/leafos.test.mjs for the node pins,
-# tests/test_frame_golden.c for the two coarse frame pins — and this gate ends
-# with ONE line saying how many were excused:
+# tests/scenes_expect.c for the C ones (the one table of committed expectations:
+# its SCE_DESIGN rows are what the switch may excuse, never a SCE_CORRECT one)
+# — and this gate ends with ONE line saying how many were excused:
 #
 #   DESIGN MODE: 16 design golden(s) SKIPPED [mode=design, source=LEAFOS_DESIGN_GOLDENS=1] — green does not mean verified
 #
@@ -200,9 +201,12 @@ step() {
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
-step 'generated navigation + sketch bindings (AS declarations are the authority)'
+step 'generated navigation + sketch bindings + pins (AS declarations and the submodule are the authorities)'
 node "$root/tools/gen-nav-registry.mjs" --check
 node "$root/tools/gen-sketch-bindings.mjs" --check
+# The BAM words and the xform word layout are generated from the pinned
+# submodule; as/graphics.ts and the node tests read those views, not copies.
+node "$root/tools/gen-pins.mjs" --check
 
 step 'configure (host tests forced on; cross configure refused)'
 env_toolchain=${CMAKE_TOOLCHAIN_FILE:-}

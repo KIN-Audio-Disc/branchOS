@@ -93,18 +93,18 @@ try {
 
   assert.equal(pin.wasmBytes, wasm.length);
   assert.equal(pin.wasmSha256, createHash('sha256').update(wasm).digest('hex'));
-  /* v0.36.0 adds the two transform doors to the 24-door v0.35.2 surface: 26
-   * leafos doors plus the three host-projection doors = 29 imports. The
-   * transform is not a new KDP opcode; it now moves text too. */
-  assert.equal(pin.imports.length, 29,
-    `the shipped guest must import exactly 29 doors (${pin.imports.join(', ')})`);
+  /* v0.37.1 adds text alignment to the 26-door v0.36.0 surface: 27 leafos
+   * doors plus the three host-projection doors = 30 imports. The transform
+   * is not a new KDP opcode; it now moves text too. */
+  assert.equal(pin.imports.length, 30,
+    `the shipped guest must import exactly 30 doors (${pin.imports.join(', ')})`);
   assert.deepEqual(pin.imports.filter((name) => name.startsWith('albatross.')), [
     'albatross.alb_as_media_duration',
     'albatross.alb_as_media_position',
     'albatross.alb_as_toggle'
   ], 'the guest must name exactly the three Albatross doors');
-  assert.equal(pin.imports.filter((name) => name.startsWith('leafos.')).length, 26,
-    'the leafos surface must stay at 26 doors');
+  assert.equal(pin.imports.filter((name) => name.startsWith('leafos.')).length, 27,
+    'the leafos surface must stay at 27 doors');
   for (const door of ['leafos.lk_wasm_transform', 'leafos.lk_wasm_transform_reset']) {
     assert.ok(pin.imports.includes(door), `the guest must import ${door}`);
   }

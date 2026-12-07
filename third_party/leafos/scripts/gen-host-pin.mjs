@@ -64,6 +64,25 @@ function coreTag(root) {
 	return core.tag;
 }
 
+/* THE CD SPEC carries claims, so its one copyable claim is checked here:
+ * docs/effects/cd-effect.json is copied verbatim into the pin, and its parity
+ * prose once said "no committed CD hashes" while the core pin committed
+ * goldens.cd_disc from the native runner (collectGoldens in publish-pin.mjs) —
+ * two authorities for one fact and no cross-check. The golden set is the core
+ * pin's; the spec may not restate it by hand, because prose cannot be re-derived
+ * and the pin would then carry the stale half.
+ *
+ * A committed cd_disc is NOT required: a tree with no CD golden is legitimate
+ * (the pin test derives from a one-scene fixture), and with no hand-written
+ * claim there is nothing for an absent golden to contradict. */
+function cdFacts(root) {
+	const spec = json(root, 'docs/effects/cd-effect.json');
+	if (Object.hasOwn(spec.parity ?? {}, 'goldens')) {
+		missing('cd.parity.goldens', 'hand-written golden prose in cd-effect.json; the golden set is dist/leafos-core.pin.json');
+	}
+	return spec;
+}
+
 /* THE STATE CHANNEL: the pin's two record rows, verbatim — opcode, field ids,
  * names, types and widths. A hand-mirrored 64-byte block used to live here and
  * the block is gone; what a host needs to read is now the table's own answer,
@@ -186,7 +205,7 @@ export function derive(root = DEFAULT_ROOT) {
 		state: stateFacts(root, 'third_party/kin-engines/kdp/ops/ops.json'),
 		tokens: { shifts, slots },
 		shadow: { fields: shadowFields, opacityMax },
-		cd: json(root, 'docs/effects/cd-effect.json'),
+		cd: cdFacts(root),
 		font: fontFacts(root, styles),
 	};
 }

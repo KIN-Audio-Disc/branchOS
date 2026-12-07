@@ -141,8 +141,8 @@ uint32_t creative_guest_abi(const creative_guest_t *guest);
  *
  * src/generated/leafos_symbols.c: 79 doors — the 74 core imports leafos
  * publishes (defined in its own wasm_bridge.c, compiled into leafos_core) and
- * the 5 host helpers below. The table is the FULL surface; the pinned v0.36.0
- * guest imports 26 of them. It is writable static storage because WAMR sorts
+ * the 5 host helpers below. The table is the FULL surface; the pinned v0.37.1
+ * guest imports 27 of them. It is writable static storage because WAMR sorts
  * it in place.
  *
  * src/generated/albatross_symbols.c: exactly the three doors the shipped guest

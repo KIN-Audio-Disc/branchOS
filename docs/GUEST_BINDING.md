@@ -1,21 +1,21 @@
-# The 29-import leafOS guest on this device
+# The 30-import leafOS guest on this device
 
 The default UI instantiates a GUEST beside a native leafOS core. The guest does
 not emit a frame for the host to replay: it calls doors into the caller's core.
 The pinned module is built from the exact leafOS release commit
-`af21121f940a40f775392cfab16e484949de313a` (tag `v0.36.0`, not the later
+`02d48dd2b8bb308e7e9db594bfb515a479aae17b` (tag `v0.37.1`, not the later
 branch head) by leafOS's own `scripts/build-creative-guest.mjs`; its pin is
 derived by that tree's `scripts/gen-guest-pin.mjs`. Nothing here hand-writes the
 module or its manifest.
 
 ## What the module imports
 
-`assets/creative/leafos-adopt.pin.json` names **29** function imports, and the
+`assets/creative/leafos-adopt.pin.json` names **30** function imports, and the
 host test reads WAMR's own import table to assert the same split:
 
 | module | count | what it is |
 | --- | --- | --- |
-| `leafos` | 26 | the 26 sketch doors, including `lk_wasm_screen_req` and the two v8 `lk_wasm_transform*` doors, bound to the caller's core by `lk_wasm_attach()` |
+| `leafos` | 27 | the 27 sketch doors, including `lk_wasm_screen_req`, `lk_wasm_text_align` and the two v8 `lk_wasm_transform*` doors, bound to the caller's core by `lk_wasm_attach()` |
 | `albatross` | 3 | `alb_as_media_duration`, `alb_as_media_position`, `alb_as_toggle` |
 
 There is no third import module. The `leafos` table in
@@ -50,6 +50,6 @@ presents on even ticks, and the host closes the frame bracket after the guest.
 Text metrics and the reference atlas are still absent, so the nine refused
 `lk_wasm_*` doors remain refused by name.
 
-The `creative_guest` host test instantiates the 29-import module and asserts
-the exact 26/3 split and all three names; `tools/check_generated.py` derives
+The `creative_guest` host test instantiates the 30-import module and asserts
+the exact 27/3 split and all three names; `tools/check_generated.py` derives
 both door tables from the same pin.

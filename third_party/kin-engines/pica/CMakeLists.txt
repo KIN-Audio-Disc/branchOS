@@ -82,12 +82,15 @@ if(PICA_BUILD_TESTS)
   # without it must fail rather than silently drop the pack and authoring rows.
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
-  # Packer: byte-identical repack + named refusals + budget (§7 gates).
-  add_test(NAME pack-determinism
-    COMMAND ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tools/picapack/picapack.py --selftest)
+  # ONE runner for the packer's --selftest (byte-identical repack + named
+  # refusals + budget, §7 gates): tests/test_pack.py::PackTest.setUpClass,
+  # registered with CTest as `pack-layout` below. Its companion test
+  # test_selftest_names_every_refusal asserts the selftest's refusal markers.
+  # There is deliberately no `pack-determinism` row: a second CTest row would
+  # execute the same subprocess twice, not prove anything twice.
 
-  # Spec-level parse of the real packer output (struct only, no packer code).
+  # Spec-level parse of the real packer output (struct only, no packer code),
+  # and the CTest registration of the selftest runner above.
   add_test(NAME pack-layout
     COMMAND ${Python3_EXECUTABLE} -m unittest -v test_pack
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)

@@ -1,13 +1,11 @@
 // leafos determinism gate (C-page visual goldens retired).
 //
-// Builds the leafos repo root (this repo IS the core) with cmake + clang
-// and runs the native runner twice: the C pages and their host-only frame
-// painters are deleted, so there are no committed C-page hashes to compare
-// and none was re-baselined to the blank host frame. What this gate proves
-// instead: the runner emits all 14 scenes (10 core + 4 polar), independent
-// cores agree (D5), the transfer identity holds per scene, and the runner
-// reports OK with no CHECK FAILED lines. The SCE_CORRECT byte/wire/raster
-// pins and the live radial pins stay enforced.
+// Host-only proof for the live claims: wheel/radial/cover/pack/audio/record,
+// user image, text parity and the committed history fixture. It builds the core,
+// drives published-module doors and compares byte goldens where they still have
+// a subject. C-page frame hashes were retired with their painters; no blank host
+// frame replaced them. The SCE_CORRECT byte/wire/raster pins and the live radial
+// pins stay enforced.
 //
 // Local vs CI (LEAFOS §8 F16 — the "claimed but never runs" bug class):
 //   * toolchain missing + CI=true  => FAIL (Actions always sets CI=true, so the
@@ -22,7 +20,13 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 // The history fixture's CONTENT KEY (spec + generator + core + pack -> a stamp):
 // a stamp hit means the 13 s generator is not re-run. See the file's header.
-import { contentStamp, ensureHistoryFixture, historyInputs } from './history_fixture.mjs';
+import {
+	checkHistoryFixture,
+	contentStamp,
+	ensureHistoryFixture,
+	historyInputs,
+	STAMP_COMMAND
+} from './history_fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const srcDir = root;
@@ -110,22 +114,7 @@ const expectFrame = (name) => expectRow(name).frame;
 // The design switch now only excuses the committed HISTORY image below;
 // every frame pin it used to excuse was a retired C-page picture.
 
-const isCI = Boolean(process.env.CI);
-// Panel transfer geometry — mirrors the V1 colour path
-// (third_party/kin-engines/gyrfalcon/include/gyrfalcon_color.h): 240x240 RGB222,
-// stride 240 B/line, full frame 57600 B. The native runner self-checks
-// `panel_bytes == dirty_lines * stride` per scene (non-zero exit +
-// `CHECK FAILED` on violation), so the gate below asserts the implied
-// transfer size per scene AND that the runner's own check passed cleanly.
-const SCENE_STRIDE = 240;
-const SCENE_BYTES = SCENE_STRIDE * 240;
-// Scene registry contract: the SAME order the rows have in
-// tests/scenes_expect.c, where the op stream of each scene is (SCE_SCENE rows
-// then SCE_POLAR rows). Names are asserted here; the numbers come from the
-// rows. cd_hover / cd_spin arm op cd_disc (the CD face primitive); the other 8
-// leave it parked.
-const CORE_SCENES = [...EXPECT.values()].filter((r) => r.group === 'core').map((r) => r.name);
-const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map((r) => r.name);
+const isCI = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 // The 14 frames below are HISTORICAL: the C pages and their host-only frame
 // painters were deleted, so none of these numbers is asserted any more.
 // The 14 frames this tree printed with nothing bound. The HOME screens
@@ -182,18 +171,10 @@ const POLAR_SCENES = [...EXPECT.values()].filter((r) => r.group === 'polar').map
 // here as well as in tests/test_core.c so the regression guard survives a
 // change to either runner.
 //
-// THE HASHES STAY, AND THEY STAY IN STEP. This change moved the instrument for
-// the questions a hash answers badly (the remaining gate binaries assert
-// flush / aperture / determinism as PROPERTIES);
-// determinism as PROPERTIES); the fourteen full-frame pins below are the coarse
-// drift guard and are UNCHANGED by it, so this mirror is unchanged with them.
-// What the mirror gains is the same properties: the native runner prints one
-// SCENEPROP/POLARPROP line per scene (tests/test_core.c scene_props_check) and
-// the assertions in checkOutput read those lines, so the npm gate
-// and the C gate now ask the same three questions of the same fourteen frames
-// instead of one asking for a hash and the other for nothing. A gate that
-// disagrees with its sibling is worse than no gate.
-//
+// THE HASHES STAY, AND THEY STAY IN STEP. The native C tests assert the
+// composition properties directly; the published-module rows below assert the
+// same facts against the artefact. A gate that disagrees with its sibling is
+// worse than no gate.
 // RE-BASELINED 2026-11-10 WITH tests/test_core.c, for the phantom volume arc:
 // the status band's context arc reads the page's declared `arc` instead of
 // defaulting to `c->volume`, so to_library (BROWSE declares LK_ARC_NONE),
@@ -316,155 +297,6 @@ function runRasterGate(name) {
 	return execFileSync(rasterBin, ['--gate', name], { encoding: 'utf8' });
 }
 
-function parseScenes(out, prefix) {
-	const scenes = {};
-	for (const line of out.split('\n')) {
-		const m = line.match(
-			new RegExp(`^${prefix} (\\S+) frame=(0x[0-9a-f]+) dirty_lines=(\\d+) gfx_ops=(\\d+) touched_pixels=(\\d+)$`)
-		);
-		if (!m) continue;
-		scenes[m[1]] = {
-			frame: m[2],
-			dirty_lines: Number(m[3]),
-			gfx_ops: Number(m[4]),
-			touched_pixels: Number(m[5])
-		};
-	}
-	return scenes;
-}
-
-function parseProps(out) {
-	// `<KIND>PROP <name> screen=<n> menu=<n> ground=<b> share=<a>/<t> lit=<n>
-	//  max_r2=<n> edge_buckets=<n> rim_lit=<n> rim_buckets=<n>/<n> outside=<n>`
-	// — tests/test_core.c scene_props_check. The kind prefix keeps this line
-	// from ever matching parseScenes' `^SCENE <name> frame=` shape.
-	const props = {};
-	for (const line of out.split('\n')) {
-		const m = line.match(
-			/^(?:SCENE|POLAR)PROP (\S+) screen=(\d+) menu=(\d+) arc=(\d+) ground=(\d+) share=(\d+)\/(\d+) lit=(\d+) max_r2=(\d+) edge_buckets=(\d+) rim_lit=(\d+) rim_buckets=(\d+)\/(\d+) outside=(\d+)$/
-		);
-		if (!m) continue;
-		props[m[1]] = {
-			screen: Number(m[2]),
-			menu: Number(m[3]),
-			arc: Number(m[4]),
-			ground: Number(m[5]),
-			ground_px: Number(m[6]),
-			aperture_px: Number(m[7]),
-			lit: Number(m[8]),
-			max_r2: Number(m[9]),
-			edge_buckets: Number(m[10]),
-			rim_lit: Number(m[11]),
-			rim_buckets: Number(m[12]),
-			buckets: Number(m[13]),
-			outside: Number(m[14])
-		};
-	}
-	return props;
-}
-
-// The frame properties (each is stated once in tests/test_frame_golden.c and
-// re-stated in tests/test_core.c's scene_props_check):
-//   APERTURE  no byte outside the r 120 disc is nonzero;
-//   FLUSH     (i) the outermost lit pixel reaches the item ring's outer radius
-//                 (116) on every scene — the composition uses the panel's edge;
-//             (ii) with the ring ON SCREEN (HOME, menu on) the item band's own
-//                 outer two pixels (r 114..116) are lit in EVERY clock bucket:
-//                 the ring reaches the bezel all the way round instead of
-//                 stopping short. A menu-off HOME draws no ring, so its outer
-//                 edge is the status band's arcs — the documented off state,
-//                 which is why (ii) is gated on `menu`;
-//   RIM       the bezel annulus carries no printed CIRCLE at a MID-RANGE
-//             parameter — at most three quarters of the turn plus a bucket at
-//             each end (20 of 24) — except on PLAYING, which owns the documented
-//             panel silhouette (all 24 buckets), and except when the page's
-//             DECLARED parameter is saturated (volume/seek 255), where the
-//             status ring is a gauge over the whole turn and MUST close: the
-//             annulus is then required to hold all 24 buckets. The old wording
-//             ("no printed CIRCLE") derived its ceiling from the arcs' own
-//             half-turn span, so it could not see a ring that stopped at half a
-//             turn; the saturated arm is the assertion that catches that, and it
-//             is an equality, not a ceiling.
-const LK_SCREEN_HOME = 0; // leafos_core.h lk_screen: HOME 0, BROWSE 1, PLAYING 2
-const LK_SCREEN_PLAYING = 2;
-const RING_OUT_R = 116; // leafos_styles.h LEAFOS_STYLE_SLICE_BAND_OUT
-const RIM_BUCKETS = 24; // 15-degree clock buckets, 0 = 12 o'clock
-const RIM_MAX_BUCKETS = 20;
-// The declared-parameter value at which the status ring closes (leafos_core.h:
-// volume 0..255 and LK_SEEK_MAX 255, so 255 is the top of both ranges).
-const ARC_SATURATED = 255;
-const GROUND_MIN_PCT = 40;
-
-// Retired with the two runner rows: its scene properties pin the retired C
-// composition. Kept only as the record of what those rows asserted.
-function checkOutput(out) {
-	const scenes = parseScenes(out, 'SCENE');
-	const polar = parseScenes(out, 'POLAR');
-	assert.deepEqual(Object.keys(scenes), CORE_SCENES, 'runner must emit all 10 core scenes in order');
-	assert.deepEqual(Object.keys(polar), POLAR_SCENES, 'runner must emit all 4 polar scenes in order');
-	for (const [name, entry] of [...Object.entries(scenes), ...Object.entries(polar)]) {
-		const panel_bytes = entry.dirty_lines * SCENE_STRIDE;
-		assert.ok(
-			panel_bytes >= 0 && panel_bytes <= SCENE_BYTES,
-			`${name}: panel_bytes ${panel_bytes} must fit [0, ${SCENE_BYTES}]`
-		);
-		// UNBOUND = UNCHANGED (P1.2) is the DESIGN pin and lives in its own test
-		// below (`the 14 committed frames are pinned`), so the switch can excuse
-		// it THROUGH node's own skip primitive and node's summary can count it.
-		// Everything in this function — the scene list/order, panel_bytes, and
-		// the properties after this loop — is enforced in every mode.
-	}
-	assert.match(out, /^OK 10 cscenes$/m, 'runner must report OK for all 10 scenes');
-	assert.doesNotMatch(out, /CHECK FAILED|FAILURES/, 'runner self-checks must pass');
-
-	// THE SAME PROPERTIES THE C GATE ASSERTS, on the same fourteen frames.
-	const props = parseProps(out);
-	const names = [...CORE_SCENES, ...POLAR_SCENES];
-	assert.deepEqual(
-		Object.keys(props).sort(),
-		[...names].sort(),
-		'every scene must print its frame properties (SCENEPROP/POLARPROP)'
-	);
-	for (const name of names) {
-		const p = props[name];
-		assert.equal(p.outside, 0, `${name}: nothing is painted outside the 240 px aperture`);
-		assert.ok(
-			p.ground_px * 100 >= p.aperture_px * GROUND_MIN_PCT,
-			`${name}: the frame has a ground covering >= ${GROUND_MIN_PCT}% of the aperture, so ink is measurable against it`
-		);
-		assert.ok(
-			p.max_r2 >= RING_OUT_R * RING_OUT_R,
-			`${name}: the composition is flush at the display edge (outermost lit pixel must reach r ${RING_OUT_R})`
-		);
-		if (p.screen === LK_SCREEN_HOME && p.menu !== 0) {
-			assert.equal(
-				p.edge_buckets,
-				RIM_BUCKETS,
-				`${name}: the item ring is flush at the display edge — its outer two pixels are lit in every clock bucket`
-			);
-		}
-		if (p.screen === LK_SCREEN_PLAYING) {
-			assert.equal(
-				p.rim_buckets,
-				RIM_BUCKETS,
-				`${name}: PLAYING carries its panel silhouette — the bezel annulus is a full circle`
-			);
-		} else if (p.arc >= ARC_SATURATED) {
-			assert.equal(
-				p.rim_buckets,
-				RIM_BUCKETS,
-				`${name}: a saturated parameter CLOSES the status ring — the bezel annulus is a full circle at arc ${p.arc} (got ${p.rim_buckets}/${RIM_BUCKETS})`
-			);
-		} else {
-			assert.ok(
-				p.rim_buckets <= RIM_MAX_BUCKETS,
-				`${name}: the aperture edge is bare while the parameter is mid-range — no printed circle in the bezel annulus (got ${p.rim_buckets}/${RIM_BUCKETS})`
-			);
-		}
-	}
-	return { scenes, polar, props };
-}
-
 if (toolchainMissing) {
 	const reason = 'cmake + clang are required to build the leafos core (this repo root)';
 	if (isCI) {
@@ -474,16 +306,7 @@ if (toolchainMissing) {
 	} else {
 		test(`leafos determinism (skipped: ${reason})`, { skip: reason }, () => {});
 	}
-} else {
-		// The two old runner rows are retired with the C screens they checked: the
-	// host runner still exits 1 on ten self-checks over deleted PLAYING text.
-	// Its clean-scene and D5 claims now live in tests/release/leafos-wasm.test.mjs
-	// (published module vs native, same input log, byte-identical frames).
-	// No fixture or golden was re-baselined to hide those failures.
-
-	// The 14 native scene hashes/work numbers were C-page pictures and are
-	// retired with those pages; the rows stay in tests/scenes_expect.c as the
-	// historical op-stream record. No blank host frame was re-baselined.
+// historical op-stream record. No blank host frame was re-baselined.
 }
 
 // ── Wheel (the /kin ring), on the PUBLISHED module ────────────────────────
@@ -771,8 +594,7 @@ test('wasm pack: a pica pack mounts through the reader, named, and unmounts clea
 //
 // This is the thing a human physically cannot do on the old bytes: with the
 // REAL pack mounted, nine LK_EV_ROTATE detents through lk_wasm_event /
-// lk_wasm_tick must land the cursor on 9, and one more must STAY there (clamp,
-// never wrap). The readback is `lk_wasm_browse_cursor()` — the same number the
+// lk_wasm_tick must land the cursor on 9, and one more wraps to 0. The readback is `lk_wasm_browse_cursor()` — the same number the
 // page draws its cursor tile from, so a green here is a green on the page.
 const EV_ROTATE = 1; // leafos_core_events.h LK_EV_ROTATE
 test('wasm browse: nine wheel detents reach the tenth release', () => {
@@ -1871,129 +1693,6 @@ test('text-shadow-determinism: native and wasm rasterise one shadowed draw to id
 	assert.equal(wasm.lk_wasm_radial_shadow_get(0), 0, 'off reads back off');
 });
 
-// ── PLAYING text rows (T2 text layer, src/layers.c lk_layer_text) ─────────
-// With no face bound the layer draws nothing (the unbound frame is the
-// committed golden, byte for byte); with the baked Book face + atlas bound
-// it draws the transport state row (PLAYING/PAUSED, label step, top-left lobe)
-// and the unified band time (elapsed/total X:XX/X:XX at the 65-degree status
-// arc, 11 px CENTRE, src/screens/layout.c; `--:--` while the element has
-// reported no duration) in the INK role's slot. This gate binds the REAL artefacts the provenance
-// gate pins (fonts/ppneuemontreal-book) on the PUBLISHED module and proves
-// the same claims the native gate proves with its synthetic face: ink appears,
-// it follows the transport bit, text stays in the annulus band 88 < r < 118
-// clear of the quadrant glyphs, text stays NEUTRAL, and the deleted
-// bottom-right tab inks nothing.
-const TEXT_BOOK_DIR = join(root, 'fonts', 'ppneuemontreal-book');
-// The four Book-face frame pins (bound NOWPLAY/PAUSED/CD_HOVER/CD_SPIN) were
-// C-page pictures and were retired with those pages. No replacement hash is
-// recorded here; the text raster/run correctness pins above remain enforced.
-
-function textBookFace() {
-	const src = readFileSync(join(TEXT_BOOK_DIR, 'sepia_metrics.h'), 'utf8');
-	const nglyph = Number(src.match(/sepia_glyphs_ppneuemontreal_book\[(\d+)\]/)[1]);
-	const nkern = Number(src.match(/sepia_kern_ppneuemontreal_book\[(\d+)\]/)[1]);
-	const face = src.match(/sepia_font_ppneuemontreal_book = \{[\s\S]*?(\d+), (\d+),[\s\S]*?(\d+),[\s\S]*?(-?\d+), (-?\d+), (-?\d+),[\s\S]*?(\d+),[\s\S]*?(\d+),/);
-	assert.ok(face, 'the header carries the face block');
-	assert.equal(Number(face[1]), nglyph, 'face glyph count matches its table');
-	assert.equal(Number(face[2]), nkern, 'face kern count matches its table');
-	const glyphs = [];
-	const kerns = [];
-	for (const m of src.matchAll(/^\s*\{([^}]*)\}/gm)) {
-		const nums = m[1].split(',').map((s) => s.trim()).filter((s) => s.length > 0);
-		if (nums.length === 11 && /^0x/.test(nums[0])) {
-			glyphs.push(nums.map((t) => (/^0x/i.test(t) ? parseInt(t, 16) : parseInt(t, 10))));
-		} else if (nums.length === 3 && /^0x/.test(nums[0]) && /^0x/.test(nums[1])) {
-			kerns.push(nums.map((t) => (/^0x/i.test(t) ? parseInt(t, 16) : parseInt(t, 10))));
-		}
-	}
-	assert.equal(glyphs.length, nglyph, 'the header carries its glyph count');
-	assert.equal(kerns.length, nkern, 'the header carries its kern count');
-	// Face scalars (the block under the tables): the bake the sampler divides
-	// by. Read from the header, never restated — a rebake fails the
-	// provenance gate first, so these are identity, not drift.
-	return { glyphs, kerns, upm: Number(face[3]), ascender: Number(face[4]), descender: Number(face[5]), linegap: Number(face[6]), pxrange: Number(face[7]), bake: Number(face[8]) };
-}
-
-function textBindBook(wasm) {
-	const face = textBookFace();
-	const atlas = readFileSync(join(TEXT_BOOK_DIR, 'atlas.rgb'));
-	assert.equal(atlas.length, 232 * 232 * 3, 'atlas.rgb is 232x232 8-bit RGB, no header');
-	const base = wasm.lk_wasm_heap_base();
-	const glyphBytes = face.glyphs.length * 16;
-	const kernBytes = face.kerns.length * 6;
-	const need = base + atlas.length + glyphBytes + kernBytes + 64;
-	if (need > wasm.memory.buffer.byteLength) {
-		wasm.memory.grow(Math.ceil((need - wasm.memory.buffer.byteLength) / 65536));
-	}
-	const dv = new DataView(wasm.memory.buffer);
-	const bytes = new Uint8Array(wasm.memory.buffer);
-	bytes.set(atlas, base);
-	const glyphPtr = base + atlas.length;
-	face.glyphs.forEach((g, i) => {
-		const p = glyphPtr + i * 16;
-		dv.setUint16(p + 0, g[0], true);
-		dv.setInt16(p + 2, g[1], true);
-		dv.setInt16(p + 4, g[2], true);
-		dv.setInt16(p + 6, g[3], true);
-		dv.setUint8(p + 8, g[4]);
-		dv.setUint8(p + 9, g[5]);
-		dv.setUint8(p + 10, g[6]);
-		dv.setUint8(p + 11, g[7]);
-		dv.setUint16(p + 12, g[8], true);
-		dv.setUint8(p + 14, g[9]);
-		dv.setUint8(p + 15, g[10]);
-	});
-	const kernPtr = glyphPtr + glyphBytes;
-	face.kerns.forEach((k, i) => {
-		const p = kernPtr + i * 6;
-		dv.setUint16(p, k[0], true);
-		dv.setUint16(p + 2, k[1], true);
-		dv.setInt16(p + 4, k[2], true);
-	});
-	assert.equal(
-		wasm.lk_wasm_text_bind(glyphPtr, face.glyphs.length, kernPtr, face.kerns.length, face.upm, face.ascender, face.descender, face.pxrange, face.bake, face.linegap),
-		0,
-		'the baked Book face binds'
-	);
-	assert.equal(wasm.lk_wasm_atlas_bind(base, 232, 232), 0, 'the baked atlas binds');
-}
-
-function textWasmHash(wasm) {
-	const lo = BigInt(wasm.lk_wasm_hash_lo() >>> 0);
-	const hi = BigInt(wasm.lk_wasm_hash_hi() >>> 0);
-	return '0x' + ((hi << 32n) | lo).toString(16).padStart(16, '0');
-}
-
-const TEXT_EV = { TAP: 2, LONGPRESS: 3 };
-const textIdle = (n) => Array.from({ length: n }, () => null);
-const textEv = (type, a = 0, b = 0, c = 0) => ({ type, a, b, c });
-// mirrors scenes_core.c's nowplay tick-for-tick (see the release wasm gate).
-const TEXT_NOWPLAY_LOG = [
-	textEv(TEXT_EV.TAP, 1),
-	...textIdle(35),
-	textEv(TEXT_EV.TAP, 1),
-	...textIdle(40)
-];
-
-function textRunLog(wasm, log) {
-	for (const step of log) {
-		if (step !== null) wasm.lk_wasm_event(step.type, step.a, step.b, step.c);
-		wasm.lk_wasm_tick();
-	}
-}
-
-// Init, then bind: init wipes the binding (the record names the previous
-// session's page), so the order is load-bearing, never incidental.
-function textInitBind(wasm) {
-	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
-	textBindBook(wasm);
-}
-
-// The text-playing FRAME pins were retired with the C pages. The properties
-// they used to sit beside (state row, transport bit, band/hub/tab partition)
-// are asserted in tests/test_core.c and tests/test_layers.c, enforced in every
-// mode; no node skip or re-baselined frame replaced them.
-
 // ── ONE LIKED, NOT TWO (v0.16.1) ──────────────────────────────────────────
 // The PLAYING hold XORed a crate-row bitset in the core while the PLAYLIST
 // screen counted the user image's record-index bitset, so a like on the
@@ -2114,13 +1813,14 @@ test('wasm liked: the hold, the row and the readbacks are ONE bitset', () => {
 // what `lk_wasm_user_save` returns. Nothing here re-derives the image: no CRC,
 // no offsets, no layout — that is the core's (AGENTS.md §2).
 //
-// COST, AND WHY IT IS NOT PAID EVERY RUN. One generator run is ~13 s (one
+// COST, AND WHY THE NODE HALF DOES NOT PAY IT. One generator run is ~13 s (one
 // 108,000-tick gap). The determinism row is CONTENT-KEYED
-// (tests/history_fixture.mjs): while the stamp it records over the spec, the
-// generator, the core and the pack still matches, the generator is NOT re-run —
-// same inputs, same bytes by construction — and a stamp MISS runs it for real and
-// re-stamps. The image is still pinned below, and ctest's own `history-fixture`
-// row regenerates on every gate regardless of the stamp.
+// (tests/history_fixture.mjs) and CHECK-ONLY: while the stamp over the spec,
+// the generator, the core and the pack matches, the generator is NOT re-run —
+// same inputs, same bytes by construction. A stamp MISS FAILS with
+// `node scripts/stamp-history-fixture.mjs --write` and writes nothing; a gate
+// may never re-baseline the tree it is measuring. ctest's `history-fixture` row
+// still drives the generator with --check (regenerate, compare, no writes).
 //
 // WHAT IT DOES NOT PROVE. It does not close GROUNDWORK §11. Every session in the
 // fixture is CLOSED through the real gap before the save, so an IN-PROGRESS
@@ -2133,7 +1833,7 @@ const HISTORY_DIR = join(root, 'tests', 'fixtures');
 const HISTORY_SPEC_PATH = join(HISTORY_DIR, 'history.synthetic.json');
 const HISTORY_IMAGE_PATH = join(HISTORY_DIR, 'history.synthetic.bin');
 const historySpec = JSON.parse(readFileSync(HISTORY_SPEC_PATH, 'utf8'));
-// `lk_wasm_history_field(idx, 0..6)` (include/leafos/leafos_wasm.h:361-374).
+// `lk_wasm_history_field(idx, 0..6)`; the field order is the screen's NEWEST-FIRST HISTORY order.
 const HISTORY_FIELDS = [
 	'start_s',
 	'end_s',
@@ -2312,42 +2012,62 @@ test('history fixture: the committed image is the locked sha256', { skip: DESIGN
 	// DESIGN golden (switchable): the committed IMAGE is a pin, so a redesign
 	// re-baselines it deliberately (tools/make-history-fixture.mjs writes the new
 	// bytes, the spec records the new sha256). NOTE: ctest's own `history-fixture`
-	// row (CMakeLists.txt, tools/make-history-fixture.mjs --check) compares the
-	// same image and is NOT switchable from here.
+	// row (CMakeLists.txt, scripts/stamp-history-fixture.mjs --check) compares the
+	// same image through the generator and is NOT switchable from here.
 	assert.equal(committedSha, historySpec.image.sha256, 'the committed bytes are the locked sha256');
 });
 
-test('history fixture: the generator is deterministic (content-keyed: only a stamp MISS re-runs it)', (t) => {
+test('history fixture: the generator is deterministic (content key, CHECK-ONLY)', (t) => {
 	const result = ensureHistoryFixture();
 	const key = `${result.computed.stamp.slice(0, 16)}…`;
-	t.diagnostic(
-		result.status === 'hit'
-			? `history fixture: HIT — stamp ${key} over spec+generator+wasm+pack; the generator was NOT run`
-			: `history fixture: MISS (${result.reason.join(', ')} changed) — the generator RAN and re-stamped ${key}`
-	);
+	t.diagnostic(`history fixture: HIT — stamp ${key} over spec+generator+wasm+pack; this row ran no generator and wrote no file`);
 
-	// BOTH PATHS, and the reason a hit is still a determinism proof: the stamp is
-	// a sha256 over the exact bytes of the spec, the generator, the core and the
-	// pack, so a recorded stamp that still matches says these ARE the inputs a real
-	// run produced this image from — same inputs, same bytes, by construction. The
-	// pin below says WHICH bytes, and nothing here can excuse it. ctest's
-	// `history-fixture` row (CMakeLists.txt:1218, --check) still drives the core and
-	// compares the committed image on every gate; this row is the node second
-	// opinion, and it no longer pays 13 s to say what the bytes already say.
+	// A hit is still a determinism proof: the stamp is a sha256 over the exact
+	// bytes of the spec, the generator, the core and the pack, so a matching
+	// stamp says these ARE the inputs a real run produced this image from — same
+	// inputs, same bytes, by construction. The pin below says WHICH bytes, and
+	// nothing here can excuse it. ctest's `history-fixture` row still drives the
+	// generator with --check on every gate; this row is the cheap node opinion.
+	assert.equal(result.status, 'hit', 'a gate may not repair a stale stamp');
+	assert.equal(result.ran, false, 'the node half does not run the generator');
+	assert.equal(result.restamped, false, 'and it writes nothing');
+	assert.equal(result.reason.length, 0, 'a hit names no moved input');
 	assert.equal(historySpec.image.bytes, readFileSync(HISTORY_IMAGE_PATH).length, 'the committed image is the spec size');
 	assert.equal(result.committedSha, result.pinSha, 'the committed bytes are the sha256 the spec pins');
+});
 
-	if (result.status === 'hit') {
-		assert.equal(result.ran, false, 'a stamp HIT does not run the generator');
-		assert.equal(result.restamped, false, 'and writes nothing');
-	} else {
-		// A MISS is the only path that spends the 13 s, and it still has to land on
-		// the committed bytes: a genuinely different image is a deliberate
-		// re-baseline, never something this row may quietly accept.
-		assert.equal(result.ran, true, 'a stamp MISS runs the generator');
-		assert.equal(result.producedSha, result.committedSha, 'and a second run is byte-identical to the committed image');
-		assert.equal(result.restamped, true, 'and re-stamps the spec, so the next run is a HIT');
-	}
+test('history fixture: a stamp MISS or an image-sha MISS refuses by name and writes nothing', () => {
+	const inputs = historyInputs();
+	const before = readFileSync(HISTORY_SPEC_PATH, 'utf8');
+
+	// The v0.36.0 shape: only the artefact's bytes moved. The old check ran the
+	// generator and re-stamped the spec inside the gate; now the check refuses
+	// and names the one command allowed to write.
+	const wasm = Buffer.from(inputs.wasmBytes);
+	wasm[wasm.length >> 1] ^= 0x01;
+	assert.throws(
+		() => checkHistoryFixture({ ...inputs, wasmBytes: wasm }),
+		(err) => {
+			assert.match(err.message, /stamp is a MISS/);
+			assert.match(err.message, /wasm/);
+			assert.ok(err.message.includes(STAMP_COMMAND), 'the refusal must name the stamping command');
+			return true;
+		}
+	);
+
+	// A moved image is a different refusal: the sha pin is checked before the
+	// stamp, and neither branch is allowed to touch the spec.
+	const image = Buffer.from(readFileSync(HISTORY_IMAGE_PATH));
+	image[0] ^= 0xff;
+	assert.throws(
+		() => checkHistoryFixture(inputs, image),
+		(err) => {
+			assert.match(err.message, /is not the sha256 the spec pins/);
+			assert.ok(err.message.includes(STAMP_COMMAND), 'the refusal must name the re-baselining command');
+			return true;
+		}
+	);
+	assert.equal(readFileSync(HISTORY_SPEC_PATH, 'utf8'), before, 'no check rewrote the fixture spec');
 });
 
 test('history fixture: the stamp is a CONTENT key — one byte of any input is a MISS', () => {

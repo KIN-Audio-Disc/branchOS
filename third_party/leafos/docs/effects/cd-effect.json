@@ -332,13 +332,6 @@
   "parity": {
     "native_vs_wasm": "byte-identical frames + counters on all 10 core scenes (same-code-same-inputs; renderer compiled into both targets)",
     "determinism": "two consecutive runs byte-identical (native runner twice; wasm config twice)",
-    "negative_control": "LK_CD_PERTURB=1 (Bruton input +1nm) changes BOTH CD frames and NO other scene; perturbed-native != wasm == normal-native",
-    "goldens": "no committed CD hashes (suspended-golden policy like the stub era); parity + determinism + negative control are the gate"
-  },
-  "open": [
-    "LOD3 frame-cache (predicate designed, not implemented: interacts with the always-redraw wash + mono tick row; needs skipped-frame stat pins)",
-    "pin.json republish (orchestrator step: dist/leafos-core.wasm rebuilt here; leafos-core.pin.json must be republished by publish-pin.mjs)",
-    "third_party/kin-engines content sync (done by hand in the worktree for verification; the orchestrator's pin publish makes it official)",
-    "fixed-function port (the op is the porting contract; admission needs a golden fixture proving byte-identical output per ADR consequence 5)"
-  ]
+    "negative_control": "LK_CD_PERTURB=1 (Bruton input +1nm) changes BOTH CD frames and NO other scene; perturbed-native != wasm == normal-native"
+  }
 }

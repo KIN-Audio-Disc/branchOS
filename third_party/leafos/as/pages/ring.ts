@@ -5,11 +5,11 @@
  * empty `target` as "stay on this page". `id` is the sector's NAME in the hit
  * record — it is not where the sector leads. `gestures` names what this sector
  * can do; the binding layer attaches behaviour to those names. This module
- * holds no table of its own: it only types the declaration and derives a
- * boundary. A row may also declare `on: {tap: "@name", ...}`; a bound gesture
+ * holds no SECTOR table of its own: it types the declaration, owns the shared
+ * label style and derives the geometry. A row may also declare `on: {tap: "@name", ...}`; a bound gesture
  * overrides its default behaviour, while an absent one keeps it.
  */
-import { Graphics, bamCosQ16, bamSinQ16 } from "../graphics";
+import { Graphics, CENTRE, LEFT, bamCosQ16, bamSinQ16, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
 import { Colour } from "../sketch.generated";
 import { Angle, I32, Slot, deg } from "../types";
@@ -70,6 +70,9 @@ export class RingStyle {
     outerRadius: I32 = 116;
     labelRadius: I32 = 116;
     labelSize: I32 = 48;
+    labelWeight: I32 = 8;
+    labelFace: Colour = { r: 255, g: 255, b: 255, a: 255 };
+    labelBand: Colour = { r: 0, g: 0, b: 255, a: 255 };
     weight: I32 = 20;
     inkSlot: Slot = TOKEN_TEXT;
 }
@@ -99,6 +102,17 @@ export function hasGesture(sector: RingSector, gesture: string): bool {
 
 const HIT_SECTOR: i32 = 1; /* LK_NAV_HIT_SECTOR */
 const HIT_SECTOR_HOLD: i32 = 4; /* LK_NAV_HIT_SECTOR_HOLD */
+const LEFTWARD_FROM: Angle = deg(90);
+const LEFTWARD_TO: Angle = deg(270);
+const HALF_TURN: Angle = deg(180);
+
+/** RADIAL_OS.md §9: a tangent reading leftwards is flipped by half a turn.
+ * The predicate is on the angle, never on a rounded cosine. */
+function labelDirection(degrees: u16): Angle {
+  const tangent: Angle = deg(<i32>degrees);
+  return tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO
+    ? tangent + HALF_TURN : tangent;
+}
 
 /* The binding surface a page implements. Names are the page's own: a page
  * can route a tap to a function, a hold to another, and motion to a state
@@ -114,9 +128,6 @@ export class RingActions {
 /* One reusable component per page: it owns no geometry, only dispatch. The
  * generator reads RING; this component reads the same rows at runtime. */
 export class RingComponent {
-    private labelWeight: I32 = 8;
-    private labelInk: Colour = { r: 255, g: 255, b: 255, a: 255 };
-    private labelBand: Colour = { r: 0, g: 0, b: 255, a: 255 };
     private labels: Uint8Array[] = [];
     sectors: RingSector[];
     actions: RingActions;
@@ -176,37 +187,35 @@ export class RingComponent {
             const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
             g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
         }
-        /* One scope PER label: translate to the ring-edge anchor, rotate by
-         * the sector's clock direction, draw at the local origin, pop. The
-         * anchor's unit vector comes from the engine's committed sine table,
-         * not Math.cos/sin; the run's own angle is the quarter turn that
-         * cancels that rotation, so the composed angle the v8 executor reads
-         * is still the sector's clock angle. Vertical centring stays
-         * caller-side: the wire aligns horizontally only. */
+        /* One closed segment per label: a segment inherits no state, so the
+         * transform, band and run must commit together. CENTRE does the
+         * sequence-width/2 move in the wire; the tangent and flip are the
+         * RADIAL_OS.md §9 orientation. */
+        g.textAlign(CENTRE);
         for (let i = 0; i < sectors.length; i++) {
-            const sectorAngle: Angle = deg(<i32>sectors[i].degrees - 90);
-            const ux: I32 = bamCosQ16(sectorAngle);
-            const uy: I32 = bamSinQ16(sectorAngle);
-            /* ux/uy are Q16; one shift yields WHOLE pixels, then the anchor
-             * is widened once to the Q16 translation the v8 matrix carries. */
+            g.flush();
+            const radial: Angle = deg(<i32>sectors[i].degrees - 90);
+            const ux: I32 = bamCosQ16(radial);
+            const uy: I32 = bamSinQ16(radial);
             const anchorX: I32 = (style.centerX + ((ux * style.labelRadius) >> 16)) << 16;
             const anchorY: I32 = (style.centerY + ((uy * style.labelRadius) >> 16)) << 16;
             g.push();
             g.translate(anchorX, anchorY);
-            g.rotate(sectorAngle);
-            g.textStroke(this.labelBand);
-            g.textStrokeWeight(this.labelWeight);
+            g.rotate(labelDirection(sectors[i].degrees));
+            g.textStroke(style.labelBand);
+            g.textStrokeWeight(style.labelWeight);
             g.text(
                 this.labels[i],
                 0,
-                -style.labelSize / 2,
+                textCentreBaseline(style.labelSize),
                 style.labelSize,
                 this.labels[i].length,
-                deg(90),
-                this.labelInk,
+                0,
+                style.labelFace,
             );
             g.pop();
         }
+        g.textAlign(LEFT);
     }
 }
 

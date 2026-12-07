@@ -216,16 +216,21 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
-          # BOTH artefacts and ALL THREE manifests are ONE commit, and the tag
-          # names it, so the tag never has to move onto a later pin commit. A
-          # release over unchanged bytes still commits, because the manifests
-          # name the new tag.
-          # FIVE files: the two artefacts, the core pin, the guest pin (its own
-          # artefact's manifest) and the host pin derived from the core pin. A
-          # commit carrying only part of the set would tag a tree a consumer
+          # BOTH artefacts, ALL THREE manifests and the stamped history fixture
+          # are ONE commit, and the tag names it, so the tag never has to move
+          # onto a later pin commit. A release over unchanged bytes still commits,
+          # because the manifests name the new tag.
+          # SIX files: the two artefacts, the core pin, the guest pin (its own
+          # artefact's manifest), the host pin derived from the core pin and
+          # tests/fixtures/history.synthetic.json, whose content stamp names the
+          # core bytes. A stale stamp is what made a POST-release gate dirty a
+          # tracked file after v0.36.0; the owner stamps with
+          # `node scripts/stamp-history-fixture.mjs --write`, never with a gate.
+          # A commit carrying only part of the set would tag a tree a consumer
           # cannot verify, and the tag is immutable.
           git add dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json \
-                  dist/leafos-creative.wasm dist/leafos-creative.pin.json
+                  dist/leafos-creative.wasm dist/leafos-creative.pin.json \
+                  tests/fixtures/history.synthetic.json
           if git diff --cached --quiet; then
             echo "::notice::nothing to commit; the tag will name the current commit"
           else
@@ -271,8 +276,10 @@ jobs:
         run: ./scripts/gate.sh
 
       # THE DISTRIBUTION STEP. The assets ARE the release: the two artefacts
-      # consumers vendor and the two manifests that hash them. 
-      # The attestation is what lets them check without trusting this repository's
+      # consumers vendor, the three manifests that hash them and the history
+      # fixture spec whose stamp names the core bytes — SIX assets, the same
+      # six paths scripts/release.mjs prints. The attestation is what lets them
+      # check without trusting this repository's
       # wording: `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
       - name: Publish the release assets (both artefacts and their pins)
         id: asset
@@ -284,8 +291,8 @@ jobs:
           core=$(sha256sum dist/leafos-core.wasm | cut -d' ' -f1)
           guest=$(sha256sum dist/leafos-creative.wasm | cut -d' ' -f1)
           gh release create "$RELEASE_TAG" \
-            dist/leafos-core.wasm dist/leafos-core.pin.json \
-            dist/leafos-creative.wasm dist/leafos-creative.pin.json \
+            dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json \
+            dist/leafos-creative.wasm dist/leafos-creative.pin.json tests/fixtures/history.synthetic.json \
             --repo two1zero3/leafos \
             --target "$RELEASE_COMMIT" \
             --title "$RELEASE_TAG" \

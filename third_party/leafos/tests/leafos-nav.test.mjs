@@ -21,6 +21,13 @@ const kin = process.env.LEAFOS_KIN_ENGINES_DIR ||
     ? sibling : join(root, 'third_party', 'kin-engines'));
 const kinEnv = { ...process.env, LEAFOS_KIN_ENGINES_DIR: kin };
 
+/* ONE build and ONE shipped-entry compile for this file. Both are lazy paths:
+ * each test instantiates a FRESH core and guest from the same bytes. */
+let corePath;
+const builtCore = () => (corePath ??= buildCore());
+let entryWasm;
+const shippedEntry = () => (entryWasm ??= compileSketch(join(root, 'as', 'entry.ts'), 'nav-guest'));
+
 test('the AS page declarations are the registry authority', () => {
   const source = execFileSync('node',
     [join(root, 'tools', 'gen-nav-registry.mjs'), '--check'],
@@ -215,8 +222,8 @@ test('the parser reads page identity and spoke geometry from AS declarations', (
 });
 
 test('the AS guest resolves targets, calls screenReq once per nav_seq and never twice', async () => {
-  const guest = compileSketch(join(root, 'as', 'entry.ts'), 'nav-guest');
-  const core = await createCore(buildCore());
+  const guest = shippedEntry();
+  const core = await createCore(builtCore());
   const sketch = await instantiateSketch(
     new WebAssembly.Module(readFileSync(guest)), core);
   const x = sketch.exports;
@@ -259,8 +266,8 @@ test('the AS guest resolves targets, calls screenReq once per nav_seq and never 
 });
 
 test('the ROUTER owns a depth-8 AS nav stack with named push/pop refusals', async () => {
-  const guest = compileSketch(join(root, 'as', 'entry.ts'), 'nav-stack');
-  const core = await createCore(buildCore());
+  const guest = shippedEntry();
+  const core = await createCore(builtCore());
   const sketch = await instantiateSketch(
     new WebAssembly.Module(readFileSync(guest)), core);
   const x = sketch.exports;
@@ -284,8 +291,8 @@ test('the ROUTER owns a depth-8 AS nav stack with named push/pop refusals', asyn
 });
 
 test('AS classifies the zone from state_core radius, never C nav_zone', async () => {
-  const guest = compileSketch(join(root, 'as', 'entry.ts'), 'nav-radius-zone');
-  const core = await createCore(buildCore());
+  const guest = shippedEntry();
+  const core = await createCore(builtCore());
   const sketch = await instantiateSketch(
     new WebAssembly.Module(readFileSync(guest)), core);
   const x = sketch.exports;

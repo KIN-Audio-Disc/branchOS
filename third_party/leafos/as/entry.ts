@@ -9,17 +9,17 @@
  * no second model.
  */
 import * as sk from "./sketch.generated";
+import { ABI } from "./abi.generated";
 import { Graphics } from "./graphics";
 import { World } from "./world";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
-/* THE HANDSHAKE (tools/sketch-api.json "abi"): the high half is the version,
- * the low half the door count, and lk_wasm_abi() answers the same number. A
- * host compares the two before it binds, so a guest built against another door
- * surface or lk_core layout is refused instead of drawing into a core that
- * lacks a verb. Version 8: the v8 transform door pair moved the count to 79; the pinned core layout moved to 4304 B. */
-const ABI: i32 = 524367;
+/* THE HANDSHAKE: the high half is the wire version, the low half the door
+ * count. as/abi.generated.ts is the ONE home for the number; a host compares
+ * this answer with lk_wasm_abi() before it binds, so a guest built against
+ * another door surface or lk_core layout is refused instead of drawing into
+ * a core that lacks a verb. */
 
 const INPUT_CAP: i32 = 65536;
 /* The frame door's guest copy. The door carries every CLOSED segment, so the
@@ -43,7 +43,7 @@ let stateLen: I32 = 0;
 let frameLen: I32 = 0;
 
 /* The handshake answer. The guest's one symbol; the C side's one is
- * lk_wasm_abi(), and both read the number from the ONE table. */
+ * lk_wasm_abi(), and both read the number from the ONE generated view. */
 export function abi(): i32 { return ABI; }
 
 export function input_ptr(): I32 { return <i32>inputBytes.dataStart; }

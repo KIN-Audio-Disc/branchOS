@@ -30,11 +30,11 @@ by the retired `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 module and its four node-side rows were removed earlier. The release-only
 determinism gate (`tests/release/leafos-wasm.test.mjs`) replays ONE committed op
 segment through the PUBLISHED module — twice on one core and once on a fresh one
-— and a deliberately perturbed segment whose frame must differ. It compares the
-module against ITSELF, not against native: there is no native half to compare
-any more, because `lk_draw` paints nothing since the C pages retired (`src/draw.c`
-keeps only the quantise, and `frame_proof.c` is gone). That file's header states
-the measurement.
+— and a deliberately perturbed segment whose frame must differ. It compares that
+op segment against ITSELF. Native-vs-wasm parity is not retired in general:
+that file's header names the live `text-raster-determinism` and
+`text-run-parity` rows. Only the retired radial/C-page frames have no native
+half now (`src/draw.c` keeps the quantise, and `frame_proof.c` is gone).
 
 The MSDF drop shadow's gates (`docs/GLYPH_RUN.md` §5) are the same shape: one
 CTest row per claim — `text-shadow-offset`, `text-shadow-spread`,

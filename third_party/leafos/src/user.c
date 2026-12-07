@@ -349,6 +349,21 @@ static void user_advance(lk_core *c, lk_user_state_t *u, uint32_t release_id,
   u->session_anchor = u->time_known != 0u ? 1u : 0u;
 }
 
+/* Clear the session in progress. The last TICK is not a field to zero: only a
+ * load re-anchors it, at its own call site; a load also replaces the cleared
+ * last SECOND with a real reading there. */
+static void user_session_clear(lk_user_state_t *u) {
+  u->session_open = 0u;
+  u->session_timed = 0u;
+  u->session_start_s = 0u;
+  u->session_start_tick = 0u;
+  u->session_last_s = 0u;
+  u->session_anchor = 0u;
+  u->session_first.release_id = 0u;
+  u->session_first.track_no = 0u;
+  u->session_last = u->session_first;
+}
+
 /* Close the session into the history ring. `end_s` is the caller's answer to
  * "when did this end", because the two observers answer differently: the tick
  * path passes the derived NOW (exact to a second at the fixed rate), the
@@ -374,15 +389,7 @@ static void user_close(lk_user_state_t *u, uint32_t end_s) {
   u->hist_next = (uint16_t)((u->hist_next + 1u) % (uint16_t)LK_USER_HISTORY_MAX);
   if (u->hist_count < (uint16_t)LK_USER_HISTORY_MAX)
     u->hist_count = (uint16_t)(u->hist_count + 1u);
-  u->session_open = 0u;
-  u->session_timed = 0u;
-  u->session_start_s = 0u;
-  u->session_start_tick = 0u;
-  u->session_last_s = 0u;
-  u->session_anchor = 0u;
-  u->session_first.release_id = 0u;
-  u->session_first.track_no = 0u;
-  u->session_last = u->session_first;
+  user_session_clear(u);
 }
 
 int32_t lk_playback_advance(lk_core *c, uint32_t release_id, uint16_t track_no) {
@@ -612,6 +619,18 @@ static const lk_user_playlist_t *pl_atc(const lk_core *c, int32_t idx) {
   return &u->pl[idx];
 }
 
+/* The one live-slot gate, shared by every playlist verb. An unaddressable slot
+ * is RANGE before liveness is even asked; an addressable dead slot is EMPTY;
+ * only LK_USER_OK lets a verb reach its own checks and writes. Taking a const
+ * pointer keeps both accessors' types intact. */
+static int32_t pl_live(const lk_user_playlist_t *p) {
+  if (p == 0)
+    return LK_USER_ERR_RANGE;
+  if (p->live == 0u)
+    return LK_USER_ERR_EMPTY;
+  return LK_USER_OK;
+}
+
 int32_t lk_playlist_create(lk_core *c, const char *name, uint32_t len) {
   lk_user_state_t *u;
   uint8_t want[LK_USER_NAME_BYTES];
@@ -654,13 +673,13 @@ int32_t lk_playlist_create(lk_core *c, const char *name, uint32_t len) {
 
 int32_t lk_playlist_delete(lk_core *c, int32_t idx) {
   lk_user_playlist_t *p;
+  int32_t rc;
   if (c == 0)
     return LK_USER_ERR_ARG;
   p = pl_at(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   uz((uint8_t *)(void *)p, sizeof(*p));
   return LK_USER_OK;
 }
@@ -668,13 +687,13 @@ int32_t lk_playlist_delete(lk_core *c, int32_t idx) {
 int32_t lk_playlist_append(lk_core *c, int32_t idx, uint32_t release_id,
                            uint16_t track_no) {
   lk_user_playlist_t *p;
+  int32_t rc;
   if (c == 0)
     return LK_USER_ERR_ARG;
   p = pl_at(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   /* A FULL PLAYLIST REFUSES THE APPEND: 64 entries is the queue's own capacity
    * and nothing is truncated, dropped or silently replaced. */
   if (p->count >= (uint16_t)LK_USER_PLAYLIST_MAX)
@@ -688,13 +707,13 @@ int32_t lk_playlist_append(lk_core *c, int32_t idx, uint32_t release_id,
 int32_t lk_playlist_remove(lk_core *c, int32_t idx, uint16_t pos) {
   lk_user_playlist_t *p;
   uint16_t i;
+  int32_t rc;
   if (c == 0)
     return LK_USER_ERR_ARG;
   p = pl_at(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   if (pos >= p->count)
     return LK_USER_ERR_RANGE;
   for (i = pos; i + 1u < p->count; i++)
@@ -709,13 +728,13 @@ int32_t lk_playlist_move(lk_core *c, int32_t idx, uint16_t from, uint16_t to) {
   lk_user_playlist_t *p;
   lk_user_entry_t e;
   uint16_t i;
+  int32_t rc;
   if (c == 0)
     return LK_USER_ERR_ARG;
   p = pl_at(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   if (from >= p->count || to >= p->count)
     return LK_USER_ERR_RANGE;
   if (from == to)
@@ -749,23 +768,22 @@ int32_t lk_playlist_count(const lk_core *c) {
 
 int32_t lk_playlist_len(const lk_core *c, int32_t idx) {
   const lk_user_playlist_t *p = pl_atc(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  int32_t rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   return (int32_t)p->count;
 }
 
 int32_t lk_playlist_info(const lk_core *c, int32_t idx,
                          lk_user_playlist_info_t *out) {
   const lk_user_playlist_t *p;
+  int32_t rc;
   if (c == 0 || out == 0)
     return LK_USER_ERR_ARG;
   p = pl_atc(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   copy_bytes((uint8_t *)(void *)out->name, p->name, LK_USER_NAME_BYTES);
   out->count = p->count;
   out->live = p->live;
@@ -776,13 +794,13 @@ int32_t lk_playlist_info(const lk_core *c, int32_t idx,
 int32_t lk_playlist_entry(const lk_core *c, int32_t idx, uint16_t pos,
                           lk_user_entry_t *out) {
   const lk_user_playlist_t *p;
+  int32_t rc;
   if (c == 0 || out == 0)
     return LK_USER_ERR_ARG;
   p = pl_atc(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   if (pos >= p->count)
     return LK_USER_ERR_RANGE;
   out->release_id = p->e[pos].release_id;
@@ -799,13 +817,13 @@ int32_t lk_playlist_load(const lk_core *c, int32_t idx,
   uint8_t mode;
   int shuf;
   uint16_t i;
+  int32_t rc;
   if (c == 0 || q == 0)
     return LK_USER_ERR_ARG;
   p = pl_atc(c, idx);
-  if (p == 0)
-    return LK_USER_ERR_RANGE;
-  if (p->live == 0u)
-    return LK_USER_ERR_EMPTY;
+  rc = pl_live(p);
+  if (rc != LK_USER_OK)
+    return rc;
   if (p->count == 0u)
     return LK_USER_ERR_EMPTY;
   /* A load is not a settings reset (weaver.h): repeat, shuffle and seed are the
@@ -1033,18 +1051,11 @@ int32_t lk_user_load(lk_core *c, const uint8_t *in, uint32_t len) {
   u->hist_next = g_stage.hist_next;
   /* The session in progress is DROPPED, not closed: the image carries no
    * session in progress, and stamping one from a resume would invent an end. */
-  u->session_open = 0u;
-  u->session_timed = 0u;
-  u->session_start_s = 0u;
-  u->session_start_tick = 0u;
-  u->session_anchor = 0u;
+  user_session_clear(u);
   u->session_last_tick = c->tick;
   /* The clock is the host's and this moment's: if it is already known, anchor
    * the (now closed) session's clock to it so the NEXT advance measures its gap
    * from a real reading rather than from zero. */
   u->session_last_s = u->time_known != 0u ? user_now_s(c, u) : 0u;
-  u->session_first.release_id = 0u;
-  u->session_first.track_no = 0u;
-  u->session_last = u->session_first;
   return LK_USER_OK;
 }

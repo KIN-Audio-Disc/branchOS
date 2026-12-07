@@ -10,51 +10,22 @@
  * beside the style so the mirror and the executor cannot disagree. Integer
  * only, no heap after module init. */
 import * as sk from "./sketch.generated";
+import {
+  bamSinQ16, bamCosQ16, Q16_ONE, MATRIX_WORDS, MATRIX_THIRD_ROW,
+  MATRIX_IDX_A, MATRIX_IDX_B, MATRIX_IDX_C,
+  MATRIX_IDX_D, MATRIX_IDX_E, MATRIX_IDX_F
+} from "./pins.generated";
 import { I32, Angle, BAM16, Colour565, FontId, EmPx, Slot } from "./types";
 
 export type Colour = sk.Colour;
+export { bamSinQ16, bamCosQ16 } from "./pins.generated";
 
 const WHITE: Colour = new sk.Colour();
 WHITE.r = 255; WHITE.g = 255; WHITE.b = 255; WHITE.a = 255;
 
-/* The engine's committed 256-entry sine table (gyrfalcon/src/bam.c), in Q1.15.
- * The two helpers below x2 it into the Q16 domain of lk_bam_sincos. This is
- * DATA, not a second trigonometry: tests/leafos-bam-table.test.mjs compares all
- * 256 words with the pinned C table, so a pin move that changes a value reddens
- * here instead of silently rotating a label by another angle. */
-const BAM_SIN_Q15: StaticArray<i32> = [
-  0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179,
-  7962, 8739, 9512, 10278, 11039, 11793, 12539, 13279, 14010, 14732,
-  15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159, 20787, 21403,
-  22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790,
-  27245, 27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571,
-  30852, 31113, 31356, 31580, 31785, 31971, 32137, 32285, 32412, 32521,
-  32609, 32678, 32728, 32757, 32767, 32757, 32728, 32678, 32609, 32521,
-  32412, 32285, 32137, 31971, 31785, 31580, 31356, 31113, 30852, 30571,
-  30273, 29956, 29621, 29268, 28898, 28510, 28105, 27683, 27245, 26790,
-  26319, 25832, 25329, 24811, 24279, 23731, 23170, 22594, 22005, 21403,
-  20787, 20159, 19519, 18868, 18204, 17530, 16846, 16151, 15446, 14732,
-  14010, 13279, 12539, 11793, 11039, 10278, 9512, 8739, 7962, 7179,
-  6393, 5602, 4808, 4011, 3212, 2410, 1608, 804, 0, -804,
-  -1608, -2410, -3212, -4011, -4808, -5602, -6393, -7179, -7962, -8739,
-  -9512, -10278, -11039, -11793, -12539, -13279, -14010, -14732, -15446, -16151,
-  -16846, -17530, -18204, -18868, -19519, -20159, -20787, -21403, -22005, -22594,
-  -23170, -23731, -24279, -24811, -25329, -25832, -26319, -26790, -27245, -27683,
-  -28105, -28510, -28898, -29268, -29621, -29956, -30273, -30571, -30852, -31113,
-  -31356, -31580, -31785, -31971, -32137, -32285, -32412, -32521, -32609, -32678,
-  -32728, -32757, -32767, -32757, -32728, -32678, -32609, -32521, -32412, -32285,
-  -32137, -31971, -31785, -31580, -31356, -31113, -30852, -30571, -30273, -29956,
-  -29621, -29268, -28898, -28510, -28105, -27683, -27245, -26790, -26319, -25832,
-  -25329, -24811, -24279, -23731, -23170, -22594, -22005, -21403, -20787, -20159,
-  -19519, -18868, -18204, -17530, -16846, -16151, -15446, -14732, -14010, -13279,
-  -12539, -11793, -11039, -10278, -9512, -8739, -7962, -7179, -6393, -5602,
-  -4808, -4011, -3212, -2410, -1608, -804,
-];
-
-/** The shared BAM16 sine/cos convention: index (angle >> 8) & 255, cos one
- * quarter-turn on, both widened from Q1.15 to Q16. Integer only, no allocation. */
-export function bamSinQ16(angle: BAM16): i32 { return BAM_SIN_Q15[(angle >> 8) & 0xff] * 2; }
-export function bamCosQ16(angle: BAM16): i32 { return BAM_SIN_Q15[((angle >> 8) + 64) & 0xff] * 2; }
+/* The BAM table and the matrix word layout are generated from the pinned
+ * kin-engines tree (as/pins.generated.ts), so rotate() cannot keep a second
+ * copy of a sine word or of the 36-byte wire layout. */
 
 /* textP5's RGB565 word reaches the C door, which writes it to style.fill for
  * the face. Each channel is widened BEFORE masking/shifting: AssemblyScript's
@@ -98,6 +69,15 @@ export const CENTER = sk.CENTER;
 export const LEFT = sk.LEFT;
 export const CENTRE = sk.CENTRE;
 export const RIGHT = sk.RIGHT;
+
+/** Baseline offset that centres a run on a caller-supplied y.
+ * RADIAL_OS.md §9 pins the cap band at `92/256 em`; the wire centres
+ * horizontally only, so every vertical centring uses THAT one rule instead of
+ * a local `-size/2` or a re-derived face metric. */
+@inline
+export function textCentreBaseline(em: I32): I32 {
+  return em * 92 / 256;
+}
 export const RGB = sk.RGB;
 export const HSB = sk.HSB;
 export const HSL = sk.HSL;
@@ -125,9 +105,7 @@ const MASK_KNOWN: i32 = 7;
 const BLEND_MAX: i32 = 16;
 const STYLE_DEPTH: i32 = 8;
 const STYLE_SLOTS: i32 = 18;
-const MATRIX_SLOTS: i32 = 9;
-const SCOPE_SLOTS: i32 = STYLE_SLOTS + MATRIX_SLOTS;
-const Q16_ONE: i32 = 65536;
+const SCOPE_SLOTS: i32 = STYLE_SLOTS + MATRIX_WORDS;
 /* Coefficients outside +/- 2^30 are refused before composition: two i32 Q16
  * words multiplied and added stay inside i64 there, so no silent wrap can
  * turn a transform into a different picture. */
@@ -140,6 +118,23 @@ export class StyleRecord {
   text_r: i32 = 0; text_g: i32 = 0; text_b: i32 = 0; text_a: i32 = 255;
   stroke_weight: i32 = 0; text_stroke_weight: i32 = 0;
   cap: i32 = CAP_BUTT; join: i32 = JOIN_MITER; blend: i32 = BLEND_SRC_OVER;
+
+  /** Copy every ink field into a preallocated record; no array or allocation. */
+  snapshotInto(dst: StyleRecord): void {
+    dst.mask = this.mask;
+    dst.fill_r = this.fill_r; dst.fill_g = this.fill_g;
+    dst.fill_b = this.fill_b; dst.fill_a = this.fill_a;
+    dst.stroke_r = this.stroke_r; dst.stroke_g = this.stroke_g;
+    dst.stroke_b = this.stroke_b; dst.stroke_a = this.stroke_a;
+    dst.text_r = this.text_r; dst.text_g = this.text_g;
+    dst.text_b = this.text_b; dst.text_a = this.text_a;
+    dst.stroke_weight = this.stroke_weight;
+    dst.text_stroke_weight = this.text_stroke_weight;
+    dst.cap = this.cap; dst.join = this.join; dst.blend = this.blend;
+  }
+
+  /** The inverse walk: a whole-record restore, never a half-restored ink. */
+  restoreFrom(src: StyleRecord): void { src.snapshotInto(this); }
 }
 
 /** The one p5-shaped drawing surface. Every ink method mutates the single
@@ -148,12 +143,16 @@ export class StyleRecord {
 export class Graphics {
   private readonly scratch: Colour = new sk.Colour();
   readonly style: StyleRecord = new StyleRecord();
+  /* One record reused by scope save/restore and by textLetters. restore()
+   * refills it from the scope stack first, so a letter's snapshot cannot
+   * replace the style a later pop must restore. */
+  private readonly scratchStyle: StyleRecord = new StyleRecord();
   private readonly stack: StaticArray<i32> =
     new StaticArray<i32>(STYLE_DEPTH * SCOPE_SLOTS);
-  /* The 36-byte row-major matrix, allocated once. Its nine Q16 words are
-   * [a, b, tx, c, d, ty, 0, 0, ONE]; the executor's decoder maps them to the
-   * engine's (a,c,e,b,d,f) xform. No draw allocates or copies a matrix. */
-  private readonly matrix: StaticArray<i32> = new StaticArray<i32>(MATRIX_SLOTS);
+  /* The row-major matrix, allocated once. Its word count, indices and
+   * constant row are the generated view of the pinned xform layout; no draw
+   * allocates or copies a matrix. */
+  private readonly matrix: StaticArray<i32> = new StaticArray<i32>(MATRIX_WORDS);
   private depth: i32 = 0;
   private textAlignMode: i32 = 0;
 
@@ -161,9 +160,10 @@ export class Graphics {
 
   private identityMatrix(): void {
     const m = this.matrix;
-    m[0] = Q16_ONE; m[1] = 0; m[2] = 0;
-    m[3] = 0; m[4] = Q16_ONE; m[5] = 0;
-    m[6] = 0; m[7] = 0; m[8] = Q16_ONE;
+    m[MATRIX_IDX_A] = Q16_ONE; m[MATRIX_IDX_B] = 0; m[MATRIX_IDX_E] = 0;
+    m[MATRIX_IDX_C] = 0; m[MATRIX_IDX_D] = Q16_ONE; m[MATRIX_IDX_F] = 0;
+    const thirdAt: i32 = MATRIX_WORDS - MATRIX_THIRD_ROW.length;
+    for (let i = 0; i < MATRIX_THIRD_ROW.length; i++) m[thirdAt + i] = MATRIX_THIRD_ROW[i];
   }
 
   /* Post-multiply the current matrix by one operation: points are row
@@ -200,7 +200,8 @@ export class Graphics {
   }
 
   private save(): void {
-    const s = this.style;
+    this.style.snapshotInto(this.scratchStyle);
+    const s = this.scratchStyle;
     const at = this.depth * SCOPE_SLOTS;
     this.stack[at] = s.mask;
     this.stack[at + 1] = s.fill_r; this.stack[at + 2] = s.fill_g;
@@ -214,12 +215,14 @@ export class Graphics {
     this.stack[at + 15] = s.cap; this.stack[at + 16] = s.join;
     this.stack[at + 17] = s.blend;
     const m = this.matrix;
-    for (let i = 0; i < MATRIX_SLOTS; i++) this.stack[at + STYLE_SLOTS + i] = m[i];
+    for (let i = 0; i < MATRIX_WORDS; i++) this.stack[at + STYLE_SLOTS + i] = m[i];
   }
 
   private restore(): void {
-    const s = this.style;
     const at = this.depth * SCOPE_SLOTS;
+    const s = this.scratchStyle;
+    /* Refill the scratch from this scope BEFORE restoring: textLetters uses
+     * the same preallocated record between push and pop. */
     s.mask = this.stack[at];
     s.fill_r = this.stack[at + 1]; s.fill_g = this.stack[at + 2];
     s.fill_b = this.stack[at + 3]; s.fill_a = this.stack[at + 4];
@@ -231,8 +234,9 @@ export class Graphics {
     s.text_stroke_weight = this.stack[at + 14];
     s.cap = this.stack[at + 15]; s.join = this.stack[at + 16];
     s.blend = this.stack[at + 17];
+    this.style.restoreFrom(s);
     const m = this.matrix;
-    for (let i = 0; i < MATRIX_SLOTS; i++) m[i] = this.stack[at + STYLE_SLOTS + i];
+    for (let i = 0; i < MATRIX_WORDS; i++) m[i] = this.stack[at + STYLE_SLOTS + i];
   }
 
   /** Resolve RGBA through the C colour door into the reused scratch Colour. */
@@ -375,13 +379,14 @@ export class Graphics {
         y_q16 < -Q16_LIMIT || y_q16 > Q16_LIMIT) return -1;
     return this.compose(Q16_ONE, 0, x_q16, 0, Q16_ONE, y_q16);
   }
-  /** Rotate about the current origin by BAM16; Q16 trig comes from the pin's
-   * 256-entry table (bamSinQ16/bamCosQ16), so the recovered matrix angle is
-   * the same 256-step value the engine reads back from its own table. */
+  /** Rotate about the current origin by BAM16, CLOCKWISE in screen coordinates
+   * (the same convention as bamCos/bamSin, ring clock angles and Sepia's glyph
+   * rotation). Q16 trig comes from the pin's 256-entry table, so the engine's
+   * recovered matrix angle is the same 256-step value the caller asked for. */
   rotate(angle_bam16: BAM16): I32 {
     const s = bamSinQ16(angle_bam16);
     const c = bamCosQ16(angle_bam16);
-    return this.compose(c, s, 0, -s, c, 0);
+    return this.compose(c, -s, 0, s, c, 0);
   }
   /** Uniform scale, Q8 input (256 = 1:1). A non-positive factor is a mirror
    * or a collapse; the v8 text path names those refusals, so we refuse here.
@@ -400,9 +405,14 @@ export class Graphics {
    * left a transform active cannot leak it into the next frame's core state. */
   transformIsIdentity(): bool {
     const m = this.matrix;
-    return m[0] == Q16_ONE && m[1] == 0 && m[2] == 0 &&
-           m[3] == 0 && m[4] == Q16_ONE && m[5] == 0 &&
-           m[6] == 0 && m[7] == 0 && m[8] == Q16_ONE;
+    const thirdAt: i32 = MATRIX_WORDS - MATRIX_THIRD_ROW.length;
+    if (m[MATRIX_IDX_A] != Q16_ONE || m[MATRIX_IDX_B] != 0 || m[MATRIX_IDX_E] != 0 ||
+        m[MATRIX_IDX_C] != 0 || m[MATRIX_IDX_D] != Q16_ONE || m[MATRIX_IDX_F] != 0)
+      return false;
+    for (let i = 0; i < MATRIX_THIRD_ROW.length; i++) {
+      if (m[thirdAt + i] != MATRIX_THIRD_ROW[i]) return false;
+    }
+    return true;
   }
   /** Read one scratch word for a host probe; no copy and no allocation. */
   matrixWord(index: i32): i32 { return this.matrix[index]; }
@@ -521,9 +531,7 @@ export class Graphics {
    */
   textLetters(utf8: Uint8Array, x: I32, y: I32, styles: StaticArray<i32>): void {
     const s = this.style;
-    const oldMask = s.mask, oldBandWeight = s.text_stroke_weight;
-    const oldFr = s.fill_r, oldFg = s.fill_g, oldFb = s.fill_b, oldFa = s.fill_a;
-    const oldTr = s.text_r, oldTg = s.text_g, oldTb = s.text_b, oldTa = s.text_a;
+    s.snapshotInto(this.scratchStyle);
     const letters: i32 = styles.length / 6;
     let from: i32 = 0;
 
@@ -549,9 +557,7 @@ export class Graphics {
       s.mask = (s.mask | MASK_FILL) & ~MASK_TEXT_STROKE;
       if (bandWeight > 0) s.mask = s.mask | MASK_TEXT_STROKE;
       if (this.apply() != 0) {
-        s.mask = oldMask; s.text_stroke_weight = oldBandWeight;
-        s.fill_r = oldFr; s.fill_g = oldFg; s.fill_b = oldFb; s.fill_a = oldFa;
-        s.text_r = oldTr; s.text_g = oldTg; s.text_b = oldTb; s.text_a = oldTa;
+        s.restoreFrom(this.scratchStyle);
         from += width;
         continue;
       }
@@ -565,9 +571,7 @@ export class Graphics {
       from += width;
     }
 
-    s.mask = oldMask; s.text_stroke_weight = oldBandWeight;
-    s.fill_r = oldFr; s.fill_g = oldFg; s.fill_b = oldFb; s.fill_a = oldFa;
-    s.text_r = oldTr; s.text_g = oldTg; s.text_b = oldTb; s.text_a = oldTa;
+    s.restoreFrom(this.scratchStyle);
     this.apply();
   }
   /** Draw glyphs with a pre-packed RGB565 face word, bypassing the façade. */

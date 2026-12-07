@@ -32,10 +32,14 @@
 //                                23-door import set, FIXED linear memory),
 //                                pinned by dist/leafos-creative.pin.json
 //
-// Five files, ONE commit, ONE tag. A commit carrying only part of that set is
-// refused, because a tag whose tree holds a core pin and no guest — or a guest
-// artefact with no pin to check it against — is a release a consumer cannot
-// verify, and the tag is immutable so there is no second chance to fix it.
+// Six files, ONE commit, ONE tag. The sixth is tests/fixtures/history.synthetic.json:
+// its content stamp names the core's bytes, so a core rebuild with a stale stamp
+// is what made a POST-release gate dirty the fixture after v0.36.0. It belongs in
+// the release set, staged with the byte it describes. Only
+// `node scripts/stamp-history-fixture.mjs --write` may write that stamp; no gate
+// does. A commit carrying only part of the set is refused, because a tag whose
+// tree holds a core pin and no guest — or a guest with no pin, or a stamp naming
+// another core — is a release nobody can verify, and the tag cannot be moved.
 //
 // ── WHY THE ORDER IS THE ARGUMENT ────────────────────────────────────────
 // A release is a few commands in an order where the order IS the correctness
@@ -45,7 +49,8 @@
 //   1. node scripts/build-leafos-wasm.mjs          the core's new bytes in dist/
 //      node scripts/build-creative-guest.mjs       the guest's new bytes in dist/
 //   2. node scripts/publish-pin.mjs --tag vX.Y.Z    ALL THREE manifests for THOSE bytes
-//   3. git commit                                    the artefacts AND the pins, together
+//   3. git commit                                    the artefacts, ALL THREE pins and
+//                                                   the stamped history fixture, together
 //   4. git tag -a vX.Y.Z                             on that commit
 //
 // The pin states (tag, wasmSha256, wasmBytes). It used to also state
@@ -91,6 +96,7 @@ const WASM_REL = 'dist/leafos-core.wasm';
 const PIN_REL = 'dist/leafos-core.pin.json';
 const GUEST_WASM_REL = 'dist/leafos-creative.wasm';
 const GUEST_PIN_REL = 'dist/leafos-creative.pin.json';
+const HISTORY_FIXTURE_REL = 'tests/fixtures/history.synthetic.json';
 const GITLINK_REL = 'third_party/kin-engines';
 const STEPS = 6;
 // A rehearsal stops where the release would start writing history: its last step
@@ -100,16 +106,28 @@ const RELEASE_WORKFLOW = '.github/workflows/release.yml';
 
 // ── THE TREE RULE ─────────────────────────────────────────────────────────
 // The release's OWN FILES are tolerated and nothing else: the two artefacts the
-// two build steps just rebuilt, and the three manifests step 4 writes (the host
-// pin is DERIVED from the core pin, the guest pin from the guest's bytes). Those
-// five become one commit, and the tag names it, so any other dirty path would
-// ride into a release nobody reviewed. scripts/publish-pin.mjs and
-// scripts/build-creative-guest.mjs state the same five (this copy additionally
-// allows an unpopulated kin-engines gitlink, which is what a fresh clone has);
-// each copy is driven by its own test, so a drift is a red row rather than a
-// silent difference.
+// two build steps just rebuilt, the three manifests step 4 writes (the host
+// pin is DERIVED from the core pin, the guest pin from the guest's bytes), and
+// the history fixture whose stamp must name the rebuilt core. Those six become
+// one commit, and the tag names it, so any other dirty path would ride into a
+// release nobody reviewed. scripts/publish-pin.mjs and
+// scripts/build-creative-guest.mjs state the artefact/pin subset (this copy
+// additionally allows an unpopulated kin-engines gitlink, which is what a fresh
+// clone has); each copy is driven by its own test, so a drift is a red row
+// rather than a silent difference.
 const HOST_PIN_REL = 'dist/leafos-host.pin.json';
-const TOLERATED = new Set([WASM_REL, PIN_REL, HOST_PIN_REL, GUEST_WASM_REL, GUEST_PIN_REL]);
+// THE EXPLICIT COMMIT/ADD SET. Every path in it is either already in HEAD with
+// the same bytes or staged by the step-4 `git add`; no path outside it may ride
+// into the release commit.
+const RELEASE_SET = [
+	WASM_REL,
+	PIN_REL,
+	HOST_PIN_REL,
+	GUEST_WASM_REL,
+	GUEST_PIN_REL,
+	HISTORY_FIXTURE_REL
+];
+const TOLERATED = new Set(RELEASE_SET);
 
 // `git status --porcelain -z`: NUL-separated, root-relative paths. A rename or
 // copy entry is followed by its ORIGINAL path in the next field — the other half
@@ -200,19 +218,21 @@ A release (no --dry-run) is six steps in an order that is the argument:
                              node scripts/build-creative-guest.mjs
   2  refuse a dirty tree     anything dirty except ${WASM_REL},
                              ${PIN_REL}, ${HOST_PIN_REL},
-                             ${GUEST_WASM_REL} and ${GUEST_PIN_REL} is refused, by path
+                             ${GUEST_WASM_REL}, ${GUEST_PIN_REL} and
+                             ${HISTORY_FIXTURE_REL} is refused, by path
   3  derive the pins         node scripts/publish-pin.mjs --tag vX.Y.Z — ONE call,
                              which writes the core pin, the host pin derived
                              from it AND the guest pin (it hashes the bytes
                              step 1 wrote)
-  4  commit the set          ONE commit carrying both artefacts and all three
-                             manifests
+  4  commit the set          ONE commit carrying both artefacts, all three
+                             manifests and the stamped history fixture
   5  tag that commit         git tag -a vX.Y.Z — made once, never moved
   6  prove it                the values, re-derived from git objects, for BOTH
                              artefacts:
                              · <tag>^{commit} is the commit step 4 made
                              · the tag's tree holds the pins AND the two wasm files
                              · each wasm hashes to its pin's wasmSha256/bytes
+                             · the history fixture's stamp names that core digest
                              · the pinned kin-engines gitlink is on its remote
 
 --dry-run runs steps 1-3, then the determinism rows, then PRINTS steps 4-5 as git
@@ -220,6 +240,11 @@ argv. It does NOT run the gate, and says so: two gate rows derive their answer
 from the tag, so the gate is tag-blocked until CI runs it after the tag
 (AGENTS.md §7). It leaves the regenerated files on disk, uncommitted, and prints
 what to commit.
+
+The history fixture's content stamp is written ONLY by
+\`node scripts/stamp-history-fixture.mjs --write\` — never by a gate and never by
+this rehearsal. It is the SIXTH immutable file: its key must name the rebuilt
+core, or step 6 refuses the tag by value.
 
 The pin no longer carries sourceCommit: a tag is an immutable name for a commit,
 and scripts/pin-identity.mjs derives the commit from the tag when a consumer
@@ -465,23 +490,25 @@ function main() {
 		process.exit(0);
 	}
 
-	// ── 4/6 commit the pair ────────────────────────────────────────────────
-	step('commit the artefact AND its manifest — one commit, which the tag will name');
-	/* Re-read the tree: step 3 just WROTE the manifest, so the walk taken at
-	 * step 2 cannot see it. Asking the tree as it is now is the difference
-	 * between committing the pair and tagging a commit that has no pin in it. */
+	// ── 4/6 commit the set ─────────────────────────────────────────────────
+	step('commit the artefacts, the pins AND the stamped fixture — one commit, which the tag will name');
+	/* Re-read the tree: step 3 just WROTE the manifests, so the walk taken at
+	 * step 2 cannot see them. Asking the tree as it is now is the difference
+	 * between committing the set and tagging a commit that has no pin in it. */
 	const afterPin = treeEntries();
 	const pairDirty = afterPin.some((entry) => TOLERATED.has(entry.file) && entry.code !== ' D');
 	let releaseCommit;
 	if (!pairDirty) {
-		// Not a skip: the bytes in HEAD ARE these bytes and the pin in HEAD is
-		// this pin, so HEAD is the commit to tag. Said as a value, never silently.
+		// Not a skip: the bytes in HEAD ARE these bytes, the pin in HEAD is
+		// this pin and the fixture stamp is already current, so HEAD is the
+		// commit to tag. Said as a value, never silently.
 		releaseCommit = git(['rev-parse', 'HEAD']).trim();
-		console.log(`   nothing to commit: HEAD ${short(releaseCommit)} already holds this pair`);
+		console.log(`   nothing to commit: HEAD ${short(releaseCommit)} already holds this set`);
 	} else {
-		/* Stage exactly the pair entries that are dirty: a second release over
-		 * unchanged bytes has a new manifest and the same artefact, and demanding
-		 * both would refuse a legitimate re-tag. */
+		/* Stage exactly the RELEASE_SET entries that are dirty: a second release over
+		 * unchanged bytes and an already-current fixture has new manifests and
+		 * the same artefacts, and demanding all six would refuse a legitimate
+		 * re-tag. */
 		const dirty = afterPin
 			.filter((entry) => TOLERATED.has(entry.file) && entry.code !== ' D')
 			.map((entry) => entry.file);
@@ -523,8 +550,8 @@ function main() {
 	// ── THE TWO PUBLISHING LANES, PRINTED AND NOT RUN ──────────────────────
 	console.log('\n  GITHUB (what makes this distributable — run when publishing):');
 	console.log(`    git push origin HEAD --follow-tags                # the tag is the release name`);
-	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HOST_PIN_REL} \\`);
-	console.log(`        --title "${tag}" --notes "<release note>"      # the assets ARE the release`);
+	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${HOST_PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HISTORY_FIXTURE_REL} \\`);
+	console.log(`        --title "${tag}" --notes "<release note>"      # the six assets ARE the release`);
 	console.log('    # .github/workflows/release.yml does the same on a dispatch, and adds');
 	console.log('    #   actions/attest-build-provenance, so a consumer can run');
 	console.log('    #   `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.');
@@ -549,9 +576,11 @@ function releaseMessage({ tag, bytes, artifactSha, pin, guestBytes, guestSha, gu
 		`Core artefact: ${bytes.length} B / sha256 ${artifactSha}`,
 		`Guest artefact: ${guestBytes.length} B / sha256 ${guestSha}`,
 		`Pins: tag ${tag} — core ${(pin.exports ?? []).length} exports / ${Object.keys(pin.goldens ?? {}).length} goldens, host (derived from the core pin), guest abi ${guestPin.abi} / ${guestPin.imports.length} imports`,
+		`History fixture: ${HISTORY_FIXTURE_REL} stamp names core sha256 ${artifactSha}`,
 		'',
 		'One release contract, two artefacts: the core and the creative guest ship in',
-		'ONE commit with the pins that describe them, so the tag can name both. Each pin',
+		'ONE commit with the pins that describe them and the history fixture whose',
+		'stamp names the core bytes, so the tag can name a complete set. Each pin',
 		'states (tag, digest) and the commit is derived from the tag, which is what',
 		'replaces the old dist-commit/pin-commit/tag-move sequence.'
 	];
@@ -592,12 +621,13 @@ function rehearse({ tag, note, bytes, artifactSha, pin, hostPin, guestBytes, gue
 
 	console.log(`   the pins ARE these bytes: ${WASM_REL} ${bytes.length} B / sha256 ${artifactSha}`);
 	console.log(`                             ${GUEST_WASM_REL} ${guestBytes.length} B / sha256 ${guestSha}`);
-	console.log(`\n  THE FILES THIS RELEASE WOULD COMMIT (one commit; the first four are the assets):`);
+	console.log(`\n  THE FILES THIS RELEASE WOULD COMMIT (one commit; the first five are release assets):`);
 	console.log(`    ${WASM_REL}  ${bytes.length} B / sha256 ${artifactSha}`);
 	console.log(`    ${PIN_REL}  tag ${pin.tag} · ${pin.wasmBytes} B / sha256 ${pin.wasmSha256}`);
 	console.log(`    ${GUEST_WASM_REL}  ${guestBytes.length} B / sha256 ${guestSha}`);
 	console.log(`    ${GUEST_PIN_REL}  tag ${guestPin.tag} · ${guestPin.wasmBytes} B / sha256 ${guestPin.wasmSha256} · abi ${guestPin.abi} · ${guestPin.imports.length} imports`);
 	console.log(`    ${HOST_PIN_REL}  tag ${hostPin.tag} (inherited from the core pin)`);
+	console.log(`    ${HISTORY_FIXTURE_REL}  content stamp names core sha256 ${artifactSha}`);
 
 	console.log('\n  THE GIT ARGV IT WOULD RUN, IN ORDER (printed, not run):');
 	if (dirty.length === 0) {
@@ -609,7 +639,7 @@ function rehearse({ tag, note, bytes, artifactSha, pin, hostPin, guestBytes, gue
 	console.log(`    git tag -a ${tag} <the commit the line above makes> -m ${shellArg(body)}`);
 	console.log('    # the release resolves that target as `git rev-parse HEAD` after its commit');
 	console.log('    git push origin HEAD --follow-tags    # the tag is the release name — the OWNER runs this');
-	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HOST_PIN_REL} \\`);
+	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${HOST_PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HISTORY_FIXTURE_REL} \\`);
 	console.log(`        --repo two1zero3/leafos --target <that commit> --title "${tag}" --notes "<release note>"`);
 
 	console.log('\n  WHAT THIS REHEARSAL DID NOT VERIFY — read this before trusting the run:');
@@ -628,8 +658,9 @@ function rehearse({ tag, note, bytes, artifactSha, pin, hostPin, guestBytes, gue
 	console.log('    are exactly as this rehearsal found them. There is no half-tagged state to undo.');
 	if (dirty.length) {
 		console.log(`    to keep them:  git add -- ${dirty.join(' ')}`);
-		console.log(`    to drop them:  git checkout -- ${dirty.join(' ')}   (all five are derived; the`);
-		console.log('                   release, or this rehearsal, rewrites them)');
+		console.log(`    to drop them:  git checkout -- ${dirty.join(' ')}   (five are derived; the`);
+		console.log('                   release, or this rehearsal, rewrites them. The fixture stamp');
+		console.log('                   is written by node scripts/stamp-history-fixture.mjs --write)');
 	}
 	console.log(`\nrehearsal: done — ${tag} rehearsed up to the point where the release writes history.`);
 	console.log(`  ${RELEASE_WORKFLOW} is what publishes; nothing was committed, tagged or pushed.`);
@@ -703,10 +734,46 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 		fail([guestInTree.why], `git show ${ref}:${GUEST_PIN_REL}`);
 	}
 
+	// THE SIXTH FILE. The history fixture's determinism key names the core bytes;
+	// after v0.36.0 a stale key made the post-tag gate rewrite a tracked file. A
+	// tag whose fixture names another core is incomplete, so it is refused here
+	// by value, not trusted to the stamp's existence.
+	let taggedFixtureText;
+	try {
+		taggedFixtureText = git(['cat-file', 'blob', `${ref}:${HISTORY_FIXTURE_REL}`], { encoding: 'utf8' });
+	} catch (e) {
+		fail([`${ref}:${HISTORY_FIXTURE_REL} is not in the released tree`, `git cat-file -t ${ref}:${HISTORY_FIXTURE_REL}`],
+			`git show ${ref}:${HISTORY_FIXTURE_REL}`);
+	}
+	let taggedFixture;
+	try {
+		taggedFixture = JSON.parse(taggedFixtureText);
+	} catch (e) {
+		fail([`${ref}:${HISTORY_FIXTURE_REL} is not readable JSON (${String(e.message ?? e).trim()})`],
+			`git show ${ref}:${HISTORY_FIXTURE_REL}`);
+	}
+	const fixtureCoreSha = taggedFixture.determinism?.wasm_sha256;
+	if (fixtureCoreSha !== inTree.sha) {
+		fail([
+			`the released history fixture names core sha256 ${fixtureCoreSha ?? '(none)'}, not ${inTree.sha}`,
+			'its content stamp must describe the wasm in this same tag'
+		], 'node scripts/stamp-history-fixture.mjs --write   # then re-run the release with a new tag');
+	}
+	if (!/^[0-9a-f]{64}$/.test(taggedFixture.determinism?.stamp ?? '')) {
+		fail([`the released history fixture carries no 64-hex content stamp`],
+			'node scripts/stamp-history-fixture.mjs --write');
+	}
+	const onDiskFixture = JSON.parse(readFileSync(join(root, HISTORY_FIXTURE_REL), 'utf8'));
+	if (onDiskFixture.determinism?.stamp !== taggedFixture.determinism.stamp) {
+		fail(['the on-disk history fixture stamp is not the stamp in the tag tree'],
+			`git show ${ref}:${HISTORY_FIXTURE_REL}`);
+	}
+
 	proofs.push({
 		name: '2. the tag tree holds both pins and the two wasm files they hash',
 		value: `${tag} -> ${PIN_REL} (tag ${taggedPin.tag}) + ${WASM_REL} ${taggedWasm.length} B / sha256 ${inTree.sha}\n` +
-			`               ${GUEST_PIN_REL} (tag ${taggedGuestPin.tag}, abi ${taggedGuestPin.abi}) + ${GUEST_WASM_REL} ${taggedGuestWasm.length} B / sha256 ${guestInTree.sha}`
+			`               ${GUEST_PIN_REL} (tag ${taggedGuestPin.tag}, abi ${taggedGuestPin.abi}) + ${GUEST_WASM_REL} ${taggedGuestWasm.length} B / sha256 ${guestInTree.sha}\n` +
+			`               ${HISTORY_FIXTURE_REL} (stamp names core sha256 ${fixtureCoreSha})`
 	});
 
 	if (taggedWasm.length !== bytes.length || sha256(taggedWasm) !== artifactSha) {
@@ -779,6 +846,10 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 	proofs.push({
 		name: '4. the pinned engine commit is on its remote',
 		value: `${short(gitlink)} (${refs.length} ref(s): ${refs.map((l) => l.split('\t')[1]).slice(0, 2).join(', ')})`
+	});
+	proofs.push({
+		name: '5. the history fixture stamp names the released core',
+		value: `${HISTORY_FIXTURE_REL} stamp ${taggedFixture.determinism.stamp.slice(0, 16)}… · wasm_sha256 ${fixtureCoreSha}`
 	});
 
 	return proofs;

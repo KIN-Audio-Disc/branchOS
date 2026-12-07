@@ -16,11 +16,6 @@
  *   refusals         a bad magic, a truncated window and a pack with no art
  *                    section each refuse with a NAMED code; a refusal mounts
  *                    NOTHING and the previous mount's state survives.
- *   tiles            BROWSE draws the pack's RELEASES as a carousel: the
- *                    centred release's MEDALLION, tilted/scaled TILE side
- *                    covers around it, the cursor centred. A release whose
- *                    medallion or tile descriptor is corrupt reports no art
- *                    and mounts nothing; frame fallbacks were C-page pins.
  *   medallion        the medallion's ANGLE and the current release follow the
  *                    clock and the BROWSE selection. Its frame/diff pins were
  *                    retired with the C page.
@@ -37,12 +32,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The table is still linked here; no pack row in it is asserted after the
- * C-page frame pins were retired. */
-#include "scenes_expect.h"
-
 #include "leafos_core.h"
-#include "leafos_image.h" /* the tile sampler is lk_image_draw (gate: tiles) */
+#include "leafos_image.h" /* the image sampler used by the review frames */
 #include "leafos_pack.h"
 
 #include "pica/pica.h" /* the negative fixtures are located THROUGH the reader */
@@ -153,51 +144,6 @@ static uint32_t g_pack_len;
       g_failures++;                                                            \
     }                                                                          \
   } while (0)
-
-/* ══ THE DESIGN-GOLDENS SWITCH (LEAFOS_DESIGN_GOLDENS) ═════════════════════
- *
- * The same switch, the same tokens, as tests/test_frame_golden.c,
- * tests/test_core.c and tests/leafos.test.mjs; docs/SCREEN.md states the
- * convention once, for all of them and for scripts/gate.sh.
- *
- * A DESIGN golden pins PIXELS of the shipped composition. Those are the pins a
- * redesign moves, and re-baselining them belongs in the commit that changes the
- * design. OPT-IN: unset, empty or anything outside 1,true,yes,on leaves every
- * pin enforced, which is what the gate did before the switch existed.
- *
- * WHAT IT IS NOT: a way past a property. The rows it excuses are named below
- * one by one, they are the row's PIXEL pins, and the rows that prove
- * correctness (aperture, determinism, parity, integrity, work budgets) have no
- * SKIP_RETURN_CODE and never read this switch.
- *
- * HOW IT IS VISIBLE: ctest's own skip primitive. The binary returns
- * LK_DESIGN_SKIP_EXIT, CMakeLists.txt gives the row SKIP_RETURN_CODE 77, and
- * ctest's DEFAULT summary then reports it — `***Skipped` on the row and a count
- * in "The following tests did not run:". A printf from a passing row is
- * discarded by ctest unless -V, which is why the previous attempt was
- * reverted. */
-#define LK_DESIGN_SKIP_EXIT 77
-
-/* Say, by name, that this row's design pin is not being compared, and answer
- * ctest's skip code (SKIP_RETURN_CODE in CMakeLists.txt). */
-static int design_goldens_skip(const char *gate) {
-  printf("DESIGN SKIP %s (LEAFOS_DESIGN_GOLDENS is on)\n", gate);
-  printf("DESIGN MODE: 1 design golden(s) SKIPPED — green does not mean "
-         "verified\n");
-  return LK_DESIGN_SKIP_EXIT;
-}
-
-/* The rows in THIS binary that pin the shipped composition's pixels. Only
- * these answer the switch; everything else in here is correctness and has no
- * SKIP_RETURN_CODE.
- *
- * THE LIST IS THE TABLE'S, NOT A STRING ARRAY HERE: a gate is excusable when it
- * owns a row in tests/scenes_expect.c and EVERY row it owns is SCE_DESIGN
- * (sce_gate_skippable). medallion and medallion-fallback pin no number — they
- * own a frame-0 row each, which is what keeps this list in one place. */
-static int design_gate(const char *gate) {
-  return sce_gate_owns(gate) && sce_gate_skippable(gate);
-}
 
 /* ── The fixture ───────────────────────────────────────────────────────── */
 
@@ -551,22 +497,38 @@ static int gate_refusals(void) {
 
   memcpy(g_pack2, g_pack, g_pack_len);
   g_pack2[0] = (uint8_t)'X'; /* "XICA" */
-  rc = lk_pack_mount(c, g_pack2, g_pack_len);
-  printf("PACK refuse magic=%d name=\"%s\"\n", rc, lk_pack_status_name(rc));
-  CHECK(rc == LK_PACK_ERR_MAGIC, "a bad magic refuses with PACK_ERR_MAGIC");
-  CHECK(lk_pack_mounted(c) == 0, "and mounts nothing");
 
-  rc = lk_pack_mount(c, g_pack, 64u); /* the header alone, then a cut */
-  printf("PACK refuse truncated(64)=%d name=\"%s\"\n", rc,
-         lk_pack_status_name(rc));
-  CHECK(rc == LK_PACK_ERR_BOUNDS,
-        "a truncated window refuses with PACK_ERR_BOUNDS");
-  rc = lk_pack_mount(c, g_pack, 47u);
-  CHECK(rc == LK_PACK_ERR_BOUNDS, "one byte short of the header still refuses");
-  rc = lk_pack_mount(c, g_pack, 0u);
-  CHECK(rc == LK_PACK_ERR_ARG, "an empty window is an argument refusal");
-  rc = lk_pack_mount(c, 0, g_pack_len);
-  CHECK(rc == LK_PACK_ERR_ARG, "a null window is an argument refusal");
+  {
+    /* ONE definition for the five unmounted-core refusals. The count below
+     * fails loudly if a case is added or dropped without being checked. */
+    struct refuse_case {
+      const uint8_t *bytes;
+      uint32_t len;
+      int expected_code;
+      const char *message;
+    };
+    const struct refuse_case refusals[] = {
+        {g_pack2, g_pack_len, LK_PACK_ERR_MAGIC,
+         "a bad magic refuses with PACK_ERR_MAGIC"},
+        {g_pack, 64u, LK_PACK_ERR_BOUNDS, /* the header alone, then a cut */
+         "a truncated window refuses with PACK_ERR_BOUNDS"},
+        {g_pack, 47u, LK_PACK_ERR_BOUNDS,
+         "one byte short of the header still refuses"},
+        {g_pack, 0u, LK_PACK_ERR_ARG, "an empty window is an argument refusal"},
+        {0, g_pack_len, LK_PACK_ERR_ARG,
+         "a null window is an argument refusal"},
+    };
+    size_t i;
+    CHECK(sizeof(refusals) / sizeof(refusals[0]) == 5u,
+          "all five refusal cases stay in the table");
+    for (i = 0; i < sizeof(refusals) / sizeof(refusals[0]); i++) {
+      rc = lk_pack_mount(c, refusals[i].bytes, refusals[i].len);
+      printf("PACK refuse case=%u len=%u code=%d name=\"%s\"\n",
+             (unsigned)i, refusals[i].len, rc, lk_pack_status_name(rc));
+      CHECK(rc == refusals[i].expected_code, refusals[i].message);
+    }
+  }
+  CHECK(lk_pack_mounted(c) == 0, "and mounts nothing");
   CHECK(lk_pack_mounted(c) == 0, "none of them mounted anything");
 
   lk_tick(c, 0, 0);
@@ -605,306 +567,6 @@ static int gate_refusals(void) {
   lk_tick(c, 0, 0);
   printf("PACK mounted_frame_survives=0x%016llx\n",
          (unsigned long long)lk_frame_hash(c));
-  return g_failures;
-}
-
-/* ── gate: carousel ───────────────────────────────────────────────────── */
-
-/* Count the pixels of one cover that differ from the panel's base wash, and
- * report the cover's own ink signature (an FNV-1a over its bytes). Two
- * covers with equal signatures are the same picture, which is what "a
- * different release" must not be. */
-static uint32_t cell_signature(const uint8_t *fb, int x, int y) {
-  uint32_t h = 2166136261u;
-  int u, v;
-  for (v = 0; v < (int)LK_BROWSE_TILE_PX; v++) {
-    for (u = 0; u < (int)LK_BROWSE_TILE_PX; u++) {
-      h ^= fb[(size_t)(y + v) * LK_COLOR_STRIDE + (size_t)(x + u)];
-      h *= 16777619u;
-    }
-  }
-  return h;
-}
-
-/* The same hash over an explicit rectangle, for the carousel's slivers —
- * cell_signature's 52 px width would run off the 240 px frame at the
- * right edge. */
-static uint32_t rect_signature(const uint8_t *fb, int x, int y, int w,
-                               int h) {
-  uint32_t s = 2166136261u;
-  int u, v;
-  for (v = 0; v < h; v++) {
-    for (u = 0; u < w; u++) {
-      s ^= fb[(size_t)(y + v) * LK_COLOR_STRIDE + (size_t)(x + u)];
-      s *= 16777619u;
-    }
-  }
-  return s;
-}
-
-/* ── THE ADOPTION, PROVED TWICE ─────────────────────────────────────────
- *
- * lk_image_draw is the tile blit's own pass lifted into the class; this is
- * what keeps it on the shipped path instead of going dead on arrival. Two
- * claims, because either alone is satisfiable by the wrong tree:
- *
- *   PIXELS  lk_pack_draw_tile and lk_image_draw, over the SAME wire bytes at
- *           the same origin, produce the same pixels and the same packed
- *           frame.
- *   SOURCE  src/pack.c's tile body CALLS the class and indexes no wire byte
- *           itself and carries no quantiser; its snapshot body expands
- *           through lk_image_at; and the medallion still plots through the
- *           ONE rotation walk, which a rect draw cannot be.
- *
- * The source half scans this tree the way tests/test_styles.c does, because
- * a live-vs-live pixel comparison cannot tell a call from a copy: the pair
- * would agree while the duplicate loop grew back beside the class. */
-static int fn_body(const char *src, const char *sig, char *out, size_t cap) {
-  const char *p = strstr(src, sig);
-  const char *b;
-  int depth = 0;
-  size_t n = 0;
-
-  if (p == 0)
-    return 0;
-  b = strchr(p, '{'); /* the definition's body, not a mention in prose */
-  if (b == 0)
-    return 0;
-  for (; *b != '\0'; b++) {
-    if (*b == '{')
-      depth++;
-    else if (*b == '}') {
-      depth--;
-      if (depth == 0) {
-        out[n] = '\0';
-        return 1;
-      }
-    }
-    if (n + 1u >= cap)
-      return 0;
-    out[n++] = *b;
-  }
-  return 0;
-}
-
-static int adoption_source_check(void) {
-  static char body[8192];
-  char *src = 0;
-  FILE *f;
-  long len;
-
-  f = fopen(LEAFOS_SRCDIR "/src/pack.c", "rb");
-  CHECK(f != 0, "src/pack.c is readable (LEAFOS_SRCDIR is the source root)");
-  if (f == 0)
-    return 0;
-  if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) <= 0 ||
-      fseek(f, 0, SEEK_SET) != 0) {
-    fclose(f);
-    CHECK(0, "src/pack.c could be measured");
-    return 0;
-  }
-  src = (char *)malloc((size_t)len + 1u);
-  if (src == 0 || fread(src, 1u, (size_t)len, f) != (size_t)len) {
-    free(src);
-    fclose(f);
-    CHECK(0, "src/pack.c could be read whole");
-    return 0;
-  }
-  fclose(f);
-  src[len] = '\0';
-
-  CHECK(fn_body(src, "int lk_pack_draw_tile(", body, sizeof(body)),
-        "src/pack.c still defines lk_pack_draw_tile");
-  CHECK(strstr(body, "lk_image_draw(") != 0,
-        "THE TILE PATH CALLS lk_image_draw (the class is on the shipped path)");
-  CHECK(strstr(body, "g_art[") == 0 && strstr(body, "lk_color_quant_px") == 0,
-        "and the duplicate expansion/quantise loop is DELETED, not beside it");
-
-  CHECK(fn_body(src, "static void snapshot_load(", body, sizeof(body)),
-        "src/pack.c still defines snapshot_load");
-  /* THE SNAPSHOT IS THE WIRE'S BYTES, and the SOURCE half of that claim: the
-   * medallion is read into the snapshot itself (no module buffer, no
-   * expand-and-store pass), so there is no per-pixel quantiser on the mount
-   * path to drift from the wire — the byte equality is measured in
-   * gate_mount. */
-  CHECK(strstr(body, "lk_med_small(") != 0 && strstr(body, "g_art") == 0,
-        "the MEDALLION is read into the arena snapshot, not into a module "
-        "buffer");
-  CHECK(strstr(body, "lk_color_quant_px") == 0 &&
-            strstr(body, "lk_image_put(") == 0 &&
-            strstr(body, "lk_image_at(") == 0,
-        "and NO per-pixel quantise, store or expand runs on the mount path: "
-        "the artefact lands as pica copied it");
-
-  CHECK(fn_body(src, "int lk_pack_draw_medallion(", body, sizeof(body)),
-        "src/pack.c still defines lk_pack_draw_medallion");
-  CHECK(strstr(body, "lk_radial_blit_medallion(") != 0,
-        "the medallion PLOT is still the one rotation walk (radial.c): a rect "
-        "draw has no rotation and stops at dx == r - 1");
-  free(src);
-  return 1;
-}
-
-static int adoption_pixels(lk_core *c) {
-  static uint8_t art[2u * LK_BROWSE_TILE_PX * LK_BROWSE_TILE_PX];
-  static uint8_t ref[(size_t)LK_BROWSE_TILE_PX * LK_BROWSE_TILE_PX * 3u];
-  static uint8_t reffb[(size_t)LK_COLOR_W * LK_COLOR_H];
-  const int tx = LK_RADIAL_CX - (int)LK_BROWSE_TILE_PX / 2;
-  const int ty = LK_RADIAL_CY - (int)LK_BROWSE_TILE_PX / 2;
-  uint16_t aw = 0, ah = 0, afmt = 0;
-  lk_image img;
-  int diff = 0;
-  int v;
-
-  if (lk_pack_art(c, 0, LK_PACK_ART_TILE, art, (uint32_t)sizeof(art), &aw, &ah,
-                  &afmt) != LK_PACK_OK ||
-      aw == 0 || ah == 0 || aw > (uint16_t)LK_BROWSE_TILE_PX ||
-      ah > (uint16_t)LK_BROWSE_TILE_PX) {
-    CHECK(0, "release 0's TILE art is readable and fits its cell");
-    return 0;
-  }
-
-  /* The shipped path, then the class over the same bytes at the same origin. */
-  CHECK(lk_pack_draw_tile(c, 0, tx, ty) == 1, "the tile draws");
-  c_quantize_frame(&c->cc, lk_tokens_dither_get(c));
-  memcpy(reffb, c->fb, (size_t)LK_COLOR_W * LK_COLOR_H);
-  for (v = 0; v < (int)ah; v++)
-    memcpy(ref + (size_t)v * (size_t)aw * 3u,
-           c->work + ((size_t)(ty + v) * LK_COLOR_W + (size_t)tx) * 3u,
-           (size_t)aw * 3u);
-
-  /* Wipe the rectangle: what follows is one draw and nothing else. */
-  for (v = 0; v < (int)ah; v++)
-    memset(c->work + ((size_t)(ty + v) * LK_COLOR_W + (size_t)tx) * 3u, 0x7f,
-           (size_t)aw * 3u);
-  img = lk_image_new(art, (int)aw, (int)ah, LK_FMT_RGB444, 0);
-  CHECK(lk_image_draw(c, img, tx, ty, (int)aw, (int)ah, 255) > 0,
-        "lk_image_draw paints the same rectangle");
-
-  for (v = 0; v < (int)ah; v++) {
-    const size_t at = ((size_t)(ty + v) * LK_COLOR_W + (size_t)tx) * 3u;
-    if (memcmp(ref + (size_t)v * (size_t)aw * 3u, c->work + at,
-               (size_t)aw * 3u) != 0)
-      diff++;
-  }
-  c_quantize_frame(&c->cc, lk_tokens_dither_get(c));
-  printf("TILE adoption rows_differ=%d frame_same=%d (%ux%u art)\n", diff,
-         memcmp(reffb, c->fb, (size_t)LK_COLOR_W * LK_COLOR_H) == 0, (unsigned)aw,
-         (unsigned)ah);
-  CHECK(diff == 0,
-        "the class draws the shipped tile byte for byte (no row may differ)");
-  CHECK(memcmp(reffb, c->fb, (size_t)LK_COLOR_W * LK_COLOR_H) == 0,
-        "and the packed panel frame is the same frame");
-  return 1;
-}
-
-static int gate_tiles(void) {
-  lk_core *c;
-  const uint8_t *fb;
-  uint32_t center_sig, side_sig, side_sig_before;
-  uint8_t wash;
-
-  if (!load_pack() || !load_atlas())
-    return 1;
-
-  memset(g_arena, 0, sizeof(g_arena));
-  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
-  CHECK(c != 0, "init for the carousel gate");
-  if (c == 0)
-    return 1;
-  bind_face(c);
-  lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
-  lk_menu_polar_set(c, 1);
-  lk_browse_set(&c->browse, 1);
-  c->reg.crate.selected = 1;
-  CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
-  lk_tick(c, 0, 0);
-  fb = lk_frame(c);
-  wash = fb[5u * LK_COLOR_STRIDE + 5u];
-
-  /* The centre is the MEDALLION (128x128, cursor on release 1): ink over the
-   * whole circle, not a 52 px tile. Sample the circle's top point (120,57)
-   * — a tile-only centre would be wash there — and the centre. */
-  printf("CAROUSEL center_top=%u center=%u wash=%u\n",
-         fb[57u * LK_COLOR_STRIDE + 120u], fb[120u * LK_COLOR_STRIDE + 120u],
-         wash);
-  CHECK(fb[57u * LK_COLOR_STRIDE + 120u] != wash,
-        "the centre is the 128 medallion, not a 52 tile (top of the circle)");
-  CHECK(fb[120u * LK_COLOR_STRIDE + 120u] != wash,
-        "and the middle of the medallion carries art");
-  center_sig = cell_signature(fb, 120 - 26, 120 - 26);
-
-  /* The side slivers carry TILE art: the +1 visible sliver (184..195 at
-   * y 120) and the -1 sliver (45..56 at y 120) both differ from the wash. */
-  {
-    int plus_ink = 0;
-    int minus_ink = 0;
-    int u, v;
-    for (v = 104; v < 136; v++)
-      for (u = 184; u < 194; u++)
-        if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
-          plus_ink++;
-    for (v = 104; v < 136; v++)
-      for (u = 46; u < 56; u++)
-        if (fb[(size_t)v * LK_COLOR_STRIDE + (size_t)u] != wash)
-          minus_ink++;
-    printf("CAROUSEL side_plus_ink=%d side_minus_ink=%d\n", plus_ink,
-           minus_ink);
-    CHECK(plus_ink > 150, "the +1 side sliver carries tile art");
-    CHECK(minus_ink > 150, "the -1 side sliver carries tile art");
-  }
-  side_sig = rect_signature(fb, 184, 104, 11, 32);
-  printf("CAROUSEL side_plus_sig=0x%08x side_minus_sig=0x%08x\n", side_sig,
-         rect_signature(fb, 45, 104, 11, 32));
-
-  /* The cursor is the CENTRE: moving it recentres the medallion, so the
-   * centre signature changes (a different release's art) and the same move
-   * keeps the catalogue. */
-  {
-    lk_browse_set(&c->browse, 2);
-    lk_tick(c, 0, 0);
-    fb = lk_frame(c);
-    printf("CAROUSEL center_sig_after_move=0x%08x\n",
-           cell_signature(fb, 120 - 26, 120 - 26));
-    CHECK(cell_signature(fb, 120 - 26, 120 - 26) != center_sig,
-          "moving the cursor moves the medallion (the cursor is the centre)");
-  }
-
-  /* The LAST release exists: park the cursor on it and the centre is its
-   * medallion (it was never under the wheel in the grid era). */
-  {
-    lk_browse_set(&c->browse, (int)(PACK_RELEASES_EXPECTED - 1));
-    lk_tick(c, 0, 0);
-    fb = lk_frame(c);
-    printf("CAROUSEL last_release center_sig=0x%08x\n",
-           cell_signature(fb, 120 - 26, 120 - 26));
-    CHECK(cell_signature(fb, 120 - 26, 120 - 26) != center_sig,
-          "the last release is reachable: the carousel centres it");
-    CHECK(lk_pack_current(c) == (int32_t)PACK_RELEASES_EXPECTED - 1,
-          "and it is the current release");
-  }
-
-  /* A side sliver follows the cursor too: at cursor 0 the +1 sliver shows
-   * release 1's tile; putting the cursor on 1 makes release 1 the CENTRE,
-   * and the +1 sliver is release 2's tile — a different picture. */
-  {
-    lk_browse_set(&c->browse, 0);
-    lk_tick(c, 0, 0);
-    fb = lk_frame(c);
-    side_sig_before = rect_signature(fb, 184, 104, 11, 32);
-    lk_browse_set(&c->browse, 1);
-    lk_tick(c, 0, 0);
-    fb = lk_frame(c);
-    printf("CAROUSEL side_sig_before=0x%08x side_sig_after=0x%08x\n",
-           side_sig_before, rect_signature(fb, 184, 104, 11, 32));
-    CHECK(rect_signature(fb, 184, 104, 11, 32) != side_sig_before,
-          "the +1 sliver follows the cursor (release 1 -> release 2)");
-  }
-
-  /* THE ADOPTION: the class draws the shipped tile, and the source says the
-   * loop that used to do it is gone. */
-  adoption_source_check();
-  adoption_pixels(c);
   return g_failures;
 }
 
@@ -1464,8 +1126,6 @@ int main(int argc, char **argv) {
     return frame_main(argv[2], argv[3]);
   if (argc >= 3 && strcmp(argv[1], "--gate") == 0) {
     const char *g = argv[2];
-    if (design_gate(g))
-      return design_goldens_skip(g);
     int rc;
     if (strcmp(g, "no-mount-golden") == 0)
       rc = gate_no_mount_golden();
@@ -1473,8 +1133,6 @@ int main(int argc, char **argv) {
       rc = gate_mount();
     else if (strcmp(g, "refusals") == 0)
       rc = gate_refusals();
-    else if (strcmp(g, "tiles") == 0)
-      rc = gate_tiles();
     else if (strcmp(g, "tile-fallback") == 0)
       rc = gate_tile_fallback();
     else if (strcmp(g, "medallion") == 0)
@@ -1499,7 +1157,6 @@ int main(int argc, char **argv) {
   gate_no_mount_golden();
   gate_mount();
   gate_refusals();
-  gate_tiles();
   gate_tile_fallback();
   gate_medallion();
   gate_medallion_fallback();

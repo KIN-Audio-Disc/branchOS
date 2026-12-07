@@ -457,11 +457,8 @@ int lk_cd_disc(lk_core *c, int16_t cx, int16_t cy, uint16_t radius,
   return rc;
 }
 
-/* A LINE (op 5), and the ONE place this file widens a colour into an op payload
- * without an op 83 behind it: `line` is colour-bearing and frozen, so
- * gfx_rgb565_from_rgba's word is what draws (the caller's exact 8-bit triple is
- * lost, and the op has no alpha field — leafos_sketch.h, lk_line). No pen state
- * is emitted or read: this op consults neither half. */
+/* A LINE (op 0x10) is geometry only: ink and width ride in the v6 style
+ * record emitted immediately before it. */
 int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
             uint8_t width, lk_rgba ink) {
   lk_sketch *s = sketch(c);
@@ -476,10 +473,8 @@ int lk_line(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
   return rc;
 }
 
-/* THE FOUR NATIVE 8-BIT DRAWS (0xC5..0xC8). Each op CARRIES the caller's
- * four channels, so no RGB565 word stands between this verb and the engine's
- * own composite. The generated emitter is the only arithmetic here: it writes
- * the pin's field order, and the executor reads the one v6 style record. */
+/* THE NATIVE 8-BIT DRAWS (0xC5..0xC8 are retired): the v6 style op carries
+ * the exact four channels; the generated emitters write geometry only. */
 int lk_line_rgba(lk_core *c, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                  lk_rgba ink) {
   lk_sketch *s = sketch(c);
@@ -647,15 +642,8 @@ int lk_polygon(lk_core *c, const int16_t *xy, uint8_t count) {
  * carries text has to say which face it means before its first run — and the
  * counter for the runs it could not put on the wire.
  *
- * WHY THE OLD REFUSALS NO LONGER APPLY. Before wire v4 this seam had three
- * text ops and had to reason about which of them the pinned executor would
- * DRAW: `text` (0x06) painted only at size 1, `text_angle` (0xC2) never
- * painted, and the size-1 guard below existed so a mirror's segment could not
- * suddenly paint scaled text. v4 retired all three into `text_run` (0xCC),
- * which the executor draws at size 1 and refuses BY NAME at every other size
- * and at any nonzero angle. The guard stays: it is still the one value this
- * build would paint, and it is cheap insurance against a pin that learns
- * scaled text.
+ * WIRE v7: one 0xD0 row carries the BAM16 angle and a true Q8 em; the
+ * `size <= 1` guard is the producer-side floor for this whole-pixel door.
  *
  * THE FACE IS PER SEGMENT, NOT PER FRAME. A page that flushes mid-frame
  * (HOME, before its medallion) opens a SECOND segment, and a segment inherits
@@ -692,7 +680,7 @@ int lk_sketch_text(lk_core *c, int16_t x, int16_t y, uint8_t size,
   lk_sketch *s = sketch(c);
   int rc;
 
-  if (s == 0 || utf8 == 0 || n == 0u)
+  if (s == 0 || utf8 == 0 || n == 0u || n > (uint8_t)GFX_OP_TEXT_N_MAX)
     return GFX_OP_BAD_ARG;
   if (size <= 1u)
     return GFX_OP_BAD_ARG; /* the one size the executor would DRAW: never emit */
@@ -860,22 +848,6 @@ int lk_sketch_flush(lk_core *c) {
   return GFX_OP_OK;
 }
 
-/* `text_angle` (0xC2) and `text_run` (0xCC) are WIRE INTENT: gyrfalcon
- * classifies both unsupported and skips them by name. leafOS is the host-side
- * consumer, so replay renders both through the core's own MSDF sampler — the
- * same `lk_text_draw_styled` the direct host API uses, with no second
- * rasteriser. The u16 wire colour names a token row by its RGB565 value; a
- * colour that names none falls to slot 0 (fg). Table offsets differ: 0xC2
- * puts n at +10 and utf8 at +11, 0xCC puts them at +12 and +13.
- */
-
-static void replay_msdf_text(lk_core *c, const uint8_t *frame, size_t len) {
-  /* Wire v6's `text` op is geometry-only: the ink is in the style state and
-   * the core executor owns the rasteriser. This host hook existed only for
-   * v5's colour-bearing retired text rows; it is deliberately empty. */
-  (void)c; (void)frame; (void)len;
-}
-
 /* The host-written AS ops stream arrives as the SAME segment framing the
  * capture door records. Every segment is validated before it executes, so a
  * truncated or corrupt stream cannot paint half a picture. The resource store
@@ -938,7 +910,6 @@ int lk_sketch_replay(lk_core *c, const uint8_t *stream, size_t len) {
     rc = gfx_exec_frame_res(&c->cc, s->res, stream + at, n);
     if (rc.status != GFX_EXEC_OK)
       return -3;
-    replay_msdf_text(c, stream + at, n);
     at += n;
   }
   return GFX_OP_OK;

@@ -196,10 +196,11 @@ in screen space (see `docs/INTERACTION.md` §2).
   wrap at the row end, virtual (unbounded) rows, a liked-only filter mode,
   the cursor tile at full SELECTION and the rest dimmed. **A wheel detent is
   ONE LINEAR CELL** (v0.12.5, `lk_browse_step`): cell 9 follows cell 8 across
-  the row boundary, and the sum CLAMPS to `[0, count-1]` — never a wrap inside
-  the three columns. That is the rule the PLAYLIST and HISTORY cursors already
-  kept, restated where it matters, and it is what makes a finite catalogue
-  fully reachable from a one-axis control: before it, `lk_browse_move(steps, 0)`
+  the row boundary, and the sum WRAPS modulo count — a detent past the last
+  item lands on item 0, as the painted strip does, and stepping back from item
+  0 lands on the last item. That shared, infinite-strip rule is what makes a
+  finite catalogue fully reachable from a one-axis control: before it,
+  `lk_browse_move(steps, 0)`
   orbited cells 0,1,2 forever, `LK_EV_SWIPE` was a stub and a tap could only
   address the three visible rows, so with ten releases cell 9 had no input that
   reached it at all (GROUNDWORK §10, measured). The grid's GEOMETRY did not
@@ -711,9 +712,9 @@ reads it. There is still no local velocity model anywhere in this tree.
 
 **Touch is ABSOLUTE, not a relative cursor (2026-10-31).** The ring is an
 absolute slider: the sectors are fixed in panel space, so the sector under the
-finger is a function of the pointer angle alone. `lk_radial_select(r, index)`
-moves the model by `(sel - index) * spacing` in ONE `nt_polar_i_push` — a
-whole-sector push in the model's own unit — and returns the selection.
+finger is a function of the pointer angle alone. The old whole-sector push by
+`(sel - index) * spacing` is retired; the core maps the angle itself, as the
+next paragraph describes.
 
 **THE CORE MAPS THE ANGLE, NOT THE HOST (v0.12.0).** The host used to derive the
 index itself — `rel = (deg - 270 + 360) % 360`, `index = floor((rel + 180/n) /
@@ -1055,7 +1056,7 @@ never breaks the ring — a missing face is a degraded look, not a failed frame.
 **What the gates now pin.** The 87 CTest rows and the 45 node tests are green
 (v0.11.0: the new row is `text-palette-tokens`; `radial-cover-hub` now proves
 the hub SCALES the cover instead of cropping it; v0.14.0 adds `pack-no-mount-golden`,
-`pack-mount`, `pack-refusals`, `pack-tiles`, `pack-medallion` and `browse-pack`,
+`pack-mount`, `pack-refusals`, `pack-medallion` and `browse-pack`,
 plus pica's own six rows, which arrive with the pin's `add_subdirectory`;
 v0.12.3 adds `test_audio_desc` — §8.4 — and the module's
 `lk_wasm_audio_asset`; v0.12.4 adds the record ordinal to that row — §8.5 — and

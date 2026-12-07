@@ -32,7 +32,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const committedWasm = join(root, 'dist', 'leafos-core.wasm');
 const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
 const WASM_CLANG = process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG;
-const isCI = Boolean(process.env.CI);
+const isCI = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 
 function freshBuild() {
 	if (!existsSync(WASM_CLANG)) {
