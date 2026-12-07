@@ -27,14 +27,14 @@ case "$(uname -m)" in
 esac
 release=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_release"])' "$versions")
 checksum=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_sha256"][sys.argv[2]])' "$versions" "$pin_key")
-series=${release%.rel*}
 archive="arm-gnu-toolchain-${release}-darwin-arm64-arm-none-eabi.tar.xz"
 
 toolchain_root="$repo_root/.toolchains/${archive%.tar.xz}"
 if [ ! -x "$toolchain_root/bin/arm-none-eabi-gcc" ]; then
     temporary=$(mktemp -d "${TMPDIR:-/tmp}/ap510dl-toolchain.XXXXXX")
     trap 'rm -rf "$temporary"' EXIT HUP INT TERM
-    base="https://developer.arm.com/-/media/Files/downloads/gnu/${series}/binrel"
+    # Arm's binrel path uses the FULL release string, e.g. 15.2.rel1.
+    base="https://developer.arm.com/-/media/Files/downloads/gnu/${release}/binrel"
     curl --fail --location --output "$temporary/$archive" "$base/$archive"
     printf '%s  %s\n' "$checksum" "$temporary/$archive" | shasum -a 256 --check
     mkdir -p "$repo_root/.toolchains"

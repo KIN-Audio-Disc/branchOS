@@ -78,11 +78,12 @@ jobs:
           # from it; an unknown architecture is a hard failure above.
           release=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_release"])' config/tool-versions.json)
           expected=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm_gcc_sha256"][sys.argv[2]])' config/tool-versions.json "$pin_key")
-          series=${release%.rel*}
           toolchain="/opt/arm-gnu-toolchain-${release}-${triplet}-arm-none-eabi"
           if [ ! -x "$toolchain/bin/arm-none-eabi-gcc" ]; then
             archive="arm-gnu-toolchain-${release}-${triplet}-arm-none-eabi.tar.xz"
-            base="https://developer.arm.com/-/media/Files/downloads/gnu/${series}/binrel"
+            # Arm's binrel path uses the FULL release string, e.g. 15.2.rel1.
+            # Stripping .relN looked tidier but returns 404 on a cold runner.
+            base="https://developer.arm.com/-/media/Files/downloads/gnu/${release}/binrel"
             curl --fail --location --output "/tmp/$archive" "$base/$archive"
             echo "$expected  /tmp/$archive" | sha256sum --check
             sudo tar -xJf "/tmp/$archive" -C /opt
