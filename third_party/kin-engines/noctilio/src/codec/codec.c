@@ -392,11 +392,8 @@ noctilio_err_t noctilio_encode_open(const char *path,
                                     uint32_t sample_rate,
                                     noctilio_codec_ctx_t **ctx) {
     if (!path || !ctx) return NOCTILIO_ERR_PARAM;
-    /* Opus encode has no encoder: refuse BEFORE creating the file, rather
-     * than writing raw S16 PCM into a .opus path with no container and no
-     * error (audit BLOCKER). Decode refuses the same type the same way. */
-    if (type == NOCTILIO_CODEC_OPUS) return NOCTILIO_ERR_NOT_IMPLEMENTED;
-    if (type != NOCTILIO_CODEC_WAV) return NOCTILIO_ERR_PARAM;
+    if (type != NOCTILIO_CODEC_WAV && type != NOCTILIO_CODEC_OPUS)
+        return NOCTILIO_ERR_PARAM;
 
     FILE *fp = fopen(path, "wb");
     if (!fp) return NOCTILIO_ERR_IO;
@@ -409,8 +406,11 @@ noctilio_err_t noctilio_encode_open(const char *path,
     c->channels = 2;
     c->fp = fp;
 
-    /* Write placeholder header — will be updated on close */
-    write_wav_header(fp, sample_rate, 2, 0);
+    if (type == NOCTILIO_CODEC_WAV) {
+        /* Write placeholder header — will be updated on close */
+        write_wav_header(fp, sample_rate, 2, 0);
+    }
+    /* Opus: TODO init opus encoder */
 
     *ctx = c;
     return NOCTILIO_OK;

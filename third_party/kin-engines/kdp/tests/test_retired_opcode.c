@@ -1,18 +1,16 @@
 /* test_retired_opcode.c — gate `retired-opcode-refusal`.
  *
- * Seven legacy opcodes were dropped by wire v3/v4; wire v6 added 25 more and
- * wire v7 retired the in-place `rect_v6` amendment, so the live catalogue has
- * 33 reserved ids. Wire v8 (header byte 8; library 0.1.0) does not leave their
- * numbers unallocated: it RESERVES them, and this gate proves that each
+ * The seven legacy opcodes were dropped by wire v3/v4. Wire v5 does not leave
+ * their numbers unallocated: it RESERVES them, and this gate proves that each
  * retired id is refused BY NAME in BOTH dialect walks, by the decoder and by
- * the writer. The ids, names and replacements below come from the generated
- * retired catalogue; the generated GFX_RETIRED_OP_* macros must agree with
- * them, and no active GFX_OP_ROW may carry one of the numbers.
+ * the writer. The ids, names and replacements below are the rows of the old
+ * authoritative catalogue; the generated GFX_RETIRED_OP_* macros must agree
+ * with them, and no active GFX_OP_ROW may carry one of the numbers.
  *
  * A retired opcode must not be downgraded to an unknown-extension skip when
  * flags bit 0 is set, nor to an unallocated core opcode when it is clear. It
- * also must not be reissued: state_core moved from 0xC9 to 0xCD in wire v5
- * for exactly that reason; active rect is 0x13 in wire v7/v8, not 0x0D.
+ * also must not be reissued: state_core moved from 0xC9 to 0xCD in v5 for
+ * exactly that reason.
  */
 #include <stdio.h>
 #include <string.h>
@@ -79,7 +77,7 @@ static const active_row g_active[] = {
 
 #define ACTIVE_COUNT (sizeof(g_active) / sizeof(g_active[0]))
 
-/* A minimal, CRC-correct v8 frame whose one content op is the retired id.
+/* A minimal, CRC-correct v5 frame whose one content op is the retired id.
  * The decoder refuses the opcode before reading any payload, so an empty
  * payload is enough; a valid CRC proves the refusal is not a CRC failure. */
 static size_t make_frame(uint8_t *frame, uint8_t opcode, uint8_t flags) {

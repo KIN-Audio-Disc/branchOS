@@ -47,10 +47,8 @@ To keep a two-repo split from becoming a drift source, the edge is a contract:
 4. **Additions are non-breaking; changes are a version bump.** Removing or
    re-meaning an op is a breaking change and needs both repos in one planned
    step. This is the price of the split, stated once, up front.
-5. **The edge is one-way.** No artefact of `kin-engines` may reference `leafos`.
-   This is a convention, **not** an enforced check: this repository's workflow has
-   no no-back-reference grep step (`docs/CI.md` §4 names the gap). The earlier
-   claim that a grep gate enforces the rule was false.
+5. **The edge is one-way.** No artefact of `kin-engines` may reference `leafos`;
+   a grep gate in `kin-engines` CI enforces it.
 
 Integration — leafOS + engines + platform together — **is gated nowhere, today.**
 This document used to say it was gated in `ap510dl-template` "because it is the
@@ -117,8 +115,7 @@ itself canonical stayed empty.
 
 1. **No library source in a consumer.** A CI check in each consumer greps for
    library-owned paths and fails.
-2. **No back-reference.** No `kin-engines` artefact names `leafos`. Unenforced;
-   see §2.5 and `docs/CI.md` §4.
+2. **No back-reference.** No `kin-engines` artefact names `leafos`.
 3. **Generated or it did not happen.** The op surface and the wire exist only as
    generated artefacts, verified by regeneration.
 4. **Pins, not branches.** A consumer pins a **commit**: normally the one a

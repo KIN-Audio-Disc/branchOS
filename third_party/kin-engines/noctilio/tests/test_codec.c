@@ -14,8 +14,7 @@
  * unsupported WAV variants (bad magic, truncation, missing data, IEEE
  * float, 24-bit, 3-channel) all return NOCTILIO_ERR_CODEC instead of
  * invented metadata; MP3/FLAC/Opus have no decoder and return
- * NOCTILIO_ERR_NOT_IMPLEMENTED, and Opus ENCODE is refused the same way
- * (negative control: no headerless PCM written to a .opus path).
+ * NOCTILIO_ERR_NOT_IMPLEMENTED.
  */
 
 #include "noctilio/noctilio.h"
@@ -525,27 +524,6 @@ static void test_lossy_not_implemented(void) {
   PASS();
 }
 
-/* ── I11: Opus encode is REFUSED, never silently written as PCM ───────── */
-
-/* Negative control: a caller asking for Opus must get a documented error.
- * Before the fix this opened "successfully" and wrote raw S16 PCM into the
- * .opus path with no container, so this asserts both the refusal AND that
- * no file was created. */
-static void test_encode_opus_refused(void) {
-  noctilio_codec_ctx_t *enc = NULL;
-  char path[64];
-  snprintf(path, sizeof(path), "/tmp/noc_codec_opus_refused_%ld.opus",
-           (long)getpid());
-  remove(path);
-  assert(noctilio_encode_open(path, NOCTILIO_CODEC_OPUS, TEST_SR, &enc) ==
-         NOCTILIO_ERR_NOT_IMPLEMENTED);
-  assert(enc == NULL);
-  FILE *fp = fopen(path, "rb");
-  assert(fp == NULL); /* refused before fopen: no headerless PCM on disk */
-  if (fp) fclose(fp);
-  PASS();
-}
-
 int main(void) {
   printf("test_codec:\n");
   noc_tmp_path(g_test_path, sizeof(g_test_path), "codec_output.wav");
@@ -559,7 +537,6 @@ int main(void) {
   test_wav_22050_stereo();
   test_wav_malformed();
   test_lossy_not_implemented();
-  test_encode_opus_refused();
   free(g_tone);
   remove(TEST_PATH);
   printf("  All passed.\n");

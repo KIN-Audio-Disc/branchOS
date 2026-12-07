@@ -1,7 +1,6 @@
 /* test_frame.c — gate `frame-dialect`.
  *
- * Known-answer gate for the two walks, with no renderer linked. Live
- * identity: wire header byte 8; library 0.1.0 (independent axes).
+ * Known-answer gate for the two walks, with no renderer linked:
  *  1. the committed flag-clear core vectors are reproduced and decoded with
  *     their original bytes and CRC untouched;
  *  2. flagged extension vectors carry a generated u8 length that the table
@@ -314,9 +313,8 @@ static void test_refusals(void) {
                        "08 07 00 01 00 00 00 00 00 41",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_END_FRAME_NOT_LAST");
-  /* 0xFE is an unallocated extension, NOT one of the 33 reserved retired ids
-   * (seven of which originated in wire v5), which have their own named status
-   * in retired-opcode-refusal. */
+  /* 0xFE is an unallocated extension, NOT one of v5's seven reserved retired
+   * ids (which have their own named status in retired-opcode-refusal). */
   expect_named_refusal(
       "a flagged extension with no length byte is refused",
       "08 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,

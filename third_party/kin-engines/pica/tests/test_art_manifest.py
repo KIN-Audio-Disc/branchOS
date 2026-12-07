@@ -27,7 +27,6 @@ the COMMITTED FILES rather than from the generator:
 
 Run: `cd tests && python3 -m unittest -v test_art_manifest`.
 """
-import contextlib
 import hashlib
 import importlib.util
 import json
@@ -168,42 +167,6 @@ def seeded_db(path):
     return path
 
 
-# Seeding is the same deterministic migrate + import for every test that needs a
-# master. Do it ONCE per module, keep the fixture read-only, and let the two
-# tests that must mutate rows work on a private copy: shared setup, independent
-# state. The byte-equality and repeat-run assertions below are unchanged.
-_SHARED_TMP = None
-_SHARED_DB = None
-
-
-def setUpModule():
-    global _SHARED_TMP, _SHARED_DB
-    _SHARED_TMP = tempfile.mkdtemp(prefix="pica-art-shared-")
-    _SHARED_DB = seeded_db(os.path.join(_SHARED_TMP, "master.sqlite"))
-    os.chmod(_SHARED_DB, 0o444)
-
-
-def tearDownModule():
-    global _SHARED_TMP, _SHARED_DB
-    if _SHARED_TMP is not None:
-        os.chmod(_SHARED_DB, 0o644)
-        shutil.rmtree(_SHARED_TMP)
-        _SHARED_TMP = None
-        _SHARED_DB = None
-
-
-@contextlib.contextmanager
-def scratch_db():
-    """(tmp dir, writable DB) copied from the read-only shared master."""
-    tmp = tempfile.mkdtemp(prefix="pica-art-")
-    try:
-        db = os.path.join(tmp, "master.sqlite")
-        shutil.copyfile(_SHARED_DB, db)
-        yield tmp, db
-    finally:
-        shutil.rmtree(tmp)
-
-
 class WireArtTest(unittest.TestCase):
     """The committed manifest against the committed pack."""
 
@@ -316,10 +279,12 @@ class GeneratedManifestTest(unittest.TestCase):
     """The manifest is DERIVED: regenerating it changes nothing."""
 
     def test_committed_manifest_reproduces_from_the_committed_master(self):
-        with tempfile.TemporaryDirectory(prefix="pica-art-") as tmp:
+        tmp = tempfile.mkdtemp(prefix="pica-art-")
+        try:
+            db = seeded_db(os.path.join(tmp, "master.sqlite"))
             out = os.path.join(tmp, "assets.json")
             art_dir = os.path.join(tmp, "art")
-            r = run(AUDIO_FETCH, "manifest", "--db", _SHARED_DB,
+            r = run(AUDIO_FETCH, "manifest", "--db", db,
                     "--out", out, "--art-dir", art_dir)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             with open(out, "rb") as fh:
@@ -331,16 +296,20 @@ class GeneratedManifestTest(unittest.TestCase):
                              " generator (audio AND art sections)")
             # And a second run is the same bytes: the digests come from the
             # pipeline, not from a clock, an RNG or a row order.
-            r = run(AUDIO_FETCH, "manifest", "--db", _SHARED_DB,
+            r = run(AUDIO_FETCH, "manifest", "--db", db,
                     "--out", out, "--art-dir", art_dir)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             with open(out, "rb") as fh:
                 self.assertEqual(fh.read(), want)
+        finally:
+            shutil.rmtree(tmp)
 
     def test_regenerated_artefacts_match_the_committed_ones(self):
-        with tempfile.TemporaryDirectory(prefix="pica-art-") as tmp:
+        tmp = tempfile.mkdtemp(prefix="pica-art-")
+        try:
+            db = seeded_db(os.path.join(tmp, "master.sqlite"))
             art_dir = os.path.join(tmp, "art")
-            r = run(AUDIO_FETCH, "manifest", "--db", _SHARED_DB,
+            r = run(AUDIO_FETCH, "manifest", "--db", db,
                     "--out", os.path.join(tmp, "assets.json"),
                     "--art-dir", art_dir)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -351,6 +320,8 @@ class GeneratedManifestTest(unittest.TestCase):
                     want = fh.read()
                 with open(os.path.join(art_dir, name), "rb") as fh:
                     self.assertEqual(fh.read(), want, name)
+        finally:
+            shutil.rmtree(tmp)
 
     def test_section_is_json_from_the_review_surface_alone(self):
         # No DB, no network: the committed JSONL is enough, which is what makes
@@ -452,7 +423,9 @@ class RefusalTest(unittest.TestCase):
         # The shipped schema has no art digest; if a migration adds one it must
         # be held to the bytes. Simulated with the table `declared_art_digests`
         # reads, so the check is exercised rather than assumed.
-        with scratch_db() as (tmp, db):
+        tmp = tempfile.mkdtemp(prefix="pica-art-")
+        try:
+            db = seeded_db(os.path.join(tmp, "master.sqlite"))
             conn = sqlite3.connect(db)
             conn.row_factory = sqlite3.Row
             try:
@@ -480,6 +453,8 @@ class RefusalTest(unittest.TestCase):
                                  self.art.ART_MALFORMED)
             finally:
                 conn.close()
+        finally:
+            shutil.rmtree(tmp)
 
     def test_publish_refuses_a_file_that_belies_its_name(self):
         tmp = tempfile.mkdtemp(prefix="pica-art-")
@@ -499,7 +474,9 @@ class RefusalTest(unittest.TestCase):
     def test_the_manifest_cli_refuses_and_writes_nothing(self):
         # End to end: a release whose cover row is gone cannot produce a
         # manifest — the generator names it and exits non-zero.
-        with scratch_db() as (tmp, db):
+        tmp = tempfile.mkdtemp(prefix="pica-art-")
+        try:
+            db = seeded_db(os.path.join(tmp, "master.sqlite"))
             conn = sqlite3.connect(db)
             try:
                 conn.execute("DELETE FROM release_cover WHERE release_id = 3")
@@ -524,6 +501,8 @@ class RefusalTest(unittest.TestCase):
                 doc = json.load(fh)
             self.assertEqual({e["release_id"] for e in doc["art"]},
                              {1, 6, 9, 11, 13, 15, 16, 18, 19})
+        finally:
+            shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":

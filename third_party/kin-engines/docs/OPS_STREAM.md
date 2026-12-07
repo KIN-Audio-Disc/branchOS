@@ -1,12 +1,7 @@
 ## Wire v8 — native semantics (2026-12-06)
 
-LIVE KDP IDENTITY: wire.version=8; library=0.1.0; active=35; retired=33; rect=0x13.
-
 `kdp/ops/ops.json` declares `wire.version = 8`; header byte 8 and both dialect
-walks are unchanged. The generated table has **35 rows** (34 wire opcodes plus
-one ABI-only `log_i32` import); the library identity is 0.1.0 from
-`kdp/include/kdp_version.h`. The commit SHA is the dependency pin, not either
-number. v7 and older frames are historical and refused by name
+walks are unchanged. v7 and older frames are historical and refused by name
 before an op is read. **33 retired rows** (two at `0x0D`: `rect_v6` and
 `fill_rect_v6`) are reserved forever and named-refused in both walks; no active
 row shadows a retired number. v8 RE-MEANS opcode `0x43` (`transform`) for text:
@@ -35,14 +30,12 @@ engine's silent bounds stay. Clip pushes at capacity are named refusals; a
 frame unwinds state before clip so a legal `clip; push; clip` frame cannot
 ratchet `clip_depth` across ticks.
 
-<!-- historical v5/v6 narrative begin -->
-The sections below are HISTORICAL v5/v6 narrative; live numbers are in the
-generated `OPS.md` and `ops_wire.h`, and the live identity is the line at the
-top of this file.
+The sections below are historical v5/v6 narrative; live numbers are in the
+generated `OPS.md` and `ops_wire.h`.
 
 # The op stream — ops-out
 
-## Historical: wire v6 — the ink authority (2026-12-05)
+## Wire v6 — the ink authority (2026-12-05)
 
 `kdp/ops/ops.json` now declares `wire.version = 6` (header byte 6). v5 frames
 are historical and are refused `KDP_FRAME_BAD_VERSION` before any op is read.
@@ -58,8 +51,8 @@ governs every draw. Generated mirrors and `ops/generated/OPS.md` carry the
 same authority.
 
 
-Status: **implemented** (`gyrfalcon` 0.6.0) with KDP framing owned by
-`kdp/` (library 0.1.0; wire 8; `0.0.1` below is the historical framing decision). Surface: `gyrfalcon/include/gyrfalcon_ops.h` for execution and
+Status: **implemented** (`gyrfalcon` 0.6.0) with KDP v0.0.1 framing owned by
+`kdp/`. Surface: `gyrfalcon/include/gyrfalcon_ops.h` for execution and
 `kdp/include/kdp_frame.h` for writing/decoding frames. Wire authority:
 `kdp/ops/ops.json`, rendered to `kdp/ops/generated/**`; `gyrfalcon/ops/**` is a
 gated byte-identical compatibility mirror written by the same generator. This
@@ -152,7 +145,7 @@ op     := u8 opcode, payload fields in table order, blob when the op declares on
   deliberately at pin time, where the guest module and its host are bound to
   each other by sha256, instead of being discovered at run time.
 
-### 3.1 Two walks, one table (framing accepted as KDP v0.0.1; library now 0.1.0)
+### 3.1 Two walks, one table (KDP v0.0.1)
 
 The six-byte header is unchanged; bit 0 of `flags` selects the walk and byte 0
 stays version 2. Core opcodes `0x00–0xBF` are fixed-walk in **both** dialects,
@@ -647,5 +640,3 @@ before emitting, rather than discovering it as a counted skip.
 * **Op vocabulary growth is a wire version question.** See §3's closed-wire
   note; the version byte exists so that a future incompatible framing is
   detectable rather than ambiguous.
-
-<!-- historical v5/v6 narrative end -->

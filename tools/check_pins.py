@@ -123,15 +123,15 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="38d429ed79ff0443e8a3e1314bf014ca27886a28",
+        commit="a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
             "Untagged v8 wire authority on main (gyrfalcon 0.13.0): transform "
-            "applies to text, and the gate/pike authorities are derived rather "
-            "than copied. The 16-byte MSDF text row, the 12-byte text_shadow "
-            "state op and the native gradients stay; the generated mirrors "
-            "agree with ops.json."
+            "now applies to text, composing BAM16 angles and scaling Q16 "
+            "anchors with the em. The 16-byte MSDF text row, the 12-byte "
+            "text_shadow state op and the native gradients stay; the "
+            "generated mirrors agree with ops.json."
         ),
     ),
     Pin(

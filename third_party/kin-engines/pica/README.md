@@ -32,7 +32,7 @@ clock.
 | `docs/ART.md` | **pointer** to `docs/CATALOG.md` §13 — release art (the two sizes, RGB444, dither-at-blit, why neither size is derived from the other, the pipeline, the measured cost) moved there |
 | `docs/AUDIO.md` | **pointer** to `docs/CATALOG.md` §14 — the AUDIO frame (fields and units, the two-value codec enum, the refusal table, the packer's derived values, the census) moved there |
 | `docs/AUDIO-ASSETS.md` | **pointer** to `docs/CATALOG.md` §15 — where the audio BYTES live (the id rule, the manifest, one key two media, resolving an id without re-hashing) moved there |
-| `tests/` | `reader-core`, `forward-frames`, `test_art`, `test_audio`, `pack-layout` (the one `picapack.py --selftest` runner), `library-purity`, `test_author.py` and `test_audio_authoring.py` (authoring path) |
+| `tests/` | `reader-core`, `forward-frames`, `test_art`, `test_audio`, `pack-determinism`, `pack-layout`, `library-purity`, `test_author.py` and `test_audio_authoring.py` (authoring path) |
 
 v2 is a fixed core (36 bytes per record: what every row draw needs) plus a
 per-record frame section of `(id u16, size u16, payload)` — ID3-derived. An

@@ -1,10 +1,7 @@
-"""test_pack.py — gate `pack-layout`, and the sole runner of the packer selftest.
+"""test_pack.py — gate `pack-determinism`.
 
-PackTest.setUpClass runs tools/picapack/picapack.py --selftest in a subprocess
-(which proves byte-identical repack and names each refusal case);
-test_selftest_names_every_refusal asserts that every refusal is named. CTest
-registers this module as `pack-layout`, so there is no second
-`pack-determinism` row running the same subprocess. Then independently
+Runs tools/picapack/picapack.py --selftest in a subprocess (which proves
+byte-identical repack and names each refusal case), then independently
 parses the packed fixtures/master.sample.json output with struct — no
 packer code paths — and pins the layout against docs/CATALOG.md:
 magic, version, header CRC, section offsets, vocabulary entries, role
@@ -389,8 +386,6 @@ def folded_entries(blob, off, count):
 class PackTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # The single selftest invocation in the suite: CTest's `pack-layout`
-        # row runs this module. Do not add a CTest `pack-determinism` row.
         r = subprocess.run(
             [sys.executable, PACKER, "--selftest"],
             capture_output=True,

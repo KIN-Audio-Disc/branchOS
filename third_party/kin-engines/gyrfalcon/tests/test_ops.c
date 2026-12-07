@@ -1398,10 +1398,8 @@ static void test_writer(void) {
 
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 42U) == GFX_OP_OK,
         "a frame opens");
-  /* Literal, not macro-to-macro: a wire byte change must fail here until it
-   * is reviewed; a library version change must not move this byte. */
-  CHECK(g_frame[GFX_WIRE_HDR_VERSION] == 8U,
-        "the header carries literal wire byte 8");
+  CHECK(g_frame[GFX_WIRE_HDR_VERSION] == (uint8_t)GFX_WIRE_VERSION,
+        "the header carries the wire version");
   CHECK(g_frame[GFX_WIRE_HDR_FRAME_SEQ] == 42U, "the header carries frame_seq");
   CHECK(g_frame[GFX_WIRE_HDR_CHUNK_INDEX] == 0U &&
             g_frame[GFX_WIRE_HDR_CHUNK_COUNT] == 1U,
