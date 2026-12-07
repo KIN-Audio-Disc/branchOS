@@ -21,6 +21,7 @@ SPARSE_PATHS = (
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DESTINATION = ROOT / "modules" / "neuralspot-ble-sdk"
+PATCHES = tuple(sorted((ROOT / "patches" / "ble").glob("*.patch")))
 
 
 def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
@@ -33,6 +34,56 @@ def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
         stderr=subprocess.PIPE if capture else None,
     )
     return result.stdout.strip() if capture else ""
+
+
+def patches_applied(destination: Path) -> bool:
+    """Read-only proof that the bare-metal patch set is present."""
+    try:
+        radio = (destination / "extern/AmbiqSuite/test3/src/am_devices_510L_radio.c").read_text()
+        alloc = (
+            destination
+            / "extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/alloc.h"
+        ).read_text()
+        hci = (
+            destination / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
+            "510L_radio/hci_drv_510L_radio.c"
+        ).read_text()
+        vrings = (
+            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
+            "backends/ipc_rpmsg_static_vrings.c"
+        ).read_text()
+        rpmsg = (
+            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
+            "include/ipc/ipc_rpmsg.h"
+        ).read_text()
+    except OSError:
+        return False
+    return (
+        "void am_devices_510L_radio_poll(void)" in radio
+        and "__atomic_exchange_n(&g_bIpcMboxPending" in radio
+        and "am_devices_510L_radio_work_pending(void)" in radio
+        and "IPC mailbox notify failed" in radio
+        and "g_ap510_hci_tx_count" in hci
+        and "NVDS_PARAMETER_BD_ADDRESS" in hci
+        and "VIRTIO_ROLE_IS_DRIVER(rvdev->vdev)" in vrings
+        and "volatile bool peer_bound;" in rpmsg
+        and "return malloc(size);" in alloc
+    )
+
+
+def apply_patches(destination: Path) -> None:
+    """Apply the pinned bare-metal patches, failing loudly on any drift."""
+    if patches_applied(destination):
+        return
+    if not PATCHES:
+        raise RuntimeError("no patches/ble/*.patch files; the bare-metal build needs them")
+    for patch in PATCHES:
+        # --check is not an optimisation: a patch that no longer fits the pinned
+        # snapshot is a pin defect, not a warning to swallow.
+        run("git", "apply", "--check", "--recount", str(patch), cwd=destination)
+        run("git", "apply", "--recount", str(patch), cwd=destination)
+    if not patches_applied(destination):
+        raise RuntimeError("patch chain applied but its markers are absent")
 
 
 def main() -> int:
@@ -77,10 +128,13 @@ def main() -> int:
         run("git", "sparse-checkout", "init", "--cone", cwd=destination)
         run("git", "sparse-checkout", "set", *SPARSE_PATHS, cwd=destination)
 
-    # No patch chain: the old patches/ble files were generated against a
-    # different neuralSPOT snapshot and never applied to this pin. The sync
-    # provisions the pinned snapshot verbatim; every git step above is fatal
-    # on failure, so a clean clone cannot pass without the real checkout.
+    if args.check:
+        if not patches_applied(destination):
+            print(f"patches missing: {destination}", file=sys.stderr)
+            return 1
+    else:
+        apply_patches(destination)
+
     print(f"Apollo510L BLE dependency ready: neuralSPOT {REVISION}")
     return 0
 

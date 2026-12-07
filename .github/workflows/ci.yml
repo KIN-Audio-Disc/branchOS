@@ -128,11 +128,10 @@ jobs:
           test -s modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld
 
       # cmake/Bluetooth.cmake needs the Apollo510L transport snapshot. tools/sync_ble_deps.py
-      # clones the public AmbiqAI/neuralSPOT tree at its pinned revision from a
-      # clean destination and applies NO patches: the old patches/ble chain was
-      # generated against a different snapshot, never applied to this pin, and
-      # is no longer part of the sync. A clone, revision or checkout failure is
-      # fatal here; a warm local checkout is not needed for a green result.
+      # clones the public AmbiqAI/neuralSPOT tree at its pinned revision and then
+      # applies the checked-in patches/ble chain. A patch that no longer fits is
+      # fatal, as are clone, revision and checkout failures: a warm local checkout
+      # is not needed for a green result.
       - name: Provision the Apollo510L BLE transport snapshot
         run: python3 tools/sync_ble_deps.py
 

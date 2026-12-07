@@ -1,0 +1,28 @@
+diff --git a/extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_drv_510L_radio.c b/extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_drv_510L_radio.c
+--- a/extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_drv_510L_radio.c
++++ b/extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio/hci_drv_510L_radio.c
+@@ -89,5 +89,6 @@ static hci_drv_read_t g_psReadBuffers[NUM_HCI_READ_BUFFERS];
+ static am_hal_queue_t g_sReadQueue;
+ static uint8_t g_ui8HciTxBuf[HCI_DRV_MAX_TX_PACKET];
++extern uint8_t nvds_data[HCI_VSC_UPDATE_NVDS_CFG_CMD_LENGTH];
+ 
+ //*****************************************************************************
+ //
+@@ -191,6 +192,7 @@ HciDrvRadioBoot(bool bColdBoot)
+             g_BLEMacAddress[4] = 0x1a;
+             g_BLEMacAddress[5] = 0x00;
+         }
++        memcpy(&nvds_data[7], g_BLEMacAddress, sizeof(g_BLEMacAddress));
+     }
+ 
+     return ui32Status;
+@@ -299,5 +301,9 @@ uint8_t nvds_data[HCI_VSC_UPDATE_NVDS_CFG_CMD_LENGTH]=
+ {
+     NVDS_PARAMETER_MAGIC_NUMBER,
++    NVDS_PARAMETER_BD_ADDRESS,
++    NVDS_PARAMETER_LPCLK_DRIFT,
++    NVDS_PARAMETER_EXT_WAKEUP_TIME,
++    NVDS_PARAMETER_OSC_WAKEUP_TIME,
+     NVDS_PARAMETER_SLEEP_ENABLE
+    //NVDS_PARAMETER_SLEEP_DISABLE
+ };
