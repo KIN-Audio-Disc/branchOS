@@ -2,6 +2,17 @@
 
 ### Removed
 
+- **Deferred BLE cleanup closed 2026-12-07, as the follow-up to `1d5639f`.**
+  The five unreferenced `patches/ble/neuralspot-ap510l-*.patch` files are
+  removed: `git grep` found no basename reference in source, build, CI or
+  tests, and both `.github/workflows/ci.yml` and `tools/sync_ble_deps.py`
+  already provision the pinned snapshot with no patches. The Cordio
+  compatibility shims deleted in `1d5639f` are no longer presented as live:
+  the note under `## 2026-08-13` and the inline notes in
+  `docs/CONSOLIDATION-2026-11-09.md` keep their historical text while dating
+  and closing those mentions. `ports/cordio/{wsf_os.c,wsf_timer.c}` stay as
+  host-test-only sources.
+
 - **E6: the v2 creative path is deleted, and the adopted v4 guest is the
   default UI.** `src/ui_source_as.c` now ticks the core twice (60 Hz), then
   calls `creative_guest_tick()` (30 Hz), then quantises the panel — the
@@ -317,6 +328,11 @@
   characteristic with status 1). With the FreeRTOS-heap mapping, BLE init
   succeeds and the device advertises (`s_advertising=1`, all 10 HIL
   heartbeats sent) — verified on the EVB via the probe.
+  > **Historical — closed 2026-12-07 (`1d5639f`).**
+  > `ports/cordio/nsx_ble_compat.h` and the Cordio transport that used it were
+  > deleted in `1d5639f`. The bring-up result above is kept as the record of
+  > that earlier work, not as current status; `docs/BLUETOOTH.md` is the live
+  > host summary.
 - BLE init diagnostics (`ap510_ble_diag_stage/status`): probe-readable stage
   + status of the failing `ap510_ble_init()` step when SWO is unavailable.
 

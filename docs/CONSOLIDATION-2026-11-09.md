@@ -6,6 +6,16 @@ paths auto-merged; 29 conflicted; every one is resolved below with the side that
 won and why. Nothing is deleted in this pass — superseded files are marked here
 and removed by the item named against them.
 
+> **Historical record, 2026-11-09; closure dated 2026-12-07.** Everything
+below is kept as the state of that merge, not as current status. The Cordio
+compatibility shims named below (`ports/cordio/ap510_ble_compat.c` and
+`ports/cordio/nsx_ble_compat.h`) were deleted in `1d5639f` (2026-12-07); the
+five `patches/ble/neuralspot-ap510l-*.patch` files were removed in its deferred
+follow-up on the same date after `git grep` found no live reference.
+`ports/cordio/{wsf_os.c,wsf_timer.c}` remain as host-test-only sources. Inline
+notes below close each affected mention; the live BLE host is described in
+`docs/BLUETOOTH.md`.
+
 - Branch: `merge/kinv2-consolidation-2026-11-09` (main is untouched).
 - Gate: `cmake -S tests/host -B build/host-tests -G Ninja && cmake --build
   build/host-tests && ctest --test-dir build/host-tests` → **59/59 passed** from
@@ -163,6 +173,12 @@ not removed:
 `src/{ble_peripheral.c,ble_peripheral.h,creative_runtime.c,creative_runtime.h,stdio_itm.c}`,
 `tests/{test_wsf_os.c,test_wsf_timer.c}`, `tools/hil_swo_test.py`.
 
+**Closed 2026-12-07:** this list is the 2026-11-09 restore record, not the
+present tree. The two shims in it were deleted by `1d5639f`, and all five
+`patches/ble/neuralspot-ap510l-*.patch` files were removed in that commit's
+deferred follow-up. Only `ports/cordio/{wsf_os.c,wsf_timer.c}` from these rows
+survive, as host tests.
+
 ## The deletion set against each parent (the proof)
 
 Both directions, pasted rather than summarised, because "nothing is deleted" is a
@@ -208,6 +224,11 @@ side effect and nothing here depends on them.
 | `src/app_runtime.c`, `src/app_runtime.h` | leafOS | as above. Removed since this review; no longer in the tree. |
 | `src/aic3204.c`, `src/aic3204.h`, `src/audio_player.c`, `src/audio_dsp.c`, `src/aic3204_{dsp,peq,djm_eq}.c` | the AUDIO port is **`src/i2s_out.c` + `src/aic3204_i2c.c`** | **flagged, not decided.** Two codec driver families now coexist and both build (the enum guard above is what lets them). Only one can own the codec; retiring B's family touches its own tests, so it belongs to the audio step of the port, not to this pass. |
 
+The `ports/cordio/{wsf_os.c,wsf_timer.c,ap510_ble_compat.c,nsx_ble_compat.h}`
+row is **closed 2026-12-07**: the two shims were deleted in `1d5639f`, leaving
+`wsf_os.c` and `wsf_timer.c` as the only paths in that row still in the tree
+(host tests only). The queue-item wording in the row is the 2026-11-09 plan.
+
 ## Deliberately left open
 
 1. **The firmware target still wires A's Cordio stack** behind `AP510_ENABLE_BLE`
@@ -234,6 +255,10 @@ side effect and nothing here depends on them.
    paths) sitting inside A's NSX target set; that is the next gated commit. The
    default image (`AP510_ENABLE_BLE=OFF`) does not compile this file and is green.
    Item: transport swap, queue item 2(c).
+   **Closed 2026-12-07:** the `-include ports/cordio/nsx_ble_compat.h` wiring
+   and the shim itself were removed in `1d5639f`; `CMakeLists.txt:20` now
+   selects the miniBLE application behind `AP510_ENABLE_BLE`. This item is
+   retained as the 2026-11-09 diagnosis, not as current wiring.
 2. **B's boot smoke tests are not called from `main()`** (`cmsis_dsp_smoke`,
    `audio_cmd_aot_smoke`): their modules are not in A's firmware target, so a
    call would be an unproven link. Restore them when those modules join the
