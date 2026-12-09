@@ -1,0 +1,12 @@
+# miniuwb golden regression: integer_tick_convergence
+# Four integer ticks converge by median with bounded spread; distance is a Q16 host projection, never a measurement claim.
+schema 1
+abi 0.1.0
+frame min=21 max=255 checksum=xor
+step 1 type=MU_ACT_INIT role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=10 value=0 bytes=4d550101000000000000000a000000000000000012 status=MU_STATUS_OK event=MU_EVT_INIT event_session=0
+step 2 type=MU_ACT_SET_ROLE role=MU_STATE_TAG flags=0 session_id=0 peer_id=0 now_ms=20 value=0 bytes=4d550103030000000000001400000000000000000d status=MU_STATUS_OK event=MU_EVT_ROLE_CHANGED event_session=0
+step 3 type=MU_ACT_SESSION_START role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=3 now_ms=30 value=0 bytes=4d550104000000000003001e000000000000000000 status=MU_STATUS_OK event=MU_EVT_SESSION_STARTED event_session=1
+step 4 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=3 now_ms=40 value=100 bytes=4d5501060000000100030028000000640000000051 status=MU_STATUS_OK event=MU_EVT_NONE event_session=0
+step 5 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=3 now_ms=50 value=102 bytes=4d5501060000000100030032000000660000000049 status=MU_STATUS_OK event=MU_EVT_NONE event_session=0
+step 6 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=3 now_ms=60 value=98 bytes=4d550106000000010003003c000000620000000043 status=MU_STATUS_OK event=MU_EVT_NONE event_session=0
+step 7 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=3 now_ms=70 value=101 bytes=4d550106000000010003004600000065000000003e status=MU_STATUS_OK event=MU_EVT_RANGING_DONE event_session=1

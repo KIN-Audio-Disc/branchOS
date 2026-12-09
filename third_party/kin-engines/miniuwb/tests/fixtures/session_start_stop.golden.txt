@@ -1,0 +1,11 @@
+# miniuwb golden regression: session_start_stop
+# Session slots are bounded and stop matches the engine-assigned session id.
+schema 1
+abi 0.1.0
+frame min=21 max=255 checksum=xor
+step 1 type=MU_ACT_INIT role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=1000 value=0 bytes=4d55010100000000000000e80300000000000000f3 status=MU_STATUS_OK event=MU_EVT_INIT event_session=0
+step 2 type=MU_ACT_SET_ROLE role=MU_STATE_ANCHOR flags=0 session_id=0 peer_id=0 now_ms=1010 value=0 bytes=4d55010302000000000000f20300000000000000e9 status=MU_STATUS_OK event=MU_EVT_ROLE_CHANGED event_session=0
+step 3 type=MU_ACT_SESSION_START role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=7 now_ms=1020 value=0 bytes=4d55010400000000000700fc0300000000000000e5 status=MU_STATUS_OK event=MU_EVT_SESSION_STARTED event_session=1
+step 4 type=MU_ACT_SESSION_STOP role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=7 now_ms=1030 value=0 bytes=4d5501050000000100070006040000000000000018 status=MU_STATUS_OK event=MU_EVT_SESSION_STOPPED event_session=1
+step 5 type=MU_ACT_SESSION_START role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=8 now_ms=1040 value=0 bytes=4d5501040000000000080010040000000000000001 status=MU_STATUS_OK event=MU_EVT_SESSION_STARTED event_session=2
+step 6 type=MU_ACT_SESSION_STOP role=MU_STATE_UNINIT flags=0 session_id=2 peer_id=8 now_ms=1050 value=0 bytes=4d550105000000020008001a040000000000000008 status=MU_STATUS_OK event=MU_EVT_SESSION_STOPPED event_session=2

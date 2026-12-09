@@ -427,6 +427,38 @@ endif()
 # exists, so the flags are attached here.
 target_link_libraries(ap510_littlefs PUBLIC nsx::board_flags)
 
+# The pinned miniBLE engine owns the connection slots, bond projection and
+# recovery detectors. The target host only supplies events/actions, the
+# clock and the HCI/MRAM/KDP effects. Defined unconditionally so its board
+# flags can be attached once below, next to the miniUWB port's targets.
+add_library(minible_engine STATIC
+    third_party/kin-engines/minible/src/minible_abi.c
+    third_party/kin-engines/minible/src/minible_lifecycle.c
+    third_party/kin-engines/minible/src/minible_hci.c
+    third_party/kin-engines/minible/src/minible_att.c
+    third_party/kin-engines/minible/src/minible_bond.c
+    third_party/kin-engines/minible/src/minible_recovery.c
+)
+target_include_directories(minible_engine PUBLIC
+    third_party/kin-engines/minible/include
+    third_party/kin-engines/minible
+)
+
+# Thin radio adapter over the pinned miniUWB engine. No SR1120 board binding
+# exists yet, so this library is consumed by the host/HIL adapter tests rather
+# than pulled into an image by --gc-sections.
+add_subdirectory(ports/miniuwb)
+
+# The pinned engine TUs are compiled outside the image target, so they need
+# the same CPU/FPU flags explicitly: the linker refuses a ARMv4T/no-VFP mix.
+# The host test build defines the same target names without nsx::board_flags,
+# hence the TARGET guard here rather than in the port CMakeLists.
+foreach(_engine_target IN ITEMS minible_engine miniuwb_adapter miniuwb_engine)
+    if(TARGET ${_engine_target})
+        target_link_libraries(${_engine_target} PUBLIC nsx::board_flags)
+    endif()
+endforeach()
+
 if(AP510_ENABLE_BLE)
     add_subdirectory(ports/miniBLE)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
@@ -529,7 +561,6 @@ if(AP510_ENABLE_BLE)
     target_sources(ap510dl_template PRIVATE
         src/ble_mini_host.c
         src/ble_mini_kdp.c
-        src/ble_recovery.c
         src/kdp_stream.c
         src/kdp_encoder.c
         src/kdp_transport.c
@@ -653,7 +684,7 @@ target_link_libraries(ap510dl_template PRIVATE
 target_compile_definitions(ap510dl_template PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
 
 if(AP510_ENABLE_BLE)
-    target_link_libraries(ap510dl_template PRIVATE miniBLE ap510_ble_transport)
+    target_link_libraries(ap510dl_template PRIVATE miniBLE minible_engine ap510_ble_transport)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1)
     # The shared app layer's recovery watchdogs ask for a millisecond tick.
     # In the bare-metal image that is the CMSIS/DWT counter, never a

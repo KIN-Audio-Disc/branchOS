@@ -3,6 +3,8 @@
 
 #include <string.h>
 
+#include "miniuwb/miniuwb_modules.h"
+
 static bool sr1120_ready(const sr1120_t *dev) {
     return dev != NULL && dev->initialized && dev->spi != NULL && dev->spi->transfer != NULL;
 }
@@ -185,4 +187,61 @@ sr1120_status_t sr1120_irq_clear(sr1120_t *dev) {
         dev->last_irq_flags = 0U;
     }
     return status;
+}
+
+sr1120_status_t sr1120_mu_action(const mu_event_t *event, mu_action_t *action) {
+    if (event == NULL || action == NULL) {
+        return SR1120_ERR_ARG;
+    }
+    memset(action, 0, sizeof(*action));
+    action->now_ms = event->now_ms;
+    action->session_id = event->session_id;
+    action->peer_id = event->peer_id;
+
+    switch ((mu_event_type_t)event->type) {
+    case MU_EVT_INIT:
+        action->type = MU_ACT_INIT;
+        break;
+    case MU_EVT_RESET_DONE:
+        action->type = MU_ACT_RESET;
+        break;
+    case MU_EVT_ROLE_CHANGED:
+        action->type = MU_ACT_SET_ROLE;
+        action->role = event->state;
+        break;
+    case MU_EVT_SESSION_STARTED:
+        action->type = MU_ACT_SESSION_START;
+        break;
+    case MU_EVT_SESSION_STOPPED:
+        action->type = MU_ACT_SESSION_STOP;
+        break;
+    case MU_EVT_RANGING_DONE:
+        /* A range sample is an observation; convergence and distance are
+         * engine decisions, never made in this driver. */
+        action->type = MU_ACT_OBSERVE;
+        action->value = event->ticks;
+        break;
+    case MU_EVT_STALE:
+    case MU_EVT_TIMEOUT:
+        action->type = MU_ACT_TICK;
+        break;
+    case MU_EVT_NONE:
+    default:
+        action->type = MU_ACT_NONE;
+        break;
+    }
+    return SR1120_OK;
+}
+
+sr1120_status_t sr1120_mu_tx_frame(sr1120_t *dev, const mu_action_t *action, uint8_t *frame,
+                                   size_t cap, size_t *frame_len) {
+    if (!sr1120_ready(dev) || action == NULL || frame == NULL || frame_len == NULL) {
+        return SR1120_ERR_ARG;
+    }
+    const size_t encoded = mu_frame_encode(frame, cap, action);
+    if (encoded == 0U || encoded > SR1120_PAYLOAD_MAX) {
+        return SR1120_ERR_TOO_LARGE;
+    }
+    *frame_len = encoded;
+    return sr1120_tx_frame(dev, frame, encoded);
 }

@@ -19,6 +19,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "miniuwb/miniuwb_abi.h"
+
 /* Register addresses from datasheet §6. All registers are 16-bit and carry a
  * 6-bit address in the command byte. */
 enum {
@@ -99,5 +101,16 @@ sr1120_status_t sr1120_rx_frame(sr1120_t *dev, uint8_t *payload, size_t cap, siz
 sr1120_status_t sr1120_irq_asserted(const sr1120_t *dev, bool *asserted);
 sr1120_status_t sr1120_irq_status(sr1120_t *dev, uint16_t *flags);
 sr1120_status_t sr1120_irq_clear(sr1120_t *dev);
+
+/* Radio-event -> engine-action translation. This is a POD conversion only:
+ * session/ranging/state decisions stay in the pinned miniUWB engine. The
+ * action carries the event's now_ms unchanged (the engine never reads a
+ * clock). */
+sr1120_status_t sr1120_mu_action(const mu_event_t *event, mu_action_t *action);
+
+/* Encode an engine action with the engine's pure frame writer and push it
+ * through the same single-CSN burst path as any other SR1120 packet. */
+sr1120_status_t sr1120_mu_tx_frame(sr1120_t *dev, const mu_action_t *action, uint8_t *frame,
+                                   size_t cap, size_t *frame_len);
 
 #endif /* SR1120_H */

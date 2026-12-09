@@ -15,17 +15,18 @@ file. The prose around them is hand-written and stays.
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `bbcde32d90343f6f45ba3711fb3a47dac51f5451` | 293 | `eba7aa29360c70936b625078052f5d29e9549ff741cea5e1c7871559d8584b4b` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `ebda18ddb4ca632a77f0e72262ad7f223c07a6bb` | 542 | `e5e047a520995dfa1313e802551f3d72e10609c5c1f78018cba3f77b61f4a3c1` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `10485e0008055c140c45a2c37739c4fbe467fb13` | 606 | `62c84eeaa7bdb44374b8e8d0884f6a0c542f09ba4f0979c17d7c0edd095dacd9` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 37,365,831 bytes (35.63 MiB) — leafos 4,794,814, kin-engines 12,078,014, wamr 20,493,003.
+Tracked size: 37,600,915 bytes (35.86 MiB) — leafos 4,794,814, kin-engines 12,313,098, wamr 20,493,003.
 <!-- END GENERATED VENDORED SIZE -->
 
-`kin-engines` has eleven engine directories (`gyrfalcon`,
+`kin-engines` has thirteen engine directories (`gyrfalcon`,
 `nautilus`, `noctilio`, `morpho`, `weaver`, `sepia`, `luscinia`,
-`pica`, `arachnid`, `catalog` and the protocol engine `kdp`); `kestrel` was
+`pica`, `arachnid`, `catalog`, the protocol engine `kdp`, `minible` and
+`miniuwb`); `kestrel` was
 retired upstream and only some are
 reachable from leafos, but the whole *tracked* tree is well under the point
 where a subset would be worth the divergence, so all of it is vendored: what
@@ -52,8 +53,9 @@ that exact local commit by leafOS's `scripts/build-creative-guest.mjs` and
 `489f0b89c2a0c14a3a7cc995b3616fe3ca7d5318` (read from `git ls-tree HEAD
 third_party/kin-engines` in the source tree). That gitlink is leafOS's own
 local pin; this template deliberately vendors the separate untagged authority
-<!-- PIN:kin-engines.commit -->`ebda18ddb4ca632a77f0e72262ad7f223c07a6bb`<!-- /PIN -->
-with the arachnid wrap and pica bounds fixes. `leafos` also records
+<!-- PIN:kin-engines.commit -->`10485e0008055c140c45a2c37739c4fbe467fb13`<!-- /PIN -->
+with the arachnid wrap and pica bounds fixes plus the `minible` and
+`miniuwb` host-neutral engines. `leafos` also records
 `external/references/p5js` at
 `da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised
 inside the vendored leafos tree (that would duplicate 10 MiB);

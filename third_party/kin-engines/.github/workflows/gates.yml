@@ -27,11 +27,13 @@ on:
     # Only engine dirs and shared root build/workflow files schedule the
     # default lane; a docs-only or unrelated change re-runs nothing. The shared
     # root files are here because a change to the root gate runner affects all
-    # nine engines. schedule / workflow_dispatch carry no paths filter, so
+    # engines. schedule / workflow_dispatch carry no paths filter, so
     # they always run the workflow and the full root gate.
     paths:
       - 'catalog/**'
       - 'kdp/**'
+      - 'minible/**'
+      - 'miniuwb/**'
       - 'gyrfalcon/**'
       - 'noctilio/**'
       - 'nautilus/**'
@@ -45,6 +47,8 @@ on:
     paths:
       - 'catalog/**'
       - 'kdp/**'
+      - 'minible/**'
+      - 'miniuwb/**'
       - 'gyrfalcon/**'
       - 'noctilio/**'
       - 'nautilus/**'
@@ -90,6 +94,68 @@ jobs:
           cmake --preset host-debug
           cmake --build --preset host-debug
           ctest --preset host-debug
+
+  # ── Job 0b — minible (portable BLE engine, ABI authority) ──────────────
+  # Both presets plus both generators: a stale generated header or golden
+  # fixture is a red lane, not a silent drift from abi.json.
+  minible:
+    name: minible · ${{ matrix.preset }}
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [host-debug, host-release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cmake + ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build build-essential python3
+      - name: ABI + golden authority
+        working-directory: minible
+        run: |
+          python3 tools/gen_abi.py --check
+          python3 tools/gen_golden.py --check
+      - name: cmake configure / build / ctest (${{ matrix.preset }})
+        working-directory: minible
+        run: |
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+          ctest --preset ${{ matrix.preset }}
+
+  # ── Job 0c — miniuwb (portable SR1120 engine, ABI authority) ──────────
+  # Both presets plus both generators: a stale generated header or golden
+  # fixture is a red lane, not a silent drift from abi.json.
+  miniuwb:
+    name: miniuwb · ${{ matrix.preset }}
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [host-debug, host-release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cmake + ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build build-essential python3
+      - name: ABI + golden authority
+        working-directory: miniuwb
+        run: |
+          python3 tools/gen_abi.py --check
+          python3 tools/gen_golden.py --check
+      - name: cmake configure / build / ctest (${{ matrix.preset }})
+        working-directory: miniuwb
+        run: |
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+          ctest --preset ${{ matrix.preset }}
 
   # ── Job 1 — gyrfalcon ───────────────────────────────────────────────────
   # host-debug enables GYRFALCON_SANITIZE (ASan + UBSan); host-release proves
@@ -350,12 +416,14 @@ jobs:
             echo "$lib: $checked source file(s) audited against $list"
           }
           audit kdp
+          audit minible
+          audit miniuwb
           audit gyrfalcon
           audit nautilus
           if [ "$rc" -ne 0 ]; then
             echo "source-set audit FAILED: a library source file is missing from its CMake target"
           else
-            echo "source-set audit OK: kdp + gyrfalcon + nautilus CMakeLists name every src/*.c"
+            echo "source-set audit OK: kdp + minible + miniuwb + gyrfalcon + nautilus CMakeLists name every src/*.c"
           fi
           exit "$rc"
       # The genops --check authority was exercised only by the

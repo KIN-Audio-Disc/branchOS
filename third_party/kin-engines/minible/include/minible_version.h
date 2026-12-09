@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#ifndef MINIBLE_VERSION_H
+#define MINIBLE_VERSION_H
+
+#define MINIBLE_VERSION_MAJOR 0
+#define MINIBLE_VERSION_MINOR 1
+#define MINIBLE_VERSION_PATCH 0
+#define MINIBLE_VERSION_STRING "0.1.0"
+
+#endif /* MINIBLE_VERSION_H */

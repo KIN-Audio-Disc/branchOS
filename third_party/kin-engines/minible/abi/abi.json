@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "version": { "major": 0, "minor": 1, "patch": 0 },
+  "note": "miniBLE portable engine — the SINGLE authority for event/action/state enums, struct widths, limits and golden bytes. Generated C and fixtures are derived; never hand-edit them.",
+  "enums": {
+    "event": [
+      { "name": "MB_EVT_NONE", "value": 0 },
+      { "name": "MB_EVT_ADV_STARTED", "value": 1 },
+      { "name": "MB_EVT_ADV_STOPPED", "value": 2 },
+      { "name": "MB_EVT_CONNECT_IND", "value": 3 },
+      { "name": "MB_EVT_DISCONNECT_IND", "value": 4 },
+      { "name": "MB_EVT_CONNECTION_STALE", "value": 5 },
+      { "name": "MB_EVT_MTU_UPDATED", "value": 6 },
+      { "name": "MB_EVT_CCCD_CHANGED", "value": 7 },
+      { "name": "MB_EVT_LTK_REQUEST", "value": 8 },
+      { "name": "MB_EVT_PAIRING_COMPLETE", "value": 9 },
+      { "name": "MB_EVT_HCI_ACTIVITY", "value": 10 },
+      { "name": "MB_EVT_LINK_ACTIVITY", "value": 11 }
+    ],
+    "action": [
+      { "name": "MB_ACT_NONE", "value": 0 },
+      { "name": "MB_ACT_ADV_RESTART", "value": 1 },
+      { "name": "MB_ACT_LTK_LOOKUP", "value": 2 },
+      { "name": "MB_ACT_LTK_REPLY", "value": 3 },
+      { "name": "MB_ACT_RESET_REARM", "value": 4 },
+      { "name": "MB_ACT_EXHAUSTED", "value": 5 }
+    ],
+    "state": [
+      { "name": "MB_STATE_UNINIT", "value": 0 },
+      { "name": "MB_STATE_IDLE", "value": 1 },
+      { "name": "MB_STATE_ADVERTISING", "value": 2 },
+      { "name": "MB_STATE_CONNECTED", "value": 3 },
+      { "name": "MB_STATE_SHUTDOWN", "value": 4 }
+    ],
+    "slot_state": [
+      { "name": "MB_SLOT_FREE", "value": 0 },
+      { "name": "MB_SLOT_ACTIVE", "value": 1 },
+      { "name": "MB_SLOT_STALE", "value": 2 }
+    ],
+    "status": [
+      { "name": "MB_OK", "value": 0 },
+      { "name": "MB_ERR_BAD_ARG", "value": 1 },
+      { "name": "MB_ERR_STATE", "value": 2 },
+      { "name": "MB_ERR_FULL", "value": 3 },
+      { "name": "MB_ERR_NOT_FOUND", "value": 4 },
+      { "name": "MB_ERR_UNSUPPORTED", "value": 5 },
+      { "name": "MB_ERR_BUSY", "value": 6 }
+    ],
+    "hci_kind": [
+      { "name": "MB_HCI_KIND_UNKNOWN", "value": 0 },
+      { "name": "MB_HCI_KIND_COMMAND_COMPLETE", "value": 1 },
+      { "name": "MB_HCI_KIND_DISCONNECT", "value": 2 },
+      { "name": "MB_HCI_KIND_LE_CONN_COMPLETE", "value": 3 },
+      { "name": "MB_HCI_KIND_LE_META", "value": 4 }
+    ],
+    "recovery_cause": [
+      { "name": "MB_CAUSE_NONE", "value": 0 },
+      { "name": "MB_CAUSE_CONN_DROP", "value": 1 },
+      { "name": "MB_CAUSE_ADV_VERIFY", "value": 2 },
+      { "name": "MB_CAUSE_CONN_STALE", "value": 3 }
+    ]
+  },
+  "limits": {
+    "SLOT_COUNT": 4,
+    "ADDR_LEN": 6,
+    "LTK_LEN": 16,
+    "BOND_RECORDS": 3,
+    "CCCD_COUNT": 10,
+    "ATTR_COUNT": 48,
+    "ATTR_VALUE_LEN": 16,
+    "PREP_LEN": 247,
+    "HCI_FRAME_PAYLOAD_MAX": 64,
+    "HCI_EVENT_PAYLOAD_MAX": 255,
+    "ACTION_QUEUE_MAX": 8,
+    "EVENT_QUEUE_MAX": 8,
+    "DEFAULT_MTU": 23,
+    "MAX_MTU": 247,
+    "CONN_DROP_STREAK": 2,
+    "ADV_VERIFY_MS": 2000,
+    "ADV_VERIFY_RETRY_MS": 5000,
+    "ADV_VERIFY_MAX_RESETS": 6,
+    "CONN_STALE_MS": 20000,
+    "HCI_ALIVE_TIMEOUT_MS": 30000,
+    "BOND_KEY_PEER_LTK": 1,
+    "BOND_KEY_IRK": 2,
+    "BOND_KEY_CSRK": 4,
+    "SMP_KEY_ENC": 1,
+    "SMP_KEY_ID": 2,
+    "SMP_KEY_CSRK": 4,
+    "CCCD_NOTIFY": 1,
+    "CCCD_INDICATE": 2,
+    "ATT_OP_MTU_REQ": 2,
+    "ATT_OP_READ_REQ": 10,
+    "ATT_OP_WRITE_REQ": 18,
+    "ATT_OP_PREP_WRITE_REQ": 22,
+    "ATT_OP_EXEC_WRITE_REQ": 24,
+    "ATT_ERR_INVALID_PDU": 4,
+    "ATT_ERR_INVALID_OFFSET": 7,
+    "ATT_ERR_UNSUPPORTED": 6,
+    "HCI_EVT_DISCONNECT": 5,
+    "HCI_EVT_CMD_COMPLETE": 14,
+    "HCI_EVT_LE_META": 62,
+    "HCI_SUBEVENT_LE_CONN_COMPLETE": 1
+  },
+  "structs": {
+    "mb_event_t": { "bytes": 44, "fields": "5 x int32, addr[6], payload[16]" },
+    "mb_action_t": { "bytes": 12, "fields": "3 x int32" },
+    "mb_hci_frame_t": { "bytes": 96, "fields": "8 x int32, payload[64]" },
+    "mb_health_t": { "bytes": 64, "fields": "16 x int32" }
+  },
+  "golden": {
+    "lifecycle": {
+      "case": "second_connection_after_disconnect",
+      "steps": [
+        { "n": 1, "event": "MB_EVT_ADV_STARTED", "handle": 0, "addr": "110000000000", "state": "MB_STATE_ADVERTISING", "actions": [], "slot": -1 },
+        { "n": 2, "event": "MB_EVT_CONNECT_IND", "handle": 2048, "addr": "112233445566", "state": "MB_STATE_CONNECTED", "actions": [], "slot": 0 },
+        { "n": 3, "event": "MB_EVT_DISCONNECT_IND", "handle": 2048, "addr": "112233445566", "state": "MB_STATE_IDLE", "actions": ["MB_ACT_ADV_RESTART"], "slot": -1 },
+        { "n": 4, "event": "MB_EVT_ADV_STARTED", "handle": 0, "addr": "110000000000", "state": "MB_STATE_ADVERTISING", "actions": [], "slot": -1 },
+        { "n": 5, "event": "MB_EVT_CONNECT_IND", "handle": 2049, "addr": "112233445566", "state": "MB_STATE_CONNECTED", "actions": [], "slot": 0 }
+      ]
+    },
+    "hci": [
+      { "name": "disconnect-ind", "bytes": "05040002000d", "code": 5, "plen": 4, "subevent": 0, "kind": "MB_HCI_KIND_DISCONNECT", "handle": 2, "status": 0, "payload": "0002000d", "truncated": 0, "event": "MB_EVT_DISCONNECT_IND" },
+      { "name": "le-conn-complete", "bytes": "3e0c010000020000112233445566", "code": 62, "plen": 12, "subevent": 1, "kind": "MB_HCI_KIND_LE_CONN_COMPLETE", "handle": 512, "status": 0, "payload": "010000020000112233445566", "truncated": 0, "event": "MB_EVT_CONNECT_IND" },
+      { "name": "short-plen", "bytes": "0e0800", "code": 14, "plen": 8, "subevent": 0, "kind": "MB_HCI_KIND_COMMAND_COMPLETE", "handle": -1, "status": 0, "payload": "00", "truncated": 1, "event": "MB_EVT_NONE" }
+    ],
+    "att": [
+      { "name": "mtu-247", "handle": 1, "pdu": "02f700", "rsp": "03f700", "events": ["MB_EVT_MTU_UPDATED"], "value": 247 },
+      { "name": "cccd-enable", "handle": 3, "pdu": "1203010001", "rsp": "13", "events": ["MB_EVT_CCCD_CHANGED"], "value": 1 },
+      { "name": "prep-echo", "handle": 2, "pdu": "1602000000aabbcc", "rsp": "1602000000aabbcc", "events": [], "value": 0 }
+    ]
+  }
+}

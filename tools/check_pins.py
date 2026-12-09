@@ -124,7 +124,7 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="ebda18ddb4ca632a77f0e72262ad7f223c07a6bb",
+        commit="10485e0008055c140c45a2c37739c4fbe467fb13",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(

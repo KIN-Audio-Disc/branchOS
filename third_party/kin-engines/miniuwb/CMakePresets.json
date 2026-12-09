@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "host-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "host-debug",
+      "inherits": "host-base",
+      "displayName": "miniuwb host debug (sanitizers)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MINIUWB_BUILD_TESTS": "ON",
+        "MINIUWB_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "host-release",
+      "inherits": "host-base",
+      "displayName": "miniuwb host release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MINIUWB_BUILD_TESTS": "ON",
+        "MINIUWB_SANITIZERS": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "host-debug", "configurePreset": "host-debug" },
+    { "name": "host-release", "configurePreset": "host-release" }
+  ],
+  "testPresets": [
+    { "name": "host-debug", "configurePreset": "host-debug", "output": { "outputOnFailure": true } },
+    { "name": "host-release", "configurePreset": "host-release", "output": { "outputOnFailure": true } }
+  ]
+}

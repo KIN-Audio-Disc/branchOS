@@ -1,0 +1,9 @@
+# miniuwb golden regression: init_reset
+# Init, reset, shutdown and re-init leave a bounded POD state; each accepted lifecycle command emits its named event.
+schema 1
+abi 0.1.0
+frame min=21 max=255 checksum=xor
+step 1 type=MU_ACT_INIT role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=4096 value=0 bytes=4d5501010000000000000000100000000000000008 status=MU_STATUS_OK event=MU_EVT_INIT event_session=0
+step 2 type=MU_ACT_RESET role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=8192 value=0 bytes=4d550102000000000000000020000000000000003b status=MU_STATUS_OK event=MU_EVT_RESET_DONE event_session=0
+step 3 type=MU_ACT_SHUTDOWN role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=12288 value=0 bytes=4d5501080000000000000000300000000000000021 status=MU_STATUS_OK event=MU_EVT_NONE event_session=0
+step 4 type=MU_ACT_INIT role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=16384 value=0 bytes=4d5501010000000000000000400000000000000058 status=MU_STATUS_OK event=MU_EVT_INIT event_session=0

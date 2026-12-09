@@ -247,8 +247,9 @@ opcodes are frozen in `src/kdp_protocol_table.inc:60-61`.
 transport gates: `kdp_batched_notify` drives a real multi-chunk KDP frame to
 notifications in one pass, with the no-subscriber and TX-ring-full phases;
 `uplink_opcode_length_table` and `uplink_char_write_dispatch` land ENC_STATE and
-BTN_EVENT in `kin_input`), `ble_recovery`
-(`tests/test_ble_recovery.c` — the watchdog rules, off-target),
+BTN_EVENT in `kin_input`), `ble_mini_engine_adapter`
+(`tests/host/test_ble_mini_engine_adapter.c` — miniBLE event translation,
+second-CONNECT_IND acceptance and bond projection through the pinned engine),
 `bond_store_format` and `bond_store_host` (`tests/test_bond_store_format.c`,
 `tests/test_bond_store_host.c` — the frozen MRAM record), and `wsf_os` /
 `wsf_timer` (`tests/test_wsf_os.c`, `tests/test_wsf_timer.c`) for the superseded

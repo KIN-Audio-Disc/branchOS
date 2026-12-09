@@ -1,0 +1,235 @@
+{
+  "schema": 1,
+  "name": "miniuwb",
+  "version": { "major": 0, "minor": 1, "patch": 0 },
+  "description": "Portable host-neutral LE-UWB engine ABI. Framing, state, sessions, bounded event queue and integer-tick range projection only; no radio, HAL, allocator, clock, float, ISR or callbacks.",
+  "policy": {
+    "additive_only": true,
+    "host_neutral": true,
+    "no_malloc": true,
+    "no_clock_read": true,
+    "integer_only": true,
+    "deadline": "uint32 milliseconds modulo 2^32; due when (int32_t)(now - deadline) >= 0",
+    "distance": "Host-projected from integer ticks with a host-supplied Q16 mm/tick scale. No PHY accuracy or measured-distance claim.",
+    "buffers": "Caller owns engine storage, action/event/range structs and frame buffers."
+  },
+  "enums": {
+    "events": {
+      "type": "mu_event_type_t",
+      "prefix": "MU_EVT_",
+      "values": [
+        ["NONE", 0],
+        ["INIT", 1],
+        ["RESET_DONE", 2],
+        ["ROLE_CHANGED", 3],
+        ["SESSION_STARTED", 4],
+        ["SESSION_STOPPED", 5],
+        ["RANGING_DONE", 6],
+        ["STALE", 7],
+        ["TIMEOUT", 8]
+      ]
+    },
+    "actions": {
+      "type": "mu_action_type_t",
+      "prefix": "MU_ACT_",
+      "values": [
+        ["NONE", 0],
+        ["INIT", 1],
+        ["RESET", 2],
+        ["SET_ROLE", 3],
+        ["SESSION_START", 4],
+        ["SESSION_STOP", 5],
+        ["OBSERVE", 6],
+        ["TICK", 7],
+        ["SHUTDOWN", 8]
+      ]
+    },
+    "states": {
+      "type": "mu_state_t",
+      "prefix": "MU_STATE_",
+      "values": [
+        ["UNINIT", 0],
+        ["IDLE", 1],
+        ["ANCHOR", 2],
+        ["TAG", 3],
+        ["SHUTDOWN", 4]
+      ]
+    },
+    "statuses": {
+      "type": "mu_status_t",
+      "prefix": "MU_STATUS_",
+      "values": [
+        ["OK", 0],
+        ["BAD_ARG", 1],
+        ["STATE", 2],
+        ["FULL", 3],
+        ["BUSY", 4],
+        ["STALE", 5],
+        ["TIMEOUT", 6],
+        ["UNSUPPORTED", 7]
+      ]
+    }
+  },
+  "limits": {
+    "frame_max": 255,
+    "max_sessions": 4,
+    "max_peers": 8,
+    "event_queue_depth": 8,
+    "convergence_sample_count": 4,
+    "convergence_tolerance_ticks": 12,
+    "default_timeout_ms": 1000,
+    "default_stale_window_ms": 250,
+    "default_tick_mm_q16": 262144,
+    "deadline_wrap_ms": 4294967295
+  },
+  "structs": {
+    "mu_event_t": {
+      "width": 16,
+      "fields": [
+        "uint8_t type;",
+        "uint8_t state;",
+        "uint16_t reserved0;",
+        "uint16_t session_id;",
+        "uint16_t peer_id;",
+        "uint32_t now_ms;",
+        "uint32_t ticks;"
+      ]
+    },
+    "mu_action_t": {
+      "width": 16,
+      "fields": [
+        "uint8_t type;",
+        "uint8_t role;",
+        "uint8_t flags;",
+        "uint8_t reserved0;",
+        "uint16_t session_id;",
+        "uint16_t peer_id;",
+        "uint32_t now_ms;",
+        "uint32_t value;"
+      ]
+    },
+    "mu_range_t": {
+      "width": 20,
+      "fields": [
+        "uint16_t session_id;",
+        "uint16_t peer_id;",
+        "uint32_t ticks;",
+        "uint32_t distance_q16_mm;",
+        "uint32_t observed_ms;",
+        "uint8_t samples;",
+        "uint8_t reserved0;",
+        "uint16_t reserved1;"
+      ]
+    },
+    "mu_health_t": {
+      "width": 12,
+      "fields": [
+        "uint8_t state;",
+        "uint8_t role;",
+        "uint8_t sessions;",
+        "uint8_t pending_events;",
+        "uint8_t last_status;",
+        "uint8_t flags;",
+        "uint16_t reserved0;",
+        "uint32_t now_ms;"
+      ]
+    }
+  },
+  "frame": {
+    "sync": [77, 85],
+    "version": 1,
+    "min_bytes": 21,
+    "max_bytes": 255,
+    "length_offset": 19,
+    "checksum_offset": 20,
+    "checksum": "xor of bytes 0..19 stored at byte 20",
+    "fields": [
+      { "name": "sync0", "offset": 0, "width": 1 },
+      { "name": "sync1", "offset": 1, "width": 1 },
+      { "name": "version", "offset": 2, "width": 1 },
+      { "name": "type", "offset": 3, "width": 1 },
+      { "name": "role", "offset": 4, "width": 1 },
+      { "name": "flags", "offset": 5, "width": 1 },
+      { "name": "reserved", "offset": 6, "width": 1 },
+      { "name": "session_id", "offset": 7, "width": 2 },
+      { "name": "peer_id", "offset": 9, "width": 2 },
+      { "name": "now_ms", "offset": 11, "width": 4 },
+      { "name": "value", "offset": 15, "width": 4 },
+      { "name": "length", "offset": 19, "width": 1 },
+      { "name": "checksum", "offset": 20, "width": 1 }
+    ]
+  },
+  "golden": {
+    "schema": 1,
+    "regressions": [
+      {
+        "name": "init_reset",
+        "description": "Init, reset, shutdown and re-init leave a bounded POD state; each accepted lifecycle command emits its named event.",
+        "steps": [
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 4096, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d5501010000000000000000100000000000000008" },
+          { "type": "RESET", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 8192, "value": 0, "status": "OK", "event": "MU_EVT_RESET_DONE", "event_session": 0, "bytes": "4d550102000000000000000020000000000000003b" },
+          { "type": "SHUTDOWN", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 12288, "value": 0, "status": "OK", "event": "MU_EVT_NONE", "event_session": 0, "bytes": "4d5501080000000000000000300000000000000021" },
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 16384, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d5501010000000000000000400000000000000058" }
+        ]
+      },
+      {
+        "name": "anchor_tag_switch",
+        "description": "Role changes are accepted only from IDLE/ANCHOR/TAG and emit ROLE_CHANGED with the new state.",
+        "steps": [
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 100, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d550101000000000000006400000000000000007c" },
+          { "type": "SET_ROLE", "role": "ANCHOR", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 110, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d550103020000000000006e000000000000000076" },
+          { "type": "SET_ROLE", "role": "TAG", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 120, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d5501030300000000000078000000000000000061" },
+          { "type": "SET_ROLE", "role": "ANCHOR", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 130, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d550103020000000000008200000000000000009a" }
+        ]
+      },
+      {
+        "name": "session_start_stop",
+        "description": "Session slots are bounded and stop matches the engine-assigned session id.",
+        "steps": [
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 1000, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d55010100000000000000e80300000000000000f3" },
+          { "type": "SET_ROLE", "role": "ANCHOR", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 1010, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d55010302000000000000f20300000000000000e9" },
+          { "type": "SESSION_START", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 7, "now_ms": 1020, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STARTED", "event_session": 1, "bytes": "4d55010400000000000700fc0300000000000000e5" },
+          { "type": "SESSION_STOP", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 7, "now_ms": 1030, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STOPPED", "event_session": 1, "bytes": "4d5501050000000100070006040000000000000018" },
+          { "type": "SESSION_START", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 8, "now_ms": 1040, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STARTED", "event_session": 2, "bytes": "4d5501040000000000080010040000000000000001" },
+          { "type": "SESSION_STOP", "role": "UNINIT", "flags": 0, "session_id": 2, "peer_id": 8, "now_ms": 1050, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STOPPED", "event_session": 2, "bytes": "4d550105000000020008001a040000000000000008" }
+        ]
+      },
+      {
+        "name": "integer_tick_convergence",
+        "description": "Four integer ticks converge by median with bounded spread; distance is a Q16 host projection, never a measurement claim.",
+        "steps": [
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 10, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d550101000000000000000a000000000000000012" },
+          { "type": "SET_ROLE", "role": "TAG", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 20, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d550103030000000000001400000000000000000d" },
+          { "type": "SESSION_START", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 3, "now_ms": 30, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STARTED", "event_session": 1, "bytes": "4d550104000000000003001e000000000000000000" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 3, "now_ms": 40, "value": 100, "status": "OK", "event": "MU_EVT_NONE", "event_session": 0, "bytes": "4d5501060000000100030028000000640000000051" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 3, "now_ms": 50, "value": 102, "status": "OK", "event": "MU_EVT_NONE", "event_session": 0, "bytes": "4d5501060000000100030032000000660000000049" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 3, "now_ms": 60, "value": 98, "status": "OK", "event": "MU_EVT_NONE", "event_session": 0, "bytes": "4d550106000000010003003c000000620000000043" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 3, "now_ms": 70, "value": 101, "status": "OK", "event": "MU_EVT_RANGING_DONE", "event_session": 1, "bytes": "4d550106000000010003004600000065000000003e" }
+        ]
+      },
+      {
+        "name": "stale_timeout_refusal",
+        "description": "Backwards time and an over-long observation gap are STALE; a wrap-safe session deadline expiry is TIMEOUT.",
+        "steps": [
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 1000, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d55010100000000000000e80300000000000000f3" },
+          { "type": "SET_ROLE", "role": "ANCHOR", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 1010, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d55010302000000000000f20300000000000000e9" },
+          { "type": "SESSION_START", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 9, "now_ms": 1020, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STARTED", "event_session": 1, "bytes": "4d55010400000000000900fc0300000000000000eb" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 9, "now_ms": 1030, "value": 200, "status": "OK", "event": "MU_EVT_NONE", "event_session": 0, "bytes": "4d5501060000000100090006040000c800000000dd" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 9, "now_ms": 1025, "value": 210, "status": "STALE", "event": "MU_EVT_STALE", "event_session": 1, "bytes": "4d5501060000000100090001040000d200000000c0" },
+          { "type": "OBSERVE", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 9, "now_ms": 1501, "value": 220, "status": "STALE", "event": "MU_EVT_STALE", "event_session": 1, "bytes": "4d55010600000001000900dd050000dc0000000013" },
+          { "type": "TICK", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 2021, "value": 0, "status": "TIMEOUT", "event": "MU_EVT_TIMEOUT", "event_session": 1, "bytes": "4d55010700000000000000e50700000000000000fc" }
+        ]
+      },
+      {
+        "name": "command_framing",
+        "description": "Command frames carry every action field little-endian with an XOR checksum; flags are host-owned and do not alter engine behaviour.",
+        "steps": [
+          { "type": "INIT", "role": "UNINIT", "flags": 0, "session_id": 0, "peer_id": 0, "now_ms": 16909060, "value": 0, "status": "OK", "event": "MU_EVT_INIT", "event_session": 0, "bytes": "4d550101000000000000000403020100000000001c" },
+          { "type": "SET_ROLE", "role": "TAG", "flags": 90, "session_id": 0, "peer_id": 0, "now_ms": 16909572, "value": 0, "status": "OK", "event": "MU_EVT_ROLE_CHANGED", "event_session": 0, "bytes": "4d550103035a000000000004050201000000000041" },
+          { "type": "SESSION_START", "role": "TAG", "flags": 165, "session_id": 0, "peer_id": 4660, "now_ms": 16909828, "value": 305419896, "status": "OK", "event": "MU_EVT_SESSION_STARTED", "event_session": 1, "bytes": "4d55010403a5000000341204060201785634120094" },
+          { "type": "SESSION_STOP", "role": "UNINIT", "flags": 0, "session_id": 1, "peer_id": 4660, "now_ms": 16910084, "value": 0, "status": "OK", "event": "MU_EVT_SESSION_STOPPED", "event_session": 1, "bytes": "4d550105000000010034120407020100000000003b" }
+        ]
+      }
+    ]
+  }
+}

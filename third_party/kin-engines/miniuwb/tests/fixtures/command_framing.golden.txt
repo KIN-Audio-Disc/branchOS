@@ -1,0 +1,9 @@
+# miniuwb golden regression: command_framing
+# Command frames carry every action field little-endian with an XOR checksum; flags are host-owned and do not alter engine behaviour.
+schema 1
+abi 0.1.0
+frame min=21 max=255 checksum=xor
+step 1 type=MU_ACT_INIT role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=16909060 value=0 bytes=4d550101000000000000000403020100000000001c status=MU_STATUS_OK event=MU_EVT_INIT event_session=0
+step 2 type=MU_ACT_SET_ROLE role=MU_STATE_TAG flags=90 session_id=0 peer_id=0 now_ms=16909572 value=0 bytes=4d550103035a000000000004050201000000000041 status=MU_STATUS_OK event=MU_EVT_ROLE_CHANGED event_session=0
+step 3 type=MU_ACT_SESSION_START role=MU_STATE_TAG flags=165 session_id=0 peer_id=4660 now_ms=16909828 value=305419896 bytes=4d55010403a5000000341204060201785634120094 status=MU_STATUS_OK event=MU_EVT_SESSION_STARTED event_session=1
+step 4 type=MU_ACT_SESSION_STOP role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=4660 now_ms=16910084 value=0 bytes=4d550105000000010034120407020100000000003b status=MU_STATUS_OK event=MU_EVT_SESSION_STOPPED event_session=1

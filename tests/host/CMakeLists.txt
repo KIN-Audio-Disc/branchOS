@@ -24,6 +24,22 @@ target_include_directories(kdp_generated_wire PUBLIC
     "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/ops/generated"
 )
 
+# Vendored host-neutral engines. The target host is the adapter boundary:
+# no radio/HAL code enters either engine, and no state enters the adapters.
+add_library(minible_engine STATIC
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/src/minible_abi.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/src/minible_lifecycle.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/src/minible_hci.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/src/minible_att.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/src/minible_bond.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/src/minible_recovery.c"
+)
+target_include_directories(minible_engine PUBLIC
+    "${PROJECT_ROOT}/third_party/kin-engines/minible/include"
+    "${PROJECT_ROOT}/third_party/kin-engines/minible"
+)
+add_subdirectory("${PROJECT_ROOT}/ports/miniuwb" "${CMAKE_CURRENT_BINARY_DIR}/ports-miniuwb")
+
 add_executable(test_cmsis_nn_result
     "${PROJECT_ROOT}/src/cmsis_nn_result.c"
     "${PROJECT_ROOT}/tests/test_cmsis_nn_result.c"
@@ -238,21 +254,14 @@ add_executable(test_kin_input
     "${PROJECT_ROOT}/tests/test_kin_input.c"
 )
 target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
-# Host-neutral BLE controller recovery detector. Deliberately free of WSF,
-# FreeRTOS and HCI so the watchdog rules are testable off-target; the target
-# wiring lives in src/ble_mini_host.c.
-add_executable(test_ble_recovery
-    "${PROJECT_ROOT}/src/ble_recovery.c"
-    "${PROJECT_ROOT}/tests/test_ble_recovery.c"
+# Adapter-boundary test: the host-owned translation layer and the pinned
+# engine, including the second-CONNECT_IND regression. Recovery detectors and
+# bond projection are engine-owned and tested here through the translation.
+add_executable(test_ble_mini_engine_adapter
+    "${PROJECT_ROOT}/tests/host/test_ble_mini_engine_adapter.c"
 )
-target_include_directories(test_ble_recovery PRIVATE "${PROJECT_ROOT}/src")
-# Pure miniBLE -> bond-store event translation (header-only helpers). No
-# radio, FreeRTOS or bond-store implementation is linked: the test only
-# checks the value produced by the helpers.
-add_executable(test_ble_mini_bond_events
-    "${PROJECT_ROOT}/tests/test_ble_mini_bond_events.c"
-)
-target_include_directories(test_ble_mini_bond_events PRIVATE
+target_link_libraries(test_ble_mini_engine_adapter PRIVATE minible_engine)
+target_include_directories(test_ble_mini_engine_adapter PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/ports/miniBLE"
 )
@@ -264,9 +273,22 @@ add_executable(test_sr1120_fake_spi
     "${PROJECT_ROOT}/tests/host/fakes/sr1120_spi_fake.c"
     "${PROJECT_ROOT}/tests/host/test_sr1120_fake_spi.c"
 )
+target_link_libraries(test_sr1120_fake_spi PRIVATE miniuwb_engine)
 target_include_directories(test_sr1120_fake_spi PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/tests/host/fakes"
+)
+# miniUWB host adapter: an SR1120-side event goes through the driver's POD
+# translation and the port adapter into the engine, whose event/range is then
+# checked. No SPI or hardware is involved.
+add_executable(test_miniuwb_adapter
+    "${PROJECT_ROOT}/src/sr1120.c"
+    "${PROJECT_ROOT}/tests/host/test_miniuwb_adapter.c"
+)
+target_link_libraries(test_miniuwb_adapter PRIVATE miniuwb_adapter)
+target_include_directories(test_miniuwb_adapter PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/ports/miniuwb"
 )
 # Consumer-owned arachnid RTT syntax: the same sink source the image uses,
 # driven by an injected write callback and the pinned library's ring.
@@ -962,6 +984,7 @@ kin_host_test(rtt_unblock test_rtt_unblock core)
 kin_host_test(bond_store_format test_bond_store_format core)
 kin_host_test(bond_store_host test_bond_store_host core)
 kin_host_test(sr1120_fake_spi test_sr1120_fake_spi core)
+kin_host_test(miniuwb_adapter test_miniuwb_adapter core)
 kin_host_test(arachnid_sink test_arachnid_sink core)
 kin_host_test(vendored_arachnid_log test_vendored_arachnid_log core)
 kin_host_test(native_mailbox test_native_mailbox core)
@@ -969,8 +992,7 @@ kin_host_test(library_manager test_library_manager core)
 kin_host_test(kdp_encoder test_kdp_encoder kdp)
 kin_host_test(kdp_transport test_kdp_transport kdp)
 kin_host_test(kin_input test_kin_input core)
-kin_host_test(ble_recovery test_ble_recovery ble)
-kin_host_test(ble_mini_bond_events test_ble_mini_bond_events ble)
+kin_host_test(ble_mini_engine_adapter test_ble_mini_engine_adapter ble)
 kin_host_test(id3 test_id3 core)
 kin_host_test(audio_cmd_aot test_audio_cmd_aot audio)
 kin_host_test(gyrfalcon_core test_gyrfalcon_core kdp)

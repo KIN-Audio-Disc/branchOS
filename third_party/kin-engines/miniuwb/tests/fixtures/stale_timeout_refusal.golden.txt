@@ -1,0 +1,12 @@
+# miniuwb golden regression: stale_timeout_refusal
+# Backwards time and an over-long observation gap are STALE; a wrap-safe session deadline expiry is TIMEOUT.
+schema 1
+abi 0.1.0
+frame min=21 max=255 checksum=xor
+step 1 type=MU_ACT_INIT role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=1000 value=0 bytes=4d55010100000000000000e80300000000000000f3 status=MU_STATUS_OK event=MU_EVT_INIT event_session=0
+step 2 type=MU_ACT_SET_ROLE role=MU_STATE_ANCHOR flags=0 session_id=0 peer_id=0 now_ms=1010 value=0 bytes=4d55010302000000000000f20300000000000000e9 status=MU_STATUS_OK event=MU_EVT_ROLE_CHANGED event_session=0
+step 3 type=MU_ACT_SESSION_START role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=9 now_ms=1020 value=0 bytes=4d55010400000000000900fc0300000000000000eb status=MU_STATUS_OK event=MU_EVT_SESSION_STARTED event_session=1
+step 4 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=9 now_ms=1030 value=200 bytes=4d5501060000000100090006040000c800000000dd status=MU_STATUS_OK event=MU_EVT_NONE event_session=0
+step 5 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=9 now_ms=1025 value=210 bytes=4d5501060000000100090001040000d200000000c0 status=MU_STATUS_STALE event=MU_EVT_STALE event_session=1
+step 6 type=MU_ACT_OBSERVE role=MU_STATE_UNINIT flags=0 session_id=1 peer_id=9 now_ms=1501 value=220 bytes=4d55010600000001000900dd050000dc0000000013 status=MU_STATUS_STALE event=MU_EVT_STALE event_session=1
+step 7 type=MU_ACT_TICK role=MU_STATE_UNINIT flags=0 session_id=0 peer_id=0 now_ms=2021 value=0 bytes=4d55010700000000000000e50700000000000000fc status=MU_STATUS_TIMEOUT event=MU_EVT_TIMEOUT event_session=1
