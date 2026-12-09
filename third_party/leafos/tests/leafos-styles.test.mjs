@@ -18,9 +18,8 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const tablePath = join(root, 'styles', 'leafos.styles.json');
 const headerPath = join(root, 'include', 'leafos', 'leafos_styles.h');
 

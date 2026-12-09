@@ -11,8 +11,8 @@
 #define LK_NAV_LINK_POP 255U
 #define LK_NAV_LINK_ACTION 254U
 #define LK_NAV_RADIUS_MEDALLION 88U
-#define LK_NAV_RADIUS_WEDGES_OUT 116U
 #define LK_NAV_MAX_SECTORS 12U
+#define LK_NAV_MAX_LIST_ROWS 6U
 #define LK_NAV_STACK_DEPTH 8U
 #define LK_NAV_OK 0
 #define LK_NAV_REFUSED -1
@@ -44,16 +44,18 @@ typedef enum lk_nav_screen {
 
 typedef enum lk_nav_action {
   LK_NAV_ACTION_NONE = 0,
-  LK_NAV_ACTION_BACK = 1,
+  LK_NAV_ACTION_BUMP = 1,
   LK_NAV_ACTION_NEXT = 2,
-  LK_NAV_ACTION_SELECT = 3,
-  LK_NAV_ACTION_PREV = 4,
-  LK_NAV_ACTION_FF = 5,
-  LK_NAV_ACTION_PLAY_PAUSE = 6,
-  LK_NAV_ACTION_LIKE = 7,
-  LK_NAV_ACTION_REWIND = 8,
+  LK_NAV_ACTION_FF = 3,
+  LK_NAV_ACTION_SELECT = 4,
+  LK_NAV_ACTION_REWIND = 5,
+  LK_NAV_ACTION_PREV = 6,
+  LK_NAV_ACTION_TOGGLEPLAY = 7,
+  LK_NAV_ACTION_LIKE = 8,
+  LK_NAV_ACTION_SEEKUP = 9,
+  LK_NAV_ACTION_SEEKDOWN = 10,
 } lk_nav_action_t;
-#define LK_NAV_ACTION_COUNT 9U
+#define LK_NAV_ACTION_COUNT 11U
 
 #define LK_NAV_PAGE_COUNT 6U
 
@@ -64,19 +66,9 @@ typedef enum lk_nav_action {
 #define LK_NAV_SECTOR_ANGLE_HISTORY 43691U
 #define LK_NAV_SECTOR_ANGLE_SETTINGS 54613U
 
-/* A spoke region and its tap/hold actions; 0 hold means no gesture. */
-typedef struct {
-  uint16_t center_bam;
-  uint16_t half_width_bam;
-  uint16_t tap;
-  uint16_t hold;
-} lk_nav_wedge_row_t;
-
 typedef struct {
   uint8_t kind; /* LK_NAV_RESOLVE_* */
   uint8_t screen;
-  uint16_t tap;
-  uint16_t hold;
   uint8_t sector;
   uint8_t target;
 } lk_nav_resolve_hit_t;
@@ -87,10 +79,8 @@ typedef struct {
 } lk_nav_stack_t;
 
 #define LK_NAV_RESOLVE_NONE 0U
-#define LK_NAV_RESOLVE_WEDGE 1U
 #define LK_NAV_RESOLVE_SECTOR 2U
 #define LK_NAV_ZONE_MEDALLION 0U
-#define LK_NAV_ZONE_WEDGES 1U
 #define LK_NAV_ZONE_RING 2U
 
 extern const uint16_t lk_nav_sector_angles[LK_NAV_SECTOR_COUNT];
@@ -98,9 +88,6 @@ extern const char *const lk_nav_sector_names[LK_NAV_SECTOR_COUNT];
 extern const char *const lk_nav_screen_names[LK_NAV_SCREEN_COUNT];
 extern const char *const lk_nav_action_names[LK_NAV_ACTION_COUNT];
 extern const uint8_t lk_nav_screen_medallion[LK_NAV_SCREEN_COUNT];
-extern const uint8_t lk_nav_screen_wedge_offsets[LK_NAV_SCREEN_COUNT];
-extern const uint8_t lk_nav_screen_wedge_counts[LK_NAV_SCREEN_COUNT];
-extern const lk_nav_wedge_row_t lk_nav_wedges[];
 extern const uint8_t lk_nav_screen_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
 extern const uint16_t lk_nav_page_ring_angles[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
 extern const uint8_t lk_nav_page_ring_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
@@ -108,6 +95,11 @@ extern const uint8_t lk_nav_page_ring_counts[LK_NAV_SCREEN_COUNT];
 extern const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
 extern const uint8_t lk_nav_page_ring_gestures[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
 extern const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS][LK_NAV_GESTURE_SLOTS];
+extern const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];
+extern const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT];
+extern const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];
+extern const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];
+extern const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];
 extern const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT];
 extern const char *const lk_nav_page_names[LK_NAV_PAGE_COUNT];
 extern const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT];

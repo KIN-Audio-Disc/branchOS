@@ -20,6 +20,7 @@
 #include "leafos_core_registry.h"
 #include "leafos_styles.h"
 #include "leafos_browse.h"
+#include "leafos_motion.h"
 #include "leafos_pack.h"
 #include "lk_text_metrics.h"
 #include <sepia/sepia.h>
@@ -205,9 +206,9 @@ typedef struct {
  * dither belongs at the destination pixel, not to the art): per-core arena
  * state, not a struct member, so it costs headroom and no ABI.
  *
- * THE TAIL NOW CARRIES FOUR REGIONS, in this order (lk_med_small, lk_pack_mem,
- * lk_user_mem and lk_sketch_mem below are the only four places that compute
- * it):
+ * THE TAIL'S FIRST FOUR REGIONS, in this order (lk_med_small, lk_pack_mem,
+ * lk_user_mem and lk_sketch_mem below compute them; the state, motion and
+ * stage regions follow below):
  *
  *   [0, aligned sizeof)  lk_core
  *   + work, + fb
@@ -236,11 +237,12 @@ typedef struct {
  * (writer + pen + the region's own frame counter) and 1,440 B of ops, which is
  * more than one 255-vertex polygon op (1,025 B) with room for the ring's own
  * segment. src/sketch.c static-asserts the WHOLE sum, and the slack restated:
- * 307,712 - (4,120 + 172,800 + 57,600 + 61,952 + 3,328 + 4,864) = 3,048 B of
- * tail slack, of which the sketch takes 1,536 and leaves 1,512 B. It is NOT
- * zeroed by lk_init (src/tick.c is not part of the sketch change): the region
- * identifies itself and initialises on first use, which is why nothing in
- * lk_init has to know it exists. */
+ * 307,712 - (4,304 + 172,800 + 57,600 + 61,952 + 3,328 + 4,864) = 2,864 B
+ * after the first four regions; the sketch takes 1,536, the state channel 384
+ * and the motion registry 464, leaving exactly 480 B for the stage windows.
+ * It is NOT zeroed by lk_init (src/tick.c is not part of the sketch change):
+ * the region identifies itself and initialises on first use, which is why
+ * nothing in lk_init has to know it exists. */
 #define LK_CORE_ARENA_BYTES (245760 + 61952)
 
 /* Arena budget for the user image region (the tail's third block): the state is
@@ -262,6 +264,24 @@ typedef struct {
  * arena had 1,512 B of slack left after this region, so nothing a consumer
  * pins (the text-raster-headroom figure) moved. */
 #define LK_SKETCH_ARENA_BYTES 1536u
+
+/* INTERNAL validation scratch, not an ABI or a consumer-visible region: two
+ * windows in the last 480 B of the arena, one per load/mount caller. The
+ * image and the mount are parsed into a core's own window and committed only
+ * after every check passes, so two cores in one process cannot share a stage.
+ * sizeof(lk_core) 4,304 (8-aligned) + 172,800 work + 57,600 fb + 61,952
+ * snapshot + 3,328 pack + 4,864 user + 1,536 sketch + 384 state + 464 motion
+ * = 307,232 of 307,712 B: this region consumes the exact 480 B remainder,
+ * without growing any of the six budgets above. The end-to-end asserts in
+ * src/user.c and src/state.c fail the build if that arithmetic drifts. */
+#define LK_STAGE_ARENA_BYTES 480u
+#define LK_USER_STAGE_BYTES 128u
+#define LK_PACK_STAGE_BYTES 352u
+_Static_assert(LK_STAGE_ARENA_BYTES ==
+                   (LK_USER_STAGE_BYTES + LK_PACK_STAGE_BYTES),
+               "the stage window splits exactly between user and pack");
+_Static_assert((LK_USER_STAGE_BYTES % 8u) == 0u,
+               "the pack stage starts 8-aligned, like the arena tail");
 
 /* ── Text layout: the glyph run (docs/GLYPH_RUN.md) ────────────────────────
  *
@@ -642,29 +662,25 @@ typedef enum {
  * the blob IN PLACE OF crate.selected (same byte): the grid's selection is
  * the crate's selection.
  *
- * PLAYING WEDGES (generated from the AS pages, not a second leafos table). PLAYING resolves a pointer
- * through lk_nav_resolve on the wedge band (r in [LK_PLAYING_DEAD_R,
- * LK_RADIAL_RING_OUT]): the table's four wedges around the centre-cover
- * medallion are top BACK, right NEXT (hold = fast-forward), bottom
- * PLAY/PAUSE (hold = like), left PREV (hold = rewind). leafos keeps NO
+ * THE RING (generated from the AS pages, not a second leafos table). Every
+ * page resolves a pointer through lk_nav_resolve on its six sectors, outside
+ * the medallion; inside it the pointer is swallowed. leafos keeps NO
  * quadrant-angle constants and NO quadrant function: lk_playing_quadrant
- * and the crate-sector helper are deleted, and the face highlight
- * (play_touch) is written from the resolved wedge action. The clock frame
- * IS kestrel's frame (0 = 12 o'clock, increasing clockwise), so the event's
- * clock angle passes through unwrapped and unconverted; only the radius
- * classifies the zone (medallion / wedges / ring), which the resolver
- * deliberately leaves to the caller that owns the style radii.
- * TAP performs the tap action; LONGPRESS (hold) performs the hold action.
- * A plain bottom tap only toggles play/pause; only a bottom hold touches
- * the liked bit. A left/right HOLD additionally arms the scrub window
- * (LK_PLAYING_SCRUB_TICKS): while it lives the face shows the CD plate
- * instead of the cover — the CD is the flip side of the cover, revealed at
- * scrub moments — and returns to the cover when it expires (the centre
- * composer in src/components/medallion.c).
+ * and the crate-sector helper are deleted. The clock frame IS the generated
+ * frame (0 = 12 o'clock, increasing clockwise), so the event's clock angle
+ * passes through unwrapped and unconverted; only the radius classifies the
+ * zone (medallion / ring), which the resolver deliberately leaves to the
+ * caller that owns the style radii. TAP follows the sector's link; LONGPRESS
+ * only records a hold on a sector that declared one. Transport verbs
+ * (play/pause, next/prev, scrub, like) are called directly by the host; they
+ * are not smuggled onto a sector. A scrub arms LK_PLAYING_SCRUB_TICKS:
+ * while it lives the face shows the CD plate instead of the cover — the CD
+ * is the flip side of the cover, revealed at scrub moments — and returns to
+ * the cover when it expires (the centre composer in src/components/medallion.c).
  *
  * LIKED STATE. There is ONE store: the USER IMAGE's LIKED bitset
  * (`leafos_user.h`, 256 bits over RECORD index, persisted, and the thing the
- * PLAYLIST screen's LIKED row counts). The PLAYING hold writes a bit THERE
+ * PLAYLIST screen's LIKED row counts). The like verb writes a bit THERE
  * and the PLAYING pip reads the same bit back, so a like on the transport
  * screen is visible in the LIKED playlist — one fact, one home. This struct
  * carries neither the flag nor its address: both live in the user region, so
@@ -717,10 +733,8 @@ typedef enum {
 #define LK_PLAYING_SCRUB_TICKS 60
 #define LK_PLAYING_FF_STEP 32
 #define LK_PLAYING_RW_STEP 32
-/* The face-highlight slots for the four wedge positions (top, right, bottom,
- * left). The geometry is kestrel's wedge rows — this enum only names which
- * glyph the face accents while the touch is fresh (play_touch), so it is a
- * render noun, not a second angle table. Values mirror the wedge order. */
+/* Legacy face-highlight slots (top, right, bottom, left). Kept as render
+ * nouns for the readback field; no pointer path writes them now. */
 typedef enum {
   LK_PLAYING_NONE = 0,
   LK_PLAYING_BACK = 1,
@@ -770,13 +784,12 @@ typedef struct {
 
 /* Phase 3a navigation fact: one HIT (pointer) and one SCROLL (wheel) fact.
  * The kind codes are leafos's, NOT the resolver's LK_NAV_RESOLVE_* numbering: 1 is a
- * ring sector, 2 a wedge, 3 a swallowed medallion. seq wraps at 16 bits.
+ * ring sector, 3 a swallowed medallion. seq wraps at 16 bits.
  * radius is the CORE'S observed tap radius in panel pixels, 0 for a SCROLL; AS
  * classifies the zone from it and the generated radii. The record is 14 B and
  * 2-aligned; sizeof(lk_core) is pinned to 4200 by gates. */
 #define LK_NAV_HIT_NONE 0u
 #define LK_NAV_HIT_SECTOR 1u
-#define LK_NAV_HIT_WEDGE 2u
 #define LK_NAV_HIT_MEDALLION 3u
 /* A hold on a ring sector whose declaration carries the hold gesture. */
 #define LK_NAV_HIT_SECTOR_HOLD 4u
@@ -874,9 +887,9 @@ typedef struct lk_core {
   uint8_t reason;
   /* The last PLAYING quadrant the finger touched (one of lk_playing_quad,
    * LK_PLAYING_NONE when nothing has been touched yet). Written by
-   * lk_pointer_tap/hold on PLAYING, read by the face to paint the touched
-   * quadrant's glyph in the SELECTION token while the touch is fresh
-   * (flash_ticks) or scrubbing (scrub_ticks). Fits the padding after `reason`
+   * Legacy touched-quadrant readback, read by the face to paint a glyph in
+   * the SELECTION token while the touch is fresh (flash_ticks) or scrubbing
+   * (scrub_ticks). No pointer path writes it now. Fits the padding after `reason`
    * (reason_ticks needs 2-alignment at +2), so sizeof does not move. Outside
    * the save blob: a finger fact, not state to resume. */
   uint8_t play_touch;
@@ -959,7 +972,7 @@ typedef struct lk_core {
    * honest state: the total then renders as `--:--`, never as `0:00`, and the
    * normalised seek is left alone. When the duration IS known, `lk_media_set`
    * also derives the seek (`position * 255 / duration`, rounded), so the
-   * wheel, the wedge and the device clock all read one number. The position
+   * wheel and the device clock both read one number. The position
    * the wheel writes back is `seek * duration / 255` (input.c), so a scrub
    * moves the display even before the element answers. Integer only, no heap,
    * no float. Live control state, outside the save blob, like `seek`.
@@ -1121,10 +1134,8 @@ uint32_t lk_tick_index(const lk_core *c);
  * two numbers in one field, and neither pane needs its own store.
  *
  * The PLAYLIST screen's rows are ACTIONS, not items with hidden gestures —
- * the BROWSE rule again, and the reason this works with the generated wedges
- * unmodified (the table gives PLAYLIST and HISTORY `hold = NONE` on every
- * wedge, so a HOLD verb here would be a local gesture table, which deliverable
- * 4 forbids):
+ * the BROWSE rule again. Ring sectors own navigation; a HOLD verb here would
+ * be a local gesture table, which deliverable 4 forbids:
  *
  *   LIST pane   [0] LIKED   [1..n] each LIVE playlist   [n+1] NEW
  *   EDIT pane   [0..len-1] the open playlist's entries  [len] PLAY
@@ -1263,7 +1274,12 @@ int lk_volume(const lk_core *c);
 void lk_volume_set(lk_core *c, int v);
 
 /* Seek 0..LK_SEEK_MAX, the normalised track position the wheel scrubs on
- * PLAYING. `lk_seek_set` clamps. */
+ * PLAYING. `lk_seek_set` clamps; an in-range write with a KNOWN duration is
+ * the FF/REWIND transport command: the tab's position follows the seek, then
+ * the cursor jumps INSTANTLY to that new normalised position (0..359 degrees)
+ * and the generation advances once ONLY when the measured position MOVED.
+ * A clamped seek, an unknown duration and a no-delta seek move neither the
+ * generation nor the published target. */
 int lk_seek(const lk_core *c);
 void lk_seek_set(lk_core *c, int v);
 
@@ -1303,7 +1319,7 @@ int lk_media_position(const lk_core *c);
  * records in `track_no` order, and moving the BROWSE selection to another
  * release loads THAT release. NEXT / PREV move the queue's cursor first, and
  * when the cursor cannot move (a one-track release, or repeat OFF at the
- * edge) the wedge steps the RELEASE instead — the catalogue is the fallback
+ * edge) the transport steps the RELEASE instead — the catalogue is the fallback
  * transport, so on a singles catalogue NEXT still advances the asset and PREV
  * still retreats it. Only the catalogue's own ends refuse (END OF QUEUE).
  * At the first/last release the entry that was playing keeps playing.
@@ -1782,13 +1798,13 @@ int lk_nav_depth(const lk_core *c);
 /* Pointer resolution, single source: the generated nav view (deleted: lk_playing_quadrant
  * and the crate-sector helper were leafos's own angle tables alongside
  * the generated view's). The clock frame IS the clock frame (0 = 12 o'clock,
- * clockwise); the radius only classifies the zone (medallion / wedges /
- * ring) from the style radii, which the resolver leaves to the caller.
- *   HOME: RING zone outside the medallion — the sector resolves through
+ * clockwise); the radius only classifies the zone (medallion / ring) from
+ * the generated medallion radius, which the resolver leaves to the caller.
+ *   Every page: RING outside the medallion — the sector resolves through
  *         lk_nav_resolve and its link navigates (POP at 12 o'clock pops).
- *   PLAYING (+ PLAYLIST/HISTORY/SETTINGS): WEDGES in the spoke band
- *         (tap/hold per the table), RING in the bezel band.
- *   BROWSE: the grid cell (lk_browse_cell_at), RING in the bezel band.
+ *   The medallion is swallowed on every page.
+ *   BROWSE: the grid cell (lk_browse_cell_at) inside the medallion, RING
+ *         outside it.
  * TAP performs the tap action, HOLD the hold action. Returns 0 on action,
  * -1 on no-action/refusal. */
 int lk_pointer_tap(lk_core *c, int32_t clock_bam, int radius);
@@ -1900,11 +1916,14 @@ static inline uint8_t *lk_sketch_mem(lk_core *c) {
     return 0;
   return p + (size_t)LK_USER_ARENA_BYTES;
 }
-/* The FIFTH arena-tail region: THE STATE CHANNEL (src/state.c) — the two
- * TLV lanes a sketch reads, `state_core` then `state_host`. It sits past the
- * sketch producer, so the channel costs sizeof(lk_core) nothing, and it is
- * ZEROED BY lk_init (tick.c calls lk_state_emit). A caller never sees the
- * layout — the lk_state_* verbs below and leafos_wasm.h's doors name it. */
+/* The FIFTH arena-tail region: THE STATE CHANNEL (src/state.c) — the three
+ * TLV lanes a sketch reads, `state_core`, `state_host` then `motion_state`.
+ * It sits past the sketch producer, so the channel costs sizeof(lk_core)
+ * nothing, and it is ZEROED BY lk_init (tick.c calls lk_state_emit). The
+ * SIXTH region is the motion registry (src/motion.c) past the channel; both
+ * are addressed here rather than stored, for the same reason.
+ * A caller never sees the layout — the lk_state_* verbs below and
+ * leafos_wasm.h's doors name it. */
 static inline uint8_t *lk_state_mem(lk_core *c) {
   uint8_t *p = lk_sketch_mem(c);
   if (p == 0)
@@ -1921,29 +1940,58 @@ static inline uint8_t *lk_state_mem(lk_core *c) {
  * (the table's opcode: 0xCD in v5) is this core's, rebuilt in every tick from
  * lk_core alone;
  * `state_host` (0xCB) is the SHELL's and arrives through lk_state_host_append
- * at the tail of the core's lane, so a host can never write over the core
- * half. Neither lane is a struct: nothing here is a memory image of lk_core.
+ * between the core's lane and the motion lane, so a host can never write over
+ * either core-owned half;
+ * `motion_state` (0xCF) is core-owned too, and holds one record per active
+ * registry slot plus a transition pseudo-slot. It is the third lane, not a
+ * fourth field of the core record: an old reader still walks the first two.
+ * Neither lane is a struct: nothing here is a memory image of lk_core.
  *
- * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds both lanes at their
- * worst case (core 56 B, host 34 B with an 8-byte label), and every verb
- * refuses rather than truncates.
+ * Bounded and allocation-free: LK_STATE_ARENA_BYTES holds all three lanes at
+ * their worst case (core 79 B, host 42 B with an 8-byte label, three motion
+ * records at 68 B each plus their lane header), and every verb refuses rather
+ * than truncates.
  */
-#define LK_STATE_ARENA_BYTES 256u
+#define LK_STATE_ARENA_BYTES 384u
 #define LK_STATE_CORE_LANE 0xCDu
 #define LK_STATE_HOST_LANE 0xCBu
+#define LK_STATE_MOTION_LANE 0xCFu
+static inline lk_motion_registry *lk_motion_mem(lk_core *c) {
+  uint8_t *p = lk_state_mem(c);
+  if (p == 0)
+    return 0;
+  return (lk_motion_registry *)(void *)(p + (size_t)LK_STATE_ARENA_BYTES);
+}
+/* The SEVENTH arena-tail region: validation scratch AFTER the motion registry.
+ * Internal to leafos (no public verb names it); the first 128 B belong to
+ * src/user.c and the next 352 B to src/pack.c. Both are per-core because the
+ * pointer is derived from `c` — a file-scope stage is precisely what this
+ * region removes. */
+static inline uint8_t *lk_stage_mem(lk_core *c) {
+  uint8_t *p = (uint8_t *)(void *)lk_motion_mem(c);
+  if (p == 0)
+    return 0;
+  return p + (size_t)LK_MOTION_ARENA_BYTES;
+}
 /* 0, or one of these: the append refuses rather than truncates. */
 #define LK_STATE_OK 0
 #define LK_STATE_REFUSED (-1)   /* NULL core, or no core lane to append to */
 #define LK_STATE_MALFORMED (-2) /* not a well-formed (id, width, value) walk */
 #define LK_STATE_FULL (-3)      /* the region cannot hold it */
 void lk_state_emit(lk_core *c);
-/* The lanes present NOW: the core's, the shell's, and their sum. 0 means the
- * lane is absent — never a silent zero-length record. */
+/* An accepted cursor reset lands BETWEEN ticks, after the lanes were built.
+ * Rebuild the motion lane from the registry's generation/target pair with
+ * the generated writers: the state door sees both on this frame without
+ * clearing the shell's lane or patching a generic field. Absent lane = no-op. */
+void lk_state_publish_cursor_reset(lk_core *c);
+/* The lanes present NOW: the core's, the shell's, the motion lane, and their
+ * sum. 0 means the lane is absent — never a silent zero-length record. */
 size_t lk_state_core_len(const lk_core *c);
 size_t lk_state_host_len(const lk_core *c);
+size_t lk_state_motion_len(const lk_core *c);
 size_t lk_state_len(const lk_core *c);
-/* The shell's one door: `rec` is its state_host TLV record, copied to the tail
- * of the core's lane so the core half cannot be written by a host. */
+/* The shell's one door: `rec` is its state_host TLV record, copied after the
+ * core lane and BEFORE the motion lane, which is preserved byte for byte. */
 int lk_state_host_append(lk_core *c, const uint8_t *rec, size_t len);
 /* The rotating medallion sampler: the SNAPSHOT (above), counter-rotated by
  * the medallion angle for the current tick and painted into the circle of

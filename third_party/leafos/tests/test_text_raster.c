@@ -43,16 +43,9 @@
 
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
+#include "harness.h"
 
-static int g_failures = 0;
 
-#define CHECK(cond, what)                                                      \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("FAIL %s (%s:%d)\n", (what), __FILE__, __LINE__);                 \
-      g_failures += 1;                                                         \
-    }                                                                          \
-  } while (0)
 
 /* The exactness gates sample the FIELD, so they draw with the optical weight
  * bias off (style bit1 -> run flag bit1): a size-dependent bias is a
@@ -284,8 +277,11 @@ static void clear_work(lk_core *c) {
   c_dirty_reset(&c->cc);
 }
 
-static lk_core *fresh(uint8_t *arena) {
-  lk_core *c = lk_init(arena, LK_CORE_ARENA_BYTES, &LK_PROFILE_KIN_BASE);
+/* The text gate's own variant: it binds this gate's metrics and atlas, and
+ * deliberately does NOT scrub the arena (the arenas carry state between
+ * cases here), so it calls the harness fresh with fill -1. */
+static lk_core *fresh_text(uint8_t *arena) {
+  lk_core *c = fresh(arena, LK_CORE_ARENA_BYTES, -1);
   if (c != 0) {
     lk_text_bind_metrics(c, &k_font);
     lk_text_bind_atlas(c, g_atlas, SYN_W, SYN_H);
@@ -330,7 +326,7 @@ static int work_bbox(const lk_core *c, int *x0, int *y0, int *x1, int *y1) {
 /* ── gate: text-atlas-bind ──────────────────────────────────────────────── */
 
 static void gate_atlas_bind(void) {
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   uint64_t bound_hash;
   int drew;
   int refused = 0;
@@ -439,8 +435,8 @@ static void gate_atlas_bind(void) {
 /* ── gate: text-raster-full-coverage ────────────────────────────────────── */
 
 static void gate_full_coverage(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *b = fresh(g_arena_b);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *b = fresh_text(g_arena_b);
   lk_rgba fg;
   int drew;
   int same;
@@ -494,7 +490,7 @@ static void gate_full_coverage(void) {
 /* ── gate: text-raster-alpha-ramp ───────────────────────────────────────── */
 
 static void gate_alpha_ramp(void) {
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   int drew;
   /* DERIVED BY HAND from the sampler's spec (GLYPH_RUN §1.1 / text_raster.c):
    * scale is exactly 1, so destination pixel i maps its centre to cell
@@ -565,7 +561,7 @@ static uint64_t golden_draw(lk_core *c) {
 /* ── gate: text-raster-golden ───────────────────────────────────────────── */
 
 static void gate_golden(void) {
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   uint64_t h;
   /* The committed frame is the SCE_CORRECT row "text_raster_golden" in
    * tests/scenes_expect.c: correctness, so the design switch never excuses it. */
@@ -588,8 +584,8 @@ static void gate_golden(void) {
 /* ── gate: text-raster-rotation ─────────────────────────────────────────── */
 
 static void gate_rotation(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *b = fresh(g_arena_b);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *b = fresh_text(g_arena_b);
   int shift = 20;
   int identical = 1;
   int x, y;
@@ -714,8 +710,8 @@ static void gate_rotation(void) {
 /* ── gate: text-raster-determinism (native half) ─────────────────────────── */
 
 static void gate_determinism(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *b = fresh(g_arena_b);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *b = fresh_text(g_arena_b);
   uint64_t ha;
   uint64_t hb;
 
@@ -881,7 +877,7 @@ static int64_t ink_centroid_x(const lk_core *c, int x_min) {
  * pinning a number that a no-op would also satisfy. */
 static void gate_subpixel_jitter(void) {
   static const int k_adv_fu[6] = {549, 603, 635, 567, 767, 616};
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   const lk_glyph_run_t *r;
   int64_t pen_exact_q16[6];
   int64_t acc_fu = 0;
@@ -968,8 +964,8 @@ static void gate_subpixel_jitter(void) {
    * Ignoring the fraction would give a difference of exactly 0 — which is why
    * the tolerance below excludes 0 rather than merely bounding the error. */
   {
-    lk_core *a = fresh(g_arena_a);
-    lk_core *b = fresh(g_arena_b);
+    lk_core *a = fresh_text(g_arena_a);
+    lk_core *b = fresh_text(g_arena_b);
     lk_text_style_t st;
     int64_t cx17;
     int64_t cx18;
@@ -1030,7 +1026,7 @@ static void gate_subpixel_jitter(void) {
  * x = -4, frac_x = 204, never x = -3 with a fraction that has wrapped, and
  * never a "truncate toward zero" 0 (which would move the glyph 3 px). */
 static void gate_subpixel_monotone(void) {
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   const lk_glyph_run_t *r;
   int n;
   int i;
@@ -1120,7 +1116,7 @@ static void gate_subpixel_monotone(void) {
  */
 static void gate_tracking_exact(void) {
   static const int k_track[] = {64, 1};
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   char line[41];
   int k;
   int i;
@@ -1220,7 +1216,7 @@ static void gate_tracking_exact(void) {
  * same advance in this fixture and must NOT move. Em 32, word_q8 64 = a
  * quarter em = 8 px. */
 static void gate_word_space(void) {
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   lk_text_style_t st;
   int n;
   int64_t plain_space = 0;
@@ -1283,7 +1279,7 @@ static void gate_word_space(void) {
  * the whole line shifts left by bear_x and the measured width shrinks by it. */
 static void gate_align(void) {
   static const int k_adv[5] = {549, 603, 635, 567, 767}; /* ABCDE */
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   lk_text_style_t st;
   lk_glyph_run_t left[LK_TEXT_MAX_RUNS];
   lk_glyph_run_t centre[LK_TEXT_MAX_RUNS];
@@ -1416,8 +1412,8 @@ static void gate_tracking_zero_identity(void) {
       {"", 10, 10, 32, 0u, 0u},
       {"AV", 10, 10, 32, 16384u, 5u},
   };
-  lk_core *a = fresh(g_arena_a);
-  lk_core *b = fresh(g_arena_b);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *b = fresh_text(g_arena_b);
   lk_text_style_t zero;
   int identical = 1;
   size_t k;
@@ -1478,7 +1474,7 @@ static void gate_tracking_zero_identity(void) {
  * reproduce. */
 static void gate_optical_weight(void) {
   static const int k_em[] = {16, 24, 32, 48};
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   lk_text_style_t st;
   int prev_bias = -1;
   int monotone = 1;
@@ -1575,9 +1571,9 @@ static void gate_optical_weight(void) {
    * past 40% at the worst size (measured: 14% at em 16 on the reference face),
    * and the glyph's ink bbox must not move at all. */
   CHECK(ink_on[0] * 10 <= ink_off[0] * 14,
-        "em 16's ink area stays within 40% of the unbiased draw (no dilation)");
+        "em 16's ink area stays within 40%% of the unbiased draw (no dilation)");
   CHECK(ink_on[1] * 10 <= ink_off[1] * 14,
-        "em 24's ink area stays within 40% of the unbiased draw (no dilation)");
+        "em 24's ink area stays within 40%% of the unbiased draw (no dilation)");
   printf("OPTICALRESULT em16_mean=%ld->%ld em24_mean=%ld->%ld "
          "em32_mean=%ld em48_mean=%ld mass16=%ld->%ld mass24=%ld->%ld\n",
          mean_off[0], mean_on[0], mean_off[1], mean_on[1], mean_on[2],
@@ -1654,9 +1650,9 @@ static int plane_byte(const lk_core *c, int x, int y) {
 /* ── gate: text-shadow-offset ───────────────────────────────────────────── */
 
 static void gate_shadow_offset(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *b = fresh(g_arena_b);
-  lk_core *d = fresh(g_arena_c);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *b = fresh_text(g_arena_b);
+  lk_core *d = fresh_text(g_arena_c);
   const lk_text_shadow_t none = LK_TEXT_SHADOW_NONE;
   lk_text_shadow_t sh = shadow_base();
   const uint64_t k_pin_plain = sce_expect_frame("text_raster_golden");
@@ -1805,8 +1801,8 @@ static int plane_ink(const lk_core *c) {
 }
 
 static void gate_shadow_spread(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *d = fresh(g_arena_c);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *d = fresh_text(g_arena_c);
   static const int k_grow_px[4] = {0, 1, 2, 3};
   int ink[4];
   int k;
@@ -1852,8 +1848,8 @@ static void gate_shadow_spread(void) {
 /* ── gate: text-shadow-ramp ─────────────────────────────────────────────── */
 
 static void gate_shadow_ramp(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *d = fresh(g_arena_c);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *d = fresh_text(g_arena_c);
   lk_text_shadow_t sh = shadow_base();
   int identity = 1;
   int linear = 1;
@@ -1952,8 +1948,8 @@ static uint64_t shadow_frame_draw(lk_core *c) {
 }
 
 static void gate_shadow_determinism(void) {
-  lk_core *a = fresh(g_arena_a);
-  lk_core *b = fresh(g_arena_b);
+  lk_core *a = fresh_text(g_arena_a);
+  lk_core *b = fresh_text(g_arena_b);
   uint64_t ha;
   uint64_t hb;
   const uint64_t k_pin = sce_expect_frame("text_raster_shadow_frame");
@@ -1982,7 +1978,7 @@ static void gate_shadow_determinism(void) {
 /* ── gate: text-shadow-headroom ─────────────────────────────────────────── */
 
 static void gate_shadow_headroom(void) {
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   size_t used = sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
                 (size_t)LK_COLOR_FB_BYTES;
   long long headroom = (long long)LK_CORE_ARENA_BYTES - (long long)used;
@@ -2056,7 +2052,7 @@ static void gate_palette_tokens(void) {
   static const char *const names[3] = {"text", "base", "selection"};
   static const int xs[3] = {40, 80, 120};
   static const int want[3][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
-  lk_core *c = fresh(g_arena_a);
+  lk_core *c = fresh_text(g_arena_a);
   int i;
 
   CHECK(c != 0, "arena");
@@ -2185,9 +2181,9 @@ int main(int argc, char **argv) {
            "  text-palette-tokens\n");
     return 2;
   }
-  if (g_failures != 0) {
-    printf("%s: FAIL (%d check%s)\n", gate, g_failures,
-           g_failures == 1 ? "" : "s");
+  if (lk_test_failures != 0) {
+    printf("%s: FAIL (%d check%s)\n", gate, lk_test_failures,
+           lk_test_failures == 1 ? "" : "s");
     return 1;
   }
   printf("%s: PASS\n", gate);

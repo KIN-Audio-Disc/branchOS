@@ -1,19 +1,30 @@
-/* kdp_version.h — the KDP protocol engine's own pin identity.
+/* kdp_version.h — the KDP library's own identity (NOT the wire version).
  *
- * The engine version stays 0.0.1; the WIRE header byte is derived from
- * ops/ops.json (currently 5). v3 gave `image` (0xCA) sprite's angle, v4 folded
- * the seven legacy rows into their survivors, and v5 RESERVES those seven ids
- * and moves `state_core` off sprite's old 0xC9 to 0xCD. Those are payload and
- * opcode-meaning changes, not dialect choices, so each needed a new header
- * byte: a producer from an older version must be refused, never re-read. The
- * frame DIALECT is still selected by flags bit 0.
+ * LIVE KDP IDENTITY: wire.version=8; library=0.1.0; active=35; retired=33; rect=0x13.
+ *
+ * Library version 0.1.0 is the first public KDP release. The earlier 0.0.x
+ * headers described the in-tree pre-release; wire v7/v8 changed the behaviour
+ * of the existing text transform opcode (0x43) without renumbering it. That
+ * behaviour change is carried by the wire header byte, not by this library
+ * identity, so the first public library release is 0.1.0.
+ *
+ * The WIRE header byte is DERIVED from `kdp/ops/ops.json:wire.version`
+ * (generated into `ops/generated/ops_wire.h` as GFX_WIRE_VERSION, currently 8).
+ * This header deliberately does not define a wire version: the table is the
+ * sole authority, and a consumer refuses older frames by name before reading
+ * an op. Library version and wire version are independent axes. The dependency
+ * pin is a commit SHA, not a version number; `kdp-v0.1.0` is only a tag name
+ * the owner may later put on the gated commit.
+ *
+ * Frame dialect is still selected by flags bit 0; it is a third axis and is
+ * not a version.
  */
 #ifndef KDP_VERSION_H
 #define KDP_VERSION_H
 
 #define KDP_VERSION_MAJOR 0U
-#define KDP_VERSION_MINOR 0U
-#define KDP_VERSION_PATCH 1U
-#define KDP_VERSION_STRING "0.0.1"
+#define KDP_VERSION_MINOR 1U
+#define KDP_VERSION_PATCH 0U
+#define KDP_VERSION_STRING "0.1.0"
 
 #endif /* KDP_VERSION_H */

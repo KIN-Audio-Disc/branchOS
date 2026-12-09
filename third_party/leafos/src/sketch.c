@@ -142,12 +142,13 @@ _Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
                        (size_t)LK_PACK_ARENA_BYTES +
                        (size_t)LK_USER_ARENA_BYTES +
                        (size_t)LK_SKETCH_ARENA_BYTES +
-                       (size_t)LK_STATE_ARENA_BYTES <=
+                       (size_t)LK_STATE_ARENA_BYTES +
+                       (size_t)LK_MOTION_ARENA_BYTES +
+                       (size_t)LK_STAGE_ARENA_BYTES <=
                    (size_t)LK_CORE_ARENA_BYTES,
                "sketch: lk_core + work + fb + medallion snapshot + pack state "
-               "+ user image + the sketch producer + the state channel must "
-               "fit LK_CORE_ARENA_BYTES (the tail's slack is 3,048 B; the "
-               "sketch takes 1,536 of it and the channel 256)");
+               "+ user image + the sketch producer + the state channel + the "
+               "motion registry + the stage windows must fit LK_CORE_ARENA_BYTES");
 
 /* Freestanding: no libc, so the first-use clear is a loop of its own. */
 static void zero_bytes(uint8_t *p, size_t n) {
@@ -1441,7 +1442,7 @@ int lk_sketch_background(lk_core *c, lk_rgba ink) {
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
                       uint32_t em_q8, int32_t n, uint32_t angle_bam16,
                       uint32_t align, int32_t tracking_q8, int32_t word_q8,
-                      uint32_t flags, uint16_t colour) {
+                      uint32_t flags, uint16_t colour, uint8_t alpha) {
   lk_sketch *s = sketch(c);
   int rc;
 
@@ -1457,10 +1458,13 @@ int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
   rc = reopen(s);
   if (rc != GFX_OP_OK)
     return rc;
-  /* One 0xD0 op, face ink from the carried RGB565 word: 16 fixed bytes plus
-   * the blob, so the generated n bound is the only length authority. */
-  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen,
-                                         gfx_rgb565_to_rgba(colour)));
+  /* One 0xD0 op, face ink from the carried RGB565 word widened to RGBA and
+   * the explicit alpha scalar: 16 fixed bytes plus the blob, so the generated
+   * n bound is the only length authority. This style is emitted AFTER the
+   * guest's, so it must carry the composed alpha or it would override it. */
+  lk_rgba face = gfx_rgb565_to_rgba(colour);
+  face.a = (uint8_t)alpha;
+  LK_SKETCH_RETRY(c, s, lk_pen_style_fill(&s->pen, face));
   LK_SKETCH_RETRY(c, s,
                   gfx_emit_text(s->pen.writer, wire_i16(x), wire_i16(y),
                                 (uint16_t)angle_bam16, (uint16_t)em_q8,

@@ -8,9 +8,8 @@
 #include "gyrfalcon_color.h"
 #include "gyrfalcon_ops.h"
 #include "leafos_pen.h"
+#include "harness.h"
 
-static int failures = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("CHECK FAILED: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static uint8_t ops[8192];
 static gfx_op_writer writer;
@@ -47,6 +46,6 @@ int main(void) {
         "16 fixed bytes and a bounded n");
   CHECK(memcmp(p + GFX_OP_TEXT_PAYLOAD, run, 3u) == 0, "utf8 blob");
   CHECK(gfx_op_end(&writer) == GFX_OP_OK, "close");
-  printf("text-wire-gate: %d failure(s)\n", failures);
-  return failures != 0;
+  printf("text-wire-gate: %d failure(s)\n", lk_test_failures);
+  return lk_test_failures != 0;
 }

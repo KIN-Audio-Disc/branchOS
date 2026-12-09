@@ -3,8 +3,9 @@
  * Nautilus owns touch and motion models. This is the motion core: a pure Q16
  * sampler plus a bounded, caller-owned tween registry. No float, no heap, no
  * clock: a tick is one integer advance, so identical inputs produce identical
- * samples on every host. Curves are the smallest useful set — linear and
- * smoothstep — and new ones are added by name without changing the API.
+ * samples on every host. Five curves are named here (linear, smoothstep and
+ * three cubics); an unknown id falls back to linear, so a consumer that adds
+ * a curve id does not break an older sampler or change this API's shape.
  */
 #ifndef NT_MOTION_H
 #define NT_MOTION_H
@@ -15,9 +16,12 @@
  * never allocates and never grows. */
 #define NT_MOTION_SLOTS 16U
 
-/* The two shipped curves. */
-#define NT_MOTION_LINEAR 0U
-#define NT_MOTION_SMOOTH 1U
+/* The shipped curves. 0 and 1 are unchanged; 2..4 are additive. */
+#define NT_MOTION_LINEAR    0U
+#define NT_MOTION_SMOOTH    1U
+#define NT_MOTION_CUBIC_IN  2U /* t^3: midpoint 0.125 */
+#define NT_MOTION_CUBIC_OUT 3U /* 1-(1-t)^3: midpoint 0.875 */
+#define NT_MOTION_CUBIC_IN_OUT 4U /* 4t^3 / 1-(2-2t)^3/2: midpoint 0.5 */
 
 typedef struct {
   int32_t from_q16[NT_MOTION_SLOTS];

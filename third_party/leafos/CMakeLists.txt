@@ -225,6 +225,7 @@ set(LEAFOS_CORE_SOURCES
   src/registry.c
   src/screens.c
   src/layers.c
+  src/motion.c
   src/transition.c
   src/ease_q16.c
   src/math.c
@@ -276,6 +277,9 @@ set(LEAFOS_CORE_SOURCES
   # C page painters remain: UI frames are no longer byte-pinned here.
   src/screens/state.c
   src/save.c
+  # THE WIRE AUTHORITY (include/leafos/leafos_wire.h): little-endian u16/u32
+  # and CRC-32 shared by the two frozen images (src/save.c LK01, src/user.c LU01).
+  src/wire.c
   src/cost.c
   src/wheel.c
   src/cd.c
@@ -400,7 +404,7 @@ function(leafos_gate_suite target)
   endforeach()
 endfunction()
 
-# Native golden-frame runner (the thing tests/leafos.test.mjs drives).
+# Native golden-frame runner (the thing tests/leafos-text-runs.test.mjs drives).
 # Skipped under a wasm configuration: hosted executables cannot link there.
 if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # Host-only KDP store bank for the three art blits (src/sketch.c): the
@@ -413,6 +417,38 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
     SOURCES tests/test_core.c tests/scenes_core.c tests/scenes_expect.c
     INCLUDES tests include include/leafos src host
     DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
+
+  # The subjects test_core.c used to carry in one main(), now one binary each:
+  # the event wire and wheel, the text layout and PLAYING rows, the pack/user/
+  # handshake state checks, the status band and navigation, and the PLAYING
+  # transport/medallion/cover/overlay rows. tests/core_fixture.h is the one
+  # definition of the shared arenas and cover source. The rows are registered
+  # below, beside the core rows.
+  leafos_test(leafos-core-input-tests
+    SOURCES tests/test_core_input.c tests/scenes_core.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src host
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-text-tests
+    SOURCES tests/test_core_text.c tests/scenes_core.c tests/scenes_expect.c
+    INCLUDES tests include include/leafos src host
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-pack-tests
+    SOURCES tests/test_core_pack.c
+    INCLUDES tests include include/leafos src host
+    DEFINES LEAFOS_KIN_ENGINES_DIR_BUILD="${LEAFOS_KIN_ENGINES_DIR}"
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-status-tests
+    SOURCES tests/test_core_status.c
+    INCLUDES tests include include/leafos src host
+    LIBS leafos_core)
+
+  leafos_test(leafos-core-playing-tests
+    SOURCES tests/test_core_playing.c
+    INCLUDES tests include include/leafos src host
     LIBS leafos_core)
 
   # kin-emu-core: lookable dump host for core frames (new dir — the S1
@@ -701,6 +737,13 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # checks the table against itself and against both registries, and it never
   # reads LEAFOS_DESIGN_GOLDENS — the table's shape is not a design change.
   add_test(NAME scenes-expect-table COMMAND leafos-core-tests --gate expect)
+  # The rows split out of test_core.c by subject. Each binary runs its whole
+  # subject with no gate word, the way the other one-row suites do.
+  add_test(NAME core-input-gate COMMAND leafos-core-input-tests)
+  add_test(NAME core-text-gate COMMAND leafos-core-text-tests)
+  add_test(NAME core-pack-gate COMMAND leafos-core-pack-tests)
+  add_test(NAME core-status-gate COMMAND leafos-core-status-tests)
+  add_test(NAME core-playing-gate COMMAND leafos-core-playing-tests)
   # ── text: the record, then the sampler (docs/GLYPH_RUN.md §5) ──────────
   # text-metrics-abi is the compile-time gate that keeps the generated record
   # and lk_text_metrics.h identical; the rest prove the pixel path.
@@ -746,6 +789,14 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # the core's own readers, and the shell's state_host lane cannot reach the
   # core's half.
   add_test(NAME state-gate COMMAND leafos-state-tests)
+  # motion-gate: the core-owned two-slot registry, retarget from current value
+  # and velocity, cancel/mask, and the third motion_state lane including the
+  # shell append that must preserve it.
+  leafos_test(leafos-motion-tests
+    SOURCES tests/test_motion_state.c
+    INCLUDES tests include include/leafos src
+    LIBS leafos_core)
+  add_test(NAME motion-gate COMMAND leafos-motion-tests)
   # sketch-ops: the p5-shaped verbs emit EXACTLY the bytes the pen kit emits for
   # the same picture (compared against a writer built by hand, not against
   # themselves), a segment with no content ops costs nothing, an immediate draw
@@ -877,7 +928,7 @@ if(NOT LEAFOS_CORE_WASM AND LEAFOS_HOST_TOOLS)
   # mount, state and refusals — stays enforced in every mode.
 
   # ── the transport the pips drive (input.c + media time) ────────────────
-  # The PLAYING wedges through the event wire: play/pause toggles, NEXT/PREV
+  # The transport verbs through the event wire: play/pause toggles, NEXT/PREV
   # walk the queue then the catalogue, the legacy addressless tap keeps
   # working, the element's seconds derive the seek and the time tab, and the
   # tab renders UNKNOWN distinctly inside its own rect (and not at all
@@ -1071,6 +1122,7 @@ if(LEAFOS_CORE_WASM)
     "${LEAFOS_NAUTILUS_DIR}/src/nt_polar_i.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_scroll.c"
     "${LEAFOS_NAUTILUS_DIR}/src/nt_motion.c"
+    "${LEAFOS_NAUTILUS_DIR}/src/nt_spring.c"
   )
   target_include_directories(nautilus_wasm PUBLIC
     "${LEAFOS_NAUTILUS_DIR}/include"
@@ -1130,6 +1182,9 @@ if(LEAFOS_CORE_WASM)
   # §4).
   set(LEAFOS_WASM_EXPORTS
     lk_wasm_init lk_wasm_event lk_wasm_tick lk_wasm_motion_ease
+    # Phase B1: the guest's three integer COMMAND doors into the core-owned
+    # registry (there are deliberately no read doors — state lanes answer that).
+    lk_wasm_motion_to lk_wasm_motion_spring lk_wasm_motion_cancel
     lk_wasm_frame lk_wasm_frame_len lk_wasm_work lk_wasm_work_len
     # The sketch segment out (leafos_sketch.h, src/sketch.c): the OPS a frame
     # drew, in the same shape as the pixel readers above — offset, length, and

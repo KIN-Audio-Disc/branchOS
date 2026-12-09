@@ -93,21 +93,21 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    (back, browse, play, playlist, history, settings), whose angles and
    targets are declared in `as/pages/home.ts` and generated into
    `lk_nav_page_ring_angles` / `lk_nav_page_ring_links`. Drawn on HOME as
-   SIX FILLED WEDGES with a
+   SIX FILLED SECTORS with a
    STROKED SPOKE between them and a tangential label per sector at r 103.
    The band is r 91..116 and each sector is ONE op: a thick stroked arc
    (`lk_arc`'s thickness walks inward from the outer radius, weight
    `116 - 91 + 1 = 26`), in the sector's SELECTION ink — the selected sector
    at full accent, the others at the slice dim. Each boundary is one radial
    spoke (`lk_arc` with `ang0 == ang1`) in the dim spike ink, drawn over the
-   wedges. This is the primary navigation surface.
+   sectors. This is the primary navigation surface.
    **What it replaced, stated because it is gone:** the annulus used to be
    filled per pixel by `lk_radial_band_fill` — dark slices with a 1.2-degree
    GAP at each boundary, one dim spike TRIANGLE per boundary, and the
    slice-below-SLICE_IN wash — which was ~4,000 `c_point` composites a frame
    and a second picture to keep in step with the tap geometry. The gaps and
    the triangles are the part of §10's ornament this picture deliberately
-   drops; the separators are the wedges' stroked spokes now. `lk_radial_band_fill`
+   drops; the separators are the sectors' stroked spokes now. `lk_radial_band_fill`
    was retired with the C-page layer, its standalone renderer and its tests. The
    shipped picture belongs to AS World and the live wasm bridge, not to that C
    renderer.
@@ -126,8 +126,8 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 ## 4. Navigation model
 
-- **One resolver, two views.** Sector ids/screens/modules, rings and spoke
-  wedges live in `as/pages/<module>.ts`; `tools/gen-nav-registry.mjs` derives
+- **One resolver, two views.** Sector ids/screens/modules and rings live in
+  `as/pages/<module>.ts`; `tools/gen-nav-registry.mjs` derives
   `as/nav.generated.ts` (the routing authority) and the C compatibility view
   (`include/leafos/leafos_nav.h`, `src/nav.generated.c`) from those rows.
   `lk_nav_resolve` reads that generated view and the nav stack is
@@ -144,7 +144,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   ids 16..20 (`nav_seq` 0 = no hit, `nav_radius` 0 = no pointer geometry), which
   AS reads through `stateRead`; AS classifies the zone from that radius and the
   generated page-layer boundaries, then resolves page targets through the one
-  shipped door `lk_wasm_screen_req` (ABI 524367, version 8, 79 doors: 74 core imports + 5 host helpers).
+  shipped door `lk_wasm_screen_req` (ABI 524370, version 8, 82 doors: 77 core imports + 5 host helpers).
 - **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
@@ -159,7 +159,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   routes, `pop` requests the declared root id from AS (the native fallback
   pops one stack entry), and `@name` calls code — all declared on the same `RING` row.
 - **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `lk_nav_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
-- **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME calls it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
+- **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME and PLAYING call it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
 - **Ring labels are transformed, not hand-trigged (KDP v8).** Each sector scopes one `push()`, translates to its ring-edge anchor using the engine's committed BAM16 unit vector, rotates by the sector's BAM16 direction, draws the label at local `(0, -labelSize/2)` — vertical centring is caller-side — and `pop()`s. The run angle is the quarter-turn that cancels the matrix rotation, so the composed angle the executor reads remains the sector's clock angle. `labelRadius` and `labelSize` stay the owner's controls in `RingStyle`; the private band weight and blue/white inks are unchanged. The matrix lives in the same AS scope as the style, so the medallion and the arcs are untouched.
 - **Device-backed actions.** `as/device.ts` wraps the core's own verbs:
   `togglePlay` writes `lk_wasm_event`, `like` toggles the USER IMAGE LIKED bit
@@ -189,8 +189,8 @@ in screen space (see `docs/INTERACTION.md` §2).
   and a transient refusal over art beats an invisible one. It pops exactly ONE
   screen off the kestrel stack (`lk_screen_back`, src/screens.c), so PLAYING
   reached from BROWSE returns to BROWSE, not HOME; pop at root is refused.
-  Long-press no longer navigates: a hold only means something on a wedge
-  screen, where it is the hold side of the wedge (below).
+  Long-press no longer navigates: a hold is only recorded where a ring
+  sector declared the HOLD gesture. Transport verbs are called directly.
 - **BROWSE is a cursor grid, not a ring.** The crate as 3 columns of 52 px
   tiles in the inscribed square (`leafos_browse.h`): a row-major cursor with
   wrap at the row end, virtual (unbounded) rows, a liked-only filter mode,
@@ -209,19 +209,20 @@ in screen space (see `docs/INTERACTION.md` §2).
   movement and for a future two-axis input. A tap selects the cell and enters
   PLAYING, and the cursor persists in the save blob in place of
   `crate.selected`. LIBRARY is deleted: no screen, table, or ABI entry names it.
-- **PLAYING is four wedges around the 88 px medallion (one medallion).**
-  Kestrel's PLAY-screen wedges (clock frame, 0 = 12 o'clock, clockwise):
-  top BACK, right NEXT (hold = fast-forward +32 seek), bottom PLAY/PAUSE
-  (hold = like the current RECORD — one bit of the USER IMAGE's LIKED bitset,
-  `leafos_user.h`, toggled at `lk_record_current(c)`), left PREV (hold =
-  rewind -32 seek).
-  A radius inside 88 px is the cover: no action — the medallion swallows
-  input on the medallion screen (kestrel's own rule); BROWSE's grid covers
-  its centre instead. TAP performs the
-  tap action, LONGPRESS the hold action (`lk_pointer_tap`/`lk_pointer_hold`,
-  src/input.c). The centre shows the bound album COVER, rotating one small
-  step a second, by default and the CD plate only while a rewind /
-  fast-forward hold is live (`LK_PLAYING_SCRUB_TICKS`): the CD is the flip
+- **PLAYING has the same six ring sectors around the 88 px medallion as every
+  page.** The clock frame is 0 = 12 o'clock clockwise, and 12 o'clock is the
+  BACK sector (`LK_NAV_LINK_POP`) on every page. The control sectors bind
+  `@next`, `@ff`, `@select`, `@rewind` and `@prev` as HOME-style `@action`
+  targets: NEXT/PREV move the queue cursor, FF/REWIND move the seek by the
+  core's +/-32 step, and SELECT asks Albatross to flip play/pause. Like stays
+  a direct host action (one bit of the USER IMAGE's LIKED bitset at
+  `lk_record_current(c)`, `leafos_user.h`); no radius band maps onto verbs.
+  A radius inside 88 px is the cover: no navigation — the medallion is
+  swallowed on every page; BROWSE's grid covers its centre instead. TAP
+  follows the sector's declared link, LONGPRESS records a declared sector
+  hold (`lk_pointer_tap`/`lk_pointer_hold`, src/input.c). The centre shows
+  the bound album COVER, rotating one small step a second, by default and the
+  CD plate only while a scrub is live (`LK_PLAYING_SCRUB_TICKS`): the CD is the flip
   side of the cover, revealed at scrub moments at medallion scale
   (LK_CD_SCRUB_R, confined to the cover circle, never panel scale), and the
   face returns to the cover when the window expires
@@ -238,9 +239,9 @@ in screen space (see `docs/INTERACTION.md` §2).
   the INK role's slot. The track's length is not the core's noun (the
   platform owns the file), so the total is the seek range itself. Both rows
   are LEFT-aligned in the left lobes — state pen (59,30) at em 12, time pen
-  (60,216) at em 9 — clear of the medallion, the wedge glyphs and both rims
+  (60,216) at em 9 — clear of the medallion, the sector glyphs and both rims
   (measured: state r 91..115, time r 92..113; test_core.c play_in_glyphbox
-  pins every row pixel outside the four glyph boxes and inside 88..118).
+  pins every row pixel inside 88..118).
   They run
   through the MSDF pipeline with the baked Book face the host binds; an
   UNBOUND face lays out no runs, so the unbound frame is byte-identical
@@ -280,7 +281,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 | concern | owner |
 |---|---|
-| ring sectors, per-screen wedges, links, screen stack (the navigation view) | `as/pages/*.ts` declarations → generated `as/nav.generated.ts` + `include/leafos/leafos_nav.h` / `src/nav.generated.c` (`lk_nav_resolve`, `lk_nav_stack_t`) |
+| ring sectors, links, screen stack (the navigation view) | `as/pages/*.ts` declarations → generated `as/nav.generated.ts` + `include/leafos/leafos_nav.h` / `src/nav.generated.c` (`lk_nav_resolve`, `lk_nav_stack_t`) |
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
@@ -354,11 +355,11 @@ lane. Two notes on what the retired gates forced:
   almost all of them. The retired `radial-budget` gate asserted BOTH the line
   count (237 vs 240) and that every hub pixel is byte-identical after a turn — the
   pixel comparison was the real claim, the line count the transfer number.
-- **The retired `radial-labels-rotated` gate checked the band, not the wedge.**
-  A label that spilled into its neighbour's wedge was measured and printed
+- **The retired `radial-labels-rotated` gate checked the band, not a sector.**
+  A label that spilled into its neighbouring sector was measured and printed
   ("label_spill") but was not a failure: at n = 16 the chord at the mid radius
   is 29 px and the widest label is 29 px, so the ring is at its limit there and
-  a wedge test would fail for a legitimate reason. The invariant it pinned was
+  a per-sector test would fail for a legitimate reason. The invariant it pinned was
   "inside the aperture and inside the item band".
 
 ### 8.2 The BROWSE grid + the single navigation source (kestrel cut)
@@ -402,8 +403,8 @@ lane. Two notes on what the retired gates forced:
   `a +1 detent did not land on the next LINEAR cell (want 3, got 0)`.
 - `nav-resolve` — every sector of the table resolves through
   `lk_nav_resolve` at its centre and near its boundaries, the back sector
-  links to POP and the rest to their own screen id, PLAY's four wedges
-  resolve their tap AND hold actions, and the medallion swallows. This is
+  links to POP and the rest to their own screen id, PLAY's six sectors
+  resolve to their own indices and links, and the medallion swallows. This is
   the proof leafos keeps no second angle table.
 - `nav-back` — BROWSE → PLAYING → back → BROWSE with the screen ids
   reported, and pop at root is refused.
@@ -473,7 +474,7 @@ and a transport entry that names no catalog record) and, on every refusal, that
 the out param keeps its sentinel bytes. The teeth against a constant: moving
 the BROWSE selection to another release changes the id, and returning to the
 first release brings the first id back. The browser half is
-`tests/leafos.test.mjs` ("wasm audio"): the export exists on the published
+`tests/leafos-audio.test.mjs` ("wasm audio"): the export exists on the published
 module, the pack binds at `lk_wasm_heap_base()`, and the id it reads is the
 fixture's real content address (`0xB4CB8D14`, the head of that MP3's sha256).
 
@@ -517,7 +518,7 @@ back, unbinds).
 ordinal to CHANGE and to come back, which a constant would fail.
 `ordinal-unmounted-refuses` and `ordinal-no-record-refuses` pin `-1` (no mount;
 a fabricated entry matching no record) and that binding that `-1` is refused by
-range. The browser half is `tests/leafos.test.mjs` ("wasm record"): the export
+range. The browser half is `tests/leafos-record.test.mjs` ("wasm record"): the export
 exists on the published module, the mount's playing record reports ordinal `0`
 (measured on the pinned fixture), binding `0` reads `0` back, a tick does not
 move it, and an unmount answers `-1` again.
@@ -640,7 +641,7 @@ labels gate prints the measurement.
 
 So: labels fit at em 12 up to n = 15, and at n = 16 they are exactly at the
 chord and start to intrude on their neighbours (measured: 2 px of ink in a
-neighbour's wedge). The honest recommendation is **n ≤ 12 for labelled rings at
+neighbouring sector). The honest recommendation is **n ≤ 12 for labelled rings at
 em 12**, and n = 16 only at em ≤ 10 or in index mode. Nothing is auto-shrunk:
 the renderer draws what it is asked for and the preview prints the measurement.
 
@@ -1007,10 +1008,9 @@ lands on the slice it touched. On BROWSE with `b == 0` the event carries the
 cell index and enters PLAYING with that row selected. Everywhere else — and
 always on PLAYING — TAP carries a POINTER (`a` low 16 bits = clock-frame
 angle, 0 = 12 o'clock, `b` = radius px): PLAYING resolves it through
-kestrel's wedge band, BROWSE through the grid geometry, and any bezel through
-the ring (sector 0 is the back sector). LONGPRESS is the HOLD side of the
-same pointer on wedge screens only (PLAYING: fast-forward / like / rewind);
-elsewhere it only clears the hold clock and never navigates — back is the
+the generated ring, BROWSE through the grid geometry inside the medallion.
+LONGPRESS only records a ring sector that declared the HOLD gesture; it never
+navigates — back is the
 back sector (LK_NAV_LINK_POP), never a gesture.
 
 **The `a = 1 / 2` legacy screen-step shortcut is GONE.** It collided with the
@@ -1094,7 +1094,7 @@ sector table, no local stack and no local angle constant** in either module.
 OPTIONS and the WHEEL IS THE CURSOR: a tap is absolute and activates the row
 under the finger; a wheel detent moves the cursor one row and never activates.
 That is why neither screen needs a gesture the AS page declarations does not have — the
-generated table gives PLAYLIST and HISTORY `hold = NONE` on all four wedges, and
+generated table gives PLAYLIST and HISTORY no hold-bound sectors at all, and
 a HOLD verb invented here would be exactly the local gesture table the screen
 contract forbids.
 
@@ -1116,7 +1116,7 @@ and after. The PLAYLIST screen packs its two panes into that one int:
                           cursor = selection % 256
 ```
 
-**The rows are ACTIONS, which is how the verbs fit four wedges.** A row is an
+**The rows are ACTIONS, not hidden gestures.** A row is an
 option; nothing is hidden behind a press:
 
 | pane | rows | tap |
@@ -1155,13 +1155,13 @@ selects; no row has a verb.
 really began at midnight UTC reads `1970-01-01 00:00` — a different string, which
 is the pair `tests/test_screens_lists.c` (`history-newest-first`) asserts.
 
-**LIKED on PLAYING: ONE STORE (v0.16.1).** The bottom wedge's HOLD toggles one bit
-of the USER IMAGE's LIKED bitset (the AS page declarations: `play.bottom: play_pause (hold
-like)`) at the record the catalog owner named, and the wedge *shows* what it did: a
-5x5 SELECTION pip in the bottom quadrant's outer corner, present for as long as
+**LIKED on PLAYING: ONE STORE (v0.16.1).** The transport's like verb toggles
+one bit of the USER IMAGE's LIKED bitset at the record the catalog owner named,
+and the pip *shows* what it did: a 5x5 SELECTION pip in the bottom quadrant's
+outer corner, present for as long as
 THAT record is liked (`layers.c` `lk_playing_ctrl`, reading the same bit). That is
-state feedback, not a flash — the flash already fires on every landed wedge and
-would not distinguish a like from a pause. The pip used to read `playing_liked`, a
+state feedback, not a flash — the flash does not distinguish a like from a
+pause. The pip used to read `playing_liked`, a
 core bitset over crate rows, while the PLAYLIST screen counted the image: two
 stores, and the one the playlist counted never moved. There is one store now, so
 the pip, the LIKED row's count and a save agree by construction.
@@ -1251,8 +1251,8 @@ contract excluded `src/pack.c`, so neither gap is papered over:
 
    **What a reader will notice, stated plainly:** with nothing named — a demo
    core, or a device before the `src/pack.c` line above — the hold refuses NO
-   CATALOG MAP. The gesture, the wedge, the flash and the pip are unchanged; the
-   like simply cannot be attributed, and saying so beats persisting it onto a
+   CATALOG MAP. The verb, the flash and the pip are unchanged; the like simply
+   cannot be attributed, and saying so beats persisting it onto a
    different song. Name it once (a host can, today) and the same gesture lands on
    the image's bit for that record, paints the pip, and moves the LIKED row.
 
@@ -1267,7 +1267,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
 
    `tests/test_screens_lists.c` (`liked-one-authority`) and
    `tests/test_liked_unify.c` (`hold-writes-the-image`) pin the unification
-   instead of the divergence: the hold sets the image's bit and the LIKED row's
+   instead of the divergence: the verb sets the image's bit and the LIKED row's
    count increments in the same breath.
 
 **Gates.** `tests/test_screens_lists.c` (`ctest`, nineteen named cases) pins the row
@@ -1275,11 +1275,11 @@ set and the clamping cursor, MAKE (generated name, pane opens), LOAD into a weav
 queue (order, count, repeat and seed kept), the FULL refusal at 64, REMOVE and MOVE
 (the set preserved), CLOSE, the pane encoding, HISTORY's newest-first rows and the
 UNTIMED-vs-epoch-0 pair, the row hit test against the draw's own layout constants,
-that both screens MOVE THE FRAME, the PLAYING like BINDING (kestrel's
-`play.bottom` hold toggles IMAGE bit of the NAMED record, paints 25 pip pixels
-while it is set, and a second hold takes the bit AND the pip back to where they
-started, while a TAP on the same wedge touches the transport and not the like,
-and an UNNAMED record refuses `NO CATALOG MAP` instead of guessing a row), that a
+that both screens MOVE THE FRAME, the PLAYING like BINDING (the like verb toggles the IMAGE bit of the NAMED
+record, paints 25 pip pixels while it is set, and a second like takes the bit
+AND the pip back to where they started, while the toggle touches transport and
+not the like, and an UNNAMED record refuses `NO CATALOG MAP` instead of guessing
+a row), that a
 refusal
 writes nothing, that ADD appends the TRANSPORT'S own `(release_id, track_no)`
 from the pinned fixture and that the 65th ADD refuses `PLAYLIST FULL`, the INPUT
@@ -1357,7 +1357,7 @@ empty slot: the untimed one is FLAGGED, not blank.
 
 **Determinism and the lock.** The generator is integer-only — no `Date`, no
 `Math.random`, no float, no core allocation — so two runs are byte-identical, and
-`image.sha256` in the spec is the lock (`a6c61ece…caa2918`). `tests/leafos.test.mjs`
+`image.sha256` in the spec is the lock (`a6c61ece…caa2918`). `tests/leafos-history-fixture.test.mjs`
 loads the committed blob through `lk_wasm_user_load`, compares all seven
 `lk_wasm_history_field` values and the screen's stamp for every session against the
 spec, proves a corrupted image is still refused (`LK_USER_ERR_CRC` / `_MAGIC` /

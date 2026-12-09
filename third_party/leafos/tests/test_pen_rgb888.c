@@ -8,9 +8,8 @@
 #include "gyrfalcon_color.h"
 #include "gyrfalcon_ops.h"
 #include "leafos_pen.h"
+#include "harness.h"
 
-static int failures = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("CHECK FAILED: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static uint8_t ops[4096];
 static gfx_op_writer writer;
@@ -77,6 +76,6 @@ int main(void) {
   CHECK(gfx_exec_frame(&canvas, ops, gfx_op_frame_len(&writer)).first_skipped_opcode == 0,
         "frame executes");
 
-  printf("pen-rgb888-gate: %d failure(s)\n", failures);
-  return failures != 0;
+  printf("pen-rgb888-gate: %d failure(s)\n", lk_test_failures);
+  return lk_test_failures != 0;
 }

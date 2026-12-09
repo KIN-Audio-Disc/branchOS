@@ -19,6 +19,8 @@ static uint32_t rd32(const uint8_t *b) {
 
 /* Bounded device read: absolute offset `off` must satisfy
  * off + len <= base + total (or base + capacity when total is unknown yet).
+ * Subtraction, not addition: an off/len near UINT32_MAX must not wrap into a
+ * small, apparently in-bounds address.
  * Returns PICA_OK / PICA_ERR_IO / PICA_ERR_BOUNDS. */
 static int dev_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
                     uint32_t len, uint32_t limit) {
@@ -27,7 +29,7 @@ static int dev_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
   if (out == 0 && len != 0) {
     return PICA_ERR_ARG;
   }
-  if (len > limit || off > limit || off + len > limit) {
+  if (off > limit || len > limit - off) {
     return PICA_ERR_BOUNDS;
   }
   if (cat->io.read == 0 || cat->io.capacity == 0) {
@@ -35,7 +37,7 @@ static int dev_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
   }
   abs = cat->base + off;
   cap = cat->io.capacity(cat->io.ctx);
-  if (len > cap || abs > cap || abs + len > cap) {
+  if (abs > cap || len > cap - abs) {
     return PICA_ERR_BOUNDS;
   }
   if (cat->io.read(cat->io.ctx, abs, out, len) != 0) {
@@ -85,8 +87,7 @@ int pica_open(const pica_io_t *io, uint32_t base, pica_cat_t *cat) {
   tmp.base = base;
   tmp.total_size = 0xFFFFFFFFu; /* unknown until the header is validated */
   cap = io->capacity(io->ctx);
-  if (base > cap || base + PICA_HEADER_SIZE > cap ||
-      base + PICA_HEADER_SIZE < base) {
+  if (base > cap || (uint32_t)PICA_HEADER_SIZE > cap - base) {
     return PICA_ERR_BOUNDS;
   }
   if (io->read(io->ctx, base, h, (uint32_t)PICA_HEADER_SIZE) != 0) {
@@ -127,8 +128,7 @@ int pica_open(const pica_io_t *io, uint32_t base, pica_cat_t *cat) {
       tmp.total_size < tmp.records_off) {
     return PICA_ERR_BOUNDS;
   }
-  if (tmp.total_size > cap || base > cap || base + tmp.total_size > cap ||
-      base + tmp.total_size < base) {
+  if (base > cap || tmp.total_size > cap - base) {
     return PICA_ERR_BOUNDS;
   }
   tmp.art_off = 0;

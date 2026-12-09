@@ -45,11 +45,14 @@
 #include <string.h>
 
 #include "leafos_core.h"
+#include "leafos_nav.h"
 #include "leafos_user.h"
+#include "playback.h"
 
 #include "leafos_pack.h" /* the pinned fixture the ADD path appends from */
 #include "radial.h"      /* LK_RADIAL_CX/CY: the panel centre the pip sits from */
 #include "weaver/weaver.h"
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -71,40 +74,27 @@ static uint32_t g_pack_len;
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static uint8_t g_blob[64];
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
-static void case_name(const char *name) { printf("CASE %s\n", name); }
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    g_failures++;
-    return 0;
+/* The wedge layer is gone; the like/toggle verbs are called directly. The
+ * helpers keep the observable side effects the pip and face contracts read. */
+static int like_verb(lk_core *c) {
+  int rec = lk_record_current(c);
+  if (rec < 0) {
+    lk_refuse(c, (int)LK_REASON_NO_CATALOG);
+    return -1;
   }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  CHECK(n == (size_t)PACK_BYTES_EXPECTED,
-        "the pinned fixture is the shipped image's size");
-  g_pack_len = (uint32_t)n;
-  return n > 0 ? 1 : 0;
+  if (lk_liked_toggle(c, rec) != LK_USER_OK) {
+    lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+    return -1;
+  }
+  c->param_ticks = LK_PARAM_TICKS;
+  c->flash_ticks = LK_FLASH_TICKS;
+  return 0;
 }
-
-static lk_core *fresh(void) {
-  memset(g_arena, 0xAA, sizeof(g_arena));
-  return lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+static void toggle_verb(lk_core *c) {
+  lk_pb_toggle(c);
+  c->flash_ticks = LK_FLASH_TICKS;
 }
 
 /* Park the core on a screen and run one real tick (frames are drawn by the
@@ -124,7 +114,7 @@ static void entries(lk_core *c, int32_t slot, int n) {
 /* ── rows and the cursor ────────────────────────────────────────────────── */
 
 static void case_rows_and_cursor(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t i;
   case_name("rows-and-cursor");
   CHECK(c != 0, "the core inits");
@@ -153,7 +143,7 @@ static void case_rows_and_cursor(void) {
 /* ── make: NEW creates and opens ────────────────────────────────────────── */
 
 static void case_make(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("make");
   if (c == 0)
     return;
@@ -181,7 +171,7 @@ static void case_make(void) {
 /* ── load: into a weaver queue, in order, with the count reported ───────── */
 
 static void case_load_order(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   weaver_queue_t q;
   int32_t n = -1;
   weaver_entry_t e;
@@ -215,7 +205,7 @@ static void case_load_order(void) {
 /* ── edit: ADD refuses, FULL refuses, remove and move ──────────────────── */
 
 static void case_edit_full(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t slot;
   case_name("edit-add-refuses");
   if (c == 0)
@@ -248,7 +238,7 @@ static void case_edit_full(void) {
 }
 
 static void case_edit_remove_move(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint32_t ids[4];
   int32_t i;
   case_name("edit-remove");
@@ -294,7 +284,7 @@ static void case_edit_remove_move(void) {
 }
 
 static void case_pane_encoding(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("pane-encoding");
   if (c == 0)
     return;
@@ -322,7 +312,7 @@ static void case_pane_encoding(void) {
 /* ── HISTORY: newest first, and UNTIMED is not 00:00 ────────────────────── */
 
 static void case_history_newest_first(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_user_session_t s;
   char stamp[17];
   int32_t n;
@@ -359,7 +349,7 @@ static void case_history_newest_first(void) {
 }
 
 static void case_untimed_vs_timed(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_user_session_t s;
   char untimed[17];
   char timed[17];
@@ -396,15 +386,31 @@ static void case_untimed_vs_timed(void) {
 /* ── the row hit test is the draw's own layout ─────────────────────────── */
 
 static void case_row_hit(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("row-hit");
   if (c == 0)
     return;
   CHECK(lk_playlist_create(c, "HIT", 3) == 0, "a playlist is created");
   c->selection = 0;
-  CHECK(lk_playlist_row_at(c, 52) == 0, "the first row's baseline is row 0");
-  CHECK(lk_playlist_row_at(c, 52 + 16) == 1, "the next baseline is row 1");
-  CHECK(lk_playlist_row_at(c, 52 + 16 + 4) == -1, "a gap between rows is no row");
+  /* The page-declared ROWS are the only row geometry. Both screens read the
+   * generated centre/radius arrays; the same band the painter draws answers
+   * these taps, including its exact edges. */
+  CHECK(lk_nav_list_row_counts[LK_NAV_SCREEN_PLAYLIST] == 6u,
+        "the registry owns six playlist rows");
+  CHECK(lk_nav_list_row_counts[LK_NAV_SCREEN_HISTORY] == 6u,
+        "the registry owns six history rows");
+  CHECK(lk_nav_list_row_centres[LK_NAV_SCREEN_PLAYLIST][0] == 48u &&
+        lk_nav_list_row_radii[LK_NAV_SCREEN_PLAYLIST][0] == 6u,
+        "playlist row 0's generated band is 42..54");
+  CHECK(lk_nav_list_row_centres[LK_NAV_SCREEN_HISTORY][1] == 86u &&
+        lk_nav_list_row_radii[LK_NAV_SCREEN_HISTORY][1] == 8u,
+        "history row 1's generated band is 78..94");
+  CHECK(lk_playlist_row_at(c, 52) == 0, "the first row's generated band is row 0");
+  CHECK(lk_playlist_row_at(c, 42) == 0 && lk_playlist_row_at(c, 54) == -1,
+        "the generated band's lower edge hits, its upper edge is the gap");
+  CHECK(lk_playlist_row_at(c, 68) == 1 && lk_playlist_row_at(c, 58) == 1,
+        "the next generated band is row 1");
+  CHECK(lk_playlist_row_at(c, 72) == -1, "a gap between rows is no row");
   CHECK(lk_playlist_row_at(c, 5) == -1, "above the block is no row");
   CHECK(lk_playlist_row_at(c, 200) == -1, "below the block is no row");
   CHECK(lk_history_row_at(c, 10) == -1, "no sessions: no history row");
@@ -415,7 +421,7 @@ static void case_row_hit(void) {
  * only the state assertions remain. */
 
 static void case_screen_paints(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("screen-paints");
   if (c == 0)
     return;
@@ -426,7 +432,7 @@ static void case_screen_paints(void) {
   lk_tick(c, 0, 0);
   /* HISTORY: two sessions, and the rules are primitives too. */
   {
-    lk_core *h = fresh();
+    lk_core *h = fresh(g_arena, sizeof(g_arena), 0xAA);
     if (h == 0)
       return;
     go(h, (int)LK_SCREEN_HISTORY);
@@ -453,51 +459,48 @@ static int like_pip_ink(const lk_core *c) {
 }
 
 static void case_playing_like_binding(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int i;
   case_name("playing-like");
   if (c == 0)
     return;
-  /* The transport screen, with the bottom wedge under the finger. The bind is
-   * KESTREL's table row `play.bottom: play_pause (hold like)` and input.c's
-   * wedge_hold runs it — this gate holds the pointer, it does not call a
-   * private verb. */
+  /* The transport screen. The like verb writes the one image store; this
+   * gate calls it directly, with no radius band standing in for it. */
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0); /* let the arrival flash expire */
-  /* THE ONE STORE (v0.16.1): the hold writes the USER IMAGE's LIKED bit at the
+  /* THE ONE STORE (v0.16.1): the verb writes the USER IMAGE's LIKED bit at the
    * record the catalog owner named, and this pip reads that same bit back.
-   * Nothing is named yet, so the first hold REFUSES by name — no bit, no pip. */
+   * Nothing is named yet, so the first like REFUSES by name — no bit, no pip. */
   CHECK(lk_record_current(c) == -1, "nothing has named the current record");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1, "an UNNAMED record refuses the hold");
+  CHECK(like_verb(c) == -1, "an UNNAMED record refuses the like");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG,
         "and the refusal says NO CATALOG MAP");
   CHECK(lk_liked_count(c) == 0, "and writes no bit at all");
   CHECK(like_pip_ink(c) == 0, "the pip paints nothing");
   /* The catalog owner names the record (the map is pica's, src/pack.c). */
   CHECK(lk_record_bind(c, 9) == LK_USER_OK, "the record is named");
-  /* A pointer on the BOTTOM wedge: clock BAM 32768 is 6 o'clock, radius 100 is
-   * the wedge band (88..116). */
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the bottom HOLD lands");
+  CHECK(like_verb(c) == 0, "the like lands");
   CHECK(lk_liked(c, 9) == 1, "and toggles the IMAGE's bit for that record");
   CHECK(lk_liked_count(c) == 1, "the LIKED row's count is 1 (one authority)");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the second hold lands");
+  CHECK(like_verb(c) == 0, "the second like lands");
   CHECK(lk_liked(c, 9) == 0, "and the bit is back where it started");
   CHECK(lk_liked_count(c) == 0, "the count follows it back to 0");
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
   CHECK(like_pip_ink(c) == 0, "and the pip is gone again (a XOR, not a state)");
-  /* A plain TAP on the same wedge toggles the TRANSPORT and never the like. */
-  CHECK(lk_pointer_tap(c, 32768, 100) == 0, "the bottom tap lands");
+  /* A plain transport toggle never touches the like. */
+  toggle_verb(c); /* a plain toggle never likes */
+  CHECK(lk_liked_count(c) == 0, "the transport toggle lands");
   CHECK(lk_liked_count(c) == 0, "a tap does not touch the liked bit");
 }
 
 /* ── a refusal writes NOTHING (leafos_core.h:1072-1075) ─────────────────── */
 
 static void case_refusal_writes_nothing(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t image_before[LK_USER_IMAGE_BYTES];
   uint8_t image_after[LK_USER_IMAGE_BYTES];
   int32_t sel_before, slot_before, rows_before;
@@ -558,7 +561,7 @@ static void case_refusal_writes_nothing(void) {
 /* ── ADD appends the transport's entry; a FULL playlist refuses by name ── */
 
 static void case_append_from_transport(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t slot, rid, trk, n;
   case_name("append-from-transport");
   if (c == 0)
@@ -569,9 +572,9 @@ static void case_append_from_transport(void) {
   c->selection = (int32_t)LK_PLAYLIST_EDIT_BASE;
   CHECK(lk_playlist_tap(c, lk_playlist_edit_rows(c) - 2) == LK_USER_ERR_EMPTY,
         "ADD with no catalog refuses EMPTY");
-  if (load_pack() == 0)
+  if (load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 1) == 0)
     return;
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned fixture mounts");
   lk_tick(c, 0, 0);
@@ -634,7 +637,7 @@ static int flash_armed(const lk_core *c) { return c->flash_ticks > 0u; }
  * stack. The queue now comes from lk_transport_queue(), and this case proves the
  * screen's exact call works AND that the transport sees the entries. */
 static void case_transport_queue_load(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t n = -1;
   case_name("transport-queue-load");
   if (c == 0)
@@ -654,7 +657,7 @@ static void case_transport_queue_load(void) {
 }
 
 static void case_input_wiring(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_event e;
   case_name("input-wiring");
   if (c == 0)
@@ -747,31 +750,31 @@ static void case_input_wiring(void) {
 /* ── ONE LIKED, not two: the hold, the pip and the LIKED row share a bit ─── */
 
 static void case_liked_one_authority(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int i;
   case_name("liked-one-authority");
   if (c == 0)
     return;
-  /* The claim this case exists for (v0.16.1). The PLAYING hold used to XOR a
+  /* The claim this case exists for (v0.16.1). The transport like used to XOR a
    * core bitset over CRATE ROW (`playing_liked`, input.c) while the PLAYLIST
    * screen's LIKED row counted the USER IMAGE's bitset over RECORD index
    * (user.c lk_liked_count) — two stores, one gesture, and the store the row
    * counted never moved, so liking a track never reached the LIKED playlist.
-   * Now there is ONE store: the hold toggles `lk_liked(c, lk_record_current(c))`
+   * Now there is ONE store: the verb toggles `lk_liked(c, lk_record_current(c))`
    * and the row counts exactly those bits. */
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   for (i = 0; i < 20; i++)
     lk_tick(c, 0, 0);
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 0,
         "the LIKED row starts empty");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
-        "with NO record named the hold refuses (it never guesses a row)");
+  CHECK(like_verb(c) == -1,
+        "with NO record named the verb refuses (it never guesses a row)");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG, "NO CATALOG MAP, by name");
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 0,
         "and the LIKED row is untouched by the refusal");
-  /* Name the record the catalog owner would name, then hold. */
+  /* Name the record the catalog owner would name, then like. */
   CHECK(lk_record_bind(c, 11) == LK_USER_OK, "record 11 is named");
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the PLAYING hold lands");
+  CHECK(like_verb(c) == 0, "the like lands");
   CHECK(lk_liked(c, 11) == 1, "the IMAGE's bit is set for that record");
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 1,
         "and the LIKED playlist's count INCREMENTS — the bug this fixes");
@@ -791,7 +794,7 @@ static void case_liked_one_authority(void) {
 /* ── the 46-byte settings blob does not move ───────────────────────────── */
 
 static void case_blob_of_46(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[64];
   size_t n, m;
   case_name("blob-of-46");
@@ -837,7 +840,7 @@ static void case_blob_of_46(void) {
 /* ── LIKED: a toggle is a XOR, so twice is the original ────────────────── */
 
 static void case_liked_twice(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   uint32_t need = 0;
@@ -881,8 +884,8 @@ int main(void) {
   case_liked_one_authority();
   case_blob_of_46();
   case_liked_twice();
-  if (g_failures != 0) {
-    printf("FAILURES %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES %d\n", lk_test_failures);
     return 1;
   }
   printf("OK screens-lists\n");

@@ -18,23 +18,28 @@ void lk_browse_init(lk_browse_t *b) {
 }
 
 void lk_browse_move(lk_browse_t *b, int32_t dx, int32_t dy) {
-  int32_t row, col;
+  int64_t row, col, index, max_row;
   if (b == 0)
     return;
   if (b->cursor < 0)
     b->cursor = 0;
-  row = b->cursor / (int32_t)LK_BROWSE_COLS;
-  col = b->cursor % (int32_t)LK_BROWSE_COLS;
+  row = (int64_t)(b->cursor / (int32_t)LK_BROWSE_COLS);
+  col = (int64_t)(b->cursor % (int32_t)LK_BROWSE_COLS);
   /* Wrap at the row end, both directions: the row is a ring of
    * LK_BROWSE_COLS cells, so (2,r)+1 is (0,r) and (0,r)-1 is (2,r). */
-  col = (col + dx) % (int32_t)LK_BROWSE_COLS;
+  col = (col + (int64_t)dx) % (int64_t)LK_BROWSE_COLS;
   if (col < 0)
-    col += (int32_t)LK_BROWSE_COLS;
-  /* Rows are virtual: down is unbounded, up floors at row 0. */
-  row += dy;
+    col += (int64_t)LK_BROWSE_COLS;
+  /* Rows are virtual, but the cursor is int32: a huge dy saturates at the
+   * last row that still holds this column instead of wrapping negative. */
+  row += (int64_t)dy;
   if (row < 0)
     row = 0;
-  b->cursor = row * (int32_t)LK_BROWSE_COLS + col;
+  max_row = ((int64_t)INT32_MAX - col) / (int64_t)LK_BROWSE_COLS;
+  if (row > max_row)
+    row = max_row;
+  index = row * (int64_t)LK_BROWSE_COLS + col;
+  b->cursor = (int32_t)index;
 }
 
 /* One detent is one LINEAR cell; the widened sum wraps modulo count. */
@@ -351,29 +356,30 @@ int32_t lk_history_tap(lk_core *c, int32_t row) {
   return LK_USER_OK;
 }
 
-#define HI_ROW_TOP 48
-#define HI_ROW_STEP 30
-#define HI_ROWS_SHOWN 4
 #define HI_RULE_X0 26
 #define HI_RULE_X1 214
 #define HI_STAMP_X 32
 #define HI_BAR_X 20
 
+/* The painted band's centre and half-height come from the page's generated
+ * ROWS; this hit test has no second layout table to disagree with them. */
 int32_t lk_history_row_at(const lk_core *c, int py) {
-  int32_t rows, cursor, first, i;
+  int32_t rows, cursor, first, shown, i;
   if (c == 0)
     return -1;
   rows = lk_history_rows(c);
   cursor = lk_history_cursor(c);
+  shown = (int32_t)lk_nav_list_row_counts[LK_NAV_SCREEN_HISTORY];
   first = 0;
-  if (cursor >= HI_ROWS_SHOWN)
-    first = cursor - (HI_ROWS_SHOWN - 1);
-  for (i = 0; i < HI_ROWS_SHOWN; i++) {
+  if (cursor >= shown)
+    first = cursor - (shown - 1);
+  for (i = 0; i < shown; i++) {
     int32_t row = first + i;
-    int top = HI_ROW_TOP + i * HI_ROW_STEP;
+    int32_t cy = (int32_t)lk_nav_list_row_centres[LK_NAV_SCREEN_HISTORY][i];
+    int32_t r = (int32_t)lk_nav_list_row_radii[LK_NAV_SCREEN_HISTORY][i];
     if (row >= rows)
       break;
-    if (py >= top && py < top + 16)
+    if (py >= cy - r && py < cy + r)
       return row;
   }
   return -1;
@@ -428,14 +434,6 @@ static int32_t list_slot_row(const lk_core *c, int32_t slot) {
   return 0;
 }
 
-static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
-  if (v < lo)
-    return lo;
-  if (v > hi)
-    return hi;
-  return v;
-}
-
 /* The packed selection is returned as stored; readback never unpacks it. */
 int32_t lk_playlist_cursor_readback(const lk_core *c) {
   return c == 0 ? 0 : c->selection;
@@ -481,13 +479,13 @@ int32_t lk_playlist_cursor(const lk_core *c) {
   sel = c->selection;
   if (sel < (int32_t)LK_PLAYLIST_EDIT_BASE) {
     rows = lk_playlist_rows(c);
-    return clamp_i32(sel < 0 ? 0 : sel, 0, rows - 1);
+    return lk_clamp(sel < 0 ? 0 : sel, 0, rows - 1);
   }
   slot = lk_playlist_open_slot(c);
   if (slot < 0)
     return 0;
   rows = lk_playlist_edit_rows(c);
-  return clamp_i32(sel % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
+  return lk_clamp(sel % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
 }
 
 int32_t lk_playlist_step(lk_core *c, int32_t rows) {
@@ -496,14 +494,14 @@ int32_t lk_playlist_step(lk_core *c, int32_t rows) {
     return lk_playlist_cursor(c);
   slot = lk_playlist_open_slot(c);
   if (slot < 0) {
-    cur = clamp_i32(c->selection, 0, lk_playlist_rows(c) - 1);
-    cur = clamp_i32(cur + rows, 0, lk_playlist_rows(c) - 1);
+    cur = lk_clamp(c->selection, 0, lk_playlist_rows(c) - 1);
+    cur = lk_clamp(cur + rows, 0, lk_playlist_rows(c) - 1);
     c->selection = cur;
     return cur;
   }
   max = lk_playlist_edit_rows(c) - 1;
-  cur = clamp_i32(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, max);
-  cur = clamp_i32(cur + rows, 0, max);
+  cur = lk_clamp(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, max);
+  cur = lk_clamp(cur + rows, 0, max);
   c->selection = (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE + cur;
   return cur;
 }
@@ -706,7 +704,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
   len = rows - 3;
   if (row < 0 || row >= rows)
     return LK_USER_ERR_RANGE;
-  cur = clamp_i32(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
+  cur = lk_clamp(c->selection % (int32_t)LK_PLAYLIST_EDIT_BASE, 0, rows - 1);
   if (row == rows - 1) { /* CLOSE */
     c->selection = list_slot_row(c, slot);
     return LK_USER_OK;
@@ -716,7 +714,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
     if (rc != LK_USER_OK)
       return rc; /* nothing written */
     c->selection = (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE +
-                   clamp_i32(len, 0, lk_playlist_edit_rows(c) - 1);
+                   lk_clamp(len, 0, lk_playlist_edit_rows(c) - 1);
     return LK_USER_OK;
   }
   if (row == rows - 3) { /* PLAY: the LOAD verb */
@@ -732,7 +730,7 @@ static int32_t tap_edit(lk_core *c, int32_t row) {
       return rc;
     c->selection =
         (slot + 1) * (int32_t)LK_PLAYLIST_EDIT_BASE +
-        clamp_i32(cur, 0, lk_playlist_edit_rows(c) - 1);
+        lk_clamp(cur, 0, lk_playlist_edit_rows(c) - 1);
     return LK_USER_OK;
   }
   /* Some other entry: move it TO the cursor. The set is preserved exactly
@@ -748,29 +746,30 @@ int32_t lk_playlist_tap(lk_core *c, int32_t row) {
   return tap_list(c, row);
 }
 
-#define PL_ROW_TOP 52
-#define PL_ROW_STEP 16
-#define PL_ROWS_SHOWN 6
 #define PL_NAME_X 34
 #define PL_COUNT_RIGHT 206
 #define PL_BAR_X 22
 
+/* Same generated band as the AS painter: cy is the row centre, r its
+ * half-height, so the surface and the tap answer the same question. */
 int32_t lk_playlist_row_at(const lk_core *c, int py) {
-  int32_t rows, cursor, first, i;
+  int32_t rows, cursor, first, shown, i;
   if (c == 0)
     return -1;
   rows = lk_playlist_open_slot(c) >= 0 ? lk_playlist_edit_rows(c)
                                        : lk_playlist_rows(c);
   cursor = lk_playlist_cursor(c);
+  shown = (int32_t)lk_nav_list_row_counts[LK_NAV_SCREEN_PLAYLIST];
   first = 0;
-  if (cursor >= PL_ROWS_SHOWN)
-    first = cursor - (PL_ROWS_SHOWN - 1);
-  for (i = 0; i < PL_ROWS_SHOWN; i++) {
+  if (cursor >= shown)
+    first = cursor - (shown - 1);
+  for (i = 0; i < shown; i++) {
     int32_t row = first + i;
-    int baseline = PL_ROW_TOP + i * PL_ROW_STEP;
+    int32_t cy = (int32_t)lk_nav_list_row_centres[LK_NAV_SCREEN_PLAYLIST][i];
+    int32_t r = (int32_t)lk_nav_list_row_radii[LK_NAV_SCREEN_PLAYLIST][i];
     if (row >= rows)
       break;
-    if (py >= baseline - 10 && py < baseline + 2)
+    if (py >= cy - r && py < cy + r)
       return row;
   }
   return -1;

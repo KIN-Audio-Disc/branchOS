@@ -52,9 +52,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { crc16, root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const wasmBytes = readFileSync(join(root, 'dist', 'leafos-core.wasm'));
 const wasmModule = new WebAssembly.Module(wasmBytes);
 
@@ -129,20 +128,8 @@ function decode(segment, len) {
 
 const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(' ');
 
-// CRC-16/CCITT-FALSE — the pin's frame checksum (gyrfalcon_ops.h gfx_crc16):
-// init 0xFFFF, polynomial 0x1021, no reflection, MSB first. Written out here so
-// the CRC check is this file's own arithmetic rather than a re-export check.
-function crc16(bytes) {
-	let crc = 0xffff;
-	for (const byte of bytes) {
-		crc ^= byte << 8;
-		for (let bit = 0; bit < 8; bit++) {
-			crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-		}
-	}
-	return crc;
-}
-
+// The frame CRC is the harness's CRC-16/CCITT-FALSE (tests/harness.mjs): the
+// same arithmetic gyrfalcon_ops.h gfx_crc16 defines, not a re-export.
 // Read the door: the offset, the length and the sequence in one go, then copy
 // the bytes out. A host must read the sequence on BOTH sides of the copy; claim
 // 3 is what says so.

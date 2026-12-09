@@ -19,9 +19,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { missingTool, root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
   join(root, 'third_party', 'kin-engines'), 'noctilio');
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
@@ -47,11 +46,6 @@ function run(command, args, options = {}) {
     `${command} ${args.join(' ')} failed:\n${r.stdout ?? ''}\n${r.stderr ?? ''}`
   );
   return r.stdout;
-}
-
-function missingTool(name) {
-  const r = spawnSync(name, ['--version'], { stdio: 'ignore' });
-  return Boolean(r.error) || r.status !== 0;
 }
 
 const toolchainMissing = missingTool('cmake') || missingTool(CC);

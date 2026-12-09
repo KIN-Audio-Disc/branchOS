@@ -17,9 +17,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { crc16, root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const GOLDEN = join(root, 'tests', 'fixtures', 'as-wire-emit.golden.json');
 const OPS_JSON = join(root, 'third_party', 'kin-engines', 'gyrfalcon', 'ops', 'ops.json');
 
@@ -87,18 +86,6 @@ function declaredWriters(doc) {
 			.map((op) => [hex(op.opcode), op.name]),
 	);
 }
-
-function crc16(frame) {
-	let sum = 0xffff;
-	for (let i = 6; i < frame.length - 3; i++) {
-		sum ^= frame[i] << 8;
-		for (let bit = 0; bit < 8; bit++) {
-			sum = (sum & 0x8000) !== 0 ? ((sum << 1) ^ 0x1021) & 0xffff : (sum << 1) & 0xffff;
-		}
-	}
-	return sum;
-}
-
 // Payload widths come from the pinned table, never from a switch in this test.
 function payloadSize(op, widths, frame, at) {
 	if (op.opcode === 0) return 0; // END_FRAME's two bytes are the CRC.
@@ -147,7 +134,7 @@ function checkSection(name, section, doc) {
 		assert.equal(frame[0], section.wireVersion, `${name}: frame version is not the corpus' declared wire version`);
 		assert.equal(frame[4] & 1, 0, `${name}: golden frames use the flag-clear dialect`);
 		assert.equal(frame[frame.length - 3], 0, `${name}: END_FRAME is not last`);
-		assert.equal(frame.readUInt16LE(frame.length - 2), crc16(frame), `${name}: frame CRC mismatch`);
+		assert.equal(frame.readUInt16LE(frame.length - 2), crc16(frame, 6, frame.length - 9), `${name}: frame CRC mismatch`);
 		let at = doc.wire.header_bytes;
 		for (;;) {
 			const opcode = frame[at];
@@ -214,7 +201,7 @@ test('the coverage refusals fire on an undeclared opcode and a new uncovered wri
 	const corpus = golden();
 	const frame = Buffer.from(corpus.graphics.frames[1], 'hex');
 	frame[6] = 0xff;
-	frame.writeUInt16LE(crc16(frame), frame.length - 2);
+	frame.writeUInt16LE(crc16(frame, 6, frame.length - 9), frame.length - 2);
 	const stream = Buffer.concat([Buffer.from([frame.length & 0xff, (frame.length >> 8) & 0xff]), frame]);
 	assert.throws(
 		() => checkSection('graphics', {

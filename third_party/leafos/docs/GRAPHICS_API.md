@@ -33,7 +33,7 @@ table) is the walk that reads it — there is no side block to mirror. The
 `as/world.ts` exports the named slots a page should use instead of a literal index: `TOKEN_TEXT` (fg), `TOKEN_BASE` (bg), `TOKEN_SELECTION` (accent), and `LAYER_GFX`, `LAYER_TEXT`, `LAYER_MENU`, `LAYER_IND` in registry order. `world.ink(TOKEN_SELECTION)` and `world.layer(LAYER_MENU)` are the forms pages use; each constant carries the JSDoc shown on hover. The compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
-there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 524367 (version 8 in the high half, 79 doors in the low half: 74 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 524370 (version 8 in the high half, 82 doors in the low half: 77 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
@@ -224,6 +224,27 @@ The v7 text seam has ONE run verb and one STATE verb: `text()` writes the
 face ink into `style.fill`, keeps the band ink in `style.text`, and emits
 `text` (0xD0) with `i16 x,y · u16 angle_bam16,em_q8 · u8 font,align,n ·
 i16 tracking_q8,word_q8 · u8 flags · blob utf8` in the pin's field order.
+The face alpha is composed once in the façade:
+`fill_a = (colour.a * scopedOpacity + 127) / 255`, clamped to `0..255`,
+where `scopedOpacity` is the value last set by `penAlpha()` (255 by default)
+and is saved and restored by `push()`/`pop()`. The colour's alpha is
+always authoritative for the face, whether or not a band is set. Stroke/band
+ink alpha composes with the scoped opacity by the SAME integer rule:
+`textStroke(c)` writes `text_a = (c.a * scopedOpacity + 127) / 255`, clamped to
+`0..255`; its RGB, mask bit and weight are untouched, and a refused style
+restores the whole record. The raster reads `text_a` for the band paint, so a
+scoped fade reaches both inks; composing again from each call's raw colour
+alpha never compounds across repeated runs. `textLetters()` applies the same
+multiplier to its face and band alpha.
+The `textP5` door carries the RGB565 colour word for RGB plus ONE trailing
+integer alpha scalar (`0..255`, refused out of range): that scalar is the
+FACE alpha only, not the band's. The C emitter widens that colour to RGBA,
+writes the scalar into `.a` and emits the final `style` op immediately before
+`text` — carrying the façade's already-composed `text_a` band alpha — so it no
+longer forces 255 and the composed alphas survive to the rendered op stream.
+`textLetters()` passes its composed face alpha; `textRaw()` passes 255, since
+RGB565 has no alpha.
+`textRaw()` carries no alpha channel and is outside the multiplier rule.
 `em_q8` is a true Q8 size (the façade takes em in pixels and shifts once);
 flags bit 0 trims the left bearing and bit 1 disables optical corrections.
 `textShadow()` / `textShadowGet()` reach the 12-byte `text_shadow` (0xD5)

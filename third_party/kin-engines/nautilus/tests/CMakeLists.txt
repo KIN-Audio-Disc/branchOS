@@ -56,6 +56,17 @@ foreach(t test_wheel_no_alloc test_polar_i_no_alloc)
     SKIP_REGULAR_EXPRESSION "NAUTILUS_ALLOC_GATE_SKIPPED")
 endforeach()
 
+# The spring's allocation gate travels with its behavioural test: nt_spring.c
+# must not call malloc/calloc/realloc/free on any of the three damping branches,
+# a retarget or a settle. The hook is compiled into this binary only, and the
+# test proves the hook is live with a deliberate malloc first.
+add_executable(test_spring test_spring.c nt_alloc_hook.c)
+target_link_libraries(test_spring PRIVATE nautilus m)
+add_test(NAME test_spring COMMAND test_spring)
+set_tests_properties(test_spring PROPERTIES
+  SKIP_RETURN_CODE 77
+  SKIP_REGULAR_EXPRESSION "NAUTILUS_ALLOC_GATE_SKIPPED")
+
 # nt_scroll's allocation gate: same mechanism (nt_alloc_hook.c is compiled into
 # this binary only), registered under the gate name from docs/NT_SCROLL.md §7.
 add_executable(test_scroll_no_alloc test_scroll_no_alloc.c nt_alloc_hook.c)

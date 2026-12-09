@@ -14,13 +14,13 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.37.1`, commit `02d48dd2b8bb308e7e9db594bfb515a479aae17b` | 262 | `22a120db762ca5df504874442680ee701d79b8df7ff8baca179baaedb842cc30` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c` | 536 | `9d079642a6aab66f1b842f3dc518314976115b7bc2246e0e86f3290f9417ee60` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `bbcde32d90343f6f45ba3711fb3a47dac51f5451` | 293 | `eba7aa29360c70936b625078052f5d29e9549ff741cea5e1c7871559d8584b4b` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `ebda18ddb4ca632a77f0e72262ad7f223c07a6bb` | 542 | `e5e047a520995dfa1313e802551f3d72e10609c5c1f78018cba3f77b61f4a3c1` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 37,018,963 bytes (35.30 MiB) — leafos 4,578,014, kin-engines 11,947,946, wamr 20,493,003.
+Tracked size: 37,365,831 bytes (35.63 MiB) — leafos 4,794,814, kin-engines 12,078,014, wamr 20,493,003.
 <!-- END GENERATED VENDORED SIZE -->
 
 `kin-engines` has eleven engine directories (`gyrfalcon`,
@@ -38,21 +38,22 @@ walks. `kdp/ops/ops.json` is the op-table authority and `gyrfalcon/ops/*` is a
 byte-identical compatibility mirror, which `tools/check_generated.py` reads
 from `kdp/ops/`.
 
-The leafOS pin is the release tag `v0.37.1`, whose commit is
-<!-- PIN:leafos.commit.short -->`02d48dd`<!-- /PIN -->: the branch head carries
-only later tooling/refactor commits, so it is not the pin. v0.37.1 carries the
-centred HOME/ring labels, the CD-effect adapter and the single-definition
-cleanup, taking the core surface to 79 doors and ABI 524367. The re-vendor used the manual steps below
-with `check_pins.py --write --only leafos --only kin-engines`; the guest bytes
-and pin were rebuilt from that exact release commit by leafOS's
-`scripts/build-creative-guest.mjs` and `scripts/gen-guest-pin.mjs`. See
-docs/GUEST_BINDING.md.
+The leafOS pin is the LOCAL untagged branch head
+<!-- PIN:leafos.commit.short -->`bbcde32`<!-- /PIN --> (28 commits past `v0.38.1`).
+It carries 23 `state_core` fields, the lane-selective state door and handshake
+524371; release goldens now refuse skipped cases and browse moves saturate.
+The re-vendor used the manual steps below with
+`check_pins.py --write --only leafos`; the guest bytes and pin were rebuilt from
+that exact local commit by leafOS's `scripts/build-creative-guest.mjs` and
+`scripts/gen-guest-pin.mjs`. See docs/GUEST_BINDING.md.
 
 `leafos` at the pinned commit records `kin-engines` as a submodule at
 `third_party/kin-engines` pinned to
-<!-- PIN:kin-engines.commit -->`a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c`<!-- /PIN -->
-— the same commit this template vendors (read from `git ls-tree HEAD
-third_party/kin-engines` in the source tree). It also records
+`489f0b89c2a0c14a3a7cc995b3616fe3ca7d5318` (read from `git ls-tree HEAD
+third_party/kin-engines` in the source tree). That gitlink is leafOS's own
+local pin; this template deliberately vendors the separate untagged authority
+<!-- PIN:kin-engines.commit -->`ebda18ddb4ca632a77f0e72262ad7f223c07a6bb`<!-- /PIN -->
+with the arachnid wrap and pica bounds fixes. `leafos` also records
 `external/references/p5js` at
 `da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised
 inside the vendored leafos tree (that would duplicate 10 MiB);
@@ -92,6 +93,7 @@ here.
 ## How the check works
 
     python3 tools/check_pins.py             # verify: offline, no git, no network
+    python3 tools/check_pins.py --check     # explicit spelling of that verification
     python3 tools/check_pins.py --check-doc  # verify docs/PINS.md's generated fields only
     python3 tools/check_pins.py --write      # regenerate PINS.json and the doc from the sources
     python3 tools/check_pins.py --write-doc  # regenerate the doc's fields from the manifest

@@ -1,11 +1,13 @@
 /* world.ts — the typed view over the core's OWN state record.
  *
- * There is no block to mirror any more. The core emits the pin's `state_core`
- * TLV record (0xC9) in every tick and the shell appends `state_host` (0xCB) at
- * its tail; the host copies both lanes into this module and `parse` reads them
- * through as/state.generated.ts, which knows the ids and widths because the
- * pinned table does. A field this build does not know is skipped by its
- * declared width, so the record can grow without moving this file.
+ * There is no block to mirror any more. The core emits the pin's state lanes
+ * in record-op order; the host copies core|host into this module and `parse`
+ * reads them through as/state.generated.ts, which knows the ids and widths
+ * because the pinned table does. Motion arrives in its OWN buffer after a
+ * screen request, and `parseMotion` appends it behind the host lane so the
+ * same generated walk reads every field. A field this build does not know is
+ * skipped by its declared width, so the record can grow without moving this
+ * file.
  *
  * NO STATE IS A NAMED ANSWER, not a zero: `parse` reports it, and the fields
  * then hold the DOCUMENTED DEFAULTS below rather than last tick's facts. A
@@ -22,6 +24,10 @@ import * as st from "./state.generated";
 /* The label is a str8 field, so its extent is the wire's own width byte; this
  * is the cap a PAGE draws within, not a wire limit. */
 export const LABEL_CAP: i32 = 8;
+
+/* The core's LK_STATE_ARENA_BYTES: one guest copy for core|host, one for the
+ * motion-only read, and room in `bytes` to append them in lane order. */
+export const STATE_CAP: i32 = 384;
 
 /* The three SYSTEM COLOUR tokens. These are the registry palette slots the C
  * core names LK_TOKEN_TEXT/BASE/SELECTION; a page passes one to ink() so a
@@ -60,6 +66,12 @@ const DEFAULT_LAYERS: u32 = 0x01010101;
 export class World {
   bytes: Uint8Array = new Uint8Array(0);
   len: I32 = 0;
+  /* The two reads: core|host first, motion only after a screen request.
+   * `stateLen` is the prefix `parse` owns; `parseMotion` rewrites only the
+   * bytes after it, so a repeat in one present is idempotent. */
+  stateLen: I32 = 0;
+  motionBytes: Uint8Array = new Uint8Array(STATE_CAP);
+  motionLen: I32 = 0;
   /* The named "no state_core lane this tick" answer (state.generated.ts
    * statePresent). Pages branch on it; it is never inferred from a value. */
   present: bool = false;
@@ -102,11 +114,12 @@ export class World {
     out.a = <u8>((word >> 24) & 0xff);
   }
 
-  /* Read both lanes. `len` is what the host copied, so a short buffer is a
-   * refusal here rather than a read past its end. */
+  /* Read the core|host lanes. `len` is what the host copied, so a short
+   * buffer is a refusal here rather than a read past its end. */
   parse(b: Uint8Array, len: i32): bool {
     this.bytes = b;
-    this.len = len;
+    this.stateLen = len > 0 && len <= b.length ? len : 0;
+    this.len = this.stateLen;
     this.present = st.statePresent(b, len);
     if (!this.present) {
       /* The defaults, field by field: a stale record is worse than none. */
@@ -157,6 +170,21 @@ export class World {
     const cover: i32 = st.stateHostCover(b, len);
     this.cover = cover == st.STATE_ABSENT ? 0 : cover;
     return true;
+  }
+
+  /* Append the motion-only read behind core|host. No allocation, no second
+   * model: the generated lane walk sees the three lanes in the pin's order,
+   * and a refused or absent lane leaves no stale bytes inside `len`. */
+  parseMotion(b: Uint8Array, len: i32): void {
+    this.motionLen = len > 0 && len <= b.length ? len : 0;
+    this.len = this.stateLen + this.motionLen;
+    if (this.motionLen == 0) return;
+    if (this.len > this.bytes.length) {
+      this.motionLen = 0;
+      this.len = this.stateLen;
+      return;
+    }
+    this.bytes.set(b.subarray(0, this.motionLen), this.stateLen);
   }
 
   /** Read one SYSTEM COLOUR token: TOKEN_TEXT (fg), TOKEN_BASE (bg) or

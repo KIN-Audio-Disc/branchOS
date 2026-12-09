@@ -13,7 +13,7 @@ int lk_screen_wheel_volume(const lk_core *c); /* one predicate per LK_PARAM_* */
 int lk_screen_wheel_seek(const lk_core *c);
 int lk_screen_wheel_cursor(const lk_core *c);
 int lk_screen_steps_rows(const lk_core *c);   /* LK_CAP_LIST: the wheel steps rows */
-int lk_screen_draws_wedges(const lk_core *c); /* LK_CAP_WEDGES: a drawn control */
+int lk_screen_has_transport(const lk_core *c); /* LK_CAP_TRANSPORT: legacy tap toggles play/pause */
 
 /* The cursor readback: the unit that writes an encoding decodes it, as stored. */
 int32_t lk_screen_cursor(const lk_core *c);

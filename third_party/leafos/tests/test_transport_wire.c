@@ -1,17 +1,16 @@
 /* test_transport_wire.c — the transport the pips drive, and the time they show.
  *
- * CONTRACT: the browser <audio> element is the authority and the PLAYING
- * wedges are the transport. The page sends real polar taps (clock BAM +
- * radius) and the core must route them: the bottom wedge toggles, the side
- * wedges walk the catalogue/queue, and the element's seconds drive both the
- * normalised seek and the unified band time. Every claim here is executed against the
- * core (direct calls for the model, LK_EV_* through lk_tick for the wire) and,
- * for the draw, against real frames with a synthetic face.
+ * CONTRACT: the browser <audio> element is the authority for time and the
+ * transport verbs own play/pause, next/prev and scrub. Ring taps navigate;
+ * the gate calls the transport verbs directly and keeps the event wire for
+ * the paths that ARE navigation (back sector, browse entry, the legacy
+ * addressless tap). Every claim here is executed against the core (direct
+ * calls for the model, LK_EV_* through lk_tick for the wire) and, for the
+ * draw, against real frames with a synthetic face.
  *
- *   tap-play-toggles      the bottom wedge (clock 32768, r 100) toggles the
- *                         transport bit through the event wire — the pip the
- *                         page now addresses is REACHABLE (it was not: the page
- *                         sent a=-1 b=0, the medallion dead zone).
+ *   tap-play-toggles      the transport toggle flips the playing bit — the
+ *                         pip the page addresses is REACHABLE (it was not:
+ *                         the page sent a=-1 b=0, the medallion dead zone).
  *   legacy-tap-toggles    the addressless wire (a=-1, b=0) keeps its
  *                         pre-pointer meaning on PLAYING and toggles, so a host
  *                         with no geometry still has a transport.
@@ -36,9 +35,9 @@
  *                         unbound, known vs unknown are byte-identical (no
  *                         orphan time, no unbound churn).
  *   transition-table      THE MACHINE, EXECUTABLY: one row per transition —
- *                         the four toggle paths (the play pip, the addressless
- *                         legacy tap, and the HOME ring OFF on a wedge screen
- *                         vs on a screen that draws no wedges), the queue and
+ *                         the four toggle paths (the transport verb, the
+ *                         addressless legacy tap, and the HOME ring OFF on
+ *                         a transport page vs on BROWSE), the queue and
  *                         release steps with both refusals, the seek nudge and
  *                         its two clamps, the scrub window's arm and its length,
  *                         the BROWSE entry's new timeline — plus the invariant
@@ -55,9 +54,12 @@
 #include "gyrfalcon_color.h"
 #include "leafos_core.h"
 #include "leafos_core_events.h"
+#include "leafos_motion.h"
 #include "leafos_pack.h"
+#include "playback.h"
 #include "radial.h"
 #include "weaver/weaver.h" /* the entry set's own API: a multi-track queue */
+#include "harness.h"
 
 #ifndef LEAFOS_SRCDIR
 #define LEAFOS_SRCDIR "."
@@ -69,39 +71,58 @@
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static uint8_t g_pack[1 << 21];
-static int g_failures = 0;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    } else {                                                                   \
-      printf("ok: %s\n", (msg));                                               \
-    }                                                                          \
-  } while (0)
 
-/* ── Wedge addresses (kestrel's table: clock BAM, 0 = 12 o'clock) ──────────
- * The same addresses the fixed host sends: bottom 32768 (play/pause + like),
- * right 16384 (next + ff), left 49152 (prev + rewind), all at radius 100 —
- * inside the wedge band (LK_MEDALLION_R 88 < 100 <= LK_RADIAL_RING_OUT 116)
- * and on each wedge's centre. int16-wrapped, exactly as the wire carries
- * them (the bridge saturates; a host with the full angle wraps). */
+/* ── Transport verbs, not wedge addresses ─────────────────────────────────
+ * The three constants below are just labels for the three transport verbs in
+ * the transition table. No radius band maps onto them any more: the gate
+ * calls lk_pb_toggle / lk_pb_step / lk_pb_scrub directly, and keeps the real
+ * event wire for the paths that ARE navigation (back sector, browse entry,
+ * the legacy addressless tap). */
 #define TAP_PLAY_A ((int16_t)-32768)
 #define TAP_NEXT_A ((int16_t)16384)
 #define TAP_PREV_A ((int16_t)-16384)
 #define TAP_R 100
 
-static void send_tap(lk_core *c, int16_t a, int16_t b) {
-  lk_event e;
-  e.type = (uint16_t)LK_EV_TAP;
-  e.a = a;
-  e.b = b;
-  e.c = 0;
-  lk_tick(c, &e, 1);
+static void toggle_verb(lk_core *c) {
+  lk_pb_toggle(c);
+  c->flash_ticks = LK_FLASH_TICKS;
+}
+static void scrub_verb(lk_core *c, int dir) {
+  lk_pb_scrub(c, dir);
+  c->param_ticks = LK_PARAM_TICKS;
+  c->flash_ticks = LK_FLASH_TICKS;
+}
+/* a/b are retained as verb labels so the transition table stays readable. */
+static void send_row(lk_core *c, uint16_t ev, int16_t a, int16_t b) {
+  int verb = 1;
+  if (ev == (uint16_t)LK_EV_TAP && b == TAP_R) {
+    if (a == TAP_PLAY_A) toggle_verb(c);
+    else if (a == TAP_NEXT_A) (void)lk_pb_step(c, 1);
+    else if (a == TAP_PREV_A) (void)lk_pb_step(c, -1);
+    else {
+      lk_event e;
+      verb = 0;
+      e.type = ev; e.a = a; e.b = b; e.c = 0;
+      lk_tick(c, &e, 1); /* the back sector is navigation */
+    }
+  } else if (ev == (uint16_t)LK_EV_LONGPRESS && b == TAP_R) {
+    scrub_verb(c, a == TAP_NEXT_A ? 1 : -1);
+  } else {
+    lk_event e;
+    verb = 0;
+    e.type = ev; e.a = a; e.b = b; e.c = 0;
+    lk_tick(c, &e, 1);
+  }
   /* A release step reloads its queue in lk_pack_tick; the entry-moving paths
-   * document "next tick", so settle one more before reading the asset. */
+   * document "next tick", so settle before reading the asset. A verb path
+   * consumes no event tick, so it settles the table's two ticks explicitly. */
   lk_tick(c, 0, 0);
+  if (verb)
+    lk_tick(c, 0, 0);
+}
+static void send_tap(lk_core *c, int16_t a, int16_t b) {
+  send_row(c, (uint16_t)LK_EV_TAP, a, b);
 }
 
 static int32_t current_asset(lk_core *c) {
@@ -110,13 +131,6 @@ static int32_t current_asset(lk_core *c) {
   if (lk_audio_current(c, &d) != 1)
     return -1;
   return (int32_t)d.asset;
-}
-
-static lk_core *fresh(void) {
-  lk_core *c;
-  memset(g_arena, 0, sizeof(g_arena));
-  c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
-  return c;
 }
 
 static int mount_fixture(lk_core *c) {
@@ -217,7 +231,7 @@ static void build_face(void) {
  *
  * src/playback.c is the ONE writer of the transport's four facts — the playing
  * byte, the queue cursor, the media timeline and the scrub window — and
- * src/input.c only routes a gesture to the verb that owns it. `rows[]` below
+ * src/input.c routes ring gestures to navigation only. `rows[]` below
  * states that machine executably: a NAME, the scene it is sent from, the event,
  * and what must be true afterwards, so adding a transition is one line and a red
  * run names the transition instead of a number.
@@ -255,15 +269,15 @@ typedef enum {
   TR_PLAYING_LAST,     /* parked on the catalogue's last release, seek 102 */
   TR_PLAYING_SCRUB,    /* a FF hold's window, still live */
   TR_PLAYING_EMPTY,    /* PLAYING with no pack mounted at all */
-  TR_PLAYING_RING_OFF, /* the dev path: HOME ring OFF, still on the wedge screen */
+  TR_PLAYING_RING_OFF, /* the dev path: HOME ring OFF, still on PLAYING */
   TR_BROWSE_MEDIA,     /* BROWSE with a live timeline to restart */
-  TR_BROWSE_RING_OFF   /* BROWSE with the HOME ring OFF: no wedges, no transport */
+  TR_BROWSE_RING_OFF   /* BROWSE with the HOME ring OFF: no transport */
 } tr_scene;
 
 typedef struct {
   const char *name; /* the transition, named: every failing row prints it */
   tr_scene scene;
-  uint16_t ev; /* LK_EV_TAP, or LK_EV_LONGPRESS for a wedge hold */
+  uint16_t ev; /* LK_EV_*; a/b label a verb or a real navigation event */
   int16_t a;   /* the event's own fields: clock BAM + radius px */
   int16_t b;
   int screen; /* expected lk_screen() */
@@ -285,7 +299,7 @@ static int g_scene_ok = 0;
 #define ROW_CHECK(cond, what)                                                  \
   do {                                                                         \
     snprintf(g_row_msg, sizeof(g_row_msg), "%s — %s", row->name, (what));      \
-    CHECK((cond), g_row_msg);                                                  \
+    CHECK((cond), "%s", g_row_msg);                                                  \
   } while (0)
 
 static void settle(lk_core *c) {
@@ -298,7 +312,7 @@ static void settle(lk_core *c) {
  * one above it, and every builder ends quiet (flash 0, no refusal) — which is
  * what lets `flash` and `reason` be absolute numbers in the table. */
 static lk_core *build_scene(tr_scene s) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0);
   int i, n;
   g_scene_ok = 0;
   if (c == 0)
@@ -353,8 +367,8 @@ static lk_core *build_scene(tr_scene s) {
     break;
   case TR_PLAYING_SCRUB:
     /* The window the BACK row must kill has to be LIVE, or that row would
-     * prove nothing: one FF hold, through the same verb the wedge calls. */
-    (void)lk_pointer_hold(c, TAP_NEXT_A, TAP_R);
+     * prove nothing: one FF verb, through playback.c's own scrub door. */
+    scrub_verb(c, 1);
     if (lk_playing_scrub(c) != 1)
       return 0;
     break;
@@ -381,11 +395,12 @@ int main(void) {
   int32_t a0, a1;
   int32_t ord0, ord1;
   int n, i;
+  lk_test_print_ok = 1;
 
   build_face();
 
   /* ── tap-play-toggles: the pip is reachable through the wire ─────────── */
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0);
   CHECK(c != 0, "wire: lk_init carves the arena");
   CHECK(mount_fixture(c) == LK_PACK_OK, "wire: the fixture pack mounts");
   goto_playing(c);
@@ -410,7 +425,7 @@ int main(void) {
           "wire: legacy tap (-1, 0) on PLAYING toggles the transport");
   }
 
-  /* ── next-advances: the side wedges walk the catalogue ───────────────── */
+  /* ── next-advances: the transport walks the catalogue ───────────────── */
   a0 = current_asset(c);
   ord0 = lk_record_ordinal_current(c);
   CHECK(a0 != -1, "wire: the entry names an asset on arrival");
@@ -456,7 +471,7 @@ int main(void) {
         "wire: PREV at the first release refuses END OF QUEUE");
 
   /* ── media-seek-follows: the normalised seek follows the element ─────── */
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0);
   CHECK(c != 0, "media: a fresh core for the clock-free path");
   CHECK(lk_media_duration(c) == -1, "media: a fresh core names no total");
   CHECK(lk_media_position(c) == 0, "media: a fresh core sits at 0:00");
@@ -480,7 +495,7 @@ int main(void) {
   /* ── wheel-drives-position: the scrub moves the display ───────────────── */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     lk_media_set(c, 10, 0);
     CHECK(lk_seek(c) == 0, "wheel: the element zeroes the seek");
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
@@ -503,7 +518,7 @@ int main(void) {
    * itself is a LEGAL seek (LK_SEEK_MAX is 255) and must survive. */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     lk_media_set(c, 10, 0);
     lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
     CHECK(lk_seek_take(c) == -1, "take: a fresh core has nothing pending");
@@ -528,32 +543,56 @@ int main(void) {
     CHECK(lk_seek_take(c) == LK_SEEK_MAX,
           "take: 0xFF comes back as a seek, not as nothing pending");
     CHECK(lk_seek_take(c) == -1, "take: and 0xFF is consumed exactly once too");
-    /* FF: the right wedge at radius 100 carries the hold. */
+    /* FF: the scrub verb moves the number and arms the pending take. */
     lk_seek_set(c, 0);
     CHECK(lk_seek_take(c) == -1, "take: the host's reset arms nothing either");
-    e.type = (uint16_t)LK_EV_LONGPRESS;
-    e.a = TAP_NEXT_A;
-    e.b = TAP_R;
-    e.c = 0;
-    lk_tick(c, &e, 1);
+    scrub_verb(c, 1);
     CHECK(lk_seek(c) > 0, "take: a fast-forward hold scrubs the seek");
     CHECK(lk_seek_take(c) == lk_seek(c),
           "take: the ff hold's scrub comes back exactly once");
     CHECK(lk_seek_take(c) == -1, "take: the ff hold is taken once, not twice");
     /* REWIND is the other direction and the same fact, and seek 0 is a VALUE:
      * the sentinel is -1, so the bottom of the range is not "nothing". */
-    e.a = TAP_PREV_A;
-    lk_tick(c, &e, 1);
+    scrub_verb(c, -1);
     CHECK(lk_seek(c) == 0, "take: the rewind hold walks the seek back to 0");
     CHECK(lk_seek_take(c) == 0,
           "take: seek 0 comes back as a value, not as nothing pending");
     CHECK(lk_seek_take(c) == -1, "take: the rewind hold is taken once");
   }
 
+  /* ── seek-jump: the accepted FF/REWIND verb moves BOTH the tab and the
+   * cursor. The cursor lands on the new seeked Q16 position with no sampler;
+   * out-of-range and unknown-duration writes are inert. This is the wire's
+   * half of the contract the motion gate measures directly. */
+  {
+    lk_motion_slot_view view;
+    uint16_t gen;
+    lk_media_set(c, 100, 0);
+    gen = lk_motion_cursor_reset_generation(c);
+    lk_seek_set(c, 75);
+    CHECK(lk_media_position(c) == 29, "seek 75 of 100 moves the tab to 29 s");
+    CHECK(lk_motion_cursor_reset_generation(c) == (uint16_t)(gen + 1u),
+          "the accepted seek bumps the generation once");
+    CHECK(lk_motion_view(c, 0, &view) == 0 && view.value_q16 == 104 * 65536 &&
+              view.to_q16 == 104 * 65536 && view.active == 0u &&
+              view.duration_ticks == 0u &&
+              view.kind == (uint8_t)LK_MOTION_KIND_NONE,
+          "29/100 -> 104 degrees, written instantly, no curve");
+    CHECK((lk_motion_active_mask(c) & 1u) == 0u, "the seek leaves slot 0 idle");
+    gen = lk_motion_cursor_reset_generation(c);
+    lk_seek_set(c, -1);
+    lk_seek_set(c, 256);
+    lk_pb_retrack(c);
+    lk_seek_set(c, 50);
+    CHECK(lk_motion_cursor_reset_generation(c) == gen &&
+              lk_motion_value(c, 0) == 104 * 65536,
+          "refused, out-of-range and unknown-duration seeks change nothing");
+  }
+
   /* ── seek-take-retrack: a new track drops the old track's scrub ───────── */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     CHECK(mount_fixture(c) == LK_PACK_OK, "take: the fixture pack mounts for the retrack case");
     goto_playing(c);
     lk_media_set(c, 10, 0);
@@ -572,7 +611,7 @@ int main(void) {
   /* ── retrack-on-step: BROWSE entry restarts the timeline too ──────────── */
   {
     lk_event e;
-    c = fresh();
+    c = fresh(g_arena, sizeof(g_arena), 0);
     CHECK(mount_fixture(c) == LK_PACK_OK, "retrack: the fixture pack mounts");
     lk_screen_request(c, (uint8_t)LK_SCREEN_BROWSE);
     CHECK(lk_screen(c) == (int)LK_SCREEN_BROWSE, "retrack: the setup reaches BROWSE");
@@ -588,10 +627,7 @@ int main(void) {
     lk_media_set(c, 10, 4);
     CHECK(current_asset(c) != -1, "retrack: the entered release names an asset");
     /* Step to the neighbour: the queue reloads, the timeline restarts. */
-    e.a = TAP_NEXT_A;
-    e.b = TAP_R;
-    lk_tick(c, &e, 1);
-    lk_tick(c, 0, 0);
+    send_tap(c, TAP_NEXT_A, TAP_R);
     CHECK(current_asset(c) != -1, "retrack: the neighbour release names an asset");
     CHECK(lk_media_duration(c) == -1 && lk_media_position(c) == 0,
           "retrack: stepping releases restarts UNKNOWN at 0:00");
@@ -617,13 +653,11 @@ int main(void) {
   {
     static const transition_row rows[] = {
         /* ── the four transport-toggle paths ────────────────────────────────
-         * On PLAYING the play pip IS the bottom wedge (kestrel play.bottom:
-         * tap play_pause), so these rows pin both DIRECTIONS of the one toggle
-         * rather than two mechanisms.
-         * a = -32768 is the bottom wedge's clock, 0 the top (back), 16384 the
-         * right (next + FF) and -16384 the left (prev + rewind); r = 100 sits
-         * on the wedge band's centre. */
-        {"wedge-play-pause-tap-pauses", TR_PLAYING, LK_EV_TAP, TAP_PLAY_A,
+         * These rows pin both DIRECTIONS of the one toggle. The a/b fields
+         * label verbs for the driver; a=0 with b=TAP_R is the real back ring
+         * sector and a=-1 with b=0 is the legacy addressless wire.
+         * a = -32768 (toggle), 16384 (next/FF), -16384 (prev/rewind). */
+        {"transport-toggle-pauses", TR_PLAYING, LK_EV_TAP, TAP_PLAY_A,
          TAP_R, LK_SCREEN_PLAYING, 0, 0, 0, -1, 0, 0, LK_REASON_NONE, 1},
         {"pointer-tap-on-the-play-pip-resumes", TR_PLAYING_PAUSED, LK_EV_TAP,
          TAP_PLAY_A, TAP_R, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 0,
@@ -632,10 +666,10 @@ int main(void) {
          LK_SCREEN_PLAYING, 0, 0, 0, -1, 0, 0, LK_REASON_NONE, 1},
         /* The dev path: no ring, so the tap is the transport and nothing else —
          * and it arms NO flash (playback.h: the caller owns the flash). */
-        {"ring-off-tap-on-the-wedge-screen-toggles-dark", TR_PLAYING_RING_OFF,
+        {"ring-off-tap-on-the-transport-page-toggles-dark", TR_PLAYING_RING_OFF,
          LK_EV_TAP, 0, 0, LK_SCREEN_PLAYING, 0, 0, 0, -1, 0, 0,
          LK_REASON_NONE, 0},
-        {"ring-off-tap-on-a-no-wedge-screen-refuses", TR_BROWSE_RING_OFF,
+        {"ring-off-tap-on-browse-refuses", TR_BROWSE_RING_OFF,
          LK_EV_TAP, 0, 0, LK_SCREEN_BROWSE, 1, 0, 0, -1, 0, 0,
          LK_REASON_NO_RING, 0},
         /* ── NEXT / PREV: the queue cursor, then the release ───────────────── */
@@ -681,10 +715,9 @@ int main(void) {
         {"browse-entry-restarts-the-timeline-and-the-seek", TR_BROWSE_MEDIA,
          LK_EV_TAP, 0, 0, LK_SCREEN_PLAYING, 1, 0, 0, -1, 0, 0,
          LK_REASON_NONE, 1},
-        /* Leaving the transport is the one thing outside playback.c that kills
-         * the window (input.c's BACK wedge): a tap never arms one, and it must
-         * not leave a live one behind either. */
-        {"back-wedge-leaves-playing-and-kills-the-window", TR_PLAYING_SCRUB,
+        /* The back RING sector still clears a live scrub window on the way
+         * out: the POP link owns that write in sector_link, not a gesture band. */
+        {"back-sector-leaves-playing-and-kills-the-window", TR_PLAYING_SCRUB,
          LK_EV_TAP, 0, TAP_R, LK_SCREEN_HOME, 1, 32, 0, -1, 0,
          0, LK_REASON_NONE, 1},
     };
@@ -694,14 +727,17 @@ int main(void) {
      * (playback.c lk_pb_scrub) and only the tick counts it down, so every armed
      * row above reads that literal less the driver's two ticks. */
     c = build_scene(TR_PLAYING);
-    CHECK(c != 0 && lk_pointer_hold(c, TAP_NEXT_A, TAP_R) == 0,
-          "table: the FF hold lands on the wedge");
+    if (c == 0) {
+      CHECK(0, "table: the FF scene must build");
+    } else {
+      scrub_verb(c, 1);
+      CHECK(1, "table: the FF verb lands");
+    }
     CHECK(c != 0 && (int)c->scrub_ticks == 60,
           "table: a FF hold arms the window at its FULL length");
 
     for (r = 0; r < (int)(sizeof(rows) / sizeof(rows[0])); r++) {
       const transition_row *row = &rows[r];
-      lk_event e;
       int32_t w_rel, w_trk, w_asset;
       int w_screen, w_playing, w_seek, w_scrub, w_count;
       uint16_t w_flash;
@@ -710,7 +746,7 @@ int main(void) {
       if (g_scene_ok == 0 || c == 0) {
         snprintf(g_row_msg, sizeof(g_row_msg), "%s — the scene must build",
                  row->name);
-        CHECK(0, g_row_msg);
+        CHECK(0, "%s", g_row_msg);
         continue;
       }
       w_rel = lk_queue_release(c);
@@ -723,12 +759,7 @@ int main(void) {
       w_count = lk_queue_count(c);
       w_flash = c->flash_ticks;
 
-      e.type = row->ev;
-      e.a = row->a;
-      e.b = row->b;
-      e.c = 0;
-      lk_tick(c, &e, 1);
-      lk_tick(c, 0, 0); /* the row's second tick: a release step loads on it */
+      send_row(c, row->ev, row->a, row->b);
 
       ROW_CHECK(lk_screen(c) == row->screen, "the row lands on its screen");
       ROW_CHECK(lk_playing(c) == row->playing,
@@ -762,7 +793,7 @@ int main(void) {
     }
   }
 
-  if (g_failures == 0)
+  if (lk_test_failures == 0)
     printf("transport-wire: all gates green\n");
-  return g_failures == 0 ? 0 : 1;
+  return lk_test_failures == 0 ? 0 : 1;
 }

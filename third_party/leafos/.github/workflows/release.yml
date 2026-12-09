@@ -260,10 +260,13 @@ jobs:
       #
       # The switch excuses exactly the SCE_DESIGN rows and never the SCE_CORRECT ones
       # (parity, byte drift, op surface, pack integrity), and gate.sh prints the count
-      # it excused rather than reporting a quiet green. No advisory continuation and
-      # no `|| echo` fallback: an advisory gate once let published run 44023538090
-      # report success while its host and wasm jobs failed.
-      - name: Run gate in design mode (correctness rows are real, composition is in flight)
+      # it excused rather than reporting a quiet green. LEAFOS_RELEASE_GATE turns
+      # that count into a HARD FAILURE here: a release cannot ship unverified
+      # composition even though the same switch stays useful in local design mode.
+      # No advisory continuation and no `|| echo` fallback: an advisory gate once
+      # let published run 44023538090 report success while its host and wasm jobs
+      # failed.
+      - name: Run gate in design mode (composition skips are refused in release)
         # `id: gate` is not decoration: the dispatch at the end reads this step's
         # OUTCOME, so a red gate still stops consumers while a platform constraint
         # on a LATER step cannot. The hard stop itself is unchanged: this step
@@ -273,6 +276,7 @@ jobs:
         id: gate
         env:
           LEAFOS_DESIGN_GOLDENS: "1"
+          LEAFOS_RELEASE_GATE: "1"
         run: ./scripts/gate.sh
 
       # THE DISTRIBUTION STEP. The assets ARE the release: the two artefacts

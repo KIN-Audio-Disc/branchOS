@@ -66,6 +66,7 @@
 #define GFX_OP_IMAGE                     0xD4U
 #define GFX_OP_STATE_CORE                0xCDU
 #define GFX_OP_STATE_HOST                0xCBU
+#define GFX_OP_MOTION_STATE              0xCFU
 
 /* RETIRED opcodes — RESERVED. These numbers are never reissued: a
  * v8 decoder refuses them in BOTH walks with KDP_FRAME_RETIRED_OPCODE
@@ -353,6 +354,7 @@
 #define GFX_OP_IMAGE_KIND                "draw"
 #define GFX_OP_STATE_CORE_KIND           "state"
 #define GFX_OP_STATE_HOST_KIND           "state"
+#define GFX_OP_MOTION_STATE_KIND         "state"
 
 /* Fixed payload bytes per op; the blob (when declared) is extra. */
 #define GFX_OP_END_FRAME_PAYLOAD         2U
@@ -389,6 +391,7 @@
 #define GFX_OP_IMAGE_PAYLOAD             15U
 #define GFX_OP_STATE_CORE_PAYLOAD        0U /* 0: the TLV record IS the payload */
 #define GFX_OP_STATE_HOST_PAYLOAD        0U /* 0: the TLV record IS the payload */
+#define GFX_OP_MOTION_STATE_PAYLOAD      0U /* 0: the TLV record IS the payload */
 
 /* Field offsets within the payload. A decoder spells these, never a
  * literal: reordering or inserting a field in ops.json moves the macro,
@@ -540,7 +543,7 @@
  * id it does not know by that id's declared width, so a field appended
  * later is non-breaking and there is no global version byte. */
 
-/* state_core (0xCD) - 20 fields, ids 1..20 */
+/* state_core (0xCD) - 23 fields, ids 1..23 */
 #define GFX_OP_STATE_CORE_ID_SCREEN              1U
 #define GFX_OP_STATE_CORE_ID_PLAYING             2U
 #define GFX_OP_STATE_CORE_ID_SELECTION           3U
@@ -561,7 +564,10 @@
 #define GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16     18U
 #define GFX_OP_STATE_CORE_ID_NAV_SEQ             19U
 #define GFX_OP_STATE_CORE_ID_NAV_RADIUS          20U
-#define GFX_OP_STATE_CORE_FIELD_COUNT            20U
+#define GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR      21U
+#define GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET      22U
+#define GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION      23U
+#define GFX_OP_STATE_CORE_FIELD_COUNT            23U
 
 /* state_host (0xCB) - 6 fields, ids 64..69 */
 #define GFX_OP_STATE_HOST_ID_FG                  64U
@@ -571,6 +577,27 @@
 #define GFX_OP_STATE_HOST_ID_LABEL               68U
 #define GFX_OP_STATE_HOST_ID_COVER               69U
 #define GFX_OP_STATE_HOST_FIELD_COUNT            6U
+
+/* motion_state (0xCF) - 18 fields, ids 32..49 */
+#define GFX_OP_MOTION_STATE_ID_MOTION_SLOT       32U
+#define GFX_OP_MOTION_STATE_ID_MOTION_CURVE      33U
+#define GFX_OP_MOTION_STATE_ID_MOTION_ACTIVE_MASK 34U
+#define GFX_OP_MOTION_STATE_ID_MOTION_ELAPSED_TICKS 35U
+#define GFX_OP_MOTION_STATE_ID_MOTION_DURATION_TICKS 36U
+#define GFX_OP_MOTION_STATE_ID_MOTION_FROM_Q16   37U
+#define GFX_OP_MOTION_STATE_ID_MOTION_TO_Q16     38U
+#define GFX_OP_MOTION_STATE_ID_MOTION_VALUE_Q16  39U
+#define GFX_OP_MOTION_STATE_ID_MOTION_VELOCITY_Q16 40U
+#define GFX_OP_MOTION_STATE_ID_MOTION_BOUNCE_Q16 41U
+#define GFX_OP_MOTION_STATE_ID_MOTION_BRANCH     42U
+#define GFX_OP_MOTION_STATE_ID_TRANSITION_ACTIVE 43U
+#define GFX_OP_MOTION_STATE_ID_TRANSITION_KIND   44U
+#define GFX_OP_MOTION_STATE_ID_TRANSITION_FROM   45U
+#define GFX_OP_MOTION_STATE_ID_TRANSITION_TO     46U
+#define GFX_OP_MOTION_STATE_ID_TRANSITION_PROG_Q16 47U
+#define GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION 48U
+#define GFX_OP_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16 49U
+#define GFX_OP_MOTION_STATE_FIELD_COUNT          18U
 
 /* Extension dialect — header flags bit 0. The u8 length after an
  * 0xC0+ opcode is emitted from these table-derived macros; a decoder
@@ -599,6 +626,9 @@
  * so its extent comes from gfx_record_len() and is checked
  * against the u8 length byte by the walk itself. */
 /* state_host: no _EXT_LENGTH macro - the TLV record is the payload,
+ * so its extent comes from gfx_record_len() and is checked
+ * against the u8 length byte by the walk itself. */
+/* motion_state: no _EXT_LENGTH macro - the TLV record is the payload,
  * so its extent comes from gfx_record_len() and is checked
  * against the u8 length byte by the walk itself. */
 
@@ -957,6 +987,9 @@ static const gfx_record_field gfx_record_state_core_fields[] = {
   {18U, 2U, "nav_angle_bam16"},
   {19U, 2U, "nav_seq"},
   {20U, 2U, "nav_radius"},
+  {21U, 1U, "nav_hit_sector"},
+  {22U, 1U, "nav_hit_target"},
+  {23U, 1U, "nav_hit_action"},
 };
 
 #define GFX_RECORD_STATE_CORE_COUNT \
@@ -1004,6 +1037,47 @@ static inline int gfx_record_begin_state_host(gfx_record_writer *w,
                                               uint8_t *buf, size_t cap) {
   return gfx_record_init(w, buf, cap, gfx_record_state_host_fields,
                                       GFX_RECORD_STATE_HOST_COUNT);
+}
+
+/* motion_state (0xCF): the generated field table. width 0 is a
+ * self-describing field, whose wire width byte is its length. */
+static const gfx_record_field gfx_record_motion_state_fields[] = {
+  {32U, 1U, "motion_slot"},
+  {33U, 1U, "motion_curve"},
+  {34U, 1U, "motion_active_mask"},
+  {35U, 2U, "motion_elapsed_ticks"},
+  {36U, 2U, "motion_duration_ticks"},
+  {37U, 4U, "motion_from_q16"},
+  {38U, 4U, "motion_to_q16"},
+  {39U, 4U, "motion_value_q16"},
+  {40U, 4U, "motion_velocity_q16"},
+  {41U, 4U, "motion_bounce_q16"},
+  {42U, 1U, "motion_branch"},
+  {43U, 1U, "transition_active"},
+  {44U, 1U, "transition_kind"},
+  {45U, 1U, "transition_from"},
+  {46U, 1U, "transition_to"},
+  {47U, 4U, "transition_prog_q16"},
+  {48U, 2U, "motion_cursor_reset_generation"},
+  {49U, 4U, "motion_cursor_reset_target_q16"},
+};
+
+#define GFX_RECORD_MOTION_STATE_COUNT \
+  (sizeof(gfx_record_motion_state_fields) / sizeof(gfx_record_motion_state_fields[0]))
+
+/* The field row for one id, or NULL when this record does not
+ * declare it: a consumer skips what it does not know. */
+static inline const gfx_record_field *gfx_record_motion_state(uint8_t id) {
+  return gfx_record_find(gfx_record_motion_state_fields,
+                         GFX_RECORD_MOTION_STATE_COUNT, id);
+}
+
+/* Start a motion_state record in the caller's buffer: the walk below is
+ * the only thing that knows this record's ids and widths. */
+static inline int gfx_record_begin_motion_state(gfx_record_writer *w,
+                                                uint8_t *buf, size_t cap) {
+  return gfx_record_init(w, buf, cap, gfx_record_motion_state_fields,
+                                      GFX_RECORD_MOTION_STATE_COUNT);
 }
 
 #endif /* GFX_OPS_WIRE_H */

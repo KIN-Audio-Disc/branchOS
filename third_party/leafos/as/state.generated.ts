@@ -2,9 +2,9 @@
 // Regenerate: node tools/gen-sketch-bindings.mjs
 /* state.generated.ts — the state channel, read the way the pin defines it.
  *
- * The core emits its own state as the pin's two TLV records and a sketch
- * cannot see the core's memory, so the host copies both lanes into this
- * module (one import, sk.stateRead). A LANE is the wire's own framing:
+ * The core emits its own state as the pin's TLV records and a sketch
+ * cannot see the core's memory, so the host copies all lanes into this
+ * module by lane mask (sk.stateReadLane). A LANE is the wire's own framing:
  * opcode, u8 payload length, then the record — repeated (id u8, width u8,
  * value[width]), little-endian, never a struct cast.
  *
@@ -17,6 +17,11 @@
 
 export const STATE_CORE_OP: u8 = 0xCD;
 export const STATE_HOST_OP: u8 = 0xCB;
+export const MOTION_STATE_OP: u8 = 0xCF;
+/* Lane bits are the record-op order: core, host, motion. */
+export const STATE_LANE_CORE: i32 = 1;
+export const STATE_LANE_HOST: i32 = 2;
+export const STATE_LANE_MOTION: i32 = 4;
 /* No such field in this tick (or no lane at all). */
 export const STATE_ABSENT: i32 = 0x7fffffff;
 
@@ -41,6 +46,9 @@ export const STATE_CORE_ID_NAV_ZONE: i32 = 17;
 export const STATE_CORE_ID_NAV_ANGLE_BAM16: i32 = 18;
 export const STATE_CORE_ID_NAV_SEQ: i32 = 19;
 export const STATE_CORE_ID_NAV_RADIUS: i32 = 20;
+export const STATE_CORE_ID_NAV_HIT_SECTOR: i32 = 21;
+export const STATE_CORE_ID_NAV_HIT_TARGET: i32 = 22;
+export const STATE_CORE_ID_NAV_HIT_ACTION: i32 = 23;
 
 /* state_host (0xCB) field ids. */
 export const STATE_HOST_ID_FG: i32 = 64;
@@ -49,6 +57,26 @@ export const STATE_HOST_ID_ACCENT: i32 = 66;
 export const STATE_HOST_ID_LAYERS: i32 = 67;
 export const STATE_HOST_ID_LABEL: i32 = 68;
 export const STATE_HOST_ID_COVER: i32 = 69;
+
+/* motion_state (0xCF) field ids. */
+export const MOTION_STATE_ID_MOTION_SLOT: i32 = 32;
+export const MOTION_STATE_ID_MOTION_CURVE: i32 = 33;
+export const MOTION_STATE_ID_MOTION_ACTIVE_MASK: i32 = 34;
+export const MOTION_STATE_ID_MOTION_ELAPSED_TICKS: i32 = 35;
+export const MOTION_STATE_ID_MOTION_DURATION_TICKS: i32 = 36;
+export const MOTION_STATE_ID_MOTION_FROM_Q16: i32 = 37;
+export const MOTION_STATE_ID_MOTION_TO_Q16: i32 = 38;
+export const MOTION_STATE_ID_MOTION_VALUE_Q16: i32 = 39;
+export const MOTION_STATE_ID_MOTION_VELOCITY_Q16: i32 = 40;
+export const MOTION_STATE_ID_MOTION_BOUNCE_Q16: i32 = 41;
+export const MOTION_STATE_ID_MOTION_BRANCH: i32 = 42;
+export const MOTION_STATE_ID_TRANSITION_ACTIVE: i32 = 43;
+export const MOTION_STATE_ID_TRANSITION_KIND: i32 = 44;
+export const MOTION_STATE_ID_TRANSITION_FROM: i32 = 45;
+export const MOTION_STATE_ID_TRANSITION_TO: i32 = 46;
+export const MOTION_STATE_ID_TRANSITION_PROG_Q16: i32 = 47;
+export const MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION: i32 = 48;
+export const MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16: i32 = 49;
 
 /* A lane's offset in the buffer, or -1 when the bytes there are not that
  * lane — which is how "no state" is NAMED rather than read as a zero. */
@@ -64,9 +92,19 @@ export function stateCoreAt(b: Uint8Array, len: i32): i32 {
 }
 
 export function stateHostAt(b: Uint8Array, len: i32): i32 {
+  const prev: i32 = stateCoreAt(b, len);
   const core: i32 = stateCoreAt(b, len);
   if (core < 0) return -1;
-  return laneAt(b, len, core + 2 + <i32>b[core + 1], <i32>STATE_HOST_OP);
+  const at: i32 = prev >= 0 ? prev + 2 + <i32>b[prev + 1] : core + 2 + <i32>b[core + 1];
+  return laneAt(b, len, at, <i32>STATE_HOST_OP);
+}
+
+export function motionStateAt(b: Uint8Array, len: i32): i32 {
+  const prev: i32 = stateHostAt(b, len);
+  const core: i32 = stateCoreAt(b, len);
+  if (core < 0) return -1;
+  const at: i32 = prev >= 0 ? prev + 2 + <i32>b[prev + 1] : core + 2 + <i32>b[core + 1];
+  return laneAt(b, len, at, <i32>MOTION_STATE_OP);
 }
 
 /* Is there a core record this tick? A page asks THIS, never `screen == 0`. */
@@ -258,6 +296,30 @@ export function stateCoreNavRadius(b: Uint8Array, len: i32): i32 {
   return v;
 }
 
+/* state_core.nav_hit_sector: u8, 1 wire byte(s). */
+export function stateCoreNavHitSector(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_HIT_SECTOR);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_hit_target: u8, 1 wire byte(s). */
+export function stateCoreNavHitTarget(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_HIT_TARGET);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_core.nav_hit_action: u8, 1 wire byte(s). */
+export function stateCoreNavHitAction(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateCoreAt(b, len), STATE_CORE_ID_NAV_HIT_ACTION);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
 /* state_host.fg: u32, 4 wire byte(s). */
 export function stateHostFg(b: Uint8Array, len: i32): i32 {
   const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_FG);
@@ -302,6 +364,150 @@ export function stateHostLabelLen(b: Uint8Array, len: i32): i32 {
 /* state_host.cover: u32, 4 wire byte(s). */
 export function stateHostCover(b: Uint8Array, len: i32): i32 {
   const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_COVER);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_slot: u8, 1 wire byte(s). */
+export function motionStateMotionSlot(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_SLOT);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.motion_curve: u8, 1 wire byte(s). */
+export function motionStateMotionCurve(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_CURVE);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.motion_active_mask: u8, 1 wire byte(s). */
+export function motionStateMotionActiveMask(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_ACTIVE_MASK);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.motion_elapsed_ticks: u16, 2 wire byte(s). */
+export function motionStateMotionElapsedTicks(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_ELAPSED_TICKS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* motion_state.motion_duration_ticks: u16, 2 wire byte(s). */
+export function motionStateMotionDurationTicks(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_DURATION_TICKS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* motion_state.motion_from_q16: i32, 4 wire byte(s). */
+export function motionStateMotionFromQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_FROM_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_to_q16: i32, 4 wire byte(s). */
+export function motionStateMotionToQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_TO_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_value_q16: i32, 4 wire byte(s). */
+export function motionStateMotionValueQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_VALUE_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_velocity_q16: i32, 4 wire byte(s). */
+export function motionStateMotionVelocityQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_VELOCITY_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_bounce_q16: i32, 4 wire byte(s). */
+export function motionStateMotionBounceQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_BOUNCE_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_branch: u8, 1 wire byte(s). */
+export function motionStateMotionBranch(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_BRANCH);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.transition_active: u8, 1 wire byte(s). */
+export function motionStateTransitionActive(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_TRANSITION_ACTIVE);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.transition_kind: u8, 1 wire byte(s). */
+export function motionStateTransitionKind(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_TRANSITION_KIND);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.transition_from: u8, 1 wire byte(s). */
+export function motionStateTransitionFrom(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_TRANSITION_FROM);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.transition_to: u8, 1 wire byte(s). */
+export function motionStateTransitionTo(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_TRANSITION_TO);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* motion_state.transition_prog_q16: i32, 4 wire byte(s). */
+export function motionStateTransitionProgQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_TRANSITION_PROG_Q16);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* motion_state.motion_cursor_reset_generation: u16, 2 wire byte(s). */
+export function motionStateMotionCursorResetGeneration(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* motion_state.motion_cursor_reset_target_q16: i32, 4 wire byte(s). */
+export function motionStateMotionCursorResetTargetQ16(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, motionStateAt(b, len), MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16);
   if (at < 0) return STATE_ABSENT;
   const v: i32 = leValue(b, at, 4);
   return v;

@@ -14,14 +14,13 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   compileSketch, createCore, instantiateSketch, assertShippedImportSet,
   appendStateHost, frameBytes
 } from "../tools/sketch-host.mjs";
 import { WIRE_VERSION, OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+import { crc16, root } from './harness.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
 
 /* ONE build and ONE shipped-entry compile for this file. The build row keeps
@@ -102,17 +101,6 @@ function hash(x) {
 }
 
 /* CRC-16/CCITT-FALSE over the op bytes, independent of the generated writer. */
-function crc16(bytes, start, count) {
-  let sum = 0xffff;
-  for (let i = 0; i < count; i++) {
-    sum ^= bytes[start + i] << 8;
-    for (let bit = 0; bit < 8; bit++) {
-      sum = (sum & 0x8000) !== 0 ? ((sum << 1) ^ 0x1021) & 0xffff : (sum << 1) & 0xffff;
-    }
-  }
-  return sum;
-}
-
 function withCrc(frame) {
   const out = Uint8Array.from(frame);
   const crc = crc16(out, 6, out.length - 9);

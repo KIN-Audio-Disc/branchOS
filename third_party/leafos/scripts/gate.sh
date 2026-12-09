@@ -48,6 +48,11 @@
 # other node skips in this tree, TEXT_SKIP, fire when the toolchain is missing,
 # which fails the build step long before this line.)
 #
+# RELEASE MODE IS STRICTER: `LEAFOS_RELEASE_GATE=1` (set by
+# .github/workflows/release.yml) fails on ANY skipped golden, including ones
+# the design switch excused. The publication gate cannot ship unverified
+# composition; local design mode keeps the opt-in.
+#
 # ── THE PIN-SURFACE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
 # gyrfalcon's version string, the op-table (wire) version, the op count and the
@@ -429,41 +434,73 @@ if [ -z "$design_node_skipped" ]; then
   printf 'so the design-golden count cannot be derived from it (a reporter change is not a skip)\n' >&2
   exit 1
 fi
-design_token=$(printf '%s' "${LEAFOS_DESIGN_GOLDENS:-}" | tr '[:upper:]' '[:lower:]')
-case $design_token in
-  1 | true | yes | on) design_on=1 ;;
-  *) design_on=0 ;;
-esac
-if [ "$design_on" -eq 1 ]; then
-  design_mode=design
-  design_source="LEAFOS_DESIGN_GOLDENS=${LEAFOS_DESIGN_GOLDENS}"
-else
-  design_mode=enforced
-  if [ -z "$design_token" ]; then
-    design_source='default (LEAFOS_DESIGN_GOLDENS unset)'
+# BEGIN DESIGN VERDICT — design_verdict <design token> <release token> <ctest skips> <node skips>
+# tests/leafos-release.test.mjs extracts and DRIVES this exact function: a
+# skipped golden in release mode must fail, while local design mode stays green.
+design_verdict() {
+  dv_design=${1:-}
+  dv_release=${2:-}
+  dv_ctest=${3:-0}
+  dv_node=${4:-0}
+  dv_design_token=$(printf '%s' "$dv_design" | tr '[:upper:]' '[:lower:]')
+  dv_release_token=$(printf '%s' "$dv_release" | tr '[:upper:]' '[:lower:]')
+  case $dv_design_token in
+    1 | true | yes | on) dv_design_on=1 ;;
+    *) dv_design_on=0 ;;
+  esac
+  case $dv_release_token in
+    1 | true | yes | on) dv_release_on=1 ;;
+    *) dv_release_on=0 ;;
+  esac
+  dv_skipped=$((dv_ctest + dv_node))
+  if [ "$dv_design_on" -eq 1 ]; then
+    dv_mode=design
+    dv_source="LEAFOS_DESIGN_GOLDENS=$dv_design"
   else
-    design_source="LEAFOS_DESIGN_GOLDENS=${LEAFOS_DESIGN_GOLDENS} (not an opt-in token)"
+    dv_mode=enforced
+    if [ -z "$dv_design" ]; then
+      dv_source='default (LEAFOS_DESIGN_GOLDENS unset)'
+    else
+      dv_source="LEAFOS_DESIGN_GOLDENS=$dv_design (not an opt-in token)"
+    fi
   fi
-fi
-design_skipped=$((design_ctest_skipped + design_node_skipped))
-printf '\nDESIGN MODE: %d design golden(s) SKIPPED [mode=%s, source=%s] — green does not mean verified\n' \
-  "$design_skipped" "$design_mode" "$design_source" >&2
+  if [ "$dv_release_on" -eq 1 ]; then
+    dv_source="$dv_source, LEAFOS_RELEASE_GATE=$dv_release"
+  fi
+  design_mode=$dv_mode
+  design_source=$dv_source
+  design_skipped=$dv_skipped
+  printf '\nDESIGN MODE: %d design golden(s) SKIPPED [mode=%s, source=%s] — green does not mean verified\n' \
+    "$dv_skipped" "$dv_mode" "$dv_source" >&2
+  # Publication is the one mode where an excused pin is never acceptable. Local
+  # design mode keeps the opt-in; the release's token refuses its own skips.
+  if [ "$dv_release_on" -eq 1 ] && [ "$dv_skipped" -ne 0 ]; then
+    step_name='the release design-golden guard'
+    printf '\ngate: FAILED — %s design golden(s) were SKIPPED in release mode (%s)\n' \
+      "$dv_skipped" "$dv_source" >&2
+    printf 'A release cannot ship unverified composition: re-baseline the goldens and\n' >&2
+    printf 'run the gate with LEAFOS_DESIGN_GOLDENS unset before publishing.\n' >&2
+    return 1
+  fi
+  if [ "$dv_design_on" -eq 0 ] && [ "$dv_skipped" -ne 0 ]; then
+    step_name='the design-golden switch'
+    printf '\ngate: FAILED — %s design golden(s) were SKIPPED in enforced mode (%s)\n' \
+      "$dv_skipped" "$dv_source" >&2
+    printf '(%s ctest row(s) from %s, %s node test(s) from %s).\n' \
+      "$dv_ctest" "$junit" "$dv_node" "$node_log" >&2
+    printf 'An excused pin is a deliberate act: set the switch, or fix the pin.\n' >&2
+    return 1
+  fi
+  if [ "$dv_design_on" -eq 1 ] && [ "$dv_skipped" -eq 0 ]; then
+    printf 'gate: note — design mode was requested (%s) but no golden was excused\n' \
+      "$dv_source" >&2
+  fi
+  return 0
+}
+# END DESIGN VERDICT
 
-# Enforced is the default. An excused pin is a deliberate act: only an explicit
-# opt-in token may produce skips here, and the mode line above names that token.
-if [ "$design_on" -eq 0 ] && [ "$design_skipped" -ne 0 ]; then
-  step_name='the design-golden switch'
-  printf '\ngate: FAILED — %s design golden(s) were SKIPPED in enforced mode (%s)\n' \
-    "$design_skipped" "$design_source" >&2
-  printf '(%s ctest row(s) from %s, %s node test(s) from %s).\n' \
-    "$design_ctest_skipped" "$junit" "$design_node_skipped" "$node_log" >&2
-  printf 'An excused pin is a deliberate act: set the switch, or fix the pin.\n' >&2
-  exit 1
-fi
-if [ "$design_on" -eq 1 ] && [ "$design_skipped" -eq 0 ]; then
-  printf 'gate: note — design mode was requested (%s) but no golden was excused\n' \
-    "$design_source" >&2
-fi
+design_verdict "${LEAFOS_DESIGN_GOLDENS:-}" "${LEAFOS_RELEASE_GATE:-}" \
+  "$design_ctest_skipped" "$design_node_skipped"
 
 if [ "$node_rc" -ne 0 ]; then
   step_name='node (node --test)'

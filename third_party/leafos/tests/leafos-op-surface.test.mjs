@@ -51,9 +51,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const pinRoot = join(root, 'third_party', 'kin-engines');
 const RECORD = 'docs/kin-engines-op-surface.json';
 

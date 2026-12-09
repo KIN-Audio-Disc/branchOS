@@ -55,6 +55,12 @@ typedef struct {
 int gfx_res_view_msdf_face(const gfx_res_store *store, uint8_t font,
                            gfx_msdf_face_view *view);
 
+/* The one MSDF 24-byte header predicate, shared by the commit barrier and
+ * the draw-time face view. `declared` is the LOD's own byte count, so a
+ * header that fits neither the LOD window nor its payload is refused before
+ * either reader borrows a glyph or atlas pointer into the pool. */
+int gfx_res_msdf_header_ok(const uint8_t *data, uint32_t declared);
+
 /* The one native wire-text entry: resolve the bound face from the caller's
  * store, decode UTF-8, then rasterise through Sepia's one coverage authority. */
 int gfx_text_msdf_res(lk_ccanvas *c, const gfx_res_store *store, int x, int y,

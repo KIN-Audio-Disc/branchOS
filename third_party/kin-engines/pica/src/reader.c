@@ -36,8 +36,7 @@ static int img_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
   if (out == 0 && len != 0) {
     return PICA_ERR_ARG;
   }
-  if (len > cat->total_size || off > cat->total_size ||
-      off + len > cat->total_size) {
+  if (off > cat->total_size || len > cat->total_size - off) {
     return PICA_ERR_BOUNDS;
   }
   if (cat->io.read == 0 || cat->io.capacity == 0) {
@@ -45,7 +44,7 @@ static int img_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
   }
   abs = cat->base + off;
   cap = cat->io.capacity(cat->io.ctx);
-  if (len > cap || abs > cap || abs + len > cap) {
+  if (abs > cap || len > cap - abs) {
     return PICA_ERR_BOUNDS;
   }
   if (cat->io.read(cat->io.ctx, abs, out, len) != 0) {
@@ -170,10 +169,10 @@ int pica_frame_at(const pica_cat_t *cat, const pica_rec_t *rec,
     frame->id = rd16(fh + 0);
     frame->size = rd16(fh + 2);
     frame->payload_off = at + 4u;
-    /* The frame rule still bounds-checks: skipping must stay in-image. */
+    /* The frame rule still bounds-checks: skipping must stay in-image, and
+     * payload_off + size must not wrap near UINT32_MAX. */
     if (frame->payload_off > cat->total_size ||
-        frame->size > cat->total_size ||
-        frame->payload_off + frame->size > cat->total_size) {
+        frame->size > cat->total_size - frame->payload_off) {
       return PICA_ERR_BOUNDS;
     }
   }
@@ -185,7 +184,11 @@ int pica_frame_bytes(const pica_cat_t *cat, const pica_frame_t *frame,
   if (cat == 0 || frame == 0) {
     return PICA_ERR_ARG;
   }
-  if (at > frame->size || len > frame->size || at + len > frame->size) {
+  if (at > frame->size || len > frame->size - at) {
+    return PICA_ERR_BOUNDS;
+  }
+  if (frame->payload_off > cat->total_size ||
+      at > cat->total_size - frame->payload_off) {
     return PICA_ERR_BOUNDS;
   }
   return img_read(cat, frame->payload_off + at, out, len);

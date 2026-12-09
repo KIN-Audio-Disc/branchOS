@@ -32,6 +32,7 @@
  * are the backend's transform over the same table.
  */
 #include "leafos_core.h"
+#include "leafos_math.h"
 
 /* The shapes this unit transmits are ABI facts, not implementation detail:
  * the generated table is read as a packed array, and the run array is read
@@ -174,26 +175,6 @@ static int64_t floor_div(int64_t v, int64_t d) {
   return q;
 }
 
-/* Clamp the exact pen to LK_TEXT_PEN_U_CLAMP: saturation, never wrap. */
-static int64_t clamp_pen_u(int64_t v) {
-  if (v > LK_TEXT_PEN_U_CLAMP)
-    return LK_TEXT_PEN_U_CLAMP;
-  if (v < -LK_TEXT_PEN_U_CLAMP)
-    return -LK_TEXT_PEN_U_CLAMP;
-  return v;
-}
-
-/* int16 field, saturated not wrapped. A run may legitimately sit off-panel
- * (the BACKEND clips it — layout must never silently drop one), but a
- * position outside int16 is not a position: it saturates. */
-static int16_t sat_i16(int64_t v) {
-  if (v > (int64_t)INT16_MAX)
-    return INT16_MAX;
-  if (v < (int64_t)INT16_MIN)
-    return INT16_MIN;
-  return (int16_t)v;
-}
-
 /* Decode one UTF-8 scalar from s[*i..len), advancing *i past it.
  * Returns LK_TEXT_CP_INVALID for a malformed, truncated, overlong, surrogate
  * or out-of-range sequence; the caller then skips (one byte for a bad lead
@@ -315,7 +296,7 @@ static int64_t pen_gap(int64_t pen, const sepia_font_t *m, uint32_t prev_cp,
   if (prev_cp <= 0xFFFFu && cp <= 0xFFFFu)
     pen += fu_to_pen_u((int64_t)find_kern(m, (uint16_t)prev_cp, (uint16_t)cp));
   pen += tracking_u;
-  return clamp_pen_u(pen);
+  return lk_clamp_i64(pen, -LK_TEXT_PEN_U_CLAMP, LK_TEXT_PEN_U_CLAMP);
 }
 
 static int64_t pen_after(int64_t pen, const sepia_glyph_t *g, uint32_t cp,
@@ -328,7 +309,7 @@ static int64_t pen_after(int64_t pen, const sepia_glyph_t *g, uint32_t cp,
    * what a font designer drew. */
   if (cp == 0x0020u)
     pen += word_u;
-  return clamp_pen_u(pen);
+  return lk_clamp_i64(pen, -LK_TEXT_PEN_U_CLAMP, LK_TEXT_PEN_U_CLAMP);
 }
 
 /* Walk the string and return the pen after the LAST glyph — the measured line
@@ -392,7 +373,7 @@ static void place_axis(int64_t origin, int64_t r_q16, int16_t *whole,
   int64_t px_q16 = origin * LK_TEXT_ONE_Q16 + r_q16;
   int64_t pix = floor_div(px_q16, LK_TEXT_ONE_Q16);
   if (pix > (int64_t)INT16_MAX || pix < (int64_t)INT16_MIN) {
-    *whole = sat_i16(pix);
+    *whole = lk_sat_i16(pix);
     *frac = 0u;
     return;
   }

@@ -365,15 +365,16 @@ LK_WASM_EXPORT int32_t lk_wasm_coverage(uint32_t ptr, int32_t len,
                                         int32_t b, int32_t a);
 
 /* Text, resources and shapes. Blob verbs name scratch bytes; the p5 text door
- * emits one v7 text op (true Q8 em, BAM16 angle, spacing and flags) without
- * forcing a face declaration. Every scalar has its own wire field, so an
- * out-of-range value is refused, never clamped. */
+ * emits one v7 text op (true Q8 em, BAM16 angle, spacing and flags). It carries
+ * an RGB565 word for RGB and a separate integer alpha 0..255 for the face;
+ * alpha is validated, never clamped. Every other scalar has its own wire field
+ * and is refused out of range, never clamped. */
 LK_WASM_EXPORT int32_t lk_wasm_text_p5(uint32_t ptr, int32_t len,
                                        int32_t x, int32_t y, int32_t em_q8,
                                        int32_t n, int32_t angle_bam16,
                                        int32_t align, int32_t tracking_q8,
                                        int32_t word_q8, int32_t flags,
-                                       uint32_t colour);
+                                       uint32_t colour, int32_t alpha);
 LK_WASM_EXPORT int32_t lk_wasm_font_face(uint32_t ptr, int32_t len,
                                          int32_t font, int32_t flags,
                                          int32_t weight, int32_t fallback);
@@ -435,9 +436,9 @@ LK_WASM_EXPORT int32_t lk_wasm_screen(void);
 /* Phase 3a navigation fact readback: one HIT or SCROLL fact per input event,
  * owned by the core (not a guest-side buffer). Fields, all i32 answers:
  *   0  sequence (u16, wraps)
- *   1  hit kind (0 none / 1 ring sector / 2 wedge / 3 medallion)
- *   2  sector (0 when the hit was a wedge)
- *   3  action id (0 when the hit was a sector)
+ *   1  hit kind (0 none / 1 ring sector / 3 medallion)
+ *   2  sector (0 when no sector was under the finger)
+ *   3  action id (reserved, 0 for every pointer hit)
  *   4  zone (LK_NAV_ZONE_*)
  *   5  target (page id or LK_NAV_LINK_POP)
  *   6  hit angle, BAM16 (clock frame)
@@ -453,6 +454,17 @@ LK_WASM_EXPORT int32_t lk_wasm_nav_event(int32_t field);
 LK_WASM_EXPORT int32_t lk_wasm_motion_ease(int32_t from_q16, int32_t to_q16,
                                             int32_t elapsed, int32_t duration,
                                             int32_t curve);
+
+/* Phase B1 command doors. These WRITE the core's two-slot registry; there
+ * are no read doors — a page reads motion and transition from the generated
+ * state accessors. Every argument is an i32; durations are tick counts and
+ * all Q16 values stay in the integer domain. */
+LK_WASM_EXPORT int32_t lk_wasm_motion_to(int32_t slot, int32_t to_q16,
+                                         int32_t duration_ticks, int32_t curve);
+LK_WASM_EXPORT int32_t lk_wasm_motion_spring(int32_t slot, int32_t to_q16,
+                                             int32_t duration_ticks,
+                                             int32_t bounce_q16);
+LK_WASM_EXPORT int32_t lk_wasm_motion_cancel(int32_t slot);
 
 LK_WASM_EXPORT void lk_wasm_menu_polar(int32_t on);
 
@@ -480,14 +492,17 @@ LK_WASM_EXPORT int32_t lk_wasm_menu_polar_get(void);
 LK_WASM_EXPORT int32_t lk_wasm_motion_pos(void);
 
 /* The sticky input-overflow flag: 1 when the last tick was handed more than
- * LK_EV_MAX (16) events, or a null array with nev > 0. The drop decision
- * belongs to the core (src/tick.c), so this is the honest jank signal — a
- * host guessing from its own queue depth would be measuring itself. It stays
- * set until acknowledged:
+ * LK_EV_MAX (16) events, or a null array with nev > 0. An event refused by
+ * the bridge's LK_WASM_PENDING_MAX queue sets the same condition: that
+ * event never reaches the core's over-drain check, so only the bridge can
+ * name its drop. The first-16-applied decision still belongs to the core
+ * (src/tick.c), so this is the honest jank signal — a host guessing from its
+ * own queue depth would be measuring itself. It stays set until
+ * acknowledged:
  *
- * lk_wasm_overflow_clear() is that acknowledgement (delegates
+ * lk_wasm_overflow_clear() acknowledges BOTH conditions (it delegates
  * lk_overflow_clear) and is the only verb here with a side effect; it is
- * still state-only (one store, nothing rendered). */
+ * still state-only (stores, nothing rendered). */
 LK_WASM_EXPORT int32_t lk_wasm_overflow(void);
 LK_WASM_EXPORT void lk_wasm_overflow_clear(void);
 
@@ -915,6 +930,21 @@ LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
  * plus the shell's only after lk_wasm_state_host below. A tick rebuilds the
  * core lane and takes the shell's away, so a record never outlives the state
  * it describes — the shell appends once per tick, after the tick. */
+/* LANE-SELECTIVE READ. A host that serves a guest calls this helper instead of
+ * copying the whole channel: LK_WASM_STATE_LANE_CORE / _HOST / _MOTION are the
+ * record-op positions emitted into leafos_abi.generated.h by the one generator.
+ * `ptr`/`cap` name the guest's bytes and `lane_mask` selects either CORE|HOST
+ * (a parseable channel start) or MOTION alone; every other combination — zero,
+ * unknown bits, or a lane that skips the host — is REFUSED with -1. A short cap
+ * answers -(need + 1), and an absent lane answers 0. Nothing is decoded and no
+ * state is written: only the selected lane bytes are copied in table order.
+ * NOT LK_WASM_EXPORT: this is the host's helper, like lk_wasm_attach. In a
+ * native host build the destination is the bridge's own scratch: `ptr` is an
+ * offset into it (lk_wasm_data_write(LK_WASM_DATA_SCRATCH) answers the base)
+ * rather than a truncated host address, so a host test can call this door
+ * directly with the same bounds rule a (ptr, len) door applies. */
+int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask);
+
 LK_WASM_EXPORT uint32_t lk_wasm_state_ptr(void);
 LK_WASM_EXPORT int32_t lk_wasm_state_len(void);
 /* The TAIL OFFSET: the core lane's own byte count, and the boundary the

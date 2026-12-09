@@ -213,9 +213,9 @@ export function coverage(x: i32, y: i32, w: i32, h: i32, stride: i32, r: i32, g:
 }
 
 @external("leafos", "lk_wasm_text_p5")
-declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32): i32;
-export function textP5(utf8: Uint8Array, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, from: i32=0): i32 {
-  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour);
+declare function raw_textP5(ptr: i32, len: i32, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, alpha: i32): i32;
+export function textP5(utf8: Uint8Array, x: i32, y: i32, em_q8: i32, n: i32, angle_bam16: i32, align: i32, tracking_q8: i32, word_q8: i32, flags: i32, colour: i32, alpha: i32, from: i32=0): i32 {
+  return raw_textP5(<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour, alpha);
 }
 
 @external("leafos", "lk_wasm_font_face")
@@ -318,6 +318,24 @@ export function devicePlaying(): i32 {
 declare function raw_motionEase(from: i32, to: i32, elapsed: i32, duration: i32, curve: i32): i32;
 export function motionEase(from: i32, to: i32, elapsed: i32, duration: i32, curve: i32): i32 {
   return raw_motionEase(from, to, elapsed, duration, curve);
+}
+
+@external("leafos", "lk_wasm_motion_to")
+declare function raw_motionTo(slot: i32, to_q16: i32, duration_ticks: i32, curve: i32): i32;
+export function motionTo(slot: i32, to_q16: i32, duration_ticks: i32, curve: i32): i32 {
+  return raw_motionTo(slot, to_q16, duration_ticks, curve);
+}
+
+@external("leafos", "lk_wasm_motion_spring")
+declare function raw_motionSpring(slot: i32, to_q16: i32, duration_ticks: i32, bounce_q16: i32): i32;
+export function motionSpring(slot: i32, to_q16: i32, duration_ticks: i32, bounce_q16: i32): i32 {
+  return raw_motionSpring(slot, to_q16, duration_ticks, bounce_q16);
+}
+
+@external("leafos", "lk_wasm_motion_cancel")
+declare function raw_motionCancel(slot: i32): i32;
+export function motionCancel(slot: i32): i32 {
+  return raw_motionCancel(slot);
 }
 
 @external("leafos", "lk_wasm_volume")
@@ -504,5 +522,11 @@ export function streamCopy(ptr: i32, cap: i32): i32 {
 declare function raw_stateRead(ptr: i32, cap: i32): i32;
 export function stateRead(ptr: i32, cap: i32): i32 {
   return raw_stateRead(ptr, cap);
+}
+
+@external("leafos", "lk_wasm_state_read_lane")
+declare function raw_stateReadLane(ptr: i32, cap: i32, laneMask: i32): i32;
+export function stateReadLane(ptr: i32, cap: i32, laneMask: i32): i32 {
+  return raw_stateReadLane(ptr, cap, laneMask);
 }
 

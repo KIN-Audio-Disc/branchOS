@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 524367,
+  "abi": 524371,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -1351,6 +1351,10 @@
         [
           "colour",
           "i32"
+        ],
+        [
+          "alpha",
+          "i32"
         ]
       ],
       "publicParams": [
@@ -1399,13 +1403,17 @@
           "i32"
         ],
         [
+          "alpha",
+          "i32"
+        ],
+        [
           "from",
           "i32=0"
         ]
       ],
-      "call": "<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour",
+      "call": "<i32>utf8.dataStart + from, n, x, y, em_q8, n, angle_bam16, align, tracking_q8, word_q8, flags, colour, alpha",
       "result": "i32",
-      "cArity": 12
+      "cArity": 13
     },
     {
       "export": "lk_wasm_font_face",
@@ -1981,6 +1989,117 @@
       "cArity": 5
     },
     {
+      "export": "lk_wasm_motion_to",
+      "c": "lk_wasm_motion_to",
+      "as": "motionTo",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "curve",
+          "i32"
+        ]
+      ],
+      "call": "slot, to_q16, duration_ticks, curve",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_motion_spring",
+      "c": "lk_wasm_motion_spring",
+      "as": "motionSpring",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "bounce_q16",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ],
+        [
+          "to_q16",
+          "i32"
+        ],
+        [
+          "duration_ticks",
+          "i32"
+        ],
+        [
+          "bounce_q16",
+          "i32"
+        ]
+      ],
+      "call": "slot, to_q16, duration_ticks, bounce_q16",
+      "result": "i32",
+      "cArity": 4
+    },
+    {
+      "export": "lk_wasm_motion_cancel",
+      "c": "lk_wasm_motion_cancel",
+      "as": "motionCancel",
+      "kind": "scalar",
+      "externParams": [
+        [
+          "slot",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "slot",
+          "i32"
+        ]
+      ],
+      "call": "slot",
+      "result": "i32",
+      "cArity": 1
+    },
+    {
       "export": "lk_wasm_volume",
       "c": "lk_wasm_volume",
       "as": "volumeValue",
@@ -2500,6 +2619,39 @@
         ]
       ],
       "call": "ptr, cap"
+    },
+    {
+      "export": "lk_wasm_state_read_lane",
+      "as": "stateReadLane",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "laneMask",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "cap",
+          "i32"
+        ],
+        [
+          "laneMask",
+          "i32"
+        ]
+      ],
+      "call": "ptr, cap, laneMask"
     }
   ]
 }

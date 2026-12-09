@@ -587,15 +587,16 @@ int lk_sketch_background(lk_core *c, lk_rgba ink);
  * angle_bam16, align, tracking_q8 and word_q8 travel in the run itself; the
  * font comes from the style. flags 1 trims the left bearing and 2 disables
  * optical corrections; any other bit is BAD_ARG. Face ink is the caller's
- * RGB565 colour, written through style.fill; a single baseline is the waived
- * contract. n must be 1..GFX_DOMAIN_TEXT_N_MAX (239), the blob length that fits
- * the extension walk's u8 length together with the 16 fixed bytes. A NULL core
- * or utf8, n or em out of range is BAD_ARG.
+ * RGB565 colour for RGB with alpha as its own 0..255 scalar, written through
+ * style.fill AFTER the guest's style so the composed alpha survives; a single
+ * baseline is the waived contract. n must be 1..GFX_DOMAIN_TEXT_N_MAX (239),
+ * the blob length that fits the extension walk's u8 length together with the
+ * 16 fixed bytes. A NULL core or utf8, n or em out of range is BAD_ARG.
  * font_face emits one 0x84 op with the caller's fields. */
 int lk_sketch_text_p5(lk_core *c, const uint8_t *utf8, int32_t x, int32_t y,
                       uint32_t em_q8, int32_t n, uint32_t angle_bam16,
                       uint32_t align, int32_t tracking_q8, int32_t word_q8,
-                      uint32_t flags, uint16_t colour);
+                      uint32_t flags, uint16_t colour, uint8_t alpha);
 int lk_sketch_font_face(lk_core *c, uint8_t font, uint8_t flags,
                         uint16_t weight, uint8_t fallback,
                         const uint8_t *name, uint8_t n);

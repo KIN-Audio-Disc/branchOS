@@ -399,6 +399,81 @@ static const char *generated_expectation(uint8_t opcode,
   return "fixed-dialects";
 }
 
+/* ---- state_core's additive lane-selection fields in the golden ---------- */
+
+/* These three ids are TLV additions on the existing state_core row. The
+ * golden payload must walk through the GENERATED record reader and expose
+ * each id, width and value; there is no new op row and 0xCE stays retired. */
+static void check_state_core_lane_fields(const sweep_row *row) {
+  gfx_record_reader reader;
+  const gfx_record_field *field;
+  const uint8_t *value;
+  uint8_t width;
+  int rc;
+  int found[3] = {0, 0, 0};
+
+  current_row = row->name;
+  CHECK((uint8_t)GFX_OP_STATE_CORE == 0xCDU &&
+            (uint8_t)KDP_WIRE_VERSION == 8U,
+        "lane selection keeps state_core at 0xCD in wire 8: no new opcode");
+  CHECK((uint8_t)GFX_RETIRED_OP_STROKE_STYLE == 0xCEU &&
+            kdp_retired_opcode_name((uint8_t)GFX_RETIRED_OP_STROKE_STYLE) != NULL,
+        "retired stroke_style keeps 0xCE reserved; it is not reused");
+  CHECK(GFX_RECORD_STATE_CORE_COUNT == 23U &&
+            GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR == 21U &&
+            GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET == 22U &&
+            GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION == 23U,
+        "the generated record owns ids 21..23 after the unchanged 1..20");
+  {
+    const gfx_record_field *check = gfx_record_state_core(
+        (uint8_t)GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR);
+    CHECK(check != NULL && check->width == 1U &&
+              strcmp(check->name, "nav_hit_sector") == 0,
+          "the generated reader names nav_hit_sector at width 1");
+    check = gfx_record_state_core(
+        (uint8_t)GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET);
+    CHECK(check != NULL && check->width == 1U &&
+              strcmp(check->name, "nav_hit_target") == 0,
+          "the generated reader names nav_hit_target at width 1");
+    check = gfx_record_state_core(
+        (uint8_t)GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION);
+    CHECK(check != NULL && check->width == 1U &&
+              strcmp(check->name, "nav_hit_action") == 0,
+          "the generated reader names nav_hit_action at width 1");
+  }
+  CHECK(gfx_record_open(&reader, row->payload, row->payload_len) ==
+            GFX_RECORD_OK,
+        "the golden state_core payload opens as one generated record");
+  do {
+    rc = gfx_record_next(&reader, gfx_record_state_core_fields,
+                         GFX_RECORD_STATE_CORE_COUNT, &field, &value, &width);
+    if (rc != 1) {
+      break;
+    }
+    if (field == NULL) {
+      continue;
+    }
+    if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR) {
+      found[0] = 1;
+      CHECK(width == 1U && value[0] == 0x68U,
+            "the golden payload carries nav_hit_sector as a u8");
+    }
+    if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET) {
+      found[1] = 1;
+      CHECK(width == 1U && value[0] == 0x79U,
+            "the golden payload carries nav_hit_target as a u8");
+    }
+    if (field->id == (uint8_t)GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION) {
+      found[2] = 1;
+      CHECK(width == 1U && value[0] == 0x8AU,
+            "the golden payload carries nav_hit_action as a u8");
+    }
+  } while (rc == 1);
+  CHECK(rc == 0 && reader.at == row->payload_len && found[0] && found[1] &&
+            found[2],
+        "the golden walk reaches all three new fields and ends at its extent");
+}
+
 /* ---- The sweep ----------------------------------------------------------- */
 
 int main(int argc, char **argv) {
@@ -486,6 +561,9 @@ int main(int argc, char **argv) {
       CHECK(row->core_len == 0U,
             "a TLV record has no flag-clear golden frame by design");
       check_tlv_dialect_refusal(row);
+      if (strcmp(row->name, "state_core") == 0) {
+        check_state_core_lane_fields(row);
+      }
     }
 
     if (strcmp(want, "flagged-only") == 0) {

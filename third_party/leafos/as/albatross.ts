@@ -16,6 +16,8 @@
  * authority cannot instantiate a guest that uses them.
  */
 
+import * as sk from "./sketch.generated";
+
 /** The authority's UNKNOWN sentinel, passed through unchanged. */
 export const UNKNOWN_MS: i32 = -1;
 
@@ -63,6 +65,12 @@ export class Albatross {
    * answer is 1 (now playing), 0 (now paused) or NO_AUTHORITY; AS neither
    * reads nor copies the transport's state machine. */
   toggle(): i32 { return rawToggle(); }
+
+  /* NEXT / PREV on the authority's queue. A one-track release steps the
+   * BROWSE cursor in the core and reloads that release; AS sees only the
+   * transport door and keeps no queue of its own. */
+  next(): i32 { return sk.queueNext(); }
+  prev(): i32 { return sk.queuePrev(); }
 
   /* Pack-backed readbacks, deliberately unmounted here: 0 means no audio
    * descriptor and -1 means no record ordinal. A key alone is not a catalog. */

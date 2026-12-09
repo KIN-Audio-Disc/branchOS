@@ -23,18 +23,9 @@
 #include <stdint.h>
 
 #include "leafos_math.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
 
 #define Q 65536
 
@@ -451,11 +442,29 @@ int main(void) {
     printf("modeAdjust: CORNER/CORNERS/RADIUS/CENTER, odd CENTER truncates toward zero\n");
   }
 
-  if (failures == 0) {
+  /* ---- 11. the saturation verbs and the 64-bit clamp ---------------- */
+  {
+    CHECK(lk_clamp_i64(5, -3, 3) == 3, "i64 clamp raises past hi");
+    CHECK(lk_clamp_i64(-5, -3, 3) == -3, "i64 clamp lowers past lo");
+    CHECK(lk_clamp_i64(2, -3, 3) == 2, "i64 clamp passes the interior");
+    CHECK(lk_clamp_i64(0, 3, -3) == 3,
+          "i64 clamp keeps lk_clamp's empty-range answer (lo), got %lld",
+          (long long)lk_clamp_i64(0, 3, -3));
+    CHECK(lk_sat_i16(70000) == INT16_MAX && lk_sat_i16(-70000) == INT16_MIN,
+          "i16 saturation pins both ends");
+    CHECK(lk_sat_i16(-7) == -7, "i16 saturation passes an in-range value");
+    CHECK(lk_sat_u16(70000) == UINT16_MAX && lk_sat_u16(-1) == 0,
+          "u16 saturation pins both ends");
+    CHECK(lk_sat_u8(300) == 255 && lk_sat_u8(-1) == 0 && lk_sat_u8(7) == 7,
+          "u8 saturation pins both ends and passes the interior");
+    printf("saturation: i64 clamp (incl. empty range), i16/u16/u8 pin both ends\n");
+  }
+
+  if (lk_test_failures == 0) {
     printf("math gate: OK — 10 property groups, atan2 worst error %d BAM (%.2f deg) of a %d BAM turn\n",
            (int)atan_worst, (double)atan_worst * 360.0 / (double)LK_TURN, LK_TURN);
     return 0;
   }
-  printf("math gate: %d failure(s)\n", failures);
+  printf("math gate: %d failure(s)\n", lk_test_failures);
   return 1;
 }

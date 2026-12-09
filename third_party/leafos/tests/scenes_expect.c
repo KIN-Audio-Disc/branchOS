@@ -46,22 +46,25 @@ static const sce_step sce_steps_tap_toggle[] = {
 /* TAP 1 is the browse sector (kestrel cut): the scene id keeps the old log
  * vocabulary, the screen it lands on is BROWSE. */
 static const sce_step sce_steps_to_library[] = {SCE_TAP(1), SCE_IDLE(40)};
-/* TAP 1 to PLAYING, settle, TAP 1 again (the play wedge), settle. */
+/* TAP 1 to BROWSE, settle, TAP 1 again (cell 0 -> PLAYING), settle. */
 static const sce_step sce_steps_nowplay[] = {
     SCE_TAP(1), SCE_IDLE(35), SCE_TAP(1), SCE_IDLE(40)};
 /* Save / drift / load as a scene: the restored frame must equal the snapshot
  * frame, and the step fails the scene's own log if it does not. */
 static const sce_step sce_steps_save_roundtrip[] = {
     SCE_MENU(0), SCE_ROTATE(12, 4), SCE_IDLE(10), SCE_SAVE(40)};
-/* CD face scenes: menu off, PLAYING requested, the plate armed, then the
- * fast-forward hold (clock 16384, r 100) that reveals it at medallion scale. */
+/* CD face scenes: menu off, PLAYING requested, a CD preset/config, then a
+ * RING hold on the 12 o'clock sector (clock 0, r 118). PLAYING's back sector
+ * declares only TAP, so the hold is a silent fact and the face stays at rest:
+ * a ring hold is no longer a transport scrub. The plate-on-scrub contract is
+ * exercised directly in tests/test_core.c's medallion-flip block. */
 static const sce_step sce_steps_cd_hover[] = {
     SCE_MENU(0), SCE_SCREEN(LK_SCREEN_PLAYING),
-    SCE_CD_PRESET(LK_CD_HOVER, 128, 0x17, 42), SCE_LONGPRESS(16384, 100),
+    SCE_CD_PRESET(LK_CD_HOVER, 128, 0x17, 42), SCE_LONGPRESS(0, 118),
     SCE_IDLE(10)};
 static const sce_step sce_steps_cd_spin[] = {
     SCE_MENU(0), SCE_SCREEN(LK_SCREEN_PLAYING),
-    SCE_CD_CONFIG(1, 1820, 8192, 128, 0x1B, 7), SCE_LONGPRESS(16384, 100),
+    SCE_CD_CONFIG(1, 1820, 8192, 128, 0x1B, 7), SCE_LONGPRESS(0, 118),
     SCE_IDLE(30)};
 
 /* ══ THE POLAR SCENES (menu_polar ON: the HOME pie) ═════════════════════
@@ -83,7 +86,7 @@ static const sce_step sce_steps_polar_roundtrip[] = {
  * `grep 0x` still finds every committed frame in the tree. */
 const sce_expect sce_expect_rows[] = {
     /* RE-PINNED for the exact-level sector/spike inks (radial.c
-     * sector_ink): wedge pixels that repeated composites used to
+     * sector_ink): sector pixels that repeated composites used to
      * brighten now flatten to the single-composite byte, so the eight
      * HOME frames moved (boot/idle_60/polar_enable
      * 0xc5aab6fba0e70ed6 -> 0x3fe552a110801b59, rotate_cw/polar_rotate
@@ -115,9 +118,9 @@ const sce_expect sce_expect_rows[] = {
     SCE_SCENE(save_roundtrip, SCE_DESIGN, 0x2e3d729bd3afe2feull, 4, 71437,
               "menu off: save, 40 ticks, load restores the snapshot frame"),
     SCE_SCENE(cd_hover, SCE_DESIGN, 0x7528c96bf59949b9ull, 150, 101481,
-              "the HOVER plate under a fast-forward hold, k=1 capture"),
+              "the HOVER CD config at rest after a ring hold (no scrub)"),
     SCE_SCENE(cd_spin, SCE_DESIGN, 0x5a3f1765f471df00ull, 150, 101481,
-              "the spinning plate under a fast-forward hold, 30 ticks"),
+              "the spinning CD config at rest after a ring hold, 30 ticks"),
     /* ── the 4 polar scenes ─────────────────────────────────────────── */
     SCE_POLAR(polar_enable, SCE_DESIGN, 0x3fe552a110801b59ull, 18, 120177,
               "menu on, 10 ticks: the ring parks on a settled item 0"),

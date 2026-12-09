@@ -5,9 +5,9 @@
  * leafos_coverflow.h) centres that cursor in a horizontal CoverFlow. The
  * model and the face are defined together in that page. The model is pure
  * arithmetic over the cursor index — no pixels, no angles, no second
- * navigation table; pointer resolution on this screen is the carousel's
- * own geometry (lk_browse_cell_at), sector/wedge resolution everywhere
- * else is the generated view (lk_nav_resolve, input.c).
+ * navigation table; pointer resolution inside the medallion on this screen
+ * is the carousel's own geometry (lk_browse_cell_at), ring-sector resolution
+ * everywhere else is the generated view (lk_nav_resolve, input.c).
  *
  * THE MODEL AND THE FACE SHARE ONE CURSOR. lk_browse_move / lk_browse_step
  * keep their v0.12.5 semantics (two axes, one shipped — see below); the

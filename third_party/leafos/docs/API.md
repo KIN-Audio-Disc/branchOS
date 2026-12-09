@@ -225,25 +225,97 @@ picture needs; a page that names `draw` names none of the legacy five passes.
 A page draws from facts, not from a copy of them. The core emits the pin's
 `state_core` record (the table's opcode, `0xCD` in v5) into its arena in every
 tick, including ids 16..20 as its observed nav input (the radius lets AS choose
-its own zone), and the shell appends
-`state_host` (`0xCB`) at its tail; both are TLV records — repeated
+its own zone), then the core-owned `motion_state` (`0xCF`). The shell appends
+`state_host` (`0xCB`) BETWEEN them; all three are TLV records — repeated
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
-resolves page targets from those nav fields through the one new shipped door
-`lk_wasm_screen_req` (ABI 524367, version 8 (79 doors: 74 core imports + 5 host helpers)).
+resolves page targets from the nav fields through `lk_wasm_screen_req`
+(ABI 524370, version 8: 82 doors = 77 core imports + 5 host helpers).
+
+The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
+holds one 17-field record per active registry slot plus one transition
+pseudo-slot (`motion_slot` 255); `transition_prog_q16` is the core's honest
+`c->tr.prog_q16` readback, not a paint command. The shell's append preserves
+the motion bytes, and an old reader that knows only the first two lanes walks
+them exactly as before.
 
 | door | what it answers |
 |---|---|
 | `lk_wasm_state_ptr` | the channel's linear-memory offset (arena-carved) |
 | `lk_wasm_state_len` | bytes PRESENT this tick: the core lane, plus the shell's |
-| `lk_wasm_state_core_len` | the core lane's own bytes — the tail offset the shell appends at |
-| `lk_wasm_state_host(ptr, len)` | the shell's append: validates the walk, copies to the tail, returns the new total, or `LK_STATE_REFUSED` / `_MALFORMED` / `_FULL` |
+| `lk_wasm_state_core_len` | the core lane's own bytes — the offset the shell appends at |
+| `lk_wasm_state_host(ptr, len)` | the shell's append: validates the walk, inserts it before motion, returns the new total, or `LK_STATE_REFUSED` / `_MALFORMED` / `_FULL` |
 
-The shell's lane cannot reach the core's: the append writes at
-`lk_wasm_state_core_len()` and refuses a source that overlaps the channel, and
-the next tick clears the shell's lane and rebuilds the core's — so a record
-never outlives the state it describes, and the shell appends once per tick,
-after the tick.
+The shell's lane cannot reach either core-owned half: the append writes at
+`lk_wasm_state_core_len()`, moves the motion bytes after its record and refuses
+a source that overlaps the channel. The next tick clears the shell's lane and
+rebuilds the core's and motion lanes — so a record never outlives the state it
+describes, and the shell appends once per tick, after the tick.
+
+### Motion, owned by the core
+
+`include/leafos/leafos_motion.h` names the two-slot registry: `lk_motion_init`,
+`lk_motion_tick`, `lk_motion_to(slot, to_q16, duration_ticks, curve)`,
+`lk_motion_spring(slot, to_q16, duration_ticks, bounce_q16)`,
+`lk_motion_cancel(slot)`, `lk_motion_value`, `lk_motion_velocity`,
+`lk_motion_active_mask`, `lk_motion_cursor_jump(target_q16)`,
+`lk_motion_cursor_reset_target`, `lk_motion_cursor_reset` and
+`lk_motion_cursor_reset_generation`. A slot is
+either a named curve tween or an analytical spring, never both; a retarget
+keeps the current value (and the current velocity for a spring). The jump is
+the exception: it cancels the sampler and writes the Q16 target straight into
+slot 0, leaving no active motion. The registry lives in the arena tail, so two
+cores in one process share no state and `sizeof(lk_core)` does not move. All
+arguments are integers, durations are tick counts, and no sampler paints a
+pixel.
+
+### The core-owned cursor reset state machine
+
+The cursor has ONE authority. The transport verbs that accept NEXT, PREV,
+NEXT and PREV (`lk_pb_step` on an accepted entry move) call
+`lk_motion_cursor_reset`, which jumps slot 0 INSTANTLY to `0`. FAST-FORWARD
+and REWIND (`lk_seek_set` on an in-range seek with a known duration) first
+derive the new tab position from the seek, then jump slot 0 instantly to that
+position's normalised Q16 target, clamped to `0..359` degrees. The jump is
+published only when the measured position MOVED: a clamped seek, a short
+track with no whole-second delta and a host re-derived seek that lands on the
+same second move `seek` without moving the tab. No slot is active and no curve
+remains after either jump; the registry's `u16` generation and its paired
+Q16 target advance once per accepted command. A refused step, an out-of-range
+seek, an unknown duration, a no-delta seek and a SELECT/toggle leave the slot,
+the tab, the generation and the target alone. The accepted jump rebuilds the
+motion lane with the generated record writers: every record carries
+`motion_cursor_reset_generation` (id 48) AND
+`motion_cursor_reset_target_q16` (id 49) together, so a read through
+`lk_wasm_state_read` on the command's own frame sees both without another
+tick, a new opcode, a new door or an erased shell lane. Later ticks keep that
+pair in every record, so a generation held across hidden pages still reads
+the same target when it is finally consumed.
+
+| state before | command | state after | generation |
+|---|---|---|---|
+| any slot 0 value; queue can move | NEXT / PREV | slot 0 → 0 instantly, idle | +1 |
+| any slot 0 value; `0 <= seek <= 255`, known duration, position moved | FF / REWIND | slot 0 → new seeked position instantly, idle | +1 |
+| any | empty crate / catalogue end; out-of-range, unknown-duration or no-delta seek | slot 0 unchanged | unchanged |
+| any | SELECT / play-pause toggle | slot 0 unchanged | unchanged |
+
+AS never commands the jump. `as/runtime.ts` watches the generation on every
+presentation and holds an observation until `as/pages/playing.ts` paints the
+indicator, so a hidden IND gate or a crossfade that presents another page
+cannot swallow it. A non-zero generation on the FIRST observation is also an
+event, not a baseline to discard. On the observed frame `drawProgress` reads
+the generation-scoped target through the generated
+`motionStateMotionCursorResetTargetQ16`, latches `lastSample` to the current
+valid `alb.positionSeconds()` and draws that target immediately with no
+`motionTo`; pause and UNKNOWN are outranked for that frame. The next CHANGED
+ordinary sample may commission one 60-tick LINEAR ramp from there.
+
+The guest gets three integer COMMAND doors and deliberately NO read doors:
+`motionTo`, `motionSpring` and `motionCancel` (C exports
+`lk_wasm_motion_to`, `lk_wasm_motion_spring`, `lk_wasm_motion_cancel`). They
+return 0 on acceptance and -1 on refusal. Pages read motion and transition
+through the generated `as/state.generated.ts` accessors (`motionState*`), never
+by mirroring a second model in TypeScript.
 
 `as/state.generated.ts` is that reader, generated from the pinned table
 (`node tools/gen-sketch-bindings.mjs --check`); `as/world.ts` is the typed view
@@ -258,6 +330,9 @@ it cannot move, `-1` when nothing moved), `lk_wasm_queue_index` / `_track` /
 `_release` / `_count`, `lk_wasm_queue_repeat` / `_set_repeat`,
 `lk_wasm_playing_scrub` and `lk_wasm_seek_take` (the user's scrub, exactly
 once).
+`lk_wasm_queue_next` / `_prev` and `lk_wasm_seek_set` are the reset-command
+doors; the page's `motionTo` / `motionCancel` doors remain the ordinary tween
+commands and are never used for a reset.
 
 ## The C guarantees we do not spend
 

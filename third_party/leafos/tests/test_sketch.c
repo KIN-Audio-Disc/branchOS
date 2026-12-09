@@ -8,9 +8,8 @@
 #include "gyrfalcon_color.h"
 #include "gyrfalcon_ops.h"
 #include "leafos_pen.h"
+#include "harness.h"
 
-static int failures = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("CHECK FAILED: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 #define OPS_BYTES 8192u
 static uint8_t ops[OPS_BYTES];
@@ -76,6 +75,6 @@ int main(void) {
   CHECK(gfx_op_supported((uint8_t)GFX_RETIRED_OP_PEN_ALPHA) == 0, "retired pen_alpha refused");
   CHECK(gfx_op_supported((uint8_t)GFX_RETIRED_OP_TEXT_RUN) == 0, "retired text_run refused");
 
-  printf("sketch-gate: %d failure(s)\n", failures);
-  return failures != 0;
+  printf("sketch-gate: %d failure(s)\n", lk_test_failures);
+  return lk_test_failures != 0;
 }

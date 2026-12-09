@@ -85,9 +85,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 
 const DOCS_DIR = 'docs';
 const SOURCE_DIRS = ['include', 'src'];

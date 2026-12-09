@@ -20,7 +20,7 @@
 #
 # Each engine keeps its own build directory (build/<preset>/ inside the engine,
 # unchanged); nothing here is linked, installed, exported or consumed by a
-# library. Adding an engine means adding one row to KIN_GATE_ENGINES.
+# library. Adding an engine means adding one entry to KIN_ALL_ENGINES.
 cmake_minimum_required(VERSION 3.24)
 
 project(kin-engines LANGUAGES NONE)
@@ -43,33 +43,43 @@ endif()
 # Order is the order the summaries print in, not a build dependency: the engines
 # are independent roots, and each one builds the sibling source it needs itself
 # (weaver compiles ../pica/src, morpho builds ../gyrfalcon).
-set(KIN_GATE_ENGINES "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;morpho;arachnid;sepia;catalog"
-    CACHE STRING "Engines the root gate configures, builds and tests")
+#
+# ONE authority. A normal (non-cache) variable cannot be overridden by a stale
+# -D from an old build tree; everything below is derived from it.
+set(KIN_ALL_ENGINES "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;morpho;arachnid;sepia;catalog")
+set(KIN_GATE_ENGINES "${KIN_ALL_ENGINES}" CACHE STRING
+    "Engines the root gate configures, builds and tests (derived from KIN_ALL_ENGINES)")
 
 # A cached list from before a new engine was added would silently green the
-# root gate without that engine. Fail loudly instead of trusting stale state.
-set(_kin_declared_engines "kdp;gyrfalcon;noctilio;nautilus;pica;weaver;morpho;arachnid;sepia;catalog")
-foreach(_engine IN LISTS _kin_declared_engines)
+# root gate without that engine. Compare in BOTH directions against the authority
+# and name the offending engine instead of trusting stale state.
+foreach(_engine IN LISTS KIN_ALL_ENGINES)
   if(NOT _engine IN_LIST KIN_GATE_ENGINES)
     message(FATAL_ERROR
-      "KIN_GATE_ENGINES is stale: '${_engine}' is missing. Remove the root "
-      "build tree and reconfigure so the gate proves every engine.")
+      "KIN_GATE_ENGINES is stale: '${_engine}' is missing from KIN_ALL_ENGINES. "
+      "Remove the root build tree and reconfigure so the gate proves every engine.")
+  endif()
+endforeach()
+foreach(_engine IN LISTS KIN_GATE_ENGINES)
+  if(NOT _engine IN_LIST KIN_ALL_ENGINES)
+    message(FATAL_ERROR
+      "KIN_GATE_ENGINES is stale: '${_engine}' is not in KIN_ALL_ENGINES. "
+      "Remove the root build tree and reconfigure so the gate does not prove a "
+      "retired or unknown engine.")
   endif()
 endforeach()
 
 # engine -> the CTest preset that engine itself uses for this lane. Every engine
 # but noctilio reuses its configure preset name; noctilio's suite has always been
-# named host-tests (docs/CI.md §1).
-set(_kin_test_preset_kdp       host-debug)
-set(_kin_test_preset_gyrfalcon host-debug)
-set(_kin_test_preset_noctilio  host-tests)
-set(_kin_test_preset_nautilus  host-debug)
-set(_kin_test_preset_pica      host-debug)
-set(_kin_test_preset_weaver    host-debug)
-set(_kin_test_preset_morpho    host-debug)
-set(_kin_test_preset_arachnid  host-debug)
-set(_kin_test_preset_sepia     host-debug)
-set(_kin_test_preset_catalog   host-debug)
+# named host-tests (docs/CI.md §1). Derived from KIN_ALL_ENGINES: adding an engine
+# means one edit, not a second list to forget.
+foreach(_engine IN LISTS KIN_ALL_ENGINES)
+  if(_engine STREQUAL "noctilio")
+    set(_kin_test_preset_${_engine} host-tests)
+  else()
+    set(_kin_test_preset_${_engine} "${KIN_GATE_PRESET}")
+  endif()
+endforeach()
 
 enable_testing()
 
@@ -99,10 +109,13 @@ foreach(_engine IN LISTS KIN_GATE_ENGINES)
 
   # One CTest entry per engine, running that engine's own suite in its own build
   # tree. A red engine fails this test by name, so the report says which engine
-  # broke instead of "the gate failed".
+  # broke instead of "the gate failed". --no-tests=error is load-bearing: an
+  # engine configured with its suite OFF reports zero tests and would otherwise
+  # exit 0, greening this root gate without proving anything (§6 of
+  # docs/TEST_SUITES.md). A skip is not a pass.
   add_test(NAME ${_engine}
     COMMAND ${CMAKE_CTEST_COMMAND} --preset ${_kin_test_preset_${_engine}}
-            --output-on-failure
+            --output-on-failure --no-tests=error
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${_engine}")
   set_tests_properties(${_engine} PROPERTIES LABELS "engine")
 endforeach()

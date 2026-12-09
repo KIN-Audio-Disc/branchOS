@@ -8,10 +8,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const wasmPath = join(root, 'dist', 'leafos-core.wasm');
 const EV_ROTATE = 1;
 const EV_TICK_HOLD = 5;

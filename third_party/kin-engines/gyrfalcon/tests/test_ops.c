@@ -907,18 +907,19 @@ static void test_classification(void) {
         {"image", GFX_OP_IMAGE},
         {"state_core", GFX_OP_STATE_CORE},
         {"state_host", GFX_OP_STATE_HOST},
+        {"motion_state", GFX_OP_MOTION_STATE},
     };
     const size_t named = sizeof(k_supported) / sizeof(k_supported[0]);
     size_t j;
 
-    CHECK(supported == 32,
-          "exactly forty-one opcodes are drawable: the v3 forty-two, minus text, "
+    CHECK(supported == 33,
+          "exactly forty-two opcodes are drawable: the v3 forty-two, minus text, "
           "blit, text_styled, pen_rect and pen_disc (retired into text_run, "
           "image, text_run, fill_rect and circle), plus text_run itself, which "
           "stopped being a reserved union row and became the one text op, plus "
-          "the two state-record ops (GFX_OP_STATE_CORE, GFX_OP_STATE_HOST), "
-          "which are supported and consume their record with no pixel "
-          "written, plus stroke_style (0xCE), supported pen state");
+          "the three state-record ops (GFX_OP_STATE_CORE, GFX_OP_STATE_HOST and "
+          "GFX_OP_MOTION_STATE), which are supported and consume their record "
+          "with no pixel written, plus stroke_style (0xCE), supported pen state");
     CHECK(named == (size_t)supported,
           "the census names exactly as many opcodes as the table marks "
           "supported - a name missing or a retired name left behind is red");
@@ -1020,15 +1021,15 @@ static void test_resource_wire_is_frozen(void) {
    * = 42. `blit`'s 11-byte row is gone, so it is no longer pinned below; its
    * job at the LOD's own box is `image`'s, and gfx_op_layout_find can no
    * longer find any retired id. */
-  CHECK(gfx_op_layout_count() == 34,
-        "the table has 34 wire rows: the 39 rows 001614e generated, plus "
+  CHECK(gfx_op_layout_count() == 35,
+        "the table has 35 wire rows: the 39 rows 001614e generated, plus "
         "text_angle, text_styled, palette_set, line_rgba, "
         "rect_outline_rgba, point_rgba, coverage_blit, "
         "image, text_run and the two input rows, MINUS sprite "
         "(wire v3 folded it into image) and MINUS the six rows wire v4 "
-        "retired into survivors, PLUS the two additive state-record rows "
-        "state_core (GFX_OP_STATE_CORE in wire v5), state_host and "
-        "stroke_style (0xCE)");
+        "retired into survivors, PLUS the three additive state-record rows "
+        "state_core (GFX_OP_STATE_CORE in wire v5), state_host, motion_state "
+        "and stroke_style (0xCE)");
   CHECK(gfx_op_layout_find(GFX_RETIRED_OP_BLIT) == NULL &&
             gfx_op_layout_find(GFX_RETIRED_OP_TEXT) == NULL,
         "and the two retired core opcodes are rows the table no longer has: "
@@ -1398,8 +1399,10 @@ static void test_writer(void) {
 
   CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 42U) == GFX_OP_OK,
         "a frame opens");
-  CHECK(g_frame[GFX_WIRE_HDR_VERSION] == (uint8_t)GFX_WIRE_VERSION,
-        "the header carries the wire version");
+  /* Literal, not macro-to-macro: a wire byte change must fail here until it
+   * is reviewed; a library version change must not move this byte. */
+  CHECK(g_frame[GFX_WIRE_HDR_VERSION] == 8U,
+        "the header carries literal wire byte 8");
   CHECK(g_frame[GFX_WIRE_HDR_FRAME_SEQ] == 42U, "the header carries frame_seq");
   CHECK(g_frame[GFX_WIRE_HDR_CHUNK_INDEX] == 0U &&
             g_frame[GFX_WIRE_HDR_CHUNK_COUNT] == 1U,

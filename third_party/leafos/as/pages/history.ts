@@ -7,10 +7,21 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
-import { RingSector, PageDecl, WedgeDecl } from "./ring";
+import { ListRow, RingSector, PageDecl } from "./ring";
+import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../nav.generated";
 
-const MARKERS: i32 = 6;
+/* Each marker sits ON the band its tap test reads. The registry generator
+ * derives both the paint centre/radius and the C hit window from these rows. */
+export const ROWS: ListRow[] = [
+  { id: "row0", cy: 56, r: 8 },
+  { id: "row1", cy: 86, r: 8 },
+  { id: "row2", cy: 116, r: 8 },
+  { id: "row3", cy: 146, r: 8 },
+  { id: "row4", cy: 176, r: 8 },
+  { id: "row5", cy: 206, r: 8 }
+];
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -25,35 +36,38 @@ export const RING: RingSector[] = [
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 4, screen: "history", module: "history", medallion: false };
-export const WEDGES: WedgeDecl[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
-];
-
 
 export class HistoryPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const packs: I32 = <i32>world.packCount;
-    const count: i32 = packs < MARKERS ? packs : MARKERS;
-    const fg = world.fg;
-    const accent = world.ink(TOKEN_SELECTION);
-    g.strokeWeight(2);
-    g.stroke(g.color(fg.r, fg.g, fg.b, 255));
-    g.line(24, 188, 216, 188);
-    for (let i: i32 = 0; i < count; i++) {
-      g.fill(g.color(accent.r, accent.g, accent.b, 255));
-      g.circle(32 + i * 32, 188 - ((i + 1) * 12), 8);
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
+      const radii: i32[] = LIST_ROW_RADII[PAGE.id];
+      const packs: I32 = <i32>world.packCount;
+      const count: i32 = packs < centres.length ? packs : centres.length;
+      const fg = world.fg;
+      const accent = world.ink(TOKEN_SELECTION);
+      g.strokeWeight(2);
+      g.stroke(g.color(fg.r, fg.g, fg.b, 255));
+      g.line(24, 188, 216, 188);
+      for (let i: i32 = 0; i < count; i++) {
+        g.fill(g.color(accent.r, accent.g, accent.b, 255));
+        g.circle(32 + i * 32, centres[i], 2 * radii[i]);
+      }
+      return;
+    }
+    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+  }
+
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   // HISTORY plots the record's count only; nav hooks emit no ops.

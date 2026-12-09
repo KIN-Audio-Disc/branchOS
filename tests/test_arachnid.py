@@ -96,7 +96,7 @@ class ReadMemFrameTests(unittest.TestCase):
 class ReadMemReplyTests(unittest.TestCase):
     def make_reply(self, addr, size, data):
         reply = bytearray([0xE1, 0x03])  # SYS_RSP + READ_MEM
-        reply += struct.pack("<H", 0x86)  # len 134 (fixed)
+        reply += struct.pack("<H", 10 + size)  # header len = whole frame
         reply += b"\x00"  # status ok
         reply += struct.pack("<I", addr)
         reply += bytes([size])
@@ -122,6 +122,16 @@ class ReadMemReplyTests(unittest.TestCase):
         reply = self.make_reply(0x0, 4, b"\x00\x00\x00\x00")
         reply = bytes([0xE0]) + reply[1:]  # wrong type byte
         self.assertIsNone(cm4_readmem.parse_readmem_reply(reply, 0x0))
+
+    def test_rejects_declared_size_with_short_data(self):
+        # The old parser returned the two bytes even though size says 8.
+        reply = self.make_reply(0x003C1552, 8, b"\x01\x02")
+        self.assertIsNone(cm4_readmem.parse_readmem_reply(reply, 0x003C1552))
+
+    def test_rejects_header_length_disagreeing_with_size(self):
+        reply = bytearray(self.make_reply(0x003C1552, 8, bytes(range(8))))
+        reply[2:4] = struct.pack("<H", 12)  # claims only two data bytes
+        self.assertIsNone(cm4_readmem.parse_readmem_reply(bytes(reply), 0x003C1552))
 
 
 class WedgeVerdictTests(unittest.TestCase):

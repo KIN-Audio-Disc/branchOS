@@ -10,7 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.validate import SUPPORTED_KEYWORDS, UnsupportedKeywordError, validate
+from src.validate import (
+    SUPPORTED_KEYWORDS, _DOCUMENT_CHECKS, _KEYWORD_ORDER, _KEYWORD_RULES,
+    UnsupportedKeywordError, validate,
+)
 
 CATALOG = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = CATALOG / "schema" / "kin-release-song-1.json"
@@ -169,6 +172,22 @@ class ValidateGoldenTest(unittest.TestCase):
         self.assertRegex(bad.stdout,
                          r"^REFUSAL " + re.escape(str(refused_path)) +
                          r": AUDIO_ASSET_ID_MISMATCH \$\.songs\[0\]\.audio\.asset_id: ")
+
+
+class DispatchTableTest(unittest.TestCase):
+    """A supported keyword cannot be accepted by the scan and dropped later."""
+
+    def test_keyword_rules_are_complete(self):
+        self.assertEqual(set(_KEYWORD_RULES), set(SUPPORTED_KEYWORDS))
+        for keyword, (scan, validator) in _KEYWORD_RULES.items():
+            self.assertTrue(callable(scan), keyword)
+            self.assertTrue(callable(validator), keyword)
+        self.assertLessEqual(set(_KEYWORD_ORDER), set(SUPPORTED_KEYWORDS))
+
+    def test_document_checks_include_release_song(self):
+        self.assertIn("kin-release-song/1", _DOCUMENT_CHECKS)
+        self.assertIn("kin-playlist/1", _DOCUMENT_CHECKS)
+        self.assertIn("kin-work-rights/1", _DOCUMENT_CHECKS)
 
 
 if __name__ == "__main__":

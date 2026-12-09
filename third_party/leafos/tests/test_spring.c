@@ -12,18 +12,9 @@
 #include <string.h>
 
 #include "leafos_spring.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
 
 #define Q 65536
 
@@ -125,12 +116,12 @@ int main(void) {
     CHECK(reversed == 0, "critically damped motion must never reverse; reversed %d time(s)", reversed);
   }
 
-  if (failures == 0) {
+  if (lk_test_failures == 0) {
     printf("spring gate: OK — accelerates from rest, no overshoot, within 1 px on tick %d "
            "(%.0f ms), settled on tick %d (%.0f ms), deterministic, small deltas arrive\n",
            within_1px, within_1px * 1000.0 / 60.0, arrived, arrived * 1000.0 / 60.0);
     return 0;
   }
-  printf("spring gate: %d failure(s)\n", failures);
+  printf("spring gate: %d failure(s)\n", lk_test_failures);
   return 1;
 }

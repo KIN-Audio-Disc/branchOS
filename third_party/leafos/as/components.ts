@@ -47,10 +47,13 @@ export class Coverflow extends Component {
   y: i32 = 80;
   w: i32 = 40;
   h: i32 = 40;
+  /* KDP's dither domain: 0 exact RGB222 levels, 1 ordered Bayer. A page opts
+   * in; this component never invents a quantiser of its own. */
+  dither: i32 = 0;
 
   draw(g: Graphics, world: World, tick: i32): void {
     if (!this.visible || world.cover == 0 || world.layer(LAYER_TEXT) == 0) return;
-    g.image(world.cover, this.x, this.y, this.w, this.h, 255);
+    g.imageScaled(world.cover, this.x, this.y, this.w, this.h, 0, this.dither, 255);
   }
 }
 

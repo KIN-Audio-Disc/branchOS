@@ -287,12 +287,10 @@ if(NOCTILIO_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         target_compile_options(test_arena PRIVATE /UNDEBUG)
     endif()
     add_test(NAME test_arena COMMAND test_arena)
-    # Exits 77 where no allocator hook exists, rather than passing the purity
-    # half vacuously; every other assertion still runs first.
-    set_tests_properties(test_arena PROPERTIES
-        LABELS "core"
-        SKIP_RETURN_CODE 77
-        SKIP_REGULAR_EXPRESSION "NOCTILIO_ALLOC_GATE_SKIPPED")
+    # Fail closed: the binary still runs every other assertion and exits 77
+    # where no allocator hook exists, but CTest no longer translates that into
+    # a skip. A skipped purity half is not a proof, so it is a red gate.
+    set_tests_properties(test_arena PROPERTIES LABELS "core")
 
     # ── FP determinism gate ─────────────────────────────────────────────
     # The goldens above and in test_mp3_embedded are constants, which is only

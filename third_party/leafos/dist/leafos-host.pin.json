@@ -1,6 +1,6 @@
 {
 	"repo": "two1zero3/leafos",
-	"tag": "v0.37.1",
+	"tag": "v0.38.1",
 	"contractVersion": 1,
 	"panel": {
 		"width": 240,
@@ -142,6 +142,24 @@
 					"id": 20,
 					"type": "u16",
 					"width": 2
+				},
+				{
+					"name": "nav_hit_sector",
+					"id": 21,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "nav_hit_target",
+					"id": 22,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "nav_hit_action",
+					"id": 23,
+					"type": "u8",
+					"width": 1
 				}
 			]
 		},

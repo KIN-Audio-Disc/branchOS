@@ -12,29 +12,41 @@ paragraph each.
 option(<ENGINE>_BUILD_TESTS "Build CTest suite" ON)
 ```
 
-| Engine | Option | Wraps | Entries at default |
-|---|---|---|---|
-| gyrfalcon | `GYRFALCON_BUILD_TESTS` | colour runner, kin-emu, bench, the four per-property gates, `library-purity`, `ops-stream` | 7 |
-| noctilio | `NOCTILIO_BUILD_TESTS` | `tests/`, `spectro_bench`, the link-all gate (host-only; §5) | 34 |
-| nautilus | `NAUTILUS_BUILD_TESTS` | `tests/` | 20 |
-| pica | `PICA_BUILD_TESTS` | the four `pica-test-*` binaries, `library-purity`, `pack-determinism`, `pack-layout` | 7 |
-| weaver | `WEAVER_BUILD_TESTS` | the four `weaver-test-*` binaries, `library-purity` | 5 |
-| morpho | `MORPHO_BUILD_TESTS` | `tests/` (2 entries; the other 7 are gyrfalcon's, §4) | 9 |
-| arachnid | `ARACHNID_BUILD_TESTS` | `arachnid-log-tests`, `arachnid-disabled-tests`, `library-purity` | 3 |
-| sepia | `SEPIA_BUILD_TESTS` | `sepia-runtime-tests` (8 property gates), `library-purity` | 9 |
+| Engine | Option | Wraps | `ctest -N` entries at default | preset |
+|---|---|---|---|---|
+| gyrfalcon | `GYRFALCON_BUILD_TESTS` | colour runner, kin-emu, bench, the per-property gates, `library-purity`, `ops-stream` | 24 | `host-debug` |
+| noctilio | `NOCTILIO_BUILD_TESTS` | `tests/`, `spectro_bench`, the link-all gate (host-only; §5) | 38 | `host-tests` |
+| nautilus | `NAUTILUS_BUILD_TESTS` | `tests/` | 19 | `host-debug` |
+| pica | `PICA_BUILD_TESTS` | the four `pica-test-*` binaries, `library-purity`, `pack-layout` (includes the packer selftest), the Python gates | 9 | `host-debug` |
+| weaver | `WEAVER_BUILD_TESTS` | the four `weaver-test-*` binaries, `library-purity` | 5 | `host-debug` |
+| morpho | `MORPHO_BUILD_TESTS` | `tests/` (2 entries; the rest are gyrfalcon's, §4) | 26 | `host-debug` |
+| arachnid | `ARACHNID_BUILD_TESTS` | `arachnid-log-tests`, `arachnid-disabled-tests`, `library-purity` | 3 | `host-debug` |
+| sepia | `SEPIA_BUILD_TESTS` | `sepia-runtime-tests`, `library-purity` | 10 | `host-debug` |
+| catalog | — (required, no option) | one Python `unittest discover` gate | 1 | `host-debug` |
 
-Counts are `ctest --preset host-debug` on macOS arm64, 2026-11-02.
-Arachnid's 3 entries were measured with `ctest --preset host-debug` on macOS
-arm64, 2026-12-04; the other counts above were not re-measured here. Sepia's 9
-entries were measured on macOS arm64, 2026-12-04.
+**This is the one measured gate-count table.** Counts are `ctest -N` on macOS
+arm64, every option at its default: `c3b1456` (2026-12-07 audit) for every
+engine except pica, re-measured at `1bedb5d` after the cleanup below;
+`docs/CI.md` §1 points here instead of keeping a second copy. kdp is
+deliberately absent:
+its lane was active during the audit, so measure it in its own tree rather than
+quoting a number from a moving target.
+
+pica's 9 is that re-measurement: `ctest --preset host-debug -N` in `pica`
+lists nine rows. The packer's `picapack.py --selftest` has exactly one runner,
+`tests/test_pack.py::PackTest.setUpClass`, registered with CTest by the
+`pack-layout` row; `PackTest.test_selftest_names_every_refusal` asserts the
+names of every refusal. There is no `pack-determinism` row: a second row would
+run the same selftest subprocess twice, not cover it twice. Direct
+`python3 -m unittest test_pack` runs that same single selftest.
 
 What the option wraps, exactly:
 
 * every `add_executable` whose purpose is testing, benchmarking or previewing a
   frame (`*-tests`, `*-test-*`, `kin-emu`, `*-bench`);
 * every `add_test` row, including the script-driven ones with no target
-  (`library-purity` via `cmake -P`, `pack-determinism` and `pack-layout` via
-  `python3`);
+  (`library-purity` via `cmake -P`, `pack-layout` via `python3`, which itself
+  runs the packer selftest in `test_pack.py`);
 * `enable_testing()` itself, so an option-OFF build tree contains no
   `CTestTestfile.cmake` at all and `ctest` reports *No tests were found* rather
   than a list of entries it cannot build;
@@ -104,20 +116,20 @@ pkg-config/CMake config are identical with the option on or off.
 ## 4. One engine can host another's suite
 
 morpho builds gyrfalcon from the sibling checkout by default
-(`MORPHO_GYRFALCON_DIR`, `morpho/CMakeLists.txt`), so gyrfalcon's seven entries
+(`MORPHO_GYRFALCON_DIR`, `morpho/CMakeLists.txt`), so gyrfalcon's 24 entries
 land in morpho's `ctest` run. That is deliberate — the vendored dependency
 proves itself first — but it means morpho's count is not morpho's alone:
 
-| morpho configure | `ctest -N` at the morpho root | gyrfalcon's 7 entries and executables |
+| morpho configure | `ctest -N` at the morpho root | gyrfalcon's 24 entries and executables |
 |---|---|---|
-| default | 9 | built and registered |
+| default | 26 | built and registered |
 | `-DGYRFALCON_BUILD_TESTS=OFF` | 2 | not built, not registered |
 | `-DMORPHO_BUILD_TESTS=OFF` | 0 | **still built and registered**, but only under `build/<preset>/gyrfalcon/` |
 | both OFF | 0 | not built, not registered |
 
 The third row is the trap. With morpho's own option off, morpho never calls
 `enable_testing()`, so the root of the build tree gets no `CTestTestfile.cmake`
-and a root `ctest` reports *No tests were found* — while gyrfalcon's seven
+and a root `ctest` reports *No tests were found* — while gyrfalcon's 24
 executables were still compiled into `ALL` and their entries still sit in
 `build/<preset>/gyrfalcon/CTestTestfile.cmake`. A cross configure therefore
 needs **both** flags; the root count alone does not tell you the suite is gone.
@@ -149,7 +161,7 @@ states the suite.
 
 ## 6. Proving it
 
-### The repository root runs all nine
+### The repository root runs all ten
 
 There is one more entry point, and it is the one a reviewer runs: the root
 `CMakeLists.txt` + `CMakePresets.json` execute the per-engine triple inside each
@@ -157,8 +169,12 @@ engine's own source directory.
 
 ```bash
 cd kin-engines
-cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-tests
+cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset host-debug
 ```
+
+(`host-tests` is the same test preset under its older name.) The nested `ctest`
+passes `--no-tests=error`, so an engine whose suite is OFF fails the root gate
+instead of reporting zero tests and greening it.
 
 `ctest` prints one entry per engine, named after it. It is a gate runner, not a
 superbuild: nothing is `add_subdirectory`-ed, so no engine's `CMAKE_SOURCE_DIR`
@@ -188,4 +204,5 @@ configure, build, `ctest` the whole preset, and compare the entry count against
 the previous number. For the four engines that gained an option here
 (gyrfalcon, pica, weaver and kestrel, since retired) the count did not move:
 7, 7, 5 and 3, the same numbers as before the change; nautilus (20) and morpho (9) were untouched
-because they already had theirs.
+because they already had theirs. Those are historical 2026-11-02 counts; §1 is
+the current measured authority.

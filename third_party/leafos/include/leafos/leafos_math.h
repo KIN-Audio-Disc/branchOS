@@ -48,6 +48,21 @@
  * over an inverted range gets a deterministic, documented value. */
 int32_t lk_clamp(int32_t v, int32_t lo, int32_t hi);
 
+/* The 64-bit clamp: [lo, hi], both ends INCLUDED, and the same DEGENERATE
+ * RANGE answer as lk_clamp (lo > hi is empty and returns `lo`). A SYMMETRIC
+ * clamp is just this with lo = -hi: it is a range, not a saturation verb, so
+ * the caller keeps its own limit and sign convention. */
+int64_t lk_clamp_i64(int64_t v, int64_t lo, int64_t hi);
+
+/* Saturating narrowings: an out-of-range value lands on the FIELD's own
+ * endpoint (never wraps), and an in-range value passes through unchanged.
+ * These are the ABI-seam rule for a wide caller value stored in a narrow
+ * wire/panel field: (int16_t)70000 == 4464 would silently become a different
+ * value, while saturation keeps the magnitude's sign and limit. */
+int16_t lk_sat_i16(int64_t v);  /* [INT16_MIN, INT16_MAX] */
+uint16_t lk_sat_u16(int64_t v); /* [0, UINT16_MAX] */
+uint8_t lk_sat_u8(int64_t v);   /* [0, 255], the colour/byte field */
+
 /* Q16.16 multiply, rounded half toward +infinity. The one rounding rule: it was
  * hand-written in six other places before this existed. */
 int32_t lk_q16_mul(int32_t a, int32_t b);

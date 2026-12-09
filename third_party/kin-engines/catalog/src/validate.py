@@ -15,12 +15,6 @@ import json
 import re
 import sys
 
-SUPPORTED_KEYWORDS = frozenset({
-    "$schema", "$id", "title", "description", "type", "required", "properties",
-    "additionalProperties", "enum", "const", "pattern", "minimum", "maximum",
-    "minLength", "maxLength", "items", "minItems", "maxItems", "uniqueItems",
-})
-
 _ASCII_FOLD = "^[ -~]+$"
 _JSON_TYPES = frozenset({"null", "boolean", "object", "array", "number", "integer", "string"})
 _IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")
@@ -35,6 +29,15 @@ class UnsupportedKeywordError(Exception):
         self.detail = detail or "keyword is outside the supported JSON Schema subset"
         super().__init__(f"UNSUPPORTED_KEYWORD {path}: {keyword} — {self.detail}")
 
+
+# One keyword -> rule table. `_scan_schema` refuses a keyword with no row,
+# `_validate_schema` dispatches the instance check through the SAME row, and
+# the `$schema` row selects the domain check below. Adding a keyword to the
+# language therefore requires a validator or the module refuses to import;
+# it cannot be accepted by the scanner and silently dropped by a validator.
+_KEYWORD_RULES: dict[str, tuple[object, object]] = {}
+SUPPORTED_KEYWORDS = frozenset(_KEYWORD_RULES)
+_KEYWORD_ORDER: tuple[str, ...] = ()
 
 def _child(path: str, key: str | int) -> str:
     if isinstance(key, int):
@@ -81,6 +84,62 @@ def _matches_type(value: object, name: str) -> bool:
     return name == "number" and actual == "integer"
 
 
+def _scan_noop(key: str, value: object, path: str) -> None:
+    """Keywords with no schema-form restriction beyond being known."""
+
+
+def _scan_additional_properties(key: str, value: object, path: str) -> None:
+    if isinstance(value, dict):
+        raise UnsupportedKeywordError(
+            key, path, "schema-valued additionalProperties is not supported")
+
+
+def _scan_type(key: str, value: object, path: str) -> None:
+    names = [value] if isinstance(value, str) else value
+    if isinstance(names, list):
+        for name in names:
+            if name not in _JSON_TYPES:
+                raise UnsupportedKeywordError(key, path, f"type '{name}' is not supported")
+
+
+def _scan_properties(key: str, value: object, path: str) -> None:
+    if isinstance(value, dict):
+        for name, subschema in value.items():
+            # Report the schema's own JSON path, not the instance path.
+            _scan_schema(subschema, _child(path, name))
+
+
+def _scan_items(key: str, value: object, path: str) -> None:
+    if isinstance(value, list):
+        raise UnsupportedKeywordError(
+            key, path, "tuple-form items is not supported")
+    _scan_schema(value, path)
+
+
+_KEYWORD_RULES.update({
+    "$schema": (_scan_noop, None),
+    "$id": (_scan_noop, None),
+    "title": (_scan_noop, None),
+    "description": (_scan_noop, None),
+    "type": (_scan_type, None),
+    "required": (_scan_noop, None),
+    "properties": (_scan_properties, None),
+    "additionalProperties": (_scan_additional_properties, None),
+    "enum": (_scan_noop, None),
+    "const": (_scan_noop, None),
+    "pattern": (_scan_noop, None),
+    "minimum": (_scan_noop, None),
+    "maximum": (_scan_noop, None),
+    "minLength": (_scan_noop, None),
+    "maxLength": (_scan_noop, None),
+    "items": (_scan_items, None),
+    "minItems": (_scan_noop, None),
+    "maxItems": (_scan_noop, None),
+    "uniqueItems": (_scan_noop, None),
+})
+SUPPORTED_KEYWORDS = frozenset(_KEYWORD_RULES)
+
+
 def _scan_schema(schema: object, path: str) -> None:
     """Walk every subschema before validation; refuse anything unsupported."""
     if isinstance(schema, list):
@@ -91,108 +150,171 @@ def _scan_schema(schema: object, path: str) -> None:
         return
 
     for key, value in schema.items():
-        if key not in SUPPORTED_KEYWORDS:
+        rule = _KEYWORD_RULES.get(key)
+        if rule is None:
             raise UnsupportedKeywordError(key, _child(path, key))
-        if key == "additionalProperties" and isinstance(value, dict):
-            raise UnsupportedKeywordError(
-                key, _child(path, key), "schema-valued additionalProperties is not supported")
-        if key == "type":
-            names = [value] if isinstance(value, str) else value
-            if isinstance(names, list):
-                for name in names:
-                    if name not in _JSON_TYPES:
-                        raise UnsupportedKeywordError(key, _child(path, key), f"type '{name}' is not supported")
-
-    properties = schema.get("properties")
-    if isinstance(properties, dict):
-        for name, subschema in properties.items():
-            # Report the schema's own JSON path, not the instance path.
-            _scan_schema(subschema, _child(_child(path, "properties"), name))
-
-    if "items" in schema:
-        items = schema["items"]
-        if isinstance(items, list):
-            raise UnsupportedKeywordError(
-                "items", _child(path, "items"), "tuple-form items is not supported")
-        _scan_schema(items, _child(path, "items"))
+        rule[0](key, value, _child(path, key))
 
 
 def _fold_code(schema: dict, default: str) -> str:
     return "BAD_FOLD" if schema.get("pattern") == _ASCII_FOLD else default
 
 
-def _validate_schema(schema: object, instance: object, path: str, out: list[str]) -> None:
-    if not isinstance(schema, dict):
-        return
+def _v_noop(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    return True
 
+
+def _v_type(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     declared_type = schema.get("type")
     if declared_type is not None:
         names = [declared_type] if isinstance(declared_type, str) else list(declared_type)
         if not any(_matches_type(instance, name) for name in names):
             out.append(
                 f"TYPE {path}: expected {'|'.join(names)}, got {_json_type(instance)}")
-            return
+            return False
+    return True
 
+
+def _v_required(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     if "required" in schema and isinstance(instance, dict):
         for key in schema["required"]:
             if key not in instance:
                 code = "MISSING_SCHEMA" if path == "$" and key == "schema" else "REQUIRED"
                 out.append(f"{code} {path}: missing required property '{key}'")
+    return True
 
+
+def _v_properties(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     properties = schema.get("properties")
     if isinstance(properties, dict) and isinstance(instance, dict):
         for key, subschema in properties.items():
             if key in instance:
                 _validate_schema(subschema, instance[key], _child(path, key), out)
+    return True
 
+
+def _v_additional_properties(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     if schema.get("additionalProperties") is False and isinstance(instance, dict):
-        declared = properties if isinstance(properties, dict) else {}
+        declared = schema.get("properties")
+        declared = declared if isinstance(declared, dict) else {}
         for key in instance:
             if key not in declared:
                 out.append(
                     f"ADDITIONAL_PROPERTY {_child(path, key)}: property '{key}' is not declared")
+    return True
 
+
+def _v_const(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     if "const" in schema and instance != schema["const"]:
         out.append(f"CONST {path}: expected {_fmt(schema['const'])}, got {_fmt(instance)}")
+    return True
 
+
+def _v_enum(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     if "enum" in schema and not any(instance == option for option in schema["enum"]):
         out.append(f"ENUM {path}: {_fmt(instance)} is not in {_fmt(schema['enum'])}")
+    return True
 
+
+def _v_pattern(schema: dict, instance: object, path: str, out: list[str]) -> bool:
     if "pattern" in schema and isinstance(instance, str):
         if re.search(schema["pattern"], instance) is None:
             code = _fold_code(schema, "PATTERN")
             out.append(f"{code} {path}: {_fmt(instance)} does not match {_fmt(schema['pattern'])}")
+    return True
 
-    if _is_number(instance):
-        if "minimum" in schema and instance < schema["minimum"]:
-            out.append(f"MINIMUM {path}: {_fmt(instance)} is below {_fmt(schema['minimum'])}")
-        if "maximum" in schema and instance > schema["maximum"]:
-            out.append(f"MAXIMUM {path}: {_fmt(instance)} is above {_fmt(schema['maximum'])}")
 
-    if isinstance(instance, str):
-        if "minLength" in schema and len(instance) < schema["minLength"]:
-            out.append(
-                f"{_fold_code(schema, 'MIN_LENGTH')} {path}: length {len(instance)} is below "
-                f"{schema['minLength']}")
-        if "maxLength" in schema and len(instance) > schema["maxLength"]:
-            out.append(f"MAX_LENGTH {path}: length {len(instance)} is above {schema['maxLength']}")
+def _v_minimum(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if _is_number(instance) and "minimum" in schema and instance < schema["minimum"]:
+        out.append(f"MINIMUM {path}: {_fmt(instance)} is below {_fmt(schema['minimum'])}")
+    return True
 
-    if isinstance(instance, list):
-        if "minItems" in schema and len(instance) < schema["minItems"]:
-            out.append(f"MIN_ITEMS {path}: {len(instance)} items is below {schema['minItems']}")
-        if "maxItems" in schema and len(instance) > schema["maxItems"]:
-            out.append(f"MAX_ITEMS {path}: {len(instance)} items is above {schema['maxItems']}")
-        if "items" in schema:
-            for index, item in enumerate(instance):
-                _validate_schema(schema["items"], item, _child(path, index), out)
-        if schema.get("uniqueItems") is True:
-            seen: list[str] = []
-            for index, item in enumerate(instance):
-                encoded = _fmt(item)
-                if encoded in seen:
-                    out.append(f"UNIQUE_ITEMS {_child(path, index)}: duplicate item {encoded}")
-                else:
-                    seen.append(encoded)
+
+def _v_maximum(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if _is_number(instance) and "maximum" in schema and instance > schema["maximum"]:
+        out.append(f"MAXIMUM {path}: {_fmt(instance)} is above {_fmt(schema['maximum'])}")
+    return True
+
+
+def _v_min_length(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if isinstance(instance, str) and "minLength" in schema and len(instance) < schema["minLength"]:
+        out.append(
+            f"{_fold_code(schema, 'MIN_LENGTH')} {path}: length {len(instance)} is below "
+            f"{schema['minLength']}")
+    return True
+
+
+def _v_max_length(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if isinstance(instance, str) and "maxLength" in schema and len(instance) > schema["maxLength"]:
+        out.append(f"MAX_LENGTH {path}: length {len(instance)} is above {schema['maxLength']}")
+    return True
+
+
+def _v_min_items(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if isinstance(instance, list) and "minItems" in schema and len(instance) < schema["minItems"]:
+        out.append(f"MIN_ITEMS {path}: {len(instance)} items is below {schema['minItems']}")
+    return True
+
+
+def _v_max_items(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if isinstance(instance, list) and "maxItems" in schema and len(instance) > schema["maxItems"]:
+        out.append(f"MAX_ITEMS {path}: {len(instance)} items is above {schema['maxItems']}")
+    return True
+
+
+def _v_items(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if isinstance(instance, list) and "items" in schema:
+        for index, item in enumerate(instance):
+            _validate_schema(schema["items"], item, _child(path, index), out)
+    return True
+
+
+def _v_unique_items(schema: dict, instance: object, path: str, out: list[str]) -> bool:
+    if isinstance(instance, list) and schema.get("uniqueItems") is True:
+        seen: list[str] = []
+        for index, item in enumerate(instance):
+            encoded = _fmt(item)
+            if encoded in seen:
+                out.append(f"UNIQUE_ITEMS {_child(path, index)}: duplicate item {encoded}")
+            else:
+                seen.append(encoded)
+    return True
+
+
+# The dispatch order is the refusal order the golden contract pins; the table
+# above is the completeness authority, and every entry must have a validator.
+_KEYWORD_ORDER = (
+    "type", "required", "properties", "additionalProperties", "const", "enum",
+    "pattern", "minimum", "maximum", "minLength", "maxLength", "minItems",
+    "maxItems", "items", "uniqueItems",
+)
+_KEYWORD_VALIDATORS = {
+    "$schema": _v_noop, "$id": _v_noop, "title": _v_noop,
+    "description": _v_noop, "type": _v_type, "required": _v_required,
+    "properties": _v_properties,
+    "additionalProperties": _v_additional_properties, "const": _v_const,
+    "enum": _v_enum, "pattern": _v_pattern, "minimum": _v_minimum,
+    "maximum": _v_maximum, "minLength": _v_min_length,
+    "maxLength": _v_max_length, "minItems": _v_min_items,
+    "maxItems": _v_max_items, "items": _v_items,
+    "uniqueItems": _v_unique_items,
+}
+_KEYWORD_RULES = {
+    keyword: (_KEYWORD_RULES[keyword][0], _KEYWORD_VALIDATORS[keyword])
+    for keyword in _KEYWORD_RULES
+}
+if set(_KEYWORD_RULES) != SUPPORTED_KEYWORDS or \
+        set(_KEYWORD_VALIDATORS) != SUPPORTED_KEYWORDS or \
+        any(keyword not in _KEYWORD_VALIDATORS for keyword in _KEYWORD_ORDER):
+    raise RuntimeError("a supported keyword has no scan or instance validator")
+
+
+def _validate_schema(schema: object, instance: object, path: str, out: list[str]) -> None:
+    if not isinstance(schema, dict):
+        return
+    for keyword in _KEYWORD_ORDER:
+        if keyword in schema and not _KEYWORD_VALIDATORS[keyword](schema, instance, path, out):
+            return
 
 
 def _check_release_song(doc: dict) -> list[str]:
@@ -394,6 +516,20 @@ def _check_work_rights(doc: dict, reference: object = None) -> list[str]:
     return out
 
 
+# The `$schema` keyword's VALUE selects the domain validator. `_check_release_song`
+# is one row here rather than a special case in `validate`, so a new document
+# kind joins the same dispatch discipline as a new schema keyword.
+def _check_release_song_with_reference(doc: dict, reference: object = None) -> list[str]:
+    return _check_release_song(doc)
+
+
+_DOCUMENT_CHECKS = {
+    "kin-release-song/1": _check_release_song_with_reference,
+    "kin-playlist/1": _check_playlist,
+    "kin-work-rights/1": _check_work_rights,
+}
+
+
 def validate(schema: object, instance: object, reference: object = None) -> list[str]:
     """Return every named refusal; an empty list means the document is canonical.
 
@@ -405,12 +541,9 @@ def validate(schema: object, instance: object, reference: object = None) -> list
     _validate_schema(schema, instance, "$", refusals)
     if refusals or not isinstance(instance, dict):
         return refusals
-    name = instance.get("schema")
-    if name == "kin-playlist/1":
-        return _check_playlist(instance, reference)
-    if name == "kin-work-rights/1":
-        return _check_work_rights(instance, reference)
-    return _check_release_song(instance)
+    check = _DOCUMENT_CHECKS.get(instance.get("schema"),
+                                 _check_release_song_with_reference)
+    return check(instance, reference)
 
 
 def main(argv: list[str]) -> int:

@@ -8,6 +8,7 @@
 #include "nt_polar_i.h"
 #include "nt_ring.h"
 #include "nt_scroll.h"
+#include "nt_spring.h"
 #include "nt_wheel.h"
 
 #define NAUTILUS_VERSION_MAJOR 0

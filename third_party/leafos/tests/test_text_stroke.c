@@ -27,6 +27,7 @@
 /* The generated table compiles against leafOS's canonical metric mirror. */
 #define SEPIA_METRICS_IMPLEMENT 1
 #include "../fonts/ppneuemontreal-book/sepia_metrics.h"
+#include "harness.h"
 
 /* The one v6 style door is defined in src/wasm_bridge.c; the published
  * header set does not restate its 18 scalars, so the test declares the same
@@ -56,16 +57,7 @@ static uint8_t g_atlas[ATLAS_MAX * ATLAS_MAX * 3];
 static uint8_t g_row[LK_TEXT_ROW_BYTES];
 static uint8_t g_band[LK_COLOR_W * LK_COLOR_H];
 static uint8_t g_fill[LK_COLOR_W * LK_COLOR_H];
-static int g_failures;
 
-#define CHECK(cond, what)                                                      \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      if (g_failures < FAIL_MAX)                                              \
-        printf("FAIL %s (%s:%d)\n", (what), __FILE__, __LINE__);              \
-      g_failures++;                                                           \
-    }                                                                         \
-  } while (0)
 
 static uint64_t fnv1a(const uint8_t *p, size_t n) {
   uint64_t h = 14695981039346656037ull;
@@ -121,7 +113,7 @@ static int load_atlas(void) {
   f = fopen(path, "rb");
   if (f == 0) {
     printf("FAIL committed atlas.rgb missing at %s\n", path);
-    g_failures++;
+    lk_test_failures++;
     return 0;
   }
   n = (int)fread(g_atlas, 1u, sizeof(g_atlas), f);
@@ -438,13 +430,14 @@ static void gate_text_n_bound(void) {
 
 int main(void) {
   int ok = load_atlas();
+  lk_test_print_limit = FAIL_MAX;
   if (ok) {
     gate_band();
     gate_wire_ink();
     gate_text_n_bound();
   }
-  if (g_failures != 0) {
-    printf("text-stroke-band: FAIL (%d)\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("text-stroke-band: FAIL (%d)\n", lk_test_failures);
     return 1;
   }
   printf("text-stroke-band: PASS\n");

@@ -827,6 +827,64 @@ int32_t lk_wasm_state_read(int32_t ptr, int32_t cap) {
     return copy_to_guest(guest, ptr, cap, buf, len);
 }
 
+/* One lane's byte count, or 0 when the bytes at `at` are not a complete
+ * (opcode, length, record) lane. The core emits these headers itself, so the
+ * host walks them instead of decoding any field. */
+static int32_t lane_len(const uint8_t *buf, int32_t total, int32_t at, uint8_t op) {
+    int32_t len;
+
+    if (buf == NULL || at < 0 || at + 2 > total || buf[at] != op) {
+        return 0;
+    }
+    len = (int32_t)buf[at + 1];
+    return (at + 2 + len <= total) ? 2 + len : 0;
+}
+
+/* The lane-selective copy door added at leafos bbcde32. Only the two shapes a
+ * generated reader can walk are accepted: CORE|HOST from offset zero, or the
+ * MOTION lane alone at the tail. Zero, unknown bits and a skipped host lane
+ * are REFUSED (-1), never handed back as a buffer no reader can parse. */
+int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask) {
+    creative_guest_t *guest = g_active;
+    const uint8_t *buf;
+    int32_t region = 0;
+    int32_t total;
+    int32_t core_len;
+    int32_t host_len;
+    int32_t at = 0;
+    int32_t need;
+    const int32_t pair = LK_WASM_STATE_LANE_CORE | LK_WASM_STATE_LANE_HOST;
+
+    if (lane_mask != pair && lane_mask != LK_WASM_STATE_LANE_MOTION) {
+        return -1;
+    }
+    if (guest == NULL || guest->core == NULL) {
+        return 0;
+    }
+    total = lk_wasm_state_len();
+    if (total <= 0) {
+        return 0;
+    }
+    buf = lk_wasm_data(LK_WASM_DATA_STATE, &region);
+    if (buf == NULL || total > region) {
+        return -(total + 1);
+    }
+    core_len = lk_wasm_state_core_len();
+    host_len = lane_len(buf, total, core_len, (uint8_t)LK_STATE_HOST_LANE);
+    if (core_len <= 0 || host_len <= 0 || core_len + host_len > total) {
+        return 0;
+    }
+    need = core_len + host_len;
+    if (lane_mask == LK_WASM_STATE_LANE_MOTION) {
+        at = need;
+        need = lane_len(buf, total, at, (uint8_t)LK_STATE_MOTION_LANE);
+    }
+    if (need <= 0 || at + need > total) {
+        return 0;
+    }
+    return copy_to_guest(guest, (int32_t)ptr, cap, buf + at, need);
+}
+
 int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap) {
     creative_guest_t *guest = g_active;
     const uint8_t *segment;

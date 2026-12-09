@@ -33,9 +33,8 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, 
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const wasmPath = join(root, 'dist', 'leafos-core.wasm');
 const pinPath = join(root, 'dist', 'leafos-core.pin.json');
 const WASM_REL = 'dist/leafos-core.wasm';

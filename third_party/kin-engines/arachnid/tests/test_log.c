@@ -183,6 +183,67 @@ int main(void) {
   CHECK(rec.seq == 2u, "interleave: later claim follows");
   check_payload(&rec, 0x1111u, 3u, 0x31u, 11u, 12u);
 
+  /* Regression: a producer claimed seq 1 and was preempted before commit.
+   * 64 later logs (seq 2..65) reuse its slot on the ring lap. The old code
+   * let its late commit overwrite seq 65 with a stale body, wedging the
+   * drain at 64. Reservation + CAS commit must refuse that stale body.
+   */
+  arachnid_ring_init(&ring);
+  claimed_a = arachnid_ring_claim(&ring, &seq_a);
+  CHECK(seq_a == 1u, "wrap-preempt: the held claim is sequence 1");
+  claimed_a->seq = seq_a;
+  claimed_a->module = 0xAAAAu;
+  claimed_a->level = 9u;
+  claimed_a->code = 0xA5u; /* deliberately stale: must never be drained */
+  claimed_a->arg0 = 0xDEADBEEFu;
+  claimed_a->arg1 = 0xFEEDFACEu;
+  for (i = 0u; i < ARACHNID_LOG_CAPACITY; i++) {
+    ARACHNID_LOG(&ring, 0x1234u, 5u, (uint8_t)i, 0x5000u + i, 0x6000u + i);
+  }
+  arachnid_ring_commit(&ring, seq_a); /* after the slot was reused */
+  CHECK(atomic_load_explicit(&ring.next_seq, memory_order_relaxed) ==
+            ARACHNID_LOG_CAPACITY + 2u,
+        "wrap-preempt: no sequence was lost by the held claim");
+  CHECK(arachnid_ring_drain(&ring, &rec) == 1,
+        "wrap-preempt: the newest record survives the stale commit");
+  CHECK(rec.seq == ARACHNID_LOG_CAPACITY + 1u,
+        "wrap-preempt: the reused slot still publishes its own sequence");
+  CHECK(rec.code == (uint8_t)(ARACHNID_LOG_CAPACITY - 1u),
+        "wrap-preempt: no stale body from the preempted producer");
+  check_payload(&rec, 0x1234u, 5u, (uint8_t)(ARACHNID_LOG_CAPACITY - 1u),
+                0x5000u + ARACHNID_LOG_CAPACITY - 1u,
+                0x6000u + ARACHNID_LOG_CAPACITY - 1u);
+  CHECK(arachnid_ring_drops(&ring) == ARACHNID_LOG_CAPACITY,
+        "wrap-preempt: skipped sequences are counted exactly");
+  CHECK(arachnid_ring_drain(&ring, &rec) == 0,
+        "wrap-preempt: the drain converges at the newest sequence");
+
+  /* The other wrap: next_seq crosses 0xFFFFFFFF, sequence 0 is skipped by
+   * producers and by the consumer, and drain order stays modular. */
+  arachnid_ring_init(&ring);
+  atomic_store_explicit(&ring.next_seq, 0xFFFFFFFFu, memory_order_relaxed);
+  ring.drain_seq = 0xFFFFFFFEu;
+  claimed_a = arachnid_ring_claim(&ring, &seq_a);
+  claimed_b = arachnid_ring_claim(&ring, &seq_b);
+  CHECK(seq_a == 0xFFFFFFFFu && seq_b == 1u,
+        "u32-wrap: claim skips sequence 0 after the rollover");
+  claimed_a->seq = seq_a;
+  claimed_a->code = 0xEEu;
+  arachnid_ring_commit(&ring, seq_a);
+  claimed_b->seq = seq_b;
+  claimed_b->code = 0x11u;
+  arachnid_ring_commit(&ring, seq_b);
+  CHECK(arachnid_ring_drain(&ring, &rec) == 1 && rec.seq == 0xFFFFFFFFu &&
+            rec.code == 0xEEu,
+        "u32-wrap: the last sequence before rollover drains");
+  CHECK(arachnid_ring_drain(&ring, &rec) == 1 && rec.seq == 1u &&
+            rec.code == 0x11u,
+        "u32-wrap: the first sequence after rollover drains next");
+  CHECK(arachnid_ring_drops(&ring) == 0u,
+        "u32-wrap: rolling over adds no drops");
+  CHECK(arachnid_ring_drain(&ring, &rec) == 0,
+        "u32-wrap: the drain stops after the rollover pair");
+
   /* One source of truth: header numbers, header string and CMake project. */
   CHECK(strcmp(ARACHNID_VERSION_STRING, ARACHNID_TEST_PROJECT_VERSION) == 0,
         "version: header string equals the CMake project version");

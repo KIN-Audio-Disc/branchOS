@@ -23,11 +23,28 @@ lk_tick():  input drain → sim → draw → present
 
 - **input drain** — at most `LK_EV_MAX` events per tick, in order; overflow sets
   a sticky flag rather than dropping silently (I5).
-- **sim** — screens, layer channels, transitions, tokens, motion. Integer Q16
-  only.
+- **sim** — screens, layer channels, transitions, tokens, then the one tick
+  of the core-owned two-slot motion registry (curve tweens or analytical
+  springs from the pinned nautilus). Integer Q16 only. The registry runs after
+  input/events have retargeted a slot and before the state emit reports it;
+  it never paints a pixel, so the frame stays a pure function of state.
+  Its storage is an 8-aligned arena-tail region past the state channel, never
+  a field of `lk_core` (`sizeof(lk_core)` and the 60 Hz tick are unchanged).
 - **draw** — layer providers paint through primitive ops. A layer may call a
   `morpho` effect, which expands to ops. Layers paint in fixed order; registration
   order decides only *within* an order slot.
+- **state emit** — between sim and draw the core rebuilds three TLV lanes in
+  one arena-carved channel, in order `state_core` (0xCD), `state_host` (0xCB),
+  `motion_state` (0xCF). The shell appends its record between the core lane
+  and the motion lane, preserving the motion bytes; `lk_state_len` sums the
+  lanes that are present. An old reader walks the first two lanes exactly.
+  An accepted transport jump rebuilds the motion lane through the generated
+  record writers: every record carries id 48 (generation) and id 49
+  (`motion_cursor_reset_target_q16`) together on the command's own frame.
+  Later emits keep that pair, so a held generation survives hidden pages
+  without patching the generic `motion_value_q16`. An in-range seek whose
+  measured position does not move publishes neither field. Slot 0 is left
+  idle at the target: no curve ticks after the jump.
 - **present** — handed to the port. The compositor applies the round mask and
   the dither, and the port flushes **only the dirty lines** (MiP spends power on
   change, so dirty lines are the real currency).
@@ -45,7 +62,15 @@ This is where the defect class lives that a per-primitive clamp only patches.
 | Guest instructions per tick | per-tick instruction budget | guest is disabled for the session; the previous instance stays active |
 | Ops per frame | op budget | draw is truncated at the budget, flag set |
 | Every queue and buffer | compile-time constant | sticky flag, never a silent drop |
+| Motion registry | `LK_MOTION_SLOTS` (2) | retarget replaces the slot; no growth |
+| State channel | `LK_STATE_ARENA_BYTES` (384 B) | append refuses with `LK_STATE_FULL` rather than truncating |
 | Arena | one allocation at init | init fails cleanly; nothing allocates afterwards (I2) |
+
+The arena tail is carved in fixed order: core struct, work, frame, medallion
+snapshot, pack state, user image, sketch producer, state channel, motion
+registry. Each region is addressed from the one `lk_init` carve and its budget
+is static-asserted against `LK_CORE_ARENA_BYTES`; adding a region costs no
+`lk_core` field.
 
 The guest budget is enforced with the runtime's instruction-count limit, which is
 a **logical** quantity — so it does not break determinism or replay the way a

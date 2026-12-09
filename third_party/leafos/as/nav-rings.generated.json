@@ -2,11 +2,12 @@
   "meta": {
     "generated_by": "leafos/tools/sync-page-rings.mjs",
     "source": "leafos/as/pages/<module>.ts RING declarations",
-    "note": "GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; gen-nav-registry.mjs derives the C and AS views from the same declarations."
+    "note": "GENERATED from page-owned declarations — do not edit by hand. The page files own angles, targets, per-gesture @action bindings and list row centres/radii; gen-nav-registry.mjs derives the C and AS views from the same declarations."
   },
   "screens": [
     {
       "name": "home",
+      "rows": [],
       "sectors": [
         {
           "id": "back",
@@ -92,6 +93,7 @@
     },
     {
       "name": "browse",
+      "rows": [],
       "sectors": [
         {
           "id": "back",
@@ -175,6 +177,7 @@
     },
     {
       "name": "play",
+      "rows": [],
       "sectors": [
         {
           "id": "back",
@@ -190,9 +193,9 @@
           }
         },
         {
-          "id": "browse",
+          "id": "next",
           "angle": 10923,
-          "target": "browse",
+          "target": "@next",
           "gestures": [
             "tap"
           ],
@@ -203,22 +206,22 @@
           }
         },
         {
-          "id": "play",
+          "id": "ff",
           "angle": 21845,
-          "target": "play",
+          "target": "@ff",
           "gestures": [
             "tap"
           ],
           "on": {
-            "tap": "togglePlay",
+            "tap": "",
             "hold": "",
             "motion": ""
           }
         },
         {
-          "id": "playlist",
+          "id": "select",
           "angle": 32768,
-          "target": "playlist",
+          "target": "@select",
           "gestures": [
             "tap"
           ],
@@ -229,9 +232,9 @@
           }
         },
         {
-          "id": "history",
+          "id": "rewind",
           "angle": 43691,
-          "target": "history",
+          "target": "@rewind",
           "gestures": [
             "tap"
           ],
@@ -242,9 +245,9 @@
           }
         },
         {
-          "id": "settings",
+          "id": "prev",
           "angle": 54613,
-          "target": "settings",
+          "target": "@prev",
           "gestures": [
             "tap"
           ],
@@ -258,6 +261,38 @@
     },
     {
       "name": "playlist",
+      "rows": [
+        {
+          "id": "row0",
+          "cy": 48,
+          "r": 6
+        },
+        {
+          "id": "row1",
+          "cy": 64,
+          "r": 6
+        },
+        {
+          "id": "row2",
+          "cy": 80,
+          "r": 6
+        },
+        {
+          "id": "row3",
+          "cy": 96,
+          "r": 6
+        },
+        {
+          "id": "row4",
+          "cy": 112,
+          "r": 6
+        },
+        {
+          "id": "row5",
+          "cy": 128,
+          "r": 6
+        }
+      ],
       "sectors": [
         {
           "id": "back",
@@ -341,6 +376,38 @@
     },
     {
       "name": "history",
+      "rows": [
+        {
+          "id": "row0",
+          "cy": 56,
+          "r": 8
+        },
+        {
+          "id": "row1",
+          "cy": 86,
+          "r": 8
+        },
+        {
+          "id": "row2",
+          "cy": 116,
+          "r": 8
+        },
+        {
+          "id": "row3",
+          "cy": 146,
+          "r": 8
+        },
+        {
+          "id": "row4",
+          "cy": 176,
+          "r": 8
+        },
+        {
+          "id": "row5",
+          "cy": 206,
+          "r": 8
+        }
+      ],
       "sectors": [
         {
           "id": "back",
@@ -424,6 +491,7 @@
     },
     {
       "name": "settings",
+      "rows": [],
       "sectors": [
         {
           "id": "back",

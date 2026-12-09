@@ -72,13 +72,13 @@
  * and are two different screens. Their bit order is the doc's order,
  * so a new capability takes the next bit instead of renumbering the
  * word.
- * DISJOINT RING AND WEDGES: a tap resolves by zone, never both, and the
- * vocabulary follows the drawn control. HOME (no WEDGES) resolves ring
- * taps to menu sectors and swallows its medallion; PLAYING (WEDGES) is
- * the only row whose spoke band may resolve to a wedge verb. */
+ * MEDALLION AND RING ONLY: a pointer resolves by zone, never both. The
+ * medallion is swallowed on every page; outside it the ring's sectors own
+ * navigation. TRANSPORT is a separate legacy-wire fact: which page accepts
+ * an addressless tap. */
 typedef enum {
   LK_CAP_MEDALLION = 1 << 0, /* the centred medallion is drawn */
-  LK_CAP_WEDGES = 1 << 1,    /* the wedge band is a DRAWN control */
+  LK_CAP_TRANSPORT = 1 << 1, /* the addressless tap toggles transport */
   LK_CAP_COVER = 1 << 2,     /* release art is shown 1:1 */
   LK_CAP_LIST = 1 << 3,      /* a scrolling list: the wheel steps rows */
   LK_CAP_BEZEL = 1 << 4      /* the back bar is drawn */
@@ -187,7 +187,7 @@ _Static_assert((int)LK_SCREEN_SETTINGS == 5,
 static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
     [LK_SCREEN_HOME] =
         {
-            /* MENU ONLY: no WEDGES, so no wedge verb may resolve here.
+            /* MENU ONLY: no transport toggle on the addressless wire.
              * The ring is the six sectors; the medallion swallows. */
             .name = "HOME",
             .caps = LK_CAP_MEDALLION,
@@ -210,10 +210,10 @@ static const lk_screen_page lk_screen_pages[LK_SCREEN_COUNT] = {
         },
     [LK_SCREEN_PLAYING] =
         {
-            /* TRANSPORT ONLY in the spoke band: the only WEDGES row, and
-             * therefore the only screen a wedge verb may resolve on. */
+            /* TRANSPORT ONLY: the one screen whose legacy addressless tap
+             * toggles play/pause. Navigation is the same ring as every page. */
             .name = "PLAYING",
-            .caps = LK_CAP_MEDALLION | LK_CAP_WEDGES | LK_CAP_BEZEL,
+            .caps = LK_CAP_MEDALLION | LK_CAP_TRANSPORT | LK_CAP_BEZEL,
             .arc = LK_ARC_SEEK,
             .param = LK_PARAM_SEEK,
             .draw = lk_playing_draw,

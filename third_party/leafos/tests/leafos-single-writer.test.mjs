@@ -70,9 +70,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE_DIR = 'src';
 const SOURCE_EXT = '.c';
 const CORE_HEADER = 'include/leafos/leafos_core.h';
@@ -438,6 +437,73 @@ test('single writer: a mapped lk_core field is written only by its declared owne
 				`one-line reason. Both are legitimate ways to be green; an unowned writer is not.`,
 		);
 	}
+});
+
+test('single writer: load/mount validation has no file-scope stage window', () => {
+	const files = sourceFiles();
+	const header = readFileSync(join(root, CORE_HEADER), 'utf8');
+	for (const [name, value] of [
+		['LK_STAGE_ARENA_BYTES', '480'],
+		['LK_USER_STAGE_BYTES', '128'],
+		['LK_PACK_STAGE_BYTES', '352'],
+	]) {
+		assert.match(
+			header,
+			new RegExp(`#define ${name} ${value}u\\b`),
+			`${CORE_HEADER} must name this stage budget, not a per-TU constant`,
+		);
+	}
+	assert.match(
+		header,
+		/static inline uint8_t \*lk_stage_mem\(lk_core \*c\)/,
+		'the stage must be derived from a core pointer, not shared',
+	);
+
+	// A staging WINDOW is a static object whose type is a validation record:
+	// the old `g_stage` names are refused by name, and a renamed copy of the
+	// same shape is caught by type. `g_art` is deliberately outside this row:
+	// it is a decoded TILE (a drawn artefact), not a load/mount candidate.
+	const stageTypes = [
+		'lk_user_state_t',
+		'lk_user_stage_t',
+		'lk_pack_state',
+		'lk_pack_probe',
+		'lk_pack_rows',
+		'pica_cat_t',
+		'lk_pack_io',
+	];
+	const declaration = new RegExp(
+		`\\bstatic\\s+(?:const\\s+)?(?:[A-Za-z_]\\w*\\s+)*(${stageTypes.join('|')})\\s+(?:[A-Za-z_]\\w*\\s*(?:\[[^\\]]*\\])?\\s*,?\\s*)+;`,
+		'g',
+	);
+	const hits = [];
+	for (const file of files) {
+		const stripped = stripComments(readFileSync(join(root, file), 'utf8'));
+		const lines = stripped.split('\n');
+		lines.forEach((line, index) => {
+			if (/\bg_stage\b/.test(line))
+				hits.push(`${file}:${index + 1} names g_stage`);
+			for (const match of line.matchAll(declaration))
+				hits.push(`${file}:${index + 1} static ${match[1]} stage window`);
+		});
+	}
+	for (const file of ['src/user.c', 'src/pack.c']) {
+		const text = readFileSync(join(root, file), 'utf8');
+		assert.match(
+			text,
+			/lk_stage_mem\(c\)/,
+			`${file} must take its validation window from the calling core`,
+		);
+	}
+	console.log(
+		`STAGE  ${files.length} ${SOURCE_DIR}/**${SOURCE_EXT} file(s) scanned, ` +
+			`${stageTypes.length} staging type(s), ${hits.length} file-scope window(s)`,
+	);
+	assert.deepEqual(
+		hits,
+		[],
+		`a load/mount stage must be per core:\n${hits.map((hit) => `  ${hit}`).join('\n')}`,
+	);
 });
 
 test('single writer: every detected write shape is caught, and only a write is', () => {

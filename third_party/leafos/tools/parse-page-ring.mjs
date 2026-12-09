@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 const GESTURES = ['tap', 'hold', 'motion'];
 const ROW = /\{\s*id:\s*"([^"]+)",\s*degrees:\s*(\d+)(?:,\s*target:\s*"([^"]*)")?(?:,\s*gestures:\s*\[([^\]]*)\])?(?:,\s*on:\s*\{([^}]*)\})?\s*\}/g;
+const LIST_ROW = /\{\s*id:\s*"([^"]+)",\s*cy:\s*(\d+),\s*r:\s*(\d+)\s*\}/g;
 const BINDING = /([A-Za-z_][A-Za-z0-9_]*)\s*:\s*"([^"]*)"/g;
 
 /* A page's optional `on` map binds a gesture to an @action. The parser reads
@@ -36,12 +37,7 @@ function parseBindings(text, label, id) {
   return bindings;
 }
 
-const WEDGE_ROW = /\{\s*slot:\s*"([^"]+)",\s*center:\s*(\d+),\s*halfWidth:\s*(\d+),\s*tap:\s*"([^"]+)",\s*hold:\s*"([^"]+)"(?:,\s*tapLink:\s*"([^"]*)")?\s*\}/g;
-const SLOTS = ['top', 'right', 'bottom', 'left'];
-
-/* The page's identity and spoke band, read without an AS compiler. `@none`
- * is the declared spelling of "no hold"; every other @name is a verb the
- * page layer handles. `tapLink` names a page or the one pop link. */
+/* The page's identity, read without an AS compiler. */
 export function parsePageMeta(source, label) {
   const page = /export const PAGE: PageDecl = \{([^}]*)\};/.exec(source);
   assert.ok(page, `${label}: no typed PageDecl declaration`);
@@ -57,28 +53,34 @@ export function parsePageMeta(source, label) {
   assert.ok(Number.isInteger(id) && id >= 0, `${label}: bad page id`);
   assert.match(screen, /^[a-z][a-z0-9_]*$/, `${label}: bad screen name`);
   assert.match(module, /^[a-z][a-z0-9_]*$/, `${label}: bad module name`);
+  return { id, screen, module, medallion };
+}
 
-  const block = /export const WEDGES: WedgeDecl\[\] = \[([\s\S]*?)\n\];/.exec(source);
-  assert.ok(block, `${label}: no typed WedgeDecl[] declaration`);
-  const body = block[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-  const wedges = [...body.matchAll(WEDGE_ROW)].map((m, i) => {
-    const [slot, center, halfWidth, tap, hold, link] = [m[1], Number(m[2]), Number(m[3]), m[4], m[5], m[6] ?? ''];
-    assert.equal(slot, SLOTS[i], `${label}: wedge ${i} slot ${slot} is not ${SLOTS[i]}`);
-    assert.ok(Number.isInteger(center) && center >= 0 && center < 65536,
-      `${label}: wedge ${slot} center ${center} is not BAM16`);
-    assert.ok(Number.isInteger(halfWidth) && halfWidth > 0 && halfWidth <= 32768,
-      `${label}: wedge ${slot} half width ${halfWidth} is out of range`);
-    assert.match(tap, /^[a-z][a-z0-9_]*$/, `${label}: wedge ${slot} tap ${tap}`);
-    assert.ok(hold === '@none' || /^@[A-Za-z][A-Za-z0-9_]*$/.test(hold),
-      `${label}: wedge ${slot} hold ${hold} is not @name or @none`);
-    assert.ok(link === '' || link === 'pop' || /^[a-z][a-z0-9_]*$/.test(link),
-      `${label}: wedge ${slot} link ${link}`);
-    return { slot, center, halfWidth, tap, hold: hold === '@none' ? '' : hold.slice(1), tapLink: link };
-  });
-  assert.equal(wedges.length, SLOTS.length, `${label}: WEDGES needs four spoke rows`);
-  assert.equal(body.replace(WEDGE_ROW, '').replace(/[\s,]/g, ''), '',
-    `${label}: WEDGES has a row the parser did not read`);
-  return { id, screen, module, medallion, wedges };
+/* A list page's typed ROWS. Pages without a list omit the declaration; the
+ * generators record an empty row set for them. This reader shares the ring
+ * parser's comment stripping so no second spelling of a row can drift. */
+export function parsePageRows(source, label) {
+  if (!/export const ROWS:\s*ListRow\[\]/.test(source)) return null;
+  const match = /export const ROWS:\s*ListRow\[\]\s*=\s*\[([\s\S]*?)\n\];/.exec(source);
+  assert.ok(match, `${label}: no typed ListRow[] declaration`);
+  const body = match[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const rows = [...body.matchAll(LIST_ROW)].map((m) => ({
+    id: m[1], cy: Number(m[2]), r: Number(m[3])
+  }));
+  assert.ok(rows.length > 0, `${label}: ROWS has no row`);
+  const remainder = body.replace(LIST_ROW, '').replace(/[\s,]/g, '');
+  assert.equal(remainder, '', `${label}: ROWS has a row the parser did not read`);
+  const ids = rows.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length, `${label}: repeated row id`);
+  for (const r of rows) {
+    assert.ok(Number.isInteger(r.cy) && r.cy >= 0 && r.cy <= 240,
+      `${label}: row ${r.id} centre ${r.cy} is outside the panel`);
+    assert.ok(Number.isInteger(r.r) && r.r > 0 && r.r <= 120,
+      `${label}: row ${r.id} radius ${r.r} is not a positive half-band`);
+    assert.ok(r.cy - r.r >= 0 && r.cy + r.r <= 240,
+      `${label}: row ${r.id} band leaves the panel`);
+  }
+  return { ids, centres: rows.map((r) => r.cy), radii: rows.map((r) => r.r) };
 }
 
 export function degreesToBam(degrees) {

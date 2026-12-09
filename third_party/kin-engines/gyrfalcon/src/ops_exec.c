@@ -258,6 +258,7 @@ static const op_class g_class[] = {
     {GFX_OP_IMAGE, 1, NULL},
     {GFX_OP_STATE_CORE, 1, NULL},
     {GFX_OP_STATE_HOST, 1, NULL},
+    {GFX_OP_MOTION_STATE, 1, NULL}, /* core motion readback; no raster effect */
 };
 
 #define CLASS_COUNT (sizeof(g_class) / sizeof(g_class[0]))
@@ -482,10 +483,30 @@ static const char *xform_refusal(const lk_xform *m, uint8_t opcode) {
      * tessellator's refusals are made for. */
     return "the transform matrix is singular (determinant 0): the vertex set "
            "has no interior";
-  default:
-    /* clear (no geometry: it fills the panel), the state ops, the clip stack,
-     * blend mode and transform itself are geometry-free and unaffected. */
+  /* Geometry-free ops are named, not left to a permissive default: adding
+   * a new opcode must force an explicit decision here or it is refused. */
+  case GFX_OP_CLEAR: /* fills the panel; no geometry to map */
+  case GFX_OP_STYLE:
+  case GFX_OP_TEXT_SHADOW:
+  case GFX_OP_PUSH:
+  case GFX_OP_POP:
+  case GFX_OP_INPUT_DESC:
+  case GFX_OP_INPUT_STATE:
+  case GFX_OP_CLIP:
+  case GFX_OP_CLIP_RESET:
+  case GFX_OP_TRANSFORM:
+  case GFX_OP_TRANSFORM_RESET:
+  case GFX_OP_STATE_CORE:
+  case GFX_OP_STATE_HOST:
+  case GFX_OP_MOTION_STATE:
+  case GFX_OP_RES_DECLARE:
+  case GFX_OP_RES_CHUNK:
+  case GFX_OP_RES_COMMIT:
+  case GFX_OP_RES_EVICT:
+  case GFX_OP_FONT_FACE:
     return NULL;
+  default:
+    return "opcode has no transform rule and is refused by default";
   }
 }
 
@@ -608,6 +629,78 @@ static int gradient_stops_ok(const uint8_t *count_at, const uint8_t *reserved,
     }
   }
   return 1;
+}
+
+/* The resource-streaming cases, kept together because they are one state
+ * machine: declare/chunk/commit/evict/face all refuse by name from the store
+ * and all read their fields at the generated offsets. Pass 1 has already
+ * proved the payload, so no size argument is needed here. */
+static int draw_res_op(exec_state *state, uint8_t opcode, const uint8_t *p,
+                       const char **why) {
+  switch (opcode) {
+  case GFX_OP_RES_DECLARE: {
+    const char *refused = gfx_res_declare(
+        state->res, gfxi_get_u16(p + GFX_OP_RES_DECLARE_RES_OFF),
+        (int)gfxi_get_u8(p + GFX_OP_RES_DECLARE_KIND_OFF),
+        (int)gfxi_get_u8(p + GFX_OP_RES_DECLARE_LOD_OFF),
+        (int)gfxi_get_u16(p + GFX_OP_RES_DECLARE_W_OFF),
+        (int)gfxi_get_u16(p + GFX_OP_RES_DECLARE_H_OFF),
+        (int)gfxi_get_u8(p + GFX_OP_RES_DECLARE_FMT_OFF),
+        gfxi_get_u32(p + GFX_OP_RES_DECLARE_BYTES_OFF));
+    if (refused != NULL) {
+      *why = refused;
+      return 0;
+    }
+    return 1;
+  }
+
+  case GFX_OP_RES_CHUNK: {
+    const char *refused = gfx_res_chunk(
+        state->res, gfxi_get_u16(p + GFX_OP_RES_CHUNK_RES_OFF),
+        gfxi_get_u32(p + GFX_OP_RES_CHUNK_OFFSET_OFF),
+        p + GFX_OP_RES_CHUNK_PAYLOAD,
+        gfxi_get_u16(p + GFX_OP_RES_CHUNK_N_OFF));
+    if (refused != NULL) {
+      *why = refused;
+      return 0;
+    }
+    return 1;
+  }
+
+  case GFX_OP_RES_COMMIT: {
+    const char *refused =
+        gfx_res_commit(state->res, gfxi_get_u16(p + GFX_OP_RES_COMMIT_RES_OFF),
+                       gfxi_get_u32(p + GFX_OP_RES_COMMIT_CRC32_OFF));
+    if (refused != NULL) {
+      *why = refused;
+      return 0;
+    }
+    return 1;
+  }
+
+  case GFX_OP_RES_EVICT:
+    gfx_res_evict(state->res, gfxi_get_u16(p + GFX_OP_RES_EVICT_RES_OFF));
+    return 1;
+
+  case GFX_OP_FONT_FACE: {
+    const char *refused = gfx_res_font_face(
+        state->res, (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_FONT_OFF),
+        (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_FLAGS_OFF),
+        (int)gfxi_get_u16(p + GFX_OP_FONT_FACE_WEIGHT_OFF),
+        (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_FALLBACK_OFF),
+        (const char *)(p + GFX_OP_FONT_FACE_PAYLOAD),
+        (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_N_OFF));
+    if (refused != NULL) {
+      *why = refused;
+      return 0;
+    }
+    return 1;
+  }
+
+  default:
+    *why = "resource op is not dispatchable in this build";
+    return 0;
+  }
 }
 
 static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
@@ -1218,67 +1311,19 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
     return 1;
   }
 
-  case GFX_OP_RES_DECLARE: {
-    const char *refused = gfx_res_declare(
-        state->res, gfxi_get_u16(p + GFX_OP_RES_DECLARE_RES_OFF),
-        (int)gfxi_get_u8(p + GFX_OP_RES_DECLARE_KIND_OFF),
-        (int)gfxi_get_u8(p + GFX_OP_RES_DECLARE_LOD_OFF),
-        (int)gfxi_get_u16(p + GFX_OP_RES_DECLARE_W_OFF),
-        (int)gfxi_get_u16(p + GFX_OP_RES_DECLARE_H_OFF),
-        (int)gfxi_get_u8(p + GFX_OP_RES_DECLARE_FMT_OFF),
-        gfxi_get_u32(p + GFX_OP_RES_DECLARE_BYTES_OFF));
-    if (refused != NULL) {
-      *why = refused;
-      return 0;
-    }
-    return 1;
-  }
-
-  case GFX_OP_RES_CHUNK: {
-    const char *refused = gfx_res_chunk(
-        state->res, gfxi_get_u16(p + GFX_OP_RES_CHUNK_RES_OFF),
-        gfxi_get_u32(p + GFX_OP_RES_CHUNK_OFFSET_OFF),
-        p + GFX_OP_RES_CHUNK_PAYLOAD,
-        gfxi_get_u16(p + GFX_OP_RES_CHUNK_N_OFF));
-    if (refused != NULL) {
-      *why = refused;
-      return 0;
-    }
-    return 1;
-  }
-
-  case GFX_OP_RES_COMMIT: {
-    const char *refused =
-        gfx_res_commit(state->res, gfxi_get_u16(p + GFX_OP_RES_COMMIT_RES_OFF),
-                       gfxi_get_u32(p + GFX_OP_RES_COMMIT_CRC32_OFF));
-    if (refused != NULL) {
-      *why = refused;
-      return 0;
-    }
-    return 1;
-  }
-
+  /* The five resource-streaming verbs are a contiguous block: the store
+   * owns every refusal string and every field offset, so draw_op only hands
+   * the opcode and its validated payload to this one helper. */
+  case GFX_OP_RES_DECLARE:
+  case GFX_OP_RES_CHUNK:
+  case GFX_OP_RES_COMMIT:
   case GFX_OP_RES_EVICT:
-    gfx_res_evict(state->res, gfxi_get_u16(p + GFX_OP_RES_EVICT_RES_OFF));
-    return 1;
-
-  case GFX_OP_FONT_FACE: {
-    const char *refused = gfx_res_font_face(
-        state->res, (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_FONT_OFF),
-        (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_FLAGS_OFF),
-        (int)gfxi_get_u16(p + GFX_OP_FONT_FACE_WEIGHT_OFF),
-        (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_FALLBACK_OFF),
-        (const char *)(p + GFX_OP_FONT_FACE_PAYLOAD),
-        (int)gfxi_get_u8(p + GFX_OP_FONT_FACE_N_OFF));
-    if (refused != NULL) {
-      *why = refused;
-      return 0;
-    }
-    return 1;
-  }
+  case GFX_OP_FONT_FACE:
+    return draw_res_op(state, opcode, p, why);
 
   case GFX_OP_STATE_CORE:
   case GFX_OP_STATE_HOST:
+  case GFX_OP_MOTION_STATE:
     return 1;
 
   default:
@@ -1287,76 +1332,21 @@ static int draw_op(exec_state *state, uint8_t opcode, const uint8_t *p,
   }
 }
 
-/* One walk for both passes. With flags bit 0 set, a 0xC0+ op's u8 length byte
- * sits between the opcode and its payload; core ops never carry it. The table
- * still decides a known extension's size — the byte is a check, not a second
- * authority. Unknown extensions get their length from the byte alone and are
- * skipped by name in pass 2, exactly as the KDP decoder does. */
-static size_t exec_op_payload(const uint8_t *frame, size_t len, size_t offset,
-                              uint8_t opcode, const gfx_op_layout *layout,
-                              int flagged, size_t *prefix,
-                              const uint8_t **payload, int *unknown_ext) {
-  size_t available = len - offset;
-  size_t expected;
-
-  if (flagged && opcode >= (uint8_t)GFX_KDP_EXT_MIN_OPCODE) {
-    uint8_t n;
-    if (available < 2U) {
-      return SIZE_MAX;
-    }
-    n = frame[offset + 1U];
-    if (available - 2U < (size_t)n) {
-      return SIZE_MAX;
-    }
-    if (layout != NULL) {
-      /* A TLV RECORD (state_core GFX_OP_STATE_CORE, state_host GFX_OP_STATE_HOST)
-       * has no length field
-       * inside its payload: the u8 length byte IS its extent, so that byte is
-       * the bound the walk is given (already proved to fit in the frame above).
-       * The walk answers that same extent when the bytes are a whole
-       * (id, width, value[width]) sequence and SIZE_MAX when they are not, so
-       * a malformed record is MALFORMED here, in pass 1, before a pixel moves. */
-      size_t bound = (layout->blob == GFX_BLOB_TLV)
-                         ? (size_t)n
-                         : available - 2U;
-      expected = gfx_op_payload_size(layout, frame + offset + 2U, bound);
-      if (expected == SIZE_MAX || expected != (size_t)n) {
-        return SIZE_MAX;
-      }
-      if (payload != NULL) {
-        *payload = frame + offset + 2U;
-      }
-    } else {
-      if (unknown_ext != NULL) {
-        *unknown_ext = 1;
-      }
-      if (payload != NULL) {
-        *payload = NULL;
-      }
-    }
-    *prefix = 2U;
-    return (size_t)n;
-  }
-
-  if (layout == NULL) {
-    return SIZE_MAX;
-  }
-  if (layout->blob == GFX_BLOB_TLV) {
-    /* A record's extent is the flag-set walk's u8 length byte, and THIS walk
-     * has none. Reading an extent out of the bytes that follow it would be a
-     * guess that swallows the rest of the frame, so the op is MALFORMED here. */
-    return SIZE_MAX;
-  }
-  expected = gfx_op_payload_size(layout, frame + offset + 1U, available - 1U);
-  if (expected == SIZE_MAX) {
-    return SIZE_MAX;
-  }
-  *prefix = 1U;
-  if (payload != NULL) {
-    *payload = frame + offset + 1U;
-  }
-  return expected;
-}
+/* Flagged length bytes, TLV extents and retired ids are wire rules, not
+ * executor policy: the same shared body KDP's decoder compiles classifies
+ * them here. This engine supplies its generated layout type and payload
+ * function; the named refusals below stay this engine's own. */
+#define OPS_PREFIX_LAYOUT_T gfx_op_layout
+#define OPS_PREFIX_PAYLOAD_FN gfx_op_payload_size
+#define OPS_PREFIX_LINKAGE static
+#define OPS_PREFIX_FN gfx_wire_prefix
+#define OPS_PREFIX_IS_RETIRED(op) (find_retired((uint8_t)(op)) != NULL)
+#include "../../shared/wire_prefix.inc"
+#undef OPS_PREFIX_IS_RETIRED
+#undef OPS_PREFIX_FN
+#undef OPS_PREFIX_LINKAGE
+#undef OPS_PREFIX_PAYLOAD_FN
+#undef OPS_PREFIX_LAYOUT_T
 
 gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
                                   const uint8_t *frame, size_t len) {
@@ -1447,10 +1437,13 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
       return result;
     }
     layout = gfx_op_layout_find(opcode);
-    payload_size = exec_op_payload(frame, len, offset, opcode, layout,
-                                   flagged, &prefix, NULL, NULL);
-    if (payload_size == SIZE_MAX) {
-      result.status = GFX_EXEC_MALFORMED;
+    if (gfx_wire_prefix(frame, len, offset, layout, flagged, &prefix, NULL,
+                        &payload_size, NULL) != OPS_PREFIX_OK) {
+      /* A reserved id is a whole-frame refusal; every other classification
+       * is a malformed frame, before a pixel is touched. */
+      result.status = (find_retired(opcode) != NULL)
+                          ? GFX_EXEC_RETIRED_OPCODE
+                          : GFX_EXEC_MALFORMED;
       result.opcode = opcode;
       result.offset = offset;
       return result;
@@ -1504,9 +1497,8 @@ gfx_exec_result gfx_exec_frame_res(lk_ccanvas *canvas, gfx_res_store *res,
 
     opcode = frame[offset];
     layout = gfx_op_layout_find(opcode);
-    payload_size = exec_op_payload(frame, frame_end, offset, opcode, layout,
-                                   flagged, &prefix, &payload, &unknown_ext);
-    if (payload_size == SIZE_MAX) {
+    if (gfx_wire_prefix(frame, frame_end, offset, layout, flagged, &prefix,
+                        &payload, &payload_size, &unknown_ext) != OPS_PREFIX_OK) {
       /* Pass 1 proved this cannot happen for the same bytes. It is kept so a
        * future edit to either pass degrades into a refusal instead of an
        * `offset += prefix + SIZE_MAX` wrap and an unbounded walk of untrusted

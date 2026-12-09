@@ -11,10 +11,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { compileSketch, createCore, instantiateSketch } from "../tools/sketch-host.mjs";
+import {
+  API, STATE_LANE_CORE, STATE_LANE_HOST, STATE_LANE_MOTION,
+  appendStateHost, buildCore, compileSketch, createCore, instantiateSketch
+} from "../tools/sketch-host.mjs";
+import { OPS } from "../third_party/kin-engines/kdp/ops/generated/ops_host.mjs";
+import { root } from './harness.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LINEAR = 0;
 const SMOOTH = 1;
 
@@ -147,6 +150,70 @@ function functionSignatures() {
   }
   return boundary;
 }
+
+/* The SHIPPED guest, not the tween probe: a presentation reads core|host once
+ * and MOTION once, never a whole-state read followed by a second whole-state
+ * read. Mask values and opcodes come from the pin's generated views. */
+test("a present makes one core|host read and one motion-only read, with named refusals", async () => {
+  const code = (name) => {
+    const op = OPS.find((row) => row.name === name);
+    assert.ok(op && op.opcode !== undefined, `the table has no ${name} opcode`);
+    return op.opcode;
+  };
+  const core = await createCore(buildCore());
+  const module = new WebAssembly.Module(fs.readFileSync(
+    compileSketch(path.join(root, 'as', 'entry.ts'), 'motion-lanes')));
+  const seen = [];
+  const sketch = await instantiateSketch(module, core, null, {}, {
+    lk_wasm_state_read_lane: (real) => (ptr, cap, mask) => {
+      seen.push(mask | 0);
+      return real(ptr, cap, mask);
+    }
+  });
+  const x = sketch.exports;
+  assert.equal(x.abi(), API.abi, 'the guest handshake is the table\'s 0x80053');
+  const pair = STATE_LANE_CORE | STATE_LANE_HOST;
+
+  core.exports.lk_wasm_tick();
+  const total = appendStateHost(core);
+  assert.ok(x.present(0) > 0, 'the first presentation drew');
+  assert.deepEqual(seen, [pair, STATE_LANE_MOTION],
+    'core|host is read once, then MOTION alone');
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read_lane, 2,
+    'exactly two lane reads crossed the seam');
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read ?? 0, 0,
+    'the old whole-state read is gone');
+  assert.equal(x.state_len() + x.motion_len(), total,
+    'the two buffers hold exactly the lanes the core emitted');
+  assert.ok(x.motion_len() > 0, 'the motion-only read is not empty');
+  assert.equal(new Uint8Array(x.memory.buffer, x.state_ptr() >>> 0, 1)[0],
+    code('state_core'), 'the first read begins at the core lane');
+  assert.equal(new Uint8Array(x.memory.buffer, x.motion_ptr() >>> 0, 1)[0],
+    code('motion_state'), 'the second read contains ONLY the motion lane');
+
+  /* Same shape on the next presentation; the 30 Hz ring still refuses an odd
+   * tick and a repeated one, so a lane read cannot become a 60 Hz sampler. */
+  seen.length = 0;
+  core.exports.lk_wasm_tick();
+  appendStateHost(core);
+  assert.ok(x.present(2) > 0, 'the second presentation drew');
+  assert.deepEqual(seen, [pair, STATE_LANE_MOTION]);
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read ?? 0, 0);
+  assert.equal(x.present(3), -5, 'an odd tick is not a presentation');
+  assert.equal(x.present(2), -5, 'a repeated tick is not a presentation');
+  assert.equal(x.presented_ticks(), 2, 'two presentations were counted');
+
+  /* Invalid masks refuse by name instead of copying a buffer no reader can
+   * walk: zero, an unknown bit, a skipped host lane and every bit at once. */
+  for (const bad of [0, 8, STATE_LANE_CORE, STATE_LANE_HOST,
+                     STATE_LANE_CORE | STATE_LANE_MOTION,
+                     STATE_LANE_HOST | STATE_LANE_MOTION,
+                     pair | STATE_LANE_MOTION]) {
+    assert.ok(sketch.host.lk_wasm_state_read_lane(
+      x.motion_ptr(), x.motion_cap(), bad) < 0,
+    `mask ${bad} must be refused`);
+  }
+});
 
 test("the probe keeps the shipped import set and an integer-only boundary", () => {
   assert.deepEqual(sketch.imports, ["leafos.lk_wasm_motion_ease"],

@@ -1537,6 +1537,40 @@ static void test_determinism(void) {
   CHECK(hash_a != 0U, "and the hash is a real value, not a zeroed shortcut");
 }
 
+/* The default is a NAMED refusal, so the geometry-free ops the header
+ * comment lists must be admitted explicitly. A frame that uses only those
+ * ops while a non-identity matrix is active must therefore stay clean. */
+static void test_geometry_free_ops_are_explicit(void) {
+  uint8_t matrix[36];
+  lk_ccanvas c;
+  gfx_op_writer w;
+  gfx_exec_result r;
+
+  memset(matrix, 0, sizeof(matrix));
+  matrix[2] = 2U;  /* a = 2.0 (16.16 little-endian) */
+  matrix[18] = 2U; /* d = 2.0 */
+  matrix[34] = 1U; /* m8 = 65536 */
+
+  reset_canvas(&c, g_work_a);
+  CHECK(gfx_op_begin(&w, g_frame, FRAME_CAP, 91U) == GFX_OP_OK,
+        "the geometry-free frame opens");
+  CHECK(gfx_emit_clear(&w, C_GREY) == GFX_OP_OK, "clear emitted");
+  CHECK(gfx_emit_transform(&w, matrix) == GFX_OP_OK,
+        "a non-identity scale is in force");
+  CHECK(gfx_emit_clip_reset(&w) == GFX_OP_OK, "clip_reset emitted");
+  CHECK(gfx_emit_push(&w) == GFX_OP_OK, "push emitted");
+  CHECK(gfx_emit_pop(&w) == GFX_OP_OK, "pop emitted");
+  CHECK(gfx_emit_transform_reset(&w) == GFX_OP_OK, "transform_reset emitted");
+  CHECK(gfx_emit_fill_rect(&w, 10, 20, 30, 40, C_RED) == GFX_OP_OK,
+        "an extent draws again once the matrix is reset");
+  CHECK(gfx_op_end(&w) == GFX_OP_OK, "the geometry-free frame closes");
+  r = gfx_exec_frame(&c, g_frame, gfx_op_frame_len(&w));
+  CHECK(r.status == GFX_EXEC_OK && r.ops_skipped == 0,
+        "every listed geometry-free op is admitted by name under the scale");
+  CHECK(r.first_skipped_reason == NULL,
+        "and the named default refusal is not reached");
+}
+
 int main(void) {
   test_rounding_rule();
   test_identity_is_byte_identical();
@@ -1553,6 +1587,7 @@ int main(void) {
   test_text_rotation_composes_angle();
   test_text_identity_and_scope();
   test_determinism();
+  test_geometry_free_ops_are_explicit();
 
   return gate_finish("transform-vertex-mapping");
 }

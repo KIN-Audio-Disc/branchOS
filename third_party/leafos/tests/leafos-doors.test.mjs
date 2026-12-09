@@ -36,10 +36,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { compileSketch, importNames, EXPECTED_SHIPPED_IMPORTS } from '../tools/sketch-host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
 
 const api = JSON.parse(read('tools', 'sketch-api.json'));
@@ -55,8 +54,20 @@ const CORE_IMPORTS = api.imports.length;
 const HOST_IMPORTS = api.hostImports.length;
 const DOORS = CORE_IMPORTS + HOST_IMPORTS;
 
-// The façade the 79-door table emits, including the v8 transform wrappers.
+// The façade the 83-door table emits, including the lane-selective read.
 const FACADE_SHA256 = createHash('sha256').update(facade).digest('hex');
+
+/* The lane bits are the pinned record-op ORDER, not typed numbers here: a
+ * test that restated them would be the second authority this gate refuses. */
+const stateOps = JSON.parse(read('third_party', 'kin-engines', 'kdp', 'ops', 'ops.json'))
+  .ops.filter((op) => Array.isArray(op.record) && op.record.length > 0);
+const laneShort = (name) => name.startsWith('state_')
+  ? name.slice('state_'.length)
+  : name.endsWith('_state')
+    ? name.slice(0, -'_state'.length)
+    : name;
+const LANE_MASKS = Object.fromEntries(
+  stateOps.map((op, i) => [laneShort(op.name).toUpperCase(), 1 << i]));
 
 // The refusal list, restated here so a name quietly REMOVED from the table is
 // red too: the list is a claim about the seam, not a cache of it.
@@ -79,7 +90,7 @@ const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []
 const doorExports = [...api.imports.map((e) => e.export), ...api.hostImports.map((e) => e.export)];
 const facadeNames = [...api.imports.map((e) => e.as), ...api.hostImports.map((e) => e.as)];
 
-test('doors: 74 core imports + 5 host helpers, split the way the guest ranks them', () => {
+test('doors: 77 core imports + 6 host helpers, split the way the guest ranks them', () => {
   assert.equal(api.imports.length, CORE_IMPORTS,
     `the table publishes ${api.imports.length} core import(s); the shipped guest surface is ${CORE_IMPORTS}`);
   assert.equal(api.hostImports.length, HOST_IMPORTS,
@@ -108,6 +119,8 @@ test('doors: no export name and no façade name is used twice, and none is a bin
 
 test('handshake: one number in the table, the guest, and the core — and its low half IS the door count', () => {
   const abi = api.abi;
+  assert.equal(abi, 524371, 'the lane read door moved the handshake from 0x80052 to 0x80053');
+  assert.equal(abi >>> 16, 8, 'the high half stays the pinned wire version');
   assert.equal(Number.isInteger(abi), true, `"abi" must be one integer, got ${JSON.stringify(abi)}`);
   assert.ok(abi > 0 && abi <= 0x7fffffff, `"abi" must be a positive i32, got ${abi}`);
   assert.ok(abi >>> 16 >= 1, 'the high half is the handshake version and starts at 1');
@@ -136,6 +149,31 @@ test('handshake: one number in the table, the guest, and the core — and its lo
     'as/entry.ts must import ABI from ./abi.generated');
   assert.match(entry, /export function abi\(\): i32 \{\s*return ABI;\s*\}/,
     'as/entry.ts must export abi(): i32 returning the generated ABI');
+});
+
+test('lanes: masks come from the record-op order in the AS and C generated views', () => {
+  assert.deepEqual(LANE_MASKS, { CORE: 1, HOST: 2, MOTION: 4 },
+    'state_core, state_host and motion_state are bits 0, 1 and 2 of the pin');
+  const generatedState = read('as', 'state.generated.ts');
+  const generatedHeader = read('include', 'leafos', 'leafos_abi.generated.h');
+  for (const [name, value] of Object.entries(LANE_MASKS)) {
+    assert.match(generatedState, new RegExp(`export const STATE_LANE_${name}: i32 = ${value};`),
+      `STATE_LANE_${name} is missing from the generated AS view`);
+    assert.match(generatedHeader, new RegExp(`#define LK_WASM_STATE_LANE_${name} ${value}`),
+      `LK_WASM_STATE_LANE_${name} is missing from the generated C view`);
+  }
+
+  const door = api.hostImports.find((entry) => entry.export === 'lk_wasm_state_read_lane');
+  assert.ok(door, 'the table has no lane-selective state read helper');
+  assert.equal(door.as, 'stateReadLane', 'the AS facade name is wrong');
+  assert.deepEqual(door.externParams.map(([name]) => name), ['ptr', 'cap', 'laneMask'],
+    'the helper takes the guest bytes, capacity and one mask');
+  assert.equal(cmake.includes(`${door.export} `), false,
+    'a host helper must not be linked as a core wasm export');
+  assert.equal(uncomment(wasmHeader).includes('int32_t lk_wasm_state_read_lane('), true,
+    'the C host helper is not declared');
+  assert.equal(uncomment(bridge).includes('int32_t lk_wasm_state_read_lane('), true,
+    'the C host helper is not defined');
 });
 
 test('refusals: the four pointer-retaining binds and capture_set, each a real C export', () => {
@@ -176,30 +214,38 @@ test('façade: byte-identical to the pre-E2 bytes, and the generator agrees with
 
 /* THE SHIPPED GUEST'S IMPORT SET IS NOW 30, not 29: CENTRE alignment crosses
  * its own door, because a rotated run cannot be centred by a local x guess.
- * It was 29 at v0.36.0; the ring label's v8
- * transform pair joins the screen_req door, the PLAYING page's two Albatross
- * time doors and its ring tap's control door.
+ * It was 29 at v0.36.0; the PLAYING progress tween's motionTo/motionCancel
+ * pair joins the ring label's v8 transform pair, the screen_req door, the
+ * page's two Albatross time doors and its ring tap's control door.
  * `albatross` is deliberately a SEPARATE import
  * module and is not folded into the legacy `leafos` façade/ABI: the 86-door
  * table is a handshake with a freestanding core, while these three doors need
  * a host that actually bound noctilio's one authority. A host that has not
  * bound it must supply the UNKNOWN answers and the named refusal (or use an
  * older guest) instead of pretending the core's 79-door surface grew. */
-const SHIPPED_LEAFOS_IMPORTS = 27;
+/* The whole-channel state_read was REPLACED by the lane door, not added to
+ * the shipped import set: the guest still imports 31 leafos doors (the table
+ * grew to 83, but tree-shaking emits only the doors the entry calls). */
+const SHIPPED_LEAFOS_IMPORTS = 31;
 const SHIPPED_ALBATROSS_IMPORTS = 3;
 const SHIPPED_GUEST_IMPORTS = SHIPPED_LEAFOS_IMPORTS + SHIPPED_ALBATROSS_IMPORTS;
 
-test('shipped guest: 27 leafos doors + 3 albatross doors, in their own module', () => {
+test('shipped guest: 31 leafos doors + 3 albatross doors, in their own module', () => {
   const wasm = compileSketch(join(root, 'as', 'entry.ts'), 'doors-guest');
   const module = new WebAssembly.Module(readFileSync(wasm));
   const names = importNames(module);
+
+  assert.ok(names.includes('leafos.lk_wasm_state_read_lane'),
+    'the shipped guest must call the lane door');
+  assert.equal(names.includes('leafos.lk_wasm_state_read'), false,
+    'the old whole-state read must not remain in the shipped guest');
 
   assert.equal(names.length, SHIPPED_GUEST_IMPORTS,
     `the compiled guest imports ${names.length} door(s), not ${SHIPPED_GUEST_IMPORTS}`);
   assert.equal(EXPECTED_SHIPPED_IMPORTS.length, SHIPPED_GUEST_IMPORTS,
     'the pinned guest set and the compiled module must agree on the count');
   assert.equal(names.filter((name) => name.startsWith('leafos.')).length,
-    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 27 doors with the v8 transform and align pair');
+    SHIPPED_LEAFOS_IMPORTS, 'the legacy leafos surface is 31 doors with the v8 transform, align pair, ring queue steps and progress motion pair');
   assert.deepEqual(names.filter((name) => name.startsWith('albatross.')).sort(),
     ['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
       'albatross.alb_as_toggle'],

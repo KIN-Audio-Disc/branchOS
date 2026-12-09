@@ -1,7 +1,10 @@
-"""test_pack.py — gate `pack-determinism`.
+"""test_pack.py — gate `pack-layout`, and the sole runner of the packer selftest.
 
-Runs tools/picapack/picapack.py --selftest in a subprocess (which proves
-byte-identical repack and names each refusal case), then independently
+PackTest.setUpClass runs tools/picapack/picapack.py --selftest in a subprocess
+(which proves byte-identical repack and names each refusal case);
+test_selftest_names_every_refusal asserts that every refusal is named. CTest
+registers this module as `pack-layout`, so there is no second
+`pack-determinism` row running the same subprocess. Then independently
 parses the packed fixtures/master.sample.json output with struct — no
 packer code paths — and pins the layout against docs/CATALOG.md:
 magic, version, header CRC, section offsets, vocabulary entries, role
@@ -386,6 +389,8 @@ def folded_entries(blob, off, count):
 class PackTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # The single selftest invocation in the suite: CTest's `pack-layout`
+        # row runs this module. Do not add a CTest `pack-determinism` row.
         r = subprocess.run(
             [sys.executable, PACKER, "--selftest"],
             capture_output=True,
@@ -1338,6 +1343,36 @@ class CommittedDocsTest(unittest.TestCase):
                 "it from "
                 "SOURCES_OUTSIDE_THE_WRITE_SET_QUOTING_A_RETIRED_IMAGE and keep "
                 "it from drifting again" % (rel, ", ".join(literals)))
+
+
+class ArtSectionHelperTest(unittest.TestCase):
+    """pack_art_section owns the offsets the header and CRC depend on."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = _ilu.spec_from_file_location("picapack_art_helper", PACKER)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.mod = mod
+
+    def test_returns_blob_and_next_offset(self):
+        art = {7: [(ART_MEDALLION, 176, b"ABC"), (ART_TILE, 52, b"DE")]}
+        start = 100
+        blob, nxt = self.mod.pack_art_section(art, start)
+        self.assertEqual(nxt, start + len(blob))
+        self.assertEqual(len(blob), 4 + ART_ENTRY_LEN + 5)
+        self.assertEqual(struct.unpack_from("<I", blob, 0)[0], 1)
+        payload_at = start + 4 + ART_ENTRY_LEN
+        self.assertEqual(
+            struct.unpack_from("<IIHHHH", blob, 8),
+            (payload_at, 3, 176, 176, ART_FMT_RGB444, 0))
+        self.assertEqual(
+            struct.unpack_from("<IIHHHH", blob, 4 + 4 + 16),
+            (payload_at + 3, 2, 52, 52, ART_FMT_RGB444, 0))
+        self.assertEqual(blob[-5:], b"ABCDE")
+
+    def test_no_art_means_no_section(self):
+        self.assertEqual(self.mod.pack_art_section({}, 100), (b"", 100))
 
 
 if __name__ == "__main__":

@@ -4,9 +4,11 @@
 // tick. This test builds a FRESH wasm module in a temp dir, runs the same log,
 // and asserts every line is byte-for-byte the same: screen, nav depth, record
 // fields, tick index and an FNV-1a computed locally over the framebuffer bytes.
-// The five state_core nav fields (ids 16..20: nav_screen, nav_zone,
-// nav_angle_bam16, nav_seq, nav_radius) are read from the emitted TLV in both
-// cores, so a byte that differs in one lane fails the line. The hash is not read from
+// The eight state_core nav fields (ids 16..23: nav_screen, nav_zone,
+// nav_angle_bam16, nav_seq, nav_radius and the core-resolved hit sector, target
+// and action) are read from the emitted TLV in both cores, so a byte that
+// differs in one lane fails the line. st_sector/st_target/st_action are the
+// byte-equal parity columns for the single-authority resolved nav fields. The hash is not read from
 // either core's hash export — a shared hash routine could not prove frames.
 //
 // Open surface gap: no wasm export reads nav depth (lk_wasm_nav_event has
@@ -21,9 +23,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
 const WASM_CLANG = process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG;
 const ci = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
@@ -34,32 +35,34 @@ const HOME = 0;
 const EV = { NONE: 0, ROTATE: 1, TAP: 2, LONGPRESS: 3 };
 const SECTOR_PLAY = 21845;
 const RING_RADIUS = 130;
-const TOP_WEDGE_RADIUS = 100;
 const LOG = [
   null,
+  [EV.TAP, -10923, RING_RADIUS, 0], // 54613 BAM wraps on the int16 wire
   [EV.TAP, SECTOR_PLAY, RING_RADIUS, 0],
   [EV.ROTATE, 5, 0, 0],
-  [EV.LONGPRESS, 0, TOP_WEDGE_RADIUS, 0],
-  [EV.TAP, 0, TOP_WEDGE_RADIUS, 0],
+  [EV.LONGPRESS, 0, RING_RADIUS, 0],
+  [EV.TAP, 0, RING_RADIUS, 0],
   null,
   null,
   [EV.TAP, 0, RING_RADIUS, 0]
 ];
 
-const LINE = /^PARITY tick=(\d+) screen=(-?\d+) depth=(-?\d+) seq=(\d+) kind=(\d+) sector=(\d+) action=(\d+) zone=(\d+) target=(\d+) angle=(\d+) steps=(-?\d+) rectick=(\d+) st_screen=(\d+) st_zone=(\d+) st_angle=(\d+) st_seq=(\d+) st_radius=(\d+) hash=([0-9a-f]{16})$/;
+const LINE = /^PARITY tick=(\d+) screen=(-?\d+) depth=(-?\d+) seq=(\d+) kind=(\d+) sector=(\d+) action=(\d+) zone=(\d+) target=(\d+) angle=(\d+) steps=(-?\d+) rectick=(\d+) st_screen=(\d+) st_zone=(\d+) st_angle=(\d+) st_seq=(\d+) st_radius=(\d+) st_sector=(\d+) st_target=(\d+) st_action=(\d+) hash=([0-9a-f]{16})$/;
 const KEYS = ['tick', 'screen', 'depth', 'seq', 'kind', 'sector', 'action',
   'zone', 'target', 'angle', 'steps', 'rectick', 'st_screen', 'st_zone',
-  'st_angle', 'st_seq', 'st_radius'];
+  'st_angle', 'st_seq', 'st_radius', 'st_sector', 'st_target', 'st_action'];
 
-/* The core lane is [0xCD, len, id, width, value...]; ids 16..20 are the five
+/* The core lane is [0xCD, len, id, width, value...]; ids 16..23 are the eight
  * nav facts. A missing id is a named -1 refusal, never a zero that could pass. */
 function stateNavFields(wasm) {
   const ptr = wasm.lk_wasm_state_ptr() >>> 0;
   const len = wasm.lk_wasm_state_len() | 0;
   const bytes = new Uint8Array(wasm.memory.buffer, ptr, len);
-  const out = { st_screen: -1, st_zone: -1, st_angle: -1, st_seq: -1, st_radius: -1 };
+  const out = { st_screen: -1, st_zone: -1, st_angle: -1, st_seq: -1,
+    st_radius: -1, st_sector: -1, st_target: -1, st_action: -1 };
   const wanted = { 16: 'st_screen', 17: 'st_zone', 18: 'st_angle',
-    19: 'st_seq', 20: 'st_radius' };
+    19: 'st_seq', 20: 'st_radius', 21: 'st_sector', 22: 'st_target',
+    23: 'st_action' };
   if (len < 2 || bytes[0] !== 0xcd) return out;
   const end = 2 + bytes[1];
   let at = 2;
@@ -169,6 +172,16 @@ test('native and wasm agree on every tick of the scripted parity log', (t) => {
     observed.push(row);
   }
 
+  for (let i = 0; i < observed.length; i++) {
+    for (const key of ['st_sector', 'st_target', 'st_action']) {
+      assert.ok(observed[i][key] >= 0, `tick ${i}: ${key} was read from the wasm wire`);
+      assert.ok(native[i][key] >= 0, `tick ${i}: ${key} was read from the native wire`);
+    }
+  }
+  const bumps = observed.filter((row) => row.st_action === 1);
+  assert.equal(bumps.length, 1, 'one parity tick carried a nonzero generated @action id');
+  assert.equal(bumps[0].st_target, 254,
+    'the same tick carried the ACTION sentinel');
   assert.equal(native.length, LOG.length, 'native emitted one line per tick');
   assert.equal(observed.length, LOG.length, 'wasm ran one line per tick');
   for (let i = 0; i < LOG.length; i++) {

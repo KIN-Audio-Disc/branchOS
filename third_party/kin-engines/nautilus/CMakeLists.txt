@@ -26,6 +26,7 @@ add_library(nautilus
   src/nt_wheel.c
   src/nt_scroll.c
   src/nt_motion.c
+  src/nt_spring.c
 )
 # Split include dirs: the build tree keeps the source path (tests and any
 # add_subdirectory consumer), the exported package gets a prefix-relative path

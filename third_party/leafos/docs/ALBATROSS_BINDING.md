@@ -51,10 +51,10 @@ never substitute one for another:
   `AP510DL_TEMPLATE/tests/test_creative_guest.c`, introduced at template commit
   `4d006f5` (`template: migrate pins to KDP v5 ...`). It is the full door
   surface a native host can register, not what a guest imports.
-- **27 imports (24 `leafos` + 3 `albatross`)** is the SHIPPED creative guest,
-  rebuilt at leafos commit `7bbefc5` (`build: regenerate creative guest after
-  style-mask dispatch`) and restaged with its pins at leafos commit `1c02a13`.
-  That is the number the website pin and `/kin` instantiate.
+- **32 imports (29 `leafos` + 3 `albatross`)** is the current source guest:
+  PLAYING's control ring binds the two queue-step doors in addition to the
+  v8 transform, text-align and Albatross doors. The published `v0.37.1` guest
+  still has the older 30-import set until this change is released.
 - **26 imports (23 `leafos` + 3 `albatross`)** belongs to the earlier guest
   built at leafos commit `2b46d7d` (`leafos: bind Albatross to the shipped
   PLAYING ring`). It is the count still named in `CHANGELOG.md` and in the
@@ -96,13 +96,33 @@ second transport and not a second clock. On a PLAYING frame it reads
 `durationSeconds()` and, only when that answer is measured,
 `positionSeconds()`. There is no `world.mediaDur` / `world.mediaPos` fallback:
 an UNKNOWN pair draws no progress knob at all, so an unbound host cannot show a
-measured-looking position from another source. Its `play` ring sector has an
-empty target and `on: { tap: "@togglePlay" }`; `PlayingActions.run` calls only
-`alb.toggle()`, and `onHit` hands the core's hit to `RingComponent.hit`. The
-core records the named action link and does not navigate or toggle: the host's
-one authority flips, then projects the resulting bit once. The page installs
-no key, never seeks and mounts no pack: the canonical pair and the milliseconds
-belong to the host that bound noctilio's authority.
+measured-looking position from another source. Its `select` ring sector has a
+`@select` target; `PlayingActions.run` calls only `alb.toggle()`, and `onHit`
+hands the core's hit to `RingComponent.hit`. The core records the named action
+link and does not navigate or toggle: the host's one authority flips, then
+projects the resulting bit once. NEXT/PREV and FF/REWIND share the same
+ring-target pattern but call `Device` queue/seek verbs, not Albatross. All four
+track/seek gestures are core-owned: an ACCEPTED NEXT/PREV jumps motion slot 0
+instantly to zero; an ACCEPTED FF/REWIND first moves `lk_media_position` from
+the seek and then jumps slot 0 instantly to the new normalised Q16 position
+(`0..359` degrees). Neither leaves an active tween, and each advances the
+additive `motion_cursor_reset_generation` (motion_state id 48) once, paired
+with `motion_cursor_reset_target_q16` (id 49) in the same motion record; a
+refused step or seek, an out-of-range seek, an unknown duration and an
+in-range seek with no measured position delta advance nothing. The page
+neither issues the jump nor keeps a page-local reset latch.
+`as/runtime.ts` observes the generation in the state lane on every presentation
+and holds the notice until PLAYING paints; a hidden IND gate or a crossfade that
+shows another page cannot lose it, and a non-zero generation on the first
+observation is an event. The core keeps the id-49 target beside the generation
+in every later record, so the held notice reads it through the generated
+`motionStateMotionCursorResetTargetQ16`, never the generic motion value. The
+observed frame latches the current valid position, draws the new arc
+immediately with no `motionTo`, and outranks pause and UNKNOWN. Only a later
+CHANGED position commissions a LINEAR ramp.
+SELECT and a play-pause flip do not clear the sweep. The page installs no key and mounts no
+pack: the canonical pair and the milliseconds belong to the host that bound
+noctilio's authority.
 
 `tests/leafos-albatross-player.test.mjs` compiles the shipped module, replays
 its own door calls into the native authority behind a canonical key, and

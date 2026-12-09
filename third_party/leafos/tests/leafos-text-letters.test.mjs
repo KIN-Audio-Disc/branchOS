@@ -13,7 +13,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   Q16_ONE, Q8_ONE, Q16_SHIFT, Q8_SHIFT, BAM_QUARTER_TURN, BAM_INDEX_SHIFT,
   bamSinQ16, bamCosQ16, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
@@ -25,8 +24,8 @@ import {
 import {
   WIRE_VERSION, OPS, fixedPayloadSize
 } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 
 /* ONE build and ONE probe compile for this file. Both are lazy paths: probe()
  * still returns a FRESH core and sketch for each test. */

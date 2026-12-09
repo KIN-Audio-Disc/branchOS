@@ -1719,9 +1719,10 @@ path reads it.
 ## 13. PLAYING's transport is a queue (v0.15.0) — weaver over the same catalog
 
 §12 mounted the catalog. This section is what the mount was for on the
-transport side: **NEXT and PREV walk the TRACKS of the release you are on.**
+transport side: **NEXT and PREV walk the TRACKS of the release you are on;
+a ONE-TRACK release steps to the neighbouring release.**
 
-Before this the wedge arithmetic was
+Before this the transport arithmetic was
 `sel = (sel + 1) % crate.count` (`src/input.c`, `playing_next_prev`).
 `crate.count` is BROWSE's **row count** — one row per RELEASE (§12) — so a
 press moved the user to a different **album**, and on the last release it
@@ -1747,7 +1748,7 @@ records sharing that `album_id` **sorted by `track_no`**. It is called:
 |---|---|
 | at the end of `lk_pack_mount` | a mounted catalog has a transport from the first frame |
 | in `lk_pack_tick`, when the current release changed | every selection path (cell tap, absolute select, wheel) reaches the queue through the same door, at the same moment the medallion re-snapshots |
-| never on NEXT/PREV | they move the queue's cursor, so the release cannot move with them |
+| from NEXT/PREV only on a ONE-TRACK release | with more than one track they move the queue's cursor and leave the release alone; a one-track cursor cannot move, so the BROWSE cursor steps and this same trigger loads the neighbour |
 
 On a refusal (`WEAVER_ERR_MISSING` / `_FULL`) the queue is **cleared**, not
 left as it was: weaver's loaders are failure-atomic for an owner that already
@@ -1806,8 +1807,8 @@ and never leave the release; with repeat OFF, NEXT at the last track and PREV at
 the first each refuse, park, and report `END OF QUEUE`; moving the grid to
 another release loads *that* release (17 tracks) and keeps the mode; with no
 pack mounted NEXT/PREV refuse with `NO RECORDS` and move no selection; and the
-real PLAYING wedges drive all of it. `tests/test_core.c` pins the unmounted
-side of the contract in the wedge and scrim scenes.
+NEXT/PREV drive all of it. `tests/test_core.c` pins the unmounted
+side of the contract in the transport and scrim scenes.
 
 ## 14. User state is its own image (v0.15.0) — LIKED, playlists, history
 
@@ -1971,6 +1972,6 @@ open, the 108000th closes it), the host-clock view of the same gap — including
 single **unpolled** reading an hour later (the end is still `last advance + 1800 s`,
 not the reading that noticed) and an **untimed** session that the first reading
 anchors and a later one ends — and the 64-session ring. `tests/test_core.c` pins blob-and-frame isolation and
-`tests/leafos.test.mjs` pins the module: the two images stay two, a save/load
+`tests/leafos-user.test.mjs` pins the module: the two images stay two, a save/load
 round trip survives a re-init, a refused load writes nothing, and filling the
 image moves no frame byte.

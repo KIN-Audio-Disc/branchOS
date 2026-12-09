@@ -8,7 +8,8 @@ import { Graphics, CENTRE, LEFT, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
 import { Colour } from "../sketch.generated";
 import { SketchPage } from "./interface";
-import { RingSector, RingActions, RingComponent, RingStyle, PageDecl, WedgeDecl } from "./ring";
+import { LAYERS, LAYER_BACKGROUND, LAYER_RING, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
+import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
@@ -33,17 +34,8 @@ export const RING: RingSector[] = [
     { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 0, screen: "home", module: "home", medallion: false };
-export const WEDGES: WedgeDecl[] = [
-    { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-    { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
-    { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
-    { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
-];
-
 /* The band is a style, not a second geometry table: the arcs come from RING.
  * Colours come from World ink slots, never from a packed pixel word. */
 const HOME_RING_STYLE: RingStyle = {
@@ -86,39 +78,53 @@ export class HomePage implements SketchPage {
     private ring: RingComponent = new RingComponent(RING, this.actions);
     private motion: Motion = new Motion(1);
 
+    drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+        if (layer == LAYER_BACKGROUND) {
+            const bg = world.bg;
+            g.background(g.color(bg.r, bg.g, bg.b, 255));
+            return;
+        }
+        if (layer == LAYER_RING) {
+            // The ring is DRAWN from this page's own declaration: each arc runs
+            // between the midpoints of neighbouring declared angles, so a change
+            // to RING moves both the picture and the tap sectors together.
+            this.ring.draw(g, world, RING, HOME_RING_STYLE);
+            return;
+        }
+        if (layer == LAYER_TEXT) {
+            /* One closed segment holds the scoped band, CENTRE alignment and run;
+             * pop() restores the rect style before the tick-driven rect. */
+            g.flush();
+            g.push();
+            g.textStroke(HOME_BAND);
+            g.textStrokeWeight(HOME_STROKE_WEIGHT);
+            g.textAlign(CENTRE);
+            g.text(
+                LABEL,
+                HOME_RING_STYLE.centerX,
+                HOME_RING_STYLE.centerY + textCentreBaseline(LABEL_EM),
+                LABEL_EM,
+                LABEL.length,
+                0,
+                world.fg,
+            );
+            g.textAlign(LEFT);
+            g.pop();
+            return;
+        }
+        if (layer == LAYER_INDICATOR) {
+            /* A visible SMOOTH effect: the bound action retargets a Q16 tween
+             * sampled through the nautilus shim. It is page state, not a device
+             * fact, and it interpolates between frames instead of jumping. */
+            this.motion.tick();
+            g.fill(world.fg);
+            g.rect(8, 8, ((this.motion.sample(0) >> 16) & 127) + 1, 4);
+        }
+    }
+
+    /* Compatibility surface: the same fixed z walk the presentation uses. */
     draw(g: Graphics, world: World, tick: i32): void {
-        const bg = world.bg;
-        g.background(g.color(bg.r, bg.g, bg.b, 255));
-        // The ring is DRAWN from this page's own declaration: each arc runs
-        // between the midpoints of neighbouring declared angles, so a change
-        // to RING moves both the picture and the tap sectors together.
-        this.ring.draw(g, world, RING, HOME_RING_STYLE);
-
-        /* One closed segment holds the scoped band, CENTRE alignment and run;
-         * pop() restores the rect style before the tick-driven rect. */
-        g.flush();
-        g.push();
-        g.textStroke(HOME_BAND);
-        g.textStrokeWeight(HOME_STROKE_WEIGHT);
-        g.textAlign(CENTRE);
-        g.text(
-            LABEL,
-            HOME_RING_STYLE.centerX,
-            HOME_RING_STYLE.centerY + textCentreBaseline(LABEL_EM),
-            LABEL_EM,
-            LABEL.length,
-            0,
-            world.fg,
-        );
-        g.textAlign(LEFT);
-        g.pop();
-
-        /* A visible SMOOTH effect: the bound action retargets a Q16 tween
-         * sampled through the nautilus shim. It is page state, not a device
-         * fact, and it interpolates between frames instead of jumping. */
-        this.motion.tick();
-        g.fill(world.fg);
-        g.rect(8, 8, ((this.motion.sample(0) >> 16) & 127) + 1, 4);
+        LAYERS.present(g, world, tick, this, NO_SCOPE);
     }
 
     private retarget(): void {

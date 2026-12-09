@@ -717,7 +717,7 @@ differently.
   (text is not wired into `lk_draw` yet). Reproduce with
   `textpreview --text LEAFOS --x 24 --y 150 --em 32`.
 - **The run record grew 12 -> 14 B and the run-array golden was re-pinned**
-  (`tests/leafos.test.mjs`, `RUN_BYTES` 12 -> 14, `text-run-golden` hash
+  (`tests/leafos-text-runs.test.mjs`, `RUN_BYTES` 12 -> 14, `text-run-golden` hash
   `0xf0814064e08141ab` -> `0x3c4defa58e0c52e0`). The geometry is unchanged; the
   BYTES changed because two fields were added, and the parity gate hashes bytes.
 - **K was chosen by measurement, not by taste.** On the reference face

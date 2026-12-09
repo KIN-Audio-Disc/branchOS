@@ -281,6 +281,50 @@ target_include_directories(test_arachnid_sink PRIVATE
     "${PROJECT_ROOT}/tests/host/fakes"
     "${PROJECT_ROOT}/third_party/kin-engines/arachnid/include"
 )
+
+# Vendored arachnid regression protocol: compile and RUN the upstream
+# log-ring proof from the pinned tree itself (wrap-preempt and u32-wrap), so
+# a re-vendor that drops or weakens it fails this host gate, not only the pin
+# byte check. A missing protocol file or marker fails configure loudly.
+set(ARACHNID_REGRESSION_ROOT
+    "${PROJECT_ROOT}/third_party/kin-engines/arachnid")
+foreach(_arachnid_required
+        "${ARACHNID_REGRESSION_ROOT}/CMakeLists.txt"
+        "${ARACHNID_REGRESSION_ROOT}/src/log.c"
+        "${ARACHNID_REGRESSION_ROOT}/tests/test_log.c")
+    if(NOT EXISTS "${_arachnid_required}")
+        message(FATAL_ERROR
+            "vendored arachnid regression protocol missing: ${_arachnid_required}")
+    endif()
+endforeach()
+file(READ "${ARACHNID_REGRESSION_ROOT}/tests/test_log.c" _arachnid_protocol)
+foreach(_arachnid_marker "wrap-preempt:" "u32-wrap:")
+    string(FIND "${_arachnid_protocol}" "${_arachnid_marker}" _arachnid_marker_at)
+    if(_arachnid_marker_at EQUAL -1)
+        message(FATAL_ERROR
+            "vendored arachnid regression protocol lacks ${_arachnid_marker}")
+    endif()
+endforeach()
+file(STRINGS "${ARACHNID_REGRESSION_ROOT}/CMakeLists.txt" _arachnid_project_line
+     REGEX "^project\\(arachnid VERSION [0-9]+\\.[0-9]+\\.[0-9]+")
+if(NOT _arachnid_project_line)
+    message(FATAL_ERROR
+        "cannot read the pinned arachnid project version from ${ARACHNID_REGRESSION_ROOT}/CMakeLists.txt")
+endif()
+string(REGEX REPLACE
+    "^project\\(arachnid VERSION ([0-9]+\\.[0-9]+\\.[0-9]+).*" "\\1"
+    _arachnid_project_version "${_arachnid_project_line}")
+add_executable(test_vendored_arachnid_log
+    "${ARACHNID_REGRESSION_ROOT}/src/log.c"
+    "${ARACHNID_REGRESSION_ROOT}/tests/test_log.c"
+)
+target_include_directories(test_vendored_arachnid_log PRIVATE
+    "${ARACHNID_REGRESSION_ROOT}/include"
+)
+target_compile_definitions(test_vendored_arachnid_log PRIVATE
+    ARACHNID_ENABLED=1
+    ARACHNID_TEST_PROJECT_VERSION="${_arachnid_project_version}"
+)
 add_executable(test_id3
     "${PROJECT_ROOT}/src/id3.c"
     "${PROJECT_ROOT}/tests/test_id3.c"
@@ -919,6 +963,7 @@ kin_host_test(bond_store_format test_bond_store_format core)
 kin_host_test(bond_store_host test_bond_store_host core)
 kin_host_test(sr1120_fake_spi test_sr1120_fake_spi core)
 kin_host_test(arachnid_sink test_arachnid_sink core)
+kin_host_test(vendored_arachnid_log test_vendored_arachnid_log core)
 kin_host_test(native_mailbox test_native_mailbox core)
 kin_host_test(library_manager test_library_manager core)
 kin_host_test(kdp_encoder test_kdp_encoder kdp)
@@ -1005,8 +1050,12 @@ set(LEAFOS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LEAFOS_KIN_ENGINES_DIR "${PROJECT_ROOT}/third_party/kin-engines" CACHE PATH "" FORCE)
 add_subdirectory("${PROJECT_ROOT}/third_party/leafos"
                  "${CMAKE_CURRENT_BINARY_DIR}/leafos-host")
+# The device's door implementation in src/creative_guest.c must own this symbol;
+# the pinned core's native test helper of the same name is renamed here.
+target_compile_definitions(leafos_core PRIVATE
+    lk_wasm_state_read_lane=leafos_native_state_read_lane)
 
-# The v8 creative GUEST (leafOS v0.37.1, 02d48dd): instantiated under WAMR,
+# The v8 creative GUEST (leafOS bbcde32, untagged): instantiated under WAMR,
 # drawing through DOORS into an ADOPTED core. Since E6 this is the default UI's
 # renderer (src/ui_source_as.c), so this gate proves the shipping path's
 # adoption contract — the refused-door scan, the exact 27 leafos / 3 albatross

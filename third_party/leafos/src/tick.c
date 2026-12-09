@@ -8,6 +8,7 @@
 #include "leafos_core.h"
 #include "leafos_user.h"
 #include "cd.h"
+#include "playback.h" /* the seek→position derivation this door owns */
 
 /* The wheel's three owner numbers live in nautilus (one place, not restated
  * here): the grid's detent count, hysteresis OFF and Slider Resolution
@@ -164,6 +165,10 @@ lk_core *lk_init(void *arena, size_t bytes, const lk_profile *prof) {
    * here rather than assumed, exactly like the mount above. It costs the struct
    * nothing: it is the arena tail's third region. */
   lk_user_reset(c);
+  /* THE MOTION REGISTRY (src/motion.c): the arena tail is not zeroed by the
+   * carve, and an idle slot reads as zero only because the sampler contexts
+   * are established here. It costs sizeof(lk_core) nothing. */
+  lk_motion_init(c);
   /* THE STATE CHANNEL (src/state.c): the record a sketch reads is built here
    * once too, so the first frame has one — a tick-0 core is a real state and
    * an empty channel would draw the documented defaults instead. */
@@ -223,6 +228,10 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
    * reason lk_pack_tick does: the observer reads this tick's state, and the
    * frame stays a pure function of state (D5) because nothing here draws. */
   lk_user_tick(c);
+  /* THE MOTION REGISTRY: one tick for the whole registry, after the input
+   * that may retarget a slot and before the state that reports it. The frame
+   * stays a pure function of state (D5): no sampler here paints a pixel. */
+  lk_motion_tick(c);
   /* THE STATE CHANNEL: rebuilt from the state this tick established and BEFORE
    * the draw, exactly like the two jobs above — a frame stays a pure function
    * of state, and the bytes a sketch reads describe the frame it draws. */
@@ -231,8 +240,8 @@ void lk_tick(lk_core *c, const lk_event *ev, int nev) {
   lk_cost_fill(c);
 }
 
-/* The the generated view HOME ring flag. The TABLE lives in the pin (the generated view/views.h:
- * six sectors, four wedges per screen, the links, the stack): what stays in
+/* The generated view HOME ring flag. The TABLE lives in the generated nav
+ * registry (six sectors on every page, the links, the stack): what stays in
  * this core is the product policy — the selection byte, the dispatcher in
  * input.c, the painters in layers.c. */
 
@@ -437,6 +446,8 @@ int lk_reason_ticks(const lk_core *c) {
 }
 
 /* Seek: the normalised track position the wheel scrubs on PLAYING. */
+#define LK_CURSOR_FULL_TURN_DEGREES 360
+
 int lk_seek(const lk_core *c) {
   if (c == 0)
     return 0;
@@ -444,13 +455,43 @@ int lk_seek(const lk_core *c) {
 }
 
 void lk_seek_set(lk_core *c, int v) {
+  int accepted;
+  int dur, before, after;
+  int64_t degrees;
+
   if (c == 0)
     return;
+  before = lk_media_position(c);
+  /* An out-of-range seek still clamps, but the jump belongs to an ACCEPTED
+   * transport command: a refused FF/REWIND must not move the tab, bump the
+   * generation the presentation layer watches, or animate. */
+  accepted = v >= 0 && v <= LK_SEEK_MAX;
   if (v < 0)
     v = 0;
   if (v > LK_SEEK_MAX)
     v = LK_SEEK_MAX;
   c->seek = (uint8_t)v;
+  if (!accepted)
+    return;
+  dur = lk_media_duration(c);
+  if (dur <= 0)
+    return;
+  /* The element's position follows the accepted seek BEFORE the cursor
+   * target is derived: both the arc and the host's time answer must name
+   * the new sample on the command's own frame. The tab is the authority:
+   * a short track or a clamped/unchanged seek can move `seek` without moving
+   * `position`, and that is NOT a jump to publish. */
+  lk_pb_position_from_seek(c);
+  after = lk_media_position(c);
+  if (after == before)
+    return;
+  degrees = ((int64_t)LK_CURSOR_FULL_TURN_DEGREES * (int64_t)after) /
+            (int64_t)dur;
+  if (degrees < 0)
+    degrees = 0;
+  else if (degrees > LK_CURSOR_FULL_TURN_DEGREES - 1)
+    degrees = LK_CURSOR_FULL_TURN_DEGREES - 1;
+  (void)lk_motion_cursor_jump(c, (int32_t)(degrees << 16));
 }
 
 void lk_volume_set(lk_core *c, int v) {

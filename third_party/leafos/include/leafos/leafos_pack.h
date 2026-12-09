@@ -242,7 +242,7 @@ int lk_audio_current(const struct lk_core *c, lk_audio_desc_t *out);
  * THIS IS THE NUMBER `lk_record_bind` WANTS (leafos_user.h "WHICH record"), and
  * the host cannot derive it. `lk_pack_current` / `lk_pack_release_id` report a
  * RELEASE (an index into the release list, keyed by `album_id`), while the user
- * image's LIKED bitset — and therefore the PLAYING like-wedge — is addressed by
+ * image's LIKED bitset — and therefore the transport's like verb — is addressed by
  * RECORD. The two are different numbering spaces: the shipped fixture happens to
  * be ten records over ten releases, but a release with a track list has more
  * records than releases, so "release 3" is not "record 3" and never was. The

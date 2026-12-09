@@ -122,7 +122,7 @@ mAh figure or SoC current is §9.
   determinism runner) and, via `add_subdirectory`, `gyrfalcon` (10
   native golden frames + 5 colour goldens).
 - `pnpm test` — `tests/*.test.mjs` (`scripts/test.sh`): `tests/gyrfalcon.test.mjs`,
-  `tests/leafos.test.mjs`, `tests/leafos-abi.test.mjs`. The native-vs-wasm
+  `tests/leafos-text-runs.test.mjs`, `tests/leafos-abi.test.mjs`. The native-vs-wasm
   determinism gate (`tests/release/leafos-wasm.test.mjs`) is release-only; the
   source ↔ artefact gate (`tests/artifact/leafos-wasm.test.mjs`) is a
   path-filtered push lane.

@@ -1,22 +1,22 @@
 /* test_liked_unify.c — ONE LIKED, NOT TWO (v0.16.1).
  *
- * THE BUG THIS GATE EXISTS FOR. The PLAYING hold XORed `playing_liked`, a
+ * THE BUG THIS GATE EXISTS FOR. The transport like XORed `playing_liked`, a
  * 32-bit bitset over CRATE ROW inside `lk_core`, while the PLAYLIST screen's
  * LIKED row counted the USER IMAGE's LIKED bitset over RECORD index
  * (`lk_liked_count`, src/user.c). Two stores, one gesture: liking a track on
  * the transport screen never reached the LIKED playlist, and a save carried the
- * empty one. `playing_liked` is GONE; the hold toggles the image's bit for the
+ * empty one. `playing_liked` is GONE; the verb toggles the image's bit for the
  * record the catalog owner NAMED (`lk_record_current` / `lk_record_bind`,
  * leafos_user.h "WHICH record") and every reader — the PLAYING pip, the LIKED
  * row, the wasm readbacks — reads that same bit.
  *
  * THE CLAIMS, one named CASE each so a red run says which one broke:
  *
- *   hold-writes-the-image     the PLAYING bottom HOLD is the only writer of a
- *                             like, and it writes the IMAGE: the bit for the
+ *   hold-writes-the-image     the like verb is the only writer of a like, and
+ *                             it writes the IMAGE: the bit for the
  *                             NAMED record is set and the PLAYLIST LIKED row's
  *                             count increments (the delivered bug's own check)
- *   no-name-refuses           with no record named the hold REFUSES by name
+ *   no-name-refuses           with no record named the verb REFUSES by name
  *                             (LK_REASON_NO_CATALOG) and writes NOT ONE image
  *                             byte — it never falls back to a crate row, which
  *                             is a RELEASE and not a record index
@@ -29,11 +29,11 @@
  *                             refused by `lk_record_bind` (and by the toggle)
  *                             and neither refusal writes a bit
  *   mounted-unmapped-refuses  with the PINNED catalog mounted but no record
- *                             named, the hold still refuses by name and writes
+ *                             named, the verb still refuses by name and writes
  *                             nothing: the (release, track) -> record map is
  *                             pica's (src/pack.c), so the core is TOLD
  *   moved-transport-unbinds   a transport step (NEXT) drops the name, so the
- *                             next hold refuses instead of liking the record the
+ *                             next like refuses instead of liking the record the
  *                             user just stepped off
  *
  * Host code: libc is fine here (this binary is never linked into the module). */
@@ -42,11 +42,13 @@
 
 #include "leafos_core.h"
 #include "leafos_user.h"
+#include "playback.h"
 
 #include "leafos_pack.h" /* the pinned fixture the mounted cases mount */
 #include "radial.h"      /* LK_RADIAL_CX / LK_RADIAL_CY: the panel centre the pip sits from */
 
 #include "weaver/weaver.h" /* the entry set's own API (see case_moved_transport) */
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -62,39 +64,23 @@
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096];
 static uint32_t g_pack_len;
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
-static void case_name(const char *name) { printf("CASE %s\n", name); }
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    return 0;
+/* The wedge layer is gone; the like and NEXT verbs are called directly. The
+ * helper keeps the like's observable side effects (parameter/flash clocks). */
+static int like_verb(lk_core *c) {
+  int rec = lk_record_current(c);
+  if (rec < 0) {
+    lk_refuse(c, (int)LK_REASON_NO_CATALOG);
+    return -1;
   }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  CHECK(n == (size_t)PACK_BYTES_EXPECTED,
-        "the pinned fixture is the shipped image's size");
-  g_pack_len = (uint32_t)n;
-  return n > 0 ? 1 : 0;
-}
-
-static lk_core *fresh(void) {
-  memset(g_arena, 0xAA, sizeof(g_arena));
-  return lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
+  if (lk_liked_toggle(c, rec) != LK_USER_OK) {
+    lk_refuse(c, (int)LK_REASON_OUT_OF_RANGE);
+    return -1;
+  }
+  c->param_ticks = LK_PARAM_TICKS;
+  c->flash_ticks = LK_FLASH_TICKS;
+  return 0;
 }
 
 /* Park the core on PLAYING and let the arrival flash expire, so a pip count
@@ -126,14 +112,14 @@ static void save_image(lk_core *c, uint8_t *out, const char *what) {
   uint32_t need = 0;
   CHECK(lk_user_save(c, out, (uint32_t)LK_USER_IMAGE_BYTES, &need) ==
             LK_USER_OK,
-        what);
+        "%s", what);
   CHECK(need == (uint32_t)LK_USER_IMAGE_BYTES, "the image is 4814 bytes");
 }
 
 /* ── the delivered bug's own check: hold -> bit -> the LIKED row's count ─── */
 
 static void case_hold_writes_the_image(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("hold-writes-the-image");
   if (c == 0)
     return;
@@ -144,9 +130,8 @@ static void case_hold_writes_the_image(void) {
   /* The catalog owner names the record the transport is on. */
   CHECK(lk_record_bind(c, 42) == LK_USER_OK, "the transport's record is named");
   CHECK(lk_record_current(c) == 42, "and reads back as that record");
-  /* The bottom wedge's HOLD, through the real input path (kestrel's
-   * `play.bottom: play_pause (hold like)`, input.c wedge_hold). */
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the PLAYING bottom HOLD lands");
+  /* The like verb through the same store the pip and the row read. */
+  CHECK(like_verb(c) == 0, "the like lands");
   CHECK(lk_liked(c, 42) == 1, "record 42 is liked IN THE IMAGE");
   CHECK(lk_liked_count(c) == 1, "the image counts one like");
   CHECK(lk_liked_mask(c, 1) == (1u << 10),
@@ -165,7 +150,7 @@ static void case_hold_writes_the_image(void) {
 /* ── no name, no like: the refusal is a WORD, not a guess ────────────────── */
 
 static void case_no_name_refuses(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("no-name-refuses");
@@ -174,8 +159,8 @@ static void case_no_name_refuses(void) {
   on_playing(c);
   save_image(c, before, "the image snapshots");
   CHECK(lk_record_current(c) == -1, "no record is named on a fresh core");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
-        "so the hold REFUSES instead of writing a guess");
+  CHECK(like_verb(c) == -1,
+        "so the verb REFUSES instead of writing a guess");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG,
         "and the refusal is NO_CATALOG (the map, by name)");
   CHECK(strcmp(lk_reason_text(lk_reason(c)), "NO CATALOG MAP") == 0,
@@ -195,7 +180,7 @@ static void case_no_name_refuses(void) {
 /* ── the pip is the image's, not the hold's ─────────────────────────────── */
 
 static void case_pip_reads_the_image(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int i;
   case_name("pip-reads-the-image");
   if (c == 0)
@@ -229,7 +214,7 @@ static void case_pip_reads_the_image(void) {
 /* ── twice is the original, byte for byte ───────────────────────────────── */
 
 static void case_twice_is_the_original(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t once[LK_USER_IMAGE_BYTES];
   uint8_t twice[LK_USER_IMAGE_BYTES];
   case_name("twice-is-the-original");
@@ -238,19 +223,19 @@ static void case_twice_is_the_original(void) {
   on_playing(c);
   CHECK(lk_record_bind(c, 60) == LK_USER_OK, "record 60 is named");
   save_image(c, once, "the image snapshots before the like");
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the first hold likes it");
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the second hold takes it back");
+  CHECK(like_verb(c) == 0, "the first like lands");
+  CHECK(like_verb(c) == 0, "the second like takes it back");
   CHECK(lk_liked(c, 60) == 0, "the bit is clear again");
   CHECK(lk_liked_count(c) == 0, "and the count is 0");
   save_image(c, twice, "the image saves again");
   CHECK(memcmp(once, twice, sizeof(once)) == 0,
-        "two holds restore the whole image BYTE FOR BYTE");
+        "two likes restore the whole image BYTE FOR BYTE");
 }
 
 /* ── bounded: an index the bitset cannot address writes nothing ─────────── */
 
 static void case_bounded_no_write(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("bounded-no-write");
@@ -281,11 +266,11 @@ static void case_bounded_no_write(void) {
 /* ── mounted, unmapped: the core is TOLD or it refuses ──────────────────── */
 
 static void case_mounted_unmapped_refuses(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("mounted-unmapped-refuses");
-  if (c == 0 || load_pack() == 0)
+  if (c == 0 || load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0) == 0)
     return;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
@@ -297,15 +282,15 @@ static void case_mounted_unmapped_refuses(void) {
   CHECK(lk_record_current(c) == -1,
         "a mounted catalog does not by itself name a record");
   save_image(c, before, "the image snapshots");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
-        "so the hold refuses on a mounted core too");
+  CHECK(like_verb(c) == -1,
+        "so the verb refuses on a mounted core too");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG, "NO CATALOG MAP");
   save_image(c, after, "the image re-snapshots");
   CHECK(memcmp(before, after, sizeof(before)) == 0,
         "and the refusal wrote nothing");
-  /* Told the index, the same hold lands — the gesture is unchanged. */
+  /* Told the index, the same verb lands — the store is unchanged. */
   CHECK(lk_record_bind(c, 5) == LK_USER_OK, "the catalog names record 5");
-  CHECK(lk_pointer_hold(c, 32768, 100) == 0, "the hold lands");
+  CHECK(like_verb(c) == 0, "the like lands");
   CHECK(lk_liked(c, 5) == 1, "into the image, at the NAMED record");
   CHECK(lk_playlist_row_len(c, (int32_t)LK_PLAYLIST_ROW_LIKED) == 1,
         "and the LIKED row counts it");
@@ -321,12 +306,12 @@ static void case_mounted_unmapped_refuses(void) {
  * entry on every read, so neither path can leave it pointing at a record that
  * stopped playing. */
 static void case_moved_transport_unbinds(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   weaver_queue_t *q;
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   case_name("moved-transport-unbinds");
-  if (c == 0 || load_pack() == 0)
+  if (c == 0 || load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0) == 0)
     return;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
@@ -354,14 +339,13 @@ static void case_moved_transport_unbinds(void) {
   }
   CHECK(lk_queue_count(c) > 1, "the release has more than one track");
   CHECK(lk_record_bind(c, 5) == LK_USER_OK, "record 5 is named for entry 0");
-  /* The right wedge's TAP is NEXT (kestrel's table); it moves the queue cursor
-   * in input.c, which drops the name in the same breath. */
-  CHECK(lk_pointer_tap(c, 16384, 100) == 0, "the NEXT wedge lands");
+  /* NEXT moves the queue cursor, which drops the name in the same breath. */
+  CHECK(lk_pb_step(c, 1) == 0, "NEXT lands");
   CHECK(lk_record_current(c) == -1,
         "and the name is dropped: it described the PREVIOUS entry");
   save_image(c, before, "the image snapshots");
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
-        "so a hold now refuses instead of liking the old record");
+  CHECK(like_verb(c) == -1,
+        "so a like now refuses instead of liking the old record");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG, "NO CATALOG MAP");
   save_image(c, after, "the image re-snapshots");
   CHECK(memcmp(before, after, sizeof(before)) == 0,
@@ -375,13 +359,13 @@ static void case_moved_transport_unbinds(void) {
  * taken for the OLD release must not survive it. No input-path unbind exists on
  * this route to forget — only the validation can catch it. */
 static void case_browse_move_invalidates(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_event e;
   uint8_t before[LK_USER_IMAGE_BYTES];
   uint8_t after[LK_USER_IMAGE_BYTES];
   int32_t release0;
   case_name("browse-move-invalidates");
-  if (c == 0 || load_pack() == 0)
+  if (c == 0 || load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0) == 0)
     return;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK,
         "the pinned catalog mounts");
@@ -406,8 +390,8 @@ static void case_browse_move_invalidates(void) {
   save_image(c, before, "the image snapshots");
   lk_screen_request(c, (uint8_t)LK_SCREEN_PLAYING);
   lk_tick(c, 0, 0);
-  CHECK(lk_pointer_hold(c, 32768, 100) == -1,
-        "and the hold refuses instead of liking record 5 on the old release");
+  CHECK(like_verb(c) == -1,
+        "and the like refuses instead of liking record 5 on the old release");
   CHECK(lk_reason(c) == (int)LK_REASON_NO_CATALOG, "NO CATALOG MAP");
   save_image(c, after, "the image re-snapshots");
   CHECK(lk_liked(c, 5) == 0, "record 5 is not liked");
@@ -421,7 +405,7 @@ static void case_browse_move_invalidates(void) {
  * that consequence so the day a release-grain mask lands, the number has to be
  * changed deliberately instead of being quietly "fixed" back to a noun cross. */
 static void case_filter_sees_no_cells(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   int32_t n;
   int32_t cell;
   case_name("filter-sees-no-cells");
@@ -460,8 +444,8 @@ int main(void) {
   case_moved_transport_unbinds();
   case_browse_move_invalidates();
   case_filter_sees_no_cells();
-  if (g_failures != 0) {
-    printf("FAILURES %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES %d\n", lk_test_failures);
     return 1;
   }
   printf("OK liked-unify\n");

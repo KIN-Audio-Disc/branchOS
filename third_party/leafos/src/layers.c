@@ -68,9 +68,9 @@ int lk_screen_steps_rows(const lk_core *c) {
   return p != 0 && (p->caps & (uint16_t)LK_CAP_LIST) != 0u;
 }
 
-int lk_screen_draws_wedges(const lk_core *c) {
+int lk_screen_has_transport(const lk_core *c) {
   const lk_screen_page *p = page_of(c);
-  return p != 0 && (p->caps & (uint16_t)LK_CAP_WEDGES) != 0u;
+  return p != 0 && (p->caps & (uint16_t)LK_CAP_TRANSPORT) != 0u;
 }
 
 /* The reader asks the page that owns the cursor encoding instead of decoding

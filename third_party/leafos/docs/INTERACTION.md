@@ -73,7 +73,7 @@ silent re-use of `phi` in the renderer.
   Hick's law is the reason.
 - **Not a hidden gesture surface.** Tap is the gesture and back is the 12
   o'clock control; both are named in the dashboard. SWIPE is a documented core
-  stub, not a feature to discover. LONGPRESS only holds a PLAYING wedge.
+  stub, not a feature to discover. LONGPRESS only records a declared ring-sector hold.
 - **Not a host-side physics model.** The browser sends an absolute angle and
   reads the grid steps; `nt_wheel` and `nt_polar_i` own the math. A host that
   recomputes a damp or a detent is a second implementation and a defect.
@@ -146,10 +146,12 @@ The hint is a **teaching** hint, not furniture (the back it names is sector 0, L
   bezel — the visible half of `lk_screen_back`, which pops exactly ONE screen
   off the kestrel stack (PLAYING reached from BROWSE returns to BROWSE).
 
-PLAYING's wedges are the same recognition argument in input form: top BACK,
-right NEXT (hold = fast-forward), bottom PLAY/PAUSE (hold = like the current
-crate row), left PREV (hold = rewind), around the 88 px cover that is
-no action (kestrel's medallion rule, `lk_pointer_tap`/`lk_pointer_hold`).
+PLAYING's ring is the same recognition argument in input form: six sectors
+around the 88 px cover, with 12 o'clock always BACK, and no verb hidden in a
+radius band. NEXT, FF, SELECT, REWIND and PREV are `@action` targets on those
+sectors, using HOME's declared-target pattern; like remains a direct host
+action. Inside the medallion there is no action on any page
+(`lk_pointer_tap`/`lk_pointer_hold`).
 BROWSE's grid is the same argument as a surface: the tiles ARE the options,
 the cursor IS the selection, and an empty cell is an honest hole.
 

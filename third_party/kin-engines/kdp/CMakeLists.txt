@@ -74,6 +74,16 @@ add_test(NAME op-sweep-byte-identity
   COMMAND kdp-op-sweep-tests
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/op-sweep.golden.txt)
 
+# motion_state: the third TLV record op. The test compiles the same generated
+# op/layout rows as the sweep, checks the generated ids and widths, walks a
+# record and an old reader's skip, and reads the sweep golden to prove the op
+# is present in both dialect walks.
+add_executable(kdp-motion-state-tests tests/test_motion_state.c)
+target_link_libraries(kdp-motion-state-tests PRIVATE kdp)
+add_test(NAME motion-state-record
+  COMMAND kdp-motion-state-tests
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/op-sweep.golden.txt)
+
 # emit -> execute -> compare work buffer, stats, pixels and frame hash.
 # Wire v5 reserves the seven legacy opcodes: each is refused by name in both
 # walks, by writer and decoder, and no active row reuses its number.
@@ -112,3 +122,11 @@ add_test(NAME genops-authority
 add_test(NAME op-sweep-golden-check
   COMMAND ${Python3_EXECUTABLE}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/opsweep/opsweep.py --check)
+
+# Negative control for the two-axis identity. Literals only: a stale library
+# header, wire byte or live doc number fails here; the two axes are never
+# derived from each other, and neither is a dependency pin (the SHA is).
+add_test(NAME identity-negative-control
+  COMMAND ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity.py
+          ${CMAKE_CURRENT_SOURCE_DIR}/..)

@@ -7,10 +7,22 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
-import { RingSector, PageDecl, WedgeDecl } from "./ring";
+import { ListRow, RingSector, PageDecl } from "./ring";
+import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../nav.generated";
 
-const ROWS: i32 = 6;
+/* The six painted bands ARE the hit bands. These flat literals are the ONE
+ * row geometry: the registry generator derives the AS paint view and the C
+ * tap view from them. */
+export const ROWS: ListRow[] = [
+  { id: "row0", cy: 48, r: 6 },
+  { id: "row1", cy: 64, r: 6 },
+  { id: "row2", cy: 80, r: 6 },
+  { id: "row3", cy: 96, r: 6 },
+  { id: "row4", cy: 112, r: 6 },
+  { id: "row5", cy: 128, r: 6 }
+];
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -25,36 +37,37 @@ export const RING: RingSector[] = [
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 3, screen: "playlist", module: "playlist", medallion: false };
-export const WEDGES: WedgeDecl[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
-];
-
 
 export class PlaylistPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const rows: i32 = ROWS < RING.length ? ROWS : RING.length;
-    const accent = world.ink(TOKEN_SELECTION);
-    const fg = world.fg;
-    for (let i: i32 = 0; i < rows; i++) {
-      const y: i32 = 44 + i * 24;
-      if (i == <i32>world.selection) {
-        g.fill(g.color(accent.r, accent.g, accent.b, 255));
-      } else {
-        g.fill(g.color(fg.r, fg.g, fg.b, 255));
-      }
-      g.rect(18, y, 204, 18, 3);
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
+      const radii: i32[] = LIST_ROW_RADII[PAGE.id];
+      const accent = world.ink(TOKEN_SELECTION);
+      const fg = world.fg;
+      for (let i: i32 = 0; i < centres.length; i++) {
+        if (i == <i32>world.selection) {
+          g.fill(g.color(accent.r, accent.g, accent.b, 255));
+        } else {
+          g.fill(g.color(fg.r, fg.g, fg.b, 255));
+        }
+        g.rect(18, centres[i] - radii[i], 204, 2 * radii[i], 3);
+      }
+      return;
+    }
+    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+  }
+
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   // PLAYLIST's rows come from its own ring; nav hooks emit no ops.

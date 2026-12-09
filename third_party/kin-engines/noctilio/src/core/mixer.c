@@ -306,6 +306,42 @@ void noc_bus_pitch_apply(noctilio_stereo_f32_t *dst, uint32_t n) {
  * and rate < 1 leaves the file cursor exactly where the taps ended.
  */
 
+/* The tail-carry invariant is shared by the track and bus resampler loops:
+ * when the tap head ends BEFORE the feed, frames at/after the true end belong
+ * to the next call and move to the front of the feed; otherwise the API's own
+ * carry points into the next contiguous feed and nothing is held. Keep the
+ * phase and the frame order identical in both paths, including the defensive
+ * clamp to the bounded stash. Only the CALLER decides where the held frames
+ * are copied out: the track loop drains its stash at the end of the outer
+ * loop, while the bus loop stores it immediately. Vocoder spill is a
+ * different state machine and is deliberately not touched here. */
+static void noc_resample_carry(noc_tape_t *tp, noctilio_stereo_f32_t *work,
+                               uint32_t in, float pos_end, uint32_t *have) {
+    if (pos_end < (float)in) {
+        uint32_t keep = (uint32_t)pos_end;
+        uint32_t left = (keep < in) ? in - keep : 0u;
+        if (left > NOC_TAPE_STASH_FRAMES) {
+            /* Unreachable by construction (over-feed is < 2 frames); clamp
+             * defensively by dropping the oldest instead of overflowing. */
+            keep = in - NOC_TAPE_STASH_FRAMES;
+            left = NOC_TAPE_STASH_FRAMES;
+        }
+        if (left > 0u) {
+            memmove(work, work + keep,
+                    (size_t)left * sizeof(*work));
+        }
+        *have = left;
+        tp->rs.position = pos_end - (float)keep;
+    } else {
+        /* Under-fed or exact: the carry already points into the next
+         * contiguous feed; re-derive it explicitly so the phase never
+         * depends on the capacity-guard reset path. */
+        *have = 0u;
+        tp->stash_n = 0u;
+        tp->rs.position = pos_end - (float)in;
+    }
+}
+
 static uint32_t noc_tape_produce(uint8_t t, noctilio_stereo_f32_t *out, uint32_t n, bool *eof) {
     noctilio_track_t *tr = &g_noc.tracks[t];
     noc_tape_t *tp = &g_noc.tape[t];
@@ -405,30 +441,9 @@ static uint32_t noc_tape_produce(uint8_t t, noctilio_stereo_f32_t *out, uint32_t
         float pos_end_true = pos_before + (float)got * rate;
         prod += got;
 
-        if (pos_end_true < (float)in) {
-            /* Over-fed (only the sub-frame rounding case: tiny buffers at
-             * rate < 1): frames at/after the true end position belong to
-             * the future — hold them in the stash, keep the phase. */
-            uint32_t keep = (uint32_t)pos_end_true;
-            uint32_t left = (keep < in) ? in - keep : 0u;
-            if (left > NOC_TAPE_STASH_FRAMES) {
-                /* Unreachable by construction (over-feed is < 2 frames);
-                 * clamp defensively by dropping the oldest instead of
-                 * overflowing the stash. */
-                keep = in - NOC_TAPE_STASH_FRAMES;
-                left = NOC_TAPE_STASH_FRAMES;
-            }
-            for (uint32_t i = 0; i < left; i++)
-                work[i] = work[keep + i];
-            have = left;
-            tp->rs.position = pos_end_true - (float)keep;
-        } else {
-            /* Under-fed or exact: the API carry already points into the
-             * next contiguous feed; re-derive it explicitly so the phase
-             * never depends on the capacity-guard reset path. */
-            have = 0;
-            tp->rs.position = pos_end_true - (float)in;
-        }
+        /* Over-fed (only the sub-frame rounding case) holds the tail for
+         * the next call; exact/under-fed re-derives the contiguous carry. */
+        noc_resample_carry(tp, work, in, pos_end_true, &have);
 
         if (got == 0) {
             if (*eof)
@@ -629,23 +644,13 @@ noctilio_err_t noctilio_process(noctilio_stereo_f32_t *out, uint32_t frames) {
             noctilio_resample_linear(&bt->rs, g_noc.bus_tape_buf, inner_need, mix, n, &bout);
             float bpos_end = bpos_before + (float)bout * bus_speed;
 
-            if (bpos_end < (float)inner_need) {
-                uint32_t keep = (uint32_t)bpos_end;
-                uint32_t bleft = (keep < inner_need) ? inner_need - keep : 0u;
-                if (bleft > NOC_TAPE_STASH_FRAMES) {
-                    keep = inner_need - NOC_TAPE_STASH_FRAMES;
-                    bleft = NOC_TAPE_STASH_FRAMES;
-                }
-                for (uint32_t i = 0; i < bleft; i++)
-                    g_noc.bus_tape_buf[i] = g_noc.bus_tape_buf[keep + i];
-                for (uint32_t i = 0; i < bleft; i++)
-                    bt->stash[i] = g_noc.bus_tape_buf[i];
-                bt->stash_n = (uint8_t)bleft;
-                bt->rs.position = bpos_end - (float)keep;
-            } else {
-                bt->stash_n = 0;
-                bt->rs.position = bpos_end - (float)inner_need;
-            }
+            noc_resample_carry(bt, g_noc.bus_tape_buf, inner_need, bpos_end,
+                               &bhave);
+            /* The bus stash is stored here rather than at the end of an
+             * outer loop: this is the last user of the bus feed this chunk. */
+            for (uint32_t i = 0; i < bhave; i++)
+                bt->stash[i] = g_noc.bus_tape_buf[i];
+            bt->stash_n = (uint8_t)bhave;
             /* bout < n is unreachable here: the inner feed is always full
              * (zero-padded), and inner_need >= floor(phase + n*speed) taps
              * every output. mix's tail stays silent from the entry memset

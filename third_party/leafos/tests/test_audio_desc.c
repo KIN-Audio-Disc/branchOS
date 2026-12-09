@@ -64,6 +64,7 @@
 
 #include "weaver/weaver.h" /* the ONE way to write a fabricated transport entry */
 #include "pica/pica.h"     /* the codes the descriptor restates */
+#include "harness.h"
 
 #ifndef LEAFOS_KIN_ENGINES_DIR_BUILD
 #define LEAFOS_KIN_ENGINES_DIR_BUILD "third_party/kin-engines"
@@ -87,36 +88,9 @@
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096];
 static uint32_t g_pack_len;
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
 /* One case name per line, so a red run names the claim that broke. */
-static void case_name(const char *name) { printf("CASE %s\n", name); }
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    return 0;
-  }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  g_pack_len = (uint32_t)n;
-  CHECK(n == (size_t)PACK_BYTES_EXPECTED,
-        "the pinned fixture is the shipped image's size");
-  return n > 0 ? 1 : 0;
-}
 
 /* Every byte of the out param set to a value the accessor never produces. */
 static void poison_desc(lk_audio_desc_t *d) {
@@ -189,7 +163,7 @@ int main(void) {
   uint32_t first_asset;
   int32_t first_ordinal = -1;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, PACK_BYTES_EXPECTED, 0))
     return 1;
 
   memset(g_arena, 0, sizeof(g_arena));
@@ -436,8 +410,8 @@ int main(void) {
    * unmount can never leave a stale number for a bind. */
   CHECK(lk_record_ordinal_current(c) == -1,
         "unmounted: no ordinal (the transport entry is gone with the pack)");
-  if (g_failures != 0) {
-    printf("FAILURES: %d\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("FAILURES: %d\n", lk_test_failures);
     return 1;
   }
   printf("OK audio-desc cases\n");

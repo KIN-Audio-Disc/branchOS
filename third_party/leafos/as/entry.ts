@@ -3,15 +3,16 @@
  * asc with --runtime stub and the generated sketch bindings produces a module
  * whose only host calls are the scalar sketch imports in as/sketch.generated.ts
  * plus the two copy doors: the frame (sk.streamCopy, the WHOLE frame — see
- * closeFrame) and the CORE'S STATE (sk.stateRead). A tick of the core emits
- * its own state record, the host copies the lanes into this module, and the
- * pages read them through as/state.generated.ts — no side block, no capture,
- * no second model.
+ * closeFrame) and the CORE'S STATE (sk.stateReadLane). A tick of the core emits
+ * its own state records; the host copies core|host ONCE here, the router asks
+ * for MOTION alone after a screen request, and the pages read both through
+ * as/state.generated.ts — no side block, no capture, no second model.
  */
 import * as sk from "./sketch.generated";
 import { ABI } from "./abi.generated";
 import { Graphics } from "./graphics";
-import { World } from "./world";
+import { World, STATE_CAP } from "./world";
+import { STATE_LANE_CORE, STATE_LANE_HOST } from "./state.generated";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
@@ -27,9 +28,8 @@ const INPUT_CAP: i32 = 65536;
  * (lk_wasm_sketch_capture_cap), and a smaller guest buffer would make the door
  * refuse a whole frame the core is holding. */
 const FRAME_CAP: i32 = 8192;
-/* The state channel's guest copy: the core's own region (leafos_core.h
- * LK_STATE_ARENA_BYTES), so both lanes always fit. */
-const STATE_CAP: i32 = 256;
+/* The state channel's guest copy is World.STATE_CAP (leafos_core.h
+ * LK_STATE_ARENA_BYTES): one prefix for core|host, one for the motion read. */
 
 const inputBytes = new Uint8Array(INPUT_CAP);
 const frameBytes = new Uint8Array(FRAME_CAP);
@@ -75,6 +75,11 @@ export function state_cap(): I32 { return STATE_CAP; }
 /* Bytes the host copied on the last call, and the named "the core emitted no
  * record" answer — a page asks this rather than reading a zero as screen 0. */
 export function state_len(): I32 { return stateLen; }
+/* The motion-only buffer and its last read, named for hosts that prove the
+ * lane split instead of reading a second whole-state copy. */
+export function motion_ptr(): I32 { return <i32>liveWorld.motionBytes.dataStart; }
+export function motion_cap(): I32 { return liveWorld.motionBytes.length; }
+export function motion_len(): I32 { return liveWorld.motionLen; }
 export function state_present(): I32 { return liveWorld.present ? 1 : 0; }
 export function screen(): I32 { return stateLen > 0 ? <i32>liveWorld.screen : -1; }
 export function active_sketch(): I32 { return router.active; }
@@ -118,10 +123,12 @@ function closeFrame(): I32 {
   return frameLen;
 }
 
-/* The host's copy of the core's state lanes, then the parse: absent is a
- * NAMED answer and the pages draw the documented defaults. */
+/* ONE core|host read per present, then the parse: absent is a NAMED answer
+ * and the pages draw the documented defaults. Motion has its own read and its
+ * own buffer in the router, never a second whole-state copy here. */
 function readState(): bool {
-  const len: I32 = sk.stateRead(<i32>stateBytes.dataStart, STATE_CAP);
+  const len: I32 = sk.stateReadLane(<i32>stateBytes.dataStart, STATE_CAP,
+                                    STATE_LANE_CORE | STATE_LANE_HOST);
   stateLen = len > 0 ? len : 0;
   return liveWorld.parse(stateBytes, stateLen);
 }

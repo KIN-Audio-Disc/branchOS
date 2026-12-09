@@ -138,6 +138,22 @@ static void copy_bytes(uint8_t *dst, const uint8_t *src, size_t count) {
 #undef OPS_CRC_FN
 #undef OPS_GET_U16
 
+/* Flagged length bytes, TLV extents and retired ids are wire rules shared
+ * with gyrfalcon's executor. This engine supplies its generated layout type,
+ * payload function and retired predicate; every refusal below keeps KDP's
+ * own status and reason string. */
+#define OPS_PREFIX_LAYOUT_T kdp_op_layout
+#define OPS_PREFIX_PAYLOAD_FN kdp_layout_payload_size
+#define OPS_PREFIX_LINKAGE static
+#define OPS_PREFIX_FN kdp_wire_prefix
+#define OPS_PREFIX_IS_RETIRED(op) (find_retired((uint8_t)(op)) != NULL)
+#include "../../shared/wire_prefix.inc"
+#undef OPS_PREFIX_IS_RETIRED
+#undef OPS_PREFIX_FN
+#undef OPS_PREFIX_LINKAGE
+#undef OPS_PREFIX_PAYLOAD_FN
+#undef OPS_PREFIX_LAYOUT_T
+
 size_t kdp_op_payload_size(uint8_t opcode, const uint8_t *payload,
                            size_t available) {
   return kdp_layout_payload_size(find_layout(opcode), payload, available);
@@ -370,7 +386,10 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
     const kdp_op_layout *layout;
     const uint8_t *payload = NULL;
     size_t payload_len = 0U;
+    size_t prefix = 0U;
     size_t advance;
+    int unknown_ext = 0;
+    ops_prefix_status wp;
 
     if (opcode == (uint8_t)KDP_OP_END_FRAME) {
       if (len - offset != 3U) {
@@ -390,114 +409,84 @@ static kdp_frame_result walk(const uint8_t *frame, size_t len,
     result.offset = offset;
     result.op_name = (layout != NULL) ? layout->name : NULL;
 
-    /* A retired id is refused by name BEFORE either walk reads a length or
-     * guesses a payload: in a flag-clear frame it is not an unknown core
-     * opcode, and in a flagged frame it is not a skippable unknown extension.
-     * The frame is refused whole, so no consumer sees a retired op. */
-    {
+    /* One shared wire walk classifies the prefix; KDP owns the named
+     * refusals it maps those classes onto. A retired id is still refused
+     * whole, before a length byte is read, in either dialect. */
+    wp = kdp_wire_prefix(frame, len, offset, layout,
+                         (flags & KDP_FLAG_EXTENSIONS) != 0U, &prefix,
+                         &payload, &payload_len, &unknown_ext);
+    if (wp == OPS_PREFIX_RETIRED) {
       const kdp_retired_op *retired = find_retired(opcode);
+      result.status = KDP_FRAME_RETIRED_OPCODE;
+      result.reason = "KDP_RETIRED_OPCODE";
       if (retired != NULL) {
-        result.status = KDP_FRAME_RETIRED_OPCODE;
-        result.reason = "KDP_RETIRED_OPCODE";
         result.op_name = retired->name;
-        return result;
       }
+      return result;
     }
-
     if ((flags & KDP_FLAG_EXTENSIONS) != 0U &&
-        opcode >= (uint8_t)KDP_EXT_MIN_OPCODE) {
-      uint8_t n;
-      size_t expected;
-
-      /* The length byte is inside the CRC and outside the header, so it is
-       * the only thing that can tell a known extension's payload size. */
-      if (len - offset < 2U) {
-        result.status = KDP_FRAME_MALFORMED;
-        result.reason = "KDP_EXT_MISSING_LENGTH";
-        return result;
-      }
-      n = frame[offset + 1U];
+        opcode >= (uint8_t)KDP_EXT_MIN_OPCODE &&
+        wp != OPS_PREFIX_MISSING_LENGTH) {
       result.ext_ops++;
-      if (layout != NULL) {
-        /* A TLV RECORD (state_core 0xCD, state_host 0xCB) carries no length
-         * field inside its payload: the u8 length byte IS its extent, so that
-         * byte is the bound the walk is given. It has to be proved inside the
-         * frame FIRST — for the other blob kinds the `available` argument below
-         * is what bounds the read, and a record has no such argument — so a
-         * frame that ends inside a record is refused before a byte past its end
-         * is touched. The walk then answers that same extent when the bytes are
-         * a whole (id, width, value[width]) sequence, so a record that ends
-         * inside a field header or inside a value is MALFORMED by name rather
-         * than silently shortened. */
-        if (layout->blob == GFX_BLOB_TLV && len - offset - 2U < (size_t)n) {
-          result.status = KDP_FRAME_MALFORMED;
-          result.reason = "KDP_EXT_RECORD_TRUNCATED";
-          return result;
-        }
-        size_t bound = (layout->blob == GFX_BLOB_TLV)
-                           ? (size_t)n
-                           : len - offset - 2U;
-        expected = kdp_layout_payload_size(layout, frame + offset + 2U, bound);
-        if (expected == SIZE_MAX) {
-          if (layout->blob == GFX_BLOB_TLV) {
-            result.status = KDP_FRAME_MALFORMED;
-            result.reason = "KDP_EXT_RECORD_MALFORMED";
-            return result;
-          }
-          result.status = KDP_FRAME_EXT_UNVALIDATABLE;
-          result.reason = "KDP_EXT_LENGTH_UNVALIDATABLE";
-          return result;
-        }
-        if ((size_t)n != expected) {
-          result.status = KDP_FRAME_EXT_LENGTH_MISMATCH;
-          result.reason = "KDP_EXT_LENGTH_MISMATCH";
-          return result;
-        }
-        result.ext_validated++;
-        payload = frame + offset + 2U;
-        payload_len = (size_t)n;
-      } else {
-        if (len - offset - 2U < (size_t)n) {
-          result.status = KDP_FRAME_MALFORMED;
-          result.reason = "KDP_UNKNOWN_EXT_TRUNCATED";
-          return result;
-        }
-        payload_len = (size_t)n;
-        if (result.ops_skipped == 0) {
-          result.first_skipped_opcode = opcode;
-          result.first_skipped_reason = "KDP_UNKNOWN_EXTENSION_SKIPPED";
-        }
-        result.ops_skipped++;
+    }
+    switch (wp) {
+    case OPS_PREFIX_OK:
+      break;
+    case OPS_PREFIX_MISSING_LENGTH:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_EXT_MISSING_LENGTH";
+      return result;
+    case OPS_PREFIX_RECORD_TRUNCATED:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_EXT_RECORD_TRUNCATED";
+      return result;
+    case OPS_PREFIX_RECORD_MALFORMED:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_EXT_RECORD_MALFORMED";
+      return result;
+    case OPS_PREFIX_LENGTH_UNVALIDATABLE:
+      result.status = KDP_FRAME_EXT_UNVALIDATABLE;
+      result.reason = "KDP_EXT_LENGTH_UNVALIDATABLE";
+      return result;
+    case OPS_PREFIX_LENGTH_MISMATCH:
+      result.status = KDP_FRAME_EXT_LENGTH_MISMATCH;
+      result.reason = "KDP_EXT_LENGTH_MISMATCH";
+      return result;
+    case OPS_PREFIX_UNKNOWN_EXT_TRUNCATED:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_UNKNOWN_EXT_TRUNCATED";
+      return result;
+    case OPS_PREFIX_UNKNOWN_CORE_OPCODE:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_UNKNOWN_CORE_OPCODE";
+      return result;
+    case OPS_PREFIX_RECORD_WITHOUT_LENGTH:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_EXT_RECORD_WITHOUT_LENGTH";
+      return result;
+    case OPS_PREFIX_TRUNCATED_PAYLOAD:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_TRUNCATED_PAYLOAD";
+      return result;
+    default:
+      result.status = KDP_FRAME_MALFORMED;
+      result.reason = "KDP_TRUNCATED_PAYLOAD";
+      return result;
+    }
+    if ((flags & KDP_FLAG_EXTENSIONS) != 0U &&
+        opcode >= (uint8_t)KDP_EXT_MIN_OPCODE && layout != NULL &&
+        payload != NULL) {
+      result.ext_validated++;
+    }
+    if (unknown_ext != 0) {
+      if (result.ops_skipped == 0) {
+        result.first_skipped_opcode = opcode;
+        result.first_skipped_reason = "KDP_UNKNOWN_EXTENSION_SKIPPED";
       }
-      advance = 2U + payload_len;
-    } else {
-      size_t expected;
-
-      if (layout == NULL) {
-        result.status = KDP_FRAME_MALFORMED;
-        result.reason = "KDP_UNKNOWN_CORE_OPCODE";
-        return result;
-      }
-      if (layout->blob == GFX_BLOB_TLV) {
-        /* A record's extent is the flag-set walk's u8 length byte, and this
-         * walk has none. Deriving one from the bytes that follow would swallow
-         * the rest of the frame, so the op is MALFORMED here. */
-        result.status = KDP_FRAME_MALFORMED;
-        result.reason = "KDP_EXT_RECORD_WITHOUT_LENGTH";
-        return result;
-      }
-      expected = kdp_layout_payload_size(layout, frame + offset + 1U,
-                                     len - offset - 1U);
-      if (expected == SIZE_MAX) {
-        result.status = KDP_FRAME_MALFORMED;
-        result.reason = "KDP_TRUNCATED_PAYLOAD";
-        return result;
-      }
-      payload = frame + offset + 1U;
-      payload_len = expected;
-      advance = 1U + expected;
+      result.ops_skipped++;
     }
 
+    advance = prefix + payload_len;
     result.ops_seen++;
     if (payload != NULL && op != NULL) {
       op(opcode, payload, payload_len, ctx);

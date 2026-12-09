@@ -1,30 +1,26 @@
 /* nav.ts — the guest's routing decision.
  *
- * The input facts come from the CORE's generated state accessors (nav_screen,
- * nav_radius, nav_angle_bam16, nav_seq in state_core), never from a guest copy
- * of the record. AS classifies the zone from that radius and the generated
- * page-layer boundaries; C's nav_zone field 17 is an observed fact, not an
- * AS decision. The geometry and links come from the generated view of the
- * checked-in AS page declarations. A page target is the ONE thing this module
- * does: call the shipped screenReq door. An @action name stays in the page's
- * hook. The C core records the same hit but, with a guest bound, does NOT
- * navigate from it — one finger, one navigation.
+ * The input facts come from the CORE's generated state accessors, never from
+ * a guest copy of the record. AS classifies the zone from the core's radius
+ * and the generated page-layer boundary; C's nav_zone field 17 is an observed
+ * fact, not an AS decision. The CORE resolves the sector, target and action
+ * and emits them as ids 21..23. This module CONSUMES those ids: it never
+ * recomputes a nearest angle or re-reads a declared target. A page target is
+ * the ONE thing it does: call the shipped screenReq door. An @action name
+ * stays in the page's hook. With a guest bound, C does NOT navigate from the
+ * hit — one finger, one navigation.
  */
 import * as sk from "./sketch.generated";
 import * as st from "./state.generated";
 import {
   LK_NAV_PAGES, LK_NAV_SCREEN_HOME, LK_NAV_RADIUS_MEDALLION,
-  LK_NAV_RADIUS_WEDGES_OUT, RING_ANGLES, RING_TARGETS,
-  RING_COUNTS, WEDGES, SCREEN_WEDGE_OFFSETS, SCREEN_WEDGE_COUNTS,
-  ACTION_NAMES
+  LK_NAV_LINK_POP, LK_NAV_LINK_ACTION, RING_COUNTS, ACTION_NAMES
 } from "./nav.generated";
 import { I32 } from "./types";
 
 export const ZONE_MEDALLION: I32 = 0;
-export const ZONE_WEDGES: I32 = 1;
 export const ZONE_RING: I32 = 2;
 export const HIT_SECTOR: I32 = 1;
-export const HIT_WEDGE: I32 = 2;
 export const HIT_SECTOR_HOLD: I32 = 4;
 export const NAV_STACK_DEPTH: I32 = 8;
 export const NAV_REFUSED: I32 = -1;
@@ -72,45 +68,13 @@ export class NavDecision {
   target: I32 = -1;
   isPop: bool = false;
   actionName: string = "";
-  wedgeSlot: string = "";
 }
 
-/* Zone from the CORE's observed radius plus the generated page boundaries.
- * HOME's whole face outside the medallion is its item ring; other pages split
- * the spoke band from the bezel. Field 17 is never consulted here. */
+/* Zone from the CORE's observed radius and the generated medallion boundary.
+ * Field 17 is never consulted here. */
 export function classifyNavZone(screen: I32, radius: I32): I32 {
   if (radius < LK_NAV_RADIUS_MEDALLION) return ZONE_MEDALLION;
-  if (screen == LK_NAV_SCREEN_HOME) return ZONE_RING;
-  if (radius <= LK_NAV_RADIUS_WEDGES_OUT) return ZONE_WEDGES;
   return ZONE_RING;
-}
-
-/* Circular BAM16 distance, folded at half a turn; first row wins a tie. */
-function bamDistance(a: I32, b: I32): I32 {
-  let d: I32 = (a - b) & 0xffff;
-  if (d > 32768) d = 65536 - d;
-  return d;
-}
-
-function pageId(screen: string): I32 {
-  for (let i = 0; i < LK_NAV_PAGES.length; i++) {
-    if (LK_NAV_PAGES[i].screen == screen) return i;
-  }
-  return -1;
-}
-
-/* A target is a page name, "pop" (the declared root id) or "@name". Only a
- * page name or pop produces a navigation request. */
-function linkTarget(target: string, decision: NavDecision): void {
-  if (target == "pop") {
-    decision.target = LK_NAV_SCREEN_HOME;
-    decision.isPop = true;
-  } else if (target.length > 0 && target.charAt(0) == '@') {
-    decision.actionName = target.substring(1);
-  } else {
-    const id: I32 = pageId(target);
-    if (id >= 0) decision.target = id;
-  }
 }
 
 export class NavResolver {
@@ -131,7 +95,6 @@ export class NavResolver {
     out.target = -1;
     out.isPop = false;
     out.actionName = "";
-    out.wedgeSlot = "";
     const seq: I32 = st.stateCoreNavSeq(bytes, len);
     if (seq == st.STATE_ABSENT || seq == 0 || seq == this.lastSeq)
       return out;
@@ -143,9 +106,13 @@ export class NavResolver {
     }
     const screen: I32 = st.stateCoreNavScreen(bytes, len);
     const radius: I32 = st.stateCoreNavRadius(bytes, len);
-    const angle: I32 = st.stateCoreNavAngleBam16(bytes, len);
+    const sector: I32 = st.stateCoreNavHitSector(bytes, len);
+    const target: I32 = st.stateCoreNavHitTarget(bytes, len);
+    const action: I32 = st.stateCoreNavHitAction(bytes, len);
     if (screen == st.STATE_ABSENT || radius == st.STATE_ABSENT ||
-        angle == st.STATE_ABSENT || screen < 0 || screen >= LK_NAV_PAGES.length)
+        sector == st.STATE_ABSENT || target == st.STATE_ABSENT ||
+        action == st.STATE_ABSENT || screen < 0 ||
+        screen >= LK_NAV_PAGES.length)
       return out;
     this.lastSeq = seq;
     this.lastZone = classifyNavZone(screen, radius);
@@ -157,40 +124,17 @@ export class NavResolver {
 
     if (zone == ZONE_RING) {
       const n: I32 = RING_COUNTS[screen];
-      let best: I32 = 65536;
-      let sector: I32 = 0;
-      for (let i = 0; i < n; i++) {
-        const d: I32 = bamDistance(angle, RING_ANGLES[screen][i]);
-        if (d < best) {
-          best = d;
-          sector = i;
-        }
-      }
+      if (sector < 0 || sector >= n) return out; /* no invented sector */
       out.sector = sector;
-      out.action = 0;
+      out.action = action >= 0 && action < ACTION_NAMES.length ? action : 0;
       if (kind == HIT_SECTOR_HOLD) return out; /* a hold never navigates */
-      linkTarget(RING_TARGETS[screen][sector], out);
-      return out;
-    }
-    if (zone == ZONE_WEDGES) {
-      const offset: I32 = SCREEN_WEDGE_OFFSETS[screen];
-      const count: I32 = SCREEN_WEDGE_COUNTS[screen];
-      for (let i = 0; i < count; i++) {
-        const w = WEDGES[offset + i];
-        if (bamDistance(angle, w.center) <= w.halfWidth) {
-          out.sector = i;
-          out.wedgeSlot = w.slot;
-          out.kind = HIT_WEDGE;
-          const name: string = w.tap;
-          out.action = 0;
-          for (let a = 0; a < ACTION_NAMES.length; a++) {
-            if (ACTION_NAMES[a] == name) { out.action = a; break; }
-          }
-          linkTarget(w.tapLink, out);
-          if (out.target < 0 && out.actionName.length == 0)
-            out.actionName = name; /* a wedge's transport verb stays local */
-          return out;
-        }
+      if (target == LK_NAV_LINK_POP) {
+        out.target = LK_NAV_SCREEN_HOME;
+        out.isPop = true;
+      } else if (target == LK_NAV_LINK_ACTION) {
+        if (out.action > 0) out.actionName = ACTION_NAMES[out.action];
+      } else if (target >= 0 && target < LK_NAV_PAGES.length) {
+        out.target = target;
       }
       return out;
     }

@@ -1,6 +1,7 @@
 /* test_frame.c — gate `frame-dialect`.
  *
- * Known-answer gate for the two walks, with no renderer linked:
+ * Known-answer gate for the two walks, with no renderer linked. Live
+ * identity: wire header byte 8; library 0.1.0 (independent axes).
  *  1. the committed flag-clear core vectors are reproduced and decoded with
  *     their original bytes and CRC untouched;
  *  2. flagged extension vectors carry a generated u8 length that the table
@@ -313,8 +314,9 @@ static void test_refusals(void) {
                        "08 07 00 01 00 00 00 00 00 41",
                        KDP_FRAME_MALFORMED, "KDP_FRAME_MALFORMED",
                        "KDP_END_FRAME_NOT_LAST");
-  /* 0xFE is an unallocated extension, NOT one of v5's seven reserved retired
-   * ids (which have their own named status in retired-opcode-refusal). */
+  /* 0xFE is an unallocated extension, NOT one of the 33 reserved retired ids
+   * (seven of which originated in wire v5), which have their own named status
+   * in retired-opcode-refusal. */
   expect_named_refusal(
       "a flagged extension with no length byte is refused",
       "08 07 00 01 01 00 01 41 08 fe", KDP_FRAME_MALFORMED,
@@ -466,7 +468,10 @@ static void test_state_record(void) {
     17U, 1U, 0x5AU,                 /* nav_zone: u8 */
     18U, 2U, 0x34U, 0x12U,          /* nav_angle_bam16: u16, little-endian */
     19U, 2U, 0xEFU, 0xBEU,          /* nav_seq: u16, little-endian */
-    20U, 2U, 0xD0U, 0x02U           /* nav_radius: u16 0x02D0, little-endian */
+    20U, 2U, 0xD0U, 0x02U,          /* nav_radius: u16 0x02D0, little-endian */
+    21U, 1U, 0x21U,                 /* nav_hit_sector: u8 */
+    22U, 1U, 0x32U,                 /* nav_hit_target: u8 */
+    23U, 1U, 0x43U                  /* nav_hit_action: u8 */
   };
   kdp_frame_writer writer;
   gfx_record_writer rw;
@@ -494,14 +499,23 @@ static void test_state_record(void) {
    * navigation input for this tick (16..19 later emitted from lk_nav_hit_t),
    * not shell state, not an AS decision and not raw encoder/button input.
    * id 20 is the additive raw tap radius AS will classify the zone from.
+   * ids 21..23 are the CORE's resolved lane-selection outputs; lane selection
+   * itself is a host copy window, not a wire fact and not a new opcode.
    * The generated table owns every id and width. */
-  CHECK(GFX_RECORD_STATE_CORE_COUNT == 20U &&
+  CHECK(GFX_RECORD_STATE_CORE_COUNT == 23U &&
             GFX_OP_STATE_CORE_ID_NAV_SCREEN == 16U &&
             GFX_OP_STATE_CORE_ID_NAV_ZONE == 17U &&
             GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16 == 18U &&
             GFX_OP_STATE_CORE_ID_NAV_SEQ == 19U &&
-            GFX_OP_STATE_CORE_ID_NAV_RADIUS == 20U,
-        "nav ids 16..20 are generated after the unchanged 1..15 core fields");
+            GFX_OP_STATE_CORE_ID_NAV_RADIUS == 20U &&
+            GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR == 21U &&
+            GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET == 22U &&
+            GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION == 23U,
+        "nav ids 16..23 are generated after the unchanged 1..15 core fields");
+  CHECK((uint8_t)GFX_OP_STATE_CORE == 0xCDU &&
+            (uint8_t)KDP_WIRE_VERSION == 8U &&
+            kdp_retired_opcode_name((uint8_t)GFX_RETIRED_OP_STROKE_STYLE) != NULL,
+        "lane fields add no opcode: state_core stays 0xCD at wire 8, 0xCE retired");
   {
     const gfx_record_field *field;
 
@@ -525,6 +539,18 @@ static void test_state_record(void) {
     CHECK(field != NULL && field->width == 2U &&
               strcmp(field->name, "nav_radius") == 0,
           "generated nav_radius is id 20 with width 2");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR);
+    CHECK(field != NULL && field->width == 1U &&
+              strcmp(field->name, "nav_hit_sector") == 0,
+          "generated nav_hit_sector is id 21 with width 1");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET);
+    CHECK(field != NULL && field->width == 1U &&
+              strcmp(field->name, "nav_hit_target") == 0,
+          "generated nav_hit_target is id 22 with width 1");
+    field = gfx_record_state_core(GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION);
+    CHECK(field != NULL && field->width == 1U &&
+              strcmp(field->name, "nav_hit_action") == 0,
+          "generated nav_hit_action is id 23 with width 1");
   }
 
   prefix_len = record_len;
@@ -543,16 +569,26 @@ static void test_state_record(void) {
   CHECK(gfx_record_put_u16(&rw, GFX_OP_STATE_CORE_ID_NAV_RADIUS, 0x02D0U) ==
             GFX_RECORD_OK,
         "nav_radius goes through the generated u16 record put");
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR, 0x21U) ==
+            GFX_RECORD_OK,
+        "nav_hit_sector goes through the generated u8 record put");
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET, 0x32U) ==
+            GFX_RECORD_OK,
+        "nav_hit_target goes through the generated u8 record put");
+  CHECK(gfx_record_put_u8(&rw, GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION, 0x43U) ==
+            GFX_RECORD_OK,
+        "nav_hit_action goes through the generated u8 record put");
   CHECK(prefix_len == 7U && record[0] == 1U && record[1] == 1U &&
             record[2] == 2U && record[3] == 9U && record[4] == 2U &&
             record[5] == 0xFFU && record[6] == 0xFFU,
         "the 1..15 prefix (screen 2, queue_index -1) is byte-for-byte unchanged");
   record_len = gfx_record_len(&rw);
   CHECK(record_len == prefix_len + sizeof(k_nav_bytes),
-        "the five appended fields add 3 + 3 + 4 + 4 + 4 bytes to the same record");
+        "the eight appended fields add 3 + 3 + 4 + 4 + 4 + 3 + 3 + 3 bytes "
+        "to the same record");
   CHECK(memcmp(record + prefix_len, k_nav_bytes, sizeof(k_nav_bytes)) == 0,
         "the appended bytes are exact: u8 values and u16 values little-endian, "
-        "including nav_radius");
+        "including nav_radius and the three lane-selection ids");
   {
     size_t end = 0U;
 
@@ -561,7 +597,7 @@ static void test_state_record(void) {
           "gfx_record_span walks the extended record and reports its exact end");
   }
 
-  /* A reader built before ids 16..20 existed knows only the first 15 field
+  /* A reader built before ids 16..23 existed knows only the first 20 field
    * rows. It skips each unknown id by the width carried on the wire, so it
    * cannot mistake a nav byte for screen or selection. */
   {
@@ -575,14 +611,14 @@ static void test_state_record(void) {
     int skipped = 0;
     size_t skipped_bytes = 0U;
 
-    CHECK(GFX_RECORD_STATE_CORE_COUNT - 5U == 15U,
-          "the simulated OLD reader has exactly the 1..15 field rows");
+    CHECK(GFX_RECORD_STATE_CORE_COUNT - 3U == 20U,
+          "the simulated OLD reader has exactly the 1..20 field rows");
     old.buf = record;
     old.len = record_len;
     old.at = 0U;
     do {
       rc = gfx_record_next(&old, gfx_record_state_core_fields,
-                           GFX_RECORD_STATE_CORE_COUNT - 5U,
+                           GFX_RECORD_STATE_CORE_COUNT - 3U,
                            &field, &value, &width);
       CHECK(rc >= 0, "OLD reader: every id/width pair stays well formed");
       if (rc != 1) {
@@ -591,8 +627,8 @@ static void test_state_record(void) {
       id = old.buf[old.at - 2U - (size_t)width];
       if (field != NULL) {
         known++;
-        CHECK(id >= 1U && id <= 15U,
-              "OLD reader recognises only ids 1..15");
+        CHECK(id >= 1U && id <= 20U,
+              "OLD reader recognises only ids 1..20");
         if (id == GFX_OP_STATE_CORE_ID_SCREEN) {
           CHECK(width == 1U && value[0] == 2U,
                 "OLD reader still reads screen 2, never a nav byte");
@@ -604,8 +640,8 @@ static void test_state_record(void) {
       } else {
         skipped++;
         skipped_bytes += 2U + (size_t)width;
-        CHECK(id >= 16U && id <= 20U,
-              "OLD reader sees only the five appended nav ids as unknown");
+        CHECK(id >= 16U && id <= 23U,
+              "OLD reader sees only the eight appended nav ids as unknown");
         CHECK(width == ((id == GFX_OP_STATE_CORE_ID_NAV_ANGLE_BAM16 ||
                          id == GFX_OP_STATE_CORE_ID_NAV_SEQ ||
                          id == GFX_OP_STATE_CORE_ID_NAV_RADIUS) ? 2U : 1U),
@@ -614,12 +650,25 @@ static void test_state_record(void) {
           CHECK(width == 2U && gfx_record_get_u(value, width) == 0x02D0U,
                 "OLD reader skips id 20 by width, leaving nav_radius intact");
         }
+        if (id == GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR) {
+          CHECK(width == 1U && value[0] == 0x21U,
+                "OLD reader skips id 21 by width, leaving nav_hit_sector intact");
+        }
+        if (id == GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET) {
+          CHECK(width == 1U && value[0] == 0x32U,
+                "OLD reader skips id 22 by width, leaving nav_hit_target intact");
+        }
+        if (id == GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION) {
+          CHECK(width == 1U && value[0] == 0x43U,
+                "OLD reader skips id 23 by width, leaving nav_hit_action intact");
+        }
       }
     } while (rc == 1);
     CHECK(rc == 0 && old.at == record_len,
           "OLD reader reaches the record end without error");
-    CHECK(known == 2 && skipped == 5 && skipped_bytes == 18U,
-          "OLD reader consumed two known fields and skipped 3 + 3 + 4 + 4 + 4 nav bytes");
+    CHECK(known == 7 && skipped == 3 && skipped_bytes == 9U,
+          "OLD reader consumed seven known fields and skipped the three "
+          "new lane-selection fields by width");
   }
 
   /* The writer emits the length byte from the table's payload rule for this
@@ -655,6 +704,7 @@ static void test_state_record(void) {
     uint8_t width;
     int rc;
     int found_radius = 0;
+    int found_hit[3] = {0, 0, 0};
 
     CHECK(gfx_record_open(&decoded, frame + payload_at + 1U, record_len) ==
               GFX_RECORD_OK,
@@ -671,9 +721,25 @@ static void test_state_record(void) {
         CHECK(width == 2U && gfx_record_get_u(value, width) == 0x02D0U,
               "the decoded record exposes nav_radius 0x02D0 little-endian");
       }
+      if (field != NULL && field->id == GFX_OP_STATE_CORE_ID_NAV_HIT_SECTOR) {
+        found_hit[0] = 1;
+        CHECK(width == 1U && value[0] == 0x21U,
+              "the decoded record exposes nav_hit_sector 0x21");
+      }
+      if (field != NULL && field->id == GFX_OP_STATE_CORE_ID_NAV_HIT_TARGET) {
+        found_hit[1] = 1;
+        CHECK(width == 1U && value[0] == 0x32U,
+              "the decoded record exposes nav_hit_target 0x32");
+      }
+      if (field != NULL && field->id == GFX_OP_STATE_CORE_ID_NAV_HIT_ACTION) {
+        found_hit[2] = 1;
+        CHECK(width == 1U && value[0] == 0x43U,
+              "the decoded record exposes nav_hit_action 0x43");
+      }
     } while (rc == 1);
-    CHECK(rc == 0 && found_radius == 1,
-          "decode round-trip reaches id 20, not just the older nav ids");
+    CHECK(rc == 0 && found_radius == 1 && found_hit[0] && found_hit[1] &&
+              found_hit[2],
+          "decode round-trip reaches ids 20..23, not just the older nav ids");
   }
 
   /* A record whose declared width overruns it is refused BY NAME, whole. */

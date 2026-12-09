@@ -39,7 +39,7 @@ half now (`src/draw.c` keeps the quantise, and `frame_proof.c` is gone).
 The MSDF drop shadow's gates (`docs/GLYPH_RUN.md` §5) are the same shape: one
 CTest row per claim — `text-shadow-offset`, `text-shadow-spread`,
 `text-shadow-ramp`, `text-shadow-determinism`, `text-shadow-headroom` — plus the
-wasm half of `text-shadow-determinism` in `tests/leafos.test.mjs`. The claim they
+wasm half of `text-shadow-determinism` in `tests/leafos-text-raster.test.mjs`. The claim they
 exist to protect is that shadow OFF is the PRE-shadow renderer byte for byte
 (`text-shadow-offset` pins the pre-shadow golden hash; the retired
 `radial-shadow-off-golden` gate pinned the five C-renderer polar frames), because
@@ -69,7 +69,7 @@ determinism over the same inputs, survives in the replay-determinism row; the
 exact old transcript is not a contract. No fixture hash was refreshed.
 
 The pixel-only halves of `wasm cover`, `wasm liked` and `wasm pack` were removed
-from `tests/leafos.test.mjs`: hub texel, like-pip ink and BROWSE placeholder
+from `tests/leafos.test.mjs` (now `tests/leafos-cover.test.mjs`, `tests/leafos-liked.test.mjs`, `tests/leafos-pack.test.mjs`): hub texel, like-pip ink and BROWSE placeholder
 frame hashes all described the retired C composition. Heap-base safety, bind
 refusals, bitset/readback agreement, bounded pack reads and enumerated releases
 are still asserted. No frame hash was re-baselined.

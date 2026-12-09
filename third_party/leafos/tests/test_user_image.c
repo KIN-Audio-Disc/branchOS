@@ -67,6 +67,12 @@
  * (leafos_user.h lk_playlist_load). This gate builds one by hand to prove the
  * load lands in weaver's order and keeps the queue's own modes. */
 #include "weaver/weaver.h"
+#include "harness.h"
+
+_Static_assert(sizeof(lk_user_state_t) == 4864u,
+               "user image: the arena state is 4,864 bytes");
+_Static_assert(LK_USER_STAGE_BYTES == 128u && LK_STAGE_ARENA_BYTES == 480u,
+               "user image: the validation ledger is this core's 128 B slice");
 
 #define GUARD 16u
 
@@ -75,31 +81,12 @@ static uint8_t g_arena2[LK_CORE_ARENA_BYTES];
 /* A caller buffer with guard bytes on both sides, so an over-write is visible. */
 static uint8_t g_img[(size_t)LK_USER_IMAGE_BYTES + 2u * GUARD];
 
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
-static void case_name(const char *name) { printf("CASE %s\n", name); }
-
-static lk_core *fresh(void) {
-  memset(g_arena, 0xAA, sizeof(g_arena));
-  return lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
-}
 
 /* A SECOND core in the SAME process (AGENTS.md §2: two cores must not share
  * state — which is exactly what this proves, because the arena is a different
  * one and the user region is per-core by construction). */
-static lk_core *fresh2(void) {
-  memset(g_arena2, 0x55, sizeof(g_arena2));
-  return lk_init(g_arena2, sizeof(g_arena2), &LK_PROFILE_KIN_BASE);
-}
-
 /* Save into g_img's guarded window and return the image length, or 0. */
 static uint32_t snap(const lk_core *c) {
   uint32_t need = 0;
@@ -125,7 +112,7 @@ static int guards_intact(void) {
 
 /* ── image-layout: the byte budget, and the blob that does NOT move ──────── */
 static void case_layout(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t blob[64];
   uint8_t blob2[64];
   size_t n, n2;
@@ -174,7 +161,7 @@ static void case_layout(void) {
 
 /* ── save: the size query and the short buffer ───────────────────────────── */
 static void case_save(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint32_t need = 0;
   uint8_t small[LK_USER_IMAGE_BYTES - 1u];
   int32_t rc;
@@ -221,7 +208,7 @@ static void case_save(void) {
 
 /* ── load: every refusal, and "a refusal writes nothing" ─────────────────── */
 static void case_load_refusals(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   uint8_t good[LK_USER_IMAGE_BYTES];
   uint8_t bad[LK_USER_IMAGE_BYTES];
   int32_t rc;
@@ -326,7 +313,7 @@ static void case_load_refusals(void) {
 
 /* ── LIKED: the bound and the round-trip ─────────────────────────────────── */
 static void case_liked(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_core *d;
   uint32_t i;
   case_name("liked-bound");
@@ -357,10 +344,20 @@ static void case_liked(void) {
     uint8_t full[LK_USER_IMAGE_BYTES];
     CHECK(snap(c) == LK_USER_IMAGE_BYTES, "the full bitset saves");
     memcpy(full, g_img + GUARD, sizeof(full));
-    d = fresh2();
+    d = fresh(g_arena2, sizeof(g_arena2), 0x55);
     CHECK(d != 0, "a SECOND core inits (its own arena)");
     if (d == 0)
       return;
+    {
+      uint8_t *sc = lk_stage_mem(c);
+      uint8_t *sd = lk_stage_mem(d);
+      CHECK(sc >= g_arena && sc + LK_USER_STAGE_BYTES <
+                                 g_arena + LK_CORE_ARENA_BYTES &&
+                sd >= g_arena2 && sd + LK_USER_STAGE_BYTES <
+                                      g_arena2 + LK_CORE_ARENA_BYTES,
+            "each load ledger lies inside its own core's stage window");
+      CHECK(sc != sd, "the two load ledgers are different memory");
+    }
     CHECK(lk_user_load(d, full, (uint32_t)sizeof(full)) == LK_USER_OK,
           "and the image loads into it");
     CHECK(lk_liked_count(d) == (int32_t)LK_USER_LIKED_RECORDS,
@@ -371,8 +368,8 @@ static void case_liked(void) {
   case_name("liked-idempotent");
   /* A: toggle twice directly. B: toggle, save, load, toggle. Byte-identical
    * images — a toggle survives the round trip as a toggle. */
-  c = fresh();
-  d = fresh2();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
+  d = fresh(g_arena2, sizeof(g_arena2), 0x55);
   CHECK(c != 0 && d != 0, "two cores, two arenas");
   if (c == 0 || d == 0)
     return;
@@ -398,7 +395,7 @@ static void case_liked(void) {
 
 /* ── playlists: every op and every refusal ───────────────────────────────── */
 static void case_playlists(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   lk_user_entry_t e;
   lk_user_playlist_info_t info;
   int32_t i, s;
@@ -530,7 +527,7 @@ static void case_playlists(void) {
 
 /* ── the host clock ──────────────────────────────────────────────────────── */
 static void case_time(void) {
-  lk_core *c = fresh();
+  lk_core *c = fresh(g_arena, sizeof(g_arena), 0xAA);
   case_name("time-saturating");
   CHECK(c != 0, "the arena inits");
   if (c == 0)
@@ -558,7 +555,7 @@ static void case_history(void) {
   lk_core *c;
   lk_user_session_t s;
   case_name("history-untimed");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -579,7 +576,7 @@ static void case_history(void) {
   CHECK(lk_history_get(c, 1, &s) == LK_USER_ERR_RANGE, "index 1 is past it");
   {
     uint8_t img[LK_USER_IMAGE_BYTES];
-    lk_core *d = fresh2();
+    lk_core *d = fresh(g_arena2, sizeof(g_arena2), 0x55);
     CHECK(snap(c) == LK_USER_IMAGE_BYTES, "the untimed session saves");
     memcpy(img, g_img + GUARD, sizeof(img));
     CHECK(d != 0, "a second core in its own arena");
@@ -595,7 +592,7 @@ static void case_history(void) {
   }
 
   case_name("history-timed");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -620,7 +617,7 @@ static void case_history(void) {
   CHECK(s.last.track_no == 2u, "and ended on track 2");
 
   case_name("session-gap");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -647,7 +644,7 @@ static void case_history(void) {
         "and index 1 is the newer one (index 0 is the OLDEST)");
 
   case_name("session-gap-host-clock");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -674,7 +671,7 @@ static void case_history(void) {
    * look in between cannot make it live longer (leafos_user.h: "the rule
    * applied at the last evidence"). */
   case_name("session-gap-host-clock-unpolled");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -692,7 +689,7 @@ static void case_history(void) {
    * ANCHORS it and the gap runs from there, so the host clock does end it — the
    * session records 0/0 because its START still has no epoch. */
   case_name("session-gap-untimed-host-clock-open");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -722,7 +719,7 @@ static void case_history(void) {
   /* The ring: 64 sessions, then the OLDEST is overwritten rather than the
    * newest being dropped. */
   case_name("history-ring");
-  c = fresh();
+  c = fresh(g_arena, sizeof(g_arena), 0xAA);
   CHECK(c != 0, "the arena inits");
   if (c == 0)
     return;
@@ -756,8 +753,8 @@ int main(void) {
   case_playlists();
   case_time();
   case_history();
-  if (g_failures != 0) {
-    printf("USERIMAGE FAILED %d check(s)\n", g_failures);
+  if (lk_test_failures != 0) {
+    printf("USERIMAGE FAILED %d check(s)\n", lk_test_failures);
     return 1;
   }
   printf("USERIMAGE OK\n");

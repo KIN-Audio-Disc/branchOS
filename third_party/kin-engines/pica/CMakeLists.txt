@@ -51,6 +51,12 @@ if(PICA_BUILD_TESTS)
   target_link_libraries(pica-test-reader PRIVATE pica)
   add_test(NAME reader-core COMMAND pica-test-reader)
 
+  # Near-UINT32_MAX arithmetic: a bounded vtable with UINT32_MAX capacity
+  # must never be asked for a wrapped address by catalog/reader/art checks.
+  add_executable(pica-test-bounds tests/test_bounds.c)
+  target_link_libraries(pica-test-bounds PRIVATE pica)
+  add_test(NAME bounds-overflow COMMAND pica-test-bounds)
+
   add_executable(pica-test-frames tests/test_frames.c)
   target_link_libraries(pica-test-frames PRIVATE pica)
   add_test(NAME forward-frames COMMAND pica-test-frames)
@@ -82,12 +88,15 @@ if(PICA_BUILD_TESTS)
   # without it must fail rather than silently drop the pack and authoring rows.
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
-  # Packer: byte-identical repack + named refusals + budget (§7 gates).
-  add_test(NAME pack-determinism
-    COMMAND ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tools/picapack/picapack.py --selftest)
+  # ONE runner for the packer's --selftest (byte-identical repack + named
+  # refusals + budget, §7 gates): tests/test_pack.py::PackTest.setUpClass,
+  # registered with CTest as `pack-layout` below. Its companion test
+  # test_selftest_names_every_refusal asserts the selftest's refusal markers.
+  # There is deliberately no `pack-determinism` row: a second CTest row would
+  # execute the same subprocess twice, not prove anything twice.
 
-  # Spec-level parse of the real packer output (struct only, no packer code).
+  # Spec-level parse of the real packer output (struct only, no packer code),
+  # and the CTest registration of the selftest runner above.
   add_test(NAME pack-layout
     COMMAND ${Python3_EXECUTABLE} -m unittest -v test_pack
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)

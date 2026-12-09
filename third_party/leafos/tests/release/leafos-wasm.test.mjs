@@ -13,7 +13,7 @@
 // is not a test change.
 //
 // Pixel determinism still has rows that have a subject, and they are named
-// here so nobody has to guess: tests/leafos.test.mjs `text-raster-determinism`
+// here so nobody has to guess: tests/leafos-text-raster.test.mjs `text-raster-determinism`
 // (one draw native and the same draw in wasm hash to one pinned frame) and
 // `text-run-parity` (the run array), plus tests/leafos-replay-export.test.mjs
 // (one op segment through lk_wasm_replay_ops twice is the same frame hash, and

@@ -15,6 +15,11 @@ export interface SketchPage {
    * for its scoped methods. `world.ink` and `world.layer` take the named
    * token and layer slots instead of numeric indices. */
   draw(g: Graphics, world: World, tick: i32): void;
+  /** Supply this page's content for ONE named layer (as/layers.ts' z slot).
+   * The router never calls this directly: the layer stack walks z order once
+   * per presented frame and skips hidden layers, so this must emit only that
+   * layer's ops. `layer` is one of LAYER_BACKGROUND..LAYER_INDICATOR. */
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void;
   /* The router calls these from the core's single HIT/SCROLL record, once per
    * presented frame. Defaults are empty: a page that does not react emits no
    * ops, so an unchanged input log still produces a byte-identical frame. */

@@ -52,3 +52,14 @@ export function rotatedText(): void {
   graphics.text(LABEL, 40, 90, 1, LABEL.length, 2184,
                  graphics.color(80, 140, 255, 255));
 }
+
+/* A named non-255 face alpha: the colour's alpha must reach style.fill_a,
+ * not the band's text_* ink, with the scoped pen multiplier composed once. */
+export function textAlpha(): void {
+  graphics.text(LABEL, 40, 90, 1, LABEL.length, 0,
+                 graphics.color(80, 140, 255, 128));
+}
+/* A band whose channels cannot be mistaken for the face above. */
+export function textStroke(r: i32, g: i32, b: i32, a: i32): void {
+  graphics.textStroke(graphics.color(r, g, b, a));
+}

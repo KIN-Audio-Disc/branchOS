@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-engines tree third_party/kin-engines/, pinned commit
- * a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c (third_party/PINS.json), and from nothing
+ * ebda18ddb4ca632a77f0e72262ad7f223c07a6bb (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: a0d2c8e6950b - 34 wire ops.
+ * Pin: ebda18ddb4ca - 35 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -102,6 +102,7 @@ typedef enum {
     KDP_OP_IMAGE = 0xD4,          /* u16 res, i16 x, i16 y, u16 w, u16 h, u16 angle, u8 flags, u8 dither, u8 alpha */
     KDP_OP_STATE_CORE = 0xCD,     /* no payload */
     KDP_OP_STATE_HOST = 0xCB,     /* no payload */
+    KDP_OP_MOTION_STATE = 0xCF,   /* no payload */
 
 } kdp_opcode_t;
 
@@ -148,6 +149,7 @@ typedef enum {
 #define KDP_OP_IMAGE_PAYLOAD 15U
 #define KDP_OP_STATE_CORE_PAYLOAD 0U
 #define KDP_OP_STATE_HOST_PAYLOAD 0U
+#define KDP_OP_MOTION_STATE_PAYLOAD 0U
 
 /* The flagged walk's length byte is a u8, so a payload it describes can never
  * exceed this. It is the only wire-level cap on a variable payload, and it
@@ -304,7 +306,7 @@ typedef enum {
  * ids, named. A reader SKIPS an id it does not know by that id's declared
  * width, so a field appended later is non-breaking: there is no global
  * version byte, and adding an id is a re-pin, never a C change here. */
-/* state_core (0xCD) - 20 field(s) */
+/* state_core (0xCD) - 23 field(s) */
 #define KDP_RECORD_STATE_CORE_ID_SCREEN 1U
 #define KDP_RECORD_STATE_CORE_ID_PLAYING 2U
 #define KDP_RECORD_STATE_CORE_ID_SELECTION 3U
@@ -325,7 +327,10 @@ typedef enum {
 #define KDP_RECORD_STATE_CORE_ID_NAV_ANGLE_BAM16 18U
 #define KDP_RECORD_STATE_CORE_ID_NAV_SEQ 19U
 #define KDP_RECORD_STATE_CORE_ID_NAV_RADIUS 20U
-#define KDP_OP_STATE_CORE_FIELD_COUNT 20U
+#define KDP_RECORD_STATE_CORE_ID_NAV_HIT_SECTOR 21U
+#define KDP_RECORD_STATE_CORE_ID_NAV_HIT_TARGET 22U
+#define KDP_RECORD_STATE_CORE_ID_NAV_HIT_ACTION 23U
+#define KDP_OP_STATE_CORE_FIELD_COUNT 23U
 
 /* state_host (0xCB) - 6 field(s) */
 #define KDP_RECORD_STATE_HOST_ID_FG 64U
@@ -335,6 +340,27 @@ typedef enum {
 #define KDP_RECORD_STATE_HOST_ID_LABEL 68U
 #define KDP_RECORD_STATE_HOST_ID_COVER 69U
 #define KDP_OP_STATE_HOST_FIELD_COUNT 6U
+
+/* motion_state (0xCF) - 18 field(s) */
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_SLOT 32U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_CURVE 33U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_ACTIVE_MASK 34U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_ELAPSED_TICKS 35U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_DURATION_TICKS 36U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_FROM_Q16 37U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_TO_Q16 38U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_VALUE_Q16 39U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_VELOCITY_Q16 40U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_BOUNCE_Q16 41U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_BRANCH 42U
+#define KDP_RECORD_MOTION_STATE_ID_TRANSITION_ACTIVE 43U
+#define KDP_RECORD_MOTION_STATE_ID_TRANSITION_KIND 44U
+#define KDP_RECORD_MOTION_STATE_ID_TRANSITION_FROM 45U
+#define KDP_RECORD_MOTION_STATE_ID_TRANSITION_TO 46U
+#define KDP_RECORD_MOTION_STATE_ID_TRANSITION_PROG_Q16 47U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_CURSOR_RESET_GENERATION 48U
+#define KDP_RECORD_MOTION_STATE_ID_MOTION_CURSOR_RESET_TARGET_Q16 49U
+#define KDP_OP_MOTION_STATE_FIELD_COUNT 18U
 
 
 /* ---- TLV records: the state channel -----------------------------------
@@ -676,6 +702,9 @@ static const kdp_record_field kdp_record_state_core_fields[] = {
     {18U, 2U, "nav_angle_bam16"},
     {19U, 2U, "nav_seq"},
     {20U, 2U, "nav_radius"},
+    {21U, 1U, "nav_hit_sector"},
+    {22U, 1U, "nav_hit_target"},
+    {23U, 1U, "nav_hit_action"},
 };
 
 #define KDP_RECORD_STATE_CORE_COUNT \
@@ -721,12 +750,52 @@ static inline int kdp_record_begin_state_host(kdp_record_writer *w,
     return kdp_record_init(w, buf, cap, kdp_record_state_host_fields, KDP_RECORD_STATE_HOST_COUNT);
 }
 
+/* motion_state (0xCF): the generated field table. width 0 is a
+ * self-describing field, whose wire width byte is its length. */
+static const kdp_record_field kdp_record_motion_state_fields[] = {
+    {32U, 1U, "motion_slot"},
+    {33U, 1U, "motion_curve"},
+    {34U, 1U, "motion_active_mask"},
+    {35U, 2U, "motion_elapsed_ticks"},
+    {36U, 2U, "motion_duration_ticks"},
+    {37U, 4U, "motion_from_q16"},
+    {38U, 4U, "motion_to_q16"},
+    {39U, 4U, "motion_value_q16"},
+    {40U, 4U, "motion_velocity_q16"},
+    {41U, 4U, "motion_bounce_q16"},
+    {42U, 1U, "motion_branch"},
+    {43U, 1U, "transition_active"},
+    {44U, 1U, "transition_kind"},
+    {45U, 1U, "transition_from"},
+    {46U, 1U, "transition_to"},
+    {47U, 4U, "transition_prog_q16"},
+    {48U, 2U, "motion_cursor_reset_generation"},
+    {49U, 4U, "motion_cursor_reset_target_q16"},
+};
+
+#define KDP_RECORD_MOTION_STATE_COUNT \
+    (sizeof(kdp_record_motion_state_fields) / sizeof(kdp_record_motion_state_fields[0]))
+
+/* The field row for one id, or NULL when this record does not declare
+ * it: a consumer skips what it does not know. */
+static inline const kdp_record_field *kdp_record_motion_state(uint8_t id) {
+    return kdp_record_find(kdp_record_motion_state_fields, KDP_RECORD_MOTION_STATE_COUNT, id);
+}
+
+/* Start a record in the caller's buffer. The walk below is the only
+ * thing that knows this record's ids and widths. */
+static inline int kdp_record_begin_motion_state(kdp_record_writer *w,
+                                              uint8_t *buf, size_t cap) {
+    return kdp_record_init(w, buf, cap, kdp_record_motion_state_fields, KDP_RECORD_MOTION_STATE_COUNT);
+}
+
 /* A TLV record opcode's payload IS the record: no fixed fields and no
  * in-payload length, so only a flagged frame can carry one. */
 static inline bool kdp_extension_is_tlv(uint8_t opcode) {
     switch (opcode) {
     case KDP_OP_STATE_CORE:
     case KDP_OP_STATE_HOST:
+    case KDP_OP_MOTION_STATE:
         return true;
     default:
         return false;
@@ -750,6 +819,11 @@ static inline const kdp_record_field *kdp_record_table(uint8_t opcode,          
             *count = KDP_RECORD_STATE_HOST_COUNT;
         }
         return kdp_record_state_host_fields;
+    case KDP_OP_MOTION_STATE:
+        if (count != NULL) {
+            *count = KDP_RECORD_MOTION_STATE_COUNT;
+        }
+        return kdp_record_motion_state_fields;
     default:
         return NULL;
     }
@@ -848,6 +922,8 @@ static inline const char *kdp_op_name(uint8_t opcode) {
         return "state_core";
     case KDP_OP_STATE_HOST:
         return "state_host";
+    case KDP_OP_MOTION_STATE:
+        return "motion_state";
     default:
         return NULL;
     }
@@ -1019,6 +1095,7 @@ static inline bool kdp_extension_is_known(uint8_t opcode) {
     case KDP_OP_IMAGE:
     case KDP_OP_STATE_CORE:
     case KDP_OP_STATE_HOST:
+    case KDP_OP_MOTION_STATE:
         break;
     default:
         return false;
@@ -1065,6 +1142,7 @@ static inline bool kdp_extension_table_length(uint8_t opcode,
         return true;
     case KDP_OP_STATE_CORE: /* no payload */
     case KDP_OP_STATE_HOST: /* no payload */
+    case KDP_OP_MOTION_STATE: /* no payload */
         /* A record has no length field inside it: its extent IS the flagged
          * walk's u8 length byte, so this (flag-clear) walk cannot compute it.
          * Refused by name rather than guessed, which is what keeps the rest of

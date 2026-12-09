@@ -15,13 +15,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   compileSketch, buildCore, createCore, instantiateSketch, assertCoreFreestanding,
   assertShippedImportSet, appendStateHost, frameBytes, rgba
 } from "../tools/sketch-host.mjs";
+import { root } from './harness.mjs';
+import { parsePageRows } from "../tools/parse-page-ring.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PAGES = ["home", "browse", "playing", "playlist", "history", "settings"];
 
 /* Pages name ink and angles semantically. Transport widths belong to
@@ -44,6 +44,49 @@ test("page code carries no wire-shaped casts", () => {
       const line = at < 0 ? 0 : src.slice(0, at).split("\n").length;
       assert.equal(at, -1, `${path.relative(root, file)}:${line} uses ${token}`);
     }
+  }
+});
+
+test("list painters and C hit tests consume one generated row table", () => {
+  const nav = fs.readFileSync(path.join(root, "as", "nav.generated.ts"), "utf8");
+  const csrc = fs.readFileSync(path.join(root, "src", "screens", "state.c"), "utf8");
+  const rings = JSON.parse(fs.readFileSync(
+    path.join(root, "as", "nav-rings.generated.json"), "utf8"));
+  const grid = (name) => {
+    const m = new RegExp(`export const ${name}(?:: [^=]+)? = \\[([\\s\\S]*?)\\n\\];`).exec(nav);
+    assert.ok(m, `the generated nav view has no ${name}`);
+    return m[1].split("\n").map((line) => line.trim()).filter(Boolean)
+      .map((line) => JSON.parse(line.replace(/,$/, "")));
+  };
+  const centres = grid("LIST_ROW_CENTRES");
+  const radii = grid("LIST_ROW_RADII");
+  const counts = grid("LIST_ROW_COUNTS");
+  assert.equal(centres.length, PAGES.length, "every page has a generated row slot");
+  for (const [name, id] of [["playlist", 3], ["history", 4]]) {
+    const source = fs.readFileSync(path.join(root, "as", "pages", `${name}.ts`), "utf8");
+    const declared = parsePageRows(source, name);
+    assert.deepEqual(centres[id], declared.centres, `${name}: painted centres are page-declared`);
+    assert.deepEqual(radii[id], declared.radii, `${name}: painted radii are page-declared`);
+    assert.equal(counts[id], declared.centres.length, `${name}: generated row count`);
+    assert.deepEqual(rings.screens[id].rows, declared.ids.map((rowId, i) => ({
+      id: rowId, cy: declared.centres[i], r: declared.radii[i]
+    })), `${name}: the generated JSON owns the same rows`);
+    assert.match(source, /LIST_ROW_CENTRES/, `${name}: painter reads the generated centre`);
+    assert.match(source, /LIST_ROW_RADII/, `${name}: painter reads the generated radius`);
+    /* The ROWS block is the ONE place a centre may be typed. The painting
+     * body and the C hit test carry no second copy of those numbers. */
+    const painted = source.slice(source.indexOf("export const ROWS"));
+    const body = painted.slice(painted.indexOf("];") + 2);
+    for (const centre of declared.centres) {
+      assert.doesNotMatch(body, new RegExp(`\\b${centre}\\b`),
+        `${name}: a row-centre literal survived outside ROWS`);
+    }
+  }
+  assert.match(csrc, /lk_nav_list_row_centres\[/, "C hit test reads generated centres");
+  assert.match(csrc, /lk_nav_list_row_radii\[/, "C hit test reads generated radii");
+  for (const literal of ["HI_ROW_TOP", "HI_ROW_STEP", "PL_ROW_TOP",
+                         "PL_ROW_STEP", "baseline - 10"]) {
+    assert.ok(!csrc.includes(literal), `C hit test still hardcodes ${literal}`);
   }
 });
 
@@ -87,8 +130,8 @@ test("six named AS pages route from the core's record and draw distinct frames",
               `crossings=${sketch.crossings.total} exports=${Object.keys(x).length}`);
 });
 
-test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigation", async () => {
-  const guest = compileSketch(path.join(root, "as", "entry.ts"), "wedge-nav");
+test("the AS router owns PLAYING's back-sector pop: one screenReq, no C double navigation", async () => {
+  const guest = compileSketch(path.join(root, "as", "entry.ts"), "ring-nav");
   const module = new WebAssembly.Module(fs.readFileSync(guest));
   const core = await createCore(buildCore());
   const sketch = await instantiateSketch(module, core);
@@ -96,7 +139,7 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   const requests = () => sketch.crossings.byName["lk_wasm_screen_req"] ?? 0;
 
   /* The guest announces itself through the one shipped door. From here the
-   * C core records the wedge hit but leaves navigation to this router; the
+   * C core records the ring hit but leaves navigation to this router; the
    * native fallback is proved separately by the C nav-guest-owner gate. */
   assert.equal(core.exports.lk_wasm_screen_req(2), 0, "PLAYING requested");
   core.exports.lk_wasm_tick();
@@ -106,23 +149,21 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   assert.equal(x.navDepth(), 1, "the AS stack starts at HOME");
   assert.equal(x.navCurrent(), 0, "host screen moves never touch the AS stack");
 
-  core.exports.lk_wasm_event(2, 0, 100, 0); // top wedge: back / pop
+  core.exports.lk_wasm_event(2, 0, 130, 0); // 12 o'clock back sector / pop
   core.exports.lk_wasm_tick();
-  assert.ok(x.present(2) > 0, "the wedge hit was presented");
-  assert.equal(core.exports.lk_wasm_nav_event(1), 2, "the C core recorded a wedge");
+  assert.ok(x.present(2) > 0, "the ring hit was presented");
+  assert.equal(core.exports.lk_wasm_nav_event(1), 1, "the C core recorded a ring sector");
   assert.equal(core.exports.lk_wasm_nav_event(5), 255, "its target is the pop link");
   assert.equal(requests(), 1, "the AS router made exactly one screenReq");
   assert.equal(core.exports.lk_wasm_screen(), 0, "pop requested the declared root id");
   assert.equal(x.navDepth(), 1, "a pop at the AS root is refused");
   assert.equal(x.navCurrent(), 0, "the root is still current");
 
-  /* A ring page target pushes once; a later pop returns there. */
-  assert.equal(core.exports.lk_wasm_screen_req(2), 0, "back to PLAYING");
-  core.exports.lk_wasm_tick();
-  assert.ok(x.present(4) > 0, "PLAYING presented again");
+  /* A ring page target pushes once; a later pop returns there. The back pop
+   * above left us at HOME, whose 60-degree sector still targets BROWSE. */
   core.exports.lk_wasm_event(2, 10923, 130, 0); // HOME's browse sector
   core.exports.lk_wasm_tick();
-  assert.ok(x.present(6) > 0, "the ring hit was presented");
+  assert.ok(x.present(4) > 0, "the ring hit was presented");
   assert.equal(requests(), 2, "exactly one screenReq for the ring crossing");
   assert.equal(core.exports.lk_wasm_screen(), 1, "the ring target landed");
   assert.equal(x.navDepth(), 2, "a page crossing pushed the AS stack");
@@ -130,7 +171,7 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
 
   core.exports.lk_wasm_event(2, 0, 130, 0); // BROWSE's ring back sector: pop
   core.exports.lk_wasm_tick();
-  assert.ok(x.present(8) > 0, "the pop hit was presented");
+  assert.ok(x.present(6) > 0, "the pop hit was presented");
   assert.equal(requests(), 3, "one more crossing, one more screenReq");
   assert.equal(core.exports.lk_wasm_screen(), 0, "the AS pop returned to HOME");
   assert.equal(x.navDepth(), 1, "the AS pop removed exactly one entry");
@@ -139,7 +180,7 @@ test("the AS router owns PLAYING's wedge pop: one screenReq, no C double navigat
   /* Re-presenting the same nav_seq must not navigate a second time. Detach
    * and the native fallback after it are proved by the C nav-guest-owner row. */
   const before = requests();
-  assert.ok(x.present(10) > 0, "a repeat presentation still draws");
+  assert.ok(x.present(8) > 0, "a repeat presentation still draws");
   assert.equal(requests(), before, "nav_seq dedupe made no second crossing");
   assert.equal(core.exports.lk_wasm_screen(), 0, "the screen stayed at HOME");
 });

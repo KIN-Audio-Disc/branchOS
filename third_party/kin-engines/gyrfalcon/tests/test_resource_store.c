@@ -55,6 +55,7 @@
 #include <string.h>
 
 #include "gate.h"
+#include "gyrfalcon_internal.h"
 #include "gyrfalcon.h" /* gfx_hash_frame */
 #include "gyrfalcon_ops.h"
 #include "gyrfalcon_res.h"
@@ -1527,6 +1528,34 @@ static void test_refusal_reason_shape(void) {
   }
 }
 
+/* The commit barrier and the draw-time face view must reject the SAME 24
+ * header bytes. This calls the shared predicate directly so a change that
+ * only tightened one reader is caught even before a resource is streamed. */
+static void test_msdf_header_predicate_is_shared(void) {
+  uint8_t h[64];
+
+  memset(h, 0, sizeof(h));
+  put_u16(h + 0U, 1000U);  /* upm */
+  put_u16(h + 4U, 64U);    /* pxrange_q8 */
+  h[8U] = 8U;              /* bake_px */
+  put_u16(h + 10U, 1U);    /* glyph_count */
+  put_u16(h + 12U, 1U);    /* atlas_w */
+  put_u16(h + 14U, 1U);    /* atlas_h */
+  h[16U] = 3U;             /* atlas_bytes = 1*1*3 */
+  put_u16(h + 20U, 0U);    /* kern_count */
+  CHECK(gfx_res_msdf_header_ok(h, (uint32_t)sizeof(h)) != 0,
+        "a complete canonical header is accepted");
+  CHECK(gfx_res_msdf_header_ok(h, GFX_RES_MSDF_HEADER_BYTES - 1U) == 0,
+        "a declared size shorter than the header is refused");
+  put_u16(h + 22U, 1U);
+  CHECK(gfx_res_msdf_header_ok(h, (uint32_t)sizeof(h)) == 0,
+        "the reserved word is one of the shared predicates");
+  put_u16(h + 22U, 0U);
+  put_u16(h + 12U, 2U);
+  CHECK(gfx_res_msdf_header_ok(h, (uint32_t)sizeof(h)) == 0,
+        "an atlas box that disagrees with atlas_bytes is refused");
+}
+
 int main(void) {
   test_uncommitted_blit_draws_nothing();
   test_commit_is_the_barrier();
@@ -1541,5 +1570,6 @@ int main(void) {
   test_budget_carries_the_glyph_atlas();
   test_rgb444_resource_format();
   test_refusal_reason_shape();
+  test_msdf_header_predicate_is_shared();
   return gate_finish("resource-store");
 }

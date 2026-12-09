@@ -35,6 +35,7 @@
 #include "leafos_pack.h"
 #include "leafos_user.h"
 #include "noctilio/noctilio_transport.h"
+#include "harness.h"
 
 static const noctilio_track_key_t KEY = {0x4B494E55u, 7u}; /* KINU, track 7 */
 static const int64_t DURATION_MS = 65000;
@@ -44,24 +45,8 @@ static const int ELAPSED_S = 4;
 
 static uint8_t g_arena_a[LK_CORE_ARENA_BYTES];
 static uint8_t g_arena_b[LK_CORE_ARENA_BYTES];
-static int g_failures;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    } else {                                                                   \
-      printf("ok: %s\n", (msg));                                               \
-    }                                                                          \
-  } while (0)
 
-static void case_name(const char *name) { printf("CASE %s\n", name); }
-
-static lk_core *fresh(uint8_t *arena, size_t bytes) {
-  memset(arena, 0, bytes);
-  return lk_init(arena, bytes, &LK_PROFILE_KIN_BASE);
-}
 
 static noctilio_transport_state_t loaded_state(void) {
   noctilio_transport_state_t s = noctilio_transport_init();
@@ -74,9 +59,9 @@ static noctilio_transport_state_t loaded_state(void) {
 static void check_media(lk_core *c, const char *label) {
   char msg[160];
   snprintf(msg, sizeof(msg), "%s: duration is 65 whole seconds", label);
-  CHECK(lk_media_duration(c) == DURATION_S, msg);
+  CHECK(lk_media_duration(c) == DURATION_S, "%s", msg);
   snprintf(msg, sizeof(msg), "%s: position is the authority's 4 s", label);
-  CHECK(lk_media_position(c) == ELAPSED_S, msg);
+  CHECK(lk_media_position(c) == ELAPSED_S, "%s", msg);
 }
 
 int main(void) {
@@ -92,6 +77,7 @@ int main(void) {
   uint32_t needed = 0u;
   uint32_t needed2 = 0u;
   int32_t rc;
+  lk_test_print_ok = 1;
 
   /* ── the authority, not a copied six-state table ─────────────────────── */
   case_name("authority");
@@ -143,7 +129,7 @@ int main(void) {
 
   /* ── the media projection and the current-record boundary ───────────── */
   case_name("media");
-  a = fresh(g_arena_a, sizeof(g_arena_a));
+  a = fresh(g_arena_a, sizeof(g_arena_a), 0);
   CHECK(a != 0, "media: the existing lk_init lifecycle carves the arena");
   CHECK(alb_project_media(a, &state) == 1,
         "media: the loaded authority projects through lk_media_set");
@@ -224,7 +210,7 @@ int main(void) {
   check_media(a, "current-record");
 
   case_name("unknown-media");
-  b = fresh(g_arena_b, sizeof(g_arena_b));
+  b = fresh(g_arena_b, sizeof(g_arena_b), 0);
   CHECK(b != 0, "unknown-media: a second core has its own arena");
   state = noctilio_transport_load(noctilio_transport_init(), KEY, -1);
   CHECK(alb_project_media(b, &state) == 1,
@@ -236,7 +222,7 @@ int main(void) {
 
   /* ── user image round trip, with two independent cores ──────────────── */
   case_name("user-roundtrip");
-  a = fresh(g_arena_a, sizeof(g_arena_a));
+  a = fresh(g_arena_a, sizeof(g_arena_a), 0);
   state = loaded_state();
   CHECK(a != 0 && alb_project_media(a, &state) == 1,
         "user-roundtrip: source core carries the projected media view");
@@ -251,7 +237,7 @@ int main(void) {
   CHECK(rc == LK_USER_OK && needed == (uint32_t)sizeof(image),
         "user-roundtrip: lk_user_save writes the caller's image");
 
-  b = fresh(g_arena_b, sizeof(g_arena_b));
+  b = fresh(g_arena_b, sizeof(g_arena_b), 0);
   CHECK(b != 0 && lk_user_load(b, image, needed) == LK_USER_OK,
         "user-roundtrip: a fresh core loads the saved image");
   recovered_key.release_id = 0u;
@@ -281,7 +267,7 @@ int main(void) {
             memcmp(image, image2, needed) == 0,
         "user-roundtrip: save -> load -> save is byte-identical");
 
-  a = fresh(g_arena_a, sizeof(g_arena_a));
+  a = fresh(g_arena_a, sizeof(g_arena_a), 0);
   CHECK(a != 0 && lk_user_load(a, image2, needed2) == LK_USER_OK,
         "user-roundtrip: the second image loads on a clean core too");
   recovered_key.release_id = 0u;
@@ -293,7 +279,7 @@ int main(void) {
             recovered_pos == ELAPSED_S,
         "user-roundtrip: key and position survive the second load");
 
-  if (g_failures == 0)
+  if (lk_test_failures == 0)
     printf("ALBATROSS_BINDING all gates green\n");
-  return g_failures == 0 ? 0 : 1;
+  return lk_test_failures == 0 ? 0 : 1;
 }

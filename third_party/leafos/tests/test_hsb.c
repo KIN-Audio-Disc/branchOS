@@ -29,18 +29,9 @@
 #include <string.h>
 
 #include "leafos_hsb.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
 
 #define Q 65536
 
@@ -569,10 +560,10 @@ int main(int argc, char **argv) {
   /* ---- 8. the shared AS/C colour-corner table ------------------------- */
   check_corner_csv(argc > 0 ? argv[0] : NULL);
 
-  if (failures == 0) {
+  if (lk_test_failures == 0) {
     printf("hsb gate: OK — 8 property groups\n");
     return 0;
   }
-  printf("hsb gate: %d failure(s)\n", failures);
+  printf("hsb gate: %d failure(s)\n", lk_test_failures);
   return 1;
 }

@@ -6,6 +6,7 @@
  * crate of identity handles (no URLs, no host paths — the port resolves
  * art_id to bytes). Fixed capacities; the tick never grows anything. */
 #include "leafos_core.h"
+#include "leafos_math.h"
 
 #include "leafos_nav.h"
 
@@ -188,42 +189,34 @@ void lk_registry_init(lk_registry *r) {
  * from init defaults, which are unchanged). Integer-only, no heap.
  * (Prototypes live on the wasm bridge, the sole caller — leafos_core.h
  * is frozen for this slice.) */
-static uint8_t lk_tokens_clamp_ch(int32_t v) {
-  if (v < 0)
-    return 0;
-  if (v > 255)
-    return 255;
-  return (uint8_t)v;
-}
-
 void lk_tokens_fg_set(lk_core *c, int32_t r, int32_t g, int32_t b,
                       int32_t a) {
   if (c == 0)
     return;
-  c->reg.tokens.fg_r = lk_tokens_clamp_ch(r);
-  c->reg.tokens.fg_g = lk_tokens_clamp_ch(g);
-  c->reg.tokens.fg_b = lk_tokens_clamp_ch(b);
-  c->reg.tokens.fg_a = lk_tokens_clamp_ch(a);
+  c->reg.tokens.fg_r = lk_sat_u8(r);
+  c->reg.tokens.fg_g = lk_sat_u8(g);
+  c->reg.tokens.fg_b = lk_sat_u8(b);
+  c->reg.tokens.fg_a = lk_sat_u8(a);
 }
 
 void lk_tokens_bg_set(lk_core *c, int32_t r, int32_t g, int32_t b,
                       int32_t a) {
   if (c == 0)
     return;
-  c->reg.tokens.bg_r = lk_tokens_clamp_ch(r);
-  c->reg.tokens.bg_g = lk_tokens_clamp_ch(g);
-  c->reg.tokens.bg_b = lk_tokens_clamp_ch(b);
-  c->reg.tokens.bg_a = lk_tokens_clamp_ch(a);
+  c->reg.tokens.bg_r = lk_sat_u8(r);
+  c->reg.tokens.bg_g = lk_sat_u8(g);
+  c->reg.tokens.bg_b = lk_sat_u8(b);
+  c->reg.tokens.bg_a = lk_sat_u8(a);
 }
 
 void lk_tokens_ac_set(lk_core *c, int32_t r, int32_t g, int32_t b,
                       int32_t a) {
   if (c == 0)
     return;
-  c->reg.tokens.ac_r = lk_tokens_clamp_ch(r);
-  c->reg.tokens.ac_g = lk_tokens_clamp_ch(g);
-  c->reg.tokens.ac_b = lk_tokens_clamp_ch(b);
-  c->reg.tokens.ac_a = lk_tokens_clamp_ch(a);
+  c->reg.tokens.ac_r = lk_sat_u8(r);
+  c->reg.tokens.ac_g = lk_sat_u8(g);
+  c->reg.tokens.ac_b = lk_sat_u8(b);
+  c->reg.tokens.ac_a = lk_sat_u8(a);
 }
 
 void lk_tokens_dither_set(lk_core *c, int32_t on) {

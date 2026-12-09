@@ -160,7 +160,7 @@ NativeSymbol *albatross_door_table(size_t *count);
 const char *albatross_door_module(void);
 bool albatross_door_named(const char *name);
 
-/* ---- the five HOST HELPERS ----------------------------------------------
+/* ---- the six HOST HELPERS ----------------------------------------------
  *
  * A guest has its own linear memory and cannot read the core's, so these five
  * doors exist on the HOST side and leafos does not define them. Their C names
@@ -175,8 +175,10 @@ bool albatross_door_named(const char *name);
 int32_t lk_wasm_sketch_begin(void);                      /* install the whole-frame recorder */
 int32_t lk_wasm_sketch_capture_open(void);               /* the same install, named apart */
 int32_t lk_wasm_sketch_stream(int32_t ptr, int32_t cap); /* the recorded frame */
-int32_t lk_wasm_state_read(int32_t ptr, int32_t cap);    /* the state lane */
-int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap);  /* the last segment */
+int32_t lk_wasm_state_read(int32_t ptr, int32_t cap);    /* the whole channel */
+int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask);
+/* CORE|HOST or MOTION alone, in the pin's lane order */
+int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap); /* the last segment */
 
 /* ---- the three Albatross doors (src/generated/albatross_symbols.c) -------
  *

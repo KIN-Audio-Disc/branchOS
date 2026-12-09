@@ -39,18 +39,9 @@
 
 #include "leafos_core.h"
 #include "screens/table.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      failures++;                                                              \
-      printf("CHECK FAILED: ");                                                \
-      printf(__VA_ARGS__);                                                     \
-      printf("\n");                                                            \
-    }                                                                          \
-  } while (0)
 
 int main(void) {
   int id;
@@ -103,8 +94,8 @@ int main(void) {
   CHECK(lk_page(255u) == 0, "id 255 answered a row: the accessor must answer "
                             "NULL past the table");
 
-  if (failures != 0) {
-    printf("screen-table: %d failure(s)\n", failures);
+  if (lk_test_failures != 0) {
+    printf("screen-table: %d failure(s)\n", lk_test_failures);
     return 1;
   }
   printf("screen-table: %d row(s), one per LK_SCREEN_* id, each naming no C "

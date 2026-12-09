@@ -44,10 +44,13 @@
  * this file, so a size either exists on the wire or is not drawn (FORMAT_V2
  * §8).
  *
- * REFUSALS WRITE NOTHING. The mount builds a candidate state in a static
- * stage, validates everything, and only then copies it into the core — so a
+ * REFUSALS WRITE NOTHING. The mount stages pica's catalog, this core's
+ * read-only window and its counters in THIS core's pack window, validates the
+ * whole release list into that window, and only then fills P(c) — so a
  * refused mount leaves the previous one (or the unmounted core) exactly as it
- * was. Every refusal has a code and a word (lk_pack_status_name).
+ * was. A 96 B catalog copy is small enough to hold across the ledger pass; a
+ * 3,048 B static state is not a stage and is gone. Every refusal has a code
+ * and a word (lk_pack_status_name).
  *
  * Integer-only, no heap, no float, no RNG, no clock.
  */
@@ -174,18 +177,67 @@ _Static_assert(sizeof(lk_pack_state) <= (size_t)LK_PACK_ARENA_BYTES,
                "the mount's state must fit LK_PACK_ARENA_BYTES (leafos_pack.h)");
 _Static_assert(_Alignof(lk_pack_state) <= 8u,
                "the arena tail is 8-aligned, so the state must not need more");
-/* The WHOLE tail, in one place: struct + work + fb + snapshot + mount. draw.c
- * asserts the first four (it does not know about this region); this is the
- * only assert that covers the arena end to end. */
-_Static_assert(sizeof(lk_core) + (size_t)LK_COLOR_WORK_BYTES +
+/* The WHOLE tail, in one place. state.c holds the exact end-to-end claim;
+ * this is the pack half and the stage window it now needs. */
+_Static_assert((((sizeof(lk_core) + 7u) & ~(size_t)7u)) +
+                       (size_t)LK_COLOR_WORK_BYTES +
                        (size_t)LK_COLOR_FB_BYTES +
                        (size_t)LK_MEDALLION_SMALL_BYTES +
-                       (size_t)LK_PACK_ARENA_BYTES <=
+                       (size_t)LK_PACK_ARENA_BYTES +
+                       (size_t)LK_USER_ARENA_BYTES +
+                       (size_t)LK_SKETCH_ARENA_BYTES +
+                       (size_t)LK_STATE_ARENA_BYTES +
+                       (size_t)LK_MOTION_ARENA_BYTES +
+                       (size_t)LK_STAGE_ARENA_BYTES <=
                    (size_t)LK_CORE_ARENA_BYTES,
-               "lk_core + work + fb + snapshot + pack state must fit the "
+               "lk_core + work + fb + snapshot + pack state + stage fit the "
                "arena");
 
-static lk_pack_state g_stage;
+/* PHASE 1 of this core's pack stage: the pinned catalog, the read-only window
+ * over the host's bytes and the mount's two counters. pica's io.ctx points at
+ * THIS core's window, never at a module static. */
+typedef struct {
+  pica_cat_t cat;
+  lk_pack_io win;
+  uint32_t window_reads;
+} lk_pack_probe;
+/* PHASE 2: after pica_open the same 352 B become the release ledger. Ten to
+ * 32 rows, at the wire's own widths; the titles are validated here and folded
+ * into P(c) on commit. No field of lk_pack_state is staged. */
+typedef struct {
+  uint32_t id[LK_PACK_MAX_RELEASES];
+  uint32_t title_sid[LK_PACK_MAX_RELEASES];
+  uint16_t track_no[LK_PACK_MAX_RELEASES];
+  uint32_t n;
+} lk_pack_rows;
+/* Exact records are host-layout facts: wasm32's pointers and pica catalog are
+ * smaller, so the host asserts the pinned sizes and both targets assert fit. */
+#if UINTPTR_MAX > 0xffffffffu
+_Static_assert(sizeof(lk_pack_state) == 3048u,
+               "pack: the mount state is 3,048 B and its arena does not grow");
+_Static_assert(sizeof(pica_cat_t) == 96u,
+               "pack: the staged catalog is pica's 96-byte record");
+#endif
+_Static_assert(sizeof(lk_pack_probe) <= (size_t)LK_PACK_STAGE_BYTES,
+               "pack: catalog + window + counters fit this core's stage");
+_Static_assert(sizeof(lk_pack_rows) <= (size_t)LK_PACK_STAGE_BYTES,
+               "pack: the release ledger fits this core's 352-byte stage");
+_Static_assert(_Alignof(lk_pack_probe) <= 8u && _Alignof(lk_pack_rows) <= 8u,
+               "pack: the stage window is 8-aligned on every ABI");
+
+static lk_pack_probe *PROBE(lk_core *c) {
+  uint8_t *p = lk_stage_mem(c);
+  if (p == 0)
+    return 0;
+  return (lk_pack_probe *)(void *)(p + (size_t)LK_USER_STAGE_BYTES);
+}
+
+static lk_pack_rows *ROWS(lk_core *c) {
+  uint8_t *p = lk_stage_mem(c);
+  if (p == 0)
+    return 0;
+  return (lk_pack_rows *)(void *)(p + (size_t)LK_USER_STAGE_BYTES);
+}
 
 static lk_pack_state *P(lk_core *c) {
   if (c == 0)
@@ -331,8 +383,8 @@ static int status_of(int pica_rc) {
  * pica_record_at(…, 0, …) parse it. pica still reads and validates every byte
  * — the cursor only tells it where this step's record section starts — so
  * there is one parser and the scan costs one pass (~17 KB over 165 records). */
-static int next_record(pica_cat_t *cat, pica_cat_t *cursor, pica_rec_t *rec,
-                       uint32_t *at) {
+static int next_record(const pica_cat_t *cat, pica_cat_t *cursor,
+                       pica_rec_t *rec, uint32_t *at) {
   int rc;
   cursor->records_off = *at;
   cursor->record_count = 1u;
@@ -346,78 +398,80 @@ static int next_record(pica_cat_t *cat, pica_cat_t *cursor, pica_rec_t *rec,
   return LK_PACK_OK;
 }
 
-static int enumerate_releases(lk_pack_state *st) {
+/* The ledger form of the same one-pass scan. Nothing here touches P(c):
+ * every refusal returns before a byte of core state is written. The catalog
+ * is a local copy because the stage is reused for the ledger; pica's reader
+ * still parses every record, so there is one parser and one set of refusals. */
+static int stage_releases(const pica_cat_t *cat, lk_pack_rows *rows) {
   pica_cat_t cursor;
   pica_rec_t rec;
+  uint8_t title[LK_PACK_TITLE_MAX];
   uint32_t at;
   uint32_t i;
   int32_t k;
   int rc;
 
-  st->n = 0;
-  cursor = st->cat;
-  at = st->cat.records_off;
-  for (i = 0; i < st->cat.record_count; i++) {
-    rc = next_record(&st->cat, &cursor, &rec, &at);
+  rows->n = 0u;
+  cursor = *cat;
+  at = cat->records_off;
+  for (i = 0; i < cat->record_count; i++) {
+    rc = next_record(cat, &cursor, &rec, &at);
     if (rc != LK_PACK_OK)
       return rc;
     /* Find the release, then insert in ascending id order. */
-    k = st->n;
+    k = (int32_t)rows->n;
     {
       int32_t j;
-      for (j = 0; j < st->n; j++) {
-        if (st->rel[j].id == rec.album_id) {
+      for (j = 0; j < (int32_t)rows->n; j++) {
+        if (rows->id[j] == rec.album_id) {
           k = j;
           break;
         }
       }
     }
-    if (k == st->n) {
+    if (k == (int32_t)rows->n) {
       int32_t ins;
-      if (st->n >= (int32_t)LK_PACK_MAX_RELEASES)
+      if (rows->n >= (uint32_t)LK_PACK_MAX_RELEASES)
         return LK_PACK_ERR_TOO_MANY;
-      ins = st->n;
-      while (ins > 0 && st->rel[ins - 1].id > rec.album_id) {
-        st->rel[ins] = st->rel[ins - 1];
+      ins = (int32_t)rows->n;
+      while (ins > 0 && rows->id[ins - 1u] > rec.album_id) {
+        rows->id[ins] = rows->id[ins - 1u];
+        rows->title_sid[ins] = rows->title_sid[ins - 1u];
+        rows->track_no[ins] = rows->track_no[ins - 1u];
         ins--;
       }
-      st->rel[ins].id = rec.album_id;
-      st->rel[ins].title_sid = rec.title_sid;
-      st->rel[ins].title_len = 0u;
-      st->rel[ins].track_no = rec.track_no;
-      st->n += 1;
+      rows->id[ins] = rec.album_id;
+      rows->title_sid[ins] = rec.title_sid;
+      rows->track_no[ins] = rec.track_no;
+      rows->n += 1u;
       k = ins;
-    } else if (rec.track_no < st->rel[k].track_no) {
+    } else if (rec.track_no < rows->track_no[k]) {
       /* The lead track captions the release: the lowest track_no wins, and a
-       * record with no position (0) counts as first, which is what a
-       * one-record release needs. */
-      st->rel[k].track_no = rec.track_no;
-      st->rel[k].title_sid = rec.title_sid;
+       * record with no position (0) counts as first. */
+      rows->track_no[k] = rec.track_no;
+      rows->title_sid[k] = rec.title_sid;
     }
-    if (at >= st->cat.total_size)
+    if (at >= cat->total_size)
       break; /* the last record ends the section */
   }
-  if (st->n <= 0)
+  if (rows->n == 0u)
     return LK_PACK_ERR_EMPTY;
 
-  /* Folded titles, through pica's reader. A fold longer than the cache is
-   * stored as length 0 with no bytes: pica refuses a short buffer rather than
-   * truncating, and leafos does not take a string apart itself. The tile then
-   * draws its art and its placeholder ink without a caption. */
-  for (k = 0; k < st->n; k++) {
-    uint32_t need = 0;
-    rc = pica_string_fold(&st->cat, st->rel[k].title_sid, 0, 0, &need);
+  /* The size query refuses an unknown string; a fold longer than the cache is
+   * a missing caption, not a truncated one (PICA_ERR_SMALL says the buffer was
+   * short, and leafos never cuts a string apart). The second call proves the
+   * 64 B fold before any core byte is written. */
+  for (k = 0; k < (int32_t)rows->n; k++) {
+    uint32_t need = 0u;
+    rc = pica_string_fold(cat, rows->title_sid[k], 0, 0u, &need);
     if (rc != PICA_OK && rc != PICA_ERR_SMALL)
       return status_of(rc);
-    if (need == 0u || need > (uint32_t)LK_PACK_TITLE_MAX) {
-      st->rel[k].title_len = 0u;
-      continue;
+    if (need != 0u && need <= (uint32_t)LK_PACK_TITLE_MAX) {
+      rc = pica_string_fold(cat, rows->title_sid[k], title,
+                            (uint32_t)LK_PACK_TITLE_MAX, &need);
+      if (rc != PICA_OK)
+        return status_of(rc);
     }
-    rc = pica_string_fold(&st->cat, st->rel[k].title_sid,
-                          st->rel[k].title, (uint32_t)LK_PACK_TITLE_MAX, &need);
-    if (rc != PICA_OK)
-      return status_of(rc);
-    st->rel[k].title_len = (uint16_t)need;
   }
   return LK_PACK_OK;
 }
@@ -713,75 +767,99 @@ void lk_queue_set_repeat(lk_core *c, int mode) {
 }
 
 int lk_pack_mount(lk_core *c, const uint8_t *bytes, uint32_t len) {
+  lk_pack_probe *stage;
+  lk_pack_rows *rows;
   lk_pack_state *dst;
+  pica_cat_t cat;
+  lk_pack_io win;
+  uint32_t reads;
+  uint32_t i;
+  int32_t k;
   uint8_t repeat0;
   uint16_t crate_prev0;
   int rc;
-  size_t i;
 
   if (c == 0 || bytes == 0 || len == 0)
     return LK_PACK_ERR_ARG;
+  stage = PROBE(c);
+  rows = ROWS(c);
+  dst = P(c);
+  if (stage == 0 || rows == 0 || dst == 0)
+    return LK_PACK_ERR_ARG;
 
-  /* Build the candidate in the stage; commit only when every check passed. */
-  for (i = 0; i < sizeof(g_stage); i++)
-    ((uint8_t *)(void *)&g_stage)[i] = 0u;
-  g_stage.current = -1;
-  lk_pack_io_init(&g_stage.win, &g_stage.cat.io, bytes, len,
-                  &g_stage.window_reads);
-  rc = pica_open(&g_stage.cat.io, 0u, &g_stage.cat);
+  /* PREFLIGHT PHASE 1: the catalog, window and read counter in THIS core's
+   * stage. A pica refusal here writes no core byte. */
+  for (i = 0; i < sizeof(*stage); i++)
+    ((uint8_t *)(void *)stage)[i] = 0u;
+  lk_pack_io_init(&stage->win, &stage->cat.io, bytes, len,
+                  &stage->window_reads);
+  rc = pica_open(&stage->cat.io, 0u, &stage->cat);
   if (rc != PICA_OK)
     return status_of(rc);
   /* A pack that opens but carries no art section cannot draw a tile, and
    * drawing a grid of placeholders from a music library would be a lie about
    * what arrived. Named, at mount. */
-  if (g_stage.cat.art_count == 0u)
+  if (stage->cat.art_count == 0u)
     return LK_PACK_ERR_NO_ART;
-  rc = enumerate_releases(&g_stage);
+
+  /* PHASE 2: the 96 B catalog copy and its window live on the stack only for
+   * this pass (the same cursor already does); the 352 B stage becomes the
+   * release ledger. Every refusal still precedes the first P(c) write. */
+  cat = stage->cat;
+  win = stage->win;
+  reads = stage->window_reads;
+  win.reads = &reads;
+  cat.io.ctx = &win;
+  for (i = 0; i < sizeof(*rows); i++)
+    ((uint8_t *)(void *)rows)[i] = 0u;
+  rc = stage_releases(&cat, rows);
   if (rc != LK_PACK_OK)
     return rc;
-  g_stage.live = 1u;
-  /* The BOUNDED MOUNT is the count AFTER pica_open and the enumeration and
-   * BEFORE the snapshot: the medallion artefact the mount arms is a draw's
-   * cost, not the mount's window (lk_pack_art_reads reports it separately). */
-  g_stage.mount_reads = g_stage.window_reads;
 
-  /* COMMIT: one byte-copy of the whole candidate, then the two pointers that
-   * must not be the stage's (its window and its read counter). */
-  dst = P(c);
-  if (dst == 0)
-    return LK_PACK_ERR_ARG;
-  /* The TRANSPORT'S MODE across the commit. The copy brings the stage's queue
-   * with it, and a zeroed weaver_queue_t is repeat OFF — but a mount is not a
-   * settings reset (weaver.h: a load keeps repeat/shuffle/seed), so the user's
-   * mode is carried over. The ENTRIES are not: they are re-derived below for
-   * the release this mount lands on. */
+  /* COMMIT. The TRANSPORT'S MODE and the UNMOUNT BASELINE are taken from a
+   * live mount before the state is cleared: a mount is not a settings reset
+   * (weaver.h keeps repeat/shuffle/seed), and a second mount must restore the
+   * ARMED row count, not re-read the demo crate (leafos_pack.h's "NO PACK
+   * MOUNTED IS THE OLD CORE"; gate pack-remount). */
   repeat0 = weaver_repeat(&dst->queue);
-  /* THE UNMOUNT BASELINE, taken across the commit and NOT from
-   * `c->reg.crate.count`.
-   *
-   * On a SECOND successful mount that byte is the ARMED count — the previous
-   * catalog's release count (20) — because the first mount set it. Storing it
-   * as the baseline makes `lk_pack_unmount` restore 20 rows onto a core with no
-   * catalog, so an unmounted core stops being the old core byte for byte
-   * (leafos_pack.h: "Unmounting restores both" / "NO PACK MOUNTED IS THE OLD
-   * CORE"), and the BROWSE frame after the unmount is not the pre-mount frame.
-   * `lk_wasm_pack_bind` maps straight to this function, so a page that re-binds
-   * hits it directly. Gate: `pack-remount`.
-   *
-   * A live mount already carries the baseline a previous mount saved (it is
-   * copied with the rest of the state, and only the FIRST mount ever read the
-   * crate), so it is preserved rather than recomputed from the armed byte. */
   crate_prev0 =
       dst->live != 0 ? dst->crate_prev : (uint16_t)c->reg.crate.count;
-  for (i = 0; i < sizeof(g_stage); i++)
-    ((uint8_t *)(void *)dst)[i] = ((const uint8_t *)(const void *)&g_stage)[i];
+  for (i = 0; i < sizeof(*dst); i++)
+    ((uint8_t *)(void *)dst)[i] = 0u;
+  dst->cat = cat;
+  dst->win = win;
+  dst->window_reads = reads;
+  dst->n = (int32_t)rows->n;
+  dst->current = -1;
+  dst->live = 1u;
+  dst->crate_prev = crate_prev0;
   /* The catalog keeps io.ctx, so the committed state must point at ITS OWN
-   * window and ITS OWN counter — not at the stage's, which the next mount
-   * overwrites. */
+   * window and ITS OWN counter — not at the stage's or this call's stack,
+   * which the next mount overwrites. */
   dst->win.base = bytes;
   dst->win.len = len;
   dst->win.reads = &dst->window_reads;
   dst->cat.io.ctx = &dst->win;
+  for (k = 0; k < (int32_t)rows->n; k++) {
+    uint32_t need = 0u;
+    dst->rel[k].id = rows->id[k];
+    dst->rel[k].title_sid = rows->title_sid[k];
+    dst->rel[k].track_no = rows->track_no[k];
+    /* Preflight proved both folds; the bytes land in the core row whose
+     * caption they are. A fold past the cache stays length 0, never cut. */
+    rc = pica_string_fold(&dst->cat, rows->title_sid[k], 0, 0u, &need);
+    if ((rc != PICA_OK && rc != PICA_ERR_SMALL) || need == 0u ||
+        need > (uint32_t)LK_PACK_TITLE_MAX)
+      continue;
+    rc = pica_string_fold(&dst->cat, rows->title_sid[k], dst->rel[k].title,
+                          (uint32_t)LK_PACK_TITLE_MAX, &need);
+    if (rc == PICA_OK)
+      dst->rel[k].title_len = (uint16_t)need;
+  }
+  /* The BOUNDED MOUNT is the count AFTER open, ledger and titles and BEFORE
+   * the snapshot: medallion bytes are a draw's cost, reported separately. */
+  dst->mount_reads = dst->window_reads;
+  dst->loader_reads = 0u;
   weaver_init(&dst->queue, 0u);
   (void)weaver_set_repeat(&dst->queue, repeat0);
   /* THE GRID'S ITEM SOURCE FOLLOWS THE CATALOG. lk_browse_draw enumerates the

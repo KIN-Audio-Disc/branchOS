@@ -26,6 +26,37 @@ static uint16_t rd_u16(const uint8_t *p) {
   return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
+/* One header predicate for both readers: RES_COMMIT refuses a malformed
+ * payload at the barrier, and this face view refuses the same header at draw
+ * time. Eleven facts about the 24-byte record are decided here, so a new
+ * field or a looser bound cannot be checked by only one of them. */
+int gfx_res_msdf_header_ok(const uint8_t *data, uint32_t declared) {
+  uint16_t glyph_count = rd_u16(data + 10U);
+  uint16_t kern_count = rd_u16(data + 20U);
+  uint16_t atlas_w = rd_u16(data + 12U);
+  uint16_t atlas_h = rd_u16(data + 14U);
+  uint32_t atlas_bytes = rd_u32(data + 16U);
+  uint32_t upm = (uint32_t)rd_i32(data);
+  uint64_t need;
+
+  if (declared < GFX_RES_MSDF_HEADER_BYTES ||
+      declared > GFX_RES_LOD_BYTES) {
+    return 0;
+  }
+  if (glyph_count == 0U || glyph_count > GFX_RES_MSDF_GLYPHS_MAX ||
+      rd_u16(data + 22U) != 0U || atlas_w == 0U || atlas_h == 0U ||
+      upm < GFX_DOMAIN_RESOURCE_UPM_MIN ||
+      upm > GFX_DOMAIN_RESOURCE_UPM_MAX || data[8U] == 0U ||
+      rd_i32(data + 4U) <= 0 ||
+      (uint64_t)atlas_w * atlas_h * 3U != atlas_bytes) {
+    return 0;
+  }
+  need = GFX_RES_MSDF_HEADER_BYTES +
+         (uint64_t)glyph_count * GFX_RES_MSDF_GLYPH_BYTES +
+         (uint64_t)kern_count * GFX_RES_MSDF_KERN_BYTES + (uint64_t)atlas_bytes;
+  return need <= (uint64_t)declared;
+}
+
 static int view_zero(gfx_msdf_face_view *view) {
   uint8_t *p = (uint8_t *)view;
   size_t i;
@@ -43,14 +74,10 @@ int gfx_res_view_msdf_face(const gfx_res_store *store, uint8_t font,
   uint16_t glyph_count;
   uint16_t atlas_w;
   uint16_t atlas_h;
-  uint32_t atlas_bytes;
   uint16_t kern_count;
-  uint16_t reserved;
   size_t window;
-  uint64_t need;
   uint32_t prev_cp = 0U;
   uint64_t prev_key = 0U;
-  uint32_t i32;
   int i;
 
   if (view == 0) {
@@ -86,8 +113,7 @@ int gfx_res_view_msdf_face(const gfx_res_store *store, uint8_t font,
       break;
     }
   }
-  if (slot == 0 || best == 0 || best->fmt != GFX_RES_FMT_MSDF ||
-      best->declared < GFX_RES_MSDF_HEADER_BYTES) {
+  if (slot == 0 || best == 0 || best->fmt != GFX_RES_FMT_MSDF) {
     return 0;
   }
   /* The highest committed LOD wins; its buffer is one fixed pool window. */
@@ -105,26 +131,13 @@ int gfx_res_view_msdf_face(const gfx_res_store *store, uint8_t font,
               (size_t)best_index) * GFX_RES_LOD_BYTES;
   }
   data = store->pool + window;
-  glyph_count = rd_u16(data + 10U);
-  kern_count = rd_u16(data + 20U);
-  reserved = rd_u16(data + 22U);
-  atlas_w = rd_u16(data + 12U);
-  atlas_h = rd_u16(data + 14U);
-  atlas_bytes = rd_u32(data + 16U);
-  i32 = (uint32_t)rd_i32(data);
-  need = GFX_RES_MSDF_HEADER_BYTES +
-         (uint64_t)glyph_count * GFX_RES_MSDF_GLYPH_BYTES +
-         (uint64_t)kern_count * GFX_RES_MSDF_KERN_BYTES + (uint64_t)atlas_bytes;
-  if (glyph_count == 0U || glyph_count > GFX_RES_MSDF_GLYPHS_MAX ||
-      reserved != 0U || atlas_w == 0U || atlas_h == 0U ||
-      i32 < GFX_DOMAIN_RESOURCE_UPM_MIN ||
-      i32 > GFX_DOMAIN_RESOURCE_UPM_MAX || data[8U] == 0U ||
-      rd_i32(data + 4U) <= 0 ||
-      (uint64_t)atlas_w * atlas_h * 3U != atlas_bytes ||
-      need > (uint64_t)best->declared ||
-      best->declared > GFX_RES_LOD_BYTES) {
+  if (!gfx_res_msdf_header_ok(data, best->declared)) {
     return 0;
   }
+  glyph_count = rd_u16(data + 10U);
+  kern_count = rd_u16(data + 20U);
+  atlas_w = rd_u16(data + 12U);
+  atlas_h = rd_u16(data + 14U);
   view->face.glyphs = (const sepia_glyph_t *)(data + GFX_RES_MSDF_HEADER_BYTES);
   view->face.kerns = (const sepia_kern_t *)(data + GFX_RES_MSDF_HEADER_BYTES +
                      (size_t)glyph_count * GFX_RES_MSDF_GLYPH_BYTES);

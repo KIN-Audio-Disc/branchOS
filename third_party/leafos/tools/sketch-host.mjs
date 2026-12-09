@@ -3,31 +3,32 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in thirty:
- * twenty-seven legacy `leafos` doors (the v8 transform pair and text align
- * included) plus three
- * `albatross` doors used by the PLAYING page (duration, position and the
- * play/pause toggle). The second module is deliberate: those doors need a host
- * that bound noctilio's authority and are not part of the 79-door `leafos`
- * handshake table.
+ * then asserts that the shipped guest's set is the checked-in thirty-four:
+ * thirty-one legacy `leafos` doors (the v8 transform pair, text align, the
+ * two queue-step doors PLAYING binds to its control ring, and the progress
+ * ring's motionTo/motionCancel commands) plus three `albatross` doors used by
+ * the PLAYING page (duration, position and the play/pause toggle). The second
+ * module is deliberate: those doors need a host that bound noctilio's
+ * authority and are not part of the 79-door `leafos` handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
  *
- * THE STATE CHANNEL IS THE ONE COPIED-IN DOOR (lk_wasm_state_read): the core
- * emits its own record into its arena and a guest cannot read another module's
- * memory, so the host copies what is PRESENT — the same shape as the frame
- * door below, and the reason the AS reader never parses the core's pointers.
+ * THE STATE CHANNEL IS THE COPIED-IN DOOR: the core emits its own record into
+ * its arena and a guest cannot read another module's memory. The shipped guest
+ * asks for LANES through lk_wasm_state_read_lane (the whole-channel
+ * lk_wasm_state_read stays in the table for older guests) — same copy shape as
+ * the frame door below, and the reason the AS reader never parses pointers.
  * THE FRAME DOOR IS THE ONE COPIED-OUT STREAM (lk_wasm_sketch_stream): the
  * core records every CLOSED segment and the host copies the recorder, because
  * a blit closes its segment and one segment is not a frame.
- * The two lanes are encoded/decoded with the PIN's generated ops_host.mjs, so
- * a test never types an id: `RECORDS`, `encodeRecord` and `decodeRecord` are
- * re-exported here for that. */
-import { RECORDS, encodeRecord, decodeRecord } from
+ * Lane bits and lane opcodes come from the PIN's generated ops_host.mjs, so a
+ * host never types a mask, an id or an opcode: `STATE_LANE_*`, `RECORDS`,
+ * `encodeRecord` and `decodeRecord` are exported here for that. */
+import { OPS, RECORDS, encodeRecord, decodeRecord } from
   '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 
-export { RECORDS, encodeRecord, decodeRecord };
+export { OPS, RECORDS, encodeRecord, decodeRecord };
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -38,14 +39,38 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-/* The shipped as/entry.ts closes over exactly these twenty-seven verbs. The
+
+/* One lane bit per RECORDS row, whose order IS the pinned record-op order.
+ * Both the C helper and the AS façade derive their masks the same way, so a
+ * new record op moves all three views rather than one hand-typed literal. */
+const laneShort = (name) => name.startsWith('state_')
+  ? name.slice('state_'.length)
+  : name.endsWith('_state')
+    ? name.slice(0, -'_state'.length)
+    : name;
+export const STATE_LANE_MASKS = Object.freeze(Object.fromEntries(
+  Object.keys(RECORDS).map((name, i) => [laneShort(name).toUpperCase(), 1 << i])));
+assert.deepEqual(Object.keys(STATE_LANE_MASKS).sort(), ['CORE', 'HOST', 'MOTION'],
+  'the pin has no core/host/motion lane order for the copy door');
+export const STATE_LANE_CORE = STATE_LANE_MASKS.CORE;
+export const STATE_LANE_HOST = STATE_LANE_MASKS.HOST;
+export const STATE_LANE_MOTION = STATE_LANE_MASKS.MOTION;
+const stateOp = (name) => {
+  const op = OPS.find((row) => row.name === name);
+  assert.ok(op && op.opcode !== undefined, `the pinned table has no ${name} opcode`);
+  return op.opcode;
+};
+const STATE_HOST_OP = stateOp('state_host');
+const MOTION_STATE_OP = stateOp('motion_state');
+/* The shipped as/entry.ts closes over exactly these thirty-one verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.
  *
  * The SET MOVED with the state channel, and each move has a reason:
- *   + lk_wasm_state_read  the guest's copy door: the core's record is in the
- *                         core's memory, and a sketch reads its own.
+ *   + lk_wasm_state_read_lane the guest's lane copy door: the core's record
+ *                         is in the core's memory, and a sketch asks for only
+ *                         the lanes it will read.
  *   + lk_wasm_toggle_play Device.togglePlay() stopped synthesising an
  *                         addressless tap, which the core routes BY SCREEN
  *                         and refuses off PLAYING.
@@ -71,6 +96,9 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
  *                     in AS and crossed as one 36-byte blob + one reset.
  *   + lk_wasm_text_align  the one horizontal-align door: CENTRE must be
  *                     emitted so a rotated run is centred in its own frame.
+ *   + lk_wasm_motion_to   PLAYING's sampled position is a core-owned LINEAR
+ *                     tween, not a per-draw seconds-to-degrees snap.
+ *   + lk_wasm_motion_cancel the named refusal on pause/UNKNOWN ends that tween.
  * The transport READS left earlier, for the same reason as this change: they
  * come from the record, which the core rebuilds in every tick, so a sketch has
  * ONE answer to each fact. The three Albatross doors are the exception:
@@ -79,11 +107,13 @@ export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_rect',
   'lk_wasm_image', 'lk_wasm_liked_toggle', 'lk_wasm_line',
-  'lk_wasm_motion_ease', 'lk_wasm_nav_event', 'lk_wasm_pop', 'lk_wasm_push',
+  'lk_wasm_motion_cancel', 'lk_wasm_motion_ease', 'lk_wasm_motion_to',
+  'lk_wasm_nav_event', 'lk_wasm_pop', 'lk_wasm_push',
+  'lk_wasm_queue_next', 'lk_wasm_queue_prev',
   'lk_wasm_record_current', 'lk_wasm_ring',
   'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
-  'lk_wasm_sketch_stream', 'lk_wasm_state_read', 'lk_wasm_style',
+  'lk_wasm_sketch_stream', 'lk_wasm_state_read_lane', 'lk_wasm_style',
   'lk_wasm_text_align', 'lk_wasm_text_p5', 'lk_wasm_toggle_play',
   'lk_wasm_transform', 'lk_wasm_transform_reset',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
@@ -111,7 +141,7 @@ export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
  * appends (fixed linear memory — see that file).
  *
  * `--runtime stub` emits no runtime library and `--use abort=`/`--use trace=`
- * leave those two runtime hooks unbound, so the module imports the 27 sketch
+ * leave those two runtime hooks unbound, so the module imports the 31 sketch
  * doors and NOTHING from `env` — the difference between a guest a WAMR host can
  * bind and one that needs a JS shim. */
 export const ASC = join(root, 'node_modules', '.bin', 'asc');
@@ -164,11 +194,11 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped twenty-seven or the test fails by name
+ * the module either imports the shipped thirty-one or the test fails by name
  * with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the 27 sketch doors and the 3 Albatross doors');
+    'the shipped AS module must import exactly the 31 sketch doors and the 3 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -189,15 +219,19 @@ function openCaptureStream(core, door) {
 /* Instantiate a compiled AS module against one core. The module's own imports
  * drive the binding: each is mapped by tools/sketch-api.json, checked against
  * the core's exports (or the two host helpers), and nothing else is installed.
- * `expected` defaults to the shipped thirty; pass a different list for a
+ * `expected` defaults to the shipped thirty-four; pass a different list for a
  * deliberately narrower probe. `extraImports.albatross` binds the host's
  * authority for a caller test; without it the doors answer UNKNOWN and the
  * control door returns the named refusal. `crossings`
  * counts every host call, so the bench reports the real crossing count instead
- * of guessing from source text. */
+ * of guessing from source text. `hostHooks` wraps a host FUNCTION BEFORE the
+ * instance is made (a later assignment to sketch.host is too late: wasm holds
+ * the function it was instantiated with), so a gate can observe call arguments
+ * or replace one door's answer without touching the other bindings. */
 export async function instantiateSketch(moduleOrPath, core,
                                         expected = EXPECTED_SHIPPED_IMPORTS,
-                                        extraImports = {}) {
+                                        extraImports = {},
+                                        hostHooks = {}) {
   const module = typeof moduleOrPath === 'string'
     ? new WebAssembly.Module(readFileSync(moduleOrPath))
     : moduleOrPath;
@@ -285,10 +319,9 @@ export async function instantiateSketch(moduleOrPath, core,
         return len;
       };
     } else if (i.name === 'lk_wasm_state_read') {
-      /* The state channel: copy what the core emitted in this tick. `len` is
-       * what is PRESENT — the core lane plus the shell's, when the shell
-       * appended one — and a buffer too small for it refuses with a negative
-       * length rather than a prefix no reader could bound. */
+      /* The whole-channel door, kept for older guests: copy what the core
+       * emitted this tick. A buffer too small refuses with a negative length
+       * rather than a prefix no reader could bound. */
       host[i.name] = (ptr, cap) => {
         count(i.name);
         const src = core.exports.lk_wasm_state_ptr() >>> 0;
@@ -298,6 +331,41 @@ export async function instantiateSketch(moduleOrPath, core,
         new Uint8Array(guest.memory.buffer, ptr >>> 0, len)
           .set(new Uint8Array(core.exports.memory.buffer, src, len));
         return len;
+      };
+    } else if (i.name === 'lk_wasm_state_read_lane') {
+      /* The lane copy door: walk the SAME lane headers the core wrote and copy
+       * whole lanes, in table order, into the guest's bytes. Only CORE|HOST
+       * and MOTION are accepted — the two shapes the generated reader can walk.
+       * Zero, unknown bits and a skipped host lane are REFUSED (-1) rather than
+       * handed back as a buffer no reader can parse. */
+      host[i.name] = (ptr, cap, mask) => {
+        count(i.name);
+        const pair = STATE_LANE_CORE | STATE_LANE_HOST;
+        const bits = mask | 0;
+        if (bits !== pair && bits !== STATE_LANE_MOTION) return -1;
+        const src = core.exports.lk_wasm_state_ptr() >>> 0;
+        const total = core.exports.lk_wasm_state_len() | 0;
+        if (src === 0 || total <= 0) return 0;
+        const srcBytes = new Uint8Array(core.exports.memory.buffer, src, total);
+        const laneLen = (at, op) => {
+          if (at < 0 || at + 2 > total || srcBytes[at] !== op) return 0;
+          const n = srcBytes[at + 1];
+          return at + 2 + n <= total ? 2 + n : 0;
+        };
+        const coreLen = core.exports.lk_wasm_state_core_len() | 0;
+        const hostLen = laneLen(coreLen, STATE_HOST_OP);
+        if (coreLen === 0 || coreLen + hostLen > total) return 0;
+        let at = 0;
+        let need = coreLen + hostLen;
+        if (bits === STATE_LANE_MOTION) {
+          at = coreLen + hostLen;
+          need = laneLen(at, MOTION_STATE_OP);
+        }
+        if (need === 0 || at + need > total) return 0;
+        if ((cap | 0) < 0 || (cap | 0) < need) return -(need + 1);
+        new Uint8Array(guest.memory.buffer, ptr >>> 0, need)
+          .set(srcBytes.subarray(at, at + need));
+        return need;
       };
     } else if (i.name === 'lk_wasm_sketch_frame') {
       /* THE SEGMENT DOOR, still bound: a consumer that asks for it still gets
@@ -331,6 +399,13 @@ export async function instantiateSketch(moduleOrPath, core,
         return fn(...args);
       };
     }
+  }
+
+  for (const [name, wrap] of Object.entries(hostHooks)) {
+    assert.ok(Object.hasOwn(host, name),
+      `host hook ${name}: the guest did not import that door`);
+    assert.equal(typeof wrap, 'function', `host hook ${name}: not a function`);
+    host[name] = wrap(host[name]);
   }
 
   /* The second namespace is only for the deliberate Albatross doors. Its

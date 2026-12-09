@@ -21,7 +21,7 @@ export const REPEAT_ONE: i32 = 2;
 export class Device {
   /* PLAY / PAUSE, wherever the sketch is. The addressless tap this used to
    * send is the core's legacy wire, and its toggle branch needs a screen whose
-   * wedge band is a DRAWN control (LK_CAP_WEDGES, PLAYING alone): on HOME it
+   * transport is a DRAWN control (LK_CAP_TRANSPORT, PLAYING alone): on HOME it
    * popped, on BROWSE it entered the first release, and on a list screen it
    * REFUSED with NO_RING. `togglePlay()` is the transport's own flip with no
    * screen in the way, and it answers the state it left. */

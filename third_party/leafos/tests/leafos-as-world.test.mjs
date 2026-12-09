@@ -20,15 +20,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   API, compileSketch, buildCore, createCore, instantiateSketch,
   assertCoreFreestanding, assertShippedImportSet, appendStateHost,
   decodeStateCore, decodeRecord, frameBytes, rgba, RECORDS
 } from "../tools/sketch-host.mjs";
 import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+import { root } from './harness.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /* Op sizes are DERIVED from the pinned table, not restated here. A hand-kept
  * copy is how a retired opcode (0x06 text, 0x07 blit, 0x51 pen_rect, 0x52
@@ -144,6 +143,7 @@ test("the core emits its own state record and the sketch draws from it", async (
   const x = sketch.exports;
   for (const name of ["present", "draw", "drawPage", "input_ptr", "ops_ptr",
                       "ops_len", "state_ptr", "state_cap", "state_len",
+                      "motion_ptr", "motion_cap", "motion_len",
                       "state_present", "screen", "active_sketch",
                       "presented_ticks", "abi", "memory"]) {
     assert.ok(x[name], `the module exports ${name}`);
@@ -151,9 +151,9 @@ test("the core emits its own state record and the sketch draws from it", async (
   /* The handshake is the COMPILED guest's answer, not a source literal: the
    * host compares this number with lk_wasm_abi() before it binds. */
   assert.equal(x.abi(), API.abi, "the guest abi() is the door table's abi");
-  /* The channel is one region: both lanes always fit, so the guest buffer is
+  /* The channel is one region: all three lanes always fit, so the guest buffer is
    * the core's own capacity and never a guess. */
-  assert.equal(x.state_cap(), 256, "the state channel's capacity is LK_STATE_ARENA_BYTES");
+  assert.equal(x.state_cap(), 384, "the state channel's capacity is LK_STATE_ARENA_BYTES");
   assert.equal(x.state_present(), 0, "nothing has been read yet");
   assert.equal(x.screen(), -1, "no screen before the first read");
 
@@ -166,7 +166,12 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.ok(fullLen > 0, `present(0) returned ${fullLen}`);
   assert.equal(x.overflow(), 0, "the sketch did not overflow");
   assert.equal(x.state_present(), 1, "the core's record is present");
-  assert.equal(x.state_len(), total, "the guest copied both lanes");
+  assert.equal(x.state_len() + x.motion_len(), total,
+    "the two lane reads carry exactly the bytes the core emitted");
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read_lane, 2,
+    "one core|host read and one motion-only read per present");
+  assert.equal(sketch.crossings.byName.lk_wasm_state_read ?? 0, 0,
+    "the old whole-state read must not remain");
   assert.equal(x.screen(), 0, "the router read the live screen fact");
   assert.equal(x.active_sketch(), 0, "HOME is the active sketch");
   assert.equal(x.presented_ticks(), 1, "tick 0 was presented once");
@@ -292,6 +297,7 @@ test("no state_core lane is a NAMED answer, and the pages draw the documented de
   assert.ok(len > 0, "the pages still draw with no record");
   assert.equal(x.state_present(), 0, "the reader reports NO state by name");
   assert.equal(x.state_len(), 0, "nothing was present to read");
+  assert.equal(x.motion_len(), 0, "no motion lane was present to read either");
   assert.equal(x.screen(), -1, "no screen fact exists");
 
   /* THE INKS ARE THE DEFAULTS, not the shell's. pageWash paints the panel from
@@ -348,7 +354,9 @@ function makeBlitCounter(core, sketch) {
   const x = sketch.exports;
   return (screen, tick, shell) => {
     assert.equal(core.exports.lk_wasm_screen_req(screen), 0, `screen ${screen} requested`);
-    core.exports.lk_wasm_tick();
+    /* Device transitions fade the OLD page out first, so settle the sweep
+     * before asserting the destination page's cover crossings. */
+    for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
     appendStateHost(core, shell);
     /* The C image door is the one crossing; its AS façade name is derived
      * from the door table, not spelled from an older door. */
@@ -444,7 +452,9 @@ test("a BROWSE frame with cover art publishes the WHOLE frame, not its last segm
 
   const COVER = 7;
   assert.equal(core.exports.lk_wasm_screen_req(1), 0, "BROWSE requested");
-  core.exports.lk_wasm_tick();
+  /* A whole-frame mirror must show the destination page, not the page that
+   * is fading out during the first half of the device transition. */
+  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
   appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: "KIN", cover: COVER });
   const len = x.present(0);
   assert.ok(len > 0, `BROWSE-with-cover published ${len} B`);

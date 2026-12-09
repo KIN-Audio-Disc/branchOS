@@ -627,6 +627,35 @@ def valid_iswc(v):
     )
 
 
+def pack_art_section(art_by_release, start):
+    """Pack the release-art section at `start`; return (blob, next offset).
+
+    The table's length is fixed by the release count, so payload offsets are
+    computable before a descriptor is written. No art means no section at all
+    (not an empty table): the next offset is then `start` and the record
+    section follows the string table exactly as §7.5 requires.
+    """
+    art_ids = sorted(art_by_release)
+    payload_at = start + 4 + ART_ENTRY_LEN * len(art_ids)
+    art_blob = bytearray()
+    if art_ids:
+        art_blob += u32le(len(art_ids))
+        body = bytearray()
+        for rid in art_ids:
+            entry = bytearray(u32le(rid))
+            for kind, edge, payload in art_by_release[rid]:
+                entry += struct.pack(
+                    "<IIHHHH", payload_at, len(payload), edge, edge,
+                    ART_FMT_RGB444, 0,
+                )
+                payload_at += len(payload)
+                body += payload
+            assert len(entry) == ART_ENTRY_LEN
+            art_blob += entry
+        art_blob += body
+    return bytes(art_blob), start + len(art_blob)
+
+
 def pack_master(master, budget=DEFAULT_BUDGET):
     vocab = master.get("vocabulary", [])
     roles = master.get("roles", list(DEFAULT_ROLES))
@@ -854,33 +883,15 @@ def pack_master(master, budget=DEFAULT_BUDGET):
     # fixed by the entry count, so the payload offsets are computable before
     # a single descriptor is written.
     art_off = strings_off + len(strings_blob)
+    art_blob, records_off = pack_art_section(art_by_release, art_off)
     art_ids = sorted(art_by_release)
-    payload_at = art_off + 4 + ART_ENTRY_LEN * len(art_ids)
-    art_blob = bytearray()
     art_payload_bytes = 0
     art_kind_bytes = {kind: 0 for kind, _edge in ART_KINDS}
-    if art_ids:
-        art_blob += u32le(len(art_ids))
-        body = bytearray()
-        for rid in art_ids:
-            entry = bytearray(u32le(rid))
-            for kind, edge, payload in art_by_release[rid]:
-                entry += struct.pack(
-                    "<IIHHHH", payload_at, len(payload), edge, edge,
-                    ART_FMT_RGB444, 0,
-                )
-                payload_at += len(payload)
-                body += payload
-                art_payload_bytes += len(payload)
-                art_kind_bytes[kind] += len(payload)
-            assert len(entry) == ART_ENTRY_LEN
-            art_blob += entry
-        art_blob += body
+    for rid in art_ids:
+        for kind, _edge, payload in art_by_release[rid]:
+            art_payload_bytes += len(payload)
+            art_kind_bytes[kind] += len(payload)
 
-    # No art means no section at all (not an empty table): the record section
-    # then starts where the string table ends, which is exactly how the reader
-    # tells the two cases apart (§7.5).
-    records_off = art_off + len(art_blob)
     total = records_off + len(records_blob)
 
     sections = {

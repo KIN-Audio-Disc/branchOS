@@ -31,7 +31,7 @@ nautilus/
 | Slider front-end: absolute position, runtime detents, hysteresis, velocity | implemented, 2 tests (`test_wheel`, `test_wheel_no_alloc`); **shipped inert** until the owner supplies the sensor's Slider Resolution — see [Wheel](#wheel) |
 | Velocity staging: doubling gear ladder, ¾ hysteresis, carry, index mode, click cadence | implemented, 11 gates (`test_scroll` + the nine `scroll-*` gates of §7 + `scroll-no-alloc`); **every threshold is provisional and unmeasured** — see [Scroll](#scroll-velocity-staging) |
 | Gestures | owned by leafOS page declarations and Kestrel hit resolution, not by this C library — see [Gestures](#gestures) |
-| Motion: Q16 sampler (linear/smoothstep), BAM16 angular sampler + bounded tween registry | implemented, `test_motion`; pure integer, no heap/clock |
+| Motion: Q16 sampler (five curves), BAM16 angular sampler, bounded tween registry and closed-form spring | implemented, `test_motion` + `test_spring`; pure integer, no heap/clock |
 | Animation: timelines built on the motion sampler | **not implemented** |
 | HID: event mapping for the consumer stack | **not implemented** |
 
@@ -114,6 +114,51 @@ with the same curve, added to the unwrapped origin and **wrapped back to
 Endpoints are exact and time clamps at the duration. leafOS's `AngularTween`
 performs the same fold in AssemblyScript integer maths and samples only the
 magnitude through the C shim, so the curve stays owned here.
+
+### Curves 2..4 and the closed-form spring
+
+The sampler now names five curves: `LINEAR=0`, `SMOOTH=1` (unchanged),
+`CUBIC_IN=2` (`t^3`, midpoint 0.125), `CUBIC_OUT=3` (`1-(1-t)^3`, midpoint
+0.875) and `CUBIC_IN_OUT=4` (midpoint 0.5). An unknown `uint8_t curve` is
+LINEAR, so the signature did not change and a guest built before the append
+keeps its old samples. `nt_motion_to` filters ids the same way, and the BAM16
+shortest path is curve-independent. `test_motion` checks all five midpoints,
+the clamps, monotonic interiors, the fallback and the fold.
+
+`nt_spring.h` is a separate, caller-owned spring: m=1, k=(2π/T)², with
+`c=4π(1-b)/T` and ζ=1-b for b≥0, `c=4π/[T(1+b)]` and ζ=1/(1+b) for b<0.
+It is solved in closed form — `e^-ζωt (x₀cos ω_d t + B sin ω_d t)` below
+critical, `(x₀ + (v₀+ωx₀)t)e^-ωt` at critical, and the two-exponential root
+form above it — not by fixed-step Euler integration. Rates are stored in Q32
+and amplitudes/values in Q16 so a 65535-tick spring keeps frequency
+resolution; `sample(t)` evaluates any tick directly. `to` takes an explicit
+starting velocity, and `retarget` captures the current **value and velocity**
+and rebuilds the coefficients from them. At `t >= duration` value is the
+target and velocity is exactly zero; `tick` reaches that state at the
+duration tick. Bounce is clamped to [-0.75, +1.00] (ζ in [0, 4]) so the
+coefficients stay finite.
+
+**Approximation error.** There is no Q16 sincos/exp/sqrt helper elsewhere in
+nautilus to reuse, so `nt_spring.c` carries private integer ones: a restoring
+square root (floor, <1 Q16 count), `exp(-z)` split at base 2 with a ten-term
+series (truncation below one Q16 count before the shift), and Q32-reduced
+sincos with 13th/12th-order series (below one Q16 count on [0, π/2]). Their
+rounding propagates into the sample: against a double-precision reference of
+the same closed form, a sweep over durations 8..65535 and the full bounce/domain
+range had a worst absolute error of ~13,254 Q16 counts (~0.20 units) in the
+stress corner (|from-to| ≈ 3 units, initial velocity ≈0.18 units/tick,
+duration 65535, b=+0.75), dominated by long-horizon phase accumulation on a
+large undamped amplitude. For the ordinary range (|from-to| ≤2 units, velocity
+0 or 0.125/tick, duration ≤257) the worst was ~34 Q16 counts (~0.0005 units).
+These are measurements, not a claim of bit-equality with libm; the endpoints,
+terminal velocity and retarget continuity are exact by construction.
+
+Two guards make that claim executable: `test_spring` walks all three branches,
+exact settle, retarget continuity, repeatability and a counting-allocator
+script with a deliberate-malloc positive control; `nm -u` on the new object
+reports zero undefined symbols. The object has no float/double/libm or
+allocator text in it. leafOS's Euler spring is untouched; moving device
+animation to this spring is an owner decision for a later phase.
 
 ## Gestures
 

@@ -40,21 +40,132 @@
 
 #include "gyrfalcon_ops.h" /* GFX_OP_OK / GFX_OP_BAD_ARG */
 #include "leafos_core.h"  /* lk_core, lk_init, lk_motion_pos, LK_STATE_* */
+#include "leafos_pack.h"  /* lk_pack_mount / lk_pack_release_count */
 #include "leafos_sketch.h" /* lk_sketch_frame: the caller-side reference */
-#include "leafos_user.h"  /* LK_USER_ERR_ARG */
+#include "leafos_user.h"  /* lk_user_load / LK_USER_ERR_ARG */
 #include "leafos_wasm.h"  /* the doors, the binder, the native accessors */
+#include <pica/pica.h>    /* pica_crc32: patch a second VALID pack */
+#include "harness.h"
 
-static int failures = 0;
+#ifndef LEAFOS_SRCDIR
+#define LEAFOS_SRCDIR ".."
+#endif
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
+/* Two user images and two valid catalogs, all caller-owned like the arenas. */
+static uint8_t image_a[LK_USER_IMAGE_BYTES];
+static uint8_t image_b[LK_USER_IMAGE_BYTES];
+static uint8_t pack_a[1600u * 1024u];
+static uint8_t pack_b[1600u * 1024u];
+
+static uint32_t read_pack(uint8_t *buf, uint32_t cap) {
+  static const char *const paths[] = {
+      LEAFOS_SRCDIR "/third_party/kin-engines/pica/fixtures/catalog.seed.pack",
+      "third_party/kin-engines/pica/fixtures/catalog.seed.pack",
+      "../third_party/kin-engines/pica/fixtures/catalog.seed.pack",
+  };
+  size_t i;
+  for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+    FILE *f = fopen(paths[i], "rb");
+    size_t n;
+    if (f == 0)
+      continue;
+    n = fread(buf, 1, cap, f);
+    fclose(f);
+    if (n != 0u)
+      return (uint32_t)n;
+  }
+  return 0u;
+}
+
+/* The header's record count is inside its CRC; changing both keeps a genuine
+ * pica pack (three releases instead of ten) instead of a corrupt refusal. */
+static void shrink_pack(uint8_t *out, uint32_t len) {
+  uint32_t crc;
+  uint32_t i;
+  if (len < 48u)
+    return;
+  out[16] = 3u;
+  out[17] = 0u;
+  out[18] = 0u;
+  out[19] = 0u;
+  crc = pica_crc32(out, 44u);
+  for (i = 0; i < 4u; i++)
+    out[44u + i] = (uint8_t)(crc >> (8u * i));
+}
+
+static int make_image(lk_core *c, uint8_t *out, int32_t record, const char *name) {
+  uint32_t need = 0u;
+  if (lk_time_set(c, 1700000000u) != LK_USER_OK ||
+      lk_liked_toggle(c, record) != LK_USER_OK ||
+      lk_playlist_create(c, name, 2) != 0 ||
+      lk_playlist_append(c, 0, 1u, 2u) != LK_USER_OK)
+    return 0;
+  return lk_user_save(c, out, (uint32_t)LK_USER_IMAGE_BYTES, &need) ==
+             LK_USER_OK &&
+         need == (uint32_t)LK_USER_IMAGE_BYTES;
+}
+
+static int in_arena(const uint8_t *p, const uint8_t *arena, size_t bytes) {
+  return p >= arena && p + LK_STAGE_ARENA_BYTES <= arena + bytes;
+}
+
+/* Stage C: interleaved save-derived loads and mounts on TWO cores. The
+ * windows are inside their own arenas, and each core answers its own image
+ * and catalog after the other has staged a different one. */
+static void stage_interleave(lk_core *a, lk_core *b, uint8_t *arena_a,
+                             uint8_t *arena_b) {
+  uint8_t *sa = lk_stage_mem(a);
+  uint8_t *sb = lk_stage_mem(b);
+  lk_user_playlist_info_t info;
+  uint32_t na = read_pack(pack_a, (uint32_t)sizeof(pack_a));
+  uint32_t nb;
+
+  case_name("stage-interleave");
+  CHECK(na > 48u, "the pinned pack fixture is readable");
+  if (na <= 48u)
+    return;
+  memcpy(pack_b, pack_a, na);
+  shrink_pack(pack_b, na);
+  nb = na;
+
+  CHECK(in_arena(sa, arena_a, LK_CORE_ARENA_BYTES) &&
+            in_arena(sb, arena_b, LK_CORE_ARENA_BYTES),
+        "each stage window lies in its own core's arena (%p vs %p)",
+        (void *)sa, (void *)sb);
+  CHECK(sa + LK_STAGE_ARENA_BYTES <= sb || sb + LK_STAGE_ARENA_BYTES <= sa,
+        "the two stage windows do not overlap");
+  CHECK(make_image(a, image_a, 7, "AAA") &&
+            make_image(b, image_b, 200, "BBB"),
+        "two cores save two different user images");
+
+  CHECK(lk_user_load(a, image_a, (uint32_t)LK_USER_IMAGE_BYTES) == LK_USER_OK &&
+            lk_pack_mount(a, pack_a, na) == LK_PACK_OK,
+        "core A loads its image and mounts its catalog");
+  CHECK(lk_user_load(b, image_b, (uint32_t)LK_USER_IMAGE_BYTES) == LK_USER_OK &&
+            lk_pack_mount(b, pack_b, nb) == LK_PACK_OK,
+        "core B stages its own image and catalog in between");
+  CHECK(lk_liked(a, 7) == 1 && lk_liked(a, 200) == 0 &&
+            lk_liked(b, 200) == 1 && lk_liked(b, 7) == 0,
+        "the two LIKED sets are their own");
+  CHECK(lk_playlist_info(a, 0, &info) == 0 && info.name[0] == 'A' &&
+            lk_playlist_info(b, 0, &info) == 0 && info.name[0] == 'B',
+        "the two playlists are their own");
+  CHECK(lk_pack_release_count(a) == 10 && lk_pack_release_count(b) > 0 &&
+            lk_pack_release_count(b) < lk_pack_release_count(a),
+        "the two mounted release lists are their own (%d vs %d)",
+        (int)lk_pack_release_count(a), (int)lk_pack_release_count(b));
+
+  /* Swap the images back: B's stage pass cannot have left A's ledger holding
+   * B's counts, and the mount under both cores survives each load. */
+  CHECK(lk_user_load(a, image_b, (uint32_t)LK_USER_IMAGE_BYTES) == LK_USER_OK &&
+            lk_user_load(b, image_a, (uint32_t)LK_USER_IMAGE_BYTES) == LK_USER_OK,
+        "the next interleaved loads pass");
+  CHECK(lk_liked(a, 200) == 1 && lk_liked(b, 7) == 1 &&
+            lk_pack_mounted(a) == 1 && lk_pack_mounted(b) == 1,
+        "each core kept its own load and mount");
+}
+
+
 
 /* Two cores in the TEST's own memory. That is the whole shape of the seam: the
  * bridge owns no arena natively, so the only arenas in the picture are the ones
@@ -63,7 +174,7 @@ static uint8_t arena_a[LK_CORE_ARENA_BYTES];
 static uint8_t arena_b[LK_CORE_ARENA_BYTES];
 
 /* The datasheet's maximum angle resolution and a full absolute turn, the sweep
- * the wheel gate drives (tests/leafos.test.mjs): 96 grid steps per turn is the
+ * the wheel gate drives (tests/leafos-wheel.test.mjs): 96 grid steps per turn is the
  * number a second implementation would have to guess. */
 #define WHEEL_PERIOD 4080
 
@@ -279,14 +390,38 @@ int main(void) {
             lk_sketch_frame(a, &core_len) &&
             (size_t)len == core_len,
         "and the bytes are still the caller core's");
+
+  /* The bridge's queue is deeper than the core's drain. A drop at its OWN
+   * ceiling never reaches lk_tick's over-drain check, so the 33rd event must
+   * set the sticky condition the readback already names — before AND after
+   * the drain — and only the acknowledgement clears it. */
+  {
+    int i;
+    CHECK(lk_wasm_overflow() == 0, "the queue starts clear");
+    for (i = 0; i < LK_WASM_PENDING_MAX; i++)
+      lk_wasm_event(999, 0, 0, 0);
+    CHECK(lk_wasm_overflow() == 0, "the bridge's 32 events fit the queue");
+    lk_wasm_event(999, 0, 0, 0);
+    CHECK(lk_wasm_overflow() == 1, "the 33rd event names the sticky overflow");
+    lk_wasm_tick();
+    CHECK(lk_wasm_overflow() == 1, "the condition survives the drain");
+    lk_wasm_overflow_clear();
+    CHECK(lk_wasm_overflow() == 0, "the acknowledgement clears it");
+  }
+
   CHECK(lk_wasm_detach() == 1, "and it releases again");
 
-  if (failures != 0) {
-    printf("adopt: FAIL (%d check(s))\n", failures);
+  /* The stage windows belong to cores, not to the bridge's binding slot:
+   * release it first, then prove two live cores can interleave load/mount. */
+  stage_interleave(a, b, arena_a, arena_b);
+
+  if (lk_test_failures != 0) {
+    printf("adopt: FAIL (%d check(s))\n", lk_test_failures);
     return 1;
   }
   printf("adopt: OK (one core per process: attach binds a caller's core and the "
          "doors draw into it, init and attach are one slot refused by name, "
-         "detach leaves every door refusing and the core the caller's)\n");
+         "detach leaves every door refusing and the core the caller's, queue "
+         "overflow is sticky by name)\n");
   return 0;
 }

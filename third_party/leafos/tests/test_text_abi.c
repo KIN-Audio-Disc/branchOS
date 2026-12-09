@@ -36,6 +36,7 @@
 #define sepia_font_t sepia_demo_font_t
 #define SEPIA_METRICS_IMPLEMENT 1
 #include "fixtures/sepia_demo.h"
+#include "harness.h"
 #undef sepia_glyph_t
 #undef sepia_kern_t
 #undef sepia_font_t
@@ -130,16 +131,8 @@ _Static_assert(offsetof(sepia_demo_font_t, reserved) ==
 
 /* ── run-time: read the AUTHENTIC table through leafos's type ───────────── */
 
-#define CHECK(cond, what)                                                      \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("FAIL %s (%s:%d)\n", (what), __FILE__, __LINE__);                 \
-      failures += 1;                                                           \
-    }                                                                          \
-  } while (0)
 
 int main(void) {
-  int failures = 0;
   /* The same bytes, seen as leafos's type. If any offset differed, these
    * fields would be different numbers (or the static asserts above would have
    * failed the build). */
@@ -205,8 +198,8 @@ int main(void) {
          (unsigned)f->glyph_count, (unsigned)f->kern_count,
          (unsigned)g[0].codepoint, (int)g[1].adv_fu, saw_kern);
 
-  if (failures != 0) {
-    printf("text-metrics-abi: FAIL (%d)\n", failures);
+  if (lk_test_failures != 0) {
+    printf("text-metrics-abi: FAIL (%d)\n", lk_test_failures);
     return 1;
   }
   printf("text-metrics-abi: PASS — the generated record and the consumer's "

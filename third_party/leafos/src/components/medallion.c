@@ -304,9 +304,41 @@ void lk_medallion_rect(lk_core *c, int x, int y, int w, int h, lk_rgba px) {
  * phase fixed there rotates with the disc; (cx + dx, y) is the panel's own
  * lattice, so quantising after the inverse rotation pins the phase to the
  * panel — the rule lk_image_draw (image.c) and the tile blit (pack.c) keep. */
+/* ONE render decision for the two medallion engines. The sprite path owns
+ * the inverse rotation and destination Bayer in the executor; the direct path
+ * owns them in this loop. Both read the SAME angle and the SAME ordered-dither
+ * choice from here, so a divergence is a renderer difference, not a decision
+ * one. Angle 0 is a blit, not a centred disc walk, so the sprite gets 1. */
+#define LK_MED_DITHER_ORDERED 1u
+
+typedef struct {
+  int32_t angle_bam;
+  uint8_t sprite;
+  uint16_t sprite_angle;
+  uint8_t dither;
+} medallion_plan_t;
+
+static medallion_plan_t medallion_plan(const lk_core *c, int r) {
+  medallion_plan_t p;
+  int32_t ang;
+
+  p.angle_bam = lk_medallion_angle(c);
+  p.sprite = 0u;
+  p.sprite_angle = 1u;
+  p.dither = LK_MED_DITHER_ORDERED;
+  ang = p.angle_bam;
+  if (r == LK_MEDALLION_R && lk_sketch_res_for((lk_core *)(void *)c) != 0) {
+    p.sprite = 1u;
+    if (ang != 0)
+      p.sprite_angle = (uint16_t)ang;
+  }
+  return p;
+}
+
 int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
                              int r) {
   const int64_t rr = (int64_t)r * (int64_t)r;
+  medallion_plan_t plan;
   lk_image tex;
   int dither;
   int32_t ang, sin_q16, cos_q16;
@@ -316,7 +348,8 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
   if (c == 0 || snap == 0 || r <= 0)
     return 0;
 
-  ang = lk_medallion_angle(c);
+  plan = medallion_plan(c, r);
+  ang = plan.angle_bam;
   /* THE WIRE PATH, when a caller installed a store. The 176x176 snapshot is
    * registered as one RGB444 LOD on the CALLER's bytes — the 1,536 B arena
    * never sees a payload — and sprite 0xC9 owns the inverse rotation, the
@@ -325,7 +358,7 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
    * the op's angle-0 box is a top-left blit, not the centred disc walk.
    * Off-size radii keep the direct loop below: the verb's disc is w/2.
    */
-  if (r == LK_MEDALLION_R) {
+  if (plan.sprite != 0u) {
     gfx_res_store *res = lk_sketch_res_for(c);
     if (res != 0) {
       const uint16_t id = LK_MED_RES_ID;
@@ -345,9 +378,8 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
             break;
         }
         if (why == 0 && gfx_res_commit(res, id, 0u) == 0) {
-          uint16_t angle = (ang == 0) ? 1u : (uint16_t)ang;
           if (lk_sketch_sprite(c, id, (int16_t)cx, (int16_t)cy, side, side,
-                               angle, 0u, GFX_SPRITE_DITHER_ORDERED,
+                               plan.sprite_angle, 0u, GFX_SPRITE_DITHER_ORDERED,
                                255u) == GFX_OP_OK) {
             int painted_rows = 0;
             int dy;
@@ -372,7 +404,7 @@ int lk_radial_blit_medallion(lk_core *c, const uint8_t *snap, int cx, int cy,
    * (draw.c lk_draw) quantizes with dither 0 so the ring and text snap to
    * exact levels; this medallion pre-quantizes here and the writer snaps the
    * exact levels through. */
-  dither = 1;
+  dither = plan.dither;
 
   dy0 = (int64_t)(-r) > -(int64_t)cy ? (int64_t)(-r) : -(int64_t)cy;
   dy1 = (int64_t)r < (int64_t)(LK_COLOR_H - 1 - cy)

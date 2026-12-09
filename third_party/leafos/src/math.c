@@ -24,6 +24,41 @@ int32_t lk_clamp(int32_t v, int32_t lo, int32_t hi) {
   return v;
 }
 
+int64_t lk_clamp_i64(int64_t v, int64_t lo, int64_t hi) {
+  /* Same empty-range answer as lk_clamp: `lo`, not the comparison order's hi. */
+  if (hi < lo)
+    return lo;
+  if (v < lo)
+    return lo;
+  if (v > hi)
+    return hi;
+  return v;
+}
+
+int16_t lk_sat_i16(int64_t v) {
+  if (v > (int64_t)INT16_MAX)
+    return INT16_MAX;
+  if (v < (int64_t)INT16_MIN)
+    return INT16_MIN;
+  return (int16_t)v;
+}
+
+uint16_t lk_sat_u16(int64_t v) {
+  if (v > (int64_t)UINT16_MAX)
+    return UINT16_MAX;
+  if (v < 0)
+    return 0u;
+  return (uint16_t)v;
+}
+
+uint8_t lk_sat_u8(int64_t v) {
+  if (v > 255)
+    return 255u;
+  if (v < 0)
+    return 0u;
+  return (uint8_t)v;
+}
+
 int32_t lk_lerp_q16(int32_t a, int32_t b, int32_t t_q16) {
   int64_t d;
   /* Endpoints are answered directly so they are EXACT, not "exact after

@@ -27,10 +27,12 @@ WHITE.r = 255; WHITE.g = 255; WHITE.b = 255; WHITE.a = 255;
  * kin-engines tree (as/pins.generated.ts), so rotate() cannot keep a second
  * copy of a sine word or of the 36-byte wire layout. */
 
-/* textP5's RGB565 word reaches the C door, which writes it to style.fill for
- * the face. Each channel is widened BEFORE masking/shifting: AssemblyScript's
- * u8 bitwise result would otherwise truncate the shifted r and g bits, so a
- * white caller colour would cross the door as 0x00FF (blue) and hide KIN. */
+/* textP5's RGB565 word reaches the C door for RGB; its separate alpha scalar
+ * is composed here and carried alongside, because the C emitter's style op
+ * comes AFTER ours and would otherwise force 255. Each RGB channel is widened
+ * BEFORE masking/shifting: AssemblyScript's u8 bitwise result would otherwise
+ * truncate the shifted r and g bits, so a white caller colour would cross the
+ * door as 0x00FF (blue) and hide KIN. */
 function colour565(c: Colour): Colour565 {
   const r: i32 = c.r;
   const g: i32 = c.g;
@@ -105,7 +107,10 @@ const MASK_KNOWN: i32 = 7;
 const BLEND_MAX: i32 = 16;
 const STYLE_DEPTH: i32 = 8;
 const STYLE_SLOTS: i32 = 18;
-const SCOPE_SLOTS: i32 = STYLE_SLOTS + MATRIX_WORDS;
+/* One scoped draw-opacity word sits AFTER the matrix words, so the matrix
+ * loop keeps its generated indices and the scope row grows by one. */
+const OPACITY_SLOT: i32 = STYLE_SLOTS + MATRIX_WORDS;
+const SCOPE_SLOTS: i32 = OPACITY_SLOT + 1;
 /* Coefficients outside +/- 2^30 are refused before composition: two i32 Q16
  * words multiplied and added stay inside i64 there, so no silent wrap can
  * turn a transform into a different picture. */
@@ -155,6 +160,8 @@ export class Graphics {
   private readonly matrix: StaticArray<i32> = new StaticArray<i32>(MATRIX_WORDS);
   private depth: i32 = 0;
   private textAlignMode: i32 = 0;
+  /* The penAlpha() multiplier, never an already-composited face alpha. */
+  private scopedOpacity: i32 = 255;
 
   constructor() { this.identityMatrix(); }
 
@@ -216,6 +223,7 @@ export class Graphics {
     this.stack[at + 17] = s.blend;
     const m = this.matrix;
     for (let i = 0; i < MATRIX_WORDS; i++) this.stack[at + STYLE_SLOTS + i] = m[i];
+    this.stack[at + OPACITY_SLOT] = this.scopedOpacity;
   }
 
   private restore(): void {
@@ -237,6 +245,7 @@ export class Graphics {
     this.style.restoreFrom(s);
     const m = this.matrix;
     for (let i = 0; i < MATRIX_WORDS; i++) m[i] = this.stack[at + STYLE_SLOTS + i];
+    this.scopedOpacity = this.stack[at + OPACITY_SLOT];
   }
 
   /** Resolve RGBA through the C colour door into the reused scratch Colour. */
@@ -275,12 +284,25 @@ export class Graphics {
     s.cap = cap; s.join = join;
     if (this.apply() != 0) { s.cap = oldCap; s.join = oldJoin; }
   }
-  /** Set fill, stroke and text alpha together. */
+  /** Set fill, stroke and text alpha together, and scope the text multiplier. */
   penAlpha(alpha: i32): void {
     const s = this.style;
     const a = s.fill_a, b = s.stroke_a, c = s.text_a;
+    const oldOpacity = this.scopedOpacity;
     s.fill_a = alpha; s.stroke_a = alpha; s.text_a = alpha;
-    if (this.apply() != 0) { s.fill_a = a; s.stroke_a = b; s.text_a = c; }
+    this.scopedOpacity = alpha < 0 ? 0 : (alpha > 255 ? 255 : alpha);
+    if (this.apply() != 0) {
+      s.fill_a = a; s.stroke_a = b; s.text_a = c;
+      this.scopedOpacity = oldOpacity;
+    }
+  }
+  /* Round once, saturate once: colour alpha and the scoped multiplier are
+   * 8-bit words, so their product fits i32 and never drifts across runs. */
+  private textAlpha(alpha: i32): i32 {
+    const composed: i32 = (alpha * this.scopedOpacity + 127) / 255;
+    if (composed < 0) return 0;
+    if (composed > 255) return 255;
+    return composed;
   }
   /** Write one exact 8-bit pen channel set (PEN_FILL or PEN_STROKE). */
   penRgb888(which: i32, r: i32, g: i32, b: i32): void {
@@ -344,7 +366,10 @@ export class Graphics {
     const s = this.style;
     const oldMask = s.mask;
     const r = s.text_r, g = s.text_g, b = s.text_b, a = s.text_a;
-    s.text_r = c.r; s.text_g = c.g; s.text_b = c.b; s.text_a = c.a;
+    /* Compose the band's raw colour alpha with the scoped multiplier exactly
+     * as text() does for the face; the colour door still carries face-only alpha. */
+    s.text_r = c.r; s.text_g = c.g; s.text_b = c.b;
+    s.text_a = this.textAlpha(c.a);
     s.mask = s.mask | MASK_TEXT_STROKE;
     if (this.apply() != 0) {
       s.mask = oldMask;
@@ -501,22 +526,17 @@ export class Graphics {
        tracking_q8: I32 = 0, word_q8: I32 = 0, flags: I32 = 0): void {
     if (size < 1 || size > 255) return; /* em_q8 is a true Q8 u16 */
     const s = this.style;
-    /* Two inks, one op: the face reads the style.fill_* channels the caller
-     * sets here; the band reads style.text_*. Once textStroke() has set the
-     * band ink, colour is written to FILL rather than clobbering that band. */
-    const stroked = (s.mask & MASK_TEXT_STROKE) != 0;
-    if (stroked) {
-      s.fill_r = colour.r; s.fill_g = colour.g;
-      s.fill_b = colour.b; s.fill_a = colour.a;
-    } else {
-      s.text_r = colour.r; s.text_g = colour.g;
-      s.text_b = colour.b; s.text_a = colour.a;
-    }
+    /* Two inks, one op: the face is ALWAYS style.fill_*, including this
+     * colour's alpha composed with the scoped pen multiplier. style.text_*
+     * is the band ink owned by textStroke() and is never a face substitute. */
+    const faceAlpha: i32 = this.textAlpha(colour.a);
+    s.fill_r = colour.r; s.fill_g = colour.g;
+    s.fill_b = colour.b; s.fill_a = faceAlpha;
     s.mask = s.mask | MASK_FILL;
     this.apply();
     const len: I32 = n < 0 ? utf8.length - from : n;
     sk.textP5(utf8, x, y, size << 8, len, angle, this.textAlignMode,
-              tracking_q8, word_q8, flags, colour565(colour), from);
+              tracking_q8, word_q8, flags, colour565(colour), faceAlpha, from);
   }
   /** DECORATIVE lettering, not typography: one independent run PER SCALAR,
    * with its own em, face, band, band weight and pixel offset. There is no
@@ -549,10 +569,12 @@ export class Graphics {
       }
       const face: i32 = styles[at + 1];
       const band: i32 = styles[at + 2];
+      const faceAlpha: i32 = this.textAlpha(rgbaAlpha(face));
+      const bandAlpha: i32 = this.textAlpha(rgbaAlpha(band));
       s.fill_r = rgbaRed(face); s.fill_g = rgbaGreen(face);
-      s.fill_b = rgbaBlue(face); s.fill_a = rgbaAlpha(face);
+      s.fill_b = rgbaBlue(face); s.fill_a = faceAlpha;
       s.text_r = rgbaRed(band); s.text_g = rgbaGreen(band);
-      s.text_b = rgbaBlue(band); s.text_a = rgbaAlpha(band);
+      s.text_b = rgbaBlue(band); s.text_a = bandAlpha;
       s.text_stroke_weight = bandWeight;
       s.mask = (s.mask | MASK_FILL) & ~MASK_TEXT_STROKE;
       if (bandWeight > 0) s.mask = s.mask | MASK_TEXT_STROKE;
@@ -564,24 +586,26 @@ export class Graphics {
       this.scratch.r = <u8>rgbaRed(face);
       this.scratch.g = <u8>rgbaGreen(face);
       this.scratch.b = <u8>rgbaBlue(face);
-      this.scratch.a = <u8>rgbaAlpha(face);
+      this.scratch.a = <u8>faceAlpha;
       sk.textP5(utf8, x + styles[at + 4], y + styles[at + 5], em << 8,
                 width, 0, this.textAlignMode, 0, 0, 0,
-                colour565(this.scratch), from);
+                colour565(this.scratch), faceAlpha, from);
       from += width;
     }
 
     s.restoreFrom(this.scratchStyle);
     this.apply();
   }
-  /** Draw glyphs with a pre-packed RGB565 face word, bypassing the façade. */
+  /** Draw glyphs with a pre-packed RGB565 face word, bypassing the façade.
+   * RGB565 has no alpha channel: the door's explicit scalar is 255, so raw
+   * runs keep the historical opaque face unless a caller composes one. */
   textRaw(utf8: Uint8Array, x: I32, y: I32, size: I32, n: I32 = -1,
           angleBam16: BAM16 = 0, colour: Colour565 = 0xffff,
           from: I32 = 0): void {
     if (size < 1 || size > 255) return;
     const len: I32 = n < 0 ? utf8.length - from : n;
     sk.textP5(utf8, x, y, size << 8, len, angleBam16, this.textAlignMode,
-              0, 0, 0, colour, from);
+              0, 0, 0, colour, 255, from);
   }
   /** Set the 12-byte text-shadow state; returns the core's status code. */
   textShadow(enable: I32, angleBam16: BAM16 = 0, distance_q8: I32 = 0,

@@ -34,9 +34,9 @@ export class RingSector {
     on: RingBindings = new RingBindings();
 }
 
-/* Page identity and spoke geometry are ALSO page-owned. The generators read
- * these two declarations without an AS compiler, so their shape stays a flat
- * row of literals: no methods, no computed fields, no imported constants. */
+/* Page identity is ALSO page-owned. The generators read this declaration
+ * without an AS compiler, so its shape stays a flat row of literals: no
+ * methods, no computed fields, no imported constants. */
 export class PageDecl {
     id: u8 = 0;
     screen: string = "";
@@ -44,21 +44,20 @@ export class PageDecl {
     medallion: bool = false;
 }
 
-export class WedgeDecl {
-    slot: string = "top";
-    center: u16 = 0;
-    halfWidth: u16 = 0;
-    tap: string = "";
-    hold: string = "";
-    tapLink: string = "";
+/* A list page declares its row CENTRE and half-height in panel pixels. The
+ * generator turns these flat literals into the AS paint view and the C hit
+ * view; `cy - r .. cy + r` is the band both consumers test, so a row cannot
+ * paint in one place and answer a tap in another. */
+export class ListRow {
+    id: string = "";
+    cy: i32 = 0;
+    r: i32 = 0;
 }
 
-/* The two NAVIGATION boundaries are flat literals here so the generator can
- * emit them to both AS and C; drawing edges in RingStyle stay page paint facts.
- * `radius < medallion` is the hub, `<= wedgesOut` the spoke band, above it the
- * ring — AS and C classify from these same generated numbers. */
+/* The one NAVIGATION boundary is a flat literal here so the generator can
+ * emit it to both AS and C; drawing edges in RingStyle stay page paint facts.
+ * `radius < medallion` is the hub, everything else is the ring. */
 export const NAV_MEDALLION_R: i32 = 88;
-export const NAV_WEDGES_OUT_R: i32 = 116;
 
 /* A reusable drawing contract: the band's edges and stroke weight are page
  * style, and the colour is a World token (TOKEN_TEXT/BASE/SELECTION), never a
@@ -75,6 +74,10 @@ export class RingStyle {
     labelBand: Colour = { r: 0, g: 0, b: 255, a: 255 };
     weight: I32 = 20;
     inkSlot: Slot = TOKEN_TEXT;
+    /* A page may replace the per-sector navigation arcs with its own ring
+     * painting while keeping the labels and hit routing. PLAYING uses one
+     * full ring plus one progress arc instead of six sector arcs. */
+    paintArcs: bool = true;
 }
 
 function bindingFor(sector: RingSector, gesture: string): string {
@@ -109,9 +112,8 @@ const HALF_TURN: Angle = deg(180);
 /** RADIAL_OS.md §9: a tangent reading leftwards is flipped by half a turn.
  * The predicate is on the angle, never on a rounded cosine. */
 function labelDirection(degrees: u16): Angle {
-  const tangent: Angle = deg(<i32>degrees);
-  return tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO
-    ? tangent + HALF_TURN : tangent;
+    const tangent: Angle = deg(<i32>degrees);
+    return tangent > LEFTWARD_FROM && tangent < LEFTWARD_TO ? tangent + HALF_TURN : tangent;
 }
 
 /* The binding surface a page implements. Names are the page's own: a page
@@ -179,13 +181,15 @@ export class RingComponent {
         g.stroke(world.ink(style.inkSlot));
         g.strokeWeight(style.weight);
         const diameter: I32 = style.outerRadius * 2;
-        for (let i = 0; i < sectors.length; i++) {
-            const current = sectors[i];
-            const previous = sectors[(i + sectors.length - 1) % sectors.length];
-            const next = sectors[(i + 1) % sectors.length];
-            const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
-            const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
-            g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
+        if (style.paintArcs) {
+            for (let i = 0; i < sectors.length; i++) {
+                const current = sectors[i];
+                const previous = sectors[(i + sectors.length - 1) % sectors.length];
+                const next = sectors[(i + 1) % sectors.length];
+                const start: Angle = deg(ringMidpoint(previous.degrees, current.degrees));
+                const stop: Angle = deg(ringMidpoint(current.degrees, next.degrees));
+                g.arc(style.centerX, style.centerY, diameter, diameter, start, stop);
+            }
         }
         /* One closed segment per label: a segment inherits no state, so the
          * transform, band and run must commit together. CENTRE does the

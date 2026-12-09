@@ -10,14 +10,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   BAM_SIN_Q15, bamSinQ16, bamCosQ16, BAM_WORDS, BAM_QUARTER_TURN,
   BAM_INDEX_SHIFT, BAM_WIDEN
 } from '../tools/pins.generated.mjs';
 import { compileSketch, buildCore, createCore, instantiateSketch } from '../tools/sketch-host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const cTable = readFileSync(join(root, 'third_party', 'kin-engines',
   'gyrfalcon', 'src', 'bam.c'), 'utf8');
 

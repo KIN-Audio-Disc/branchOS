@@ -112,12 +112,11 @@ static void usage_repl(void) {
   printf("  ppm <file>                  write the current frame as a PPM\n");
   printf("  quit                        leave (end of input does the same)\n");
   printf("clock_bam is BAM16 (0 = 12 o'clock, 0x4000 = 3 o'clock). The radius\n");
-  printf("bands are classify_zone's: r < %d the medallion, %d..%d the wedges,\n",
-         LK_MEDALLION_R, LK_MEDALLION_R, LEAFOS_STYLE_SLICE_BAND_OUT);
-  printf("past that the bezel ring (and on HOME the item ring, which has no\n");
-  printf("wedge band). A tap with radius 0 is the ADDRESSLESS wire, and `a` is\n");
+  printf("bands are classify_zone's: r < %d the medallion, r >= %d the ring.\n",
+         LK_MEDALLION_R, LK_MEDALLION_R);
+  printf("A tap with radius 0 is the ADDRESSLESS wire, and `a` is\n");
   printf("then no angle: a sector / cell index on HOME and BROWSE, the transport\n");
-  printf("toggle on a screen that draws wedges. Bare `tap` is the -1 that means\n");
+  printf("toggle on a screen that declares one. Bare `tap` is the -1 that means\n");
   printf("'whatever is selected'.\n");
 }
 

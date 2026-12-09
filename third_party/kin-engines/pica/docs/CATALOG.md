@@ -1138,7 +1138,7 @@ not the constraint.
   **wire's** dimensions, with an assertion that the file's own `ART_KINDS`
   constants equal them, because a mis-strided read makes those controls pass
   for no reason.
-- `ctest` `pack-determinism` / `picapack --selftest`: byte-identical repacks,
+- `ctest` `pack-layout` / `picapack --selftest` (one runner): byte-identical repacks,
   one entry per covered release with both artefacts, the entry count
   independent of the record count, and the two named refusals (a malformed
   cover hash, a cover hash with no asset row).
@@ -1424,7 +1424,7 @@ show it.
 | Gate | What it proves |
 |---|---|
 | `ctest --preset host-debug` → `test_audio` | the 14/10-byte sizing, the fields in order, `44100 = 0xAC44` LE, OK / MISSING / CRC / BOUNDS / ARG, and that every refusal writes not one byte of the caller's struct (`tests/test_audio.c`, 119 checks) |
-| `pack-determinism` (`picapack.py --selftest`) | byte-identical repack, one AUDIO frame per record, frame asset == core asset, declared values win over defaults, the provenance split reported (default / declared), and both audio refusals named |
+| `picapack.py --selftest` inside `pack-layout` | byte-identical repack, one AUDIO frame per record, frame asset == core asset, declared values win over defaults, the provenance split reported (default / declared), and both audio refusals named |
 | `picauthor --selftest` | migrate-from-scratch includes `0003_audio.sql`, every seeded recording declares MP3/44100/<ch>, the channel count comes from the fixture (`Mono` → 1, unstated → 2, both refused), the re-exported JSONL carries the fields, and an `AAC` codec is refused with the row named |
 | `pack-layout` (`tests/test_pack.py`) | a second implementation parses the shipped pack and checks the census against the fixtures, the per-record byte cost, the frame/core agreement, the derivation from a master that declares other values, that every seeded recording row declares its descriptor, and that the packer's own census reports zero defaulted records for our seed while still reporting `packer default` for a master that declares nothing |
 | `test_audio_authoring` (`tests/test_audio_authoring.py`) | the authoring path end to end: the nullable columns, `seed-all` writing all three on 213 recordings, the channel count matching each fixture's `formats[].descriptions`, a re-export carrying them on every recording row, byte-identical reseed, and the fallback still applying to a hand-written master |

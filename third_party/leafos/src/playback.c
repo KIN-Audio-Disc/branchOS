@@ -173,13 +173,16 @@ int lk_playing_scrub(const lk_core *c) {
  *
  * The cursor moves in the QUEUE first — the current release's tracks, which
  * weaver orders — and only when the cursor CANNOT move does the RELEASE move
- * with it. That second step is what keeps the wedges musical on a singles
+ * with it. That second step is what keeps NEXT/PREV musical on a singles
  * catalogue: every shipped release holds one track and repeat defaults to ALL,
- * so a queue-only NEXT would wrap onto the same entry forever and the wedge
+ * so a queue-only NEXT would wrap onto the same entry forever and the verb
  * would be a dead control. Stepping the BROWSE cursor (the same two writes a
  * cell tap makes, so the medallion, the queue and the grid stay one fact)
  * loads the neighbour release's queue on the next tick; only the catalogue's
  * own ends refuse.
+ *
+ * An accepted step ALSO jumps slot 0 straight to zero through
+ * `lk_motion_cursor_reset`: no curve, no tick of animation, one generation.
  *
  * NO `lk_record_unbind` HERE, and that is the point: the record name is
  * VALIDATED against the transport's current entry on every read
@@ -202,12 +205,13 @@ int lk_pb_step(lk_core *c, int dir) {
   if (rc == 0 && (lk_queue_release(c) != before_rel ||
                   lk_queue_track(c) != before_trk)) {
     lk_pb_retrack(c);
+    lk_motion_cursor_reset(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;
   }
   /* The cursor went nowhere: a one-track release under REPEAT ALL (which wraps
-   * onto the same entry), or repeat OFF at the edge (which parks). The wedge
+   * onto the same entry), or repeat OFF at the edge (which parks). The verb
    * then walks the CATALOGUE, so the queue reload (lk_pack_tick, next tick),
    * the medallion and the grid cannot disagree about which release is
    * showing. */
@@ -224,6 +228,7 @@ int lk_pb_step(lk_core *c, int dir) {
     /* The new release's queue loads on the next tick; the timeline resets now
      * so no frame shows the old track's time under the new medallion. */
     lk_pb_retrack(c);
+    lk_motion_cursor_reset(c);
     c->param_ticks = LK_PARAM_TICKS;
     c->flash_ticks = LK_FLASH_TICKS;
     return 0;

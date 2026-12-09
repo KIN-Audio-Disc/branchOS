@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parsePageMeta, parsePageRing } from './parse-page-ring.mjs';
+import { parsePageMeta, parsePageRing, parsePageRows } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out = join(root, 'as', 'nav-rings.generated.json');
@@ -35,7 +35,9 @@ const screens = pages.map((p) => {
     const source = readFileSync(join(pageDir, name), 'utf8');
     return new RegExp(`screen: "${p.screen}"`).test(source);
   }));
-  const ring = parsePageRing(readFileSync(file, 'utf8'), file);
+  const pageSource = readFileSync(file, 'utf8');
+  const ring = parsePageRing(pageSource, file);
+  const declaredRows = parsePageRows(pageSource, file);
   const { angles, targets, ids, gestures, bindings } = ring;
   assert.ok(ids.length >= 1 && ids.length <= MAX_SECTORS,
     `sync: ${file} needs 1..${MAX_SECTORS} sectors`);
@@ -51,6 +53,9 @@ const screens = pages.map((p) => {
     `sync: ${file} must declare exactly one pop sector`);
   return {
     name: p.screen,
+    rows: declaredRows === null ? [] : declaredRows.ids.map((id, i) => ({
+      id, cy: declaredRows.centres[i], r: declaredRows.radii[i]
+    })),
     sectors: ids.map((id, i) => ({
       id, angle: angles[i], target: links[i], gestures: gestures[i],
       /* Fixed-order action names (tap, hold, motion); '' means unbound. */
@@ -63,7 +68,7 @@ const content = JSON.stringify({
   meta: {
     generated_by: 'leafos/tools/sync-page-rings.mjs',
     source: 'leafos/as/pages/<module>.ts RING declarations',
-    note: 'GENERATED from page-owned ring declarations — do not edit by hand. The page files own angles, targets and per-gesture @action bindings; gen-nav-registry.mjs derives the C and AS views from the same declarations.'
+    note: 'GENERATED from page-owned declarations — do not edit by hand. The page files own angles, targets, per-gesture @action bindings and list row centres/radii; gen-nav-registry.mjs derives the C and AS views from the same declarations.'
   },
   screens
 }, null, 2) + '\n';

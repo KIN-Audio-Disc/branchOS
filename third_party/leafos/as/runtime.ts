@@ -12,12 +12,40 @@ import { Graphics } from "./graphics";
 import { World } from "./world";
 import { SketchPage } from "./pages/interface";
 import { PAGES, PAGE_COUNT } from "./pages";
-import { NavResolver, NavStack, HIT_WEDGE, HIT_SECTOR_HOLD } from "./nav";
+import { PRESENTATION } from "./layers";
+import * as st from "./state.generated";
+import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
 import { LK_NAV_SCREEN_HOME } from "./nav.generated";
 import { U32, I32, Slot, i32FromU8 } from "./types";
 
 export const SCREEN_COUNT: Slot = 6;
 export const PRESENT_DIVISOR: I32 = 2;
+
+/* The core owns the cursor reset and its generation. This is the AS
+ * OBSERVATORY only: it notices a generation changed by a command at dispatch
+ * time, and holds the notice until the page that paints the cursor consumes
+ * it. Hidden layers and crossfades therefore cannot swallow the event. */
+export class CursorPresentation {
+  generation: I32 = -1;
+  pending: bool = false;
+
+  observe(world: World): void {
+    const gen: I32 = st.motionStateMotionCursorResetGeneration(world.bytes, world.len);
+    if (gen == st.STATE_ABSENT) return;
+    /* A jump can land before this page is ever presented: the first
+     * observation is a GENUINE one, not a baseline to swallow it. */
+    if (this.generation < 0 ? gen != 0 : gen != this.generation) this.pending = true;
+    this.generation = gen;
+  }
+
+  consume(): bool {
+    const pending = this.pending;
+    this.pending = false;
+    return pending;
+  }
+}
+
+export const CURSOR_PRESENTATION: CursorPresentation = new CursorPresentation();
 
 /* Only the SCROLL count is still read straight from the hit record: the four
  * input facts used for routing come from state_core's generated accessors. */
@@ -44,10 +72,6 @@ export class KestrelRouter {
     if (decision.seen) {
       if (decision.kind == HIT_SECTOR_HOLD) {
         page.onHold(decision.sector);
-      } else if (decision.kind == HIT_WEDGE) {
-        /* A wedge is not a ring sector: sector -1 tells page hooks that no
-         * ring index was under the finger. Its transport verb stays local. */
-        page.onHit(HIT_WEDGE, -1, decision.action, decision.target);
       } else if (decision.kind != 0) {
         page.onHit(decision.kind, decision.sector,
                    decision.action, decision.target);
@@ -67,14 +91,26 @@ export class KestrelRouter {
     if (steps != 0) page.onScroll(steps);
   }
 
+  /* The router owns routing and nav only. The layer presentation owns the
+   * optional crossfade scope and the ONE z-ordered walk of every page's
+   * providers; hiding a layer cannot change this decision or the core state. */
   draw(g: Graphics, world: World, tick: I32): void {
     const route: I32 = this.select(world.screen);
     this.active = route;
-    // One named p5-shaped sketch per screen. The array owns the order; this
-    // router owns only the choice among generated AS pages.
     if (route >= 0 && route < PAGE_COUNT) {
       this.dispatchNav(PAGES[route], world);
-      PAGES[route].draw(g, world, tick);
+      /* dispatchNav issued the core command AFTER the host copied core|host.
+       * Refresh MOTION ALONE, into its own buffer, before the walk: the
+       * generation is observable on THIS presentation, not a later one, and a
+       * second whole-state read can no longer overwrite the captured facts the
+       * nav decision already used. world.parseMotion appends the lane behind
+       * them in the pin's order; the cadence stays the ring's 30 Hz. */
+      const motionLen: I32 = sk.stateReadLane(
+        <i32>world.motionBytes.dataStart, world.motionBytes.length,
+        st.STATE_LANE_MOTION);
+      world.parseMotion(world.motionBytes, motionLen > 0 ? motionLen : 0);
+      CURSOR_PRESENTATION.observe(world);
+      PRESENTATION.draw(g, world, tick, PAGES, route);
     }
   }
 }

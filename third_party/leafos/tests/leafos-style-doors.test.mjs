@@ -13,7 +13,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   bamSinQ16, bamCosQ16, BAM_INDEX_SHIFT,
   Q16_ONE, Q8_ONE, MATRIX_WORDS, MATRIX_BYTES, MATRIX_INDEX,
@@ -26,8 +25,8 @@ import {
 import {
   WIRE_VERSION, OPS, fixedPayloadSize
 } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const pin = join(root, 'third_party', 'kin-engines');
 const opsDoc = JSON.parse(readFileSync(join(pin, 'kdp', 'ops', 'ops.json'), 'utf8'));
 const wireHeader = readFileSync(join(pin, 'kdp', 'ops', 'generated', 'ops_wire.h'), 'utf8');
@@ -360,15 +359,25 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
   assert.ok(textOps.some((o) => o.name === 'text' &&
     JSON.stringify(o.bytes) === JSON.stringify(textBytes.slice(1))),
     'the v7 text op was emitted');
-  const inked = textOps.filter((o) => o.name === 'style').at(-1).bytes;
-  const rgbAt = (field) => inked.slice(fieldOff('style', field), fieldOff('style', field) + 3);
-  assert.deepEqual(rgbAt('text_r'), [80, 140, 255], 'text ink is in the one style record');
-  /* The unstroked path is still the historical one: no bit-2 door, no band
-   * weight, and the fill argument still lands in text_* (C's text stroke
-   * reads those channels only when the bit is set). */
-  const plainInk = styleFields(inked);
+  /* text() emits ONE style door, then the C text_p5 door emits a SECOND
+   * style with the RGB565-widened face; the façade's is the one under test. */
+  const stylesBeforeText = textOps.filter((o) => o.name === 'style');
+  const plainInk = styleFields(stylesBeforeText.at(-2).bytes);
+  const doorInk = styleFields(stylesBeforeText.at(-1).bytes);
+  assert.deepEqual([plainInk.fill_r, plainInk.fill_g,
+                    plainInk.fill_b, plainInk.fill_a], [80, 140, 255, 200],
+    'face ink is the caller colour with penAlpha composed');
+  /* The glyph face is ALWAYS the fill ink: text_* belongs to the band set by
+   * textStroke(), whether or not that band is currently enabled. */
+  assert.deepEqual([plainInk.text_r, plainInk.text_g,
+                    plainInk.text_b, plainInk.text_a], [0, 0, 0, 200],
+    'the unstroked face never clobbers band ink');
   assert.equal(plainInk.mask & TEXT_STROKE, 0, 'unstroked text leaves mask bit 2 clear');
   assert.equal(plainInk.text_stroke_weight, 0, 'unstroked text has no band weight');
+  assert.deepEqual([doorInk.fill_r, doorInk.fill_g, doorInk.fill_b],
+    [82, 142, 255], 'the C door widens its RGB565 face word');
+  assert.equal(doorInk.fill_a, 200,
+    'the FINAL style before text carries the composed alpha: 255 * 200 / 255 = 200');
   const rotatedBytes = expected('text', { x: 40, y: 90, angle_bam16: 2184,
     em_q8: Q8_ONE, font: 1, align: 0, n: 3, tracking_q8: 0, word_q8: 0,
     flags: 0 });
@@ -377,6 +386,104 @@ test('v6 style façade: one door, pinned bytes, executor acceptance, scoped rest
     'a rotated request reaches the wire as a real BAM16 angle');
   console.log(`STYLE_V7 ok=1 door=lk_wasm_style opcode=0x0c fields=${styleBytes.length - 1} ` +
               `scope=${baseline} text=0x${code('text').toString(16)}`);
+});
+
+test('text alpha: the face uses fill_* and composes the scoped pen alpha once', async () => {
+  const core = await createCore(builtCore());
+  const probe = await instantiateSketch(
+    compileSketch(join(root, 'tests', 'fixtures', 'style-probe.ts'), 'style-alpha-probe'),
+    core, null);
+  const p = probe.exports;
+
+  /* The band alpha set by textStroke() is composed with the scoped multiplier
+   * at call time. Every run inside a scope re-sets it from the raw colour so
+   * repeated runs cannot compound the multiplier. */
+  const BAND_RGB = [0, 255, 0];
+  const BAND_ALPHA = 77;
+  const drive = (mode) => {
+    p.begin();
+    p.background(255, 255, 255);
+    p.strokeRgb(9, 9, 9);
+    p.penAlpha(mode === 'default' || mode === 'opaque' ? 255 : 200);
+    p.textStroke(BAND_RGB[0], BAND_RGB[1], BAND_RGB[2],
+                 mode === 'opaque' ? 255 : BAND_ALPHA);
+    if (mode === 'scoped') {
+      p.push();
+      p.penAlpha(64);
+      p.textStroke(BAND_RGB[0], BAND_RGB[1], BAND_RGB[2], BAND_ALPHA);
+      p.textAlpha();
+      p.textStroke(BAND_RGB[0], BAND_RGB[1], BAND_RGB[2], BAND_ALPHA);
+      p.textAlpha();
+      p.pop();
+    }
+    p.textAlpha();
+    p.flush();
+    const n = p.copy();
+    assert.ok(n > 0 && n <= p.outCap(), 'the whole frame was recorded');
+    return Uint8Array.from(new Uint8Array(p.memory.buffer, p.outPtr() >>> 0, n));
+  };
+
+  /* The LAST style before text is the C emitter's, so it is the alpha that
+   * actually reaches the glyph face: the façade's earlier style would be
+   * overridden by it. */
+  const faceInks = (wire) => segmentOps(wire).flatMap((ops) => ops
+    .map((op, at) => ({ op, at }))
+    .filter(({ op }) => op.name === 'text')
+    .map(({ at }) => {
+      const styles = ops.slice(0, at).filter((o) => o.name === 'style');
+      assert.ok(styles.length >= 2, 'text() emitted its style before the C door');
+      return styleFields(styles.at(-1).bytes);
+    }));
+  const band = (f) => [f.text_r, f.text_g, f.text_b, f.text_a];
+  const face = (f) => [f.fill_r, f.fill_g, f.fill_b, f.fill_a];
+
+  const opaque = faceInks(drive('opaque'));
+  assert.equal(opaque.length, 1, 'one opaque-band run');
+  assert.deepEqual(band(opaque[0]), [...BAND_RGB, 255],
+    'band alpha 255 with the default multiplier stays 255');
+  assert.deepEqual(face(opaque[0]), [82, 142, 255, 128],
+    'the opaque band leaves the face at its composed colour alpha');
+
+  const plain = faceInks(drive('default'));
+  assert.equal(plain.length, 1, 'one text call emitted one run');
+  assert.deepEqual(face(plain[0]), [82, 142, 255, 128],
+    'the final style leaves the default scoped multiplier at colour alpha 128');
+  assert.deepEqual(band(plain[0]), [...BAND_RGB, 77],
+    'textStroke stays the band ink, not the face');
+  assert.notEqual(plain[0].mask & TEXT_STROKE, 0, 'the band is enabled');
+  assert.equal(plain[0].text_stroke_weight, 0, 'no band weight was set by text()');
+
+  const faded = faceInks(drive('faded'));
+  assert.equal(faded.length, 1, 'one faded run');
+  /* (128 * 200 + 127) / 255 = 100 and (77 * 200 + 127) / 255 = 60: both
+   * inks use the same integer-only composition. */
+  assert.deepEqual(face(faded[0]), [82, 142, 255, 100],
+    'penAlpha(200) and colour alpha 128 reach the final style as 100');
+  assert.deepEqual(band(faded[0]), [...BAND_RGB, 60],
+    'penAlpha(200) and band alpha 77 reach the final style as 60');
+  assert.notEqual(faded[0].mask & TEXT_STROKE, 0, 'the faded band stays enabled');
+  assert.equal(faded[0].text_stroke_weight, 0, 'fading leaves the band weight alone');
+
+  const scopedWire = drive('scoped');
+  const scopedOps = segments(scopedWire);
+  assert.ok(scopedOps.some((o) => o.name === 'push'), 'the scope opened');
+  assert.ok(scopedOps.some((o) => o.name === 'pop'), 'the scope closed');
+  const scoped = faceInks(scopedWire);
+  assert.deepEqual(scoped.map((f) => f.fill_a), [32, 32, 100],
+    'two inner runs stay at 32; after pop the outer multiplier gives 100');
+  assert.deepEqual(scoped.map((f) => band(f)),
+    [[...BAND_RGB, 19], [...BAND_RGB, 19], [...BAND_RGB, 60]],
+    'both inner bands stay at 19; after pop the outer multiplier gives 60');
+  assert.ok(scoped.every((f) => f.fill_r === 82 && f.fill_g === 142 && f.fill_b === 255),
+    'every scoped run keeps the caller face colour through RGB565 widening');
+  assert.ok(scoped.every((f) => f.mask & TEXT_STROKE),
+    'every scoped run keeps the band bit');
+  assert.ok(scoped.every((f) => f.text_stroke_weight === 0),
+    'every scoped run keeps the band weight');
+  console.log(`TEXT_ALPHA end-to-end fill_a default=${face(plain[0])[3]} ` +
+              `faded=${face(faded[0])[3]} scoped=${scoped.map((f) => face(f)[3]).join(',')} ` +
+              `band_a opaque=${band(opaque[0])[3]} default=${band(plain[0])[3]} ` +
+              `faded=${band(faded[0])[3]} scoped=${scoped.map((f) => band(f)[3]).join(',')}`);
 });
 
 /* The shipped HOME page, not a hand-built probe: the band is a VISUAL change,
@@ -576,4 +683,49 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
     [0, 0, 255, 255], 'ring label band is blue');
   assert.deepEqual([labelStyle.fill_r, labelStyle.fill_g, labelStyle.fill_b, labelStyle.fill_a],
     [255, 255, 255, 255], 'ring label face is white');
+});
+
+test('text door: one trailing alpha scalar, and the handshake now counts the lane door', () => {
+  const texts = API.imports.filter((e) => e.export === 'lk_wasm_text_p5' || e.as === 'textP5');
+  assert.equal(texts.length, 1, 'the text door was extended in place, not duplicated');
+  const door = texts[0];
+  assert.equal(door.as, 'textP5', 'the AS façade name is unchanged');
+  assert.equal(door.cArity, 13, 'the C arity grew by exactly one scalar');
+  assert.deepEqual(door.externParams.at(-1), ['alpha', 'i32'],
+    'alpha is the trailing integer argument of the existing door');
+  assert.deepEqual(door.publicParams.slice(-2),
+    [['alpha', 'i32'], ['from', 'i32=0']],
+    'the public wrapper keeps its from offset after the new alpha');
+  assert.match(door.call, /flags, colour, alpha$/, 'the wrapper forwards alpha, not from as alpha');
+
+  /* The handshake encodes the wire version and the door COUNT, not a door's
+   * arity: the text arity stayed put, and the lane helper moved the count. */
+  assert.equal(API.imports.length, 77, 'no core door was added or removed');
+  assert.equal(API.hostImports.length, 6, 'the lane helper joined the host half');
+  const abi = API.abi;
+  assert.equal(abi, 524371, 'the lane helper moved the handshake to 0x80053');
+  assert.equal(abi >>> 16, 8, 'the high half is still the pinned wire version');
+  assert.equal(abi & 0xffff, 83, 'the low half counts 77 + 6 doors');
+  const generated = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
+  assert.equal(generated.split('@external("leafos",').length - 1, abi & 0xffff,
+    'the generated façade emits exactly the handshake door count');
+  assert.equal(generated.match(/@external\("leafos", "lk_wasm_text_p5"\)/g)?.length, 1,
+    'the generated façade still declares one text door');
+  assert.equal(generated.match(/export function textP5\(/g)?.length, 1,
+    'the generated façade still wraps that one text door once');
+  assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'),
+    /export const ABI: i32 = 524371;/, 'the generated guest handshake did not move');
+  assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
+    /#define LK_WASM_ABI 524371/, 'the generated core handshake did not move');
+});
+
+test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {
+  const core = await createCore(builtCore());
+  const x = core.exports;
+  const ptr = x.lk_wasm_sketch_scratch_ptr() >>> 0;
+  new Uint8Array(x.memory.buffer, ptr, 3).set([0x4b, 0x49, 0x4e]); // KIN
+  const args = [ptr, 3, 40, 90, 256, 3, 0, 0, 0, 0, 0, 0x547f];
+  assert.equal(x.lk_wasm_text_p5(...args, 255), 0, 'alpha 255 is accepted');
+  assert.equal(x.lk_wasm_text_p5(...args, -1), 2, 'negative alpha is GFX_OP_BAD_ARG');
+  assert.equal(x.lk_wasm_text_p5(...args, 256), 2, 'alpha above 255 is GFX_OP_BAD_ARG');
 });

@@ -64,7 +64,9 @@ def parse_readmem_reply(reply, addr):
     """Validate a READ_MEM reply and return the data payload (pure, testable).
 
     Reply layout: [0]=e1 SYS_RSP, [1]=03 READ_MEM, [2..3]=len LE,
-    [4]=status, [5..8]=addr LE, [9]=size, [10..]=data.
+    [4]=status, [5..8]=addr LE, [9]=size, [10..]=data. The length field is
+    the whole frame (10-byte header + size data bytes); a short body or a
+    length that disagrees with the declared size is not a reply we can trust.
     """
     if len(reply) < 10:
         return None
@@ -76,6 +78,10 @@ def parse_readmem_reply(reply, addr):
     if reply_addr != addr:
         return None
     size = reply[9]
+    if len(reply) < 10 + size:
+        return None
+    if struct.unpack("<H", reply[2:4])[0] != 10 + size:
+        return None
     return reply[10 : 10 + size]
 
 

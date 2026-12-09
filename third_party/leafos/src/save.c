@@ -17,37 +17,7 @@
  * redrawn from state. */
 #include "leafos_core.h"
 
-static void put_u16(uint8_t *p, uint32_t v) {
-  p[0] = (uint8_t)(v & 0xFFu);
-  p[1] = (uint8_t)((v >> 8) & 0xFFu);
-}
-
-static void put_u32(uint8_t *p, uint32_t v) {
-  p[0] = (uint8_t)(v & 0xFFu);
-  p[1] = (uint8_t)((v >> 8) & 0xFFu);
-  p[2] = (uint8_t)((v >> 16) & 0xFFu);
-  p[3] = (uint8_t)((v >> 24) & 0xFFu);
-}
-
-static uint32_t get_u16(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
-}
-
-static uint32_t get_u32(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-         ((uint32_t)p[3] << 24);
-}
-
-static uint32_t crc_step(uint32_t crc, const uint8_t *buf, size_t n) {
-  size_t i;
-  int k;
-  for (i = 0; i < n; i++) {
-    crc ^= buf[i];
-    for (k = 0; k < 8; k++)
-      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-  }
-  return crc;
-}
+#include "leafos_wire.h"
 
 #define BLOB_HEAD 10u /* magic 4 + version 2 + len 4 */
 #define BLOB_TOTAL (BLOB_HEAD + LK_SAVE_LEN + 4u)
@@ -66,18 +36,18 @@ size_t lk_save(const lk_core *c, void *out, size_t cap) {
   p[1] = LK_SAVE_MAGIC1;
   p[2] = LK_SAVE_MAGIC2;
   p[3] = LK_SAVE_MAGIC3;
-  put_u16(p + 4, LK_SAVE_VERSION);
-  put_u32(p + 6, LK_SAVE_LEN);
-  put_u32(p + 10, c->tick);
-  put_u32(p + 14, c->prng);
+  lk_wire_put_u16(p + 4, LK_SAVE_VERSION);
+  lk_wire_put_u32(p + 6, LK_SAVE_LEN);
+  lk_wire_put_u32(p + 10, c->tick);
+  lk_wire_put_u32(p + 14, c->prng);
   p[18] = c->screen;
   p[19] = c->prev_screen;
   p[20] = c->playing != 0 ? 1u : 0u;
   p[21] = (uint8_t)c->volume;
-  put_u16(p + 22, (uint32_t)(c->selection & 0xFFFF));
-  put_u32(p + 24, (uint32_t)c->reg.motion.pos_steps);
-  put_u32(p + 28, (uint32_t)c->reg.motion.smooth_q16);
-  put_u32(p + 32, c->held_ticks);
+  lk_wire_put_u16(p + 22, (uint32_t)(c->selection & 0xFFFF));
+  lk_wire_put_u32(p + 24, (uint32_t)c->reg.motion.pos_steps);
+  lk_wire_put_u32(p + 28, (uint32_t)c->reg.motion.smooth_q16);
+  lk_wire_put_u32(p + 32, c->held_ticks);
   /* The BROWSE cursor persists in place of crate.selected (same byte):
    * an unbounded virtual cursor clamps to the u8 wire, like every other
    * int32-on-a-narrow-wire seam in this tree. */
@@ -94,8 +64,8 @@ size_t lk_save(const lk_core *c, void *out, size_t cap) {
   p[39] = 0;
   p[40] = 0;
   p[41] = 0;
-  crc = crc_step(0xFFFFFFFFu, p, BLOB_HEAD + LK_SAVE_LEN);
-  put_u32(p + BLOB_HEAD + LK_SAVE_LEN, crc ^ 0xFFFFFFFFu);
+  crc = lk_wire_crc32(p, BLOB_HEAD + LK_SAVE_LEN);
+  lk_wire_put_u32(p + BLOB_HEAD + LK_SAVE_LEN, crc);
   return BLOB_TOTAL;
 }
 
@@ -114,36 +84,36 @@ int lk_load(lk_core *c, const void *in, size_t len) {
     lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -3;
   }
-  if (get_u16(p + 4) != LK_SAVE_VERSION) {
+  if (lk_wire_get_u16(p + 4) != LK_SAVE_VERSION) {
     /* A NEWER blob is the interesting case: the core must not guess at a layout
      * it was not built for, and the panel says so rather than failing blank. */
     lk_refuse(c, (int)LK_REASON_BAD_VERSION);
     return -4;
   }
-  if (get_u32(p + 6) != LK_SAVE_LEN) {
+  if (lk_wire_get_u32(p + 6) != LK_SAVE_LEN) {
     lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -5;
   }
-  crc = crc_step(0xFFFFFFFFu, p, BLOB_HEAD + LK_SAVE_LEN);
-  want = get_u32(p + BLOB_HEAD + LK_SAVE_LEN);
-  if ((crc ^ 0xFFFFFFFFu) != want) {
+  crc = lk_wire_crc32(p, BLOB_HEAD + LK_SAVE_LEN);
+  want = lk_wire_get_u32(p + BLOB_HEAD + LK_SAVE_LEN);
+  if (crc != want) {
     lk_refuse(c, (int)LK_REASON_BAD_BLOB);
     return -6;
   }
   /* Commit only after every check passes (failure-atomic sketch). */
-  c->tick = get_u32(p + 10);
-  c->prng = get_u32(p + 14);
+  c->tick = lk_wire_get_u32(p + 10);
+  c->prng = lk_wire_get_u32(p + 14);
   c->screen = p[18];
   c->prev_screen = p[19];
   c->playing = p[20] != 0 ? 1 : 0;
   c->volume = (int)p[21];
   {
-    uint32_t sel = get_u16(p + 22);
+    uint32_t sel = lk_wire_get_u16(p + 22);
     c->selection = (int)(int16_t)sel;
   }
-  c->reg.motion.pos_steps = (int32_t)get_u32(p + 24);
-  c->reg.motion.smooth_q16 = (int32_t)get_u32(p + 28);
-  c->held_ticks = get_u32(p + 32);
+  c->reg.motion.pos_steps = (int32_t)lk_wire_get_u32(p + 24);
+  c->reg.motion.smooth_q16 = (int32_t)lk_wire_get_u32(p + 28);
+  c->held_ticks = lk_wire_get_u32(p + 32);
   /* Clamp the crate fields: a crafted blob could otherwise restore
    * count = 255 with only LK_CRATE_MAX (32) rows of storage. Byte 36 is
    * the browse cursor now (in place of crate.selected): crate.selected

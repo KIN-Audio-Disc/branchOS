@@ -44,6 +44,7 @@
  * TU is the one that instantiates the generated tables. */
 #define SEPIA_METRICS_IMPLEMENT 1
 #include "sepia_metrics.h"
+#include "harness.h"
 
 #ifndef LEAFOS_SRCDIR
 #define LEAFOS_SRCDIR "."
@@ -126,7 +127,6 @@
 #define MOUNT_READ_CEILING 49152u
 
 static uint8_t g_arena[LK_CORE_ARENA_BYTES];
-static int g_failures = 0;
 
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096]; /* the fixture, read once  */
 static uint8_t g_pack2[PACK_BYTES_EXPECTED + 4096]; /* a mutable copy          */
@@ -137,31 +137,8 @@ static uint8_t g_atlas[ATLAS_MAX * ATLAS_MAX * 3];
 static int g_atlas_side;
 static uint32_t g_pack_len;
 
-#define CHECK(cond, msg)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      printf("CHECK FAILED: %s\n", (msg));                                     \
-      g_failures++;                                                            \
-    }                                                                          \
-  } while (0)
 
 /* ── The fixture ───────────────────────────────────────────────────────── */
-
-static int load_pack(void) {
-  FILE *f;
-  size_t n;
-  if (g_pack_len != 0u)
-    return 1;
-  f = fopen(PACK_PATH, "rb");
-  if (f == 0) {
-    printf("CHECK FAILED: cannot open the fixture pack %s\n", PACK_PATH);
-    return 0;
-  }
-  n = fread(g_pack, 1, sizeof(g_pack), f);
-  fclose(f);
-  g_pack_len = (uint32_t)n;
-  return n > 0 ? 1 : 0;
-}
 
 static int load_atlas(void) {
   FILE *f;
@@ -238,7 +215,7 @@ static int gate_no_mount_golden(void) {
 
   /* A mount/unmount round trip must leave the core unmounted: unmount
    * restores the catalogue's item count, so nothing of the pack survives. */
-  if (load_pack()) {
+  if (load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0)) {
     memset(g_arena, 0, sizeof(g_arena));
     c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
     CHECK(c != 0, "init for the round trip");
@@ -261,7 +238,7 @@ static int gate_no_mount_golden(void) {
             "and the catalogue's row count is back to the crate's eight");
     }
   }
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: mount ───────────────────────────────────────────────────────── */
@@ -274,7 +251,7 @@ static int gate_mount(void) {
   uint8_t title[LK_PACK_TITLE_MAX];
   uint32_t tlen;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
   printf("PACK bytes=%u expected=%u\n", g_pack_len, PACK_BYTES_EXPECTED);
   CHECK(g_pack_len == PACK_BYTES_EXPECTED,
@@ -357,7 +334,7 @@ static int gate_mount(void) {
              "artefact: 61,952 bytes copied, not 30,976 pixels re-encoded "
              "(differing bytes: %d)",
              memcmp(snap, wire, sizeof(wire)));
-    CHECK(memcmp(snap, wire, sizeof(wire)) == 0, msg);
+    CHECK(memcmp(snap, wire, sizeof(wire)) == 0, "%s", msg);
 
     /* One reload, measured: move the selection, let the tick load it, and put
      * the selection back so the rest of this gate reads the state it expects. */
@@ -377,7 +354,7 @@ static int gate_mount(void) {
              cost, (unsigned)LK_MEDALLION_SMALL_BYTES);
     CHECK(cost >= (uint32_t)LK_MEDALLION_SMALL_BYTES &&
               cost <= (uint32_t)LK_MEDALLION_SMALL_BYTES + 1024u,
-          msg);
+          "%s", msg);
     lk_browse_set(&c->browse, cur);
     lk_pack_tick(c);
     CHECK(lk_pack_medallion_ready(c) == 1 && lk_pack_current(c) == cur,
@@ -427,7 +404,7 @@ static int gate_mount(void) {
     CHECK(lk_pack_art_reads(c) - before < 8192u,
           "drawing one tile reads one tile's worth of bytes");
   }
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: refusals ────────────────────────────────────────────────────── */
@@ -480,7 +457,7 @@ static int gate_refusals(void) {
   uint32_t art_off;
   int rc;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
 
   /* ── on an UNMOUNTED core: a refusal binds nothing and the frame is still
@@ -525,7 +502,7 @@ static int gate_refusals(void) {
       rc = lk_pack_mount(c, refusals[i].bytes, refusals[i].len);
       printf("PACK refuse case=%u len=%u code=%d name=\"%s\"\n",
              (unsigned)i, refusals[i].len, rc, lk_pack_status_name(rc));
-      CHECK(rc == refusals[i].expected_code, refusals[i].message);
+      CHECK(rc == refusals[i].expected_code, "%s", refusals[i].message);
     }
   }
   CHECK(lk_pack_mounted(c) == 0, "and mounts nothing");
@@ -567,7 +544,7 @@ static int gate_refusals(void) {
   lk_tick(c, 0, 0);
   printf("PACK mounted_frame_survives=0x%016llx\n",
          (unsigned long long)lk_frame_hash(c));
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: fallbacks ───────────────────────────────────────────────────
@@ -591,7 +568,7 @@ static int gate_tile_fallback(void) {
   int text_px = 0;
   int u, v;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
   art_off = art_off_of(g_pack, g_pack_len);
   if (art_off == 0u)
@@ -651,7 +628,7 @@ static int gate_tile_fallback(void) {
     }
   }
   printf("FALLBACK caption_text_px=%d\n", text_px);
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: reach ─────────────────────────────────────────────────────────
@@ -672,7 +649,7 @@ static int gate_reach(void) {
   int32_t cell;
   int reached = 0;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
   memset(g_arena, 0, sizeof(g_arena));
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
@@ -753,7 +730,7 @@ static int gate_reach(void) {
         "with no pack, a tap on cell 8 is refused (it is past the crate)");
   CHECK((int)c->reason == (int)LK_REASON_OUT_OF_RANGE,
         "and the refusal is named, not silent");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: remount ───────────────────────────────────────────────────────
@@ -782,7 +759,7 @@ static int gate_remount(void) {
   int32_t queue_at_mount;
   int pass;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
   memset(g_arena, 0, sizeof(g_arena));
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
@@ -844,7 +821,7 @@ static int gate_remount(void) {
           "and its unmount restores the eight again");
     CHECK(lk_frame_hash(c) == before, "with the pre-mount frame again");
   }
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: medallion ───────────────────────────────────────────────────── */
@@ -856,7 +833,7 @@ static int gate_medallion(void) {
   lk_core *c;
   int i;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
   memset(g_arena, 0, sizeof(g_arena));
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
@@ -892,7 +869,7 @@ static int gate_medallion(void) {
   lk_pack_unmount(c);
   lk_tick(c, 0, 0);
   CHECK(lk_pack_mounted(c) == 0, "unmount leaves no catalog mounted");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: medallion-fallback ────────────────────────────────────────────
@@ -924,7 +901,7 @@ static int gate_medallion_fallback(void) {
   uint64_t h_pack;
   uint64_t h_corrupt;
 
-  if (!load_pack())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0))
     return 1;
   art_off = art_off_of(g_pack, g_pack_len);
   if (art_off == 0u)
@@ -983,7 +960,7 @@ static int gate_medallion_fallback(void) {
   lk_cover_clear(c);
   lk_tick(c, 0, 0);
   CHECK(c->cover_src == 0, "and the cover unbinds");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── gate: mounted-frames ────────────────────────────────────────────────
@@ -1034,7 +1011,7 @@ static int gate_mounted_frames(void) {
   uint64_t h_playing;
   lk_core *c;
 
-  if (!load_pack() || !load_atlas())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0) || !load_atlas())
     return 1;
 
   /* The two full-frame pins were C-page pictures; the hashes are still
@@ -1051,11 +1028,11 @@ static int gate_mounted_frames(void) {
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
   CHECK(c != 0, "arena init for the mounted catalog");
   if (c == 0)
-    return g_failures;
+    return lk_test_failures;
   CHECK(lk_pack_mount(c, g_pack, g_pack_len) == LK_PACK_OK, "the pack mounts");
   CHECK(lk_pack_release_count(c) == PACK_RELEASES_EXPECTED,
         "and its ten releases are visible");
-  return g_failures;
+  return lk_test_failures;
 }
 
 /* ── the review frames ─────────────────────────────────────────────────── */
@@ -1086,7 +1063,7 @@ static int write_ppm(const char *path, const uint8_t *fb) {
 static int frame_main(const char *which, const char *out) {
   lk_core *c;
   int i;
-  if (!load_pack() || !load_atlas())
+  if (!load_pack(PACK_PATH, g_pack, sizeof(g_pack), &g_pack_len, 0, 0) || !load_atlas())
     return 1;
   memset(g_arena, 0, sizeof(g_arena));
   c = lk_init(g_arena, sizeof(g_arena), &LK_PROFILE_KIN_BASE);
@@ -1163,7 +1140,7 @@ int main(int argc, char **argv) {
   gate_reach();
   gate_remount();
   gate_mounted_frames();
-  if (g_failures == 0)
+  if (lk_test_failures == 0)
     printf("PACKGATE all gates pass\n");
-  return g_failures != 0 ? 1 : 0;
+  return lk_test_failures != 0 ? 1 : 0;
 }

@@ -9,9 +9,8 @@
 #include "gyrfalcon_color.h"
 #include "gyrfalcon_ops.h"
 #include "leafos_pen.h"
+#include "harness.h"
 
-static int failures = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("CHECK FAILED: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 #define FRAME_W 240
 #define FRAME_H 240
@@ -95,6 +94,6 @@ int main(void) {
         "reserved blend named-refused");
   CHECK(pen.style.blend == LK_BLEND_SRC_OVER, "a refusal writes no field");
 
-  printf("pen-gate: %d failure(s)\n", failures);
-  return failures != 0;
+  printf("pen-gate: %d failure(s)\n", lk_test_failures);
+  return lk_test_failures != 0;
 }

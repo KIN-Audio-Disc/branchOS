@@ -35,10 +35,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const script = join(root, 'scripts', 'build-leafos-wasm.mjs');
 const source = readFileSync(script, 'utf8');
 const committed = join(root, 'dist', 'leafos-core.wasm');

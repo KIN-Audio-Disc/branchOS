@@ -10,6 +10,22 @@ static int32_t ease_fraction(uint16_t elapsed, uint16_t duration, uint8_t curve)
     int64_t q = 3 * 65536 - 2 * t;
     return (int32_t)((t * t * q) >> 32);
   }
+  if (curve == (uint8_t)NT_MOTION_CUBIC_IN) {
+    return (int32_t)((t * t * t) >> 32); /* t^3 */
+  }
+  if (curve == (uint8_t)NT_MOTION_CUBIC_OUT) {
+    int64_t u = 65536 - t; /* 1 - t, in Q16 */
+    return (int32_t)(65536 - ((u * u * u) >> 32));
+  }
+  if (curve == (uint8_t)NT_MOTION_CUBIC_IN_OUT) {
+    if (t <= 32768) {
+      return (int32_t)((4 * t * t * t) >> 32);
+    }
+    /* u = 2 - 2t in Q16 (65536 at the join, 0 at the end). The /2 of the
+     * standard upper half is the >>33 here. */
+    int64_t u = 131072 - 2 * t;
+    return (int32_t)(65536 - ((u * u * u) >> 33));
+  }
   return (int32_t)t; /* LINEAR and every unknown curve */
 }
 
@@ -60,8 +76,21 @@ int nt_motion_to(nt_motion_t *m, uint8_t id, int32_t to_q16,
   m->to_q16[id] = to_q16;
   m->elapsed[id] = 0;
   m->duration[id] = duration_ticks;
-  m->curve[id] = curve == (uint8_t)NT_MOTION_SMOOTH
-                     ? (uint8_t)NT_MOTION_SMOOTH : (uint8_t)NT_MOTION_LINEAR;
+  /* Registry storage keeps only named curves; an unknown id is LINEAR, the
+   * same fallback the pure sampler uses. This is a filter, not a remap: 2..4
+   * survive unchanged. */
+  switch (curve) {
+  case NT_MOTION_LINEAR:
+  case NT_MOTION_SMOOTH:
+  case NT_MOTION_CUBIC_IN:
+  case NT_MOTION_CUBIC_OUT:
+  case NT_MOTION_CUBIC_IN_OUT:
+    m->curve[id] = (uint8_t)curve;
+    break;
+  default:
+    m->curve[id] = (uint8_t)NT_MOTION_LINEAR;
+    break;
+  }
   m->active[id] = 1U;
   m->value_q16[id] = nt_motion_ease_q16(m->from_q16[id], m->to_q16[id],
                                         0U, duration_ticks, m->curve[id]);

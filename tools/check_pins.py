@@ -14,6 +14,7 @@ docs/PINS.md are generated from that manifest plus this pin identity; they are
 not a second authority and a hand-edit of one fails the gate.
 
   python3 tools/check_pins.py             # verify pins, bytes and doc (offline)
+  python3 tools/check_pins.py --check     # explicit spelling of that verification
   python3 tools/check_pins.py --check-doc  # verify only the generated doc fields
   python3 tools/check_pins.py --write      # regenerate PINS.json and the doc
   python3 tools/check_pins.py --write-doc  # regenerate the doc from the manifest
@@ -110,20 +111,20 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="02d48dd2b8bb308e7e9db594bfb515a479aae17b",
-        tag="v0.37.1",
+        commit="bbcde32d90343f6f45ba3711fb3a47dac51f5451",
+        tag=None,
         vendored="third_party/leafos",
         tag_note=(
-            "Release v0.37.1: the AS guest and C core on KDP wire v8, with "
-            "centred HOME/ring labels, the CD-effect adapter and the single-"
-            "definition cleanup. The guest pin names the release commit, not "
-            "the later branch head; every shipped door is an LK_WASM_EXPORT."
+            "Local untagged branch head: the AS guest and C core on KDP wire "
+            "v8, with 23 state_core fields, the lane-read door and handshake "
+            "524371; release goldens refuse skipped cases and browse moves "
+            "saturate. Every shipped door is an LK_WASM_EXPORT."
         ),
     ),
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="a0d2c8e6950bcd8598f60e21da20c1f7dda5d19c",
+        commit="ebda18ddb4ca632a77f0e72262ad7f223c07a6bb",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(
@@ -131,7 +132,9 @@ PINS = [
             "now applies to text, composing BAM16 angles and scaling Q16 "
             "anchors with the em. The 16-byte MSDF text row, the 12-byte "
             "text_shadow state op and the native gradients stay; the "
-            "generated mirrors agree with ops.json."
+            "generated mirrors agree with ops.json. At ebda18dd arachnid "
+            "slot reservations reject stale publication after u32 wrap and "
+            "pica bounds use subtraction form; both ship regression tests."
         ),
     ),
     Pin(
@@ -633,6 +636,11 @@ def main():
         help="source repository for --write (default: the sibling of this checkout)",
     )
     parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify pins, bytes and the doc (the default mode)",
+    )
+    parser.add_argument(
         "--check-doc",
         action="store_true",
         help="verify the generated fields in docs/PINS.md without checking the trees",
@@ -662,14 +670,16 @@ def main():
         parser.error(f"--only wants one of {sorted(known)}, got {sorted(unknown)}")
     if args.only and not args.write:
         parser.error("--only changes what --write regenerates; pass --write too")
-    if sum((args.write, args.check_doc, args.write_doc, args.selftest)) > 1:
-        parser.error("choose one of --write, --check-doc, --write-doc, --selftest")
+    if sum((args.write, args.check, args.check_doc, args.write_doc, args.selftest)) > 1:
+        parser.error("choose one of --write, --check, --check-doc, --write-doc, --selftest")
 
     try:
         if args.selftest:
             return selftest()
         if args.write:
             return write(sources, set(args.only))
+        if args.check:
+            return verify()
         if args.write_doc:
             return write_doc()
         if args.check_doc:

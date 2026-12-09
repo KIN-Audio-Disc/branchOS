@@ -7,8 +7,8 @@ import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION, LAYER_ORDER } from "../world";
 import { TextLabel } from "../components";
 import { SketchPage, pageWash } from "./interface";
-import { RingSector, RingActions, RingComponent,
-         PageDecl, WedgeDecl } from "./ring";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
+import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 import { Device } from "../device";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
@@ -27,17 +27,8 @@ export const RING: RingSector[] = [
   { id: "settings", degrees: 300, target: "settings", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } }
 ];
 
-/* Page identity and the four spoke wedges. Angles are clock units
- * (0 at 12 oclock, clockwise); `@none` declares no hold action. These rows
- * are the authority for as/nav.generated.ts and the generated C view. */
+/* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 5, screen: "settings", module: "settings", medallion: false };
-export const WEDGES: WedgeDecl[] = [
-  { slot: "top", center: 0, halfWidth: 8192, tap: "back", hold: "@none", tapLink: "pop" },
-  { slot: "right", center: 16384, halfWidth: 8192, tap: "next", hold: "@none", tapLink: "" },
-  { slot: "bottom", center: 32768, halfWidth: 8192, tap: "select", hold: "@none", tapLink: "" },
-  { slot: "left", center: 49152, halfWidth: 8192, tap: "prev", hold: "@none", tapLink: "" },
-];
-
 /* @action targets call DEVICE verbs, not page-local counters. The page still
  * decides which name maps to which verb; the core owns the resulting state. */
 class SettingsActions extends RingActions {
@@ -57,30 +48,45 @@ export class SettingsPage implements SketchPage {
   private actions: SettingsActions = new SettingsActions();
   private ring: RingComponent = new RingComponent(RING, this.actions);
 
-  draw(g: Graphics, world: World, tick: i32): void {
-    pageWash(g, world);
-    const accent = world.ink(TOKEN_SELECTION);
-    const bg = world.bg;
-    const fg = world.fg;
-    for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
-      const on: bool = world.layer(LAYER_ORDER[i]) != 0;
-      const y: i32 = 48 + i * 36;
-      const row = on ? accent : bg;
-      g.fill(g.color(row.r, row.g, row.b, 255));
-      g.rect(24, y, 192, 24, 6);
-      if (on) {
-        g.fill(g.color(fg.r, fg.g, fg.b, 255));
-        g.circle(196, y + 12, 14);
-      }
+  drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
+    if (layer == LAYER_BACKGROUND) {
+      pageWash(g, world);
+      return;
     }
-    this.label.draw(g, world, tick);
+    if (layer == LAYER_PAGE) {
+      const accent = world.ink(TOKEN_SELECTION);
+      const bg = world.bg;
+      const fg = world.fg;
+      for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
+        const on: bool = world.layer(LAYER_ORDER[i]) != 0;
+        const y: i32 = 48 + i * 36;
+        const row = on ? accent : bg;
+        g.fill(g.color(row.r, row.g, row.b, 255));
+        g.rect(24, y, 192, 24, 6);
+        if (on) {
+          g.fill(g.color(fg.r, fg.g, fg.b, 255));
+          g.circle(196, y + 12, 14);
+        }
+      }
+      return;
+    }
+    if (layer == LAYER_TEXT) {
+      this.label.draw(g, world, tick);
+      return;
+    }
+    if (layer == LAYER_INDICATOR) {
+      /* Both readbacks come from the core's own record — the one live fact
+       * the tick emits — so this page keeps no second answer to "is it
+       * playing" or "where is the position". */
+      const ink = world.fg;
+      g.fill(g.color(ink.r, ink.g, ink.b, 255));
+      g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
+      if (world.playing != 0) g.circle(212, 202, 10);
+    }
+  }
 
-    /* Both readbacks come from the core's own record — the one live fact the
-     * tick emits — so this page keeps no second answer to "is it playing" or
-     * "where is the position". */
-    g.fill(g.color(fg.r, fg.g, fg.b, 255));
-    g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
-    if (world.playing != 0) g.circle(212, 202, 10);
+  draw(g: Graphics, world: World, tick: i32): void {
+    LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {

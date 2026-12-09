@@ -53,18 +53,9 @@
 #include <stdio.h>
 
 #include "leafos_vec2.h"
+#include "harness.h"
 
-static int failures = 0;
 
-#define CHECK(cond, ...)                                                                           \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      failures++;                                                                                  \
-      printf("CHECK FAILED: ");                                                                    \
-      printf(__VA_ARGS__);                                                                         \
-      printf("\n");                                                                                \
-    }                                                                                              \
-  } while (0)
 
 #define Q 65536
 #define PX(n) ((int32_t)((n) * Q))
@@ -745,10 +736,10 @@ int main(void) {
     printf("dist: mag of the difference, symmetric, exact on a (3,4) displacement\n");
   }
 
-  if (failures == 0) {
+  if (lk_test_failures == 0) {
     printf("vec2 gate: OK — 8 property groups\n");
     return 0;
   }
-  printf("vec2 gate: %d failure(s)\n", failures);
+  printf("vec2 gate: %d failure(s)\n", lk_test_failures);
   return 1;
 }

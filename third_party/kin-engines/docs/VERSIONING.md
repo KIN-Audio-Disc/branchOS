@@ -8,6 +8,8 @@ not a tree. This document is the rule that makes a pin meaningful.
 
 Semantic versioning, **per library**, from `0.1.0` while pre-1.0:
 
+LIVE KDP IDENTITY: wire.version=8; library=0.1.0; active=36; retired=33; rect=0x13.
+
 | Bump | Trigger |
 |---|---|
 | **major** | any breaking change to a public header: removed or renamed symbol, changed parameter meaning, changed geometry/format convention, changed byte output of a golden |
@@ -34,6 +36,26 @@ silently, it is a statement that the API may still grow.
   and detent models keep the same rules when they move.
 - **arachnid** — versioning applies from its first line: the logging core is
   0.1.0; the other seven legs are reserved.
+- **kdp** — the library version in `kdp/include/kdp_version.h` is independent
+  of the wire version in `kdp/ops/ops.json`. A wire bump that changes opcode
+  meaning or payload is forced by `wire.version` and refused by header byte;
+  it does not itself set the library number. The header change is the
+  library-version record. The first public release is library **0.1.0**;
+  the in-tree `0.0.x` headers were pre-release. Wire v7/v8 re-meant active
+  opcode `0x43` (`transform`) for text under a one-off owner waiver, so the
+  behavioural wire changes are not retroactively described by `0.0.1`.
+  Consumers pin a **commit SHA**; `kdp-v0.1.0` is only the tag name to put on
+  that gated commit if and when the owner authorizes tagging.
+
+### Two axes, one pin
+
+`wire.version` (currently 8) names the byte a decoder reads before any op; the
+library version (currently 0.1.0) names the source tree. They move separately:
+wire 8 with library 0.1.0 is the intended release identity, and neither number
+is a dependency pin. A dependency pin is the gated commit SHA — it cannot be
+re-pointed, while a tag can. Do not derive one axis from the other in a gate;
+`kdp/tests/check_identity.py` pins both literals independently and rejects a
+stale header or stale live-doc number.
 
 ## Tags
 
@@ -43,11 +65,15 @@ Per-library, prefixed:
 gyrfalcon-v0.2.0
 noctilio-v0.2.0
 nautilus-v0.1.0
+kdp-v0.1.0
 ```
 
-The two existing tags `v0.1.0` and `v0.1.1` predate the split and are
-**historical only**: they point at tree states, not at engine releases. Do not
-add new unprefixed tags.
+The two bare tags `v0.1.0` and `v0.1.1` are **historical only**: they date
+from 2026-10-20 and interleave with the per-engine tags rather than predating
+`AGENTS.md`'s correction. They point at tree states, not engine releases. Do
+not add another bare tag. The KDP library release, when tagged, is
+`kdp-v0.1.0` (annotated, on its gated commit); creating that tag is a separate
+owner decision, not part of the identity change.
 
 A tag is created **only on a commit whose full gate is green** for that
 library:
@@ -85,6 +111,7 @@ contains an op 0.9.0 does not have, and no tag would have caught it either.
 gyrfalcon/include/gyrfalcon_version.h
 noctilio/include/noctilio/noctilio_version.h
 nautilus/include/nautilus/nautilus.h      (existing macros)
+kdp/include/kdp_version.h                 (library identity only; wire in ops.json)
 ```
 
 `CMakeLists.txt` reads that header with a regex and passes the value to

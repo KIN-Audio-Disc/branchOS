@@ -41,7 +41,8 @@ static uint32_t rd32(const uint8_t *b) {
 }
 
 /* Bounded image read: the same rule as reader.c/catalog.c — `off + len` must
- * stay inside the validated image and inside the device. */
+ * stay inside the validated image and inside the device. Subtraction keeps a
+ * near-UINT32_MAX off/len from wrapping into a small in-bounds address. */
 static int art_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
                     uint32_t len) {
   uint32_t abs;
@@ -52,8 +53,7 @@ static int art_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
   if (out == 0 && len != 0) {
     return PICA_ERR_ARG;
   }
-  if (len > cat->total_size || off > cat->total_size ||
-      off + len > cat->total_size) {
+  if (off > cat->total_size || len > cat->total_size - off) {
     return PICA_ERR_BOUNDS;
   }
   if (cat->io.read == 0 || cat->io.capacity == 0) {
@@ -61,7 +61,7 @@ static int art_read(const pica_cat_t *cat, uint32_t off, uint8_t *out,
   }
   abs = cat->base + off;
   cap = cat->io.capacity(cat->io.ctx);
-  if (len > cap || abs > cap || abs + len > cap) {
+  if (abs > cap || len > cap - abs) {
     return PICA_ERR_BOUNDS;
   }
   if (cat->io.read(cat->io.ctx, abs, out, len) != 0) {

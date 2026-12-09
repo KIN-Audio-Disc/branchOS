@@ -28,9 +28,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { root } from './harness.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const headerPath = join(root, 'include', 'leafos', 'leafos_wasm.h');
 const cmakePath = join(root, 'CMakeLists.txt');
 const committedWasm = join(root, 'dist', 'leafos-core.wasm');
@@ -99,4 +98,35 @@ test('wasm ABI surface: every LK_WASM_EXPORT is linked, published or pending (de
 	assert.ok(exported.size > MIN_PLAUSIBLE_SYMBOLS,
 		`committed module parse found only ${exported.size} exports — the parser is broken`);
 	console.log(`ABI_SURFACE declared=${declared.length} published=${exported.size} pending=${pending.length} (${pending.join(',') || 'none'})`);
+});
+
+test('lane-read host helper: declared once, defined once, never a core export', () => {
+	const uncomment = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+	const header = uncomment(readFileSync(headerPath, 'utf8'));
+	const bridge = uncomment(readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8'));
+	const cmake = readFileSync(cmakePath, 'utf8');
+	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+
+	assert.match(header, /int32_t lk_wasm_state_read_lane\(uint32_t ptr, int32_t cap, int32_t lane_mask\);/,
+		'leafos_wasm.h has no lane helper declaration');
+	assert.match(bridge, /int32_t lk_wasm_state_read_lane\(uint32_t ptr, int32_t cap, int32_t lane_mask\) \{/,
+		'wasm_bridge.c does not define the lane helper');
+	assert.doesNotMatch(header, /LK_WASM_EXPORT\s+int32_t lk_wasm_state_read_lane/,
+		'a host helper must not become a core wasm export');
+	assert.equal(cmake.includes('lk_wasm_state_read_lane'), false,
+		'the lane helper must stay out of LEAFOS_WASM_EXPORTS');
+
+	const door = api.hostImports.find((e) => e.export === 'lk_wasm_state_read_lane');
+	assert.ok(door, 'the door table has no lane helper');
+	assert.equal(door.as, 'stateReadLane');
+	assert.equal(api.imports.some((e) => e.export === 'lk_wasm_state_read_lane'), false,
+		'the helper is not a core import');
+	assert.match(readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8'),
+		/declare function raw_stateReadLane\(ptr: i32, cap: i32, laneMask: i32\): i32;/,
+		'the generated facade does not emit the three-argument import');
+	assert.equal(api.abi, 524371, 'the new helper moved the door count to 83');
+	assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'),
+		/export const ABI: i32 = 524371;/);
+	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
+		/#define LK_WASM_ABI 524371/);
 });

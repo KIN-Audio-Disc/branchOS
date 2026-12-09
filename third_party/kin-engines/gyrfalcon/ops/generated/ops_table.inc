@@ -37,6 +37,7 @@
 #define GFX_OP_IMAGE                 0xD4U
 #define GFX_OP_STATE_CORE            0xCDU
 #define GFX_OP_STATE_HOST            0xCBU
+#define GFX_OP_MOTION_STATE          0xCFU
 
 /* GFX_OP_ROW(name, ident, opcode, kind, wasm, sig, engine)
  * wasm/sig/engine are NULL when the op has no such surface. */
@@ -74,6 +75,7 @@ GFX_OP_ROW(coverage_blit, GFX_OP_COVERAGE_BLIT, 0xD3U, draw, NULL, NULL, "c_blit
 GFX_OP_ROW(image, GFX_OP_IMAGE, 0xD4U, draw, NULL, NULL, "gfx_res_draw_image_scaled")
 GFX_OP_ROW(state_core, GFX_OP_STATE_CORE, 0xCDU, state, NULL, NULL, NULL)
 GFX_OP_ROW(state_host, GFX_OP_STATE_HOST, 0xCBU, state, NULL, NULL, NULL)
+GFX_OP_ROW(motion_state, GFX_OP_MOTION_STATE, 0xCFU, state, NULL, NULL, NULL)
 GFX_OP_ROW(log_i32, GFX_OP_LOG_I32, 0xFFU, debug, "log_i32", "(i)", NULL)
 
 /* Wire field schema. GFX_FIELD_ROW(op, type, name, bytes, signed) */
@@ -229,6 +231,7 @@ GFX_FIELD_ROW(image, u8, dither, 1U, 0U)
 GFX_FIELD_ROW(image, u8, alpha, 1U, 0U)
 GFX_FIELD_ROW(state_core, none, -, 0U, 0U)
 GFX_FIELD_ROW(state_host, none, -, 0U, 0U)
+GFX_FIELD_ROW(motion_state, none, -, 0U, 0U)
 
 /* TLV record schema, for a consumer that binds state generically.
  * GFX_RECORD_ROW(op, id, name, type, bytes, self_describing)
@@ -254,10 +257,31 @@ GFX_RECORD_ROW(state_core, 17U, "nav_zone", u8, 1U, 0U)
 GFX_RECORD_ROW(state_core, 18U, "nav_angle_bam16", u16, 2U, 0U)
 GFX_RECORD_ROW(state_core, 19U, "nav_seq", u16, 2U, 0U)
 GFX_RECORD_ROW(state_core, 20U, "nav_radius", u16, 2U, 0U)
+GFX_RECORD_ROW(state_core, 21U, "nav_hit_sector", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 22U, "nav_hit_target", u8, 1U, 0U)
+GFX_RECORD_ROW(state_core, 23U, "nav_hit_action", u8, 1U, 0U)
 GFX_RECORD_ROW(state_host, 64U, "fg", u32, 4U, 0U)
 GFX_RECORD_ROW(state_host, 65U, "bg", u32, 4U, 0U)
 GFX_RECORD_ROW(state_host, 66U, "accent", u32, 4U, 0U)
 GFX_RECORD_ROW(state_host, 67U, "layers", u32, 4U, 0U)
 GFX_RECORD_ROW(state_host, 68U, "label", str8, 0U, 1U)
 GFX_RECORD_ROW(state_host, 69U, "cover", u32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 32U, "motion_slot", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 33U, "motion_curve", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 34U, "motion_active_mask", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 35U, "motion_elapsed_ticks", u16, 2U, 0U)
+GFX_RECORD_ROW(motion_state, 36U, "motion_duration_ticks", u16, 2U, 0U)
+GFX_RECORD_ROW(motion_state, 37U, "motion_from_q16", i32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 38U, "motion_to_q16", i32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 39U, "motion_value_q16", i32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 40U, "motion_velocity_q16", i32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 41U, "motion_bounce_q16", i32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 42U, "motion_branch", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 43U, "transition_active", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 44U, "transition_kind", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 45U, "transition_from", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 46U, "transition_to", u8, 1U, 0U)
+GFX_RECORD_ROW(motion_state, 47U, "transition_prog_q16", i32, 4U, 0U)
+GFX_RECORD_ROW(motion_state, 48U, "motion_cursor_reset_generation", u16, 2U, 0U)
+GFX_RECORD_ROW(motion_state, 49U, "motion_cursor_reset_target_q16", i32, 4U, 0U)
 

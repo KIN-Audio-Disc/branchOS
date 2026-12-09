@@ -746,6 +746,11 @@ if(AP510_ENABLE_LEAFOS)
     endif()
     add_subdirectory("${LEAFOS_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/leafos-build")
     target_link_libraries(ap510dl_template PRIVATE leafos_core)
+    # bbcde32 added a NATIVE leafOS test helper of the same name. The device
+    # door is src/creative_guest.c's copy into WAMR guest memory, so rename the
+    # vendored native helper at compile time rather than patch its bytes.
+    target_compile_definitions(leafos_core PRIVATE
+        lk_wasm_state_read_lane=leafos_native_state_read_lane)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_LEAFOS=1)
 endif()
 
