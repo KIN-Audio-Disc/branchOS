@@ -111,6 +111,59 @@ static void test_roundtrip_quality(uint8_t quality, double max_avg_err) {
     assert(avg_err < max_avg_err);
 }
 
+/* First occurrence of a marker in a JPEG stream (the header markers are
+ * always before the entropy-coded scan). 0 = not found. */
+static size_t find_marker(const uint8_t *jpeg, size_t size, uint8_t marker) {
+    for (size_t i = 0U; i + 1U < size; i++) {
+        if (jpeg[i] == 0xFFU && jpeg[i + 1U] == marker)
+            return i;
+    }
+    return 0U;
+}
+
+/* Malformed-header inputs must be rejected at parse time, before any table
+ * or MCU buffer is indexed: qt_id and Huffman selectors select arrays [4],
+ * and sampling factors are block counts in 1..4. */
+static void test_malformed_headers_rejected(void) {
+    uint16_t original[IMG_W * IMG_H];
+    size_t jpeg_size = 0U;
+    uint8_t good[IMG_W * IMG_H * 4U + 1024U];
+    uint8_t bad[sizeof(good)];
+    jpeg_info_t info;
+
+    make_test_image(original, IMG_W, IMG_H);
+    assert(kdp_jpeg_encode(original, IMG_W, IMG_H, 50U, good, sizeof(good), &jpeg_size));
+    assert(kdp_jpeg_decode(good, jpeg_size, decoded, IMG_W, IMG_W, IMG_H, NULL));
+
+    const size_t sof = find_marker(good, jpeg_size, 0xC0U);
+    const size_t sos = find_marker(good, jpeg_size, 0xDAU);
+    assert(sof != 0U && sos != 0U && good[sof + 9U] >= 1U);
+
+    /* mask keeps the untouched nibble of packed byte fields; 0 means
+     * overwrite the whole byte (the quantizer id is a standalone byte). */
+    struct {
+        const char *name;
+        size_t offset;
+        uint8_t mask;
+        uint8_t value;
+        bool check_info;
+    } cases[] = {
+        {"qt_id=4", sof + 12U, 0x00U, 4U, true},    {"hsamp=0", sof + 11U, 0x0FU, 0x00U, true},
+        {"vsamp=5", sof + 11U, 0xF0U, 5U, true},    {"dc_ht=4", sos + 6U, 0x0FU, 0x40U, false},
+        {"ac_ht=4", sos + 6U, 0xF0U, 0x04U, false},
+    };
+
+    for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memcpy(bad, good, jpeg_size);
+        bad[cases[i].offset] = (uint8_t)((good[cases[i].offset] & cases[i].mask) | cases[i].value);
+        printf("  malformed %s: ", cases[i].name);
+        assert(!kdp_jpeg_decode(bad, jpeg_size, decoded, IMG_W, IMG_W, IMG_H, NULL));
+        if (cases[i].check_info)
+            assert(!kdp_jpeg_info(bad, jpeg_size, &info));
+        printf("rejected\n");
+    }
+}
+
 int main(void) {
     uint8_t q;
     printf("=== JPEG roundtrip test (Q1..Q100) ===\n");
@@ -122,6 +175,8 @@ int main(void) {
         test_roundtrip_quality(q, (q <= 10) ? 9.0 : 8.5);
     }
 
-    printf("=== PASS (100/100 qualities) ===\n");
+    test_malformed_headers_rejected();
+
+    printf("=== PASS (100/100 qualities + malformed headers) ===\n");
     return 0;
 }

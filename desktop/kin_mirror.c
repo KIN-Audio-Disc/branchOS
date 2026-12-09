@@ -15,6 +15,7 @@
  * is a separate build (desktop/CMakeLists.txt); like desktop/kdp_decoder.h
  * it reaches the generated header by relative include. */
 #include "../src/ble_ids.h"
+#include "../src/kin_canvas.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -39,7 +40,7 @@
 #define LEFT_X (SIDE + 24)
 #define GUTTER 24
 #define CANVAS_X (SIDE + 310)
-#define CANVAS_PX ((int)(240 * CANVAS_SCALE))
+#define CANVAS_PX ((int)(KIN_CANVAS_WIDTH * CANVAS_SCALE))
 #define LEFT_W (CANVAS_X - GUTTER - LEFT_X)
 #define UNDER_W (TAB_W - CANVAS_X - 24)
 
@@ -1021,7 +1022,7 @@ void kin_mirror_tab_draw(kin_mirror_tab_t *tab) {
 
     /* Status under canvas — friendly on the primary surface. */
     int sx = (int)pos.x;
-    int sy = (int)pos.y + (int)(240 * CANVAS_SCALE) + 14;
+    int sy = (int)pos.y + (int)(KIN_CANVAS_WIDTH * CANVAS_SCALE) + 14;
     if (tab->state == MIRROR_STATE_CONNECTED && tab->live_started) {
         DrawText("Live from your KIN", sx, sy, 14, C_MAIN);
     } else if (tab->loaded) {

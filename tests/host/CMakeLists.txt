@@ -246,6 +246,16 @@ add_executable(test_ble_recovery
     "${PROJECT_ROOT}/tests/test_ble_recovery.c"
 )
 target_include_directories(test_ble_recovery PRIVATE "${PROJECT_ROOT}/src")
+# Pure miniBLE -> bond-store event translation (header-only helpers). No
+# radio, FreeRTOS or bond-store implementation is linked: the test only
+# checks the value produced by the helpers.
+add_executable(test_ble_mini_bond_events
+    "${PROJECT_ROOT}/tests/test_ble_mini_bond_events.c"
+)
+target_include_directories(test_ble_mini_bond_events PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/ports/miniBLE"
+)
 # SR1120 fake-SPI framing (docs/SR1120.md): the same driver source a board
 # would bind through an injected SPI interface, driven here by a transaction
 # fake. No hardware, RF, FIFO-depth, throughput or ranging claims are tested.
@@ -915,6 +925,7 @@ kin_host_test(kdp_encoder test_kdp_encoder kdp)
 kin_host_test(kdp_transport test_kdp_transport kdp)
 kin_host_test(kin_input test_kin_input core)
 kin_host_test(ble_recovery test_ble_recovery ble)
+kin_host_test(ble_mini_bond_events test_ble_mini_bond_events ble)
 kin_host_test(id3 test_id3 core)
 kin_host_test(audio_cmd_aot test_audio_cmd_aot audio)
 kin_host_test(gyrfalcon_core test_gyrfalcon_core kdp)

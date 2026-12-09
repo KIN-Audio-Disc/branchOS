@@ -7,8 +7,9 @@
  * a 115 KB RGB565 frame, which is what makes a wireless mirror feel immediate.
  *
  * This header is the single source of truth shared by the firmware encoder and
- * every client decoder. It is freestanding C11 with no dependencies beyond
- * <stdint.h>/<stdbool.h> so it can be compiled, or transliterated, anywhere.
+ * every client decoder. It is freestanding C11: its only dependencies are
+ * standard headers and the sibling, include-free canvas geometry header that
+ * holds the panel constants. It compiles, or transliterates, anywhere.
  *
  * Wire conventions
  * ----------------
@@ -69,6 +70,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kin_canvas_geometry.h"
+
 /* Bumped only for a breaking change. Additive changes use extension opcodes.
  *
  * v2: every frame now carries the 6-byte header below and an END_FRAME CRC. A
@@ -103,8 +106,8 @@
 #define KDP_FRAME_HDR_RESERVED 5U
 
 /* Panel geometry the protocol is specified against. Clients scale to fit. */
-#define KDP_CANVAS_WIDTH 240U
-#define KDP_CANVAS_HEIGHT 240U
+#define KDP_CANVAS_WIDTH KIN_CANVAS_GEOMETRY_WIDTH
+#define KDP_CANVAS_HEIGHT KIN_CANVAS_GEOMETRY_HEIGHT
 
 /*
  * Checkpoint/recovery constants (KDP.md §3.1/§3.6). Both sides of the link

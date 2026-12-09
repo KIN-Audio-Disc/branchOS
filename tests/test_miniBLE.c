@@ -704,6 +704,161 @@ static void test_gatt_long_write(void) {
     ASSERT_MEM(s_last_write_val, "ABCD", 4);
 }
 
+/* ---- Bounded responses / global handle slots (audit finding 1) ---- */
+
+static const gatt_attr_def_t shared_slot_attrs[] = {
+    {0x2800, NULL, 0x0000, 0, 0, NULL, NULL},
+    {0x2803, NULL, 0x0000, 0, 0, NULL, NULL},
+    {0x1001, NULL, 0x0000, GATT_PERM_READ | GATT_PERM_WRITE, 16, NULL, NULL},
+};
+static gatt_service_t shared_slot_a = {
+    .service_handle = 0x0001, .num_attrs = 3, .attrs = shared_slot_attrs};
+static gatt_service_t shared_slot_b = {
+    .service_handle = 0x000C, .num_attrs = 3, .attrs = shared_slot_attrs};
+
+/* Two services with the same local attribute indices must not share value
+ * storage: per-handle pools are indexed by global handle. */
+static void test_gatt_global_handle_indexing(void) {
+    test_gatt_setup();
+    gatt_mini_register_service(&shared_slot_a);
+    gatt_mini_register_service(&shared_slot_b);
+
+    uint8_t write_b[] = {0x12, 0x0E, 0x00, 0xA5, 0x5A};
+    gatt_mini_process_acl(0x0042, write_b, sizeof(write_b));
+    ASSERT_EQ(mock_radio_last_acl()->data[4], 0x13);
+
+    uint8_t read_a[] = {0x0A, 0x03, 0x00};
+    gatt_mini_process_acl(0x0042, read_a, sizeof(read_a));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B);
+    ASSERT_EQ(pkt->len, 4U + 1U); /* unwritten service A value is empty */
+
+    uint8_t read_b[] = {0x0A, 0x0E, 0x00};
+    gatt_mini_process_acl(0x0042, read_b, sizeof(read_b));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[5], 0xA5);
+    ASSERT_EQ(pkt->data[6], 0x5A);
+}
+
+static int oversize_read_cb(uint16_t conn, uint16_t attr, uint8_t *buf, uint16_t *len) {
+    (void)conn;
+    (void)attr;
+    memset(buf, 0x5A, 255);
+    *len = 300; /* deliberately oversize */
+    return 0;
+}
+
+static const gatt_attr_def_t oversize_attrs[] = {
+    {0x2800, NULL, 0x0000, 0, 0, NULL, NULL},
+    {0x1001, NULL, 0x0000, GATT_PERM_READ, 0, oversize_read_cb, NULL},
+};
+static gatt_service_t oversize_svc = {
+    .service_handle = 0x0001, .num_attrs = 2, .attrs = oversize_attrs};
+
+/* A malicious/buggy read callback reporting >255 bytes must not enlarge the
+ * ATT response past the 256-byte response buffer. */
+static void test_gatt_oversize_read_response(void) {
+    test_gatt_setup();
+    gatt_mini_register_service(&oversize_svc);
+    uint8_t req[] = {0x0A, 0x02, 0x00};
+    gatt_mini_process_acl(0x0042, req, sizeof(req));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x0B);
+    ASSERT_EQ(pkt->len, 4U + 256U);
+    ASSERT_EQ(pkt->data[5], 0x5A);
+}
+
+static const gatt_attr_def_t many_uuid_attrs[12] = {
+    {0x2800, test_uuid128_svc, 0x0000, 0, 0, NULL, NULL},
+    {0x2803, test_uuid128_svc, 0x0000, 0, 0, NULL, NULL},
+    {0x2B88, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B89, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B8A, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B8B, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B8C, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B8D, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B8E, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B8F, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B90, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+    {0x2B91, test_uuid128_svc, 0, 0, 0, NULL, NULL},
+};
+static gatt_service_t many_uuid_svcs[4] = {
+    {.service_handle = 0x0001, .num_attrs = 12, .attrs = many_uuid_attrs},
+    {.service_handle = 0x000D, .num_attrs = 12, .attrs = many_uuid_attrs},
+    {.service_handle = 0x0019, .num_attrs = 12, .attrs = many_uuid_attrs},
+    {.service_handle = 0x0025, .num_attrs = 12, .attrs = many_uuid_attrs},
+};
+
+/* 48 UUID128 entries would need 864 bytes: the 512-byte FIND_INFO response
+ * must stop cleanly on an element boundary. */
+static void test_gatt_find_info_bounded(void) {
+    test_gatt_setup();
+    for (size_t i = 0U; i < sizeof(many_uuid_svcs) / sizeof(many_uuid_svcs[0]); i++)
+        gatt_mini_register_service(&many_uuid_svcs[i]);
+    uint8_t req[] = {0x04, 0x01, 0x00, 0xFF, 0xFF};
+    gatt_mini_process_acl(0x0042, req, sizeof(req));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x05);
+    ASSERT_EQ(pkt->data[5], 0x02); /* 128-bit format */
+    ASSERT_EQ(pkt->data[6], 0x01); /* first handle */
+    ASSERT(pkt->len <= 4U + 512U);
+    ASSERT_EQ((pkt->len - 6U) % 18U, 0U); /* whole handle+UUID elements only */
+}
+
+/* 16 x 128-bit char declarations are 16 x 18 = 288 bytes of elements: only
+ * 14 fit in the 256-byte ATT buffer (254 bytes after its 2-byte header).
+ * The 15th must be dropped whole, never leaving an orphaned 2-byte handle. */
+static void test_gatt_read_by_type_bounded(void) {
+    test_gatt_setup();
+    gatt_attr_def_t decl_attrs[16];
+    for (size_t i = 0U; i < sizeof(decl_attrs) / sizeof(decl_attrs[0]); i++)
+        decl_attrs[i] =
+            (gatt_attr_def_t){GATT_UUID_CHAR_DECL, test_uuid128_svc, 0x0000, 0, 0, NULL, NULL};
+    gatt_service_t svc = {.service_handle = 0x0001, .num_attrs = 16, .attrs = decl_attrs};
+    gatt_mini_register_service(&svc);
+    uint8_t req[21] = {0x08, 0x01, 0x00, 0xFF, 0xFF};
+    memcpy(req + 5, test_uuid128_svc, 16);
+    gatt_mini_process_acl(0x0042, req, sizeof(req));
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x09);
+    ASSERT_EQ(pkt->data[5], 18U); /* handle + 128-bit UUID */
+    ASSERT_EQ(pkt->len, 4U + 254U);
+    ASSERT_EQ((pkt->len - 6U) % pkt->data[5], 0U); /* whole elements only */
+}
+
+static const gatt_attr_def_t prep_attrs[] = {
+    {0x2800, NULL, 0x0000, 0, 0, NULL, NULL},
+    {0x1002, NULL, 0x0000, GATT_PERM_WRITE, 20, NULL, NULL},
+};
+static gatt_service_t prep_svc = {.service_handle = 0x0001, .num_attrs = 2, .attrs = prep_attrs};
+
+/* Prepare-write echo is bounded by MAX_PREP_LEN+5 (no VLA); an oversize
+ * fragment is rejected with ATT Invalid Offset. */
+static void test_gatt_prep_write_bounded(void) {
+    uint8_t req[5U + 248U];
+
+    test_gatt_setup();
+    gatt_mini_register_service(&prep_svc);
+    memset(req, 0xA5, sizeof(req));
+    req[0] = 0x16;
+    req[1] = 0x02;
+    req[2] = 0x00;
+    req[3] = 0x00;
+    req[4] = 0x00;
+    gatt_mini_process_acl(0x0042, req, 5U + 247U);
+    const mock_pkt_t *pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x17);
+    ASSERT_EQ(pkt->len, 4U + 5U + 247U);
+    ASSERT_EQ(pkt->data[9], 0xA5);
+
+    test_gatt_setup();
+    gatt_mini_register_service(&prep_svc);
+    gatt_mini_process_acl(0x0042, req, sizeof(req));
+    pkt = mock_radio_last_acl();
+    ASSERT_EQ(pkt->data[4], 0x01); /* ATT Error Response */
+    ASSERT_EQ(pkt->data[8], 0x07); /* Invalid Offset */
+}
+
 /* ---- Indications ---- */
 
 static void test_gatt_indicate(void) {
@@ -1552,8 +1707,8 @@ static void test_encryption_state_events(void) {
     /* First (and only) mini_ble_init: installs hci_evt_handler + services. */
     ASSERT_EQ(mini_ble_init("AP510DL-BLE", test_app_cb), MINI_BLE_OK);
 
-    /* HCI Encryption Change: status(1) + handle(2) + enabled(1). */
-    uint8_t enc_on[] = {0x08, 0x00, 0x42, 0x00, 0x01};
+    /* HCI Encryption Change is [code][plen][status][handle u16][enabled]. */
+    uint8_t enc_on[] = {0x08, 0x04, 0x00, 0x42, 0x00, 0x01};
     mock_radio_inject_evt(enc_on, sizeof(enc_on));
     mock_radio_poll();
 
@@ -1562,6 +1717,32 @@ static void test_encryption_state_events(void) {
     ASSERT_EQ(s_app_evt.conn_handle, 0x0042);
     ASSERT_EQ(s_app_evt.status, 0);
     ASSERT_EQ(s_app_evt.value_len, 1); /* link is now encrypted */
+}
+
+/* The [code][plen] normalization is shared by every event arm: a BR/EDR
+ * Connection Request's peer address starts after the plen byte, and the
+ * HCI status of Simple Pairing Complete is the first payload byte. */
+static void test_hci_plen_payload_offsets(void) {
+    mock_radio_reset();
+    s_app_evt_count = 0;
+    memset(&s_app_evt, 0, sizeof(s_app_evt));
+
+    static const uint8_t peer[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    uint8_t conn_req[8] = {0x04, 0x06};
+    memcpy(conn_req + 2, peer, sizeof(peer));
+    mock_radio_inject_evt(conn_req, sizeof(conn_req));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 1);
+    ASSERT_EQ((int)s_app_evt.type, (int)MINI_BLE_EVT_BR_EDR_ACCEPT_REQ);
+    ASSERT_MEM(s_app_evt.bd_addr, peer, 6);
+
+    uint8_t pairing[] = {0x36, 0x07, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    mock_radio_inject_evt(pairing, sizeof(pairing));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 2);
+    ASSERT_EQ((int)s_app_evt.type, (int)MINI_BLE_EVT_BR_EDR_PAIRING_COMPLETE);
+    ASSERT_EQ(s_app_evt.status, 5);
+    ASSERT_MEM(s_app_evt.bd_addr, pairing + 3, 6);
 }
 
 /* A freshly established link must trigger the connection-parameter parity
@@ -2228,6 +2409,11 @@ int main(void) {
     TEST("gatt_write_cccd", test_gatt_write_cccd);
     TEST("gatt_activity_events", test_gatt_activity_events);
     TEST("gatt_long_write", test_gatt_long_write);
+    TEST("gatt_global_handle_indexing", test_gatt_global_handle_indexing);
+    TEST("gatt_oversize_read_response", test_gatt_oversize_read_response);
+    TEST("gatt_find_info_bounded", test_gatt_find_info_bounded);
+    TEST("gatt_read_by_type_bounded", test_gatt_read_by_type_bounded);
+    TEST("gatt_prep_write_bounded", test_gatt_prep_write_bounded);
     TEST("gatt_notify", test_gatt_notify);
     TEST("gatt_indicate", test_gatt_indicate);
 
@@ -2272,6 +2458,7 @@ int main(void) {
      * would strand the P1 connection event before it reaches miniBLE. */
     printf("\n--- P2 Security + Connection Parity ---\n");
     TEST("encryption_state_events", test_encryption_state_events);
+    TEST("hci_plen_payload_offsets", test_hci_plen_payload_offsets);
     TEST("conn_params_on_connect", test_conn_params_on_connect);
     TEST("command_status_parity", test_command_status_parity);
 

@@ -29,6 +29,7 @@
 
 #include "am_devices_510L_radio.h"
 #include "ble_host.h"
+#include "ble_mini_bond_events.h"
 #include "ble_mini_kdp.h"
 #include "ble_recovery.h"
 #include "bond_store.h"
@@ -278,27 +279,14 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * reboot without re-pairing. Failed pairings (status != 0) are not
          * captured — the store's handle_evt also declines them. */
         if (evt->status == 0U) {
-            ap510_bond_evt_t bond_evt;
-            memset(&bond_evt, 0, sizeof(bond_evt));
-            bond_evt.type = AP510_BOND_EVT_PAIRING_COMPLETE;
-            bond_evt.conn_handle = evt->conn_handle;
-            bond_evt.status = evt->status;
-            memcpy(bond_evt.peer_addr, evt->peer_addr, sizeof(bond_evt.peer_addr));
-            bond_evt.peer_addr_type = evt->peer_addr_type;
-
-            /* smp_mini_get_keys() reports the keys bonded for this connection
-             * with SMP_KEY_DIST_* bits; translate them to the store's
-             * host-neutral AP510_BOND_KEY_* encoding (numerically identical
-             * today — translate anyway so a drift in either header cannot
-             * silently corrupt the journal key mask). */
-            uint8_t smp_key_mask = 0U;
-            (void)smp_mini_get_keys(evt->conn_handle, bond_evt.keys.ltk, bond_evt.keys.irk,
-                                    &smp_key_mask);
-            if ((smp_key_mask & SMP_KEY_DIST_ENC_KEY) != 0U)
-                bond_evt.keys.key_mask |= AP510_BOND_KEY_PEER_LTK;
-            if ((smp_key_mask & SMP_KEY_DIST_ID_KEY) != 0U)
-                bond_evt.keys.key_mask |= AP510_BOND_KEY_IRK;
-
+            /* smp_mini_get_keys() fills the key material in-place; the
+             * mask-to-mask translation itself is a pure helper
+             * (ble_mini_bond_events.h) covered by its own host test. */
+            uint8_t ltk[16], irk[16], smp_key_mask = 0U;
+            (void)smp_mini_get_keys(evt->conn_handle, ltk, irk, &smp_key_mask);
+            ap510_bond_evt_t bond_evt = ble_mini_pairing_bond_evt(evt, smp_key_mask);
+            memcpy(bond_evt.keys.ltk, ltk, sizeof(ltk));
+            memcpy(bond_evt.keys.irk, irk, sizeof(irk));
             ap510_bond_store_handle_evt(&bond_evt);
         }
         break;
@@ -310,13 +298,7 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
          * value_len (miniBLE.h: "attr_handle + value_len = new CCCD
          * value"). */
         {
-            ap510_bond_evt_t bond_evt;
-            memset(&bond_evt, 0, sizeof(bond_evt));
-            bond_evt.type = AP510_BOND_EVT_CCC_CHANGED;
-            bond_evt.conn_handle = evt->conn_handle;
-            bond_evt.ccc_value = evt->value_len;
-            memcpy(bond_evt.peer_addr, evt->peer_addr, sizeof(bond_evt.peer_addr));
-            bond_evt.peer_addr_type = evt->peer_addr_type;
+            const ap510_bond_evt_t bond_evt = ble_mini_ccc_bond_evt(evt);
             ap510_bond_store_handle_evt(&bond_evt);
         }
         /* A CCC enable is the other "link became usable" signal (the first is

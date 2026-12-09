@@ -7,6 +7,8 @@
  * Integer-only arithmetic, no malloc, deterministic.
  */
 #include "kdp_jpeg_decode.h"
+#include "kin_canvas.h"
+
 #include <string.h>
 #ifdef JPEG_DEBUG
 #include <stdio.h>
@@ -385,6 +387,8 @@ static int huff_sym(const huff_t *h, bits_t *b) {
 /* ---- Parse DQT ---- */
 static bool parse_dqt(bits_t *b, quant_t qt[4]) {
     uint16_t len = br_u16be(b);
+    if (b->err || len < 2)
+        return false;
     size_t end = b->pos + (len - 2);
     while (b->pos < end && !b->err) {
         uint8_t pid = br_byte(b);
@@ -402,6 +406,8 @@ static bool parse_dqt(bits_t *b, quant_t qt[4]) {
 /* ---- Parse DHT ---- */
 static bool parse_dht(bits_t *b, huff_t dc[4], huff_t ac[4]) {
     uint16_t len = br_u16be(b);
+    if (b->err || len < 2)
+        return false;
     size_t end = b->pos + (len - 2);
     while (b->pos < end && !b->err) {
         uint8_t info = br_byte(b);
@@ -448,7 +454,14 @@ static bool parse_sof0(bits_t *b, uint16_t *w, uint16_t *h, uint8_t *nc, comp_t 
         uint8_t samp = br_byte(b);
         comps[i].hsamp = (samp >> 4) & 0x0F;
         comps[i].vsamp = samp & 0x0F;
+        /* Sampling factors are counts of blocks per MCU, not arbitrary
+         * nibbles; 0 would produce a zero-sized MCU and >4 exceeds the
+         * four Y-block slots used by the decoder. */
+        if (comps[i].hsamp < 1 || comps[i].hsamp > 4 || comps[i].vsamp < 1 || comps[i].vsamp > 4)
+            return false;
         comps[i].qt_id = br_byte(b);
+        if (comps[i].qt_id >= 4)
+            return false;
         comps[i].dc_pred = 0;
     }
     return !b->err;
@@ -465,6 +478,10 @@ static bool parse_sos(bits_t *b, comp_t comps[3], uint8_t nc) {
     for (i = 0; i < cnt; i++) {
         uint8_t cid = br_byte(b);
         uint8_t sel = br_byte(b);
+        /* Selectors index dc[4]/ac[4] later in the block decoder. A legal
+         * JPEG selector is 0..3; 4..15 would read past those arrays. */
+        if (((sel >> 4) & 0x0F) >= 4 || (sel & 0x0F) >= 4)
+            return false;
         uint8_t j;
         for (j = 0; j < 3; j++) {
             if (comps[j].id == cid) {
@@ -578,9 +595,9 @@ bool kdp_jpeg_decode(const uint8_t *jpeg_data, size_t jpeg_size, uint16_t *out, 
     if (!jpeg_data || jpeg_size < 4 || !out)
         return false;
     if (tw == 0)
-        tw = 240;
+        tw = KIN_CANVAS_WIDTH;
     if (th == 0)
-        th = 240;
+        th = KIN_CANVAS_HEIGHT;
     if (stride == 0)
         stride = tw;
     if (jpeg_data[0] != 0xFF || jpeg_data[1] != 0xD8)

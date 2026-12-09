@@ -1270,9 +1270,12 @@ class CdcProtocolTests(unittest.TestCase):
     def test_firmware_dispatch_consumes_the_single_source(self):
         text = (ROOT / "src" / "cdc_protocol.c").read_text(encoding="utf-8")
         self.assertIn("send_str(CDC_REPLY_INFO)", text)
-        self.assertIn("strcmp(line, CDC_CMD_PING)", text)
+        # The dispatcher is now a {name, prefix, handler} table: the same
+        # single-source tooth applies to its rows (0 prefix length = strcmp,
+        # nonzero = strncmp inside process()).
+        self.assertIn("{CDC_CMD_PING, 0U, dispatch_ping}", text)
         self.assertIn(
-            "strncmp(line, CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN)",
+            "{CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN,",
             text,
         )
         # The KINCAT catalog commands are retired, and the tooth is that the

@@ -420,9 +420,14 @@ static void mini_ble_on_encryption_change(uint16_t conn, uint8_t status, uint8_t
 }
 
 static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
-    if (len < 1)
+    if (len < 2)
         return;
-    uint8_t code = evt[0];
+    /* Every HCI event on this controller is [code][plen][payload...].
+     * Normalize once here so no switch arm can confuse the plen byte with
+     * the first payload field. */
+    const uint8_t code = evt[0];
+    const uint8_t *payload = evt + 2;
+    const uint16_t plen = (uint16_t)(len - 2U);
     mini_ble_evt_t app_evt;
     memset(&app_evt, 0, sizeof(app_evt));
 
@@ -434,23 +439,24 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
          * 0x34) and NEVER matched — connections were never registered
          * (observed: controller opens a link, emits Data Length Change / Adv
          * Set Terminated, but the host sees nothing and the link dies). */
-        if (len < 3)
+        if (plen < 1)
             break;
-        uint8_t sub = evt[2];
+        uint8_t sub = payload[0];
         switch (sub) {
         case HCI_LE_SUBEVT_CONN_COMPLETE:
         case HCI_LE_SUBEVT_ENHANCED_CONN: {
-            if (len < 21)
+            if (plen < 19)
                 break;
-            uint16_t ch = evt[4] | (evt[5] << 8);
-            /* Peer identity: addr_type at evt[6], peer address at
-             * evt[7..12] (identical offsets for legacy and enhanced forms). */
-            conn_add(ch, evt[6], evt + 7);
+            uint16_t ch = payload[2] | (payload[3] << 8);
+            /* Peer identity: addr_type at payload[4], peer address at
+             * payload[5..10] (identical offsets for legacy and enhanced
+             * forms). */
+            conn_add(ch, payload[4], payload + 5);
             g_mini_ble_health.conn_opens++;
             app_evt.type = MINI_BLE_EVT_CONNECTED;
             app_evt.conn_handle = ch;
-            app_evt.peer_addr_type = evt[6];
-            memcpy(app_evt.peer_addr, evt + 7, sizeof(app_evt.peer_addr));
+            app_evt.peer_addr_type = payload[4];
+            memcpy(app_evt.peer_addr, payload + 5, sizeof(app_evt.peer_addr));
             if (s_app_cb)
                 s_app_cb(&app_evt);
             /* Connection-parameter parity (P2): request the preferred
@@ -468,15 +474,15 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
          * was never registered (opens=0) and the link died under the peer's
          * supervision timeout. */
         case 0x29: {
-            if (len < 21)
+            if (plen < 19)
                 break;
-            uint16_t ch = evt[4] | (evt[5] << 8);
-            conn_add(ch, evt[7], evt + 8);
+            uint16_t ch = payload[2] | (payload[3] << 8);
+            conn_add(ch, payload[5], payload + 6);
             g_mini_ble_health.conn_opens++;
             app_evt.type = MINI_BLE_EVT_CONNECTED;
             app_evt.conn_handle = ch;
-            app_evt.peer_addr_type = evt[7];
-            memcpy(app_evt.peer_addr, evt + 8, sizeof(app_evt.peer_addr));
+            app_evt.peer_addr_type = payload[5];
+            memcpy(app_evt.peer_addr, payload + 6, sizeof(app_evt.peer_addr));
             if (s_app_cb)
                 s_app_cb(&app_evt);
             conn_mini_on_connected(ch);
@@ -487,9 +493,9 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         case 0x05: /* LE Data Length Change — informative only. */
             break;
         case HCI_LE_SUBEVT_LTK_REQUEST: {
-            if (len < 15)
+            if (plen < 13)
                 break;
-            uint16_t ch = evt[3] | (evt[4] << 8);
+            uint16_t ch = payload[1] | (payload[2] << 8);
             uint8_t ltk[16];
             memset(ltk, 0, sizeof(ltk));
             smp_mini_get_ltk(ch, ltk);
@@ -511,8 +517,8 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         }
         default:
             /* Forward unhandled subevents to the SMP and ISO hooks */
-            smp_mini_handle_le_meta(sub, evt + 2, len - 2);
-            mini_iso_handle_le_meta(sub, evt + 2, len - 2);
+            smp_mini_handle_le_meta(sub, payload, plen);
+            mini_iso_handle_le_meta(sub, payload, plen);
             break;
         }
         break;
@@ -524,9 +530,9 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
          * offsets (status | handle_lo<<8), so conn_remove always missed and
          * the slot stayed in_use forever — the phantom-connection state the
          * recovery loop self-heals around (MINIBLE_CONNECT_AUDIT F2). */
-        if (len < 6)
+        if (plen < 4)
             break;
-        uint16_t ch = evt[3] | (evt[4] << 8);
+        uint16_t ch = payload[1] | (payload[2] << 8);
         conn_remove(ch);
         g_mini_ble_health.conn_drops++;
         /* A torn-down link is no longer encrypted: reopen the ENC gates. */
@@ -539,13 +545,13 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
     }
     /* ---- BR/EDR events ---- */
     case 0x03: { /* Connection Complete */
-        if (len < 12)
+        if (plen < 10)
             break;
-        uint8_t status = evt[1];
-        uint16_t ch = evt[3] | (evt[4] << 8);
+        uint8_t status = payload[0];
+        uint16_t ch = payload[2] | (payload[3] << 8);
         if (status == 0) {
             conn_add(ch, 0, NULL);
-            memcpy(app_evt.bd_addr, evt + 5, 6);
+            memcpy(app_evt.bd_addr, payload + 4, 6);
             app_evt.type = MINI_BLE_EVT_BR_EDR_CONNECTED;
             app_evt.conn_handle = ch;
             app_evt.status = status;
@@ -555,30 +561,30 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         break;
     }
     case 0x04: { /* Connection Request */
-        if (len < 11)
+        if (plen < 6)
             break;
-        memcpy(app_evt.bd_addr, evt + 1, 6);
+        memcpy(app_evt.bd_addr, payload, 6);
         /* Auto-accept: role=0x00 (become slave), allow all packet types */
-        hci_accept_connection_request(evt + 1, 0x00);
+        hci_accept_connection_request(payload, 0x00);
         app_evt.type = MINI_BLE_EVT_BR_EDR_ACCEPT_REQ;
         if (s_app_cb)
             s_app_cb(&app_evt);
         break;
     }
     case 0x08: { /* Encryption Change: status(1) + handle(2) + enabled(1) */
-        if (len < 5)
+        if (plen < 4)
             break;
-        uint16_t ch = evt[2] | (evt[3] << 8);
-        mini_ble_on_encryption_change(ch, evt[1], evt[4]);
+        uint16_t ch = payload[1] | (payload[2] << 8);
+        mini_ble_on_encryption_change(ch, payload[0], payload[3]);
         break;
     }
     case 0x17: { /* Link Key Request */
-        if (len < 7)
+        if (plen < 6)
             break;
         /* Reply with negative reply (no stored key) — triggers SSP */
-        hci_link_key_request_neg_reply(evt + 1);
+        hci_link_key_request_neg_reply(payload);
         app_evt.type = MINI_BLE_EVT_BR_EDR_LINK_KEY_REQ;
-        memcpy(app_evt.bd_addr, evt + 1, 6);
+        memcpy(app_evt.bd_addr, payload, 6);
         if (s_app_cb)
             s_app_cb(&app_evt);
         break;
@@ -588,35 +594,35 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         break;
     }
     case 0x22: { /* Inquiry Result with RSSI */
-        if (len < 15)
+        if (plen < 13)
             break;
         /* num_responses, bd_addr(6), page_scan_rep, page_scan_period, page_scan_mode,
          * cod(3), clock_offset(2), rssi */
         app_evt.type = MINI_BLE_EVT_BR_EDR_INQUIRY_RESULT;
-        memcpy(app_evt.bd_addr, evt + 2, 6);
-        app_evt.value_len = evt[1]; /* num_responses */
+        memcpy(app_evt.bd_addr, payload + 1, 6);
+        app_evt.value_len = payload[0]; /* num_responses */
         if (s_app_cb)
             s_app_cb(&app_evt);
         break;
     }
     case 0x31: { /* IO Capability Request */
-        if (len < 7)
+        if (plen < 6)
             break;
         /* Reply with NoInput/NoOutput (Just Works) */
-        hci_io_capability_request_reply(evt + 1, 0x03, 0x00, 0x00);
+        hci_io_capability_request_reply(payload, 0x03, 0x00, 0x00);
         app_evt.type = MINI_BLE_EVT_BR_EDR_IO_CAP_REQ;
-        memcpy(app_evt.bd_addr, evt + 1, 6);
+        memcpy(app_evt.bd_addr, payload, 6);
         if (s_app_cb)
             s_app_cb(&app_evt);
         break;
     }
     case 0x33: { /* User Confirmation Request */
-        if (len < 10)
+        if (plen < 6)
             break;
         /* Auto-confirm (Just Works) */
-        hci_user_confirmation_request_reply(evt + 1);
+        hci_user_confirmation_request_reply(payload);
         app_evt.type = MINI_BLE_EVT_BR_EDR_USER_CONFIRM;
-        memcpy(app_evt.bd_addr, evt + 1, 6);
+        memcpy(app_evt.bd_addr, payload, 6);
         if (s_app_cb)
             s_app_cb(&app_evt);
         break;
@@ -624,9 +630,9 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
     case 0x36: { /* Simple Pairing Complete */
         /* Pairing finished */
         app_evt.type = MINI_BLE_EVT_BR_EDR_PAIRING_COMPLETE;
-        if (len >= 8) {
-            app_evt.status = evt[1];
-            memcpy(app_evt.bd_addr, evt + 2, 6);
+        if (plen >= 7) {
+            app_evt.status = payload[0];
+            memcpy(app_evt.bd_addr, payload + 1, 6);
         }
         if (s_app_cb)
             s_app_cb(&app_evt);

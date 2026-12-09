@@ -41,6 +41,10 @@ void app_runtime_stop_mixtape(void);
 
 static char s_line[MAX_LINE];
 static size_t s_line_pos;
+/* Sticky: once a line exceeds the buffer, discard every byte up to its
+ * terminator. Without this the truncated head can match a real command
+ * prefix (e.g. PLAY) and silently execute it. */
+static bool s_line_overflow;
 
 /* ---- helpers ------------------------------------------------------------ */
 
@@ -628,75 +632,118 @@ static int handle_mixtape_stop(void) {
 
 /* ---- dispatch ----------------------------------------------------------- */
 
-static void process(const char *line) {
-    if (strcmp(line, CDC_CMD_PING) == 0) {
-        handle_ping();
-    } else if (strcmp(line, CDC_CMD_INFO) == 0) {
-        handle_info();
-    } else if (strcmp(line, CDC_CMD_STORAGE) == 0) {
-        handle_storage();
-    } else if (strcmp(line, CDC_CMD_STATUS) == 0) {
-        handle_status();
-    } else if (strcmp(line, CDC_CMD_PAUSE) == 0) {
-        handle_pause();
-    } else if (strcmp(line, CDC_CMD_STOP) == 0) {
-        handle_stop();
-    } else if (strcmp(line, CDC_CMD_NEXT) == 0) {
-        handle_next();
-    } else if (strcmp(line, CDC_CMD_PREV) == 0) {
-        handle_prev();
-    } else if (strncmp(line, CDC_CMD_PLAY, CDC_CMD_PLAY_LEN) == 0) {
-        handle_play(line);
-    } else if (strncmp(line, CDC_CMD_SEEK, CDC_CMD_SEEK_LEN) == 0) {
-        handle_seek(line);
-    } else if (strncmp(line, CDC_CMD_VOLUME, CDC_CMD_VOLUME_LEN) == 0) {
-        handle_volume(line);
-    } else if (strcmp(line, CDC_CMD_MIXTAPE_LIST) == 0) {
-        handle_mixtape_list();
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_GET, CDC_CMD_MIXTAPE_GET_LEN) == 0) {
-        handle_mixtape_get(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_CREATE, CDC_CMD_MIXTAPE_CREATE_LEN) == 0) {
-        handle_mixtape_create(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_DELETE, CDC_CMD_MIXTAPE_DELETE_LEN) == 0) {
-        handle_mixtape_delete(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_RENAME, CDC_CMD_MIXTAPE_RENAME_LEN) == 0) {
-        handle_mixtape_rename(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_NOTE, CDC_CMD_MIXTAPE_NOTE_LEN) == 0) {
-        handle_mixtape_note(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN) == 0) {
-        handle_mixtape_entry_add(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_REMOVE, CDC_CMD_MIXTAPE_ENTRY_REMOVE_LEN) == 0) {
-        handle_mixtape_entry_remove(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_MOVE, CDC_CMD_MIXTAPE_ENTRY_MOVE_LEN) == 0) {
-        handle_mixtape_entry_move(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_ENTRY_TRIM, CDC_CMD_MIXTAPE_ENTRY_TRIM_LEN) == 0) {
-        handle_mixtape_entry_trim(line);
-    } else if (strncmp(line, CDC_CMD_MIXTAPE_PLAY, CDC_CMD_MIXTAPE_PLAY_LEN) == 0) {
-        handle_mixtape_play(line);
-    } else if (strcmp(line, CDC_CMD_MIXTAPE_STOP) == 0) {
-        handle_mixtape_stop();
-    } else if (line[0] && line[0] != '#') {
-        send_err("unknown command");
+/* Every handler gets the whole line; the wrappers below only discard it for
+ * the fixed commands. This keeps the table one {name, prefix, handler} entry
+ * per command instead of a 22-way if/else chain. */
+typedef void (*cdc_handler_t)(const char *line);
+
+#define CDC_NOARG_WRAPPER(name, fn)                                                                \
+    static void name(const char *line) {                                                           \
+        (void)line;                                                                                \
+        fn();                                                                                      \
     }
+#define CDC_LINE_WRAPPER(name, fn)                                                                 \
+    static void name(const char *line) {                                                           \
+        (void)fn(line);                                                                            \
+    }
+
+CDC_NOARG_WRAPPER(dispatch_ping, handle_ping)
+CDC_NOARG_WRAPPER(dispatch_info, handle_info)
+CDC_NOARG_WRAPPER(dispatch_storage, handle_storage)
+CDC_NOARG_WRAPPER(dispatch_status, handle_status)
+CDC_NOARG_WRAPPER(dispatch_pause, handle_pause)
+CDC_NOARG_WRAPPER(dispatch_stop, handle_stop)
+CDC_NOARG_WRAPPER(dispatch_next, handle_next)
+CDC_NOARG_WRAPPER(dispatch_prev, handle_prev)
+CDC_NOARG_WRAPPER(dispatch_mixtape_list, handle_mixtape_list)
+CDC_NOARG_WRAPPER(dispatch_mixtape_stop, handle_mixtape_stop)
+CDC_LINE_WRAPPER(dispatch_play, handle_play)
+CDC_LINE_WRAPPER(dispatch_seek, handle_seek)
+CDC_LINE_WRAPPER(dispatch_volume, handle_volume)
+CDC_LINE_WRAPPER(dispatch_mixtape_get, handle_mixtape_get)
+CDC_LINE_WRAPPER(dispatch_mixtape_create, handle_mixtape_create)
+CDC_LINE_WRAPPER(dispatch_mixtape_delete, handle_mixtape_delete)
+CDC_LINE_WRAPPER(dispatch_mixtape_rename, handle_mixtape_rename)
+CDC_LINE_WRAPPER(dispatch_mixtape_note, handle_mixtape_note)
+CDC_LINE_WRAPPER(dispatch_mixtape_entry_add, handle_mixtape_entry_add)
+CDC_LINE_WRAPPER(dispatch_mixtape_entry_remove, handle_mixtape_entry_remove)
+CDC_LINE_WRAPPER(dispatch_mixtape_entry_move, handle_mixtape_entry_move)
+CDC_LINE_WRAPPER(dispatch_mixtape_entry_trim, handle_mixtape_entry_trim)
+CDC_LINE_WRAPPER(dispatch_mixtape_play, handle_mixtape_play)
+
+typedef struct {
+    const char *name;
+    /* 0 = exact match; nonzero = match this many leading bytes. */
+    size_t prefix_len;
+    cdc_handler_t handler;
+} cdc_command_t;
+
+static const cdc_command_t kCommands[] = {
+    {CDC_CMD_PING, 0U, dispatch_ping},
+    {CDC_CMD_INFO, 0U, dispatch_info},
+    {CDC_CMD_STORAGE, 0U, dispatch_storage},
+    {CDC_CMD_STATUS, 0U, dispatch_status},
+    {CDC_CMD_PAUSE, 0U, dispatch_pause},
+    {CDC_CMD_STOP, 0U, dispatch_stop},
+    {CDC_CMD_NEXT, 0U, dispatch_next},
+    {CDC_CMD_PREV, 0U, dispatch_prev},
+    {CDC_CMD_PLAY, CDC_CMD_PLAY_LEN, dispatch_play},
+    {CDC_CMD_SEEK, CDC_CMD_SEEK_LEN, dispatch_seek},
+    {CDC_CMD_VOLUME, CDC_CMD_VOLUME_LEN, dispatch_volume},
+    {CDC_CMD_MIXTAPE_LIST, 0U, dispatch_mixtape_list},
+    {CDC_CMD_MIXTAPE_GET, CDC_CMD_MIXTAPE_GET_LEN, dispatch_mixtape_get},
+    {CDC_CMD_MIXTAPE_CREATE, CDC_CMD_MIXTAPE_CREATE_LEN, dispatch_mixtape_create},
+    {CDC_CMD_MIXTAPE_DELETE, CDC_CMD_MIXTAPE_DELETE_LEN, dispatch_mixtape_delete},
+    {CDC_CMD_MIXTAPE_RENAME, CDC_CMD_MIXTAPE_RENAME_LEN, dispatch_mixtape_rename},
+    {CDC_CMD_MIXTAPE_NOTE, CDC_CMD_MIXTAPE_NOTE_LEN, dispatch_mixtape_note},
+    {CDC_CMD_MIXTAPE_ENTRY_ADD, CDC_CMD_MIXTAPE_ENTRY_ADD_LEN, dispatch_mixtape_entry_add},
+    {CDC_CMD_MIXTAPE_ENTRY_REMOVE, CDC_CMD_MIXTAPE_ENTRY_REMOVE_LEN, dispatch_mixtape_entry_remove},
+    {CDC_CMD_MIXTAPE_ENTRY_MOVE, CDC_CMD_MIXTAPE_ENTRY_MOVE_LEN, dispatch_mixtape_entry_move},
+    {CDC_CMD_MIXTAPE_ENTRY_TRIM, CDC_CMD_MIXTAPE_ENTRY_TRIM_LEN, dispatch_mixtape_entry_trim},
+    {CDC_CMD_MIXTAPE_PLAY, CDC_CMD_MIXTAPE_PLAY_LEN, dispatch_mixtape_play},
+    {CDC_CMD_MIXTAPE_STOP, 0U, dispatch_mixtape_stop},
+};
+
+static void process(const char *line) {
+    for (size_t i = 0U; i < sizeof(kCommands) / sizeof(kCommands[0]); i++) {
+        const cdc_command_t *cmd = &kCommands[i];
+        const bool matched = cmd->prefix_len != 0U ? strncmp(line, cmd->name, cmd->prefix_len) == 0
+                                                   : strcmp(line, cmd->name) == 0;
+        if (matched) {
+            cmd->handler(line);
+            return;
+        }
+    }
+    if (line[0] && line[0] != '#')
+        send_err("unknown command");
 }
 
 static void rx(const uint8_t *data, size_t len) {
     for (size_t i = 0; i < len; i++) {
-        char c = (char)data[i];
+        const char c = (char)data[i];
         if (c == '\n' || c == '\r') {
-            if (s_line_pos) {
+            if (s_line_overflow) {
+                send_err("line too long");
+            } else if (s_line_pos) {
                 s_line[s_line_pos] = '\0';
                 process(s_line);
-                s_line_pos = 0;
             }
+            s_line_overflow = false;
+            s_line_pos = 0;
+        } else if (s_line_overflow) {
+            /* Sticky discard: no truncated prefix may be dispatched. */
+            continue;
         } else if (s_line_pos + 1 < MAX_LINE) {
             s_line[s_line_pos++] = c;
+        } else {
+            s_line_overflow = true;
         }
     }
 }
 
 void cdc_protocol_init(void) {
     s_line_pos = 0;
+    s_line_overflow = false;
     usb_cdc_set_rx_callback(rx);
 }
 

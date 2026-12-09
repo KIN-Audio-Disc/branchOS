@@ -351,6 +351,36 @@ static void mark_arena_in_flight(unsigned int arena) {
     g_stream.in_flight_sync_flags = 0U;
 }
 
+/* Drain watchdog, called once per completed frame while the lock is held.
+ * chunks_emitted is monotonic and only advances when something actually
+ * takes a chunk, so it answers the one question the drop-stale rules cannot
+ * ask for themselves: is anybody reading this stream at all? Kept out of
+ * end_frame so the decision and its race-relevant state updates are one
+ * named, testable block. */
+static void update_drain_state(void) {
+    if (kdp_transport_busy(&g_stream.transport)) {
+        if (g_stream.transport.chunks_emitted != g_stream.drain_last_chunks) {
+            g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
+            g_stream.drain_idle_frames = 0U;
+            if (g_stream.drain_stalled) {
+                /* Someone started draining. They joined mid-stream and
+                 * have no absolute state, so owe them a checkpoint. */
+                g_stream.drain_stalled = false;
+                g_stream.checkpoint_pending = true;
+            }
+        } else if (g_stream.drain_idle_frames < UINT32_MAX) {
+            g_stream.drain_idle_frames++;
+        }
+    } else {
+        g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
+        g_stream.drain_idle_frames = 0U;
+        g_stream.drain_stalled = false;
+    }
+    if (g_stream.drain_idle_frames >= KDP_STREAM_DRAIN_STALL_FRAMES) {
+        g_stream.drain_stalled = true;
+    }
+}
+
 bool kdp_stream_end_frame(void) {
     bool submitted = false;
 
@@ -393,33 +423,7 @@ bool kdp_stream_end_frame(void) {
             const uint8_t superseded_sync_flags = g_stream.in_flight_sync_flags;
             uint8_t sync_flags = 0U;
 
-            /*
-             * Drain watchdog. chunks_emitted is monotonic and only advances
-             * when something actually takes a chunk, so it answers the one
-             * question the drop-stale rules cannot ask for themselves: is
-             * anybody reading this stream at all?
-             */
-            if (kdp_transport_busy(&g_stream.transport)) {
-                if (g_stream.transport.chunks_emitted != g_stream.drain_last_chunks) {
-                    g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
-                    g_stream.drain_idle_frames = 0U;
-                    if (g_stream.drain_stalled) {
-                        /* Someone started draining. They joined mid-stream and
-                         * have no absolute state, so owe them a checkpoint. */
-                        g_stream.drain_stalled = false;
-                        g_stream.checkpoint_pending = true;
-                    }
-                } else if (g_stream.drain_idle_frames < UINT32_MAX) {
-                    g_stream.drain_idle_frames++;
-                }
-            } else {
-                g_stream.drain_last_chunks = g_stream.transport.chunks_emitted;
-                g_stream.drain_idle_frames = 0U;
-                g_stream.drain_stalled = false;
-            }
-            if (g_stream.drain_idle_frames >= KDP_STREAM_DRAIN_STALL_FRAMES) {
-                g_stream.drain_stalled = true;
-            }
+            update_drain_state();
 
             /*
              * A periodic checkpoint into a stream nobody is draining is pure

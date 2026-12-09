@@ -120,12 +120,40 @@ static void test_retired_catalog_commands_are_unknown(void) {
     }
 }
 
+/* A line longer than the 512-byte buffer must be discarded to its newline
+ * and answer ERR, even when its truncated head is a real command prefix
+ * (PLAY). The next complete line must be handled normally. */
+static void test_oversize_line_is_discarded(void) {
+    reset_all();
+    char over[600];
+    snprintf(over, sizeof(over), "%s 1 ", CDC_CMD_PLAY);
+    const size_t prefix = strlen(over);
+    memset(over + prefix, 'x', sizeof(over) - prefix - 1U);
+    over[sizeof(over) - 1U] = '\0';
+    test_cdc_feed_line(over);
+    assert(capture_contains("ERR line too long"));
+
+    test_cdc_reset();
+    test_cdc_feed_line(CDC_CMD_PING);
+    assert(capture_equals("OK\n"));
+
+    /* Exactly at the limit is still a normal (comment) line, not an ERR. */
+    reset_all();
+    char at_limit[511];
+    memset(at_limit, 'x', sizeof(at_limit) - 1U);
+    at_limit[0] = '#';
+    at_limit[sizeof(at_limit) - 1U] = '\0';
+    test_cdc_feed_line(at_limit);
+    assert(capture_equals(""));
+}
+
 int main(void) {
     test_info_reply_header_is_frozen();
     test_ping_replies_ok();
     test_storage_and_status_shapes();
     test_unknown_command_is_rejected();
     test_retired_catalog_commands_are_unknown();
+    test_oversize_line_is_discarded();
     printf("=== cdc_protocol PASS ===\n");
     return 0;
 }

@@ -8,9 +8,10 @@
 
 #include "kdp_protocol.h"
 #include "kdp_resource_sender.h"
+#include "kin_canvas.h"
 
-#define DISPLAY_WIDTH 240U
-#define DISPLAY_HEIGHT 240U
+#define DISPLAY_WIDTH KIN_CANVAS_WIDTH
+#define DISPLAY_HEIGHT KIN_CANVAS_HEIGHT
 #define DISPLAY_TARGET_FPS 30U
 #define DISPLAY_BYTES_PER_PIXEL 2U
 

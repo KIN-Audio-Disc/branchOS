@@ -30,15 +30,16 @@
 #include <stdint.h>
 
 #include "gyrfalcon_raster.h"
+#include "kin_canvas.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Canvas geometry the compositor masks against (== DISPLAY_* in
- * display_service.h; kept local so the compositor is a self-contained layer). */
-#define GFX_CANVAS_WIDTH 240
-#define GFX_CANVAS_HEIGHT 240
+/* Canvas geometry the compositor masks against, single-sourced with the
+ * display and the KDP wire from kin_canvas.h. */
+#define GFX_CANVAS_WIDTH KIN_CANVAS_WIDTH
+#define GFX_CANVAS_HEIGHT KIN_CANVAS_HEIGHT
 
 /*
  * Round-mask membership: true when the pixel centre (x, y) lies on or inside
