@@ -23,12 +23,12 @@ loop. Root CMake presets additionally provide:
 
 - `gcc-debug`: `-Og`, frame pointers, and predictable floating-point behavior.
 - `gcc-release`: optimized production-style compilation.
-- The BLE variant (`make build-ble`) is a separate Release tree that enables
-  the reduced 1.07 MiB application partition (reserving MRAM for the CM4
-  controller).
+- `make build-ble` is a compatibility alias for the ONE scheduled ELF; after
+  the RTIC landing there is no second BLE image or separate Release tree.
 
 List presets with `cmake --list-presets`; build them through
-`make build-debug`, `make build-release`, and `make build-ble`.
+`make build-debug` and `make build-release`. Use `make build-ble` only where a
+gate still names the old target — it produces no second image.
 
 ## Quality gate
 
@@ -42,8 +42,9 @@ List presets with `cmake --list-presets`; build them through
 6. Linked memory-budget checks.
 7. Static stack-frame checks.
 
-Additional CI work builds both presets and the BLE variant, produces coverage
-for the host-testable source, and uploads firmware outputs.
+Additional CI work verifies the one-image `build-ble` alias and image symbols,
+produces coverage for the host-testable source, and uploads firmware outputs.
+There is no second BLE ELF to size.
 
 ## Dependency updates
 
@@ -65,9 +66,13 @@ license implications, and generated build behavior.
 
 ## Dev container scope
 
-The container is `linux/amd64` because the pinned Arm GNU archive used there is
-x86-64. It supplies software build/test tooling but does not package proprietary
-SEGGER or Ambiq DFP assets. Flash from a correctly configured host.
+The container is currently `linux/amd64`; its Dockerfile derives the Arm GNU
+release/SHA from `config/tool-versions.json` and the Rust target from
+`rust-toolchain.toml`, so those pins have one authority. The aarch64 pin is
+kept but no CI runner exercises it and no arm64 devcontainer is built — an
+explicit accepted gap recorded in `KIN-AGENTS/docs/DEV_ENV.md`. The container
+supplies software build/test tooling but does not package proprietary SEGGER or
+Ambiq DFP assets. Flash from a correctly configured host.
 
 ## Generated and local state
 
@@ -75,7 +80,7 @@ The following are intentionally excluded from Git:
 
 - `build*/` — compiled objects, firmware, maps, test results, and reports
 - `.venv/` — repository-local Python environment
-- `.toolchains/` — downloaded compiler archives/installations
+- a local toolchains cache directory for downloaded compiler archives
 - local editor, cache, log, coverage, and operating-system files
 
 The vendored sources are committed, so a fresh checkout builds without any
