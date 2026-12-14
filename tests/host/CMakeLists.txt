@@ -1149,11 +1149,11 @@ list(LENGTH _kin_tests _kin_test_count)
 message(STATUS
     "host-test parity: ${_kin_target_count} test executables, ${_kin_test_count} ctest rows "
     "(power_report is the Python row with no target)")
-# CI provisions the full tree, so the two WSF rows and the creative-guest row
-# are present. A missing gitignored module must fail the configure above, not
-# quietly turn this into a 60-row CI run.
-if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 62)
+# CI provisions the full tree, so the two WSF rows, the creative-guest row and
+# the vendored miniBLE/miniUWB rows are present. A missing gitignored module must
+# fail the configure above, not quietly drop a row from this count.
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 64)
     message(FATAL_ERROR
-        "CI host suite expected 62 ctest rows, found ${_kin_test_count}; "
+        "CI host suite expected 64 ctest rows, found ${_kin_test_count}; "
         "a conditional test was dropped")
 endif()
