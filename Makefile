@@ -547,7 +547,9 @@ ci: ci-software
 	@exit 1
 endif
 
-# ci-full: the complete gate including hardware targets. Requires the ARM toolchain.
+# ci-full: an alias of `ci` for callers that used the old name. It runs the
+# SAME software legs and NO hardware: flash, hil-test and ble-hil-test are
+# owner-only (constraints.json#hardware.flash), never a local make gate.
 ci-full: check-versions check-dev-tools check-pins check-generated lock-check lint test test-rust build symbols size stack-usage
 
 # dev: fast iteration target — configure + build only, no gates, no checks.

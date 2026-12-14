@@ -83,7 +83,7 @@ jobs:
           toolchain="/opt/arm-gnu-toolchain-${release}-${triplet}-arm-none-eabi"
           if [ ! -x "$toolchain/bin/arm-none-eabi-gcc" ]; then
             archive="arm-gnu-toolchain-${release}-${triplet}-arm-none-eabi.tar.xz"
-            # Arm's binrel path uses the FULL release string, e.g. 15.2.rel1.
+            # Arm's binrel path uses the FULL release string read above.
             # Stripping .relN looked tidier but returns 404 on a cold runner.
             base="https://developer.arm.com/-/media/Files/downloads/gnu/${release}/binrel"
             curl --fail --location --output "/tmp/$archive" "$base/$archive"
@@ -105,7 +105,10 @@ jobs:
       - name: Install Rust toolchain and Cortex-M55 target
         run: |
           rust_version=$(python3 -c 'import re; print(re.search(r"channel = \"([^\"]+)\"", open("rust-toolchain.toml").read()).group(1))')
-          rustup toolchain install "$rust_version" --profile minimal --target thumbv8m.main-none-eabihf
+          # The cross target is read from the same rust-toolchain.toml, never
+          # retyped here: a target bump is one line in the pin authority.
+          rust_target=$(python3 -c 'import re,sys; m=re.search(r"^targets\s*=\s*\[\s*\"([^\"]+)\"", open("rust-toolchain.toml").read(), re.M); print(m.group(1)) if m else sys.exit("rust-toolchain.toml declares no cross target")')
+          rustup toolchain install "$rust_version" --profile minimal --target "$rust_target"
 
       # THE REGISTRY MODULES ARE GITIGNORED ON PURPOSE, and this is the step that
       # puts them back. modules/.gitignore says it: "Registry modules are
@@ -159,9 +162,10 @@ jobs:
       - name: Validate Release preset
         run: make build-release
 
-      # miniBLE is the shipping host. `make ci` does not size the BLE image,
-      # so this step builds it once here; the legacy Cordio host is removed (P3).
-      - name: Build the BLE variant (miniBLE)
+      # miniBLE is the shipping host inside the ONE image `make ci` links.
+      # `build-ble` is an alias of that debug image: this step re-checks its
+      # one-image symbol/lock assertions, not a second ELF or a BLE-only size.
+      - name: Verify one-image miniBLE/CDC ELF
         run: make build-ble
 
       - name: Generate coverage

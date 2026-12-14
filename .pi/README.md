@@ -93,11 +93,12 @@ First run: pi prompts to trust the project (`.pi/` is project-local). Accept.
   it, the agent CONTINUES in background — the result reports its id. Nothing
   is lost. Poll `get_subagent_result` for the outcome; a later failure
   surfaces as a `<task-failure>` notification.
-- **Testing the orchestrator extension:** `node .pi/npm/tests/test.mjs` runs
-  the behavioral tests for the extension's pure logic (lock enforcement,
-  deliverables verification, transcript paths, prompt building, status
-  classification). The harness syncs a copy of the extension and re-creates
-  the package links it needs; it lives under `.pi/npm/` (gitignored, local-only).
+- **Testing the orchestrator extension:** after `npm install` in `.pi/npm`,
+  run `npm test` there; the installed package's behavioral tests cover lock
+  enforcement, deliverables verification, transcript paths, prompt building
+  and status classification. The harness lives in the gitignored npm cache,
+  so this document names no tracked `node <file>.mjs` interface for a gate
+  to check.
 - **Watching agents:** the widget above the editor shows running agents;
   FleetView (`↓` on an empty prompt) lists them; `Enter` opens a live
   conversation viewer; `x` stops one. `/agents` manages types/settings.
