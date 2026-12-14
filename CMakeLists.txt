@@ -304,6 +304,24 @@ set(_ap510_sram_bss_files
     "*bond_store.c.obj"
     "*bond_store_core.c.obj"
     "*bond_store_format.c.obj"
+    # Integration 2: the one 5 KiB I2S playback ring belongs in the existing
+    # SHARED_SRAM window, not the fixed 240 KiB TCM beside the UI/WAMR arenas.
+    "*audio_board_bindings.c.obj"
+)
+# The vendored source above is compiled with the SDK's public include paths.
+# Source-scoped includes keep the module SDK's headers first for every other
+# firmware source; no vendored byte and no global include order is changed.
+set(_ap510_vendor_hal_includes
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/CMSIS/AmbiqMicro/Include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/devices"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/mcu"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/utils"
+)
+set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_i2s.c"
+    PROPERTIES INCLUDE_DIRECTORIES "${_ap510_vendor_hal_includes}"
 )
 set(_ap510_sram_bss_exclude_files ${_ap510_sram_bss_files})
 list(TRANSFORM _ap510_sram_bss_exclude_files REPLACE "\\.a\\*$" ".a")
@@ -576,6 +594,14 @@ target_compile_definitions(ap510dl_template PRIVATE
 target_sources(ap510dl_template PRIVATE
     src/ble_mini_host.c
     src/ble_mini_kdp.c
+    # Integration 2: the single Apollo510L vtable owner for I2S/DMA and
+    # IOM/I2C. Its boot call is what keeps i2s_out_init and aic3204_i2c_init
+    # (and the EQ registers behind the codec vtable) in the linked image.
+    src/audio_board_bindings.c
+    # The vendored Ambiq I2S driver is compiled here — unchanged bytes — from
+    # the public SDK tree. libam_hal.a does not supply this source in the
+    # image; the symbol check proves the HAL is live after --gc-sections.
+    vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_i2s.c
     src/bond_store.c
     src/bond_store_core.c
     src/bond_store_format.c
@@ -718,6 +744,12 @@ find_program(RTIC_CARGO cargo REQUIRED)
     # the startup still declares a weak SysTick_Handler alias and the TinyUSB
     # DCD still defines am_usb_isr (both wrappers are owned C, no RTOS port).
     target_link_options(ap510dl_template PRIVATE
+        # The manifest name for the vendored Ambiq I2S HAL is the owned anchor
+        # in src/audio_board_bindings.c; force it past --gc-sections along
+        # with the rest of the live audio path.
+        "-Wl,-u,am_hal_i2s"
+        "-Wl,-u,i2s_out_init"
+        "-Wl,-u,aic3204_i2c_init"
         "-Wl,-u,am_software0_isr"
         "-Wl,-u,am_stimer_cmpr0_isr"
         "-Wl,-u,am_software3_isr"
@@ -759,6 +791,9 @@ target_link_libraries(ap510dl_template PRIVATE
 # One image: storage, radio, GPU, WAMR, USB and the RTIC bridge are all linked
 # here. Storage comes up before the radio and the runtime (docs/BOOT.md §2).
 target_compile_definitions(ap510dl_template PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
+# Integration 2: select the native HAL half of src/audio_board_bindings.c.
+# Host suites compile the same TU without this define and inject fakes.
+target_compile_definitions(ap510dl_template PRIVATE AP510_AUDIO_BOARD_NATIVE=1)
 
 target_link_libraries(ap510dl_template PRIVATE miniBLE minible_engine ap510_ble_transport)
 # The miniBLE host's recovery watchdog asks for a millisecond clock. This is a

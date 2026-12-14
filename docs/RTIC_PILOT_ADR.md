@@ -222,13 +222,59 @@ module's backends at its existing boundary: STORAGE from the one eMMC
 partition geometry, player state for STATUS, and protocol-defined ERR_IO /
 empty results for the MIXTAPE and playback operations that have no board
 binding yet. No second FAT driver, no fake persistence and no new protocol
-bytes were added. Audio decode/output and mixtape persistence remain unwired
-hardware work; the four recorded image-symbol gaps (I2S/codec/Kestrel) are
-unchanged.
+bytes were added. Audio decode and mixtape persistence remain unwired
+hardware work; integration 2 below closes the I2S/codec gaps and leaves the
+Kestrel gap for stage 3.
 
 **Memory.** The transport state does not fit in the fixed 240 KiB TCM beside
 the UI/WAMR arenas. CMake's owned linker-script rewrite moves only the ZERO
-INITIALISED bss of the leafOS bridge, the miniBLE/transport archives and the
-bond/KDP objects into the existing `SHARED_SRAM .sram_bss` window, which
-`startup_gcc.c` already zeroes. No vendored source or attribute was edited and
-the memory budgets are unchanged.
+INITIALISED bss of the leafOS bridge, the miniBLE/transport archives, the
+bond/KDP objects and (from integration 2) `audio_board_bindings.c.obj`'s I2S
+ring into the existing `SHARED_SRAM .sram_bss` window, which `startup_gcc.c`
+already zeroes. No vendored source or attribute was edited and the memory
+budgets are unchanged.
+
+## Integration 2 — live AIC3204/I2S binding (owner ruling: full scheduled image)
+
+The owner explicitly authorised the previously gated public-HAL I2S/IOM path.
+This stage is build/wiring only; the hardware leg remains the owner's only
+unrun gate.
+
+**HAL sources now linked.** The vendored
+`vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_i2s.c` is compiled unchanged
+into `ap510dl_template` with the SDK's public include paths (source-scoped, so
+no other target source changes header order). The prebuilt `libam_hal.a` stays
+linked for IOM/I2C, GPIO, CRM, clock and power HAL functions. The owned anchor
+named `am_hal_i2s` in `src/audio_board_bindings.c` is a function-pointer table
+to the HAL calls the binding uses — Ambiq exports no object with that exact
+name — and `tools/check_symbols.py` proves it survives `--gc-sections`.
+
+**Vtable owners (one TU, `src/audio_board_bindings.c`).** The `i2s_out_hal_t`
+(`configure`/`start`/`stop`/`submit`) maps the host-proven `i2s_out_config_t`
+onto `am_hal_i2s_config_t` and calls the public I2S DMA API; the
+`aic3204_i2c_hal_t` (`select_page`/`write_reg`) uses IOM0 blocking PIO writes
+at 400 kHz. Boot installs both through `audio_board_bindings_install()` from
+`system_tasks_start()` (`src/system_tasks.c`), immediately after
+`audio_service_init()` and before the display/bridge start. A failed HAL step
+is a named `[WARN]`, never a fake-ready service. The host suite exercises the
+same install helper with recording fakes (`tests/host/test_i2s_ring.c`).
+
+**No new cadence.** I2S0_IRQn = 44 (`apollo510L.h:124`) is distinct from the
+four fixed sources: SysTick (exception), STimer compare0 (IRQ 100), native
+SOFTWARE0 (IRQ 92) and USB SOFTWARE3 (IRQ 95). IOM0 is blocking PIO only — no
+IOM IRQ is enabled. The one strong `am_dspi2s0_isr` refills the completed ring
+half via `i2s_out_dma_event()` and posts one existing NATIVE_EVENT_I2S_HALF or
+NATIVE_EVENT_I2S_FULL; `ap510_rtic_post_event()` pends the existing native
+task. No timer, scheduler, software task, allocator or new pend source was
+added. `src/aic3204.c` remains out of the image: it owns a second 46.875 kHz
+FIFO and I2S0 ISR that would conflict with the live 48 kHz ring and its single
+IRQ 44 producer; the owner authorisation was used for its public-HAL call
+order and pin constants, which the binding follows.
+
+**Remaining gaps.** `config/image-symbols.json` now requires `i2s_out_init`,
+`aic3204_i2c_init` and `am_hal_i2s`, and still records `kestrel_view_home`
+(stage 3). `audio_player_task` is recorded as absent: `cdc_firmware_adapter.c`
+owns the player API symbols in the image, so compiling `audio_player.c` there
+would duplicate them, and no existing hardware task calls the decode loop.
+The codec nRESET pin and bit-phase/channel-order measurements also remain
+owner hardware work; no register value was guessed to fill them.

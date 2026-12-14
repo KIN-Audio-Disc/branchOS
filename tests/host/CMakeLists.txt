@@ -178,6 +178,10 @@ target_include_directories(test_aic3204_regs PRIVATE "${PROJECT_ROOT}/src")
 # it links the mailbox and the service alongside the I2S driver.
 add_executable(test_i2s_ring
     "${PROJECT_ROOT}/src/i2s_out.c"
+    # The same owned binding TU as the image, compiled without
+    # AP510_AUDIO_BOARD_NATIVE so its HAL half is absent; the boot install
+    # helper is exercised here with the recording fakes below.
+    "${PROJECT_ROOT}/src/audio_board_bindings.c"
     "${PROJECT_ROOT}/src/aic3204_i2c.c"
     # audio_service's output init applies the EQ authority through the codec
     # vtable, so these four travel with it here as they do in the image.

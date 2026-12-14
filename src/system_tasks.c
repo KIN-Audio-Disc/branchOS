@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "audio_board_bindings.h"
 #include "audio_service.h"
 #include "ble_mini_host.h"
 #include "cdc_firmware_adapter.h"
@@ -63,6 +64,15 @@ bool system_tasks_start(void) {
     native_mailbox_init(&g_native_mailbox);
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
+
+    /* Integration 2: install the one Apollo510L I2S/DMA and codec-I2C vtable
+     * pair in the normal service-init order. This runs the codec cold start
+     * and starts the I2S0 ring; it adds no task, timer or pend. A failed HAL
+     * step is a named warning, not a silent fake-ready service: the hardware
+     * leg remains the owner's only unrun gate. */
+    if (!audio_board_bindings_boot(&g_audio)) {
+        printf("[WARN] audio: AIC3204/I2S binding did not come up\r\n");
+    }
 
     if (!display_service_init()) {
         printf("[ERROR] display/GPU initialization failed\r\n");

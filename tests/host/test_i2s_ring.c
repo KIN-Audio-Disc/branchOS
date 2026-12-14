@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "aic3204_i2c.h"
+#include "audio_board_bindings.h"
 #include "audio_service.h"
 #include "i2s_out.h"
 #include "native_mailbox.h"
@@ -460,6 +461,64 @@ static void test_start_requires_a_hal(void) {
     (void)fake;
 }
 
+/* ── the boot binding path (host half) ────────────────────────────────── */
+
+static void test_boot_binding_installs_both_vtables(void) {
+    reset_fakes();
+    audio_service_t service;
+    audio_service_init(&service);
+
+    /* This is the same helper the firmware boot calls, with recording fakes
+     * in place of the public Ambiq HAL. The HAL-selected half of the TU is
+     * compiled out here, so there is no board and no fake "ready" boot. */
+    assert(audio_board_bindings_ring() == NULL);
+    assert(!audio_board_bindings_boot(&service));
+    assert(audio_board_bindings_install(&service, &g_ring, &g_i2s_hal, &g_codec_hal) ==
+           AUDIO_SERVICE_OK);
+
+    assert(service.output.init != NULL);
+    assert(service.output.ready != NULL);
+    assert(service.output.write != NULL);
+    assert(service.output.context != NULL);
+    assert(service.output_ctx.ring == &g_ring);
+    assert(service.output_ctx.codec_i2c == &g_codec_hal);
+    assert(!audio_board_bindings_ready(&service));
+
+    /* A real start drives both installed vtables: codec registers and the
+     * I2S configure/prime/start sequence. */
+    assert(audio_service_start_output(&service) == AUDIO_SERVICE_OK);
+    assert(g_codec.writes > 0U);
+    assert(g_i2s.configure_calls == 1U);
+    assert(g_i2s.submit_calls == 2U);
+    assert(g_i2s.start_calls == 1U);
+    assert(audio_board_bindings_ready(&service));
+}
+
+static void test_boot_binding_refuses_a_missing_half(void) {
+    reset_fakes();
+    audio_service_t service;
+    audio_service_init(&service);
+
+    assert(audio_board_bindings_install(NULL, &g_ring, &g_i2s_hal, &g_codec_hal) ==
+           AUDIO_SERVICE_BAD_ARGUMENT);
+    assert(audio_board_bindings_install(&service, NULL, &g_i2s_hal, &g_codec_hal) ==
+           AUDIO_SERVICE_BAD_ARGUMENT);
+    assert(audio_board_bindings_install(&service, &g_ring, NULL, &g_codec_hal) ==
+           AUDIO_SERVICE_BAD_ARGUMENT);
+    assert(audio_board_bindings_install(&service, &g_ring, &g_i2s_hal, NULL) ==
+           AUDIO_SERVICE_BAD_ARGUMENT);
+
+    /* No partial vtable is installed: the service refuses to start and is
+     * never ready. Nothing was written to either fake. */
+    assert(service.output.init == NULL);
+    assert(service.output.ready == NULL);
+    assert(audio_service_start_output(&service) == AUDIO_SERVICE_UNAVAILABLE);
+    assert(!audio_board_bindings_ready(&service));
+    assert(g_codec.writes == 0U);
+    assert(g_i2s.configure_calls == 0U);
+    assert(g_i2s.submit_calls == 0U);
+}
+
 int main(void) {
     test_48k_is_exact_through_the_nco();
     test_integer_taps_cannot_reach_48k();
@@ -475,5 +534,7 @@ int main(void) {
     test_readiness_is_false_when_the_codec_fails();
     test_attach_rejects_missing_parts();
     test_start_requires_a_hal();
+    test_boot_binding_installs_both_vtables();
+    test_boot_binding_refuses_a_missing_half();
     return 0;
 }
