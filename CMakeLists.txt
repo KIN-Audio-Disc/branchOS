@@ -412,6 +412,17 @@ if(AP510_ENABLE_USB_MSC)
         nsx::ambiq_hal
         nsx::ambiq_bsp
     )
+    # Step 5b: the DCD's strong `am_usb_isr` is not edited. Rename it in the
+    # BUILT archive only, so the owned wrapper in src/usb_msc.c can call the
+    # original handler as `am_usb_isr_dcd` while GNU ld --wrap redirects the
+    # vector to `__wrap_am_usb_isr`. Vendored source bytes stay untouched.
+    find_program(AP510_OBJCOPY arm-none-eabi-objcopy REQUIRED)
+    add_custom_command(TARGET ap510_tinyusb_msc POST_BUILD
+        COMMAND "${AP510_OBJCOPY}" --redefine-sym am_usb_isr=am_usb_isr_dcd
+            "$<TARGET_FILE:ap510_tinyusb_msc>"
+        COMMENT "Renaming the vendored DCD ISR for the RTIC USB wrap"
+        VERBATIM
+    )
     # The vendored DCD declares a typedef for documentation and never uses it;
     # the image builds -Werror. Silence THAT warning for THAT file rather than
     # weakening the image's flags or editing third_party/ (which is pinned).
@@ -661,11 +672,12 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
-# ── RTIC pilot (steps 1-5a) ───────────────────────────────────────────────
+# ── RTIC pilot (steps 1-5b) ───────────────────────────────────────────────
 # The Rust half is a static archive with no allocator. It is linked only into
 # the scheduled image: the bare-metal BLE image keeps its own boot path and
-# does not create the C service tasks the bridge wraps. Step 5a hands the
-# UI and library cadences to RTIC hardware tasks; only USB stays FreeRTOS.
+# does not create the C service tasks the bridge wraps. Step 5b gives every
+# cadence to an RTIC hardware task: SysTick, STimer compare0 and a USB ISR
+# pend. No C task remains; FreeRTOS stays linked but idle until step 7.
 if(NOT AP510_ENABLE_BLE)
     find_program(RTIC_CARGO cargo REQUIRED)
     find_program(RTIC_OBJCOPY arm-none-eabi-objcopy REQUIRED)
@@ -677,7 +689,8 @@ if(NOT AP510_ENABLE_BLE)
     # RTIC 2 always emits a `#[no_mangle] main`. Step 3 keeps C `main()` as
     # the boot entry, so rename the inert RTIC entry in the archive rather
     # than changing the C boot path or allowing duplicate symbols. The
-    # NVIC-bound handlers (am_software0/1/2_isr) are left untouched.
+    # NVIC-bound handlers (am_software0_isr, am_stimer_cmpr0_isr,
+    # am_software3_isr) and the generated SysTick handler are left untouched.
     add_custom_command(
         OUTPUT "${RTIC_RENAMED_ARCHIVE}"
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RTIC_TARGET_DIR}"
@@ -704,19 +717,24 @@ if(NOT AP510_ENABLE_BLE)
         IMPORTED_LOCATION "${RTIC_RENAMED_ARCHIVE}")
     add_dependencies(ap510_rtic_pilot ap510_rtic_pilot_archive)
     target_link_libraries(ap510dl_template PRIVATE ap510_rtic_pilot)
-    # The vendor startup declares all three SOFTWARE handlers weak-aliased
-    # to am_default_isr (vendor/startup/startup_gcc.c:141-143, :327-329), so
-    # a weak reference alone would never pull the Rust object from the archive.
-    # Force them; the strong Rust symbols then become the vector targets.
+    # Force the strong Rust handlers and the declared step-5b ABI into the
+    # image so --gc-sections cannot silently lose a vector target or a call-in.
+    # The vendor startup's weak aliases
+    # (vendor/startup/startup_gcc.c:96,96ff,141-144,327-330) are overridden by
+    # these strong definitions. SysTick is a core exception: the FreeRTOS port
+    # also defines a strong `SysTick_Handler`, so --wrap plus --defsym makes the
+    # vector resolve to our owned C wrapper, which calls RTIC's `SysTick`.
+    # The port's own handler is not called: no scheduler is started.
     target_link_options(ap510dl_template PRIVATE
         "-Wl,-u,am_software0_isr"
-        "-Wl,-u,am_software1_isr"
-        "-Wl,-u,am_software2_isr"
-        # Force the declared step-5a ABI into the image so the hand-over cannot
-        # silently lose an entry to --gc-sections.
+        "-Wl,-u,am_stimer_cmpr0_isr"
+        "-Wl,-u,am_software3_isr"
+        "-Wl,-u,SysTick"
+        "-Wl,-u,__wrap_SysTick_Handler"
+        "-Wl,--wrap=SysTick_Handler"
+        "-Wl,--defsym=SysTick_Handler=__wrap_SysTick_Handler"
         "-Wl,-u,ap510_rtic_native_mailbox"
         "-Wl,-u,ap510_rtic_post_event"
-        "-Wl,-u,ap510_rtic_tick_1ms"
         "-Wl,-u,ui_source_tick"
         "-Wl,-u,usb_medium_service"
     )
@@ -786,10 +804,20 @@ if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_MSC)
         # The MSC class: the littlefs partition as a drive the host can address
         # (src/usb_msc.h). It reads its geometry from src/usb_medium.c, which
         # reads the one derivation in src/storage_emmc.c.
+        # src/usb_msc.c also owns the link-time ISR wrapper: the vendored DCD
+        # handler runs first, then one am_software3_isr pend reaches RTIC.
         src/usb_msc.c
     )
     target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb_msc)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_MSC=1)
+    # GNU ld rewrite: the vector's `am_usb_isr` reaches __wrap_am_usb_isr,
+    # which calls __real_am_usb_isr (the objcopy-renamed DCD handler) and then
+    # pends IRQ 95. Verified with the pinned ARM GCC toolchain.
+    target_link_options(ap510dl_template PRIVATE
+        "-Wl,--wrap=am_usb_isr"
+        "-Wl,--defsym=am_usb_isr=__wrap_am_usb_isr"
+        "-Wl,-u,__wrap_am_usb_isr"
+    )
 endif()
 
 target_compile_options(ap510dl_template PRIVATE

@@ -1,6 +1,5 @@
 //! Host round-trip for the C ABI: the Rust bridge is linked with C stubs that
-//! reproduce the signatures of src/native_mailbox.c, src/audio_service.c,
-//! src/ui_source.c, src/usb_medium.c and the two cadence accessors.
+//! reproduce the signatures of the owned C accessors and the vendored HAL.
 //! The NVIC pend is faked and counted per IRQ line here; the NVIC-bound tasks
 //! themselves are ARM-only and are checked by `cargo check`.
 
@@ -52,17 +51,20 @@ static PUSH_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 static POP_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 static DISPATCH_COUNT: AtomicU32 = AtomicU32::new(0);
 static NATIVE_PENDS: AtomicU32 = AtomicU32::new(0);
-static UI_PENDS: AtomicU32 = AtomicU32::new(0);
-static LIBRARY_PENDS: AtomicU32 = AtomicU32::new(0);
+static USB_PENDS: AtomicU32 = AtomicU32::new(0);
 static UNEXPECTED_PENDS: AtomicU32 = AtomicU32::new(0);
 static UI_DISPATCHES: AtomicU32 = AtomicU32::new(0);
 static LAST_UI_FRAME: AtomicU32 = AtomicU32::new(0);
 static LIBRARY_SERVICES: AtomicU32 = AtomicU32::new(0);
-// Host mirrors of the C cadence authorities; changing them must change the
-// Rust divider, which proves Rust holds no second hardcoded cadence.
-static UI_PERIOD_MS: AtomicU32 = AtomicU32::new(1000 / 30);
+static USB_TASKS: AtomicU32 = AtomicU32::new(0);
+// Host mirrors of the C cadence authority and the HAL's public compares.
 static LIBRARY_PERIOD_MS: AtomicU32 = AtomicU32::new(250);
-// ffi's divider state is global; serialise the two tests around it.
+static STIMER_CLEARS: AtomicU32 = AtomicU32::new(0);
+static LAST_CLEAR_MASK: AtomicU32 = AtomicU32::new(0);
+static STIMER_COMPARES: AtomicU32 = AtomicU32::new(0);
+static LAST_COMPARE_INSTANCE: AtomicU32 = AtomicU32::new(u32::MAX);
+static LAST_COMPARE_DELTA: AtomicU32 = AtomicU32::new(0);
+// ffi's counters are global; serialise tests around them.
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[no_mangle]
@@ -84,11 +86,8 @@ extern "C" fn ap510_rtic_host_pend_nvic(irq: u16) {
         ffi::NATIVE_IRQ => {
             NATIVE_PENDS.fetch_add(1, Ordering::SeqCst);
         }
-        ffi::UI_IRQ => {
-            UI_PENDS.fetch_add(1, Ordering::SeqCst);
-        }
-        ffi::LIBRARY_IRQ => {
-            LIBRARY_PENDS.fetch_add(1, Ordering::SeqCst);
+        ffi::USB_IRQ => {
+            USB_PENDS.fetch_add(1, Ordering::SeqCst);
         }
         _ => {
             UNEXPECTED_PENDS.fetch_add(1, Ordering::SeqCst);
@@ -151,11 +150,6 @@ extern "C" fn ui_source_tick(frame_number: u32) {
 }
 
 #[no_mangle]
-extern "C" fn creative_runtime_ui_frame_period_ms() -> u32 {
-    UI_PERIOD_MS.load(Ordering::SeqCst)
-}
-
-#[no_mangle]
 extern "C" fn system_tasks_library_period_ms() -> u32 {
     LIBRARY_PERIOD_MS.load(Ordering::SeqCst)
 }
@@ -165,10 +159,48 @@ extern "C" fn usb_medium_service() {
     LIBRARY_SERVICES.fetch_add(1, Ordering::SeqCst);
 }
 
+#[no_mangle]
+extern "C" fn usb_msc_task() {
+    USB_TASKS.fetch_add(1, Ordering::SeqCst);
+}
+
+#[no_mangle]
+extern "C" fn am_hal_stimer_int_clear(ui32_interrupt: u32) {
+    LAST_CLEAR_MASK.store(ui32_interrupt, Ordering::SeqCst);
+    STIMER_CLEARS.fetch_add(1, Ordering::SeqCst);
+}
+
+#[no_mangle]
+extern "C" fn am_hal_stimer_compare_delta_set(ui32_cmpr_instance: u32, ui32_delta: u32) -> u32 {
+    LAST_COMPARE_INSTANCE.store(ui32_cmpr_instance, Ordering::SeqCst);
+    LAST_COMPARE_DELTA.store(ui32_delta, Ordering::SeqCst);
+    STIMER_COMPARES.fetch_add(1, Ordering::SeqCst);
+    0 // AM_HAL_STATUS_SUCCESS
+}
+
+fn reset_counts() {
+    ffi::reset_for_host_tests();
+    PUSH_ATTEMPTS.store(0, Ordering::SeqCst);
+    POP_ATTEMPTS.store(0, Ordering::SeqCst);
+    DISPATCH_COUNT.store(0, Ordering::SeqCst);
+    NATIVE_PENDS.store(0, Ordering::SeqCst);
+    USB_PENDS.store(0, Ordering::SeqCst);
+    UNEXPECTED_PENDS.store(0, Ordering::SeqCst);
+    UI_DISPATCHES.store(0, Ordering::SeqCst);
+    LAST_UI_FRAME.store(0, Ordering::SeqCst);
+    LIBRARY_SERVICES.store(0, Ordering::SeqCst);
+    USB_TASKS.store(0, Ordering::SeqCst);
+    STIMER_CLEARS.store(0, Ordering::SeqCst);
+    LAST_CLEAR_MASK.store(0, Ordering::SeqCst);
+    STIMER_COMPARES.store(0, Ordering::SeqCst);
+    LAST_COMPARE_INSTANCE.store(u32::MAX, Ordering::SeqCst);
+    LAST_COMPARE_DELTA.store(0, Ordering::SeqCst);
+}
+
 #[test]
 fn native_hand_over_posts_pends_and_drains_to_empty() {
     let _guard = TEST_LOCK.lock().unwrap();
-    ffi::reset_for_host_tests();
+    reset_counts();
     assert!(ffi::ap510_rtic_start());
     assert!(ffi::started());
 
@@ -177,37 +209,28 @@ fn native_hand_over_posts_pends_and_drains_to_empty() {
     let mailbox = ffi::ap510_rtic_native_mailbox();
     assert_eq!(mailbox, system_tasks_native_mailbox());
 
-    let p0 = NATIVE_PENDS.load(Ordering::SeqCst);
-    let s0 = PUSH_ATTEMPTS.load(Ordering::SeqCst);
-    let d0 = DISPATCH_COUNT.load(Ordering::SeqCst);
-    let pop0 = POP_ATTEMPTS.load(Ordering::SeqCst);
-
     // Every accepted event is pushed once and pends the NVIC line once.
     for i in 0..CAPACITY {
         assert!(ffi::ap510_rtic_post_event(&event_for(i)));
     }
-    assert_eq!(PUSH_ATTEMPTS.load(Ordering::SeqCst) - s0, CAPACITY as u32);
-    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst) - p0, CAPACITY as u32);
+    assert_eq!(PUSH_ATTEMPTS.load(Ordering::SeqCst), CAPACITY as u32);
+    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst), CAPACITY as u32);
 
-    // A full mailbox refuses the push: the refusal is reported and no pend
-    // is attempted for it.
+    // A full mailbox refuses the push: no pend is attempted for it.
     assert!(!ffi::ap510_rtic_post_event(&event_for(CAPACITY)));
-    assert_eq!(PUSH_ATTEMPTS.load(Ordering::SeqCst) - s0, CAPACITY as u32 + 1);
-    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst) - p0, CAPACITY as u32);
+    assert_eq!(PUSH_ATTEMPTS.load(Ordering::SeqCst), CAPACITY as u32 + 1);
+    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst), CAPACITY as u32);
 
     // One drain empties the queue in FIFO order, with exactly one extra pop
-    // that observes emptiness — no polling, delay or second consumer.
+    // that observes emptiness — no polling or second consumer.
     assert_eq!(ffi::drain_native_all(), CAPACITY as u32);
-    assert_eq!(DISPATCH_COUNT.load(Ordering::SeqCst) - d0, CAPACITY as u32);
-    assert_eq!(
-        POP_ATTEMPTS.load(Ordering::SeqCst) - pop0,
-        CAPACITY as u32 + 1
-    );
+    assert_eq!(DISPATCH_COUNT.load(Ordering::SeqCst), CAPACITY as u32);
+    assert_eq!(POP_ATTEMPTS.load(Ordering::SeqCst), CAPACITY as u32 + 1);
     for i in 0..CAPACITY {
         assert_eq!(unsafe { DISPATCHED[i] }, event_for(i));
     }
     assert_eq!(ffi::drain_native_all(), 0);
-    assert_eq!(DISPATCH_COUNT.load(Ordering::SeqCst) - d0, CAPACITY as u32);
+    assert_eq!(DISPATCH_COUNT.load(Ordering::SeqCst), CAPACITY as u32);
 
     // A received event still round-trips through the C-visible accessor.
     let event = event_for(0);
@@ -220,98 +243,98 @@ fn native_hand_over_posts_pends_and_drains_to_empty() {
 }
 
 #[test]
-fn tick_dividers_pend_only_on_boundaries_and_dispatch_once() {
+fn systick_exception_dispatches_one_ui_frame() {
     let _guard = TEST_LOCK.lock().unwrap();
+    reset_counts();
     assert!(ffi::ap510_rtic_start());
-    UI_PERIOD_MS.store(1000 / 30, Ordering::SeqCst); // 33, from the C accessor
-    LIBRARY_PERIOD_MS.store(250, Ordering::SeqCst);
-    ffi::reset_for_host_tests();
 
-    let ui0 = UI_PENDS.load(Ordering::SeqCst);
-    let lib0 = LIBRARY_PENDS.load(Ordering::SeqCst);
-    let dispatch0 = UI_DISPATCHES.load(Ordering::SeqCst);
-
-    // 32 one-millisecond ticks: no UI pend, no library pend, no dispatch.
-    for _ in 0..32 {
-        ffi::ap510_rtic_tick_1ms(1);
-    }
-    assert_eq!(UI_PENDS.load(Ordering::SeqCst) - ui0, 0);
-    assert_eq!(LIBRARY_PENDS.load(Ordering::SeqCst) - lib0, 0);
-    assert_eq!(ffi::ui_ticks(), 32);
-    assert_eq!(ffi::ui_phase(), 32);
-    assert_eq!(ffi::ui_frames(), 0);
-    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst) - dispatch0, 0);
-
-    // The 33rd tick is the boundary: one pend, phase wraps, still no dispatch
-    // until the host executes the pended hardware task body once.
-    ffi::ap510_rtic_tick_1ms(1);
-    assert_eq!(UI_PENDS.load(Ordering::SeqCst) - ui0, 1);
-    assert_eq!(LIBRARY_PENDS.load(Ordering::SeqCst) - lib0, 0);
-    assert_eq!(ffi::ui_ticks(), 33);
-    assert_eq!(ffi::ui_phase(), 0);
-    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst) - dispatch0, 0);
+    // One SysTick exception runs the bound task once: one ui_source_tick call,
+    // one Rust frame counter advance, no pend and no divider state.
     assert_eq!(ffi::ui_task_body(), 0);
-    assert_eq!(ffi::ui_frames(), 1);
+    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst), 1);
     assert_eq!(LAST_UI_FRAME.load(Ordering::SeqCst), 0);
-    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst) - dispatch0, 1);
+    assert_eq!(ffi::ui_frames(), 1);
+    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst), 0);
+    assert_eq!(USB_PENDS.load(Ordering::SeqCst), 0);
 
-    // The next 32 ticks are intermediate again; tick 66 is the next pend.
-    for _ in 0..32 {
-        ffi::ap510_rtic_tick_1ms(1);
-    }
-    assert_eq!(UI_PENDS.load(Ordering::SeqCst) - ui0, 1);
-    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst) - dispatch0, 1);
-    ffi::ap510_rtic_tick_1ms(1);
-    assert_eq!(UI_PENDS.load(Ordering::SeqCst) - ui0, 2);
+    // The next exception advances exactly one frame; the period is configured
+    // by C, not by a second Rust divider.
     assert_eq!(ffi::ui_task_body(), 1);
+    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst), 2);
+    assert_eq!(LAST_UI_FRAME.load(Ordering::SeqCst), 1);
     assert_eq!(ffi::ui_frames(), 2);
-    assert_eq!(UI_DISPATCHES.load(Ordering::SeqCst) - dispatch0, 2);
+    assert_eq!(UNEXPECTED_PENDS.load(Ordering::SeqCst), 0);
+}
 
-    // Library: 249 ticks do nothing, tick 250 pends once, one body run calls
-    // the existing usb_medium_service() stub exactly once.
-    ffi::reset_for_host_tests();
-    let lib0 = LIBRARY_PENDS.load(Ordering::SeqCst);
-    for _ in 0..249 {
-        ffi::ap510_rtic_tick_1ms(1);
-    }
-    assert_eq!(LIBRARY_PENDS.load(Ordering::SeqCst) - lib0, 0);
-    assert_eq!(ffi::library_phase(), 249);
-    assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 0);
-    ffi::ap510_rtic_tick_1ms(1);
-    assert_eq!(LIBRARY_PENDS.load(Ordering::SeqCst) - lib0, 1);
-    assert_eq!(ffi::library_phase(), 0);
-    assert_eq!(ffi::library_ticks(), 250);
-    assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 0);
+#[test]
+fn stimer_compare_dispatches_one_library_call() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    reset_counts();
+    LIBRARY_PERIOD_MS.store(250, Ordering::SeqCst);
+    assert!(ffi::ap510_rtic_start());
+
+    // One compare0 IRQ clears the HAL interrupt, re-arms compare0 from the
+    // C-owned period and calls the existing service exactly once.
     ffi::library_task_body();
+    assert_eq!(LAST_CLEAR_MASK.load(Ordering::SeqCst), ffi::STIMER_INT_COMPAREA);
+    assert_eq!(STIMER_CLEARS.load(Ordering::SeqCst), 1);
+    assert_eq!(LAST_COMPARE_INSTANCE.load(Ordering::SeqCst), 0);
+    assert_eq!(LAST_COMPARE_DELTA.load(Ordering::SeqCst), 8192); // 250 ms * 32768
+    assert_eq!(STIMER_COMPARES.load(Ordering::SeqCst), 1);
     assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 1);
     assert_eq!(ffi::library_calls(), 1);
+    assert_eq!(USB_PENDS.load(Ordering::SeqCst), 0);
 
-    // The periods really come from the C accessors: change them on the C side
-    // and the boundaries move without touching Rust.
-    UI_PERIOD_MS.store(9, Ordering::SeqCst);
-    LIBRARY_PERIOD_MS.store(1000, Ordering::SeqCst);
-    ffi::reset_for_host_tests();
-    let ui0 = UI_PENDS.load(Ordering::SeqCst);
-    for _ in 0..8 {
-        ffi::ap510_rtic_tick_1ms(1);
-    }
-    assert_eq!(UI_PENDS.load(Ordering::SeqCst) - ui0, 0);
-    ffi::ap510_rtic_tick_1ms(1);
-    assert_eq!(UI_PENDS.load(Ordering::SeqCst) - ui0, 1);
-    assert_eq!(ffi::ui_task_body(), 0);
-
-    UI_PERIOD_MS.store(1000, Ordering::SeqCst);
-    LIBRARY_PERIOD_MS.store(4, Ordering::SeqCst);
-    ffi::reset_for_host_tests();
-    let lib0 = LIBRARY_PENDS.load(Ordering::SeqCst);
-    for _ in 0..3 {
-        ffi::ap510_rtic_tick_1ms(1);
-    }
-    assert_eq!(LIBRARY_PENDS.load(Ordering::SeqCst) - lib0, 0);
-    ffi::ap510_rtic_tick_1ms(1);
-    assert_eq!(LIBRARY_PENDS.load(Ordering::SeqCst) - lib0, 1);
+    // Moving the C period moves the re-arm without touching Rust.
+    LIBRARY_PERIOD_MS.store(100, Ordering::SeqCst);
     ffi::library_task_body();
+    assert_eq!(LAST_COMPARE_DELTA.load(Ordering::SeqCst), 3276);
     assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 2);
 
+    // A zero period is refused by the C setup; the task still uses the HAL's
+    // minimum delta rather than writing a compare of zero.
+    LIBRARY_PERIOD_MS.store(0, Ordering::SeqCst);
+    ffi::library_task_body();
+    assert_eq!(LAST_COMPARE_DELTA.load(Ordering::SeqCst), ffi::STIMER_MIN_DELTA);
+    assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 3);
+    LIBRARY_PERIOD_MS.store(250, Ordering::SeqCst);
     assert_eq!(UNEXPECTED_PENDS.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn usb_wrap_pends_once_and_task_calls_usb_msc_once() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    reset_counts();
+    assert!(ffi::ap510_rtic_start());
+
+    // __wrap_am_usb_isr -> one pend, and nothing else in the ISR half.
+    ffi::ap510_rtic_usb_event();
+    assert_eq!(USB_PENDS.load(Ordering::SeqCst), 1);
+    assert_eq!(USB_TASKS.load(Ordering::SeqCst), 0);
+    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst), 0);
+
+    // One pended hardware task runs tud_task() through the existing C service
+    // exactly once; it does not clear an STimer or pend another line.
+    ffi::usb_task_body();
+    assert_eq!(USB_TASKS.load(Ordering::SeqCst), 1);
+    assert_eq!(ffi::usb_calls(), 1);
+    assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 0);
+    assert_eq!(STIMER_CLEARS.load(Ordering::SeqCst), 0);
+    assert_eq!(UNEXPECTED_PENDS.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn temporary_tick_hook_entry_is_gone() {
+    // Compile-time source inspection: step 5a's bridge must not survive as a
+    // fourth cadence authority, and no test may depend on it.
+    const CONFIG: &str = include_str!("../../../config/FreeRTOSConfig.h");
+    const SYSTEM_TASKS: &str = include_str!("../../../src/system_tasks.c");
+    const BRIDGE_H: &str = include_str!("../../../rust/rtic-pilot/include/rtic_bridge.h");
+    const FFI_RS: &str = include_str!("../src/ffi.rs");
+
+    assert!(CONFIG.contains("configUSE_TICK_HOOK 0"));
+    assert!(!CONFIG.contains("configUSE_TICK_HOOK 1"));
+    assert!(!SYSTEM_TASKS.contains("vApplicationTickHook"));
+    assert!(!BRIDGE_H.contains("ap510_rtic_tick_1ms"));
+    assert!(!FFI_RS.contains("ap510_rtic_tick_1ms"));
 }

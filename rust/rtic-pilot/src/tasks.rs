@@ -1,11 +1,22 @@
 //! The RTIC 2 hardware tasks. No software tasks, no dispatchers, no futures.
 //!
-//! `SOFTWARE0/1/2` (IRQs 92/93/94) are unused by the C image: the vendor
-//! startup declares each handler weak-aliased to `am_default_isr`
-//! (`vendor/startup/startup_gcc.c:141-143`) and lists them at `:327-329`.
-//! The strong symbols generated here become the vector targets once a line is
-//! pended. RTIC derives the BASEPRI ceilings from the static priorities below;
-//! the native task's two locks are nested in strict LIFO order.
+//! Final sources (docs/RTIC_PILOT_ADR.md): the SysTick **exception** owns the
+//! 30 Hz UI cadence, `am_stimer_cmpr0_isr` (IRQ 100) owns the 250 ms library
+//! cadence, and `am_software3_isr` (IRQ 95) is pended once per USB completion.
+//! `am_software0_isr` (IRQ 92) remains the native-mailbox hand-off. Step 5a's
+//! tick-divider pends on SOFTWARE1/SOFTWARE2 are gone.
+//!
+//! RTIC 2.4.0 binds exceptions with `#[task(binds = SysTick, ...)]`: the pinned
+//! macro crate recognises `SysTick` in `is_exception`
+//! (`rtic-macros-2.4.0/src/codegen/bindings/cortex.rs:17-29`) and emits a
+//! `#[no_mangle] unsafe fn SysTick()` hardware handler
+//! (`src/codegen/hardware_tasks.rs:20-52`). No executor is generated.
+//!
+//! The vendors' startup declares the external handlers weak-aliased to
+//! `am_default_isr` (`vendor/startup/startup_gcc.c:141-144, :327-330`); the
+//! strong symbols here become their vector targets once linked. SysTick's
+//! vector is redirected to the generated `SysTick` handler by the link-time
+//! wrap in CMakeLists.txt because the FreeRTOS port defines `SysTick_Handler`.
 
 use rtic::export::interrupt::InterruptNumber;
 
@@ -17,16 +28,16 @@ pub mod device {
     #[derive(Clone, Copy)]
     pub enum interrupt {
         am_software0_isr,
-        am_software1_isr,
-        am_software2_isr,
+        am_stimer_cmpr0_isr,
+        am_software3_isr,
     }
 
     unsafe impl InterruptNumber for interrupt {
         fn number(self) -> u16 {
             match self {
                 interrupt::am_software0_isr => crate::ffi::NATIVE_IRQ,
-                interrupt::am_software1_isr => crate::ffi::UI_IRQ,
-                interrupt::am_software2_isr => crate::ffi::LIBRARY_IRQ,
+                interrupt::am_stimer_cmpr0_isr => 100,
+                interrupt::am_software3_isr => crate::ffi::USB_IRQ,
             }
         }
     }
@@ -61,18 +72,26 @@ mod app {
         });
     }
 
-    /// Step 5a: pended by the tick bridge once per UI divider boundary. The
-    /// frame counter and the `ui_source_tick()` call live in the shared body
-    /// so the host FFI test can prove one dispatch per pend without an NVIC.
-    #[task(binds = am_software1_isr, priority = 5)]
+    /// One SysTick exception == one UI tick. The period is configured in C
+    /// from `creative_runtime_ui_frame_period_ms()`; the frame counter stays
+    /// in Rust static state and `ui_source_tick()` stays C.
+    #[task(binds = SysTick, priority = 5)]
     fn ui(_: ui::Context) {
         crate::ffi::ui_task_body();
     }
 
-    /// Step 5a: pended by the tick bridge once per 250 ms boundary. The C
-    /// service algorithm is not copied; its accessor reads the C period.
-    #[task(binds = am_software2_isr, priority = 2)]
+    /// Ambiq STimer compare0 at 250 ms. The C HAL accessor owns the period;
+    /// the task clears/re-arms through the public HAL and calls the existing
+    /// `usb_medium_service()` handshake. No service logic is copied.
+    #[task(binds = am_stimer_cmpr0_isr, priority = 2)]
     fn library(_: library::Context) {
         crate::ffi::library_task_body();
+    }
+
+    /// USB completion: pended by `__wrap_am_usb_isr` after the vendored DCD
+    /// handler has run. Calls `usb_msc_task()` and nothing else.
+    #[task(binds = am_software3_isr, priority = 4)]
+    fn usb(_: usb::Context) {
+        crate::ffi::usb_task_body();
     }
 }

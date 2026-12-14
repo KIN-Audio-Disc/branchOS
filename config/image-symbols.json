@@ -19,7 +19,11 @@
     "kin_asset_read_end": "closes the probe's stream, so the store's buffer is not left owned by a file",
     "kin_asset_stream_buffer_bytes": "the size query the boot report prints: one device page is all a megabyte asset costs to stream",
     "kin_asset_status_name": "every refusal above is printed by name",
-    "display_service_init": "the display service is constructed at boot (its panel sink is bound later)"
+    "display_service_init": "the display service is constructed at boot (its panel sink is bound later)",
+    "SysTick": "RTIC's exception-bound UI task is in the image; the vector is redirected to it by the link-time wrap",
+    "__wrap_SysTick_Handler": "owned C wrapper on the SysTick vector; no FreeRTOS tick handler is the cadence source",
+    "am_stimer_cmpr0_isr": "STimer compare0 hardware task is in the image: the 250 ms library cadence is not a tick divider",
+    "am_software3_isr": "USB completion pend target is in the image; there is no FreeRTOS usb_task"
   },
   "known_absent": {
     "i2s_out_init": "no I2S HAL binding exists; the ring is implemented only by a host fake. Recorded so closing it cannot happen silently.",

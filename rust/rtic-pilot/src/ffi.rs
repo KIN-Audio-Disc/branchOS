@@ -3,9 +3,10 @@
 //! Every call into C goes through the existing headers and is resolved by the
 //! existing C objects. `native_mailbox_t` stays opaque here: the C mailbox and
 //! its single-producer rule remain the authority (`src/native_mailbox.h`).
-//! The four `ap510_rtic_*` entries are the only functions the C half calls.
-//! `ap510_rtic_tick_1ms` is a TEMPORARY step 5a bridge, not a timer design
-//! (docs/RTIC_PILOT_ADR.md).
+//! The four final C call-ins are `ap510_rtic_start`,
+//! `ap510_rtic_native_mailbox`, `ap510_rtic_post_event` and
+//! `ap510_rtic_usb_event`. Step 5a's tick-hook call-in is gone: there is no
+//! tick hook and no divider (docs/RTIC_PILOT_ADR.md).
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -23,11 +24,20 @@ pub struct NativeEvent {
 }
 
 /// IRQ numbers proved by the vendored vector table:
-/// `vendor/startup/startup_gcc.c:327-329`. All three handlers are weak-aliased
-/// to `am_default_isr` there (`:141-143`) and none has a strong C definition.
+/// `vendor/startup/startup_gcc.c:327-330`. The SOFTWARE3 handler is
+/// weak-aliased to `am_default_isr` there (`:144`) and has no strong C
+/// definition, so the Rust task becomes its vector target.
 pub const NATIVE_IRQ: u16 = 92;
-pub const UI_IRQ: u16 = 93;
-pub const LIBRARY_IRQ: u16 = 94;
+pub const USB_IRQ: u16 = 95;
+
+/// `AM_HAL_STIMER_INT_COMPAREA` from `am_hal_stimer.h:86` is
+/// `STIMER_STMINTSTAT_COMPAREA_Msk`, bit 0 on Apollo510L
+/// (`vendor/ambiq-sdk-5.2.0/CMSIS/AmbiqMicro/Include/apollo510L.h:42006`).
+pub const STIMER_INT_COMPAREA: u32 = 0x1;
+/// `AM_HAL_STIMER_XTAL_32KHZ`: the clock configured by C at boot.
+pub const STIMER_TICKS_PER_SECOND: u32 = 32768;
+/// `AM_HAL_STIMER_MIN_DELTA` (`am_hal_stimer.h:152`).
+pub const STIMER_MIN_DELTA: u32 = 4;
 
 unsafe extern "C" {
     fn system_tasks_native_mailbox() -> *mut c_void;
@@ -36,25 +46,21 @@ unsafe extern "C" {
     fn native_mailbox_pop(mailbox: *mut c_void, event: *mut NativeEvent) -> bool;
     fn audio_service_process_native_event(service: *mut c_void, event: *const NativeEvent);
     fn ui_source_tick(frame_number: u32);
-    fn creative_runtime_ui_frame_period_ms() -> u32;
     fn system_tasks_library_period_ms() -> u32;
     fn usb_medium_service();
+    fn usb_msc_task();
+    fn am_hal_stimer_int_clear(ui32_interrupt: u32);
+    fn am_hal_stimer_compare_delta_set(ui32_cmpr_instance: u32, ui32_delta: u32) -> u32;
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
-
-// Monotonic observability counters. The phase fields are the dividers; only
-// the tick-hook ISR (or, on the host, one test thread) advances them.
-static UI_TICKS: AtomicU32 = AtomicU32::new(0);
-static LIBRARY_TICKS: AtomicU32 = AtomicU32::new(0);
-static UI_PHASE: AtomicU32 = AtomicU32::new(0);
-static LIBRARY_PHASE: AtomicU32 = AtomicU32::new(0);
 static UI_FRAMES: AtomicU32 = AtomicU32::new(0);
 static LIBRARY_CALLS: AtomicU32 = AtomicU32::new(0);
+static USB_CALLS: AtomicU32 = AtomicU32::new(0);
 
-/// Pend the RTIC-bound `am_software0_isr` through RTIC's supported pend API.
-/// In RTIC 2.4.0 `rtic::pend` is re-exported from `export` (`src/lib.rs:47`)
-/// and calls `cortex_m::peripheral::NVIC::pend`
+/// Pend the RTIC-bound `am_software0_isr` / `am_software3_isr` through RTIC's
+/// supported pend API. In RTIC 2.4.0 `rtic::pend` is re-exported from
+/// `export` (`src/lib.rs:47`) and calls `cortex_m::peripheral::NVIC::pend`
 /// (`src/export/cortex_common.rs:13-17`).
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 fn pend_nvic(irq: u16) {
@@ -62,8 +68,7 @@ fn pend_nvic(irq: u16) {
 
     let line = match irq {
         NATIVE_IRQ => interrupt::am_software0_isr,
-        UI_IRQ => interrupt::am_software1_isr,
-        LIBRARY_IRQ => interrupt::am_software2_isr,
+        USB_IRQ => interrupt::am_software3_isr,
         _ => unreachable!(),
     };
     rtic::pend(line);
@@ -81,9 +86,9 @@ fn pend_nvic(irq: u16) {
     unsafe { ap510_rtic_host_pend_nvic(irq) };
 }
 
-/// Install the bridge. The C path still owns boot and the scheduler; this
-/// only records that the C mailbox exists. It does not pend the RTIC IRQ or
-/// add a second producer/consumer to the mailbox.
+/// Install the bridge. The C path still owns boot; this only records that the
+/// C mailbox exists. It does not pend an RTIC IRQ or add a second
+/// producer/consumer to the mailbox.
 #[no_mangle]
 pub extern "C" fn ap510_rtic_start() -> bool {
     if unsafe { system_tasks_native_mailbox() }.is_null() {
@@ -114,59 +119,43 @@ pub extern "C" fn ap510_rtic_post_event(event: *const NativeEvent) -> bool {
     true
 }
 
-/// TEMPORARY step 5a cadence bridge. One 1 ms FreeRTOS tick from
-/// `vApplicationTickHook()` enters here; both dividers are advanced and their
-/// NVIC lines are pended ONLY on their boundary. The UI period is read from
-/// C (`creative_runtime_ui_frame_period_ms`) and the library period from C
-/// (`system_tasks_library_period_ms`), so Rust holds no second cadence
-/// authority. A single combined entry keeps the ABI at four C call-ins.
-/// Step 5b deletes this entry when SysTick, Ambiq CTimer and the USB completion
-/// ISR become the final sources and FreeRTOS is removed.
+/// Final USB source: `__wrap_am_usb_isr` runs the vendored DCD handler first,
+/// then calls this entry; one call pends one `am_software3_isr` hardware task
+/// and nothing else. There is no 1 kHz poll and no FreeRTOS `usb_task`.
 #[no_mangle]
-pub extern "C" fn ap510_rtic_tick_1ms(ticks: u32) {
-    UI_TICKS.fetch_add(ticks, Ordering::SeqCst);
-    LIBRARY_TICKS.fetch_add(ticks, Ordering::SeqCst);
-
-    let ui_period = unsafe { creative_runtime_ui_frame_period_ms() };
-    if advance_divider(&UI_PHASE, ticks, ui_period) {
-        pend_nvic(UI_IRQ);
-    }
-
-    let library_period = unsafe { system_tasks_library_period_ms() };
-    if advance_divider(&LIBRARY_PHASE, ticks, library_period) {
-        pend_nvic(LIBRARY_IRQ);
-    }
+pub extern "C" fn ap510_rtic_usb_event() {
+    pend_nvic(USB_IRQ);
 }
 
-/// Single-caller phase accumulator: a boundary consumes exactly one period.
-/// A zero period from C is ignored rather than dividing by zero.
-fn advance_divider(phase: &AtomicU32, ticks: u32, period_ms: u32) -> bool {
-    if period_ms == 0 {
-        return false;
-    }
-    let before = phase.fetch_add(ticks, Ordering::SeqCst);
-    let total = before.wrapping_add(ticks);
-    if total >= period_ms {
-        phase.store(total % period_ms, Ordering::SeqCst);
-        true
-    } else {
-        false
-    }
-}
-
-/// The UI hardware task's body, shared with the host pend test. The frame
-/// counter is Rust static state; the frame contents stay in the C UI source.
+/// The SysTick exception's RTIC task body. The frame counter is Rust static
+/// state; the frame contents stay in the C UI source. Called directly by the
+/// exception-bound task (no pend and no divider).
 pub fn ui_task_body() -> u32 {
     let frame_number = UI_FRAMES.fetch_add(1, Ordering::SeqCst);
     unsafe { ui_source_tick(frame_number) };
     frame_number
 }
 
-/// The library hardware task's body. No service logic is copied: the only
-/// call is the existing `usb_medium_service()` ownership handshake.
+/// The STimer compare0 RTIC task body. Clear the compare interrupt exactly as
+/// the HAL requires, re-arm from the C-owned period through the HAL's public
+/// API, then call the existing ownership handshake. No service logic is
+/// copied and no STimer register is touched here.
 pub fn library_task_body() {
+    unsafe { am_hal_stimer_int_clear(STIMER_INT_COMPAREA) };
+    let period_ms = unsafe { system_tasks_library_period_ms() };
+    let mut delta = (period_ms.wrapping_mul(STIMER_TICKS_PER_SECOND)) / 1000;
+    if delta < STIMER_MIN_DELTA {
+        delta = STIMER_MIN_DELTA;
+    }
+    unsafe { am_hal_stimer_compare_delta_set(0, delta) };
     unsafe { usb_medium_service() };
     LIBRARY_CALLS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The USB hardware task body: `usb_msc_task()` and nothing else.
+pub fn usb_task_body() {
+    unsafe { usb_msc_task() };
+    USB_CALLS.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Drain the mailbox to empty on one pend, dispatching in FIFO order through
@@ -198,22 +187,6 @@ pub fn started() -> bool {
     STARTED.load(Ordering::SeqCst)
 }
 
-pub fn ui_ticks() -> u32 {
-    UI_TICKS.load(Ordering::SeqCst)
-}
-
-pub fn library_ticks() -> u32 {
-    LIBRARY_TICKS.load(Ordering::SeqCst)
-}
-
-pub fn ui_phase() -> u32 {
-    UI_PHASE.load(Ordering::SeqCst)
-}
-
-pub fn library_phase() -> u32 {
-    LIBRARY_PHASE.load(Ordering::SeqCst)
-}
-
 pub fn ui_frames() -> u32 {
     UI_FRAMES.load(Ordering::SeqCst)
 }
@@ -222,14 +195,14 @@ pub fn library_calls() -> u32 {
     LIBRARY_CALLS.load(Ordering::SeqCst)
 }
 
-/// Host-test-only reset. Never compiled into the image; the tick hook is the
-/// only writer of the divider state in firmware.
+pub fn usb_calls() -> u32 {
+    USB_CALLS.load(Ordering::SeqCst)
+}
+
+/// Host-test-only reset. Never compiled into the image.
 #[cfg(not(all(target_arch = "arm", target_os = "none")))]
 pub fn reset_for_host_tests() {
-    UI_TICKS.store(0, Ordering::SeqCst);
-    LIBRARY_TICKS.store(0, Ordering::SeqCst);
-    UI_PHASE.store(0, Ordering::SeqCst);
-    LIBRARY_PHASE.store(0, Ordering::SeqCst);
     UI_FRAMES.store(0, Ordering::SeqCst);
     LIBRARY_CALLS.store(0, Ordering::SeqCst);
+    USB_CALLS.store(0, Ordering::SeqCst);
 }
