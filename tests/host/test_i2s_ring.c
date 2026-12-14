@@ -7,6 +7,7 @@
  * the ring are the only things under test.
  */
 #include <assert.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -64,11 +65,34 @@ static i2s_out_status_t fake_submit(void *context, const int16_t *frames, uint16
 
 /* ─── fake codec I2C ──────────────────────────────────────────────────────*/
 
+#define CODEC_WRITE_LOG_CAPACITY 512U
+
+typedef struct {
+    uint8_t page;
+    uint8_t reg;
+    uint8_t value;
+    bool page_select;
+} codec_write_record_t;
+
 typedef struct {
     uint8_t current_page;
-    uint32_t writes;
+    uint32_t writes; /* every HAL call, page selects included */
+    size_t logged;
+    codec_write_record_t log[CODEC_WRITE_LOG_CAPACITY];
+    /* 1-based HAL call ordinal that must NAK; 0 = never fail. */
     size_t fail_on_write;
 } fake_codec_t;
+
+static void codec_log(fake_codec_t *fake, uint8_t page, uint8_t reg, uint8_t value,
+                      bool page_select) {
+    if (fake->logged < CODEC_WRITE_LOG_CAPACITY) {
+        fake->log[fake->logged].page = page;
+        fake->log[fake->logged].reg = reg;
+        fake->log[fake->logged].value = value;
+        fake->log[fake->logged].page_select = page_select;
+        ++fake->logged;
+    }
+}
 
 static aic3204_status_t codec_select_page(void *context, uint8_t page) {
     fake_codec_t *fake = (fake_codec_t *)context;
@@ -76,19 +100,36 @@ static aic3204_status_t codec_select_page(void *context, uint8_t page) {
     if (fake->fail_on_write != 0U && fake->writes == fake->fail_on_write) {
         return AIC3204_ERR_I2C;
     }
+    codec_log(fake, page, AIC3204_PAGE_SELECT_REG, page, true);
     fake->current_page = page;
     return AIC3204_OK;
 }
 
 static aic3204_status_t codec_write_reg(void *context, uint8_t reg, uint8_t value) {
     fake_codec_t *fake = (fake_codec_t *)context;
-    (void)reg;
-    (void)value;
     ++fake->writes;
     if (fake->fail_on_write != 0U && fake->writes == fake->fail_on_write) {
         return AIC3204_ERR_I2C;
     }
+    /* The page is part of the wire write; discarding it hid the binding's
+     * page-cache behaviour from this test. */
+    codec_log(fake, fake->current_page, reg, value, false);
     return AIC3204_OK;
+}
+
+/* FNV-1a over every recorded (page, reg, value, page_select) tuple: a full
+ * write-stream golden that stays reviewable instead of a 200-entry array. */
+static uint32_t codec_write_golden(const fake_codec_t *fake) {
+    uint32_t hash = 0x811c9dc5U;
+    for (size_t i = 0; i < fake->logged; ++i) {
+        const codec_write_record_t *rec = &fake->log[i];
+        const uint8_t bytes[4] = {rec->page, rec->reg, rec->value, rec->page_select ? 1U : 0U};
+        for (size_t b = 0; b < sizeof(bytes); ++b) {
+            hash ^= bytes[b];
+            hash *= 0x01000193U;
+        }
+    }
+    return hash;
 }
 
 /* ─── storage (the ring is ~5 KiB; keep it off the stack) ─────────────────*/
@@ -177,9 +218,28 @@ static void test_plan_rejects_zero(void) {
 
 /* ─── register values ─────────────────────────────────────────────────────*/
 
+/* The exact words the asserted plan must produce. Written out independently
+ * of i2s_out_register_values() so an arithmetic edit is a red test, not a
+ * recomputed golden. Field-by-field decoding below says what each bit means. */
+static const i2s_out_regs_t k_expected_regs = {
+    .clkcfg = 0x00000161U,
+    .amqcfg = 0x00000003U,
+    .intdiv = 0x0000001FU,
+    .fracdiv = 0x40000000U,
+    .i2sdatacfg = 0x00000142U,
+    .i2siocfg = 0x010501F1U,
+    .dmacfg = 0x00002010U,
+    .txfifolowerlimit = 0U,
+    .mclkout_div = 3U,
+};
+
 static void test_register_values_describe_16_bit_stereo_master(void) {
     const i2s_out_config_t config = i2s_out_build_config(I2S_OUT_FS_HZ);
     const i2s_out_regs_t *regs = &config.regs;
+
+    /* Compare the WHOLE register image, not just the fields decoded above: a
+     * reserved bit or an unasserted word cannot drift past this check. */
+    assert(memcmp(regs, &k_expected_regs, sizeof(k_expected_regs)) == 0);
 
     assert(config.sample_rate_hz == 48000U);
     assert(config.half_frames == I2S_OUT_HALF_FRAMES);
@@ -245,7 +305,11 @@ static void test_ring_wraps_and_preserves_order(void) {
     assert(g_i2s.configure_calls == 1U);
     assert(g_i2s.start_calls == 1U);
     assert(g_i2s.submit_calls == 2U); /* both descriptors primed */
-    assert(g_i2s.last_config.clock.fs_hz == 48000U);
+    /* What the HAL actually received is the asserted register image, not a
+     * derived copy built by the caller. */
+    assert(memcmp(&g_i2s.last_config.regs, &k_expected_regs, sizeof(k_expected_regs)) == 0);
+    assert(g_i2s.last_config.sample_rate_hz == 48000U);
+    assert(g_i2s.last_config.half_frames == I2S_OUT_HALF_FRAMES);
     assert(i2s_out_queued_frames(&g_ring) == 0U);
 
     uint32_t pushed = 0;
@@ -495,13 +559,91 @@ static void test_boot_binding_installs_both_vtables(void) {
     assert(audio_board_bindings_ready(&service));
 }
 
+/* The first 30 wire writes of audio_service_start_output(): the independent
+ * cold-start golden from tests/host/test_aic3204_regs.c, with the page on
+ * every register write. The EQ preset that follows is pinned by the full
+ * stream hash below. */
+static const codec_write_record_t k_cold_start_writes[] = {
+    {0U, AIC3204_PAGE_SELECT_REG, 0U, true},
+    {0U, AIC3204_REG_SOFTWARE_RESET, 0x01U, false},
+    {0U, AIC3204_REG_CLOCK_MUX, 0x00U, false},
+    {0U, AIC3204_REG_PLL_PR, 0x11U, false},
+    {0U, AIC3204_REG_NDAC, 0x81U, false},
+    {0U, AIC3204_REG_MDAC, 0x85U, false},
+    {0U, AIC3204_REG_DOSR_MSB, 0x00U, false},
+    {0U, AIC3204_REG_DOSR_LSB, 0x32U, false},
+    {0U, AIC3204_REG_AUDIO_IF_CTRL1, 0x00U, false},
+    {0U, AIC3204_REG_AUDIO_IF_CTRL2, 0x00U, false},
+    {0U, AIC3204_REG_AUDIO_IF_CTRL3, 0x08U, false},
+    {1U, AIC3204_PAGE_SELECT_REG, 1U, true},
+    {1U, AIC3204_REG_PWR_CFG, 0x08U, false},
+    {1U, AIC3204_REG_LDO_CTRL, 0x01U, false},
+    {1U, AIC3204_REG_REF_POWER, 0x01U, false},
+    {1U, AIC3204_REG_HP_COMMON_MODE, 0x00U, false},
+    {1U, AIC3204_REG_LDAC_ROUTE, 0x08U, false},
+    {1U, AIC3204_REG_RDAC_ROUTE, 0x08U, false},
+    {1U, AIC3204_REG_HPL_ROUTE, 0x08U, false},
+    {1U, AIC3204_REG_HPR_ROUTE, 0x08U, false},
+    {1U, AIC3204_REG_HPL_GAIN, 0x00U, false},
+    {1U, AIC3204_REG_HPR_GAIN, 0x00U, false},
+    {1U, AIC3204_REG_HP_POP, 0x25U, false},
+    {1U, AIC3204_REG_HPL_DRIVER, 0x30U, false},
+    {0U, AIC3204_PAGE_SELECT_REG, 0U, true},
+    {0U, AIC3204_REG_DAC_PRB, AIC3204_PRB_P1, false},
+    {0U, AIC3204_REG_DAC_CHANNEL_SETUP1, 0xD4U, false},
+    {0U, AIC3204_REG_DAC_MUTE, 0x00U, false},
+    {0U, AIC3204_REG_DAC_L_GAIN, 0x00U, false},
+    {0U, AIC3204_REG_DAC_R_GAIN, 0x00U, false},
+};
+/* Full audio_service_start_output() wire stream: 30 cold-start writes plus
+ * the EQ preset's page selects and coefficient/volume writes. */
+#define EXPECTED_CODEC_WRITES 218U
+#define EXPECTED_CODEC_GOLDEN 0xCBC6C1FBU
+
+static void test_codec_writes_are_the_programmed_plan(void) {
+    reset_fakes();
+    audio_service_t service;
+    audio_service_init(&service);
+    assert(audio_service_attach_i2s_output(&service, &g_ring, &g_codec_hal) == AUDIO_SERVICE_OK);
+    assert(audio_service_start_output(&service) == AUDIO_SERVICE_OK);
+
+    const size_t cold = sizeof(k_cold_start_writes) / sizeof(k_cold_start_writes[0]);
+    assert(g_codec.logged >= cold);
+    for (size_t i = 0; i < cold; ++i) {
+        assert(memcmp(&g_codec.log[i], &k_cold_start_writes[i], sizeof(k_cold_start_writes[0])) ==
+               0);
+    }
+    assert(g_codec.logged == EXPECTED_CODEC_WRITES);
+    assert(codec_write_golden(&g_codec) == EXPECTED_CODEC_GOLDEN);
+    assert(g_i2s.configure_calls == 1U);
+    assert(g_i2s.submit_calls == 2U);
+    assert(g_i2s.start_calls == 1U);
+}
+
+/* A NAK on a later write is reported, not recorded as a success: the binding
+ * can fail on the wire, and the write that failed is the one the report names. */
+static void test_codec_write_failure_stops_the_binding(void) {
+    reset_fakes();
+    g_codec.fail_on_write = 13U; /* first register write on page 1 */
+
+    audio_service_t service;
+    audio_service_init(&service);
+    assert(audio_service_attach_i2s_output(&service, &g_ring, &g_codec_hal) == AUDIO_SERVICE_OK);
+    assert(audio_service_start_output(&service) == AUDIO_SERVICE_BACKEND_ERROR);
+    assert(!audio_service_hardware_ready(&service));
+    assert(g_i2s.configure_calls == 0U); /* the ring never starts on a NAK */
+    assert(g_i2s.start_calls == 0U);
+    assert(g_codec.logged == 12U); /* 11 page-0 writes + the page-1 select */
+    assert(g_codec.log[11].page == 1U && g_codec.log[11].page_select);
+    assert(g_codec.writes == 13U); /* the failing write was attempted */
+}
+
 /* Integration 3: the player's codec view is a TYPED backend, not a cast of
  * the installed output vtable. The two structs differ where `ready` and
  * `set_volume_db_q8` sit, so a cast would hand the player a volume function
  * pointer where it expects a PCM write. Prove both the layout difference and
  * the behaviour: one write call reaches the live, bounded ring. */
-_Static_assert(offsetof(aic3204_backend_t, write) !=
-                   offsetof(aic3204_output_backend_t, write),
+_Static_assert(offsetof(aic3204_backend_t, write) != offsetof(aic3204_output_backend_t, write),
                "player codec backend must not be a cast of the output backend");
 
 static void test_player_codec_backend_is_a_bounded_view(void) {
@@ -573,6 +715,8 @@ int main(void) {
     test_attach_rejects_missing_parts();
     test_start_requires_a_hal();
     test_boot_binding_installs_both_vtables();
+    test_codec_writes_are_the_programmed_plan();
+    test_codec_write_failure_stops_the_binding();
     test_player_codec_backend_is_a_bounded_view();
     test_boot_binding_refuses_a_missing_half();
     return 0;

@@ -261,13 +261,29 @@ target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
 # Adapter-boundary test: the host-owned translation layer and the pinned
 # engine, including the second-CONNECT_IND regression. Recovery detectors and
 # bond projection are engine-owned and tested here through the translation.
+# The transport poll accessors are folded into this SAME executable (no new
+# CTest row): src/system_tasks.c is linked as the image source, with counting
+# fakes for its dependency calls and the real src/usb_cdc.c drained through a
+# fake one-FIFO TinyUSB device. usb_cdc_task is renamed only in this target's
+# copy of that source so the count wrapper can wrap the real implementation.
 add_executable(test_ble_mini_engine_adapter
     "${PROJECT_ROOT}/tests/host/test_ble_mini_engine_adapter.c"
+    "${PROJECT_ROOT}/src/system_tasks.c"
+    "${PROJECT_ROOT}/src/usb_cdc.c"
+    "${PROJECT_ROOT}/tests/host/stubs/system_task_poll_stubs.c"
+)
+set_source_files_properties(
+    "${PROJECT_ROOT}/src/usb_cdc.c"
+    PROPERTIES COMPILE_DEFINITIONS usb_cdc_task=real_usb_cdc_task
 )
 target_link_libraries(test_ble_mini_engine_adapter PRIVATE minible_engine)
 target_include_directories(test_ble_mini_engine_adapter PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/ports/miniBLE"
+    "${PROJECT_ROOT}/rust/rtic-pilot/include"
+    "${PROJECT_ROOT}/tests/host/stubs"
+    "${PROJECT_ROOT}/vendor/nsx-ambiq-sdk/modules/nsx-core/includes-api"
+    "${PROJECT_ROOT}/third_party/littlefs"
 )
 # SR1120 fake-SPI framing (docs/SR1120.md): the same driver source a board
 # would bind through an injected SPI interface, driven here by a transaction

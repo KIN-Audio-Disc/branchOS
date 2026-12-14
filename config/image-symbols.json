@@ -5,8 +5,7 @@
     "entry is a reviewable line; a green host test is not evidence.",
     "'known_absent' records documented gaps. Removing an entry after the gap closes is",
     "part of closing it — the check fails if a gapless tree still records one.",
-    "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets",
-    "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets of each hardware task, and the bounded heap authority for NemaGFX. Integration 1 adds the one-image BLE/CDC symbols, poll entry points and the single KDP lock owner. Integration 2 closes the I2S/codec HAL gaps: the boot path installs both vtables and the vendored am_hal_i2s.c is compiled into the one image. Integration 3 closes the last two recorded gaps: audio_player_task is the bounded decode owned by src/audio_player.c and called once by native IRQ 92, and kestrel_view_home is retired because leafOS owns navigation. Integration 4 binds the boot-validated asset store to that decoder before player init: kin_asset_store_boot reaches main.c's bound manifest and audio_player_bind_asset_store installs it, so a load reads littlefs through /audio.index rather than refusing. known_absent is empty."
+    "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets of each hardware task, and the bounded heap authority for NemaGFX. Integration 1 adds the one-image BLE/CDC symbols, poll entry points and the single KDP lock owner. Integration 2 closes the I2S/codec HAL gaps: the boot path installs both vtables and the vendored am_hal_i2s.c is compiled into the one image. Integration 3 closes the last two recorded gaps: audio_player_task is the bounded decode owned by src/audio_player.c and called once by native IRQ 92, and kestrel_view_home is retired because leafOS owns navigation. Integration 4 binds the boot-validated asset store to that decoder before player init: kin_asset_store_boot reaches main.c's bound manifest and audio_player_bind_asset_store installs it, so a load reads littlefs through /audio.index rather than refusing. known_absent now names the three retired scheduler authorities as regression guards."
   ],
   "required": {
     "kin_catalog_mount": "boot mounts a pack from storage; without it the catalog is unreachable and --gc-sections drops it (verified absent once already)",
@@ -56,5 +55,9 @@
     "am_hal_i2s": "owned presence anchor for the vendored am_hal_i2s.c compiled from the public Ambiq SDK; its function-pointer table is how the binding calls I2S/DMA, so --gc-sections cannot keep the anchor without the HAL (integration 2).",
     "audio_player_task": "integration 3: the real bounded dr_mp3 decode/dispatch from src/audio_player.c, which is now the single owner of the player API. system_tasks_audio_decode() calls it exactly once from the native IRQ 92 I2S hand-off; one call decodes at most AUDIO_PLAYER_BUFFER_FRAMES frames and makes at most one non-blocking i2s_out_write to the live codec sink. No second player definition, timer or software task exists."
   },
-  "known_absent": {}
+  "known_absent": {
+    "vApplicationTickHook": "removed authority: step 7 deleted the FreeRTOS tick hook; SysTick is RTIC's ui_source_tick through __wrap_SysTick_Handler and STimer compare0 is the only housekeeping cadence",
+    "ap510_rtic_tick_1ms": "removed authority: step 5a's 1 ms tick bridge was deleted; no 1 kHz scheduler remains, only the SysTick and STimer hardware vectors",
+    "xTaskCreate": "removed authority: step 7 removed the scheduler and every task creation; the four hardware tasks are NVIC/exception-bound RTIC tasks, not FreeRTOS tasks"
+  }
 }

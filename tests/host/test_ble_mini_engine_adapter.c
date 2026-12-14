@@ -10,7 +10,11 @@
 
 #include "ble_mini_engine_adapter.h"
 #include "minible/minible_abi.h"
+#include "rtic_bridge.h"
 #include "smp_mini.h"
+#include "system_task_poll_stubs.h"
+#include "tusb.h"
+#include "usb_cdc.h"
 
 static mini_ble_evt_t base_evt(mini_ble_evt_type_t type, uint16_t handle) {
     mini_ble_evt_t evt;
@@ -21,6 +25,66 @@ static mini_ble_evt_t base_evt(mini_ble_evt_type_t type, uint16_t handle) {
     static const uint8_t peer[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02};
     memcpy(evt.peer_addr, peer, sizeof(peer));
     return evt;
+}
+
+/* The two bounded transport poll accessors in src/system_tasks.c are invoked
+ * by the STimer compare0 and USB completion RTIC tasks. This target links the
+ * real accessors and counts the three calls they make, so a string-only
+ * presence check can no longer stand in for their cadence. */
+_Static_assert(HOST_CDC_FIFO_BYTES == 512U,
+               "the CDC completion drain must match CFG_TUD_CDC_RX_BUFSIZE");
+
+static uint8_t s_rx_bytes[HOST_CDC_FIFO_BYTES];
+static uint32_t s_rx_total;
+static uint32_t s_rx_chunks;
+static uint32_t s_rx_max_chunk;
+
+static void count_rx(const uint8_t *data, size_t len) {
+    assert(data != NULL);
+    if (s_rx_total + len <= sizeof(s_rx_bytes)) {
+        memcpy(s_rx_bytes + s_rx_total, data, len);
+    }
+    s_rx_total += (uint32_t)len;
+    ++s_rx_chunks;
+    if ((uint32_t)len > s_rx_max_chunk) {
+        s_rx_max_chunk = (uint32_t)len;
+    }
+}
+
+static void test_transport_poll_accessors(void) {
+    /* One STimer compare0 housekeeping pass: one driver poll, one host poll,
+     * and the cadence still comes from the C-owned 250 ms period. */
+    test_poll_fakes_reset();
+    assert(system_tasks_library_period_ms() == 250U);
+    system_tasks_ble_housekeeping();
+    assert(test_mini_ble_poll_calls() == 1U);
+    assert(test_ble_mini_host_poll_calls() == 1U);
+    system_tasks_ble_housekeeping();
+    assert(test_mini_ble_poll_calls() == 2U);
+    assert(test_ble_mini_host_poll_calls() == 2U);
+
+    /* One USB completion: exactly one call to the real usb_cdc_task, which
+     * drains the full 512-byte RX FIFO in bounded 64-byte reads. A second
+     * completion with an empty FIFO makes no further read. */
+    test_poll_fakes_reset();
+    assert(usb_cdc_init());
+    usb_cdc_set_rx_callback(count_rx);
+    test_cdc_fifo_fill(HOST_CDC_FIFO_BYTES);
+    system_tasks_usb_poll();
+    assert(test_usb_cdc_task_calls() == 1U);
+    assert(test_cdc_bytes_read() == HOST_CDC_FIFO_BYTES);
+    assert(test_cdc_read_calls() == 8U);
+    assert(test_cdc_max_read() <= 64U);
+    assert(s_rx_total == HOST_CDC_FIFO_BYTES);
+    assert(s_rx_chunks == 8U);
+    assert(s_rx_max_chunk <= 64U);
+    for (uint32_t i = 0; i < HOST_CDC_FIFO_BYTES; ++i) {
+        assert(s_rx_bytes[i] == (uint8_t)(i & 0xFFU));
+    }
+    system_tasks_usb_poll();
+    assert(test_usb_cdc_task_calls() == 2U);
+    assert(test_cdc_read_calls() == 8U);
+    assert(s_rx_total == HOST_CDC_FIFO_BYTES);
 }
 
 int main(void) {
@@ -116,6 +180,7 @@ int main(void) {
     assert(health.connect_accepts == 2 && health.disconnects == 1 && health.adv_restarts == 1);
     assert(lc.lifecycle.slot[0] == MB_SLOT_ACTIVE && lc.lifecycle.handle[0] == 2);
 
+    test_transport_poll_accessors();
     printf("=== ble_mini_engine_adapter PASS ===\n");
     return 0;
 }

@@ -10,6 +10,9 @@ use std::sync::Mutex;
 use ap510_rtic_pilot::ffi::{self, NativeEvent};
 
 const CAPACITY: usize = 32;
+// The full-mailbox drain plus the later one-event hand-off each dispatch;
+// keep room for both in the recording array.
+const DISPATCH_CAPACITY: usize = CAPACITY + 2;
 
 #[repr(C)]
 struct TestMailbox {
@@ -39,6 +42,18 @@ fn event_for(i: usize) -> NativeEvent {
     }
 }
 
+/// NATIVE_EVENT_I2S_HALF (src/native_mailbox.h): the one I2S hand-off that
+/// authorises a bounded decode in the native hardware task.
+fn i2s_half_event() -> NativeEvent {
+    NativeEvent {
+        type_: 1,
+        channel: 0,
+        frames: 128,
+        buffer: 0x2000_2000,
+        timestamp: 7,
+    }
+}
+
 static mut MAILBOX: TestMailbox = TestMailbox {
     events: [zero_event(); CAPACITY],
     write_index: 0,
@@ -46,7 +61,7 @@ static mut MAILBOX: TestMailbox = TestMailbox {
     dropped: 0,
 };
 // Dispatch order is recorded in caller storage; no allocator is involved.
-static mut DISPATCHED: [NativeEvent; CAPACITY] = [zero_event(); CAPACITY];
+static mut DISPATCHED: [NativeEvent; DISPATCH_CAPACITY] = [zero_event(); DISPATCH_CAPACITY];
 static PUSH_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 static POP_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 static DISPATCH_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -144,7 +159,7 @@ extern "C" fn native_mailbox_pop(mailbox: *mut c_void, event: *mut NativeEvent) 
 extern "C" fn audio_service_process_native_event(_service: *mut c_void, event: *const NativeEvent) {
     assert!(!event.is_null());
     let n = DISPATCH_COUNT.fetch_add(1, Ordering::SeqCst) as usize;
-    assert!(n < CAPACITY);
+    assert!(n < DISPATCH_CAPACITY);
     unsafe { core::ptr::addr_of_mut!(DISPATCHED[n]).write(*event) };
 }
 
@@ -268,14 +283,34 @@ fn native_hand_over_posts_pends_and_drains_to_empty() {
     assert_eq!(popped, event);
     assert_eq!(ffi::drain_native_all(), 0);
     // Draining alone never decodes: the decode is owned by the native task
-    // body, which calls the existing C accessor exactly once per hand-off.
+    // body, and an empty pend is not a hand-off.
     assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), 0);
     assert_eq!(ffi::audio_decodes(), 0);
-    for handoff in 1..=2u32 {
-        assert_eq!(ffi::native_task_body(), 0); // nothing left in the mailbox
-        assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), handoff);
-        assert_eq!(ffi::audio_decodes(), handoff);
-    }
+    let pends_before = NATIVE_PENDS.load(Ordering::SeqCst);
+    let dispatched_before = DISPATCH_COUNT.load(Ordering::SeqCst);
+    let pops_before = POP_ATTEMPTS.load(Ordering::SeqCst);
+    assert_eq!(ffi::native_task_body(), 0);
+    assert_eq!(POP_ATTEMPTS.load(Ordering::SeqCst), pops_before + 1);
+    assert_eq!(DISPATCH_COUNT.load(Ordering::SeqCst), dispatched_before);
+    assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), 0);
+    assert_eq!(ffi::audio_decodes(), 0);
+    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst), pends_before);
+
+    // One posted I2S half hand-off pends the native line once, dispatches the
+    // event once and calls the existing C decode accessor exactly once.
+    let handoff = i2s_half_event();
+    assert!(ffi::ap510_rtic_post_event(&handoff));
+    assert_eq!(NATIVE_PENDS.load(Ordering::SeqCst), pends_before + 1);
+    assert_eq!(ffi::native_task_body(), 1);
+    assert_eq!(DISPATCH_COUNT.load(Ordering::SeqCst), dispatched_before + 1);
+    assert_eq!(unsafe { DISPATCHED[dispatched_before as usize] }, handoff);
+    assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), 1);
+    assert_eq!(ffi::audio_decodes(), 1);
+
+    // A second pend with nothing in the mailbox must not repeat the decode.
+    assert_eq!(ffi::native_task_body(), 0);
+    assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), 1);
+    assert_eq!(ffi::audio_decodes(), 1);
     assert_eq!(UNEXPECTED_PENDS.load(Ordering::SeqCst), 0);
 }
 

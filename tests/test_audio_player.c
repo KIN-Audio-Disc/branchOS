@@ -449,6 +449,15 @@ static void test_one_handoff_is_one_bounded_decode(void) {
 #define IMG_MISSING_PATH                                                                           \
     "audio/1111111111111111111111111111111111111111111111111111111111111111.mp3"
 #define IMG_SHORT_PATH "audio/2222222222222222222222222222222222222222222222222222222222222222.mp3"
+/* A real file under an id the manifest never names. */
+#define IMG_UNKNOWN_PATH                                                                           \
+    "audio/3333333333333333333333333333333333333333333333333333333333333333.mp3"
+/* Same leading id (71715235) as the manifest track, different digest tail:
+ * the id resolves but the requested path is not the manifest's path. */
+#define IMG_MISMATCH_PATH                                                                          \
+    "audio/71715235"                                                                               \
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"                                     \
+    ".mp3"
 
 /* 16-byte header + three 40-byte entries, crc32 0xB1954F01 over the entries.
  * Entries ascend by id; each id is the first four bytes of its own digest. */
@@ -554,6 +563,16 @@ static void status_is(audio_player_status_t want, const char *what) {
     assert(audio_player_last_status() == want);
 }
 
+/* The name is the contract a host sees; an enum match alone cannot catch a
+ * renamed status string. */
+static void status_name_is(const char *expected) {
+    const char *name = audio_player_status_name(audio_player_last_status());
+    if (strcmp(name, expected) != 0) {
+        printf("test_audio_player: FAIL status name: got %s, want %s\n", name, expected);
+    }
+    assert(strcmp(name, expected) == 0);
+}
+
 static void bind_image_store(kin_asset_store_t *store, kin_lfs_t *fs, uint8_t *buffer) {
     reset_mock();
     audio_player_init();
@@ -611,6 +630,28 @@ static void test_image_asset_playback(void) {
     bind_image_store(&store, &fs, store_buffer);
     assert(!audio_player_load(IMG_SHORT_PATH));
     status_is(AUDIO_PLAYER_ERR_SIZE, "file shorter than the manifest");
+    status_name_is("AUDIO_PLAYER_ERR_SIZE");
+
+    /* Three refusals that a config-only test cannot tell from a lie:
+     * the bytes exist under an id the index never names, the manifest's
+     * declared length is too small for the bytes on media, and the leading
+     * id resolves while the rest of the path is not the manifest's path. */
+    img_write_file(&fs, IMG_UNKNOWN_PATH, s_stereo_mp3, (uint32_t)sizeof(s_stereo_mp3));
+    bind_image_store(&store, &fs, store_buffer);
+    assert(!audio_player_load(IMG_UNKNOWN_PATH));
+    status_is(AUDIO_PLAYER_ERR_UNKNOWN, "file present under an unnamed id");
+    status_name_is("AUDIO_PLAYER_ERR_UNKNOWN");
+
+    img_write_file(&fs, IMG_SHORT_PATH, s_stereo_mp3, (uint32_t)sizeof(s_stereo_mp3));
+    bind_image_store(&store, &fs, store_buffer);
+    assert(!audio_player_load(IMG_SHORT_PATH));
+    status_is(AUDIO_PLAYER_ERR_SIZE, "file longer than the manifest");
+    status_name_is("AUDIO_PLAYER_ERR_SIZE");
+
+    bind_image_store(&store, &fs, store_buffer);
+    assert(!audio_player_load(IMG_MISMATCH_PATH));
+    status_is(AUDIO_PLAYER_ERR_PATH, "manifest path differs from requested path");
+    status_name_is("AUDIO_PLAYER_ERR_PATH");
 
     bind_image_store(&store, &fs, store_buffer);
     disk.refuse_read = 1;

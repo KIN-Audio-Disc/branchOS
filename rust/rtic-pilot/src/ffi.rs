@@ -189,8 +189,13 @@ pub fn cdc_polls() -> u32 {
 /// software task is added here.
 pub fn native_task_body() -> u32 {
     let count = drain_native_all();
-    unsafe { system_tasks_audio_decode() };
-    AUDIO_DECODES.fetch_add(1, Ordering::SeqCst);
+    // A hand-off is the authority: an empty pend is not a decode request.
+    // One pend with at least one event gets exactly one bounded decode; no
+    // event means no decode and no second cadence.
+    if count > 0 {
+        unsafe { system_tasks_audio_decode() };
+        AUDIO_DECODES.fetch_add(1, Ordering::SeqCst);
+    }
     count
 }
 
