@@ -60,6 +60,8 @@ static USB_TASKS: AtomicU32 = AtomicU32::new(0);
 // Bounded transport poll accessors, called once by their owning RTIC task.
 static BLE_HOUSEKEEPING: AtomicU32 = AtomicU32::new(0);
 static CDC_POLLS_FROM_C: AtomicU32 = AtomicU32::new(0);
+// Integration 3: the native hand-off must call exactly one bounded decode.
+static AUDIO_DECODES_FROM_C: AtomicU32 = AtomicU32::new(0);
 // Host mirrors of the C cadence authority and the HAL's public compares.
 static LIBRARY_PERIOD_MS: AtomicU32 = AtomicU32::new(250);
 static STIMER_CLEARS: AtomicU32 = AtomicU32::new(0);
@@ -179,6 +181,14 @@ extern "C" fn system_tasks_usb_poll() {
     CDC_POLLS_FROM_C.fetch_add(1, Ordering::SeqCst);
 }
 
+/// C-side native decode stub: one I2S/native hand-off must reach this exactly
+/// once. The image implementation calls audio_player_task(); the host FFI test
+/// only counts the call boundary.
+#[no_mangle]
+extern "C" fn system_tasks_audio_decode() {
+    AUDIO_DECODES_FROM_C.fetch_add(1, Ordering::SeqCst);
+}
+
 #[no_mangle]
 extern "C" fn am_hal_stimer_int_clear(ui32_interrupt: u32) {
     LAST_CLEAR_MASK.store(ui32_interrupt, Ordering::SeqCst);
@@ -207,6 +217,7 @@ fn reset_counts() {
     USB_TASKS.store(0, Ordering::SeqCst);
     BLE_HOUSEKEEPING.store(0, Ordering::SeqCst);
     CDC_POLLS_FROM_C.store(0, Ordering::SeqCst);
+    AUDIO_DECODES_FROM_C.store(0, Ordering::SeqCst);
     STIMER_CLEARS.store(0, Ordering::SeqCst);
     LAST_CLEAR_MASK.store(0, Ordering::SeqCst);
     STIMER_COMPARES.store(0, Ordering::SeqCst);
@@ -256,6 +267,15 @@ fn native_hand_over_posts_pends_and_drains_to_empty() {
     assert!(native_mailbox_pop(mailbox, &mut popped));
     assert_eq!(popped, event);
     assert_eq!(ffi::drain_native_all(), 0);
+    // Draining alone never decodes: the decode is owned by the native task
+    // body, which calls the existing C accessor exactly once per hand-off.
+    assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), 0);
+    assert_eq!(ffi::audio_decodes(), 0);
+    for handoff in 1..=2u32 {
+        assert_eq!(ffi::native_task_body(), 0); // nothing left in the mailbox
+        assert_eq!(AUDIO_DECODES_FROM_C.load(Ordering::SeqCst), handoff);
+        assert_eq!(ffi::audio_decodes(), handoff);
+    }
     assert_eq!(UNEXPECTED_PENDS.load(Ordering::SeqCst), 0);
 }
 
@@ -360,6 +380,8 @@ fn temporary_tick_hook_entry_is_gone() {
     const FFI_RS: &str = include_str!("../src/ffi.rs");
     const KDP_LOCK: &str = include_str!("../../../src/kdp_lock.c");
     const NEMA_MALLOC: &str = include_str!("../../../src/nema_custom_malloc.h");
+    const ADAPTER: &str = include_str!("../../../src/cdc_firmware_adapter.c");
+    const CMAKE: &str = include_str!("../../../CMakeLists.txt");
 
     let scheduler_config =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/FreeRTOSConfig.h");
@@ -380,6 +402,36 @@ fn temporary_tick_hook_entry_is_gone() {
     assert_eq!(SYSTEM_TASKS.matches("    mini_ble_poll();\n").count(), 1);
     assert_eq!(SYSTEM_TASKS.matches("    ble_mini_host_poll();\n").count(), 1);
     assert_eq!(SYSTEM_TASKS.matches("    usb_cdc_task();\n").count(), 1);
+    // Integration 3: one bounded decode accessor, one call to the real player.
+    assert_eq!(
+        SYSTEM_TASKS.matches("    audio_player_task();\n").count(),
+        1
+    );
+    assert_eq!(SYSTEM_TASKS.matches("void system_tasks_audio_decode(void)").count(), 1);
     assert!(!SYSTEM_TASKS.contains("while (1)"));
     assert!(!SYSTEM_TASKS.contains("while(1)"));
+
+    // Integration 3: the CDC adapter calls the real player API and defines
+    // none of it. CMake compiles the one owner into the image and forces the
+    // decode symbol past --gc-sections; config/image-symbols.json requires it.
+    for duplicate in [
+        "void audio_player_init(void)",
+        "bool audio_player_load(",
+        "bool audio_player_play(void)",
+        "void audio_player_stop(void)",
+        "void audio_player_pause(void)",
+        "void audio_player_resume(void)",
+        "bool audio_player_seek(",
+        "audio_player_state_t audio_player_state(void)",
+        "bool audio_player_info(",
+        "void audio_player_set_volume(",
+        "uint32_t audio_player_position_ms(void)",
+        "void audio_player_task(void)",
+    ] {
+        assert!(!ADAPTER.contains(duplicate), "duplicate player API: {duplicate}");
+    }
+    assert!(ADAPTER.contains("audio_player_init();"));
+    assert!(ADAPTER.contains("audio_player_stop();"));
+    assert!(CMAKE.contains("src/audio_player.c"));
+    assert!(CMAKE.contains("-Wl,-u,audio_player_task"));
 }

@@ -7,6 +7,7 @@
  * the ring are the only things under test.
  */
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -494,6 +495,43 @@ static void test_boot_binding_installs_both_vtables(void) {
     assert(audio_board_bindings_ready(&service));
 }
 
+/* Integration 3: the player's codec view is a TYPED backend, not a cast of
+ * the installed output vtable. The two structs differ where `ready` and
+ * `set_volume_db_q8` sit, so a cast would hand the player a volume function
+ * pointer where it expects a PCM write. Prove both the layout difference and
+ * the behaviour: one write call reaches the live, bounded ring. */
+_Static_assert(offsetof(aic3204_backend_t, write) !=
+                   offsetof(aic3204_output_backend_t, write),
+               "player codec backend must not be a cast of the output backend");
+
+static void test_player_codec_backend_is_a_bounded_view(void) {
+    aic3204_backend_t backend;
+    audio_service_t service;
+    memset(&backend, 0, sizeof(backend));
+    audio_service_init(&service);
+    assert(!audio_board_bindings_player_codec(&service, &backend));
+    assert(audio_board_bindings_install(&service, &g_ring, &g_i2s_hal, &g_codec_hal) ==
+           AUDIO_SERVICE_OK);
+    assert(audio_service_start_output(&service) == AUDIO_SERVICE_OK);
+    assert(audio_board_bindings_player_codec(&service, &backend));
+    assert(backend.init != NULL && backend.start != NULL && backend.stop != NULL);
+    assert(backend.set_volume_db_q8 != NULL && backend.write != NULL);
+    assert(backend.context == &service);
+
+    for (size_t i = 0; i < 512U; i++) {
+        g_scratch[i] = (int16_t)(i * 37U);
+    }
+    const size_t frames = 256U;
+    const size_t written = backend.write(backend.context, g_scratch, frames);
+    assert(written <= frames);
+    assert(written == frames);
+    assert(i2s_out_queued_frames(&g_ring) == written);
+    /* The player owns volume; this field exists only because the vtable is
+     * shared, and it changes no samples or hardware state. */
+    assert(backend.set_volume_db_q8(backend.context, -256) == AUDIO_SERVICE_OK);
+    assert(i2s_out_queued_frames(&g_ring) == written);
+}
+
 static void test_boot_binding_refuses_a_missing_half(void) {
     reset_fakes();
     audio_service_t service;
@@ -535,6 +573,7 @@ int main(void) {
     test_attach_rejects_missing_parts();
     test_start_requires_a_hal();
     test_boot_binding_installs_both_vtables();
+    test_player_codec_backend_is_a_bounded_view();
     test_boot_binding_refuses_a_missing_half();
     return 0;
 }

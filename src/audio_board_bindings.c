@@ -63,6 +63,74 @@ bool audio_board_bindings_ready(const audio_service_t *service) {
     return audio_service_hardware_ready(service);
 }
 
+/* ── player codec backend (a view over the installed output path) ────────
+ *
+ * src/audio_player.c binds an aic3204_backend_t through audio_player_bind_codec().
+ * That vtable has a different field order from aic3204_output_backend_t (the
+ * output vtable has `ready` where the codec vtable has `set_volume_db_q8`), so
+ * it is never a cast: each field below forwards to the ONE installed output
+ * function with the service's own context. There is no second driver, ring or
+ * volume stage here. The player applies its Q8 gain to the PCM before write().
+ */
+static audio_service_status_t board_player_codec_init(void *context) {
+    audio_service_t *service = (audio_service_t *)context;
+    if (service == NULL || service->output.init == NULL) {
+        return AUDIO_SERVICE_BAD_ARGUMENT;
+    }
+    return service->output.init(service->output.context);
+}
+
+static audio_service_status_t board_player_codec_start(void *context) {
+    audio_service_t *service = (audio_service_t *)context;
+    if (service == NULL || service->output.start == NULL) {
+        return AUDIO_SERVICE_BAD_ARGUMENT;
+    }
+    return service->output.start(service->output.context);
+}
+
+static audio_service_status_t board_player_codec_stop(void *context) {
+    audio_service_t *service = (audio_service_t *)context;
+    if (service == NULL || service->output.stop == NULL) {
+        return AUDIO_SERVICE_BAD_ARGUMENT;
+    }
+    return service->output.stop(service->output.context);
+}
+
+static audio_service_status_t board_player_codec_set_volume(void *context, int32_t db_q8) {
+    (void)context;
+    (void)db_q8;
+    /* The player ramps volume in the PCM it hands to write(); a second gain
+     * stage here would apply the dB change twice. This is not a fake volume
+     * control: the field exists because the vtable is shared with the codec
+     * backend type, and the player never calls it. */
+    return AUDIO_SERVICE_OK;
+}
+
+static size_t board_player_codec_write(void *context, const int16_t *pcm, size_t frames) {
+    audio_service_t *service = (audio_service_t *)context;
+    if (!audio_service_hardware_ready(service) || service->output.write == NULL) {
+        return 0U;
+    }
+    /* The installed output write is i2s_out_write(): bounded, non-blocking and
+     * short-write-on-full. One decode buffer produces at most
+     * AUDIO_PLAYER_BUFFER_FRAMES frames, so this call cannot loop or block in
+     * the native IRQ task. */
+    return service->output.write(service->output.context, pcm, frames);
+}
+
+bool audio_board_bindings_player_codec(audio_service_t *service, aic3204_backend_t *out) {
+    if (!audio_service_hardware_ready(service) || out == NULL) {
+        return false;
+    }
+    out->init = board_player_codec_init;
+    out->start = board_player_codec_start;
+    out->stop = board_player_codec_stop;
+    out->set_volume_db_q8 = board_player_codec_set_volume;
+    out->write = board_player_codec_write;
+    out->context = service;
+    return true;
+}
+
 #if !defined(AP510_AUDIO_BOARD_NATIVE)
 
 bool audio_board_bindings_boot(audio_service_t *service) {

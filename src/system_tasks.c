@@ -16,6 +16,7 @@
 #include <stdio.h>
 
 #include "audio_board_bindings.h"
+#include "audio_player.h"
 #include "audio_service.h"
 #include "ble_mini_host.h"
 #include "cdc_firmware_adapter.h"
@@ -32,6 +33,10 @@
 static native_mailbox_t g_native_mailbox;
 static NSX_MEM_SRAM_BSS library_manager_t g_library;
 static audio_service_t g_audio;
+/* Integration 3: the codec view bound to the player. The vtable is filled by
+ * audio_board_bindings_player_codec(); src/audio_player.c remains the sole
+ * owner of the audio_player_* API. */
+static aic3204_backend_t g_player_codec;
 
 /* Step 5b: the only library cadence authority. The C boot entry configures
  * STimer compare0 from this accessor (see src/creative_runtime.c), and the
@@ -58,6 +63,14 @@ void system_tasks_ble_housekeeping(void) {
 
 void system_tasks_usb_poll(void) {
     usb_cdc_task();
+}
+
+/* Integration 3: the native (I2S hand-off) RTIC task's one bounded decode.
+ * audio_player_task() decodes at most AUDIO_PLAYER_BUFFER_FRAMES frames and
+ * makes at most one non-blocking write to the installed I2S ring; this
+ * accessor adds no loop, timer, pend or second call site. */
+void system_tasks_audio_decode(void) {
+    audio_player_task();
 }
 
 bool system_tasks_start(void) {
@@ -100,6 +113,16 @@ bool system_tasks_start(void) {
      * cdc_firmware_adapter_init() calls cdc_protocol_init(), which calls
      * usb_cdc_set_rx_callback(); usb_cdc_init() stays inside the transport. */
     cdc_firmware_adapter_init();
+
+    /* Bind after cdc_firmware_adapter_init(): that call initialises the
+     * player owner, which clears any previous codec binding. The vtable is a
+     * typed view over the vtable boot just started; a failed readiness check
+     * is a named warning, never a fake-ready audio path. */
+    if (!audio_board_bindings_player_codec(&g_audio, &g_player_codec)) {
+        printf("[WARN] audio: player codec backend not bound\r\n");
+    } else {
+        audio_player_bind_codec(&g_player_codec);
+    }
 
     /* RTIC pilot, steps 5b-7 (docs/RTIC_PILOT_ADR.md): install the bridge
      * after the C services and the STimer exist. All four RTIC hardware tasks

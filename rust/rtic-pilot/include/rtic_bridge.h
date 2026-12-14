@@ -51,6 +51,13 @@ uint32_t system_tasks_library_period_ms(void);
 void system_tasks_ble_housekeeping(void);
 void system_tasks_usb_poll(void);
 
+/* Integration 3: the native (I2S hand-off) hardware task's bounded decode.
+ * src/system_tasks.c calls audio_player_task() exactly once: at most
+ * AUDIO_PLAYER_BUFFER_FRAMES frames are decoded and at most one non-blocking
+ * write is made to the live I2S ring. No timer, software task or extra pend
+ * is added for audio; the only cadence is the existing native IRQ 92. */
+void system_tasks_audio_decode(void);
+
 #ifdef __cplusplus
 }
 #endif

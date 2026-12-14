@@ -38,6 +38,13 @@ i2s_out_t *audio_board_bindings_ring(void);
 /* True only after boot installed both vtables and the output started. */
 bool audio_board_bindings_ready(const audio_service_t *service);
 
+/* Fill `out` with the codec backend the player binds (integration 3). It is a
+ * typed view over the installed aic3204_output_backend_t, not a cast: the two
+ * structs differ at `write`/`set_volume_db_q8`. Every field forwards to the
+ * service's one output function; `write` is the bounded, non-blocking ring
+ * write. Refuses before boot has installed and started the output. */
+bool audio_board_bindings_player_codec(audio_service_t *service, aic3204_backend_t *out);
+
 #ifdef __cplusplus
 }
 #endif

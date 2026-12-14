@@ -3,8 +3,8 @@
  * cdc_firmware_adapter.h — boot binding for the CDC line protocol's backends.
  *
  * src/cdc_protocol.c owns every reply byte; this only installs its TinyUSB
- * rx callback and initialises the transport-side player state in the one
- * scheduled image. No persistence or audio-output hardware is claimed.
+ * rx callback and initialises the player through its one owner
+ * (src/audio_player.c). No persistence or second player state is claimed.
  */
 #ifndef AP510_CDC_FIRMWARE_ADAPTER_H
 #define AP510_CDC_FIRMWARE_ADAPTER_H

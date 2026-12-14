@@ -21,6 +21,16 @@ typedef struct {
     uint8_t channels;
 } audio_player_info_t;
 
+/* This TU is the single owner of the audio_player_* API in the one image:
+ * src/cdc_firmware_adapter.c calls these entry points and defines none of
+ * them. The decode loop `audio_player_task()` is bounded to
+ * AUDIO_PLAYER_BUFFER_FRAMES per call and is driven once per native (I2S)
+ * hand-off through src/system_tasks.c's accessor.
+ *
+ * With AP510_AUDIO_PLAYER_IMAGE the one image has no FAT volume (its medium
+ * is mounted as littlefs), so load() is a named refusal until the audio
+ * manifest is bound to this decoder. The dr_mp3 loop and codec output path
+ * are still compiled and owned here; no file bytes are fabricated. */
 void audio_player_init(void);
 bool audio_player_load(const char *path);
 bool audio_player_play(void);

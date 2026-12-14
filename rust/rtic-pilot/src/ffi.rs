@@ -6,7 +6,9 @@
 //! The four final C call-ins are `ap510_rtic_start`,
 //! `ap510_rtic_native_mailbox`, `ap510_rtic_post_event` and
 //! `ap510_rtic_usb_event`. Step 5a's tick-hook call-in is gone: there is no
-//! tick hook and no divider (docs/RTIC_PILOT_ADR.md).
+//! tick hook and no divider (docs/RTIC_PILOT_ADR.md). Integration 3 adds one
+//! bounded C call target, `system_tasks_audio_decode`, to the existing native
+//! IRQ 92 hand-off — not a fifth cadence.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -51,6 +53,7 @@ unsafe extern "C" {
     fn usb_msc_task();
     fn system_tasks_ble_housekeeping();
     fn system_tasks_usb_poll();
+    fn system_tasks_audio_decode();
     fn am_hal_stimer_int_clear(ui32_interrupt: u32);
     fn am_hal_stimer_compare_delta_set(ui32_cmpr_instance: u32, ui32_delta: u32) -> u32;
 }
@@ -61,6 +64,7 @@ static LIBRARY_CALLS: AtomicU32 = AtomicU32::new(0);
 static USB_CALLS: AtomicU32 = AtomicU32::new(0);
 static BLE_POLLS: AtomicU32 = AtomicU32::new(0);
 static CDC_POLLS: AtomicU32 = AtomicU32::new(0);
+static AUDIO_DECODES: AtomicU32 = AtomicU32::new(0);
 
 /// Pend the RTIC-bound `am_software0_isr` / `am_software3_isr` through RTIC's
 /// supported pend API. In RTIC 2.4.0 `rtic::pend` is re-exported from
@@ -178,6 +182,23 @@ pub fn cdc_polls() -> u32 {
     CDC_POLLS.load(Ordering::SeqCst)
 }
 
+/// The native (I2S hand-off) hardware task body: one drain of the existing
+/// mailbox and exactly one bounded decode call. dr_mp3 is capped at
+/// AUDIO_PLAYER_BUFFER_FRAMES frames per call (src/audio_player.h) and the
+/// codec write is the non-blocking I2S ring write; no loop, timer, pend or
+/// software task is added here.
+pub fn native_task_body() -> u32 {
+    let count = drain_native_all();
+    unsafe { system_tasks_audio_decode() };
+    AUDIO_DECODES.fetch_add(1, Ordering::SeqCst);
+    count
+}
+
+/// Count of bounded decode calls; observability only, never a cadence.
+pub fn audio_decodes() -> u32 {
+    AUDIO_DECODES.load(Ordering::SeqCst)
+}
+
 /// Drain the mailbox to empty on one pend, dispatching in FIFO order through
 /// the existing C audio service. An empty pend costs one failed pop and does
 /// nothing else. Shared by the hardware task and the host round-trip test.
@@ -227,4 +248,5 @@ pub fn reset_for_host_tests() {
     USB_CALLS.store(0, Ordering::SeqCst);
     BLE_POLLS.store(0, Ordering::SeqCst);
     CDC_POLLS.store(0, Ordering::SeqCst);
+    AUDIO_DECODES.store(0, Ordering::SeqCst);
 }

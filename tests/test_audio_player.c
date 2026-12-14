@@ -404,11 +404,37 @@ static void test_mono_upmix_volume_ramp(void) {
         assert(s_mock.capture[2 * i] == s_mock.capture[2 * i + 1]);
 }
 
+/* One native I2S hand-off == one bounded decode. The image calls this through
+ * system_tasks_audio_decode(); the host asserts the bound at the player API:
+ * at most AUDIO_PLAYER_BUFFER_FRAMES frames, exactly one non-blocking backend
+ * write, and no hidden second decode inside the call. A second hand-off moves
+ * the position by another bounded buffer, not by an unbounded loop. */
+static void test_one_handoff_is_one_bounded_decode(void) {
+    set_file(s_stereo_mp3, sizeof(s_stereo_mp3));
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(audio_player_load("stereo.mp3"));
+    assert(audio_player_play());
+    assert(audio_player_position_ms() == 0U);
+    audio_player_task(); /* ONE hand-off */
+    assert(s_mock.write_calls == 1U);
+    assert(s_mock.capture_frames <= (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(audio_player_position_ms() == 5U); /* 256 frames @ 48 kHz */
+    audio_player_task();                      /* the next hand-off is another bounded buffer */
+    assert(s_mock.write_calls == 2U);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(audio_player_position_ms() == 10U);
+    audio_player_stop();
+}
+
 int main(void) {
     test_prepare_stereo_pure();
     test_mono_upmix_end_to_end();
     test_stereo_passthrough_end_to_end();
     test_mono_upmix_volume_ramp();
+    test_one_handoff_is_one_bounded_decode();
     printf("test_audio_player: PASS\n");
     return 0;
 }

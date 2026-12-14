@@ -307,6 +307,10 @@ set(_ap510_sram_bss_files
     # Integration 2: the one 5 KiB I2S playback ring belongs in the existing
     # SHARED_SRAM window, not the fixed 240 KiB TCM beside the UI/WAMR arenas.
     "*audio_board_bindings.c.obj"
+    # Integration 3: the decode buffers and drmp3 state (~35 KiB bss) join the
+    # same owned SHARED_SRAM window. This is the existing linker-script rewrite
+    # (no source attribute or vendored byte change); TCM stays within budget.
+    "*audio_player.c.obj"
 )
 # The vendored source above is compiled with the SDK's public include paths.
 # Source-scoped includes keep the module SDK's headers first for every other
@@ -583,6 +587,9 @@ add_executable(ap510dl_template
 target_compile_definitions(ap510dl_template PRIVATE
     KIN_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES}
     KIN_EMMC_PARTITION_FIRST_BLOCK=${AP510_EMMC_PARTITION_FIRST_BLOCK}
+    # The image mounts littlefs, not FAT: src/audio_player.c refuses a load
+    # with a named status instead of inventing a second filesystem view.
+    AP510_AUDIO_PLAYER_IMAGE=1
 )
 
 # ONE source list: the transports are features of this image, not an alternate
@@ -645,6 +652,13 @@ target_sources(ap510dl_template PRIVATE
     src/usb_cdc.c
     src/cdc_protocol.c
     src/cdc_firmware_adapter.c
+    # Integration 3: the ONE owner of the audio_player_* API in the image.
+    # Its bounded dr_mp3 decode/dispatch is called by the native RTIC task
+    # through src/system_tasks.c; CDC calls the same owner and defines none
+    # of these symbols. The gain primitive is the pinned in-repo CMSIS-DSP
+    # source (no vendor/module byte edit, no new dependency).
+    src/audio_player.c
+    modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c
 )
 
 # The UI layer, behind src/ui_source.h: exactly one implementation is
@@ -763,6 +777,10 @@ find_program(RTIC_CARGO cargo REQUIRED)
         "-Wl,-u,usb_medium_service"
         "-Wl,-u,system_tasks_ble_housekeeping"
         "-Wl,-u,system_tasks_usb_poll"
+        # Integration 3: the bounded decode loop and its one C call target
+        # must survive --gc-sections with the native IRQ 92 hand-off.
+        "-Wl,-u,system_tasks_audio_decode"
+        "-Wl,-u,audio_player_task"
         "-Wl,-u,ble_mini_host_poll"
         "-Wl,-u,cdc_protocol_init"
         # One lock owner, all three entry points forced into the map so the
@@ -773,6 +791,9 @@ find_program(RTIC_CARGO cargo REQUIRED)
 target_include_directories(ap510dl_template PRIVATE
     src
     rust/rtic-pilot/include
+    third_party/dr_libs
+    modules/ns-cmsis-dsp/Include
+    modules/ns-cmsis-dsp/PrivateInclude
     third_party/kin-engines/arachnid/include
     third_party/kin-engines/gyrfalcon/include
     third_party/kin-engines/gyrfalcon/ops/generated

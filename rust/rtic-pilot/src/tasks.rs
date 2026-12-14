@@ -61,11 +61,14 @@ mod app {
 
     #[task(binds = am_software0_isr, priority = 6, shared = [drained, processed])]
     fn native(mut cx: native::Context) {
-        // One pend drains every queued event, in mailbox order. Counters are
-        // still updated inside the same strict LIFO lock pair.
+        // One pend drains every queued event in mailbox order, then makes
+        // exactly ONE bounded decode call (integration 3). The I2S ISR is the
+        // only producer of these events; no fourth timer or software task is
+        // added for audio. Counters are still updated inside the same strict
+        // LIFO lock pair.
         cx.shared.drained.lock(|drained| {
             cx.shared.processed.lock(|processed| {
-                let count = crate::ffi::drain_native_all();
+                let count = crate::ffi::native_task_body();
                 *drained += count;
                 *processed += count;
             });

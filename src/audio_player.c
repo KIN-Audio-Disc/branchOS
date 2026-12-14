@@ -6,8 +6,16 @@
 
 #include "arm_math.h"
 #include "audio_service.h"
-#include "ff.h"
 #include "power_probe.h"
+
+/* The one scheduled image mounts littlefs (src/storage_emmc.c, src/main.c);
+ * no FAT volume is provisioned on it. AP510_AUDIO_PLAYER_IMAGE therefore keeps
+ * the FatFs client out of the image and makes load() refuse with a named
+ * reason instead of inventing a file backend or a second filesystem view.
+ * The dr_mp3 decode/dispatch loop itself is compiled in both builds. */
+#if !defined(AP510_AUDIO_PLAYER_IMAGE)
+#include "ff.h"
+#endif
 
 #define DR_MP3_IMPLEMENTATION
 #define DR_MP3_NO_STDIO
@@ -17,9 +25,13 @@
 #define VOLUME_Q8_MIN (-60 * 256)
 #define VOLUME_RAMP_FRAMES 32
 
+#if !defined(AP510_AUDIO_PLAYER_IMAGE)
 static FIL s_file;
+#endif
 static drmp3 s_mp3;
+#if !defined(AP510_AUDIO_PLAYER_IMAGE)
 static bool s_file_open;
+#endif
 static bool s_mp3_init;
 static audio_player_state_t s_state;
 static int32_t s_target_vol_q8;
@@ -33,6 +45,7 @@ static float32_t s_f32[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 /* Codec backend — opaque pointer cast to aic3204_backend_t in the output path. */
 static const void *s_codec;
 
+#if !defined(AP510_AUDIO_PLAYER_IMAGE)
 static size_t on_read(void *ctx, void *buf, size_t sz) {
     (void)ctx;
     if (!s_file_open)
@@ -63,6 +76,7 @@ static drmp3_bool32 on_tell(void *ctx, drmp3_int64 *cursor) {
     *cursor = (drmp3_int64)f_tell(&s_file);
     return 1;
 }
+#endif /* !AP510_AUDIO_PLAYER_IMAGE */
 
 /*
  * Integer Q8 dB to linear gain approximation.
@@ -96,10 +110,12 @@ void audio_player_init(void) {
         drmp3_uninit(&s_mp3);
         s_mp3_init = false;
     }
+#if !defined(AP510_AUDIO_PLAYER_IMAGE)
     if (s_file_open) {
         f_close(&s_file);
         s_file_open = false;
     }
+#endif
     s_state = AUDIO_PLAYER_STOPPED;
     s_current_vol_q8 = 0;
     s_target_vol_q8 = 0;
@@ -118,6 +134,17 @@ bool audio_player_load(const char *path) {
         drmp3_uninit(&s_mp3);
         s_mp3_init = false;
     }
+
+#if defined(AP510_AUDIO_PLAYER_IMAGE)
+    /* No FAT volume exists in the one image: the medium is mounted as
+     * littlefs by src/main.c and the audio manifest is served through
+     * src/asset_store.c. Binding that store to this decoder is a separate
+     * playback-stage decision; until then a load is a named refusal, not a
+     * silent fake track and not a second filesystem over the same blocks. */
+    (void)path;
+    printf("[ERROR] player: no FAT volume is mounted; load refused\r\n");
+    return false;
+#else
     if (s_file_open) {
         f_close(&s_file);
         s_file_open = false;
@@ -137,6 +164,7 @@ bool audio_player_load(const char *path) {
     }
     s_mp3_init = true;
     return true;
+#endif
 }
 
 bool audio_player_play(void) {

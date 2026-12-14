@@ -278,3 +278,60 @@ owns the player API symbols in the image, so compiling `audio_player.c` there
 would duplicate them, and no existing hardware task calls the decode loop.
 The codec nRESET pin and bit-phase/channel-order measurements also remain
 owner hardware work; no register value was guessed to fill them.
+
+## Integration 3 — final subsystem gaps (owner ruling: full scheduled image)
+
+**Kestrel retirement.** `kestrel_view_home` is removed from `known_absent`
+without adding a symbol. Kestrel was retired upstream; navigation belongs to
+leafOS (its ring), as `docs/PINS.md:30` and `docs/ARCHITECTURE.md:99` already
+record for the navigation model deleted 2026-11-17. A shim named after a
+retired authority would be a false proof, so the gap is closed by retiring the
+claim, not by manufacturing an entry point.
+
+**Decode ownership.** `src/audio_player.c` is now compiled into the one image
+and is the ONLY definition of `audio_player_init/load/play/stop/pause/resume/
+seek/state/info/set_volume/position/task/prepare_stereo/bind_codec`.
+`src/cdc_firmware_adapter.c` keeps the CDC line-protocol backends (STORAGE and
+the transport-specific MIXTAPE refusals) but defines none of those symbols: its
+STATUS/PAUSE/STOP/NEXT/PREV/SEEK/VOLUME paths call the real player through
+`src/cdc_protocol.c`, which still owns every reply byte. No reply or status is
+fabricated. `cdc_firmware_adapter_init()` calls the real player init before
+`cdc_protocol_init()`, and the codec backend is bound after that so init cannot
+clear the binding.
+
+**Codec binding.** `audio_board_bindings_player_codec()`
+(`src/audio_board_bindings.c`) fills an `aic3204_backend_t` whose init/start/
+stop/write forward to the ONE output vtable installed at boot. It is not a
+cast: `aic3204_backend_t` has `set_volume_db_q8` where
+`aic3204_output_backend_t` has `ready` (`src/audio_service.h:39-54,83-90`).
+`system_tasks_start()` binds that view through `audio_player_bind_codec()`
+(`src/system_tasks.c`), so each decoded buffer reaches the live I2S ring
+through the existing non-blocking `i2s_out_write()`. The player applies its
+Q8 gain before `write()`; no second volume stage is invented.
+
+**Decode cadence and bound.** `system_tasks_audio_decode()`
+(`src/system_tasks.c`) is the only new C accessor; the native RTIC task
+(`rust/rtic-pilot/src/tasks.rs`) calls `ffi::native_task_body()`, which drains
+the mailbox and then calls it exactly once per I2S hand-off. One call executes
+`drmp3_read_pcm_frames_s16(..., AUDIO_PLAYER_BUFFER_FRAMES, ...)` — at most 256
+frames — followed by one bounded `i2s_out_write` (ring free space caps at 1024
+frames, `src/i2s_out.h:50`). There is no loop around the decode, no new timer,
+no pend and no software task: the only cadences remain SysTick 30 Hz,
+STimer compare0 4 Hz, native IRQ 92 and USB IRQ 95. Host tests assert one
+write call of 256 frames per hand-off; the device-cycle measurement itself
+remains part of the owner's hardware gate.
+
+**Storage honesty.** The one image mounts littlefs (`src/main.c`,
+`src/storage_emmc.c`), not FAT. With `AP510_AUDIO_PLAYER_IMAGE` the player's
+load is a named refusal; binding the mounted audio manifest to this decoder is
+a playback-stage decision and is not faked here. The decode loop, codec sink
+and player API ownership are nevertheless real image code and are proved by
+`make symbols`; no second filesystem view or file bytes were invented.
+
+**Gates.** `config/image-symbols.json` now requires 44 symbols including
+`audio_player_task` and its `known_absent` set is EMPTY — `make symbols`
+fails if either direction drifts. `make ci` stays at 64 host CTest rows and
+5 Rust FFI tests; `make static-analysis`, `make format-check` and
+`cargo check --locked --target thumbv8m.main-none-eabihf` are green. No flash,
+probe, publish or tag was performed. **The only unrun gate is owner hardware
+verification** (codec nRESET, bit phase/channel order, eMMC/decoder timing).
