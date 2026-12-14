@@ -24,29 +24,46 @@ void kdp_lock_release(kdp_lock_t *lock) {
     }
 }
 
-#else /* FreeRTOS target */
+#else /* Bare-metal firmware target */
 
 /*
- * FreeRTOS critical section. taskENTER_CRITICAL() masks interrupts at BASEPRI,
- * nests, and is safe from both task and interrupt context; every guarded
- * section in kdp_stream.c is a handful of field updates plus at most one
- * MTU-sized memcpy, so the disable window is microseconds.
+ * The same PRIMASK critical section the bare-miniBLE image already uses
+ * (ports/miniBLE/kdp_lock_baremetal.c). One cooperative owner, with RX IRQs
+ * only setting pending flags, so a nesting depth guarded by PRIMASK is
+ * sufficient: the first acquire disables IRQ and the last release restores
+ * it. Every guarded section in kdp_stream.c is a handful of field updates
+ * plus at most one MTU-sized memcpy, so the window is microseconds. No
+ * scheduler call and no allocator is involved.
  */
-#include "FreeRTOS.h"
-#include "task.h"
+#include <stdint.h>
+
+#include "am_mcu_apollo.h"
+
+static volatile uint32_t s_kdp_irq_depth;
 
 void kdp_lock_init(kdp_lock_t *lock) {
     (void)lock;
+    s_kdp_irq_depth = 0U;
 }
 
 void kdp_lock_acquire(kdp_lock_t *lock) {
     (void)lock;
-    taskENTER_CRITICAL();
+    if (s_kdp_irq_depth == 0U) {
+        __disable_irq();
+    }
+    if (s_kdp_irq_depth < UINT32_MAX) {
+        ++s_kdp_irq_depth;
+    }
 }
 
 void kdp_lock_release(kdp_lock_t *lock) {
     (void)lock;
-    taskEXIT_CRITICAL();
+    if (s_kdp_irq_depth != 0U) {
+        --s_kdp_irq_depth;
+    }
+    if (s_kdp_irq_depth == 0U) {
+        __enable_irq();
+    }
 }
 
 #endif

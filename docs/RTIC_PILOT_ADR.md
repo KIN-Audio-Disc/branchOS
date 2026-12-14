@@ -1,15 +1,17 @@
 # ADR — RTIC 2 hardware-task pilot (`lane/rtic-pilot-v2`)
 
-Status: accepted by the owner, 2026-12-14. Implemented here as steps 1–5b of
-the staged pilot. This document is the authority for the pilot; the rules it
-records are not restated in `docs/ARCHITECTURE.md`.
+Status: accepted by the owner, 2026-12-14. Implemented here as steps 1–7 of
+the staged pilot; step 7 completes the link-time cutover. This document is the
+authority for the pilot; the rules it records are not restated in
+`docs/ARCHITECTURE.md`.
 
 ## Decision
 
 1. **Full staged replacement** of the FreeRTOS scheduler with RTIC 2 in Rust.
-   After step 5b no C task is created and no scheduler is started; FreeRTOS is
-   still linked but idle until step 7 removes it **at link time only**. There
-   is **no C/FreeRTOS fallback image** — one image, one direction of travel.
+   After step 7 no C task is created, no scheduler is started, and the
+   FreeRTOS archive is **unlinked** (step 7 is link-time removal only: no C
+   service algorithm was rewritten). There is **no C/FreeRTOS fallback image**
+   — one scheduled image, one direction of travel.
 2. **Hardware tasks only.** NVIC-bound, run-to-completion. No async/await, no
    RTIC software tasks, no generated async executors, no futures. Chaining is
    by explicitly pended NVIC lines or by calling the existing C state machines.
@@ -58,16 +60,17 @@ not exist. No test depends on them. There is no fourth cadence authority.
 The vendored startup declares its handlers weak-aliased to `am_default_isr`
 (`vendor/startup/startup_gcc.c:96,141-144,327-330`). Strong Rust handlers
 override those aliases for STimer compare0, SOFTWARE0 and SOFTWARE3. SysTick
-is different: the FreeRTOS ARM_CM55 port also defines a strong
-`SysTick_Handler`, and the USB DCD defines a strong `am_usb_isr`. CMake
+is different: the startup declares a weak `SysTick_Handler` alias, and the USB
+DCD defines a strong `am_usb_isr`. (Before step 7 the FreeRTOS ARM_CM55 port
+also defined a strong `SysTick_Handler`; that port is no longer linked.) CMake
 therefore uses `--wrap` **plus** `--defsym` so the vector references resolve to
 the owned wrappers in `src/creative_runtime.c` and `src/usb_msc.c`:
 
 - `--wrap=SysTick_Handler --defsym=SysTick_Handler=__wrap_SysTick_Handler`,
   with `__wrap_SysTick_Handler` calling RTIC's generated `SysTick` handler.
-  With `--wrap` alone the startup's weak alias resolves to the FreeRTOS port,
-  so the defsym is required; the port's handler is never called because no
-  scheduler is started. Priority 5 is set in C to match the RTIC task.
+  With `--wrap` alone the startup's weak alias can win the vector, so the
+  defsym is required. The redirects remain necessary without a scheduler.
+  Priority 5 is set in C to match the RTIC task.
 - `--wrap=am_usb_isr --defsym=am_usb_isr=__wrap_am_usb_isr`, with
   `__wrap_am_usb_isr` calling `__real_am_usb_isr()` (the DCD handler, renamed
   to `am_usb_isr_dcd` in the built TinyUSB archive by objcopy — vendored source
@@ -117,8 +120,51 @@ RTIC version and the reason.
 - **Panic/fault parity** with the C fault path; the Rust panic handler holds.
 - **Vendored crates vs lock-digest pins**: this step uses the lock digest;
   vendoring the Rust crates is a later decision, not a silent substitution.
-- **Step 7** is now only the link-time removal of FreeRTOS (heap, hooks,
-  archive and its `SysTick_Handler` wrap). No application logic remains to be
-  moved.
+- **Step 7** was the link-time removal of FreeRTOS (heap, hooks, archive and
+  its `SysTick_Handler` wrap) — COMPLETE below. No application logic remained
+  to be moved.
 
-No flashing, probe use, capture, deploy, push or tag was performed.
+## Step 7 — completion (link-time removal, 2026-12-14)
+
+FreeRTOS is **unlinked** from both build configurations: `nsx-freertos` is
+removed from the app module list, and no `nsx::freertos` link remains on the
+executable, `ap510_wamr` or `ap510_nemagfx`. The `nsx::freertos_config`
+interface is gone and `config/FreeRTOSConfig.h` is deleted; no owned source
+includes `FreeRTOS.h`/`task.h`, names a task-creation call, a scheduler call,
+`pvPortMalloc`/`vPortFree`/`ucHeap`, or an application hook. One scheduled
+image remains; the BLE compatibility build is still bare metal and keeps its
+own PRIMASK/CMSIS-DWT path unchanged.
+
+NemaGFX no longer allocates from a scheduler heap. `src/nema_custom_malloc.h`
+maps `NEMA_CUSTOM_MALLOC`/`NEMA_CUSTOM_FREE` to `malloc`/`free`, whose named
+authority is nsx-core's bounded `_sbrk`
+(`modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c`) and the `__HeapBase` /
+`__HeapLimit` window exported by the Apollo510L linker script. CMake compiles
+that source directly into both executables; the BLE image already used it for
+libmetal allocation. The Rust half still has no allocator. Firmware KDP locks
+now use the same PRIMASK nesting implementation as the BLE image
+(`ports/miniBLE/kdp_lock_baremetal.c`); the host `KDP_LOCK_PTHREAD` mutex path
+is unchanged, so the race test still exercises a real mutex. C service
+algorithms are untouched. The vendored NemaGFX port takes its existing
+`BAREMETAL` guard from `cmake/NemaGFX.cmake` (no `third_party/**` edit).
+`platform/wasm/wamr/{platform_internal.h,wamr_platform.c}` is the owned bare-
+metal WAMR platform layer: single-owner tokens instead of OS handles, the
+CMSIS/DWT tick instead of a scheduler tick, and the same bounded nsx-core heap
+for runtime metadata; WASM linear memory still comes from its static arena.
+
+Final pilot source list: `rust/rtic-pilot/src/{lib,ffi,tasks,panic}.rs` (the
+four static hardware tasks — native IRQ 92, SysTick, STimer compare0 IRQ 100,
+USB IRQ 95); `src/creative_runtime.c` (SysTick wrapper and both timer periods);
+`src/system_tasks.c` (service init, STimer accessor, RTIC bridge start);
+`src/usb_msc.c` (USB ISR wrapper); `src/kdp_lock.c` (PRIMASK);
+`src/nema_custom_malloc.h` (bounded nsx-core heap); `src/audio_player.c`,
+`src/system_tasks.h` and `src/kdp_stream.h` (seam comments only); plus the
+owned bare-metal WAMR platform layer above. `config/image-symbols.json` names
+the final required RTIC vectors, bridge ABI, task call targets and heap
+authority; `make symbols` proved 25 required symbols present and 4 recorded
+gaps still absent. The recorded gate: `make ci` exit 0 with 64/64 host CTest
+rows and 5/5 Rust host-FFI tests; default and USB-MSC/BLE compatibility
+images link; `cargo check --locked --target thumbv8m.main-none-eabihf` green.
+
+**Remaining gate: hardware verification by the owner only.** No flashing,
+probe use, capture, deploy, push or tag was performed by this agent.

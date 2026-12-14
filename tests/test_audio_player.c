@@ -20,7 +20,7 @@
  *
  * Host build (wired by the orchestrator):
  *   sources:  src/audio_player.c  tests/test_audio_player.c
- *   includes: tests/host/stubs   (stub FreeRTOS/task/arm_math/ff headers)
+ *   includes: tests/host/stubs   (stub arm_math/ff headers)
  *             src                (audio_player.h, audio_service.h)
  *             third_party/dr_libs (dr_mp3.h)
  *   dr_mp3's implementation comes from src/audio_player.c

@@ -38,7 +38,8 @@
 #include "segger_rtt.h"
 
 /* The exception frame lives on the active stack: DTCM (main stack at
- * 0x2003D000) or Shared SRAM (FreeRTOS task stacks in ucHeap). Anything
+ * 0x2003D000) or Shared SRAM (the C service stacks and arenas; no scheduler
+ * heap exists in this image). Anything
  * else means the SP is corrupt — do not dereference it, reading frame[0..7]
  * would re-fault (am_util_faultisr.c's am_valid_sp() guards the same way). */
 static bool frame_valid(const uint32_t *frame) {

@@ -326,15 +326,24 @@ fn usb_wrap_pends_once_and_task_calls_usb_msc_once() {
 #[test]
 fn temporary_tick_hook_entry_is_gone() {
     // Compile-time source inspection: step 5a's bridge must not survive as a
-    // fourth cadence authority, and no test may depend on it.
-    const CONFIG: &str = include_str!("../../../config/FreeRTOSConfig.h");
+    // fourth cadence authority. Step 7 deleted the scheduler config itself,
+    // so the absence check is a runtime path check, not an include_str!.
     const SYSTEM_TASKS: &str = include_str!("../../../src/system_tasks.c");
     const BRIDGE_H: &str = include_str!("../../../rust/rtic-pilot/include/rtic_bridge.h");
     const FFI_RS: &str = include_str!("../src/ffi.rs");
+    const KDP_LOCK: &str = include_str!("../../../src/kdp_lock.c");
+    const NEMA_MALLOC: &str = include_str!("../../../src/nema_custom_malloc.h");
 
-    assert!(CONFIG.contains("configUSE_TICK_HOOK 0"));
-    assert!(!CONFIG.contains("configUSE_TICK_HOOK 1"));
+    let scheduler_config =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/FreeRTOSConfig.h");
+    assert!(!std::path::Path::new(scheduler_config).exists());
     assert!(!SYSTEM_TASKS.contains("vApplicationTickHook"));
+    assert!(!SYSTEM_TASKS.contains("vApplicationMallocFailedHook"));
+    assert!(!SYSTEM_TASKS.contains("ucHeap"));
     assert!(!BRIDGE_H.contains("ap510_rtic_tick_1ms"));
     assert!(!FFI_RS.contains("ap510_rtic_tick_1ms"));
+    assert!(KDP_LOCK.contains("__disable_irq"));
+    assert!(!KDP_LOCK.contains("taskENTER_CRITICAL"));
+    assert!(NEMA_MALLOC.contains("malloc(size)"));
+    assert!(!NEMA_MALLOC.contains("pvPortMalloc"));
 }

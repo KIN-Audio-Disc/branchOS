@@ -534,7 +534,7 @@ target_link_libraries(test_audio_pipeline PRIVATE m)
 
 # Audio player decode→write path: MP3 decode (dr_mp3 in src/audio_player.c),
 # mono→stereo upmix, volume ramp, and codec backend write contract. Pure C on
-# the host with stub FreeRTOS/task/arm_math/ff headers.
+# the host with stub arm_math/ff headers; no scheduler header is needed.
 add_executable(test_audio_player
     "${PROJECT_ROOT}/src/audio_player.c"
     "${PROJECT_ROOT}/tests/test_audio_player.c"

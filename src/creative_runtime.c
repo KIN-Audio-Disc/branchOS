@@ -25,7 +25,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "FreeRTOS.h"
 #include "am_mcu_apollo.h"
 #include "display_service.h"
 #include "system_tasks.h"

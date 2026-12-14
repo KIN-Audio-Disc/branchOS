@@ -6,27 +6,23 @@
  * (ui_source.h states the seam). The four inits and their order are unchanged.
  * Step 5b hands UI, library and USB to RTIC hardware tasks: SysTick in
  * src/creative_runtime.c, Ambiq STimer compare0 here, and the USB completion
- * ISR wrapper in src/usb_isr_bridge.c. No FreeRTOS task is created any more;
- * the heap and application hooks stay until step 7 removes FreeRTOS by the
- * link. There is no tick hook (docs/RTIC_PILOT_ADR.md).
+ * ISR wrapper in src/usb_msc.c. Step 7 removes the idle scheduler archive,
+ * its heap and its application hooks: no task is created and no scheduler is
+ * started in this image. There is no tick hook (docs/RTIC_PILOT_ADR.md).
  */
 #include "system_tasks.h"
 
 #include <stdint.h>
 #include <stdio.h>
 
-#include "FreeRTOS.h"
 #include "audio_service.h"
 #include "display_service.h"
 #include "library_manager.h"
 #include "nsx_mem.h"
 #include "rtic_bridge.h"
-#include "task.h"
 #include "usb_medium.h"
 
 #define LIBRARY_PERIOD_MS 250U
-
-NSX_MEM_SRAM_BSS uint8_t ucHeap[configTOTAL_HEAP_SIZE];
 
 static native_mailbox_t g_native_mailbox;
 static NSX_MEM_SRAM_BSS library_manager_t g_library;
@@ -76,10 +72,10 @@ bool system_tasks_start(void) {
      */
     (void)usb_medium_start();
 
-    /* RTIC pilot, step 5b (docs/RTIC_PILOT_ADR.md): install the bridge after
-     * the C services and the STimer exist. All four RTIC hardware tasks are
-     * now driven by NVIC/exception sources; no FreeRTOS task is created and
-     * no scheduler is started. Boot remains in C. */
+    /* RTIC pilot, steps 5b-7 (docs/RTIC_PILOT_ADR.md): install the bridge
+     * after the C services and the STimer exist. All four RTIC hardware tasks
+     * are driven by NVIC/exception sources; no scheduler exists in the image.
+     * Boot remains in C. */
     if (!ap510_rtic_start()) {
         printf("[ERROR] RTIC pilot bridge start failed\r\n");
         return false;
@@ -97,18 +93,4 @@ native_mailbox_t *system_tasks_native_mailbox(void) {
  * already-constructed state through the bridge header. */
 audio_service_t *system_tasks_audio_service(void) {
     return &g_audio;
-}
-
-void vApplicationMallocFailedHook(void) {
-    taskDISABLE_INTERRUPTS();
-    for (;;) {
-    }
-}
-
-void vApplicationStackOverflowHook(TaskHandle_t task, char *name) {
-    (void)task;
-    printf("[FATAL] stack overflow: %s\r\n", name == NULL ? "<unknown>" : name);
-    taskDISABLE_INTERRUPTS();
-    for (;;) {
-    }
 }

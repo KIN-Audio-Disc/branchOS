@@ -241,35 +241,25 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
 # list(REMOVE_ITEM) below once the module's board table lists apollo510dL_evb.
 list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
 
-# The preserved Cordio application is a bare-metal build and owns SysTick.
-# Keep FreeRTOS and the creative runtime out of that compatibility path so
-# neither scheduler changes the timing assumptions of the existing BLE work.
+# Step 7: neither image links a scheduler archive. The scheduled image is
+# RTIC-only; the BLE compatibility image is bare metal and owns SysTick.
+# Remove the auto-generated registry entry (cmake/nsx/modules.cmake) at the
+# consumption point instead of editing generated vendored metadata. No config
+# interface is needed once no source includes FreeRTOS.h.
+list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
+
 if(AP510_ENABLE_BLE)
-    # The BLE compatibility image is bare metal and owns SysTick: no FreeRTOS,
-    # no creative runtime, and therefore no UI source. It exists as a switch, so
-    # a combination that would silently ignore a leafOS-backed UI is refused
+    # The BLE compatibility image is bare metal and owns SysTick: no scheduler,
+    # no creative runtime, and therefore no UI source. It exists as a switch,
+    # so a combination that would silently ignore a leafOS-backed UI is refused
     # instead.
     if(NOT AP510_UI_SOURCE STREQUAL "legacy")
         message(FATAL_ERROR
             "AP510_ENABLE_BLE=ON selects the bare-metal BLE application, which links neither "
-            "FreeRTOS nor the creative runtime; AP510_UI_SOURCE must stay 'legacy' "
+            "a scheduler nor the creative runtime; AP510_UI_SOURCE must stay 'legacy' "
             "(got '${AP510_UI_SOURCE}').")
     endif()
-    list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
-else()
-    # FreeRTOS is the scheduling substrate for native services and WASM. The
-    # application owns priorities, heap, and isolation through FreeRTOSConfig.h.
-    add_library(nsx_freertos_config INTERFACE)
-    add_library(nsx::freertos_config ALIAS nsx_freertos_config)
-    target_include_directories(nsx_freertos_config INTERFACE
-        "${CMAKE_CURRENT_LIST_DIR}/config"
-    )
-    if(NOT nsx-freertos IN_LIST NSX_APP_MODULES)
-        list(APPEND NSX_APP_MODULES nsx-freertos)
-    endif()
 endif()
-set(NSX_APP_MODULE_DIR_nsx_freertos
-    "modules/nsx-ambiq-sdk/modules/nsx-freertos")
 
 # Apollo510L may already contain valuable radio work in
 # 0x00530000..0x005fffff. Preserve it independently of whether BLE is part of
@@ -664,20 +654,24 @@ endif()
 # Ambiq's prebuilt HAL archive contains a weak _sbrk stub that returns ENOSYS
 # as a pointer. Since the HAL precedes nsx::system in this application's link
 # order, it can satisfy newlib before the bounded NSX implementation is
-# extracted from its archive. Compile that implementation directly into the
-# executable so dynamic BLE attribute allocation always uses the real TCM heap.
-if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
+# extracted from its archive. Compile that implementation directly into BOTH
+# executables. It is the named heap authority: nsx-core's bounded _sbrk
+# (modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c) honours __HeapBase /
+# __HeapLimit from the Apollo510L linker script. The BLE image already used it
+# for dynamic attribute allocation; step 7 makes the same real TCM heap the
+# authority for src/nema_custom_malloc.h. No scheduler heap is linked.
+if(NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     target_sources(ap510dl_template PRIVATE
         modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c
     )
 endif()
 
-# ── RTIC pilot (steps 1-5b) ───────────────────────────────────────────────
+# ── RTIC pilot (steps 1-7, complete) ──────────────────────────────────────
 # The Rust half is a static archive with no allocator. It is linked only into
 # the scheduled image: the bare-metal BLE image keeps its own boot path and
-# does not create the C service tasks the bridge wraps. Step 5b gives every
-# cadence to an RTIC hardware task: SysTick, STimer compare0 and a USB ISR
-# pend. No C task remains; FreeRTOS stays linked but idle until step 7.
+# does not create the C service tasks the bridge wraps. Every cadence belongs
+# to an RTIC hardware task: SysTick, STimer compare0 and a USB ISR pend.
+# Step 7 removes the idle scheduler archive; there is one scheduled image.
 if(NOT AP510_ENABLE_BLE)
     find_program(RTIC_CARGO cargo REQUIRED)
     find_program(RTIC_OBJCOPY arm-none-eabi-objcopy REQUIRED)
@@ -721,10 +715,11 @@ if(NOT AP510_ENABLE_BLE)
     # image so --gc-sections cannot silently lose a vector target or a call-in.
     # The vendor startup's weak aliases
     # (vendor/startup/startup_gcc.c:96,96ff,141-144,327-330) are overridden by
-    # these strong definitions. SysTick is a core exception: the FreeRTOS port
-    # also defines a strong `SysTick_Handler`, so --wrap plus --defsym makes the
-    # vector resolve to our owned C wrapper, which calls RTIC's `SysTick`.
-    # The port's own handler is not called: no scheduler is started.
+    # these strong definitions. SysTick is a core exception: --wrap plus
+    # --defsym makes the vector resolve to our owned C wrapper, which calls
+    # RTIC's `SysTick`. The redirects remain necessary without a scheduler:
+    # the startup still declares a weak SysTick_Handler alias and the TinyUSB
+    # DCD still defines am_usb_isr (both wrappers are owned C, no RTOS port).
     target_link_options(ap510dl_template PRIVATE
         "-Wl,-u,am_software0_isr"
         "-Wl,-u,am_stimer_cmpr0_isr"
@@ -768,7 +763,7 @@ if(AP510_ENABLE_BLE)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1)
     # The shared app layer's recovery watchdogs ask for a millisecond tick.
     # In the bare-metal image that is the CMSIS/DWT counter, never a
-    # FreeRTOS symbol; no stub definition of xTaskGetTickCount() is linked.
+    # scheduler symbol; no stub definition of xTaskGetTickCount() is linked.
     target_compile_definitions(ap510dl_template PRIVATE
         xTaskGetTickCount=ap510_baremetal_tick_ms
         # No storage owner/library task exists in this image to flush a panic
@@ -777,8 +772,6 @@ if(AP510_ENABLE_BLE)
         # builds without NDEBUG, hence the explicit OFF here.
         AP510_ENABLE_PANIC_DUMP=0
     )
-else()
-    target_link_libraries(ap510dl_template PRIVATE nsx::freertos)
 endif()
 
 if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_NEMAGFX)

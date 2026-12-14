@@ -12,12 +12,14 @@
  *
  * Two implementations, selected at compile time:
  *
- *   * Default (firmware): a FreeRTOS critical section.  The guarded operations
- *     are tiny - a few pointer/field updates and at most one MTU-sized memcpy -
- *     so masking interrupts for a few microseconds is cheaper than a mutex and
- *     stays safe even if a notify ever runs from interrupt context.
- *     taskENTER_CRITICAL() nests, so nothing in the KDP path can deadlock on
- *     it.  No code in this file is ever called while the lock is held.
+ *   * Default (firmware, step 7): a bare-metal PRIMASK critical section with
+ *     a nesting depth, the exact mechanism already proven in the BLE
+ *     compatibility image (ports/miniBLE/kdp_lock_baremetal.c). The guarded
+ *     operations are tiny - a few pointer/field updates and at most one
+ *     MTU-sized memcpy - so masking interrupts for a few microseconds is
+ *     cheaper than a mutex and stays safe even if a notify ever runs from
+ *     interrupt context. The depth nests; no code here is called while the
+ *     lock is held.
  *
  *   * KDP_LOCK_PTHREAD (host tests): a pthread mutex, so the threaded race
  *     test (tests/test_kdp_race.c) exercises the same stream API under a real
@@ -39,8 +41,9 @@ typedef struct {
 #else
 
 /*
- * The FreeRTOS implementation keeps no per-lock state; the non-empty member
- * keeps the type usable (arrays, pointers, sizeof) under -Wpedantic.
+ * The firmware implementation keeps no per-lock state (the depth is a file
+ * static); the non-empty member keeps the type usable (arrays, pointers,
+ * sizeof) under -Wpedantic.
  */
 typedef struct {
     char _reserved;
