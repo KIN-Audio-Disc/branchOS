@@ -34,6 +34,7 @@
 #include "am_util_stdio.h"
 #include "native_mailbox.h"
 #include "power_probe.h"
+#include "rtic_bridge.h"
 #include "system_tasks.h"
 
 /* ───── init instrumentation (compile out for release) ─────────────────── */
@@ -622,12 +623,13 @@ void am_dspi2s0_isr(void) {
         g_dma_active ^= 1u;
         (void)am_hal_i2s_interrupt_service(g_i2s_handle, AM_HAL_I2S_INT_TXDMACPL, &g_i2s_config);
 
-        /* The mailbox belongs to the service layer, not to a runtime: the
-         * accessor is system_tasks_native_mailbox() (src/system_tasks.h).
+        /* Step 4: this ISR is the one producer and ap510_rtic_post_event()
+         * is its only hand-off. The bridge owns the mailbox accessor, pushes
+         * the event and pends the RTIC hardware task; it never adds a second
+         * producer or consumer.
          * This read app_runtime_native_mailbox() until the unlinked
          * pre-port runtime (src/app_runtime.c) was deleted. */
-        native_mailbox_t *mailbox = system_tasks_native_mailbox();
-        if (mailbox != NULL) {
+        {
             static bool s_event_half;
             native_event_t event;
             event.type = s_event_half ? NATIVE_EVENT_I2S_HALF : NATIVE_EVENT_I2S_FULL;
@@ -637,7 +639,7 @@ void am_dspi2s0_isr(void) {
             event.frames = DMA_FRAMES;
             event.buffer = (uintptr_t)done;
             event.timestamp = 0u;
-            (void)native_mailbox_push_from_isr(mailbox, &event);
+            (void)ap510_rtic_post_event(&event);
         }
         /* One exclusive marker per completed DMA half, in the ISR. The host
          * stub compiles this away; firmware gets one non-blocking RTT write. */

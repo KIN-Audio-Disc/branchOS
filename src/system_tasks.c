@@ -31,7 +31,6 @@
 #include "usb_msc.h"
 #endif
 
-#define NATIVE_TASK_STACK_WORDS 1024U
 #define LIBRARY_TASK_STACK_WORDS 768U
 
 #if defined(AP510_ENABLE_USB_MSC)
@@ -51,27 +50,6 @@ NSX_MEM_SRAM_BSS uint8_t ucHeap[configTOTAL_HEAP_SIZE];
 static native_mailbox_t g_native_mailbox;
 static NSX_MEM_SRAM_BSS library_manager_t g_library;
 static audio_service_t g_audio;
-
-static void native_service_task(void *context) {
-    native_mailbox_t *mailbox = context;
-    native_event_t event;
-
-    for (;;) {
-        bool handled_event = false;
-        while (native_mailbox_pop(mailbox, &event)) {
-            handled_event = true;
-            /*
-             * This is the native hand-off point for AUDA1777 I2S DMA, PDM DMA,
-             * and USB isochronous completions. IRQ handlers only enqueue fixed
-             * records; codec/DSP work runs here at high task priority.
-             */
-            audio_service_process_native_event(&g_audio, &event);
-        }
-        if (!handled_event) {
-            vTaskDelay(pdMS_TO_TICKS(1U));
-        }
-    }
-}
 
 static void library_task(void *context) {
     (void)context;
@@ -138,9 +116,7 @@ bool system_tasks_start(void) {
      */
     (void)usb_medium_start();
 
-    if (xTaskCreate(native_service_task, "native", NATIVE_TASK_STACK_WORDS, &g_native_mailbox, 6U,
-                    NULL) != pdPASS ||
-        xTaskCreate(library_task, "library", LIBRARY_TASK_STACK_WORDS, NULL, 1U, NULL) != pdPASS) {
+    if (xTaskCreate(library_task, "library", LIBRARY_TASK_STACK_WORDS, NULL, 1U, NULL) != pdPASS) {
         printf("[ERROR] RTOS task creation failed\r\n");
         return false;
     }
@@ -153,9 +129,10 @@ bool system_tasks_start(void) {
     }
 #endif
 
-    /* RTIC pilot, step 3 (docs/RTIC_PILOT_ADR.md): install the bridge after
-     * the C services exist. No FreeRTOS task is removed and the mailbox still
-     * has one producer and one consumer; boot and scheduling stay in C. */
+    /* RTIC pilot, step 4 (docs/RTIC_PILOT_ADR.md): install the bridge after
+     * the C services exist. The priority-6 RTIC hardware task has replaced
+     * the polling `native` task as the mailbox's one consumer; the two ISR
+     * producers now go through the bridge. Boot remains in C. */
     if (!ap510_rtic_start()) {
         printf("[ERROR] RTIC pilot bridge start failed\r\n");
         return false;

@@ -43,6 +43,14 @@ producer, one consumer, as `src/native_mailbox.h` requires. RTIC's generated
 `main` symbol is renamed at link time so it stays inert; C `main()` remains
 the entry point until the scheduler hand-over.
 
+Step 4 landed: the polling FreeRTOS `native` task is gone; both ISR producers
+hand their events to `ap510_rtic_post_event()`, which pushes the unchanged
+`native_event_t` and pends `am_software0_isr` through `rtic::pend` only after an
+accepted push. The priority-6 hardware task drains the mailbox to empty in
+order under the same LIFO locks; an empty pend is a no-op. The host FFI test
+covers accept/refuse, one pend per accepted event and FIFO drain-to-empty. No
+flash, capture or publish was performed.
+
 ## Dependency pin
 
 `rtic = 2.4.0` (resolved from crates.io, `Cargo.lock`): the current RTIC 2

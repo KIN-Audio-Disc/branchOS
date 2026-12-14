@@ -44,9 +44,11 @@ mod app {
 
     #[task(binds = am_software0_isr, priority = 6, shared = [drained, processed])]
     fn native(mut cx: native::Context) {
+        // One pend drains every queued event, in mailbox order. Counters are
+        // still updated inside the same strict LIFO lock pair.
         cx.shared.drained.lock(|drained| {
             cx.shared.processed.lock(|processed| {
-                let count = crate::ffi::drain_native_once();
+                let count = crate::ffi::drain_native_all();
                 *drained += count;
                 *processed += count;
             });
