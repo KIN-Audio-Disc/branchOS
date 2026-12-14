@@ -16,6 +16,7 @@ RUN apt-get update \
         make \
         ninja-build \
         pipx \
+        python3 \
         python3-venv \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
