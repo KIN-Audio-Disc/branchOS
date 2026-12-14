@@ -49,6 +49,8 @@ unsafe extern "C" {
     fn system_tasks_library_period_ms() -> u32;
     fn usb_medium_service();
     fn usb_msc_task();
+    fn system_tasks_ble_housekeeping();
+    fn system_tasks_usb_poll();
     fn am_hal_stimer_int_clear(ui32_interrupt: u32);
     fn am_hal_stimer_compare_delta_set(ui32_cmpr_instance: u32, ui32_delta: u32) -> u32;
 }
@@ -57,6 +59,8 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static UI_FRAMES: AtomicU32 = AtomicU32::new(0);
 static LIBRARY_CALLS: AtomicU32 = AtomicU32::new(0);
 static USB_CALLS: AtomicU32 = AtomicU32::new(0);
+static BLE_POLLS: AtomicU32 = AtomicU32::new(0);
+static CDC_POLLS: AtomicU32 = AtomicU32::new(0);
 
 /// Pend the RTIC-bound `am_software0_isr` / `am_software3_isr` through RTIC's
 /// supported pend API. In RTIC 2.4.0 `rtic::pend` is re-exported from
@@ -149,13 +153,29 @@ pub fn library_task_body() {
     }
     unsafe { am_hal_stimer_compare_delta_set(0, delta) };
     unsafe { usb_medium_service() };
+    // The 4 Hz housekeeping source is the ONLY BLE poller. One compare0 IRQ
+    // means one bounded poll pass; no new timer is armed for the radio.
+    unsafe { system_tasks_ble_housekeeping() };
+    BLE_POLLS.fetch_add(1, Ordering::SeqCst);
     LIBRARY_CALLS.fetch_add(1, Ordering::SeqCst);
 }
 
-/// The USB hardware task body: `usb_msc_task()` and nothing else.
+/// The USB hardware task body: one `tud_task()` pass and one bounded CDC
+/// FIFO drain, both from the existing USB completion pend (IRQ 95).
 pub fn usb_task_body() {
     unsafe { usb_msc_task() };
+    unsafe { system_tasks_usb_poll() };
     USB_CALLS.fetch_add(1, Ordering::SeqCst);
+    CDC_POLLS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Number of bounded BLE/CDC poll passes; observability only, never a cadence.
+pub fn ble_polls() -> u32 {
+    BLE_POLLS.load(Ordering::SeqCst)
+}
+
+pub fn cdc_polls() -> u32 {
+    CDC_POLLS.load(Ordering::SeqCst)
 }
 
 /// Drain the mailbox to empty on one pend, dispatching in FIFO order through
@@ -205,4 +225,6 @@ pub fn reset_for_host_tests() {
     UI_FRAMES.store(0, Ordering::SeqCst);
     LIBRARY_CALLS.store(0, Ordering::SeqCst);
     USB_CALLS.store(0, Ordering::SeqCst);
+    BLE_POLLS.store(0, Ordering::SeqCst);
+    CDC_POLLS.store(0, Ordering::SeqCst);
 }

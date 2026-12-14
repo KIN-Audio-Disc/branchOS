@@ -40,6 +40,17 @@ audio_service_t *system_tasks_audio_service(void);
 uint32_t creative_runtime_ui_frame_period_ms(void);
 uint32_t system_tasks_library_period_ms(void);
 
+/* Integration 1: bounded transport poll accessors. The ONLY callers are the
+ * existing STimer compare0 and USB-completion RTIC hardware tasks — no new
+ * timer, pend or C loop exists. Each call drains one bounded hardware FIFO:
+ * the BLE driver's 10-entry IPC queue plus at most 8 recovery actions and 4
+ * KDP chunks; the CDC side one 512-byte TinyUSB RX FIFO.
+ *   - system_tasks_ble_housekeeping(): mini_ble_poll() + ble_mini_host_poll()
+ *   - system_tasks_usb_poll(): usb_cdc_task()
+ */
+void system_tasks_ble_housekeeping(void);
+void system_tasks_usb_poll(void);
+
 #ifdef __cplusplus
 }
 #endif

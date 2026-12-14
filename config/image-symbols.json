@@ -6,7 +6,7 @@
     "'known_absent' records documented gaps. Removing an entry after the gap closes is",
     "part of closing it — the check fails if a gapless tree still records one.",
     "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets",
-    "of each hardware task, and the bounded heap authority for NemaGFX."
+    "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets of each hardware task, and the bounded heap authority for NemaGFX. Integration 1 adds the one-image BLE/CDC symbols, poll entry points and the single KDP lock owner."
   ],
   "required": {
     "kin_catalog_mount": "boot mounts a pack from storage; without it the catalog is unreachable and --gc-sections drops it (verified absent once already)",
@@ -33,7 +33,22 @@
     "ui_source_tick": "SysTick RTIC task's C call target: the 30 Hz leafOS frame is real C, not a tick divider",
     "usb_medium_service": "STimer RTIC task's C call target: the library/housekeeping handshake is real C",
     "usb_msc_task": "USB RTIC task's C call target (stub or TinyUSB tud_task) is in every scheduled image",
-    "_sbrk": "bounded nsx-core newlib heap authority for NEMA_CUSTOM_MALLOC; no scheduler heap remains"
+    "_sbrk": "bounded nsx-core newlib heap authority for NEMA_CUSTOM_MALLOC; no scheduler heap remains",
+    "ble_mini_host_init": "miniBLE init is in normal boot; the HIL failure report depends on it, and there is no fallback image",
+    "ap510_bond_store_init": "the MRAM bond journal is restored in the one image before miniBLE starts",
+    "mini_ble_poll": "bounded radio IPC drain, called once per STimer housekeeping IRQ (IRQ 100)",
+    "ble_mini_host_poll": "bounded recovery/KDP health pass, called once per STimer housekeeping IRQ",
+    "ble_mini_kdp_drain": "at most four KDP chunks per housekeeping pass; no unbounded loop in a hardware task",
+    "g_mini_ble_health": "the HIL failure report reads the engine-owned counters on miniBLE init failure",
+    "cdc_protocol_init": "the CDC line protocol registers its TinyUSB rx callback at boot in the one image",
+    "usb_cdc_task": "one bounded CDC FIFO drain per USB completion task (IRQ 95)",
+    "usb_cdc_write": "every CDC reply goes through the TinyUSB CDC class, not a second transport",
+    "cdc_firmware_adapter_init": "owned backend binding installed before the protocol accepts host commands",
+    "system_tasks_ble_housekeeping": "the STimer RTIC task calls this bounded BLE accessor once per compare",
+    "system_tasks_usb_poll": "the USB RTIC task calls this bounded CDC accessor once per completion",
+    "kdp_lock_acquire": "single firmware lock owner: src/kdp_lock.c; the bare-metal copy is not compiled",
+    "kdp_lock_release": "single firmware lock owner: src/kdp_lock.c; the bare-metal copy is not compiled",
+    "kdp_lock_init": "single firmware lock owner: src/kdp_lock.c; the bare-metal copy is not compiled"
   },
   "known_absent": {
     "i2s_out_init": "no I2S HAL binding exists; the ring is implemented only by a host fake. Recorded so closing it cannot happen silently.",

@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * TinyUSB configuration: a single mass-storage interface.
+ * TinyUSB configuration for the ONE image: the composite board descriptors
+ * expose MSC (the eMMC partition) and CDC-ACM (the KIN control line protocol).
+ * Both classes were already declared here; integration 1 compiles the stack
+ * unconditionally so CDC is always available.
  *
- * Only MSC is enabled. The point of the USB port here is that the eMMC shows up
- * as a drive so music can be dragged onto it with Finder; a CDC console or an
- * audio interface would be separate work with its own descriptors, and adding
- * classes we do not use only widens what has to enumerate correctly.
+ * The old `_TUSB_CONFIG_H_` guard is a reserved identifier that clang-tidy now
+ * sees in this image; same guard, non-reserved spelling, no config byte changed.
  */
-#ifndef _TUSB_CONFIG_H_
-#define _TUSB_CONFIG_H_
+#ifndef TUSB_CONFIG_H
+#define TUSB_CONFIG_H
 
 #include <stdbool.h>
 #include <stdint.h>

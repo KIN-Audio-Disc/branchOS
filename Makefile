@@ -17,9 +17,10 @@ BUILD_DIR ?= build/gcc-debug
 HOST_BUILD_DIR ?= build/host-tests
 COVERAGE_BUILD_DIR ?= build/coverage
 BLE_CONTROLLER_OTA ?=
-# miniBLE is the shipping host (docs/BLE_MIGRATION.md); the legacy Cordio
-# host was removed in P3 (2026-08-16). The BLE image builds into its own tree.
-BLE_BUILD_DIR ?= build/gcc-release-ble-miniBLE
+# Integration 1: there is ONE scheduled image. The `*-ble` names survive only
+# as aliases onto the default build tree so existing gate names do not break;
+# no second ELF, toolchain configure or fallback image exists.
+BLE_BUILD_DIR ?= $(BUILD_DIR)
 # preflight fans its four arms out to this many parallel jobs. The arms touch
 # disjoint build dirs (lint reads compile DBs, test-c and test-c-gcc build
 # host-tests vs host-tests-gcc), so this is pure wall-clock win, not
@@ -113,7 +114,7 @@ help:
 		'    SUITE_ARGS: --quick, --full, --audio, --ble, --kdp, --core' \
 		'  make ci          Run the local CI quality gate' \
 		'  make build-debug Configure/build an inspectable Debug image' \
-		'  make build-ble   Configure/build the bare-metal Bluetooth image' \
+		'  make build-ble   Alias: build/check the one scheduled image (BLE included)' \
 		'  make flash-ble   Program the Bluetooth image through J-Link' \
 		'  make gdbserver   Start the J-Link GDB server' \
 		'  make gdb         Attach arm-none-eabi-gdb in another terminal' \
@@ -334,33 +335,33 @@ hil-test: flash
 	JLINK_ROOT='$(JLINK_ROOT)' $(FLASH_PYTHON) tools/hil_test.py \
 		--elf $(FLASH_ELF) $(PYLINK_PROBE_ARGS)
 
-# AP510_ENABLE_BLE selects the bare-metal Bluetooth application and excludes
-# the creative runtime, so the Bluetooth image needs its own configured tree.
-# The default build/ tree stays on the creative-platform configuration.
-configure-ble:
-	cmake -S . -B $(BLE_BUILD_DIR) -G Ninja \
-		-DCMAKE_TOOLCHAIN_FILE='$(BLE_TOOLCHAIN_FILE)' \
-		-DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-		-DAP510_ENABLE_BLE=ON \
-		-DAP510_UI_SOURCE=legacy
+# Kept as an alias target name only: `AP510_ENABLE_BLE` no longer exists and
+# there is no second configuration to set up. Use the one gcc-debug image.
+configure-ble: configure-debug
 
 # The linked image is the gate, not a source-list grep. These assertions
-# prove miniBLE reached the ELF, that no FreeRTOS/Cordio runtime did, and
-# that objcopy produced a flashable image. No assertion here is skippable.
+# prove miniBLE and CDC reached the ONE ELF, that no FreeRTOS/Cordio runtime
+# did, that there is exactly one KDP lock implementation, and that objcopy
+# produced a flashable image. No assertion here is skippable.
 build-ble-miniBLE: configure-ble
 	cmake --build $(BLE_BUILD_DIR) $(if $(strip $(JOBS)),--parallel $(JOBS),)
-	@echo 'miniBLE ELF symbols:'
-	@for sym in g_mini_ble_health ble_mini_host_poll mini_ble_idle; do \
+	@echo 'one-image ELF symbols:'
+	@for sym in g_mini_ble_health ble_mini_host_poll ble_mini_host_init \
+		cdc_protocol_init usb_cdc_task system_tasks_ble_housekeeping \
+		system_tasks_usb_poll ui_source_tick; do \
 		arm-none-eabi-nm $(BLE_FLASH_ELF) | grep -Eq "[[:space:]]$${sym}$$" || \
 			{ echo "FAIL: required symbol $${sym} missing from $(BLE_FLASH_ELF)"; exit 1; }; \
 	done
 	@if arm-none-eabi-nm $(BLE_FLASH_ELF) | grep -Eq '[[:space:]](xTask|vTask|pvPortMalloc|vPortFree|NSX_CORDIO|hciEvtStats)'; then \
-		echo 'FAIL: FreeRTOS/Cordio symbol in the BLE image'; exit 1; \
+		echo 'FAIL: FreeRTOS/Cordio symbol in the image'; exit 1; \
 	fi
+	@lock_defs=$$(arm-none-eabi-nm --defined-only $(BLE_FLASH_ELF) | \
+		grep -Ec '[[:space:]]kdp_lock_(init|acquire|release)$$'); \
+		test "$$lock_defs" -eq 3 || \
+			{ echo "FAIL: expected 3 kdp_lock_* definitions (one owner), got $$lock_defs"; exit 1; }
 	@test -s '$(BLE_FLASH_BINARY)' || \
 		{ echo 'FAIL: $(BLE_FLASH_BINARY) is missing or empty'; exit 1; }
-	@echo 'miniBLE image: required symbols present, forbidden symbols absent, .bin non-empty'
+	@echo 'one image: BLE + CDC + UI symbols present, no scheduler, one lock owner, .bin non-empty'
 
 build-ble: build-ble-miniBLE
 

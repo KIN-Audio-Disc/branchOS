@@ -27,8 +27,9 @@ void kdp_lock_release(kdp_lock_t *lock) {
 #else /* Bare-metal firmware target */
 
 /*
- * The same PRIMASK critical section the bare-miniBLE image already uses
- * (ports/miniBLE/kdp_lock_baremetal.c). One cooperative owner, with RX IRQs
+ * The PRIMASK critical section the former bare-miniBLE image used
+ * (ports/miniBLE/kdp_lock_baremetal.c, kept only as a historical reference).
+ * This is the ONE firmware owner of kdp_lock_* in the scheduled image. RX IRQs
  * only setting pending flags, so a nesting depth guarded by PRIMASK is
  * sufficient: the first acquire disables IRQ and the last release restores
  * it. Every guarded section in kdp_stream.c is a handful of field updates

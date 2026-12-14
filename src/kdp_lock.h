@@ -12,9 +12,9 @@
  *
  * Two implementations, selected at compile time:
  *
- *   * Default (firmware, step 7): a bare-metal PRIMASK critical section with
- *     a nesting depth, the exact mechanism already proven in the BLE
- *     compatibility image (ports/miniBLE/kdp_lock_baremetal.c). The guarded
+ *   * Default (the one firmware image): a bare-metal PRIMASK critical section
+ *     with a nesting depth, the mechanism proven by the former BLE image
+ *     (ports/miniBLE/kdp_lock_baremetal.c, not compiled). The guarded
  *     operations are tiny - a few pointer/field updates and at most one
  *     MTU-sized memcpy - so masking interrupts for a few microseconds is
  *     cheaper than a mutex and stays safe even if a notify ever runs from

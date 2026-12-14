@@ -57,6 +57,9 @@ static UI_DISPATCHES: AtomicU32 = AtomicU32::new(0);
 static LAST_UI_FRAME: AtomicU32 = AtomicU32::new(0);
 static LIBRARY_SERVICES: AtomicU32 = AtomicU32::new(0);
 static USB_TASKS: AtomicU32 = AtomicU32::new(0);
+// Bounded transport poll accessors, called once by their owning RTIC task.
+static BLE_HOUSEKEEPING: AtomicU32 = AtomicU32::new(0);
+static CDC_POLLS_FROM_C: AtomicU32 = AtomicU32::new(0);
 // Host mirrors of the C cadence authority and the HAL's public compares.
 static LIBRARY_PERIOD_MS: AtomicU32 = AtomicU32::new(250);
 static STIMER_CLEARS: AtomicU32 = AtomicU32::new(0);
@@ -164,6 +167,18 @@ extern "C" fn usb_msc_task() {
     USB_TASKS.fetch_add(1, Ordering::SeqCst);
 }
 
+/// C-side BLE poll stub: one compare0 IRQ must reach this exactly once.
+#[no_mangle]
+extern "C" fn system_tasks_ble_housekeeping() {
+    BLE_HOUSEKEEPING.fetch_add(1, Ordering::SeqCst);
+}
+
+/// C-side CDC poll stub: one USB completion IRQ must reach this exactly once.
+#[no_mangle]
+extern "C" fn system_tasks_usb_poll() {
+    CDC_POLLS_FROM_C.fetch_add(1, Ordering::SeqCst);
+}
+
 #[no_mangle]
 extern "C" fn am_hal_stimer_int_clear(ui32_interrupt: u32) {
     LAST_CLEAR_MASK.store(ui32_interrupt, Ordering::SeqCst);
@@ -190,6 +205,8 @@ fn reset_counts() {
     LAST_UI_FRAME.store(0, Ordering::SeqCst);
     LIBRARY_SERVICES.store(0, Ordering::SeqCst);
     USB_TASKS.store(0, Ordering::SeqCst);
+    BLE_HOUSEKEEPING.store(0, Ordering::SeqCst);
+    CDC_POLLS_FROM_C.store(0, Ordering::SeqCst);
     STIMER_CLEARS.store(0, Ordering::SeqCst);
     LAST_CLEAR_MASK.store(0, Ordering::SeqCst);
     STIMER_COMPARES.store(0, Ordering::SeqCst);
@@ -282,6 +299,10 @@ fn stimer_compare_dispatches_one_library_call() {
     assert_eq!(LAST_COMPARE_DELTA.load(Ordering::SeqCst), 8192); // 250 ms * 32768
     assert_eq!(STIMER_COMPARES.load(Ordering::SeqCst), 1);
     assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 1);
+    // The 4 Hz library task is the one BLE housekeeping source: one compare
+    // IRQ -> one bounded poll pass, never a loop or a second timer.
+    assert_eq!(BLE_HOUSEKEEPING.load(Ordering::SeqCst), 1);
+    assert_eq!(ffi::ble_polls(), 1);
     assert_eq!(ffi::library_calls(), 1);
     assert_eq!(USB_PENDS.load(Ordering::SeqCst), 0);
 
@@ -290,6 +311,8 @@ fn stimer_compare_dispatches_one_library_call() {
     ffi::library_task_body();
     assert_eq!(LAST_COMPARE_DELTA.load(Ordering::SeqCst), 3276);
     assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 2);
+    assert_eq!(BLE_HOUSEKEEPING.load(Ordering::SeqCst), 2);
+    assert_eq!(ffi::ble_polls(), 2);
 
     // A zero period is refused by the C setup; the task still uses the HAL's
     // minimum delta rather than writing a compare of zero.
@@ -297,6 +320,7 @@ fn stimer_compare_dispatches_one_library_call() {
     ffi::library_task_body();
     assert_eq!(LAST_COMPARE_DELTA.load(Ordering::SeqCst), ffi::STIMER_MIN_DELTA);
     assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 3);
+    assert_eq!(BLE_HOUSEKEEPING.load(Ordering::SeqCst), 3);
     LIBRARY_PERIOD_MS.store(250, Ordering::SeqCst);
     assert_eq!(UNEXPECTED_PENDS.load(Ordering::SeqCst), 0);
 }
@@ -317,6 +341,9 @@ fn usb_wrap_pends_once_and_task_calls_usb_msc_once() {
     // exactly once; it does not clear an STimer or pend another line.
     ffi::usb_task_body();
     assert_eq!(USB_TASKS.load(Ordering::SeqCst), 1);
+    // One USB completion -> one bounded CDC FIFO drain, not a polling loop.
+    assert_eq!(CDC_POLLS_FROM_C.load(Ordering::SeqCst), 1);
+    assert_eq!(ffi::cdc_polls(), 1);
     assert_eq!(ffi::usb_calls(), 1);
     assert_eq!(LIBRARY_SERVICES.load(Ordering::SeqCst), 0);
     assert_eq!(STIMER_CLEARS.load(Ordering::SeqCst), 0);
@@ -346,4 +373,13 @@ fn temporary_tick_hook_entry_is_gone() {
     assert!(!KDP_LOCK.contains("taskENTER_CRITICAL"));
     assert!(NEMA_MALLOC.contains("malloc(size)"));
     assert!(!NEMA_MALLOC.contains("pvPortMalloc"));
+
+    // Integration 1: the poll accessors contain exactly one bounded call each
+    // and no blocking loop; the vendored FIFO drains are called from an
+    // existing hardware task, never from a new timer or software task.
+    assert_eq!(SYSTEM_TASKS.matches("    mini_ble_poll();\n").count(), 1);
+    assert_eq!(SYSTEM_TASKS.matches("    ble_mini_host_poll();\n").count(), 1);
+    assert_eq!(SYSTEM_TASKS.matches("    usb_cdc_task();\n").count(), 1);
+    assert!(!SYSTEM_TASKS.contains("while (1)"));
+    assert!(!SYSTEM_TASKS.contains("while(1)"));
 }

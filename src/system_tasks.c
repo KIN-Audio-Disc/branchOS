@@ -16,10 +16,14 @@
 #include <stdio.h>
 
 #include "audio_service.h"
+#include "ble_mini_host.h"
+#include "cdc_firmware_adapter.h"
 #include "display_service.h"
 #include "library_manager.h"
+#include "miniBLE.h"
 #include "nsx_mem.h"
 #include "rtic_bridge.h"
+#include "usb_cdc.h"
 #include "usb_medium.h"
 
 #define LIBRARY_PERIOD_MS 250U
@@ -36,15 +40,24 @@ uint32_t system_tasks_library_period_ms(void) {
     return LIBRARY_PERIOD_MS;
 }
 
-#if !defined(AP510_ENABLE_USB_MSC)
-/* The RTIC USB task is compiled for every scheduled image, but TinyUSB is not
- * linked when the host-drive option is off. Nothing pends IRQ 95 in that
- * configuration; this keeps the task's single C call resolvable without
- * pulling a second USB stack. With AP510_ENABLE_USB_MSC=ON, src/usb_msc.c's
- * real `usb_msc_task()` (tud_task) is the only definition. */
-void usb_msc_task(void) {
+/* Integration 1: the two bounded transport poll accessors. No timer, pend or
+ * C loop is added here. The STimer compare0 task calls the BLE accessor once
+ * per 250 ms; the USB completion task calls the CDC accessor once per pend.
+ *
+ * BOUNDED: one `mini_ble_poll()` (the driver drains a fixed 10-entry IPC RX
+ * ring, ports/miniBLE/.../am_devices_510L_radio.c:173), one
+ * `ble_mini_host_poll()` (at most 8 recovery actions and 4 KDP chunks per
+ * pass, src/ble_mini_host.c:121 and src/ble_mini_kdp.h:22) and one CDC FIFO
+ * drain (CFG_TUD_CDC_RX_BUFSIZE=512, src/usb/tusb_config.h:72). No unbounded
+ * loop, blocking wait or vendored-byte change is added here. */
+void system_tasks_ble_housekeeping(void) {
+    mini_ble_poll();
+    ble_mini_host_poll();
 }
-#endif
+
+void system_tasks_usb_poll(void) {
+    usb_cdc_task();
+}
 
 bool system_tasks_start(void) {
     native_mailbox_init(&g_native_mailbox);
@@ -71,6 +84,12 @@ bool system_tasks_start(void) {
      * presenting the option as a measurement).
      */
     (void)usb_medium_start();
+
+    /* The CDC line transport is part of the one image: register the protocol
+     * rx callback on the TinyUSB CDC class before a host can enumerate ACM.
+     * cdc_firmware_adapter_init() calls cdc_protocol_init(), which calls
+     * usb_cdc_set_rx_callback(); usb_cdc_init() stays inside the transport. */
+    cdc_firmware_adapter_init();
 
     /* RTIC pilot, steps 5b-7 (docs/RTIC_PILOT_ADR.md): install the bridge
      * after the C services and the STimer exist. All four RTIC hardware tasks

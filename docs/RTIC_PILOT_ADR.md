@@ -126,14 +126,15 @@ RTIC version and the reason.
 
 ## Step 7 — completion (link-time removal, 2026-12-14)
 
-FreeRTOS is **unlinked** from both build configurations: `nsx-freertos` is
-removed from the app module list, and no `nsx::freertos` link remains on the
-executable, `ap510_wamr` or `ap510_nemagfx`. The `nsx::freertos_config`
-interface is gone and `config/FreeRTOSConfig.h` is deleted; no owned source
-includes `FreeRTOS.h`/`task.h`, names a task-creation call, a scheduler call,
-`pvPortMalloc`/`vPortFree`/`ucHeap`, or an application hook. One scheduled
-image remains; the BLE compatibility build is still bare metal and keeps its
-own PRIMASK/CMSIS-DWT path unchanged.
+FreeRTOS is **unlinked** from the image: `nsx-freertos` is removed from the app
+module list, and no `nsx::freertos` link remains on the executable,
+`ap510_wamr` or `ap510_nemagfx`. The `nsx::freertos_config` interface is gone
+and `config/FreeRTOSConfig.h` is deleted; no owned source includes
+`FreeRTOS.h`/`task.h`, names a task-creation call, a scheduler call,
+`pvPortMalloc`/`vPortFree`/`ucHeap`, or an application hook. The later bare-metal
+BLE compatibility build described below was folded into this one image by
+integration 1; the PRIMASK/CMSIS-DWT *mechanisms* it used are retained as the
+one lock owner and the DWT millisecond clock, not as a second image.
 
 NemaGFX no longer allocates from a scheduler heap. `src/nema_custom_malloc.h`
 maps `NEMA_CUSTOM_MALLOC`/`NEMA_CUSTOM_FREE` to `malloc`/`free`, whose named
@@ -168,3 +169,66 @@ images link; `cargo check --locked --target thumbv8m.main-none-eabihf` green.
 
 **Remaining gate: hardware verification by the owner only.** No flashing,
 probe use, capture, deploy, push or tag was performed by this agent.
+
+
+## Integration 1 — one scheduled image (owner decision, stage 1)
+
+**One image, no fallback.** `AP510_ENABLE_BLE` is deleted from CMake and from
+the build aliases. miniBLE (`ports/miniBLE`, `cmake/Bluetooth.cmake`, the pinned
+`minible_engine`), the MRAM bond journal, KDP uplink, NemaGFX, WAMR, leafOS UI,
+audio/DSP and KDP are all compiled and linked into `ap510dl_template`. The
+CMake fatal that forced `AP510_UI_SOURCE=legacy` for BLE is gone; the UI choice
+now selects only *which* UI source draws. `make build-ble` and
+`make build-ble-miniBLE` are aliases onto the same gcc-debug image, so gate
+names do not break and no second ELF is produced.
+
+**One lock owner.** `src/kdp_lock.c` is the only firmware implementation of
+`kdp_lock_init/acquire/release` (PRIMASK with a nesting depth).
+`ports/miniBLE/kdp_lock_baremetal.c` is no longer a target source; its bytes
+stay as the historical reference. `make build-ble-miniBLE` counts the three
+`kdp_lock_*` definitions in the ELF and fails unless there is exactly one
+owner; the host `KDP_LOCK_PTHREAD` mutex path is untouched.
+
+**Poll cadence: existing sources only.** There is no new timer, no new IRQ
+owner and no pend added by this stage.
+
+* **STimer compare0 (library, 4 Hz)** calls
+  `system_tasks_ble_housekeeping()` from the existing RTIC `library` task:
+  one `mini_ble_poll()` and one `ble_mini_host_poll()` per 250 ms. The accessor
+  is bounded by construction: one pass of the vendored driver's fixed
+  10-entry IPC RX ring (`am_devices_510L_radio.c:173`), at most 8 recovery
+  actions (`src/ble_mini_host.c:121`) and at most 4 KDP chunks
+  (`src/ble_mini_kdp.h:22`). Native IRQ 92 stays the *mailbox* hand-off; the
+  radio does not own it, so no IRQ ownership changed.
+* **USB completion (IRQ 95)** calls `system_tasks_usb_poll()` once per pend
+  from the existing RTIC `usb` task: one `tud_task()` pass plus one TinyUSB
+  CDC FIFO drain, bounded by `CFG_TUD_CDC_RX_BUFSIZE=512`
+  (`src/usb/tusb_config.h:72`).
+* **SysTick (30 Hz)** remains the UI/input source; `kin_input.c` is now always
+  in the image for the AS/leafOS UI sources.
+
+`main.c` still initializes miniBLE before the bridge is installed, preserving
+the 30-line `[HIL] FAIL` report and boot fail loop; the old
+`while(1){mini_ble_poll(); ble_mini_host_poll(); mini_ble_idle();}` is gone.
+No hardware task blocks.
+
+**CDC path.** `src/cdc_protocol.c` is unchanged and is linked into the image.
+Its transport is the existing TinyUSB CDC-ACM interface already described by
+`src/usb/usb_descriptors.c`: `CFG_TUD_CDC=1` (`src/usb/tusb_config.h:56`), and
+`src/usb_cdc.c` supplies `usb_cdc_write`/`set_rx_callback`. The stack is now
+compiled unconditionally (`ap510_tinyusb`); `AP510_ENABLE_USB_MSC` only decides
+whether the LUN is exposed. `src/cdc_firmware_adapter.c` supplies the protocol
+module's backends at its existing boundary: STORAGE from the one eMMC
+partition geometry, player state for STATUS, and protocol-defined ERR_IO /
+empty results for the MIXTAPE and playback operations that have no board
+binding yet. No second FAT driver, no fake persistence and no new protocol
+bytes were added. Audio decode/output and mixtape persistence remain unwired
+hardware work; the four recorded image-symbol gaps (I2S/codec/Kestrel) are
+unchanged.
+
+**Memory.** The transport state does not fit in the fixed 240 KiB TCM beside
+the UI/WAMR arenas. CMake's owned linker-script rewrite moves only the ZERO
+INITIALISED bss of the leafOS bridge, the miniBLE/transport archives and the
+bond/KDP objects into the existing `SHARED_SRAM .sram_bss` window, which
+`startup_gcc.c` already zeroes. No vendored source or attribute was edited and
+the memory budgets are unchanged.

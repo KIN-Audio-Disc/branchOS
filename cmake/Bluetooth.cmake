@@ -1,5 +1,6 @@
-# Bare-metal miniBLE transport: generic OpenAMP/RPMsg/virtio/libmetal sources
-# plus the Apollo510L radio driver. No Cordio WSF, uECC, ns_ble.c, FreeRTOS
+# The one image's miniBLE transport: generic OpenAMP/RPMsg/virtio/libmetal
+# sources plus the Apollo510L radio driver (no alternate firmware image).
+# No Cordio WSF, uECC, ns_ble.c, FreeRTOS
 # system port, NSX_CORDIO or WSF define is part of this target.
 set(AP510_BLE_AMBIQ_SNAPSHOT
     "${CMAKE_CURRENT_LIST_DIR}/../modules/neuralspot-ble-sdk/extern/AmbiqSuite/test3")
