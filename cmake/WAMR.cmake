@@ -36,4 +36,7 @@ target_include_directories(ap510_wamr PUBLIC
     "${CMAKE_CURRENT_LIST_DIR}/../modules/nsx-ambiq-sdk/modules/nsx-core/includes-api"
 )
 target_compile_options(ap510_wamr PRIVATE -w)
-target_link_libraries(ap510_wamr PUBLIC nsx::freertos)
+# Step 7: WAMR uses its own static arena and the bounded nsx-core heap; no
+# scheduler archive is linked. nsx::ambiq_hal supplies the CMSIS/Apollo510L
+# device headers for the bare-metal DWT tick and board flags only.
+target_link_libraries(ap510_wamr PUBLIC nsx::ambiq_hal)

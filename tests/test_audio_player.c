@@ -20,7 +20,7 @@
  *
  * Host build (wired by the orchestrator):
  *   sources:  src/audio_player.c  tests/test_audio_player.c
- *   includes: tests/host/stubs   (stub FreeRTOS/task/arm_math/ff headers)
+ *   includes: tests/host/stubs   (stub arm_math/ff headers)
  *             src                (audio_player.h, audio_service.h)
  *             third_party/dr_libs (dr_mp3.h)
  *   dr_mp3's implementation comes from src/audio_player.c
@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "arm_math.h"
+#include "asset_store.h"
 #include "audio_player.h"
 #include "audio_service.h"
 #include "ff.h"
@@ -404,11 +405,232 @@ static void test_mono_upmix_volume_ramp(void) {
         assert(s_mock.capture[2 * i] == s_mock.capture[2 * i + 1]);
 }
 
+/* One native I2S hand-off == one bounded decode. The image calls this through
+ * system_tasks_audio_decode(); the host asserts the bound at the player API:
+ * at most AUDIO_PLAYER_BUFFER_FRAMES frames, exactly one non-blocking backend
+ * write, and no hidden second decode inside the call. A second hand-off moves
+ * the position by another bounded buffer, not by an unbounded loop. */
+static void test_one_handoff_is_one_bounded_decode(void) {
+    set_file(s_stereo_mp3, sizeof(s_stereo_mp3));
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(audio_player_load("stereo.mp3"));
+    assert(audio_player_play());
+    assert(audio_player_position_ms() == 0U);
+    audio_player_task(); /* ONE hand-off */
+    assert(s_mock.write_calls == 1U);
+    assert(s_mock.capture_frames <= (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(audio_player_position_ms() == 5U); /* 256 frames @ 48 kHz */
+    audio_player_task();                      /* the next hand-off is another bounded buffer */
+    assert(s_mock.write_calls == 2U);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(audio_player_position_ms() == 10U);
+    audio_player_stop();
+}
+
+/* ── Integration 4: the image's real littlefs → manifest → dr_mp3 path ────
+ *
+ * The dual host build compiles src/audio_player.c with both backends. The
+ * one below is not a mock decoder: it is the same image code, the same
+ * src/asset_store.c and the same real littlefs (RAM block device) the
+ * asset-store test mounts. The index is a three-entry golden: the sha256 of
+ * the stereo fixture above (the id is its first four bytes), one id with no
+ * file at all, and one id whose file is half the declared size. Each refusal
+ * is therefore a named status from a real manifest/media answer. */
+#if defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+#define IMG_BLOCKS ((uint32_t)64)
+#define IMG_BLOCK_BYTES ((uint32_t)4096)
+#define IMG_PAGE_BYTES ((uint32_t)256)
+#define IMG_BYTES (IMG_BLOCKS * IMG_BLOCK_BYTES)
+
+#define IMG_TRACK_PATH "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.mp3"
+#define IMG_MISSING_PATH                                                                           \
+    "audio/1111111111111111111111111111111111111111111111111111111111111111.mp3"
+#define IMG_SHORT_PATH "audio/2222222222222222222222222222222222222222222222222222222222222222.mp3"
+
+/* 16-byte header + three 40-byte entries, crc32 0xB1954F01 over the entries.
+ * Entries ascend by id; each id is the first four bytes of its own digest. */
+static const uint8_t IMG_INDEX[] = {
+    0x4b, 0x41, 0x55, 0x44, 0x01, 0x00, 0x28, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x4f, 0x95, 0xb1,
+    0x11, 0x11, 0x11, 0x11, 0x64, 0x00, 0x00, 0x00, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+    0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+    0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22, 0x64, 0x00, 0x00, 0x00,
+    0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+    0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+    0x35, 0x52, 0x71, 0x71, 0x6d, 0x05, 0x00, 0x00, 0x71, 0x71, 0x52, 0x35, 0x55, 0x82, 0xf7, 0x11,
+    0x29, 0xde, 0xa0, 0xf8, 0x7b, 0x3e, 0x59, 0x50, 0x76, 0x7d, 0xe5, 0xe5, 0x49, 0xc5, 0xbb, 0x79,
+    0xb4, 0x05, 0x20, 0xf9, 0x16, 0xb5, 0xb4, 0x64,
+};
+
+typedef struct img_disk {
+    uint8_t *mem;
+    uint32_t size;
+    kin_block_geometry_t geom;
+    int refuse_read;
+} img_disk_t;
+
+static int img_read(void *ctx, uint32_t addr, uint8_t *out, uint32_t len) {
+    img_disk_t *d = (img_disk_t *)ctx;
+    if (d == NULL || d->refuse_read != 0 || addr > d->size || len > d->size - addr) {
+        return -1;
+    }
+    if (len != 0u) {
+        memcpy(out, d->mem + addr, (size_t)len);
+    }
+    return 0;
+}
+
+static int img_write(void *ctx, uint32_t addr, const uint8_t *in, uint32_t len) {
+    img_disk_t *d = (img_disk_t *)ctx;
+    if ((addr % d->geom.page_size) != 0u || (len % d->geom.page_size) != 0u || addr > d->size ||
+        len > d->size - addr) {
+        return -1;
+    }
+    if (len != 0u) {
+        memcpy(d->mem + addr, in, (size_t)len);
+    }
+    return 0;
+}
+
+static int img_erase(void *ctx, uint32_t addr, uint32_t len) {
+    img_disk_t *d = (img_disk_t *)ctx;
+    if ((addr % d->geom.erase_size) != 0u || (len % d->geom.erase_size) != 0u || addr > d->size ||
+        len > d->size - addr) {
+        return -1;
+    }
+    memset(d->mem + addr, 0xFF, (size_t)len);
+    return 0;
+}
+
+static void img_disk_init(img_disk_t *d, uint8_t *mem) {
+    memset(d, 0, sizeof(*d));
+    memset(mem, 0xFF, (size_t)IMG_BYTES);
+    d->mem = mem;
+    d->size = IMG_BYTES;
+    d->geom.capacity = IMG_BYTES;
+    d->geom.erase_size = IMG_BLOCK_BYTES;
+    d->geom.block_size = IMG_BLOCK_BYTES;
+    d->geom.page_size = IMG_PAGE_BYTES;
+}
+
+static kin_blockdev_io_t img_io(img_disk_t *d) {
+    kin_blockdev_io_t io;
+    io.read = img_read;
+    io.write = img_write;
+    io.erase = img_erase;
+    io.geom = d->geom;
+    io.ctx = d;
+    return io;
+}
+
+static void img_write_file(kin_lfs_t *fs, const char *path, const uint8_t *data, uint32_t len) {
+    static struct lfs_file_config fcfg;
+    static uint8_t cache[IMG_PAGE_BYTES];
+    lfs_file_t file;
+    uint32_t done = 0u;
+    int rc;
+
+    fcfg.buffer = cache;
+    fcfg.attrs = NULL;
+    fcfg.attr_count = 0;
+    rc = lfs_file_opencfg(&fs->lfs, &file, path, LFS_O_WRONLY | LFS_O_CREAT, &fcfg);
+    assert(rc == 0);
+    while (done < len) {
+        lfs_ssize_t wrote = lfs_file_write(&fs->lfs, &file, data + done, (lfs_size_t)(len - done));
+        assert(wrote > 0);
+        done += (uint32_t)wrote;
+    }
+    assert(lfs_file_close(&fs->lfs, &file) == 0);
+}
+
+static void status_is(audio_player_status_t want, const char *what) {
+    if (audio_player_last_status() != want) {
+        printf("test_audio_player: FAIL %s: got %s, want %s\n", what,
+               audio_player_status_name(audio_player_last_status()),
+               audio_player_status_name(want));
+    }
+    assert(audio_player_last_status() == want);
+}
+
+static void bind_image_store(kin_asset_store_t *store, kin_lfs_t *fs, uint8_t *buffer) {
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(kin_asset_store_bind(store, fs, buffer, IMG_PAGE_BYTES) == KIN_ASSET_OK);
+    audio_player_bind_asset_store(store);
+}
+
+static void test_image_asset_playback(void) {
+    static uint8_t mem[IMG_BYTES];
+    static uint8_t store_buffer[IMG_PAGE_BYTES];
+    static uint8_t short_asset[50];
+    img_disk_t disk;
+    kin_lfs_t fs;
+    kin_asset_store_t store;
+    kin_blockdev_io_t io;
+    int16_t ref[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
+    size_t ref_frames;
+    unsigned int ref_channels;
+
+    img_disk_init(&disk, mem);
+    io = img_io(&disk);
+    memset(&fs, 0, sizeof(fs));
+    assert(kin_lfs_format(&fs, io) == KIN_LFS_OK);
+    assert(kin_lfs_mount(&fs, io) == KIN_LFS_OK);
+    assert(lfs_mkdir(&fs.lfs, KIN_LFS_ASSET_DIR) == 0);
+    img_write_file(&fs, KIN_LFS_ASSET_INDEX_PATH, IMG_INDEX, (uint32_t)sizeof(IMG_INDEX));
+    img_write_file(&fs, IMG_TRACK_PATH, s_stereo_mp3, (uint32_t)sizeof(s_stereo_mp3));
+    memset(short_asset, 0xA5, sizeof(short_asset));
+    img_write_file(&fs, IMG_SHORT_PATH, short_asset, (uint32_t)sizeof(short_asset));
+
+    /* The real path: manifest id → reader → dr_mp3 → codec vtable. */
+    bind_image_store(&store, &fs, store_buffer);
+    assert(audio_player_load(IMG_TRACK_PATH));
+    status_is(AUDIO_PLAYER_OK, "image load");
+    assert(audio_player_play());
+    audio_player_task();
+    assert(s_mock.write_calls == 1U);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(audio_player_position_ms() == 5U);
+    decode_reference(s_stereo_mp3, sizeof(s_stereo_mp3), ref, sizeof(ref) / sizeof(ref[0]),
+                     &ref_frames, &ref_channels);
+    assert(ref_channels == 2U && ref_frames == AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(memcmp(s_mock.capture, ref, (size_t)ref_frames * 2u * sizeof(int16_t)) == 0);
+
+    /* Every refusal is a named status printed by name. */
+    bind_image_store(&store, &fs, store_buffer);
+    assert(!audio_player_load("not-a-manifest-path.mp3"));
+    status_is(AUDIO_PLAYER_ERR_PATH, "bad path");
+
+    bind_image_store(&store, &fs, store_buffer);
+    assert(!audio_player_load(IMG_MISSING_PATH));
+    status_is(AUDIO_PLAYER_ERR_NOENT, "manifest names an absent file");
+
+    bind_image_store(&store, &fs, store_buffer);
+    assert(!audio_player_load(IMG_SHORT_PATH));
+    status_is(AUDIO_PLAYER_ERR_SIZE, "file shorter than the manifest");
+
+    bind_image_store(&store, &fs, store_buffer);
+    disk.refuse_read = 1;
+    assert(!audio_player_load(IMG_TRACK_PATH));
+    disk.refuse_read = 0;
+    status_is(AUDIO_PLAYER_ERR_READ, "device read refusal");
+
+    kin_lfs_unmount(&fs);
+}
+#endif /* AP510_AUDIO_PLAYER_HOST_DUAL */
+
 int main(void) {
     test_prepare_stereo_pure();
     test_mono_upmix_end_to_end();
     test_stereo_passthrough_end_to_end();
     test_mono_upmix_volume_ramp();
+    test_one_handoff_is_one_bounded_decode();
+#if defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+    test_image_asset_playback();
+#endif
     printf("test_audio_player: PASS\n");
     return 0;
 }

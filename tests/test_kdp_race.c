@@ -2,9 +2,9 @@
 /*
  * KDP stream cross-task race test.
  *
- * The firmware feeds the KDP mirror from two FreeRTOS tasks: display_task
- * (priority 5) encodes frames via kdp_stream_begin_frame/end_frame while
- * ble_task (priority 4) drains them from the GATT notify path via
+ * The firmware feeds the KDP mirror from two cooperating producers: the UI
+ * hardware task (SysTick, priority 5) encodes frames via
+ * kdp_stream_begin_frame/end_frame while the BLE notify path drains them via
  * kdp_stream_next_chunk.  Without the stream lock (src/kdp_lock.c) the two
  * sides race on the transport state - frame pointer, offset, chunk_index,
  * active, frame_seq - and on the arena in_flight flags, so a chunk can be

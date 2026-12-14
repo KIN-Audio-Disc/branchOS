@@ -36,8 +36,8 @@
  * (kdp_stream_begin_frame / kdp_stream_end_frame, plus the encoder calls in
  * between) and ble_task drains (kdp_stream_next_chunk from the GATT notify
  * path, and kdp_stream_set_mtu on connection events).  Every shared-state
- * transition is serialised by the stream lock (src/kdp_lock.c - a FreeRTOS
- * critical section on target, a pthread mutex in host tests).  The arena
+ * transition is serialised by the stream lock (src/kdp_lock.c - a bare-metal
+ * PRIMASK critical section on target, a pthread mutex in host tests).  The arena
  * double-buffer protects the payload bytes; the lock protects the transport
  * fields and the in_flight flags.  Lock granularity is per operation: the
  * encoder writes between begin_frame and end_frame are never locked.

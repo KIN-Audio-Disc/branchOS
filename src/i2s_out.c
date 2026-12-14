@@ -8,6 +8,10 @@
  */
 #include "i2s_out.h"
 
+#if defined(__arm__)
+#include "rtic_bridge.h"
+#endif
+
 /* ─── frame geometry ───────────────────────────────────────────────────────*/
 
 /* 16-bit stereo, single phase: two 16-bit subframes per frame, so
@@ -477,7 +481,16 @@ bool i2s_out_dma_event(i2s_out_t *out, native_event_type_t type, native_mailbox_
     event.frames = out->half_frames;
     event.buffer = (uintptr_t)out->halves[half & 1U];
     event.timestamp = out->half_events + out->full_events;
-    if (!native_mailbox_push_from_isr(mailbox, &event)) {
+    /* Step 4: in the image this ISR-side hand-off is the bridge, which is the
+     * single producer: it pushes and pends the RTIC hardware task. Host C
+     * tests link no Rust archive, so they exercise the same mailbox they pass
+     * in directly; that is a host test seam, never a second firmware producer. */
+#if defined(__arm__)
+    const bool posted = ap510_rtic_post_event(&event);
+#else
+    const bool posted = native_mailbox_push_from_isr(mailbox, &event);
+#endif
+    if (!posted) {
         ++out->mailbox_rejects;
         return false;
     }

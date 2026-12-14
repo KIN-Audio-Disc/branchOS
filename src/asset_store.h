@@ -199,6 +199,17 @@ uint32_t kin_asset_stream_buffer_bytes(const kin_lfs_t *fs);
 int kin_asset_store_bind(kin_asset_store_t *store, kin_lfs_t *fs, uint8_t *buffer,
                          uint32_t buffer_bytes);
 
+/* The first store whose bind validated `/audio.index`, or NULL before one has.
+ *
+ * This is the read-side accessor the boot-bound manifest needs: callers in a
+ * different translation unit (the image's decoder) cannot see main.c's static
+ * store, and every read/seek below takes a store pointer. Claiming it on the
+ * FIRST successful bind keeps the boot store stable when a test or a second
+ * reader binds its own store and buffer later; the image binds once, at boot.
+ * The pointer is borrowed exactly like `kin_asset_store_t.fs`/`.buffer`.
+ */
+const kin_asset_store_t *kin_asset_store_boot(void);
+
 /* Manifest entry count, from the bind that validated it. */
 int kin_asset_manifest_count(const kin_asset_store_t *store, uint32_t *out_count);
 

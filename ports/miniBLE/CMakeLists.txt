@@ -1,4 +1,4 @@
-# miniBLE -- standalone BLE host stack
+# miniBLE -- BLE host stack, linked into the one scheduled image
 # Zero external dependencies beyond newlib/libc
 
 add_library(miniBLE STATIC

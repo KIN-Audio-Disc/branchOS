@@ -11,6 +11,8 @@ The product is eight systems, each with one owner agent in `.pi/agents/` and
 | 2 | **WASM** | GLUE between leafOS and the system services (WAMR fast interpreter). It was the UI front-end until 2026-11-17; the UI is leafOS's now | `src/wasm_engine.c`, and leafOS's own sketch verbs (the old `platform/wasm/player_api.h` is superseded) | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
 | 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v4/golden/` | kdp-device-media |
 | 4 | **FreeRTOS** | scheduler + the system services (audio, storage, catalog, radio, USB) | task topology in `src/creative_runtime.c` (three tasks: `native` 6, `ui` 3, `library` 1); the pre-port duplicate `src/app_runtime.c` was deleted 2026-11-17 — it was compiled by nothing and defined 0 `T` symbols in the image | `vendor/freertos` v10.5.1 | app-runtime |
+
+The staged scheduler replacement is recorded in `docs/RTIC_PILOT_ADR.md` (the ADR owns the pilot decisions; nothing here restates them).
 | 5 | **MiniBLE** | BLE HCI host (the shipping one) | `ports/miniBLE/` | `docs/BLE_MIGRATION.md` parity table | ble-migration |
 | 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `desktop/kin_mirror.c` | `src/kdp_protocol_table.inc`, generated from the pin by `tools/check_generated.py` | kdp-clients |
 | 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
@@ -27,6 +29,7 @@ This template favors a short edit/build/hot-reload loop, reproducible inputs,
 visible memory use, and explicit hardware assumptions. FreeRTOS supplies the
 kernel and the system services; **leafOS supplies the user OS**. Decided
 2026-11-17 (the site's `docs/ECOSYSTEM.md` F5 records why, and what was measured).
+For the RTIC pilot's scheduler decision, see `docs/RTIC_PILOT_ADR.md`.
 
 ## Software layers
 

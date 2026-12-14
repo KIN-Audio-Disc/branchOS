@@ -4,19 +4,25 @@
 #include <string.h>
 
 #include "nsx_mem.h"
+/* CMSIS/Apollo510L device header for the bare-metal DWT tick; brought in by
+ * nsx::ambiq_hal in cmake/WAMR.cmake. */
+#include "am_mcu_apollo.h"
 
 /*
- * Apollo510L WAMR platform layer.
+ * Apollo510L WAMR platform layer (step 7: no scheduler in this image).
  *
  * Memory model: WAMR's runtime metadata (module, instance, exec env) lives in
  * the 224 KiB WAMR pool configured in wasm_engine.c. Linear memory — the WASM
  * sandbox's heap — is requested through os_mmap()/os_munmap()/os_mremap().
- * On a no-malloc firmware those calls must NOT land on the FreeRTOS heap:
- * heap_4 fragments and a multi-page module (the starter sketch declares 2
- * pages = 128 KiB) cannot find one contiguous block, which trips
- * vApplicationMallocFailedHook and hangs the reload. Instead we serve linear
- * memory from a dedicated static arena in SHARED_SRAM (deterministic, no
- * heap dependency).
+ * It is served from a dedicated static arena in SHARED_SRAM so a multi-page
+ * module still gets contiguous pages deterministically, with no dependency on
+ * a general allocator for the WASM linear memory.
+ *
+ * The general allocator for runtime metadata has a named authority too:
+ * nsx-core's bounded newlib heap (modules/nsx-ambiq-sdk/modules/nsx-core/
+ * src/sbrk.c with __HeapBase/__HeapLimit from the Apollo510L linker script),
+ * compiled directly into the executable by CMakeLists.txt. No Rust half
+ * allocator and no scheduler heap are involved.
  *
  * Two instances can be alive during a hot reload (the new one is created
  * before the old one is destroyed), so the arena must hold 2x the largest
@@ -150,21 +156,18 @@ int bh_platform_init(void) {
 void bh_platform_destroy(void) {
 }
 
+/* Bounded nsx-core newlib heap (see the file comment). newlib's realloc uses
+ * the same bounded _sbrk, so no second allocator is introduced here. */
 void *os_malloc(unsigned size) {
-    return pvPortMalloc((size_t)size);
+    return malloc((size_t)size);
 }
 
 void *os_realloc(void *ptr, unsigned size) {
-    void *new_ptr = pvPortMalloc((size_t)size);
-    if (new_ptr != NULL && ptr != NULL) {
-        memcpy(new_ptr, ptr, size);
-        vPortFree(ptr);
-    }
-    return new_ptr;
+    return realloc(ptr, (size_t)size);
 }
 
 void os_free(void *ptr) {
-    vPortFree(ptr);
+    free(ptr);
 }
 
 int os_dumps_proc_mem_info(char *out, unsigned int size) {
@@ -185,16 +188,33 @@ int os_vprintf(const char *format, va_list args) {
     return vprintf(format, args);
 }
 
+/* Bare-metal time authority: the CMSIS/DWT cycle counter, the same source
+ * the BLE compatibility image uses for ap510_baremetal_tick_ms. There is no
+ * scheduler tick in this image. */
+static uint64_t wamr_dwt_us(void) {
+    static bool s_dwt_ready;
+    if (!s_dwt_ready) {
+        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+        DWT->CYCCNT = 0U;
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+        s_dwt_ready = true;
+    }
+    return (uint64_t)DWT->CYCCNT / (uint64_t)(SystemCoreClock / 1000000U);
+}
+
 uint64 os_time_get_boot_us(void) {
-    return ((uint64)xTaskGetTickCount() * 1000000ULL) / configTICK_RATE_HZ;
+    return wamr_dwt_us();
 }
 
 uint64 os_time_thread_cputime_us(void) {
     return os_time_get_boot_us();
 }
 
+/* One cooperative owner: the RTIC UI hardware task. The token is an address,
+ * never a scheduler handle; no thread is created or enumerated. */
 korp_tid os_self_thread(void) {
-    return xTaskGetCurrentTaskHandle();
+    static char s_wamr_owner;
+    return &s_wamr_owner;
 }
 
 uint8 *os_thread_get_stack_boundary(void) {
@@ -205,42 +225,49 @@ void os_thread_jit_write_protect_np(bool enabled) {
     (void)enabled;
 }
 
+/* Step 7: WAMR runs in one cooperative RTIC hardware task. A mutex is a
+ * ready-token, not a blocking object; lock/unlock are no-ops because there is
+ * no second thread to contend with. This is honest about the absence of a
+ * scheduler, not a hidden reimplementation of one. */
+#define WAMR_LOCK_READY 0xA11AU
+
 int os_mutex_init(korp_mutex *mutex) {
-    *mutex = xSemaphoreCreateMutex();
-    return *mutex != NULL ? BHT_OK : BHT_ERROR;
+    *mutex = WAMR_LOCK_READY;
+    return BHT_OK;
 }
 
 int os_mutex_destroy(korp_mutex *mutex) {
-    if (*mutex != NULL) {
-        vSemaphoreDelete(*mutex);
-        *mutex = NULL;
-    }
+    *mutex = 0U;
     return BHT_OK;
 }
 
 int os_mutex_lock(korp_mutex *mutex) {
-    return xSemaphoreTake(*mutex, portMAX_DELAY) == pdTRUE ? BHT_OK : BHT_ERROR;
+    (void)mutex;
+    return BHT_OK;
 }
 
 int os_mutex_unlock(korp_mutex *mutex) {
-    return xSemaphoreGive(*mutex) == pdTRUE ? BHT_OK : BHT_ERROR;
+    (void)mutex;
+    return BHT_OK;
 }
 
 int os_recursive_mutex_init(korp_mutex *mutex) {
-    *mutex = xSemaphoreCreateRecursiveMutex();
-    return *mutex != NULL ? BHT_OK : BHT_ERROR;
+    return os_mutex_init(mutex);
 }
 
 int os_usleep(uint32 usec) {
-    const TickType_t ticks = pdMS_TO_TICKS((usec + 999U) / 1000U);
-    vTaskDelay(ticks == 0 ? 1 : ticks);
+    const uint64_t start = wamr_dwt_us();
+    while ((wamr_dwt_us() - start) < (uint64_t)usec) {
+        /* No scheduler to yield to: the DWT counter is the delay. */
+    }
     return BHT_OK;
 }
 
 /*
- * WASM linear memory comes from the static arena, NOT the FreeRTOS heap.
- * See the file comment for why. The WAMR runtime is single-threaded (the
- * display task drives reload), so no locking is needed around the free list.
+ * WASM linear memory comes from the static arena, not from the general heap.
+ * See the file comment for why. The WAMR runtime is single-threaded (the RTIC
+ * UI hardware task drives reload), so no locking is needed around the free
+ * list.
  */
 void *os_mmap(void *hint, size_t size, int prot, int flags, os_file_handle file) {
     (void)hint;

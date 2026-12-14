@@ -1135,13 +1135,19 @@ class BleHostFixedTests(unittest.TestCase):
         )
         self.assertNotIn("AP510_BLE_HOST", cmake, "no host-selection option in CMake")
 
-    def test_cordio_is_a_reference_driver_behind_an_off_option(self):
+    def test_ble_is_in_the_one_image_without_a_switch(self):
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertRegex(
+        self.assertNotRegex(
             cmake,
-            r'option\(AP510_ENABLE_BLE\s+"[^"]*"\s+OFF\s*\)',
-            "the reference Cordio host stays opt-in, default OFF (owner, 2026-11-13)",
+            r"option\(AP510_ENABLE_BLE\b",
+            "integration 1 removed the BLE/UI switch: one scheduled image",
         )
+        for source in ("src/ble_mini_host.c", "src/bond_store.c", "src/cdc_protocol.c"):
+            self.assertIn(
+                source,
+                cmake,
+                f"{source} must be a source of the one firmware image",
+            )
 
     def test_the_shipped_transport_is_minible(self):
         for rel in ("src/ble_mini_host.c", "src/ble_mini_kdp.c"):

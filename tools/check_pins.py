@@ -42,6 +42,11 @@ import tempfile
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS_PATH = REPO_ROOT / "third_party" / "PINS.json"
 DOC_PATH = REPO_ROOT / "docs" / "PINS.md"
+TOOL_VERSIONS_PATH = REPO_ROOT / "config" / "tool-versions.json"
+CARGO_LOCK_PATH = REPO_ROOT / "rust" / "rtic-pilot" / "Cargo.lock"
+CARGO_LOCK_REL = "rust/rtic-pilot/Cargo.lock"
+CARGO_LOCK_KEY = "cargoLock"
+CARGO_LOCK_ONLY = "cargo-lock"
 MANIFEST_VERSION = 1
 
 # Prose in docs/PINS.md is hand-owned. Only these spans are generated.
@@ -62,6 +67,72 @@ DOC_INLINE_KEYS = (
 
 class DocError(Exception):
     """The doc cannot be rendered from the manifest and pin identity."""
+
+
+def tool_versions():
+    """The shared tool-version pin; the RTIC crate version lives here."""
+    try:
+        return json.loads(TOOL_VERSIONS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise DocError(f"cannot read {TOOL_VERSIONS_PATH}: {error}") from error
+
+
+def cargo_lock_digest():
+    """SHA-256 of the exact dependency resolution the Rust half builds with."""
+    try:
+        return hashlib.sha256(CARGO_LOCK_PATH.read_bytes()).hexdigest()
+    except OSError as error:
+        raise DocError(f"cannot read {CARGO_LOCK_PATH}: {error}") from error
+
+
+def locked_rtic_version():
+    """The rtic version actually resolved in Cargo.lock, not the requested one."""
+    try:
+        text = CARGO_LOCK_PATH.read_text(encoding="utf-8")
+    except OSError as error:
+        raise DocError(f"cannot read {CARGO_LOCK_PATH}: {error}") from error
+    match = re.search(r'\[\[package\]\]\nname = "rtic"\nversion = "([^"]+)"', text)
+    return match.group(1) if match else None
+
+
+def cargo_lock_record():
+    """One field of PINS.json: the Cargo.lock pin, never a second pin file."""
+    versions = tool_versions()
+    return {
+        "path": CARGO_LOCK_REL,
+        "sha256": cargo_lock_digest(),
+        "rtic": versions.get("rtic"),
+        "note": versions.get("rtic_note"),
+    }
+
+
+def cargo_lock_problems(recorded):
+    """Drift in the lock bytes, the requested version or the resolved version."""
+    problems = []
+    pin = tool_versions().get("rtic")
+    if not pin:
+        problems.append(f"{TOOL_VERSIONS_PATH.relative_to(REPO_ROOT)}: no rtic version pin")
+    record = (recorded or {}).get(CARGO_LOCK_KEY)
+    if not isinstance(record, dict):
+        return problems + [f"{PINS_PATH.relative_to(REPO_ROOT)}: no {CARGO_LOCK_KEY} field"]
+    if record.get("path") != CARGO_LOCK_REL:
+        problems.append(
+            f"{CARGO_LOCK_KEY}: recorded path {record.get('path')!r} != {CARGO_LOCK_REL!r}"
+        )
+    if record.get("sha256") != cargo_lock_digest():
+        problems.append(
+            f"{CARGO_LOCK_KEY}: recorded digest {record.get('sha256')} != "
+            f"sha256({CARGO_LOCK_REL}) {cargo_lock_digest()}"
+        )
+    if record.get("rtic") != pin:
+        problems.append(f"{CARGO_LOCK_KEY}: recorded rtic {record.get('rtic')} != pin {pin}")
+    resolved = locked_rtic_version()
+    if resolved != pin:
+        problems.append(
+            f"{CARGO_LOCK_REL}: resolved rtic {resolved} != pin {pin}; "
+            "regenerate the lock from the pinned version"
+        )
+    return problems
 
 
 class Pin:
@@ -224,12 +295,19 @@ def render_table(recorded):
     return "\n".join(lines)
 
 
-def render_size():
-    """The tracked-size sentence; one number per pin, in pin order."""
+def render_size(recorded):
+    """Tracked sizes plus the Rust lock digest, all from the pin authority."""
     counts = vendored_byte_counts()
     total = sum(counts.values())
     detail = ", ".join(f"{pin.name} {counts[pin.name]:,}" for pin in PINS)
-    return f"Tracked size: {total:,} bytes ({total / 1048576:.2f} MiB) — {detail}."
+    cargo = (recorded or {}).get(CARGO_LOCK_KEY)
+    if not isinstance(cargo, dict) or not cargo.get("sha256"):
+        raise DocError(f"no {CARGO_LOCK_KEY} digest in {PINS_PATH.relative_to(REPO_ROOT)}")
+    return (
+        f"Tracked size: {total:,} bytes ({total / 1048576:.2f} MiB) — {detail}.\n"
+        f"RTIC pilot: `{CARGO_LOCK_REL}` sha256 `{cargo['sha256']}` "
+        f"(rtic `{cargo.get('rtic')}`)."
+    )
 
 
 def replace_block(text, begin, end, content):
@@ -254,7 +332,7 @@ def render_doc(recorded, text=None):
         except OSError as error:
             raise DocError(f"cannot read {DOC_PATH}: {error}") from error
     text = replace_block(text, TABLE_BEGIN, TABLE_END, render_table(recorded))
-    text = replace_block(text, SIZE_BEGIN, SIZE_END, render_size())
+    text = replace_block(text, SIZE_BEGIN, SIZE_END, render_size(recorded))
     values = inline_values()
     absent = sorted(set(DOC_INLINE_KEYS) - set(values))
     if absent:
@@ -451,6 +529,15 @@ def verify():
     for name in sorted(set(recorded_pins) - {pin.name for pin in PINS}):
         print(f"FAIL {name}: recorded pin is not one of the pinned libraries")
         failures += 1
+    cargo_problems = cargo_lock_problems(recorded)
+    for problem in cargo_problems:
+        print(f"FAIL {problem}")
+        failures += 1
+    if not cargo_problems:
+        print(
+            f"[OK] {CARGO_LOCK_KEY}: {recorded[CARGO_LOCK_KEY]['sha256'][:12]} "
+            f"({CARGO_LOCK_REL}, rtic {recorded[CARGO_LOCK_KEY]['rtic']})"
+        )
     doc_problems = check_doc(recorded=recorded)
     for problem in doc_problems:
         print(f"FAIL {problem}")
@@ -526,6 +613,12 @@ def selftest():
         if digest not in clean:
             raise DocError("the generated table does not hold the pinned manifest sha256")
         cases.append(("generated table", clean.replace(digest, flip_one_byte(digest), 1)))
+        cargo_digest = recorded[CARGO_LOCK_KEY]["sha256"]
+        if cargo_digest not in clean:
+            raise DocError("the generated size span does not hold the Cargo.lock digest")
+        cases.append(
+            ("cargo lock span", clean.replace(cargo_digest, flip_one_byte(cargo_digest), 1))
+        )
         short = inline_values()["leafos.commit.short"]
         if short not in clean:
             raise DocError("the leafos.commit.short PIN span is missing")
@@ -567,7 +660,8 @@ def write(sources, only=()):
     have kin-engines on disk, and it must not silently rewrite a pin it never
     looked at.
     """
-    recorded = (load_recorded() or {}).get("pins") or {}
+    full_record = load_recorded() or {}
+    recorded = full_record.get("pins") or {}
     pins = {}
     for pin in PINS:
         if only and pin.name not in only:
@@ -588,6 +682,12 @@ def write(sources, only=()):
         pins[pin.name] = pin.record([manifest_line(sha, path) for path, sha in entries])
         print(f"wrote {pin.name}: {len(entries)} files from {source} at {pin.commit[:12]}")
 
+    if not only or CARGO_LOCK_ONLY in only:
+        cargo = cargo_lock_record()
+    else:
+        cargo = full_record.get(CARGO_LOCK_KEY)
+        if not isinstance(cargo, dict):
+            raise SystemExit(f"check_pins: --only left {CARGO_LOCK_KEY} out, but no field exists")
     document = {
         "comment": (
             "Generated by tools/check_pins.py --write. Do not edit by hand: "
@@ -596,6 +696,7 @@ def write(sources, only=()):
         "manifestVersion": MANIFEST_VERSION,
         "vendoredAt": "third_party/",
         "pins": pins,
+        CARGO_LOCK_KEY: cargo,
     }
     # Render before touching either file: a malformed doc must not leave a
     # half-updated manifest behind. Both writes use one in-memory snapshot.
@@ -625,7 +726,8 @@ def main():
         metavar="NAME",
         help=(
             "regenerate only this pin and carry every other recorded pin through "
-            "(repeatable; needs --write)"
+            "(repeatable; needs --write). 'cargo-lock' regenerates the Cargo.lock "
+            "digest field without touching the vendored pins"
         ),
     )
     parser.add_argument(
@@ -664,7 +766,7 @@ def main():
             parser.error(f"--source wants NAME=PATH, got {item!r}")
         sources[name] = pathlib.Path(path).expanduser()
 
-    known = {pin.name for pin in PINS}
+    known = {pin.name for pin in PINS} | {CARGO_LOCK_ONLY}
     unknown = set(args.only) - known
     if unknown:
         parser.error(f"--only wants one of {sorted(known)}, got {sorted(unknown)}")

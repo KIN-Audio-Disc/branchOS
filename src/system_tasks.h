@@ -34,16 +34,20 @@
 #include "native_mailbox.h"
 
 /*
- * Construct the services and create the two service tasks:
+ * Construct the services and install the RTIC hardware-task bridge:
  *
  *   native_mailbox_init, library_manager_init, audio_service_init,
- *   display_service_init
- *   xTaskCreate("native",  1024 words, priority 6)
- *   xTaskCreate("library",  768 words, priority 1)
+ *   display_service_init, ap510_rtic_start()
+ *
+ * The four final RTIC hardware tasks are bound in rust/rtic-pilot/src/tasks.rs:
+ *   native (priority 6, am_software0_isr / IRQ 92),
+ *   ui (priority 5, SysTick exception),
+ *   library (priority 2, am_stimer_cmpr0_isr / IRQ 100),
+ *   usb (priority 4, am_software3_isr / IRQ 95).
  *
  * Returns false — after printing the same [ERROR] line this layer printed
- * before the split — when the display service cannot be constructed or a task
- * cannot be created. It does NOT start the scheduler; the boot entry does.
+ * before the split — when the display service cannot be constructed or the
+ * bridge cannot start. No task is created and no scheduler is started here.
  *
  * The GPU/software selection is printed here, straight after the display
  * service exists, because it is a property of the service rather than of

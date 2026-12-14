@@ -35,11 +35,16 @@ target_compile_definitions(ap510_nemagfx PRIVATE
     NEMA_PLATFORM=apollo510_nemagfx
     NEMA_USE_CUSTOM_MALLOC
     NEMA_CUSTOM_MALLOC_INCLUDE="nema_custom_malloc.h"
+    # Step 7: take the vendored port's existing bare-metal guard. It skips
+    # its FreeRTOS includes and notification/tick calls without editing
+    # third_party/**; WAIT_IRQ_POLL becomes the polling wait path.
+    BAREMETAL
 )
 target_compile_options(ap510_nemagfx PRIVATE -w)
 target_link_libraries(ap510_nemagfx PUBLIC
     "${AP510_NEMAGFX_ARCHIVE}"
-    nsx::freertos
+    # Step 7: NEMA_CUSTOM_MALLOC is the bounded nsx-core newlib heap, not
+    # pvPortMalloc; no scheduler archive is linked into the RTIC image.
     nsx::board_flags
     nsx::ambiq_hal
     nsx::ambiq_bsp

@@ -17,7 +17,10 @@ endif()
 project(ap510dl_template VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
-option(AP510_ENABLE_BLE "Build the bare-metal miniBLE application path" OFF)
+# Integration stage 1: miniBLE, the bond store, the CDC line protocol and the
+# RTIC-scheduled UI/audio/KDP image are ONE target. The old AP510_ENABLE_BLE
+# switch (and its bare-metal fallback image) is gone; `make build-ble` is now an
+# alias that builds and checks this same image.
 option(AP510_ENABLE_NEMAGFX "Build the Apollo510 NemaGFX GPU backend" ON)
 option(AP510_ENABLE_WASM "Build the WAMR creative-code runtime" ON)
 option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experimental)" OFF)
@@ -241,35 +244,16 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
 # list(REMOVE_ITEM) below once the module's board table lists apollo510dL_evb.
 list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
 
-# The preserved Cordio application is a bare-metal build and owns SysTick.
-# Keep FreeRTOS and the creative runtime out of that compatibility path so
-# neither scheduler changes the timing assumptions of the existing BLE work.
-if(AP510_ENABLE_BLE)
-    # The BLE compatibility image is bare metal and owns SysTick: no FreeRTOS,
-    # no creative runtime, and therefore no UI source. It exists as a switch, so
-    # a combination that would silently ignore a leafOS-backed UI is refused
-    # instead.
-    if(NOT AP510_UI_SOURCE STREQUAL "legacy")
-        message(FATAL_ERROR
-            "AP510_ENABLE_BLE=ON selects the bare-metal BLE application, which links neither "
-            "FreeRTOS nor the creative runtime; AP510_UI_SOURCE must stay 'legacy' "
-            "(got '${AP510_UI_SOURCE}').")
-    endif()
-    list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
-else()
-    # FreeRTOS is the scheduling substrate for native services and WASM. The
-    # application owns priorities, heap, and isolation through FreeRTOSConfig.h.
-    add_library(nsx_freertos_config INTERFACE)
-    add_library(nsx::freertos_config ALIAS nsx_freertos_config)
-    target_include_directories(nsx_freertos_config INTERFACE
-        "${CMAKE_CURRENT_LIST_DIR}/config"
-    )
-    if(NOT nsx-freertos IN_LIST NSX_APP_MODULES)
-        list(APPEND NSX_APP_MODULES nsx-freertos)
-    endif()
-endif()
-set(NSX_APP_MODULE_DIR_nsx_freertos
-    "modules/nsx-ambiq-sdk/modules/nsx-freertos")
+# No image links a scheduler archive: the one image is RTIC-only, and no
+# bare-metal BLE image owns SysTick. Remove the auto-generated registry entry
+# (cmake/nsx/modules.cmake) at the
+# consumption point instead of editing generated vendored metadata. No config
+# interface is needed once no source includes FreeRTOS.h.
+list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
+
+# There is no BLE/UI mutual exclusion: the UI source, the creative runtime and
+# miniBLE are all compiled into the same scheduled image. AP510_UI_SOURCE still
+# chooses WHICH UI source (as/legacy/leafos), not whether transports exist.
 
 # Apollo510L may already contain valuable radio work in
 # 0x00530000..0x005fffff. Preserve it independently of whether BLE is part of
@@ -302,21 +286,78 @@ if(_ap510_linker_offset EQUAL -1)
 endif()
 string(REPLACE "${_ap510_linker_match}" "${_ap510_linker_replacement}"
     _ap510_linker_contents "${_ap510_linker_contents}")
-# The v8 leafOS bridge carries two 8 KiB capture/scratch arenas in .bss. TCM
-# is fixed at 0x20000000..0x2003C000; move that ONE archive's bss into the
-# existing zero-initialised SHARED_SRAM .sram_bss window, leaving every other
-# object in TCM. startup_gcc.c zeroes _ssram_bss.._esram_bss, so this is the
-# same zeroing contract, not a new memory model.
+# TCM is fixed at 0x20000000..0x2003C000. The v8 leafOS bridge carries two
+# 8 KiB capture/scratch arenas there; integration 1 adds the transport's IPC,
+# KDP-stream and engine state. Neither fits beside the UI/WAMR arenas in TCM,
+# so those specific objects' ZERO-INITIALISED bss goes into the existing
+# SHARED_SRAM .sram_bss window. No vendored source byte or attribute is changed
+# and no new memory model is invented: startup_gcc.c zeroes
+# _ssram_bss.._esram_bss exactly as it zeroes TCM .bss.
+set(_ap510_sram_bss_files
+    "*libleafos_core.a*"
+    "*libminiBLE.a*"
+    "*libap510_ble_transport.a*"
+    "*ble_mini_host.c.obj"
+    "*ble_mini_kdp.c.obj"
+    "*kdp_stream.c.obj"
+    "*kdp_uplink.c.obj"
+    "*bond_store.c.obj"
+    "*bond_store_core.c.obj"
+    "*bond_store_format.c.obj"
+    # Integration 2: the one 5 KiB I2S playback ring belongs in the existing
+    # SHARED_SRAM window, not the fixed 240 KiB TCM beside the UI/WAMR arenas.
+    "*audio_board_bindings.c.obj"
+    # Integration 3: the decode buffers and drmp3 state (~35 KiB bss) join the
+    # same owned SHARED_SRAM window. This is the existing linker-script rewrite
+    # (no source attribute or vendored byte change); TCM stays within budget.
+    "*audio_player.c.obj"
+)
+# The vendored source above is compiled with the SDK's public include paths.
+# Source-scoped includes keep the module SDK's headers first for every other
+# firmware source; no vendored byte and no global include order is changed.
+set(_ap510_vendor_hal_includes
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/CMSIS/AmbiqMicro/Include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/devices"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/mcu"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/utils"
+)
+set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_i2s.c"
+    PROPERTIES INCLUDE_DIRECTORIES "${_ap510_vendor_hal_includes}"
+)
+set(_ap510_sram_bss_exclude_files ${_ap510_sram_bss_files})
+list(TRANSFORM _ap510_sram_bss_exclude_files REPLACE "\\.a\\*$" ".a")
+string(REPLACE ";" " " _ap510_sram_bss_excludes "${_ap510_sram_bss_exclude_files}")
+set(_ap510_sram_bss_includes "")
+foreach(_ap510_sram_bss_file IN LISTS _ap510_sram_bss_files)
+    # An archive member is named `libX.a(member.obj)` to ld: the trailing `*`
+    # above matches the member part; the `(...)` below selects its sections.
+    if(_ap510_sram_bss_file MATCHES "\\.a\\*$")
+        # GNU ld names an archive member `libX.a(member.obj)`; `:` is the
+        # documented separator for an archive-member wildcard in a linker
+        # script input-section pattern.
+        string(APPEND _ap510_sram_bss_includes
+            "        ${_ap510_sram_bss_file}:*(.bss)\n        ${_ap510_sram_bss_file}:*(.bss*)\n")
+    else()
+        string(APPEND _ap510_sram_bss_includes
+            "        ${_ap510_sram_bss_file}(.bss)\n        ${_ap510_sram_bss_file}(.bss*)\n")
+    endif()
+endforeach()
 if(_ap510_linker_name STREQUAL "ap510l_ble_reserved.ld")
     string(REPLACE
         "        *(.bss)\n        *(.bss*)\n        *(COMMON)\n"
-        "        EXCLUDE_FILE(*libleafos_core.a) *(.bss)\n        EXCLUDE_FILE(*libleafos_core.a) *(.bss*)\n        *(COMMON)\n"
+        "        EXCLUDE_FILE(${_ap510_sram_bss_excludes}) *(.bss)\n        EXCLUDE_FILE(${_ap510_sram_bss_excludes}) *(.bss*)\n        EXCLUDE_FILE(${_ap510_sram_bss_excludes}) *(COMMON)\n"
         _ap510_linker_contents "${_ap510_linker_contents}")
     string(REPLACE
         "        *(.sram_bss*)\n"
-        "        *(.sram_bss*)\n        *libleafos_core.a:wasm_bridge.c.obj(.bss)\n        *libleafos_core.a:wasm_bridge.c.obj(.bss*)\n"
+        "        *(.sram_bss*)\n${_ap510_sram_bss_includes}"
         _ap510_linker_contents "${_ap510_linker_contents}")
 endif()
+unset(_ap510_sram_bss_files)
+unset(_ap510_sram_bss_excludes)
+unset(_ap510_sram_bss_includes)
 set(NSX_LINKER_SCRIPT "${CMAKE_BINARY_DIR}/${_ap510_linker_name}")
 file(WRITE "${NSX_LINKER_SCRIPT}" "${_ap510_linker_contents}")
 unset(_ap510_linker_contents)
@@ -358,66 +399,60 @@ target_link_libraries(ap510_emmc PUBLIC
     nsx::interrupt
 )
 
-# ---- USB mass storage (AP510_ENABLE_USB_MSC) ----
+# ---- USB device: TinyUSB, now part of the ONE image ----
 #
-# Mass storage used to be reachable only through AP510_ENABLE_USB_AUDIO, an
-# option whose name says audio and whose CMakeLists.txt path is the UAC2 stub in
-# cmake/TinyUSB.cmake — a hard `message(FATAL_ERROR)` because the audio
-# descriptors and the board PHY were never validated. A host drive is a
-# different feature with a different risk, and it does not need UAC2 at all, so
-# it gets its own option and its own stack:
+# The config is src/usb/tusb_config.h (CFG_TUD_MSC=1, CFG_TUD_CDC=1,
+# src/usb/tusb_config.h:55-56) and the board descriptors are
+# src/usb/usb_descriptors.c (one composite MSC + CDC-ACM configuration). The
+# stack is therefore always compiled: CDC is the transport src/cdc_protocol.c
+# speaks through src/usb_cdc.c. AP510_ENABLE_USB_MSC now only decides whether
+# the MSC LUN is offered to a host; it no longer decides whether USB exists.
 #
-#   AP510_ENABLE_USB_MSC=ON  builds TinyUSB device mode with the MSC class (and
-#                            the CDC console the same descriptors declare),
-#                            linked from the vendored third_party/tinyusb
-#                            snapshot whose Apollo5 DCD is already there.
-#   AP510_ENABLE_USB_AUDIO   unchanged: still the cmake/TinyUSB.cmake stub, still
-#                            refuses to configure. Turning BOTH on therefore
-#                            fails in that stub, on purpose: two USB stacks in
-#                            one image is not a configuration this tree can
-#                            build, and the failure names the audio option.
-#
-# The TinyUSB config is src/usb/tusb_config.h — MSC 1, CDC 1, vendor 0 — and its
-# descriptors are src/usb/usb_descriptors.c. Both already existed for this
-# board (OPT_MCU_APOLLO5, endpoint buffers in .shared) and were in no target;
-# this is the target.
-#
-# The baseline (AP510_ENABLE_USB_MSC=OFF) image is unchanged: no TinyUSB object
-# is built, no USB task is created and the boot log is byte for byte what it was.
+# AP510_ENABLE_USB_AUDIO remains the hard-failing UAC2 stub in cmake/TinyUSB.cmake:
+# two USB stacks in one image is not a configuration this tree can build.
 set(AP510_TINYUSB_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party/tinyusb")
 
-if(AP510_ENABLE_USB_MSC)
-    add_library(ap510_tinyusb_msc STATIC
-        "${AP510_TINYUSB_DIR}/source/src/tusb.c"
-        "${AP510_TINYUSB_DIR}/source/src/common/tusb_fifo.c"
-        "${AP510_TINYUSB_DIR}/source/src/device/usbd.c"
-        "${AP510_TINYUSB_DIR}/source/src/device/usbd_control.c"
-        "${AP510_TINYUSB_DIR}/source/src/class/msc/msc_device.c"
-        "${AP510_TINYUSB_DIR}/source/src/class/cdc/cdc_device.c"
-        "${AP510_TINYUSB_DIR}/ambiq_port/apollo5/dcd_apollo5.c"
-        "${CMAKE_CURRENT_LIST_DIR}/src/usb/usb_descriptors.c"
-    )
-    # src/usb FIRST: it holds this board's tusb_config.h, which is what TinyUSB's
-    # tusb_option.h #includes. Put the vendored tree first and the AmbiqSuite
-    # default config would be used instead, silently losing CFG_TUD_MSC.
-    target_include_directories(ap510_tinyusb_msc PUBLIC
-        "${CMAKE_CURRENT_LIST_DIR}/src/usb"
-        "${AP510_TINYUSB_DIR}/source/src"
-        "${AP510_TINYUSB_DIR}/ambiq_port/apollo5"
-    )
-    target_link_libraries(ap510_tinyusb_msc PUBLIC
-        nsx::board_flags
-        nsx::core
-        nsx::soc_hal
-        nsx::ambiq_hal
-        nsx::ambiq_bsp
-    )
-    # The vendored DCD declares a typedef for documentation and never uses it;
-    # the image builds -Werror. Silence THAT warning for THAT file rather than
-    # weakening the image's flags or editing third_party/ (which is pinned).
-    set_source_files_properties("${AP510_TINYUSB_DIR}/ambiq_port/apollo5/dcd_apollo5.c"
-        PROPERTIES COMPILE_OPTIONS "-Wno-unused-local-typedefs")
-endif()
+add_library(ap510_tinyusb STATIC
+    "${AP510_TINYUSB_DIR}/source/src/tusb.c"
+    "${AP510_TINYUSB_DIR}/source/src/common/tusb_fifo.c"
+    "${AP510_TINYUSB_DIR}/source/src/device/usbd.c"
+    "${AP510_TINYUSB_DIR}/source/src/device/usbd_control.c"
+    "${AP510_TINYUSB_DIR}/source/src/class/msc/msc_device.c"
+    "${AP510_TINYUSB_DIR}/source/src/class/cdc/cdc_device.c"
+    "${AP510_TINYUSB_DIR}/ambiq_port/apollo5/dcd_apollo5.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/usb/usb_descriptors.c"
+)
+# src/usb FIRST: it holds this board's tusb_config.h, which is what TinyUSB's
+# tusb_option.h #includes. Put the vendored tree first and the AmbiqSuite
+# default config would be used instead, silently losing CFG_TUD_MSC.
+target_include_directories(ap510_tinyusb PUBLIC
+    "${CMAKE_CURRENT_LIST_DIR}/src/usb"
+    "${AP510_TINYUSB_DIR}/source/src"
+    "${AP510_TINYUSB_DIR}/ambiq_port/apollo5"
+)
+target_link_libraries(ap510_tinyusb PUBLIC
+    nsx::board_flags
+    nsx::core
+    nsx::soc_hal
+    nsx::ambiq_hal
+    nsx::ambiq_bsp
+)
+# Step 5b: the DCD's strong `am_usb_isr` is not edited. Rename it in the
+# BUILT archive only, so the owned wrapper in src/usb_msc.c can call the
+# original handler as `am_usb_isr_dcd` while GNU ld --wrap redirects the
+# vector to `__wrap_am_usb_isr`. Vendored source bytes stay untouched.
+find_program(AP510_OBJCOPY arm-none-eabi-objcopy REQUIRED)
+add_custom_command(TARGET ap510_tinyusb POST_BUILD
+    COMMAND "${AP510_OBJCOPY}" --redefine-sym am_usb_isr=am_usb_isr_dcd
+        "$<TARGET_FILE:ap510_tinyusb>"
+    COMMENT "Renaming the vendored DCD ISR for the RTIC USB wrap"
+    VERBATIM
+)
+# The vendored DCD declares a typedef for documentation and never uses it;
+# the image builds -Werror. Silence THAT warning for THAT file rather than
+# weakening the image's flags or editing third_party/ (which is pinned).
+set_source_files_properties("${AP510_TINYUSB_DIR}/ambiq_port/apollo5/dcd_apollo5.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-unused-local-typedefs")
 
 # ap510_littlefs used to be linked and never referenced, so its objects were
 # never pulled out of the archive and its lack of the board's CPU/FPU flags
@@ -459,32 +494,29 @@ foreach(_engine_target IN ITEMS minible_engine miniuwb_adapter miniuwb_engine)
     endif()
 endforeach()
 
-if(AP510_ENABLE_BLE)
-    add_subdirectory(ports/miniBLE)
-    include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
-    # miniBLE's radio adapter includes the Apollo510L driver header, which in
-    # turn includes libmetal headers. The transport's PUBLIC include path
-    # puts the repo-owned bare-metal shadows first for those sources too.
-    target_link_libraries(miniBLE PUBLIC ap510_ble_transport)
-    # miniBLE.c single-sources the BLE identity via "../src/ble_ids.h";
-    # the app's src/ include directory makes that path resolve as it does
-    # in the host test build (tests/host/CMakeLists.txt).
-    target_include_directories(miniBLE PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
-    message(STATUS
-        "AP510_ENABLE_BLE=ON selects the bare-metal miniBLE application; "
-        "creative-runtime feature options are not linked")
-else()
-    if(AP510_ENABLE_NEMAGFX)
-        include(${CMAKE_CURRENT_LIST_DIR}/cmake/NemaGFX.cmake)
-    endif()
+# Integration stage 1: the radio transport, the GPU and the WASM runtime are
+# all part of the one image. No image selects transports INSTEAD of the UI.
+add_subdirectory(ports/miniBLE)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/Bluetooth.cmake)
+# miniBLE's radio adapter includes the Apollo510L driver header, which in
+# turn includes libmetal headers. The transport's PUBLIC include path
+# puts the repo-owned bare-metal shadows first for those sources too.
+target_link_libraries(miniBLE PUBLIC ap510_ble_transport)
+# miniBLE.c single-sources the BLE identity via "../src/ble_ids.h";
+# the app's src/ include directory makes that path resolve as it does
+# in the host test build (tests/host/CMakeLists.txt).
+target_include_directories(miniBLE PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
 
-    if(AP510_ENABLE_WASM)
-        include(${CMAKE_CURRENT_LIST_DIR}/cmake/WAMR.cmake)
-    endif()
+if(AP510_ENABLE_NEMAGFX)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/NemaGFX.cmake)
+endif()
 
-    if(AP510_ENABLE_USB_AUDIO)
-        include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
-    endif()
+if(AP510_ENABLE_WASM)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/WAMR.cmake)
+endif()
+
+if(AP510_ENABLE_USB_AUDIO)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/TinyUSB.cmake)
 endif()
 
 # NSX 0.7.8's packaged Lite board describes STACK_SIZE as bytes, while its
@@ -516,6 +548,9 @@ add_executable(ap510dl_template
     # asset_store is the audio side of the same boot path: storage_boot() in
     # src/main.c binds it, verifies the manifest and resolves one asset, which
     # is what keeps the family in the image (config/image-symbols.json).
+    # Integration 4: system_tasks.c hands that boot-bound store to the
+    # decoder before player init, so playback reads littlefs through the same
+    # manifest and one-page buffer; no FAT driver or second mount is added.
     src/arachnid_sink.c
     src/arachnid_sink_rtt.c
     third_party/kin-engines/arachnid/src/log.c
@@ -555,114 +590,215 @@ add_executable(ap510dl_template
 target_compile_definitions(ap510dl_template PRIVATE
     KIN_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES}
     KIN_EMMC_PARTITION_FIRST_BLOCK=${AP510_EMMC_PARTITION_FIRST_BLOCK}
+    # The image mounts littlefs, not FAT: src/audio_player.c streams dr_mp3
+    # from the boot-bound /audio.index store instead of inventing a second
+    # filesystem view. Non-image builds keep the original FatFs client.
+    AP510_AUDIO_PLAYER_IMAGE=1
 )
 
-if(AP510_ENABLE_BLE)
+# ONE source list: the transports are features of this image, not an alternate
+# application. miniBLE, the MRAM bond journal, KDP uplink and the scheduled
+# UI/audio services compile into the same executable. There is exactly ONE
+# kdp_lock_* implementation: src/kdp_lock.c below. The historical bare-metal
+# copy in ports/miniBLE/kdp_lock_baremetal.c is deliberately NOT compiled —
+# linking both defined kdp_lock_acquire/release/init twice.
+target_sources(ap510dl_template PRIVATE
+    src/ble_mini_host.c
+    src/ble_mini_kdp.c
+    # Integration 2: the single Apollo510L vtable owner for I2S/DMA and
+    # IOM/I2C. Its boot call is what keeps i2s_out_init and aic3204_i2c_init
+    # (and the EQ registers behind the codec vtable) in the linked image.
+    src/audio_board_bindings.c
+    # The vendored Ambiq I2S driver is compiled here — unchanged bytes — from
+    # the public SDK tree. libam_hal.a does not supply this source in the
+    # image; the symbol check proves the HAL is live after --gc-sections.
+    vendor/ambiq-sdk-5.2.0/mcu/apollo510L/hal/am_hal_i2s.c
+    src/bond_store.c
+    src/bond_store_core.c
+    src/bond_store_format.c
+    src/kdp_uplink.c
+    src/aic3204_i2c.c
+    # The EQ authority and its one register bridge are sources of the live
+    # image target: output_init() applies the chosen preset between cold
+    # start and I2S start. Until a device I2C HAL binds that backend,
+    # --gc-sections can still drop these functions from the final ELF.
+    # aic3204.c stays a separate owner-gated hardware driver.
+    src/aic3204_dsp.c
+    src/aic3204_peq.c
+    src/audio_dsp.c
+    src/audio_eq.c
+    src/audio_service.c
+    src/creative_runtime.c
+    src/default_sketch.c
+    src/display_service.c
+    src/i2s_out.c
+    src/kdp_encoder.c
+    src/kdp_stream.c
+    src/kdp_transport.c
+    src/library_manager.c
+    src/native_mailbox.c
+    # The service layer: the four service inits and the `native` /
+    # `library` tasks, which creative_runtime_start() used to do itself
+    # (src/system_tasks.h) — the same work, in the same order, in one place.
+    # The `library` task also runs the USB medium-ownership handshake
+    # (usb_medium_service).
+    src/system_tasks.c
+    src/wasm_engine.c
+    # The cross-task KDP lock, USB CDC transport and line protocol.
+    src/kdp_lock.c
+    src/kdp_resource_sender.c
+    src/kdp_images.c
+    src/kin_font.c
+    # CDC: the unchanged line protocol over the TinyUSB CDC class
+    # (src/usb/tusb_config.h:56, CFG_TUD_CDC=1) through src/usb_cdc.c, with
+    # an owned backend adapter for the subsystems that have no board binding
+    # yet. No protocol bytes and no vendored source were changed.
+    src/usb_cdc.c
+    src/cdc_protocol.c
+    src/cdc_firmware_adapter.c
+    # Integration 3/4: the ONE owner of the audio_player_* API in the image.
+    # Its bounded dr_mp3 decode/dispatch is called by the native RTIC task
+    # through src/system_tasks.c; CDC calls the same owner and defines none
+    # of these symbols. In the image its source is the boot-bound asset store
+    # (integration 4); the gain primitive is the pinned in-repo CMSIS-DSP
+    # source (no vendor/module byte edit, no new dependency).
+    src/audio_player.c
+    modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c
+)
+
+# The UI layer, behind src/ui_source.h: exactly one implementation is
+# compiled. `legacy` must not link leafos_core and `leafos` must not compile
+# the sketch source, so the choice is made here rather than with an #ifdef.
+if(AP510_UI_SOURCE STREQUAL "as")
     target_sources(ap510dl_template PRIVATE
-        src/ble_mini_host.c
-        src/ble_mini_kdp.c
-        src/kdp_stream.c
-        src/kdp_encoder.c
-        src/kdp_transport.c
-        src/kdp_uplink.c
+        src/ui_source_as.c
+        # The v4 creative GUEST (leafos 2b46d7d) and its generated door
+        # tables: it draws through DOORS into an adopted core. The UI source
+        # above calls creative_guest_init()/creative_guest_tick(), which is
+        # what keeps these objects in the image past --gc-sections.
+        src/creative_guest.c
+        src/generated/leafos_symbols.c
+        src/generated/albatross_symbols.c
+        # The device's input authority (src/kin_input.h): this source drains
+        # its encoder position and press latch into lk_event records.
         src/kin_input.c
-        # Bare-metal KDP critical section: PRIMASK, not FreeRTOS.
-        ports/miniBLE/kdp_lock_baremetal.c
-        src/bond_store.c
-        src/bond_store_core.c
-        src/bond_store_format.c
+    )
+    # The arena, the guest and the WAMR pool sit in Shared SRAM instead of
+    # DTCM; the host build leaves the macro undefined and uses .bss.
+    target_compile_definitions(ap510dl_template PRIVATE AP510_AS_UI_FIRMWARE=1)
+elseif(AP510_UI_SOURCE STREQUAL "leafos")
+    target_sources(ap510dl_template PRIVATE
+        src/ui_source_leafos.c
+        src/kin_input.c
     )
 else()
-    target_sources(ap510dl_template PRIVATE
-        src/aic3204_i2c.c
-        # The EQ authority and its one register bridge are sources of the live
-        # image target: output_init() applies the chosen preset between cold
-        # start and I2S start. Until a device I2C HAL binds that backend,
-        # --gc-sections can still drop these functions from the final ELF.
-        # aic3204.c stays a separate owner-gated hardware driver.
-        src/aic3204_dsp.c
-        src/aic3204_peq.c
-        src/audio_dsp.c
-        src/audio_eq.c
-        src/audio_service.c
-        src/creative_runtime.c
-        src/default_sketch.c
-        src/display_service.c
-        src/i2s_out.c
-        src/kdp_encoder.c
-        src/kdp_stream.c
-        src/kdp_transport.c
-        src/library_manager.c
-        src/native_mailbox.c
-        # The service layer: the four service inits and the `native` /
-        # `library` tasks, which creative_runtime_start() used to do itself
-        # (src/system_tasks.h) — the same work, in the same order, in one place.
-        # The `library` task also runs the USB medium-ownership handshake
-        # (usb_medium_service), which used to live in the pre-port runtime that
-        # no target compiled (src/app_runtime.c, deleted 2026-11-17).
-        src/system_tasks.c
-        src/wasm_engine.c
-        # ------------------------------------------------------------------
-        # Consolidation (docs/CONSOLIDATION-2026-11-09.md): display_service,
-        # kdp_stream and wasm_engine are now the KIN-v2 line's, and they call
-        # the resource pipeline, the glyph rasteriser, the image store and the
-        # cross-task lock. Those translation units were consolidated into src/
-        # by the merge and are listed here because the merged sources reference
-        # them for real - the link is the proof, not the list.
-        src/kdp_lock.c
-        src/kdp_resource_sender.c
-        src/kdp_images.c
-        src/kin_font.c
-    )
-
-    # The UI layer, behind src/ui_source.h: exactly one implementation is
-    # compiled. `legacy` must not link leafos_core and `leafos` must not compile
-    # the sketch source, so the choice is made here rather than with an #ifdef.
-    if(AP510_UI_SOURCE STREQUAL "as")
-        target_sources(ap510dl_template PRIVATE
-            src/ui_source_as.c
-            # The v4 creative GUEST (leafos 2b46d7d) and its generated door
-            # tables: it draws through DOORS into an adopted core. The UI source
-            # above calls creative_guest_init()/creative_guest_tick(), which is
-            # what keeps these objects in the image past --gc-sections — before
-            # the E6 cutover nothing referenced them and the linker dropped both.
-            src/creative_guest.c
-            src/generated/leafos_symbols.c
-            src/generated/albatross_symbols.c
-            # The device's input authority (src/kin_input.h): this source drains
-            # its encoder position and press latch into lk_event records, as the
-            # native-leafos source does. The legacy image has no consumer.
-            src/kin_input.c
-        )
-        # The arena, the guest and the WAMR pool sit in Shared SRAM instead of
-        # DTCM; the host build leaves the macro undefined and uses .bss.
-        target_compile_definitions(ap510dl_template PRIVATE AP510_AS_UI_FIRMWARE=1)
-    elseif(AP510_UI_SOURCE STREQUAL "leafos")
-        target_sources(ap510dl_template PRIVATE
-            src/ui_source_leafos.c
-            # The device's input authority (src/kin_input.h): the leafOS source
-            # drains its encoder position and press latch into lk_event records.
-            # Not compiled by the legacy image, which has no consumer for it.
-            src/kin_input.c
-        )
-    else()
-        target_sources(ap510dl_template PRIVATE src/ui_source_legacy.c)
-    endif()
+    target_sources(ap510dl_template PRIVATE src/ui_source_legacy.c)
 endif()
 
 # Ambiq's prebuilt HAL archive contains a weak _sbrk stub that returns ENOSYS
 # as a pointer. Since the HAL precedes nsx::system in this application's link
 # order, it can satisfy newlib before the bounded NSX implementation is
 # extracted from its archive. Compile that implementation directly into the
-# executable so dynamic BLE attribute allocation always uses the real TCM heap.
-if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
+# executable. It is the named heap authority: nsx-core's bounded _sbrk
+# (modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c) honours __HeapBase /
+# __HeapLimit from the Apollo510L linker script. The same real TCM heap is the
+# authority for libmetal allocation and src/nema_custom_malloc.h. No scheduler
+# heap is linked.
+if(NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     target_sources(ap510dl_template PRIVATE
         modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c
     )
 endif()
 
+# ── RTIC pilot (steps 1-7 + integration 1) ────────────────────────────────
+# The Rust half is a static archive with no allocator and is linked into the
+# ONE image. Every cadence belongs to an RTIC hardware task: SysTick, STimer
+# compare0 and the two ISR pends (IRQ 92 native, IRQ 95 USB). Integration 1
+# folds the transports into this image instead of keeping a bare-metal twin.
+find_program(RTIC_CARGO cargo REQUIRED)
+    find_program(RTIC_OBJCOPY arm-none-eabi-objcopy REQUIRED)
+    set(RTIC_TARGET_DIR "${CMAKE_BINARY_DIR}/rtic-target")
+    set(RTIC_ARCHIVE
+        "${RTIC_TARGET_DIR}/thumbv8m.main-none-eabihf/release/libap510_rtic_pilot.a")
+    set(RTIC_RENAMED_ARCHIVE "${RTIC_TARGET_DIR}/libap510_rtic_pilot_cmain.a")
+
+    # RTIC 2 always emits a `#[no_mangle] main`. Step 3 keeps C `main()` as
+    # the boot entry, so rename the inert RTIC entry in the archive rather
+    # than changing the C boot path or allowing duplicate symbols. The
+    # NVIC-bound handlers (am_software0_isr, am_stimer_cmpr0_isr,
+    # am_software3_isr) and the generated SysTick handler are left untouched.
+    add_custom_command(
+        OUTPUT "${RTIC_RENAMED_ARCHIVE}"
+        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RTIC_TARGET_DIR}"
+            "${RTIC_CARGO}" build --locked --release
+            --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.toml"
+            --target thumbv8m.main-none-eabihf
+        COMMAND "${RTIC_OBJCOPY}" --redefine-sym main=__rtic_generated_main
+            "${RTIC_ARCHIVE}" "${RTIC_RENAMED_ARCHIVE}"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.lock"
+            "${CMAKE_CURRENT_SOURCE_DIR}/.cargo/config.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust-toolchain.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/ffi.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/tasks.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/panic.rs"
+        COMMENT "Building the RTIC 2 hardware-task bridge (C main retained)"
+        VERBATIM
+    )
+    add_custom_target(ap510_rtic_pilot_archive DEPENDS "${RTIC_RENAMED_ARCHIVE}")
+    add_library(ap510_rtic_pilot STATIC IMPORTED GLOBAL)
+    set_target_properties(ap510_rtic_pilot PROPERTIES
+        IMPORTED_LOCATION "${RTIC_RENAMED_ARCHIVE}")
+    add_dependencies(ap510_rtic_pilot ap510_rtic_pilot_archive)
+    target_link_libraries(ap510dl_template PRIVATE ap510_rtic_pilot)
+    # Force the strong Rust handlers and the declared step-5b ABI into the
+    # image so --gc-sections cannot silently lose a vector target or a call-in.
+    # The vendor startup's weak aliases
+    # (vendor/startup/startup_gcc.c:96,96ff,141-144,327-330) are overridden by
+    # these strong definitions. SysTick is a core exception: --wrap plus
+    # --defsym makes the vector resolve to our owned C wrapper, which calls
+    # RTIC's `SysTick`. The redirects remain necessary without a scheduler:
+    # the startup still declares a weak SysTick_Handler alias and the TinyUSB
+    # DCD still defines am_usb_isr (both wrappers are owned C, no RTOS port).
+    target_link_options(ap510dl_template PRIVATE
+        # The manifest name for the vendored Ambiq I2S HAL is the owned anchor
+        # in src/audio_board_bindings.c; force it past --gc-sections along
+        # with the rest of the live audio path.
+        "-Wl,-u,am_hal_i2s"
+        "-Wl,-u,i2s_out_init"
+        "-Wl,-u,aic3204_i2c_init"
+        "-Wl,-u,am_software0_isr"
+        "-Wl,-u,am_stimer_cmpr0_isr"
+        "-Wl,-u,am_software3_isr"
+        "-Wl,-u,SysTick"
+        "-Wl,-u,__wrap_SysTick_Handler"
+        "-Wl,--wrap=SysTick_Handler"
+        "-Wl,--defsym=SysTick_Handler=__wrap_SysTick_Handler"
+        "-Wl,-u,ap510_rtic_native_mailbox"
+        "-Wl,-u,ap510_rtic_post_event"
+        "-Wl,-u,ui_source_tick"
+        "-Wl,-u,usb_medium_service"
+        "-Wl,-u,system_tasks_ble_housekeeping"
+        "-Wl,-u,system_tasks_usb_poll"
+        # Integration 3: the bounded decode loop and its one C call target
+        # must survive --gc-sections with the native IRQ 92 hand-off.
+        "-Wl,-u,system_tasks_audio_decode"
+        "-Wl,-u,audio_player_task"
+        "-Wl,-u,ble_mini_host_poll"
+        "-Wl,-u,cdc_protocol_init"
+        # One lock owner, all three entry points forced into the map so the
+        # build-ble alias can count them and fail on a second implementation.
+        "-Wl,-u,kdp_lock_init"
+    )
+
 target_include_directories(ap510dl_template PRIVATE
     src
+    rust/rtic-pilot/include
+    third_party/dr_libs
+    modules/ns-cmsis-dsp/Include
+    modules/ns-cmsis-dsp/PrivateInclude
     third_party/kin-engines/arachnid/include
     third_party/kin-engines/gyrfalcon/include
     third_party/kin-engines/gyrfalcon/ops/generated
@@ -678,57 +814,53 @@ target_link_libraries(ap510dl_template PRIVATE
     "${NSX_HAL_LIB}"
 )
 
-# The eMMC binding is compiled in for both images; the BLE compatibility image
-# never calls it, so the archive is not pulled and its boot order is unchanged
-# (docs/BOOT.md §2).
+# One image: storage, radio, GPU, WAMR, USB and the RTIC bridge are all linked
+# here. Storage comes up before the radio and the runtime (docs/BOOT.md §2).
 target_compile_definitions(ap510dl_template PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
+# Integration 2: select the native HAL half of src/audio_board_bindings.c.
+# Host suites compile the same TU without this define and inject fakes.
+target_compile_definitions(ap510dl_template PRIVATE AP510_AUDIO_BOARD_NATIVE=1)
 
-if(AP510_ENABLE_BLE)
-    target_link_libraries(ap510dl_template PRIVATE miniBLE minible_engine ap510_ble_transport)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_BLE=1)
-    # The shared app layer's recovery watchdogs ask for a millisecond tick.
-    # In the bare-metal image that is the CMSIS/DWT counter, never a
-    # FreeRTOS symbol; no stub definition of xTaskGetTickCount() is linked.
-    target_compile_definitions(ap510dl_template PRIVATE
-        xTaskGetTickCount=ap510_baremetal_tick_ms
-        # No storage owner/library task exists in this image to flush a panic
-        # page, so use panic_dump.h's compile-out stubs rather than linking a
-        # capture backend that can never drain. The header defaults to ON in
-        # builds without NDEBUG, hence the explicit OFF here.
-        AP510_ENABLE_PANIC_DUMP=0
-    )
-else()
-    target_link_libraries(ap510dl_template PRIVATE nsx::freertos)
-endif()
+target_link_libraries(ap510dl_template PRIVATE miniBLE minible_engine ap510_ble_transport)
+# The miniBLE host's recovery watchdog asks for a millisecond clock. This is a
+# macro for the CMSIS/DWT counter in ports/miniBLE/libmetal_baremetal.c, NOT a
+# task-scheduler call: no scheduler exists in this image. Panic capture has no
+# owner task to drain it, so panic_dump.h's compile-out stubs are explicit.
+target_compile_definitions(ap510dl_template PRIVATE
+    xTaskGetTickCount=ap510_baremetal_tick_ms
+    AP510_ENABLE_PANIC_DUMP=0
+)
 
-if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_NEMAGFX)
+if(AP510_ENABLE_NEMAGFX)
     target_link_libraries(ap510dl_template PRIVATE ap510_nemagfx)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_NEMAGFX=1)
 endif()
 
-if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_WASM)
+if(AP510_ENABLE_WASM)
     target_link_libraries(ap510dl_template PRIVATE ap510_wamr)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_WASM=1)
 endif()
 
-if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_AUDIO)
-    target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
+if(AP510_ENABLE_USB_AUDIO)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_AUDIO=1)
 endif()
 
-# Mass storage: the option, the stack, the two sources and the define, in one
-# place. Only in a scheduling image (the BLE compatibility image is bare metal
-# and owns SysTick), and only when the host drive is asked for.
-if(NOT AP510_ENABLE_BLE AND AP510_ENABLE_USB_MSC)
-    target_sources(ap510dl_template PRIVATE
-        # The MSC class: the littlefs partition as a drive the host can address
-        # (src/usb_msc.h). It reads its geometry from src/usb_medium.c, which
-        # reads the one derivation in src/storage_emmc.c.
-        src/usb_msc.c
-    )
-    target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb_msc)
+# The TinyUSB stack and the ISR wrapper are in the one image: CDC is always
+# enumerated (src/usb/tusb_config.h:55-56), and the RTIC USB hardware task is
+# its only poller. AP510_ENABLE_USB_MSC only decides whether the LUN is offered.
+target_sources(ap510dl_template PRIVATE src/usb_msc.c)
+target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
+if(AP510_ENABLE_USB_MSC)
     target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_MSC=1)
 endif()
+# GNU ld rewrite: the vector's `am_usb_isr` reaches __wrap_am_usb_isr,
+# which calls __real_am_usb_isr (the objcopy-renamed DCD handler) and then
+# pends IRQ 95. Verified with the pinned ARM GCC toolchain.
+target_link_options(ap510dl_template PRIVATE
+    "-Wl,--wrap=am_usb_isr"
+    "-Wl,--defsym=am_usb_isr=__wrap_am_usb_isr"
+    "-Wl,-u,__wrap_am_usb_isr"
+)
 
 target_compile_options(ap510dl_template PRIVATE
     -Wall

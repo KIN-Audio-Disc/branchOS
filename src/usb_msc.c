@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "rtic_bridge.h"
 #include "tusb.h"
 #include "usb_medium.h"
 
@@ -57,6 +58,24 @@ bool usb_msc_init(void) {
 
 void usb_msc_task(void) {
     tud_task();
+}
+
+/* Step 5b: the vendored Apollo5 DCD ISR is not edited. CMake renames its
+ * `am_usb_isr` symbol to `am_usb_isr_dcd` in the BUILT TinyUSB archive and
+ * wraps `am_usb_isr` at link time, so vector 43 (external IRQ 27) enters here.
+ * The original handler runs first; then exactly one am_software3_isr pend
+ * reaches the RTIC usb task, which calls usb_msc_task() and nothing else. */
+extern void am_usb_isr_dcd(void);
+
+// NOLINTNEXTLINE(bugprone-reserved-identifier) -- GNU ld --wrap ABI
+void __real_am_usb_isr(void) {
+    am_usb_isr_dcd();
+}
+
+// NOLINTNEXTLINE(bugprone-reserved-identifier) -- GNU ld --wrap ABI
+void __wrap_am_usb_isr(void) {
+    __real_am_usb_isr();
+    ap510_rtic_usb_event();
 }
 
 bool usb_msc_connected(void) {

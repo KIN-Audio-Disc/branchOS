@@ -21,6 +21,33 @@ typedef struct {
     uint8_t channels;
 } audio_player_info_t;
 
+/* This TU is the single owner of the audio_player_* API in the one image:
+ * src/cdc_firmware_adapter.c calls these entry points and defines none of
+ * them. The decode loop `audio_player_task()` is bounded to
+ * AUDIO_PLAYER_BUFFER_FRAMES per call and is driven once per native (I2S)
+ * hand-off through src/system_tasks.c's accessor.
+ *
+ * With AP510_AUDIO_PLAYER_IMAGE the one image has no FAT volume (its medium
+ * is mounted as littlefs): load() resolves the path through the boot-bound
+ * /audio.index and streams the asset with the store's one-page buffer. The
+ * non-image build keeps its FatFs client unchanged; a host test builds both
+ * backends in one TU with AP510_AUDIO_PLAYER_HOST_DUAL so one CTest row proves
+ * both. No file bytes are fabricated. */
+
+typedef enum {
+    AUDIO_PLAYER_OK = 0,
+    AUDIO_PLAYER_ERR_ARG,     /* NULL path, or no store where one is required */
+    AUDIO_PLAYER_ERR_PATH,    /* not `audio/<64 hex>.mp3`, or a different manifest path */
+    AUDIO_PLAYER_ERR_UNKNOWN, /* the manifest does not name the parsed id */
+    AUDIO_PLAYER_ERR_NOENT,   /* the manifest names a file the image lacks */
+    AUDIO_PLAYER_ERR_SIZE,    /* the file is not the size the manifest declared */
+    AUDIO_PLAYER_ERR_INDEX,   /* the manifest itself is absent or not the pinned format */
+    AUDIO_PLAYER_ERR_READ     /* a stream or dr_mp3 read refused the bytes */
+} audio_player_status_t;
+
+/* Named status of the last load() attempt, printed by that attempt too. */
+const char *audio_player_status_name(audio_player_status_t status);
+audio_player_status_t audio_player_last_status(void);
 void audio_player_init(void);
 bool audio_player_load(const char *path);
 bool audio_player_play(void);
@@ -53,5 +80,18 @@ size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t cha
  * audio_player_play().
  */
 void audio_player_bind_codec(const void *backend);
+
+/*
+ * Bind the boot-validated asset store to this decoder. In the image this is
+ * called from system_tasks_start() before the CDC owner initialises the
+ * player; `NULL` leaves a named refusal instead of falling back to a guessed
+ * path. In the dual host build it selects the littlefs backend; leaving it
+ * unbound keeps the original FatFs tests on their unchanged path.
+ * `store` is borrowed and must outlive every load/read.
+ */
+#if defined(AP510_AUDIO_PLAYER_IMAGE) || defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+struct kin_asset_store; /* borrowed; defined by asset_store.h */
+void audio_player_bind_asset_store(const struct kin_asset_store *store);
+#endif
 
 #endif

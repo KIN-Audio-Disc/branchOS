@@ -45,13 +45,15 @@ jobs:
             /opt/arm-gnu-toolchain-*
             ~/.cache/uv
             build
+            ~/.cargo/registry
+            ~/.cargo/git
           # v3: tests/, third_party/, config/ and tools/ are build inputs too.
           # A cache keyed only on src/ restored a pre-v7 host-test binary while
           # the v7 test source was checked out, which failed CI by name. The
           # version prefix also stops the old prefix being restored here.
-          key: firmware-v3-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
+          key: firmware-v4-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
           restore-keys: |
-            firmware-v3-${{ runner.os }}-
+            firmware-v4-${{ runner.os }}-
 
       - name: Install host build tools
         run: |
@@ -95,6 +97,15 @@ jobs:
 
       - name: Validate host tools
         run: python3 tools/check_versions.py --dev-tools
+
+      # The Rust half is cross-checked and its host FFI test runs inside
+      # `make ci`. The channel comes from rust-toolchain.toml, the same pin the
+      # gate uses; installing the Arm target here keeps a cold runner from
+      # silently skipping the Cortex-M55 leg.
+      - name: Install Rust toolchain and Cortex-M55 target
+        run: |
+          rust_version=$(python3 -c 'import re; print(re.search(r"channel = \"([^\"]+)\"", open("rust-toolchain.toml").read()).group(1))')
+          rustup toolchain install "$rust_version" --profile minimal --target thumbv8m.main-none-eabihf
 
       # THE REGISTRY MODULES ARE GITIGNORED ON PURPOSE, and this is the step that
       # puts them back. modules/.gitignore says it: "Registry modules are

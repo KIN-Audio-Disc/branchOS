@@ -4,7 +4,9 @@
     "A subsystem is not integrated until it appears here AND in the image. Adding an",
     "entry is a reviewable line; a green host test is not evidence.",
     "'known_absent' records documented gaps. Removing an entry after the gap closes is",
-    "part of closing it — the check fails if a gapless tree still records one."
+    "part of closing it — the check fails if a gapless tree still records one.",
+    "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets",
+    "Step 7 names the final RTIC task vectors, the bridge ABI, the C call targets of each hardware task, and the bounded heap authority for NemaGFX. Integration 1 adds the one-image BLE/CDC symbols, poll entry points and the single KDP lock owner. Integration 2 closes the I2S/codec HAL gaps: the boot path installs both vtables and the vendored am_hal_i2s.c is compiled into the one image. Integration 3 closes the last two recorded gaps: audio_player_task is the bounded decode owned by src/audio_player.c and called once by native IRQ 92, and kestrel_view_home is retired because leafOS owns navigation. Integration 4 binds the boot-validated asset store to that decoder before player init: kin_asset_store_boot reaches main.c's bound manifest and audio_player_bind_asset_store installs it, so a load reads littlefs through /audio.index rather than refusing. known_absent is empty."
   ],
   "required": {
     "kin_catalog_mount": "boot mounts a pack from storage; without it the catalog is unreachable and --gc-sections drops it (verified absent once already)",
@@ -12,6 +14,8 @@
     "kin_storage_boot": "the boot sequence that binds the medium and mounts the filesystem",
     "audio_service_init": "the audio service is constructed at boot (its outputs are bound later)",
     "kin_asset_store_bind": "boot binds the audio manifest to the mounted image; without it no asset id can be resolved and --gc-sections drops the whole store",
+    "kin_asset_store_boot": "the first successful bind is the read-side handle the decoder uses; without it main.c's static store is unreachable from the audio owner",
+    "audio_player_bind_asset_store": "system_tasks_start() installs that boot store before CDC initialises the player, so PLAY resolves through /audio.index instead of a named refusal",
     "kin_asset_verify": "boot checks every manifest entry against the media, so a missing or wrong-sized asset is a named status instead of a silent refusal at first play",
     "kin_asset_lookup": "the playback gate itself: an id that does not resolve is refused with a status, never played as silence",
     "kin_asset_read_begin": "boot reads the first bytes of the lowest id, which is the difference between 'the directory entry exists' and 'the bytes come back'",
@@ -19,12 +23,38 @@
     "kin_asset_read_end": "closes the probe's stream, so the store's buffer is not left owned by a file",
     "kin_asset_stream_buffer_bytes": "the size query the boot report prints: one device page is all a megabyte asset costs to stream",
     "kin_asset_status_name": "every refusal above is printed by name",
-    "display_service_init": "the display service is constructed at boot (its panel sink is bound later)"
+    "display_service_init": "the display service is constructed at boot (its panel sink is bound later)",
+    "SysTick": "RTIC's exception-bound UI task is in the image; the vector is redirected to it by the link-time wrap",
+    "__wrap_SysTick_Handler": "owned C wrapper on the SysTick vector; no scheduler tick handler exists in the image",
+    "am_stimer_cmpr0_isr": "STimer compare0 hardware task is in the image: the 250 ms library cadence is not a tick divider",
+    "am_software3_isr": "USB completion pend target is in the image; there is no polling task",
+    "am_software0_isr": "native hardware task vector (IRQ 92) is in the image; the mailbox has no polling owner",
+    "ap510_rtic_start": "the RTIC bridge is installed at boot; none of the four hardware tasks can run without it",
+    "ap510_rtic_native_mailbox": "native IRQ 92 hand-off into Rust; --gc-sections must not drop the bridge ABI",
+    "ap510_rtic_post_event": "ISR producer entry for the native mailbox; events are not polled",
+    "ui_source_tick": "SysTick RTIC task's C call target: the 30 Hz leafOS frame is real C, not a tick divider",
+    "usb_medium_service": "STimer RTIC task's C call target: the library/housekeeping handshake is real C",
+    "usb_msc_task": "USB RTIC task's C call target (stub or TinyUSB tud_task) is in every scheduled image",
+    "_sbrk": "bounded nsx-core newlib heap authority for NEMA_CUSTOM_MALLOC; no scheduler heap remains",
+    "ble_mini_host_init": "miniBLE init is in normal boot; the HIL failure report depends on it, and there is no fallback image",
+    "ap510_bond_store_init": "the MRAM bond journal is restored in the one image before miniBLE starts",
+    "mini_ble_poll": "bounded radio IPC drain, called once per STimer housekeeping IRQ (IRQ 100)",
+    "ble_mini_host_poll": "bounded recovery/KDP health pass, called once per STimer housekeeping IRQ",
+    "ble_mini_kdp_drain": "at most four KDP chunks per housekeeping pass; no unbounded loop in a hardware task",
+    "g_mini_ble_health": "the HIL failure report reads the engine-owned counters on miniBLE init failure",
+    "cdc_protocol_init": "the CDC line protocol registers its TinyUSB rx callback at boot in the one image",
+    "usb_cdc_task": "one bounded CDC FIFO drain per USB completion task (IRQ 95)",
+    "usb_cdc_write": "every CDC reply goes through the TinyUSB CDC class, not a second transport",
+    "cdc_firmware_adapter_init": "owned backend binding installed before the protocol accepts host commands",
+    "system_tasks_ble_housekeeping": "the STimer RTIC task calls this bounded BLE accessor once per compare",
+    "system_tasks_usb_poll": "the USB RTIC task calls this bounded CDC accessor once per completion",
+    "kdp_lock_acquire": "single firmware lock owner: src/kdp_lock.c; the bare-metal copy is not compiled",
+    "kdp_lock_release": "single firmware lock owner: src/kdp_lock.c; the bare-metal copy is not compiled",
+    "kdp_lock_init": "single firmware lock owner: src/kdp_lock.c; the bare-metal copy is not compiled",
+    "i2s_out_init": "boot installs the live i2s_out_hal_t through src/audio_board_bindings.c; without it the ring and the I2S0 DMA path are host-fake-only (integration 2).",
+    "aic3204_i2c_init": "boot installs the live AIC3204 IOM/I2C vtable; the cold-start and EQ register sequence now reach the codec instead of a host fake (integration 2).",
+    "am_hal_i2s": "owned presence anchor for the vendored am_hal_i2s.c compiled from the public Ambiq SDK; its function-pointer table is how the binding calls I2S/DMA, so --gc-sections cannot keep the anchor without the HAL (integration 2).",
+    "audio_player_task": "integration 3: the real bounded dr_mp3 decode/dispatch from src/audio_player.c, which is now the single owner of the player API. system_tasks_audio_decode() calls it exactly once from the native IRQ 92 I2S hand-off; one call decodes at most AUDIO_PLAYER_BUFFER_FRAMES frames and makes at most one non-blocking i2s_out_write to the live codec sink. No second player definition, timer or software task exists."
   },
-  "known_absent": {
-    "i2s_out_init": "no I2S HAL binding exists; the ring is implemented only by a host fake. Recorded so closing it cannot happen silently.",
-    "aic3204_i2c_init": "no codec I2C HAL binding exists; the register table is driven only by a host fake.",
-    "am_hal_i2s": "the I2S peripheral driver is not linked: am_hal_iom/ios/mspi/i2c/i2s all appear 0 times in the map.",
-    "kestrel_view_home": "kestrel (the navigation authority) is not linked into the firmware at all."
-  }
+  "known_absent": {}
 }

@@ -14,9 +14,7 @@
 #include "nsx_core.h"
 #include "storage_emmc.h"
 
-#if defined(AP510_ENABLE_BLE)
 #include "ble_mini_host.h"
-#include "miniBLE.h"
 #define HIL_FAILURE_REPORT_COUNT 30U
 #define HIL_FAILURE_REPORT_PERIOD_US 1000000U
 
@@ -28,7 +26,6 @@ extern volatile uint32_t g_ui32IpcMboxIrqCalls;
 extern volatile uint32_t g_ui32IpcRxPackets;
 extern volatile uint32_t g_ui32IpcSyncResponses;
 extern volatile uint32_t g_ui32RssOpmodeReqStatus;
-#endif
 
 #if !defined(NS_CMSIS_NN)
 #error "This template requires AmbiqAI/ns-cmsis-nn (heliaCORE)"
@@ -38,7 +35,6 @@ extern volatile uint32_t g_ui32RssOpmodeReqStatus;
 #error "This template requires ns-cmsis-nn 7.26.0 or newer"
 #endif
 
-#if !defined(AP510_ENABLE_BLE)
 /*
  * Boot-time storage, in one call: bind the board's eMMC, mount the littlefs
  * image on it, and mount the pica catalog if /catalog.pica is there
@@ -203,8 +199,6 @@ static void assets_boot(void) {
            (unsigned long)asset.size, asset.path, (unsigned long)want);
 }
 
-#endif /* !AP510_ENABLE_BLE */
-
 int main(void) {
     //
     // Board power/clock bring-up. This must run before anything touches the
@@ -235,9 +229,7 @@ int main(void) {
     //
     debug_init();
 
-#if !defined(AP510_ENABLE_BLE)
     arachnid_sink_init_rtt(&g_arachnid_sink, &g_arachnid_ring);
-#endif
 
     nsx_core_config_t cfg = {
         .api = &nsx_core_V1_0_0,
@@ -251,9 +243,7 @@ int main(void) {
     printf("\r\n[INFO] Apollo510D Lite creative firmware platform\r\n");
     printf("[INFO] heliaCORE/ns-cmsis-nn %u.%u.%u\r\n", (unsigned int)NS_CMSIS_NN_VERSION_MAJOR,
            (unsigned int)NS_CMSIS_NN_VERSION_MINOR, (unsigned int)NS_CMSIS_NN_VERSION_PATCH);
-#if !defined(AP510_ENABLE_BLE)
     arachnid_sink_boot(&g_arachnid_sink);
-#endif
 
     if (!cmsis_nn_smoke_test()) {
         printf("[ERROR] CMSIS-NN smoke test: FAIL\r\n");
@@ -264,7 +254,14 @@ int main(void) {
 
     printf("[INFO] CMSIS-NN smoke test: PASS\r\n");
 
-#if defined(AP510_ENABLE_BLE)
+    /*
+     * miniBLE comes up inside the normal boot, before the RTIC bridge is
+     * installed by creative_runtime_start(). A failure therefore still owns
+     * the boot: the [HIL] FAIL report and the fail loop below are unchanged
+     * from the old bare-metal image and no hardware task has started yet.
+     * Once boot succeeds, the STimer housekeeping task and the native/USB
+     * hardware tasks are the only pollers (docs/RTIC_PILOT_ADR.md).
+     */
     const int ble_status = ble_mini_host_init();
     if (ble_status != 0) {
         printf("[ERROR] miniBLE initialization failed: %d\r\n", ble_status);
@@ -282,26 +279,19 @@ int main(void) {
         }
         nsx_core_fail_loop();
     }
-    printf("[INFO] miniBLE stack initialized (bare metal)\r\n");
+    printf("[INFO] miniBLE stack initialized (scheduled image)\r\n");
 
-    while (1) {
-        mini_ble_poll();
-        ble_mini_host_poll();
-        mini_ble_idle();
-    }
-#else
-    printf("[INFO] BLE excluded from this build (preserved behind AP510_ENABLE_BLE)\r\n");
     /*
      * Storage comes up before the runtime: the catalog the UI draws from is on
      * the eMMC, and bringing it up here keeps the sequence in one place instead
-     * of hiding it inside a service. The BLE compatibility image keeps its own
-     * boot order and does not touch SDIO (docs/BOOT.md §2).
+     * of hiding it inside a service (docs/BOOT.md §2).
      */
     storage_boot();
     assets_boot();
+    /* RTIC pilot (docs/RTIC_PILOT_ADR.md): the bridge is installed inside
+     * system_tasks_start(); C main remains the boot entry. */
     if (!creative_runtime_start()) {
         printf("[FATAL] creative runtime stopped\r\n");
         nsx_core_fail_loop();
     }
-#endif
 }

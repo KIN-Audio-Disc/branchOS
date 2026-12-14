@@ -13,20 +13,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "task.h"
-
+/*
+ * Step 7: the scheduled image has no scheduler and no RTOS handle types.
+ * WAMR is driven from one RTIC hardware task, so thread and lock identities
+ * are single-owner tokens, not OS objects. The implementations live in
+ * wamr_platform.c and are deliberately no-ops: there is no second thread to
+ * block or to signal.
+ */
 #define BH_PLATFORM_AP510
 #define BH_APPLET_PRESERVED_STACK_SIZE (2 * BH_KB)
 #define BH_THREAD_DEFAULT_PRIORITY 3
 
-typedef TaskHandle_t korp_tid;
-typedef TaskHandle_t korp_thread;
-typedef SemaphoreHandle_t korp_mutex;
-typedef SemaphoreHandle_t korp_cond;
-typedef SemaphoreHandle_t korp_rwlock;
-typedef SemaphoreHandle_t korp_sem;
+typedef void *korp_tid;
+typedef void *korp_thread;
+typedef uint32_t korp_mutex;
+typedef uint32_t korp_cond;
+typedef uint32_t korp_rwlock;
+typedef uint32_t korp_sem;
 
 struct os_thread_wait_node;
 typedef struct os_thread_wait_node *os_thread_wait_list;
