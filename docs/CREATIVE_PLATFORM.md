@@ -8,7 +8,7 @@ codec, microphones, storage, and USB product hardware exist.
 
 | Capability | State | Entry point |
 | --- | --- | --- |
-| Cortex-M55 RTOS | Builds | FreeRTOS 11.1.0, configured in `config/FreeRTOSConfig.h` |
+| Cortex-M55 RTIC runtime | Builds | Four RTIC 2 hardware tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95 (`docs/RTIC_PILOT_ADR.md`) |
 | Native/VM boundary | Builds and is host-tested | `src/native_mailbox.*` |
 | WASM engine | Builds | WAMR 2.4.6 fast interpreter with a fixed 224 KiB arena |
 | WASM rollback | Implemented | A new module is validated and instantiated before the old one is unloaded |
@@ -25,13 +25,16 @@ The J-Link browser mirror is a development transport, not the production
 small web page. The future high-rate mirror should use TinyUSB vendor bulk
 alongside UAC2.
 
-## Bluetooth LE is in the default image
+## Bluetooth LE ships in the one scheduled image
 
-BLE is enabled by default (`AP510_ENABLE_BLE=ON`): the Cordio peripheral
-advertises a KDP mirror service over the RPMsg transport to the installed CM4
-controller. The BLE task starts after the scheduler, and a controller failure
-is reported without taking down the creative runtime. The bond store, radio
-tooling, and tests are all part of the repository.
+miniBLE is compiled and linked into the same image as the UI, audio and CDC —
+there is no toggle and no second BLE ELF. It advertises the KDP mirror service
+over the RPMsg transport to the installed CM4 controller, restores bonds from
+the MRAM journal, and is polled by the STimer compare0 (4 Hz) hardware task. A
+controller failure is reported by `[HIL] FAIL` during boot before the runtime
+starts. Radio tooling and tests remain part of the repository; the historical
+migration notes in `docs/BLE_MIGRATION.md` are superseded by the final state in
+`docs/RTIC_PILOT_ADR.md`.
 
 ## Hardware-dependent work still required
 
@@ -43,15 +46,15 @@ The following are architectural seams, not claims of working hardware support:
 - **PDM microphones:** bind the Ambiq PDM HAL/NSX audio module to confirmed
   pins and DMA buffers, then feed its half/full callbacks into
   `native_mailbox_push_from_isr()`.
-- **MP3 decode/encode:** choose and vendor codecs only after license, memory,
-  quality, and Cortex-M55 performance measurements. The service requires both
-  directions but does not pretend a codec is present.
+- **MP3 encode and DSP chain:** dr_mp3 decode is linked and driven one bounded
+  call per native hand-off from littlefs `/audio.index`; encoding, FIR/limiter/
+  mixer stages and device-cycle timing remain unproven hardware work.
 - **USB Audio Class:** the AmbiqSuite TinyUSB snapshot and Apollo5 device
   controller source are in `third_party/tinyusb`. UAC2 descriptors, isochronous
   feedback/clock policy, and AP510DL USB PHY validation are intentionally
   build-gated.
-- **Storage:** connect the fixed-size metadata index to the selected filesystem
-  and media, then add ID3 parsing and a persistent journal.
+- **Storage:** eMMC/littlefs and `/audio.index` are mounted at boot; ID3 parsing
+  and a persistent journal remain unproven.
 - **Physical panel:** add the exact panel transport and timings after the
   240×240 part is selected. NemaGFX already renders the product-sized
   framebuffer independently of that choice.
@@ -59,20 +62,20 @@ The following are architectural seams, not claims of working hardware support:
 ## Runtime split
 
 ```text
-IRQ / DMA handlers (native C, bounded)
-        |
-        v
-fixed SPSC native mailbox
-        |
-        +--> priority 6 native audio task
-        |      AUDA1777 I2S / PDM / USB audio / MP3
-        |
-        +--> priority 3 UI task at 30 Hz
-        |      WAMR sketch -> capability API -> NemaGFX -> RGB565
-        |
-        +--> priority 1 library task
-               storage scan / tags / index persistence
+RTIC hardware tasks (run-to-completion, four sources only)
+  +-- native mailbox hand-off (SOFTWARE0, IRQ 92)
+  |      ISR producers -> fixed SPSC mailbox -> one bounded decode per hand-off
+  |      /audio.index -> kin_asset_lookup -> dr_mp3 -> codec vtable -> I2S0 DMA
+  +-- UI tick (SysTick, 30 Hz)
+  |      UI source tick -> WAMR sketch -> capability API -> NemaGFX -> RGB565
+  +-- library/housekeeping (STimer compare0, 4 Hz)
+  |      service scan / miniBLE poll / CDC and USB medium ownership
+  +-- USB completions (SOFTWARE3, IRQ 95)
+         TinyUSB CDC + MSC completion work
 ```
+
+No C task is created and no scheduler heap is used; the only Rust-side state is
+static. Hardware details and the one-image decision live in `docs/RTIC_PILOT_ADR.md`.
 
 WASM never receives a peripheral address, DMA pointer, interrupt callback, or
 unbounded allocation. Its initial API is deliberately tiny:
@@ -111,6 +114,8 @@ fails.
 ## Memory model
 
 Time-critical stacks, small state, and conventional `.data`/`.bss` stay in
-DTCM. The 320 KiB FreeRTOS heap, WAMR arena, two 128 KiB WASM module slots,
-J-Link upload mailbox, metadata index, and frame assets use Apollo510L shared
-SRAM. The current Debug build remains below the existing MRAM and DTCM budgets.
+DTCM. The bounded nsx-core heap (no RTIC allocator), WAMR arena, two 128 KiB
+WASM module slots, J-Link upload mailbox, metadata index and frame assets use
+Apollo510L shared SRAM; the leafOS bridge, miniBLE/transport archives and the
+I2S ring are placed in the shared SRAM `.sram_bss` window. The current Debug
+build remains below the existing MRAM and DTCM budgets.

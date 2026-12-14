@@ -288,12 +288,15 @@ claim anything about audible sound. The host test also binds the AUDA1777
 backend and checks its vtable survives: the other codec family is intentionally
 still registered, not removed or disabled.
 
-The ARM build compiles these sources into the image target, but no device I2C
-HAL binds the output backend yet (`config/image-symbols.json` records
-`aic3204_i2c_init` as absent), so `--gc-sections` currently drops the EQ
-functions from the final ELF. That pre-existing gap is unchanged here: the
-wiring is real in `audio_service.c` and host-proven, not a claim about a
-running board.
+The gap recorded here has since been closed by the RTIC one-image integrations:
+`src/audio_board_bindings.c` now installs the `aic3204_i2c_hal_t` (IOM0 PIO at
+400 kHz) and `i2s_out_hal_t` (public `am_hal_i2s` DMA API) vtables at boot from
+`src/system_tasks.c`, and `config/image-symbols.json` requires `aic3204_i2c_init`,
+`i2s_out_init` and the `am_hal_i2s` anchor. Playback runs littlefs `/audio.index`
+→ `kin_asset_lookup` → bounded dr_mp3 decode → the codec vtable → I2S0 DMA,
+one bounded decode per native IRQ 92 hand-off. This is still register/wiring
+proof only: no board measurement of bit phase, channel order or DMA timing has
+been made.
 
 ## Not proven without hardware
 
@@ -315,13 +318,13 @@ open, and none of them are asserted anywhere in the code or tests:
    (0.25) is documented by the HAL as increasing jitter. Whether that jitter is
    audible through this codec's PLL-free clock path is unmeasured. The
    integer-only 46 875 Hz path exists as the jitter-free alternative if it is.
-5. **The DMA half/full mechanism.** The ring assumes a HAL implementation that
-   raises a half event when the first 128-frame buffer completes and a full
-   event when the second does — most plausibly PDMA descriptors plus `TXREQCNT`
-   blocks, or `TXLOWERLIMIT`. `i2s_out_hal_t` is where that implementation
-   lives, and **no Ambiq implementation of it is in this tree yet**; the
-   firmware therefore binds no output backend today, and
-   `audio_service_hardware_ready()` is correctly false on the device.
+5. **The DMA half/full mechanism on real hardware.** The vendored
+   `am_hal_i2s.c` is now compiled into the one image and `i2s_out_hal_t` is
+   bound to its public DMA API by `src/audio_board_bindings.c`; the single
+   I2S0 ISR refills the completed ring half and posts one native event. What
+   remains unproven is whether this board actually raises half/full at the
+   128-frame boundaries and meets the 2.67 ms deadline — no scope capture or
+   audible check exists, so this is not a hardware-ready claim.
 6. **Pinmux and physical pins.** The codec's I2C bus, MCLK, BCLK, WCLK and SDATA
    pins on the AP510DL are not established in this repository. The vtable
    boundary is where they get fixed.

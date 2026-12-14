@@ -64,7 +64,7 @@ data (docs/CATALOG.md §1):
 
 ## 3. `/audio.index` — the device-side manifest
 
-`fixtures/catalog.assets.json` is the authority, but a device cannot parse JSON,
+The pica fixtures/catalog.assets.json manifest is the authority, but a device cannot parse JSON,
 and it cannot hold a lookup table in RAM for a 213-record catalogue. So the
 provisioner compacts the manifest into one small file and the device reads
 entries from it on demand.
@@ -109,7 +109,7 @@ fails before any other check can pass for the wrong reason.
 
 There is a second manifest in the same test, and it is the real one: the ten
 entries of `tools/kin_provision.py`'s output for pica's current catalogue, built
-in C from a transcription of `fixtures/catalog.assets.json`
+in C from a transcription of pica's fixtures/catalog.assets.json
 (`tests/host/test_asset_store.c:308`). It is 416 bytes — `16 + 40 × 10`, exactly
 what the provisioner prints — and its crc is pinned to the value the provisioner
 computes for those entries (`0xC1402DF8`, `tests/host/test_asset_store.c:1005`).
@@ -119,7 +119,7 @@ shipped data, not only on a synthetic pair.
 ## 4. Provisioning: `tools/kin_provision.py`
 
 The device never writes these files. There is no writer for `/audio.index` and
-none for `audio/`, exactly as there is no writer for `/catalog.pica`: the boot
+none for the on-card audio/ tree, exactly as there is no writer for `/catalog.pica`: the boot
 path issues no medium write at all (docs/BOOT.md §4). Everything on the card
 arrives through one host pass:
 
@@ -235,8 +235,8 @@ host sees (`src/usb_medium.c`) are the same four numbers by construction.
 ```
 
 It builds the image with `tools/kin_provision.py --mode image` using
-`../kin-engines/pica/fixtures/catalog.seed.pack`, `…/catalog.assets.json` and
-`…/audio/mp3` (override with `--pack/--manifest/--audio`), holds the result to
+`../kin-engines/pica/fixtures/catalog.seed.pack`, its sibling catalog.assets.json
+and its audio/mp3 tree (override with `--pack/--manifest/--audio`), holds the result to
 `<build>/emmc_geometry.json`, blanks the first 16 KiB of the partition to 0xFF
 (the two littlefs metadata pairs live there), writes the image at the partition
 offset as **raw blocks** — macOS cannot mount littlefs, so there is no
@@ -389,11 +389,15 @@ record's own id resolving) and `:1073`/`:1080` (SIZE on a zero-byte and on a
 pack declares audio, the card has no `/audio.index`, and the answer is
 `KIN_ASSET_ERR_NO_INDEX` — a name, not a silent zero.
 
-**What the firmware does not yet do** is call `kin_asset_lookup` from a playback
-queue: `src/catalog_mount.h`'s row struct carries no `audio_asset` field, so the
-pack's id is not exposed above the catalog reader in this tree. The gate exists
-and is exercised at boot; the call site belongs to the playback stage, and this
-document does not claim it exists.
+**The playback stage now makes that call.** `main.c` mounts littlefs and binds
+`/audio.index` before the RTIC runtime starts; `system_tasks_start()` hands the
+boot store to `audio_player_bind_asset_store()`. `audio_player_load()` parses
+the `audio/<64 hex>.mp3` key, passes its big-endian id to `kin_asset_lookup()`,
+and refuses playback unless the returned path matches and the file length is
+exact. dr_mp3 then streams through the one-page reader into the AIC3204 codec
+vtable and the I2S0 DMA ring — one bounded decode per native IRQ 92 hand-off.
+`src/catalog_mount.h` still has no `audio_asset` field; the playback path reads
+the manifest directly rather than guessing a catalog row order.
 
 ## 6. What is unproven without hardware
 
@@ -430,7 +434,7 @@ medium or the USB link.
 | **Throughput**, i.e. how much of 44.1 kHz stereo 128 kbps (16 KiB/s) a page-at-a-time read actually sustains | nothing in this tree measures bytes per second on the device | a HIL run: `kin_asset_read` in a loop with timestamps |
 | **Endurance** — how a provisioned card ages | a RAM fake never wears out, and the module exposes no erase or health data | vendor datasheet plus a long-running device; not measurable here |
 | **A tuned image size** — whether 64 MiB is right for the card actually fitted | `nsx-emmc` v0.0.1 does not parse the card's CSD, so capacity is a build knob (docs/BOOT.md §3), and `usb_medium_geometry().measured_blocks` is 0 on this board by design rather than by accident | the module reporting `block_count` (then the derivation already takes the smaller of the two), and re-provisioning at the reported size |
-| **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, 165 records) predates the `AUDIO` frame: measured, it carries **no** `AUDIO` frame at all, and `audio_asset == 0` in all 165 (core offset 30, pica `docs/FORMAT_V2.md` §6) | **settled — no hardware needed.** `tests/host/fixtures/catalog.audio.pack` is a verbatim copy of pica's current pack (676,888 B, sha `6d614fa0…`), and its ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c:510` walks every record, `tests/host/test_asset_store.c:865` resolves one of them to bytes |
+| **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, 165 records) predates the `AUDIO` frame: measured, it carries **no** `AUDIO` frame at all, and `audio_asset == 0` in all 165 (core offset 30, pica format v2 §6) | **settled — no hardware needed.** `tests/host/fixtures/catalog.audio.pack` is a verbatim copy of pica's current pack (676,888 B, sha `6d614fa0…`), and its ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c:510` walks every record, `tests/host/test_asset_store.c:865` resolves one of them to bytes |
 
 Until the rest are answered the correct reading is: **the id rule, the manifest
 format, the refusal paths, the streaming read and the provisioning pass are

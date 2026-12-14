@@ -1,6 +1,8 @@
 # Firmware & Model Status
 
-Last updated: 2026-08-16
+Last updated: 2026-12-14 (RTIC one-image landing). Rows marked **HISTORICAL**
+record an earlier stage and are not claims about the current image; the current
+authority is `docs/RTIC_PILOT_ADR.md`.
 
 ## Platform
 
@@ -11,9 +13,9 @@ Last updated: 2026-08-16
 | Extensions | MVE/Helium2 (`__ARM_FEATURE_MVE=3`), DSP (`__ARM_FEATURE_DSP=1`), FPU |
 | SIMD width | 128-bit (MVE), 4×f32 / 8×i16 / 16×i8 |
 | FP16 | Hardware half-float via MVE |
-| SRAM | 1210 KiB BSS budget (creative runtime build), 1210 KiB (bridge build) |
-| Flash | 416 KiB text, 6 KiB data (current BLE build, incl. heliaAOT module + music-player UI + Heaven engines) |
-| App partition | 1 122 304 B (with BLE flash reservation) |
+| SRAM | 1210 KiB BSS budget (one scheduled RTIC image) |
+| Flash | 416 KiB text, 6 KiB data (one scheduled image, incl. miniBLE, music-player UI and codec/I2S binding; heliaAOT and Heaven engines remain host-side) |
+| App partition | 1 122 304 B (miniBLE/BLE flash reservation in the one image) |
 | BLE controller | BTDM v1.4.0 (type-3) installed; raw image under RE in Ghidra |
 
 ## Firmware Map
@@ -33,7 +35,7 @@ Last updated: 2026-08-16
 | DONE | Statistics | max, min, mean, RMS, std, variance | Audio metering |
 | DONE | Window functions | Hamming, Hanning, Blackman, etc. | For FFT pre-processing |
 | DONE | Support | copy, fill, convert, float-to-fixed, etc. | |
-| PENDING | Application audio pipeline | No DSP processing in audio_service.c yet | Audio is passthrough PDM→I2S |
+| PENDING | Application DSP pipeline | No FIR/limiter/mixer stage yet | The live path decodes MP3 and writes bounded frames to the I2S DMA vtable; PDM capture is still a contract |
 
 ### Neural network — CMSIS-NN [`vendor/ns-cmsis-nn/`] (linked via `nsx_cmsis_nn`)
 
@@ -67,17 +69,17 @@ Trained weights and WER baseline are pending.
 | Component | Status | Notes |
 |---|---|---|
 | PDM capture (I2S) | CONTRACT | `audio_service_bind_pdm()` backend contract; no DMA capture wired yet |
-| AIC3204 codec output | **DONE** | `aic3204.c` — I2S master, PRB_P11 (6 stereo biquads), ping-pong DMA, NCO varispeed |
-| AUDA1777 codec (EVB) | **DONE** | `auda1777_backend_t` — EVB soundkit module, legacy path; both backends coexist |
-| Codec backend wiring | **DONE** | `app_runtime.c` — `aic3204_config_t` populated, `codec_backend_*` vtable bound via `audio_service_bind_aic3204()` |
-| MP3 decode + output | **DONE** | `dr_mp3` decoder in `audio_player.c`; integer Q8 dB volume ramp, F32→S16 output to codec backend |
-| Tape-start effect | **DONE** | `tape_start.c` — linear NCO divider ramp from 5× to 1× over 800 ms, 16 steps, integer-only |
-| EQ preset system | **DONE** | `audio_dsp.c` — flat/warm/bright presets + advanced 6-band mode; all converge on `aic3204_peq_build()` |
-| EQ live-path bridge | **DONE (register-level)** | `audio_eq.c` — the chosen preset's frames are applied by `output_init()` between codec cold start and I2S start; host-proven by `audio_eq_wiring`, no audible claim |
-| EQ coefficient math | **DONE** | `aic3204_dsp.c`, `aic3204_peq.c`, `aic3204_djm_eq.c` — ported from FIRMWARE_0, pure math, host-tested |
-| **DSP chain** (FIR, limiter, mixer) | **PENDING** | EQ is live; FIR, dynamics, mixing not yet in the signal chain |
+| AIC3204 codec output | HISTORICAL | the pre-integration driver `aic3204.c` owned a second 46.875 kHz FIFO and is not compiled; the live path uses `src/aic3204_i2c.c` through the board vtable |
+| AUDA1777 codec (EVB) | HISTORICAL | `auda1777_backend_t` is the retained EVB soundkit backend, not the codec bound in the one image |
+| Codec backend wiring | **DONE (one image)** | `src/audio_board_bindings.c` installs the I²C and I2S0 DMA vtables from `src/system_tasks.c`; the deleted src/app_runtime.c is no longer a boot path |
+| MP3 decode + output | **DONE (one image)** | `src/audio_player.c`: `/audio.index` → `kin_asset_lookup` → dr_mp3 (bounded 256 frames) → codec vtable → I2S0 DMA; one decode per native IRQ 92 hand-off |
+| Tape-start effect | HISTORICAL | `tape_start.c` was the pre-port NCO ramp; not compiled into the one image |
+| EQ preset system | HISTORICAL (host-tested) | `audio_dsp.c` presets and `aic3204_peq_build()` are host utilities; the live cold-start writes the P1 register sequence, not P11 |
+| EQ live-path bridge | HISTORICAL (register-level) | the old `output_init()` bridge is host-proven by `audio_eq_wiring`; no audible claim and not the current board vtable |
+| EQ coefficient math | **DONE (host-tested)** | `aic3204_dsp.c`, `aic3204_peq.c`, `aic3204_djm_eq.c` — pure math used by the bound path |
+| **DSP chain** (FIR, limiter, mixer) | **PENDING** | FIR, dynamics and mixing are not yet in the signal chain |
 | GPU-accelerated FFT visualization | **PENDING** | Display service exists, no audio viz |
-| Build integration | **DONE** | `CMakeLists.txt` — `option(AP510_ENABLE_AIC3204 ...)` guards all audio DSP sources; OFF by default |
+| Build integration | **DONE (one image)** | `src/audio_board_bindings.c`, `src/audio_player.c` and the vendored `am_hal_i2s.c` are linked into `ap510dl_template`; there is no `AP510_ENABLE_AIC3204` option |
 
 ### Other subsystems
 
@@ -86,17 +88,20 @@ Trained weights and WER baseline are pending.
 | BLE controller RE | DONE (2026-08-08) | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1748 functions, 1748 custom-named, 0 `FUN_*` remaining, 86 tags; ISO/CIS/BIG, vendor HCI, and SMP crypto fully documented (see below) |
 | NemaGFX GPU | DONE | 2D GPU rendering |
 | WASM (WAMR) | DONE | Creative-code runtime |
-| TinyUSB MSC | DONE | eMMC as USB drive |
-| FreeRTOS | DONE | Scheduler, tasks for audio/display/BLE/WASM |
+| TinyUSB MSC / CDC | DONE (one image) | TinyUSB is linked unconditionally; `AP510_ENABLE_USB_MSC` only exposes the LUN, CDC is always present |
+| RTIC hardware tasks | DONE | Four run-to-completion tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95; no C tasks or scheduler heap |
 
-### Music-player UI [`src/track_list.c`, `src/player_state.c`, `src/coverflow_ui.c`, `src/cover_art.c`]
+### Music-player UI — HISTORICAL pre-port sources (deleted 2026-11-17; not current)
+
+These were host-tested before leafOS took over navigation; none is compiled into
+the one image. The current UI is leafOS's ring plus the WAMR glue.
 
 | Component | Status | Notes |
 |---|---|---|
-| Track list | DONE (host-tested) | `track_list.c` — seqlock + truncation; single-writer (library task) builds from catalog, display task re-syncs on generation bump |
-| Player state machine | DONE (host-tested) | `player_state.c` — BROWSE → LOADING → PLAYING → BACK; audio behind `player_audio_ops_t` vtable (host-testable, firmware-bound to `audio_player`) |
-| Coverflow browse UI | DONE | `coverflow_ui.c` — native coverflow browse + now-playing on the 240×240 round LCD; drawn when a WASM sketch is absent |
-| Cover art loader | DONE (host-tested) | `cover_art.c` — placeholder loader on `kdp_image_store` + display_service stub |
+| Track list | HISTORICAL (host-tested) | track_list.c — seqlock + truncation; single-writer (former library task) built from the catalog |
+| Player state machine | HISTORICAL (host-tested) | player_state.c — BROWSE → LOADING → PLAYING → BACK behind a `player_audio_ops_t` vtable; the live CDC/player paths do not use it |
+| Coverflow browse UI | HISTORICAL | coverflow_ui.c — native coverflow on the 240×240 LCD; replaced by leafOS navigation |
+| Cover art loader | HISTORICAL (host-tested) | cover_art.c — placeholder on `kdp_image_store` + the display stub |
 
 ### KDP JPEG codec [`src/kdp_jpeg_decode.c`, `src/kdp_jpeg_encode.c`]
 
@@ -115,7 +120,7 @@ Trained weights and WER baseline are pending.
 | Trim engine | DONE (host-tested) | `trim_engine.c` — frame-accurate (`drmp3_seek_to_pcm_frame`), seek clamped to `[start_ms, end_ms]` |
 | Transition engine | DONE (host-tested) | `transition_engine.c` — gap (default 1500 ms) / seamless / crossfade; mode + durations in header |
 | Beat sync | DONE (host-tested, analysis core) | `beat_sync.c` — BPM autocorrelation, beat grid, beat-matched crossfade alignment; crossfade riding needs the Phase-3 double-decode path |
-| Sequencer | DONE (host-tested) | `mixtape_sequencer.c` — side accumulation, EOF/trim-boundary advance, stop-at-end; wired into `app_runtime.c` via ops vtable |
+| Sequencer | HISTORICAL (host-tested) | `mixtape_sequencer.c` — side accumulation/advance, formerly wired into the deleted src/app_runtime.c; not in the one image |
 | Mixtape sides in the WASM UI playground | PENDING | side-boundary UI via the sketch SDK |
 | CDC commands | DONE (host-tested) | `MIXTAPE-LIST/GET/CREATE/DELETE/RENAME/NOTE`, `MIXTAPE-ENTRY-ADD/REMOVE/MOVE/TRIM`, `MIXTAPE-PLAY/STOP` per `docs/HEAVEN.md` §8.1; `MIXTAPE-SET-COVER` pending v2 chunked transport |
 
@@ -158,7 +163,7 @@ table at `0x5ce50` (33 entries).
 |---|---|---|
 | Bluetooth Classic (BR/EDR) | **YES** | Full Link Control (38 cmds), Controller & Baseband (82 cmds); page scan, inquiry, SCO/eSCO, SSP, role switch all present |
 | SCO / eSCO audio | **YES** | `Setup Synchronous Connection` (OCF 0x1D), `Accept/Reject Synchronous Connection Request` (OCF 0x1F/0x20), Enhanced SCO (OCF 0x30/0x33/0x34) |
-| A2DP / HFP / AVRCP | **NOT IN CONTROLLER** | These are host-side profiles; the controller provides the BR/EDR transport (ACL + SCO) but the Cordio host stack on the M55 is LE-only. Classic audio profiles would require a BR/EDR host stack (e.g., Bluedroid, NimBLE BR/EDR) |
+| A2DP / HFP / AVRCP | **NOT IN CONTROLLER** | These are host-side profiles; the controller provides BR/EDR transport (ACL + SCO) but the shipping miniBLE host is LE-only. Classic audio would require a BR/EDR host stack |
 | Vendor config HCI | YES | 0xFC76–0xFC88 (`vendor_update_nvds_cfg`, `vendor_set_tx_power_cfg`, ...) |
 | `SET_RSS_OPMODE` | YES | IPC system-request (not HCI), `radio_system_request_handler` 0x57f6a (v1p4 layout; registered as opcode 0x206C in the ISO/system cmd table at 0x5cf04; was 0x57fc2 in v1p3) |
 
@@ -172,7 +177,7 @@ Three dispatch families handle HCI commands:
 
 Consequence for KIN: the controller hardware supports both BR/EDR and LE. To use
 classic audio (A2DP/HFP), a BR/EDR host stack would need to be added to the M55
-application — Cordio currently only drives the LE side. For LE Audio, unicast
+application — the shipping miniBLE host only drives the LE side. For LE Audio, unicast
 CIS is reachable at the miniBLE host layer (host-tested ASE state machine with
 ASCS v1.0 opcodes/response codes, CIG lifecycle tracking, ISO SDU ring fed by
 the HCI ISO 0x05 path, and the LC3 codec vtable — miniBLE is the ONLY host
@@ -193,8 +198,8 @@ is focused on the KIN music player and audio DSP pipeline.
 ## Known Issues
 
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
-2. ~~`audio_player_task()` output path writes to the codec backend vtable but the DMA buffer copy is incomplete — `s_out[]` is populated but not pushed to `aic3204_write()`.~~ **FIXED (8651a04):** Added `write()` vtable entry to `aic3204_backend_t`; `audio_player_task()` now calls `be->write()` to push decoded PCM to the codec FIFO.
-3. ~~No task currently calls `audio_player_task()`. The native service task handles DMA events but does not drain the player. Needs scheduling in `app_runtime.c`.~~ **FIXED (3630845):** the `audio_task` in `src/app_runtime.c` now calls `audio_player_task()`, so the native audio task drains the player.
+2. HISTORICAL (fixed 8651a04): the old output path populated `s_out[]` without pushing it; the current codec vtable has a `write()` entry and the player calls it.
+3. HISTORICAL (fixed 3630845, then superseded by the RTIC cutover): the FreeRTOS `audio_task` in the deleted src/app_runtime.c used to call `audio_player_task()`. Today the native RTIC hardware task (IRQ 92) calls the decode accessor once per I2S hand-off; see `docs/RTIC_PILOT_ADR.md`.
 
 ## Mirror robustness — 2026-08-12
 
@@ -212,7 +217,8 @@ is focused on the KIN music player and audio DSP pipeline.
   `conn / drop / streak / reset`.
 - **Desktop auto-reconnect.** `kin_mirror.c` restarts the BLE bridge on
   `STATE socket-closed` with 1/2/4 s backoff; `kdp_ble_bridge.py` no longer
-  swallows a dead link. See `docs/BLE_RADIO_RECOVERY.md` §6.1–6.2.
+  swallows a dead link. Recorded in the 2026-08-12/13 BLE stability arc in this
+  file (§6.1–6.2 of the historical recovery notes).
 
 ## P2 gate — 2026-08-16
 

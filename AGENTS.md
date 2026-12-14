@@ -8,12 +8,15 @@ a 240×240 round LCD, a thumb-ring + pointer-click input, USB-C (drag-and-drop
 MSC + CDC sync), and BLE to mirror its UI to a phone or desktop for development
 and debugging.
 
-**Engineering.** A deterministic, no-malloc FreeRTOS runtime in a 1.07 MiB app
-partition. A WAMR WASM sketch drives the UI through a tiny native API onto
-NemaGFX (RGB565, 30 Hz); CMSIS-DSP/NN and heliaAOT cover the audio DSP path; a
-miniBLE BLE host talks over OpenAMP/RPMsg to the installed CM4 controller — the
-binary this repo reverse-engineers in Ghidra (legacy Cordio status:
-`docs/BLUETOOTH.md`). KDP is a display-list protocol
+**Engineering.** A deterministic RTIC hardware-task runtime in a 1.07 MiB app
+partition: four run-to-completion tasks (native mailbox IRQ 92, UI SysTick 30 Hz,
+library STimer compare0 4 Hz, USB completion IRQ 95), no scheduler and no
+Rust-half allocator. A WAMR WASM sketch drives the UI through a tiny native API
+onto NemaGFX (RGB565, 30 Hz); CMSIS-DSP/NN and heliaAOT cover the audio DSP path;
+the shipping miniBLE BLE host talks over OpenAMP/RPMsg to the installed CM4
+controller — the binary this repo reverse-engineers in Ghidra (legacy Cordio
+reference: `docs/BLUETOOTH.md`). Everything is in one scheduled image; there is
+no second BLE ELF. KDP is a display-list protocol
 that streams the 240×240 UI over BLE (~200 bytes/frame, not the 115 KB a
 framebuffer would need) — a development mirror, not a product feature.
 Development companion: **KIN Sync** (raylib desktop app) for watching what the
@@ -39,8 +42,8 @@ level but needs a BR/EDR host stack on the M55 to use.
 
 A BLE HIL failure (connect drop, no-ATT, crash, scan miss) is diagnosed with
 the paired-run procedure in `docs/BLE_DEBUGGING_PLAYBOOK.md` — device RTT +
-raw-pyobjc Mac trace, correlated, then a dated evidence report under
-`docs/BLE_DIAG_REPORTS/`. The playbook encodes the hard-won invariants of the
+raw-pyobjc Mac trace, correlated, then a dated evidence report under the
+docs/BLE_DIAG_REPORTS/ host-side artifact directory. The playbook encodes the hard-won invariants of the
 P2 investigation (watchdog-fingerprint timing, never-conclude-from-absence,
 cache-clean-across-reset, test-invariant drafting). Diagnostics agents run
 `rtt_log`/`ble_liveness`/`ble_trace`/`rtt-send`; only the orchestrator runs

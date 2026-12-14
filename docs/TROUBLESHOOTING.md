@@ -92,7 +92,7 @@ the PMU settles) before `am_bsp_debug_printf_enable()`, plus a timeout instead
 of the BSP's `while(1)`. RTT is pure SRAM — no TPIU, no Crypto power gate, no
 `while(1)` — and is read directly by the J-Link. If RTT markers are missing,
 verify BLE bring-up with `make ble-controller-check` and the GDB counter reads
-described in `docs/BLE_BRINGUP_INVESTIGATION.md` section 11.
+described in section 11 of the historical BLE bring-up investigation.
 
 ## Firmware does not boot
 
@@ -110,13 +110,14 @@ make
 make static-analysis
 ```
 
-## Cordio/BLE is not in the image
+## miniBLE is missing from the image
 
-BLE is part of the default build (`AP510_ENABLE_BLE=ON`). If it is absent,
-confirm the feature toggle in `CMakeLists.txt` and rebuild. A missing or
-incompatible CM4 controller (check `make ble-controller-check`) will cause the
-BLE task to report an init error at runtime while the rest of the firmware
-continues.
+miniBLE is shipped unconditionally in the one scheduled image: there is no
+`AP510_ENABLE_BLE` toggle and no separate BLE ELF to select. If its symbols are
+absent, run `make symbols` (manifest `config/image-symbols.json`) and rebuild
+the single `ap510dl_template` target. A missing or incompatible CM4 controller
+(check `make ble-controller-check`) fails boot with a `[HIL] FAIL` report before
+the RTIC tasks start; see `docs/RTIC_PILOT_ADR.md` for the final one-image state.
 
 ## `radio_boot_status=2` with a type-3 v1.4 controller
 

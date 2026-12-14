@@ -6,13 +6,16 @@
 [![Toolchain: Arm GNU 15.2](https://img.shields.io/badge/toolchain-Arm%20GNU%2015.2-0091bd.svg)](config/tool-versions.json)
 
 A reproducible creative sound-exploration and music-player starting point for
-the **Ambiq Apollo510D Lite EVB**. The image runs FreeRTOS, a full CMSIS-DSP
-library (FIR/biquad/FFT/MFCC, MVE-accelerated) and CMSIS-NN, a BLE
-peripheral (advertising, encrypted GATT, bond journal; miniBLE is the target
-runtime host) mirroring the display to clients over **KDP** (wire pinned from kin-engines at
+the **Ambiq Apollo510D Lite EVB**. One scheduled image runs four RTIC hardware
+tasks on the Cortex-M55 — native mailbox hand-off (IRQ 92), leafOS UI tick
+(SysTick, 30 Hz), library/USB housekeeping (STimer compare0, 4 Hz) and USB
+completions (IRQ 95). It carries a full CMSIS-DSP library (FIR/biquad/FFT/MFCC,
+MVE-accelerated) and CMSIS-NN, the shipping miniBLE peripheral (advertising,
+encrypted GATT, bond journal) mirroring the display to clients over **KDP** (wire pinned from kin-engines at
 `KDP_VERSION`, currently 8), a sandboxed WAMR engine with transactional hot reload, the
 **Gyrfalcon** software rasteriser at 240×240 (NemaGFX stays as the rollback
-lever), USB-C composite (MSC + CDC), a song metadata index, verified J-Link
+lever), USB-C composite (MSC + CDC), littlefs audio playback through a bounded
+decoder, a song metadata index, verified J-Link
 flashing, tests, and memory checks.
 
 The normal edit/build loop is intentionally simple:
@@ -72,13 +75,13 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | Host unit tests and coverage | Yes | Runs without the board |
 | Formatting and static analysis | Yes | clang-format, clang-tidy, and Ruff |
 | CI and quality gate | Yes | GitHub Actions workflow included |
-| FreeRTOS | **Yes** | Preemptive Cortex-M55 scheduler; application-owned heap/tasks |
-| GPIO, I²C, SPI, UART, timers | HAL available | Higher-level wrappers are optional and not enabled |
+| RTIC 2 hardware tasks | **Yes** | Four run-to-completion NVIC/exception tasks; no scheduler, no Rust-half allocator (see `docs/RTIC_PILOT_ADR.md`) |
+| GPIO, I²C, SPI, UART, timers | HAL available | I²C/I2S vtables bound for the AIC3204 output; other higher-level wrappers are optional and not enabled |
 | WAMR / Gyrfalcon | **Yes** | Sandboxed UI sketch on the Gyrfalcon software rasteriser (Apollo510 NemaGFX GPU stays as rollback lever) |
 | USB / PDM / AUDA1777 / MP3 | Contracts/vendor source | Hardware backends remain to be implemented and validated |
 | PSRAM | Experimental | Driver choice is not validated for this EVB |
-| Bluetooth LE (miniBLE host) | **Yes** | Default build; advertising, GATT, SMP, bond journal |
-| miniBLE | Yes | Standalone host-stack port, host-tested; the target runtime host — migration in progress (see BLE_MIGRATION.md) |
+| Bluetooth LE (miniBLE host) | **Yes** | One scheduled image; advertising, GATT, SMP, bond journal, KDP uplink |
+| miniBLE | Yes | Shipping host stack in that same image (historical migration notes: BLE_MIGRATION.md; final state: `docs/RTIC_PILOT_ADR.md`) |
 | Zephyr | **No** | This is an AmbiqSuite/NeuralSPOT-X project, not a Zephyr application |
 
 See [Architecture](docs/ARCHITECTURE.md) for the exact software layers and
@@ -122,8 +125,9 @@ The tools refuse to guess when multiple probes are connected.
 [`src/main.c`](src/main.c) initializes the Ambiq runtime, routes debug output
 to SEGGER RTT (channel 0, read directly by the J-Link — SWO/ITM is not
 functional on this board), performs and validates a real CMSIS-NN
-`arm_clamp_s8()` operation, then starts FreeRTOS, WAMR, the Gyrfalcon UI
-service, USB (MSC + CDC), and the BLE peripheral:
+`arm_clamp_s8()` operation, initializes the shipping miniBLE host and the
+eMMC/littlefs stores, then installs the RTIC hardware-task bridge for WAMR,
+the Gyrfalcon UI service, USB (MSC + CDC), audio playback and KDP:
 
 ```text
 [INFO] Apollo510D Lite creative firmware platform
@@ -138,8 +142,8 @@ The current call path is deliberately thin:
 ```text
 WASM sketch
     -> bounded player API
-    -> native FreeRTOS services
-    -> Gyrfalcon / audio backends / metadata index
+    -> native hardware-task services (IRQ 92 / SysTick / STimer / USB IRQ 95)
+    -> Gyrfalcon / I2S codec vtable / metadata index
     -> Apollo510L HAL and DMA/IRQ layer
 ```
 
@@ -161,9 +165,8 @@ is understood and deliberately bypassed.
 ├── tools/                       Flashing, debug, sync CLI, and quality utilities
 │                                (ARACHNID debug framework — see docs/ARACHNID.md)
 ├── desktop/                     Raylib companion app (KIN Sync; Devices/Library/Catalog)
-├── ports/miniBLE/               miniBLE BLE host (HCI, GATT, SMP, LE audio)
-├── ports/miniBLE/               Standalone LE host stack (host-tested)
-├── vendor/                      Vendored Ambiq SDK, FreeRTOS, CMSIS-DSP/NN sources
+├── ports/miniBLE/               Shipping miniBLE host (HCI, GATT, SMP, LE audio)
+├── vendor/                      Vendored Ambiq SDK and CMSIS-DSP/NN sources (legacy FreeRTOS archive kept as reference only)
 ├── cmake/nsx/                   Vendored NSX build glue
 ├── config/                      Tool versions and memory budgets
 ├── ghidra/                      BLE controller reverse-engineering project

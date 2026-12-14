@@ -24,37 +24,26 @@ one thing that is *not* a boot failure — no catalog.
 | 2 | `nsx_core_init()` — runtime substrate | `src/main.c:216` | ITM + `nsx_core_fail_loop()` |
 | 3 | ITM output on | `src/main.c:223` | — |
 | 4 | CMSIS-NN smoke test | `src/main.c:229` | 1 s heartbeat loop, no runtime |
-| 5 | *(BLE image only)* Cordio stack init | `src/main.c:239` | 30 s `[HIL]` report, then fail loop |
-| 6 | **Storage: eMMC → littlefs → catalog** | `src/main.c:270` → `kin_storage_boot()` | **never fatal** — see §4 |
-| 7 | `creative_runtime_start()` — NemaGFX, WAMR, services, FreeRTOS | `src/main.c:272` | `[FATAL] creative runtime stopped` |
+| 5 | miniBLE stack init (one scheduled image) | `src/main.c:265` | 30 s `[HIL]` report, then fail loop |
+| 6 | **Storage: eMMC → littlefs → catalog and `/audio.index`** | `src/main.c:289` → `kin_storage_boot()` / `assets_boot()` | **never fatal** — see §4 |
+| 7 | `creative_runtime_start()` — NemaGFX, WAMR, codec/I2S vtables, four RTIC hardware tasks | `src/main.c:293` | `[FATAL] creative runtime stopped` |
 
-Steps 1–4 are the existing sequence and are unchanged. Step 6 is new and sits
-immediately before the runtime, because the catalog the UI draws from is on the
-eMMC and bringing it up in one place is easier to reason about than hiding it
-inside a service.
+Steps 1–4 are the existing sequence and are unchanged. Step 6 sits immediately
+before the runtime, because the catalog and audio manifest the UI/player use are
+on the eMMC and bringing them up in one place is easier to reason about than
+hiding it inside a service.
 
-## 2. Which image runs step 6, and why only that one
+## 2. One image, one boot order
 
-There are two images and they do not share a boot order:
-
-| Image | Build | Storage step | Why |
-|---|---|---|---|
-| Creative platform (default) | `AP510_ENABLE_BLE=OFF` | yes | the runtime needs the catalog |
-| Preserved Cordio BLE | `AP510_ENABLE_BLE=ON` | **no** | that image exists to preserve radio bring-up timing; it does not touch SDIO |
-
-The BLE image still *compiles* `src/storage_emmc.c` and links `ap510_emmc`; it
-never calls into them, so the archive is not pulled out and the image contains
-no storage or catalog symbols at all. Verified on the built image:
-
-```
-$ arm-none-eabi-nm build/gcc-release-ble/ap510dl_template | grep -c 'kin_catalog\|kin_storage\|nsx_emmc'
-0
-```
-
-This is deliberate rather than an oversight: `nsx_emmc_init()` powers the eMMC
-rails on and takes the SDIO interrupt line, and the BLE image's timing
-assumptions are the thing it is preserving (`docs/BLE_BRINGUP_INVESTIGATION.md`).
-When the BLE image needs the catalog, this is the decision to revisit.
+There is no BLE-only image and no second ELF: miniBLE, CDC, the bond journal,
+NemaGFX, WAMR, the AIC3204/I2S vtables and littlefs playback are part of the
+same `ap510dl_template` image. Consequently every boot runs the storage step;
+there is no build with a different storage policy and no `AP510_ENABLE_BLE`
+switch to check. `minible_engine`, TinyUSB and the miniBLE transport are linked
+unconditionally; `AP510_UI_SOURCE` selects only which UI source draws and
+`AP510_ENABLE_USB_MSC` only decides whether the LUN is exposed. The historical
+two-image/boot-timing question is recorded in `docs/BLE_MIGRATION.md` and
+superseded by integration 1 of `docs/RTIC_PILOT_ADR.md`.
 
 ## 3. The medium, and what it reports
 
@@ -180,7 +169,7 @@ lookup for the lowest id names it again):
 ```
 
 The catalog and the audio manifest are independent: this pack's 165 records
-all carry `audio_asset = 0` (core offset 30, pica `docs/FORMAT_V2.md` §6), which
+all carry `audio_asset = 0` (core offset 30, pica format v2 §6), which
 is "no audio" and a refusal for playback in its own right, while the audio lines
 above are driven by `/audio.index` and would read the same whatever the pack
 said (docs/ASSETS.md §6, which also records that the committed test pack predates

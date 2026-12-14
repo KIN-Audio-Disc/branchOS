@@ -1,26 +1,28 @@
-# BLE migration authority — Cordio → miniBLE
+# BLE migration — Cordio → miniBLE (HISTORICAL)
 
-Status: shipped runtime decision for `AP510_ENABLE_BLE=ON`. `docs/BLUETOOTH.md`
-points here for the migration contract; this document is the authority for the
-bare-metal image, not a plan for a future port.
+Status: **superseded**. miniBLE now ships in the one scheduled image described
+by the FINAL STATE of `docs/RTIC_PILOT_ADR.md` (integration 1: one image with
+miniBLE, CDC and the bond store). `AP510_ENABLE_BLE` and the second BLE ELF no
+longer exist; this document is kept as the record of how the migration was
+made, not as current build or runtime guidance.
 
-## 1. Runtime rule: bare metal, no FreeRTOS
+## 1. Runtime rule: bare metal, no FreeRTOS (historical stage)
 
-The BLE application image is bare metal. `miniBLE` replaces the legacy Cordio
-host in that image; it does **not** add a second scheduler. The M55 owns
-SysTick, drains cooperative work from its main loop, and sleeps with
-`mini_ble_idle()`. No `FreeRTOS.h`, `task.h`, `xTask*`, `vTask*`,
-`pvPortMalloc`, `vPortFree`, Cordio WSF or `NSX_CORDIO` object may be linked
-into the BLE image. `HOST-ONLY` is a hardware-test boundary, never a substitute
-for a linked image.
+The historical BLE-only image was bare metal: miniBLE replaced Cordio without
+adding a second scheduler. That mechanism was folded into the one RTIC image —
+there the four hardware tasks (native IRQ 92, UI SysTick 30 Hz, library STimer
+compare0 4 Hz, USB IRQ 95) are the only pollers, and the PRIMASK/CMSIS-DWT
+mechanisms survive as the one KDP lock owner and the DWT millisecond clock.
+No `FreeRTOS.h`, `task.h`, `xTask*`, `vTask*`,
+`pvPortMalloc` or `vPortFree` symbol is linked today. `HOST-ONLY` remains a
+hardware-test boundary, never a substitute for a linked image.
 
-The build enforces this on the linked ELF, not on source text:
-`make build-ble-miniBLE` configures/builds `build/gcc-release-ble-miniBLE`,
-requires `g_mini_ble_health`, `ble_mini_host_poll()` and `mini_ble_idle()` in
-`arm-none-eabi-nm` output, rejects the forbidden symbols above, and requires a
-non-empty `.bin`. `xTaskGetTickCount()` call sites in the shared app layer are
-compiled to a CMSIS/DWT millisecond tick for this image; no FreeRTOS symbol is
-defined to satisfy them.
+The historical build enforced this on the linked ELF: `make build-ble-miniBLE`
+required `g_mini_ble_health`, `ble_mini_host_poll()` and `mini_ble_idle()` in
+`arm-none-eabi-nm` output and rejected the forbidden symbols above. That make
+target now aliases the single gcc-debug build, so no separate BLE ELF is
+produced; symbol presence in the one image is checked by `make symbols`
+against `config/image-symbols.json`.
 
 `ports/miniBLE/libmetal_baremetal/` carries repo-owned shadow libmetal headers
 and `libmetal_baremetal.c` (cooperative single-owner mutex, CMSIS PRIMASK IRQ
@@ -81,19 +83,21 @@ make ble-controller-check
 
 ## 6. Gates and hardware-only checks
 
-Software gate (no probe):
+Software gate (no probe), as recorded historically; the BLE-specific build
+targets are now aliases of the one image, so `make ci` and `make symbols` are
+the current gate:
 
 ```sh
 cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
 make check-generated
 make test-c                 # test_miniBLE must pass
-make build-ble-miniBLE      # link + symbol assertions
-make size-ble
+make build-ble-miniBLE      # alias of the one gcc-debug image
+make size-ble               # alias using the same image
 make ci
 ```
 
-`node dev-env/kin-gate.mjs template` runs the container rows, including
-`make build-ble-miniBLE && make size-ble`; hardware rows stay `HOST-ONLY`.
+`node dev-env/kin-gate.mjs template` runs the container rows; hardware rows
+stay `HOST-ONLY` and remain the owner's.
 
 Hardware completion needs a connected J-Link and a host BLE central, and is
 never claimed by a container result:

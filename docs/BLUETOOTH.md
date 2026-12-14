@@ -1,10 +1,11 @@
 # Bluetooth LE
 
-This template contains a complete bare-metal BLE peripheral path for the
-Apollo510D Lite. miniBLE is the shipping host; `make build-ble`, `flash-ble`,
-`ble-hil-test` and `size-ble` all use that bare-metal image. **Cordio is
-reference-only, OFF**: only its WSF timer/OS port sources survive, as host
-tests; the compatibility shims are gone and are not replaced.
+This template ships one scheduled image for the Apollo510D Lite. miniBLE is its
+BLE host and is linked unconditionally alongside the UI, CDC, storage and audio
+path; `make build-ble` and `make build-ble-miniBLE` are aliases onto that same
+image, and there is no second BLE ELF. **Cordio is reference-only**: only its
+WSF timer/OS port sources survive, as host tests; the compatibility shims are
+gone and are not replaced.
 
 The SR1120 LE-UWB radio is a separate driver/protocol slice, not this BLE
 controller path. Its fake-SPI host test covers framing only — see
@@ -20,27 +21,24 @@ application GATT service
   -> CM4 BLE controller firmware and integrated 2.4 GHz radio
 ```
 
-**Host direction (2026-08-10):** miniBLE replaces Cordio as the firmware's BLE
-runtime host. The migration plan is [BLE_MIGRATION.md](BLE_MIGRATION.md); the
-Cordio path described below is retained as a design reference, not as firmware.
+**Host direction (final):** miniBLE is the shipping host in the one scheduled
+image; the historical migration plan is [BLE_MIGRATION.md](BLE_MIGRATION.md),
+superseded by integration 1 of [RTIC_PILOT_ADR.md](RTIC_PILOT_ADR.md). The
+Cordio design below is a reference, not firmware, and no transport swap is
+pending.
 
 The legacy `AP510_BLE_HOST=cordio` design was meant to run Cordio through a
-`ble_task`. **That task is not in the shipped image, and its file is gone.**
-`ble_task` was defined in `src/app_runtime.c` — the pre-port runtime that no
-target compiled — which was deleted 2026-11-17; the tasks the image actually
-creates are `ui` (`src/creative_runtime.c:62`), `native`, `library` and `usb`
-(`src/system_tasks.c:140-148`), and none of them calls a BLE poll. So the
-paragraph below is the design this repository carries, not a description of the
-running firmware; wiring it is `template.transport-swap` in the workspace brief.
-Where it says `ble_task` calls `ap510_ble_poll()`, read "the BLE task that does
-not exist yet calls" — it drains radio mailbox/RPMsg work and the cooperative
-Cordio WSF dispatcher, then `ap510_ble_idle()`, an interrupt-safe pending-work
-check before `WFI`; the FreeRTOS 1 ms tick drives WSF timers. P0 of the
-migration landed: with `AP510_BLE_HOST=miniBLE` the same task runs
-`mini_ble_poll()` + `ble_mini_host_poll()` + `mini_ble_idle()` on the miniBLE
-host (`src/app_runtime.c:569-577`, a line range in the DELETED pre-port
-runtime — kept as the design reference) and the image passes `make hil-test`
-(see [BLE_MIGRATION.md](BLE_MIGRATION.md) P0 outcome).
+`ble_task` defined in src/app_runtime.c — the pre-port runtime, deleted
+2026-11-17. The current image creates no C tasks: the four RTIC hardware tasks
+(native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95)
+replace them, and the library task polls miniBLE once per 250 ms. So the
+paragraph below records the old design, not running firmware. Where it says
+`ble_task` calls `ap510_ble_poll()`, read "the former task drained radio
+mailbox/RPMsg work and the cooperative Cordio WSF dispatcher, then called
+`ap510_ble_idle()`"; the FreeRTOS tick mentioned there belonged to the deleted
+runtime. The shipping path runs `mini_ble_poll()` + `ble_mini_host_poll()` from
+the STimer compare0 hardware task, with `mini_ble_idle()` retained as the old
+reference; see [RTIC_PILOT_ADR.md](RTIC_PILOT_ADR.md) integration 1.
 
 ## Transport source
 

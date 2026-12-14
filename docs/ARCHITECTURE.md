@@ -10,31 +10,35 @@ The product is eight systems, each with one owner agent in `.pi/agents/` and
 | 1 | **Arachnid** | host debug + HIL verification kit | `tools/arachnid.py`, `ble_*`, `rtt_*`, `hil_test` | `tools/hil_markers.py` + `src/hil_markers.h` | verification-hil |
 | 2 | **WASM** | GLUE between leafOS and the system services (WAMR fast interpreter). It was the UI front-end until 2026-11-17; the UI is leafOS's now | `src/wasm_engine.c`, and leafOS's own sketch verbs (the old `platform/wasm/player_api.h` is superseded) | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
 | 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v4/golden/` | kdp-device-media |
-| 4 | **FreeRTOS** | scheduler + the system services (audio, storage, catalog, radio, USB) | task topology in `src/creative_runtime.c` (three tasks: `native` 6, `ui` 3, `library` 1); the pre-port duplicate `src/app_runtime.c` was deleted 2026-11-17 — it was compiled by nothing and defined 0 `T` symbols in the image | `vendor/freertos` v10.5.1 | app-runtime |
+| 4 | **RTIC hardware tasks** | scheduler + the system services (audio, storage, catalog, radio, USB) | `rust/rtic-pilot/src/tasks.rs` (four run-to-completion tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95), `src/system_tasks.c`, `src/creative_runtime.c`, `src/usb_msc.c`; the pre-port FreeRTOS task topology and src/app_runtime.c are gone | `config/image-symbols.json` + the final state in `docs/RTIC_PILOT_ADR.md` | app-runtime |
 
-The staged scheduler replacement is recorded in `docs/RTIC_PILOT_ADR.md` (the ADR owns the pilot decisions; nothing here restates them).
-| 5 | **MiniBLE** | BLE HCI host (the shipping one) | `ports/miniBLE/` | `docs/BLE_MIGRATION.md` parity table | ble-migration |
+The scheduler replacement is COMPLETE: `docs/RTIC_PILOT_ADR.md` is the decision
+record and the authority for the final one-image state.
+| 5 | **MiniBLE** | BLE HCI host (shipping in the one image) | `ports/miniBLE/` | `docs/RTIC_PILOT_ADR.md` integration 1 final state; `docs/BLE_MIGRATION.md` is historical | ble-migration |
 | 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `desktop/kin_mirror.c` | `src/kdp_protocol_table.inc`, generated from the pin by `tools/check_generated.py` | kdp-clients |
 | 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
 | 8 | **CMSIS-DSP** | audio DSP on M55/Helium | `src/audio_dsp.c`, `aic3204_dsp.c` | `modules/ns-cmsis-dsp` (vendored) | audio-service |
 
 Seams still open: CMSIS-NN kernel vendoring (planned under the ASR spec's C4
 constraint) and the keep-vs-move decision for the classic (BR/EDR) exploration
-components under `ports/miniBLE/` (roadmap non-goal). Everything else is
-single-sourced per `docs/AUDIT_ARCH-2026-08-16.md`.
+components under `ports/miniBLE/` (roadmap non-goal). Everything else was
+single-sourced by the 2026-08-16 architecture audit.
 
 ## Design goals
 
 This template favors a short edit/build/hot-reload loop, reproducible inputs,
-visible memory use, and explicit hardware assumptions. FreeRTOS supplies the
-kernel and the system services; **leafOS supplies the user OS**. Decided
-2026-11-17 (the site's `docs/ECOSYSTEM.md` F5 records why, and what was measured).
-For the RTIC pilot's scheduler decision, see `docs/RTIC_PILOT_ADR.md`.
+visible memory use, and explicit hardware assumptions. Four RTIC hardware tasks
+supply the kernel and the system services; **leafOS supplies the user OS**. The
+leafOS decision was made 2026-11-17 (the site's `KIN-AGENTS/docs/ECOSYSTEM.md` F5 records
+why, and what was measured); the completed scheduler replacement is recorded in
+`docs/RTIC_PILOT_ADR.md`.
 
 ## Software layers
 
 Three tiers, and the rule that keeps them apart: **leafOS owns the pixels,
-FreeRTOS owns the machine, the WASM module only translates between them.**
+the RTIC hardware tasks own the machine, the WASM module only translates
+between them.** One image includes miniBLE/CDC, the bond store, one
+`kdp_lock_*` owner, the AIC3204/I2S vtables and littlefs playback.
 
 ```text
 leafOS (`third_party/leafos`, pinned by third_party/PINS.json)   ← THE USER OS
@@ -45,14 +49,19 @@ leafOS (`third_party/leafos`, pinned by third_party/PINS.json)   ← THE USER OS
 WASM glue module (WAMR fast interpreter, transactional swap)     ← THE GLUE
   └─ reads leafOS state (lk_media, lk_volume, lk_screen, lk_playing …) and
      calls the services; draws through leafOS's sketch verbs. It is not the UI
-Application runtime (`src/`)                                     ← THE SYSTEM OS
-  ├─ FreeRTOS tasks: `native` (6), `ui` (3 — the leafOS tick), `library` (1)
+Application runtime (`src/` + `rust/rtic-pilot/`)                ← THE SYSTEM OS
+  ├─ four RTIC hardware tasks (no scheduler, no software tasks):
+  │    native mailbox hand-off (IRQ 92), UI tick (SysTick, 30 Hz),
+  │    library/housekeeping (STimer compare0, 4 Hz), USB completions (IRQ 95)
   ├─ NemaGFX 240x240 RGB565 renderer (the panel path; KDP mirrors the frame)
   ├─ audio and library service boundaries
   ├─ storage: eMMC via `nsx-emmc` → littlefs → pica catalog (docs/BOOT.md)
+  │    and `/audio.index` → `kin_asset_lookup` → bounded dr_mp3 decode
   ├─ NSX runtime API (`nsx_core_*`, delay, logging selection)
-  ├─ miniBLE BLE host (GATT, SMP, KDP mirror) on a FreeRTOS task
-  ├─ USB composite (MSC + CDC) via TinyUSB
+  ├─ miniBLE BLE host (GATT, SMP, KDP mirror, bond store) in this same image
+  ├─ one `kdp_lock_*` owner (PRIMASK in `src/kdp_lock.c`)
+  ├─ USB composite (MSC + CDC) via TinyUSB, linked unconditionally
+  ├─ AIC3204 I²C + I2S0 DMA vtables (`src/audio_board_bindings.c`)
   ├─ CMSIS-NN / heliaCORE operator library
   └─ heliaAOT model module (audio_cmd_aot: static C compiled from a .tflite,
        links the same ns-cmsis-nn kernels, no interpreter)
@@ -63,9 +72,9 @@ Application runtime (`src/`)                                     ← THE SYSTEM 
        └─ Apollo510L peripheral registers
 ```
 
-The current executable additionally links the BLE host stack (`ap510_ble_stack`;
-Cordio today, miniBLE is the target runtime host — see BLE_MIGRATION.md),
-WAMR, the Apollo510 NemaGFX port, TinyUSB, and CMSIS-NN. Static archives are
+The one executable links the shipping miniBLE host stack, WAMR, the Apollo510
+NemaGFX port, TinyUSB and CMSIS-NN. There is no Cordio image and no second BLE
+ELF; `docs/BLE_MIGRATION.md` is the historical record. Static archives are
 demand-linked.
 
 ## What leafOS being the user OS conserves, and what it retires
@@ -107,12 +116,12 @@ proprietary SDK, so this number is evidence from a machine that has one.
 | **Gone with KINCAT (052aaa5)** | `track_list.c` (77) | the catalog→rows adapter addressed the KINCAT catalog format, which the dialect retirement deleted. It is not "judged at the port" any more: there is no row store for it to read |
 | **Kept untouched** | audio, storage, catalog, mixtape, BLE, USB, KDP transport, panic, debug (13,424) | they are services. leafOS has no opinion about a codec |
 
-ONE TRAP, named because it is the expensive kind: **the FreeRTOS task topology
-lives inside the file that is being retired.** `src/creative_runtime.c` creates
-all three tasks — `native` (priority 6), `ui` (3), `library` (1) — so deleting it
-because "leafOS draws the UI" takes the audio and library services with it. The
-`ui` task's body becomes the leafOS tick; `native` and `library` move to a system
-file in the SAME change, never after it.
+HISTORICAL (2026-11-17, before the pilot): the FreeRTOS task topology lived
+inside the file being retired. `src/creative_runtime.c` used to create the
+`native` (priority 6), `ui` (3) and `library` (1) tasks, so deleting it because
+"leafOS draws the UI" would have taken the audio and library services with it.
+That trap was disarmed by moving the service bodies and then by the RTIC
+hardware-task cutover; no task is created in the current image.
 
 ## Startup sequence
 
@@ -125,8 +134,11 @@ file in the SAME change, never after it.
    module, the littlefs image on it is mounted, and the pica catalog at
    `/catalog.pica` is mounted if it is there. Every failure here is a named
    status and none of them stops the boot ([BOOT](BOOT.md) §4).
-7. NemaGFX, WAMR, the built-in validation sketch, and native services initialize.
-8. FreeRTOS starts native, UI, and library tasks.
+7. miniBLE initializes, then eMMC/littlefs mounts storage and `/audio.index`;
+   NemaGFX, WAMR, the validation sketch and the codec/I2S vtables initialize.
+8. The RTIC runtime starts four hardware tasks: native mailbox hand-off (IRQ
+   92), UI tick (SysTick, 30 Hz), library/USB housekeeping (STimer compare0,
+   4 Hz) and USB completions (SOFTWARE3, IRQ 95).
 
 Initialization failure routes an error banner to the console, emits the failure,
 and enters the fail loop (`nsx_core_fail_loop()` on the live path) instead of
@@ -146,17 +158,20 @@ continuing with partially initialized state.
   with an inert stub, so the override is what reaches the formatter at all. Its
   name and its header comment are stale; the shim moves into `debug.c` when the
   file is retired (see [CONSOLIDATION-2026-11-09](CONSOLIDATION-2026-11-09.md)).
-- **Runtime: `leafos` is the core.** `creative_runtime` (live here) is
-  superseded in principle and stays in the tree until a leafOS port boots on the
-  device; `app_runtime` (the KIN-v2 line's) was deleted 2026-11-17, so the tree
-  can no longer boot two runtimes. `src/main.c` starts exactly one thing —
-  `creative_runtime_start()` after `storage_boot()`/`assets_boot()`.
+- **Runtime: one scheduled image.** leafOS owns the pixels; the RTIC hardware
+  tasks own the machine. `creative_runtime` is now the live C bridge for the
+  RTIC tasks (not a second scheduler); `app_runtime` was deleted 2026-11-17.
+  `src/main.c` starts exactly one runtime — `creative_runtime_start()` after
+  `ble_mini_host_init()`, `storage_boot()` and `assets_boot()`.
 
 ## Application sources
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.c` | Runtime initialization, diagnostic output, and main loop |
+| `src/main.c` | Runtime initialization, diagnostic output, miniBLE/storage boot, and main loop |
+| `rust/rtic-pilot/src/tasks.rs` | The four RTIC hardware tasks (native IRQ 92, SysTick, STimer compare0, USB IRQ 95) |
+| `src/system_tasks.c` | Service init, STimer accessor, decode accessor, RTIC bridge start |
+| `src/audio_board_bindings.c` | The single AIC3204 I²C and I2S0 DMA vtable owner |
 | `src/audio_cmd_aot_smoke.c` | heliaAOT audio_cmd golden-data boot check |
 | `src/wasm_engine.c` | Fixed-arena WAMR integration and rollback-safe hot reload |
 | `src/display_service.c` | NemaGFX/software rendering and mirror seam |
@@ -176,9 +191,9 @@ continuing with partially initialized state.
 | `src/stdio_itm.c` | `printf()` override into Ambiq's formatter -> the registered console callback (records no transport itself; stale name, kept) |
 | `src/debug.c` | Consolidated debug output: `printf()` → SEGGER RTT channel 0 |
 | `src/segger_rtt.c` | Minimal SEGGER RTT control-block + buffer implementation |
-| `src/creative_runtime.c` | The live application runtime (superseded by leafOS in principle; kept until a port boots) |
-| `src/ble_peripheral.c` | The Cordio BLE host wiring (SUPERSEDED by `src/ble_mini_host.c`; kept) |
-| `src/ble_mini_host.c` | miniBLE host: the decided TRANSPORT slot (GATT, SMP, KDP mirror) |
+| `src/creative_runtime.c` | SysTick wrapper and the C/RTIC bridge (principal UI frame and library periods) |
+| `src/ble_peripheral.c` | HISTORICAL Cordio BLE wiring; kept as reference, not compiled |
+| `src/ble_mini_host.c` | The shipping miniBLE host (GATT, SMP, KDP mirror, bond store) |
 
 The separation keeps deterministic logic host-testable without mocking the
 microcontroller. The storage pair is the worked example: `src/storage_emmc.c`
@@ -245,13 +260,14 @@ peripheral state, clock, interrupt, or power domain.
 ## Optional functionality
 
 The vendored Ambiq SDK covers GPIO, interrupt dispatch, I²C, SPI, UART,
-timers, power, performance measurement, USB, and PDM audio. FreeRTOS is part
-of the default build; USB (MSC + CDC), BLE, NemaGFX, and WAMR are all
-enabled feature toggles. The audio/USB backend implementations remain staged
-work in places (see [ROADMAP](ROADMAP.md)).
+timers, power, performance measurement, USB, and PDM audio. The one image
+unconditionally links the TinyUSB device stack, miniBLE, NemaGFX, WAMR, the
+AIC3204/I2S vtables and littlefs playback. `AP510_ENABLE_USB_MSC` only decides
+whether the LUN is exposed and `AP510_UI_SOURCE` only selects which UI source
+draws; neither produces a second ELF. PDM capture and USB Audio remain staged
+work (see [ROADMAP](ROADMAP.md)).
 
-PSRAM exists but has no validated AP510DL driver choice. The BLE host stack
-(Cordio today) is wired and active (HCI over RPMsg to the installed CM4
-controller); the standalone `ports/miniBLE` host stack is the target runtime
-host — host-tested, migration in progress (see BLE_MIGRATION.md), not yet part
-of the firmware image.
+PSRAM exists but has no validated AP510DL driver choice. The shipping BLE host
+is miniBLE (HCI over RPMsg to the installed CM4 controller), compiled into the
+same image as the rest of the runtime; `docs/BLE_MIGRATION.md` is historical,
+superseded by the final state in `docs/RTIC_PILOT_ADR.md`.
