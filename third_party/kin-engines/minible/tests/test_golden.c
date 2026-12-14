@@ -191,22 +191,40 @@ static int check_hci(const char *path) {
         char *cursor = line;
         char *name = field(&cursor);
         char *bytes_s = field(&cursor);
-        CHECK(name != NULL && bytes_s != NULL);
-        /* Skip code, plen, subevent, kind, handle and status columns: this
-         * row only re-derives the payload bytes. */
-        for (int32_t column = 0; column < 6; ++column) {
-            CHECK(field(&cursor) != NULL);
-        }
+        char *code_s = field(&cursor);
+        char *plen_s = field(&cursor);
+        char *subevent_s = field(&cursor);
+        char *kind_s = field(&cursor);
+        char *handle_s = field(&cursor);
+        char *status_s = field(&cursor);
         char *payload_s = field(&cursor);
-        CHECK(payload_s != NULL);
+        char *truncated_s = field(&cursor);
+        char *event_s = field(&cursor);
+        CHECK(name != NULL && bytes_s != NULL && code_s != NULL && plen_s != NULL &&
+              subevent_s != NULL && kind_s != NULL && handle_s != NULL &&
+              status_s != NULL && payload_s != NULL && truncated_s != NULL &&
+              event_s != NULL);
+        truncated_s[strcspn(truncated_s, "\r\n")] = '\0';
+        event_s[strcspn(event_s, "\r\n")] = '\0';
         uint8_t raw[64], expected[64];
         const int32_t raw_len = hex_bytes(bytes_s, raw, sizeof(raw));
         CHECK(raw_len >= 2);
         mb_hci_frame_t frame;
         CHECK(mb_hci_normalize(&engine, raw, raw_len, &frame) == MB_OK);
+        CHECK(frame.code == atoi(code_s));
+        CHECK(frame.plen == atoi(plen_s));
+        CHECK(frame.subevent == atoi(subevent_s));
+        CHECK(strcmp(mb_hci_kind_name(frame.kind), kind_s) == 0);
+        CHECK(frame.handle == atoi(handle_s));
+        CHECK(frame.status == atoi(status_s));
+        CHECK(frame.truncated == atoi(truncated_s));
         CHECK(frame.payload_len == hex_bytes(payload_s, expected, sizeof(expected)));
         CHECK(frame.payload_len == 0 ||
               memcmp(frame.payload, expected, (size_t)frame.payload_len) == 0);
+        mb_event_t evt;
+        CHECK(mb_hci_to_event(&frame, &evt) == MB_OK);
+        CHECK(evt.type == value_of(event_s));
+        CHECK(strcmp(name_of(evt.type, "MB_EVT_"), event_s) == 0);
         ++rows;
     }
     fclose(file);

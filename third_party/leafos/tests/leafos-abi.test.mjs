@@ -40,6 +40,12 @@ const committedWasm = join(root, 'dist', 'leafos-core.wasm');
 // "found zero because the regex broke").
 const MIN_PLAUSIBLE_SYMBOLS = 20;
 
+/* A host-callable additive C door is NOT a guest door: naming it in
+ * tools/sketch-api.json would bump the handshake for no guest import. This is
+ * the one named exception to the pending-export rule below, and the second
+ * test asserts its declaration, definition, link entry and unchanged ABI. */
+const HOST_ONLY_ADDITIVE_EXPORTS = ['lk_wasm_alb_ms_to_s'];
+
 // Every symbol declared `LK_WASM_EXPORT` in leafos_wasm.h, sorted.
 // Multiline declarations (the token setters wrap their parameter lists)
 // are matched: the return-type span crosses newlines.
@@ -90,14 +96,44 @@ test('wasm ABI surface: every LK_WASM_EXPORT is linked, published or pending (de
 	 * refused export (the last kind is linked but never offered to a guest). */
 	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
 	const offered = new Set([...api.imports, ...api.hostImports].map((e) => e.export));
-	const unknown = pending.filter((s) => !offered.has(s) && !api.refusedDoors.includes(s));
+	const unknown = pending.filter(
+		(s) => !offered.has(s) && !api.refusedDoors.includes(s) && !HOST_ONLY_ADDITIVE_EXPORTS.includes(s)
+	);
 	assert.deepEqual(unknown, [],
-		`pending export(s) not named by tools/sketch-api.json: ${unknown.join(', ')}`);
+		`pending export(s) not named by tools/sketch-api.json or the named host-only exception: ${unknown.join(', ')}`);
 	/* The reverse is NOT asserted: retired doors and `memory` stay on the
 	 * published module for ABI stability after their declarations are removed. */
 	assert.ok(exported.size > MIN_PLAUSIBLE_SYMBOLS,
 		`committed module parse found only ${exported.size} exports — the parser is broken`);
 	console.log(`ABI_SURFACE declared=${declared.length} published=${exported.size} pending=${pending.length} (${pending.join(',') || 'none'})`);
+});
+
+test('Albatross ms→s door: header, definition and CMake agree without a door-table bump', () => {
+	const header = readFileSync(headerPath, 'utf8');
+	const cmake = readFileSync(cmakePath, 'utf8');
+	const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
+	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+	const door = 'lk_wasm_alb_ms_to_s';
+
+	assert.ok(headerExports(header).includes(door), `${door} is not an LK_WASM_EXPORT in ${headerPath}`);
+	assert.match(header, /LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s\(int32_t ms\);/,
+		`${door} has no int32_t declaration`);
+	assert.match(bridge,
+		/LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s\(int32_t ms\) \{\s*return lk_alb_ms_to_s\(ms\);\s*\}/,
+		`${door} is not a direct forward to src/playback.c`);
+	assert.ok(linkedExports(cmake).has(door), `${door} is absent from LEAFOS_WASM_EXPORTS`);
+	assert.equal(moduleExports(committedWasm).includes(door), true,
+		'the released artefact must carry the host-only ms-to-s door this tree declares');
+
+	for (const [kind, list] of [['imports', api.imports], ['hostImports', api.hostImports],
+		['refusedDoors', api.refusedDoors]]) {
+		assert.equal(list.includes(door), false,
+			`${door} must not become a ${kind}: it is a host-callable core export`);
+	}
+	assert.equal(api.abi, 524371, 'the door table and its handshake are unchanged');
+	assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'), /export const ABI: i32 = 524371;/);
+	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
+		/#define LK_WASM_ABI 524371/);
 });
 
 test('lane-read host helper: declared once, defined once, never a core export', () => {

@@ -71,6 +71,7 @@ mu_status_t mu_range_observe(mu_engine_t *ctx, const mu_action_t *action,
         return status;
     }
     range->last_obs_ms = ctx->now_ms;
+    range->have_obs = 1u;
     if (range->converged) {
         /* One RANGING_DONE per session: later ticks cannot re-open a result. */
         ctx->last_status = (uint8_t)MU_STATUS_OK;

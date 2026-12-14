@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -74,6 +75,40 @@ def load_art_publish():
 def run(tool, *argv):
     return subprocess.run([sys.executable, tool] + list(argv),
                           capture_output=True, text=True)
+
+
+# The generator CLI runs below each re-derive all ten covers from the same
+# committed master. They are independent (separate output directories, and
+# the JSONL calls write nothing), so setUpModule submits them together and
+# the assertions collect their own results. `cli` checks the argv at the
+# assertion site against the submitted one: no call is dropped or swapped.
+_CLI_JOBS = {}
+_CLI_POOL = ThreadPoolExecutor(max_workers=8)
+_WORK = None
+_REFUSAL_DB = None
+
+
+def prewarm_cli(key, argv):
+    _CLI_JOBS[key] = (list(argv),
+                      _CLI_POOL.submit(subprocess.run, argv,
+                                       capture_output=True, text=True))
+
+
+def cli(key, argv):
+    want, future = _CLI_JOBS[key]
+    if list(argv) != want:
+        raise AssertionError("prewarmed CLI argv drift for %s" % key)
+    return future.result()
+
+
+def job_dir(key):
+    path = os.path.join(_WORK, key)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def job_out(key, name="assets.json"):
+    return os.path.join(job_dir(key), name)
 
 
 def u16(b, o):
@@ -177,19 +212,54 @@ _SHARED_DB = None
 
 
 def setUpModule():
-    global _SHARED_TMP, _SHARED_DB
+    global _SHARED_TMP, _SHARED_DB, _WORK, _REFUSAL_DB
     _SHARED_TMP = tempfile.mkdtemp(prefix="pica-art-shared-")
     _SHARED_DB = seeded_db(os.path.join(_SHARED_TMP, "master.sqlite"))
     os.chmod(_SHARED_DB, 0o444)
+    _WORK = tempfile.mkdtemp(prefix="pica-art-cli-")
+
+    for key in ("manifest1", "manifest2", "artefacts"):
+        job_out(key)
+        prewarm_cli(key, [sys.executable, AUDIO_FETCH, "manifest",
+                          "--db", _SHARED_DB, "--out", job_out(key),
+                          "--art-dir", os.path.join(job_dir(key), "art")])
+    for key in ("jsonl1", "jsonl2"):
+        prewarm_cli(key, [sys.executable, ART_PUBLISH, "--jsonl",
+                          CATALOG_JSONL, "--no-write", "--json"])
+
+    # The refusal pair needs a DB with cover 3 gone. Seed it here, where the
+    # other CLI jobs are submitted, so both runs can overlap too.
+    _REFUSAL_DB = os.path.join(job_dir("refuse"), "master.sqlite")
+    shutil.copyfile(_SHARED_DB, _REFUSAL_DB)
+    conn = sqlite3.connect(_REFUSAL_DB)
+    try:
+        conn.execute("DELETE FROM release_cover WHERE release_id = 3")
+        conn.commit()
+    finally:
+        conn.close()
+    prewarm_cli("refuse",
+                [sys.executable, AUDIO_FETCH, "manifest", "--db",
+                 _REFUSAL_DB, "--out", job_out("refuse"),
+                 "--art-dir", os.path.join(job_dir("refuse"), "art")])
+    prewarm_cli("allow",
+                [sys.executable, AUDIO_FETCH, "manifest", "--db",
+                 _REFUSAL_DB, "--out", job_out("allow"),
+                 "--art-dir", os.path.join(job_dir("allow"), "art"),
+                 "--allow-missing-art", "3"])
 
 
 def tearDownModule():
-    global _SHARED_TMP, _SHARED_DB
+    global _SHARED_TMP, _SHARED_DB, _WORK, _REFUSAL_DB
+    _CLI_POOL.shutdown(wait=True)
     if _SHARED_TMP is not None:
         os.chmod(_SHARED_DB, 0o644)
         shutil.rmtree(_SHARED_TMP)
         _SHARED_TMP = None
         _SHARED_DB = None
+    if _WORK is not None:
+        shutil.rmtree(_WORK)
+        _WORK = None
+    _REFUSAL_DB = None
 
 
 @contextlib.contextmanager
@@ -316,51 +386,52 @@ class GeneratedManifestTest(unittest.TestCase):
     """The manifest is DERIVED: regenerating it changes nothing."""
 
     def test_committed_manifest_reproduces_from_the_committed_master(self):
-        with tempfile.TemporaryDirectory(prefix="pica-art-") as tmp:
-            out = os.path.join(tmp, "assets.json")
-            art_dir = os.path.join(tmp, "art")
-            r = run(AUDIO_FETCH, "manifest", "--db", _SHARED_DB,
-                    "--out", out, "--art-dir", art_dir)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            with open(out, "rb") as fh:
-                got = fh.read()
-            with open(MANIFEST, "rb") as fh:
-                want = fh.read()
-            self.assertEqual(got, want,
-                             "the committed manifest is not reproduced by the"
-                             " generator (audio AND art sections)")
-            # And a second run is the same bytes: the digests come from the
-            # pipeline, not from a clock, an RNG or a row order.
-            r = run(AUDIO_FETCH, "manifest", "--db", _SHARED_DB,
-                    "--out", out, "--art-dir", art_dir)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            with open(out, "rb") as fh:
-                self.assertEqual(fh.read(), want)
+        def argv(key):
+            return [sys.executable, AUDIO_FETCH, "manifest",
+                    "--db", _SHARED_DB, "--out", job_out(key),
+                    "--art-dir", os.path.join(job_dir(key), "art")]
+
+        r = cli("manifest1", argv("manifest1"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(job_out("manifest1"), "rb") as fh:
+            got = fh.read()
+        with open(MANIFEST, "rb") as fh:
+            want = fh.read()
+        self.assertEqual(got, want,
+                         "the committed manifest is not reproduced by the"
+                         " generator (audio AND art sections)")
+        # And a second run is the same bytes: the digests come from the
+        # pipeline, not from a clock, an RNG or a row order.
+        r = cli("manifest2", argv("manifest2"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(job_out("manifest2"), "rb") as fh:
+            self.assertEqual(fh.read(), want)
 
     def test_regenerated_artefacts_match_the_committed_ones(self):
-        with tempfile.TemporaryDirectory(prefix="pica-art-") as tmp:
-            art_dir = os.path.join(tmp, "art")
-            r = run(AUDIO_FETCH, "manifest", "--db", _SHARED_DB,
-                    "--out", os.path.join(tmp, "assets.json"),
-                    "--art-dir", art_dir)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertEqual(sorted(os.listdir(art_dir)),
-                             sorted(os.listdir(ART_DIR)))
-            for name in sorted(os.listdir(ART_DIR)):
-                with open(os.path.join(ART_DIR, name), "rb") as fh:
-                    want = fh.read()
-                with open(os.path.join(art_dir, name), "rb") as fh:
-                    self.assertEqual(fh.read(), want, name)
+        r = cli("artefacts",
+                [sys.executable, AUDIO_FETCH, "manifest", "--db",
+                 _SHARED_DB, "--out", job_out("artefacts"),
+                 "--art-dir", os.path.join(job_dir("artefacts"), "art")])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        art_dir = os.path.join(job_dir("artefacts"), "art")
+        self.assertEqual(sorted(os.listdir(art_dir)),
+                         sorted(os.listdir(ART_DIR)))
+        for name in sorted(os.listdir(ART_DIR)):
+            with open(os.path.join(ART_DIR, name), "rb") as fh:
+                want = fh.read()
+            with open(os.path.join(art_dir, name), "rb") as fh:
+                self.assertEqual(fh.read(), want, name)
 
     def test_section_is_json_from_the_review_surface_alone(self):
         # No DB, no network: the committed JSONL is enough, which is what makes
         # the section reproducible in a clean clone.
-        out = []
-        for _ in range(2):
-            r = run(ART_PUBLISH, "--jsonl", CATALOG_JSONL, "--no-write",
-                    "--json")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            out.append(r.stdout)
+        argv = [sys.executable, ART_PUBLISH, "--jsonl", CATALOG_JSONL,
+                "--no-write", "--json"]
+        first = cli("jsonl1", argv)
+        second = cli("jsonl2", argv)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        out = [first.stdout, second.stdout]
         self.assertEqual(out[0], out[1])
         self.assertEqual(json.loads(out[0]), committed_manifest()["art"])
 
@@ -498,32 +569,29 @@ class RefusalTest(unittest.TestCase):
 
     def test_the_manifest_cli_refuses_and_writes_nothing(self):
         # End to end: a release whose cover row is gone cannot produce a
-        # manifest — the generator names it and exits non-zero.
-        with scratch_db() as (tmp, db):
-            conn = sqlite3.connect(db)
-            try:
-                conn.execute("DELETE FROM release_cover WHERE release_id = 3")
-                conn.commit()
-            finally:
-                conn.close()
-            out = os.path.join(tmp, "assets.json")
-            r = run(AUDIO_FETCH, "manifest", "--db", db, "--out", out,
-                    "--art-dir", os.path.join(tmp, "art"))
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn(self.art.ART_MISSING, r.stderr)
-            self.assertIn("'Bitches Brew'", r.stderr)
-            self.assertIn("3", r.stderr)
-            self.assertFalse(os.path.exists(out),
-                             "a refused run must not leave a manifest behind")
-            # …unless the absence is declared, in which case it is skipped.
-            r = run(AUDIO_FETCH, "manifest", "--db", db, "--out", out,
-                    "--art-dir", os.path.join(tmp, "art"),
-                    "--allow-missing-art", "3")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            with open(out, "r", encoding="utf-8") as fh:
-                doc = json.load(fh)
-            self.assertEqual({e["release_id"] for e in doc["art"]},
-                             {1, 6, 9, 11, 13, 15, 16, 18, 19})
+        # manifest — the generator names it and exits non-zero. The DB with
+        # cover 3 gone is seeded in setUpModule with the other CLI jobs.
+        r = cli("refuse",
+                [sys.executable, AUDIO_FETCH, "manifest", "--db",
+                 _REFUSAL_DB, "--out", job_out("refuse"),
+                 "--art-dir", os.path.join(job_dir("refuse"), "art")])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(self.art.ART_MISSING, r.stderr)
+        self.assertIn("'Bitches Brew'", r.stderr)
+        self.assertIn("3", r.stderr)
+        self.assertFalse(os.path.exists(job_out("refuse")),
+                         "a refused run must not leave a manifest behind")
+        # …unless the absence is declared, in which case it is skipped.
+        r = cli("allow",
+                [sys.executable, AUDIO_FETCH, "manifest", "--db",
+                 _REFUSAL_DB, "--out", job_out("allow"),
+                 "--art-dir", os.path.join(job_dir("allow"), "art"),
+                 "--allow-missing-art", "3"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(job_out("allow"), "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual({e["release_id"] for e in doc["art"]},
+                         {1, 6, 9, 11, 13, 15, 16, 18, 19})
 
 
 if __name__ == "__main__":

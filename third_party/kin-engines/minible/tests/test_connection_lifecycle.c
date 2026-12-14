@@ -77,6 +77,62 @@ static int second_connection_after_disconnect(void) {
     return 0;
 }
 
+static int disconnect_full_action_queue_is_atomic(void) {
+    mb_engine_t engine;
+    mb_action_t actions[MB_LIMIT_ACTION_QUEUE_MAX];
+    CHECK(mb_init(&engine) == MB_OK);
+    const uint8_t peer[MB_LIMIT_ADDR_LEN] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+
+    mb_event_t adv = event(MB_EVT_ADV_STARTED, 0, NULL, 0, 0);
+    CHECK(mb_lifecycle_step(&engine, &adv, actions, 4) == 0);
+    mb_event_t connect = event(MB_EVT_CONNECT_IND, 0x0800, peer, 0, 0);
+    CHECK(mb_lifecycle_step(&engine, &connect, actions, 4) == 0);
+    int32_t state = 0;
+    int32_t slot = -1;
+    CHECK(mb_lifecycle_state(&engine, 0x0800, &state, &slot) == MB_OK);
+    CHECK(state == MB_STATE_CONNECTED && slot == 0);
+
+    mb_health_t before, after;
+    CHECK(mb_health_get(&engine, &before) == MB_OK);
+    mb_event_t disconnect = event(MB_EVT_DISCONNECT_IND, 0x0800, peer, 0, 0);
+    /* Capacity zero is the exact exhausted state: no room for the mandatory
+     * ADV_RESTART. The refusal must not clear the live connection. */
+    CHECK(mb_lifecycle_step(&engine, &disconnect, actions, 0) == MB_ERR_FULL);
+    CHECK(mb_lifecycle_state(&engine, 0x0800, &state, &slot) == MB_OK);
+    CHECK(state == MB_STATE_CONNECTED && slot == 0);
+    CHECK(engine.lifecycle.slot[0] == MB_SLOT_ACTIVE);
+    CHECK(engine.lifecycle.handle[0] == 0x0800);
+    CHECK(engine.lifecycle.connections == 1 && engine.lifecycle.adv_intent == 0);
+    CHECK(mb_health_get(&engine, &after) == MB_OK);
+    CHECK(after.disconnects == before.disconnects);
+    CHECK(after.recovery_actions == before.recovery_actions);
+    CHECK(after.adv_restarts == before.adv_restarts);
+
+    /* Free the action capacity and retry the same event: it must commit once,
+     * emit ADV_RESTART, and leave the slot reusable for the second link. */
+    CHECK(mb_lifecycle_step(&engine, &disconnect, actions,
+                            MB_LIMIT_ACTION_QUEUE_MAX) == 1);
+    CHECK(actions[0].type == MB_ACT_ADV_RESTART);
+    CHECK(mb_lifecycle_state(&engine, 0x0800, &state, &slot) == MB_OK);
+    CHECK(state == MB_STATE_IDLE && slot == -1);
+    mb_action_t intent;
+    CHECK(mb_lifecycle_take_intent(&engine, &intent) == 1);
+    CHECK(intent.type == MB_ACT_ADV_RESTART);
+    CHECK(mb_health_get(&engine, &after) == MB_OK);
+    CHECK(after.adv_restarts == before.adv_restarts + 1);
+    CHECK(mb_lifecycle_step(&engine, &adv, actions, 4) == 0);
+
+    mb_event_t second = event(MB_EVT_CONNECT_IND, 0x0801, peer, 0, 0);
+    CHECK(mb_lifecycle_step(&engine, &second, actions, 4) == 0);
+    CHECK(mb_lifecycle_state(&engine, 0x0801, &state, &slot) == MB_OK);
+    CHECK(state == MB_STATE_CONNECTED && slot == 0);
+    CHECK(mb_health_get(&engine, &after) == MB_OK);
+    CHECK(after.connect_accepts == 2 && after.connect_refusals == 0);
+    CHECK(after.disconnects == before.disconnects + 1);
+    CHECK(mb_shutdown(&engine) == MB_OK);
+    return 0;
+}
+
 static int stale_slot_reclaimed(void) {
     mb_engine_t engine;
     mb_action_t actions[MB_LIMIT_ACTION_QUEUE_MAX];
@@ -135,9 +191,10 @@ static int bond_restore_intent(void) {
 
 int main(void) {
     if (second_connection_after_disconnect() != 0 ||
+        disconnect_full_action_queue_is_atomic() != 0 ||
         stale_slot_reclaimed() != 0 || bond_restore_intent() != 0) {
         return 1;
     }
-    printf("connection-lifecycle: 3 cases OK (second_connection_after_disconnect)\n");
+    printf("connection-lifecycle: 4 cases OK (second_connection_after_disconnect)\n");
     return 0;
 }

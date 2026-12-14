@@ -45,6 +45,7 @@ import tempfile
 import unittest
 import hashlib
 import importlib.util
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -71,6 +72,18 @@ def run(tool, *argv):
         [sys.executable, tool] + list(argv),
         capture_output=True, text=True,
     )
+
+
+# The full-catalog pack below is independent of the DB/seeder CLI work in the
+# other tests, so submit it at import and let it overlap them. The assertion
+# site re-states its argv and checks it against the submitted one.
+_SEED_TMP = tempfile.TemporaryDirectory(prefix="pica-audio-cli-")
+_SEED_OUT = os.path.join(_SEED_TMP.name, "seed.pack")
+_SEED_ARGV = [sys.executable, PACKER, "pack", CATALOG_JSONL, "-o", _SEED_OUT]
+_SEED_JOB = (_SEED_ARGV,
+             ThreadPoolExecutor(max_workers=1).submit(
+                 subprocess.run, _SEED_ARGV,
+                 capture_output=True, text=True))
 
 
 def load_picauthor():
@@ -390,23 +403,25 @@ class PackerDefaultTest(unittest.TestCase):
     """The fallback survives for third-party masters, and never fires here."""
 
     def test_seed_packs_with_zero_records_on_the_default(self):
-        with tempfile.TemporaryDirectory() as td:
-            out = os.path.join(td, "seed.pack")
-            r = run(PACKER, "pack", CATALOG_JSONL, "-o", out)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            audio_lines = [ln for ln in r.stdout.splitlines()
-                           if ln.strip().startswith("audio")]
-            # One census line per distinct (codec, channels, rate) among the
-            # seeded rows, DERIVED from the master. It was two (one mono row,
-            # one stereo row) while the catalog was the 213-track seed; the
-            # ten shipped songs are one uniform encoder configuration, so one
-            # line is the truth and a second one would mean a row disagrees.
-            want_lines = catalog_descriptors()
-            self.assertGreaterEqual(len(want_lines), 1)
-            self.assertEqual(len(audio_lines), len(want_lines), r.stdout)
-            for line in audio_lines:
-                self.assertIn("(declared)", line)
-            self.assertNotIn("packer default", r.stdout)
+        submitted, job = _SEED_JOB
+        self.assertEqual(
+            [sys.executable, PACKER, "pack", CATALOG_JSONL, "-o", _SEED_OUT],
+            submitted)
+        r = job.result()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        audio_lines = [ln for ln in r.stdout.splitlines()
+                       if ln.strip().startswith("audio")]
+        # One census line per distinct (codec, channels, rate) among the
+        # seeded rows, DERIVED from the master. It was two (one mono row,
+        # one stereo row) while the catalog was the 213-track seed; the
+        # ten shipped songs are one uniform encoder configuration, so one
+        # line is the truth and a second one would mean a row disagrees.
+        want_lines = catalog_descriptors()
+        self.assertGreaterEqual(len(want_lines), 1)
+        self.assertEqual(len(audio_lines), len(want_lines), r.stdout)
+        for line in audio_lines:
+            self.assertIn("(declared)", line)
+        self.assertNotIn("packer default", r.stdout)
 
     def test_hand_written_master_still_gets_the_documented_default(self):
         """A master with no descriptor packs, and says so, at 44100/2."""

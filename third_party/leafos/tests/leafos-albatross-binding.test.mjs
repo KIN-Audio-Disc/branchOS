@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { missingTool, root } from './harness.mjs';
@@ -120,6 +120,54 @@ test('a loaded Albatross key and time reach leafOS through the one transport aut
   ]);
 
   const out = run(binary, []);
+  /* The additive i32 door is exercised against the SAME libleafos_core.a the
+   * harness just linked — no second copy of playback.c. The i32 parameter
+   * cannot express the core's 64-bit overflow input, so the refusal vector
+   * calls the forwarded function directly and the last vector proves the door
+   * agrees with it at the i32 edge. */
+  const probeC = join(scratch, 'alb_ms_to_s_probe.c');
+  writeFileSync(probeC, `#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include "leafos_wasm.h"
+#include "playback.h"
+
+static int expect(const char *name, int32_t got, int64_t want) {
+  if ((int64_t)got != want) {
+    fprintf(stderr, "CHECK FAILED %s: got %d, want %lld\\n", name, got, (long long)want);
+    return 1;
+  }
+  printf("CASE %s\\n", name);
+  return 0;
+}
+
+int main(void) {
+  int rc = 0;
+  rc |= expect("alb door 65000 -> 65", lk_wasm_alb_ms_to_s(65000), 65);
+  rc |= expect("alb door -1 -> -1", lk_wasm_alb_ms_to_s(-1), -1);
+  rc |= expect("alb core overflow -> -1",
+               lk_alb_ms_to_s((int64_t)INT_MAX * 1000 + 1000), -1);
+  rc |= expect("alb door at INT32_MAX forwards",
+               lk_wasm_alb_ms_to_s(INT32_MAX), lk_alb_ms_to_s(INT32_MAX));
+  return rc;
+}
+`);
+  const probeBinary = join(scratch, 'alb-ms-to-s-probe');
+  run(CC, [
+    '-std=gnu11', '-Wall', '-Wextra', '-Werror',
+    '-ffreestanding', '-fno-builtin',
+    '-DLEAFOS_HOST_RESOURCE_STORE=1',
+    ...include, '-x', 'c', probeC, '-x', 'none',
+    ...archives,
+    '-o', probeBinary
+  ]);
+  const probeOut = run(probeBinary, []);
+  const probeCases = probeOut.split('\n').filter((line) => line.startsWith('CASE alb '));
+  assert.equal(probeCases.length, 4,
+    `the ms→s vectors did not all run:\n${probeOut}`);
+  assert.ok(!probeOut.includes('CHECK FAILED'), 'no ms→s vector may have failed');
+
   const cases = out.split('\n').filter((line) => line.startsWith('CASE '));
   const oks = out.split('\n').filter((line) => line.startsWith('ok: '));
   assert.match(out, /^ALBATROSS_BINDING all gates green$/m,
@@ -129,4 +177,5 @@ test('a loaded Albatross key and time reach leafOS through the one transport aut
   assert.ok(!out.includes('CHECK FAILED'), 'no named CHECK may have failed');
   console.log(`ALBATROSS_BINDING ${cases.length} cases, ${oks.length} checks, ` +
     `transport=${TRANSPORT_C}`);
+  console.log(`ALB_MS_TO_S ${probeCases.length} vectors: ${probeCases.join('; ')}`);
 });

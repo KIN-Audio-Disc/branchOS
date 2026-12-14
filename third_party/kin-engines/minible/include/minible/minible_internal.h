@@ -31,14 +31,28 @@ static inline int32_t mb_append_u16(uint8_t *dst, int32_t cap, int32_t *index, i
     return mb_append(dst, cap, index, bytes, 2);
 }
 
+/* Preflight the next append. Mandatory steps must consult this BEFORE they
+ * mutate state, so a refusal leaves the state machine untouched and a retry
+ * cannot fail with MB_ERR_NOT_FOUND. */
+static inline int32_t mb_action_room(const mb_action_t *actions, int32_t capacity,
+                                     int32_t count) {
+    if (actions == NULL || count < 0 || count >= capacity) {
+        return MB_ERR_FULL;
+    }
+    return MB_OK;
+}
+
 static inline int32_t mb_action_push(mb_action_t *actions, int32_t capacity, int32_t count,
                                      int32_t type, int32_t handle, int32_t value,
                                      int32_t *health_actions) {
     if (type == MB_ACT_NONE) {
         return count;
     }
-    if (actions == NULL || count < 0 || count >= capacity) {
-        return MB_ERR_FULL;
+    {
+        const int32_t room = mb_action_room(actions, capacity, count);
+        if (room != MB_OK) {
+            return room;
+        }
     }
     actions[count].type = type;
     actions[count].handle = handle;

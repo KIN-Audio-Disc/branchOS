@@ -2066,6 +2066,13 @@ int32_t lk_wasm_media_position(void) {
   return (int32_t)lk_media_position(g_core);
 }
 
+/* The browser host passes the Albatross authority's signed milliseconds here
+ * instead of dividing in JS. The conversion and its refusals are the core's;
+ * this door is only the i32 bridge to them (no core binding needed). */
+LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s(int32_t ms) {
+  return lk_alb_ms_to_s(ms);
+}
+
 /* -1 = UNKNOWN (no sample has arrived), else 0..100. The -1 is load-bearing: a
  * host that renders 0 would be drawing a flat battery it never measured. */
 int32_t lk_wasm_battery_pct(void) {

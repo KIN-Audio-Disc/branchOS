@@ -2,7 +2,7 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: third_party/leafos/tools/sketch-api.json, the door surface of
- * leafos untagged at commit bbcde32d90343f6f45ba3711fb3a47dac51f5451
+ * leafos v0.39.0 at commit bdc44dacd3bccfc9c70f76da1e38d80b2ef5da97
  * (third_party/PINS.json), with every signature cross-checked against
  * third_party/leafos/as/sketch.generated.ts (what the guest
  * compiled against) and third_party/leafos/include/leafos/leafos_wasm.h

@@ -111,8 +111,8 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafos.git",
-        commit="bbcde32d90343f6f45ba3711fb3a47dac51f5451",
-        tag=None,
+        commit="bdc44dacd3bccfc9c70f76da1e38d80b2ef5da97",
+        tag="v0.39.0",
         vendored="third_party/leafos",
         tag_note=(
             "Local untagged branch head: the AS guest and C core on KDP wire "
@@ -124,7 +124,7 @@ PINS = [
     Pin(
         name="kin-engines",
         repo="https://github.com/two1zero3/kin-engines.git",
-        commit="10485e0008055c140c45a2c37739c4fbe467fb13",
+        commit="efdffd090a16e591ed1f97a84a5fc9d50c343eac",
         tag=None,
         vendored="third_party/kin-engines",
         tag_note=(

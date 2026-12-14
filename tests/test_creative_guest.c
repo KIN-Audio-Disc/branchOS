@@ -210,7 +210,7 @@ int main(void) {
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "862b217f9aeec257fed9c51c2903f618632e9bfae666ee6b46dcfe566d8e1b00") == 0);
+                  "f9deee499da1d720586e5deaacc43c15b3158c0376b221b1c6ddb2cd72e2f3d5") == 0);
     assert(LEAFOS_ADOPT_WASM_BYTES == 45278U);
     assert(LEAFOS_ADOPT_ABI == 524371U);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);

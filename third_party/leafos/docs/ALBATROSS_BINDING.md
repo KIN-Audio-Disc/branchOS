@@ -16,7 +16,11 @@ the snapshot adapter, not the owner of conversion or projection.
   conversion. A negative or overflowing value stays `-1`; no host converts a
   second time. The fixture and any C host call these same functions through one
   snapshot (`lk_alb_facts_t`), so a `-1` duration survives as UNKNOWN and an
-  UNKNOWN position is refused, never printed as `0:00`.
+  UNKNOWN position is refused, never printed as `0:00`. The BROWSER host is a
+  caller too: it obtains the conversion through the additive i32 door
+  `lk_wasm_alb_ms_to_s` (a pure forward in `src/wasm_bridge.c`) before calling
+  `lk_wasm_media_set`, so no JS divides milliseconds by 1000. That door is not
+  a guest import: it does not change the sketch door table or the handshake.
 - `lk_alb_bind` checks the canonical pair (`release_id` and `track_no`, and no
   other identity) and calls `lk_media_set` once with `(duration_s, position_s)`.
   It installs no key and mounts no pack.

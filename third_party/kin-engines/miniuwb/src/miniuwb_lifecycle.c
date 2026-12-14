@@ -64,6 +64,13 @@ mu_status_t mu_configure(mu_engine_t *ctx, uint32_t tick_mm_q16,
         ctx->last_status = (uint8_t)MU_STATUS_BAD_ARG;
         return MU_STATUS_BAD_ARG;
     }
+    if (timeout_ms > (uint32_t)INT32_MAX) {
+        /* Deadlines use a signed 31-bit window; a larger timeout would
+         * expire immediately. Refuse it by name instead of silently
+         * arming a deadline in the past. */
+        ctx->last_status = (uint8_t)MU_STATUS_BAD_ARG;
+        return MU_STATUS_BAD_ARG;
+    }
     ctx->tick_mm_q16 = tick_mm_q16;
     ctx->timeout_ms = timeout_ms;
     ctx->stale_ms = stale_ms;

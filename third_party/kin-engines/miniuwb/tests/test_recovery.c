@@ -82,6 +82,39 @@ int main(void)
     action.now_ms = 1040u;
     CHECK(mu_dispatch(&engine, &action, &event) == MU_STATUS_STALE);
 
+    /* Timestamp zero is a real observation, not a never-observed sentinel. */
+    mu_engine_zero(&engine);
+    CHECK(mu_configure(&engine, 262144u, 10000u, 250u) == MU_STATUS_OK);
+    action = make((uint8_t)MU_ACT_INIT, 0u);
+    CHECK(mu_dispatch(&engine, &action, &event) == MU_STATUS_OK);
+    action = make((uint8_t)MU_ACT_SET_ROLE, 0u);
+    action.role = (uint8_t)MU_STATE_TAG;
+    CHECK(mu_dispatch(&engine, &action, &event) == MU_STATUS_OK);
+    action = make((uint8_t)MU_ACT_SESSION_START, 0u);
+    action.peer_id = 7u;
+    CHECK(mu_dispatch(&engine, &action, &event) == MU_STATUS_OK);
+    CHECK(event.session_id == 1u);
+    action = make((uint8_t)MU_ACT_OBSERVE, 0u);
+    action.session_id = 1u;
+    action.value = 100u;
+    CHECK(mu_dispatch(&engine, &action, &event) == MU_STATUS_OK);
+    CHECK(event.type == (uint8_t)MU_EVT_NONE);
+    action.now_ms = 5000u;
+    CHECK(mu_dispatch(&engine, &action, &event) == MU_STATUS_STALE);
+    CHECK(event.type == (uint8_t)MU_EVT_STALE);
+
+    /* A deadline beyond the signed 31-bit window must be refused by name,
+     * not silently expire in the caller's first tick. */
+    mu_engine_zero(&engine);
+    CHECK(mu_configure(&engine, 262144u, 0xC0000000u, 250u) == MU_STATUS_BAD_ARG);
+    CHECK(mu_health(&engine, &health) == MU_STATUS_OK);
+    CHECK(health.last_status == (uint8_t)MU_STATUS_BAD_ARG);
+    CHECK(engine.timeout_ms == MU_DEFAULT_TIMEOUT_MS);
+    CHECK(mu_configure(&engine, 262144u, 0x80000000u, 250u) == MU_STATUS_BAD_ARG);
+    CHECK(mu_configure(&engine, 262144u, 0x7FFFFFFFu, 250u) == MU_STATUS_OK);
+    CHECK(mu_health(&engine, &health) == MU_STATUS_OK);
+    CHECK(health.last_status == (uint8_t)MU_STATUS_OK);
+
     /* The event queue is bounded: overflow is flagged, never silently lost. */
     mu_engine_zero(&engine);
     action = make((uint8_t)MU_ACT_INIT, 0u);

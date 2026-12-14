@@ -54,7 +54,7 @@ mu_status_t mu_recovery_stale(mu_engine_t *ctx, mu_internal_range_t *range,
     if (ctx == 0 || range == 0) {
         return MU_STATUS_BAD_ARG;
     }
-    if (range->last_obs_ms == 0u) {
+    if (!range->have_obs) {
         return MU_STATUS_OK;
     }
     delta = mu_ms_delta(ctx->now_ms, range->last_obs_ms);

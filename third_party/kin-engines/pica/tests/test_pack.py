@@ -39,6 +39,7 @@ import struct
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -46,6 +47,28 @@ PACKER = os.path.join(ROOT, "tools", "picapack", "picapack.py")
 FIXTURE = os.path.join(ROOT, "fixtures", "master.sample.json")
 SEED_JSONL = os.path.join(ROOT, "fixtures", "catalog.seed.jsonl")
 SEED_PACK = os.path.join(ROOT, "fixtures", "catalog.seed.pack")
+
+# Every CLI check below re-packs the committed fixtures into its OWN output
+# file. They are independent, so submit them once at import and let their
+# (identical) JPEG decode and box averages overlap. `cli` refuses to hand a
+# result to a call site whose argv differs from the submitted one, so no
+# command is dropped or substituted: each assertion still runs against the
+# result of its own unchanged subprocess.
+_CLI_JOBS = {}
+_CLI_POOL = ThreadPoolExecutor(max_workers=8)
+
+
+def prewarm_cli(key, argv):
+    _CLI_JOBS[key] = (list(argv),
+                      _CLI_POOL.submit(subprocess.run, argv,
+                                       capture_output=True, text=True))
+
+
+def cli(key, argv):
+    want, future = _CLI_JOBS[key]
+    if list(argv) != want:
+        raise AssertionError("prewarmed CLI argv drift for %s" % key)
+    return future.result()
 
 # ---- release art, reimplemented from CATALOG.md §13.4 (integer only) ----
 # This is deliberately a second implementation of the documented pipeline,
@@ -97,6 +120,31 @@ def _load_picapack_cover_source():
 
 
 cover_source = _load_picapack_cover_source()
+
+# Prewarm after all paths are known, before the first test starts.
+_BUILD = os.path.normpath(os.path.join(ROOT, "build"))
+os.makedirs(_BUILD, exist_ok=True)
+prewarm_cli("selftest", [sys.executable, PACKER, "--selftest"])
+prewarm_cli("sample", [sys.executable, PACKER, "pack", FIXTURE,
+                        "-o", os.path.join(_BUILD, "sample.pica")])
+for _i in range(2):
+    prewarm_cli("seed%d" % _i,
+                [sys.executable, PACKER, "pack", SEED_JSONL, "-o",
+                 os.path.join(_BUILD, "catalog.seed.run%d.pack" % _i)])
+prewarm_cli("check", [sys.executable, PACKER, "check", SEED_JSONL,
+                       SEED_PACK])
+prewarm_cli("inline",
+            [sys.executable, PACKER, "--budget", "1179648", "pack",
+             SEED_JSONL, "-o", os.path.join(_BUILD, "inline.pack")])
+# The short budget is one byte below the committed pack; read its size here
+# only to build the same argv the assertion below builds from self.committed.
+prewarm_cli("short",
+            [sys.executable, PACKER, "--budget",
+             str(os.path.getsize(SEED_PACK) - 1), "pack", SEED_JSONL,
+             "-o", os.path.join(_BUILD, "inline.short.pack")])
+prewarm_cli("census",
+            [sys.executable, PACKER, "pack", SEED_JSONL, "-o",
+             os.path.join(_BUILD, "census.declared.pack")])
 
 
 def box_downscale(src, dst_px):
@@ -391,11 +439,7 @@ class PackTest(unittest.TestCase):
     def setUpClass(cls):
         # The single selftest invocation in the suite: CTest's `pack-layout`
         # row runs this module. Do not add a CTest `pack-determinism` row.
-        r = subprocess.run(
-            [sys.executable, PACKER, "--selftest"],
-            capture_output=True,
-            text=True,
-        )
+        r = cli("selftest", [sys.executable, PACKER, "--selftest"])
         cls.selftest_out = r.stdout + r.stderr
         assert r.returncode == 0, cls.selftest_out
         tmp = os.path.join(
@@ -403,12 +447,9 @@ class PackTest(unittest.TestCase):
         )
         cls.pack_path = os.path.normpath(tmp)
         os.makedirs(os.path.dirname(cls.pack_path), exist_ok=True)
-        r = subprocess.run(
-            [sys.executable, PACKER, "pack", FIXTURE,
-             "-o", cls.pack_path],
-            capture_output=True,
-            text=True,
-        )
+        r = cli("sample",
+                [sys.executable, PACKER, "pack", FIXTURE,
+                 "-o", cls.pack_path])
         assert r.returncode == 0, r.stdout + r.stderr
         with open(cls.pack_path, "rb") as fh:
             cls.img = fh.read()
@@ -579,10 +620,8 @@ class SeededArtTest(unittest.TestCase):
             )
             out = os.path.normpath(out)
             os.makedirs(os.path.dirname(out), exist_ok=True)
-            r = subprocess.run(
-                [sys.executable, PACKER, "pack", SEED_JSONL, "-o", out],
-                capture_output=True, text=True,
-            )
+            r = cli("seed%d" % i,
+                    [sys.executable, PACKER, "pack", SEED_JSONL, "-o", out])
             assert r.returncode == 0, r.stdout + r.stderr
             with open(out, "rb") as fh:
                 cls.runs.append(fh.read())
@@ -736,10 +775,8 @@ class SeededArtTest(unittest.TestCase):
                                 "release %d tile is a resized medallion" % rid)
 
     def test_regen_command_accepts_the_committed_pack(self):
-        r = subprocess.run(
-            [sys.executable, PACKER, "check", SEED_JSONL, SEED_PACK],
-            capture_output=True, text=True,
-        )
+        r = cli("check",
+                [sys.executable, PACKER, "check", SEED_JSONL, SEED_PACK])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("OK", r.stdout)
 
@@ -812,11 +849,9 @@ class SeededArtTest(unittest.TestCase):
                            "inline.pack")
         out = os.path.normpath(out)
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        r = subprocess.run(
-            [sys.executable, PACKER, "--budget", "1179648", "pack",
-             SEED_JSONL, "-o", out],
-            capture_output=True, text=True,
-        )
+        r = cli("inline",
+                [sys.executable, PACKER, "--budget", "1179648", "pack",
+                 SEED_JSONL, "-o", out])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("exceeds budget", r.stderr)
         with open(out, "rb") as fh:
@@ -826,12 +861,10 @@ class SeededArtTest(unittest.TestCase):
                          "--budget changed the image, not just the gate")
 
         short = len(self.committed) - 1
-        r = subprocess.run(
-            [sys.executable, PACKER, "--budget", str(short), "pack",
-             SEED_JSONL, "-o", os.path.join(os.path.dirname(out),
-                                            "inline.short.pack")],
-            capture_output=True, text=True,
-        )
+        r = cli("short",
+                [sys.executable, PACKER, "--budget", str(short), "pack",
+                 SEED_JSONL, "-o", os.path.join(os.path.dirname(out),
+                                                "inline.short.pack")])
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("exceeds budget %d" % short, r.stderr)
         self.assertIn(str(len(self.committed)), r.stderr)
@@ -972,10 +1005,8 @@ class SeededAudioTest(unittest.TestCase):
         self.assertEqual(len(want_lines), 1)  # one encode, one row
         out = os.path.join(ROOT, "build", "census.declared.pack")
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        r = subprocess.run(
-            [sys.executable, PACKER, "pack", SEED_JSONL, "-o", out],
-            capture_output=True, text=True,
-        )
+        r = cli("census",
+                [sys.executable, PACKER, "pack", SEED_JSONL, "-o", out])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         audio_lines = [ln for ln in r.stdout.splitlines()
                        if ln.strip().startswith("audio")]

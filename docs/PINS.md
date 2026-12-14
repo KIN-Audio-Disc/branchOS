@@ -14,13 +14,13 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | untagged commit `bbcde32d90343f6f45ba3711fb3a47dac51f5451` | 293 | `eba7aa29360c70936b625078052f5d29e9549ff741cea5e1c7871559d8584b4b` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `10485e0008055c140c45a2c37739c4fbe467fb13` | 606 | `62c84eeaa7bdb44374b8e8d0884f6a0c542f09ba4f0979c17d7c0edd095dacd9` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.39.0`, commit `bdc44dacd3bccfc9c70f76da1e38d80b2ef5da97` | 293 | `ce7ce1170fe627d5bd041e9bc5f9fe4b3ebe39f57c3c3df61d8664bdaa3f9a2f` |
+| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `efdffd090a16e591ed1f97a84a5fc9d50c343eac` | 608 | `3966d759c1c47ce681f48114faa389c651f593547273bc315d2a45f0652a6c71` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 37,600,915 bytes (35.86 MiB) — leafos 4,794,814, kin-engines 12,313,098, wamr 20,493,003.
+Tracked size: 37,641,504 bytes (35.90 MiB) — leafos 4,818,286, kin-engines 12,330,215, wamr 20,493,003.
 <!-- END GENERATED VENDORED SIZE -->
 
 `kin-engines` has thirteen engine directories (`gyrfalcon`,
@@ -40,7 +40,7 @@ byte-identical compatibility mirror, which `tools/check_generated.py` reads
 from `kdp/ops/`.
 
 The leafOS pin is the LOCAL untagged branch head
-<!-- PIN:leafos.commit.short -->`bbcde32`<!-- /PIN --> (28 commits past `v0.38.1`).
+<!-- PIN:leafos.commit.short -->`bdc44da`<!-- /PIN --> (28 commits past `v0.38.1`).
 It carries 23 `state_core` fields, the lane-selective state door and handshake
 524371; release goldens now refuse skipped cases and browse moves saturate.
 The re-vendor used the manual steps below with
@@ -53,7 +53,7 @@ that exact local commit by leafOS's `scripts/build-creative-guest.mjs` and
 `489f0b89c2a0c14a3a7cc995b3616fe3ca7d5318` (read from `git ls-tree HEAD
 third_party/kin-engines` in the source tree). That gitlink is leafOS's own
 local pin; this template deliberately vendors the separate untagged authority
-<!-- PIN:kin-engines.commit -->`10485e0008055c140c45a2c37739c4fbe467fb13`<!-- /PIN -->
+<!-- PIN:kin-engines.commit -->`efdffd090a16e591ed1f97a84a5fc9d50c343eac`<!-- /PIN -->
 with the arachnid wrap and pica bounds fixes plus the `minible` and
 `miniuwb` host-neutral engines. `leafos` also records
 `external/references/p5js` at

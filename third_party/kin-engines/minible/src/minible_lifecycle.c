@@ -177,6 +177,15 @@ int32_t mb_lifecycle_step_state(mb_lifecycle_t *lc, const mb_event_t *event,
         if (slot < 0) {
             return MB_ERR_NOT_FOUND;
         }
+        /* The last link's ADV_RESTART is mandatory. Refuse BEFORE clearing
+         * the slot: a half-commit here made the retry look like a disconnect
+         * for an unknown handle and left advertising off forever. */
+        if (lc->connections == 1) {
+            const int32_t room = mb_action_room(actions, capacity, emitted);
+            if (room != MB_OK) {
+                return room;
+            }
+        }
         lc->slot[slot] = MB_SLOT_FREE;
         lc->handle[slot] = 0;
         lc->addr_type[slot] = 0;

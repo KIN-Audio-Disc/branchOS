@@ -68,3 +68,5 @@ add_test(NAME abi-authority
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_abi.py --check)
 add_test(NAME golden-authority
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_golden.py --check)
+add_test(NAME abi-enum-negative
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gen_abi_negative.py)

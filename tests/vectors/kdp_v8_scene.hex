@@ -2,7 +2,7 @@
 #
 # Provenance: third_party/kin-engines/gyrfalcon/ops/vectors/kdp_v6_scene.hex,
 # copied verbatim from kin-engines at commit
-# 10485e0008055c140c45a2c37739c4fbe467fb13 (third_party/PINS.json). 302 wire bytes:
+# efdffd090a16e591ed1f97a84a5fc9d50c343eac (third_party/PINS.json). 302 wire bytes:
 # the 6-byte frame header plus the op stream, END_FRAME's CRC-16 included.
 #
 # This repository's encoder reproduces this vector byte for byte

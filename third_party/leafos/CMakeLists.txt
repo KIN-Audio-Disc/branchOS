@@ -1254,6 +1254,9 @@ if(LEAFOS_CORE_WASM)
     # the track's duration AND the element's position (seconds, integers);
     # the readbacks are the time tab's own numbers (-1 = UNKNOWN total).
     lk_wasm_media_set lk_wasm_media_duration lk_wasm_media_position
+    # Additive C-side door for the browser host: the signed-ms -> whole-s
+    # conversion stays in src/playback.c; a guest never imports this door.
+    lk_wasm_alb_ms_to_s
     lk_wasm_battery_pct lk_wasm_battery_charging
     lk_wasm_playing_liked lk_wasm_playing_liked_mask
     lk_wasm_last_reason lk_wasm_reason_text lk_wasm_reason_len

@@ -19,11 +19,12 @@ typedef struct mu_internal_session {
 typedef struct mu_internal_range {
     uint16_t id;
     uint16_t peer_id;
-    uint32_t last_obs_ms;
+    uint32_t last_obs_ms;   /* only meaningful when have_obs is set */
     uint32_t ticks[MU_RANGE_SAMPLE_SLOTS];
     uint8_t count;
     uint8_t converged;
-    uint8_t reserved[2];
+    uint8_t have_obs;       /* timestamp zero is a real observation */
+    uint8_t reserved[1];
 } mu_internal_range_t;
 
 typedef struct mu_engine {

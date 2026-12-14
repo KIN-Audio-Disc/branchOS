@@ -39,6 +39,33 @@ ENUM_TYPES = [
 ]
 
 
+def validate_enums(doc):
+    """Validate enum names and additive-only numbering; return all names."""
+    names = set()
+    for enum_name, _ in ENUM_TYPES:
+        rows = doc["enums"].get(enum_name)
+        if not rows:
+            raise SystemExit("gen_abi: enums.%s is empty" % enum_name)
+        values = set()
+        previous = None
+        for row in rows:
+            name = row.get("name")
+            value = row.get("value")
+            if not isinstance(name, str) or not name.startswith("MB_"):
+                raise SystemExit("gen_abi: bad enum name %r in %s" % (name, enum_name))
+            if name in names:
+                raise SystemExit("gen_abi: duplicate enum name %s" % name)
+            if not isinstance(value, int) or value < 0 or value in values:
+                raise SystemExit("gen_abi: bad/duplicate value for %s" % name)
+            if previous is not None and value <= previous:
+                raise SystemExit("gen_abi: enums.%s values must be additive-only "
+                                 "(strictly increasing)" % enum_name)
+            previous = value
+            names.add(name)
+            values.add(value)
+    return names
+
+
 def load():
     """Load and validate the authority. gen_golden.py imports this."""
     with open(ABI, "r", encoding="utf-8") as handle:
@@ -49,23 +76,7 @@ def load():
         if not isinstance(doc["version"].get(key), int) or doc["version"][key] < 0:
             raise SystemExit("gen_abi: bad version.%s" % key)
 
-    names = set()
-    for enum_name, _ in ENUM_TYPES:
-        rows = doc["enums"].get(enum_name)
-        if not rows:
-            raise SystemExit("gen_abi: enums.%s is empty" % enum_name)
-        values = set()
-        for row in rows:
-            name = row.get("name")
-            value = row.get("value")
-            if not isinstance(name, str) or not name.startswith("MB_"):
-                raise SystemExit("gen_abi: bad enum name %r in %s" % (name, enum_name))
-            if name in names:
-                raise SystemExit("gen_abi: duplicate enum name %s" % name)
-            if not isinstance(value, int) or value < 0 or value in values:
-                raise SystemExit("gen_abi: bad/duplicate value for %s" % name)
-            names.add(name)
-            values.add(value)
+    names = validate_enums(doc)
 
     for key, value in doc["limits"].items():
         if not isinstance(value, int) or value < 0:

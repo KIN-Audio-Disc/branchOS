@@ -912,6 +912,11 @@ LK_WASM_EXPORT void lk_wasm_media_set(int32_t duration_s,
                                        int32_t position_s);
 LK_WASM_EXPORT int32_t lk_wasm_media_duration(void);
 LK_WASM_EXPORT int32_t lk_wasm_media_position(void);
+/* Albatross's signed-ms conversion, called by the BROWSER HOST
+ * (WEBSITE/apps/store/src/lib/leafos/creativeBridge.ts) before it hands the
+ * pair to lk_wasm_media_set. A pure forward to src/playback.c's
+ * lk_alb_ms_to_s: no core, no state, no second arithmetic in the host. */
+LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s(int32_t ms);
 LK_WASM_EXPORT int32_t lk_wasm_battery_pct(void);
 LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
 
