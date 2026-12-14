@@ -188,6 +188,15 @@ int kin_asset_manifest_count(const kin_asset_store_t *store, uint32_t *out_count
 
 /* ---- bind: validate the manifest, whole ---- */
 
+/* The boot store claim. First successful bind wins: main.c binds the one
+ * mounted image before any reader exists, and a later independent store must
+ * not take the decoder's manifest away from it. */
+static const kin_asset_store_t *s_boot_store;
+
+const kin_asset_store_t *kin_asset_store_boot(void) {
+    return s_boot_store;
+}
+
 int kin_asset_store_bind(kin_asset_store_t *store, kin_lfs_t *fs, uint8_t *buffer,
                          uint32_t buffer_bytes) {
     uint8_t header[KIN_ASSET_INDEX_HEADER_SIZE];
@@ -280,6 +289,9 @@ int kin_asset_store_bind(kin_asset_store_t *store, kin_lfs_t *fs, uint8_t *buffe
 
     store->count = count;
     store->bound = 1;
+    if (s_boot_store == NULL) {
+        s_boot_store = store;
+    }
     return KIN_ASSET_OK;
 }
 

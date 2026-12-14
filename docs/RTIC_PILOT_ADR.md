@@ -321,17 +321,56 @@ STimer compare0 4 Hz, native IRQ 92 and USB IRQ 95. Host tests assert one
 write call of 256 frames per hand-off; the device-cycle measurement itself
 remains part of the owner's hardware gate.
 
-**Storage honesty.** The one image mounts littlefs (`src/main.c`,
-`src/storage_emmc.c`), not FAT. With `AP510_AUDIO_PLAYER_IMAGE` the player's
-load is a named refusal; binding the mounted audio manifest to this decoder is
-a playback-stage decision and is not faked here. The decode loop, codec sink
-and player API ownership are nevertheless real image code and are proved by
-`make symbols`; no second filesystem view or file bytes were invented.
+**Storage honesty (integration 3).** The one image mounts littlefs
+(`src/main.c`, `src/storage_emmc.c`), not FAT. At that stage the player's load
+was a named refusal; binding the mounted audio manifest to this decoder was
+the remaining playback-stage decision and was not faked there.
 
-**Gates.** `config/image-symbols.json` now requires 44 symbols including
-`audio_player_task` and its `known_absent` set is EMPTY — `make symbols`
-fails if either direction drifts. `make ci` stays at 64 host CTest rows and
-5 Rust FFI tests; `make static-analysis`, `make format-check` and
-`cargo check --locked --target thumbv8m.main-none-eabihf` are green. No flash,
-probe, publish or tag was performed. **The only unrun gate is owner hardware
-verification** (codec nRESET, bit phase/channel order, eMMC/decoder timing).
+## Integration 4 — littlefs audio playback (owner ruling: full scheduled image)
+
+**Manifest resolution.** `audio_player_load()` no longer refuses in the
+image. `src/audio_player.c` parses the documented `audio/<64 hex>.mp3` key
+(`docs/AUDIO.md` §4): the first eight hex digits are the big-endian id and the
+whole path must be 64 hex digits plus `.mp3`. That id goes to
+`kin_asset_lookup()` against the boot-validated `/audio.index`, and the path the
+manifest returns must equal the caller's path before any byte is read. The
+manifest is the authority; nothing guesses a file order and nothing loads the
+first asset. A malformed path, an id the manifest does not name, a file the
+image lacks, a file of the wrong size and a device read refusal are each a
+NAMED `AUDIO_PLAYER_ERR_*` printed by name and exposed through
+`audio_player_last_status()`; the underlying `kin_asset_status_name()` is
+printed alongside it. No refusal was weakened to silence.
+
+**Decoder source.** `asset_on_read/on_seek/on_tell()` are dr_mp3's three
+callbacks over `kin_asset_read_begin/read/read_end` and the reader's public
+littlefs offset (`kin_lfs_stream_seek`). Reads are exact or refused, `seek`
+clamps to the manifest size, and `tell` reports the same offset. The only
+buffer is the boot store's one device page (4 KiB static sized for a 512 B
+need); no whole MP3 is materialised, no allocator, timer, scheduler, FAT
+driver or second mount is added. dr_mp3's bounded 256-frame decode and the
+non-blocking codec vtable write in `audio_player_task()` are unchanged.
+
+**Boot binding.** `main.c` mounts and binds `/audio.index` in `assets_boot()`
+before the runtime starts. `kin_asset_store_boot()` exposes the FIRST
+successful bind (a borrowed pointer, not a second store), and
+`system_tasks_start()` calls `audio_player_bind_asset_store()` with it before
+`cdc_firmware_adapter_init()` initialises the player. The codec binding still
+follows init. The final playback chain is therefore
+**littlefs (one eMMC image) → `/audio.index` → id/path gate → dr_mp3 streams
+through the one-page reader → existing `aic3204_backend_t` vtable → I2S0 DMA
+ring**. CDC still owns every reply byte; native IRQ 92 still supplies the one
+decode cadence.
+
+**Proof and gates.** The host FatFs path is untouched for non-image builds.
+`AP510_AUDIO_PLAYER_HOST_DUAL` compiles both backends into the existing
+`test_audio_player` row: a real `kin_lfs_format`/mount over the RAM block device
+provisions a three-entry golden manifest, one real MP3, one absent file and one
+short file; the test asserts bit-exact 256-frame delivery to the codec and the
+named refusals. `config/image-symbols.json` requires 46 symbols, including
+`kin_asset_store_boot` and `audio_player_bind_asset_store`; `known_absent` is
+EMPTY — `make symbols` fails if either direction drifts. `make ci` stays at 64
+host CTest rows and 5 Rust FFI tests; `make static-analysis`, `make
+format-check` and `cargo check --locked --target thumbv8m.main-none-eabihf`
+are green. No flash, probe, publish or tag was performed. **The only unrun gate
+is owner hardware verification** (codec nRESET, bit phase/channel order,
+eMMC/decoder timing).

@@ -548,6 +548,9 @@ add_executable(ap510dl_template
     # asset_store is the audio side of the same boot path: storage_boot() in
     # src/main.c binds it, verifies the manifest and resolves one asset, which
     # is what keeps the family in the image (config/image-symbols.json).
+    # Integration 4: system_tasks.c hands that boot-bound store to the
+    # decoder before player init, so playback reads littlefs through the same
+    # manifest and one-page buffer; no FAT driver or second mount is added.
     src/arachnid_sink.c
     src/arachnid_sink_rtt.c
     third_party/kin-engines/arachnid/src/log.c
@@ -587,8 +590,9 @@ add_executable(ap510dl_template
 target_compile_definitions(ap510dl_template PRIVATE
     KIN_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES}
     KIN_EMMC_PARTITION_FIRST_BLOCK=${AP510_EMMC_PARTITION_FIRST_BLOCK}
-    # The image mounts littlefs, not FAT: src/audio_player.c refuses a load
-    # with a named status instead of inventing a second filesystem view.
+    # The image mounts littlefs, not FAT: src/audio_player.c streams dr_mp3
+    # from the boot-bound /audio.index store instead of inventing a second
+    # filesystem view. Non-image builds keep the original FatFs client.
     AP510_AUDIO_PLAYER_IMAGE=1
 )
 
@@ -652,10 +656,11 @@ target_sources(ap510dl_template PRIVATE
     src/usb_cdc.c
     src/cdc_protocol.c
     src/cdc_firmware_adapter.c
-    # Integration 3: the ONE owner of the audio_player_* API in the image.
+    # Integration 3/4: the ONE owner of the audio_player_* API in the image.
     # Its bounded dr_mp3 decode/dispatch is called by the native RTIC task
     # through src/system_tasks.c; CDC calls the same owner and defines none
-    # of these symbols. The gain primitive is the pinned in-repo CMSIS-DSP
+    # of these symbols. In the image its source is the boot-bound asset store
+    # (integration 4); the gain primitive is the pinned in-repo CMSIS-DSP
     # source (no vendor/module byte edit, no new dependency).
     src/audio_player.c
     modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c

@@ -10,10 +10,17 @@
 
 /* The one scheduled image mounts littlefs (src/storage_emmc.c, src/main.c);
  * no FAT volume is provisioned on it. AP510_AUDIO_PLAYER_IMAGE therefore keeps
- * the FatFs client out of the image and makes load() refuse with a named
- * reason instead of inventing a file backend or a second filesystem view.
- * The dr_mp3 decode/dispatch loop itself is compiled in both builds. */
-#if !defined(AP510_AUDIO_PLAYER_IMAGE)
+ * the FatFs client out of the image and serves dr_mp3 from the boot-bound
+ * /audio.index store instead of inventing a second filesystem view. The dual
+ * host build links BOTH backends into one test executable (one CTest row)
+ * without changing either backend's source or the non-image build.
+ * The dr_mp3 decode/dispatch loop itself is compiled in all three builds. */
+#if defined(AP510_AUDIO_PLAYER_IMAGE) || defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+#define AUDIO_PLAYER_HAS_ASSET_BACKEND 1
+#include "asset_store.h"
+#endif
+#if !defined(AP510_AUDIO_PLAYER_IMAGE) || defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+#define AUDIO_PLAYER_HAS_FATFS_BACKEND 1
 #include "ff.h"
 #endif
 
@@ -25,14 +32,26 @@
 #define VOLUME_Q8_MIN (-60 * 256)
 #define VOLUME_RAMP_FRAMES 32
 
-#if !defined(AP510_AUDIO_PLAYER_IMAGE)
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
 static FIL s_file;
-#endif
-static drmp3 s_mp3;
-#if !defined(AP510_AUDIO_PLAYER_IMAGE)
 static bool s_file_open;
 #endif
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+/* The store is boot-owned; this is only the borrowed pointer and the one
+ * reader `system_tasks_audio_decode()` feeds every I2S hand-off. */
+static const kin_asset_store_t *s_store;
+static kin_asset_t s_asset;
+static kin_asset_reader_t s_reader;
+static bool s_asset_open;
+#if defined(AP510_AUDIO_PLAYER_IMAGE) && !defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+static bool s_use_asset = true;
+#else
+static bool s_use_asset;
+#endif
+#endif
+static drmp3 s_mp3;
 static bool s_mp3_init;
+static audio_player_status_t s_status = AUDIO_PLAYER_OK;
 static audio_player_state_t s_state;
 static int32_t s_target_vol_q8;
 static int32_t s_current_vol_q8;
@@ -45,7 +64,33 @@ static float32_t s_f32[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 /* Codec backend — opaque pointer cast to aic3204_backend_t in the output path. */
 static const void *s_codec;
 
-#if !defined(AP510_AUDIO_PLAYER_IMAGE)
+const char *audio_player_status_name(audio_player_status_t status) {
+    switch (status) {
+    case AUDIO_PLAYER_OK:
+        return "AUDIO_PLAYER_OK";
+    case AUDIO_PLAYER_ERR_ARG:
+        return "AUDIO_PLAYER_ERR_ARG";
+    case AUDIO_PLAYER_ERR_PATH:
+        return "AUDIO_PLAYER_ERR_PATH";
+    case AUDIO_PLAYER_ERR_UNKNOWN:
+        return "AUDIO_PLAYER_ERR_UNKNOWN";
+    case AUDIO_PLAYER_ERR_NOENT:
+        return "AUDIO_PLAYER_ERR_NOENT";
+    case AUDIO_PLAYER_ERR_SIZE:
+        return "AUDIO_PLAYER_ERR_SIZE";
+    case AUDIO_PLAYER_ERR_INDEX:
+        return "AUDIO_PLAYER_ERR_INDEX";
+    case AUDIO_PLAYER_ERR_READ:
+        return "AUDIO_PLAYER_ERR_READ";
+    }
+    return "AUDIO_PLAYER_ERR_ARG";
+}
+
+audio_player_status_t audio_player_last_status(void) {
+    return s_status;
+}
+
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
 static size_t on_read(void *ctx, void *buf, size_t sz) {
     (void)ctx;
     if (!s_file_open)
@@ -76,7 +121,181 @@ static drmp3_bool32 on_tell(void *ctx, drmp3_int64 *cursor) {
     *cursor = (drmp3_int64)f_tell(&s_file);
     return 1;
 }
-#endif /* !AP510_AUDIO_PLAYER_IMAGE */
+#endif /* AUDIO_PLAYER_HAS_FATFS_BACKEND */
+
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+/* `audio/<64 lowercase hex>.mp3` is the provisioner's key; AUDIO.md §4 says
+ * the id is the first four digest bytes, big-endian. The manifest, not a guess
+ * about the file order, decides which asset that id names; the whole path is
+ * compared again after the lookup so an id collision cannot play another
+ * asset. No hashing on the device. */
+static bool asset_id_from_path(const char *path, uint32_t *out_id) {
+    static const char hex[] = "0123456789abcdefABCDEF";
+    uint32_t id = 0u;
+    uint32_t i;
+    uint32_t digit;
+    uint32_t nibble;
+
+    if (path == NULL || out_id == NULL ||
+        strncmp(path, KIN_ASSET_DIR_PREFIX, sizeof(KIN_ASSET_DIR_PREFIX) - 1u) != 0) {
+        return false;
+    }
+    if (strlen(path) != sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u + 4u) {
+        return false;
+    }
+    for (i = 0u; i < 64u; i++) {
+        const char c = path[sizeof(KIN_ASSET_DIR_PREFIX) - 1u + i];
+        digit = 0u;
+        while (hex[digit] != '\0' && hex[digit] != c) {
+            digit++;
+        }
+        if (hex[digit] == '\0') {
+            return false;
+        }
+        if (i < 8u) {
+            /* lowercase a-f are 10..15, uppercase A-F are 16..21. */
+            nibble = (digit < 16u) ? digit : digit - 6u;
+            id = (id << 4) | nibble;
+        }
+    }
+    if (strcmp(path + sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u, ".mp3") != 0) {
+        return false;
+    }
+    *out_id = id;
+    return true;
+}
+
+static audio_player_status_t asset_status_from(int status) {
+    switch (status) {
+    case KIN_ASSET_OK:
+        return AUDIO_PLAYER_OK;
+    case KIN_ASSET_ERR_UNKNOWN:
+    case KIN_ASSET_ERR_ID_ZERO:
+        return AUDIO_PLAYER_ERR_UNKNOWN;
+    case KIN_ASSET_ERR_NOENT:
+        return AUDIO_PLAYER_ERR_NOENT;
+    case KIN_ASSET_ERR_SIZE:
+        return AUDIO_PLAYER_ERR_SIZE;
+    case KIN_ASSET_ERR_NO_INDEX:
+    case KIN_ASSET_ERR_INDEX:
+        return AUDIO_PLAYER_ERR_INDEX;
+    default:
+        return AUDIO_PLAYER_ERR_READ;
+    }
+}
+
+/* dr_mp3's three callbacks over the store's exact-read reader. The reader's
+ * public littlefs offset is the tell/seek authority; the store buffer stays
+ * one device page, so dr_mp3's own input buffer is never a whole MP3. */
+static size_t asset_on_read(void *ctx, void *buf, size_t sz) {
+    uint32_t want;
+    uint32_t left;
+
+    (void)ctx;
+    if (!s_asset_open || s_store == NULL || buf == NULL) {
+        return 0;
+    }
+    left = s_reader.stream.size - s_reader.stream.pos;
+    if (left == 0u || sz == 0u) {
+        return 0;
+    }
+    want = (sz < (size_t)left) ? (uint32_t)sz : left;
+    if (kin_asset_read(s_store, &s_reader, (uint8_t *)buf, want) != KIN_ASSET_OK) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        return 0;
+    }
+    return (size_t)want;
+}
+
+static drmp3_bool32 asset_on_seek(void *ctx, int offset, drmp3_seek_origin origin) {
+    int64_t base;
+    int64_t target;
+
+    (void)ctx;
+    if (!s_asset_open || s_store == NULL || s_store->fs == NULL) {
+        return 0;
+    }
+    base = (origin == DRMP3_SEEK_SET) ? 0 : (int64_t)s_reader.stream.pos;
+    if (origin == DRMP3_SEEK_END) {
+        base = (int64_t)s_asset.size;
+    }
+    target = base + (int64_t)offset;
+    if (target < 0 || target > (int64_t)s_asset.size) {
+        return 0;
+    }
+    if (kin_lfs_stream_seek(s_store->fs, &s_reader.stream, (uint32_t)target) != KIN_LFS_OK) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        return 0;
+    }
+    return 1;
+}
+
+static drmp3_bool32 asset_on_tell(void *ctx, drmp3_int64 *cursor) {
+    (void)ctx;
+    if (!s_asset_open || cursor == NULL) {
+        return 0;
+    }
+    *cursor = (drmp3_int64)s_reader.stream.pos;
+    return 1;
+}
+
+void audio_player_bind_asset_store(const struct kin_asset_store *store) {
+    s_store = (const kin_asset_store_t *)store;
+#if !defined(AP510_AUDIO_PLAYER_IMAGE) || defined(AP510_AUDIO_PLAYER_HOST_DUAL)
+    s_use_asset = (store != NULL);
+#endif
+}
+
+static bool load_asset(const char *path) {
+    uint32_t id;
+    int rc;
+
+    if (s_store == NULL) {
+        s_status = AUDIO_PLAYER_ERR_ARG;
+        printf("[ERROR] player: audio load refused: %s (no boot-bound asset store)\r\n",
+               audio_player_status_name(s_status));
+        return false;
+    }
+    if (!asset_id_from_path(path, &id)) {
+        s_status = AUDIO_PLAYER_ERR_PATH;
+        printf("[ERROR] player: audio load refused: %s (%s)\r\n",
+               audio_player_status_name(s_status), (path != NULL) ? path : "NULL");
+        return false;
+    }
+    rc = kin_asset_lookup(s_store, id, &s_asset);
+    if (rc != KIN_ASSET_OK) {
+        s_status = asset_status_from(rc);
+        printf("[ERROR] player: audio load refused: %s (%s: %s)\r\n",
+               audio_player_status_name(s_status), kin_asset_status_name(rc), path);
+        return false;
+    }
+    if (strcmp(s_asset.path, path) != 0) {
+        s_status = AUDIO_PLAYER_ERR_PATH;
+        printf("[ERROR] player: audio load refused: %s (manifest names \"%s\")\r\n",
+               audio_player_status_name(s_status), s_asset.path);
+        return false;
+    }
+    rc = kin_asset_read_begin(s_store, &s_asset, &s_reader);
+    if (rc != KIN_ASSET_OK) {
+        s_status = asset_status_from(rc);
+        printf("[ERROR] player: audio load refused: %s (%s: %s)\r\n",
+               audio_player_status_name(s_status), kin_asset_status_name(rc), path);
+        return false;
+    }
+    s_asset_open = true;
+    if (!drmp3_init(&s_mp3, asset_on_read, asset_on_seek, asset_on_tell, NULL, NULL, NULL)) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        printf("[ERROR] player: audio load refused: %s (drmp3: %s)\r\n",
+               audio_player_status_name(s_status), path);
+        kin_asset_read_end(s_store, &s_reader);
+        s_asset_open = false;
+        return false;
+    }
+    s_mp3_init = true;
+    s_status = AUDIO_PLAYER_OK;
+    return true;
+}
+#endif /* AUDIO_PLAYER_HAS_ASSET_BACKEND */
 
 /*
  * Integer Q8 dB to linear gain approximation.
@@ -101,21 +320,29 @@ static float32_t q8_db_to_gain(int32_t db_q8) {
 
 void audio_player_init(void) {
     /* Tear down any live instance first. audio_player_load() only uninit's
-     * the dr_mp3 instance and closes the file when its flags are set, so
+     * the dr_mp3 instance and closes the handle when its flags are set, so
      * resetting those flags here without releasing the resources would
-     * orphan the dr_mp3's internally-allocated 64 KiB data buffer (and, on
-     * real hardware, an open FatFs handle) on every re-init. At boot both
-     * flags are false and both calls are no-ops. */
+     * orphan the dr_mp3's internally-allocated 64 KiB data buffer and an open
+     * reader on every re-init. At boot both flags are false and the calls are
+     * no-ops. The borrowed store binding survives init: boot binds before
+     * cdc_firmware_adapter_init() calls this. */
     if (s_mp3_init) {
         drmp3_uninit(&s_mp3);
         s_mp3_init = false;
     }
-#if !defined(AP510_AUDIO_PLAYER_IMAGE)
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+    if (s_asset_open) {
+        kin_asset_read_end(s_store, &s_reader);
+        s_asset_open = false;
+    }
+#endif
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
     if (s_file_open) {
         f_close(&s_file);
         s_file_open = false;
     }
 #endif
+    s_status = AUDIO_PLAYER_OK;
     s_state = AUDIO_PLAYER_STOPPED;
     s_current_vol_q8 = 0;
     s_target_vol_q8 = 0;
@@ -128,42 +355,62 @@ void audio_player_bind_codec(const void *backend) {
     s_codec = backend;
 }
 
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
+static bool load_fat(const char *path) {
+    if (f_open(&s_file, path, FA_READ) != FR_OK) {
+        s_status = AUDIO_PLAYER_ERR_NOENT;
+        printf("[ERROR] player: audio load refused: %s (cannot open %s)\r\n",
+               audio_player_status_name(s_status), path);
+        return false;
+    }
+    s_file_open = true;
+
+    if (!drmp3_init(&s_mp3, on_read, on_seek, on_tell, NULL, NULL, NULL)) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        printf("[ERROR] player: audio load refused: %s (drmp3 init: %s)\r\n",
+               audio_player_status_name(s_status), path);
+        f_close(&s_file);
+        s_file_open = false;
+        return false;
+    }
+    s_mp3_init = true;
+    s_status = AUDIO_PLAYER_OK;
+    return true;
+}
+#endif /* AUDIO_PLAYER_HAS_FATFS_BACKEND */
+
 bool audio_player_load(const char *path) {
     audio_player_stop();
     if (s_mp3_init) {
         drmp3_uninit(&s_mp3);
         s_mp3_init = false;
     }
-
-#if defined(AP510_AUDIO_PLAYER_IMAGE)
-    /* No FAT volume exists in the one image: the medium is mounted as
-     * littlefs by src/main.c and the audio manifest is served through
-     * src/asset_store.c. Binding that store to this decoder is a separate
-     * playback-stage decision; until then a load is a named refusal, not a
-     * silent fake track and not a second filesystem over the same blocks. */
-    (void)path;
-    printf("[ERROR] player: no FAT volume is mounted; load refused\r\n");
-    return false;
-#else
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+    if (s_asset_open) {
+        kin_asset_read_end(s_store, &s_reader);
+        s_asset_open = false;
+    }
+#endif
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
     if (s_file_open) {
         f_close(&s_file);
         s_file_open = false;
     }
+#endif
+    s_status = AUDIO_PLAYER_OK;
 
-    if (f_open(&s_file, path, FA_READ) != FR_OK) {
-        printf("[ERROR] player: cannot open %s\r\n", path);
-        return false;
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+    if (s_use_asset) {
+        return load_asset(path);
     }
-    s_file_open = true;
-
-    if (!drmp3_init(&s_mp3, on_read, on_seek, on_tell, NULL, NULL, NULL)) {
-        printf("[ERROR] player: drmp3 init failed\r\n");
-        f_close(&s_file);
-        s_file_open = false;
-        return false;
-    }
-    s_mp3_init = true;
-    return true;
+#endif
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
+    return load_fat(path);
+#else
+    s_status = AUDIO_PLAYER_ERR_ARG;
+    printf("[ERROR] player: audio load refused: %s (no backend bound)\r\n",
+           audio_player_status_name(s_status));
+    return false;
 #endif
 }
 

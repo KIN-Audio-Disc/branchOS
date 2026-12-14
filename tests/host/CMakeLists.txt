@@ -539,8 +539,14 @@ target_link_libraries(test_audio_pipeline PRIVATE m)
 # Audio player decode→write path: MP3 decode (dr_mp3 in src/audio_player.c),
 # mono→stereo upmix, volume ramp, and codec backend write contract. Pure C on
 # the host with stub arm_math/ff headers; no scheduler header is needed.
+# Integration 4: AP510_AUDIO_PLAYER_HOST_DUAL compiles BOTH the image's
+# littlefs/asset-store source and the original FatFs source into this one
+# executable, so the same CTest row proves the real image path and the legacy
+# path without adding a row or changing non-image builds. The fake is the same
+# host_littlefs (real littlefs, RAM block device) the asset-store test uses.
 add_executable(test_audio_player
     "${PROJECT_ROOT}/src/audio_player.c"
+    "${PROJECT_ROOT}/src/asset_store.c"
     "${PROJECT_ROOT}/tests/test_audio_player.c"
 )
 target_include_directories(test_audio_player PRIVATE
@@ -548,7 +554,11 @@ target_include_directories(test_audio_player PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/third_party/dr_libs"
 )
-target_link_libraries(test_audio_player PRIVATE m)
+target_compile_definitions(test_audio_player PRIVATE
+    AP510_AUDIO_PLAYER_IMAGE=1
+    AP510_AUDIO_PLAYER_HOST_DUAL=1
+)
+target_link_libraries(test_audio_player PRIVATE m host_littlefs)
 
 # KDP stream cross-task race: producer + consumer threads hammering the same
 # stream/transport under the pthread lock implementation. KDP_LOCK_PTHREAD must

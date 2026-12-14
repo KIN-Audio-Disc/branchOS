@@ -18,6 +18,9 @@
 #include "audio_board_bindings.h"
 #include "audio_player.h"
 #include "audio_service.h"
+#if defined(AP510_AUDIO_PLAYER_IMAGE)
+#include "asset_store.h"
+#endif
 #include "ble_mini_host.h"
 #include "cdc_firmware_adapter.h"
 #include "display_service.h"
@@ -107,6 +110,20 @@ bool system_tasks_start(void) {
      * presenting the option as a measurement).
      */
     (void)usb_medium_start();
+
+    /* Integration 4: hand the boot-validated manifest to the one decoder
+     * before cdc_firmware_adapter_init() initialises the player owner. main.c
+     * has already mounted littlefs and bound /audio.index; the accessor is the
+     * first successful bind, not a second mount or a second filesystem. A
+     * missing store is named here and load() still refuses by name. */
+#if defined(AP510_AUDIO_PLAYER_IMAGE)
+    const kin_asset_store_t *audio_store = kin_asset_store_boot();
+    if (audio_store == NULL) {
+        printf("[WARN] audio: no boot-bound manifest; loads are refused\r\n");
+    } else {
+        audio_player_bind_asset_store(audio_store);
+    }
+#endif
 
     /* The CDC line transport is part of the one image: register the protocol
      * rx callback on the TinyUSB CDC class before a host can enumerate ACM.
