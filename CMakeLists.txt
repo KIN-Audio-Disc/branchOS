@@ -661,8 +661,64 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
+# ── RTIC pilot (steps 1-3) ────────────────────────────────────────────────
+# The Rust half is a static archive with no allocator. It is linked only into
+# the scheduled image: the bare-metal BLE image keeps its own boot path and
+# does not create the C service tasks the bridge wraps.
+if(NOT AP510_ENABLE_BLE)
+    find_program(RTIC_CARGO cargo REQUIRED)
+    find_program(RTIC_OBJCOPY arm-none-eabi-objcopy REQUIRED)
+    set(RTIC_TARGET_DIR "${CMAKE_BINARY_DIR}/rtic-target")
+    set(RTIC_ARCHIVE
+        "${RTIC_TARGET_DIR}/thumbv8m.main-none-eabihf/release/libap510_rtic_pilot.a")
+    set(RTIC_RENAMED_ARCHIVE "${RTIC_TARGET_DIR}/libap510_rtic_pilot_cmain.a")
+
+    # RTIC 2 always emits a `#[no_mangle] main`. Step 3 keeps C `main()` as
+    # the boot entry, so rename the inert RTIC entry in the archive rather
+    # than changing the C boot path or allowing duplicate symbols. The
+    # NVIC-bound handler (am_software0_isr) is left untouched.
+    add_custom_command(
+        OUTPUT "${RTIC_RENAMED_ARCHIVE}"
+        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RTIC_TARGET_DIR}"
+            "${RTIC_CARGO}" build --locked --release
+            --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.toml"
+            --target thumbv8m.main-none-eabihf
+        COMMAND "${RTIC_OBJCOPY}" --redefine-sym main=__rtic_generated_main
+            "${RTIC_ARCHIVE}" "${RTIC_RENAMED_ARCHIVE}"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.lock"
+            "${CMAKE_CURRENT_SOURCE_DIR}/.cargo/config.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust-toolchain.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/ffi.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/tasks.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/panic.rs"
+        COMMENT "Building the RTIC 2 hardware-task bridge (C main retained)"
+        VERBATIM
+    )
+    add_custom_target(ap510_rtic_pilot_archive DEPENDS "${RTIC_RENAMED_ARCHIVE}")
+    add_library(ap510_rtic_pilot STATIC IMPORTED GLOBAL)
+    set_target_properties(ap510_rtic_pilot PROPERTIES
+        IMPORTED_LOCATION "${RTIC_RENAMED_ARCHIVE}")
+    add_dependencies(ap510_rtic_pilot ap510_rtic_pilot_archive)
+    target_link_libraries(ap510dl_template PRIVATE ap510_rtic_pilot)
+    # The vendor startup declares am_software0_isr weak-aliased to
+    # am_default_isr, so a weak reference alone would never pull the Rust
+    # object from the archive. Force it; the strong Rust symbol then wins.
+    target_link_options(ap510dl_template PRIVATE
+        "-Wl,-u,am_software0_isr"
+        # Step 3 calls only ap510_rtic_start(); force the other three entries
+        # into the image so the declared ABI is present for the hand-over.
+        "-Wl,-u,ap510_rtic_native_mailbox"
+        "-Wl,-u,ap510_rtic_post_event"
+        "-Wl,-u,ap510_rtic_ui_tick"
+    )
+endif()
+
 target_include_directories(ap510dl_template PRIVATE
     src
+    rust/rtic-pilot/include
     third_party/kin-engines/arachnid/include
     third_party/kin-engines/gyrfalcon/include
     third_party/kin-engines/gyrfalcon/ops/generated

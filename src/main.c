@@ -299,6 +299,9 @@ int main(void) {
      */
     storage_boot();
     assets_boot();
+    /* RTIC pilot (docs/RTIC_PILOT_ADR.md): the bridge is installed inside
+     * system_tasks_start(); boot still enters here and the C scheduler runs
+     * every existing task until the later hand-over step. */
     if (!creative_runtime_start()) {
         printf("[FATAL] creative runtime stopped\r\n");
         nsx_core_fail_loop();

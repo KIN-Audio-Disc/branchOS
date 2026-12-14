@@ -1,0 +1,13 @@
+# The target is passed explicitly by `cargo check --target ...` and by
+# `make test-rust`; host FFI tests must stay on the host triple. These
+# settings are the target half of the toolchain seam, not a default build
+# target that would silently cross-compile `cargo test`. Build products go
+# under build/ so a bare `cargo check` never writes into the tracked tree.
+[build]
+target-dir = "build/rtic"
+[target.thumbv8m.main-none-eabihf]
+linker = "arm-none-eabi-gcc"
+rustflags = ["-C", "link-arg=--specs=nosys.specs"]
+
+[alias]
+check-rtic = "check --locked --target thumbv8m.main-none-eabihf"

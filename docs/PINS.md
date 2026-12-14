@@ -21,6 +21,7 @@ file. The prose around them is hand-written and stays.
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
 Tracked size: 37,641,504 bytes (35.90 MiB) — leafos 4,818,286, kin-engines 12,330,215, wamr 20,493,003.
+RTIC pilot: `rust/rtic-pilot/Cargo.lock` sha256 `9cd3bd2b62df1084efdec86fa9b062ff3695552fde2b9a4afdb6f772247fb9a1` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
 `kin-engines` has thirteen engine directories (`gyrfalcon`,

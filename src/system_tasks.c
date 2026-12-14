@@ -23,6 +23,7 @@
 #include "display_service.h"
 #include "library_manager.h"
 #include "nsx_mem.h"
+#include "rtic_bridge.h"
 #include "task.h"
 #include "usb_medium.h"
 
@@ -152,11 +153,26 @@ bool system_tasks_start(void) {
     }
 #endif
 
+    /* RTIC pilot, step 3 (docs/RTIC_PILOT_ADR.md): install the bridge after
+     * the C services exist. No FreeRTOS task is removed and the mailbox still
+     * has one producer and one consumer; boot and scheduling stay in C. */
+    if (!ap510_rtic_start()) {
+        printf("[ERROR] RTIC pilot bridge start failed\r\n");
+        return false;
+    }
+
     return true;
 }
 
 native_mailbox_t *system_tasks_native_mailbox(void) {
     return &g_native_mailbox;
+}
+
+/* The existing audio service instance, for the Rust hardware task. The
+ * service's algorithm stays in src/audio_service.c; this only exposes its
+ * already-constructed state through the bridge header. */
+audio_service_t *system_tasks_audio_service(void) {
+    return &g_audio;
 }
 
 void vApplicationMallocFailedHook(void) {

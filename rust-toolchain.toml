@@ -1,0 +1,8 @@
+# The Cortex-M55 cross target is part of the toolchain, not an ad-hoc
+# `rustup target add` in each lane. The resolved crate versions live in
+# rust/rtic-pilot/Cargo.lock and their digest in third_party/PINS.json.
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["thumbv8m.main-none-eabihf"]

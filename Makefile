@@ -9,6 +9,8 @@ GCOVR ?= .venv/bin/gcovr
 PRE_COMMIT ?= .venv/bin/pre-commit
 UV ?= .venv/bin/uv
 UVX ?= .venv/bin/uvx
+CARGO ?= cargo
+RTIC_TARGET_DIR ?= $(abspath build/rtic)
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 BUILD_DIR ?= build/gcc-debug
@@ -81,7 +83,7 @@ endif
 	build-release configure-ble build-ble build-ble-miniBLE flash-ble desktop \
 	flash view run hil-test ble-hil-test probes size size-ble \
 	arachnid arachnid-ble stack-usage \
-	test test-c test-c-gcc test-python test-suite coverage preflight \
+	test test-c test-c-gcc test-python test-rust test-suite coverage preflight \
 	ci-software check-generated \
 	format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
@@ -474,6 +476,17 @@ preflight-jobs: lint test test-c-gcc
 test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
+# The Rust half of the RTIC pilot. Both legs are --locked: the exact
+# dependency bytes are pinned by the Cargo.lock digest in the single pin
+# authority (third_party/PINS.json, maintained by tools/check_pins.py).
+# CARGO_TARGET_DIR keeps build products under build/, never in the tree.
+test-rust:
+	CARGO_TARGET_DIR=$(RTIC_TARGET_DIR) $(CARGO) check --locked \
+		--target thumbv8m.main-none-eabihf \
+		--manifest-path rust/rtic-pilot/Cargo.toml
+	CARGO_TARGET_DIR=$(RTIC_TARGET_DIR) $(CARGO) test --locked \
+		--manifest-path rust/rtic-pilot/Cargo.toml
+
 test-suite: dev-tools
 	tests/run_suite.sh $(SUITE_ARGS)
 
@@ -518,14 +531,14 @@ hooks: dev-tools
 # Arm leg only: that tool requires arm-none-eabi-gcc even to start, so including
 # it here (or in `check-dev-tools`, which calls it) would abort before any host
 # test could run. Both version checks stay in the Arm leg.
-CI_SOFTWARE := check-pins check-generated lock-check format-check python-lint test
+CI_SOFTWARE := check-pins check-generated lock-check format-check python-lint test test-rust
 ci-software: $(CI_SOFTWARE)
 
 # ci: the full local gate. Without ARM gcc it still runs the entire software
 # gate, then FAILS: a green `make ci` must never claim the firmware legs ran.
 # `make ci-software` is the explicitly software-only opt-out.
 ifeq ($(HAVE_TOOLCHAIN),1)
-ci: check-versions check-dev-tools check-pins check-generated lock-check lint test build symbols size stack-usage
+ci: check-versions check-dev-tools check-pins check-generated lock-check lint test test-rust build symbols size stack-usage
 else
 ci: ci-software
 	@echo "ci: FAIL: ARM toolchain not found — host CTest and Python passed, but build/symbols/size/stack-usage/static-analysis did NOT run" >&2
@@ -534,7 +547,7 @@ ci: ci-software
 endif
 
 # ci-full: the complete gate including hardware targets. Requires the ARM toolchain.
-ci-full: check-versions check-dev-tools check-pins check-generated lock-check lint test build symbols size stack-usage
+ci-full: check-versions check-dev-tools check-pins check-generated lock-check lint test test-rust build symbols size stack-usage
 
 # dev: fast iteration target — configure + build only, no gates, no checks.
 # Use during active development for instant feedback. Not a substitute for ci.
