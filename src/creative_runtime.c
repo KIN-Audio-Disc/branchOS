@@ -1,25 +1,23 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * creative_runtime.c — the boot entry and the UI task; the UI itself lives
- * behind ui_source.h.
+ * creative_runtime.c — the boot entry and the UI cadence accessor.
  *
- * WHAT MOVED WHERE, and why the file still exists. Before the layer split this
- * file was all three layers at once: the service inits, the native/library/UI
- * tasks, the WASM sketch runtime and the FreeRTOS heap. Now:
+ * WHAT MOVED WHERE. Before the layer split this file was all three layers at
+ * once: the service inits, the native/library/UI tasks, the WASM sketch runtime
+ * and the FreeRTOS heap. Now:
  *
- *   services + `native` + `library` tasks   src/system_tasks.c
- *   the sketch runtime, the frame contents  src/ui_source_legacy.c
- *   the boot entry + the UI task loop       here
+ *   services + the remaining USB task   src/system_tasks.c
+ *   the sketch runtime, the frame       src/ui_source_*.c
+ *   boot + the 30 Hz period accessor    here
+ *   the frame counter and dispatch      rust/rtic-pilot (step 5a)
  *
- * The UI task loop is here rather than in either UI source because the frame
- * PERIOD and the frame COUNTER are the scheduler's, not a source's: one task,
- * one cadence, one counter, and a source cannot disagree with the scheduler
- * about how often it is asked to produce a frame (ui_source.h states the same
- * rule from the other side). Everything inside one frame is ui_source_tick().
+ * The frame PERIOD stays in C (DISPLAY_TARGET_FPS) and is read by the Rust UI
+ * divider through creative_runtime_ui_frame_period_ms(): one cadence authority,
+ * not a second hardcoded divider. The frame COUNTER is Rust static state.
  *
- * creative_runtime_start() is unchanged as a contract: main() calls it once and
- * the default image behaves as it did — same services, same priorities, same
- * [ERROR] lines, same 30 Hz frames, same boot log order.
+ * creative_runtime_start() is unchanged as a contract: main() calls it once
+ * and boots with the same services, [ERROR] lines and boot log order. The
+ * scheduler still starts because the USB task remains FreeRTOS in step 5a.
  */
 #include "creative_runtime.h"
 
@@ -32,22 +30,13 @@
 #include "task.h"
 #include "ui_source.h"
 
-#define UI_TASK_STACK_WORDS 1536U
 #define UI_FRAME_PERIOD_MS (1000U / DISPLAY_TARGET_FPS)
 
-/* The one task that asks the UI source for frames. `context` is unused: the
- * source is a link-time choice (AP510_UI_SOURCE), not a runtime one, so there
- * is nothing to hand it. */
-static void ui_task(void *context) {
-    (void)context;
-    TickType_t last_wake = xTaskGetTickCount();
-    uint32_t frame_number = 0U;
-
-    for (;;) {
-        ui_source_tick(frame_number);
-        ++frame_number;
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(UI_FRAME_PERIOD_MS));
-    }
+/* Step 5a: the only UI cadence authority. The Rust hardware task reads this
+ * instead of hardcoding a divider; the tick source itself is TEMPORARY and is
+ * recorded in docs/RTIC_PILOT_ADR.md. */
+uint32_t creative_runtime_ui_frame_period_ms(void) {
+    return UI_FRAME_PERIOD_MS;
 }
 
 bool creative_runtime_start(void) {
@@ -56,11 +45,6 @@ bool creative_runtime_start(void) {
     }
 
     if (!ui_source_init()) {
-        return false;
-    }
-
-    if (xTaskCreate(ui_task, "ui", UI_TASK_STACK_WORDS, NULL, 3U, NULL) != pdPASS) {
-        printf("[ERROR] RTOS task creation failed\r\n");
         return false;
     }
 

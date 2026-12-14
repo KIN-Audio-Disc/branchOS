@@ -661,10 +661,11 @@ if(AP510_ENABLE_BLE AND NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
     )
 endif()
 
-# ── RTIC pilot (steps 1-3) ────────────────────────────────────────────────
+# ── RTIC pilot (steps 1-5a) ───────────────────────────────────────────────
 # The Rust half is a static archive with no allocator. It is linked only into
 # the scheduled image: the bare-metal BLE image keeps its own boot path and
-# does not create the C service tasks the bridge wraps.
+# does not create the C service tasks the bridge wraps. Step 5a hands the
+# UI and library cadences to RTIC hardware tasks; only USB stays FreeRTOS.
 if(NOT AP510_ENABLE_BLE)
     find_program(RTIC_CARGO cargo REQUIRED)
     find_program(RTIC_OBJCOPY arm-none-eabi-objcopy REQUIRED)
@@ -676,7 +677,7 @@ if(NOT AP510_ENABLE_BLE)
     # RTIC 2 always emits a `#[no_mangle] main`. Step 3 keeps C `main()` as
     # the boot entry, so rename the inert RTIC entry in the archive rather
     # than changing the C boot path or allowing duplicate symbols. The
-    # NVIC-bound handler (am_software0_isr) is left untouched.
+    # NVIC-bound handlers (am_software0/1/2_isr) are left untouched.
     add_custom_command(
         OUTPUT "${RTIC_RENAMED_ARCHIVE}"
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RTIC_TARGET_DIR}"
@@ -703,16 +704,21 @@ if(NOT AP510_ENABLE_BLE)
         IMPORTED_LOCATION "${RTIC_RENAMED_ARCHIVE}")
     add_dependencies(ap510_rtic_pilot ap510_rtic_pilot_archive)
     target_link_libraries(ap510dl_template PRIVATE ap510_rtic_pilot)
-    # The vendor startup declares am_software0_isr weak-aliased to
-    # am_default_isr, so a weak reference alone would never pull the Rust
-    # object from the archive. Force it; the strong Rust symbol then wins.
+    # The vendor startup declares all three SOFTWARE handlers weak-aliased
+    # to am_default_isr (vendor/startup/startup_gcc.c:141-143, :327-329), so
+    # a weak reference alone would never pull the Rust object from the archive.
+    # Force them; the strong Rust symbols then become the vector targets.
     target_link_options(ap510dl_template PRIVATE
         "-Wl,-u,am_software0_isr"
-        # Step 3 calls only ap510_rtic_start(); force the other three entries
-        # into the image so the declared ABI is present for the hand-over.
+        "-Wl,-u,am_software1_isr"
+        "-Wl,-u,am_software2_isr"
+        # Force the declared step-5a ABI into the image so the hand-over cannot
+        # silently lose an entry to --gc-sections.
         "-Wl,-u,ap510_rtic_native_mailbox"
         "-Wl,-u,ap510_rtic_post_event"
-        "-Wl,-u,ap510_rtic_ui_tick"
+        "-Wl,-u,ap510_rtic_tick_1ms"
+        "-Wl,-u,ui_source_tick"
+        "-Wl,-u,usb_medium_service"
     )
 endif()
 

@@ -38,7 +38,11 @@ extern uint32_t SystemCoreClock;
 #define configUSE_NEWLIB_REENTRANT 0
 
 #define configUSE_IDLE_HOOK 0
-#define configUSE_TICK_HOOK 0
+/* TEMPORARY step 5a cadence bridge (docs/RTIC_PILOT_ADR.md): each 1 ms tick
+ * is folded into the Rust UI/library dividers by vApplicationTickHook().
+ * Step 5b deletes this hook when SysTick + Ambiq CTimer + the USB ISR own
+ * their cadences and FreeRTOS is removed. */
+#define configUSE_TICK_HOOK 1
 #define configUSE_MALLOC_FAILED_HOOK 1
 #define configCHECK_FOR_STACK_OVERFLOW 2
 

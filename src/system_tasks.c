@@ -3,15 +3,15 @@
  * system_tasks.c — the services and their tasks, with no opinion about pixels.
  *
  * Everything here was creative_runtime_start()'s before the layer split
- * (ui_source.h states the seam). The four inits, their order, the two task
- * priorities, two stack sizes and every [ERROR] line are the ones that ran
- * before; the UI task and the WASM scratch runtime are the only things that
- * left, and they left for src/creative_runtime.c + src/ui_source_*.c.
+ * (ui_source.h states the seam). The four inits and their order are unchanged.
+ * Step 5a moved the UI task to an RTIC hardware task (src/creative_runtime.c
+ * keeps the cadence accessor) and the library task to another RTIC hardware
+ * task; the USB task stays FreeRTOS while its completion ISR hand-over is
+ * still pending.
  *
- * The FreeRTOS heap (ucHeap) and the two FreeRTOS application hooks live here
- * for the same reason: they are the scheduler's, not a UI's. The hooks have to
- * be defined exactly once per image and nothing about them is legacy-UI
- * specific.
+ * The FreeRTOS heap (ucHeap) and the FreeRTOS application hooks live here for
+ * the same reason: they are the scheduler's, not a UI's. The tick hook is a
+ * TEMPORARY step 5a cadence bridge, not the final timer source (ADR).
  */
 #include "system_tasks.h"
 
@@ -31,7 +31,7 @@
 #include "usb_msc.h"
 #endif
 
-#define LIBRARY_TASK_STACK_WORDS 768U
+#define LIBRARY_PERIOD_MS 250U
 
 #if defined(AP510_ENABLE_USB_MSC)
 /* TinyUSB is built with CFG_TUSB_OS = OPT_OS_NONE (src/usb/tusb_config.h), so
@@ -51,33 +51,11 @@ static native_mailbox_t g_native_mailbox;
 static NSX_MEM_SRAM_BSS library_manager_t g_library;
 static audio_service_t g_audio;
 
-static void library_task(void *context) {
-    (void)context;
-    for (;;) {
-        /*
-         * THE MEDIUM-OWNERSHIP HANDSHAKE, in the live path.
-         *
-         * This is the policy that used to live in the remount loop of
-         * src/app_runtime.c — code no target compiles, so it was correct and
-         * unreachable. Stated once in src/usb_medium.h and enforced there:
-         * while a host owns the medium the filesystem is unmounted and nothing
-         * writes to it; when the host lets go of a volume it wrote to, the
-         * volume is mounted again once, from the boot state, and the dirty flag
-         * is cleared in the same step. The medium binding itself is never
-         * released — re-initialising the card is a boot action.
-         *
-         * It is a no-op in an image without mass storage and until boot has
-         * registered a medium, so it costs a function call per tick.
-         */
-        usb_medium_service();
-
-        /*
-         * Storage scanning and tag parsing belong here. The in-memory index is
-         * already usable; a filesystem adapter will feed it without blocking
-         * audio or UI tasks.
-         */
-        vTaskDelay(pdMS_TO_TICKS(250U));
-    }
+/* Step 5a: the only library cadence authority. The Rust hardware task reads
+ * this rather than hardcoding a second divider. The service call itself is
+ * still src/usb_medium.c's usb_medium_service(); nothing is reimplemented. */
+uint32_t system_tasks_library_period_ms(void) {
+    return LIBRARY_PERIOD_MS;
 }
 
 #if defined(AP510_ENABLE_USB_MSC)
@@ -116,11 +94,6 @@ bool system_tasks_start(void) {
      */
     (void)usb_medium_start();
 
-    if (xTaskCreate(library_task, "library", LIBRARY_TASK_STACK_WORDS, NULL, 1U, NULL) != pdPASS) {
-        printf("[ERROR] RTOS task creation failed\r\n");
-        return false;
-    }
-
 #if defined(AP510_ENABLE_USB_MSC)
     if (xTaskCreate(usb_task, "usb", USB_TASK_STACK_WORDS, NULL, USB_TASK_PRIORITY, NULL) !=
         pdPASS) {
@@ -129,10 +102,10 @@ bool system_tasks_start(void) {
     }
 #endif
 
-    /* RTIC pilot, step 4 (docs/RTIC_PILOT_ADR.md): install the bridge after
-     * the C services exist. The priority-6 RTIC hardware task has replaced
-     * the polling `native` task as the mailbox's one consumer; the two ISR
-     * producers now go through the bridge. Boot remains in C. */
+    /* RTIC pilot, step 5a (docs/RTIC_PILOT_ADR.md): install the bridge after
+     * the C services exist. The RTIC hardware tasks have replaced the polling
+     * `native`, `ui` and `library` tasks; only the USB task still needs the
+     * FreeRTOS scheduler. Boot remains in C. */
     if (!ap510_rtic_start()) {
         printf("[ERROR] RTIC pilot bridge start failed\r\n");
         return false;
@@ -150,6 +123,16 @@ native_mailbox_t *system_tasks_native_mailbox(void) {
  * already-constructed state through the bridge header. */
 audio_service_t *system_tasks_audio_service(void) {
     return &g_audio;
+}
+
+/* TEMPORARY step 5a cadence bridge — NOT the final timer design.
+ * The final authority in docs/RTIC_PILOT_ADR.md is SysTick for the 30 Hz UI,
+ * Ambiq CTimer for the ~4 Hz library cadence, and an event-driven USB
+ * completion ISR. Step 5b deletes this hook (and configUSE_TICK_HOOK) when it
+ * installs those sources and removes FreeRTOS. Until then one 1 ms tick is
+ * folded into the Rust dividers here. */
+void vApplicationTickHook(void) {
+    ap510_rtic_tick_1ms(1U);
 }
 
 void vApplicationMallocFailedHook(void) {
