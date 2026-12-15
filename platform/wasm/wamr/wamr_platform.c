@@ -47,10 +47,28 @@ typedef struct wasm_arena_block {
 static wasm_arena_block_t *s_arena_free_list;
 static bool s_arena_initialized;
 
+/* Telemetry only: bytes of the arena committed by live blocks (header plus
+ * payload), and the high water of that value. The allocator never reads them.
+ * Both are uint32_t, bounded by WASM_LINEAR_ARENA_BYTES, so the saturating
+ * updates below cannot overflow. */
+static uint32_t s_arena_committed_bytes;
+static uint32_t s_arena_high_water_bytes;
+
+/* Named queries for host/call-site inspection; no new public header is needed. */
+uint32_t wasm_arena_committed_bytes(void) {
+    return s_arena_committed_bytes;
+}
+
+uint32_t wasm_arena_high_water_bytes(void) {
+    return s_arena_high_water_bytes;
+}
+
 static void arena_init(void) {
     if (s_arena_initialized) {
         return;
     }
+    s_arena_committed_bytes = 0U;
+    s_arena_high_water_bytes = 0U;
     /* The arena array is _Alignas(8) and its address is page-ish aligned from
      * the linker; make the first header's payload 8-aligned regardless. */
     uintptr_t base = (uintptr_t)g_wasm_linear_arena;
@@ -105,6 +123,15 @@ static void *arena_alloc(size_t size) {
             }
             cur->magic = WASM_ARENA_MAGIC;
             memset((uint8_t *)cur + sizeof(wasm_arena_block_t), 0, cur->size);
+            uint32_t footprint = (uint32_t)(sizeof(wasm_arena_block_t) + cur->size);
+            if (footprint > WASM_LINEAR_ARENA_BYTES - s_arena_committed_bytes) {
+                s_arena_committed_bytes = WASM_LINEAR_ARENA_BYTES;
+            } else {
+                s_arena_committed_bytes += footprint;
+            }
+            if (s_arena_committed_bytes >= s_arena_high_water_bytes) {
+                s_arena_high_water_bytes = s_arena_committed_bytes;
+            }
             return (uint8_t *)cur + sizeof(wasm_arena_block_t);
         }
         prev = cur;
@@ -123,6 +150,12 @@ static void arena_free(void *ptr) {
         return; /* not ours; ignore */
     }
     block->magic = 0U;
+    uint32_t footprint = (uint32_t)(sizeof(wasm_arena_block_t) + block->size);
+    if (footprint > s_arena_committed_bytes) {
+        s_arena_committed_bytes = 0U;
+    } else {
+        s_arena_committed_bytes -= footprint;
+    }
     /* Insert sorted by address so coalescing stays simple. */
     wasm_arena_block_t *prev = NULL;
     wasm_arena_block_t *cur = s_arena_free_list;
