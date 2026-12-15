@@ -3,7 +3,7 @@
 [![Firmware CI](https://github.com/two1zero3/ap510dl-template/actions/workflows/ci.yml/badge.svg)](https://github.com/two1zero3/ap510dl-template/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 [![Target: Apollo510D Lite](https://img.shields.io/badge/target-Apollo510D%20Lite-6f42c1.svg)](docs/HARDWARE.md)
-[![Toolchain: Arm GNU 15.2](https://img.shields.io/badge/toolchain-Arm%20GNU%2015.2-0091bd.svg)](config/tool-versions.json)
+[![Toolchain: Arm GNU 15.2.1](https://img.shields.io/badge/toolchain-Arm%20GNU%2015.2.1-0091bd.svg)](config/tool-versions.json)
 
 A reproducible creative sound-exploration and music-player starting point for
 the **Ambiq Apollo510D Lite EVB**. One scheduled image runs four RTIC hardware
@@ -12,9 +12,10 @@ tasks on the Cortex-M55 — native mailbox hand-off (IRQ 92), leafOS UI tick
 completions (IRQ 95). It carries a full CMSIS-DSP library (FIR/biquad/FFT/MFCC,
 MVE-accelerated) and CMSIS-NN, the shipping miniBLE peripheral (advertising,
 encrypted GATT, bond journal) mirroring the display to clients over **KDP** (wire pinned from kin-engines at
-`KDP_VERSION`, currently 8), a sandboxed WAMR engine with transactional hot reload, the
-**Gyrfalcon** software rasteriser at 240×240 (NemaGFX stays as the rollback
-lever), USB-C composite (MSC + CDC), littlefs audio playback through a bounded
+`KDP_VERSION`, currently 8), a sandboxed WAMR engine with transactional hot reload,
+the **NemaGFX** 240×240 panel renderer (the live path; Gyrfalcon is an opt-in
+software-rasteriser rollback behind `AP510_RENDERER_GYRFALCON`, default OFF),
+USB-C composite (MSC + CDC), littlefs audio playback through a bounded
 decoder, a song metadata index, verified J-Link
 flashing, tests, and memory checks.
 
@@ -36,18 +37,31 @@ make wasm-reload
 Start with [Creative music-player platform](docs/CREATIVE_PLATFORM.md) for the
 working runtime, hot-reload workflow, and honest hardware integration status.
 
+## Contents
+
+- [Start here](#start-here) — verified setup and first build
+- [What is included?](#what-is-included) — subsystem status table
+- [Everyday commands](#everyday-commands) — build, test, flash, debug
+- [What the starter firmware does](#what-the-starter-firmware-does) — boot path and console output
+- [Repository map](#repository-map) — where the code lives
+- [Documentation](#documentation) — task-focused guides
+- [Important limitations](#important-limitations) — what is not proven
+- [License and vendor components](#license-and-vendor-components)
+
 ## Start here
 
 If this is your first embedded project, follow the
 [step-by-step getting-started guide](docs/GETTING_STARTED.md). It explains the
 tools, build output, flashing process, and expected console output.
 
-Experienced users on Apple Silicon can bootstrap the software environment with:
+Software-only setup and build (no board needed):
 
 ```sh
-make bootstrap-macos
-make
+make setup && make
 ```
+
+On Apple Silicon, `make bootstrap-macos` installs the software prerequisites
+first; both paths are described in [Getting started](docs/GETTING_STARTED.md).
 
 Hardware commands additionally require SEGGER J-Link 9.62 and Ambiq Apollo DFP
 1.6.0:
@@ -77,8 +91,9 @@ J-Link USB access and the proprietary Ambiq DFP remain host-side concerns.
 | CI and quality gate | Yes | GitHub Actions workflow included |
 | RTIC 2 hardware tasks | **Yes** | Four run-to-completion NVIC/exception tasks; no scheduler, no Rust-half allocator (see `docs/RTIC_PILOT_ADR.md`) |
 | GPIO, I²C, SPI, UART, timers | HAL available | I²C/I2S vtables bound for the AIC3204 output; other higher-level wrappers are optional and not enabled |
-| WAMR / Gyrfalcon | **Yes** | Sandboxed UI sketch on the Gyrfalcon software rasteriser (Apollo510 NemaGFX GPU stays as rollback lever) |
-| USB / PDM / AUDA1777 / MP3 | Contracts/vendor source | Hardware backends remain to be implemented and validated |
+| WAMR / renderer | **Yes** | Sandboxed UI sketch on the **live NemaGFX** panel path; Gyrfalcon software rasteriser is opt-in rollback (`AP510_RENDERER_GYRFALCON`, default OFF — [docs/GYRFALCON.md](docs/GYRFALCON.md) §8) |
+| USB / MP3 / codec output | **DONE (one image)** | MP3 decode + bounded I2S0 output and codec vtable wiring are done (`docs/STATUS.md`); USB-C is MSC + CDC |
+| PDM capture / AUDA1777 / DSP chain | CONTRACT / HISTORICAL / PENDING | No DMA capture; AUDA1777 is the retained EVB backend, not bound; FIR/limiter/mixer are not yet in the live chain (`docs/STATUS.md`) |
 | PSRAM | Experimental | Driver choice is not validated for this EVB |
 | Bluetooth LE (miniBLE host) | **Yes** | One scheduled image; advertising, GATT, SMP, bond journal, KDP uplink |
 | miniBLE | Yes | Shipping host stack in that same image (historical migration notes: BLE_MIGRATION.md; final state: `docs/RTIC_PILOT_ADR.md`) |
@@ -127,7 +142,8 @@ to SEGGER RTT (channel 0, read directly by the J-Link — SWO/ITM is not
 functional on this board), performs and validates a real CMSIS-NN
 `arm_clamp_s8()` operation, initializes the shipping miniBLE host and the
 eMMC/littlefs stores, then installs the RTIC hardware-task bridge for WAMR,
-the Gyrfalcon UI service, USB (MSC + CDC), audio playback and KDP:
+the NemaGFX UI service (Gyrfalcon is available behind
+`AP510_RENDERER_GYRFALCON`), USB (MSC + CDC), audio playback and KDP:
 
 ```text
 [INFO] Apollo510D Lite creative firmware platform
@@ -143,7 +159,7 @@ The current call path is deliberately thin:
 WASM sketch
     -> bounded player API
     -> native hardware-task services (IRQ 92 / SysTick / STimer / USB IRQ 95)
-    -> Gyrfalcon / I2S codec vtable / metadata index
+    -> NemaGFX (opt-in Gyrfalcon) / I2S codec vtable / metadata index
     -> Apollo510L HAL and DMA/IRQ layer
 ```
 
@@ -187,6 +203,10 @@ directly — change application code under `src/` or `ports/` instead.
 - [Getting started](docs/GETTING_STARTED.md) — installation through first flash
 - [Creative platform](docs/CREATIVE_PLATFORM.md) — runtime, sketch loop, and integration status
 - [Architecture](docs/ARCHITECTURE.md) — layers, startup, memory, and dependencies
+- [Status](docs/STATUS.md) — what is DONE, pending, and historical
+- [Roadmap](docs/ROADMAP.md) — where the work goes next
+- [Gates](docs/GATES.md) — what `make ci` proves and what it does not
+- [RTIC pilot ADR](docs/RTIC_PILOT_ADR.md) — the authoritative one-image runtime decision
 - [Toolchain](docs/TOOLCHAIN.md) — exact tools, lockfiles, updates, and CI
 - [Hardware and flashing](docs/HARDWARE.md) — board assumptions and flash safety
 - [Bluetooth LE](docs/BLUETOOTH.md) — stack, controller provisioning, GATT, and validation

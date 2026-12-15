@@ -8,7 +8,7 @@ This package contains an ahead-of-time (AOT) compiled C inference module for **a
 
 ## 📦 Firmware Requirements
 
-- **NS-CMSIS-NN** v7.25.0 (or newer)
+- **NS-CMSIS-NN** v7.26.0 (the version vendored in `vendor/ns-cmsis-nn/`)
 - A C11-compatible toolchain
 
 ## 📦 Module Contents
@@ -89,6 +89,13 @@ Below is the operator distribution breakdown.
 ## 🛠️ Integration Guide
 
 The module ships an `nsx-module.yaml` and `CMakeLists.txt` for the neuralspotx (NSX) build system, exposing `nsx::audio_cmd_aot` as a CMake target.
+
+> **Upstream generation only.** The `cp -r` blocks in Steps 1–2 describe how a
+> fresh heliaAOT output is placed in a *consumer* project. In this repository
+> the module is already checked in at `modules/audio_cmd_aot/` and NS-CMSIS-NN
+> is vendored; regenerate with `make model-aot` (see
+> [models/README.md](../../models/README.md) and `Makefile:200-204`). Do not
+> copy vendored trees by hand.
 
 ### **STEP 1:** Add **nsx-cmsis-nn** dependency to your project
 
@@ -219,8 +226,11 @@ int main(void) {
 
 ## License
 
-This code is licensed under the terms in [LICENSE](./LICENSE).
-Use of this generated module is restricted to Ambiq hardware only.
+The repository's original code is BSD-3-Clause
+([root LICENSE](../../LICENSE)). This generated module is covered by its own
+[heliaAOT LICENSE](./LICENSE) and per-file headers, which state the terms for
+the generated C; check that license before reusing these generated files outside
+this firmware. The BSD-3-Clause grant above does not replace it.
 
 ## Additional Resources
 
