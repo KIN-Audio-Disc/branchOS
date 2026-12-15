@@ -8,7 +8,7 @@ codec, microphones, storage, and USB product hardware exist.
 
 | Capability | State | Entry point |
 | --- | --- | --- |
-| Cortex-M55 RTIC runtime | Builds | Four RTIC 2 hardware tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95 (`docs/RTIC_PILOT_ADR.md`) |
+| Cortex-M55 RTIC runtime | Builds | Four RTIC 2 hardware tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95 (`docs/RTIC_ADR.md`) |
 | Native/VM boundary | Builds and is host-tested | `src/native_mailbox.*` |
 | WASM engine | Builds | WAMR 2.4.6 fast interpreter with a fixed 224 KiB arena |
 | WASM rollback | Implemented | A new module is validated and instantiated before the old one is unloaded |
@@ -19,6 +19,11 @@ codec, microphones, storage, and USB product hardware exist.
 | Song metadata index | Implemented and host-tested | `src/library_manager.*` |
 | Audio service contracts | Implemented | `src/audio_service.*` |
 | CMSIS-NN/heliaCORE | Builds and smoke-tested | Existing acceleration path remains available |
+
+The panel is an RGB565 sink on the live NemaGFX path; Gyrfalcon is opt-in.
+Color policy is not a branchOS decision: one gyrfalcon quantizer emits RGB565
+from RGB888 with blue noise, and leafOS RGB222 bytes are not decoded here.
+Authority: `site/docs/QUANTIZATION_AUTHORITY.md`.
 
 The J-Link browser mirror is a development transport, not the production
 30 Hz display path. It reads the live RGB565 framebuffer and serves it as a
@@ -34,7 +39,7 @@ the MRAM journal, and is polled by the STimer compare0 (4 Hz) hardware task. A
 controller failure is reported by `[HIL] FAIL` during boot before the runtime
 starts. Radio tooling and tests remain part of the repository; the historical
 migration notes in `docs/BLE_MIGRATION.md` are superseded by the final state in
-`docs/RTIC_PILOT_ADR.md`.
+`docs/RTIC_ADR.md`.
 
 ## Hardware-dependent work still required
 
@@ -42,7 +47,7 @@ The following are architectural seams, not claims of working hardware support:
 
 - **AUDA1777:** implement the board-specific I²C register setup, I²S pinmux,
   clocks, mute/power sequencing, and DMA backend. The current tree has no
-  authoritative AUDA1777 register source or confirmed AP510DL pin assignment.
+  authoritative AUDA1777 register source or confirmed branchOS board pin assignment.
 - **PDM microphones:** bind the Ambiq PDM HAL/NSX audio module to confirmed
   pins and DMA buffers, then feed its half/full callbacks into
   `native_mailbox_push_from_isr()`.
@@ -51,7 +56,7 @@ The following are architectural seams, not claims of working hardware support:
   mixer stages and device-cycle timing remain unproven hardware work.
 - **USB Audio Class:** the AmbiqSuite TinyUSB snapshot and Apollo5 device
   controller source are in `third_party/tinyusb`. UAC2 descriptors, isochronous
-  feedback/clock policy, and AP510DL USB PHY validation are intentionally
+  feedback/clock policy, and board USB PHY validation are intentionally
   build-gated.
 - **Storage:** eMMC/littlefs and `/audio.index` are mounted at boot; ID3 parsing
   and a persistent journal remain unproven.
@@ -75,7 +80,7 @@ RTIC hardware tasks (run-to-completion, four sources only)
 ```
 
 No C task is created and no scheduler heap is used; the only Rust-side state is
-static. Hardware details and the one-image decision live in `docs/RTIC_PILOT_ADR.md`.
+static. Hardware details and the one-image decision live in `docs/RTIC_ADR.md`.
 
 WASM never receives a peripheral address, DMA pointer, interrupt callback, or
 unbounded allocation. Its initial API is deliberately tiny:

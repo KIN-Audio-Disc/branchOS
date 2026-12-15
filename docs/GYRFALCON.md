@@ -74,6 +74,13 @@ ecosystem. NemaGFX is removed once parity is proven.
 | 5 WASM surface | `src/gyrfalcon_wasm.{c,h}` | Stable C ABI compiled for WAMR; the sketch-facing host imports (see §6). |
 | Accel backend | `src/gyrfalcon_gpu_nemap.{c,h}` | NemaP backend: own command-list encoder + register HAL (replaces `nema_hal.c` + `lib_nema_apollo510_nemagfx.a`), D-cache flush, IRQ 28 completion, VG/TTF path. |
 
+**Color policy (live authority).** Gyrfalcon owns the one quantizer: its RGB888
+work surface becomes RGB565 for the panel with the generated blue-noise mask,
+and the same mask policy derives RGB222 for the leafOS ABI. Bayer is a
+superseded matrix, not live policy. branchOS owns only the panel sink (NemaGFX
+still presents RGB565; Gyrfalcon is opt-in), and it does not decode leafOS
+RGB222 bytes. Authority: `site/docs/QUANTIZATION_AUTHORITY.md`.
+
 ## 3. Primitive + state op set (frozen with KDP)
 
 | Op | Params | NemaP mapping (datasheet §24.1) |

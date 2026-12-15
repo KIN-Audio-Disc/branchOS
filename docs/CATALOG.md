@@ -1,8 +1,10 @@
 # CATALOG — mounting a pica pack on the device
 
 **Status:** data path only. `src/catalog_mount.c` opens a pack that is already in
-storage and hands a row draw its fields. There is no renderer, no dither and no
-UI here — that is the blit's job and a later stage's problem.
+storage and hands a row draw its fields. There is no renderer, no quantization
+and no UI here — the blit and the panel sink are later stages. Device color
+policy has one owner, `site/docs/QUANTIZATION_AUTHORITY.md`; this read path
+does not implement a second one.
 
 The wire is pica v2, frozen in `kin-engines/pica/docs/FORMAT_V2.md`. That
 document is the authority; this one records what *this* repository does with it.
@@ -371,11 +373,15 @@ consumer relationship in one direction only.
 - **No release art ingest.** A folder of music has no sleeves, and the packer's
   cover channel is a hash-derived stand-in, so an ingested pack has
   `art_count == 0` and a device draws its text placeholder.
-- **No dither, no render, no UI.** Dithering is the blit's single pass, and the
-  blit is not this stage.
+- **No render, no UI; quantization is not owned here.** SUPERSEDED by
+  `site/docs/QUANTIZATION_AUTHORITY.md`: the earlier text read "No dither, no
+  render, no UI. Dithering is the blit's single pass, and the blit is not this
+  stage." The mount still does no rendering, but "no dither" and "the blit's
+  single pass" are no longer live claims. One gyrfalcon quantizer emits RGB565
+  from RGB888 using blue noise; branchOS owns the panel sink, not color policy.
 - **Not yet in the firmware image.** `src/catalog_mount.c` is wired into the
   host test target only (`tests/host/CMakeLists.txt`). Adding it to
-  `ap510dl_template` is a one-line `target_sources` change once a caller exists;
+  `branchos` is a one-line `target_sources` change once a caller exists;
   it is not done here because the ARM build cannot be verified in this change.
 
 ---

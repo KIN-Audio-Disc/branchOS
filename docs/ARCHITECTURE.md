@@ -10,11 +10,11 @@ The product is eight systems, each with one owner agent in `.pi/agents/` and
 | 1 | **Arachnid** | host debug + HIL verification kit | `tools/arachnid.py`, `ble_*`, `rtt_*`, `hil_test` | `tools/hil_markers.py` + `src/hil_markers.h` | verification-hil |
 | 2 | **WASM** | GLUE between leafOS and the system services (WAMR fast interpreter). It was the UI front-end until 2026-11-17; the UI is leafOS's now | `src/wasm_engine.c`, and leafOS's own sketch verbs (the old `platform/wasm/player_api.h` is superseded) | descriptor ABI pinned by `tests/test_wasm_abi.c` | wasm-playground |
 | 3 | **Gyrfalcon** | GFX rasterizer (KDP's render half) | `src/gyrfalcon_*.{c,h}` | golden PPM corpus in `tests/fixtures/kdp_v4/golden/` | kdp-device-media |
-| 4 | **RTIC hardware tasks** | scheduler + the system services (audio, storage, catalog, radio, USB) | `rust/rtic-pilot/src/tasks.rs` (four run-to-completion tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95), `src/system_tasks.c`, `src/creative_runtime.c`, `src/usb_msc.c`; the pre-port FreeRTOS task topology and src/app_runtime.c are gone | `config/image-symbols.json` + the final state in `docs/RTIC_PILOT_ADR.md` | app-runtime |
+| 4 | **RTIC hardware tasks** | scheduler + the system services (audio, storage, catalog, radio, USB) | `rust/rtic/src/tasks.rs` (four run-to-completion tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95), `src/system_tasks.c`, `src/creative_runtime.c`, `src/usb_msc.c`; the pre-port legacy scheduler task topology and src/app_runtime.c are gone | `config/image-symbols.json` + the final state in `docs/RTIC_ADR.md` | app-runtime |
 
-The scheduler replacement is COMPLETE: `docs/RTIC_PILOT_ADR.md` is the decision
+The scheduler replacement is COMPLETE: `docs/RTIC_ADR.md` is the decision
 record and the authority for the final one-image state.
-| 5 | **MiniBLE** | BLE HCI host (shipping in the one image) | `ports/miniBLE/` | `docs/RTIC_PILOT_ADR.md` integration 1 final state; `docs/BLE_MIGRATION.md` is historical | ble-migration |
+| 5 | **MiniBLE** | BLE HCI host (shipping in the one image) | `ports/miniBLE/` | `docs/RTIC_ADR.md` integration 1 final state; `docs/BLE_MIGRATION.md` is historical | ble-migration |
 | 6 | **KDP** | BLE draw commands (wire format) | `src/kdp_*`, `tools/kdp_*`, `desktop/kin_mirror.c` | `src/kdp_protocol_table.inc`, generated from the pin by `tools/check_generated.py` | kdp-clients |
 | 7 | **CMSIS-NN / HELIAcore** | edge inference + AOT compile | `src/cmsis_nn_result.[ch]`, `modules/audio_cmd_aot` | *kernels not vendored yet* (spec C4); helia-aot pinned tool | audio-service |
 | 8 | **CMSIS-DSP** | audio DSP on M55/Helium | `src/audio_dsp.c`, `aic3204_dsp.c` | `modules/ns-cmsis-dsp` (vendored) | audio-service |
@@ -31,7 +31,7 @@ visible memory use, and explicit hardware assumptions. Four RTIC hardware tasks
 supply the kernel and the system services; **leafOS supplies the user OS**. The
 leafOS decision was made 2026-11-17 (the site's `KIN-AGENTS/docs/ECOSYSTEM.md` F5 records
 why, and what was measured); the completed scheduler replacement is recorded in
-`docs/RTIC_PILOT_ADR.md`.
+`docs/RTIC_ADR.md`.
 
 ## Software layers
 
@@ -49,7 +49,7 @@ leafOS (`third_party/leafos`, pinned by third_party/PINS.json)   ← THE USER OS
 WASM glue module (WAMR fast interpreter, transactional swap)     ← THE GLUE
   └─ reads leafOS state (lk_media, lk_volume, lk_screen, lk_playing …) and
      calls the services; draws through leafOS's sketch verbs. It is not the UI
-Application runtime (`src/` + `rust/rtic-pilot/`)                ← THE SYSTEM OS
+Application runtime (`src/` + `rust/rtic/`)                ← THE SYSTEM OS
   ├─ four RTIC hardware tasks (no scheduler, no software tasks):
   │    native mailbox hand-off (IRQ 92), UI tick (SysTick, 30 Hz),
   │    library/housekeeping (STimer compare0, 4 Hz), USB completions (IRQ 95)
@@ -77,6 +77,13 @@ NemaGFX port, TinyUSB and CMSIS-NN. There is no Cordio image and no second BLE
 ELF; `docs/BLE_MIGRATION.md` is the historical record. Static archives are
 demand-linked.
 
+**Panel color boundary (live).** NemaGFX presents an RGB565 panel framebuffer;
+Gyrfalcon remains the opt-in software rasteriser. Color policy is not owned in
+branchOS: one gyrfalcon quantizer emits RGB565 from RGB888 with a blue-noise
+mask, and branchOS is the panel sink. leafOS RGB222 bytes are not decoded into
+RGB565 here — the panel producer re-packs from RGB888. Authority:
+`site/docs/QUANTIZATION_AUTHORITY.md`.
+
 ## What leafOS being the user OS conserves, and what it retires
 
 Measured 2026-11-17 against `src/` (23,104 lines). The mismatch this decision
@@ -94,7 +101,7 @@ are **1,589 lines net** — 1,605 of `.c` gone, 16 added where `aic3204.c` and
 earlier "down 1,942 from 23,253" figure spanned the KINCAT retirement as well
 and could not be reproduced from any single parent, so it is replaced by the
 measured pair.) The image is byte-identical either way
-(`build/gcc-debug/ap510dl_template.bin`, 242,456 B, SHA-256 `55d49811…`), which is
+(`build/gcc-debug/branchos.bin`, 242,456 B, SHA-256 `55d49811…`), which is
 the proof that what was deleted was in no image. **Re-verified 2026-11-14** by a
 clean cross build (`rm -rf build/gcc-debug && make build`, arm-none-eabi-gcc
 15.2.1, 136 targets): the resulting `.bin` hashes to
@@ -116,7 +123,7 @@ proprietary SDK, so this number is evidence from a machine that has one.
 | **Gone with KINCAT (052aaa5)** | `track_list.c` (77) | the catalog→rows adapter addressed the KINCAT catalog format, which the dialect retirement deleted. It is not "judged at the port" any more: there is no row store for it to read |
 | **Kept untouched** | audio, storage, catalog, mixtape, BLE, USB, KDP transport, panic, debug (13,424) | they are services. leafOS has no opinion about a codec |
 
-HISTORICAL (2026-11-17, before the pilot): the FreeRTOS task topology lived
+HISTORICAL (2026-11-17, before the pilot): the pre-pilot scheduler task topology lived
 inside the file being retired. `src/creative_runtime.c` used to create the
 `native` (priority 6), `ui` (3) and `library` (1) tasks, so deleting it because
 "leafOS draws the UI" would have taken the audio and library services with it.
@@ -169,7 +176,7 @@ continuing with partially initialized state.
 | File | Responsibility |
 | --- | --- |
 | `src/main.c` | Runtime initialization, diagnostic output, miniBLE/storage boot, and main loop |
-| `rust/rtic-pilot/src/tasks.rs` | The four RTIC hardware tasks (native IRQ 92, SysTick, STimer compare0, USB IRQ 95) |
+| `rust/rtic/src/tasks.rs` | The four RTIC hardware tasks (native IRQ 92, SysTick, STimer compare0, USB IRQ 95) |
 | `src/system_tasks.c` | Service init, STimer accessor, decode accessor, RTIC bridge start |
 | `src/audio_board_bindings.c` | The single AIC3204 I²C and I2S0 DMA vtable owner |
 | `src/audio_cmd_aot_smoke.c` | heliaAOT audio_cmd golden-data boot check |
@@ -178,7 +185,6 @@ continuing with partially initialized state.
 | `src/native_mailbox.c` | Bounded ISR-to-task event transport |
 | `src/audio_service.c` | AUDA1777, PDM, MP3, and USB backend contracts |
 | `src/audio_player.c` | Player state machine and sample delivery |
-| `src/ble_peripheral.c` | BLE host wiring, GATT, KDP mirror |
 | `src/bond_store.c` | Persistent bond journal in MRAM |
 | `src/cdc_protocol.c` | Line-based USB CDC protocol: transport and playback surface (PING/INFO/STORAGE/STATUS/PLAY/PAUSE/STOP/NEXT/PREV/SEEK/VOLUME) plus the MIXTAPE-* layer. The KINCAT catalog commands (PUT/DEL/LIST/GET/TRACKS/COUNT/SCAN) were retired with the dialect in 052aaa5 |
 | `src/usb_msc.c` | eMMC as USB mass-storage drive |
@@ -192,8 +198,7 @@ continuing with partially initialized state.
 | `src/debug.c` | Consolidated debug output: `printf()` → SEGGER RTT channel 0 |
 | `src/segger_rtt.c` | Minimal SEGGER RTT control-block + buffer implementation |
 | `src/creative_runtime.c` | SysTick wrapper and the C/RTIC bridge (principal UI frame and library periods) |
-| `src/ble_peripheral.c` | HISTORICAL Cordio BLE wiring; kept as reference, not compiled |
-| `src/ble_mini_host.c` | The shipping miniBLE host (GATT, SMP, KDP mirror, bond store) |
+| `src/ble_mini_host.c` | The one shipping BLE host: host wiring, GATT, SMP, KDP mirror and bond store |
 
 The separation keeps deterministic logic host-testable without mocking the
 microcontroller. The storage pair is the worked example: `src/storage_emmc.c`
@@ -267,7 +272,7 @@ whether the LUN is exposed and `AP510_UI_SOURCE` only selects which UI source
 draws; neither produces a second ELF. PDM capture and USB Audio remain staged
 work (see [ROADMAP](ROADMAP.md)).
 
-PSRAM exists but has no validated AP510DL driver choice. The shipping BLE host
+PSRAM exists but has no validated branchOS driver choice. The shipping BLE host
 is miniBLE (HCI over RPMsg to the installed CM4 controller), compiled into the
 same image as the rest of the runtime; `docs/BLE_MIGRATION.md` is historical,
-superseded by the final state in `docs/RTIC_PILOT_ADR.md`.
+superseded by the final state in `docs/RTIC_ADR.md`.

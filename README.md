@@ -1,6 +1,6 @@
-# Apollo510D Lite firmware template
+# branchOS
 
-[![Firmware CI](https://github.com/two1zero3/ap510dl-template/actions/workflows/ci.yml/badge.svg)](https://github.com/two1zero3/ap510dl-template/actions/workflows/ci.yml)
+[![Firmware CI](https://github.com/two1zero3/branchOS/actions/workflows/ci.yml/badge.svg)](https://github.com/two1zero3/branchOS/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 [![Target: Apollo510D Lite](https://img.shields.io/badge/target-Apollo510D%20Lite-6f42c1.svg)](docs/HARDWARE.md)
 [![Toolchain: Arm GNU 15.2.1](https://img.shields.io/badge/toolchain-Arm%20GNU%2015.2.1-0091bd.svg)](config/tool-versions.json)
@@ -18,6 +18,16 @@ software-rasteriser rollback behind `AP510_RENDERER_GYRFALCON`, default OFF),
 USB-C composite (MSC + CDC), littlefs audio playback through a bounded
 decoder, a song metadata index, verified J-Link
 flashing, tests, and memory checks.
+
+**branchOS** is the core layer of the KIN stack: RTIC hardware tasks own the
+machine, leafOS owns the pixels and the user experience. The legacy scheduler
+is retired — it was unlinked at the RTIC cutover and its vendored source tree
+has been removed. There is no fallback scheduler image.
+
+**Panel color:** branchOS owns the panel sink, not color policy. NemaGFX is the
+live RGB565 path (Gyrfalcon is opt-in); one gyrfalcon quantizer emits RGB565
+from RGB888 with blue noise, and leafOS RGB222 bytes are not decoded here.
+Authority: `site/docs/QUANTIZATION_AUTHORITY.md`.
 
 The normal edit/build loop is intentionally simple:
 
@@ -182,7 +192,7 @@ is understood and deliberately bypassed.
 │                                (ARACHNID debug framework — see docs/ARACHNID.md)
 ├── desktop/                     Raylib companion app (KIN Sync; Devices/Library/Catalog)
 ├── ports/miniBLE/               Shipping miniBLE host (HCI, GATT, SMP, LE audio)
-├── vendor/                      Vendored Ambiq SDK and CMSIS-DSP/NN sources (legacy FreeRTOS archive kept as reference only)
+├── vendor/                      Vendored Ambiq SDK and CMSIS-DSP/NN sources (legacy scheduler archive kept as reference only)
 ├── cmake/nsx/                   Vendored NSX build glue
 ├── config/                      Tool versions and memory budgets
 ├── ghidra/                      BLE controller reverse-engineering project
