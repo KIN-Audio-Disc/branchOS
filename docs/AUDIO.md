@@ -1,5 +1,7 @@
 # Audio output path
 
+> **Authority:** the device-audio subsystem split and player state machine live in `site/docs/AUDIO_PLAYBACK_STATE.md`. This file owns board wiring, clock arithmetic and underrun reporting only.
+
 The output path is a TLV320AIC3204 codec driven from I2S0. This document records
 what the code does, the arithmetic behind every clock value, and — explicitly —
 what is still unproven because it has never run on a device.
