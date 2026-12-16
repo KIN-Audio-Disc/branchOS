@@ -1,13 +1,13 @@
 /* as-nav-action-probe.ts — the AS half of the nonzero-@action parity test.
  *
- * It lives outside as/entry.ts so the shipped module's import set is untouched.
+ * It lives outside src/entry.ts so the shipped module's import set is untouched.
  * The host copies the CORE|HOST lanes into these bytes, the SHIPPED NavResolver
  * reads field 23, and the exports answer the id and the name it consumed. */
-import * as sk from "../../as/sketch.generated";
+import * as sk from "../../src/generated/sketch.generated";
 import {
   STATE_LANE_CORE, STATE_LANE_HOST
-} from "../../as/state.generated";
-import { NavDecision, NavResolver } from "../../as/nav";
+} from "../../src/generated/state.generated";
+import { NavDecision, NavResolver } from "../../src/nav";
 
 const bytes = new Uint8Array(384);
 const resolver = new NavResolver();

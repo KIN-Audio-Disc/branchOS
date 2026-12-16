@@ -55,11 +55,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # FULL HISTORY, not the default depth-1. The pin row DEREFERENCES
-      # `pin.sourceCommit:dist/leafos-core.wasm` and hashes the answer; on a
-      # shallow clone that commit is simply absent, and the honest report is a
-      # red row, not a skip. So the history the assertion needs is checked out
-      # here — the network cost is this repo's own log, nothing else.
+      # FULL HISTORY, not the default depth-1. The pin row DEREFERENCES the
+      # pin's TAG to a commit (scripts/pin-identity.mjs) and hashes
+      # `<tag>:dist/leafos-core.wasm`; on a shallow clone that commit is
+      # simply absent, and the honest report is a red row, not a skip. So the
+      # history the assertion needs is checked out here — the network cost is
+      # this repo's own log, nothing else.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -78,7 +79,7 @@ jobs:
       # node tests, and this is a node pin, not a toolchain: keep it a node pin.
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.14.0"
       - name: pin integrity + ABI surface
         run: node --test tests/leafos-pin.test.mjs tests/leafos-abi.test.mjs
 
@@ -101,8 +102,8 @@ jobs:
       # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
       # URL for that one clone instead of widening the token's reach.
       # FULL HISTORY: the host gate's node suite includes the pin row, which
-      # dereferences the pin's sourceCommit (see job 1). A depth-1 clone has no
-      # such commit, so the row would fail for the checkout's reason rather
+      # dereferences the pin's TAG to a commit (see job 1). A depth-1 clone has
+      # no such commit, so the row would fail for the checkout's reason rather
       # than the code's.
       - uses: actions/checkout@v4
         with:
@@ -117,7 +118,7 @@ jobs:
       # job used to carry its own apt list, node pin, `npm ci` and a decoder
       # install that omitted --break-system-packages — four chances to drift from
       # the release lane, and the release lane is the copy that lost asc and
-      # Pillow. Node 22 is passed because this lane deliberately pins it, and emsdk
+      # Pillow. Node 22.14.0 is the one declared pin in every lane, and emsdk
       # is turned OFF: this lane has never installed it — its wasm32 clang is the
       # distro clang/lld the action installs, found by the capability probe below —
       # and setup-emsdk is a whole-toolchain download. That is a minute or two on
@@ -125,7 +126,7 @@ jobs:
       # lot; it is not worth slowing the lane that runs most often.
       - uses: ./.github/actions/toolchain
         with:
-          node-version: "22"
+          node-version: "22.14.0"
           emsdk: "false"
       - name: The submodule is at the recorded pin, not ahead of it
         # A `+` prefix means the checkout is ahead of what this repo records

@@ -48,32 +48,42 @@ hashes are content addresses — none is an identity at this seam.
 
 ## Door counts, by commit (source is not pin)
 
-Three different counts are in circulation; each belongs to a different tree, so
-never substitute one for another:
+Four different counts are in circulation; each belongs to a different tree or
+release, so never substitute one for another:
 
 - **82 `leafos` doors** is the SOURCE host table asserted by
   `AP510DL_TEMPLATE/tests/test_creative_guest.c`, introduced at template commit
   `4d006f5` (`template: migrate pins to KDP v5 ...`). It is the full door
   surface a native host can register, not what a guest imports.
-- **32 imports (29 `leafos` + 3 `albatross`)** is the current source guest:
-  PLAYING's control ring binds the two queue-step doors in addition to the
-  v8 transform, text-align and Albatross doors. The published `v0.37.1` guest
-  still has the older 30-import set until this change is released.
+- **34 imports (31 `leafos` + 3 `albatross`)** is the PUBLISHED guest at
+  `v0.39.0` — count them in `dist/leafos-creative.pin.json`. PLAYING's control
+  ring binds the two queue-step doors in addition to the v8 transform,
+  text-align and Albatross doors. This is the number a consumer pins; the
+  source guest can be ahead of or behind it.
+- **39 imports (33 `leafos` + 6 `albatross`)** is the current source guest:
+  the 33 core/host doors include SETTINGS' two generic setting doors, and the
+  six `albatross` doors are the three PLAYING projection doors plus the three
+  SETTINGS ping-pong doors below. Five of them (the two setting doors and the
+  three ping-pong doors) are pending the next release rebuild; no published pin
+  carries them. The intermediate **32 imports (29 `leafos` + 3 `albatross`)**
+  belonged to the source guest after the two queue-step doors landed and before
+  the further doors that reached `v0.39.0`; it is not what any pin says.
 - **26 imports (23 `leafos` + 3 `albatross`)** belongs to the earlier guest
   built at leafos commit `2b46d7d` (`leafos: bind Albatross to the shipped
   PLAYING ring`). It is the count still named in `CHANGELOG.md` and in the
   older pin's change register, not the current one.
 
-The three `albatross` doors stay in their own import module, outside the
-handshake surface: a host that has not bound an authority cannot answer them
-with a real time. `/kin` answers them through the same product binding at
+The `albatross` doors stay in their own import module, outside the handshake
+surface: a host that has not bound an authority cannot answer them with a real
+time. `/kin` answers them through the same product binding at
 `WEBSITE/apps/store/src/lib/leafos/creativeBridge.ts`, and the device answers
 them at `AP510DL_TEMPLATE/src/creative_guest.c`; both return NO_AUTHORITY only
-when no authority is bound.
+when no authority is bound. Adding a guest import here never grows the
+`leafos` door table, the generated façade or the 524373 core ABI handshake.
 
 ## AS-facing entry points
 
-`as/albatross.ts` is the thin caller surface over that projection. A test
+`src/albatross.ts` is the thin caller surface over that projection. A test
 sketch calls `Albatross.load(release_id, track_no, duration_ms, position_ms)`
 to install a loaded canonical key with the authority's signed milliseconds,
 reads `durationSeconds()` / `positionSeconds()` from the media door, asks
@@ -82,8 +92,23 @@ reads `durationSeconds()` / `positionSeconds()` from the media door, asks
 play/pause flip. `UNKNOWN_MS` is the authority's `-1`, passed through
 untouched; `NO_AUTHORITY` (-1) is the control door's named refusal, distinct
 from its `0` (paused) and `1` (playing) results. Only the first four doors are
-fixture-only; the two time reads and the control door are bound in the shipped
-guests. No six-state machine, key map or time conversion is duplicated in AS.
+fixture-only; the two time reads, the control door and the three ping-pong
+doors are bound in the shipped guests. No six-state machine, key map or time
+conversion is duplicated in AS.
+
+The same surface carries the WEBSITE bridge's three ping-pong doors:
+`pingpongStatus()` answers -1 inactive or 0/1 active with the current track;
+`pingpongStart(start_track, fade_ms)` and `pingpongStop()` are i32 doors that
+refuse with NO_AUTHORITY (-1) when the pinned wasm lacks the local exports.
+`src/pages/settings.ts` binds one SETTINGS ring `target: "@pingpong"` to a
+caller that reads status first, then starts from track 0 with
+`fade_ms = settingGet(LK_SETTING_CROSSFADE) * 100`, or stops when active. The
+crossfade numeric row is unchanged; the page holds no loop, current track,
+fade or per-draw allocation. `tests/leafos-albatross-as.test.mjs` compiles a
+caller that maps those three methods to exactly those three imports, and
+`tests/leafos-albatross-player.test.mjs` drives the SETTINGS ring tap through
+the core to prove the status-based choice, the refusal, and that a change to
+the crossfade setting reaches `fade_ms` as `value * 100`.
 
 `tests/fixtures/as-albatross-sketch.ts` is a real asc-compiled caller that
 presents the read/resume view, and `tests/leafos-albatross-as.test.mjs` replays
@@ -95,7 +120,7 @@ the canonical key in the log, a `-1` duration that survives as `-1` through
 
 ## Shipped-player decision
 
-The shipped `as/pages/playing.ts` is a caller of the one projection, not a
+The shipped `src/pages/playing.ts` is a caller of the one projection, not a
 second transport and not a second clock. On a PLAYING frame it reads
 `durationSeconds()` and, only when that answer is measured,
 `positionSeconds()`. There is no `world.mediaDur` / `world.mediaPos` fallback:
@@ -115,7 +140,7 @@ with `motion_cursor_reset_target_q16` (id 49) in the same motion record; a
 refused step or seek, an out-of-range seek, an unknown duration and an
 in-range seek with no measured position delta advance nothing. The page
 neither issues the jump nor keeps a page-local reset latch.
-`as/runtime.ts` observes the generation in the state lane on every presentation
+`src/runtime.ts` observes the generation in the state lane on every presentation
 and holds the notice until PLAYING paints; a hidden IND gate or a crossfade that
 shows another page cannot lose it, and a non-zero generation on the first
 observation is an event. The core keeps the id-49 target beside the generation

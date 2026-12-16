@@ -1,11 +1,12 @@
 // build-leafos-wasm.mjs — the pinned S3 wasm build (LEAFOS S3).
 //
-// Pins the compiler + flags and emits dist/leafos-core.wasm plus a size
-// report. The compiler MUST be the emscripten-bundled clang 24
-// (Target: wasm32); Apple clang 17 cannot target wasm32 — proven in
-// docs/archive/evidence-2026-10-09/leafos-s3-smoke.log. The toolchain file
-// keeps raw `clang` as its default, so this script passes the override
-// explicitly (see <kin-engines>/gyrfalcon/cmake/wasm32-toolchain.cmake).
+// Pins the flags and emits dist/leafos-core.wasm plus a size report. The
+// compiler MUST target wasm32 (the emscripten-bundled clang 24 does; Apple
+// clang 17 cannot — docs/archive/evidence-2026-10-09/leafos-s3-smoke.log).
+// There is NO baked-in /opt/homebrew path: the compiler comes from --clang,
+// LEAFOS_WASM_CLANG, or `wasm32-clang` on PATH, and is capability-probed below.
+// The toolchain file keeps raw `clang` as its default, so this script passes
+// the override explicitly (see <kin-engines>/gyrfalcon/cmake/wasm32-toolchain.cmake).
 //
 // Usage: `node scripts/build-leafos-wasm.mjs [flags]`, and `--help` prints the
 // flags. They are the FLAGS table below, which the PARSER reads and the help is
@@ -21,8 +22,12 @@
 // Exit codes: 0 built (or helped), 1 build failure, 2 usage error.
 //
 // Emits <out>/leafos-core.wasm and prints its sha256 — the value the
-// consumer pins (the website keeps the artefact and checks this hash).
-// Env: LEAFOS_WASM_CLANG overrides the pinned compiler path;
+// consumer pins (the website keeps the artefact and checks this hash). The
+// module is stamped with a `producers` custom section naming the clang that
+// actually built it: two clang builds can print the same 24.0.0git banner yet
+// differ on whether they emit that section, and publish-pin must derive the
+// toolchain from the bytes rather than from a constant here.
+// Env: LEAFOS_WASM_CLANG names the compiler (the --clang fallback, then PATH);
 //      LEAFOS_KIN_ENGINES_DIR does the same for --kin-engines (the tests use
 //      the flag, a shell uses whichever is convenient).
 //
@@ -42,7 +47,7 @@
 // and an unpinned module matches neither.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -54,7 +59,24 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // repo publishes.
 const leafosDir = root;
 
-const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
+// One compiler resolution rule for every lane. An absolute homebrew path here
+// made local and CI builds disagree about which compiler produced the bytes.
+function findCompiler(explicit) {
+	if (explicit) return resolve(explicit);
+	for (const dir of (process.env.PATH ?? '').split(':')) {
+		if (!dir) continue;
+		const candidate = join(dir, 'wasm32-clang');
+		try {
+			accessSync(candidate, fsConstants.X_OK);
+			return candidate;
+		} catch {
+			// Not on PATH in this directory; try the next one.
+		}
+	}
+	console.error('build-leafos-wasm: no compiler: pass --clang <path> or set LEAFOS_WASM_CLANG');
+	console.error('  `wasm32-clang` was not found on PATH; a compiler that cannot target wasm32 is refused below.');
+	process.exit(1);
+}
 
 // ── THE INTERFACE, IN ONE PLACE ───────────────────────────────────────────
 // Every flag takes a value, because a flag that takes none is the shape that
@@ -124,7 +146,7 @@ function helpText() {
 		'local integration only, not for publishing.',
 		'',
 		'env:',
-		'  LEAFOS_WASM_CLANG        the compiler path --clang falls back to',
+		'  LEAFOS_WASM_CLANG        the compiler path --clang falls back to (else wasm32-clang on PATH)',
 		'  LEAFOS_KIN_ENGINES_DIR   the checkout --kin-engines falls back to',
 		'',
 		'exit: 0 built (or helped), 1 build failure, 2 usage error'
@@ -146,7 +168,7 @@ const kinEnginesDir = kinArg ? resolve(kinArg) : pinnedKinEngines;
 const unpinned = kinEnginesDir !== resolve(pinnedKinEngines);
 const toolchain = join(kinEnginesDir, 'gyrfalcon', 'cmake', 'wasm32-toolchain.cmake');
 
-const clang = resolve(given.get('--clang') ?? process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG);
+const clang = findCompiler(given.get('--clang') ?? process.env.LEAFOS_WASM_CLANG);
 const outDir = resolve(given.get('--out') ?? join(root, 'dist'));
 
 function sh(cmd, args, opts = {}) {
@@ -238,6 +260,82 @@ sh('cmake', [
 // CMakeLists.txt — wasm-ld dead-strips anything missing from it).
 sh('cmake', ['--build', buildDir, '--target', 'leafos-core-wasm', '-j']);
 
+// 3a. Provenance from the compiler that actually ran, not a typed constant.
+// Replace any producers section the compiler emitted with one carrying the
+// version captured from THIS invocation, so local and CI builds both carry
+// exactly one and publish-pin can always derive the toolchain from the bytes.
+const uleb = (value) => {
+	const out = [];
+	let n = value;
+	do {
+		let b = n & 0x7f;
+		n >>>= 7;
+		if (n) b |= 0x80;
+		out.push(b);
+	} while (n);
+	return Buffer.from(out);
+};
+const lebAt = (data, cur) => {
+	let value = 0, shift = 0;
+	for (;;) {
+		if (cur.i >= data.length) throw new Error('truncated LEB128');
+		const b = data[cur.i++];
+		value += (b & 0x7f) * 2 ** shift;
+		if ((b & 0x80) === 0) return value;
+		shift += 7;
+		if (shift > 35) throw new Error('LEB128 too long');
+	}
+};
+const strAt = (data, cur) => {
+	const n = lebAt(data, cur);
+	if (n > data.length - cur.i) throw new Error('truncated string');
+	const s = data.subarray(cur.i, cur.i + n).toString('utf8');
+	cur.i += n;
+	return s;
+};
+const stripProducers = (data) => {
+	if (data.subarray(0, 4).toString('hex') !== '0061736d')
+		throw new Error('not a wasm module');
+	const parts = [data.subarray(0, 8)];
+	const cur = { i: 8 };
+	while (cur.i < data.length) {
+		const start = cur.i;
+		const id = data[cur.i++];
+		const size = lebAt(data, cur);
+		const end = cur.i + size;
+		if (end > data.length) throw new Error('truncated section');
+		let producer = false;
+		if (id === 0) {
+			const inner = { i: cur.i };
+			try { producer = strAt(data, inner) === 'producers'; } catch { /* not this custom section */ }
+		}
+		if (!producer) parts.push(data.subarray(start, end));
+		cur.i = end;
+	}
+	return Buffer.concat(parts);
+};
+const stampProducers = (path, banner) => {
+	const version = /clang version\s+([0-9A-Za-z.+-]+)/.exec(banner.split('\n')[0])?.[1];
+	if (!version) {
+		console.error('build-leafos-wasm: cannot read the clang version from the compiler banner');
+		console.error('  No version is invented here: publish-pin derives provenance from the artefact.');
+		process.exit(1);
+	}
+	const name = Buffer.from('producers');
+	const field = Buffer.from('processed-by');
+	const tool = Buffer.from('clang');
+	const value = Buffer.from(version);
+	const payload = Buffer.concat([
+		uleb(name.length), name, uleb(1),
+		uleb(field.length), field, uleb(1),
+		uleb(tool.length), tool, uleb(value.length), value
+	]);
+	const section = Buffer.concat([Buffer.from([0]), uleb(payload.length), payload]);
+	const stamped = Buffer.concat([stripProducers(readFileSync(path)), section]);
+	writeFileSync(path, stamped);
+	console.log(`build-leafos-wasm: provenance stamped from this compiler: wasm32-clang ${version}`);
+};
+
 // 4. Size report.
 mkdirSync(outDir, { recursive: true });
 const wasmPath = join(outDir, 'leafos-core.wasm');
@@ -245,6 +343,7 @@ if (!existsSync(wasmPath)) {
 	console.error(`build-leafos-wasm: module missing after build: ${wasmPath}`);
 	process.exit(1);
 }
+stampProducers(wasmPath, version);
 const bytes = statSync(wasmPath).size;
 const sha256 = createHash('sha256').update(readFileSync(wasmPath)).digest('hex');
 const kib = (bytes / 1024).toFixed(1);

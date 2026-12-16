@@ -6,8 +6,8 @@
  * carries all eighteen ink fields, and `text()` crosses the consolidated
  * scalar `textP5` door. Nothing here writes wire bytes: the host replays what
  * the doors recorded. */
-import * as sk from "../../as/sketch.generated";
-import { Graphics } from "../../as/graphics";
+import * as sk from "../../src/generated/sketch.generated";
+import { Graphics } from "../../src/graphics";
 
 const graphics = new Graphics();
 const out = new Uint8Array(8192);

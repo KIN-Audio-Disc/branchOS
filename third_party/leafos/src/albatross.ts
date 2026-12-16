@@ -12,11 +12,11 @@
  * to whole seconds at the door; AS does not convert, clamp or remember a time.
  *
  * The doors are deliberately in their own `albatross` import module, NOT the
- * shipped 23-door `leafos` sketch surface: a host that has not bound the
- * authority cannot instantiate a guest that uses them.
+ * shipped `leafos` sketch surface or its ABI handshake: a host that has not
+ * bound the authority cannot instantiate a guest that uses them.
  */
 
-import * as sk from "./sketch.generated";
+import * as sk from "./generated/sketch.generated";
 
 /** The authority's UNKNOWN sentinel, passed through unchanged. */
 export const UNKNOWN_MS: i32 = -1;
@@ -46,6 +46,22 @@ declare function rawRecordOrdinal(): i32;
 
 @external("albatross", "alb_as_resume")
 declare function rawResume(): i32;
+
+/* Three further `albatross` doors belong to the WEBSITE bridge contract. The
+ * bridge binds exactly `alb_as_pingpong_start`, `alb_as_pingpong_stop` and
+ * `alb_as_pingpong_status`; a host whose pinned wasm lacks the local exports
+ * refuses all three with NO_AUTHORITY. Status -1 is inactive, 0/1 is active
+ * with the current track; start takes (start_track, fade_ms) as signed i32.
+ * They are guest imports only: no core door, no sketch-api row, no handshake.
+ */
+@external("albatross", "alb_as_pingpong_start")
+declare function rawPingpongStart(startTrack: i32, fadeMs: i32): i32;
+
+@external("albatross", "alb_as_pingpong_stop")
+declare function rawPingpongStop(): i32;
+
+@external("albatross", "alb_as_pingpong_status")
+declare function rawPingpongStatus(): i32;
 
 export class Albatross {
   /* Install a loaded (release_id, track_no) with the authority's times.
@@ -80,4 +96,14 @@ export class Albatross {
   /* Save -> fresh core -> load -> read -> save through the user image. Returns
    * 1 only when the image is byte-identical and the key/position survived. */
   saveResume(): i32 { return rawResume(); }
+
+  /* The WEBSITE bridge's ping-pong pair. Read status before choosing: -1 is
+   * inactive, 0/1 active with the current track. Start carries the caller's
+   * start track and fade in ms; a host without the bridge answers NO_AUTHORITY
+   * (-1). AS owns no loop, current track or fade here. */
+  pingpongStatus(): i32 { return rawPingpongStatus(); }
+  pingpongStart(startTrack: i32, fadeMs: i32): i32 {
+    return rawPingpongStart(startTrack, fadeMs);
+  }
+  pingpongStop(): i32 { return rawPingpongStop(); }
 }

@@ -89,7 +89,7 @@ jobs:
             echo "::error::inputs.tag must be an anchored semver like v0.12.29 (optional -suffix), got '$RELEASE_TAG'"
             exit 1
           fi
-          existing=$(git ls-remote --tags "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git" "refs/tags/$RELEASE_TAG" | wc -l)
+          existing=$(git ls-remote --tags "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafOS.git" "refs/tags/$RELEASE_TAG" | wc -l)
           if [ "$existing" != "0" ]; then
             echo "::error::$RELEASE_TAG is already published. A release tag is created once, on the pin commit, and is never moved — pick the next version."
             exit 1
@@ -97,7 +97,7 @@ jobs:
           # A version must INCREASE, not merely be unused. Without this, a typo
           # publishes v0.11.0 after v0.12.28 and every `sort -V | tail -1` in the
           # ecosystem then disagrees about which release is the latest.
-          latest=$(git ls-remote --tags --refs "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git" 'refs/tags/v*' \
+          latest=$(git ls-remote --tags --refs "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafOS.git" 'refs/tags/v*' \
                    | awk -F/ '{print $NF}' | sort -V | tail -1)
           if [ -n "$latest" ]; then
             newest=$(printf '%s\n%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -1)
@@ -125,10 +125,17 @@ jobs:
       # ship, and the emsdk version is part of what those bytes are. A bump to the
       # action's defaults must not be able to move this lane silently — it takes a
       # second, visible edit in the file that produces the artefact.
+      # emsdk 3.1.61 bundles clang 19, which emits NO `producers` custom
+      # section; publish-pin.mjs refuses such an artefact rather than invent a
+      # toolchain string. The shipped pin names clang 24.0.0git, and the local
+      # wasm32-clang 24 rebuilds the core to the pin's exact digest. emsdk
+      # 6.0.13 is the 6.0.x line that carries clang 24 (LLVM 23 -> 24 rebaseline,
+      # 2026-07): pinning it here keeps CI's bytes equal to the provenance the
+      # pin claims instead of letting the action default choose the compiler.
       - uses: ./.github/actions/toolchain
         with:
-          node-version: "24"
-          emsdk-version: "3.1.61"
+          node-version: "22.14.0"
+          emsdk-version: "6.0.13"
 
       - name: Locate a wasm32-capable clang
         run: |
@@ -183,7 +190,10 @@ jobs:
       # nativeRunner(); the native half retired with the C renderer, so the
       # dependency is stated here instead of hiding inside a test.
       - name: Configure and build the native colour runner (publish-pin runs it)
-        run: cmake -S . -B build -G Ninja && cmake --build build -j
+        # The default generator matches scripts/gate.sh, which configures this
+        # SAME build/ directory later. Ninja here leaves no flags.make, and a
+        # gate row reads that file to pin the C doors' compile flags.
+        run: cmake -S . -B build -DLEAFOS_BUILD_TESTS=ON && cmake --build build -j
 
       # D5 determinism: one input log, identical frame and work counters on
       # native and wasm, plus a negative control so it cannot pass vacuously.
@@ -208,6 +218,13 @@ jobs:
         # the step below.
         run: node scripts/publish-pin.mjs --tag "$RELEASE_TAG"
 
+      # The fixture's content stamp names the core bytes and is written ONLY
+      # by this explicit command — never by a gate and never by publish-pin.
+      # Without it the commit below tags a fixture whose stamp names an older
+      # core, and the post-tag gate refuses a stamp MISS.
+      - name: Stamp the history fixture for these bytes
+        run: node scripts/stamp-history-fixture.mjs --write
+
       - name: Commit the set, tag it, and prove the published tag
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
@@ -215,7 +232,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafos.git"
+          git remote set-url origin "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/leafOS.git"
           # BOTH artefacts, ALL THREE manifests and the stamped history fixture
           # are ONE commit, and the tag names it, so the tag never has to move
           # onto a later pin commit. A release over unchanged bytes still commits,
@@ -258,15 +275,13 @@ jobs:
       # one. That is the trade for gating the commit that shipped rather than one
       # that only might.
       #
-      # The switch excuses exactly the SCE_DESIGN rows and never the SCE_CORRECT ones
-      # (parity, byte drift, op surface, pack integrity), and gate.sh prints the count
-      # it excused rather than reporting a quiet green. LEAFOS_RELEASE_GATE turns
-      # that count into a HARD FAILURE here: a release cannot ship unverified
-      # composition even though the same switch stays useful in local design mode.
+      # NO DESIGN EXEMPTION HERE. The local switch that skips SCE_DESIGN rows is
+      # useful while composing a change, but LEAFOS_RELEASE_GATE turns any such
+      # skip into a hard failure: a release cannot ship unverified composition.
       # No advisory continuation and no `|| echo` fallback: an advisory gate once
       # let published run 44023538090 report success while its host and wasm jobs
       # failed.
-      - name: Run gate in design mode (composition skips are refused in release)
+      - name: Run gate in enforced mode (no composition skips)
         # `id: gate` is not decoration: the dispatch at the end reads this step's
         # OUTCOME, so a red gate still stops consumers while a platform constraint
         # on a LATER step cannot. The hard stop itself is unchanged: this step
@@ -275,7 +290,6 @@ jobs:
         # file and requires zero, so do not write that token in a comment here.
         id: gate
         env:
-          LEAFOS_DESIGN_GOLDENS: "1"
           LEAFOS_RELEASE_GATE: "1"
         run: ./scripts/gate.sh
 
@@ -284,7 +298,7 @@ jobs:
       # fixture spec whose stamp names the core bytes — SIX assets, the same
       # six paths scripts/release.mjs prints. The attestation is what lets them
       # check without trusting this repository's
-      # wording: `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
+      # wording: `gh attestation verify leafos-core.wasm --repo two1zero3/leafOS`.
       - name: Publish the release assets (both artefacts and their pins)
         id: asset
         env:
@@ -297,7 +311,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             dist/leafos-core.wasm dist/leafos-core.pin.json dist/leafos-host.pin.json \
             dist/leafos-creative.wasm dist/leafos-creative.pin.json tests/fixtures/history.synthetic.json \
-            --repo two1zero3/leafos \
+            --repo two1zero3/leafOS \
             --target "$RELEASE_COMMIT" \
             --title "$RELEASE_TAG" \
             --notes "leafos $RELEASE_TAG — core $core, guest $guest"
@@ -352,7 +366,7 @@ jobs:
           # text, so a crafted tag cannot close a quote or inject a field.
           payload=$(jq -n --arg tag "$RELEASE_TAG" --arg commit "$RELEASE_COMMIT" \
             '{event_type:"leafos-released", client_payload:{tag:$tag, commit:$commit}}')
-          for repo in plentynights-store ap510dl-template; do
+          for repo in plentynights-store branchOS; do
             curl -sSf -X POST \
               -H "Authorization: token $CROSS_REPO_TOKEN" \
               -H "Accept: application/vnd.github.v3+json" \

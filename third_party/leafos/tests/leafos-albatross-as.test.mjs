@@ -3,7 +3,7 @@
 // The C binding proof (tests/leafos-albatross-binding.test.mjs) shows that the
 // four doors exist. This row shows a SKETCH using them: a real asc-compiled
 // guest (tests/fixtures/as-albatross-sketch.ts) calls the thin AS surface in
-// as/albatross.ts, and every host call is recorded before being replayed, in
+// src/albatross.ts, and every host call is recorded before being replayed, in
 // the guest's own order, into a native fixture. That fixture compiles
 // noctilio's one transport authority and the same tests/fixtures/adapter, so
 // no state machine, key map or time conversion is reimplemented in JS or AS.
@@ -15,10 +15,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { compileSketch } from '../tools/sketch-host.mjs';
+import { join, relative } from 'node:path';
+import { assertExactAlbatrossMap, compileSketch } from '../tools/sketch-host.mjs';
 import { missingTool, root } from './harness.mjs';
 
 const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
@@ -165,6 +165,7 @@ test('an AS sketch calls the canonical key and refuses unknown time through the 
     };
   }
 
+  assertExactAlbatrossMap(module, host, Object.keys(DOORS));
   const guest = (await WebAssembly.instantiate(module, { albatross: host })).exports;
   const bits = guest.present();
   assert.equal(bits, ALL_BITS,
@@ -194,4 +195,85 @@ test('an AS sketch calls the canonical key and refuses unknown time through the 
   ], 'the authority did not project the guest\'s calls as named');
   console.log(`ALBATROSS_AS ${calls.length} calls, ${lines.length} named results, ` +
               `bits=${bits}, transport=${TRANSPORT_C}`);
+});
+
+/* The ping-pong additions are guest imports only. A separate asc-compiled
+ * caller proves the three new names are the ones crossed, and that the i32
+ * arguments and the named refusal arrive unchanged from the bridge. No core
+ * door table, generated façade or handshake is involved: the probe's import
+ * list is the whole contract. */
+test('an AS caller maps ping-pong status/start/stop to the three bridge doors', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-pingpong-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const source = readFileSync(join(root, 'src', 'albatross.ts'), 'utf8');
+  for (const name of ['alb_as_pingpong_status', 'alb_as_pingpong_start',
+                      'alb_as_pingpong_stop']) {
+    assert.match(source, new RegExp(
+      `@external\\(\"albatross\", \"${name}\"\\)`),
+      `src/albatross.ts must hand-declare the bridge door ${name}`);
+  }
+  assert.match(source, /WEBSITE bridge contract/,
+    'the declarations must name the bridge whose doors they are');
+  const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+  assert.equal([...api.imports, ...api.hostImports]
+    .filter((entry) => /pingpong/.test(entry.export)).length, 0,
+  'a ping-pong door is a guest import, never a core sketch door');
+
+  /* A real asc caller in a scratch dir: the relative import reaches the
+   * checked-in AS surface, so the compiled import list IS the mapping. */
+  let rel = relative(scratch, join(root, 'src', 'albatross')).replace(/\.ts$/, '');
+  if (!rel.startsWith('.')) rel = `./${rel}`;
+  const guestFile = join(scratch, 'pingpong-probe.ts');
+  writeFileSync(guestFile,
+    `import { Albatross } from ${JSON.stringify(rel)};\n` +
+    'export function pingpong(fadeMs: i32, status: i32): i32 {\n' +
+    '  const a = new Albatross();\n' +
+    '  if (a.pingpongStatus() == status) {\n' +
+    '    return status < 0 ? a.pingpongStart(0, fadeMs) : a.pingpongStop();\n' +
+    '  }\n' +
+    '  return -99;\n' +
+    '}\n');
+  const wasm = compileSketch(guestFile, 'albatross-pingpong');
+  const module = new WebAssembly.Module(readFileSync(wasm));
+  const discovered = WebAssembly.Module.imports(module);
+  assert.deepEqual(discovered.map((i) => `${i.module}.${i.name}`).sort(),
+    ['albatross.alb_as_pingpong_start', 'albatross.alb_as_pingpong_status',
+     'albatross.alb_as_pingpong_stop'],
+    'the AS caller must import exactly the three ping-pong bridge doors');
+  assert.ok(discovered.every((i) => i.kind === 'function'),
+    'a ping-pong door must be a function import');
+
+  const calls = [];
+  let statusAnswer = -1;
+  const host = {
+    alb_as_pingpong_status: (...args) => {
+      calls.push(['status', ...args]);
+      return statusAnswer;
+    },
+    alb_as_pingpong_start: (...args) => {
+      calls.push(['start', ...args]);
+      return -1; // NO_AUTHORITY when the pinned wasm lacks the local exports
+    },
+    alb_as_pingpong_stop: (...args) => {
+      calls.push(['stop', ...args]);
+      return 0;
+    }
+  };
+  assertExactAlbatrossMap(module, host,
+    ['alb_as_pingpong_status', 'alb_as_pingpong_start', 'alb_as_pingpong_stop']);
+  const guest = (await WebAssembly.instantiate(module, { albatross: host })).exports;
+  assert.equal(guest.pingpong(4200, -1), -1,
+    'the guest passes the bridge refusal through unchanged');
+  assert.deepEqual(calls, [['status'], ['start', 0, 4200]],
+    'status -1 starts from track 0 with fade_ms = 4200, in that order');
+
+  calls.length = 0;
+  statusAnswer = 1;
+  assert.equal(guest.pingpong(4200, 1), 0,
+    'an active status stops through the same surface');
+  assert.deepEqual(calls, [['status'], ['stop']],
+    'an active status must stop, never start a second loop');
+
+  console.log('ALBATROSS_PINGPONG_AS 3 doors, start(0,4200) refused, stop on active');
 });

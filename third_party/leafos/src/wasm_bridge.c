@@ -27,6 +27,7 @@
 #include "leafos_wasm.h"
 
 #include "leafos_core.h"
+#include "leafos_settings.h"
 #include "leafos_sketch.h"
 #include "leafos_user.h"
 #include <nautilus/nt_motion.h>
@@ -1386,6 +1387,17 @@ uint32_t lk_wasm_blob(void) {
 #endif
 
 int32_t lk_wasm_blob_len(void) { return LK_WASM_BLOB_BYTES; }
+
+/* The two GENERIC settings doors: a key is an int32, so the next typed row
+ * needs no new door and no new schema. The registry owns clamping, defaults
+ * and the unknown-key refusal; this bridge only names the bound core. */
+LK_WASM_EXPORT int32_t lk_wasm_setting_get(int32_t key) {
+  return lk_setting_get(g_core, key);
+}
+
+LK_WASM_EXPORT int32_t lk_wasm_setting_set(int32_t key, int32_t value) {
+  return lk_setting_set(g_core, key, value);
+}
 
 /* ── The user image (v0.15.0): LIKED, playlists, history ───────────────────
  *

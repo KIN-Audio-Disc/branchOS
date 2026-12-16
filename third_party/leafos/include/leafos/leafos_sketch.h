@@ -537,7 +537,7 @@ int lk_sketch_push(lk_core *c);
 int lk_sketch_pop(lk_core *c);
 
 /* transform(matrix36): emit the v8 `transform` (0x43) state op from exactly
- * 36 bytes of row-major 16.16 matrix, words [a, b, tx, c, d, ty, 0, 0, ONE].
+ * 36 bytes of the pin's 16.16 matrix, words [a, c, e, b, d, f, 0, 0, ONE].
  * The bytes are copied by the emitter into the segment; the caller keeps the
  * scratch. Length is the caller's contract (the door refuses anything else),
  * because gfx_emit_transform always writes 36 bytes and a shorter blob would
@@ -551,6 +551,35 @@ int lk_sketch_transform(lk_core *c, const uint8_t *matrix36);
  * through the identity until the next transform. Writing identity over
  * identity is an exact no-op and is never counted as an error. */
 int lk_sketch_transform_reset(lk_core *c);
+
+/* The five p5-shaped canvas doors. Each post-multiplies the caller's ONE
+ * Q16 `lk_xform` (p5 call order) and emits exactly one transform (0x43) op;
+ * resetMatrix emits transform_reset (0x44). The matrix is the caller's, as in
+ * the AS façade: the core transports state and owns no second mirror. A
+ * REFUSAL emits nothing and leaves the matrix untouched. Coefficients outside
+ * +/-2^30 are refused before composition, and a composed word that would not
+ * fit an int32 is refused too — never a wrap into a different picture.
+ *   translate(x_q16, y_q16)   move the origin by Q16 pixels
+ *   rotate(angle_bam16)       BAM16 domain 0..65535, pin's sincos table
+ *   scale(scale_q8)           1..32767 (256 = 1:1), uniform and positive
+ *   shear(x_q16, y_q16)       x' = x + x_q16*y, y' = y + y_q16*x (Q16)
+ *   resetMatrix()             identity in the mirror AND the executor
+ */
+int lk_sketch_translate(lk_core *c, lk_xform *m, int32_t x_q16, int32_t y_q16);
+int lk_sketch_rotate(lk_core *c, lk_xform *m, int32_t angle_bam16);
+int lk_sketch_scale(lk_core *c, lk_xform *m, int32_t scale_q8);
+int lk_sketch_shear(lk_core *c, lk_xform *m, int32_t x_q16, int32_t y_q16);
+int lk_sketch_reset_matrix(lk_core *c, lk_xform *m);
+
+/* textWidth(): the pen after the last glyph of one UTF-8 run, in Q16 pixels,
+ * measured from the BOUND face's real advances and kern pairs — no guessed
+ * per-glyph constant and no fallback when no face is bound. `em_q8` is a true
+ * Q8 pixel size (1..65535). Malformed UTF-8, an unmapped scalar and a line
+ * over the core's run capacity are REFUSALS, never a silently shorter line.
+ * Writes *out_q16 only on GFX_OP_OK; no op is emitted and no state changes.
+ */
+int lk_sketch_text_width(lk_core *c, const uint8_t *utf8, int len,
+                         int em_q8, int32_t *out_q16);
 
 /* color(r,g,b,a): BYTE domain (0..255 channels and hue), converted in RGB,
  * HSB or HSL by the current colour mode. The conversion lives in hsb.c; a

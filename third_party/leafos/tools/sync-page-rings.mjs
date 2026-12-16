@@ -6,7 +6,7 @@
 // The page files are the source of truth for their own clock angles and link
 // targets. Kestrel is retired: this tool now writes a generated VIEW inside
 // leafOS so the declaration has a byte-checkable mirror without a cross-repo
-// hop. Both the C compatibility view and as/nav.generated.ts are generated
+// hop. Both the C compatibility view and src/generated/nav.generated.ts are generated
 // from the same page files by gen-nav-registry.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
@@ -15,11 +15,11 @@ import { fileURLToPath } from 'node:url';
 import { parsePageMeta, parsePageRing, parsePageRows } from './parse-page-ring.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const out = join(root, 'as', 'nav-rings.generated.json');
+const out = join(root, 'src', 'generated', 'nav-rings.generated.json');
 const check = process.argv.includes('--check');
 
 const MAX_SECTORS = 12;
-const pageDir = join(root, 'as', 'pages');
+const pageDir = join(root, 'src', 'pages');
 const pageFiles = readdirSync(pageDir)
   .filter((name) => name.endsWith('.ts') && name !== 'interface.ts' && name !== 'ring.ts');
 const pages = pageFiles.map((file) => {
@@ -67,7 +67,7 @@ const screens = pages.map((p) => {
 const content = JSON.stringify({
   meta: {
     generated_by: 'leafos/tools/sync-page-rings.mjs',
-    source: 'leafos/as/pages/<module>.ts RING declarations',
+    source: 'leafos/src/pages/<module>.ts RING declarations',
     note: 'GENERATED from page-owned declarations — do not edit by hand. The page files own angles, targets, per-gesture @action bindings and list row centres/radii; gen-nav-registry.mjs derives the C and AS views from the same declarations.'
   },
   screens
@@ -83,4 +83,4 @@ if (check) {
   writeFileSync(out, content);
 }
 process.stdout.write(
-  `sync-page-rings: ${screens.length} page(s) from as/pages -> ${out}${check ? ' (match)' : ' (written)'}\n`);
+  `sync-page-rings: ${screens.length} page(s) from src/pages -> ${out}${check ? ' (match)' : ' (written)'}\n`);

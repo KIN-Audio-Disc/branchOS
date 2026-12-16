@@ -180,14 +180,16 @@ int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask);
 /* CORE|HOST or MOTION alone, in the pin's lane order */
 int32_t lk_wasm_sketch_frame(int32_t ptr, int32_t cap); /* the last segment */
 
-/* ---- the three Albatross doors (src/generated/albatross_symbols.c) -------
+/* ---- the six Albatross doors (src/generated/albatross_symbols.c) -------
  *
  * The shape below is the leafOS seam's lk_alb_facts_t and its stable status /
  * refusal names (src/playback.h in the leafOS working tree). This image does
  * NOT compile noctilio: a host binds one snapshot and the three leafOS seam
  * callbacks, plus the authority's own toggle verb. The doors then project the
- * answer through lk_media_set and ONE lk_wasm_toggle_play. With no binding,
- * and ONLY then, they answer NO_AUTHORITY (-1) / UNKNOWN (-1) by name.
+ * answer through lk_media_set and ONE lk_wasm_toggle_play. The three ping-pong
+ * doors are HOST DOORS with the same contract: this image compiles no noctilio
+ * transport, so they exist so the guest can bind and answer NO_AUTHORITY (-1)
+ * by name. With no binding, and ONLY then, the time doors answer UNKNOWN (-1).
  *
  * Identity is the canonical (release_id, track_no) pair inside ONE pinned
  * catalog/bundle; across bundles it is (bundle pin, release_id, track_no).
@@ -236,5 +238,11 @@ const char *creative_guest_albatross_refusal(void);
 int32_t alb_as_media_duration(void); /* one projected pair, or UNKNOWN */
 int32_t alb_as_media_position(void); /* one projected pair, or UNKNOWN */
 int32_t alb_as_toggle(void);         /* the authority's bit, or NO_AUTHORITY */
+
+/* The guest's ping-pong doors. No transport authority in this image: each
+ * answers NO_AUTHORITY (-1) by name, never a fake zero or a silent success. */
+int32_t alb_as_pingpong_start(int32_t start_track, int32_t fade_ms);
+int32_t alb_as_pingpong_stop(void);
+int32_t alb_as_pingpong_status(void);
 
 #endif /* AP510_CREATIVE_GUEST_H */

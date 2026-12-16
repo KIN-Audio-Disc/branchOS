@@ -27,6 +27,7 @@
 #include "screens/layout.h"
 #include "leafos_math.h" /* lk_atan2_bam: the clock buckets below */
 #include "leafos_user.h"
+#include "leafos_settings.h"
 /* lk_wasm_abi: the E2 handshake number this runner pins beside sizeof(lk_core). */
 #include "leafos_wasm.h"
 #include "leafos_abi.generated.h"
@@ -590,7 +591,74 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* 4c. CD face exact checks (op cd_disc): phase-lock math, the
+  /* 4c. TYPED SETTINGS (leafos_settings.h): one row, two generic doors,
+   * one persisted byte. Every claim here names the registry, not a copy. */
+  {
+    lk_core *c = lk_init(g_arena1, sizeof(g_arena1), &LK_PROFILE_KIN_BASE);
+    uint8_t blob[64];
+    uint8_t out[64];
+    size_t n;
+    int32_t value;
+    CHECK(c != 0, "the registry claims init from a fresh arena");
+    if (c != 0) {
+      n = lk_save(c, blob, sizeof(blob));
+      CHECK(lk_setting_spec(LK_SETTING_CROSSFADE) != 0,
+            "crossfade has a typed registry row");
+      CHECK(lk_setting_spec(7) == 0, "an unknown key has no row");
+      CHECK(lk_setting_get(c, LK_SETTING_CROSSFADE) == 0,
+            "crossfade defaults to 0 (off)");
+      CHECK(blob[38] == 0u, "an old blob's byte 38 is the default");
+      CHECK(lk_setting_get(c, 7) < 0, "an unknown key refuses a get");
+      CHECK(lk_setting_set(c, LK_SETTING_CROSSFADE, 42) == 0,
+            "the registry accepts 42");
+      CHECK(lk_setting_get(c, LK_SETTING_CROSSFADE) == 42,
+            "set/get round trip");
+      CHECK(lk_setting_set(c, LK_SETTING_CROSSFADE, 200) == 0 &&
+                lk_setting_get(c, LK_SETTING_CROSSFADE) == 100,
+            "a high value clamps at set to the row's max");
+      CHECK(lk_setting_set(c, LK_SETTING_CROSSFADE, -5) == 0 &&
+                lk_setting_get(c, LK_SETTING_CROSSFADE) == 0,
+            "a negative value clamps at set to the row's min");
+      CHECK(lk_setting_set(c, LK_SETTING_CROSSFADE, 42) == 0,
+            "a legal value is restored for the unknown-key probe");
+      CHECK(lk_setting_set(c, 7, 99) < 0 &&
+                lk_setting_get(c, LK_SETTING_CROSSFADE) == 42,
+            "an unknown key refuses a set and mutates nothing");
+      CHECK(lk_setting_spec(LK_SETTING_CROSSFADE)->max *
+                    LK_SETTING_CROSSFADE_MS_PER_UNIT ==
+                LK_SETTING_CROSSFADE_MS_MAX,
+            "100 registry units are ten seconds of fade");
+
+      n = lk_save(c, blob, sizeof(blob));
+      CHECK(blob[38] == 42u, "save copies the registry byte to payload 38");
+      /* An old blob (byte 38 = 0) restores the default; a crafted byte 200
+       * with a VALID crc clamps AGAIN on load; a bad crc still refuses. */
+      blob[38] = 0u;
+      seal_blob(blob, n - 4u);
+      CHECK(lk_load(c, blob, n) == 0, "the old default blob loads");
+      CHECK(lk_setting_get(c, LK_SETTING_CROSSFADE) == 0,
+            "an old blob restores the registry default");
+      blob[38] = 200u;
+      seal_blob(blob, n - 4u);
+      CHECK(lk_load(c, blob, n) == 0, "a crafted crossfade blob loads");
+      CHECK(lk_setting_get(c, LK_SETTING_CROSSFADE) == 100,
+            "load clamps a crafted byte to the row's max");
+      blob[38] ^= 0x01u;
+      CHECK(lk_load(c, blob, n) != 0, "a corrupt blob still refuses");
+      value = lk_setting_get(c, LK_SETTING_CROSSFADE);
+      CHECK(value == 100, "a refused load leaves the registry untouched");
+      lk_save(c, out, sizeof(out));
+      CHECK(out[38] == (uint8_t)value,
+            "the next save writes the unchanged registry byte");
+      printf("SETTINGS key=%d default=%d max=%d persisted=%u "
+             "set_clamp=100 load_clamp=100 crc_refusal=1\n",
+             (int)LK_SETTING_CROSSFADE, LK_SETTING_CROSSFADE_DEFAULT,
+             (int)lk_setting_spec(LK_SETTING_CROSSFADE)->max,
+             (unsigned)out[38]);
+    }
+  }
+
+  /* 4d. CD face exact checks (op cd_disc): phase-lock math, the
    * frozen-hover theorem, and the negative-control hook. */
   {
     /* Lock capture: HOVER lands exactly k=1 (one rev/tick); dead rig

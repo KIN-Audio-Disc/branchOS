@@ -13,11 +13,11 @@ import { Graphics } from "../graphics";
 import { Albatross } from "../albatross";
 import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
 import { Coverflow, TextLabel } from "../components";
-import { Colour, motionTo, motionCancel } from "../sketch.generated";
+import { Colour, motionTo, motionCancel } from "../generated/sketch.generated";
 import {
     STATE_ABSENT, motionStateMotionSlot, motionStateMotionValueQ16,
     motionStateMotionCursorResetTargetQ16
-} from "../state.generated";
+} from "../generated/state.generated";
 import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
 import { CURSOR_PRESENTATION } from "../runtime";

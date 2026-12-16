@@ -6,10 +6,10 @@
 // artefact and this manifest, and checks the two against each other. It
 // never builds this repository. Everything in the manifest is DERIVED here
 // — the goldens come from the reference implementation's own runner, the
-// hash from the artefact bytes, the exports from the module itself, and the
-// guest's abi and module name from the door table (tools/sketch-api.json).
-// Nothing is hand-written, so the manifest cannot drift from what this repo
-// builds.
+// hash from the artefact bytes, the exports from the module itself, the
+// toolchain from the `producers` section those bytes carry, and the guest's
+// abi and module name from the door table (tools/sketch-api.json). Nothing is
+// hand-written, so the manifest cannot drift from what this repo builds.
 //
 // TWO ARTEFACTS, ONE RELEASE (owner decision: one contract, two artefacts, not a
 // second tag). The core is the freestanding module consumers drop into a WAMR
@@ -192,6 +192,83 @@ const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes))
 	.map((e) => e.name)
 	.sort();
 
+// ── THE TOOLCHAIN IS READ FROM THE BYTES, NOT TYPED INTO THE SCRIPT ───────
+// clang stamps a `producers` custom section into every module it emits
+// (`processed-by`, `clang`, its version). The shipped v0.39.0 module carries
+// `clang 24.0.0git`; that is the compiler that built those bytes. A version
+// string printed into this script would let a pin describe a compiler nobody
+// ran. OPEN: v0.39.0's `emscripten 6.0.9 wasm32-clang` string has no checked-in
+// release build log; no emscripten version can be derived from the module.
+// No `producers` record is a FAILURE, never a fallback to a constant.
+const lebAt = (data, cursor) => {
+	let value = 0;
+	let shift = 0;
+	for (;;) {
+		if (cursor.i >= data.length) throw new Error('truncated LEB128');
+		const byte = data[cursor.i++];
+		value += (byte & 0x7f) * 2 ** shift;
+		if ((byte & 0x80) === 0) return value;
+		shift += 7;
+		if (shift > 35) throw new Error('LEB128 too long');
+	}
+};
+const stringAt = (data, cursor) => {
+	const length = lebAt(data, cursor);
+	if (length > data.length - cursor.i) throw new Error('truncated string');
+	const value = data.subarray(cursor.i, cursor.i + length).toString('utf8');
+	cursor.i += length;
+	return value;
+};
+function producerFields(data) {
+	if (data.subarray(0, 4).toString('hex') !== '0061736d') return null;
+	const cursor = { i: 8 };
+	while (cursor.i < data.length) {
+		const id = data[cursor.i++];
+		// lebAt advances cursor; read the size BEFORE adding the payload's start,
+		// or a two-byte section size lands the walker in the middle of the section.
+		const size = lebAt(data, cursor);
+		const end = cursor.i + size;
+		if (end > data.length) throw new Error('truncated section');
+		if (id === 0) {
+			const inner = { i: cursor.i };
+			if (stringAt(data, inner) === 'producers') {
+				const fields = {};
+				const count = lebAt(data, inner);
+				for (let f = 0; f < count; f += 1) {
+					const field = stringAt(data, inner);
+					const tools = [];
+					const toolsCount = lebAt(data, inner);
+					for (let t = 0; t < toolsCount; t += 1) {
+						tools.push([stringAt(data, inner), stringAt(data, inner)]);
+					}
+					fields[field] = tools;
+				}
+				return fields;
+			}
+		}
+		cursor.i = end;
+	}
+	return null;
+}
+function toolchainOf(data) {
+	let fields;
+	try {
+		fields = producerFields(data);
+	} catch (error) {
+		console.error(`publish-pin: the artefact's producers section is malformed: ${error.message}`);
+		console.error('  Rebuild with scripts/build-leafos-wasm.mjs; no compiler string is guessed.');
+		process.exit(1);
+	}
+	const clang = fields?.['processed-by']?.find(([name]) => name === 'clang');
+	if (!clang || !/^[0-9A-Za-z.+-]+$/.test(clang[1] ?? '')) {
+		console.error('publish-pin: the artefact has no clang producer version to pin');
+		console.error('  A compiler version typed here is a claim, not provenance: rebuild with a');
+		console.error('  clang that writes the producers custom section (scripts/build-leafos-wasm.mjs).');
+		process.exit(1);
+	}
+	return `wasm32-clang ${clang[1]}`;
+}
+
 // Pin to THIS checkout: `tag` is a fact about the tree `dist/` belongs to, not
 // about whatever directory the command was typed in.
 const git = (args) => {
@@ -234,7 +311,7 @@ const bands = {
 };
 
 const manifest = {
-	repo: 'two1zero3/leafos',
+	repo: 'two1zero3/leafOS',
 	tag: arg('--tag') ?? git(['describe', '--tags', '--always']),
 	// OMITTED by default: the tag is an immutable name for the commit, and
 	// `git rev-parse <tag>^{commit}` is the same answer computed later by
@@ -243,9 +320,9 @@ const manifest = {
 	...(arg('--source-commit') ? { sourceCommit: git(['rev-parse', 'HEAD']) } : {}),
 	wasmSha256: createHash('sha256').update(bytes).digest('hex'),
 	wasmBytes: bytes.length,
-	toolchain: 'emscripten 6.0.9 wasm32-clang',
 	exports,
 	goldens: collectGoldens(),
+	toolchain: toolchainOf(bytes),
 	bands,
 	host: collectHostContract()
 };

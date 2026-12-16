@@ -1,27 +1,23 @@
 # tools — host-only generation and measurement
 
-Never linked into firmware. `README.md` rule 5.
+Never linked into firmware. The rules that matter here are in `AGENTS.md` §3
+(the pin is one-way) and §7 (the gate); there is no "README rule 5".
 
-## genops — the single source of the op surface
+## genops — the op surface is owned by the pinned engine
 
-The op table is the generation spine of the whole project. One table produces:
+There is no `tools/genops` in this repo. The table is the generation spine, but
+it lives with the library that defines the ops, in the pinned
+`third_party/kin-engines` submodule (`gyrfalcon/ops/ops.json` and the KDP
+table). That submodule's own CI gate regenerates and checks the committed
+artefacts; this repo consumes the result and never edits the submodule. Moving
+the pin without that gate green is the drift `AGENTS.md` §3 forbids.
 
-| Output | Consumer |
-|---|---|
-| the primitive header | `leafos::core`, `leafos::vfx`, apps |
-| the wasm import surface | the sketch SDK |
-| the KDP v2 encoder/decoder | `platform/` transport |
-| host bindings | browser, desktop, iOS |
-| the ABI tables printed into docs | humans |
-
-**Regeneration is a gate.** CI regenerates and fails if the committed artefacts
-differ, so a table edit that was not propagated is a red build rather than a
-silent divergence. This is the mechanism that makes the class of bug we kept
-finding — header says one thing, wire does another, one host disagrees with the
-other — impossible rather than merely discouraged.
-
-The table lives with the library that defines the ops (`gyrfalcon/`); this tool
-is the runner, so the dependency points at the source of truth, not away from it.
+What leafos keeps is a RECORD of what the pin claims, in
+`docs/kin-engines-op-surface.json`. `scripts/gen-op-surface.mjs --check`
+re-derives those four claims from the checked-out pin and fails by name on
+drift; it checks the record, it does not generate ops. `scripts/gate.sh` runs
+that row before configure and `tests/leafos-op-surface.test.mjs` is its
+node-side proof. A table edit belongs in `kin-engines`, not here.
 
 ## golden — capture and compare
 

@@ -2,7 +2,7 @@
  *
  * The old page suites pinned byte identity against C captures. Those pages
  * are gone. This suite pins the shape that replaced them: six AS page classes
- * under as/pages/, indexed in core-screen order, each drawing from the CORE'S
+ * under src/pages/, indexed in core-screen order, each drawing from the CORE'S
  * OWN state record through the C façade. The shipped module is an IMPORTING
  * guest: its import set is asserted exactly, the core stays freestanding, and
  * the host binds only the discovered imports. The screen is a CORE fact — the
@@ -31,11 +31,11 @@ const FORBIDDEN_PAGE_TOKENS = [
 ];
 
 test("page code carries no wire-shaped casts", () => {
-  const dir = path.join(root, "as/pages");
+  const dir = path.join(root, "src/pages");
   const files = fs.readdirSync(dir)
     .filter((name) => name.endsWith(".ts"))
     .map((name) => path.join(dir, name))
-    .concat([path.join(root, "as/components.ts")]);
+    .concat([path.join(root, "src/components.ts")]);
   assert.ok(files.length >= 7, "the page scan must cover six pages and components");
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
@@ -48,10 +48,10 @@ test("page code carries no wire-shaped casts", () => {
 });
 
 test("list painters and C hit tests consume one generated row table", () => {
-  const nav = fs.readFileSync(path.join(root, "as", "nav.generated.ts"), "utf8");
+  const nav = fs.readFileSync(path.join(root, "src", "generated", "nav.generated.ts"), "utf8");
   const csrc = fs.readFileSync(path.join(root, "src", "screens", "state.c"), "utf8");
   const rings = JSON.parse(fs.readFileSync(
-    path.join(root, "as", "nav-rings.generated.json"), "utf8"));
+    path.join(root, "src", "generated", "nav-rings.generated.json"), "utf8"));
   const grid = (name) => {
     const m = new RegExp(`export const ${name}(?:: [^=]+)? = \\[([\\s\\S]*?)\\n\\];`).exec(nav);
     assert.ok(m, `the generated nav view has no ${name}`);
@@ -63,7 +63,7 @@ test("list painters and C hit tests consume one generated row table", () => {
   const counts = grid("LIST_ROW_COUNTS");
   assert.equal(centres.length, PAGES.length, "every page has a generated row slot");
   for (const [name, id] of [["playlist", 3], ["history", 4]]) {
-    const source = fs.readFileSync(path.join(root, "as", "pages", `${name}.ts`), "utf8");
+    const source = fs.readFileSync(path.join(root, "src", "pages", `${name}.ts`), "utf8");
     const declared = parsePageRows(source, name);
     assert.deepEqual(centres[id], declared.centres, `${name}: painted centres are page-declared`);
     assert.deepEqual(radii[id], declared.radii, `${name}: painted radii are page-declared`);
@@ -92,12 +92,12 @@ test("list painters and C hit tests consume one generated row table", () => {
 
 test("six named AS pages route from the core's record and draw distinct frames", async () => {
   for (const name of PAGES) {
-    assert.ok(fs.existsSync(path.join(root, "as/pages", `${name}.ts`)),
-              `as/pages/${name}.ts is missing`);
+    assert.ok(fs.existsSync(path.join(root, "src/pages", `${name}.ts`)),
+              `src/pages/${name}.ts is missing`);
   }
-  assert.ok(fs.existsSync(path.join(root, "as/pages.ts")), "the page registry is missing");
+  assert.ok(fs.existsSync(path.join(root, "src/generated/pages.ts")), "the page registry is missing");
 
-  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "pages");
+  const wasm = compileSketch(path.join(root, "src", "entry.ts"), "pages");
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
 
@@ -131,7 +131,7 @@ test("six named AS pages route from the core's record and draw distinct frames",
 });
 
 test("the AS router owns PLAYING's back-sector pop: one screenReq, no C double navigation", async () => {
-  const guest = compileSketch(path.join(root, "as", "entry.ts"), "ring-nav");
+  const guest = compileSketch(path.join(root, "src", "entry.ts"), "ring-nav");
   const module = new WebAssembly.Module(fs.readFileSync(guest));
   const core = await createCore(buildCore());
   const sketch = await instantiateSketch(module, core);

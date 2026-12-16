@@ -34,6 +34,12 @@ tick, no allocation, no float, no RNG.
 | `lk_wasm_wheel_period()` / `_detents_cfg()` / `_reversal()` | the clamped wheel config |
 | `lk_wasm_playing_liked(idx)` / `lk_wasm_playing_liked_mask()` | the PLAYING liked bits (v0.13.0): 1/0 per crate row, and the packed mask |
 
+`lk_wasm_token_dither_get()` reads the frozen wire state field (0/1), not a
+second quantizer: Bayer 4×4 is no longer live policy. Output quantization is
+gyrfalcon's single blue-noise quantizer at
+`site/docs/QUANTIZATION_AUTHORITY.md`; the ABI readback stays stable until an
+owner-gated wire change (implementation and pin propagation are pending).
+
 The existing setters (`token_*`, `screen_req`, `menu_polar`, `cd_*`,
 `wheel_cfg`, text, cover, save/load, radial steps) are unchanged.
 
@@ -59,8 +65,8 @@ a segment.
 ## 3. The PLAYING sketch: World facts over the CD ground
 
 AS routing reads `world.screen` only; there is no C `lk_layer_gfx` dispatch and
-no `screens/playing/page.c`. `KestrelRouter` in `as/runtime.ts` selects
-`as/pages/playing.ts` from the `as/pages.ts` registry. That sketch reads
+no `screens/playing/page.c`. `KestrelRouter` in `src/runtime.ts` selects
+`src/pages/playing.ts` from the `src/generated/pages.ts` registry. That sketch reads
 `playing`, `mediaPos`/`mediaDur` and `selection` from the core's state record
 and `fg`/`bg`/`accent`/`layers`/`label` from the shell's half of it, and emits
 `Graphics` ops (the shared `pageWash`, medallion and a progress line);

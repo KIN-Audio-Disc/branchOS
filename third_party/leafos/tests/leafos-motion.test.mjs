@@ -2,7 +2,7 @@
  *
  * A standalone fixture (tests/fixtures/as-motion-probe.ts) instantiates the
  * shipped Tween and AngularTween against the published core's existing
- * motion-ease door. Nothing in as/entry.ts or the 24-import shipped contract
+ * motion-ease door. Nothing in src/entry.ts or the 24-import shipped contract
  * changes: the probe's one import is that same verb, and its exports are all
  * integer scalars. Intermediate frames — not just endpoints — are what prove
  * sampling, wrap and retarget continuity actually happen.
@@ -162,7 +162,7 @@ test("a present makes one core|host read and one motion-only read, with named re
   };
   const core = await createCore(buildCore());
   const module = new WebAssembly.Module(fs.readFileSync(
-    compileSketch(path.join(root, 'as', 'entry.ts'), 'motion-lanes')));
+    compileSketch(path.join(root, 'src', 'entry.ts'), 'motion-lanes')));
   const seen = [];
   const sketch = await instantiateSketch(module, core, null, {}, {
     lk_wasm_state_read_lane: (real) => (ptr, cap, mask) => {
@@ -224,8 +224,8 @@ test("the probe keeps the shipped import set and an integer-only boundary", () =
   assert.ok(signatures.length > 0, "no function signatures were found");
   assert.ok(signatures.every((sig) => !/[fd](32|64)/.test(sig)),
             `a float value crossed the wasm boundary: ${signatures.join(" ")}`);
-  const source = fs.readFileSync(path.join(root, "as", "motion.ts"), "utf8");
-  assert.ok(!/\b(f32|f64)\b|Math\./.test(source), "as/motion.ts gained a float path");
+  const source = fs.readFileSync(path.join(root, "src", "motion.ts"), "utf8");
+  assert.ok(!/\b(f32|f64)\b|Math\./.test(source), "src/motion.ts gained a float path");
   console.log(`MOTION ok=1 imports=${sketch.imports.length} ` +
               `crossings=${sketch.crossings.total} signatures=${new Set(signatures).size}`);
 });

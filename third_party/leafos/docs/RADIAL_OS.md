@@ -91,7 +91,7 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    old line printed.
 2. **Item ring** (r ≈ 88..116): the pie menu — HOME's six named sectors
    (back, browse, play, playlist, history, settings), whose angles and
-   targets are declared in `as/pages/home.ts` and generated into
+   targets are declared in `src/pages/home.ts` and generated into
    `lk_nav_page_ring_angles` / `lk_nav_page_ring_links`. Drawn on HOME as
    SIX FILLED SECTORS with a
    STROKED SPOKE between them and a tangential label per sector at r 103.
@@ -127,8 +127,8 @@ in screen space (see `docs/INTERACTION.md` §2).
 ## 4. Navigation model
 
 - **One resolver, two views.** Sector ids/screens/modules and rings live in
-  `as/pages/<module>.ts`; `tools/gen-nav-registry.mjs` derives
-  `as/nav.generated.ts` (the routing authority) and the C compatibility view
+  `src/pages/<module>.ts`; `tools/gen-nav-registry.mjs` derives
+  `src/generated/nav.generated.ts` (the routing authority) and the C compatibility view
   (`include/leafos/leafos_nav.h`, `src/nav.generated.c`) from those rows.
   `lk_nav_resolve` reads that generated view and the nav stack is
   `lk_nav_stack_t` (src/screens.c overlays it) for native hosts and parity.
@@ -144,8 +144,9 @@ in screen space (see `docs/INTERACTION.md` §2).
   ids 16..20 (`nav_seq` 0 = no hit, `nav_radius` 0 = no pointer geometry), which
   AS reads through `stateRead`; AS classifies the zone from that radius and the
   generated page-layer boundaries, then resolves page targets through the one
-  shipped door `lk_wasm_screen_req` (ABI 524370, version 8, 82 doors: 77 core imports + 5 host helpers).
-- **Binding layer (milestone 4).** `as/pages/ring.ts` exports `RingActions`
+  shipped doors `lk_wasm_screen_req` and the two SETTINGS doors `settingGet` /
+  `settingSet` (ABI 524373, version 8, 85 doors: 79 core imports + 6 host helpers).
+- **Binding layer (milestone 4).** `src/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
   (`LK_NAV_HIT_SECTOR_HOLD`, recorded only where the sector declares it) and
@@ -161,7 +162,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 - **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `lk_nav_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
 - **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME and PLAYING call it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
 - **Ring labels are transformed, not hand-trigged (KDP v8).** Each sector scopes one `push()`, translates to its ring-edge anchor using the engine's committed BAM16 unit vector, rotates by the sector's BAM16 direction, draws the label at local `(0, -labelSize/2)` — vertical centring is caller-side — and `pop()`s. The run angle is the quarter-turn that cancels the matrix rotation, so the composed angle the executor reads remains the sector's clock angle. `labelRadius` and `labelSize` stay the owner's controls in `RingStyle`; the private band weight and blue/white inks are unchanged. The matrix lives in the same AS scope as the style, so the medallion and the arcs are untouched.
-- **Device-backed actions.** `as/device.ts` wraps the core's own verbs:
+- **Device-backed actions.** `src/device.ts` wraps the core's own verbs:
   `togglePlay` writes `lk_wasm_event`, `like` toggles the USER IMAGE LIKED bit
   for the named record, and `seek` writes the core seek field. SETTINGS binds
   its `@togglePlay`, `@like`, `@seekUp` and `@seekDown` sectors to those verbs
@@ -169,7 +170,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   core remains the authority, and AS only names the verb.
 - **Motion library.** Nautilus now owns the Q16 core (`nt_motion.h`): a pure
   linear/smoothstep sampler and a bounded tween registry with retarget
-  continuity. `lk_wasm_motion_ease` is the stateless wasm shim; `as/motion.ts`
+  continuity. `lk_wasm_motion_ease` is the stateless wasm shim; `src/motion.ts`
   holds the page's tween state and calls the shader-free C maths. HOME's bar
   demonstrates a smooth retarget on every bound hit instead of a jump.
 - **Tap = activate, and tap is the ONLY selection gesture (v0.12.0).** The
@@ -281,7 +282,7 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 | concern | owner |
 |---|---|
-| ring sectors, links, screen stack (the navigation view) | `as/pages/*.ts` declarations → generated `as/nav.generated.ts` + `include/leafos/leafos_nav.h` / `src/nav.generated.c` (`lk_nav_resolve`, `lk_nav_stack_t`) |
+| ring sectors, links, screen stack (the navigation view) | `src/pages/*.ts` declarations → generated `src/generated/nav.generated.ts` + `include/leafos/leafos_nav.h` / `src/nav.generated.c` (`lk_nav_resolve`, `lk_nav_stack_t`) |
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
@@ -985,7 +986,7 @@ takers today.
 
 **SIX sectors, page-owned since v0.17.0.** back, browse, play, playlist,
 history, settings — names fixed by Kestrel, angles and targets declared as
-typed `RingSector` rows in `as/pages/<module>.ts`: `degrees` is 0..359
+typed `RingSector` rows in `src/pages/<module>.ts`: `degrees` is 0..359
 clockwise from 12 o'clock, `id` names the hit sector, and `target` is a page
 name, `pop`, or empty for a self-link (a hit with no navigation). `gestures`
 lists what the sector can bind (`tap`, `hold`, `motion`); Kestrel emits the

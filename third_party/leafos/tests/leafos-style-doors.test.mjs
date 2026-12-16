@@ -37,7 +37,7 @@ const colourHeader = readFileSync(join(pin, 'gyrfalcon', 'include', 'gyrfalcon_c
 let corePath;
 const builtCore = () => (corePath ??= buildCore());
 let entryWasm;
-const shippedEntry = () => (entryWasm ??= compileSketch(join(root, 'as', 'entry.ts'), 'style-shipped'));
+const shippedEntry = () => (entryWasm ??= compileSketch(join(root, 'src', 'entry.ts'), 'style-shipped'));
 
 const macro = (text, name) => {
   const m = new RegExp(`^#define\\s+${name}\\s+([^\\s/]+)`, 'm').exec(text);
@@ -490,7 +490,7 @@ test('text alpha: the face uses fill_* and composes the scoped pen alpha once', 
  * so the frame that reaches the replay executor is the evidence. The weight
  * is the page's own setting, read from its one declaration so an owner-changed
  * 4 px / 8 px stroke is proven end to end, never from a stale test literal. */
-const homeSource = readFileSync(join(root, 'as', 'pages', 'home.ts'), 'utf8');
+const homeSource = readFileSync(join(root, 'src', 'pages', 'home.ts'), 'utf8');
 const strokeMatch = /const HOME_STROKE_WEIGHT:\s*i32\s*=\s*(\d+)/.exec(homeSource);
 assert.ok(strokeMatch, 'HOME declares one stroke weight');
 const HOME_STROKE_WEIGHT = Number(strokeMatch[1]);
@@ -700,23 +700,23 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
 
   /* The handshake encodes the wire version and the door COUNT, not a door's
    * arity: the text arity stayed put, and the lane helper moved the count. */
-  assert.equal(API.imports.length, 77, 'no core door was added or removed');
+  assert.equal(API.imports.length, 79, 'two generic setting doors joined the core half');
   assert.equal(API.hostImports.length, 6, 'the lane helper joined the host half');
   const abi = API.abi;
-  assert.equal(abi, 524371, 'the lane helper moved the handshake to 0x80053');
+  assert.equal(abi, 524373, 'the two setting doors moved the handshake to 0x80055');
   assert.equal(abi >>> 16, 8, 'the high half is still the pinned wire version');
-  assert.equal(abi & 0xffff, 83, 'the low half counts 77 + 6 doors');
-  const generated = readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8');
+  assert.equal(abi & 0xffff, 85, 'the low half counts 79 + 6 doors');
+  const generated = readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8');
   assert.equal(generated.split('@external("leafos",').length - 1, abi & 0xffff,
     'the generated façade emits exactly the handshake door count');
   assert.equal(generated.match(/@external\("leafos", "lk_wasm_text_p5"\)/g)?.length, 1,
     'the generated façade still declares one text door');
   assert.equal(generated.match(/export function textP5\(/g)?.length, 1,
     'the generated façade still wraps that one text door once');
-  assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'),
-    /export const ABI: i32 = 524371;/, 'the generated guest handshake did not move');
+  assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
+    /export const ABI: i32 = 524373;/, 'the generated guest handshake did not move');
   assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-    /#define LK_WASM_ABI 524371/, 'the generated core handshake did not move');
+    /#define LK_WASM_ABI 524373/, 'the generated core handshake did not move');
 });
 
 test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {

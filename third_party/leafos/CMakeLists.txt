@@ -277,6 +277,9 @@ set(LEAFOS_CORE_SOURCES
   # C page painters remain: UI frames are no longer byte-pinned here.
   src/screens/state.c
   src/save.c
+  # TYPED SETTINGS (include/leafos/leafos_settings.h, src/settings.c): one
+  # table row per key, one byte slot in lk_core, no new door per setting.
+  src/settings.c
   # THE WIRE AUTHORITY (include/leafos/leafos_wire.h): little-endian u16/u32
   # and CRC-32 shared by the two frozen images (src/save.c LK01, src/user.c LU01).
   src/wire.c
@@ -1244,6 +1247,8 @@ if(LEAFOS_CORE_WASM)
     lk_wasm_cd_config lk_wasm_cd_preset lk_wasm_cd_get
     lk_wasm_color_scene lk_wasm_save lk_wasm_load lk_wasm_blob
     lk_wasm_blob_len
+    # The two GENERIC settings doors: keyed by int32, not one door per key.
+    lk_wasm_setting_get lk_wasm_setting_set
     lk_wasm_wheel_cfg lk_wasm_wheel_pos lk_wasm_wheel_vel
     lk_wasm_wheel_detents lk_wasm_wheel_period lk_wasm_wheel_detents_cfg
     lk_wasm_wheel_reversal lk_wasm_radial_steps lk_wasm_radial_select

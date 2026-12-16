@@ -1,11 +1,11 @@
 /* as-motion-probe.ts — standalone AS guest for tests/leafos-motion.test.mjs.
  *
- * Outside as/entry.ts so the shipped module and its 23-import contract stay
+ * Outside src/entry.ts so the shipped module and its 23-import contract stay
  * untouched. It instantiates the two shipped tween classes, keeps one of each
  * as module state so retarget continuity can be observed, and exports only
  * integer scalars. The one host call is the existing motion-ease shim.
  */
-import { Tween, AngularTween, MOTION_LINEAR, MOTION_SMOOTH } from "../../as/motion";
+import { Tween, AngularTween, MOTION_LINEAR, MOTION_SMOOTH } from "../../src/motion";
 
 const tween = new Tween(0, 1000, 4, MOTION_LINEAR);
 const angle = new AngularTween(65500, 100, 4, MOTION_LINEAR);

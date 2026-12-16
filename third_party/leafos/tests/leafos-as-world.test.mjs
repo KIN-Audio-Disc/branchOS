@@ -131,7 +131,7 @@ function opSpans(bytes) {
 let corePath;
 const builtCorePath = () => (corePath ??= buildCore());
 let entryWasm;
-const shippedEntry = () => (entryWasm ??= compileSketch(path.join(root, 'as', 'entry.ts'), 'as-world'));
+const shippedEntry = () => (entryWasm ??= compileSketch(path.join(root, 'src', 'entry.ts'), 'as-world'));
 
 test("the core emits its own state record and the sketch draws from it", async () => {
   const wasm = shippedEntry();
@@ -344,7 +344,7 @@ test("no state_core lane is a NAMED answer, and the pages draw the documented de
  * cannot: an image verb CLOSES the segment it lands in (src/sketch.c
  * lk_sketch_image flushes), so the shipped module's one-segment frame door
  * carries the ops AFTER the blit, not the blit. The READER half below reads the
- * handle out of the record through as/world.ts, and the PAGE half counts the
+ * handle out of the record through src/world.ts, and the PAGE half counts the
  * C image door's crossings, which is the only evidence a blit is emitted at
  * all. */
 
@@ -373,7 +373,7 @@ function makeBlitCounter(core, sketch) {
 
 test("the cover a page blits is the SHELL's handle, and absent means no cover", async () => {
   /* The reader: a real channel from a real core, parsed by the same
-   * as/world.ts the pages use. The id is the pinned table's, never typed. */
+   * src/world.ts the pages use. The id is the pinned table's, never typed. */
   const coverField = RECORDS.state_host.find((field) => field.name === "cover");
   assert.ok(coverField, "the pinned table declares state_host.cover");
   assert.equal(coverField.id, 69, "cover is id 69 in the pinned table");

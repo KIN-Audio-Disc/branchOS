@@ -41,7 +41,7 @@ export const OUT_REL = 'dist/leafos-creative.pin.json';
  *  the import names and which doors are refused (AGENTS.md §3 records the
  *  kin-engines half of the same idea). */
 export const API_REL = 'tools/sketch-api.json';
-const REPO = 'two1zero3/leafos';
+const REPO = 'two1zero3/leafOS';
 
 /** The linear-memory entries of a wasm module, or null when the bytes are not a
  *  module or carry no memory section. Section id 5; an entry is
@@ -133,14 +133,16 @@ export function derive(root, tag, { wasmPath = join(root, GUEST_WASM_REL) } = {}
 	if (imports.length === 0) {
 		throw new Error(`${GUEST_WASM_REL} imports nothing — the door set IS the contract, so an empty list is a failure`);
 	}
-	/* The shipped PLAYING page deliberately calls the three host-projection
-	 * doors (two reads and the transport toggle) in their own module. They are
-	 * NOT in the 81-door leafos handshake
-	 * table, so they are the named exception to the one-module rule; every
-	 * other foreign module is still a host shim the device does not have. */
+	/* The shipped pages deliberately call the six host-projection doors in
+	 * their own module: PLAYING's two reads and transport toggle, and SETTINGS'
+	 * three WEBSITE-bridge ping-pong doors. They are NOT in the leafos doorway
+	 * table or its ABI handshake, so they are the named exception to the
+	 * one-module rule; every other foreign module is a host shim the device
+	 * does not have. */
 	const ALBATROSS_MODULE = 'albatross';
 	const ALBATROSS_GUEST_IMPORTS = [
-		'alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle'
+		'alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle',
+		'alb_as_pingpong_start', 'alb_as_pingpong_status', 'alb_as_pingpong_stop'
 	];
 	const stray = WebAssembly.Module.imports(module).filter((entry) =>
 		entry.module !== api.module &&

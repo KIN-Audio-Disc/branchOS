@@ -147,6 +147,12 @@ door refuses any other length, and the executor names every map Sepia cannot
 represent (shear, mirror, non-uniform scale, singular). The matrix moves text
 anchors and glyph origins in Q16 and composes its table-recovered BAM16 angle
 and uniform scale into the run, so a rotated label needs no host-side trig.
+The p5 semantic layer sits ABOVE this transport: `Graphics` and the five C
+sketch verbs (`lk_sketch_translate`, `_rotate`, `_scale`, `_shear`,
+`_reset_matrix`) compose one 2x3 Q16 matrix in call order and emit one state op
+per change, with no ABI or wire change and no second core mirror. `lk_sketch_text_width`
+answers a run's measured Q16 width from the bound face's real advances and kern
+pairs; it refuses when no face is bound rather than guessing a width.
 
 `Graphics.textLetters(utf8, x, y, styles)` is DECORATIVE per-character art:
 six i32 words per letter (em, faceRGBA, bandRGBA, bandWeight, dx, dy), one text
@@ -195,10 +201,12 @@ ink (no RGB565 shift, no vertex budget, no new wire opcode).
 band's chrome — which is the rule this file keeps: a verb lands when a picture
 calls it (`leafos_sketch.h`, "a verb lands with its first consumer").
 
-NOT THERE YET, for the same reason: `lk_triangle`, `lk_curve`, `lk_image_draw`,
-and the whole p5 transform stack (`lk_push`/`lk_pop`/`lk_translate`/`lk_rotate`/
-`lk_scale`) — the wire has the ops, and the wrapper's verbs for them would be
-`lk_pen_push`/`lk_pen_pop` plus the canvas transform, which no page uses yet.
+NOT THERE YET, for the same reason: `lk_triangle`, `lk_curve`, `lk_image_draw`
+and a C-side `lk_push`/`lk_pop` transform mirror — the pin's `transform` op is
+canvas state scoped by the executor, and a second mirror in the core would be
+the second vocabulary this layer refuses to own. The five p5 transform doors
+landed instead as composers over the caller's matrix (AS façade and
+`lk_sketch_*`), because that is the layer a page actually calls.
 
 `lk_pen_*` remains the vocabulary UNDERNEATH (`leafos_pen.h`), unchanged and
 public: `lk_*` is a two-line wrapper over it for the verbs above, not a second
@@ -229,8 +237,10 @@ its own zone), then the core-owned `motion_state` (`0xCF`). The shell appends
 `state_host` (`0xCB`) BETWEEN them; all three are TLV records — repeated
 `(id u8, width u8, value[width])` — so a reader skips an id it does not know by
 that id's declared width, a field appended later is non-breaking, and AS
-resolves page targets from the nav fields through `lk_wasm_screen_req`
-(ABI 524370, version 8: 82 doors = 77 core imports + 5 host helpers).
+resolves page targets from the nav fields through `lk_wasm_screen_req`, and
+SETTINGS reads and writes the typed settings registry through `settingGet` /
+`settingSet` (`lk_wasm_setting_get` / `lk_wasm_setting_set`)
+(ABI 524373, version 8: 85 doors = 79 core imports + 6 host helpers).
 
 The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
 holds one 17-field record per active registry slot plus one transition
@@ -299,8 +309,8 @@ the same target when it is finally consumed.
 | any | empty crate / catalogue end; out-of-range, unknown-duration or no-delta seek | slot 0 unchanged | unchanged |
 | any | SELECT / play-pause toggle | slot 0 unchanged | unchanged |
 
-AS never commands the jump. `as/runtime.ts` watches the generation on every
-presentation and holds an observation until `as/pages/playing.ts` paints the
+AS never commands the jump. `src/runtime.ts` watches the generation on every
+presentation and holds an observation until `src/pages/playing.ts` paints the
 indicator, so a hidden IND gate or a crossfade that presents another page
 cannot swallow it. A non-zero generation on the FIRST observation is also an
 event, not a baseline to discard. On the observed frame `drawProgress` reads
@@ -314,11 +324,11 @@ The guest gets three integer COMMAND doors and deliberately NO read doors:
 `motionTo`, `motionSpring` and `motionCancel` (C exports
 `lk_wasm_motion_to`, `lk_wasm_motion_spring`, `lk_wasm_motion_cancel`). They
 return 0 on acceptance and -1 on refusal. Pages read motion and transition
-through the generated `as/state.generated.ts` accessors (`motionState*`), never
+through the generated `src/generated/state.generated.ts` accessors (`motionState*`), never
 by mirroring a second model in TypeScript.
 
-`as/state.generated.ts` is that reader, generated from the pinned table
-(`node tools/gen-sketch-bindings.mjs --check`); `as/world.ts` is the typed view
+`src/generated/state.generated.ts` is that reader, generated from the pinned table
+(`node tools/gen-sketch-bindings.mjs --check`); `src/world.ts` is the typed view
 over it. **No record is a NAMED answer** (`statePresent`), not a zero: the pages
 then draw the documented defaults (white ink on black, every layer on, no
 label, no cover) rather than last tick's facts.

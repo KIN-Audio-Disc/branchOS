@@ -6,7 +6,7 @@
  */
 import { Graphics, CENTRE, LEFT, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
-import { Colour } from "../sketch.generated";
+import { Colour } from "../generated/sketch.generated";
 import { SketchPage } from "./interface";
 import { LAYERS, LAYER_BACKGROUND, LAYER_RING, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";

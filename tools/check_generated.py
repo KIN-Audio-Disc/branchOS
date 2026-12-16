@@ -1726,7 +1726,7 @@ def derive_vector(path):
 # ---------------------------------------------------------------------------
 LEAFOS_DIR = REPO_ROOT / "third_party" / "leafos"
 SKETCH_API = LEAFOS_DIR / "tools" / "sketch-api.json"
-SKETCH_FACADE = LEAFOS_DIR / "as" / "sketch.generated.ts"
+SKETCH_FACADE = LEAFOS_DIR / "src" / "generated" / "sketch.generated.ts"
 LEAFOS_WASM_H = LEAFOS_DIR / "include" / "leafos" / "leafos_wasm.h"
 LEAFOS_ABI_H = LEAFOS_DIR / "include" / "leafos" / "leafos_abi.generated.h"
 ADOPT_WASM = CREATIVE_DIR / "leafos-adopt.wasm"
@@ -1738,16 +1738,28 @@ ALBATROSS_SYMBOLS_C = REPO_ROOT / "src" / "generated" / "albatross_symbols.c"
 # three albatross doors the guest imports, because leafos does not define them.
 CREATIVE_GUEST_H = REPO_ROOT / "src" / "creative_guest.h"
 
-# The ONLY non-leafos import module the device binds. leafos's own
-# tools/sketch-host.mjs names the same three doors as its unbound host map; the
-# generator refuses every other name and every other foreign module.
+# The ONLY non-leafos import module the device binds. The six names and their
+# signatures come from the pinned guest's own import section; the generator
+# refuses every other name, every other signature and every other foreign
+# module. The three ping-pong doors are bound here as named refusals because
+# this image compiles no noctilio transport (src/creative_guest.c).
 ALBATROSS_MODULE = "albatross"
 ALBATROSS_DOORS = (
     "alb_as_media_duration",
     "alb_as_media_position",
     "alb_as_toggle",
+    "alb_as_pingpong_start",
+    "alb_as_pingpong_stop",
+    "alb_as_pingpong_status",
 )
-ALBATROSS_SIGNATURE = "()i"
+ALBATROSS_SIGNATURES = {
+    "alb_as_media_duration": "()i",
+    "alb_as_media_position": "()i",
+    "alb_as_toggle": "()i",
+    "alb_as_pingpong_start": "(ii)i",
+    "alb_as_pingpong_stop": "()i",
+    "alb_as_pingpong_status": "()i",
+}
 
 # wasm's value types in WAMR's signature letters (wasm_export.h: 'i' i32,
 # 'I' i64, 'f' f32, 'F' f64). A door argument that is none of these has no
@@ -2138,12 +2150,12 @@ def derive_guest_wasm():
             if name not in ALBATROSS_DOORS:
                 raise PinUnusable(
                     f"guest wasm: imports {module}.{name}, which is not one of the "
-                    f"three named Albatross doors {ALBATROSS_DOORS}"
+                    f"the named Albatross doors {ALBATROSS_DOORS}"
                 )
-            if signature != ALBATROSS_SIGNATURE:
+            if signature != ALBATROSS_SIGNATURES[name]:
                 raise PinUnusable(
                     f"guest wasm: imports {module}.{name} as {signature}, the host "
-                    f"projection declares {ALBATROSS_SIGNATURE}"
+                    f"projection declares {ALBATROSS_SIGNATURES[name]}"
                 )
             albatross_seen.append(name)
             continue
@@ -2400,7 +2412,7 @@ def derive_leafos_symbols():
 
 
 def _albatross_door_facts():
-    """The pin, bytes and three named doors with their pinned signatures."""
+    """The pin, bytes and the named doors with their pinned signatures."""
     blob, pin, facts = _adopted_guest()
     found = [
         (name, signature)
@@ -2413,10 +2425,10 @@ def _albatross_door_facts():
             f"host binds exactly {list(ALBATROSS_DOORS)}"
         )
     for name, signature in found:
-        if signature != ALBATROSS_SIGNATURE:
+        if signature != ALBATROSS_SIGNATURES[name]:
             raise PinUnusable(
                 f"{name}: the pinned module imports it as {signature}, the host "
-                f"projection declares {ALBATROSS_SIGNATURE}"
+                f"projection declares {ALBATROSS_SIGNATURES[name]}"
             )
     if not pin.get("repo") or not pin.get("tag"):
         raise PinUnusable("leafos-adopt.pin.json: no repo or tag for the provenance header")
@@ -2424,7 +2436,7 @@ def _albatross_door_facts():
 
 
 def derive_albatross_symbols():
-    """src/generated/albatross_symbols.c: the three host-projection doors.
+    """src/generated/albatross_symbols.c: the six host-projection doors.
 
     The shipped leafOS PLAYING page imports these from module "albatross",
     outside the 81-door leafos handshake table. WAMR resolves them by field
@@ -2440,12 +2452,18 @@ def derive_albatross_symbols():
     rows = []
     for name, signature in doors:
         wrapper = f"wasm_door_{name}"
+        # WAMR passes exec_env first; the signature describes the wasm args.
+        # One wrapper per door shifts that argument, including the two int32
+        # arguments of alb_as_pingpong_start ((ii)i).
+        params = re.fullmatch(r"\((.*)\)i", signature).group(1)
+        args = ", ".join(f"(int32_t)arg{i}" for i in range(len(params)))
+        formals = "".join(f", uint32_t arg{i}" for i in range(len(params)))
         wrappers.extend(
             [
                 "/* src/creative_guest.c: honest unbound answer */",
-                f"static int32_t {wrapper}(wasm_exec_env_t exec_env) {{",
+                f"static int32_t {wrapper}(wasm_exec_env_t exec_env{formals}) {{",
                 "    (void)exec_env;",
-                f"    return {name}();",
+                f"    return {name}({args});",
                 "}",
                 "",
             ]
@@ -2459,7 +2477,7 @@ def derive_albatross_symbols():
             " *",
             " * Provenance: assets/creative/leafos-adopt.pin.json, the adopted guest",
             f" * of {pin['repo']} {pin['tag']}; sha256 {digest}.",
-            " * The three doors below are the guest's ONLY imports outside module",
+            " * The doors below are the guest's ONLY imports outside module",
             ' * "leafos". Their C answers are declared in src/creative_guest.h and',
             " * implemented there as named refusals, not as a device transport.",
             " *",

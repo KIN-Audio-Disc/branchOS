@@ -31,10 +31,16 @@ platform/      ticks · panel flush · input · audio · art · trace · mirror
 | `leafos::core` | tick, registry, screens, layers, channels, transitions, tokens, presets, motion/look, input queue, cost | pixels, the wire, vendor SDKs, wall-clock time, heap, `platform/` |
 | `morpho` (pinned) | effects expressed as ops — the CD face is its first member | core state, the wire, vendor SDKs |
 | `leafos::apps` | layer bodies and screen definitions | vendor SDKs, the wire, `platform/` |
-| `gyrfalcon` | the op model, rasterisation, compositor, round mask, dither | OS state, the panel bus, `platform/` |
+| `gyrfalcon` | the op model, rasterisation, compositor, round mask, the single blue-noise quantizer policy (`site/docs/QUANTIZATION_AUTHORITY.md`) | OS state, the panel bus, `platform/` |
+| `leafos` | the RGB888 work buffer, the RGB222 ABI view, frame doors and arena | dithering algorithm, panel conversion |
 | `nautilus` | touch HID models: 96-grid cursor, ring decode, detent | OS state, pixels |
 | `platform/` | time sources, panel, input device, audio, art store, transport | OS semantics |
 | `noctilio` | audio DSP | everything graphical |
+
+There is no per-port dither choice: Bayer 4×4 is no longer live policy, and
+the wire `dither` field stays frozen until an owner-gated wire change. The
+authority document decides the quantizer; implementation and pin propagation
+are still pending, so none of the frame size, stride or ABI rows change here.
 
 ## 3. Invariants
 

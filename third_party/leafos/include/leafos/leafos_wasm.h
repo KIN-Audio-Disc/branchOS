@@ -639,6 +639,14 @@ LK_WASM_EXPORT int32_t lk_wasm_load(int32_t len);
 LK_WASM_EXPORT uint32_t lk_wasm_blob(void);
 LK_WASM_EXPORT int32_t lk_wasm_blob_len(void);
 
+/* Generic typed-settings doors (leafos_settings.h): `key` selects the row,
+ * so a second setting costs a table row, not a new door. get returns the
+ * clamped value (or a negative refusal on an unknown key / unbound core);
+ * set returns 0 on success, LK_SETTING_PARAM (< 0) on a refusal and writes
+ * nothing. A guest never passes a pointer or a struct across this seam. */
+LK_WASM_EXPORT int32_t lk_wasm_setting_get(int32_t key);
+LK_WASM_EXPORT int32_t lk_wasm_setting_set(int32_t key, int32_t value);
+
 /* ── THE USER IMAGE (v0.15.0): LIKED, playlists, history ────────────────
  *
  * The 46-byte LK01 settings blob above is FROZEN and stays exactly as it is:

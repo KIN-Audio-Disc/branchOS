@@ -7,15 +7,16 @@
  * state fields and calls the one screenReq door for a page target. The C core
  * records the same hit but does not navigate it while a guest is bound.
  */
-import * as sk from "./sketch.generated";
+import * as sk from "./generated/sketch.generated";
 import { Graphics } from "./graphics";
 import { World } from "./world";
 import { SketchPage } from "./pages/interface";
-import { PAGES, PAGE_COUNT } from "./pages";
+import { PAGES, PAGE_COUNT } from "./generated/pages";
 import { PRESENTATION } from "./layers";
-import * as st from "./state.generated";
+import * as st from "./generated/state.generated";
+import { copyStateLanes } from "./state_lane_io";
 import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
-import { LK_NAV_SCREEN_HOME } from "./nav.generated";
+import { LK_NAV_SCREEN_HOME } from "./generated/nav.generated";
 import { U32, I32, Slot, i32FromU8 } from "./types";
 
 export const SCREEN_COUNT: Slot = 6;
@@ -105,7 +106,7 @@ export class KestrelRouter {
        * second whole-state read can no longer overwrite the captured facts the
        * nav decision already used. world.parseMotion appends the lane behind
        * them in the pin's order; the cadence stays the ring's 30 Hz. */
-      const motionLen: I32 = sk.stateReadLane(
+      const motionLen: I32 = copyStateLanes(
         <i32>world.motionBytes.dataStart, world.motionBytes.length,
         st.STATE_LANE_MOTION);
       world.parseMotion(world.motionBytes, motionLen > 0 ? motionLen : 0);

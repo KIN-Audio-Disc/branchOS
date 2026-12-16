@@ -2,27 +2,27 @@
 
 **Read the status first.** The six C page painters and their capture-derived AS
 parity ports were retired in `9f59ac4`. What draws today is six World-fact
-sketches in `as/pages/*.ts`, registered in `as/pages.ts` and selected by
-`KestrelRouter` in `as/runtime.ts`. `src/screens/table.h:143-153` holds six
+sketches in `src/pages/*.ts`, registered in `src/generated/pages.ts` and selected by
+`KestrelRouter` in `src/runtime.ts`. `src/screens/table.h:143-153` holds six
 no-op `draw` slots for ABI/build compatibility; `src/draw.c:31` only resets
-counters and quantises. `as/entry.ts`'s own `draw`/`drawPage` return named
+counters and quantises. `src/entry.ts`'s own `draw`/`drawPage` return named
 refusals from the old `draw(len)`/`drawPage` doors; `present` is live (and
 `drawWorld` is a refusal). `pageWash` is the shared chrome. Routing uses
-`world.screen` only, read from the core's own state record (`as/world.ts`,
-`as/state.generated.ts`), and `LK_EV_SWIPE` is a stub (`src/input.c:967`).
+`world.screen` only, read from the core's own state record (`src/world.ts`,
+`src/generated/state.generated.ts`), and `LK_EV_SWIPE` is a stub (`src/input.c:967`).
 Verbs with no engine support are named refusals
 (`docs/GRAPHICS_API.md` §6), not silent fallbacks.
 
 ## The AS frame order (shipped)
 
-The layer stack in `as/layers.ts`, not an implicit call order, is the authority
+The layer stack in `src/layers.ts`, not an implicit call order, is the authority
 for what a presented frame contains and in what order. It has five fixed,
 allocation-free records, walked once from z 0 to 4 by the one presentation
-path; each page in `as/pages/` answers `drawLayer(g, world, tick, layer)` for
+path; each page in `src/pages/` answers `drawLayer(g, world, tick, layer)` for
 the content it assigns to a slot. A shell layer gate hides ONLY that layer's
 provider ops: the core state read, routing and the crossfade scope remain.
 
-| z | layer | shell gate (`as/world.ts`) | PLAYING content |
+| z | layer | shell gate (`src/world.ts`) | PLAYING content |
 |---|---|---|---|
 | 0 | `background` | `LAYER_GFX` | shared `pageWash` |
 | 1 | `page` | `LAYER_TEXT` | the shell-bound cover |
@@ -39,8 +39,8 @@ their rows in `page`.
 
 A live core transition opens ONE outer `push`/`penAlpha` scope around the walk
 and closes it with `pop`; no transform is added. The alpha is computed in
-`as/layers.ts` from the same core from/to/progress fields and the pin's one
-BAM table the router used before. `PresentationLoop` in `as/runtime.ts` still
+`src/layers.ts` from the same core from/to/progress fields and the pin's one
+BAM table the router used before. `PresentationLoop` in `src/runtime.ts` still
 presents on even ticks only, refuses a repeated tick, and calls `g.flush()`
 exactly once per accepted tick.
 
@@ -55,8 +55,8 @@ Authority split in that historical design (superseded by the status above):
 | question | authority |
 |---|---|
 | where is a control, what does a tap resolve to, which screen does a link reach | **kestrel** (`lk_nav_resolve`, `kestrel_screen_*`; see `INTERACTION.md`) |
-| what a screen IS — its name line, its capabilities, which hooks draw it | **historical:** the row of `screens/table.h`; today: `as/pages/*.ts` via `as/pages.ts` |
-| the frame's order — wash, cover, scrim, chrome, page, quantise | **historical:** `lk_draw` (`src/draw.c`) and `components/chrome.c`; today: the AS layer stack (`as/layers.ts`) walked z 0..4 once per presentation, plus the router's one `g.flush()` |
+| what a screen IS — its name line, its capabilities, which hooks draw it | **historical:** the row of `screens/table.h`; today: `src/pages/*.ts` via `src/generated/pages.ts` |
+| the frame's order — wash, cover, scrim, chrome, page, quantise | **historical:** `lk_draw` (`src/draw.c`) and `components/chrome.c`; today: the AS layer stack (`src/layers.ts`) walked z 0..4 once per presentation, plus the router's one `g.flush()` |
 | what a pixel is | `DISPLAY.md` |
 
 ## The shape (historical, retired in `9f59ac4`)
@@ -934,7 +934,7 @@ shapes with the name line under the scrim moves 461 pixels.
 ### HOME's ring: clock BAM into arc BAM, and the gap that came back
 
 The ring is **resolved by kestrel**, but its angles are **owned by the page**:
-`as/pages/home.ts` declares the six centres (copied to
+`src/pages/home.ts` declares the six centres (copied to
 `lk_nav_page_ring_angles`), and `lk_kestrel_bounds` derives each midpoint
 from that same row — the same equidistant point `lk_nav_resolve` compares on
 a tap. So `edge[0]` is the wrap boundary (settings | back) and `edge[i+1]` is

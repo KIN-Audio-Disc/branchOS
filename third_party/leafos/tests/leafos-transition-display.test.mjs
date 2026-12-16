@@ -114,7 +114,7 @@ const builtCore = () => (corePath ??= buildCore());
 /* Compile the SHIPPED entry with the same asc argv every other seam gate uses. */
 let entryWasm;
 const entryModule = () => (entryWasm ??= new WebAssembly.Module(fs.readFileSync(
-  compileSketch(path.join(root, 'as', 'entry.ts'), 'transition-display'))));
+  compileSketch(path.join(root, 'src', 'entry.ts'), 'transition-display'))));
 
 const motion = (core) => {
   const at = core.exports.lk_wasm_state_ptr() >>> 0;
@@ -203,7 +203,7 @@ function easedAlpha(prog, fadingOut) {
  * façade composes that declared alpha with the wrapper's scoped multiplier.
  * BROWSE's shell label has no textStroke and inherits the same opaque band. */
 const bandAlphaOf = (file, name) => {
-  const source = fs.readFileSync(path.join(root, 'as', 'pages', file), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src', 'pages', file), 'utf8');
   const m = new RegExp(`const ${name}: Colour = \\{[^}]*\\ba:\\s*(\\d+)`).exec(source);
   assert.ok(m, `${file} declares ${name} with an alpha`);
   return Number(m[1]);
@@ -391,7 +391,7 @@ test('the shipped guest adds no wasm import for the crossfade', () => {
   const imports = importNames(module);
   assert.deepEqual(imports, [...EXPECTED_SHIPPED_IMPORTS],
     'the guest still imports only the shipped sketch and Albatross doors');
-  assert.equal(imports.length, 34, 'the shipped import set is unchanged (31 + 3)');
+  assert.equal(imports.length, 39, 'the shipped import set is 33 leafos doors + 6 Albatross doors');
   assert.ok(!imports.some((name) => /transition|bam|cos/.test(name)),
     'no easing, transition or trigonometry door was added');
   assertShippedImportSet(module);

@@ -15,6 +15,7 @@
 #include "screens/layout.h"
 #include "leafos_math.h"
 #include "leafos_user.h"
+#include "leafos_settings.h"
 #include "leafos_wasm.h"
 #include "leafos_abi.generated.h"
 #include "leafos_nav.h"
@@ -140,8 +141,9 @@ static void check_pack_persists_nothing(void) {
           "row count)");
     CHECK(blob_packed[37] == (uint8_t)lk_pack_release_count(b),
           "and its value is the release count");
-    CHECK(blob_packed[38] == 0u && blob_packed[39] == 0u,
-          "the padding beside it is untouched");
+    CHECK(blob_packed[38] == (uint8_t)lk_setting_get(a, LK_SETTING_CROSSFADE),
+          "byte 38 is the registry crossfade value (default 0)");
+    CHECK(blob_packed[39] == 0u, "the padding beside it is untouched");
     CHECK(blob_packed[10] == blob_plain[10] && blob_packed[14] == blob_plain[14],
           "tick and prng are the plain core's (same input log)");
   }

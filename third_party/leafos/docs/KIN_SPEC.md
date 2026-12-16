@@ -45,7 +45,10 @@ defaults to `kin-base` when handed a NULL profile.
 ### 3a. Mono (1-bit) path
 
 `gyrfalcon/include/leafos_gfx.h`: a 1-bpp canvas, `stride = (w + 7) / 8`,
-`lk_paint` ON / OFF / PATTERN / DITHER (Bayer 4×4, level 0..16). `gfx_stats`
+`lk_paint` ON / OFF / PATTERN / DITHER (level 0..16). The Bayer 4×4 writer this
+API once described is no longer live policy: the single quantizer is
+consulted at `site/docs/QUANTIZATION_AUTHORITY.md` (gyrfalcon-owned; the
+implementation and pin cascade are still pending). `gfx_stats`
 reports `dirty_lines`, `panel_bytes`, `gfx_ops`, `touched_pixels`. The scenes
 render at 128 × 128 (`gyrfalcon/tests/scenes.h`: stride 16, 2,048 B
 frame). `panel_bytes == dirty_lines × stride` (asserted in
@@ -61,7 +64,12 @@ frame). `panel_bytes == dirty_lines × stride` (asserted in
 | Pixel format | RGB222, one byte per pixel, low 6 bits `rrggbb` (`lk_rgb222`)  |
 | Stride       | 240 B/line; frame 57,600 B; RGB888 work buffer 172,800 B       |
 | Shape        | round aperture: pixel shows iff `(x-120)² + (y-120)² ≤ 120²`   |
-| Frame writer | `c_quantize_frame`: exact `(v·3+127)/255`, or Bayer 4×4 dither |
+| Frame writer | `c_quantize_frame`: exact `(v·3+127)/255` snap; the Bayer 4×4 option is legacy policy, superseded by `site/docs/QUANTIZATION_AUTHORITY.md` |
+
+The geometry, stride, low-6-bit RGB222 packing, exact-level snap and export
+list above are ABI facts and stay stable until an owner-gated wire/pin change;
+`site/docs/QUANTIZATION_AUTHORITY.md` settles which quantizer supplies the
+policy, not the frame's shape.
 
 The flusher is **line-only**: `panel_bytes == dirty_lines × 240` (one MSB+LSB
 line-pair per changed line, `src/cost.c`). There is no region
@@ -121,12 +129,15 @@ mAh figure or SoC current is §9.
 - `npm run build && npm test` — cmake build + `ctest` over `leafos` (12-scene
   determinism runner) and, via `add_subdirectory`, `gyrfalcon` (10
   native golden frames + 5 colour goldens).
-- `pnpm test` — `tests/*.test.mjs` (`scripts/test.sh`): `tests/gyrfalcon.test.mjs`,
-  `tests/leafos-text-runs.test.mjs`, `tests/leafos-abi.test.mjs`. The native-vs-wasm
-  determinism gate (`tests/release/leafos-wasm.test.mjs`) is release-only; the
-  source ↔ artefact gate (`tests/artifact/leafos-wasm.test.mjs`) is a
-  path-filtered push lane.
-- `pnpm check` — SvelteKit check on both apps (includes the `/kin` host modules).
+- `npm test` — `node --test tests/*.test.mjs` from `package.json`: the flat
+  node suite, including `tests/leafos-text-runs.test.mjs` and
+  `tests/leafos-abi.test.mjs`. The native-vs-wasm determinism gate
+  (`tests/release/leafos-wasm.test.mjs`) is release-only; the source ↔ artefact
+  gate (`tests/artifact/leafos-wasm.test.mjs`) is a path-filtered push lane.
+- `./scripts/gate.sh --clean-first` — the enforced host gate: forced host
+  configure, clean build, ctest, the node suite, generated-record checks and
+  release parity. It has no skip path; there is no `scripts/test.sh`, `pnpm
+  test` or `pnpm check` here.
 - `npm run wasm` — `scripts/build-leafos-wasm.mjs` rebuilds
   `dist/leafos-core.wasm` from the pinned wasm clang.
 

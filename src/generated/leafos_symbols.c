@@ -2,20 +2,20 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: third_party/leafos/tools/sketch-api.json, the door surface of
- * leafos v0.39.0 at commit bdc44dacd3bccfc9c70f76da1e38d80b2ef5da97
+ * leafos v0.40.1 at commit 1e5a97f58f4d40ac027d235bebd25696bebf2d2f
  * (third_party/PINS.json), with every signature cross-checked against
- * third_party/leafos/as/sketch.generated.ts (what the guest
+ * third_party/leafos/src/generated/sketch.generated.ts (what the guest
  * compiled against) and third_party/leafos/include/leafos/leafos_wasm.h
  * (the C function WAMR calls).
  *
- * 83 doors: 77 core imports (leafos's own lk_wasm_* wire doors,
+ * 85 doors: 79 core imports (leafos's own lk_wasm_* wire doors,
  * compiled into leafos_core) plus
  * 6 HOST HELPERS this device implements (src/creative_guest.c),
  * because a guest cannot read the core's memory: the two copy-out doors and
  * the three recorder doors a sketch calls to read the core's state and the
  * frame it just drew.
  *
- * abi 524371: the low half IS this count, so a door added or removed
+ * abi 524373: the low half IS this count, so a door added or removed
  * moves the handshake number in the same edit.
  *
  * ONE WRAPPER PER DOOR. WAMR's native ABI puts the exec_env pointer first
@@ -42,7 +42,7 @@
 #include "creative_guest.h"
 
 #define LEAFOS_DOOR_MODULE "leafos"
-#define LEAFOS_DOOR_COUNT 83U
+#define LEAFOS_DOOR_COUNT 85U
 #define LEAFOS_REFUSED_COUNT 9U
 
 /* leafos_wasm.h */
@@ -507,6 +507,18 @@ static int32_t wasm_door_lk_wasm_text_shadow_get(wasm_exec_env_t exec_env, uint3
     return lk_wasm_text_shadow_get((int32_t)arg0);
 }
 
+/* leafos_wasm.h */
+static int32_t wasm_door_lk_wasm_setting_get(wasm_exec_env_t exec_env, uint32_t arg0) {
+    (void)exec_env;
+    return lk_wasm_setting_get((int32_t)arg0);
+}
+
+/* leafos_wasm.h */
+static int32_t wasm_door_lk_wasm_setting_set(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
+    (void)exec_env;
+    return lk_wasm_setting_set((int32_t)arg0, (int32_t)arg1);
+}
+
 /* src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_begin(wasm_exec_env_t exec_env) {
     (void)exec_env;
@@ -631,6 +643,8 @@ static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
     {"lk_wasm_screen_req", (void *)(uintptr_t)wasm_door_lk_wasm_screen_req, "(i)i", NULL},
     {"lk_wasm_text_shadow_set", (void *)(uintptr_t)wasm_door_lk_wasm_text_shadow_set, "(iiiiiii)i", NULL},
     {"lk_wasm_text_shadow_get", (void *)(uintptr_t)wasm_door_lk_wasm_text_shadow_get, "(i)i", NULL},
+    {"lk_wasm_setting_get", (void *)(uintptr_t)wasm_door_lk_wasm_setting_get, "(i)i", NULL},
+    {"lk_wasm_setting_set", (void *)(uintptr_t)wasm_door_lk_wasm_setting_set, "(ii)i", NULL},
     {"lk_wasm_sketch_begin", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_begin, "()i", NULL},
     {"lk_wasm_sketch_frame", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_frame, "(ii)i", NULL},
     {"lk_wasm_sketch_capture_open", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_capture_open, "()i", NULL},
@@ -667,7 +681,7 @@ NativeSymbol *leafos_door_table(size_t *count) {
 
 const char *leafos_door_module(void) { return LEAFOS_DOOR_MODULE; }
 
-int32_t leafos_door_abi(void) { return 524371; }
+int32_t leafos_door_abi(void) { return 524373; }
 
 size_t leafos_refused_count(void) { return (size_t)LEAFOS_REFUSED_COUNT; }
 

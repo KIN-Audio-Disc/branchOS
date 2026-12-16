@@ -89,7 +89,7 @@ function parseArgs(argv) {
 async function main() {
   const { iters, only } = parseArgs(process.argv.slice(2));
 
-  const wasm = compileSketch(path.join(root, "as", "entry.ts"), "bench-live");
+  const wasm = compileSketch(path.join(root, "src", "entry.ts"), "bench-live");
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
   run(process.execPath, ["scripts/build-leafos-wasm.mjs", "--out", tmp]);

@@ -1,8 +1,8 @@
 {
   "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. The sha is the COMMITTED gitlink (git rev-parse HEAD:third_party/kin-engines); a staged pin that has not been committed is not this record's authority. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 8 and flag bit 0 selects the extension walk.",
   "pin": {
-    "sha": "efdffd090a16e591ed1f97a84a5fc9d50c343eac",
-    "short": "efdffd0",
+    "sha": "34a44cdd51ae10f39dd3c4fbb1e5a448641e6a25",
+    "short": "34a44cd",
     "source": "the gitlink for third_party/kin-engines in HEAD (git rev-parse HEAD:third_party/kin-engines); a staged but uncommitted pin is not the authority, and no line inside the pinned tree names its own commit"
   },
   "claims": {

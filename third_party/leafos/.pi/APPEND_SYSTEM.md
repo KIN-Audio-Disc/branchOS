@@ -7,7 +7,7 @@ active: git.commit@f82f5813[local] git.push@3b75d31d[publish] git.broad-staging@
 retired (never restate): git.commit.absolute@b298288e git.push.owner-only@f038bad5
 <!-- KIN-RULES END -->
 
-You are in `~/Desktop/FIRMWARE/leafos`: the deterministic OS core for the KIN
+You are in `~/Desktop/FIRMWARE/leafOS`: the deterministic OS core for the KIN
 device — tick, input, screens, layers, the polar OS, the text engine, and the
 freestanding wasm artefact that consumers pin.
 

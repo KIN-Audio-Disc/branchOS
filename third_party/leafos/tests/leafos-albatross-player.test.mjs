@@ -1,7 +1,7 @@
 // leafos-albatross-player.test.mjs — the SHIPPED guest as an Albatross caller.
 //
-// The fixture AS sketch proves as/albatross.ts in isolation; this row proves the
-// player that actually ships. It compiles as/entry.ts, binds the two doors the
+// The fixture AS sketch proves src/albatross.ts in isolation; this row proves the
+// player that actually ships. It compiles src/entry.ts, binds the two doors the
 // PLAYING page imports to the native host fixture (noctilio's one authority +
 // the leafOS projection), and replays the guest's OWN call log one line at a
 // time into that fixture. The leafOS core is a second, independent instance:
@@ -31,7 +31,7 @@ const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
 const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
 const ADAPTER = join(root, 'tests', 'fixtures', 'albatross_binding.c');
 const HOST_C = join(root, 'tests', 'fixtures', 'albatross_as_host.c');
-const ENTRY = join(root, 'as', 'entry.ts');
+const ENTRY = join(root, 'src', 'entry.ts');
 const CC = process.env.CC ?? 'clang';
 const ci = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
 const kinEngines = process.env.LEAFOS_KIN_ENGINES_DIR ??
@@ -47,6 +47,23 @@ const SCREEN_PLAYING = 2;
 const EV_TAP = 2;                       /* LK_EV_TAP */
 const LK_NAV_HIT_SECTOR = 1;
 const RING_RADIUS = 130;                /* outside the medallion, in the ring */
+
+/* The shipped guest imports six Albatross doors. A host map must name all six:
+ * a door this test does not prove gets an EXPLICIT unbound wrapper, never
+ * sketch-host's silent default. `claim` names the doors the test says it bound;
+ * assertExactAlbatrossMap refuses a claim that still holds an unbound answer. */
+const unboundPingpong = () => ({
+  alb_as_pingpong_status: () => UNBOUND_ALBATROSS.alb_as_pingpong_status(),
+  alb_as_pingpong_start: () => UNBOUND_ALBATROSS.alb_as_pingpong_start(),
+  alb_as_pingpong_stop: () => UNBOUND_ALBATROSS.alb_as_pingpong_stop()
+});
+const unboundMedia = () => ({
+  alb_as_media_duration: () => UNBOUND_ALBATROSS.alb_as_media_duration(),
+  alb_as_media_position: () => UNBOUND_ALBATROSS.alb_as_media_position(),
+  alb_as_toggle: () => UNBOUND_ALBATROSS.alb_as_toggle()
+});
+const MEDIA_CLAIM = ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle'];
+const PINGPONG_CLAIM = ['alb_as_pingpong_status', 'alb_as_pingpong_start', 'alb_as_pingpong_stop'];
 
 function run(command, args, options = {}) {
   const r = spawnSync(command, args, {
@@ -229,8 +246,9 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   const albatrossImports = WebAssembly.Module.imports(module)
     .filter((i) => i.module === 'albatross').map((i) => i.name).sort();
   assert.deepEqual(albatrossImports,
-    ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle'],
-    'the shipped page must import exactly the two time doors and the one control door');
+    ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_pingpong_start',
+     'alb_as_pingpong_status', 'alb_as_pingpong_stop', 'alb_as_toggle'],
+    'the shipped guest must import the three PLAYING doors and the three SETTINGS ping-pong doors');
 
   const core = await createCore(buildCore(join(scratch, 'core')));
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
@@ -278,10 +296,12 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   fixtureLog.push(loadLine);
   const sketch = await instantiateSketch(module, core, undefined, {
     albatross: {
+      ...unboundPingpong(),
       alb_as_media_duration: bind('media_duration', 'media_duration'),
       alb_as_media_position: bind('media_position', 'media_position'),
       alb_as_toggle: () => assert.fail('a draw-only frame must not flip transport')
-    }
+    },
+    claim: MEDIA_CLAIM
   });
   const x = sketch.exports;
   const len = x.present(2);
@@ -345,7 +365,7 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   assert.equal(sketch.crossings.byName.lk_wasm_motion_cancel ?? 0, 0,
     'a still-playing single sample never cancels the tween');
 
-  const pageSource = readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8');
+  const pageSource = readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8');
   assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
     'the page must not mix a second media clock into the projection');
   assert.match(pageSource, /name == "next"\) alb\.next\(\)/,
@@ -390,8 +410,10 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
         unboundCalls.push('media_position');
         assert.fail('an UNKNOWN duration must not be followed by a position read');
       },
-      alb_as_toggle: () => assert.fail('a draw-only frame must not flip transport')
-    }
+      alb_as_toggle: () => assert.fail('a draw-only frame must not flip transport'),
+      ...unboundPingpong()
+    },
+    claim: []
   });
   const unboundLen = unbound.exports.present(2);
   assert.ok(unboundLen > 0, 'the unbound guest emitted no ops');
@@ -428,7 +450,7 @@ test('core-owned cursor jumps PLAYING progress to the seeked position and ramps 
   assert.ok(existsSync(ENTRY), `the reset-gesture proof is missing a source: ${ENTRY}`);
   const corePath = buildCore(join(scratch, 'core'));
 
-  const playingFile = join(root, 'as', 'pages', 'playing.ts');
+  const playingFile = join(root, 'src', 'pages', 'playing.ts');
   const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
   const wasm = compileSketch(ENTRY, 'albatross-reset');
   const module = new WebAssembly.Module(readFileSync(wasm));
@@ -469,10 +491,12 @@ test('core-owned cursor jumps PLAYING progress to the seeked position and ramps 
     let override = null;
     const sketch = await instantiateSketch(module, spied, undefined, {
       albatross: {
+        ...unboundPingpong(),
         alb_as_media_duration: () => PROJECTED_DURATION_MS / 1000,
         alb_as_media_position: () => override ?? core.exports.lk_wasm_media_position(),
         alb_as_toggle: () => assert.fail(`${target} must not flip transport`)
-      }
+      },
+      claim: MEDIA_CLAIM
     });
     const x = sketch.exports;
 
@@ -616,10 +640,12 @@ test('the first presentation observes a pre-existing FF jump and snaps to its id
   assertShippedImportSet(module);
   const sketch = await instantiateSketch(module, spied, undefined, {
     albatross: {
+      ...unboundPingpong(),
       alb_as_media_duration: () => PROJECTED_DURATION_MS / 1000,
       alb_as_media_position: () => core.exports.lk_wasm_media_position(),
       alb_as_toggle: () => assert.fail('a presentation must not flip transport')
-    }
+    },
+    claim: MEDIA_CLAIM
   });
   const len = sketch.exports.present(2);
   assert.ok(len > 0, 'the first present emitted no ops');
@@ -664,10 +690,12 @@ test('an accepted no-delta seek publishes no jump and draws no arc', async (t) =
   assertShippedImportSet(module);
   const sketch = await instantiateSketch(module, spied, undefined, {
     albatross: {
+      ...unboundPingpong(),
       alb_as_media_duration: () => 1,
       alb_as_media_position: () => 0,
       alb_as_toggle: () => assert.fail('a seek must not flip transport')
-    }
+    },
+    claim: MEDIA_CLAIM
   });
   const x = sketch.exports;
   assert.ok(x.present(2) > 0, 'the commissioning frame emitted no ops');
@@ -708,8 +736,8 @@ test('the generation latch outranks hidden layers, crossfades, pause and repeats
     return;
   }
   const corePath = buildCore(join(scratch, 'core'));
-  const declared = parsePageRing(readFileSync(join(root, 'as', 'pages', 'playing.ts'), 'utf8'),
-    join(root, 'as', 'pages', 'playing.ts'));
+  const declared = parsePageRing(readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8'),
+    join(root, 'src', 'pages', 'playing.ts'));
   const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'generation-latch')));
   const host = (core, layers = 0x01010101) => appendStateHost(core, {
     bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN', layers
@@ -751,8 +779,10 @@ test('the generation latch outranks hidden layers, crossfades, pause and repeats
           if (projection.unknownPosition) return -1;
           return projection.override ?? core.exports.lk_wasm_media_position();
         },
-        alb_as_toggle: () => { calls.toggle++; return 1; }
-      }
+        alb_as_toggle: () => { calls.toggle++; return 1; },
+        ...unboundPingpong()
+      },
+      claim: MEDIA_CLAIM
     });
     const s = { core, sketch, x: sketch.exports, commands, cancels, calls, projection };
     assert.deepEqual(playingArcs(frameBytes(sketch, s.x.present(2))), [],
@@ -1004,7 +1034,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
 
   /* The angle and the binding come from the page's own declaration, not a
    * second copy of the ring in this test. */
-  const playingFile = join(root, 'as', 'pages', 'playing.ts');
+  const playingFile = join(root, 'src', 'pages', 'playing.ts');
   const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
   const select = declared.ids.indexOf('select');
   assert.equal(select, 3, 'the select sector is the ring index PLAYING dispatches');
@@ -1017,8 +1047,9 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
   assertShippedImportSet(module);
   assert.deepEqual(WebAssembly.Module.imports(module)
     .filter((i) => i.module === 'albatross').map((i) => i.name).sort(),
-  ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle'],
-  'the shipped page must import the control door beside the two reads');
+  ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_pingpong_start',
+   'alb_as_pingpong_status', 'alb_as_pingpong_stop', 'alb_as_toggle'],
+  'the shipped guest must import the control door, the two reads and the three ping-pong doors');
 
   const core = await createCore(buildCore(join(scratch, 'core')));
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
@@ -1075,10 +1106,12 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
 
   const sketch = await instantiateSketch(module, spiedCore, undefined, {
     albatross: {
+      ...unboundPingpong(),
       alb_as_media_duration: bind('media_duration', 'media_duration'),
       alb_as_media_position: bind('media_position', 'media_position'),
       alb_as_toggle: bind('toggle', 'toggle')
-    }
+    },
+    claim: MEDIA_CLAIM
   });
 
   core.exports.lk_wasm_event(EV_TAP, playAngle, RING_RADIUS, 0);
@@ -1143,8 +1176,10 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
         const refused = UNBOUND_ALBATROSS.alb_as_toggle();
         assert.equal(refused, -1, 'an unbound host names NO_AUTHORITY, not paused');
         return refused;
-      }
-    }
+      },
+      ...unboundPingpong()
+    },
+    claim: []
   });
   core.exports.lk_wasm_event(EV_TAP, playAngle, RING_RADIUS, 0);
   core.exports.lk_wasm_tick();
@@ -1188,4 +1223,213 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
 
   console.log(`ALBATROSS_RING key=${RELEASE_ID}/${TRACK_NO} guest=${guestCalls.length} call, ` +
               `core_toggles=${projections}, unbound=${unboundCalls.length} call`);
+});
+
+/* The SETTINGS ring's one @pingpong target is a host action, not a core verb.
+ * The page reads status first and only then starts (inactive) or stops
+ * (active). A start carries start_track 0 and the crossfade registry value in
+ * milliseconds; no loop, current track or fade lives in the guest. */
+test('the SETTINGS ping-pong sector starts from status with fade = setting * 100', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-settings-pingpong-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  if (toolchainMissing) {
+    const reason = `cmake + ${CC} are required to build the core for the SETTINGS ring`;
+    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
+    t.skip(`${reason}; skipped locally`);
+    return;
+  }
+
+  const settingsFile = join(root, 'src', 'pages', 'settings.ts');
+  const declared = parsePageRing(readFileSync(settingsFile, 'utf8'), settingsFile);
+  const sector = declared.ids.indexOf('settings');
+  assert.ok(sector >= 0, 'the SETTINGS ring has no settings sector');
+  assert.equal(declared.targets[sector], '@pingpong',
+    'the settings sector binds the ping-pong action, not a self-navigation');
+  const bam = declared.angles[sector];
+  const tapAngle = bam > 32767 ? bam - 65536 : bam; // signed i16 on the wire
+
+  const module = new WebAssembly.Module(
+    readFileSync(compileSketch(ENTRY, 'albatross-settings-pingpong')));
+  assertShippedImportSet(module);
+  const core = await createCore(buildCore(join(scratch, 'core')));
+  const x = core.exports;
+  assert.equal(x.lk_wasm_setting_set(0, 42), 0, 'crossfade 42 accepted');
+  assert.equal(x.lk_wasm_setting_get(0), 42, 'the registry holds 42');
+  assert.equal(x.lk_wasm_screen_req(5), 0, 'SETTINGS requested');
+  for (let i = 0; i < 31; i++) x.lk_wasm_tick();
+  assert.equal(x.lk_wasm_screen(), 5, 'the core is on SETTINGS');
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+
+  const calls = [];
+  let statusAnswer = -1;
+  const albatross = {
+    ...unboundMedia(),
+    alb_as_pingpong_status: (...args) => {
+      calls.push(['status', ...args]);
+      return statusAnswer;
+    },
+    /* OPEN: the PUBLISHED artefact's NO_AUTHORITY refusal is stubbed here by
+     * this host (-1); it is NOT exercised against the real bridge. No bridge
+     * proof is claimed by this row. */
+    alb_as_pingpong_start: (...args) => {
+      calls.push(['start', ...args]);
+      return -1;
+    },
+    alb_as_pingpong_stop: (...args) => {
+      calls.push(['stop', ...args]);
+      return 0;
+    }
+  };
+  const sketch = await instantiateSketch(module, core, undefined,
+    { albatross, claim: PINGPONG_CLAIM });
+  const tickFrame = (tick) => {
+    x.lk_wasm_event(EV_TAP, tapAngle, RING_RADIUS, 0);
+    x.lk_wasm_tick();
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    const len = sketch.exports.present(tick);
+    assert.ok(len > 0, `ping-pong frame ${tick} emitted no ops`);
+  };
+
+  const firstLen = sketch.exports.present(0);
+  assert.ok(firstLen > 0, 'the first SETTINGS present emitted no ops');
+  assert.equal(sketch.exports.active_sketch(), 5, 'SETTINGS was the active page');
+  assert.deepEqual(calls, [], 'a draw-only frame must not touch ping-pong');
+
+  tickFrame(2);
+  assert.deepEqual(calls, [['status'], ['start', 0, 4200]],
+    'inactive status starts at track 0 with fade_ms = 42 * 100, once');
+  assert.equal(sketch.crossings.byName.alb_as_pingpong_status, 1, 'one status crossing');
+  assert.equal(sketch.crossings.byName.alb_as_pingpong_start, 1, 'one start crossing');
+  assert.equal(sketch.crossings.byName.alb_as_pingpong_stop ?? 0, 0,
+    'a refused start never stops');
+
+  /* Active with a current track: the same sector must stop, never start a
+   * second loop. */
+  calls.length = 0;
+  statusAnswer = 1;
+  tickFrame(4);
+  assert.deepEqual(calls, [['status'], ['stop']],
+    'an active status stops once, with no start');
+
+  /* The fade is read from the registry on every start, not latched: change
+   * the setting and the next start carries the new value * 100. */
+  calls.length = 0;
+  statusAnswer = -1;
+  assert.equal(x.lk_wasm_setting_set(0, 7), 0, 'crossfade 7 accepted');
+  tickFrame(6);
+  assert.deepEqual(calls, [['status'], ['start', 0, 700]],
+    'the crossfade setting value reaches fade_ms as value * 100');
+
+  /* A host with no authority / no local exports answers the same refusal on
+   * all three doors: it never fabricates a status, a loop or a stop. */
+  assert.equal(UNBOUND_ALBATROSS.alb_as_pingpong_status(), -1,
+    'an unbound host reports inactive, never a guessed current track');
+  assert.equal(UNBOUND_ALBATROSS.alb_as_pingpong_start(0, 4200), -1,
+    'an unbound start names NO_AUTHORITY');
+  assert.equal(UNBOUND_ALBATROSS.alb_as_pingpong_stop(), -1,
+    'an unbound stop names NO_AUTHORITY');
+
+  console.log(`SETTINGS_PINGPONG sector=${sector} angle=${tapAngle} ` +
+              `calls=${calls.length} fade=7*100 start_track=0`);
+});
+
+/* The SETTINGS ring's tap pair is the only crossfade writer in the guest:
+ * each sector binds @crossfade, and the sector id chooses the sign of a fixed
+ * ±5 step. This row replays those two ACTUAL sectors into the shipped guest
+ * and reads the registry door back, so a page-local counter, a wrong id or a
+ * missing clamp cannot pass by drawing a plausible number. LK01 byte 38 is
+ * checked as a COPY of the registry, never as a second authority. */
+test('the SETTINGS seekUp/seekDown tap pair steps crossfade by 5 and clamps 0..100', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'leafos-settings-crossfade-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  if (toolchainMissing) {
+    const reason = `cmake + ${CC} are required to build the core for the crossfade ring`;
+    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
+    t.skip(`${reason}; skipped locally`);
+    return;
+  }
+
+  const settingsFile = join(root, 'src', 'pages', 'settings.ts');
+  const declared = parsePageRing(readFileSync(settingsFile, 'utf8'), settingsFile);
+  const up = declared.ids.indexOf('seekUp');
+  const down = declared.ids.indexOf('seekDown');
+  assert.ok(up >= 0 && down >= 0, 'SETTINGS must declare both seek sectors');
+  assert.equal(declared.bindings[up].tap, 'crossfade', 'seekUp binds @crossfade on tap');
+  assert.equal(declared.bindings[down].tap, 'crossfade', 'seekDown binds @crossfade on tap');
+
+  const module = new WebAssembly.Module(
+    readFileSync(compileSketch(ENTRY, 'settings-crossfade')));
+  assertShippedImportSet(module);
+  const core = await createCore(buildCore(join(scratch, 'core')));
+  const x = core.exports;
+  /* Exact host map: every Albatross door is named, none is claimed as bound. */
+  const sketch = await instantiateSketch(module, core, undefined, {
+    albatross: { ...unboundMedia(), ...unboundPingpong() },
+    claim: []
+  });
+  assert.equal(x.lk_wasm_screen_req(5), 0, 'SETTINGS requested');
+  for (let i = 0; i < 31; i++) x.lk_wasm_tick();
+  assert.equal(x.lk_wasm_screen(), 5, 'the core is on SETTINGS');
+  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+
+  const value = () => x.lk_wasm_setting_get(0);
+  const getCalls = () => sketch.crossings.byName.lk_wasm_setting_get ?? 0;
+  const setCalls = () => sketch.crossings.byName.lk_wasm_setting_set ?? 0;
+  let tick = 0;
+  const tap = (sector) => {
+    const bam = declared.angles[sector];
+    const angle = bam > 32767 ? bam - 65536 : bam; // signed i16 on the event wire
+    const before = value();
+    const gets = getCalls();
+    const sets = setCalls();
+    const seq = x.lk_wasm_nav_event(0);
+    x.lk_wasm_event(EV_TAP, angle, RING_RADIUS, 0);
+    x.lk_wasm_tick();
+    assert.equal(x.lk_wasm_nav_event(0), seq + 1, 'the tap got a new nav seq');
+    assert.equal(x.lk_wasm_nav_event(1), LK_NAV_HIT_SECTOR, 'the hit is a ring sector');
+    assert.equal(x.lk_wasm_nav_event(2), sector, 'the hit names the intended seek sector');
+    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+    assert.ok(sketch.exports.present(tick += 2) > 0, `tap frame ${tick} emitted no ops`);
+    /* The gesture reads the registry for its delta; the TEXT layer of the
+     * same frame reads it again to draw the value. Both are guest crossings. */
+    assert.equal(getCalls() - gets, 2, 'one tap reads the registry in the action and in the draw');
+    assert.equal(setCalls() - sets, 1, 'one tap writes the registry through the set door');
+    return { before, after: value() };
+  };
+  const step = (sector, expectedDelta) => {
+    const r = tap(sector);
+    assert.equal(r.after - r.before, expectedDelta,
+      `sector ${declared.ids[sector]} stepped by ${r.after - r.before}, expected ${expectedDelta}`);
+    const raw = r.before + (sector === up ? 5 : -5);
+    const clamped = Math.min(100, Math.max(0, raw));
+    assert.equal(r.after, clamped,
+      'the endpoint clamp, not a wrap, owns the result');
+    return r.after;
+  };
+
+  assert.equal(value(), 0, 'crossfade starts at the registry default');
+  assert.equal(step(up, 5), 5, 'seekUp adds one +5 step');
+  assert.equal(step(down, -5), 0, 'seekDown undoes it');
+
+  assert.equal(x.lk_wasm_setting_set(0, 42), 0, 'prime a mid-range value');
+  assert.equal(step(up, 5), 47, 'both directions work away from the endpoints');
+  assert.equal(step(down, -5), 42, 'the down sector reverses the same pair');
+
+  assert.equal(x.lk_wasm_setting_set(0, 98), 0, 'prime just below the max');
+  assert.equal(step(up, 2), 100, 'a step reaching 100 is exact');
+  assert.equal(step(up, 0), 100, 'a second up tap clamps at 100');
+  assert.equal(step(down, -5), 95, 'the clamped endpoint can still be lowered');
+
+  assert.equal(x.lk_wasm_setting_set(0, 2), 0, 'prime just above the min');
+  assert.equal(step(down, -2), 0, 'a step reaching 0 is exact');
+  assert.equal(step(down, 0), 0, 'a second down tap clamps at 0');
+  assert.equal(step(up, 5), 5, 'the clamped endpoint can still be raised');
+
+  const len = x.lk_wasm_save();
+  const blob = new Uint8Array(x.memory.buffer, x.lk_wasm_blob() >>> 0, len);
+  assert.equal(blob[38], value(),
+    'LK01 payload byte 38 is a copy-out of the registry, not a second value');
+
+  console.log(`SETTINGS_CROSSFADE sectors=2 step=5 clamp=0/100 ` +
+              `gets=${getCalls()} sets=${setCalls()} persisted=${blob[38]}`);
 });

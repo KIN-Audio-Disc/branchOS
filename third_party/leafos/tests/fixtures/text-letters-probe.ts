@@ -3,9 +3,9 @@
  * record as the shipped guest; only the exports differ. The host writes the
  * six-word letter rows into this module's fixed scratch, so no draw allocates.
  */
-import * as sk from "../../as/sketch.generated";
-import { Graphics, bamSinQ16, bamCosQ16 } from "../../as/graphics";
-import { deg } from "../../as/types";
+import * as sk from "../../src/generated/sketch.generated";
+import { Graphics, bamSinQ16, bamCosQ16 } from "../../src/graphics";
+import { deg } from "../../src/types";
 
 const graphics = new Graphics();
 const out = new Uint8Array(8192);

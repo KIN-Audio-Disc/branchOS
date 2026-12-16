@@ -1,7 +1,7 @@
 // leafos-bam-table.test.mjs — the guest's BAM helpers are the PIN's table,
 // reached through the generated view, not a second approximation.
 //
-// Graphics.rotate imports bamSinQ16/bamCosQ16 from as/pins.generated.ts, which
+// Graphics.rotate imports bamSinQ16/bamCosQ16 from src/generated/pins.generated.ts, which
 // tools/gen-pins.mjs derives from the pinned gyrfalcon/src/bam.c. This row
 // checks BOTH seams: the generated words against every word of the C table,
 // and the compiled re-exported helpers through all 256 BAM indices. A stale

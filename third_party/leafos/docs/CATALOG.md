@@ -1,5 +1,7 @@
 # The leafOS song catalog — format, reader, and backend contract
 
+> **Boundary:** this file specifies the song-catalog format; `src/pack.c` reads the pica pack descriptor, a different in-tree catalog notion. The canonical device playback split is `site/docs/AUDIO_PLAYBACK_STATE.md`; leafOS names an asset id, while the device resolves bytes.
+
 > **Status: specification. Nothing in this tree implements it.** `src/layers.c` is
 > a stub file: the four layer bodies keep their visibility check and a documented
 > contract, and paint nothing (`src/layers.c:1-11`). Every layout below therefore
@@ -11,9 +13,11 @@
 > catalog is **not** memory-mapped bytes that a pointer can address: it is a file on
 > expandable storage, read through a caller-supplied `read()` (§4.1). A music player
 > has to grow, and a resident index cannot. (2) Images are stored **undithered** in a
-> format richer than the panel, and the dither is applied at blit by the existing
-> frame writer (§3.6) — which is only meaningful because a richer source retains the
-> precision the panel lacks. (3) Text is stored **twice per string**: the canonical
+> format richer than the panel, and the frame writer applies the quantizer at blit
+> (§3.6, now a superseded strategy) — which is only meaningful because a richer
+> source retains the precision the panel lacks. The live policy is gyrfalcon's
+> single blue-noise quantizer at `site/docs/QUANTIZATION_AUTHORITY.md`; no bytes
+> change here. (3) Text is stored **twice per string**: the canonical
 > UTF-8 the library was normalised to, and an ASCII *fold* computed by the producer
 > for a panel that has 96 glyphs and no way to grow them at run time (§3.3, and O19
 > in §10, resolved). The earlier draft's ASCII-only rule is withdrawn: forcing
@@ -42,7 +46,7 @@ The drawing primitives already exist and were each proven on their own:
 |---|---|---|
 | 6x8 ASCII text | `gyrfalcon/include/gyrfalcon_color.h:385` (`c_text`) | one 6-px cell per byte; 5x7 ink in a 6x8 cell (`gyrfalcon/src/font_6x8.c:11-13`) — and ASCII 32..127 is the *entire* repertoire, which is why §3.3 stores a drawable fold beside every canonical string |
 | true-colour blit | `gyrfalcon/include/gyrfalcon_color.h:419` (`c_image`) | packed RGB222, stride-aware, **1:1 only — no scaling anywhere in the engine** |
-| work-buffer writer | `gyrfalcon/include/gyrfalcon_color.h:443` (`c_quantize_frame`) | the one Bayer 4x4 pass, exact levels snap, panel coordinates |
+| work-buffer writer | `gyrfalcon/include/gyrfalcon_color.h:443` (`c_quantize_frame`) | legacy Bayer 4x4 pass (superseded by `site/docs/QUANTIZATION_AUTHORITY.md`), exact levels snap, panel coordinates |
 | cover binding | `include/leafos/leafos_core.h:296` (`lk_cover_bind`), `:310` (`lk_cover_blit_rows`) | a pointer, a stride, a row range — never a copy |
 | the draw site | `src/draw.c:176-177`; screen rows at `src/draw.c:53` (`k_screen_cover[3] = {0,1,1}`) | where a blitted image lands: between the wash and the layers |
 
@@ -247,9 +251,10 @@ contradict its flags. A claim nobody checks is a comment.
 #### 3.2.1 Formats — the source must out-resolve the panel
 
 Storing undithered and dithering at blit (§3.6) is only possible if the stored image
-carries **more precision than the panel**. The renderer's Bayer pass has an "exact
-levels snap" rule: a value already representable in the target is emitted exactly and
-never dithered — `gyrfalcon/src/rgb222.c:16-18` ("exact levels still snap
+carries **more precision than the panel**. The frame writer's exact-level snap rule
+(retained by the gyrfalcon-owned policy at `site/docs/QUANTIZATION_AUTHORITY.md`,
+which supersedes the Bayer matrix named here) still applies: a value already
+representable in the target is emitted exactly and never dithered — `gyrfalcon/src/rgb222.c:16-18` ("exact levels still snap
 (`v*3 % 255 == 0` ⇒ no spread)") and `:79-82` ("an exact level stores 16, which no
 cell reaches"). An RGB222 source is by definition exactly a panel level, so it has
 no residual to dither with and strategy (B) would silently behave like (A) with
@@ -530,9 +535,15 @@ order. Codec 1 costs less state but loses on the material it would be asked to c
 Codec 3 buys the best ratio and charges the most audit surface; it is the natural
 second step once the round-trip gate can compare it against 2 on committed fixtures.
 
-### 3.6 Strategy (B): keep images undithered, dither at blit
+### 3.6 Strategy (B): keep images undithered, dither at blit (superseded)
 
-This is a **decision**, not an option. Its consequences are easy to get wrong, so all
+**Historical strategy, kept for the format arithmetic it motivated. It is
+superseded as live policy by gyrfalcon's blue-noise quantizer at
+`site/docs/QUANTIZATION_AUTHORITY.md` (implementation and pin propagation are
+still pending).** The Bayer pass named below is no longer the live dither matrix;
+leafOS keeps the RGB888 work buffer, the RGB222 ABI view, frame doors and arena.
+
+This **was** a decision, not an option. Its consequences are easy to get wrong, so all
 three are stated:
 
 1. **The source must out-resolve the panel** — hence the richer formats in §3.2.1.
@@ -540,8 +551,9 @@ three are stated:
    exact panel level, `c_quantize_frame`'s exact-level snap emits it verbatim and
    never spreads it (`gyrfalcon/src/rgb222.c:16-18`, `:79-82`), and (B) would degrade
    into (A) with extra steps.
-2. **The blit path is: decode line → expand to RGB888 → `work` → the existing Bayer
-   pass.** `c_quantize_frame` (`gyrfalcon/include/gyrfalcon_color.h:443`) already runs
+2. **The blit path was: decode line → expand to RGB888 → `work` → the then-existing
+   Bayer pass** (historical; see `site/docs/QUANTIZATION_AUTHORITY.md` for the live
+   policy). `c_quantize_frame` (`gyrfalcon/include/gyrfalcon_color.h:443`) already runs
    once per frame over the whole work buffer at *panel* coordinates, so the dither is
    applied exactly once, at the end of the frame, to everything on screen.
 3. **This needs a renderer primitive that does not exist.** `c_image` consumes packed
@@ -1164,8 +1176,9 @@ host-triggered check, never part of the draw path.
 ## 6. Render contract
 
 The layers paint nothing today. This section is the mapping a body must implement,
-and it is the only place that depends on `src/layers.c`'s numbers. Under strategy
-(B) the dither is applied once by the frame writer (§3.6), so image placement no
+and it is the only place that depends on `src/layers.c`'s numbers. Under the
+historical strategy (B) the dither is applied once by the frame writer (§3.6,
+superseded by `site/docs/QUANTIZATION_AUTHORITY.md`), so image placement no
 longer constrains pixel values and none of these origins has to be 4-aligned.
 
 **One rule stands above every table below: every screen draws the fold.** Each text
@@ -1337,9 +1350,10 @@ observable behaviour, and the parity gate is what checks that.
 
 Image bytes inherit the quantiser's determinism (`services/processing/src/kin.ts:44`
 is integer-only; `packRgb222` is a pure loop), so a byte-identical input image yields
-byte-identical payloads, and (B)'s dither is applied by the engine's own integer pass
-at panel coordinates (`gyrfalcon/src/rgb222.c:66-82`), which is deterministic by
-construction (D5).
+byte-identical payloads, and under the historical (B) the dither is applied by the
+engine's own integer pass at panel coordinates (`gyrfalcon/src/rgb222.c:66-82`),
+which is deterministic by construction (D5); the live quantizer policy is at
+`site/docs/QUANTIZATION_AUTHORITY.md`.
 
 **What a golden hash covers:** the whole file, every byte from the magic to the last
 payload byte, hashed with the same FNV-1a 64 the frame hash uses
@@ -1681,7 +1695,9 @@ is not drawn rather than cropped or shrunk (`FORMAT_V2.md` §8).
 
 **Dither is one pass, at the blit.** The wire is RGB444, undithered. A tile
 pixel is quantised with `lk_color_quant_px` at its PANEL coordinate as it is
-painted, so the Bayer matrix is the frame's, not the pack's. The medallion is
+painted, so the matrix is the frame's, not the pack's; the Bayer matrix named by
+the historical strategy (§3.6) is no longer live policy — see
+`site/docs/QUANTIZATION_AUTHORITY.md`. The medallion is
 quantised once into the medallion snapshot at 176x176 — the same pipeline, the
 same matrix and the same exact-level snap the host-bound cover gets
 (`src/components/medallion.c` `lk_cover_resample`) — and the end-of-frame pass leaves those exact

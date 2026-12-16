@@ -9,7 +9,7 @@
  * guest holds no transport state and no key map of its own beyond the fixture
  * constants the test also asserts.
  */
-import { Albatross, UNKNOWN_MS } from "../../as/albatross";
+import { Albatross, UNKNOWN_MS } from "../../src/albatross";
 
 const alb = new Albatross();
 

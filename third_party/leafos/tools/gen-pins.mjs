@@ -24,7 +24,7 @@ const pinRoot = join(root, 'third_party', 'kin-engines');
 const BAM_C = join(pinRoot, 'gyrfalcon', 'src', 'bam.c');
 const OPS_JSON = join(pinRoot, 'kdp', 'ops', 'ops.json');
 const XFORM_H = join(pinRoot, 'gyrfalcon', 'include', 'gyrfalcon.h');
-const TS_OUT = join(root, 'as', 'pins.generated.ts');
+const TS_OUT = join(root, 'src', 'generated', 'pins.generated.ts');
 const MJS_OUT = join(root, 'tools', 'pins.generated.mjs');
 
 const argv = process.argv.slice(2);
@@ -173,7 +173,7 @@ const ts = [
   '/* ' + banner[0],
   ' * ' + banner[1],
   ' * ' + banner[2] + ' */',
-  'import { BAM16 } from "./types";',
+  'import { BAM16 } from "../types";',
   '',
   `export const PIN_SHA: string = "${pinnedSha}";`,
   `export const WIRE_VERSION: i32 = ${ops.version};`,

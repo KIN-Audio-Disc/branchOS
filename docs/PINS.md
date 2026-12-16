@@ -14,14 +14,14 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafos.git` | tag `v0.39.0`, commit `bdc44dacd3bccfc9c70f76da1e38d80b2ef5da97` | 293 | `ce7ce1170fe627d5bd041e9bc5f9fe4b3ebe39f57c3c3df61d8664bdaa3f9a2f` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.40.1`, commit `1e5a97f58f4d40ac027d235bebd25696bebf2d2f` | 303 | `579893628d6e37f68ed9fce3a4ed279d482fa3ff60ad9c244d89f380d4460eaf` |
 | `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `efdffd090a16e591ed1f97a84a5fc9d50c343eac` | 608 | `3966d759c1c47ce681f48114faa389c651f593547273bc315d2a45f0652a6c71` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 37,641,504 bytes (35.90 MiB) — leafos 4,818,286, kin-engines 12,330,215, wamr 20,493,003.
-RTIC pilot: `rust/rtic-pilot/Cargo.lock` sha256 `9cd3bd2b62df1084efdec86fa9b062ff3695552fde2b9a4afdb6f772247fb9a1` (rtic `2.4.0`).
+Tracked size: 37,779,776 bytes (36.03 MiB) — leafos 4,956,558, kin-engines 12,330,215, wamr 20,493,003.
+RTIC foundation: `rust/rtic/Cargo.lock` sha256 `31f95336b947b6f9457daae47f52d6148e2f4605d790d9fe9da05c648aaba5b4` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
 `kin-engines` has thirteen engine directories (`gyrfalcon`,
@@ -41,7 +41,7 @@ byte-identical compatibility mirror, which `tools/check_generated.py` reads
 from `kdp/ops/`.
 
 The leafOS pin is the LOCAL untagged branch head
-<!-- PIN:leafos.commit.short -->`bdc44da`<!-- /PIN --> (28 commits past `v0.38.1`).
+<!-- PIN:leafos.commit.short -->`1e5a97f`<!-- /PIN --> (28 commits past `v0.38.1`).
 It carries 23 `state_core` fields, the lane-selective state door and handshake
 524371; release goldens now refuse skipped cases and browse moves saturate.
 The re-vendor used the manual steps below with
@@ -129,7 +129,7 @@ does the doc half offline; `--selftest` mutates only a scratch copy of the doc.
 
        rm -rf third_party/leafos
        mkdir -p third_party/leafos
-       git -C /Volumes/KIN/FIRMWARE/leafos archive <commit> | tar -x -C third_party/leafos
+       git -C /Volumes/KIN/FIRMWARE/leafOS archive <commit> | tar -x -C third_party/leafos
 
 4. Regenerate the manifest and the generated doc fields, and take the tree with
    them in one commit:

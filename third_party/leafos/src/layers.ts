@@ -17,8 +17,8 @@ import {
   LAYER_MENU as WORLD_MENU,
   LAYER_IND as WORLD_IND
 } from "./world";
-import { Q16_ONE, bamCosQ16 } from "./pins.generated";
-import * as st from "./state.generated";
+import { Q16_ONE, bamCosQ16 } from "./generated/pins.generated";
+import * as st from "./generated/state.generated";
 import { BAM16, I32, Slot } from "./types";
 
 /** The five fixed z positions. A page's drawLayer receives one of these. */

@@ -56,7 +56,9 @@
 // tests/style-allowlist.json, because two allowlist shapes in one tree is
 // enough:
 //
-//   1. MEASURES every `docs/**/*.md` and PRINTS each doc's ref count, always.
+//   1. MEASURES every `docs/**/*.md` AND the root `README.md`, and PRINTS each
+//      doc's ref count, always. Root prose is where consumer-facing pin shapes
+//      and build commands live; a scan of docs/ alone leaves that drift invisible.
 //   2. FAILS, by doc + kind + name, on a reference that is not in the allowlist.
 //      The key includes the DOC on purpose: a name retired on purpose in
 //      docs/SCREEN.md is still a break if a different doc starts claiming it.
@@ -89,6 +91,7 @@ import { root } from './harness.mjs';
 
 
 const DOCS_DIR = 'docs';
+const ROOT_DOC = 'README.md';
 const SOURCE_DIRS = ['include', 'src'];
 const SUBMODULE = 'third_party/kin-engines';
 
@@ -144,7 +147,7 @@ function submoduleIncludeDirs(dir = SUBMODULE, out = []) {
 }
 
 function docFiles() {
-	return walk(DOCS_DIR).filter((file) => file.endsWith('.md'));
+	return [...walk(DOCS_DIR).filter((file) => file.endsWith('.md')), ROOT_DOC].sort();
 }
 
 function read(path) {
@@ -290,7 +293,7 @@ test('doc refs: every path and every lk_/LK_/KESTREL_/WEAVER_ name a doc claims 
 	const files = docFiles();
 	assert.ok(
 		files.length >= MIN_DOCS,
-		`found ${files.length} doc(s) under ${DOCS_DIR}/ (floor ${MIN_DOCS}) — the walk is broken, not the tree clean`,
+		`found ${files.length} doc(s) under ${DOCS_DIR}/ plus ${ROOT_DOC} (floor ${MIN_DOCS}) — the walk is broken, not the tree clean`,
 	);
 
 	const allowlist = readAllowlist(allowlistPath);

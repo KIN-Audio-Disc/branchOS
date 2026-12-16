@@ -1225,12 +1225,11 @@ int lk_sketch_pop(lk_core *c) {
   return GFX_OP_OK;
 }
 
-/* The canvas matrix is state, not a draw: these two verbs are pure transports
- * for the pin's v8 state ops. No arithmetic, no snapshot of our own — the
- * executor's state stack already saves and restores it on push/pop, and a
- * second mirror here would be the second vocabulary this file refuses to own.
- * The FULL retry rule is the same one the push verb above uses, so a segment
- * boundary cannot leave a matrix stated without the draws it was meant for.
+/* The two transport verbs below carry caller-built matrix bytes; the five p5
+ * doors compose in the CALLER's matrix and call the same emitter. No second
+ * mirror lives in the core: the caller owns the matrix the way the AS façade
+ * does, and push/pop are the caller's to scope. The FULL retry rule is the
+ * push verb's, so a retry re-emits into the reopened segment.
  */
 int lk_sketch_transform(lk_core *c, const uint8_t *matrix36) {
   lk_sketch *s = sketch(c);
@@ -1256,6 +1255,260 @@ int lk_sketch_transform_reset(lk_core *c) {
     return rc;
   LK_SKETCH_RETRY(c, s, gfx_emit_transform_reset(s->pen.writer));
   return rc;
+}
+
+/* One Q16 coefficient stays inside 2^30 so two products and a sum fit int64.
+ * A composed word outside int32 is refused by compose below, never wrapped. */
+#define LK_SKETCH_Q16_LIMIT ((int32_t)1 << 30)
+
+static int q16_ok(int32_t v) {
+  return v >= -LK_SKETCH_Q16_LIMIT && v <= LK_SKETCH_Q16_LIMIT;
+}
+
+static int32_t q16_term(int32_t u, int32_t v) {
+  return (int32_t)(((int64_t)u * (int64_t)v) >> 16);
+}
+
+static void put_i32(uint8_t *p, int32_t v) {
+  uint32_t u = (uint32_t)v;
+  p[0] = (uint8_t)u;
+  p[1] = (uint8_t)(u >> 8);
+  p[2] = (uint8_t)(u >> 16);
+  p[3] = (uint8_t)(u >> 24);
+}
+
+/* The pin's word order: a, c, e, b, d, f, 0, 0, ONE. The first three words
+ * are the first ROW, so e/f are the translation column. */
+static int emit_xform(lk_core *c, lk_sketch *s, const lk_xform *m) {
+  uint8_t blob[36];
+  int rc;
+
+  put_i32(blob + 0, m->a); put_i32(blob + 4, m->c);
+  put_i32(blob + 8, m->e); put_i32(blob + 12, m->b);
+  put_i32(blob + 16, m->d); put_i32(blob + 20, m->f);
+  put_i32(blob + 24, 0); put_i32(blob + 28, 0);
+  put_i32(blob + 32, 65536);
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_transform(s->pen.writer, blob));
+  return rc;
+}
+
+/* p5 composes in call order: M = M * N. Read every old word into the result
+ * before writing the caller's matrix, and check all six before emitting. */
+static int compose_xform(lk_core *c, lk_sketch *s, lk_xform *m, lk_xform n) {
+  int64_t w0 = (int64_t)q16_term(m->a, n.a) + q16_term(m->c, n.b);
+  int64_t w1 = (int64_t)q16_term(m->a, n.c) + q16_term(m->c, n.d);
+  int64_t w2 = (int64_t)q16_term(m->a, n.e) + q16_term(m->c, n.f) + m->e;
+  int64_t w3 = (int64_t)q16_term(m->b, n.a) + q16_term(m->d, n.b);
+  int64_t w4 = (int64_t)q16_term(m->b, n.c) + q16_term(m->d, n.d);
+  int64_t w5 = (int64_t)q16_term(m->b, n.e) + q16_term(m->d, n.f) + m->f;
+  lk_xform r;
+
+  if (w0 < INT32_MIN || w0 > INT32_MAX || w1 < INT32_MIN || w1 > INT32_MAX ||
+      w2 < INT32_MIN || w2 > INT32_MAX || w3 < INT32_MIN || w3 > INT32_MAX ||
+      w4 < INT32_MIN || w4 > INT32_MAX || w5 < INT32_MIN || w5 > INT32_MAX)
+    return GFX_OP_BAD_ARG;
+  r.a = (int32_t)w0; r.c = (int32_t)w1; r.e = (int32_t)w2;
+  r.b = (int32_t)w3; r.d = (int32_t)w4; r.f = (int32_t)w5;
+  *m = r;
+  return emit_xform(c, s, m);
+}
+
+static int xform_args_ok(int32_t a, int32_t b, int32_t c, int32_t d,
+                         int32_t e, int32_t f) {
+  return q16_ok(a) && q16_ok(b) && q16_ok(c) && q16_ok(d) &&
+         q16_ok(e) && q16_ok(f);
+}
+
+static lk_xform xform_at(int32_t a, int32_t b, int32_t c, int32_t d,
+                         int32_t e, int32_t f) {
+  lk_xform n;
+  n.a = a; n.b = b; n.c = c; n.d = d; n.e = e; n.f = f;
+  return n;
+}
+
+int lk_sketch_translate(lk_core *c, lk_xform *m, int32_t x_q16, int32_t y_q16) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || m == 0 ||
+      !xform_args_ok(65536, 0, 0, 65536, x_q16, y_q16))
+    return GFX_OP_BAD_ARG;
+  return compose_xform(c, s, m, xform_at(65536, 0, 0, 65536, x_q16, y_q16));
+}
+
+int lk_sketch_rotate(lk_core *c, lk_xform *m, int32_t angle_bam16) {
+  lk_sketch *s = sketch(c);
+  int32_t sin_q16, cos_q16;
+
+  if (s == 0 || m == 0 || angle_bam16 < 0 || angle_bam16 > 65535)
+    return GFX_OP_BAD_ARG;
+  lk_bam_sincos(angle_bam16, &sin_q16, &cos_q16);
+  return compose_xform(c, s, m,
+                       xform_at(cos_q16, sin_q16, -sin_q16, cos_q16, 0, 0));
+}
+
+int lk_sketch_scale(lk_core *c, lk_xform *m, int32_t scale_q8) {
+  lk_sketch *s = sketch(c);
+  int32_t q;
+
+  if (s == 0 || m == 0 || scale_q8 < 1 || scale_q8 > 32767)
+    return GFX_OP_BAD_ARG;
+  q = scale_q8 << 8;
+  return compose_xform(c, s, m, xform_at(q, 0, 0, q, 0, 0));
+}
+
+int lk_sketch_shear(lk_core *c, lk_xform *m, int32_t x_q16, int32_t y_q16) {
+  lk_sketch *s = sketch(c);
+
+  if (s == 0 || m == 0 ||
+      !xform_args_ok(65536, y_q16, x_q16, 65536, 0, 0))
+    return GFX_OP_BAD_ARG;
+  return compose_xform(c, s, m, xform_at(65536, y_q16, x_q16, 65536, 0, 0));
+}
+
+int lk_sketch_reset_matrix(lk_core *c, lk_xform *m) {
+  lk_sketch *s = sketch(c);
+  int rc;
+
+  if (s == 0 || m == 0)
+    return GFX_OP_BAD_ARG;
+  *m = lk_xform_identity;
+  rc = reopen(s);
+  if (rc != GFX_OP_OK)
+    return rc;
+  LK_SKETCH_RETRY(c, s, gfx_emit_transform_reset(s->pen.writer));
+  return rc;
+}
+
+/* ── textWidth: measure, never guess ────────────────────────────────────
+ * The bound face IS the authority. One pen walk in 1/256 font units, one
+ * integer conversion to Q16 pixels — the same grid src/text.c uses — so an
+ * aligned run and this width answer from the same arithmetic. A malformed
+ * scalar, a glyph the face does not carry, or an over-long line is refused,
+ * not skipped: a shorter measured line would be a wrong picture.
+ */
+#define LK_SKETCH_WIDTH_PEN_CLAMP ((int64_t)1 << 38)
+
+static int width_scalar(const uint8_t *s, int len, int *at, uint32_t *cp) {
+  uint8_t lead = s[*at];
+  uint32_t v;
+  int need, i;
+
+  if (lead < 0x80u) {
+    *cp = lead;
+    *at += 1;
+    return 1;
+  }
+  if ((lead & 0xe0u) == 0xc0u) {
+    if (lead < 0xc2u) return 0;
+    need = 1; v = lead & 0x1fu;
+  } else if ((lead & 0xf0u) == 0xe0u) {
+    need = 2; v = lead & 0x0fu;
+  } else if ((lead & 0xf8u) == 0xf0u) {
+    if (lead > 0xf4u) return 0;
+    need = 3; v = lead & 0x07u;
+  } else {
+    return 0;
+  }
+  if (*at + need >= len)
+    return 0;
+  for (i = 1; i <= need; i++) {
+    uint8_t cont = s[*at + i];
+    if ((cont & 0xc0u) != 0x80u)
+      return 0;
+    v = (v << 6) | (uint32_t)(cont & 0x3fu);
+  }
+  if ((need == 1 && v < 0x80u) || (need == 2 &&
+      (v < 0x800u || (v >= 0xd800u && v <= 0xdfffu))) ||
+      (need == 3 && (v < 0x10000u || v > 0x10ffffu)))
+    return 0;
+  *cp = v;
+  *at += need + 1;
+  return 1;
+}
+
+static const sepia_glyph_t *width_glyph(const sepia_font_t *m, uint32_t cp) {
+  uint32_t lo = 0, hi = m->glyph_count, mid;
+
+  while (lo < hi) {
+    mid = lo + (hi - lo) / 2u;
+    if ((uint32_t)m->glyphs[mid].codepoint == cp)
+      return &m->glyphs[mid];
+    if ((uint32_t)m->glyphs[mid].codepoint < cp)
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  return 0;
+}
+
+static int32_t width_kern(const sepia_font_t *m, uint32_t left, uint32_t right) {
+  uint32_t lo = 0, hi = m->kern_count, mid;
+  uint64_t key = ((uint64_t)left << 16) | right;
+
+  if (m->kerns == 0 || hi == 0)
+    return 0;
+  while (lo < hi) {
+    uint64_t k;
+    mid = lo + (hi - lo) / 2u;
+    k = ((uint64_t)m->kerns[mid].left_cp << 16) | m->kerns[mid].right_cp;
+    if (k == key)
+      return m->kerns[mid].kern_fu;
+    if (k < key)
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  return 0;
+}
+
+int lk_sketch_text_width(lk_core *c, const uint8_t *utf8, int len,
+                         int em_q8, int32_t *out_q16) {
+  const sepia_font_t *m;
+  int64_t pen = 0, width;
+  uint32_t prev = 0;
+  int have = 0, at = 0, count = 0;
+
+  if (c == 0 || out_q16 == 0 || utf8 == 0 || len < 0 ||
+      em_q8 < 1 || em_q8 > 255 * 256)
+    return GFX_OP_BAD_ARG;
+  m = c->text_metrics;
+  if (m == 0 || m->glyphs == 0 || m->glyph_count == 0 ||
+      m->upm < LK_TEXT_UPM_MIN || m->upm > LK_TEXT_UPM_MAX ||
+      (m->kern_count > 0 && m->kerns == 0))
+    return GFX_OP_BAD_ARG;
+  while (at < len) {
+    uint32_t cp;
+    const sepia_glyph_t *g;
+
+    if (!width_scalar(utf8, len, &at, &cp))
+      return GFX_OP_BAD_ARG;
+    g = width_glyph(m, cp);
+    if (g == 0 || ++count > LK_TEXT_MAX_RUNS)
+      return GFX_OP_BAD_ARG;
+    if (have) {
+      if (prev <= 0xffffu && cp <= 0xffffu)
+        pen += (int64_t)width_kern(m, prev, cp) * 256;
+      pen = lk_clamp_i64(pen, -LK_SKETCH_WIDTH_PEN_CLAMP,
+                         LK_SKETCH_WIDTH_PEN_CLAMP);
+    }
+    pen += (int64_t)g->adv_fu * 256;
+    pen = lk_clamp_i64(pen, -LK_SKETCH_WIDTH_PEN_CLAMP,
+                       LK_SKETCH_WIDTH_PEN_CLAMP);
+    prev = cp;
+    have = 1;
+  }
+  /* One conversion, truncating toward zero: em_q8/256 pixels per em, with
+   * the Q8 remainder kept as a fraction so a 125 px run is exact. */
+  width = (pen * (int64_t)(em_q8 >> 8) * 65536 +
+           pen * (int64_t)(em_q8 & 255) * 256) /
+          ((int64_t)m->upm * 256);
+  if (width < INT32_MIN || width > INT32_MAX)
+    return GFX_OP_BAD_ARG;
+  *out_q16 = (int32_t)width;
+  return GFX_OP_OK;
 }
 
 lk_rgba lk_sketch_color(const lk_core *c, uint8_t r, uint8_t g, uint8_t b,

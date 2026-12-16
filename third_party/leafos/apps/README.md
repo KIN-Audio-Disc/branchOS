@@ -2,27 +2,38 @@
 
 Optional target. The core builds and runs without apps (`README.md` rule 4).
 
+Status: **planned, not code.** `apps/` contains only this README — no provider
+sources and no `leafos::apps` CMake target exist in this tree today.
+
+Gates: from the repository root, `./scripts/gate.sh --clean-first` and
+`npm test`; the enforced gate proves the core without apps.
+
 ## What belongs here
 
 The device's own UI, expressed as **layer providers and screen definitions**
 rather than as privileged code inside the core:
 
+These are **planned seams**, not current code — none of the names below is a
+file, directory or target here yet:
+
 ```
-coverflow   the cover-art surface
-mixtape     the tape/side view
-library     browsing, search
-nowplaying  transport state and metadata
-foreign_adapter   registers an existing C UI as a layer  ← the strangler seam
+coverflow       planned — the cover-art surface
+mixtape         planned — the tape/side view
+library         planned — browsing, search
+nowplaying      planned — transport state and metadata
+foreign_adapter.c  planned — a future seam for registering an existing C UI
+                   as a layer (the strangler idea)
 ```
 
-## The strangler seam
+## The strangler seam (planned)
 
-`foreign_adapter.c` exists so an existing UI can register as a layer and keep
-drawing through the *existing* Gyrfalcon primitives, unchanged, while the rest of
-the OS moves onto the core. That makes porting incremental: one screen at a time,
-device shipping throughout, no big-bang rewrite and no parallel truth.
+`foreign_adapter.c` does **not** exist yet. The intended seam would let an
+existing UI register as a layer and keep drawing through the *existing*
+Gyrfalcon primitives, unchanged, while the rest of the OS moves onto the core.
+That would make porting incremental: one screen at a time, device shipping
+throughout, no big-bang rewrite and no parallel truth.
 
-The moment a piece is re-expressed as a provider, the adapter entry for it is
+When a piece is re-expressed as a provider, the adapter entry for it should be
 deleted. The adapter is a migration tool with a lifetime, not a permanent layer.
 
 ## Rules

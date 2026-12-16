@@ -984,6 +984,11 @@ typedef struct lk_core {
   /* SCROLL fact: the tick index the wheel/rotate delta was recorded on.
    * It uses the old 4-byte pad before cc, so the arena layout is unchanged. */
   uint32_t nav_scroll_tick;
+  /* TYPED SETTINGS registry byte (leafos_settings.h): LK_SETTING_CROSSFADE
+   * 0..100, fade_ms = value * 100. It uses the 4-byte pad before cc, so
+   * sizeof(lk_core) stays 4304 and no second core can share it. Persisted at
+   * LK01 payload byte 38; written only by lk_setting_set and lk_load. */
+  uint8_t setting_crossfade;
   lk_ccanvas cc;
   uint8_t *work;
   uint8_t *fb;

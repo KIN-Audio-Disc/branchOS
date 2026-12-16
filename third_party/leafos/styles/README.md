@@ -17,8 +17,10 @@ python3 ../tools/genstyles/genstyles.py --selftest # prove --check fails after a
 
 ## One owner per concern
 
-From `docs/STYLE-SYSTEM.md` (KIN-AGENTS) §2 — the dependency direction is
-one-way, and each layer is forbidden from naming the layer below's values:
+`OPEN`: the cited `docs/STYLE-SYSTEM.md` (KIN-AGENTS) §2 is not present in this
+workspace, so the section number cannot be verified here. The rule as stated
+locally is that the dependency direction is one-way, and each layer is
+forbidden from naming the layer below's values:
 
 | Rule | Meaning |
 |---|---|
@@ -35,7 +37,11 @@ one-way, and each layer is forbidden from naming the layer below's values:
   are blends, never a fourth colour.
 - `type` — named steps (`label`, `label-small`, `title`, `body`, `value`),
   each a face id + `em_px` (bounded 6..32, asserted) + tracking (Q8) +
-  optical flag. The Book face is baked; the medium face is named but planned.
+  optical flag. Both faces are **baked and committed**: `pp-neue-montreal-book`
+  under `../fonts/ppneuemontreal-book/` and `pp-neue-montreal-medium` under
+  `../fonts/ppneuemontreal-medium/` (`leafos.styles.json` lines 58-60, 113 and
+  125; hashes re-checked by `../tests/leafos-styles.test.mjs`). `title` and
+  `value` already use the medium face.
 - `metrics` — appearance geometry (medallion, band, spikes, labels, rim,
   cover, aperture). Angles are decidegrees (tenths of a degree) so the table
   stays integer-only. Sector angles are NOT here — they are kestrel's.

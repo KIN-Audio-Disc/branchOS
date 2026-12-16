@@ -4,43 +4,43 @@
 
 There is **one named p5-shaped sketch per screen**. The six C page painters
 and their six capture-derived AS parity ports were retired in `9f59ac4`; the
-named sketches were restored in the current shape in `as/pages/`:
+named sketches were restored in the current shape in `src/pages/`:
 
 ```sh
-cd /path/to/FIRMWARE/leafos
-git ls-files as/pages as/pages.ts
+cd /path/to/FIRMWARE/leafOS
+git ls-files src/pages src/generated/pages.ts
 node --test tests/leafos-as-pages.test.mjs
 ```
 
 | `LK_SCREEN_*` | Sketch | Reads |
 |---|---|---|
-| `HOME` | `as/pages/home.ts` | ring, medallion, cover, label |
-| `BROWSE` | `as/pages/browse.ts` | sector tiles, bound cover id, label |
-| `PLAYING` | `as/pages/playing.ts` | playing flag, media position/duration, label |
-| `PLAYLIST` | `as/pages/playlist.ts` | selection, sector count, label |
-| `HISTORY` | `as/pages/history.ts` | pack count, token colours, label |
-| `SETTINGS` | `as/pages/settings.ts` | four layer gates, token colours, label |
+| `HOME` | `src/pages/home.ts` | ring, medallion, cover, label |
+| `BROWSE` | `src/pages/browse.ts` | sector tiles, bound cover id, label |
+| `PLAYING` | `src/pages/playing.ts` | playing flag, media position/duration, label |
+| `PLAYLIST` | `src/pages/playlist.ts` | selection, sector count, label |
+| `HISTORY` | `src/pages/history.ts` | pack count, token colours, label |
+| `SETTINGS` | `src/pages/settings.ts` | four layer gates, token colours, label |
 
-`as/pages/interface.ts` names the one contract: `draw(g: Graphics, world:
-World, tick: i32): void`. `as/pages.ts` is the single registry, indexed in
-`leafos_core.h` screen order. `as/runtime.ts` selects a page and owns the
+`src/pages/interface.ts` names the one contract: `draw(g: Graphics, world:
+World, tick: i32): void`. `src/generated/pages.ts` is the single registry, indexed in
+`leafos_core.h` screen order. `src/runtime.ts` selects a page and owns the
 30 Hz presentation gate; no page owns a second clock, rasteriser or capture.
 
-`as/entry.ts` is the only module entry. `as/components.ts` holds reusable
-widgets the sketches compose; `as/world.ts` is the typed view over the core's
-own state record, and `as/state.generated.ts` (generated from the pinned op
+`src/entry.ts` is the only module entry. `src/components.ts` holds reusable
+widgets the sketches compose; `src/world.ts` is the typed view over the core's
+own state record, and `src/generated/state.generated.ts` (generated from the pinned op
 table) is the walk that reads it — there is no side block to mirror. The
-`as/world.ts` exports the named slots a page should use instead of a literal index: `TOKEN_TEXT` (fg), `TOKEN_BASE` (bg), `TOKEN_SELECTION` (accent), and `LAYER_GFX`, `LAYER_TEXT`, `LAYER_MENU`, `LAYER_IND` in registry order. `world.ink(TOKEN_SELECTION)` and `world.layer(LAYER_MENU)` are the forms pages use; each constant carries the JSDoc shown on hover. The compiled module is named `leafos-creative.wasm` in its website/template pins.
+`src/world.ts` exports the named slots a page should use instead of a literal index: `TOKEN_TEXT` (fg), `TOKEN_BASE` (bg), `TOKEN_SELECTION` (accent), and `LAYER_GFX`, `LAYER_TEXT`, `LAYER_MENU`, `LAYER_IND` in registry order. `world.ink(TOKEN_SELECTION)` and `world.layer(LAYER_MENU)` are the forms pages use; each constant carries the JSDoc shown on hover. The compiled module is named `leafos-creative.wasm` in its website/template pins.
 It is a SEPARATE artefact from `dist/leafos-core.wasm`, which only exposes the
 replay door. Routing reads `world.screen` only; the rest of the record is
-there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) is the ONE shipped guest door, and the handshake is ABI 524370 (version 8 in the high half, 82 doors in the low half: 77 core imports + 5 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
+there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated reader exposes nav_screen, nav_zone, nav_angle_bam16, nav_seq and nav_radius (ids 16..20) from the same `stateRead` lane; AS classifies the zone from the radius and its generated boundaries, not from C's nav_zone. `screenReq` (`lk_wasm_screen_req`) plus SETTINGS' `settingGet` / `settingSet` are the shipped guest doors, and the handshake is ABI 524373 (version 8 in the high half, 85 doors in the low half: 79 core imports + 6 host helpers). The one generated `style` door carries all ink; the retired colour-bearing doors and unsupported visual verbs are named refusals
 (§§5–6), never silent fallbacks.
 
 ```
- SKETCH (as/pages/<name>.ts; one p5 draw per screen, World facts in)
+ SKETCH (src/pages/<name>.ts; one p5 draw per screen, World facts in)
         |
         v
- OPERATIONS (as/graphics.ts one style record + as/components.ts widgets)
+ OPERATIONS (src/graphics.ts one style record + src/components.ts widgets)
    forwards each p5-shaped verb in ONE transport call; the core owns state
         |
         v  ops bytes into a bounded arena
@@ -49,7 +49,9 @@ there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated rea
         |
         v  gfx_exec_frame() / lk_sketch_replay()
  RENDERER (gyrfalcon executor + leafos core c_* verbs, one work buffer)
-   clip, aperture, alpha, dirty lines, dither, quantise to RGB222 panel frame
+   clip, aperture, alpha, dirty lines, quantise to the RGB222 ABI view
+   dither policy: gyrfalcon's blue-noise quantizer, see
+   site/docs/QUANTIZATION_AUTHORITY.md (no leafOS Bayer authority)
 ```
 
 ## 1. The distinction, stated once
@@ -58,8 +60,8 @@ there for the page that needs it, and `LK_EV_SWIPE` is a stub. The generated rea
 |---|---|---|---|
 | **Wire** | opcodes, payload layout, framing, CRC, which op is supported/refused | style state, units, p5 semantics | `kin-engines/kdp/ops/ops.json` (gyrfalcon mirror is gated) |
 | **Operations** | one style record, `push`/`pop`, modes, colour conversion, command names | pixels, framing, CRC, op bytes | this document + the AS/C API |
-| **Renderer** | rasterisation, clip, alpha, dithering, quantisation, cost | page layout, p5 modes, wire framing | gyrfalcon C API and executor |
-| **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `as/pages/<name>.ts` via `as/pages.ts` |
+| **Renderer** | rasterisation, clip, alpha, quantisation, cost; dithering follows the one gyrfalcon-owned policy in `site/docs/QUANTIZATION_AUTHORITY.md` | page layout, p5 modes, wire framing, dither policy | gyrfalcon C API and executor |
+| **Sketch** | the picture: World-fact-to-commands, draw order | op bytes, pixels | `src/pages/<name>.ts` via `src/generated/pages.ts` |
 
 A wire op is a byte-level verb, e.g. `0x13 rect` or `0xD0 text`.
 An operation is a front-end call, e.g. `rect(30, 20, 55, 40, 8)` or
@@ -130,7 +132,8 @@ From the pinned reference (`external/references/p5js`, `v2.4.0`):
 | `sprite(...)` | committed RGB444 LOD, its own box | retired 0xC9 is reserved; use `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `imageScaled(res,x,y,w,h,flags,dither,alpha)` | the same LOD scaled into any box | `image` (0xD4) | `gfx_res_draw_image_scaled` |
 | `resourceEvict(res)` | drop a caller-store id before restreaming it | `res_evict` (0x83) | `gfx_res_evict` |
-| `translate(x_q16,y_q16)`, `rotate(bam16)`, `scale(scale_q8)`, `transform(a,b,c,d,e_q16,f_q16)`, `resetTransform()` | compose one Q16 row-major matrix in AS's reused 9-word scratch; one 36-byte blob door, then 0x43 state | `transform` (0x43), `transform_reset` (0x44) | `c_xform_set` / `c_xform_reset` |
+| `translate(x_q16,y_q16)`, `rotate(bam16)`, `scale(scale_q8)`, `shear(x_q16,y_q16)`, `transform(a,b,c,d,e_q16,f_q16)`, `resetMatrix()` / `resetTransform()` | compose one Q16 matrix in AS's reused 9-word scratch (or a caller's `lk_xform` in C); one 36-byte blob door per change, then one 0x43 state; reset emits 0x44 | `transform` (0x43), `transform_reset` (0x44) | `c_xform_set` / `c_xform_reset` |
+| `textWidth(utf8,n,em_q8)` (C sketch door) | measure the bound face's advances and kern pairs into one Q16 pixel answer; unbound face, malformed UTF-8 and unmapped scalars are refusals | none — a pure read | none |
 | `textLetters(utf8,x,y,styles)` | DECORATIVE per-scalar lettering: six-word stride em/face/band/weight/dx/dy, no kerning | one `text` (0xD0) per scalar, `from` + byte width (no copy) | `c_text_msdf` + MSDF atlas |
 | `push()` / `pop()` | bounded style AND matrix mirror, core restores both | `push` / `pop` (0x45/0x46) | state stack |
 | `colorMode(HSL)` | convert to RGB888 | none until emission | none |
@@ -142,7 +145,7 @@ a bound cover produces a MULTI-SEGMENT frame. The core executes every segment
 into the one canvas, so the picture is complete — which is why a frame can draw
 correctly and still mirror short: `lk_wasm_sketch()` and `lk_wasm_sketch_len()`
 answer only the last CLOSED segment, and that is one record of several.
-**The mirror is the WHOLE frame**, so `as/entry.ts` publishes through the
+**The mirror is the WHOLE frame**, so `src/entry.ts` publishes through the
 recorder instead: `begin()` installs it in the core's own capture buffer
 (`lk_wasm_sketch_capture_set`), `flush` records every closed segment there as
 `[u16 length][segment]` in the order the core closed them, and the host copies
@@ -177,11 +180,11 @@ no p5 mode and no shape name — only resolved numbers.
 
 ## 5. AssemblyScript surface (implemented)
 
-The operations layer is `as/graphics.ts` over the generated scalar doors in
-`as/sketch.generated.ts`. For editor completion, VS Code's built-in TypeScript server uses this
-repository's `tsconfig.json` when `FIRMWARE/leafos` is the workspace root, and
+The operations layer is `src/graphics.ts` over the generated scalar doors in
+`src/generated/sketch.generated.ts`. For editor completion, VS Code's built-in TypeScript server uses this
+repository's `tsconfig.json` when `FIRMWARE/leafOS` is the workspace root, and
 the workspace `KIN/tsconfig.json` when the whole `KIN` tree is open. Both index
-`as/**/*.ts` and include AssemblyScript's `std/assembly/index.d.ts` so `i32`,
+`src/**/*.ts` and include AssemblyScript's `std/assembly/index.d.ts` so `i32`,
 `u8` and `StaticArray` resolve; no AssemblyScript language client replaces the
 server. `g` in a page's `draw(g: Graphics, ...)` then resolves to the one
 `Graphics` surface. `g.` offers
@@ -189,16 +192,16 @@ that class's members, `g.text(` shows its parameter hints, and JSDoc on the
 façade methods supplies the short description in each completion row. Do not
 install a separate AssemblyScript language client for this: the former
 recommendation `AssemblyScript.as-ide` is not published on the marketplace,
-and `saulecabrera.asls` defaults to `assembly/**/*.ts`, not this tree's `as/`,
+and `saulecabrera.asls` defaults to `assembly/**/*.ts`, not this tree's `src/`,
 so it replaces a working server with one that indexes no page. The six shipped pages
-are `as/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
-and `settings.ts`; `as/pages/interface.ts` is their one contract, `as/pages.ts`
-the registry, `as/runtime.ts` the router and `as/entry.ts` the bounded hosted
+are `src/pages/home.ts`, `browse.ts`, `playing.ts`, `playlist.ts`, `history.ts`
+and `settings.ts`; `src/pages/interface.ts` is their one contract, `src/generated/pages.ts`
+the registry, `src/runtime.ts` the router and `src/entry.ts` the bounded hosted
 entry. The old capture-derived page tree and C `page.c` painters were retired
 in `9f59ac4` (`git show 9f59ac4`); neither exists here. `draw(len)` and
 `drawPage(len)` are named refusals (`-1` for a valid length, `-2` for a bad
-one, the `draw`/`drawPage` exports of `as/entry.ts`); `drawWorld`/`present` are
-the live doors. Compile with `asc as/entry.ts --outFile ... --runtime stub --use
+one, the `draw`/`drawPage` exports of `src/entry.ts`); `drawWorld`/`present` are
+the live doors. Compile with `asc src/entry.ts --outFile ... --runtime stub --use
 abort= --use trace=`;
 the module instantiates in Node with `{}` imports and exports no allocator.
 
@@ -268,13 +271,25 @@ created. It snapshots the style once, applies each letter's ink once, and
 restores the record after the last letter.
 
 **The v8 matrix is canvas state.** `Graphics` composes in call order in one
-reused nine-word Q16 scratch (row-major rows `[a,b,tx]` / `[c,d,ty]`; third row
-`[0,0,ONE]`), crosses it through the 36-byte `lk_wasm_transform` door, and
-resets it with the scalar door. `translate` takes Q16 pixels, `rotate` takes
-BAM16 and uses the pin's 256-entry sine table, and `scale` takes Q8 (256 =
-1:1). `push`/`pop` save and restore the matrix beside the 18 style fields, so
-the AS mirror and the executor's state stack move together; the frame seam also
+reused nine-word Q16 scratch (the pin's word order `[a,c,e,b,d,f,0,0,ONE]`),
+crosses it through the 36-byte `lk_wasm_transform` door once per change, and
+`resetMatrix()` / `resetTransform()` emit the scalar reset. `translate` takes
+Q16 pixels, `rotate` takes BAM16 and uses the pin's 256-entry sine table (a
+half-turn flip wraps by the pin's convention, as `types.ts` states), `scale`
+takes Q8 (256 = 1:1) and `shear(x,y)` skews x by `x*y` and y by `y*x`. The C
+sketch layer offers the same five doors over a caller-owned `lk_xform`: no
+second core mirror, no new wasm import and no ABI change. Coefficients past
++/-2^30 (and a scale outside 1..32767) are refused without an op or a matrix
+change. `push`/`pop` save and restore the AS matrix beside the 18 style fields,
+so the façade and the executor's state stack move together; the frame seam also
 resets an active transform so one page cannot leak it into the next.
+
+**`textWidth()` measures; it does not multiply a guessed glyph width.** The C
+sketch door walks one UTF-8 run through the BOUND face's real advances and kern
+pairs on the same 1/256-font-unit pen grid `src/text.c` uses, and answers the
+pen after the last glyph in Q16 pixels. No bound face, malformed UTF-8, an
+unmapped scalar and a line past the run capacity are named refusals; the output
+word is written only on success.
 
 The old migration rule required a page to move from `page.c` to AssemblyScript
 only when its op bytes and frame hash were byte-identical to the C page. The
@@ -297,8 +312,10 @@ below survived the C-page retirement, and the wasm bridge keeps the radial
 host API. `src/components/medallion.c` `lk_radial_blit_medallion` (declared in
 `src/radial.h`) registers the 176x176 (61,952 B) RGB444 snapshot
 on the caller's bytes and emits `image` 0xD4 (sprite 0xC9 and v5 `image` 0xCA are retired and reserved): inverse rotation with the fused
-Q16 `+32768` round, the clamped source, the destination Bayer phase and the
-medallion disc are the pin's verb, not a second loop. Off-size radii keep the
+Q16 `+32768` round, the clamped source, the destination quantizer phase (policy
+owned by gyrfalcon at `site/docs/QUANTIZATION_AUTHORITY.md`; the Bayer phase
+this row once named is legacy) and the medallion disc are the pin's verb, not a
+second loop. Off-size radii keep the
 direct walk because the verb's disc radius is the LOD's half-width. `src/image.c`
 `lk_image_draw` and `lk_image_draw_reflect` register small RGB444 tiles and emit
 image 0xD4 with the source-size-aware `sx`/`sy` map, the medallion and
@@ -369,10 +386,10 @@ target front end is one AssemblyScript creative template in that glue ring:
 
 The capture-derived ports and their C page oracles were the compatibility proof
 during the transition and were retired in `9f59ac4`; their detail is in git
-history (`git show 9f59ac4^`). The NAMED pages are back in `as/pages/`, but as
+history (`git show 9f59ac4^`). The NAMED pages are back in `src/pages/`, but as
 World-fact sketches rather than capture parsers: one p5-shaped
-`draw(g, world, tick)` per screen, registered in `as/pages.ts` and selected by
-`as/runtime.ts`. They emit only `ops.json` ops into the single gyrfalcon
+`draw(g, world, tick)` per screen, registered in `src/generated/pages.ts` and selected by
+`src/runtime.ts`. They emit only `ops.json` ops into the single gyrfalcon
 rasteriser. `/kin` runs the module natively and replays its ops through
 `lk_wasm_replay_ops`; the device runs the same module under pinned WAMR and
 replays through `lk_sketch_replay`. There is no `src/screens/frame_proof.c` in
@@ -381,11 +398,11 @@ host-supplied proof, not a live sketch path.
 
 ### Implemented seam
 
-The runtime lives in `as/world.ts` (the typed view over the core's state
-record), `as/state.generated.ts` (the generated reader for its two lanes),
-`as/components.ts` (the typed widget library), `as/pages/*.ts` (the six named
-sketches), `as/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the
-`present` export in `as/entry.ts`. `present(tick)` copies the record off the
+The runtime lives in `src/world.ts` (the typed view over the core's state
+record), `src/generated/state.generated.ts` (the generated reader for its two lanes),
+`src/components.ts` (the typed widget library), `src/pages/*.ts` (the six named
+sketches), `src/runtime.ts` (`KestrelRouter` and `PresentationLoop`) and the
+`present` export in `src/entry.ts`. `present(tick)` copies the record off the
 core on every call (`lk_wasm_state_read`), presents on even logical ticks only,
 and refuses an odd or repeated tick; the host owns the 60 Hz clock. The `draw`/`drawPage`
 exports are named refusals and the six capture byte-identity suites were
@@ -394,3 +411,21 @@ live-fact sketch emits ops, that one World field changes one payload byte (plus
 its CRC), and that 41 presentations neither grow linear memory nor change the
 output. `node --test tests/leafos-as-pages.test.mjs` proves the six named pages
 route from World facts and emit six distinct frames.
+
+### Target: AS-authored World (owner decision, 2026-12-16)
+
+The typed AssemblyScript layer becomes the AUTHOR of the World record, not a
+reader of a C-built one. leafOS is our own fully typed p5-style superset; the
+host reads World facts only through generated doors and keeps no second copy.
+The single seam is branchOS↔leafOS, and the native reference executor stays
+`kin-engines/gyrfalcon/src/ops_exec.c`. This is the decision recorded in
+`docs/ADR/0001-the-wire-is-the-interface.md`; the implemented seam above stays
+as the honest description of the current tree until the migration lands.
+
+The domain inventory, the target `src/` tree, the port-or-delete criterion and
+the shapes refused in the new tree are recorded in
+`docs/ADR/0001-the-wire-is-the-interface.md`, "Consequence: the C-free tree is a
+domain OS". leafOS after migration contains pages, drawing, sound, library,
+settings, interaction, text, motion and system facts in one authored World;
+noctilio, branchOS, gyrfalcon and the catalog keep execution and canonical
+bytes behind generated doors.

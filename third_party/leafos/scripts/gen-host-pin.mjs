@@ -86,7 +86,7 @@ function cdFacts(root) {
 /* THE STATE CHANNEL: the pin's two record rows, verbatim — opcode, field ids,
  * names, types and widths. A hand-mirrored 64-byte block used to live here and
  * the block is gone; what a host needs to read is now the table's own answer,
- * and the reader that consumes it (as/state.generated.ts) is generated from
+ * and the reader that consumes it (src/generated/state.generated.ts) is generated from
  * the same rows. */
 function stateFacts(root, opsRel) {
   const doc = json(root, opsRel);

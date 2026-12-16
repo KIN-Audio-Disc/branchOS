@@ -1,7 +1,7 @@
 {
   "targets": {
     "parity": {
-      "outFile": "build/as/leafos-as-ops.wasm",
+      "outFile": "build/src/leafos-as-ops.wasm",
       "runtime": "stub",
       "optimize": true,
       "debug": false

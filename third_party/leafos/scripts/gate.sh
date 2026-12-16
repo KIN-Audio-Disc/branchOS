@@ -137,9 +137,12 @@
 # "ctest 0 test(s)" in green (reproduced on this tree). This is a HOST gate:
 # it refuses a cached or CMAKE_TOOLCHAIN_FILE cross/system configure, forces
 # -DLEAFOS_BUILD_TESTS=ON and -DLEAFOS_CORE_WASM=OFF at configure, and requires
-# a parseable JUnit with at least 100 testcase rows before EITHER PASS line.
-# 100 is a floor, not a pin: this tree registered 121 rows on 2026-11-28.
-# The floor counts registered rows, not passing rows: KNOWN_RED still runs
+# a parseable JUnit with EXACTLY 119 testcase rows before EITHER PASS line.
+# 119 is the registered count on this tree, not a floor: a floor lets up to 19
+# rows disappear and still pass, so a configure that forgot a subdirectory can
+# go green. A drop is a FAILURE; a rise needs this number updated in the same
+# change that registers the row. It counts registered rows, not passing ones:
+# KNOWN_RED still runs
 # and names its declared failures, and design mode still reports its skips.
 #
 # ── KNOWN_RED IS EMPTY ─────────────────────────────────────────────────────
@@ -206,11 +209,17 @@ step() {
 step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
-step 'generated navigation + sketch bindings + pins (AS declarations and the submodule are the authorities)'
+step 'generated navigation + strict sketch bindings + op-surface record + pins'
 node "$root/tools/gen-nav-registry.mjs" --check
-node "$root/tools/gen-sketch-bindings.mjs" --check
+# --strict refuses a door that is linked but not published; the non-strict
+# check cannot see that half of a drift, and both pass on this tree today.
+node "$root/tools/gen-sketch-bindings.mjs" --check --strict
+# The record of what the PIN claims (docs/kin-engines-op-surface.json) is
+# re-derived from the checked-out submodule. Without this row a pin move that
+# forgot to re-state the record would pass silently.
+node "$root/scripts/gen-op-surface.mjs" --check
 # The BAM words and the xform word layout are generated from the pinned
-# submodule; as/graphics.ts and the node tests read those views, not copies.
+# submodule; src/graphics.ts and the node tests read those views, not copies.
 node "$root/tools/gen-pins.mjs" --check
 
 step 'configure (host tests forced on; cross configure refused)'
@@ -356,16 +365,16 @@ ctest --test-dir "$build" --output-on-failure --output-junit "$junit"
 ctest_rc=$?
 set -e
 
-# Parseable JUnit and a hard floor on REGISTERED rows, before any PASS. Python
-# is already a gate dependency (the AS generator check above); ElementTree
-# rejects a truncated or hand-edited report that grep would happily count.
-ctest_min_rows=100
-step 'ctest JUnit proof (parseable XML, registered-row floor)'
-ctest_summary=$(python3 - "$junit" "$ctest_min_rows" <<'PY'
+# Parseable JUnit and an EXACT count of REGISTERED rows, before any PASS.
+# Python is already a gate dependency; ElementTree rejects a truncated or
+# hand-edited report that grep would happily count.
+ctest_expected_rows=119
+step 'ctest JUnit proof (parseable XML, exact registered-row count)'
+ctest_summary=$(python3 - "$junit" "$ctest_expected_rows" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
-path, floor = sys.argv[1], int(sys.argv[2])
+path, expected = sys.argv[1], int(sys.argv[2])
 try:
     root = ET.parse(path).getroot()
 except FileNotFoundError:
@@ -382,9 +391,9 @@ except (KeyError, ValueError):
 cases = root.findall('testcase')
 if len(cases) != total:
     sys.exit(f'gate: FAILED — ctest JUnit says {total} row(s) but has {len(cases)} testcase element(s)')
-if total < floor:
-    sys.exit(f'gate: FAILED — ctest recorded {total} row(s), below the host-gate floor of {floor}; this is not a host test configure')
-print(f'gate: ctest JUnit: {total} row(s), floor {floor} ({path})', file=sys.stderr)
+if total != expected:
+    sys.exit(f'gate: FAILED — ctest recorded {total} row(s), expected exactly {expected}; a dropped row is not a host test configure, and a new row must be counted here')
+print(f'gate: ctest JUnit: {total} row(s), expected {expected} ({path})', file=sys.stderr)
 print(total, failed)
 PY
 )

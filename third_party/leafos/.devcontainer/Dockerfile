@@ -22,7 +22,8 @@ RUN apt-get update \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# The host gate and .github/workflows/gates.yml both run Node 22. Install the
+# The host gate, every workflow lane and .github/actions/toolchain all run
+# Node 22.14.0. Install the
 # official tarball at a pinned version and digest rather than a floating apt
 # package, so two rebuilds of this image run the same node --test reporter.
 RUN archive="node-v${NODE_VERSION}-linux-x64.tar.xz" \

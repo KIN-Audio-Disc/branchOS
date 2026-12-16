@@ -290,7 +290,8 @@ static int project_albatross(void) {
 }
 
 /*
- * THE THREE ALBATROSS DOORS, served by ONE bound projection.
+ * THE SIX ALBATROSS DOORS: three served by ONE bound projection, and the
+ * ping-pong control doors bound as named refusals in an image with no transport.
  *
  * -1 is UNKNOWN (and the control door's NO_AUTHORITY); it is never a fake
  * zero. A measured pair is read back from the core the seam projected into,
@@ -326,6 +327,30 @@ int32_t alb_as_toggle(void) {
     }
     g_alb_refusal = "";
     return (int32_t)result;
+}
+
+/*
+ * PING-PONG DOORS. The guest binds them outside the leafos handshake table;
+ * the firmware image compiles no noctilio transport and no ping-pong
+ * controller, so each door answers NO_AUTHORITY (-1) by name. A zero here
+ * would tell a page a controller was active when none exists — the exact
+ * silent-success defect the sentinel exists to prevent.
+ */
+int32_t alb_as_pingpong_start(int32_t start_track, int32_t fade_ms) {
+    (void)start_track;
+    (void)fade_ms;
+    g_alb_refusal = "NO_AUTHORITY";
+    return ALB_NO_AUTHORITY;
+}
+
+int32_t alb_as_pingpong_stop(void) {
+    g_alb_refusal = "NO_AUTHORITY";
+    return ALB_NO_AUTHORITY;
+}
+
+int32_t alb_as_pingpong_status(void) {
+    g_alb_refusal = "NO_AUTHORITY";
+    return ALB_NO_AUTHORITY;
 }
 
 /*

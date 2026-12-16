@@ -2,8 +2,8 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: assets/creative/leafos-adopt.pin.json, the adopted guest
- * of two1zero3/leafos bdc44da; sha256 f9deee499da1d720586e5deaacc43c15b3158c0376b221b1c6ddb2cd72e2f3d5.
- * The three doors below are the guest's ONLY imports outside module
+ * of two1zero3/leafOS v0.40.1; sha256 7d70ea0d190a453159b5deeb4916422ec93dae4c09dc760feed6c6b32ec6bf6c.
+ * The doors below are the guest's ONLY imports outside module
  * "leafos". Their C answers are declared in src/creative_guest.h and
  * implemented there as named refusals, not as a device transport.
  *
@@ -23,7 +23,7 @@
 #include "creative_guest.h"
 
 #define ALBATROSS_DOOR_MODULE "albatross"
-#define ALBATROSS_DOOR_COUNT 3U
+#define ALBATROSS_DOOR_COUNT 6U
 
 /* src/creative_guest.c: honest unbound answer */
 static int32_t wasm_door_alb_as_media_duration(wasm_exec_env_t exec_env) {
@@ -35,6 +35,24 @@ static int32_t wasm_door_alb_as_media_duration(wasm_exec_env_t exec_env) {
 static int32_t wasm_door_alb_as_media_position(wasm_exec_env_t exec_env) {
     (void)exec_env;
     return alb_as_media_position();
+}
+
+/* src/creative_guest.c: honest unbound answer */
+static int32_t wasm_door_alb_as_pingpong_start(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
+    (void)exec_env;
+    return alb_as_pingpong_start((int32_t)arg0, (int32_t)arg1);
+}
+
+/* src/creative_guest.c: honest unbound answer */
+static int32_t wasm_door_alb_as_pingpong_status(wasm_exec_env_t exec_env) {
+    (void)exec_env;
+    return alb_as_pingpong_status();
+}
+
+/* src/creative_guest.c: honest unbound answer */
+static int32_t wasm_door_alb_as_pingpong_stop(wasm_exec_env_t exec_env) {
+    (void)exec_env;
+    return alb_as_pingpong_stop();
 }
 
 /* src/creative_guest.c: honest unbound answer */
@@ -53,6 +71,9 @@ static int32_t wasm_door_alb_as_toggle(wasm_exec_env_t exec_env) {
 static NativeSymbol g_albatross_doors[ALBATROSS_DOOR_COUNT] = {
     {"alb_as_media_duration", (void *)(uintptr_t)wasm_door_alb_as_media_duration, "()i", NULL},
     {"alb_as_media_position", (void *)(uintptr_t)wasm_door_alb_as_media_position, "()i", NULL},
+    {"alb_as_pingpong_start", (void *)(uintptr_t)wasm_door_alb_as_pingpong_start, "(ii)i", NULL},
+    {"alb_as_pingpong_status", (void *)(uintptr_t)wasm_door_alb_as_pingpong_status, "()i", NULL},
+    {"alb_as_pingpong_stop", (void *)(uintptr_t)wasm_door_alb_as_pingpong_stop, "()i", NULL},
     {"alb_as_toggle", (void *)(uintptr_t)wasm_door_alb_as_toggle, "()i", NULL},
 };
 /* NOLINTEND(performance-no-int-to-ptr) */

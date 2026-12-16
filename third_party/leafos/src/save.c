@@ -10,12 +10,14 @@
  * Payload map (32 bytes): tick u32 | prng u32 | screen u8 | prev u8 |
  * playing u8 | volume u8 | selection i16 | motion pos i32 | motion
  * smooth i32 | held u32 | browse cursor u8 | crate count u8 | zero pad
- * to 32. Byte 36 WAS crate.selected: in the kestrel cut BROWSE owns id 1
+ * to 32. Byte 38 is the typed registry's crossfade byte (0..100): the only
+ * setting in the LK01 blob, written from the registry's own value. Byte 36 WAS crate.selected: in the kestrel cut BROWSE owns id 1
  * as the cursor grid and its selection IS the crate's, so the byte now
  * carries the browse cursor (clamped to u8) and crate.selected mirrors it
  * on every move and on load. The frame itself is never saved: it is
  * redrawn from state. */
 #include "leafos_core.h"
+#include "leafos_settings.h"
 
 #include "leafos_wire.h"
 
@@ -60,7 +62,8 @@ size_t lk_save(const lk_core *c, void *out, size_t cap) {
     p[36] = (uint8_t)cur;
   }
   p[37] = c->reg.crate.count;
-  p[38] = 0;
+  /* The registry is the authority; save is a copy-out, never a second value. */
+  p[38] = (uint8_t)lk_setting_get(c, LK_SETTING_CROSSFADE);
   p[39] = 0;
   p[40] = 0;
   p[41] = 0;
@@ -132,6 +135,10 @@ int lk_load(lk_core *c, const void *in, size_t len) {
     c->reg.crate.selected = sel;
     lk_browse_set(&c->browse, (int32_t)sel);
   }
+  /* The blob byte is untrusted input: clamp AGAIN on load before the commit,
+   * with the registry's own bounds rather than a second copy of them. */
+  c->setting_crossfade =
+      (uint8_t)lk_setting_clamp(LK_SETTING_CROSSFADE, (int32_t)p[38]);
   if (c->screen >= c->reg.n_screens)
     c->screen = 0;
   c->tr.active = 0;

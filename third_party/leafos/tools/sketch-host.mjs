@@ -3,13 +3,15 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in thirty-four:
- * thirty-one legacy `leafos` doors (the v8 transform pair, text align, the
- * two queue-step doors PLAYING binds to its control ring, and the progress
- * ring's motionTo/motionCancel commands) plus three `albatross` doors used by
- * the PLAYING page (duration, position and the play/pause toggle). The second
- * module is deliberate: those doors need a host that bound noctilio's
- * authority and are not part of the 79-door `leafos` handshake table.
+ * then asserts that the shipped guest's set is the checked-in thirty-nine:
+ * thirty-three legacy `leafos` doors (the v8 transform pair, text align, the
+ * two queue-step doors PLAYING binds to its control ring, the progress ring's
+ * motionTo/motionCancel commands and SETTINGS' two generic setting doors)
+ * plus six `albatross` doors: the three PLAYING uses (duration, position and
+ * the play/pause toggle) and the three the SETTINGS ping-pong sector binds
+ * (status, start and stop). The second module is deliberate: those doors need
+ * a host that bound noctilio's authority / the WEBSITE bridge and are not part
+ * of the 85-door `leafos` handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -62,7 +64,7 @@ const stateOp = (name) => {
 };
 const STATE_HOST_OP = stateOp('state_host');
 const MOTION_STATE_OP = stateOp('motion_state');
-/* The shipped as/entry.ts closes over exactly these thirty-one verbs. The
+/* The shipped src/entry.ts closes over exactly these thirty-one verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
  * is the contract.
@@ -101,8 +103,9 @@ const MOTION_STATE_OP = stateOp('motion_state');
  *   + lk_wasm_motion_cancel the named refusal on pause/UNKNOWN ends that tween.
  * The transport READS left earlier, for the same reason as this change: they
  * come from the record, which the core rebuilds in every tick, so a sketch has
- * ONE answer to each fact. The three Albatross doors are the exception:
- * they name the host's projection directly, in their own import module.
+ * ONE answer to each fact. The six Albatross doors are the exception:
+ * they name the host's projection / WEBSITE bridge directly, in their own
+ * import module.
  */
 export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_arc_p5', 'lk_wasm_circle', 'lk_wasm_clear', 'lk_wasm_rect',
@@ -112,26 +115,54 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_queue_next', 'lk_wasm_queue_prev',
   'lk_wasm_record_current', 'lk_wasm_ring',
   'lk_wasm_screen_req', 'lk_wasm_seek', 'lk_wasm_seek_set',
+  'lk_wasm_setting_get', 'lk_wasm_setting_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read_lane', 'lk_wasm_style',
   'lk_wasm_text_align', 'lk_wasm_text_p5', 'lk_wasm_toggle_play',
   'lk_wasm_transform', 'lk_wasm_transform_reset',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
-  'albatross.alb_as_toggle'
+  'albatross.alb_as_toggle', 'albatross.alb_as_pingpong_start',
+  'albatross.alb_as_pingpong_status', 'albatross.alb_as_pingpong_stop'
 ].map((name) => name.startsWith('albatross.') ? name : `${API.module}.${name}`).sort());
 export const ALBATROSS_SHIPPED_IMPORTS = Object.freeze(
   EXPECTED_SHIPPED_IMPORTS.filter((name) => name.startsWith('albatross.')).sort());
-/* An unbound host still answers the three doors honestly: UNKNOWN duration,
+/* An unbound host still answers all six doors honestly: UNKNOWN duration,
  * a zero position the page refuses as a pair, and the named control refusal
- * (-1) instead of inventing a flip. A host that bound the authority supplies
- * its own map. */
+ * (-1) instead of inventing a flip. Ping-pong has no authority or local
+ * exports either: status is inactive (-1) and both controls refuse (-1).
+ * A host that bound the authority / bridge supplies its own overrides. */
 export const UNBOUND_ALBATROSS = Object.freeze({
   alb_as_media_duration: () => -1,
   alb_as_media_position: () => 0,
-  alb_as_toggle: () => -1
+  alb_as_toggle: () => -1,
+  alb_as_pingpong_status: () => -1,
+  alb_as_pingpong_start: () => -1,
+  alb_as_pingpong_stop: () => -1
 });
 export const EXPECTED_IMPORTS = EXPECTED_SHIPPED_IMPORTS;
 export const CORE_WASM = join(root, 'dist', 'leafos-core.wasm');
+
+/* A host map must name EXACTLY the doors the guest imports: a partial map
+ * used to inherit UNBOUND_ALBATROSS answers, so a proof of a bound authority
+ * could pass on an honest -1. The optional `claimed` list names the doors a
+ * test says it bound; none of those may still be the unbound default.
+ * A test that does not care about a door still says so with an explicit
+ * wrapper around the unbound answer. */
+export function assertExactAlbatrossMap(module, supplied, claimed = []) {
+  const imported = WebAssembly.Module.imports(module)
+    .filter((i) => i.module === 'albatross')
+    .map((i) => i.name).sort();
+  const named = Object.keys(supplied).sort();
+  assert.deepEqual(named, imported,
+    `the Albatross map must name exactly the imported doors (${imported.join(', ')})`);
+  for (const name of imported) {
+    assert.equal(typeof supplied[name], 'function', `${name}: no host binding`);
+  }
+  for (const name of claimed) {
+    assert.notEqual(supplied[name], UNBOUND_ALBATROSS[name],
+      `${name}: a bound-authority claim cannot rest on the UNBOUND default`);
+  }
+}
 
 /* THE ONE asc DEFINITION for the shipped guest. `scripts/build-creative-guest.mjs`
  * (the artefact build) and `compileSketch` below (the test builds) MUST compile
@@ -194,11 +225,11 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped thirty-one or the test fails by name
- * with the actual and expected sets in the diff. */
+ * the module either imports the shipped thirty-three + six or the test fails
+ * by name with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the 31 sketch doors and the 3 Albatross doors');
+    'the shipped AS module must import exactly the 33 sketch doors and the 6 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -221,8 +252,9 @@ function openCaptureStream(core, door) {
  * the core's exports (or the two host helpers), and nothing else is installed.
  * `expected` defaults to the shipped thirty-four; pass a different list for a
  * deliberately narrower probe. `extraImports.albatross` binds the host's
- * authority for a caller test; without it the doors answer UNKNOWN and the
- * control door returns the named refusal. `crossings`
+ * authority for a caller test and MUST name every imported door (no default
+ * merge); without it the doors answer UNKNOWN and the control door returns
+ * the named refusal. `crossings`
  * counts every host call, so the bench reports the real crossing count instead
  * of guessing from source text. `hostHooks` wraps a host FUNCTION BEFORE the
  * instance is made (a later assignment to sketch.host is too late: wasm holds
@@ -412,6 +444,10 @@ export async function instantiateSketch(moduleOrPath, core,
    * names come from the module's own imports, never from the mapping table, so
    * a guest that imports an unlisted door fails here instead of binding a stub. */
   const albatross = {};
+  /* Exact maps only: no silent merge with UNBOUND_ALBATROSS, so a missing
+   * binding is a binding failure rather than an -1 that a claim can hide in. */
+  if (extraImports.albatross)
+    assertExactAlbatrossMap(module, extraImports.albatross, extraImports.claim ?? []);
   const supplied = extraImports.albatross ?? UNBOUND_ALBATROSS;
   for (const i of discovered) {
     if (i.module !== 'albatross') continue;

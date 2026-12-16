@@ -528,7 +528,7 @@ test('--dry-run rehearses to the printed argv and writes no git state', () => {
 	}
 	assert.equal((assetLine.match(/dist\/|tests\//g) ?? []).length, 6,
 		'the printed release must name exactly SIX assets');
-	assert.match(r.stdout, /--repo two1zero3\/leafos/);
+	assert.match(r.stdout, /--repo two1zero3\/leafOS/);
 
 	// The pins ARE these bytes: the digests it printed are the artefacts'.
 	assert.match(r.stdout, /the pins ARE these bytes: dist\/leafos-core\.wasm \d+ B \/ sha256 [0-9a-f]{64}/);
@@ -766,10 +766,11 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.memory.fixed, true);
 	/* The split is derived, not typed: tools/sketch-api.json owns the module
 	 * name, the abi and the set of declarable doors. The committed guest pin is
-	 * the LAST RELEASE's bytes (AGENTS.md §7), so it cannot carry a door that is
-	 * still pending; the source contract is tools/sketch-host.mjs's shipped
-	 * import set. The pin is still checked: the ONLY change from it must be the
-	 * whole-state read replaced by the lane read. */
+	 * the last PUBLISHED set of bytes; the settings doors and the three
+	 * WEBSITE-bridge doors are pending until a release carries them. Once the
+	 * pin has been refreshed in the publication commit, those doors are in it
+	 * already — add only the ones it still lacks. The source contract is
+	 * tools/sketch-host.mjs's shipped import set, checked below. */
 	const released = JSON.parse(readFileSync(join(root, 'dist', 'leafos-creative.pin.json'), 'utf8'));
 	const declared = new Set([...api.imports, ...api.hostImports].map((entry) => entry.export));
 	assert.equal(api.abi & 0xffff, api.imports.length + api.hostImports.length,
@@ -777,19 +778,29 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	const oldDoor = `${api.module}.lk_wasm_state_read`;
 	const laneDoor = `${api.module}.lk_wasm_state_read_lane`;
 	const pendingSet = released.imports.map((name) => name === oldDoor ? laneDoor : name);
+	const publicationDoors = [`${api.module}.lk_wasm_setting_get`,
+		`${api.module}.lk_wasm_setting_set`,
+		'albatross.alb_as_pingpong_start',
+		'albatross.alb_as_pingpong_status',
+		'albatross.alb_as_pingpong_stop'];
+	const pendingDoors = publicationDoors.filter((name) => !released.imports.includes(name));
+	pendingSet.push(...pendingDoors);
 	assert.deepEqual([...pin.imports].sort(), pendingSet.sort(),
-		'the only change from the released guest is the lane read replacing the whole-state read');
+		`the only changes from the published guest are the lane read replacing the whole-state read plus ${pendingDoors.length} pending door(s)`);
 	assert.deepEqual([...pin.imports].sort(), [...EXPECTED_SHIPPED_IMPORTS].sort(),
 		'the built guest import set matches the shipped source contract');
 	const leafosPrefix = `${api.module}.`;
 	const expectedLeafos = released.imports.filter((name) => name.startsWith(leafosPrefix));
 	const leafosImports = pin.imports.filter((name) => name.startsWith(leafosPrefix));
-	assert.equal(leafosImports.length, expectedLeafos.length,
-		`the legacy ${api.module} surface moved to ${leafosImports.length} doors`);
+	const pendingSettings = publicationDoors.filter((name) =>
+		name.startsWith(leafosPrefix) && !released.imports.includes(name));
+	assert.equal(leafosImports.length, expectedLeafos.length + pendingSettings.length,
+		`the ${api.module} surface moved to ${leafosImports.length} doors (${pendingSettings.length} pending settings door(s))`);
 	assert.deepEqual(pin.imports.filter((name) => !name.startsWith(leafosPrefix)).sort(),
 		['albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
-			'albatross.alb_as_toggle'],
-		'the guest must name exactly the two time doors and the one control door');
+			'albatross.alb_as_pingpong_start', 'albatross.alb_as_pingpong_status',
+			'albatross.alb_as_pingpong_stop', 'albatross.alb_as_toggle'],
+		'the guest must name the three PLAYING doors and the three ping-pong doors');
 	for (const name of leafosImports) {
 		assert.ok(declared.has(name.slice(api.module.length + 1)),
 			`import ${name} is not a door in tools/sketch-api.json`);
@@ -808,13 +819,15 @@ test('the release workflow blocks on correctness and attests what it publishes',
 		'the release gate must be a hard stop: no continue-on-error anywhere');
 	assert.doesNotMatch(yml, /\|\| echo "GATE FAILED/,
 		'an || echo fallback would print a red gate and keep publishing');
-	assert.match(yml, /LEAFOS_DESIGN_GOLDENS:\s*"1"/,
-		'the design-only exemption must stay explicit');
+	assert.doesNotMatch(yml, /LEAFOS_DESIGN_GOLDENS/,
+		'the release gate must not skip design goldens: LEAFOS_RELEASE_GATE refuses any skip');
+	assert.match(yml, /node scripts\/stamp-history-fixture\.mjs --write/,
+		'the release must stamp the fixture for the bytes it commits');
 	const gateStep = yml.slice(yml.indexOf('id: gate'), yml.indexOf('run: ./scripts/gate.sh'));
 	assert.match(gateStep, /LEAFOS_RELEASE_GATE:\s*"1"/,
 		'the release gate step must refuse skipped design goldens');
 
-	const gate = yml.indexOf('Run gate in design mode');
+	const gate = yml.indexOf('Run gate in enforced mode');
 	const publish = yml.indexOf('gh release create');
 	assert.ok(gate > 0 && gate < publish,
 		`the hard gate must run before anything is published (positions ${gate}, ${publish})`);

@@ -7,8 +7,8 @@
  *   1. the pinned guest (assets/creative/leafos-adopt.wasm, leafOS b0a703c)
  *      loads, passes the refused-door scan, instantiates, attaches to
  *      the caller's core and answers the handshake; its import table is exactly
- *      23 leafos doors plus the three named albatross doors — no third module;
- *   1b. the three albatross doors answer NO_AUTHORITY / UNKNOWN (-1) while
+ *      33 leafos doors plus the six named albatross doors — no third module;
+ *   1b. the six albatross doors answer NO_AUTHORITY / UNKNOWN (-1) while
  *       unbound, and project one bound authority snapshot through the leafOS
  *       seam callbacks into the core; an unresolved pair, UNKNOWN time and an
  *       unbound authority each name a refusal without writing media bytes;
@@ -199,30 +199,31 @@ int main(void) {
     size_t albatross_count = 0U;
     NativeSymbol *doors;
     NativeSymbol *albatross_doors;
-    const char *const expected_albatross[3] = {"alb_as_media_duration", "alb_as_media_position",
-                                               "alb_as_toggle"};
+    const char *const expected_albatross[6] = {"alb_as_media_duration", "alb_as_media_position",
+                                               "alb_as_toggle",         "alb_as_pingpong_start",
+                                               "alb_as_pingpong_stop",  "alb_as_pingpong_status"};
     int32_t import_count;
     int32_t i;
     size_t slot;
     size_t leafos_imports = 0U;
     size_t albatross_imports = 0U;
-    int seen_albatross[3] = {0, 0, 0};
+    int seen_albatross[6] = {0, 0, 0, 0, 0, 0};
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "f9deee499da1d720586e5deaacc43c15b3158c0376b221b1c6ddb2cd72e2f3d5") == 0);
-    assert(LEAFOS_ADOPT_WASM_BYTES == 45278U);
-    assert(LEAFOS_ADOPT_ABI == 524371U);
+                  "7d70ea0d190a453159b5deeb4916422ec93dae4c09dc760feed6c6b32ec6bf6c") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 47871U);
+    assert(LEAFOS_ADOPT_ABI == 524373U);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);
-    assert(LEAFOS_ADOPT_IMPORT_COUNT == 34U);
+    assert(LEAFOS_ADOPT_IMPORT_COUNT == 39U);
     assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
 
-    /* The leafos table is the pin's FULL surface (83), not the 31 the guest
-     * imports, and its abi is the pin's. The albatross table is the exact three
+    /* The leafos table is the pin's FULL surface (85), not the 33 the guest
+     * imports, and its abi is the pin's. The albatross table is the exact six
      * doors the shipped player imports, kept outside the handshake surface. */
     doors = leafos_door_table(&door_count);
     assert(doors != NULL);
-    assert(door_count == 83U);
+    assert(door_count == 85U);
     assert(strcmp(leafos_door_module(), "leafos") == 0);
     assert(leafos_door_abi() == (int32_t)LEAFOS_ADOPT_ABI);
     /* v0.34.3 adds the four retired v6 style doors to the refused surface:
@@ -236,7 +237,7 @@ int main(void) {
     assert(leafos_door_refused("lk_wasm_no_stroke"));
     albatross_doors = albatross_door_table(&albatross_count);
     assert(albatross_doors != NULL);
-    assert(albatross_count == 3U);
+    assert(albatross_count == 6U);
     assert(strcmp(albatross_door_module(), "albatross") == 0);
     for (slot = 0U; slot < albatross_count; ++slot) {
         assert(albatross_door_named(expected_albatross[slot]));
@@ -250,6 +251,10 @@ int main(void) {
     assert(alb_as_media_position() == -1);
     assert(alb_as_toggle() == ALB_NO_AUTHORITY);
     assert(alb_as_toggle() == -1);
+    assert(alb_as_pingpong_start(0, 100) == ALB_NO_AUTHORITY);
+    assert(alb_as_pingpong_stop() == ALB_NO_AUTHORITY);
+    assert(alb_as_pingpong_status() == ALB_NO_AUTHORITY);
+    assert(strcmp(creative_guest_albatross_refusal(), "NO_AUTHORITY") == 0);
 
     core = lk_init(s_arena, sizeof(s_arena), &LK_PROFILE_KIN_BASE);
     assert(core != NULL);
@@ -305,7 +310,7 @@ int main(void) {
 
     /* ---- 1b2. the MODULE's import table, read from the loaded module ----- */
     /* The generated count is checked against WAMR's own view of the bytes, so
-     * a pin edited to say 34 without a 34-import module cannot pass. */
+     * a pin edited to say 39 without a 39-import module cannot pass. */
     import_count = wasm_runtime_get_import_count(s_guest.module);
     assert(import_count == (int32_t)LEAFOS_ADOPT_IMPORT_COUNT);
     for (i = 0; i < import_count; ++i) {
@@ -323,7 +328,7 @@ int main(void) {
         } else if (strcmp(module, albatross_door_module()) == 0) {
             int found = 0;
 
-            for (slot = 0U; slot < 3U; ++slot) {
+            for (slot = 0U; slot < 6U; ++slot) {
                 if (strcmp(import_type.name, expected_albatross[slot]) == 0) {
                     assert(seen_albatross[slot] == 0);
                     seen_albatross[slot] = 1;
@@ -331,7 +336,7 @@ int main(void) {
                     break;
                 }
             }
-            assert(found); /* no fourth albatross door, and no duplicate */
+            assert(found); /* no seventh albatross door, and no duplicate */
             ++albatross_imports;
         } else {
             /* There is no third import module: fail by name, not silently. */
@@ -339,9 +344,9 @@ int main(void) {
             assert(0);
         }
     }
-    assert(leafos_imports == 31U);
-    assert(albatross_imports == 3U);
-    for (slot = 0U; slot < 3U; ++slot) {
+    assert(leafos_imports == 33U);
+    assert(albatross_imports == 6U);
+    for (slot = 0U; slot < 6U; ++slot) {
         assert(seen_albatross[slot] == 1);
     }
 

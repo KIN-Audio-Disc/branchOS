@@ -10,7 +10,7 @@
  * The core stays the owner of playback, the USER IMAGE and the playlist: this
  * module only names the verbs it already exports.
  */
-import * as sk from "./sketch.generated";
+import * as sk from "./generated/sketch.generated";
 
 /* The core's queue repeat modes (leafos_core.h LK_QUEUE_REPEAT_*), restated
  * because a page names the mode it wants, not a number it guessed. */

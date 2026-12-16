@@ -519,6 +519,19 @@
 					"why": "lk_init parks it on the play sector and lk_selection refreshes the cache from the same resolver the ring uses."
 				}
 			]
+		},
+		{
+			"field": "setting_crossfade",
+			"owners": [
+				{
+					"file": "src/settings.c",
+					"why": "lk_setting_set is the registry's door setter: the wasm settingSet door calls it, so clamping and type checks live in one place."
+				},
+				{
+					"file": "src/save.c",
+					"why": "lk_load restores LK01 byte 38 and clamps it again before commit, so a resume is the second declared writer."
+				}
+			]
 		}
 	]
 }

@@ -554,7 +554,7 @@ function main() {
 	console.log(`        --title "${tag}" --notes "<release note>"      # the six assets ARE the release`);
 	console.log('    # .github/workflows/release.yml does the same on a dispatch, and adds');
 	console.log('    #   actions/attest-build-provenance, so a consumer can run');
-	console.log('    #   `gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.');
+	console.log('    #   `gh attestation verify leafos-core.wasm --repo two1zero3/leafOS`.');
 	console.log('    # Consumers fetch by (tag, sha256) — WEBSITE does it in');
 	console.log('    #   scripts/fetch-leafos.mjs and keeps only the pin in git.');
 	console.log('\n  WEBSITE (a separate lane — this command does NOT run these):');
@@ -640,7 +640,7 @@ function rehearse({ tag, note, bytes, artifactSha, pin, hostPin, guestBytes, gue
 	console.log('    # the release resolves that target as `git rev-parse HEAD` after its commit');
 	console.log('    git push origin HEAD --follow-tags    # the tag is the release name — the OWNER runs this');
 	console.log(`    gh release create ${tag} ${WASM_REL} ${PIN_REL} ${HOST_PIN_REL} ${GUEST_WASM_REL} ${GUEST_PIN_REL} ${HISTORY_FIXTURE_REL} \\`);
-	console.log(`        --repo two1zero3/leafos --target <that commit> --title "${tag}" --notes "<release note>"`);
+	console.log(`        --repo two1zero3/leafOS --target <that commit> --title "${tag}" --notes "<release note>"`);
 
 	console.log('\n  WHAT THIS REHEARSAL DID NOT VERIFY — read this before trusting the run:');
 	console.log(`    The gate (./scripts/gate.sh) was NOT run, and that is deliberate: it is tag-blocked.`);

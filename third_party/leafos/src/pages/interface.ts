@@ -15,7 +15,7 @@ export interface SketchPage {
    * for its scoped methods. `world.ink` and `world.layer` take the named
    * token and layer slots instead of numeric indices. */
   draw(g: Graphics, world: World, tick: i32): void;
-  /** Supply this page's content for ONE named layer (as/layers.ts' z slot).
+  /** Supply this page's content for ONE named layer (src/layers.ts' z slot).
    * The router never calls this directly: the layer stack walks z order once
    * per presented frame and skips hidden layers, so this must emit only that
    * layer's ops. `layer` is one of LAYER_BACKGROUND..LAYER_INDICATOR. */

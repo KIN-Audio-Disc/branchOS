@@ -494,6 +494,18 @@ export function textShadowGet(field: i32): i32 {
   return raw_textShadowGet(field);
 }
 
+@external("leafos", "lk_wasm_setting_get")
+declare function raw_settingGet(key: i32): i32;
+export function settingGet(key: i32): i32 {
+  return raw_settingGet(key);
+}
+
+@external("leafos", "lk_wasm_setting_set")
+declare function raw_settingSet(key: i32, value: i32): i32;
+export function settingSet(key: i32, value: i32): i32 {
+  return raw_settingSet(key, value);
+}
+
 @external("leafos", "lk_wasm_sketch_begin")
 declare function raw_begin(): i32;
 export function begin(): i32 {

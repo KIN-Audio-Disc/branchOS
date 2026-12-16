@@ -130,10 +130,10 @@ test('Albatross ms→s door: header, definition and CMake agree without a door-t
 		assert.equal(list.includes(door), false,
 			`${door} must not become a ${kind}: it is a host-callable core export`);
 	}
-	assert.equal(api.abi, 524371, 'the door table and its handshake are unchanged');
-	assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'), /export const ABI: i32 = 524371;/);
+	assert.equal(api.abi, 524373, 'the two setting doors moved the handshake to 0x80055');
+	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'), /export const ABI: i32 = 524373;/);
 	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-		/#define LK_WASM_ABI 524371/);
+		/#define LK_WASM_ABI 524373/);
 });
 
 test('lane-read host helper: declared once, defined once, never a core export', () => {
@@ -157,12 +157,12 @@ test('lane-read host helper: declared once, defined once, never a core export', 
 	assert.equal(door.as, 'stateReadLane');
 	assert.equal(api.imports.some((e) => e.export === 'lk_wasm_state_read_lane'), false,
 		'the helper is not a core import');
-	assert.match(readFileSync(join(root, 'as', 'sketch.generated.ts'), 'utf8'),
+	assert.match(readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8'),
 		/declare function raw_stateReadLane\(ptr: i32, cap: i32, laneMask: i32\): i32;/,
 		'the generated facade does not emit the three-argument import');
-	assert.equal(api.abi, 524371, 'the new helper moved the door count to 83');
-	assert.match(readFileSync(join(root, 'as', 'abi.generated.ts'), 'utf8'),
-		/export const ABI: i32 = 524371;/);
+	assert.equal(api.abi, 524373, 'the two generic setting doors moved the door count to 85');
+	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
+		/export const ABI: i32 = 524373;/);
 	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-		/#define LK_WASM_ABI 524371/);
+		/#define LK_WASM_ABI 524373/);
 });

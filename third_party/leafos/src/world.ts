@@ -2,7 +2,7 @@
  *
  * There is no block to mirror any more. The core emits the pin's state lanes
  * in record-op order; the host copies core|host into this module and `parse`
- * reads them through as/state.generated.ts, which knows the ids and widths
+ * reads them through src/generated/state.generated.ts, which knows the ids and widths
  * because the pinned table does. Motion arrives in its OWN buffer after a
  * screen request, and `parseMotion` appends it behind the host lane so the
  * same generated walk reads every field. A field this build does not know is
@@ -16,18 +16,18 @@
  *
  * Nothing here allocates after init: the Colour fields are reused, and the
  * bytes stay in the host-written buffer, so a draw never grows memory.
+ *
+ * TRANSITION (Stage A): core facts are GETTERS over the typed store in
+ * world_author.ts, never a second copy. bindCoreHostLanes adopts the C lane
+ * into that store; only host-lane facts and motion bytes stay in this view.
+ * Remove the adapter at the ABI bump that publishes guest-authored World doors.
  */
 import { U8, U16, U32, I32, Slot, i32FromU8 } from "./types";
-import { Colour } from "./sketch.generated";
-import * as st from "./state.generated";
-
-/* The label is a str8 field, so its extent is the wire's own width byte; this
- * is the cap a PAGE draws within, not a wire limit. */
-export const LABEL_CAP: i32 = 8;
-
-/* The core's LK_STATE_ARENA_BYTES: one guest copy for core|host, one for the
- * motion-only read, and room in `bytes` to append them in lane order. */
-export const STATE_CAP: i32 = 384;
+import { Colour } from "./generated/sketch.generated";
+import * as st from "./generated/state.generated";
+import { authoredWorld } from "./world_author";
+import { adoptCoreLanes, adoptHostLanes } from "./core_lane_adapter";
+import { STATE_LANE_BYTES } from "./state_lane_io";
 
 /* The three SYSTEM COLOUR tokens. These are the registry palette slots the C
  * core names LK_TOKEN_TEXT/BASE/SELECTION; a page passes one to ink() so a
@@ -53,16 +53,6 @@ export const LAYER_IND: Slot = 3;
 export const LAYER_ORDER: StaticArray<Slot> =
   [LAYER_GFX, LAYER_TEXT, LAYER_MENU, LAYER_IND];
 
-/* THE DOCUMENTED DEFAULTS. The panel keeps its two universal inks (white on
- * black), every layer stays ON so no page silently disappears, and there is no
- * label: nothing here is a guess about the device, and none of it is state a
- * previous tick left behind. A host word packs r in the LOW byte (the wire's
- * one packing), so black opaque is 0xff000000 and white is 0xffffffff. */
-const DEFAULT_FG: u32 = 0xffffffff;
-const DEFAULT_BG: u32 = 0xff000000;
-const DEFAULT_ACCENT: u32 = 0xffffffff;
-const DEFAULT_LAYERS: u32 = 0x01010101;
-
 export class World {
   bytes: Uint8Array = new Uint8Array(0);
   len: I32 = 0;
@@ -70,35 +60,32 @@ export class World {
    * `stateLen` is the prefix `parse` owns; `parseMotion` rewrites only the
    * bytes after it, so a repeat in one present is idempotent. */
   stateLen: I32 = 0;
-  motionBytes: Uint8Array = new Uint8Array(STATE_CAP);
+  motionBytes: Uint8Array = new Uint8Array(STATE_LANE_BYTES);
   motionLen: I32 = 0;
   /* The named "no state_core lane this tick" answer (state.generated.ts
    * statePresent). Pages branch on it; it is never inferred from a value. */
   present: bool = false;
 
-  /* state_core: the core's facts. */
-  screen: U8 = 0;
-  playing: U8 = 0;
-  selection: U16 = 0;
-  mediaPos: U32 = 0;
-  mediaDur: I32 = -1;
-  packCount: U16 = 0;
+  /* state_core: GETTERS over the one typed store, never a second copy.
+   * `selection` is i16 in the pin — keep the sign, do not widen to u16. */
+  get screen(): U8 { return <u8>authoredWorld().screen; }
+  get playing(): U8 { return authoredWorld().playing; }
+  get selection(): i16 { return authoredWorld().selection; }
+  get mediaPos(): U32 { return authoredWorld().mediaPos; }
+  get mediaDur(): I32 { return authoredWorld().mediaDur; }
+  get packCount(): U16 { return authoredWorld().packCount; }
 
-  /* state_host: the shell's facts, parsed into reused scratch inks. No draw
-   * allocates a Colour; C's colour door stays the normaliser at the Graphics
-   * boundary and these are the bytes it starts from. */
+  /* state_host: GETTERS over the same typed store. The inks below are only
+   * reused Colour views of the stored words; no draw allocates a Colour. */
   fg: Colour = new Colour();
   bg: Colour = new Colour();
   accent: Colour = new Colour();
-  layers: U32 = DEFAULT_LAYERS;
-  labelLen: I32 = 0;
-  labelAt: I32 = -1;
-  /* state_host.cover: the image RESOURCE handle the SHELL bound for this tick,
-   * 0 = nothing bound. It is a handle the shell owns, not state_core's
-   * cover_id (which is core prose: none / host-bound / pack medallion), so a
-   * page that blits this repeats the shell's binding instead of naming a
-   * resource nobody declared. */
-  cover: I32 = 0;
+  get layers(): U32 { return authoredWorld().hostLayers; }
+  get labelLen(): I32 { return authoredWorld().hostLabelLen; }
+  get labelAt(): I32 { return authoredWorld().hostLabelAt; }
+  /* The image RESOURCE handle the SHELL bound for this tick, 0 = nothing
+   * bound. A handle the shell owns, not state_core's cover_id. */
+  get cover(): I32 { return authoredWorld().hostCover; }
 
   private setInk(out: Colour, word: I32): void {
     if (word == st.STATE_ABSENT) {
@@ -114,62 +101,25 @@ export class World {
     out.a = <u8>((word >> 24) & 0xff);
   }
 
-  /* Read the core|host lanes. `len` is what the host copied, so a short
-   * buffer is a refusal here rather than a read past its end. */
-  parse(b: Uint8Array, len: i32): bool {
+  /* Bind the core|host lanes. `len` is what the host copied, so a short
+   * buffer is a refusal here rather than a read past its end. Core facts are
+   * adopted into the typed store; only host-lane facts are decoded below. */
+  bindCoreHostLanes(b: Uint8Array, len: i32): bool {
     this.bytes = b;
     this.stateLen = len > 0 && len <= b.length ? len : 0;
     this.len = this.stateLen;
     this.present = st.statePresent(b, len);
-    if (!this.present) {
-      /* The defaults, field by field: a stale record is worse than none. */
-      this.setInk(this.fg, DEFAULT_FG);
-      this.setInk(this.bg, DEFAULT_BG);
-      this.setInk(this.accent, DEFAULT_ACCENT);
-      this.layers = DEFAULT_LAYERS;
-      this.labelLen = 0;
-      this.labelAt = -1;
-      this.cover = 0;
-      this.screen = 0;
-      this.playing = 0;
-      this.selection = 0;
-      this.mediaPos = 0;
-      this.mediaDur = -1;
-      this.packCount = 0;
-      return false;
-    }
-    /* A field the table dropped reads ABSENT, so it takes the default rather
-     * than a sentinel a page would draw. */
-    const screen: i32 = st.stateCoreScreen(b, len);
-    this.screen = <u8>(screen == st.STATE_ABSENT ? 0 : screen & 0xff);
-    const playing: i32 = st.stateCorePlaying(b, len);
-    this.playing = <u8>(playing == st.STATE_ABSENT ? 0 : (playing != 0 ? 1 : 0));
-    const selection: i32 = st.stateCoreSelection(b, len);
-    this.selection = <u16>(selection == st.STATE_ABSENT ? 0 : selection & 0xffff);
-    const pos: i32 = st.stateCoreMediaPos(b, len);
-    this.mediaPos = <u32>(pos == st.STATE_ABSENT ? 0 : pos);
-    const dur: i32 = st.stateCoreMediaDur(b, len);
-    this.mediaDur = dur == st.STATE_ABSENT ? -1 : dur;
-    const packs: i32 = st.stateCorePackCount(b, len);
-    this.packCount = <u16>(packs == st.STATE_ABSENT ? 0 : packs & 0xffff);
-    this.setInk(this.fg, st.stateHostFg(b, len));
-    this.setInk(this.bg, st.stateHostBg(b, len));
-    this.setInk(this.accent, st.stateHostAccent(b, len));
-    const layers: i32 = st.stateHostLayers(b, len);
-    this.layers = layers == st.STATE_ABSENT ? DEFAULT_LAYERS : <u32>layers;
-    const labelAt: i32 = st.stateHostLabelAt(b, len);
-    const labelLen: i32 = st.stateHostLabelLen(b, len);
-    /* The label is drawn from THIS buffer, so its offset is the guest offset
-     * the generated walk found — never a copy, and never past the cap a page
-     * draws within. */
-    this.labelAt = labelAt > 0 && labelLen >= 0 && labelLen <= LABEL_CAP ? labelAt : -1;
-    this.labelLen = this.labelAt > 0 ? labelLen : 0;
-    /* Absent takes 0, not the sentinel: `image` takes the handle itself, and
-     * handle 0 is the shell's own "nothing bound", so the page draws its tile
-     * bare instead of blitting whatever 0 would have meant. */
-    const cover: i32 = st.stateHostCover(b, len);
-    this.cover = cover == st.STATE_ABSENT ? 0 : cover;
-    return true;
+    /* The typed store is the ONE source of core facts. The adapter is the
+     * only code that reads C lanes; it takes the same bytes this bind owns. */
+    adoptCoreLanes(b, len);
+    adoptHostLanes(b, len);
+    /* Colour views are rebuilt from the stored words on every bind, including
+     * the absent lane, so no previous tick's ink can survive into a draw. */
+    const facts = authoredWorld();
+    this.setInk(this.fg, <i32>facts.hostFg);
+    this.setInk(this.bg, <i32>facts.hostBg);
+    this.setInk(this.accent, <i32>facts.hostAccent);
+    return this.present;
   }
 
   /* Append the motion-only read behind core|host. No allocation, no second
@@ -204,3 +154,4 @@ export class World {
     return i32FromU8(<u8>((this.layers >> (slot * 8)) & 0xff));
   }
 }
+

@@ -43,8 +43,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS_PATH = REPO_ROOT / "third_party" / "PINS.json"
 DOC_PATH = REPO_ROOT / "docs" / "PINS.md"
 TOOL_VERSIONS_PATH = REPO_ROOT / "config" / "tool-versions.json"
-CARGO_LOCK_PATH = REPO_ROOT / "rust" / "rtic-pilot" / "Cargo.lock"
-CARGO_LOCK_REL = "rust/rtic-pilot/Cargo.lock"
+CARGO_LOCK_PATH = REPO_ROOT / "rust" / "rtic" / "Cargo.lock"
+CARGO_LOCK_REL = "rust/rtic/Cargo.lock"
 CARGO_LOCK_KEY = "cargoLock"
 CARGO_LOCK_ONLY = "cargo-lock"
 MANIFEST_VERSION = 1
@@ -181,9 +181,9 @@ class Pin:
 PINS = [
     Pin(
         name="leafos",
-        repo="https://github.com/two1zero3/leafos.git",
-        commit="bdc44dacd3bccfc9c70f76da1e38d80b2ef5da97",
-        tag="v0.39.0",
+        repo="https://github.com/two1zero3/leafOS.git",
+        commit="1e5a97f58f4d40ac027d235bebd25696bebf2d2f",
+        tag="v0.40.1",
         vendored="third_party/leafos",
         tag_note=(
             "Local untagged branch head: the AS guest and C core on KDP wire "
@@ -305,7 +305,7 @@ def render_size(recorded):
         raise DocError(f"no {CARGO_LOCK_KEY} digest in {PINS_PATH.relative_to(REPO_ROOT)}")
     return (
         f"Tracked size: {total:,} bytes ({total / 1048576:.2f} MiB) — {detail}.\n"
-        f"RTIC pilot: `{CARGO_LOCK_REL}` sha256 `{cargo['sha256']}` "
+        f"RTIC foundation: `{CARGO_LOCK_REL}` sha256 `{cargo['sha256']}` "
         f"(rtic `{cargo.get('rtic')}`)."
     )
 

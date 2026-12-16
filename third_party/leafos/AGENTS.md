@@ -92,8 +92,10 @@ builds the bytes that actually ship (a local build differs in size — measured)
 which is why the publisher cannot be a laptop command: the workflow rebuilds,
 runs the determinism row, writes all three pins, commits both artefacts and the
 pins as ONE commit, tags that commit, runs the gate after the tag, publishes
-both assets
-with a signed provenance attestation, and dispatches the consumers.
+both assets with a signed provenance attestation **when GitHub persists one
+for this repository** (public or org-owned); otherwise it records why none was
+published and the immutable tag plus the asset digest are the provenance. It
+then dispatches the consumers.
 `node scripts/release.mjs --tag vX.Y.Z` (without `--dry-run`) runs that same
 spine locally and stops before pushing; `--dry-run` is the mode that cannot burn
 a tag, and it is the point of the file. There is ONE release implementation and
@@ -127,10 +129,14 @@ against the same contract, and `tests/leafos-release.test.mjs` drives every one
 of those refusals in a scratch repository.
 
 Distribution is not this repository's job any more: `.github/workflows/release.yml`
-publishes the wasm as a release ASSET on the immutable tag and attests it with
-`actions/attest-build-provenance`, so "which commit produced these bytes" is
-signed by the platform instead of typed into JSON. Consumers verify with
-`gh attestation verify leafos-core.wasm --repo two1zero3/leafos`.
+publishes the wasm as a release ASSET on the immutable tag. When the repository
+is eligible, `actions/attest-build-provenance` signs the digest→run→commit
+statement and consumers verify with
+`gh attestation verify leafos-core.wasm --repo two1zero3/leafOS`; when it is not
+(a user-owned private repository), the workflow RECORDS the reason no
+attestation is published and verification falls back to
+`scripts/check-release-tag.mjs` against the immutable tag and the release
+asset's own digest. No attestation is assumed.
 `tests/release/release-parity.test.mjs` asserts the workflow still contains the
 spine the rehearsal mirrors — `scripts/publish-pin.mjs`, the commit of the
 artefact and BOTH pin files, the annotated tag and its push,

@@ -11,7 +11,7 @@
  */
 import { Graphics, CENTRE, LEFT, bamCosQ16, bamSinQ16, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
-import { Colour } from "../sketch.generated";
+import { Colour } from "../generated/sketch.generated";
 import { Angle, I32, Slot, deg } from "../types";
 
 export const GESTURE_TAP = "tap";

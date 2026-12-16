@@ -2,14 +2,20 @@
 
 Each face is a directory named after the face, holding verbatim copies of a
 sepia bake. Faces are referenced from `styles/leafos.styles.json` by id,
-never by path.
+never by path. Both `ppneuemontreal-book` and `ppneuemontreal-medium` are baked
+and committed; the table records their hashes and `tests/leafos-styles.test.mjs`
+re-hashes every face.
 
 ## ppneuemontreal-book — PP Neue Montreal Book (baked, T1)
 
 Source (read-only; do not edit the source, copy from it):
 
-- `kin-engines/sepia/tools/fontbake/out/book/` — baked by
-  `sepia/tools/fontbake/fontbake.py` 1.1.0 (msdf-atlas-gen 1.4.0,
+- `OPEN`: the recorded bake source directory
+  `kin-engines/sepia/tools/fontbake/out/book/` is not present in this
+  workspace, so the source path cannot be verified here. The reproducible
+  provenance in this tree is `fonts/ppneuemontreal-book/manifest.json`
+  (input file and sha256) plus the regeneration line in `sepia_metrics.h`.
+  The bake was made by `sepia/tools/fontbake/fontbake.py` 1.1.0 (msdf-atlas-gen 1.4.0,
   MSDFgen 1.13.0, fonttools 4.67.0) from `PPNeueMontreal-Book.otf`
   (sha256 `522baf3a…0759bfc0`, 99 codepoints:
   ascii-printable + U+00B7, U+2014, U+2019, U+00A9; GPOS kerning,
@@ -34,8 +40,11 @@ ABI record (`sepia_glyph_t`, 16 B; see `include/leafos/lk_text_metrics.h`).
 
 ## Licensing note (recorded, not hidden)
 
-Per `docs/STYLE-SYSTEM.md` (KIN-AGENTS) §5: the PP Neue Montreal files on
-this machine are Pangram Pangram's Free for Personal Use licence, whose terms
+`OPEN`: this licence claim cites `docs/STYLE-SYSTEM.md` (KIN-AGENTS) §5, which
+is not present in this workspace, so the citation cannot be verified here.
+What the tree does record is the licence id in `styles/leafos.styles.json`
+(`PangramPangram-PPNeueMontreal-commercial`): the PP Neue Montreal files are
+understood to be Pangram Pangram's Free for Personal Use licence, whose terms
 exclude public platforms and third-party access.
 
 **Owner decision (2026-11-06):** this repository is private and the work is an
@@ -46,5 +55,5 @@ committed artefact is a derivative of the typeface.
 
 **Before any public or commercial distribution**, either buy the appropriate
 Pangram Pangram licence or swap the face. Swapping is one line — the `face` id
-in `styles/leafos.styles.json` — because no screen names a font path (see
-`docs/STYLE-SYSTEM.md` §3.2).
+in `styles/leafos.styles.json` — because no screen names a font path
+(`OPEN`: the cited `docs/STYLE-SYSTEM.md` §3.2 is not in this workspace).

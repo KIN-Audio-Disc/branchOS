@@ -4,7 +4,7 @@
 // ── TWO ARTEFACTS SHIP FROM THIS REPOSITORY, AND THIS FILE BUILDS THE SECOND ─
 // `scripts/build-leafos-wasm.mjs` builds the CORE, the freestanding module
 // consumers pin and drop into a WAMR host that supplies nothing. This builds the
-// GUEST: the AssemblyScript creative template (as/entry.ts) a device
+// GUEST: the AssemblyScript creative template (src/entry.ts) a device
 // instantiates ALONGSIDE that core and drives through the adopted doors. They
 // are different artefact classes with different rules, and the only thing they
 // share is the release that carries them (scripts/release.mjs) and the
@@ -15,7 +15,7 @@
 // ── THE ONE COMPILER DEFINITION ───────────────────────────────────────────
 // asc is not invoked here with a hand-typed argv. The compiler path and the base
 // flags come from `ASC` / `ASC_BASE_ARGS` in tools/sketch-host.mjs — the same
-// pair every host gate that compiles `as/entry.ts` uses — so the guest a test
+// pair every host gate that compiles `src/entry.ts` uses — so the guest a test
 // proves and the guest that ships cannot be two different compilations. This
 // script appends exactly one thing to that definition: the fixed memory below.
 //
@@ -40,7 +40,7 @@
 // presentations plus all six pages of tests/leafos-as-pages.test.mjs and
 // tests/leafos-as-world.test.mjs leave it at 131,072 B. Two pages is therefore
 // the size the guest actually takes, and fixing it there costs nothing: the
-// static buffers (as/entry.ts: 64 KiB input, 8 KiB frame, 256 B state) plus the
+// static buffers (src/entry.ts: 64 KiB input, 8 KiB frame, 256 B state) plus the
 // 32 KiB stack already need it. One page does not instantiate (asc's stack
 // guard traps), three pages is 64 KiB of RAM nobody uses. A change that needs
 // more must state the new number here with its own measurement, exactly like
@@ -75,7 +75,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 
 const GUEST_NAME = 'leafos-creative.wasm';
 const GUEST_WASM_REL = `dist/${GUEST_NAME}`;
-const SOURCE_REL = 'as/entry.ts';
+const SOURCE_REL = 'src/entry.ts';
 
 /* THE FIXED MEMORY SIZE — see the header. Two 64 KiB pages, because the
  * growable build grows from one to exactly two at init and never past it. */
@@ -148,7 +148,7 @@ function helpText() {
 		'                  no submodule and no clean tree',
 		'',
 		'The compiler and its base flags are tools/sketch-host.mjs ASC/ASC_BASE_ARGS',
-		'— the same definition every host gate compiles as/entry.ts with. This',
+		'— the same definition every host gate compiles src/entry.ts with. This',
 		`script appends --initialMemory ${GUEST_MEMORY_PAGES} --maximumMemory ${GUEST_MEMORY_PAGES}: the`,
 		'guest\'s linear memory is FIXED, so memory.grow is illegal and no host-held',
 		'offset into guest memory can be invalidated by a relocation.',
@@ -246,7 +246,7 @@ if (!releaseBuild) {
 
 if (!existsSync(sourcePath)) {
 	console.error(`build-creative-guest: source missing: ${sourcePath}`);
-	console.error('  as/entry.ts is the guest\'s only entry point (docs/GRAPHICS_API.md §0)');
+	console.error('  src/entry.ts is the guest\'s only entry point (docs/GRAPHICS_API.md §0)');
 	process.exit(1);
 }
 if (!existsSync(ASC)) {

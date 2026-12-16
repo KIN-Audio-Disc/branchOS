@@ -1,23 +1,24 @@
 /* entry.ts — the hosted module's export surface, now an IMPORTING guest.
  *
  * asc with --runtime stub and the generated sketch bindings produces a module
- * whose only host calls are the scalar sketch imports in as/sketch.generated.ts
+ * whose only host calls are the scalar sketch imports in src/generated/sketch.generated.ts
  * plus the two copy doors: the frame (sk.streamCopy, the WHOLE frame — see
  * closeFrame) and the CORE'S STATE (sk.stateReadLane). A tick of the core emits
  * its own state records; the host copies core|host ONCE here, the router asks
  * for MOTION alone after a screen request, and the pages read both through
- * as/state.generated.ts — no side block, no capture, no second model.
+ * src/generated/state.generated.ts — no side block, no capture, no second model.
  */
-import * as sk from "./sketch.generated";
-import { ABI } from "./abi.generated";
+import * as sk from "./generated/sketch.generated";
+import { ABI } from "./generated/abi.generated";
 import { Graphics } from "./graphics";
-import { World, STATE_CAP } from "./world";
-import { STATE_LANE_CORE, STATE_LANE_HOST } from "./state.generated";
+import { World } from "./world";
+import { STATE_LANE_BYTES, copyStateLanes } from "./state_lane_io";
+import { STATE_LANE_CORE, STATE_LANE_HOST } from "./generated/state.generated";
 import { KestrelRouter, PresentationLoop } from "./runtime";
 import { I32, i32FromU32 } from "./types";
 
 /* THE HANDSHAKE: the high half is the wire version, the low half the door
- * count. as/abi.generated.ts is the ONE home for the number; a host compares
+ * count. src/generated/abi.generated.ts is the ONE home for the number; a host compares
  * this answer with lk_wasm_abi() before it binds, so a guest built against
  * another door surface or lk_core layout is refused instead of drawing into
  * a core that lacks a verb. */
@@ -28,12 +29,13 @@ const INPUT_CAP: i32 = 65536;
  * (lk_wasm_sketch_capture_cap), and a smaller guest buffer would make the door
  * refuse a whole frame the core is holding. */
 const FRAME_CAP: i32 = 8192;
-/* The state channel's guest copy is World.STATE_CAP (leafos_core.h
- * LK_STATE_ARENA_BYTES): one prefix for core|host, one for the motion read. */
+/* The state channel's guest copy is state_lane_io.STATE_LANE_BYTES
+ * (leafos_core.h LK_STATE_ARENA_BYTES): one prefix for core|host, one for the
+ * motion read. The capacity and its copy-in door share one module. */
 
 const inputBytes = new Uint8Array(INPUT_CAP);
 const frameBytes = new Uint8Array(FRAME_CAP);
-const stateBytes = new Uint8Array(STATE_CAP);
+const stateBytes = new Uint8Array(STATE_LANE_BYTES);
 
 const graphics = new Graphics();
 const liveWorld = new World();
@@ -71,7 +73,7 @@ export function overflow(): I32 { return frameLen < 0 ? 1 : 0; }
 /* The state channel's guest side: the host copies what the core emitted into
  * state_ptr(), which needs at most state_cap() bytes. */
 export function state_ptr(): I32 { return <i32>stateBytes.dataStart; }
-export function state_cap(): I32 { return STATE_CAP; }
+export function state_cap(): I32 { return STATE_LANE_BYTES; }
 /* Bytes the host copied on the last call, and the named "the core emitted no
  * record" answer — a page asks this rather than reading a zero as screen 0. */
 export function state_len(): I32 { return stateLen; }
@@ -123,14 +125,15 @@ function closeFrame(): I32 {
   return frameLen;
 }
 
-/* ONE core|host read per present, then the parse: absent is a NAMED answer
+/* ONE core|host read per present, then the bind: absent is a NAMED answer
  * and the pages draw the documented defaults. Motion has its own read and its
  * own buffer in the router, never a second whole-state copy here. */
 function readState(): bool {
-  const len: I32 = sk.stateReadLane(<i32>stateBytes.dataStart, STATE_CAP,
-                                    STATE_LANE_CORE | STATE_LANE_HOST);
+  const len: I32 = copyStateLanes(<i32>stateBytes.dataStart, STATE_LANE_BYTES,
+                                  STATE_LANE_CORE | STATE_LANE_HOST);
   stateLen = len > 0 ? len : 0;
-  return liveWorld.parse(stateBytes, stateLen);
+  /* bindCoreHostLanes adopts these bytes into the ONE typed authored store. */
+  return liveWorld.bindCoreHostLanes(stateBytes, stateLen);
 }
 
 /* The retired capture doors stay in the export surface for ABI stability;

@@ -10,12 +10,12 @@
  * stays in the page's hook. With a guest bound, C does NOT navigate from the
  * hit — one finger, one navigation.
  */
-import * as sk from "./sketch.generated";
-import * as st from "./state.generated";
+import * as sk from "./generated/sketch.generated";
+import * as st from "./generated/state.generated";
 import {
   LK_NAV_PAGES, LK_NAV_SCREEN_HOME, LK_NAV_RADIUS_MEDALLION,
   LK_NAV_LINK_POP, LK_NAV_LINK_ACTION, RING_COUNTS, ACTION_NAMES
-} from "./nav.generated";
+} from "./generated/nav.generated";
 import { I32 } from "./types";
 
 export const ZONE_MEDALLION: I32 = 0;

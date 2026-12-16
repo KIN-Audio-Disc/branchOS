@@ -40,7 +40,7 @@ function buildCoreFromCli() {
 }
 const corePath = () => (builtCorePath ??= buildCoreFromCli());
 let creativeWasm;
-const shippedEntry = () => (creativeWasm ??= compileSketch(path.join(root, "as", "entry.ts"), "creative"));
+const shippedEntry = () => (creativeWasm ??= compileSketch(path.join(root, "src", "entry.ts"), "creative"));
 
 /* Every byte below is emitted from the PINNED op table. A hand-copied payload
  * layout is how a retired v5 op (or a moved field) survives a wire change. */

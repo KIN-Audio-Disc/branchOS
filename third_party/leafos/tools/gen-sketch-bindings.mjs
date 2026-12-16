@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// gen-sketch-bindings.mjs — the ONE generator behind as/sketch.generated.ts,
-// as/state.generated.ts and the handshake pair as/abi.generated.ts /
+// gen-sketch-bindings.mjs — the ONE generator behind src/generated/sketch.generated.ts,
+// src/generated/state.generated.ts and the handshake pair src/generated/abi.generated.ts /
 // include/leafos/leafos_abi.generated.h. The lane masks are derived here too,
 // from the pinned record-op order, and emitted into BOTH generated views.
 //
@@ -27,9 +27,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const mapPath = join(root, 'tools', 'sketch-api.json');
-const outPath = join(root, 'as', 'sketch.generated.ts');
-const statePath = join(root, 'as', 'state.generated.ts');
-const abiPath = join(root, 'as', 'abi.generated.ts');
+const outPath = join(root, 'src', 'generated', 'sketch.generated.ts');
+const statePath = join(root, 'src', 'generated', 'state.generated.ts');
+const abiPath = join(root, 'src', 'generated', 'abi.generated.ts');
 const abiHeaderPath = join(root, 'include', 'leafos', 'leafos_abi.generated.h');
 /* The pin is the default; the LOCAL OVERRIDE lets the one generator prove an
  * additive table change before the owner moves the pin. */
@@ -45,7 +45,7 @@ const api = JSON.parse(readFileSync(mapPath, 'utf8'));
 const opTable = JSON.parse(readFileSync(join(kin, 'kdp', 'ops', 'ops.json'), 'utf8'));
 const header = readFileSync(join(root, 'include', 'leafos', 'leafos_sketch.h'), 'utf8');
 const wasmHeader = readFileSync(join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');
-const entry = readFileSync(join(root, 'as', 'entry.ts'), 'utf8');
+const entry = readFileSync(join(root, 'src', 'entry.ts'), 'utf8');
 const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
 const cmake = readFileSync(join(root, 'CMakeLists.txt'), 'utf8');
 
@@ -98,7 +98,7 @@ assert.equal(new Set(all.map((e) => e.export)).size, all.length,
 //                 into bridge statics and is refused only because no device
 //                 consumer exists. They are C symbols, NOT AS façade entries:
 //                 emitting them would grow the façade (and invalidate
-//                 as/sketch.generated.ts) to publish doors a guest may not
+//                 src/generated/sketch.generated.ts) to publish doors a guest may not
 //                 call, so both are checked to stay out of `generated` below.
 const refused = api.refusedDoors;
 assert.ok(Array.isArray(refused) && refused.length > 0,
@@ -166,11 +166,11 @@ assert.equal(all.length, abi & 0xffff,
 // abi() and the core's lk_wasm_abi(). Neither entry.ts nor leafos_wasm.h may
 // carry a typed copy of it, and the façade must not grow an abi wrapper.
 assert.doesNotMatch(entry, /const\s+ABI\s*:\s*i32\s*=\s*\d+\s*;/,
-  'as/entry.ts must import ABI from ./abi.generated, not declare a second copy');
-assert.match(entry, /import\s*\{\s*ABI\s*\}\s*from\s*"\.\/abi\.generated"/,
-  'as/entry.ts must import ABI from ./abi.generated');
+  'src/entry.ts must import ABI from ./generated/abi.generated, not declare a second copy');
+assert.match(entry, /import\s*\{\s*ABI\s*\}\s*from\s*"\.\/generated\/abi\.generated"/,
+  'src/entry.ts must import ABI from ./generated/abi.generated');
 assert.ok(/export function abi\(\): i32 \{\s*return ABI;\s*\}/.test(entry),
-  'as/entry.ts must export abi(): i32 returning the generated ABI');
+  'src/entry.ts must export abi(): i32 returning the generated ABI');
 assert.doesNotMatch(wasmHeader, /#define\s+LK_WASM_ABI\s*\d+/,
   'include/leafos/leafos_wasm.h must include leafos_abi.generated.h, not define LK_WASM_ABI');
 assert.ok(/int32_t lk_wasm_abi\(void\)\s*\{\s*return LK_WASM_ABI;\s*\}/.test(bridge),
@@ -248,7 +248,7 @@ for (const name of refused) {
 assert.ok(generated.split('@external("leafos",').length - 1 === all.length,
   `the façade emits ${generated.split('@external("leafos",').length - 1} door(s), the table says ${all.length}`);
 
-// ── as/state.generated.ts: the pin's state records, and the walk a page reads
+// ── src/generated/state.generated.ts: the pin's state records, and the walk a page reads
 // Opcodes, ids and widths come from the table's own `record` rows; nothing here
 // types a number. A record op is extension-range and its payload IS the record,
 // so the lane is the wire's own framing: opcode, u8 payload length, record.
@@ -436,14 +436,14 @@ const stateGenerated = `${sl.join('\n').replace(/\n+$/, '')}\n`;
 if (check) {
   const current = readFileSync(outPath, 'utf8');
   assert.equal(current, generated,
-    'as/sketch.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
+    'src/generated/sketch.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
   const currentState = readFileSync(statePath, 'utf8');
   assert.equal(currentState, stateGenerated,
-    'as/state.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
+    'src/generated/state.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
   const fields = lanes.reduce((n, lane) => n + lane.fields.length, 0);
   const currentAbi = readFileSync(abiPath, 'utf8');
   assert.equal(currentAbi, abiSource,
-    'as/abi.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
+    'src/generated/abi.generated.ts is stale: run node tools/gen-sketch-bindings.mjs');
   const currentAbiHeader = readFileSync(abiHeaderPath, 'utf8');
   assert.equal(currentAbiHeader, abiHeader,
     'include/leafos/leafos_abi.generated.h is stale: run node tools/gen-sketch-bindings.mjs');

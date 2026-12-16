@@ -5,7 +5,7 @@
  * no second easing implementation. A retarget starts from the LAST SAMPLE,
  * so interrupting a tween never snaps back to its old origin.
  */
-import * as sk from "./sketch.generated";
+import * as sk from "./generated/sketch.generated";
 
 export const MOTION_LINEAR: i32 = 0;
 export const MOTION_SMOOTH: i32 = 1;

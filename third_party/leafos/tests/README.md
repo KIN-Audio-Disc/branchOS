@@ -1,8 +1,14 @@
-The gates are FLAT ROWS, not directories: there is no `tests/unit/`, `golden/`,
+The suite is FLAT ROWS, not directories: there is no `tests/unit/`, `golden/`,
 `parity/`, `determinism/`, `budget/`, `abi/` or `splits/` — those directories held
-nothing but a `.gitkeep` and advertised a structure the suite never had. Each gate is
-a CTest row or a `*.test.mjs` row, and `tests/README.md` (this file) names them by
-what they PROVE.
+nothing but a `.gitkeep` and advertised a structure the suite never had. The
+deliberate exceptions are the release/artefact lanes in `tests/release/` and
+`tests/artifact/`: `npm test` runs `tests/*.test.mjs` only, so the release lane
+invokes `tests/release/leafos-wasm.test.mjs`,
+`tests/release/release-parity.test.mjs` and
+`tests/artifact/leafos-wasm.test.mjs` explicitly. Run the flat rows with
+`./scripts/gate.sh --clean-first` (the enforced gate) and `npm test` (the second
+opinion). There is no `pnpm test`, `pnpm check` or `scripts/test.sh` here.
+Each gate is a CTest row or a `*.test.mjs` row, named below by what it PROVES.
 
 # tests — the gates
 
@@ -10,17 +16,26 @@ Host-only, and the only reason to trust anything in this library.
 `AGENTS.md` §1: **every library proves itself on the host before it touches
 hardware.**
 
+```sh
+./scripts/gate.sh --clean-first   # the enforced gate: clean build, ctest + node suite
+npm test                          # second opinion: node --test tests/*.test.mjs
+
+# the real CMake commands the gate runs (not preset invocations)
+cmake -S . -B build -DLEAFOS_BUILD_TESTS=ON -DLEAFOS_CORE_WASM=OFF
+cmake --build build --clean-first -j
+ctest --test-dir build --output-on-failure
 ```
-ctest --preset host-debug      # ASan + UBSan, the default gate
-ctest --preset host-release    # goldens + parity at optimisation level
-```
+
+`CMakePresets.json` defines `host-debug` and `host-release`, but the enforced
+gate does not run `ctest --preset ...`; a preset invocation is not the gate.
 
 ## The gates
 
 | Gate | Asserts | Fails when |
 |---|---|---|
-| `unit/` | module contracts: tick semantics, registry, save round trip, event drain, quota | any assertion |
-| `golden/` | committed frames match, byte for byte | one byte differs |
+| ctest module rows (`core-gate`, `math-gate`, `state-gate`, …) | module contracts: tick semantics, registry, save round trip, event drain, quota | any assertion |
+| ctest `golden-frames-core` | committed frames match, byte for byte | one byte differs |
+| `npm test` (`tests/*.test.mjs`) | generated records, pins, ABI and host contracts | any assertion |
 The polar-OS skeleton's gates (`docs/RADIAL_OS.md` §8) were CTest rows driven
 by the retired `tests/test_radial.c`, one `--gate` each: `radial-sectors-tile`,
 `radial-selection-moves`, `radial-seam`, `radial-labels-rotated`,
@@ -112,9 +127,12 @@ re-baselined.
 
 1. **Seen to fail.** A test that has never failed is documentation. Every gate
    lands with evidence that it fails against the broken state.
-2. **No silent skips.** If a required toolchain is missing: fail on CI, skip
-   locally — and say which and why. A green run that quietly skipped its parity
-   check is worse than a red one.
+2. **No silent skips.** `scripts/gate.sh` has no skip path: a missing toolchain,
+   submodule or generated record fails the gate on CI **and** locally. In
+   enforced mode any skipped golden fails; `LEAFOS_DESIGN_GOLDENS=1` is the
+   explicit opt-in that prints the skip count, and `LEAFOS_RELEASE_GATE=1`
+   refuses every skip. A green run that quietly skipped a parity check is
+   worse than a red one.
 3. **Fixtures are committed** and small. Datasheets and golden frames are source.
 4. **Latency and power claims are measured here or not made at all.** An
    unmeasured number is labelled relative, or absent.

@@ -29,7 +29,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -109,8 +109,10 @@ test('the manifest names a tag, a resolvable commit and a toolchain', () => {
 	const source = pinCommit();
 	assert.match(source ?? '', /^[0-9a-f]{40}$/,
 		`the pin names no resolvable commit (sourceCommit ${pin.sourceCommit}, tag ${pin.tag}, HEAD ${source})`);
-	assert.match(pin.toolchain, /^emscripten \S+ wasm32-clang$/,
-		`toolchain is not the pinned form: ${pin.toolchain}`);
+	// Legacy pins carry a hand-written emscripten string; new pins derive
+	// `wasm32-clang <version>` from the module's own producers section.
+	assert.match(pin.toolchain, /^(?:emscripten \S+ wasm32-clang|wasm32-clang [0-9A-Za-z.+-]+)$/,
+		`toolchain is not a recognised form: ${pin.toolchain}`);
 });
 
 test('every export the manifest promises exists on the shipped module', () => {
@@ -162,6 +164,46 @@ const STUB_GUEST_WASM = Buffer.from(
 	'base64'
 );
 
+// A core-artefact stand-in that carries the `producers` custom section clang
+// writes: publish-pin derives its toolchain string from these bytes, so the
+// 8-byte empty module it used to use would now (correctly) refuse a pin.
+const PRODUCERS_WASM = (() => {
+	const text = (value) => {
+		const bytes = Buffer.from(value, 'utf8');
+		return Buffer.concat([Buffer.from([bytes.length]), bytes]);
+	};
+	const payload = Buffer.concat([
+		text('producers'),
+		Buffer.from([1]),
+		text('processed-by'),
+		Buffer.from([1]),
+		text('clang'),
+		text('24.0.0git')
+	]);
+	return Buffer.concat([
+		Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+		Buffer.from([0, payload.length]),
+		payload
+	]);
+})();
+
+// clang emits a >127-byte `target_features` custom section BEFORE `producers`
+// in the built core. Its size needs a two-byte LEB; a walker that takes
+// `cursor.i + lebAt(...)` reads the left operand before lebAt advances and
+// lands inside the section, which used to fail as `malformed: truncated
+// section`. 216 = 0xd8 0x01 in wasm LEB128.
+const MULTIBYTE_SECTION_WASM = (() => {
+	const body = Buffer.concat([
+		Buffer.from([15]), Buffer.from('target_features'), Buffer.alloc(200, 0x2b)
+	]);
+	const section = Buffer.concat([Buffer.from([0, 0xd8, 0x01]), body]);
+	return Buffer.concat([
+		Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+		section,
+		PRODUCERS_WASM.subarray(8)
+	]);
+})();
+
 test('the guest stand-in is a module the pin derivation can describe', () => {
 	const module = new WebAssembly.Module(STUB_GUEST_WASM);
 	assert.deepEqual(
@@ -203,9 +245,9 @@ function pinScratch() {
 	// three pins are one command now, and a copy of half the command is not a test.
 	copyFileSync(join(root, 'scripts', 'gen-host-pin.mjs'), join(dir, 'scripts', 'gen-host-pin.mjs'));
 	copyFileSync(join(root, 'scripts', 'gen-guest-pin.mjs'), join(dir, 'scripts', 'gen-guest-pin.mjs'));
-	// An 8-byte empty module: valid, so the run reaches the tree rule and then
-	// the runner, and cannot fail early on a malformed artefact.
-	writeFileSync(join(dir, 'dist', 'leafos-core.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+	// A valid empty module WITH a clang producers record, so the run reaches the
+	// tree rule and then the runner, and cannot fail early on provenance.
+	writeFileSync(join(dir, 'dist', 'leafos-core.wasm'), PRODUCERS_WASM);
 	// THE GUEST'S STAND-IN and the door table its pin is derived against. The
 	// module is a REAL 76-byte wasm: one import from `leafos`, an exported memory
 	// with min == max == 2 pages, and an exported `abi` — exactly the three facts
@@ -317,6 +359,8 @@ test('publish-pin writes ALL THREE pins in one call, and the host pin inherits t
 	const core = JSON.parse(readFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), 'utf8'));
 	const host = JSON.parse(readFileSync(join(s.dir, 'dist', 'leafos-host.pin.json'), 'utf8'));
 	assert.equal(core.tag, 'v0.9.9');
+	assert.equal(core.toolchain, 'wasm32-clang 24.0.0git',
+		'the toolchain string must come from the clang that stamped the artefact, not a constant');
 	assert.equal(host.tag, 'v0.9.9', 'the host pin must inherit the core pin tag from the same call');
 	assert.equal(host.repo, core.repo, 'both pins describe one repository');
 	assert.match(r.stdout, /publish-pin: wrote .*leafos-host\.pin\.json/,
@@ -329,6 +373,35 @@ test('publish-pin writes ALL THREE pins in one call, and the host pin inherits t
 		s.git(['status', '--porcelain']).trim().split('\n').map((line) => line.slice(3)).sort().join(','),
 		['dist/leafos-core.pin.json', 'dist/leafos-host.pin.json', 'dist/leafos-creative.pin.json'].sort().join(',')
 	);
+});
+
+test('publish-pin walks multi-byte section sizes to find the producers section', () => {
+	const s = derivableScratch();
+	writeFileSync(join(s.dir, 'dist', 'leafos-core.wasm'), MULTIBYTE_SECTION_WASM);
+	s.git(['add', '--', 'dist/leafos-core.wasm']);
+	s.git(['commit', '-q', '-m', 'an artefact with a two-byte section LEB']);
+
+	const r = s.run('v0.9.9');
+	assert.equal(r.code, 0,
+		`a two-byte section LEB must not refuse a pinned toolchain:\n${r.stdout}\n${r.stderr}`);
+	assert.doesNotMatch(r.stderr, /malformed: truncated section/);
+	const core = JSON.parse(readFileSync(join(s.dir, 'dist', 'leafos-core.pin.json'), 'utf8'));
+	assert.equal(core.toolchain, 'wasm32-clang 24.0.0git',
+		'the producers section after the multi-byte section was not read');
+});
+
+test('an artefact with no compiler provenance is refused, not stamped with a guess', () => {
+	const s = derivableScratch();
+	writeFileSync(join(s.dir, 'dist', 'leafos-core.wasm'),
+		Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+	s.git(['add', '--', 'dist/leafos-core.wasm']);
+	s.git(['commit', '-q', '-m', 'an artefact with no producers section']);
+
+	const r = s.run('v0.9.9');
+	assert.notEqual(r.code, 0, 'a compiler nobody recorded must not be pinned');
+	assert.match(r.stderr, /no clang producer version to pin/);
+	assert.equal(existsSync(join(s.dir, 'dist', 'leafos-core.pin.json')), false,
+		'a refused pin must not leave a manifest behind');
 });
 
 test('a host derivation that fails writes NO pin and exits non-zero', () => {

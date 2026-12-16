@@ -28,11 +28,11 @@ description: >-
 inputs:
   node-version:
     description: >-
-      Node major for actions/setup-node. The default is what the release lane
-      uses; the push lanes pass their own pinned major rather than silently
-      following this one.
+      Exact Node version for actions/setup-node. One declared pin — 22.14.0 —
+      is passed by every lane; the default is that same pin, not a major that
+      floats when a caller forgets to pass it.
     required: false
-    default: "24"
+    default: "22.14.0"
   emsdk-version:
     description: emsdk release for mymindstorm/setup-emsdk.
     required: false
@@ -78,7 +78,9 @@ runs:
 
     # The gate compiles the SHIPPED sketch (`as/entry.ts`) in several rows, so it
     # needs `node_modules/.bin/asc`. assemblyscript is this repo's only
-    # devDependency: one small cached install, not an app tree.
+    # devDependency: one small cached install, not an app tree. npm ci reads
+    # package-lock.json, so the exact asc pin is 0.28.20 in EVERY lane; a stray
+    # pnpm-lock.yaml resolving 0.28.21 is gitignored and is not an authority.
     - name: Install the sketch toolchain (asc)
       shell: bash
       run: npm ci

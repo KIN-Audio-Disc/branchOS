@@ -1,7 +1,7 @@
-/* pages/playlist.ts — PLAYLIST: six bounded rows from the live selection fact.
+/* pages/history.ts — HISTORY: a bounded plot of the catalog's own count.
  *
- * The retired port unpacked a capture record for every row. This sketch reads
- * the selection the core's record carries, over the page's own ring rows.
+ * The markers are bounded by the mounted catalog's release count, which the
+ * core's state record carries. No captured raster rows cross this boundary.
  */
 import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION } from "../world";
@@ -10,18 +10,17 @@ import { SketchPage, pageWash } from "./interface";
 import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
 import { ListRow, RingSector, PageDecl } from "./ring";
-import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../nav.generated";
+import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../generated/nav.generated";
 
-/* The six painted bands ARE the hit bands. These flat literals are the ONE
- * row geometry: the registry generator derives the AS paint view and the C
- * tap view from them. */
+/* Each marker sits ON the band its tap test reads. The registry generator
+ * derives both the paint centre/radius and the C hit window from these rows. */
 export const ROWS: ListRow[] = [
-  { id: "row0", cy: 48, r: 6 },
-  { id: "row1", cy: 64, r: 6 },
-  { id: "row2", cy: 80, r: 6 },
-  { id: "row3", cy: 96, r: 6 },
-  { id: "row4", cy: 112, r: 6 },
-  { id: "row5", cy: 128, r: 6 }
+  { id: "row0", cy: 56, r: 8 },
+  { id: "row1", cy: 86, r: 8 },
+  { id: "row2", cy: 116, r: 8 },
+  { id: "row3", cy: 146, r: 8 },
+  { id: "row4", cy: 176, r: 8 },
+  { id: "row5", cy: 206, r: 8 }
 ];
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
@@ -38,9 +37,9 @@ export const RING: RingSector[] = [
 ];
 
 /* Page identity, read by the registry generator. */
-export const PAGE: PageDecl = { id: 3, screen: "playlist", module: "playlist", medallion: false };
+export const PAGE: PageDecl = { id: 4, screen: "history", module: "history", medallion: false };
 
-export class PlaylistPage implements SketchPage {
+export class HistoryPage implements SketchPage {
   private label: TextLabel = new TextLabel();
 
   drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
@@ -51,15 +50,16 @@ export class PlaylistPage implements SketchPage {
     if (layer == LAYER_PAGE) {
       const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
       const radii: i32[] = LIST_ROW_RADII[PAGE.id];
-      const accent = world.ink(TOKEN_SELECTION);
+      const packs: I32 = <i32>world.packCount;
+      const count: i32 = packs < centres.length ? packs : centres.length;
       const fg = world.fg;
-      for (let i: i32 = 0; i < centres.length; i++) {
-        if (i == <i32>world.selection) {
-          g.fill(g.color(accent.r, accent.g, accent.b, 255));
-        } else {
-          g.fill(g.color(fg.r, fg.g, fg.b, 255));
-        }
-        g.rect(18, centres[i] - radii[i], 204, 2 * radii[i], 3);
+      const accent = world.ink(TOKEN_SELECTION);
+      g.strokeWeight(2);
+      g.stroke(g.color(fg.r, fg.g, fg.b, 255));
+      g.line(24, 188, 216, 188);
+      for (let i: i32 = 0; i < count; i++) {
+        g.fill(g.color(accent.r, accent.g, accent.b, 255));
+        g.circle(32 + i * 32, centres[i], 2 * radii[i]);
       }
       return;
     }
@@ -70,7 +70,7 @@ export class PlaylistPage implements SketchPage {
     LAYERS.present(g, world, tick, this, NO_SCOPE);
   }
 
-  // PLAYLIST's rows come from its own ring; nav hooks emit no ops.
+  // HISTORY plots the record's count only; nav hooks emit no ops.
   onHit(kind: i32, sector: i32, action: i32, target: i32): void {}
   onHold(sector: i32): void {}
   onScroll(steps: i32): void {}

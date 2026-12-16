@@ -6,7 +6,7 @@
  * through the doors and nothing here encodes a byte — the guest owns no wire
  * writer. No pointer, struct or clock crosses the boundary.
  */
-import { I32 } from "../../as/types";
+import { I32 } from "../../src/types";
 
 /* One fixed frame, spelled once. */
 const R: i32 = 12;

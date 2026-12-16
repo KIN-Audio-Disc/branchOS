@@ -37,7 +37,9 @@ export const ACTION_NAMES = [
   "togglePlay",
   "like",
   "seekUp",
+  "crossfade",
   "seekDown",
+  "pingpong",
 ];
 
 // [screen id][sector id]: BAM16 clock angle.
@@ -57,7 +59,7 @@ export const RING_TARGETS = [
   ["pop", "@next", "@ff", "@select", "@rewind", "@prev"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
-  ["pop", "settings", "@like", "@seekUp", "@seekDown", "settings"],
+  ["pop", "settings", "@like", "@seekUp", "@seekDown", "@pingpong"],
 ];
 
 export const RING_IDS = [
@@ -93,17 +95,17 @@ export const RING_ACTIONS = [
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
-  [["", "", ""], ["togglePlay", "like", "seekUp"], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
+  [["", "", ""], ["togglePlay", "like", "seekUp"], ["", "", ""], ["crossfade", "", ""], ["crossfade", "", ""], ["", "", ""]],
 ];
 
 // [screen id][action id]: the page that owns the action (none owns none).
 export const ACTION_LINKS = [
-  ["", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home"],
-  ["", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse"],
-  ["", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play"],
-  ["", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist"],
-  ["", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history"],
-  ["", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings"],
+  ["", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home"],
+  ["", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse"],
+  ["", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play"],
+  ["", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist"],
+  ["", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history"],
+  ["", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings"],
 ];
 
 export const SCREEN_MEDALLION: i32[] = [
