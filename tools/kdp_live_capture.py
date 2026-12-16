@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live KDP panel capture from the AP510DL over BLE.
+"""Live KDP panel capture from the branchOS device over BLE.
 
 Subscribes to the device's KDP notify characteristic (…1003), feeds each
 244-byte chunk through the *same* C decoder the desktop app uses

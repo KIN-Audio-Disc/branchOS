@@ -4,12 +4,12 @@
  *
  * WHAT MOVED WHERE. Before the layer split this file was all three layers at
  * once: the service inits, the native/library/UI tasks, the WASM sketch runtime
- * and the FreeRTOS heap. Now:
+ * and the legacy scheduler heap. Now:
  *
  *   services + the 250 ms accessor     src/system_tasks.c
  *   the sketch runtime, the frame       src/ui_source_*.c
  *   boot + both timer setups            here
- *   the frame counter and dispatch      rust/rtic-pilot (step 5b)
+ *   the frame counter and dispatch      rust/rtic (step 5b)
  *
  * The frame PERIOD stays in C (DISPLAY_TARGET_FPS) and configures SysTick
  * through creative_runtime_ui_frame_period_ms(): one cadence authority, not a
@@ -18,7 +18,7 @@
  *
  * creative_runtime_start() is unchanged as a contract: main() calls it once
  * and boots with the same services, [ERROR] lines and boot log order. Step 5b
- * no longer starts the FreeRTOS scheduler; no C task remains to run it.
+ * no longer starts the legacy scheduler; no C task remains to run it.
  */
 #include "creative_runtime.h"
 
@@ -30,7 +30,7 @@
 #include "system_tasks.h"
 #include "ui_source.h"
 
-/* Declared in rust/rtic-pilot/include/rtic_bridge.h, which cannot be included
+/* Declared in rust/rtic/include/rtic_bridge.h, which cannot be included
  * here: that header pulls audio_service.h -> i2s_out.h, whose register macros
  * collide with the Apollo510L device header under -Werror. The definition and
  * the cadence authority stay in src/system_tasks.c. */
@@ -113,7 +113,7 @@ bool creative_runtime_start(void) {
     }
 
     if (!library_timer_start()) {
-        printf("[ERROR] RTIC pilot STimer compare0 setup failed\r\n");
+        printf("[ERROR] RTIC STimer compare0 setup failed\r\n");
         return false;
     }
 
@@ -122,7 +122,7 @@ bool creative_runtime_start(void) {
     }
 
     if (!ui_timer_start()) {
-        printf("[ERROR] RTIC pilot SysTick setup failed\r\n");
+        printf("[ERROR] RTIC SysTick setup failed\r\n");
         return false;
     }
 

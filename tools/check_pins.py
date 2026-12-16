@@ -194,7 +194,10 @@ PINS = [
     ),
     Pin(
         name="kin-engines",
-        repo="https://github.com/two1zero3/kin-engines.git",
+        # The old monorepo has no single successor: kin-graphics owns the
+        # KDP/gyrfalcon core this pin describes (site/docs/ADR/0003-family-repos.md).
+        # The commit below is still the old monorepo commit; moving it needs owner tags.
+        repo="https://github.com/KIN-Audio-Disc/kin-graphics.git",
         commit="efdffd090a16e591ed1f97a84a5fc9d50c343eac",
         tag=None,
         vendored="third_party/kin-engines",

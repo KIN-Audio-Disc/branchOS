@@ -26,6 +26,10 @@ extern volatile uint32_t g_ui32IpcMboxIrqCalls;
 extern volatile uint32_t g_ui32IpcRxPackets;
 extern volatile uint32_t g_ui32IpcSyncResponses;
 extern volatile uint32_t g_ui32RssOpmodeReqStatus;
+/* Boot-init diagnostics from ble_mini_host.c (safe SRAM reads; no probe halt). */
+extern volatile uint32_t g_ble_mini_diag_stage;
+extern volatile uint32_t g_ble_mini_diag_radio_status;
+extern volatile uint32_t g_ble_mini_diag_opmode_status;
 
 #if !defined(NS_CMSIS_NN)
 #error "This template requires AmbiqAI/ns-cmsis-nn (heliaCORE)"
@@ -260,7 +264,7 @@ int main(void) {
      * the boot: the [HIL] FAIL report and the fail loop below are unchanged
      * from the old bare-metal image and no hardware task has started yet.
      * Once boot succeeds, the STimer housekeeping task and the native/USB
-     * hardware tasks are the only pollers (docs/RTIC_PILOT_ADR.md).
+     * hardware tasks are the only pollers (docs/RTIC_ADR.md).
      */
     const int ble_status = ble_mini_host_init();
     if (ble_status != 0) {
@@ -269,12 +273,15 @@ int main(void) {
             printf("[HIL] FAIL: miniBLE init status=%d "
                    "ipc_notify_calls=%lu retries=%lu failures=%lu last_status=%lu "
                    "ipc_mbox_irqs=%lu ipc_rx_packets=%lu ipc_sync_responses=%lu "
-                   "rss_opmode_req_status=%lu\r\n",
+                   "rss_opmode_req_status=%lu "
+                   "init_stage=%u radio_status=%u opmode_status=%u\r\n",
                    ble_status, (unsigned long)g_ui32IpcNotifyCalls,
                    (unsigned long)g_ui32IpcNotifyRetries, (unsigned long)g_ui32IpcNotifyFailures,
                    (unsigned long)g_ui32IpcNotifyLastStatus, (unsigned long)g_ui32IpcMboxIrqCalls,
                    (unsigned long)g_ui32IpcRxPackets, (unsigned long)g_ui32IpcSyncResponses,
-                   (unsigned long)g_ui32RssOpmodeReqStatus);
+                   (unsigned long)g_ui32RssOpmodeReqStatus, (unsigned int)g_ble_mini_diag_stage,
+                   (unsigned int)g_ble_mini_diag_radio_status,
+                   (unsigned int)g_ble_mini_diag_opmode_status);
             nsx_delay_us(HIL_FAILURE_REPORT_PERIOD_US);
         }
         nsx_core_fail_loop();
@@ -288,7 +295,7 @@ int main(void) {
      */
     storage_boot();
     assets_boot();
-    /* RTIC pilot (docs/RTIC_PILOT_ADR.md): the bridge is installed inside
+    /* RTIC foundation (docs/RTIC_ADR.md): the bridge is installed inside
      * system_tasks_start(); C main remains the boot entry. */
     if (!creative_runtime_start()) {
         printf("[FATAL] creative runtime stopped\r\n");

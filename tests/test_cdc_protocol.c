@@ -61,7 +61,7 @@ static void test_info_reply_header_is_frozen(void) {
     reset_all();
     test_cdc_feed_line(CDC_CMD_INFO);
     assert(capture_equals(CDC_REPLY_INFO "\n"));
-    assert(capture_equals("KIN|AP510DL|1.0.0|2.0\n"));
+    assert(capture_equals("KIN|branchOS|1.0.0|2.1\n"));
 
     /* The three fields and the version are asserted as parts, so a change to
      * either the model string or the protocol version is named by the failing
@@ -69,7 +69,7 @@ static void test_info_reply_header_is_frozen(void) {
     char joined[64];
     snprintf(joined, sizeof(joined), "%s", CDC_REPLY_INFO);
     assert(strcmp(joined, CDC_REPLY_INFO) == 0);
-    assert(strcmp(CDC_PROTOCOL_VERSION, "2.0") == 0);
+    assert(strcmp(CDC_PROTOCOL_VERSION, "2.1") == 0);
 }
 
 static void test_ping_replies_ok(void) {

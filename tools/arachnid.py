@@ -31,6 +31,14 @@ Subcommands:
                     --wait-for REGEX, --out FILE, --json NDJSON events
   rtt-send LINE     write a line to the RTT down channel (console input)
   health [--recover] BLE radio health check (delegates to ble_radio_health.py)
+  diag [--timeout N] [--tail N] [--explain]
+                    non-halting BLE boot diagnostics: safe SRAM reads of the
+                    exported [DIAG] stage/status globals, health + IPC counters
+                    and a bounded RTT boot tail (no halt, bp, wp or BLE scan).
+                    --explain appends a pure, offline decoding of the state.
+  diag-decode [--file FILE]
+                    decode a saved `diag` report / RTT log offline; no probe,
+                    no ELF, no hardware (reads FILE or stdin)
   ble [--duration N] Mac-side link test: connection, speed, packet integrity
                      (no J-Link needed; runs via the TCC bundle, see ble_host)
   cm4 <addr> [size]  safe CM4 read via the on-firmware probe service
@@ -49,6 +57,8 @@ Examples:
   tools/arachnid.py capture --timeout 5 --json   # NDJSON events for CI/LLM
   tools/arachnid.py rtt-send 'help'              # host -> target console input
   tools/arachnid.py health --recover
+  tools/arachnid.py diag --timeout 2 --tail 20
+  tools/arachnid.py diag-decode --file /tmp/diag.log  # offline, no probe
   tools/arachnid.py ble --duration 8            # link test from the Mac side
   tools/arachnid.py cm4 0x3c1552 16
   tools/arachnid.py live s_advertising 1 --rate 2
@@ -400,6 +410,293 @@ def guard_decision(cmd, action, elf, force, health_checked):
     return False, None
 
 
+DIAG_STAGE_NAMES = {
+    0: "pre-init",
+    1: "bond-store-init",
+    2: "mb_init",
+    3: "mini_ble_init",
+    4: "tx-power",
+    5: "adv_start",
+    6: "ready",
+}
+
+# Exported boot globals (src/ble_mini_host.c) and the IPC counters the HIL
+# FAIL line already reports. Each read degrades to -1 when its symbol is not
+# in the flashed image, so `diag` never fails because an older build lacks one.
+DIAG_GLOBAL_NAMES = (
+    ("stage", "g_ble_mini_diag_stage"),
+    ("status", "g_ble_mini_diag_status"),
+    ("radio_status", "g_ble_mini_diag_radio_status"),
+    ("opmode_status", "g_ble_mini_diag_opmode_status"),
+)
+IPC_DIAG_NAMES = (
+    ("ipc_notify_calls", "g_ui32IpcNotifyCalls"),
+    ("ipc_notify_failures", "g_ui32IpcNotifyFailures"),
+    ("ipc_mbox_irq_calls", "g_ui32IpcMboxIrqCalls"),
+    ("ipc_sync_responses", "g_ui32IpcSyncResponses"),
+    ("rss_opmode_req_status", "g_ui32RssOpmodeReqStatus"),
+)
+DIAG_HEALTH_KEYS = (
+    "advertising",
+    "hci_events",
+    "cmd_cmpl",
+    "hci_err",
+    "evt_dropped",
+    "connections",
+    "conn_drops",
+    "conn_streak",
+    "conn_resets",
+    "stale_resets",
+    "hci_wedges",
+)
+
+
+def diag_read_u32(elf, jlink, name):
+    """Read one exported u32 from SRAM; -1 when symbol or read is absent.
+
+    Pure with respect to the core: memory_read32 only, never halt/reset.
+    """
+    try:
+        address = symbol_address(elf, name)
+        return jlink.memory_read32(address, 1)[0]
+    except Exception:
+        return -1
+
+
+def format_diag_report(report, boot_tail=()):
+    """Format the `arachnid diag` block from values already collected.
+
+    Pure and testable: no probe, no symbol resolution, no BLE scan. Any field
+    that is missing (an older image, an unreadable symbol) prints as -1. The
+    last line is the machine-readable [ARACHNID-DIAG] summary CI can key off.
+    """
+    stage = report.get("stage", -1)
+    status = report.get("status", -1)
+    radio = report.get("radio_status", -1)
+    opmode = report.get("opmode_status", -1)
+    health = report.get("health") or {}
+    ipc = report.get("ipc") or {}
+    tail = list(boot_tail)
+    stage_name = DIAG_STAGE_NAMES.get(stage, "unknown")
+
+    lines = [
+        "[DIAG] === arachnid BLE boot diagnostics ===",
+        f"[DIAG] elf: {report.get('elf', -1)}",
+        f"[DIAG] target: {report.get('target', -1)}",
+        f"[DIAG] controller image: {report.get('controller', -1)}",
+        f"[DIAG] init stage={stage} ({stage_name}) status={status} "
+        f"radio_status={radio} opmode_status={opmode}",
+        "[DIAG] g_mini_ble_health: "
+        + " ".join(f"{key}={health.get(key, -1)}" for key in DIAG_HEALTH_KEYS),
+        "[DIAG] ipc: " + " ".join(f"{key}={ipc.get(key, -1)}" for key, _n in IPC_DIAG_NAMES),
+        f"[DIAG] rtt boot tail ({len(tail)} lines):",
+    ]
+    lines += [f"[DIAG]   {line}" for line in tail]
+    lines.append(
+        f"[ARACHNID-DIAG] stage={stage} radio={radio} opmode={opmode} "
+        f"adv={health.get('advertising', -1)}"
+    )
+    return "\n".join(lines)
+
+
+# The solved bring-up state (2026-12-16) is stage=6 ready with the same
+# controller SHA 75fa468a... — stage=3 is the HISTORICAL A870/bind-timeout
+# failure, not the expected outcome. Keep the decoding below pure so a saved
+# log can be classified without a board.
+DIAG_READY_STAGE = 6
+
+
+def _diag_key_values(text):
+    """Parse `key=value` tokens from one [DIAG] line into ints where possible."""
+    fields = {}
+    for token in text.split():
+        if "=" not in token:
+            continue
+        key, value = token.split("=", 1)
+        try:
+            fields[key] = int(value, 0)
+        except ValueError:
+            fields[key] = value
+    return fields
+
+
+def _diag_logical_lines(text):
+    """Join wrapped `[DIAG] ipc:` lines (docs wrap them for readability)."""
+    current = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if line[:1].isspace() and current is not None and "=" in line:
+            current += " " + line.strip()
+            continue
+        if current is not None:
+            yield current
+        current = line
+    if current is not None:
+        yield current
+
+
+def parse_diag_log(text):
+    """Decode `[ARACHNID-DIAG]` / `[DIAG] …` lines from a saved report. Pure.
+
+    No probe, no ELF, no symbol resolution, no BLE scan — this is the read-only
+    counterpart of `cmd_diag`'s SRAM reads. Summary keys are normalised to the
+    names `interpret_diag()` consumes. Fields that are absent stay absent, so
+    a truncated or stale log can never look like a healthy board.
+    """
+    lines = list(_diag_logical_lines(text))
+    fields = {}
+    patterns = (
+        r"\[DIAG\] init\s+(.*?)\s*$",
+        r"\[DIAG\] g_mini_ble_health:\s*(.*?)\s*$",
+        r"\[DIAG\] ipc:\s*(.*?)\s*$",
+        r"\[ARACHNID-DIAG\]\s+(.*?)\s*$",
+    )
+    for pattern in patterns:
+        match = next((m for line in lines if (m := re.match(pattern, line))), None)
+        if not match:
+            continue
+        parsed = _diag_key_values(match.group(1))
+        for short, canonical in (
+            ("radio", "radio_status"),
+            ("opmode", "opmode_status"),
+            ("adv", "advertising"),
+        ):
+            if short in parsed:
+                parsed[canonical] = parsed.pop(short)
+        fields.update(parsed)
+        if pattern == patterns[0]:
+            name = re.search(r"stage=(-?\d+)\s+\(([^)]+)\)", match.group(1))
+            if name:
+                fields["stage_name"] = name.group(2)
+    return fields
+
+
+def interpret_diag(report):
+    """Classify a diag report offline (pure).
+
+    Accepts either the nested dict `format_diag_report()` consumes (with
+    `health` / `ipc` sub-dicts) or the flat dict from `parse_diag_log()`.
+    `-1` means a symbol was absent, not a hardware reading, so it is treated
+    as unknown rather than as a failure. Returns a dict with the decoded fields,
+    per-signal OK flags, the A870 handshake evidence and an overall verdict:
+    READY (solved state), FAIL (a real bad reading or the historical stage=3),
+    or UNKNOWN (not enough evidence to classify).
+    """
+    health = report.get("health") or {}
+    ipc = report.get("ipc") or {}
+    merged = dict(report)
+    merged.update(health)
+    merged.update(ipc)
+
+    def number(key):
+        try:
+            return int(merged.get(key, -1))
+        except (TypeError, ValueError):
+            return -1
+
+    stage = number("stage")
+    status = number("status")
+    radio = number("radio_status")
+    opmode = number("opmode_status")
+    adv = number("advertising")
+    notify = number("ipc_notify_calls")
+    sync = number("ipc_sync_responses")
+    opmode_req = number("rss_opmode_req_status")
+
+    # stage=6 already means "init returned 0"; status=-1 here means the
+    # field was not captured (a summary-only log), not a board failure.
+    init_ready = stage == DIAG_READY_STAGE and status in (0, -1)
+    radio_ok = radio == 0
+    opmode_ok = opmode == 0
+    advertising_ok = adv == 1
+    a870_configured = None
+    if all(value >= 0 for value in (notify, sync, opmode_req)):
+        a870_configured = notify >= 1 and sync >= 1 and opmode_req == 0
+
+    if init_ready and radio_ok and opmode_ok and advertising_ok and a870_configured is not False:
+        verdict = "READY"
+    elif (
+        stage == 3
+        or (status != -1 and status != 0)
+        or (radio != -1 and radio != 0)
+        or (opmode != -1 and opmode != 0)
+        or (adv != -1 and adv != 1)
+        or a870_configured is False
+    ):
+        verdict = "FAIL"
+    else:
+        verdict = "UNKNOWN"
+
+    return {
+        "stage": stage,
+        "stage_name": str(merged.get("stage_name") or DIAG_STAGE_NAMES.get(stage, "unknown")),
+        "status": status,
+        "radio_status": radio,
+        "opmode_status": opmode,
+        "advertising": adv,
+        "ipc_notify_calls": notify,
+        "ipc_sync_responses": sync,
+        "rss_opmode_req_status": opmode_req,
+        "init_ready": init_ready,
+        "radio_ok": radio_ok,
+        "opmode_ok": opmode_ok,
+        "advertising_ok": advertising_ok,
+        "a870_configured": a870_configured,
+        "verdict": verdict,
+    }
+
+
+def format_diag_interpretation(info):
+    """Render `interpret_diag()` as read-only [DIAG-EXPLAIN] lines. Pure."""
+    a870 = {True: "observed", False: "absent", None: "unknown"}[info["a870_configured"]]
+    lines = [
+        f"[DIAG-EXPLAIN] verdict={info['verdict']} stage={info['stage']}({info['stage_name']}) "
+        f"init={'OK' if info['init_ready'] else 'FAIL'} "
+        f"radio={info['radio_status']} opmode={info['opmode_status']} "
+        f"adv={info['advertising']} a870={a870} sync={info['ipc_sync_responses']}",
+    ]
+    if info["verdict"] == "READY":
+        a870_note = (
+            "the five-word A870/A871 SHM-config handshake was seen (ipc_sync_responses>0). "
+            if info["a870_configured"] is True
+            else "A870 handshake counters were not captured; confirm them in a fresh diag report. "
+        )
+        lines.append(
+            "[DIAG-EXPLAIN] stage=6 ready: init returned 0; radio and RSS opmode "
+            "requests were both answered (0); advertising=1; "
+            + a870_note
+            + "This is the solved state — stage=3 is historical, not expected."
+        )
+    elif info["stage"] == 3:
+        lines.append(
+            "[DIAG-EXPLAIN] stage=3 mini_ble_init: historical A870/SHM-config "
+            "bind-timeout failure (2026-12-15). Fixed by the five-word "
+            "{0xA870, 3, shm_addr, shm_size, 704} host request with the same "
+            "controller SHA 75fa468a...; no controller OTA was needed."
+        )
+    else:
+        lines.append(
+            "[DIAG-EXPLAIN] stage/status/radio/opmode are missing or inconsistent; "
+            "read the RTT tail and re-run diag on the board before concluding."
+        )
+    return "\n".join(lines)
+
+
+def cmd_diag_decode(args):
+    """Offline half of `diag`: classify a saved log without touching hardware."""
+    if args.file:
+        text = pathlib.Path(args.file).read_text(encoding="utf-8", errors="replace")
+    else:
+        text = sys.stdin.read()
+    fields = parse_diag_log(text)
+    if not fields:
+        print("diag-decode: no [ARACHNID-DIAG]/[DIAG] lines found", file=sys.stderr)
+        return 1
+    print(format_diag_interpretation(interpret_diag(fields)))
+    return 0
+
+
 def health_verdict_line(output):
     """Machine-readable verdict for `arachnid health` (pure, testable).
 
@@ -711,6 +1008,86 @@ def cmd_gatt(args):
     return int(done.get("rc", 1))
 
 
+def cmd_diag(j, args):
+    """Non-halting BLE boot diagnostics: safe SRAM reads + bounded RTT tail.
+
+    Reuses connect_debug's target-identity constants, ap510l_radio's INFO1
+    decoder and ble_radio_health's health decoder. No halt, no break/watchpoint,
+    no reset and no BLE scan — the safe-SWD guard does not apply here.
+    """
+    import ap510l_radio
+    import ble_radio_health as h
+
+    elf = current_elf()
+    try:
+        chippn = j.memory_read32(devtools.MCUCTRL_CHIPPN, 1)[0]
+        vendor_id = j.memory_read32(devtools.MCUCTRL_VENDORID, 1)[0]
+        sku = j.memory_read32(devtools.MCUCTRL_SKU, 1)[0]
+        target = f"CHIPPN=0x{chippn:08x} SKU=0x{sku:08x} VENDORID=0x{vendor_id:08x}"
+    except Exception as exc:
+        target = f"unreadable ({exc})"
+
+    # Controller image status: four INFO1 words, read-only. The radio tool's
+    # decoder/validator is the single source of the BLE-image compatibility
+    # rule; failures are reported, never provisioned around.
+    try:
+        words = j.memory_read32(ap510l_radio.INFO1_EXTIMG_ADDR, ap510l_radio.INFO1_WORD_COUNT)
+        info = ap510l_radio.decode_radio_info(words)
+        ap510l_radio.validate_radio_info(words)
+        controller = (
+            f"OK type={info['type']} version=0x{info['version']:08x} "
+            f"range=0x{info['start']:08x}..0x{info['end']:08x}"
+        )
+    except Exception as exc:
+        controller = f"unreadable ({exc})"
+
+    report = {"elf": str(elf), "target": target, "controller": controller}
+    for key, name in DIAG_GLOBAL_NAMES:
+        report[key] = diag_read_u32(elf, j, name)
+    report["ipc"] = {key: diag_read_u32(elf, j, name) for key, name in IPC_DIAG_NAMES}
+    try:
+        raw = bytes(
+            j.memory_read(symbol_address(elf, "g_mini_ble_health"), h.MINI_HEALTH_FULL_BYTES)
+        )
+        report["health"] = h.parse_mini_health(raw)
+    except Exception:
+        report["health"] = dict.fromkeys(DIAG_HEALTH_KEYS, -1)
+
+    # Bounded RTT tail through the capture helpers; attaching RTT neither
+    # halts the M55 nor resets the CM4. Stop at the first full tail so the
+    # command stays short even on a chatty boot log.
+    tail = []
+    try:
+        rtt_start_checked(j, resolve_rtt_block(j, "diag"), "diag")
+        deadline = time.monotonic() + (args.timeout if args.timeout else 1.0)
+        pending = ""
+        while time.monotonic() < deadline and len(tail) < args.tail:
+            try:
+                data = j.rtt_read(0, 4096)
+            except Exception:
+                time.sleep(0.1)
+                continue
+            if not data:
+                time.sleep(0.05)
+                continue
+            pending += bytes(data).decode(errors="replace")
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                tail.append(line.rstrip("\r"))
+        if pending:
+            tail.append(pending.rstrip("\r"))
+    finally:
+        try:
+            j.rtt_stop()
+        except Exception:
+            pass
+
+    print(format_diag_report(report, tail[-args.tail :] if args.tail > 0 else []))
+    # Opt-in only: the default diag output stays byte-for-byte unchanged.
+    if getattr(args, "explain", False):
+        print(format_diag_interpretation(interpret_diag(report)))
+
+
 def cmd_live(j, addr, width, rate, count):
     addr = resolve(addr)
     print(f"live polling 0x{addr:08x} ({width}B) at {rate} Hz; Ctrl-C to stop")
@@ -854,7 +1231,7 @@ def main():
         default=None,
         help="Firmware ELF for symbol resolution (default: devtools.default_elf(), "
         "which prefers build/gcc-release — pass the build you actually flashed, "
-        "e.g. --elf build/gcc-debug/ap510dl_template, so s_rtt_cb etc. resolve "
+        "e.g. --elf build/gcc-debug/branchos, so s_rtt_cb etc. resolve "
         "against the right image layout)",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -999,6 +1376,36 @@ def main():
     gt.add_argument("--scan-only", action="store_true", help="scan only; do not connect")
     gt.add_argument("--pair", action="store_true", help="also exercise pairing + encrypted command")
     sub.add_parser("health")
+    dg = sub.add_parser(
+        "diag",
+        help="non-halting BLE boot diagnostics: safe SRAM reads + bounded RTT tail",
+    )
+    dg.add_argument(
+        "--timeout",
+        type=float,
+        default=1.0,
+        help="RTT boot-tail capture seconds (default 1; bounded)",
+    )
+    dg.add_argument(
+        "--tail",
+        type=int,
+        default=12,
+        help="last N RTT lines to print (default 12)",
+    )
+    dg.add_argument(
+        "--explain",
+        action="store_true",
+        help="append a pure offline decoding of the stage/ipc state (no extra probe I/O)",
+    )
+    dd = sub.add_parser(
+        "diag-decode",
+        help="decode a saved `diag` report / RTT log offline; no probe, ELF or hardware",
+    )
+    dd.add_argument(
+        "--file",
+        default=None,
+        help="saved diag log (default: stdin)",
+    )
     bl = sub.add_parser("ble")
     bl.add_argument("--duration", type=float, default=5.0, help="capture seconds")
     bl.add_argument("--scan-timeout", type=float, default=12.0)
@@ -1044,6 +1451,9 @@ def main():
         raise SystemExit(cmd_ble(args))
     if cmd == "gatt":
         raise SystemExit(cmd_gatt(args))
+    # Pure decoding needs neither a probe nor an ELF — never open J-Link here.
+    if cmd == "diag-decode":
+        raise SystemExit(cmd_diag_decode(args))
 
     j = open_jlink(args.serial)
     try:
@@ -1107,6 +1517,8 @@ def main():
             cmd_capture(j, args)
         elif cmd == "rtt-send":
             cmd_rtt_send(j, args)
+        elif cmd == "diag":
+            cmd_diag(j, args)
         elif cmd == "health":
             import contextlib
             import io

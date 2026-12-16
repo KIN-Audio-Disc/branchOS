@@ -2,6 +2,8 @@
 #ifndef BLE_MINI_HOST_H
 #define BLE_MINI_HOST_H
 
+#include <stdint.h>
+
 /* BLE device identity (names + UUIDs), single-sourced from tools/ble_ids.py
  * (docs/AUDIT_ARCH_DRAFT.md findings F-06/F-07) via src/ble_ids.h. */
 #include "ble_ids.h"
@@ -9,11 +11,14 @@
 /* Advertising identity + cadence for the miniBLE host (AP510_BLE_HOST=miniBLE).
  * The advertised local name (scan response) is what BLE scanners discover:
  * tools/ble_gatt_test.py discovers "KIN Media" (DEVICE_NAME), matching the
- * Cordio image's s_service.name (src/ble_peripheral.c). The RTT marker text in
- * ble_mini_host.c greps the identical name via tools/hil_test.py, so the name
- * contract is consistent end to end. */
+ * identity generated from src/ble_ids.h and used by ports/miniBLE. The RTT
+ * marker text in ble_mini_host.c greps the identical name via tools/hil_test.py,
+ * so the name contract is consistent end to end. */
 #define BLE_MINI_HOST_NAME AP510_BLE_DEVICE_NAME
 #define BLE_MINI_HOST_ADV_INTERVAL_MS 100U
+
+/* CMSIS/DWT millisecond tick — not a scheduler call; owned by ports/miniBLE. */
+uint32_t ap510_baremetal_tick_ms(void);
 
 /* Initialize the miniBLE host and start the P0 advertising-only profile:
  * ap510_bond_store_init() restores the latest committed bond snapshot first

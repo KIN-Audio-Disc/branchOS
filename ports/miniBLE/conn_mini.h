@@ -4,18 +4,16 @@
 
 #include <stdint.h>
 
-/* Connection-parameter parity with src/ble_peripheral.c s_connection_config:
- * preferred connection interval 15-30 ms (12-24 x 1.25 ms), slave latency 0,
- * supervision timeout 600 (x 10 ms = 6 s). The values below are asserted
- * equal to the s_connection_config fields by tests/test_arachnid.py
- * (ConnectionParameterParityTests), so the two hosts cannot drift apart. */
+/* Connection parameters from BLE_MIGRATION.md §2.7 — preferred connection
+ * interval 15-30 ms (12-24 x 1.25 ms), slave latency 0, supervision timeout
+ * 600 (x 10 ms = 6 s). This header is the only definition; the values are
+ * pinned by tests/test_arachnid.py (MiniBLEConnectionParameterTests). */
 #define CONN_MINI_INTERVAL_MIN 12
 #define CONN_MINI_INTERVAL_MAX 24
 #define CONN_MINI_SLAVE_LATENCY 0
 #define CONN_MINI_SUP_TIMEOUT 600
 
-/* LE Set Data Length (0x2022): 251 octets / 2120 us
- * (s_connection_config.dataLenTxOctets/dataLenTxTime = 0x0848). */
+/* LE Set Data Length (0x2022): 251 octets / 2120 us (0x0848). */
 #define CONN_MINI_TX_OCTETS 251
 #define CONN_MINI_TX_TIME 2120
 

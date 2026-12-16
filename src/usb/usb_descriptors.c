@@ -95,7 +95,7 @@ static char const *const s_strings[] = {
     (const char[]){0x09, 0x04},
     "KIN",
     "KIN Music Player",
-    "AP510DL-0001",
+    "branchOS-0001",
     "KIN Media",
     "KIN Control",
 };

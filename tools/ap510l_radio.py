@@ -201,7 +201,14 @@ def trigger_ota_install(jlink, image, symbols):
     if result != 0:
         raise RuntimeError(f"flash-loader UnInit returned {result}")
     jlink.memory_write32(OTA_POINTER_REGISTER, [OTA_DESCRIPTOR | 0x1])
-    jlink.memory_write32(RESET_REGISTER, [RESET_POI_VALUE])
+    try:
+        jlink.memory_write32(RESET_REGISTER, [RESET_POI_VALUE])
+    except Exception as error:
+        # Some J-Link builds refuse a direct write to the reset register after
+        # the flash loader has run. A normal SWD reset still re-enters the
+        # bootrom OTA path with the descriptor/pointer already staged.
+        print(f"POI register write failed ({error}); using SWD reset")
+        jlink.reset()
     time.sleep(3.0)
     jlink.connect("Cortex-M55", speed=flash.SWD_SPEED_KHZ)
 

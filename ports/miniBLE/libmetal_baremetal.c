@@ -3,11 +3,10 @@
  * Bare-metal libmetal system hooks for the miniBLE image.
  *
  * These are the functions the generic OpenAMP/libmetal sources link against.
- * They replace the vendored FreeRTOS system-port files without touching or
- * linking any of it: PRIMASK for IRQ critical sections, the HAL
+ * They replace the vendored legacy scheduler system-port files without
+ * linking any of them: PRIMASK for IRQ critical sections, the HAL
  * for cache maintenance, nsx_delay_us() for sleeps, and a CMSIS/DWT tick for
- * the shared app layer's xTaskGetTickCount() call sites (remapped at compile
- * time by CMakeLists.txt).
+ * the BLE host's millisecond clock (ap510_baremetal_tick_ms()).
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -145,7 +144,7 @@ int metal_condition_wait(struct metal_condition *cv, metal_mutex_t *m) {
     return -1;
 }
 
-/* ---- Millisecond tick (replaces xTaskGetTickCount in this image) -------- */
+/* ---- CMSIS/DWT millisecond tick for the BLE host ------------------------ */
 uint32_t ap510_baremetal_tick_ms(void) {
     static bool s_cyccnt_ready;
 

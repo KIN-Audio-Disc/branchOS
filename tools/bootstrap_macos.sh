@@ -31,7 +31,7 @@ archive="arm-gnu-toolchain-${release}-darwin-arm64-arm-none-eabi.tar.xz"
 
 toolchain_root="$repo_root/.toolchains/${archive%.tar.xz}"
 if [ ! -x "$toolchain_root/bin/arm-none-eabi-gcc" ]; then
-    temporary=$(mktemp -d "${TMPDIR:-/tmp}/ap510dl-toolchain.XXXXXX")
+    temporary=$(mktemp -d "${TMPDIR:-/tmp}/branchos-toolchain.XXXXXX")
     trap 'rm -rf "$temporary"' EXIT HUP INT TERM
     # Arm's binrel path uses the FULL release string, e.g. 15.2.rel1.
     base="https://developer.arm.com/-/media/Files/downloads/gnu/${release}/binrel"

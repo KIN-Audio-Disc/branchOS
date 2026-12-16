@@ -96,20 +96,20 @@ owner-run (`tools/cm4_readmem.py:1-12`, `tools/wasm_hot_reload.py:1-6`).
    for symbol resolution (`tools/devtools.py:141-159`). Example addresses from
    the gate build were `s_arena_high_water_bytes` = `0x2001b4ac` and
    `s_arena_committed_bytes` = `0x2001b4b0` (`arm-none-eabi-nm -n
-   build/gcc-debug/ap510dl_template`); re-resolve them for the flashed build,
+   build/gcc-debug/branchos`); re-resolve them for the flashed build,
    never reuse these numbers.
 
    ```
-   cd /Volumes/SanDisk/KIN/FIRMWARE/AP510DL_TEMPLATE
-   python3 -c 'import sys; sys.path.insert(0,"tools"); from devtools import symbol_address; e="build/gcc-debug/ap510dl_template"; [print(n, hex(symbol_address(e,n))) for n in ("s_arena_committed_bytes","s_arena_high_water_bytes")]'
+   cd /Volumes/SanDisk/KIN/FIRMWARE/branchOS
+   python3 -c 'import sys; sys.path.insert(0,"tools"); from devtools import symbol_address; e="build/gcc-debug/branchos"; [print(n, hex(symbol_address(e,n))) for n in ("s_arena_committed_bytes","s_arena_high_water_bytes")]'
    ```
 
 2. Read both counters as 32-bit little-endian words through the safe CM4
    READ_MEM service (`tools/cm4_readmem.py:46-55`, `:63-85`):
 
    ```
-   python3 tools/cm4_readmem.py --addr <committed-addr> --size 4 --no-recover --serial <serial> --elf build/gcc-debug/ap510dl_template
-   python3 tools/cm4_readmem.py --addr <high-water-addr> --size 4 --no-recover --serial <serial> --elf build/gcc-debug/ap510dl_template
+   python3 tools/cm4_readmem.py --addr <committed-addr> --size 4 --no-recover --serial <serial> --elf build/gcc-debug/branchos
+   python3 tools/cm4_readmem.py --addr <high-water-addr> --size 4 --no-recover --serial <serial> --elf build/gcc-debug/branchos
    ```
 
    `--no-recover` matters: the default path issues `SYSRESETREQ` after the read
@@ -122,7 +122,7 @@ owner-run (`tools/cm4_readmem.py:1-12`, `tools/wasm_hot_reload.py:1-6`).
    `src/generated/guest_wasm.inc:19`):
 
    ```
-   python3 tools/wasm_hot_reload.py assets/creative/leafos-adopt.wasm --elf build/gcc-debug/ap510dl_template --serial <serial>
+   python3 tools/wasm_hot_reload.py assets/creative/leafos-adopt.wasm --elf build/gcc-debug/branchos --serial <serial>
    ```
 
    The tool stages the module in `g_wasm_debug_mailbox`, issues `SYSRESETREQ`
@@ -159,13 +159,13 @@ whole-image availability figure; it does not measure this arena's usage.
 
 ## Gate evidence
 
-`cd /Volumes/SanDisk/KIN/FIRMWARE/AP510DL_TEMPLATE && make ci` — exit 0
+`cd /Volumes/SanDisk/KIN/FIRMWARE/branchOS && make ci` — exit 0
 (`PIPE_EXIT=0`). Relevant lines from the transcript:
 
 ```
 100% tests passed, 0 tests failed out of 64
-IMAGE SYMBOL CHECK OK: 46 required symbol(s) present, 3 recorded gap(s) still absent, 3366 symbol(s) defined in ap510dl_template
-python3 tools/check_memory.py build/gcc-debug/ap510dl_template build/gcc-debug/ap510dl_template.bin
+IMAGE SYMBOL CHECK OK: 46 required symbol(s) present, 3 recorded gap(s) still absent, 3366 symbol(s) defined in branchos
+python3 tools/check_memory.py build/gcc-debug/branchos build/gcc-debug/branchos.bin
 MRAM image             527944 /  2031616 bytes ( 26.0%)
 DTCM static (TCM)      227184 /   245760 bytes ( 92.4%)
 Shared SRAM           1256460 /  1835008 bytes ( 68.5%)
@@ -176,5 +176,5 @@ Linker-managed heap     14476 bytes available
 The built map contains `.text.wasm_arena_committed_bytes`,
 `.text.wasm_arena_high_water_bytes`, `.bss.s_arena_high_water_bytes` and
 `.bss.s_arena_committed_bytes` (from
-`build/gcc-debug/ap510dl_template.map`). These prove the telemetry is linked;
+`build/gcc-debug/branchos.map`). These prove the telemetry is linked;
 they are **not** runtime measurements.

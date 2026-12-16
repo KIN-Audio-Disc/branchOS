@@ -19,12 +19,10 @@
 #define AP510_BLE_IDS_H
 
 /*
- * Advertised local names (scan response). The firmware advertises
- * AP510_BLE_DEVICE_NAME; AP510_BLE_DEVICE_NAME_ALT is the historical
- * alternate the iOS client and older tools still match against.
+ * Advertised local name (scan response): KIN Media is the only
+ * identity; no legacy alternate is emitted.
  */
 #define AP510_BLE_DEVICE_NAME "KIN Media"
-#define AP510_BLE_DEVICE_NAME_ALT "AP510DL-BLE"
 
 /* KDP service — the 128-bit UUID in the P0 adv data — 19b10000-0000-537e-4f6c-d104768a1214. */
 #define AP510_BLE_UUID_STR_KDP_SERVICE "19b10000-0000-537e-4f6c-d104768a1214"

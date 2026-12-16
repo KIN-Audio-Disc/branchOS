@@ -1,5 +1,5 @@
 /* Repo-owned bare-metal shadow header. Generic libmetal API only; the
- * upstream FreeRTOS system-port tail is deliberately not included.
+ * upstream legacy scheduler system-port tail is deliberately not included.
  * SPDX-License-Identifier: BSD-3-Clause */
 /*
  * SPDX-License-Identifier: BSD-3-Clause

@@ -13,7 +13,7 @@ verify your own work.
 
 Canonical top-level dirs: `src/`, `tests/`, `tools/`, `docs/`, `ghidra/`,
 `ports/`, `desktop/`, `sketches/`. App firmware is Cortex-M55
-(FreeRTOS, Gyrfalcon, WAMR, CMSIS-DSP/NN, Cordio/miniBLE in `ports/`). The BLE
+(RTIC hardware-task runtime in branchOS, Gyrfalcon, WAMR, CMSIS-DSP/NN, Cordio/miniBLE in `ports/`). The BLE
 controller (`ap510l_cm4`) is analyzed only in Ghidra — never treat it as a
 build target. Two targets, never mixed.
 

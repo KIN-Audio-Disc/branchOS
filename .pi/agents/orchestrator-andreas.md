@@ -66,8 +66,8 @@ address-space note (single `ram` space, no prefix).
 The controller RE was completed 2026-08-08: `cm4_btdm_v1p4p0_raw.bin`
 (432 KB, ARM Cortex-M4), **1748 functions, 1748 custom-named, 0 `FUN_*`
 placeholders**, 86 tags, in the live Ghidra project at
-`/Users/andreasabbaszadeh/Desktop/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`
-(outside this repo). @ghidra-evidence is the **controller evidence
+the `ghidra/ap510l_cm4` project under the branchOS firmware tree.
+@ghidra-evidence is the **controller evidence
 consultant**: answer questions from the database with addresses, audit
 completeness, and validate migration claims (e.g. the miniBLE `radio_mini.c`
 RPMsg protocol table vs. the RE'd CM4 dispatch tables). Do NOT dispatch
@@ -143,7 +143,7 @@ important, write it down IN THE DOCUMENTATION, not just in your context window.
 | @kdp-device-media | on-device TEXT/BLIT, glyph store, image decode, LOD sender | partial — kdp_images.c done; glyph store + resource sender pending |
 | @storage-media | eMMC store, FS, bond store, catalog, ID3, mixtape store | working |
 | @audio-service | audio player/service | working |
-| @app-runtime | FreeRTOS runtime, WASM engine, display, input | working |
+| @app-runtime | RTIC hardware-task runtime in branchOS, WASM engine, display, input | working |
 | @wasm-playground | WASM UI playground SDK: sketch API surface (canvas, input, KDP mirror hooks) | hired 2026-08-11 — design-first: PLAYGROUND_SDK.md before code |
 | @verification-hil | host tests, J-Link HIL, tools, KDP fixtures, Cordio caretaker | `make test` green (36/36 C tests) |
 

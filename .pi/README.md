@@ -56,7 +56,7 @@ slim contexts).
 | `ghidra-evidence` | CM4 controller evidence, addresses | read/grep/find/ls/bash, no extensions |
 | `ble-migration` | BLE host (miniBLE) migration & parity | full built-ins, no extensions |
 | `verification-hil` | host tests, HIL, CI | full built-ins, no extensions |
-| `app-runtime` | WASM/display/input (RTIC hardware-task runtime; FreeRTOS is unlinked legacy reference) | full built-ins, no extensions |
+| `app-runtime` | WASM/display/input (RTIC hardware-task runtime in branchOS; legacy scheduler is an unlinked reference) | full built-ins, no extensions |
 
 Every agent ends with a **FAILURE-SUMMARY instruction**: a failing agent must
 end with `FAILED <error-code>` + completed/blocked/remains. Empty or silent

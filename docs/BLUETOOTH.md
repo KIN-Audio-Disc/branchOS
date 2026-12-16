@@ -1,11 +1,14 @@
 # Bluetooth LE
 
-This template ships one scheduled image for the Apollo510D Lite. miniBLE is its
-BLE host and is linked unconditionally alongside the UI, CDC, storage and audio
-path; `make build-ble` and `make build-ble-miniBLE` are aliases onto that same
-image, and there is no second BLE ELF. **Cordio is reference-only**: only its
-WSF timer/OS port sources survive, as host tests; the compatibility shims are
-gone and are not replaced.
+This repository ships one scheduled image for the Apollo510D Lite. miniBLE is
+its **sole BLE host** and is linked unconditionally alongside the UI, CDC,
+storage and audio path; `make build-ble` and `make build-ble-miniBLE` are
+aliases onto that same image, and there is no second BLE ELF. **Cordio and WSF
+are retired** — their host, port and host-test sources are removed, with no
+compatibility shims and no host-selection knob. The host↔CM4 transport is
+first-party under `ports/miniBLE/transport/` (no sparse snapshot or patch
+chain). BLE hardware-in-the-loop (HIL) is solved with the unchanged installed
+controller; the next roadmap stop is LE Audio.
 
 The SR1120 LE-UWB radio is a separate driver/protocol slice, not this BLE
 controller path. Its fake-SPI host test covers framing only — see
@@ -23,11 +26,13 @@ application GATT service
 
 **Host direction (final):** miniBLE is the shipping host in the one scheduled
 image; the historical migration plan is [BLE_MIGRATION.md](BLE_MIGRATION.md),
-superseded by integration 1 of [RTIC_PILOT_ADR.md](RTIC_PILOT_ADR.md). The
-Cordio design below is a reference, not firmware, and no transport swap is
-pending.
+superseded by integration 1 of [RTIC_ADR.md](RTIC_ADR.md). Layer provenance is
+in [BLE ownership](BLE_OWNERSHIP_PLAN.md) and the solved bring-up in
+[radio status](BLE_DIAG_REPORTS/2026-12-15-radio-status-2.md). The Cordio design
+below is a dated historical record, not firmware; no transport swap is pending.
 
-The legacy `AP510_BLE_HOST=cordio` design was meant to run Cordio through a
+HISTORICAL — the retired `AP510_BLE_HOST=cordio` design (that knob no longer
+exists) was meant to run Cordio through a
 `ble_task` defined in src/app_runtime.c — the pre-port runtime, deleted
 2026-11-17. The current image creates no C tasks: the four RTIC hardware tasks
 (native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95)
@@ -35,25 +40,31 @@ replace them, and the library task polls miniBLE once per 250 ms. So the
 paragraph below records the old design, not running firmware. Where it says
 `ble_task` calls `ap510_ble_poll()`, read "the former task drained radio
 mailbox/RPMsg work and the cooperative Cordio WSF dispatcher, then called
-`ap510_ble_idle()`"; the FreeRTOS tick mentioned there belonged to the deleted
+`ap510_ble_idle()`"; the legacy scheduler tick mentioned there belonged to the deleted
 runtime. The shipping path runs `mini_ble_poll()` + `ble_mini_host_poll()` from
 the STimer compare0 hardware task, with `mini_ble_idle()` retained as the old
-reference; see [RTIC_PILOT_ADR.md](RTIC_PILOT_ADR.md) integration 1.
+reference; see [RTIC_ADR.md](RTIC_ADR.md) integration 1.
 
 ## Transport source
 
-Cordio host and the Apollo510L IPC/HCI transport are vendored under
-`vendor/` (Ambiq SDK 5.2.0 and the Cordio tree). The two remaining
-`ports/cordio/` WSF sources are host-test-only; the cooperative bare-metal
-port's compatibility shims were removed with the OFF transport.
+The Apollo510L IPC/HCI transport is **first-party** under
+`ports/miniBLE/transport/` (OpenAMP/libmetal/RPMsg static vrings, the radio
+driver and `NOTICE.md`). The earlier sparse snapshot and its `patches/ble/`
+files are gone; the changes are folded into the checked-in tree and pinned by
+`config/ble-artifacts.json` (`make check-ble-artifacts`). Cordio/WSF host and
+port sources are removed; `tools/sync_ble_deps.py` fetches only vendor
+controller update scripts, not a host stack.
 
 ## Controller firmware
 
 The CM4 controller binary is a signed Ambiq artifact and is not redistributed
-by neuralSPOT or this template. Obtain the OTA from the Ambiq SDK/Content
-Portal for Apollo510L. Version 1.4.0 is the reference controller installed and
-reverse-engineered for this template; version 1.1.0 is the minimum accepted
-version. The controller is dual-mode (BTDM): it supports both Bluetooth Classic
+by neuralSPOT or this template; the installed image is extracted read-only
+from the EVB (`artifacts/radio/`). Obtain a signed OTA from the Ambiq
+SDK/Content Portal for Apollo510L when provisioning a device. Version 1.4.0
+(image SHA `75fa468a…`) is the installed, reverse-engineered reference and the
+requirement for this host path; version 1.1.0 was an older floor, not a
+substitute. HIL was solved with this **unchanged** image, so no replacement is
+needed. The controller is dual-mode (BTDM): it supports both Bluetooth Classic
 (BR/EDR with SCO/eSCO audio) and Bluetooth Low Energy (LE with ISO/CIS/BIG for
 LE Audio). The shipping host stack on the M55 (miniBLE) currently drives only
 the LE side.
@@ -116,11 +127,11 @@ stack supports bonding/key distribution. With no trusted display or keypad on
 the EVB, the default association is Just Works: traffic is encrypted, but the
 link does not provide MITM authentication. On first boot, the firmware obtains
 the local IRK and CSRK from the Apollo510L PUF entropy source and commits them
-to the journal. Successful pairing/security and CCC changes snapshot Cordio's
-database, and boot restores the latest complete snapshot before advertising.
+to the journal. Successful pairing/security and CCC changes snapshot miniBLE's
+bond journal, and boot restores the latest complete snapshot before advertising.
 
-Bond keys are stored as plaintext in application MRAM, as they are in Cordio's
-database while running. A production device must configure Ambiq debug/readout
+Bond keys are stored as plaintext in application MRAM, as they are in miniBLE's
+in-RAM bond state while running. A production device must configure Ambiq debug/readout
 protection and define its authenticated bond-reset policy as part of product
 provisioning. The template does not silently erase bonds when a journal is
 malformed; Bluetooth initialization reports an error instead.
@@ -128,11 +139,11 @@ malformed; Bluetooth initialization reports an error instead.
 ## miniBLE host stack
 
 `ports/miniBLE/` is a standalone LE host (HCI, GATT server, legacy SMP, an
-LE Audio host layer, classic BR/EDR host components, and a thin adapter over
-the Ambiq radio transport) built for the same controller. It is host-tested
-(`tests/test_miniBLE.c`). **miniBLE is the target runtime host and is now
-linked into the firmware image behind `AP510_BLE_HOST=miniBLE` (P0/P1 of the
-migration, see [BLE_MIGRATION.md](BLE_MIGRATION.md))**.
+LE Audio host layer, classic BR/EDR host components for exploration, and a thin
+adapter over the first-party radio transport) built for the same controller.
+It is host-tested (`tests/test_miniBLE.c`). **miniBLE is the sole linked host**
+in the one image — there is no `AP510_BLE_HOST` selection knob and no second
+ELF (historical migration: [BLE_MIGRATION.md](BLE_MIGRATION.md)).
 
 ### LE Audio readiness (honest assessment)
 
@@ -141,8 +152,8 @@ in the firmware. The LE Audio host layer (PACS/ASCS service tables, the ASE
 state machine, CIG/ISO/LC3) compiles into the miniBLE image and is initialized
 by `mini_ble_init()` (`miniBLE.c:386-388`), but it is **not wired into the
 runtime data plane** — no CIG lifecycle drive from the runtime, no LC3 on the
-M55, no ISO routing into the audio pipeline; that is Phase 4 of the migration
-(see [BLE_MIGRATION.md](BLE_MIGRATION.md)). The engineering plan for unicast
+M55, no ISO routing into the audio pipeline; that is the **next roadmap stop**,
+LE Audio (the former Phase 4; see [ROADMAP.md](ROADMAP.md)). The engineering plan for unicast
 CIS is [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md); the summary:
 
 - **CIS unicast: HCI primitives + a host-tested host layer.** The ISO host-HCI
@@ -192,8 +203,8 @@ CIS is [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md); the summary:
 The installed BTDM v1.4.0 controller is **dual-mode** (BR/EDR + LE) with full
 ISO support (CIS + BIG) — the *controller* is capable of all of the above. At
 the host level, miniBLE now carries host-tested LE Audio and classic BR/EDR
-components (see above), and the miniBLE host is the linked firmware host
-(P0/P1, see [BLE_MIGRATION.md](BLE_MIGRATION.md)); the LE Audio and classic
+components (see above), and miniBLE is the sole linked firmware host (see
+[BLE ownership](BLE_OWNERSHIP_PLAN.md)); the LE Audio and classic
 layers are not yet wired into a runtime data plane. Classic BR/EDR (SCO/eSCO, SSP, role
 switch, page
 scan, inquiry) needs a BR/EDR host stack on the M55 to be usable from the
@@ -202,9 +213,12 @@ device; none is linked. PAwR is not supported (see
 
 ## Source and license provenance
 
-- Cordio host, Ambiq wrappers, and uECC come from the vendored
-  `vendor/ambiq-sdk-5.2.0` / `vendor/cordio` trees; `sync_ble_deps.py`
-  provisions the pinned transport snapshot verbatim, with no patches.
+- HISTORICAL: Cordio host, Ambiq wrappers and uECC once came from the
+  vendored `vendor/ambiq-sdk-5.2.0` / `vendor/cordio` trees; those host sources
+  are now removed. The OpenAMP/libmetal transport and Apollo510L radio driver
+  are first-party source under `ports/miniBLE/transport/`, with licences
+  summarised in its `NOTICE.md`. `tools/sync_ble_deps.py` only fetches the
+  vendor-signed controller update scripts.
 - The Apollo510L radio/HCI transport targets the installed type-3 v1.4
   controller; its raw image is extracted to
   `artifacts/radio/cm4_btdm_v1p4p0_raw.bin` and reverse-engineered in the
@@ -219,13 +233,14 @@ device; none is linked. PAwR is not supported (see
   fail-closed mode transition and still requires the runtime host (miniBLE)
   to complete its real HCI reset sequence and report advertising before the
   hardware test passes.
-- The RPMsg/OpenAMP layer in that snapshot retains its upstream license
-  notices. The local WSF scheduler and timer ports are project-owned
-  BSD-3-Clause code.
+- The first-party RPMsg/OpenAMP layer retains its upstream license notices
+  (`ports/miniBLE/transport/NOTICE.md`); the former WSF scheduler and timer
+  ports and their host tests are removed.
 
 Run `make sbom` after a build to inventory the linked application inputs. The
-ignored transport checkout is reproducible with `make ble-sync` and verified
-against the pinned commit; no patch chain is applied.
+transport is checked in, not an ignored checkout; `make check-ble-artifacts`
+verifies its pinned bytes and the controller descriptor. No snapshot or patch
+chain is applied.
 
 ## Validation
 
@@ -235,8 +250,8 @@ Software verification:
 make build-debug
 make build-release
 make test
-arm-none-eabi-nm build/gcc-debug/ap510dl_template | \
-  rg 'xTask|vTask|xSemaphore|FreeRTOS|pvPortMalloc|vPortFree'
+arm-none-eabi-nm build/gcc-debug/branchos | \
+  rg 'xTask|vTask|xSemaphore|pvPortMalloc|vPortFree'
 ```
 
 The final command must produce no matches. Hardware completion additionally
@@ -250,6 +265,15 @@ fixed-length command characteristic:
 ```sh
 make ble-hil-test
 ```
+
+**Status: solved (2026-12-16).** With the unchanged controller (`75fa468a…`)
+and the corrected five-word A870 request, the boot log reports
+`stage=6 (ready) status=0 radio_status=0 opmode_status=0`,
+`advertising=1 hci_events=14 cmd_cmpl=14 hci_err=0`, and the device advertises
+as `KIN Media`. See
+[radio status](BLE_DIAG_REPORTS/2026-12-15-radio-status-2.md). The
+storage/catalog (`LFS_ERR_IO`), AIC3204/I2S, display/GPU and creative runtime
+faults in the same log are unrelated and remain open.
 
 The host test runs pinned Bleak 3.0.2 through `uv`, selecting the native backend
 for the host OS without changing the project's cross-platform developer lock.

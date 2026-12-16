@@ -13,6 +13,12 @@ This tool:
   3. reports HEALTHY / WEDGED / NOT_ADVERTISING,
   4. with --recover, SYSRESETREQs and re-verifies when wedged.
 
+The boot-init decoders (`parse_mini_health`, `interpret_diag_state`) are pure:
+they need no probe and can classify a saved `m55_state()` dict offline. The
+solved bring-up state is stage=6 ready (radio=0, opmode=0, advertising=1,
+ipc_sync_responses>=1); stage=3 was the historical A870 bind-timeout failure,
+not the expected result.
+
 Usage:
     tools/ble_radio_health.py                  # check only
     tools/ble_radio_health.py --recover        # check + SYSRESETREQ if wedged
@@ -54,6 +60,31 @@ MINI_HEALTH_BASE_WORDS = 8
 MINI_HEALTH_FULL_WORDS = 13
 MINI_HEALTH_BASE_BYTES = MINI_HEALTH_BASE_WORDS * 4
 MINI_HEALTH_FULL_BYTES = MINI_HEALTH_FULL_WORDS * 4
+
+# Boot-init diagnostics exported by ble_mini_host.c. A missing symbol (older
+# image or --gc-sections) reads as -1, never as a plausible zero.
+DIAG_GLOBALS = (
+    ("diag_stage", "g_ble_mini_diag_stage"),
+    ("diag_status", "g_ble_mini_diag_status"),
+    ("diag_radio_status", "g_ble_mini_diag_radio_status"),
+    ("diag_opmode_status", "g_ble_mini_diag_opmode_status"),
+)
+
+
+def read_diag_globals(jlink):
+    """Read the four boot-diagnostic globals with a -1 fallback per field.
+
+    Safe SRAM reads only: no halt, no reset, no radio scan. Used by the
+    human-readable health line; the verdict logic never consults these.
+    """
+    values = {key: -1 for key, _name in DIAG_GLOBALS}
+    for key, name in DIAG_GLOBALS:
+        try:
+            address = symbol_address(ELF, name)
+            values[key] = jlink.memory_read32(address, 1)[0]
+        except Exception:
+            pass
+    return values
 
 
 def parse_mini_health(raw):
@@ -141,18 +172,18 @@ def verdict(host_advertising, on_air, connectable=None, connections=0):
 
 def m55_state(jlink):
     """Safe M55 SRAM read of the miniBLE host's exported g_mini_ble_health
-    struct (present in every miniBLE build). The Cordio-era fallback
-    (s_advertising / hciEvtStats / s_conn_*) was removed with the legacy host
-    (P3, 2026-08-16); an image without the symbol is reported as an all-minus
-    state rather than crashed on.
+    struct (present in every miniBLE build), plus the boot-init diagnostics.
+    The Cordio-era fallback (s_advertising / hciEvtStats / s_conn_*) was
+    removed with the legacy host (P3, 2026-08-16); an image without a symbol
+    is reported as an all-minus state rather than crashed on.
     """
     try:
         raw = bytes(
             jlink.memory_read(symbol_address(ELF, "g_mini_ble_health"), MINI_HEALTH_FULL_BYTES)
         )
-        return parse_mini_health(raw)
+        state = parse_mini_health(raw)
     except Exception:
-        return {
+        state = {
             "advertising": -1,
             "diag_stage": -1,
             "cmd_cmpl": -1,
@@ -172,6 +203,99 @@ def m55_state(jlink):
             "drops": -1,
             "host_kind": "miniBLE",
         }
+    # The boot-stage globals may resolve even when the health struct does not
+    # (or vice versa); merge them independently, each with its own -1 fallback.
+    state.update(read_diag_globals(jlink))
+    return state
+
+
+DIAG_READY_STAGE = 6
+DIAG_STAGE_NAMES = {
+    0: "pre-init",
+    1: "bond-store-init",
+    2: "mb_init",
+    3: "mini_ble_init",
+    4: "tx-power",
+    5: "adv_start",
+    6: "ready",
+}
+
+
+def interpret_diag_state(state):
+    """Decode the boot-init fields of an `m55_state()` dict offline (pure).
+
+    No J-Link, no BLE: -1 means a symbol was absent (unknown, not a reading),
+    and 0xFFFFFFFF in the opmode/rss fields means the driver never reached the
+    request. The A870 evidence is the ipc_notify/sync counters plus a zero
+    rss_opmode_req_status; pass those keys in when the caller has read them.
+    """
+
+    def number(key):
+        try:
+            return int(state.get(key, -1))
+        except (TypeError, ValueError):
+            return -1
+
+    stage = number("diag_stage")
+    status = number("diag_status")
+    radio = number("diag_radio_status")
+    opmode = number("diag_opmode_status")
+    adv = number("advertising")
+    notify = number("ipc_notify_calls")
+    sync = number("ipc_sync_responses")
+    opmode_req = number("rss_opmode_req_status")
+
+    # stage=6 already means "init returned 0"; status=-1 means the field
+    # was not captured, not a board failure.
+    init_ready = stage == DIAG_READY_STAGE and status in (0, -1)
+    radio_ok = radio == 0
+    opmode_ok = opmode == 0
+    advertising_ok = adv == 1
+    a870_configured = None
+    if all(value >= 0 for value in (notify, sync, opmode_req)):
+        a870_configured = notify >= 1 and sync >= 1 and opmode_req == 0
+
+    if init_ready and radio_ok and opmode_ok and advertising_ok and a870_configured is not False:
+        verdict = "READY"
+    elif (
+        stage == 3
+        or (status != -1 and status != 0)
+        or (radio != -1 and radio != 0)
+        or (opmode != -1 and opmode != 0)
+        or (adv != -1 and adv != 1)
+        or a870_configured is False
+    ):
+        verdict = "FAIL"
+    else:
+        verdict = "UNKNOWN"
+
+    return {
+        "stage": stage,
+        "stage_name": DIAG_STAGE_NAMES.get(stage, "unknown"),
+        "status": status,
+        "radio_status": radio,
+        "opmode_status": opmode,
+        "advertising": adv,
+        "ipc_notify_calls": notify,
+        "ipc_sync_responses": sync,
+        "rss_opmode_req_status": opmode_req,
+        "init_ready": init_ready,
+        "radio_ok": radio_ok,
+        "opmode_ok": opmode_ok,
+        "advertising_ok": advertising_ok,
+        "a870_configured": a870_configured,
+        "verdict": verdict,
+    }
+
+
+def format_diag_state_hint(info):
+    """One-line offline summary of `interpret_diag_state()` (pure)."""
+    a870 = {True: "observed", False: "absent", None: "unknown"}[info["a870_configured"]]
+    return (
+        f"[DIAG-STATE] {info['verdict']} stage={info['stage']}({info['stage_name']}) "
+        f"radio={info['radio_status']} opmode={info['opmode_status']} "
+        f"adv={info['advertising']} a870={a870}"
+    )
 
 
 def ble_scan(timeout=8.0):
@@ -259,7 +383,7 @@ def main():
         default=None,
         help="Firmware ELF for symbol resolution (default: devtools.default_elf(), "
         "which prefers build/gcc-release — pass the build you actually flashed, "
-        "e.g. --elf build/gcc-debug/ap510dl_template, so s_advertising etc. "
+        "e.g. --elf build/gcc-debug/branchos, so s_advertising etc. "
         "resolve against the right image layout)",
     )
     parser.add_argument(
@@ -316,6 +440,9 @@ def main():
             timestamp_prefix() + f"{verdict_label} | "
             f"host={state.get('host_kind', '?')} host_adv={state['advertising']} "
             f"diag_stage={state['diag_stage']} "
+            f"diag_status={state['diag_status']} "
+            f"diag_radio={state['diag_radio_status']} "
+            f"diag_opmode={state['diag_opmode_status']} "
             f"cmd_cmpl={state['cmd_cmpl']} le_meta={state['le_meta']} "
             f"conns={state['connections']} "
             f"drop={state['conn_drops']} streak={state['conn_streak']} "

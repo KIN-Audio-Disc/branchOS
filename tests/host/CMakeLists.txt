@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ap510dl_host_tests LANGUAGES C)
+project(branchos_host_tests LANGUAGES C)
 
 # Export compile_commands.json so clangd (VS Code and the pi `lsp` tool)
 # can diagnose test sources with the exact host flags (-Wall -Wextra
@@ -66,6 +66,41 @@ set_source_files_properties(
     "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/FilteringFunctions/arm_fir_init_f32.c"
     PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
 )
+# Gain parity harness (docs/DSP_ENGINE.md §Sequence 1): the SAME deterministic
+# interleaved stereo input goes through the image's CMSIS arm_scale_f32, the
+# noctilio primitive on the scalar backend, a local scalar reference, and
+# the phase-2 facade (the second call path audio_player.c now uses).
+# Vendored sources are compiled verbatim; the scalar backend's #included
+# dsp_kernels.c needs noctilio/src on the path.
+add_executable(test_dsp_parity
+    "${PROJECT_ROOT}/tests/test_dsp_parity.c"
+    "${PROJECT_ROOT}/src/dsp_engine.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/noctilio/src/dsp/gain.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/noctilio/src/platform/scalar/dsp_backend.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c"
+)
+target_include_directories(test_dsp_parity PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/third_party/kin-engines/noctilio/include"
+    "${PROJECT_ROOT}/third_party/kin-engines/noctilio/src"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Include"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/PrivateInclude"
+    # arm_math_types.h includes cmsis_compiler.h on non-Apple compilers.
+    "${PROJECT_ROOT}/vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
+)
+target_compile_definitions(test_dsp_parity PRIVATE
+    ARM_MATH_LOOPUNROLL
+    NOCTILIO_SIMD_scalar=1
+    BRANCHOS_DSP_BACKEND_CMSIS=1
+)
+set_source_files_properties(
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
+)
+# Noctilio's determinism rule (noctilio/CMakeLists.txt:120): no FMA in any
+# of the three paths, so bit equality is the parity contract.
+target_compile_options(test_dsp_parity PRIVATE -ffp-contract=off)
+target_link_libraries(test_dsp_parity PRIVATE m)
 # RTT transport + debug console (docs/DEBUG_TOOLING.md): NO_BLOCK_SKIP /
 # NO_BLOCK_TRIM up-ring semantics, wrap-around WrOff/RdOff,
 # SEGGER_RTT_Read down-channel consumption, and rtt_console_poll command
@@ -217,42 +252,6 @@ target_compile_definitions(test_catalog_mount PRIVATE
     CATALOG_AUDIO_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.audio.pack"
 )
 
-set(CORDIO_WSF_ROOT
-    "${PROJECT_ROOT}/modules/nsx-ambiq-sdk/modules/nsx-cordio/sdk/third_party/cordio/wsf"
-    CACHE PATH "Vendored Cordio WSF root; CI fails if its queue source is missing")
-set(CORDIO_WSF_QUEUE "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c")
-# A filtered worktree has no vendored Cordio sources. A LOCAL filtered view may
-# omit the two WSF rows; CI may not. Gitignored registry modules are provisioned
-# by `nsx sync` before this configure, so a missing wsf_queue.c in CI means the
-# provisioning step was skipped and must fail here by name, not drop two rows.
-if(NOT EXISTS "${CORDIO_WSF_QUEUE}" AND (DEFINED ENV{CI} OR AP510_REQUIRE_CORDIO_WSF))
-    message(FATAL_ERROR
-        "CI host suite requires ${CORDIO_WSF_QUEUE}; provision modules from nsx.lock first")
-endif()
-if(EXISTS "${CORDIO_WSF_QUEUE}")
-add_executable(test_wsf_timer
-    "${PROJECT_ROOT}/ports/cordio/wsf_timer.c"
-    "${PROJECT_ROOT}/tests/test_wsf_timer.c"
-    "${CORDIO_WSF_ROOT}/sources/port/freertos/wsf_queue.c"
-)
-target_include_directories(test_wsf_timer PRIVATE
-    "${PROJECT_ROOT}/tests/host/stubs"
-    "${CORDIO_WSF_ROOT}/include"
-    "${CORDIO_WSF_ROOT}/sources/port/freertos"
-)
-# Status is stated once in docs/BLUETOOTH.md. These two WSF ports survive as
-# host tests only; a superseded path that stops being tested cannot be revived.
-add_executable(test_wsf_os
-    "${PROJECT_ROOT}/ports/cordio/wsf_os.c"
-    "${PROJECT_ROOT}/tests/test_wsf_os.c"
-)
-target_include_directories(test_wsf_os PRIVATE
-    "${PROJECT_ROOT}/tests/host/stubs"
-    "${CORDIO_WSF_ROOT}/include"
-    "${CORDIO_WSF_ROOT}/sources"
-    "${CORDIO_WSF_ROOT}/sources/port/freertos"
-)
-endif()
 add_executable(test_kin_input
     "${PROJECT_ROOT}/src/kin_input.c"
     "${PROJECT_ROOT}/tests/test_kin_input.c"
@@ -280,7 +279,7 @@ target_link_libraries(test_ble_mini_engine_adapter PRIVATE minible_engine)
 target_include_directories(test_ble_mini_engine_adapter PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/ports/miniBLE"
-    "${PROJECT_ROOT}/rust/rtic-pilot/include"
+    "${PROJECT_ROOT}/rust/rtic/include"
     "${PROJECT_ROOT}/tests/host/stubs"
     "${PROJECT_ROOT}/vendor/nsx-ambiq-sdk/modules/nsx-core/includes-api"
     "${PROJECT_ROOT}/third_party/littlefs"
@@ -396,8 +395,8 @@ add_executable(test_miniBLE
     # miniBLE.c now reaches into the app KDP layer: the MTU-change path calls
     # kdp_stream_set_mtu() and the P1 drain-under-test is ble_mini_kdp.c, so
     # the whole stream producer/consumer chain links in (the lock is stubbed
-    # below — the suite is single-threaded and links neither FreeRTOS nor
-    # pthreads). kdp_uplink.c + kin_input.c supply the …1004 uplink write
+    # below — the suite is single-threaded and links neither a legacy scheduler
+    # nor pthreads). kdp_uplink.c + kin_input.c supply the …1004 uplink write
     # path (miniBLE.c's uplink_write handler mirrors the Cordio write_uplink:
     # kdp_uplink_message_length + kdp_uplink_apply into the input pipeline),
     # which the uplink dispatch tests drive over the mock radio.
@@ -563,6 +562,9 @@ target_link_libraries(test_audio_pipeline PRIVATE m)
 add_executable(test_audio_player
     "${PROJECT_ROOT}/src/audio_player.c"
     "${PROJECT_ROOT}/src/asset_store.c"
+    # audio_player.c now reaches gain through the facade, so the same
+    # facade TU (CMSIS backend, as in the image default) must link here.
+    "${PROJECT_ROOT}/src/dsp_engine.c"
     "${PROJECT_ROOT}/tests/test_audio_player.c"
 )
 target_include_directories(test_audio_player PRIVATE
@@ -573,6 +575,7 @@ target_include_directories(test_audio_player PRIVATE
 target_compile_definitions(test_audio_player PRIVATE
     AP510_AUDIO_PLAYER_IMAGE=1
     AP510_AUDIO_PLAYER_HOST_DUAL=1
+    BRANCHOS_DSP_BACKEND_CMSIS=1
 )
 target_link_libraries(test_audio_player PRIVATE m host_littlefs)
 
@@ -842,7 +845,7 @@ target_link_libraries(test_storage_nand_geometry PRIVATE host_littlefs)
 # The asset store (src/asset_store.c): id -> audio/<sha256>.mp3 through the
 # manifest and the littlefs stream primitive. It is compiled here rather than
 # into host_littlefs because the firmware binary does not carry it yet on the
-# host side; the ARM target does (CMakeLists.txt, ap510dl_template).
+# host side; the ARM target does (CMakeLists.txt, branchos).
 add_executable(test_asset_store
     "${PROJECT_ROOT}/src/asset_store.c"
     "${PROJECT_ROOT}/src/catalog_mount.c"
@@ -1009,6 +1012,7 @@ endif()
 kin_host_test(wasm_abi test_wasm_abi core)
 kin_host_test(cmsis_nn_result test_cmsis_nn_result core)
 kin_host_test(cmsis_dsp_smoke test_cmsis_dsp_smoke audio)
+kin_host_test(dsp-gain-parity test_dsp_parity audio)
 kin_host_test(rtt_ring test_rtt_ring core)
 kin_host_test(rtt_unblock test_rtt_unblock core)
 kin_host_test(bond_store_format test_bond_store_format core)
@@ -1056,19 +1060,15 @@ kin_host_test(mixtape_sequencer test_mixtape_sequencer core)
 kin_host_test(cdc_mixtape test_cdc_mixtape core)
 kin_host_test(cdc_protocol test_cdc_protocol core)
 
-# The platform half of the template: the storage stack (the ART STORE port), the
-# audio port, the pica catalog reader, and the preserved Cordio WSF tests. These
-# are this line's tests, registered through the same labelled helper so that
+# The platform half of the template: the storage stack (the ART STORE port),
+# the audio port and the pica catalog reader. These are this line's tests,
+# registered through the same labelled helper so that
 # tests/run_suite.sh's "every registered test carries a category label" rule
 # holds for them too.
 kin_host_test(aic3204_regs test_aic3204_regs audio)
 kin_host_test(audio_eq_wiring test_audio_eq_wiring audio)
 kin_host_test(i2s_ring test_i2s_ring audio)
 kin_host_test(catalog_mount test_catalog_mount core)
-if(EXISTS "${CORDIO_WSF_QUEUE}")
-    kin_host_test(wsf_timer test_wsf_timer ble)
-    kin_host_test(wsf_os test_wsf_os ble)
-endif()
 kin_host_test(storage_lfs test_storage_lfs core)
 kin_host_test(storage_powercut test_storage_powercut core)
 kin_host_test(storage_nand_geometry test_storage_nand_geometry core)
@@ -1084,6 +1084,14 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME power_report
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_ROOT}/tests" -p "test_power_report.py" -v)
 set_tests_properties(power_report PROPERTIES LABELS core WORKING_DIRECTORY "${PROJECT_ROOT}")
+
+# KDP -> Nema mapping conformance (docs/GPU_ENGINE.md): exact active op-name
+# set from the vendored KDP table, every claimed Nema symbol declared in its
+# listed vendored header, and a pinned canonical hash. No GPU calls, no
+# renderer code and no pixel golden — byte-exactness needs an owner capture.
+add_test(NAME nema-mapping
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_ROOT}/tools/check_nema_mapping.py")
+set_tests_properties(nema-mapping PROPERTIES LABELS kdp WORKING_DIRECTORY "${PROJECT_ROOT}")
 
 # ── The AS creative-template device lane ──────────────────────────────────
 # Isolated: WAMR's runtime_lib.cmake appends -std=gnu99 to directory flags.
@@ -1134,8 +1142,8 @@ endif()
 # flags) and the kin_host_test() calls (which got ctest rows). There is now one
 # derived authority: every `test_*` executable declared in THIS directory. Each
 # gets the shared flags, then it must appear exactly once as a ctest command.
-# Explicit exceptions: `power_report` is a Python unittest row with no C target;
-# `kdp_generated_wire` / `host_littlefs` are support libraries, not test rows;
+# Explicit exceptions: `power_report` and `nema-mapping` are Python rows with
+# no C target; `kdp_generated_wire` / `host_littlefs` are support libraries, not test rows;
 # WAMR/leafOS add their own targets in subdirectories, outside this directory.
 get_property(_kin_dir_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 set(_kin_test_targets "")
@@ -1178,10 +1186,10 @@ get_property(_kin_tests DIRECTORY PROPERTY TESTS)
 list(LENGTH _kin_tests _kin_test_count)
 message(STATUS
     "host-test parity: ${_kin_target_count} test executables, ${_kin_test_count} ctest rows "
-    "(power_report is the Python row with no target)")
-# CI provisions the full tree, so the two WSF rows, the creative-guest row and
-# the vendored miniBLE/miniUWB rows are present. A missing gitignored module must
-# fail the configure above, not quietly drop a row from this count.
+    "(power_report and nema-mapping are the Python rows with no target)")
+# CI provisions the full tree, so the creative-guest row and the vendored
+# miniBLE/miniUWB rows are present. A missing gitignored module must fail the
+# configure above, not quietly drop a row from this count.
 if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 64)
     message(FATAL_ERROR
         "CI host suite expected 64 ctest rows, found ${_kin_test_count}; "

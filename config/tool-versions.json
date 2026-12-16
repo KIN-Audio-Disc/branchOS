@@ -17,7 +17,7 @@
   "pre_commit": "4.6.1",
   "uv": "0.11.31",
   "rtic": "2.4.0",
-  "rtic_note": "Resolved from crates.io for the RTIC pilot. Current RTIC 2 release with the thumbv8main-backend (Cortex-M55 BASEPRI ceilings) and no async executor; exact dependency bytes are pinned by the Cargo.lock digest in third_party/PINS.json, not by a second pin file.",
+  "rtic_note": "Resolved from crates.io for the RTIC foundation. Current RTIC 2 release with the thumbv8main-backend (Cortex-M55 BASEPRI ceilings) and no async executor; exact dependency bytes are pinned by the Cargo.lock digest in third_party/PINS.json, not by a second pin file.",
   "jlink": "9.62",
   "apollo_dfp": "1.6.0",
   "apollo_dfp_flm_sha256": "eff7ee07ea1008dbe6ab6d3d37c95b8fc4c9f107d28fca787475be8f023f30bf"

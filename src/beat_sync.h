@@ -9,8 +9,8 @@
  *
  * Pipeline (BEAT_SYNC_ENGINE.md §3.1):
  *   48 kHz stereo s16 in -> downsample to 11025 Hz mono -> energy envelope
- *   -> autocorrelation (CMSIS-DSP arm_correlate_f32) -> peak in 60-200 BPM
- *   lag range -> parabolic refine -> beat grid.
+ *   -> hand-rolled autocorrelation at one lag (src/beat_sync.c, autocorr_at_lag)
+ *   -> peak in 60-200 BPM lag range -> parabolic refine -> beat grid.
  *
  * Buffers are file-static and reused (one analysis at a time), no malloc.
  * Deterministic, host-testable.

@@ -248,7 +248,7 @@ void kdp_stream_set_mtu(uint16_t att_mtu) {
      *
      * Carry frame_seq across the re-init. kdp_transport_init() memsets the
      * whole transport, which would restart the sequence at 0 — but this
-     * function runs on BOTH connection events (ble_peripheral.c calls it on
+     * function runs on BOTH connection events (the miniBLE host calls it on
      * CONNECTED with the 23-byte floor and again on MTU_UPDATED with the
      * negotiated value), so a reset here makes the device's sequence jump
      * BACKWARDS underneath a client that is already mid-stream. The client's

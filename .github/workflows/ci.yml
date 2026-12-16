@@ -141,13 +141,10 @@ jobs:
           # by name, rather than 200 lines later inside CMake.
           test -s modules/nsx-ambiq-sdk/modules/nsx-core/src/apollo510L/gcc/linker_script_sbl.ld
 
-      # cmake/Bluetooth.cmake needs the Apollo510L transport snapshot. tools/sync_ble_deps.py
-      # clones the public AmbiqAI/neuralSPOT tree at its pinned revision and then
-      # applies the checked-in patches/ble chain. A patch that no longer fits is
-      # fatal, as are clone, revision and checkout failures: a warm local checkout
-      # is not needed for a green result.
-      - name: Provision the Apollo510L BLE transport snapshot
-        run: python3 tools/sync_ble_deps.py
+      # The BLE transport and Apollo510L radio driver are first-party source
+      # under ports/miniBLE/transport. No network fetch or patch chain is part
+      # of the build; tools/sync_ble_deps.py is an owner utility for the
+      # vendor-signed controller update scripts only.
 
       # `make ci` configures and runs the host CTest suite once, in
       # build/host-tests, alongside the Python suite. There is no second host
@@ -176,9 +173,9 @@ jobs:
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ap510dl-template
+          name: branchos
           path: |
-            build/gcc-debug/ap510dl_template
-            build/gcc-debug/ap510dl_template.bin
-            build/gcc-debug/ap510dl_template.map
+            build/gcc-debug/branchos
+            build/gcc-debug/branchos.bin
+            build/gcc-debug/branchos.map
             build/coverage/coverage.xml

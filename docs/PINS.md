@@ -15,7 +15,7 @@ file. The prose around them is hand-written and stays.
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.40.1`, commit `1e5a97f58f4d40ac027d235bebd25696bebf2d2f` | 303 | `579893628d6e37f68ed9fce3a4ed279d482fa3ff60ad9c244d89f380d4460eaf` |
-| `third_party/kin-engines/` | `https://github.com/two1zero3/kin-engines.git` | untagged commit `efdffd090a16e591ed1f97a84a5fc9d50c343eac` | 608 | `3966d759c1c47ce681f48114faa389c651f593547273bc315d2a45f0652a6c71` |
+| `third_party/kin-engines/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `efdffd090a16e591ed1f97a84a5fc9d50c343eac` | 608 | `3966d759c1c47ce681f48114faa389c651f593547273bc315d2a45f0652a6c71` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
@@ -23,6 +23,12 @@ file. The prose around them is hand-written and stays.
 Tracked size: 37,779,776 bytes (36.03 MiB) — leafos 4,956,558, kin-engines 12,330,215, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `31f95336b947b6f9457daae47f52d6148e2f4605d790d9fe9da05c648aaba5b4` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
+
+The vendored `kin-engines` tree came from the old monorepo, which had no single
+successor: its source cell now names `kin-graphics` because this pin's authority
+is the KDP/gyrfalcon display core (`site/docs/ADR/0003-family-repos.md`). The
+pinned commit is still the old monorepo commit, not a `kin-graphics` tag; moving
+it is an owner-authorised release cascade, not a document edit.
 
 `kin-engines` has thirteen engine directories (`gyrfalcon`,
 `nautilus`, `noctilio`, `morpho`, `weaver`, `sepia`, `luscinia`,

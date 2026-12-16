@@ -206,6 +206,76 @@ class WedgeVerdictTests(unittest.TestCase):
         state = ble_radio_health.parse_mini_health(raw)
         self.assertEqual(ble_radio_health.verdict(state["advertising"], False), "WEDGED")
 
+    def test_solved_state_advertising_flows_through_verdict(self):
+        # Post-A870 solved boot: 14 HCI events / 14 cmd-completes, adv=1.
+        raw = struct.pack("<8I", 14, 14, 0, 0, 0, 0, 0, 1)
+        state = ble_radio_health.parse_mini_health(raw)
+        self.assertEqual(state["advertising"], 1)
+        self.assertEqual(state["hci_events"], 14)
+        self.assertEqual(state["cmd_cmpl"], 14)
+        self.assertEqual(ble_radio_health.verdict(state["advertising"], True), "HEALTHY")
+
+    def test_read_diag_globals_decodes_solved_snapshot(self):
+        # Safe SRAM reads only (memory_read32), no halt/reset. The four boot
+        # globals decode to the solved stage=6 status=0 radio=0 opmode=0.
+        addresses = {
+            "g_ble_mini_diag_stage": 0x20000000,
+            "g_ble_mini_diag_status": 0x20000004,
+            "g_ble_mini_diag_radio_status": 0x20000008,
+            "g_ble_mini_diag_opmode_status": 0x2000000C,
+        }
+        values = {
+            addresses["g_ble_mini_diag_stage"]: 6,
+            addresses["g_ble_mini_diag_status"]: 0,
+            addresses["g_ble_mini_diag_radio_status"]: 0,
+            addresses["g_ble_mini_diag_opmode_status"]: 0,
+        }
+
+        class FakeJlink:
+            def memory_read32(self, address, count):
+                return [values[address]]
+
+        original = ble_radio_health.symbol_address
+        try:
+            ble_radio_health.symbol_address = lambda _elf, name: addresses[name]
+            diag = ble_radio_health.read_diag_globals(FakeJlink())
+        finally:
+            ble_radio_health.symbol_address = original
+        self.assertEqual(
+            diag,
+            {
+                "diag_stage": 6,
+                "diag_status": 0,
+                "diag_radio_status": 0,
+                "diag_opmode_status": 0,
+            },
+        )
+
+    def test_read_diag_globals_missing_symbol_reads_minus_one(self):
+        class FakeJlink:
+            def memory_read32(self, address, count):
+                raise AssertionError("an absent symbol must not reach the probe")
+
+        original = ble_radio_health.symbol_address
+
+        def missing(*_args):
+            raise RuntimeError("symbol not found")
+
+        try:
+            ble_radio_health.symbol_address = missing
+            diag = ble_radio_health.read_diag_globals(FakeJlink())
+        finally:
+            ble_radio_health.symbol_address = original
+        self.assertEqual(
+            diag,
+            {
+                "diag_stage": -1,
+                "diag_status": -1,
+                "diag_radio_status": -1,
+                "diag_opmode_status": -1,
+            },
+        )
+
     def test_half_open_when_invisible_with_a_connection_still_open(self):
         # The observed wedge: s_connections=1, s_advertising=1, nothing on air,
         # DM_CONN_CLOSE_IND never fired. Distinct from a plain silent radio
@@ -732,16 +802,14 @@ class BleImageGuardTests(unittest.TestCase):
     """Safe-SWD guard: halt-y commands refused on the BLE image."""
 
     def test_ble_build_path_is_detected(self):
-        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/ap510dl_template"))
-        self.assertTrue(arachnid.is_ble_image("/repo/build-ble/ap510dl_template"))
+        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/branchos"))
+        self.assertTrue(arachnid.is_ble_image("/repo/build-ble/branchos"))
         # Per-host build trees (BLE_BUILD_DIR is suffixed with BLE_HOST).
-        self.assertTrue(
-            arachnid.is_ble_image("/repo/build/gcc-release-ble-miniBLE/ap510dl_template")
-        )
-        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/ap510dl_template"))
+        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble-miniBLE/branchos"))
+        self.assertTrue(arachnid.is_ble_image("/repo/build/gcc-release-ble/branchos"))
 
     def test_creative_path_is_not_ble(self):
-        self.assertFalse(arachnid.is_ble_image("/repo/build/gcc-release/ap510dl_template"))
+        self.assertFalse(arachnid.is_ble_image("/repo/build/gcc-release/branchos"))
 
     def test_minible_symbol_flags_an_unknown_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -808,7 +876,7 @@ class BleImageGuardTests(unittest.TestCase):
         ):
             self.assertFalse(
                 arachnid.guard_decision(
-                    cmd, action, "/repo/build/gcc-release/ap510dl_template", False, False
+                    cmd, action, "/repo/build/gcc-release/branchos", False, False
                 )[0]
             )
 
@@ -833,6 +901,148 @@ class HealthVerdictLineTests(unittest.TestCase):
 
     def test_no_output_prints_fail(self):
         self.assertEqual(arachnid.health_verdict_line(""), "ARACHNID-HEALTH: FAIL")
+
+    def test_not_advertising_prints_fail(self):
+        # The no-advertising boot failure must never be mistaken for a healthy
+        # radio by the safe-SWD guard's --health-checked flow.
+        output = "[12:00:01] NOT_ADVERTISING | host=miniBLE host_adv=0 diag_stage=5\n"
+        self.assertEqual(arachnid.health_verdict_line(output), "ARACHNID-HEALTH: FAIL")
+
+
+class ArachnidDiagReportTests(unittest.TestCase):
+    """`arachnid diag`: pure formatting and -1 symbol fallbacks (no hardware)."""
+
+    def test_formats_verbose_block_and_machine_summary(self):
+        # A synthetic historical stage-3 bind-failure snapshot, kept as a
+        # formatter fixture. It is NOT the live solved state (stage=6 below).
+        report = {
+            "elf": "/build/gcc-debug/branchos",
+            "target": "CHIPPN=0x11 SKU=0x1 VENDORID=0x414d4251",
+            "controller": "OK type=3 version=0x01040000",
+            "stage": 3,
+            "status": -1,
+            "radio_status": 1,
+            "opmode_status": -1,
+            "health": {
+                "advertising": 0,
+                "hci_events": 7,
+                "cmd_cmpl": 3,
+                "hci_err": 0,
+                "evt_dropped": 2,
+                "connections": 0,
+                "conn_drops": 1,
+                "conn_streak": 0,
+                "conn_resets": 0,
+                "stale_resets": 0,
+                "hci_wedges": 0,
+            },
+            "ipc": {
+                "ipc_notify_calls": 0,
+                "ipc_notify_failures": 0,
+                "ipc_mbox_irq_calls": 0,
+                "ipc_sync_responses": 0,
+                "rss_opmode_req_status": 4294967295,
+            },
+        }
+        lines = arachnid.format_diag_report(
+            report, ["[DIAG] radio_mini: radio_init ret=0x00000001", "[HIL] FAIL: miniBLE init"]
+        ).splitlines()
+        self.assertIn(
+            "[DIAG] init stage=3 (mini_ble_init) status=-1 radio_status=1 opmode_status=-1",
+            lines,
+        )
+        self.assertIn("[DIAG]   [HIL] FAIL: miniBLE init", lines)
+        self.assertIn(
+            "[DIAG] ipc: ipc_notify_calls=0 ipc_notify_failures=0 ipc_mbox_irq_calls=0 "
+            "ipc_sync_responses=0 rss_opmode_req_status=4294967295",
+            lines,
+        )
+        self.assertEqual(lines[-1], "[ARACHNID-DIAG] stage=3 radio=1 opmode=-1 adv=0")
+        # Exactly one machine-readable summary line, and no halt-y subcommand
+        # is implied by the report formatter itself.
+        self.assertEqual(sum(line.startswith("[ARACHNID-DIAG]") for line in lines), 1)
+
+    def test_solved_ready_state_formats_clean_summary(self):
+        # Read-only `arachnid diag` after the five-word A870 host fix: the
+        # controller bytes were unchanged; status/radio/opmode are all zero
+        # and the device advertises as KIN Media.
+        report = {
+            "elf": "/build/gcc-debug/branchos",
+            "target": "CHIPPN=0x11 SKU=0x1 VENDORID=0x414d4251",
+            "controller": "OK type=3 version=0x01040000",
+            "stage": 6,
+            "status": 0,
+            "radio_status": 0,
+            "opmode_status": 0,
+            "health": {
+                "advertising": 1,
+                "hci_events": 14,
+                "cmd_cmpl": 14,
+                "hci_err": 0,
+                "evt_dropped": 0,
+                "connections": 0,
+                "conn_drops": 0,
+                "conn_streak": 0,
+                "conn_resets": 0,
+                "stale_resets": 0,
+                "hci_wedges": 0,
+            },
+            "ipc": {
+                "ipc_notify_calls": 16,
+                "ipc_notify_failures": 0,
+                "ipc_mbox_irq_calls": 17,
+                "ipc_sync_responses": 1,
+                "rss_opmode_req_status": 0,
+            },
+        }
+        lines = arachnid.format_diag_report(report, ["[HIL] BLE advertising started"]).splitlines()
+        self.assertIn("[DIAG] init stage=6 (ready) status=0 radio_status=0 opmode_status=0", lines)
+        self.assertIn(
+            "[DIAG] ipc: ipc_notify_calls=16 ipc_notify_failures=0 ipc_mbox_irq_calls=17 "
+            "ipc_sync_responses=1 rss_opmode_req_status=0",
+            lines,
+        )
+        self.assertEqual(lines[-1], "[ARACHNID-DIAG] stage=6 radio=0 opmode=0 adv=1")
+        self.assertEqual(sum(line.startswith("[ARACHNID-DIAG]") for line in lines), 1)
+
+    def test_empty_report_falls_back_to_minus_one(self):
+        lines = arachnid.format_diag_report({}).splitlines()
+        self.assertIn(
+            "[DIAG] init stage=-1 (unknown) status=-1 radio_status=-1 opmode_status=-1",
+            lines,
+        )
+        self.assertEqual(lines[-1], "[ARACHNID-DIAG] stage=-1 radio=-1 opmode=-1 adv=-1")
+
+    def test_absent_symbol_reads_as_minus_one(self):
+        class FakeJlink:
+            def __init__(self, readable=False):
+                self.readable = readable
+
+            def memory_read32(self, addr, count):
+                if self.readable:
+                    return [0x12345678]
+                raise RuntimeError("address not mapped")
+
+        original = arachnid.symbol_address
+        try:
+
+            def missing(*_args):
+                raise RuntimeError("symbol not found")
+
+            arachnid.symbol_address = missing
+            self.assertEqual(
+                arachnid.diag_read_u32("/fw", FakeJlink(), "g_ble_mini_diag_stage"), -1
+            )
+            arachnid.symbol_address = lambda _elf, _name: 0x20000000
+            self.assertEqual(
+                arachnid.diag_read_u32("/fw", FakeJlink(), "g_ble_mini_diag_stage"), -1
+            )
+            self.assertEqual(
+                arachnid.diag_read_u32("/fw", FakeJlink(readable=True), "g_ble_mini_diag_stage"),
+                0x12345678,
+            )
+        finally:
+            arachnid.symbol_address = original
 
 
 class GdbserverLockTests(unittest.TestCase):
@@ -1073,10 +1283,11 @@ class BleIdsGeneratorTests(unittest.TestCase):
 
     def test_name_set_equality_across_header_and_python(self):
         header = (ROOT / "src" / "ble_ids.h").read_text(encoding="utf-8")
-        self.assertEqual(set(ble_ids.DEVICE_NAMES), {ble_ids.DEVICE_NAME, ble_ids.DEVICE_NAME_ALT})
+        self.assertEqual(set(ble_ids.DEVICE_NAMES), {ble_ids.DEVICE_NAME})
         for name in ble_ids.DEVICE_NAMES:
             self.assertIn(f'"{name}"', header, msg=name)
-        # No stray name literal in the header's device-name defines.
+        # No stray name literal or legacy alternate in the header's defines.
+        self.assertNotIn("AP510_BLE_DEVICE_NAME_ALT", header)
         defines = re.findall(r'#define AP510_BLE_DEVICE_NAME(?:_ALT)? "([^"]+)"', header)
         self.assertEqual(set(defines), set(ble_ids.DEVICE_NAMES))
 
@@ -1159,9 +1370,9 @@ class BleHostFixedTests(unittest.TestCase):
 class MiniBLEConnectionParameterTests(unittest.TestCase):
     """F-15 (post-Cordio): miniBLE connection parameters match the spec.
 
-    The parity partner (src/ble_peripheral.c s_connection_config) was removed
-    with the Cordio host (P3, 2026-08-16); conn_mini.h is the only definition
-    now, so this pins it against the documented targets (BLE_MIGRATION §2.7:
+    The former parity partner (s_connection_config) was removed with the
+    legacy host (P3, 2026-08-16); conn_mini.h is the only definition now, so
+    this pins it against the documented targets (BLE_MIGRATION §2.7:
     15-30 ms preferred interval = 12-24 x 1.25 ms, slave latency 0,
     supervision timeout 600).
     """
@@ -1310,17 +1521,17 @@ class CdcProtocolTests(unittest.TestCase):
             self.assertNotIn(gone, text, msg=gone)
         self.assertIn("handle_play", text)
         # No hand-mirrored literal may return to the dispatch wall / INFO reply.
-        self.assertNotIn('"KIN|AP510DL|1.0.0|"', text)
+        self.assertNotIn('"KIN|branchOS|1.0.0|"', text)
         self.assertNotIn('strcmp(line, "PING")', text)
         self.assertNotIn('strncmp(line, "MIXTAPE-ENTRY-ADD ', text)
 
     def test_parse_info_reply_accepts_the_frozen_header(self):
         self.assertEqual(
-            cdc_protocol.parse_info_reply("KIN|AP510DL|1.0.0|2.0"),
+            cdc_protocol.parse_info_reply("KIN|branchOS|1.0.0|2.1"),
             cdc_protocol.CDC_PROTOCOL_VERSION,
         )
         self.assertEqual(
-            cdc_protocol.parse_info_reply(b"KIN|AP510DL|1.0.0|2.0\n"),
+            cdc_protocol.parse_info_reply(b"KIN|branchOS|1.0.0|2.1\n"),
             cdc_protocol.CDC_PROTOCOL_VERSION,
         )
 
@@ -1328,11 +1539,11 @@ class CdcProtocolTests(unittest.TestCase):
         # The F-08 drift tooth: any header/version mismatch raises instead of
         # being guessed past.
         for reply in (
-            "KIN|AP510DL|1.0.0|9.9",  # version drift
-            "KIN|OTHER|1.0.0|2.0",  # model drift
-            "NOPE|AP510DL|1.0.0|2.0",  # prefix drift
+            "KIN|branchOS|1.0.0|9.9",  # version drift
+            "KIN|OTHER|1.0.0|2.1",  # model drift
+            "NOPE|branchOS|1.0.0|2.1",  # prefix drift
             "",  # empty reply
-            b"KIN|AP510DL|1.0.0",  # truncated
+            b"KIN|branchOS|1.0.0",  # truncated
         ):
             with self.assertRaises(cdc_protocol.CdcProtocolError, msg=reply):
                 cdc_protocol.parse_info_reply(reply)

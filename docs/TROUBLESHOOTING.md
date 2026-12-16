@@ -115,9 +115,38 @@ make static-analysis
 miniBLE is shipped unconditionally in the one scheduled image: there is no
 `AP510_ENABLE_BLE` toggle and no separate BLE ELF to select. If its symbols are
 absent, run `make symbols` (manifest `config/image-symbols.json`) and rebuild
-the single `ap510dl_template` target. A missing or incompatible CM4 controller
+the single `branchos` target. A missing or incompatible CM4 controller
 (check `make ble-controller-check`) fails boot with a `[HIL] FAIL` report before
-the RTIC tasks start; see `docs/RTIC_PILOT_ADR.md` for the final one-image state.
+the RTIC tasks start; see `docs/RTIC_ADR.md` for the final one-image state.
+
+## `arachnid diag` reports `stage=3` (mini_ble_init)
+
+**Status (2026-12-16): RESOLVED — this is a historical failure, not the
+expected result.** The stage-3 fingerprint was `status=-1`,
+`radio_status=1`, `opmode_status=0xFFFFFFFF`, `advertising=0` and
+`ipc_notify_calls=0`: the host skipped (four-word / `NO_SHM_CONFIG_HANDSHAKE`)
+the `0xA870` SHM-config request, so the A871 response never arrived and radio
+init timed out before the RSS opmode request.
+
+The fix was host-side: send the full five-word request
+`{0xA870, 3, shm_addr, shm_size, RPMSG_BUFFER_SIZE}` before
+`ipc_service_open_instance()`. The controller was **not** replaced — its
+SHA-256 is still `75fa468a…`. Today's expected read-only `diag` output is
+`stage=6 (ready) status=0 radio_status=0 opmode_status=0 advertising=1` with
+`ipc_notify_calls=16`, `ipc_mbox_irq_calls=17`, `ipc_sync_responses=1` and
+`rss_opmode_req_status=0`; the full decoding is in
+[BLE_DEBUGGING_PLAYBOOK.md](BLE_DEBUGGING_PLAYBOOK.md) §8.4.
+
+A saved log can be classified offline (no probe) with:
+
+```sh
+.venv/bin/python tools/arachnid.py diag-decode --file /tmp/diag.log
+```
+
+This only decodes evidence already captured. Re-running `arachnid diag` on a
+connected board (and the owner-gated flash/HIL gates) is the only way to
+confirm what is actually flashed; do not treat `stage=3` as current without
+that read.
 
 ## `radio_boot_status=2` with a type-3 v1.4 controller
 
@@ -139,7 +168,9 @@ make ble-controller-check
 ```
 
 The installed type-3 v1.4 controller uses the `0x00594000..0x005fffff` layout
-and retains the public system-request packet format.
+and retains the public system-request packet format. With the corrected
+five-word A870 host request this no longer recurs on the shipped build;
+`arachnid diag` should reach `stage=6` (see the section above).
 
 ## Clean rebuild
 

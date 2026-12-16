@@ -161,7 +161,7 @@
   `sketches/%/sketch.wasm` rule, so the browser loop needs no J-Link and no ELF.
 - KDP stream cross-task lock (`src/kdp_lock.c`): serialises the shared
   transport/arena state between the display producer task and the BLE notify
-  consumer task. Firmware uses a FreeRTOS critical section; host tests use a
+  consumer task. Firmware used a pre-pilot scheduler critical section; host tests use a
   pthread mutex (`KDP_LOCK_PTHREAD`). Fixes torn KDP chunks when rendering and
   BLE dispatch run on separate tasks.
 - Threaded KDP race test (`test_kdp_race`): producer/consumer threads hammer
@@ -270,7 +270,7 @@
   the correct ATT write mode per opcode, degrades to downlink-only without a
   device. Fixture-fed live path renders byte-identical to `kin_replay`.
 - `app_runtime.c`: rendering moved off the BLE task onto a dedicated
-  `display_task` (prio 5) driven by a FreeRTOS frame timer; `ble_task` (prio 4)
+  `display_task` (prio 5) driven by a pre-pilot scheduler frame timer; `ble_task` (prio 4)
   now only dispatches Cordio and drains KDP. Audio draining runs on the
   `audio_task` (prio 6), which now calls `audio_player_task()`. USB task
   demoted to prio 2.
@@ -322,10 +322,10 @@
   under the viewer instead of missing the boot-time output.
 - **BLE bring-up fixed on hardware**: `ns_malloc`/`ns_free` in
   `ports/cordio/nsx_ble_compat.h` now map to `pvPortMalloc`/`vPortFree`
-  (FreeRTOS heap) instead of newlib `malloc`/`free`. On this bare-metal
+  (legacy scheduler heap) instead of newlib `malloc`/`free`. On this bare-metal
   target `_sbrk` is unconfigured, so `malloc` returned NULL and every
   `ns_ble_create_characteristic()` failed (BLE init stopped at the first
-  characteristic with status 1). With the FreeRTOS-heap mapping, BLE init
+  characteristic with status 1). With the legacy-scheduler heap mapping, BLE init
   succeeds and the device advertises (`s_advertising=1`, all 10 HIL
   heartbeats sent) — verified on the EVB via the probe.
   > **Historical — closed 2026-12-07 (`1d5639f`).**

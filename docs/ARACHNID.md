@@ -22,7 +22,7 @@ hit on real hardware:
    hardcoded `s_advertising` address silently returns wrong data. ARACHNID
    resolves symbols from the linker map file — a build artifact, zero deps.
 2. **Halted-context calls fault.** Calling `radio_write` from a GDB `call`
-   while halted invokes a FreeRTOS blocking call from a dead context
+   while halted invokes a legacy-scheduler blocking call from a dead context
    (observed UsageFault on the board). The CM4 probe runs inside the
    firmware's BLE task, never from a debugger halt.
 3. **The "invisible advertising" wedge.** GDB halt + mailbox READ_MEM cycles
@@ -59,7 +59,7 @@ the flash tool. One optional package is loaded lazily and never on import:
 |---|---|---|
 | `bleak` | host-side BLE scan (`health` subcommand) | `ble_radio_health.ble_scan()` |
 
-Symbol resolution reads `build/gcc-release/ap510dl_template.map` (produced by
+Symbol resolution reads `build/gcc-release/branchos.map` (produced by
 every build) and never shells out; `arm-none-eabi-nm` is only a fallback if
 the map is missing. `pyelftools` is used only by the separate flash tool, not
 by ARACHNID.
@@ -148,12 +148,25 @@ if you prefer `tools/arachnid.py --serial 1160003512 …`.
 | Command | Description |
 |---|---|
 | `health [--recover] [--watch N]` | BLE radio health: host state + real RF scan; `--recover` SYSRESETREQs and re-verifies when wedged |
+| `diag [--timeout N] [--tail N] [--explain]` | non-halting boot-init read: stage/status globals, health, IPC counters, bounded RTT tail; `--explain` appends an offline decoding |
+| `diag-decode [--file FILE]` | decode a saved `diag` log from FILE or stdin; **no probe, ELF or hardware** |
 | `cm4 <addr> [size]` | safe CM4-private read via the on-firmware probe service |
 
 Every `addr` argument accepts a symbol name (resolved from the map file) or a
 hex/decimal number. The `health` and `cm4` subcommands delegate to
 [`ble_radio_health.py`](../tools/ble_radio_health.py) and
 [`cm4_readmem.py`](../tools/cm4_readmem.py) respectively.
+
+`diag` is read-only: it never halts, resets, sets break/watchpoints or scans.
+The expected bring-up result is `stage=6 (ready)` with `radio_status=0`,
+`opmode_status=0` and `advertising=1`, plus `ipc_sync_responses>=1` (the
+five-word `0xA870` SHM-config handshake). `stage=3` was the historical
+A870/bind-timeout failure, not the current baseline — see
+[BLE_DEBUGGING_PLAYBOOK.md](BLE_DEBUGGING_PLAYBOOK.md) §8.4. Decoding is pure
+and separable from probe I/O: `arachnid.parse_diag_log()`,
+`interpret_diag()`, `format_diag_interpretation()` and
+`ble_radio_health.interpret_diag_state()` classify saved outputs offline;
+`diag-decode` exposes the same logic on the CLI.
 
 ---
 
@@ -164,13 +177,13 @@ controller RAM `0x3cxxxx`). The controller's system-request ring
 (`README` in [BLE_BRINGUP_INVESTIGATION.md](BLE_BRINGUP_INVESTIGATION.md)
 section 3) can — and the risky part must run on the CM4's own terms.
 
-`g_ap510_cm4_probe` (a `{seq, op, addr, size}` struct in `ble_peripheral.c`)
+`g_ap510_cm4_probe` (a `{seq, op, addr, size}` struct in `src/ble_mini_host.c`)
 is a RAM mailbox. `ap510_ble_poll()` drains it **from the BLE task's running
 context** and issues the READ_MEM/READ_REG system request exactly like HCI
 traffic. Results print to RTT as `[CM4RD]` + the driver's data dump; the tool
 parses them and auto-recovers with SYSRESETREQ.
 
-Because the read happens in a live FreeRTOS task — not a debugger halt — the
+Because the read happens in a live pre-pilot scheduler task — not a debugger halt — the
 probe cannot fault the core and cannot wedge the radio.
 
 ## Safety rules
@@ -198,4 +211,6 @@ synthetic data. Live J-Link operations are intentionally not part of CI.
   wedge this framework prevents
 - [BLE_BRINGUP_INVESTIGATION.md](BLE_BRINGUP_INVESTIGATION.md) — the full
   controller bring-up history and the CM4 system-request protocol
+- [BLE_DEBUGGING_PLAYBOOK.md](BLE_DEBUGGING_PLAYBOOK.md) §8 — stage table,
+  the historical stage-3 failure and the solved stage-6 state
 - `tools/arachnid.py` docstring — the complete CLI surface

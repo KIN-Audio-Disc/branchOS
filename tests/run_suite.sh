@@ -416,7 +416,7 @@ if [[ $ALL_CATEGORIES -eq 0 ]]; then
 
     if [[ $FW_EXIT -eq 0 ]]; then
         # Extract size
-        local_size=$(arm-none-eabi-size "$PROJECT_ROOT/build/gcc-debug/ap510dl_template" 2>/dev/null | tail -1 | awk '{printf "%sKiB", int(($2+$3)/1024)}')
+        local_size=$(arm-none-eabi-size "$PROJECT_ROOT/build/gcc-debug/branchos" 2>/dev/null | tail -1 | awk '{printf "%sKiB", int(($2+$3)/1024)}')
         printf "  ${G}PASS${RESET}  firmware build           ${DIM}%4d ms${RESET}  ${DIM}%s${RESET}\n" "$FW_MS" "$local_size"
         PASS=$((PASS + 1))
         RESULTS_JSON+=("{\"name\":\"firmware_build\",\"category\":\"firmware\",\"status\":\"pass\",\"ms\":$FW_MS}")

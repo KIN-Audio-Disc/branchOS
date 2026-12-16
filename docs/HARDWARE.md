@@ -31,7 +31,7 @@ registers, and accepts only the expected vendor, family, Lite device type, and
 | AP Memory `APS51216N` | PSRAM on MSPI0, x16 | 512 Mbit | Volatile scratch |
 | MRAM (internal) | — | app partition `0x410000`–`0x520000`, BLE regions `0x520000`–`0x600000` | Firmware, bond store, BLE controller |
 
-Part numbers are from `AP510DL/Design` (Altium) — `SDIO_IF.SchDoc` and
+Part numbers are from `branchOS/Design` (Altium) — `SDIO_IF.SchDoc` and
 `MSPI0 - x16 - PSRAM.SchDoc`. Note the eMMC is **8 GB, not 8 Gbit**: the `08G`
 in the part number is gigabytes, and the card reports 15307776 blocks of 512.
 
@@ -112,7 +112,7 @@ clock derivation, the ring/event contract, and the list of things that are
 still unproven without hardware.
 
 Two hardware facts are deliberately *not* stated here because this repository
-does not establish them: which AP510DL pads carry the codec's I2C bus, MCLK,
+does not establish them: which board pads carry the codec's I2C bus, MCLK,
 BCLK, WCLK and SDATA, and what the analog output is wired to. The driver
 reaches the hardware only through `aic3204_i2c_hal_t` and `i2s_out_hal_t`, so
 those pin assignments belong in a HAL implementation, not in this document.

@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 # with the native compiler and never touches the ARM toolchain or the NSX
 # module registry. Everything below the guard is the firmware application.
 if(AP510_HOST_TESTS)
-    project(ap510dl_host_tests LANGUAGES C)
+    project(branchos_host_tests LANGUAGES C)
     enable_testing()
     add_subdirectory(tests/host)
     return()
@@ -14,7 +14,7 @@ endif()
 
 # The platform's version authority: tools/verify-versions.mjs reads this project()
 # and derives versions.json; no second template version is typed anywhere.
-project(ap510dl_template VERSION 0.1.0 LANGUAGES C CXX ASM)
+project(branchos VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 set(NSX_BOARD "apollo510dL_evb" CACHE STRING "Target board")
 # Integration stage 1: miniBLE, the bond store, the CDC line protocol and the
@@ -32,6 +32,19 @@ option(AP510_PRESERVE_BLE_FLASH
     "Keep the existing BLE controller/storage region outside the application image" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
+
+# The DSP engine's ONE backend (docs/DSP_ENGINE.md §Sequence 2). A single
+# validated cache string, so neither "none" nor "both" is representable;
+# an unknown value fails here rather than silently falling back.
+set(BRANCHOS_DSP_BACKEND "cmsis" CACHE STRING
+    "DSP engine backend: 'cmsis' (default) or 'noctilio'")
+set_property(CACHE BRANCHOS_DSP_BACKEND PROPERTY STRINGS cmsis noctilio)
+if(NOT BRANCHOS_DSP_BACKEND STREQUAL "cmsis" AND
+   NOT BRANCHOS_DSP_BACKEND STREQUAL "noctilio")
+    message(FATAL_ERROR
+        "BRANCHOS_DSP_BACKEND='${BRANCHOS_DSP_BACKEND}' is not a DSP backend. "
+        "Valid values: cmsis, noctilio.")
+endif()
 
 # WHICH UI THE RUNTIME DRIVES. This is the layer seam's build switch
 # (src/ui_source.h), and it is a cache STRING rather than a pair of booleans so
@@ -243,13 +256,6 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/nsx/modules.cmake)
 # modified, and a generated file is corrected where it is consumed. Drop the
 # list(REMOVE_ITEM) below once the module's board table lists apollo510dL_evb.
 list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
-
-# No image links a scheduler archive: the one image is RTIC-only, and no
-# bare-metal BLE image owns SysTick. Remove the auto-generated registry entry
-# (cmake/nsx/modules.cmake) at the
-# consumption point instead of editing generated vendored metadata. No config
-# interface is needed once no source includes FreeRTOS.h.
-list(REMOVE_ITEM NSX_APP_MODULES nsx-freertos)
 
 # There is no BLE/UI mutual exclusion: the UI source, the creative runtime and
 # miniBLE are all compiled into the same scheduled image. AP510_UI_SOURCE still
@@ -539,10 +545,10 @@ target_compile_options(nsx_board_apollo510dL_evb_flags INTERFACE
     $<$<CONFIG:Debug>:-fno-fast-math>
 )
 
-add_executable(ap510dl_template
+add_executable(branchos
     # catalog_mount lives in the image, not only in the host test: without this the
     # template passes test_catalog_mount while linking NO catalog code at all
-    # (verified: 'nm ap510dl_template | grep catalog_mount' returned 0 symbols).
+    # (verified: 'nm branchos | grep catalog_mount' returned 0 symbols).
     # It is referenced for real now: src/storage_emmc.c calls kin_catalog_mount
     # from the boot path, so --gc-sections keeps it (docs/BOOT.md §4).
     # asset_store is the audio side of the same boot path: storage_boot() in
@@ -587,7 +593,7 @@ add_executable(ap510dl_template
 # The geometry, from the cache options validated above — so the image mounts
 # exactly the numbers <build>/emmc_geometry.json states. A build that starts
 # from a stale cache directory still gets the numbers it was configured with.
-target_compile_definitions(ap510dl_template PRIVATE
+target_compile_definitions(branchos PRIVATE
     KIN_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES}
     KIN_EMMC_PARTITION_FIRST_BLOCK=${AP510_EMMC_PARTITION_FIRST_BLOCK}
     # The image mounts littlefs, not FAT: src/audio_player.c streams dr_mp3
@@ -598,11 +604,10 @@ target_compile_definitions(ap510dl_template PRIVATE
 
 # ONE source list: the transports are features of this image, not an alternate
 # application. miniBLE, the MRAM bond journal, KDP uplink and the scheduled
-# UI/audio services compile into the same executable. There is exactly ONE
-# kdp_lock_* implementation: src/kdp_lock.c below. The historical bare-metal
-# copy in ports/miniBLE/kdp_lock_baremetal.c is deliberately NOT compiled —
-# linking both defined kdp_lock_acquire/release/init twice.
-target_sources(ap510dl_template PRIVATE
+# UI/audio services compile into the same executable. There is exactly one KDP
+# lock owner: src/kdp_lock.c below owns init/acquire/release; no second
+# implementation remains in the tree to collide with it at link time.
+target_sources(branchos PRIVATE
     src/ble_mini_host.c
     src/ble_mini_kdp.c
     # Integration 2: the single Apollo510L vtable owner for I2S/DMA and
@@ -660,17 +665,38 @@ target_sources(ap510dl_template PRIVATE
     # Its bounded dr_mp3 decode/dispatch is called by the native RTIC task
     # through src/system_tasks.c; CDC calls the same owner and defines none
     # of these symbols. In the image its source is the boot-bound asset store
-    # (integration 4); the gain primitive is the pinned in-repo CMSIS-DSP
-    # source (no vendor/module byte edit, no new dependency).
+    # (integration 4); the gain primitive goes through the engine facade below,
+    # whose backend is chosen at build time (no vendor/module byte edit).
     src/audio_player.c
-    modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c
 )
+
+# Phase 2: exactly one gain backend behind the facade. Both branches compile
+# the facade itself; only the chosen backend's kernel source enters the image.
+# These sources and include paths are added after the branchos target exists;
+# no image ABI symbol list and no vendored source is changed here.
+target_sources(branchos PRIVATE src/dsp_engine.c)
+if(BRANCHOS_DSP_BACKEND STREQUAL "cmsis")
+    target_sources(branchos PRIVATE
+        modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c
+    )
+    target_compile_definitions(branchos PRIVATE BRANCHOS_DSP_BACKEND_CMSIS=1)
+else()
+    target_sources(branchos PRIVATE
+        third_party/kin-engines/noctilio/src/dsp/gain.c
+        third_party/kin-engines/noctilio/src/platform/scalar/dsp_backend.c
+    )
+    target_include_directories(branchos PRIVATE
+        third_party/kin-engines/noctilio/include
+        third_party/kin-engines/noctilio/src
+    )
+    target_compile_definitions(branchos PRIVATE BRANCHOS_DSP_BACKEND_NOCTILIO=1)
+endif()
 
 # The UI layer, behind src/ui_source.h: exactly one implementation is
 # compiled. `legacy` must not link leafos_core and `leafos` must not compile
 # the sketch source, so the choice is made here rather than with an #ifdef.
 if(AP510_UI_SOURCE STREQUAL "as")
-    target_sources(ap510dl_template PRIVATE
+    target_sources(branchos PRIVATE
         src/ui_source_as.c
         # The v4 creative GUEST (leafos 2b46d7d) and its generated door
         # tables: it draws through DOORS into an adopted core. The UI source
@@ -685,14 +711,14 @@ if(AP510_UI_SOURCE STREQUAL "as")
     )
     # The arena, the guest and the WAMR pool sit in Shared SRAM instead of
     # DTCM; the host build leaves the macro undefined and uses .bss.
-    target_compile_definitions(ap510dl_template PRIVATE AP510_AS_UI_FIRMWARE=1)
+    target_compile_definitions(branchos PRIVATE AP510_AS_UI_FIRMWARE=1)
 elseif(AP510_UI_SOURCE STREQUAL "leafos")
-    target_sources(ap510dl_template PRIVATE
+    target_sources(branchos PRIVATE
         src/ui_source_leafos.c
         src/kin_input.c
     )
 else()
-    target_sources(ap510dl_template PRIVATE src/ui_source_legacy.c)
+    target_sources(branchos PRIVATE src/ui_source_legacy.c)
 endif()
 
 # Ambiq's prebuilt HAL archive contains a weak _sbrk stub that returns ENOSYS
@@ -705,12 +731,12 @@ endif()
 # authority for libmetal allocation and src/nema_custom_malloc.h. No scheduler
 # heap is linked.
 if(NOT CMAKE_C_COMPILER_ID MATCHES "ARMClang|ArmClang")
-    target_sources(ap510dl_template PRIVATE
+    target_sources(branchos PRIVATE
         modules/nsx-ambiq-sdk/modules/nsx-core/src/sbrk.c
     )
 endif()
 
-# ── RTIC pilot (steps 1-7 + integration 1) ────────────────────────────────
+# ── RTIC hardware-task foundation (steps 1-7 + integration 1) ────────────────────────────────
 # The Rust half is a static archive with no allocator and is linked into the
 # ONE image. Every cadence belongs to an RTIC hardware task: SysTick, STimer
 # compare0 and the two ISR pends (IRQ 92 native, IRQ 95 USB). Integration 1
@@ -719,8 +745,8 @@ find_program(RTIC_CARGO cargo REQUIRED)
     find_program(RTIC_OBJCOPY arm-none-eabi-objcopy REQUIRED)
     set(RTIC_TARGET_DIR "${CMAKE_BINARY_DIR}/rtic-target")
     set(RTIC_ARCHIVE
-        "${RTIC_TARGET_DIR}/thumbv8m.main-none-eabihf/release/libap510_rtic_pilot.a")
-    set(RTIC_RENAMED_ARCHIVE "${RTIC_TARGET_DIR}/libap510_rtic_pilot_cmain.a")
+        "${RTIC_TARGET_DIR}/thumbv8m.main-none-eabihf/release/libap510_rtic.a")
+    set(RTIC_RENAMED_ARCHIVE "${RTIC_TARGET_DIR}/libap510_rtic_cmain.a")
 
     # RTIC 2 always emits a `#[no_mangle] main`. Step 3 keeps C `main()` as
     # the boot entry, so rename the inert RTIC entry in the archive rather
@@ -731,28 +757,28 @@ find_program(RTIC_CARGO cargo REQUIRED)
         OUTPUT "${RTIC_RENAMED_ARCHIVE}"
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RTIC_TARGET_DIR}"
             "${RTIC_CARGO}" build --locked --release
-            --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.toml"
+            --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/Cargo.toml"
             --target thumbv8m.main-none-eabihf
         COMMAND "${RTIC_OBJCOPY}" --redefine-sym main=__rtic_generated_main
             "${RTIC_ARCHIVE}" "${RTIC_RENAMED_ARCHIVE}"
         DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.toml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/Cargo.lock"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/Cargo.lock"
             "${CMAKE_CURRENT_SOURCE_DIR}/.cargo/config.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/rust-toolchain.toml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/lib.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/ffi.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/tasks.rs"
-            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic-pilot/src/panic.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/lib.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/ffi.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/tasks.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/panic.rs"
         COMMENT "Building the RTIC 2 hardware-task bridge (C main retained)"
         VERBATIM
     )
-    add_custom_target(ap510_rtic_pilot_archive DEPENDS "${RTIC_RENAMED_ARCHIVE}")
-    add_library(ap510_rtic_pilot STATIC IMPORTED GLOBAL)
-    set_target_properties(ap510_rtic_pilot PROPERTIES
+    add_custom_target(ap510_rtic_archive DEPENDS "${RTIC_RENAMED_ARCHIVE}")
+    add_library(ap510_rtic STATIC IMPORTED GLOBAL)
+    set_target_properties(ap510_rtic PROPERTIES
         IMPORTED_LOCATION "${RTIC_RENAMED_ARCHIVE}")
-    add_dependencies(ap510_rtic_pilot ap510_rtic_pilot_archive)
-    target_link_libraries(ap510dl_template PRIVATE ap510_rtic_pilot)
+    add_dependencies(ap510_rtic ap510_rtic_archive)
+    target_link_libraries(branchos PRIVATE ap510_rtic)
     # Force the strong Rust handlers and the declared step-5b ABI into the
     # image so --gc-sections cannot silently lose a vector target or a call-in.
     # The vendor startup's weak aliases
@@ -762,7 +788,7 @@ find_program(RTIC_CARGO cargo REQUIRED)
     # RTIC's `SysTick`. The redirects remain necessary without a scheduler:
     # the startup still declares a weak SysTick_Handler alias and the TinyUSB
     # DCD still defines am_usb_isr (both wrappers are owned C, no RTOS port).
-    target_link_options(ap510dl_template PRIVATE
+    target_link_options(branchos PRIVATE
         # The manifest name for the vendored Ambiq I2S HAL is the owned anchor
         # in src/audio_board_bindings.c; force it past --gc-sections along
         # with the rest of the live audio path.
@@ -793,9 +819,9 @@ find_program(RTIC_CARGO cargo REQUIRED)
         "-Wl,-u,kdp_lock_init"
     )
 
-target_include_directories(ap510dl_template PRIVATE
+target_include_directories(branchos PRIVATE
     src
-    rust/rtic-pilot/include
+    rust/rtic/include
     third_party/dr_libs
     modules/ns-cmsis-dsp/Include
     modules/ns-cmsis-dsp/PrivateInclude
@@ -804,7 +830,7 @@ target_include_directories(ap510dl_template PRIVATE
     third_party/kin-engines/gyrfalcon/ops/generated
 )
 
-target_link_libraries(ap510dl_template PRIVATE
+target_link_libraries(branchos PRIVATE
     ap510_littlefs
     ap510_emmc
     nsx::board_apollo510dL_evb
@@ -816,53 +842,48 @@ target_link_libraries(ap510dl_template PRIVATE
 
 # One image: storage, radio, GPU, WAMR, USB and the RTIC bridge are all linked
 # here. Storage comes up before the radio and the runtime (docs/BOOT.md §2).
-target_compile_definitions(ap510dl_template PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
+target_compile_definitions(branchos PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
 # Integration 2: select the native HAL half of src/audio_board_bindings.c.
 # Host suites compile the same TU without this define and inject fakes.
-target_compile_definitions(ap510dl_template PRIVATE AP510_AUDIO_BOARD_NATIVE=1)
+target_compile_definitions(branchos PRIVATE AP510_AUDIO_BOARD_NATIVE=1)
 
-target_link_libraries(ap510dl_template PRIVATE miniBLE minible_engine ap510_ble_transport)
-# The miniBLE host's recovery watchdog asks for a millisecond clock. This is a
-# macro for the CMSIS/DWT counter in ports/miniBLE/libmetal_baremetal.c, NOT a
-# task-scheduler call: no scheduler exists in this image. Panic capture has no
-# owner task to drain it, so panic_dump.h's compile-out stubs are explicit.
-target_compile_definitions(ap510dl_template PRIVATE
-    xTaskGetTickCount=ap510_baremetal_tick_ms
-    AP510_ENABLE_PANIC_DUMP=0
-)
+target_link_libraries(branchos PRIVATE miniBLE minible_engine ap510_ble_transport)
+# Panic capture has no owner task to drain it in the one scheduled image, so
+# panic_dump.h's compile-out stubs are explicit.
+target_compile_definitions(branchos PRIVATE AP510_ENABLE_PANIC_DUMP=0)
 
 if(AP510_ENABLE_NEMAGFX)
-    target_link_libraries(ap510dl_template PRIVATE ap510_nemagfx)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_NEMAGFX=1)
+    target_link_libraries(branchos PRIVATE ap510_nemagfx)
+    target_compile_definitions(branchos PRIVATE AP510_ENABLE_NEMAGFX=1)
 endif()
 
 if(AP510_ENABLE_WASM)
-    target_link_libraries(ap510dl_template PRIVATE ap510_wamr)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_WASM=1)
+    target_link_libraries(branchos PRIVATE ap510_wamr)
+    target_compile_definitions(branchos PRIVATE AP510_ENABLE_WASM=1)
 endif()
 
 if(AP510_ENABLE_USB_AUDIO)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_AUDIO=1)
+    target_compile_definitions(branchos PRIVATE AP510_ENABLE_USB_AUDIO=1)
 endif()
 
 # The TinyUSB stack and the ISR wrapper are in the one image: CDC is always
 # enumerated (src/usb/tusb_config.h:55-56), and the RTIC USB hardware task is
 # its only poller. AP510_ENABLE_USB_MSC only decides whether the LUN is offered.
-target_sources(ap510dl_template PRIVATE src/usb_msc.c)
-target_link_libraries(ap510dl_template PRIVATE ap510_tinyusb)
+target_sources(branchos PRIVATE src/usb_msc.c)
+target_link_libraries(branchos PRIVATE ap510_tinyusb)
 if(AP510_ENABLE_USB_MSC)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_USB_MSC=1)
+    target_compile_definitions(branchos PRIVATE AP510_ENABLE_USB_MSC=1)
 endif()
 # GNU ld rewrite: the vector's `am_usb_isr` reaches __wrap_am_usb_isr,
 # which calls __real_am_usb_isr (the objcopy-renamed DCD handler) and then
 # pends IRQ 95. Verified with the pinned ARM GCC toolchain.
-target_link_options(ap510dl_template PRIVATE
+target_link_options(branchos PRIVATE
     "-Wl,--wrap=am_usb_isr"
     "-Wl,--defsym=am_usb_isr=__wrap_am_usb_isr"
     "-Wl,-u,__wrap_am_usb_isr"
 )
 
-target_compile_options(ap510dl_template PRIVATE
+target_compile_options(branchos PRIVATE
     -Wall
     -Wextra
     -Wpedantic
@@ -908,13 +929,29 @@ if(AP510_ENABLE_LEAFOS)
         add_compile_options(${_nsx_board_copts})
     endif()
     add_subdirectory("${LEAFOS_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/leafos-build")
-    target_link_libraries(ap510dl_template PRIVATE leafos_core)
+    target_link_libraries(branchos PRIVATE leafos_core)
     # bbcde32 added a NATIVE leafOS test helper of the same name. The device
     # door is src/creative_guest.c's copy into WAMR guest memory, so rename the
     # vendored native helper at compile time rather than patch its bytes.
     target_compile_definitions(leafos_core PRIVATE
         lk_wasm_state_read_lane=leafos_native_state_read_lane)
-    target_compile_definitions(ap510dl_template PRIVATE AP510_ENABLE_LEAFOS=1)
+    target_compile_definitions(branchos PRIVATE AP510_ENABLE_LEAFOS=1)
 endif()
 
-nsx_finalize_app(ap510dl_template)
+nsx_finalize_app(branchos)
+
+# Generate real Intel HEX bytes from the one `branchos` image; no legacy
+# artifact-name aliases are emitted.
+if(NSX_FROMELF OR CMAKE_OBJCOPY)
+    if(NSX_TOOLCHAIN_FAMILY STREQUAL "armclang" AND NSX_FROMELF)
+        add_custom_command(TARGET branchos POST_BUILD
+            COMMAND ${NSX_FROMELF} --ihex --output
+                $<TARGET_FILE_DIR:branchos>/branchos.hex $<TARGET_FILE:branchos>
+            COMMENT "Generating branchos.hex")
+    else()
+        add_custom_command(TARGET branchos POST_BUILD
+            COMMAND ${CMAKE_OBJCOPY} -Oihex $<TARGET_FILE:branchos>
+                $<TARGET_FILE_DIR:branchos>/branchos.hex
+            COMMENT "Generating branchos.hex")
+    endif()
+endif()

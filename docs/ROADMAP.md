@@ -1,9 +1,35 @@
 # KIN firmware roadmap — Apollo510D Lite
 
-Last updated: 2026-08-14
+Last updated: 2026-12-15
 Platform: Cortex-M55 @ 96 MHz, MVE/Helium, 1.07 MiB app partition (BLE build)
 Display: 240x240 round 1.2" LCD, thumb-ring + pointer-click input
 Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
+
+---
+
+## Current position — KIN firmware line (2026-12-16)
+
+```text
+  DONE    DONE       DONE              DONE         DONE          DONE            NEXT STOP         NEXT          GATED
+    |       |          |                 |            |              |               |              |             |
+  [MVP]--[Canvas/KDP]--[branchOS/RTIC]--[miniBLE]--[owned BLE]--[CM4 bind / HIL]--(( LE Audio ))--[DSP / beat]--[release]
+   USB    KDP v2       one RTIC image    sole host    first-party    A870 solved     ISO + LC3     noctilio     pin cascade
+   MP3    WASM SDK     FreeRTOS retired  Cordio/WSF   transport/      stage=6 ready   wiring        ping-pong    owner-only
+                       rename complete  retired      no patches     radio=0/0       pending       shim landed  (no push)
+                                                                   adv=1 as KIN Media
+
+  LOCAL SPUR: [noctilio ping-pong]--[LeafOS setting]--[AS shim]   (feature-detected; pinned artefact unchanged)
+```
+
+BLE HIL is solved: the controller was *not* replaced. Same SHA `75fa468a…`;
+the five-word A870 host request fixed the bind (no OTA needed), with
+`radio=0`, `opmode=0`, `adv=1`, 14 HCI command-completes and no HCI errors.
+Legend: `[stop]` = proven, `(( next stop ))` = the work to pick up, `[next]`
+= queued, `[gated]` = owner-only. The *controller* is the remaining vendor
+boundary; the host, transport and build above it are now first-party. See
+[BLE ownership plan](BLE_OWNERSHIP_PLAN.md),
+[CM4 named-function map](CM4_NAMED_FUNCTIONS.md) and
+[radio-status report](BLE_DIAG_REPORTS/2026-12-15-radio-status-2.md).
 
 ---
 
@@ -41,22 +67,20 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
 - [x] Play from catalog: seek, stop, next/previous (state machine +
       track list; see **Native music-player UI** below)
 
-**Native music-player UI** ✅ DONE (v1)
-- `track_list.c` — shared in-RAM track list (seqlock + truncation), built
-  from the catalog by the library task, republished on library change
-- `player_state.c` — BROWSE → LOADING → PLAYING → BACK state machine,
-  audio behind a host-testable ops vtable
-- `coverflow_ui.c` — coverflow browse + now-playing rendered natively on
-  the 240×240 round LCD (drawn when a WASM sketch is absent)
-- `cover_art.c` — cover-art placeholder loader (kdp_image_store +
-  display_service stub, host-tested)
+**Native music-player UI** — HISTORICAL (pre-leafOS, not the current image)
+- track_list.c, player_state.c, coverflow_ui.c — deleted 2026-11-17: the
+  seqlock list, the BROWSE → LOADING → PLAYING → BACK machine and the native
+  coverflow were host-tested before leafOS took over navigation
+- `cover_art.c` — placeholder loader retained, but the current UI is the
+  leafOS ring behind the WASM guest
 
 **WASM UI playground** (front-end dev loop) ✅ playground SDK designed + landed; UI concepts next
 - The on-device UI is **WASM-driven**, not a bespoke native navigation model:
   write sketches in AssemblyScript, push `.wasm` over USB CDC with hot-swap,
   and iterate in seconds — no reflashing, no C round-trips
-- Ring-tower navigation is **removed** (2026-08-10). Native UI remains only as
-  the fallback drawn when no WASM sketch is present (`coverflow_ui.c`)
+- Ring-tower navigation is **removed** (2026-08-10). The former native
+  coverflow fallback was deleted too; the on-device UI is the leafOS/WASM
+  guest (see `docs/CREATIVE_PLATFORM.md`)
 - The playground SDK (the sketch API surface: canvas, input, KDP mirror hooks)
   is designed and landed: the host-import API in `platform/wasm/player_api.h`,
   the WAMR wiring, and hot reload all run on hardware (commit `4018881`).
@@ -95,7 +119,8 @@ Connectivity: USB-C (native peripheral), BLE (KDP mirroring)
   instruction stream — sequence-numbered frames, checkpoint/resync, retained
   client state, gradient/triangle/transform/blend ops, bidirectional input
   uplink (encoder state-sync + button events), 2M PHY + max MTU. **Shipped**: wire
-  pinned from `kdp/ops/ops.json` (`KDP_VERSION` is currently 8); encoder,
+  pinned from `third_party/kin-engines/kdp/ops/ops.json` (`KDP_VERSION` is
+  currently 8); encoder,
   transport, stream and uplink compiled into the image and wired
   (`src/kdp_uplink.c`, applied from `ports/miniBLE/miniBLE.c:225`);
   pin-derived vectors + parity gate green; live desktop mirror and device→client
@@ -149,7 +174,8 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
 `docs/BEAT_SYNC_ENGINE.md` (beat-matched crossfades).
 
 **M1 — On-device mixtapes** ✅ storage + engines in (host-tested); sequencer
-  wired into the native service path; the UI surface lands in the WASM UI playground
+  is HISTORICAL (host-tested, not in the one image); the UI surface lands in
+  the WASM UI playground
 - [x] `mixtape_format.c/h` — header (128 B, incl. `entry_offset` index) +
       entry (16 B) on-disk formats, dual-slot commit (Option B from spec)
 - [x] `mixtape_store.c/h` + `mixtape_store_fatfs.c` — FatFs-backed store,
@@ -160,8 +186,9 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
       crossfade modes; per-mixtape mode + durations in header flags/reserved
 - [x] `beat_sync.c/h` — BPM detection (autocorrelation on PCM energy
       envelope), beat grid, beat-matched crossfade alignment (analysis core)
-- [x] `mixtape_sequencer.c/h` — side accumulation, entry advance on EOF/trim
-      boundary, stop-at-end; wired to `audio_player` via ops vtable
+- [x] `mixtape_sequencer.c/h` — HISTORICAL (host-tested, not linked into the
+      one image): side accumulation, entry advance on EOF/trim boundary,
+      stop-at-end behind an ops vtable
 - [x] CDC commands (MIXTAPE-LIST/GET/CREATE/DELETE/RENAME/NOTE,
       MIXTAPE-ENTRY-ADD/REMOVE/MOVE/TRIM, MIXTAPE-PLAY/STOP per §8.1;
       MIXTAPE-SET-COVER pending KDP chunked transport)
@@ -182,24 +209,27 @@ tapes, not playlists. Contract: `docs/HEAVEN.md` (spec),
 
 ## Phase 3 — miniBLE runtime (BLE stack ownership)
 
-**BLE host: miniBLE** ✅ migration complete (P3, 2026-08-16) — Cordio removed
+**BLE host: miniBLE** ✅ migration complete (P3, 2026-08-16) — Cordio/WSF retired
 - Direction (2026-08-10): own the BLE stack. miniBLE is the runtime host;
   Cordio is removed. Rationale: full control of the HCI/radio path, the LE
   Audio host layer, and GATT/SMP behavior — no vendor black box on the path
   that matters.
-- Migration plan in `docs/BLE_MIGRATION.md` (Cordio → miniBLE): HCI transport
-  over OpenAMP/RPMsg (already register-level in `radio_mini.c`),
-  advertising/connection/pairing/GATT parity, then feature work on top.
-- miniBLE is host-tested today (`tests/test_miniBLE.c`) but not linked into
-  the firmware image; the migration closes that gap.
+- Historical migration record: `docs/BLE_MIGRATION.md` (Cordio → miniBLE).
+- miniBLE is now the **sole linked host** in the one image (`tests/test_miniBLE.c`
+  covers its host side). The transport is first-party under
+  `ports/miniBLE/transport/` — no sparse snapshot or patch chain.
+- BLE HIL ✅ SOLVED (2026-12-16): unchanged controller (`75fa468a…`),
+  five-word A870 request, `stage=6 ready`, `radio=0`, `opmode=0`, `adv=1` as
+  `KIN Media` (14 HCI command-completes). See
+  [radio status](BLE_DIAG_REPORTS/2026-12-15-radio-status-2.md).
 
 **LE Audio** — the BTDM v1.4.0 controller exposes full ISO (CIS + BIG,
 confirmed by RE). miniBLE carries the host-tested LE Audio layer — ISO HCI
 opcodes (0x204B/0x204D/0x204F/0x2050/0x2052/0x2053), PACS/ASCS GATT, a
 simplified ASCS §3.6 ASE state machine with Control Point dispatch, CIG
-lifecycle tracking, an ISO SDU ring, and an LC3 codec vtable. After the
-miniBLE runtime migration this becomes the firmware's real host; remaining
-work is the LE Audio wiring: full ASCS v1.0 §3.6 compliance, LC3
+lifecycle tracking, an ISO SDU ring, and an LC3 codec vtable. With miniBLE the
+sole host and BLE HIL solved, **LE Audio is the next roadmap stop**: the
+remaining work is firmware wiring — full ASCS v1.0 §3.6 compliance, LC3
 encode/decode on the M55, HCI ISO routing, and a real source peer for
 end-to-end validation (see
 [BLE_LE_AUDIO_UNICAST.md](BLE_LE_AUDIO_UNICAST.md)).
@@ -210,10 +240,9 @@ end-to-end validation (see
 - Crossfade start/end snapped to downbeats when track BPMs are compatible
   (within ±10 BPM); falls back to plain crossfade otherwise
 
-**Audio DSP pipeline** ⏸️ deferred — front-end velocity first. The canvas +
-WASM dev loop and the miniBLE runtime are the current priorities. When
-resumed: buffer handoff, FreeRTOS DSP task, pluggable chain (parametric EQ,
-volume/mixing, dynamics, reverb).
+**Audio DSP pipeline** ⏸️ deferred until after LE Audio. When resumed: buffer
+handoff, pluggable chain (parametric EQ, volume/mixing, dynamics, reverb) on
+the RTIC hardware tasks — there is no legacy scheduler DSP task.
 
 **USB UAC 1.0** ⏸️ parked with the DSP work — add to the composite as an
 audio device for a DAW once the pipeline exists.
@@ -251,24 +280,25 @@ intentionally not P0/P1 commitments and land behind feature toggles.
 
 ## Tooling & repo health (2026-08-16 — single-source discipline landed)
 
-All audit findings F-01..F-17 (`docs/AUDIT_ARCH-2026-08-16.md`) are closed. The
+All audit findings F-01..F-17 (2026-08-16 audit) are closed. The
 wire-format layer is single-sourced (the pin-derived src/kdp_protocol_table.inc, ble_ids.py, cdc_protocol.py +
 per-target generators, regenerated and parity-pinned), the iOS kit is gone by
 owner decision, the miniBLE host has the uplink path, ctest is the one test manifest, and the
 gate is fast (preflight ~14 s).
 
-Open items: **BLE_MIGRATION.md P2 HIL exit is BLOCKED on inbound-ACL
-delivery** (new links connect at the LL then die before ATT; controller-side
-seam identified — see docs/BLE_HIL_CONNECT_STATUS.md for findings + next
-steps). Cordio removal (P3) is DONE — ~175k vendored lines and the
-host-selection knob are gone.
-Future single-source/dispatch work should cite this section.
+HISTORICAL (2026-08-16): the P2 HIL exit was recorded as BLOCKED on
+inbound-ACL delivery. That blocker is closed — the corrected five-word A870
+host request brings the unchanged controller to `stage=6 ready` and
+`KIN Media` advertising (2026-12-16). Cordio/WSF removal (P3) is DONE; the
+sparse snapshot and patch chain are gone and the transport is first-party.
+Future single-source/dispatch work should cite this section and
+`docs/BLE_OWNERSHIP_PLAN.md`.
 
-**Edge inference (CMSIS-NN).** The ASR spec's C4 constraint mandates verified
-`ns-cmsis-nn` kernels, but only the `cmsis_nn_result` verification helper
-(`src/cmsis_nn_result.[ch]`, host-tested) exists — the kernel module is not
-vendored. Vendoring + parity against the tiny INT8 result path is a planned
-task the moment inference lands (docs/ARCHITECTURE.md system map, system 7).
+**Edge inference (CMSIS-NN).** `ns-cmsis-nn` is vendored under
+`vendor/ns-cmsis-nn/` and linked with the default activation, fully-connected,
+softmax and nnsupport groups; `src/cmsis_nn_result.[ch]` is the host-tested
+verification helper. Next: real models through `make model-aot` and parity
+against the tiny INT8 result path (docs/ARCHITECTURE.md system map).
 
 **Classic BR/EDR exploration.** `ports/miniBLE/` carries host-tested classic
 host components (A2DP/AVRCP/AVDTP/sink, L2CAP-classic, LC3, SBC) that are a
@@ -283,8 +313,8 @@ The ASR *spec* is tracked on main; the implementation and training pipeline
 live on `origin/microzip-svdf-v1.1` and are not part of this branch's build.
 On-device ID3 scanning — deferred, metadata flows through the catalog.
 Ring-tower navigation — **removed** (2026-08-10). The on-device UI is
-WASM-driven through the UI playground SDK; native rendering is only the
-no-sketch fallback (`coverflow_ui.c`).
+WASM-driven through the UI playground SDK; the former native coverflow
+fallback is deleted, not a live path.
 Classic Bluetooth audio (A2DP/HFP) — the controller hardware supports BR/EDR
 (SCO/eSCO, page scan, inquiry, SSP) and miniBLE carries host-tested classic
 host components (L2CAP-classic, SDP client, AVDTP, AVRCP target, SBC, A2DP

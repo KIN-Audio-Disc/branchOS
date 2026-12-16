@@ -49,16 +49,16 @@ are printed to RTT channel 0 prefixed `[RTT-CONSOLE]`:
 
 - `help` — lists the commands
 - `status` — uptime from the weak clock hook `rtt_console_uptime_ms()`
-  (overridden in `src/app_runtime.c` with the FreeRTOS tick); with no clock
+  (overridden in `src/app_runtime.c` with the legacy scheduler tick); with no clock
   source it prints RTT buffer statistics (sizes, WrOff/RdOff) instead
 - `echo <text>` — repeats `<text>`
 - `pk` — prints `pong`
 
-`rtt_console_poll()` is wired into the periodic path of both images: the
-creative frame-time heartbeat in `src/app_runtime.c` and the BLE task poll
-`ap510_ble_poll()` in `src/ble_peripheral.c` (the `hil_heartbeat` timer stops
-after `AP510_HIL_HEARTBEAT_COUNT`, so the console is polled from the
-always-live task loop instead).
+`rtt_console_poll()` is wired into the periodic path of the one image: the
+creative frame-time heartbeat in `src/app_runtime.c` and the miniBLE poll
+`ap510_ble_poll_cm4_probe()` in `src/ble_mini_host.c` (the former `hil_heartbeat`
+timer stopped after `AP510_HIL_HEARTBEAT_COUNT`, so the console is polled from
+the always-live task loop instead).
 
 > **Security note:** RTT down-channel input is NOT wired into a security
 > boundary. The console commands are debug-only diagnostics (`help`, `status`,
@@ -98,7 +98,7 @@ That produced three failure classes this project hit:
    a hardcoded `s_advertising` address silently returns wrong data. ARACHNID
    resolves symbols from the ELF (`devtools.symbol_address`).
 2. **Halted-context calls fault** — calling `radio_write` from a GDB
-   `call` while halted invokes a FreeRTOS blocking call from a dead context
+   `call` while halted invokes a legacy-scheduler blocking call from a dead context
    (observed UsageFault). The CM4 probe runs inside the firmware's BLE task,
    not from a debugger halt.
 3. **The "invisible advertising" wedge** — GDB halt + mailbox READ_MEM cycles
@@ -120,9 +120,9 @@ Full command surface in `tools/arachnid.py`'s docstring.
 
 ## The on-firmware CM4 probe
 
-`g_ap510_cm4_probe` (struct in `ble_peripheral.c`) is a RAM mailbox that the
-host tool fills with `{seq, op, addr, size}`. `ap510_ble_poll()` drains it
-from the BLE task and performs the CM4 system-request read (READ_MEM /
+`g_ap510_cm4_probe` (struct in `src/ble_mini_host.c`) is a RAM mailbox that the
+host tool fills with `{seq, op, addr, size}`. `ap510_ble_poll_cm4_probe()` drains
+it from the BLE task and performs the CM4 system-request read (READ_MEM /
 READ_REG) exactly like HCI traffic — no debugger halt, no wedge. Results
 print to RTT as `[CM4RD]` + the driver's data dump; the tool parses them and
 auto-recovers with SYSRESETREQ.

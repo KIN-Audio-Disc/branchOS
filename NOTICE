@@ -1,0 +1,7 @@
+branchOS original code is licensed under the GNU Affero General Public License
+v3.0 (see LICENSE).
+
+Vendored trees under third_party/ and vendor/ (AmbiqSuite, WAMR, CMSIS and
+others) keep the licenses shipped with them. In particular the SGX sample key
+and localhost .env files under third_party/wamr are upstream test fixtures,
+not operator credentials. AGPL-3.0 does not replace any third-party license.

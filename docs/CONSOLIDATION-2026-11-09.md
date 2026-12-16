@@ -21,7 +21,7 @@ notes below close each affected mention; the live BLE host is described in
   build/host-tests && ctest --test-dir build/host-tests` → **59/59 passed** from
   a clean configure. The firmware image also configures and links:
   `cmake --preset gcc-debug && cmake --build build/gcc-debug` →
-  `ap510dl_template.bin`, 236,468 B text (242,460 before the console swap
+  `branchos.bin`, 236,468 B text (242,460 before the console swap
   below), `tools/check_symbols.py` OK, `tools/check_memory.py` OK (MRAM 11.9%,
   shared SRAM 82.4%), `tools/check_stack_usage.py` OK (largest frame 264 B).
 - `git diff --diff-filter=D --name-only HEAD` (staged vs A) is empty: no file,
@@ -57,7 +57,7 @@ says RTT wins. It is now RTT:
   `modules/nsx-ambiq-sdk/modules/nsx-core/src/nsx_retarget.c:25`), so dropping
   the override would compile cleanly and boot **silent** — the exact failure a
   green build hides. Proof the ITM transport is gone: `arm-none-eabi-nm
-  build/gcc-debug/ap510dl_template | grep -c am_hal_itm_print` → 0, while
+  build/gcc-debug/branchos | grep -c am_hal_itm_print` → 0, while
   `SEGGER_RTT_Init`, `SEGGER_RTT_Write`, `debug_init` and `s_rtt_cb`
   (0x200023d0, SRAM) are all in the image.
 
@@ -104,7 +104,7 @@ the header once. A's 4-byte transport header is gone; B's 6-byte one is the wire
 | `.pi/settings.json` | **union** | Harness wiring, not code: A's `KIN-AGENTS` package path plus B's two npm packages (`pi-subagents`, `pi-web-access`). Nothing to arbitrate. |
 | `AGENTS.md` | **A + B's RTT tools** | A's J-Link section derives the tool set from the `Makefile` with an `awk` one-liner instead of listing it from memory, and names `JLinkSWOViewerCLExe`. B's version is the only one that names the PyLink RTT tools (`tools/rtt_log.py`, `tools/hil_test.py`) that SEGGER RTT brings, and RTT is the decided console — so the tool list is the union inside A's structure. |
 | `CHANGELOG.md` | **union** | Both sides are history of two real lines. A's Unreleased entries keep the 2026-11 section; B's entries and its `## 2026-08-13` / `## Older history` sections follow, and the base's tail (which B's block ends by re-opening `### Added`) closes the file. A consolidation entry at the top of `## Unreleased` points here. |
-| `CMakeLists.txt` | **A** | The two firmware builds are the same image expressed against two different worlds: A resolves everything through the NSX module registry (`nsx.yml`/`nsx.lock`, `modules/nsx-ambiq-sdk`, `boards/apollo510dL_evb`, `nsx::*` targets); B hand-rolls `vendor/ambiq-sdk-5.2.0` and defines its own `ap510::*` targets. Half of each does not configure at all (the merged file referenced `ap510::freertos` inside A's target set), and the contract's gate cannot prove a firmware configure. A's file is kept whole *and proven*: `cmake --preset gcc-debug` configures and links. Two of B's sources come with it because the console is B's (`src/debug.c` + `src/segger_rtt.c`, `CMakeLists.txt:251-252`). What B's firmware wiring wants — miniBLE transport target, `AP510_RENDERER_GYRFALCON`, `size-ble` — is **deferred**, not deleted; see "Deliberately left open" (1). |
+| `CMakeLists.txt` | **A** | The two firmware builds are the same image expressed against two different worlds: A resolves everything through the NSX module registry (`nsx.yml`/`nsx.lock`, `modules/nsx-ambiq-sdk`, `boards/apollo510dL_evb`, `nsx::*` targets); B hand-rolls `vendor/ambiq-sdk-5.2.0` and defines its own `ap510::*` targets. Half of each does not configure at all (the merged file referenced `ap510::legacy-scheduler` inside A's target set), and the contract's gate cannot prove a firmware configure. A's file is kept whole *and proven*: `cmake --preset gcc-debug` configures and links. Two of B's sources come with it because the console is B's (`src/debug.c` + `src/segger_rtt.c`, `CMakeLists.txt:251-252`). What B's firmware wiring wants — miniBLE transport target, `AP510_RENDERER_GYRFALCON`, `size-ble` — is **deferred**, not deleted; see "Deliberately left open" (1). |
 | `Makefile` | **A** | `ci:` *is* the gate definition here (`check-versions check-dev-tools lock-check lint test build symbols size stack-usage`), and A's is the same list this line's `APPEND_SYSTEM.md` documents. B's `ci:` depends on `preflight`/`size-ble`, which pull B's build targets. A's `distclean` + `web-preview`/`web-test` targets are kept with it; `platform/web/` is still in the tree. |
 | `docs/ARCHITECTURE.md` | **A + B's layer lines** | The layer diagram takes both sides (A's storage/NSX lines and B's miniBLE/USB lines are both true in the merged tree); the startup sequence takes A's, because A's is what `src/main.c` does. Two paragraphs state the decided console and runtime and how far the code has got, and the console paragraph was corrected in the review pass: RTT is live (`src/main.c:229`), `nsx_itm_printf_enable()` is not called anywhere in `src/` and is not in the image, and `src/stdio_itm.c` is recorded as the printf shim rather than as the ITM console. The source table is the union, with the superseded files marked in-line. |
 | `docs/KDP.md` | **A (kept)** | Deleted on the KIN-v2 side, modified here. The v2-era live contract it arrived alongside has since been retired with the last v2-named client and fixtures; this document is now the live KDP contract, with the generated pin table as the authority for exact numbers. |
@@ -149,7 +149,7 @@ the header once. A's 4-byte transport header is gone; B's 6-byte one is the wire
 - `cmake/Bluetooth.cmake`, `cmake/NemaGFX.cmake`, `cmake/TinyUSB.cmake`,
   `cmake/WAMR.cmake` — auto-merged to B's versions, which link `ap510::*` targets
   that only B's `CMakeLists.txt` defines; with A's build system kept, the
-  firmware configure failed on `ap510::freertos`. Restored to A's, except
+  firmware configure failed on `ap510::legacy-scheduler`. Restored to A's, except
   `WAMR.cmake`, which gains the `nsx-core` API include path because
   `platform/wasm/wamr/wamr_platform.c` is now B's and allocates the WAMR heap
   from the NSX arena (`nsx_mem.h`). Resolved through `modules/nsx-ambiq-sdk/`,
@@ -238,7 +238,7 @@ row is **closed 2026-12-07**: the two shims were deleted in `1d5639f`, leaving
    arm-none-eabi-gcc.cmake`), and it stops at exactly one translation unit:
 
    ```
-   FAILED: CMakeFiles/ap510dl_template.dir/src/ble_peripheral.c.obj
+   FAILED: CMakeFiles/branchos.dir/src/ble_peripheral.c.obj
    src/ble_peripheral.c:123:5: error: implicit declaration of function
      'ap510_bond_store_handle_event'; did you mean 'ap510_bond_store_handle_evt'?
    ```
@@ -251,7 +251,7 @@ row is **closed 2026-12-07**: the two shims were deleted in `1d5639f`, leaving
    caller is the file the policy says is superseded-and-marked, and a compat shim
    would make a dead transport look live. Resolving that conflict toward
    `ble_mini_host` inside *this* tree would mean B's miniBLE target set
-   (`ap510::board_flags`/`ap510::hal`/`ap510::bsp`/`ap510::freertos`, `vendor/`
+   (`ap510::board_flags`/`ap510::hal`/`ap510::bsp`/`ap510::legacy-scheduler`, `vendor/`
    paths) sitting inside A's NSX target set; that is the next gated commit. The
    default image (`AP510_ENABLE_BLE=OFF`) does not compile this file and is green.
    Item: transport swap, queue item 2(c).

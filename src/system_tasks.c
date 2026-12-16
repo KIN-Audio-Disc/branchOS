@@ -8,7 +8,7 @@
  * src/creative_runtime.c, Ambiq STimer compare0 here, and the USB completion
  * ISR wrapper in src/usb_msc.c. Step 7 removes the idle scheduler archive,
  * its heap and its application hooks: no task is created and no scheduler is
- * started in this image. There is no tick hook (docs/RTIC_PILOT_ADR.md).
+ * started in this image. There is no tick hook (docs/RTIC_ADR.md).
  */
 #include "system_tasks.h"
 
@@ -141,12 +141,12 @@ bool system_tasks_start(void) {
         audio_player_bind_codec(&g_player_codec);
     }
 
-    /* RTIC pilot, steps 5b-7 (docs/RTIC_PILOT_ADR.md): install the bridge
+    /* RTIC runtime, steps 5b-7 (docs/RTIC_ADR.md): install the bridge
      * after the C services and the STimer exist. All four RTIC hardware tasks
      * are driven by NVIC/exception sources; no scheduler exists in the image.
      * Boot remains in C. */
     if (!ap510_rtic_start()) {
-        printf("[ERROR] RTIC pilot bridge start failed\r\n");
+        printf("[ERROR] RTIC bridge start failed\r\n");
         return false;
     }
 

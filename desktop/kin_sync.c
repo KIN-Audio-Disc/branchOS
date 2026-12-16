@@ -26,7 +26,8 @@
 /*
  * We communicate over the KIN Music Player's native USB CDC ACM port
  * (0xCAFE:0x4002, interface "KIN Sync").  On macOS the port appears as
- * /dev/cu.usbmodemAP510DL_*, which we match against to find the device.
+ * /dev/cu.usbmodembranchOS-0001*, which we match against to find the
+ * device (the USB serial string set in src/usb/usb_descriptors.c).
  *
  * An on-board J-Link probe also provides a debug serial port
  * (/dev/cu.usbmodem0011600035...) but that carries SWO/ITM trace, not
@@ -52,7 +53,7 @@ bool kin_device_scan(kin_device_t *devices, int max_count, int *count) {
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL && *count < max_count) {
-        if (strstr(entry->d_name, "AP510DL") == NULL) continue;
+        if (strstr(entry->d_name, "branchOS-0001") == NULL) continue;
         /* Skip tty.* ports — macOS creates two nodes (cu. and tty.) for every
          * CDC ACM device, but the tty.* port waits for carrier detect and
          * won't pass data on a device that has no modem lines. */

@@ -36,7 +36,7 @@ target_compile_definitions(ap510_nemagfx PRIVATE
     NEMA_USE_CUSTOM_MALLOC
     NEMA_CUSTOM_MALLOC_INCLUDE="nema_custom_malloc.h"
     # Step 7: take the vendored port's existing bare-metal guard. It skips
-    # its FreeRTOS includes and notification/tick calls without editing
+    # its legacy scheduler includes and notification/tick calls without editing
     # third_party/**; WAIT_IRQ_POLL becomes the polling wait path.
     BAREMETAL
 )

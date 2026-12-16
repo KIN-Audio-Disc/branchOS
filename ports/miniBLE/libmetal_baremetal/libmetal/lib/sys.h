@@ -6,8 +6,8 @@
  * sources. It defines the upstream generic-header guards BEFORE the vendored
  * libmetal .c files can include their own copies: quoted includes inside
  * those files resolve to the vendored libmetal/lib directory first, so an
- * -I order alone cannot keep the FreeRTOS system-port tails out. Our shadows
- * use AP510_BAREMETAL_* guards and are included by path below.
+ * -I order alone cannot keep the legacy scheduler system-port tails out. Our
+ * shadows use AP510_BAREMETAL_* guards and are included by path below.
  *
  * Nothing here edits a pinned tree. The generic OpenAMP/libmetal sources are
  * compiled as they ship; the system hooks they need are implemented in
@@ -78,7 +78,7 @@ void sys_irq_enable(unsigned int vector);
 void sys_irq_disable(unsigned int vector);
 #endif
 
-/* CMSIS/DWT millisecond tick used in place of xTaskGetTickCount(). */
+/* CMSIS/DWT millisecond tick used by the BLE host. */
 uint32_t ap510_baremetal_tick_ms(void);
 
 #endif /* AP510_BAREMETAL_METAL_SYS_H */
@@ -87,7 +87,8 @@ uint32_t ap510_baremetal_tick_ms(void);
 #define AP510_BAREMETAL_METAL_PRELUDE_H
 
 /* Upstream generic header guards: suppress the vendored copies whose bodies
- * include the FreeRTOS system-port tails. Our shadows use different guards. */
+ * include the legacy scheduler system-port tails. Our shadows use different
+ * guards. */
 #define __METAL_ASSERT__H__     1
 #define __METAL_ALLOC__H__      1
 #define __METAL_CACHE__H__      1

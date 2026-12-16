@@ -37,7 +37,7 @@ playground SDK" is the current next step).
 
 ## What you do NOT own
 
-- The runtime task topology / FreeRTOS (→ @app-runtime)
+- The runtime task topology / RTIC hardware tasks in branchOS (→ @app-runtime)
 - The KDP wire format (`src/kdp_protocol.h`, → @usb-kdp) — mirror hooks
   translate to KDP ops, they don't redefine them
 - On-device TEXT/BLIT rasterisation stores (→ @kdp-device-media) — the SDK

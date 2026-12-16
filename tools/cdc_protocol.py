@@ -43,12 +43,12 @@ import sys
 # Protocol version + INFO reply header.
 #
 # handle_info (src/cdc_protocol.c) replies with exactly
-# "KIN|AP510DL|1.0.0|<CDC_PROTOCOL_VERSION>". Clients must compare the
+# "KIN|branchOS|1.0.0|<CDC_PROTOCOL_VERSION>". Clients must compare the
 # whole line against REPLY_INFO — a prefix, model or version change then
 # fails loudly instead of being guessed past.
 # ---------------------------------------------------------------------------
-CDC_PROTOCOL_VERSION = "2.0"
-REPLY_PREFIX = "KIN|AP510DL|1.0.0"
+CDC_PROTOCOL_VERSION = "2.1"
+REPLY_PREFIX = "KIN|branchOS|1.0.0"
 REPLY_INFO = f"{REPLY_PREFIX}|{CDC_PROTOCOL_VERSION}"
 
 # ---------------------------------------------------------------------------
@@ -189,7 +189,7 @@ class CdcProtocolError(Exception):
 def parse_info_reply(reply) -> str:
     """Validate an INFO reply against REPLY_INFO; return the version.
 
-    The reply must equal REPLY_INFO byte-for-byte ("KIN|AP510DL|1.0.0|2.0"
+    The reply must equal REPLY_INFO byte-for-byte ("KIN|branchOS|1.0.0|2.1"
     today). A drift in the header prefix, model or version field raises
     CdcProtocolError instead of being guessed past — the concrete drift
     tooth F-08 asked for. Accepts bytes or str (the trailing newline is

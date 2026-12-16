@@ -1,6 +1,6 @@
 schema_version: 2
 project:
-  name: ap510dl_template
+  name: branchos
 target:
   board: apollo510dL_evb
   soc: apollo510L
@@ -10,7 +10,6 @@ profile: apollo510dL_evb_minimal
 profile_status: active
 modules:
 - name: nsx-cmsis-nn
-- name: nsx-freertos
 - name: nsx-interrupt
   project: nsx-ambiq-sdk
 - name: nsx-emmc

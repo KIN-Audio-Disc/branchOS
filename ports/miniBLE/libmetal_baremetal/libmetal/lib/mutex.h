@@ -7,7 +7,7 @@
  * only set pending flags; there is no second thread to block or to hold a
  * mutex across a context switch. A nesting depth is therefore a real
  * serializer for this owner: acquire/release pair, try_acquire never waits,
- * and no FreeRTOS semaphore is created.
+ * and no legacy scheduler semaphore is created.
  */
 #ifndef AP510_BAREMETAL_METAL_MUTEX_H
 #define AP510_BAREMETAL_METAL_MUTEX_H

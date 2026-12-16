@@ -42,7 +42,7 @@ const MIME = {
 
 /*
  * Containment without the bare-prefix hole: a sibling such as
- * AP510DL_TEMPLATE-evil shares the string prefix of ROOT but is not inside
+ * branchOS-evil shares the string prefix of ROOT but is not inside
  * it. path.relative answers "inside" exactly (empty or non-.. relative),
  * with the separator boundary built in.
  */

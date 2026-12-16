@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * Repo-owned bare-metal libmetal assertion. The vendored tree's
- * system/freertos/metal_freertos_assert.h is never included in the BLE image.
+ * Repo-owned bare-metal libmetal assertion. The vendored tree's legacy
+ * scheduler assert header is never included in the BLE image.
  */
 #ifndef AP510_BAREMETAL_METAL_ASSERT_H
 #define AP510_BAREMETAL_METAL_ASSERT_H

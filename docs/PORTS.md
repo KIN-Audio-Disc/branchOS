@@ -251,10 +251,7 @@ BTN_EVENT in `kin_input`), `ble_mini_engine_adapter`
 (`tests/host/test_ble_mini_engine_adapter.c` — miniBLE event translation,
 second-CONNECT_IND acceptance and bond projection through the pinned engine),
 `bond_store_format` and `bond_store_host` (`tests/test_bond_store_format.c`,
-`tests/test_bond_store_host.c` — the frozen MRAM record), and `wsf_os` /
-`wsf_timer` (`tests/test_wsf_os.c`, `tests/test_wsf_timer.c`) for the superseded
-Cordio path, which stays green because a superseded path that stops being tested
-cannot be revived.
+`tests/test_bond_store_host.c` — the frozen MRAM record).
 
 **Not proven.** `src/ble_mini_host.c` itself — the glue that owns the init
 ordering, the event→bond-store/recovery mapping and the re-advertise-on-
@@ -350,7 +347,7 @@ Listed so this document cannot be read as "all of the above is proved".
 **8.1 `src/ble_mini_host.c` — the transport glue.** No test exists, and none is
 cheap: it is HAL-bound at the top (`src/ble_mini_host.c:24-40` pulls
 `am_devices_510L_radio.h`, `radio_mini.h`, `miniBLE.h`, `panic_dump.h` and
-`xTaskGetTickCount`), and its bond-store dependency writes fixed MRAM addresses
+`ap510_baremetal_tick_ms()`), and its bond-store dependency writes fixed MRAM addresses
 (`src/bond_store.c:26-40`, dereferenced at `:44-49`), so a host link would
 dereference an unmapped pointer. What *is* proved is everything under it —
 `miniBLE`, `ble_recovery`, `bond_store_format`, `bond_store_host` (§6). The
@@ -387,7 +384,7 @@ port defect.
 ## 9. What this contract does not cover
 
 - **Panel flush, ticks and input as hardware**: the template's panel path is
-  `src/display_service.c` and the tick is FreeRTOS's; neither is a port leafOS
+  `src/display_service.c` and the tick was the legacy scheduler's; neither is a port leafOS
   consumes yet (§8.3), so neither is claimed.
 - **Trace**: the console port is SEGGER RTT (`src/debug.c` +
   `src/segger_rtt.c`, proved by `rtt_ring` and `rtt_unblock`); leafOS's `trace`

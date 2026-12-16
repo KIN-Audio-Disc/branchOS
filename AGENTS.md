@@ -94,7 +94,7 @@ Address space: `ram` (single, default)
 199 MCP tools available.
 
 > **LIVE project location:** the Ghidra project the tooling actually uses lives at
-> `/Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`
+> `/Volumes/KIN/FIRMWARE/branchOS/ghidra/ap510l_cm4`
 > (outside this repo). The `ghidra/` directory in this repo holds a stale,
 > gitignored Jul-25 snapshot (`ghidra/ap510l_cm4.rep`); future RE dispatches
 > should target the sibling path, not the snapshot.

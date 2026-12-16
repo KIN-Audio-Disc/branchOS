@@ -635,7 +635,7 @@ void kin_mirror_tab_update(kin_mirror_tab_t *tab) {
          * bridge process exits when the BLE link drops). Restarting the
          * bridge process re-runs the whole scan → connect → subscribe flow,
          * which both retries the device (whose radio self-re-arms after two
-         * CONN_DROPs — see ble_peripheral.c) and re-arms the macOS
+         * CONN_DROPs — see src/ble_mini_host.c) and re-arms the macOS
          * CoreBluetooth side (bluetoothd wedging is a known contributor).
          * Backoff keeps a dead link from hammering the Mac's BLE stack:
          * 1 s, then 2 s, then 4 s, then give up and show DISCONNECTED.

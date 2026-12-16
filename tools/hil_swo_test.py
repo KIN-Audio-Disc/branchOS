@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 
+import hil_markers
 from devtools import find_jlink_executable
 
 REQUIRED_MARKERS = frozenset(("application", "bluetooth"))
@@ -36,7 +37,7 @@ def viewer_command(viewer, device, cpu_frequency, swo_frequency, probe_serial=No
 def update_pass_markers(line, seen):
     if "CMSIS-NN=PASS" in line or "CMSIS-NN smoke test: PASS" in line:
         seen.add("application")
-    if "BLE advertising started as AP510DL-BLE (bare metal)" in line:
+    if hil_markers.BLE_ADV_STARTED in line:
         seen.add("bluetooth")
     return REQUIRED_MARKERS.issubset(seen)
 

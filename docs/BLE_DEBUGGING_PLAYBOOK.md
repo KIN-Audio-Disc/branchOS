@@ -1,10 +1,17 @@
 # BLE Debugging Playbook — the consolidated HIL diagnostic procedure
 
-Status: 2026-08-16. Consolidates the procedures that finally cracked the P2
-connect blocker (three sessions of red herrings). **Read before any BLE HIL
-investigation.** The orchestrator owns the gates (`flash`, `hil-test`,
-`ble-hil-test`); the diagnostics below are the *observation* layer — the
-procedures any agent or session uses to gather evidence.
+Status: 2026-12-16 (BLE HIL solved). Consolidates the procedures that
+finally cracked the P2 connect blocker (three sessions of red herrings).
+**Read before any BLE HIL investigation.** The orchestrator owns the gates
+(`flash`, `hil-test`, `ble-hil-test`); the diagnostics below are the
+*observation* layer — the procedures any agent or session uses to gather
+evidence.
+
+> **Current state:** the `stage=3` bind-timeout in §8.3 is **historical**
+> (2026-12-15), not the expected failure. With the unchanged controller
+> (SHA `75fa468a…`) and the corrected host build (five-word A870 request), the
+> board now reaches `stage=6 ready` — see §8.4. Read that section before
+> concluding a fresh log is a regression.
 
 ## 1. The invariant that made everything findable
 
@@ -61,7 +68,7 @@ Corollaries that must be restated in every investigation:
 | `tools/rtt_log.py` | Device console/RTT (J-Link) | `--no-reset` (stream, no reboot), `--filter RE`, `--timeout N`, silence watchdog prints `[RTT-DETECT]` |
 | `tools/ble_liveness.py` | Raw-pyobjc LL-only connect probe, 3 phases, labelled verdict | `--phase-a-ms`, `--phase-b-ms`, `--no-att-trigger` (documents bluetoothd's auto-MTU), `--jsonl` |
 | `tools/ble_trace.py` | Verbose every-callback trace (subclasses LivenessProbe) | `--require att-fine` (gate mode: exit 2 unless that verdict), `--jsonl` |
-| `tools/arachnid.py` | J-Link control + rtt-send + bp/wp; `gatt` (bleak+bundle — AVOID for diagnosis) | `rtt-send "crash"`, `bp set ADDR` |
+| `tools/arachnid.py` | J-Link control + rtt-send + bp/wp; `gatt` (bleak+bundle — AVOID for diagnosis); `diag` (safe boot-init read, no halt) | `rtt-send "crash"`, `bp set ADDR`, `diag --timeout 2` |
 | `tools/ble_gatt_test.py` | bleak connect+discovery+pair test | direct (no bundle) preferred |
 | `tools/check_memory.py` | DTCM/Shared SRAM budgets | `elf binary` |
 | `tools/hil_test.py` | Boot/smoke gate (orchestrator only) | — |
@@ -124,3 +131,160 @@ Correlation table (the product of the run):
 - Agents run `rtt_log`/`ble_liveness`/`ble_trace`/`arachnid rtt-send bp wp`
   (sandbox-proven); agents do NOT run `flash`/`hil-test`/`ble-hil-test`/
   `ble-controller-check` (physical gates — orchestrator runs those).
+
+## 8. Boot-init diagnostics (`arachnid diag`)
+
+Historically, when the board booted the scheduled image but
+`ble_mini_host_init()` failed, the failure was a bare `status=-1` —
+indistinguishable from a radio, HCI or advertising failure. Firmware now
+publishes SRAM diagnostics and prints a `[DIAG]` line at the failing step.
+These are **observations only**: no stage status changes scheduling, BLE
+logic, or the pinned `[HIL]` / marker strings. **Expected today is stage=6
+(§8.4); the stage=3 example in §8.3 is kept as a historical fingerprint, not
+as the current baseline.**
+
+### 8.1 Stage table
+
+| Stage | Name | Step | Failure return in `[HIL] FAIL: ... status=<n>` |
+|---|---|---|---|
+| 0 | `pre-init` | diag fields initialised, nothing started | (no failure) |
+| 1 | `bond-store-init` | `ap510_bond_store_init()` | (logs `[DIAG]`, then continues — MRAM bonds are optional) |
+| 2 | `mb_init` | `mb_init(&s_mb)` engine arming | `-2` |
+| 3 | `mini_ble_init` | `mini_ble_init()` radio/HCI/GATT bring-up | `-3` |
+| 4 | `tx-power` | `radio_mini_set_tx_power(+4 dBm)` | (void call, no failure) |
+| 5 | `adv_start` | `mini_ble_adv_start()` | `-5` |
+| 6 | `ready` | init returned 0 | (no failure) |
+
+The distinct negative returns are the **only** change to the failure values;
+`tools/hil_test.py` keys on the `[HIL] FAIL:` prefix, so it is unaffected.
+
+### 8.2 Exact `[DIAG]` line formats
+
+- `src/ble_mini_host.c` (one line per failing init stage):
+  `[DIAG] ble_mini_init stage=<n> name=<stage> status=<signed>`
+  — e.g. `[DIAG] ble_mini_init stage=3 name=mini_ble_init status=-1`.
+  Exported SRAM fields: `g_ble_mini_diag_stage`,
+  `g_ble_mini_diag_status`, `g_ble_mini_diag_radio_status`,
+  `g_ble_mini_diag_opmode_status` (all `volatile uint32_t`, `used` so
+  `--gc-sections` keeps them).
+- `ports/miniBLE/radio_mini.c`: `[DIAG] radio_mini: <step> ret=0x<hex>`
+  for `ipc_shm_init`, `mpu_attr_configure`, `mpu_region_clear`,
+  `mpu_region_configure`, `dcache_invalidate`, `mpu_enable`, `radio_init`,
+  `ipc_register_rx_cback`, `set_rss_opmode`; plus
+  `[DIAG] radio_mini: rss_opmode_req_status=0x<hex>` when the driver symbol is
+  present (`symbol-absent` otherwise). The true `am_devices_510L_radio_init()`
+  return is copied into `g_ble_mini_diag_radio_status`, and the opmode readback
+  into `g_ble_mini_diag_opmode_status` (`0xFFFFFFFF` means the driver never got
+  far enough to request it — the HIL symptom).
+- `ports/miniBLE/miniBLE.c`: `[DIAG] miniBLE init radio_mini_init failed ret=<n> enum=<n>`
+  and `[DIAG] miniBLE adv_start <hci_call> failed ret=<n> enum=<n>` (one per
+  HCI command: `hci_le_set_adv_params`, `hci_le_set_adv_data`,
+  `hci_le_set_scan_rsp_data`, `hci_le_set_adv_enable`). `ret` is the real HCI
+  return, `enum` is the `mini_ble_err_t` value handed back to the host.
+- `src/main.c`: the existing `[HIL] FAIL: miniBLE init status=...` line is
+  appended with `init_stage=%u radio_status=%u opmode_status=%u` after
+  `rss_opmode_req_status`; every old field keeps its name, order and value.
+
+### 8.3 Reading the report
+
+`diag` is deliberately non-halting: safe SRAM reads (four stage globals,
+`g_mini_ble_health`, IPC counters), the radio tool's INFO1 image check, and a
+bounded RTT boot tail. It never halts the M55, sets break/watchpoints,
+resets, or scans BLE — the §1 liveness rule still applies (if the tail is
+empty, check RTT before blaming the device).
+
+```sh
+JLINK_ROOT=/Applications/SEGGER/JLink_V962 \
+  .venv/bin/python tools/arachnid.py --elf build/gcc-debug/branchos \
+  diag --timeout 2 --tail 20
+```
+
+Historical example output (2026-12-15, trimmed — **not** the current
+expected state):
+
+```text
+[DIAG] === arachnid BLE boot diagnostics ===
+[DIAG] elf: build/gcc-debug/branchos
+[DIAG] target: CHIPPN=0x..., SKU=0x..., VENDORID=0x414d4251
+[DIAG] controller image: OK type=3 version=0x01040000 range=0x00594000..0x005fffff
+[DIAG] init stage=3 (mini_ble_init) status=-1 radio_status=1 opmode_status=4294967295
+[DIAG] g_mini_ble_health: adv=0 hci_events=... cmd_cmpl=... ...
+[DIAG] ipc: ipc_notify_calls=0 ipc_notify_failures=0 ipc_mbox_irq_calls=0 ipc_sync_responses=0 rss_opmode_req_status=4294967295
+[DIAG] rtt boot tail (3 lines):
+[DIAG]   [DIAG] radio_mini: radio_init ret=0x00000001
+[DIAG]   [DIAG] ble_mini_init stage=3 name=mini_ble_init status=-1
+[DIAG]   [HIL] FAIL: miniBLE init status=-3 ... init_stage=3 radio_status=1 opmode_status=4294967295
+[ARACHNID-DIAG] stage=3 radio=1 opmode=4294967295 adv=0
+```
+
+How to read the historical log: `stage=3` with `radio_status=1` and
+`opmode_status=4294967295` meant `mini_ble_init()` failed inside the Ambiq
+radio init (`0x00000001`), and the CM4 never reached the opmode request — the
+`ipc_notify_calls=0` in the HIL line was a consequence, not the cause.
+`status=-1` at stage 3 was the miniBLE error enum (`MINI_BLE_ERR_IPC`); the
+`[HIL] FAIL` `status=-3` was the stage-3 fingerprint. Any field printed as
+`-1` means its symbol was absent from the flashed ELF, not that the hardware
+reported -1. `--elf` must name the image actually flashed, otherwise symbol
+addresses come from the wrong layout.
+
+### 8.4 Solved state (2026-12-16) — this is what `diag` should show now
+
+The root cause was the **host handshake**, not the controller: the installed
+BTDM image was never replaced (post-extract SHA-256 still
+`75fa468a4540aaa68ead5069a30a7a86f3835df3d9a63014caeb059c23bf6c9c`). The
+fix was the host build `build/gcc-debug/branchos.bin` (SHA-256
+`c10aa7cf3f687cfe1c02a819a8eb95e196b54c76dc0ad8b72378ab31e17d9857`) sending
+the full five-word request
+`{0xA870, 3, shm_addr, shm_size, RPMSG_BUFFER_SIZE}` before
+`ipc_service_open_instance()`, with the `AP510_NO_SHM_CONFIG_HANDSHAKE`
+shortcut removed. The earlier "no A870 handler in the controller" conclusion
+is retracted (CEVA SDK evidence): **no controller OTA or bind-skip is needed.**
+
+Read-only `arachnid diag` after that flash:
+
+```text
+[DIAG] init stage=6 (ready) status=0 radio_status=0 opmode_status=0
+[DIAG] g_mini_ble_health: advertising=1 hci_events=14 cmd_cmpl=14 hci_err=0
+[DIAG] ipc: ipc_notify_calls=16 ipc_notify_failures=0 ipc_mbox_irq_calls=17
+           ipc_sync_responses=1 rss_opmode_req_status=0
+[HIL] CMSIS-NN=PASS; BLE advertising started as KIN Media (bare metal)
+[ARACHNID-DIAG] stage=6 radio=0 opmode=0 adv=1
+```
+
+Decode each field (this is the inverse of the §8.3 failure fingerprint):
+
+| Field | Solved value | Meaning |
+|---|---|---|
+| `stage=6` / `status=0` | `ready` | `ble_mini_host_init()` returned 0; stage 3 is no longer the expected stop |
+| `radio_status=0` | success | `am_devices_510L_radio_init()` completed; `1` was the historical radio failure |
+| `opmode_status=0` | success | RSS `SET_RSS_OPMODE` answer read back; `0xFFFFFFFF` means never requested |
+| `advertising=1` | up | host believes advertising is running (still confirm on air via `health`) |
+| `ipc_notify_calls=16`, `ipc_mbox_irq_calls=17` | traffic | host→CM4 IPC is flowing, not stalled at the bind wait |
+| `ipc_sync_responses=1` | A871 seen | the five-word A870/A871 SHM-config handshake completed |
+| `rss_opmode_req_status=0` | success | the synchronous RSS opmode request was answered |
+
+Unrelated board faults may still appear in the same boot log (storage/catalog
+unmounted, AIC3204/I2S not bound, display/GPU init failed, creative runtime
+stopped). They are outside this BLE fix — do not fold them into a BLE verdict.
+
+### 8.5 Decoding a saved report offline (no probe)
+
+The decoding is pure and separated from probe I/O, so a log can be classified
+without a board. `arachnid diag-decode` reads a saved report (or stdin);
+`arachnid diag --explain` appends the same decoding to a live `diag` run:
+
+```sh
+.venv/bin/python tools/arachnid.py diag-decode --file /tmp/diag.log
+.venv/bin/python tools/arachnid.py diag --explain   # probe run, opt-in
+```
+
+The output is `[DIAG-EXPLAIN] verdict=READY|FAIL|UNKNOWN …`, with a one-line
+explanation of stage 6 (solved) or stage 3 (historical). The same logic is
+available as `arachnid.parse_diag_log()` / `interpret_diag()` /
+`format_diag_interpretation()` and `ble_radio_health.interpret_diag_state()`
+for host-side use. `-1` means a symbol was absent, never a hardware reading.
+
+**Hardware-only step still open:** these parsers classify a saved log; a
+fresh read-only `diag` on the connected board (and the owner-gated `flash` /
+`hil-test` / `ble-hil-test` gates) is the only way to confirm what is actually
+flashed. Do not treat an offline decode as proof of the current image.

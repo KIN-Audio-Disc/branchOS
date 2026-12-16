@@ -37,13 +37,13 @@ hiding it inside a service.
 
 There is no BLE-only image and no second ELF: miniBLE, CDC, the bond journal,
 NemaGFX, WAMR, the AIC3204/I2S vtables and littlefs playback are part of the
-same `ap510dl_template` image. Consequently every boot runs the storage step;
+same `branchos` image. Consequently every boot runs the storage step;
 there is no build with a different storage policy and no `AP510_ENABLE_BLE`
 switch to check. `minible_engine`, TinyUSB and the miniBLE transport are linked
 unconditionally; `AP510_UI_SOURCE` selects only which UI source draws and
 `AP510_ENABLE_USB_MSC` only decides whether the LUN is exposed. The historical
 two-image/boot-timing question is recorded in `docs/BLE_MIGRATION.md` and
-superseded by integration 1 of `docs/RTIC_PILOT_ADR.md`.
+superseded by integration 1 of `docs/RTIC_ADR.md`.
 
 ## 3. The medium, and what it reports
 
@@ -237,7 +237,7 @@ unproven rather than as done.
 The `nm` check that motivated this stage, on the default image:
 
 ```
-$ arm-none-eabi-nm build/gcc-debug/ap510dl_template | grep kin_catalog
+$ arm-none-eabi-nm build/gcc-debug/branchos | grep kin_catalog
 0041163a T kin_catalog_first_row
 00411108 T kin_catalog_mount
 004114e2 T kin_catalog_row_at
@@ -306,7 +306,7 @@ of probing changes that; it needs a transport, not a measurement.
 ## 6. Reproducing the host evidence
 
 ```
-cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
+cd /Volumes/KIN/FIRMWARE/branchOS
 cmake --preset host-debug && cmake --build --preset host-debug
 ctest --preset host-debug -R storage_emmc --output-on-failure
 ```

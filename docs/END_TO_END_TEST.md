@@ -12,17 +12,18 @@ The mirror lagging the cover flow by a frame is the round trip being visible.
 ## 1. Flash the device
 
 ```bash
-cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
+cd /Volumes/KIN/FIRMWARE/branchOS
 make hil-test
 ```
 
 Expected: `Hardware smoke test: PASS (application and Bluetooth initialized)`.
 
 Flash and check must be one command. The marker the check greps for comes from
-`hil_heartbeat` in `src/ble_peripheral.c`, which prints once a second for
-`AP510_HIL_HEARTBEAT_COUNT` (10) ticks after `ap510_ble_init()` and then stops
-rearming its timer. The boot banners from `main.c` are one-shot and long gone by
-the time the viewer attaches. So there is a ten-second window from reset, and
+the `MINI_BLE_EVT_ADV_STARTED` handler in `src/ble_mini_host.c`, which prints it
+once when advertising starts during boot (the old repeating `hil_heartbeat`
+timer went away with the deleted legacy host). The boot banners from `main.c`
+are one-shot and long gone by the time the viewer attaches. So there is a
+short window from reset, and
 running `make flash` and then typing the SWO command by hand can miss it
 entirely — that reports `FAIL: missing SWO success markers` from a board that is
 running perfectly. Let `make hil-test` do both.
@@ -67,7 +68,7 @@ connect specifically to get pairing done before you touch anything.
 **It never appears in the iOS or macOS Bluetooth settings pane.** Expected, and
 not a fault. Those panes list classic Bluetooth devices and BLE peripherals
 carrying standard profiles (HID, audio) or already paired; a peripheral whose
-only service is a vendor 128-bit UUID is not shown. `AP510DL-BLE` is reachable
+only service is a vendor 128-bit UUID is not shown. `KIN Media` is reachable
 from CoreBluetooth the whole time it is missing from Settings. Use the thirst
 app, or a scanner such as LightBlue or nRF Connect, to see it. This is also why
 pairing happens on the app's first write rather than from Settings — there is
@@ -110,7 +111,7 @@ section 7.
 pkill -f JLinkGDBServer
 JLINK_ROOT='' .venv/bin/python tools/run_jlink.py gdbserver -- \
   -device Cortex-M55 -if SWD -speed 1000 -port 2331 &
-arm-none-eabi-gdb -q build/app/ap510dl_template
+arm-none-eabi-gdb -q build/app/branchos
 ```
 
 ```gdb

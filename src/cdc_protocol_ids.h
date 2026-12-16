@@ -19,9 +19,9 @@
 #define AP510_CDC_PROTOCOL_IDS_H
 
 /* Protocol version + INFO reply header (handle_info in cdc_protocol.c). */
-#define CDC_PROTOCOL_VERSION "2.0"
-#define CDC_REPLY_PREFIX "KIN|AP510DL|1.0.0"
-#define CDC_REPLY_INFO "KIN|AP510DL|1.0.0|2.0"
+#define CDC_PROTOCOL_VERSION "2.1"
+#define CDC_REPLY_PREFIX "KIN|branchOS|1.0.0"
+#define CDC_REPLY_INFO "KIN|branchOS|1.0.0|2.1"
 
 /* Command names (exact wire bytes, as dispatched in cdc_protocol.c). */
 /* liveness probe; replies OK. */

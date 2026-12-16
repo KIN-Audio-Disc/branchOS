@@ -1,6 +1,6 @@
 # CDC Line Protocol (USB CDC ACM "KIN Sync")
 
-The AP510DL exposes a line-oriented command protocol over its USB CDC ACM
+The branchOS firmware exposes a line-oriented command protocol over its USB CDC ACM
 port (0xCAFE:0x4002, 115200 8N1). Commands are `\n`-terminated lines; every
 command replies with one or more `\n`-terminated lines.
 
@@ -27,10 +27,10 @@ header. Changing a wire byte is a live-protocol change and requires a
 `INFO` replies with exactly:
 
 ```
-KIN|AP510DL|1.0.0|<CDC_PROTOCOL_VERSION>
+KIN|branchOS|1.0.0|<CDC_PROTOCOL_VERSION>
 ```
 
-i.e. today `KIN|AP510DL|1.0.0|2.0` (`CDC_REPLY_INFO`).
+i.e. today `KIN|branchOS|1.0.0|2.1` (`CDC_REPLY_INFO`).
 
 Every client **must** compare the whole INFO reply against the single-sourced
 constant and fail loudly on mismatch — a firmware/tool protocol split must

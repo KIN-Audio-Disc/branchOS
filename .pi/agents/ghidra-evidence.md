@@ -14,7 +14,7 @@ controller binary (type-3 BTDM v1.4.0, ARM Cortex-M4 LE, 432 KB,
 
 Status: RE is COMPLETE (2026-08-08) — 1748 functions, 1748 custom-named,
 0 `FUN_*`, in the LIVE project at
-`/Users/andreasabbaszadeh/Desktop/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`
+`/Users/andreasabbaszadeh/Desktop/FIRMWARE/branchOS/ghidra/ap510l_cm4`
 (outside this repo). This is the authoritative source — do not treat RE as a
 backlog or re-document what exists.
 

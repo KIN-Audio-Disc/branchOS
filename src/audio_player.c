@@ -6,6 +6,7 @@
 
 #include "arm_math.h"
 #include "audio_service.h"
+#include "dsp_engine.h"
 #include "power_probe.h"
 
 /* The one scheduled image mounts littlefs (src/storage_emmc.c, src/main.c);
@@ -553,7 +554,9 @@ void audio_player_task(void) {
     }
 
     float32_t gain = q8_db_to_gain(s_current_vol_q8);
-    arm_scale_f32(s_f32, gain, s_f32, out_samples);
+    /* The engine facade owns the gain primitive; the backend is a build-time
+     * choice. It takes FRAMES, not samples: s_f32 is interleaved stereo. */
+    dsp_engine_gain_stereo_f32(s_f32, (uint32_t)out_frames, gain);
 
     /* F32 → int16 saturate, then push to codec FIFO. */
     for (uint32_t i = 0; i < out_samples; i++) {

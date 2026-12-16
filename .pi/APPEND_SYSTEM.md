@@ -7,7 +7,7 @@ active: git.commit@f82f5813[local] git.push@3b75d31d[publish] git.broad-staging@
 retired (never restate): git.commit.absolute@b298288e git.push.owner-only@f038bad5
 <!-- KIN-RULES END -->
 
-You are in `~/Desktop/FIRMWARE/AP510DL_TEMPLATE`: the Apollo510D firmware
+You are in `~/Desktop/FIRMWARE/branchOS`: the Apollo510D firmware
 platform for the KIN device — board support, the miniBLE transport and remaining
 WSF host ports, the WAMR host, the sketch app layer, KDP encoding, flashing and
 HIL tooling.

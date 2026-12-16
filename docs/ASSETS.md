@@ -443,7 +443,7 @@ implemented and tested on a host; the medium is not.**
 ## 7. Reproducing this
 
 ```
-cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE
+cd /Volumes/KIN/FIRMWARE/branchOS
 cmake --preset host-debug && cmake --build --preset host-debug
 ctest --preset host-debug -R asset_store --output-on-failure     # 135 checks
 .venv/bin/python tools/kin_provision.py --pack ... --manifest ... --audio ... --out ...

@@ -158,7 +158,7 @@ class CliFlagTests(unittest.TestCase):
         args = ble_liveness.main_parser().parse_args(
             [
                 "--name",
-                "AP510DL-BLE",
+                "KIN Media",
                 "--scan-timeout",
                 "9.5",
                 "--phase-a-ms",
@@ -169,7 +169,7 @@ class CliFlagTests(unittest.TestCase):
                 "/tmp/liveness.jsonl",
             ]
         )
-        self.assertEqual(args.name, "AP510DL-BLE")
+        self.assertEqual(args.name, "KIN Media")
         self.assertEqual(args.scan_timeout, 9.5)
         self.assertEqual(args.phase_a_ms, 3000)
         self.assertEqual(args.phase_b_ms, 4000)

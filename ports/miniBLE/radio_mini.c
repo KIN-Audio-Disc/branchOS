@@ -19,6 +19,14 @@
 #include "am_hal_cachectrl.h"
 #include "am_hal_mpu.h"
 
+/* Boot diagnostics: ble_mini_host.c owns these SRAM fields; the radio
+ * transport publishes the real driver return values here so a failed boot
+ * is readable with `arachnid diag` without halting the core. */
+extern volatile uint32_t g_ble_mini_diag_radio_status;
+extern volatile uint32_t g_ble_mini_diag_opmode_status;
+/* The driver only exports this when the Ambiq radio transport is linked in. */
+extern volatile uint32_t g_ui32RssOpmodeReqStatus __attribute__((weak));
+
 static radio_mini_rx_cb_t s_hci_cb;
 static radio_mini_rx_cb_t s_sys_cb;
 
@@ -81,31 +89,54 @@ int radio_mini_init(radio_mini_rx_cb_t hci_cb, radio_mini_rx_cb_t sys_cb) {
     s_hci_cb = hci_cb;
     s_sys_cb = sys_cb;
 
+    g_ble_mini_diag_radio_status = 0xFFFFFFFFU;
+    g_ble_mini_diag_opmode_status = 0xFFFFFFFFU;
+
     /* Tell the driver where the shared vring memory lives before init — the
      * Cordio path does this in ns_ble.c (am_devices_510L_radio_ipc_shm_init)
      * ahead of am_devices_510L_radio_init(). */
-    (void)am_devices_510L_radio_ipc_shm_init(&s_ipc_shm);
+    const uint32_t shm_status = am_devices_510L_radio_ipc_shm_init(&s_ipc_shm);
+    printf("[DIAG] radio_mini: ipc_shm_init ret=0x%08lx\r\n", (unsigned long)shm_status);
 
     /* Map the shared-memory window + invalidate the D-cache (parity with
      * ns_ble.c). The MPU must be disabled/cleared first: Apollo510L can enter
      * the app with the MPU already active, and Ambiq's config calls reject
      * the update while it is. */
-    am_hal_mpu_attr_configure(&s_ipc_mpu_attr, 1);
-    am_hal_mpu_region_clear();
-    am_hal_mpu_region_configure(&s_ipc_mpu_cfg, 1);
-    am_hal_cachectrl_dcache_invalidate(NULL, true);
-    am_hal_mpu_enable(true, true);
+    const uint32_t mpu_attr_status = am_hal_mpu_attr_configure(&s_ipc_mpu_attr, 1);
+    printf("[DIAG] radio_mini: mpu_attr_configure ret=0x%08lx\r\n", (unsigned long)mpu_attr_status);
+    const uint32_t mpu_clear_status = am_hal_mpu_region_clear();
+    printf("[DIAG] radio_mini: mpu_region_clear ret=0x%08lx\r\n", (unsigned long)mpu_clear_status);
+    const uint32_t mpu_region_status = am_hal_mpu_region_configure(&s_ipc_mpu_cfg, 1);
+    printf("[DIAG] radio_mini: mpu_region_configure ret=0x%08lx\r\n",
+           (unsigned long)mpu_region_status);
+    const uint32_t dcache_status = am_hal_cachectrl_dcache_invalidate(NULL, true);
+    printf("[DIAG] radio_mini: dcache_invalidate ret=0x%08lx\r\n", (unsigned long)dcache_status);
+    const uint32_t mpu_enable_status = am_hal_mpu_enable(true, true);
+    printf("[DIAG] radio_mini: mpu_enable ret=0x%08lx\r\n", (unsigned long)mpu_enable_status);
 
-    if (am_devices_510L_radio_init() != AM_DEVICES_510L_RADIO_STATUS_SUCCESS) {
+    const uint32_t radio_status = am_devices_510L_radio_init();
+    g_ble_mini_diag_radio_status = radio_status;
+    printf("[DIAG] radio_mini: radio_init ret=0x%08lx\r\n", (unsigned long)radio_status);
+    if (radio_status != AM_DEVICES_510L_RADIO_STATUS_SUCCESS) {
         return -1;
     }
 
-    (void)am_devices_510_radio_ipc_register_rx_cback(radio_mini_rx_wrapper,
-                                                     AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO);
+    const uint32_t rx_cb_status = am_devices_510_radio_ipc_register_rx_cback(
+        radio_mini_rx_wrapper, AM_DEVICES_510L_RADIO_IPC_PACKET_MODULE_RADIO);
+    printf("[DIAG] radio_mini: ipc_register_rx_cback ret=0x%08lx\r\n", (unsigned long)rx_cb_status);
 
     /* Fail-closed: leave co-processor mode before advertising, otherwise every
      * HCI command goes unanswered (docs/BLE_BRINGUP_INVESTIGATION.md Fix 2). */
-    (void)am_devices_510L_radio_set_rss_opmode(AM_DEVICES_510L_RADIO_RSS_OPMODE_NP);
+    const uint32_t opmode_status =
+        am_devices_510L_radio_set_rss_opmode(AM_DEVICES_510L_RADIO_RSS_OPMODE_NP);
+    printf("[DIAG] radio_mini: set_rss_opmode ret=0x%08lx\r\n", (unsigned long)opmode_status);
+    if (&g_ui32RssOpmodeReqStatus != NULL) {
+        g_ble_mini_diag_opmode_status = g_ui32RssOpmodeReqStatus;
+        printf("[DIAG] radio_mini: rss_opmode_req_status=0x%08lx\r\n",
+               (unsigned long)g_ui32RssOpmodeReqStatus);
+    } else {
+        printf("[DIAG] radio_mini: rss_opmode_req_status=symbol-absent\r\n");
+    }
 
     return 0;
 }

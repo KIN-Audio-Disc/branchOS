@@ -40,7 +40,7 @@ def main():
     parser.add_argument(
         "--elf",
         type=pathlib.Path,
-        default=pathlib.Path("build/gcc-debug/ap510dl_template"),
+        default=pathlib.Path("build/gcc-debug/branchos"),
     )
     parser.add_argument("--serial", type=int)
     parser.add_argument("--jlink-lib", type=pathlib.Path)

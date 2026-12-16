@@ -16,6 +16,32 @@ make run         # flash, reset, and attach to the RTT stream
 make hil-test    # flash and require the boot markers on RTT channel 0
 ```
 
+## Non-halting BLE diagnostics
+
+`arachnid diag` reads the exported boot-init globals and IPC counters with
+safe SRAM reads and attaches a bounded RTT tail. It never halts the M55,
+resets the CM4, sets break/watchpoints or scans BLE:
+
+```sh
+.venv/bin/python tools/arachnid.py --elf build/gcc-debug/branchos \
+  diag --timeout 2 --tail 20
+```
+
+The expected result since the 2026-12-16 host fix is `stage=6 (ready)` with
+`radio_status=0`, `opmode_status=0`, `advertising=1` and
+`ipc_sync_responses>=1` (five-word `0xA870` SHM-config handshake, unchanged
+controller SHA `75fa468a…`). `stage=3` was the historical bind-timeout
+failure; keep it as forensics, not as the expected outcome. See
+[BLE_DEBUGGING_PLAYBOOK.md](BLE_DEBUGGING_PLAYBOOK.md) §8.
+
+Decoding is separated from probe I/O, so a saved log can be classified with
+no board connected:
+
+```sh
+.venv/bin/python tools/arachnid.py diag-decode --file /tmp/diag.log
+.venv/bin/python tools/arachnid.py diag --explain   # opt-in, on a live probe run
+```
+
 ## Source debugging with GDB
 
 Build the Debug preset:
@@ -52,7 +78,8 @@ clangd reads the compilation database from
 
 ## Reading the link map
 
-`build/apollo510dL_evb/ap510dl_template.map` answers questions such as:
+`build/gcc-debug/branchos.map` (or the map beside the ELF you flashed —
+pass that ELF with `--elf`) answers questions such as:
 
 - Which archive object introduced a symbol?
 - How much flash or RAM does a component use?

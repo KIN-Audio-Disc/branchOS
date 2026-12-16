@@ -1637,12 +1637,12 @@ static int hci_tx_payload_contains(uint16_t opcode, const uint8_t *needle, uint1
 static void test_adv_data_uuid_and_name(void) {
     mock_radio_reset();
     hci_mini_init(test_evt_cb);
-    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_init("KIN Media", NULL), MINI_BLE_OK);
     ASSERT_EQ(mini_ble_adv_start(200), MINI_BLE_OK);
 
     ASSERT_EQ(hci_tx_payload_contains(0x2008, mini_ble_adv_uuid128, sizeof(mini_ble_adv_uuid128)),
               1);
-    ASSERT_EQ(hci_tx_payload_contains(0x2009, (const uint8_t *)"AP510DL-BLE", 10), 1);
+    ASSERT_EQ(hci_tx_payload_contains(0x2009, (const uint8_t *)"KIN Media", 9), 1);
 }
 
 /* radio_mini_work_pending() is the idle/WFI gate: false when the rings are
@@ -1669,10 +1669,10 @@ static void test_radio_work_pending_gate(void) {
 static void test_init_stores_adv_name(void) {
     mock_radio_reset();
     hci_mini_init(test_evt_cb);
-    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_init("KIN Media", NULL), MINI_BLE_OK);
     ASSERT_EQ(mini_ble_adv_start(200), MINI_BLE_OK);
 
-    const uint8_t name[] = "AP510DL-BLE";
+    const uint8_t name[] = "KIN Media";
     ASSERT_EQ(hci_tx_payload_contains(0x2009, name, sizeof(name) - 1), 1);
 }
 
@@ -1705,7 +1705,7 @@ static void test_encryption_state_events(void) {
     memset(&s_app_evt, 0, sizeof(s_app_evt));
 
     /* First (and only) mini_ble_init: installs hci_evt_handler + services. */
-    ASSERT_EQ(mini_ble_init("AP510DL-BLE", test_app_cb), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_init("KIN Media", test_app_cb), MINI_BLE_OK);
 
     /* HCI Encryption Change is [code][plen][status][handle u16][enabled]. */
     uint8_t enc_on[] = {0x08, 0x04, 0x00, 0x42, 0x00, 0x01};
@@ -1968,7 +1968,7 @@ static const uint8_t uplink_uuid128[16] = AP510_BLE_UUID_BYTES_UPLINK;
  * 0x000B (mini_ble_uplink_handle()). */
 static void test_kdp_service_128_discovery(void) {
     mock_radio_reset();
-    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_init("KIN Media", NULL), MINI_BLE_OK);
 
     /* Read By Group Type (0x10, 0x2800) over the KDP service range: a
      * 20-byte element (2+2 handle pair + 16-byte UUID) spanning
@@ -2060,7 +2060,7 @@ static void kdp_submit_multi_chunk_frame(int *out_chunks) {
 static void test_kdp_batched_notify(void) {
     /* ---- Phase A: batched drain ---- */
     mock_radio_reset();
-    ASSERT_EQ(mini_ble_init("AP510DL-BLE", NULL), MINI_BLE_OK);
+    ASSERT_EQ(mini_ble_init("KIN Media", NULL), MINI_BLE_OK);
     ASSERT(!mini_ble_connected());
     ASSERT_EQ(mini_ble_kdp_chunk_handle(), 0x0008);
 

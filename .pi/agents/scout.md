@@ -13,10 +13,9 @@ to re-read the whole repo.
 
 Canonical top-level dirs: `src/`, `tests/`, `tools/`, `docs/`, `ghidra/`,
 `ports/`, `desktop/`, `sketches/`. App firmware is Cortex-M55
-(FreeRTOS, Gyrfalcon, WAMR); the BLE controller (`ap510l_cm4`) is a CM4 raw
-binary analyzed only in Ghidra at
-`/Users/andreasabbaszadeh/Desktop/FIRMWARE/AP510DL_TEMPLATE/ghidra/ap510l_cm4`
-(outside this repo).
+(RTIC hardware-task runtime in branchOS, Gyrfalcon, WAMR); the BLE controller
+(`ap510l_cm4`) is a CM4 raw binary analyzed only in Ghidra in the branchOS
+firmware tree.
 
 Search read-only. Do not edit or create files. You may run read-only bash
 (git log, git status, make dry-run style introspection) but never modify state.

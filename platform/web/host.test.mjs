@@ -713,11 +713,11 @@ test('D6: control events have priority; a hold is never evicted by rotates', () 
 
 /* D7 — separator-boundary containment, symlink refusal, quiet bad escapes. */
 test('D7: sibling prefix blocked, symlinks refused, malformed escape quiet', async () => {
-    const root = path.join(TMP, 'AP510DL_TEMPLATE');
+    const root = path.join(TMP, 'branchOS');
     // Sibling shares the bare string prefix but is outside: the old
     // `file.startsWith(ROOT)` check passed it; the separator-boundary check
     // refuses it.
-    const sibAbs = path.join(path.dirname(root), 'AP510DL_TEMPLATE-evil', 'pwn.js');
+    const sibAbs = path.join(path.dirname(root), 'branchOS-evil', 'pwn.js');
     assert.equal(sibAbs.startsWith(root), true, 'documents the old bare-prefix hole');
     assert.equal(isInsideRoot(sibAbs, root), false);
     // Direct .. escape stays blocked (twice over: normalize + relative check).
@@ -734,7 +734,7 @@ test('D7: sibling prefix blocked, symlinks refused, malformed escape quiet', asy
     const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kin-out-'));
     const outsideFile = path.join(outsideDir, 'secret.txt');
     fs.writeFileSync(outsideFile, 'secret');
-    const inDir = path.join(TMP, 'AP510DL_TEMPLATE', 'sub');
+    const inDir = path.join(TMP, 'branchOS', 'sub');
     fs.mkdirSync(inDir, { recursive: true });
     const link = path.join(inDir, 'link.txt');
     try {
@@ -742,9 +742,9 @@ test('D7: sibling prefix blocked, symlinks refused, malformed escape quiet', asy
     } catch {
         return; // No symlink privilege on this machine; path checks above still prove the fix.
     }
-    assert.equal(await resolvesOutsideRoot(link, path.join(TMP, 'AP510DL_TEMPLATE')), true);
+    assert.equal(await resolvesOutsideRoot(link, path.join(TMP, 'branchOS')), true);
     assert.equal(
-        await resolvesOutsideRoot(path.join(TMP, 'AP510DL_TEMPLATE', 'sub'), path.join(TMP, 'AP510DL_TEMPLATE')),
+        await resolvesOutsideRoot(path.join(TMP, 'branchOS', 'sub'), path.join(TMP, 'branchOS')),
         false
     );
 });

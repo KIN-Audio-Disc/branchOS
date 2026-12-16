@@ -5,7 +5,7 @@ The advertised device names and the KDP / Device Information UUIDs used to be
 hand-mirrored across the firmware, the host tools and the desktop mirror, kept
 in sync only by comments (docs/AUDIT_ARCH_DRAFT.md findings F-06/F-07):
 
-  * src/ble_peripheral.c        (AP510_UUID macro + "KIN Media" name)
+  * src/ble_ids.h               (generated UUIDs + "KIN Media" name)
   * src/ble_mini_host.h         (BLE_MINI_HOST_NAME)
   * ports/miniBLE/miniBLE.c     (adv + characteristic byte arrays, name)
   * tools/ble_probe.py, ble_radio_health.py, kdp_ble_bridge.py,
@@ -26,7 +26,7 @@ the 128-bit UUIDs are transmitted least-significant byte first on the wire
 (BT Core Spec Vol 3 Part C §11.1), so the 16-byte advertisement/GATT arrays
 are the byte-reverse of the canonical hex string. uuid_bytes_le() below is
 the single derivation used by the generator for every emitted byte array;
-it matches ns_ble_char2uuid() (src/ble_peripheral.c) and the gatt_mini.c
+it matches the generated src/ble_ids.h macros and the gatt_mini.c
 128-bit serialisation (ports/miniBLE).
 """
 
@@ -36,13 +36,11 @@ from __future__ import annotations
 # Device names.
 #
 # The firmware advertises "KIN Media" (both hosts set the local name from
-# these). "AP510DL-BLE" is the historical alternate that older tools still
-# match against, so scanners accept both: a scanner that filtered strictly on
-# the alternate name (which no firmware advertises) made the device invisible.
+# these). It is the only identity: scanners match this one name, so no legacy
+# alternate can make the device invisible.
 # ---------------------------------------------------------------------------
 DEVICE_NAME = "KIN Media"
-DEVICE_NAME_ALT = "AP510DL-BLE"
-DEVICE_NAMES = (DEVICE_NAME, DEVICE_NAME_ALT)
+DEVICE_NAMES = (DEVICE_NAME,)
 
 # ---------------------------------------------------------------------------
 # The UUID table.
@@ -80,8 +78,8 @@ C_MACRO_PREFIX = "AP510_BLE_UUID_"
 def uuid_hex(canonical: str) -> str:
     """The 32 lowercase hex chars of a canonical UUID string (no dashes).
 
-    This is the input form ns_ble_char2uuid() parses (src/ble_peripheral.c
-    used to build it by string concatenation in the AP510_UUID macro).
+    This is the input form the generator parses into src/ble_ids.h; the
+    wire bytes are serialised by ports/miniBLE.
     """
     return canonical.replace("-", "")
 

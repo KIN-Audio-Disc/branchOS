@@ -1,0 +1,172 @@
+{
+  "clear": {
+    "mode": "nema",
+    "symbols": ["nema_clear"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "style": {
+    "mode": "engine",
+    "reason": "Unified 18-byte pen/blend/ink state owned by the KDP engine; draw candidates consume it, none replaces it."
+  },
+  "rect": {
+    "mode": "nema",
+    "symbols": ["nema_fill_rect"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "line": {
+    "mode": "nema",
+    "symbols": ["nema_draw_line"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "triangle": {
+    "mode": "nema",
+    "symbols": ["nema_fill_triangle"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "gradient_linear": {
+    "mode": "nema",
+    "symbols": ["nema_set_gradient"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "gradient_radial": {
+    "mode": "nema",
+    "symbols": ["nema_vg_paint_set_grad_linear", "nema_vg_paint_set_grad_radial"],
+    "headers": ["NemaVG/nema_vg_paint.h"],
+    "fidelity": "golden-required"
+  },
+  "cd_disc": {
+    "mode": "no-equivalent",
+    "reason": "No vendored Nema primitive for the CD data-side integer Stam grating, radial Fresnel coat and fixed zone fill."
+  },
+  "clip": {
+    "mode": "engine",
+    "reason": "Frame-scoped clip rectangle and its push/pop unwind are KDP canvas state, not a Nema draw verb."
+  },
+  "clip_reset": {
+    "mode": "engine",
+    "reason": "Clears KDP-owned clip state; no pixel and no Nema equivalent to the KDP clip stack."
+  },
+  "transform": {
+    "mode": "engine",
+    "reason": "3x3 16.16 affine canvas state plus the wire's named transform refusals belong to the KDP engine."
+  },
+  "transform_reset": {
+    "mode": "engine",
+    "reason": "Restores the KDP-owned identity canvas state; no pixel and no Nema verb."
+  },
+  "push": {
+    "mode": "engine",
+    "reason": "Opens a KDP executor state scope (pen, blend, clip, transform, shadow); no single Nema symbol."
+  },
+  "pop": {
+    "mode": "engine",
+    "reason": "Closes a KDP executor state scope and restores exactly what push saved; no single Nema symbol."
+  },
+  "ring": {
+    "mode": "nema",
+    "symbols": ["nema_draw_circle"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "arc": {
+    "mode": "nema",
+    "symbols": ["nema_raster_stroked_arc_aa"],
+    "headers": ["NemaGFX/nema_raster.h"],
+    "fidelity": "golden-required"
+  },
+  "ellipse": {
+    "mode": "nema",
+    "symbols": ["nema_vg_draw_ellipse"],
+    "headers": ["NemaVG/nema_vg.h"],
+    "fidelity": "golden-required"
+  },
+  "polygon": {
+    "mode": "nema",
+    "symbols": ["nema_fill_triangle_fan_f"],
+    "headers": ["NemaGFX/nema_provisional.h"],
+    "fidelity": "golden-required"
+  },
+  "curve": {
+    "mode": "nema",
+    "symbols": ["nema_vg_path_set_shape", "nema_vg_draw_path"],
+    "headers": ["NemaVG/nema_vg_path.h", "NemaVG/nema_vg.h"],
+    "fidelity": "golden-required"
+  },
+  "res_declare": {
+    "mode": "engine",
+    "reason": "Resource/LOD declaration is a KDP lifecycle op; a Nema texture bind is draw-time, not a wire resource owner."
+  },
+  "res_chunk": {
+    "mode": "engine",
+    "reason": "KDP resource payload transfer with contiguity enforcement; no Nema vertex."
+  },
+  "res_commit": {
+    "mode": "engine",
+    "reason": "KDP resource commit and CRC ownership; no Nema vertex."
+  },
+  "res_evict": {
+    "mode": "engine",
+    "reason": "KDP resource lifetime and eviction ownership; no Nema vertex."
+  },
+  "font_face": {
+    "mode": "engine",
+    "reason": "Font-face metadata announcement belongs to the KDP engine; not a Nema font bind or glyph call."
+  },
+  "input_desc": {
+    "mode": "engine",
+    "reason": "Input hardware description belongs to the host; the KDP executor reports it unsupported and writes no pixel."
+  },
+  "input_state": {
+    "mode": "engine",
+    "reason": "Input state belongs to the host; the KDP executor reports it unsupported and writes no pixel."
+  },
+  "text": {
+    "mode": "nema",
+    "symbols": ["nema_print"],
+    "headers": ["NemaGFX/nema_font.h"],
+    "fidelity": "golden-required"
+  },
+  "text_shadow": {
+    "mode": "engine",
+    "reason": "Pinned 12-byte Sepia shadow state owned by the KDP engine; the text draw carries no shadow field."
+  },
+  "point": {
+    "mode": "nema",
+    "symbols": ["nema_raster_pixel"],
+    "headers": ["NemaGFX/nema_raster.h"],
+    "fidelity": "golden-required"
+  },
+  "coverage_blit": {
+    "mode": "nema",
+    "symbols": ["nema_bind_src_tex", "nema_blit"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "image": {
+    "mode": "nema",
+    "symbols": ["nema_blit_rect_fit", "nema_blit_rotate_pivot"],
+    "headers": ["NemaGFX/nema_graphics.h"],
+    "fidelity": "golden-required"
+  },
+  "state_core": {
+    "mode": "engine",
+    "reason": "Frame-carried core TLV state record; core-owned data, no pixel and no Nema verb."
+  },
+  "state_host": {
+    "mode": "engine",
+    "reason": "Frame-carried shell TLV state record; shell-owned opaque words, no pixel and no Nema verb."
+  },
+  "motion_state": {
+    "mode": "engine",
+    "reason": "Frame-carried core motion/transition TLV record; honest Q16 readback, no pixel effect and no Nema verb."
+  },
+  "end_frame": {
+    "mode": "engine",
+    "reason": "Frame control and CRC-16 writer owned by the KDP engine; Nema has no frame/CRC op."
+  }
+}

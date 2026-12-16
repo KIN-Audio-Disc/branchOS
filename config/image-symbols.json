@@ -56,8 +56,8 @@
     "audio_player_task": "integration 3: the real bounded dr_mp3 decode/dispatch from src/audio_player.c, which is now the single owner of the player API. system_tasks_audio_decode() calls it exactly once from the native IRQ 92 I2S hand-off; one call decodes at most AUDIO_PLAYER_BUFFER_FRAMES frames and makes at most one non-blocking i2s_out_write to the live codec sink. No second player definition, timer or software task exists."
   },
   "known_absent": {
-    "vApplicationTickHook": "removed authority: step 7 deleted the FreeRTOS tick hook; SysTick is RTIC's ui_source_tick through __wrap_SysTick_Handler and STimer compare0 is the only housekeeping cadence",
+    "vApplicationTickHook": "removed authority: step 7 deleted the legacy scheduler tick hook; SysTick is RTIC's ui_source_tick through __wrap_SysTick_Handler and STimer compare0 is the only housekeeping cadence",
     "ap510_rtic_tick_1ms": "removed authority: step 5a's 1 ms tick bridge was deleted; no 1 kHz scheduler remains, only the SysTick and STimer hardware vectors",
-    "xTaskCreate": "removed authority: step 7 removed the scheduler and every task creation; the four hardware tasks are NVIC/exception-bound RTIC tasks, not FreeRTOS tasks"
+    "xTaskCreate": "removed authority: step 7 removed the scheduler and every task creation; the four hardware tasks are NVIC/exception-bound RTIC tasks, not legacy scheduler tasks"
   }
 }

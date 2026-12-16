@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Fetch and patch the public Apollo510L BLE transport snapshot."""
+"""Fetch the vendor-signed CM4 controller update scripts.
+
+The BLE transport itself is now first-party source under
+``ports/miniBLE/transport``; it is built from the repository and needs no
+sparse checkout or patch chain. This tool only provisions the read-only J-Link
+OTA scripts that an owner uses with ``make ble-controller-install``.
+"""
 
 from __future__ import annotations
 
@@ -11,17 +17,12 @@ from pathlib import Path
 REPOSITORY = "https://github.com/AmbiqAI/neuralSPOT.git"
 REVISION = "9eb45d1d48017e5ce9cfc7249a4f6ecad4fd40f5"
 SPARSE_PATHS = (
-    "extern/AmbiqSuite/test3/CMSIS/ARM/Include",
-    "extern/AmbiqSuite/test3/devices",
-    "extern/AmbiqSuite/test3/src",
-    "extern/AmbiqSuite/test3/third_party/open-amp",
-    "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/510L_radio",
     "extern/AmbiqSuite/test3/tools/apollo330P_scripts/firmware_updates/cm4_ble_updates",
 )
+UPDATE_ROOT = "extern/AmbiqSuite/test3/tools/apollo330P_scripts/firmware_updates/cm4_ble_updates"
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DESTINATION = ROOT / "modules" / "neuralspot-ble-sdk"
-PATCHES = tuple(sorted((ROOT / "patches" / "ble").glob("*.patch")))
 
 
 def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
@@ -36,54 +37,10 @@ def run(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
     return result.stdout.strip() if capture else ""
 
 
-def patches_applied(destination: Path) -> bool:
-    """Read-only proof that the bare-metal patch set is present."""
-    try:
-        radio = (destination / "extern/AmbiqSuite/test3/src/am_devices_510L_radio.c").read_text()
-        alloc = (
-            destination
-            / "extern/AmbiqSuite/test3/third_party/open-amp/libmetal/lib/system/freertos/alloc.h"
-        ).read_text()
-        hci = (
-            destination / "extern/AmbiqSuite/test3/third_party/cordio/ble-host/sources/hci/ambiq/"
-            "510L_radio/hci_drv_510L_radio.c"
-        ).read_text()
-        vrings = (
-            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
-            "backends/ipc_rpmsg_static_vrings.c"
-        ).read_text()
-        rpmsg = (
-            destination / "extern/AmbiqSuite/test3/third_party/open-amp/apps/ipc_service/"
-            "include/ipc/ipc_rpmsg.h"
-        ).read_text()
-    except OSError:
-        return False
-    return (
-        "void am_devices_510L_radio_poll(void)" in radio
-        and "__atomic_exchange_n(&g_bIpcMboxPending" in radio
-        and "am_devices_510L_radio_work_pending(void)" in radio
-        and "IPC mailbox notify failed" in radio
-        and "g_ap510_hci_tx_count" in hci
-        and "NVDS_PARAMETER_BD_ADDRESS" in hci
-        and "VIRTIO_ROLE_IS_DRIVER(rvdev->vdev)" in vrings
-        and "volatile bool peer_bound;" in rpmsg
-        and "return malloc(size);" in alloc
-    )
-
-
-def apply_patches(destination: Path) -> None:
-    """Apply the pinned bare-metal patches, failing loudly on any drift."""
-    if patches_applied(destination):
-        return
-    if not PATCHES:
-        raise RuntimeError("no patches/ble/*.patch files; the bare-metal build needs them")
-    for patch in PATCHES:
-        # --check is not an optimisation: a patch that no longer fits the pinned
-        # snapshot is a pin defect, not a warning to swallow.
-        run("git", "apply", "--check", "--recount", str(patch), cwd=destination)
-        run("git", "apply", "--recount", str(patch), cwd=destination)
-    if not patches_applied(destination):
-        raise RuntimeError("patch chain applied but its markers are absent")
+def update_scripts_present(destination: Path) -> bool:
+    """Read-only proof that the pinned J-Link update scripts are present."""
+    root = destination / UPDATE_ROOT
+    return (root / "history.txt").is_file() and any(root.glob("ble_v1*/jlink-load_cm4_BLE_v1*.txt"))
 
 
 def main() -> int:
@@ -128,14 +85,11 @@ def main() -> int:
         run("git", "sparse-checkout", "init", "--cone", cwd=destination)
         run("git", "sparse-checkout", "set", *SPARSE_PATHS, cwd=destination)
 
-    if args.check:
-        if not patches_applied(destination):
-            print(f"patches missing: {destination}", file=sys.stderr)
-            return 1
-    else:
-        apply_patches(destination)
+    if args.check and not update_scripts_present(destination):
+        print(f"update scripts missing: {destination}", file=sys.stderr)
+        return 1
 
-    print(f"Apollo510L BLE dependency ready: neuralSPOT {REVISION}")
+    print(f"Apollo510L controller update scripts ready: neuralSPOT {REVISION}")
     return 0
 
 

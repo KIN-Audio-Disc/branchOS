@@ -118,7 +118,7 @@ diary.
 
 **Where — the SRAM panic page (this is the honest budget):**
 
-Map audit of `build/gcc-release-ble/ap510dl_template.map` (BLE image):
+Map audit of `build/gcc-release-ble/branchos.map` (BLE image):
 
 | Region | Extent | Used | Free |
 |---|---|---|---|
@@ -387,6 +387,12 @@ no RE edits). The `0x20210940` panic page is clear of any CM4 usage. Evidence:
 | 0x3c0000–0x3cffff (private RAM: stack, heap, globals, dispatch tables, transport slots) | 0x003C'0000–0x003C'FFFF | **RS TCM RAM — Radio subsystem TCM RAM (64 kB)**, a block **separate** from System SRAM | datasheet Table 4 p.33; `read_memory @ 0x0` = `18 95 3c 00` → vector-table initial SP = **0x003c9518**; data tables at 0x5cf90/0x5ed68 hold RS-TCM base **0x003ca934** |
 | 0x40034000–0x400343FF (BT IPC mailbox D2M/M2D FIFO) | 0x4003'4000–0x4003'43FF | peripheral `BT IPC Mailbox` (not RAM) | datasheet Table 5 p.34; `docs/BLE_TRANSPORT_SPEC.md` §3.3 |
 | System SRAM (host↔CM4 SHM window) | 0x2008'0000–0x2023'FFFF (1.75 MB) | System SRAM — used by CM4 **only** for the host-configured IPC shared-memory window placed at the **base** | `am_devices_510L_radio.c` SHM-config handshake; `docs/BLE_BRINGUP_INVESTIGATION.md:927` `g_sIpcBackend.shm_addr=0x20080100, shm_size=0x3020` (both cores share this buffer at the same numeric base, `:932`) |
+
+> **Correction (2026-12-15):** the `0x003C0000` column above is the **CM4-side**
+> address view, not an M55-accessible window. A live M55 load from `0x003c5e70`
+> produces a precise BusFault (`CFSR=0x8200`, `BFAR=0x003c5e70`) escalated to
+> HardFault, and mapping an MPU region over `0x003c0000..0x003cffff` does not
+> help. See `docs/BLE_DIAG_REPORTS/2026-12-15-radio-status-2.md`.
 
 Key conclusion for Q1: the CM4's **own** stack/heap/data is in the **RS TCM RAM**
 (0x3c0000, M55 0x003C0000) — a physically **distinct** 64 kB SRAM block, *not* System SRAM.

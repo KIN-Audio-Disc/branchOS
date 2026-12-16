@@ -53,8 +53,8 @@ target_compile_definitions(${NSX_BOARD_FLAGS_TARGET} INTERFACE
 nsx_apply_toolchain_flags(${NSX_BOARD_FLAGS_TARGET})
 
 # board_flags carries the SoC flags so that nsx::soc_hal (which links
-# nsx::board_flags) and every downstream consumer (core, FreeRTOS port) sees
-# the full SoC define set.
+# nsx::board_flags) and every downstream consumer (core and, historically, the
+# legacy scheduler port) sees the full SoC define set.
 target_link_libraries(${NSX_BOARD_FLAGS_TARGET} INTERFACE ${NSX_SOC_FLAGS_TARGET})
 target_link_libraries(${NSX_BOARD_TARGET} INTERFACE ${NSX_BOARD_FLAGS_TARGET})
 

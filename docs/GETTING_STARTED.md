@@ -16,6 +16,9 @@ The tools have separate jobs:
 - **SEGGER RTT** carries text logs from the target over the SWD link without
   consuming a UART (SWO/ITM is not functional on this board — see
   `docs/DEBUGGING.md`).
+- **RTIC 2** is the fixed chief orchestrator in Rust: four hardware tasks, no
+  selectable C/FreeRTOS scheduler. **miniBLE** is the sole BLE host; its
+  transport is first-party.
 
 Software-only work—formatting, host tests, static analysis, and compilation—does
 not require the EVB, J-Link, or DFP.
@@ -25,8 +28,8 @@ not require the EVB, J-Link, or DFP.
 Because the repository is private, use a GitHub account that has access:
 
 ```sh
-git clone git@github.com:two1zero3/ap510dl-template.git
-cd ap510dl-template
+git clone git@github.com:two1zero3/branchOS.git
+cd branchos
 ```
 
 HTTPS cloning works as well if your Git credentials are configured.
@@ -80,14 +83,20 @@ Use `make check-versions` to see any version mismatch. The source of truth is
 make
 ```
 
-The main outputs appear under `build/apollo510dL_evb/`:
+The main outputs appear under `build/gcc-debug/`:
 
-- `ap510dl_template` — ELF file containing code and debug information
-- `ap510dl_template.bin` — raw bytes sent to flash
-- `ap510dl_template.map` — link map showing why every object was included
+- `branchos` — ELF file containing code and debug information
+- `branchos.bin` — raw bytes sent to flash
+- `branchos.map` — link map showing why every object was included
 - `compile_commands.json` — exact compiler invocations for clangd and analysis
 
 Run `make size` to interpret the image against checked-in memory limits.
+
+A software-only build proves compilation and host tests, not hardware
+behaviour. BLE hardware-in-the-loop is a separate, owner-run check: with the
+unchanged installed controller (`75fa468a…`), the corrected five-word A870
+request reaches `stage=6 ready` and advertises as `KIN Media` — see
+[Bluetooth LE](BLUETOOTH.md).
 
 ## 5. Install hardware-only tools
 
@@ -150,6 +159,10 @@ make PROBE=123456789 hil-test
 
 ## Next steps
 
-- Read [Architecture](ARCHITECTURE.md) before adding a peripheral or RTOS.
+- Read [Architecture](ARCHITECTURE.md) before adding a peripheral; RTIC 2 is
+  the fixed scheduler foundation ([RTIC ADR](RTIC_ADR.md)) and FreeRTOS is
+  retired.
+- Read [Bluetooth LE](BLUETOOTH.md) for the solved BLE HIL and the first-party
+  transport; the next roadmap stop is LE Audio ([Roadmap](ROADMAP.md)).
 - Read [Debugging](DEBUGGING.md) for breakpoints and fault investigation.
 - Use [Troubleshooting](TROUBLESHOOTING.md) when setup or probing fails.

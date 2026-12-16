@@ -7,7 +7,7 @@
       "request": "launch",
       "servertype": "jlink",
       "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/build/gcc-debug/ap510dl_template",
+      "executable": "${workspaceFolder}/build/gcc-debug/branchos",
       "device": "Cortex-M55",
       "interface": "swd",
       "runToEntryPoint": "main",

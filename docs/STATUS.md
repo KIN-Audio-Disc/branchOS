@@ -1,8 +1,9 @@
 # Firmware & Model Status
 
-Last updated: 2026-12-14 (RTIC one-image landing). Rows marked **HISTORICAL**
-record an earlier stage and are not claims about the current image; the current
-authority is `docs/RTIC_PILOT_ADR.md`.
+Last updated: 2026-12-16 (RTIC one-image landing, rename complete, BLE HIL solved).
+Rows marked **HISTORICAL** record an earlier stage and are not claims about the
+current image. The runtime authority is `docs/RTIC_ADR.md` (RTIC 2 is the
+foundation, not a pilot); the vendor boundary is `docs/BLE_OWNERSHIP_PLAN.md`.
 
 ## Platform
 
@@ -79,7 +80,7 @@ Trained weights and WER baseline are pending.
 | EQ coefficient math | **DONE (host-tested)** | `aic3204_dsp.c`, `aic3204_peq.c`, `aic3204_djm_eq.c` — pure math used by the bound path |
 | **DSP chain** (FIR, limiter, mixer) | **PENDING** | FIR, dynamics and mixing are not yet in the signal chain |
 | GPU-accelerated FFT visualization | **PENDING** | Display service exists, no audio viz |
-| Build integration | **DONE (one image)** | `src/audio_board_bindings.c`, `src/audio_player.c` and the vendored `am_hal_i2s.c` are linked into `ap510dl_template`; there is no `AP510_ENABLE_AIC3204` option |
+| Build integration | **DONE (one image)** | `src/audio_board_bindings.c`, `src/audio_player.c` and the vendored `am_hal_i2s.c` are linked into `branchos`; there is no `AP510_ENABLE_AIC3204` option |
 
 ### Other subsystems
 
@@ -89,7 +90,30 @@ Trained weights and WER baseline are pending.
 | NemaGFX GPU | DONE | 2D GPU rendering |
 | WASM (WAMR) | DONE | Creative-code runtime |
 | TinyUSB MSC / CDC | DONE (one image) | TinyUSB is linked unconditionally; `AP510_ENABLE_USB_MSC` only exposes the LUN, CDC is always present |
-| RTIC hardware tasks | DONE | Four run-to-completion tasks: native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95; no C tasks or scheduler heap |
+| RTIC hardware tasks | DONE | Chief orchestrator: four run-to-completion tasks (native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95); no C tasks, no scheduler heap; FreeRTOS retired and the rename to `rust/rtic/` is complete |
+| BLE host / transport | DONE | miniBLE is the sole linked host; `ports/miniBLE/transport/` is first-party (no sparse snapshot or patch chain); Cordio/WSF removed |
+| BLE HIL | **SOLVED (2026-12-16)** | Unchanged controller (`75fa468a…`), five-word A870 request; `stage=6 ready`, `radio=0`, `opmode=0`, `adv=1` as `KIN Media` |
+
+### BLE HIL — SOLVED (2026-12-16)
+
+The stage-3 bring-up failure recorded earlier here and in
+`docs/CM4_DUAL_MODE_INTERFACE.md` is **resolved**. The controller was not
+replaced: post-extract SHA-256 is still `75fa468a…`. The fix was host-side —
+the five-word request `{0xA870, 3, shm_addr, shm_size, 704}` is now sent before
+`ipc_service_open_instance()`, and the `AP510_NO_SHM_CONFIG_HANDSHAKE` shortcut
+is gone. Boot now reports `stage=6 (ready) status=0 radio_status=0
+opmode_status=0`, `advertising=1 hci_events=14 cmd_cmpl=14 hci_err=0`, and
+advertises as `KIN Media`. Evidence:
+[2026-12-15 radio status](BLE_DIAG_REPORTS/2026-12-15-radio-status-2.md).
+
+HISTORICAL (retracted 2026-12-16): the "no A870 receiver in this image" and
+"P2 HIL blocked on inbound-ACL delivery" findings diagnosed the skipped or
+four-word handshake, not a current controller limitation. The transport is
+first-party and pinned by `config/ble-artifacts.json`.
+
+Unrelated faults remain in the same boot log and are outside the BLE fix:
+storage/catalog unmounted (`LFS_ERR_IO`), AIC3204/I2S not bound, display/GPU
+init failed, and the creative runtime stopped.
 
 ### Music-player UI — HISTORICAL pre-port sources (deleted 2026-11-17; not current)
 
@@ -133,7 +157,11 @@ Mode. Standard HCI command groups (OGF 1–6) are dispatched via the
 `hci_group_binary_search` binary-search function (`FUN_0001fac4`) over a
 descriptor table at `0x5acf8` (8 groups × 8 bytes). LE commands use a separate
 host-facing table at `0x5bca8` (89 entries), and ISO/system commands use the
-table at `0x5ce50` (33 entries).
+table at `0x5ce50` (33 entries). This surface comes from the exported RE
+database; the locally imported Ghidra program is a smaller fresh import, so
+named-function addresses are tracked in `docs/CM4_NAMED_FUNCTIONS.md`. The
+2026-12-15 "no A870 handler" reading was retracted by the 2026-12-16 HIL proof
+(§ BLE HIL — SOLVED).
 
 ### BR/EDR command surface (groups 0–6 at `0x5acf8`)
 
@@ -199,7 +227,8 @@ is focused on the KIN music player and audio DSP pipeline.
 
 1. CMSIS-NN `ARM_MATH_AUTOVECTORIZE` is forced ON because MVE register pressure makes the hand-tuned DSP inline asm (`arm_nn_mat_mul_core_4x_s8.c`) unbuildable under MVE. GCC auto-vectorizes the C path with Helium instructions instead — functional, but the hand-tuned path may be more efficient.
 2. HISTORICAL (fixed 8651a04): the old output path populated `s_out[]` without pushing it; the current codec vtable has a `write()` entry and the player calls it.
-3. HISTORICAL (fixed 3630845, then superseded by the RTIC cutover): the FreeRTOS `audio_task` in the deleted src/app_runtime.c used to call `audio_player_task()`. Today the native RTIC hardware task (IRQ 92) calls the decode accessor once per I2S hand-off; see `docs/RTIC_PILOT_ADR.md`.
+3. HISTORICAL (fixed 3630845, then superseded by the RTIC cutover): the legacy scheduler `audio_task` in the deleted src/app_runtime.c used to call `audio_player_task()`. Today the native RTIC hardware task (IRQ 92) calls the decode accessor once per I2S hand-off; see `docs/RTIC_ADR.md`.
+4. Unresolved and unrelated to BLE (same boot log): storage/catalog unmounted (`LFS_ERR_IO`), AIC3204/I2S not bound, display/GPU init failed, creative runtime stopped. See § BLE HIL — SOLVED above.
 
 ## Mirror robustness — 2026-08-12
 
@@ -210,10 +239,11 @@ is focused on the KIN music player and audio DSP pipeline.
   9 demo items) and the desktop keeps its free-running position inside the i16
   wire range. Host test `test_uplink_position_wraps_with_device_item_count`
   proves negative positions wrap to count-1.
-- **CONN_DROP self-recovery.** `ble_peripheral.c` detects the connection-drop
+- **CONN_DROP self-recovery.** `src/ble_mini_host.c` detects the connection-drop
   signature (opens/closes without MTU/CCC) and, after two in a row with the
-  radio idle, re-arms the controller with `DmDevReset()` (HCI Reset, not a
-  power cycle). Counters in the RTT heartbeat and `[BLE-DIAG]`:
+  radio idle, re-arms the controller (`MB_ACT_RESET_REARM`: forced disconnect
+  plus re-advertising, not a power cycle). Counters in the RTT heartbeat and
+  `[BLE-DIAG]`:
   `conn / drop / streak / reset`.
 - **Desktop auto-reconnect.** `kin_mirror.c` restarts the BLE bridge on
   `STATE socket-closed` with 1/2/4 s backoff; `kdp_ble_bridge.py` no longer
@@ -235,7 +265,8 @@ is focused on the KIN music player and audio DSP pipeline.
   replay, hardware-proven incl. the D-cache-across-reset bug 4a348f7).
 - **Gate central** moved from bleak-in-TCC-bundle to the raw-pyobjc
   `ble_trace` path (255d83f); macOS-stack no-ATT windows are aggravated by
-  the bundle identity — docs/MAC_BLE_HOST.md.
+  the bundle identity (historical host-probe note; that note file is no longer
+  in this tree).
 
 ## BLE/KDP stability arc — 2026-08-12/13
 

@@ -11,7 +11,6 @@ set(NSX_APP_MODULES
     nsx-pmu-armv8m
     nsx-tooling
     nsx-cmsis-nn
-    nsx-freertos
     nsx-interrupt
     nsx-emmc
 )
@@ -24,7 +23,6 @@ set(NSX_APP_MODULE_DIR_nsx_cmsis_startup "modules/nsx-ambiq-sdk/modules/nsx-cmsi
 set(NSX_APP_MODULE_DIR_nsx_core "modules/nsx-ambiq-sdk/modules/nsx-core")
 set(NSX_APP_MODULE_DIR_nsx_pmu_armv8m "modules/nsx-pmu-armv8m")
 set(NSX_APP_MODULE_DIR_nsx_cmsis_nn "modules/ns-cmsis-nn/nsx")
-set(NSX_APP_MODULE_DIR_nsx_freertos "modules/nsx-ambiq-sdk/modules/nsx-freertos")
 set(NSX_APP_MODULE_DIR_nsx_interrupt "modules/nsx-ambiq-sdk/modules/nsx-interrupt")
 set(NSX_APP_MODULE_DIR_nsx_emmc "modules/nsx-ambiq-sdk/modules/nsx-emmc")
 

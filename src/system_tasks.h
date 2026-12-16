@@ -39,7 +39,7 @@
  *   native_mailbox_init, library_manager_init, audio_service_init,
  *   display_service_init, ap510_rtic_start()
  *
- * The four final RTIC hardware tasks are bound in rust/rtic-pilot/src/tasks.rs:
+ * The four final RTIC hardware tasks are bound in rust/rtic/src/tasks.rs:
  *   native (priority 6, am_software0_isr / IRQ 92),
  *   ui (priority 5, SysTick exception),
  *   library (priority 2, am_stimer_cmpr0_isr / IRQ 100),

@@ -2,7 +2,7 @@
 """Safe CM4 read via the on-firmware diagnostic service.
 
 The CM4 system-request (READ_MEM/READ_REG) is performed BY THE FIRMWARE'S
-BLE TASK from its running context (src/ble_peripheral.c,
+BLE TASK from its running context (src/ble_mini_host.c,
 ap510_ble_poll_cm4_probe) — exactly like normal HCI traffic. The host tool
 only:
   1. writes a request into the g_ap510_cm4_probe mailbox (safe J-Link write),
@@ -10,7 +10,7 @@ only:
 
 There is NO debugger halt and NO GDB call, so this cannot wedge the radio
 (docs/BLE_RADIO_RECOVERY.md). This replaces the old GDB-call approach which
-faulted the core (UsageFault from a halted-context FreeRTOS call).
+faulted the core (UsageFault from a halted-context legacy scheduler call).
 
 Usage:
     tools/cm4_readmem.py --addr 0x3c1552 --size 16

@@ -87,9 +87,9 @@ uses `E_mWh = sum(V*I*dt)/3600000`.
 Hook sites: DWT via `src/as_timing.h`; I2S half/full in `src/aic3204.c`; eMMC
 read/write/erase call level in `src/storage_emmc.c`; panel begin/present in
 `src/ui_source_as.c` (a slot where the guest did not present is
-`PANEL_STATIC`); `dr_mp3` decode in `src/audio_player.c`; BLE radio poll and
-the real `__WFI()` sleep in `src/ble_peripheral.c`. A hook is not a link
-claim.
+`PANEL_STATIC`); `dr_mp3` decode in `src/audio_player.c`; BLE radio poll in
+`src/ble_mini_host.c` (the old `__WFI()` sleep site was retired with the
+deleted legacy host). A hook is not a link claim.
 
 ## Paired-run procedure and acceptance
 

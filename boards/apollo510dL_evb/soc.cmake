@@ -1,8 +1,8 @@
 # Role fragment: SoC. SoC fact load + the nsx::soc_flags interface target.
 # SoC facts (NSX_SOC_* + NSX_CPU/NSX_FPU/NSX_FLOAT_ABI/NSX_ABI_FLAGS) come from
 # the nsx-ambiq-sdk single source of truth so they cannot drift from the SDK's
-# own SoC descriptor. This also publishes the RTOS port facts the optional
-# nsx-freertos module consumes. nsx_load_soc_facts() is provided by the SDK's
+# own SoC descriptor. This also publishes the RTOS port facts once used by the
+# retired legacy scheduler module. nsx_load_soc_facts() is provided by the SDK's
 # auto-included cmake/nsx_soc_facts.cmake.
 nsx_load_soc_facts("apollo510L")
 

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * miniBLE host integration for ble_task (AP510_BLE_HOST=miniBLE).
+ * miniBLE host integration for ble_task. miniBLE is the sole BLE host;
+ * the retired AP510_BLE_HOST selection knob and Cordio/WSF ports are gone.
  *
  * Target-owned: AMBIQ radio/HCI, the installed CM4 controller, the RTT
  * markers, the CM4 READ_MEM/READ_REG probe, the soft panic dump, MRAM bond
@@ -40,6 +41,44 @@
 /* Cordio parity: the working image sets TX power to +4 dBm through the Ambiq
  * vendor HCI (0xFC83) mapped by radio_mini_set_tx_power(). */
 #define BLE_MINI_HOST_TX_POWER_DBM 4
+
+/* ---- Boot init diagnostics ---------------------------------------------
+ * SRAM-resident stage/status record for `arachnid diag` and the [HIL] FAIL
+ * report. Stage codes are shared with tools/arachnid.py and the playbook:
+ * 0 pre-init, 1 bond-store init, 2 mb_init, 3 mini_ble_init, 4 TX power,
+ * 5 adv start, 6 ready. `used` keeps every field through --gc-sections even
+ * when a failed boot never reaches a reader in the application.
+ */
+#define BLE_MINI_DIAG_USED __attribute__((used))
+volatile uint32_t g_ble_mini_diag_stage BLE_MINI_DIAG_USED;
+volatile uint32_t g_ble_mini_diag_status BLE_MINI_DIAG_USED;
+volatile uint32_t g_ble_mini_diag_radio_status BLE_MINI_DIAG_USED;
+volatile uint32_t g_ble_mini_diag_opmode_status BLE_MINI_DIAG_USED;
+
+/* The driver defines this only in images that include the Ambiq radio
+ * transport; a weak reference keeps diagnostics safe on images without it. */
+extern volatile uint32_t g_ui32RssOpmodeReqStatus __attribute__((weak));
+
+static const char *const s_ble_mini_diag_stage_names[] = {
+    "pre-init",        /* 0 */
+    "bond-store-init", /* 1 */
+    "mb_init",         /* 2 */
+    "mini_ble_init",   /* 3 */
+    "tx-power",        /* 4 */
+    "adv_start",       /* 5 */
+    "ready",           /* 6 */
+};
+
+static const char *ble_mini_diag_stage_name(uint32_t stage) {
+    const uint32_t count =
+        (uint32_t)(sizeof(s_ble_mini_diag_stage_names) / sizeof(s_ble_mini_diag_stage_names[0]));
+    return stage < count ? s_ble_mini_diag_stage_names[stage] : "unknown";
+}
+
+static void ble_mini_diag_fail(uint32_t stage, long status) {
+    printf("[DIAG] ble_mini_init stage=%lu name=%s status=%ld\r\n", (unsigned long)stage,
+           ble_mini_diag_stage_name(stage), status);
+}
 
 /* ---- CM4 diagnostic probe ----
  * A host tool (tools/cm4_readmem.py) writes a READ_MEM/READ_REG request into
@@ -203,7 +242,7 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
     if (evt == NULL)
         return;
 
-    const uint32_t now = xTaskGetTickCount();
+    const uint32_t now = ap510_baremetal_tick_ms();
     mb_action_t actions[BLE_MINI_HOST_ACTION_CAP];
     mb_action_t ignored[2];
 
@@ -298,29 +337,60 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
 }
 
 int ble_mini_host_init(void) {
-    /* MRAM restore: a broken journal only logs; BLE must still come up. */
+    /* Stage 0: every diagnostic field is valid before any driver runs. */
+    g_ble_mini_diag_stage = 0U;
+    g_ble_mini_diag_status = 0U;
+    g_ble_mini_diag_radio_status = 0xFFFFFFFFU;
+    g_ble_mini_diag_opmode_status = 0xFFFFFFFFU;
+
+    /* Stage 1: MRAM restore; a broken journal only logs, BLE still comes up. */
+    g_ble_mini_diag_stage = 1U;
     const ap510_bond_store_status_t bond_status = ap510_bond_store_init();
+    g_ble_mini_diag_status = (uint32_t)(int32_t)bond_status;
     if (bond_status != AP510_BOND_STORE_OK) {
+        ble_mini_diag_fail(1U, (long)(int)bond_status);
         printf("[ERROR] bond store init failed (status=%d); continuing without "
                "restored bonds\r\n",
                (int)bond_status);
     }
 
-    /* Arm the engine before the stack can raise its first event: mini_ble_init()
-     * calls back into ble_mini_host_evt_cb(). */
-    if (mb_init(&s_mb) != MB_OK)
-        return -1;
+    /* Stage 2: arm the engine before the stack can raise its first event:
+     * mini_ble_init() calls back into ble_mini_host_evt_cb(). */
+    g_ble_mini_diag_stage = 2U;
+    const int32_t mb_ret = mb_init(&s_mb);
+    g_ble_mini_diag_status = (uint32_t)mb_ret;
+    if (mb_ret != MB_OK) {
+        ble_mini_diag_fail(2U, (long)mb_ret);
+        return -2; /* distinct: identifies stage 2 in [HIL] FAIL status= */
+    }
 
+    /* Stage 3: the miniBLE stack (radio + HCI + GATT bring-up). */
+    g_ble_mini_diag_stage = 3U;
     mini_ble_err_t ret = mini_ble_init(BLE_MINI_HOST_NAME, ble_mini_host_evt_cb);
-    if (ret != MINI_BLE_OK)
-        return -1;
+    g_ble_mini_diag_status = (uint32_t)(int32_t)ret;
+    if (&g_ui32RssOpmodeReqStatus != NULL)
+        g_ble_mini_diag_opmode_status = g_ui32RssOpmodeReqStatus;
+    if (ret != MINI_BLE_OK) {
+        ble_mini_diag_fail(3U, (long)(int)ret);
+        return -3; /* distinct: identifies stage 3 in [HIL] FAIL status= */
+    }
 
+    /* Stage 4: Cordio-parity TX power (driver call, no status return). */
+    g_ble_mini_diag_stage = 4U;
     radio_mini_set_tx_power(BLE_MINI_HOST_TX_POWER_DBM);
+    g_ble_mini_diag_status = 0U;
 
+    /* Stage 5: make the device discoverable. */
+    g_ble_mini_diag_stage = 5U;
     ret = mini_ble_adv_start(BLE_MINI_HOST_ADV_INTERVAL_MS);
-    if (ret != MINI_BLE_OK)
-        return -2;
+    g_ble_mini_diag_status = (uint32_t)(int32_t)ret;
+    if (ret != MINI_BLE_OK) {
+        ble_mini_diag_fail(5U, (long)(int)ret);
+        return -5; /* distinct: identifies stage 5 in [HIL] FAIL status= */
+    }
 
+    g_ble_mini_diag_stage = 6U; /* ready */
+    g_ble_mini_diag_status = 0U;
     return 0;
 }
 
@@ -358,7 +428,7 @@ void ble_mini_host_poll(void) {
     ap510_ble_poll_cm4_probe();
     (void)ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
 
-    const uint32_t now = xTaskGetTickCount();
+    const uint32_t now = ap510_baremetal_tick_ms();
     mb_action_t actions[BLE_MINI_HOST_ACTION_CAP];
     const int32_t action_count = mb_health_tick(&s_mb, now, actions, BLE_MINI_HOST_ACTION_CAP);
     if (action_count > 0) {

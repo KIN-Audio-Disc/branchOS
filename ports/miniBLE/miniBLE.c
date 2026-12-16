@@ -156,9 +156,9 @@ static int read_status_report(uint16_t conn, uint16_t attr, uint8_t *buf, uint16
     return 0;
 }
 
-/* Device Information values — same strings as the Cordio image
- * (src/ble_peripheral.c s_device_info) so clients see identical DIS reads
- * across hosts. (Firmware Revision was dropped when the …1004 uplink pair
+/* Device Information values — the identity generated from src/ble_ids.h and
+ * serialised in this port, so clients see identical DIS reads across tools.
+ * (Firmware Revision was dropped when the …1004 uplink pair
  * grew the KDP service — see the layout comment above; no client reads it.) */
 static const char s_dis_manufacturer[] = "Ambiq";
 static const char s_dis_model[] = "Apollo510D Lite EVB";
@@ -196,18 +196,18 @@ void kdp_stream_set_mtu(uint16_t att_mtu);
 
 /* The KDP uplink decoder/apply path (src/kdp_uplink.c) lives in the app
  * for the same reason as kdp_stream_set_mtu; the …1004 write handler below
- * mirrors src/ble_peripheral.c write_uplink() and reaches the app layer
- * through these two forward-declared entry points. */
+ * is the one uplink write path and reaches the app layer through these two
+ * forward-declared entry points. */
 size_t kdp_uplink_message_length(uint8_t opcode);
 unsigned int kdp_uplink_apply(const uint8_t *data, size_t length);
 
 /* KDP uplink write (…1004, handle 0x000B): mirror clients send encoder
  * position and button events back to the device (KDP.md §3.4) — the
  * exact byte semantics the bridge/desktop tools encode
- * (tools/kdp_ble_bridge.py, desktop/kdp_decoder.h). Mirrors the Cordio
- * write_uplink() in src/ble_peripheral.c: the ATT write path does not carry
- * the received length, so the exact message length is derived from the first
- * byte (opcode) via kdp_uplink_message_length() and only that many bytes are
+ * (tools/kdp_ble_bridge.py, desktop/kdp_decoder.h). The ATT write path does
+ * not carry the received length, so the exact message length is derived from
+ * the first byte (opcode) via kdp_uplink_message_length() and only that many
+ * bytes are
  * applied; an unknown or truncated opcode is dropped, never rejected at the
  * ATT layer (a newer client must not be able to make writes start failing).
  * Both write types ride this one handle — Write Command for ENC_STATE
@@ -233,8 +233,8 @@ uint16_t mini_ble_uplink_handle(void) {
 
 static void mini_ble_on_mtu_changed(uint16_t mtu) {
     /* Keep miniBLE's own MTU in sync with gatt_mini's, surface the change to
-     * the application, and resize the KDP stream chunks (parity with
-     * src/ble_peripheral.c MTU_UPDATED handling). */
+     * the application, and resize the KDP stream chunks (the single MTU_UPDATED
+     * handling path). */
     s_mtu = mtu;
     if (s_app_cb) {
         mini_ble_evt_t evt;
@@ -663,8 +663,11 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
     s_app_cb = cb;
 
     int ret = radio_mini_init(hci_mini_radio_rx, NULL);
-    if (ret != 0)
+    if (ret != 0) {
+        printf("[DIAG] miniBLE init radio_mini_init failed ret=%d enum=%d\r\n", ret,
+               (int)MINI_BLE_ERR_IPC);
         return MINI_BLE_ERR_IPC;
+    }
 
     hci_mini_init(hci_evt_handler);
     hci_mini_set_acl_cb(process_acl_data);
@@ -919,8 +922,11 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
      * unable to form a connectable ADV PDU), all channels, no filter. This
      * frame is byte-identical in shape to what the working Cordio image sends. */
     ret = hci_le_set_adv_params(interval, interval, 0, 0, 0, NULL, 0x07, 0);
-    if (ret != 0)
+    if (ret != 0) {
+        printf("[DIAG] miniBLE adv_start hci_le_set_adv_params failed ret=%d enum=%d\r\n", ret,
+               (int)MINI_BLE_ERR_HCI);
         return MINI_BLE_ERR_HCI;
+    }
     hci_drain_events(HCI_CMD_DRAIN_MS);
 
     /* Pad adv data to exactly 31 bytes with zeros — Cordio parity.
@@ -930,8 +936,11 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
     memset(padded_adv, 0, sizeof(padded_adv));
     memcpy(padded_adv, adv_data, adv_len < 31 ? adv_len : 31);
     ret = hci_le_set_adv_data(padded_adv, 31);
-    if (ret != 0)
+    if (ret != 0) {
+        printf("[DIAG] miniBLE adv_start hci_le_set_adv_data failed ret=%d enum=%d\r\n", ret,
+               (int)MINI_BLE_ERR_HCI);
         return MINI_BLE_ERR_HCI;
+    }
     /* Flow control between the advertising commands (see HCI_CMD_DRAIN_MS):
      * each one must be acknowledged by the controller before the next is
      * sent, or the burst overflows the controller's HCI command buffer and
@@ -946,14 +955,20 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
         scan_rsp[1] = 0x09;                          /* AD type: Complete Local Name */
         memcpy(&scan_rsp[2], s_adv_name, s_adv_name_len);
         ret = hci_le_set_scan_rsp_data(scan_rsp, 31);
-        if (ret != 0)
+        if (ret != 0) {
+            printf("[DIAG] miniBLE adv_start hci_le_set_scan_rsp_data failed ret=%d enum=%d\r\n",
+                   ret, (int)MINI_BLE_ERR_HCI);
             return MINI_BLE_ERR_HCI;
+        }
         hci_drain_events(HCI_CMD_DRAIN_MS);
     }
 
     ret = hci_le_set_adv_enable(true);
-    if (ret != 0)
+    if (ret != 0) {
+        printf("[DIAG] miniBLE adv_start hci_le_set_adv_enable failed ret=%d enum=%d\r\n", ret,
+               (int)MINI_BLE_ERR_HCI);
         return MINI_BLE_ERR_HCI;
+    }
     hci_drain_events(HCI_CMD_DRAIN_MS);
     g_mini_ble_health.adv_belief = 1;
     if (s_app_cb) {

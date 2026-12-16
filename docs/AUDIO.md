@@ -328,7 +328,7 @@ open, and none of them are asserted anywhere in the code or tests:
    128-frame boundaries and meets the 2.67 ms deadline — no scope capture or
    audible check exists, so this is not a hardware-ready claim.
 6. **Pinmux and physical pins.** The codec's I2C bus, MCLK, BCLK, WCLK and SDATA
-   pins on the AP510DL are not established in this repository. The vtable
+   pins on the Apollo510D board are not established in this repository. The vtable
    boundary is where they get fixed.
 7. **The `sclk = FSEL/REFCLK` relation itself.** The register descriptions name
    `FPER` in sclk units and the NCO divider in front of `MCLK`, but no separate
@@ -340,9 +340,9 @@ open, and none of them are asserted anywhere in the code or tests:
 ## Gate
 
 ```
-cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE && make check-pins
-cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE && make test-c
-cd /Volumes/KIN/FIRMWARE/AP510DL_TEMPLATE && make build-debug
+cd /Volumes/KIN/FIRMWARE/branchOS && make check-pins
+cd /Volumes/KIN/FIRMWARE/branchOS && make test-c
+cd /Volumes/KIN/FIRMWARE/branchOS && make build-debug
 ```
 
 `make test-c` is the host suite (including `aic3204_regs`, `audio_eq_wiring`

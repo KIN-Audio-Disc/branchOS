@@ -150,7 +150,7 @@ def symbol_address(elf_path, name):
 
     Map format (per symbol, two lines):
         .bss.s_advertising
-                0x20020909        0x1 CMakeFiles/.../ble_peripheral.c.obj
+                0x20020909        0x1 CMakeFiles/.../ble_mini_host.c.obj
     """
     elf = pathlib.Path(elf_path)
     map_file = elf.with_suffix(".map")
@@ -252,7 +252,7 @@ def connect_debug(jlink, serial, device="Cortex-M55", speed_khz=8000):
 def default_elf():
     """Return the current firmware ELF path, robust to CWD (uses this file's
     repo location so tools work from any directory)."""
-    return pathlib.Path(__file__).resolve().parents[1] / "build/gcc-release/ap510dl_template"
+    return pathlib.Path(__file__).resolve().parents[1] / "build/gcc-release/branchos"
 
 
 # The firmware's RTT control block (src/segger_rtt.c, .rtt_cb section) is a

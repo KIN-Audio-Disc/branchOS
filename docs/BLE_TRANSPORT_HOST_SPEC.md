@@ -45,7 +45,7 @@ resolves that document's OPEN "vring vs fixed buffer" fork from the host side.
   `docs/BLE_RADIO_RECOVERY.md:85-86`
   (`shm_addr = 0x20080100, shm_size = 0x3020, buffer_size = 704`). The current
   `build/kin` map places it at `0x20184220` (`.shared 0x20184220 0x3020`,
-  `g_pui32IpcShm` — `build/kin/ap510dl_template.map:10797-10804`). Both are in
+  `g_pui32IpcShm` — `build/kin/branchos.map:10797-10804`). Both are in
   the same `SHARED_SRAM` window (`0x20080000..0x20240000`).
 
 ### A.2 Sizes (macros that produce 0x3020)

@@ -52,10 +52,10 @@ endif
 
 FLASH_PYTHON := .venv/bin/python
 DEV_TOOLS_STAMP := .venv/.dev-tools
-FLASH_BINARY := $(BUILD_DIR)/ap510dl_template.bin
-FLASH_ELF := $(BUILD_DIR)/ap510dl_template
-BLE_FLASH_BINARY := $(BLE_BUILD_DIR)/ap510dl_template.bin
-BLE_FLASH_ELF := $(BLE_BUILD_DIR)/ap510dl_template
+FLASH_BINARY := $(BUILD_DIR)/branchos.bin
+FLASH_ELF := $(BUILD_DIR)/branchos
+BLE_FLASH_BINARY := $(BLE_BUILD_DIR)/branchos.bin
+BLE_FLASH_ELF := $(BLE_BUILD_DIR)/branchos
 BLE_TOOLCHAIN_FILE := $(abspath cmake/nsx/toolchains/arm-none-eabi-gcc.cmake)
 
 ifneq ($(strip $(JOBS)),)
@@ -74,7 +74,7 @@ endif
 
 .DEFAULT_GOAL := build
 
-.PHONY: help check-versions check-dev-tools check-pins check-hardware setup \
+.PHONY: help check-versions check-dev-tools check-pins check-ble-artifacts check-hardware setup \
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
@@ -151,6 +151,13 @@ check-dev-tools: dev-tools
 check-pins:
 	$(PYTHON) tools/check_pins.py
 	$(PYTHON) tools/check_pins.py --selftest
+
+# check-ble-artifacts pins the first-party BLE transport bytes and the vendor
+# controller descriptor. The controller .bin is a gitignored board extraction;
+# when it is absent the descriptor hash is pinned but byte verification is
+# explicitly reported as not performed.
+check-ble-artifacts:
+	$(PYTHON) tools/check_ble_artifacts.py
 
 # check-pins proves the vendored trees are the pinned commits. This proves the
 # artefacts this repo COPIES out of them are still those bytes: the frozen KDP
@@ -340,7 +347,7 @@ hil-test: flash
 configure-ble: configure-debug
 
 # The linked image is the gate, not a source-list grep. These assertions
-# prove miniBLE and CDC reached the ONE ELF, that no FreeRTOS/Cordio runtime
+# prove miniBLE and CDC reached the ONE ELF, that no legacy-scheduler/Cordio runtime
 # did, that there is exactly one KDP lock implementation, and that objcopy
 # produced a flashable image. No assertion here is skippable.
 build-ble-miniBLE: configure-ble
@@ -353,7 +360,7 @@ build-ble-miniBLE: configure-ble
 			{ echo "FAIL: required symbol $${sym} missing from $(BLE_FLASH_ELF)"; exit 1; }; \
 	done
 	@if arm-none-eabi-nm $(BLE_FLASH_ELF) | grep -Eq '[[:space:]](xTask|vTask|pvPortMalloc|vPortFree|NSX_CORDIO|hciEvtStats)'; then \
-		echo 'FAIL: FreeRTOS/Cordio symbol in the image'; exit 1; \
+		echo 'FAIL: legacy-scheduler/Cordio symbol in the image'; exit 1; \
 	fi
 	@lock_defs=$$(arm-none-eabi-nm --defined-only $(BLE_FLASH_ELF) | \
 		grep -Ec '[[:space:]]kdp_lock_(init|acquire|release)$$'); \
@@ -477,16 +484,16 @@ preflight-jobs: lint test test-c-gcc
 test-python: dev-tools
 	$(FLASH_PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
-# The Rust half of the RTIC pilot. Both legs are --locked: the exact
+# The Rust half of the RTIC runtime. Both legs are --locked: the exact
 # dependency bytes are pinned by the Cargo.lock digest in the single pin
 # authority (third_party/PINS.json, maintained by tools/check_pins.py).
 # CARGO_TARGET_DIR keeps build products under build/, never in the tree.
 test-rust:
 	CARGO_TARGET_DIR=$(RTIC_TARGET_DIR) $(CARGO) check --locked \
 		--target thumbv8m.main-none-eabihf \
-		--manifest-path rust/rtic-pilot/Cargo.toml
+		--manifest-path rust/rtic/Cargo.toml
 	CARGO_TARGET_DIR=$(RTIC_TARGET_DIR) $(CARGO) test --locked \
-		--manifest-path rust/rtic-pilot/Cargo.toml
+		--manifest-path rust/rtic/Cargo.toml
 
 test-suite: dev-tools
 	tests/run_suite.sh $(SUITE_ARGS)
@@ -532,14 +539,14 @@ hooks: dev-tools
 # Arm leg only: that tool requires arm-none-eabi-gcc even to start, so including
 # it here (or in `check-dev-tools`, which calls it) would abort before any host
 # test could run. Both version checks stay in the Arm leg.
-CI_SOFTWARE := check-pins check-generated lock-check format-check python-lint test test-rust
+CI_SOFTWARE := check-pins check-ble-artifacts check-generated lock-check format-check python-lint test test-rust
 ci-software: $(CI_SOFTWARE)
 
 # ci: the full local gate. Without ARM gcc it still runs the entire software
 # gate, then FAILS: a green `make ci` must never claim the firmware legs ran.
 # `make ci-software` is the explicitly software-only opt-out.
 ifeq ($(HAVE_TOOLCHAIN),1)
-ci: check-versions check-dev-tools check-pins check-generated lock-check lint test test-rust build symbols size stack-usage
+ci: check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
 else
 ci: ci-software
 	@echo "ci: FAIL: ARM toolchain not found — host CTest and Python passed, but build/symbols/size/stack-usage/static-analysis did NOT run" >&2
@@ -550,7 +557,7 @@ endif
 # ci-full: an alias of `ci` for callers that used the old name. It runs the
 # SAME software legs and NO hardware: flash, hil-test and ble-hil-test are
 # owner-only (constraints.json#hardware.flash), never a local make gate.
-ci-full: check-versions check-dev-tools check-pins check-generated lock-check lint test test-rust build symbols size stack-usage
+ci-full: check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
 
 # dev: fast iteration target — configure + build only, no gates, no checks.
 # Use during active development for instant feedback. Not a substitute for ci.

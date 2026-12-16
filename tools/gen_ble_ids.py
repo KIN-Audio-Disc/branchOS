@@ -97,12 +97,10 @@ def _emit_c_header() -> str:
         "#define AP510_BLE_IDS_H",
         "",
         "/*",
-        " * Advertised local names (scan response). The firmware advertises",
-        " * AP510_BLE_DEVICE_NAME; AP510_BLE_DEVICE_NAME_ALT is the historical",
-        " * alternate the iOS client and older tools still match against.",
+        " * Advertised local name (scan response): KIN Media is the only",
+        " * identity; no legacy alternate is emitted.",
         " */",
         f'#define AP510_BLE_DEVICE_NAME "{ble_ids.DEVICE_NAME}"',
-        f'#define AP510_BLE_DEVICE_NAME_ALT "{ble_ids.DEVICE_NAME_ALT}"',
         "",
     ]
     for name, canonical, prose in ble_ids.UUID_TABLE:
