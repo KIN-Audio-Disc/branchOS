@@ -4,5 +4,9 @@
 [toolchain]
 channel = "1.97.1"
 profile = "minimal"
-components = ["rustfmt", "clippy"]
+# No components are requested here: GitHub runners ship cargo-clippy/rustfmt
+# proxies that conflict with rustup's component install during `cargo build`.
+# The gates use clang-format, not these components, so the cross build needs
+# only the channel and target below.
+components = []
 targets = ["thumbv8m.main-none-eabihf"]
